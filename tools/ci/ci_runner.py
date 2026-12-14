@@ -193,6 +193,9 @@ USAGE = [
     ("sponza-gfx-noshadow", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=noshadow"], 300),
     ("sponza-gfx-nolights", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=nolights"], 300),
     ("sponza-gfx-flat", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=flat"], 300),
+    ("sponza-gfx-onepass", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=onepass"], 300),
+    ("sponza-gfx-small", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "--size", "160x120"], 300),
+    ("sponza-gl-small", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gl", "--size", "160x120"], 300),
     ("morph-gfx", "model_viewer", ["{m}/MorphPrimitivesTest/glTF-Binary/MorphPrimitivesTest.glb", "--renderer", "gfx"], 300),
     ("utf8-name-gl", "model_viewer", ["{m}/Unicode❤♻Test/glTF-Binary/Unicode❤♻Test.glb", "--renderer", "gl"], 120),
     ("ui-gl", "ui_demo", ["--renderer", "gl"], 300),
@@ -282,7 +285,8 @@ def usage_job(home, repo, logs):
             continue
         report = logs / f"usage-{name}.json"
         report.unlink(missing_ok=True)
-        cmd = [str(repo / "zig-out" / "bin" / (app + exe)), *argv, "--size", "1280x720", "--frames", str(frames), "--no-vsync", "--bench", str(report)]
+        size = [] if "--size" in argv else ["--size", "1280x720"]
+        cmd = [str(repo / "zig-out" / "bin" / (app + exe)), *argv, *size, "--frames", str(frames), "--no-vsync", "--bench", str(report)]
         if platform.system() != "Windows":
             cmd = [sys.executable, "-c", RSS_WRAPPER, *cmd]
         code, out, secs, timed_out = run(prefix + cmd, cwd=repo, timeout=300, env=dict(env, **extra_env))

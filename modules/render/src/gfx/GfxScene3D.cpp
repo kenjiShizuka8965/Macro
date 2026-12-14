@@ -1,3 +1,4 @@
+#include <string_view>
 #include <cstdlib>
 #include "GfxScene3D.hpp"
 
@@ -376,7 +377,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         const PassKey key = KeyOf(view.draws[i].material);
         std::vector<gfx::MeshDraw> draws;
         std::size_t j = i;
-        for (; j < view.draws.size() && KeyOf(view.draws[j].material) == key; ++j) {
+        static const bool onePass = [] { const char* e = std::getenv("MACRO_GFX_LIT_EXPERIMENT"); return e && std::string_view(e) == "onepass"; }();
+        const auto samePass = [&](const PassKey& o) { // EXPERIMENT onepass: ignore the textures (measures per-pass cost)
+            return onePass ? (o.blend == key.blend && o.doubleSided == key.doubleSided && o.mask == key.mask) : o == key;
+        };
+        for (; j < view.draws.size() && samePass(KeyOf(view.draws[j].material)); ++j) {
             const Draw3D& d = view.draws[j];
             const auto it = m_meshes.find(d.mesh.value);
             if (it == m_meshes.end()) { continue; }
