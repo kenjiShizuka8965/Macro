@@ -1,0 +1,222 @@
+#pragma once
+// UI module: a retained tree of boxes laid out with a CSS flexbox subset, styled by a small CSS subset, built from
+// code or from an HTML subset (Markup.hpp), drawn through IRenderer2D, driven by mouse, keyboard and gamepad.
+//
+// Why a retained tree: menus are hierarchies with focus, hover and layout that depends on siblings - the part of a
+// game that never fit the ECS (Part 1 reflection). The tree is plain data (no virtual widgets): a Node has a tag,
+// classes, text and a computed Style; behaviour is "this node is focusable and sends action X when activated".
+//
+// Units are CSS pixels of the reference canvas (1920x1080 by default), y down, origin top-left - the same numbers a
+// designer writes in CSS. Drawing converts them to the renderer's canvas space.
+//
+// Layout follows the CSS Flexible Box Layout spec in simplified form (single line, no wrap):
+//   1. main size of each child = flex-basis (or width/height, or its content), clamped by min/max;
+//   2. free space = container inner size - children - gaps; positive -> grow by flex-grow, negative -> shrink by
+//      flex-shrink * base size;
+//   3. justify-content places the line, align-items / align-self place each child on the cross axis (stretch fills it);
+//   4. text: measured with the renderer's font metrics, wrapped at word boundaries to the available width.
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+#include "macro/core/Math.hpp"
+#include "macro/core/TextEdit.hpp"
+#include "macro/core/render/RenderIds.hpp"
+
+namespace macro {
+class IRenderer2D;
+struct Font;
+}
+
+namespace macro::ui {
+
+using NodeId = std::uint32_t;
+inline constexpr NodeId kNoNode = 0xffffffffu;
+
+enum class Display : std::uint8_t { Flex, None };
+enum class Overflow : std::uint8_t { Visible, Hidden, Scroll }; ///< hidden/scroll clip the children; scroll adds the wheel
+enum class Position : std::uint8_t { Static, Absolute }; ///< absolute: out of the flex flow, placed by top/left/right/bottom
+enum class Direction : std::uint8_t { Row, Column };
+enum class Justify : std::uint8_t { Start, Center, End, SpaceBetween, SpaceAround, SpaceEvenly };
+enum class Align : std::uint8_t { Auto, Stretch, Start, Center, End }; ///< Auto: align-self = the parent's align-items
+enum class TextAlign : std::uint8_t { Start, Center, End };
+
+struct Length {
+    enum class Unit : std::uint8_t { Auto, Px, Percent };
+    float value = 0;
+    Unit unit = Unit::Auto;
+    static constexpr Length Px(float v) noexcept { return {v, Unit::Px}; }
+    static constexpr Length Percent(float v) noexcept { return {v, Unit::Percent}; }
+    constexpr bool IsAuto() const noexcept { return unit == Unit::Auto; }
+    /// Resolved against the parent's size on that axis; `fallback` for auto (or a percent of an unknown size).
+    float Resolve(float parent, float fallback) const noexcept {
+        return unit == Unit::Px ? value : unit == Unit::Percent && parent >= 0 ? value * 0.01f * parent : fallback;
+    }
+};
+
+struct Edges {
+    float top = 0, right = 0, bottom = 0, left = 0;
+    constexpr float Horizontal() const noexcept { return left + right; }
+    constexpr float Vertical() const noexcept { return top + bottom; }
+};
+
+struct Style {
+    Display display = Display::Flex;
+    Position position = Position::Static;
+    Overflow overflow = Overflow::Visible;
+    Length top, left, right, bottom; ///< Position::Absolute: offsets from the parent's padding box
+    Direction direction = Direction::Column;
+    bool wrap = false; ///< flex-wrap: items move to a new line instead of shrinking
+    Justify justify = Justify::Start;
+    Align alignItems = Align::Stretch;
+    Align alignSelf = Align::Auto;
+    float gap = 0;
+    Edges margin, padding;
+    float borderWidth = 0;
+    float borderRadius = 0;
+    Length width, height, minWidth, minHeight, maxWidth, maxHeight, flexBasis;
+    float grow = 0, shrink = 1;
+    Color background{0, 0, 0, 0};
+    Color borderColor{1, 1, 1, 1};
+    Color color{1, 1, 1, 1};
+    float fontSize = 32;
+    TextAlign textAlign = TextAlign::Start;
+    float opacity = 1;
+};
+
+struct Node {
+    std::string tag;   ///< "div", "button", "text", ...
+    std::string id;
+    std::vector<std::string> classes;
+    std::string text;  ///< own text (drawn after the background, before children)
+    std::string action; ///< sent by Activate (click, Enter, gamepad A) - "start", "settings", ...
+    std::string inlineStyle; ///< CSS declarations from style="..." (applied after the rules)
+    bool focusable = false; ///< buttons, inputs; Tab / arrows / D-pad move between them
+    /// Bound engine setting ("audio.music", Settings.hpp): the node shows its value; left/right change it, activate
+    /// toggles / cycles (UiModule does this).
+    std::string setting;
+    /// Bound input binding (rebinding, IInput): "Action#0" / "Action#1" show that slot's key or button ("-" when
+    /// empty); activating listens for the next press and stores it there (Escape cancels). "Action#reset" resets
+    /// the action to the game's defaults, "*#reset" all actions. UiModule does this.
+    std::string binding;
+    /// <img src="game://ui/logo.png">: the image fills the content box; its natural size (CSS px = texels) is the
+    /// content size, scaled with the aspect kept when only width or height is set. UiModule loads it.
+    std::string src;
+    TextureId image{};
+    Vec2 imageSize{};
+    /// Localised text: the node's text is the message with this id (Fluent; "menu-start" or "menu-start.tooltip"),
+    /// refreshed every frame so a language change shows at once (UiModule does this).
+    std::string l10n;
+    // state (set by Document's input handling, read by :hover / :focus / :active rules)
+    bool hovered = false, focused = false, pressed = false;
+    // tree
+    NodeId parent = kNoNode;
+    std::vector<NodeId> children;
+    // results
+    Style style;   ///< computed by Document::ComputeStyles
+    Rect box{};    ///< border box in canvas px, after Layout
+    std::vector<std::string> lines; ///< wrapped text, after Layout
+    /// <input> / <textarea>: the editable text (caret, selection, undo) - the value is edit->Text(). Shared so
+    /// Node stays copyable; each field owns its own.
+    std::shared_ptr<TextEdit> edit;
+    std::string placeholder; ///< shown dimmed while the field is empty
+    int rows = 1;            ///< visible lines (textarea rows="")
+    float scrollX = 0;       ///< fields: horizontal scroll that keeps the caret visible
+    float scrollY = 0;   ///< Overflow::Scroll: how far the content is scrolled up (px; clamped by Layout)
+    float scrollMax = 0; ///< after Layout: content height beyond the box (0 = nothing to scroll)
+};
+
+/// Text metrics in canvas px: width of `text` at `fontSize`, and the line height. The default (no renderer) assumes
+/// 0.55 em per character - enough for tests and headless layout.
+struct TextMeasure {
+    std::function<float(std::string_view text, float fontSize)> width;
+    float lineHeight = 1.2f; ///< multiple of fontSize
+    float Width(std::string_view text, float fontSize) const { return width ? width(text, fontSize) : 0.55f * fontSize * float(text.size()); }
+};
+
+class Document {
+public:
+    Document();
+    NodeId Root() const noexcept { return 0; }
+    /// A child at the end of `parent`'s children.
+    NodeId Add(NodeId parent, std::string tag, std::string text = {});
+    Node& operator[](NodeId id) { return m_nodes[id]; }
+    const Node& operator[](NodeId id) const { return m_nodes[id]; }
+    std::size_t Size() const noexcept { return m_nodes.size(); }
+    NodeId FindById(std::string_view id) const;
+
+    /// CSS rules for the whole document (Markup.hpp parses them); later rules and more specific selectors win.
+    void AddStyleSheet(std::string_view css);
+    /// Cascade: defaults per tag, then matching rules by specificity, then inline styles; inherited properties
+    /// (color, font-size, text-align) flow down. Run after changing classes, state or rules (Layout does it).
+    void ComputeStyles();
+    /// Styles + flex layout of the tree into `viewport` (canvas px, e.g. 1920x1080).
+    void Layout(Vec2 viewport, const TextMeasure& measure = {});
+
+    // ---- text fields
+    /// A field node (input / textarea) with its editing state; `multiline` for textarea.
+    NodeId AddField(NodeId parent, std::string value = {}, bool multiline = false);
+    /// The focused field's editor (null when the focus is not on a field).
+    TextEdit* FocusedEdit() noexcept;
+    /// Value of the field with this id ("" if none).
+    std::string Value(std::string_view id) const;
+    void SetValue(std::string_view id, std::string value);
+    /// Drag after PointerDown on a field: extends its selection to `p`.
+    void PointerDrag(Vec2 p);
+    /// Double click on a field: selects the word under `p`.
+    void PointerDoubleClick(Vec2 p);
+    /// Caret blink clock (seconds; UiModule sets it). Editing or moving the caret shows it solid again.
+    void SetTime(double seconds) noexcept { m_time = seconds; }
+    void CaretMoved() noexcept { m_caretTime = m_time; }
+
+    // ---- input (positions in canvas px). Each returns the action of a node that was activated, or "".
+    std::string PointerMove(Vec2 p);
+    std::string PointerDown(Vec2 p);
+    std::string PointerUp(Vec2 p);
+    /// The node the last PointerUp clicked (pressed and released inside), once; kNoNode otherwise.
+    NodeId TakeClicked() noexcept { const NodeId c = m_clicked; m_clicked = kNoNode; return c; }
+    /// Keyboard / gamepad: move focus to the next / previous focusable node in tree order (Tab, Shift+Tab), or to the
+    /// nearest one in a direction (arrows, D-pad).
+    void FocusNext(bool backwards = false);
+    void FocusDirection(Vec2 direction);
+    std::string ActivateFocused();
+    NodeId Focused() const noexcept { return m_focused; }
+    void SetFocus(NodeId id);
+    /// The deepest visible node under `p` (kNoNode outside every box).
+    NodeId HitTest(Vec2 p) const;
+    /// Mouse wheel over `p`: scrolls the innermost scrollable box under it by `dy` px (positive = down). True if
+    /// something scrolled.
+    bool Scroll(Vec2 p, float dy);
+    /// Scrolls the scrollable ancestors so `id` is visible (keyboard / gamepad focus does this itself).
+    void ScrollIntoView(NodeId id);
+
+    /// Draws the tree in canvas space (backgrounds, borders, text). `reference` = the canvas size the px refer to.
+    void Draw(IRenderer2D& renderer, Vec2 reference, std::int16_t layer = 200, const Font* font = nullptr) const;
+    /// TextMeasure from the renderer's font metrics (debug font, or `font`).
+    static TextMeasure MeasureWith(const IRenderer2D& renderer, Vec2 reference, const Font* font = nullptr);
+
+private:
+    struct Rule {
+        std::string selector; ///< one complex selector ("menu .item:hover", "a>b")
+        std::string declarations;
+        int specificity = 0;
+        int order = 0;
+    };
+    void LayoutNode(NodeId id, const TextMeasure& measure);
+    void Translate(NodeId id, Vec2 by);
+    void DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, float opacity, int depth) const;
+    NodeId HitNode(NodeId id, Vec2 p) const;
+    Vec2 ContentSize(NodeId id, float availableWidth, const TextMeasure& measure);
+    bool Matches(const Node& n, std::string_view selector) const;
+    std::vector<Node> m_nodes;
+    std::vector<Rule> m_rules;
+    std::size_t FieldIndexAt(NodeId id, Vec2 p) const;
+    void DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, float opacity) const;
+    NodeId m_focused = kNoNode, m_pressed = kNoNode, m_clicked = kNoNode;
+    TextMeasure m_measure;
+    double m_time = 0, m_caretTime = 0;
+};
+
+} // namespace macro::ui

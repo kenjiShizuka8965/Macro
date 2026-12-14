@@ -886,7 +886,9 @@ void mg_gamepads_free(mg_gamepads* gamepads) {
 
     mg_gamepads_free_platform(gamepads);
 
-    for (cur = gamepads->list.cur; cur != NULL; cur = cur->prev) {
+    /* MacroEngine patch: release moves the pad into the free list (and rewrites its links), so
+       re-read the list tail each time instead of following cur->prev (which looped forever). */
+    while ((cur = gamepads->list.cur) != NULL) {
         mg_gamepad_release(gamepads, cur);
     }
     MG_MEMSET(gamepads, 0, sizeof(mg_gamepads));
@@ -1467,6 +1469,7 @@ mg_axis mg_get_gamepad_axis_platform(u32 axis) {
 #define MG_REF_GUID(g) (g)
 #endif
 
+#include <windows.h> /* MacroEngine patch: MSVC's xinput.h/dinput.h need it first ("No Target Architecture") */
 #include <xinput.h>
 #include <dinput.h>
 
@@ -2171,6 +2174,19 @@ mg_axis mg_get_gamepad_axis_platform(u32 axis) {
 #include <IOKit/IOKitLib.h>
 #include <IOKit/hid/IOHIDManager.h>
 
+/* MacroEngine patch: SDL-style mappings number HID buttons from 0 (usage 1 = b0) and axes in
+   usage order X, Y, Z, Rx, Ry, Rz = a0..a5; upstream indexed the tables by raw usage. */
+static mg_button mg_osx_map_button(mg_gamepad* gamepad, u32 usage) {
+    mg_button btn = (usage >= 1 && gamepad->mapping) ? mg_get_gamepad_button(gamepad, (u8)(usage - 1)) : MG_BUTTON_UNKNOWN;
+    if (btn == 0 && gamepad->mapping == NULL) btn = mg_get_gamepad_button_platform(usage);
+    return btn;
+}
+static mg_axis mg_osx_map_axis(mg_gamepad* gamepad, u32 usage) {
+    if (gamepad->mapping && usage >= kHIDUsage_GD_X && usage <= kHIDUsage_GD_Rz)
+        return mg_get_gamepad_axis(gamepad, (u8)(usage - kHIDUsage_GD_X));
+    return gamepad->mapping ? MG_AXIS_UNKNOWN : mg_get_gamepad_axis_platform(usage);
+}
+
 void mg_osx_input_value_changed_callback(void *context, IOReturn result, void *sender, IOHIDValueRef value) {
 	mg_gamepad* gamepad = (mg_gamepad*)context;
 
@@ -2189,9 +2205,7 @@ void mg_osx_input_value_changed_callback(void *context, IOReturn result, void *s
 
     switch (usagePage) {
 		case kHIDPage_Button: {
-			mg_button btn = mg_get_gamepad_button(gamepad, (u8)usage);
-            if (btn == 0)
-			    btn = mg_get_gamepad_button_platform(usage);
+			mg_button btn = mg_osx_map_button(gamepad, usage);
             if (btn == 0)
                 break;
 
@@ -2201,9 +2215,7 @@ void mg_osx_input_value_changed_callback(void *context, IOReturn result, void *s
 		case kHIDPage_GenericDesktop: {
 			CFIndex logicalMin = IOHIDElementGetLogicalMin(element);
 			CFIndex logicalMax = IOHIDElementGetLogicalMax(element);
-			mg_axis btn = mg_get_gamepad_axis(gamepad, (u8)usage);
-            if (btn == 0)
-			    btn = mg_get_gamepad_axis_platform(usage);
+			mg_axis btn = mg_osx_map_axis(gamepad, usage);
             if (btn == 0)
                 break;
 
@@ -2245,6 +2257,8 @@ void mg_osx_device_added_callback(void* context, IOReturn result, void *sender, 
         return;
     }
 
+    /* MacroEngine patch: upstream never stored the device, so every value callback was rejected. */
+    gamepad->src.device = (void*)device;
     IOHIDDeviceRegisterInputValueCallback(device, mg_osx_input_value_changed_callback, gamepad);
 
     deviceName = (CFStringRef)IOHIDDeviceGetProperty(device, CFSTR(kIOHIDProductKey));
@@ -2304,9 +2318,7 @@ void mg_osx_device_added_callback(void* context, IOReturn result, void *sender, 
 
         switch (page) {
             case kHIDPage_Button: {
-                mg_button btn = mg_get_gamepad_button(gamepad, (u8)elm_usage);
-                if (btn == 0)
-                    btn = mg_get_gamepad_button_platform(elm_usage);
+                mg_button btn = mg_osx_map_button(gamepad, elm_usage);
                 if (btn == 0)
                     break;
 
@@ -2316,13 +2328,12 @@ void mg_osx_device_added_callback(void* context, IOReturn result, void *sender, 
                 break;
             }
             case kHIDPage_GenericDesktop: {
-                mg_axis btn = mg_get_gamepad_axis(gamepad, (u8)elm_usage);
-                if (btn == 0)
-                    btn = mg_get_gamepad_axis_platform(elm_usage);
+                mg_axis btn = mg_osx_map_axis(gamepad, elm_usage);
                 if (btn == 0)
                     break;
 
-                gamepad->axes[btn].value = 0.0f;
+                /* MacroEngine patch: triggers rest at -1 (released), not mid-travel. */
+                gamepad->axes[btn].value = (btn == MG_AXIS_LEFT_TRIGGER || btn == MG_AXIS_RIGHT_TRIGGER) ? -1.0f : 0.0f;
                 gamepad->axes[btn].supported = MG_TRUE;
                 break;
             }
@@ -2401,7 +2412,19 @@ mg_bool mg_gamepads_poll_platform(mg_gamepads* gamepads, mg_events* events) {
 }
 
 void mg_gamepads_free_platform(mg_gamepads* gamepads) {
-	CFRelease((IOHIDManagerRef)gamepads->src.hidManager);
+	/* MacroEngine patch: stop callbacks before releasing (they point into `gamepads`). */
+	mg_gamepad* cur;
+	IOHIDManagerRef manager = (IOHIDManagerRef)gamepads->src.hidManager;
+	if (manager == NULL) return;
+	for (cur = gamepads->list.head; cur != NULL; cur = cur->next) {
+		if (cur->src.device) IOHIDDeviceRegisterInputValueCallback((IOHIDDeviceRef)cur->src.device, NULL, NULL);
+	}
+	IOHIDManagerRegisterDeviceMatchingCallback(manager, NULL, NULL);
+	IOHIDManagerRegisterDeviceRemovalCallback(manager, NULL, NULL);
+	IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
+	IOHIDManagerClose(manager, kIOHIDOptionsTypeNone);
+	CFRelease(manager);
+	gamepads->src.hidManager = NULL;
 }
 
 mg_bool mg_gamepad_update_platform(mg_gamepad* gamepad, mg_events* events) {

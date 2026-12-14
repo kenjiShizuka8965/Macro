@@ -1,46 +1,77 @@
 // MacroEngine host application - the composition root. This is the ONLY place that names concrete
 // backends; everything else depends on interfaces.
 //
-//   macro_host --game turbo_racers [--dir <folder>] [--headless] [--seed N] [--hz 120] [--no-hot-reload]
+//   macro_host --game turbo_racers [options]   (a game build may rename the host and preset --game)
+//   Options (window size, fullscreen, vsync, threads, render thread, rate, seed, ...): see --help /
+//   runtime/src/CommandLine.cpp.
+#include <cstdio>
+#if defined(_MSC_VER) && defined(_DEBUG)
+#include <crtdbg.h>
+#endif
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
+#include <string_view>
 #include "macro/audio/AudioModule.hpp"
 #include "macro/audio/NullAudioDevice.hpp"
 #include "macro/input/InputModule.hpp"
 #include "macro/physics/PhysicsModule.hpp"
 #include "macro/platform/PlatformModule.hpp"
+#include "macro/media/MediaModule.hpp"
 #include "macro/render/RenderModule.hpp"
+#include "macro/runtime/CommandLine.hpp"
 #include "macro/runtime/Engine.hpp"
 
 using namespace macro;
 
 int main(int argc, char** argv) {
+#if defined(_MSC_VER) && defined(_DEBUG)
+    // Visual Studio Debug builds: the debug CRT lists every block still allocated at exit in the Output window
+    // ("Detected memory leaks!"). Nothing listed = no leaks. (Linux: valgrind --leak-check=full, see README.)
+    _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
+#endif
     EngineConfig config;
     config.appName = "MacroEngine";
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string{}; };
-        if (arg == "--game") { config.gameModule = next(); }
-        else if (arg == "--dir") { config.gameDirectory = next(); }
-        else if (arg == "--headless") { config.headless = true; }
-        else if (arg == "--seed") { config.seed = std::strtoull(next().c_str(), nullptr, 10); }
-        else if (arg == "--hz") { config.fixedHz = std::strtof(next().c_str(), nullptr); }
-        else if (arg == "--width") { config.windowWidth = std::atoi(next().c_str()); }
-        else if (arg == "--height") { config.windowHeight = std::atoi(next().c_str()); }
-        else if (arg == "--no-hot-reload") { config.hotReload = false; }
-        else if (arg == "--no-vsync") { config.vsync = false; }
+    // Game files live next to the executable, so it also works when launched from elsewhere
+    // (double-click, a shortcut). --dir overrides.
+    {
+        std::error_code ec;
+        const std::filesystem::path exeDir = std::filesystem::path(argv[0]).parent_path();
+        if (!exeDir.empty() && std::filesystem::exists(exeDir, ec)) { config.gameDirectory = exeDir.string(); }
     }
-    if (!config.gameModule.empty()) { config.appName = config.gameModule; }
+    const CommandLineResult cli = ParseCommandLine(argc, argv, config);
+    if (cli.action != CommandLineResult::Action::Run) {
+        const std::string program = std::filesystem::path(argv[0]).filename().string();
+        if (cli.action == CommandLineResult::Action::Error) { std::fprintf(stderr, "%s: %s (see --help)\n", program.c_str(), cli.message.c_str()); }
+        else { std::fputs(CommandLineHelp(program).c_str(), stdout); }
+        return cli.action == CommandLineResult::Action::Error ? 2 : 0;
+    }
+    if (!cli.message.empty()) { std::fprintf(stderr, "warning: %s\n", cli.message.c_str()); }
+#ifdef MACRO_DEFAULT_GAME
+    if (config.gameModule.empty()) { config.gameModule = MACRO_DEFAULT_GAME; } // set by the game's build (host_name/default_game)
+#endif
+    config.organization = MACRO_ORGANIZATION;
+    if (std::string_view(MACRO_APP_NAME).size() > 0) {
+        config.appName = MACRO_APP_NAME; // branded host: "Turbo Racers" (window title and per-user folder names)
+    } else if (!config.gameModule.empty()) {
+        config.appName = config.gameModule;
+    }
 
     Engine engine(config);
     if (!config.headless) {
-        engine.AddModule(std::make_unique<PlatformModule>(CreateDefaultWindow()));
+        std::unique_ptr<IWindow> window = config.terminal.empty() ? CreateDefaultWindow() : CreateTerminalWindow(config.terminal);
+        if (!window) {
+            std::fprintf(stderr, "error: --terminal needs a terminal (Linux, macOS, BSD) to draw in\n");
+            return 1;
+        }
+        engine.AddModule(std::make_unique<PlatformModule>(std::move(window)));
         engine.AddModule(std::make_unique<InputModule>(CreateDefaultGamepadBackend()));
     }
     engine.AddModule(std::make_unique<PhysicsModule>(CreateDefaultPhysicsWorld()));
     if (!config.headless) {
         engine.AddModule(std::make_unique<AudioModule>(CreateDefaultAudioDevice()));
+        engine.AddModule(std::make_unique<MediaModule>()); // image codecs (textures, screenshots)
         engine.AddModule(std::make_unique<RenderModule>());
     }
     if (!engine.Initialize()) { return 1; }

@@ -22,6 +22,7 @@ using GLfloat = float;
 using GLbitfield = unsigned int;
 using GLchar = char;
 using GLubyte = unsigned char;
+using GLuint64 = unsigned long long;
 using GLsizeiptr = std::ptrdiff_t;
 using GLintptr = std::ptrdiff_t;
 
@@ -33,7 +34,14 @@ inline constexpr GLenum TEXTURE_2D = 0x0DE1, RGBA = 0x1908, RED = 0x1903, R8 = 0
     VERTEX_SHADER = 0x8B31, FRAGMENT_SHADER = 0x8B30, COMPILE_STATUS = 0x8B81, LINK_STATUS = 0x8B82,
     ARRAY_BUFFER = 0x8892, ELEMENT_ARRAY_BUFFER = 0x8893, STREAM_DRAW = 0x88E0, VERSION = 0x1F02,
     RENDERER = 0x1F01, DEPTH_TEST = 0x0B71, CULL_FACE = 0x0B44, SCISSOR_TEST = 0x0C11,
-    TEXTURE_SWIZZLE_RGBA = 0x8E46, GREEN = 0x1904, BLUE = 0x1905, ALPHA = 0x1906;
+    TEXTURE_SWIZZLE_RGBA = 0x8E46, GREEN = 0x1904, BLUE = 0x1905, ALPHA = 0x1906, RGBA16F = 0x881A,
+    DYNAMIC_DRAW = 0x88E8, STATIC_DRAW = 0x88E4, PACK_ALIGNMENT = 0x0D05, RGBA32F = 0x8814, TRIANGLE_STRIP = 0x0005,
+    // 3D: framebuffers, depth, culling, shadow comparison, mipmaps
+    FRAMEBUFFER = 0x8D40, RENDERBUFFER = 0x8D41, COLOR_ATTACHMENT0 = 0x8CE0, DEPTH_ATTACHMENT = 0x8D00,
+    FRAMEBUFFER_COMPLETE = 0x8CD5, DEPTH_COMPONENT = 0x1902, DEPTH_COMPONENT24 = 0x81A6, DEPTH_BUFFER_BIT = 0x0100,
+    LEQUAL = 0x0203, LESS = 0x0201, BACK = 0x0405, FRONT = 0x0404, CW = 0x0900, CCW = 0x0901, NONE = 0,
+    TEXTURE_COMPARE_MODE = 0x884C, TEXTURE_COMPARE_FUNC = 0x884D, COMPARE_REF_TO_TEXTURE = 0x884E,
+    LINEAR_MIPMAP_LINEAR = 0x2703, POLYGON_OFFSET_FILL = 0x8037, UNSIGNED_SHORT = 0x1403;
 
 #define MACRO_GL_FUNCTIONS(X)                                                                         \
     X(const GLubyte*, GetString, GLenum)                                                              \
@@ -42,6 +50,7 @@ inline constexpr GLenum TEXTURE_2D = 0x0DE1, RGBA = 0x1908, RED = 0x1903, R8 = 0
     X(void, Clear, GLbitfield)                                                                        \
     X(void, Enable, GLenum)                                                                           \
     X(void, Disable, GLenum)                                                                          \
+    X(void, Scissor, GLint, GLint, GLsizei, GLsizei)                                                  \
     X(void, BlendFunc, GLenum, GLenum)                                                                \
     X(GLenum, GetError, void)                                                                         \
     X(void, GenTextures, GLsizei, GLuint*)                                                            \
@@ -50,6 +59,7 @@ inline constexpr GLenum TEXTURE_2D = 0x0DE1, RGBA = 0x1908, RED = 0x1903, R8 = 0
     X(void, TexImage2D, GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*)   \
     X(void, TexParameteri, GLenum, GLenum, GLint)                                                     \
     X(void, PixelStorei, GLenum, GLint)                                                               \
+    X(void, ReadPixels, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*)                        \
     X(void, ActiveTexture, GLenum)                                                                    \
     X(GLuint, CreateShader, GLenum)                                                                   \
     X(void, ShaderSource, GLuint, GLsizei, const GLchar* const*, const GLint*)                        \
@@ -74,13 +84,49 @@ inline constexpr GLenum TEXTURE_2D = 0x0DE1, RGBA = 0x1908, RED = 0x1903, R8 = 0
     X(void, GenBuffers, GLsizei, GLuint*)                                                             \
     X(void, BindBuffer, GLenum, GLuint)                                                               \
     X(void, BufferData, GLenum, GLsizeiptr, const void*, GLenum)                                      \
+    X(void, BufferSubData, GLenum, GLintptr, GLsizeiptr, const void*)                                 \
     X(void, DeleteBuffers, GLsizei, const GLuint*)                                                    \
     X(void, VertexAttribPointer, GLuint, GLint, GLenum, GLboolean, GLsizei, const void*)              \
     X(void, EnableVertexAttribArray, GLuint)                                                          \
-    X(void, DrawElements, GLenum, GLsizei, GLenum, const void*)
+    X(void, DrawElements, GLenum, GLsizei, GLenum, const void*)                                       \
+    X(void, DrawArraysInstanced, GLenum, GLint, GLsizei, GLsizei)                                     \
+    X(void, VertexAttribDivisor, GLuint, GLuint)                                                      \
+    X(void, Uniform1f, GLint, GLfloat)                                                                \
+    X(void, Uniform2f, GLint, GLfloat, GLfloat)                                                       \
+    X(void, Uniform3f, GLint, GLfloat, GLfloat, GLfloat)                                              \
+    X(void, Uniform4f, GLint, GLfloat, GLfloat, GLfloat, GLfloat)                                     \
+    X(void, Uniform4fv, GLint, GLsizei, const GLfloat*)                                               \
+    X(void, UniformMatrix4fv, GLint, GLsizei, GLboolean, const GLfloat*)                              \
+    X(void, GenFramebuffers, GLsizei, GLuint*)                                                        \
+    X(void, DeleteFramebuffers, GLsizei, const GLuint*)                                               \
+    X(void, BindFramebuffer, GLenum, GLuint)                                                          \
+    X(void, FramebufferTexture2D, GLenum, GLenum, GLenum, GLuint, GLint)                              \
+    X(void, FramebufferRenderbuffer, GLenum, GLenum, GLenum, GLuint)                                  \
+    X(GLenum, CheckFramebufferStatus, GLenum)                                                         \
+    X(void, GenRenderbuffers, GLsizei, GLuint*)                                                       \
+    X(void, DeleteRenderbuffers, GLsizei, const GLuint*)                                              \
+    X(void, BindRenderbuffer, GLenum, GLuint)                                                         \
+    X(void, RenderbufferStorage, GLenum, GLenum, GLsizei, GLsizei)                                    \
+    X(void, DrawBuffers, GLsizei, const GLenum*)                                                      \
+    X(void, DepthFunc, GLenum)                                                                        \
+    X(void, DepthMask, GLboolean)                                                                     \
+    X(void, CullFace, GLenum)                                                                         \
+    X(void, FrontFace, GLenum)                                                                        \
+    X(void, PolygonOffset, GLfloat, GLfloat)                                                          \
+    X(void, GenerateMipmap, GLenum)
+
+/// Optional: may be missing (WebGL without the timer extension); callers check for null.
+#define MACRO_GL_OPTIONAL_FUNCTIONS(X)                                                                \
+    X(void, GenQueries, GLsizei, GLuint*)                                                             \
+    X(void, DeleteQueries, GLsizei, const GLuint*)                                                    \
+    X(void, BeginQuery, GLenum, GLuint)                                                               \
+    X(void, EndQuery, GLenum)                                                                         \
+    X(void, GetQueryObjectiv, GLuint, GLenum, GLint*)                                                 \
+    X(void, GetQueryObjectui64v, GLuint, GLenum, GLuint64*)
 
 #define MACRO_GL_DECLARE(ret, name, ...) using PFN_##name = ret(MACRO_GLAPI*)(__VA_ARGS__); inline PFN_##name name = nullptr;
 MACRO_GL_FUNCTIONS(MACRO_GL_DECLARE)
+MACRO_GL_OPTIONAL_FUNCTIONS(MACRO_GL_DECLARE)
 #undef MACRO_GL_DECLARE
 
 /// Resolves every function through the context's loader. Returns false if any is missing.

@@ -2,3 +2,13 @@
 zig-out/
 .hotreload/
 *.log
+user/
+docs/DesignDocument.html
+build/
+build-*/
+*.zip
+a.out
+# personal details (name, student ID): kept local, never pushed
+docs/DesignDocument.pdf
+docs/design/DesignDocument.md
+docs/Assignment2Notes.md

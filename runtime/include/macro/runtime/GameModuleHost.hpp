@@ -39,6 +39,7 @@ private:
     std::uint64_t m_pendingStamp = 0;
     std::uintmax_t m_pendingSize = 0;
     int m_reloadCount = 0;
+    int m_instanceId = -1;      ///< distinguishes engines in one process (hot-reload copy names)
     std::uint64_t m_layoutHash = 0;
 };
 

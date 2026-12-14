@@ -1,0 +1,230 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+title MacroEngine - Input module (keyboard, mouse, gamepad, action mapping)
+package "input" {
+interface IGamepadBackend <<interface>> {
+  + {abstract} Initialize() : bool
+  + {abstract} Shutdown() : void
+  + {abstract} Poll(states : span<GamepadState, kMaxGamepads>, events : EventBus&) : void
+}
+interface IInput <<interface>> {
+  + {abstract} IsKeyDown(key : Key) : bool
+  + {abstract} WasKeyPressed(key : Key) : bool
+  + {abstract} WasKeyReleased(key : Key) : bool
+  + {abstract} MousePosition() : Vec2
+  + {abstract} MouseDelta() : Vec2
+  + {abstract} MouseWheel() : Vec2
+  + {abstract} IsMouseDown(button : MouseButton) : bool
+  + {abstract} WasMousePressed(button : MouseButton) : bool
+  + {abstract} WindowSize() : Vec2
+  + {abstract} IsMouseJoystickActive() : bool
+  + {abstract} MouseJoystick() : Vec2
+  + {abstract} Gamepad(index : int) : GamepadState&
+  + {abstract} ConnectedGamepads() : int
+  + {abstract} DefineAction(desc : ActionDesc&) : void
+  .. 4 more ..
+}
+class ActionDesc <<struct>> {
+  + name : string
+  + type : ActionType
+  + bindings : vector<InputBinding>
+  + minValue : float
+  + maxValue : float
+  + rampUpPerSecond : float
+  + rampDownPerSecond : float
+  + pressThreshold : float
+}
+class ActionEvent <<struct>> {
+  + action : NameId
+  + pressed : bool
+  + value : float
+}
+class ActionState <<struct>> {
+  + value : float
+  + down : bool
+  + pressed : bool
+  + released : bool
+}
+class GameControllerBackend <<backend>> {
+  + Initialize() : bool
+  + Shutdown() : void
+  + Poll(states : span<GamepadState, kMaxGamepads>, events : EventBus&) : void
+}
+note bottom of GameControllerBackend : macOS only (Objective-C++)
+class GamepadButtonEvent <<struct>> {
+  + index : int
+  + button : GamepadButton
+  + down : bool
+}
+class GamepadConnectedEvent <<struct>> {
+  + index : int
+  + name : array<char, 64>
+}
+class GamepadDisconnectedEvent <<struct>> {
+  + index : int
+}
+class GamepadState <<struct>> {
+  + connected : bool
+  + name : array<char, 64>
+  + buttons : array<bool, static_cast<size_t>(GamepadButton::Count)>
+  + axes : array<float, static_cast<size_t>(GamepadAxis::Count)>
+  --
+  + Button(b : GamepadButton) : bool
+  + Axis(a : GamepadAxis) : float
+}
+class InputBinding <<struct>> {
+  + source : Source
+  + key : Key
+  + negativeKey : Key
+  + mouseButton : MouseButton
+  + gamepadButton : GamepadButton
+  + gamepadAxis : GamepadAxis
+  + gamepadIndex : int
+  + scale : float
+  + deadzone : float
+  --
+  + {static} FromKey(k : Key) : InputBinding
+  + {static} FromKeyAxis(negative : Key, positive : Key) : InputBinding
+  + {static} FromMouse(m : MouseButton) : InputBinding
+  + {static} FromGamepadButton(g : GamepadButton) : InputBinding
+  + {static} FromGamepadAxis(a : GamepadAxis, scale : float, deadzone : float) : InputBinding
+  + {static} FromMouseJoystickX(scale : float) : InputBinding
+  + {static} FromMouseJoystickY(scale : float) : InputBinding
+}
+class InputModule {
+  + mouseJoystickRadiusPixels : float
+  - m_gamepadBackend : unique_ptr<IGamepadBackend>
+  - m_pads : array<GamepadState, kMaxGamepads>
+  - m_keys : array<bool, static_cast<size_t>(Key::Count)>
+  - m_prevKeys : array<bool, static_cast<size_t>(Key::Count)>
+  - m_currentKeysSnapshot : array<bool, static_cast<size_t>(Key::Count)>
+  - m_keyTapped : array<bool, static_cast<size_t>(Key::Count)>
+  - m_buttons : array<bool, static_cast<size_t>(MouseButton::Count)>
+  - m_prevButtons : array<bool, static_cast<size_t>(MouseButton::Count)>
+  - m_currentButtonsSnapshot : array<bool, static_cast<size_t>(MouseButton::Count)>
+  - m_buttonTapped : array<bool, static_cast<size_t>(MouseButton::Count)>
+  - m_windowSize : Vec2
+  - m_mouse : Vec2
+  - m_mouseDelta : Vec2
+  .. 6 more ..
+  --
+  + InputModule(gamepads : unique_ptr<IGamepadBackend>)
+  + Name() : string_view
+  + Initialize(ctx : EngineContext&) : bool
+  + Shutdown(ctx : EngineContext&) : void
+  + IsKeyDown(key : Key) : bool
+  + WasKeyPressed(key : Key) : bool
+  + WasKeyReleased(key : Key) : bool
+  + MousePosition() : Vec2
+  + WindowSize() : Vec2
+  + MouseDelta() : Vec2
+  + MouseWheel() : Vec2
+  + IsMouseDown(button : MouseButton) : bool
+  + WasMousePressed(button : MouseButton) : bool
+  + IsMouseJoystickActive() : bool
+  .. 7 more ..
+}
+class MinigamepadBackend <<backend>> {
+  - m_pads : unique_ptr<mg_gamepads>
+  - m_initialised : bool
+  --
+  + Initialize() : bool
+  + Shutdown() : void
+  + Poll(states : span<GamepadState, kMaxGamepads>, events : EventBus&) : void
+}
+class NullGamepadBackend <<backend>> {
+  + Initialize() : bool
+  + Shutdown() : void
+  + Poll(span<GamepadState, kMaxGamepads>, EventBus&) : void
+}
+class WebGamepadBackend <<backend>> {
+  + Initialize() : bool
+  + Shutdown() : void
+  + Poll(states : span<GamepadState, kMaxGamepads>, events : EventBus&) : void
+}
+enum ActionType <<enumeration>> {
+  Button
+  Axis
+}
+enum GamepadAxis <<enumeration>> {
+  LeftX
+  LeftY
+  RightX
+  RightY
+  LeftTrigger
+  RightTrigger
+  Count
+}
+enum GamepadButton <<enumeration>> {
+  South
+  East
+  West
+  North
+  LeftShoulder
+  RightShoulder
+  Back
+  Start
+  Guide
+  LeftStick
+  ...
+}
+enum Source <<enumeration>> {
+  Key
+  KeyAxis
+  MouseButton
+  MouseWheelY
+  MouseJoystickX
+  MouseJoystickY
+  GamepadButton
+  GamepadAxis
+}
+}
+package "(from other packages)" {
+interface IModule <<interface>> {
+  + {abstract} Name() : string_view
+  + {abstract} Initialize(ctx : EngineContext&) : bool
+  + {abstract} Shutdown(ctx : EngineContext&) : void
+  + BeginFrame(ctx : EngineContext&) : void
+  + EndFrame(ctx : EngineContext&) : void
+}
+}
+IGamepadBackend ..> GamepadState
+IInput ..> GamepadState
+IInput ..> ActionDesc
+IInput ..> ActionState
+ActionDesc "1" *-- "*" InputBinding : bindings
+GameControllerBackend ..|> IGamepadBackend
+InputBinding "1" *-- "1" Source : source
+InputModule ..|> IModule
+InputModule ..|> IInput
+InputModule "1" *-- "1" IGamepadBackend : m_gamepadBackend
+InputModule "1" *-- "kMaxGamepads" GamepadState : m_pads
+InputModule ..> ActionDesc
+InputModule ..> ActionState
+InputModule ..> InputBinding
+MinigamepadBackend ..|> IGamepadBackend
+MinigamepadBackend ..> GamepadState
+NullGamepadBackend ..|> IGamepadBackend
+NullGamepadBackend ..> GamepadState
+WebGamepadBackend ..|> IGamepadBackend
+WebGamepadBackend ..> GamepadState
+@enduml

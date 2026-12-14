@@ -1,0 +1,283 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+title MacroEngine - Audio module
+package "audio" {
+interface IAudioDevice <<interface>> {
+  + {abstract} Initialize() : bool
+  + {abstract} Shutdown() : void
+  + {abstract} CreateSoundEffect(encodedFile : ByteBuffer&) : unique_ptr<ISoundEffect>
+  + {abstract} CreateSoundEffectFromPcm(interleaved : span<float>, channels : int, sampleRate : int) : unique_ptr<ISoundEffect>
+  + {abstract} CreateMusicTrack(encodedFile : ByteBuffer) : unique_ptr<IMusicTrack>
+  + {abstract} CreateSynthVoice(patch : SynthPatch&) : unique_ptr<ISynthVoice>
+  + {abstract} Play(sound : ISoundEffect&, params : PlayParams&) : VoiceHandle
+  + {abstract} Stop(voice : VoiceHandle) : void
+  + {abstract} SetVoiceParams(voice : VoiceHandle, volume : float, pan : float, pitch : float) : void
+  + {abstract} IsPlaying(voice : VoiceHandle) : bool
+  + {abstract} StopAll() : void
+  + {abstract} PlayMusic(track : IMusicTrack&, fadeInSeconds : float, loop : bool) : void
+  + {abstract} StopMusic(fadeOutSeconds : float) : void
+  + {abstract} PauseMusic() : void
+  .. 4 more ..
+}
+interface IMusicTrack <<interface>> {
+  + {abstract} DurationSeconds() : float
+}
+interface ISoundEffect <<interface>> {
+  + {abstract} DurationSeconds() : float
+}
+interface ISynthVoice <<interface>> {
+  + {abstract} SetFrequency(hz : float) : void
+  + {abstract} SetVolume(volume : float) : void
+  + {abstract} SetPan(pan : float) : void
+  + {abstract} SetNoiseMix(mix : float) : void
+  + {abstract} SetLowPass(hz : float) : void
+  + {abstract} Start() : void
+  + {abstract} Stop() : void
+}
+class AudioEmitter <<component>> {
+  + clip : SoundHandle
+  + volume : float
+  + pitch : float
+  + range : float
+  + loop : bool
+  + playing : bool
+  + voice : VoiceHandle
+}
+class AudioListener <<component>> {
+  + active : bool
+}
+class AudioModule {
+  - m_device : unique_ptr<IAudioDevice>
+  --
+  + AudioModule(device : unique_ptr<IAudioDevice>)
+  + Name() : string_view
+  + Initialize(ctx : EngineContext&) : bool
+  + Shutdown(ctx : EngineContext&) : void
+}
+class MaMusicTrack <<backend>> {
+  + file : ByteBuffer
+  + duration : float
+  --
+  + DurationSeconds() : float
+}
+class MaSoundEffect <<backend>> {
+  + pcm : shared_ptr<vector<float>>
+  + channels : ma_uint32
+  + sampleRate : ma_uint32
+  --
+  + DurationSeconds() : float
+}
+class MaSynthVoice <<backend>> {
+  - m_source : unique_ptr<SynthSource>
+  - m_sound : ma_sound
+  - m_ok : bool
+  --
+  + MaSynthVoice(engine : ma_engine*, group : ma_sound_group*, patch : SynthPatch&)
+  + SetFrequency(hz : float) : void
+  + SetVolume(volume : float) : void
+  + SetPan(pan : float) : void
+  + SetNoiseMix(mix : float) : void
+  + SetLowPass(hz : float) : void
+  + Start() : void
+  + Stop() : void
+}
+class MiniaudioDevice <<backend>> {
+  - {static} kMaxVoices : size_t
+  - m_engine : ma_engine
+  - m_groups : array<ma_sound_group, static_cast<size_t>(AudioBus::Count)>
+  - m_voices : list<Voice>
+  - m_music : unique_ptr<MusicState>
+  - m_nextVoiceId : uint32_t
+  - m_masterVolume : float
+  - m_initialised : bool
+  --
+  + Initialize() : bool
+  + Shutdown() : void
+  + CreateSoundEffect(encoded : ByteBuffer&) : unique_ptr<ISoundEffect>
+  + CreateSoundEffectFromPcm(interleaved : span<float>, channels : int, sampleRate : int) : unique_ptr<ISoundEffect>
+  + CreateMusicTrack(encoded : ByteBuffer) : unique_ptr<IMusicTrack>
+  + CreateSynthVoice(patch : SynthPatch&) : unique_ptr<ISynthVoice>
+  + Play(sound : ISoundEffect&, params : PlayParams&) : VoiceHandle
+  + Stop(handle : VoiceHandle) : void
+  + SetVoiceParams(handle : VoiceHandle, volume : float, pan : float, pitch : float) : void
+  + IsPlaying(handle : VoiceHandle) : bool
+  + StopAll() : void
+  + PlayMusic(track : IMusicTrack&, fadeInSeconds : float, loop : bool) : void
+  + StopMusic(fadeOutSeconds : float) : void
+  + PauseMusic() : void
+  .. 4 more ..
+}
+class MusicClip <<struct>> {
+  + track : shared_ptr<IMusicTrack>
+  + isFallback : bool
+}
+class MusicClipLoader <<backend>> {
+  - m_device : IAudioDevice&
+  --
+  + MusicClipLoader(device : IAudioDevice&)
+  + AssetType() : TypeId
+  + DebugName() : string_view
+  + Extensions() : vector<string>
+  + Load(bytes : ByteBuffer&, Uri&) : shared_ptr<void>
+  + CreateFallback(Uri&) : shared_ptr<void>
+}
+class NullAudioDevice <<backend>> {
+  - m_next : uint32_t
+  --
+  + Initialize() : bool
+  + Shutdown() : void
+  + CreateSoundEffect(ByteBuffer&) : unique_ptr<ISoundEffect>
+  + CreateSoundEffectFromPcm(span<float>, int, int) : unique_ptr<ISoundEffect>
+  + CreateMusicTrack(ByteBuffer) : unique_ptr<IMusicTrack>
+  + CreateSynthVoice(SynthPatch&) : unique_ptr<ISynthVoice>
+  + Play(ISoundEffect&, PlayParams&) : VoiceHandle
+  + Stop(VoiceHandle) : void
+  + SetVoiceParams(VoiceHandle, float, float, float) : void
+  + IsPlaying(VoiceHandle) : bool
+  + StopAll() : void
+  + PlayMusic(IMusicTrack&, float, bool) : void
+  + StopMusic(float) : void
+  + PauseMusic() : void
+  .. 4 more ..
+}
+class PlayMusicEvent <<struct>> {
+  + music : MusicHandle
+  + fadeInSeconds : float
+  + loop : bool
+}
+class PlayParams <<struct>> {
+  + volume : float
+  + pan : float
+  + pitch : float
+  + loop : bool
+  + bus : AudioBus
+}
+class PlaySoundEvent <<struct>> {
+  + clip : SoundHandle
+  + position : Vec2
+  + positional : bool
+  + volume : float
+  + pitch : float
+  + bus : AudioBus
+}
+class SetBusVolumeEvent <<struct>> {
+  + bus : AudioBus
+  + volume : float
+}
+class SoundClip <<struct>> {
+  + effect : shared_ptr<ISoundEffect>
+  + isFallback : bool
+}
+class SoundClipLoader <<backend>> {
+  - m_device : IAudioDevice&
+  --
+  + SoundClipLoader(device : IAudioDevice&)
+  + AssetType() : TypeId
+  + DebugName() : string_view
+  + Extensions() : vector<string>
+  + Load(bytes : ByteBuffer&, Uri&) : shared_ptr<void>
+  + CreateFallback(Uri&) : shared_ptr<void>
+}
+class StopMusicEvent <<struct>> {
+  + fadeOutSeconds : float
+}
+class SynthPatch <<struct>> {
+  + oscA : Waveform
+  + oscB : Waveform
+  + oscBMix : float
+  + oscBRatio : float
+  + noiseMix : float
+  + frequency : float
+  + volume : float
+  + lowPassHz : float
+  + bus : AudioBus
+}
+class VoiceHandle <<struct>> {
+  + value : uint32_t
+  --
+  + IsValid() : bool
+}
+enum AudioBus <<enumeration>> {
+  Master
+  Sfx
+  Music
+  Ui
+  Count
+}
+enum Waveform <<enumeration>> {
+  Sine
+  Square
+  Saw
+  Triangle
+  Noise
+}
+}
+package "(from other packages)" {
+interface IAssetLoader <<interface>> {
+  + {abstract} AssetType() : TypeId
+  + {abstract} DebugName() : string_view
+  + {abstract} Extensions() : vector<string>
+  + {abstract} Load(bytes : ByteBuffer&, uri : Uri&) : shared_ptr<void>
+  + {abstract} CreateFallback(uri : Uri&) : shared_ptr<void>
+}
+interface IModule <<interface>> {
+  + {abstract} Name() : string_view
+  + {abstract} Initialize(ctx : EngineContext&) : bool
+  + {abstract} Shutdown(ctx : EngineContext&) : void
+  + BeginFrame(ctx : EngineContext&) : void
+  + EndFrame(ctx : EngineContext&) : void
+}
+}
+IAudioDevice ..> ISoundEffect
+IAudioDevice ..> IMusicTrack
+IAudioDevice ..> SynthPatch
+IAudioDevice ..> ISynthVoice
+IAudioDevice ..> PlayParams
+IAudioDevice ..> VoiceHandle
+AudioEmitter "1" *-- "1" VoiceHandle : voice
+AudioModule ..|> IModule
+AudioModule "1" *-- "1" IAudioDevice : m_device
+MaMusicTrack ..|> IMusicTrack
+MaSoundEffect ..|> ISoundEffect
+MaSynthVoice ..|> ISynthVoice
+MaSynthVoice ..> SynthPatch
+MiniaudioDevice ..|> IAudioDevice
+MiniaudioDevice ..> ISoundEffect
+MiniaudioDevice ..> IMusicTrack
+MiniaudioDevice ..> SynthPatch
+MiniaudioDevice ..> ISynthVoice
+MiniaudioDevice ..> PlayParams
+MiniaudioDevice ..> VoiceHandle
+MusicClip o-- "1" IMusicTrack : track
+MusicClipLoader ..|> IAssetLoader
+MusicClipLoader o-- "1" IAudioDevice : m_device
+NullAudioDevice ..|> IAudioDevice
+NullAudioDevice ..> ISoundEffect
+NullAudioDevice ..> IMusicTrack
+NullAudioDevice ..> SynthPatch
+NullAudioDevice ..> ISynthVoice
+NullAudioDevice ..> PlayParams
+NullAudioDevice ..> VoiceHandle
+SoundClip o-- "1" ISoundEffect : effect
+SoundClipLoader ..|> IAssetLoader
+SoundClipLoader o-- "1" IAudioDevice : m_device
+@enduml

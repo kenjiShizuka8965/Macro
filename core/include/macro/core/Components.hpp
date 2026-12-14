@@ -5,6 +5,7 @@
 #include <string_view>
 #include "macro/core/Ecs.hpp"
 #include "macro/core/Math.hpp"
+#include "macro/core/Math3D.hpp"
 
 namespace macro {
 
@@ -17,6 +18,16 @@ struct Transform {
 struct WorldTransform {
     Transform2D value{};
     Transform2D previous{}; ///< value at the previous fixed step, used for render interpolation
+
+    /// The pose to *draw* at: between the last two fixed steps (alpha = FrameTime::interpolation).
+    /// Everything drawn together with a sprite must use this, or it visibly jitters against it whenever
+    /// the display rate and the fixed rate differ (e.g. 60 Hz screen, 120 Hz physics).
+    Transform2D Interpolated(float alpha) const {
+        Transform2D t = value;
+        t.position = previous.position + (value.position - previous.position) * alpha;
+        t.rotation = previous.rotation + WrapAngle(value.rotation - previous.rotation) * alpha;
+        return t;
+    }
 };
 
 /// Scene hierarchy link. Children follow their parent's transform.
@@ -35,6 +46,14 @@ struct Name {
         return n;
     }
     std::string_view View() const noexcept { return text.data(); }
+};
+
+/// 3D pose in metres (right-handed, +Y up). 3D renderers and Box3D physics read and write it; 2D systems ignore it.
+struct Transform3D {
+    Vec3 position{};
+    Quat rotation{};
+    Vec3 scale{1, 1, 1};
+    Mat4 Matrix() const noexcept { return Mat4::Trs(position, rotation, scale); }
 };
 
 /// Generic tag for "remove at end of frame".

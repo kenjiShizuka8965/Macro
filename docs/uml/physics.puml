@@ -1,0 +1,222 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+title MacroEngine - Physics module
+package "physics" {
+interface IPhysicsWorld <<interface>> {
+  + {abstract} Initialize(desc : PhysicsWorldDesc&) : bool
+  + {abstract} Shutdown() : void
+  + {abstract} Step(fixedDeltaTime : float) : void
+  + {abstract} SetGravity(gravity : Vec2) : void
+  + {abstract} CreateBody(desc : BodyDesc&) : BodyId
+  + {abstract} DestroyBody(body : BodyId) : void
+  + {abstract} IsValid(body : BodyId) : bool
+  + {abstract} AddShape(body : BodyId, shape : ShapeDesc&) : ShapeId
+  + {abstract} AddChain(body : BodyId, points : span<Vec2>, loop : bool, friction : float, filter : CollisionFilter&) : ShapeId
+  + {abstract} SetShapeFriction(shape : ShapeId, friction : float) : void
+  + {abstract} GetTransform(body : BodyId) : Transform2D
+  + {abstract} SetTransform(body : BodyId, position : Vec2, angle : float) : void
+  + {abstract} GetLinearVelocity(body : BodyId) : Vec2
+  + {abstract} SetLinearVelocity(body : BodyId, velocity : Vec2) : void
+  .. 16 more ..
+}
+class BodyDesc <<struct>> {
+  + type : BodyType
+  + position : Vec2
+  + angle : float
+  + linearVelocity : Vec2
+  + angularVelocity : float
+  + linearDamping : float
+  + angularDamping : float
+  + gravityScale : float
+  + fixedRotation : bool
+  + bullet : bool
+  + entity : Entity
+}
+class BodyId <<struct>> {
+  + value : uint64_t
+  --
+  + IsValid() : bool
+}
+class Box2DPhysicsWorld <<backend>> {
+  - m_jobs : IJobSystem*
+  - m_world : b2WorldId
+  - m_subSteps : int
+  - m_entities : unordered_map<uint64_t, Entity>
+  - m_begins : vector<ContactPair>
+  - m_ends : vector<ContactPair>
+  - m_sensorBegins : vector<SensorPair>
+  - m_sensorEnds : vector<SensorPair>
+  --
+  + Initialize(desc : PhysicsWorldDesc&) : bool
+  + Shutdown() : void
+  + Step(dt : float) : void
+  + SetGravity(g : Vec2) : void
+  + CreateBody(d : BodyDesc&) : BodyId
+  + DestroyBody(body : BodyId) : void
+  + IsValid(body : BodyId) : bool
+  + AddShape(body : BodyId, s : ShapeDesc&) : ShapeId
+  + AddChain(body : BodyId, points : span<Vec2>, loop : bool, friction : float, filter : CollisionFilter&) : ShapeId
+  + SetShapeFriction(shape : ShapeId, friction : float) : void
+  + GetTransform(body : BodyId) : Transform2D
+  + SetTransform(body : BodyId, position : Vec2, angle : float) : void
+  + GetLinearVelocity(body : BodyId) : Vec2
+  + SetLinearVelocity(body : BodyId, v : Vec2) : void
+  .. 16 more ..
+}
+class CollisionEnterEvent <<struct>> {
+  + contact : ContactPair
+}
+class CollisionExitEvent <<struct>> {
+  + a : Entity
+  + b : Entity
+}
+class CollisionFilter <<struct>> {
+  + category : uint64_t
+  + mask : uint64_t
+  + group : int
+}
+class CollisionStayEvent <<struct>> {
+  + a : Entity
+  + b : Entity
+}
+class ContactPair <<struct>> {
+  + a : Entity
+  + b : Entity
+  + bodyA : BodyId
+  + bodyB : BodyId
+  + point : Vec2
+  + normal : Vec2
+  + approachSpeed : float
+}
+class PhysicsModule {
+  + {static} kStepOrder : int
+  - m_world : unique_ptr<IPhysicsWorld>
+  - m_desc : PhysicsWorldDesc
+  - m_owned : unordered_map<uint64_t, uint64_t>
+  - m_sweepGeneration : uint32_t
+  - m_seen : unordered_map<uint64_t, uint32_t>
+  - m_touching : set<pair<uint64_t, uint64_t>>
+  --
+  + PhysicsModule(world : unique_ptr<IPhysicsWorld>, desc : PhysicsWorldDesc)
+  + Name() : string_view
+  + Initialize(ctx : EngineContext&) : bool
+  + Shutdown(ctx : EngineContext&) : void
+}
+class PhysicsWorldDesc <<struct>> {
+  + gravity : Vec2
+  + subSteps : int
+  + jobs : IJobSystem*
+}
+class RayHit <<struct>> {
+  + entity : Entity
+  + body : BodyId
+  + shape : ShapeId
+  + point : Vec2
+  + normal : Vec2
+  + fraction : float
+}
+class RigidBody <<component>> {
+  + body : BodyId
+  + type : BodyType
+}
+class SensorPair <<struct>> {
+  + sensor : Entity
+  + visitor : Entity
+}
+class ShapeDesc <<struct>> {
+  + kind : ShapeKind
+  + offset : Vec2
+  + radius : float
+  + halfExtents : Vec2
+  + angle : float
+  + capsuleEnd : Vec2
+  + vertices : array<Vec2, 8>
+  + vertexCount : uint8_t
+  + density : float
+  + friction : float
+  + restitution : float
+  + isSensor : bool
+  + filter : CollisionFilter
+}
+class ShapeId <<struct>> {
+  + value : uint64_t
+  --
+  + IsValid() : bool
+}
+class TriggerEnterEvent <<struct>> {
+  + trigger : Entity
+  + other : Entity
+}
+class TriggerExitEvent <<struct>> {
+  + trigger : Entity
+  + other : Entity
+}
+enum BodyType <<enumeration>> {
+  Static
+  Kinematic
+  Dynamic
+}
+enum ShapeKind <<enumeration>> {
+  Circle
+  Box
+  Polygon
+  Capsule
+}
+}
+package "(from other packages)" {
+interface IModule <<interface>> {
+  + {abstract} Name() : string_view
+  + {abstract} Initialize(ctx : EngineContext&) : bool
+  + {abstract} Shutdown(ctx : EngineContext&) : void
+  + BeginFrame(ctx : EngineContext&) : void
+  + EndFrame(ctx : EngineContext&) : void
+}
+}
+IPhysicsWorld ..> PhysicsWorldDesc
+IPhysicsWorld ..> BodyDesc
+IPhysicsWorld ..> BodyId
+IPhysicsWorld ..> ShapeDesc
+IPhysicsWorld ..> ShapeId
+IPhysicsWorld ..> CollisionFilter
+IPhysicsWorld ..> RayHit
+IPhysicsWorld ..> ContactPair
+IPhysicsWorld ..> SensorPair
+Box2DPhysicsWorld ..|> IPhysicsWorld
+Box2DPhysicsWorld "1" *-- "*" ContactPair : m_begins
+Box2DPhysicsWorld "1" *-- "*" SensorPair : m_sensorBegins
+Box2DPhysicsWorld ..> PhysicsWorldDesc
+Box2DPhysicsWorld ..> BodyDesc
+Box2DPhysicsWorld ..> BodyId
+Box2DPhysicsWorld ..> ShapeDesc
+Box2DPhysicsWorld ..> ShapeId
+Box2DPhysicsWorld ..> CollisionFilter
+Box2DPhysicsWorld ..> RayHit
+CollisionEnterEvent "1" *-- "1" ContactPair : contact
+ContactPair "1" *-- "1" BodyId : bodyA
+PhysicsModule ..|> IModule
+PhysicsModule "1" *-- "1" IPhysicsWorld : m_world
+PhysicsModule "1" *-- "1" PhysicsWorldDesc : m_desc
+RayHit "1" *-- "1" BodyId : body
+RayHit "1" *-- "1" ShapeId : shape
+RigidBody "1" *-- "1" BodyId : body
+ShapeDesc "1" *-- "1" CollisionFilter : filter
+@enduml

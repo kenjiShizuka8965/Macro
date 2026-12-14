@@ -1,0 +1,240 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+title MacroEngine - Core: ECS, events, scheduling, services, module contract
+package "core_ecs" {
+interface IModule <<interface>> {
+  + {abstract} Name() : string_view
+  + {abstract} Initialize(ctx : EngineContext&) : bool
+  + {abstract} Shutdown(ctx : EngineContext&) : void
+  + BeginFrame(ctx : EngineContext&) : void
+  + EndFrame(ctx : EngineContext&) : void
+}
+class ComponentPool {
+  - {static} kEmpty : uint32_t
+  - m_type : TypeId
+  - m_name : string
+  - m_elementSize : size_t
+  - m_alignment : size_t
+  - m_sparse : vector<uint32_t>
+  - m_dense : vector<uint32_t>
+  - m_data : unique_ptr<byte[]>
+  - m_capacity : size_t
+  --
+  + ComponentPool(type : TypeId, name : string, elementSize : size_t, alignment : size_t)
+  + Type() : TypeId
+  + Name() : string&
+  + ElementSize() : size_t
+  + Alignment() : size_t
+  + Size() : size_t
+  + Has(entityIndex : uint32_t) : bool
+  + Emplace(entityIndex : uint32_t) : void*
+  + Get(entityIndex : uint32_t) : void*
+  + Get(entityIndex : uint32_t) : void*
+  + Remove(entityIndex : uint32_t) : bool
+  + Clear() : void
+  + EntityAt(denseIndex : size_t) : uint32_t
+  + DataAt(denseIndex : size_t) : void*
+}
+class EngineConfig <<struct>> {
+  + appName : string
+  + windowWidth : int
+  + windowHeight : int
+  + vsync : bool
+  + fullscreen : bool
+  + headless : bool
+  + fixedHz : float
+  + maxFixedStepsPerFrame : int
+  + timeScale : float
+  + seed : uint64_t
+  + gameModule : string
+  + gameDirectory : string
+  + hotReload : bool
+  + canQuit : bool
+  .. 2 more ..
+}
+class EngineContext <<struct>> {
+  + config : EngineConfig*
+  + world : World*
+  + events : EventBus*
+  + scheduler : SystemScheduler*
+  + services : ServiceRegistry*
+  + files : VirtualFileSystem*
+  + assets : AssetManager*
+  + channels : DataChannels*
+  + log : Logger*
+  + random : Random*
+  + jobs : IJobSystem*
+  + time : FrameTime*
+  + owner : OwnerId
+  --
+  + WithOwner(newOwner : OwnerId) : EngineContext
+}
+class Entity <<struct>> {
+  + {static} kInvalidIndex : uint32_t
+  + index : uint32_t
+  + generation : uint32_t
+  --
+  + IsValid() : bool
+  + Packed() : uint64_t
+  + {static} FromPacked(v : uint64_t) : Entity
+}
+class EventBus {
+  - m_handlers : unordered_map<TypeId, vector<Entry>>
+  - m_queue : vector<Queued>
+  - m_nextId : uint64_t
+  - m_dispatchDepth : int
+  - m_needsCompact : bool
+  --
+  + Subscribe<T>(handler : F&&, owner : OwnerId) : SubscriptionId
+  + Publish<T>(event : E&) : void
+  + Enqueue<T>(event : E) : void
+  + Unsubscribe(id : SubscriptionId) : void
+  + UnsubscribeOwner(owner : OwnerId) : void
+  + Flush() : void
+  + DiscardQueued() : void
+  + QueuedCount() : size_t
+  + HandlerCount() : size_t
+}
+class FrameTime <<struct>> {
+  + elapsed : double
+  + deltaTime : float
+  + unscaledDeltaTime : float
+  + fixedDeltaTime : float
+  + interpolation : float
+  + frame : uint64_t
+  + fixedStep : uint64_t
+}
+class GameModuleApi <<struct>> {
+  + abiVersion : uint32_t
+  + name : char*
+  + layoutHash : uint64_t
+  + onLoad : bool (*)(EngineContext*, bool)
+  + onUnload : void (*)(EngineContext*, bool)
+  + onReset : void (*)(EngineContext*, uint64_t)
+}
+class Name <<component>> {
+  + text : array<char, 32>
+  --
+  + {static} From(s : string_view) : Name
+  + View() : string_view
+}
+class Parent <<component>> {
+  + entity : Entity
+}
+class PendingDestroy <<component>> {
+}
+class ScopedSubscription {
+  - m_bus : EventBus*
+  - m_id : SubscriptionId
+  --
+  + ScopedSubscription()
+  + ScopedSubscription(bus : EventBus&, id : SubscriptionId)
+  + ScopedSubscription(o : ScopedSubscription&&)
+  + Reset() : void
+}
+class ServiceRegistry {
+  - m_services : unordered_map<TypeId, Entry>
+  --
+  + Provide<T>(service : Interface*, owner : OwnerId) : void
+  + Get<T>() : Interface*
+  + Has<T>() : bool
+  + Revoke<T>() : void
+  + RevokeOwner(owner : OwnerId) : void
+}
+class SubscriptionId {
+  - m_value : uint64_t
+  --
+  + SubscriptionId()
+  + SubscriptionId(v : uint64_t)
+  + Value() : uint64_t
+  + IsValid() : bool
+}
+class SystemId <<struct>> {
+  + value : uint32_t
+}
+class SystemScheduler {
+  - m_runList : vector<pair<SystemId, shared_ptr<SystemFn>>>
+  - m_systems : vector<Entry>
+  - m_nextId : uint32_t
+  - m_dirtyOrder : bool
+  --
+  + Add(name : string, phase : Phase, fn : SystemFn, owner : OwnerId, order : int) : SystemId
+  + Remove(id : SystemId) : void
+  + RemoveOwner(owner : OwnerId) : void
+  + Run(phase : Phase, world : World&, time : FrameTime&) : void
+  + SetEnabled(id : SystemId, enabled : bool) : void
+  + List() : vector<Info>
+}
+class Transform <<component>> {
+  + local : Transform2D
+}
+class World {
+  - m_generations : vector<uint32_t>
+  - m_alive : vector<uint8_t>
+  - m_freeList : vector<uint32_t>
+  - m_pendingDestroy : vector<Entity>
+  - m_pools : unordered_map<TypeId, unique_ptr<ComponentPool>>
+  - m_resourceEntity : Entity
+  - m_aliveCount : size_t
+  --
+  + World()
+  + World(World&)
+  + Create() : Entity
+  + Destroy(e : Entity) : void
+  + DestroyDeferred(e : Entity) : void
+  + FlushDestroyed() : void
+  + IsAlive(e : Entity) : bool
+  + AliveCount() : size_t
+  + Clear() : void
+  + Add<T>(e : Entity, value : T&) : T&
+  + Get<T>(e : Entity) : T*
+  + Has<T>(e : Entity) : bool
+  + Remove<T>(e : Entity) : bool
+  + Each<T>(fn : Fn&&) : void
+  .. 6 more ..
+}
+class WorldResetEvent <<struct>> {
+}
+class WorldTransform <<component>> {
+  + value : Transform2D
+  + previous : Transform2D
+  --
+  + Interpolated(alpha : float) : Transform2D
+}
+enum Phase <<enumeration>> {
+  Input
+  FixedUpdate
+  Update
+  LateUpdate
+  Render
+  Count
+}
+}
+EngineContext o-- "1" EngineConfig : config
+EngineContext o-- "1" World : world
+EngineContext o-- "1" EventBus : events
+EngineContext o-- "1" SystemScheduler : scheduler
+EngineContext o-- "1" ServiceRegistry : services
+ScopedSubscription o-- "1" EventBus : m_bus
+ScopedSubscription "1" *-- "1" SubscriptionId : m_id
+World "1" *-- "*" ComponentPool : m_pools
+@enduml

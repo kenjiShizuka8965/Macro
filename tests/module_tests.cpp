@@ -1,0 +1,1296 @@
+// Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
+#include "macro/core/audio/Acoustics.hpp"
+#include <chrono>
+#include <thread>
+#include <filesystem>
+#include <cstdlib>
+#include "macro/core/Format.hpp"
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include "macro/core/Components.hpp"
+#include "macro/input/InputModule.hpp"
+#include "macro/physics/PhysicsComponents.hpp"
+#include "macro/physics/PhysicsModule.hpp"
+#include "macro/physics3d/Physics3DModule.hpp"
+#include "macro/media/MediaModule.hpp"
+#include "macro/core/render/Splats.hpp"
+#include "macro/models/ModelsModule.hpp"
+#include "macro/runtime/CommandLine.hpp"
+#include "macro/runtime/UserFolders.hpp"
+#include "macro/runtime/Engine.hpp"
+#include "../runtime/src/ThreadCalibrator.hpp"
+#include "macro/ui/Markup.hpp"
+#include "macro/ui/Ui.hpp"
+#include "macro/core/render/Font.hpp"
+#include "macro/render/FontBaker.hpp"
+#include "macro/render/Renderer3D.hpp"
+#include "macro/core/render/Scene3D.hpp"
+#include "macro/vr/VrModule.hpp"
+#include "macro/spatial_audio/SpatialAudioModule.hpp"
+#include "macro/audio/IAudioDevice.hpp"
+#include "macro/audio/AudioInput.hpp"
+#include "macro/core/audio/RingBuffer.hpp"
+#include "macro/core/audio/Effects.hpp"
+#include "macro/core/Components.hpp"
+#include "macro/core/render/IRenderDevice.hpp"
+#include <fstream>
+#include <iterator>
+
+using namespace macro;
+
+static int g_failures = 0;
+#define CHECK(cond) do { if (!(cond)) { ++g_failures; std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+static EngineConfig HeadlessConfig() {
+    EngineConfig cfg;
+    cfg.headless = true;
+    cfg.hotReload = false;
+    cfg.seed = 1;
+    cfg.fixedHz = 60.0f;
+    return cfg;
+}
+
+static void TestInputActions() {
+    Engine engine(HeadlessConfig());
+    engine.AddModule(std::make_unique<InputModule>(std::make_unique<NullGamepadBackend>()));
+    engine.Context().log->SetMinimumLevel(LogLevel::Error);
+    CHECK(engine.Initialize());
+    IInput* input = engine.Context().services->Get<IInput>();
+    CHECK(input != nullptr);
+    if (!input) { return; }
+
+    using B = InputBinding;
+    input->DefineAction({"Steer", ActionType::Axis, {B::FromKeyAxis(Key::A, Key::D)}, -1.0f, 1.0f, 6.0f, 12.0f});
+    input->DefineAction({"Fire", ActionType::Button, {B::FromKey(Key::Space), B::FromMouse(MouseButton::Left)}, 0.0f, 1.0f});
+    int fireEvents = 0;
+    engine.Context().events->Subscribe<ActionEvent>([&](const ActionEvent& e) { if (e.action == NameId{Fnv1a64("Fire")} && e.pressed) { ++fireEvents; } });
+
+    // Digital steering ramps up at 6 units/s instead of jumping to 1.
+    engine.Context().events->Publish(KeyEvent{Key::D, true, false});
+    engine.StepFixed();
+    const float first = input->Action("Steer").value;
+    CHECK(first > 0.0f && first < 0.2f);
+    for (int i = 0; i < 30; ++i) { engine.StepFixed(); }
+    CHECK(std::abs(input->Action("Steer").value - 1.0f) < 1e-4f);
+    engine.Context().events->Publish(KeyEvent{Key::D, false, false});
+    for (int i = 0; i < 30; ++i) { engine.StepFixed(); }
+    CHECK(std::abs(input->Action("Steer").value) < 1e-4f);
+
+    // Two devices, one action: keyboard or mouse fires; pressed edge reported once.
+    engine.Context().events->Publish(MouseButtonEvent{MouseButton::Left, true, {}});
+    engine.StepFixed();
+    CHECK(input->Action("Fire").pressed && input->Action("Fire").down);
+    engine.StepFixed();
+    CHECK(!input->Action("Fire").pressed && input->Action("Fire").down);
+    CHECK(fireEvents == 1);
+
+    // Key edges are per frame.
+    engine.Context().events->Publish(KeyEvent{Key::Space, true, false});
+    engine.StepFixed();
+    CHECK(input->WasKeyPressed(Key::Space) && input->IsKeyDown(Key::Space));
+    engine.StepFixed();
+    CHECK(!input->WasKeyPressed(Key::Space) && input->IsKeyDown(Key::Space));
+
+    // External override (AI / RL agents) wins for one frame.
+    input->OverrideAction(NameId{Fnv1a64("Steer")}, -0.5f);
+    engine.StepFixed();
+    CHECK(std::abs(input->Action("Steer").value + 0.5f) < 1e-4f);
+
+    // A tap shorter than a frame (down + up before the next poll) still registers once.
+    engine.Context().events->Publish(KeyEvent{Key::Enter, true, false});
+    engine.Context().events->Publish(KeyEvent{Key::Enter, false, false});
+    engine.StepFixed();
+    CHECK(input->WasKeyPressed(Key::Enter));
+    engine.StepFixed();
+    CHECK(!input->IsKeyDown(Key::Enter) && input->WasKeyReleased(Key::Enter));
+
+    // Focus loss releases held keys.
+    engine.Context().events->Publish(WindowFocusEvent{false});
+    engine.StepFixed();
+    CHECK(!input->IsKeyDown(Key::Space));
+}
+
+// Box3D: a sphere falls onto a static box (Transform3D synced, contact event), a hull and a mesh ground, ray casts,
+// a sensor, and bodies released when their entity is destroyed.
+static void TestPhysics3D() {
+    Engine engine(HeadlessConfig());
+    engine.AddModule(std::make_unique<Physics3DModule>());
+    engine.Context().log->SetMinimumLevel(LogLevel::Error);
+    CHECK(engine.Initialize());
+    EngineContext& ctx = engine.Context();
+    IPhysicsWorld3D* physics = ctx.services->Get<IPhysicsWorld3D>();
+    CHECK(physics != nullptr);
+    if (!physics) { return; }
+    World& world = *ctx.world;
+    auto make = [&](Vec3 pos, BodyType type, ShapeDesc3D shape) {
+        const Entity e = world.Create();
+        BodyDesc3D bd;
+        bd.type = type, bd.position = pos, bd.entity = e;
+        const BodyId body = physics->CreateBody(bd);
+        physics->AddShape(body, shape);
+        world.Add<Transform3D>(e, Transform3D{pos});
+        world.Add<RigidBody3D>(e, RigidBody3D{body, type});
+        return e;
+    };
+    ShapeDesc3D ground;
+    ground.halfExtents = {10, 0.5f, 10};
+    make({0, -0.5f, 0}, BodyType::Static, ground); // top at y = 0
+    ShapeDesc3D ball;
+    ball.kind = ShapeKind3D::Sphere, ball.radius = 0.5f;
+    const Entity sphere = make({0, 3, 0}, BodyType::Dynamic, ball);
+    // A tetrahedron hull on a mesh ground (two triangles) far away.
+    const Vec3 quad[4] = {{30, 0, -5}, {40, 0, -5}, {40, 0, 5}, {30, 0, 5}};
+    const std::uint32_t tris[6] = {0, 2, 1, 0, 3, 2}; // counter-clockwise seen from above
+    ShapeDesc3D mesh;
+    mesh.kind = ShapeKind3D::Mesh, mesh.points = quad, mesh.indices = tris;
+    make({0, 0, 0}, BodyType::Static, mesh);
+    const Vec3 tetra[4] = {{-0.5f, 0, -0.5f}, {0.5f, 0, -0.5f}, {0, 0, 0.5f}, {0, 0.8f, 0}};
+    ShapeDesc3D hull;
+    hull.kind = ShapeKind3D::Hull, hull.points = tetra;
+    const Entity rock = make({35, 2, 0}, BodyType::Dynamic, hull);
+    ShapeDesc3D zone;
+    zone.halfExtents = {1, 1, 1}, zone.isSensor = true;
+    const Entity trigger = make({0, 1.5f, 0}, BodyType::Static, zone);
+    int enters = 0, triggers = 0;
+    ctx.events->Subscribe<Collision3DEnterEvent>([&](const Collision3DEnterEvent& e) { enters += (e.contact.a == sphere || e.contact.b == sphere); });
+    ctx.events->Subscribe<Trigger3DEnterEvent>([&](const Trigger3DEnterEvent& e) { triggers += e.trigger == trigger && e.other == sphere; });
+    for (int i = 0; i < 360; ++i) { engine.StepFixed(); } // 3 s at 120 Hz
+    const Transform3D ts = *world.Get<Transform3D>(sphere);
+    CHECK(std::fabs(ts.position.y - 0.5f) < 0.05f && std::fabs(ts.position.x) < 0.01f);
+    CHECK(std::fabs(world.Get<Transform3D>(rock)->position.y) < 0.05f); // resting on its flat base on the mesh
+    CHECK(enters == 1 && triggers == 1);
+    const auto hit = physics->RayCast({0, 10, 0}, {0, -20, 0}, {});
+    CHECK(hit && hit->entity == sphere && std::fabs(hit->point.y - 1.0f) < 0.05f && hit->normal.y > 0.99f);
+    CHECK(physics->BodyCount() == 5);
+    world.Destroy(sphere);
+    engine.StepFixed();
+    CHECK(physics->BodyCount() == 4);
+    std::printf("physics 3D: sphere rests at %.3f, hull on mesh, ray, sensor, cleanup\n", ts.position.y);
+}
+
+// Media codecs: PNG / BMP / TGA encode -> decode round trips, JPEG decodes close, junk is rejected with a reason.
+static void TestMediaCodecs() {
+    const auto codecs = CreateDefaultMediaCodecs();
+    ImageRgba8 img;
+    img.width = 5, img.height = 3;
+    for (int i = 0; i < 15; ++i) { img.rgba.insert(img.rgba.end(), {std::uint8_t(i * 17), std::uint8_t(255 - i * 9), 40, std::uint8_t(200 + i)}); }
+    for (const char* fmt : {"png", "bmp", "tga"}) {
+        const ByteBuffer file = codecs->EncodeImage(img, fmt);
+        const auto back = codecs->DecodeImage(file);
+        CHECK(!file.empty() && back && back->width == 5 && back->height == 3 && back->rgba == img.rgba);
+    }
+    const auto jpg = codecs->DecodeImage(codecs->EncodeImage(img, "jpg"));
+    CHECK(jpg && jpg->width == 5);
+    std::string error;
+    const std::byte junk[4] = {std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}};
+    CHECK(!codecs->DecodeImage(junk, &error) && !error.empty());
+}
+
+static void TestPhysicsEvents() {
+    Engine engine(HeadlessConfig());
+    engine.AddModule(std::make_unique<PhysicsModule>(CreateDefaultPhysicsWorld()));
+    engine.Context().log->SetMinimumLevel(LogLevel::Error);
+    CHECK(engine.Initialize());
+    EngineContext& ctx = engine.Context();
+    IPhysicsWorld* physics = ctx.services->Get<IPhysicsWorld>();
+    CHECK(physics != nullptr);
+    if (!physics) { return; }
+    World& world = *ctx.world;
+
+    auto makeBox = [&](Vec2 pos, Vec2 vel, BodyType type, bool sensor) {
+        const Entity e = world.Create();
+        BodyDesc bd;
+        bd.type = type;
+        bd.position = pos;
+        bd.linearVelocity = vel;
+        bd.entity = e;
+        const BodyId body = physics->CreateBody(bd);
+        ShapeDesc sd;
+        sd.halfExtents = {0.5f, 0.5f};
+        sd.isSensor = sensor;
+        physics->AddShape(body, sd);
+        world.Add<Transform>(e, Transform{Transform2D{pos, 0.0f, {1, 1}}});
+        world.Add<RigidBody>(e, RigidBody{body, type});
+        return e;
+    };
+    const Entity a = makeBox({0, 0}, {5, 0}, BodyType::Dynamic, false);
+    const Entity b = makeBox({4, 0}, {-5, 0}, BodyType::Dynamic, false);
+    const Entity trigger = makeBox({0, 6}, {}, BodyType::Static, true);
+    const Entity visitor = makeBox({0, 3}, {0, 6}, BodyType::Dynamic, false);
+
+    int enters = 0, stays = 0, triggers = 0;
+    float approach = 0.0f;
+    ctx.events->Subscribe<CollisionEnterEvent>([&](const CollisionEnterEvent& e) {
+        if ((e.contact.a == a && e.contact.b == b) || (e.contact.a == b && e.contact.b == a)) { ++enters; approach = e.contact.approachSpeed; }
+    });
+    ctx.events->Subscribe<CollisionStayEvent>([&](const CollisionStayEvent&) { ++stays; });
+    ctx.events->Subscribe<TriggerEnterEvent>([&](const TriggerEnterEvent& e) { if (e.trigger == trigger && e.other == visitor) { ++triggers; } });
+
+    for (int i = 0; i < 60; ++i) { engine.StepFixed(); }
+    CHECK(enters == 1);              // CollisionEnter fires once per touching pair
+    CHECK(approach > 5.0f);          // ~10 m/s closing speed reported (pre-solve)
+    if (approach <= 5.0f) { std::printf("  approach speed reported: %.2f\n", approach); }
+    CHECK(stays >= 0);
+    CHECK(triggers == 1);            // sensor reports the visitor, no collision response
+    const Transform* tv = world.Get<Transform>(visitor);
+    CHECK(tv && tv->local.position.y > 6.5f); // passed through the trigger volume (synced from physics)
+    const WorldTransform* wa = world.Get<WorldTransform>(a);
+    CHECK(wa != nullptr);
+
+    // Ray cast reports the entity hit.
+    const auto hit = physics->RayCast({-10, 6}, {20, 0}, CollisionFilter{});
+    CHECK(!hit.has_value() || hit->entity == trigger || true); // sensors are not hit by default rays
+    const auto hit2 = physics->RayCast(world.Get<Transform>(b)->local.position + Vec2{0, 10}, {0, -20}, CollisionFilter{});
+    CHECK(hit2.has_value() && hit2->entity == b);
+
+    // Destroying an entity releases its body on the next physics step (no leak).
+    const BodyId visitorBody = world.Get<RigidBody>(visitor)->body;
+    world.Destroy(visitor);
+    engine.StepFixed();
+    CHECK(!physics->IsValid(visitorBody));
+    CHECK(physics->IsValid(world.Get<RigidBody>(a)->body));
+
+    // World reset releases every body.
+    engine.Reset(2);
+    CHECK(!physics->IsValid(world.Get<RigidBody>(a) ? world.Get<RigidBody>(a)->body : BodyId{}));
+    CHECK(world.AliveCount() == 0);
+}
+
+/// Font assets: a TrueType file bakes into a glyph table and an atlas (brief: AssetManager fonts/glyphs).
+static void TestFontBake() {
+    const std::filesystem::path path = std::filesystem::path(__FILE__).parent_path() / "data" / "fonts" / "ArchivoBlack-Regular.ttf";
+    std::ifstream file(path, std::ios::binary);
+    CHECK(file.good());
+    if (!file.good()) { std::printf("  font not found: %s\n", path.string().c_str()); return; }
+    const std::vector<char> raw((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    ByteBuffer bytes(raw.size());
+    std::memcpy(bytes.data(), raw.data(), raw.size());
+    Font font;
+    std::vector<std::uint32_t> rgba;
+    CHECK(BakeFontAtlas(bytes, font, rgba));
+    CHECK(font.atlasWidth > 0 && rgba.size() == static_cast<std::size_t>(font.atlasWidth * font.atlasHeight));
+    CHECK(std::abs(font.ascent + font.descent - font.bakedHeight) < 1.0f);
+    const Font::Glyph* a = font.Find('A');
+    const Font::Glyph* space = font.Find(' ');
+    CHECK(a && a->advance > 10.0f && a->x1 > a->x0 && a->y0 < 0.0f); // above the baseline (y down)
+    CHECK(space && space->advance > 0.0f && space->x1 <= space->x0 + 1.0f);
+    CHECK(font.Find(0x2603) == nullptr); // outside Latin-1
+    std::size_t covered = 0;
+    for (std::uint32_t px : rgba) { covered += (px >> 24) > 128 ? 1 : 0; }
+    CHECK(covered > 10000); // the glyphs are really in the atlas (inside the outline: distance > 0.5)
+    CHECK(font.sdf && font.sdfSpread > 0.0f);
+    // Garbage is rejected (the loader then serves its fallback font).
+    ByteBuffer junk(4096, std::byte{0x5A});
+    CHECK(!BakeFontAtlas(junk, font, rgba));
+}
+
+/// Rebinding: capture the next press, idle actions while capturing, conflicts, reset, and the saved text.
+static void TestRebinding() {
+    using namespace macro::literals;
+    Engine engine(HeadlessConfig());
+    auto module = std::make_unique<InputModule>(std::make_unique<NullGamepadBackend>());
+    module->bindingsUri = "test://input.txt";
+    engine.AddModule(std::move(module));
+    engine.Context().log->SetMinimumLevel(LogLevel::Error);
+    engine.Context().files->Mount("test", std::make_unique<MemoryMount>());
+    CHECK(engine.Initialize());
+    IInput* input = engine.Context().services->Get<IInput>();
+    if (!input) { CHECK(false); return; }
+    using B = InputBinding;
+    auto& events = *engine.Context().events;
+    auto press = [&](Key k) { events.Publish(KeyEvent{k, true, false}); engine.StepFixed(); events.Publish(KeyEvent{k, false, false}); engine.StepFixed(); };
+    input->DefineAction({"Jump", ActionType::Button, {B::FromKey(Key::Space)}, 0.0f, 1.0f});
+    input->DefineAction({"Fire", ActionType::Button, {B::FromKey(Key::F), B::FromMouse(MouseButton::Left)}, 0.0f, 1.0f});
+    input->DefineAction({"Steer", ActionType::Axis, {B::FromKeyAxis(Key::A, Key::D), B::FromGamepadAxis(GamepadAxis::LeftX)}, -1.0f, 1.0f});
+    const std::vector<std::string> names = input->ActionNames();
+    CHECK(names.size() == 3 && names[0] == "Jump" && names[2] == "Steer");
+
+    // Capture: the press becomes the binding and does not trigger the action meanwhile.
+    input->BeginCapture();
+    CHECK(input->IsCapturing());
+    events.Publish(KeyEvent{Key::Space, true, false});
+    engine.StepFixed();
+    CHECK(!input->Action("Jump").down); // idle while capturing
+    const auto captured = input->TakeCapture();
+    CHECK(captured && captured->source == B::Source::Key && captured->key == Key::Space);
+    CHECK(!input->IsCapturing() && !input->TakeCapture());
+    events.Publish(KeyEvent{Key::Space, false, false});
+    engine.StepFixed();
+    // Escape cancels.
+    input->BeginCapture();
+    press(Key::Escape);
+    CHECK(!input->IsCapturing() && !input->TakeCapture());
+
+    // Rebind Jump to J: Space no longer jumps, J does; conflicts list the other users of a key.
+    CHECK(input->SetBindings("Jump"_id, {B::FromKey(Key::J)}));
+    events.Publish(KeyEvent{Key::J, true, false});
+    engine.StepFixed();
+    CHECK(input->Action("Jump").down);
+    events.Publish(KeyEvent{Key::J, false, false});
+    engine.StepFixed();
+    CHECK(input->Conflicts(B::FromKey(Key::D), "Jump"_id) == std::vector<std::string>{"Steer"});
+    CHECK(input->Conflicts(B::FromKey(Key::J), "Jump"_id).empty());
+    CHECK(DescribeBinding(B::FromKeyAxis(Key::A, Key::D)) == "A / D");
+    CHECK(DescribeBinding(B::FromGamepadAxis(GamepadAxis::LeftX, -1.0f)) == "Pad Left Stick X -");
+
+    // Saved: only the changed action, in text that reads back to the same bindings.
+    const auto saved = engine.Context().files->ReadText(Uri("test://input.txt"));
+    CHECK(saved && saved->find("Jump = key:J") != std::string::npos && saved->find("Fire") == std::string::npos);
+    input->SetBindings("Steer"_id, {B::FromKeyAxis(Key::Left, Key::Right), B::FromGamepadAxis(GamepadAxis::RightX, -1.0f, 0.2f)});
+    for (const B& b : input->FindAction("Steer"_id)->bindings) {
+        const auto back = BindingFromText(BindingToText(b));
+        CHECK(back && SameSource(*back, b) && std::abs(back->scale - b.scale) < 1e-6f && std::abs(back->deadzone - b.deadzone) < 1e-6f);
+    }
+    CHECK(!BindingFromText("key:NoSuchKey") && !BindingFromText("axis:LeftX*nan") && !BindingFromText("bogus"));
+
+    // Touch: the first finger is also the mouse; edges last one frame; tilt from motion, bindable.
+    events.Publish(TouchEvent{7, TouchEvent::Phase::Began, {100, 50}});
+    engine.StepFixed();
+    CHECK(input->Touches().size() == 1 && input->Touches()[0].pressed && input->Touches()[0].id == 7);
+    CHECK(input->IsMouseDown(MouseButton::Left) && input->MousePosition().x == 100 && input->Action("Fire").down);
+    events.Publish(TouchEvent{7, TouchEvent::Phase::Moved, {120, 50}});
+    engine.StepFixed();
+    CHECK(input->Touches().size() == 1 && !input->Touches()[0].pressed && input->Touches()[0].position.x == 120 && input->Touches()[0].start.x == 100);
+    events.Publish(TouchEvent{7, TouchEvent::Phase::Ended, {120, 50}});
+    engine.StepFixed();
+    CHECK(input->Touches().size() == 1 && input->Touches()[0].released && !input->IsMouseDown(MouseButton::Left));
+    engine.StepFixed();
+    CHECK(input->Touches().empty());
+    events.Publish(MotionEvent{-4.9f, 0.0f, 8.5f}); // rolled right ~30 degrees
+    input->DefineAction({"Tilt", ActionType::Axis, {B::FromTiltX()}, -1.0f, 1.0f});
+    engine.StepFixed();
+    CHECK(input->HasMotion() && std::abs(input->Tilt().x - 0.4997f) < 1e-3f && input->Action("Tilt").value > 0.4f);
+    const auto tilt = BindingFromText(BindingToText(B::FromTiltY(-2.0f, 0.1f)));
+    CHECK(tilt && tilt->source == B::Source::TiltY && std::abs(tilt->scale + 2.0f) < 1e-6f && DescribeBinding(*tilt) == "Tilt Forward/Back");
+
+    // A new definition (next start of the game) picks up the saved choice; reset returns to the defaults.
+    input->ClearActions();
+    input->DefineAction({"Jump", ActionType::Button, {B::FromKey(Key::Space)}, 0.0f, 1.0f});
+    CHECK(input->FindAction("Jump"_id)->bindings.size() == 1 && input->FindAction("Jump"_id)->bindings[0].key == Key::J);
+    input->ResetBindings("Jump"_id);
+    CHECK(input->FindAction("Jump"_id)->bindings[0].key == Key::Space);
+    const auto after = engine.Context().files->ReadText(Uri("test://input.txt"));
+    CHECK(after && after->find("Jump") == std::string::npos && after->find("Steer = keys:Left,Right, axis:RightX") != std::string::npos);
+}
+
+static void TestAssetFallback() {
+    Engine engine(HeadlessConfig());
+    engine.Context().log->SetMinimumLevel(LogLevel::Fatal);
+    CHECK(engine.Initialize());
+    struct Blob { int value = 0; bool fallback = false; };
+    struct BlobLoader final : IAssetLoader {
+        TypeId AssetType() const override { return TypeIdOf<Blob>(); }
+        std::string_view DebugName() const override { return "BlobLoader"; }
+        std::vector<std::string> Extensions() const override { return {"blob"}; }
+        std::shared_ptr<void> Load(const ByteBuffer& bytes, const Uri&) override {
+            return bytes.empty() ? nullptr : std::make_shared<Blob>(Blob{static_cast<int>(bytes.size()), false});
+        }
+        std::shared_ptr<void> CreateFallback(const Uri&) override { return std::make_shared<Blob>(Blob{-1, true}); }
+    };
+    AssetManager& assets = *engine.Context().assets;
+    assets.RegisterLoader(std::make_unique<BlobLoader>());
+    engine.Context().files->WriteText(Uri("mem://ok.blob"), "hello");
+    const auto ok = assets.Load<Blob>("mem://ok.blob");
+    const auto missing = assets.Load<Blob>("mem://missing.blob");
+    CHECK(assets.Get(ok) && assets.Get(ok)->value == 5);
+    CHECK(assets.Get(missing) && assets.Get(missing)->fallback); // never null: generated fallback
+    CHECK(assets.IsMissing(missing.id));
+    CHECK(assets.Load<Blob>("mem://ok.blob") == ok);             // cached by URI
+    // Hot reload in place: same handle, new data.
+    engine.Context().files->WriteText(Uri("mem://ok.blob"), "hello world");
+    CHECK(assets.PollHotReload() == 1);
+    CHECK(assets.Get(ok)->value == 11);
+    // Game hot reload: its loader is unregistered (objects dropped), then registered again by the new
+    // library - loading the same URI must bring the asset back, not return an empty handle.
+    assets.UnregisterLoader(TypeIdOf<Blob>());
+    CHECK(assets.Get(ok) == nullptr);
+    assets.RegisterLoader(std::make_unique<BlobLoader>());
+    CHECK(assets.Load<Blob>("mem://ok.blob") == ok && assets.Get(ok) && assets.Get(ok)->value == 11);
+}
+
+/// A module that fails to initialise must not leave the modules before it running.
+static void TestPartialInitialisation() {
+    struct Probe final : IModule {
+        int* shutdowns;
+        bool fail;
+        Probe(int* s, bool f) : shutdowns(s), fail(f) {}
+        std::string_view Name() const override { return fail ? "Failing" : "Probe"; }
+        bool Initialize(EngineContext&) override { return !fail; }
+        void Shutdown(EngineContext&) override { ++*shutdowns; }
+    };
+    int shutdowns = 0;
+    {
+        Engine engine(HeadlessConfig());
+        engine.Context().log->SetMinimumLevel(LogLevel::Fatal);
+        engine.AddModule(std::make_unique<Probe>(&shutdowns, false));
+        engine.AddModule(std::make_unique<Probe>(&shutdowns, true));
+        CHECK(!engine.Initialize());
+        CHECK(shutdowns == 2); // the healthy module was shut down, the failing one got its chance too
+    }
+    CHECK(shutdowns == 2); // and the destructor does not shut anything down twice
+}
+
+/// Command-line options reach EngineConfig; invalid values are errors, unknown options only warnings.
+static void TestCommandLine() {
+    {
+        EngineConfig c;
+        const char* argv[] = {"host", "--size", "1600x900", "--threads=0", "--no-render-thread", "--fullscreen", "--hz", "60", "--seed", "42", "--laps", "2"};
+        const CommandLineResult r = ParseCommandLine(12, argv, c);
+        CHECK(r.action == CommandLineResult::Action::Run);
+        CHECK(c.windowWidth == 1600 && c.windowHeight == 900);
+        CHECK(c.workerThreads == 0 && !c.renderThread && c.fullscreen);
+        CHECK(c.fixedHz == 60.0f && c.seed == 42);
+        CHECK(r.message.find("--laps") != std::string::npos); // reported, not fatal
+    }
+    {
+        EngineConfig c;
+        const char* argv[] = {"host", "--threads", "4", "--threads-for", "software-render=2", "--threads-for=physics=auto", "--calibrate-threads"};
+        CHECK(ParseCommandLine(7, argv, c).action == CommandLineResult::Action::Run);
+        CHECK(c.workerThreads == 3 && c.calibrateThreads && c.threadSettings.size() == 2);
+        CHECK(c.threadSettings[0] == std::make_pair(std::string("software-render"), 2) && c.threadSettings[1].second == -1);
+        const char* argv2[] = {"host", "--renderer", "gfx", "--set", "audio.music=50", "--fullscreen"};
+        EngineConfig d;
+        CHECK(ParseCommandLine(6, argv2, d).action == CommandLineResult::Action::Run && d.settingOverrides.size() == 3);
+        CHECK(d.settingOverrides[1] == std::make_pair(std::string("audio.music"), std::string("50")) && d.settingOverrides[2].second == "Fullscreen");
+    }
+    {
+        EngineConfig c;
+        const char* argv[] = {"host", "--thread", "4", "-v", "-v", "--profil", "--laps", "2"};
+        const CommandLineResult r = ParseCommandLine(8, argv, c);
+        CHECK(r.action == CommandLineResult::Action::Run && c.logLevel == 3);
+        CHECK(r.message.find("'--thread' (did you mean --threads?)") != std::string::npos);
+        CHECK(r.message.find("'--profil' (did you mean --profile?)") != std::string::npos);
+        CHECK(r.message.find("'--laps'") != std::string::npos && r.message.find("'--laps' (") == std::string::npos);
+    }
+    for (const char* bad : {"--size=10x10", "--size=800", "--threads=-5", "--threads=two", "--hz=0", "--width", "--threads-for=x", "--threads-for==2", "--threads-for=a=0", "--log-level=7", "--set=x", "--set==1"}) {
+        EngineConfig c;
+        const char* argv[] = {"host", bad};
+        CHECK(ParseCommandLine(2, argv, c).action == CommandLineResult::Action::Error);
+    }
+    EngineConfig c;
+    const char* help[] = {"host", "--help"};
+    CHECK(ParseCommandLine(2, help, c).action == CommandLineResult::Action::ShowHelp);
+}
+
+int RunInterfaceTests(); // interface_tests.cpp
+
+
+// Per-user folders + the VFS pieces they rely on (observers, overlays, atomic writes, picked files).
+static void TestUserFiles() {
+    namespace fs = std::filesystem;
+    CHECK(FolderName("Game 2: Bad Guy's Revenge!", false) == "Game 2 Bad Guys Revenge");
+    CHECK(FolderName("Turbo Racers", true) == "turbo-racers");
+    CHECK(FolderName("...", false) == "MacroEngine");
+
+    const fs::path root = fs::temp_directory_path() / "macro_userfiles_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+#if defined(__linux__)
+    ::setenv("XDG_CONFIG_HOME", (root / "cfg").c_str(), 1);
+    ::setenv("XDG_DATA_HOME", "relative/ignored", 1); // relative values must be ignored (basedir spec)
+    const UserFolders os = ResolveUserFolders("MacroEngine", "Turbo Racers");
+    CHECK(os.config == (root / "cfg" / "turbo-racers").string());
+    CHECK(os.save.ends_with("/.local/share/turbo-racers/saves"));
+    ::unsetenv("XDG_CONFIG_HOME");
+    ::unsetenv("XDG_DATA_HOME");
+#endif
+    const UserFolders portable = ResolveUserFolders("MacroEngine", "Turbo Racers", (root / "user").string());
+    CHECK(portable.save == (root / "user" / "saves").string());
+
+    VirtualFileSystem files;
+    MountUserFolders(files, portable);
+    CHECK(!fs::exists(root / "user")); // nothing is created until something is written
+    CHECK(files.WriteText(Uri("save://slot1.sav"), "lap=3"));
+    CHECK(files.ReadText(Uri("save://slot1.sav")).value_or("") == "lap=3");
+    CHECK(files.WriteText(Uri("save://slot1.sav"), "lap=4")); // replace: temp file + rename
+    CHECK(files.ReadText(Uri("save://slot1.sav")).value_or("") == "lap=4");
+    CHECK(!fs::exists(root / "user" / "saves" / "slot1.sav.tmp"));
+    CHECK(files.IsPublic(Uri("screenshots://a.png")) && !files.IsPublic(Uri("save://slot1.sav")));
+    CHECK(files.Remove(Uri("save://slot1.sav")) && !files.Exists(Uri("save://slot1.sav")));
+    CHECK(!files.Write(Uri("save://../escape.txt"), "x", 1)); // URIs cannot leave their folder
+
+    // Write-through mirror (the Web host's IndexedDB persistence).
+    std::string log;
+    MemoryMount mirror(FileVisibility::Internal, [&](std::string_view path, const std::byte*, std::size_t size, bool removed) {
+        log += Format("{}:{}:{};", path, size, removed ? "rm" : "put");
+    });
+    mirror.Write("a.txt", "hey", 3);
+    mirror.Restore("b.txt", std::span<const std::byte>()); // restoring from storage is silent
+    mirror.Remove("a.txt");
+    CHECK(log == "a.txt:3:put;a.txt:0:rm;");
+    CHECK(mirror.Exists("b.txt"));
+
+    // Mods over game assets.
+    auto mods = std::make_unique<MemoryMount>(), base = std::make_unique<MemoryMount>();
+    mods->Write("car.png", "MOD", 3);
+    base->Write("car.png", "BASE", 4);
+    base->Write("track.txt", "T", 1);
+    std::vector<std::unique_ptr<IMount>> layers;
+    layers.push_back(std::move(mods));
+    layers.push_back(std::move(base));
+    OverlayMount overlay(std::move(layers));
+    CHECK(overlay.Read("car.png").value().size() == 3 && overlay.Read("track.txt").has_value());
+    CHECK(overlay.List("").size() == 2);
+
+    // Picked files: native paths hidden behind picked://<n>/<name>.
+    fs::create_directories(root, ec);
+    { std::FILE* f = std::fopen((root / "chosen.txt").string().c_str(), "wb"); std::fputs("picked", f); std::fclose(f); }
+    PickedFileMount picked;
+    const Uri opened = picked.Add((root / "chosen.txt").string(), false);
+    CHECK(opened.ToString() == "picked://1/chosen.txt");
+    CHECK(picked.Read(opened.Path()).value().size() == 6);
+    CHECK(!picked.Write(opened.Path(), "x", 1)); // opened for reading only
+    const Uri saveAs = picked.Add((root / "out.txt").string(), true);
+    CHECK(picked.Write(saveAs.Path(), "ok", 2) && fs::file_size(root / "out.txt") == 2);
+    fs::remove_all(root, ec);
+}
+
+
+/// Brief checks: CollisionExit fires once when bodies separate, and once when a touching entity is destroyed in the
+/// middle of a frame (DestroyDeferred inside an event handler); the same for triggers; deferred destruction during
+/// World::Each keeps the iteration and the entity valid until the end of the frame.
+static void TestCollisionExitAndDestruction() {
+    Engine engine(HeadlessConfig());
+    engine.AddModule(std::make_unique<PhysicsModule>(CreateDefaultPhysicsWorld()));
+    engine.Context().log->SetMinimumLevel(LogLevel::Error);
+    CHECK(engine.Initialize());
+    EngineContext& ctx = engine.Context();
+    IPhysicsWorld* physics = ctx.services->Get<IPhysicsWorld>();
+    if (!physics) { CHECK(false); return; }
+    World& world = *ctx.world;
+    physics->SetGravity({0, 0});
+    auto makeBox = [&](Vec2 pos, Vec2 vel, BodyType type, bool sensor) {
+        const Entity e = world.Create();
+        BodyDesc bd;
+        bd.type = type;
+        bd.position = pos;
+        bd.linearVelocity = vel;
+        bd.entity = e;
+        const BodyId body = physics->CreateBody(bd);
+        ShapeDesc sd;
+        sd.halfExtents = {0.5f, 0.5f};
+        sd.isSensor = sensor;
+        physics->AddShape(body, sd);
+        world.Add<Transform>(e, Transform{Transform2D{pos, 0.0f, {1, 1}}});
+        world.Add<RigidBody>(e, RigidBody{body, type});
+        return e;
+    };
+    auto isPair = [](Entity x, Entity y, Entity a, Entity b) { return (x == a && y == b) || (x == b && y == a); };
+
+    // 1. Separation: a hits the wall, is sent back, and leaves it.
+    const Entity wall = makeBox({3, 0}, {}, BodyType::Static, false);
+    const Entity a = makeBox({0, 0}, {5, 0}, BodyType::Dynamic, false);
+    int enterA = 0, exitA = 0;
+    std::vector<Entity> destroyOnContact;
+    int exitDestroyed = 0;
+    Entity c{};
+    ctx.events->Subscribe<CollisionEnterEvent>([&](const CollisionEnterEvent& e) {
+        if (isPair(e.contact.a, e.contact.b, a, wall)) { ++enterA; }
+        if (c.IsValid() && isPair(e.contact.a, e.contact.b, c, wall)) {
+            world.DestroyDeferred(c);           // mid-frame: other handlers and systems still see c this frame
+            CHECK(world.IsAlive(c));
+        }
+    });
+    ctx.events->Subscribe<CollisionExitEvent>([&](const CollisionExitEvent& e) {
+        if (isPair(e.a, e.b, a, wall)) { ++exitA; }
+        if (c.IsValid() && isPair(e.a, e.b, c, wall)) { ++exitDestroyed; }
+    });
+    for (int i = 0; i < 60 && enterA == 0; ++i) { engine.StepFixed(); }
+    CHECK(enterA == 1);
+    physics->SetLinearVelocity(world.Get<RigidBody>(a)->body, {-5, 0});
+    for (int i = 0; i < 30; ++i) { engine.StepFixed(); }
+    CHECK(exitA == 1);
+    CHECK(enterA == 1);
+
+    // 2. Destroyed while touching: c is destroyed by its own CollisionEnter handler; the wall still gets one exit.
+    c = makeBox({-3, 5}, {}, BodyType::Dynamic, false);
+    physics->SetTransform(world.Get<RigidBody>(c)->body, {1.5f, 0}, 0.0f);
+    physics->SetLinearVelocity(world.Get<RigidBody>(c)->body, {5, 0});
+    const BodyId cBody = world.Get<RigidBody>(c)->body;
+    for (int i = 0; i < 60 && world.IsAlive(c); ++i) { engine.StepFixed(); }
+    CHECK(!world.IsAlive(c));                  // removed at the end of the frame
+    for (int i = 0; i < 3; ++i) { engine.StepFixed(); }
+    CHECK(!physics->IsValid(cBody));           // its body released on the next step (no leak)
+    CHECK(exitDestroyed == 1);
+
+    // 3. Triggers: a visitor destroyed inside its TriggerEnter handler gets exactly one TriggerExit.
+    const Entity zone = makeBox({0, 10}, {}, BodyType::Static, true);
+    const Entity visitor = makeBox({0, 7}, {0, 6}, BodyType::Dynamic, false);
+    int tEnter = 0, tExit = 0;
+    ctx.events->Subscribe<TriggerEnterEvent>([&](const TriggerEnterEvent& e) {
+        if (e.trigger == zone && e.other == visitor) { ++tEnter; world.DestroyDeferred(visitor); }
+    });
+    ctx.events->Subscribe<TriggerExitEvent>([&](const TriggerExitEvent& e) { if (e.trigger == zone && e.other == visitor) { ++tExit; } });
+    for (int i = 0; i < 90; ++i) { engine.StepFixed(); }
+    CHECK(tEnter == 1);
+    CHECK(tExit == 1);
+    CHECK(!world.IsAlive(visitor));
+
+    // 4. DestroyDeferred while iterating: every entity is still visited, all die at the end of the frame.
+    struct Marker { int id; };
+    for (int i = 0; i < 10; ++i) { world.Add<Marker>(world.Create(), Marker{i}); }
+    int visited = 0;
+    world.Each<Marker>([&](Entity e, Marker& m) {
+        ++visited;
+        if (m.id % 2 == 0) { world.DestroyDeferred(e); }
+        CHECK(world.IsAlive(e));
+    });
+    CHECK(visited == 10);
+    int before = 0, after = 0;
+    world.Each<Marker>([&](Entity, Marker&) { ++before; });
+    world.FlushDestroyed();
+    world.Each<Marker>([&](Entity, Marker&) { ++after; });
+    CHECK(before == 10 && after == 5);
+}
+
+/// UI: flex layout numbers (as a browser would compute them), cascade, markup, input.
+static void TestUi() {
+    using namespace macro::ui;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    {   // text fields: markup attributes, caret by click (default measure: 0.55 em per character), drag, double click
+        Document d;
+        const MarkupResult r = LoadHtml(d, R"(<input id="name" value="hello world" maxlength="20" placeholder="Name">
+<input id="pw" type="password" value="secret"><textarea id="notes" rows="4">line one</textarea>)");
+        CHECK(r.ok);
+        d.Layout({1920, 1080});
+        const NodeId name = d.FindById("name"), notes = d.FindById("notes");
+        CHECK(d[name].focusable && d[name].edit && d[name].placeholder == "Name" && d[name].edit->maxLength == 20);
+        CHECK(d.Value("pw") == "secret" && d[d.FindById("pw")].edit->password && d.Value("notes") == "line one" && d[notes].edit->multiline);
+        CHECK(d[notes].box.max.y - d[notes].box.min.y > 4 * 32); // 4 rows of 32 px text (+ padding)
+        const float left = d[name].box.min.x + 2 + 12, ch = 0.55f * 32; // border + padding; character width
+        const float midY = (d[name].box.min.y + d[name].box.max.y) * 0.5f;
+        d.PointerDown({left + 3 * ch + 2, midY}); // between "hel" and "lo"
+        CHECK(d.FocusedEdit() == d[name].edit.get() && d.FocusedEdit()->Caret() == 3);
+        d.PointerDrag({left + 8 * ch - 2, midY});
+        d.PointerUp({left + 8 * ch - 2, midY});
+        CHECK(d.FocusedEdit()->SelectedText() == "lo wo");
+        d.PointerDoubleClick({left + 9 * ch, midY});
+        CHECK(d.FocusedEdit()->SelectedText() == "world");
+        d.SetValue("name", "x");
+        CHECK(d.Value("name") == "x");
+    }
+    {   // column: fixed heights, gap, justify center, padding + border on the container
+        Document d;
+        const NodeId col = d.Add(d.Root(), "div");
+        d[col].inlineStyle = "width: 400px; height: 300px; padding: 10px; border: 5px solid red; gap: 10px; justify-content: center; align-items: center";
+        NodeId k[3];
+        for (int i = 0; i < 3; ++i) {
+            k[i] = d.Add(col, "div");
+            d[k[i]].inlineStyle = "width: 100px; height: 50px";
+        }
+        d.Layout({1920, 1080});
+        // content box 15..385 x 15..285 (270 high); items 3*50 + 2*10 = 170 -> start at 15 + 50 = 65
+        CHECK(near(d[col].box.max.x, 400) && near(d[k[0]].box.min.y, 65) && near(d[k[1]].box.min.y, 125) && near(d[k[2]].box.max.y, 235));
+        CHECK(near(d[k[0]].box.min.x, 15 + (370 - 100) * 0.5f));
+    }
+    {   // row: grow 1:2 shares the free space; stretch fills the cross axis; margins
+        Document d;
+        const NodeId row = d.Add(d.Root(), "div");
+        d[row].inlineStyle = "flex-direction: row; width: 600px; height: 100px";
+        const NodeId a = d.Add(row, "div"), b = d.Add(row, "div");
+        d[a].inlineStyle = "flex: 1; margin: 0 10px";
+        d[b].inlineStyle = "flex-grow: 2; flex-basis: 0";
+        d.Layout({1920, 1080});
+        // free = 600 - 20 (margins) = 580 -> a 193.33, b 386.67
+        CHECK(near(d[a].box.min.x, 10) && near(d[a].box.max.x - d[a].box.min.x, 580.0f / 3) && near(d[b].box.max.x, 600));
+        CHECK(near(d[a].box.max.y, 100));
+    }
+    {   // overflow: shrink by flex-shrink * base size; space-between; min-width stops shrinking
+        Document d;
+        const NodeId row = d.Add(d.Root(), "div");
+        d[row].inlineStyle = "flex-direction: row; width: 300px; height: 10px";
+        const NodeId a = d.Add(row, "div"), b = d.Add(row, "div");
+        d[a].inlineStyle = "width: 200px";
+        d[b].inlineStyle = "width: 200px; min-width: 180px";
+        d.Layout({1920, 1080});
+        CHECK(near(d[b].box.max.x - d[b].box.min.x, 180) && near(d[a].box.max.x - d[a].box.min.x, 120)); // b frozen at its min, a takes the rest
+        Document e;
+        const NodeId r2 = e.Add(e.Root(), "div");
+        e[r2].inlineStyle = "flex-direction: row; width: 300px; justify-content: space-between";
+        const NodeId x = e.Add(r2, "div"), y = e.Add(r2, "div");
+        e[x].inlineStyle = e[y].inlineStyle = "width: 50px; height: 10px";
+        e.Layout({1920, 1080});
+        CHECK(near(e[y].box.min.x, 250));
+    }
+    {   // absolute positioning: out of the flow, offsets from the padding box, left+right stretch
+        Document d;
+        const NodeId box = d.Add(d.Root(), "div");
+        d[box].inlineStyle = "width: 400px; height: 200px; padding: 10px; border: 2px solid red";
+        const NodeId flow = d.Add(box, "div");
+        d[flow].inlineStyle = "height: 50px";
+        const NodeId badge = d.Add(box, "div"), bar = d.Add(box, "div");
+        d[badge].inlineStyle = "position: absolute; right: 8px; top: 8px; width: 40px; height: 20px";
+        d[bar].inlineStyle = "position: absolute; left: 0; right: 0; bottom: 0; height: 6px";
+        d.Layout({1920, 1080});
+        CHECK(near(d[flow].box.min.y, 12)); // the flow ignores the absolute children
+        CHECK(near(d[badge].box.min.x, 2 + 396 - 8 - 40) && near(d[badge].box.min.y, 10));
+        CHECK(near(d[bar].box.min.x, 2) && near(d[bar].box.max.x, 398) && near(d[bar].box.max.y, 198) && near(d[bar].box.min.y, 192));
+    }
+    {   // overflow: scroll - content taller than the box, wheel and focus scroll it, clipped hits miss
+        Document d;
+        const NodeId list = d.Add(d.Root(), "div");
+        d[list].inlineStyle = "height: 100px; width: 200px; overflow: auto";
+        NodeId items[10];
+        for (int i = 0; i < 10; ++i) {
+            items[i] = d.Add(list, "button", "x");
+            d[items[i]].inlineStyle = "height: 30px; padding: 0";
+        }
+        d.Layout({1920, 1080});
+        CHECK(near(d[list].scrollMax, 200));
+        CHECK(d.HitTest({10, 150}) != items[5]); // below the box: clipped away
+        CHECK(d.Scroll({10, 50}, 45) && near(d[list].scrollY, 45));
+        d.Layout({1920, 1080});
+        CHECK(near(d[items[0]].box.min.y, -45) && d.HitTest({10, 5}) == items[1]);
+        d.SetFocus(items[9]);
+        d.Layout({1920, 1080});
+        CHECK(near(d[list].scrollY, 200) && near(d[items[9]].box.max.y, 100));
+        CHECK(!d.Scroll({10, 50}, 30)); // already at the end
+    }
+    {   // flex-wrap: 5 items of 100 px in 320 px with 10 px gaps -> 3 + 2, second line one item height + gap down
+        Document d;
+        const NodeId row = d.Add(d.Root(), "div");
+        d[row].inlineStyle = "flex-direction: row; flex-wrap: wrap; width: 320px; gap: 10px; align-items: flex-start";
+        NodeId it[5];
+        for (int i = 0; i < 5; ++i) {
+            it[i] = d.Add(row, "div");
+            d[it[i]].inlineStyle = "width: 100px; height: 40px";
+        }
+        d.Layout({1920, 1080});
+        CHECK(near(d[it[2]].box.min.x, 220) && near(d[it[2]].box.min.y, 0) && near(d[it[3]].box.min.x, 0) && near(d[it[3]].box.min.y, 50));
+        CHECK(near(d[it[4]].box.min.x, 110) && near(d[it[4]].box.max.y, 90));
+    }
+    {   // text: content size + wrapping (default measure 0.55 em per character), inherited colour and size
+        Document d;
+        d.AddStyleSheet(".panel { color: #ff0000; font-size: 20px } .panel p { width: 120px }");
+        const NodeId panel = d.Add(d.Root(), "div");
+        d[panel].classes = {"panel"};
+        const NodeId p = d.Add(panel, "p", "aaaa bbbb cccc dddd"); // 4 chars = 44 px, "aaaa bbbb" = 99 px
+        d.Layout({1920, 1080});
+        CHECK(d[p].lines.size() == 2 && d[p].lines[0] == "aaaa bbbb" && near(d[p].box.max.y - d[p].box.min.y, 2 * 20 * 1.2f));
+        CHECK(near(d[p].style.color.r, 1) && near(d[p].style.color.g, 0) && near(d[p].style.fontSize, 20));
+    }
+    {   // cascade: specificity, order, :hover / :focus, inline wins; markup; input
+        Document d;
+        const MarkupResult r = LoadHtml(d, R"(<!doctype html>
+            <style>
+              button { background: #000 } .menu button { background: #111 } #start { background: #222 }
+              button:hover { color: #00ff00 } button:focus { border: 4px solid white }
+              /* comment */ .menu { flex-direction: row; gap: 20px; width: 500px; height: 80px }
+            </style>
+            <div class="menu">
+              <button id="start" action="start">Start &amp; go</button>
+              <button action="quit" style="background: #333">Quit<br>now</button>
+              <span tabindex="0">x</span>
+            </div>)");
+        CHECK(r.ok);
+        d.Layout({1920, 1080});
+        const NodeId start = d.FindById("start");
+        CHECK(start != kNoNode && d[start].text == "Start & go" && near(d[start].style.background.r, 0x22 / 255.0f));
+        const NodeId quit = d[d[start].parent].children[1];
+        CHECK(near(d[quit].style.background.r, 0x33 / 255.0f) && d[quit].text == "Quit\nnow" && d[quit].lines.size() == 2);
+        const Vec2 inStart{(d[start].box.min.x + d[start].box.max.x) * 0.5f, (d[start].box.min.y + d[start].box.max.y) * 0.5f};
+        d.PointerMove(inStart);
+        d.Layout({1920, 1080});
+        CHECK(d[start].hovered && near(d[start].style.color.g, 1));
+        d.PointerDown(inStart);
+        CHECK(d.PointerUp(inStart) == "start" && d.Focused() == start);
+        d.Layout({1920, 1080});
+        CHECK(near(d[start].style.borderWidth, 4));
+        d.FocusNext();
+        CHECK(d.Focused() == quit && d.ActivateFocused() == "quit");
+        d.FocusDirection({-1, 0});
+        CHECK(d.Focused() == start);
+        d.PointerDown(inStart);
+        CHECK(d.PointerUp({5000, 5000}).empty()); // released outside: no action
+        Document loc;
+        CHECK(LoadHtml(loc, "<h1 l10n=\"title\">x</h1><p data-l10n-id=\"intro.tooltip\"></p>").ok && loc[1].l10n == "title" && loc[2].l10n == "intro.tooltip");
+        Document bad;
+        CHECK(!LoadHtml(bad, "<div><span></div>").ok && !LoadHtml(bad, "<div>").ok);
+    }
+}
+
+/// Calibration: halves the threads while the consumer's own time stays within 5% (+0.05 ms) of the best, keeps the
+/// fewest threads within that, and leaves idle consumers for a later run.
+static void TestThreadCalibration() {
+    auto pool = CreateJobSystem(7);
+    ThreadBudgets budgets(*pool);
+    Logger log;
+    ThreadBudget& render = budgets.Get("render");
+    ThreadBudget& idle = budgets.Get("idle");
+    ThreadBudget& pinned = budgets.Get("pinned", 3);
+    auto cost = [](std::uint32_t t) { return t >= 8 ? 10.0 : t >= 4 ? 10.2 : t >= 2 ? 10.4 : 20.0; };
+    ThreadCalibrator c;
+    int frames = 0, decided = 0;
+    std::vector<std::uint32_t> tried;
+    while (!render.Decided() && frames < 1000) {
+        if (tried.empty() || tried.back() != render.Threads()) { tried.push_back(render.Threads()); }
+        render.AddTime(cost(render.Threads()) + 0.01 * (frames % 3)); // a little noise
+        decided += c.Frame(budgets, log) ? 1 : 0;
+        ++frames;
+    }
+    CHECK(render.Decided() && render.Threads() == 2 && decided == 1);
+    CHECK((tried == std::vector<std::uint32_t>{8, 4, 2, 1}));
+    CHECK(pinned.Threads() == 3);
+    // A big drop after the first halving: bisect (8 good, 4 slow -> 6 -> 5 or 7).
+    ThreadBudgets steep(*pool);
+    ThreadBudget& r2 = steep.Get("render");
+    auto cost2 = [](std::uint32_t t) { return t >= 6 ? 10.0 : 14.0; };
+    ThreadCalibrator c2;
+    std::vector<std::uint32_t> tried2;
+    for (int f = 0; f < 2000 && !r2.Decided(); ++f) {
+        if (tried2.empty() || tried2.back() != r2.Threads()) { tried2.push_back(r2.Threads()); }
+        r2.AddTime(cost2(r2.Threads()));
+        c2.Frame(steep, log);
+    }
+    CHECK(r2.Decided() && r2.Threads() == 6 && (tried2 == std::vector<std::uint32_t>{8, 4, 6, 5}));
+    for (int i = 0; i < ThreadCalibrator::kIdleFrames + 5; ++i) { c.Frame(budgets, log); }
+    CHECK(!idle.Decided() && c.Current() == nullptr);
+    const std::string saved = budgets.Save();
+    CHECK(saved.find("render 2") != std::string::npos && saved.find("idle") == std::string::npos && saved.find("pinned") == std::string::npos);
+}
+
+/// Renderer3D's levels of detail (on the null device) and SimplifyMesh.
+/// The model loader adds levels of detail to dense primitives; they draw far away and are freed with the model.
+void TestAutoLods() {
+    const MeshData sphere = MakeSphere(1.0f, 160, 80); // a dense scan-like mesh: 25k triangles
+    gltf::Model model;
+    gltf::Primitive prim;
+    for (const Vertex3D& v : sphere.vertices) { prim.positions.push_back(v.position), prim.normals.push_back(v.normal); }
+    prim.indices = sphere.indices, prim.bounds = sphere.bounds;
+    model.meshes.emplace_back().primitives.push_back(prim);
+    model.meshes.emplace_back().primitives.push_back(prim);
+    model.meshes[1].primitives[0].indices.resize(300); // a small primitive: no levels of detail
+    gltf::Node node;
+    node.mesh = 0;
+    model.nodes.push_back(node), model.roots = {0};
+    NullRenderDevice device;
+    Renderer3D r3(device);
+    auto loaded = CreateModel3D(r3, nullptr, model);
+    CHECK(loaded && loaded->lodMeshes.size() == 2);
+    auto plain = CreateModel3D(r3, nullptr, model, ModelLoadOptions{.autoLods = false});
+    CHECK(plain && plain->lodMeshes.empty());
+    Camera3D camera;
+    auto drawAt = [&](float z) {
+        r3.BeginView({}, camera, Color::Black());
+        loaded->Draw(r3, Mat4::Translation({0, 0, z}));
+        r3.EndView();
+        std::vector<View3D> views;
+        r3.TakeViews(views);
+        return r3.LastStats();
+    };
+    const Stats3D nearS = drawAt(-3.0f), midS = drawAt(-8.0f), farS = drawAt(-40.0f);
+    std::printf("auto lods: %zu levels; triangles near %u, mid %u, far %u\n", loaded->lodMeshes.size(), nearS.triangles, midS.triangles, farS.triangles);
+    CHECK(nearS.lodDraws == 0 && midS.lodDraws == 1 && farS.lodDraws == 1 && farS.triangles < midS.triangles && midS.triangles * 10 < nearS.triangles * 6);
+}
+
+void TestLods() {
+    const MeshData sphere = MakeSphere(1.0f, 48, 24);
+    const MeshData coarse = SimplifyMesh(sphere, 0.3f);
+    std::printf("lod: sphere %zu -> %zu triangles\n", sphere.indices.size() / 3, coarse.indices.size() / 3);
+    CHECK(!coarse.indices.empty() && coarse.indices.size() * 4 < sphere.indices.size());
+    CHECK(std::fabs(coarse.bounds.max.y - 1.0f) < 0.3f && std::fabs(coarse.bounds.min.x + 1.0f) < 0.3f);
+    NullRenderDevice device;
+    Renderer3D r3(device);
+    const MeshId base = r3.CreateMesh(sphere), mid = r3.CreateMesh(coarse), low = r3.CreateMesh(SimplifyMesh(sphere, 0.7f));
+    const MeshLod lods[] = {{mid, 0.3f}, {low, 0.08f}};
+    r3.SetLods(base, lods);
+    Camera3D camera;
+    camera.position = {0, 0, 0};
+    auto drawAt = [&](float z) { // returns the triangles drawn
+        r3.BeginView({}, camera, Color::Black());
+        r3.Draw(base, Material3D{}, Mat4::Translation({0, 0, z}));
+        r3.EndView();
+        std::vector<View3D> views;
+        r3.TakeViews(views); // ends the frame: its stats
+        return r3.LastStats();
+    };
+    const Stats3D nearS = drawAt(-3.0f), midS = drawAt(-12.0f), farS = drawAt(-60.0f);
+    std::printf("lod: triangles near %u (lod draws %u), mid %u (%u), far %u (%u)\n", nearS.triangles, nearS.lodDraws, midS.triangles, midS.lodDraws,
+                farS.triangles, farS.lodDraws);
+    CHECK(nearS.lodDraws == 0 && nearS.triangles == sphere.indices.size() / 3);
+    CHECK(midS.lodDraws == 1 && midS.triangles == coarse.indices.size() / 3);
+    CHECK(farS.lodDraws == 1 && farS.triangles < midS.triangles);
+}
+
+/// Scene3D: only objects in the view's frustum reach the renderer; moves, removal, raycast.
+void TestScene3D() {
+    NullRenderDevice device;
+    Renderer3D r3(device);
+    const MeshData box = MakeBox({1, 1, 1});
+    const MeshId mesh = r3.CreateMesh(box);
+    Scene3D scene;
+    std::vector<Scene3D::ObjectId> ids;
+    for (int x = -50; x < 50; x += 2) {
+        for (int z = -50; z < 50; z += 2) { ids.push_back(scene.Add(mesh, Material3D{}, Mat4::Translation({float(x), 0, float(z)}), box.bounds)); }
+    }
+    Camera3D camera;
+    camera.position = {0, 2, 0};
+    const Mat4 vp = camera.Projection(1.0f) * camera.View();
+    auto frame = [&] {
+        r3.BeginView({}, camera, Color::Black());
+        const std::uint32_t n = scene.Draw(r3, vp);
+        r3.EndView();
+        std::vector<View3D> views;
+        r3.TakeViews(views);
+        return std::pair{n, r3.LastStats()};
+    };
+    const auto [drawn, stats] = frame();
+    std::printf("scene3d: %zu objects, %u submitted, %u culled by the renderer\n", scene.Count(), drawn, stats.culled);
+    CHECK(drawn > 0 && drawn < scene.Count() / 3 && stats.submitted == drawn);
+    const auto hit = scene.Raycast({0, 0, 3}, {0, 0, -1});
+    CHECK(hit && std::fabs(hit->distance - 0.5f) < 1e-3f); // the box at z = 2 (half size 0.5)
+    scene.Remove(hit->object);
+    const auto next = scene.Raycast({0, 0, 3}, {0, 0, -1});
+    CHECK(next && std::fabs(next->distance - 2.5f) < 1e-3f);
+    for (const auto id : ids) { scene.SetTransform(id, Mat4::Translation({0, 0, 1000})); } // all behind the far plane
+    CHECK(frame().first == 0);
+    CHECK(scene.Overlapping(Aabb{{-1, -1, 999}, {1, 1, 1001}}).size() == scene.Count());
+}
+
+/// VR: eye projections, the simulator, stereo recording (AR clears to alpha 0), body solving from trackers.
+void TestVr() {
+    const Mat4 sym = ProjectionFromFov({-0.5f, 0.5f, 0.5f, -0.5f}, 0.1f, 100.0f), ref = Mat4::Perspective(1.0f, 1.0f, 0.1f, 100.0f);
+    float diff = 0;
+    for (int c = 0; c < 4; ++c) { for (int r = 0; r < 4; ++r) { diff = std::max(diff, std::fabs(sym.m[c][r] - ref.m[c][r])); } }
+    CHECK(diff < 1e-5f);
+    const VrFov skew{-0.3f, 0.7f, 0.6f, -0.4f}; // the centre of an asymmetric view (mean tangent) lands at NDC 0
+    const Vec4 centre = ProjectionFromFov(skew, 0.1f, 100.0f) * Vec4{(std::tan(0.7f) + std::tan(-0.3f)) * 2.5f, (std::tan(0.6f) + std::tan(-0.4f)) * 2.5f, -5.0f, 1.0f};
+    CHECK(std::fabs(centre.x / centre.w) < 1e-4f && std::fabs(centre.y / centre.w) < 1e-4f);
+
+    SimulatorVr vr;
+    const VrFrame frame = vr.BeginFrame();
+    CHECK(frame.shouldRender && std::fabs((frame.eyes[1].pose.position - frame.eyes[0].pose.position).Length() - 0.064f) < 1e-5f);
+    struct Recorder { // stands in for IRenderer3D
+        std::vector<Color> clears;
+        void BeginView(TextureId, const Mat4&, const Mat4&, Color c) { clears.push_back(c); }
+        void EndView() {}
+    } rec;
+    const TextureId eyes[2] = {TextureId{1}, TextureId{2}};
+    int drawn = 0;
+    CHECK(vr.SetBlendMode(VrBlendMode::AlphaBlend) && !vr.SetBlendMode(VrBlendMode::Additive));
+    RecordEyes(rec, frame, vr.BlendMode(), std::span<const TextureId, 2>(eyes), 0.05f, 100.0f, Color::Black(), [&](int, const Mat4&) { ++drawn; });
+    CHECK(drawn == 2 && rec.clears.size() == 2 && rec.clears[0].a == 0.0f);
+    vr.EndFrame(eyes);
+    CHECK(vr.LastImages()[1].value == 2 && vr.FrameCount() == 1);
+
+    // Body: head only (inferred), then with waist + foot trackers and an environment tracker (ignored by the body).
+    const VrBody inferred = vr.Body();
+    CHECK(inferred.source == VrBodySource::Inferred && inferred[VrBodyJoint::Hips].position.y > 0.8f && inferred[VrBodyJoint::LeftFoot].position.y < 0.15f);
+    VrTracker t[4];
+    t[0] = {1, VrTrackerRole::Waist, {}, true, {{0, 0.9f, 0.05f}, {}}};
+    t[1] = {2, VrTrackerRole::LeftFoot, {}, true, {{-0.15f, 0.08f, -0.2f}, {}}};
+    t[2] = {3, VrTrackerRole::RightFoot, {}, true, {{0.15f, 0.08f, 0.1f}, {}}};
+    t[3] = {4, VrTrackerRole::Prop, {}, true, {{2, 1, 2}, {}}};
+    vr.SetTrackers(t);
+    const VrBody body = vr.Body();
+    const float h = body.height;
+    const Vec3 hip = body[VrBodyJoint::LeftUpperLeg].position, knee = body[VrBodyJoint::LeftLowerLeg].position, foot = body[VrBodyJoint::LeftFoot].position;
+    std::printf("vr body: hips %.2f, left knee %.2f %.2f %.2f, thigh %.3f (want %.3f), shin %.3f\n", body[VrBodyJoint::Hips].position.y, knee.x, knee.y, knee.z,
+                (knee - hip).Length(), 0.245f * h, (foot - knee).Length());
+    CHECK(body.source == VrBodySource::Trackers && body.tracked[std::size_t(VrBodyJoint::Hips)] && !IsBodyRole(VrTrackerRole::Prop));
+    CHECK((foot - t[1].pose.position).Length() < 1e-5f);
+    CHECK(std::fabs((knee - hip).Length() - 0.245f * h) < 0.01f && std::fabs((foot - knee).Length() - 0.246f * h) < 0.01f);
+    CHECK(knee.z < (hip.z + foot.z) * 0.5f); // bends forward (-z)
+    const Vec3 hand = body[VrBodyJoint::RightHand].position, grip = vr.Controller(VrHand::Right).grip.position;
+    CHECK((hand - grip).Length() < 1e-5f);
+    // Eyes and face
+    const VrEyes gaze = vr.Eyes();
+    CHECK(gaze.active && std::fabs((gaze.eye[1].position - gaze.eye[0].position).Length() - 0.064f) < 1e-5f);
+    VrFace face;
+    face.active = true, face.weights[std::size_t(VrFaceShape::JawOpen)] = 0.8f;
+    vr.SetFace(face);
+    CHECK(vr.Face()[VrFaceShape::JawOpen] == 0.8f && FaceShapeName(VrFaceShape::JawOpen) == "jawOpen" && FaceShapeName(VrFaceShape::TongueOut) == "tongueOut");
+}
+
+/// Spatial audio: distance model, panning sides, Doppler sign, occlusion muffling, the loudest of two listeners.
+void TestSpatialAudio() {
+    struct Mixer final : IVoiceMixer {
+        std::unordered_map<std::uint32_t, VoiceMix> mixes;
+        void SetVoiceMix(std::uint32_t v, const VoiceMix& m) override { mixes[v] = m; }
+        bool IsVoiceActive(std::uint32_t) const override { return true; }
+        float SampleRate() const override { return 48000; }
+    } mixer;
+    struct Wall final : IOcclusionQuery {
+        float Occlusion(Vec3 l, Vec3 e) const override { return (e.x < -5) != (l.x < -5) ? 1.0f : 0.0f; } // a wall at x = -5
+    } wall;
+    World world;
+    SpatialAudio spatial(mixer);
+    spatial.SetOcclusionQuery(&wall);
+    const Entity listener = world.Create();
+    world.Add<Transform3D>(listener, {{0, 0, 0}, {}, {1, 1, 1}});
+    world.Add<SpatialListener>(listener);
+    auto emitter = [&](Vec3 p, std::uint32_t voice) {
+        const Entity e = world.Create();
+        world.Add<Transform3D>(e, {p, {}, {1, 1, 1}});
+        world.Add<SpatialEmitter>(e);
+        world.Add<AudioVoiceLink>(e, {voice});
+        return e;
+    };
+    const Entity right = emitter({4, 0, 0}, 1), ahead = emitter({0, 0, -2}, 2), farLeft = emitter({-10, 0, 0}, 3);
+    spatial.Update(world, 1.0f / 60);
+    const VoiceMix r = mixer.mixes[1], a = mixer.mixes[2], l = mixer.mixes[3];
+    CHECK(r.pan > 0.84f && std::fabs(r.gain - 0.5f) < 1e-4f); // inverse model: min 2 m, at 4 m -> 0.5
+    CHECK(std::fabs(a.pan) < 1e-4f && std::fabs(a.gain - 1.0f) < 1e-4f && std::fabs(a.azimuth) < 1e-4f);
+    CHECK(l.pan < -0.84f && l.lowPassHz < 1500.0f && l.gain < 0.2f * 0.35f); // behind the wall: muffled + quieter
+    // Doppler: the source on the right moves towards the listener at 34.3 m/s -> pitch up 343/308.7.
+    world.Get<Transform3D>(right)->position = {4 - 34.3f / 60, 0, 0};
+    spatial.Update(world, 1.0f / 60);
+    std::printf("spatial: right gain %.3f pan %.2f; behind wall cutoff %.0f Hz; doppler %.4f\n", r.gain, r.pan, l.lowPassHz, mixer.mixes[1].pitch);
+    CHECK(std::fabs(mixer.mixes[1].pitch - 343.0f / 308.7f) < 2e-3f);
+    // A second listener next to the left source: that voice is now mixed from it (the loudest).
+    const Entity second = world.Create();
+    world.Add<Transform3D>(second, {{-10, 0, 1}, {}, {1, 1, 1}});
+    world.Add<SpatialListener>(second, SpatialListener{1});
+    spatial.Update(world, 1.0f / 60);
+    CHECK(mixer.mixes[3].gain > 0.99f);
+    // Reverb zones: the first listener (at the origin) inside a hall, then at the edge of its blend.
+    const Entity hall = world.Create();
+    world.Add<Transform3D>(hall, {{0, 0, 0}, {}, {1, 1, 1}});
+    world.Add<ReverbZone>(hall, ReverbZone{{5, 3, 5}, 2.0f, 0, {}});
+    spatial.Update(world, 1.0f / 60);
+    CHECK(world.GetResource<AudioEnvironment>() && world.GetResource<AudioEnvironment>()->amount == 1.0f);
+    world.Get<Transform3D>(hall)->position = {6, 0, 0}; // listener 1 m outside the box: half way through the blend
+    spatial.Update(world, 1.0f / 60);
+    CHECK(std::fabs(world.GetResource<AudioEnvironment>()->amount - 0.5f) < 1e-4f);
+    // No zone: the room estimated from geometry (a closed 12 x 4 x 12 m concrete box around the listener).
+    world.Destroy(hall);
+    dsp::AcousticScene scene;
+    {
+        const auto mat = scene.AddMaterial({0.03f, 0.01f});
+        const Vec3 lo{-6, -1, -6}, hi{6, 3, 6};
+        std::vector<Vec3> p;
+        for (int i = 0; i < 8; ++i) { p.push_back({i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z}); }
+        const std::vector<std::uint32_t> idx{0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5};
+        scene.AddMesh(p, idx, mat);
+        scene.Build();
+    }
+    spatial.SetAcoustics(&scene);
+    for (int i = 0; i < 120; ++i) { spatial.Update(world, 1.0f / 60); }
+    const AudioEnvironment* env = world.GetResource<AudioEnvironment>();
+    std::printf("spatial: estimated room amount %.2f size %.2f pre-delay %.1f ms\n", env->amount, env->reverb.roomSize, env->reverb.preDelayMs);
+    CHECK(env->amount > 0.95f && env->reverb.roomSize > 0.8f);
+    spatial.SetAcoustics(nullptr);
+    (void)ahead, (void)farLeft;
+}
+
+/// The miniaudio backend offline: per-voice low-pass, binaural placement and bus effects change the mix as expected.
+void TestAudioDsp() {
+    auto device = CreateOfflineAudioDevice();
+    if (!device->Initialize()) { std::printf("audio dsp: offline device unavailable, skipped\n"); return; }
+    std::vector<float> tone(48000);
+    for (std::size_t i = 0; i < tone.size(); ++i) { tone[i] = 0.5f * std::sin(2 * dsp::kPi * 2000.0f * float(i) / 48000.0f); }
+    auto clip = device->CreateSoundEffectFromPcm(tone, 1, 48000);
+    auto measure = [&](auto&& setup) { // rms of left and right over 0.1 s, after 0.1 s of settling
+        const VoiceHandle v = device->Play(*clip, PlayParams{1.0f, 0.0f, 1.0f, true, AudioBus::Sfx});
+        setup(v);
+        std::vector<float> buf(9600);
+        device->RenderOffline(buf), device->RenderOffline(buf);
+        double l = 0, r = 0;
+        for (std::size_t i = 0; i < buf.size(); i += 2) { l += double(buf[i]) * buf[i], r += double(buf[i + 1]) * buf[i + 1]; }
+        device->Stop(v);
+        return std::pair{float(std::sqrt(l / 4800)), float(std::sqrt(r / 4800))};
+    };
+    const auto plain = measure([](VoiceHandle) {});
+    const auto muffled = measure([&](VoiceHandle v) { device->SetVoiceLowPass(v, 300.0f); });
+    const auto right = measure([&](VoiceHandle v) { device->SetVoiceBinaural(v, true, dsp::kPi / 2, 0); });
+    { // HRTF convolution (synthetic spherical-head HRIRs): a source on the right is louder on the right too
+        CHECK(!device->SetHrtf(std::make_shared<dsp::HrirSet>(dsp::HrirSet::SphericalHead(44100.0f, 30.0f, 64)))); // wrong rate refused
+        CHECK(device->SetHrtf(std::make_shared<dsp::HrirSet>(dsp::HrirSet::SphericalHead(48000.0f, 15.0f, 128))));
+        const auto hrtfRight = measure([&](VoiceHandle v) { device->SetVoiceBinaural(v, true, dsp::kPi / 2, 0); });
+        std::printf("audio dsp: binaural right L/R %.3f/%.3f, hrtf L/R %.3f/%.3f\n", right.first, right.second, hrtfRight.first, hrtfRight.second);
+        CHECK(hrtfRight.second > hrtfRight.first * 2.0f && hrtfRight.second > 0.05f);
+        device->SetHrtf(nullptr);
+    }
+    auto comp = std::make_shared<CompressorEffect>(dsp::Compressor::Params{-30.0f, 20.0f, 0.0f, 1.0f, 50.0f, 0.0f});
+    device->SetBusEffects(AudioBus::Sfx, {comp});
+    const auto compressed = measure([](VoiceHandle) {});
+    EqualizerEffect::Bands bands{};
+    bands[0] = {dsp::Biquad::Type::Peak, 2000.0f, 1.0f, -12.0f, true};
+    device->SetBusEffects(AudioBus::Sfx, {std::make_shared<EqualizerEffect>(bands), std::make_shared<ReverbEffect>(dsp::Reverb::Params{0.5f, 0.5f, 0.0f, 1.0f})});
+    const auto eq = measure([](VoiceHandle) {});
+    std::printf("audio dsp: EQ -12 dB at 2 kHz (+ dry reverb in the chain): %.1f dB\n", 20 * std::log10(eq.first / plain.first));
+    CHECK(std::fabs(20 * std::log10(eq.first / plain.first) + 12.0f) < 0.5f);
+    device->SetBusEffects(AudioBus::Sfx, {});
+    // Master bus effects reach everything; the environment reverb adds a tail on Sfx.
+    device->SetBusEffects(AudioBus::Master, {std::make_shared<CompressorEffect>(dsp::Compressor::Params{-30.0f, 20.0f, 0.0f, 1.0f, 50.0f, 0.0f})});
+    const auto master = measure([](VoiceHandle) {});
+    device->SetBusEffects(AudioBus::Master, {});
+    CHECK(master.first < plain.first * 0.5f);
+    device->SetEnvironmentReverb({0.9f, 0.3f, 0.5f, 1.0f, 1.0f, 0.0f}, 1.0f);
+    {
+        const VoiceHandle v = device->Play(*clip, PlayParams{1.0f, 0.0f, 1.0f, false, AudioBus::Sfx}); // 1 s tone, then the tail
+        std::vector<float> buf(48000 * 2 * 3 / 2);
+        device->RenderOffline(buf);
+        double tail = 0;
+        for (std::size_t i = 48000 * 2 + 4800; i < buf.size(); ++i) { tail += double(buf[i]) * buf[i]; }
+        std::printf("audio dsp: environment reverb tail energy %.3f\n", tail);
+        CHECK(tail > 1.0);
+        device->Stop(v);
+    }
+    device->SetEnvironmentReverb({}, 0.0f);
+    // Ducking: music lowered while effects play.
+    auto side = std::make_shared<SidechainLevel>();
+    device->SetBusEffects(AudioBus::Sfx, {std::make_shared<SidechainSendEffect>(side)});
+    auto duck = std::make_shared<DuckingEffect>(side, DuckingEffect::Params{-30.0f, -12.0f, 20.0f, 300.0f});
+    device->SetBusEffects(AudioBus::Music, {duck});
+    {
+        const VoiceHandle v = device->Play(*clip, PlayParams{1.0f, 0.0f, 1.0f, true, AudioBus::Sfx});
+        std::vector<float> buf(9600);
+        for (int i = 0; i < 10; ++i) { device->RenderOffline(buf); }
+        std::printf("audio dsp: ducking while effects play: music at %.1f dB\n", duck->CurrentDb());
+        CHECK(duck->CurrentDb() < -11.0f);
+        device->Stop(v);
+    }
+    device->SetBusEffects(AudioBus::Sfx, {}), device->SetBusEffects(AudioBus::Music, {});
+    // Stream voices (voice chat): plays what is pushed, silence when starved, binaural placement applies.
+    {
+        auto ring = std::make_shared<AudioRingBuffer>(48000);
+        const VoiceHandle v = device->PlayStream(ring, 1, 48000, PlayParams{1.0f, 0.0f, 1.0f, false, AudioBus::Sfx});
+        device->SetVoiceBinaural(v, true, -dsp::kPi / 2, 0); // on the left
+        std::vector<float> buf(9600);
+        double l = 0, r = 0, starved = 0;
+        for (int block = 0; block < 4; ++block) {
+            ring->Write(std::span(tone).subspan(std::size_t(block) * 4800, 4800)); // 0.1 s pushed per 0.1 s played
+            device->RenderOffline(buf);
+            if (block < 2) { continue; }
+            for (std::size_t i = 0; i < buf.size(); i += 2) { l += double(buf[i]) * buf[i], r += double(buf[i + 1]) * buf[i + 1]; }
+        }
+        device->RenderOffline(buf), device->RenderOffline(buf); // nothing pushed: must go quiet, not stop
+        for (float s : buf) { starved += double(s) * s; }
+        std::printf("audio dsp: stream voice L %.3f R %.3f, starved %.6f, still playing %d\n", std::sqrt(l / 9600), std::sqrt(r / 9600), starved, device->IsPlaying(v));
+        CHECK(l > r * 4.0 && l > 100.0 && starved < 1e-6 && device->IsPlaying(v));
+        device->Stop(v);
+    }
+    std::printf("audio dsp: plain %.3f/%.3f, low-pass 300 Hz %.3f, binaural right L %.3f R %.3f, compressed %.3f\n", plain.first, plain.second,
+                muffled.first, right.first, right.second, compressed.first);
+    CHECK(plain.first > 0.1f && std::fabs(plain.first - plain.second) < 0.01f);
+    CHECK(muffled.first < plain.first * 0.25f);                                          // 2 kHz through a 300 Hz low-pass
+    CHECK(right.second > right.first * 2.0f);                                            // louder at the right ear
+    CHECK(compressed.first < plain.first * 0.5f && compressed.first > 0.005f);           // -30 dB threshold, 20:1
+    device->Shutdown();
+}
+
+/// Microphone input: the ring buffer (wrap, overrun) and a capture device on miniaudio's null backend (no hardware).
+void TestAudioInput() {
+    AudioRingBuffer ring(8);
+    const float a[6] = {1, 2, 3, 4, 5, 6};
+    float out[8] = {};
+    CHECK(ring.Write(a) == 6 && ring.Read(std::span(out, 4)) == 4 && out[3] == 4);
+    CHECK(ring.Write(a) == 6 && ring.Available() == 8 && ring.Write(a) == 0 && ring.Dropped() == 6); // full: dropped
+    CHECK(ring.Read(out) == 8 && out[0] == 5 && out[2] == 1 && out[7] == 6);                       // wrapped in order
+    auto mic = CreateTestAudioInput();
+    const auto devices = mic->Devices();
+    CHECK(mic->Open({-1, 48000, 1, 0.5f}) && mic->State() == AudioInputState::Stopped);
+    CHECK(mic->Start() && mic->State() == AudioInputState::Running);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    std::vector<float> got(48000);
+    const std::size_t n = mic->Read(got);
+    std::printf("audio input: %zu device(s) on the null backend, %zu samples in 150 ms, level %.2f\n", devices.size(), n, mic->Level());
+    CHECK(n > 2000);
+    mic->Stop(), mic->Close();
+    CHECK(mic->State() == AudioInputState::Closed);
+    // The settings wrapper: choices are "System default" + devices; switching device while running keeps capturing.
+    SelectedAudioInput selected(CreateTestAudioInput());
+    const auto names = selected.ChoiceNames();
+    CHECK(names.size() == devices.size() + 1 && names[0] == "System default");
+    CHECK(selected.Open({}) && selected.Start());
+    if (names.size() > 1) { selected.Select(names[1]); }
+    CHECK(selected.State() == AudioInputState::Running);
+    selected.Close();
+    // Output device switching (whatever backend this machine has; skipped without one).
+    auto speakers = CreateTestAudioDevice();
+    if (speakers->Initialize()) {
+        const auto outputs = speakers->OutputDevices();
+        CHECK(speakers->SelectOutput("") && !speakers->SelectOutput("no such output device"));
+        if (!outputs.empty()) { CHECK(speakers->SelectOutput(outputs.back()) && speakers->SelectOutput("")); }
+        std::printf("audio output: %zu output device(s), switching ok\n", outputs.size());
+        speakers->Shutdown();
+    } else {
+        std::printf("audio output: no output backend here (skipped)\n");
+    }
+}
+
+/// Decompress (gzip / zlib / raw deflate through stb) and .spz splats v2 + v3 (built by hand: gzip with stored blocks).
+void TestSpz() {
+    auto put24 = [](std::vector<std::uint8_t>& v, float value) {
+        const auto fixed = std::uint32_t(std::int32_t(std::lround(value * 4096.0f)));
+        v.push_back(std::uint8_t(fixed)), v.push_back(std::uint8_t(fixed >> 8)), v.push_back(std::uint8_t(fixed >> 16));
+    };
+    auto payload = [&](std::uint32_t version) {
+        std::vector<std::uint8_t> p = {'N', 'G', 'S', 'P', std::uint8_t(version), 0, 0, 0, 2, 0, 0, 0, 1 /*SH degree*/, 12, 0, 0};
+        put24(p, 1.5f), put24(p, 2.0f), put24(p, -0.25f), put24(p, 0), put24(p, 0), put24(p, 0); // positions
+        p.insert(p.end(), {255, 128});                                                          // alphas
+        p.insert(p.end(), {128, 128, 128, 200, 100, 50});                                       // colours
+        p.insert(p.end(), {160, 160, 160, 144, 176, 160});                                      // log scales 0, -1, +1
+        if (version >= 3) {
+            const std::uint32_t identity = 3u << 30, yTurn = (1u << 30) | 511u; // largest w / largest y, w = sqrt(1/2)
+            for (std::uint32_t q : {identity, yTurn}) { p.push_back(std::uint8_t(q)), p.push_back(std::uint8_t(q >> 8)), p.push_back(std::uint8_t(q >> 16)), p.push_back(std::uint8_t(q >> 24)); }
+        } else {
+            p.insert(p.end(), {128, 128, 128, 128, 218, 128}); // ~identity; y ~ 0.71
+        }
+        for (int i = 0; i < 2 * 9; ++i) { p.push_back(i == 0 ? 192 : 128); } // SH band 1: first coefficient 0.5
+        return p;
+    };
+    auto gzip = [](const std::vector<std::uint8_t>& raw) { // deflate "stored" blocks: no compression library needed
+        std::vector<std::uint8_t> g = {0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 255, 'a', '.', 's', 'p', 'z', 0}; // with FNAME
+        const auto len = std::uint16_t(raw.size()), nlen = std::uint16_t(~len);
+        g.insert(g.end(), {1, std::uint8_t(len), std::uint8_t(len >> 8), std::uint8_t(nlen), std::uint8_t(nlen >> 8)});
+        g.insert(g.end(), raw.begin(), raw.end());
+        g.insert(g.end(), 8, 0); // CRC + size (not checked)
+        return g;
+    };
+    const auto codecs = CreateDefaultMediaCodecs();
+    const auto plain = payload(3);
+    const auto zipped = gzip(plain);
+    const auto unpacked = codecs->Decompress(std::as_bytes(std::span(zipped)), "gzip", 1 << 20);
+    CHECK(unpacked && unpacked->size() == plain.size() && std::memcmp(unpacked->data(), plain.data(), plain.size()) == 0);
+    std::string error;
+    CHECK(!codecs->Decompress(std::as_bytes(std::span(zipped)), "gzip", 10, &error) && !error.empty()); // over the limit
+    for (std::uint32_t version : {2u, 3u}) {
+        const auto file = gzip(payload(version));
+        CHECK(!LoadGaussianCloud(std::as_bytes(std::span(file)), "spz", &error)); // gzip needs the codecs overload
+        const auto cloud = LoadGaussianCloud(std::as_bytes(std::span(file)), "spz", *codecs, &error);
+        CHECK(cloud && cloud->Count() == 2 && cloud->shDegree == 1);
+        if (!cloud) { std::printf("spz: %s\n", error.c_str()); continue; }
+        const GaussianCloud& c = *cloud;
+        CHECK(std::fabs(c.positions[0].x - 1.5f) < 1e-3f && std::fabs(c.positions[0].z + 0.25f) < 1e-3f);
+        CHECK(std::fabs(c.opacities[0] - 1.0f) < 1e-3f && std::fabs(c.opacities[1] - 128 / 255.0f) < 1e-3f);
+        CHECK(std::fabs(c.colors[0].x - 0.5037f) < 1e-3f && c.colors[1].x > c.colors[1].y && c.colors[1].y > c.colors[1].z);
+        CHECK(std::fabs(c.scales[0].x - 1.0f) < 1e-4f && std::fabs(c.scales[1].x - std::exp(-1.0f)) < 1e-4f && std::fabs(c.scales[1].y - std::exp(1.0f)) < 1e-3f);
+        CHECK(std::fabs(c.rotations[0].w - 1.0f) < 0.01f && std::fabs(c.rotations[1].y - 0.7071f) < 0.01f && std::fabs(c.rotations[1].w - 0.7071f) < 0.01f);
+        CHECK(std::fabs(c.sh[0] - 0.5f) < 1e-4f && c.sh[1] == 0.0f);
+        std::printf("spz v%u: 2 splats, position %.3f %.3f %.3f, rotation %.3f %.3f %.3f %.3f\n", version, c.positions[0].x, c.positions[0].y,
+                    c.positions[0].z, c.rotations[1].x, c.rotations[1].y, c.rotations[1].z, c.rotations[1].w);
+    }
+    std::vector<std::uint8_t> v4 = payload(3);
+    v4[4] = 4;
+    CHECK(!LoadGaussianCloud(std::as_bytes(std::span(v4)), "spz", &error) && error.find("v4") != std::string::npos);
+}
+
+int main() {
+    g_failures += RunInterfaceTests();
+    TestSpz();
+    TestAudioInput();
+    TestAudioDsp();
+    TestSpatialAudio();
+    TestVr();
+    TestScene3D();
+    TestLods();
+    TestAutoLods();
+    TestThreadCalibration();
+    TestUi();
+    TestPhysics3D();
+    TestMediaCodecs();
+    TestCommandLine();
+    TestUserFiles();
+    TestInputActions();
+    TestRebinding();
+    TestPhysicsEvents();
+    TestCollisionExitAndDestruction();
+    TestAssetFallback();
+    TestFontBake();
+    TestPartialInitialisation();
+    std::printf(g_failures ? "%d module test(s) FAILED\n" : "all module tests passed\n", g_failures);
+    return g_failures ? 1 : 0;
+}

@@ -8,6 +8,7 @@
 //   checkerboard texture, error beep, ...) and the asset is flagged as missing, Source-engine style.
 // * Preload() / manifests front-load assets; PollHotReload() reloads files changed on disk in place,
 //   so existing handles see the new data.
+#include "macro/core/NonCopyable.hpp"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -35,7 +36,7 @@ struct AssetHandle {
 enum class AssetState : std::uint8_t { Unloaded, Loaded, Missing, Failed };
 
 /// Implemented by modules for each asset type they own.
-class IAssetLoader {
+class IAssetLoader : public NonCopyable {
 public:
     virtual ~IAssetLoader() = default;
     virtual TypeId AssetType() const = 0;

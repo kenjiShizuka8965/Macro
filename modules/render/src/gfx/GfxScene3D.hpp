@@ -1,0 +1,46 @@
+#pragma once
+// 3D views (Render3D.hpp) on gfx: each View3D becomes mesh passes (FrameBuilder::RasterMeshes) - a shadow map pass,
+// then lit passes, one per run of draws that share textures and pipeline state - so it runs on every gfx backend
+// (software, Vulkan, WebGPU, Metal). Shading matches the OpenGL device (GLScene3D): metal-rough GGX, hemisphere
+// ambient, up to 8 lights, 3x3 PCF sun shadows, ACES. Skinning runs on the CPU here (joint matrices exceed what a
+// draw record holds).
+#include <cstdint>
+#include <functional>
+#include <unordered_map>
+#include <vector>
+
+#include "macro/core/render/RenderTypes.hpp"
+#include "macro/gfx/Frame.hpp"
+
+namespace macro::gfx3d {
+
+class GfxScene3D {
+public:
+    using TextureLookup = std::function<gfx::Image(TextureId)>;
+
+    void CreateMesh(std::uint32_t id, const MeshData& mesh);
+    void UpdateVertices(std::uint32_t id, std::span<const Vertex3D> vertices);
+    void DestroyMesh(std::uint32_t id);
+    /// Records `view` into `f` and returns its colour image (linear RGBA16F, rows top-down like textures, so the 2D
+    /// pipeline can draw it as one). `texture` maps material textures to frame images.
+    gfx::Image Record(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture);
+    /// Call after EndFrame: per-frame vertex arrays (skinned meshes) may be reused.
+    void EndFrame() { m_frameVertices.clear(); }
+    std::uint32_t Passes() const noexcept { return m_passes; }
+
+private:
+    struct Mesh {
+        std::vector<float> vertices; ///< kVertexFloats per vertex, triangle list (indices expanded)
+        std::vector<Vertex3D> source; ///< skinned meshes: the bind pose, skinned per draw on the CPU
+        std::vector<std::uint32_t> indices;
+        bool skinned = false;
+        std::uint64_t version = 1;
+    };
+    std::span<const float> Vertices(const Mesh& mesh, const Draw3D& draw, const View3D& view);
+    std::unordered_map<std::uint32_t, Mesh> m_meshes;
+    std::vector<std::vector<float>> m_frameVertices; ///< alive until EndFrame
+    std::uint64_t m_frame = 0;
+    std::uint32_t m_passes = 0;
+};
+
+} // namespace macro::gfx3d

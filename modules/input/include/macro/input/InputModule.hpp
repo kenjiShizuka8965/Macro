@@ -1,11 +1,15 @@
 #pragma once
 #include <memory>
+#include <optional>
+#include <string>
 #include <unordered_map>
+#include <vector>
 #include "macro/core/Module.hpp"
 #include "macro/input/IGamepadBackend.hpp"
-#include "macro/input/IInput.hpp"
+#include "macro/core/input/IInput.hpp"
 
 namespace macro {
+class Settings;
 
 /// Consumes raw platform events + gamepad backend, maintains device state, evaluates the action map
 /// in the Input phase and publishes IInput + ActionEvents.
@@ -20,35 +24,85 @@ public:
     bool WasKeyPressed(Key key) const override;
     bool WasKeyReleased(Key key) const override;
     Vec2 MousePosition() const override { return m_mouse; }
+    Vec2 WindowSize() const override { return m_windowSize; }
     Vec2 MouseDelta() const override { return m_mouseDelta; }
+    /// A trackpad has been used (fractional scrolling seen): "input.invert_y" Auto inverts then.
+    bool TrackpadSeen() const { return m_trackpadSeen; }
     Vec2 MouseWheel() const override { return m_wheel; }
     bool IsMouseDown(MouseButton button) const override;
     bool WasMousePressed(MouseButton button) const override;
     bool IsMouseJoystickActive() const override { return m_joystickActive; }
     Vec2 MouseJoystick() const override;
+    std::span<const IInput::Touch> Touches() const override { return {m_touchView.data(), m_touchView.size()}; }
+    Vec2 Tilt() const override { return m_tilt; }
+    bool HasMotion() const override { return m_hasMotion; }
     const GamepadState& Gamepad(int index) const override;
     int ConnectedGamepads() const override;
     void DefineAction(const ActionDesc& desc) override;
-    void ClearActions() override { m_actions.clear(); }
+    void ClearActions() override { m_actions.clear(); m_order.clear(); }
     ActionState Action(NameId action) const override;
     void OverrideAction(NameId action, float value) override;
+    std::vector<std::string> ActionNames() const override;
+    const ActionDesc* FindAction(NameId action) const override;
+    bool SetBindings(NameId action, std::vector<InputBinding> bindings) override;
+    void ResetBindings(NameId action) override;
+    void ResetAllBindings() override;
+    std::vector<std::string> Conflicts(const InputBinding& binding, NameId except) const override;
+    void BeginCapture(CaptureDevices devices) override;
+    void CancelCapture() override { m_capture = CaptureState::Off; }
+    bool IsCapturing() const override { return m_capture == CaptureState::Waiting; }
+    std::optional<InputBinding> TakeCapture() override;
+
+    /// Where changed bindings are saved and read from (only actions that differ from the game's defaults are
+    /// written). Empty = no persistence.
+    std::string bindingsUri = "config://input.txt";
 
     float mouseJoystickRadiusPixels = 200.0f;
 
 private:
-    struct ActionRuntime { ActionDesc desc; ActionState state; bool overridden = false; float overrideValue = 0.0f; };
+    struct ActionRuntime {
+        ActionDesc desc;
+        ActionState state;
+        bool overridden = false;
+        float overrideValue = 0.0f;
+        std::vector<InputBinding> defaults; ///< as the game defined them (ResetBindings)
+    };
+    enum class CaptureState : std::uint8_t { Off, Waiting, Done };
+    void LoadSavedBindings();
+    void SaveBindings() const;
+    void UpdateCapture();
     void Update(EngineContext& ctx, float dt);
     float EvaluateBinding(const InputBinding& b, bool& isDigital) const;
     static float ApplyDeadzone(float v, float deadzone);
 
+    void OnTouch(const TouchEvent& e);
+    static constexpr std::size_t kMaxTouches = 10;
+    struct Touch : IInput::Touch {
+        bool seen = false;         ///< the game had a frame with it (edges are cleared after that)
+        bool releaseShown = false; ///< the frame with released set has been shown
+    };
+    std::vector<Touch> m_touches;
+    std::vector<IInput::Touch> m_touchView; ///< what Touches() returns this frame
+    Vec2 m_tilt{};
+    bool m_hasMotion = false;
     std::unique_ptr<IGamepadBackend> m_gamepadBackend;
     std::array<GamepadState, kMaxGamepads> m_pads{};
-    std::array<bool, static_cast<std::size_t>(Key::Count)> m_keys{}, m_prevKeys{}, m_currentKeysSnapshot{};
-    std::array<bool, static_cast<std::size_t>(MouseButton::Count)> m_buttons{}, m_prevButtons{}, m_currentButtonsSnapshot{};
+    std::array<bool, static_cast<std::size_t>(Key::Count)> m_keys{}, m_prevKeys{}, m_currentKeysSnapshot{}, m_keyTapped{};
+    std::array<bool, static_cast<std::size_t>(MouseButton::Count)> m_buttons{}, m_prevButtons{}, m_currentButtonsSnapshot{}, m_buttonTapped{};
+    Vec2 m_windowSize{1.0f, 1.0f};
     Vec2 m_mouse{}, m_mouseDelta{}, m_wheel{}, m_pendingDelta{}, m_pendingWheel{};
+    Settings* m_settings = nullptr;
+    bool m_trackpadSeen = false;
     bool m_joystickActive = false;
     Vec2 m_joystickCenter{};
     std::unordered_map<NameId, ActionRuntime> m_actions;
+    std::vector<NameId> m_order;                                         ///< definition order (Controls screens)
+    std::unordered_map<std::string, std::vector<InputBinding>> m_saved;  ///< from bindingsUri, applied on DefineAction
+    VirtualFileSystem* m_files = nullptr;
+    CaptureState m_capture = CaptureState::Off;
+    CaptureDevices m_captureDevices = CaptureDevices::All;
+    std::array<GamepadState, kMaxGamepads> m_captureRest{};  ///< pads when the capture began: only changes count
+    std::optional<InputBinding> m_captured;
 };
 
 } // namespace macro

@@ -1,9 +1,19 @@
 // Box2D v3 backend for IPhysicsWorld. All b2* types stay inside this translation unit; engine ids
 // are the Box2D ids bit-copied into opaque 64-bit handles.
+// <cfloat> must come first. With Zig 0.17's headers for macOS, <cmath> includes <float.h> only partially (the
+// INFINITY/NAN part); libc++'s include guard then blocks the full header, and Box2D's FLT_MIN/FLT_EPSILON
+// are undeclared.
+#include <cfloat>
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <unordered_map>
 #include "box2d/box2d.h"
+#include "macro/core/Threading.hpp"
 #include "macro/physics/IPhysicsWorld.hpp"
+#if MACRO_WEB_THREADS
+#include <cstdlib>
+#endif
 
 namespace macro {
 namespace {
@@ -39,6 +49,33 @@ public:
     bool Initialize(const PhysicsWorldDesc& desc) override {
         b2WorldDef def = b2DefaultWorldDef();
         def.gravity = ToB2(desc.gravity);
+        // Multithreaded solver through the engine's job system. Box2D v3 is deterministic for any
+        // worker count, so training runs stay reproducible whatever machine they run on.
+        if (desc.jobs && desc.jobs->WorkerCount() > 0 && desc.threads != 1) {
+            m_jobs = desc.jobs;
+            std::uint32_t workers = std::min<std::uint32_t>(desc.jobs->WorkerCount() + 1, B2_MAX_WORKERS);
+            if (desc.threads > 1) { workers = std::min<std::uint32_t>(workers, static_cast<std::uint32_t>(desc.threads)); }
+            def.workerCount = static_cast<int>(workers);
+            def.enqueueTask = [](b2TaskCallbackFcn* task, void* taskContext, void* user) -> void* {
+                auto* jobs = static_cast<IJobSystem*>(user);
+                const JobHandle h = jobs->Run(task, taskContext);
+                return h.slot; // null = ran inline, Box2D then skips finishTask
+            };
+            def.finishTask = [](void* userTask, void* user) { static_cast<IJobSystem*>(user)->Wait(JobHandle{userTask}); };
+            def.userTaskContext = desc.jobs;
+        }
+#if MACRO_WEB_THREADS
+        // Box2D allocates from its worker tasks too; the web libc allocator is not thread-safe.
+        b2SetAllocator(
+            [](std::size_t size, int alignment) -> void* {
+                LockGuard guard(HeapLock());
+                return std::aligned_alloc(static_cast<std::size_t>(alignment), size);
+            },
+            [](void* mem, std::size_t) {
+                LockGuard guard(HeapLock());
+                std::free(mem);
+            });
+#endif
         m_world = b2CreateWorld(&def);
         m_subSteps = desc.subSteps;
         return b2World_IsValid(m_world);
@@ -89,6 +126,7 @@ public:
         def.isSensor = s.isSensor;
         def.enableSensorEvents = true;
         def.enableContactEvents = !s.isSensor;
+        def.enableHitEvents = !s.isSensor; // makes Box2D compute pre-solve normal velocities (approach speed)
         def.filter = ToB2(s.filter);
         const b2BodyId b = ToB2(body);
         switch (s.kind) {
@@ -106,7 +144,8 @@ public:
             }
             case ShapeKind::Polygon: {
                 b2Vec2 pts[B2_MAX_POLYGON_VERTICES];
-                const int n = std::min<int>(s.vertexCount, B2_MAX_POLYGON_VERTICES);
+                const int n = std::min<int>({static_cast<int>(s.vertexCount), B2_MAX_POLYGON_VERTICES, static_cast<int>(std::size(s.vertices))});
+                if (n < 3) { return {}; }
                 for (int i = 0; i < n; ++i) { pts[i] = ToB2(s.vertices[static_cast<std::size_t>(i)]); }
                 const b2Hull hull = b2ComputeHull(pts, n);
                 if (hull.count == 0) { return {}; }
@@ -136,24 +175,37 @@ public:
 
     void SetShapeFriction(ShapeId shape, float friction) override { b2Shape_SetFriction(ToB2(shape), friction); }
 
+    // Box2D asserts (debug) or reads garbage (release) on a stale id; the engine API is forgiving instead.
     Transform2D GetTransform(BodyId body) const override {
+        if (!IsValid(body)) { return {}; }
         const b2Transform t = b2Body_GetTransform(ToB2(body));
         return Transform2D{FromB2(t.p), b2Rot_GetAngle(t.q), {1, 1}};
     }
-    void SetTransform(BodyId body, Vec2 position, float angle) override { b2Body_SetTransform(ToB2(body), ToB2(position), b2MakeRot(angle)); }
-    Vec2 GetLinearVelocity(BodyId body) const override { return FromB2(b2Body_GetLinearVelocity(ToB2(body))); }
-    void SetLinearVelocity(BodyId body, Vec2 v) override { b2Body_SetLinearVelocity(ToB2(body), ToB2(v)); }
-    float GetAngularVelocity(BodyId body) const override { return b2Body_GetAngularVelocity(ToB2(body)); }
-    void SetAngularVelocity(BodyId body, float w) override { b2Body_SetAngularVelocity(ToB2(body), w); }
-    Vec2 GetVelocityAtPoint(BodyId body, Vec2 p) const override { return FromB2(b2Body_GetWorldPointVelocity(ToB2(body), ToB2(p))); }
-    float GetMass(BodyId body) const override { return b2Body_GetMass(ToB2(body)); }
-    float GetInertia(BodyId body) const override { return b2Body_GetRotationalInertia(ToB2(body)); }
-    void SetAwake(BodyId body, bool awake) override { b2Body_SetAwake(ToB2(body), awake); }
+    void SetTransform(BodyId body, Vec2 position, float angle) override {
+        if (IsValid(body)) { b2Body_SetTransform(ToB2(body), ToB2(position), b2MakeRot(angle)); }
+    }
+    Vec2 GetLinearVelocity(BodyId body) const override { return IsValid(body) ? FromB2(b2Body_GetLinearVelocity(ToB2(body))) : Vec2{}; }
+    void SetLinearVelocity(BodyId body, Vec2 v) override { if (IsValid(body)) { b2Body_SetLinearVelocity(ToB2(body), ToB2(v)); } }
+    float GetAngularVelocity(BodyId body) const override { return IsValid(body) ? b2Body_GetAngularVelocity(ToB2(body)) : 0.0f; }
+    void SetAngularVelocity(BodyId body, float w) override { if (IsValid(body)) { b2Body_SetAngularVelocity(ToB2(body), w); } }
+    Vec2 GetVelocityAtPoint(BodyId body, Vec2 p) const override {
+        return IsValid(body) ? FromB2(b2Body_GetWorldPointVelocity(ToB2(body), ToB2(p))) : Vec2{};
+    }
+    float GetMass(BodyId body) const override { return IsValid(body) ? b2Body_GetMass(ToB2(body)) : 0.0f; }
+    float GetInertia(BodyId body) const override { return IsValid(body) ? b2Body_GetRotationalInertia(ToB2(body)) : 0.0f; }
+    void SetAwake(BodyId body, bool awake) override { if (IsValid(body)) { b2Body_SetAwake(ToB2(body), awake); } }
 
-    void ApplyForce(BodyId body, Vec2 f, Vec2 p) override { b2Body_ApplyForce(ToB2(body), ToB2(f), ToB2(p), true); }
-    void ApplyForceToCenter(BodyId body, Vec2 f) override { b2Body_ApplyForceToCenter(ToB2(body), ToB2(f), true); }
-    void ApplyTorque(BodyId body, float t) override { b2Body_ApplyTorque(ToB2(body), t, true); }
-    void ApplyLinearImpulse(BodyId body, Vec2 i, Vec2 p) override { b2Body_ApplyLinearImpulse(ToB2(body), ToB2(i), ToB2(p), true); }
+    // Non-finite forces would poison the solver (NaN spreads to every touching body): reject them.
+    void ApplyForce(BodyId body, Vec2 f, Vec2 p) override {
+        if (IsValid(body) && Finite(f) && Finite(p)) { b2Body_ApplyForce(ToB2(body), ToB2(f), ToB2(p), true); }
+    }
+    void ApplyForceToCenter(BodyId body, Vec2 f) override {
+        if (IsValid(body) && Finite(f)) { b2Body_ApplyForceToCenter(ToB2(body), ToB2(f), true); }
+    }
+    void ApplyTorque(BodyId body, float t) override { if (IsValid(body) && std::isfinite(t)) { b2Body_ApplyTorque(ToB2(body), t, true); } }
+    void ApplyLinearImpulse(BodyId body, Vec2 i, Vec2 p) override {
+        if (IsValid(body) && Finite(i) && Finite(p)) { b2Body_ApplyLinearImpulse(ToB2(body), ToB2(i), ToB2(p), true); }
+    }
 
     std::optional<RayHit> RayCast(Vec2 origin, Vec2 translation, const CollisionFilter& filter) const override {
         b2QueryFilter qf = b2DefaultQueryFilter();
@@ -183,7 +235,57 @@ public:
     std::span<const SensorPair> SensorBegins() const override { return m_sensorBegins; }
     std::span<const SensorPair> SensorEnds() const override { return m_sensorEnds; }
 
+    void DrawDebug(DebugDraw& out) const override {
+        if (!b2World_IsValid(m_world)) { return; }
+        b2DebugDraw draw = b2DefaultDebugDraw();
+        draw.context = &out;
+        draw.drawShapes = true;
+        draw.drawJoints = true;
+        static constexpr auto color = [](b2HexColor c) { return Color::FromHex((std::uint32_t(c) << 8) | 0xFFu); };
+        static constexpr auto place = [](b2WorldTransform t, b2Vec2 v) {
+            const b2Vec2 p = b2ToVec2(t.p);
+            return Vec2{p.x + t.q.c * v.x - t.q.s * v.y, p.y + t.q.s * v.x + t.q.c * v.y};
+        };
+        draw.DrawPolygonFcn = [](b2WorldTransform t, const b2Vec2* v, int n, b2HexColor c, void* ctx) {
+            for (int i = 0; i < n; ++i) { static_cast<DebugDraw*>(ctx)->AddLine(place(t, v[i]), place(t, v[(i + 1) % n]), color(c)); }
+        };
+        draw.DrawSolidPolygonFcn = [](b2WorldTransform t, const b2Vec2* v, int n, float, b2HexColor c, void* ctx) {
+            for (int i = 0; i < n; ++i) { static_cast<DebugDraw*>(ctx)->AddLine(place(t, v[i]), place(t, v[(i + 1) % n]), color(c)); }
+        };
+        draw.DrawCircleFcn = [](b2Pos p, float r, b2HexColor c, void* ctx) {
+            const b2Vec2 v = b2ToVec2(p);
+            static_cast<DebugDraw*>(ctx)->AddCircle({v.x, v.y}, r, color(c));
+        };
+        draw.DrawSolidCircleFcn = [](b2WorldTransform t, b2Vec2 center, float r, b2HexColor c, void* ctx) {
+            auto* out = static_cast<DebugDraw*>(ctx);
+            const Vec2 p = place(t, center);
+            out->AddCircle(p, r, color(c));
+            out->AddLine(p, place(t, {center.x + r, center.y}), color(c)); // shows the rotation
+        };
+        draw.DrawSolidCapsuleFcn = [](b2Pos a, b2Pos b, float r, b2HexColor c, void* ctx) {
+            auto* out = static_cast<DebugDraw*>(ctx);
+            const b2Vec2 p = b2ToVec2(a), q = b2ToVec2(b);
+            out->AddCircle({p.x, p.y}, r, color(c), 12);
+            out->AddCircle({q.x, q.y}, r, color(c), 12);
+            out->AddLine({p.x, p.y}, {q.x, q.y}, color(c));
+        };
+        draw.DrawLineFcn = [](b2Pos a, b2Pos b, b2HexColor c, void* ctx) {
+            const b2Vec2 p = b2ToVec2(a), q = b2ToVec2(b);
+            static_cast<DebugDraw*>(ctx)->AddLine({p.x, p.y}, {q.x, q.y}, color(c));
+        };
+        draw.DrawTransformFcn = [](b2WorldTransform, void*) {};
+        draw.DrawPointFcn = [](b2Pos p, float, b2HexColor c, void* ctx) {
+            const b2Vec2 v = b2ToVec2(p);
+            static_cast<DebugDraw*>(ctx)->AddCircle({v.x, v.y}, 0.05f, color(c), 6);
+        };
+        draw.DrawStringFcn = [](b2Pos, const char*, b2HexColor, void*) {};
+        draw.DrawBoundsFcn = [](b2AABB, b2HexColor, void*) {};
+        b2World_Draw(m_world, &draw);
+    }
+
 private:
+    IJobSystem* m_jobs = nullptr;
+    static bool Finite(Vec2 v) { return std::isfinite(v.x) && std::isfinite(v.y); }
     Entity EntityOf(BodyId body) const {
         auto it = m_entities.find(body.value);
         return it == m_entities.end() ? Entity{} : it->second;
@@ -214,8 +316,15 @@ private:
                 if (data.manifold.pointCount > 0) {
                     pair.point = FromB2(b2Body_GetWorldCenter(ToB2(pair.bodyA))) + FromB2(data.manifold.points[0].anchorA);
                 }
-                const Vec2 rel = GetVelocityAtPoint(pair.bodyB, pair.point) - GetVelocityAtPoint(pair.bodyA, pair.point);
-                pair.approachSpeed = std::max(0.0f, -rel.Dot(pair.normal));
+                // Pre-solve relative normal velocity (negative = approaching), i.e. the impact speed *before*
+                // the solver resolved the collision.
+                float approach = 0.0f;
+                for (int k = 0; k < data.manifold.pointCount; ++k) { approach = std::max(approach, -data.manifold.points[k].normalVelocity); }
+                if (approach <= 0.0f) { // fall back to current relative velocity
+                    const Vec2 rel = GetVelocityAtPoint(pair.bodyB, pair.point) - GetVelocityAtPoint(pair.bodyA, pair.point);
+                    approach = std::max(0.0f, -rel.Dot(pair.normal));
+                }
+                pair.approachSpeed = approach;
             }
             m_begins.push_back(pair);
         }

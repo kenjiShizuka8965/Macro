@@ -1,0 +1,92 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+title MacroEngine - Runtime: engine loop and game module host
+package "runtime" {
+class CommandLineResult <<struct>> {
+  + action : enum Action
+  + message : string
+}
+class Engine {
+  - m_config : EngineConfig
+  - m_jobs : unique_ptr<IJobSystem>
+  - m_logger : Logger
+  - m_world : World
+  - m_events : EventBus
+  - m_scheduler : SystemScheduler
+  - m_services : ServiceRegistry
+  - m_files : VirtualFileSystem
+  - m_assets : unique_ptr<AssetManager>
+  - m_channels : DataChannels
+  - m_random : Random
+  - m_time : FrameTime
+  - m_ctx : EngineContext
+  - m_modules : vector<unique_ptr<IModule>>
+  .. 7 more ..
+  --
+  + Engine(config : EngineConfig)
+  + Engine(Engine&)
+  + AddModule(module : unique_ptr<IModule>) : void
+  + SetJobSystem(jobs : unique_ptr<IJobSystem>) : void
+  + Initialize() : bool
+  + Shutdown() : void
+  + Run() : void
+  + RunFrame() : bool
+  + RunFrame(nowSeconds : double) : bool
+  + StepFixed() : bool
+  + Reset(seed : uint64_t) : void
+  + RequestQuit() : void
+  + Context() : EngineContext&
+  + Game() : GameModuleHost&
+  .. 1 more ..
+}
+class GameModuleHost {
+  + {static} kGameOwner : OwnerId
+  - m_staticApi : GameModuleApi*
+  - m_api : GameModuleApi*
+  - m_library : DynamicLibrary
+  - m_moduleName : string
+  - m_sourcePath : string
+  - m_loadedCopy : string
+  - m_loadedStamp : uint64_t
+  - m_pendingStamp : uint64_t
+  - m_pendingSize : uintmax_t
+  - m_reloadCount : int
+  - m_instanceId : int
+  - m_layoutHash : uint64_t
+  --
+  + SetStaticApi(api : GameModuleApi*) : void
+  + Load(ctx : EngineContext&, moduleName : string&) : bool
+  + Unload(ctx : EngineContext&, isReload : bool) : void
+  + PollHotReload(ctx : EngineContext&) : bool
+  + Reset(ctx : EngineContext&, seed : uint64_t) : void
+  + IsLoaded() : bool
+  + HasStaticApi() : bool
+  + Api() : GameModuleApi*
+}
+enum Action <<enumeration>> {
+  Run
+  ShowHelp
+  Error
+}
+}
+Engine "1" *-- "1" GameModuleHost : m_game
+@enduml

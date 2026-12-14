@@ -1,0 +1,149 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+title MacroEngine - Platform module (window, graphics context, OS events)
+package "platform" {
+interface IWindow <<interface>> {
+  + {abstract} Create(desc : WindowDesc&) : bool
+  + {abstract} Destroy() : void
+  + {abstract} PollEvents(events : EventBus&) : void
+  + {abstract} ShouldClose() : bool
+  + {abstract} Size() : Vec2
+  + {abstract} SetTitle(title : string&) : void
+  + {abstract} SetFullscreen(fullscreen : bool) : void
+  + {abstract} IsFullscreen() : bool
+  + {abstract} SetCursorVisible(visible : bool) : void
+  + {abstract} GraphicsContext() : IGraphicsContext*
+}
+class PlatformModule {
+  - m_window : unique_ptr<IWindow>
+  - m_desc : WindowDesc
+  - m_lastSize : Vec2
+  - m_framePool : void*
+  --
+  + PlatformModule(window : unique_ptr<IWindow>, desc : WindowDesc)
+  + Name() : string_view
+  + Initialize(ctx : EngineContext&) : bool
+  + Shutdown(ctx : EngineContext&) : void
+  + BeginFrame(ctx : EngineContext&) : void
+  + EndFrame(ctx : EngineContext&) : void
+}
+class RgfwGLContext <<backend>> {
+  - m_window : RGFW_window*
+  - m_api : GraphicsApi
+  --
+  + RgfwGLContext(window : RGFW_window*, api : GraphicsApi)
+  + Api() : GraphicsApi
+  + MakeCurrent() : void
+  + ReleaseCurrent() : void
+  + Present() : void
+  + SetVSync(enabled : bool) : void
+  + FramebufferSize() : Vec2
+  + GetProcAddress(name : char*) : ProcAddress
+  + NativeSurface() : void*
+}
+class RgfwWindow <<backend>> {
+  - m_fullscreen : bool
+  - m_window : RGFW_window*
+  - m_context : unique_ptr<RgfwGLContext>
+  - m_api : GraphicsApi
+  - m_mouse : Vec2
+  - m_initialised : bool
+  --
+  + Create(desc : WindowDesc&) : bool
+  + Destroy() : void
+  + PollEvents(events : EventBus&) : void
+  + ShouldClose() : bool
+  + Size() : Vec2
+  + SetTitle(title : string&) : void
+  + SetFullscreen(fullscreen : bool) : void
+  + IsFullscreen() : bool
+  + SetCursorVisible(visible : bool) : void
+  + GraphicsContext() : IGraphicsContext*
+}
+class WebGLContext <<backend>> {
+  + Api() : GraphicsApi
+  + MakeCurrent() : void
+  + Present() : void
+  + SetVSync(bool) : void
+  + FramebufferSize() : Vec2
+  + GetProcAddress(name : char*) : ProcAddress
+  + NativeSurface() : void*
+}
+class WebWindow <<backend>> {
+  - m_context : WebGLContext
+  --
+  + Create(WindowDesc&) : bool
+  + Destroy() : void
+  + PollEvents(events : EventBus&) : void
+  + ShouldClose() : bool
+  + Size() : Vec2
+  + SetTitle(string&) : void
+  + SetFullscreen(fullscreen : bool) : void
+  + IsFullscreen() : bool
+  + SetCursorVisible(bool) : void
+  + GraphicsContext() : IGraphicsContext*
+}
+class WindowDesc <<struct>> {
+  + title : string
+  + width : int
+  + height : int
+  + resizable : bool
+  + fullscreen : bool
+  + vsync : bool
+  + api : GraphicsApi
+}
+}
+package "(from other packages)" {
+interface IGraphicsContext <<interface>> {
+  + {abstract} Api() : GraphicsApi
+  + {abstract} MakeCurrent() : void
+  + ReleaseCurrent() : void
+  + {abstract} Present() : void
+  + {abstract} SetVSync(enabled : bool) : void
+  + {abstract} FramebufferSize() : Vec2
+  + {abstract} GetProcAddress(name : char*) : ProcAddress
+  + {abstract} NativeSurface() : void*
+}
+interface IModule <<interface>> {
+  + {abstract} Name() : string_view
+  + {abstract} Initialize(ctx : EngineContext&) : bool
+  + {abstract} Shutdown(ctx : EngineContext&) : void
+  + BeginFrame(ctx : EngineContext&) : void
+  + EndFrame(ctx : EngineContext&) : void
+}
+}
+IWindow ..> WindowDesc
+IWindow ..> IGraphicsContext
+PlatformModule ..|> IModule
+PlatformModule "1" *-- "1" IWindow : m_window
+PlatformModule "1" *-- "1" WindowDesc : m_desc
+RgfwGLContext ..|> IGraphicsContext
+RgfwWindow ..|> IWindow
+RgfwWindow "1" *-- "1" RgfwGLContext : m_context
+RgfwWindow ..> WindowDesc
+RgfwWindow ..> IGraphicsContext
+WebGLContext ..|> IGraphicsContext
+WebWindow ..|> IWindow
+WebWindow "1" *-- "1" WebGLContext : m_context
+WebWindow ..> WindowDesc
+WebWindow ..> IGraphicsContext
+@enduml

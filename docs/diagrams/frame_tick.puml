@@ -1,0 +1,72 @@
+@startuml
+!theme plain
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam defaultFontSize 12
+title One main-loop frame (Engine::RunFrame)
+
+participant "Engine" as E
+participant "PlatformModule\n(RgfwWindow)" as P
+participant "EventBus" as B
+participant "InputModule" as I
+participant "SystemScheduler" as S
+participant "Game systems\n(Turbo Racers)" as G
+participant "PhysicsModule\n(Box2DPhysicsWorld)" as Ph
+participant "AudioModule\n(MiniaudioDevice)" as A
+participant "IJobSystem\n(worker threads)" as J
+participant "RenderModule\n(BatchRenderer2D)" as R
+participant "Render thread\n(GLRenderDevice)" as RT
+
+== 1. Time ==
+E -> E : frameDt = now - last (clamped 0.25 s) * timeScale\naccumulator += frameDt
+
+== 2. Input polling ==
+E -> P : BeginFrame()
+P -> P : RGFW_pollEvents()
+P -> B : Publish(KeyEvent / MouseMoveEvent / ...)\n(immediate)
+B -> I : update raw key / mouse state
+E -> S : Run(Phase::Input)
+S -> I : Input.Update: poll gamepads (minigamepad),\nevaluate ActionMap, deadzones, ramps
+I -> B : Publish(ActionEvent) on edges
+E -> B : Flush() deferred events
+
+== 3. Fixed-timestep simulation (0..N times) ==
+loop while accumulator >= fixedDt (1/120 s, max 8 steps)
+  E -> S : Run(Phase::FixedUpdate)
+  S -> G : Transform.StorePrevious (order -100000)
+  S -> G : Turbo.Controls (10): player actions / RL channels (serial)
+  G -> J : ParallelFor: AI steering + neural-network decisions,\none car per item (writes only its own car)
+  S -> G : Turbo.CarDynamics (20): 4-tyre model ->\nIPhysicsWorld::ApplyForce at each contact patch
+  S -> Ph : Physics.Step (1000): kinematic sync, b2World_Step,\nwrite dynamic poses to Transform
+  Ph -> J : Box2D solver tasks (enqueueTask / finishTask)
+  Ph -> B : Enqueue(CollisionEnter / Stay / Exit, TriggerEnter / Exit)
+  S -> G : Turbo.Progress (1010): track projection, laps, positions
+  S -> G : Transform.ResolveFixed (100000): hierarchy -> WorldTransform
+  E -> B : Flush()  -> collision handlers run here (never inside Step)
+end
+E -> E : interpolation = accumulator / fixedDt
+
+== 4. Variable-rate update ==
+E -> S : Run(Phase::Update)
+S -> G : Turbo.Commands (pause menu, fullscreen) /\nTurbo.Audio (engine synth pitch from speed)
+S -> A : Audio.Update: emitters, spatialisation, voice recycling
+E -> B : Flush()
+E -> S : Run(Phase::LateUpdate)  (camera zoom, transform resolve)
+
+== 5. Render ==
+E -> S : Run(Phase::Render)
+S -> R : Render.Begin
+S -> G : Turbo.DrawTrack: track material quad, HUD, menu (canvas units)
+S -> R : Render.Sprites: Sprite + interpolated WorldTransform\n-> one Instance2D each
+S -> R : Render.Submit: sort (space, layer, material, texture),\nmerge runs -> RenderFrame (plain data)
+R -> RT : hand over frame N (swap; one frame in flight)
+activate RT
+RT -> RT : IRenderDevice::Execute(frame N):\nupload instances once, glDrawArraysInstanced per command,\nIGraphicsContext::Present()
+E -> E : World.FlushDestroyed()
+E -> P : EndFrame()
+note over E, R : the main thread already starts frame N+1 while the render thread draws frame N\n(--no-render-thread or macOS: Execute + Present run inline in Render.Submit)
+deactivate RT
+
+== 6. Development services (every 0.5 s) ==
+E -> E : GameModuleHost.PollHotReload()\nAssetManager.PollHotReload()
+@enduml

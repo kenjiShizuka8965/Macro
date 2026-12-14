@@ -1,0 +1,86 @@
+#pragma once
+// 3D rendering: plain data that a frame carries to the device, like the 2D pipeline's RenderFrame.
+//
+// A 3D *view* renders a camera's picture of meshes and lights into a texture (colour + its own depth buffer); the
+// 2D pipeline then draws that texture - full screen for a 3D game, or as a window in a 2D game ("a 3D iframe").
+// 2D-only games therefore pay nothing for depth buffers.
+//
+//   IRenderer3D& r3 = ...;                                  // a service of the render module
+//   MeshId cube = r3.CreateMesh(MakeBox({1, 1, 1}));
+//   r3.BeginView(target, camera, Color::FromHex(0x101820FF));
+//   r3.AddLight(Light3D::Sun({-0.4f, -1, -0.3f}, Color::White(), 3.0f));
+//   r3.Draw(cube, material, Mat4::Translation({0, 0.5f, 0}));
+//   r3.EndView();                                            // culled, sorted, handed to the device
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "macro/core/Math3D.hpp"
+#include "macro/core/render/RenderTypes.hpp"
+#include "macro/core/render/RenderTypes3D.hpp"
+#include "macro/core/render/Splats.hpp"
+
+namespace macro {
+
+/// Bounds, and tangents when every tangent is the default (from UVs, per-vertex averaged).
+void FinishMesh(MeshData& mesh, bool computeTangents = true);
+/// Unit shapes for tests, tools and greyboxing (centred on the origin).
+MeshData MakeBox(Vec3 size);
+MeshData MakeSphere(float radius, int segments = 32, int rings = 16);
+MeshData MakePlane(Vec2 size, Vec2 uvRepeat = {1, 1});
+/// A coarser copy for a level of detail: vertices snapped to a grid of `cellSize` merge into one (the first one
+/// keeps its normal, UV and skin), triangles that collapse are dropped. Bounds and tangents are recomputed.
+MeshData SimplifyMesh(const MeshData& mesh, float cellSize);
+
+/// A level of detail: drawn instead of the base mesh while the mesh covers less than `screenHeight` of the view's
+/// height (bounding sphere diameter / view height, 0..1).
+struct MeshLod {
+    MeshId mesh{};
+    float screenHeight = 0.0f;
+};
+
+struct Stats3D {
+    std::uint32_t submitted = 0, culled = 0, drawn = 0, shadowCasters = 0, triangles = 0;
+    std::uint32_t lodDraws = 0; ///< draws that used a level of detail instead of the base mesh
+    std::uint32_t splatClouds = 0, splats = 0; ///< Gaussian splat clouds drawn and their splats (before per-splat culling)
+};
+
+/// Records 3D views (the render module provides it as a service; also usable directly with a BatchRenderer2D).
+class IRenderer3D {
+public:
+    virtual ~IRenderer3D() = default;
+    virtual MeshId CreateMesh(const MeshData& mesh) = 0;
+    virtual void DestroyMesh(MeshId mesh) = 0;
+    /// Replaces a mesh's vertices (same count, same indices): morph targets, CPU deformation. Bounds are kept.
+    virtual void UpdateMeshVertices(MeshId mesh, std::span<const Vertex3D> vertices) { (void)mesh, (void)vertices; }
+    /// A texture to render a view into (and to draw in 2D afterwards).
+    virtual TextureId CreateViewTarget(int width, int height) = 0;
+    virtual void DestroyViewTarget(TextureId target) = 0;
+    /// Material textures (base colour, normal maps, ...): pass desc.mipmaps and desc.wrap as the material needs.
+    virtual TextureId CreateTexture(const TextureDesc& desc, const void* pixels) = 0;
+    virtual void DestroyTexture(TextureId texture) = 0;
+
+    virtual void BeginView(TextureId target, const Camera3D& camera, Color clear) = 0;
+    /// A view from explicit matrices: XR eyes (asymmetric frusta from the headset), mirrors, custom projections.
+    /// `projection` maps depth to 0..1 like Camera3D's. Stereo = two views (one target per eye, or one shared
+    /// target drawn twice side by side by the caller).
+    virtual void BeginView(TextureId target, const Mat4& view, const Mat4& projection, Color clear) = 0;
+    virtual void SetAmbient(Color sky, Color ground) = 0;
+    virtual void SetShadows(const ShadowSettings& settings) = 0;
+    virtual void AddLight(const Light3D& light) = 0;
+    /// Culled against the view (and kept for the shadow map if it can cast into it). `joints`: skinning matrices.
+    virtual void Draw(MeshId mesh, const Material3D& material, const Mat4& world, std::span<const Mat4> joints = {}) = 0;
+    /// Levels of detail for `mesh`, most detailed first (screenHeight decreasing); Draw(mesh) then picks one per
+    /// view. Empty clears them. The levels stay owned by the caller (destroy them as any mesh).
+    virtual void SetLods(MeshId mesh, std::span<const MeshLod> lods) = 0;
+    /// Gaussian splats (Splats.hpp): upload a cloud once, then place it in views like a mesh. Invalid id when the
+    /// device cannot draw them (gfx: TODO).
+    virtual SplatsId CreateSplats(const GaussianCloud& cloud) = 0;
+    virtual void DestroySplats(SplatsId splats) = 0;
+    virtual void DrawSplats(SplatsId splats, const Mat4& world, float opacity = 1.0f) = 0;
+    virtual void EndView() = 0;
+    virtual Stats3D LastStats() const = 0;
+    virtual bool Supported() const = 0; ///< the device draws 3D
+};
+
+} // namespace macro

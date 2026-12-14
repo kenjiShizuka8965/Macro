@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "macro_sim.h"
 #include <algorithm>
 #include <memory>
@@ -19,6 +20,11 @@ MacroSim* macro_sim_create(const MacroSimConfig* config) {
     cfg.gameModule = config->game_module ? config->game_module : "";
     cfg.seed = config->seed ? config->seed : 1;
     cfg.fixedHz = config->fixed_hz > 0.0f ? config->fixed_hz : 60.0f;
+    // Training runs many simulations side by side (one per core scales better than threads inside
+    // each), so a sim is single-threaded unless MACRO_SIM_THREADS asks otherwise. Results are the same
+    // either way (Box2D is deterministic for any worker count).
+    cfg.workerThreads = 0;
+    if (const char* threads = std::getenv("MACRO_SIM_THREADS")) { cfg.workerThreads = std::atoi(threads); }
     auto sim = std::make_unique<MacroSim>();
     sim->engine = std::make_unique<macro::Engine>(cfg);
     // Headless composition: physics + game logic only.
@@ -54,7 +60,7 @@ size_t macro_sim_read(MacroSim* sim, const char* channel, float* out, size_t cap
 size_t macro_sim_write(MacroSim* sim, const char* channel, const float* values, size_t count) {
     if (!sim || !channel || !values) { return 0; }
     auto data = sim->engine->Context().channels->Get(channel);
-    if (data.empty()) { data = sim->engine->Context().channels->Define(channel, count); }
+    if (data.size() < count) { data = sim->engine->Context().channels->Define(channel, count); } // grow to fit
     const size_t n = std::min(count, data.size());
     std::copy_n(values, n, data.data());
     return n;

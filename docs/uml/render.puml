@@ -1,0 +1,422 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+title MacroEngine - Render module
+package "render" {
+interface IRenderDevice <<interface>> {
+  + {abstract} Initialize(context : IGraphicsContext&) : bool
+  + {abstract} Shutdown() : void
+  + {abstract} Api() : GraphicsApi
+  + {abstract} CreateTexture(desc : TextureDesc&, pixels : void*) : TextureId
+  + {abstract} UpdateTexture(id : TextureId, desc : TextureDesc&, pixels : void*) : void
+  + {abstract} DestroyTexture(id : TextureId) : void
+  + {abstract} CreateShader(desc : ShaderDesc&) : ShaderId
+  + {abstract} DestroyShader(id : ShaderId) : void
+  + {abstract} Execute(frame : RenderFrame&) : void
+  + {abstract} LastStats() : RenderStats
+  + TakeError() : string
+}
+interface IRenderer2D <<interface>> {
+  + {abstract} SetCamera(camera : Camera2D&) : void
+  + {abstract} GetCamera() : Camera2D&
+  + {abstract} SetReferenceResolution(ref : ReferenceResolution) : void
+  + {abstract} Canvas() : CanvasScaler&
+  + {abstract} ViewportPixels() : Vec2
+  + {abstract} SetClearColor(color : Color) : void
+  + {abstract} DrawSprite(sprite : SpriteDraw&) : void
+  + {abstract} DrawRect(center : Vec2, size : Vec2, rotation : float, color : Color, layer : int16_t, space : DrawSpace) : void
+  + {abstract} DrawCircle(center : Vec2, radius : float, color : Color, layer : int16_t, segments : int, space : DrawSpace) : void
+  + {abstract} DrawLine(a : Vec2, b : Vec2, thickness : float, color : Color, layer : int16_t, space : DrawSpace) : void
+  + {abstract} DrawPolygon(points : span<Vec2>, color : Color, layer : int16_t, space : DrawSpace) : void
+  + {abstract} DrawMesh(vertices : span<Vertex2D>, indices : span<uint32_t>, texture : TextureId, layer : int16_t, space : DrawSpace) : void
+  + {abstract} DrawText(text : string_view, position : Vec2, height : float, color : Color, layer : int16_t, space : DrawSpace) : void
+  + {abstract} DrawRing(center : Vec2, radius : float, width : float, color : Color, layer : int16_t, space : DrawSpace) : void
+  .. 7 more ..
+}
+class BatchRenderer2D <<backend>> {
+  - m_device : IRenderDevice&
+  - m_white : TextureId
+  - m_camera : Camera2D
+  - m_canvas : CanvasScaler
+  - m_reference : ReferenceResolution
+  - m_viewport : Vec2
+  - m_clear : Color
+  - m_time : float
+  - m_instances : vector<Instance2D>
+  - m_items : vector<Item>
+  - m_meshes : vector<MeshRange>
+  - m_meshVertices : vector<Vertex2D>
+  - m_meshIndices : vector<uint32_t>
+  - m_stats : RenderStats
+  .. 3 more ..
+  --
+  + BatchRenderer2D(device : IRenderDevice&)
+  + BeginFrame(framebufferPixels : Vec2, timeSeconds : float) : void
+  + EndFrame(out : RenderFrame&) : void
+  + SetCamera(camera : Camera2D&) : void
+  + GetCamera() : Camera2D&
+  + SetReferenceResolution(ref : ReferenceResolution) : void
+  + Canvas() : CanvasScaler&
+  + ViewportPixels() : Vec2
+  + SetClearColor(color : Color) : void
+  + DrawSprite(sprite : SpriteDraw&) : void
+  + DrawRect(center : Vec2, size : Vec2, rotation : float, color : Color, layer : int16_t, space : DrawSpace) : void
+  + DrawCircle(center : Vec2, radius : float, color : Color, layer : int16_t, segments : int, space : DrawSpace) : void
+  + DrawRing(center : Vec2, radius : float, width : float, color : Color, layer : int16_t, space : DrawSpace) : void
+  + DrawLine(a : Vec2, b : Vec2, thickness : float, color : Color, layer : int16_t, space : DrawSpace) : void
+  .. 10 more ..
+}
+class BufferId <<struct>> {
+  + value : uint32_t
+  --
+  + IsValid() : bool
+}
+class Camera2D <<struct>> {
+  + center : Vec2
+  + rotation : float
+  + referenceExtent : Vec2
+  + zoom : float
+  --
+  + VisibleExtent(viewportPixels : Vec2) : Vec2
+  + ViewProjection(viewportPixels : Vec2) : Mat3
+  + ScreenToWorld(pixels : Vec2, viewportPixels : Vec2) : Vec2
+  + WorldToScreen(world : Vec2, viewportPixels : Vec2) : Vec2
+}
+class CameraComponent <<component>> {
+  + camera : Camera2D
+  + active : bool
+}
+class DrawCommand <<struct>> {
+  + kind : Kind
+  + blend : BlendMode
+  + view : uint8_t
+  + shader : ShaderId
+  + texture0 : TextureId
+  + texture1 : TextureId
+  + first : uint32_t
+  + count : uint32_t
+}
+class GLRenderDevice <<backend>> {
+  - m_api : GraphicsApi
+  - m_instanceVao : GLuint
+  - m_instanceBuffer : GLuint
+  - m_meshVao : GLuint
+  - m_meshVbo : GLuint
+  - m_meshIbo : GLuint
+  - m_instanceCapacity : size_t
+  - m_meshVertexCapacity : size_t
+  - m_meshIndexCapacity : size_t
+  - m_shapeProgram : Program
+  - m_meshProgram : Program
+  - m_textures : unordered_map<uint32_t, TextureObject>
+  - m_materials : unordered_map<uint32_t, Program>
+  - m_pendingMutex : SpinLock
+  .. 4 more ..
+  --
+  + Initialize(context : IGraphicsContext&) : bool
+  + Shutdown() : void
+  + Api() : GraphicsApi
+  + CreateTexture(desc : TextureDesc&, pixels : void*) : TextureId
+  + UpdateTexture(id : TextureId, desc : TextureDesc&, pixels : void*) : void
+  + DestroyTexture(id : TextureId) : void
+  + CreateShader(desc : ShaderDesc&) : ShaderId
+  + DestroyShader(id : ShaderId) : void
+  + Execute(frame : RenderFrame&) : void
+  + LastStats() : RenderStats
+  + TakeError() : string
+}
+class Instance2D <<struct>> {
+  + center : Vec2
+  + halfSize : Vec2
+  + rotation : float
+  + shape : float
+  + color : uint32_t
+  + pad : uint32_t
+  + uv : float[4]
+  + params : float[4]
+}
+class Item <<struct>> {
+  + key : uint64_t
+  + sequence : uint32_t
+  + index : uint32_t
+  + mesh : bool
+  + blend : BlendMode
+  + shader : ShaderId
+  + texture0 : TextureId
+  + texture1 : TextureId
+  + space : DrawSpace
+}
+class MaterialDraw <<struct>> {
+  + material : ShaderId
+  + texture0 : TextureId
+  + texture1 : TextureId
+  + center : Vec2
+  + size : Vec2
+  + rotation : float
+  + color : Color
+  + params : float[4]
+  + layer : int16_t
+  + space : DrawSpace
+}
+class MeshRange <<struct>> {
+  + firstIndex : uint32_t
+  + count : uint32_t
+}
+class NullRenderDevice <<backend>> {
+  - m_next : uint32_t
+  - m_stats : RenderStats
+  --
+  + Initialize(IGraphicsContext&) : bool
+  + Shutdown() : void
+  + Api() : GraphicsApi
+  + CreateTexture(TextureDesc&, void*) : TextureId
+  + UpdateTexture(TextureId, TextureDesc&, void*) : void
+  + DestroyTexture(TextureId) : void
+  + CreateShader(ShaderDesc&) : ShaderId
+  + DestroyShader(ShaderId) : void
+  + Execute(frame : RenderFrame&) : void
+  + LastStats() : RenderStats
+}
+class PendingOp <<struct>> {
+  + type : enum Type
+  + id : uint32_t
+  + desc : TextureDesc
+  + pixels : vector<uint8_t>
+  + source : string
+}
+class RenderFrame <<struct>> {
+  + framebufferSize : Vec2
+  + clear : float[4]
+  + views : Mat3[2]
+  + aspect : Vec2[2]
+  + time : float
+  + instances : vector<Instance2D>
+  + meshVertices : vector<Vertex2D>
+  + meshIndices : vector<uint32_t>
+  + commands : vector<DrawCommand>
+  --
+  + Reset() : void
+}
+class RenderModule {
+  - m_options : Options
+  - m_device : unique_ptr<IRenderDevice>
+  - m_renderer : unique_ptr<BatchRenderer2D>
+  - m_context : IGraphicsContext*
+  - m_recorded : RenderFrame
+  - m_executing : RenderFrame
+  - m_renderThread : thread
+  - m_mutex : mutex
+  - m_wake : condition_variable
+  - m_frameReady : bool
+  - m_stop : bool
+  - m_threaded : bool
+  --
+  + RenderModule()
+  + RenderModule(options : Options)
+  + Name() : string_view
+  + Initialize(ctx : EngineContext&) : bool
+  + Shutdown(ctx : EngineContext&) : void
+}
+class RenderStats <<struct>> {
+  + drawCalls : uint32_t
+  + vertices : uint32_t
+  + sprites : uint32_t
+  + instances : uint32_t
+}
+class ShaderDesc <<struct>> {
+  + glslMaterial : string_view
+}
+class ShaderId <<struct>> {
+  + value : uint32_t
+  --
+  + IsValid() : bool
+}
+class Sprite <<component>> {
+  + texture : TextureHandle
+  + uv : Rect
+  + size : Vec2
+  + pivot : Vec2
+  + tint : Color
+  + layer : int16_t
+  + visible : bool
+}
+class SpriteAnimation <<component>> {
+  + frameCount : uint16_t
+  + currentFrame : uint16_t
+  + frameDuration : float
+  + timer : float
+  + loop : bool
+}
+class SpriteDraw <<struct>> {
+  + texture : TextureId
+  + uv : Rect
+  + transform : Transform2D
+  + size : Vec2
+  + pivot : Vec2
+  + tint : Color
+  + layer : int16_t
+  + space : DrawSpace
+}
+class Texture <<struct>> {
+  + id : TextureId
+  + width : int
+  + height : int
+  + isFallback : bool
+}
+class TextureDesc <<struct>> {
+  + width : int
+  + height : int
+  + format : PixelFormat
+  + filter : TextureFilter
+  + wrap : TextureWrap
+}
+class TextureId <<struct>> {
+  + value : uint32_t
+  --
+  + IsValid() : bool
+}
+class TextureLoader <<backend>> {
+  - m_device : IRenderDevice&
+  --
+  + TextureLoader(device : IRenderDevice&)
+  + AssetType() : TypeId
+  + DebugName() : string_view
+  + Extensions() : vector<string>
+  + Load(bytes : ByteBuffer&, Uri&) : shared_ptr<void>
+  + CreateFallback(Uri&) : shared_ptr<void>
+}
+class TextureObject <<struct>> {
+  + id : GLuint
+}
+class Vertex2D <<struct>> {
+  + position : Vec2
+  + uv : Vec2
+  + color : uint32_t
+}
+enum BlendMode <<enumeration>> {
+  Opaque
+  Alpha
+  Additive
+}
+enum DrawSpace <<enumeration>> {
+  World
+  Canvas
+}
+enum PixelFormat <<enumeration>> {
+  RGBA8
+  R8
+  RGBA16F
+}
+enum Shape <<enumeration>> {
+  Quad
+  Circle
+  Capsule
+}
+enum TextureFilter <<enumeration>> {
+  Nearest
+  Linear
+}
+enum TextureWrap <<enumeration>> {
+  Clamp
+  Repeat
+}
+}
+package "(from other packages)" {
+interface IAssetLoader <<interface>> {
+  + {abstract} AssetType() : TypeId
+  + {abstract} DebugName() : string_view
+  + {abstract} Extensions() : vector<string>
+  + {abstract} Load(bytes : ByteBuffer&, uri : Uri&) : shared_ptr<void>
+  + {abstract} CreateFallback(uri : Uri&) : shared_ptr<void>
+}
+interface IModule <<interface>> {
+  + {abstract} Name() : string_view
+  + {abstract} Initialize(ctx : EngineContext&) : bool
+  + {abstract} Shutdown(ctx : EngineContext&) : void
+  + BeginFrame(ctx : EngineContext&) : void
+  + EndFrame(ctx : EngineContext&) : void
+}
+}
+IRenderDevice ..> TextureDesc
+IRenderDevice ..> TextureId
+IRenderDevice ..> ShaderDesc
+IRenderDevice ..> ShaderId
+IRenderDevice ..> RenderFrame
+IRenderDevice ..> RenderStats
+IRenderer2D ..> Camera2D
+IRenderer2D ..> SpriteDraw
+IRenderer2D ..> Vertex2D
+IRenderer2D ..> TextureId
+IRenderer2D ..> MaterialDraw
+IRenderer2D ..> ShaderId
+IRenderer2D ..> TextureDesc
+IRenderer2D ..> RenderStats
+BatchRenderer2D ..|> IRenderer2D
+BatchRenderer2D o-- "1" IRenderDevice : m_device
+BatchRenderer2D "1" *-- "1" TextureId : m_white
+BatchRenderer2D "1" *-- "1" Camera2D : m_camera
+BatchRenderer2D "1" *-- "*" Instance2D : m_instances
+BatchRenderer2D "1" *-- "*" Item : m_items
+BatchRenderer2D "1" *-- "*" MeshRange : m_meshes
+BatchRenderer2D "1" *-- "*" Vertex2D : m_meshVertices
+BatchRenderer2D "1" *-- "1" RenderStats : m_stats
+BatchRenderer2D ..> RenderFrame
+BatchRenderer2D ..> SpriteDraw
+BatchRenderer2D ..> MaterialDraw
+BatchRenderer2D ..> ShaderId
+BatchRenderer2D ..> TextureDesc
+CameraComponent "1" *-- "1" Camera2D : camera
+DrawCommand "1" *-- "1" ShaderId : shader
+DrawCommand "1" *-- "1" TextureId : texture0
+GLRenderDevice ..|> IRenderDevice
+GLRenderDevice "1" *-- "*" TextureObject : m_textures
+GLRenderDevice "1" *-- "*" PendingOp : m_pending
+GLRenderDevice "1" *-- "1" RenderStats : m_stats
+GLRenderDevice ..> TextureDesc
+GLRenderDevice ..> TextureId
+GLRenderDevice ..> ShaderDesc
+GLRenderDevice ..> ShaderId
+GLRenderDevice ..> RenderFrame
+Item "1" *-- "1" ShaderId : shader
+Item "1" *-- "1" TextureId : texture0
+MaterialDraw "1" *-- "1" ShaderId : material
+MaterialDraw "1" *-- "1" TextureId : texture0
+NullRenderDevice ..|> IRenderDevice
+NullRenderDevice "1" *-- "1" RenderStats : m_stats
+NullRenderDevice ..> TextureDesc
+NullRenderDevice ..> TextureId
+NullRenderDevice ..> ShaderDesc
+NullRenderDevice ..> ShaderId
+NullRenderDevice ..> RenderFrame
+PendingOp "1" *-- "1" TextureDesc : desc
+RenderFrame "1" *-- "*" Instance2D : instances
+RenderFrame "1" *-- "*" Vertex2D : meshVertices
+RenderFrame "1" *-- "*" DrawCommand : commands
+RenderModule ..|> IModule
+RenderModule "1" *-- "1" IRenderDevice : m_device
+RenderModule "1" *-- "1" BatchRenderer2D : m_renderer
+RenderModule "1" *-- "1" RenderFrame : m_recorded
+SpriteDraw "1" *-- "1" TextureId : texture
+Texture "1" *-- "1" TextureId : id
+TextureLoader ..|> IAssetLoader
+TextureLoader o-- "1" IRenderDevice : m_device
+TextureLoader ..> Texture
+@enduml

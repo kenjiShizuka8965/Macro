@@ -1,0 +1,65 @@
+// A stand-in for Metal's <metal_stdlib>, only good enough for a syntax and type check of generated MSL with clang
+// (tools/gfx/check_msl.sh) on machines without Apple's Metal compiler. It is not Metal: no semantics, no codegen.
+#pragma once
+#define kernel
+#define vertex
+#define fragment
+#define device
+#define constant const
+
+typedef unsigned int uint;
+typedef float float2 __attribute__((ext_vector_type(2)));
+typedef float float3 __attribute__((ext_vector_type(3)));
+typedef float float4 __attribute__((ext_vector_type(4)));
+typedef uint uint2 __attribute__((ext_vector_type(2)));
+typedef uint uint4 __attribute__((ext_vector_type(4)));
+typedef _Float16 half;
+typedef _Float16 half2 __attribute__((ext_vector_type(2)));
+
+// MSL constructors -> overloads (clang has no float4(a, b, c, d) syntax for vector types).
+inline float2 make_float2(float a) { return float2{a, a}; }
+inline float2 make_float2(float a, float b) { return float2{a, b}; }
+inline float2 make_float2(half2 h) { return __builtin_convertvector(h, float2); }
+inline float3 make_float3(float a) { return float3{a, a, a}; }
+inline float3 make_float3(float a, float b, float c) { return float3{a, b, c}; }
+inline float4 make_float4(float a) { return float4{a, a, a, a}; }
+inline float4 make_float4(float a, float b, float c, float d) { return float4{a, b, c, d}; }
+inline float4 make_float4(float2 a, float2 b) { return float4{a.x, a.y, b.x, b.y}; }
+inline float4 make_float4(float2 a, float b, float c) { return float4{a.x, a.y, b, c}; }
+inline float4 make_float4(float3 a, float b) { return float4{a.x, a.y, a.z, b}; }
+inline half2 make_half2(float2 f) { return __builtin_convertvector(f, half2); }
+#define float2(...) make_float2(__VA_ARGS__)
+#define float3(...) make_float3(__VA_ARGS__)
+#define float4(...) make_float4(__VA_ARGS__)
+#define half2(...) make_half2(__VA_ARGS__)
+
+namespace metal {
+enum class access { read, write, read_write, sample };
+enum class filter { nearest, linear };
+enum class address { clamp_to_edge, repeat };
+struct sampler { constexpr sampler(filter, address) {} };
+template <class T, access A = access::sample> struct texture2d { float4 read(uint2) const; float4 sample(sampler, float2) const; };
+template <class To, class From> To as_type(From f) { return __builtin_bit_cast(To, f); }
+float4 unpack_unorm4x8_to_float(uint);
+uint pack_float_to_unorm4x8(float4);
+template <class T> T floor(T);
+template <class T> T fract(T);
+template <class T> T sqrt(T);
+template <class T> T exp(T);
+template <class T> T log(T);
+template <class T> T sin(T);
+template <class T> T cos(T);
+template <class T> T abs(T);
+template <class T> T pow(T, T);
+template <class T> T atan2(T, T);
+template <class T> T min(T, T);
+template <class T> T max(T, T);
+template <class T> T clamp(T, T, T);
+template <class T, class U> T mix(T, T, U);
+template <class T, class C> T select(T, T, C);
+template <class T> T fwidth(T);
+template <class T> T dfdx(T);
+template <class T> T dfdy(T);
+float dot(float3, float3);
+float dot(float4, float4);
+} // namespace metal

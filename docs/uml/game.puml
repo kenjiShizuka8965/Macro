@@ -1,0 +1,308 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+title MacroEngine - Turbo Racers game module
+package "game" {
+class AiContext <<struct>> {
+  + track : Track&
+  + physics : IPhysicsWorld&
+  + world : World&
+  + dt : float
+}
+class AiDriver <<component>> {
+  + skill : float
+  + lookAhead : float
+  + lineOffset : float
+  + wanderPhase : float
+  + wanderStrength : float
+  + separationRadius : float
+  + avoidRange : float
+  + aggression : float
+  + stuckTimer : float
+  + reverseTimer : float
+  + debugAlpha : float
+  + debugBeta : float
+  + debugTargetSpeed : float
+}
+class Car <<component>> {
+  + index : uint8_t
+  + driver : DriverKind
+  + color : Color
+  + speed : float
+  + slip : float
+  + steerAngle : float
+  + reverseGear : bool
+  + gearTimer : float
+  + accelLong : float
+  + accelLat : float
+  + lastVelocity : Vec2
+  + onGrass : bool
+  + trackIndex : uint32_t
+  + lateral : float
+  .. 12 more ..
+}
+class CarControls <<component>> {
+  + throttle : float
+  + brake : float
+  + steer : float
+  + handbrake : bool
+}
+class CarFinishedEvent <<struct>> {
+  + car : Entity
+  + place : int
+}
+class CarImpactEvent <<struct>> {
+  + car : Entity
+  + point : Vec2
+  + speed : float
+  + wall : bool
+}
+class CarSpec <<component>> {
+  + mass : float
+  + length : float
+  + width : float
+  + cgToFront : float
+  + cgToRear : float
+  + engineForce : float
+  + brakeForce : float
+  + maxSteer : float
+  + corneringFront : float
+  + corneringRear : float
+  + grip : float
+  + drag : float
+  + rollingResistance : float
+  + topSpeed : float
+  .. 5 more ..
+}
+class GameSettings <<struct>> {
+  + masterVolume : int
+  + musicVolume : int
+  + effectsVolume : int
+}
+class GameState <<struct>> {
+  + track : Track
+  + trackSeed : uint64_t
+  + trackField : struct TrackField
+  + restartRequested : bool
+  + lastImpactSound : array<double, 16>
+  + engineVoices : vector<unique_ptr<ISynthVoice>>
+  + skidVoice : unique_ptr<ISynthVoice>
+  + carTexture : TextureHandle
+  + crashSound : SoundHandle
+  + beepSound : SoundHandle
+  + goSound : SoundHandle
+  + music : MusicHandle
+  + neuralModel : AssetId
+  + neuralTrace : struct NeuralTrace
+  .. 4 more ..
+}
+class LapCompletedEvent <<struct>> {
+  + car : Entity
+  + lap : int
+  + lapTime : float
+}
+class Layer <<struct>> {
+  + inputs : uint32_t
+  + outputs : uint32_t
+  + tanh : bool
+  + weights : vector<float>
+  + bias : vector<float>
+}
+class MenuState <<struct>> {
+  + open : bool
+  + selected : int
+  + loaded : bool
+  + stickDirection : int
+}
+class NeuralDriver <<struct>> {
+  + model : NeuralNetworkHandle
+  + lastThrottle : float
+  + lastSteer : float
+  + decisionTimer : float
+  + heldThrottle : float
+  + heldSteer : float
+  + heldBrake : float
+}
+class NeuralNetwork <<struct>> {
+  + layers : vector<Layer>
+  + isFallback : bool
+  --
+  + InputSize() : size_t
+  + Forward(input : span<float>) : vector<float>
+  + Forward(input : span<float>, activations : vector<vector<float>>&) : vector<float>
+}
+class NeuralNetworkLoader {
+  + AssetType() : TypeId
+  + DebugName() : string_view
+  + Extensions() : vector<string>
+  + Load(bytes : ByteBuffer&, Uri&) : shared_ptr<void>
+  + CreateFallback(Uri&) : shared_ptr<void>
+}
+class NeuralTrace <<struct>> {
+  + valid : bool
+  + input : vector<float>
+  + activations : vector<vector<float>>
+}
+class RaceBeepEvent <<struct>> {
+  + go : bool
+}
+class RaceConfig <<struct>> {
+  + carCount : int
+  + laps : int
+  + externalCars : int
+  + hasPlayer : bool
+  + neuralCars : int
+  + firstExternalSlot : int
+}
+class RaceFinishedEvent <<struct>> {
+}
+class RaceStartedEvent <<struct>> {
+}
+class RaceState <<component>> {
+  + trackSeed : uint64_t
+  + phase : RacePhase
+  + countdown : float
+  + raceTime : float
+  + totalLaps : int32_t
+  + carCount : uint8_t
+  + finishedCount : uint8_t
+  + player : Entity
+  + showSpeedGuide : bool
+  + paused : bool
+  + autopilot : bool
+  + showGizmos : bool
+  + mouseDrive : bool
+  + mouseReverse : bool
+  .. 1 more ..
+}
+class RlAgent <<component>> {
+  + index : uint8_t
+  + previousRaceDistance : float
+  + episodeReward : float
+  + stepsSinceProgress : uint32_t
+  + lastThrottle : float
+  + lastSteer : float
+  + done : bool
+}
+class SurfaceInfo <<struct>> {
+  + gripScale : float
+  + resistanceScale : float
+}
+class Track {
+  - m_params : TrackParams
+  - m_stats : TrackStats
+  - m_samples : vector<TrackSample>
+  - m_length : float
+  --
+  + Generate(seed : uint64_t, params : TrackParams&) : void
+  + Params() : TrackParams&
+  + Stats() : TrackStats&
+  + RequiredClearance() : float
+  + Samples() : vector<TrackSample>&
+  + Length() : float
+  + Size() : size_t
+  + At(i : size_t) : TrackSample&
+  + IndexAtDistance(distance : float) : size_t
+  + SampleAtDistance(distance : float) : TrackSample&
+  + Project(point : Vec2, hint : uint32_t, fullSearch : bool) : TrackProjection
+  + IsOnRoad(p : TrackProjection&) : bool
+  + WallLoop(left : bool) : vector<Vec2>
+  + GridSlot(i : int) : Transform2D
+  .. 1 more ..
+}
+class TrackBody <<component>> {
+}
+class TrackField <<struct>> {
+  + texture : TextureId
+  + constants : TextureId
+  + material : ShaderId
+  + bounds : Rect
+  + seed : uint64_t
+}
+class TrackParams <<struct>> {
+  + controlPoints : int
+  + minRadius : float
+  + maxRadius : float
+  + angleJitter : float
+  + roadHalfWidth : float
+  + grassWidth : float
+  + sampleSpacing : float
+  + minCornerRadius : float
+  + grip : float
+  + maxSpeed : float
+  + maxBrakeDecel : float
+  + maxAccel : float
+}
+class TrackProjection <<struct>> {
+  + index : uint32_t
+  + distance : float
+  + lateral : float
+  + tangent : Vec2
+}
+class TrackSample <<struct>> {
+  + center : Vec2
+  + tangent : Vec2
+  + normal : Vec2
+  + distance : float
+  + curvature : float
+  + targetSpeed : float
+}
+class TrackStats <<struct>> {
+  + minCornerRadius : float
+  + minClearance : float
+  + attempts : int
+}
+class Wheel <<struct>> {
+  + local : Vec2
+  + front : bool
+  + driven : bool
+}
+enum DriverKind <<enumeration>> {
+  Player
+  AI
+  External
+  Neural
+}
+enum RacePhase <<enumeration>> {
+  Countdown
+  Racing
+  Finished
+}
+}
+package "(from other packages)" {
+interface IAssetLoader <<interface>> {
+  + {abstract} AssetType() : TypeId
+  + {abstract} DebugName() : string_view
+  + {abstract} Extensions() : vector<string>
+  + {abstract} Load(bytes : ByteBuffer&, uri : Uri&) : shared_ptr<void>
+  + {abstract} CreateFallback(uri : Uri&) : shared_ptr<void>
+}
+}
+AiContext o-- "1" Track : track
+GameState "1" *-- "1" Track : track
+GameState "1" *-- "1" GameSettings : settings
+GameState "1" *-- "1" MenuState : menu
+NeuralNetwork "1" *-- "*" Layer : layers
+NeuralNetworkLoader ..|> IAssetLoader
+Track "1" *-- "1" TrackParams : m_params
+Track "1" *-- "1" TrackStats : m_stats
+Track "1" *-- "*" TrackSample : m_samples
+@enduml

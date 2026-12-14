@@ -5,7 +5,7 @@ namespace macro {
 
 SubscriptionId EventBus::SubscribeErased(TypeId type, OwnerId owner, ErasedHandler fn) {
     const SubscriptionId id{m_nextId++};
-    m_handlers[type].push_back(Entry{id, owner, std::move(fn)});
+    m_handlers[type].push_back(Entry{id, owner, std::make_shared<ErasedHandler>(std::move(fn))});
     return id;
 }
 
@@ -18,8 +18,10 @@ void EventBus::DispatchErased(TypeId type, const void* event) {
     for (std::size_t i = 0; i < count; ++i) {
         auto& list = m_handlers[type];
         if (i >= list.size() || list[i].removed) { continue; }
-        auto fn = list[i].fn; // copy: the vector may reallocate inside the call
-        fn(event);
+        // Keep the handler alive and in place even if the list reallocates or the entry is removed during
+        // the call. (Copying the std::function instead would lose a mutable lambda's state.)
+        const std::shared_ptr<ErasedHandler> fn = list[i].fn;
+        (*fn)(event);
     }
     --m_dispatchDepth;
     if (m_dispatchDepth == 0 && m_needsCompact) { Compact(); }

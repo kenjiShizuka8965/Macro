@@ -2,35 +2,20 @@
 // Physics module public interface. Game code sees only these engine types; the backend
 // (Box2DPhysicsWorld) keeps every b2* type inside its .cpp file, so the physics library can be
 // replaced (or a purpose-built solver added) without touching game code.
+#include "macro/core/JobSystem.hpp"
+#include "macro/core/NonCopyable.hpp"
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
 #include <vector>
+#include "macro/core/DebugDraw.hpp"
 #include "macro/core/Ecs.hpp"
 #include "macro/core/Math.hpp"
+#include "macro/core/PhysicsTypes.hpp"
 
 namespace macro {
-
-struct BodyId {
-    std::uint64_t value = 0;
-    constexpr bool IsValid() const noexcept { return value != 0; }
-    constexpr bool operator==(const BodyId&) const noexcept = default;
-};
-struct ShapeId {
-    std::uint64_t value = 0;
-    constexpr bool IsValid() const noexcept { return value != 0; }
-    constexpr bool operator==(const ShapeId&) const noexcept = default;
-};
-
-enum class BodyType : std::uint8_t { Static, Kinematic, Dynamic };
-
-struct CollisionFilter {
-    std::uint64_t category = 1;
-    std::uint64_t mask = ~0ull;
-    int group = 0; ///< same negative group never collides, same positive group always does
-};
 
 struct BodyDesc {
     BodyType type = BodyType::Dynamic;
@@ -80,17 +65,20 @@ struct ContactPair {
     Vec2 normal{};          ///< from A to B
     float approachSpeed = 0.0f;
 };
-struct SensorPair {
-    Entity sensor{};
-    Entity visitor{};
-};
 
 struct PhysicsWorldDesc {
     Vec2 gravity{0.0f, 0.0f}; ///< top-down games use zero gravity
     int subSteps = 4;
+    /// Optional: lets the backend spread its solver over the engine's threads (Box2D's task callbacks).
+    IJobSystem* jobs = nullptr;
+    /// Solver threads: 1 = on the stepping thread (the default), 0 = the engine's worker count + 1, N = up to N.
+    /// Box2D's workers spin-wait for each other between solver stages, so for small worlds (up to a few hundred
+    /// moving bodies) and on busy or small CPUs extra threads cost far more than they save: Turbo Racers' 6 cars
+    /// took 2 ms per frame with workers vs 0.03 ms on one thread on a 2-core machine.
+    int threads = 1;
 };
 
-class IPhysicsWorld {
+class IPhysicsWorld : public NonCopyable {
 public:
     virtual ~IPhysicsWorld() = default;
     virtual bool Initialize(const PhysicsWorldDesc& desc) = 0;
@@ -134,6 +122,9 @@ public:
     virtual std::span<const ContactPair> ContactEnds() const = 0;
     virtual std::span<const SensorPair> SensorBegins() const = 0;
     virtual std::span<const SensorPair> SensorEnds() const = 0;
+
+    /// Visualiser: outlines of every shape into `out` (Ctrl+Shift+V). Optional for backends.
+    virtual void DrawDebug(DebugDraw& out) const { (void)out; }
 };
 
 std::unique_ptr<IPhysicsWorld> CreateDefaultPhysicsWorld();

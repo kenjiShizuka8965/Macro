@@ -1,0 +1,315 @@
+#include <algorithm>
+#include <bit>
+#include "Plan.hpp"
+
+namespace macro::gfx {
+
+namespace {
+std::uint64_t Mix(std::uint64_t h, std::uint64_t v) {
+    h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    return h * 0x100000001b3ull;
+}
+std::uint64_t HashText(std::uint64_t h, std::string_view s) {
+    for (char c : s) { h = Mix(h, static_cast<unsigned char>(c)); }
+    return h;
+}
+std::uint64_t HashDesc(std::uint64_t h, const ImageDesc& d) {
+    return Mix(h, (std::uint64_t(d.width) << 32) | (std::uint64_t(d.height) << 8) | static_cast<std::uint64_t>(d.format));
+}
+} // namespace
+
+std::uint32_t FrameBuilder::Push(FrameNode node) {
+    m_nodes.push_back(std::move(node));
+    return static_cast<std::uint32_t>(m_nodes.size() - 1);
+}
+
+void FrameBuilder::Reset() {
+    m_nodes.clear();
+    m_uniforms.clear();
+}
+
+Image FrameBuilder::Upload(std::string_view name, ImageDesc desc, std::span<const float> rgba) {
+    FrameNode n;
+    n.kind = NodeKind::Upload;
+    n.name = name;
+    n.desc = desc;
+    n.pixels.assign(rgba.begin(), rgba.end());
+    n.pixels.resize(std::size_t(desc.width) * desc.height * 4, 0.0f);
+    return {Push(std::move(n)), desc};
+}
+
+Image FrameBuilder::Texture(std::string_view name, ImageDesc desc, std::span<const float> rgba, std::uint64_t version) {
+    FrameNode n;
+    n.kind = NodeKind::Texture;
+    n.name = "texture:" + std::string(name);
+    n.history = name;
+    n.desc = desc;
+    n.texture = rgba;
+    n.version = version;
+    return {Push(std::move(n)), desc};
+}
+
+Image FrameBuilder::Kernel(std::string_view name, std::span<const Image> inputs, ImageDesc out, const KernelFn& fn) {
+    FrameNode n;
+    n.kind = NodeKind::Kernel;
+    n.name = name;
+    n.desc = out;
+    for (const Image& i : inputs) { n.inputs.push_back(i.node); }
+    n.kernel.inputCount = static_cast<std::uint8_t>(inputs.size());
+    KernelContext k(n.kernel, m_uniforms);
+    Expr root = fn(k);
+    if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+    n.kernel.root = root.id;
+    return {Push(std::move(n)), out};
+}
+
+Image FrameBuilder::Raster(std::string_view name, ImageDesc target, std::span<const Vertex> triangles, Image texture, Blend blend,
+                           std::array<float, 4> clear, Sampler sampler) {
+    FrameNode n;
+    n.kind = NodeKind::Raster;
+    n.scissor = m_scissor;
+    n.name = name;
+    n.desc = target;
+    if (texture.IsValid()) { n.inputs.push_back(texture.node); }
+    n.vertices.assign(triangles.begin(), triangles.end());
+    n.blend = blend;
+    n.sampler = sampler;
+    n.clear = clear;
+    return {Push(std::move(n)), target};
+}
+
+Image FrameBuilder::Raster(std::string_view name, ImageDesc target, std::span<const float> vertices, std::uint32_t varyings,
+                           std::span<const Image> textures, const KernelFn& program, Blend blend, Image base, std::array<float, 4> clear) {
+    FrameNode n;
+    n.kind = NodeKind::Raster;
+    n.scissor = m_scissor;
+    n.name = name;
+    n.desc = target;
+    n.program = true;
+    n.varyings = varyings;
+    const std::size_t stride = 2 + 4 * std::size_t(varyings);
+    n.vertexData.assign(vertices.begin(), vertices.begin() + std::ptrdiff_t(vertices.size() / (3 * stride) * (3 * stride))); // whole triangles
+    for (const Image& t : textures) { n.inputs.push_back(t.node); }
+    if (base.IsValid()) { n.inputs.push_back(base.node), n.hasBase = true; }
+    n.kernel.inputCount = static_cast<std::uint8_t>(textures.size());
+    KernelContext k(n.kernel, m_uniforms);
+    Expr root = program(k);
+    if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+    n.kernel.root = root.id;
+    n.blend = blend;
+    n.clear = clear;
+    return {Push(std::move(n)), target};
+}
+
+KernelGraph BuildProgram(const KernelFn& program, std::uint8_t textures) {
+    KernelGraph g;
+    g.inputCount = textures;
+    std::vector<std::array<float, 4>> uniforms;
+    KernelContext k(g, uniforms);
+    Expr root = program(k);
+    if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+    g.root = root.id;
+    return g;
+}
+
+KernelGraph BuildVertexProgram(const VertexFn& vertex, std::uint32_t varyings) {
+    KernelGraph g; // its own graph: only the instance record and the corner (no uniforms or textures)
+    std::vector<std::array<float, 4>> noUniforms;
+    KernelContext k(g, noUniforms);
+    VertexOutput out = vertex(k);
+    auto resolve = [&](Expr e) { return e.graph ? e.id : k.Const(e.constant, e.constant, e.constant, e.constant).id; };
+    g.outputs.push_back(resolve(out.position));
+    for (std::uint32_t i = 0; i < varyings; ++i) {
+        g.outputs.push_back(i < out.varyings.size() ? resolve(out.varyings[i]) : k.Const(0, 0, 0, 0).id);
+    }
+    return g;
+}
+
+Image FrameBuilder::Raster(std::string_view name, ImageDesc target, std::span<const float> instances, std::uint32_t floatsPerInstance,
+                           const KernelGraph& vertex, std::uint32_t varyings, std::span<const Image> textures, const KernelGraph& program,
+                           Blend blend, Image base, std::array<float, 4> clear) {
+    FrameNode n;
+    n.kind = NodeKind::Raster;
+    n.scissor = m_scissor;
+    n.name = name;
+    n.desc = target;
+    n.program = true;
+    n.instanced = true;
+    n.varyings = varyings;
+    n.instanceFloats = std::max<std::uint32_t>(1, floatsPerInstance);
+    n.vertexData.assign(instances.begin(), instances.begin() + std::ptrdiff_t(instances.size() / n.instanceFloats * n.instanceFloats));
+    for (const Image& t : textures) { n.inputs.push_back(t.node); }
+    if (base.IsValid()) { n.inputs.push_back(base.node), n.hasBase = true; }
+    n.kernel = program;
+    n.kernel.inputCount = static_cast<std::uint8_t>(textures.size());
+    n.vertexProgram = vertex;
+    n.blend = blend;
+    n.clear = clear;
+    return {Push(std::move(n)), target};
+}
+
+Image FrameBuilder::Raster(std::string_view name, ImageDesc target, std::span<const float> instances, std::uint32_t floatsPerInstance,
+                           const VertexFn& vertex, std::uint32_t varyings, std::span<const Image> textures, const KernelFn& program,
+                           Blend blend, Image base, std::array<float, 4> clear) {
+    FrameNode n;
+    n.kind = NodeKind::Raster;
+    n.scissor = m_scissor;
+    n.name = name;
+    n.desc = target;
+    n.program = true;
+    n.instanced = true;
+    n.varyings = varyings;
+    n.instanceFloats = std::max<std::uint32_t>(1, floatsPerInstance);
+    n.vertexData.assign(instances.begin(), instances.begin() + std::ptrdiff_t(instances.size() / n.instanceFloats * n.instanceFloats));
+    for (const Image& t : textures) { n.inputs.push_back(t.node); }
+    if (base.IsValid()) { n.inputs.push_back(base.node), n.hasBase = true; }
+    n.kernel.inputCount = static_cast<std::uint8_t>(textures.size());
+    KernelContext k(n.kernel, m_uniforms);
+    Expr root = program(k);
+    if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+    n.kernel.root = root.id;
+    n.vertexProgram = BuildVertexProgram(vertex, varyings);
+    n.blend = blend;
+    n.clear = clear;
+    return {Push(std::move(n)), target};
+}
+
+Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const MeshPass& pass) {
+    FrameNode n;
+    n.kind = NodeKind::Raster;
+    n.scissor = m_scissor;
+    n.name = name;
+    n.desc = target;
+    n.program = true;
+    n.mesh = true;
+    n.varyings = pass.varyings;
+    n.vertexFloats = std::max<std::uint32_t>(1, pass.vertexFloats);
+    n.instanceFloats = pass.instanceFloats;
+    n.draws.reserve(pass.draws.size());
+    n.vertexData.reserve(pass.draws.size() * pass.instanceFloats);
+    for (MeshDraw d : pass.draws) {
+        const std::uint32_t total = std::uint32_t(d.vertices.size() / n.vertexFloats);
+        d.firstVertex = std::min(d.firstVertex, total);
+        d.vertexCount = d.vertexCount == 0 ? total - d.firstVertex : std::min(d.vertexCount, total - d.firstVertex);
+        d.vertexCount -= d.vertexCount % 3; // whole triangles
+        for (std::uint32_t i = 0; i < pass.instanceFloats; ++i) { n.vertexData.push_back(i < d.record.size() ? d.record[i] : 0.0f); }
+        d.record = {};
+        n.draws.push_back(d);
+    }
+    for (const Image& t : pass.textures) { n.inputs.push_back(t.node); }
+    if (pass.base.IsValid()) { n.inputs.push_back(pass.base.node), n.hasBase = true; }
+    n.kernel.inputCount = static_cast<std::uint8_t>(pass.textures.size());
+    if (pass.fragment) {
+        n.kernel = *pass.fragment;
+        n.kernel.inputCount = static_cast<std::uint8_t>(pass.textures.size());
+    } else if (pass.fragmentFn) {
+        KernelContext k(n.kernel, m_uniforms);
+        Expr root = pass.fragmentFn(k);
+        if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+        n.kernel.root = root.id;
+    }
+    if (pass.vertex) { n.vertexProgram = *pass.vertex; }
+    n.blend = pass.blend;
+    n.clear = pass.clear;
+    n.depthName = pass.depth;
+    n.clearDepth = pass.clearDepth, n.depthTest = pass.depthTest, n.depthWrite = pass.depthWrite;
+    n.cull = pass.cull;
+    return {Push(std::move(n)), target};
+}
+
+Image FrameBuilder::History(std::string_view name, ImageDesc desc) {
+    FrameNode n;
+    n.kind = NodeKind::HistoryLoad;
+    n.name = "history:" + std::string(name);
+    n.history = name;
+    n.desc = desc;
+    return {Push(std::move(n)), desc};
+}
+
+void FrameBuilder::StoreHistory(std::string_view name, Image image) {
+    FrameNode n;
+    n.kind = NodeKind::HistoryStore;
+    n.name = "store:" + std::string(name);
+    n.history = name;
+    n.inputs = {image.node};
+    Push(std::move(n));
+}
+
+ReadbackId FrameBuilder::Readback(Image image) {
+    std::uint32_t index = 0;
+    for (const FrameNode& n : m_nodes) { index += n.kind == NodeKind::Readback && !n.done; }
+    FrameNode n;
+    n.kind = NodeKind::Readback;
+    n.name = "readback";
+    n.inputs = {image.node};
+    Push(std::move(n));
+    return {index};
+}
+
+void FrameBuilder::ReadbackLater(Image image, std::function<void(ImageData&&)> done) {
+    FrameNode n;
+    n.kind = NodeKind::Readback;
+    n.name = "readback later";
+    n.inputs = {image.node};
+    n.done = done ? std::move(done) : [](ImageData&&) {};
+    Push(std::move(n));
+}
+
+void FrameBuilder::Export(Image image, const NativeImageTarget& target) {
+    FrameNode n;
+    n.kind = NodeKind::Readback;
+    n.name = "export";
+    n.inputs = {image.node};
+    n.done = [](ImageData&&) {}; // backends that cannot export treat it as a dropped readback
+    n.external = target;
+    Push(std::move(n));
+}
+
+void FrameBuilder::Present(Image image) {
+    FrameNode n;
+    n.kind = NodeKind::Present;
+    n.name = "present";
+    n.inputs = {image.node};
+    Push(std::move(n));
+}
+
+std::uint64_t FrameShape(const FrameBuilder& frame) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    for (const FrameNode& n : frame.Nodes()) {
+        h = Mix(h, static_cast<std::uint64_t>(n.kind) | (std::uint64_t(n.blend) << 8) | (std::uint64_t(n.sampler.mag) << 16) |
+                       (std::uint64_t(n.sampler.min) << 24));
+        h = HashDesc(h, n.desc);
+        h = HashText(h, n.history);
+        for (std::uint32_t i : n.inputs) { h = Mix(h, i); }
+        if (n.kind == NodeKind::Kernel || n.program) { h = Mix(h, n.kernel.Hash()); }
+        if (n.program) { h = Mix(h, (std::uint64_t(n.varyings) << 1) | (n.hasBase ? 1u : 0u)); }
+        if (n.instanced) { h = Mix(h, n.vertexProgram.Hash() ^ (std::uint64_t(n.instanceFloats) << 40)); }
+        if (n.mesh) {
+            h = Mix(h, n.vertexProgram.Hash() ^ (std::uint64_t(n.instanceFloats) << 40) ^ (std::uint64_t(n.vertexFloats) << 48));
+            h = Mix(h, std::uint64_t(n.cull) | (std::uint64_t(n.clearDepth) << 4) | (std::uint64_t(n.depthTest) << 5) | (std::uint64_t(n.depthWrite) << 6));
+            h = HashText(h, n.depthName);
+        }
+        if (n.kind == NodeKind::Readback) { h = Mix(Mix(h, n.done ? 1u : 0u), n.external.image ? 2u : 0u); }
+    }
+    return Mix(h, frame.Uniforms().size());
+}
+
+std::uint64_t FrameContent(const FrameBuilder& frame, std::uint64_t shape) {
+    std::uint64_t h = shape;
+    for (const auto& u : frame.Uniforms()) {
+        for (float v : u) { h = Mix(h, std::bit_cast<std::uint32_t>(v)); }
+    }
+    for (const FrameNode& n : frame.Nodes()) {
+        for (float v : n.pixels) { h = Mix(h, std::bit_cast<std::uint32_t>(v)); }
+        for (const Vertex& v : n.vertices) {
+            for (float f : {v.x, v.y, v.u, v.v, v.r, v.g, v.b, v.a}) { h = Mix(h, std::bit_cast<std::uint32_t>(f)); }
+        }
+        for (float v : n.clear) { h = Mix(h, std::bit_cast<std::uint32_t>(v)); }
+        for (float v : n.vertexData) { h = Mix(h, std::bit_cast<std::uint32_t>(v)); }
+        if (n.kind == NodeKind::Texture) { h = Mix(h, n.version); } // its content is its version
+        for (const MeshDraw& d : n.draws) { h = Mix(Mix(Mix(h, d.key), d.version), (std::uint64_t(d.firstVertex) << 32) | d.vertexCount); }
+    }
+    return h;
+}
+
+} // namespace macro::gfx

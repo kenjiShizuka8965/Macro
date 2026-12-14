@@ -2,6 +2,9 @@
 #include <cstring>
 #include "macro/input/IGamepadBackend.hpp"
 #define MG_NATIVE // expose struct layouts (mg_gamepads, mg_gamepad)
+/* Plain external functions. Left undefined, the header declares everything `inline`, and MSVC then emits no
+   symbols for C code (unresolved externals); clang happened to. Must match in the .c and the .cpp that include it. */
+#define MG_API
 #include "minigamepad.h"
 
 namespace macro {
@@ -31,6 +34,7 @@ GamepadButton Translate(mg_button b, bool& ok) {
 
 class MinigamepadBackend final : public IGamepadBackend {
 public:
+    ~MinigamepadBackend() override { Shutdown(); } // RAII: the HID manager / device fds are released even without Shutdown()
     bool Initialize() override {
         m_pads = std::make_unique<mg_gamepads>();
         std::memset(m_pads.get(), 0, sizeof(mg_gamepads));

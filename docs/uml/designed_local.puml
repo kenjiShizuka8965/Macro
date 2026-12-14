@@ -1,0 +1,220 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+left to right direction
+title MacroEngine - Designed (not implemented yet): local players, split-screen, spatial audio
+package "ISpatialAudio" {
+interface IAttenuationModel <<interface>> {
+  + {abstract} Gain(distance : float, emitter : SpatialEmitter&) : float
+}
+interface IAudioEffect <<interface>> {
+  + {abstract} Process(interleaved : span<float>, channels : uint32_t, sampleRate : float) : void
+}
+interface IOcclusionQuery <<interface>> {
+  + {abstract} Occlusion(listener : Position3, emitter : Position3) : float
+}
+interface IPanner <<interface>> {
+  + {abstract} Pan(local : Position3, spread : float, mix : VoiceMix&) : void
+}
+interface ISpatialAudio <<interface>> {
+  + {abstract} SetAttenuationModel(model : unique_ptr<IAttenuationModel>) : void
+  + {abstract} SetPanner(panner : unique_ptr<IPanner>) : void
+  + {abstract} SetOcclusionQuery(query : IOcclusionQuery*) : void
+  + {abstract} SetSpeedOfSound(metresPerSecond : float) : void
+  + {abstract} Update(world : World&, deltaTime : float) : void
+}
+class HrtfPanner <<planned backend>> {
+  - m_sampleRate : uint32_t
+  --
+  + Pan(local : Position3, spread : float, mix : VoiceMix&) : void
+}
+class InverseDistanceAttenuation <<planned backend>> {
+  + Gain(distance : float, emitter : SpatialEmitter&) : float
+}
+class LinearAttenuation <<planned backend>> {
+  + Gain(distance : float, emitter : SpatialEmitter&) : float
+}
+class RayCastOcclusion <<planned backend>> {
+  + Occlusion(listener : Position3, emitter : Position3) : float
+}
+class ReverbEffect <<planned backend>> {
+  - m_roomSize : float
+  - m_damping : float
+  - m_wet : float
+  --
+  + Process(interleaved : span<float>, channels : uint32_t, sampleRate : float) : void
+}
+class SpatialAudioModule <<planned backend>> {
+  - m_mixer : IVoiceMixer*
+  - m_attenuation : unique_ptr<IAttenuationModel>
+  - m_panner : unique_ptr<IPanner>
+  - m_occlusion : IOcclusionQuery*
+  - m_speedOfSound : float
+  --
+  + SpatialAudioModule(mixer : IVoiceMixer&)
+  + SetAttenuationModel(model : unique_ptr<IAttenuationModel>) : void
+  + SetPanner(panner : unique_ptr<IPanner>) : void
+  + SetOcclusionQuery(query : IOcclusionQuery*) : void
+  + SetSpeedOfSound(metresPerSecond : float) : void
+  + Update(world : World&, deltaTime : float) : void
+}
+class SpatialEmitter <<struct>> {
+  + voice : uint32_t
+  + minDistance : float
+  + maxDistance : float
+  + rolloff : float
+  + dopplerScale : float
+  + spread : float
+  + occludable : bool
+}
+class SpatialListener <<struct>> {
+  + player : uint8_t
+  + gain : float
+  + active : bool
+}
+class StereoPanner <<planned backend>> {
+  + Pan(local : Position3, spread : float, mix : VoiceMix&) : void
+}
+}
+package "AudioMix" {
+interface IVoiceMixer <<interface>> {
+  + {abstract} SetVoiceMix(voice : uint32_t, mix : VoiceMix&) : void
+  + {abstract} IsVoiceActive(voice : uint32_t) : bool
+  + {abstract} SampleRate() : float
+}
+class Position3 <<struct>> {
+  + x : float
+  + y : float
+  + z : float
+}
+class VoiceMix <<struct>> {
+  + gain : float
+  + pan : float
+  + pitch : float
+  + lowPassHz : float
+}
+}
+package "LocalPlayers" {
+interface ILocalPlayers <<interface>> {
+  + {abstract} Join(device : InputDevice) : int
+  + {abstract} Leave(player : uint8_t) : void
+  + {abstract} Count() : int
+  + {abstract} Devices(player : uint8_t) : span<InputDevice>
+  + {abstract} Action(player : uint8_t, action : NameId) : ActionState
+  + {abstract} OverrideAction(player : uint8_t, action : NameId, value : float) : void
+}
+class InputDevice <<struct>> {
+  + kind : enum Kind
+  + gamepad : uint8_t
+}
+class JoinRequestEvent <<struct>> {
+  + device : InputDevice
+}
+class LocalPlayerInput <<planned backend>> {
+  - m_devices : array<vector<InputDevice>, kMaxLocalPlayers>
+  - m_count : int
+  --
+  + Join(device : InputDevice) : int
+  + Leave(player : uint8_t) : void
+  + Count() : int
+  + Devices(player : uint8_t) : span<InputDevice>
+  + Action(player : uint8_t, action : NameId) : ActionState
+  + OverrideAction(player : uint8_t, action : NameId, value : float) : void
+}
+class LocalPlayerJoinedEvent <<struct>> {
+  + player : uint8_t
+  + device : InputDevice
+}
+class LocalPlayerLeftEvent <<struct>> {
+  + player : uint8_t
+}
+}
+package "Viewports" {
+interface IViewports <<interface>> {
+  + {abstract} SetViews(views : span<ViewDesc>) : void
+  + {abstract} Views() : span<ViewDesc>
+  + {abstract} ViewAt(windowPixels : Vec2) : int
+}
+class SplitScreenViewports <<planned backend>> {
+  - m_views : array<ViewDesc, 4>
+  - m_count : int
+  --
+  + SetViews(views : span<ViewDesc>) : void
+  + Views() : span<ViewDesc>
+  + ViewAt(windowPixels : Vec2) : int
+}
+class ViewDesc <<struct>> {
+  + region : Rect
+  + camera : Camera2D
+  + player : uint8_t
+}
+enum SplitLayout <<enumeration>> {
+  Vertical
+  Horizontal
+}
+}
+package "AudioVoiceMixer" {
+class AudioDeviceVoiceMixer <<planned backend>> {
+  - m_device : IAudioDevice*
+  --
+  + AudioDeviceVoiceMixer(device : IAudioDevice&)
+  + SetVoiceMix(voice : uint32_t, mix : VoiceMix&) : void
+  + IsVoiceActive(voice : uint32_t) : bool
+  + SampleRate() : float
+}
+}
+IAttenuationModel ..> SpatialEmitter
+IOcclusionQuery ..> Position3
+IPanner ..> Position3
+IPanner ..> VoiceMix
+ISpatialAudio ..> IAttenuationModel
+ISpatialAudio ..> IPanner
+ISpatialAudio ..> IOcclusionQuery
+HrtfPanner ..|> IPanner
+HrtfPanner ..> Position3
+HrtfPanner ..> VoiceMix
+InverseDistanceAttenuation ..|> IAttenuationModel
+InverseDistanceAttenuation ..> SpatialEmitter
+LinearAttenuation ..|> IAttenuationModel
+LinearAttenuation ..> SpatialEmitter
+RayCastOcclusion ..|> IOcclusionQuery
+RayCastOcclusion ..> Position3
+ReverbEffect ..|> IAudioEffect
+SpatialAudioModule ..|> ISpatialAudio
+SpatialAudioModule o-- "1" IVoiceMixer : m_mixer
+SpatialAudioModule "1" *-- "1" IAttenuationModel : m_attenuation
+SpatialAudioModule "1" *-- "1" IPanner : m_panner
+SpatialAudioModule o-- "1" IOcclusionQuery : m_occlusion
+StereoPanner ..|> IPanner
+StereoPanner ..> Position3
+StereoPanner ..> VoiceMix
+IVoiceMixer ..> VoiceMix
+ILocalPlayers ..> InputDevice
+JoinRequestEvent "1" *-- "1" InputDevice : device
+LocalPlayerInput ..|> ILocalPlayers
+LocalPlayerInput "1" *-- "kMaxLocalPlayers" InputDevice : m_devices
+LocalPlayerJoinedEvent "1" *-- "1" InputDevice : device
+IViewports ..> ViewDesc
+SplitScreenViewports ..|> IViewports
+SplitScreenViewports "1" *-- "4" ViewDesc : m_views
+AudioDeviceVoiceMixer ..|> IVoiceMixer
+AudioDeviceVoiceMixer ..> VoiceMix
+@enduml

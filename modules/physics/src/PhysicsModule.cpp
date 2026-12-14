@@ -7,6 +7,8 @@ namespace macro {
 PhysicsModule::PhysicsModule(std::unique_ptr<IPhysicsWorld> world, PhysicsWorldDesc desc) : m_world(std::move(world)), m_desc(desc) {}
 
 bool PhysicsModule::Initialize(EngineContext& ctx) {
+    m_desc.jobs = ctx.jobs; // solver threads (inline job system = single-threaded Box2D)
+    if (ctx.config && ctx.config->physicsThreads >= 0) { m_desc.threads = ctx.config->physicsThreads; }
     if (!m_world || !m_world->Initialize(m_desc)) {
         ctx.log->Error("Physics", "Physics world failed to initialise");
         return false;
@@ -16,15 +18,44 @@ bool PhysicsModule::Initialize(EngineContext& ctx) {
     ctx.events->Subscribe<WorldResetEvent>([this, world = ctx.world](const WorldResetEvent&) {
         world->Each<RigidBody>([this](Entity, RigidBody& rb) { m_world->DestroyBody(rb.body); });
         m_touching.clear();
+        m_inside.clear();
+        m_owned.clear();
+        m_seen.clear();
     }, ctx.owner);
     EngineContext moduleCtx = ctx;
     ctx.scheduler->Add("Physics.Step", Phase::FixedUpdate, [this, moduleCtx](World& w, const FrameTime& t) mutable {
         StepAndSync(moduleCtx, w, t);
     }, ctx.owner, kStepOrder);
+    // Visualiser: shape outlines once per frame while it is on.
+    if (DebugDraw* debug = ctx.debugDraw) {
+        ctx.scheduler->Add("Physics.DebugDraw", Phase::LateUpdate, [this, debug](World&, const FrameTime&) {
+            if (debug->enabled) { m_world->DrawDebug(*debug); }
+        }, ctx.owner);
+    }
     return true;
 }
 
+void PhysicsModule::CollectOrphans(World& world) {
+    ++m_sweepGeneration;
+    world.Each<RigidBody>([&](Entity e, RigidBody& rb) {
+        if (!rb.body.IsValid()) { return; }
+        m_owned[rb.body.value] = e.Packed();
+        m_seen[rb.body.value] = m_sweepGeneration;
+    });
+    for (auto it = m_owned.begin(); it != m_owned.end();) {
+        const auto seen = m_seen.find(it->first);
+        if (seen != m_seen.end() && seen->second == m_sweepGeneration) { ++it; continue; }
+        const BodyId body{it->first};
+        if (m_world->IsValid(body)) { m_world->DestroyBody(body); }
+        if (seen != m_seen.end()) { m_seen.erase(seen); }
+        it = m_owned.erase(it);
+    }
+}
+
 void PhysicsModule::StepAndSync(EngineContext& ctx, World& world, const FrameTime& time) {
+    // 0. Release bodies of destroyed entities / removed RigidBody components.
+    CollectOrphans(world);
+
     // 1. Kinematic bodies follow their Transform (gameplay-driven).
     world.Each<RigidBody, Transform>([&](Entity, RigidBody& rb, Transform& t) {
         if (rb.type == BodyType::Kinematic && m_world->IsValid(rb.body)) {
@@ -57,16 +88,39 @@ void PhysicsModule::StepAndSync(EngineContext& ctx, World& world, const FrameTim
         m_touching.erase(key(c.a, c.b));
         ctx.events->Enqueue(CollisionExitEvent{c.a, c.b});
     }
+    // A destroyed entity's body is gone, so Box2D cannot report the "end touch" with it. The survivor still gets its
+    // CollisionExit (as in Unity's OnCollisionExit), exactly once; the pair is then forgotten.
+    auto dead = [&](const std::pair<std::uint64_t, std::uint64_t>& pair) {
+        return !world.IsAlive(Entity::FromPacked(pair.first)) || !world.IsAlive(Entity::FromPacked(pair.second));
+    };
+    for (auto it = m_touching.begin(); it != m_touching.end();) {
+        if (!dead(*it)) { ++it; continue; }
+        ctx.events->Enqueue(CollisionExitEvent{Entity::FromPacked(it->first), Entity::FromPacked(it->second)});
+        it = m_touching.erase(it);
+    }
     for (const auto& [a, b] : m_touching) {
         ctx.events->Enqueue(CollisionStayEvent{Entity::FromPacked(a), Entity::FromPacked(b)});
     }
-    for (const SensorPair& s : m_world->SensorBegins()) { ctx.events->Enqueue(TriggerEnterEvent{s.sensor, s.visitor}); }
-    for (const SensorPair& s : m_world->SensorEnds()) { ctx.events->Enqueue(TriggerExitEvent{s.sensor, s.visitor}); }
+    // Sensors: (trigger, visitor) pairs, ordered, with the same rule for destroyed entities.
+    for (const SensorPair& s : m_world->SensorBegins()) {
+        if (m_inside.insert({s.sensor.Packed(), s.visitor.Packed()}).second) { ctx.events->Enqueue(TriggerEnterEvent{s.sensor, s.visitor}); }
+    }
+    for (const SensorPair& s : m_world->SensorEnds()) {
+        if (m_inside.erase({s.sensor.Packed(), s.visitor.Packed()}) > 0) { ctx.events->Enqueue(TriggerExitEvent{s.sensor, s.visitor}); }
+    }
+    for (auto it = m_inside.begin(); it != m_inside.end();) {
+        if (!dead(*it)) { ++it; continue; }
+        ctx.events->Enqueue(TriggerExitEvent{Entity::FromPacked(it->first), Entity::FromPacked(it->second)});
+        it = m_inside.erase(it);
+    }
 }
 
 void PhysicsModule::Shutdown(EngineContext& ctx) {
     ctx.services->Revoke<IPhysicsWorld>();
     m_touching.clear();
+    m_inside.clear();
+    m_owned.clear();
+    m_seen.clear();
     if (m_world) { m_world->Shutdown(); }
 }
 

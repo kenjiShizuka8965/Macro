@@ -1,0 +1,315 @@
+#include "macro/ui/Markup.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <cctype>
+#include <vector>
+
+#include "macro/core/input/IInput.hpp"
+
+namespace macro::ui {
+
+namespace {
+
+bool IsSpace(char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }
+
+std::string Lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) { c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
+    return out;
+}
+
+void AppendUtf8(std::string& out, unsigned cp) {
+    if (cp < 0x80) { out += char(cp); }
+    else if (cp < 0x800) { out += char(0xC0 | (cp >> 6)), out += char(0x80 | (cp & 0x3F)); }
+    else if (cp < 0x10000) { out += char(0xE0 | (cp >> 12)), out += char(0x80 | ((cp >> 6) & 0x3F)), out += char(0x80 | (cp & 0x3F)); }
+    else if (cp < 0x110000) { out += char(0xF0 | (cp >> 18)), out += char(0x80 | ((cp >> 12) & 0x3F)), out += char(0x80 | ((cp >> 6) & 0x3F)), out += char(0x80 | (cp & 0x3F)); }
+}
+
+std::string Decode(std::string_view s) {
+    std::string out;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] != '&') { out += s[i]; continue; }
+        const std::size_t semi = s.find(';', i);
+        if (semi == std::string_view::npos || semi - i > 10) { out += '&'; continue; }
+        const std::string_view name = s.substr(i + 1, semi - i - 1);
+        if (name == "amp") { out += '&'; }
+        else if (name == "lt") { out += '<'; }
+        else if (name == "gt") { out += '>'; }
+        else if (name == "quot") { out += '"'; }
+        else if (name == "apos") { out += '\''; }
+        else if (name == "nbsp") { out += ' '; }
+        else if (name.size() > 1 && name[0] == '#') {
+            unsigned cp = 0;
+            const bool hex = name[1] == 'x' || name[1] == 'X';
+            bool valid = name.size() > (hex ? 2u : 1u);
+            for (std::size_t k = hex ? 2 : 1; k < name.size() && valid; ++k) {
+                const char c = name[k];
+                const int d = c >= '0' && c <= '9' ? c - '0' : hex && c >= 'a' && c <= 'f' ? c - 'a' + 10 : hex && c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+                valid = d >= 0 && cp < 0x110000;
+                cp = cp * (hex ? 16 : 10) + unsigned(std::max(d, 0));
+            }
+            if (!valid || cp >= 0x110000) { out += s.substr(i, semi - i + 1); }
+            else { AppendUtf8(out, cp); }
+        } else {
+            out += s.substr(i, semi - i + 1);
+            i = semi;
+            continue;
+        }
+        i = semi;
+    }
+    return out;
+}
+
+/// Collapses runs of whitespace to one space (HTML text rules).
+void AppendText(std::string& to, std::string_view raw) {
+    for (char c : Decode(raw)) {
+        if (IsSpace(c)) {
+            if (!to.empty() && to.back() != ' ' && to.back() != '\n') { to += ' '; }
+        } else {
+            to += c;
+        }
+    }
+}
+
+void TrimEnd(std::string& s) {
+    while (!s.empty() && s.back() == ' ') { s.pop_back(); }
+}
+
+bool IsVoid(std::string_view tag) { return tag == "br" || tag == "img" || tag == "input" || tag == "hr" || tag == "meta" || tag == "link"; }
+
+} // namespace
+
+MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
+    MarkupResult result;
+    std::vector<NodeId> open{parent};
+    std::size_t i = 0;
+    int line = 1;
+    auto fail = [&](std::string message) {
+        if (result.ok) { result.ok = false, result.error = "line " + std::to_string(line) + ": " + message; }
+    };
+    auto countLines = [&](std::size_t from, std::size_t to) {
+        for (std::size_t k = from; k < to && k < html.size(); ++k) { line += html[k] == '\n'; }
+    };
+    while (i < html.size()) {
+        const std::size_t lt = html.find('<', i);
+        const std::size_t textEnd = lt == std::string_view::npos ? html.size() : lt;
+        if (textEnd > i) {
+            Node& cur = doc[open.back()];
+            if (open.back() != 0 || parent != 0) { AppendText(cur.text, html.substr(i, textEnd - i)); }
+            countLines(i, textEnd);
+        }
+        if (lt == std::string_view::npos) { break; }
+        i = lt;
+        if (html.compare(i, 4, "<!--") == 0) {
+            const std::size_t end = html.find("-->", i + 4);
+            const std::size_t stop = end == std::string_view::npos ? html.size() : end + 3;
+            countLines(i, stop);
+            i = stop;
+            continue;
+        }
+        if (html.compare(i, 2, "<!") == 0 || html.compare(i, 2, "<?") == 0) { // doctype, processing instructions
+            const std::size_t end = html.find('>', i);
+            i = end == std::string_view::npos ? html.size() : end + 1;
+            continue;
+        }
+        const std::size_t gt = html.find('>', i);
+        if (gt == std::string_view::npos) { fail("unclosed tag"); break; }
+        std::string_view tagText = html.substr(i + 1, gt - i - 1);
+        countLines(i, gt);
+        i = gt + 1;
+        if (!tagText.empty() && tagText.front() == '/') { // closing tag
+            const std::string name = Lower(std::string_view(tagText.substr(1)).substr(0, tagText.substr(1).find_first_of(" \t\r\n")));
+            if (open.size() <= 1) { fail("</" + name + "> without an open element"); continue; }
+            const std::string& expected = doc[open.back()].tag;
+            if (expected != name) { fail("</" + name + "> closes <" + expected + ">"); }
+            TrimEnd(doc[open.back()].text);
+            open.pop_back();
+            continue;
+        }
+        bool selfClosing = !tagText.empty() && tagText.back() == '/';
+        if (selfClosing) { tagText.remove_suffix(1); }
+        std::size_t k = 0;
+        while (k < tagText.size() && !IsSpace(tagText[k])) { ++k; }
+        const std::string tag = Lower(tagText.substr(0, k));
+        if (tag.empty()) { fail("empty tag"); continue; }
+        if (tag == "style") {
+            const std::size_t end = html.find("</style>", i);
+            const std::size_t stop = end == std::string_view::npos ? html.size() : end;
+            doc.AddStyleSheet(html.substr(i, stop - i));
+            countLines(i, stop);
+            i = end == std::string_view::npos ? html.size() : end + 8;
+            continue;
+        }
+        if (tag == "br") {
+            std::string& t = doc[open.back()].text;
+            TrimEnd(t);
+            t += '\n';
+            continue;
+        }
+        if (tag == "script") { // never run; skip the content
+            const std::size_t end = html.find("</script>", i);
+            i = end == std::string_view::npos ? html.size() : end + 9;
+            continue;
+        }
+        const NodeId id = doc.Add(open.back(), tag);
+        // attributes: name="value" | name='value' | name=value | name
+        while (k < tagText.size()) {
+            while (k < tagText.size() && IsSpace(tagText[k])) { ++k; }
+            std::size_t n0 = k;
+            while (k < tagText.size() && !IsSpace(tagText[k]) && tagText[k] != '=') { ++k; }
+            const std::string name = Lower(tagText.substr(n0, k - n0));
+            std::string value;
+            while (k < tagText.size() && IsSpace(tagText[k])) { ++k; }
+            if (k < tagText.size() && tagText[k] == '=') {
+                ++k;
+                while (k < tagText.size() && IsSpace(tagText[k])) { ++k; }
+                if (k < tagText.size() && (tagText[k] == '"' || tagText[k] == '\'')) {
+                    const char q = tagText[k++];
+                    const std::size_t end = tagText.find(q, k);
+                    value = Decode(tagText.substr(k, end == std::string_view::npos ? std::string_view::npos : end - k));
+                    k = end == std::string_view::npos ? tagText.size() : end + 1;
+                } else {
+                    const std::size_t v0 = k;
+                    while (k < tagText.size() && !IsSpace(tagText[k])) { ++k; }
+                    value = Decode(tagText.substr(v0, k - v0));
+                }
+            }
+            if (name.empty()) { continue; }
+            Node& node = doc[id];
+            if (name == "id") { node.id = value; }
+            else if (name == "class") {
+                std::size_t p = 0;
+                while (p < value.size()) {
+                    while (p < value.size() && IsSpace(value[p])) { ++p; }
+                    std::size_t q = p;
+                    while (q < value.size() && !IsSpace(value[q])) { ++q; }
+                    if (q > p) { node.classes.emplace_back(value.substr(p, q - p)); }
+                    p = q;
+                }
+            }
+            else if (name == "style") { node.inlineStyle = value; }
+            else if (name == "action" || name == "data-action" || name == "onclick") { node.action = value; node.focusable = true; }
+            else if (name == "tabindex") { node.focusable = value != "-1"; }
+            else if (name == "setting") { node.setting = value; node.focusable = true; }
+            else if (name == "src") { node.src = value; }
+            else if (name == "l10n" || name == "data-l10n-id") { node.l10n = value; }
+            else if (node.edit && name == "value") { node.edit->SetText(value); }
+            else if (node.edit && name == "placeholder") { node.placeholder = value; }
+            else if (node.edit && name == "maxlength") { node.edit->maxLength = std::size_t(std::max(0, std::atoi(value.c_str()))); }
+            else if (node.edit && name == "type") { node.edit->password = value == "password"; }
+            else if (node.edit && name == "rows") { node.rows = std::clamp(std::atoi(value.c_str()), 1, 100); }
+        }
+        if (!selfClosing && !IsVoid(tag)) { open.push_back(id); }
+    }
+    if (open.size() > 1) { fail("<" + doc[open.back()].tag + "> is never closed"); }
+    for (std::size_t n = 0; n < doc.Size(); ++n) {
+        Node& node = doc[NodeId(n)];
+        TrimEnd(node.text);
+        if (node.edit && !node.text.empty()) { node.edit->SetText(std::move(node.text)), node.text.clear(); } // <textarea>text</textarea>
+    }
+    return result;
+}
+
+const char* const kDefaultSettingsCss = R"(
+  .settings          { width: 900px; max-height: 1000px; overflow: auto; padding: 40px; gap: 14px; background: #1b2530; border: 3px solid #3a4b5c; border-radius: 20px; align-self: center }
+  root               { justify-content: center; align-items: center; background: rgba(0, 0, 0, 0.6) }
+  h1                 { text-align: center; color: #ffd166; font-size: 56px }
+  .settings-category { color: #8fb3d1; font-size: 30px; margin-top: 10px }
+  .setting-row       { flex-direction: row; align-items: center; gap: 20px }
+  .setting-label     { flex: 1; color: #d8e2ec; font-size: 28px }
+  .setting-value     { width: 300px; background: #2b3d4f; color: white; font-size: 28px; padding: 8px 12px; border: 3px solid #2b3d4f; border-radius: 10px }
+  .setting-value:hover { background: #36506a }
+  .setting-value:focus { border: 3px solid #ffd166 }
+  .settings-note     { color: #ffb27a; font-size: 22px; text-align: center }
+  .settings-back     { margin-top: 12px; background: #2b3d4f; border: 3px solid #2b3d4f; border-radius: 10px; font-size: 30px }
+  .settings-back:focus { border: 3px solid #ffd166 }
+  .controls          { width: 1100px }
+  .binding-value     { width: 240px }
+  .binding-reset     { background: #3a2f2f; color: #ffb27a; font-size: 22px; padding: 8px 14px; border: 3px solid #3a2f2f; border-radius: 10px }
+  .binding-reset:hover { background: #4d3a3a }
+  .binding-reset:focus { border: 3px solid #ffd166 }
+)";
+
+void BuildControlsScreen(Document& doc, const IInput& input, const std::vector<std::string>& hidePrefixes, NodeId parent, const Localisation* loc) {
+    auto text = [&](NodeId n, const char* id) {
+        if (loc && loc->Has(id)) { doc[n].l10n = id; }
+    };
+    const NodeId panel = doc.Add(parent, "div");
+    doc[panel].classes = {"settings", "controls"};
+    text(doc.Add(panel, "h1", "Controls"), "controls-title");
+    for (const std::string& name : input.ActionNames()) {
+        if (std::any_of(hidePrefixes.begin(), hidePrefixes.end(), [&](const std::string& p) { return name.starts_with(p); })) { continue; }
+        const NodeId row = doc.Add(panel, "div");
+        doc[row].classes = {"setting-row"};
+        const std::size_t dot = name.rfind('.');
+        const NodeId label = doc.Add(row, "p", dot == std::string::npos ? name : name.substr(dot + 1)); // "Turbo.Boost" -> "Boost"
+        doc[label].classes = {"setting-label"};
+        std::string id = "controls-action-" + name;
+        for (char& c : id) { if (c == '.') { c = '-'; } }
+        if (loc && loc->Has(id)) { doc[label].l10n = id; }
+        for (int slot = 0; slot < 2; ++slot) {
+            const NodeId value = doc.Add(row, "button");
+            doc[value].classes = {"setting-value", "binding-value"};
+            doc[value].binding = name + "#" + std::to_string(slot); // UiModule fills in the text
+        }
+        const NodeId reset = doc.Add(row, "button", "Reset");
+        doc[reset].classes = {"binding-reset"};
+        doc[reset].binding = name + "#reset";
+        text(reset, "controls-reset");
+    }
+    const NodeId note = doc.Add(panel, "p");
+    doc[note].classes = {"settings-note"};
+    doc[note].id = "controls-note";
+    const NodeId all = doc.Add(panel, "button", "Reset all");
+    doc[all].classes = {"binding-reset"};
+    doc[all].binding = "*#reset";
+    text(all, "controls-reset-all");
+    const NodeId back = doc.Add(panel, "button", "Back");
+    doc[back].classes = {"settings-back"};
+    doc[back].action = "back";
+    text(back, "settings-back");
+}
+
+void BuildSettingsScreen(Document& doc, const Settings& settings, const std::vector<std::string>& categories, NodeId parent,
+                         const Localisation* loc) {
+    auto translate = [&](NodeId n, std::string id) {
+        for (char& c : id) { if (c == '.') { c = '-'; } }
+        if (loc && loc->Has(id)) { doc[n].l10n = id; }
+    };
+    const NodeId panel = doc.Add(parent, "div");
+    doc[panel].classes = {"settings"};
+    translate(doc.Add(panel, "h1", "Settings"), "settings-title");
+    std::vector<std::string> order = categories;
+    if (order.empty()) { // every category, in the order settings were defined
+        for (const SettingInfo* info : settings.All()) {
+            if (std::find(order.begin(), order.end(), info->category) == order.end()) { order.push_back(info->category); }
+        }
+    }
+    for (const std::string& category : order) {
+        const auto list = settings.InCategory(category);
+        if (list.empty()) { continue; }
+        const NodeId heading = doc.Add(panel, "h3", category.empty() ? std::string("General") : category);
+        doc[heading].classes = {"settings-category"};
+        translate(heading, "settings-category-" + category);
+        for (const SettingInfo* info : list) {
+            const NodeId row = doc.Add(panel, "div");
+            doc[row].classes = {"setting-row"};
+            const NodeId label = doc.Add(row, "p", info->label.empty() ? info->key : info->label);
+            doc[label].classes = {"setting-label"};
+            translate(label, "settings-" + info->key);
+            const NodeId value = doc.Add(row, "button", settings.Describe(info->key));
+            doc[value].classes = {"setting-value"};
+            doc[value].setting = info->key;
+        }
+    }
+    const NodeId note = doc.Add(panel, "p");
+    doc[note].classes = {"settings-note"};
+    doc[note].id = "settings-note";
+    const NodeId back = doc.Add(panel, "button", "Back");
+    doc[back].classes = {"settings-back"};
+    doc[back].action = "back";
+    translate(back, "settings-back");
+}
+
+} // namespace macro::ui

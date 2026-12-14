@@ -1,0 +1,1 @@
+Box3D (https://github.com/erincatto/box3d) commit c49bcc63 (30 Nov 2026), MIT. Sources only (src/*.c *.h *.inl, include/).

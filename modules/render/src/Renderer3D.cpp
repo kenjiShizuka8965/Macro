@@ -1,0 +1,217 @@
+#include "macro/render/Renderer3D.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace macro {
+
+// ---- Renderer3D --------------------------------------------------------------------------------------------------
+
+MeshId Renderer3D::CreateMesh(const MeshData& mesh) {
+    const MeshId id = m_device.CreateMesh(mesh);
+    if (id.IsValid()) {
+        MeshInfo info;
+        info.bounds = mesh.bounds;
+        if (info.bounds.Empty()) {
+            for (const Vertex3D& v : mesh.vertices) { info.bounds.Add(v.position); }
+        }
+        info.triangles = std::uint32_t(mesh.indices.size() / 3);
+        info.skinned = mesh.skinned;
+        m_meshes[id.value] = info;
+    }
+    return id;
+}
+
+void Renderer3D::DestroyMesh(MeshId mesh) {
+    m_meshes.erase(mesh.value);
+    m_device.DestroyMesh(mesh);
+}
+
+TextureId Renderer3D::CreateViewTarget(int width, int height) {
+    TextureDesc desc;
+    desc.width = width, desc.height = height, desc.filter = TextureFilter::Linear, desc.renderTarget = true;
+    const TextureId id = m_device.CreateTexture(desc, nullptr);
+    if (id.IsValid()) { m_targets[id.value] = {float(width), float(height)}; }
+    return id;
+}
+
+void Renderer3D::DestroyViewTarget(TextureId target) {
+    if (m_targets.erase(target.value)) { m_device.DestroyTexture(target); }
+}
+
+void Renderer3D::BeginView(TextureId target, const Camera3D& camera, Color clear) {
+    const auto size = m_targets.find(target.value);
+    const Vec2 px = size != m_targets.end() ? size->second : Vec2{1, 1};
+    BeginView(target, camera.View(), camera.Projection(px.x / std::max(px.y, 1.0f)), clear);
+}
+
+void Renderer3D::BeginView(TextureId target, const Mat4& view, const Mat4& projection, Color clear) {
+    if (m_open) { EndView(); }
+    m_open = true;
+    m_view = View3D{};
+    m_candidates.clear();
+    m_splatCandidates.clear();
+    m_view.target = target;
+    const auto size = m_targets.find(target.value);
+    const Vec2 px = size != m_targets.end() ? size->second : Vec2{1, 1};
+    m_view.width = int(px.x), m_view.height = int(px.y);
+    m_view.clear[0] = clear.r, m_view.clear[1] = clear.g, m_view.clear[2] = clear.b, m_view.clear[3] = clear.a;
+    m_view.view = view;
+    m_view.projection = projection;
+    m_view.cameraPosition = view.Inverse().Translation();
+    m_frustum = Frustum::FromMatrix(projection * view);
+}
+
+void Renderer3D::SetAmbient(Color sky, Color ground) { m_view.ambientSky = sky, m_view.ambientGround = ground; }
+void Renderer3D::SetShadows(const ShadowSettings& settings) { m_view.shadows = settings; }
+void Renderer3D::AddLight(const Light3D& light) { m_view.lights.push_back(light); }
+
+SplatsId Renderer3D::CreateSplats(const GaussianCloud& cloud) {
+    const SplatsId id = m_device.CreateSplats(cloud);
+    if (id.IsValid()) { m_splats[id.value] = {cloud.bounds, std::uint32_t(cloud.Count())}; }
+    return id;
+}
+
+void Renderer3D::DestroySplats(SplatsId splats) {
+    m_splats.erase(splats.value);
+    m_device.DestroySplats(splats);
+}
+
+void Renderer3D::DrawSplats(SplatsId splats, const Mat4& world, float opacity) {
+    if (!m_open) { return; }
+    const auto it = m_splats.find(splats.value);
+    if (it == m_splats.end()) { return; }
+    const Aabb box = it->second.bounds.Transformed(world);
+    if (!m_frustum.Intersects(box)) { ++m_stats.culled; return; }
+    const float depth = -m_view.view.TransformPoint(box.Center()).z;
+    m_splatCandidates.push_back({{splats, world, opacity}, depth});
+    ++m_stats.splatClouds, m_stats.splats += it->second.count;
+}
+
+void Renderer3D::SetLods(MeshId mesh, std::span<const MeshLod> lods) {
+    if (auto it = m_meshes.find(mesh.value); it != m_meshes.end()) { it->second.lods.assign(lods.begin(), lods.end()); }
+}
+
+/// How much of the view's height the bounds cover (sphere diameter over the frustum height at that distance).
+static float ScreenHeight(const Aabb& bounds, const Mat4& view, const Mat4& projection) {
+    const float radius = bounds.Extent().Length(); // Extent = half size
+    const float distance = -view.TransformPoint(bounds.Center()).z;
+    const float scale = projection.m[1][1]; // 1 / tan(fovY / 2), or 2 / height for orthographic
+    if (projection.m[3][3] == 1.0f) { return radius * scale; } // orthographic
+    if (distance <= radius) { return 1.0f; }                    // the camera is inside or at the sphere
+    return radius * scale / distance;
+}
+
+void Renderer3D::Draw(MeshId mesh, const Material3D& material, const Mat4& world, std::span<const Mat4> joints) {
+    if (!m_open) { return; }
+    ++m_stats.submitted;
+    auto info = m_meshes.find(mesh.value);
+    if (info == m_meshes.end()) { return; }
+    if (!info->second.lods.empty()) { // the least detailed level whose threshold the mesh is under
+        const float h = ScreenHeight(info->second.bounds.Transformed(world), m_view.view, m_view.projection);
+        MeshId chosen = mesh;
+        for (const MeshLod& lod : info->second.lods) {
+            if (h < lod.screenHeight) { chosen = lod.mesh; }
+        }
+        if (chosen.value != mesh.value) {
+            if (auto lodInfo = m_meshes.find(chosen.value); lodInfo != m_meshes.end()) { info = lodInfo, mesh = chosen, ++m_stats.lodDraws; }
+        }
+    }
+    Candidate c;
+    c.draw.mesh = mesh, c.draw.material = material, c.draw.world = world;
+    c.skinned = info->second.skinned && !joints.empty();
+    // Skinned meshes move away from their bind pose: cull with generous bounds.
+    Aabb local = info->second.bounds;
+    if (c.skinned) {
+        const Vec3 grow = local.Extent() * 1.0f + Vec3{0.5f, 0.5f, 0.5f};
+        local = {local.min - grow, local.max + grow};
+        c.draw.firstJoint = std::uint32_t(m_view.joints.size());
+        c.draw.jointCount = std::uint32_t(std::min<std::size_t>(joints.size(), 64));
+        m_view.joints.insert(m_view.joints.end(), joints.begin(), joints.begin() + c.draw.jointCount);
+    }
+    c.bounds = local.Transformed(world);
+    c.visible = m_frustum.Intersects(c.bounds);
+    c.depth = -m_view.view.TransformPoint(c.bounds.Center()).z;
+    if (c.visible) { m_stats.triangles += info->second.triangles; }
+    else { ++m_stats.culled; }
+    m_candidates.push_back(std::move(c));
+}
+
+void Renderer3D::EndView() {
+    if (!m_open) { return; }
+    m_open = false;
+    // Shadow map for the first shadowed directional light: an orthographic box around the bounding sphere of the
+    // view frustum up to shadows.distance, snapped to whole shadow texels so the edges don't shimmer as the camera moves.
+    const Light3D* sun = nullptr;
+    for (const Light3D& l : m_view.lights) {
+        if (l.type == Light3D::Type::Directional && l.shadows) { sun = &l; break; }
+    }
+    if (sun && m_view.shadows.resolution > 0 && m_device.Supports3D()) {
+        // Frustum corners from the matrices (works for XR's asymmetric eyes too); far corners pulled in to
+        // shadows.distance along each edge.
+        const Mat4 inv = (m_view.projection * m_view.view).Inverse();
+        Vec3 corners[8];
+        Vec3 center{};
+        for (int i = 0; i < 4; ++i) {
+            const float x = i & 1 ? 1.0f : -1.0f, y = i & 2 ? 1.0f : -1.0f;
+            const Vec4 n = inv * Vec4{x, y, 0, 1}, f = inv * Vec4{x, y, 1, 1};
+            const Vec3 nearPoint = n.Xyz() / n.w, farPoint = f.Xyz() / f.w;
+            const float length = (farPoint - nearPoint).Length();
+            corners[i] = nearPoint;
+            corners[i + 4] = length > m_view.shadows.distance ? nearPoint + (farPoint - nearPoint) * (m_view.shadows.distance / length) : farPoint;
+        }
+        for (const Vec3& c : corners) { center += c * 0.125f; }
+        float radius = 0;
+        for (const Vec3& c : corners) { radius = std::max(radius, (c - center).Length()); }
+        radius = std::ceil(radius * 16.0f) / 16.0f; // stable size while the camera turns
+        const Vec3 dir = sun->direction.Normalized();
+        const Vec3 up = std::fabs(dir.y) > 0.99f ? Vec3{0, 0, 1} : Vec3{0, 1, 0};
+        Mat4 lightView = Mat4::LookAt(center - dir * radius, center, up);
+        // Snap the centre to the texel grid in light space.
+        const float texel = 2.0f * radius / float(m_view.shadows.resolution);
+        const Vec3 origin = lightView.TransformPoint({0, 0, 0});
+        const Vec3 snapped{std::round(origin.x / texel) * texel, std::round(origin.y / texel) * texel, origin.z};
+        lightView = Mat4::Translation(snapped - origin) * lightView;
+        // Depth range: from far behind the box (casters above the view) to its far side.
+        const float pullBack = radius + 100.0f;
+        const Mat4 lightProj = Mat4::Orthographic(-radius, radius, -radius, radius, -pullBack, 2.0f * radius);
+        m_view.shadowViewProjection = lightProj * lightView;
+        // Bias in metres -> depth units (the depth range is ~100 m: a fixed depth bias would lift shadows off the ground).
+        m_view.shadowDepthBias = std::max(m_view.shadows.bias, texel * 1.5f) / (pullBack + 2.0f * radius);
+        m_view.hasShadows = true;
+        const Frustum lightFrustum = Frustum::FromMatrix(m_view.shadowViewProjection);
+        for (const Candidate& c : m_candidates) {
+            if (c.draw.material.castsShadows && c.draw.material.alpha != Material3D::Alpha::Blend && lightFrustum.Intersects(c.bounds)) {
+                m_view.shadowCasters.push_back(c.draw);
+            }
+        }
+        m_stats.shadowCasters += std::uint32_t(m_view.shadowCasters.size());
+    }
+    // Opaque and masked: front to back (early depth rejection); blended: back to front.
+    std::vector<const Candidate*> opaque, blended;
+    for (const Candidate& c : m_candidates) {
+        if (!c.visible) { continue; }
+        (c.draw.material.alpha == Material3D::Alpha::Blend ? blended : opaque).push_back(&c);
+    }
+    std::sort(opaque.begin(), opaque.end(), [](const Candidate* a, const Candidate* b) { return a->depth < b->depth; });
+    std::sort(blended.begin(), blended.end(), [](const Candidate* a, const Candidate* b) { return a->depth > b->depth; });
+    for (const Candidate* c : opaque) { m_view.draws.push_back(c->draw); }
+    for (const Candidate* c : blended) { m_view.draws.push_back(c->draw); }
+    m_stats.drawn += std::uint32_t(m_view.draws.size());
+    // Splat clouds far to near (each cloud sorts its own splats on the device).
+    std::sort(m_splatCandidates.begin(), m_splatCandidates.end(), [](const SplatCandidate& a, const SplatCandidate& b) { return a.depth > b.depth; });
+    for (const SplatCandidate& s : m_splatCandidates) { m_view.splats.push_back(s.draw); }
+    m_splatCandidates.clear();
+    if (m_view.target.IsValid() && m_device.Supports3D()) { m_views.push_back(std::move(m_view)); }
+    m_candidates.clear();
+}
+
+void Renderer3D::TakeViews(std::vector<View3D>& out) {
+    if (m_open) { EndView(); }
+    out.clear();
+    out.swap(m_views);
+    m_lastStats = m_stats;
+    m_stats = {};
+}
+
+} // namespace macro

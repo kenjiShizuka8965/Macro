@@ -1,0 +1,368 @@
+#include "GfxScene3D.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace macro::gfx3d {
+
+using gfx::Expr;
+using gfx::Image;
+using gfx::KernelContext;
+
+namespace {
+
+// Mesh vertex in the gfx buffers: position 3, normal 3, tangent 4, uv 2, colour 4 (linear).
+constexpr std::uint32_t kVertexFloats = 16;
+// Draw record: model 16, view-projection 16, shadow view-projection 16, base colour 4 (linear), material 4
+// (metallic, roughness, normal scale, occlusion strength), emissive 4 (rgb, unlit), extra 4 (alpha cutoff).
+constexpr std::uint32_t kRecordFloats = 64;
+constexpr std::uint32_t kVaryings = 10;
+
+float SrgbToLinear(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+
+void PushVertex(std::vector<float>& out, const Vertex3D& v) {
+    const float c[4] = {SrgbToLinear(float(v.color & 255u) / 255.0f), SrgbToLinear(float((v.color >> 8) & 255u) / 255.0f),
+                        SrgbToLinear(float((v.color >> 16) & 255u) / 255.0f), float(v.color >> 24) / 255.0f};
+    out.insert(out.end(), {v.position.x, v.position.y, v.position.z, v.normal.x, v.normal.y, v.normal.z, v.tangent.x, v.tangent.y,
+                           v.tangent.z, v.tangent.w, v.uv.x, v.uv.y, c[0], c[1], c[2], c[3]});
+}
+
+/// Column-major 4x4 from instance floats [i, i + 16) times v.
+Expr MulMat(KernelContext& k, int first, Expr v) {
+    auto col = [&](int c) { return Combine(k.Instance(first + c * 4), k.Instance(first + c * 4 + 1), k.Instance(first + c * 4 + 2), k.Instance(first + c * 4 + 3)); };
+    return col(0) * v.x() + col(1) * v.y() + col(2) * v.z() + col(3) * v.w();
+}
+Expr Attr4(KernelContext& k, int first) { return Combine(k.Attribute(first), k.Attribute(first + 1), k.Attribute(first + 2), k.Attribute(first + 3)); }
+Expr Inst4(KernelContext& k, int first) { return Combine(k.Instance(first), k.Instance(first + 1), k.Instance(first + 2), k.Instance(first + 3)); }
+Expr Normalize3(Expr v) { return v / Sqrt(Max(Dot3(v, v), Expr(1e-12f))); }
+Expr Cross3(Expr a, Expr b) { return a.Swz(1, 2, 0, 3) * b.Swz(2, 0, 1, 3) - a.Swz(2, 0, 1, 3) * b.Swz(1, 2, 0, 3); }
+
+/// The lit pass's vertex program (built once). The view's image is drawn as a texture whose row 0 is the top, so y is
+/// flipped here (and the winding with it: the passes cull the other side).
+const gfx::KernelGraph& LitVertex() {
+    static const gfx::KernelGraph g = gfx::BuildVertexProgram([](KernelContext& k) {
+        const Expr pos = Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
+        const Expr world = MulMat(k, 0, pos);
+        Expr clip = MulMat(k, 16, world);
+        clip = Combine(clip.x(), -clip.y(), clip.z(), clip.w());
+        const Expr normal = MulMat(k, 0, Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f));
+        const Expr tangent = MulMat(k, 0, Combine(k.Attribute(6), k.Attribute(7), k.Attribute(8), 0.0f));
+        const Expr shadow = MulMat(k, 32, world);
+        return gfx::VertexOutput{clip,
+                                 {world, normal, Combine(tangent.x(), tangent.y(), tangent.z(), k.Attribute(9)),
+                                  Combine(k.Attribute(10), k.Attribute(11), 0.0f, 0.0f), Attr4(k, 12), shadow, Inst4(k, 48), Inst4(k, 52),
+                                  Inst4(k, 56), Inst4(k, 60)}};
+    }, kVaryings);
+    return g;
+}
+
+/// Shadow map pass: light-space clip position; the fragment program stores its depth.
+const gfx::KernelGraph& ShadowVertex() {
+    static const gfx::KernelGraph g = gfx::BuildVertexProgram([](KernelContext& k) {
+        const Expr world = MulMat(k, 0, Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f));
+        const Expr clip = MulMat(k, 32, world);
+        return gfx::VertexOutput{clip, {clip}};
+    }, 1);
+    return g;
+}
+const gfx::KernelGraph& ShadowFragment() {
+    static const gfx::KernelGraph g = gfx::BuildProgram([](KernelContext& k) {
+        const Expr c = k.Varying(0);
+        return Combine(c.z() / c.w(), 0.0f, 0.0f, 1.0f);
+    }, 0);
+    return g;
+}
+
+/// Which material textures a pass binds, and its pipeline state: draws in a row with the same key share a pass.
+struct PassKey {
+    TextureId textures[5]{};
+    bool blend = false, doubleSided = false;
+    bool operator==(const PassKey& o) const noexcept {
+        for (int i = 0; i < 5; ++i) {
+            if (!(textures[i] == o.textures[i])) { return false; }
+        }
+        return blend == o.blend && doubleSided == o.doubleSided;
+    }
+};
+
+PassKey KeyOf(const Material3D& m) {
+    PassKey k;
+    k.textures[0] = m.baseColorTexture, k.textures[1] = m.metallicRoughnessTexture, k.textures[2] = m.normalTexture;
+    k.textures[3] = m.occlusionTexture, k.textures[4] = m.emissiveTexture;
+    k.blend = m.alpha == Material3D::Alpha::Blend, k.doubleSided = m.doubleSided;
+    return k;
+}
+
+struct LightUniforms {
+    std::vector<std::array<float, 4>> pos, dir, colour, cone;
+    std::array<float, 4> camera{}, sky{}, ground{}, shadow{};
+};
+
+/// The lit fragment program for one pass (textures present in `slot`, -1 = none; shadow map in shadowSlot).
+Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend) {
+    const Expr world = k.Varying(0), tangentIn = k.Varying(2), uv = k.Varying(3), vcolour = k.Varying(4), shadowClip = k.Varying(5);
+    const Expr baseFactor = k.Varying(6), material = k.Varying(7), emissiveIn = k.Varying(8), extra = k.Varying(9);
+    const Expr wrapped = Fract(uv); // glTF textures repeat
+    auto tex = [&](int i) { return k.SampleUV(slot[std::size_t(i)], wrapped); };
+    Expr base = baseFactor * vcolour;
+    if (slot[0] >= 0) { base = base * tex(0); }
+    const Expr unlitColour = Combine(base.x(), base.y(), base.z(), 1.0f);
+    Expr metallic = material.x(), roughness = material.y();
+    if (slot[1] >= 0) {
+        const Expr mr = tex(1);
+        roughness = roughness * mr.y(), metallic = metallic * mr.z();
+    }
+    roughness = Clamp(roughness, Expr(0.045f), Expr(1.0f));
+    Expr n = Normalize3(k.Varying(1));
+    if (slot[2] >= 0) {
+        const Expr t = Normalize3(tangentIn - n * Dot3(n, tangentIn));
+        const Expr b = Cross3(n, t) * tangentIn.w();
+        Expr m = tex(2) * 2.0f - 1.0f;
+        m = Combine(m.x() * material.z(), m.y() * material.z(), m.z(), 0.0f);
+        n = Normalize3(t * m.x() + b * m.y() + n * m.z());
+    }
+    const Expr camera = k.Uniform(L.camera);
+    const Expr v = Normalize3(camera - world);
+    const Expr nv = Max(Dot3(n, v), Expr(1e-4f));
+    const Expr albedo = base * (1.0f - metallic);
+    const Expr f0 = Mix(Expr(0.04f), base, metallic);
+    const Expr a = roughness * roughness, a2 = a * a;
+    const Expr kk = (roughness + 1.0f) * (roughness + 1.0f) / 8.0f;
+    // Sun shadow: 3x3 PCF on the depth stored by the shadow pass.
+    Expr shadow = Expr(1.0f);
+    if (shadowSlot >= 0) {
+        const Expr p = shadowClip / shadowClip.w();
+        const Expr suv = Combine(p.x() * 0.5f + 0.5f, p.y() * 0.5f + 0.5f, 0.0f, 0.0f);
+        const Expr texel = k.Uniform(L.shadow).y(), bias = k.Uniform(L.shadow).z();
+        Expr lit = Expr(0.0f);
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                const Expr stored = k.SampleNearest(shadowSlot, suv + Combine(texel * float(x), texel * float(y), 0.0f, 0.0f)).x();
+                lit = lit + Select(stored - (p.z() - bias), Expr(1.0f), Expr(0.0f)); // stored > depth - bias: lit
+            }
+        }
+        const Expr inside = Less(Abs(p.x()), Expr(1.0f)) * Less(Abs(p.y()), Expr(1.0f)) * Less(p.z(), Expr(1.0f));
+        shadow = Mix(Expr(1.0f), lit / 9.0f, inside);
+    }
+    Expr colour = Expr(0.0f);
+    for (std::size_t i = 0; i < L.pos.size(); ++i) {
+        const Expr lp = k.Uniform(L.pos[i]), ld = k.Uniform(L.dir[i]), lc = k.Uniform(L.colour[i]), cone = k.Uniform(L.cone[i]);
+        Expr l, attenuation;
+        if (L.pos[i][3] < 0.5f) { // directional
+            l = -ld;
+            attenuation = L.colour[i][3] > 0.5f ? shadow : Expr(1.0f);
+        } else {
+            const Expr d = lp - world;
+            const Expr dist = Sqrt(Max(Dot3(d, d), Expr(1e-8f)));
+            l = d / dist;
+            const Expr r = dist / Max(ld.w(), Expr(1e-4f));
+            Expr window = Saturate(1.0f - r * r * r * r);
+            attenuation = window * window / (dist * dist + 1.0f);
+            if (L.pos[i][3] > 1.5f) { // spot: smoothstep between the cone angles
+                const Expr t = Saturate((Dot3(-l, ld) - cone.y()) / Max(cone.x() - cone.y(), Expr(1e-4f)));
+                attenuation = attenuation * t * t * (3.0f - 2.0f * t);
+            }
+        }
+        const Expr nl = Max(Dot3(n, l), Expr(0.0f));
+        const Expr h = Normalize3(l + v);
+        const Expr nh = Max(Dot3(n, h), Expr(0.0f)), vh = Max(Dot3(v, h), Expr(0.0f));
+        const Expr denom = nh * nh * (a2 - 1.0f) + 1.0f;
+        const Expr dterm = a2 / (3.14159265f * denom * denom);
+        const Expr vis = 1.0f / ((nl * (1.0f - kk) + kk) * (nv * (1.0f - kk) + kk) * 4.0f);
+        const Expr fresnel = f0 + (1.0f - f0) * Pow(1.0f - vh, Expr(5.0f));
+        const Expr specular = dterm * vis * fresnel;
+        const Expr diffuse = (1.0f - fresnel) * albedo / 3.14159265f;
+        colour = colour + (diffuse + specular) * lc * nl * attenuation * 3.14159265f;
+    }
+    // Ambient (hemisphere) with the analytic environment BRDF (Karis 2014).
+    const Expr ambient = Mix(k.Uniform(L.ground), k.Uniform(L.sky), n.y() * 0.5f + 0.5f);
+    const Expr rr = roughness * Expr(-1.0f) + 1.0f;
+    const Expr rrz = roughness * -0.572f + 1.04f, rrw = roughness * 0.022f - 0.04f, rry = roughness * -0.0275f + 0.0425f;
+    const Expr a004 = Min(rr * rr, Exp(nv * (-9.28f * 0.6931472f))) * rr + rry;
+    const Expr envSpecular = f0 * (a004 * -1.04f + rrz) + (a004 * 1.04f + rrw);
+    Expr occlusion = Expr(1.0f);
+    if (slot[3] >= 0) { occlusion = 1.0f + material.w() * (tex(3).x() - 1.0f); }
+    colour = colour + (albedo + envSpecular) * ambient * occlusion;
+    Expr emissive = Combine(emissiveIn.x(), emissiveIn.y(), emissiveIn.z(), 0.0f);
+    if (slot[4] >= 0) { emissive = emissive * tex(4); }
+    colour = colour + emissive;
+    const Expr x = Max(colour, Expr(0.0f)); // ACES fitted (Narkowicz 2015)
+    const Expr mapped = Saturate((x * (x * 2.51f + 0.03f)) / (x * (x * 2.43f + 0.59f) + 0.14f));
+    const Expr lit = Combine(mapped.x(), mapped.y(), mapped.z(), base.w());
+    // Mask: alpha cut (extra.y = 1 for mask materials); unlit: the base colour alone.
+    // Mask pixels below the cutoff are dropped (no colour, no depth: what is behind shows through and casts no hole).
+    const Expr masked = Select(extra.y(), Combine(lit.x(), lit.y(), lit.z(), Expr(1.0f)), lit);
+    Expr result = Select(emissiveIn.w(), unlitColour, masked);
+    if (!blend) { result = Combine(result.x(), result.y(), result.z(), Expr(1.0f)); } // opaque: texture alpha is not coverage
+    return ClipIfNegative(Select(extra.y(), base.w() - extra.x(), Expr(1.0f)), result);
+}
+
+} // namespace
+
+void GfxScene3D::CreateMesh(std::uint32_t id, const MeshData& data) {
+    Mesh m;
+    m.skinned = data.skinned;
+    m.vertices.reserve(data.indices.size() * kVertexFloats);
+    for (std::uint32_t i : data.indices) {
+        if (i < data.vertices.size()) { PushVertex(m.vertices, data.vertices[i]); }
+    }
+    m.indices = data.indices; // kept for UpdateVertices (and skinning)
+    if (m.skinned) { m.source = data.vertices; }
+    auto& slot = m_meshes[id];
+    m.version = slot.version + 1;
+    slot = std::move(m);
+}
+
+void GfxScene3D::UpdateVertices(std::uint32_t id, std::span<const Vertex3D> vertices) {
+    const auto it = m_meshes.find(id);
+    if (it == m_meshes.end()) { return; }
+    Mesh& m = it->second;
+    m.vertices.clear();
+    for (std::uint32_t i : m.indices) {
+        if (i < vertices.size()) { PushVertex(m.vertices, vertices[i]); }
+    }
+    if (m.skinned) { m.source.assign(vertices.begin(), vertices.end()); }
+    ++m.version; // re-uploaded by the backend
+}
+
+void GfxScene3D::DestroyMesh(std::uint32_t id) { m_meshes.erase(id); }
+
+std::span<const float> GfxScene3D::Vertices(const Mesh& mesh, const Draw3D& draw, const View3D& view) {
+    if (!mesh.skinned || draw.jointCount == 0) { return mesh.vertices; }
+    // Linear blend skinning on the CPU (joint matrices are relative to the mesh: the record's model matrix follows).
+    std::vector<float>& out = m_frameVertices.emplace_back();
+    out.reserve(mesh.vertices.size());
+    for (std::uint32_t index : mesh.indices) {
+        if (index >= mesh.source.size()) { continue; }
+        Vertex3D v = mesh.source[index];
+        Mat4 skin{};
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) { skin.m[c][r] = 0.0f; }
+        }
+        for (int j = 0; j < 4; ++j) {
+            const float w = float(v.weights[j]) / 255.0f;
+            if (w <= 0.0f || v.joints[j] >= draw.jointCount) { continue; }
+            const Mat4& jm = view.joints[draw.firstJoint + v.joints[j]];
+            for (int c = 0; c < 4; ++c) {
+                for (int r = 0; r < 4; ++r) { skin.m[c][r] += jm.m[c][r] * w; }
+            }
+        }
+        v.position = skin.TransformPoint(v.position);
+        v.normal = skin.TransformDirection(v.normal);
+        const Vec3 t = skin.TransformDirection({v.tangent.x, v.tangent.y, v.tangent.z});
+        v.tangent = {t.x, t.y, t.z, v.tangent.w};
+        PushVertex(out, v);
+    }
+    return out;
+}
+
+Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture) {
+    ++m_frame;
+    m_passes = 0;
+    const gfx::ImageDesc target{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), gfx::Format::RGBA16F};
+    // Draw records (shared by the shadow and lit passes).
+    auto record = [&](const Draw3D& d) {
+        std::array<float, kRecordFloats> r{};
+        const Mat4 vp = view.projection * view.view;
+        std::copy(d.world.Data(), d.world.Data() + 16, r.begin());
+        std::copy(vp.Data(), vp.Data() + 16, r.begin() + 16);
+        std::copy(view.shadowViewProjection.Data(), view.shadowViewProjection.Data() + 16, r.begin() + 32);
+        const Material3D& m = d.material;
+        r[48] = SrgbToLinear(m.baseColor.r), r[49] = SrgbToLinear(m.baseColor.g), r[50] = SrgbToLinear(m.baseColor.b), r[51] = m.baseColor.a;
+        r[52] = m.metallic, r[53] = m.roughness, r[54] = m.normalScale, r[55] = m.occlusionStrength;
+        r[56] = m.emissive.x, r[57] = m.emissive.y, r[58] = m.emissive.z, r[59] = m.unlit ? 1.0f : 0.0f;
+        r[60] = m.alphaCutoff, r[61] = m.alpha == Material3D::Alpha::Mask ? 1.0f : 0.0f;
+        return r;
+    };
+    std::vector<std::array<float, kRecordFloats>> records; // stable storage for the passes' spans
+    records.reserve(view.draws.size() + view.shadowCasters.size());
+    // 1. Shadow map: depth of the casters seen from the sun.
+    Image shadowMap{};
+    const int shadowSize = std::clamp(view.shadows.resolution, 256, 2048);
+    if (view.hasShadows && !view.shadowCasters.empty()) {
+        std::vector<gfx::MeshDraw> draws;
+        for (const Draw3D& d : view.shadowCasters) {
+            const auto it = m_meshes.find(d.mesh.value);
+            if (it == m_meshes.end()) { continue; }
+            records.push_back(record(d));
+            const auto& r = records.back();
+            const std::span<const float> v = Vertices(it->second, d, view);
+            const bool perFrame = v.data() != it->second.vertices.data();
+            draws.push_back({d.mesh.value, perFrame ? m_frame : it->second.version, v, 0, 0, std::span<const float>(r.data(), r.size())});
+        }
+        gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &ShadowVertex(), .varyings = 1,
+                        .fragment = &ShadowFragment(), .draws = draws, .clear = {1, 1, 1, 1}, .cull = gfx::Cull::None};
+        shadowMap = f.RasterMeshes("3D shadow map", {std::uint32_t(shadowSize), std::uint32_t(shadowSize), gfx::Format::RGBA32F}, p);
+        ++m_passes;
+    }
+    // 2. Light uniforms for the lit passes.
+    auto linear = [](Color c, float k) { return std::array<float, 4>{SrgbToLinear(c.r) * k, SrgbToLinear(c.g) * k, SrgbToLinear(c.b) * k, 0.0f}; };
+    LightUniforms L;
+    L.camera = {view.cameraPosition.x, view.cameraPosition.y, view.cameraPosition.z, 0};
+    L.sky = linear(view.ambientSky, 1.0f), L.ground = linear(view.ambientGround, 1.0f);
+    L.shadow = {shadowMap.IsValid() ? 1.0f : 0.0f, 1.0f / float(shadowSize), view.shadowDepthBias * 2.0f, 0}; // no normal offset here: twice the depth bias
+    bool sunAssigned = false;
+    for (const Light3D& l : view.lights) {
+        if (L.pos.size() == 8) { break; }
+        const Vec3 d = l.direction.Normalized();
+        L.pos.push_back({l.position.x, l.position.y, l.position.z, float(int(l.type))});
+        L.dir.push_back({d.x, d.y, d.z, l.range});
+        auto c = linear(l.color, l.intensity);
+        const bool casts = shadowMap.IsValid() && !sunAssigned && l.type == Light3D::Type::Directional && l.shadows;
+        c[3] = casts ? 1.0f : 0.0f;
+        sunAssigned |= casts;
+        L.colour.push_back(c);
+        L.cone.push_back({std::cos(l.innerCone), std::cos(l.outerCone), 0, 0});
+    }
+    // 3. Lit passes: runs of draws with the same textures and pipeline state (draws are already in order: opaque
+    //    front to back, then blended back to front).
+    Image colour{};
+    std::size_t i = 0;
+    const std::string depthName = "3D depth " + std::to_string(view.target.value);
+    while (i < view.draws.size()) {
+        const PassKey key = KeyOf(view.draws[i].material);
+        std::vector<gfx::MeshDraw> draws;
+        std::size_t j = i;
+        for (; j < view.draws.size() && KeyOf(view.draws[j].material) == key; ++j) {
+            const Draw3D& d = view.draws[j];
+            const auto it = m_meshes.find(d.mesh.value);
+            if (it == m_meshes.end()) { continue; }
+            records.push_back(record(d));
+            const auto& r = records.back();
+            const std::span<const float> v = Vertices(it->second, d, view);
+            const bool perFrame = v.data() != it->second.vertices.data();
+            draws.push_back({d.mesh.value, perFrame ? m_frame : it->second.version, v, 0, 0, std::span<const float>(r.data(), r.size())});
+        }
+        std::vector<Image> textures;
+        std::array<int, 5> slot{-1, -1, -1, -1, -1};
+        for (int t = 0; t < 5; ++t) {
+            if (key.textures[t].IsValid()) { slot[std::size_t(t)] = int(textures.size()), textures.push_back(texture(key.textures[t])); }
+        }
+        const int shadowSlot = shadowMap.IsValid() ? int(textures.size()) : -1;
+        if (shadowMap.IsValid()) { textures.push_back(shadowMap); }
+        gfx::MeshPass p;
+        p.vertexFloats = kVertexFloats, p.instanceFloats = kRecordFloats;
+        p.vertex = &LitVertex(), p.varyings = kVaryings;
+        p.fragmentFn = [&](KernelContext& k) { return LitFragment(k, slot, shadowSlot, L, key.blend); };
+        p.textures = textures, p.draws = draws;
+        p.blend = key.blend ? gfx::Blend::Alpha : gfx::Blend::Opaque;
+        p.base = colour;
+        p.clear = {SrgbToLinear(view.clear[0]), SrgbToLinear(view.clear[1]), SrgbToLinear(view.clear[2]), view.clear[3]};
+        p.depth = depthName;
+        p.clearDepth = !colour.IsValid();
+        p.depthWrite = !key.blend;
+        p.cull = key.doubleSided ? gfx::Cull::None : gfx::Cull::Front; // y is flipped: front faces wind clockwise
+        colour = f.RasterMeshes("3D lit", target, p);
+        ++m_passes;
+        i = j;
+    }
+    if (!colour.IsValid()) { // nothing drawn: the clear colour
+        gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &LitVertex(), .varyings = kVaryings,
+                        .fragment = &ShadowFragment(), .clear = {SrgbToLinear(view.clear[0]), SrgbToLinear(view.clear[1]), SrgbToLinear(view.clear[2]), view.clear[3]}};
+        colour = f.RasterMeshes("3D clear", target, p);
+    }
+    return colour;
+}
+
+} // namespace macro::gfx3d

@@ -1,5 +1,10 @@
 #pragma once
 #include <memory>
+#include <unordered_map>
+
+#include "macro/audio/AudioComponents.hpp"
+#include "macro/audio/AudioInput.hpp"
+#include "macro/audio/AudioVoiceMixer.hpp"
 #include "macro/audio/IAudioDevice.hpp"
 #include "macro/core/Module.hpp"
 
@@ -17,6 +22,30 @@ public:
 private:
     void UpdateEmitters(EngineContext& ctx, World& world, const FrameTime& time);
     std::unique_ptr<IAudioDevice> m_device;
+    std::unique_ptr<AudioDeviceVoiceMixer> m_mixer;
+    std::unique_ptr<SelectedAudioInput> m_input; ///< microphones (IAudioInput service; opened only when the game asks)
+    /// IAudioStreams: ids -> registered live streams.
+    class Streams final : public IAudioStreams {
+    public:
+        std::uint32_t Create(std::shared_ptr<AudioRingBuffer> ring, int channels, int sampleRate) override {
+            m_streams[++m_next] = {std::move(ring), channels, sampleRate};
+            return m_next;
+        }
+        void Destroy(std::uint32_t id) override { m_streams.erase(id); }
+        const Stream* Find(std::uint32_t id) const override {
+            const auto it = m_streams.find(id);
+            return it == m_streams.end() ? nullptr : &it->second;
+        }
+
+    private:
+        std::unordered_map<std::uint32_t, Stream> m_streams;
+        std::uint32_t m_next = 0;
+    };
+    Streams m_streams;
+    std::vector<std::uint32_t> m_emitterVoices; ///< emitter voices last frame (to stop those whose entity vanished)
+    float m_deviceScan = 0;                      ///< seconds until the next microphone list refresh
+    void RefreshMicrophones(EngineContext& ctx);
+    static void SelectOutputChoice(IAudioDevice& device, std::string_view choice);
 };
 
 } // namespace macro

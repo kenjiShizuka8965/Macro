@@ -1,0 +1,50 @@
+@startuml
+!theme plain
+skinparam shadowing false
+skinparam defaultFontSize 12
+title Gameplay scenario: gamepad input -> car slides into a wall -> crash sound -> lap / position update
+
+actor Player
+participant "MinigamepadBackend" as GP
+participant "InputModule\n(ActionMap)" as IN
+participant "Turbo.Controls" as CT
+participant "Turbo.CarDynamics" as CD
+participant "Box2DPhysicsWorld\n(via IPhysicsWorld)" as PH
+participant "PhysicsModule" as PM
+participant "EventBus" as EB
+participant "Turbo collision\nhandler" as CH
+participant "Presentation\n(game)" as PR
+participant "AudioModule" as AU
+participant "MiniaudioDevice" as MA
+participant "Turbo.Progress\n+ HUD" as HUD
+
+Player -> GP : holds Right Trigger, pushes left stick,\npresses South (handbrake)
+GP -> IN : Poll(): axes, buttons\n(+ GamepadButtonEvent)
+IN -> IN : deadzone(LeftX 0.12) -> Steer = -0.8\nThrottle = RT, Handbrake = South
+IN -> EB : Publish(ActionEvent{"Handbrake", pressed})
+CT -> IN : Action("Throttle" / "Steer" / "Handbrake")
+CT -> CT : CarControls{throttle 1, steer -0.8, handbrake}
+CD -> CD : 4 tyres: locked rears slide -> oversteer
+CD -> PH : ApplyForce(tyre force, contact point) x4
+PM -> PH : Step(1/120)
+PH --> PM : contact begin (car shape, wall chain)
+PM -> EB : Enqueue(CollisionEnterEvent{car, walls, point, normal, approachSpeed})
+... end of FixedUpdate: EventBus.Flush() ...
+EB -> CH : CollisionEnterEvent
+CH -> CH : approachSpeed > 2.5 m/s and other is TrackBody\n=> car.wallHitTimer = 0.6
+CH -> EB : Publish(CarImpactEvent{car, point, speed, wall=true})
+EB -> PR : CarImpactEvent
+PR -> EB : Publish(PlaySoundEvent{crash.wav, point, positional,\nvolume = speed / 15})
+EB -> AU : PlaySoundEvent
+AU -> AU : AssetManager.Get<SoundClip>() (fallback beep if missing)\nspatialise vs AudioListener -> volume, pan
+AU -> MA : Play(ISoundEffect, PlayParams{volume, pan, pitch, Sfx bus})
+MA -> MA : new voice on SFX sound group (polyphonic)
+note over HUD
+  RL bridge also sees the impact:
+  reward -= 0.5 for an external (agent) car
+end note
+... seconds later the car crosses the start line ...
+HUD -> HUD : Turbo.Progress: distance wraps L -> 0\n=> lap++, lap time, best lap, positions re-sorted
+HUD -> EB : Enqueue(LapCompletedEvent{car, lap, lapTime})
+HUD -> Player : Render phase: "LAP 2/3  P3/6  BEST 00:58.214"\n(canvas units, anchored top-left)
+@enduml

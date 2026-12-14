@@ -1,0 +1,205 @@
+// The software backend's executor: walks a plan's steps over CPU buffers (kernels: SoftwareKernels.cpp, triangles:
+// SoftwareRaster.cpp). The reference every GPU backend is compared against.
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <map>
+#include <unordered_map>
+#include "Backend.hpp"
+#include "Software.hpp"
+#include "macro/core/JobSystem.hpp"
+#include "macro/core/NativeWindow.hpp"
+
+namespace macro::gfx {
+
+namespace {
+
+double Ms(std::chrono::steady_clock::time_point t0) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+class SoftwareBackend final : public IBackend {
+public:
+    explicit SoftwareBackend(IJobSystem& jobs) : m_jobs(jobs) {}
+    std::string Name() const override { return "software"; }
+    void PlansEvicted() override { m_programs.clear(); }
+
+    // Presenting: the platform gives us a function that copies RGBA8 pixels into the window (NativeWindow::blitRgba8).
+    // We do what the GPU backends' present blit does: scale to fit (black bars), flip row 0 to the top, encode sRGB.
+    // PresentMode is ignored: CPU blits are not synchronised with the display (use the frame limiter).
+    bool AttachWindow(const NativeWindow& window, PresentMode, std::string& error) override {
+        if (!window.blitRgba8) {
+            error = "this window cannot show CPU pixels";
+            return false;
+        }
+        m_window = window;
+        return true;
+    }
+    void ResizeWindow(std::uint32_t width, std::uint32_t height) override { m_window.width = width, m_window.height = height; }
+
+    void Execute(const Plan& plan, const FrameBuilder& frame, FrameOutput& out) override {
+        out.steps.clear();
+        out.texturesUploaded = 0;
+        m_buffers.resize(plan.buffers.size());
+        m_slots.assign(plan.buffers.size(), nullptr);
+        for (std::size_t i = 0; i < plan.buffers.size(); ++i) {
+            if (!plan.textureOf[i].empty()) { // read in place from the texture store
+                m_slots[i] = &m_textures[plan.textureOf[i]].image;
+                continue;
+            }
+            m_slots[i] = &m_buffers[i];
+            if (m_buffers[i].desc.width != plan.buffers[i].width || m_buffers[i].desc.height != plan.buffers[i].height) { Fill(m_buffers[i], plan.buffers[i]); }
+        }
+        out.readbacks.assign(plan.readbacks, {});
+        // History stores copy the image *now* (its buffer may be reused by a later step of this frame - aliasing only
+        // keeps a buffer alive until its last reader) and commit at the end (a load later in this frame must still
+        // see the previous frame's image).
+        std::vector<std::pair<std::string, Buffer>> stores;
+        m_scratch.resize(m_jobs.WorkerCount() + 1);
+        for (const Step& s : plan.steps) {
+            const FrameNode& node = frame.Nodes()[s.node];
+            const auto t0 = std::chrono::steady_clock::now();
+            switch (s.kind) {
+                case StepKind::Upload: {
+                    Buffer& b = (*m_slots[s.output]);
+                    b.desc = s.desc;
+                    b.px.resize(node.pixels.size());
+                    for (std::size_t i = 0; i < node.pixels.size(); ++i) { b.px[i] = RoundTo(s.desc.format, node.pixels[i]); }
+                    break;
+                }
+                case StepKind::Texture: {
+                    TextureEntry& t = m_textures[s.history];
+                    if (!t.loaded || t.version != node.version || t.image.desc != s.desc) {
+                        t.image.desc = s.desc;
+                        t.image.px.assign(std::size_t(s.desc.width) * s.desc.height * 4, 0.0f);
+                        const std::size_t n = std::min(node.texture.size(), t.image.px.size());
+                        for (std::size_t i = 0; i < n; ++i) { t.image.px[i] = RoundTo(s.desc.format, node.texture[i]); }
+                        t.version = node.version, t.loaded = true;
+                        ++out.texturesUploaded;
+                    }
+                    break;
+                }
+                case StepKind::HistoryLoad: {
+                    Buffer& b = (*m_slots[s.output]);
+                    auto it = m_history.find(s.history);
+                    if (it != m_history.end() && it->second.desc == s.desc) {
+                        b = it->second;
+                    } else {
+                        Fill(b, s.desc);
+                    }
+                    break;
+                }
+                case StepKind::HistoryStore: stores.emplace_back(s.history, (*m_slots[s.inputs[0]])); break;
+                case StepKind::Raster:
+                    if (node.program) {
+                        std::vector<const Buffer*> textures;
+                        const std::size_t count = s.inputs.size() - (node.hasBase ? 1 : 0);
+                        for (std::size_t i = 0; i < count; ++i) { textures.push_back(m_slots[s.inputs[i]]); }
+                        const Buffer* base = node.hasBase ? m_slots[s.inputs.back()] : nullptr;
+                        if (node.mesh) {
+                            std::vector<float> local;
+                            std::vector<float>& depth = node.depthName.empty() ? local : m_depth[node.depthName];
+                            RasteriseMeshes(node, Program(s), textures, base, *m_slots[s.output], frame.Uniforms(), m_jobs, m_scratch, depth);
+                        } else {
+                            RasteriseProgram(node, Program(s), textures, base, *m_slots[s.output], frame.Uniforms(), m_jobs, m_scratch);
+                        }
+                    } else {
+                        Rasterise(node, s.inputs.empty() ? nullptr : &(*m_slots[s.inputs[0]]), (*m_slots[s.output]), m_jobs);
+                    }
+                    out.steps.push_back({"[cpu] " + s.name, Ms(t0)}); // the software backend's steps are CPU work
+                    break;
+                case StepKind::Kernel: {
+                    std::vector<const Buffer*> ins;
+                    for (std::uint32_t in : s.inputs) { ins.push_back(&(*m_slots[in])); }
+                    Buffer& o = (*m_slots[s.output]);
+                    if (o.desc.width != s.desc.width || o.desc.height != s.desc.height) { Fill(o, s.desc); }
+                    o.desc = s.desc;
+                    o.px.resize(std::size_t(s.desc.width) * s.desc.height * 4);
+                    RunKernel(Program(s), ins, o, frame.Uniforms(), m_jobs, m_scratch);
+                    out.steps.push_back({"[cpu] " + s.name, Ms(t0)}); // the software backend's steps are CPU work
+                    break;
+                }
+                case StepKind::Readback:
+                    if (s.readback == kNone) { // ReadbackLater: the CPU already has it
+                        node.done({(*m_slots[s.inputs[0]]).desc, (*m_slots[s.inputs[0]]).px});
+                    } else {
+                        out.readbacks[s.readback] = {(*m_slots[s.inputs[0]]).desc, (*m_slots[s.inputs[0]]).px};
+                    }
+                    break;
+                case StepKind::Present:
+                    if (m_window.blitRgba8) {
+                        PresentToWindow(*m_slots[s.inputs[0]]);
+                        out.steps.push_back({"[cpu] present (convert + blit to the window)", Ms(t0)});
+                    } else {
+                        out.presented = {(*m_slots[s.inputs[0]]).desc, (*m_slots[s.inputs[0]]).px};
+                        out.havePresented = true;
+                    }
+                    break;
+            }
+        }
+        for (auto& [name, image] : stores) { m_history[name] = std::move(image); }
+    }
+
+private:
+    void PresentToWindow(const Buffer& image) {
+        static const std::array<std::uint8_t, 4096> srgb = [] { // linear 0..1 in 4096 steps -> sRGB byte
+            std::array<std::uint8_t, 4096> t{};
+            for (std::size_t i = 0; i < t.size(); ++i) {
+                const double v = double(i) / double(t.size() - 1);
+                const double e = v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1.0 / 2.4) - 0.055;
+                t[i] = std::uint8_t(std::lround(e * 255.0));
+            }
+            return t;
+        }();
+        const std::uint32_t sw = image.desc.width, sh = image.desc.height;
+        const std::uint32_t W = m_window.width ? m_window.width : sw, H = m_window.height ? m_window.height : sh;
+        if (sw == 0 || sh == 0 || W == 0 || H == 0) { return; }
+        m_present.assign(std::size_t(W) * H * 4, 0);
+        const double scale = std::min(double(W) / sw, double(H) / sh);
+        const auto dw = std::uint32_t(sw * scale), dh = std::uint32_t(sh * scale);
+        const std::uint32_t ox = (W - dw) / 2, oy = (H - dh) / 2;
+        const int r = m_window.blitBgra ? 2 : 0, b = 2 - r; // byte order the window wants
+        auto encode = [&](float v) { return srgb[std::size_t(std::clamp(v, 0.0f, 1.0f) * 4095.0f + 0.5f)]; };
+        m_jobs.ParallelFor(dh, 16, [&](std::uint32_t begin, std::uint32_t end, std::uint32_t) {
+            for (std::uint32_t y = begin; y < end; ++y) {
+                const std::uint32_t srcY = sh - 1 - std::min(sh - 1, std::uint32_t(y / scale)); // row 0 of the image is the bottom
+                const float* src = image.px.data() + std::size_t(srcY) * sw * 4;
+                std::uint8_t* dst = m_present.data() + (std::size_t(oy + y) * W + ox) * 4;
+                for (std::uint32_t x = 0; x < dw; ++x, dst += 4) {
+                    const float* p = src + std::size_t(dw == sw ? x : std::min(sw - 1, std::uint32_t(x / scale))) * 4;
+                    dst[r] = encode(p[0]), dst[1] = encode(p[1]), dst[b] = encode(p[2]), dst[3] = 255;
+                }
+            }
+        });
+        m_window.blitRgba8(m_window.blitUser, m_present.data(), W, H);
+    }
+
+    const KernelProgram& Program(const Step& s) {
+        auto it = m_programs.find(&s);
+        if (it == m_programs.end()) { it = m_programs.emplace(&s, CompileKernel(s.kernel)).first; }
+        return it->second;
+    }
+
+    IJobSystem& m_jobs;
+    NativeWindow m_window; ///< blitRgba8 set: present into this window
+    std::vector<std::uint8_t> m_present; ///< the window image (RGBA8, top row first)
+    std::vector<Buffer> m_buffers;
+    std::map<std::string, Buffer> m_history;
+    struct TextureEntry {
+        Buffer image;
+        std::uint64_t version = 0;
+        bool loaded = false;
+    };
+    std::map<std::string, TextureEntry> m_textures; // std::map: pointers to entries stay valid as it grows
+    std::vector<Buffer*> m_slots;                   // plan slot -> transient buffer or texture
+    std::vector<std::vector<float>> m_scratch; // one register file per worker
+    std::unordered_map<std::string, std::vector<float>> m_depth; // mesh passes' depth buffers, by name
+    std::unordered_map<const Step*, KernelProgram> m_programs; // kernel steps of cached plans, compiled once
+};
+
+} // namespace
+
+std::unique_ptr<IBackend> CreateSoftwareBackend(IJobSystem& jobs) { return std::make_unique<SoftwareBackend>(jobs); }
+
+} // namespace macro::gfx

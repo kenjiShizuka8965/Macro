@@ -1,7 +1,25 @@
 #include "macro/render/RenderModule.hpp"
+#include "macro/gfx/Frame.hpp" // EncodePng (screenshots)
+#include "macro/core/media/IMediaCodecs.hpp"
+#include "macro/render/Renderer3D.hpp"
+#include "macro/core/DebugDraw.hpp"
+#include "macro/core/Subtitles.hpp"
+#include <algorithm>
+#include <chrono>
+#include <climits>
 #include <cmath>
+#include <ctime>
+#include "macro/core/Format.hpp"
+#include "macro/core/PlatformEvents.hpp"
+#include <cstdint>
+#include <memory>
 #include "macro/core/Components.hpp"
-#include "macro/render/RenderComponents.hpp"
+#include "macro/core/render/RenderComponents.hpp"
+#include "macro/core/render/Font.hpp"
+#include "macro/render/FontBaker.hpp"
+#include "macro/core/Log.hpp"
+#include <array>
+#include <vector>
 
 extern "C" {
 unsigned char* stbi_load_from_memory(const unsigned char* buffer, int len, int* x, int* y, int* channels, int desired);
@@ -11,22 +29,61 @@ void stbi_image_free(void* data);
 namespace macro {
 namespace {
 
+/// Bakes TrueType / OpenType fonts into a glyph atlas (stb_truetype, Latin-1, 2x horizontal oversampling).
+class FontLoader final : public IAssetLoader {
+public:
+    explicit FontLoader(IRenderDevice& device) : m_device(device) {}
+    TypeId AssetType() const override { return TypeIdOf<Font>(); }
+    std::string_view DebugName() const override { return "FontLoader"; }
+    std::vector<std::string> Extensions() const override { return {"ttf", "otf"}; }
+
+    std::shared_ptr<void> Load(const ByteBuffer& bytes, const Uri&) override {
+        auto font = std::make_unique<Font>();
+        std::vector<std::uint32_t> rgba;
+        if (!BakeFontAtlas(bytes, *font, rgba)) { return nullptr; }
+        TextureDesc desc{font->atlasWidth, font->atlasHeight};
+        desc.filter = TextureFilter::Linear;
+        font->texture = m_device.CreateTexture(desc, rgba.data());
+        IRenderDevice* device = &m_device;
+        return std::shared_ptr<Font>(font.release(), [device](Font* f) {
+            device->DestroyTexture(f->texture);
+            delete f;
+        });
+    }
+
+    /// No texture: IRenderer2D draws a fallback font's text with the built-in debug font.
+    std::shared_ptr<void> CreateFallback(const Uri&) override {
+        auto font = std::make_shared<Font>();
+        font->isFallback = true;
+        return font;
+    }
+
+private:
+    IRenderDevice& m_device;
+};
+
 /// Decodes PNG/JPG/BMP/TGA into device textures; generates the Source-style checkerboard on failure.
 class TextureLoader final : public IAssetLoader {
 public:
-    explicit TextureLoader(IRenderDevice& device) : m_device(device) {}
+    TextureLoader(IRenderDevice& device, ServiceRegistry& services, Logger* log) : m_device(device), m_services(services), m_log(log) {}
     TypeId AssetType() const override { return TypeIdOf<Texture>(); }
     std::string_view DebugName() const override { return "TextureLoader"; }
-    std::vector<std::string> Extensions() const override { return {"png", "jpg", "jpeg", "bmp", "tga"}; }
+    std::vector<std::string> Extensions() const override { return {"png", "jpg", "jpeg", "bmp", "tga", "gif", "psd", "hdr"}; }
 
-    std::shared_ptr<void> Load(const ByteBuffer& bytes, const Uri&) override {
-        int w = 0, h = 0, n = 0;
-        unsigned char* pixels = stbi_load_from_memory(reinterpret_cast<const unsigned char*>(bytes.data()),
-                                                      static_cast<int>(bytes.size()), &w, &h, &n, 4);
-        if (!pixels) { return nullptr; }
-        auto tex = MakeTexture(w, h, pixels, false);
-        stbi_image_free(pixels);
-        return tex;
+    std::shared_ptr<void> Load(const ByteBuffer& bytes, const Uri& uri) override {
+        // Decoding is the media service's job (looked up now, so module order doesn't matter).
+        const IMediaCodecs* codecs = m_services.Get<IMediaCodecs>();
+        if (!codecs) {
+            if (m_log) { m_log->Error("Render", "{}: no IMediaCodecs service to decode it (add the media module)", uri.ToString()); }
+            return nullptr;
+        }
+        std::string error;
+        const auto image = codecs->DecodeImage(bytes, &error);
+        if (!image) {
+            if (m_log) { m_log->Warn("Render", "{}: {}", uri.ToString(), error); }
+            return nullptr; // the checkerboard fallback is used
+        }
+        return MakeTexture(image->width, image->height, image->rgba.data(), false);
     }
 
     std::shared_ptr<void> CreateFallback(const Uri&) override {
@@ -42,6 +99,8 @@ public:
     }
 
 private:
+    ServiceRegistry& m_services;
+    Logger* m_log;
     std::shared_ptr<Texture> MakeTexture(int w, int h, const void* pixels, bool fallback) {
         const TextureId id = m_device.CreateTexture(TextureDesc{w, h}, pixels);
         IRenderDevice* device = &m_device;
@@ -53,12 +112,7 @@ private:
     IRenderDevice& m_device;
 };
 
-Transform2D Interpolate(const WorldTransform& wt, float alpha) {
-    Transform2D t = wt.value;
-    t.position = Lerp(wt.previous.position, wt.value.position, alpha);
-    t.rotation = wt.previous.rotation + WrapAngle(wt.value.rotation - wt.previous.rotation) * alpha;
-    return t;
-}
+Transform2D Interpolate(const WorldTransform& wt, float alpha) { return wt.Interpolated(alpha); }
 
 } // namespace
 
@@ -80,19 +134,28 @@ bool RenderModule::Initialize(EngineContext& ctx) {
         void* NativeSurface() const override { return nullptr; }
     };
     static NoContext s_noContext;
+    // The software rasteriser is the one heavy parallel user here: its own thread budget (calibrated during play).
+    m_device->SetFiles(ctx.files);
+    m_device->SetJobSystem(api == GraphicsApi::Software && ctx.threads ? &ctx.threads->Get("software-render").Jobs() : ctx.jobs);
     if (!m_device->Initialize(m_context ? *m_context : s_noContext)) {
-        ctx.log->Error("Render", "Render device failed to initialise");
+        const std::string why = m_device->TakeError();
+        ctx.log->Error("Render", "Render device failed to initialise{}{}", why.empty() ? "" : ": ", why);
         return false;
     }
+    if (const std::string what = m_device->Description(); !what.empty()) { ctx.log->Info("Render", "Drawing with {}", what); }
     m_renderer = std::make_unique<BatchRenderer2D>(*m_device);
     m_renderer->SetReferenceResolution(m_options.reference);
-    ctx.assets->RegisterLoader(std::make_unique<TextureLoader>(*m_device));
+    ctx.assets->RegisterLoader(std::make_unique<TextureLoader>(*m_device, *ctx.services, ctx.log));
+    ctx.assets->RegisterLoader(std::make_unique<FontLoader>(*m_device));
     ctx.services->Provide<IRenderer2D>(m_renderer.get(), ctx.owner);
+    m_renderer3D = std::make_unique<Renderer3D>(*m_device);
+    ctx.services->Provide<IRenderer3D>(m_renderer3D.get(), ctx.owner);
+    ctx.services->Provide<IRenderHooks>(this, ctx.owner);
 
     EngineContext moduleCtx = ctx;
     ctx.scheduler->Add("Render.Animate", Phase::Update, [](World& world, const FrameTime& time) {
         world.Each<Sprite, SpriteAnimation>([&](Entity, Sprite& sprite, SpriteAnimation& anim) {
-            if (anim.frameCount <= 1) { return; }
+            if (anim.frameCount <= 1 || !(anim.frameDuration > 0.0f)) { return; } // 0 / NaN duration would loop forever
             anim.timer += time.deltaTime;
             while (anim.timer >= anim.frameDuration) {
                 anim.timer -= anim.frameDuration;
@@ -103,17 +166,382 @@ bool RenderModule::Initialize(EngineContext& ctx) {
             sprite.uv = Rect{{w * anim.currentFrame, 0.0f}, {w * (anim.currentFrame + 1), 1.0f}};
         });
     }, ctx.owner);
-    ctx.scheduler->Add("Render.Begin", Phase::Render, [this](World&, const FrameTime&) {
-        m_renderer->BeginFrame(m_context ? m_context->FramebufferSize() : Vec2{1280, 720});
+    ctx.scheduler->Add("Render.Begin", Phase::Render, [this](World&, const FrameTime& time) {
+        m_renderer->BeginFrame(m_context ? m_context->FramebufferSize() : Vec2{1280, 720}, static_cast<float>(time.elapsed));
     }, ctx.owner, -100000);
     ctx.scheduler->Add("Render.Sprites", Phase::Render, [this, moduleCtx](World& world, const FrameTime& time) mutable {
-        RenderFrame(moduleCtx, world, time);
+        RecordWorld(moduleCtx, world, time);
     }, ctx.owner, 0);
-    ctx.scheduler->Add("Render.Submit", Phase::Render, [this](World&, const FrameTime&) { m_renderer->EndFrame(); }, ctx.owner, 100000);
+    ctx.scheduler->Add("Render.Submit", Phase::Render, [this, moduleCtx](World&, const FrameTime&) mutable { Submit(moduleCtx); },
+                       ctx.owner, 100000);
+
+    // Frame-time tool: Ctrl+Shift+O shows the overlay, Ctrl+Shift+L saves the last ~17 s to logs://.
+    m_overlay = m_autoSave = ctx.config && ctx.config->profileOverlay;
+    m_debugDraw = ctx.debugDraw;
+    ctx.events->Subscribe<KeyEvent>([this, log = ctx.log](const KeyEvent& e) {
+        if (e.key == Key::F12 && e.down && !e.repeat) { m_screenshotRequested = true; } // screenshots://
+        if (e.key == Key::LeftControl || e.key == Key::RightControl) { m_ctrl = e.down; }
+        if (e.key == Key::LeftShift || e.key == Key::RightShift) { m_shift = e.down; }
+        if (!e.down || e.repeat || !m_ctrl || !m_shift) { return; }
+        if (e.key == Key::O) {
+            m_overlay = !m_overlay;
+            log->Info("Profiler", "Frame-time overlay {}", m_overlay ? "on" : "off");
+        }
+        if (e.key == Key::L) { m_saveRequested = true; }
+        if (e.key == Key::V && m_debugDraw) {
+            m_debugDraw->enabled = !m_debugDraw->enabled;
+            log->Info("Render", "Visualiser (physics shapes, debug lines) {}", m_debugDraw->enabled ? "on" : "off");
+        }
+    }, ctx.owner);
+
+#if MACRO_HAS_STD_THREADS
+    // Hand the graphics context to a render thread (only with a real context and when enabled).
+    if (ctx.config && ctx.config->renderThread && m_context && api != GraphicsApi::None) {
+        StartRenderThread();
+        ctx.log->Info("Render", "Render thread started (GPU commands execute off the main thread)");
+    }
+#endif
     return true;
 }
 
-void RenderModule::RenderFrame(EngineContext& ctx, World& world, const FrameTime& time) {
+void RenderModule::SaveScreenshot(EngineContext& ctx) {
+    // 1. Pixels read back -> encode the PNG on a helper thread (100+ ms at 1080p; the game keeps running).
+    if (!m_shotEncoding) {
+        std::unique_ptr<gfx::ImageData> shot;
+        {
+            LockGuard lock(m_shotMutex);
+            shot = std::move(m_shot);
+        }
+        if (!shot) { return; }
+        m_shotEncoding = true;
+        m_shotWidth = shot->desc.width, m_shotHeight = shot->desc.height;
+        auto encode = [this](std::unique_ptr<gfx::ImageData> image) {
+            const auto t0 = std::chrono::steady_clock::now();
+            m_shotPng = gfx::EncodePng(*image);
+            m_shotEncodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            m_shotEncoded.store(true, std::memory_order_release);
+        };
+#if MACRO_HAS_STD_THREADS
+        m_shotThread = std::thread(encode, std::move(shot));
+#else
+        encode(std::move(shot));
+#endif
+    }
+    // 2. Encoded -> write it through the file system on the main thread.
+    if (!m_shotEncoded.load(std::memory_order_acquire)) { return; }
+#if MACRO_HAS_STD_THREADS
+    if (m_shotThread.joinable()) { m_shotThread.join(); }
+#endif
+    m_shotEncoded.store(false), m_shotEncoding = false;
+    const std::time_t now = std::time(nullptr);
+    char stamp[48] = "screenshot";
+    if (const std::tm* t = std::localtime(&now)) { std::strftime(stamp, sizeof(stamp), "screenshot-%Y%m%d-%H%M%S", t); }
+    std::string name = stamp;
+    for (int i = 2; ctx.files->Exists(Uri("screenshots://" + name + ".png")); ++i) { name = std::string(stamp) + "-" + std::to_string(i); }
+    const Uri uri("screenshots://" + name + ".png");
+    if (ctx.files->Write(uri, m_shotPng.data(), m_shotPng.size())) {
+        const std::string path = ctx.files->NativePath(uri);
+        ctx.log->Info("Render", "Screenshot {}x{} saved to {} (encoded in {:.0f} ms off the main thread)", m_shotWidth, m_shotHeight,
+                      path.empty() ? uri.ToString() : path, m_shotEncodeMs);
+    } else {
+        ctx.log->Warn("Render", "Could not write {}", uri.ToString());
+    }
+    m_shotPng.clear();
+}
+
+void RenderModule::Submit(EngineContext& ctx) {
+    if (ctx.profiler && m_saveRequested) { m_saveRequested = false, SaveRecording(ctx, "saved with Ctrl+Shift+L", true); }
+    SaveScreenshot(ctx); // one requested earlier and now read back
+    if (ctx.subtitles && !ctx.subtitles->Visible().empty()) {
+        m_renderer->SetDrawSource("subtitles");
+        DrawSubtitles(*ctx.subtitles);
+        m_renderer->SetDrawSource({});
+    }
+    if (m_debugDraw && m_debugDraw->enabled && !m_debugDraw->Lines().empty()) {
+        m_renderer->SetDrawSource("visualiser");
+        const Camera2D& cam = m_renderer->GetCamera();
+        const float width = cam.referenceExtent.y / std::max(cam.zoom, 1e-4f) / 450.0f; // ~2 px at 900 px tall
+        for (const DebugDraw::Line& l : m_debugDraw->Lines()) { m_renderer->DrawLine(l.a, l.b, width, l.color, 29000, DrawSpace::World); }
+        m_renderer->SetDrawSource({});
+    }
+    if (ctx.profiler && m_overlay) {
+        m_renderer->SetDrawSource("profiler overlay"); // its own line in the counts (it is not the game's drawing)
+        DrawProfilerOverlay(*ctx.profiler);
+        m_renderer->SetDrawSource({});
+    }
+    {
+        FrameProfiler::Scope scope(ctx.profiler, "render: sort + batch the frame's draws");
+        m_renderer->EndFrame(m_recorded);
+        m_renderer3D->TakeViews(m_recorded.views3D);
+        m_recorded.afterExecute.swap(m_hooks), m_hooks.clear();
+        m_recorded.beforeExecute.swap(m_beforeHooks), m_beforeHooks.clear();
+        if (m_screenshotRequested) {
+            m_screenshotRequested = false;
+            if (m_device->CanCapture()) {
+                m_recorded.capture = [this](gfx::ImageData&& image) {
+                    LockGuard lock(m_shotMutex);
+                    m_shot = std::make_unique<gfx::ImageData>(std::move(image));
+                };
+            } else {
+                ctx.log->Warn("Render", "This renderer cannot take screenshots");
+            }
+        }
+    }
+#if MACRO_HAS_STD_THREADS
+    if (m_threaded) {
+        // Wait until the render thread has finished the previous frame (one frame in flight), then
+        // swap buffers: the recorded frame goes to the render thread, its storage comes back for reuse.
+        const auto t0 = std::chrono::steady_clock::now();
+        std::unique_lock lock(m_mutex);
+        m_wake.wait(lock, [this] { return !m_frameReady; });
+        if (ctx.profiler) {
+            ctx.profiler->Add("wait for the render thread", FrameProfiler::Kind::Wait,
+                              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            ctx.profiler->Add("render thread: execute", FrameProfiler::Kind::Thread, m_executeMs);
+            ctx.profiler->Add("render thread: present (vsync waits here)", FrameProfiler::Kind::Thread, m_presentMs);
+        }
+        std::swap(m_recorded, m_executing);
+        m_frameReady = true;
+        lock.unlock();
+        m_wake.notify_all();
+        ReportTimings(ctx); // the render thread's device timings (its waits count as that thread's, not ours)
+    } else
+#endif
+    {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (auto& fn : m_recorded.beforeExecute) { fn(*m_device); }
+        m_recorded.beforeExecute.clear();
+        m_device->Execute(m_recorded);
+        for (auto& fn : m_recorded.afterExecute) { fn(*m_device); }
+        m_recorded.afterExecute.clear();
+        const auto t1 = std::chrono::steady_clock::now();
+        if (m_context) { m_context->Present(); }
+        const auto t2 = std::chrono::steady_clock::now();
+        const double waited = ReportTimings(ctx); // the device's own waits (Metal: next drawable) are not work
+        if (ctx.profiler) {
+            using ms = std::chrono::duration<double, std::milli>;
+            ctx.profiler->Add("render: execute (without waits)", FrameProfiler::Kind::Cpu, std::max(0.0, ms(t1 - t0).count() - waited));
+            ctx.profiler->Add("render: present (OpenGL vsync waits here)", FrameProfiler::Kind::Wait, ms(t2 - t1).count());
+        }
+    }
+    if (const std::string error = m_device->TakeError(); !error.empty()) { ctx.log->Error("Render", "{}", error); }
+}
+
+#if MACRO_HAS_STD_THREADS
+void RenderModule::StartRenderThread() {
+    m_context->ReleaseCurrent(); // the render thread makes it current
+    m_stop = false;
+    m_frameReady = false;
+    m_threaded = true;
+    m_renderThread = std::thread([this] {
+        m_context->MakeCurrent();
+        for (;;) {
+            std::unique_lock lock(m_mutex);
+            m_wake.wait(lock, [this] { return m_frameReady || m_stop; });
+            if (!m_frameReady && m_stop) { break; }
+            lock.unlock();
+            const auto t0 = std::chrono::steady_clock::now();
+            for (auto& fn : m_executing.beforeExecute) { fn(*m_device); }
+            m_executing.beforeExecute.clear();
+            m_device->Execute(m_executing); // the main thread does not touch m_executing meanwhile
+            for (auto& fn : m_executing.afterExecute) { fn(*m_device); }
+            m_executing.afterExecute.clear();
+            const auto t1 = std::chrono::steady_clock::now();
+            m_context->Present();
+            const auto t2 = std::chrono::steady_clock::now();
+            lock.lock();
+            m_executeMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+            m_presentMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
+            m_frameReady = false;
+            lock.unlock();
+            m_wake.notify_all();
+        }
+        // GPU objects must be released on the thread that owns the context.
+        m_device->Shutdown();
+        m_context->ReleaseCurrent();
+    });
+}
+
+void RenderModule::StopRenderThread() {
+    {
+        std::lock_guard lock(m_mutex);
+        m_stop = true;
+    }
+    m_wake.notify_all();
+    if (m_renderThread.joinable()) { m_renderThread.join(); }
+    m_threaded = false;
+    if (m_context) { m_context->MakeCurrent(); } // back to the main thread (e.g. for window teardown)
+}
+#else
+void RenderModule::StartRenderThread() {}
+void RenderModule::StopRenderThread() {}
+#endif
+
+#if defined(NDEBUG)
+constexpr const char* kBuildKind = "release build";
+#else
+constexpr const char* kBuildKind = "DEBUG build (zig build -Doptimize=fast for real numbers)";
+#endif
+
+/// The device's own timings (gfx: GPU per step, backend CPU) into the profiler; hitch recordings with --profile.
+double RenderModule::ReportTimings(EngineContext& ctx) {
+    if (!ctx.profiler) { m_device->TakeTimings(); return 0.0; }
+    double waited = 0.0;
+    for (auto& [name, ms] : m_device->TakeTimings()) {
+        // "[cpu] x": backend work, "[wait] x": the backend waiting (vsync), anything else: GPU time. On the render
+        // thread both are that thread's time (Kind::Thread), not the main thread's.
+        const bool cpu = name.rfind("[cpu]", 0) == 0, wait = name.rfind("[wait]", 0) == 0;
+        FrameProfiler::Kind kind = FrameProfiler::Kind::Gpu;
+        std::string label;
+        if (cpu || wait) {
+            label = "gfx:" + name.substr(cpu ? 5 : 6);
+            kind = m_threaded ? FrameProfiler::Kind::Thread : wait ? FrameProfiler::Kind::Wait : FrameProfiler::Kind::Cpu;
+            if (wait) { waited += ms; }
+        } else {
+            label = name.rfind("[gpu] ", 0) == 0 ? "gpu: " + name.substr(6) : "gpu: " + name;
+        }
+        ctx.profiler->Add(label, kind, ms);
+    }
+    // What the frame contained (pipeline introspection): counts as values, next to the timings.
+    const RenderStats stats = m_device->LastStats();
+    ctx.profiler->Add("render: draw calls", FrameProfiler::Kind::Value, stats.drawCalls);
+    ctx.profiler->Add("render: instances (sprites, shapes, text quads)", FrameProfiler::Kind::Value, stats.instances);
+    ctx.profiler->Add("render: mesh vertices", FrameProfiler::Kind::Value, stats.vertices);
+    ctx.profiler->Add("memory: textures (MB)", FrameProfiler::Kind::Value, double(m_renderer->TextureBytes()) / (1024.0 * 1024.0));
+    ctx.profiler->Add("render: textures", FrameProfiler::Kind::Value, double(m_renderer->TextureCount()));
+    for (const auto& [system, draws] : m_renderer->DrawsBySystem()) { ctx.profiler->Add("draws from " + system, FrameProfiler::Kind::Value, draws); }
+    if (m_autoSave && ctx.time && ctx.time->elapsed > 5.0) { // a hitch: a frame over 100 ms (at most one file per 30 s)
+        const auto last = ctx.profiler->Recent(1);
+        if (!last.empty() && last.back().ms > 100.0f && ctx.time->elapsed - m_lastAutoSave > 30.0) {
+            m_lastAutoSave = ctx.time->elapsed;
+            SaveRecording(ctx, Format("a {:.0f} ms hitch", last.back().ms).c_str());
+        }
+    }
+    return waited;
+}
+
+void RenderModule::SaveRecording(EngineContext& ctx, const char* why, bool requested) {
+    char stamp[32] = "profile";
+    const std::time_t now = std::time(nullptr);
+    if (const std::tm* t = std::localtime(&now)) { std::strftime(stamp, sizeof(stamp), "profile-%Y%m%d-%H%M%S", t); }
+#if defined(__EMSCRIPTEN__) || defined(__wasm__)
+    // In a browser logs:// is page storage nobody can open: a save the player asked for becomes a download.
+    const char* folder = requested ? "exports://" : "logs://";
+#else
+    (void)requested;
+    const char* folder = "logs://";
+#endif
+    const std::string uri = std::string(folder) + stamp + ".json";
+    const std::string info = ctx.profiler->Info(); // display mode, threads
+    const std::string title = Format("{} - {} - {} - {}{}{}", ctx.config ? ctx.config->appName : std::string("MacroEngine"), m_device->Description(),
+                                     kBuildKind, why, info.empty() ? "" : " - ", info);
+    if (ctx.files && ctx.files->WriteText(Uri(uri), ctx.profiler->ToJson(FrameProfiler::kFrames, title))) {
+        const std::string path = ctx.files->NativePath(Uri(uri));
+        ctx.log->Info("Profiler", "Frame recording ({}) saved to {} - open it with tools/profiler/viewer.html", why, path.empty() ? uri : path);
+    } else {
+        ctx.log->Warn("Profiler", "Could not save the frame recording to {}", uri);
+    }
+}
+
+/// Top right, over the game: frame-time graph of the last 240 frames, percentiles, the most expensive work.
+void RenderModule::DrawSubtitles(const Subtitles& subtitles) {
+    // Bottom centre, newest lowest; each line wrapped to 80 % of the width on its own rounded backdrop.
+    const float W = float(m_options.reference.width), H = float(m_options.reference.height);
+    const float size = 34.0f * subtitles.scale, h = size / H, pad = size * 0.4f, maxWidth = W * 0.8f;
+    constexpr std::int16_t kLayer = 28000;
+    const auto width = [&](std::string_view s) { return m_renderer->MeasureText(s, h, DrawSpace::Canvas) * W; };
+    float bottom = H * 0.07f;
+    const auto lines = subtitles.Visible();
+    for (std::size_t i = lines.size(); i-- > 0;) {
+        const Subtitles::Line& line = lines[i];
+        const std::string text = line.speaker.empty() ? line.text : line.speaker + ": " + line.text;
+        // Greedy word wrap.
+        std::vector<std::string> rows;
+        std::string row;
+        std::size_t start = 0;
+        while (start <= text.size()) {
+            std::size_t end = text.find(' ', start);
+            if (end == std::string::npos) { end = text.size(); }
+            const std::string word = text.substr(start, end - start);
+            const std::string candidate = row.empty() ? word : row + " " + word;
+            if (!row.empty() && width(candidate) > maxWidth) { rows.push_back(row), row = word; }
+            else { row = candidate; }
+            start = end + 1;
+        }
+        if (!row.empty()) { rows.push_back(row); }
+        const float lineHeight = size * 1.25f, blockH = lineHeight * float(rows.size()) + pad;
+        float blockW = 0;
+        for (const std::string& r : rows) { blockW = std::max(blockW, width(r)); }
+        // Fade in and out over 0.15 s.
+        const double now = subtitles.Now();
+        const float alpha = float(std::clamp(std::min(now - line.shown, line.expires - now) / 0.15, 0.0, 1.0));
+        if (subtitles.background > 0) {
+            m_renderer->DrawRoundedRect({0.5f, (bottom + blockH / 2) / H}, {(blockW + pad * 2) / W, blockH / H}, size * 0.3f / H,
+                                        Color::Black().WithAlpha(subtitles.background * alpha), 0.0f, kLayer, DrawSpace::Canvas);
+        }
+        float top = bottom + blockH - pad / 2;
+        for (const std::string& r : rows) {
+            const Color c = line.color.WithAlpha(line.color.a * alpha);
+            m_renderer->DrawText(r, {(W - width(r)) / 2 / W, (top - (lineHeight - size) / 2) / H}, h, c, kLayer + 1, DrawSpace::Canvas);
+            top -= lineHeight;
+        }
+        bottom += blockH + size * 0.25f;
+    }
+}
+
+void RenderModule::DrawProfilerOverlay(const FrameProfiler& profiler) {
+    const ReferenceResolution ref = m_options.reference;
+    const float W = float(ref.width), H = float(ref.height);
+    auto P = [&](float x, float y) { return Vec2{x / W, y / H}; }; // reference pixels -> canvas units
+    auto S = [&](float w, float h) { return Vec2{w / W, h / H}; };
+    constexpr std::int16_t kLayer = 30000;
+    const float left = 1160.0f, right = 1900.0f, top = 1060.0f, line = 19.0f, text = 15.0f;
+    const FrameProfiler::Summary s = profiler.Summarize(240);
+    const std::vector<FrameProfiler::Frame> frames = profiler.Recent(240);
+    const std::size_t rows = std::min<std::size_t>(s.rows.size(), 16);
+    const float graphH = 150.0f, panelH = 64.0f + graphH + line * float(rows + 2);
+    m_renderer->DrawRect(P((left + right) / 2, top - panelH / 2), S(right - left + 20, panelH), 0, Color::Black().WithAlpha(0.72f), kLayer, DrawSpace::Canvas);
+    auto Text = [&](const std::string& str, float x, float y, Color c) { m_renderer->DrawText(str, P(x, y), text / H, c, kLayer + 2, DrawSpace::Canvas); };
+    const auto fps = [](double ms) { return ms > 0 ? 1000.0 / ms : 0.0; };
+    Text(Format("FRAME {:.2f} MS  {:.0f} FPS   1% LOW {:.0f}   0.1% LOW {:.0f}   MAX {:.1f} MS", s.averageMs, s.fps, fps(s.p99Ms), fps(s.p999Ms), s.maxMs),
+         left, top - 6, Color::White());
+    Text(Format("MAIN THREAD WORK {:.2f} MS (BLUE)   {} FRAMES{}", s.cpuAverageMs, s.frames,
+                s.overruns.empty() ? std::string() : Format("   {} OVER BUDGET", s.overruns.size())),
+         left, top - 6 - line, s.overruns.empty() ? Color::White().WithAlpha(0.7f) : Color::FromHex(0xE5383BFF));
+    // Graph: one bar per frame, scaled to 33.3 ms (lines at 16.7 and 33.3); blue = the main thread's own work.
+    const float gTop = top - 52.0f, gBottom = gTop - graphH, gw = (right - left) / 240.0f;
+    for (float ms : {16.667f, 33.333f}) {
+        const float y = gBottom + graphH * ms / 33.333f;
+        m_renderer->DrawRect(P((left + right) / 2, y), S(right - left, 1.5f), 0, Color::White().WithAlpha(0.25f), kLayer + 1, DrawSpace::Canvas);
+    }
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        const float x = left + gw * (float(i + 240 - frames.size()) + 0.5f);
+        const float h = graphH * std::min(frames[i].ms, 33.333f) / 33.333f, cpu = graphH * std::min(frames[i].cpuMs, 33.333f) / 33.333f;
+        const Color c = frames[i].ms <= 17.5f ? Color::FromHex(0x52D273FF) : frames[i].ms <= 34.0f ? Color::FromHex(0xF2C14EFF) : Color::FromHex(0xE5383BFF);
+        m_renderer->DrawRect(P(x, gBottom + h / 2), S(gw * 0.8f, h), 0, c.WithAlpha(0.85f), kLayer + 1, DrawSpace::Canvas);
+        m_renderer->DrawRect(P(x, gBottom + cpu / 2), S(gw * 0.8f, cpu), 0, Color::FromHex(0x2A6FDBFF), kLayer + 2, DrawSpace::Canvas);
+    }
+    float y = gBottom - 10.0f;
+    Text("MS/FRAME  KIND   WHAT (AVERAGE OVER THE GRAPH)", left, y, Color::White().WithAlpha(0.6f));
+    for (std::size_t i = 0; i < rows; ++i) {
+        const FrameProfiler::Row& r = s.rows[i];
+        y -= line;
+        const Color c = r.kind == FrameProfiler::Kind::Gpu ? Color::FromHex(0xF4A261FF)
+                      : r.kind == FrameProfiler::Kind::Wait || r.kind == FrameProfiler::Kind::Thread ? Color::White().WithAlpha(0.55f)
+                      : r.kind == FrameProfiler::Kind::Value ? Color::FromHex(0x8ECAE6FF) : Color::White();
+        std::string name = r.name;
+        if (r.budget > 0) { name += Format(" / {:g}", r.budget); }
+        if (name.size() > 48) { name = name.substr(0, 47) + "~"; }
+        Text(Format("{:8.3f}  {:6} {}", r.average, ToString(r.kind), name), left, y, r.overBudget ? Color::FromHex(0xE5383BFF) : c);
+    }
+#if defined(NDEBUG)
+    Text("CTRL+SHIFT+O HIDE   CTRL+SHIFT+L SAVE RECORDING", left, y - line - 4, Color::White().WithAlpha(0.5f));
+#else
+    Text("DEBUG BUILD: TIMES ARE NOT REPRESENTATIVE   CTRL+SHIFT+L SAVE", left, y - line - 4, Color::FromHex(0xF2C14EFF));
+#endif
+}
+
+void RenderModule::RecordWorld(EngineContext& ctx, World& world, const FrameTime& time) {
     // Camera follows the active camera entity.
     world.Each<CameraComponent, WorldTransform>([&](Entity, CameraComponent& cam, WorldTransform& wt) {
         if (!cam.active) { return; }
@@ -146,10 +574,20 @@ void RenderModule::RenderFrame(EngineContext& ctx, World& world, const FrameTime
 }
 
 void RenderModule::Shutdown(EngineContext& ctx) {
+#if MACRO_HAS_STD_THREADS
+    if (m_shotThread.joinable()) { m_shotThread.join(); } // a screenshot still encoding: finish it (not written)
+#endif
     ctx.services->Revoke<IRenderer2D>();
+    ctx.services->Revoke<IRenderHooks>();
     ctx.assets->UnregisterLoader(TypeIdOf<Texture>());
-    m_renderer.reset();
-    if (m_device) { m_device->Shutdown(); }
+    ctx.assets->UnregisterLoader(TypeIdOf<Font>());
+    m_renderer3D.reset();
+    m_renderer.reset(); // queues the deletion of its own GPU objects
+    if (m_threaded) {
+        StopRenderThread(); // the render thread draws what is pending, then shuts the device down
+    } else if (m_device) {
+        m_device->Shutdown();
+    }
     m_device.reset();
 }
 

@@ -1,0 +1,464 @@
+// WGSL emitter for kernel graphs (WebGPU). Text, one `let` per live graph node - the same lowering as the SPIR-V
+// emitter (SpirvEmitter.cpp), which is the reference for every case below. Generated code is meant to be readable:
+// MACRO_RENDER_DEBUG=2 prints it.
+#include "WgslEmitter.hpp"
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include "HeapLayout.hpp"
+
+namespace macro::gfx {
+
+namespace {
+
+std::string Num(float v) { // an f32 literal; WGSL has no inf/nan literals
+    if (!std::isfinite(v)) {
+        char buf[48];
+        std::snprintf(buf, sizeof(buf), "bitcast<f32>(0x%08xu)", std::bit_cast<std::uint32_t>(v));
+        return buf;
+    }
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.9g", v);
+    return std::string(buf) + "f";
+}
+
+std::string V(std::uint32_t id) { return "v" + std::to_string(id); }
+
+const char* Fetch(Format f) { return f == Format::RGBA8 ? "fetch8" : f == Format::RGBA16F ? "fetch16" : "fetch32"; }
+
+// Shared helpers: parameter words and texel decoding (unpack4x8unorm / unpack2x16float / raw floats). Kernels
+// bind the heap read_write; raster stages may only read it.
+const char* kHeapRW = "@group(0) @binding(0) var<storage, read_write> heap : array<u32>;\n";
+const char* kHeapRO = "@group(0) @binding(0) var<storage, read> heap : array<u32>;\n";
+const char* kHelpers = R"(@group(0) @binding(1) var<uniform> root : vec4<u32>;
+
+fn P(k : u32) -> u32 { return heap[root.x + k]; }
+fn F(i : u32) -> f32 { return bitcast<f32>(heap[i]); }
+fn fetch8(off : u32, w : i32, x : i32, y : i32) -> vec4f { return unpack4x8unorm(heap[off + u32(y * w + x)]); }
+fn fetch16(off : u32, w : i32, x : i32, y : i32) -> vec4f {
+    let i = off + u32(y * w + x) * 2u;
+    return vec4f(unpack2x16float(heap[i]), unpack2x16float(heap[i + 1u]));
+}
+fn fetch32(off : u32, w : i32, x : i32, y : i32) -> vec4f {
+    let i = off + u32(y * w + x) * 4u;
+    return vec4f(F(i), F(i + 1u), F(i + 2u), F(i + 3u));
+}
+)";
+
+/// A kernel (compute, one invocation per output pixel) or a raster program (vertex stage pulling the vertices +
+/// fragment stage), sharing the lowering of the graph.
+std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh);
+
+std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Format output, bool fragment, std::uint32_t varyings,
+                 const KernelGraph* vertexProgram = nullptr, bool mesh = false) {
+    const auto& nodes = graph.Nodes();
+    std::vector<bool> live(nodes.size(), false);
+    live[graph.root] = true;
+    for (std::size_t i = nodes.size(); i-- > 0;) {
+        if (!live[i]) { continue; }
+        for (std::uint32_t o : {nodes[i].a, nodes[i].b, nodes[i].c, nodes[i].d, nodes[i].base}) {
+            if (o != kNone) { live[o] = true; }
+        }
+    }
+    const std::vector<std::uint32_t> table = KernelUniformTable(graph);
+    const std::uint32_t uniformBase = 4u + 4u * std::uint32_t(inputs.size());
+
+    std::string s = std::string(fragment ? kHeapRO : kHeapRW) + kHelpers;
+    if (!fragment) {
+        s += "\n@compute @workgroup_size(8, 8)\nfn main(@builtin(global_invocation_id) gid : vec3<u32>) {\n";
+        s += "    let outOff = P(0u); let outW = P(1u); let outH = P(2u);\n";
+        s += "    if (gid.x >= outW || gid.y >= outH) { return; }\n";
+        s += "    let px = i32(gid.x); let py = i32(gid.y);\n";
+    } else {
+        // Vertex stage: vertex `i` at P(0) + i * P(3) words: x, y, then the varyings. WebGPU's clip y points up:
+        // flipped so that image row r is framebuffer row r (as on Vulkan) and the fragment position is the pixel.
+        if (vertexProgram) {
+            s += VertexStage(*vertexProgram, varyings, mesh);
+        } else {
+            s += "\nstruct VOut {\n    @builtin(position) position : vec4f,\n";
+            for (std::uint32_t i = 0; i < varyings; ++i) { s += "    @location(" + std::to_string(i) + ") v" + std::to_string(i) + " : vec4f,\n"; }
+            s += "};\n\n@vertex fn vs(@builtin(vertex_index) vertex : u32) -> VOut {\n";
+            s += "    let b = P(0u) + vertex * P(3u);\n";
+            s += "    let ndc = vec2f(F(b), F(b + 1u)) / vec2f(f32(P(1u)), f32(P(2u))) * 2.0f - 1.0f;\n";
+            s += "    var o : VOut;\n    o.position = vec4f(ndc.x, -ndc.y, 0.0f, 1.0f);\n";
+            for (std::uint32_t i = 0; i < varyings; ++i) {
+                const std::string at = std::to_string(2 + 4 * i);
+                s += "    o.v" + std::to_string(i) + " = vec4f(F(b + " + at + "u), F(b + " + std::to_string(3 + 4 * i) + "u), F(b + " + std::to_string(4 + 4 * i) +
+                     "u), F(b + " + std::to_string(5 + 4 * i) + "u));\n";
+            }
+            s += "    return o;\n}\n\n";
+        }
+        // Fragment stage: straight-line code (fwidth needs uniform control flow).
+        s += "@fragment fn fs(frag : VOut) -> @location(0) vec4f {\n";
+        s += "    let outW = P(1u); let outH = P(2u);\n";
+        s += "    let px = i32(frag.position.x); let py = i32(frag.position.y);\n";
+    }
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        const std::string k = std::to_string(i), b = std::to_string(4 + 4 * i);
+        s += "    let o" + k + " = P(" + b + "u); let w" + k + " = i32(P(" + std::to_string(5 + 4 * i) + "u)); let h" + k + " = i32(P(" +
+             std::to_string(6 + 4 * i) + "u));\n";
+    }
+    static const char* kXyzw = "xyzw";
+    auto coordX = [&](std::uint32_t base) { return base == kNone ? std::string("px") : "i32(" + V(base) + ".x)"; };
+    auto coordY = [&](std::uint32_t base) { return base == kNone ? std::string("py") : "i32(" + V(base) + ".y)"; };
+    std::vector<std::string> clips; // Clip conditions: tested after the whole program (fragment stage)
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+        if (!live[i]) { continue; }
+        const Node& n = nodes[i];
+        std::string e;
+        switch (n.op) {
+            case Op::Const: e = "vec4f(" + Num(n.value[0]) + ", " + Num(n.value[1]) + ", " + Num(n.value[2]) + ", " + Num(n.value[3]) + ")"; break;
+            case Op::Uniform: {
+                std::uint32_t slot = 0;
+                while (slot < table.size() && table[slot] != n.uniform) { ++slot; }
+                const std::string at = "root.x + " + std::to_string(uniformBase + 4 * slot) + "u";
+                e = "vec4f(F(" + at + "), F(" + at + " + 1u), F(" + at + " + 2u), F(" + at + " + 3u))";
+                break;
+            }
+            case Op::Pixel:
+                e = n.base == kNone ? (fragment ? std::string("vec4f(frag.position.x, frag.position.y, f32(outW), f32(outH))")
+                                                : std::string("vec4f(f32(gid.x) + 0.5f, f32(gid.y) + 0.5f, f32(outW), f32(outH))"))
+                                    : "vec4f(" + V(n.base) + ".x + 0.5f, " + V(n.base) + ".y + 0.5f, f32(outW), f32(outH))";
+                break;
+            case Op::ClampCoord:
+                e = "vec4f(f32(clamp(" + coordX(n.a) + " + " + std::to_string(n.dx) + ", 0, i32(outW) - 1)), f32(clamp(" + coordY(n.a) + " + " +
+                    std::to_string(n.dy) + ", 0, i32(outH) - 1)), 0.0f, 0.0f)";
+                break;
+            case Op::Sample: {
+                const std::string k = std::to_string(n.input);
+                e = std::string(Fetch(inputs[n.input])) + "(o" + k + ", w" + k + ", clamp(" + coordX(n.base) + " + " + std::to_string(n.dx) + ", 0, w" + k +
+                    " - 1), clamp(" + coordY(n.base) + " + " + std::to_string(n.dy) + ", 0, h" + k + " - 1))";
+                break;
+            }
+            case Op::SampleUV: { // bilinear with clamped taps, exactly like the software backend
+                const std::string k = std::to_string(n.input), f = Fetch(inputs[n.input]), a = V(n.a), id = V(i);
+                s += "    let " + id + "fx = " + a + ".x * f32(w" + k + ") - 0.5f; let " + id + "fy = " + a + ".y * f32(h" + k + ") - 0.5f;\n";
+                s += "    let " + id + "lx = floor(" + id + "fx); let " + id + "ly = floor(" + id + "fy);\n";
+                s += "    let " + id + "tx = " + id + "fx - " + id + "lx; let " + id + "ty = " + id + "fy - " + id + "ly;\n";
+                s += "    let " + id + "x0 = clamp(i32(" + id + "lx), 0, w" + k + " - 1); let " + id + "x1 = clamp(i32(" + id + "lx) + 1, 0, w" + k + " - 1);\n";
+                s += "    let " + id + "y0 = clamp(i32(" + id + "ly), 0, h" + k + " - 1); let " + id + "y1 = clamp(i32(" + id + "ly) + 1, 0, h" + k + " - 1);\n";
+                auto tap = [&](const char* x, const char* y) { return f + "(o" + k + ", w" + k + ", " + id + x + ", " + id + y + ")"; };
+                s += "    let " + id + "a = " + tap("x0", "y0") + "; let " + id + "b = " + tap("x1", "y0") + ";\n";
+                s += "    let " + id + "c = " + tap("x0", "y1") + "; let " + id + "d = " + tap("x1", "y1") + ";\n";
+                s += "    let " + id + "top = " + id + "a + (" + id + "b - " + id + "a) * " + id + "tx;\n";
+                s += "    let " + id + "bot = " + id + "c + (" + id + "d - " + id + "c) * " + id + "tx;\n";
+                e = id + "top + (" + id + "bot - " + id + "top) * " + id + "ty";
+                break;
+            }
+            case Op::Add: e = V(n.a) + " + " + V(n.b); break;
+            case Op::Sub: e = V(n.a) + " - " + V(n.b); break;
+            case Op::Mul: e = V(n.a) + " * " + V(n.b); break;
+            case Op::Div: e = V(n.a) + " / " + V(n.b); break;
+            case Op::Min: e = "min(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            case Op::Max: e = "max(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            case Op::Pow: e = "pow(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            case Op::Neg: e = "-" + V(n.a); break;
+            case Op::Abs: e = "abs(" + V(n.a) + ")"; break;
+            case Op::Floor: e = "floor(" + V(n.a) + ")"; break;
+            case Op::Fract: e = "fract(" + V(n.a) + ")"; break;
+            case Op::Sqrt: e = "sqrt(" + V(n.a) + ")"; break;
+            case Op::Exp: e = "exp(" + V(n.a) + ")"; break;
+            case Op::Log: e = "log(" + V(n.a) + ")"; break;
+            case Op::Sin: e = "sin(" + V(n.a) + ")"; break;
+            case Op::Cos: e = "cos(" + V(n.a) + ")"; break;
+            case Op::Less: e = "select(vec4f(0.0f), vec4f(1.0f), " + V(n.a) + " < " + V(n.b) + ")"; break;
+            case Op::Select: e = "select(" + V(n.c) + ", " + V(n.b) + ", " + V(n.a) + " > vec4f(0.0f))"; break;
+            case Op::Mix: e = V(n.a) + " + (" + V(n.b) + " - " + V(n.a) + ") * " + V(n.c); break; // written out: same rounding
+            case Op::Dot3: e = "vec4f(dot(" + V(n.a) + ".xyz, " + V(n.b) + ".xyz))"; break;
+            case Op::Dot4: e = "vec4f(dot(" + V(n.a) + ", " + V(n.b) + "))"; break;
+            case Op::Swizzle: e = V(n.a) + "." + std::string{kXyzw[n.swz[0]], kXyzw[n.swz[1]], kXyzw[n.swz[2]], kXyzw[n.swz[3]]}; break;
+            case Op::Combine: e = "vec4f(" + V(n.a) + ".x, " + V(n.b) + ".x, " + V(n.c) + ".x, " + V(n.d) + ".x)"; break;
+            case Op::Atan2: e = "atan2(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("vec4f(0.0f)"); break;
+            case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("vec4f(0.0f)"); break;
+            case Op::SampleNearest: {
+                const std::string k = std::to_string(n.input), a = V(n.a);
+                e = std::string(Fetch(inputs[n.input])) + "(o" + k + ", w" + k + ", clamp(i32(floor(" + a + ".x * f32(w" + k + "))), 0, w" + k +
+                    " - 1), clamp(i32(floor(" + a + ".y * f32(h" + k + "))), 0, h" + k + " - 1))";
+                break;
+            }
+            case Op::Clip: // the value passes through; the discard waits until the end (derivatives stay valid)
+                e = V(n.b);
+                if (fragment) { clips.push_back(V(n.a)); }
+                break;
+            case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: e = "vec4f(0.0f)"; break;
+        }
+        s += "    let " + V(i) + " = " + e + ";\n";
+    }
+    const std::string r = V(graph.root);
+    for (const std::string& c : clips) { s += "    if (" + c + ".x < 0.0f) { discard; }\n"; }
+    if (fragment) { return s + "    return " + r + ";\n}\n"; }
+    s += "    let at = outOff + (gid.y * outW + gid.x) * " + std::to_string(HeapWordsPerPixel(output)) + "u;\n";
+    if (output == Format::RGBA8) {
+        s += "    heap[at] = pack4x8unorm(" + r + ");\n"; // clamps to 0..1 and rounds, like RoundTo<RGBA8>
+    } else if (output == Format::RGBA16F) {
+        // pack2x16float is undefined beyond the half range: clamp to the largest half (the software backend gives inf).
+        s += "    let c = clamp(" + r + ", vec4f(-65504.0f), vec4f(65504.0f));\n";
+        s += "    heap[at] = pack2x16float(c.xy);\n    heap[at + 1u] = pack2x16float(c.zw);\n";
+    } else {
+        s += "    heap[at] = bitcast<u32>(" + r + ".x); heap[at + 1u] = bitcast<u32>(" + r + ".y);\n";
+        s += "    heap[at + 2u] = bitcast<u32>(" + r + ".z); heap[at + 3u] = bitcast<u32>(" + r + ".w);\n";
+    }
+    s += "}\n";
+    return s;
+}
+
+
+/// Vertex stage of an instanced raster: quad = vertex / 6, corner = vertex % 6 ((-1,-1) (1,-1) (1,1) / (-1,-1) (1,1)
+/// (-1,1)); the instance record starts at P(0) + quad * P(3) words. The vertex program's nodes are lowered like the
+/// fragment ones (SpirvEmitter.cpp's KernelEmitter::Vertex is the reference).
+/// Mesh pass: the draw's record at P(0) + instance * (P(3) & 0xffff), the vertex's attributes at vertex * (P(3) >> 16)
+/// (absolute heap words, HeapLayout.hpp); the program's output is clip space, y negated as for the pixel path.
+std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh) {
+    const auto& nodes = g.Nodes();
+    std::vector<bool> live(nodes.size(), false);
+    for (std::uint32_t o : g.outputs) { live[o] = true; }
+    for (std::size_t i = nodes.size(); i-- > 0;) {
+        if (!live[i]) { continue; }
+        for (std::uint32_t o : {nodes[i].a, nodes[i].b, nodes[i].c, nodes[i].d, nodes[i].base}) {
+            if (o != kNone) { live[o] = true; }
+        }
+    }
+    std::string s;
+    s += "\nstruct VOut {\n    @builtin(position) position : vec4f,\n";
+    for (std::uint32_t i = 0; i < varyings; ++i) { s += "    @location(" + std::to_string(i) + ") v" + std::to_string(i) + " : vec4f,\n"; }
+    if (mesh) {
+        s += "};\n\n@vertex fn vs(@builtin(vertex_index) vertex : u32, @builtin(instance_index) inst : u32) -> VOut {\n";
+        s += "    let rec = P(0u) + inst * (P(3u) & 0xffffu);\n";
+        s += "    let att = vertex * (P(3u) >> 16u);\n";
+        s += "    let cx = 0.0f; let cy = 0.0f;\n";
+    } else {
+        s += "};\n\n@vertex fn vs(@builtin(vertex_index) vertex : u32) -> VOut {\n";
+        s += "    let quad = vertex / 6u; let corner = vertex % 6u;\n";
+        s += "    let rec = P(0u) + quad * P(3u);\n";
+        s += "    let cx = select(-1.0f, 1.0f, corner == 1u || corner == 2u || corner == 4u);\n";
+        s += "    let cy = select(-1.0f, 1.0f, corner == 2u || corner == 4u || corner == 5u);\n";
+    }
+    static const char* kXyzw = "xyzw";
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+        if (!live[i]) { continue; }
+        const Node& n = nodes[i];
+        std::string e;
+        switch (n.op) {
+            case Op::Const: e = "vec4f(" + Num(n.value[0]) + ", " + Num(n.value[1]) + ", " + Num(n.value[2]) + ", " + Num(n.value[3]) + ")"; break;
+            case Op::Instance: e = "vec4f(F(rec + " + std::to_string(n.input) + "u))"; break;
+            case Op::Corner: e = "vec4f(cx, cy, 0.0f, 0.0f)"; break;
+            case Op::Attribute: e = "vec4f(F(att + " + std::to_string(n.input) + "u))"; break;
+            case Op::Add: e = V(n.a) + " + " + V(n.b); break;
+            case Op::Sub: e = V(n.a) + " - " + V(n.b); break;
+            case Op::Mul: e = V(n.a) + " * " + V(n.b); break;
+            case Op::Div: e = V(n.a) + " / " + V(n.b); break;
+            case Op::Min: e = "min(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            case Op::Max: e = "max(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            case Op::Pow: e = "pow(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            case Op::Neg: e = "-" + V(n.a); break;
+            case Op::Abs: e = "abs(" + V(n.a) + ")"; break;
+            case Op::Floor: e = "floor(" + V(n.a) + ")"; break;
+            case Op::Fract: e = "fract(" + V(n.a) + ")"; break;
+            case Op::Sqrt: e = "sqrt(" + V(n.a) + ")"; break;
+            case Op::Exp: e = "exp(" + V(n.a) + ")"; break;
+            case Op::Log: e = "log(" + V(n.a) + ")"; break;
+            case Op::Sin: e = "sin(" + V(n.a) + ")"; break;
+            case Op::Cos: e = "cos(" + V(n.a) + ")"; break;
+            case Op::Less: e = "select(vec4f(0.0f), vec4f(1.0f), " + V(n.a) + " < " + V(n.b) + ")"; break;
+            case Op::Select: e = "select(" + V(n.c) + ", " + V(n.b) + ", " + V(n.a) + " > vec4f(0.0f))"; break;
+            case Op::Mix: e = V(n.a) + " + (" + V(n.b) + " - " + V(n.a) + ") * " + V(n.c); break;
+            case Op::Dot3: e = "vec4f(dot(" + V(n.a) + ".xyz, " + V(n.b) + ".xyz))"; break;
+            case Op::Dot4: e = "vec4f(dot(" + V(n.a) + ", " + V(n.b) + "))"; break;
+            case Op::Swizzle: e = V(n.a) + "." + std::string{kXyzw[n.swz[0]], kXyzw[n.swz[1]], kXyzw[n.swz[2]], kXyzw[n.swz[3]]}; break;
+            case Op::Combine: e = "vec4f(" + V(n.a) + ".x, " + V(n.b) + ".x, " + V(n.c) + ".x, " + V(n.d) + ".x)"; break;
+            case Op::Atan2: e = "atan2(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            default: e = "vec4f(0.0f)"; break; // pixels, textures, varyings, uniforms: not available to vertex programs
+        }
+        s += "    let " + V(i) + " = " + e + ";\n";
+    }
+    const std::string pos = V(g.outputs.at(0));
+    if (mesh) {
+        s += "    var o : VOut;\n    o.position = vec4f(" + pos + ".x, -" + pos + ".y, " + pos + ".z, " + pos + ".w);\n";
+    } else {
+        s += "    let ndc = " + pos + ".xy / vec2f(f32(P(1u)), f32(P(2u))) * 2.0f - 1.0f;\n";
+        s += "    var o : VOut;\n    o.position = vec4f(ndc.x, -ndc.y, 0.0f, 1.0f);\n";
+    }
+    for (std::uint32_t i = 0; i < varyings && i + 1 < g.outputs.size(); ++i) { s += "    o.v" + std::to_string(i) + " = " + V(g.outputs[i + 1]) + ";\n"; }
+    s += "    return o;\n}\n\n";
+    return s;
+}
+
+} // namespace
+
+std::string EmitKernelWgsl(const KernelGraph& graph, std::span<const Format> inputs, Format output) { return Emit(graph, inputs, output, false, 0); }
+std::string EmitRasterWgsl(const KernelGraph& program, std::span<const Format> textures, std::uint32_t varyings, const KernelGraph* vertexProgram, bool mesh) {
+    return Emit(program, textures, Format::RGBA32F, true, varyings, vertexProgram, mesh);
+}
+
+// ---------------------------------------------------------------------------------------------- fixed shaders
+
+const char* const kWgslRaster = R"(// Raster step (port of shaders/Raster.slang): vertex pulling and texture sampling from the heap.
+@group(0) @binding(0) var<storage, read> heap : array<u32>;
+@group(0) @binding(1) var<uniform> root : vec4<u32>;
+
+fn P(k : u32) -> u32 { return heap[root.x + k]; }
+fn F(i : u32) -> f32 { return bitcast<f32>(heap[i]); }
+
+struct VOut {
+    @builtin(position) position : vec4f,
+    @location(0) colour : vec4f,
+    @location(1) uv : vec2f,
+};
+
+@vertex fn vs(@builtin(vertex_index) vertex : u32) -> VOut {
+    let b = P(0u) + vertex * 8u;
+    let size = vec2f(f32(P(1u)), f32(P(2u)));
+    var o : VOut;
+    // Target pixels (row 0 = first image row) to clip space. WebGPU's clip y points up (Vulkan's down): flip, so
+    // image row r is still framebuffer row r.
+    let ndc = vec2f(F(b), F(b + 1u)) / size * 2.0f - 1.0f;
+    o.position = vec4f(ndc.x, -ndc.y, 0.0f, 1.0f);
+    o.uv = vec2f(F(b + 2u), F(b + 3u));
+    o.colour = vec4f(F(b + 4u), F(b + 5u), F(b + 6u), F(b + 7u));
+    return o;
+}
+
+fn texel(fmt : u32, off : u32, w : i32, x : i32, y : i32) -> vec4f {
+    let pixel = u32(y * w + x);
+    if (fmt == 1u) { return unpack4x8unorm(heap[off + pixel]); }
+    if (fmt == 2u) { return vec4f(unpack2x16float(heap[off + pixel * 2u]), unpack2x16float(heap[off + pixel * 2u + 1u])); }
+    let f = off + pixel * 4u;
+    return vec4f(F(f), F(f + 1u), F(f + 2u), F(f + 3u));
+}
+
+@fragment fn fs(i : VOut) -> @location(0) vec4f {
+    let fmt = P(6u);
+    let w = i32(P(4u));
+    let h = i32(P(5u));
+    // Derivatives first, in uniform control flow (WGSL requires it). Min/mag choice as on the other backends.
+    let dx = dpdx(i.uv) * vec2f(f32(w), f32(h));
+    let dy = dpdy(i.uv) * vec2f(f32(w), f32(h));
+    if (fmt == 0u) { return i.colour; }
+    let off = P(3u);
+    let minified = max(dx.x * dx.x + dy.x * dy.x, dx.y * dx.y + dy.y * dy.y) > 1.0f;
+    let useLinear = ((P(7u) >> select(0u, 1u, minified)) & 1u) != 0u;
+    var t : vec4f;
+    if (!useLinear) {
+        let x = clamp(i32(floor(i.uv.x * f32(w))), 0, w - 1);
+        let y = clamp(i32(floor(i.uv.y * f32(h))), 0, h - 1);
+        t = texel(fmt, off, w, x, y);
+    } else {
+        let fx = i.uv.x * f32(w) - 0.5f;
+        let fy = i.uv.y * f32(h) - 0.5f;
+        let flx = floor(fx);
+        let fly = floor(fy);
+        let ax = fx - flx;
+        let ay = fy - fly;
+        let x0 = clamp(i32(flx), 0, w - 1);
+        let x1 = clamp(i32(flx) + 1, 0, w - 1);
+        let y0 = clamp(i32(fly), 0, h - 1);
+        let y1 = clamp(i32(fly) + 1, 0, h - 1);
+        let top = mix(texel(fmt, off, w, x0, y0), texel(fmt, off, w, x1, y0), ax);
+        let bot = mix(texel(fmt, off, w, x0, y1), texel(fmt, off, w, x1, y1), ax);
+        t = mix(top, bot, ay);
+    }
+    return i.colour * t;
+}
+)";
+
+const char* const kWgslPack = R"(// Render target -> heap at the target's format.
+@group(0) @binding(0) var<storage, read_write> heap : array<u32>;
+@group(0) @binding(1) var<uniform> root : vec4<u32>;
+@group(1) @binding(0) var rt : texture_2d<f32>;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) gid : vec3<u32>) {
+    if (gid.x >= root.y || gid.y >= root.z) { return; }
+    let c = textureLoad(rt, vec2<i32>(gid.xy), 0);
+    let pixel = gid.y * root.y + gid.x;
+    if (root.w == 1u) {
+        heap[root.x + pixel] = pack4x8unorm(c);
+    } else if (root.w == 2u) {
+        let h = clamp(c, vec4f(-65504.0f), vec4f(65504.0f));
+        heap[root.x + pixel * 2u] = pack2x16float(h.xy);
+        heap[root.x + pixel * 2u + 1u] = pack2x16float(h.zw);
+    } else {
+        let at = root.x + pixel * 4u;
+        heap[at] = bitcast<u32>(c.x); heap[at + 1u] = bitcast<u32>(c.y);
+        heap[at + 2u] = bitcast<u32>(c.z); heap[at + 3u] = bitcast<u32>(c.w);
+    }
+}
+)";
+
+const char* const kWgslCopy = R"(// Heap -> heap copy of root.z words from root.x to root.y (64 per workgroup, 2D grid for large copies).
+@group(0) @binding(0) var<storage, read_write> heap : array<u32>;
+@group(0) @binding(1) var<uniform> root : vec4<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid : vec3<u32>, @builtin(num_workgroups) groups : vec3<u32>) {
+    let i = gid.y * groups.x * 64u + gid.x;
+    if (i < root.z) { heap[root.y + i] = heap[root.x + i]; }
+}
+)";
+
+const char* const kWgslPresent = R"(// Heap image -> canvas: bilinear scale into the letterbox viewport, row 0 (bottom) to the top, sRGB-encoded.
+@group(0) @binding(0) var<storage, read> heap : array<u32>;
+@group(0) @binding(1) var<uniform> root : vec4<u32>;
+
+struct VOut { @builtin(position) position : vec4f, @location(0) uv : vec2f };
+
+@vertex fn vs(@builtin(vertex_index) vertex : u32) -> VOut {
+    let p = vec2f(f32((vertex << 1u) & 2u), f32(vertex & 2u)); // (0,0) (2,0) (0,2): one triangle covers the viewport
+    var o : VOut;
+    o.position = vec4f(p * 2.0f - 1.0f, 0.0f, 1.0f);
+    o.uv = vec2f(p.x, p.y); // uv.y = 0 at the bottom of the viewport
+    return o;
+}
+
+fn texel(x : i32, y : i32) -> vec4f {
+    let w = i32(root.y);
+    let pixel = u32(y * w + x);
+    if (root.w == 1u) { return unpack4x8unorm(heap[root.x + pixel]); }
+    if (root.w == 2u) { return vec4f(unpack2x16float(heap[root.x + pixel * 2u]), unpack2x16float(heap[root.x + pixel * 2u + 1u])); }
+    let f = root.x + pixel * 4u;
+    return vec4f(bitcast<f32>(heap[f]), bitcast<f32>(heap[f + 1u]), bitcast<f32>(heap[f + 2u]), bitcast<f32>(heap[f + 3u]));
+}
+
+fn encode(v : vec3f) -> vec3f { // linear -> sRGB
+    let c = clamp(v, vec3f(0.0f), vec3f(1.0f));
+    return select(1.055f * pow(c, vec3f(1.0f / 2.4f)) - 0.055f, c * 12.92f, c <= vec3f(0.0031308f));
+}
+
+@fragment fn fs(i : VOut) -> @location(0) vec4f {
+    let w = i32(root.y);
+    let h = i32(root.z);
+    let fx = i.uv.x * f32(w) - 0.5f;
+    let fy = i.uv.y * f32(h) - 0.5f; // our row 0 is the bottom, as uv.y = 0 is
+    let lx = floor(fx);
+    let ly = floor(fy);
+    let x0 = clamp(i32(lx), 0, w - 1);
+    let x1 = clamp(i32(lx) + 1, 0, w - 1);
+    let y0 = clamp(i32(ly), 0, h - 1);
+    let y1 = clamp(i32(ly) + 1, 0, h - 1);
+    let top = mix(texel(x0, y0), texel(x1, y0), fx - lx);
+    let bot = mix(texel(x0, y1), texel(x1, y1), fx - lx);
+    let c = mix(top, bot, fy - ly);
+    return vec4f(encode(c.rgb), 1.0f);
+}
+)";
+
+const char* const kWgslLoad = R"(// Heap image -> render target, texel for texel (the start of a draw onto a base image).
+@group(0) @binding(0) var<storage, read> heap : array<u32>;
+@group(0) @binding(1) var<uniform> root : vec4<u32>;
+
+@vertex fn vs(@builtin(vertex_index) vertex : u32) -> @builtin(position) vec4f {
+    let p = vec2f(f32((vertex << 1u) & 2u), f32(vertex & 2u));
+    return vec4f(p * 2.0f - 1.0f, 0.0f, 1.0f);
+}
+
+@fragment fn fs(@builtin(position) position : vec4f) -> @location(0) vec4f {
+    let pixel = u32(position.y) * root.y + u32(position.x); // framebuffer row r = image row r
+    if (root.w == 1u) { return unpack4x8unorm(heap[root.x + pixel]); }
+    if (root.w == 2u) { return vec4f(unpack2x16float(heap[root.x + pixel * 2u]), unpack2x16float(heap[root.x + pixel * 2u + 1u])); }
+    let f = root.x + pixel * 4u;
+    return vec4f(bitcast<f32>(heap[f]), bitcast<f32>(heap[f + 1u]), bitcast<f32>(heap[f + 2u]), bitcast<f32>(heap[f + 3u]));
+}
+)";
+
+} // namespace macro::gfx

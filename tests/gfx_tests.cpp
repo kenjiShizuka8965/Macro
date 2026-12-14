@@ -1,0 +1,1328 @@
+// Tests for the gfx prototype: frame description, frame compiler, software backend, Slang generation.
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <string>
+#include <vector>
+#include "macro/core/JobSystem.hpp"
+#include "macro/core/Math3D.hpp"
+#include "macro/gfx/Frame.hpp"
+#include "../src/FastMath.hpp"
+#include "../src/Plan.hpp"
+#include "../src/SpirvEmitter.hpp"
+#include "../src/MslEmitter.hpp"
+#include "macro/gfx/Crt.hpp"
+#include <functional>
+namespace macro::gfx { int VulkanValidationErrors(); }
+#include <algorithm>
+#include <chrono>
+#include <memory>
+
+using namespace macro;
+using namespace macro::gfx;
+
+static int g_failures = 0;
+#define CHECK(cond)                                                                   \
+    do {                                                                              \
+        if (!(cond)) {                                                                \
+            ++g_failures;                                                             \
+            std::printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond);             \
+        }                                                                             \
+    } while (0)
+
+namespace {
+
+// The GPU backend the cross-backend tests compare with the software one: Metal on Apple platforms, Vulkan elsewhere.
+#if defined(__APPLE__)
+constexpr Backend kGpu = Backend::Metal;
+#else
+constexpr Backend kGpu = Backend::Vulkan;
+#endif
+
+ImageDesc Desc(std::uint32_t w, std::uint32_t h, Format f = Format::RGBA32F) { return {w, h, f}; }
+std::vector<float> QuadVerts(float x0, float y0, float x1, float y1, std::initializer_list<std::array<float, 4>> perCorner);
+
+std::vector<float> Pattern(std::uint32_t w, std::uint32_t h) {
+    std::vector<float> px(std::size_t(w) * h * 4);
+    for (std::uint32_t y = 0; y < h; ++y) {
+        for (std::uint32_t x = 0; x < w; ++x) {
+            float* p = &px[(std::size_t(y) * w + x) * 4];
+            p[0] = float((x * 7 + y * 3) % 11) / 10.0f;
+            p[1] = float((x * x + y) % 13) / 12.0f;
+            p[2] = std::sin(float(x) * 0.3f + float(y) * 0.2f) * 0.5f + 0.5f;
+            p[3] = 1.0f;
+        }
+    }
+    return px;
+}
+
+
+/// Rotated, coloured quads as instance records (12 floats: centre, half size, cos, sin, colour, 2 spare), the vertex
+/// program that places their corners, and the same triangles expanded on the CPU (the reference).
+struct QuadInstances {
+    std::vector<float> records;
+    std::vector<float> expanded; ///< per vertex: x, y, then 2 varyings (colour, corner)
+};
+QuadInstances MakeQuadInstances(int count, float w, float h) {
+    QuadInstances q;
+    static constexpr float kCorners[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
+    for (int i = 0; i < count; ++i) {
+        const float cx = float((i * 37) % 97) / 97.0f * w, cy = float((i * 53) % 89) / 89.0f * h;
+        const float hx = 2.0f + float(i % 9), hy = 1.5f + float(i % 5), a = float(i) * 0.37f;
+        const float c = std::cos(a), sn = std::sin(a);
+        const float col[4] = {float(i % 7) / 6.0f, float(i % 5) / 4.0f, float(i % 3) / 2.0f, 0.5f + 0.5f * float(i % 2)};
+        q.records.insert(q.records.end(), {cx, cy, hx, hy, c, sn, col[0], col[1], col[2], col[3], 0.0f, 0.0f});
+        for (const auto& k : kCorners) {
+            const float lx = k[0] * hx, ly = k[1] * hy;
+            q.expanded.insert(q.expanded.end(), {cx + c * lx - sn * ly, cy + sn * lx + c * ly, col[0], col[1], col[2], col[3], k[0], k[1], 0.0f, 0.0f});
+        }
+    }
+    return q;
+}
+VertexOutput QuadVertex(KernelContext& k) {
+    Expr corner = k.Corner();
+    Expr lx = corner.x() * k.Instance(2), ly = corner.y() * k.Instance(3);
+    Expr c = k.Instance(4), s = k.Instance(5);
+    Expr x = k.Instance(0) + c * lx - s * ly, y = k.Instance(1) + s * lx + c * ly;
+    return {Combine(x, y, 0.0f, 0.0f), {Combine(k.Instance(6), k.Instance(7), k.Instance(8), k.Instance(9)), corner}};
+}
+Expr QuadFragment(KernelContext& k) { // colour, darker towards the quad's +x edge (uses the interpolated corner)
+    return k.Varying(0) * (1.0f - 0.3f * Saturate(k.Varying(1).x()));
+}
+
+const KernelGraph& QuadVertexGraph() { // the vertex program of MakeQuadInstances as a graph (emitter tests)
+    static const KernelGraph g = [] {
+        KernelGraph graph;
+        std::vector<std::array<float, 4>> u;
+        KernelContext k(graph, u);
+        VertexOutput out = QuadVertex(k);
+        graph.outputs = {out.position.id, out.varyings[0].id, out.varyings[1].id};
+        return graph;
+    }();
+    return g;
+}
+const KernelGraph& QuadFragmentGraph() {
+    static const KernelGraph g = [] {
+        KernelGraph graph;
+        std::vector<std::array<float, 4>> u;
+        KernelContext k(graph, u);
+        graph.root = QuadFragment(k).id;
+        return graph;
+    }();
+    return g;
+}
+
+float MaxDiff(const ImageData& a, const ImageData& b) {
+    if (a.rgba.size() != b.rgba.size()) { return 1e9f; }
+    float m = 0.0f;
+    for (std::size_t i = 0; i < a.rgba.size(); ++i) { m = std::max(m, std::fabs(a.rgba[i] - b.rgba[i])); }
+    return m;
+}
+
+/// A post-processing chain with neighbourhood, pointwise and gather kernels (and one unused kernel).
+void RecordChain(FrameBuilder& f, const std::vector<float>& src, ImageDesc d, float gain) {
+    Image in = f.Upload("source", d, src);
+    Image blurH = f.Kernel("blurH", {in}, d, [](KernelContext& k) { return (k.Sample(0, -1, 0) + k.Sample(0, 0, 0) * 2.0f + k.Sample(0, 1, 0)) * 0.25f; });
+    Image bright = f.Kernel("bright", {blurH}, d, [&](KernelContext& k) { return Saturate(k.Sample(0) * k.Uniform(gain)); });
+    Image blurV = f.Kernel("blurV", {bright}, d, [](KernelContext& k) { return (k.Sample(0, 0, -1) + k.Sample(0, 0, 1)) * 0.5f; });
+    Image unused = f.Kernel("unused", {in}, d, [](KernelContext& k) { return k.Sample(0) * 3.0f; });
+    (void)unused;
+    Image vignette = f.Kernel("vignette", {blurV, in}, d, [](KernelContext& k) {
+        Expr p = k.Pixel();
+        Expr uv = Combine(p.x() / p.z(), p.y() / p.w(), 0.0f, 0.0f);
+        Expr centre = uv - k.Const(0.5f, 0.5f, 0.0f, 0.0f);
+        Expr fall = 1.0f - Dot3(centre, centre) * 2.0f;
+        return Mix(k.Sample(0), k.Sample(1, 1, 1), 0.25f) * Select(fall, fall, 0.0f);
+    });
+    Image warped = f.Kernel("warp", {vignette}, d, [](KernelContext& k) {
+        Expr p = k.Pixel();
+        Expr uv = Combine(p.x() / p.z(), p.y() / p.w(), 0.0f, 0.0f);
+        return k.SampleUV(0, uv * 0.9f + 0.05f); // gather: the producer must stay a real image
+    });
+    f.Present(warped);
+}
+
+ImageData Run(CompileOptions o, IJobSystem* jobs, std::uint32_t w, std::uint32_t h, float gain, FrameStats* stats = nullptr) {
+    Renderer r(jobs, o);
+    RecordChain(r.BeginFrame(), Pattern(w, h), Desc(w, h), gain);
+    FrameStats s = r.EndFrame();
+    if (stats) { *stats = s; }
+    return r.Presented();
+}
+
+void TestFusionEquivalence() {
+    CompileOptions fused, plain;
+    fused.debug = plain.debug = 0;
+    plain.fusion = false;
+    FrameStats fs, ps;
+    const ImageData a = Run(fused, nullptr, 37, 23, 1.7f, &fs);
+    const ImageData b = Run(plain, nullptr, 37, 23, 1.7f, &ps);
+    CHECK(MaxDiff(a, b) < 1e-5f); // exact at the borders too (fusion evaluates producers at clamped pixels)
+    CHECK(fs.fusedAway >= 2);     // blurH and bright inline into later kernels
+    CHECK(fs.deadRemoved == 1);   // "unused"
+    CHECK(fs.executedKernels < ps.executedKernels);
+    std::printf("fusion: %u -> %u kernels, %u fused away, %u dead removed, max diff %g\n", ps.executedKernels, fs.executedKernels, fs.fusedAway,
+                fs.deadRemoved, double(MaxDiff(a, b)));
+}
+
+void TestBudgetAndGather() {
+    // A 9-tap blur of a 9-tap blur would recompute 81 taps per pixel: above the budget, so it must stay.
+    Renderer r(nullptr, CompileOptions{.debug = 0});
+    FrameBuilder& f = r.BeginFrame();
+    const ImageDesc d = Desc(16, 16);
+    Image in = f.Upload("in", d, Pattern(16, 16));
+    auto blur9 = [](KernelContext& k) {
+        Expr s = k.Sample(0, -4, 0);
+        for (int i = -3; i <= 4; ++i) { s = s + k.Sample(0, i, 0); }
+        return s * (1.0f / 9.0f);
+    };
+    Image a = f.Kernel("blur9a", {in}, d, blur9);
+    Image b = f.Kernel("blur9b", {a}, d, blur9);
+    f.Present(b);
+    FrameStats s = r.EndFrame();
+    CHECK(s.fusedAway == 0);
+    CHECK(r.LastPlanText().find("budget") != std::string::npos); // the decision is explained
+    CHECK(Run(CompileOptions{.debug = 0}, nullptr, 20, 20, 1.0f).rgba.size() == 20 * 20 * 4);
+}
+
+void TestAliasing() {
+    CompileOptions o{.fusion = false, .debug = 0};
+    Renderer r(nullptr, o);
+    FrameBuilder& f = r.BeginFrame();
+    const ImageDesc d = Desc(8, 8);
+    Image img = f.Upload("in", d, Pattern(8, 8));
+    for (int i = 0; i < 6; ++i) {
+        img = f.Kernel("step", {img}, d, [](KernelContext& k) { return k.Sample(0) * 0.9f + 0.05f; });
+    }
+    f.Present(img);
+    FrameStats s = r.EndFrame();
+    CHECK(s.transientImages == 7);
+    CHECK(s.transientBuffers == 2); // a chain only ever needs two buffers (ping-pong)
+}
+
+void TestReplayAndSkip() {
+    Renderer r(nullptr, CompileOptions{.debug = 0});
+    auto frame = [&](float gain) {
+        RecordChain(r.BeginFrame(), Pattern(12, 9), Desc(12, 9), gain);
+        return r.EndFrame();
+    };
+    const FrameStats a = frame(1.0f);
+    const ImageData first = r.Presented();
+    const FrameStats b = frame(2.0f); // same shape, new uniform value
+    const ImageData second = r.Presented();
+    const FrameStats c = frame(2.0f); // identical frame
+    CHECK(a.compiled && !b.compiled && !c.compiled);
+    CHECK(!b.skipped && c.skipped);
+    CHECK(MaxDiff(first, second) > 1e-3f); // the replayed plan used the new uniform
+    CHECK(MaxDiff(Run(CompileOptions{.debug = 0}, nullptr, 12, 9, 2.0f), second) < 1e-6f);
+}
+
+void TestHistory() {
+    Renderer r(nullptr, CompileOptions{.debug = 0});
+    const ImageDesc d = Desc(4, 4);
+    for (int i = 0; i < 3; ++i) {
+        FrameBuilder& f = r.BeginFrame();
+        Image prev = f.History("counter", d);
+        Image next = f.Kernel("increment", {prev}, d, [](KernelContext& k) { return k.Sample(0) + 1.0f; });
+        f.StoreHistory("counter", next);
+        f.Present(next);
+        CHECK(!r.EndFrame().skipped); // frames reading history are never skipped
+    }
+    CHECK(std::fabs(r.Presented().rgba[0] - 3.0f) < 1e-6f);
+}
+
+void TestRasterAndReadback() {
+    Renderer r(nullptr, CompileOptions{.debug = 0});
+    FrameBuilder& f = r.BeginFrame();
+    const ImageDesc d = Desc(10, 10);
+    const Vertex tri[3] = {{0, 0, 0, 0, 1, 0, 0, 1}, {10, 0, 0, 0, 1, 0, 0, 1}, {0, 10, 0, 0, 1, 0, 0, 1}};
+    Image img = f.Raster("tri", d, tri, {}, Blend::Opaque, {0, 0, 1, 1});
+    ReadbackId rb = f.Readback(img);
+    f.Present(img);
+    r.EndFrame();
+    const ImageData* data = r.Read(rb);
+    CHECK(data != nullptr);
+    if (data) {
+        CHECK(data->rgba[0] == 1.0f && data->rgba[2] == 0.0f);                  // (0,0) inside: red
+        CHECK(data->rgba[(9 * 10 + 9) * 4 + 2] == 1.0f);                        // (9,9) outside: clear blue
+    }
+}
+
+void TestFormatsRound() {
+    Renderer r(nullptr, CompileOptions{.debug = 0});
+    FrameBuilder& f = r.BeginFrame();
+    const ImageDesc d{2, 1, Format::RGBA8};
+    const float px[8] = {0.5f, 0.5f, 0.5f, 1.0f, 2.0f, -1.0f, 0.1f, 1.0f};
+    f.Present(f.Upload("in", d, px));
+    r.EndFrame();
+    const auto& v = r.Presented().rgba;
+    CHECK(std::fabs(v[0] - 128.0f / 255.0f) < 1e-6f); // stored at 8-bit precision
+    CHECK(v[4] == 1.0f && v[5] == 0.0f);             // and clamped
+}
+
+void TestThreads() {
+    std::unique_ptr<IJobSystem> jobs = CreateJobSystem(3);
+    CompileOptions o{.debug = 0};
+    CHECK(MaxDiff(Run(o, jobs.get(), 131, 77, 1.3f), Run(o, nullptr, 131, 77, 1.3f)) == 0.0f);
+}
+
+void TestSlangCompiles() {
+    const char* slangc = std::getenv("SLANGC");
+    Renderer r(nullptr, CompileOptions{.debug = 0});
+    RecordChain(r.BeginFrame(), Pattern(8, 8), Desc(8, 8), 1.0f);
+    r.EndFrame();
+    CHECK(!r.LastSlang().empty());
+    if (!slangc) {
+        std::printf("slang: SLANGC not set, generated code not compiled (%zu kernels generated)\n", r.LastSlang().size());
+        return;
+    }
+    int index = 0;
+    for (const std::string& src : r.LastSlang()) {
+        const std::string path = "/tmp/macro_gfx_kernel" + std::to_string(index++) + ".slang";
+        std::ofstream(path) << src;
+        for (const char* target : {"spirv", "metal", "wgsl"}) {
+            const std::string cmd = std::string(slangc) + " " + path + " -target " + target + " -entry main -stage compute -o " + path + "." + target +
+                                    " > " + path + "." + target + ".log 2>&1";
+            const int rc = std::system(cmd.c_str());
+            if (rc != 0) { std::printf("slangc %s failed for %s (see %s.%s.log)\n", target, path.c_str(), path.c_str(), target); }
+            CHECK(rc == 0);
+        }
+    }
+    std::printf("slang: %d generated kernels compiled to SPIR-V, Metal and WGSL\n", index);
+}
+
+
+void TestFastMath() {
+    double worstExp = 0, worstLog = 0, worstSin = 0, worstCos = 0, worstPow = 0;
+    for (int i = 0; i <= 200000; ++i) {
+        const float x = -80.0f + 168.0f * float(i) / 200000.0f;
+        worstExp = std::max(worstExp, std::fabs(fm::Exp(x) - std::exp(double(x))) / std::exp(double(x)));
+        const float l = std::exp(-60.0f + 120.0f * float(i) / 200000.0f);
+        worstLog = std::max(worstLog, std::fabs(fm::Log(l) - std::log(double(l))) / std::max(1.0, std::fabs(std::log(double(l)))));
+        const float t = -1e4f + 2e4f * float(i) / 200000.0f;
+        worstSin = std::max(worstSin, std::fabs(fm::Sin(t) - std::sin(double(t))));
+        worstCos = std::max(worstCos, std::fabs(fm::Cos(t) - std::cos(double(t))));
+        const float a = 0.001f + 9.0f * float(i) / 200000.0f, b = -3.0f + 6.0f * float(i % 977) / 977.0f;
+        worstPow = std::max(worstPow, std::fabs(fm::Pow(a, b) - std::pow(double(a), double(b))) / std::pow(double(a), double(b)));
+    }
+    std::printf("fast maths worst error: exp %.2g rel, log %.2g, sin %.2g abs, cos %.2g abs, pow %.2g rel\n", worstExp, worstLog, worstSin, worstCos, worstPow);
+    CHECK(worstExp < 3e-7 && worstLog < 3e-7 && worstSin < 1e-6 && worstCos < 1e-6 && worstPow < 2e-5);
+    CHECK(fm::Floor(-1.5f) == -2.0f && fm::Floor(2.0f) == 2.0f && fm::Floor(-0.0f) == 0.0f && fm::Floor(1e10f) == 1e10f);
+    CHECK(std::isinf(fm::Exp(100.0f)) && fm::Exp(-100.0f) == 0.0f && std::isinf(fm::Log(0.0f)) && std::isnan(fm::Log(-1.0f)));
+    CHECK(fm::Pow(0.0f, 2.0f) == 0.0f && fm::Pow(0.0f, 0.0f) == 1.0f && std::isnan(fm::Pow(-2.0f, 2.0f)));
+    double worstAtan = 0;
+    for (int i = 0; i < 1000; ++i) {
+        for (int j = 0; j < 1000; ++j) {
+            const float y = -50.0f + 0.1f * float(i) + 0.013f, x = -50.0f + 0.1f * float(j) - 0.007f;
+            worstAtan = std::max(worstAtan, std::fabs(fm::Atan2(y, x) - std::atan2(double(y), double(x))));
+        }
+    }
+    std::printf("fast atan2 worst error: %.2g abs\n", worstAtan);
+    CHECK(worstAtan < 1e-6 && fm::Atan2(0.0f, 0.0f) == 0.0f && std::fabs(fm::Atan2(0.0f, -1.0f) - 3.14159265f) < 1e-6f);
+    CHECK(std::fabs(fm::Atan2(1.0f, 0.0f) - 1.57079633f) < 1e-6f && std::fabs(fm::Atan2(-1.0f, -1.0f) + 2.35619449f) < 1e-6f);
+}
+
+/// Two triangles sharing an edge, each adding 0.5: every pixel of the square is hit exactly once (top-left rule).
+void TestTopLeftRule() {
+    Renderer r(nullptr, CompileOptions{.debug = 0});
+    FrameBuilder& f = r.BeginFrame();
+    const ImageDesc d = Desc(16, 16);
+    // A square split along a slanted diagonal that passes exactly through pixel centres, plus a horizontal and a
+    // vertical shared edge on pixel-centre lines: the worst cases for double hits and gaps.
+    const Vertex v[] = {{2.5f, 2.5f, 0, 0, 1, 1, 1, 0.5f}, {12.5f, 2.5f, 0, 0, 1, 1, 1, 0.5f}, {12.5f, 12.5f, 0, 0, 1, 1, 1, 0.5f},
+                        {2.5f, 2.5f, 0, 0, 1, 1, 1, 0.5f}, {12.5f, 12.5f, 0, 0, 1, 1, 1, 0.5f}, {2.5f, 12.5f, 0, 0, 1, 1, 1, 0.5f},
+                        {12.5f, 2.5f, 0, 0, 1, 1, 1, 0.5f}, {15.5f, 7.5f, 0, 0, 1, 1, 1, 0.5f}, {12.5f, 12.5f, 0, 0, 1, 1, 1, 0.5f}};
+    f.Present(f.Raster("square", d, v, {}, Blend::Additive, {0, 0, 0, 0}));
+    r.EndFrame();
+    const auto& px = r.Presented().rgba;
+    int once = 0, twice = 0;
+    for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < 16; ++x) {
+            const float g = px[(std::size_t(y) * 16 + x) * 4 + 1];
+            once += g == 0.5f, twice += g > 0.75f; // additive: d + c * a = 0 + 1 * 0.5 per hit
+            const bool inSquare = x >= 2 && x < 12 && y >= 2 && y < 12;
+            if (inSquare) { CHECK(g == 0.5f); }
+        }
+    }
+    CHECK(twice == 0);
+    CHECK(once >= 100);
+}
+
+/// The rectangle fast path must give exactly the triangle path's pixels.
+void TestRectFastPath() {
+    const ImageDesc d = Desc(24, 20);
+    std::vector<float> texPx(8 * 8 * 4);
+    for (std::size_t i = 0; i < texPx.size(); ++i) { texPx[i] = float((i * 37) % 101) / 100.0f; }
+    auto draw = [&](bool breakPairs) {
+        Renderer r(nullptr, CompileOptions{.debug = 0});
+        FrameBuilder& f = r.BeginFrame();
+        Image tex = f.Upload("tex", Desc(8, 8), texPx);
+        std::vector<Vertex> v;
+        for (int q = 0; q < 6; ++q) {
+            const float x = 1.3f + float(q) * 3.7f, y = 0.6f + float(q) * 2.9f, w = 5.25f, h = 4.5f;
+            const Vertex c[4] = {{x, y, 0, 0, 1, 0.5f, 0.25f, 0.75f}, {x + w, y, 1, 0, 1, 0.5f, 0.25f, 0.75f},
+                                 {x + w, y + h, 1, 1, 1, 0.5f, 0.25f, 0.75f}, {x, y + h, 0, 1, 1, 0.5f, 0.25f, 0.75f}};
+            for (int i : {0, 1, 2}) { v.push_back(c[i]); }
+            if (breakPairs) { for (int i = 0; i < 3; ++i) { v.push_back(c[0]); } } // a degenerate triangle in between
+            for (int i : {0, 2, 3}) { v.push_back(c[i]); }
+        }
+        f.Present(f.Raster("quads", d, v, tex, Blend::Alpha, {0.1f, 0.2f, 0.3f, 1.0f}, Sampler{Filter::Linear, Filter::Linear}));
+        r.EndFrame();
+        return r.Presented().rgba;
+    };
+    const auto fast = draw(false), slow = draw(true);
+    float diff = 0;
+    for (std::size_t i = 0; i < fast.size(); ++i) { diff = std::max(diff, std::fabs(fast[i] - slow[i])); }
+    std::printf("raster: rect fast path vs triangles max diff %g\n", diff);
+    CHECK(diff < 1e-5f);
+}
+
+/// The interpreter (liveness, invariant hoisting, register reuse) against the same maths written directly in C++.
+void TestInterpreterReference() {
+    const ImageDesc d = Desc(70, 9); // 70 = one full and one partial 64-pixel segment
+    const std::vector<float> in = Pattern(70, 9);
+    Renderer r(nullptr, CompileOptions{.debug = 0});
+    FrameBuilder& f = r.BeginFrame();
+    Image src = f.Upload("in", d, in);
+    f.Present(f.Kernel("k", {src}, d, [](KernelContext& k) {
+        Expr p = k.Pixel(), s = k.Sample(0), u = k.Uniform(0.3f);
+        Expr a = Cos(p.x() * 0.37f + u) * Exp(-s.y() * 2.0f);               // scalar maths on swizzles
+        Expr b = Dot3(s * k.Const(1, 2, 3, 0), s) + Sqrt(Abs(s.z() - 0.5f));
+        Expr c = Pow(Saturate(s.w()) + 0.1f, 1.7f) * Fract(p.y() * 0.13f);
+        Expr unused = Sin(s * 9.0f);                                         // dead: never reaches the root
+        (void)unused;
+        return Combine(a, b, c, Select(s.x() - 0.5f, Expr(1.0f), Log(s.x() + 1.0f)));
+    }));
+    r.EndFrame();
+    const auto& out = r.Presented().rgba;
+    float worst = 0;
+    for (int y = 0; y < 9; ++y) {
+        for (int x = 0; x < 70; ++x) {
+            const float* s = &in[(std::size_t(y) * 70 + x) * 4];
+            const float px = float(x) + 0.5f, py = float(y) + 0.5f;
+            const float sat = std::clamp(s[3], 0.0f, 1.0f);
+            const float ref[4] = {std::cos(px * 0.37f + 0.3f) * std::exp(-s[1] * 2.0f),
+                                  s[0] * s[0] + 2 * s[1] * s[1] + 3 * s[2] * s[2] + std::sqrt(std::fabs(s[2] - 0.5f)),
+                                  std::pow(sat + 0.1f, 1.7f) * (py * 0.13f - std::floor(py * 0.13f)),
+                                  s[0] - 0.5f > 0 ? 1.0f : std::log(s[0] + 1.0f)};
+            for (int k = 0; k < 4; ++k) { worst = std::max(worst, std::fabs(out[(std::size_t(y) * 70 + x) * 4 + k] - ref[k])); }
+        }
+    }
+    std::printf("interpreter vs direct C++: max diff %g\n", worst);
+    CHECK(worst < 2e-5f);
+}
+
+void TestPngRoundTrip() {
+    ImageData img{{5, 3, Format::RGBA32F}, std::vector<float>(5 * 3 * 4)};
+    for (std::size_t i = 0; i < img.rgba.size(); ++i) { img.rgba[i] = float((i * 13) % 17) / 16.0f; }
+    for (int effort : {0, 1, 2}) {
+        const ByteBuffer png = EncodePng(img, {.effort = effort});
+        CHECK(png.size() > 60 && std::to_integer<int>(png[1]) == 'P');
+    }
+    MemoryMount* mem = nullptr;
+    VirtualFileSystem files;
+    auto mount = std::make_unique<MemoryMount>(FileVisibility::Public);
+    mem = mount.get();
+    files.Mount("screenshots", std::move(mount));
+    CHECK(SaveImage(files, Uri("screenshots://a/b.png"), img, {.sixteenBit = true}));
+    CHECK(mem->Exists("a/b.png") && files.IsPublic(Uri("screenshots://a/b.png")));
+    CHECK(!SaveImage(files, Uri("nowhere://x.png"), img)); // unknown scheme: no silent fallback to a path
+}
+
+/// Regression (5 Dec): a stored history image whose buffer is reused later in the same frame must keep its value.
+void TestHistoryStoreSurvivesAliasing() {
+    Renderer r(nullptr, CompileOptions{.debug = 0});
+    const ImageDesc d = Desc(4, 4);
+    for (int frame = 0; frame < 3; ++frame) {
+        FrameBuilder& f = r.BeginFrame();
+        Image counter = f.History("counter", d);
+        Image next = f.Kernel("inc", {counter}, d, [](KernelContext& k) { return k.Sample(0) + 1.0f; });
+        f.StoreHistory("counter", next);
+        // Several later kernels that the planner can place in `next`'s buffer once nothing reads it any more.
+        // (gathers, so nothing fuses; same size, so buffers can be shared)
+        auto gather = [](float add) { return [add](KernelContext& k) { return k.SampleUV(0, k.Pixel() / k.Pixel().Swz(2, 3, 2, 3)) + add; }; };
+        Image a = f.Kernel("a", {next}, d, gather(100.0f));
+        Image b = f.Kernel("b", {a}, d, gather(1.0f));
+        Image c = f.Kernel("c", {b}, d, gather(1.0f));
+        f.Present(c);
+        r.EndFrame();
+    }
+    FrameBuilder& f = r.BeginFrame();
+    f.Present(f.History("counter", d));
+    r.EndFrame();
+    CHECK(r.Presented().rgba.size() == 64 && r.Presented().rgba[0] == 3.0f);
+}
+
+/// Every kernel of a CRT frame (the largest graphs we have) and of the test chain emitted as SPIR-V, validated by
+/// Khronos' spirv-val when SPIRV_VAL points at it.
+void TestSpirvEmitter() {
+    const char* val = std::getenv("SPIRV_VAL");
+    int emitted = 0, failed = 0;
+    for (Format out : {Format::RGBA8, Format::RGBA16F, Format::RGBA32F}) {
+        FrameBuilder f;
+        const ImageDesc sig{32, 24, Format::RGBA16F};
+        Image s = f.Upload("sig", sig, std::vector<float>(32 * 24 * 4, 0.5f));
+        CrtSettings cs;
+        cs.mask = CrtMask::SlotMask;
+        f.Present(Crt(f, CrtBeamSimulator(f, s, {}, 5), {96, 72, out}, cs, 1.0f));
+        const Plan plan = CompileFrame(f, CompileOptions{.debug = 0});
+        for (const Step& st : plan.steps) {
+            if (st.kind != StepKind::Kernel) { continue; }
+            std::vector<Format> ins;
+            for (std::uint32_t in : st.inputs) { ins.push_back(plan.buffers[in].format); }
+            const KernelSpirv k = EmitKernelSpirv(st.kernel, ins, st.desc.format);
+            CHECK(k.words.size() > 20 && k.words[0] == 0x07230203u);
+            ++emitted;
+            if (!val) { continue; }
+            const std::string path = "/tmp/macro_gfx_spirv" + std::to_string(emitted) + ".spv";
+            std::FILE* file = std::fopen(path.c_str(), "wb");
+            std::fwrite(k.words.data(), 4, k.words.size(), file);
+            std::fclose(file);
+            const std::string cmd = std::string(val) + " --target-env vulkan1.1 " + path + " > " + path + ".log 2>&1";
+            if (std::system(cmd.c_str()) != 0) { ++failed, std::printf("spirv-val failed for %s (%s)\n", st.name.c_str(), path.c_str()); }
+        }
+    }
+    CHECK(failed == 0);
+    std::printf("spirv: %d kernels emitted%s\n", emitted, val ? (failed ? ", validation FAILED" : ", all valid (spirv-val)") : " (SPIRV_VAL not set)");
+}
+
+/// Every CRT kernel, a raster program and the fixed shaders as MSL. MSL_CHECK, when set, is a command run on each
+/// file: on a Mac `xcrun -sdk macosx metal -c -o /dev/null`; elsewhere tools/gfx/check_msl.sh (a syntax and type
+/// check against a stand-in metal_stdlib).
+void TestMslEmitter() {
+    const char* check = std::getenv("MSL_CHECK");
+    int emitted = 0, failed = 0;
+    auto run = [&](const std::string& source, const std::string& name) {
+        CHECK(source.find("#include <metal_stdlib>") != std::string::npos);
+        ++emitted;
+        if (!check) { return; }
+        const std::string path = "/tmp/macro_gfx_msl" + std::to_string(emitted) + ".metal";
+        std::FILE* file = std::fopen(path.c_str(), "wb");
+        std::fwrite(source.data(), 1, source.size(), file);
+        std::fclose(file);
+        const std::string cmd = std::string(check) + " " + path + " > " + path + ".log 2>&1";
+        if (std::system(cmd.c_str()) != 0) { ++failed, std::printf("MSL check failed for %s (%s.log)\n", name.c_str(), path.c_str()); }
+    };
+    for (Format out : {Format::RGBA8, Format::RGBA16F, Format::RGBA32F}) {
+        FrameBuilder f;
+        Image s = f.Upload("sig", {32, 24, Format::RGBA16F}, std::vector<float>(32 * 24 * 4, 0.5f));
+        CrtSettings cs;
+        cs.mask = CrtMask::SlotMask;
+        f.Present(Crt(f, CrtBeamSimulator(f, s, {}, 5), {96, 72, out}, cs, 1.0f));
+        const Plan plan = CompileFrame(f, CompileOptions{.debug = 0});
+        for (const Step& st : plan.steps) {
+            if (st.kind != StepKind::Kernel) { continue; }
+            std::vector<Format> ins;
+            for (std::uint32_t in : st.inputs) { ins.push_back(plan.buffers[in].format); }
+            run(EmitKernelMsl(st.kernel, ins, st.desc.format), st.name);
+        }
+    }
+    { // an instanced raster: the vertex program stage
+        run(EmitRasterMsl(QuadFragmentGraph(), {}, 2, &QuadVertexGraph()), "instanced raster");
+    }
+    { // a mesh pass: record by instance id, attributes by vertex id, clip-space output
+        const KernelGraph mesh = BuildVertexProgram([](KernelContext& k) {
+            const Expr p = Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
+            return VertexOutput{Combine(k.Instance(0), k.Instance(1), k.Instance(2), k.Instance(3)) * p, {Combine(k.Attribute(3), 0.0f, 0.0f, 1.0f), 0.0f}};
+        }, 2);
+        const std::string src = EmitRasterMsl(QuadFragmentGraph(), {}, 2, &mesh, true);
+        CHECK(src.find("[[instance_id]]") != std::string::npos && src.find("att +") != std::string::npos);
+        run(src, "mesh pass");
+    }
+    { // a raster program using every fragment-only op
+        FrameBuilder f;
+        const Image textures[] = {f.Upload("a", {8, 8, Format::RGBA8}, std::vector<float>(8 * 8 * 4, 0.5f)),
+                                  f.Upload("b", {8, 8, Format::RGBA32F}, std::vector<float>(8 * 8 * 4, 0.25f))};
+        const std::vector<float> tri{0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 40, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 30, 0, 1, 1, 1, 0, 0, 0, 0};
+        f.Present(f.Raster("prog", {40, 30, Format::RGBA16F}, tri, 2, textures, [](KernelContext& k) {
+            Expr uv = k.Varying(0);
+            Expr d = Atan2(uv.y(), uv.x()) + Fwidth(uv.x());
+            return k.Varying(1) * k.SampleNearest(0, uv) + k.SampleUV(1, uv) * d;
+        }, Blend::Alpha, {}, {0, 0, 0, 1}));
+        const Plan plan = CompileFrame(f, CompileOptions{.debug = 0});
+        for (const Step& st : plan.steps) {
+            if (st.kind != StepKind::Raster || !f.Nodes()[st.node].program) { continue; }
+            run(EmitRasterMsl(st.kernel, std::vector<Format>{Format::RGBA8, Format::RGBA32F}, f.Nodes()[st.node].varyings), st.name);
+        }
+    }
+    for (const char* fixed : {kMslRaster, kMslPack, kMslLoad, kMslPresent, kMslPresentTexture}) { run(fixed, "fixed shader"); }
+    CHECK(failed == 0);
+    std::printf("msl: %d shaders emitted%s\n", emitted, check ? (failed ? ", check FAILED" : ", all passed MSL_CHECK") : " (MSL_CHECK not set)");
+}
+
+/// The same frames on the software and Vulkan backends (Mesa lavapipe in CI): kernels, fusion, history, rasters
+/// with textures and blending, CRT. Skipped when no Vulkan device is available.
+void TestBackendsAgree() {
+    struct Scene { const char* name; std::function<void(FrameBuilder&, int)> record; float tolerance; float outliers; };
+    std::vector<float> texPx(16 * 16 * 4);
+    for (std::size_t i = 0; i < texPx.size(); ++i) { texPx[i] = float((i * 37) % 101) / 100.0f; }
+    std::vector<Vertex> tris;
+    for (int i = 0; i < 40; ++i) {
+        const float cx = float((i * 37) % 60) + 2.0f, cy = float((i * 23) % 44) + 2.0f, r = 3.0f + float(i % 7);
+        for (int k = 0; k < 3; ++k) {
+            const float a = float(i) * 0.7f + float(k) * 2.094f;
+            tris.push_back({cx + std::cos(a) * r, cy + std::sin(a) * r, 0.5f + 0.4f * std::cos(a), 0.5f + 0.4f * std::sin(a), 0.9f, 0.6f, 0.3f, 0.7f});
+        }
+    }
+    const std::vector<Scene> scenes = {
+        {"kernel chain (fused)", [](FrameBuilder& f, int) { RecordChain(f, Pattern(37, 29), Desc(37, 29), 1.3f); }, 2e-5f, 0.0f},
+        {"raster rgba8 alpha + nearest/linear texture", [&](FrameBuilder& f, int) {
+             Image t = f.Upload("tex", Desc(16, 16, Format::RGBA8), texPx);
+             f.Present(f.Raster("tris", Desc(64, 48, Format::RGBA8), tris, t, Blend::Alpha, {0.1f, 0.1f, 0.2f, 1.0f}, Sampler{Filter::Nearest, Filter::Linear}));
+         }, 4.0f / 255.0f, 0.03f}, // edges and nearest-texel boundaries: GPUs use fixed-point sub-pixel positions
+        {"raster rgba16f additive", [&](FrameBuilder& f, int) {
+             f.Present(f.Raster("tris", Desc(64, 48, Format::RGBA16F), tris, {}, Blend::Additive, {0, 0, 0, 1}));
+         }, 2e-3f, 0.03f},
+        {"kernel chain 2: rgba32f, pow/sin/dot3, uniforms per frame", [](FrameBuilder& f, int frame) {
+             const ImageDesc d{37, 29, Format::RGBA32F};
+             Image in = f.Upload("source", d, Pattern(37, 29));
+             Image blurH = f.Kernel("blurH", {in}, d, [](KernelContext& k) { return (k.Sample(0, -1, 0) + k.Sample(0, 0, 0) * 2.0f + k.Sample(0, 1, 0)) * 0.25f; });
+             Image bright = f.Kernel("bright", {blurH}, d, [&](KernelContext& k) { return Saturate(k.Sample(0) * k.Uniform(1.3f + 0.1f * float(frame))); });
+             Image vignette = f.Kernel("vignette", {bright, in}, d, [](KernelContext& k) {
+                 Expr p = k.Pixel();
+                 Expr uv = Combine(p.x() / p.z(), p.y() / p.w(), 0.0f, 0.0f);
+                 Expr centre = uv - k.Const(0.5f, 0.5f, 0.0f, 0.0f);
+                 Expr fall = 1.0f - Dot3(centre, centre) * 2.0f;
+                 return Mix(k.Sample(0), k.Sample(1, 1, 1), 0.25f) * Select(fall, fall, 0.0f) + Pow(Abs(Sin(p * 0.1f)), k.Const(1.5f, 1.5f, 1.5f, 1.5f)) * 0.1f;
+             });
+             f.Present(f.Kernel("warp", {vignette}, {37, 29, Format::RGBA16F}, [](KernelContext& k) {
+                 Expr p = k.Pixel();
+                 return k.SampleUV(0, Combine(p.x() / p.z(), p.y() / p.w(), 0.0f, 0.0f) * 0.9f + 0.05f);
+             }));
+         }, 2e-3f, 0.0f},
+        {"raster program: AA disc (fwidth), atan2, layered in place", [](FrameBuilder& f, int frame) {
+             auto disc = [frame](KernelContext& k) {
+                 Expr p = k.Varying(0);
+                 Expr q = Combine(p.x(), p.y(), 0.0f, 0.0f);
+                 Expr d = Sqrt(Dot3(q, q)) - k.Uniform(18.0f + float(frame));
+                 Expr coverage = Saturate(0.5f - d / Max(Fwidth(d), Expr(1e-4f)));
+                 return Combine(1.0f, 0.5f, 0.25f, coverage.x());
+             };
+             const std::vector<float> q = QuadVerts(6, 6, 58, 50, {{-26, -22, 0, 0}, {26, -22, 0, 0}, {26, 22, 0, 0}, {-26, 22, 0, 0}});
+             const std::vector<float> half = QuadVerts(32, 0, 64, 48, {{0, -24, 0, 0}, {32, -24, 0, 0}, {32, 24, 0, 0}, {0, 24, 0, 0}});
+             Image ground = f.Raster("ground", Desc(64, 48, Format::RGBA16F), {}, 0, {}, [](KernelContext&) { return Expr(0.0f); }, Blend::Opaque, {}, {0, 0, 0.5f, 1});
+             Image withDisc = f.Raster("disc", Desc(64, 48, Format::RGBA16F), q, 1, {}, disc, Blend::Alpha, ground);
+             f.Present(f.Raster("angle", Desc(64, 48, Format::RGBA16F), half, 1, {}, [](KernelContext& k) {
+                 Expr p = k.Varying(0);
+                 return Combine(Atan2(p.y(), p.x()).x() * (0.5f / 3.14159265f) + 0.5f, k.Pixel().y() / k.Pixel().w(), 0.0f, 0.3f);
+             }, Blend::Alpha, withDisc));
+         }, 2e-3f, 0.03f},
+        {"raster program: nearest + bilinear textures, additive", [&](FrameBuilder& f, int) {
+             Image t = f.Upload("tex", Desc(16, 16, Format::RGBA8), texPx);
+             Image t2 = f.Upload("tex2", Desc(8, 8, Format::RGBA32F), Pattern(8, 8));
+             const Image textures[] = {t, t2};
+             // 3 x 2 pixels per texel: texel edges between pixel centres (no nearest ties)
+             const std::vector<float> q = QuadVerts(4, 4, 52, 36, {{0, 0, 0, 0}, {1, 0, 0, 0}, {1, 1, 0, 0}, {0, 1, 0, 0}});
+             f.Present(f.Raster("sprite", Desc(64, 48, Format::RGBA16F), q, 1, textures, [](KernelContext& k) {
+                 Expr uv = k.Varying(0);
+                 return k.SampleNearest(0, uv) * 0.5f + k.SampleUV(1, uv) * k.Uniform(0.5f);
+             }, Blend::Additive, {}, {0.1f, 0, 0, 1}));
+         }, 2e-3f, 0.03f},
+        {"crt (persistence history, gathers, masks)", [](FrameBuilder& f, int frame) {
+             Image s = f.Upload("sig", {40, 30, Format::RGBA16F}, Pattern(40, 30));
+             CrtSettings cs;
+             cs.mask = CrtMask::SlotMask;
+             f.Present(Crt(f, s, {120, 90, Format::RGBA16F}, cs, float(frame) * 0.1f));
+         }, 4e-3f, 0.005f},
+        {"beam simulator (3 histories)", [](FrameBuilder& f, int frame) {
+             Image s = f.Upload("sig", {40, 30, Format::RGBA16F}, Pattern(40, 30));
+             f.Present(CrtBeamSimulator(f, s, {}, std::uint64_t(frame + 5))); // mid-sweep: earlier refreshes show the empty frame
+         }, 4e-3f, 0.005f},
+    };
+    Renderer sw(nullptr, CompileOptions{.debug = 0}, Backend::Software);
+    Renderer vk(nullptr, CompileOptions{.debug = 0}, kGpu);
+    if (vk.BackendName() == "software") {
+        std::printf("backends: GPU backend unavailable (%s), comparison skipped\n", vk.BackendError().c_str());
+        return;
+    }
+    std::printf("backends: %s vs %s\n", sw.BackendName().c_str(), vk.BackendName().c_str());
+    for (const Scene& sc : scenes) {
+        float worst = 0;
+        double mean = 0;
+        std::size_t over = 0, total = 0;
+        for (int frame = 0; frame < 4; ++frame) { // several frames: history and replay paths too
+            sc.record(sw.BeginFrame(), frame), sw.EndFrame();
+            sc.record(vk.BeginFrame(), frame), vk.EndFrame();
+            const auto& a = sw.Presented().rgba;
+            const auto& b = vk.Presented().rgba;
+            CHECK(a.size() == b.size());
+            for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+                const float d = std::fabs(a[i] - b[i]) / std::max(1.0f, std::fabs(a[i]));
+                worst = std::max(worst, d), over += d > sc.tolerance, ++total, mean += a[i];
+            }
+        }
+        std::printf("  %-44s mean %.3f, max diff %.2g, %zu of %zu values above %.2g\n", sc.name, mean / double(std::max<std::size_t>(total, 1)), worst, over, total, sc.tolerance);
+        CHECK(double(over) <= double(total) * double(sc.outliers));
+        CHECK(mean / double(std::max<std::size_t>(total, 1)) > 0.26); // not a blank (alpha-only) image
+    }
+    CHECK(VulkanValidationErrors() == 0);
+}
+
+// Frames in flight: frames without a Present or Readback are not waited for, so several run on the GPU while the CPU
+// records the next. Histories carry across them; the frame that finally presents must match the software backend.
+void TestFramesInFlight() {
+    Renderer sw(nullptr, CompileOptions{.debug = 0}, Backend::Software);
+    Renderer vk(nullptr, CompileOptions{.debug = 0}, kGpu);
+    if (vk.BackendName() == "software") { return; }
+    auto record = [](FrameBuilder& f, int frame, bool present) {
+        Image s = f.Upload("sig", {40, 30, Format::RGBA16F}, Pattern(40, 30));
+        Image out = CrtBeamSimulator(f, s, {}, std::uint64_t(frame));
+        if (present) { f.Present(out); }
+    };
+    Renderer every(nullptr, CompileOptions{.debug = 0}, Backend::Software); // presents every frame: the reference
+    for (int frame = 0; frame < 9; ++frame) {
+        const bool present = frame == 8;
+        record(sw.BeginFrame(), frame, present), sw.EndFrame();
+        record(vk.BeginFrame(), frame, present), vk.EndFrame();
+        record(every.BeginFrame(), frame, true), every.EndFrame();
+    }
+    CHECK(every.Presented().rgba == sw.Presented().rgba); // the unpresented frames still ran (their histories count)
+    const auto& a = sw.Presented().rgba;
+    const auto& b = vk.Presented().rgba;
+    CHECK(!a.empty() && a.size() == b.size());
+    float worst = 0;
+    double mean = 0;
+    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) { worst = std::max(worst, std::fabs(a[i] - b[i])), mean += a[i]; }
+    mean /= double(std::max<std::size_t>(a.size(), 1));
+    std::printf("frames in flight: 8 unwaited frames then a present, max diff %.2g (mean %.3f)\n", worst, mean);
+    CHECK(worst < 4e-3f);
+    CHECK(mean > 0.26);
+    CHECK(VulkanValidationErrors() == 0);
+}
+
+// Textures: uploaded once, read in place, re-sent only when their version changes - on both backends, which agree.
+void TestTextures() {
+    std::vector<float> art = Pattern(16, 16), edited = art, garbage(16 * 16 * 4, 7.0f);
+    for (std::size_t i = 0; i < edited.size(); i += 4) { edited[i] = 1.0f - edited[i]; }
+    const Vertex quad[] = {{4, 4, 0, 0, 1, 1, 1, 1}, {60, 4, 1, 0, 1, 1, 1, 1}, {60, 44, 1, 1, 1, 1, 1, 1},
+                           {4, 4, 0, 0, 1, 1, 1, 1}, {60, 44, 1, 1, 1, 1, 1, 1}, {4, 44, 0, 1, 1, 1, 1, 1}};
+    // version per frame, and the data passed (garbage when the version is unchanged: it must not be read)
+    struct Step { std::uint64_t version; const std::vector<float>* data; std::uint32_t expectUploads; };
+    const Step steps[] = {{0, &art, 1}, {0, &garbage, 0}, {0, &garbage, 0}, {1, &edited, 1}, {1, &garbage, 0}};
+    auto record = [&](FrameBuilder& f, const Step& st, int frame) {
+        Image tex = f.Texture("atlas", {16, 16, Format::RGBA8}, *st.data, st.version);
+        Image sprite = f.Raster("sprite", {64, 48, Format::RGBA16F}, quad, tex, Blend::Alpha, {0, 0, 0, 1});
+        Image tint = f.Kernel("tint", {tex}, {16, 16, Format::RGBA16F}, [&](KernelContext& k) { return k.Sample(0) * k.Uniform(float(frame) * 0.1f + 0.5f); });
+        f.Readback(tint);
+        f.Present(sprite);
+    };
+    auto reference = [&](FrameBuilder& f, const std::vector<float>& data, int frame) { // same frame with Upload
+        Image tex = f.Upload("atlas", {16, 16, Format::RGBA8}, data);
+        Image sprite = f.Raster("sprite", {64, 48, Format::RGBA16F}, quad, tex, Blend::Alpha, {0, 0, 0, 1});
+        Image tint = f.Kernel("tint", {tex}, {16, 16, Format::RGBA16F}, [&](KernelContext& k) { return k.Sample(0) * k.Uniform(float(frame) * 0.1f + 0.5f); });
+        f.Readback(tint);
+        f.Present(sprite);
+    };
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, backend), ref(nullptr, CompileOptions{.debug = 0}, backend); // same backend: isolates the texture path
+        if (backend == kGpu && r.BackendName() == "software") { continue; }
+        float worst = 0;
+        for (int i = 0; i < 5; ++i) {
+            record(r.BeginFrame(), steps[i], i);
+            const FrameStats st = r.EndFrame();
+            CHECK(st.texturesUploaded == steps[i].expectUploads);
+            reference(ref.BeginFrame(), steps[i].version == 0 ? art : edited, i), ref.EndFrame();
+            const auto& a = r.Presented().rgba;
+            const auto& b = ref.Presented().rgba;
+            CHECK(a.size() == b.size());
+            for (std::size_t j = 0; j < std::min(a.size(), b.size()); ++j) { worst = std::max(worst, std::fabs(a[j] - b[j])); }
+            const ImageData* ta = r.Read({0});
+            const ImageData* tb = ref.Read({0});
+            CHECK(ta && tb && ta->rgba.size() == tb->rgba.size());
+            for (std::size_t j = 0; ta && tb && j < std::min(ta->rgba.size(), tb->rgba.size()); ++j) { worst = std::max(worst, std::fabs(ta->rgba[j] - tb->rgba[j])); }
+        }
+        std::printf("textures (%s): uploads 1,0,0,1,0 as versions change; max diff vs Upload %.2g\n", r.BackendName().c_str(), worst);
+        CHECK(worst < 2e-3f);
+    }
+    CHECK(VulkanValidationErrors() == 0);
+}
+
+// ReadbackLater: no stall on Vulkan (the callback comes from a later frame), every result arrives, in order, with
+// the right frame's pixels - also the ones still in flight when the renderer is destroyed.
+void TestReadbackLater() {
+    for (Backend backend : {Backend::Software, kGpu}) {
+        std::vector<std::pair<int, float>> got; // (frame, value read)
+        int immediately = 0;
+        std::string name;
+        {
+            Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+            if (backend == kGpu && r.BackendName() == "software") { continue; }
+            name = r.BackendName();
+            for (int i = 0; i < 6; ++i) {
+                FrameBuilder& f = r.BeginFrame();
+                Image img = f.Kernel("value", {}, {8, 4, Format::RGBA32F}, [&](KernelContext& k) { return k.Uniform(float(i)); });
+                f.ReadbackLater(img, [&got, i](ImageData&& data) { got.emplace_back(i, data.rgba.empty() ? -1.0f : data.rgba[5]); });
+                const std::size_t before = got.size();
+                r.EndFrame();
+                immediately += got.size() > before && got.back().first == i;
+            }
+        } // destroyed: the frames still in flight deliver now
+        CHECK(got.size() == 6);
+        for (std::size_t j = 0; j < got.size(); ++j) { CHECK(got[j].first == int(j) && got[j].second == float(j)); }
+        std::printf("readback later (%s): 6 of 6 delivered in order, %d at their own EndFrame\n", name.c_str(), immediately);
+        if (backend == kGpu) { CHECK(immediately == 0); } // never waited
+    }
+    CHECK(VulkanValidationErrors() == 0);
+}
+
+// Raster programs on the software backend: the general Raster (fragment program in ops) reproduces the fixed
+// Raster exactly, draws anti-aliased shapes with Fwidth, and layers onto a base image (in place when possible).
+std::vector<float> QuadVerts(float x0, float y0, float x1, float y1, std::initializer_list<std::array<float, 4>> perCorner) {
+    // corners in order (x0,y0) (x1,y0) (x1,y1) (x0,y1); each carries its varyings; two triangles
+    const std::vector<std::array<float, 4>> v(perCorner);
+    const std::size_t vary = v.size() / 4;
+    const float xs[4] = {x0, x1, x1, x0}, ys[4] = {y0, y0, y1, y1};
+    std::vector<float> out;
+    for (int c : {0, 1, 2, 0, 2, 3}) {
+        out.push_back(xs[c]), out.push_back(ys[c]);
+        for (std::size_t k = 0; k < vary; ++k) { out.insert(out.end(), v[std::size_t(c) * vary + k].begin(), v[std::size_t(c) * vary + k].end()); }
+    }
+    return out;
+}
+
+
+/// Instanced rasters: corners placed by a vertex program give the same image as the CPU-expanded triangles.
+/// Scissor: draws outside the rectangle leave the target untouched, on the software rasteriser (both paths) and the GPU.
+void TestScissor() {
+    const QuadInstances q = MakeQuadInstances(150, 96.0f, 64.0f);
+    auto draw = [&](bool instanced, Backend backend) {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+        FrameBuilder& f = r.BeginFrame();
+        f.SetScissor(20, 10, 60, 40);
+        const Image img = instanced ? f.Raster("quads", Desc(96, 64, Format::RGBA16F), q.records, 12, QuadVertex, 2, {}, QuadFragment, Blend::Alpha, {}, {0.1f, 0.1f, 0.1f, 1.0f})
+                                    : f.Raster("quads", Desc(96, 64, Format::RGBA16F), q.expanded, 2, {}, QuadFragment, Blend::Alpha, {}, {0.1f, 0.1f, 0.1f, 1.0f});
+        f.ClearScissor();
+        const ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        const ImageData* data = r.Read(id);
+        return std::pair{data ? *data : ImageData{}, r.BackendName()};
+    };
+    for (int pass = 0; pass < 3; ++pass) {
+        const auto [img, name] = draw(pass != 1, pass == 2 ? kGpu : Backend::Software);
+        if (img.rgba.empty()) { CHECK(false); continue; }
+        std::size_t outsideDrawn = 0, insideDrawn = 0;
+        for (std::uint32_t y = 0; y < 64; ++y) {
+            for (std::uint32_t x = 0; x < 96; ++x) {
+                const float* px = &img.rgba[(std::size_t(y) * 96 + x) * 4];
+                const bool background = std::fabs(px[0] - 0.1f) < 2e-3f && std::fabs(px[1] - 0.1f) < 2e-3f;
+                const bool inside = x >= 20 && x < 60 && y >= 10 && y < 40;
+                (inside ? insideDrawn : outsideDrawn) += !background;
+            }
+        }
+        std::printf("scissor (%s, %s): %zu drawn inside, %zu outside\n", name.c_str(), pass == 1 ? "triangles" : "instanced", insideDrawn, outsideDrawn);
+        CHECK(outsideDrawn == 0 && insideDrawn > 100);
+    }
+}
+
+void TestInstancedRaster() {
+    const QuadInstances q = MakeQuadInstances(150, 96.0f, 64.0f);
+    auto draw = [&](bool instanced, Backend backend) {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+        FrameBuilder& f = r.BeginFrame();
+        const Image img = instanced ? f.Raster("quads", Desc(96, 64, Format::RGBA16F), q.records, 12, QuadVertex, 2, {}, QuadFragment, Blend::Alpha, {}, {0.1f, 0.1f, 0.1f, 1.0f})
+                                    : f.Raster("quads", Desc(96, 64, Format::RGBA16F), q.expanded, 2, {}, QuadFragment, Blend::Alpha, {}, {0.1f, 0.1f, 0.1f, 1.0f});
+        const ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        const ImageData* data = r.Read(id);
+        return std::pair{data ? *data : ImageData{}, r.BackendName()};
+    };
+    const auto [cpu, cpuName] = draw(false, Backend::Software);
+    const auto [inst, instName] = draw(true, Backend::Software);
+    std::printf("instanced raster: software instanced vs CPU-expanded max difference %g (%zu values)\n", MaxDiff(cpu, inst), inst.rgba.size());
+    CHECK(!cpu.rgba.empty() && MaxDiff(cpu, inst) < 1e-3f); // same vertex maths on the CPU (fused multiply-adds may round a half-float step apart)
+    float lit = 0.0f;
+    for (std::size_t i = 0; i < cpu.rgba.size(); i += 4) { lit += cpu.rgba[i] + cpu.rgba[i + 1]; }
+    CHECK(lit > 100.0f); // the quads are really there
+    const auto [gpu, gpuName] = draw(true, kGpu);
+    if (gpuName.rfind("software", 0) == 0) {
+        std::printf("instanced raster: no GPU backend here, software only\n");
+        return;
+    }
+    // GPU vertex stage vs CPU: edges may differ by a pixel (fixed-point rasterisation), interiors match.
+    std::size_t differ = 0;
+    for (std::size_t i = 0; i < cpu.rgba.size(); i += 4) {
+        bool same = true;
+        for (int c = 0; c < 4; ++c) { same = same && std::fabs(cpu.rgba[i + c] - gpu.rgba[i + c]) < 2e-3f; }
+        differ += !same;
+    }
+    std::printf("instanced raster on %s: %zu of %zu pixels differ from the CPU expansion\n", gpuName.c_str(), differ, cpu.rgba.size() / 4);
+    CHECK(gpu.rgba.size() == cpu.rgba.size() && differ * 50 < cpu.rgba.size() / 4); // < 2 %: edge pixels only
+}
+
+void TestRasterPrograms() {
+    // 1. The fixed Raster, rewritten as a program: identical pixels.
+    std::vector<float> texPx(16 * 16 * 4);
+    for (std::size_t i = 0; i < texPx.size(); ++i) { texPx[i] = float((i * 37) % 101) / 100.0f; }
+    std::vector<Vertex> tris;
+    std::vector<float> packed;
+    for (int i = 0; i < 40; ++i) {
+        const float cx = float((i * 37) % 60) + 2.0f, cy = float((i * 23) % 44) + 2.0f, r = 3.0f + float(i % 7);
+        for (int k = 0; k < 3; ++k) {
+            const float a = float(i) * 0.7f + float(k) * 2.094f;
+            const Vertex v{cx + std::cos(a) * r, cy + std::sin(a) * r, 0.5f + 0.4f * std::cos(a), 0.5f + 0.4f * std::sin(a), 0.9f, 0.6f, 0.3f, 0.7f};
+            tris.push_back(v);
+            packed.insert(packed.end(), {v.x, v.y, v.r, v.g, v.b, v.a, v.u, v.v, 0, 0});
+        }
+    }
+    ImageData fixed, programmed;
+    {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, Backend::Software);
+        FrameBuilder& f = r.BeginFrame();
+        Image t = f.Upload("tex", Desc(16, 16, Format::RGBA8), texPx);
+        f.Present(f.Raster("tris", Desc(64, 48, Format::RGBA16F), tris, t, Blend::Alpha, {0.1f, 0.1f, 0.2f, 1.0f}, Sampler{Filter::Nearest, Filter::Nearest}));
+        r.EndFrame();
+        fixed = r.Presented();
+    }
+    {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, Backend::Software);
+        FrameBuilder& f = r.BeginFrame();
+        Image t = f.Upload("tex", Desc(16, 16, Format::RGBA8), texPx);
+        const Image textures[] = {t};
+        f.Present(f.Raster("tris", Desc(64, 48, Format::RGBA16F), packed, 2, textures,
+                           [](KernelContext& k) { return k.Varying(0) * k.SampleNearest(0, k.Varying(1)); }, Blend::Alpha, {}, {0.1f, 0.1f, 0.2f, 1.0f}));
+        r.EndFrame();
+        programmed = r.Presented();
+    }
+    // Same coverage and colours; a texel-boundary pixel may pick the other texel (the fixed rasteriser steps uv
+    // incrementally, the program evaluates the plane per pixel; these triangles are centred on uv 0.5, a texel
+    // edge, so ties are common - checked one triangle at a time: same coverage, only tied texels differ).
+    std::size_t differ = 0;
+    for (std::size_t i = 0; i < fixed.rgba.size(); i += 4) {
+        bool same = true;
+        for (int c = 0; c < 4; ++c) { same = same && std::fabs(fixed.rgba[i + c] - programmed.rgba[i + c]) < 1e-3f; }
+        differ += !same;
+    }
+    std::printf("raster programs: fixed Raster as a program: %zu of %zu pixels differ (texel ties)\n", differ, fixed.rgba.size() / 4);
+    CHECK(fixed.rgba.size() == programmed.rgba.size() && differ * 100 < fixed.rgba.size() / 4); // uv 0.5 = a texel edge: ties
+
+    // 2. An anti-aliased disc (distance + Fwidth), drawn onto a base image, then a second layer drawn in place.
+    Renderer r(nullptr, CompileOptions{.debug = 0}, Backend::Software);
+    FrameBuilder& f = r.BeginFrame();
+    const float R = 20.0f;
+    auto disc = [R](KernelContext& k) {
+        Expr p = k.Varying(0);                         // pixel offset from the centre
+        Expr d = Sqrt(Dot3(Combine(p.x(), p.y(), 0.0f, 0.0f), Combine(p.x(), p.y(), 0.0f, 0.0f))) - R;
+        Expr coverage = Saturate(0.5f - d / Max(Fwidth(d), Expr(1e-4f)));
+        return Combine(1.0f, 0.5f, 0.25f, coverage.x());
+    };
+    const std::vector<float> q = QuadVerts(8, 8, 56, 56, {{-24, -24, 0, 0}, {24, -24, 0, 0}, {24, 24, 0, 0}, {-24, 24, 0, 0}});
+    Image under = f.Raster("ground", Desc(64, 64, Format::RGBA16F), {}, 0, {}, [](KernelContext&) { return Expr(0.0f); }, Blend::Opaque, {}, {0, 0, 0.5f, 1});
+    Image withDisc = f.Raster("disc", Desc(64, 64, Format::RGBA16F), q, 1, {}, disc, Blend::Alpha, under);
+    // atan2: a second layer colouring the right half by angle (in place onto withDisc)
+    const std::vector<float> half = QuadVerts(32, 0, 64, 64, {{0, -32, 0, 0}, {32, -32, 0, 0}, {32, 32, 0, 0}, {0, 32, 0, 0}});
+    Image top = f.Raster("angle", Desc(64, 64, Format::RGBA16F), half, 1, {}, [](KernelContext& k) {
+        Expr p = k.Varying(0);
+        return Combine(Atan2(p.y(), p.x()).x() * (1.0f / 3.14159265f) * 0.5f + 0.5f, 0.0f, 0.0f, 0.25f);
+    }, Blend::Alpha, withDisc);
+    f.Present(top);
+    const FrameStats st = r.EndFrame();
+    const auto& px = r.Presented().rgba;
+    auto at = [&](int x, int y, int c) { return px[(std::size_t(y) * 64 + x) * 4 + c]; };
+    CHECK(std::fabs(at(20, 32, 1) - 0.5f) < 2e-3f && std::fabs(at(20, 32, 3) - 1.0f) < 2e-3f); // inside the disc (left half): orange
+    CHECK(std::fabs(at(2, 2, 2) - 0.5f) < 2e-3f && at(2, 2, 0) == 0.0f);                    // outside: the ground
+    int soft = 0;
+    for (int y = 0; y < 64; ++y) {
+        for (int x = 0; x < 32; ++x) { soft += at(x, y, 1) > 0.02f && at(x, y, 1) < 0.48f; } // partly covered edge pixels
+    }
+    CHECK(soft > 30 && soft < 120); // a one-pixel soft rim around the left half of the circle (~63 px of arc)
+    const float right = at(60, 33, 0); // angle ~0 -> 0.5 red mixed at 25 %
+    CHECK(right > 0.1f && right < 0.2f);
+    std::printf("raster programs: AA rim %d px, %u buffers for 3 layered draws\n", soft, st.transientBuffers);
+    CHECK(st.transientBuffers == 1); // ground -> disc -> angle drawn in place in one buffer
+}
+
+// The GPU program cache round-trips through the VFS; a damaged file is ignored, never handed to the driver.
+void TestProgramCache() {
+    VirtualFileSystem files;
+    files.Mount("cache", std::make_unique<MemoryMount>());
+    auto record = [](FrameBuilder& f) {
+        Image s = f.Upload("sig", {40, 30, Format::RGBA16F}, Pattern(40, 30));
+        f.Present(Crt(f, s, {120, 90, Format::RGBA16F}, CrtSettings{}, 0.5f));
+    };
+    std::vector<float> first;
+    {
+        Renderer vk(nullptr, CompileOptions{.debug = 0}, kGpu);
+        if (vk.BackendName() == "software" || vk.BackendName().starts_with("metal")) {
+            CHECK(!vk.UseProgramCache(files)); // nothing to keep (Metal keeps its own shader cache)
+            return;
+        }
+        CHECK(vk.UseProgramCache(files));
+        record(vk.BeginFrame()), vk.EndFrame();
+        first = vk.Presented().rgba;
+    } // saved on destruction
+    const auto names = files.List(Uri("cache://gpu"));
+    CHECK(names.size() == 1);
+    const Uri file(std::string("cache://") + (names.empty() ? std::string("x") : names[0]));
+    const auto bytes = files.ReadBytes(file);
+    CHECK(bytes && bytes->size() > 24);
+    const auto t0 = std::chrono::steady_clock::now();
+    {
+        Renderer vk(nullptr, CompileOptions{.debug = 0}, kGpu);
+        vk.UseProgramCache(files);
+        record(vk.BeginFrame()), vk.EndFrame();
+        CHECK(vk.Presented().rgba == first);
+    }
+    const double warm = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (bytes) { // damage one byte of the driver's data: the hash catches it
+        ByteBuffer damaged = *bytes;
+        damaged[damaged.size() / 2] ^= std::byte{0x5a};
+        files.Write(file, damaged.data(), damaged.size());
+        Renderer vk(nullptr, CompileOptions{.debug = 0}, kGpu);
+        vk.UseProgramCache(files);
+        record(vk.BeginFrame()), vk.EndFrame();
+        CHECK(vk.Presented().rgba == first);
+    }
+    std::printf("program cache: %zu bytes, warm start + first frame %.0f ms\n", bytes ? bytes->size() : 0, warm);
+    CHECK(VulkanValidationErrors() == 0);
+}
+
+} // namespace
+
+/// Construction-time simplification: constants fold, identities disappear, one-source Combines become swizzles.
+// Mesh passes (3D) on the software backend: depth test within and across passes, culling, near-plane clipping and
+// perspective-correct varyings (checked against a ray cast).
+void TestMeshPassOn(Backend backend) {
+    // Vertex: x y z u (4 floats). Draw record: the 4x4 view-projection * model matrix (16 floats) + colour (4).
+    const KernelGraph vertex = BuildVertexProgram([](KernelContext& k) {
+        const Expr p = Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
+        const Expr clip = Combine(k.Instance(0), k.Instance(1), k.Instance(2), k.Instance(3)) * p.x() + Combine(k.Instance(4), k.Instance(5), k.Instance(6), k.Instance(7)) * p.y() +
+               Combine(k.Instance(8), k.Instance(9), k.Instance(10), k.Instance(11)) * p.z() + Combine(k.Instance(12), k.Instance(13), k.Instance(14), k.Instance(15));
+        const Expr colour = Combine(k.Instance(16), k.Instance(17), k.Instance(18), k.Instance(19));
+        return VertexOutput{clip, {colour, Combine(k.Attribute(3), 0.0f, 0.0f, 1.0f)}};
+    }, 2);
+    const KernelGraph colourFrag = BuildProgram([](KernelContext& k) { return k.Varying(0); }, 0);
+    const KernelGraph uFrag = BuildProgram([](KernelContext& k) { return k.Varying(1); }, 0);
+    const Mat4 proj = Mat4::Perspective(1.2f, 1.0f, 0.5f, 50.0f);
+    auto record = [&](const Mat4& m, std::array<float, 4> colour) {
+        std::vector<float> r(m.Data(), m.Data() + 16);
+        r.insert(r.end(), colour.begin(), colour.end());
+        return r;
+    };
+    // A quad in the plane z = depth (facing +z, counter-clockwise), half size s, u from 0 (left) to 1 (right).
+    auto quad = [](float depth, float s) {
+        return std::vector<float>{-s, -s, depth, 0, s, -s, depth, 1, s, s, depth, 1, -s, -s, depth, 0, s, s, depth, 1, -s, s, depth, 0};
+    };
+    const std::vector<float> nearQuad = quad(-2.0f, 0.5f), farQuad = quad(-4.0f, 4.0f);
+    const std::vector<float> redRec = record(proj, {1, 0, 0, 1}), greenRec = record(proj, {0, 1, 0, 1});
+    auto centre = [](const ImageData& img) { return &img.rgba[(std::size_t(32) * 64 + 32) * 4]; };
+    std::string name;
+    auto render = [&](auto&& build) {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+        FrameBuilder& f = r.BeginFrame();
+        const Image img = build(f);
+        const ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        const ImageData* data = r.Read(id);
+        name = r.BackendName();
+        return data ? *data : ImageData{};
+    };
+    // 1. One pass, near quad drawn first, far quad second: the depth test keeps the near one.
+    const ImageData one = render([&](FrameBuilder& f) {
+        const MeshDraw draws[2] = {{1, 0, nearQuad, 0, 0, redRec}, {2, 0, farQuad, 0, 0, greenRec}};
+        MeshPass p{.vertexFloats = 4, .instanceFloats = 20, .vertex = &vertex, .varyings = 2, .fragment = &colourFrag, .draws = draws, .clear = {0, 0, 1, 1}};
+        return f.RasterMeshes("scene", Desc(64, 64, Format::RGBA32F), p);
+    });
+    CHECK(!one.rgba.empty() && centre(one)[0] == 1.0f && centre(one)[1] == 0.0f);
+    CHECK(one.rgba[0] == 0.0f && one.rgba[1] == 1.0f); // corner: the big far quad
+    // 1b. ClipIfNegative (alpha test): the near quad drops its left half (u < 0.5) - no colour and no depth, so the
+    //     far quad drawn after it (second pass, same depth buffer, no clip) shows there; its right half still wins.
+    const KernelGraph clipFrag = BuildProgram([](KernelContext& k) { return ClipIfNegative(k.Varying(1).x() - 0.5f, k.Varying(0)); }, 0);
+    const ImageData clipped = render([&](FrameBuilder& f) {
+        const MeshDraw a[1] = {{1, 0, nearQuad, 0, 0, redRec}}, b[1] = {{2, 0, farQuad, 0, 0, greenRec}};
+        MeshPass p{.vertexFloats = 4, .instanceFloats = 20, .vertex = &vertex, .varyings = 2, .fragment = &clipFrag, .draws = a, .clear = {0, 0, 1, 1}, .depth = "clipv"};
+        const Image first = f.RasterMeshes("clip", Desc(64, 64, Format::RGBA32F), p);
+        p.fragment = &colourFrag, p.draws = b, p.base = first, p.clearDepth = false;
+        return f.RasterMeshes("behind", Desc(64, 64, Format::RGBA32F), p);
+    });
+    auto at = [](const ImageData& img, int x, int y) { return &img.rgba[(std::size_t(y) * 64 + std::size_t(x)) * 4]; };
+    CHECK(!clipped.rgba.empty() && at(clipped, 25, 32)[1] == 1.0f && at(clipped, 25, 32)[0] == 0.0f); // dropped: far quad
+    CHECK(!clipped.rgba.empty() && at(clipped, 39, 32)[0] == 1.0f && at(clipped, 39, 32)[1] == 0.0f); // kept: near quad
+    // 2. Two passes sharing the depth buffer: the far quad in the second pass stays behind.
+    const ImageData two = render([&](FrameBuilder& f) {
+        const MeshDraw a[1] = {{1, 0, nearQuad, 0, 0, redRec}}, b[1] = {{2, 0, farQuad, 0, 0, greenRec}};
+        MeshPass p{.vertexFloats = 4, .instanceFloats = 20, .vertex = &vertex, .varyings = 2, .fragment = &colourFrag, .draws = a, .clear = {0, 0, 1, 1}, .depth = "view"};
+        const Image first = f.RasterMeshes("near", Desc(64, 64, Format::RGBA32F), p);
+        p.draws = b, p.base = first, p.clearDepth = false;
+        return f.RasterMeshes("far", Desc(64, 64, Format::RGBA32F), p);
+    });
+    CHECK(!two.rgba.empty() && centre(two)[0] == 1.0f && two.rgba[1] == 1.0f);
+    // 3. Back faces are culled: the same quad wound clockwise is invisible (Cull::None draws it).
+    std::vector<float> backQuad = nearQuad;
+    for (std::size_t t = 0; t < 2; ++t) { std::swap_ranges(backQuad.begin() + std::ptrdiff_t(t * 12 + 4), backQuad.begin() + std::ptrdiff_t(t * 12 + 8), backQuad.begin() + std::ptrdiff_t(t * 12 + 8)); }
+    for (Cull cull : {Cull::Back, Cull::None}) {
+        const ImageData img = render([&](FrameBuilder& f) {
+            const MeshDraw d[1] = {{3, 0, backQuad, 0, 0, redRec}};
+            MeshPass p{.vertexFloats = 4, .instanceFloats = 20, .vertex = &vertex, .varyings = 2, .fragment = &colourFrag, .draws = d, .clear = {0, 0, 1, 1}, .cull = cull};
+            return f.RasterMeshes("cull", Desc(64, 64, Format::RGBA32F), p);
+        });
+        CHECK(!img.rgba.empty() && centre(img)[0] == (cull == Cull::None ? 1.0f : 0.0f));
+    }
+    // 3b. A vertex program that flips y (as views drawn into textures do) culls the other side: Front.
+    const KernelGraph flipped = BuildVertexProgram([](KernelContext& k) {
+        const Expr p = Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
+        const Expr clip = Combine(k.Instance(0), k.Instance(1), k.Instance(2), k.Instance(3)) * p.x() + Combine(k.Instance(4), k.Instance(5), k.Instance(6), k.Instance(7)) * p.y() +
+                          Combine(k.Instance(8), k.Instance(9), k.Instance(10), k.Instance(11)) * p.z() + Combine(k.Instance(12), k.Instance(13), k.Instance(14), k.Instance(15));
+        return VertexOutput{Combine(clip.x(), -clip.y(), clip.z(), clip.w()), {Combine(k.Instance(16), k.Instance(17), k.Instance(18), k.Instance(19)), 0.0f}};
+    }, 2);
+    for (Cull cull : {Cull::Front, Cull::Back}) {
+        const ImageData img = render([&](FrameBuilder& f) {
+            const MeshDraw d[1] = {{1, 0, nearQuad, 0, 0, redRec}};
+            MeshPass p{.vertexFloats = 4, .instanceFloats = 20, .vertex = &flipped, .varyings = 2, .fragment = &colourFrag, .draws = d, .clear = {0, 0, 1, 1}, .depth = "v", .cull = cull};
+            return f.RasterMeshes("flipped", Desc(64, 64, Format::RGBA16F), p);
+        });
+        CHECK(!img.rgba.empty() && centre(img)[0] == (cull == Cull::Front ? 1.0f : 0.0f));
+    }
+    // 3d. Kept meshes across frames (one renderer): drawn again unchanged, replaced when the version changes.
+    {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+        auto frame = [&](std::uint64_t version, const std::vector<float>& verts) {
+            FrameBuilder& f = r.BeginFrame();
+            const MeshDraw d[2] = {{7, version, verts, 0, 0, redRec}, {0, 0, farQuad, 0, 0, greenRec}};
+            MeshPass p{.vertexFloats = 4, .instanceFloats = 20, .vertex = &vertex, .varyings = 2, .fragment = &colourFrag, .draws = d, .clear = {0, 0, 1, 1}, .cull = Cull::Back};
+            const ReadbackId id = f.Readback(f.RasterMeshes("kept", Desc(64, 64, Format::RGBA32F), p));
+            r.EndFrame();
+            const ImageData* img = r.Read(id);
+            return img && !img->rgba.empty() ? centre(*img)[0] : -1.0f;
+        };
+        const float a = frame(0, nearQuad), b = frame(0, nearQuad), c = frame(1, backQuad), e = frame(1, backQuad);
+        std::printf("mesh pass (%s) kept meshes: %g %g %g %g\n", name.c_str(), a, b, c, e);
+        CHECK(a == 1.0f && b == 1.0f && c == 0.0f && e == 0.0f);
+    }
+    // 3c. Wide records and vertices (as the render module's 3D: 16 floats per vertex, 64 per draw), two draws.
+    {
+        const KernelGraph wide = BuildVertexProgram([](KernelContext& k) {
+            auto col = [&](int c) { return Combine(k.Instance(16 + c * 4), k.Instance(17 + c * 4), k.Instance(18 + c * 4), k.Instance(19 + c * 4)); };
+            const Expr p = Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
+            const Expr clip = col(0) * p.x() + col(1) * p.y() + col(2) * p.z() + col(3);
+            return VertexOutput{clip, {Combine(k.Instance(48), k.Instance(49), k.Instance(50), k.Instance(51)), k.Attribute(15)}};
+        }, 2);
+        auto widen = [](const std::vector<float>& q) {
+            std::vector<float> out;
+            for (std::size_t v = 0; v + 3 < q.size(); v += 4) {
+                out.insert(out.end(), {q[v], q[v + 1], q[v + 2]});
+                out.insert(out.end(), 13, 0.5f);
+            }
+            return out;
+        };
+        const std::vector<float> a = widen(nearQuad), b = widen(farQuad);
+        std::vector<float> ra(64, 0.0f), rb(64, 0.0f);
+        std::copy(proj.Data(), proj.Data() + 16, ra.begin() + 16), std::copy(proj.Data(), proj.Data() + 16, rb.begin() + 16);
+        ra[48] = 1, ra[51] = 1, rb[49] = 1, rb[51] = 1;
+        const ImageData img = render([&](FrameBuilder& f) {
+            const MeshDraw d[2] = {{1, 0, a, 0, 0, ra}, {2, 0, b, 0, 0, rb}};
+            MeshPass p{.vertexFloats = 16, .instanceFloats = 64, .vertex = &wide, .varyings = 2, .fragment = &colourFrag, .draws = d, .clear = {0, 0, 1, 1}};
+            return f.RasterMeshes("wide", Desc(64, 64, Format::RGBA32F), p);
+        });
+        std::printf("mesh pass (%s) wide: centre %g %g corner %g %g\n", name.c_str(), centre(img)[0], centre(img)[1], img.rgba[0], img.rgba[1]);
+        CHECK(!img.rgba.empty() && centre(img)[0] == 1.0f && img.rgba[1] == 1.0f);
+    }
+    // 4. Perspective-correct u on a floor receding from z = -1 to z = -21, and near clipping (the floor reaches
+    //    behind the camera): the value at each pixel matches the ray hit's u.
+    const std::vector<float> floor = {-3, -1, 1, 0, 3, -1, 1, 0, 3, -1, -21, 1, -3, -1, 1, 0, 3, -1, -21, 1, -3, -1, -21, 1};
+    const ImageData uImg = render([&](FrameBuilder& f) {
+        const MeshDraw d[1] = {{4, 0, floor, 0, 0, redRec}};
+        MeshPass p{.vertexFloats = 4, .instanceFloats = 20, .vertex = &vertex, .varyings = 2, .fragment = &uFrag, .draws = d, .clear = {-1, 0, 0, 1}, .cull = Cull::None};
+        return f.RasterMeshes("floor", Desc(64, 64, Format::RGBA32F), p);
+    });
+    float worst = 0.0f;
+    int samples = 0;
+    const Mat4 inv = proj.Inverse();
+    for (int y = 1; y < 30; y += 3) {
+        const float ndcY = (float(y) + 0.5f) / 64.0f * 2.0f - 1.0f;
+        const Vec4 far = inv * Vec4{0.0f, ndcY, 1.0f, 1.0f};
+        const Vec3 dir = (far.Xyz() / far.w).Normalized();
+        if (dir.y >= -1e-4f) { continue; }
+        const float t = -1.0f / dir.y; // hit the plane y = -1
+        const float z = dir.z * t;
+        if (z > 1.0f || z < -21.0f) { continue; }
+        const float expected = (1.0f - z) / 22.0f;
+        const float got = uImg.rgba[(std::size_t(y) * 64 + 32) * 4];
+        worst = std::max(worst, std::fabs(got - expected));
+        ++samples;
+    }
+    std::printf("mesh pass (%s): depth, shared depth, culling, clip (alpha test) OK; perspective-correct u worst error %.4f over %d rows\n", name.c_str(), worst, samples);
+    CHECK(samples > 3 && worst < 0.01f);
+}
+
+void TestMeshPass() {
+    if (const char* val = std::getenv("SPIRV_VAL")) { // the mesh vertex stage through spirv-val
+        const KernelGraph vertex = BuildVertexProgram([](KernelContext& k) {
+            return VertexOutput{Combine(k.Attribute(0), k.Attribute(1), k.Instance(0), 1.0f), {k.Attribute(2)}};
+        }, 1);
+        const KernelGraph frag = BuildProgram([](KernelContext& k) { return k.Varying(0); }, 0);
+        const RasterSpirv spirv = EmitRasterSpirv(frag, {}, 1, &vertex, true);
+        for (const auto& [name, words] : {std::pair{"vs", &spirv.vertex}, std::pair{"fs", &spirv.fragment}}) {
+            const std::string path = std::string("/tmp/mesh_") + name + ".spv";
+            std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(words->data()), std::streamsize(words->size() * 4));
+            const std::string cmd = std::string(val) + " --target-env vulkan1.3 " + path;
+            CHECK(std::system(cmd.c_str()) == 0);
+        }
+    }
+    TestMeshPassOn(Backend::Software);
+    TestMeshPassOn(kGpu); // Vulkan (lavapipe here), or software again where there is no GPU backend
+}
+
+void TestSimplify() {
+    KernelGraph g;
+    std::vector<std::array<float, 4>> u;
+    KernelContext k(g, u);
+    Expr p = k.Pixel();
+    auto same = [](Expr x, Expr y) { return x.graph == y.graph && x.id == y.id; };
+    CHECK(same((p * 1.0f + 0.0f - 0.0f) / 1.0f, p));
+    CHECK(same(-(-p), p) && same(Min(p, p), p) && same(Mix(p, p * 2.0f, 0.0f), p) && same(Select(k.Const(1, 1, 1, 1), p, p * 3.0f), p));
+    CHECK(same(Combine(p.x(), p.y(), p.z(), p.w()), p));
+    Expr yx = Combine(p.y(), p.x(), p.x(), p.x());
+    CHECK(g.Nodes()[yx.id].op == Op::Swizzle && g.Nodes()[yx.id].a == p.id);
+    CHECK(same(p.Swz(2, 1, 0, 3).Swz(2, 1, 0, 3), p));
+    Expr c = k.Const(1, 2, 3, 4) * 2.0f + k.Const(1, 1, 1, 1);
+    CHECK(g.Nodes()[c.id].op == Op::Const && g.Nodes()[c.id].value == (std::array<float, 4>{3, 5, 7, 9}));
+    CHECK(g.Nodes()[Dot3(k.Const(1, 2, 3, 0), k.Const(1, 1, 1, 0)).id].value[3] == 6.0f);
+    CHECK(g.Nodes()[Fwidth(k.Const(1, 2, 3, 4)).id].value[0] == 0.0f);
+    CHECK(g.Nodes()[(p * 0.0f).id].op == Op::Mul); // x*0 kept (NaN / inf)
+}
+
+
+#if defined(__linux__)
+#define VK_NO_PROTOTYPES
+#include <dlfcn.h>
+#include <vulkan/vulkan.h>
+/// FrameBuilder::Export (VR eyes on Vulkan): a frame's image copied into a VkImage this test owns (as an OpenXR
+/// swapchain image would be), then read back with plain Vulkan: the colour must arrive, sRGB-encoded, upright.
+static void TestExport() {
+    Renderer r(nullptr, {}, Backend::Vulkan);
+    const NativeGraphics g = r.Native();
+    if (g.api != NativeGraphics::Api::Vulkan) { std::printf("export: no Vulkan here (skipped)\n"); return; }
+    void* lib = dlopen("libvulkan.so.1", RTLD_NOW);
+    auto gipa = lib ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(lib, "vkGetInstanceProcAddr")) : nullptr;
+    if (!gipa) { std::printf("export: no Vulkan loader (skipped)\n"); return; }
+    const VkInstance instance = reinterpret_cast<VkInstance>(static_cast<std::uintptr_t>(g.instance));
+    const VkDevice device = reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(g.device));
+    const VkPhysicalDevice physical = reinterpret_cast<VkPhysicalDevice>(static_cast<std::uintptr_t>(g.physicalDevice));
+    auto gdpa = reinterpret_cast<PFN_vkGetDeviceProcAddr>(gipa(instance, "vkGetDeviceProcAddr"));
+#define VKF(name) auto name = reinterpret_cast<PFN_##name>(gdpa(device, #name))
+    VKF(vkCreateImage); VKF(vkGetImageMemoryRequirements); VKF(vkAllocateMemory); VKF(vkBindImageMemory); VKF(vkCreateBuffer);
+    VKF(vkGetBufferMemoryRequirements); VKF(vkBindBufferMemory); VKF(vkMapMemory); VKF(vkCreateCommandPool); VKF(vkAllocateCommandBuffers);
+    VKF(vkBeginCommandBuffer); VKF(vkEndCommandBuffer); VKF(vkCmdCopyImageToBuffer); VKF(vkCmdPipelineBarrier); VKF(vkGetDeviceQueue);
+    VKF(vkQueueSubmit); VKF(vkQueueWaitIdle); VKF(vkDeviceWaitIdle); VKF(vkDestroyImage); VKF(vkDestroyBuffer); VKF(vkFreeMemory); VKF(vkDestroyCommandPool);
+#undef VKF
+    auto memProps = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(gipa(instance, "vkGetPhysicalDeviceMemoryProperties"));
+    VkPhysicalDeviceMemoryProperties mp{};
+    memProps(physical, &mp);
+    auto memoryType = [&](std::uint32_t bits, VkMemoryPropertyFlags want) {
+        for (std::uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
+            if ((bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & want) == want) { return i; }
+        }
+        return 0u;
+    };
+    constexpr std::uint32_t W = 32, H = 16;
+    VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ii.imageType = VK_IMAGE_TYPE_2D, ii.format = VK_FORMAT_R8G8B8A8_SRGB, ii.extent = {W, H, 1}, ii.mipLevels = 1, ii.arrayLayers = 1;
+    ii.samples = VK_SAMPLE_COUNT_1_BIT, ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ii.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    VkImage image{};
+    vkCreateImage(device, &ii, nullptr, &image);
+    VkMemoryRequirements req{};
+    vkGetImageMemoryRequirements(device, image, &req);
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize = req.size, ai.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    VkDeviceMemory imageMemory{};
+    vkAllocateMemory(device, &ai, nullptr, &imageMemory);
+    vkBindImageMemory(device, image, imageMemory, 0);
+
+    // The frame: top half 0.5 grey (linear -> sRGB 188), bottom half black; exported into the image.
+    FrameBuilder& f = r.BeginFrame();
+    std::vector<float> pixels(std::size_t(W) * H * 4, 0.0f);
+    for (std::uint32_t y = 0; y < H / 2; ++y) {
+        for (std::uint32_t x = 0; x < W; ++x) { for (int c = 0; c < 4; ++c) { pixels[(std::size_t(y) * W + x) * 4 + std::size_t(c)] = c == 3 ? 1.0f : 0.5f; } }
+    }
+    const Image src = f.Upload("eye", Desc(W, H, Format::RGBA16F), pixels);
+    NativeImageTarget target;
+    target.image = reinterpret_cast<std::uintptr_t>(image), target.width = W, target.height = H;
+    target.layoutAfter = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL; // for our readback (OpenXR: COLOR_ATTACHMENT_OPTIMAL)
+    f.Export(src, target);
+    f.Present(src);
+    r.EndFrame();
+    vkDeviceWaitIdle(device);
+
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bi.size = std::size_t(W) * H * 4, bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    VkBuffer buffer{};
+    vkCreateBuffer(device, &bi, nullptr, &buffer);
+    vkGetBufferMemoryRequirements(device, buffer, &req);
+    ai.allocationSize = req.size, ai.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VkDeviceMemory bufferMemory{};
+    vkAllocateMemory(device, &ai, nullptr, &bufferMemory);
+    vkBindBufferMemory(device, buffer, bufferMemory, 0);
+    VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pi.queueFamilyIndex = g.queueFamily;
+    VkCommandPool pool{};
+    vkCreateCommandPool(device, &pi, nullptr, &pool);
+    VkCommandBufferAllocateInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    ci.commandPool = pool, ci.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, ci.commandBufferCount = 1;
+    VkCommandBuffer cmd{};
+    vkAllocateCommandBuffers(device, &ci, &cmd);
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    vkBeginCommandBuffer(cmd, &begin);
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, region.imageExtent = {W, H, 1};
+    vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
+    vkEndCommandBuffer(cmd);
+    VkQueue queue{};
+    vkGetDeviceQueue(device, g.queueFamily, g.queueIndex, &queue);
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount = 1, submit.pCommandBuffers = &cmd;
+    vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE);
+    vkQueueWaitIdle(queue);
+    void* mapped = nullptr;
+    vkMapMemory(device, bufferMemory, 0, VK_WHOLE_SIZE, 0, &mapped);
+    const auto* px = static_cast<const std::uint8_t*>(mapped);
+    const std::uint8_t top = px[(2 * W + 3) * 4], bottom = px[((H - 2) * W + 3) * 4];
+    std::printf("export (vulkan): top %u (want ~188: 0.5 sRGB-encoded), bottom %u (want 0)\n", top, bottom);
+    CHECK(top > 180 && top < 195 && bottom < 3);
+    vkDestroyCommandPool(device, pool, nullptr);
+    vkDestroyBuffer(device, buffer, nullptr), vkFreeMemory(device, bufferMemory, nullptr);
+    vkDestroyImage(device, image, nullptr), vkFreeMemory(device, imageMemory, nullptr);
+}
+#else
+static void TestExport() {}
+#endif
+
+int main() {
+    TestExport();
+    TestMeshPass();
+    TestSimplify();
+    TestScissor();
+#if !defined(_WIN32)
+    setenv("MACRO_METAL_FAST_MATH", "0", 1); // exact maths: compared with the software backend (MetalBackend.cpp)
+#endif
+    TestFusionEquivalence();
+    TestBudgetAndGather();
+    TestAliasing();
+    TestReplayAndSkip();
+    TestHistory();
+    TestHistoryStoreSurvivesAliasing();
+    TestRasterAndReadback();
+    TestFormatsRound();
+    TestThreads();
+    TestFastMath();
+    TestTopLeftRule();
+    TestRectFastPath();
+    TestInterpreterReference();
+    TestPngRoundTrip();
+    TestSlangCompiles();
+    TestSpirvEmitter();
+    TestMslEmitter();
+    TestBackendsAgree();
+    TestFramesInFlight();
+    TestProgramCache();
+    TestTextures();
+    TestReadbackLater();
+    TestRasterPrograms();
+    TestInstancedRaster();
+    if (g_failures == 0) { std::printf("all gfx tests passed\n"); }
+    return g_failures == 0 ? 0 : 1;
+}

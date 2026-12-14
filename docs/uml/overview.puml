@@ -1,0 +1,316 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+left to right direction
+title MacroEngine - architecture overview (interfaces, backends, modules)
+package "core" {
+interface IMount <<interface>> {
+}
+class DirectoryMount <<backend>> {
+}
+class MemoryMount <<backend>> {
+}
+class VirtualFileSystem {
+}
+interface IAssetLoader <<interface>> {
+}
+class AssetManager {
+}
+interface IVoiceMixer <<interface>> {
+}
+class World {
+}
+class DataChannels {
+}
+class EventBus {
+}
+interface IJobSystem <<interface>> {
+}
+class InlineJobSystem <<backend>> {
+}
+interface ILogSink <<interface>> {
+}
+class Logger {
+}
+class ConsoleLogSink <<backend>> {
+}
+class FileLogSink <<backend>> {
+}
+class SystemScheduler {
+}
+class ServiceRegistry {
+}
+class EngineContext <<struct>> {
+}
+interface IModule <<interface>> {
+}
+class GameModuleApi <<struct>> {
+}
+interface IGraphicsContext <<interface>> {
+}
+class ThreadPoolJobSystem <<backend>> {
+}
+class WebJobSystem <<backend>> {
+}
+note bottom of WebJobSystem : WebAssembly threads build only
+}
+package "runtime" {
+class GameModuleHost {
+}
+class Engine {
+}
+}
+package "platform" {
+interface IWindow <<interface>> {
+}
+class PlatformModule {
+}
+class WebGLContext <<backend>> {
+}
+class WebWindow <<backend>> {
+}
+class RgfwGLContext <<backend>> {
+}
+class RgfwWindow <<backend>> {
+}
+}
+package "render" {
+interface IRenderDevice <<interface>> {
+}
+class NullRenderDevice <<backend>> {
+}
+interface IRenderer2D <<interface>> {
+}
+class BatchRenderer2D <<backend>> {
+}
+class RenderModule {
+}
+interface IViewports <<interface>> {
+}
+class SplitScreenViewports <<planned backend>> {
+}
+class TextureLoader <<backend>> {
+}
+class GLRenderDevice <<backend>> {
+}
+}
+package "audio" {
+interface ISoundEffect <<interface>> {
+}
+interface IMusicTrack <<interface>> {
+}
+interface ISynthVoice <<interface>> {
+}
+interface IAudioDevice <<interface>> {
+}
+class AudioModule {
+}
+class AudioDeviceVoiceMixer <<planned backend>> {
+}
+class NullAudioDevice <<backend>> {
+}
+class SoundClipLoader <<backend>> {
+}
+class MusicClipLoader <<backend>> {
+}
+class MaSoundEffect <<backend>> {
+}
+class MaMusicTrack <<backend>> {
+}
+class MaSynthVoice <<backend>> {
+}
+class MiniaudioDevice <<backend>> {
+}
+}
+package "physics" {
+interface IPhysicsWorld <<interface>> {
+}
+class PhysicsModule {
+}
+class Box2DPhysicsWorld <<backend>> {
+}
+}
+package "input" {
+interface IGamepadBackend <<interface>> {
+}
+class NullGamepadBackend <<backend>> {
+}
+interface IInput <<interface>> {
+}
+class InputModule {
+}
+interface ILocalPlayers <<interface>> {
+}
+class LocalPlayerInput <<planned backend>> {
+}
+class WebGamepadBackend <<backend>> {
+}
+class MinigamepadBackend <<backend>> {
+}
+class GameControllerBackend <<backend>> {
+}
+note bottom of GameControllerBackend : macOS only (Objective-C++)
+}
+package "net" {
+interface INetTransport <<interface>> {
+}
+class LoopbackTransport <<planned backend>> {
+}
+class EnetTransport <<planned backend>> {
+}
+class WebSocketTransport <<planned backend>> {
+}
+class WebRtcTransport <<planned backend>> {
+}
+interface IReplicator <<interface>> {
+}
+class EcsReplicator <<planned backend>> {
+}
+interface ISession <<interface>> {
+}
+class NetSession <<planned backend>> {
+}
+}
+package "spatial_audio" {
+interface IAttenuationModel <<interface>> {
+}
+interface IOcclusionQuery <<interface>> {
+}
+interface IPanner <<interface>> {
+}
+interface IAudioEffect <<interface>> {
+}
+interface ISpatialAudio <<interface>> {
+}
+class InverseDistanceAttenuation <<planned backend>> {
+}
+class LinearAttenuation <<planned backend>> {
+}
+class StereoPanner <<planned backend>> {
+}
+class HrtfPanner <<planned backend>> {
+}
+class RayCastOcclusion <<planned backend>> {
+}
+class ReverbEffect <<planned backend>> {
+}
+class SpatialAudioModule <<planned backend>> {
+}
+}
+DirectoryMount ..|> IMount
+MemoryMount ..|> IMount
+VirtualFileSystem "1" *-- "*" IMount : m_mounts
+AssetManager o-- "1" VirtualFileSystem : m_vfs
+AssetManager o-- "1" Logger : m_logger
+AssetManager "1" *-- "*" IAssetLoader : m_loaders
+InlineJobSystem ..|> IJobSystem
+Logger "1" *-- "*" ILogSink : m_sinks
+ConsoleLogSink ..|> ILogSink
+FileLogSink ..|> ILogSink
+EngineContext o-- "1" World : world
+EngineContext o-- "1" EventBus : events
+EngineContext o-- "1" SystemScheduler : scheduler
+EngineContext o-- "1" ServiceRegistry : services
+EngineContext o-- "1" VirtualFileSystem : files
+EngineContext o-- "1" AssetManager : assets
+EngineContext o-- "1" DataChannels : channels
+EngineContext o-- "1" Logger : log
+EngineContext o-- "1" IJobSystem : jobs
+GameModuleHost o-- "1" GameModuleApi : m_staticApi
+Engine "1" *-- "1" IJobSystem : m_jobs
+Engine "1" *-- "1" Logger : m_logger
+Engine "1" *-- "1" World : m_world
+Engine "1" *-- "1" EventBus : m_events
+Engine "1" *-- "1" SystemScheduler : m_scheduler
+Engine "1" *-- "1" ServiceRegistry : m_services
+Engine "1" *-- "1" VirtualFileSystem : m_files
+Engine "1" *-- "1" AssetManager : m_assets
+Engine "1" *-- "1" DataChannels : m_channels
+Engine "1" *-- "1" EngineContext : m_ctx
+Engine "1" *-- "*" IModule : m_modules
+Engine "1" *-- "1" GameModuleHost : m_game
+PlatformModule ..|> IModule
+PlatformModule "1" *-- "1" IWindow : m_window
+NullRenderDevice ..|> IRenderDevice
+BatchRenderer2D ..|> IRenderer2D
+BatchRenderer2D o-- "1" IRenderDevice : m_device
+RenderModule ..|> IModule
+RenderModule "1" *-- "1" IRenderDevice : m_device
+RenderModule "1" *-- "1" BatchRenderer2D : m_renderer
+RenderModule o-- "1" IGraphicsContext : m_context
+SplitScreenViewports ..|> IViewports
+AudioModule ..|> IModule
+AudioModule "1" *-- "1" IAudioDevice : m_device
+AudioDeviceVoiceMixer ..|> IVoiceMixer
+AudioDeviceVoiceMixer o-- "1" IAudioDevice : m_device
+NullAudioDevice ..|> IAudioDevice
+PhysicsModule ..|> IModule
+PhysicsModule "1" *-- "1" IPhysicsWorld : m_world
+NullGamepadBackend ..|> IGamepadBackend
+InputModule ..|> IModule
+InputModule ..|> IInput
+InputModule "1" *-- "1" IGamepadBackend : m_gamepadBackend
+LocalPlayerInput ..|> ILocalPlayers
+LoopbackTransport ..|> INetTransport
+EnetTransport ..|> INetTransport
+WebSocketTransport ..|> INetTransport
+WebRtcTransport ..|> INetTransport
+EcsReplicator ..|> IReplicator
+EcsReplicator o-- "1" World : m_world
+EcsReplicator o-- "1" INetTransport : m_transport
+NetSession ..|> ISession
+NetSession o-- "1" INetTransport : m_transport
+InverseDistanceAttenuation ..|> IAttenuationModel
+LinearAttenuation ..|> IAttenuationModel
+StereoPanner ..|> IPanner
+HrtfPanner ..|> IPanner
+RayCastOcclusion ..|> IOcclusionQuery
+ReverbEffect ..|> IAudioEffect
+SpatialAudioModule ..|> ISpatialAudio
+SpatialAudioModule o-- "1" IVoiceMixer : m_mixer
+SpatialAudioModule "1" *-- "1" IAttenuationModel : m_attenuation
+SpatialAudioModule "1" *-- "1" IPanner : m_panner
+SpatialAudioModule o-- "1" IOcclusionQuery : m_occlusion
+WebGLContext ..|> IGraphicsContext
+WebWindow ..|> IWindow
+WebWindow "1" *-- "1" WebGLContext : m_context
+RgfwGLContext ..|> IGraphicsContext
+RgfwWindow ..|> IWindow
+RgfwWindow "1" *-- "1" RgfwGLContext : m_context
+TextureLoader ..|> IAssetLoader
+TextureLoader o-- "1" IRenderDevice : m_device
+GLRenderDevice ..|> IRenderDevice
+SoundClipLoader ..|> IAssetLoader
+SoundClipLoader o-- "1" IAudioDevice : m_device
+MusicClipLoader ..|> IAssetLoader
+MusicClipLoader o-- "1" IAudioDevice : m_device
+MaSoundEffect ..|> ISoundEffect
+MaMusicTrack ..|> IMusicTrack
+MaSynthVoice ..|> ISynthVoice
+MiniaudioDevice ..|> IAudioDevice
+Box2DPhysicsWorld ..|> IPhysicsWorld
+Box2DPhysicsWorld o-- "1" IJobSystem : m_jobs
+WebGamepadBackend ..|> IGamepadBackend
+MinigamepadBackend ..|> IGamepadBackend
+ThreadPoolJobSystem ..|> IJobSystem
+GameControllerBackend ..|> IGamepadBackend
+WebJobSystem ..|> IJobSystem
+@enduml

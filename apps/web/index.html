@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turbo Racers - MacroEngine (WebAssembly)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; overflow: hidden; font-family: sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  #status { position: fixed; left: 12px; bottom: 10px; color: #aaa; font-size: 12px; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0"></canvas>
+<div id="status">Loading...</div>
+<script src="macro_webgpu.js"></script>
+<script src="macro_web.js"></script>
+<script>
+  const status = document.getElementById("status");
+  const q = new URLSearchParams(location.search);
+  const seed = Number(q.get("seed")) || 0;
+  // Race settings for the game (?cars=6&laps=3&neural=2) -> its "game.config" channel.
+  const config = [Number(q.get("cars")) || 6, Number(q.get("laps")) || 3, 0, 1, q.has("neural") ? Number(q.get("neural")) : -1];
+  // ?threads=N: worker threads (0 = single-threaded; default: one per core). Threads need a cross-origin
+  // isolated page (tools/serve_web.py sends the headers); otherwise the single-threaded build is used.
+  const threads = q.has("threads") ? Number(q.get("threads")) : -1;
+  // ?renderer=webgl|webgpu (default: WebGPU when the browser has it).
+  const renderer = q.get("renderer") || "auto";
+  // ?scale=0.5: render resolution relative to the screen's pixels (0.25 .. 1; on a 2x display 0.5 = one pixel per CSS pixel).
+  const scale = q.has("scale") ? Number(q.get("scale")) : 1;
+  MacroWeb.start({ canvas: document.getElementById("game"), wasm: "turbo_racers.wasm", wasmThreads: "turbo_racers_mt.wasm", threads, renderer, scale,
+                   assets: "assets/", seed, app: "Turbo Racers",
+                   channels: { "game.config": config } })
+    .then(() => { status.textContent = "MacroEngine WebAssembly build - click or press a key to enable audio"; setTimeout(() => status.remove(), 6000); })
+    .catch((e) => { status.textContent = "Error: " + e.message; console.error(e); });
+</script>
+</body>
+</html>

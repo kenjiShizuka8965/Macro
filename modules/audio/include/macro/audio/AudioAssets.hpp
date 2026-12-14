@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 #include <memory>
 #include "macro/audio/IAudioDevice.hpp"
 #include "macro/core/Assets.hpp"
@@ -9,6 +10,7 @@ namespace macro {
 struct SoundClip {
     std::shared_ptr<ISoundEffect> effect;
     bool isFallback = false;
+    std::string captionId; ///< Fluent message shown as a caption when played: "sound-<file name>"
 };
 /// Asset wrapper for streamed music.
 struct MusicClip {

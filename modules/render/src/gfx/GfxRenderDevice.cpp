@@ -1,0 +1,626 @@
+// The 2D renderer on gfx: the same RenderFrame every 2D device receives (instances, meshes, sorted and merged
+// draw commands - BatchRenderer2D), drawn with gfx ops instead of OpenGL calls. Each draw command becomes one
+// Raster with a fragment program written in ops, layered onto the previous one (in place: the frame compiler
+// keeps one image); the built-in shapes (circle, ring, capsule, sprites) are such a program, and so are the
+// game's materials (Material.hpp). gfx then runs it on Vulkan, WebGPU or the software backend.
+//
+// Colour: the 2D API's colours and RGBA8 textures are sRGB; they are converted to linear here, blended in linear
+// light in an RGBA16F image, and encoded back to sRGB when presented. (The OpenGL device blends in sRGB space:
+// anti-aliased edges and transparent overlaps differ slightly between the two - this one is the correct one.)
+//
+// Sprites and shapes are expanded to 6 vertices each on the CPU (4 float4 values per vertex: local + uv, world +
+// half size, colour, params). The OpenGL device expands instances on the GPU; doing that here needs vertex
+// programs in gfx (planned).
+#include <cstdlib>
+#include <cstdio>
+#include <algorithm>
+#include <chrono>
+#include <array>
+#include <cmath>
+#include <map>
+#include <utility>
+#include <string>
+#include <vector>
+#include "macro/core/NativeWindow.hpp"
+#include "macro/core/SpinLock.hpp"
+#include "macro/gfx/Frame.hpp"
+#include "macro/core/render/IRenderDevice.hpp"
+#include "GfxScene3D.hpp"
+#include <unordered_map>
+
+namespace macro {
+
+namespace {
+
+using gfx::Expr;
+using gfx::Image;
+using gfx::ImageDesc;
+using gfx::KernelContext;
+
+float SrgbToLinear(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+
+const std::array<float, 256>& SrgbTable() {
+    static const std::array<float, 256> table = [] {
+        std::array<float, 256> t{};
+        for (int i = 0; i < 256; ++i) { t[std::size_t(i)] = SrgbToLinear(float(i) / 255.0f); }
+        return t;
+    }();
+    return table;
+}
+
+/// RGBA8 colour (R in the low byte, sRGB) -> linear float4 (alpha stays linear).
+std::array<float, 4> Linear(std::uint32_t rgba) {
+    const auto& t = SrgbTable();
+    return {t[rgba & 255u], t[(rgba >> 8) & 255u], t[(rgba >> 16) & 255u], float(rgba >> 24) / 255.0f};
+}
+
+/// A material as recorded when it was created (the game's function is not kept: see Material.hpp).
+struct MaterialEntry {
+    gfx::KernelGraph graph;
+    std::vector<std::array<float, 4>> uniforms; ///< values recorded with the graph
+    std::uint32_t timeUniform = gfx::kNone;
+};
+
+/// Copies a recorded material into this frame's raster program: uniforms re-recorded (Time = now), and
+/// bilinear samples of Nearest-filtered textures turned into nearest ones.
+Expr Instantiate(KernelContext& k, const MaterialEntry& m, std::array<bool, 2> linear, float time) {
+    const auto& nodes = m.graph.Nodes();
+    std::vector<std::uint32_t> map(nodes.size(), gfx::kNone);
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+        gfx::Node n = nodes[i];
+        auto r = [&](std::uint32_t x) { return x == gfx::kNone ? gfx::kNone : map[x]; };
+        n.a = r(n.a), n.b = r(n.b), n.c = r(n.c), n.d = r(n.d), n.base = r(n.base);
+        if (n.op == gfx::Op::Uniform) {
+            const std::array<float, 4> v = n.uniform == m.timeUniform ? std::array<float, 4>{time, time, time, time} : m.uniforms[n.uniform];
+            map[i] = k.Uniform(v).id;
+            continue;
+        }
+        if (n.op == gfx::Op::SampleUV && n.input < 2 && !linear[n.input]) { n.op = gfx::Op::SampleNearest; }
+        map[i] = k.Graph().Add(n);
+    }
+    return Expr(&k.Graph(), map[m.graph.root]);
+}
+
+struct TextureEntry {
+    TextureDesc desc{};
+    std::vector<float> rgba; // linear RGBA, row 0 = the first row given (top of the picture, like the GL device)
+    std::uint64_t version = 1;
+};
+
+/// The built-in shape program (the OpenGL device's kShapeMaterial, in ops): textured quad, or circle / ring /
+/// capsule as an anti-aliased distance field. Varyings: 0 = local.xy uv.zw, 1 = world.xy half.zw, 2 = colour,
+/// 3 = params (x: ring / outline width, y: corner radius, w: shape 0 quad / 1 circle / 2 capsule / 3 SDF glyph /
+/// 4 rounded rectangle).
+Expr ShapeProgram(KernelContext& k, bool linear, bool repeat) {
+    Expr l = k.Varying(0), w = k.Varying(1), colour = k.Varying(2), params = k.Varying(3);
+    Expr uv = Combine(l.z(), l.w(), 0.0f, 0.0f);
+    if (repeat) { uv = Fract(uv); }
+    Expr texel = linear ? k.SampleUV(0, uv) : k.SampleNearest(0, uv);
+    Expr c = texel * colour;
+    Expr half = Combine(w.z(), w.w(), 0.0f, 0.0f);
+    Expr p = Combine(l.x(), l.y(), 0.0f, 0.0f) * half;
+    Expr len = Sqrt(Dot3(p, p));
+    Expr circle = len - half.x();
+    Expr ringWidth = params.x();
+    Expr ring = Abs(circle + ringWidth * 0.5f) - ringWidth * 0.5f;
+    Expr r = half.y();
+    Expr q = Combine(Max(Abs(p.x()) - (half.x() - r), Expr(0.0f)), p.y(), 0.0f, 0.0f);
+    Expr capsule = Sqrt(Dot3(q, q)) - r;
+    // rounded rectangle (shape 4): radius params.y, outline params.x (> 0 = border only)
+    Expr radius = params.y();
+    Expr qr = Combine(Abs(p.x()) - (half.x() - radius), Abs(p.y()) - (half.y() - radius), 0.0f, 0.0f);
+    Expr outside = Max(qr, Expr(0.0f));
+    Expr box = Sqrt(Dot3(outside, outside)) + Min(Max(qr.x(), qr.y()), Expr(0.0f)) - radius;
+    Expr rounded = Select(ringWidth, Abs(box + ringWidth * 0.5f) - ringWidth * 0.5f, box);
+    Expr shape = params.w();
+    Expr d = Select(shape - 3.5f, rounded, Select(shape - 1.5f, capsule, Select(ringWidth, ring, circle)));
+    Expr coverage = Saturate(0.5f - d / Max(Fwidth(d), Expr(1e-6f)));
+    Expr alpha = c.w() * Select(shape - 0.5f, coverage, Expr(1.0f));
+    // SDF glyph (shape 3): the texel's alpha is a distance field, 0.5 = the outline; the colour is the tint alone.
+    Expr sdf = texel.w();
+    Expr glyph = colour.w() * Saturate((sdf - 0.5f) / Max(Fwidth(sdf), Expr(1e-6f)) + 0.5f);
+    Expr isGlyph = Select(shape - 3.5f, Expr(-1.0f), shape - 2.5f);
+    return Combine(Select(isGlyph, colour.x(), c.x()).x(), Select(isGlyph, colour.y(), c.y()).x(), Select(isGlyph, colour.z(), c.z()).x(),
+                   Select(isGlyph, glyph, alpha).x());
+}
+
+class GfxRenderDevice final : public IRenderDevice {
+public:
+    explicit GfxRenderDevice(GraphicsApi api) : m_api(api) {}
+
+    bool CanCapture() const override { return true; }
+
+    void SetJobSystem(IJobSystem* jobs) override { m_jobs = jobs; }
+    void SetFiles(VirtualFileSystem* files) override { m_files = files; }
+
+    bool Initialize(IGraphicsContext& context) override {
+        m_context = &context;
+        const gfx::Backend backend = m_api == GraphicsApi::WebGPU     ? gfx::Backend::WebGpu
+                                   : m_api == GraphicsApi::Software ? gfx::Backend::Software
+                                   : m_api == GraphicsApi::Metal    ? gfx::Backend::Metal
+                                                                    : gfx::Backend::Vulkan;
+        m_renderer = std::make_unique<gfx::Renderer>(backend == gfx::Backend::Software ? m_jobs : nullptr, gfx::CompileOptions{}, backend);
+        // Driver-compiled pipelines kept between runs: the second start skips the shader compiles (no first-frame stutter).
+        if (m_files && m_renderer) { m_renderer->UseProgramCache(*m_files); }
+        if (!m_renderer->BackendError().empty()) { SetError("gfx: " + m_renderer->BackendError() + " (drawing with the software backend)"); }
+        if (const auto* window = static_cast<const NativeWindow*>(context.NativeSurface())) {
+            m_window = *window;
+            // --no-vsync: present immediately (may tear); falls back to mailbox / fifo where the driver lacks it.
+            const gfx::PresentMode mode = context.VSync() ? gfx::PresentMode::VSync : gfx::PresentMode::Immediate;
+            if (!m_renderer->AttachWindow(m_window, mode)) {
+                SetError("gfx: cannot present to the window: " + m_renderer->WindowError());
+                return false;
+            }
+        }
+        return true;
+    }
+    void Shutdown() override { m_renderer.reset(); }
+    SplatsId CreateSplats(const GaussianCloud& cloud) override {
+        if (cloud.Count() == 0) { return {}; }
+        SplatCloud c;
+        c.cloud = cloud;
+        c.covariance.resize(cloud.Count());
+        for (std::size_t i = 0; i < cloud.Count(); ++i) { // Sigma = R S S R^T (upper triangle: xx xy xz yy yz zz)
+            const Mat4 r = Mat4::Rotation(cloud.rotations[i]);
+            const Vec3 sc = cloud.scales[i];
+            float m[3][3];
+            for (int a = 0; a < 3; ++a) {
+                for (int b = 0; b < 3; ++b) { m[a][b] = r.m[b][a] * (b == 0 ? sc.x : b == 1 ? sc.y : sc.z); } // row a of R*S
+            }
+            auto dot = [&](int a, int b) { return m[a][0] * m[b][0] + m[a][1] * m[b][1] + m[a][2] * m[b][2]; };
+            c.covariance[i] = {dot(0, 0), dot(0, 1), dot(0, 2), dot(1, 1), dot(1, 2), dot(2, 2)};
+        }
+        const std::uint32_t id = ++m_nextSplats;
+        m_splatClouds.emplace(id, std::move(c));
+        return SplatsId{id};
+    }
+    void DestroySplats(SplatsId id) override { m_splatClouds.erase(id.value); }
+    NativeGraphics Native() const override { return m_renderer ? m_renderer->Native() : NativeGraphics{}; }
+    bool ExportView(TextureId view, const NativeImageTarget& target) override {
+        if (!m_renderer || m_renderer->Native().api != NativeGraphics::Api::Vulkan || !target.image) { return false; }
+        m_exports.emplace_back(view, target);
+        return true;
+    }
+    GraphicsApi Api() const override { return m_api; }
+    std::string Description() const override {
+        return m_renderer ? "gfx / " + m_renderer->BackendName() + (m_window.system == NativeWindow::System::None ? " (offscreen)" : "") : "gfx";
+    }
+
+    TextureId CreateTexture(const TextureDesc& desc, const void* pixels) override {
+        LockGuard lock(m_mutex);
+        const TextureId id{++m_next};
+        Store(m_textures[id.value], desc, pixels);
+        return id;
+    }
+    void UpdateTexture(TextureId id, const TextureDesc& desc, const void* pixels) override {
+        LockGuard lock(m_mutex);
+        auto it = m_textures.find(id.value);
+        if (it == m_textures.end()) { return; }
+        Store(it->second, desc, pixels);
+        ++it->second.version;
+    }
+    void DestroyTexture(TextureId id) override {
+        LockGuard lock(m_mutex);
+        m_textures.erase(id.value);
+    }
+    // 3D (GfxScene3D): meshes are kept on the CPU side; gfx uploads them once per backend.
+    bool Supports3D() const override { return true; }
+    MeshId CreateMesh(const MeshData& mesh) override {
+        LockGuard lock(m_mutex);
+        const MeshId id{++m_next};
+        m_scene.CreateMesh(id.value, mesh);
+        return id;
+    }
+    void DestroyMesh(MeshId id) override {
+        LockGuard lock(m_mutex);
+        m_scene.DestroyMesh(id.value);
+    }
+    void UpdateMeshVertices(MeshId id, std::span<const Vertex3D> vertices) override {
+        LockGuard lock(m_mutex);
+        m_scene.UpdateVertices(id.value, vertices);
+    }
+    ShaderId CreateShader(const ShaderDesc& desc) override {
+        LockGuard lock(m_mutex);
+        const ShaderId id{++m_next};
+        if (desc.program) {
+            MaterialEntry& m = m_materials[id.value];
+            gfx::KernelContext k(m.graph, m.uniforms);
+            MaterialContext context(k);
+            Expr root = desc.program(context);
+            if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+            m.graph.root = root.id;
+            m.timeUniform = context.TimeUniform();
+        } else {
+            SetErrorLocked("gfx: GLSL materials only run on the OpenGL device - write the material in C++ ops (Material.hpp)");
+        }
+        return id;
+    }
+    void DestroyShader(ShaderId id) override {
+        LockGuard lock(m_mutex);
+        m_materials.erase(id.value);
+    }
+
+    void Execute(const RenderFrame& frame) override {
+        LockGuard lock(m_mutex); // textures and materials stay put while the frame records them
+        const auto W = std::uint32_t(std::max(1.0f, frame.framebufferSize.x)), H = std::uint32_t(std::max(1.0f, frame.framebufferSize.y));
+        if (m_window.system != NativeWindow::System::None && (W != m_window.width || H != m_window.height)) {
+            m_window.width = W, m_window.height = H;
+            m_renderer->ResizeWindow(W, H);
+        }
+        const ImageDesc target{W, H, gfx::Format::RGBA16F};
+        gfx::FrameBuilder& f = m_renderer->BeginFrame();
+        // 3D views first: their images stand in for their target textures in the 2D draws below.
+        m_viewImages.clear();
+        for (const View3D& view : frame.views3D) {
+            m_viewImages[view.target.value] = m_scene.Record(f, view, [&](TextureId t) { return Use(f, t, Find(t)); });
+            if (!view.splats.empty()) { m_viewImages[view.target.value] = DrawSplats(f, view, m_viewImages[view.target.value]); }
+        }
+        for (const auto& [view, target] : m_exports) { // VR: the eyes into the headset's images, in this frame's GPU work
+            if (const auto it = m_viewImages.find(view.value); it != m_viewImages.end()) { f.Export(it->second, target); }
+        }
+        m_exports.clear();
+        const std::array<float, 4> clear = {SrgbToLinear(frame.clear[0]), SrgbToLinear(frame.clear[1]), SrgbToLinear(frame.clear[2]), frame.clear[3]};
+        Image image = f.Raster("clear", target, {}, 0, {}, [](KernelContext&) { return Expr(0.0f); }, gfx::Blend::Opaque, {}, clear);
+        m_stats = {};
+        // Profiler: where the device's own CPU time goes (vertex expansion, recording the frame description, then the
+        // renderer: compile or replay the plan + the backend).
+        using Clock = std::chrono::steady_clock;
+        auto msSince = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };
+        double expandMs = 0.0, recordMs = 0.0;
+        const auto tStart = Clock::now();
+        for (const DrawCommand& cmd : frame.commands) {
+            m_vertices.clear();
+            // Clip (framebuffer pixels, origin bottom-left = the raster's pixel space here).
+            if (cmd.scissor[2] > cmd.scissor[0]) { f.SetScissor(cmd.scissor[0], cmd.scissor[1], cmd.scissor[2], cmd.scissor[3]); }
+            else { f.ClearScissor(); }
+            const auto tExpand = Clock::now();
+            const bool instanced = cmd.kind == DrawCommand::Kind::Instances;
+            if (instanced) {
+                InstanceRecords(frame, cmd, W, H); // the GPU places the corners (SpriteVertex)
+            } else {
+                ExpandMesh(frame, cmd, W, H);
+            }
+            expandMs += msSince(tExpand);
+            if (m_vertices.empty()) { continue; }
+            const auto tRecord = Clock::now();
+            struct AddOnExit { double& total; Clock::time_point t; ~AddOnExit() { total += std::chrono::duration<double, std::milli>(Clock::now() - t).count(); } } addRecord{recordMs, tRecord};
+            const TextureEntry* t0 = Find(cmd.texture0);
+            const TextureEntry* t1 = Find(cmd.texture1);
+            std::vector<Image> textures = {Use(f, cmd.texture0, t0)};
+            const gfx::Blend blend = cmd.blend == BlendMode::Opaque ? gfx::Blend::Opaque : cmd.blend == BlendMode::Additive ? gfx::Blend::Additive : gfx::Blend::Alpha;
+            const bool linear0 = t0 && t0->desc.filter == TextureFilter::Linear, repeat0 = t0 && t0->desc.wrap == TextureWrap::Repeat;
+            if (cmd.shader.IsValid()) {
+                auto material = m_materials.find(cmd.shader.value);
+                if (material == m_materials.end()) { continue; }
+                textures.push_back(Use(f, cmd.texture1, t1));
+                const std::array<bool, 2> linear = {linear0, t1 && t1->desc.filter == TextureFilter::Linear};
+                const MaterialEntry& entry = material->second;
+                const float time = frame.time;
+                const gfx::KernelFn program = [&](KernelContext& k) { return Instantiate(k, entry, linear, time); };
+                image = instanced ? f.Raster(StepName("material", m_stats.drawCalls), target, m_vertices, kRecordFloats, SpriteVertex, 4, textures, program, blend, image)
+                                  : f.Raster(StepName("material", m_stats.drawCalls), target, m_vertices, 4, textures, program, blend, image);
+            } else {
+                // Built-in shapes: both programs built once (4 variants) and reused - no graph building per draw.
+                const gfx::KernelGraph& program = ShapeGraph(linear0, repeat0);
+                image = instanced ? f.Raster(StepName("shapes", m_stats.drawCalls), target, m_vertices, kRecordFloats, SpriteVertexGraph(), 4, textures, program, blend, image)
+                                  : f.Raster(StepName("mesh", m_stats.drawCalls), target, m_vertices, 4, textures,
+                                             [&](KernelContext& k) { return ShapeProgram(k, linear0, repeat0); }, blend, image);
+            }
+            ++m_stats.drawCalls;
+        }
+        f.ClearScissor();
+        if (frame.capture) { f.ReadbackLater(image, frame.capture); } // screenshot, delivered when the GPU is done
+        f.Present(image);
+        const auto tEnd = Clock::now();
+        const gfx::FrameStats stats = m_renderer->EndFrame();
+        m_scene.EndFrame();
+        const double endMs = msSince(tEnd), totalMs = msSince(tStart);
+        m_profile.Add(stats);
+        {
+            LockGuard lock(m_timingMutex);
+            m_timings.clear();
+            for (const auto& s : stats.steps) { m_timings.emplace_back(s.name, s.ms); }
+            double backendCpu = 0.0;
+            for (const auto& s : stats.steps) { if (s.name.rfind("[cpu]", 0) == 0 || s.name.rfind("[wait]", 0) == 0) { backendCpu += s.ms; } }
+            m_timings.emplace_back("[cpu] 2D device: expand sprites to vertices", expandMs);
+            m_timings.emplace_back("[cpu] 2D device: record frame (programs, textures)", recordMs);
+            m_timings.emplace_back(stats.compiled ? "[cpu] gfx: compile the frame (plan cache miss)" : "[cpu] gfx: renderer, not itemised", std::max(0.0, endMs - backendCpu));
+            m_timings.emplace_back("[cpu] 2D device: other", std::max(0.0, totalMs - expandMs - recordMs - endMs));
+        }
+        m_stats.instances = std::uint32_t(frame.instances.size());
+        m_stats.vertices = std::uint32_t(frame.meshVertices.size());
+    }
+
+    RenderStats LastStats() const override { return m_stats; }
+    std::vector<std::pair<std::string, double>> TakeTimings() override {
+        LockGuard lock(m_timingMutex);
+        return std::exchange(m_timings, {});
+    }
+
+    /// Step names carry the draw's index ("material 2"), so the profiler can tell the draws apart. Stable from frame
+    /// to frame (the plan cache keys on them too).
+    static std::string StepName(const char* kind, std::uint32_t index) { return std::string(kind) + " " + std::to_string(index); }
+
+    /// MACRO_GPU_PROFILE=1: every ~2 s, the average cost per frame of every step (GPU time where the backend measures
+    /// it: "[gpu]" / backend names, CPU otherwise), most expensive first. The first piece of the frame-time tool.
+    struct Profile {
+        bool enabled = [] { const char* e = std::getenv("MACRO_GPU_PROFILE"); return e && *e && *e != '0'; }();
+        std::map<std::string, double> ms;
+        std::uint32_t frames = 0;
+        std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
+        void Add(const gfx::FrameStats& stats) {
+            if (!enabled) { return; }
+            for (const auto& s : stats.steps) { ms[s.name] += s.ms; }
+            ++frames;
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
+            if (seconds < 2.0 || frames == 0) { return; }
+            std::vector<std::pair<double, std::string>> rows;
+            for (const auto& [name, total] : ms) { rows.emplace_back(total / frames, name); }
+            std::sort(rows.rbegin(), rows.rend());
+            std::fprintf(stderr, "[profile] %u frames in %.1f s (%.1f fps), ms per frame:\n", frames, seconds, frames / seconds);
+            for (std::size_t i = 0; i < rows.size() && i < 24; ++i) { std::fprintf(stderr, "  %8.3f  %s\n", rows[i].first, rows[i].second.c_str()); }
+            ms.clear(), frames = 0, since = std::chrono::steady_clock::now();
+        }
+    } m_profile;
+    std::string TakeError() override {
+        LockGuard lock(m_errorMutex);
+        return std::exchange(m_error, {});
+    }
+
+private:
+    static void Store(TextureEntry& t, const TextureDesc& desc, const void* pixels) {
+        t.desc = desc;
+        const std::size_t n = std::size_t(std::max(desc.width, 0)) * std::size_t(std::max(desc.height, 0));
+        t.rgba.assign(n * 4, 0.0f);
+        if (!pixels) { return; }
+        if (desc.format == PixelFormat::RGBA8 && !desc.srgb) { // data (normal maps, metal-rough): as stored
+            const auto* p = static_cast<const std::uint8_t*>(pixels);
+            for (std::size_t i = 0; i < n * 4; ++i) { t.rgba[i] = float(p[i]) / 255.0f; }
+        } else if (desc.format == PixelFormat::RGBA8) { // colour: sRGB -> linear
+            const auto* p = static_cast<const std::uint32_t*>(pixels);
+            for (std::size_t i = 0; i < n; ++i) {
+                const auto c = Linear(p[i]);
+                std::copy(c.begin(), c.end(), t.rgba.begin() + std::ptrdiff_t(i * 4));
+            }
+        } else if (desc.format == PixelFormat::R8) { // data: as the GL device samples it, (r, 0, 0, 1)
+            const auto* p = static_cast<const std::uint8_t*>(pixels);
+            for (std::size_t i = 0; i < n; ++i) { t.rgba[i * 4] = float(p[i]) / 255.0f, t.rgba[i * 4 + 3] = 1.0f; }
+        } else { // RGBA16F: data, given as float[4]
+            const auto* p = static_cast<const float*>(pixels);
+            std::copy(p, p + n * 4, t.rgba.begin());
+        }
+    }
+
+    const TextureEntry* Find(TextureId id) const {
+        auto it = m_textures.find(id.value);
+        return it == m_textures.end() ? nullptr : &it->second;
+    }
+
+    Image Use(gfx::FrameBuilder& f, TextureId id, const TextureEntry* t) {
+        static const float kWhite[4] = {1, 1, 1, 1};
+        if (const auto view = m_viewImages.find(id.value); view != m_viewImages.end()) { return view->second; } // rendered this frame
+        if (!t || t->desc.width <= 0 || t->desc.height <= 0) { return f.Texture("white", {1, 1, gfx::Format::RGBA8}, kWhite, 0); }
+        return f.Texture("t" + std::to_string(id.value), {std::uint32_t(t->desc.width), std::uint32_t(t->desc.height), gfx::Format::RGBA16F}, t->rgba,
+                         t->version);
+    }
+
+    /// One vertex: target pixel position, then the 4 varyings.
+    void Push(float px, float py, const float* v) {
+        m_vertices.push_back(px), m_vertices.push_back(py);
+        m_vertices.insert(m_vertices.end(), v, v + 16);
+    }
+
+    /// One record per instance, everything already in target pixels / world units, so the vertex program is a few
+    /// multiply-adds per corner. 26 floats instead of the 6 x 18 of a CPU-expanded quad:
+    ///   0-1 centre (pixels)   2-3 corner x axis (pixels)   4-5 corner y axis (pixels)
+    ///   6-7 centre (world)    8-9 x axis (world)          10-11 y axis (world)
+    ///  12-15 uv rect          16-17 |half size|            18-21 colour (linear)   22-25 params (.w: shape)
+    static constexpr std::uint32_t kRecordFloats = 26;
+    void InstanceRecords(const RenderFrame& frame, const DrawCommand& cmd, std::uint32_t W, std::uint32_t H) {
+        const Mat3& view = frame.views[cmd.view];
+        const Vec2 aspect = frame.aspect[cmd.view];
+        const bool builtin = !cmd.shader.IsValid();
+        // The view is affine: pixel(p) = origin + p.x * ex + p.y * ey.
+        const Vec2 o = view.TransformPoint({0.0f, 0.0f}), cx = view.TransformPoint({1.0f, 0.0f}) - o, cy = view.TransformPoint({0.0f, 1.0f}) - o;
+        const float sx = 0.5f * float(W), sy = 0.5f * float(H);
+        auto pixelPoint = [&](Vec2 p) { return Vec2{(o.x + p.x * cx.x + p.y * cy.x + 1.0f) * sx, (o.y + p.x * cx.y + p.y * cy.y + 1.0f) * sy}; };
+        auto pixelVector = [&](Vec2 v) { return Vec2{(v.x * cx.x + v.y * cy.x) * sx, (v.x * cx.y + v.y * cy.y) * sy}; };
+        const std::uint32_t end = std::min<std::uint32_t>(cmd.first + cmd.count, static_cast<std::uint32_t>(frame.instances.size()));
+        m_vertices.resize(std::size_t(end > cmd.first ? end - cmd.first : 0) * kRecordFloats);
+        float* r = m_vertices.data();
+        for (std::uint32_t i = cmd.first; i < end; ++i, r += kRecordFloats) {
+            const Instance2D& in = frame.instances[i];
+            const float s = std::sin(in.rotation), c = std::cos(in.rotation);
+            float shape = in.shape;
+            const bool iso = shape >= 7.5f;
+            if (iso) { shape -= 8.0f; }
+            const float isoX = iso ? aspect.x : 1.0f;
+            const Vec2 ax{c * in.halfSize.x * isoX, s * in.halfSize.x}, ay{-s * in.halfSize.y * isoX, c * in.halfSize.y};
+            const Vec2 pc = pixelPoint(in.center), pax = pixelVector(ax), pay = pixelVector(ay);
+            const auto colour = Linear(in.color);
+            const float record[kRecordFloats] = {pc.x, pc.y, pax.x, pax.y, pay.x, pay.y, in.center.x, in.center.y, ax.x, ax.y, ay.x, ay.y,
+                                                 in.uv[0], in.uv[1], in.uv[2], in.uv[3], std::fabs(in.halfSize.x), std::fabs(in.halfSize.y),
+                                                 colour[0], colour[1], colour[2], colour[3], in.params[0], in.params[1], in.params[2], builtin ? shape : in.params[3]};
+            std::copy(record, record + kRecordFloats, r);
+        }
+    }
+
+    static const gfx::KernelGraph& SpriteVertexGraph() {
+        static const gfx::KernelGraph g = gfx::BuildVertexProgram(SpriteVertex, 4);
+        return g;
+    }
+    static const gfx::KernelGraph& ShapeGraph(bool linear, bool repeat) {
+        static const std::array<gfx::KernelGraph, 4> graphs = [] {
+            std::array<gfx::KernelGraph, 4> g;
+            for (int i = 0; i < 4; ++i) { g[static_cast<std::size_t>(i)] = gfx::BuildProgram([i](KernelContext& k) { return ShapeProgram(k, i & 1, i & 2); }, 1); }
+            return g;
+        }();
+        return graphs[static_cast<std::size_t>((linear ? 1 : 0) | (repeat ? 2 : 0))];
+    }
+
+    /// The vertex program for InstanceRecords: the corner's pixel and the four varyings ShapeProgram and materials
+    /// read (local corner + uv, world position + |half size|, colour, params), as ExpandMesh writes them for meshes.
+    static gfx::VertexOutput SpriteVertex(KernelContext& k) {
+        Expr corner = k.Corner();
+        Expr lx = corner.x(), ly = corner.y();
+        auto pair = [&](int i) { return Combine(k.Instance(i), k.Instance(i + 1), 0.0f, 0.0f); };
+        Expr pixel = pair(0) + pair(2) * lx + pair(4) * ly;
+        Expr world = pair(6) + pair(8) * lx + pair(10) * ly;
+        Expr tx = lx * 0.5f + 0.5f, ty = 0.5f - ly * 0.5f; // image rows top-down
+        Expr u = k.Instance(12) + (k.Instance(14) - k.Instance(12)) * tx, v = k.Instance(13) + (k.Instance(15) - k.Instance(13)) * ty;
+        return {pixel,
+                {Combine(lx, ly, u, v), Combine(world.x(), world.y(), k.Instance(16), k.Instance(17)),
+                 Combine(k.Instance(18), k.Instance(19), k.Instance(20), k.Instance(21)), Combine(k.Instance(22), k.Instance(23), k.Instance(24), k.Instance(25))}};
+    }
+
+    void ExpandMesh(const RenderFrame& frame, const DrawCommand& cmd, std::uint32_t W, std::uint32_t H) {
+        const Mat3& view = frame.views[cmd.view];
+        for (std::uint32_t k = cmd.first; k < cmd.first + cmd.count && k < frame.meshIndices.size(); ++k) {
+            const std::uint32_t index = frame.meshIndices[k];
+            if (index >= frame.meshVertices.size()) { continue; }
+            const Vertex2D& vx = frame.meshVertices[index];
+            const auto colour = Linear(vx.color);
+            const Vec2 clip = view.TransformPoint(vx.position);
+            float v[16] = {0, 0, vx.uv.x, vx.uv.y, vx.position.x, vx.position.y, 0, 0, colour[0], colour[1], colour[2], colour[3], 0, 0, 0, 0};
+            Push((clip.x * 0.5f + 0.5f) * float(W), (clip.y * 0.5f + 0.5f) * float(H), v);
+        }
+    }
+
+    // ---- Gaussian splats: projected and sorted on the CPU (only those in view), drawn as instanced Gaussians on top
+    // of the view (no depth test against meshes yet; captures usually stand alone). Colours: SH bands up to 3.
+    struct SplatCloud {
+        GaussianCloud cloud;
+        std::vector<std::array<float, 6>> covariance;
+        std::vector<std::uint32_t> order;
+    };
+    static constexpr std::uint32_t kSplatFloats = 10; // centre px, major px, minor px, rgba (linear)
+    static const gfx::KernelGraph& SplatVertexGraph() {
+        static const gfx::KernelGraph g = gfx::BuildVertexProgram([](KernelContext& k) -> gfx::VertexOutput {
+            const Expr corner = k.Corner() * 3.0f; // +-3 standard deviations
+            auto pair = [&](int i) { return Combine(k.Instance(i), k.Instance(i + 1), 0.0f, 0.0f); };
+            const Expr pixel = pair(0) + pair(2) * corner.x() + pair(4) * corner.y();
+            return {pixel, {Combine(corner.x(), corner.y(), 0.0f, 0.0f), Combine(k.Instance(6), k.Instance(7), k.Instance(8), k.Instance(9))}};
+        }, 2);
+        return g;
+    }
+    static const gfx::KernelGraph& SplatFragmentGraph() {
+        static const gfx::KernelGraph g = gfx::BuildProgram([](KernelContext& k) {
+            const Expr p = k.Varying(0), c = k.Varying(1);
+            const Expr a = Min(Exp((p.x() * p.x() + p.y() * p.y()) * -0.5f) * c.w(), Expr(0.99f));
+            return Combine(c.x(), c.y(), c.z(), a);
+        }, 2);
+        return g;
+    }
+    static Vec3 SplatColour(const GaussianCloud& c, std::size_t i, Vec3 dir) {
+        Vec3 col = c.colors[i];
+        if (c.shDegree > 0 && !c.sh.empty()) {
+            const float* f = &c.sh[i * c.ShPerSplat()];
+            auto sh = [&](int k) { return Vec3{f[k * 3], f[k * 3 + 1], f[k * 3 + 2]}; };
+            const float x = dir.x, y = dir.y, z = dir.z, xx = x * x, yy = y * y, zz = z * z;
+            col = col - sh(0) * (0.4886025f * y) + sh(1) * (0.4886025f * z) - sh(2) * (0.4886025f * x);
+            if (c.shDegree > 1) {
+                col = col + sh(3) * (1.0925484f * x * y) - sh(4) * (1.0925484f * y * z) + sh(5) * (0.3153916f * (2 * zz - xx - yy)) -
+                      sh(6) * (1.0925484f * x * z) + sh(7) * (0.5462742f * (xx - yy));
+            }
+            if (c.shDegree > 2) {
+                col = col - sh(8) * (0.5900436f * y * (3 * xx - yy)) + sh(9) * (2.8906114f * x * y * z) - sh(10) * (0.4570458f * y * (4 * zz - xx - yy)) +
+                      sh(11) * (0.3731763f * z * (2 * zz - 3 * xx - 3 * yy)) - sh(12) * (0.4570458f * x * (4 * zz - xx - yy)) +
+                      sh(13) * (1.4453057f * z * (xx - yy)) - sh(14) * (0.5900436f * x * (xx - 3 * yy));
+            }
+        }
+        return {std::max(col.x, 0.0f), std::max(col.y, 0.0f), std::max(col.z, 0.0f)};
+    }
+    Image DrawSplats(gfx::FrameBuilder& f, const View3D& view, Image image) {
+        const float W = float(std::max(view.width, 1)), H = float(std::max(view.height, 1));
+        m_splatInstances.clear();
+        for (const SplatDraw3D& d : view.splats) {
+            const auto it = m_splatClouds.find(d.splats.value);
+            if (it == m_splatClouds.end()) { continue; }
+            SplatCloud& sc = it->second;
+            const GaussianCloud& c = sc.cloud;
+            const Mat4 modelView = view.view * d.world, clip = view.projection * modelView;
+            SortSplatsBackToFront(c.positions, modelView, view.projection, sc.order); // re-sorted every frame (CPU)
+            const Vec3 camera = modelView.Inverse().TransformPoint({0, 0, 0});
+            const float fx = view.projection.m[0][0] * W * 0.5f, fy = view.projection.m[1][1] * H * 0.5f;
+            for (std::uint32_t i : sc.order) {
+                const Vec3 p = c.positions[i];
+                const Vec4 h = clip * Vec4{p.x, p.y, p.z, 1.0f};
+                const Vec3 v = modelView.TransformPoint(p);
+                const float z = -v.z;
+                if (h.w <= 0.0f || z <= 1e-4f) { continue; }
+                // 2D covariance: J (W Sigma W^T) J^T, W = the model-view rotation part.
+                const auto& s6 = sc.covariance[i];
+                const float S[3][3] = {{s6[0], s6[1], s6[2]}, {s6[1], s6[3], s6[4]}, {s6[2], s6[4], s6[5]}};
+                float T[3][3], V[3][3];
+                for (int a = 0; a < 3; ++a) { for (int b = 0; b < 3; ++b) { T[a][b] = modelView.m[b][a]; } } // rows of the 3x3
+                for (int a = 0; a < 3; ++a) {
+                    for (int b = 0; b < 3; ++b) {
+                        float sum = 0;
+                        for (int m = 0; m < 3; ++m) { for (int n = 0; n < 3; ++n) { sum += T[a][m] * S[m][n] * T[b][n]; } }
+                        V[a][b] = sum;
+                    }
+                }
+                const float J[2][3] = {{fx / z, 0, fx * v.x / (z * z)}, {0, fy / z, fy * v.y / (z * z)}};
+                float C[2][2];
+                for (int a = 0; a < 2; ++a) {
+                    for (int b = 0; b < 2; ++b) {
+                        float sum = 0;
+                        for (int m = 0; m < 3; ++m) { for (int n = 0; n < 3; ++n) { sum += J[a][m] * V[m][n] * J[b][n]; } }
+                        C[a][b] = sum;
+                    }
+                }
+                const float A = C[0][0] + 0.3f, B = C[0][1], D = C[1][1] + 0.3f;
+                const float mid = 0.5f * (A + D), rad = std::sqrt(0.25f * (A - D) * (A - D) + B * B);
+                const float l1 = mid + rad, l2 = std::max(mid - rad, 0.1f);
+                float ax = std::fabs(B) > 1e-6f ? B : (A >= D ? 1.0f : 0.0f), ay = std::fabs(B) > 1e-6f ? l1 - A : (A >= D ? 0.0f : 1.0f);
+                const float len = std::sqrt(ax * ax + ay * ay);
+                ax /= len, ay /= len;
+                const float s1 = std::min(std::sqrt(l1), 512.0f), s2 = std::min(std::sqrt(l2), 512.0f);
+                const float alpha = c.opacities[i] * d.opacity;
+                if (alpha < 1.0f / 255.0f) { continue; }
+                const Vec3 col = SplatColour(c, i, (p - camera).Normalized());
+                // Pixels with row 0 at the top (the view image's orientation); y of the axes flips with it.
+                const float cx = (h.x / h.w * 0.5f + 0.5f) * W, cy = (0.5f - h.y / h.w * 0.5f) * H;
+                const float rec[kSplatFloats] = {cx, cy, ax * s1, -ay * s1, ay * s2, ax * s2,
+                                                 SrgbToLinear(std::min(col.x, 1.0f)), SrgbToLinear(std::min(col.y, 1.0f)), SrgbToLinear(std::min(col.z, 1.0f)), alpha};
+                m_splatInstances.insert(m_splatInstances.end(), rec, rec + kSplatFloats);
+            }
+        }
+        if (m_splatInstances.empty()) { return image; }
+        return f.Raster("splats", image.desc, m_splatInstances, kSplatFloats, SplatVertexGraph(), 2, {}, SplatFragmentGraph(), gfx::Blend::Alpha, image);
+    }
+    std::unordered_map<std::uint32_t, SplatCloud> m_splatClouds;
+    std::uint32_t m_nextSplats = 0;
+    std::vector<float> m_splatInstances;
+
+    void SetError(const std::string& e) {
+        LockGuard lock(m_errorMutex);
+        m_error += (m_error.empty() ? "" : "\n") + e;
+    }
+    void SetErrorLocked(const std::string& e) { SetError(e); }
+
+    GraphicsApi m_api;
+    IGraphicsContext* m_context = nullptr;
+    NativeWindow m_window{};
+    std::unique_ptr<gfx::Renderer> m_renderer;
+    IJobSystem* m_jobs = nullptr;
+    VirtualFileSystem* m_files = nullptr;
+    SpinLock m_mutex, m_errorMutex; // (std::mutex is unavailable in the single-threaded Web build)
+    std::map<std::uint32_t, TextureEntry> m_textures;
+    gfx3d::GfxScene3D m_scene;
+    std::unordered_map<std::uint32_t, Image> m_viewImages; ///< this frame's 3D view images, by target texture
+    std::vector<std::pair<TextureId, NativeImageTarget>> m_exports; ///< ExportView requests for the next Execute
+    std::map<std::uint32_t, MaterialEntry> m_materials;
+    std::uint32_t m_next = 0;
+    std::vector<float> m_vertices;
+    RenderStats m_stats{};
+    SpinLock m_timingMutex; ///< the render thread writes the timings, the main thread takes them
+    std::vector<std::pair<std::string, double>> m_timings;
+    std::string m_error;
+};
+
+} // namespace
+
+std::unique_ptr<IRenderDevice> CreateGfxRenderDevice(GraphicsApi api) { return std::make_unique<GfxRenderDevice>(api); }
+
+} // namespace macro

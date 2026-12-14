@@ -1,0 +1,94 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+title MacroEngine - Core: job system, threads, SIMD kernels, resource ownership, formatting
+package "core_threads" {
+interface IJobSystem <<interface>> {
+  + {abstract} WorkerCount() : uint32_t
+  + {abstract} ParallelFor(count : uint32_t, grain : uint32_t, fn : RangeFn) : void
+  + {abstract} Run(fn : TaskFn, context : void*) : JobHandle
+  + {abstract} Wait(handle : JobHandle) : void
+}
+class InlineJobSystem <<backend>> {
+  + WorkerCount() : uint32_t
+  + ParallelFor(count : uint32_t, uint32_t, fn : RangeFn) : void
+  + Run(fn : TaskFn, context : void*) : JobHandle
+  + Wait(JobHandle) : void
+}
+class JobHandle <<struct>> {
+  + slot : void*
+  --
+  + IsValid() : bool
+}
+class NonCopyable {
+  + NonCopyable(NonCopyable&)
+}
+class Range <<struct>> {
+  + fn : RangeFn
+  + count : uint32_t
+  + grain : uint32_t
+  + next : atomic<uint32_t>
+  + remaining : atomic<uint32_t>
+  + users : atomic<uint32_t>
+  --
+  + Range(f : RangeFn, c : uint32_t, g : uint32_t)
+}
+class SpinLock {
+  - m_flag : atomic_flag
+  --
+  + lock() : void
+  + try_lock() : bool
+  + unlock() : void
+}
+class ThreadPoolJobSystem <<backend>> {
+  - m_threads : vector<thread>
+  - m_mutex : mutex
+  - m_wake : condition_variable
+  - m_queue : deque<Item>
+  - m_stop : bool
+  --
+  + ThreadPoolJobSystem(threads : uint32_t)
+  + WorkerCount() : uint32_t
+  + ParallelFor(count : uint32_t, grain : uint32_t, fn : RangeFn) : void
+  + Run(fn : TaskFn, context : void*) : JobHandle
+  + Wait(handle : JobHandle) : void
+}
+class WebJobSystem <<backend>> {
+  + WorkerCount() : uint32_t
+  + ParallelFor(count : uint32_t, grain : uint32_t, fn : RangeFn) : void
+  + Run(fn : TaskFn, context : void*) : JobHandle
+  + Wait(handle : JobHandle) : void
+}
+note bottom of WebJobSystem : WebAssembly threads build only
+enum Kind <<enumeration>> {
+  Signed
+  Unsigned
+  Float
+  Bool
+  Char
+  String
+  Pointer
+}
+}
+InlineJobSystem ..|> IJobSystem
+ThreadPoolJobSystem ..|> IJobSystem
+WebJobSystem ..|> IJobSystem
+@enduml

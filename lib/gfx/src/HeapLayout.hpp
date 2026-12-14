@@ -1,0 +1,93 @@
+#pragma once
+// The GPU heap model shared by the GPU backends (Vulkan, WebGPU, later Metal): what goes where in the one big
+// buffer each frame, and the CPU side of the pixel formats. The backends only turn the result into API calls.
+//
+// Heap (32-bit words): [histories + textures | plan buffers | pending history stores | frame data]
+//   - histories and textures persist across frames (HeapState); everything after them is laid out per frame;
+//   - frame data = what the CPU writes this frame: uploads, texture updates, parameter blocks, vertices.
+// Parameter blocks ("root offset" = the block's word index, given to the shader per dispatch/draw):
+//   kernel: [0] out offset [1] out width [2] out height [3] 0, per input i: [4+4i] offset, width, height, 0,
+//           then 4 words per uniform slot (KernelUniformTable order)
+//   raster: [0] vertex offset (absolute words) [1] target width [2] target height [3] texture offset
+//           [4] texture width [5] texture height [6] texture format (0 none, 1 RGBA8, 2 RGBA16F, 3 RGBA32F)
+//           [7] filters (bit 0 mag linear, bit 1 min linear), then the vertices (8 floats each)
+//   raster program: a kernel's block for its textures and uniforms with [0] vertex offset (absolute words) and
+//           [3] vertex stride (2 + 4 * varyings words), then the vertices
+//   mesh pass: the same block with [0] = the draw records (absolute), [3] = instanceFloats | vertexFloats << 16, then
+//           the records, then the meshes' vertices aligned so that vertex index * vertexFloats is their heap word
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+#include "Plan.hpp"
+
+namespace macro::gfx {
+
+inline std::uint32_t HeapWordsPerPixel(Format f) { return f == Format::RGBA8 ? 1u : f == Format::RGBA16F ? 2u : 4u; }
+inline std::uint32_t ImageWords(const ImageDesc& d) { return d.width * d.height * HeapWordsPerPixel(d.format); }
+inline std::uint32_t Align4(std::uint32_t words) { return (words + 3u) & ~3u; } // 16 bytes: RGBA32F texels need it
+
+std::uint16_t FloatToHalf(float f); ///< round to nearest even, like GPUs
+float HalfToFloat(std::uint16_t h);
+void PackPixels(Format f, const float* rgba, std::size_t pixels, std::uint32_t* out);
+void UnpackPixels(Format f, const std::uint32_t* in, std::size_t pixels, float* rgba);
+
+/// Frame-uniform index for each uniform slot of a kernel's parameter block: Uniform nodes reachable from the root,
+/// in node order. Every emitter (SPIR-V, WGSL, ...) reads the slots in this order.
+std::vector<std::uint32_t> KernelUniformTable(const KernelGraph& graph);
+
+struct HeapHistory {
+    std::uint32_t offset = 0; // words
+    ImageDesc desc{};
+    bool valid = false;       // false: reads as zeros (first frame, size change)
+};
+struct HeapTexture {
+    std::uint32_t offset = 0;
+    ImageDesc desc{};
+    std::uint64_t version = 0;
+    bool loaded = false;
+};
+/// A mesh pass's mesh kept in the heap between frames (MeshDraw key != 0), re-sent only when its version changes.
+struct HeapMesh {
+    std::uint32_t offset = 0, words = 0, vertexFloats = 0; // offset: a multiple of vertexFloats
+    std::uint64_t version = 0;
+    bool loaded = false;
+};
+/// Frame data copied into a persistent place at the start of the frame (mesh uploads).
+struct HeapCopy { std::uint32_t from = 0, to = 0, words = 0; }; // from: absolute (frame data), to: absolute
+
+/// What outlives a frame: owned by the backend.
+struct HeapState {
+    std::map<std::string, HeapHistory> histories;
+    std::map<std::string, HeapTexture> textures;
+    std::map<std::uint64_t, HeapMesh> meshes;
+    std::uint32_t persistentEnd = 0; // words used by histories and textures at the start of the heap
+};
+
+struct HeapFrame {
+    std::vector<std::uint32_t> slotOffset;    ///< per plan buffer slot (textures: their persistent offset)
+    std::vector<std::uint32_t> pendingOffset; ///< per step: HistoryStore needing a pending copy, else ~0u
+    std::vector<std::uint32_t> stepData;      ///< per step: its data in `staged` (word index), else ~0u
+    std::vector<std::vector<std::uint32_t>> meshFirst; ///< per mesh pass step, per draw: its first vertex index
+    std::vector<HeapCopy> uploads;            ///< copies to make before the frame's steps (meshes)
+    std::vector<std::uint32_t> staged;        ///< frame data, copied to the heap at `frameBase`
+    std::uint32_t frameBase = 0;
+    std::uint64_t heapBytes = 0;              ///< heap size this frame needs
+    std::vector<std::uint64_t> readOffset;    ///< per Readback (and read-back Present) step: bytes into the readback area
+    std::uint64_t readBytes = 0;
+    std::uint32_t texturesUploaded = 0;
+    std::uint32_t Root(std::size_t step) const { return frameBase + stepData[step]; } ///< parameter block's word index
+};
+
+/// True when raster step i's result is only drawn onto by raster step i + 1, in place (layered 2D drawing): GPU
+/// backends then keep the render target between the two - no copy out of it into the heap, no copy back in.
+bool RasterChainsToNext(const Plan& plan, const FrameBuilder& frame, std::size_t i);
+
+/// True when raster step i's image is only presented, with no other raster step before that present (which could
+/// reuse its render target): a backend can present straight from the render target and skip copying it into the heap.
+bool RasterOnlyPresented(const Plan& plan, std::size_t i);
+
+/// Lays out one frame. `presentReadsBack`: Present steps go to the readback area (no window attached).
+HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState& state, bool presentReadsBack);
+
+} // namespace macro::gfx

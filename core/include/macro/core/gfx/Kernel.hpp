@@ -1,0 +1,189 @@
+#pragma once
+// Kernel ops: per-pixel programs written in C++ as an expression graph (tinygrad-style UOps for images).
+//
+// A kernel is a function from pixel position + input images to one float4 per pixel. Every value is a float4;
+// scalars are splatted. Building an expression records nodes; nothing is evaluated until the frame runs, so
+// the frame compiler can see inside kernels: fuse them, remove dead maths, and lower them to any backend
+// (the software backend interprets them, the GPU backends get Slang generated from them).
+//
+//   Expr Scanlines(KernelContext& k) {
+//       Expr c = k.Sample(0);                                    // input 0 at this pixel
+//       Expr line = 0.5f + 0.5f * Cos(k.Pixel().y() * k.Uniform({kTau / 3.0f}));
+//       return c * Mix(line, Expr(1.0f), Luma(c) * 0.6f);
+//   }
+//
+// Access patterns are inferred: Sample(i, dx, dy) with constant offsets is a neighbourhood read (fusable),
+// SampleUV(i, uv) with a computed coordinate is a gather (never fused into).
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace macro::gfx {
+
+enum class Op : std::uint8_t {
+    Const,      ///< value
+    Uniform,    ///< per-frame value (changes do not trigger recompilation)
+    Pixel,      ///< (x + 0.5, y + 0.5, width, height) of the pixel being computed (or of `base`)
+    Sample,     ///< input image at integer pixel (current pixel or `base`) + (dx, dy), clamped to the edge
+    SampleUV,   ///< input image at normalised uv = a.xy, bilinear, clamped
+    ClampCoord, ///< integer coordinate a.xy + (dx, dy) clamped to the kernel's output size (produced by fusion)
+    Add, Sub, Mul, Div, Min, Max, Pow,
+    Neg, Abs, Floor, Fract, Sqrt, Exp, Log, Sin, Cos,
+    Less,       ///< 1 where a < b, else 0 (per component)
+    Select,     ///< where a > 0 then b else c (per component)
+    Mix,        ///< a + (b - a) * c
+    Dot3, Dot4, ///< splatted dot product
+    Swizzle,    ///< components of a chosen by swz
+    Combine,    ///< (a.x, b.x, c.x, d.x)
+    Atan2,      ///< atan2(a, b) per component: the angle of (x = b, y = a), in (-pi, pi]
+    Fwidth,     ///< |d a/dx| + |d a/dy| across neighbouring pixels (raster programs; 0 in kernels): anti-aliasing widths
+    Varying,    ///< raster programs: vertex value `input`, interpolated across the triangle
+    SampleNearest, ///< input image at normalised uv = a.xy, nearest texel, clamped
+    Instance,   ///< vertex programs: float `input` of this quad's instance record (splatted); mesh passes: of the draw's record
+    Corner,     ///< vertex programs: (x, y, 0, 0) of this corner, x and y each -1 or +1
+    Attribute,  ///< mesh vertex programs: float `input` of this vertex's record in the mesh buffer (splatted)
+    Clip,       ///< raster programs: the pixel is discarded (no colour, no depth) where a.x < 0; the value is b
+    Count
+};
+
+constexpr std::uint32_t kNone = 0xffffffffu;
+
+struct Node {
+    Op op = Op::Const;
+    std::uint8_t input = 0;            ///< Sample / SampleUV: which input image
+    std::array<std::uint8_t, 4> swz{0, 1, 2, 3};
+    std::int16_t dx = 0, dy = 0;       ///< Sample / ClampCoord offsets
+    std::uint32_t a = kNone, b = kNone, c = kNone, d = kNone;
+    std::uint32_t base = kNone;        ///< Sample / Pixel: coordinate node instead of the current pixel
+    std::array<float, 4> value{};      ///< Const value
+    std::uint32_t uniform = kNone;     ///< Uniform: index into the frame's uniform table
+};
+
+const char* OpName(Op op);
+bool IsUnary(Op op);
+bool IsBinary(Op op);
+
+/// The nodes of one kernel, in creation order (every node only refers to earlier nodes). Identical nodes are
+/// shared (hash-consing), so sampling the same tap twice costs one node.
+class KernelGraph {
+public:
+    std::uint32_t Add(const Node& n);
+    const std::vector<Node>& Nodes() const noexcept { return m_nodes; }
+    std::uint32_t root = kNone;
+    std::uint8_t inputCount = 0;
+    /// Vertex programs: the results, [position (.xy in target pixels), varying 0, varying 1, ...]; `root` unused.
+    std::vector<std::uint32_t> outputs;
+    /// Structural hash: ops, wiring, constants and offsets; not uniform *values*.
+    std::uint64_t Hash() const;
+    /// Number of arithmetic/sample nodes (a rough cost used by the fusion rules).
+    std::uint32_t Cost() const;
+
+private:
+    std::vector<Node> m_nodes;
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> m_index; ///< open-addressed (key hash -> node)
+    std::uint32_t Find(const Node& n, std::uint64_t h) const;
+    /// Algebraic simplification at construction (see Kernel.cpp): an existing node the new one equals, or kNone.
+    std::uint32_t Simplify(Node& n);
+};
+
+class KernelContext;
+
+/// A float4-valued expression in a kernel.
+class Expr {
+public:
+    Expr() = default;
+    Expr(float v);  // NOLINT: scalars convert implicitly (splatted)
+    Expr(KernelGraph* g, std::uint32_t id) : graph(g), id(id) {}
+    Expr x() const { return Swz(0, 0, 0, 0); }
+    Expr y() const { return Swz(1, 1, 1, 1); }
+    Expr z() const { return Swz(2, 2, 2, 2); }
+    Expr w() const { return Swz(3, 3, 3, 3); }
+    Expr Swz(int i, int j, int k, int l) const;
+    KernelGraph* graph = nullptr;
+    std::uint32_t id = kNone;
+    float constant = 0.0f; ///< for a graph-less scalar literal (resolved when combined with a real expression)
+};
+
+Expr operator+(Expr a, Expr b);
+Expr operator-(Expr a, Expr b);
+Expr operator*(Expr a, Expr b);
+Expr operator/(Expr a, Expr b);
+Expr operator-(Expr a);
+Expr Min(Expr a, Expr b);
+Expr Max(Expr a, Expr b);
+Expr Pow(Expr a, Expr b);
+Expr Clamp(Expr v, Expr lo, Expr hi);
+Expr Saturate(Expr v);
+Expr Abs(Expr a);
+Expr Floor(Expr a);
+Expr Fract(Expr a);
+Expr Sqrt(Expr a);
+Expr Exp(Expr a);
+Expr Log(Expr a);
+Expr Sin(Expr a);
+Expr Cos(Expr a);
+Expr Less(Expr a, Expr b);
+Expr Select(Expr cond, Expr whenPositive, Expr otherwise);
+Expr Mix(Expr a, Expr b, Expr t);
+Expr Dot3(Expr a, Expr b);
+Expr Dot4(Expr a, Expr b);
+Expr Combine(Expr x, Expr y, Expr z, Expr w);
+Expr Luma(Expr rgb); ///< Rec. 709 luminance, splatted
+Expr Atan2(Expr y, Expr x);
+/// How much `a` changes from one pixel to the next (|ddx| + |ddy|), for edges that stay one pixel soft at any
+/// zoom: Saturate(0.5 - d / Fwidth(d)) is the coverage of a distance d. Only meaningful in raster programs.
+Expr Fwidth(Expr a);
+/// Alpha-tested materials (foliage, fences, hair cards): `value`, but the pixel is dropped - neither colour nor depth
+/// written - where test.x < 0 (HLSL's clip). Kernels ignore it. The discard happens after the whole program ran, so
+/// derivatives (Fwidth, texture filtering) stay valid. Example: ClipIfNegative(colour.w() - cutoff, colour).
+Expr ClipIfNegative(Expr test, Expr value);
+
+/// Handed to a kernel function while it is recorded.
+class KernelContext {
+public:
+    explicit KernelContext(KernelGraph& g, std::vector<std::array<float, 4>>& uniforms) : m_graph(g), m_uniforms(uniforms) {}
+    Expr Sample(int input, int dx = 0, int dy = 0);
+    Expr SampleUV(int input, Expr uv);
+    Expr Pixel();
+    /// Raster programs: vertex value i (each vertex carries `varyings` float4s after x, y), interpolated.
+    Expr Varying(int i);
+    /// Vertex programs (Raster with instances): float i of the quad's instance record, and the corner being placed,
+    /// (x, y) each -1 or +1 (two triangles: (-1,-1) (1,-1) (1,1) / (-1,-1) (1,1) (-1,1)).
+    Expr Instance(int i);
+    Expr Corner();
+    /// Mesh passes (FrameBuilder::RasterMeshes): float i of the current vertex's record in the mesh buffer. The draw's
+    /// own values (model matrix, material) are Instance(i); the program returns a clip-space position (depth 0..1).
+    Expr Attribute(int i);
+    /// Input image at normalised uv, nearest texel (pixel art); SampleUV is the bilinear one.
+    Expr SampleNearest(int input, Expr uv);
+    /// Input image at integer texel (xy.x, xy.y), clamped - data textures (constants, lookup tables).
+    Expr Texel(int input, Expr xy);
+    Expr Const(float x, float y, float z, float w);
+    Expr Uniform(std::array<float, 4> value);
+    Expr Uniform(float v) { return Uniform({v, v, v, v}); }
+    KernelGraph& Graph() noexcept { return m_graph; }
+
+private:
+    KernelGraph& m_graph;
+    std::vector<std::array<float, 4>>& m_uniforms;
+};
+
+/// Runs a vertex program on the CPU for one corner: outputs[k] = graph.outputs[k]. The software backend expands
+/// instanced rasters with it, and tests use it as the reference for the GPU vertex stages. Ops that need pixels,
+/// textures or uniforms give 0 (vertex programs read only the instance record and the corner).
+void EvaluateVertex(const KernelGraph& graph, const float* instance, float cornerX, float cornerY, std::array<float, 4>* outputs);
+/// Reused buffers for EvaluateVertices (no allocation per vertex once warm).
+struct VertexScratch {
+    std::vector<std::array<float, 4>> values;
+    std::vector<std::uint8_t> perCorner;
+};
+/// EvaluateVertex for `cornerCount` corners of one instance; outputs[c * graph.outputs.size() + k]. Nodes that do not depend on
+/// the corner run once.
+/// Mesh passes: `attributes` (cornerCount records of `attributeStride` floats) feed Attribute(i); `corners` may then be
+/// null. Nodes that depend on neither the corner nor the attributes run once.
+void EvaluateVertices(const KernelGraph& graph, const float* instance, const float (*corners)[2], int cornerCount,
+                      std::array<float, 4>* outputs, VertexScratch& scratch, const float* attributes = nullptr,
+                      std::size_t attributeStride = 0);
+
+} // namespace macro::gfx

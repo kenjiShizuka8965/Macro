@@ -1,0 +1,94 @@
+// Lowering a (fused) kernel graph to Slang: one compute shader per kernel step. Slang then produces SPIR-V,
+// Metal, WGSL, HLSL or GLSL, so this is the only code generator the engine maintains.
+#include <cstdio>
+#include <map>
+#include "Plan.hpp"
+
+namespace macro::gfx {
+
+namespace {
+std::string F(float v) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.9g", v);
+    std::string s = buf;
+    if (s.find_first_of(".einn") == std::string::npos) { s += ".0"; }
+    if (s == "inf") { return "(1.0/0.0)"; }
+    if (s == "-inf") { return "(-1.0/0.0)"; }
+    if (s == "nan" || s == "-nan") { return "(0.0/0.0)"; }
+    return s;
+}
+std::string V(std::uint32_t id) { return "v" + std::to_string(id); }
+} // namespace
+
+std::string GenerateSlang(const Step& step, const std::vector<ImageDesc>& inputDescs) {
+    const KernelGraph& g = step.kernel;
+    std::map<std::uint32_t, std::uint32_t> uniformSlot; // frame uniform index -> local array index
+    for (const Node& n : g.Nodes()) {
+        if (n.op == Op::Uniform && !uniformSlot.contains(n.uniform)) {
+            const auto next = static_cast<std::uint32_t>(uniformSlot.size());
+            uniformSlot[n.uniform] = next;
+        }
+    }
+    std::string s;
+    s += "// MacroEngine gfx: generated from kernel '" + step.name + "'\n";
+    s += "// output " + std::to_string(step.desc.width) + "x" + std::to_string(step.desc.height) + "\n";
+    for (std::size_t i = 0; i < inputDescs.size(); ++i) { s += "Texture2D<float4> input" + std::to_string(i) + ";\n"; }
+    s += "SamplerState linearClamp;\nRWTexture2D<float4> output;\n";
+    if (!uniformSlot.empty()) { s += "cbuffer Uniforms { float4 u[" + std::to_string(uniformSlot.size()) + "]; };\n"; }
+    s += "float4 tap(Texture2D<float4> t, int2 p) { uint2 s; t.GetDimensions(s.x, s.y); return t.Load(int3(clamp(p, int2(0, 0), int2(s) - 1), 0)); }\n\n";
+    s += "[shader(\"compute\")]\n[numthreads(8, 8, 1)]\nvoid main(uint3 id : SV_DispatchThreadID)\n{\n";
+    s += "    uint2 size; output.GetDimensions(size.x, size.y);\n    if (id.x >= size.x || id.y >= size.y) return;\n";
+    s += "    int2 pix = int2(id.xy);\n";
+    static const char* kXyzw = "xyzw";
+    for (std::uint32_t i = 0; i < g.Nodes().size(); ++i) {
+        const Node& n = g.Nodes()[i];
+        std::string e;
+        const std::string coord = n.base == kNone ? "pix" : "int2(" + V(n.base) + ".xy)";
+        switch (n.op) {
+            case Op::Const: e = "float4(" + F(n.value[0]) + ", " + F(n.value[1]) + ", " + F(n.value[2]) + ", " + F(n.value[3]) + ")"; break;
+            case Op::Uniform: e = "u[" + std::to_string(uniformSlot[n.uniform]) + "]"; break;
+            case Op::Pixel: e = "float4(float2(" + coord + ") + 0.5, float2(size))"; break;
+            case Op::ClampCoord: {
+                const std::string from = n.a == kNone ? "pix" : "int2(" + V(n.a) + ".xy)";
+                e = "float4(float2(clamp(" + from + " + int2(" + std::to_string(n.dx) + ", " + std::to_string(n.dy) +
+                    "), int2(0, 0), int2(size) - 1)), 0.0, 0.0)";
+                break;
+            }
+            case Op::Sample:
+                e = "tap(input" + std::to_string(n.input) + ", " + coord + " + int2(" + std::to_string(n.dx) + ", " + std::to_string(n.dy) + "))";
+                break;
+            case Op::SampleUV: e = "input" + std::to_string(n.input) + ".SampleLevel(linearClamp, " + V(n.a) + ".xy, 0.0)"; break;
+            case Op::Add: e = V(n.a) + " + " + V(n.b); break;
+            case Op::Sub: e = V(n.a) + " - " + V(n.b); break;
+            case Op::Mul: e = V(n.a) + " * " + V(n.b); break;
+            case Op::Div: e = V(n.a) + " / " + V(n.b); break;
+            case Op::Min: e = "min(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            case Op::Max: e = "max(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            case Op::Pow: e = "pow(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            case Op::Neg: e = "-" + V(n.a); break;
+            case Op::Abs: e = "abs(" + V(n.a) + ")"; break;
+            case Op::Floor: e = "floor(" + V(n.a) + ")"; break;
+            case Op::Fract: e = "frac(" + V(n.a) + ")"; break;
+            case Op::Sqrt: e = "sqrt(" + V(n.a) + ")"; break;
+            case Op::Exp: e = "exp(" + V(n.a) + ")"; break;
+            case Op::Log: e = "log(" + V(n.a) + ")"; break;
+            case Op::Sin: e = "sin(" + V(n.a) + ")"; break;
+            case Op::Cos: e = "cos(" + V(n.a) + ")"; break;
+            case Op::Less: e = "float4(" + V(n.a) + " < " + V(n.b) + ")"; break;
+            case Op::Select: e = "select(" + V(n.a) + " > 0.0, " + V(n.b) + ", " + V(n.c) + ")"; break;
+            case Op::Mix: e = "lerp(" + V(n.a) + ", " + V(n.b) + ", " + V(n.c) + ")"; break;
+            case Op::Dot3: e = "float4(dot(" + V(n.a) + ".xyz, " + V(n.b) + ".xyz))"; break;
+            case Op::Dot4: e = "float4(dot(" + V(n.a) + ", " + V(n.b) + "))"; break;
+            case Op::Swizzle:
+                e = V(n.a) + "." + std::string{kXyzw[n.swz[0]], kXyzw[n.swz[1]], kXyzw[n.swz[2]], kXyzw[n.swz[3]]};
+                break;
+            case Op::Combine: e = "float4(" + V(n.a) + ".x, " + V(n.b) + ".x, " + V(n.c) + ".x, " + V(n.d) + ".x)"; break;
+            case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break;
+        }
+        s += "    float4 " + V(i) + " = " + e + ";\n";
+    }
+    s += "    output[id.xy] = " + V(g.root) + ";\n}\n";
+    return s;
+}
+
+} // namespace macro::gfx

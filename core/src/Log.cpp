@@ -1,5 +1,14 @@
 #include "macro/core/Log.hpp"
 #include <cstdio>
+#if defined(_WIN32)
+#include <io.h>
+#define MACRO_ISATTY(f) _isatty(_fileno(f))
+#elif defined(__wasm__)
+#define MACRO_ISATTY(f) 0
+#else
+#include <unistd.h>
+#define MACRO_ISATTY(f) isatty(fileno(f))
+#endif
 
 namespace macro {
 
@@ -29,34 +38,44 @@ void Logger::Flush() {
     for (auto& sink : m_sinks) { sink->Flush(); }
 }
 
+ConsoleLogSink::~ConsoleLogSink() {
+    m_holdBack = false;
+    for (const Line& l : m_held) { Write(l.level, l.category, l.message); }
+}
+
 void ConsoleLogSink::Write(LogLevel level, std::string_view category, std::string_view message) {
+    if (m_holdBack && MACRO_ISATTY(level >= LogLevel::Warning ? stderr : stdout)) {
+        if (m_held.size() < 10000) { m_held.push_back({level, std::string(category), std::string(message)}); }
+        return;
+    }
     static constexpr const char* kColors[] = {"\x1b[90m", "\x1b[36m", "\x1b[0m", "\x1b[33m", "\x1b[31m", "\x1b[41m"};
     std::FILE* out = level >= LogLevel::Warning ? stderr : stdout;
-    std::fprintf(out, "%s[%-5.*s] [%.*s] %.*s\x1b[0m\n", kColors[static_cast<int>(level)],
-                 static_cast<int>(ToString(level).size()), ToString(level).data(),
+    // Pad after the closing bracket ("[INFO]  [Engine]") so the columns still line up.
+    const std::string_view name = ToString(level);
+    const int pad = 5 - static_cast<int>(name.size());
+    // ANSI colours only on a terminal (not when redirected to a file or pipe).
+    const bool color = MACRO_ISATTY(out) != 0;
+    std::fprintf(out, "%s[%.*s]%*s [%.*s] %.*s%s\n", color ? kColors[static_cast<int>(level)] : "",
+                 static_cast<int>(name.size()), name.data(), pad > 0 ? pad : 0, "",
                  static_cast<int>(category.size()), category.data(),
-                 static_cast<int>(message.size()), message.data());
+                 static_cast<int>(message.size()), message.data(), color ? "\x1b[0m" : "");
     std::fflush(out);
 }
 
-FileLogSink::FileLogSink(std::string path) : m_path(std::move(path)) {
-    m_file = std::fopen(m_path.c_str(), "w");
-}
+FileLogSink::FileLogSink(std::string path) : m_path(std::move(path)), m_file(std::fopen(m_path.c_str(), "w")) {}
 
-FileLogSink::~FileLogSink() {
-    if (m_file) { std::fclose(m_file); }
-}
+FileLogSink::~FileLogSink() = default;
 
 void FileLogSink::Write(LogLevel level, std::string_view category, std::string_view message) {
     if (!m_file) { return; }
-    std::fprintf(m_file, "[%.*s] [%.*s] %.*s\n",
+    std::fprintf(m_file.get(), "[%.*s] [%.*s] %.*s\n",
                  static_cast<int>(ToString(level).size()), ToString(level).data(),
                  static_cast<int>(category.size()), category.data(),
                  static_cast<int>(message.size()), message.data());
 }
 
 void FileLogSink::Flush() {
-    if (m_file) { std::fflush(m_file); }
+    if (m_file) { std::fflush(m_file.get()); }
 }
 
 } // namespace macro

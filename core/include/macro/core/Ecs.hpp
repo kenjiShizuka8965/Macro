@@ -95,8 +95,15 @@ public:
     void Clear();
 
     // ---- components -----------------------------------------------------------------------
+    /// Adds (or overwrites) a component. A stale or invalid handle must never write into a slot that
+    /// may later belong to another entity, so it gets a scratch object instead (the write is discarded).
     template <Component T>
     T& Add(Entity e, const T& value = T{}) {
+        if (!IsAlive(e)) {
+            static thread_local T scratch;
+            scratch = value;
+            return scratch;
+        }
         void* mem = Pool<T>().Emplace(e.index);
         return *::new (mem) T(value);
     }
@@ -113,6 +120,7 @@ public:
     }
     template <Component T>
     bool Remove(Entity e) noexcept {
+        if (!IsAlive(e)) { return false; } // a stale handle must not remove another entity's component
         ComponentPool* pool = FindPool(TypeIdOf<T>());
         return pool && pool->Remove(e.index);
     }

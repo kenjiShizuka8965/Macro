@@ -1,0 +1,44 @@
+#pragma once
+// Kernel graph -> SPIR-V compute shader, written directly (no shader compiler at run time: microseconds, no
+// stutter, no 40 MB dependency). Decided 5 Dec 2026: our own emitters per backend (SPIR-V here; MSL and WGSL
+// text later), Slang only for hand-written kernels compiled at build time.
+//
+// The shader sees the GPU heap: one storage buffer of 32-bit words (set 0, binding 0). Images are packed rows
+// in it, at their storage format: RGBA8 = 1 word per pixel (unorm4x8), RGBA16F = 2 (half2x16 pairs), RGBA32F = 4.
+// A 4-byte push constant holds the word index of the dispatch's parameter block ("root offset", GpuInterface.md):
+//   [0] output offset  [1] output width  [2] output height  [3] 0
+//   then per input i:  [4+4i] offset  [5+4i] width  [6+4i] height  [7+4i] 0
+//   then the uniforms: vec4 per slot, slot order = KernelSpirv::uniforms
+// Semantics match the software backend (SoftwareKernels.cpp): Sample = clamped texel fetch, SampleUV = manual
+// bilinear with clamped taps, stores rounded by the format.
+#include <cstdint>
+#include <span>
+#include <vector>
+#include "macro/gfx/Frame.hpp"
+
+namespace macro::gfx {
+
+struct KernelSpirv {
+    std::vector<std::uint32_t> words;
+    std::vector<std::uint32_t> uniforms; ///< frame uniform index for each uniform slot of the parameter block
+};
+
+inline constexpr std::uint32_t kKernelGroupSize = 8; // 8x8 threads per group
+
+inline std::uint32_t WordsPerPixel(Format f) { return f == Format::RGBA8 ? 1u : f == Format::RGBA16F ? 2u : 4u; }
+
+KernelSpirv EmitKernelSpirv(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat);
+
+/// A raster program (FrameBuilder::Raster with a KernelFn) as a vertex + fragment pair. The parameter block is a
+/// kernel's with [0] = vertex word offset and [3] = vertex stride in words (2 + 4 * varyings); textures are the
+/// inputs. The fragment stage writes the program's colour to location 0; blending is pipeline state.
+struct RasterSpirv {
+    std::vector<std::uint32_t> vertex, fragment;
+    std::vector<std::uint32_t> uniforms;
+};
+/// `vertexProgram`: an instanced raster's vertex program (null = vertices pulled from the heap).
+/// `mesh`: a mesh pass's vertex stage (Attribute, Instance from the instance index, clip-space position).
+RasterSpirv EmitRasterSpirv(const KernelGraph& program, std::span<const Format> textureFormats, std::uint32_t varyings,
+                            const KernelGraph* vertexProgram = nullptr, bool mesh = false);
+
+} // namespace macro::gfx

@@ -1,12 +1,46 @@
 // Minimal self-contained test runner for the core module (no external framework).
+#include <algorithm>
 #include <cstdio>
+#include "macro/core/Bvh.hpp"
+#include "macro/core/anim/AnimGraph.hpp"
+#include "macro/core/anim/AnimGraphFile.hpp"
+#include "macro/core/Cpu.hpp"
+#include "macro/core/simd/VecMath.hpp"
+#include "macro/core/simd/Fft.hpp"
+#include "macro/core/audio/Hrtf.hpp"
+#include "macro/core/audio/Acoustics.hpp"
+#include "macro/core/audio/Vbap.hpp"
+#include "macro/core/anim/Procedural.hpp"
+#include "macro/core/audio/Dsp.hpp"
+#include "macro/core/render/Splats.hpp"
+#include "macro/core/render/RenderTypes3D.hpp"
 #include "macro/core/Components.hpp"
 #include "macro/core/Events.hpp"
+#include "macro/core/Format.hpp"
+#include "macro/core/JobSystem.hpp"
+#include <filesystem>
+#include <fstream>
+#include "macro/core/Localisation.hpp"
+#include "macro/core/Subtitles.hpp"
+#include "macro/core/Json.hpp"
+#include "macro/core/Gltf.hpp"
+#include "macro/core/TextEdit.hpp"
+#include "macro/core/Clipboard.hpp"
+#include <cstring>
+#include "macro/core/Replay.hpp"
+#include "macro/core/Settings.hpp"
+#include "macro/core/ThreadBudget.hpp"
+#include "macro/core/Tween.hpp"
+#include <bit>
+#include <atomic>
+#include <numeric>
 #include "macro/core/FileSystem.hpp"
 #include "macro/core/GameModule.hpp"
 #include "macro/core/Random.hpp"
 #include "macro/core/Scheduler.hpp"
 #include "macro/core/Units.hpp"
+#include "macro/core/Profiler.hpp"
+#include <thread>
 
 using namespace macro;
 using namespace macro::literals;
@@ -29,7 +63,870 @@ static_assert([] { Random r(42); Random s(42); return r.NextU32() == s.NextU32()
 struct Velocity { Vec2 v; };
 struct Hit { int damage; };
 
+// Frame-time profiler: frame intervals, waits not counted as work, sums per name, percentiles, JSON.
+static void TestProfiler() {
+    FrameProfiler p;
+    for (int i = 0; i < 10; ++i) {
+        p.BeginFrame();
+        p.Add("work", FrameProfiler::Kind::Cpu, 1.0);
+        p.Add("work", FrameProfiler::Kind::Cpu, 2.0);               // same name twice: summed
+        p.Add("watts", FrameProfiler::Kind::Value, 5.0 + i);        // a value: the newest wins
+        p.Add("vsync", FrameProfiler::Kind::Wait, 1000.0);          // more than the frame took: work clamps to 0
+        p.EndFrame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(i == 9 ? 20 : 2));
+    }
+    p.BeginFrame(); // closes frame 9 (the slow one)
+    const auto s = p.Summarize(100);
+    CHECK(s.frames == 10);
+    CHECK(s.maxMs >= 19.0 && s.p999Ms == s.maxMs && s.p50Ms < 10.0);
+    CHECK(s.cpuAverageMs == 0.0);
+    bool sawWork = false, sawWatts = false;
+    for (const auto& r : s.rows) {
+        if (r.name == "work") { sawWork = true; CHECK(r.average == 3.0); }
+        if (r.name == "watts") { sawWatts = true; CHECK(r.average == 9.5 && r.kind == FrameProfiler::Kind::Value); }
+    }
+    CHECK(sawWork && sawWatts && s.rows.back().kind == FrameProfiler::Kind::Value);
+    const std::string json = p.ToJson(100, "test \"quoted\"");
+    CHECK(json.find("\"format\":\"macro-profile-1\"") != std::string::npos && json.find("test \\\"quoted\\\"") != std::string::npos);
+    std::printf("profiler: 10 frames, max %.1f ms, json %zu bytes\n", s.maxMs, json.size());
+
+    // Budgets as data: averages and peaks, frame/cpu/named rows, asset lines skipped, errors reported.
+    std::vector<std::string> errors;
+    const auto budgets = ParseBudgets("# comment\nwork = 2.5\npeak frame = 10\nwatts=20 # W\nasset .png = 64 MB\nbroken\nx = abc\n", &errors);
+    CHECK(budgets.size() == 3 && errors.size() == 2 && budgets[1].peak && budgets[1].name == "frame" && budgets[2].limit == 20);
+    p.SetBudgets(budgets);
+    const auto b = p.Summarize(100);
+    CHECK(b.overruns.size() == 2); // work 3 > 2.5, peak frame >= 19 > 10; watts 9.5 <= 20
+    for (const auto& r : b.rows) {
+        if (r.name == "work") { CHECK(r.overBudget && r.budget == 2.5); }
+        if (r.name == "watts") { CHECK(!r.overBudget && r.budget == 20); }
+    }
+    CHECK(p.ToJson(100, "b").find("\"budgets\":[[\"work\",2.5,0]") != std::string::npos);
+}
+
+// Subtitles: reading time, modes, caption merging, oldest lines give way, expiry.
+static void TestSubtitles() {
+    Subtitles sub;
+    CHECK(Subtitles::ReadingTime("Hi") == 2.0f && Subtitles::ReadingTime(std::string(500, 'x')) == 8.0f);
+    sub.Caption("[crash]"); // Dialogue mode: no sounds
+    CHECK(sub.Visible().empty());
+    sub.mode = Subtitles::Mode::DialogueAndSounds;
+    sub.Say("Go go go!", "Coach", 1.0f);
+    sub.Caption("[crash]");
+    sub.Update(0.5);
+    sub.Caption("[crash]"); // extends, not duplicated
+    CHECK(sub.Visible().size() == 2 && sub.Visible()[0].speaker == "Coach");
+    sub.Update(0.6); // 1.1 s: the dialogue (1 s) is gone, the caption (0.5 + 2 s) stays
+    CHECK(sub.Visible().size() == 1 && sub.Visible()[0].sound);
+    for (int i = 0; i < 5; ++i) { sub.Say("line " + std::to_string(i)); }
+    CHECK(sub.Visible().size() == 3 && sub.Visible().back().text == "line 4");
+    sub.mode = Subtitles::Mode::Off;
+    sub.Say("hidden");
+    CHECK(sub.Visible().back().text == "line 4");
+    sub.Update(10);
+    CHECK(sub.Visible().empty());
+}
+
+// JSON reader: values, escapes (incl. surrogate pairs), errors with positions, depth limit, round trip.
+static void TestJson() {
+    std::string error;
+    const Json j = Json::Parse(R"({"a": [1, 2.5e1, -0.5], "s": "x\"\u00e9\ud83d\ude00", "t": true, "n": null, "o": {"k": "v"}})", &error);
+    CHECK(error.empty() && j["a"].Size() == 3 && j["a"][1].Number() == 25.0 && j["a"][2].Number() == -0.5);
+    CHECK(j["s"].String() == "x\"\xC3\xA9\xF0\x9F\x98\x80" && j["t"].Bool() && j["n"].IsNull() && j["o"]["k"].String() == "v");
+    CHECK(j["missing"]["deeper"][3].Number(7) == 7 && !j.Has("missing"));
+    CHECK(Json::Parse(j.Dump()).Dump() == j.Dump());
+    for (const char* bad : {"{", "[1,]", "{\"a\" 1}", "01", "\"\\q\"", "tru", "1 2", "\"\\ud800\""}) {
+        CHECK(Json::Parse(bad, &error).IsNull() && !error.empty());
+    }
+    Json::Parse("{\n  \"a\": x}", &error);
+    CHECK(error.starts_with("line 2, column 8"));
+    CHECK(Json::Parse(std::string(10000, '['), &error).IsNull() && error.find("deeply") != std::string::npos);
+}
+
+// glTF: a hand-built file (data URI buffer): hierarchy, sparse accessor, skin, animation; the same as GLB.
+static void TestGltf() {
+    // Buffer: 3 positions (36 B), 3 u16 indices (6 B + 2 pad), sparse: 1 u16 index (2 B + 2 pad) + 1 vec3 (12 B),
+    // animation: 2 times (8 B) + 2 vec3 (24 B), inverse bind: 1 mat4 (64 B).
+    std::vector<std::byte> buf;
+    auto put = [&](const void* p, std::size_t n) { const auto* b = static_cast<const std::byte*>(p); buf.insert(buf.end(), b, b + n); };
+    const float pos[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    const std::uint16_t idx[4] = {0, 1, 2, 0};
+    const std::uint16_t sparseIdx[2] = {2, 0};
+    const float sparseVal[3] = {0, 3, 0};
+    const float times[2] = {0, 1}, moves[6] = {1, 0, 0, 1, 2, 0};
+    const Mat4 ibm = Mat4::Translation({-1, 0, 0});
+    put(pos, 36), put(idx, 8), put(sparseIdx, 4), put(sparseVal, 12), put(times, 8), put(moves, 24), put(ibm.Data(), 64);
+    static const char* kB64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string b64;
+    for (std::size_t i = 0; i < buf.size(); i += 3) {
+        std::uint32_t v = std::uint32_t(buf[i]) << 16;
+        if (i + 1 < buf.size()) { v |= std::uint32_t(buf[i + 1]) << 8; }
+        if (i + 2 < buf.size()) { v |= std::uint32_t(buf[i + 2]); }
+        b64 += kB64[(v >> 18) & 63], b64 += kB64[(v >> 12) & 63];
+        b64 += i + 1 < buf.size() ? kB64[(v >> 6) & 63] : '=';
+        b64 += i + 2 < buf.size() ? kB64[v & 63] : '=';
+    }
+    auto json = [&](const std::string& bufferUri) {
+        return R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+ "nodes":[{"name":"root","translation":[1,0,0],"children":[1]},{"name":"tri","mesh":0,"skin":0,"rotation":[0,0.7071068,0,0.7071068]}],
+ "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
+ "skins":[{"joints":[0],"inverseBindMatrices":5}],
+ "animations":[{"channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}],"samplers":[{"input":3,"output":4}]}],
+ "buffers":[{"byteLength":)" + std::to_string(buf.size()) + bufferUri + R"(}],
+ "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6},
+   {"buffer":0,"byteOffset":44,"byteLength":2},{"buffer":0,"byteOffset":48,"byteLength":12},
+   {"buffer":0,"byteOffset":60,"byteLength":8},{"buffer":0,"byteOffset":68,"byteLength":24},{"buffer":0,"byteOffset":92,"byteLength":64}],
+ "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3",
+     "sparse":{"count":1,"indices":{"bufferView":2,"componentType":5123},"values":{"bufferView":3}}},
+   {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"},{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+   {"bufferView":4,"componentType":5126,"count":2,"type":"SCALAR"},{"bufferView":5,"componentType":5126,"count":2,"type":"VEC3"},
+   {"bufferView":6,"componentType":5126,"count":1,"type":"MAT4"}]})";
+    };
+    auto check = [&](const gltf::Model& m) {
+        CHECK(m.meshes.size() == 1 && m.meshes[0].primitives[0].indices.size() == 3);
+        const auto& p = m.meshes[0].primitives[0];
+        CHECK(p.positions[2] == (Vec3{0, 3, 0}) && p.positions[1] == (Vec3{1, 0, 0})); // sparse replaced vertex 2
+        CHECK(m.nodes[1].parent == 0 && m.roots.size() == 1);
+        const Vec3 w = m.nodes[1].world.TransformPoint({1, 0, 0}); // rotated 90 degrees about Y, then moved +1 X
+        CHECK(std::fabs(w.x - 1) < 1e-5f && std::fabs(w.z + 1) < 1e-5f);
+        CHECK(m.animations.size() == 1 && m.animations[0].duration == 1.0f);
+    };
+    gltf::Model model;
+    std::string error;
+    const std::string text = json(R"(,"uri":"data:application/octet-stream;base64,)" + b64 + "\"");
+    CHECK(gltf::Load({reinterpret_cast<const std::byte*>(text.data()), text.size()}, {}, model, &error));
+    CHECK(error.empty());
+    check(model);
+    gltf::Animate(model, model.animations[0], 0.5f);
+    gltf::UpdateWorld(model);
+    CHECK(model.nodes[0].translation == (Vec3{1, 1, 0}));
+    std::vector<Mat4> joints;
+    gltf::SkinMatrices(model, 0, model.nodes[1].world, joints);
+    CHECK(joints.size() == 1);
+    // GLB: header + JSON chunk + BIN chunk (each padded to 4 bytes).
+    std::string glbJson = json("");
+    while (glbJson.size() % 4) { glbJson += ' '; }
+    std::vector<std::byte> bin = buf;
+    while (bin.size() % 4) { bin.push_back(std::byte{0}); }
+    std::vector<std::byte> glb(12);
+    auto u32 = [&](std::uint32_t v) { put(&v, 4); };
+    buf.swap(glb);
+    std::memcpy(buf.data(), "glTF", 4);
+    const std::uint32_t version = 2, total = std::uint32_t(12 + 8 + glbJson.size() + 8 + bin.size());
+    std::memcpy(buf.data() + 4, &version, 4), std::memcpy(buf.data() + 8, &total, 4);
+    u32(std::uint32_t(glbJson.size())), u32(0x4E4F534A), put(glbJson.data(), glbJson.size());
+    u32(std::uint32_t(bin.size())), u32(0x004E4942), put(bin.data(), bin.size());
+    gltf::Model fromGlb;
+    CHECK(gltf::Load(buf, {}, fromGlb, &error));
+    check(fromGlb);
+    // Broken files fail with a message instead of crashing.
+    for (const char* bad : {"{}", R"({"asset":{"version":"1.0"}})", R"({"asset":{"version":"2.0"},"nodes":[{"children":[0]}]})",
+                            R"({"asset":{"version":"2.0"},"nodes":[{"children":[1]},{"children":[0]}]})",
+                            R"({"asset":{"version":"2.0"},"extensionsRequired":["KHR_draco_mesh_compression"]})"}) {
+        gltf::Model m;
+        CHECK(!gltf::Load({reinterpret_cast<const std::byte*>(bad), std::strlen(bad)}, {}, m, &error) && !error.empty());
+    }
+    std::printf("gltf: data URI + GLB, sparse, hierarchy, animation, skin; 5 broken files rejected\n");
+}
+
+// Text editing: caret moves (chars, words, UTF-8), selection, clipboard, undo coalescing, limits, multi-line.
+static void TestTextEdit() {
+    TextEdit e;
+    LocalClipboard clip;
+    using M = TextEdit::Modifiers;
+    for (char32_t c : std::u32string(U"héllo wörld")) { e.Type(c); }
+    CHECK(e.Text() == "h\xC3\xA9llo w\xC3\xB6rld" && e.Caret() == e.Text().size());
+    e.HandleKey(Key::Left, {}, &clip);
+    CHECK(e.Caret() == e.Text().size() - 1);
+    e.HandleKey(Key::Left, M{.ctrl = true}, &clip); // to the start of "wörld"
+    CHECK(e.Caret() == 7);
+    e.HandleKey(Key::Left, M{.shift = true, .ctrl = true}, &clip); // select "héllo "
+    CHECK(e.SelectedText() == "h\xC3\xA9llo ");
+    e.HandleKey(Key::C, M{.ctrl = true}, &clip);
+    CHECK(clip.GetText() == "h\xC3\xA9llo ");
+    e.HandleKey(Key::End, {}, &clip);
+    e.HandleKey(Key::V, M{.ctrl = true}, &clip);
+    CHECK(e.Text() == "h\xC3\xA9llo w\xC3\xB6rldh\xC3\xA9llo ");
+    e.HandleKey(Key::Z, M{.ctrl = true}, &clip); // undo the paste
+    CHECK(e.Text() == "h\xC3\xA9llo w\xC3\xB6rld");
+    e.HandleKey(Key::Backspace, M{.ctrl = true}, &clip); // delete word "wörld"
+    CHECK(e.Text() == "h\xC3\xA9llo ");
+    e.HandleKey(Key::Backspace, {}, &clip);
+    e.HandleKey(Key::Backspace, {}, &clip);
+    CHECK(e.Text() == "h\xC3\xA9ll");
+    e.HandleKey(Key::Left, {}, &clip);
+    e.HandleKey(Key::Left, {}, &clip);
+    e.HandleKey(Key::Left, {}, &clip); // past the 2-byte é
+    CHECK(e.Caret() == 1);
+    e.HandleKey(Key::Delete, {}, &clip);
+    CHECK(e.Text() == "hll");
+    e.HandleKey(Key::A, M{.ctrl = true}, &clip);
+    e.HandleKey(Key::X, M{.ctrl = true}, &clip);
+    CHECK(e.Text().empty() && clip.GetText() == "hll");
+    CHECK(e.HandleKey(Key::Enter, {}, &clip) == TextEdit::Result::Submit);
+    // Typing undoes per word; redo works.
+    for (char32_t c : std::u32string(U"ab cd")) { e.Type(c); }
+    e.Undo();
+    CHECK(e.Text() == "ab ");
+    e.Redo();
+    CHECK(e.Text() == "ab cd");
+    // Limits and filtering.
+    TextEdit f;
+    f.maxLength = 4;
+    f.Insert("x\ty\nz\x01\xC3\xA9q");
+    CHECK(f.Text() == "x y ");
+    f.SetText("one two");
+    f.SelectWordAt(5);
+    CHECK(f.SelectedText() == "two");
+    f.password = true;
+    f.HandleKey(Key::C, M{.ctrl = true}, &clip);
+    CHECK(clip.GetText() == "hll"); // passwords are never copied
+    // Multi-line: Enter inserts, Up/Down keep the column.
+    TextEdit m;
+    m.multiline = true;
+    m.Insert("abcd\nxy\nlong line");
+    m.SetCaret(3);
+    m.HandleKey(Key::Down, {}, &clip);
+    CHECK(m.Caret() == 7); // end of "xy" (column clamped)
+    m.HandleKey(Key::Down, {}, &clip);
+    CHECK(m.Caret() == 10);
+    CHECK(m.HandleKey(Key::Enter, {}, &clip) == TextEdit::Result::Edited && m.Text().find("lo\nng") != std::string::npos);
+}
+
+/// Bvh queries against brute force: random boxes, frustum / box / ray, after a build and after a refit.
+void TestBvh() {
+    std::uint32_t seed = 12345;
+    auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1u << 24); };
+    std::vector<Aabb> boxes(2000);
+    auto scatter = [&] {
+        for (Aabb& b : boxes) {
+            const Vec3 c{rnd() * 200 - 100, rnd() * 20, rnd() * 200 - 100}, e{rnd() * 2 + 0.1f, rnd() * 2 + 0.1f, rnd() * 2 + 0.1f};
+            b = {c - e, c + e};
+        }
+        boxes[7] = Aabb{}; // an empty one is never returned
+    };
+    scatter();
+    Bvh bvh;
+    bvh.Build(boxes);
+    Camera3D camera;
+    camera.position = {0, 5, 0};
+    const Frustum f = Frustum::FromMatrix(camera.Projection(16.0f / 9.0f) * camera.View());
+    const Aabb probe{{-20, 0, -20}, {10, 5, 15}};
+    auto check = [&](const char* when) {
+        std::vector<std::uint32_t> a, b;
+        bvh.Query(f, [&](std::uint32_t i) { a.push_back(i); });
+        for (std::uint32_t i = 0; i < boxes.size(); ++i) { if (f.Intersects(boxes[i])) { b.push_back(i); } }
+        std::sort(a.begin(), a.end());
+        if (a != b) { std::printf("bvh mismatch: %zu vs %zu\n", a.size(), b.size()); }
+        CHECK(a == b);
+        std::size_t overlap = 0, brute = 0;
+        bvh.Query(probe, [&](std::uint32_t) { ++overlap; });
+        for (const Aabb& x : boxes) { brute += Bvh::Overlaps(x, probe) ? 1 : 0; }
+        if (overlap != brute) { std::printf("bvh box mismatch: %zu vs %zu\n", overlap, brute); }
+        CHECK(overlap == brute);
+        float nearest = 1e30f, bruteNearest = 1e30f, t = 0;
+        const Vec3 o{-100, 3, -1}, d = Vec3{1, 0.01f, 0.02f}.Normalized(), inv = Bvh::SafeInverse(d);
+        bvh.Raycast(o, d, 1e30f, [&](std::uint32_t, float hit) { nearest = std::min(nearest, hit); });
+        for (const Aabb& x : boxes) { if (Bvh::RayHits(x, o, inv, 1e30f, t)) { bruteNearest = std::min(bruteNearest, t); } }
+        CHECK(nearest == bruteNearest);
+        std::printf("bvh (%s): frustum %zu, box %zu, ray nearest %.2f, quality %.2f\n", when, a.size(), overlap, nearest, bvh.Quality());
+    };
+    check("built");
+    scatter();
+    bvh.Refit(boxes);
+    check("refit");
+    CHECK(bvh.Quality() > 1.5f); // a full reshuffle makes a loose tree
+}
+
+/// Gaussian splats: .ply (3DGS layout with degree-1 SH) and .splat decoding, back-to-front sorting.
+void TestSplats() {
+    std::string ply = "ply\nformat binary_little_endian 1.0\nelement vertex 2\n";
+    const char* names[] = {"x", "y", "z", "f_dc_0", "f_dc_1", "f_dc_2", "f_rest_0", "f_rest_1", "f_rest_2", "f_rest_3", "f_rest_4", "f_rest_5",
+                           "f_rest_6", "f_rest_7", "f_rest_8", "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"};
+    for (const char* n : names) { ply += std::string("property float ") + n + "\n"; }
+    ply += "end_header\n";
+    for (int s = 0; s < 2; ++s) {
+        float v[23] = {float(s), 2, 3, 0, 0, 0};
+        for (int k = 0; k < 9; ++k) { v[6 + k] = float(k + 1); } // channel-major: R coeffs 1..3, G 4..6, B 7..9
+        v[15] = 0, v[16] = std::log(0.5f), v[17] = std::log(0.25f), v[18] = 0, v[19] = 2, v[20] = 0, v[21] = 0, v[22] = 0; // w = 2 (normalised)
+        ply.append(reinterpret_cast<const char*>(v), sizeof v);
+    }
+    std::string error;
+    const auto cloud = LoadGaussianCloud(std::as_bytes(std::span(ply.data(), ply.size())), "ply", &error);
+    CHECK(cloud && cloud->Count() == 2 && cloud->shDegree == 1);
+    if (cloud) {
+        CHECK(std::fabs(cloud->colors[0].x - 0.5f) < 1e-6f && std::fabs(cloud->opacities[0] - 0.5f) < 1e-6f);
+        CHECK(std::fabs(cloud->scales[0].x - 0.5f) < 1e-5f && std::fabs(cloud->scales[0].y - 0.25f) < 1e-5f && cloud->rotations[0].w == 1.0f);
+        CHECK(cloud->sh[0] == 1 && cloud->sh[1] == 4 && cloud->sh[2] == 7 && cloud->sh[3] == 2); // coefficient-major RGB
+        CHECK(cloud->bounds.min.x == 0 && cloud->bounds.max.x == 1);
+    }
+    std::vector<std::byte> splat(64);
+    const float a[6] = {1, 2, 3, 0.1f, 0.2f, 0.3f};
+    std::memcpy(splat.data(), a, 24);
+    const std::uint8_t c[8] = {255, 0, 128, 255, 255, 128, 128, 128}; // RGBA, rotation w x y z
+    std::memcpy(splat.data() + 24, c, 8), std::memcpy(splat.data() + 32, splat.data(), 32);
+    const auto s2 = LoadGaussianCloud(splat, "splat", &error);
+    CHECK(s2 && s2->Count() == 2 && s2->colors[0].x == 1.0f && s2->opacities[0] == 1.0f && std::fabs(s2->rotations[0].w - 1.0f) < 1e-6f);
+    CHECK(!LoadGaussianCloud(std::span(splat).first(40), "splat", &error));
+
+    // Sorting: far first for a camera at the origin looking down -z.
+    const Vec3 points[4] = {{0, 0, -1}, {0, 0, -10}, {0, 0, -5}, {0, 0, 3}};
+    std::vector<std::uint32_t> order;
+    SortSplatsBackToFront(points, Mat4::Identity(), order);
+    CHECK(order.size() == 4 && order[0] == 1 && order[1] == 2 && order[2] == 0 && order[3] == 3);
+    // With the projection: only those in view (the one behind and one far off to the side are dropped).
+    const Vec3 more[5] = {{0, 0, -1}, {0, 0, -10}, {0, 0, -5}, {0, 0, 3}, {50, 0, -5}};
+    SortSplatsBackToFront(more, Mat4::Identity(), Mat4::Perspective(1.2f, 1.0f, 0.1f, 100.0f), order);
+    CHECK(order.size() == 3 && order[0] == 1 && order[1] == 2 && order[2] == 0);
+    const SimdLevel simd = ChosenSimd(); // runtime SIMD choice: a known level, stable across calls
+    CHECK(simd == ChosenSimd() && std::string(SimdName(simd)) != "?");
+    std::printf("cpu: SIMD %s\n", SimdName(simd));
+}
+
+/// Audio DSP: filter responses (formula and measured), reverb decay vs room size, compressor curve and steady
+/// state, distance models, Doppler, binaural ITD and level difference.
+void TestDsp() {
+    using namespace macro::dsp;
+    constexpr float fs = 48000.0f;
+    auto rms = [](std::span<const float> s) { double a = 0; for (float v : s) { a += double(v) * v; } return float(std::sqrt(a / double(std::max<std::size_t>(s.size(), 1)))); };
+    auto sine = [&](float hz, std::size_t n) { std::vector<float> v(n); for (std::size_t i = 0; i < n; ++i) { v[i] = std::sin(2 * dsp::kPi * hz * float(i) / fs); } return v; };
+    Biquad lp;
+    lp.Set(Biquad::Type::LowPass, fs, 1000.0f);
+    CHECK(std::fabs(lp.Magnitude(100, fs) - 1.0f) < 0.01f && std::fabs(lp.Magnitude(1000, fs) - 0.7071f) < 0.01f && lp.Magnitude(10000, fs) < 0.02f);
+    std::vector<float> s = sine(4000, 9600);
+    lp.Reset(), lp.Process(s);
+    const float measured = rms(std::span(s).subspan(4800)) / 0.70710678f;
+    CHECK(std::fabs(measured - lp.Magnitude(4000, fs)) < 0.005f);
+    Biquad peak;
+    peak.Set(Biquad::Type::Peak, fs, 1000.0f, 1.0f, 6.0f);
+    CHECK(std::fabs(GainToDb(peak.Magnitude(1000, fs)) - 6.0f) < 0.05f && std::fabs(peak.Magnitude(50, fs) - 1.0f) < 0.02f);
+    Biquad shelf;
+    shelf.Set(Biquad::Type::HighShelf, fs, 2000.0f, 0.7071f, -12.0f);
+    CHECK(std::fabs(GainToDb(shelf.Magnitude(15000, fs)) + 12.0f) < 0.5f && std::fabs(shelf.Magnitude(100, fs) - 1.0f) < 0.02f);
+
+    // Reverb: an impulse's tail; a bigger room keeps more energy in the second half second.
+    auto tail = [&](float room) {
+        Reverb r;
+        r.Prepare(fs);
+        r.SetParams({room, 0.3f, 1.0f, 0.0f, 1.0f, 0.0f});
+        std::vector<float> buf(std::size_t(fs) * 2, 0.0f);
+        buf[0] = buf[1] = 1.0f;
+        r.Process(buf, 2);
+        const std::size_t half = std::size_t(fs * 0.5f) * 2;
+        return rms(std::span(buf).subspan(half, half)) / std::max(rms(std::span(buf).first(half)), 1e-9f);
+    };
+    const float small = tail(0.2f), big = tail(0.9f);
+    std::printf("dsp: reverb tail ratio room 0.2 %.3f, room 0.9 %.3f\n", small, big);
+    CHECK(big > small * 2.0f && big < 1.0f);
+
+    Compressor comp;
+    comp.Prepare(fs);
+    comp.SetParams({-12.0f, 4.0f, 0.0f, 1.0f, 50.0f, 0.0f});
+    CHECK(std::fabs(comp.StaticCurve(0.0f) + 9.0f) < 1e-4f && comp.StaticCurve(-20.0f) == -20.0f);
+    std::vector<float> loud = sine(500, std::size_t(fs));
+    comp.Process(loud, 1);
+    const float outPeak = *std::max_element(loud.end() - 2000, loud.end());
+    std::printf("dsp: compressor 0 dBFS sine -> %.2f dB (want -9)\n", GainToDb(outPeak));
+    CHECK(std::fabs(GainToDb(outPeak) + 9.0f) < 0.6f);
+
+    CHECK(std::fabs(DistanceGain(DistanceModel::Inverse, 4, 2, 100, 1) - 0.5f) < 1e-5f);
+    CHECK(std::fabs(DistanceGain(DistanceModel::Linear, 6, 2, 10, 1) - 0.5f) < 1e-5f && DistanceGain(DistanceModel::Linear, 1, 2, 10, 1) == 1.0f);
+    CHECK(std::fabs(DistanceGain(DistanceModel::Exponential, 8, 2, 100, 1) - 0.25f) < 1e-5f);
+    CHECK(std::fabs(DopplerFactor(0, 34.3f) - 343.0f / 308.7f) < 1e-4f && DopplerFactor(0, 0) == 1.0f);
+    float l = 0, r = 0;
+    EqualPowerPan(0, l, r);
+    CHECK(std::fabs(l - r) < 1e-6f && std::fabs(l * l + r * r - 1.0f) < 1e-5f);
+
+    // Binaural: a source to the right reaches the right ear first (ITD ~ (a/c)(pi/2 + 1) = 0.66 ms) and louder.
+    SphericalHeadBinaural b;
+    b.Prepare(fs);
+    b.SetDirection(dsp::kPi / 2);
+    std::vector<float> silence(2048, 0.0f), settle(4096);
+    b.Process(silence, settle); // let the delay glide settle
+    std::vector<float> impulse(512, 0.0f), out(1024);
+    impulse[0] = 1;
+    b.Process(impulse, out);
+    std::size_t peakL = 0, peakR = 0;
+    float eL = 0, eR = 0;
+    for (std::size_t i = 0; i < 512; ++i) {
+        if (std::fabs(out[i * 2]) > std::fabs(out[peakL * 2])) { peakL = i; }
+        if (std::fabs(out[i * 2 + 1]) > std::fabs(out[peakR * 2 + 1])) { peakR = i; }
+        eL += out[i * 2] * out[i * 2], eR += out[i * 2 + 1] * out[i * 2 + 1];
+    }
+    const float itdMs = float(peakL - peakR) / fs * 1000.0f;
+    std::printf("dsp: binaural 90 deg right: ITD %.3f ms (want ~0.66), level difference %.1f dB\n", itdMs, 10 * std::log10(eR / std::max(eL, 1e-12f)));
+    CHECK(itdMs > 0.55f && itdMs < 0.75f && eR > eL * 2.0f);
+}
+
+/// Choice settings whose options come and go (microphones): the saved choice survives being unplugged.
+void TestDynamicChoices() {
+    Settings s;
+    s.Load("audio.microphone = USB Mic\n");
+    s.Define({.key = "audio.microphone", .label = "Microphone", .category = "Audio", .kind = SettingKind::Choice, .defaultValue = 0, .choices = {"System default"}});
+    CHECK(s.GetChoice("audio.microphone") == "System default");                 // not plugged in: the default meanwhile
+    s.SetChoices("audio.microphone", {"System default", "Built-in"});
+    CHECK(s.GetChoice("audio.microphone") == "System default" && s.Save().find("audio.microphone = USB Mic") != std::string::npos);
+    s.SetChoices("audio.microphone", {"System default", "Built-in", "USB Mic"}); // plugged in: chosen again
+    CHECK(s.GetChoice("audio.microphone") == "USB Mic");
+    s.SetChoices("audio.microphone", {"System default", "USB Mic", "Built-in"}); // order changes keep the name
+    CHECK(s.GetChoice("audio.microphone") == "USB Mic");
+    CHECK(s.SetChoice("audio.microphone", "Built-in") && s.GetChoice("audio.microphone") == "Built-in");
+    s.SetChoices("audio.microphone", {"System default"});                         // unplugged
+    CHECK(s.GetChoice("audio.microphone") == "System default" && s.Save().find("audio.microphone = Built-in") != std::string::npos);
+    CHECK(s.Reset("audio.microphone") && s.Save().find("audio.microphone") == std::string::npos);
+}
+
+/// A 1.75 m test humanoid (Mixamo-style names) as a glTF model.
+gltf::Model TestHumanoid() {
+    gltf::Model m;
+    auto add = [&](const char* name, int parent, Vec3 t) {
+        gltf::Node n;
+        n.name = name, n.parent = parent, n.translation = t;
+        m.nodes.push_back(n);
+        const int i = int(m.nodes.size()) - 1;
+        if (parent >= 0) { m.nodes[std::size_t(parent)].children.push_back(i); }
+        return i;
+    };
+    const int root = add("Armature", -1, {}), hips = add("mixamorig:Hips", root, {0, 1.0f, 0});
+    const int spine = add("mixamorig:Spine", hips, {0, 0.15f, 0}), chest = add("mixamorig:Chest", spine, {0, 0.2f, 0});
+    const int neck = add("mixamorig:Neck", chest, {0, 0.2f, 0}), head = add("mixamorig:Head", neck, {0, 0.1f, 0});
+    add("mixamorig:LeftEye", head, {-0.03f, 0.07f, -0.09f}), add("mixamorig:RightEye", head, {0.03f, 0.07f, -0.09f});
+    for (int s = 0; s < 2; ++s) {
+        const float x = s == 0 ? -1.0f : 1.0f;
+        const char* side = s == 0 ? "Left" : "Right";
+        const std::string p = std::string("mixamorig:") + side;
+        const int up = add((p + "UpLeg").c_str(), hips, {0.1f * x, 0, 0});
+        const int lo = add((p + "Leg").c_str(), up, {0, -0.45f, -0.01f}); // knee slightly forward: a bend direction
+        const int foot = add((p + "Foot").c_str(), lo, {0, -0.45f, 0.01f});
+        add((p + "ToeBase").c_str(), foot, {0, -0.05f, -0.12f});
+        const int sh = add((p + "Shoulder").c_str(), chest, {0.05f * x, 0.15f, 0});
+        const int arm = add((p + "Arm").c_str(), sh, {0.12f * x, 0, 0});
+        const int fore = add((p + "ForeArm").c_str(), arm, {0.28f * x, 0, 0.01f});
+        const int hand = add((p + "Hand").c_str(), fore, {0.25f * x, 0, 0});
+        add((p + "HandMiddle1").c_str(), hand, {0.08f * x, 0, 0});
+    }
+    gltf::UpdateWorld(m);
+    return m;
+}
+
+/// Procedural animation and the animation graph on the test humanoid.
+void TestAnimation() {
+    using namespace anim;
+    gltf::Model model = TestHumanoid();
+    const Skeleton skeleton = Skeleton::FromModel(model);
+    const HumanoidRig rig = HumanoidRig::Detect(skeleton);
+    CHECK(rig.hips == 1 && rig.HasLegs() && rig.HasArms() && rig.head >= 0 && rig.eye[0] >= 0 && rig.eye[1] >= 0 && rig.shoulder[1] >= 0 && rig.toes[0] >= 0);
+    CHECK(skeleton.names[std::size_t(rig.foot[0])].find("LeftFoot") != std::string::npos && skeleton.names[std::size_t(rig.hand[1])].find("RightHand") != std::string::npos);
+    const Mat4 world = Mat4::Identity();
+    {   // IK reaches a point in range
+        gltf::Model m = model;
+        PoseEditor pose(m, world);
+        const Vec3 target{0.35f, 1.35f, -0.3f};
+        pose.TwoBoneIk(rig.upperArm[1], rig.lowerArm[1], rig.hand[1], target, {0.4f, 1.0f, 0.2f}, 1.0f);
+        CHECK((pose.Position(rig.hand[1]) - target).Length() < 0.002f);
+    }
+    struct Level final : IAnimationProbe { // floor y=0, a 0.2 m step for x > 0, a wall at x = 0.55
+        std::optional<ProbeHit> Raycast(Vec3 o, Vec3 d, float max) const override {
+            if (d.y < -0.5f) {
+                const float h = o.x > 0 ? 0.2f : 0.0f, t = (o.y - h) / -d.y;
+                if (t >= 0 && t <= max) { return ProbeHit{o + d * t, {0, 1, 0}, t}; }
+            }
+            if (d.x > 0.5f) {
+                const float t = (0.55f - o.x) / d.x;
+                if (t >= 0 && t <= max) { return ProbeHit{o + d * t, {-1, 0, 0}, t}; }
+            }
+            return std::nullopt;
+        }
+    } level;
+    {   // feet: the right foot steps up 0.2 m, hips stay with the lower (left) foot
+        gltf::Model m = model;
+        FootPlacement feet;
+        for (int f = 0; f < 120; ++f) {
+            ApplyToModel(skeleton.rest, m);
+            PoseEditor pose(m, world);
+            feet.Update(pose, rig, level, {0, 1, 0}, 1.0f / 60);
+        }
+        PoseEditor pose(m, world);
+        const float l = pose.Position(rig.foot[0]).y, r = pose.Position(rig.foot[1]).y;
+        std::printf("anim: feet on a step: left %.3f right %.3f (ankle 0.10 / 0.30), pelvis %.3f\n", l, r, feet.PelvisOffset());
+        CHECK(std::fabs(l - 0.10f) < 0.01f && std::fabs(r - 0.30f) < 0.01f && std::fabs(feet.PelvisOffset()) < 0.01f);
+    }
+    {   // stairs ahead: walking at 1 m/s towards the step, the right foot rises before it is over the step
+        gltf::Model m = model;
+        float early = 0, earlyOff = 0;
+        for (int pass = 0; pass < 2; ++pass) {
+            FootPlacement f;
+            f.settings.lookAhead = pass == 0 ? 0.18f : 0.0f;
+            for (int frame = 0; frame < 60; ++frame) {
+                const Mat4 at = Mat4::Translation({-0.6f + frame / 60.0f, 0, 0});
+                ApplyToModel(skeleton.rest, m);
+                PoseEditor pose(m, at);
+                f.Update(pose, rig, level, {0, 1, 0}, 1.0f / 60);
+                const Vec3 foot = pose.Position(rig.foot[1]);
+                if (foot.x > -0.08f && foot.x < -0.02f) { (pass == 0 ? early : earlyOff) = std::max(pass == 0 ? early : earlyOff, foot.y); }
+            }
+        }
+        std::printf("anim: right ankle just before the step: %.3f with look-ahead, %.3f without (rest 0.10)\n", early, earlyOff);
+        CHECK(early > 0.2f && earlyOff < 0.11f);
+    }
+    {   // hand on the wall while walking along it
+        gltf::Model m = model;
+        HandOnWall hands;
+        for (int f = 0; f < 60; ++f) {
+            ApplyToModel(skeleton.rest, m);
+            PoseEditor pose(m, world);
+            hands.Update(pose, rig, level, {0, 0, -1}, {0, 1, 0}, true, 1.0f / 60);
+        }
+        PoseEditor pose(m, world);
+        const float x = pose.Position(rig.hand[1]).x;
+        std::printf("anim: hand on wall: weight %.2f, right hand x %.3f (wall 0.55, wrist 7 cm off)\n", hands.Weight(1), x);
+        CHECK(hands.Weight(1) == 1.0f && hands.Weight(0) == 0.0f && std::fabs(x - 0.48f) < 0.03f);
+    }
+    {   // sitting on a 0.45 m chair, hands on knees, then crossing the legs
+        gltf::Model m = model;
+        Sit sit;
+        sit.seat = {{0, 0.45f, 0.05f}, {0, 0, -1}, {0, 0, -0.5f}, {}};
+        sit.seated = true;
+        for (int f = 0; f < 90; ++f) {
+            ApplyToModel(skeleton.rest, m);
+            PoseEditor pose(m, world);
+            sit.Update(pose, rig, {0, 1, 0}, 1.0f / 60);
+        }
+        PoseEditor pose(m, world);
+        const Vec3 hips = pose.Position(rig.hips), lf = pose.Position(rig.foot[0]), knee = pose.Position(rig.lowerLeg[0]), hand = pose.Position(rig.hand[0]);
+        std::printf("anim: seated: hips %.2f %.2f %.2f, left foot y %.2f z %.2f, knee y %.2f, hand-knee %.2f m\n", hips.x, hips.y, hips.z, lf.y, lf.z, knee.y,
+                    (hand - knee).Length());
+        CHECK(std::fabs(hips.y - 0.54f) < 0.02f && lf.y < 0.15f && lf.z < -0.2f && knee.y > 0.4f && (hand - knee).Length() < 0.15f);
+        sit.cross = Sit::Cross::LeftOverRight;
+        for (int f = 0; f < 60; ++f) {
+            ApplyToModel(skeleton.rest, m);
+            PoseEditor p2(m, world);
+            sit.Update(p2, rig, {0, 1, 0}, 1.0f / 60);
+        }
+        PoseEditor p3(m, world);
+        const Vec3 top = p3.Position(rig.foot[0]), otherKnee = p3.Position(rig.lowerLeg[1]);
+        CHECK(top.y > otherKnee.y && (top - otherKnee).Length() < 0.3f);
+    }
+    {   // gaze: a target 60 degrees to the right - eyes first (a saccade), head follows, eyes recentre
+        CHECK(std::fabs(Gaze::SaccadeSeconds(10.0f * 3.14159265f / 180.0f) - 0.043f) < 0.001f);
+        gltf::Model m = model;
+        Gaze gaze;
+        gaze.target = Vec3{2.0f * 0.866f, 1.62f, -2.0f * 0.5f};
+        float eyeAt20ms = 0, headAt20ms = 0;
+        for (int f = 0; f < 120; ++f) {
+            ApplyToModel(skeleton.rest, m);
+            PoseEditor pose(m, world);
+            gaze.Update(pose, rig, {0, 0, -1}, {0, 1, 0}, 1.0f / 120);
+            if (f == 4) { eyeAt20ms = gaze.EyeYaw(), headAt20ms = gaze.HeadYaw(); }
+        }
+        std::printf("anim: gaze 60 deg right: at 40 ms eyes %.2f head %.2f rad; after 1 s eyes %.2f head %.2f\n", eyeAt20ms, headAt20ms, gaze.EyeYaw(), gaze.HeadYaw());
+        CHECK(eyeAt20ms > headAt20ms && eyeAt20ms > 0.05f && std::fabs(gaze.EyeYaw()) < 0.3f && gaze.HeadYaw() > 0.7f); // eyes lead, head carries most
+        int blinks = 0;
+        bool closed = false;
+        gaze.target.reset();
+        for (int f = 0; f < 60 * 120; ++f) {
+            ApplyToModel(skeleton.rest, m);
+            PoseEditor pose(m, world);
+            gaze.Update(pose, rig, {0, 0, -1}, {0, 1, 0}, 1.0f / 120);
+            if (gaze.Blink() > 0.9f && !closed) { ++blinks, closed = true; }
+            if (gaze.Blink() < 0.1f) { closed = false; }
+        }
+        std::printf("anim: %d blinks in 60 s (people: ~10-25)\n", blinks);
+        CHECK(blinks >= 8 && blinks <= 35);
+    }
+    {   // a door ahead: look at the handle, the right hand reaches it, follows it while it opens, lets go when open
+        gltf::Model m = model;
+        ProceduralRig rig(skeleton);
+        rig.door.door = {{-0.5f, 0, -0.3f}, {1, 0, 0}, 0.9f, 1.15f, 0.0f, 1.1f}; // close: the test arms are short
+        rig.door.active = true;
+        DoorInteraction::Phase seen[3] = {};
+        float handError = 1;
+        for (int f = 0; f < 240; ++f) {
+            if (f >= 60) { rig.door.door.angle = std::min(1.2f, (float(f) - 60) / 120.0f * 1.2f); } // the game swings the door
+            ApplyToModel(skeleton.rest, m);
+            rig.Update(m, world, nullptr, {0, 0, -1}, false, 1.0f / 60);
+            if (f == 5) { seen[0] = rig.door.phase; }
+            if (f == 66) {
+                seen[1] = rig.door.phase;
+                PoseEditor pose(m, world);
+                const Reach::Goal& g = rig.reach.goal[std::size_t(rig.door.hand)];
+                handError = (pose.Position(rig.rig.hand[std::size_t(rig.door.hand)]) - (g.point + g.normal * 0.04f)).Length();
+                std::printf("anim: door handle at %.2f %.2f %.2f, shoulder distance %.2f\n", g.point.x, g.point.y, g.point.z, (pose.Position(rig.rig.upperArm[1]) - g.point).Length());
+            }
+        }
+        seen[2] = rig.door.phase;
+        std::printf("anim: door phases %d %d %d (2 reach, 3 hold, 4 released), right hand %.3f m from the moving handle\n", int(seen[0]), int(seen[1]), int(seen[2]), handError);
+        CHECK(seen[0] == DoorInteraction::Phase::Reaching && seen[1] == DoorInteraction::Phase::Holding && seen[2] == DoorInteraction::Phase::Released);
+        CHECK(rig.door.hand == 1 && handError < 0.08f);
+    }
+    {   // graph: a 1D blend space and a state machine with a trigger and a cross-fade
+        gltf::Model m = model;
+        auto clip = [&](const char* name, float angle) { // rotates the hips about y to `angle` over 1 s
+            gltf::Animation a;
+            a.name = name, a.duration = 1.0f;
+            gltf::AnimationSampler s;
+            s.components = 4, s.times = {0, 1};
+            const Quat q = Quat::AxisAngle({0, 1, 0}, angle);
+            s.values = {0, 0, 0, 1, q.x, q.y, q.z, q.w};
+            a.samplers.push_back(s);
+            a.channels.push_back({rig.hips, 0, gltf::AnimationChannel::Path::Rotation});
+            m.animations.push_back(a);
+        };
+        clip("Idle", 0.0f), clip("Walk", 1.0f), clip("Wave", -1.0f);
+        auto locomotion = std::make_shared<BlendSpace1D>("speed", std::vector<BlendSpace1D::Point>{{0.0f, Clip(m, "Idle")}, {2.0f, Clip(m, "Walk")}});
+        std::size_t a, b;
+        float t;
+        locomotion->Weights(1.5f, a, b, t);
+        CHECK(a == 0 && b == 1 && std::fabs(t - 0.75f) < 1e-5f);
+        auto machine = std::make_shared<StateMachine>();
+        const int move = machine->AddState("Move", locomotion), wave = machine->AddState("Wave", Clip(m, "Wave", 1.0f, false));
+        machine->AddTransition({move, wave, {{"wave", StateMachine::Condition::Op::Trigger}}, -1.0f, 0.2f});
+        machine->AddTransition({wave, move, {}, 0.95f, 0.2f}); // back when the wave clip is done
+        Animator animator(skeleton, machine);
+        animator.params.SetFloat("speed", 2.0f);
+        animator.Update(0.5f);
+        CHECK(machine->CurrentName() == "Move");
+        animator.params.SetTrigger("wave");
+        animator.Update(0.1f);
+        CHECK(machine->CurrentName() == "Wave" && machine->InTransition() && !animator.params.Trigger("wave"));
+        animator.Update(0.2f);
+        CHECK(!machine->InTransition());
+        for (int i = 0; i < 12; ++i) { animator.Update(0.1f); }
+        std::printf("anim: state after the wave: %s\n", std::string(machine->CurrentName()).c_str());
+        CHECK(machine->CurrentName() == "Move");
+
+        // The same graph as a JSON file, plus a layer, root motion and parameter defaults.
+        const char* json = R"({
+          "root": "main", "rootMotion": "Hips", "params": {"speed": 2, "waving": false},
+          "nodes": {
+            "move": {"blend1d": "speed", "points": [[0, {"clip": "Idle"}], [2, {"clip": "Walk"}]]},
+            "ground": {"states": [{"name": "Move", "node": "move"}, {"name": "Wave", "node": {"clip": "Wave", "loop": false}}],
+                       "transitions": [{"from": "Move", "to": "Wave", "when": ["trigger wave"], "duration": 0.2},
+                                       {"from": "Wave", "to": "Move", "exitTime": 0.95, "duration": 0.2},
+                                       {"from": "any", "to": "Move", "when": ["!waving", "speed > 5"]}]},
+            "main": {"base": "ground", "layers": [{"node": {"clip": "Wave"}, "weightParam": "waving", "mask": "Spine"}]}
+          }})";
+        std::string error;
+        const auto file = LoadAnimGraph(json, m, skeleton, &error);
+        CHECK(file && file->Machine("ground") && file->rootMotionBone == rig.hips);
+        if (file) {
+            Animator fromFile = file->MakeAnimator(skeleton);
+            const auto ground = file->Machine("ground");
+            fromFile.Update(0.5f);
+            fromFile.params.SetTrigger("wave");
+            fromFile.Update(0.1f);
+            CHECK(ground->CurrentName() == "Wave" && fromFile.params.Float("speed") == 2.0f);
+            for (int i = 0; i < 14; ++i) { fromFile.Update(0.1f); }
+            CHECK(ground->CurrentName() == "Move");
+        }
+        const auto typo = LoadAnimGraph(R"({"root": {"blend1d": "speed", "points": [[0, {"clip": "Idel"}]]}})", m, skeleton, &error);
+        std::printf("anim: graph file ok; a typo reports: %s\n", error.c_str());
+        CHECK(!typo && error.find("Idel") != std::string::npos && error.find("Walk") != std::string::npos && error.find("points[0]") != std::string::npos);
+        CHECK(!LoadAnimGraph(R"({"root": "a", "nodes": {"a": {"base": "a"}}})", m, skeleton, &error) && error.find("itself") != std::string::npos);
+        CHECK(!LoadAnimGraph(R"({"root": {"states": [{"name": "A", "node": {"clip": "Idle"}}], "transitions": [{"from": "A", "to": "A", "when": ["speed >"]}]}})", m, skeleton, &error));
+    }
+}
+
+
+/// core/simd: F32x4 lanes give the same results as the scalar functions, and both track <cmath>.
+void TestFft() {
+    for (std::size_t n : {std::size_t(4), std::size_t(8), std::size_t(64), std::size_t(1024)}) {
+        macro::simd::Fft fft(n);
+        std::vector<float> re(n), im(n), r0(n), i0(n);
+        for (std::size_t i = 0; i < n; ++i) { re[i] = r0[i] = std::sin(float(i) * 0.37f) + 0.1f * float(i % 7), im[i] = i0[i] = std::cos(float(i) * 1.3f); }
+        fft.Forward(re.data(), im.data());
+        double worstDft = 0;
+        for (std::size_t k = 0; k < n; k += (n > 64 ? 37 : 1)) { // reference DFT in double
+            double sr = 0, si = 0;
+            for (std::size_t j = 0; j < n; ++j) {
+                const double a = -2.0 * 3.14159265358979323846 * double(j * k % n) / double(n);
+                sr += r0[j] * std::cos(a) - i0[j] * std::sin(a), si += r0[j] * std::sin(a) + i0[j] * std::cos(a);
+            }
+            worstDft = std::max(worstDft, std::max(std::fabs(sr - re[k]), std::fabs(si - im[k])) / std::sqrt(double(n)));
+        }
+        fft.Inverse(re.data(), im.data());
+        double worstRound = 0;
+        for (std::size_t i = 0; i < n; ++i) { worstRound = std::max(worstRound, double(std::max(std::fabs(re[i] - r0[i]), std::fabs(im[i] - i0[i])))); }
+        std::printf("fft %zu: vs dft %.2g, round trip %.2g\n", n, worstDft, worstRound);
+        CHECK(worstDft < 1e-5 && worstRound < 1e-5);
+    }
+}
+
+void TestConvolver() {
+    // Partitioned FFT convolution == direct convolution delayed by one block; any call sizes.
+    const std::size_t block = 64, irLen = 300, n = 2000;
+    std::vector<float> ir(irLen), x(n), ref(n, 0.0f);
+    for (std::size_t i = 0; i < irLen; ++i) { ir[i] = std::sin(float(i) * 0.21f) * std::exp(-float(i) / 80.0f); }
+    for (std::size_t i = 0; i < n; ++i) { x[i] = std::sin(float(i) * 0.05f) + ((i * 7919) % 13 == 0 ? 0.5f : 0.0f); }
+    for (std::size_t i = 0; i < n; ++i) { for (std::size_t j = 0; j < irLen && j <= i; ++j) { ref[i] += ir[j] * x[i - j]; } }
+    macro::dsp::PartitionedConvolver conv(block, irLen, 1);
+    const std::span<const float> irs[1] = {ir};
+    conv.SetFilter(irs);
+    std::vector<float> y(n);
+    for (std::size_t at = 0, step = 1; at < n; at += step, step = step % 97 + 13) {
+        const std::size_t c = std::min(step, n - at);
+        conv.Process(std::span<const float>(x.data() + at, c), std::span<float>(y.data() + at, c));
+    }
+    float worst = 0;
+    for (std::size_t i = block; i < n; ++i) { worst = std::max(worst, std::fabs(y[i] - ref[i - block])); }
+    std::printf("convolver: %zu partitions, max error %.2g\n", conv.Partitions(), worst);
+    CHECK(worst < 1e-4f && conv.Partitions() == 5);
+
+    // HRIR sets: synthetic spherical head, serialise round trip, nearest lookup, panner places sources.
+    macro::dsp::HrirSet set = macro::dsp::HrirSet::SphericalHead(48000.0f, 15.0f, 128);
+    const auto bytes = set.Serialise();
+    macro::dsp::HrirSet back;
+    std::string err;
+    CHECK(back.Parse(bytes, &err) && back.Count() == set.Count() && back.left == set.left && back.azimuth == set.azimuth);
+    CHECK(!back.Parse(std::span<const std::byte>(bytes.data(), bytes.size() - 4), &err));
+    const std::size_t right = set.Nearest(1.5708f, 0.0f);
+    CHECK(std::fabs(set.azimuth[right] - 1.5708f) < 0.01f && std::fabs(set.elevation[right]) < 0.01f);
+    macro::dsp::HrtfBinaural pan;
+    pan.Prepare(&set, 128);
+    pan.SetDirection(1.2f, 0.0f);
+    std::vector<float> mono(4800), stereo(9600);
+    for (std::size_t i = 0; i < mono.size(); ++i) { mono[i] = std::sin(float(i) * 0.3f); }
+    pan.Process(mono, stereo);
+    double el = 0, er = 0;
+    for (std::size_t i = 0; i < mono.size(); ++i) { el += stereo[i * 2] * stereo[i * 2], er += stereo[i * 2 + 1] * stereo[i * 2 + 1]; }
+    pan.SetDirection(-1.2f, 0.0f); // crossfades to the left
+    pan.Process(mono, stereo);
+    double fl = 0, fr = 0, jump = 0;
+    for (std::size_t i = 2400; i < mono.size(); ++i) { fl += stereo[i * 2] * stereo[i * 2], fr += stereo[i * 2 + 1] * stereo[i * 2 + 1]; }
+    for (std::size_t i = 1; i < mono.size(); ++i) { jump = std::max(jump, double(std::fabs(stereo[i * 2] - stereo[i * 2 - 2]))); }
+    std::printf("hrtf: %zu dirs, right src L/R %.2f, left src L/R %.2f, max step %.2f\n", set.Count(), el / er, fl / fr, jump);
+    CHECK(el < er * 0.8 && fl > fr * 1.25 && jump < 0.7);
+}
+
+void TestAcoustics() {
+    using macro::Vec3;
+    using macro::dsp::AcousticScene;
+    // A box room (inward or outward facing does not matter: hits face the ray), quads as 2 triangles.
+    auto addBox = [](AcousticScene& sc, Vec3 lo, Vec3 hi, std::uint16_t mat, bool withFloorOnly) {
+        std::vector<Vec3> p;
+        std::vector<std::uint32_t> idx;
+        auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
+            const auto base = std::uint32_t(p.size());
+            p.insert(p.end(), {a, b, c, d});
+            idx.insert(idx.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+        };
+        quad({lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, lo.y, hi.z}, {lo.x, lo.y, hi.z}); // floor
+        if (!withFloorOnly) {
+            quad({lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z});
+            quad({lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z});
+            quad({lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z});
+            quad({lo.x, lo.y, lo.z}, {lo.x, hi.y, lo.z}, {lo.x, hi.y, hi.z}, {lo.x, lo.y, hi.z});
+            quad({hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, hi.y, hi.z}, {hi.x, lo.y, hi.z});
+        }
+        sc.AddMesh(p, idx, mat);
+    };
+    AcousticScene hall; // 10 x 4 x 8 m concrete room
+    const auto concrete = hall.AddMaterial({0.03f, 0.01f});
+    addBox(hall, {-5, 0, -4}, {5, 4, 4}, concrete, false);
+    hall.Build();
+    const auto room = hall.EstimateRoom({0, 1.7f, 0});
+    AcousticScene field; // just a grass floor
+    const auto grass = field.AddMaterial({0.3f, 0.0f});
+    addBox(field, {-50, 0, -50}, {50, 1, 50}, grass, true);
+    field.Build();
+    const auto open = field.EstimateRoom({0, 1.7f, 0});
+    std::printf("acoustics: hall enclosure %.2f mfp %.2f rt60 %.2f s size %.2f; field enclosure %.2f rt60 %.2f s; wall pass %.3f\n",
+                room.enclosure, room.meanFreePath, room.rt60, room.reverb.roomSize, open.enclosure, open.rt60, hall.Transmission({0, 1, 0}, {0, 1, 9}));
+    CHECK(room.enclosure == 1.0f && room.rt60 > 1.5f && room.rt60 < 6.0f && room.reverb.roomSize > 0.8f);
+    CHECK(open.enclosure > 0.4f && open.enclosure < 0.6f && open.rt60 < 0.5f && open.amount < 0.6f);
+    CHECK(std::fabs(hall.Transmission({0, 1, 0}, {0, 1, 9}) - 0.01f) < 1e-4f && hall.Transmission({0, 1, 0}, {1, 2, 1}) == 1.0f);
+    // Floor bounce: listener and source 1.7 m up, 4 m apart -> one path of sqrt(4^2 + 3.4^2) m.
+    macro::dsp::AcousticScene::Reflection refl[8];
+    const std::size_t n = field.EarlyReflections({0, 1.7f, 0}, {4, 1.7f, 0}, refl);
+    const float path = std::sqrt(16.0f + 3.4f * 3.4f);
+    std::printf("reflections: %zu, delay %.2f ms (want %.2f), gain %.3f, bounce (%.2f %.2f %.2f)\n", n, n ? refl[0].delay * 1000 : 0.0f,
+                (path - 4) / 343 * 1000, n ? refl[0].gain : 0.0f, n ? refl[0].point.x : 0.0f, n ? refl[0].point.y : 0.0f, n ? refl[0].point.z : 0.0f);
+    CHECK(n == 1 && std::fabs(refl[0].delay - (path - 4) / 343) < 1e-4f && std::fabs(refl[0].point.x - 2) < 0.01f && refl[0].point.y < 1e-3f);
+    const std::size_t inHall = hall.EarlyReflections({-2, 1.7f, 0}, {2, 1.2f, 1}, refl);
+    std::printf("hall reflections: %zu\n", inHall);
+    CHECK(inHall == 6);
+}
+
+void TestVbap() {
+    using macro::dsp::SpeakerLayout;
+    const float deg = 3.14159265f / 180.0f;
+    float g[8];
+    const auto l51 = SpeakerLayout::Surround51(), l71 = SpeakerLayout::Surround71(), st = SpeakerLayout::Stereo();
+    auto power = [&](std::size_t n) { float p = 0; for (std::size_t i = 0; i < n; ++i) { p += g[i] * g[i]; } return p; };
+    macro::dsp::VbapGains(l51, 0, 0, g); // dead ahead: centre only
+    CHECK(std::fabs(g[2] - 1) < 1e-5f && g[0] < 1e-5f && g[3] == 0);
+    macro::dsp::VbapGains(l51, 30 * deg, 0, g); // on the right speaker
+    CHECK(std::fabs(g[1] - 1) < 1e-5f);
+    macro::dsp::VbapGains(l51, 15 * deg, 0, g); // half way C-R: equal
+    CHECK(std::fabs(g[2] - g[1]) < 1e-4f && std::fabs(power(6) - 1) < 1e-4f);
+    macro::dsp::VbapGains(l51, 180 * deg, 0, g); // behind: the two surrounds equally
+    CHECK(std::fabs(g[4] - g[5]) < 1e-4f && g[4] > 0.7f && g[3] == 0);
+    macro::dsp::VbapGains(l71, -120 * deg, 0, g); // between SL (-90) and BL (-150)
+    CHECK(g[6] > 0.5f && g[4] > 0.5f && g[0] < 1e-5f && std::fabs(power(8) - 1) < 1e-4f);
+    macro::dsp::VbapGains(l71, 0, 1.5707963f, g); // straight up: even
+    CHECK(std::fabs(g[0] - g[7]) < 1e-5f && g[3] == 0 && std::fabs(power(8) - 1) < 1e-4f);
+    macro::dsp::VbapGains(st, 90 * deg, 0, g); // stereo, hard right of the speakers: right only
+    CHECK(g[1] > 0.99f);
+    // MixMono: SIMD paths == scalar
+    std::vector<float> in(37), out2(74, 0.5f), out8(296, 0.25f);
+    for (std::size_t i = 0; i < in.size(); ++i) { in[i] = float(i) * 0.1f - 1; }
+    const float g2[2] = {0.3f, 0.7f}, g8[8] = {1, 2, 3, 0, 5, 6, 7, 8};
+    macro::dsp::MixMono(in, g2, out2), macro::dsp::MixMono(in, g8, out8);
+    bool same = true;
+    for (std::size_t i = 0; i < in.size(); ++i) {
+        for (int c = 0; c < 2; ++c) { same &= std::fabs(out2[i * 2 + c] - (0.5f + in[i] * g2[c])) < 1e-6f; }
+        for (int c = 0; c < 8; ++c) { same &= std::fabs(out8[i * 8 + c] - (0.25f + in[i] * g8[c])) < 1e-6f; }
+    }
+    CHECK(same);
+}
+
+void TestVecMath() {
+    using namespace macro::simd;
+    double worst[6] = {};
+    float maxLaneDiff = 0;
+    for (int i = 0; i < 40000; i += 4) {
+        float in[4], out[4];
+        for (int k = 0; k < 4; ++k) { in[k] = -60.0f + 120.0f * float(i + k) / 40000.0f; }
+        const F32x4 x = F32x4::Load(in);
+        auto check = [&](int slot, F32x4 v, auto scalar, auto reference, bool relative) {
+            v.Store(out);
+            for (int k = 0; k < 4; ++k) {
+                maxLaneDiff = std::max(maxLaneDiff, std::fabs(out[k] - scalar(in[k])) / std::max(std::fabs(scalar(in[k])), 1.0f));
+                const double want = reference(double(in[k]));
+                const double err = std::fabs(double(out[k]) - want) / (relative ? std::max(std::fabs(want), 1e-30) : 1.0);
+                if (std::isfinite(want)) { worst[slot] = std::max(worst[slot], err); }
+            }
+        };
+        check(0, Exp(x), [](float a) { return Exp(a); }, [](double a) { return std::exp(a); }, true);
+        check(1, Log(Abs(x) + F32x4(1e-3f)), [](float a) { return Log(std::fabs(a) + 1e-3f); }, [](double a) { return std::log(std::fabs(a) + 1e-3); }, false);
+        check(2, Sin(x), [](float a) { return Sin(a); }, [](double a) { return std::sin(a); }, false);
+        check(3, Cos(x), [](float a) { return Cos(a); }, [](double a) { return std::cos(a); }, false);
+        check(4, Atan2(x, F32x4(3.0f) - x), [](float a) { return Atan2(a, 3.0f - a); }, [](double a) { return std::atan2(a, 3.0 - a); }, false);
+        check(5, Floor(x * F32x4(0.37f)), [](float a) { return Floor(a * 0.37f); }, [](double a) { return std::floor(double(float(a * 0.37f))); }, false);
+    }
+    std::printf("simd: exp %.2g rel, log %.2g, sin %.2g, cos %.2g, atan2 %.2g, floor %.2g abs; lanes vs scalar max rel diff %g\n", worst[0], worst[1],
+                worst[2], worst[3], worst[4], worst[5], double(maxLaneDiff));
+    CHECK(worst[0] < 3e-7 && worst[1] < 3e-7 && worst[2] < 3e-7 && worst[3] < 3e-7 && worst[4] < 5e-7 && worst[5] == 0 && maxLaneDiff < 3e-7f);
+    const F32x4 v = F32x4::Set(1, 2, 3, 4);
+    CHECK(SumLanes(v) == 10.0f && (v > F32x4(2.5f)).Any() && !(v > F32x4(5.0f)).Any() && (v > F32x4(0.0f)).All());
+}
+
 int main() {
+    TestVecMath();
+    TestFft();
+    TestConvolver();
+    TestAcoustics();
+    TestVbap();
+    TestAnimation();
+    TestDynamicChoices();
+    TestDsp();
+    TestSplats();
+    TestBvh();
+    TestProfiler();
+    TestTextEdit();
+    TestSubtitles();
+    TestJson();
+    TestGltf();
     // ECS
     World world;
     Entity a = world.Create();
@@ -75,6 +972,14 @@ int main() {
     sched.RemoveOwner(2);
     sched.Run(Phase::Update, world, ft);
     CHECK(order == "abb");
+    {   // a mutable system keeps its state between frames
+        SystemScheduler s2;
+        int last = 0;
+        s2.Add("counter", Phase::Update, [n = 0, &last](World&, const FrameTime&) mutable { last = ++n; });
+        s2.Run(Phase::Update, world, ft);
+        s2.Run(Phase::Update, world, ft);
+        CHECK(last == 2);
+    }
 
     // URIs / VFS
     CHECK(Uri("game://textures/car.png").Extension() == "png");
@@ -84,6 +989,240 @@ int main() {
     vfs.Mount("mem", std::make_unique<MemoryMount>());
     vfs.WriteText(Uri("mem://x/y.txt"), "hello");
     CHECK(vfs.ReadText(Uri("mem://x/y.txt")).value_or("") == "hello");
+
+    // Paths that could escape a mount on Windows, or confuse native APIs
+    CHECK(!Uri("game://C:/Windows/win.ini").IsValid());
+    CHECK(!Uri("game://textures/C:evil.png").IsValid());
+    CHECK(!Uri(std::string_view("game://a\0b", 10)).IsValid());
+
+    // Stale entity handles never touch the slot's next owner
+    {
+        World w;
+        const Entity old = w.Create();
+        w.Destroy(old);
+        const Entity reused = w.Create(); // same index, new generation
+        w.Add<Transform>(old, Transform{Transform2D{{9, 9}, 0, {1, 1}}});
+        CHECK(!w.Has<Transform>(reused));
+        w.Add<Transform>(reused);
+        CHECK(!w.Remove<Transform>(old) && w.Has<Transform>(reused));
+    }
+
+    // Mutable event handlers keep their state between calls
+    {
+        EventBus b2;
+        int seen = 0;
+        b2.Subscribe<Hit>([count = 0, &seen](const Hit&) mutable { seen = ++count; });
+        b2.Publish(Hit{1});
+        b2.Publish(Hit{1});
+        CHECK(seen == 2);
+    }
+
+    // Job system: every index visited exactly once, on any number of threads; tasks complete
+    for (int threads : {0, 1, 3, 7}) {
+        auto jobs = CreateJobSystem(threads);
+        std::vector<std::atomic<int>> hits(10000);
+        for (int round = 0; round < 20; ++round) {
+            jobs->ParallelFor(static_cast<std::uint32_t>(hits.size()), 37, [&](std::uint32_t b, std::uint32_t e, std::uint32_t worker) {
+                for (std::uint32_t i = b; i < e; ++i) { hits[i].fetch_add(1, std::memory_order_relaxed); }
+                (void)worker;
+            });
+        }
+        bool exact = true;
+        for (auto& h : hits) { exact = exact && h.load() == 20; }
+        CHECK(exact);
+        std::atomic<int> ran{0};
+        auto task = [](void* c) { static_cast<std::atomic<int>*>(c)->fetch_add(1); };
+        JobHandle handles[8];
+        for (auto& h : handles) { h = jobs->Run(task, &ran); }
+        for (auto& h : handles) { jobs->Wait(h); }
+        CHECK(ran.load() == 8);
+        CHECK(jobs->WorkerCount() == static_cast<std::uint32_t>(threads));
+    }
+
+    // Thread budgets: ParallelFor through a budget uses at most its thread count; saved counts only load on the same machine
+    {
+        auto pool = CreateJobSystem(3);
+        ThreadBudgets budgets(*pool);
+        ThreadBudget& b = budgets.Get("test-consumer");
+        CHECK(b.MaxThreads() == 4 && b.Threads() == 4 && !b.Decided());
+        for (std::uint32_t cap : {1u, 2u}) {
+            b.SetThreads(cap);
+            std::atomic<int> sum{0};
+            std::uint32_t widest = 0, all = 0; // threads in one call (which pool workers help may change per call)
+            for (int round = 0; round < 50; ++round) {
+                std::atomic<std::uint32_t> mask{0};
+                b.Jobs().ParallelFor(4000, 1, [&](std::uint32_t lo, std::uint32_t hi, std::uint32_t worker) {
+                    mask.fetch_or(1u << worker);
+                    sum.fetch_add(static_cast<int>(hi - lo));
+                    for (volatile int spin = 0; spin < 50; spin = spin + 1) {}
+                });
+                widest = std::max(widest, static_cast<std::uint32_t>(std::popcount(mask.load())));
+                all |= mask.load();
+            }
+            CHECK(sum.load() == 50 * 4000 && widest <= cap);
+            if (cap == 1) { CHECK(all == 1u); }
+        }
+        CHECK(b.TakeTime() > 0.0 && b.TakeTime() == 0.0);
+        ThreadBudget& fixed = budgets.Get("fixed", 2);
+        CHECK(fixed.Threads() == 2 && fixed.Decided() && &budgets.Get("fixed") == &fixed);
+        b.SetThreads(3), b.SetDecided(true);
+        const std::string saved = budgets.Save();
+        CHECK(saved.find("test-consumer 3") != std::string::npos && saved.find("fixed") == std::string::npos);
+        ThreadBudgets again(*pool);
+        again.Configure("pinned", 1);
+        again.Load(saved);
+        CHECK(again.Get("test-consumer").Threads() == 3 && again.Get("test-consumer").Decided());
+        CHECK(again.Get("pinned").Threads() == 1 && again.Get("pinned").Setting() == 1);
+        ThreadBudgets other(*pool);
+        other.Load("machine: some other computer\ntest-consumer 3\n");
+        CHECK(other.Get("test-consumer").Threads() == 4 && !other.Get("test-consumer").Decided());
+    }
+
+    // Settings: define/clamp/snap, saved by name, command-line overrides not saved, events, restart pending
+    {
+        EventBus bus;
+        Settings st(&bus);
+        std::vector<std::pair<std::string, double>> seen;
+        bus.Subscribe<SettingChangedEvent>([&](const SettingChangedEvent& e) { seen.emplace_back(std::string(e.key), e.value); });
+        st.Load("# comment\naudio.music = 40\nrender.renderer = gfx\ngame.unknown = 3\nbad line\n");
+        st.Override("display.vsync", "off");
+        CHECK(st.Define({.key = "audio.music", .label = "Music", .category = "Audio", .kind = SettingKind::Number, .defaultValue = 100, .min = 0, .max = 100, .step = 5, .unit = "%"}));
+        CHECK(!st.Define({.key = "audio.music"}));
+        st.Define({.key = "render.renderer", .category = "Graphics", .kind = SettingKind::Choice, .apply = SettingApply::Restart, .choices = {"OpenGL", "gfx", "Software"}});
+        st.Define({.key = "display.vsync", .kind = SettingKind::Toggle, .apply = SettingApply::Restart, .defaultValue = 1});
+        CHECK(st.Get("audio.music") == 40 && st.GetChoice("render.renderer") == "gfx" && !st.GetBool("display.vsync"));
+        CHECK(st.IsOverridden("display.vsync") && st.Describe("audio.music") == "40 %" && st.Describe("display.vsync") == "Off");
+        CHECK(st.Set("audio.music", 63) && st.Get("audio.music") == 65 && st.Set("audio.music", 500) && st.Get("audio.music") == 100);
+        CHECK(!st.Set("nope", 1) && seen.size() == 2 && seen.back().first == "audio.music");
+        CHECK(!st.RestartPending() && st.SetChoice("render.renderer", "software") && st.RestartPending());
+        CHECK(st.InCategory("Audio").size() == 1 && st.All().size() == 3 && st.Dirty());
+        const std::string saved = st.Save();
+        CHECK(saved.find("render.renderer = Software") != std::string::npos && saved.find("audio.music") == std::string::npos); // 100 = default
+        CHECK(saved.find("display.vsync") == std::string::npos && saved.find("game.unknown = 3") != std::string::npos && !st.Dirty());
+        Settings again;
+        again.Load(saved);
+        again.Define({.key = "render.renderer", .kind = SettingKind::Choice, .choices = {"OpenGL", "gfx", "Software"}});
+        CHECK(again.Get("render.renderer") == 2);
+        again.Load("render.renderer = nonsense\n");
+        CHECK(again.Get("render.renderer") == 2);
+    }
+
+    // Replay file round trip: chunks per frame, checks, end of recording, bad files
+    {
+        const std::string path = (std::filesystem::temp_directory_path() / "macro_replay_test.mrp").string();
+        Replay rec;
+        CHECK(rec.StartRecording(path, 1234, 120.0));
+        for (int f = 0; f < 3; ++f) {
+            CHECK(rec.BeginFrame());
+            rec.WriteValue(ReplayTag("dt  "), 0.016 * (f + 1));
+            rec.Check(ReplayTag("hash"), std::uint64_t(f * 7));
+            rec.EndFrame();
+        }
+        rec.Stop();
+        Replay play;
+        std::uint64_t seed = 0;
+        double hz = 0;
+        CHECK(play.StartPlayback(path, seed, hz) && seed == 1234 && hz == 120.0);
+        for (int f = 0; f < 3; ++f) {
+            CHECK(play.BeginFrame());
+            double dt = 0;
+            CHECK(play.ReadValue(ReplayTag("dt  "), dt) && std::fabs(dt - 0.016 * (f + 1)) < 1e-12 && play.Read(ReplayTag("none")).empty());
+            play.Check(ReplayTag("hash"), f == 1 ? 99u : std::uint64_t(f * 7)); // frame 2 differs
+        }
+        CHECK(!play.BeginFrame() && play.Desyncs() == 1 && play.FirstDesyncFrame() == 2);
+        std::ofstream(path, std::ios::binary) << "not a replay";
+        Replay bad;
+        CHECK(!bad.StartPlayback(path, seed, hz) && !bad.Error().empty());
+        std::filesystem::remove(path);
+    }
+
+    // Localisation (Fluent subset): messages, terms, attributes, plurals per language, NUMBER, fallback, errors
+    {
+        Localisation loc;
+        const auto errorsEn = loc.Add("en", R"(# comment
+-brand = Turbo Racers
+menu-start = Start
+    .tooltip = Race against { $count } opponents
+welcome = Welcome to { -brand }, { $name }!
+laps-left = { $count ->
+    [0] Race over
+    [one] Final lap!
+   *[other] { $count } laps to go
+}
+multi =
+    First line
+    second line
+speed = { NUMBER($kmh, maximumFractionDigits: 1) } km/h
+braces = { "{" } literal { "é" }
+nested = { welcome }
+)");
+        CHECK(errorsEn.empty());
+        CHECK(loc.Format("menu-start") == "Start" && loc.Format("menu-start.tooltip", {{"count", 5}}) == "Race against 5 opponents");
+        CHECK(loc.Format("welcome", {{"name", "Ann"}}) == "Welcome to Turbo Racers, Ann!");
+        CHECK(loc.Format("laps-left", {{"count", 1}}) == "Final lap!" && loc.Format("laps-left", {{"count", 3}}) == "3 laps to go" &&
+              loc.Format("laps-left", {{"count", 0}}) == "Race over");
+        CHECK(loc.Format("multi") == "First line\nsecond line" && loc.Format("speed", {{"kmh", 123.456}}) == "123.5 km/h");
+        CHECK(loc.Format("braces") == "{ literal \xc3\xa9" && loc.Format("nested", {{"name", "Bo"}}) == "Welcome to Turbo Racers, Bo!");
+        CHECK(loc.Format("nope") == "nope" && loc.Missing().size() == 1 && !loc.Has("nope") && loc.Has("menu-start.tooltip"));
+        CHECK(loc.Format("welcome") == "Welcome to Turbo Racers, {$name}!"); // a missing variable stays visible
+        CHECK(loc.Add("ru", "laps = { $n ->\n    [one] {$n} круг\n    [few] {$n} круга\n   *[many] {$n} кругов\n}\nspeed = { NUMBER($v, maximumFractionDigits: 1) }\n").empty());
+        loc.SetLanguage("ru-RU"); // falls back to "ru", then "en"
+        CHECK(loc.Format("laps", {{"n", 21}}) == "21 круг" && loc.Format("laps", {{"n", 3}}) == "3 круга" && loc.Format("laps", {{"n", 11}}) == "11 кругов");
+        CHECK(loc.Format("speed", {{"v", 2.25}}) == "2,3" || loc.Format("speed", {{"v", 2.25}}) == "2,2"); // decimal comma
+        CHECK(loc.Format("menu-start") == "Start"); // from the default language
+        CHECK(PluralCategory("pl", 22) == "few" && PluralCategory("pl", 25) == "many" && PluralCategory("fr", 0) == "one" &&
+              PluralCategory("ja", 1) == "other" && PluralCategory("en", 1.5) == "other" && PluralCategory("ar", 2) == "two");
+        const auto errors = loc.Add("de", "ok = gut\nbroken\nno-value =\nsel = { $x ->\n  [a] A\n}\nafter = danach\n");
+        CHECK(errors.size() == 3);
+        loc.SetLanguage("de");
+        CHECK(loc.Format("ok") == "gut" && loc.Format("after") == "danach"); // entries around errors still load
+        CHECK((loc.Languages() == std::vector<std::string>{"de", "en", "ru"}));
+        VirtualFileSystem vfs;
+        vfs.Mount("mem", std::make_unique<MemoryMount>());
+        vfs.WriteText(Uri("mem://locale/en/a.ftl"), "hello = Hello\n");
+        vfs.WriteText(Uri("mem://locale/nl/a.ftl"), "hello = Hallo\n");
+        Localisation fromFiles;
+        CHECK(fromFiles.LoadFolder(vfs, "mem://locale").empty());
+        fromFiles.SetLanguage("nl");
+        CHECK(fromFiles.Format("hello") == "Hallo" && fromFiles.Languages().size() == 2);
+    }
+
+    // Tweens, easing, curves
+    {
+        auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+        for (int e = 0; e <= int(Ease::InOutBounce); ++e) { // every curve starts at 0 and ends at 1
+            CHECK(near(Apply(Ease(e), 0.0f), 0.0f) && near(Apply(Ease(e), 1.0f), 1.0f));
+        }
+        CHECK(near(Apply(Ease::InOutCubic, 0.5f), 0.5f) && Apply(Ease::OutBack, 0.8f) > 1.0f && near(Apply(Ease::OutQuad, 0.5f), 0.75f));
+        const Tween<float> t{10.0f, 20.0f, 2.0f, Ease::Linear, 1.0f};
+        CHECK(near(t.At(0.5f), 10) && near(t.At(2.0f), 15) && near(t.At(9.0f), 20) && t.Done(3.0f) && !t.Done(2.9f));
+        const Tween<float> pp{0, 1, 1, Ease::Linear, 0, Repeat::PingPong}, lp{0, 1, 1, Ease::Linear, 0, Repeat::Loop};
+        CHECK(near(pp.At(1.25f), 0.75f) && near(lp.At(1.25f), 0.25f) && !pp.Done(100));
+        const Tween<Vec2> v{{0, 0}, {10, 20}, 1};
+        CHECK(near(v.At(0.5f).x, 5) && near(v.At(0.5f).y, 10));
+        Curve<float> lin{{{0, 0}, {1, 10}, {3, 30}}, false};
+        CHECK(near(lin.At(-1), 0) && near(lin.At(0.5f), 5) && near(lin.At(2), 20) && near(lin.At(5), 30) && near(lin.Duration(), 3));
+        Curve<float> smooth{{0, 0}, {1, 1}, {2, 2}, {3, 3}};
+        CHECK(near(smooth.At(1.5f), 1.5f) && near(smooth.At(1.0f), 1.0f)); // Catmull-Rom keeps straight lines straight
+        Sequence<float> seq{0.0f};
+        seq.To(10.0f, 1.0f).Hold(0.5f).Cue("hit").To(0.0f, 2.0f, Ease::InQuad);
+        CHECK(near(seq.Duration(), 3.5f) && near(seq.At(0.5f), 5) && near(seq.At(1.2f), 10) && near(seq.At(2.5f), 7.5f) && near(seq.At(9), 0));
+        CHECK(seq.CuesBetween(1.0f, 1.6f).size() == 1 && seq.CuesBetween(1.5f, 2.0f).empty() && seq.CuesBetween(0, 1.0f).empty());
+        smooth.Add(0.5f, 7.0f);
+        CHECK(near(smooth.At(0.5f), 7.0f));
+    }
+
+    // Formatter (std::format syntax, compile-time checked placeholder count)
+    CHECK(Format("LAP {}/{}", 2, 3) == "LAP 2/3");
+    CHECK(Format("{:6.3f}|", 1.23456) == " 1.235|");
+    CHECK(Format("{:02}:{:06.3f}", 1, 5.5f) == "01:05.500");
+    CHECK(Format("{:<6}|{:>4}|{:^5}|", "ab", 7, "x") == "ab    |   7|  x  |");
+    CHECK(Format("{:+.2f} {} {}", 0.5, true, 'c') == "+0.50 true c");
+    CHECK(Format("{} {} {}", std::string("s"), std::string_view("v"), -42ll) == "s v -42");
+    CHECK(Format("{:x} {:b} {{}}", 255u, 5) == "ff 101 {}");
+    CHECK(Format("{:3.0f} KM/H", 99.6f) == "100 KM/H");
+    CHECK(Format("{}", static_cast<std::uint8_t>(7)) == "7");
+    CHECK(Format("{:.0f}", 120.0f) == "120" && Format("{}", 120.0f) == "120");
 
     // Random determinism & range
     Random r(1234);

@@ -3,20 +3,25 @@
 //!   zig build                      build engine libraries, host and headless sim library
 //!   zig build test                 run core unit tests
 //!   zig build -Dtarget=x86_64-windows-gnu    cross-compile for Windows
-//!   zig build -Doptimize=ReleaseFast
+//!   zig build -Doptimize=fast
 //!
 //! Module boundaries are ENFORCED here: every engine module is its own static library whose include
 //! path contains only `core` and its own public headers. Including another module's header fails to
 //! compile, so cross-module coupling (and circular dependencies) cannot be introduced by accident.
 const std = @import("std");
 
-const cpp_flags = [_][]const u8{ "-std=c++23", "-Wall", "-Wextra", "-Wno-missing-field-initializers", "-fno-sanitize=undefined" };
+// -fno-math-errno: sqrt/floor can then compile to SIMD instructions (results are identical; only errno is not set).
+const cpp_flags = [_][]const u8{ "-std=c++20", "-Wall", "-Wextra", "-Wno-missing-field-initializers", "-fno-sanitize=undefined", "-fno-math-errno" };
 const c_flags = [_][]const u8{ "-std=c17", "-fno-sanitize=undefined" };
+// WebAssembly (wasm32-wasi) has no C++ exception runtime; nothing in the engine relies on exceptions.
+// SIMD128: every current browser (Chrome 91, Firefox 89, Safari 16.4); core/simd uses it for F32x4.
+const cpp_flags_web = cpp_flags ++ [_][]const u8{ "-fno-exceptions", "-msimd128" };
 
 const Ctx = struct {
     b: *std.Build,
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
+    cpp: []const []const u8 = &cpp_flags,
 };
 
 fn newModule(ctx: Ctx) *std.Build.Module {
@@ -39,9 +44,23 @@ fn engineModule(ctx: Ctx, core: *std.Build.Step.Compile, comptime name: []const 
     lib.root_module.addIncludePath(ctx.b.path("core/include"));
     lib.root_module.addIncludePath(ctx.b.path("modules/" ++ name ++ "/include"));
     if (vendor_include) |inc| lib.root_module.addIncludePath(ctx.b.path(inc));
-    lib.root_module.addCSourceFiles(.{ .root = ctx.b.path("modules/" ++ name ++ "/src"), .files = sources, .flags = &cpp_flags });
+    lib.root_module.addCSourceFiles(.{ .root = ctx.b.path("modules/" ++ name ++ "/src"), .files = sources, .flags = ctx.cpp });
     lib.root_module.linkLibrary(core);
     lib.installHeadersDirectory(ctx.b.path("modules/" ++ name ++ "/include"), "", .{ .include_extensions = &.{ ".h", ".hpp" } });
+    ctx.b.installArtifact(lib);
+    return lib;
+}
+
+/// An engine library under lib/ (no IModule, no services): code that modules' backends build on, like vendor code
+/// but ours. Depends only on core.
+fn engineLib(ctx: Ctx, core: *std.Build.Step.Compile, comptime name: []const u8, sources: []const []const u8, vendor_include: ?[]const u8) *std.Build.Step.Compile {
+    const lib = staticLib(ctx, "macro_" ++ name);
+    lib.root_module.addIncludePath(ctx.b.path("core/include"));
+    lib.root_module.addIncludePath(ctx.b.path("lib/" ++ name ++ "/include"));
+    if (vendor_include) |inc| lib.root_module.addIncludePath(ctx.b.path(inc));
+    lib.root_module.addCSourceFiles(.{ .root = ctx.b.path("lib/" ++ name ++ "/src"), .files = sources, .flags = ctx.cpp });
+    lib.root_module.linkLibrary(core);
+    lib.installHeadersDirectory(ctx.b.path("lib/" ++ name ++ "/include"), "", .{ .include_extensions = &.{ ".h", ".hpp" } });
     ctx.b.installArtifact(lib);
     return lib;
 }
@@ -52,7 +71,7 @@ fn addVendorC(ctx: Ctx, lib: *std.Build.Step.Compile, root: []const u8, files: [
 }
 
 fn addAllPublicIncludes(b: *std.Build, m: *std.Build.Module) void {
-    for ([_][]const u8{ "core/include", "runtime/include", "modules/platform/include", "modules/render/include", "modules/audio/include", "modules/physics/include", "modules/input/include" }) |p|
+    for ([_][]const u8{ "core/include", "runtime/include", "modules/platform/include", "modules/render/include", "lib/gfx/include", "modules/audio/include", "modules/physics/include", "modules/physics3d/include", "modules/models/include", "modules/media/include", "modules/vr/include", "modules/spatial_audio/include", "modules/input/include", "modules/ui/include" }) |p|
         m.addIncludePath(b.path(p));
 }
 
@@ -60,11 +79,11 @@ fn linkPlatformLibraries(ctx: Ctx, m: *std.Build.Module) void {
     const os = ctx.target.result.os.tag;
     switch (os) {
         .windows => {
-            for ([_][]const u8{ "gdi32", "user32", "shell32", "opengl32", "winmm", "ole32" }) |l|
+            for ([_][]const u8{ "gdi32", "user32", "shell32", "opengl32", "winmm", "ole32", "uuid", "psapi" }) |l|
                 m.linkSystemLibrary(l, .{});
         },
         .macos => {
-            for ([_][]const u8{ "Cocoa", "CoreVideo", "IOKit", "OpenGL", "CoreAudio", "AudioToolbox", "CoreFoundation" }) |f|
+            for ([_][]const u8{ "Cocoa", "CoreVideo", "IOKit", "OpenGL", "CoreAudio", "AudioToolbox", "CoreFoundation", "Foundation", "GameController", "UniformTypeIdentifiers", "Metal", "QuartzCore" }) |f|
                 m.linkFramework(f, .{});
         },
         .linux => {
@@ -76,19 +95,20 @@ fn linkPlatformLibraries(ctx: Ctx, m: *std.Build.Module) void {
 }
 
 pub fn build(b: *std.Build) void {
-    const ctx = Ctx{
+    var ctx = Ctx{
         .b = b,
         .target = b.standardTargetOptions(.{}),
         .optimize = b.standardOptimizeOption(.{}),
     };
+    if (ctx.target.result.cpu.arch.isWasm()) ctx.cpp = &cpp_flags_web;
 
     // ---------------------------------------------------------------- core (no dependencies)
     const core = staticLib(ctx, "macro_core");
     core.root_module.addIncludePath(b.path("core/include"));
     core.root_module.addCSourceFiles(.{
         .root = b.path("core/src"),
-        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "FileSystem.cpp", "Log.cpp", "PlatformEvents.cpp", "Scheduler.cpp" },
-        .flags = &cpp_flags,
+        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gltf.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "Bvh.cpp", "Cpu.cpp", "simd/Fft.cpp", "vr/VrBody.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "ThreadBudget.cpp" },
+        .flags = ctx.cpp,
     });
     core.installHeadersDirectory(b.path("core/include"), "", .{ .include_extensions = &.{ ".h", ".hpp" } });
     b.installArtifact(core);
@@ -97,32 +117,129 @@ pub fn build(b: *std.Build) void {
     const runtime = staticLib(ctx, "macro_runtime");
     runtime.root_module.addIncludePath(b.path("core/include"));
     runtime.root_module.addIncludePath(b.path("runtime/include"));
-    runtime.root_module.addCSourceFiles(.{ .root = b.path("runtime/src"), .files = &.{ "Engine.cpp", "GameModuleHost.cpp" }, .flags = &cpp_flags });
+    runtime.root_module.addCSourceFiles(.{ .root = b.path("runtime/src"), .files = &.{ "CommandLine.cpp", "Engine.cpp", "GameModuleHost.cpp", "PowerSampler.cpp", "ThreadCalibrator.cpp", "UserFolders.cpp" }, .flags = ctx.cpp });
     runtime.root_module.linkLibrary(core);
     runtime.installHeadersDirectory(b.path("runtime/include"), "", .{ .include_extensions = &.{ ".h", ".hpp" } });
     b.installArtifact(runtime);
 
     // ---------------------------------------------------------------- engine modules (core only)
-    const platform = engineModule(ctx, core, "platform", &.{ "PlatformModule.cpp", "rgfw/RgfwWindow.cpp" }, "vendor/rgfw");
-    addVendorC(ctx, platform, "modules/platform/src/rgfw", &.{"rgfw_impl.c"}, "vendor/rgfw");
+    // Web (wasm32-wasi, no Emscripten): the same modules with web backends instead of RGFW/minigamepad,
+    // and miniaudio mixing without its own device (the page's Web Audio pulls samples).
+    const web = ctx.target.result.cpu.arch.isWasm();
 
-    const render = engineModule(ctx, core, "render", &.{ "BatchRenderer2D.cpp", "RenderModule.cpp", "gl/GLLoader.cpp", "gl/GLRenderDevice.cpp" }, "vendor/stb");
+    // File dialogs: one backend per OS (IFileDialog COM, NSOpenPanel, zenity/kdialog, <input type=file>).
+    const os_tag = ctx.target.result.os.tag;
+    const dialogs: []const u8 = if (web) "dialogs/WebFileDialogs.cpp" else switch (os_tag) {
+        .windows => "dialogs/Win32FileDialogs.cpp",
+        .macos => "dialogs/MacFileDialogs.mm",
+        else => "dialogs/LinuxFileDialogs.cpp",
+    };
+    const platform = if (web)
+        engineModule(ctx, core, "platform", &.{ "PlatformModule.cpp", "FileDialogs.cpp", dialogs, "web/WebWindow.cpp" }, null)
+    else
+        engineModule(ctx, core, "platform", &.{ "PlatformModule.cpp", "FileDialogs.cpp", dialogs, "rgfw/RgfwWindow.cpp", "terminal/TerminalWindow.cpp" }, "vendor/rgfw");
+    if (!web) addVendorC(ctx, platform, "modules/platform/src/rgfw", &.{"rgfw_impl.c"}, "vendor/rgfw");
+
+    // gfx: the next-generation renderer (frame description -> frame compiler -> backends). Prototype stage: the
+    // software backend runs it; Metal / Vulkan / WebGPU backends come next. Not used by the current hosts yet.
+    // Backends: software everywhere; Vulkan wherever a loader may exist (loaded at run time, so no link dependency).
+    const gfx_sources = [_][]const u8{ "Frame.cpp", "Compiler.cpp", "SlangGen.cpp", "Renderer.cpp", "SoftwareBackend.cpp", "SoftwareKernels.cpp", "SoftwareRaster.cpp", "Png.cpp", "Crt.cpp", "SpirvEmitter.cpp", "HeapLayout.cpp", "WgslEmitter.cpp", "MslEmitter.cpp", "metal/MetalBackend.cpp" };
+    const gfx = if (web)
+        engineLib(ctx, core, "gfx", &(gfx_sources ++ [_][]const u8{ "vulkan/VulkanUnavailable.cpp", "webgpu/WebGpuBackend.cpp" }), null)
+    else
+        engineLib(ctx, core, "gfx", &(gfx_sources ++ [_][]const u8{ "vulkan/VulkanApi.cpp", "vulkan/VulkanBackend.cpp", "webgpu/WebGpuUnavailable.cpp" }), "vendor/vulkan");
+
+    const render = engineModule(ctx, core, "render", &.{ "BatchRenderer2D.cpp", "Font.cpp", "RenderModule.cpp", "gl/GLLoader.cpp", "gl/GLRenderDevice.cpp", "gl/GLScene3D.cpp", "gl/GLSplats.cpp", "gl/GlslMaterial.cpp", "Renderer3D.cpp", "gfx/GfxRenderDevice.cpp", "gfx/GfxScene3D.cpp" }, "vendor/stb");
     addVendorC(ctx, render, "modules/render/src", &.{"stb_impl.c"}, "vendor/stb");
+    render.root_module.addIncludePath(b.path("lib/gfx/include")); // materials are gfx op graphs; GfxRenderDevice
+    render.root_module.linkLibrary(gfx);
 
-    const audio = engineModule(ctx, core, "audio", &.{ "AudioModule.cpp", "miniaudio/MiniaudioDevice.cpp" }, "vendor/miniaudio");
+
+    const audio = engineModule(ctx, core, "audio", &.{ "AudioModule.cpp", "miniaudio/MiniaudioDevice.cpp", "miniaudio/AudioInput.cpp" }, "vendor/miniaudio");
+    if (web) {
+        for ([_][]const u8{ "MA_NO_DEVICE_IO", "MA_NO_THREADING", "MA_NO_RUNTIME_LINKING", "MA_NO_ENCODING" }) |m| audio.root_module.addCMacro(m, "1");
+    }
     addVendorC(ctx, audio, "modules/audio/src/miniaudio", &.{"miniaudio_impl.c"}, "vendor/miniaudio");
 
     const physics = engineModule(ctx, core, "physics", &.{ "PhysicsModule.cpp", "box2d/Box2DPhysicsWorld.cpp" }, "vendor/box2d/include");
     addVendorC(ctx, physics, "vendor/box2d/src", &box2d_sources, "vendor/box2d/include");
+    // glTF models (Model3D assets) through the IRenderer3D service: only 3D games / scenes link it.
+    const models = engineModule(ctx, core, "models", &.{"ModelsModule.cpp"}, null);
+    // Media codecs (IMediaCodecs: image decode / encode) - the one place codec libraries live.
+    const media = engineModule(ctx, core, "media", &.{"MediaModule.cpp"}, "vendor/stb");
+    const vr = engineModule(ctx, core, "vr", &.{"VrModule.cpp"}, null);
+    const spatial_audio = engineModule(ctx, core, "spatial_audio", &.{"SpatialAudioModule.cpp"}, null);
+    if (!web) { // OpenXR backend + the OpenXR loader, linked statically (vendor/openxr: OpenXR SDK sources, Apache-2.0)
+        vr.root_module.addIncludePath(b.path("vendor/openxr/include"));
+        vr.root_module.addIncludePath(b.path("vendor/vulkan")); // types for XR_KHR_vulkan_enable (no Vulkan library linked)
+        vr.root_module.addCSourceFiles(.{ .root = b.path("modules/vr/src"), .files = &.{"openxr/OpenXrVr.cpp"}, .flags = ctx.cpp });
+        const xr_os: []const u8 = if (os_tag == .windows) "-DXR_OS_WINDOWS" else if (os_tag == .macos) "-DXR_OS_APPLE" else "-DXR_OS_LINUX";
+        const xr_flags = [_][]const u8{ "-std=c++17", "-fno-sanitize=undefined", "-w", xr_os, "-DXRLOADER_DISABLE_EXCEPTION_HANDLING", "-DJSON_USE_EXCEPTION=0",
+            "-DXR_CURRENT_API_MAJOR_VERSION=1", "-DXR_CURRENT_API_MINOR_VERSION=1", "-DXR_CURRENT_API_PATCH_VERSION=65", "-DFALLBACK_CONFIG_DIRS=\"/etc/xdg\"",
+            "-DFALLBACK_DATA_DIRS=\"/usr/local/share:/usr/share\"", "-DSYSCONFDIR=\"/etc\"" };
+        const xr_win = [_][]const u8{ "-DXR_USE_PLATFORM_WIN32", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX" };
+        const flags = if (os_tag == .windows) &(xr_flags ++ xr_win) else &xr_flags;
+        vr.root_module.addCSourceFiles(.{ .root = b.path("vendor/openxr/src"), .files = &openxr_loader_sources, .flags = flags });
+        vr.root_module.addCSourceFiles(.{ .root = b.path("vendor/openxr/src"), .files = &.{"xr_generated_dispatch_table_core.c"}, .flags = &c_flags });
+        for ([_][]const u8{ "vendor/openxr/src", "vendor/openxr/src/loader", "vendor/openxr/src/common", "vendor/openxr/src/jsoncpp/include" }) |p| vr.root_module.addIncludePath(b.path(p));
+        if (os_tag == .windows) {
+            vr.root_module.linkSystemLibrary("opengl32", .{});
+            vr.root_module.linkSystemLibrary("advapi32", .{});
+        }
+    }
+    addVendorC(ctx, media, "modules/media/src", &.{"stb_media_impl.c"}, "vendor/stb");
+    // 3D physics is its own module (Box3D): only 3D games / scenes link it.
+    const physics3d = engineModule(ctx, core, "physics3d", &.{ "Physics3DModule.cpp", "box3d/Box3DPhysicsWorld.cpp" }, "vendor/box3d/include");
+    addVendorC(ctx, physics3d, "vendor/box3d/src", &box3d_sources, "vendor/box3d/include");
 
-    const input = engineModule(ctx, core, "input", &.{ "InputModule.cpp", "minigamepad/MinigamepadBackend.cpp" }, "vendor/minigamepad");
-    addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
+    // Gamepads: the page's Gamepad API on the Web, Apple's GameController framework on macOS (maps DualSense,
+    // DualShock and Xbox pads natively), minigamepad (XInput / evdev) elsewhere.
+    const macos = ctx.target.result.os.tag == .macos;
+    const input = if (web)
+        engineModule(ctx, core, "input", &.{ "InputModule.cpp", "web/WebGamepadBackend.cpp" }, null)
+    else if (macos)
+        engineModule(ctx, core, "input", &.{ "InputModule.cpp", "macos/GameControllerBackend.mm" }, null)
+    else
+        engineModule(ctx, core, "input", &.{ "InputModule.cpp", "minigamepad/MinigamepadBackend.cpp" }, "vendor/minigamepad");
+    if (!web and !macos) addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
+
+    // UI: retained tree + flexbox layout + CSS/HTML subsets, drawn through IRenderer2D.
+    const ui = engineModule(ctx, core, "ui", &.{ "Document.cpp", "Draw.cpp", "Markup.cpp", "UiModule.cpp" }, null);
+
+    if (web) {
+        // WebGPU backend tests for the browser: zig build -Dtarget=wasm32-wasi -> zig-out/web/gfx_web_tests.html
+        // (serve the folder over HTTP; tools/web/run_gfx_web_tests.py runs it in headless Chrome).
+        const web_tests = b.addExecutable(.{ .name = "gfx_web_tests", .root_module = newModule(ctx) });
+        web_tests.wasi_exec_model = .reactor;
+        web_tests.entry = .disabled;
+        web_tests.rdynamic = true;
+        web_tests.initial_memory = 64 * 1024 * 1024;
+        web_tests.max_memory = 512 * 1024 * 1024;
+        web_tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{"gfx_web_tests.cpp"}, .flags = ctx.cpp });
+        web_tests.root_module.addIncludePath(b.path("core/include"));
+        web_tests.root_module.addIncludePath(b.path("lib/gfx/include"));
+        for ([_]*std.Build.Step.Compile{ gfx, core }) |lib| web_tests.root_module.linkLibrary(lib);
+        b.getInstallStep().dependOn(&b.addInstallArtifact(web_tests, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
+        b.installFile("apps/web/macro_webgpu.js", "web/macro_webgpu.js");
+        b.installFile("tools/web/gfx_web_tests.html", "web/gfx_web_tests.html");
+        return; // the Web host (apps/web) is linked by the game's build together with the game code
+    }
 
     // ---------------------------------------------------------------- host executable (composition root)
-    const host = b.addExecutable(.{ .name = "macro_host", .root_module = newModule(ctx) });
+    // A game package can brand the host: `b.dependency("macro_engine", .{ .host_name = "TurboRacers",
+    // .default_game = "turbo_racers" })` -> an executable named after the game that loads it without --game.
+    const host_name = b.option([]const u8, "host_name", "File name of the host executable") orelse "macro_host";
+    const default_game = b.option([]const u8, "default_game", "Game module the host loads when --game is omitted") orelse "";
+    const host = b.addExecutable(.{ .name = host_name, .root_module = newModule(ctx) });
+    host.root_module.addCMacro("MACRO_DEFAULT_GAME", b.fmt("\"{s}\"", .{default_game}));
+    // Identity for the per-user folders (save://, config://, ...): never change it after release.
+    const app_name = b.option([]const u8, "app_name", "Name used for the window title and per-user folders") orelse "";
+    const organization = b.option([]const u8, "organization", "Organisation folder for per-user files (Windows)") orelse "MacroEngine";
+    host.root_module.addCMacro("MACRO_APP_NAME", b.fmt("\"{s}\"", .{app_name}));
+    host.root_module.addCMacro("MACRO_ORGANIZATION", b.fmt("\"{s}\"", .{organization}));
     host.root_module.addCSourceFiles(.{ .root = b.path("apps/host"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
     addAllPublicIncludes(b, host.root_module); // only the composition root may see every module
-    for ([_]*std.Build.Step.Compile{ runtime, platform, input, physics, audio, render, core }) |lib| host.root_module.linkLibrary(lib);
+    for ([_]*std.Build.Step.Compile{ runtime, platform, input, physics, audio, media, render, core }) |lib| host.root_module.linkLibrary(lib);
     linkPlatformLibraries(ctx, host.root_module);
     if (ctx.target.result.os.tag == .windows) host.subsystem = .console;
     b.installArtifact(host);
@@ -137,13 +254,166 @@ pub fn build(b: *std.Build) void {
     sim.installHeader(b.path("apps/sim/macro_sim.h"), "macro_sim.h");
     b.installArtifact(sim);
 
+    // ---------------------------------------------------------------- model_viewer (glTF, 3D renderer)
+    {
+        const viewer = b.addExecutable(.{ .name = "model_viewer", .root_module = newModule(ctx) });
+        viewer.root_module.addCSourceFiles(.{ .root = b.path("apps/model_viewer"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, viewer.root_module);
+        for ([_]*std.Build.Step.Compile{ runtime, platform, input, media, render, models, vr, gfx, core }) |lib| viewer.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, viewer.root_module);
+        b.installArtifact(viewer);
+    }
+    // ---------------------------------------------------------------- audio_lab (spatial audio + DSP listening test)
+    if (!web) {
+        const lab = b.addExecutable(.{ .name = "audio_lab", .root_module = newModule(ctx) });
+        lab.root_module.addCSourceFiles(.{ .root = b.path("apps/audio_lab"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, lab.root_module);
+        for ([_]*std.Build.Step.Compile{ runtime, platform, input, render, audio, spatial_audio, gfx, core }) |lib| lab.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, lab.root_module);
+        b.installArtifact(lab);
+    }
+    // ---------------------------------------------------------------- ui_demo (HTML/CSS screens)
+    if (!web) {
+        const ui_demo = b.addExecutable(.{ .name = "ui_demo", .root_module = newModule(ctx) });
+        ui_demo.root_module.addCSourceFiles(.{ .root = b.path("apps/ui_demo"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, ui_demo.root_module);
+        for ([_]*std.Build.Step.Compile{ runtime, platform, ui, input, media, render, gfx, core }) |lib| ui_demo.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, ui_demo.root_module);
+        b.installArtifact(ui_demo);
+    }
+
+    // ---------------------------------------------------------------- fuzz (zig build fuzz)
+    // The engine's own text parsers (bindings, threads.txt, URIs, command line) with mutated inputs, compiled from
+    // source with libc++ bounds checks and UBSan traps: any out-of-range access aborts.
+    const fuzz = b.addExecutable(.{ .name = "fuzz_parsers", .root_module = newModule(ctx) });
+    const fuzz_flags = [_][]const u8{ "-std=c++20", "-g", "-Wno-macro-redefined", "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG", "-fsanitize=undefined", "-fsanitize-trap=undefined" };
+    fuzz.root_module.addCSourceFiles(.{ .root = b.path("."), .files = &.{ "tests/fuzz_parsers.cpp", "core/src/ThreadBudget.cpp", "core/src/JobSystem.cpp", "core/src/Uri.cpp", "core/src/Format.cpp", "core/src/PlatformEvents.cpp", "core/src/input/Bindings.cpp", "runtime/src/CommandLine.cpp", "core/src/Json.cpp", "core/src/Gltf.cpp", "core/src/Profiler.cpp", "core/src/render/Splats.cpp", "core/src/anim/Pose.cpp", "core/src/anim/AnimGraph.cpp", "core/src/anim/AnimGraphFile.cpp" }, .flags = &fuzz_flags });
+    for ([_][]const u8{ "core/include", "modules/input/include", "runtime/include", "modules/platform/include" }) |dir| fuzz.root_module.addIncludePath(b.path(dir));
+    b.step("fuzz", "Fuzz the engine's text parsers (bounds-checked build)").dependOn(&b.addRunArtifact(fuzz).step);
+
     // ---------------------------------------------------------------- tests
     const tests = b.addExecutable(.{ .name = "core_tests", .root_module = newModule(ctx) });
     tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{"core_tests.cpp"}, .flags = &cpp_flags });
     tests.root_module.linkLibrary(core);
     const run_tests = b.addRunArtifact(tests);
-    b.step("test", "Run core unit tests").dependOn(&run_tests.step);
+    const test_step = b.step("test", "Run core unit tests and module integration tests");
+    test_step.dependOn(&run_tests.step);
+
+    const module_tests = b.addExecutable(.{ .name = "module_tests", .root_module = newModule(ctx) });
+    module_tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{ "module_tests.cpp", "interface_tests.cpp" }, .flags = &cpp_flags });
+    addAllPublicIncludes(b, module_tests.root_module);
+    // Designed modules (interfaces only so far): compiled by the tests so the headers stay valid.
+    module_tests.root_module.addIncludePath(b.path("modules/net/include"));
+    module_tests.root_module.addIncludePath(b.path("modules/spatial_audio/include"));
+    module_tests.root_module.addIncludePath(b.path("modules/audio/include"));
+    module_tests.root_module.addIncludePath(b.path("vendor/miniaudio"));
+    for ([_]*std.Build.Step.Compile{ runtime, input, physics, physics3d, models, media, vr, spatial_audio, audio, ui, render, gfx, core }) |lib| module_tests.root_module.linkLibrary(lib);
+    linkPlatformLibraries(ctx, module_tests.root_module);
+    test_step.dependOn(&b.addRunArtifact(module_tests).step);
+
+    const gfx_tests = b.addExecutable(.{ .name = "gfx_tests", .root_module = newModule(ctx) });
+    gfx_tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{"gfx_tests.cpp"}, .flags = &cpp_flags });
+    gfx_tests.root_module.addIncludePath(b.path("core/include"));
+    gfx_tests.root_module.addIncludePath(b.path("lib/gfx/include"));
+    gfx_tests.root_module.addIncludePath(b.path("vendor/vulkan")); // the Export test drives Vulkan directly
+    for ([_]*std.Build.Step.Compile{ gfx, core }) |lib| gfx_tests.root_module.linkLibrary(lib);
+    linkPlatformLibraries(ctx, gfx_tests.root_module);
+    test_step.dependOn(&b.addRunArtifact(gfx_tests).step);
+
+    // ---------------------------------------------------------------- gfx demo: a CRT pipeline on the software backend
+    const gfx_demo = b.addExecutable(.{ .name = "gfx_crt_demo", .root_module = newModule(ctx) });
+    gfx_demo.root_module.addCSourceFiles(.{ .root = b.path("apps/gfx_demo"), .files = &.{"crt_demo.cpp"}, .flags = &cpp_flags });
+    gfx_demo.root_module.addIncludePath(b.path("core/include"));
+    gfx_demo.root_module.addIncludePath(b.path("lib/gfx/include"));
+    gfx_demo.root_module.addIncludePath(b.path("vendor/stb"));
+    gfx_demo.root_module.addIncludePath(b.path("runtime/include"));
+    gfx_demo.root_module.addIncludePath(b.path("modules/platform/include"));
+    for ([_]*std.Build.Step.Compile{ gfx, platform, runtime, core }) |lib| gfx_demo.root_module.linkLibrary(lib);
+    linkPlatformLibraries(ctx, gfx_demo.root_module);
+    b.installArtifact(gfx_demo);
+    const bench = b.addExecutable(.{ .name = "gfx_raster_bench", .root_module = newModule(ctx) });
+    bench.root_module.addCSourceFiles(.{ .root = b.path("apps/gfx_demo"), .files = &.{"raster_bench.cpp"}, .flags = &cpp_flags });
+    bench.root_module.addIncludePath(b.path("core/include"));
+    bench.root_module.addIncludePath(b.path("lib/gfx/include"));
+    for ([_]*std.Build.Step.Compile{ gfx, core }) |lib| bench.root_module.linkLibrary(lib);
+    linkPlatformLibraries(ctx, bench.root_module);
+    b.installArtifact(bench);
+    const gltf_info = b.addExecutable(.{ .name = "gltf_info", .root_module = newModule(ctx) });
+    gltf_info.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"gltf_info.cpp"}, .flags = &cpp_flags });
+    gltf_info.root_module.addIncludePath(b.path("core/include"));
+    gltf_info.root_module.linkLibrary(core);
+    linkPlatformLibraries(ctx, gltf_info.root_module);
+    b.installArtifact(gltf_info);
+    const demo_run = b.addRunArtifact(gfx_demo);
+    demo_run.addPassthruArgs();
+    b.step("gfx-demo", "Run the CRT pipeline demo (software, or Vulkan with MACRO_RENDER_BACKEND=vulkan; writes PNGs; `-- window` shows it live)").dependOn(&demo_run.step);
 }
+
+const openxr_loader_sources = [_][]const u8{
+    "loader/api_layer_interface.cpp", "loader/loader_core.cpp",        "loader/loader_init_data.cpp", "loader/loader_instance.cpp",
+    "loader/loader_logger.cpp",       "loader/loader_logger_recorders.cpp", "loader/loader_properties.cpp", "loader/manifest_file.cpp",
+    "loader/runtime_interface.cpp",   "loader/xr_generated_loader.cpp", "common/filesystem_utils.cpp", "common/object_info.cpp",
+    "jsoncpp/json_reader.cpp",        "jsoncpp/json_value.cpp",         "jsoncpp/json_writer.cpp",
+};
+
+const box3d_sources = [_][]const u8{
+    "aabb.c",
+    "arena_allocator.c",
+    "bitset.c",
+    "block_allocator.c",
+    "body.c",
+    "broad_phase.c",
+    "capsule.c",
+    "compound.c",
+    "constraint_graph.c",
+    "contact.c",
+    "contact_solver.c",
+    "convex_manifold.c",
+    "core.c",
+    "distance.c",
+    "distance_joint.c",
+    "dynamic_tree.c",
+    "height_field.c",
+    "hull.c",
+    "id_pool.c",
+    "island.c",
+    "joint.c",
+    "manifold.c",
+    "math_functions.c",
+    "mesh.c",
+    "mesh_contact.c",
+    "motion_lock_joint.c",
+    "motor_joint.c",
+    "mover.c",
+    "mover_joint.c",
+    "name_cache.c",
+    "parallel_for.c",
+    "parallel_joint.c",
+    "physics_world.c",
+    "pogo_joint.c",
+    "prismatic_joint.c",
+    "recording.c",
+    "replay.c",
+    "revolute_joint.c",
+    "scheduler.c",
+    "sensor.c",
+    "shape.c",
+    "simd.c",
+    "solver.c",
+    "solver_set.c",
+    "sphere.c",
+    "spherical_joint.c",
+    "table.c",
+    "timer.c",
+    "tire_joint.c",
+    "triangle_manifold.c",
+    "types.c",
+    "weld_joint.c",
+    "wheel_joint.c",
+    "wide4.c",
+    "wide8.c",
+    "world_snapshot.c",
+};
 
 const box2d_sources = [_][]const u8{
     "aabb.c",            "arena_allocator.c", "bitset.c",          "body.c",             "broad_phase.c",

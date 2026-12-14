@@ -6,9 +6,17 @@
 //            looping, fade-in/out and pause/resume.
 // plus procedural synth voices (ISynthVoice) for generated sounds such as engine noise.
 // Backend: MiniaudioDevice (miniaudio); NullAudioDevice for headless runs.
+#include "macro/core/NonCopyable.hpp"
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+#include "macro/core/AudioMix.hpp"
+#include "macro/core/audio/Dsp.hpp"
+#include "macro/core/audio/Hrtf.hpp"
+#include "macro/core/audio/RingBuffer.hpp"
 #include "macro/core/FileSystem.hpp"
 
 namespace macro {
@@ -30,14 +38,14 @@ struct PlayParams {
 };
 
 /// Decoded, in-memory sound effect (immutable; many voices may play it at once).
-class ISoundEffect {
+class ISoundEffect : public NonCopyable {
 public:
     virtual ~ISoundEffect() = default;
     virtual float DurationSeconds() const = 0;
 };
 
 /// Streamed music track.
-class IMusicTrack {
+class IMusicTrack : public NonCopyable {
 public:
     virtual ~IMusicTrack() = default;
     virtual float DurationSeconds() const = 0;
@@ -59,7 +67,7 @@ struct SynthPatch {
 };
 
 /// A continuously running generated voice; parameters can change every frame (smoothed internally).
-class ISynthVoice {
+class ISynthVoice : public NonCopyable {
 public:
     virtual ~ISynthVoice() = default;
     virtual void SetFrequency(float hz) = 0;
@@ -71,7 +79,7 @@ public:
     virtual void Stop() = 0;
 };
 
-class IAudioDevice {
+class IAudioDevice : public NonCopyable {
 public:
     virtual ~IAudioDevice() = default;
     virtual bool Initialize() = 0;
@@ -86,7 +94,35 @@ public:
     // --- SFX pipeline
     virtual VoiceHandle Play(const ISoundEffect& sound, const PlayParams& params) = 0;
     virtual void Stop(VoiceHandle voice) = 0;
+    /// A live voice fed by the game (voice chat, a microphone, generated audio): it plays what is pushed into
+    /// `source` (interleaved, `channels` 1-2 at `sampleRate`), silence while empty, latency kept under ~0.25 s. A normal
+    /// voice otherwise: volume, pan, low-pass, binaural and the spatial module all apply. Stop() ends it.
+    virtual VoiceHandle PlayStream(std::shared_ptr<AudioRingBuffer> source, int channels, int sampleRate, const PlayParams& params) {
+        (void)source, (void)channels, (void)sampleRate, (void)params;
+        return {};
+    }
     virtual void SetVoiceParams(VoiceHandle voice, float volume, float pan, float pitch) = 0;
+    /// Per-voice low-pass (occlusion, distance); >= 20 kHz = off. Backends without filters ignore it.
+    virtual void SetVoiceLowPass(VoiceHandle voice, float cutoffHz) { (void)voice, (void)cutoffHz; }
+    /// Binaural placement (headphones / VR) instead of the pan: azimuth/elevation in radians (0 = ahead, + = right /
+    /// up). Backends without it keep panning.
+    virtual void SetVoiceBinaural(VoiceHandle voice, bool enabled, float azimuth, float elevation) { (void)voice, (void)enabled, (void)azimuth, (void)elevation; }
+    /// Measured HRIRs for binaural voices (HRTF convolution); null = the spherical head model. Applies to voices
+    /// made binaural after the call. The set's sample rate must match the device's, else it is refused (false).
+    virtual bool SetHrtf(std::shared_ptr<const dsp::HrirSet> set) { (void)set; return false; }
+    /// Output buffering between the mix and the speaker (period x periods as the OS granted), 0 = unknown.
+    virtual float OutputLatencySeconds() const { return 0.0f; }
+    /// Effects run in order on a bus's mix (Master: everything, after the other buses' own chains). Empty = none.
+    /// The device keeps them alive.
+    virtual void SetBusEffects(AudioBus bus, std::vector<std::shared_ptr<IAudioEffect>> chain) { (void)bus, (void)chain; }
+    /// The room the listener is in (reverb zones): a reverb at the end of the Sfx bus, `amount` 0 = off .. 1 = the
+    /// params' wet level. Separate from the game's own bus effects.
+    virtual void SetEnvironmentReverb(const dsp::Reverb::Params& params, float amount) { (void)params, (void)amount; }
+    /// Output (playback) devices by name, for a settings list. Default: none (only the system default).
+    virtual std::vector<std::string> OutputDevices() { return {}; }
+    /// Moves playback to the named output at once; "" = the system default (which follows the OS default device).
+    /// False when the name is not present (playback then stays on / falls back to the default).
+    virtual bool SelectOutput(std::string_view name) { return name.empty(); }
     virtual bool IsPlaying(VoiceHandle voice) const = 0;
     virtual void StopAll() = 0;
 
@@ -101,8 +137,15 @@ public:
     virtual float GetBusVolume(AudioBus bus) const = 0;
     /// Advances fades and recycles finished voices. Called once per frame by the AudioModule.
     virtual void Update(float deltaTime) = 0;
+    /// Offline devices (no hardware: tests, rendering a mix to a file) produce the mix here: interleaved stereo at
+    /// the device's rate. False on devices that play to hardware.
+    virtual bool RenderOffline(std::span<float> stereo) { (void)stereo; return false; }
 };
 
 std::unique_ptr<IAudioDevice> CreateDefaultAudioDevice();
+/// The same mixer with no output device, 48 kHz stereo: pull the mix with RenderOffline.
+std::unique_ptr<IAudioDevice> CreateOfflineAudioDevice();
+/// Tests: a real-time device on miniaudio's null backend (no hardware; output switching works on its one device).
+std::unique_ptr<IAudioDevice> CreateTestAudioDevice();
 
 } // namespace macro

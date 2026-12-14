@@ -1,0 +1,128 @@
+#pragma once
+// 3D frame data (plain structs a frame carries to the device). The recording API is Render3D.hpp.
+#include <cstdint>
+#include <vector>
+
+#include "macro/core/Math3D.hpp"
+#include "macro/core/render/RenderIds.hpp"
+
+namespace macro {
+
+/// The 3D vertex (64 bytes). Joints index the draw's joint matrices; weights are 0..255 (sum 255) - 4 influences.
+struct Vertex3D {
+    Vec3 position{};
+    Vec3 normal{0, 1, 0};
+    Vec4 tangent{1, 0, 0, 1};      ///< xyz + handedness (w = +-1) for normal maps
+    Vec2 uv{};
+    std::uint32_t color = 0xFFFFFFFFu; ///< RGBA8 vertex colour (multiplies the material)
+    std::uint8_t joints[4] = {0, 0, 0, 0};
+    std::uint8_t weights[4] = {255, 0, 0, 0};
+    std::uint32_t pad = 0;
+};
+static_assert(sizeof(Vertex3D) == 64, "Vertex3D is a GPU layout");
+
+struct MeshData {
+    std::vector<Vertex3D> vertices;
+    std::vector<std::uint32_t> indices; ///< triangle list, counter-clockwise front faces
+    bool skinned = false;               ///< joints / weights are used (the vertex shader skins)
+    Aabb bounds;                        ///< filled by FinishMesh if empty
+};
+
+struct Material3D {
+    enum class Alpha : std::uint8_t { Opaque, Mask, Blend };
+    Color baseColor = Color::White();
+    float metallic = 0.0f, roughness = 0.6f;
+    Vec3 emissive{};
+    float normalScale = 1.0f, occlusionStrength = 1.0f;
+    TextureId baseColorTexture{}, metallicRoughnessTexture{}, normalTexture{}, occlusionTexture{}, emissiveTexture{};
+    Alpha alpha = Alpha::Opaque;
+    float alphaCutoff = 0.5f;
+    bool doubleSided = false;
+    bool unlit = false;         ///< base colour only (UI in 3D, skyboxes, stylised art)
+    bool castsShadows = true;
+};
+
+struct Light3D {
+    enum class Type : std::uint8_t { Directional, Point, Spot };
+    Type type = Type::Directional;
+    Vec3 position{}, direction{0, -1, 0}; ///< direction the light travels (directional, spot)
+    Color color = Color::White();
+    float intensity = 1.0f;               ///< multiplies colour (directional: lux-like; point: at 1 m)
+    float range = 10.0f;                  ///< point / spot: fades to zero here
+    float innerCone = 0.3f, outerCone = 0.5f; ///< spot: half-angles in radians
+    bool shadows = false;                 ///< directional only for now (one shadow map per view)
+
+    static Light3D Sun(Vec3 direction, Color color, float intensity, bool shadows = true) {
+        Light3D l;
+        l.type = Type::Directional, l.direction = direction.Normalized(), l.color = color, l.intensity = intensity, l.shadows = shadows;
+        return l;
+    }
+    static Light3D Point(Vec3 position, Color color, float intensity, float range) {
+        Light3D l;
+        l.type = Type::Point, l.position = position, l.color = color, l.intensity = intensity, l.range = range;
+        return l;
+    }
+};
+
+struct Camera3D {
+    Vec3 position{0, 1.6f, 5.0f};
+    Quat rotation{};             ///< identity looks down -Z
+    float fovY = 1.0f;           ///< radians (vertical)
+    float zNear = 0.1f, zFar = 500.0f;
+    bool orthographic = false;
+    float orthoHeight = 10.0f;   ///< visible height in metres when orthographic
+
+    Mat4 View() const noexcept { return (Mat4::Translation(position) * Mat4::Rotation(rotation)).Inverse(); }
+    Mat4 Projection(float aspect) const noexcept {
+        if (orthographic) {
+            const float h = orthoHeight * 0.5f, w = h * aspect;
+            return Mat4::Orthographic(-w, w, -h, h, zNear, zFar);
+        }
+        return Mat4::Perspective(fovY, aspect, zNear, zFar);
+    }
+    static Camera3D LookAt(Vec3 eye, Vec3 target, float fovY = 1.0f);
+};
+
+struct ShadowSettings {
+    int resolution = 2048;   ///< shadow map size (0 = no shadows)
+    float distance = 40.0f;  ///< shadows cover the view frustum up to here
+    float bias = 0.02f;      ///< depth bias in metres, at least ~1.5 shadow texels (raise if surfaces shadow themselves - "acne";
+                             ///< too high and shadows detach from their casters' feet)
+    float normalBias = 0.02f; ///< metres the shadow lookup moves along the surface normal (GL)
+};
+
+/// One mesh draw after culling (device-facing).
+struct Draw3D {
+    MeshId mesh{};
+    Material3D material{};
+    Mat4 world{};
+    std::uint32_t firstJoint = 0, jointCount = 0; ///< into View3D::joints (0 = not skinned)
+};
+
+/// Everything a device needs to render one 3D view.
+/// A Gaussian splat cloud placed in a view (IRenderer3D::DrawSplats).
+struct SplatDraw3D {
+    SplatsId splats{};
+    Mat4 world{};
+    float opacity = 1.0f;
+};
+
+struct View3D {
+    TextureId target{};           ///< a texture made with TextureDesc::renderTarget
+    int width = 0, height = 0;    ///< the target's size
+    float clear[4] = {0.1f, 0.12f, 0.15f, 1.0f};
+    Mat4 view{}, projection{};    ///< depth 0..1
+    Vec3 cameraPosition{};
+    Color ambientSky = Color{0.35f, 0.4f, 0.5f, 1.0f}, ambientGround = Color{0.15f, 0.13f, 0.12f, 1.0f};
+    std::vector<Light3D> lights;  ///< first directional light with shadows gets the shadow map; up to 8 lights shade
+    ShadowSettings shadows{};
+    Mat4 shadowViewProjection{};  ///< filled by the front end when a light casts shadows
+    float shadowDepthBias = 0.0f; ///< shadows.bias in shadow-map depth units (front end)
+    bool hasShadows = false;
+    std::vector<Draw3D> draws;    ///< opaque + masked first (front to back), then blended (back to front)
+    std::vector<Draw3D> shadowCasters;
+    std::vector<Mat4> joints;     ///< skinning matrices of all draws
+    std::vector<SplatDraw3D> splats; ///< Gaussian splat clouds, far to near; drawn after the meshes (depth test, no write)
+};
+
+} // namespace macro

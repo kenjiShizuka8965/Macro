@@ -1,0 +1,788 @@
+// Metal backend (layer 3, macOS / iOS). Same model as Vulkan and WebGPU - one heap buffer, parameter blocks,
+// HeapLayout.cpp decides where everything goes - with kernels emitted as Metal Shading Language text
+// (MslEmitter.cpp) and compiled by the driver at run time.
+//
+// Written in plain C++ against the Objective-C runtime: Send<R>(object, "selector:with:", a, b) is exactly
+// [object selector:a with:b]. That keeps the file readable next to its Objective-C documentation, needs no .mm
+// compiler mode, and builds (as a stub) everywhere.
+//
+// How the frame maps onto Metal:
+//   - root offset: setBytes (Metal's push constants), 16 bytes per dispatch / draw;
+//   - frame data: written into this frame slot's shared staging buffer, blitted into the heap (ordered on the GPU,
+//     so the previous frame can still be reading its own data);
+//   - one encoder per step: Metal orders encoders and tracks hazards between them (the "global barrier");
+//   - 2 frames in flight: a slot's command buffer is waited for before the slot is reused;
+//   - window: a CAMetalLayer on the NSView, present = letterboxed blit shader into the drawable.
+#include "../Backend.hpp"
+
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <set>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include "../HeapLayout.hpp"
+#include "../MslEmitter.hpp"
+
+extern "C" id MTLCreateSystemDefaultDevice(void);
+extern "C" void* objc_autoreleasePoolPush(void);
+extern "C" void objc_autoreleasePoolPop(void* pool);
+
+namespace macro::gfx {
+
+namespace {
+
+using NSUInteger = unsigned long;
+struct MTLSize { NSUInteger width, height, depth; };
+struct MTLClearColor { double red, green, blue, alpha; };
+struct MTLScissorRect { NSUInteger x, y, width, height; };
+struct MTLViewport { double originX, originY, width, height, znear, zfar; };
+struct NSRange { NSUInteger location, length; };
+struct CGSizeD { double width, height; };
+constexpr NSUInteger kDontSample = ~NSUInteger(0); // MTLCounterDontSample
+
+// Metal enum values (MTLPixelFormat, MTLResourceOptions, ... from the Metal headers).
+enum : NSUInteger {
+    kRGBA8Unorm = 70, kBGRA8Unorm = 80, kBGRA8Unorm_sRGB = 81, kRGBA16Float = 115, kRGBA32Float = 125,
+    kResourceShared = 0, kResourceWriteCombined = 1, kResourcePrivate = 2u << 4,
+    kStoragePrivate = 2, kUsageShaderRead = 1, kUsageRenderTarget = 4,
+    kLoadLoad = 1, kLoadClear = 2, kStoreStore = 1, kTriangle = 3,
+    kBlendOne = 1, kBlendSrcAlpha = 4, kBlendOneMinusSrcAlpha = 5,
+    kDepth32Float = 252, kCompareLess = 1, kCompareAlways = 7, kCullNone = 0, kCullFront = 1, kCullBack = 2, kWindingClockwise = 0,
+};
+
+/// [object selector...] with typed arguments and result.
+template <class R = id, class... A>
+R Send(id object, const char* selector, A... args) {
+    return reinterpret_cast<R (*)(id, SEL, A...)>(objc_msgSend)(object, sel_registerName(selector), args...);
+}
+template <class R = id, class... A>
+R SendClass(const char* cls, const char* selector, A... args) {
+    return Send<R>(reinterpret_cast<id>(objc_getClass(cls)), selector, args...);
+}
+id Str(const char* s) { return SendClass("NSString", "stringWithUTF8String:", s); }
+std::string Utf8(id s) {
+    const char* c = s ? Send<const char*>(s, "UTF8String") : nullptr;
+    return c ? c : "";
+}
+std::string Describe(id error) { return error ? Utf8(Send(error, "localizedDescription")) : "unknown error"; }
+void Release(id& o) {
+    if (o) { Send<void>(o, "release"); }
+    o = nullptr;
+}
+
+NSUInteger PixelFormat(std::uint32_t code) { return code == 1 ? kRGBA8Unorm : code == 2 ? kRGBA16Float : kRGBA32Float; }
+std::uint32_t FormatCode(Format f) { return f == Format::RGBA8 ? 1u : f == Format::RGBA16F ? 2u : 3u; }
+
+struct Root { std::uint32_t x = 0, y = 0, z = 0, w = 0; };
+
+class MetalBackend final : public IBackend {
+public:
+    ~MetalBackend() override {
+        FinishAll(); // pending ReadbackLater callbacks still get their pixels
+        for (auto& slot : m_slots) { Release(slot.upload), Release(slot.readback), Release(slot.samples); }
+        for (auto& [key, t] : m_targets) { Release(t); }
+        for (auto* table : {&m_kernels, &m_programs}) {
+            for (auto& [key, p] : *table) { Release(p); }
+        }
+        for (auto& [key, p] : m_rasters) { Release(p); }
+        for (auto& [key, t] : m_depthTargets) { Release(t); }
+        for (auto& row : m_depthStates) { for (id& d : row) { Release(d); } }
+        for (auto& [key, p] : m_loads) { Release(p); }
+        Release(m_pack), Release(m_present), Release(m_presentTexture), Release(m_layer), Release(m_heap), Release(m_queue), Release(m_device);
+    }
+
+    std::string Name() const override { return "metal: " + m_deviceName; }
+
+    bool Init(std::string& error) {
+        m_device = MTLCreateSystemDefaultDevice();
+        if (!m_device) { error = "no Metal device"; return false; }
+        m_deviceName = Utf8(Send(m_device, "name"));
+        m_queue = Send(m_device, "newCommandQueue");
+        m_maxHeapBytes = Send<NSUInteger>(m_device, "maxBufferLength");
+        InitCounters();
+        m_pack = ComputePipeline(kMslPack);
+        if (!m_pack) { error = "the Metal shader compiler rejected the built-in shaders"; return false; }
+        return true;
+    }
+
+    bool AttachWindow(const NativeWindow& window, PresentMode mode, std::string& error) override {
+        if (window.system != NativeWindow::System::Cocoa || !window.window) { error = "Metal presents to Cocoa views (NSView) only"; return false; }
+        id view = static_cast<id>(window.window);
+        Release(m_layer);
+        m_layer = Send(SendClass("CAMetalLayer", "layer"), "retain");
+        Send<void, id>(m_layer, "setDevice:", m_device);
+        // An sRGB drawable: the GPU encodes linear -> sRGB as it writes (free), instead of a pow() per channel in the
+        // present shader (measured on the M5: present cost as much as all the drawing).
+        Send<void, NSUInteger>(m_layer, "setPixelFormat:", kBGRA8Unorm_sRGB);
+        Send<void, bool>(m_layer, "setFramebufferOnly:", true);
+        Send<void, bool>(m_layer, "setDisplaySyncEnabled:", mode == PresentMode::VSync); // off: present at once (may tear)
+        // A layer-hosting view: set the layer first, then ask for layer backing.
+        Send<void, id>(view, "setLayer:", m_layer);
+        Send<void, bool>(view, "setWantsLayer:", true);
+        id nsWindow = Send(view, "window");
+        Send<void, double>(m_layer, "setContentsScale:", nsWindow ? Send<double>(nsWindow, "backingScaleFactor") : 1.0);
+        ResizeWindow(window.width, window.height);
+        if (!m_present) { m_present = RenderPipeline(std::string("#define LINEAR_OUT 1\n") + kMslPresent, kBGRA8Unorm_sRGB, 0); }
+        if (!m_presentTexture) { m_presentTexture = RenderPipeline(std::string("#define LINEAR_OUT 1\n") + kMslPresentTexture, kBGRA8Unorm_sRGB, 0); }
+        return m_present != nullptr || (error = "present shader failed to compile", false);
+    }
+
+    void ResizeWindow(std::uint32_t width, std::uint32_t height) override {
+        if (m_layer && width && height) { Send<void, CGSizeD>(m_layer, "setDrawableSize:", CGSizeD{double(width), double(height)}); }
+    }
+
+    void Execute(const Plan& plan, const FrameBuilder& frame, FrameOutput& out) override {
+        void* pool = objc_autoreleasePoolPush(); // Metal hands out autoreleased objects (command buffers, encoders, drawables)
+        ExecuteFrame(plan, frame, out);
+        objc_autoreleasePoolPop(pool);
+    }
+
+private:
+    static constexpr std::uint32_t kFramesInFlight = 2;
+    struct Later {
+        std::function<void(ImageData&&)> done;
+        std::uint64_t offset = 0;
+        ImageDesc desc{};
+    };
+    struct Slot {
+        id commands = nullptr; // retained while in flight
+        id upload = nullptr, readback = nullptr;
+        NSUInteger uploadBytes = 0, readbackBytes = 0;
+        std::vector<Later> later;
+        std::vector<std::pair<std::string, id>> profiled; ///< MACRO_GPU_PROFILE: committed per-step command buffers
+        // GPU timestamps at the start and end of every pass (counter sample buffer), resolved when the frame is done.
+        id samples = nullptr;
+        NSUInteger samplesUsed = 0;
+        std::vector<std::pair<std::string, NSUInteger>> sampleNames; ///< pass name, index of its start sample
+        std::uint64_t cpuAtCommit = 0, gpuAtCommit = 0;              ///< sampleTimestamps: GPU ticks -> time
+        std::chrono::steady_clock::time_point submitted{};
+    };
+
+    void ExecuteFrame(const Plan& plan, const FrameBuilder& frame, FrameOutput& out) {
+        auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+        const auto tStart = std::chrono::steady_clock::now();
+        Slot& slot = m_slots[m_frameNumber++ % kFramesInFlight];
+        Finish(slot); // the frame that used this slot two frames ago
+        const auto tSlot = std::chrono::steady_clock::now();
+        const auto& nodes = frame.Nodes();
+        const bool toWindow = m_layer != nullptr;
+        const HeapFrame layout = LayoutHeapFrame(plan, frame, m_heapState, !toWindow);
+        out.texturesUploaded = layout.texturesUploaded;
+        if (!GrowHeap(layout.heapBytes)) { return; }
+
+        // This slot's staging (frame data) and readback buffers; its previous frame has finished.
+        const NSUInteger stagedBytes = layout.staged.size() * 4;
+        Ensure(slot.upload, slot.uploadBytes, std::max<NSUInteger>(stagedBytes, 16), kResourceShared | kResourceWriteCombined);
+        if (stagedBytes) { std::memcpy(Send<void*>(slot.upload, "contents"), layout.staged.data(), stagedBytes); }
+        Ensure(slot.readback, slot.readbackBytes, std::max<NSUInteger>(NSUInteger(layout.readBytes), 16), kResourceShared);
+
+        id cb = Send(Send(m_queue, "commandBuffer"), "retain");
+        std::string passName = "upload frame data"; // the step the next pass belongs to (GPU timestamps)
+        auto blit = [&] { return BlitEncoder(cb, slot, passName); };
+        auto copy = [&](id src, std::uint64_t srcBytes, id dst, std::uint64_t dstBytes, std::uint64_t bytes) {
+            if (bytes == 0) { return; }
+            id e = blit();
+            Send<void, id, NSUInteger, id, NSUInteger, NSUInteger>(e, "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", src, srcBytes, dst, dstBytes, bytes);
+            Send<void>(e, "endEncoding");
+        };
+        auto heapCopy = [&](std::uint32_t srcWords, std::uint32_t dstWords, std::uint32_t words) {
+            copy(m_heap, std::uint64_t(srcWords) * 4, m_heap, std::uint64_t(dstWords) * 4, std::uint64_t(words) * 4);
+        };
+        auto dispatch = [&](id pipeline, Root root, std::uint32_t width, std::uint32_t height, id texture) {
+            id e = ComputeEncoder(cb, slot, passName);
+            Send<void, id>(e, "setComputePipelineState:", pipeline);
+            Send<void, id, NSUInteger, NSUInteger>(e, "setBuffer:offset:atIndex:", m_heap, 0, 0);
+            Send<void, const void*, NSUInteger, NSUInteger>(e, "setBytes:length:atIndex:", &root, sizeof(root), 1);
+            if (texture) { Send<void, id, NSUInteger>(e, "setTexture:atIndex:", texture, 0); }
+            Send<void, MTLSize, MTLSize>(e, "dispatchThreadgroups:threadsPerThreadgroup:", MTLSize{(width + 7) / 8, (height + 7) / 8, 1}, MTLSize{8, 8, 1});
+            Send<void>(e, "endEncoding");
+        };
+        auto bindHeap = [&](id e, const Root& root) { // render encoders: both stages read the heap and the root
+            Send<void, id, NSUInteger, NSUInteger>(e, "setVertexBuffer:offset:atIndex:", m_heap, 0, 0);
+            Send<void, const void*, NSUInteger, NSUInteger>(e, "setVertexBytes:length:atIndex:", &root, sizeof(root), 1);
+            Send<void, id, NSUInteger, NSUInteger>(e, "setFragmentBuffer:offset:atIndex:", m_heap, 0, 0);
+            Send<void, const void*, NSUInteger, NSUInteger>(e, "setFragmentBytes:length:atIndex:", &root, sizeof(root), 1);
+        };
+        auto draw = [&](id e, NSUInteger vertices) {
+            Send<void, NSUInteger, NSUInteger, NSUInteger>(e, "drawPrimitives:vertexStart:vertexCount:", kTriangle, 0, vertices);
+        };
+
+        id openPass = nullptr; // a render encoder kept open across a chain of layered draws
+        // MACRO_GPU_PROFILE: each step in its own command buffer, so the GPU's start/end times give its cost (Finish
+        // reads them). Splits only between passes - a chain of layered draws stays one pass, timed as its last step.
+        auto split = [&](std::string name) {
+            if (!m_profiling || openPass) { return; }
+            Send<void>(cb, "commit");
+            slot.profiled.push_back({std::move(name), cb});
+            cb = Send(Send(m_queue, "commandBuffer"), "retain");
+        };
+        copy(slot.upload, 0, m_heap, std::uint64_t(layout.frameBase) * 4, stagedBytes);
+        for (const HeapCopy& c : layout.uploads) { heapCopy(c.from, c.to, c.words); } // kept meshes
+        split("upload frame data");
+        auto& histories = m_heapState.histories;
+        std::vector<std::pair<std::size_t, std::uint32_t>> commits;
+        std::vector<std::size_t> reads;
+        id presentFrom = nullptr; // the render target the window is presented from (no copy into the heap)
+        for (std::size_t i = 0; i < plan.steps.size(); ++i) {
+            const Step& s = plan.steps[i];
+            const FrameNode& node = nodes[s.node];
+            passName = s.name;
+            switch (s.kind) {
+                case StepKind::Upload: heapCopy(layout.Root(i), layout.slotOffset[s.output], ImageWords(s.desc)); break;
+                case StepKind::Texture:
+                    if (layout.stepData[i] != ~0u) { heapCopy(layout.Root(i), layout.slotOffset[s.output], ImageWords(s.desc)); }
+                    break;
+                case StepKind::HistoryLoad: {
+                    const HeapHistory& h = histories[s.history];
+                    if (h.valid) {
+                        heapCopy(h.offset, layout.slotOffset[s.output], ImageWords(s.desc));
+                    } else {
+                        id e = blit();
+                        Send<void, id, NSRange, unsigned char>(e, "fillBuffer:range:value:", m_heap,
+                                                                 NSRange{NSUInteger(layout.slotOffset[s.output]) * 4, NSUInteger(Align4(ImageWords(s.desc))) * 4}, 0);
+                        Send<void>(e, "endEncoding");
+                    }
+                    break;
+                }
+                case StepKind::HistoryStore: {
+                    const std::uint32_t words = ImageWords(plan.buffers[s.inputs[0]]);
+                    if (layout.pendingOffset[i] != ~0u) {
+                        heapCopy(layout.slotOffset[s.inputs[0]], layout.pendingOffset[i], words);
+                        commits.emplace_back(i, layout.pendingOffset[i]);
+                    } else {
+                        heapCopy(layout.slotOffset[s.inputs[0]], histories[s.history].offset, words);
+                    }
+                    histories[s.history].valid = true;
+                    break;
+                }
+                case StepKind::Kernel: dispatch(Kernel(s, plan), {layout.Root(i)}, s.desc.width, s.desc.height, nullptr); break;
+                case StepKind::Raster: {
+                    // RGBA32F render targets are drawn in RGBA16F when blending (as on WebGPU: not every GPU blends 32-bit floats).
+                    std::uint32_t targetFormat = FormatCode(s.desc.format);
+                    if (targetFormat == 3 && node.blend != Blend::Opaque) { targetFormat = 2; }
+                    const int blend = node.blend == Blend::Opaque ? 0 : node.blend == Blend::Alpha ? 1 : 2;
+                    id pipeline = node.program ? ProgramPipeline(s, plan, node, targetFormat, blend) : FixedRaster(targetFormat, blend);
+                    if (node.mesh) { // own render pass with a depth attachment; one draw per mesh (record = instance id)
+                        id target = Target(s.desc.width, s.desc.height, targetFormat);
+                        // Depth buffers by name and size (unnamed: not kept); a named one is loaded unless the pass clears it.
+                        const std::string depthKey = node.depthName + "," + std::to_string(s.desc.width) + "," + std::to_string(s.desc.height);
+                        const bool loadDepth = !node.clearDepth && !node.depthName.empty() && m_depthInitialised.contains(depthKey);
+                        if (!node.depthName.empty()) { m_depthInitialised.insert(depthKey); }
+                        id pass = SendClass("MTLRenderPassDescriptor", "renderPassDescriptor");
+                        id attachment = Send<id, NSUInteger>(Send(pass, "colorAttachments"), "objectAtIndexedSubscript:", 0);
+                        Send<void, id>(attachment, "setTexture:", target);
+                        Send<void, NSUInteger>(attachment, "setLoadAction:", kLoadClear);
+                        Send<void, NSUInteger>(attachment, "setStoreAction:", kStoreStore);
+                        Send<void, MTLClearColor>(attachment, "setClearColor:", MTLClearColor{node.clear[0], node.clear[1], node.clear[2], node.clear[3]});
+                        id depth = Send(pass, "depthAttachment");
+                        Send<void, id>(depth, "setTexture:", DepthTarget(depthKey, s.desc.width, s.desc.height));
+                        Send<void, NSUInteger>(depth, "setLoadAction:", loadDepth ? kLoadLoad : kLoadClear);
+                        Send<void, NSUInteger>(depth, "setStoreAction:", kStoreStore);
+                        Send<void, double>(depth, "setClearDepth:", 1.0);
+                        SampleRenderPass(pass, slot, s.name);
+                        id e = Send<id, id>(cb, "renderCommandEncoderWithDescriptor:", pass);
+                        if (node.hasBase) { // the target starts as the base image (no depth test or write)
+                            Send<void, id>(e, "setRenderPipelineState:", LoadPipeline(targetFormat, true));
+                            Send<void, id>(e, "setDepthStencilState:", DepthState(false, false));
+                            bindHeap(e, {layout.slotOffset[s.inputs.back()], s.desc.width, s.desc.height, FormatCode(s.desc.format)});
+                            draw(e, 3);
+                        }
+                        if (pipeline) {
+                            Send<void, id>(e, "setRenderPipelineState:", pipeline);
+                            Send<void, id>(e, "setDepthStencilState:", DepthState(node.depthTest, node.depthWrite));
+                            // front faces wind clockwise in the framebuffer: MslEmitter negates y (as Vulkan's frontFace)
+                            Send<void, NSUInteger>(e, "setCullMode:", node.cull == Cull::None ? kCullNone : node.cull == Cull::Back ? kCullBack : kCullFront);
+                            Send<void, NSUInteger>(e, "setFrontFacingWinding:", kWindingClockwise);
+                            bindHeap(e, {layout.Root(i)});
+                            for (std::size_t d = 0; d < node.draws.size(); ++d) {
+                                const NSUInteger count = node.draws[d].vertexCount;
+                                if (count >= 3) {
+                                    Send<void, NSUInteger, NSUInteger, NSUInteger, NSUInteger, NSUInteger>(
+                                        e, "drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:", kTriangle, NSUInteger(layout.meshFirst[i][d]), count, 1, d);
+                                }
+                            }
+                        }
+                        Send<void>(e, "endEncoding");
+                        dispatch(m_pack, {layout.slotOffset[s.output], s.desc.width, s.desc.height, FormatCode(s.desc.format)}, s.desc.width, s.desc.height, target);
+                        break;
+                    }
+                    const NSUInteger vertices = node.RasterVertexCount();
+                    // Layered drawing keeps the render target from one draw to the next (HeapLayout.hpp).
+                    const bool continues = i > 0 && RasterChainsToNext(plan, frame, i - 1), chainsOn = RasterChainsToNext(plan, frame, i);
+                    // Layered draws share ONE render pass: Apple GPUs keep the target in tile memory for the whole chain
+                    // and write it out once, instead of loading and storing it around every draw.
+                    id target = Target(s.desc.width, s.desc.height, targetFormat);
+                    id e = continues ? openPass : nullptr;
+                    if (!e) {
+                        id pass = SendClass("MTLRenderPassDescriptor", "renderPassDescriptor");
+                        id attachment = Send<id, NSUInteger>(Send(pass, "colorAttachments"), "objectAtIndexedSubscript:", 0);
+                        Send<void, id>(attachment, "setTexture:", target);
+                        Send<void, NSUInteger>(attachment, "setLoadAction:", continues ? kLoadLoad : kLoadClear);
+                        Send<void, NSUInteger>(attachment, "setStoreAction:", kStoreStore);
+                        Send<void, MTLClearColor>(attachment, "setClearColor:", MTLClearColor{node.clear[0], node.clear[1], node.clear[2], node.clear[3]});
+                        SampleRenderPass(pass, slot, chainsOn ? "draws from " + s.name + " on (one pass)" : s.name);
+                        e = Send<id, id>(cb, "renderCommandEncoderWithDescriptor:", pass);
+                    }
+                    if (node.program && node.hasBase && !continues) { // the target starts as the base image
+                        Send<void, id>(e, "setRenderPipelineState:", LoadPipeline(targetFormat));
+                        bindHeap(e, {layout.slotOffset[s.inputs.back()], s.desc.width, s.desc.height, FormatCode(s.desc.format)});
+                        draw(e, 3);
+                    }
+                    if (vertices >= 3 && pipeline) {
+                        MTLScissorRect clip{0, 0, s.desc.width, s.desc.height}; // pixel y = row here (top-down rows)
+                        if (node.Scissored()) {
+                            const int x0 = std::clamp(node.scissor[0], 0, int(s.desc.width)), y0 = std::clamp(node.scissor[1], 0, int(s.desc.height));
+                            const int x1 = std::clamp(node.scissor[2], x0, int(s.desc.width)), y1 = std::clamp(node.scissor[3], y0, int(s.desc.height));
+                            clip = {NSUInteger(x0), NSUInteger(y0), NSUInteger(x1 - x0), NSUInteger(y1 - y0)};
+                        }
+                        Send<void, MTLScissorRect>(e, "setScissorRect:", clip);
+                        Send<void, id>(e, "setRenderPipelineState:", pipeline);
+                        bindHeap(e, {layout.Root(i)});
+                        draw(e, vertices);
+                    }
+                    if (chainsOn) { openPass = e; break; } // the next draw continues in this pass
+                    openPass = nullptr;
+                    Send<void>(e, "endEncoding");
+                    if (toWindow && m_presentTexture && RasterOnlyPresented(plan, i)) { presentFrom = target; break; } // skip the copy into the heap
+                    if (!chainsOn) { dispatch(m_pack, {layout.slotOffset[s.output], s.desc.width, s.desc.height, FormatCode(s.desc.format)}, s.desc.width, s.desc.height, target); }
+                    break;
+                }
+                case StepKind::Present:
+                    if (toWindow) {
+                        PresentToLayer(cb, slot, plan.buffers[s.inputs[0]], layout.slotOffset[s.inputs[0]], presentFrom);
+                        break;
+                    }
+                    [[fallthrough]];
+                case StepKind::Readback:
+                    copy(m_heap, std::uint64_t(layout.slotOffset[s.inputs[0]]) * 4, slot.readback, layout.readOffset[i],
+                         std::uint64_t(ImageWords(plan.buffers[s.inputs[0]])) * 4);
+                    if (s.kind == StepKind::Readback && s.readback == kNone) {
+                        slot.later.push_back({node.done, layout.readOffset[i], plan.buffers[s.inputs[0]]}); // no wait: Finish delivers it
+                    } else {
+                        reads.push_back(i);
+                    }
+                    break;
+            }
+            split(s.name);
+        }
+        for (const auto& [step, pending] : commits) {
+            const Step& s = plan.steps[step];
+            heapCopy(pending, histories[s.history].offset, ImageWords(plan.buffers[s.inputs[0]]));
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        if (slot.samples) { Send<void, std::uint64_t*, std::uint64_t*>(m_device, "sampleTimestamps:gpuTimestamp:", &slot.cpuAtCommit, &slot.gpuAtCommit); }
+        Send<void>(cb, "commit");
+        slot.commands = cb, slot.submitted = t0;
+        const double commitMs = ms(t0, std::chrono::steady_clock::now());
+        if (!reads.empty()) { Finish(slot); } // the CPU needs this frame's pixels now
+        const auto tWaited = std::chrono::steady_clock::now();
+
+        out.steps = m_gpuSteps; // with frames in flight: the newest frame the GPU has finished
+        out.readbacks.assign(plan.readbacks, {});
+        const auto* mapped = static_cast<const char*>(Send<void*>(slot.readback, "contents"));
+        for (std::size_t i : reads) {
+            const Step& s = plan.steps[i];
+            const ImageDesc& d = plan.buffers[s.inputs[0]];
+            ImageData img{d, std::vector<float>(std::size_t(d.width) * d.height * 4)};
+            UnpackPixels(d.format, reinterpret_cast<const std::uint32_t*>(mapped + layout.readOffset[i]), std::size_t(d.width) * d.height, img.rgba.data());
+            if (s.kind == StepKind::Present) {
+                out.presented = std::move(img), out.havePresented = true;
+            } else {
+                out.readbacks[s.readback] = std::move(img);
+            }
+        }
+        out.steps.push_back({"[cpu] wait for a free frame slot", ms(tStart, tSlot)});
+        out.steps.push_back({"[cpu] layout, record", ms(tSlot, t0) - m_drawableWaitMs});
+        if (toWindow) { out.steps.push_back({"[wait] next drawable (VSync)", m_drawableWaitMs}); }
+        out.steps.push_back({"[cpu] commit", commitMs});
+        m_drawableWaitMs = 0.0;
+        if (!reads.empty()) { out.steps.push_back({"[cpu] wait for the GPU (readback)", ms(t0, tWaited)}); }
+    }
+
+    // ---- GPU timestamps per pass ---------------------------------------------------------------------------------
+    // Apple GPUs sample counters at pass (stage) boundaries: one start and one end timestamp per encoder gives the
+    // GPU time of every step without splitting the frame (MACRO_GPU_PROFILE's way). Skipped where unsupported.
+    static constexpr NSUInteger kSamples = 1024; // per frame slot: 512 passes
+    void InitCounters() {
+        if (!Send<bool, SEL>(m_device, "respondsToSelector:", sel_registerName("supportsCounterSampling:")) ||
+            !Send<bool, NSUInteger>(m_device, "supportsCounterSampling:", 0)) { // MTLCounterSamplingPointAtStageBoundary
+            return;
+        }
+        id sets = Send(m_device, "counterSets"), timestamp = nullptr;
+        for (NSUInteger i = 0, n = sets ? Send<NSUInteger>(sets, "count") : 0; i < n; ++i) {
+            id set = Send<id, NSUInteger>(sets, "objectAtIndex:", i);
+            if (Utf8(Send(set, "name")) == "timestamp") { timestamp = set; } // MTLCommonCounterSetTimestamp
+        }
+        if (!timestamp) { return; }
+        id desc = Send(SendClass("MTLCounterSampleBufferDescriptor", "alloc"), "init");
+        Send<void, id>(desc, "setCounterSet:", timestamp);
+        Send<void, NSUInteger>(desc, "setStorageMode:", 0); // shared: resolved on the CPU
+        Send<void, NSUInteger>(desc, "setSampleCount:", kSamples);
+        for (Slot& slot : m_slots) {
+            id error = nullptr;
+            slot.samples = Send<id, id, id*>(m_device, "newCounterSampleBufferWithDescriptor:error:", desc, &error);
+            if (!slot.samples) { std::fprintf(stderr, "[metal] no GPU timestamps: %s\n", Describe(error).c_str()); break; }
+        }
+        Release(desc);
+    }
+    /// Claims a start/end sample pair for a pass named `name`; kDontSample when out of samples or unsupported.
+    NSUInteger ClaimSamples(Slot& slot, const std::string& name) {
+        if (!slot.samples || slot.samplesUsed + 2 > kSamples) { return kDontSample; }
+        const NSUInteger i = slot.samplesUsed;
+        slot.samplesUsed += 2;
+        slot.sampleNames.emplace_back(name, i);
+        return i;
+    }
+    id Attachment0(id passDescriptor) { return Send<id, NSUInteger>(Send(passDescriptor, "sampleBufferAttachments"), "objectAtIndexedSubscript:", 0); }
+    id BlitEncoder(id cb, Slot& slot, const std::string& name) {
+        const NSUInteger i = ClaimSamples(slot, name);
+        if (i == kDontSample) { return Send(cb, "blitCommandEncoder"); }
+        id pass = SendClass("MTLBlitPassDescriptor", "blitPassDescriptor");
+        id a = Attachment0(pass);
+        Send<void, id>(a, "setSampleBuffer:", slot.samples);
+        Send<void, NSUInteger>(a, "setStartOfEncoderSampleIndex:", i);
+        Send<void, NSUInteger>(a, "setEndOfEncoderSampleIndex:", i + 1);
+        return Send<id, id>(cb, "blitCommandEncoderWithDescriptor:", pass);
+    }
+    id ComputeEncoder(id cb, Slot& slot, const std::string& name) {
+        const NSUInteger i = ClaimSamples(slot, name);
+        if (i == kDontSample) { return Send(cb, "computeCommandEncoder"); }
+        id pass = SendClass("MTLComputePassDescriptor", "computePassDescriptor");
+        id a = Attachment0(pass);
+        Send<void, id>(a, "setSampleBuffer:", slot.samples);
+        Send<void, NSUInteger>(a, "setStartOfEncoderSampleIndex:", i);
+        Send<void, NSUInteger>(a, "setEndOfEncoderSampleIndex:", i + 1);
+        return Send<id, id>(cb, "computeCommandEncoderWithDescriptor:", pass);
+    }
+    /// Render passes: start of the vertex stage .. end of the fragment stage.
+    void SampleRenderPass(id passDescriptor, Slot& slot, const std::string& name) {
+        const NSUInteger i = ClaimSamples(slot, name);
+        if (i == kDontSample) { return; }
+        id a = Attachment0(passDescriptor);
+        Send<void, id>(a, "setSampleBuffer:", slot.samples);
+        Send<void, NSUInteger>(a, "setStartOfVertexSampleIndex:", i);
+        Send<void, NSUInteger>(a, "setEndOfVertexSampleIndex:", kDontSample);
+        Send<void, NSUInteger>(a, "setStartOfFragmentSampleIndex:", kDontSample);
+        Send<void, NSUInteger>(a, "setEndOfFragmentSampleIndex:", i + 1);
+    }
+    /// After the slot's frame finished: GPU time per pass name, summed, as "[gpu] name".
+    void ResolveSamples(Slot& slot) {
+        if (!slot.samples || slot.samplesUsed == 0) { return; }
+        std::uint64_t cpuNow = 0, gpuNow = 0;
+        Send<void, std::uint64_t*, std::uint64_t*>(m_device, "sampleTimestamps:gpuTimestamp:", &cpuNow, &gpuNow);
+        // GPU ticks -> ns from the two clocks sampled at commit and now. sampleTimestamps' CPU clock is in nanoseconds
+        // (measured on an M5: scaling it by the mach timebase gave times 41.67x too long).
+        const double nsPerGpuTick = gpuNow > slot.gpuAtCommit ? double(cpuNow - slot.cpuAtCommit) / double(gpuNow - slot.gpuAtCommit) : 1.0;
+        id data = Send<id, NSRange>(slot.samples, "resolveCounterRange:", NSRange{0, slot.samplesUsed});
+        const auto* ts = data ? static_cast<const std::uint64_t*>(Send<const void*>(data, "bytes")) : nullptr;
+        if (ts) {
+            std::vector<std::pair<std::string, double>> passes;
+            for (const auto& [name, i] : slot.sampleNames) {
+                const std::uint64_t a = ts[i], b = ts[i + 1];
+                if (a == ~0ull || b == ~0ull || b < a) { continue; } // MTLCounterErrorValue / not sampled
+                const double ms = double(b - a) * nsPerGpuTick / 1e6;
+                auto it = std::find_if(passes.begin(), passes.end(), [&](const auto& p) { return p.first == name; });
+                if (it == passes.end()) { passes.emplace_back(name, ms); } else { it->second += ms; }
+            }
+            for (auto& [name, ms] : passes) { m_gpuSteps.push_back({"[gpu] " + name, ms}); }
+            if (!m_reportedTimings && !passes.empty()) {
+                m_reportedTimings = true;
+                std::fprintf(stderr, "[gfx] Metal GPU timestamps: on (%zu passes per frame)\n", passes.size());
+            }
+        }
+        slot.samplesUsed = 0;
+        slot.sampleNames.clear();
+    }
+
+    void PresentToLayer(id cb, Slot& slot, const ImageDesc& d, std::uint32_t offset, id fromTexture) {
+        const auto t0 = std::chrono::steady_clock::now();
+        id drawable = Send(m_layer, "nextDrawable"); // waits for a free drawable (this is where VSync paces the loop)
+        m_drawableWaitMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (!drawable) { return; }
+        id texture = Send(drawable, "texture");
+        const double cw = double(Send<NSUInteger>(texture, "width")), ch = double(Send<NSUInteger>(texture, "height"));
+        const double scale = std::min(cw / d.width, ch / d.height);
+        const double vw = std::max(1.0, std::round(d.width * scale)), vh = std::max(1.0, std::round(d.height * scale));
+        id pass = SendClass("MTLRenderPassDescriptor", "renderPassDescriptor");
+        id attachment = Send<id, NSUInteger>(Send(pass, "colorAttachments"), "objectAtIndexedSubscript:", 0);
+        Send<void, id>(attachment, "setTexture:", texture);
+        Send<void, NSUInteger>(attachment, "setLoadAction:", kLoadClear);
+        Send<void, NSUInteger>(attachment, "setStoreAction:", kStoreStore);
+        Send<void, MTLClearColor>(attachment, "setClearColor:", MTLClearColor{0, 0, 0, 1});
+        SampleRenderPass(pass, slot, "present to the window");
+        id e = Send<id, id>(cb, "renderCommandEncoderWithDescriptor:", pass);
+        Send<void, MTLViewport>(e, "setViewport:", MTLViewport{std::floor((cw - vw) / 2), std::floor((ch - vh) / 2), vw, vh, 0, 1});
+        if (fromTexture) {
+            Send<void, id>(e, "setRenderPipelineState:", m_presentTexture);
+            Send<void, id, NSUInteger>(e, "setFragmentTexture:atIndex:", fromTexture, 0);
+        } else {
+            Send<void, id>(e, "setRenderPipelineState:", m_present);
+            const Root root{offset, d.width, d.height, FormatCode(d.format)};
+            Send<void, id, NSUInteger, NSUInteger>(e, "setFragmentBuffer:offset:atIndex:", m_heap, 0, 0);
+            Send<void, const void*, NSUInteger, NSUInteger>(e, "setFragmentBytes:length:atIndex:", &root, sizeof(root), 1);
+        }
+        Send<void, NSUInteger, NSUInteger, NSUInteger>(e, "drawPrimitives:vertexStart:vertexCount:", kTriangle, 0, 3);
+        Send<void>(e, "endEncoding");
+        Send<void, id>(cb, "presentDrawable:", drawable);
+    }
+
+    /// Waits for the slot's frame, then delivers its ReadbackLater results and GPU time.
+    void Finish(Slot& slot) {
+        if (!slot.commands) { return; }
+        Send<void>(slot.commands, "waitUntilCompleted");
+        if (Send<NSUInteger>(slot.commands, "status") == 5) { // MTLCommandBufferStatusError
+            std::fprintf(stderr, "[metal] frame failed: %s\n", Describe(Send(slot.commands, "error")).c_str());
+        }
+        const double gpu = Send<double>(slot.commands, "GPUEndTime") - Send<double>(slot.commands, "GPUStartTime");
+        m_gpuSteps.assign(1, {"[gpu] whole frame (command buffer)", gpu * 1000.0});
+        ResolveSamples(slot);
+        if (!slot.profiled.empty()) {
+            m_gpuSteps.clear();
+            for (auto& [name, commands] : slot.profiled) {
+                m_gpuSteps.push_back({"[gpu] " + name, (Send<double>(commands, "GPUEndTime") - Send<double>(commands, "GPUStartTime")) * 1000.0});
+                Release(commands);
+            }
+            m_gpuSteps.push_back({"[gpu] last part", gpu * 1000.0});
+            slot.profiled.clear();
+        }
+        Release(slot.commands);
+        std::vector<Later> later = std::move(slot.later);
+        slot.later.clear();
+        const auto* mapped = static_cast<const char*>(Send<void*>(slot.readback, "contents"));
+        for (Later& l : later) {
+            ImageData img{l.desc, std::vector<float>(std::size_t(l.desc.width) * l.desc.height * 4)};
+            UnpackPixels(l.desc.format, reinterpret_cast<const std::uint32_t*>(mapped + l.offset), std::size_t(l.desc.width) * l.desc.height, img.rgba.data());
+            l.done(std::move(img));
+        }
+    }
+    void FinishAll() {
+        for (std::uint32_t k = 0; k < kFramesInFlight; ++k) { Finish(m_slots[(m_frameNumber + k) % kFramesInFlight]); }
+    }
+
+    bool GrowHeap(std::uint64_t needed) {
+        if (needed <= m_heapBytes) { return true; }
+        if (needed > m_maxHeapBytes) {
+            std::fprintf(stderr, "[metal] frame needs %llu bytes of heap, the device allows %llu\n", (unsigned long long)needed, (unsigned long long)m_maxHeapBytes);
+            return false;
+        }
+        FinishAll(); // nothing may still use the old heap
+        const std::uint64_t size = std::min<std::uint64_t>(m_maxHeapBytes, std::max<std::uint64_t>(needed + needed / 2, 1u << 20)) & ~std::uint64_t(3);
+        id heap = Send<id, NSUInteger, NSUInteger>(m_device, "newBufferWithLength:options:", NSUInteger(size), kResourcePrivate);
+        const std::uint64_t keep = std::min<std::uint64_t>(m_heapBytes, std::uint64_t(m_heapState.persistentEnd) * 4);
+        if (m_heap && keep > 0) { // histories and textures live at the start: carry them over
+            id cb = Send(m_queue, "commandBuffer");
+            id e = Send(cb, "blitCommandEncoder");
+            Send<void, id, NSUInteger, id, NSUInteger, NSUInteger>(e, "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", m_heap, 0, heap, 0, NSUInteger(keep));
+            Send<void>(e, "endEncoding");
+            Send<void>(cb, "commit");
+            Send<void>(cb, "waitUntilCompleted");
+        }
+        Release(m_heap);
+        m_heap = heap, m_heapBytes = size;
+        return true;
+    }
+
+    void Ensure(id& buffer, NSUInteger& bytes, NSUInteger needed, NSUInteger options) {
+        if (buffer && bytes >= needed) { return; }
+        Release(buffer);
+        bytes = needed + needed / 2;
+        buffer = Send<id, NSUInteger, NSUInteger>(m_device, "newBufferWithLength:options:", bytes, options);
+    }
+
+    id Target(std::uint32_t w, std::uint32_t h, std::uint32_t format) {
+        id& t = m_targets[{w, h, format}];
+        if (!t) {
+            id desc = SendClass<id, NSUInteger, NSUInteger, NSUInteger, bool>("MTLTextureDescriptor", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:",
+                                                                             PixelFormat(format), w, h, false);
+            Send<void, NSUInteger>(desc, "setUsage:", kUsageRenderTarget | kUsageShaderRead);
+            Send<void, NSUInteger>(desc, "setStorageMode:", kStoragePrivate);
+            t = Send<id, id>(m_device, "newTextureWithDescriptor:", desc);
+        }
+        return t;
+    }
+
+    /// A mesh pass's depth buffer ("name,w,h"; Depth32Float, private to the GPU).
+    id DepthTarget(const std::string& key, std::uint32_t w, std::uint32_t h) {
+        id& t = m_depthTargets[key];
+        if (!t) {
+            id desc = SendClass<id, NSUInteger, NSUInteger, NSUInteger, bool>("MTLTextureDescriptor", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:",
+                                                                             kDepth32Float, w, h, false);
+            Send<void, NSUInteger>(desc, "setUsage:", kUsageRenderTarget);
+            Send<void, NSUInteger>(desc, "setStorageMode:", kStoragePrivate);
+            t = Send<id, id>(m_device, "newTextureWithDescriptor:", desc);
+        }
+        return t;
+    }
+
+    id DepthState(bool test, bool write) {
+        id& d = m_depthStates[test ? 1 : 0][write ? 1 : 0];
+        if (!d) {
+            id desc = Send(SendClass("MTLDepthStencilDescriptor", "alloc"), "init");
+            Send<void, NSUInteger>(desc, "setDepthCompareFunction:", test ? kCompareLess : kCompareAlways);
+            Send<void, bool>(desc, "setDepthWriteEnabled:", write);
+            d = Send<id, id>(m_device, "newDepthStencilStateWithDescriptor:", desc);
+            Release(desc);
+        }
+        return d;
+    }
+
+    // ---- shaders and pipelines ---------------------------------------------------------------------------
+
+    id Library(const std::string& source) {
+        id options = Send(SendClass("MTLCompileOptions", "alloc"), "init");
+        // Fast maths (Metal's default): measured on an M5, Turbo Racers 1.16 W -> 0.79 W at 60 fps. Results differ from
+        // the software backend in the last bits of pow/exp/sin. MACRO_METAL_FAST_MATH=0 gives exact IEEE maths (the
+        // cross-backend tests use it).
+        static const bool fast = [] { const char* e = std::getenv("MACRO_METAL_FAST_MATH"); return !e || *e != '0'; }();
+        if (Send<bool, SEL>(options, "respondsToSelector:", sel_registerName("setMathMode:"))) {
+            Send<void, long>(options, "setMathMode:", fast ? 2 : 0); // MTLMathModeFast / MTLMathModeSafe
+        } else {
+            Send<void, bool>(options, "setFastMathEnabled:", fast);
+        }
+        id error = nullptr;
+        id library = Send<id, id, id, id*>(m_device, "newLibraryWithSource:options:error:", Str(source.c_str()), options, &error);
+        Release(options);
+        if (!library) {
+            std::fprintf(stderr, "[metal] shader compile failed: %s\n%s\n", Describe(error).c_str(), source.c_str());
+        } else if (m_debug >= 2) {
+            std::fprintf(stderr, "[metal] compiled:\n%s\n", source.c_str());
+        }
+        return library;
+    }
+
+    id ComputePipeline(const std::string& source) {
+        id library = Library(source);
+        if (!library) { return nullptr; }
+        id function = Send<id, id>(library, "newFunctionWithName:", Str("kmain"));
+        id error = nullptr;
+        id pipeline = function ? Send<id, id, id*>(m_device, "newComputePipelineStateWithFunction:error:", function, &error) : nullptr;
+        if (!pipeline) { std::fprintf(stderr, "[metal] compute pipeline failed: %s\n", Describe(error).c_str()); }
+        Release(function), Release(library);
+        return pipeline;
+    }
+
+    /// blend: 0 opaque, 1 alpha (src-alpha, one-minus-src-alpha), 2 additive (src-alpha, one).
+    /// depth: the pipeline draws in a mesh pass (Depth32Float attachment).
+    id RenderPipeline(const std::string& source, NSUInteger pixelFormat, int blend, bool depth = false) {
+        id library = Library(source);
+        if (!library) { return nullptr; }
+        id vs = Send<id, id>(library, "newFunctionWithName:", Str("vs")), fs = Send<id, id>(library, "newFunctionWithName:", Str("fs"));
+        id desc = Send(SendClass("MTLRenderPipelineDescriptor", "alloc"), "init");
+        Send<void, id>(desc, "setVertexFunction:", vs);
+        Send<void, id>(desc, "setFragmentFunction:", fs);
+        id attachment = Send<id, NSUInteger>(Send(desc, "colorAttachments"), "objectAtIndexedSubscript:", 0);
+        Send<void, NSUInteger>(attachment, "setPixelFormat:", pixelFormat);
+        if (depth) { Send<void, NSUInteger>(desc, "setDepthAttachmentPixelFormat:", kDepth32Float); }
+        if (blend != 0) {
+            const NSUInteger dst = blend == 1 ? kBlendOneMinusSrcAlpha : kBlendOne;
+            Send<void, bool>(attachment, "setBlendingEnabled:", true);
+            Send<void, NSUInteger>(attachment, "setSourceRGBBlendFactor:", kBlendSrcAlpha);
+            Send<void, NSUInteger>(attachment, "setDestinationRGBBlendFactor:", dst);
+            Send<void, NSUInteger>(attachment, "setSourceAlphaBlendFactor:", kBlendSrcAlpha);
+            Send<void, NSUInteger>(attachment, "setDestinationAlphaBlendFactor:", dst);
+        }
+        id error = nullptr;
+        id pipeline = Send<id, id, id*>(m_device, "newRenderPipelineStateWithDescriptor:error:", desc, &error);
+        if (!pipeline) { std::fprintf(stderr, "[metal] render pipeline failed: %s\n", Describe(error).c_str()); }
+        Release(desc), Release(vs), Release(fs), Release(library);
+        return pipeline;
+    }
+
+    id Kernel(const Step& s, const Plan& plan) {
+        std::vector<Format> inputs;
+        std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(s.desc.format) * 0x9e3779b97f4a7c15ull);
+        for (std::uint32_t in : s.inputs) {
+            inputs.push_back(plan.buffers[in].format);
+            key = key * 31 + std::uint64_t(plan.buffers[in].format) + 1;
+        }
+        id& p = m_kernels[key];
+        if (!p) { p = ComputePipeline(EmitKernelMsl(s.kernel, inputs, s.desc.format)); }
+        return p;
+    }
+
+    id ProgramPipeline(const Step& s, const Plan& plan, const FrameNode& node, std::uint32_t targetFormat, int blend) {
+        std::vector<Format> textures;
+        std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(targetFormat) << 56) ^ (std::uint64_t(blend) << 40) ^ (std::uint64_t(node.varyings) << 48);
+        if (node.instanced || node.mesh) { key ^= node.vertexProgram.Hash() * 0xff51afd7ed558ccdull; } // the vertex stage is part of the pipeline
+        if (node.mesh) { key ^= 0x5bd1e995ull << 20; } // cull and depth state are set on the encoder
+        for (std::size_t i = 0; i < s.inputs.size() - (node.hasBase ? 1 : 0); ++i) {
+            textures.push_back(plan.buffers[s.inputs[i]].format);
+            key = key * 31 + std::uint64_t(textures.back()) + 1;
+        }
+        id& p = m_programs[key];
+        if (!p) {
+            p = RenderPipeline(EmitRasterMsl(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh),
+                               PixelFormat(targetFormat), blend, node.mesh);
+        }
+        return p;
+    }
+
+    id FixedRaster(std::uint32_t targetFormat, int blend) {
+        id& p = m_rasters[{targetFormat, blend}];
+        if (!p) { p = RenderPipeline(kMslRaster, PixelFormat(targetFormat), blend); }
+        return p;
+    }
+
+    /// depth: for a mesh pass (its render pass has a depth attachment).
+    id LoadPipeline(std::uint32_t targetFormat, bool depth = false) {
+        id& p = m_loads[targetFormat | (depth ? 0x100u : 0u)];
+        if (!p) { p = RenderPipeline(kMslLoad, PixelFormat(targetFormat), 0, depth); }
+        return p;
+    }
+
+    id m_device = nullptr, m_queue = nullptr, m_heap = nullptr, m_layer = nullptr, m_pack = nullptr, m_present = nullptr, m_presentTexture = nullptr;
+    std::string m_deviceName;
+    double m_drawableWaitMs = 0.0;
+    bool m_reportedTimings = false; ///< this frame's wait in nextDrawable (reported as a wait, not as work)
+    std::uint64_t m_heapBytes = 0, m_maxHeapBytes = 0;
+    HeapState m_heapState;
+    Slot m_slots[kFramesInFlight];
+    std::uint64_t m_frameNumber = 0;
+    std::vector<FrameStats::StepTime> m_gpuSteps;
+    std::unordered_map<std::uint64_t, id> m_kernels, m_programs;
+    std::map<std::pair<std::uint32_t, int>, id> m_rasters;
+    std::map<std::uint32_t, id> m_loads;
+    std::map<std::string, id> m_depthTargets;       ///< mesh passes' depth buffers by "name,w,h"
+    std::set<std::string> m_depthInitialised;       ///< depth buffers drawn into (loadable)
+    id m_depthStates[2][2] = {};                    ///< [test][write]
+    std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, id> m_targets;
+    bool m_profiling = [] {
+        const char* env = std::getenv("MACRO_GPU_PROFILE");
+        return env && *env && *env != '0';
+    }();
+    int m_debug = [] {
+        const char* env = std::getenv("MACRO_RENDER_DEBUG");
+        return env ? std::atoi(env) : 0;
+    }();
+};
+
+} // namespace
+
+std::unique_ptr<IBackend> CreateMetalBackend(std::string& error) {
+    auto backend = std::make_unique<MetalBackend>();
+    if (!backend->Init(error)) { return nullptr; }
+    return backend;
+}
+
+} // namespace macro::gfx
+
+#else
+
+namespace macro::gfx {
+std::unique_ptr<IBackend> CreateMetalBackend(std::string& error) {
+    error = "Metal exists only on Apple platforms";
+    return nullptr;
+}
+} // namespace macro::gfx
+
+#endif

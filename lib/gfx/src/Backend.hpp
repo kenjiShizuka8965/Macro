@@ -1,0 +1,54 @@
+#pragma once
+// Layer 3: a backend runs compiled plans. Backends stay thin (tinygrad's rule): memory, copies, programs, draws,
+// dispatches. Everything clever happens in the frame compiler before them.
+#include <memory>
+#include <string>
+#include <vector>
+#include "Plan.hpp"
+
+namespace macro {
+class IJobSystem;
+}
+
+namespace macro::gfx {
+
+/// What one execution produces. `presented` keeps its previous value when a plan has no Present step.
+struct FrameOutput {
+    ImageData presented;
+    bool havePresented = false;
+    std::vector<ImageData> readbacks;
+    std::vector<FrameStats::StepTime> steps;
+    std::uint32_t texturesUploaded = 0;
+};
+
+class IBackend {
+public:
+    virtual ~IBackend() = default;
+    virtual std::string Name() const = 0;
+    /// Runs `plan` with this frame's data (pixels, vertices, uniform values).
+    virtual void Execute(const Plan& plan, const FrameBuilder& frame, FrameOutput& out) = 0;
+    /// The renderer dropped its cached plans: forget anything keyed by their steps.
+    virtual void PlansEvicted() {}
+    virtual bool AttachWindow(const NativeWindow&, PresentMode, std::string& error) {
+        error = "the " + Name() + " backend cannot present to a window yet";
+        return false;
+    }
+    virtual void ResizeWindow(std::uint32_t, std::uint32_t) {}
+    /// Driver-compiled programs kept between runs. An empty key: this backend has nothing to keep.
+    virtual std::string ProgramCacheKey() const { return {}; }
+    virtual bool LoadProgramCache(const ByteBuffer&) { return false; }
+    virtual ByteBuffer SaveProgramCache() { return {}; }
+    /// Counts programs compiled so far (the renderer saves once this stops changing).
+    virtual std::uint64_t ProgramsCompiled() const { return 0; }
+    /// The API handles underneath (Vulkan only).
+    virtual NativeGraphics Native() const { return {}; }
+};
+
+std::unique_ptr<IBackend> CreateSoftwareBackend(IJobSystem& jobs);
+/// nullptr when Vulkan is unavailable (no loader, no suitable device); `error` says why.
+std::unique_ptr<IBackend> CreateVulkanBackend(std::string& error);
+/// nullptr outside the Web build, or when the browser has no WebGPU device.
+std::unique_ptr<IBackend> CreateWebGpuBackend(std::string& error);
+std::unique_ptr<IBackend> CreateMetalBackend(std::string& error); ///< null with `error` set off Apple platforms
+
+} // namespace macro::gfx

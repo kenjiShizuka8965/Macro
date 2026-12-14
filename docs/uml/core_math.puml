@@ -1,0 +1,252 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+title MacroEngine - Core: maths, compile-time units, random, hashing, platform events
+package "core_math" {
+interface IGraphicsContext <<interface>> {
+  + {abstract} Api() : GraphicsApi
+  + {abstract} MakeCurrent() : void
+  + ReleaseCurrent() : void
+  + {abstract} Present() : void
+  + {abstract} SetVSync(enabled : bool) : void
+  + {abstract} FramebufferSize() : Vec2
+  + {abstract} GetProcAddress(name : char*) : ProcAddress
+  + {abstract} NativeSurface() : void*
+}
+class AppTitleChangedEvent <<struct>> {
+  + title : string_view
+}
+class CanvasScaler {
+  - m_reference : ReferenceResolution
+  - m_window : Vec2
+  - m_offset : Vec2
+  - m_scale : float
+  --
+  + CanvasScaler()
+  + CanvasScaler(ref : ReferenceResolution, windowPixels : Vec2)
+  + Update(ref : ReferenceResolution, windowPixels : Vec2) : void
+  + ToPixels(norm : Vec2) : Vec2
+  + ToNorm(pixels : Vec2) : Vec2
+  + Anchored(anchor : Anchor, normOffset : Vec2) : Vec2
+  + VisibleCanvas() : Rect
+  + Scale() : float
+  + WindowPixels() : Vec2
+}
+class Color <<struct>> {
+  + r : float
+  + g : float
+  + b : float
+  + a : float
+  --
+  + {static} FromRGBA8(r : uint8_t, g : uint8_t, b : uint8_t, a : uint8_t) : Color
+  + {static} FromHex(rgba : uint32_t) : Color
+  + WithAlpha(alpha : float) : Color
+  + {static} Lerp(a : Color, b : Color, t : float) : Color
+  + ToRGBA8() : uint32_t
+  + {static} White() : Color
+  + {static} Black() : Color
+  + {static} Red() : Color
+  + {static} Green() : Color
+  + {static} Blue() : Color
+  + {static} Yellow() : Color
+  + {static} Magenta() : Color
+  + {static} Transparent() : Color
+}
+class FullscreenRequestEvent <<struct>> {
+  + mode : enum Mode
+}
+class KeyEvent <<struct>> {
+  + key : Key
+  + down : bool
+  + repeat : bool
+}
+class Mat3 <<struct>> {
+  + m : float[3][3]
+  --
+  + {static} Identity() : Mat3
+  + {static} Translation(t : Vec2) : Mat3
+  + {static} Scale(s : Vec2) : Mat3
+  + {static} Rotation(radians : float) : Mat3
+  + {static} FromTransform(t : Transform2D&) : Mat3
+  + {static} Ortho(view : Rect&) : Mat3
+  + operator*(o : Mat3&) : Mat3
+  + TransformPoint(p : Vec2) : Vec2
+  + Data() : float*
+}
+class MouseButtonEvent <<struct>> {
+  + button : MouseButton
+  + down : bool
+  + position : Vec2
+}
+class MouseMoveEvent <<struct>> {
+  + position : Vec2
+  + delta : Vec2
+}
+class MouseWheelEvent <<struct>> {
+  + delta : Vec2
+}
+class NameId <<struct>> {
+  + value : uint64_t
+}
+class Norm <<struct>> {
+  + value : float
+}
+class Pct <<struct>> {
+  + value : float
+}
+class Px <<struct>> {
+  + value : float
+}
+class QuitRequestedEvent <<struct>> {
+}
+class Random {
+  - m_state : uint64_t
+  - m_increment : uint64_t
+  --
+  + Random(seed : uint64_t, stream : uint64_t)
+  + Seed(seed : uint64_t, stream : uint64_t) : void
+  + Fork(streamId : uint64_t) : Random
+  + NextU32() : uint32_t
+  + NextBounded(bound : uint32_t) : uint32_t
+  + Range(minInclusive : int, maxInclusive : int) : int
+  + NextFloat() : float
+  + Range(min : float, max : float) : float
+  + Chance(probability : float) : bool
+  + Gaussian(mean : float, stdDev : float) : float
+  + UnitVector() : Vec2
+  + InRect(r : Rect&) : Vec2
+  + State() : uint64_t
+}
+class Rect <<struct>> {
+  + min : Vec2
+  + max : Vec2
+  --
+  + {static} FromPosSize(pos : Vec2, size : Vec2) : Rect
+  + {static} FromCenter(center : Vec2, halfExtents : Vec2) : Rect
+  + Size() : Vec2
+  + Center() : Vec2
+  + Contains(p : Vec2) : bool
+  + Overlaps(o : Rect&) : bool
+  + Expanded(amount : float) : Rect
+}
+class ReferenceResolution <<struct>> {
+  + width : float
+  + height : float
+  --
+  + Aspect() : float
+}
+class TextInputEvent <<struct>> {
+  + codepoint : char32_t
+}
+class Transform2D <<struct>> {
+  + position : Vec2
+  + rotation : float
+  + scale : Vec2
+  --
+  + TransformPoint(local : Vec2) : Vec2
+  + TransformDirection(local : Vec2) : Vec2
+  + InverseTransformPoint(world : Vec2) : Vec2
+  + Forward() : Vec2
+  + Right() : Vec2
+  + operator*(child : Transform2D&) : Transform2D
+}
+class Vec2 <<struct>> {
+  + x : float
+  + y : float
+  --
+  + Vec2()
+  + Vec2(x_ : float, y_ : float)
+  + {static} Zero() : Vec2
+  + {static} One() : Vec2
+  + {static} UnitX() : Vec2
+  + {static} UnitY() : Vec2
+  + {static} FromAngle(radians : float) : Vec2
+  + operator-() : Vec2
+  + operator+(o : Vec2) : Vec2
+  + operator-(o : Vec2) : Vec2
+  + operator*(o : Vec2) : Vec2
+  + operator/(o : Vec2) : Vec2
+  + operator*(s : float) : Vec2
+  + operator/(s : float) : Vec2
+  .. 15 more ..
+}
+class WindowCloseRequestedEvent <<struct>> {
+}
+class WindowFocusEvent <<struct>> {
+  + focused : bool
+}
+class WindowResizedEvent <<struct>> {
+  + windowSize : Vec2
+  + framebufferSize : Vec2
+}
+class hash <<struct>> {
+  + operator()(id : NameId) : size_t
+}
+enum Anchor <<enumeration>> {
+  BottomLeft
+  Bottom
+  BottomRight
+  Left
+  Center
+  Right
+  TopLeft
+  Top
+  TopRight
+}
+enum GraphicsApi <<enumeration>> {
+  None
+  OpenGL33
+  OpenGLES3
+  WebGL2
+  Vulkan
+  Metal
+  Direct3D11
+  WebGPU
+}
+enum Key <<enumeration>> {
+  Unknown
+  A
+  B
+  C
+  D
+  E
+  F
+  G
+  H
+  I
+  ...
+}
+enum Mode <<enumeration>> {
+  Toggle
+  Enter
+  Leave
+}
+enum MouseButton <<enumeration>> {
+  Left
+  Right
+  Middle
+  X1
+  X2
+  Count
+}
+}
+CanvasScaler "1" *-- "1" ReferenceResolution : m_reference
+@enduml

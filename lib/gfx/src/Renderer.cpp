@@ -1,0 +1,188 @@
+// Renderer: compile cache + capture/replay (layer 2) driving a backend (layer 3: Software*.cpp, vulkan/).
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <unordered_map>
+#include "Backend.hpp"
+#include <string_view>
+#include "macro/core/JobSystem.hpp"
+
+namespace macro::gfx {
+
+namespace {
+
+double Ms(std::chrono::steady_clock::time_point t0) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+} // namespace
+
+struct Renderer::Impl {
+    IJobSystem* jobs = nullptr;
+    std::unique_ptr<IJobSystem> ownJobs;
+    CompileOptions options;
+    FrameBuilder frame;
+    std::unordered_map<std::uint64_t, Plan> cache;
+    std::unique_ptr<IBackend> backend;
+    std::string backendError, windowError;
+    FrameOutput output;
+    std::uint64_t lastContent = 0;
+    bool lastChecked = false;           ///< the previous frame's content hash is in lastContent
+    std::uint32_t changedStreak = 0, checkCountdown = 0; ///< FrameContent back-off (EndFrame)
+    std::string lastText;
+    std::vector<std::string> lastSlang;
+    // Program cache (UseProgramCache).
+    VirtualFileSystem* cacheFiles = nullptr;
+    Uri cacheUri;
+    std::uint64_t savedPrograms = 0, seenPrograms = 0;
+    int quietFrames = 0;
+};
+
+Renderer::Renderer(IJobSystem* jobs, CompileOptions options, Backend backend) : m(std::make_unique<Impl>()) {
+    if (!jobs) {
+        m->ownJobs = std::make_unique<InlineJobSystem>();
+        jobs = m->ownJobs.get();
+    }
+    m->jobs = jobs;
+    m->options = options;
+    if (m->options.debug < 0) {
+        const char* env = std::getenv("MACRO_RENDER_DEBUG");
+        const char* general = std::getenv("MACRO_DEBUG"); // MACRO_DEBUG=3: plans, 4: + generated code
+        m->options.debug = env ? std::atoi(env) : general ? std::max(0, std::atoi(general) - 2) : 0;
+    }
+    if (backend == Backend::Default) {
+#if defined(__wasm__)
+        backend = Backend::WebGpu; // the Web build: WebGPU when the browser has it
+#else
+        const char* env = std::getenv("MACRO_RENDER_BACKEND");
+        const std::string_view name = env ? env : "";
+        backend = name == "vulkan" ? Backend::Vulkan : name == "metal" ? Backend::Metal : Backend::Software;
+#endif
+    }
+    if (backend == Backend::Vulkan) {
+        m->backend = CreateVulkanBackend(m->backendError);
+        if (!m->backend) { std::fprintf(stderr, "[gfx] Vulkan unavailable (%s): using the software backend\n", m->backendError.c_str()); }
+    }
+    if (backend == Backend::WebGpu) {
+        m->backend = CreateWebGpuBackend(m->backendError);
+        if (!m->backend) { std::fprintf(stderr, "[gfx] WebGPU unavailable (%s): using the software backend\n", m->backendError.c_str()); }
+    }
+    if (backend == Backend::Metal) {
+        m->backend = CreateMetalBackend(m->backendError);
+        if (!m->backend) { std::fprintf(stderr, "[gfx] Metal unavailable (%s): using the software backend\n", m->backendError.c_str()); }
+    }
+    if (!m->backend) { m->backend = CreateSoftwareBackend(*jobs); }
+}
+
+Renderer::~Renderer() {
+    if (m->cacheFiles && m->backend->ProgramsCompiled() != m->savedPrograms) { SaveProgramCache(); }
+}
+
+bool Renderer::UseProgramCache(VirtualFileSystem& files, const Uri& folder) {
+    const std::string key = m->backend->ProgramCacheKey();
+    if (key.empty()) { return false; }
+    std::string base = folder.ToString();
+    if (!base.empty() && base.back() != '/') { base += '/'; }
+    m->cacheFiles = &files, m->cacheUri = Uri(base + key + ".bin");
+    if (const auto bytes = files.ReadBytes(m->cacheUri)) {
+        if (!m->backend->LoadProgramCache(*bytes) && m->options.debug > 0) {
+            std::fprintf(stderr, "[gfx] %s: stale or damaged program cache ignored\n", m->cacheUri.ToString().c_str());
+        }
+    }
+    m->savedPrograms = m->seenPrograms = m->backend->ProgramsCompiled();
+    return true;
+}
+
+bool Renderer::SaveProgramCache() {
+    if (!m->cacheFiles) { return false; }
+    const ByteBuffer bytes = m->backend->SaveProgramCache();
+    if (bytes.empty() || !m->cacheFiles->Write(m->cacheUri, bytes.data(), bytes.size())) { return false; }
+    m->savedPrograms = m->backend->ProgramsCompiled();
+    if (m->options.debug > 0) { std::fprintf(stderr, "[gfx] saved %zu bytes of compiled programs to %s\n", bytes.size(), m->cacheUri.ToString().c_str()); }
+    return true;
+}
+
+FrameBuilder& Renderer::BeginFrame() {
+    m->frame.Reset();
+    return m->frame;
+}
+
+FrameStats Renderer::EndFrame() {
+    FrameStats stats;
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::uint64_t shape = FrameShape(m->frame);
+    const double shapeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    auto it = m->options.replay ? m->cache.find(shape) : m->cache.end();
+    if (it == m->cache.end()) {
+        if (m->cache.size() >= 32) { m->cache.clear(), m->backend->PlansEvicted(); } // simple bound; frames rarely have many shapes
+        Plan plan = CompileFrame(m->frame, m->options);
+        it = m->cache.insert_or_assign(shape, std::move(plan)).first;
+        stats.compiled = true;
+        m->lastText = it->second.text;
+        m->lastSlang = it->second.slang;
+        if (m->options.debug >= 1) { std::fputs(it->second.text.c_str(), stderr); }
+        if (m->options.debug >= 2) {
+            for (const std::string& s : it->second.slang) { std::fputs(s.c_str(), stderr); }
+        }
+    }
+    const Plan& plan = it->second;
+    const FrameStats& ps = plan.stats;
+    stats.recordedNodes = ps.recordedNodes;
+    stats.fusedAway = ps.fusedAway;
+    stats.deadRemoved = ps.deadRemoved;
+    stats.transientImages = ps.transientImages;
+    stats.transientBuffers = ps.transientBuffers;
+    for (const Step& s : plan.steps) { stats.executedKernels += s.kind == StepKind::Kernel; }
+    stats.compileMs = Ms(t0);
+
+    const auto t1 = std::chrono::steady_clock::now();
+    // Skipping unchanged frames needs a hash of all their data (vertices, pixels, uniforms): measured at ~2 ms per
+    // frame for a 2D game on an M5, wasted while every frame changes. So it backs off: after 8 changed frames in a
+    // row only every 8th frame is checked (a static screen is still caught within 8 frames).
+    const bool canSkip = m->options.skipUnchanged && !plan.readsHistory && m->output.havePresented && plan.readbacks == 0 && plan.laterReadbacks == 0;
+    // Only two consecutive checked frames can be compared (unchecked ones were drawn without a hash), so the periodic
+    // check looks at two frames in a row.
+    const std::uint32_t phase = m->checkCountdown++ & 7;
+    const bool check = canSkip && (m->changedStreak < 8 || phase == 0 || phase == 1);
+    const std::uint64_t content = check ? FrameContent(m->frame, shape) : 0;
+    const double contentMs = Ms(t1);
+    if (check && m->lastChecked && content == m->lastContent) {
+        stats.skipped = true;
+        m->changedStreak = 0;
+    } else {
+        m->backend->Execute(plan, m->frame, m->output);
+        m->lastContent = content;
+        if (check && m->lastChecked) { ++m->changedStreak; }
+        stats.steps = m->output.steps;
+        stats.texturesUploaded = m->output.texturesUploaded;
+    }
+    m->lastChecked = check;
+    stats.executeMs = Ms(t1);
+    if (m->cacheFiles) { // save once compiling has settled (not every frame of a level that is still warming up)
+        const std::uint64_t compiled = m->backend->ProgramsCompiled();
+        m->quietFrames = compiled == m->seenPrograms ? m->quietFrames + 1 : 0;
+        m->seenPrograms = compiled;
+        if (m->quietFrames == 60 && compiled != m->savedPrograms) { SaveProgramCache(); }
+    }
+    stats.steps.push_back({"[cpu] frame shape hash (plan cache key)", shapeMs});
+    stats.steps.push_back({"[cpu] frame content hash (skip unchanged frames)", contentMs});
+    return stats;
+}
+
+const ImageData& Renderer::Presented() const { return m->output.presented; }
+const ImageData* Renderer::Read(ReadbackId id) const { return id.value < m->output.readbacks.size() ? &m->output.readbacks[id.value] : nullptr; }
+std::string Renderer::BackendName() const { return m->backend->Name(); }
+NativeGraphics Renderer::Native() const { return m->backend->Native(); }
+bool Renderer::AttachWindow(const NativeWindow& window, PresentMode mode) { return m->backend->AttachWindow(window, mode, m->windowError); }
+void Renderer::ResizeWindow(std::uint32_t width, std::uint32_t height) { m->backend->ResizeWindow(width, height); }
+const std::string& Renderer::WindowError() const { return m->windowError; }
+const std::string& Renderer::BackendError() const { return m->backendError; }
+CompileOptions& Renderer::Options() noexcept { return m->options; }
+const std::string& Renderer::LastPlanText() const { return m->lastText; }
+const std::vector<std::string>& Renderer::LastSlang() const { return m->lastSlang; }
+
+} // namespace macro::gfx

@@ -1,14 +1,15 @@
 #pragma once
 // Gamepad hardware abstraction (hot-plug + raw state). Backend: MinigamepadBackend (minigamepad.h,
 // the companion of RGFW). NullGamepadBackend for platforms/runs without controllers.
+#include "macro/core/NonCopyable.hpp"
 #include <memory>
 #include <span>
 #include "macro/core/Events.hpp"
-#include "macro/input/InputTypes.hpp"
+#include "macro/core/input/InputTypes.hpp"
 
 namespace macro {
 
-class IGamepadBackend {
+class IGamepadBackend : public NonCopyable {
 public:
     virtual ~IGamepadBackend() = default;
     virtual bool Initialize() = 0;

@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MacroEngine frame recordings</title>
+<style>
+  :root { --bg: #111418; --panel: #1a1f26; --line: #2b323c; --text: #e6e9ee; --dim: #8b95a3; --good: #52d273; --warn: #f2c14e; --bad: #e5383b; }
+  body { margin: 0; font: 13px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 14px 20px; border-bottom: 1px solid var(--line); display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  main { padding: 16px 20px; display: grid; gap: 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .drop { border: 1px dashed var(--dim); border-radius: 8px; padding: 10px 14px; color: var(--dim); }
+  .drop.over { border-color: var(--good); color: var(--text); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+  .card h3 { margin: 0 0 6px; font-size: 13px; display: flex; gap: 8px; align-items: center; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; flex: none; }
+  .stats { display: grid; grid-template-columns: auto auto; gap: 2px 14px; color: var(--dim); }
+  .stats b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  canvas { width: 100%; height: 260px; display: block; cursor: crosshair; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+  th { color: var(--dim); font-weight: 500; position: sticky; top: 0; background: var(--panel); cursor: pointer; }
+  td.better { color: var(--good); } td.worse { color: var(--bad); }
+  .kind { color: var(--dim); }
+  .hint { color: var(--dim); }
+  .tables { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+  @media (max-width: 1100px) { .tables { grid-template-columns: 1fr; } }
+  .scroll { max-height: 520px; overflow: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Frame recordings</h1>
+  <label class="drop" id="drop">Drop profile-*.json files here, or <input type="file" id="files" accept=".json" multiple></label>
+  <span class="hint">Recordings come from the engine: Ctrl+Shift+O shows the overlay, Ctrl+Shift+L saves to logs://. Load two to compare.</span>
+</header>
+<main>
+  <div class="cards" id="cards"></div>
+  <div class="panel">
+    <div class="hint" id="graphHint">Frame time per frame (ms). Lines at 16.7 ms (60 fps) and 33.3 ms (30 fps). Click a frame to see what it spent its time on.</div>
+    <canvas id="graph"></canvas>
+  </div>
+  <div class="tables">
+    <div class="panel scroll"><table id="summary"></table></div>
+    <div class="panel scroll"><div class="hint" id="frameTitle">No frame selected.</div><table id="frame"></table></div>
+  </div>
+</main>
+<script>
+"use strict";
+const COLORS = ["#52d273", "#4ea1ff", "#f4a261", "#c77dff", "#ff6b6b", "#8ecae6"];
+const KINDS = ["cpu", "gpu", "wait", "value", "thread"];
+const recordings = []; // { name, title, names, frames: [{start, ms, cpu, samples:[[name,kind,value]]}], color, stats }
+let selected = null;   // { rec, index }
+let sortColumn = 2;
+
+function percentile(sorted, p) { return sorted.length ? sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))] : 0; }
+
+function analyse(rec) {
+  const times = rec.frames.map(f => f.ms).filter(ms => ms > 0).sort((a, b) => a - b);
+  const sum = times.reduce((a, b) => a + b, 0), n = Math.max(1, times.length);
+  const per = new Map(); // "kind|name" -> { name, kind, sum, max, count }
+  for (const f of rec.frames) for (const [id, kind, value] of f.samples) {
+    const key = kind + "|" + rec.names[id];
+    let e = per.get(key);
+    if (!e) per.set(key, e = { name: rec.names[id], kind: KINDS[kind] || "?", sum: 0, max: 0, count: 0 });
+    e.sum += value; e.max = Math.max(e.max, value); e.count++;
+  }
+  for (const e of per.values()) e.average = e.kind === "value" ? e.sum / e.count : e.sum / rec.frames.length;
+  rec.stats = {
+    frames: times.length, avg: sum / n, p50: percentile(times, 0.5), p99: percentile(times, 0.99), p999: percentile(times, 0.999),
+    max: times[times.length - 1] || 0, cpu: rec.frames.reduce((a, f) => a + f.cpu, 0) / Math.max(1, rec.frames.length),
+    seconds: rec.frames.length ? rec.frames[rec.frames.length - 1].start - rec.frames[0].start : 0, per,
+  };
+}
+
+function load(name, text) {
+  const d = JSON.parse(text);
+  if (d.format !== "macro-profile-1") throw new Error(name + ": not a MacroEngine frame recording");
+  const rec = { name, title: d.title || name, names: d.names, color: COLORS[recordings.length % COLORS.length],
+                frames: d.frames.map(([start, ms, cpu, samples]) => ({ start, ms, cpu, samples })) };
+  analyse(rec);
+  recordings.push(rec);
+}
+
+const fps = ms => ms > 0 ? (1000 / ms).toFixed(0) : "-";
+const f2 = v => v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : v >= 1 ? 2 : 3);
+
+function renderCards() {
+  document.getElementById("cards").innerHTML = recordings.map((r, i) => {
+    const s = r.stats, w = [...s.per.values()].find(e => e.name === "GPU power (W)");
+    return `<div class="panel card"><h3><span class="swatch" style="background:${r.color}"></span>${i === 0 ? "A" : String.fromCharCode(65 + i)}: ${escapeHtml(r.name)}</h3>
+      <div class="hint">${escapeHtml(r.title)}</div>
+      <div class="stats">
+        <span>frames / seconds</span><b>${s.frames} / ${s.seconds.toFixed(1)} s</b>
+        <span>average</span><b>${f2(s.avg)} ms (${fps(s.avg)} fps)</b>
+        <span>median</span><b>${f2(s.p50)} ms</b>
+        <span>1% low / 0.1% low</span><b>${fps(s.p99)} / ${fps(s.p999)} fps</b>
+        <span>worst frame</span><b>${f2(s.max)} ms</b>
+        <span>main-thread work</span><b>${f2(s.cpu)} ms/frame</b>
+        ${w ? `<span>GPU power</span><b>${w.average.toFixed(2)} W</b>` : ""}
+      </div></div>`;
+  }).join("");
+}
+
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+
+function renderGraph() {
+  const canvas = document.getElementById("graph"), dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const g = canvas.getContext("2d");
+  g.scale(dpr, dpr);
+  g.fillStyle = "#1a1f26"; g.fillRect(0, 0, w, h);
+  const longest = Math.max(1, ...recordings.map(r => r.frames.length));
+  const top = Math.max(35, ...recordings.map(r => Math.min(100, r.stats.p999 * 1.1)));
+  const y = ms => h - 18 - (h - 28) * Math.min(ms, top) / top, x = i => 40 + (w - 50) * i / Math.max(1, longest - 1);
+  g.font = "11px system-ui"; g.fillStyle = "#8b95a3";
+  for (const ms of [16.667, 33.333, 50, 100]) {
+    if (ms > top) continue;
+    g.strokeStyle = "#2b323c"; g.beginPath(); g.moveTo(40, y(ms)); g.lineTo(w - 10, y(ms)); g.stroke();
+    g.fillText(ms.toFixed(1), 4, y(ms) + 4);
+  }
+  for (const r of recordings) {
+    g.strokeStyle = r.color; g.lineWidth = 1.2; g.beginPath();
+    r.frames.forEach((f, i) => (i ? g.lineTo(x(i), y(f.ms)) : g.moveTo(x(i), y(f.ms))));
+    g.stroke();
+  }
+  if (selected) {
+    g.strokeStyle = "#ffffff"; g.setLineDash([3, 3]); g.beginPath();
+    g.moveTo(x(selected.index), 6); g.lineTo(x(selected.index), h - 18); g.stroke(); g.setLineDash([]);
+  }
+  canvas.onclick = (e) => {
+    if (!recordings.length) return;
+    const i = Math.round((e.offsetX - 40) / (w - 50) * (longest - 1));
+    // The recording whose line is nearest the click.
+    let best = null;
+    for (const r of recordings) {
+      if (i < 0 || i >= r.frames.length) continue;
+      const d = Math.abs(y(r.frames[i].ms) - e.offsetY);
+      if (!best || d < best.d) best = { rec: r, index: i, d };
+    }
+    if (best) { selected = best; renderGraph(); renderFrame(); }
+  };
+}
+
+function renderSummary() {
+  const keys = new Map();
+  for (const r of recordings) for (const [k, e] of r.stats.per) keys.set(k, { name: e.name, kind: e.kind });
+  const rows = [...keys.entries()].map(([k, info]) => ({ ...info, values: recordings.map(r => r.stats.per.get(k)?.average ?? 0) }));
+  rows.sort((a, b) => {
+    if ((a.kind === "value") !== (b.kind === "value")) return a.kind === "value" ? 1 : -1;
+    if (sortColumn === 0) return a.name.localeCompare(b.name);
+    if (sortColumn === 1) return a.kind.localeCompare(b.kind);
+    const c = Math.min(recordings.length - 1, sortColumn - 2);
+    return b.values[c] - a.values[c];
+  });
+  const compare = recordings.length >= 2;
+  let html = `<thead><tr><th data-c="0">what</th><th data-c="1">kind</th>${recordings.map((r, i) =>
+    `<th data-c="${i + 2}"><span class="swatch" style="background:${r.color}"></span> ${String.fromCharCode(65 + i)}</th>`).join("")}${compare ? "<th>B - A</th><th>B / A</th>" : ""}</tr></thead><tbody>`;
+  for (const row of rows) {
+    const [a, b] = row.values;
+    let diff = "";
+    if (compare) {
+      const lowerIsBetter = row.kind !== "value" || /power|\(W\)/i.test(row.name);
+      const d = b - a, cls = Math.abs(d) < 0.005 ? "" : (d < 0) === lowerIsBetter ? "better" : "worse";
+      diff = `<td class="${cls}">${d >= 0 ? "+" : ""}${f2(d)}</td><td class="${cls}">${a > 0 ? (b / a).toFixed(2) + "x" : "-"}</td>`;
+    }
+    html += `<tr><td>${escapeHtml(row.name)}</td><td class="kind">${row.kind}</td>${row.values.map(v => `<td>${f2(v)}</td>`).join("")}${diff}</tr>`;
+  }
+  const t = document.getElementById("summary");
+  t.innerHTML = html + "</tbody>";
+  t.querySelectorAll("th[data-c]").forEach(th => th.onclick = () => { sortColumn = +th.dataset.c; renderSummary(); });
+}
+
+function renderFrame() {
+  const t = document.getElementById("frame"), title = document.getElementById("frameTitle");
+  if (!selected) { t.innerHTML = ""; title.textContent = "No frame selected."; return; }
+  const r = selected.rec, f = r.frames[selected.index];
+  title.innerHTML = `<span class="swatch" style="background:${r.color}"></span> frame ${selected.index} at ${f.start.toFixed(2)} s: <b>${f2(f.ms)} ms</b>, main-thread work ${f2(f.cpu)} ms`;
+  const rows = f.samples.map(([id, kind, v]) => ({ name: r.names[id], kind: KINDS[kind], v }))
+    .sort((a, b) => (a.kind === "value") - (b.kind === "value") || b.v - a.v);
+  t.innerHTML = "<thead><tr><th>what</th><th>kind</th><th>ms / value</th></tr></thead><tbody>" +
+    rows.map(x => `<tr><td>${escapeHtml(x.name)}</td><td class="kind">${x.kind}</td><td>${f2(x.v)}</td></tr>`).join("") + "</tbody>";
+}
+
+function renderAll() { renderCards(); renderGraph(); renderSummary(); renderFrame(); }
+
+async function addFiles(list) {
+  for (const file of list) {
+    try { load(file.name, await file.text()); } catch (e) { alert(e.message); }
+  }
+  renderAll();
+}
+document.getElementById("files").onchange = (e) => addFiles(e.target.files);
+const drop = document.getElementById("drop");
+document.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+document.addEventListener("dragleave", () => drop.classList.remove("over"));
+document.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); });
+window.addEventListener("resize", renderGraph);
+// Tests / scripts: window.loadRecording(name, jsonText)
+window.loadRecording = (name, text) => { load(name, text); renderAll(); };
+renderAll();
+</script>
+</body>
+</html>

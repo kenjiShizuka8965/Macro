@@ -63,6 +63,8 @@ public:
     void UnsubscribeOwner(OwnerId owner);
     /// Delivers all queued events (including ones queued by handlers during the flush, up to a safety limit).
     void Flush();
+    /// Drops queued events without delivering them (e.g. when the world they refer to was reset).
+    void DiscardQueued() { m_queue.clear(); }
     std::size_t QueuedCount() const noexcept { return m_queue.size(); }
     std::size_t HandlerCount() const noexcept;
 
@@ -71,7 +73,7 @@ private:
     struct Entry {
         SubscriptionId id;
         OwnerId owner;
-        ErasedHandler fn;
+        std::shared_ptr<ErasedHandler> fn; // shared: dispatch holds a reference while the list may reallocate
         bool removed = false;
     };
     struct Queued {

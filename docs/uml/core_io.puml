@@ -1,0 +1,191 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+title MacroEngine - Core: assets, virtual file system, logging, data channels, dynamic libraries
+package "core_io" {
+interface IAssetLoader <<interface>> {
+  + {abstract} AssetType() : TypeId
+  + {abstract} DebugName() : string_view
+  + {abstract} Extensions() : vector<string>
+  + {abstract} Load(bytes : ByteBuffer&, uri : Uri&) : shared_ptr<void>
+  + {abstract} CreateFallback(uri : Uri&) : shared_ptr<void>
+}
+interface ILogSink <<interface>> {
+  + {abstract} Write(level : LogLevel, category : string_view, message : string_view) : void
+  + Flush() : void
+}
+interface IMount <<interface>> {
+  + {abstract} Exists(path : string_view) : bool
+  + {abstract} Read(path : string_view) : optional<ByteBuffer>
+  + {abstract} Write(path : string_view, data : void*, size : size_t) : bool
+  + {abstract} ModifiedStamp(path : string_view) : uint64_t
+  + NativePath(path : string_view) : string
+  + {abstract} List(directory : string_view) : vector<string>
+}
+class AssetManager {
+  - m_vfs : VirtualFileSystem&
+  - m_logger : Logger&
+  - m_loaders : unordered_map<TypeId, unique_ptr<IAssetLoader>>
+  - m_entries : vector<Entry>
+  - m_byUri : unordered_map<string, AssetId>
+  --
+  + AssetManager(vfs : VirtualFileSystem&, logger : Logger&)
+  + RegisterLoader(loader : unique_ptr<IAssetLoader>) : void
+  + UnregisterLoader(type : TypeId) : void
+  + Load<T>(uri : string_view) : AssetHandle<T>
+  + Insert<T>(uri : string_view, object : shared_ptr<T>) : AssetHandle<T>
+  + Get<T>(handle : AssetHandle<T>) : T*
+  + Preload(uris : vector<string>&) : size_t
+  + PreloadManifest(manifest : Uri&) : size_t
+  + PollHotReload() : size_t
+  + State(id : AssetId) : AssetState
+  + IsMissing(id : AssetId) : bool
+  + Count() : size_t
+  + ReleaseAll() : void
+}
+class ConsoleLogSink <<backend>> {
+  + Write(level : LogLevel, category : string_view, message : string_view) : void
+}
+class DataChannels {
+  - m_channels : unordered_map<string, vector<float>, StringHash, equal_to<>>
+  --
+  + Define(name : string_view, size : size_t) : span<float>
+  + Get(name : string_view) : span<float>
+  + Get(name : string_view) : span<float>
+  + Has(name : string_view) : bool
+  + Remove(name : string_view) : void
+  + Clear() : void
+  + Names() : vector<string>
+}
+class DirectoryMount <<backend>> {
+  - m_root : string
+  - m_writable : bool
+  --
+  + DirectoryMount(rootDirectory : string, writable : bool)
+  + Exists(path : string_view) : bool
+  + Read(path : string_view) : optional<ByteBuffer>
+  + Write(path : string_view, data : void*, size : size_t) : bool
+  + ModifiedStamp(path : string_view) : uint64_t
+  + NativePath(path : string_view) : string
+  + List(directory : string_view) : vector<string>
+}
+class DynamicLibrary {
+  - m_handle : void*
+  - m_error : string
+  --
+  + DynamicLibrary()
+  + DynamicLibrary(DynamicLibrary&)
+  + DynamicLibrary(o : DynamicLibrary&&)
+  + Open(nativePath : string&) : bool
+  + Close() : void
+  + IsOpen() : bool
+  + Symbol(name : char*) : void*
+  + LastError() : string&
+  + {static} PlatformFileName(baseName : string_view) : string
+  + {static} IsSupported() : bool
+}
+class FileLogSink <<backend>> {
+  - m_path : string
+  - m_file : unique_ptr<FILE, FileCloser>
+  --
+  + FileLogSink(path : string)
+  + Write(level : LogLevel, category : string_view, message : string_view) : void
+  + Flush() : void
+}
+class Logger {
+  - m_sinks : vector<unique_ptr<ILogSink>>
+  - m_minLevel : LogLevel
+  --
+  + AddSink(sink : unique_ptr<ILogSink>) : void
+  + SetMinimumLevel(level : LogLevel) : void
+  + MinimumLevel() : LogLevel
+  + Write(level : LogLevel, category : string_view, message : string_view) : void
+  + Flush() : void
+  + Log<T>(level : LogLevel, category : string_view, fmt : FormatString<type_identity_t<Args>...>, args : Args&&...) : void
+  + Info<T>(category : string_view, fmt : FormatString<type_identity_t<Args>...>, args : Args&&...) : void
+  + Warn<T>(category : string_view, fmt : FormatString<type_identity_t<Args>...>, args : Args&&...) : void
+  + Error<T>(category : string_view, fmt : FormatString<type_identity_t<Args>...>, args : Args&&...) : void
+  + Debug<T>(category : string_view, fmt : FormatString<type_identity_t<Args>...>, args : Args&&...) : void
+}
+class MemoryMount <<backend>> {
+  - m_files : unordered_map<string, Entry>
+  - m_counter : uint64_t
+  --
+  + Exists(path : string_view) : bool
+  + Read(path : string_view) : optional<ByteBuffer>
+  + Write(path : string_view, data : void*, size : size_t) : bool
+  + ModifiedStamp(path : string_view) : uint64_t
+  + List(directory : string_view) : vector<string>
+}
+class Uri {
+  - m_scheme : string
+  - m_path : string
+  - m_valid : bool
+  --
+  + Uri()
+  + Uri(text : string_view)
+  + Scheme() : string&
+  + Path() : string&
+  + ToString() : string
+  + Extension() : string_view
+  + IsValid() : bool
+  + {static} NormalizePath(path : string_view) : optional<string>
+}
+class VirtualFileSystem {
+  - m_mounts : unordered_map<string, unique_ptr<IMount>>
+  --
+  + Mount(scheme : string, mount : unique_ptr<IMount>) : void
+  + Unmount(scheme : string_view) : void
+  + GetMount(scheme : string_view) : IMount*
+  + Exists(uri : Uri&) : bool
+  + ReadBytes(uri : Uri&) : optional<ByteBuffer>
+  + ReadText(uri : Uri&) : optional<string>
+  + Write(uri : Uri&, data : void*, size : size_t) : bool
+  + WriteText(uri : Uri&, text : string_view) : bool
+  + ModifiedStamp(uri : Uri&) : uint64_t
+  + NativePath(uri : Uri&) : string
+  + List(directory : Uri&) : vector<string>
+}
+enum AssetState <<enumeration>> {
+  Unloaded
+  Loaded
+  Missing
+  Failed
+}
+enum LogLevel <<enumeration>> {
+  Trace
+  Debug
+  Info
+  Warning
+  Error
+  Fatal
+}
+}
+AssetManager o-- "1" VirtualFileSystem : m_vfs
+AssetManager o-- "1" Logger : m_logger
+AssetManager "1" *-- "*" IAssetLoader : m_loaders
+ConsoleLogSink ..|> ILogSink
+DirectoryMount ..|> IMount
+FileLogSink ..|> ILogSink
+Logger "1" *-- "*" ILogSink : m_sinks
+MemoryMount ..|> IMount
+VirtualFileSystem "1" *-- "*" IMount : m_mounts
+@enduml

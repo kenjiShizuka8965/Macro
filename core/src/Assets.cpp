@@ -1,7 +1,6 @@
 #include "macro/core/Assets.hpp"
 #include <algorithm>
 #include <cctype>
-#include <sstream>
 #include "macro/core/Log.hpp"
 
 namespace macro {
@@ -65,9 +64,16 @@ AssetId AssetManager::LoadErased(TypeId type, const Uri& uri) {
     const std::string key = uri.ToString();
     if (auto it = m_byUri.find(key); it != m_byUri.end()) {
         Entry& existing = m_entries[it->second];
-        if (existing.type == type) { return it->second; }
-        m_logger.Error("Assets", "'{}' requested as a different asset type", key);
-        return kInvalidAsset;
+        if (existing.type != type) {
+            m_logger.Error("Assets", "'{}' requested as a different asset type", key);
+            return kInvalidAsset;
+        }
+        // Dropped when its loader was unregistered (e.g. the game library that owns the loader was
+        // hot-reloaded): load it again now that a loader is back.
+        if (!existing.object) {
+            if (IAssetLoader* loader = FindLoader(type)) { LoadInto(existing, *loader); }
+        }
+        return it->second;
     }
     IAssetLoader* loader = FindLoader(type);
     if (!loader) {
@@ -130,14 +136,17 @@ std::size_t AssetManager::PreloadManifest(const Uri& manifest) {
         m_logger.Warn("Assets", "Manifest '{}' not found", manifest.ToString());
         return 0;
     }
+    // Split into lines by hand (std::istringstream would drag iostreams + locales into every binary).
     std::vector<std::string> uris;
-    std::istringstream stream(*text);
-    std::string line;
-    while (std::getline(stream, line)) {
+    std::string_view rest = *text;
+    while (!rest.empty()) {
+        const std::size_t eol = rest.find('\n');
+        const std::string_view line = rest.substr(0, eol);
+        rest = eol == std::string_view::npos ? std::string_view{} : rest.substr(eol + 1);
         const auto first = line.find_first_not_of(" \t\r");
-        if (first == std::string::npos || line[first] == '#') { continue; }
+        if (first == std::string_view::npos || line[first] == '#') { continue; }
         const auto last = line.find_last_not_of(" \t\r");
-        uris.push_back(line.substr(first, last - first + 1));
+        uris.emplace_back(line.substr(first, last - first + 1));
     }
     return Preload(uris);
 }

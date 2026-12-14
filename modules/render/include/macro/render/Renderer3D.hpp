@@ -1,0 +1,70 @@
+#pragma once
+// IRenderer3D implementation: records views (culling, shadow-map fitting, sorting) as View3D data that the render
+// module hands to the device with the frame. Recording never touches the GPU.
+#include <unordered_map>
+#include <vector>
+
+#include "macro/core/render/IRenderDevice.hpp"
+#include "macro/core/render/Render3D.hpp"
+
+namespace macro {
+
+class Renderer3D final : public IRenderer3D {
+public:
+    explicit Renderer3D(IRenderDevice& device) : m_device(device) {}
+
+    MeshId CreateMesh(const MeshData& mesh) override;
+    void UpdateMeshVertices(MeshId mesh, std::span<const Vertex3D> vertices) override { m_device.UpdateMeshVertices(mesh, vertices); }
+    void DestroyMesh(MeshId mesh) override;
+    TextureId CreateViewTarget(int width, int height) override;
+    void DestroyViewTarget(TextureId target) override;
+    TextureId CreateTexture(const TextureDesc& desc, const void* pixels) override { return m_device.CreateTexture(desc, pixels); }
+    void DestroyTexture(TextureId texture) override { m_device.DestroyTexture(texture); }
+
+    void BeginView(TextureId target, const Camera3D& camera, Color clear) override;
+    void BeginView(TextureId target, const Mat4& view, const Mat4& projection, Color clear) override;
+    void SetAmbient(Color sky, Color ground) override;
+    void SetShadows(const ShadowSettings& settings) override;
+    void AddLight(const Light3D& light) override;
+    void Draw(MeshId mesh, const Material3D& material, const Mat4& world, std::span<const Mat4> joints = {}) override;
+    void SetLods(MeshId mesh, std::span<const MeshLod> lods) override;
+    SplatsId CreateSplats(const GaussianCloud& cloud) override;
+    void DestroySplats(SplatsId splats) override;
+    void DrawSplats(SplatsId splats, const Mat4& world, float opacity = 1.0f) override;
+    void EndView() override;
+    Stats3D LastStats() const override { return m_lastStats; }
+    bool Supported() const override { return m_device.Supports3D(); }
+
+    /// The views recorded since the last call (the render module moves them into the frame).
+    void TakeViews(std::vector<View3D>& out);
+
+private:
+    struct Candidate {
+        Draw3D draw;
+        Aabb bounds;
+        float depth = 0;  ///< view-space distance (sorting)
+        bool visible = false;
+        bool skinned = false;
+    };
+    struct MeshInfo {
+        Aabb bounds;
+        std::uint32_t triangles = 0;
+        bool skinned = false;
+        std::vector<MeshLod> lods;
+    };
+    IRenderDevice& m_device;
+    std::unordered_map<std::uint32_t, MeshInfo> m_meshes;
+    std::unordered_map<std::uint32_t, Vec2> m_targets; ///< view target sizes
+    struct SplatInfo { Aabb bounds; std::uint32_t count = 0; };
+    std::unordered_map<std::uint32_t, SplatInfo> m_splats;
+    struct SplatCandidate { SplatDraw3D draw; float depth = 0; };
+    std::vector<SplatCandidate> m_splatCandidates;
+    std::vector<View3D> m_views;
+    View3D m_view;
+    Frustum m_frustum;
+    std::vector<Candidate> m_candidates;
+    bool m_open = false;
+    Stats3D m_stats, m_lastStats;
+};
+
+} // namespace macro

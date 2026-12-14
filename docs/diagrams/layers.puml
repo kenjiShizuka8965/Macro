@@ -1,0 +1,83 @@
+@startuml
+!theme plain
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam packageStyle rectangle
+skinparam defaultFontSize 13
+title MacroEngine - layered architecture and allowed dependencies
+
+package "Layer 4 - Applications (composition roots)" #F3F0FA {
+  [macro_host\n(window + all modules)] as Host
+  [macro_sim\n(headless C API: physics + game)] as Sim
+}
+package "Layer 3 - Game module (shared library, hot-reloadable)" #EEF8EE {
+  [Turbo Racers\n(turbo_racers.dll / .so / .dylib)] as Game
+}
+package "Layer 2 - Engine runtime" #FFFBEA {
+  [Engine\n(main loop, fixed timestep)] as Engine
+  [GameModuleHost\n(load / hot reload)] as GMH
+}
+package "Layer 1b - Engine modules (each a separate static library)" #EAF2FB {
+  [Platform\nIWindow, IGraphicsContext] as Platform
+  [Render\nIRenderer2D, IRenderDevice] as Render
+  [Audio\nIAudioDevice, ISoundEffect,\nIMusicTrack, ISynthVoice] as Audio
+  [Physics\nIPhysicsWorld] as Physics
+  [Input\nIInput, IGamepadBackend,\nActionMap] as Input
+}
+package "Layer 1a - Concrete backends (private to each module)" #FFF4E0 {
+  [RgfwWindow\nRgfwGLContext] as RGFW
+  [GLRenderDevice\n(GL 3.3 / GLES 3 / WebGL2)] as GL
+  [MiniaudioDevice] as MA
+  [Box2DPhysicsWorld] as B2
+  [MinigamepadBackend] as MG
+}
+package "Layer 0 - Core (no dependencies)" #F6F6F6 {
+  [ECS World / EventBus / SystemScheduler\nServiceRegistry / AssetManager / VFS\nLogger / Random / Math & Units / DataChannels] as Core
+}
+package "Third-party (vendored, never visible to game code)" #FFFFFF {
+  [RGFW + minigamepad] as L1
+  [OpenGL] as L2
+  [miniaudio] as L3
+  [Box2D v3.2] as L4
+}
+
+Host --> Engine
+Host ..> Platform : creates
+Host ..> Render : creates
+Host ..> Audio : creates
+Host ..> Physics : creates
+Host ..> Input : creates
+Sim --> Engine
+Sim ..> Physics : creates
+Engine --> Core
+GMH --> Core
+Engine --> GMH
+GMH ..> Game : loads (dlopen)\nvia GameModuleApi
+Game --> Core : links macro_core
+Game ..> Render : header-only interfaces
+Game ..> Audio : header-only interfaces
+Game ..> Physics : header-only interfaces
+Game ..> Input : header-only interfaces
+Platform --> Core
+Render --> Core
+Audio --> Core
+Physics --> Core
+Input --> Core
+RGFW -up-|> Platform
+GL -up-|> Render
+MA -up-|> Audio
+B2 -up-|> Physics
+MG -up-|> Input
+RGFW --> L1
+MG --> L1
+GL --> L2
+MA --> L3
+B2 --> L4
+
+note bottom of Core
+  Rule (enforced by build.zig include paths):
+  a module may include only core/ and its own headers.
+  Modules communicate exclusively through the EventBus,
+  ECS components and interfaces in the ServiceRegistry.
+end note
+@enduml

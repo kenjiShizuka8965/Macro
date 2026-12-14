@@ -1,0 +1,287 @@
+@startuml
+!theme plain
+skinparam dpi 110
+skinparam classAttributeIconSize 0
+skinparam classFontStyle bold
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor<<interface>> #EAF2FB
+  BorderColor<<interface>> #2E6DA4
+  BackgroundColor<<backend>> #FFF4E0
+  BackgroundColor<<planned backend>> #FDF0F6
+  BorderColor<<planned backend>> #A0457A
+  BorderColor<<backend>> #C07A00
+  BackgroundColor<<component>> #EEF8EE
+  BackgroundColor<<enumeration>> #F6F6F6
+}
+hide empty members
+left to right direction
+title MacroEngine - Designed (not implemented yet): networking - transport, session, replication
+package "INetTransport" {
+interface INetTransport <<interface>> {
+  + {abstract} Listen(port : uint16_t, desc : TransportDesc&) : bool
+  + {abstract} Connect(address : string&, desc : TransportDesc&) : PeerId
+  + {abstract} Disconnect(peer : PeerId) : void
+  + {abstract} Send(peer : PeerId, channel : uint8_t, bytes : span<byte>) : bool
+  + {abstract} Broadcast(channel : uint8_t, bytes : span<byte>) : void
+  + {abstract} Poll(out : vector<NetEvent>&) : void
+  + {abstract} Stats(peer : PeerId) : TransportStats
+}
+class ChannelDesc <<struct>> {
+  + delivery : Delivery
+}
+class EnetTransport <<planned backend>> {
+  - m_host : void*
+  --
+  + Listen(port : uint16_t, desc : TransportDesc&) : bool
+  + Connect(address : string&, desc : TransportDesc&) : PeerId
+  + Disconnect(peer : PeerId) : void
+  + Send(peer : PeerId, channel : uint8_t, bytes : span<byte>) : bool
+  + Broadcast(channel : uint8_t, bytes : span<byte>) : void
+  + Poll(out : vector<NetEvent>&) : void
+  + Stats(peer : PeerId) : TransportStats
+}
+class LoopbackTransport <<planned backend>> {
+  - m_inbox : vector<NetEvent>
+  --
+  + Listen(port : uint16_t, desc : TransportDesc&) : bool
+  + Connect(address : string&, desc : TransportDesc&) : PeerId
+  + Disconnect(peer : PeerId) : void
+  + Send(peer : PeerId, channel : uint8_t, bytes : span<byte>) : bool
+  + Broadcast(channel : uint8_t, bytes : span<byte>) : void
+  + Poll(out : vector<NetEvent>&) : void
+  + Stats(peer : PeerId) : TransportStats
+}
+class NetEvent <<struct>> {
+  + type : enum Type
+  + peer : PeerId
+  + channel : uint8_t
+  + payload : vector<byte>
+}
+class PeerId <<struct>> {
+  + value : uint32_t
+  --
+  + IsValid() : bool
+}
+class TransportDesc <<struct>> {
+  + channels : vector<ChannelDesc>
+  + maxPeers : uint32_t
+  + maxMessageBytes : uint32_t
+}
+class TransportStats <<struct>> {
+  + roundTripMs : float
+  + packetLoss : float
+  + bytesSent : uint64_t
+  + bytesReceived : uint64_t
+}
+class WebRtcTransport <<planned backend>> {
+  - m_signallingUrl : string
+  --
+  + Listen(port : uint16_t, desc : TransportDesc&) : bool
+  + Connect(address : string&, desc : TransportDesc&) : PeerId
+  + Disconnect(peer : PeerId) : void
+  + Send(peer : PeerId, channel : uint8_t, bytes : span<byte>) : bool
+  + Broadcast(channel : uint8_t, bytes : span<byte>) : void
+  + Poll(out : vector<NetEvent>&) : void
+  + Stats(peer : PeerId) : TransportStats
+}
+class WebSocketTransport <<planned backend>> {
+  - m_socket : int
+  --
+  + Listen(port : uint16_t, desc : TransportDesc&) : bool
+  + Connect(address : string&, desc : TransportDesc&) : PeerId
+  + Disconnect(peer : PeerId) : void
+  + Send(peer : PeerId, channel : uint8_t, bytes : span<byte>) : bool
+  + Broadcast(channel : uint8_t, bytes : span<byte>) : void
+  + Poll(out : vector<NetEvent>&) : void
+  + Stats(peer : PeerId) : TransportStats
+}
+enum Delivery <<enumeration>> {
+  Reliable
+  UnreliableSequenced
+}
+}
+package "Replication" {
+interface IReplicator <<interface>> {
+  + {abstract} RegisterComponent(codec : ComponentCodec) : void
+  + {abstract} RegisterEvent(type : TypeId, write : function<void (void*, BitWriter&)>, readAndPublish : function<bool (BitReader&, void*)>) : void
+  + {abstract} Replicate(entity : Entity, ownerPlayer : uint8_t) : NetId
+  + {abstract} Forget(entity : Entity) : void
+  + {abstract} WriteSnapshot(peer : PeerId, tick : uint32_t, out : BitWriter&) : void
+  + {abstract} ReadSnapshot(in : BitReader&) : bool
+  + {abstract} SetPredicted(entity : Entity, predicted : bool) : void
+  + {abstract} SubmitLocalInput(frame : PlayerInputFrame&) : void
+  + {abstract} InputsForTick(tick : uint32_t, out : vector<PlayerInputFrame>&) : bool
+}
+class BitReader {
+  - m_bytes : span<byte>
+  - m_offset : size_t
+  --
+  + BitReader(bytes : span<byte>)
+  + Read(out : void*, size : size_t) : bool
+}
+class BitWriter {
+  - m_bytes : vector<byte>
+  --
+  + Write(data : void*, size : size_t) : void
+  + Bytes() : span<byte>
+}
+class ComponentCodec <<struct>> {
+  + type : TypeId
+  + write : function<void (void*, BitWriter&)>
+  + read : function<bool (void*, BitReader&)>
+  + changed : function<bool (void*, void*)>
+}
+class EcsReplicator <<planned backend>> {
+  - m_world : World*
+  - m_transport : INetTransport*
+  - m_codecs : vector<ComponentCodec>
+  - m_inputs : vector<PlayerInputFrame>
+  - m_nextNetId : uint32_t
+  --
+  + EcsReplicator(world : World&, transport : INetTransport&)
+  + RegisterComponent(codec : ComponentCodec) : void
+  + RegisterEvent(type : TypeId, write : function<void (void*, BitWriter&)>, readAndPublish : function<bool (BitReader&, void*)>) : void
+  + Replicate(entity : Entity, ownerPlayer : uint8_t) : NetId
+  + Forget(entity : Entity) : void
+  + WriteSnapshot(peer : PeerId, tick : uint32_t, out : BitWriter&) : void
+  + ReadSnapshot(in : BitReader&) : bool
+  + SetPredicted(entity : Entity, predicted : bool) : void
+  + SubmitLocalInput(frame : PlayerInputFrame&) : void
+  + InputsForTick(tick : uint32_t, out : vector<PlayerInputFrame>&) : bool
+}
+class NetId <<struct>> {
+  + value : uint32_t
+}
+class PlayerInputFrame <<struct>> {
+  + tick : uint32_t
+  + player : uint8_t
+  + actions : vector<pair<NameId, float>>
+}
+class Replicated <<struct>> {
+  + id : NetId
+  + ownerPlayer : uint8_t
+  + priority : uint8_t
+}
+}
+package "Session" {
+interface ISession <<interface>> {
+  + {abstract} Host(desc : SessionDesc&) : bool
+  + {abstract} Join(desc : SessionDesc&) : bool
+  + {abstract} Leave() : void
+  + {abstract} GetRole() : Role
+  + {abstract} Players() : span<SessionPlayer>
+  + {abstract} CurrentTick() : uint32_t
+  + {abstract} ConfirmedTick() : uint32_t
+}
+class NetSession <<planned backend>> {
+  - m_transport : INetTransport*
+  - m_desc : SessionDesc
+  - m_role : Role
+  - m_players : vector<SessionPlayer>
+  - m_tick : uint32_t
+  - m_confirmedTick : uint32_t
+  --
+  + NetSession(transport : INetTransport&)
+  + Host(desc : SessionDesc&) : bool
+  + Join(desc : SessionDesc&) : bool
+  + Leave() : void
+  + GetRole() : Role
+  + Players() : span<SessionPlayer>
+  + CurrentTick() : uint32_t
+  + ConfirmedTick() : uint32_t
+}
+class PlayerJoinedEvent <<struct>> {
+  + player : SessionPlayer
+}
+class PlayerLeftEvent <<struct>> {
+  + id : uint8_t
+}
+class SessionDesc <<struct>> {
+  + topology : Topology
+  + port : uint16_t
+  + address : string
+  + tickRate : uint32_t
+  + inputDelayTicks : uint32_t
+  + maxRollbackTicks : uint32_t
+  + seed : uint64_t
+}
+class SessionEndedEvent <<struct>> {
+  + reason : string
+}
+class SessionPlayer <<struct>> {
+  + id : uint8_t
+  + peer : PeerId
+  + localIndex : uint8_t
+  + name : string
+}
+enum Role <<enumeration>> {
+  Offline
+  Server
+  ListenServer
+  Client
+  Peer
+}
+enum Topology <<enumeration>> {
+  ClientServer
+  PeerToPeer
+}
+}
+INetTransport ..> TransportDesc
+INetTransport ..> PeerId
+INetTransport ..> NetEvent
+INetTransport ..> TransportStats
+IReplicator ..> ComponentCodec
+IReplicator ..> NetId
+IReplicator ..> PeerId
+IReplicator ..> BitWriter
+IReplicator ..> BitReader
+IReplicator ..> PlayerInputFrame
+ISession ..> SessionDesc
+ISession ..> Role
+ISession ..> SessionPlayer
+ChannelDesc "1" *-- "1" Delivery : delivery
+EcsReplicator ..|> IReplicator
+EcsReplicator o-- "1" INetTransport : m_transport
+EcsReplicator "1" *-- "*" ComponentCodec : m_codecs
+EcsReplicator "1" *-- "*" PlayerInputFrame : m_inputs
+EcsReplicator ..> NetId
+EcsReplicator ..> PeerId
+EcsReplicator ..> BitWriter
+EcsReplicator ..> BitReader
+EnetTransport ..|> INetTransport
+EnetTransport ..> TransportDesc
+EnetTransport ..> PeerId
+EnetTransport ..> NetEvent
+EnetTransport ..> TransportStats
+LoopbackTransport ..|> INetTransport
+LoopbackTransport "1" *-- "*" NetEvent : m_inbox
+LoopbackTransport ..> TransportDesc
+LoopbackTransport ..> PeerId
+LoopbackTransport ..> TransportStats
+NetEvent "1" *-- "1" PeerId : peer
+NetSession ..|> ISession
+NetSession o-- "1" INetTransport : m_transport
+NetSession "1" *-- "1" SessionDesc : m_desc
+NetSession "1" *-- "1" Role : m_role
+NetSession "1" *-- "*" SessionPlayer : m_players
+PlayerJoinedEvent "1" *-- "1" SessionPlayer : player
+Replicated "1" *-- "1" NetId : id
+SessionDesc "1" *-- "1" Topology : topology
+SessionPlayer "1" *-- "1" PeerId : peer
+TransportDesc "1" *-- "*" ChannelDesc : channels
+WebRtcTransport ..|> INetTransport
+WebRtcTransport ..> TransportDesc
+WebRtcTransport ..> PeerId
+WebRtcTransport ..> NetEvent
+WebRtcTransport ..> TransportStats
+WebSocketTransport ..|> INetTransport
+WebSocketTransport ..> TransportDesc
+WebSocketTransport ..> PeerId
+WebSocketTransport ..> NetEvent
+WebSocketTransport ..> TransportStats
+@enduml
