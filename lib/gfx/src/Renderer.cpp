@@ -116,6 +116,16 @@ FrameStats Renderer::EndFrame() {
     // Images up to 16384 x 16384: the heap layout counts words in 32 bits (16384^2 x 4 words fits); a bigger image
     // would wrap the layout and make the GPU write past its heap - refuse the frame instead (audit F-007).
     for (const FrameNode& n : m->frame.Nodes()) {
+        // SRGBA8 is a texture format: only Texture / Upload nodes make it, and only programs (which decode it) read it.
+        bool srgbBad = n.kind != NodeKind::Texture && n.kind != NodeKind::Upload && n.desc.format == Format::SRGBA8;
+        if (n.kind == NodeKind::Raster && !n.program) { // the fixed-function raster samples without decoding
+            for (std::uint32_t in : n.inputs) { srgbBad |= m->frame.Nodes()[in].desc.format == Format::SRGBA8; }
+        }
+        if (srgbBad) {
+            std::fprintf(stderr, "[gfx] frame skipped: '%s' writes SRGBA8 or samples it without a program (SRGBA8: texture input of programs only)\n", n.name.c_str());
+            stats.skipped = true;
+            return stats;
+        }
         if (n.desc.width > 16384 || n.desc.height > 16384) {
             std::fprintf(stderr, "[gfx] frame skipped: an image of %u x %u is larger than 16384 x 16384\n", n.desc.width, n.desc.height);
             stats.skipped = true;

@@ -8,10 +8,20 @@
 #include <unordered_map>
 #include "Backend.hpp"
 #include "Software.hpp"
+#include "HeapLayout.hpp"
 #include "macro/core/JobSystem.hpp"
 #include "macro/core/NativeWindow.hpp"
 
 namespace macro::gfx {
+
+namespace {
+/// What the GPU backends store: SRGBA8 colour goes through the 8-bit sRGB code (alpha: plain 8-bit), so the
+/// software backend samples the very same values.
+float RoundTexel(Format f, float v, std::size_t index) {
+    if (f != Format::SRGBA8) { return RoundTo(f, v); }
+    return index % 4 == 3 ? RoundTo(Format::RGBA8, v) : SrgbDecodeTable()[SrgbByte(v)];
+}
+} // namespace
 
 namespace {
 
@@ -65,7 +75,7 @@ public:
                     Buffer& b = (*m_slots[s.output]);
                     b.desc = s.desc;
                     b.px.resize(node.pixels.size());
-                    for (std::size_t i = 0; i < node.pixels.size(); ++i) { b.px[i] = RoundTo(s.desc.format, node.pixels[i]); }
+                    for (std::size_t i = 0; i < node.pixels.size(); ++i) { b.px[i] = RoundTexel(s.desc.format, node.pixels[i], i); }
                     break;
                 }
                 case StepKind::Texture: {
@@ -74,7 +84,7 @@ public:
                         t.image.desc = s.desc;
                         t.image.px.assign(std::size_t(s.desc.width) * s.desc.height * 4, 0.0f);
                         const std::size_t n = std::min(node.texture.size(), t.image.px.size());
-                        for (std::size_t i = 0; i < n; ++i) { t.image.px[i] = RoundTo(s.desc.format, node.texture[i]); }
+                        for (std::size_t i = 0; i < n; ++i) { t.image.px[i] = RoundTexel(s.desc.format, node.texture[i], i); }
                         t.version = node.version, t.loaded = true;
                         ++out.texturesUploaded;
                     }

@@ -409,7 +409,7 @@ void RunKernel(const KernelProgram& p, const std::vector<const Buffer*>& inputs,
                 float* dst = out.px.data() + (std::size_t(y) * run.W + x0) * 4;
                 const int lanes = std::min<int>(int(kLanes), run.W - x0);
                 switch (format) {
-                    case Format::RGBA8: StoreRow<Format::RGBA8>(root, dst, lanes); break;
+                    case Format::RGBA8: case Format::SRGBA8: StoreRow<Format::RGBA8>(root, dst, lanes); break; // (never an output)
                     case Format::RGBA16F: StoreRow<Format::RGBA16F>(root, dst, lanes); break;
                     case Format::RGBA32F: StoreRow<Format::RGBA32F>(root, dst, lanes); break;
                 }

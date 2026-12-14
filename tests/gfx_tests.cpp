@@ -1346,7 +1346,58 @@ static void TestPackPixels() {
     CHECK(same8 && same16 && back16);
 }
 
+// SRGBA8 textures: a quarter of RGBA16F's memory, sampled (decoded to linear) the same as the exact linear data on
+// every backend; outputs in SRGBA8 and fixed-function rasters reading it are refused.
+void TestSrgbTextures() {
+    const float* dec = SrgbDecodeTable();
+    std::vector<float> lin(16 * 16 * 4);
+    for (std::size_t i = 0; i < lin.size(); ++i) { lin[i] = i % 4 == 3 ? float((i * 37) % 256) / 255.0f : dec[(i * 97 + i / 7) % 256]; }
+    auto record = [&](FrameBuilder& f, Format fmt) {
+        Image tex = f.Texture("tex", {16, 16, fmt}, lin, 1);
+        Image out = f.Kernel("read", {tex}, {16, 16, Format::RGBA32F}, [&](KernelContext& k) {
+            const Expr uv = Combine(k.Pixel().x() * (1.0f / 16.0f) + 0.013f, k.Pixel().y() * (1.0f / 16.0f) + 0.021f, 0.0f, 0.0f); // between texels: bilinear
+            return k.Sample(0) * 0.5f + k.SampleUV(0, uv) * 0.5f;
+        });
+        f.Readback(out);
+    };
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer a(nullptr, CompileOptions{.debug = 0}, backend), b(nullptr, CompileOptions{.debug = 0}, backend);
+        if (backend == kGpu && a.BackendName() == "software") { continue; }
+        record(a.BeginFrame(), Format::SRGBA8), a.EndFrame();
+        record(b.BeginFrame(), Format::RGBA32F), b.EndFrame();
+        const ImageData* x = a.Read({0});
+        const ImageData* y = b.Read({0});
+        float worst = 1;
+        if (x && y && x->rgba.size() == y->rgba.size()) {
+            worst = 0;
+            for (std::size_t i = 0; i < x->rgba.size(); ++i) { worst = std::max(worst, std::fabs(x->rgba[i] - y->rgba[i])); }
+        }
+        std::printf("srgb textures (%s): max diff vs exact linear %.2g\n", a.BackendName().c_str(), worst);
+        CHECK(worst < 2e-5f);
+    }
+    { // guards: SRGBA8 as an output, and a fixed-function raster sampling it
+        Renderer r(nullptr, CompileOptions{.debug = 0}, Backend::Software);
+        FrameBuilder& f = r.BeginFrame();
+        f.Readback(f.Kernel("bad", {}, {4, 4, Format::SRGBA8}, [](KernelContext&) { return Expr(0.5f); }));
+        CHECK(r.EndFrame().skipped);
+        const Vertex tri[] = {{0, 0, 0, 0, 1, 1, 1, 1}, {8, 0, 1, 0, 1, 1, 1, 1}, {0, 8, 0, 1, 1, 1, 1, 1}};
+        FrameBuilder& g = r.BeginFrame();
+        g.Present(g.Raster("fixed", {8, 8, Format::RGBA8}, tri, g.Texture("tex", {16, 16, Format::SRGBA8}, lin, 1), Blend::Opaque, {0, 0, 0, 1}));
+        CHECK(r.EndFrame().skipped);
+    }
+    { // packing: exact codes for sRGB-derived values, 1 word per pixel
+        std::vector<std::uint32_t> words(256);
+        std::vector<float> px(256 * 4);
+        for (int i = 0; i < 256; ++i) { px[std::size_t(i) * 4] = px[std::size_t(i) * 4 + 1] = px[std::size_t(i) * 4 + 2] = dec[i], px[std::size_t(i) * 4 + 3] = float(i) / 255.0f; }
+        PackPixels(Format::SRGBA8, px.data(), 256, words.data());
+        bool exact = true;
+        for (std::uint32_t i = 0; i < 256; ++i) { exact &= words[i] == (i | (i << 8) | (i << 16) | (i << 24)); }
+        CHECK(exact && HeapWordsPerPixel(Format::SRGBA8) == 1);
+    }
+}
+
 int main() {
+    TestSrgbTextures();
     TestPackPixels();
     TestExport();
     TestMeshPass();

@@ -116,7 +116,7 @@ SpanFn PickBlend(Blend b, bool smooth, bool tex, bool linear) {
 }
 SpanFn PickSpan(Format f, Blend b, bool smooth, bool tex, bool linear) {
     switch (f) {
-        case Format::RGBA8: return PickBlend<Format::RGBA8>(b, smooth, tex, linear);
+        case Format::RGBA8: case Format::SRGBA8: return PickBlend<Format::RGBA8>(b, smooth, tex, linear); // (never an output)
         case Format::RGBA16F: return PickBlend<Format::RGBA16F>(b, smooth, tex, linear);
         case Format::RGBA32F: break;
     }

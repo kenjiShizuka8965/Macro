@@ -1,6 +1,8 @@
 // The GPU heap layout shared by the GPU backends (see HeapLayout.hpp).
 #include "HeapLayout.hpp"
 #include <algorithm>
+#include <cmath>
+#include <array>
 #include <bit>
 #include <cstring>
 #include <cstdio>
@@ -54,6 +56,29 @@ float HalfToFloat(std::uint16_t h) {
 // ---- pixel packing: the format branch is outside the loops; SIMD where the instruction set has the exact op ----
 // Results are bit-identical to the scalar reference (FloatToHalf / HalfToFloat above, v * 255 + 0.5 truncated):
 // F16C / NEON fcvt round to nearest even like FloatToHalf; RGBA8 keeps the +0.5-and-truncate rounding.
+// sRGB 8-bit: encode by finding the nearest of the 256 decoded values (midpoints, binary search): exact for linear
+// values that came from 8-bit sRGB (the usual case: decoded PNG / JPEG texels), no pow per pixel.
+const float* SrgbDecodeTable() {
+    static const auto table = [] {
+        static float t[256];
+        for (int i = 0; i < 256; ++i) {
+            const float v = float(i) / 255.0f;
+            t[i] = v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+        }
+        return t;
+    }();
+    return table;
+}
+std::uint32_t SrgbByte(float v) {
+    static const auto mids = [] {
+        std::array<float, 255> m{};
+        const float* t = SrgbDecodeTable();
+        for (int i = 0; i < 255; ++i) { m[std::size_t(i)] = 0.5f * (t[i] + t[i + 1]); }
+        return m;
+    }();
+    return std::uint32_t(std::upper_bound(mids.begin(), mids.end(), v) - mids.begin()); // NaN / below 0 -> 0, above 1 -> 255
+}
+
 namespace {
 
 void PackRgba8Scalar(const float* rgba, std::size_t from, std::size_t pixels, std::uint32_t* out) {
@@ -147,15 +172,32 @@ void UnpackHalf(const std::uint32_t* in, std::size_t pixels, float* rgba) {
     UnpackHalfScalar(in, 0, pixels, rgba);
 }
 
-} // namespace
+void PackSrgb8(const float* rgba, std::size_t pixels, std::uint32_t* out) {
+    for (std::size_t p = 0; p < pixels; ++p) {
+        const float* c = rgba + p * 4;
+        const std::uint32_t a = std::uint32_t(std::clamp(c[3], 0.0f, 1.0f) * 255.0f + 0.5f);
+        out[p] = SrgbByte(c[0]) | (SrgbByte(c[1]) << 8) | (SrgbByte(c[2]) << 16) | (a << 24);
+    }
+}
+
+ } // namespace
 
 void PackPixels(Format f, const float* rgba, std::size_t pixels, std::uint32_t* out) {
+    if (f == Format::SRGBA8) { PackSrgb8(rgba, pixels, out); return; }
     if (f == Format::RGBA8) { PackRgba8(rgba, pixels, out); }
     else if (f == Format::RGBA16F) { PackHalf(rgba, pixels, out); }
     else { std::memcpy(out, rgba, pixels * 16); }
 }
 
 void UnpackPixels(Format f, const std::uint32_t* in, std::size_t pixels, float* rgba) {
+    if (f == Format::SRGBA8) {
+        const float* t = SrgbDecodeTable();
+        for (std::size_t p = 0; p < pixels; ++p) {
+            for (int k = 0; k < 3; ++k) { rgba[p * 4 + k] = t[(in[p] >> (8 * k)) & 255u]; }
+            rgba[p * 4 + 3] = float(in[p] >> 24) / 255.0f;
+        }
+        return;
+    }
     if (f == Format::RGBA8) {
         for (std::size_t p = 0; p < pixels; ++p) { // the compiler vectorises this one well (a byte gather per channel)
             for (int k = 0; k < 4; ++k) { rgba[p * 4 + k] = float((in[p] >> (8 * k)) & 255u) / 255.0f; }
@@ -336,7 +378,7 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
             if (!s.inputs.empty()) {
                 const ImageDesc& t = plan.buffers[s.inputs[0]];
                 p[3] = h.slotOffset[s.inputs[0]], p[4] = t.width, p[5] = t.height;
-                p[6] = t.format == Format::RGBA8 ? 1u : t.format == Format::RGBA16F ? 2u : 3u;
+                p[6] = t.format == Format::RGBA8 ? 1u : t.format == Format::RGBA16F ? 2u : 3u; // (SRGBA8 is refused for fixed-function rasters: Renderer::EndFrame)
             }
             p[7] = (node.sampler.mag == Filter::Linear ? 1u : 0u) | (node.sampler.min == Filter::Linear ? 2u : 0u);
             std::memcpy(p + 8, node.vertices.data(), node.vertices.size() * sizeof(Vertex));

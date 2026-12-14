@@ -367,6 +367,17 @@ private:
         const Format f = m_inputs[i];
         const std::uint32_t first = m.Inst(OpIAdd, tUint, {m_inOffset[i], m.Inst(OpIMul, tUint, {pixel, U(WordsPerPixel(f))})});
         if (f == Format::RGBA8) { return Ext(tVec4, GlslUnpackUnorm4x8, {LoadWord(first)}); }
+        if (f == Format::SRGBA8) { // sRGB -> linear per colour channel (the same formula as the CPU tables)
+            const std::uint32_t c = Ext(tVec4, GlslUnpackUnorm4x8, {LoadWord(first)});
+            std::uint32_t ch[4];
+            for (std::uint32_t k = 0; k < 4; ++k) { ch[k] = m.Inst(OpCompositeExtract, tFloat, {c, k}); }
+            for (std::uint32_t k = 0; k < 3; ++k) {
+                const std::uint32_t low = m.Inst(OpFDiv, tFloat, {ch[k], F(12.92f)});
+                const std::uint32_t high = Ext(tFloat, GlslPow, {m.Inst(OpFDiv, tFloat, {m.Inst(OpFAdd, tFloat, {ch[k], F(0.055f)}), F(1.055f)}), F(2.4f)});
+                ch[k] = m.Inst(OpSelect, tFloat, {m.Inst(OpFOrdGreaterThan, tBool, {ch[k], F(0.04045f)}), high, low});
+            }
+            return m.Inst(OpCompositeConstruct, tVec4, {ch[0], ch[1], ch[2], ch[3]});
+        }
         if (f == Format::RGBA16F) {
             const std::uint32_t lo = Ext(tVec2, GlslUnpackHalf2x16, {LoadWord(first)});
             const std::uint32_t hi = Ext(tVec2, GlslUnpackHalf2x16, {LoadWord(m.Inst(OpIAdd, tUint, {first, U(1)}))});

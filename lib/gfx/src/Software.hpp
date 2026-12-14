@@ -43,7 +43,7 @@ inline float RoundTo(float v) {
 
 inline float RoundTo(Format f, float v) {
     switch (f) {
-        case Format::RGBA8: return RoundTo<Format::RGBA8>(v);
+        case Format::RGBA8: case Format::SRGBA8: return RoundTo<Format::RGBA8>(v); // (SRGBA8 colour: RoundTexel)
         case Format::RGBA16F: return RoundTo<Format::RGBA16F>(v);
         case Format::RGBA32F: return v;
     }

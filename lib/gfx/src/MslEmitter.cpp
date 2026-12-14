@@ -27,7 +27,7 @@ std::string Num(float v) { // a float literal; MSL has no inf/nan literals eithe
 
 std::string V(std::uint32_t id) { return "v" + std::to_string(id); }
 
-const char* Fetch(Format f) { return f == Format::RGBA8 ? "fetch8" : f == Format::RGBA16F ? "fetch16" : "fetch32"; }
+const char* Fetch(Format f) { return f == Format::SRGBA8 ? "fetchS8" : f == Format::RGBA8 ? "fetch8" : f == Format::RGBA16F ? "fetch16" : "fetch32"; }
 
 // Shared helpers. Heap pixels: RGBA8 = one word (x in the low byte), RGBA16F = two words of half pairs (x low),
 // RGBA32F = four words - the same packing as pack4x8unorm / pack2x16float on the other GPU backends.
@@ -37,6 +37,11 @@ using namespace metal;
 #define P(k) heap[root.x + (k)]
 static inline float F(const HEAP uint* heap, uint i) { return as_type<float>(heap[i]); }
 static inline float4 fetch8(const HEAP uint* heap, uint off, int w, int x, int y) { return unpack_unorm4x8_to_float(heap[off + uint(y * w + x)]); }
+static inline float srgbToLinear(float c) { return c <= 0.04045f ? c / 12.92f : pow((c + 0.055f) / 1.055f, 2.4f); }
+static inline float4 fetchS8(const HEAP uint* heap, uint off, int w, int x, int y) {
+    const float4 c = unpack_unorm4x8_to_float(heap[off + uint(y * w + x)]);
+    return float4(srgbToLinear(c.x), srgbToLinear(c.y), srgbToLinear(c.z), c.w);
+}
 static inline float4 fetch16(const HEAP uint* heap, uint off, int w, int x, int y) {
     const uint i = off + uint(y * w + x) * 2u;
     return float4(float2(as_type<half2>(heap[i])), float2(as_type<half2>(heap[i + 1u])));

@@ -23,12 +23,14 @@
 
 namespace macro::gfx {
 
-inline std::uint32_t HeapWordsPerPixel(Format f) { return f == Format::RGBA8 ? 1u : f == Format::RGBA16F ? 2u : 4u; }
+inline std::uint32_t HeapWordsPerPixel(Format f) { return f == Format::RGBA8 || f == Format::SRGBA8 ? 1u : f == Format::RGBA16F ? 2u : 4u; }
 /// Images are at most 16384 x 16384 (Renderer::EndFrame refuses bigger ones), so this fits 32 bits.
 inline std::uint32_t ImageWords(const ImageDesc& d) { return d.width * d.height * HeapWordsPerPixel(d.format); }
 inline std::uint32_t Align4(std::uint32_t words) { return (words + 3u) & ~3u; } // 16 bytes: RGBA32F texels need it
 
 std::uint16_t FloatToHalf(float f); ///< round to nearest even, like GPUs
+const float* SrgbDecodeTable();     ///< 256 linear values of the 8-bit sRGB codes (the format SRGBA8)
+std::uint32_t SrgbByte(float linear); ///< nearest 8-bit sRGB code of a linear value
 float HalfToFloat(std::uint16_t h);
 void PackPixels(Format f, const float* rgba, std::size_t pixels, std::uint32_t* out);
 void UnpackPixels(Format f, const std::uint32_t* in, std::size_t pixels, float* rgba);

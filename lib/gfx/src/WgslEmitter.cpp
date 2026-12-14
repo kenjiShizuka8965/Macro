@@ -24,7 +24,7 @@ std::string Num(float v) { // an f32 literal; WGSL has no inf/nan literals
 
 std::string V(std::uint32_t id) { return "v" + std::to_string(id); }
 
-const char* Fetch(Format f) { return f == Format::RGBA8 ? "fetch8" : f == Format::RGBA16F ? "fetch16" : "fetch32"; }
+const char* Fetch(Format f) { return f == Format::SRGBA8 ? "fetchS8" : f == Format::RGBA8 ? "fetch8" : f == Format::RGBA16F ? "fetch16" : "fetch32"; }
 
 // Shared helpers: parameter words and texel decoding (unpack4x8unorm / unpack2x16float / raw floats). Kernels
 // bind the heap read_write; raster stages may only read it.
@@ -35,6 +35,11 @@ const char* kHelpers = R"(@group(0) @binding(1) var<uniform> root : vec4<u32>;
 fn P(k : u32) -> u32 { return heap[root.x + k]; }
 fn F(i : u32) -> f32 { return bitcast<f32>(heap[i]); }
 fn fetch8(off : u32, w : i32, x : i32, y : i32) -> vec4f { return unpack4x8unorm(heap[off + u32(y * w + x)]); }
+fn srgbToLinear(c : f32) -> f32 { return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045); }
+fn fetchS8(off : u32, w : i32, x : i32, y : i32) -> vec4f {
+    let c = unpack4x8unorm(heap[off + u32(y * w + x)]);
+    return vec4f(srgbToLinear(c.x), srgbToLinear(c.y), srgbToLinear(c.z), c.w);
+}
 fn fetch16(off : u32, w : i32, x : i32, y : i32) -> vec4f {
     let i = off + u32(y * w + x) * 2u;
     return vec4f(unpack2x16float(heap[i]), unpack2x16float(heap[i + 1u]));

@@ -400,11 +400,12 @@ private:
         static const float kWhite[4] = {1, 1, 1, 1};
         if (const auto view = m_viewImages.find(id.value); view != m_viewImages.end()) { return view->second; } // rendered this frame
         if (!t || t->desc.width <= 0 || t->desc.height <= 0) { return f.Texture("white", {1, 1, gfx::Format::RGBA8}, kWhite, 0); }
-        // 8-bit data textures (normal / metal-roughness / occlusion maps: linear already) stay 8-bit on the GPU, lossless
-        // and half the heap of RGBA16F; sRGB colour keeps 16-bit linear (8-bit linear would band in the darks).
-        const bool data8 = t->desc.format == PixelFormat::RGBA8 && !t->desc.srgb;
-        return f.Texture("t" + std::to_string(id.value), {std::uint32_t(t->desc.width), std::uint32_t(t->desc.height), data8 ? gfx::Format::RGBA8 : gfx::Format::RGBA16F},
-                         t->rgba, t->version);
+        // 8-bit textures stay 8-bit on the GPU (one heap word per pixel, a quarter of RGBA16F): data (normal /
+        // metal-roughness / occlusion maps) as RGBA8, colour as SRGBA8 (decoded to linear when sampled - no banding).
+        // Everything here is sampled by programs, which is what SRGBA8 requires.
+        const bool rgba8 = t->desc.format == PixelFormat::RGBA8;
+        const gfx::Format format = !rgba8 ? gfx::Format::RGBA16F : t->desc.srgb ? gfx::Format::SRGBA8 : gfx::Format::RGBA8;
+        return f.Texture("t" + std::to_string(id.value), {std::uint32_t(t->desc.width), std::uint32_t(t->desc.height), format}, t->rgba, t->version);
     }
 
     /// One vertex: target pixel position, then the 4 varyings.

@@ -44,7 +44,7 @@ namespace {
 
 VkFormat ToVk(Format f) {
     switch (f) {
-        case Format::RGBA8: return VK_FORMAT_R8G8B8A8_UNORM;
+        case Format::RGBA8: case Format::SRGBA8: return VK_FORMAT_R8G8B8A8_UNORM; // (SRGBA8 is never a target)
         case Format::RGBA16F: return VK_FORMAT_R16G16B16A16_SFLOAT;
         case Format::RGBA32F: break;
     }

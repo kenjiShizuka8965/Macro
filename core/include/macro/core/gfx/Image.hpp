@@ -5,7 +5,9 @@
 
 namespace macro::gfx {
 
-enum class Format : std::uint8_t { RGBA8, RGBA16F, RGBA32F };
+/// SRGBA8: textures only (Texture / Upload inputs, never an output): 8-bit sRGB-encoded colour, decoded to linear
+/// when sampled - a quarter of the memory of linear RGBA16F with no banding in the darks. Pixels are given linear.
+enum class Format : std::uint8_t { RGBA8, RGBA16F, RGBA32F, SRGBA8 };
 
 struct ImageDesc {
     std::uint32_t width = 0, height = 0;

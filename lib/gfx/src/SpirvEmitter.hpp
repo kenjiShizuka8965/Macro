@@ -25,7 +25,7 @@ struct KernelSpirv {
 
 inline constexpr std::uint32_t kKernelGroupSize = 8; // 8x8 threads per group
 
-inline std::uint32_t WordsPerPixel(Format f) { return f == Format::RGBA8 ? 1u : f == Format::RGBA16F ? 2u : 4u; }
+inline std::uint32_t WordsPerPixel(Format f) { return f == Format::RGBA8 || f == Format::SRGBA8 ? 1u : f == Format::RGBA16F ? 2u : 4u; }
 
 KernelSpirv EmitKernelSpirv(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat);
 
