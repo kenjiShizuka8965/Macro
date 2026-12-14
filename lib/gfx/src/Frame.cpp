@@ -184,7 +184,7 @@ Image FrameBuilder::Raster(std::string_view name, ImageDesc target, std::span<co
     n.vertexData.assign(instances.begin(), instances.begin() + std::ptrdiff_t(instances.size() / n.instanceFloats * n.instanceFloats));
     for (const Image& t : textures) { n.inputs.push_back(t.node); }
     if (base.IsValid()) { n.inputs.push_back(base.node), n.hasBase = true; }
-    (void)program.Hash(), (void)vertex.Hash(); // cache the nodes' hashes in the caller's graphs (copies inherit them)
+    (void)program.Hash(), (void)vertex.Hash(), (void)program.OpKinds(), (void)vertex.OpKinds(); // cache the nodes' hashes in the caller's graphs (copies inherit them)
     n.kernel = program;
     n.kernel.inputCount = static_cast<std::uint8_t>(textures.size());
     n.vertexProgram = vertex;
@@ -245,7 +245,7 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
     if (pass.base.IsValid()) { n.inputs.push_back(pass.base.node), n.hasBase = true; }
     n.kernel.inputCount = static_cast<std::uint8_t>(pass.textures.size());
     if (pass.fragment) {
-        (void)pass.fragment->Hash(); // caches the nodes' hash in the caller's graph: every frame's copy inherits it
+        (void)pass.fragment->Hash(), (void)pass.fragment->OpKinds(); // caches the nodes' hash in the caller's graph: every frame's copy inherits it
         n.kernel = *pass.fragment;
         n.kernel.inputCount = static_cast<std::uint8_t>(pass.textures.size());
         n.uniformBase = static_cast<std::uint32_t>(m_uniforms.size()); // the pass's own values (not part of the shape)
@@ -257,7 +257,7 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
         n.kernel.root = root.id;
     }
     if (pass.vertex) {
-        (void)pass.vertex->Hash();
+        (void)pass.vertex->Hash(), (void)pass.vertex->OpKinds();
         n.vertexProgram = *pass.vertex;
     }
     n.blend = pass.blend;

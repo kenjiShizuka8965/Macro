@@ -350,6 +350,17 @@ std::uint32_t KernelGraph::Add(const Node& in) {
     return id;
 }
 
+std::uint32_t KernelGraph::OpKinds() const {
+    if (m_opKindsFor != m_nodes.size()) {
+        std::uint32_t k = 0;
+        for (const Node& n : m_nodes) {
+            k |= (n.op == Op::LoopStart ? 1u : 0u) | (n.op == Op::BufLoad || n.op == Op::BufStore || n.op == Op::BufAtomic ? 2u : 0u);
+        }
+        m_opKinds = k, m_opKindsFor = m_nodes.size();
+    }
+    return m_opKinds;
+}
+
 void KernelGraph::RebuildIndex() {
     std::size_t size = 64;
     while ((m_nodes.size() + 1) * 2 > size) { size *= 2; }

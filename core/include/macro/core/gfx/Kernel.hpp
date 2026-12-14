@@ -14,6 +14,7 @@
 //
 // Access patterns are inferred: Sample(i, dx, dy) with constant offsets is a neighbourhood read (fusable),
 // SampleUV(i, uv) with a computed coordinate is a gather (never fused into).
+#include <memory>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -91,7 +92,9 @@ float IntOp(Op op, float a, float b);
 class KernelGraph {
 public:
     std::uint32_t Add(const Node& n);
-    const std::vector<Node>& Nodes() const noexcept { return m_nodes; }
+    const std::vector<Node>& Nodes() const noexcept { return m_nodes.get(); }
+    /// Which kinds of ops the graph has (bits: 1 loops, 2 storage buffer ops), cached like Hash().
+    std::uint32_t OpKinds() const;
     std::uint32_t root = kNone;
     std::uint8_t inputCount = 0;
     std::vector<std::uint32_t> openLoops; ///< recording only: LoopStarts of the loops whose bodies are being recorded
@@ -104,7 +107,31 @@ public:
     std::uint32_t Cost() const;
 
 private:
-    std::vector<Node> m_nodes;
+    /// The nodes, copy-on-write: copying a graph shares them (prebuilt materials are copied into every frame and
+    /// never changed); the first Add to a copy makes its own.
+    struct CowNodes {
+        std::shared_ptr<std::vector<Node>> p;
+        const std::vector<Node>& get() const noexcept {
+            static const std::vector<Node> none;
+            return p ? *p : none;
+        }
+        std::vector<Node>& mut() {
+            if (!p) {
+                p = std::make_shared<std::vector<Node>>();
+            } else if (p.use_count() > 1) {
+                p = std::make_shared<std::vector<Node>>(*p);
+            }
+            return *p;
+        }
+        std::size_t size() const noexcept { return get().size(); }
+        bool empty() const noexcept { return get().empty(); }
+        const Node& operator[](std::size_t i) const noexcept { return get()[i]; }
+        auto begin() const noexcept { return get().begin(); }
+        auto end() const noexcept { return get().end(); }
+        void push_back(const Node& n) { mut().push_back(n); }
+    } m_nodes;
+    mutable std::uint32_t m_opKinds = 0;
+    mutable std::size_t m_opKindsFor = ~std::size_t(0);
     /// The hash-consing table. Copies of a graph start without it (Add rebuilds it when needed): graphs are copied
     /// into every frame (prebuilt materials) and the copies are never added to - copying the table was a third of
     /// the 3D frame's CPU time.

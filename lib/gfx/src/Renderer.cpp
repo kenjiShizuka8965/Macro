@@ -126,10 +126,8 @@ FrameStats Renderer::EndFrame() {
             stats.skipped = true;
             return stats;
         }
-        bool memoryOps = false; // storage ops: kernels and compute steps only (raster programs: later), on backends that have them
-        for (const KernelGraph* g : {&n.kernel, &n.vertexProgram}) {
-            for (const Node& k : g->Nodes()) { memoryOps = memoryOps || k.op == Op::BufLoad || k.op == Op::BufStore || k.op == Op::BufAtomic; }
-        }
+        // storage ops: kernels and compute steps only (raster programs: later), on backends that have them
+        const bool memoryOps = ((n.kernel.OpKinds() | n.vertexProgram.OpKinds()) & 2u) != 0;
         const bool storageNode = n.kind == NodeKind::Storage || n.kind == NodeKind::Compute || memoryOps;
         if (storageNode && (!m->backend->SupportsStorage() || (memoryOps && n.kind != NodeKind::Kernel && n.kind != NodeKind::Compute))) {
             std::fprintf(stderr, "[gfx] frame skipped: '%s' uses storage buffers, which %s\n", n.name.c_str(),
@@ -138,9 +136,7 @@ FrameStats Renderer::EndFrame() {
             return stats;
         }
         for (const KernelGraph* g : {&n.kernel, &n.vertexProgram}) { // loops used wrongly (KernelContext::Loop)
-            bool loops = false;
-            for (const Node& k : g->Nodes()) { loops = loops || k.op == Op::LoopStart; }
-            if (loops && !AnalyseLoops(*g).valid) {
+            if ((g->OpKinds() & 1u) && !AnalyseLoops(*g).valid) {
                 std::fprintf(stderr, "[gfx] frame skipped: '%s' uses a loop value after its loop, a Clip inside a loop, or more than %d iterations / %d loops / %d levels\n",
                              n.name.c_str(), kMaxLoopCount, kMaxLoops, kMaxLoopDepth);
                 stats.skipped = true;
