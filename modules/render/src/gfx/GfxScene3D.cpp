@@ -402,11 +402,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         const PassKey key = KeyOf(view.draws[i].material);
         std::vector<gfx::MeshDraw> draws;
         std::size_t j = i;
-        static const bool onePass = [] { const char* e = std::getenv("MACRO_GFX_LIT_EXPERIMENT"); return e && std::string_view(e) == "onepass"; }();
-        const auto samePass = [&](const PassKey& o) { // EXPERIMENT onepass: ignore the textures (measures per-pass cost)
-            return onePass ? (o.blend == key.blend && o.doubleSided == key.doubleSided && o.mask == key.mask) : o == key;
-        };
-        for (; j < view.draws.size() && samePass(KeyOf(view.draws[j].material)); ++j) {
+        for (; j < view.draws.size() && KeyOf(view.draws[j].material) == key; ++j) {
             const Draw3D& d = view.draws[j];
             const auto it = m_meshes.find(d.mesh.value);
             if (it == m_meshes.end()) { continue; }
@@ -428,27 +424,20 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         p.vertex = &LitVertex(), p.varyings = kVaryings;
         // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
         // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
-        // EXPERIMENT (CI, 14 Dec): MACRO_GFX_LIT_EXPERIMENT = notex (no material textures) / noshadow / nolights
-        // (ambient only) / flat (base colour only), to find what makes the lit pass 15-20x GL's frame. Not for shipping.
-        static const std::string experiment = [] { const char* e = std::getenv("MACRO_GFX_LIT_EXPERIMENT"); return std::string(e ? e : ""); }();
-        if (experiment == "notex" || experiment == "flat") { slot = {-1, -1, -1, -1, -1}; }
-        const int litShadowSlot = experiment == "noshadow" || experiment == "flat" ? -1 : shadowSlot;
-        LightUniforms litL = L;
-        if (experiment == "nolights" || experiment == "flat") { litL.pos.clear(), litL.dir.clear(), litL.colour.clear(), litL.cone.clear(); }
-        const std::string programKey = LitProgramKey(slot, litShadowSlot, litL, key.blend, key.mask);
+        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask);
         auto program = m_litPrograms.find(programKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
             auto g = std::make_unique<gfx::KernelGraph>();
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
-            Expr root = LitFragment(k, slot, litShadowSlot, litL, key.blend, key.mask);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(programKey, std::move(g)).first;
         }
         p.fragment = program->second.get();
-        p.uniforms = experiment.empty() ? litUniforms : LitUniformValues(litL);
+        p.uniforms = litUniforms;
         p.textures = textures, p.draws = draws;
         p.blend = key.blend ? gfx::Blend::Alpha : gfx::Blend::Opaque;
         p.base = colour;
