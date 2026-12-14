@@ -28,8 +28,10 @@ inline constexpr std::uint32_t kKernelGroupSize = 8; // 8x8 threads per group
 inline std::uint32_t WordsPerPixel(Format f) { return f == Format::RGBA8 || f == Format::SRGBA8 ? 1u : f == Format::RGBA16F ? 2u : 4u; }
 
 /// `storage`: the last `storage` inputs are storage buffers ([offset, words]); `compute`: no image output (effects only).
+/// `native`: bit i = input i is a native texture (TextureMode::Filtered): its parameter-block offset is its index in
+/// the texture array (set 1, binding 0: kNativeTextureSlots sampled images; binding 1: the trilinear clamp sampler).
 KernelSpirv EmitKernelSpirv(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat, std::uint32_t storage = 0,
-                            bool compute = false);
+                            bool compute = false, std::uint32_t native = 0);
 
 /// A raster program (FrameBuilder::Raster with a KernelFn) as a vertex + fragment pair. The parameter block is a
 /// kernel's with [0] = vertex word offset and [3] = vertex stride in words (2 + 4 * varyings); textures are the
@@ -41,6 +43,6 @@ struct RasterSpirv {
 /// `vertexProgram`: an instanced raster's vertex program (null = vertices pulled from the heap).
 /// `mesh`: a mesh pass's vertex stage (Attribute, Instance from the instance index, clip-space position).
 RasterSpirv EmitRasterSpirv(const KernelGraph& program, std::span<const Format> textureFormats, std::uint32_t varyings,
-                            const KernelGraph* vertexProgram = nullptr, bool mesh = false);
+                            const KernelGraph* vertexProgram = nullptr, bool mesh = false, std::uint32_t native = 0);
 
 } // namespace macro::gfx

@@ -26,6 +26,8 @@ enum : std::uint16_t {
     OpFOrdGreaterThan = 186, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249, OpBranchConditional = 250,
     OpReturn = 253, OpKill = 252, OpFwidth = 209, OpUDiv = 134, OpUMod = 137, OpBitwiseAnd = 199, OpShiftRightLogical = 194, OpLogicalOr = 166, OpIEqual = 170,
     OpISub = 130, OpShiftLeftLogical = 196, OpLoopMerge = 246, OpAtomicExchange = 229, OpAtomicCompareExchange = 230,
+    OpTypeImage = 25, OpTypeSampler = 26, OpTypeSampledImage = 27, OpTypeArray = 28, OpSampledImage = 86,
+    OpImageSampleImplicitLod = 87, OpDPdx = 207, OpDPdy = 208, OpImageSampleExplicitLod = 88, OpImageFetch = 95,
     OpAtomicIAdd = 234, OpAtomicUMin = 237, OpAtomicUMax = 239, OpAtomicAnd = 240, OpAtomicOr = 241, OpAtomicXor = 242, OpBitwiseOr = 197, OpBitwiseXor = 198,
 };
 // GLSL.std.450
@@ -39,7 +41,7 @@ enum : std::uint32_t {
     CapShader = 1, AddressingLogical = 0, MemoryGlsl450 = 1, ModelVertex = 0, ModelFragment = 4, ModelGLCompute = 5, ModeLocalSize = 17,
     ModeOriginUpperLeft = 7, DecArrayStride = 6, DecBlock = 2, DecBuiltIn = 11, DecLocation = 30, DecBinding = 33, DecDescriptorSet = 34,
     DecOffset = 35, BuiltInPosition = 0, BuiltInVertexIndex = 42, BuiltInInstanceIndex = 43, BuiltInFragCoord = 15, BuiltInGlobalInvocationId = 28, ScInput = 1,
-    ScOutput = 3, ScFunction = 7, ScPushConstant = 9, ScStorageBuffer = 12, DecNonWritable = 24,
+    ScOutput = 3, ScFunction = 7, ScUniformConstant = 0, CapSampledImageArrayDynamicIndexing = 29, ImageOperandsLod = 2, ImageOperandsGrad = 4, ScPushConstant = 9, ScStorageBuffer = 12, DecNonWritable = 24,
 };
 
 using Words = std::vector<std::uint32_t>;
@@ -201,6 +203,22 @@ public:
         const std::uint32_t root = m.Id();
         Emit(m.globals, OpVariable, {tPtrRoot, root, ScPushConstant});
 
+        if (m_native) { // native textures: set 1 = a texture array + one sampler (VulkanBackend.cpp)
+            Emit(m.capabilities, OpCapability, {CapSampledImageArrayDynamicIndexing});
+            m_tImage = m.Global(OpTypeImage, {tFloat, 1 /* 2D */, 0, 0, 0, 1 /* sampled */, 0 /* unknown format */});
+            m_tSampledImage = m.Global(OpTypeSampledImage, {m_tImage});
+            const std::uint32_t tSampler = m.Global(OpTypeSampler, {});
+            const std::uint32_t tArray = m.Global(OpTypeArray, {m_tImage, U(kNativeTextureSlots)});
+            m_tPtrImage = m.Global(OpTypePointer, {ScUniformConstant, m_tImage});
+            m_textures = m.Id(), m_sampler = m.Id();
+            Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {ScUniformConstant, tArray}), m_textures, ScUniformConstant});
+            Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {ScUniformConstant, tSampler}), m_sampler, ScUniformConstant});
+            m_tSampler = tSampler;
+            Emit(m.annotations, OpDecorate, {m_textures, DecDescriptorSet, 1});
+            Emit(m.annotations, OpDecorate, {m_textures, DecBinding, 0});
+            Emit(m.annotations, OpDecorate, {m_sampler, DecDescriptorSet, 1});
+            Emit(m.annotations, OpDecorate, {m_sampler, DecBinding, 1});
+        }
         if (!m_fragment && !m_vertex) { Emit(m.annotations, OpDecorate, {m_gid, DecBuiltIn, BuiltInGlobalInvocationId}); }
         Emit(m.annotations, OpDecorate, {tWords, DecArrayStride, 4});
         Emit(m.annotations, OpMemberDecorate, {tHeap, 0, DecOffset, 0});
@@ -417,8 +435,19 @@ private:
     std::uint32_t AsFloat(std::uint32_t u) { return m_m.Inst(OpBitcast, tFloat, {u}); }
 
     /// Texel (x, y) of input i (ints, already clamped) decoded to vec4.
+    bool Native(std::uint32_t i) const { return i < 32 && ((m_native >> i) & 1u) != 0; }
+    std::uint32_t NativeImage(std::uint32_t i) {
+        Module& m = m_m;
+        return m.Inst(OpLoad, m_tImage, {m.Inst(OpAccessChain, m_tPtrImage, {m_textures, m_inOffset[i]})});
+    }
+
     std::uint32_t Texel(std::uint32_t i, std::uint32_t x, std::uint32_t y) {
         Module& m = m_m;
+        if (Native(i)) { // the texel, decoded by the hardware (sRGB views: to linear)
+            const std::uint32_t xy = m.Inst(OpCompositeConstruct, tIvec2, {x, y});
+            const std::uint32_t image = NativeImage(i), lod = I(0); // (operands first: they emit code too)
+            return m.Inst(OpImageFetch, tVec4, {image, xy, ImageOperandsLod, lod});
+        }
         const std::uint32_t pixel = m.Inst(OpBitcast, tUint, {m.Inst(OpIAdd, tInt, {m.Inst(OpIMul, tInt, {y, AsInt(m_inW[i])}), x})});
         const Format f = m_inputs[i];
         const std::uint32_t first = m.Inst(OpIAdd, tUint, {m_inOffset[i], m.Inst(OpIMul, tUint, {pixel, U(WordsPerPixel(f))})});
@@ -511,6 +540,22 @@ private:
             }
             case Op::SampleUV: { // bilinear with clamped taps, exactly like the software backend
                 const std::uint32_t i = n.input;
+                if (Native(i)) { // hardware: trilinear from the mipmaps (fragment: implicit level; else level 0)
+                    const std::uint32_t si = m.Inst(OpSampledImage, m_tSampledImage, {NativeImage(i), m.Inst(OpLoad, m_tSampler, {m_sampler})});
+                    const std::uint32_t uv = m.Inst(OpVectorShuffle, tVec2, {v(n.a), v(n.a), 0, 1});
+                    if (m_fragment) {
+                        // Fract(x) (a repeating texture): the level from x's derivatives - the wrapped coordinate jumps at
+                        // the seams, which would pick the smallest level there (a line of blur along every seam).
+                        const Node& coord = m_graph.Nodes()[n.a];
+                        if (coord.op == Op::Fract) {
+                            const std::uint32_t x = m.Inst(OpVectorShuffle, tVec2, {v(coord.a), v(coord.a), 0, 1});
+                            const std::uint32_t dx = m.Inst(OpDPdx, tVec2, {x}), dy = m.Inst(OpDPdy, tVec2, {x});
+                            return m.Inst(OpImageSampleExplicitLod, tVec4, {si, uv, ImageOperandsGrad, dx, dy});
+                        }
+                        return m.Inst(OpImageSampleImplicitLod, tVec4, {si, uv});
+                    }
+                    return m.Inst(OpImageSampleExplicitLod, tVec4, {si, uv, ImageOperandsLod, F(0.0f)});
+                }
                 const std::uint32_t w = m.Inst(OpConvertUToF, tFloat, {m_inW[i]}), h = m.Inst(OpConvertUToF, tFloat, {m_inH[i]});
                 const std::uint32_t fx = m.Inst(OpFSub, tFloat, {m.Inst(OpFMul, tFloat, {X(v(n.a), 0), w}), F(0.5f)});
                 const std::uint32_t fy = m.Inst(OpFSub, tFloat, {m.Inst(OpFMul, tFloat, {X(v(n.a), 1), h}), F(0.5f)});
@@ -656,6 +701,8 @@ private:
 public:
     std::uint32_t m_storage = 0; ///< the last m_storage inputs are storage buffers
     bool m_compute = false;      ///< no image output
+    std::uint32_t m_native = 0;  ///< bit i: input i is a native texture (set 1)
+    std::uint32_t m_tImage = 0, m_tSampledImage = 0, m_tSampler = 0, m_tPtrImage = 0, m_textures = 0, m_sampler = 0;
 private:
     bool m_fragment = false, m_vertex = false;
     std::uint32_t m_vertexIndex = 0, m_position = 0, m_record = 0, m_cornerX = 0, m_cornerY = 0;
@@ -746,15 +793,18 @@ std::vector<std::uint32_t> RasterVertex(std::uint32_t varyings) {
 } // namespace
 
 RasterSpirv EmitRasterSpirv(const KernelGraph& program, std::span<const Format> textureFormats, std::uint32_t varyings,
-                            const KernelGraph* vertexProgram, bool mesh) {
-    KernelSpirv fragment = KernelEmitter(program, textureFormats, Format::RGBA32F, true, varyings).Run();
+                            const KernelGraph* vertexProgram, bool mesh, std::uint32_t native) {
+    KernelEmitter fe(program, textureFormats, Format::RGBA32F, true, varyings);
+    fe.m_native = native;
+    KernelSpirv fragment = fe.Run();
     std::vector<std::uint32_t> vertex = vertexProgram ? KernelEmitter::Vertex(*vertexProgram, varyings, mesh).Run().words : RasterVertex(varyings);
     return {std::move(vertex), std::move(fragment.words), std::move(fragment.uniforms)};
 }
 
-KernelSpirv EmitKernelSpirv(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat, std::uint32_t storage, bool compute) {
+KernelSpirv EmitKernelSpirv(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat, std::uint32_t storage, bool compute,
+                            std::uint32_t native) {
     KernelEmitter e(graph, inputFormats, outputFormat);
-    e.m_storage = storage, e.m_compute = compute;
+    e.m_storage = storage, e.m_compute = compute, e.m_native = native;
     return e.Run();
 }
 

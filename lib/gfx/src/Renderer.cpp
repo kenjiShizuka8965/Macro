@@ -126,6 +126,17 @@ FrameStats Renderer::EndFrame() {
             stats.skipped = true;
             return stats;
         }
+        // Filtered textures have no heap copy on backends with native textures: programs read them, nothing else.
+        for (std::size_t j = 0; j < n.inputs.size(); ++j) {
+            const FrameNode& in = m->frame.Nodes()[n.inputs[j]];
+            if (in.kind != NodeKind::Texture || in.textureMode != TextureMode::Filtered) { continue; }
+            const bool program = n.kind == NodeKind::Kernel || n.kind == NodeKind::Compute || (n.kind == NodeKind::Raster && n.program);
+            if (!program || (n.hasBase && j + 1 == n.inputs.size())) {
+                std::fprintf(stderr, "[gfx] frame skipped: '%s' reads the Filtered texture '%s' other than as a program input\n", n.name.c_str(), in.history.c_str());
+                stats.skipped = true;
+                return stats;
+            }
+        }
         // storage ops: kernels and compute steps only (raster programs: later), on backends that have them
         const bool memoryOps = ((n.kernel.OpKinds() | n.vertexProgram.OpKinds()) & 2u) != 0;
         const bool storageNode = n.kind == NodeKind::Storage || n.kind == NodeKind::Compute || memoryOps;

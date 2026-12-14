@@ -224,6 +224,26 @@ private:
     std::unordered_map<std::uint64_t, VkPipeline> m_programs;
     std::map<std::uint64_t, Target> m_targets;
     std::map<std::string, Target> m_depthTargets; ///< mesh passes' depth buffers, by name and size
+
+    // Native textures (TextureMode::Filtered): images with mipmaps in set 1 (an array of kNativeTextureSlots sampled
+    // images + one trilinear clamp sampler), indexed by HeapTexture::offset. Unused slots hold a 1x1 image.
+    struct NativeTexture {
+        Target t;
+        ImageDesc desc{};
+        std::uint32_t levels = 1;
+    };
+    bool m_nativeSupported = false;
+    std::vector<NativeTexture> m_native;
+    NativeTexture m_nativeDummy;
+    bool m_nativeDummyReady = false; // in SHADER_READ_ONLY layout
+    VkDescriptorSetLayout m_textureSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSet m_textureSet = VK_NULL_HANDLE;
+    VkSampler m_sampler = VK_NULL_HANDLE;
+    bool CreateNative(std::uint32_t index, const ImageDesc& desc);
+    void WriteNativeDescriptor(std::uint32_t index, VkImageView view);
+    void RecordNativeUpload(VkBuffer upload, VkDeviceSize offset, const NativeTexture& t);
+    void LevelBarrier(VkImage image, std::uint32_t level, std::uint32_t count, VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 srcStage,
+                      VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess);
 };
 
 // ---------------------------------------------------------------------------------------------- setup
@@ -399,6 +419,16 @@ bool VulkanBackend::CreateDevice(std::string& error) {
     f13.synchronization2 = VK_TRUE;
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     features.pNext = &f13;
+    { // native textures (TextureMode::Filtered) need an array of sampled images indexed per draw
+        VkPhysicalDeviceFeatures2 have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        m_api.vkGetPhysicalDeviceFeatures2(m_physical, &have);
+        const VkPhysicalDeviceLimits& l = m_props.limits;
+        const char* off = std::getenv("MACRO_GFX_NATIVE_TEXTURES"); // "0": Exact everywhere (A/B comparisons)
+        m_nativeSupported = have.features.shaderSampledImageArrayDynamicIndexing && l.maxPerStageDescriptorSampledImages >= kNativeTextureSlots &&
+                            l.maxDescriptorSetSampledImages >= kNativeTextureSlots && !(off && off[0] == '0');
+        features.features.shaderSampledImageArrayDynamicIndexing = m_nativeSupported ? VK_TRUE : VK_FALSE;
+        m_heapState.nativeTextures = m_nativeSupported;
+    }
     VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     info.pNext = &features;
     info.queueCreateInfoCount = 1;
@@ -418,24 +448,49 @@ bool VulkanBackend::CreateShared(std::string& error) {
     setInfo.bindingCount = 1;
     setInfo.pBindings = &binding;
     if (m_api.vkCreateDescriptorSetLayout(m_device, &setInfo, nullptr, &m_setLayout) != VK_SUCCESS) { error = "descriptor set layout failed"; return false; }
+    if (m_nativeSupported) { // set 1: the native textures and their sampler (trilinear, clamped: as SampleUV clamps)
+        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+        si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        si.maxLod = VK_LOD_CLAMP_NONE;
+        if (m_api.vkCreateSampler(m_device, &si, nullptr, &m_sampler) != VK_SUCCESS) { error = "sampler failed"; return false; }
+        const VkDescriptorSetLayoutBinding tb[2] = {{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kNativeTextureSlots, kAllStages, nullptr},
+                                                    {1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, kAllStages, &m_sampler}};
+        VkDescriptorSetLayoutCreateInfo ti{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        ti.bindingCount = 2;
+        ti.pBindings = tb;
+        if (m_api.vkCreateDescriptorSetLayout(m_device, &ti, nullptr, &m_textureSetLayout) != VK_SUCCESS) { error = "texture set layout failed"; return false; }
+    }
+    const VkDescriptorSetLayout setLayouts[2] = {m_setLayout, m_textureSetLayout};
     VkPushConstantRange root{kAllStages, 0, 4};
     VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    layoutInfo.setLayoutCount = 1;
-    layoutInfo.pSetLayouts = &m_setLayout;
+    layoutInfo.setLayoutCount = m_nativeSupported ? 2 : 1;
+    layoutInfo.pSetLayouts = setLayouts;
     layoutInfo.pushConstantRangeCount = 1;
     layoutInfo.pPushConstantRanges = &root;
     if (m_api.vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &m_layout) != VK_SUCCESS) { error = "pipeline layout failed"; return false; }
-    VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1};
+    const VkDescriptorPoolSize poolSizes[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kNativeTextureSlots},
+                                               {VK_DESCRIPTOR_TYPE_SAMPLER, 1}};
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    poolInfo.maxSets = 1;
-    poolInfo.poolSizeCount = 1;
-    poolInfo.pPoolSizes = &poolSize;
+    poolInfo.maxSets = m_nativeSupported ? 2 : 1;
+    poolInfo.poolSizeCount = m_nativeSupported ? 3 : 1;
+    poolInfo.pPoolSizes = poolSizes;
     if (m_api.vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &m_pool) != VK_SUCCESS) { error = "descriptor pool failed"; return false; }
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     alloc.descriptorPool = m_pool;
     alloc.descriptorSetCount = 1;
     alloc.pSetLayouts = &m_setLayout;
     if (m_api.vkAllocateDescriptorSets(m_device, &alloc, &m_set) != VK_SUCCESS) { error = "descriptor set allocation failed"; return false; }
+    if (m_nativeSupported) {
+        alloc.pSetLayouts = &m_textureSetLayout;
+        if (m_api.vkAllocateDescriptorSets(m_device, &alloc, &m_textureSet) != VK_SUCCESS) { error = "texture set allocation failed"; return false; }
+        VkImageCreateInfo di{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; // every slot starts as a 1x1 image (all must be valid)
+        di.imageType = VK_IMAGE_TYPE_2D, di.format = VK_FORMAT_R8G8B8A8_UNORM, di.extent = {1, 1, 1}, di.mipLevels = 1, di.arrayLayers = 1;
+        di.samples = VK_SAMPLE_COUNT_1_BIT, di.tiling = VK_IMAGE_TILING_OPTIMAL, di.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (!CreateTarget(di, VK_IMAGE_ASPECT_COLOR_BIT, m_nativeDummy.t)) { error = "texture placeholder failed"; return false; }
+        for (std::uint32_t i = 0; i < kNativeTextureSlots; ++i) { WriteNativeDescriptor(i, m_nativeDummy.t.view); }
+    }
 
     for (FrameSlot& slot : m_slots) {
         VkCommandPoolCreateInfo poolCreate{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -505,6 +560,13 @@ void VulkanBackend::Destroy() {
         if (m_pipelineCache) { m_api.vkDestroyPipelineCache(m_device, m_pipelineCache, nullptr); }
         m_api.vkDestroyShaderModule(m_device, m_rasterVs, nullptr);
         m_api.vkDestroyShaderModule(m_device, m_rasterFs, nullptr);
+        auto destroyNative = [&](NativeTexture& n) {
+            if (n.t.image) { m_api.vkDestroyImageView(m_device, n.t.view, nullptr), m_api.vkDestroyImage(m_device, n.t.image, nullptr), m_api.vkFreeMemory(m_device, n.t.memory, nullptr); }
+        };
+        destroyNative(m_nativeDummy);
+        for (NativeTexture& n : m_native) { destroyNative(n); }
+        if (m_sampler) { m_api.vkDestroySampler(m_device, m_sampler, nullptr); }
+        if (m_textureSetLayout) { m_api.vkDestroyDescriptorSetLayout(m_device, m_textureSetLayout, nullptr); }
         m_api.vkDestroyDescriptorPool(m_device, m_pool, nullptr);
         m_api.vkDestroyPipelineLayout(m_device, m_layout, nullptr);
         m_api.vkDestroyDescriptorSetLayout(m_device, m_setLayout, nullptr);
@@ -585,6 +647,88 @@ bool VulkanBackend::CreateTarget(VkImageCreateInfo info, VkImageAspectFlags aspe
     return ok;
 }
 
+bool VulkanBackend::CreateNative(std::uint32_t index, const ImageDesc& desc) {
+    if (m_native.size() <= index) { m_native.resize(index + 1); }
+    NativeTexture& n = m_native[index];
+    if (n.t.image) { // resized or re-formatted (rare): the caller waited for the frames in flight
+        m_api.vkDestroyImageView(m_device, n.t.view, nullptr), m_api.vkDestroyImage(m_device, n.t.image, nullptr), m_api.vkFreeMemory(m_device, n.t.memory, nullptr);
+        n.t = {};
+    }
+    n.desc = desc;
+    n.levels = std::uint32_t(std::bit_width(std::max(desc.width, desc.height)));
+    VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = desc.format == Format::SRGBA8 ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM; // sRGB: decoded by the sampler
+    info.extent = {desc.width, desc.height, 1};
+    info.mipLevels = n.levels, info.arrayLayers = 1, info.samples = VK_SAMPLE_COUNT_1_BIT, info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if (!CreateTarget(info, VK_IMAGE_ASPECT_COLOR_BIT, n.t)) { return false; }
+    m_api.vkDestroyImageView(m_device, n.t.view, nullptr); // (CreateTarget's view has one level: remade for all of them)
+    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    view.image = n.t.image, view.viewType = VK_IMAGE_VIEW_TYPE_2D, view.format = info.format;
+    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, n.levels, 0, 1};
+    if (m_api.vkCreateImageView(m_device, &view, nullptr, &n.t.view) != VK_SUCCESS) {
+        n.t.view = VK_NULL_HANDLE;
+        m_api.vkDestroyImage(m_device, n.t.image, nullptr), m_api.vkFreeMemory(m_device, n.t.memory, nullptr);
+        n.t = {};
+        return false;
+    }
+    return true;
+}
+
+void VulkanBackend::WriteNativeDescriptor(std::uint32_t index, VkImageView view) {
+    VkDescriptorImageInfo image{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = m_textureSet, write.dstBinding = 0, write.dstArrayElement = index;
+    write.descriptorCount = 1, write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, write.pImageInfo = &image;
+    m_api.vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+}
+
+void VulkanBackend::LevelBarrier(VkImage image, std::uint32_t level, std::uint32_t count, VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 srcStage,
+                                 VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage, VkAccessFlags2 dstAccess) {
+    VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    b.srcStageMask = srcStage, b.srcAccessMask = srcAccess, b.dstStageMask = dstStage, b.dstAccessMask = dstAccess;
+    b.oldLayout = from, b.newLayout = to;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = image;
+    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, count, 0, 1};
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.imageMemoryBarrierCount = 1;
+    dep.pImageMemoryBarriers = &b;
+    m_api.vkCmdPipelineBarrier2(m_cmd, &dep);
+}
+
+/// Level 0 from the upload buffer, then each level a linear 2x2 blit of the one above (sRGB images: in linear light).
+void VulkanBackend::RecordNativeUpload(VkBuffer upload, VkDeviceSize offset, const NativeTexture& n) {
+    constexpr auto kAll = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    constexpr auto kTransfer = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    LevelBarrier(n.t.image, 0, n.levels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kAll, 0, kTransfer, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    VkBufferImageCopy region{};
+    region.bufferOffset = offset;
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {n.desc.width, n.desc.height, 1};
+    m_api.vkCmdCopyBufferToImage(m_cmd, upload, n.t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    std::int32_t w = std::int32_t(n.desc.width), h = std::int32_t(n.desc.height);
+    for (std::uint32_t l = 1; l < n.levels; ++l) {
+        LevelBarrier(n.t.image, l - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kTransfer, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                     kTransfer, VK_ACCESS_2_TRANSFER_READ_BIT);
+        const std::int32_t nw = std::max(w / 2, 1), nh = std::max(h / 2, 1);
+        VkImageBlit blit{};
+        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l - 1, 0, 1};
+        blit.srcOffsets[1] = {w, h, 1};
+        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1};
+        blit.dstOffsets[1] = {nw, nh, 1};
+        m_api.vkCmdBlitImage(m_cmd, n.t.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, n.t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+        w = nw, h = nh;
+    }
+    if (n.levels > 1) {
+        LevelBarrier(n.t.image, 0, n.levels - 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kTransfer,
+                     VK_ACCESS_2_TRANSFER_READ_BIT, kAll, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    }
+    LevelBarrier(n.t.image, n.levels - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kTransfer,
+                 VK_ACCESS_2_TRANSFER_WRITE_BIT, kAll, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
 Target& VulkanBackend::RasterTarget(const ImageDesc& d) {
     const std::uint64_t key = (std::uint64_t(d.width) << 32) | (std::uint64_t(d.height) << 8) | std::uint64_t(d.format);
     auto it = m_targets.find(key);
@@ -629,9 +773,11 @@ const ComputePipeline& VulkanBackend::Kernel(const Step& s, const Plan& plan) {
         inputs.push_back(plan.buffers[in].format);
         key = key * 31 + std::uint64_t(plan.buffers[in].format) + 1;
     }
+    const std::uint32_t native = NativeInputMask(m_heapState, plan, s, s.inputs.size() - s.storage);
+    key = key * 31 + native;
     auto it = m_kernels.find(key);
     if (it != m_kernels.end()) { return it->second; }
-    const KernelSpirv spirv = EmitKernelSpirv(s.kernel, inputs, s.desc.format, s.storage, s.kind == StepKind::Compute); // microseconds: no stutter
+    const KernelSpirv spirv = EmitKernelSpirv(s.kernel, inputs, s.desc.format, s.storage, s.kind == StepKind::Compute, native); // microseconds: no stutter
     VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     moduleInfo.codeSize = spirv.words.size() * 4;
     moduleInfo.pCode = spirv.words.data();
@@ -664,8 +810,10 @@ VkPipeline VulkanBackend::ProgramPipeline(const Step& s, const Plan& plan, const
         textures.push_back(plan.buffers[s.inputs[i]].format);
         key = key * 31 + std::uint64_t(textures.back()) + 1;
     }
+    const std::uint32_t native = NativeInputMask(m_heapState, plan, s, textures.size());
+    key = key * 31 + native;
     if (auto it = m_programs.find(key); it != m_programs.end()) { return it->second; }
-    const RasterSpirv spirv = EmitRasterSpirv(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh);
+    const RasterSpirv spirv = EmitRasterSpirv(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh, native);
     auto module = [&](const std::vector<std::uint32_t>& words) {
         VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         info.codeSize = words.size() * 4;
@@ -843,8 +991,19 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
             return;
         }
     }
-    std::vector<HeapCopy> uploadCopies;
-    WriteUploads(layout, static_cast<std::uint32_t*>(slot.upload.mapped), uploadCopies);
+    std::vector<HeapCopy> uploadCopies, textureCopies;
+    WriteUploads(layout, static_cast<std::uint32_t*>(slot.upload.mapped), uploadCopies, &textureCopies);
+    for (const HeapBulk& b : layout.bulk) { // native textures new or resized: images and descriptors before recording
+        if (b.texture == ~0u) { continue; }
+        if (b.texture < m_native.size() && m_native[b.texture].t.image && m_native[b.texture].desc == b.desc) { continue; }
+        FinishAll(); // no frame in flight may use the descriptor set while it is written
+        if (!CreateNative(b.texture, b.desc)) {
+            std::fprintf(stderr, "[vulkan] cannot allocate a %ux%u texture: frame skipped\n", b.desc.width, b.desc.height);
+            if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
+            return;
+        }
+        WriteNativeDescriptor(b.texture, m_native[b.texture].t.view);
+    }
     if (slot.readback.size < std::max<VkDeviceSize>(readBytes, 16)) {
         DestroyBuffer(slot.readback);
         if (!CreateBuffer(slot.readback, std::max<VkDeviceSize>(readBytes, 16), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
@@ -892,9 +1051,16 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         slot.retired.push_back(oldHeap);
     }
     for (const HeapCopy& c : uploadCopies) { Copy(slot.upload.buffer, heapAt(c.from), m_heap.buffer, heapAt(c.to), heapAt(c.words)); } // frame data, textures, meshes
+    if (m_nativeSupported && !m_nativeDummyReady) {
+        LevelBarrier(m_nativeDummy.t.image, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0,
+                     VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        m_nativeDummyReady = true;
+    }
+    for (const HeapCopy& c : textureCopies) { RecordNativeUpload(slot.upload.buffer, heapAt(c.from), m_native[c.to]); } // native textures + mipmaps
     Barrier();
-    m_api.vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_layout, 0, 1, &m_set, 0, nullptr);
-    m_api.vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_layout, 0, 1, &m_set, 0, nullptr);
+    const VkDescriptorSet sets[2] = {m_set, m_textureSet};
+    m_api.vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_layout, 0, m_nativeSupported ? 2 : 1, sets, 0, nullptr);
+    m_api.vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_layout, 0, m_nativeSupported ? 2 : 1, sets, 0, nullptr);
     std::vector<std::string> timedNames;
     std::uint32_t query = 0;
     std::vector<std::pair<std::size_t, std::uint32_t>> commits; // (step, pending offset): copied into histories at the end

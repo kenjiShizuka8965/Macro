@@ -251,7 +251,13 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
     for (const Step& s : plan.steps) {
         if (s.kind == StepKind::Texture) {
             HeapTexture& t = state.textures[s.history];
-            if (t.desc != s.desc) { t.offset = state.persistentEnd, t.desc = s.desc, t.loaded = false, state.persistentEnd += Align4(ImageWords(s.desc)); }
+            const bool native = NativeTextureSlot(state, plan, s.output) && (t.native || state.nativeCount < kNativeTextureSlots);
+            if (native && (!t.native || t.desc != s.desc)) { // a native texture: an index, no heap room (kept if it was one)
+                if (!t.native) { t.offset = state.nativeCount++; }
+                t.native = true, t.desc = s.desc, t.loaded = false;
+            } else if (!native && (t.native || t.desc != s.desc)) {
+                t.native = false, t.offset = state.persistentEnd, t.desc = s.desc, t.loaded = false, state.persistentEnd += Align4(ImageWords(s.desc));
+            }
         } else if (s.kind == StepKind::HistoryLoad || s.kind == StepKind::HistoryStore) {
             const ImageDesc d = s.kind == StepKind::HistoryLoad ? s.desc : plan.buffers[s.inputs[0]];
             HeapHistory& hi = state.histories[s.history];
@@ -321,6 +327,22 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
             if (t.loaded && t.version == node.version) { continue; } // already on the GPU: nothing crosses
             t.loaded = true, t.version = node.version;
             ++h.texturesUploaded;
+            if (t.native) { // level 0 as stored words (8-bit formats only); the backend makes the mipmaps
+                const std::uint32_t* words = node.texturePacked.data();
+                if (node.texturePacked.size() < pixels) {
+                    std::vector<std::uint32_t>& packed = h.owned.emplace_back(pixels, 0u);
+                    if (!node.texturePacked.empty()) { std::memcpy(packed.data(), node.texturePacked.data(), node.texturePacked.size() * 4); }
+                    else {
+                        std::vector<float> rgba(pixels * 4, 0.0f);
+                        std::copy_n(node.texture.begin(), std::min(node.texture.size(), rgba.size()), rgba.begin());
+                        PackPixels(s.desc.format, rgba.data(), pixels, packed.data());
+                    }
+                    words = packed.data();
+                }
+                h.bulk.push_back({words, std::uint32_t(pixels), 0u, t.offset, s.desc});
+                h.bulkWords += Align4(std::uint32_t(pixels));
+                continue;
+            }
             if (node.texturePacked.size() >= pixels && (s.desc.format == Format::RGBA8 || s.desc.format == Format::SRGBA8)) {
                 bulk(node.texturePacked.data(), std::uint32_t(pixels), t.offset); // stored as given, straight into its slot
                 continue;
@@ -480,8 +502,25 @@ bool RasterOnlyPresented(const Plan& plan, std::size_t i) {
 
 std::uint64_t UploadWords(const HeapFrame& h) { return h.staged.size() + h.bulkWords; }
 
-void WriteUploads(const HeapFrame& h, std::uint32_t* upload, std::vector<HeapCopy>& copies) {
+bool NativeTextureSlot(const HeapState& state, const Plan& plan, std::uint32_t slot) {
+    return state.nativeTextures && slot < plan.textureFiltered.size() && plan.textureFiltered[slot] &&
+           (plan.buffers[slot].format == Format::RGBA8 || plan.buffers[slot].format == Format::SRGBA8);
+}
+
+std::uint32_t NativeInputMask(const HeapState& state, const Plan& plan, const Step& s, std::size_t inputs) {
+    std::uint32_t mask = 0;
+    for (std::size_t i = 0; i < inputs && i < s.inputs.size() && i < 32; ++i) { // as laid out (LayoutHeapFrame decides)
+        const std::uint32_t slot = s.inputs[i];
+        if (slot >= plan.textureOf.size() || plan.textureOf[slot].empty()) { continue; }
+        const auto it = state.textures.find(plan.textureOf[slot]);
+        if (it != state.textures.end() && it->second.native) { mask |= 1u << i; }
+    }
+    return mask;
+}
+
+void WriteUploads(const HeapFrame& h, std::uint32_t* upload, std::vector<HeapCopy>& copies, std::vector<HeapCopy>* textures) {
     copies.clear();
+    if (textures) { textures->clear(); }
     if (!h.staged.empty()) {
         std::memcpy(upload, h.staged.data(), h.staged.size() * 4);
         copies.push_back({0, h.frameBase, std::uint32_t(h.staged.size())});
@@ -489,13 +528,15 @@ void WriteUploads(const HeapFrame& h, std::uint32_t* upload, std::vector<HeapCop
     std::uint32_t at = std::uint32_t(h.staged.size());
     for (const HeapBulk& b : h.bulk) {
         std::memcpy(upload + at, b.src, std::size_t(b.words) * 4);
-        copies.push_back({at, b.to, b.words});
+        if (b.texture == ~0u) { copies.push_back({at, b.to, b.words}); }
+        else if (textures) { textures->push_back({at, b.texture, b.words}); }
         at += Align4(b.words);
     }
 }
 
 void InlineBulk(HeapFrame& h) {
     for (const HeapBulk& b : h.bulk) {
+        if (b.texture != ~0u) { continue; } // (native textures: not on backends that inline)
         const std::uint32_t at = std::uint32_t(h.staged.size());
         h.staged.resize(at + Align4(b.words), 0u);
         std::memcpy(h.staged.data() + at, b.src, std::size_t(b.words) * 4);

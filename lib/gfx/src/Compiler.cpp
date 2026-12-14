@@ -360,6 +360,7 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
                 slot = static_cast<std::uint32_t>(plan.buffers.size());
                 plan.buffers.push_back(s.desc);
                 plan.textureOf.push_back(s.kind == StepKind::Texture ? s.history : std::string());
+                plan.textureFiltered.push_back(s.kind == StepKind::Texture && frame.Nodes()[s.node].textureMode == TextureMode::Filtered);
                 plan.storageOf.push_back(s.kind == StepKind::Storage ? s.history : std::string());
                 plan.historyOf.push_back(historyInPlace ? s.history : std::string());
             }

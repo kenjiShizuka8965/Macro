@@ -45,6 +45,8 @@ struct HeapHistory {
     bool valid = false;       // false: reads as zeros (first frame, size change)
 };
 inline constexpr std::uint32_t kHeapSinkWords = 4;
+/// Native textures a backend holds at most (the size of the shaders' texture array); later Filtered ones are Exact.
+inline constexpr std::uint32_t kNativeTextureSlots = 1024;
 /// A storage buffer (FrameBuilder::Storage) kept in the heap; its data is sent when the version changes.
 struct HeapStorage {
     std::uint32_t offset = 0, words = 0;
@@ -52,10 +54,11 @@ struct HeapStorage {
     bool loaded = false;
 };
 struct HeapTexture {
-    std::uint32_t offset = 0;
+    std::uint32_t offset = 0; // words; native textures: the backend's texture index
     ImageDesc desc{};
     std::uint64_t version = 0;
     bool loaded = false;
+    bool native = false;      // a native GPU texture (TextureMode::Filtered, HeapState::nativeTextures): no heap room
 };
 /// A mesh pass's mesh kept in the heap between frames (MeshDraw key != 0), re-sent only when its version changes.
 struct HeapMesh {
@@ -69,7 +72,12 @@ struct HeapCopy { std::uint32_t from = 0, to = 0, words = 0; }; // from: absolut
 /// Caller data that goes as it is into a persistent heap slot (texture words, kept mesh vertices / indices): the
 /// backend writes it straight into its upload buffer - no copy in `staged`, no room in the frame part of the heap.
 /// `src` is the caller's span, valid until the frame is executed.
-struct HeapBulk { const void* src = nullptr; std::uint32_t words = 0, to = 0; };
+struct HeapBulk {
+    const void* src = nullptr;
+    std::uint32_t words = 0, to = 0;
+    std::uint32_t texture = ~0u; ///< a native texture's index (then `to` is unused): its level-0 pixels, desc below
+    ImageDesc desc{};
+};
 
 /// What outlives a frame: owned by the backend.
 struct HeapState {
@@ -82,6 +90,8 @@ struct HeapState {
     /// Words used by histories, textures, kept meshes and storage buffers at the start of the heap. Words 0..3 are
     /// a sink: storage stores / atomics out of range go there (branch-free bounds checks; never read as data).
     std::uint32_t persistentEnd = kHeapSinkWords;
+    bool nativeTextures = false;         // the backend makes native textures for TextureMode::Filtered (set it at creation)
+    std::uint32_t nativeCount = 0;       // native texture indices handed out (never reused: textures rarely go)
 };
 
 struct HeapFrame {
@@ -93,6 +103,7 @@ struct HeapFrame {
     std::vector<HeapCopy> uploads;            ///< copies to make before the frame's steps (meshes)
     std::vector<HeapBulk> bulk;               ///< caller data for persistent slots, uploaded before the steps
     std::uint64_t bulkWords = 0;              ///< upload-buffer room for bulk: each piece rounded up to 4 words
+    std::vector<std::vector<std::uint32_t>> owned; ///< bulk data made here (a Filtered texture given as floats, packed)
     std::vector<std::uint32_t> staged;        ///< frame data, copied to the heap at `frameBase`
     std::uint32_t frameBase = 0;
     std::uint64_t heapBytes = 0;              ///< heap size this frame needs
@@ -119,7 +130,12 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
 /// Upload buffer contents: `staged` at word 0, then each bulk piece at a multiple of 4 words (UploadWords in all).
 /// `upload` receives the copies to make into the heap: (upload word, heap word, words), staged first.
 std::uint64_t UploadWords(const HeapFrame& h);
-void WriteUploads(const HeapFrame& h, std::uint32_t* upload, std::vector<HeapCopy>& copies);
+/// `textures`: native texture uploads as (upload word, texture index, words) - in the order of their HeapBulk.
+void WriteUploads(const HeapFrame& h, std::uint32_t* upload, std::vector<HeapCopy>& copies, std::vector<HeapCopy>* textures = nullptr);
+/// Plan slot `slot` may be a native texture on this backend (TextureMode::Filtered, 8-bit, nativeTextures on).
+bool NativeTextureSlot(const HeapState& state, const Plan& plan, std::uint32_t slot);
+/// Bit i: program input i (s.inputs[i]) is a native texture - what the emitters sample with the hardware.
+std::uint32_t NativeInputMask(const HeapState& state, const Plan& plan, const Step& s, std::size_t inputs);
 /// For backends that send only `staged`: moves the bulk pieces into it (as `uploads`; heapBytes grows to match).
 void InlineBulk(HeapFrame& h);
 

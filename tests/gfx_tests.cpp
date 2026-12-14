@@ -1756,7 +1756,56 @@ void TestSrgbTextures() {
     }
 }
 
+/// TextureMode::Filtered: on GPU backends a native texture (mipmaps, hardware sRGB + trilinear). Level 0 at texel
+/// centres reads what Exact reads; minified, the mipmaps average (a 1-texel checker becomes flat grey, not moire).
+void TestFilteredTextures() {
+    std::vector<std::uint32_t> grad(64 * 64), checker(64 * 64);
+    for (std::uint32_t y = 0; y < 64; ++y) {
+        for (std::uint32_t x = 0; x < 64; ++x) {
+            grad[y * 64 + x] = (x * 4) | ((y * 4) << 8) | (((x + y) * 2) << 16) | (255u << 24);
+            checker[y * 64 + x] = ((x ^ y) & 1) ? 0xffffffffu : 0xff000000u;
+        }
+    }
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+        if (backend == kGpu && r.BackendName() == "software") { continue; }
+        // 1. A kernel: texel centres, Exact and Filtered side by side (the kernel reads level 0).
+        FrameBuilder& f = r.BeginFrame();
+        const Image e = f.Texture("grad exact", {64, 64, Format::SRGBA8}, std::span<const std::uint32_t>(grad), 1);
+        const Image fl = f.Texture("grad filtered", {64, 64, Format::SRGBA8}, std::span<const std::uint32_t>(grad), 1, TextureMode::Filtered);
+        f.Readback(f.Kernel("read", {e, fl}, {64, 64, Format::RGBA32F}, [](KernelContext& k) {
+            const Expr uv = Combine(k.Pixel().x() * (1.0f / 64.0f), k.Pixel().y() * (1.0f / 64.0f), 0.0f, 0.0f); // (Pixel: centres)
+            return Abs(k.SampleUV(0, uv) - k.SampleUV(1, uv)) + Abs(k.Sample(0) - k.Sample(1));
+        }));
+        const FrameStats st = r.EndFrame();
+        float worst = 1;
+        if (const ImageData* d = r.Read({0}); d && !st.skipped) {
+            worst = 0;
+            for (float v : d->rgba) { worst = std::max(worst, v); }
+        }
+        // 2. Minified 4x in a raster program: a 16x16 quad over the 64x64 one-texel checker.
+        float mean = 0, spread = 1;
+        if (backend != Backend::Software) {
+            const std::vector<float> quad = {0, 0, 0, 0, 0, 0, 16, 0, 1, 0, 0, 0, 16, 16, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16, 1, 1, 0, 0, 0, 16, 0, 1, 0, 0};
+            FrameBuilder& g = r.BeginFrame();
+            const Image textures[] = {g.Texture("checker", {64, 64, Format::SRGBA8}, std::span<const std::uint32_t>(checker), 1, TextureMode::Filtered)};
+            g.Readback(g.Raster("mini", {16, 16, Format::RGBA32F}, quad, 1, textures, [](KernelContext& k) { return k.SampleUV(0, k.Varying(0)); },
+                                Blend::Opaque));
+            r.EndFrame();
+            if (const ImageData* d = r.Read({0}); d && d->rgba.size() == 16 * 16 * 4) {
+                float lo = 1, hi = 0;
+                for (std::size_t i = 0; i < d->rgba.size(); i += 4) { mean += d->rgba[i], lo = std::min(lo, d->rgba[i]), hi = std::max(hi, d->rgba[i]); }
+                mean /= 256.0f, spread = hi - lo;
+            }
+        }
+        std::printf("filtered textures (%s): level 0 vs exact worst %.2g; minified checker mean %.3f spread %.3f\n", r.BackendName().c_str(), worst, mean, spread);
+        CHECK(worst < 4e-3f); // hardware sRGB decode: within a fraction of an 8-bit step
+        if (backend != Backend::Software) { CHECK(std::fabs(mean - 0.5f) < 0.03f && spread < 0.06f); } // mipmapped: flat grey (linear 0.5)
+    }
+}
+
 int main() {
+    TestFilteredTextures();
     TestStorage();
     TestLoops();
     TestIntOps();

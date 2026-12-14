@@ -58,6 +58,14 @@ struct Sampler {
     Filter min = Filter::Linear;
 };
 
+/// How programs read a Texture.
+///   Exact: from the heap, filtered in the program - the same numbers on every backend (tests, data, effects).
+///   Filtered: a native GPU texture where the backend has them (Vulkan, Metal): mipmaps, hardware sRGB decode and
+///     trilinear filtering (SampleUV; in kernels and vertex programs from the full-size level). Fewer memory reads
+///     and no shimmer when minified, as in GL; results differ from Exact by filtering rounding. Only programs may
+///     read it (it has no heap copy). Other backends read it as Exact.
+enum class TextureMode : std::uint8_t { Exact, Filtered };
+
 using KernelFn = std::function<Expr(KernelContext&)>;
 
 /// What a vertex program returns for one corner: its position in target pixels (.xy) and the varyings the
@@ -137,6 +145,7 @@ struct FrameNode {
     std::span<const float> texture;      ///< Texture: the caller's pixels (not copied; read only if `version` is new)
     std::span<const std::uint32_t> texturePacked; ///< Texture alternative for RGBA8 / SRGBA8: one word per pixel (r in the low byte)
     std::uint64_t version = 0;           ///< Texture: content version
+    TextureMode textureMode = TextureMode::Exact; ///< Texture: how programs read it
     std::vector<Vertex> vertices;        ///< Raster: triangle list
     // Raster with a fragment program (`program` true): `kernel` is the program, `vertexData` the triangle list
     // (per vertex: x, y, then `varyings` float4s), inputs = the program's textures, then `base` if any.
@@ -191,11 +200,11 @@ public:
     /// A texture kept on the GPU between frames (sprite atlases, fonts, level art): its pixels cross to the GPU only
     /// the first time and whenever `version` changes - bump it after editing them. `rgba` is not copied: keep it
     /// valid until EndFrame. Kernels and rasters read it in place (no per-frame copy).
-    Image Texture(std::string_view name, ImageDesc desc, std::span<const float> rgba, std::uint64_t version = 0);
+    Image Texture(std::string_view name, ImageDesc desc, std::span<const float> rgba, std::uint64_t version = 0, TextureMode mode = TextureMode::Exact);
     /// The same for 8-bit textures (desc.format RGBA8 or SRGBA8) given as they are stored: one word per pixel, red in
     /// the low byte (SRGBA8: sRGB-encoded colour). GPU backends copy the words as they are - no float copy, no
     /// re-encoding: a quarter of the memory of `rgba` while it is uploaded.
-    Image Texture(std::string_view name, ImageDesc desc, std::span<const std::uint32_t> packed, std::uint64_t version = 0);
+    Image Texture(std::string_view name, ImageDesc desc, std::span<const std::uint32_t> packed, std::uint64_t version = 0, TextureMode mode = TextureMode::Exact);
     Image Kernel(std::string_view name, std::initializer_list<Image> inputs, ImageDesc out, const KernelFn& fn) {
         return Kernel(name, std::span<const Image>(inputs.begin(), inputs.size()), out, fn);
     }

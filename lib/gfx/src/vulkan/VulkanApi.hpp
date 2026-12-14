@@ -82,6 +82,8 @@ namespace macro::gfx::vk {
     X(vkGetQueryPoolResults)          \
     X(vkCmdCopyBufferToImage)         \
     X(vkCmdBlitImage)                 \
+    X(vkCreateSampler)                \
+    X(vkDestroySampler)               \
     X(vkCmdClearColorImage)           \
     X(vkCreateSemaphore)              \
     X(vkCreatePipelineCache)          \

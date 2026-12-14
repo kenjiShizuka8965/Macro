@@ -38,7 +38,7 @@ Image FrameBuilder::Upload(std::string_view name, ImageDesc desc, std::span<cons
     return {Push(std::move(n)), desc};
 }
 
-Image FrameBuilder::Texture(std::string_view name, ImageDesc desc, std::span<const float> rgba, std::uint64_t version) {
+Image FrameBuilder::Texture(std::string_view name, ImageDesc desc, std::span<const float> rgba, std::uint64_t version, TextureMode mode) {
     FrameNode n;
     n.kind = NodeKind::Texture;
     n.name = "texture:" + std::string(name);
@@ -46,10 +46,11 @@ Image FrameBuilder::Texture(std::string_view name, ImageDesc desc, std::span<con
     n.desc = desc;
     n.texture = rgba;
     n.version = version;
+    n.textureMode = mode;
     return {Push(std::move(n)), desc};
 }
 
-Image FrameBuilder::Texture(std::string_view name, ImageDesc desc, std::span<const std::uint32_t> packed, std::uint64_t version) {
+Image FrameBuilder::Texture(std::string_view name, ImageDesc desc, std::span<const std::uint32_t> packed, std::uint64_t version, TextureMode mode) {
     FrameNode n;
     n.kind = NodeKind::Texture;
     n.name = "texture:" + std::string(name);
@@ -57,6 +58,7 @@ Image FrameBuilder::Texture(std::string_view name, ImageDesc desc, std::span<con
     n.desc = desc;
     n.texturePacked = packed;
     n.version = version;
+    n.textureMode = mode;
     return {Push(std::move(n)), desc};
 }
 
@@ -328,7 +330,7 @@ std::uint64_t FrameShape(const FrameBuilder& frame) {
     std::uint64_t h = 0xcbf29ce484222325ull;
     for (const FrameNode& n : frame.Nodes()) {
         h = Mix(h, static_cast<std::uint64_t>(n.kind) | (std::uint64_t(n.blend) << 8) | (std::uint64_t(n.sampler.mag) << 16) |
-                       (std::uint64_t(n.sampler.min) << 24));
+                       (std::uint64_t(n.sampler.min) << 24) | (std::uint64_t(n.textureMode) << 32));
         h = HashDesc(h, n.desc);
         h = HashText(h, n.history);
         for (std::uint32_t i : n.inputs) { h = Mix(h, i); }
