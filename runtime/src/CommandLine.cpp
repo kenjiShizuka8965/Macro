@@ -24,7 +24,7 @@ bool ParseInt(std::string_view text, long long low, long long high, long long& o
 constexpr std::string_view kOptions[] = {
     "--help", "--size", "--width", "--height", "--fullscreen", "--windowed", "--renderer", "--vsync", "--no-vsync", "--terminal",
     "--profile", "--max-fps", "--threads", "--threads-for", "--calibrate-threads", "--physics-threads", "--single-threaded",
-    "--render-thread", "--no-render-thread", "--hz", "--time-scale", "--seed", "--game", "--dir", "--frames", "--headless",
+    "--render-thread", "--no-render-thread", "--hz", "--time-scale", "--seed", "--game", "--dir", "--frames", "--bench", "--headless",
     "--no-hot-reload", "--portable", "--verbose", "--quiet", "--log-level", "--set", "--record", "--replay"};
 
 std::size_t EditDistance(std::string_view a, std::string_view b) {
@@ -188,6 +188,9 @@ CommandLineResult ParseCommandLine(int argc, const char* const* argv, EngineConf
         } else if (arg == "--frames") {
             if (!take() || !ParseInt(value, 1, 100000000, n)) { return fail("--frames: expected a frame count (1 .. 100000000)"); }
             config.maxFrames = n;
+        } else if (arg == "--bench") {
+            if (!take() || value.empty()) { return fail("--bench needs a file for the report"); }
+            config.benchFile = std::string(value);
         } else if (arg == "--headless") {
             config.headless = true;
         } else if (arg == "--no-hot-reload") {
@@ -238,6 +241,8 @@ std::string CommandLineHelp(std::string_view program) {
                   "  --seed N              master random seed (default: time based)\n"
                   "  --headless            no window, renderer, audio or input\n"
                   "  --frames N            quit after N frames (tests, leak checks)\n"
+                  "  --bench FILE          at exit write frame-time percentiles + per-system costs as JSON\n"
+                  "                        (use with --frames and --no-vsync; tools/dev/bench.sh compares runs)\n"
                   "  --physics-threads N   physics solver threads: 1 (default), 0 = all, N (only for big worlds)\n"
                   "Game\n"
                   "  --game NAME           game module to load (default: the one this program was built for)\n"

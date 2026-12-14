@@ -63,6 +63,9 @@ struct EngineConfig {
     bool fullscreen = false;         ///< start fullscreen (F11 / FullscreenRequestEvent toggle at run time)
     bool headless = false;
     long long maxFrames = 0;  ///< quit after this many frames, 0 = run until closed (--frames; tests, leak checks)
+    /// Benchmark report (--bench FILE): at exit, frame-time percentiles and the per-sample costs of the last frames
+    /// (the first 60 skipped as warm-up) as JSON, for tools/dev/bench.sh and regression checks.
+    std::string benchFile;
     float fixedHz = 120.0f;
     int maxFixedStepsPerFrame = 8;   ///< spiral-of-death guard
     float timeScale = 1.0f;

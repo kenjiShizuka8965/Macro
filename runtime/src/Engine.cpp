@@ -1,10 +1,12 @@
 #include "macro/runtime/Engine.hpp"
 #include "macro/core/Cpu.hpp"
+#include "macro/core/Format.hpp"
 #include "macro/runtime/UserFolders.hpp"
 #include "PowerSampler.hpp"
 #include "ThreadCalibrator.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <thread>
 #include "macro/core/Components.hpp"
@@ -185,9 +187,30 @@ bool Engine::Initialize() {
     return true;
 }
 
+void Engine::WriteBenchReport() {
+    const std::size_t recorded = std::min<std::size_t>(std::size_t(m_time.frame), FrameProfiler::kFrames);
+    const std::size_t count = recorded > 120 ? std::min(recorded, std::size_t(m_time.frame) - 60) : recorded; // skip warm-up
+    const FrameProfiler::Summary s = m_profiler.Summarize(count);
+    std::string json = Format("{{\"app\":\"{}\",\"simd\":\"{}\",\"frames\":{},\"avg_ms\":{:.4f},\"p50_ms\":{:.4f},\"p99_ms\":{:.4f},\"p999_ms\":{:.4f},\"max_ms\":{:.4f},\"cpu_avg_ms\":{:.4f},\"rows\":[",
+                              m_config.appName, SimdName(ChosenSimd()), s.frames, s.averageMs, s.p50Ms, s.p99Ms, s.p999Ms, s.maxMs, s.cpuAverageMs);
+    for (std::size_t i = 0; i < s.rows.size(); ++i) {
+        std::string name;
+        for (char c : s.rows[i].name) { if (c != '"' && c != '\\') { name += c; } }
+        json += Format("{}{{\"name\":\"{}\",\"avg\":{:.4f},\"max\":{:.4f}}}", i ? "," : "", name, s.rows[i].average, s.rows[i].max);
+    }
+    json += "]}\n";
+    if (std::FILE* f = std::fopen(m_config.benchFile.c_str(), "wb")) {
+        std::fwrite(json.data(), 1, json.size(), f), std::fclose(f);
+        m_logger.Info("Engine", "Benchmark: {} frames, avg {:.2f} ms, p99 {:.2f} ms, max {:.2f} ms -> {}", s.frames, s.averageMs, s.p99Ms, s.maxMs, m_config.benchFile);
+    } else {
+        m_logger.Error("Engine", "--bench: cannot write {}", m_config.benchFile);
+    }
+}
+
 void Engine::Shutdown() {
     // Also runs after a failed Initialize(): modules that did initialise are shut down in reverse order.
     if (!m_initialized && m_moduleOwners.empty()) { return; }
+    if (!m_config.benchFile.empty()) { WriteBenchReport(); }
     if (m_settings.Dirty()) { m_files.WriteText(Uri(kSettingsFile), m_settings.Save()); }
     m_game.Unload(m_ctx, false);
     for (std::size_t i = m_moduleOwners.size(); i-- > 0;) {

@@ -24,6 +24,7 @@ public:
     void SetJobSystem(std::unique_ptr<IJobSystem> jobs);
     bool Initialize();
     void Shutdown();
+    void WriteBenchReport(); ///< --bench FILE (EngineConfig::benchFile)
 
     /// Runs until quit (uses emscripten_set_main_loop on Web).
     void Run();
