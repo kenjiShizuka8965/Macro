@@ -188,12 +188,7 @@ USAGE = [
     ("helmet-gfx", "model_viewer", ["{m}/DamagedHelmet/glTF-Binary/DamagedHelmet.glb", "--renderer", "gfx"], 600),
     ("sponza-gl", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gl"], 300),
     ("sponza-gfx", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx"], 300),
-    # experiments (14 Dec): what makes gfx's lit pass slow - each removes one part of the lit program
-    ("sponza-gfx-notex", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=notex"], 300),
-    ("sponza-gfx-noshadow", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=noshadow"], 300),
-    ("sponza-gfx-nolights", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=nolights"], 300),
-    ("sponza-gfx-flat", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=flat"], 300),
-    ("sponza-gfx-onepass", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=onepass"], 300),
+    # gfx vs GL at a small size (fill vs per-vertex cost)
     ("sponza-gfx-small", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "--size", "320x180"], 300),
     ("sponza-gl-small", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gl", "--size", "320x180"], 300),
     ("morph-gfx", "model_viewer", ["{m}/MorphPrimitivesTest/glTF-Binary/MorphPrimitivesTest.glb", "--renderer", "gfx"], 300),
