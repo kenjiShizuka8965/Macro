@@ -146,6 +146,43 @@ static void TestJson() {
 }
 
 // glTF: a hand-built file (data URI buffer): hierarchy, sparse accessor, skin, animation; the same as GLB.
+/// KHR_texture_transform (baked into the UVs) and KHR_lights_punctual (Model::lights, Node::light).
+static void TestGltfExtensions() {
+    const float pos[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    const float uv[6] = {0, 0, 1, 0, 0, 1};
+    std::vector<std::uint8_t> buf(60);
+    std::memcpy(buf.data(), pos, 36), std::memcpy(buf.data() + 36, uv, 24);
+    static const char* kB64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string b64;
+    for (std::size_t i = 0; i < buf.size(); i += 3) { // 60 bytes: no padding
+        const std::uint32_t v = (std::uint32_t(buf[i]) << 16) | (std::uint32_t(buf[i + 1]) << 8) | buf[i + 2];
+        b64 += kB64[(v >> 18) & 63], b64 += kB64[(v >> 12) & 63], b64 += kB64[(v >> 6) & 63], b64 += kB64[v & 63];
+    }
+    const std::string text = R"({"asset":{"version":"2.0"},"extensionsRequired":["KHR_texture_transform","KHR_lights_punctual"],
+ "extensions":{"KHR_lights_punctual":{"lights":[{"type":"spot","color":[1,0.5,0],"intensity":20,"spot":{"outerConeAngle":0.5}}]}},
+ "scene":0,"scenes":[{"nodes":[0,1]}],
+ "nodes":[{"mesh":0},{"translation":[0,2,0],"extensions":{"KHR_lights_punctual":{"light":0}}}],
+ "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0.5,0],"rotation":1.5707963,"scale":[2,2]}}}}}],
+ "textures":[{"source":0}],"images":[{"uri":"t.png"}],
+ "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0}]}],
+ "buffers":[{"byteLength":60,"uri":"data:application/octet-stream;base64,)" + b64 + R"("}],
+ "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24}],
+ "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}]})";
+    gltf::Model m;
+    std::string error;
+    const bool ok = gltf::Load({reinterpret_cast<const std::byte*>(text.data()), text.size()}, [](std::string_view) { return std::optional<ByteBuffer>(ByteBuffer(4)); }, m, &error);
+    CHECK(ok && error.empty());
+    if (!ok) { std::printf("gltf extensions: %s\n", error.c_str()); return; }
+    // uv' = T * R * S * uv: (1, 0) -> scale (2, 0) -> rotate 90 degrees (0, -2) -> offset (0.5, -2)
+    const auto& t = m.meshes[0].primitives[0].uv0;
+    CHECK(t.size() == 3 && std::fabs(t[0].x - 0.5f) < 1e-5f && std::fabs(t[0].y) < 1e-5f);
+    CHECK(t.size() == 3 && std::fabs(t[1].x - 0.5f) < 1e-5f && std::fabs(t[1].y + 2.0f) < 1e-5f);
+    CHECK(t.size() == 3 && std::fabs(t[2].x - 2.5f) < 1e-5f && std::fabs(t[2].y) < 1e-5f);
+    CHECK(m.lights.size() == 1 && m.lights[0].type == gltf::Light::Type::Spot && m.lights[0].intensity == 20.0f && m.lights[0].outerCone == 0.5f);
+    CHECK(m.nodes.size() == 2 && m.nodes[1].light == 0 && m.nodes[0].light == -1);
+    std::printf("gltf extensions: texture transform baked, %zu light\n", m.lights.size());
+}
+
 static void TestGltf() {
     // Buffer: 3 positions (36 B), 3 u16 indices (6 B + 2 pad), sparse: 1 u16 index (2 B + 2 pad) + 1 vec3 (12 B),
     // animation: 2 times (8 B) + 2 vec3 (24 B), inverse bind: 1 mat4 (64 B).
@@ -1026,6 +1063,7 @@ int main() {
     TestSubtitles();
     TestJson();
     TestGltf();
+    TestGltfExtensions();
     // ECS
     World world;
     Entity a = world.Create();

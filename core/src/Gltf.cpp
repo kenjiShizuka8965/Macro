@@ -314,6 +314,13 @@ struct Loader {
         t.texture = j["index"].Int(-1);
         t.uvSet = j["texCoord"].Int(0);
         t.scale = j[scaleKey].Float(1.0);
+        if (const Json& x = j["extensions"]["KHR_texture_transform"]; !x.IsNull()) {
+            t.transformed = true;
+            if (const Json& o = x["offset"]; o.Size() == 2) { t.offset = {o[0].Float(), o[1].Float()}; }
+            if (const Json& s = x["scale"]; s.Size() == 2) { t.uvScale = {s[0].Float(), s[1].Float()}; }
+            t.rotation = x["rotation"].Float(0.0);
+            if (x.Has("texCoord")) { t.uvSet = x["texCoord"].Int(t.uvSet); }
+        }
         return t;
     }
 
@@ -399,6 +406,8 @@ struct Loader {
             Node& n = model.nodes[i];
             n.name = jn["name"].String();
             n.mesh = jn["mesh"].Int(-1), n.skin = jn["skin"].Int(-1), n.camera = jn["camera"].Int(-1);
+            n.light = jn["extensions"]["KHR_lights_punctual"]["light"].Int(-1);
+            if (n.light >= int(model.lights.size())) { n.light = -1, Warn("a node refers to a missing light"); }
             for (const Json& w : jn["weights"].Items()) { n.weights.push_back(w.Float()); }
             if (n.mesh >= int(model.meshes.size()) || n.skin >= int(doc["skins"].Size()) || n.camera >= int(doc["cameras"].Size())) {
                 return Fail("node " + std::to_string(i) + " refers to a missing mesh, skin or camera");
@@ -564,7 +573,8 @@ struct Loader {
         const std::string_view version = asset["version"].String("");
         if (!version.starts_with("2.")) { return Fail("not glTF 2.x (version '" + std::string(version) + "')"); }
         model.generator = asset["generator"].String();
-        static constexpr std::string_view kSupported[] = {"KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit"};
+        static constexpr std::string_view kSupported[] = {"KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
+                                                          "KHR_lights_punctual", "KHR_texture_transform"};
         for (const Json& e : doc["extensionsRequired"].Items()) {
             if (std::find(std::begin(kSupported), std::end(kSupported), e.String()) == std::end(kSupported)) {
                 return Fail("requires the unsupported extension " + e.String());
@@ -590,7 +600,53 @@ struct Loader {
         for (const Texture& t : model.textures) {
             if (t.image >= int(model.images.size()) || t.sampler >= int(model.samplers.size())) { return Fail("a texture refers to a missing image or sampler"); }
         }
-        return Nodes() && Skins() && Cameras() && Animations() && error.empty();
+        BakeTextureTransforms();
+        return Lights() && Nodes() && Skins() && Cameras() && Animations() && error.empty();
+    }
+
+    /// KHR_texture_transform, baked into each primitive's UVs: per UV set, the transform of the material's textures
+    /// on that set (the base colour's when they differ: the renderers have one UV per set, not one per texture).
+    void BakeTextureTransforms() {
+        for (Mesh& mesh : model.meshes) {
+            for (Primitive& p : mesh.primitives) {
+                if (p.material < 0 || std::size_t(p.material) >= model.materials.size()) { continue; }
+                const Material& m = model.materials[std::size_t(p.material)];
+                for (int set = 0; set < 2; ++set) {
+                    const TextureRef* chosen = nullptr;
+                    bool differ = false;
+                    for (const TextureRef* t : {&m.baseColorTexture, &m.metallicRoughnessTexture, &m.normalTexture, &m.occlusionTexture, &m.emissiveTexture}) {
+                        if (t->texture < 0 || t->uvSet != set) { continue; }
+                        if (!chosen) { chosen = t; continue; }
+                        differ |= t->transformed != chosen->transformed || t->offset.x != chosen->offset.x || t->offset.y != chosen->offset.y ||
+                                  t->uvScale.x != chosen->uvScale.x || t->uvScale.y != chosen->uvScale.y || t->rotation != chosen->rotation;
+                    }
+                    if (!chosen || !chosen->transformed) { continue; }
+                    if (differ) { Warn("material " + m.name + ": textures with different KHR_texture_transform on one UV set (the base colour's is used)"); }
+                    std::vector<Vec2>& uv = set == 0 ? p.uv0 : p.uv1;
+                    const float c = std::cos(chosen->rotation), s = std::sin(chosen->rotation);
+                    for (Vec2& t : uv) {
+                        const float u = t.x * chosen->uvScale.x, v = t.y * chosen->uvScale.y;
+                        t = {c * u + s * v + chosen->offset.x, -s * u + c * v + chosen->offset.y};
+                    }
+                }
+            }
+        }
+    }
+
+    bool Lights() {
+        for (const Json& jl : doc["extensions"]["KHR_lights_punctual"]["lights"].Items()) {
+            Light l;
+            l.name = jl["name"].String();
+            const std::string_view type = jl["type"].String("point");
+            l.type = type == "directional" ? Light::Type::Directional : type == "spot" ? Light::Type::Spot : Light::Type::Point;
+            if (const Json& c = jl["color"]; c.Size() == 3) { l.color = {c[0].Float(), c[1].Float(), c[2].Float()}; }
+            l.intensity = jl["intensity"].Float(1.0);
+            l.range = jl["range"].Float(0.0);
+            l.innerCone = jl["spot"]["innerConeAngle"].Float(0.0);
+            l.outerCone = jl["spot"]["outerConeAngle"].Float(0.7853982);
+            model.lights.push_back(std::move(l));
+        }
+        return true;
     }
 };
 

@@ -6,8 +6,8 @@
 // KHR_materials_emissive_strength), images (embedded, data: URIs, external files), samplers, node hierarchy (TRS or
 // matrix), cameras, skins, animations (LINEAR / STEP / CUBICSPLINE on translation, rotation, scale, morph weights).
 // Morph targets (blendshapes): POSITION / NORMAL deltas per target, names from mesh.extras.targetNames, weights
-// on nodes (animated by "weights" channels). Not supported (reported in `warnings`): Draco / meshopt compression,
-// TANGENT deltas, other extensions.
+// on nodes (animated by "weights" channels). KHR_lights_punctual (Model::lights, Node::light), KHR_texture_transform
+// (baked into UVs). Not supported (reported in `warnings`): Draco / meshopt compression, TANGENT deltas, other extensions.
 //
 //   auto bytes = files.ReadBytes(Uri("game://models/car.glb"));
 //   gltf::Model model;
@@ -74,6 +74,11 @@ struct Texture {
 struct TextureRef {
     int texture = -1, uvSet = 0;
     float scale = 1.0f; ///< normal scale or occlusion strength
+    /// KHR_texture_transform (uv' = translate(offset) * rotate(rotation) * scale(uvScale) * uv). Load bakes it into
+    /// the primitives' UVs (one transform per UV set and material; see `warnings` when textures disagree).
+    bool transformed = false;
+    Vec2 offset{0, 0}, uvScale{1, 1};
+    float rotation = 0.0f;
 };
 
 struct Material {
@@ -88,6 +93,17 @@ struct Material {
     bool doubleSided = false, unlit = false;
 };
 
+/// KHR_lights_punctual. Directional lights shine down the node's -Z; spots too, from the node's position.
+struct Light {
+    enum class Type : std::uint8_t { Directional, Point, Spot };
+    std::string name;
+    Type type = Type::Point;
+    Vec3 color{1, 1, 1};      ///< linear RGB
+    float intensity = 1.0f;   ///< directional: lux; point / spot: candela
+    float range = 0.0f;       ///< 0 = unlimited
+    float innerCone = 0.0f, outerCone = 0.7853982f; ///< spot half-angles, radians
+};
+
 struct Camera {
     std::string name;
     bool perspective = true;
@@ -97,7 +113,7 @@ struct Camera {
 
 struct Node {
     std::string name;
-    int parent = -1, mesh = -1, skin = -1, camera = -1;
+    int parent = -1, mesh = -1, skin = -1, camera = -1, light = -1; ///< light: KHR_lights_punctual
     std::vector<int> children;
     Vec3 translation{};
     Quat rotation{};
@@ -143,6 +159,7 @@ struct Model {
     std::vector<Node> nodes;
     std::vector<Skin> skins;
     std::vector<Camera> cameras;
+    std::vector<Light> lights;           ///< KHR_lights_punctual (placed by nodes' `light`)
     std::vector<Animation> animations;
     std::vector<int> roots;              ///< nodes of the default scene
     std::vector<std::string> warnings;   ///< unsupported features met (the rest still loads)

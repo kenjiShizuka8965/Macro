@@ -2,6 +2,7 @@
 #include "macro/core/render/Model3D.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace macro {
 
@@ -11,6 +12,20 @@ void DrawNodes(const Model3D& model, IRenderer3D& renderer, const Mat4& world, c
     static thread_local std::vector<Mat4> joints;
     for (std::size_t i = 0; i < model.data.nodes.size(); ++i) {
         const gltf::Node& node = model.data.nodes[i];
+        if (node.light >= 0 && std::size_t(node.light) < model.data.lights.size() && !overrideMaterial) { // KHR_lights_punctual
+            const gltf::Light& gl = model.data.lights[std::size_t(node.light)];
+            const Mat4 w = world * node.world;
+            Light3D l;
+            l.type = gl.type == gltf::Light::Type::Directional ? Light3D::Type::Directional : gl.type == gltf::Light::Type::Spot ? Light3D::Type::Spot : Light3D::Type::Point;
+            l.position = w.TransformPoint({0, 0, 0});
+            l.direction = w.TransformDirection({0, 0, -1}).Normalized();
+            auto srgb = [](float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f; }; // Color is sRGB
+            l.color = Color{srgb(std::min(gl.color.x, 1.0f)), srgb(std::min(gl.color.y, 1.0f)), srgb(std::min(gl.color.z, 1.0f)), 1.0f};
+            l.intensity = gl.intensity;
+            l.range = gl.range > 0.0f ? gl.range : 1e4f;
+            l.innerCone = gl.innerCone, l.outerCone = gl.outerCone;
+            renderer.AddLight(l);
+        }
         if (node.mesh < 0 || std::size_t(node.mesh) >= model.meshes.size()) { continue; }
         const Mat4 nodeWorld = world * node.world;
         joints.clear();
