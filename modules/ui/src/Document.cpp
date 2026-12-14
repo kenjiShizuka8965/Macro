@@ -1,6 +1,6 @@
 #include <string>
 #include <set>
-#include <mutex>
+#include "macro/core/SpinLock.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -144,11 +144,11 @@ bool ParseAlign(std::string_view s, Align& out) {
 
 /// CSS properties seen but not supported (TakeUnsupportedCss): pages still work, as in a browser that does not know
 /// them, but the UI says which ones once per page (coverage tests read it).
-std::mutex g_unsupportedMutex;
+macro::SpinLock g_unsupportedMutex; // (std::mutex is missing on wasm)
 std::set<std::string, std::less<>> g_unsupported, g_reported; // new since the last Take / reported already (once per run)
 void NoteUnsupported(std::string_view property) {
     if (property.starts_with("--")) { return; } // custom properties are data, not features
-    std::lock_guard lock(g_unsupportedMutex);
+    macro::LockGuard lock(g_unsupportedMutex);
     if (g_reported.find(property) == g_reported.end() && g_unsupported.size() < 512) { g_unsupported.emplace(property); }
 }
 
@@ -959,7 +959,7 @@ void Document::FocusDirection(Vec2 dir) {
 std::string Document::ActivateFocused() { return m_focused == kNoNode ? std::string{} : m_nodes[m_focused].action; }
 
 std::vector<std::string> TakeUnsupportedCss() {
-    std::lock_guard lock(g_unsupportedMutex);
+    macro::LockGuard lock(g_unsupportedMutex);
     std::vector<std::string> out(g_unsupported.begin(), g_unsupported.end());
     g_reported.insert(g_unsupported.begin(), g_unsupported.end());
     g_unsupported.clear();

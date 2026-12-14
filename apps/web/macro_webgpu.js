@@ -173,7 +173,7 @@ const MacroWebGpu = (() => {
       // Grow the heap to `bytes`, keeping the first `keepBytes` (histories, textures).
       heap(bytes, keepBytes) {
         const old = heap;
-        heap = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+        heap = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST | GPUBufferUsage.INDEX }); // (indexed meshes: the heap is the index buffer)
         heapBytes = bytes;
         if (old && keepBytes > 0) {
           const e = device.createCommandEncoder();
@@ -268,9 +268,9 @@ const MacroWebGpu = (() => {
               i += 17; break;
             }
             case 4: endPass(); reads.push([cmd[i + 1], cmd[i + 2], cmd[i + 3], cmd[i + 4], readBytes]); readBytes += cmd[i + 2]; i += 5; break;
-            case 6: { // MESH: own render pass (colour + depth), one draw per mesh, then pack the target into the heap
+            case 6: { // MESH: render pass (colour + depth), one draw per mesh, then pack the target into the heap
               endPass();
-              const [pipe, w, h, format, clearPtr, root, packPipe, packRoot, loadPipe, loadRoot, depthId, loadDepth, drawCount] = cmd.subarray(i + 1, i + 14);
+              const [pipe, w, h, format, clearPtr, root, packPipe, packRoot, loadPipe, loadRoot, depthId, loadDepth, flags, drawCount] = cmd.subarray(i + 1, i + 15);
               const t = target(w, h, format);
               const c = f32().subarray(clearPtr / 4, clearPtr / 4 + 4);
               const dkey = `${depthId},${w},${h}`;
@@ -279,21 +279,34 @@ const MacroWebGpu = (() => {
                 depth = device.createTexture({ size: [w, h], format: "depth32float", usage: GPUTextureUsage.RENDER_ATTACHMENT }).createView();
                 depths.set(dkey, depth);
               }
-              const rp = encoder.beginRenderPass({
+              // Chained mesh passes (flags bit 0 = continue the open pass, bit 1 = the next continues this one) share one
+              // render pass: no pack into the heap, no reload of colour and depth between them.
+              const continues = (flags & 1) && rasterPass;
+              const rp = continues ? rasterPass : encoder.beginRenderPass({
                 colorAttachments: [{ view: t.view, loadOp: "clear", storeOp: "store", clearValue: { r: c[0], g: c[1], b: c[2], a: c[3] } }],
                 depthStencilAttachment: { view: depth, depthLoadOp: loadDepth ? "load" : "clear", depthStoreOp: "store", depthClearValue: 1 },
                 timestampWrites: tw(i) });
-              if (loadPipe) {
+              if (loadPipe && !continues) {
                 rp.setPipeline(pipelines[loadPipe]);
                 rp.setBindGroup(0, heapGroupRO, [loadRoot * 256]);
                 rp.draw(3);
               }
               rp.setPipeline(pipelines[pipe]);
               rp.setBindGroup(0, heapGroupRO, [root * 256]);
+              let indexBound = false;
               for (let d = 0; d < drawCount; d++) {
-                const first = cmd[i + 14 + d * 2], count = cmd[i + 15 + d * 2];
-                if (count >= 3) rp.draw(count, 1, first, d);
+                const first = cmd[i + 15 + d * 3], count = cmd[i + 16 + d * 3], index = cmd[i + 17 + d * 3];
+                if (count < 3) continue;
+                if (index !== 0xffffffff) { // indexed: index words in the heap, `first` the base vertex
+                  if (!indexBound) { rp.setIndexBuffer(heap, "uint32"); indexBound = true; }
+                  rp.drawIndexed(count, 1, index, first, d);
+                } else {
+                  rp.draw(count, 1, first, d);
+                }
               }
+              const next = i + 15 + drawCount * 3;
+              if (flags & 2) { rasterPass = rp; i = next; break; } // the next MESH continues in this pass
+              rasterPass = null;
               rp.end();
               const cp = encoder.beginComputePass({ timestampWrites: tw(i) });
               cp.setPipeline(pipelines[packPipe]);
@@ -301,7 +314,7 @@ const MacroWebGpu = (() => {
               cp.setBindGroup(1, t.packGroup);
               cp.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8));
               cp.end();
-              i += 14 + drawCount * 2; break;
+              i = next; break;
             }
             case 5: { // PRESENT
               endPass();

@@ -517,11 +517,13 @@ def jobs_for(args, home, repo, zig):
         ("compile", "perf", None, 7200),
         ("coverage", "coverage", None, 7200),
     ]
-    if web_available():
-        jobs.insert(3, ("web", "correctness", [sys.executable, "-c",
-                     "import subprocess, sys; "
-                     f"r = subprocess.call([{zig!r}, 'build', '-Dtarget=wasm32-wasi', '-Doptimize=fast', '--prefix', {str(home / 'web')!r}], cwd={str(repo)!r}); "
-                     f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}]))"], 3600))
+    # The web build always (a wasm-only compile error fails the job); its tests in a browser when one is installed.
+    browser = web_available()
+    jobs.insert(3, ("web", "correctness", [sys.executable, "-c",
+                 "import subprocess, sys; "
+                 f"r = subprocess.call([{zig!r}, 'build', '-Dtarget=wasm32-wasi', '-Doptimize=fast', '--prefix', {str(home / 'web')!r}], cwd={str(repo)!r}); "
+                 + (f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}]))"
+                    if browser else "print('web: built; no Chrome / chromium (or python websocket) here: browser tests not run'); sys.exit(r)")], 3600))
     profile, profile_jobs = load_profile(repo, args.machine)
     wanted = set(args.jobs.split(",")) if args.jobs else (set(profile_jobs) if profile_jobs else None)
     if not args.jobs and profile:

@@ -171,11 +171,15 @@ public:
                         const bool loadDepth = !node.clearDepth && !node.depthName.empty() && m_depthInitialised.contains(depthKey);
                         if (!node.depthName.empty()) { m_depthInitialised.insert(depthKey); }
                         auto [it, added] = m_depthIds.try_emplace(node.depthName, std::uint32_t(m_depthIds.size() + 1));
+                        const bool continues = i > 0 && RasterChainsToNext(plan, frame, i - 1, true), chainsOn = RasterChainsToNext(plan, frame, i, true);
                         m_commands.insert(m_commands.end(), {kMesh, std::uint32_t(pipeline), s.desc.width, s.desc.height, targetFormat,
                                                              std::uint32_t(reinterpret_cast<std::uintptr_t>(node.clear.data())), root(layout.Root(i)),
                                                              std::uint32_t(m_pack), root(layout.slotOffset[s.output], s.desc.width, s.desc.height, FormatCode(s.desc.format)),
-                                                             load, loadRoot, it->second, loadDepth ? 1u : 0u, std::uint32_t(node.draws.size())});
-                        for (std::size_t d = 0; d < node.draws.size(); ++d) { m_commands.insert(m_commands.end(), {layout.meshFirst[i][d], node.draws[d].vertexCount}); }
+                                                             load, loadRoot, it->second, loadDepth ? 1u : 0u, (continues ? 1u : 0u) | (chainsOn ? 2u : 0u),
+                                                             std::uint32_t(node.draws.size())});
+                        for (std::size_t d = 0; d < node.draws.size(); ++d) {
+                            m_commands.insert(m_commands.end(), {layout.meshFirst[i][d], node.draws[d].vertexCount, layout.meshIndex[i][d]});
+                        }
                         break;
                     }
                     const std::uint32_t vertices = node.RasterVertexCount();
@@ -328,7 +332,7 @@ private:
 
     std::unordered_map<std::string, std::uint32_t> m_depthIds; ///< mesh passes' depth buffer names -> ids for the JS side
     std::unordered_set<std::string> m_depthInitialised;        ///< "name,w,h" depth buffers drawn into (loadable)
-    HeapState m_heap;
+    HeapState m_heap = [] { HeapState s; s.indexedMeshes = true; return s; }(); // indexed meshes: the heap is the index buffer
     std::unordered_map<std::uint64_t, int> m_programs;
     std::map<std::uint32_t, int> m_loads;
     std::uint64_t m_heapBytes = 0, m_maxHeapBytes = 0;
