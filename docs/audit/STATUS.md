@@ -22,6 +22,16 @@ Each finding was checked against the code before fixing. Fixed (14 Dec):
 | F-056 | VBAP: coincident speakers share equally instead of dividing by ~0 |
 | F-069 | shot.sh tag sanitised |
 
+| F-002, F-009 | Vulkan CreateBuffer: allocate / bind / map checked, partial objects destroyed |
+| F-003 | Execute: heap / upload / readback allocation failures skip the frame (old heap kept) |
+| F-004 | Render / depth targets: one CreateTarget helper checks every step and cleans up; failures not cached; a pre-pass makes all of a frame's targets before recording, so no command sees a null image |
+| F-008 | vkQueueSubmit checked (device lost -> rendering stops, no fence wait); fence wait 5 s instead of forever |
+| F-031 | Init: descriptor layout / pipeline layout / pool / command pool / fence / semaphore results checked |
+| F-010 | Not applicable: the heap is bounded by maxStorageBufferRange (32-bit), so the staged size fits |
+| F-014 | OpenXR GL path: acquire result + index bounds + wait result checked (image released on a failed wait) |
+| F-015 | OpenXR: images acquired before the session stopped are released |
+| F-013 (part) | xrEnumerateSwapchainImages and xrAttachSessionActionSets checked; the rest of the cluster is TODO |
+
 Fuzzing: tests/fuzz_parsers.cpp now also feeds the .hrir and Fluent parsers (UBSan + hardened libc++): 300 000 inputs, no crash.
-Next: Phase 2 (Vulkan / OpenXR result checks), F-019 (audio node teardown race), F-038..F-040 (per-frame allocations),
+Next: rest of F-013, F-019 (audio node teardown race), F-038..F-040 (per-frame allocations),
 F-048 (sanitizers in Debug), F-024 (job handle double Wait).

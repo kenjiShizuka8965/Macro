@@ -160,6 +160,7 @@ private:
     std::uint32_t MemoryType(std::uint32_t bits, VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred) const;
     bool CreateBuffer(GpuBuffer& b, VkDeviceSize size, VkBufferUsageFlags usage, bool hostVisible);
     void DestroyBuffer(GpuBuffer& b);
+    bool CreateTarget(VkImageCreateInfo info, VkImageAspectFlags aspect, Target& t);
     Target& RasterTarget(const ImageDesc& d);
     Target& DepthTarget(const std::string& name, std::uint32_t width, std::uint32_t height);
     const ComputePipeline& Kernel(const Step& s, const Plan& plan);
@@ -194,6 +195,7 @@ private:
     VkCommandBuffer m_cmd = VK_NULL_HANDLE; // the current slot's, for the recording helpers
     std::vector<FrameStats::StepTime> m_gpuSteps; // timings of the most recently finished frame
     bool m_timestamps = false;
+    bool m_deviceLost = false; ///< submit / fence reported a lost or hung GPU: Execute does nothing from then on
 
     VkSurfaceKHR m_surface = VK_NULL_HANDLE;
     VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
@@ -410,20 +412,20 @@ bool VulkanBackend::CreateShared(std::string& error) {
     VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     setInfo.bindingCount = 1;
     setInfo.pBindings = &binding;
-    m_api.vkCreateDescriptorSetLayout(m_device, &setInfo, nullptr, &m_setLayout);
+    if (m_api.vkCreateDescriptorSetLayout(m_device, &setInfo, nullptr, &m_setLayout) != VK_SUCCESS) { error = "descriptor set layout failed"; return false; }
     VkPushConstantRange root{kAllStages, 0, 4};
     VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     layoutInfo.setLayoutCount = 1;
     layoutInfo.pSetLayouts = &m_setLayout;
     layoutInfo.pushConstantRangeCount = 1;
     layoutInfo.pPushConstantRanges = &root;
-    m_api.vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &m_layout);
+    if (m_api.vkCreatePipelineLayout(m_device, &layoutInfo, nullptr, &m_layout) != VK_SUCCESS) { error = "pipeline layout failed"; return false; }
     VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1};
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.maxSets = 1;
     poolInfo.poolSizeCount = 1;
     poolInfo.pPoolSizes = &poolSize;
-    m_api.vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &m_pool);
+    if (m_api.vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &m_pool) != VK_SUCCESS) { error = "descriptor pool failed"; return false; }
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     alloc.descriptorPool = m_pool;
     alloc.descriptorSetCount = 1;
@@ -434,16 +436,16 @@ bool VulkanBackend::CreateShared(std::string& error) {
         VkCommandPoolCreateInfo poolCreate{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         poolCreate.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
         poolCreate.queueFamilyIndex = m_queueFamily;
-        m_api.vkCreateCommandPool(m_device, &poolCreate, nullptr, &slot.pool);
+        if (m_api.vkCreateCommandPool(m_device, &poolCreate, nullptr, &slot.pool) != VK_SUCCESS) { error = "command pool failed"; return false; }
         VkCommandBufferAllocateInfo cmdAlloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         cmdAlloc.commandPool = slot.pool;
         cmdAlloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         cmdAlloc.commandBufferCount = 1;
         if (m_api.vkAllocateCommandBuffers(m_device, &cmdAlloc, &slot.cmd) != VK_SUCCESS) { error = "command buffer allocation failed"; return false; }
         VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        m_api.vkCreateFence(m_device, &fenceInfo, nullptr, &slot.fence);
         VkSemaphoreCreateInfo semaphoreInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-        m_api.vkCreateSemaphore(m_device, &semaphoreInfo, nullptr, &slot.acquired);
+        if (m_api.vkCreateFence(m_device, &fenceInfo, nullptr, &slot.fence) != VK_SUCCESS ||
+            m_api.vkCreateSemaphore(m_device, &semaphoreInfo, nullptr, &slot.acquired) != VK_SUCCESS) { error = "fence / semaphore creation failed"; return false; }
     }
 
     auto module = [&](const std::uint32_t* words, std::size_t bytes) {
@@ -537,10 +539,14 @@ bool VulkanBackend::CreateBuffer(GpuBuffer& b, VkDeviceSize size, VkBufferUsageF
     alloc.memoryTypeIndex = hostVisible ? MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                                                      usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0)
                                         : MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-    if (alloc.memoryTypeIndex == ~0u || m_api.vkAllocateMemory(m_device, &alloc, nullptr, &b.memory) != VK_SUCCESS) { return false; }
-    m_api.vkBindBufferMemory(m_device, b.buffer, b.memory, 0);
+    // Every failure releases what was made (audit F-002 / F-009): the caller sees an empty buffer and false.
+    if (alloc.memoryTypeIndex == ~0u || m_api.vkAllocateMemory(m_device, &alloc, nullptr, &b.memory) != VK_SUCCESS ||
+        m_api.vkBindBufferMemory(m_device, b.buffer, b.memory, 0) != VK_SUCCESS ||
+        (hostVisible && (m_api.vkMapMemory(m_device, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped) != VK_SUCCESS || !b.mapped))) {
+        DestroyBuffer(b);
+        return false;
+    }
     b.size = size;
-    if (hostVisible) { m_api.vkMapMemory(m_device, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped); }
     return true;
 }
 
@@ -550,11 +556,34 @@ void VulkanBackend::DestroyBuffer(GpuBuffer& b) {
     b = {};
 }
 
+bool VulkanBackend::CreateTarget(VkImageCreateInfo info, VkImageAspectFlags aspect, Target& t) {
+    if (m_api.vkCreateImage(m_device, &info, nullptr, &t.image) != VK_SUCCESS) { t = {}; return false; }
+    VkMemoryRequirements req{};
+    m_api.vkGetImageMemoryRequirements(m_device, t.image, &req);
+    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    alloc.allocationSize = req.size;
+    alloc.memoryTypeIndex = MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view.format = info.format;
+    view.subresourceRange = {aspect, 0, 1, 0, 1};
+    bool ok = alloc.memoryTypeIndex != ~0u && m_api.vkAllocateMemory(m_device, &alloc, nullptr, &t.memory) == VK_SUCCESS &&
+              m_api.vkBindImageMemory(m_device, t.image, t.memory, 0) == VK_SUCCESS;
+    view.image = t.image;
+    ok = ok && m_api.vkCreateImageView(m_device, &view, nullptr, &t.view) == VK_SUCCESS;
+    if (!ok) { // release whatever was made (audit F-004)
+        if (t.view) { m_api.vkDestroyImageView(m_device, t.view, nullptr); }
+        if (t.image) { m_api.vkDestroyImage(m_device, t.image, nullptr); }
+        if (t.memory) { m_api.vkFreeMemory(m_device, t.memory, nullptr); }
+        t = {};
+    }
+    return ok;
+}
+
 Target& VulkanBackend::RasterTarget(const ImageDesc& d) {
     const std::uint64_t key = (std::uint64_t(d.width) << 32) | (std::uint64_t(d.height) << 8) | std::uint64_t(d.format);
     auto it = m_targets.find(key);
     if (it != m_targets.end()) { return it->second; }
-    Target t;
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = ToVk(d.format);
@@ -564,20 +593,8 @@ Target& VulkanBackend::RasterTarget(const ImageDesc& d) {
     info.samples = VK_SAMPLE_COUNT_1_BIT;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    m_api.vkCreateImage(m_device, &info, nullptr, &t.image);
-    VkMemoryRequirements req{};
-    m_api.vkGetImageMemoryRequirements(m_device, t.image, &req);
-    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    alloc.allocationSize = req.size;
-    alloc.memoryTypeIndex = MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-    m_api.vkAllocateMemory(m_device, &alloc, nullptr, &t.memory);
-    m_api.vkBindImageMemory(m_device, t.image, t.memory, 0);
-    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    view.image = t.image;
-    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    view.format = info.format;
-    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    m_api.vkCreateImageView(m_device, &view, nullptr, &t.view);
+    Target t;
+    if (!CreateTarget(info, VK_IMAGE_ASPECT_COLOR_BIT, t)) { static Target none; none = {}; return none; } // not cached: retried
     return m_targets.emplace(key, t).first->second;
 }
 
@@ -585,7 +602,6 @@ Target& VulkanBackend::DepthTarget(const std::string& name, std::uint32_t width,
     const std::string key = name + "@" + std::to_string(width) + "x" + std::to_string(height);
     auto it = m_depthTargets.find(key);
     if (it != m_depthTargets.end()) { return it->second; }
-    Target t;
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = VK_FORMAT_D32_SFLOAT; // required by Vulkan for depth attachments
@@ -595,20 +611,8 @@ Target& VulkanBackend::DepthTarget(const std::string& name, std::uint32_t width,
     info.samples = VK_SAMPLE_COUNT_1_BIT;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    m_api.vkCreateImage(m_device, &info, nullptr, &t.image);
-    VkMemoryRequirements req{};
-    m_api.vkGetImageMemoryRequirements(m_device, t.image, &req);
-    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    alloc.allocationSize = req.size;
-    alloc.memoryTypeIndex = MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-    m_api.vkAllocateMemory(m_device, &alloc, nullptr, &t.memory);
-    m_api.vkBindImageMemory(m_device, t.image, t.memory, 0);
-    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    view.image = t.image;
-    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    view.format = info.format;
-    view.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
-    m_api.vkCreateImageView(m_device, &view, nullptr, &t.view);
+    Target t;
+    if (!CreateTarget(info, VK_IMAGE_ASPECT_DEPTH_BIT, t)) { static Target none; none = {}; return none; }
     return m_depthTargets.emplace(key, t).first->second;
 }
 
@@ -772,6 +776,7 @@ void VulkanBackend::Copy(VkBuffer src, VkDeviceSize srcOffset, VkBuffer dst, VkD
 // ---------------------------------------------------------------------------------------------- execution
 
 void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOutput& out) {
+    if (m_deviceLost) { return; }
     const auto tStart = std::chrono::steady_clock::now(); // CPU-side costs are reported next to the GPU timestamps
     FrameSlot& slot = m_slots[m_frameNumber++ % kFramesInFlight];
     Finish(slot); // the frame that used this slot two frames ago
@@ -807,7 +812,11 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         keepBytes = std::min<VkDeviceSize>(oldHeap.size, VkDeviceSize(m_heapState.persistentEnd) * 4);
         m_heap = {};
         const VkDeviceSize size = std::min<VkDeviceSize>(m_props.limits.maxStorageBufferRange, std::max<VkDeviceSize>(heapBytes + heapBytes / 2, 1u << 20));
-        CreateBuffer(m_heap, size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false);
+        if (!CreateBuffer(m_heap, size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false)) {
+            std::fprintf(stderr, "[vulkan] out of GPU memory for a %llu-byte heap: frame skipped\n", (unsigned long long)size); // audit F-003
+            m_heap = oldHeap;
+            return;
+        }
         VkDescriptorBufferInfo bufferInfo{m_heap.buffer, 0, VK_WHOLE_SIZE};
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = m_set;
@@ -819,12 +828,31 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     const VkDeviceSize uploadBytes = std::max<VkDeviceSize>(staged.size() * 4, 16);
     if (slot.upload.size < uploadBytes) { // the slot's previous frame has finished: its buffers are free
         DestroyBuffer(slot.upload);
-        CreateBuffer(slot.upload, uploadBytes + uploadBytes / 2, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+        if (!CreateBuffer(slot.upload, uploadBytes + uploadBytes / 2, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true)) {
+            std::fprintf(stderr, "[vulkan] cannot allocate the upload buffer: frame skipped\n");
+            if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
+            return;
+        }
     }
     std::memcpy(slot.upload.mapped, staged.data(), staged.size() * 4);
     if (slot.readback.size < std::max<VkDeviceSize>(readBytes, 16)) {
         DestroyBuffer(slot.readback);
-        CreateBuffer(slot.readback, std::max<VkDeviceSize>(readBytes, 16), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+        if (!CreateBuffer(slot.readback, std::max<VkDeviceSize>(readBytes, 16), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
+            std::fprintf(stderr, "[vulkan] cannot allocate the readback buffer: frame skipped\n");
+            if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
+            return;
+        }
+    }
+    // Every render target this frame draws into, made now: a failed allocation skips the frame before any command
+    // uses a null image (audit F-004); failed targets are not cached, so a later frame tries again.
+    for (const Step& s : plan.steps) {
+        if (s.kind != StepKind::Raster) { continue; }
+        const FrameNode& node = frame.Nodes()[s.node];
+        if (!RasterTarget(s.desc).view || (node.mesh && !DepthTarget(node.depthName, s.desc.width, s.desc.height).view)) {
+            std::fprintf(stderr, "[vulkan] cannot allocate a %ux%u render target: frame skipped\n", s.desc.width, s.desc.height);
+            if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
+            return;
+        }
     }
     const std::uint32_t timedSteps = std::uint32_t(std::count_if(plan.steps.begin(), plan.steps.end(), [](const Step& s) {
         return s.kind == StepKind::Kernel || s.kind == StepKind::Raster;
@@ -1057,7 +1085,12 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         submit.signalSemaphoreCount = 1;
         submit.pSignalSemaphores = &m_rendered[imageIndex];
     }
-    m_api.vkQueueSubmit(m_queue, 1, &submit, slot.fence);
+    if (const VkResult r = m_api.vkQueueSubmit(m_queue, 1, &submit, slot.fence); r != VK_SUCCESS) { // audit F-008
+        // Nothing will signal the fence: don't wait for it. A lost device stays lost (no more frames, no hang).
+        std::fprintf(stderr, "[vulkan] submit failed (%d)%s\n", int(r), r == VK_ERROR_DEVICE_LOST ? ": the GPU was lost, rendering stops" : "");
+        if (r == VK_ERROR_DEVICE_LOST) { m_deviceLost = true; }
+        return;
+    }
     slot.inFlight = true, slot.submitted = t0, slot.queriesUsed = query, slot.timedNames = std::move(timedNames);
     if (imageIndex != ~0u) {
         VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
@@ -1163,7 +1196,12 @@ ByteBuffer VulkanBackend::SaveProgramCache() {
 
 void VulkanBackend::Finish(FrameSlot& slot) {
     if (!slot.inFlight) { return; }
-    m_api.vkWaitForFences(m_device, 1, &slot.fence, VK_TRUE, ~0ull);
+    // A finite wait: a hung or lost GPU must not freeze the process forever (audit F-008). 5 s covers any real frame.
+    if (const VkResult r = m_api.vkWaitForFences(m_device, 1, &slot.fence, VK_TRUE, 5'000'000'000ull); r != VK_SUCCESS) {
+        std::fprintf(stderr, "[vulkan] the GPU did not finish a frame (%d): treating the device as lost\n", int(r));
+        m_deviceLost = true, slot.inFlight = false;
+        return;
+    }
     m_api.vkResetFences(m_device, 1, &slot.fence);
     slot.inFlight = false;
     m_gpuSteps.clear();

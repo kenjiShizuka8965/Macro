@@ -14,6 +14,7 @@
 
 #include "macro/vr/OpenXrVr.hpp"
 
+#include <cstdio>
 #include <algorithm>
 #include <cstring>
 #include <mutex>
@@ -459,14 +460,18 @@ bool OpenXrVr::CreateSession(IRenderDevice& device) {
         if (XrResult r = xrCreateSwapchain(s.session, &ci, &sc.handle); r != XR_SUCCESS) { return Fail("xrCreateSwapchain", r); }
         sc.width = std::int32_t(ci.width), sc.height = std::int32_t(ci.height);
         std::uint32_t n = 0;
-        xrEnumerateSwapchainImages(sc.handle, 0, &n, nullptr);
+        if (XrResult r = xrEnumerateSwapchainImages(sc.handle, 0, &n, nullptr); r != XR_SUCCESS || n == 0) { return Fail("xrEnumerateSwapchainImages", r); }
         if (s.vulkan) {
             sc.vkImages.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR});
-            xrEnumerateSwapchainImages(sc.handle, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(sc.vkImages.data()));
+            if (XrResult r = xrEnumerateSwapchainImages(sc.handle, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(sc.vkImages.data())); r != XR_SUCCESS) {
+                return Fail("xrEnumerateSwapchainImages", r);
+            }
         } else {
 #if defined(_WIN32)
             sc.images.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR});
-            xrEnumerateSwapchainImages(sc.handle, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(sc.images.data()));
+            if (XrResult r = xrEnumerateSwapchainImages(sc.handle, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(sc.images.data())); r != XR_SUCCESS) {
+                return Fail("xrEnumerateSwapchainImages", r);
+            }
 #endif
         }
     }
@@ -474,7 +479,9 @@ bool OpenXrVr::CreateSession(IRenderDevice& device) {
     if (s.actionSet) {
         XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
         attach.countActionSets = 1, attach.actionSets = &s.actionSet;
-        xrAttachSessionActionSets(s.session, &attach);
+        if (XrResult r = xrAttachSessionActionSets(s.session, &attach); r != XR_SUCCESS) { // controllers unavailable, the headset still works
+            std::fprintf(stderr, "[openxr] xrAttachSessionActionSets failed (%d): no controller input\n", int(r));
+        }
         for (int h = 0; h < 2; ++h) {
             XrActionSpaceCreateInfo as{XR_TYPE_ACTION_SPACE_CREATE_INFO};
             as.poseInActionSpace.orientation.w = 1, as.subactionPath = s.handPaths[std::size_t(h)];
@@ -541,7 +548,16 @@ void OpenXrVr::OnRenderThread(IRenderDevice& device) {
     if (!s.instance || s.failed) { return; }
     if (!s.session && !CreateSession(device)) { return; }
     PollEvents();
-    if (!s.running) { return; }
+    if (!s.running) { // the session stopped after BeforeRenderThread acquired this frame's images: hand them back (audit F-015)
+        for (auto& sc : s.swapchains) {
+            if (sc.acquired && sc.handle) {
+                XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+                xrReleaseSwapchainImage(sc.handle, &release);
+            }
+            sc.acquired = false;
+        }
+        return;
+    }
     if (s.frameBegun) { SubmitFrame(device); }
     BeginNextFrame();
 }
@@ -609,10 +625,15 @@ void OpenXrVr::SubmitFrame(IRenderDevice& device) {
         if (!source) { drawn = false; break; }
         std::uint32_t index = 0;
         XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-        xrAcquireSwapchainImage(sc.handle, &acquire, &index);
+        if (xrAcquireSwapchainImage(sc.handle, &acquire, &index) != XR_SUCCESS || index >= sc.images.size()) { drawn = false; break; } // audit F-014
         XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
         wait.timeout = XR_INFINITE_DURATION;
-        xrWaitSwapchainImage(sc.handle, &wait);
+        if (xrWaitSwapchainImage(sc.handle, &wait) != XR_SUCCESS) {
+            XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+            xrReleaseSwapchainImage(sc.handle, &release);
+            drawn = false;
+            break;
+        }
         // The GL renderer draws 3D views upside down (row 0 = top, for the 2D pipeline); GL swapchain images want
         // row 0 at the bottom: blit flipped. sRGB conversion off: the bytes are already display-encoded.
         GlBlit& b = s.blit;
