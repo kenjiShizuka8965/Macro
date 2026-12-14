@@ -1,6 +1,6 @@
 {
- "commit": "af35b561ad4c08fc526b8b5f3573fcd17f7bd5d82d3268151dbb335a58e7467b",
- "finished": "2026-12-14T17:54:49+00:00",
+ "commit": "b2356a3b0c2ecc6f879ae77883ee84325d42de697909a71d44a34dfb579fe99c",
+ "finished": "2026-12-14T17:59:59+00:00",
  "host": {
   "cpu": "Apple M5",
   "cpu_flags": [
@@ -44,10 +44,10 @@
    "group": "perf",
    "metrics": [
     "compile no-op: 0.5 s (exit 0)",
-    "compile one module .cpp changed: 2.2 s (exit 0)",
-    "compile core header changed: 6.0 s (exit 0)"
+    "compile one module .cpp changed: 2.3 s (exit 0)",
+    "compile core header changed: 6.6 s (exit 0)"
    ],
-   "seconds": 15.3,
+   "seconds": 15.6,
    "tail": [],
    "timed_out": false
   },
@@ -58,7 +58,7 @@
    "metrics": [
     "fuzz: 300000 inputs, no crash"
    ],
-   "seconds": 7.5,
+   "seconds": 7.2,
    "tail": [
     "fuzz: 300000 inputs, no crash"
    ],
@@ -69,18 +69,18 @@
    "failures": [],
    "group": "perf",
    "metrics": [
-    "sprites 20k quads alpha+tex:      1.74 ms  (checksum 5338967.5)",
-    "triangles 4k rotated add+tex:     2.04 ms  (checksum 8288254.9)",
-    "kernel ~40 ops full screen:       1.15 ms  (checksum 3140311.5)",
-    "material 1080p raster program:   10.93 ms  (checksum 15075054.5)",
+    "sprites 20k quads alpha+tex:      1.67 ms  (checksum 5338967.5)",
+    "triangles 4k rotated add+tex:     1.89 ms  (checksum 8288254.9)",
+    "kernel ~40 ops full screen:       1.08 ms  (checksum 3140311.5)",
+    "material 1080p raster program:   10.29 ms  (checksum 15075054.5)",
     "9 worker threads + main"
    ],
    "seconds": 0.4,
    "tail": [
-    "sprites 20k quads alpha+tex:      1.74 ms  (checksum 5338967.5)",
-    "triangles 4k rotated add+tex:     2.04 ms  (checksum 8288254.9)",
-    "kernel ~40 ops full screen:       1.15 ms  (checksum 3140311.5)",
-    "material 1080p raster program:   10.93 ms  (checksum 15075054.5)",
+    "sprites 20k quads alpha+tex:      1.67 ms  (checksum 5338967.5)",
+    "triangles 4k rotated add+tex:     1.89 ms  (checksum 8288254.9)",
+    "kernel ~40 ops full screen:       1.08 ms  (checksum 3140311.5)",
+    "material 1080p raster program:   10.29 ms  (checksum 15075054.5)",
     "9 worker threads + main"
    ],
    "timed_out": false
@@ -117,7 +117,7 @@
     "cpu: SIMD neon",
     "bvh (built): frustum 502, box 20, ray nearest 55.72, quality 1.00",
     "bvh (refit): frustum 532, box 17, ray nearest 134.91, quality 28.47",
-    "profiler: 10 frames, max 25.0 ms, json 654 bytes",
+    "profiler: 10 frames, max 25.0 ms, json 648 bytes",
     "gltf: data URI + GLB, sparse, hierarchy, animation, skin; 5 broken files rejected",
     "all core tests passed",
     "[gfx] Metal GPU timestamps: on (2 passes per frame)",
@@ -148,24 +148,24 @@
     "[gfx] Metal GPU timestamps: on (3 passes per frame)",
     "[gfx] Metal GPU timestamps: on (4 passes per frame)",
     "storage (software): 10000 agents x 5 frames on the GPU, 0 of 40000 words differ from C++",
-    "storage (software): 1M agents (16 MB read + written) in 5.11 ms per frame incl. sync, step 5.113 ms (6.6 GB/s)",
+    "storage (software): 1M agents (16 MB read + written) in 5.27 ms per frame incl. sync, step 5.274 ms (6.4 GB/s)",
     "storage (software): histogram exact, max/min 16383/1000, cas winners 1, append 5462 (all t%3==0, once), bounds ok, loop store/load ok",
     "storage (metal: Apple M5): 10000 agents x 5 frames on the GPU, 0 of 40000 words differ from C++",
-    "storage (metal: Apple M5): 1M agents (16 MB read + written) in 0.71 ms per frame incl. sync, step 0.458 ms (73.2 GB/s)",
+    "storage (metal: Apple M5): 1M agents (16 MB read + written) in 0.76 ms per frame incl. sync, step 0.458 ms (73.3 GB/s)",
     "storage (metal: Apple M5): histogram exact, max/min 16383/1000, cas winners 1, append 5462 (all t%3==0, once), bounds ok, loop store/load ok",
     "loops (software, fusion on): max diff 1.2e-07 (31-tap blur, nested 4x5, invariant reuse, int hash; 1 kernels run)",
     "loops (software, fusion off): max diff 1.2e-07 (31-tap blur, nested 4x5, invariant reuse, int hash; 2 kernels run)",
     "loops (metal: Apple M5, fusion on): max diff 0 (31-tap blur, nested 4x5, invariant reuse, int hash; 1 kernels run)",
     "loops (metal: Apple M5, fusion off): max diff 0 (31-tap blur, nested 4x5, invariant reuse, int hash; 2 kernels run)",
-    "loops: 31-tap blur 512x512 software, Loop: 17.23 ms",
-    "loops: 31-tap blur 512x512 software, unrolled: 14.59 ms",
+    "loops: 31-tap blur 512x512 software, Loop: 16.73 ms",
+    "loops: 31-tap blur 512x512 software, unrolled: 14.16 ms",
     "int ops (software): bit exact",
     "int ops (metal: Apple M5): bit exact",
     "srgb textures (software): max diff vs exact linear 1.2e-07",
     "srgb textures (software): packed words vs floats 1.2e-07",
     "srgb textures (metal: Apple M5): max diff vs exact linear 1.2e-07",
     "srgb textures (metal: Apple M5): packed words vs floats 0",
-    "pack pixels: rgba8 exact, rgba16f exact, unpack exact; 2 Mpx rgba16f 0.55 ms (scalar 6.98), rgba8 0.86 ms (scalar 1.28)",
+    "pack pixels: rgba8 exact, rgba16f exact, unpack exact; 2 Mpx rgba16f 0.54 ms (scalar 7.53), rgba8 0.72 ms (scalar 1.28)",
     "mesh pass (software) kept meshes: 1 1 0 0",
     "mesh pass (software) wide: centre 1 0 corner 0 1",
     "mesh pass (software): depth, shared depth, culling, clip (alpha test) OK; perspective-correct u worst error 0.0000 over 10 rows",
@@ -223,7 +223,7 @@
     "physics 3D: sphere rests at 0.500, hull on mesh, ray, sensor, cleanup",
     "all module tests passed"
    ],
-   "seconds": 1.1,
+   "seconds": 1.2,
    "tail": [
     "msl: 29 shaders emitted (MSL_CHECK not set)",
     "backends: software vs metal: Apple M5",
@@ -273,21 +273,21 @@
    "failures": [],
    "group": "usage",
    "metrics": [
-    "usage fox-anim-gl: exit 0 in 0.6 s, frames 540, p50 0.50 ms, p99 2.56 ms, cpu 0.12 ms, latency 0.57 ms, simd neon, peak RAM 105 MB",
-    "usage fox-anim-gfx: exit 0 in 5.2 s, frames 540, p50 8.28 ms, p99 14.69 ms, cpu 1.51 ms, latency 8.17 ms, simd neon, peak RAM 108 MB",
-    "usage cesium-gfx: exit 0 in 5.3 s, frames 540, p50 8.29 ms, p99 15.16 ms, cpu 2.28 ms, latency 8.20 ms, simd neon, peak RAM 121 MB",
-    "usage cesium-software: exit 0 in 1.4 s, frames 59, p50 20.07 ms, p99 98.15 ms, cpu 21.27 ms, latency 20.64 ms, simd neon, peak RAM 247 MB",
-    "usage helmet-gl: exit 0 in 1.0 s, frames 540, p50 1.00 ms, p99 4.80 ms, cpu 0.21 ms, latency 1.10 ms, simd neon, peak RAM 389 MB",
-    "usage helmet-gfx: exit 0 in 5.4 s, frames 540, p50 8.27 ms, p99 14.56 ms, cpu 1.44 ms, latency 8.07 ms, simd neon, peak RAM 552 MB",
-    "usage sponza-gl: exit 0 in 1.2 s, frames 240, p50 1.09 ms, p99 2.32 ms, cpu 0.50 ms, latency 1.10 ms, simd neon, peak RAM 990 MB",
-    "usage sponza-gfx: exit 0 in 3.6 s, frames 240, p50 8.19 ms, p99 11.20 ms, cpu 4.76 ms, latency 8.28 ms, simd neon, peak RAM 1817 MB",
-    "usage morph-gfx: exit 0 in 2.7 s, frames 240, p50 8.23 ms, p99 15.79 ms, cpu 1.49 ms, latency 7.86 ms, simd neon, peak RAM 92 MB",
-    "usage utf8-name-gl: exit 0 in 0.4 s, frames 119, p50 0.89 ms, p99 5.15 ms, cpu 0.73 ms, latency 1.47 ms, simd neon, peak RAM 90 MB",
-    "usage ui-gl: exit 0 in 0.7 s, frames 240, p50 1.43 ms, p99 5.46 ms, cpu 0.53 ms, latency 1.72 ms, simd neon, peak RAM 88 MB",
-    "usage ui-gfx: exit 0 in 2.7 s, frames 240, p50 8.55 ms, p99 15.02 ms, cpu 0.71 ms, latency 8.20 ms, simd neon, peak RAM 85 MB",
-    "usage audio-lab: exit 0 in 0.6 s, frames 240, p50 0.92 ms, p99 5.01 ms, cpu 0.39 ms, latency 1.12 ms, simd neon, peak RAM 94 MB"
+    "usage fox-anim-gl: exit 0 in 0.6 s, frames 540, p50 0.45 ms, p99 2.53 ms, cpu 0.14 ms, latency 0.53 ms, simd neon, peak RAM 109 MB",
+    "usage fox-anim-gfx: exit 0 in 2.0 s, frames 540, p50 2.05 ms, p99 5.91 ms, cpu 0.95 ms, latency 2.26 ms, simd neon, peak RAM 112 MB",
+    "usage cesium-gfx: exit 0 in 2.2 s, frames 540, p50 2.39 ms, p99 14.31 ms, cpu 1.45 ms, latency 2.73 ms, simd neon, peak RAM 124 MB",
+    "usage cesium-software: exit 0 in 1.5 s, frames 59, p50 20.38 ms, p99 121.24 ms, cpu 22.12 ms, latency 21.48 ms, simd neon, peak RAM 250 MB",
+    "usage helmet-gl: exit 0 in 0.7 s, frames 540, p50 0.48 ms, p99 2.52 ms, cpu 0.11 ms, latency 0.55 ms, simd neon, peak RAM 392 MB",
+    "usage helmet-gfx: exit 0 in 1.9 s, frames 540, p50 1.87 ms, p99 6.67 ms, cpu 0.46 ms, latency 2.04 ms, simd neon, peak RAM 556 MB",
+    "usage sponza-gl: exit 0 in 1.6 s, frames 240, p50 2.04 ms, p99 4.43 ms, cpu 0.67 ms, latency 2.28 ms, simd neon, peak RAM 991 MB",
+    "usage sponza-gfx: exit 0 in 3.0 s, frames 240, p50 4.89 ms, p99 12.51 ms, cpu 4.29 ms, latency 5.04 ms, simd neon, peak RAM 1819 MB",
+    "usage morph-gfx: exit 0 in 1.2 s, frames 240, p50 1.86 ms, p99 2.27 ms, cpu 0.50 ms, latency 1.84 ms, simd neon, peak RAM 96 MB",
+    "usage utf8-name-gl: exit 0 in 0.3 s, frames 119, p50 0.47 ms, p99 3.72 ms, cpu 0.82 ms, latency 1.15 ms, simd neon, peak RAM 91 MB",
+    "usage ui-gl: exit 0 in 0.4 s, frames 240, p50 0.57 ms, p99 2.93 ms, cpu 0.24 ms, latency 0.65 ms, simd neon, peak RAM 92 MB",
+    "usage ui-gfx: exit 0 in 1.2 s, frames 240, p50 1.85 ms, p99 3.59 ms, cpu 0.30 ms, latency 1.91 ms, simd neon, peak RAM 89 MB",
+    "usage audio-lab: exit 0 in 0.6 s, frames 240, p50 0.85 ms, p99 3.83 ms, cpu 0.40 ms, latency 1.02 ms, simd neon, peak RAM 98 MB"
    ],
-   "seconds": 31.0,
+   "seconds": 17.1,
    "tail": [],
    "timed_out": false
   }
@@ -295,6 +295,6 @@
  "machine": "m5-air",
  "ok": true,
  "schema": 1,
- "started": "2026-12-14T17:53:51+00:00",
- "subject": "tools/ci: clone from the launching checkout's remote (SSH stays SSH), never wait at git prompts, clear auth error, repair half-made clones"
+ "started": "2026-12-14T17:59:15+00:00",
+ "subject": "tools/ci: rebuild a stale results worktree (repo clone deleted), publishing errors never stop the runner, --no-self-update for testing runner changes"
 }
