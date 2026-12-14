@@ -89,6 +89,8 @@ struct EngineConfig {
     bool calibrateThreads = false;
     /// Replays (Replay.hpp): record this run to a file, or play one back (--record FILE / --replay FILE).
     std::string recordReplay, playReplay;
+    /// A TAS script to play (Tas.hpp, --tas FILE): scripted input and checks; the exit code says whether they held.
+    std::string tasScript;
     /// Settings given on the command line (key, value text): win over config://settings.txt for this run, not saved.
     std::vector<std::pair<std::string, std::string>> settingOverrides;
     /// Execute GPU command lists on a dedicated render thread that owns the graphics context, so

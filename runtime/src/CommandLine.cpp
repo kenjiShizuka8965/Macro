@@ -25,7 +25,7 @@ constexpr std::string_view kOptions[] = {
     "--help", "--size", "--width", "--height", "--fullscreen", "--windowed", "--renderer", "--vsync", "--no-vsync", "--terminal",
     "--profile", "--max-fps", "--threads", "--threads-for", "--calibrate-threads", "--physics-threads", "--single-threaded",
     "--render-thread", "--no-render-thread", "--hz", "--time-scale", "--seed", "--game", "--dir", "--frames", "--bench", "--headless",
-    "--no-hot-reload", "--portable", "--verbose", "--quiet", "--log-level", "--set", "--record", "--replay"};
+    "--no-hot-reload", "--portable", "--verbose", "--quiet", "--log-level", "--set", "--record", "--replay", "--tas"};
 
 std::size_t EditDistance(std::string_view a, std::string_view b) {
     std::vector<std::size_t> row(b.size() + 1);
@@ -122,6 +122,9 @@ CommandLineResult ParseCommandLine(int argc, const char* const* argv, EngineConf
         } else if (arg == "--no-vsync") {
             config.vsync = false;
             config.settingOverrides.emplace_back("display.vsync", "off");
+        } else if (arg == "--tas") {
+            if (!take() || value.empty()) { return fail("--tas: expected a script file (Tas.hpp)"); }
+            config.tasScript = std::string(value);
         } else if (arg == "--record" || arg == "--replay") {
             if (!take() || value.empty()) { return fail(Format("{}: expected a file name", arg)); }
             (arg == "--record" ? config.recordReplay : config.playReplay) = std::string(value);

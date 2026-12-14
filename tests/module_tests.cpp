@@ -472,12 +472,12 @@ static void TestCommandLine() {
     }
     {
         EngineConfig c;
-        const char* argv[] = {"host", "--thread", "4", "-v", "-v", "--profil", "--laps", "2"};
+        const char* argv[] = {"host", "--thread", "4", "-v", "-v", "--profil", "--laaps", "2"};
         const CommandLineResult r = ParseCommandLine(8, argv, c);
         CHECK(r.action == CommandLineResult::Action::Run && c.logLevel == 3);
         CHECK(r.message.find("'--thread' (did you mean --threads?)") != std::string::npos);
         CHECK(r.message.find("'--profil' (did you mean --profile?)") != std::string::npos);
-        CHECK(r.message.find("'--laps'") != std::string::npos && r.message.find("'--laps' (") == std::string::npos);
+        CHECK(r.message.find("'--laaps'") != std::string::npos && r.message.find("'--laaps' (") == std::string::npos);
     }
     for (const char* bad : {"--size=10x10", "--size=800", "--threads=-5", "--threads=two", "--hz=0", "--width", "--threads-for=x", "--threads-for==2", "--threads-for=a=0", "--log-level=7", "--set=x", "--set==1"}) {
         EngineConfig c;

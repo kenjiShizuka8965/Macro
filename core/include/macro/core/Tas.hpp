@@ -1,0 +1,92 @@
+#pragma once
+// TAS scripts: repeatable input for tests, written by hand (or later recorded), played on the real game.
+//
+//   game --tas tests/tas/menu.tas
+//
+// Time is the engine frame (tick), and during a script every frame lasts exactly one fixed step, so a script does the
+// same thing at any frame rate. Lines (`#` starts a comment):
+//
+//   seed 42                     the random seed (header)
+//   @120 hold jump              at tick 120: the action "jump" held (value 1, or `hold move.x -0.5`) until released
+//   +30 release jump            30 ticks after the previous line
+//   +1 tap ui.confirm           pressed for one tick
+//   +0 key Space tap            raw keys: down / up / tap (Key names as in InputTypes: A..Z, Space, Enter, Up, F12 ...)
+//   +60 expect log "Lap 1"      a log line containing the text ("[Category] message") was written since the script
+//                               began, else a failure
+//   +0 wait log "Race over" 600 script time stops until such a line appears; a failure after 600 ticks
+//   +0 screenshot               as F12
+//   +10 quit                    ends the run (also at the end of the script): exit code 0 when every check held
+//
+// The engine runs the script (EngineConfig::tasScript); failures are logged with their line and make the exit code 1.
+#include <cstdint>
+#include "macro/core/SpinLock.hpp"
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "macro/core/Log.hpp"
+
+namespace macro {
+
+struct TasCommand {
+    enum class Kind : std::uint8_t { Hold, Release, Tap, Key, ExpectLog, WaitLog, Screenshot, Quit };
+    Kind kind = Kind::Quit;
+    std::uint64_t tick = 0;   ///< absolute (relative lines are resolved when parsed)
+    std::string name;         ///< action, key name or log text
+    float value = 1.0f;       ///< hold value
+    int keyState = 0;         ///< key: 1 down, 0 up, 2 tap
+    std::uint64_t timeout = 0; ///< wait: ticks
+    int line = 0;
+};
+
+struct TasScript {
+    std::uint64_t seed = 0;
+    bool hasSeed = false;
+    std::vector<TasCommand> commands; ///< in tick order
+};
+
+/// Parses a script; nullopt and `error` ("line 3: ...") when it is malformed.
+std::optional<TasScript> ParseTas(std::string_view text, std::string* error = nullptr);
+
+/// What the engine does with a script, frame by frame (Tas.cpp has no engine dependencies: tests drive it directly).
+class TasPlayer {
+public:
+    struct Frame {
+        std::vector<std::pair<std::string, float>> actions; ///< override these actions this frame
+        std::vector<std::pair<std::string, int>> keys;      ///< key name, 1 down / 0 up / 2 tap
+        bool screenshot = false, quit = false;
+    };
+    explicit TasPlayer(TasScript script) : m_script(std::move(script)) {}
+    /// The next frame's input. Advances script time unless a `wait` is still waiting.
+    Frame Step();
+    /// Log lines (any thread): `expect log` / `wait log` look at them.
+    void OnLog(std::string_view message);
+    const std::vector<std::string>& Failures() const { return m_failures; }
+    std::uint64_t Tick() const { return m_tick; }
+    bool Finished() const { return m_finished; }
+
+private:
+    bool Seen(const std::string& text);
+    TasScript m_script;
+    std::size_t m_next = 0;
+    std::uint64_t m_tick = 0;
+    std::vector<std::pair<std::string, float>> m_held;
+    std::vector<std::string> m_failures;
+    SpinLock m_logMutex; // (std::mutex is missing on wasm)
+    std::vector<std::string> m_log; ///< every line since the start (bounded)
+    std::uint64_t m_waitStart = 0;
+    bool m_waiting = false, m_finished = false;
+};
+
+/// Feeds a logger's lines to a TasPlayer.
+class TasLogSink final : public ILogSink {
+public:
+    explicit TasLogSink(TasPlayer& player) : m_player(player) {}
+    void Write(LogLevel, std::string_view, std::string_view message) override { m_player.OnLog(message); }
+
+private:
+    TasPlayer& m_player;
+};
+
+} // namespace macro

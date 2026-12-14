@@ -529,5 +529,5 @@ int main(int argc, char** argv) {
     }
     if (!engine.Initialize()) { return 1; }
     engine.Run();
-    return 0;
+    return engine.ExitCode(); // (a failed TAS script: 1)
 }

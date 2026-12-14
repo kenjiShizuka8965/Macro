@@ -6,7 +6,8 @@
         "probe",
         "build",
         "test",
-        "usage"
+        "usage",
+        "tas"
       ]
     },
     "perf": {
@@ -17,7 +18,8 @@
         "raster",
         "usage",
         "compile",
-        "coverage"
+        "coverage",
+        "tas"
       ]
     },
     "heavy": {
@@ -30,7 +32,8 @@
         "raster",
         "usage",
         "compile",
-        "coverage"
+        "coverage",
+        "tas"
       ]
     }
   },

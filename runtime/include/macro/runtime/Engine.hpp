@@ -5,6 +5,7 @@
 #include "macro/core/Localisation.hpp"
 #include "macro/core/Profiler.hpp"
 #include "macro/core/Replay.hpp"
+#include "macro/core/Tas.hpp"
 #include "macro/core/Settings.hpp"
 #include <vector>
 #include "macro/core/DebugDraw.hpp"
@@ -42,6 +43,8 @@ public:
     /// Clears the world and asks the game to rebuild it with `seed`.
     void Reset(std::uint64_t seed);
     void RequestQuit() noexcept { m_quit = true; }
+    /// For main()'s return: 0, or 1 when a TAS script's checks failed (or it could not run).
+    int ExitCode() const noexcept { return m_exitCode; }
 
     EngineContext& Context() noexcept { return m_ctx; }
     GameModuleHost& Game() noexcept { return m_game; }
@@ -66,6 +69,9 @@ private:
     EventBus m_events;
     Settings m_settings;
     Replay m_replay;
+    std::shared_ptr<TasPlayer> m_tas; ///< --tas (shared: the logger's sink holds it too)
+    double m_tasQuitAt = -1.0;        ///< real time to quit at, once the script ended (screenshots finish first)
+    int m_exitCode = 0;
     Localisation m_localisation;
     std::uint64_t m_seed = 0;
     bool m_focused = true; ///< window focus (background frame-rate limit)

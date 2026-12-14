@@ -13,6 +13,9 @@
 #include <thread>
 #include "macro/core/Components.hpp"
 #include "macro/core/PlatformEvents.hpp"
+#include "macro/core/input/IInput.hpp"
+#include "macro/core/Services.hpp"
+#include "macro/core/Hash.hpp"
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
 #endif
@@ -117,6 +120,33 @@ bool Engine::Initialize() {
         m_random.Seed(m_seed);
         m_time.fixedDeltaTime = static_cast<float>(1.0 / hz);
         m_logger.Info("Engine", "Playing replay {} (seed {}, {} Hz); live input is ignored", m_config.playReplay, m_seed, hz);
+    } else if (!m_config.tasScript.empty()) {
+        std::string text, error;
+        if (std::FILE* f = std::fopen(m_config.tasScript.c_str(), "rb")) {
+            char buf[4096];
+            for (std::size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) { text.append(buf, n); }
+            std::fclose(f);
+        } else {
+            error = "cannot read the file";
+        }
+        auto script = error.empty() ? ParseTas(text, &error) : std::nullopt;
+        if (!script) {
+            m_logger.Error("Engine", "TAS {}: {}", m_config.tasScript, error);
+            m_exitCode = 1;
+            return false;
+        }
+        if (script->hasSeed) { m_seed = script->seed, m_config.seed = m_seed, m_random.Seed(m_seed); }
+        m_logger.Info("Engine", "Playing TAS {} ({} commands, seed {}, one fixed step per frame)", m_config.tasScript, script->commands.size(), m_seed);
+        m_tas = std::make_shared<TasPlayer>(std::move(*script));
+        struct Sink final : ILogSink {
+            std::shared_ptr<TasPlayer> player;
+            void Write(LogLevel, std::string_view category, std::string_view message) override { // as printed: "[Viewer] loaded ..."
+                player->OnLog("[" + std::string(category) + "] " + std::string(message));
+            }
+        };
+        auto sink = std::make_unique<Sink>();
+        sink->player = m_tas;
+        m_logger.AddSink(std::move(sink));
     } else if (!m_config.recordReplay.empty()) {
         if (!m_replay.StartRecording(m_config.recordReplay, m_seed, m_config.fixedHz)) {
             m_logger.Error("Engine", "Replay: {}", m_replay.Error());
@@ -402,6 +432,30 @@ bool Engine::RunFrame(double now) {
         return false;
     }
     if (m_replay.Playing()) { m_replay.ReadValue(ReplayTag("dt  "), frameSeconds); } // the recorded frame time
+    TasPlayer::Frame tas;
+    if (m_tas) { // a TAS script: every frame one fixed step (ticks are frames), its keys before the modules poll
+        frameSeconds = m_time.fixedDeltaTime;
+        tas = m_tas->Step();
+        for (const auto& [name, state] : tas.keys) {
+            Key key = Key::Unknown;
+            for (int k = 0; k < int(Key::Count); ++k) { if (ToString(Key(k)) == name) { key = Key(k); break; } }
+            if (key == Key::Unknown) { m_logger.Warn("Engine", "TAS: unknown key '{}'", name); continue; }
+            if (state != 0) { m_events.Publish(KeyEvent{key, true, false}); }
+            if (state != 1) { m_events.Publish(KeyEvent{key, false, false}); }
+        }
+        if (tas.screenshot) { m_events.Publish(KeyEvent{Key::F12, true, false}), m_events.Publish(KeyEvent{Key::F12, false, false}), m_tasQuitAt = -2.0; }
+        if (tas.quit && m_tasQuitAt == -1.0) { m_tasQuitAt = now + 0.05; }
+        if (tas.quit && m_tasQuitAt == -2.0) { m_tasQuitAt = now + 2.0; } // a screenshot is still being read back and saved
+        if (m_tasQuitAt >= 0.0 && now >= m_tasQuitAt) {
+            for (const std::string& f : m_tas->Failures()) { m_logger.Error("Engine", "TAS failed: {}", f); }
+            m_logger.Info("Engine", "TAS {} finished at tick {}: {}", m_config.tasScript, m_tas->Tick(),
+                          m_tas->Failures().empty() ? std::string("every check held") : Format("{} failure(s)", m_tas->Failures().size()));
+            m_exitCode = m_tas->Failures().empty() ? 0 : 1;
+            m_tas.reset();
+            m_quit = true;
+            return false;
+        }
+    }
     m_replay.WriteValue(ReplayTag("dt  "), frameSeconds);
     m_time.unscaledDeltaTime = static_cast<float>(frameSeconds);
     frameSeconds *= m_config.timeScale;
@@ -416,6 +470,11 @@ bool Engine::RunFrame(double now) {
     for (std::size_t i = 0; i < m_modules.size(); ++i) {
         FrameProfiler::Scope scope(&m_profiler, m_moduleBegin[i]);
         m_modules[i]->BeginFrame(m_ctx);
+    }
+    if (!tas.actions.empty()) { // TAS actions: over the devices for this frame (after the input module's update)
+        if (IInput* input = m_ctx.services ? m_ctx.services->Get<IInput>() : nullptr) {
+            for (const auto& [name, value] : tas.actions) { input->OverrideAction(NameId{Fnv1a64(name)}, value); }
+        }
     }
     {
         FrameProfiler::Scope scope(&m_profiler, "phase: input");

@@ -166,5 +166,5 @@ int main(int argc, char** argv) {
     engine.AddModule(std::make_unique<DemoModule>(page));
     if (!engine.Initialize()) { return 1; }
     engine.Run();
-    return 0;
+    return engine.ExitCode(); // (a failed TAS script: 1)
 }

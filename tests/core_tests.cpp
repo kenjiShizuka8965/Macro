@@ -26,6 +26,7 @@
 #include "macro/core/Subtitles.hpp"
 #include "macro/core/Json.hpp"
 #include "macro/core/Gltf.hpp"
+#include "macro/core/Tas.hpp"
 #include "macro/core/TextEdit.hpp"
 #include "macro/core/Clipboard.hpp"
 #include <cstring>
@@ -146,6 +147,32 @@ static void TestJson() {
 }
 
 // glTF: a hand-built file (data URI buffer): hierarchy, sparse accessor, skin, animation; the same as GLB.
+/// TAS scripts: parsing (relative ticks, quotes, errors) and playback (holds, taps, waits that stop script time).
+static void TestTas() {
+    const char* text = "seed 9\n@2 hold move.x -0.5   # comment\n+3 tap jump\n+0 key Space tap\n+1 release move.x\n"
+                       "+0 wait log \"ready\" 10\n+2 expect log \"ready\"\n+1 expect log \"never\"\n+1 quit\n";
+    std::string error;
+    auto script = ParseTas(text, &error);
+    CHECK(script && script->hasSeed && script->seed == 9 && script->commands.size() == 8);
+    if (!script) { std::printf("tas: %s\n", error.c_str()); return; }
+    CHECK(script->commands[1].tick == 5 && script->commands[3].tick == 6 && script->commands[0].value == -0.5f);
+    TasPlayer p(std::move(*script));
+    std::vector<TasPlayer::Frame> frames;
+    for (int i = 0; i < 12; ++i) {
+        if (i == 9) { p.OnLog("[Game] ready to go"); } // the wait started at tick 6: 3 ticks later
+        frames.push_back(p.Step());
+    }
+    CHECK(frames[1].actions.empty() && frames[2].actions.size() == 1 && frames[2].actions[0].second == -0.5f); // held from tick 2
+    CHECK(frames[5].actions.size() == 2 && frames[5].keys.size() == 1);   // tick 5: held + tap jump + Space
+    CHECK(frames[6].actions.empty());                                       // released at tick 6
+    // waited ticks 6..9: expect at 9+2 = 11 passes, "never" at 12 fails, quit at 13
+    for (int i = 0; i < 4; ++i) { frames.push_back(p.Step()); }
+    CHECK(p.Finished() && p.Failures().size() == 1 && p.Failures()[0].find("never") != std::string::npos);
+    CHECK(!ParseTas("@1 jump\n", &error) && error.find("line 1") == 0);
+    CHECK(!ParseTas("@5 tap a\n@3 tap b\n", &error) && error.find("backwards") != std::string::npos);
+    std::printf("tas: parse + playback ok (%zu failure as expected)\n", p.Failures().size());
+}
+
 /// KHR_texture_transform (baked into the UVs) and KHR_lights_punctual (Model::lights, Node::light).
 static void TestGltfExtensions() {
     const float pos[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
@@ -1064,6 +1091,7 @@ int main() {
     TestJson();
     TestGltf();
     TestGltfExtensions();
+    TestTas();
     // ECS
     World world;
     Entity a = world.Create();

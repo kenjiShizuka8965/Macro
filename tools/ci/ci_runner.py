@@ -339,6 +339,43 @@ def compile_job(repo, zig):
     return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": [], "metrics": lines, "tail": []}
 
 
+def tas_job(home, repo, logs):
+    """tests/tas/*.tas (core/include/macro/core/Tas.hpp): scripted input with checks, on the real apps. Each script
+    names its runs in comment lines: `# ci: APP ARGS...` ({m} = the glTF sample models folder)."""
+    exe = ".exe" if platform.system() == "Windows" else ""
+    models = ensure_assets(home)
+    t0 = time.time()
+    lines, failures = [], []
+    display = pick_display(repo)
+    if display is None:
+        return {"exit": -1, "seconds": 0.0, "timed_out": False, "failures": ["tas: no display"], "metrics": ["tas: skipped (no display)"], "tail": []}
+    label, env, prefix = display
+    for script in sorted((repo / "tests" / "tas").glob("*.tas")):
+        runs = [l[len("# ci:"):].split() for l in script.read_text(encoding="utf-8").splitlines() if l.startswith("# ci:")]
+        for run_args in runs:
+            if not run_args:
+                continue
+            app, args = run_args[0], [a.replace("{m}", str(models)) for a in run_args[1:]]
+            name = f"{script.stem} ({app} {' '.join(a for a in run_args[1:] if not a.startswith('{m}'))})".replace("  ", " ").strip()
+            if models is None and any("{m}" in a for a in run_args):
+                lines.append(f"tas {name}: skipped (no models)")
+                continue
+            # --portable: saves, settings and screenshots under zig-out/bin/user (not the machine owner's Pictures folder)
+            cmd = [str(repo / "zig-out" / "bin" / (app + exe)), *args, "--tas", str(script), "--no-vsync", "--size", "640x360", "--portable"]
+            code, out, secs, timed_out = run(prefix + cmd, cwd=repo, timeout=600, env=env)
+            (logs / f"tas-{script.stem}-{app}.log").write_text(out, encoding="utf-8")
+            failed = [l.split("TAS failed: ", 1)[1].strip() for l in out.splitlines() if "TAS failed: " in l]
+            if code == 0 and not timed_out:
+                ticks = re.search(r"finished at tick (\d+)", out)
+                lines.append(f"tas {name}: ok in {secs:.1f} s ({ticks.group(1) if ticks else '?'} ticks)")
+            else:
+                why = failed[0] if failed else ("TIMEOUT" if timed_out else f"exit {code}")
+                lines.append(f"tas {name}: FAILED {why}")
+                failures.append(f"tas {name}: {why}")
+    return {"exit": 1 if failures else 0, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures,
+            "metrics": [f"tas display: {label}"] + lines, "tail": []}
+
+
 def coverage_job(home, repo, logs):
     """Feature coverage: every Khronos sample model in every variant (.gltf / .glb / Draco / KTX-Basis / Meshopt /
     quantised ...) through the engine's loader (gltf_info): loads, loads with warnings (an extension ignored or not
@@ -516,6 +553,7 @@ def jobs_for(args, home, repo, zig):
         ("usage", "usage", None, 3600),
         ("compile", "perf", None, 7200),
         ("coverage", "coverage", None, 7200),
+        ("tas", "usage", None, 3600),
     ]
     # The web build always (a wasm-only compile error fails the job); its tests in a browser when one is installed.
     browser = web_available()
@@ -553,6 +591,8 @@ def test_commit(args, home, repo, zig, sha):
             job = compile_job(repo, zig)
         elif name == "coverage":
             job = coverage_job(home, repo, logs)
+        elif name == "tas":
+            job = tas_job(home, repo, logs)
         else:
             code, out, secs, timed_out = run(cmd, cwd=repo, timeout=timeout)
             (logs / f"{name}.log").write_text(out, encoding="utf-8")
