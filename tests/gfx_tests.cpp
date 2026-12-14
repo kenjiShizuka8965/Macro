@@ -1352,8 +1352,10 @@ void TestSrgbTextures() {
     const float* dec = SrgbDecodeTable();
     std::vector<float> lin(16 * 16 * 4);
     for (std::size_t i = 0; i < lin.size(); ++i) { lin[i] = i % 4 == 3 ? float((i * 37) % 256) / 255.0f : dec[(i * 97 + i / 7) % 256]; }
-    auto record = [&](FrameBuilder& f, Format fmt) {
-        Image tex = f.Texture("tex", {16, 16, fmt}, lin, 1);
+    std::vector<std::uint32_t> packed(16 * 16);
+    PackPixels(Format::SRGBA8, lin.data(), packed.size(), packed.data());
+    auto record = [&](FrameBuilder& f, Format fmt, bool usePacked = false) {
+        Image tex = usePacked ? f.Texture("tex", {16, 16, fmt}, std::span<const std::uint32_t>(packed), 1) : f.Texture("tex", {16, 16, fmt}, lin, 1);
         Image out = f.Kernel("read", {tex}, {16, 16, Format::RGBA32F}, [&](KernelContext& k) {
             const Expr uv = Combine(k.Pixel().x() * (1.0f / 16.0f) + 0.013f, k.Pixel().y() * (1.0f / 16.0f) + 0.021f, 0.0f, 0.0f); // between texels: bilinear
             return k.Sample(0) * 0.5f + k.SampleUV(0, uv) * 0.5f;
@@ -1374,6 +1376,16 @@ void TestSrgbTextures() {
         }
         std::printf("srgb textures (%s): max diff vs exact linear %.2g\n", a.BackendName().c_str(), worst);
         CHECK(worst < 2e-5f);
+        Renderer c(nullptr, CompileOptions{.debug = 0}, backend); // the same texture given as packed words
+        record(c.BeginFrame(), Format::SRGBA8, true), c.EndFrame();
+        const ImageData* z = c.Read({0});
+        float packedDiff = 1;
+        if (x && z && x->rgba.size() == z->rgba.size()) {
+            packedDiff = 0;
+            for (std::size_t i = 0; i < x->rgba.size(); ++i) { packedDiff = std::max(packedDiff, std::fabs(x->rgba[i] - z->rgba[i])); }
+        }
+        std::printf("srgb textures (%s): packed words vs floats %.2g\n", a.BackendName().c_str(), packedDiff);
+        CHECK(packedDiff < 1e-6f);
     }
     { // guards: SRGBA8 as an output, and a fixed-function raster sampling it
         Renderer r(nullptr, CompileOptions{.debug = 0}, Backend::Software);

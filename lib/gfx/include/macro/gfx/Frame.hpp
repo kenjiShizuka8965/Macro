@@ -120,6 +120,7 @@ struct FrameNode {
     KernelGraph kernel;                  ///< Kernel
     std::vector<float> pixels;           ///< Upload: RGBA fp32, width*height*4
     std::span<const float> texture;      ///< Texture: the caller's pixels (not copied; read only if `version` is new)
+    std::span<const std::uint32_t> texturePacked; ///< Texture alternative for RGBA8 / SRGBA8: one word per pixel (r in the low byte)
     std::uint64_t version = 0;           ///< Texture: content version
     std::vector<Vertex> vertices;        ///< Raster: triangle list
     // Raster with a fragment program (`program` true): `kernel` is the program, `vertexData` the triangle list
@@ -172,6 +173,10 @@ public:
     /// the first time and whenever `version` changes - bump it after editing them. `rgba` is not copied: keep it
     /// valid until EndFrame. Kernels and rasters read it in place (no per-frame copy).
     Image Texture(std::string_view name, ImageDesc desc, std::span<const float> rgba, std::uint64_t version = 0);
+    /// The same for 8-bit textures (desc.format RGBA8 or SRGBA8) given as they are stored: one word per pixel, red in
+    /// the low byte (SRGBA8: sRGB-encoded colour). GPU backends copy the words as they are - no float copy, no
+    /// re-encoding: a quarter of the memory of `rgba` while it is uploaded.
+    Image Texture(std::string_view name, ImageDesc desc, std::span<const std::uint32_t> packed, std::uint64_t version = 0);
     Image Kernel(std::string_view name, std::initializer_list<Image> inputs, ImageDesc out, const KernelFn& fn) {
         return Kernel(name, std::span<const Image>(inputs.begin(), inputs.size()), out, fn);
     }

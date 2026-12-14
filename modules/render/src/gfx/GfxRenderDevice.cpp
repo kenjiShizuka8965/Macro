@@ -82,13 +82,13 @@ Expr Instantiate(KernelContext& k, const MaterialEntry& m, std::array<bool, 2> l
     return Expr(&k.Graph(), map[m.graph.root]);
 }
 
-/// A texture's pixels, row 0 = the first row given (top of the picture, like the GL device). 8-bit textures keep their
-/// bytes (4 per pixel; was 16 as linear floats - 1.9 GB of RAM for RadDoll's 9 textures); the linear float copy the
-/// gfx frame wants is made only for the frame that uploads a new version and dropped two frames later (backends read
-/// texture data only when the version changes).
+/// A texture's pixels, row 0 = the first row given (top of the picture, like the GL device). RGBA8 textures keep their
+/// words (4 bytes per pixel; was 16 as linear floats - 1.9 GB of RAM for RadDoll's textures) and give them to gfx
+/// as they are (RGBA8 / SRGBA8 store the same words). R8 makes a float copy for the upload frame only.
 struct TextureEntry {
     TextureDesc desc{};
-    std::vector<std::uint8_t> bytes;  ///< RGBA8 / R8 as given
+    std::vector<std::uint32_t> words; ///< RGBA8 as given: one word per pixel - handed to gfx as it is (no float copy)
+    std::vector<std::uint8_t> bytes;  ///< R8 as given
     std::vector<float> floats;        ///< RGBA16F: data as given (float[4]), kept
     std::uint64_t version = 1;
     // the upload copy (linear RGBA floats)
@@ -100,23 +100,12 @@ struct TextureEntry {
 
 /// Linear RGBA floats for the frame: kept as given for RGBA16F; made from the bytes when this version is new.
 std::span<const float> TextureEntry::Linear() const {
-    if (desc.format != PixelFormat::RGBA8 && desc.format != PixelFormat::R8) { return floats; }
+    if (desc.format != PixelFormat::R8) { return floats; } // (RGBA8 goes as packed words: Use)
     if (stagedVersion == version && staging.empty()) { return {}; } // uploaded and released: backends do not read it again
     if (stagedVersion != version) {
         const std::size_t n = std::size_t(std::max(desc.width, 0)) * std::size_t(std::max(desc.height, 0));
         staging.assign(n * 4, 0.0f);
-        if (desc.format == PixelFormat::R8) { // data: as the GL device samples it, (r, 0, 0, 1)
-            for (std::size_t i = 0; i < n && i < bytes.size(); ++i) { staging[i * 4] = float(bytes[i]) / 255.0f, staging[i * 4 + 3] = 1.0f; }
-        } else if (!desc.srgb) { // data (normal maps, metal-rough): as stored
-            for (std::size_t i = 0; i < n * 4 && i < bytes.size(); ++i) { staging[i] = float(bytes[i]) / 255.0f; }
-        } else { // colour: sRGB -> linear
-            for (std::size_t i = 0; i < n && i * 4 + 3 < bytes.size(); ++i) {
-                std::uint32_t px;
-                std::memcpy(&px, &bytes[i * 4], 4);
-                const auto c = macro::Linear(px);
-                std::copy(c.begin(), c.end(), staging.begin() + std::ptrdiff_t(i * 4));
-            }
-        }
+        for (std::size_t i = 0; i < n && i < bytes.size(); ++i) { staging[i * 4] = float(bytes[i]) / 255.0f, staging[i * 4 + 3] = 1.0f; } // (r, 0, 0, 1) like GL
         stagedVersion = version, stagingAge = 0; // age counts from the upload, not from each use
     }
     return staging;
@@ -408,11 +397,13 @@ private:
     static void Store(TextureEntry& t, const TextureDesc& desc, const void* pixels) {
         t.desc = desc;
         const std::size_t n = std::size_t(std::max(desc.width, 0)) * std::size_t(std::max(desc.height, 0));
-        const std::size_t bytesPerPixel = desc.format == PixelFormat::RGBA8 ? 4 : desc.format == PixelFormat::R8 ? 1 : 0;
-        t.bytes.clear(), t.floats.clear(), t.staging.clear(), t.stagedVersion = 0;
-        if (bytesPerPixel) {
-            t.bytes.assign(n * bytesPerPixel, 0);
-            if (pixels) { std::memcpy(t.bytes.data(), pixels, t.bytes.size()); }
+        t.words.clear(), t.bytes.clear(), t.floats.clear(), t.staging.clear(), t.stagedVersion = 0;
+        if (desc.format == PixelFormat::RGBA8) {
+            t.words.assign(n, 0u);
+            if (pixels) { std::memcpy(t.words.data(), pixels, n * 4); }
+        } else if (desc.format == PixelFormat::R8) {
+            t.bytes.assign(n, 0);
+            if (pixels) { std::memcpy(t.bytes.data(), pixels, n); }
         } else { // RGBA16F: data, given as float[4]
             t.floats.assign(n * 4, 0.0f);
             if (pixels) { std::memcpy(t.floats.data(), pixels, t.floats.size() * sizeof(float)); }
@@ -440,7 +431,9 @@ private:
         // Everything here is sampled by programs, which is what SRGBA8 requires.
         const bool rgba8 = t->desc.format == PixelFormat::RGBA8;
         const gfx::Format format = !rgba8 ? gfx::Format::RGBA16F : t->desc.srgb ? gfx::Format::SRGBA8 : gfx::Format::RGBA8;
-        return f.Texture("t" + std::to_string(id.value), {std::uint32_t(t->desc.width), std::uint32_t(t->desc.height), format}, t->Linear(), t->version);
+        const gfx::ImageDesc d{std::uint32_t(t->desc.width), std::uint32_t(t->desc.height), format};
+        if (rgba8) { return f.Texture("t" + std::to_string(id.value), d, std::span<const std::uint32_t>(t->words), t->version); }
+        return f.Texture("t" + std::to_string(id.value), d, t->Linear(), t->version);
     }
 
     /// One vertex: target pixel position, then the 4 varyings.

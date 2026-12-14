@@ -303,7 +303,13 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
             HeapTexture& t = state.textures[s.history];
             if (t.loaded && t.version == node.version) { continue; } // already on the GPU: nothing crosses
             const std::uint32_t at = stage(ImageWords(s.desc));
-            if (node.texture.size() >= pixels * 4) {
+            if (!node.texturePacked.empty() && (s.desc.format == Format::RGBA8 || s.desc.format == Format::SRGBA8)) {
+                std::memcpy(h.staged.data() + at, node.texturePacked.data(), std::min(node.texturePacked.size(), pixels) * 4); // stored as given
+            } else if (!node.texturePacked.empty()) { // packed words into a wider format: through floats
+                std::vector<float> rgba(pixels * 4, 0.0f);
+                UnpackPixels(Format::RGBA8, node.texturePacked.data(), std::min(node.texturePacked.size(), pixels), rgba.data());
+                PackPixels(s.desc.format, rgba.data(), pixels, h.staged.data() + at);
+            } else if (node.texture.size() >= pixels * 4) {
                 PackPixels(s.desc.format, node.texture.data(), pixels, h.staged.data() + at);
             } else { // short data: the rest stays zero, as on the software backend
                 std::vector<float> padded(pixels * 4, 0.0f);

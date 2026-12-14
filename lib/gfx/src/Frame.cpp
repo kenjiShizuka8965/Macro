@@ -49,6 +49,17 @@ Image FrameBuilder::Texture(std::string_view name, ImageDesc desc, std::span<con
     return {Push(std::move(n)), desc};
 }
 
+Image FrameBuilder::Texture(std::string_view name, ImageDesc desc, std::span<const std::uint32_t> packed, std::uint64_t version) {
+    FrameNode n;
+    n.kind = NodeKind::Texture;
+    n.name = "texture:" + std::string(name);
+    n.history = name;
+    n.desc = desc;
+    n.texturePacked = packed;
+    n.version = version;
+    return {Push(std::move(n)), desc};
+}
+
 Image FrameBuilder::Kernel(std::string_view name, std::span<const Image> inputs, ImageDesc out, const KernelFn& fn) {
     FrameNode n;
     n.kind = NodeKind::Kernel;

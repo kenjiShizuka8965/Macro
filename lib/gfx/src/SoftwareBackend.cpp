@@ -83,8 +83,13 @@ public:
                     if (!t.loaded || t.version != node.version || t.image.desc != s.desc) {
                         t.image.desc = s.desc;
                         t.image.px.assign(std::size_t(s.desc.width) * s.desc.height * 4, 0.0f);
-                        const std::size_t n = std::min(node.texture.size(), t.image.px.size());
-                        for (std::size_t i = 0; i < n; ++i) { t.image.px[i] = RoundTexel(s.desc.format, node.texture[i], i); }
+                        if (!node.texturePacked.empty()) { // 8-bit words: decode (SRGBA8: through the sRGB table)
+                            const std::size_t px = std::min(node.texturePacked.size(), t.image.px.size() / 4);
+                            UnpackPixels(s.desc.format == Format::SRGBA8 ? Format::SRGBA8 : Format::RGBA8, node.texturePacked.data(), px, t.image.px.data());
+                        } else {
+                            const std::size_t n = std::min(node.texture.size(), t.image.px.size());
+                            for (std::size_t i = 0; i < n; ++i) { t.image.px[i] = RoundTexel(s.desc.format, node.texture[i], i); }
+                        }
                         t.version = node.version, t.loaded = true;
                         ++out.texturesUploaded;
                     }
