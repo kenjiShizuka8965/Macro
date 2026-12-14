@@ -10,7 +10,8 @@ constexpr const char* kOpNames[] = {"const", "uniform", "pixel", "sample", "samp
                                     "min", "max", "pow", "neg", "abs", "floor", "fract", "sqrt", "exp", "log", "sin", "cos",
                                     "less", "select", "mix", "dot3", "dot4", "swizzle", "combine", "atan2", "fwidth", "varying",
                                     "sampleNearest", "instance", "corner", "attribute", "clip", "iadd", "isub", "imul", "iand",
-                                    "ior", "ixor", "ishl", "ishr", "toInt", "toFloat", "loopStart", "loopIndex", "loopEnd"};
+                                    "ior", "ixor", "ishl", "ishr", "toInt", "toFloat", "loopStart", "loopIndex", "loopEnd",
+                                    "bufLoad", "bufStore", "bufAtomic", "then"};
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<std::size_t>(Op::Count));
 
 std::uint64_t Mix64(std::uint64_t h, std::uint64_t v) {
@@ -397,13 +398,14 @@ LoopInfo AnalyseLoops(const KernelGraph& graph) {
             depth[i] = n.b == kNone ? 1 : depth[n.b] + 1;
             const bool parentOk = n.b == kNone || (n.b < i && nodes[n.b].op == Op::LoopStart);
             info.valid = info.valid && parentOk && n.dx >= 1 && n.dx <= kMaxLoopCount && depth[i] <= kMaxLoopDepth && info.loops <= std::uint32_t(kMaxLoops) &&
-                         (!parentOk || encloses(innerOf(n.a), n.b));
+                         (!parentOk || (encloses(innerOf(n.a), n.b) && encloses(innerOf(n.c), n.b)));
             continue;
         }
         if (n.op == Op::LoopEnd) {
             const std::uint32_t s = n.a;
             const bool ok = s != kNone && nodes[s].op == Op::LoopStart && info.end[s] == kNone;
-            info.valid = info.valid && ok && (innerOf(n.b) == s || encloses(innerOf(n.b), nodes[s].b));
+            info.valid = info.valid && ok && (innerOf(n.b) == s || encloses(innerOf(n.b), nodes[s].b)) &&
+                         (n.c == kNone || innerOf(n.c) == s || encloses(innerOf(n.c), nodes[s].b));
             if (ok) { info.end[s] = i, info.inner[i] = nodes[s].b; }
             continue;
         }
@@ -764,8 +766,11 @@ std::uint32_t KernelContext::BeginLoop(int count, Expr init) {
     n.a = Materialise(&m_graph, init);
     n.b = m_graph.openLoops.empty() ? kNone : m_graph.openLoops.back();
     n.dx = std::int16_t(std::min(count, kMaxLoopCount + 1)); // > kMaxLoopCount: AnalyseLoops refuses it
+    n.c = m_graph.memory; // memory ops before the loop come first
     const std::uint32_t s = m_graph.Add(n);
     m_graph.openLoops.push_back(s);
+    m_loopMemory.push_back(m_graph.memory);
+    m_graph.memory = s; // memory ops in the body follow the start of each iteration (and so run in the loop)
     return s;
 }
 
@@ -778,11 +783,63 @@ std::uint32_t KernelContext::LoopIndexOf(std::uint32_t start) {
 
 Expr KernelContext::EndLoop(std::uint32_t start, Expr next) {
     if (!m_graph.openLoops.empty()) { m_graph.openLoops.pop_back(); }
+    const std::uint32_t before = m_loopMemory.empty() ? kNone : m_loopMemory.back();
+    if (!m_loopMemory.empty()) { m_loopMemory.pop_back(); }
     Node n;
     n.op = Op::LoopEnd;
     n.a = start;
     n.b = Materialise(&m_graph, next);
+    n.c = m_graph.memory == start ? kNone : m_graph.memory; // the body's last store / atomic: kept, and ordered before what follows
+    const std::uint32_t end = m_graph.Add(n);
+    m_graph.memory = n.c == kNone ? before : end;
+    return {&m_graph, end};
+}
+
+Expr KernelContext::Memory(Node n, bool effect) {
+    n.c = m_graph.memory;
+    const std::uint32_t id = m_graph.Add(n);
+    if (effect) { m_graph.memory = id; }
+    return {&m_graph, id};
+}
+Expr KernelContext::Load(int buffer, Expr wordIndex) {
+    Node n;
+    n.op = Op::BufLoad, n.input = std::uint8_t(buffer), n.dx = 4, n.a = Materialise(&m_graph, wordIndex);
+    return Memory(n, false);
+}
+Expr KernelContext::LoadWord(int buffer, Expr wordIndex) {
+    Node n;
+    n.op = Op::BufLoad, n.input = std::uint8_t(buffer), n.dx = 1, n.a = Materialise(&m_graph, wordIndex);
+    return Memory(n, false);
+}
+Expr KernelContext::Store(int buffer, Expr wordIndex, Expr value) {
+    Node n;
+    n.op = Op::BufStore, n.input = std::uint8_t(buffer), n.dx = 4, n.a = Materialise(&m_graph, wordIndex), n.b = Materialise(&m_graph, value);
+    return Memory(n, true);
+}
+Expr KernelContext::StoreWord(int buffer, Expr wordIndex, Expr value) {
+    Node n;
+    n.op = Op::BufStore, n.input = std::uint8_t(buffer), n.dx = 1, n.a = Materialise(&m_graph, wordIndex), n.b = Materialise(&m_graph, value);
+    return Memory(n, true);
+}
+Expr KernelContext::Atomic(AtomicOp op, int buffer, Expr wordIndex, Expr value, Expr comparand) {
+    Node n;
+    n.op = Op::BufAtomic, n.input = std::uint8_t(buffer), n.dy = std::int16_t(op), n.a = Materialise(&m_graph, wordIndex),
+    n.b = Materialise(&m_graph, value), n.d = op == AtomicOp::CompareExchange ? Materialise(&m_graph, comparand) : kNone;
+    return Memory(n, true);
+}
+Expr KernelContext::Finish(Expr value) {
+    if (m_graph.memory == kNone) { return value; }
+    Node n;
+    n.op = Op::Then, n.a = Materialise(&m_graph, value), n.c = m_graph.memory;
     return {&m_graph, m_graph.Add(n)};
+}
+Expr KernelContext::ThreadId() {
+    const Expr p = Pixel();
+    return Combine(ToInt(p.x()), ToInt(p.y()), 0.0f, 0.0f);
+}
+Expr KernelContext::ThreadIndex() {
+    const Expr p = Pixel();
+    return IAdd(ToInt(p.x()), IMul(ToInt(p.y()), ToInt(p.z())));
 }
 
 Expr KernelContext::Const(float x, float y, float z, float w) {

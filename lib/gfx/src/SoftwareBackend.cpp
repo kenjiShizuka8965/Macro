@@ -33,6 +33,7 @@ class SoftwareBackend final : public IBackend {
 public:
     explicit SoftwareBackend(IJobSystem& jobs) : m_jobs(jobs) {}
     std::string Name() const override { return "software"; }
+    bool SupportsStorage() const override { return true; }
     void PlansEvicted() override { m_programs.clear(); }
 
     // Presenting: the platform gives us a function that copies RGBA8 pixels into the window (NativeWindow::blitRgba8).
@@ -58,6 +59,7 @@ public:
                 m_slots[i] = &m_textures[plan.textureOf[i]].image;
                 continue;
             }
+            if (!plan.storageOf[i].empty()) { m_slots[i] = nullptr; continue; } // storage: Views() by name
             m_slots[i] = &m_buffers[i];
             if (m_buffers[i].desc.width != plan.buffers[i].width || m_buffers[i].desc.height != plan.buffers[i].height) { Fill(m_buffers[i], plan.buffers[i]); }
         }
@@ -124,14 +126,35 @@ public:
                     }
                     out.steps.push_back({"[cpu] " + s.name, Ms(t0)}); // the software backend's steps are CPU work
                     break;
-                case StepKind::Kernel: {
+                case StepKind::Storage: {
+                    StorageEntry& b = m_storage[s.history];
+                    if (!b.loaded || (!node.storageData.empty() && b.version != node.version) || b.words.size() != node.words) {
+                        b.words.assign(node.words, 0u);
+                        std::copy_n(node.storageData.begin(), std::min<std::size_t>(node.storageData.size(), node.words), b.words.begin());
+                        b.loaded = true, b.version = node.version;
+                    }
+                    break;
+                }
+                case StepKind::Kernel: case StepKind::Compute: {
+                    const std::size_t images = s.inputs.size() - s.storage;
                     std::vector<const Buffer*> ins;
-                    for (std::uint32_t in : s.inputs) { ins.push_back(&(*m_slots[in])); }
-                    Buffer& o = (*m_slots[s.output]);
-                    if (o.desc.width != s.desc.width || o.desc.height != s.desc.height) { Fill(o, s.desc); }
-                    o.desc = s.desc;
-                    o.px.resize(std::size_t(s.desc.width) * s.desc.height * 4);
-                    RunKernel(Program(s), ins, o, frame.Uniforms(), m_jobs, m_scratch);
+                    for (std::size_t j = 0; j < images; ++j) { ins.push_back(&(*m_slots[s.inputs[j]])); }
+                    std::vector<StorageView> views;
+                    for (std::size_t j = images; j < s.inputs.size(); ++j) {
+                        StorageEntry& b = m_storage[plan.storageOf[s.inputs[j]]];
+                        views.push_back({b.words.data(), std::uint32_t(b.words.size())});
+                    }
+                    if (s.kind == StepKind::Compute) {
+                        Buffer grid; // only its size: a compute step writes no image
+                        grid.desc = s.desc;
+                        RunKernel(Program(s), ins, grid, frame.Uniforms(), m_jobs, m_scratch, views, true);
+                    } else {
+                        Buffer& o = (*m_slots[s.output]);
+                        if (o.desc.width != s.desc.width || o.desc.height != s.desc.height) { Fill(o, s.desc); }
+                        o.desc = s.desc;
+                        o.px.resize(std::size_t(s.desc.width) * s.desc.height * 4);
+                        RunKernel(Program(s), ins, o, frame.Uniforms(), m_jobs, m_scratch, views);
+                    }
                     out.steps.push_back({"[cpu] " + s.name, Ms(t0)}); // the software backend's steps are CPU work
                     break;
                 }
@@ -207,6 +230,12 @@ private:
         bool loaded = false;
     };
     std::map<std::string, TextureEntry> m_textures; // std::map: pointers to entries stay valid as it grows
+    struct StorageEntry {
+        std::vector<std::uint32_t> words;
+        std::uint64_t version = 0;
+        bool loaded = false;
+    };
+    std::map<std::string, StorageEntry> m_storage;
     std::vector<Buffer*> m_slots;                   // plan slot -> transient buffer or texture
     std::vector<std::vector<float>> m_scratch; // one register file per worker
     std::unordered_map<std::string, std::vector<float>> m_depth; // mesh passes' depth buffers, by name

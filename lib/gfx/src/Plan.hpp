@@ -7,7 +7,7 @@
 
 namespace macro::gfx {
 
-enum class StepKind : std::uint8_t { Upload, Texture, Kernel, Raster, HistoryLoad, HistoryStore, Readback, Present };
+enum class StepKind : std::uint8_t { Upload, Texture, Kernel, Raster, HistoryLoad, HistoryStore, Readback, Present, Storage, Compute };
 
 struct Step {
     StepKind kind = StepKind::Kernel;
@@ -19,6 +19,7 @@ struct Step {
     KernelGraph kernel;                   ///< Kernel: the fused graph (uniform nodes index the frame's table)
     std::string history;
     std::uint32_t readback = kNone;       ///< Readback: index of the readback in the frame
+    std::uint32_t storage = 0;            ///< Kernel / Compute: the last `storage` inputs are storage buffer slots (buffer i = inputs[size - storage + i])
 };
 
 struct Plan {
@@ -26,6 +27,7 @@ struct Plan {
     std::vector<Step> steps;
     std::vector<ImageDesc> buffers;       ///< buffer slots after aliasing
     std::vector<std::string> textureOf;   ///< per slot: the persistent texture it is (read in place), or "" (transient)
+    std::vector<std::string> storageOf;   ///< per slot: the storage buffer it is (desc = words x 1 RGBA8: one word each), or ""
     std::uint32_t readbacks = 0;          ///< Readback steps (results in FrameOutput::readbacks)
     std::uint32_t laterReadbacks = 0;     ///< ReadbackLater steps (results through their callbacks)
     bool readsHistory = false;

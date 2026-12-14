@@ -75,7 +75,15 @@ struct ReadbackId {
     std::uint32_t value = kNone;
 };
 
-enum class NodeKind : std::uint8_t { Upload, Texture, Kernel, Raster, HistoryLoad, HistoryStore, Readback, Present };
+enum class NodeKind : std::uint8_t { Upload, Texture, Kernel, Raster, HistoryLoad, HistoryStore, Readback, Present, Storage, Compute };
+
+/// A storage buffer (FrameBuilder::Storage): 32-bit words on the GPU, kept between frames, read and written in place
+/// by kernels and compute steps (KernelContext::Load / Store / Atomic).
+struct StorageBuffer {
+    std::uint32_t node = kNone;
+    std::uint32_t words = 0;
+    bool IsValid() const noexcept { return node != kNone; }
+};
 
 /// Which triangles a mesh pass skips: Back = clockwise on screen (counter-clockwise faces are the front).
 enum class Cull : std::uint8_t { None, Back, Front };
@@ -159,7 +167,10 @@ struct FrameNode {
     bool Scissored() const noexcept { return scissor[2] > scissor[0]; }
     Blend blend = Blend::Alpha;
     Sampler sampler{};
-    std::string history;                 ///< HistoryLoad / HistoryStore / Texture: name of the persistent image
+    std::string history;                 ///< HistoryLoad / HistoryStore / Texture / Storage: name of the persistent image / buffer
+    std::vector<std::uint32_t> storage;  ///< Kernel / Compute: the Storage nodes of its buffers (KernelContext buffer i)
+    std::uint32_t words = 0;             ///< Storage: size in words
+    std::span<const std::uint32_t> storageData; ///< Storage: contents sent when `version` changes (empty: zeros)
     std::function<void(ImageData&&)> done; ///< Readback (ReadbackLater): receives the pixels when the GPU is done
     NativeImageTarget external;           ///< Readback made by Export: copy into this image instead (Vulkan)
 };
@@ -182,6 +193,18 @@ public:
     }
     /// Same, for input lists built at run time (effects with optional stages).
     Image Kernel(std::string_view name, std::span<const Image> inputs, ImageDesc out, const KernelFn& fn);
+    /// A kernel that also reads (or writes) storage buffers: k.Load(i, ...) etc. use buffers[i].
+    Image Kernel(std::string_view name, std::span<const Image> inputs, std::span<const StorageBuffer> buffers, ImageDesc out, const KernelFn& fn);
+    /// A storage buffer of `words` 32-bit words, kept on the GPU under `name` between frames and changed in place
+    /// by compute steps (simulations, particle and crowd state, GPU-built lists, counters). `data` (not copied;
+    /// valid until EndFrame) is sent the first time and whenever `version` changes; without data the buffer keeps
+    /// what the GPU left in it (zeros when new or resized). Sizes are limited by the device's heap, not by image limits.
+    StorageBuffer Storage(std::string_view name, std::uint32_t words, std::span<const std::uint32_t> data = {}, std::uint64_t version = 0);
+    /// A compute step: `fn` runs once per invocation of a threadsX x threadsY grid (k.ThreadId(), k.ThreadIndex()),
+    /// reading `images` like a kernel and reading / writing / atomically updating `buffers`. It produces no image;
+    /// its effects are what later steps of this frame and later frames see. Always runs (never removed as dead).
+    void Compute(std::string_view name, std::uint32_t threadsX, std::uint32_t threadsY, std::span<const Image> images,
+                 std::span<const StorageBuffer> buffers, const KernelFn& fn);
     /// Triangles (3 vertices each) into a new image. Edges follow the top-left rule (a pixel on an edge shared by
     /// two triangles is drawn exactly once, so blended meshes have no seams); vertex colour multiplies the texture
     /// (optional), filtered as `sampler` says. Cleared to `clear` first.

@@ -76,9 +76,16 @@ struct KernelProgram {
 
 KernelProgram CompileKernel(const KernelGraph& graph);
 
+/// A storage buffer as kernels see it on the CPU.
+struct StorageView {
+    std::uint32_t* words = nullptr;
+    std::uint32_t count = 0;
+};
+
 /// Runs one kernel step over the whole output image on the job system.
 void RunKernel(const KernelProgram& program, const std::vector<const Buffer*>& inputs, Buffer& out,
-               const std::vector<std::array<float, 4>>& uniforms, IJobSystem& jobs, std::vector<std::vector<float>>& scratch);
+               const std::vector<std::array<float, 4>>& uniforms, IJobSystem& jobs, std::vector<std::vector<float>>& scratch,
+               std::span<const StorageView> storage = {}, bool compute = false);
 
 /// Rasterises a Raster node into `out` (cleared first).
 void Rasterise(const FrameNode& node, const Buffer* texture, Buffer& out, IJobSystem& jobs);

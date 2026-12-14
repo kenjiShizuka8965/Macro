@@ -27,7 +27,9 @@ inline constexpr std::uint32_t kKernelGroupSize = 8; // 8x8 threads per group
 
 inline std::uint32_t WordsPerPixel(Format f) { return f == Format::RGBA8 || f == Format::SRGBA8 ? 1u : f == Format::RGBA16F ? 2u : 4u; }
 
-KernelSpirv EmitKernelSpirv(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat);
+/// `storage`: the last `storage` inputs are storage buffers ([offset, words]); `compute`: no image output (effects only).
+KernelSpirv EmitKernelSpirv(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat, std::uint32_t storage = 0,
+                            bool compute = false);
 
 /// A raster program (FrameBuilder::Raster with a KernelFn) as a vertex + fragment pair. The parameter block is a
 /// kernel's with [0] = vertex word offset and [3] = vertex stride in words (2 + 4 * varyings); textures are the

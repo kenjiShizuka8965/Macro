@@ -126,6 +126,17 @@ FrameStats Renderer::EndFrame() {
             stats.skipped = true;
             return stats;
         }
+        bool memoryOps = false; // storage ops: kernels and compute steps only (raster programs: later), on backends that have them
+        for (const KernelGraph* g : {&n.kernel, &n.vertexProgram}) {
+            for (const Node& k : g->Nodes()) { memoryOps = memoryOps || k.op == Op::BufLoad || k.op == Op::BufStore || k.op == Op::BufAtomic; }
+        }
+        const bool storageNode = n.kind == NodeKind::Storage || n.kind == NodeKind::Compute || memoryOps;
+        if (storageNode && (!m->backend->SupportsStorage() || (memoryOps && n.kind != NodeKind::Kernel && n.kind != NodeKind::Compute))) {
+            std::fprintf(stderr, "[gfx] frame skipped: '%s' uses storage buffers, which %s\n", n.name.c_str(),
+                         m->backend->SupportsStorage() ? "only kernels and compute steps can access so far" : ("the " + m->backend->Name() + " backend does not run yet").c_str());
+            stats.skipped = true;
+            return stats;
+        }
         for (const KernelGraph* g : {&n.kernel, &n.vertexProgram}) { // loops used wrongly (KernelContext::Loop)
             bool loops = false;
             for (const Node& k : g->Nodes()) { loops = loops || k.op == Op::LoopStart; }
@@ -136,8 +147,11 @@ FrameStats Renderer::EndFrame() {
                 return stats;
             }
         }
-        if (n.desc.width > 16384 || n.desc.height > 16384) {
-            std::fprintf(stderr, "[gfx] frame skipped: an image of %u x %u is larger than 16384 x 16384\n", n.desc.width, n.desc.height);
+        // Storage buffers: up to 2^30 words (word indices stay 32-bit with room); compute grids: what every Vulkan
+        // device dispatches (65535 groups of 8 per dimension). Images: 16384.
+        const std::uint32_t limit = n.kind == NodeKind::Storage ? (1u << 30) : n.kind == NodeKind::Compute ? 65535u * 8u : 16384u;
+        if (n.desc.width > limit || n.desc.height > limit) {
+            std::fprintf(stderr, "[gfx] frame skipped: '%s' is %u x %u, more than %u\n", n.name.c_str(), n.desc.width, n.desc.height, limit);
             stats.skipped = true;
             return stats;
         }

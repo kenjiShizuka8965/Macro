@@ -26,11 +26,13 @@ const char* KindName(NodeKind k) {
         case NodeKind::HistoryStore: return "store";
         case NodeKind::Readback: return "readback";
         case NodeKind::Present: return "present";
+        case NodeKind::Storage: return "storage";
+        case NodeKind::Compute: return "compute";
     }
     return "?";
 }
 
-bool IsSink(NodeKind k) { return k == NodeKind::Present || k == NodeKind::Readback || k == NodeKind::HistoryStore; }
+bool IsSink(NodeKind k) { return k == NodeKind::Present || k == NodeKind::Readback || k == NodeKind::HistoryStore || k == NodeKind::Compute; }
 
 /// A kernel being fused: its graph plus which frame node each input slot reads.
 struct Work {
@@ -180,6 +182,9 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
         for (std::uint32_t in : nodes[i].inputs) {
             if (in < count) { live[in] = true; }
         }
+        for (std::uint32_t b : nodes[i].storage) {
+            if (b < count) { live[b] = true; }
+        }
     }
     std::string& text = plan.text;
     Line(text, "frame %016llx: %u nodes recorded", static_cast<unsigned long long>(plan.shape), count);
@@ -209,6 +214,10 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
             const Work& pw = work[p];
             const std::uint32_t pcost = pw.graph.Cost();
             std::string reason;
+            if (!nodes[p].storage.empty()) { // inlining would move its buffer accesses past other steps' stores
+                Line(text, "  kept '%s': it uses storage buffers", pw.name.c_str());
+                continue;
+            }
             std::vector<std::pair<std::uint32_t, std::uint32_t>> targets; // consumer, slot
             for (std::uint32_t c : consumers[p]) {
                 const FrameNode& cn = nodes[c];
@@ -266,8 +275,10 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
     // nothing and own their (persistent) memory, and recorded where they are used they would sit between layered
     // draws and break the chain (RasterChainsToNext), costing a full-target store + load per draw.
     std::vector<std::uint32_t> order;
-    for (std::uint32_t i = 0; i < count; ++i) { if (nodes[i].kind == NodeKind::Texture) { order.push_back(i); } }
-    for (std::uint32_t i = 0; i < count; ++i) { if (nodes[i].kind != NodeKind::Texture) { order.push_back(i); } }
+    // Storage buffers go first too (they only declare persistent memory; their uploads happen before any step).
+    const auto first = [&](std::uint32_t i) { return nodes[i].kind == NodeKind::Texture || nodes[i].kind == NodeKind::Storage; };
+    for (std::uint32_t i = 0; i < count; ++i) { if (first(i)) { order.push_back(i); } }
+    for (std::uint32_t i = 0; i < count; ++i) { if (!first(i)) { order.push_back(i); } }
     for (std::uint32_t i : order) {
         if (!live[i] || inlined[i]) { continue; }
         Step s;
@@ -298,17 +309,23 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
                 }
                 break;
             case NodeKind::Present: s.kind = StepKind::Present; break;
+            case NodeKind::Storage: s.kind = StepKind::Storage; plan.readsHistory = true; break; // contents change between frames: never skip
+            case NodeKind::Compute: s.kind = StepKind::Compute; s.kernel = nodes[i].kernel; break;
         }
         const std::vector<std::uint32_t>& reads = nodes[i].kind == NodeKind::Kernel ? work[i].inputs : nodes[i].inputs;
         for (std::uint32_t r : reads) { lastReader[r] = static_cast<std::uint32_t>(plan.steps.size()); }
         s.inputs = reads; // frame nodes for now; converted to slots below
+        if (nodes[i].kind == NodeKind::Kernel || nodes[i].kind == NodeKind::Compute) { // buffers after the images
+            s.inputs.insert(s.inputs.end(), nodes[i].storage.begin(), nodes[i].storage.end());
+            s.storage = std::uint32_t(nodes[i].storage.size());
+        }
         plan.steps.push_back(std::move(s));
     }
     std::uint32_t images = 0;
     for (std::uint32_t si = 0; si < plan.steps.size(); ++si) {
         Step& s = plan.steps[si];
         for (std::uint32_t& in : s.inputs) { in = slotOf[in]; }
-        const bool produces = s.kind != StepKind::HistoryStore && s.kind != StepKind::Readback && s.kind != StepKind::Present;
+        const bool produces = s.kind != StepKind::HistoryStore && s.kind != StepKind::Readback && s.kind != StepKind::Present && s.kind != StepKind::Compute;
         if (produces) {
             images += s.kind != StepKind::Texture;
             std::uint32_t slot = kNone;
@@ -321,7 +338,7 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
                     slot = baseSlot;
                 }
             }
-            if (slot == kNone && options.aliasing && s.kind != StepKind::Texture) { // a texture's slot is the texture itself
+            if (slot == kNone && options.aliasing && s.kind != StepKind::Texture && s.kind != StepKind::Storage) { // a texture's slot is the texture itself
                 for (std::size_t f = 0; f < freeSlots.size(); ++f) {
                     const ImageDesc& d = plan.buffers[freeSlots[f]];
                     // Same size and format only: GPU backends store an image at its slot's format, and every
@@ -338,17 +355,19 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
                 slot = static_cast<std::uint32_t>(plan.buffers.size());
                 plan.buffers.push_back(s.desc);
                 plan.textureOf.push_back(s.kind == StepKind::Texture ? s.history : std::string());
+                plan.storageOf.push_back(s.kind == StepKind::Storage ? s.history : std::string());
             }
             s.output = slot;
             slotOf[s.node] = slot;
         }
         // Free the buffers whose last reader is this step (after choosing the output: never alias own inputs).
         for (const auto& [node, last] : lastReader) {
-            if (last == si && slotOf[node] != kNone && options.aliasing && plan.textureOf[slotOf[node]].empty() && slotOf[node] != s.output) {
+            if (last == si && slotOf[node] != kNone && options.aliasing && plan.textureOf[slotOf[node]].empty() && plan.storageOf[slotOf[node]].empty() &&
+                slotOf[node] != s.output) {
                 freeSlots.push_back(slotOf[node]);
             }
         }
-        if (produces && !lastReader.contains(s.node) && options.aliasing && s.kind != StepKind::Texture) { freeSlots.push_back(s.output); }
+        if (produces && !lastReader.contains(s.node) && options.aliasing && s.kind != StepKind::Texture && s.kind != StepKind::Storage) { freeSlots.push_back(s.output); }
     }
     plan.stats.transientImages = images;
     plan.stats.transientBuffers = static_cast<std::uint32_t>(std::count(plan.textureOf.begin(), plan.textureOf.end(), std::string()));
@@ -358,7 +377,10 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
     for (const Step& s : plan.steps) {
         std::string ins;
         for (std::uint32_t in : s.inputs) { ins += (ins.empty() ? "b" : ", b") + std::to_string(in); }
-        if (s.kind == StepKind::Kernel) {
+        if (s.kind == StepKind::Compute) {
+            ++plan.stats.executedKernels;
+            Line(text, "  compute %ux%u <- [%s]  %s  (%zu nodes, %u buffers)", s.desc.width, s.desc.height, ins.c_str(), s.name.c_str(), s.kernel.Nodes().size(), s.storage);
+        } else if (s.kind == StepKind::Kernel) {
             ++plan.stats.executedKernels;
             Line(text, "  kernel  b%u <- [%s]  %s  (%zu nodes, cost %u)", s.output, ins.c_str(), s.name.c_str(), s.kernel.Nodes().size(),
                  s.kernel.Cost());

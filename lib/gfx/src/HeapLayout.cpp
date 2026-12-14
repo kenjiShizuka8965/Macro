@@ -253,6 +253,9 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
             const ImageDesc d = s.kind == StepKind::HistoryLoad ? s.desc : plan.buffers[s.inputs[0]];
             HeapHistory& hi = state.histories[s.history];
             if (hi.desc != d) { hi.offset = state.persistentEnd, hi.desc = d, hi.valid = false, state.persistentEnd += Align4(ImageWords(d)); }
+        } else if (s.kind == StepKind::Storage) {
+            HeapStorage& b = state.storage[s.history];
+            if (b.words != nodes[s.node].words) { b.offset = state.persistentEnd, b.words = nodes[s.node].words, b.loaded = false, state.persistentEnd += Align4(b.words); }
         } else if (s.kind == StepKind::Raster && nodes[s.node].mesh) {
             // Kept meshes: new or resized ones get fresh space at a multiple of the vertex size (as textures, not reused).
             const std::uint32_t vf = std::max(nodes[s.node].vertexFloats, 1u);
@@ -271,6 +274,7 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
     h.slotOffset.resize(plan.buffers.size());
     for (std::size_t i = 0; i < plan.buffers.size(); ++i) {
         if (!plan.textureOf[i].empty()) { h.slotOffset[i] = state.textures[plan.textureOf[i]].offset; continue; } // read in place
+        if (!plan.storageOf[i].empty()) { h.slotOffset[i] = state.storage[plan.storageOf[i]].offset; continue; }
         h.slotOffset[i] = cursor, cursor += Align4(ImageWords(plan.buffers[i]));
     }
     // A store needs a pending copy only if the same history is loaded later in this frame (that load must still see
@@ -319,11 +323,18 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
             h.stepData[i] = at;
             t.loaded = true, t.version = node.version;
             ++h.texturesUploaded;
-        } else if (s.kind == StepKind::Kernel) {
+        } else if (s.kind == StepKind::Storage) {
+            HeapStorage& b = state.storage[s.history];
+            if (b.loaded && (node.storageData.empty() || b.version == node.version)) { continue; } // on the GPU, changed only by the GPU since
+            const std::uint32_t at = stage(b.words); // zeros unless data is given
+            std::memcpy(h.staged.data() + at, node.storageData.data(), std::min<std::size_t>(node.storageData.size(), b.words) * 4);
+            h.uploads.push_back({cursor + at, b.offset, b.words});
+            b.loaded = true, b.version = node.version;
+        } else if (s.kind == StepKind::Kernel || s.kind == StepKind::Compute) {
             const std::vector<std::uint32_t> table = KernelUniformTable(s.kernel);
             const std::uint32_t at = stage(4 + 4 * s.inputs.size() + 4 * table.size());
             std::uint32_t* p = h.staged.data() + at;
-            p[0] = h.slotOffset[s.output], p[1] = s.desc.width, p[2] = s.desc.height;
+            p[0] = s.output != kNone ? h.slotOffset[s.output] : 0u, p[1] = s.desc.width, p[2] = s.desc.height; // compute: the grid
             for (std::size_t j = 0; j < s.inputs.size(); ++j) {
                 p[4 + 4 * j] = h.slotOffset[s.inputs[j]], p[5 + 4 * j] = plan.buffers[s.inputs[j]].width, p[6 + 4 * j] = plan.buffers[s.inputs[j]].height;
             }

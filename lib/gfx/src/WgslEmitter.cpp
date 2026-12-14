@@ -219,6 +219,8 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "vec4f(f32(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
+            case Op::Then: e = V(n.a); break;
+            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = "vec4f(0.0f)"; break; // (storage: Vulkan / software so far; Renderer skips such frames elsewhere)
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("vec4f(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("vec4f(0.0f)"); break;
             case Op::SampleNearest: {
@@ -325,6 +327,8 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "vec4f(f32(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
+            case Op::Then: e = V(n.a); break;
+            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = "vec4f(0.0f)"; break; // (storage: Vulkan / software so far; Renderer skips such frames elsewhere)
             default: e = "vec4f(0.0f)"; break; // pixels, textures, varyings, uniforms: not available to vertex programs
         }
         s += "    let " + V(i) + " = " + e + ";\n";

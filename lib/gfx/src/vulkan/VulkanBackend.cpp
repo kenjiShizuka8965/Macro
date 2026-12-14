@@ -118,6 +118,7 @@ class VulkanBackend final : public IBackend {
 public:
     ~VulkanBackend() override { Destroy(); }
     std::string Name() const override { return "vulkan: " + m_deviceName; }
+    bool SupportsStorage() const override { return true; }
 
     bool Init(std::string& error);
     void Execute(const Plan& plan, const FrameBuilder& frame, FrameOutput& out) override;
@@ -618,14 +619,15 @@ Target& VulkanBackend::DepthTarget(const std::string& name, std::uint32_t width,
 
 const ComputePipeline& VulkanBackend::Kernel(const Step& s, const Plan& plan) {
     std::vector<Format> inputs;
-    std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(s.desc.format) * 0x9e3779b97f4a7c15ull);
+    std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(s.desc.format) * 0x9e3779b97f4a7c15ull) ^ (std::uint64_t(s.storage) << 56) ^
+                        (s.kind == StepKind::Compute ? 0x8000000000000000ull : 0u);
     for (std::uint32_t in : s.inputs) {
         inputs.push_back(plan.buffers[in].format);
         key = key * 31 + std::uint64_t(plan.buffers[in].format) + 1;
     }
     auto it = m_kernels.find(key);
     if (it != m_kernels.end()) { return it->second; }
-    const KernelSpirv spirv = EmitKernelSpirv(s.kernel, inputs, s.desc.format); // microseconds: no stutter
+    const KernelSpirv spirv = EmitKernelSpirv(s.kernel, inputs, s.desc.format, s.storage, s.kind == StepKind::Compute); // microseconds: no stutter
     VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     moduleInfo.codeSize = spirv.words.size() * 4;
     moduleInfo.pCode = spirv.words.data();
@@ -927,7 +929,8 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                 histories[s.history].valid = true;
                 break;
             }
-            case StepKind::Kernel: {
+            case StepKind::Storage: break; // its data went with the frame's uploads
+            case StepKind::Kernel: case StepKind::Compute: {
                 const ComputePipeline& k = Kernel(s, plan);
                 const std::uint32_t root = frameBase + stepData[i];
                 m_api.vkCmdBindPipeline(m_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline);

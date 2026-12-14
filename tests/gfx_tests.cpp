@@ -1349,6 +1349,146 @@ static void TestPackPixels() {
 
 // SRGBA8 textures: a quarter of RGBA16F's memory, sampled (decoded to linear) the same as the exact linear data on
 // every backend; outputs in SRGBA8 and fixed-function rasters reading it are refused.
+/// Storage buffers + compute (R-7): read / write / atomics on the software backend and the GPU, against plain C++.
+std::vector<std::uint32_t> DumpStorage(Renderer& r, std::string_view name, std::uint32_t words) {
+    // A kernel copies the words into an RGBA32F image (4 words per pixel) that the test reads back.
+    const std::uint32_t pixels = (words + 3) / 4, w = std::min<std::uint32_t>(pixels, 1024), h = (pixels + w - 1) / w;
+    FrameBuilder& f = r.BeginFrame();
+    const StorageBuffer b = f.Storage(name, words);
+    const StorageBuffer list[] = {b};
+    f.Readback(f.Kernel("dump", {}, list, {w, h, Format::RGBA32F}, [&](KernelContext& k) {
+        return k.Load(0, IMul(k.ThreadIndex(), Bits(4)));
+    }));
+    r.EndFrame();
+    std::vector<std::uint32_t> out(words, 0xdeadbeefu);
+    if (const ImageData* d = r.Read({0})) {
+        for (std::uint32_t i = 0; i < words && i < d->rgba.size(); ++i) { out[i] = std::bit_cast<std::uint32_t>(d->rgba[i]); }
+    }
+    return out;
+}
+
+void TestStorage() {
+    constexpr std::uint32_t N = 10000; // agents: x, y, vx, vy
+    std::vector<std::uint32_t> init(N * 4);
+    std::vector<float> ref(N * 4);
+    for (std::uint32_t i = 0; i < N; ++i) {
+        const float v[4] = {float(i % 100), float(i / 100), float(int(i % 7) - 3) * 0.75f, float(int(i % 5) - 2) * 1.25f};
+        for (int k = 0; k < 4; ++k) { init[i * 4 + k] = std::bit_cast<std::uint32_t>(v[k]), ref[i * 4 + k] = v[k]; }
+    }
+    constexpr int kFrames = 5;
+    for (int f = 0; f < kFrames; ++f) { // CPU reference: move, bounce off 0 and 100
+        for (std::uint32_t i = 0; i < N; ++i) {
+            float* a = &ref[i * 4];
+            for (int k = 0; k < 2; ++k) {
+                const float p = a[k] + a[k + 2];
+                const bool out = p < 0.0f || 100.0f < p;
+                a[k] = out ? a[k] - a[k + 2] : p, a[k + 2] = out ? -a[k + 2] : a[k + 2];
+            }
+        }
+    }
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+        if (backend == kGpu && r.BackendName() == "software") { continue; }
+        const std::string name = r.BackendName();
+        // 1. a crowd simulation kept on the GPU between frames (data sent once: version 1)
+        for (int f = 0; f < kFrames; ++f) {
+            FrameBuilder& fb = r.BeginFrame();
+            const StorageBuffer agents[] = {fb.Storage("agents", N * 4, init, 1)};
+            fb.Compute("move", N, 1, {}, agents, [](KernelContext& k) {
+                const Expr at = IMul(k.ThreadIndex(), Bits(4));
+                const Expr a = k.Load(0, at);
+                const Expr p = Combine(a.x(), a.y(), 0.0f, 0.0f) + Combine(a.z(), a.w(), 0.0f, 0.0f);
+                const Expr out = Max(Less(p, 0.0f), Less(100.0f, p)); // 1 where it left the box
+                const Expr pos = Select(out, Combine(a.x(), a.y(), 0, 0) - Combine(a.z(), a.w(), 0, 0), p);
+                const Expr vel = Select(out, -Combine(a.z(), a.w(), 0, 0), Combine(a.z(), a.w(), 0, 0));
+                return k.Store(0, at, Combine(pos.x(), pos.y(), vel.x(), vel.y()));
+            });
+            r.EndFrame();
+        }
+        const std::vector<std::uint32_t> got = DumpStorage(r, "agents", N * 4);
+        std::size_t wrong = 0;
+        for (std::size_t i = 0; i < got.size(); ++i) { wrong += got[i] != std::bit_cast<std::uint32_t>(ref[i]); }
+        std::printf("storage (%s): %u agents x %d frames on the GPU, %zu of %u words differ from C++\n", name.c_str(), N, kFrames, wrong, N * 4);
+        CHECK(wrong == 0);
+
+        { // scale: a million agents per frame (time of the frame, best of 3 after a warm-up)
+            constexpr std::uint32_t M = 1u << 20;
+            double best = 1e9;
+            for (int f = 0; f < 4; ++f) {
+                FrameBuilder& fb = r.BeginFrame();
+                const StorageBuffer crowd[] = {fb.Storage("crowd", M * 4)};
+                fb.Compute("crowd", 1024, M / 1024, {}, crowd, [](KernelContext& k) {
+                    const Expr at = IMul(k.ThreadIndex(), Bits(4));
+                    const Expr a = k.Load(0, at);
+                    return k.Store(0, at, Combine(a.x() + a.z() + 0.01f, a.y() + a.w(), a.z() * 0.99f, a.w() * 0.99f));
+                });
+                const auto t0 = std::chrono::steady_clock::now();
+                r.EndFrame();
+                if (f > 0) { best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); }
+            }
+            if (backend == Backend::Software) { std::printf("storage (%s): 1M agents (16 MB) updated in %.2f ms per frame\n", name.c_str(), best); } // (GPU: EndFrame does not wait)
+        }
+        // 2. atomics: a histogram, min / max, one compare-exchange winner; 3. append (out-of-range stores dropped);
+        //    4. bounds; 5. stores and loads in a loop, load after store
+        constexpr std::uint32_t T = 256 * 64;
+        FrameBuilder& fb = r.BeginFrame();
+        static const std::uint32_t miscInit[8] = {0, 0xffffffffu, 0, 0, 0, 0, 0, 0};
+        const StorageBuffer bufs[] = {fb.Storage("bins", 64), fb.Storage("misc", 8, miscInit, 1), fb.Storage("list", T / 3 + 1), fb.Storage("loop", T * 4)};
+        fb.Compute("atomics", 256, 64, {}, bufs, [](KernelContext& k) {
+            const Expr t = k.ThreadIndex();
+            const Expr h = IShr(IMul(IXor(t, Bits(0x5bd1e995u)), Bits(0x9e3779b9u)), Bits(26)); // 0..63
+            k.Atomic(AtomicOp::Add, 0, h, Bits(1));
+            k.Atomic(AtomicOp::Max, 1, Bits(0), t);
+            k.Atomic(AtomicOp::Min, 1, Bits(1), IAdd(t, Bits(1000)));
+            const Expr old = k.Atomic(AtomicOp::CompareExchange, 1, Bits(2), IAdd(t, Bits(1)), Bits(0));
+            k.Atomic(AtomicOp::Add, 1, Bits(3), Select(Less(ToFloat(old), 0.5f), Bits(1), Bits(0))); // winners: exactly one
+            const Expr keep = Less(ToFloat(IAnd(t, Bits(0xffffu))) - Floor(ToFloat(t) * (1.0f / 3.0f)) * 3.0f, 0.5f); // t % 3 == 0
+            const Expr slot = k.Atomic(AtomicOp::Add, 1, Bits(4), Select(keep, Bits(1), Bits(0)));
+            k.StoreWord(2, Select(keep, slot, Bits(0xffffffffu)), t); // the others store out of range: dropped
+            k.StoreWord(1, Bits(1000000), Bits(7));                     // out of range: dropped
+            const Expr far = k.Load(1, Bits(6));                        // words 6, 7 in range, 8, 9 not -> 0
+            const Expr base = IMul(t, Bits(4));
+            k.Loop(4, 0.0f, [&](Expr i, Expr acc) {
+                k.StoreWord(3, IAdd(base, ToInt(i)), IAdd(t, ToInt(i)));
+                return acc + ToFloat(k.LoadWord(3, IAdd(base, ToInt(i)))); // sees the store just made
+            });
+            return k.StoreWord(1, Bits(5), Select(Less(ToFloat(IOr(far.z(), far.w())), 0.5f), Bits(1), Bits(2))); // 1: out-of-range loads gave 0
+        });
+        r.EndFrame();
+        const auto bins = DumpStorage(r, "bins", 64), misc = DumpStorage(r, "misc", 8), list = DumpStorage(r, "list", T / 3 + 1),
+                   loop = DumpStorage(r, "loop", T * 4);
+        std::vector<std::uint32_t> want(64, 0);
+        for (std::uint32_t t = 0; t < T; ++t) { ++want[((t ^ 0x5bd1e995u) * 0x9e3779b9u) >> 26]; }
+        std::vector<std::uint32_t> appended(list.begin(), list.begin() + std::ptrdiff_t(std::min<std::uint32_t>(misc[4], T / 3 + 1)));
+        std::sort(appended.begin(), appended.end());
+        bool listOk = misc[4] == (T + 2) / 3;
+        for (std::size_t i = 0; listOk && i < appended.size(); ++i) { listOk = appended[i] == i * 3; }
+        bool loopOk = true;
+        for (std::uint32_t i = 0; i < T * 4; ++i) { loopOk = loopOk && loop[i] == i / 4 + i % 4; }
+        const bool atomicsOk = bins == want && misc[0] == T - 1 && misc[1] == 1000 && misc[2] >= 1 && misc[2] <= T && misc[3] == 1;
+        std::printf("storage (%s): histogram %s, max/min %u/%u, cas winners %u, append %u (%s), bounds %s, loop store/load %s\n", name.c_str(),
+                    bins == want ? "exact" : "WRONG", misc[0], misc[1], misc[3], misc[4], listOk ? "all t%3==0, once" : "WRONG", misc[5] == 1 ? "ok" : "WRONG",
+                    loopOk ? "ok" : "WRONG");
+        CHECK(atomicsOk && listOk && misc[5] == 1 && loopOk);
+
+        // 6. a new version re-sends the data; the same version keeps the GPU's changes
+        {
+            const std::uint32_t one[4] = {1, 2, 3, 4};
+            FrameBuilder& g = r.BeginFrame();
+            const StorageBuffer v[] = {g.Storage("versioned", 4, one, 1)};
+            g.Compute("double", 4, 1, {}, v, [](KernelContext& k) { return k.StoreWord(0, k.ThreadIndex(), IMul(k.LoadWord(0, k.ThreadIndex()), Bits(2))); });
+            r.EndFrame();
+            const auto a = DumpStorage(r, "versioned", 4);
+            FrameBuilder& g2 = r.BeginFrame();
+            const StorageBuffer v2[] = {g2.Storage("versioned", 4, one, 2)};
+            g2.Compute("noop", 1, 1, {}, v2, [](KernelContext& k) { return k.LoadWord(0, Bits(0)); });
+            r.EndFrame();
+            const auto b = DumpStorage(r, "versioned", 4);
+            CHECK(a == std::vector<std::uint32_t>({2, 4, 6, 8}) && b == std::vector<std::uint32_t>({1, 2, 3, 4}));
+        }
+    }
+}
+
 /// Loops (R-5 of docs/research/GfxIrEvaluation.md): KernelContext::Loop on every backend against plain C++.
 void TestLoops() {
     constexpr std::uint32_t W = 40, H = 24;
@@ -1576,6 +1716,7 @@ void TestSrgbTextures() {
 }
 
 int main() {
+    TestStorage();
     TestLoops();
     TestIntOps();
     TestSrgbTextures();

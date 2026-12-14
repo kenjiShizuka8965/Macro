@@ -10,6 +10,8 @@
 //   3. Register allocation - a value's slot is reused after its last reader, so the working set stays in L1
 //      (fused graphs have hundreds of nodes; one slot is 1 KiB).
 // Transcendentals use FastMath.hpp (vectorisable); everything else is plain arithmetic.
+#include <span>
+#include <atomic>
 #include <cstring>
 #include <array>
 #include <bit>
@@ -31,7 +33,8 @@ constexpr std::uint32_t kN = 4 * kLanes;
 bool IsPerPixelSource(Op op) {
     return op == Op::Pixel || op == Op::Sample || op == Op::SampleUV || op == Op::ClampCoord || op == Op::Varying || op == Op::SampleNearest || op == Op::Fwidth ||
            op == Op::Clip || // per pixel always: it accumulates into the kill register, reset per tile
-           op == Op::LoopStart || op == Op::LoopIndex || op == Op::LoopEnd; // loops run in the per-pixel code (jumps)
+           op == Op::LoopStart || op == Op::LoopIndex || op == Op::LoopEnd || // loops run in the per-pixel code (jumps)
+           op == Op::BufStore || op == Op::BufAtomic; // side effects: once per invocation
 }
 
 /// Which components of each operand an op reads, given the components of its result that are needed.
@@ -48,9 +51,13 @@ void OperandNeeds(const Node& n, std::uint8_t need, std::uint8_t& a, std::uint8_
             for (int k = 0; k < 4; ++k) { if (need & (1 << k)) { a |= std::uint8_t(1 << n.swz[k]); } }
             break;
         case Op::Clip: a = 1, b = need; break; // test.x; the value passes through
-        case Op::LoopStart: a = 0xf; break;     // init (whole: the acc register is copied); b is the enclosing loop, not data
+        case Op::LoopStart: a = 0xf, c = 1; break; // init (whole: the acc register is copied); b is the enclosing loop, not data; c orders memory
         case Op::LoopIndex: break;              // reads the loop's counter, not a register
-        case Op::LoopEnd: a = b = 0xf; break;
+        case Op::LoopEnd: a = b = 0xf, c = 1; break;
+        case Op::BufLoad: a = 1, c = 1; break;  // the index; c: an earlier store (runs first)
+        case Op::BufStore: a = 1, b = n.dx == 1 ? 1 : 0xf, c = 1; break;
+        case Op::BufAtomic: a = b = d = 1, c = 1; break;
+        case Op::Then: a = need, c = 1; break;
         case Op::Combine: // component k of the result is component x of operand k
             a = (need & 1) ? 1 : 0, b = (need & 2) ? 1 : 0, c = (need & 4) ? 1 : 0, d = (need & 8) ? 1 : 0;
             break;
@@ -216,6 +223,7 @@ struct Runner {
     const int* laneX = nullptr;
     const int* laneY = nullptr;
     const float* varyings = nullptr; // per varying: 4 components x kLanes
+    std::span<const StorageView> storage{}; // Load / Store / Atomic buffers (kernels and compute steps)
 
     static void Fetch(const Buffer& b, int x, int y, float* o) {
         x = std::clamp(x, 0, static_cast<int>(b.desc.width) - 1);
@@ -240,6 +248,54 @@ struct Runner {
         static const Fn chosen = ChosenSimd() >= SimdLevel::Avx2 ? &Runner::EvalAvx2 : &Runner::EvalBase;
         (this->*chosen)(n, regs, x0, y);
     }
+    /// Storage buffer ops, lane by lane (lanes past the row's end do nothing). Every access is an atomic_ref (relaxed):
+    /// other workers touch the same words, and plain accesses would be a data race in C++.
+    void Memory(const KernelProgram::Instr& n, float* o, const float* a, const float* b, const float* d, int x0) const {
+        const int lanes = std::min<int>(int(kLanes), W - x0);
+        const StorageView sv = n.input < storage.size() ? storage[n.input] : StorageView{};
+        const auto word = [&](std::uint32_t i) { return std::atomic_ref<std::uint32_t>(sv.words[i]); };
+        for (int l = 0; l < lanes; ++l) {
+            const std::uint32_t idx = std::bit_cast<std::uint32_t>(a[l]);
+            const auto inRange = [&](std::uint32_t k) { return idx < sv.count && sv.count - idx > k; };
+            if (n.op == Op::BufLoad) {
+                for (std::uint32_t k = 0; k < 4; ++k) {
+                    const std::uint32_t at = n.dx == 1 ? 0 : k;
+                    o[k * kLanes + l] = std::bit_cast<float>(inRange(at) ? word(idx + at).load(std::memory_order_relaxed) : 0u);
+                }
+            } else if (n.op == Op::BufStore) {
+                for (std::uint32_t k = 0; k < std::uint32_t(n.dx); ++k) {
+                    if (inRange(k)) { word(idx + k).store(std::bit_cast<std::uint32_t>(b[k * kLanes + l]), std::memory_order_relaxed); }
+                }
+                for (std::uint32_t k = 0; k < 4; ++k) { o[k * kLanes + l] = 0.0f; }
+            } else { // BufAtomic
+                std::uint32_t old = 0;
+                if (inRange(0)) {
+                    auto w = word(idx);
+                    const std::uint32_t v = std::bit_cast<std::uint32_t>(b[l]);
+                    switch (AtomicOp(n.dy)) {
+                        case AtomicOp::Add: old = w.fetch_add(v, std::memory_order_relaxed); break;
+                        case AtomicOp::And: old = w.fetch_and(v, std::memory_order_relaxed); break;
+                        case AtomicOp::Or: old = w.fetch_or(v, std::memory_order_relaxed); break;
+                        case AtomicOp::Xor: old = w.fetch_xor(v, std::memory_order_relaxed); break;
+                        case AtomicOp::Exchange: old = w.exchange(v, std::memory_order_relaxed); break;
+                        case AtomicOp::Min: case AtomicOp::Max: {
+                            old = w.load(std::memory_order_relaxed);
+                            const bool min = AtomicOp(n.dy) == AtomicOp::Min;
+                            while ((min ? v < old : v > old) && !w.compare_exchange_weak(old, v, std::memory_order_relaxed)) {}
+                            break;
+                        }
+                        case AtomicOp::CompareExchange: {
+                            old = std::bit_cast<std::uint32_t>(d[l]);
+                            w.compare_exchange_strong(old, v, std::memory_order_relaxed); // old = the word before either way
+                            break;
+                        }
+                    }
+                }
+                for (std::uint32_t k = 0; k < 4; ++k) { o[k * kLanes + l] = std::bit_cast<float>(old); }
+            }
+        }
+    }
+
     /// The per-pixel code of one segment / tile: straight through, or with loop jumps (KernelContext::Loop).
     void RunPixels(const KernelProgram& p, float* regs, int x0, int y) const {
         if (!p.loops) {
@@ -467,6 +523,8 @@ struct Runner {
             }
             case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break; // vertex programs only (EvaluateVertex)
             case Op::LoopStart: case Op::LoopIndex: case Op::LoopEnd: break; // RunPixels
+            case Op::Then: MACRO_ELEMENTWISE(a[i]); break;
+            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: Memory(n, o, a, b, regs + (n.d != kNone ? std::size_t(n.d) * kN : 0), x0); break;
         }
 #undef MACRO_ELEMENTWISE
     }
@@ -482,8 +540,10 @@ void StoreRow(const float* MACRO_RESTRICT r, float* MACRO_RESTRICT dst, int lane
 } // namespace
 
 void RunKernel(const KernelProgram& p, const std::vector<const Buffer*>& inputs, Buffer& out,
-               const std::vector<std::array<float, 4>>& uniforms, IJobSystem& jobs, std::vector<std::vector<float>>& scratch) {
-    const Runner run{inputs, uniforms, int(out.desc.width), int(out.desc.height)};
+               const std::vector<std::array<float, 4>>& uniforms, IJobSystem& jobs, std::vector<std::vector<float>>& scratch,
+               std::span<const StorageView> storage, bool compute) {
+    Runner run{inputs, uniforms, int(out.desc.width), int(out.desc.height)};
+    run.storage = storage;
     const Format format = out.desc.format;
     jobs.ParallelFor(out.desc.height, 8, [&](std::uint32_t y0, std::uint32_t y1, std::uint32_t worker) {
         std::vector<float>& regs = scratch[worker % scratch.size()];
@@ -494,6 +554,7 @@ void RunKernel(const KernelProgram& p, const std::vector<const Buffer*>& inputs,
             for (const auto& in : p.perRow) { run.Eval(in, regs.data(), 0, int(y)); }
             for (int x0 = 0; x0 < run.W; x0 += int(kLanes)) {
                 run.RunPixels(p, regs.data(), x0, int(y));
+                if (compute) { continue; } // effects only: no image
                 float* dst = out.px.data() + (std::size_t(y) * run.W + x0) * 4;
                 const int lanes = std::min<int>(int(kLanes), run.W - x0);
                 switch (format) {

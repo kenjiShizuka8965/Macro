@@ -44,6 +44,13 @@ struct HeapHistory {
     ImageDesc desc{};
     bool valid = false;       // false: reads as zeros (first frame, size change)
 };
+inline constexpr std::uint32_t kHeapSinkWords = 4;
+/// A storage buffer (FrameBuilder::Storage) kept in the heap; its data is sent when the version changes.
+struct HeapStorage {
+    std::uint32_t offset = 0, words = 0;
+    std::uint64_t version = 0;
+    bool loaded = false;
+};
 struct HeapTexture {
     std::uint32_t offset = 0;
     ImageDesc desc{};
@@ -64,7 +71,10 @@ struct HeapState {
     std::map<std::string, HeapHistory> histories;
     std::map<std::string, HeapTexture> textures;
     std::map<std::uint64_t, HeapMesh> meshes;
-    std::uint32_t persistentEnd = 0; // words used by histories and textures at the start of the heap
+    std::map<std::string, HeapStorage> storage;
+    /// Words used by histories, textures, kept meshes and storage buffers at the start of the heap. Words 0..3 are
+    /// a sink: storage stores / atomics out of range go there (branch-free bounds checks; never read as data).
+    std::uint32_t persistentEnd = kHeapSinkWords;
 };
 
 struct HeapFrame {

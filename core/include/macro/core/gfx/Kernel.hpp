@@ -54,11 +54,18 @@ enum class Op : std::uint8_t {
     // Loops (KernelContext::Loop): acc = init; repeat `dx` times: acc = body; result = acc.
     LoopStart,  ///< a = init, b = the enclosing loop's LoopStart (kNone at the top), dx = count; value = acc in the body. Never shared.
     LoopIndex,  ///< a = LoopStart: the iteration (0, 1, 2 ...) as a float, splatted
-    LoopEnd,    ///< a = LoopStart, b = the body's new acc: the final acc
+    LoopEnd,    ///< a = LoopStart, b = the body's new acc, c = the body's last memory op (or kNone): the final acc
+    // Storage buffers (KernelContext::Load / Store / Atomic): `input` = the buffer (the step's storage list), a = word
+    // index (x, as int bits), c = the previous memory op (orders loads and stores; kNone = none yet).
+    BufLoad,    ///< dx = 1: word a.x splatted; dx = 4: words a.x .. a.x + 3. Out of range: 0
+    BufStore,   ///< b = value (dx = 1: b.x; dx = 4: b.xyzw); out of range: dropped. The value of the node is 0.
+    BufAtomic,  ///< dy = AtomicOp, b.x = operand, d.x = comparand (CompareExchange): the old word, splatted
+    Then,       ///< a's value, after memory op c (keeps a kernel's stores when it returns an image value)
     Count
 };
 
 constexpr std::uint32_t kNone = 0xffffffffu;
+enum class AtomicOp : std::uint8_t { Add, Min, Max, And, Or, Xor, Exchange, CompareExchange }; ///< Min / Max: unsigned
 
 struct Node {
     Op op = Op::Const;
@@ -88,6 +95,7 @@ public:
     std::uint32_t root = kNone;
     std::uint8_t inputCount = 0;
     std::vector<std::uint32_t> openLoops; ///< recording only: LoopStarts of the loops whose bodies are being recorded
+    std::uint32_t memory = kNone;         ///< recording only: the last memory op (BufStore / BufAtomic / a LoopStart or LoopEnd carrying them)
     /// Vertex programs: the results, [position (.xy in target pixels), varying 0, varying 1, ...]; `root` unused.
     std::vector<std::uint32_t> outputs;
     /// Structural hash: ops, wiring, constants and offsets; not uniform *values*.
@@ -228,11 +236,28 @@ public:
         const Expr next = body(Expr(&m_graph, LoopIndexOf(start)), Expr(&m_graph, start));
         return EndLoop(start, next);
     }
+    /// Storage buffers (FrameBuilder::Compute / Kernel with buffers): `buffer` indexes the step's buffer list;
+    /// indices are words (int bits: ToInt(x) or Bits(n)). Loads see earlier stores of the same invocation; between
+    /// invocations there is no order (atomics excepted). Out-of-range loads give 0, stores are dropped.
+    Expr Load(int buffer, Expr wordIndex);     ///< 4 words (x = word i, y = i + 1 ...) as float bits
+    Expr LoadWord(int buffer, Expr wordIndex); ///< one word, splatted
+    Expr Store(int buffer, Expr wordIndex, Expr value);     ///< 4 words; returns a value to ignore
+    Expr StoreWord(int buffer, Expr wordIndex, Expr value); ///< value.x
+    /// Atomic read-modify-write of one word (value.x; comparand.x for CompareExchange: store only if the word equals
+    /// it). Returns the word before, splatted. Min / Max compare unsigned.
+    Expr Atomic(AtomicOp op, int buffer, Expr wordIndex, Expr value, Expr comparand = Expr(0.0f));
+    /// Compute steps: this invocation's (x, y) as ints (bits), and x + y * width.
+    Expr ThreadId();
+    Expr ThreadIndex();
+    /// `value`, kept after this kernel's stores (FrameBuilder calls it on the result; no-op without stores).
+    Expr Finish(Expr value);
     KernelGraph& Graph() noexcept { return m_graph; }
 
 private:
+    Expr Memory(Node n, bool effect);
     std::uint32_t BeginLoop(int count, Expr init);
     std::uint32_t LoopIndexOf(std::uint32_t start);
+    std::vector<std::uint32_t> m_loopMemory; ///< per open loop: the memory op before it
     Expr EndLoop(std::uint32_t start, Expr next);
 public:
 

@@ -111,6 +111,8 @@ std::string GenerateSlang(const Step& step, const std::vector<ImageDesc>& inputD
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "float4(float(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
+            case Op::Then: e = V(n.a); break;
+            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = "float4(0.0)"; break; // (storage: Vulkan / software so far; Renderer skips such frames elsewhere)
             case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break;
         }
         s += "    float4 " + V(i) + " = " + e + ";\n";

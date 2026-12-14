@@ -25,7 +25,8 @@ enum : std::uint16_t {
     OpDot = 148, OpLogicalAnd = 167, OpSelect = 169, OpULessThan = 176, OpFOrdLessThan = 184,
     OpFOrdGreaterThan = 186, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249, OpBranchConditional = 250,
     OpReturn = 253, OpKill = 252, OpFwidth = 209, OpUDiv = 134, OpUMod = 137, OpBitwiseAnd = 199, OpShiftRightLogical = 194, OpLogicalOr = 166, OpIEqual = 170,
-    OpISub = 130, OpShiftLeftLogical = 196, OpLoopMerge = 246, OpBitwiseOr = 197, OpBitwiseXor = 198,
+    OpISub = 130, OpShiftLeftLogical = 196, OpLoopMerge = 246, OpAtomicExchange = 229, OpAtomicCompareExchange = 230,
+    OpAtomicIAdd = 234, OpAtomicUMin = 237, OpAtomicUMax = 239, OpAtomicAnd = 240, OpAtomicOr = 241, OpAtomicXor = 242, OpBitwiseOr = 197, OpBitwiseXor = 198,
 };
 // GLSL.std.450
 enum : std::uint32_t {
@@ -371,7 +372,7 @@ public:
             }
             Emit(m.code, OpStore, {m_colourOut, m_values[m_graph.root]});
         } else {
-            Store(m_values[m_graph.root]);
+            if (!m_compute) { Store(m_values[m_graph.root]); } // compute steps: effects only
         }
         Emit(m.code, OpBranch, {end});
         Emit(m.code, OpLabel, {end});
@@ -566,6 +567,8 @@ private:
             case Op::LoopStart: return m.Inst(OpLoad, tVec4, {m_accVar[NodeId(n)]});
             case Op::LoopIndex: return Splat(m.Inst(OpConvertUToF, tFloat, {m.Inst(OpLoad, tUint, {m_counterVar[n.a]})}));
             case Op::LoopEnd: return m.Inst(OpLoad, tVec4, {m_accVar[n.a]});
+            case Op::Then: return v(n.a);
+            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: return Memory(n);
             case Op::ToFloat: return m.Inst(OpConvertSToF, tVec4, {m.Inst(OpBitcast, tIvec4, {UV4(m_graph.Nodes(), n.a)})});
             case Op::Fwidth: return m_fragment ? m.Inst(OpFwidth, tVec4, {v(n.a)}) : F4(0, 0, 0, 0);
             case Op::Clip: // the value passes through; the discard waits until the end (derivatives stay valid)
@@ -582,6 +585,55 @@ private:
             case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break;
         }
         return F4(0, 0, 0, 0);
+    }
+
+    /// Storage buffer ops (KernelContext::Load / Store / Atomic). Buffer b is parameter-block entry (inputs - storage
+    /// + b): offset, size in words. Bounds checks are branch-free: an out-of-range address becomes heap word 0 (the
+    /// sink, HeapLayout.hpp) and a load from it is replaced by 0.
+    std::uint32_t Memory(const Node& n) {
+        Module& m = m_m;
+        const std::uint32_t e = std::uint32_t(m_inputs.size()) - m_storage + n.input;
+        if (n.input >= m_storage) { return F4(0, 0, 0, 0); }
+        const std::uint32_t offset = m_inOffset[e], words = m_inW[e];
+        const std::uint32_t idx = m.Inst(OpBitcast, tUint, {X(m_values[n.a], 0)});
+        const std::uint32_t room = m.Inst(OpISub, tUint, {words, idx}); // words - idx (wraps when idx >= words: checked first)
+        const std::uint32_t inside = m.Inst(OpULessThan, tBool, {idx, words});
+        auto inRange = [&](std::uint32_t k) { return k == 0 ? inside : m.Inst(OpLogicalAnd, tBool, {inside, m.Inst(OpULessThan, tBool, {U(k), room})}); };
+        auto address = [&](std::uint32_t k, std::uint32_t ok) {
+            return m.Inst(OpSelect, tUint, {ok, m.Inst(OpIAdd, tUint, {offset, k == 0 ? idx : m.Inst(OpIAdd, tUint, {idx, U(k)})}), U(0)});
+        };
+        if (n.op == Op::BufLoad) {
+            std::uint32_t c[4];
+            for (std::uint32_t k = 0; k < (n.dx == 1 ? 1u : 4u); ++k) {
+                const std::uint32_t ok = inRange(k);
+                c[k] = AsFloat(m.Inst(OpSelect, tUint, {ok, LoadWord(address(k, ok)), U(0)}));
+            }
+            return n.dx == 1 ? Splat(c[0]) : m.Inst(OpCompositeConstruct, tVec4, {c[0], c[1], c[2], c[3]});
+        }
+        if (n.op == Op::BufStore) {
+            for (std::uint32_t k = 0; k < std::uint32_t(n.dx); ++k) {
+                const std::uint32_t ok = inRange(k);
+                StoreWord(address(k, ok), m.Inst(OpBitcast, tUint, {X(m_values[n.b], k)}));
+            }
+            return F4(0, 0, 0, 0);
+        }
+        const std::uint32_t ptr = m.Inst(OpAccessChain, m_tPtrWord, {m_heap, U(0), address(0, inside)});
+        const std::uint32_t value = m.Inst(OpBitcast, tUint, {X(m_values[n.b], 0)});
+        const std::uint32_t scope = U(1), relaxed = U(0); // Device scope, no ordering beyond the word itself
+        std::uint32_t old = 0;
+        switch (AtomicOp(n.dy)) {
+            case AtomicOp::CompareExchange:
+                old = m.Inst(OpAtomicCompareExchange, tUint, {ptr, scope, relaxed, relaxed, value, m.Inst(OpBitcast, tUint, {X(m_values[n.d], 0)})});
+                break;
+            default: {
+                const AtomicOp op = AtomicOp(n.dy);
+                const std::uint16_t code = op == AtomicOp::Add ? OpAtomicIAdd : op == AtomicOp::Min ? OpAtomicUMin : op == AtomicOp::Max ? OpAtomicUMax
+                                         : op == AtomicOp::And ? OpAtomicAnd : op == AtomicOp::Or ? OpAtomicOr : op == AtomicOp::Xor ? OpAtomicXor : OpAtomicExchange;
+                old = m.Inst(code, tUint, {ptr, scope, relaxed, value});
+                break;
+            }
+        }
+        return Splat(AsFloat(m.Inst(OpSelect, tUint, {inside, old, U(0)})));
     }
 
     void Store(std::uint32_t value) {
@@ -601,6 +653,10 @@ private:
     const KernelGraph& m_graph;
     std::span<const Format> m_inputs;
     Format m_output;
+public:
+    std::uint32_t m_storage = 0; ///< the last m_storage inputs are storage buffers
+    bool m_compute = false;      ///< no image output
+private:
     bool m_fragment = false, m_vertex = false;
     std::uint32_t m_vertexIndex = 0, m_position = 0, m_record = 0, m_cornerX = 0, m_cornerY = 0;
     std::uint32_t m_instanceIndex = 0, m_attributes = 0;
@@ -696,8 +752,10 @@ RasterSpirv EmitRasterSpirv(const KernelGraph& program, std::span<const Format> 
     return {std::move(vertex), std::move(fragment.words), std::move(fragment.uniforms)};
 }
 
-KernelSpirv EmitKernelSpirv(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat) {
-    return KernelEmitter(graph, inputFormats, outputFormat).Run();
+KernelSpirv EmitKernelSpirv(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat, std::uint32_t storage, bool compute) {
+    KernelEmitter e(graph, inputFormats, outputFormat);
+    e.m_storage = storage, e.m_compute = compute;
+    return e.Run();
 }
 
 } // namespace macro::gfx

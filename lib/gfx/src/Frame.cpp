@@ -70,8 +70,41 @@ Image FrameBuilder::Kernel(std::string_view name, std::span<const Image> inputs,
     KernelContext k(n.kernel, m_uniforms);
     Expr root = fn(k);
     if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
-    n.kernel.root = root.id;
+    n.kernel.root = k.Finish(root).id;
     return {Push(std::move(n)), out};
+}
+
+Image FrameBuilder::Kernel(std::string_view name, std::span<const Image> inputs, std::span<const StorageBuffer> buffers, ImageDesc out, const KernelFn& fn) {
+    const Image img = Kernel(name, inputs, out, fn);
+    for (const StorageBuffer& b : buffers) { m_nodes[img.node].storage.push_back(b.node); }
+    return img;
+}
+
+StorageBuffer FrameBuilder::Storage(std::string_view name, std::uint32_t words, std::span<const std::uint32_t> data, std::uint64_t version) {
+    FrameNode n;
+    n.kind = NodeKind::Storage;
+    n.name = "storage:" + std::string(name);
+    n.history = name;
+    n.words = words;
+    n.desc = {words, 1, Format::RGBA8}; // (as a heap slot: one word per "pixel")
+    n.storageData = data;
+    n.version = version;
+    return {Push(std::move(n)), words};
+}
+
+void FrameBuilder::Compute(std::string_view name, std::uint32_t threadsX, std::uint32_t threadsY, std::span<const Image> images,
+                           std::span<const StorageBuffer> buffers, const KernelFn& fn) {
+    FrameNode n;
+    n.kind = NodeKind::Compute;
+    n.name = name;
+    n.desc = {threadsX, threadsY, Format::RGBA32F};
+    for (const Image& i : images) { n.inputs.push_back(i.node); }
+    for (const StorageBuffer& b : buffers) { n.storage.push_back(b.node); }
+    n.kernel.inputCount = static_cast<std::uint8_t>(images.size());
+    KernelContext k(n.kernel, m_uniforms);
+    fn(k); // (the value is ignored: a compute step is its effects)
+    n.kernel.root = n.kernel.memory != kNone ? n.kernel.memory : k.Const(0, 0, 0, 0).id; // the last effect: keeps the chain alive
+    Push(std::move(n));
 }
 
 Image FrameBuilder::Raster(std::string_view name, ImageDesc target, std::span<const Vertex> triangles, Image texture, Blend blend,
@@ -292,7 +325,9 @@ std::uint64_t FrameShape(const FrameBuilder& frame) {
         h = HashDesc(h, n.desc);
         h = HashText(h, n.history);
         for (std::uint32_t i : n.inputs) { h = Mix(h, i); }
-        if (n.kind == NodeKind::Kernel || n.program) { h = Mix(h, n.kernel.Hash()); }
+        for (std::uint32_t i : n.storage) { h = Mix(h, 0x5000000000ull + i); }
+        h = Mix(h, n.words);
+        if (n.kind == NodeKind::Kernel || n.kind == NodeKind::Compute || n.program) { h = Mix(h, n.kernel.Hash()); }
         if (n.program) { h = Mix(h, (std::uint64_t(n.varyings) << 1) | (n.hasBase ? 1u : 0u)); }
         if (n.instanced) { h = Mix(h, n.vertexProgram.Hash() ^ (std::uint64_t(n.instanceFloats) << 40)); }
         if (n.mesh) {
