@@ -43,7 +43,9 @@ RESULTS_BRANCH = "ci-results"
 SCHEMA = 1
 # Output lines that carry no information (driver chatter); everything else from the tests is kept as metrics.
 NOISE = re.compile(r"^\[vulkan\]\s+(warning: running on a CPU emulation|run `vulkaninfo|\(|  )|^\s*$")
-FAIL = re.compile(r"FAIL|error:|Assertion|Segmentation|panic|terminate called", re.I)
+# Real failures only: test CHECK failures, compiler / zig errors, crashes, mismatch markers. (Accuracy lines such as
+# "worst error: 2e-7" are metrics, not failures.)
+FAIL = re.compile(r"\bFAILED\b|\bFAIL\b|^error:|: error:|Assertion|Segmentation fault|panic|terminate called|\bMISMATCH\b|\bWRONG\b|TIMEOUT")
 
 
 def log(msg):

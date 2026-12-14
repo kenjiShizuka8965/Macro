@@ -1411,10 +1411,12 @@ void TestStorage() {
         std::printf("storage (%s): %u agents x %d frames on the GPU, %zu of %u words differ from C++\n", name.c_str(), N, kFrames, wrong, N * 4);
         CHECK(wrong == 0);
 
-        { // scale: a million agents per frame (time of the frame, best of 3 after a warm-up)
+        { // scale: a million agents per frame. A 1-pixel readback makes EndFrame wait for the GPU, so the frame time
+          // includes the GPU's work (best of 4 after a warm-up); the step time is the backend's own (GPU timestamps
+          // where it has them).
             constexpr std::uint32_t M = 1u << 20;
-            double best = 1e9;
-            for (int f = 0; f < 4; ++f) {
+            double best = 1e9, bestStep = 1e9;
+            for (int f = 0; f < 5; ++f) {
                 FrameBuilder& fb = r.BeginFrame();
                 const StorageBuffer crowd[] = {fb.Storage("crowd", M * 4)};
                 fb.Compute("crowd", 1024, M / 1024, {}, crowd, [](KernelContext& k) {
@@ -1422,11 +1424,19 @@ void TestStorage() {
                     const Expr a = k.Load(0, at);
                     return k.Store(0, at, Combine(a.x() + a.z() + 0.01f, a.y() + a.w(), a.z() * 0.99f, a.w() * 0.99f));
                 });
+                fb.Readback(fb.Kernel("sync", {}, crowd, {1, 1, Format::RGBA32F}, [](KernelContext& k) { return k.Load(0, Bits(0)); }));
                 const auto t0 = std::chrono::steady_clock::now();
-                r.EndFrame();
-                if (f > 0) { best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); }
+                const FrameStats st = r.EndFrame();
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                if (f == 0) { continue; }
+                best = std::min(best, ms);
+                for (const auto& step : st.steps) {
+                    if (step.name.find("crowd") != std::string::npos) { bestStep = std::min(bestStep, step.ms); }
+                }
             }
-            if (backend == Backend::Software) { std::printf("storage (%s): 1M agents (16 MB) updated in %.2f ms per frame\n", name.c_str(), best); } // (GPU: EndFrame does not wait)
+            std::printf("storage (%s): 1M agents (16 MB read + written) in %.2f ms per frame incl. sync", name.c_str(), best);
+            if (bestStep < 1e9) { std::printf(", step %.3f ms (%.1f GB/s)", bestStep, 32.0 * 1.048576 / 1000.0 / (bestStep / 1000.0)); }
+            std::printf("\n");
         }
         // 2. atomics: a histogram, min / max, one compare-exchange winner; 3. append (out-of-range stores dropped);
         //    4. bounds; 5. stores and loads in a loop, load after store
