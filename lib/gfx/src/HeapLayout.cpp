@@ -4,6 +4,20 @@
 #include <bit>
 #include <cstring>
 
+#include "macro/core/Cpu.hpp"
+#if MACRO_SIMD_X86
+#include <immintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
+namespace {
+bool HasF16c() {
+    static const bool yes = macro::ChosenSimd() >= macro::SimdLevel::Avx2; // AVX2 level includes F16C (Cpu.hpp)
+    return yes;
+}
+} // namespace
+
 namespace macro::gfx {
 
 std::uint16_t FloatToHalf(float f) {
@@ -35,36 +49,119 @@ float HalfToFloat(std::uint16_t h) {
     return std::bit_cast<float>(sign | ((exp + 112u) << 23) | (mant << 13));
 }
 
-void PackPixels(Format f, const float* rgba, std::size_t pixels, std::uint32_t* out) {
-    for (std::size_t p = 0; p < pixels; ++p) {
-        const float* c = rgba + p * 4;
-        if (f == Format::RGBA8) {
-            std::uint32_t w = 0;
-            for (int k = 0; k < 4; ++k) {
-                const float v = std::clamp(c[k], 0.0f, 1.0f);
-                w |= std::uint32_t(v * 255.0f + 0.5f) << (8 * k);
-            }
-            out[p] = w;
-        } else if (f == Format::RGBA16F) {
-            out[p * 2] = FloatToHalf(c[0]) | (std::uint32_t(FloatToHalf(c[1])) << 16);
-            out[p * 2 + 1] = FloatToHalf(c[2]) | (std::uint32_t(FloatToHalf(c[3])) << 16);
-        } else {
-            std::memcpy(out + p * 4, c, 16);
-        }
+// ---- pixel packing: the format branch is outside the loops; SIMD where the instruction set has the exact op ----
+// Results are bit-identical to the scalar reference (FloatToHalf / HalfToFloat above, v * 255 + 0.5 truncated):
+// F16C / NEON fcvt round to nearest even like FloatToHalf; RGBA8 keeps the +0.5-and-truncate rounding.
+namespace {
+
+void PackRgba8Scalar(const float* rgba, std::size_t from, std::size_t pixels, std::uint32_t* out) {
+    for (std::size_t p = from; p < pixels; ++p) {
+        std::uint32_t w = 0;
+        for (int k = 0; k < 4; ++k) { w |= std::uint32_t(std::clamp(rgba[p * 4 + k], 0.0f, 1.0f) * 255.0f + 0.5f) << (8 * k); }
+        out[p] = w;
     }
 }
 
-void UnpackPixels(Format f, const std::uint32_t* in, std::size_t pixels, float* rgba) {
-    for (std::size_t p = 0; p < pixels; ++p) {
-        float* c = rgba + p * 4;
-        if (f == Format::RGBA8) {
-            for (int k = 0; k < 4; ++k) { c[k] = float((in[p] >> (8 * k)) & 255u) / 255.0f; }
-        } else if (f == Format::RGBA16F) {
-            c[0] = HalfToFloat(std::uint16_t(in[p * 2])), c[1] = HalfToFloat(std::uint16_t(in[p * 2] >> 16));
-            c[2] = HalfToFloat(std::uint16_t(in[p * 2 + 1])), c[3] = HalfToFloat(std::uint16_t(in[p * 2 + 1] >> 16));
-        } else {
-            std::memcpy(c, in + p * 4, 16);
+void PackRgba8(const float* rgba, std::size_t pixels, std::uint32_t* out) {
+    std::size_t p = 0;
+#if MACRO_SIMD_X86
+    // 4 pixels per step: clamp, *255 + 0.5, truncate, then two saturating packs (32 -> 16 -> 8 bit) - SSE2.
+    const __m128 zero = _mm_setzero_ps(), one = _mm_set1_ps(1.0f), scale = _mm_set1_ps(255.0f), half = _mm_set1_ps(0.5f);
+    auto toInt = [&](const float* c) {
+        const __m128 v = _mm_min_ps(_mm_max_ps(_mm_loadu_ps(c), zero), one);
+        return _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(v, scale), half));
+    };
+    for (; p + 4 <= pixels; p += 4) {
+        const __m128i a = _mm_packs_epi32(toInt(rgba + p * 4), toInt(rgba + p * 4 + 4));
+        const __m128i b = _mm_packs_epi32(toInt(rgba + p * 4 + 8), toInt(rgba + p * 4 + 12));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + p), _mm_packus_epi16(a, b));
+    }
+#elif defined(__aarch64__)
+    const float32x4_t scale = vdupq_n_f32(255.0f), half = vdupq_n_f32(0.5f);
+    for (; p + 4 <= pixels; p += 4) {
+        uint16x4_t q[4];
+        for (int i = 0; i < 4; ++i) {
+            const float32x4_t v = vminq_f32(vmaxq_f32(vld1q_f32(rgba + (p + std::size_t(i)) * 4), vdupq_n_f32(0.0f)), vdupq_n_f32(1.0f));
+            q[i] = vqmovn_u32(vcvtq_u32_f32(vmlaq_f32(half, v, scale)));
         }
+        const uint8x16_t bytes = vcombine_u8(vqmovn_u16(vcombine_u16(q[0], q[1])), vqmovn_u16(vcombine_u16(q[2], q[3])));
+        vst1q_u8(reinterpret_cast<std::uint8_t*>(out + p), bytes);
+    }
+#endif
+    PackRgba8Scalar(rgba, p, pixels, out);
+}
+
+void PackHalfScalar(const float* rgba, std::size_t from, std::size_t pixels, std::uint32_t* out) {
+    for (std::size_t p = from; p < pixels; ++p) {
+        const float* c = rgba + p * 4;
+        out[p * 2] = FloatToHalf(c[0]) | (std::uint32_t(FloatToHalf(c[1])) << 16);
+        out[p * 2 + 1] = FloatToHalf(c[2]) | (std::uint32_t(FloatToHalf(c[3])) << 16);
+    }
+}
+void UnpackHalfScalar(const std::uint32_t* in, std::size_t from, std::size_t pixels, float* rgba) {
+    for (std::size_t p = from; p < pixels; ++p) {
+        float* c = rgba + p * 4;
+        c[0] = HalfToFloat(std::uint16_t(in[p * 2])), c[1] = HalfToFloat(std::uint16_t(in[p * 2] >> 16));
+        c[2] = HalfToFloat(std::uint16_t(in[p * 2 + 1])), c[3] = HalfToFloat(std::uint16_t(in[p * 2 + 1] >> 16));
+    }
+}
+
+#if MACRO_SIMD_X86
+// F16C (vcvtps2ph / vcvtph2ps): 8 floats <-> 8 halves per instruction. Picked at run time (CPUs since ~2012).
+MACRO_SIMD_TARGET_AVX2 void PackHalfF16c(const float* rgba, std::size_t pixels, std::uint32_t* out) {
+    std::size_t p = 0;
+    for (; p + 2 <= pixels; p += 2) {
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + p * 2), _mm256_cvtps_ph(_mm256_loadu_ps(rgba + p * 4), _MM_FROUND_TO_NEAREST_INT));
+    }
+    PackHalfScalar(rgba, p, pixels, out);
+}
+MACRO_SIMD_TARGET_AVX2 void UnpackHalfF16c(const std::uint32_t* in, std::size_t pixels, float* rgba) {
+    std::size_t p = 0;
+    for (; p + 2 <= pixels; p += 2) {
+        _mm256_storeu_ps(rgba + p * 4, _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(in + p * 2))));
+    }
+    UnpackHalfScalar(in, p, pixels, rgba);
+}
+#endif
+
+void PackHalf(const float* rgba, std::size_t pixels, std::uint32_t* out) {
+#if MACRO_SIMD_X86
+    if (HasF16c()) { PackHalfF16c(rgba, pixels, out); return; }
+#elif defined(__aarch64__) // fcvtn: base AArch64 (no extension needed)
+    std::size_t p = 0;
+    for (; p < pixels; ++p) { vst1_u16(reinterpret_cast<std::uint16_t*>(out + p * 2), vreinterpret_u16_f16(vcvt_f16_f32(vld1q_f32(rgba + p * 4)))); }
+    return;
+#endif
+    PackHalfScalar(rgba, 0, pixels, out);
+}
+
+void UnpackHalf(const std::uint32_t* in, std::size_t pixels, float* rgba) {
+#if MACRO_SIMD_X86
+    if (HasF16c()) { UnpackHalfF16c(in, pixels, rgba); return; }
+#elif defined(__aarch64__)
+    for (std::size_t p = 0; p < pixels; ++p) { vst1q_f32(rgba + p * 4, vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(reinterpret_cast<const std::uint16_t*>(in + p * 2))))); }
+    return;
+#endif
+    UnpackHalfScalar(in, 0, pixels, rgba);
+}
+
+} // namespace
+
+void PackPixels(Format f, const float* rgba, std::size_t pixels, std::uint32_t* out) {
+    if (f == Format::RGBA8) { PackRgba8(rgba, pixels, out); }
+    else if (f == Format::RGBA16F) { PackHalf(rgba, pixels, out); }
+    else { std::memcpy(out, rgba, pixels * 16); }
+}
+
+void UnpackPixels(Format f, const std::uint32_t* in, std::size_t pixels, float* rgba) {
+    if (f == Format::RGBA8) {
+        for (std::size_t p = 0; p < pixels; ++p) { // the compiler vectorises this one well (a byte gather per channel)
+            for (int k = 0; k < 4; ++k) { rgba[p * 4 + k] = float((in[p] >> (8 * k)) & 255u) / 255.0f; }
+        }
+    } else if (f == Format::RGBA16F) {
+        UnpackHalf(in, pixels, rgba);
+    } else {
+        std::memcpy(rgba, in, pixels * 16);
     }
 }
 

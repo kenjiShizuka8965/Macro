@@ -10,6 +10,7 @@
 #include "macro/gfx/Frame.hpp"
 #include "../src/FastMath.hpp"
 #include "../src/Plan.hpp"
+#include "../src/HeapLayout.hpp"
 #include "../src/SpirvEmitter.hpp"
 #include "../src/MslEmitter.hpp"
 #include "macro/gfx/Crt.hpp"
@@ -1291,7 +1292,62 @@ static void TestExport() {
 static void TestExport() {}
 #endif
 
+// PackPixels / UnpackPixels (SIMD: F16C / NEON fcvt, SSE2 / NEON saturating packs) == the scalar reference, bit for
+// bit, on edge cases (denormals, overflow, signed zero, out-of-range); and how much faster they are.
+static void TestPackPixels() {
+    using namespace macro::gfx;
+    std::vector<float> px;
+    const float edge[] = {0.0f, -0.0f, 1.0f, -1.0f, 0.5f, 1.0f / 255.0f, 0.5f / 255.0f, 65504.0f, 65520.0f, 1e6f, -1e6f, 6.1e-5f, 5.96e-8f, 2.98e-8f,
+                          3.0e-8f, 1e-9f, 0.333333f, 254.5f / 255.0f, 2.0f, -0.25f, 1.00048828125f, 1.0009765625f, 3.14159f};
+    for (float e : edge) { px.push_back(e); }
+    std::uint32_t seed = 12345;
+    while (px.size() < 4u * 4099) { // odd pixel count: the scalar tails run too
+        seed = seed * 1664525u + 1013904223u;
+        const float u = float(seed >> 8) / 16777216.0f;
+        px.push_back((seed & 3) == 0 ? (u - 0.25f) * 1.5f : (seed & 3) == 1 ? std::ldexp(u, int(seed % 40) - 30) : u);
+    }
+    const std::size_t n = px.size() / 4;
+    bool same8 = true, same16 = true, back16 = true;
+    std::vector<std::uint32_t> w8(n), w16(n * 2);
+    PackPixels(Format::RGBA8, px.data(), n, w8.data());
+    PackPixels(Format::RGBA16F, px.data(), n, w16.data());
+    for (std::size_t p = 0; p < n; ++p) {
+        std::uint32_t ref = 0;
+        for (int k = 0; k < 4; ++k) { ref |= std::uint32_t(std::clamp(px[p * 4 + k], 0.0f, 1.0f) * 255.0f + 0.5f) << (8 * k); }
+        same8 &= ref == w8[p];
+        for (int k = 0; k < 4; ++k) {
+            const std::uint16_t h = std::uint16_t(w16[p * 2 + std::size_t(k / 2)] >> (16 * (k % 2)));
+            same16 &= h == FloatToHalf(px[p * 4 + k]);
+        }
+    }
+    std::vector<float> un(n * 4);
+    UnpackPixels(Format::RGBA16F, w16.data(), n, un.data());
+    for (std::size_t i = 0; i < n * 4; ++i) {
+        const float ref = HalfToFloat(std::uint16_t(w16[i / 2] >> (16 * (i % 2))));
+        back16 &= std::memcmp(&ref, &un[i], 4) == 0;
+    }
+    // speed: 2 MPixel RGBA16F pack, SIMD vs the scalar reference
+    std::vector<float> big(4u << 21);
+    for (std::size_t i = 0; i < big.size(); ++i) { big[i] = float(i % 1000) * 0.001f; }
+    std::vector<std::uint32_t> out(big.size() / 2), out8(big.size() / 4);
+    auto ms = [](auto&& fn) { const auto t = std::chrono::steady_clock::now(); fn(); return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); };
+    const double simd16 = ms([&] { PackPixels(Format::RGBA16F, big.data(), big.size() / 4, out.data()); });
+    const double scalar16 = ms([&] { for (std::size_t i = 0; i < big.size(); i += 2) { out[i / 2] = FloatToHalf(big[i]) | (std::uint32_t(FloatToHalf(big[i + 1])) << 16); } });
+    const double simd8 = ms([&] { PackPixels(Format::RGBA8, big.data(), big.size() / 4, out8.data()); });
+    const double scalar8 = ms([&] {
+        for (std::size_t p = 0; p < out8.size(); ++p) {
+            std::uint32_t w = 0;
+            for (int k = 0; k < 4; ++k) { w |= std::uint32_t(std::clamp(big[p * 4 + k], 0.0f, 1.0f) * 255.0f + 0.5f) << (8 * k); }
+            out8[p] = w;
+        }
+    });
+    std::printf("pack pixels: rgba8 %s, rgba16f %s, unpack %s; 2 Mpx rgba16f %.2f ms (scalar %.2f), rgba8 %.2f ms (scalar %.2f)\n", same8 ? "exact" : "DIFFERS",
+                same16 ? "exact" : "DIFFERS", back16 ? "exact" : "DIFFERS", simd16, scalar16, simd8, scalar8);
+    CHECK(same8 && same16 && back16);
+}
+
 int main() {
+    TestPackPixels();
     TestExport();
     TestMeshPass();
     TestSimplify();

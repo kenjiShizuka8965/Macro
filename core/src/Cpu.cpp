@@ -58,7 +58,7 @@ SimdLevel ChosenSimd() {
         const CpuFeatures& f = DetectCpu();
         SimdLevel best = f.neon ? SimdLevel::Neon
                        : f.avx512f && f.avx512bw && f.avx512vl && f.avx2 && f.fma ? SimdLevel::Avx512
-                       : f.avx2 && f.fma ? SimdLevel::Avx2
+                       : f.avx2 && f.fma && f.f16c ? SimdLevel::Avx2
                        : f.sse42 ? SimdLevel::Sse4
                        : f.sse2 ? SimdLevel::Sse2 : SimdLevel::Scalar;
         if (const char* cap = std::getenv("MACRO_SIMD")) { // a ceiling, for testing the other paths
