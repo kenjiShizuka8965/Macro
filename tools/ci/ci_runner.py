@@ -188,6 +188,7 @@ USAGE = [
     ("helmet-gfx", "model_viewer", ["{m}/DamagedHelmet/glTF-Binary/DamagedHelmet.glb", "--renderer", "gfx"], 600),
     ("sponza-gl", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gl"], 300),
     ("sponza-gfx", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx"], 300),
+    ("sponza-gfx-tex512", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_TEXTURE_MAX=512"], 300), # experiment: texture size vs GPU time
     ("morph-gfx", "model_viewer", ["{m}/MorphPrimitivesTest/glTF-Binary/MorphPrimitivesTest.glb", "--renderer", "gfx"], 300),
     ("utf8-name-gl", "model_viewer", ["{m}/Unicode❤♻Test/glTF-Binary/Unicode❤♻Test.glb", "--renderer", "gl"], 120),
     ("ui-gl", "ui_demo", ["--renderer", "gl"], 300),
@@ -270,7 +271,8 @@ def usage_job(home, repo, logs):
         if models is None and any("{m}" in a for a in args):
             lines.append(f"usage {name}: skipped (no models)")
             continue
-        argv = [a.replace("{m}", str(models)) for a in args]
+        extra_env = dict(a[4:].split("=", 1) for a in args if a.startswith("env:"))
+        argv = [a.replace("{m}", str(models)) for a in args if not a.startswith("env:")]
         if any(a.endswith((".glb", ".gltf")) and not os.path.exists(a) for a in argv):
             lines.append(f"usage {name}: skipped (model missing)")
             continue
@@ -279,7 +281,7 @@ def usage_job(home, repo, logs):
         cmd = [str(repo / "zig-out" / "bin" / (app + exe)), *argv, "--size", "1280x720", "--frames", str(frames), "--no-vsync", "--bench", str(report)]
         if platform.system() != "Windows":
             cmd = [sys.executable, "-c", RSS_WRAPPER, *cmd]
-        code, out, secs, timed_out = run(prefix + cmd, cwd=repo, timeout=300, env=env)
+        code, out, secs, timed_out = run(prefix + cmd, cwd=repo, timeout=300, env=dict(env, **extra_env))
         (logs / f"usage-{name}.log").write_text(out, encoding="utf-8")
         m = re.search(r"\[ci-rss-kb\] (\d+)", out)
         rss = f", peak RAM {int(m.group(1)) / 1024:.0f} MB" if m else ""

@@ -401,6 +401,24 @@ private:
         if (desc.format == PixelFormat::RGBA8) {
             t.words.assign(n, 0u);
             if (pixels) { std::memcpy(t.words.data(), pixels, n * 4); }
+            // EXPERIMENT (CI, 14 Dec): MACRO_GFX_TEXTURE_MAX=N halves big textures (2x2 box) until both sides <= N,
+            // to measure how much of the 3D pass's GPU time is texture size (no mips yet). Not for shipping.
+            static const int cap = [] { const char* e = std::getenv("MACRO_GFX_TEXTURE_MAX"); return e ? std::atoi(e) : 0; }();
+            while (cap > 0 && (t.desc.width > cap || t.desc.height > cap) && t.desc.width > 1 && t.desc.height > 1) {
+                const int w = t.desc.width / 2, h = t.desc.height / 2;
+                std::vector<std::uint32_t> half(std::size_t(w) * h);
+                for (int y = 0; y < h; ++y) {
+                    for (int x = 0; x < w; ++x) {
+                        std::uint32_t sum[4]{};
+                        for (int k = 0; k < 4; ++k) {
+                            const std::uint32_t p = t.words[std::size_t(2 * y + k / 2) * t.desc.width + std::size_t(2 * x + k % 2)];
+                            for (int c = 0; c < 4; ++c) { sum[c] += (p >> (8 * c)) & 255u; }
+                        }
+                        half[std::size_t(y) * w + x] = ((sum[0] + 2) / 4) | (((sum[1] + 2) / 4) << 8) | (((sum[2] + 2) / 4) << 16) | (((sum[3] + 2) / 4) << 24);
+                    }
+                }
+                t.words = std::move(half), t.desc.width = w, t.desc.height = h;
+            }
         } else if (desc.format == PixelFormat::R8) {
             t.bytes.assign(n, 0);
             if (pixels) { std::memcpy(t.bytes.data(), pixels, n); }
