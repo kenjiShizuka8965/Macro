@@ -169,6 +169,15 @@ static void TestTas() {
     for (int i = 0; i < 4; ++i) { frames.push_back(p.Step()); }
     CHECK(p.Finished() && p.Failures().size() == 1 && p.Failures()[0].find("never") != std::string::npos);
     CHECK(!ParseTas("@1 jump\n", &error) && error.find("line 1") == 0);
+    { // real-time waits ("2s"): fail once that much time passed, however many ticks
+        auto t = ParseTas("@0 wait log \"x\" 2s\n", &error);
+        CHECK(t && t->commands[0].timeoutSeconds == 2.0);
+        TasPlayer w(std::move(*t));
+        for (int i = 0; i < 100; ++i) { w.Step(0.01 * i); } // 1 s
+        CHECK(w.Failures().empty() && !w.Finished());
+        w.Step(2.5);
+        CHECK(w.Failures().size() == 1 && w.Finished());
+    }
     CHECK(!ParseTas("@5 tap a\n@3 tap b\n", &error) && error.find("backwards") != std::string::npos);
     std::printf("tas: parse + playback ok (%zu failure as expected)\n", p.Failures().size());
 }

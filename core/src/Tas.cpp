@@ -79,7 +79,10 @@ std::optional<TasScript> ParseTas(std::string_view text, std::string* error) {
         } else if (cmd == "expect" || cmd == "wait") {
             if (w.size() < 4 || w[2] != "log") { return fail(cmd + " log \"text\"" + (cmd == "wait" ? " TICKS" : "")); }
             c.kind = cmd == "expect" ? TasCommand::Kind::ExpectLog : TasCommand::Kind::WaitLog, c.name = w[3];
-            if (cmd == "wait" && (w.size() < 5 || !Number(w[4], c.timeout))) { return fail("wait log \"text\" TICKS"); }
+            if (cmd == "wait") {
+                if (w.size() >= 5 && w[4].size() > 1 && w[4].back() == 's') { c.timeoutSeconds = std::strtod(w[4].c_str(), nullptr); }
+                else if (w.size() < 5 || !Number(w[4], c.timeout)) { return fail("wait log \"text\" TICKS (or SECONDSs)"); }
+            }
         } else if (cmd == "screenshot") {
             c.kind = TasCommand::Kind::Screenshot;
         } else if (cmd == "quit") {
@@ -102,17 +105,20 @@ bool TasPlayer::Seen(const std::string& text) {
     return std::any_of(m_log.begin(), m_log.end(), [&](const std::string& l) { return l.find(text) != std::string::npos; });
 }
 
-TasPlayer::Frame TasPlayer::Step() {
+TasPlayer::Frame TasPlayer::Step(double nowSeconds) {
     Frame f;
     if (m_finished) { f.quit = true; return f; }
     // Commands due now (a wait holds the ones after it, and script time, until its line appears or it times out).
     while (m_next < m_script.commands.size() && m_script.commands[m_next].tick <= m_tick) {
         const TasCommand& c = m_script.commands[m_next];
         if (c.kind == TasCommand::Kind::WaitLog) {
-            if (!m_waiting) { m_waiting = true, m_waitStart = m_tick; }
+            if (!m_waiting) { m_waiting = true, m_waitStart = m_tick, m_waitStartSeconds = nowSeconds; }
             if (!Seen(c.name)) {
-                if (m_tick - m_waitStart < c.timeout) { break; } // still waiting: time stands still for the script
-                m_failures.push_back("line " + std::to_string(c.line) + ": waited " + std::to_string(c.timeout) + " ticks for a log line with \"" + c.name + "\"");
+                const bool waiting = c.timeoutSeconds >= 0.0 ? nowSeconds - m_waitStartSeconds < c.timeoutSeconds : m_tick - m_waitStart < c.timeout;
+                if (waiting) { break; } // still waiting: time stands still for the script
+                m_failures.push_back("line " + std::to_string(c.line) + ": waited " +
+                                     (c.timeoutSeconds >= 0.0 ? std::to_string(int(c.timeoutSeconds)) + " s" : std::to_string(c.timeout) + " ticks") +
+                                     " for a log line with \"" + c.name + "\"");
             }
             // The rest of the script moves by the time waited.
             const std::uint64_t waited = m_tick - m_waitStart;

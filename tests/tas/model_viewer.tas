@@ -2,9 +2,9 @@
 # ci: model_viewer {m}/Box/glTF/Box.gltf --renderer gfx
 # ci: model_viewer {m}/Box/glTF/Box.gltf --renderer gl
 seed 7
-@0 wait log "[Viewer] loaded" 600
+@0 wait log "[Viewer] loaded" 30s
 +5 key F tap                       # frame the model
 +30 screenshot
-+0 wait log "Screenshot" 600       # saved (read back, encoded, written)
++0 wait log "Screenshot" 10s       # saved (read back, encoded, written)
 +1 expect log "Main loop starting"
 +1 quit

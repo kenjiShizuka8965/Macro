@@ -14,6 +14,7 @@
 //   +60 expect log "Lap 1"      a log line containing the text ("[Category] message") was written since the script
 //                               began, else a failure
 //   +0 wait log "Race over" 600 script time stops until such a line appears; a failure after 600 ticks
+//   +0 wait log "loaded" 20s    ... or after 20 s of real time (loading: frames can be very short with no vsync)
 //   +0 screenshot               as F12
 //   +10 quit                    ends the run (also at the end of the script): exit code 0 when every check held
 //
@@ -37,6 +38,7 @@ struct TasCommand {
     float value = 1.0f;       ///< hold value
     int keyState = 0;         ///< key: 1 down, 0 up, 2 tap
     std::uint64_t timeout = 0; ///< wait: ticks
+    double timeoutSeconds = -1.0; ///< wait: real seconds instead (a value with an "s" suffix)
     int line = 0;
 };
 
@@ -59,7 +61,7 @@ public:
     };
     explicit TasPlayer(TasScript script) : m_script(std::move(script)) {}
     /// The next frame's input. Advances script time unless a `wait` is still waiting.
-    Frame Step();
+    Frame Step(double nowSeconds = 0.0);
     /// Log lines (any thread): `expect log` / `wait log` look at them.
     void OnLog(std::string_view message);
     const std::vector<std::string>& Failures() const { return m_failures; }
@@ -76,6 +78,7 @@ private:
     SpinLock m_logMutex; // (std::mutex is missing on wasm)
     std::vector<std::string> m_log; ///< every line since the start (bounded)
     std::uint64_t m_waitStart = 0;
+    double m_waitStartSeconds = 0.0;
     bool m_waiting = false, m_finished = false;
 };
 

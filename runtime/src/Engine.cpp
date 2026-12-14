@@ -435,7 +435,7 @@ bool Engine::RunFrame(double now) {
     TasPlayer::Frame tas;
     if (m_tas) { // a TAS script: every frame one fixed step (ticks are frames), its keys before the modules poll
         frameSeconds = m_time.fixedDeltaTime;
-        tas = m_tas->Step();
+        tas = m_tas->Step(now);
         for (const auto& [name, state] : tas.keys) {
             Key key = Key::Unknown;
             for (int k = 0; k < int(Key::Count); ++k) { if (ToString(Key(k)) == name) { key = Key(k); break; } }
