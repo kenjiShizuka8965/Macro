@@ -1,0 +1,220 @@
+Measurement and diagnosis
+Frame-time budget — Set a target time for each frame, then divide it among simulation, rendering, audio, and streaming.
+CPU/GPU separation — Measure CPU frame time and GPU frame time independently; optimize the one that is actually limiting throughput.
+Percentile frame times — Track p95/p99 and worst-case frames, not only averages; spikes are what players notice as hitches.
+Repeatable benchmark scenes — Record a fixed camera path or gameplay sequence so changes are tested against the same work.
+One-variable experiments — Change one system or setting at a time, or you won’t know what caused the result.
+Target-hardware profiling — Profile the slow device, not just a desktop workstation; different CPU/GPU balance changes the bottleneck.
+Release-build profiling — Measure optimized builds; debug instrumentation and unoptimized code can distort results.
+Subsystem timers — Add timings around physics, animation, AI, scene updates, render submission, and asset finalization.
+Work counters — Record counts such as visible objects, draw calls, collision pairs, active agents, texture residency, and streamed bytes.
+Capture-based diagnosis — Use frame captures and CPU traces to find expensive passes, synchronization waits, and unexpected work before rewriting code.
+CPU execution and scheduling
+Task-graph scheduling — Represent independent work as jobs with dependencies; run ready jobs on available workers.
+Work stealing — Let idle worker threads take work from busy ones, improving balance when task costs vary.
+Correct job granularity — Make jobs large enough to amortize queue and synchronization costs, but small enough to distribute evenly.
+Main-thread budget — Track main-thread work separately; a many-core CPU can still bottleneck on one overloaded thread.
+Parallel command preparation — Build independent render command lists on worker threads, then submit them efficiently.
+Batch system updates — Process groups of entities or components together instead of scheduling a tiny job per object.
+Lock contention reduction — Minimize shared mutable state in hot paths; a lock-free design is not automatically faster or simpler.
+Avoid oversubscription — Don’t create more busy worker threads than the machine can use effectively; context switching can erase gains.
+SIMD processing — Apply vector instructions to batches of transforms, bounds, particles, or other uniform data.
+Branch reduction — Group similar work or separate exceptional cases so hot loops spend less time on unpredictable branches.
+Data layout and memory
+Structure of arrays (SoA) — Store each field in its own contiguous array when systems usually process one field across many objects.
+Hot/cold data split — Keep frequently used fields together and rarely used fields elsewhere to reduce cache-line traffic.
+Frame arenas — Allocate temporary data from a per-frame arena and reset it wholesale instead of freeing many small allocations.
+Object pools — Reuse same-sized objects with similar lifetimes to reduce allocation churn.
+Stable handles — Refer to movable entities through IDs or handles rather than pointers that become invalid after compaction.
+Contiguous entity storage — Keep entities visited together near each other in memory to reduce pointer chasing.
+Sparse component sets — Store only entities that have a component, rather than scanning every entity for rare components.
+Query-result caching — Reuse stable query results until relevant world state changes instead of rebuilding them every frame.
+Dirty flags — Recompute transforms, bounds, or derived data only after their inputs change.
+False-sharing avoidance — Keep unrelated worker-written values off the same cache line to reduce cache-coherency traffic.
+Visibility and culling
+Hierarchical frustum culling — Test large groups first, then descend into visible groups; reject whole subtrees cheaply.
+Precomputed visibility sets — For static, structured levels, precompute which regions can see which others.
+Portal or cell culling — Traverse visible rooms or cells through doorways, rather than considering every room in the camera frustum.
+Hierarchical Z-buffer (Hi-Z) — Use a depth pyramid to reject objects whose projected bounds are fully hidden.
+Software occlusion culling — Rasterize simplified occluders into a coarse CPU depth buffer, often with SIMD, before submitting GPU work.
+Delayed occlusion-query use — Reuse previous visibility results to avoid stalling the CPU while waiting for the GPU.
+Contribution culling — Skip objects too small or too low-contrast to make a meaningful screen-space difference.
+Front-to-back opaque ordering — Draw likely occluders early so later pixels can fail depth tests before shading.
+Cull non-mesh work too — Apply visibility tests to lights, decals, particles, effects, and animation—not only static meshes.
+Conservative bounds — Keep culling bounds cheap and conservative; bounds that are too loose waste work, while incorrect bounds cause popping.
+Draw submission and geometry processing
+Instancing — Draw repeated copies of one mesh with per-instance data instead of one CPU draw per copy.
+Static batching — Combine compatible static geometry to reduce submissions, while retaining enough spatial separation for useful culling.
+Meshlets — Divide meshes into small clusters that can be culled or LOD-selected independently.
+Indirect draws — Let the GPU consume draw commands generated by compute or other GPU work.
+GPU-driven rendering — Keep scene data on the GPU, cull there, compact visible objects, and issue indirect draws.
+Persistent GPU buffers — Keep long-lived data resident rather than repeatedly allocating, uploading, and binding buffers.
+Packed vertex formats — Store positions, normals, UVs, and other attributes at only the precision the visual result needs.
+Vertex pulling — Fetch compact geometry records in shaders rather than storing a full duplicated vertex for every corner.
+Bindless or indexed resource tables — Reduce per-draw resource rebinding by indexing material and texture data from larger tables.
+Material sorting — Group compatible work to reduce pipeline and resource changes, without sacrificing too much visibility granularity.
+Geometry detail and LOD
+Mesh LODs — Replace detailed meshes with simpler versions as projected screen size falls.
+Hierarchical LOD (HLOD) — Merge distant groups of objects into a coarser representation, especially for large scenes.
+Impostors — Replace distant complex objects with pre-rendered images or simplified representations.
+Billboards — Represent suitable distant vegetation, particles, or objects with camera-facing cards.
+Cluster-level LOD — Select detail per mesh cluster instead of switching an entire large object at once.
+Subpixel geometry removal — Avoid drawing triangles too small to contribute reliably to the final image.
+Offline mesh simplification — Generate lower-detail geometry during asset cooking instead of at runtime.
+Shadow-caster LOD — Use simpler geometry for shadow maps than for the visible camera pass.
+Geometry compression — Compress mesh data for storage and streaming; decompress or decode it at an appropriate stage.
+Culling granularity control — Avoid one giant combined mesh when its broad bounds prevent culling most of its parts.
+Pixels, materials, and render passes
+Dynamic resolution — Reduce internal render resolution when GPU time exceeds a budget, then restore it when there is headroom.
+Temporal upscaling — Reconstruct a higher-resolution image from lower-resolution frames plus motion and history data.
+Foveated rendering — Shade the gaze region at higher detail and the periphery at lower detail; fixed foveation does not need eye tracking.
+Depth prepass — Render depth before expensive shading when the saved overdraw is worth the extra geometry pass.
+Overdraw reduction — Reduce repeatedly shaded layers, especially foliage, particles, and other overlapping surfaces.
+Transparency limits — Control translucent layers because they commonly require shading and blending even when behind other transparent layers.
+Shader-cost budgeting — Reduce expensive texture fetches, loops, and material features where measurements show fragment shaders dominate.
+Visibility buffer — Record visible primitive IDs first, then shade visible surfaces in a later stage.
+Forward/deferred choice — Choose the pipeline that fits the scene’s light count, materials, MSAA needs, and target hardware.
+Render-pass merging — Combine compatible passes or keep intermediate data on-chip where the API and hardware allow it.
+Lighting and shadows
+Baked lighting — Precompute lighting for static geometry to avoid repeated runtime light evaluation.
+Light probes — Approximate indirect lighting on dynamic objects using precomputed samples.
+Clustered lighting — Assign lights to screen-space or 3D clusters so each surface checks only nearby lights.
+Light influence culling — Reject lights whose bounds do not overlap visible objects or screen tiles.
+Shadow distance limits — Stop rendering shadows beyond distances where they matter perceptually.
+Shadow-map resolution allocation — Spend resolution on important or nearby shadows instead of distributing it uniformly.
+Cached static shadows — Reuse shadow maps or cached results for lights and casters that have not changed.
+Shadow atlases — Pack multiple shadow maps into shared resources to reduce allocation and binding overhead.
+Selective contact shadows — Use short-range contact shadows only where they materially improve grounding.
+Lightmap compression — Compress baked lighting with quality controls suited to its spatial frequency and visibility.
+VR-specific rendering
+Multiview rendering — Render both eyes through a shared submission path to reduce CPU and driver overhead.
+Per-eye visibility — Cull for the union of both eye frusta, then refine per eye when that saves enough work.
+Late latching — Update view transforms as late as possible before rendering to reduce perceived head-motion latency.
+Asynchronous reprojection — Let the runtime reproject a recent frame when a new rendered frame misses its deadline.
+Motion smoothing — Synthesize intermediate views to preserve apparent smoothness when the app misses the headset refresh target.
+Dynamic VR resolution — Adjust eye-buffer resolution to meet a strict frame deadline rather than allowing missed refreshes.
+Foveation rate maps — Vary shading rate across the image, using eye tracking when available to move the high-detail region.
+Stereo pass overlap — Schedule work to keep the GPU busy across eye rendering and synchronization rather than leaving idle gaps.
+Minimize compositor copies — Avoid unnecessary render-target copies or format conversions between app and compositor.
+Motion-to-photon profiling — Measure end-to-end input-to-display latency, not just application render time.
+Physics and collision
+Broadphase spatial index — Use a grid, BVH, or sweep-and-prune to find candidate pairs without testing every body against every other body.
+Collision layers and masks — Reject impossible collision pairs before narrow-phase shape tests.
+Simple collision proxies — Use capsules, boxes, or convex hulls where detailed triangle collision is unnecessary.
+Sleeping bodies — Stop simulating resting bodies until an event wakes them.
+Simulation islands — Group bodies connected by contacts or constraints so independent groups can be solved separately.
+Selective CCD — Use continuous collision detection only for fast bodies or interactions where tunneling is a real risk.
+Batched physics queries — Batch raycasts or overlap tests to reduce API and scheduling overhead.
+Separate static and dynamic structures — Avoid rebuilding static collision data when only dynamic bodies move.
+Fixed-step simulation — Use a stable simulation interval and interpolate for rendering rather than passing arbitrary frame durations into the solver.
+Solver budgets by importance — Spend more solver iterations on important or unstable contacts than on low-impact distant interactions.
+Animation and character systems
+Skeleton LOD — Reduce bones or use simpler rigs for distant characters.
+Animation visibility culling — Skip or simplify animation evaluation for characters that cannot contribute to the frame.
+Animation update-rate LOD — Update distant characters less often and interpolate between updates.
+Pose sharing — Reuse pose work among characters playing the same animation with compatible state.
+Pose caching — Cache sampled animation data when many characters reuse the same clips and parameters.
+GPU skinning — Move skinning work to the GPU when CPU animation cost is high and GPU bandwidth is available.
+Influence-count reduction — Limit the number of bone influences per vertex where the visual result permits.
+Animation compression — Compress curves and keyframes to reduce storage and streaming bandwidth.
+Blend-tree pruning — Avoid evaluating branches and transitions that cannot affect the current pose.
+IK budgets — Run expensive inverse-kinematics tasks only for visible, interactive, or near-camera characters.
+AI and navigation
+Spatially indexed perception — Use grids or trees to find nearby agents instead of scanning the entire population.
+Staggered AI updates — Spread agent updates across frames rather than updating every character on the same tick.
+Path caching — Reuse paths for agents with the same start region and destination when obstacles permit.
+Hierarchical pathfinding — Search a coarse region graph first, then refine the route locally.
+Flow fields — Compute one direction field for many agents moving toward a common goal.
+Asynchronous pathfinding — Run path requests in the background and return results without blocking the main thread.
+Incremental navigation rebuilds — Rebuild only affected navigation tiles after local changes.
+AI LOD — Give distant or low-priority agents simpler decision-making and fewer simulated details.
+Perception-rate limits — Recompute vision, hearing, or threat assessments at task-appropriate intervals.
+Candidate caps — Bound the number of agents, targets, or cover points considered by expensive searches.
+World and asset streaming
+Asynchronous I/O — Read assets in the background so storage latency does not block gameplay.
+Staged loading pipeline — Separate I/O, decompression, decoding, resource creation, and GPU upload into manageable stages.
+Urgency-based prioritization — Load assets by time-to-need and likely visibility, not just distance.
+Predictive prefetching — Use player velocity, camera direction, and planned routes to request nearby content ahead of time.
+Chunked world representation — Divide large worlds into independently loadable and unloadable regions.
+Per-frame finalization budget — Limit object creation and GPU uploads on the main thread so background loading does not become a later hitch.
+Mip residency management — Keep lower-resolution texture mips resident and request sharper ones as screen coverage increases.
+Cost-aware eviction — Evict assets based on reuse likelihood, memory pressure, and reload cost rather than pure least-recently-used order.
+Compression tradeoff tuning — Balance disk size and I/O against decompression time and runtime memory.
+Fallback assets — Display a low-cost placeholder or coarse LOD while higher-quality content streams in.
+Asset and content pipeline
+Offline cooking — Generate runtime-ready assets and metadata during the build rather than repeatedly processing source content at runtime.
+Platform-specific formats — Cook textures, audio, and meshes into formats suited to each target’s hardware.
+Resource deduplication — Share identical textures, meshes, and materials rather than storing duplicate copies.
+Texture atlases — Combine small compatible textures to reduce resource changes and improve batching.
+Texture compression selection — Choose formats per platform and asset type rather than defaulting to one format everywhere.
+Mip-chain generation — Precompute texture mip levels to reduce aliasing and texture bandwidth at distance.
+Virtual texturing — Page in texture tiles on demand for very large surfaces, with explicit page-cache and feedback management.
+Streamable mesh clusters — Load geometry clusters progressively rather than requiring every LOD of a large asset at once.
+Co-use asset grouping — Package assets that are loaded and unloaded together to limit duplicated dependencies and residency.
+Pipeline-state precaching — Build common shader/pipeline combinations before first use to avoid gameplay stutter during compilation.
+Audio and visual effects
+Voice limits — Cap active audio voices so sound bursts do not create unbounded mixing and decoding work.
+Audio virtualization — Stop fully processing inaudible or low-priority sounds while retaining enough state to resume them.
+Stream long-form audio — Stream music and long ambience rather than keeping every decoded sample in memory.
+Voice prioritization — Keep important nearby or gameplay-critical sounds when the voice budget is reached.
+Audio-range culling — Skip sounds whose distance and attenuation make them inaudible.
+DSP-chain budgets — Limit costly reverb, convolution, and spatialization work to sounds and zones where it matters.
+Particle SoA updates — Store particle properties contiguously so simple simulations can update efficiently in batches.
+GPU particle simulation — Simulate large numbers of simple particles on the GPU when they do not need complex CPU gameplay interaction.
+Particle LOD — Reduce particle count, update rate, or shader cost with distance and projected size.
+Effect visibility culling — Stop updating or rendering effects hidden by geometry or outside the active camera region.
+Gameplay, scripting, and UI
+Event-driven updates — Respond to state changes rather than polling every object every frame.
+Tick opt-in — Require systems or entities to register for per-frame updates instead of ticking by default.
+Batched script dispatch — Group script callbacks where possible to reduce repeated native/script boundary overhead.
+Allocation-free hot paths — Avoid temporary objects and strings in frequently executed gameplay loops.
+Cached component references — Resolve frequently used relationships once and invalidate them when their dependencies change.
+Pooling for high churn — Reuse frequently spawned entities such as projectiles or transient effects where lifecycle patterns justify it.
+Deferred expensive recomputation — Mark derived values dirty and recompute once when they are needed, not after every input mutation.
+UI batching — Combine compatible UI geometry and textures to reduce draw submissions.
+Dirty UI layout — Recompute layout only when relevant size, content, or hierarchy changes.
+Virtualized UI lists — Create visible rows plus a small buffer, not one widget for every item in a huge list.
+Networking
+Interest management — Send each client only the entities and events relevant to its region or gameplay context.
+Delta snapshots — Transmit changes from a known baseline rather than repeating full entity state.
+Quantized network values — Use the precision needed for gameplay instead of sending full-precision values indiscriminately.
+Snapshot interpolation — Buffer and interpolate received states to smooth remote motion without simulating every server step locally.
+Packet aggregation — Combine small updates to reduce per-packet overhead, while respecting latency requirements.
+Message reliability classes — Avoid reliable delivery for frequent transient state that can safely be superseded by newer updates.
+Spatial replication partitioning — Organize replication by cells or regions so relevance queries are local.
+Update-rate tiers — Send high-priority entities more frequently than distant or inactive ones.
+Client prediction — Predict local actions to hide network round-trip time, then reconcile with authoritative state.
+Compact serialization — Serialize fields in a packed layout and omit defaults or unchanged values.
+Level and content design
+Sightline control — Use bends, elevation, and room layout to avoid exposing the whole world to one camera view.
+Architectural occluders — Make buildings, terrain, and large props block views as well as serve visual purposes.
+Doorway visibility boundaries — Use doors and transitions as natural places to limit visible regions and stream content.
+Room/cell authoring — Divide large interiors into regions that support culling, streaming, lighting, and AI queries.
+Visible-object budgets — Set authoring limits for how many unique objects and materials may be visible in demanding views.
+Cheap distant silhouettes — Preserve shape readability at distance with simplified geometry and materials.
+Static-lighting zones — Design areas to benefit from baked lighting when dynamic interactions are not needed.
+Material reuse — Reuse compatible materials and texture sets to improve batching and reduce state changes.
+Encounter budgets — Control simultaneous AI, physics, effects, and audio load through encounter design.
+Visibility stress views — Test worst-case intersections, rooftops, open spaces, and long sightlines during level construction.
+Profiling, build, and production systems
+Automated performance tests — Run repeatable gameplay benchmarks in CI and flag regressions.
+Asset-budget reports — Track texture, mesh, animation, audio, and dependency sizes per level or asset group.
+Content validation — Detect missing LODs, oversized textures, excessive material variants, and invalid streaming settings during build.
+Live debug overlays — Show visible-object counts, draw calls, memory use, frame times, and streaming queue depth in-game.
+Per-level budgets — Give content teams measurable CPU, GPU, memory, and streaming limits for each area.
+CPU trace capture — Record thread scheduling and waits to identify serialization and lock contention.
+GPU frame capture — Inspect pass order, shaders, render targets, and resource use for expensive frames.
+Allocation profiling — Find allocation hot spots, fragmentation, and unexplained memory growth.
+Load-time audits — Track which stages block startup, scene transitions, and first use of assets.
+Performance regression gates — Require a measured explanation when a change increases frame time or memory past a set tolerance.
+Platform and resilience
+Scalability tiers — Define quality presets that change expensive work coherently rather than scattering unrelated toggles.
+Device profiles — Select defaults based on GPU, CPU, memory, display resolution, and power limits.
+Profile-guided optimization — Use representative runtime profiles to help the compiler optimize frequently used paths.
+Link-time optimization — Allow the compiler to optimize across translation units when build time and toolchain support permit.
+Specialized code paths — Use targeted implementations for distinct hardware capabilities, while retaining a tested fallback.
+Thermal monitoring — Test long sessions on laptops and mobile devices; sustained performance can differ from short benchmark runs.
+Shader warmup — Precompile likely material and pipeline variants before the player encounters them.
+Frame pacing — Schedule work to meet display deadlines consistently rather than maximizing uncapped FPS.
+Graceful quality degradation — Reduce resolution, shadow detail, update frequency, or effect density when a system exceeds budget.
+Representative workload suites — Maintain separate tests for CPU-heavy crowds, GPU-heavy effects, streaming, physics, and worst-case visibility.

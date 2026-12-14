@@ -230,30 +230,44 @@ void GfxScene3D::DestroyMesh(std::uint32_t id) { m_meshes.erase(id); }
 
 std::span<const float> GfxScene3D::Vertices(const Mesh& mesh, const Draw3D& draw, const View3D& view) {
     if (!mesh.skinned || draw.jointCount == 0) { return mesh.vertices; }
+    // The shadow and lit passes draw the same skinned mesh: skin it once per frame.
+    for (const Skinned& s : m_skinned) {
+        if (s.mesh == &mesh && s.joints == view.joints.data() + draw.firstJoint) { return m_frameVertices[s.slot]; }
+    }
     // Linear blend skinning on the CPU (joint matrices are relative to the mesh: the record's model matrix follows).
-    std::vector<float>& out = m_frameVertices.emplace_back();
-    out.reserve(mesh.vertices.size());
-    for (std::uint32_t index : mesh.indices) {
-        if (index >= mesh.source.size()) { continue; }
-        Vertex3D v = mesh.source[index];
-        Mat4 skin{};
-        for (int r = 0; r < 4; ++r) {
-            for (int c = 0; c < 4; ++c) { skin.m[c][r] = 0.0f; }
-        }
+    // Each source vertex once (it appears in ~3-6 triangles), then scattered into a copy of the expanded bind pose,
+    // whose uv / colour (sRGB-decoded at load) are already right.
+    const std::size_t n = mesh.source.size();
+    m_skinPos.resize(n), m_skinNrm.resize(n), m_skinTan.resize(n);
+    const Mat4* joints = view.joints.data() + draw.firstJoint;
+    for (std::size_t i = 0; i < n; ++i) {
+        const Vertex3D& v = mesh.source[i];
+        float m[12] = {}; // 3 x 4 (the last row of an affine matrix is 0 0 0 1)
         for (int j = 0; j < 4; ++j) {
-            const float w = float(v.weights[j]) / 255.0f;
+            const float w = float(v.weights[j]) * (1.0f / 255.0f);
             if (w <= 0.0f || v.joints[j] >= draw.jointCount) { continue; }
-            const Mat4& jm = view.joints[draw.firstJoint + v.joints[j]];
+            const Mat4& jm = joints[v.joints[j]];
             for (int c = 0; c < 4; ++c) {
-                for (int r = 0; r < 4; ++r) { skin.m[c][r] += jm.m[c][r] * w; }
+                for (int r = 0; r < 3; ++r) { m[c * 3 + r] += jm.m[c][r] * w; }
             }
         }
-        v.position = skin.TransformPoint(v.position);
-        v.normal = skin.TransformDirection(v.normal);
-        const Vec3 t = skin.TransformDirection({v.tangent.x, v.tangent.y, v.tangent.z});
-        v.tangent = {t.x, t.y, t.z, v.tangent.w};
-        PushVertex(out, v);
+        auto dir = [&](Vec3 d) { return Vec3{m[0] * d.x + m[3] * d.y + m[6] * d.z, m[1] * d.x + m[4] * d.y + m[7] * d.z, m[2] * d.x + m[5] * d.y + m[8] * d.z}; };
+        const Vec3 p = dir(v.position);
+        m_skinPos[i] = {p.x + m[9], p.y + m[10], p.z + m[11]};
+        m_skinNrm[i] = dir(v.normal);
+        m_skinTan[i] = dir({v.tangent.x, v.tangent.y, v.tangent.z});
     }
+    const std::size_t slot = m_frameVertices.size();
+    std::vector<float>& out = m_frameVertices.emplace_back(mesh.vertices);
+    std::size_t k = 0;
+    for (std::uint32_t index : mesh.indices) {
+        if (index >= n) { continue; } // (CreateMesh skipped these too)
+        float* o = out.data() + k * kVertexFloats;
+        const Vec3 p = m_skinPos[index], nr = m_skinNrm[index], t = m_skinTan[index];
+        o[0] = p.x, o[1] = p.y, o[2] = p.z, o[3] = nr.x, o[4] = nr.y, o[5] = nr.z, o[6] = t.x, o[7] = t.y, o[8] = t.z;
+        ++k;
+    }
+    m_skinned.push_back({&mesh, joints, slot});
     return out;
 }
 
