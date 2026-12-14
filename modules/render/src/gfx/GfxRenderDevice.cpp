@@ -277,6 +277,7 @@ public:
         const ImageDesc target{W, H, gfx::Format::RGBA16F};
         gfx::FrameBuilder& f = m_renderer->BeginFrame();
         // 3D views first: their images stand in for their target textures in the 2D draws below.
+        const auto t3d = std::chrono::steady_clock::now();
         m_viewImages.clear();
         for (const View3D& view : frame.views3D) {
             m_viewImages[view.target.value] = m_scene.Record(f, view, [&](TextureId t) { return Use(f, t, Find(t)); });
@@ -286,6 +287,7 @@ public:
             if (const auto it = m_viewImages.find(view.value); it != m_viewImages.end()) { f.Export(it->second, target); }
         }
         m_exports.clear();
+        const double scene3dMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t3d).count();
         const std::array<float, 4> clear = {SrgbToLinear(frame.clear[0]), SrgbToLinear(frame.clear[1]), SrgbToLinear(frame.clear[2]), frame.clear[3]};
         Image image = f.Raster("clear", target, {}, 0, {}, [](KernelContext&) { return Expr(0.0f); }, gfx::Blend::Opaque, {}, clear);
         m_stats = {};
@@ -350,6 +352,7 @@ public:
             for (const auto& s : stats.steps) { m_timings.emplace_back(s.name, s.ms); }
             double backendCpu = 0.0;
             for (const auto& s : stats.steps) { if (s.name.rfind("[cpu]", 0) == 0 || s.name.rfind("[wait]", 0) == 0) { backendCpu += s.ms; } }
+            m_timings.emplace_back("[cpu] 3D scene: record views (draws, shadows, programs)", scene3dMs);
             m_timings.emplace_back("[cpu] 2D device: expand sprites to vertices", expandMs);
             m_timings.emplace_back("[cpu] 2D device: record frame (programs, textures)", recordMs);
             m_timings.emplace_back(stats.compiled ? "[cpu] gfx: compile the frame (plan cache miss)" : "[cpu] gfx: renderer, not itemised", std::max(0.0, endMs - backendCpu));
