@@ -581,7 +581,8 @@ struct Loader {
         if (!version.starts_with("2.")) { return Fail("not glTF 2.x (version '" + std::string(version) + "')"); }
         model.generator = asset["generator"].String();
         static constexpr std::string_view kSupported[] = {"KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
-                                                          "KHR_lights_punctual", "KHR_texture_transform"};
+                                                          "KHR_lights_punctual", "KHR_texture_transform",
+                                                          "EXT_texture_webp"}; // (WebP: decoded by IMediaCodecs where the system can)
         // Material extensions drawn approximately (the metal-rough base of the material, a warning): a viewer shows
         // something close instead of refusing the file.
         static constexpr std::string_view kApproximated[] = {
