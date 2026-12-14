@@ -7,6 +7,8 @@
 #include "macro/core/Components.hpp"
 #include "macro/core/Settings.hpp"
 #include "macro/core/audio/ISpatialAudio.hpp"
+#include "macro/core/media/IMediaCodecs.hpp"
+#include "macro/core/Services.hpp"
 
 namespace macro {
 namespace {
@@ -26,12 +28,21 @@ std::vector<float> ErrorBeep() {
 
 class SoundClipLoader final : public IAssetLoader {
 public:
-    explicit SoundClipLoader(IAudioDevice& device) : m_device(device) {}
+    SoundClipLoader(IAudioDevice& device, ServiceRegistry* services) : m_device(device), m_services(services) {}
     TypeId AssetType() const override { return TypeIdOf<SoundClip>(); }
     std::string_view DebugName() const override { return "SoundClipLoader"; }
-    std::vector<std::string> Extensions() const override { return {"wav", "mp3", "flac"}; }
+    std::vector<std::string> Extensions() const override {
+        const IMediaCodecs* codecs = m_services ? m_services->Get<IMediaCodecs>() : nullptr;
+        std::vector<std::string> formats = codecs ? codecs->AudioFormats() : std::vector<std::string>{};
+        return formats.empty() ? std::vector<std::string>{"wav", "mp3", "flac"} : formats;
+    }
     std::shared_ptr<void> Load(const ByteBuffer& bytes, const Uri& uri) override {
-        auto fx = m_device.CreateSoundEffect(bytes);
+        // Decoded by the media service (the system's codecs first) when there is one, else by the device itself.
+        std::unique_ptr<ISoundEffect> fx;
+        if (const IMediaCodecs* codecs = m_services ? m_services->Get<IMediaCodecs>() : nullptr) {
+            if (auto pcm = codecs->DecodeAudio(bytes)) { fx = m_device.CreateSoundEffectFromPcm(pcm->samples, pcm->channels, pcm->sampleRate); }
+        }
+        if (!fx) { fx = m_device.CreateSoundEffect(bytes); }
         if (!fx) { return nullptr; }
         std::string name = uri.Path().substr(uri.Path().find_last_of('/') + 1); // npos + 1 = 0
         name = name.substr(0, name.find('.'));
@@ -44,6 +55,7 @@ public:
 
 private:
     IAudioDevice& m_device;
+    ServiceRegistry* m_services = nullptr;
 };
 
 class MusicClipLoader final : public IAssetLoader {
@@ -125,7 +137,7 @@ bool AudioModule::Initialize(EngineContext& ctx) {
             }
         }
     }
-    ctx.assets->RegisterLoader(std::make_unique<SoundClipLoader>(*m_device));
+    ctx.assets->RegisterLoader(std::make_unique<SoundClipLoader>(*m_device, ctx.services));
     ctx.assets->RegisterLoader(std::make_unique<MusicClipLoader>(*m_device));
 
     AssetManager* assets = ctx.assets;

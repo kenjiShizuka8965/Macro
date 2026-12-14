@@ -187,6 +187,20 @@ static void TestMediaCodecs() {
     std::string error;
     const std::byte junk[4] = {std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}};
     CHECK(!codecs->DecodeImage(junk, &error) && !error.empty());
+    // Audio: a 16-bit stereo WAV made here -> float PCM, the file's own rate.
+    ByteBuffer wav;
+    auto put = [&](std::uint32_t v, int bytes) { for (int i = 0; i < bytes; ++i) { wav.push_back(std::byte((v >> (8 * i)) & 0xffu)); } };
+    auto tag = [&](const char* t) { for (int i = 0; i < 4; ++i) { wav.push_back(std::byte(t[i])); } };
+    const std::int16_t frames[4][2] = {{0, 16384}, {8192, -16384}, {-32768, 32767}, {100, -100}};
+    tag("RIFF"), put(36 + 16, 4), tag("WAVE"), tag("fmt "), put(16, 4), put(1, 2), put(2, 2), put(22050, 4), put(22050 * 4, 4), put(4, 2), put(16, 2);
+    tag("data"), put(16, 4);
+    for (const auto& f : frames) { put(std::uint16_t(f[0]), 2), put(std::uint16_t(f[1]), 2); }
+    const auto pcm = codecs->DecodeAudio(wav, &error);
+    CHECK(pcm && pcm->channels == 2 && pcm->sampleRate == 22050 && pcm->Frames() == 4);
+    if (pcm && pcm->samples.size() == 8) { CHECK(pcm->samples[1] == 0.5f && pcm->samples[3] == -0.5f && pcm->samples[4] == -1.0f); }
+    CHECK(!codecs->DecodeAudio(junk, &error) && !error.empty());
+    const auto formats = codecs->AudioFormats();
+    CHECK(std::find(formats.begin(), formats.end(), "flac") != formats.end());
 }
 
 static void TestPhysicsEvents() {

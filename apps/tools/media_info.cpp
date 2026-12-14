@@ -7,8 +7,8 @@
 //   clip.mp4: UNSUPPORTED: no video decoder yet
 //   bad.webp: FAILED: <the decoder's reason>
 //
-// Images: IMediaCodecs (the media module: stb_image). Audio: miniaudio's decoder (WAV, FLAC, MP3; what the audio
-// module plays). Video: none yet (TODO: hardware decode). Exit code 0 unless a file cannot be read.
+// Everything through IMediaCodecs, the engine's one media service: images (the system's decoders, then stb_image),
+// audio (miniaudio's decoders: WAV, FLAC, MP3 - what the audio module plays). Video: none yet (TODO: hardware decode). Exit code 0 unless a file cannot be read.
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -17,7 +17,6 @@
 #include <string>
 #include <vector>
 #include "macro/media/MediaModule.hpp"
-#include "miniaudio.h"
 
 namespace {
 
@@ -55,20 +54,14 @@ int main(int argc, char** argv) {
             continue;
         }
         if (OneOf(ext, {"wav", "flac", "mp3", "ogg", "opus", "m4a", "aac", "aiff", "aif", "wma"})) {
-            ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, 0);
-            ma_decoder d;
-            if (ma_decoder_init_memory(bytes.data(), bytes.size(), &cfg, &d) != MA_SUCCESS) {
-                std::printf("%s: UNSUPPORTED: the audio decoder does not read this format\n", path.c_str());
+            std::string error;
+            const auto pcm = codecs->DecodeAudio(std::as_bytes(std::span(bytes)), &error, 3600.0);
+            if (!pcm) {
+                std::printf("%s: UNSUPPORTED: %s\n", path.c_str(), error.c_str());
                 continue;
             }
-            ma_uint64 frames = 0;
-            ma_decoder_get_length_in_pcm_frames(&d, &frames);
-            std::vector<float> chunk(4096 * std::max<ma_uint32>(d.outputChannels, 1));
-            ma_uint64 read = 0, total = 0;
-            while (ma_decoder_read_pcm_frames(&d, chunk.data(), 4096, &read) == MA_SUCCESS && read > 0) { total += read; } // decode it all
-            std::printf("%s: audio %u ch, %u Hz, %.2f s (%llu frames decoded)\n", path.c_str(), d.outputChannels, d.outputSampleRate,
-                        d.outputSampleRate ? double(total) / d.outputSampleRate : 0.0, static_cast<unsigned long long>(total));
-            ma_decoder_uninit(&d);
+            std::printf("%s: audio %d ch, %d Hz, %.2f s (%zu frames decoded)\n", path.c_str(), pcm->channels, pcm->sampleRate,
+                        double(pcm->Frames()) / pcm->sampleRate, pcm->Frames());
             continue;
         }
         const std::vector<std::string> formats = codecs->ImageFormats();

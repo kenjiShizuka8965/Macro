@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include "PlatformImageCodecs.hpp"
+#include "miniaudio.h"     // decoders only (the library is built once, in the audio module's vendor lib)
 #include "stb_image.h"       // declarations only: the implementation is stb_media_impl.c
 #include "stb_image_write.h"
 
@@ -100,6 +101,49 @@ public:
     }
 };
 
+/// miniaudio's decoders (dr_wav, dr_flac, dr_mp3 inside it): WAV, FLAC, MP3 -> float PCM at the file's own rate.
+class MiniaudioCodecs final : public IMediaCodecs {
+public:
+    std::vector<std::string> ImageFormats() const override { return {}; }
+    std::optional<ImageRgba8> DecodeImage(std::span<const std::byte>, std::string* error) const override {
+        if (error) { *error = "not an image decoder"; }
+        return std::nullopt;
+    }
+    ByteBuffer EncodeImage(const ImageRgba8&, std::string_view) const override { return {}; }
+    std::vector<std::string> AudioFormats() const override { return {"wav", "flac", "mp3"}; }
+
+    std::optional<AudioPcm> DecodeAudio(std::span<const std::byte> file, std::string* error, double maxSeconds) const override {
+        auto fail = [&](const char* why) -> std::optional<AudioPcm> {
+            if (error) { *error = why; }
+            return std::nullopt;
+        };
+        ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, 0); // the file's channels and rate
+        ma_decoder decoder;
+        if (file.empty() || ma_decoder_init_memory(file.data(), file.size(), &cfg, &decoder) != MA_SUCCESS) { return fail("not a WAV, FLAC or MP3 file"); }
+        AudioPcm pcm;
+        pcm.sampleRate = int(decoder.outputSampleRate), pcm.channels = int(decoder.outputChannels);
+        if (pcm.channels < 1 || pcm.channels > 8 || pcm.sampleRate < 1) {
+            ma_decoder_uninit(&decoder);
+            return fail("unsupported channel count or sample rate");
+        }
+        const std::uint64_t maxFrames = std::uint64_t(maxSeconds * pcm.sampleRate);
+        float chunk[4096];
+        const ma_uint64 chunkFrames = sizeof(chunk) / sizeof(float) / ma_uint64(pcm.channels);
+        for (;;) { // read to the end (MP3's length is not always known up front)
+            ma_uint64 read = 0;
+            if (ma_decoder_read_pcm_frames(&decoder, chunk, chunkFrames, &read) != MA_SUCCESS || read == 0) { break; }
+            pcm.samples.insert(pcm.samples.end(), chunk, chunk + read * ma_uint64(pcm.channels));
+            if (pcm.Frames() > maxFrames) {
+                ma_decoder_uninit(&decoder);
+                return fail("longer than allowed");
+            }
+        }
+        ma_decoder_uninit(&decoder);
+        if (pcm.samples.empty()) { return fail("no audio in the file"); }
+        return pcm;
+    }
+};
+
 /// The codecs as layers, the system's first: a file goes to the first layer that lists its format (sniffed from its
 /// bytes; unknown formats try every layer, the built-in ones first). The system layer lists only what the built-in decoders cannot read (WebP,
 /// HEIC, AVIF, JPEG XL, ...): for PNG / JPEG / ... the built-in ones are exact (ImageIO un-premultiplies alpha).
@@ -138,6 +182,24 @@ public:
         return {};
     }
 
+    std::vector<std::string> AudioFormats() const override {
+        std::vector<std::string> all;
+        for (const auto& l : m_layers) {
+            for (const std::string& x : l->AudioFormats()) { if (std::find(all.begin(), all.end(), x) == all.end()) { all.push_back(x); } }
+        }
+        return all;
+    }
+
+    std::optional<AudioPcm> DecodeAudio(std::span<const std::byte> file, std::string* error, double maxSeconds) const override {
+        std::string last = "no audio decoder";
+        for (const auto& l : m_layers) {
+            if (l->AudioFormats().empty()) { continue; }
+            if (auto pcm = l->DecodeAudio(file, &last, maxSeconds)) { return pcm; }
+        }
+        if (error) { *error = last; }
+        return std::nullopt;
+    }
+
     std::optional<ByteBuffer> Decompress(std::span<const std::byte> data, std::string_view container, std::size_t maxSize, std::string* error) const override {
         std::optional<ByteBuffer> out;
         for (const auto& l : m_layers) {
@@ -157,6 +219,7 @@ std::unique_ptr<IMediaCodecs> CreateDefaultMediaCodecs() {
     std::vector<std::unique_ptr<IMediaCodecs>> layers;
     if (auto system = CreatePlatformImageCodecs()) { layers.push_back(std::move(system)); }
     layers.push_back(std::make_unique<StbMediaCodecs>());
+    layers.push_back(std::make_unique<MiniaudioCodecs>());
     return std::make_unique<LayeredMediaCodecs>(std::move(layers));
 }
 

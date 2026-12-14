@@ -177,6 +177,12 @@ pub fn build(b: *std.Build) void {
     const models = engineModule(ctx, core, "models", &.{"ModelsModule.cpp"}, null);
     // Media codecs (IMediaCodecs: image decode / encode) - the one place codec libraries live.
     const media = engineModule(ctx, core, "media", &.{ "MediaModule.cpp", "PlatformImageCodecs.cpp" }, "vendor/stb");
+    // Audio decoding (IMediaCodecs::DecodeAudio) uses miniaudio's decoders: the audio module's build of the library.
+    media.root_module.addIncludePath(b.path("vendor/miniaudio"));
+    media.root_module.linkLibrary(miniaudio);
+    if (web) {
+        for ([_][]const u8{ "MA_NO_DEVICE_IO", "MA_NO_THREADING", "MA_NO_RUNTIME_LINKING", "MA_NO_ENCODING" }) |m| media.root_module.addCMacro(m, "1");
+    }
     const vr = engineModule(ctx, core, "vr", &.{"VrModule.cpp"}, null);
     const spatial_audio = engineModule(ctx, core, "spatial_audio", &.{"SpatialAudioModule.cpp"}, null);
     if (!web) { // OpenXR backend + the OpenXR loader, linked statically (vendor/openxr: OpenXR SDK sources, Apache-2.0)
