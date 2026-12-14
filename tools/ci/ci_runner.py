@@ -204,8 +204,8 @@ RSS_WRAPPER = (
     "sys.exit(code)\n")
 
 
-def ensure_assets(home):
-    """The glTF sample models the usage scenarios load: a sparse, shallow clone (only the listed models)."""
+def ensure_assets(home, full=False):
+    """The glTF sample models: a sparse, shallow clone - only the usage models, or every model (coverage)."""
     dst = home / "assets"
     if not (dst / ".git").exists():
         log("fetching glTF sample models (sparse clone, once)")
@@ -213,7 +213,13 @@ def ensure_assets(home):
         if code != 0:
             log("could not fetch the glTF samples: usage scenarios with models are skipped")
             return None
-    git(dst, "sparse-checkout", "set", *[f"Models/{m}" for m in ASSET_MODELS], check=False, timeout=1800)
+    want = ["Models"] if full else [f"Models/{m}" for m in ASSET_MODELS]
+    marker = dst / ".macro-ci-sparse"
+    if not marker.exists() or marker.read_text() != "\n".join(want):
+        if full:
+            log("fetching every glTF sample model (coverage; once)")
+        git(dst, "sparse-checkout", "set", *want, check=False, timeout=3600)
+        marker.write_text("\n".join(want))
     return dst / "Models"
 
 
@@ -322,6 +328,86 @@ def compile_job(repo, zig):
     return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": [], "metrics": lines, "tail": []}
 
 
+def coverage_job(home, repo, logs):
+    """Feature coverage: every Khronos sample model in every variant (.gltf / .glb / Draco / KTX-Basis / Meshopt /
+    quantised ...) through the engine's loader (gltf_info): loads, loads with warnings (an extension ignored or not
+    supported), fails (one it requires), or crashes. Then each model that loads is drawn for a few frames on gfx
+    (crashes, errors, refused frames). A table per extension shows what is missing. Crashes fail the job; missing
+    features are data."""
+    exe = ".exe" if platform.system() == "Windows" else ""
+    models = ensure_assets(home, full=True)
+    t0 = time.time()
+    if models is None:
+        return {"exit": -1, "seconds": 0, "timed_out": False, "failures": ["no models"], "metrics": [], "tail": []}
+    info = str(repo / "zig-out" / "bin" / ("gltf_info" + exe))
+    files = sorted(p for p in models.glob("*/*/*") if p.suffix in (".gltf", ".glb"))
+    lines, failures, worst = [], [], 0
+    counts = {"ok": 0, "warnings": 0, "failed": 0, "crashed": 0}
+    extensions = {} # name -> {"ignored": n, "required": n}
+    loadable = []
+    for f in files:
+        rel = f"{f.parent.parent.name}/{f.parent.name}"
+        code, out, secs, timed_out = run([info, str(f)], timeout=120)
+        warns = [l.split("warning:", 1)[1].strip() for l in out.splitlines() if "warning:" in l]
+        for w in warns:
+            m = re.search(r"\b((?:KHR|EXT|MSFT|ADOBE|AGI|CESIUM|FB|GOOGLE|NV)_[A-Za-z0-9_]+)", w)
+            if m:
+                extensions.setdefault(m.group(1), {"ignored": 0, "required": 0})["ignored"] += 1
+        if code < 0 or timed_out or code > 1:
+            status = "crashed"
+            failures.append(f"gltf_info crashed on {rel}/{f.name} (exit {code})")
+            worst = -1
+        elif code != 0:
+            status = "failed"
+            reason = next((l.strip() for l in out.splitlines() if l.strip() and not l.startswith("  ")), "").replace(str(f), "").strip(": ")
+            m = re.search(r"unsupported extension (\S+)", out)
+            if m:
+                extensions.setdefault(m.group(1), {"ignored": 0, "required": 0})["required"] += 1
+            lines.append(f"coverage gltf {rel}: FAILED {reason[:160]}")
+        else:
+            status = "warnings" if warns else "ok"
+            loadable.append((rel, f))
+            lines.append(f"coverage gltf {rel}: {status}" + (f" ({'; '.join(warns)[:200]})" if warns else ""))
+        counts[status] += 1
+    lines.insert(0, f"coverage gltf summary: {len(files)} files, ok {counts['ok']}, with warnings {counts['warnings']}, "
+                    f"failed {counts['failed']}, crashed {counts['crashed']}")
+    for name, c in sorted(extensions.items(), key=lambda kv: -(kv[1]["required"] * 1000 + kv[1]["ignored"])):
+        lines.insert(1, f"coverage gltf extension {name}: required (load fails) {c['required']}, ignored {c['ignored']}")
+    # draw what loads: a few frames each on gfx
+    display = pick_display(repo)
+    if display is None:
+        lines.append("coverage render: skipped (no display)")
+    else:
+        label, env, prefix = display
+        drawn = bad = 0
+        for rel, f in loadable:
+            if f.suffix != ".glb" and f.parent.name != "glTF":
+                continue # one variant per model is enough for drawing
+            cmd = [str(repo / "zig-out" / "bin" / ("model_viewer" + exe)), str(f), "--renderer", "gfx", "--frames", "5", "--no-vsync", "--size", "320x240"]
+            code, out, secs, timed_out = run(prefix + cmd, cwd=repo, timeout=120, env=env)
+            problems = [l.strip() for l in out.splitlines() if "[ERROR]" in l or "frame needs" in l or "frame skipped" in l][:2]
+            drawn += 1
+            if code != 0 or timed_out or problems:
+                bad += 1
+                lines.append(f"coverage render {rel}: exit {code}{' TIMEOUT' if timed_out else ''}" + (f" ({problems[0][:160]})" if problems else ""))
+                if code < 0 or code > 1 or timed_out:
+                    failures.append(f"model_viewer crashed on {rel} (exit {code})")
+                    worst = -1
+        lines.insert(1, f"coverage render summary: {drawn} models drawn on gfx ({label}), {bad} with problems")
+    (logs / "coverage.txt").write_text("\n".join(lines), encoding="utf-8")
+    return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures[:60], "metrics": lines[:1500], "tail": []}
+
+
+def load_profile(repo, machine):
+    """The jobs for this machine from tools/ci/profiles.json of the tested commit (None: no file - run everything)."""
+    try:
+        cfg = json.loads((repo / "tools" / "ci" / "profiles.json").read_text(encoding="utf-8"))
+        name = cfg.get("machines", {}).get(machine, cfg.get("default"))
+        return name, cfg["profiles"][name]["jobs"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, None
+
+
 def web_available():
     if not (shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")):
         return False
@@ -339,13 +425,17 @@ def jobs_for(args, home, repo, zig):
         ("raster", "perf", [str(repo / "zig-out" / "bin" / ("gfx_raster_bench" + exe))], 900),
         ("usage", "usage", None, 3600),
         ("compile", "perf", None, 7200),
+        ("coverage", "coverage", None, 7200),
     ]
     if web_available():
         jobs.insert(3, ("web", "correctness", [sys.executable, "-c",
                      "import subprocess, sys; "
                      f"r = subprocess.call([{zig!r}, 'build', '-Dtarget=wasm32-wasi', '-Doptimize=fast', '--prefix', {str(home / 'web')!r}], cwd={str(repo)!r}); "
                      f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}]))"], 3600))
-    wanted = set(args.jobs.split(",")) if args.jobs else None
+    profile, profile_jobs = load_profile(repo, args.machine)
+    wanted = set(args.jobs.split(",")) if args.jobs else (set(profile_jobs) if profile_jobs else None)
+    if not args.jobs and profile:
+        log(f"profile '{profile}': {', '.join(j for j in [x[0] for x in jobs] if wanted is None or j in wanted)}")
     return [j for j in jobs if wanted is None or j[0] in wanted]
 
 
@@ -355,7 +445,8 @@ def test_commit(args, home, repo, zig, sha):
     subject = git(repo, "log", "-1", "--format=%s", sha) or ""
     result = {"schema": SCHEMA, "machine": args.machine, "commit": sha, "subject": subject,
               "started": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "jobs": {}}
-    if not args.jobs or "probe" in args.jobs.split(","):
+    _, profile_jobs = load_profile(repo, args.machine)
+    if ("probe" in args.jobs.split(",")) if args.jobs else (profile_jobs is None or "probe" in profile_jobs):
         log("probe")
         result["host"] = probe(zig)
     ok = True
@@ -368,6 +459,8 @@ def test_commit(args, home, repo, zig, sha):
             job = usage_job(home, repo, logs)
         elif name == "compile":
             job = compile_job(repo, zig)
+        elif name == "coverage":
+            job = coverage_job(home, repo, logs)
         else:
             code, out, secs, timed_out = run(cmd, cwd=repo, timeout=timeout)
             (logs / f"{name}.log").write_text(out, encoding="utf-8")

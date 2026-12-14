@@ -55,6 +55,24 @@ Each job records its exit code, time, failure lines, every metric line, and the 
 on the machine in `~/.macro-ci/logs/<commit>/`. The last 30 runs are kept (`--keep`). `--jobs test,usage` runs a
 subset.
 
+## Which jobs a machine runs
+
+`tools/ci/profiles.json` assigns each machine a profile. Each run reads it from the commit being tested, so to
+change what a machine runs, edit the file and push; the runners follow on their next commit.
+
+| Profile | Jobs | Machines |
+|---|---|---|
+| light | probe, build, test, usage | m5-air |
+| perf | probe, build, test, raster, usage, compile | macmini (steady timings) |
+| heavy | everything, plus `coverage` | xtx-linux (16 cores) |
+
+Machines not listed get `default`. `--jobs a,b` on the command line overrides the profile.
+
+`coverage` (heavy) runs every Khronos sample model, in every variant, through the loader. That's about 2 GB of
+models, fetched once. Each file comes out as ok, loaded with warnings, failed, or crashed, and the job builds a
+table of which extensions are ignored and which are required by models that then fail to load. Every model that
+loads is also drawn for 5 frames on gfx. Missing features count as data; only crashes fail the job.
+
 ## Read the results
 
 ```sh

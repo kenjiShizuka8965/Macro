@@ -1,0 +1,43 @@
+{
+  "_comment": "Which jobs each CI machine runs (tools/ci/ci_runner.py reads this from each tested commit: change it here, push, and the runners follow). --jobs on the command line overrides it. Unknown machines use 'default'.",
+  "profiles": {
+    "light": {
+      "jobs": [
+        "probe",
+        "build",
+        "test",
+        "usage"
+      ]
+    },
+    "perf": {
+      "jobs": [
+        "probe",
+        "build",
+        "test",
+        "raster",
+        "usage",
+        "compile"
+      ]
+    },
+    "heavy": {
+      "jobs": [
+        "probe",
+        "build",
+        "test",
+        "fuzz",
+        "web",
+        "raster",
+        "usage",
+        "compile",
+        "coverage"
+      ]
+    }
+  },
+  "machines": {
+    "m5-air": "light",
+    "macmini": "perf",
+    "xtx-linux": "heavy",
+    "claude-vm": "light"
+  },
+  "default": "perf"
+}
