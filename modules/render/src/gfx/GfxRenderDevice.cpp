@@ -81,11 +81,46 @@ Expr Instantiate(KernelContext& k, const MaterialEntry& m, std::array<bool, 2> l
     return Expr(&k.Graph(), map[m.graph.root]);
 }
 
+/// A texture's pixels, row 0 = the first row given (top of the picture, like the GL device). 8-bit textures keep their
+/// bytes (4 per pixel; was 16 as linear floats - 1.9 GB of RAM for RadDoll's 9 textures); the linear float copy the
+/// gfx frame wants is made only for the frame that uploads a new version and dropped two frames later (backends read
+/// texture data only when the version changes).
 struct TextureEntry {
     TextureDesc desc{};
-    std::vector<float> rgba; // linear RGBA, row 0 = the first row given (top of the picture, like the GL device)
+    std::vector<std::uint8_t> bytes;  ///< RGBA8 / R8 as given
+    std::vector<float> floats;        ///< RGBA16F: data as given (float[4]), kept
     std::uint64_t version = 1;
+    // the upload copy (linear RGBA floats)
+    mutable std::vector<float> staging;
+    mutable std::uint64_t stagedVersion = 0;
+    mutable int stagingAge = 0;
+    std::span<const float> Linear() const;
 };
+
+/// Linear RGBA floats for the frame: kept as given for RGBA16F; made from the bytes when this version is new.
+std::span<const float> TextureEntry::Linear() const {
+    if (desc.format != PixelFormat::RGBA8 && desc.format != PixelFormat::R8) { return floats; }
+    if (stagedVersion == version && staging.empty()) { return {}; } // uploaded and released: backends do not read it again
+    if (stagedVersion != version) {
+        const std::size_t n = std::size_t(std::max(desc.width, 0)) * std::size_t(std::max(desc.height, 0));
+        staging.assign(n * 4, 0.0f);
+        if (desc.format == PixelFormat::R8) { // data: as the GL device samples it, (r, 0, 0, 1)
+            for (std::size_t i = 0; i < n && i < bytes.size(); ++i) { staging[i * 4] = float(bytes[i]) / 255.0f, staging[i * 4 + 3] = 1.0f; }
+        } else if (!desc.srgb) { // data (normal maps, metal-rough): as stored
+            for (std::size_t i = 0; i < n * 4 && i < bytes.size(); ++i) { staging[i] = float(bytes[i]) / 255.0f; }
+        } else { // colour: sRGB -> linear
+            for (std::size_t i = 0; i < n && i * 4 + 3 < bytes.size(); ++i) {
+                std::uint32_t px;
+                std::memcpy(&px, &bytes[i * 4], 4);
+                const auto c = macro::Linear(px);
+                std::copy(c.begin(), c.end(), staging.begin() + std::ptrdiff_t(i * 4));
+            }
+        }
+        stagedVersion = version, stagingAge = 0; // age counts from the upload, not from each use
+    }
+    return staging;
+}
+
 
 /// The built-in shape program (the OpenGL device's kShapeMaterial, in ops): textured quad, or circle / ring /
 /// capsule as an anti-aliased distance field. Varyings: 0 = local.xy uv.zw, 1 = world.xy half.zw, 2 = colour,
@@ -314,6 +349,7 @@ public:
         const auto tEnd = Clock::now();
         const gfx::FrameStats stats = m_renderer->EndFrame();
         m_scene.EndFrame();
+        ReleaseStaging();
         const double endMs = msSince(tEnd), totalMs = msSince(tStart);
         m_profile.Add(stats);
         {
@@ -371,23 +407,21 @@ private:
     static void Store(TextureEntry& t, const TextureDesc& desc, const void* pixels) {
         t.desc = desc;
         const std::size_t n = std::size_t(std::max(desc.width, 0)) * std::size_t(std::max(desc.height, 0));
-        t.rgba.assign(n * 4, 0.0f);
-        if (!pixels) { return; }
-        if (desc.format == PixelFormat::RGBA8 && !desc.srgb) { // data (normal maps, metal-rough): as stored
-            const auto* p = static_cast<const std::uint8_t*>(pixels);
-            for (std::size_t i = 0; i < n * 4; ++i) { t.rgba[i] = float(p[i]) / 255.0f; }
-        } else if (desc.format == PixelFormat::RGBA8) { // colour: sRGB -> linear
-            const auto* p = static_cast<const std::uint32_t*>(pixels);
-            for (std::size_t i = 0; i < n; ++i) {
-                const auto c = Linear(p[i]);
-                std::copy(c.begin(), c.end(), t.rgba.begin() + std::ptrdiff_t(i * 4));
-            }
-        } else if (desc.format == PixelFormat::R8) { // data: as the GL device samples it, (r, 0, 0, 1)
-            const auto* p = static_cast<const std::uint8_t*>(pixels);
-            for (std::size_t i = 0; i < n; ++i) { t.rgba[i * 4] = float(p[i]) / 255.0f, t.rgba[i * 4 + 3] = 1.0f; }
+        const std::size_t bytesPerPixel = desc.format == PixelFormat::RGBA8 ? 4 : desc.format == PixelFormat::R8 ? 1 : 0;
+        t.bytes.clear(), t.floats.clear(), t.staging.clear(), t.stagedVersion = 0;
+        if (bytesPerPixel) {
+            t.bytes.assign(n * bytesPerPixel, 0);
+            if (pixels) { std::memcpy(t.bytes.data(), pixels, t.bytes.size()); }
         } else { // RGBA16F: data, given as float[4]
-            const auto* p = static_cast<const float*>(pixels);
-            std::copy(p, p + n * 4, t.rgba.begin());
+            t.floats.assign(n * 4, 0.0f);
+            if (pixels) { std::memcpy(t.floats.data(), pixels, t.floats.size() * sizeof(float)); }
+        }
+    }
+
+    /// After a frame: upload copies two frames old are dropped (the backends have their own copy by then).
+    void ReleaseStaging() {
+        for (auto& [id, t] : m_textures) {
+            if (!t.staging.empty() && ++t.stagingAge > 2) { std::vector<float>().swap(t.staging); }
         }
     }
 
@@ -400,12 +434,12 @@ private:
         static const float kWhite[4] = {1, 1, 1, 1};
         if (const auto view = m_viewImages.find(id.value); view != m_viewImages.end()) { return view->second; } // rendered this frame
         if (!t || t->desc.width <= 0 || t->desc.height <= 0) { return f.Texture("white", {1, 1, gfx::Format::RGBA8}, kWhite, 0); }
-        // 8-bit textures stay 8-bit on the GPU (one heap word per pixel, a quarter of RGBA16F): data (normal /
+        // 8-bit textures stay 8-bit on the GPU (one heap word per pixel, half of RGBA16F): data (normal /
         // metal-roughness / occlusion maps) as RGBA8, colour as SRGBA8 (decoded to linear when sampled - no banding).
         // Everything here is sampled by programs, which is what SRGBA8 requires.
         const bool rgba8 = t->desc.format == PixelFormat::RGBA8;
         const gfx::Format format = !rgba8 ? gfx::Format::RGBA16F : t->desc.srgb ? gfx::Format::SRGBA8 : gfx::Format::RGBA8;
-        return f.Texture("t" + std::to_string(id.value), {std::uint32_t(t->desc.width), std::uint32_t(t->desc.height), format}, t->rgba, t->version);
+        return f.Texture("t" + std::to_string(id.value), {std::uint32_t(t->desc.width), std::uint32_t(t->desc.height), format}, t->Linear(), t->version);
     }
 
     /// One vertex: target pixel position, then the 4 varyings.
