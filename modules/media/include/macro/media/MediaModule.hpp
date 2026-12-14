@@ -1,5 +1,6 @@
 #pragma once
-// Media module: provides the IMediaCodecs service. Backend: stb_image (PNG, JPEG, BMP, TGA, GIF, PSD, HDR, PIC, PNM)
+// Media module: provides the IMediaCodecs service. Layers: the system's image decoders first (Apple ImageIO, Windows
+// WIC: WebP, HEIC, AVIF, JPEG XL, TIFF ...), then stb_image (PNG, JPEG, BMP, TGA, GIF, PSD, HDR, PIC, PNM)
 // for decoding and the engine's PNG writer for encoding. Add it before the modules that load images.
 #include <memory>
 

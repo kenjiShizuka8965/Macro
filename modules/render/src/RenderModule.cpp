@@ -25,11 +25,6 @@
 #include <array>
 #include <vector>
 
-extern "C" {
-unsigned char* stbi_load_from_memory(const unsigned char* buffer, int len, int* x, int* y, int* channels, int desired);
-void stbi_image_free(void* data);
-}
-
 namespace macro {
 
 namespace {

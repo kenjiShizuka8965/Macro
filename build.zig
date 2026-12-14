@@ -88,11 +88,11 @@ fn linkPlatformLibraries(ctx: Ctx, m: *std.Build.Module) void {
     const os = ctx.target.result.os.tag;
     switch (os) {
         .windows => {
-            for ([_][]const u8{ "gdi32", "user32", "shell32", "opengl32", "winmm", "ole32", "uuid", "psapi" }) |l|
+            for ([_][]const u8{ "gdi32", "user32", "shell32", "opengl32", "winmm", "ole32", "uuid", "psapi", "windowscodecs", "shlwapi" }) |l|
                 m.linkSystemLibrary(l, .{});
         },
         .macos => {
-            for ([_][]const u8{ "Cocoa", "CoreVideo", "IOKit", "OpenGL", "CoreAudio", "AudioToolbox", "CoreFoundation", "Foundation", "GameController", "UniformTypeIdentifiers", "Metal", "QuartzCore" }) |f|
+            for ([_][]const u8{ "Cocoa", "CoreVideo", "IOKit", "OpenGL", "CoreAudio", "AudioToolbox", "CoreFoundation", "Foundation", "GameController", "UniformTypeIdentifiers", "Metal", "QuartzCore", "ImageIO", "CoreGraphics" }) |f|
                 m.linkFramework(f, .{});
         },
         .linux => {
@@ -176,7 +176,7 @@ pub fn build(b: *std.Build) void {
     // glTF models (Model3D assets) through the IRenderer3D service: only 3D games / scenes link it.
     const models = engineModule(ctx, core, "models", &.{"ModelsModule.cpp"}, null);
     // Media codecs (IMediaCodecs: image decode / encode) - the one place codec libraries live.
-    const media = engineModule(ctx, core, "media", &.{"MediaModule.cpp"}, "vendor/stb");
+    const media = engineModule(ctx, core, "media", &.{ "MediaModule.cpp", "PlatformImageCodecs.cpp" }, "vendor/stb");
     const vr = engineModule(ctx, core, "vr", &.{"VrModule.cpp"}, null);
     const spatial_audio = engineModule(ctx, core, "spatial_audio", &.{"SpatialAudioModule.cpp"}, null);
     if (!web) { // OpenXR backend + the OpenXR loader, linked statically (vendor/openxr: OpenXR SDK sources, Apache-2.0)

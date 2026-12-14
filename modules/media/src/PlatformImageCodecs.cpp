@@ -1,0 +1,178 @@
+// Image decoders the operating system provides (IMediaCodecs layer, MediaModule.cpp puts it before the built-in
+// ones): Apple ImageIO (WebP, HEIC / HEIF, AVIF, JPEG XL, TIFF, JPEG 2000, ...), Windows WIC (WebP, HEIF and AVIF
+// with the store extensions, TIFF, JPEG XR, ...). Other systems: none (the built-in decoders only).
+#include "PlatformImageCodecs.hpp"
+
+#include <algorithm>
+#include <cstring>
+
+#if defined(__APPLE__)
+// ImageIO / CoreGraphics / CoreFoundation C API, declared here (no SDK headers needed to build).
+extern "C" {
+typedef const void* CFTypeRef;
+typedef const struct __CFData* CFDataRef;
+typedef const struct __CFString* CFStringRef;
+typedef const struct __CFDictionary* CFDictionaryRef;
+typedef const struct __CFAllocator* CFAllocatorRef;
+typedef struct CGImageSource* CGImageSourceRef;
+typedef struct CGImage* CGImageRef;
+typedef struct CGColorSpace* CGColorSpaceRef;
+typedef struct CGContext* CGContextRef;
+typedef long CFIndex;
+struct CGPoint { double x, y; };
+struct CGSize { double width, height; };
+struct CGRect { CGPoint origin; CGSize size; };
+CFDataRef CFDataCreateWithBytesNoCopy(CFAllocatorRef, const unsigned char*, CFIndex, CFAllocatorRef);
+void CFRelease(CFTypeRef);
+extern const CFAllocatorRef kCFAllocatorNull;
+CGImageSourceRef CGImageSourceCreateWithData(CFDataRef, CFDictionaryRef);
+CGImageRef CGImageSourceCreateImageAtIndex(CGImageSourceRef, std::size_t, CFDictionaryRef);
+std::size_t CGImageGetWidth(CGImageRef);
+std::size_t CGImageGetHeight(CGImageRef);
+extern const CFStringRef kCGColorSpaceSRGB;
+CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef);
+void CGColorSpaceRelease(CGColorSpaceRef);
+CGContextRef CGBitmapContextCreate(void*, std::size_t, std::size_t, std::size_t, std::size_t, CGColorSpaceRef, std::uint32_t);
+void CGContextDrawImage(CGContextRef, CGRect, CGImageRef);
+void CGContextRelease(CGContextRef);
+void CGImageRelease(CGImageRef);
+}
+#elif defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <objbase.h>
+#include <shlwapi.h>
+#include <wincodec.h>
+#endif
+
+namespace macro {
+namespace {
+
+std::optional<ImageRgba8> Fail(std::string* error, const char* why) {
+    if (error) { *error = why; }
+    return std::nullopt;
+}
+
+#if defined(__APPLE__)
+class AppleImageCodecs final : public IMediaCodecs {
+public:
+    std::vector<std::string> ImageFormats() const override { return {"webp", "heic", "heif", "avif", "jxl", "tiff", "tif", "jp2"}; }
+
+    std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
+        if (file.empty()) { return Fail(error, "empty"); }
+        CFDataRef data = CFDataCreateWithBytesNoCopy(nullptr, reinterpret_cast<const unsigned char*>(file.data()), CFIndex(file.size()), kCFAllocatorNull);
+        CGImageSourceRef source = data ? CGImageSourceCreateWithData(data, nullptr) : nullptr;
+        CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, nullptr) : nullptr;
+        std::optional<ImageRgba8> out;
+        if (image) {
+            const std::size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+            if (w > 0 && h > 0 && w <= 16384 && h <= 16384) {
+                ImageRgba8 img;
+                img.width = int(w), img.height = int(h);
+                img.rgba.assign(w * h * 4, 0);
+                // RGBA8 in sRGB. CoreGraphics draws into premultiplied buffers only: un-premultiplied below (pixels with
+                // alpha 0 keep no colour - fine for what is drawn, unlike the exact built-in decoders).
+                CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                constexpr std::uint32_t kPremultipliedLast = 1, kByteOrder32Big = 4u << 12;
+                CGContextRef ctx = CGBitmapContextCreate(img.rgba.data(), w, h, 8, w * 4, srgb, kPremultipliedLast | kByteOrder32Big);
+                if (ctx) {
+                    CGContextDrawImage(ctx, CGRect{{0, 0}, {double(w), double(h)}}, image);
+                    CGContextRelease(ctx);
+                    for (std::size_t i = 0; i < img.rgba.size(); i += 4) {
+                        const unsigned a = img.rgba[i + 3];
+                        if (a == 0 || a == 255) { continue; }
+                        for (int c = 0; c < 3; ++c) { img.rgba[i + std::size_t(c)] = std::uint8_t(std::min(255u, (img.rgba[i + std::size_t(c)] * 255u + a / 2) / a)); }
+                    }
+                    out = std::move(img);
+                }
+                if (srgb) { CGColorSpaceRelease(srgb); }
+            }
+            CGImageRelease(image);
+        }
+        if (source) { CFRelease(source); }
+        if (data) { CFRelease(data); }
+        if (!out) { return Fail(error, "ImageIO cannot decode it"); }
+        return out;
+    }
+
+    ByteBuffer EncodeImage(const ImageRgba8&, std::string_view) const override { return {}; }
+};
+#elif defined(_WIN32)
+class WicImageCodecs final : public IMediaCodecs {
+public:
+    std::vector<std::string> ImageFormats() const override { return {"webp", "heic", "heif", "avif", "jxl", "tiff", "tif", "jxr"}; }
+
+    std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
+        if (file.empty() || file.size() > 0x7fffffffu) { return Fail(error, "empty or too large"); }
+        const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED); // (S_FALSE / RPC_E_CHANGED_MODE: already set up)
+        std::optional<ImageRgba8> out;
+        IWICImagingFactory* factory = nullptr;
+        IStream* stream = SHCreateMemStream(reinterpret_cast<const BYTE*>(file.data()), UINT(file.size()));
+        IWICBitmapDecoder* decoder = nullptr;
+        IWICBitmapFrameDecode* frame = nullptr;
+        IWICBitmapSource* rgba = nullptr;
+        if (stream && SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory, reinterpret_cast<void**>(&factory))) &&
+            SUCCEEDED(factory->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) && SUCCEEDED(decoder->GetFrame(0, &frame)) &&
+            SUCCEEDED(WICConvertBitmapSource(GUID_WICPixelFormat32bppRGBA, frame, &rgba))) { // straight (not premultiplied) RGBA
+            UINT w = 0, h = 0;
+            rgba->GetSize(&w, &h);
+            if (w > 0 && h > 0 && w <= 16384 && h <= 16384) {
+                ImageRgba8 img;
+                img.width = int(w), img.height = int(h);
+                img.rgba.resize(std::size_t(w) * h * 4);
+                if (SUCCEEDED(rgba->CopyPixels(nullptr, w * 4, UINT(img.rgba.size()), img.rgba.data()))) { out = std::move(img); }
+            }
+        }
+        if (rgba) { rgba->Release(); }
+        if (frame) { frame->Release(); }
+        if (decoder) { decoder->Release(); }
+        if (factory) { factory->Release(); }
+        if (stream) { stream->Release(); }
+        if (SUCCEEDED(init)) { CoUninitialize(); }
+        if (!out) { return Fail(error, "WIC cannot decode it (a codec extension may be missing)"); }
+        return out;
+    }
+
+    ByteBuffer EncodeImage(const ImageRgba8&, std::string_view) const override { return {}; }
+};
+#endif
+
+} // namespace
+
+std::unique_ptr<IMediaCodecs> CreatePlatformImageCodecs() {
+#if defined(__APPLE__)
+    return std::make_unique<AppleImageCodecs>();
+#elif defined(_WIN32)
+    return std::make_unique<WicImageCodecs>();
+#else
+    return nullptr;
+#endif
+}
+
+std::string SniffImageFormat(std::span<const std::byte> file) {
+    auto at = [&](std::size_t i) { return i < file.size() ? std::uint8_t(file[i]) : std::uint8_t(0); };
+    auto is = [&](std::size_t offset, std::string_view magic) {
+        if (file.size() < offset + magic.size()) { return false; }
+        return std::memcmp(file.data() + offset, magic.data(), magic.size()) == 0;
+    };
+    if (is(0, "\x89PNG")) { return "png"; }
+    if (at(0) == 0xFF && at(1) == 0xD8 && at(2) == 0xFF) { return "jpg"; }
+    if (is(0, "GIF8")) { return "gif"; }
+    if (is(0, "BM")) { return "bmp"; }
+    if (is(0, "RIFF") && is(8, "WEBP")) { return "webp"; }
+    if (is(4, "ftyp")) { // ISO media: the brand says which
+        if (is(8, "avif") || is(8, "avis")) { return "avif"; }
+        if (is(8, "heic") || is(8, "heix") || is(8, "heim") || is(8, "heis") || is(8, "hevc") || is(8, "mif1") || is(8, "msf1")) { return "heic"; }
+    }
+    if ((at(0) == 0xFF && at(1) == 0x0A) || is(4, "JXL ")) { return "jxl"; }
+    if (is(0, "II*") || is(0, "MM\x00*")) { return "tiff"; }
+    if (is(4, "jP  ") || (at(0) == 0xFF && at(1) == 0x4F && at(2) == 0xFF && at(3) == 0x51)) { return "jp2"; }
+    if (is(0, "\xABKTX 20")) { return "ktx2"; }
+    if (is(0, "8BPS")) { return "psd"; }
+    if (is(0, "#?RADIANCE") || is(0, "#?RGBE")) { return "hdr"; }
+    if (at(0) == 'P' && at(1) >= '1' && at(1) <= '6') { return "pnm"; }
+    return {};
+}
+
+} // namespace macro

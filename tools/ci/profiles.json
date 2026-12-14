@@ -16,7 +16,8 @@
         "test",
         "raster",
         "usage",
-        "compile"
+        "compile",
+        "coverage"
       ]
     },
     "heavy": {

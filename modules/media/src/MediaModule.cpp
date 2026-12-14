@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "PlatformImageCodecs.hpp"
 #include "stb_image.h"       // declarations only: the implementation is stb_media_impl.c
 #include "stb_image_write.h"
 
@@ -99,9 +100,63 @@ public:
     }
 };
 
+/// The codecs as layers, the system's first: a file goes to the first layer that lists its format (sniffed from its
+/// bytes; unknown formats try every layer). The system layer lists only what the built-in decoders cannot read (WebP,
+/// HEIC, AVIF, JPEG XL, ...): for PNG / JPEG / ... the built-in ones are exact (ImageIO un-premultiplies alpha).
+class LayeredMediaCodecs final : public IMediaCodecs {
+public:
+    explicit LayeredMediaCodecs(std::vector<std::unique_ptr<IMediaCodecs>> layers) : m_layers(std::move(layers)) {
+        for (const auto& l : m_layers) { m_formats.push_back(l->ImageFormats()); }
+    }
+
+    std::vector<std::string> ImageFormats() const override {
+        std::vector<std::string> all;
+        for (const auto& f : m_formats) {
+            for (const std::string& x : f) { if (std::find(all.begin(), all.end(), x) == all.end()) { all.push_back(x); } }
+        }
+        return all;
+    }
+
+    std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
+        const std::string format = SniffImageFormat(file);
+        std::string last = format.empty() ? "unknown image format" : "no decoder for ." + format + " on this system";
+        for (std::size_t i = 0; i < m_layers.size(); ++i) {
+            const auto& f = m_formats[i];
+            if (!format.empty() && std::find(f.begin(), f.end(), format) == f.end()) { continue; }
+            if (auto image = m_layers[i]->DecodeImage(file, &last)) { return image; }
+        }
+        if (error) { *error = last; }
+        return std::nullopt;
+    }
+
+    ByteBuffer EncodeImage(const ImageRgba8& image, std::string_view format) const override {
+        for (const auto& l : m_layers) {
+            if (ByteBuffer out = l->EncodeImage(image, format); !out.empty()) { return out; }
+        }
+        return {};
+    }
+
+    std::optional<ByteBuffer> Decompress(std::span<const std::byte> data, std::string_view container, std::size_t maxSize, std::string* error) const override {
+        std::optional<ByteBuffer> out;
+        for (const auto& l : m_layers) {
+            if ((out = l->Decompress(data, container, maxSize, error))) { break; }
+        }
+        return out;
+    }
+
+private:
+    std::vector<std::unique_ptr<IMediaCodecs>> m_layers;
+    std::vector<std::vector<std::string>> m_formats;
+};
+
 } // namespace
 
-std::unique_ptr<IMediaCodecs> CreateDefaultMediaCodecs() { return std::make_unique<StbMediaCodecs>(); }
+std::unique_ptr<IMediaCodecs> CreateDefaultMediaCodecs() {
+    std::vector<std::unique_ptr<IMediaCodecs>> layers;
+    if (auto system = CreatePlatformImageCodecs()) { layers.push_back(std::move(system)); }
+    layers.push_back(std::make_unique<StbMediaCodecs>());
+    return std::make_unique<LayeredMediaCodecs>(std::move(layers));
+}
 
 bool MediaModule::Initialize(EngineContext& ctx) {
     ctx.services->Provide<IMediaCodecs>(m_codecs.get(), ctx.owner);
