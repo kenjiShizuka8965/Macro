@@ -70,6 +70,11 @@ bool UiModule::Initialize(EngineContext& ctx) {
     EngineContext moduleCtx = ctx;
     ctx.scheduler->Add("UI.Input", Phase::Update, [this, moduleCtx](World&, const FrameTime&) mutable { HandleInput(moduleCtx); }, ctx.owner, -1000);
     ctx.scheduler->Add("UI.Draw", Phase::Render, [this, moduleCtx](World&, const FrameTime&) mutable {
+        if (const auto unsupported = TakeUnsupportedCss(); !unsupported.empty() && moduleCtx.log) { // once per property per run
+            std::string list;
+            for (const std::string& p : unsupported) { list += (list.empty() ? "" : ", ") + p; }
+            moduleCtx.log->Warn("UI", "CSS properties not supported (ignored): {}", list);
+        }
         IRenderer2D* r = moduleCtx.services->Get<IRenderer2D>();
         if (!r) { return; }
         const TextMeasure measure = Document::MeasureWith(*r, m_screens.reference, m_screens.font);

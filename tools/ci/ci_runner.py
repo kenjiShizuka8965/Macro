@@ -400,8 +400,87 @@ def coverage_job(home, repo, logs):
                     failures.append(f"model_viewer crashed on {rel} (exit {code})")
                     worst = -1
         lines.insert(1, f"coverage render summary: {drawn} models drawn on gfx ({label}), {bad} with problems")
+    lines = media_coverage(home, repo) + css_coverage(repo, display) + lines
+    if any("media_info crashed" in l for l in lines):
+        failures.append("media_info crashed")
+        worst = -1
     (logs / "coverage.txt").write_text("\n".join(lines), encoding="utf-8")
     return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures[:60], "metrics": lines[:1500], "tail": []}
+
+
+# Media coverage: one small file per format, made once with ffmpeg's test sources (a format whose encoder this
+# machine's ffmpeg lacks is "not generated", not a failure). name -> ffmpeg arguments after the input.
+VIDEO_IN = ["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30", "-t", "1"]
+IMAGE_IN = ["-f", "lavfi", "-i", "testsrc2=size=320x240", "-frames:v", "1"]
+AUDIO_IN = ["-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-ac", "2", "-ar", "48000"]
+MEDIA = [
+    ("image.png", IMAGE_IN, []), ("image.jpg", IMAGE_IN, []), ("image.bmp", IMAGE_IN, []), ("image.tga", IMAGE_IN, []),
+    ("image.gif", IMAGE_IN, []), ("image.ppm", IMAGE_IN, []), ("image.tiff", IMAGE_IN, []), ("image.qoi", IMAGE_IN, ["-c:v", "qoi"]),
+    ("image.webp", IMAGE_IN, ["-c:v", "libwebp"]), ("image.avif", IMAGE_IN, ["-c:v", "libaom-av1", "-still-picture", "1"]),
+    ("image.jxl", IMAGE_IN, ["-c:v", "libjxl"]), ("image.exr", IMAGE_IN, ["-c:v", "exr", "-pix_fmt", "gbrpf32le"]),
+    ("image.hdr", IMAGE_IN, ["-c:v", "hdr", "-pix_fmt", "gbrpf32le"]),
+    ("audio.wav", AUDIO_IN, []), ("audio.flac", AUDIO_IN, []), ("audio.mp3", AUDIO_IN, ["-c:a", "libmp3lame"]),
+    ("audio.ogg", AUDIO_IN, ["-c:a", "libvorbis"]), ("audio.opus", AUDIO_IN, ["-c:a", "libopus"]), ("audio.m4a", AUDIO_IN, ["-c:a", "aac"]),
+    ("audio.aiff", AUDIO_IN, []),
+    ("video-h264.mp4", VIDEO_IN, ["-c:v", "libx264", "-pix_fmt", "yuv420p"]), ("video-h265.mp4", VIDEO_IN, ["-c:v", "libx265", "-pix_fmt", "yuv420p"]),
+    ("video-av1.mp4", VIDEO_IN, ["-c:v", "libsvtav1", "-pix_fmt", "yuv420p"]), ("video-av1.webm", VIDEO_IN, ["-c:v", "libaom-av1", "-cpu-used", "8"]),
+    ("video-vp9.webm", VIDEO_IN, ["-c:v", "libvpx-vp9"]), ("video-h264-10bit.mkv", VIDEO_IN, ["-c:v", "libx264", "-pix_fmt", "yuv420p10le"]),
+    ("video-mjpeg.avi", VIDEO_IN, ["-c:v", "mjpeg"]),
+]
+
+
+def media_coverage(home, repo):
+    exe = ".exe" if platform.system() == "Windows" else ""
+    folder = home / "media"
+    folder.mkdir(parents=True, exist_ok=True)
+    ffmpeg = shutil.which("ffmpeg")
+    lines, made = [], []
+    for name, source, codec in MEDIA:
+        out = folder / name
+        if not out.exists() and ffmpeg:
+            run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *source, *codec, str(out)], timeout=300)
+        if out.exists() and out.stat().st_size > 0:
+            made.append(out)
+        else:
+            lines.append(f"coverage media {name}: not generated (" + ("no ffmpeg" if not ffmpeg else "this ffmpeg lacks the encoder") + ")")
+    counts = {"ok": 0, "unsupported": 0, "failed": 0}
+    if made:
+        code, out, _, timed_out = run([str(repo / "zig-out" / "bin" / ("media_info" + exe)), *map(str, made)], timeout=600)
+        for l in out.splitlines():
+            if ": " not in l:
+                continue
+            path, verdict = l.split(": ", 1)
+            status = "failed" if verdict.startswith("FAILED") else "unsupported" if verdict.startswith("UNSUPPORTED") else "ok"
+            counts[status] += 1
+            lines.append(f"coverage media {Path(path).name}: {verdict}")
+        if code < 0 or timed_out:
+            lines.append(f"coverage media: media_info crashed (exit {code})")
+    lines.insert(0, f"coverage media summary: {len(MEDIA)} formats, decoded {counts['ok']}, unsupported {counts['unsupported']}, failed {counts['failed']}, "
+                    f"not generated {len(MEDIA) - len(made)}")
+    return lines
+
+
+def css_coverage(repo, display):
+    """HTML/CSS coverage: each tests/ui/coverage/*.html page in ui_demo; the UI logs the CSS properties it ignores."""
+    exe = ".exe" if platform.system() == "Windows" else ""
+    pages = sorted((repo / "tests" / "ui" / "coverage").glob("*.html"))
+    if not pages:
+        return []
+    if display is None:
+        return ["coverage css: skipped (no display)"]
+    label, env, prefix = display
+    used, unsupported, lines = set(), set(), []
+    for page in pages:
+        css = "\n".join(re.findall(r"<style>(.*?)</style>", page.read_text(encoding="utf-8"), re.S))
+        props = set(re.findall(r"(?:^|[;{\s])([a-z-]+)\s*:(?!:)", re.sub(r"@media[^{]*", "", css)))
+        used |= props
+        code, out, _, timed_out = run(prefix + [str(repo / "zig-out" / "bin" / ("ui_demo" + exe)), "--page", str(page), "--frames", "10", "--size", "320x240"],
+                                      cwd=repo, timeout=120, env=env)
+        ignored = sorted({p.strip() for l in out.splitlines() if "CSS properties not supported" in l for p in l.split("(ignored):", 1)[1].split(",")})
+        unsupported |= set(ignored)
+        lines.append(f"coverage css {page.stem}: exit {code}{' TIMEOUT' if timed_out else ''}, {len(props)} properties, ignored {len(ignored)}: {', '.join(ignored)}")
+    lines.insert(0, f"coverage css summary: {len(used)} properties used by the pages, {len(used - unsupported)} supported, {len(unsupported)} ignored")
+    return lines
 
 
 def load_profile(repo, machine):

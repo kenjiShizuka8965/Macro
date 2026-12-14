@@ -1,0 +1,14 @@
+<!-- CSS coverage: selectors, states, forms. Unsupported selectors are not reported yet: properties only. -->
+<style>
+button { padding: 6px 12px; background: #345; color: #fff; border-radius: 4px; cursor: pointer; user-select: none; pointer-events: auto; }
+button:hover { background: #456; }
+button:focus { outline: 2px solid #fff; }
+button:active { background: #234; }
+input { width: 200px; caret-color: red; accent-color: blue; appearance: none; resize: none; }
+.parent > .child { margin-left: 4px; }
+.a .b { margin-right: 4px; }
+li:nth-child(2) { color: red; }
+div::before { content: "x"; }
+@media (max-width: 600px) { button { padding: 2px; } }
+</style>
+<button>Click</button><input type="text" value="text"><div class="parent"><div class="child">child</div></div>

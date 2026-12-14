@@ -360,6 +360,15 @@ pub fn build(b: *std.Build) void {
     gltf_info.root_module.linkLibrary(core);
     linkPlatformLibraries(ctx, gltf_info.root_module);
     b.installArtifact(gltf_info);
+    if (!web) { // media coverage (CI): files through the engine's own image and audio decoders
+        const media_info = b.addExecutable(.{ .name = "media_info", .root_module = newModule(ctx) });
+        media_info.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"media_info.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, media_info.root_module);
+        media_info.root_module.addIncludePath(b.path("vendor/miniaudio"));
+        for ([_]*std.Build.Step.Compile{ media, audio, core }) |lib| media_info.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, media_info.root_module);
+        b.installArtifact(media_info);
+    }
     const demo_run = b.addRunArtifact(gfx_demo);
     demo_run.addPassthruArgs();
     b.step("gfx-demo", "Run the CRT pipeline demo (software, or Vulkan with MACRO_RENDER_BACKEND=vulkan; writes PNGs; `-- window` shows it live)").dependOn(&demo_run.step);

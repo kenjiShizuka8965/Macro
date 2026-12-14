@@ -1,0 +1,10 @@
+<!-- CSS coverage: colours, backgrounds, borders, effects. -->
+<style>
+.v { color: rgb(200, 100, 50); color: rgba(1, 2, 3, 0.5); color: hsl(120, 50%, 50%); color: #abc; opacity: 0.8;
+     background: #123; background-color: #234; background-image: linear-gradient(red, blue); background-size: cover; background-position: center; background-repeat: no-repeat;
+     border: 2px dashed #fff; border-radius: 6px; border-top-left-radius: 3px; border-color: #f00; border-width: 3px; border-style: dotted; border-left: 1px solid #0f0;
+     outline: 1px solid #ff0; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5); filter: blur(2px); backdrop-filter: blur(4px); mix-blend-mode: multiply;
+     transform: rotate(10deg) scale(1.2); transform-origin: center; clip-path: circle(50%); mask-image: none; }
+.anim { transition: opacity 0.3s ease; transition-duration: 1s; animation: spin 1s linear infinite; animation-name: spin; will-change: transform; }
+</style>
+<div class="v">styled</div><div class="anim">animated</div><img src="missing.png" alt="image">

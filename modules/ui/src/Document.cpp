@@ -1,3 +1,6 @@
+#include <string>
+#include <set>
+#include <mutex>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -139,6 +142,16 @@ bool ParseAlign(std::string_view s, Align& out) {
     return true;
 }
 
+/// CSS properties seen but not supported (TakeUnsupportedCss): pages still work, as in a browser that does not know
+/// them, but the UI says which ones once per page (coverage tests read it).
+std::mutex g_unsupportedMutex;
+std::set<std::string, std::less<>> g_unsupported, g_reported; // new since the last Take / reported already (once per run)
+void NoteUnsupported(std::string_view property) {
+    if (property.starts_with("--")) { return; } // custom properties are data, not features
+    std::lock_guard lock(g_unsupportedMutex);
+    if (g_reported.find(property) == g_reported.end() && g_unsupported.size() < 512) { g_unsupported.emplace(property); }
+}
+
 /// One declaration ("padding: 8px 16px"). Unknown properties and bad values are ignored, as in a browser.
 void Apply(Style& st, std::string_view property, std::string_view value) {
     property = Trim(property), value = Trim(value);
@@ -209,6 +222,7 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
     else if (property == "font-size") { if (ParsePx(value, f) && f > 0) { st.fontSize = f; } }
     else if (property == "text-align") { st.textAlign = value == "center" ? TextAlign::Center : (value == "right" || value == "end") ? TextAlign::End : TextAlign::Start; }
     else if (property == "opacity") { if (ParseNumber(value, f)) { st.opacity = std::clamp(f, 0.0f, 1.0f); } }
+    else { NoteUnsupported(property); }
 }
 
 void ApplyDeclarations(Style& st, std::string_view block) {
@@ -943,5 +957,13 @@ void Document::FocusDirection(Vec2 dir) {
 }
 
 std::string Document::ActivateFocused() { return m_focused == kNoNode ? std::string{} : m_nodes[m_focused].action; }
+
+std::vector<std::string> TakeUnsupportedCss() {
+    std::lock_guard lock(g_unsupportedMutex);
+    std::vector<std::string> out(g_unsupported.begin(), g_unsupported.end());
+    g_reported.insert(g_unsupported.begin(), g_unsupported.end());
+    g_unsupported.clear();
+    return out;
+}
 
 } // namespace macro::ui

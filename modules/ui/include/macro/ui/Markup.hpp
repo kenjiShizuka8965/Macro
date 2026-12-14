@@ -49,4 +49,8 @@ extern const char* const kDefaultSettingsCss;
 void BuildControlsScreen(Document& doc, const IInput& input, const std::vector<std::string>& hidePrefixes = {"Ui."}, NodeId parent = 0,
                          const Localisation* loc = nullptr);
 
+/// CSS properties the pages loaded since the last call used but the UI does not support (they are ignored, as a
+/// browser ignores unknown ones), sorted. UiScreens logs them once per page.
+std::vector<std::string> TakeUnsupportedCss();
+
 } // namespace macro::ui
