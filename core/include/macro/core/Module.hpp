@@ -7,12 +7,16 @@
 // application (composition root) decides which modules exist - a headless RL simulation simply
 // does not create platform/render/audio.
 #include "macro/core/JobSystem.hpp"
-#include "macro/core/Localisation.hpp"
-#include "macro/core/Replay.hpp"
-#include "macro/core/Settings.hpp"
-#include "macro/core/ThreadBudget.hpp"
 #include "macro/core/NonCopyable.hpp"
-#include "macro/core/Profiler.hpp"
+// Only pointers to these live in EngineContext: include their headers where they are used (keeps every module
+// from parsing them - and <map>, <variant>, ... - on each compile).
+namespace macro {
+class Localisation;
+class Replay;
+class Settings;
+class ThreadBudgets;
+class FrameProfiler;
+} // namespace macro
 #include <cstdint>
 #include <functional>
 #include <string>

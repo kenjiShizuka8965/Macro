@@ -1,4 +1,5 @@
 #include "macro/ui/UiModule.hpp"
+#include <cstdlib>
 
 #include <algorithm>
 #include <cmath>

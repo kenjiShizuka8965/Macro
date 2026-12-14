@@ -1,4 +1,6 @@
 #include "macro/runtime/Engine.hpp"
+#include "macro/core/Settings.hpp"
+#include "macro/core/ThreadBudget.hpp"
 #include "macro/core/Cpu.hpp"
 #include "macro/core/Format.hpp"
 #include "macro/runtime/UserFolders.hpp"

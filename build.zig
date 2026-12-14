@@ -11,7 +11,7 @@
 const std = @import("std");
 
 // -fno-math-errno: sqrt/floor can then compile to SIMD instructions (results are identical; only errno is not set).
-const cpp_flags = [_][]const u8{ "-std=c++20", "-Wall", "-Wextra", "-Wno-missing-field-initializers", "-fno-sanitize=undefined", "-fno-math-errno" };
+const cpp_flags = [_][]const u8{ "-std=c++20", "-Wall", "-Wextra", "-Wno-missing-field-initializers", "-fno-sanitize=undefined", "-fno-math-errno", "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES" }; // (libc++ only: fewer headers per file, faster builds; MSVC ignores it)
 const c_flags = [_][]const u8{ "-std=c17", "-fno-sanitize=undefined" };
 // WebAssembly (wasm32-wasi) has no C++ exception runtime; nothing in the engine relies on exceptions.
 // SIMD128: every current browser (Chrome 91, Firefox 89, Safari 16.4); core/simd uses it for F32x4.

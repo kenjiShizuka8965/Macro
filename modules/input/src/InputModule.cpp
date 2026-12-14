@@ -1,4 +1,6 @@
 #include <type_traits>
+#include "macro/core/Replay.hpp"
+#include "macro/core/Settings.hpp"
 #include "macro/input/InputModule.hpp"
 #include <utility>
 #include "macro/core/FileSystem.hpp"

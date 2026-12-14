@@ -1,5 +1,6 @@
 #include "macro/core/render/Splats.hpp"
 
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <cstring>

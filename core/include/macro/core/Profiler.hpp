@@ -14,7 +14,6 @@
 //
 // Cheap enough to leave on: no allocation once the ring has warmed up, names are interned to 16-bit ids.
 // Thread-safe for Add() (the render thread reports its own times); queries take the same lock.
-#include <chrono>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -52,6 +51,8 @@ std::vector<Budget> ParseBudgets(std::string_view text, std::vector<std::string>
 
 class FrameProfiler : public NonCopyable {
 public:
+    /// Steady-clock milliseconds (in Profiler.cpp, so this header does not pull <chrono> into every module).
+    static double NowMs();
     static constexpr std::size_t kFrames = 1024;
     /// Cpu: main-thread work. Wait: the main thread waiting (vsync, limiter, another thread) - not counted as its work.
     /// Thread: time on another thread (render thread), in parallel. Gpu: GPU time. Value: not a time (watts, counts).
@@ -87,11 +88,11 @@ public:
     class Scope {
     public:
         Scope(FrameProfiler* profiler, std::string_view name) : m_profiler(profiler), m_name(name) {
-            if (m_profiler && m_profiler->enabled) { m_start = std::chrono::steady_clock::now(); }
+            if (m_profiler && m_profiler->enabled) { m_start = NowMs(); }
         }
         ~Scope() {
             if (m_profiler && m_profiler->enabled) {
-                m_profiler->Add(m_name, Kind::Cpu, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - m_start).count());
+                m_profiler->Add(m_name, Kind::Cpu, NowMs() - m_start);
             }
         }
         Scope(const Scope&) = delete;
@@ -100,7 +101,7 @@ public:
     private:
         FrameProfiler* m_profiler;
         std::string_view m_name;
-        std::chrono::steady_clock::time_point m_start{};
+        double m_start = 0.0;
     };
 
     bool enabled = true;
@@ -138,7 +139,7 @@ private:
     std::vector<std::pair<std::string, std::string>> m_info;
     std::vector<Budget> m_budgets;
     std::unordered_map<std::string, std::uint16_t> m_ids;
-    std::chrono::steady_clock::time_point m_origin, m_frameStart;
+    double m_origin = 0.0, m_frameStart = 0.0; ///< NowMs()
 };
 
 const char* ToString(FrameProfiler::Kind kind);

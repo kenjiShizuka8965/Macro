@@ -2,6 +2,10 @@
 // The engine runtime: owns the core services, the module list and the main loop.
 // It depends only on core; concrete modules are injected by the host application (composition root).
 #include <memory>
+#include "macro/core/Localisation.hpp"
+#include "macro/core/Profiler.hpp"
+#include "macro/core/Replay.hpp"
+#include "macro/core/Settings.hpp"
 #include <vector>
 #include "macro/core/DebugDraw.hpp"
 #include "macro/core/Subtitles.hpp"

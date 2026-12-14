@@ -1,4 +1,6 @@
 #include "macro/render/RenderModule.hpp"
+#include "macro/core/Profiler.hpp"
+#include "macro/core/ThreadBudget.hpp"
 #include "macro/gfx/Frame.hpp" // EncodePng (screenshots)
 #include "macro/core/media/IMediaCodecs.hpp"
 #include "macro/render/Renderer3D.hpp"

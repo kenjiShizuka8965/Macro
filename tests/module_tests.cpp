@@ -1,5 +1,6 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
 #include "macro/core/audio/Acoustics.hpp"
+#include "macro/core/ThreadBudget.hpp"
 #include <chrono>
 #include <thread>
 #include <filesystem>

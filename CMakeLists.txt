@@ -64,6 +64,7 @@ add_library(macro_core STATIC
     core/src/gfx/Kernel.cpp
     core/src/render/Mesh3D.cpp
     core/src/render/Model3D.cpp
+    core/src/render/Morph.cpp
     core/src/render/Scene3D.cpp
     core/src/render/Splats.cpp
     core/src/render/NativeGraphics.cpp
@@ -77,6 +78,7 @@ add_library(macro_core STATIC
     core/src/anim/Procedural.cpp
     core/src/Bvh.cpp
     core/src/Cpu.cpp
+    core/src/FramePacer.cpp
     core/src/simd/Fft.cpp
     core/src/vr/VrBody.cpp
     core/src/JobSystem.cpp

@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include "macro/core/Profiler.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -50,31 +51,33 @@ const char* ToString(FrameProfiler::Kind kind) {
     return "cpu";
 }
 
-FrameProfiler::FrameProfiler() : m_frames(kFrames), m_origin(std::chrono::steady_clock::now()), m_frameStart(m_origin) {}
+double FrameProfiler::NowMs() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+FrameProfiler::FrameProfiler() : m_frames(kFrames), m_origin(NowMs()), m_frameStart(m_origin) {}
 
 void FrameProfiler::BeginFrame() {
-    const auto now = std::chrono::steady_clock::now();
+    const double now = NowMs();
     LockGuard lock(m_mutex);
     if (m_open) { // close the previous frame: its interval ends here
         Frame& previous = m_frames[m_next % kFrames];
-        previous.ms = float(std::chrono::duration<double, std::milli>(now - m_frameStart).count());
+        previous.ms = float(now - m_frameStart);
         ++m_next;
     }
     m_open = true;
     m_frameStart = now;
     Frame& f = m_frames[m_next % kFrames];
     f.index = m_next;
-    f.start = std::chrono::duration<double>(now - m_origin).count();
+    f.start = (now - m_origin) / 1000.0;
     f.ms = 0.0f, f.cpuMs = 0.0f;
     m_ended = false, m_waitedMs = 0.0;
     f.samples.clear(); // keeps its capacity: no allocation in a steady state
 }
 
 void FrameProfiler::EndFrame() {
-    const auto now = std::chrono::steady_clock::now();
+    const double now = NowMs();
     LockGuard lock(m_mutex);
     if (m_open) {
-        const double busy = std::chrono::duration<double, std::milli>(now - m_frameStart).count() - m_waitedMs;
+        const double busy = now - m_frameStart - m_waitedMs;
         m_frames[m_next % kFrames].cpuMs = float(std::max(0.0, busy));
         m_ended = true;
     }

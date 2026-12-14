@@ -1,4 +1,5 @@
 #include "macro/platform/PlatformModule.hpp"
+#include "macro/core/Profiler.hpp"
 #include "FileDialogs.hpp"
 #include "macro/core/Format.hpp"
 
