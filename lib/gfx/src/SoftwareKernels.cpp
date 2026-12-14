@@ -10,6 +10,8 @@
 //   3. Register allocation - a value's slot is reused after its last reader, so the working set stays in L1
 //      (fused graphs have hundreds of nodes; one slot is 1 KiB).
 // Transcendentals use FastMath.hpp (vectorisable); everything else is plain arithmetic.
+#include <cstring>
+#include <array>
 #include <bit>
 #include <algorithm>
 #include <cmath>
@@ -28,7 +30,8 @@ constexpr std::uint32_t kN = 4 * kLanes;
 
 bool IsPerPixelSource(Op op) {
     return op == Op::Pixel || op == Op::Sample || op == Op::SampleUV || op == Op::ClampCoord || op == Op::Varying || op == Op::SampleNearest || op == Op::Fwidth ||
-           op == Op::Clip; // per pixel always: it accumulates into the kill register, reset per tile
+           op == Op::Clip || // per pixel always: it accumulates into the kill register, reset per tile
+           op == Op::LoopStart || op == Op::LoopIndex || op == Op::LoopEnd; // loops run in the per-pixel code (jumps)
 }
 
 /// Which components of each operand an op reads, given the components of its result that are needed.
@@ -45,6 +48,9 @@ void OperandNeeds(const Node& n, std::uint8_t need, std::uint8_t& a, std::uint8_
             for (int k = 0; k < 4; ++k) { if (need & (1 << k)) { a |= std::uint8_t(1 << n.swz[k]); } }
             break;
         case Op::Clip: a = 1, b = need; break; // test.x; the value passes through
+        case Op::LoopStart: a = 0xf; break;     // init (whole: the acc register is copied); b is the enclosing loop, not data
+        case Op::LoopIndex: break;              // reads the loop's counter, not a register
+        case Op::LoopEnd: a = b = 0xf; break;
         case Op::Combine: // component k of the result is component x of operand k
             a = (need & 1) ? 1 : 0, b = (need & 2) ? 1 : 0, c = (need & 4) ? 1 : 0, d = (need & 8) ? 1 : 0;
             break;
@@ -108,23 +114,53 @@ KernelProgram CompileKernel(const KernelGraph& graph) {
         perRow[i] = row;
     }
 
-    // 3. register allocation: invariant and per-row values keep their slot for the whole job; per-pixel values are
-    //    freed after their last per-pixel reader.
+    // 3. order: loops (KernelContext::Loop) need their bodies contiguous, after the loop-invariant values made
+    //    inside them; without loops this is index order.
+    const LoopInfo loops = AnalyseLoops(graph);
+    if (!loops.valid) { // (Renderer::EndFrame skips such frames; this only keeps the program well formed)
+        KernelProgram zero;
+        zero.slots = 1;
+        zero.invariant.push_back({});
+        return zero;
+    }
+    std::vector<bool> liveNode(count);
+    for (std::uint32_t i = 0; i < count; ++i) { liveNode[i] = need[i] != 0; }
+    std::vector<std::uint32_t> order, pos(count, kNone);
+    for (const EmitStep& st : EmissionOrder(graph, liveNode, loops)) {
+        if (st.kind == EmitStep::Node) { pos[st.id] = std::uint32_t(order.size()), order.push_back(st.id); }
+    }
+    const auto encloses = [&](std::uint32_t outer, std::uint32_t in) {
+        for (std::uint32_t l = in;; l = nodes[l].b) {
+            if (l == outer) { return true; }
+            if (l == kNone) { return false; }
+        }
+    };
+
+    // 4. register allocation: invariant and per-row values keep their slot for the whole job; per-pixel values are
+    //    freed after their last per-pixel reader - inside a loop, values from outside it live until the loop ends.
     std::vector<std::uint32_t> lastUse(count, 0), slot(count, kNone);
-    for (std::uint32_t i = 0; i < count; ++i) {
-        if (need[i] == 0) { continue; }
-        for (std::uint32_t o : {nodes[i].a, nodes[i].b, nodes[i].c, nodes[i].d, nodes[i].base}) {
-            if (o != kNone) { lastUse[o] = std::max(lastUse[o], i); }
+    for (std::uint32_t i : order) {
+        const Node& n = nodes[i];
+        for (std::uint32_t o : {n.a, n.b, n.c, n.d, n.base}) {
+            if (o == kNone || (n.op == Op::LoopStart && o == n.b) || n.op == Op::LoopIndex) { continue; } // not data
+            lastUse[o] = std::max(lastUse[o], pos[i]);
+            for (std::uint32_t l = loops.inner[i]; l != kNone && !encloses(l, loops.inner[o]); l = nodes[l].b) {
+                lastUse[o] = std::max(lastUse[o], pos[loops.end[l]]);
+            }
         }
     }
-    lastUse[graph.root] = count; // never freed
+    lastUse[graph.root] = std::uint32_t(order.size()); // never freed
+    std::vector<std::vector<std::uint32_t>> dies(order.size() + 1);
+    for (std::uint32_t i : order) {
+        if (!invariant[i] && !perRow[i]) { dies[lastUse[i]].push_back(i); }
+    }
     std::vector<std::uint32_t> freeSlots;
     auto allocate = [&]() {
         if (!freeSlots.empty()) { const std::uint32_t s = freeSlots.back(); freeSlots.pop_back(); return s; }
         return p.slots++;
     };
-    for (std::uint32_t i = 0; i < count; ++i) {
-        if (need[i] != 0 && (invariant[i] || perRow[i])) { slot[i] = allocate(); }
+    for (std::uint32_t i : order) {
+        if (invariant[i] || perRow[i]) { slot[i] = allocate(); }
     }
     std::uint32_t rowPixel = kNone; // the pixel's (y, w, h) for per-row swizzles of a per-pixel Pixel node
     for (std::uint32_t i = 0; i < count; ++i) {
@@ -135,22 +171,27 @@ KernelProgram CompileKernel(const KernelGraph& graph) {
             p.perRow.push_back(px);
         }
     }
-    for (std::uint32_t i = 0; i < count; ++i) {
+    std::vector<std::uint32_t> startAt(count, 0); // LoopStart node -> its instruction in perPixel
+    for (std::uint32_t at = 0; at < order.size(); ++at) {
+        const std::uint32_t i = order[at];
         const Node& n = nodes[i];
-        if (need[i] == 0) { continue; } // dead (or only feeding unused components)
         if (!invariant[i] && !perRow[i]) { slot[i] = allocate(); }
         KernelProgram::Instr in;
         in.op = n.op, in.mask = need[i], in.dst = slot[i];
         auto s = [&](std::uint32_t o) { return o == kNone ? kNone : slot[o]; };
         in.a = readsRowPixel[i] ? rowPixel : s(n.a), in.b = s(n.b), in.c = s(n.c), in.d = s(n.d), in.base = s(n.base);
         in.dx = n.dx, in.dy = n.dy, in.input = n.input, in.uniform = n.uniform, in.swz = n.swz, in.value = n.value;
+        if (n.op == Op::LoopStart) {
+            in.b = kNone, in.input = loops.number[i], startAt[i] = std::uint32_t(p.perPixel.size());
+            p.loops = true;
+        } else if (n.op == Op::LoopIndex) {
+            in.a = kNone, in.input = loops.number[n.a];
+        } else if (n.op == Op::LoopEnd) {
+            in.input = loops.number[n.a], in.dx = nodes[n.a].dx, in.uniform = startAt[n.a] + 1; // jump target: the body's first instruction
+        }
         (invariant[i] ? p.invariant : perRow[i] ? p.perRow : p.perPixel).push_back(in);
-        if (!invariant[i] && !perRow[i]) { // free per-pixel operands read for the last time (after allocating dst: no aliasing)
-            for (std::uint32_t o : {n.a, n.b, n.c, n.d, n.base}) {
-                if (o != kNone && !invariant[o] && !perRow[o] && lastUse[o] == i && slot[o] != kNone) {
-                    if (std::find(freeSlots.begin(), freeSlots.end(), slot[o]) == freeSlots.end()) { freeSlots.push_back(slot[o]); }
-                }
-            }
+        for (std::uint32_t o : dies[at]) { // after allocating dst: no aliasing
+            if (slot[o] != kNone && std::find(freeSlots.begin(), freeSlots.end(), slot[o]) == freeSlots.end()) { freeSlots.push_back(slot[o]); }
         }
     }
     p.root = slot[graph.root];
@@ -198,6 +239,36 @@ struct Runner {
         using Fn = void (Runner::*)(const KernelProgram::Instr&, float*, int, int) const;
         static const Fn chosen = ChosenSimd() >= SimdLevel::Avx2 ? &Runner::EvalAvx2 : &Runner::EvalBase;
         (this->*chosen)(n, regs, x0, y);
+    }
+    /// The per-pixel code of one segment / tile: straight through, or with loop jumps (KernelContext::Loop).
+    void RunPixels(const KernelProgram& p, float* regs, int x0, int y) const {
+        if (!p.loops) {
+            for (const auto& in : p.perPixel) { Eval(in, regs, x0, y); }
+            return;
+        }
+        std::array<std::uint32_t, kMaxLoops> counter{};
+        const auto& code = p.perPixel;
+        for (std::size_t k = 0; k < code.size(); ++k) {
+            const auto& in = code[k];
+            float* dst = regs + std::size_t(in.dst) * kN;
+            switch (in.op) {
+                case Op::LoopStart: counter[in.input] = 0, std::memcpy(dst, regs + std::size_t(in.a) * kN, kN * sizeof(float)); break;
+                case Op::LoopIndex: // only the components read (usually one)
+                    for (std::uint32_t c = 0; c < 4; ++c) {
+                        if (in.mask & (1u << c)) { std::fill_n(dst + c * kLanes, kLanes, float(counter[in.input])); }
+                    }
+                    break;
+                case Op::LoopEnd:
+                    if (++counter[in.input] < std::uint32_t(in.dx)) { // acc = next; the body again
+                        std::memcpy(regs + std::size_t(in.a) * kN, regs + std::size_t(in.b) * kN, kN * sizeof(float));
+                        k = std::size_t(in.uniform) - 1;
+                    } else {
+                        std::memcpy(dst, regs + std::size_t(in.b) * kN, kN * sizeof(float));
+                    }
+                    break;
+                default: Eval(in, regs, x0, y); break;
+            }
+        }
     }
     void EvalBase(const KernelProgram::Instr& n, float* regs, int x0, int y) const { EvalBody(n, regs, x0, y); }
     MACRO_SIMD_TARGET_AVX2 void EvalAvx2(const KernelProgram::Instr& n, float* regs, int x0, int y) const { EvalBody(n, regs, x0, y); }
@@ -395,6 +466,7 @@ struct Runner {
                 break;
             }
             case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break; // vertex programs only (EvaluateVertex)
+            case Op::LoopStart: case Op::LoopIndex: case Op::LoopEnd: break; // RunPixels
         }
 #undef MACRO_ELEMENTWISE
     }
@@ -421,7 +493,7 @@ void RunKernel(const KernelProgram& p, const std::vector<const Buffer*>& inputs,
         for (std::uint32_t y = y0; y < y1; ++y) {
             for (const auto& in : p.perRow) { run.Eval(in, regs.data(), 0, int(y)); }
             for (int x0 = 0; x0 < run.W; x0 += int(kLanes)) {
-                for (const auto& in : p.perPixel) { run.Eval(in, regs.data(), x0, int(y)); }
+                run.RunPixels(p, regs.data(), x0, int(y));
                 float* dst = out.px.data() + (std::size_t(y) * run.W + x0) * 4;
                 const int lanes = std::min<int>(int(kLanes), run.W - x0);
                 switch (format) {
@@ -621,7 +693,7 @@ void RasteriseProgram(const FrameNode& node, const KernelProgram& p, const std::
                         }
                         for (const auto& in : p.perRow) { run.Eval(in, regs.data(), xs, y); } // lanes span rows here
                         if (kill) { std::fill_n(kill, kLanes, 0.0f); }
-                        for (const auto& in : p.perPixel) { run.Eval(in, regs.data(), xs, y); }
+                        run.RunPixels(p, regs.data(), xs, y);
                         for (int r = 0; r < R; ++r) {
                             if (!any[r]) { continue; }
                             float* row = out.px.data() + std::size_t(y + r) * W * 4;
@@ -846,7 +918,7 @@ void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::v
                         }
                         for (const auto& in : p.perRow) { run.Eval(in, regs.data(), xs, y); }
                         if (kill) { std::fill_n(kill, kLanes, 0.0f); }
-                        for (const auto& in : p.perPixel) { run.Eval(in, regs.data(), xs, y); }
+                        run.RunPixels(p, regs.data(), xs, y);
                         for (int r = 0; r < R; ++r) {
                             if (!any[r]) { continue; }
                             float* row = out.px.data() + std::size_t(y + r) * W * 4;

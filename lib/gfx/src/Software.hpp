@@ -71,6 +71,7 @@ struct KernelProgram {
     std::uint32_t root = 0;
     std::uint32_t kill = kNone;   ///< raster programs with Clip: register whose x lanes are 1 for dropped pixels
     std::uint32_t graphNodes = 0;
+    bool loops = false;           ///< perPixel has loop jumps (KernelContext::Loop): run through Runner::RunPixels
 };
 
 KernelProgram CompileKernel(const KernelGraph& graph);

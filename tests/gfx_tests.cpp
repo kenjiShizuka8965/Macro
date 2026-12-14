@@ -1349,6 +1349,115 @@ static void TestPackPixels() {
 
 // SRGBA8 textures: a quarter of RGBA16F's memory, sampled (decoded to linear) the same as the exact linear data on
 // every backend; outputs in SRGBA8 and fixed-function rasters reading it are refused.
+/// Loops (R-5 of docs/research/GfxIrEvaluation.md): KernelContext::Loop on every backend against plain C++.
+void TestLoops() {
+    constexpr std::uint32_t W = 40, H = 24;
+    const std::vector<float> src = Pattern(W, H);
+    // 1. a 31-tap horizontal blur (Texel at index-dependent coordinates), nested loops reading the outer index,
+    //    a loop-invariant value made inside a body and used after the loop, an integer hash carried in the acc,
+    //    and fusion: the blur reads a producer kernel, which gets inlined into the loop body.
+    auto record = [&](FrameBuilder& f) {
+        Image in = f.Upload("src", {W, H, Format::RGBA32F}, src);
+        Image doubled = f.Kernel("double", {in}, {W, H, Format::RGBA32F}, [](KernelContext& k) { return k.Sample(0) * 2.0f; });
+        Image out = f.Kernel("loops", {doubled}, {W, H, Format::RGBA32F}, [&](KernelContext& k) {
+            const Expr p = k.Pixel();
+            Expr invariant;
+            const Expr blur = k.Loop(31, 0.0f, [&](Expr i, Expr acc) {
+                invariant = p.y() * 3.0f; // does not depend on the loop: computed once, usable after it
+                return acc + k.Texel(0, Combine(p.x() + i - 15.0f, p.y(), 0.0f, 0.0f)) * (1.0f / 31.0f);
+            });
+            const Expr nested = k.Loop(4, 0.0f, [&](Expr i, Expr acc) {
+                return k.Loop(5, acc, [&](Expr j, Expr acc2) { return acc2 + i * 10.0f + j; });
+            });
+            const Expr hash = k.Loop(8, ToInt(p.x()), [&](Expr i, Expr acc) { return IMul(IXor(acc, ToInt(i)), Bits(0x9e3779b9u)); });
+            return Combine(blur.x(), nested + invariant, ToFloat(IShr(hash, Bits(8))) * (1.0f / 16777216.0f), blur.y());
+        });
+        f.Readback(out);
+    };
+    std::vector<float> ref(std::size_t(W) * H * 4);
+    for (std::uint32_t y = 0; y < H; ++y) {
+        for (std::uint32_t x = 0; x < W; ++x) {
+            float bx = 0.0f, by = 0.0f;
+            for (int i = 0; i < 31; ++i) {
+                const int sx = std::clamp(int(x) + i - 15, 0, int(W) - 1);
+                bx = bx + src[(std::size_t(y) * W + sx) * 4 + 0] * 2.0f * (1.0f / 31.0f);
+                by = by + src[(std::size_t(y) * W + sx) * 4 + 1] * 2.0f * (1.0f / 31.0f);
+            }
+            std::uint32_t h = x;
+            for (std::uint32_t i = 0; i < 8; ++i) { h = (h ^ i) * 0x9e3779b9u; }
+            float* r = &ref[(std::size_t(y) * W + x) * 4];
+            r[0] = bx, r[1] = 340.0f + (float(y) + 0.5f) * 3.0f, r[2] = float(std::int32_t(h >> 8)) * (1.0f / 16777216.0f), r[3] = by;
+        }
+    }
+    for (Backend backend : {Backend::Software, kGpu}) {
+        for (bool fusion : {true, false}) {
+            Renderer r(nullptr, CompileOptions{.fusion = fusion, .debug = 0}, backend);
+            if (backend == kGpu && r.BackendName() == "software") { continue; }
+            record(r.BeginFrame());
+            const FrameStats st = r.EndFrame();
+            const ImageData* got = r.Read({0});
+            float worst = 1e9f;
+            if (got && got->rgba.size() == ref.size() && !st.skipped) {
+                worst = 0;
+                for (std::size_t i = 0; i < ref.size(); ++i) { worst = std::max(worst, std::fabs(got->rgba[i] - ref[i])); }
+            }
+            std::printf("loops (%s, fusion %s): max diff %.2g (31-tap blur, nested 4x5, invariant reuse, int hash; %u kernels run)\n", r.BackendName().c_str(),
+                        fusion ? "on" : "off", worst, st.executedKernels);
+            CHECK(worst < 2e-6f);
+            if (fusion) { CHECK(st.fusedAway == 1); } // 'double' inlined into the loop body (31 x 2 nodes < budget 96)
+        }
+    }
+    { // 2. guards: a body value used after its loop skips the frame; count 0 is the init
+        Renderer r(nullptr, CompileOptions{.debug = 0}, Backend::Software);
+        FrameBuilder& f = r.BeginFrame();
+        f.Readback(f.Kernel("leak", {}, {4, 4, Format::RGBA32F}, [](KernelContext& k) {
+            Expr leaked;
+            const Expr s = k.Loop(3, 0.0f, [&](Expr i, Expr acc) { leaked = acc + i; return leaked; });
+            return s + leaked;
+        }));
+        CHECK(r.EndFrame().skipped);
+        FrameBuilder& g = r.BeginFrame();
+        g.Readback(g.Kernel("zero", {}, {4, 4, Format::RGBA32F}, [](KernelContext& k) { return k.Loop(0, 7.0f, [](Expr, Expr acc) { return acc + 1.0f; }) + k.Pixel() * 0.0f; }));
+        CHECK(!r.EndFrame().skipped && r.Read({0}) && r.Read({0})->rgba[0] == 7.0f);
+    }
+    { // 4. cost: a 31-tap blur as a loop vs unrolled (31 Texel nodes), 512 x 512 on the software backend
+        const std::vector<float> big = Pattern(512, 512);
+        for (bool loop : {true, false}) {
+            Renderer r(nullptr, CompileOptions{.skipUnchanged = false, .debug = 0}, Backend::Software);
+            double best = 1e9;
+            for (int frame = 0; frame < 6; ++frame) {
+                FrameBuilder& f = r.BeginFrame();
+                Image in = f.Upload("src", {512, 512, Format::RGBA32F}, big);
+                f.Readback(f.Kernel("blur", {in}, {512, 512, Format::RGBA32F}, [&](KernelContext& k) {
+                    const Expr p = k.Pixel();
+                    const auto tap = [&](Expr i) { return k.Texel(0, Combine(p.x() + i - 15.0f, p.y(), 0.0f, 0.0f)) * (1.0f / 31.0f); };
+                    if (loop) { return k.Loop(31, 0.0f, [&](Expr i, Expr acc) { return acc + tap(i); }); }
+                    Expr acc = 0.0f;
+                    for (int i = 0; i < 31; ++i) { acc = acc + tap(float(i)); }
+                    return acc;
+                }));
+                const auto t0 = std::chrono::steady_clock::now();
+                r.EndFrame();
+                if (frame > 0) { best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); }
+            }
+            std::printf("loops: 31-tap blur 512x512 software, %s: %.2f ms\n", loop ? "Loop" : "unrolled", best);
+        }
+    }
+    { // 3. the CPU vertex evaluator (software instancing, GPU vertex reference)
+        KernelGraph g;
+        std::vector<std::array<float, 4>> u;
+        KernelContext k(g, u);
+        g.outputs = {k.Loop(4, 0.0f, [&](Expr i, Expr acc) { return acc + k.Corner() * i; }).id};
+        std::array<float, 4> out{};
+        EvaluateVertex(g, nullptr, 1.0f, -1.0f, &out);
+        const float corners[2][2] = {{1.0f, -1.0f}, {-1.0f, 1.0f}};
+        std::array<float, 4> outs[2]{};
+        VertexScratch scratch;
+        EvaluateVertices(g, nullptr, corners, 2, outs, scratch);
+        CHECK(out[0] == 6.0f && out[1] == -6.0f && outs[1][0] == -6.0f && outs[1][1] == 6.0f);
+    }
+}
+
 /// Integer ops (R-6 of docs/research/GfxIrEvaluation.md): bit-exact on every backend against plain uint32 maths,
 /// through fusion (the hash is a separate kernel the second reads), Select (moves bits as they are), shifts >= 32
 /// (masked), denormal-pattern constants and negative conversions.
@@ -1467,6 +1576,7 @@ void TestSrgbTextures() {
 }
 
 int main() {
+    TestLoops();
     TestIntOps();
     TestSrgbTextures();
     TestPackPixels();

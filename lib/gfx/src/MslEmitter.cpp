@@ -28,6 +28,15 @@ std::string Num(float v) { // a float literal; MSL has no inf/nan literals eithe
 
 std::string V(std::uint32_t id) { return "v" + std::to_string(id); }
 
+/// The text around a loop body (KernelContext::Loop): "acc<S>" carries the value, "i<S>" counts.
+std::string LoopText(const std::vector<Node>& nodes, const LoopInfo& loops, const EmitStep& step) {
+    const std::string id = std::to_string(step.id);
+    if (step.kind == EmitStep::Open) {
+        return "    float4 acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (int i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n";
+    }
+    return "    acc" + id + " = " + V(nodes[loops.end[step.id]].b) + ";\n    }\n";
+}
+
 /// The 32 bits of a float as a uint literal.
 std::string Hex(float v) {
     char buf[16];
@@ -140,8 +149,10 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
     auto coordX = [&](std::uint32_t base) { return base == kNone ? std::string("px") : "int(" + V(base) + ".x)"; };
     auto coordY = [&](std::uint32_t base) { return base == kNone ? std::string("py") : "int(" + V(base) + ".y)"; };
     std::vector<std::string> clips; // Clip conditions: tested after the whole program (fragment stage)
-    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
-        if (!live[i]) { continue; }
+    const LoopInfo loopInfo = AnalyseLoops(graph);
+    for (const EmitStep& step : EmissionOrder(graph, live, loopInfo)) {
+        if (step.kind != EmitStep::Node) { s += LoopText(nodes, loopInfo, step); continue; }
+        const std::uint32_t i = step.id;
         const Node& n = nodes[i];
         std::string e;
         switch (n.op) {
@@ -209,6 +220,9 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::Atan2: e = "atan2(" + V(n.a) + ", " + V(n.b) + ")"; break;
             case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
             case Op::ToInt: case Op::ToFloat: e = IntExpr(nodes, n); break;
+            case Op::LoopStart: e = "acc" + std::to_string(i); break;
+            case Op::LoopIndex: e = "float4(float(i" + std::to_string(n.a) + "))"; break;
+            case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("float4(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("float4(0.0f)"); break;
             case Op::SampleNearest: {
@@ -276,8 +290,10 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
         s += "    const float cy = select(-1.0f, 1.0f, corner == 2u || corner == 4u || corner == 5u);\n";
     }
     static const char* kXyzw = "xyzw";
-    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
-        if (!live[i]) { continue; }
+    const LoopInfo loopInfo = AnalyseLoops(g);
+    for (const EmitStep& step : EmissionOrder(g, live, loopInfo)) {
+        if (step.kind != EmitStep::Node) { s += LoopText(nodes, loopInfo, step); continue; }
+        const std::uint32_t i = step.id;
         const Node& n = nodes[i];
         std::string e;
         switch (n.op) {
@@ -311,6 +327,9 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
             case Op::Atan2: e = "atan2(" + V(n.a) + ", " + V(n.b) + ")"; break;
             case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
             case Op::ToInt: case Op::ToFloat: e = IntExpr(nodes, n); break;
+            case Op::LoopStart: e = "acc" + std::to_string(i); break;
+            case Op::LoopIndex: e = "float4(float(i" + std::to_string(n.a) + "))"; break;
+            case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
             default: e = "float4(0.0f)"; break; // pixels, textures, varyings, uniforms: not available to vertex programs
         }
         s += "    const float4 " + V(i) + " = " + e + ";\n";

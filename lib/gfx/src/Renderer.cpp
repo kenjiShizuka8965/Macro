@@ -126,6 +126,16 @@ FrameStats Renderer::EndFrame() {
             stats.skipped = true;
             return stats;
         }
+        for (const KernelGraph* g : {&n.kernel, &n.vertexProgram}) { // loops used wrongly (KernelContext::Loop)
+            bool loops = false;
+            for (const Node& k : g->Nodes()) { loops = loops || k.op == Op::LoopStart; }
+            if (loops && !AnalyseLoops(*g).valid) {
+                std::fprintf(stderr, "[gfx] frame skipped: '%s' uses a loop value after its loop, a Clip inside a loop, or more than %d iterations / %d loops / %d levels\n",
+                             n.name.c_str(), kMaxLoopCount, kMaxLoops, kMaxLoopDepth);
+                stats.skipped = true;
+                return stats;
+            }
+        }
         if (n.desc.width > 16384 || n.desc.height > 16384) {
             std::fprintf(stderr, "[gfx] frame skipped: an image of %u x %u is larger than 16384 x 16384\n", n.desc.width, n.desc.height);
             stats.skipped = true;

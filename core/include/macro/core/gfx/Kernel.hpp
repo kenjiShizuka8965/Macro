@@ -51,6 +51,10 @@ enum class Op : std::uint8_t {
     IShl, IShr, ///< shift left / logical shift right by (b & 31)
     ToInt,      ///< float value -> int32 bits, rounded towards zero (|a| < 2^31; others are backend-defined)
     ToFloat,    ///< int32 bits -> float value
+    // Loops (KernelContext::Loop): acc = init; repeat `dx` times: acc = body; result = acc.
+    LoopStart,  ///< a = init, b = the enclosing loop's LoopStart (kNone at the top), dx = count; value = acc in the body. Never shared.
+    LoopIndex,  ///< a = LoopStart: the iteration (0, 1, 2 ...) as a float, splatted
+    LoopEnd,    ///< a = LoopStart, b = the body's new acc: the final acc
     Count
 };
 
@@ -83,6 +87,7 @@ public:
     const std::vector<Node>& Nodes() const noexcept { return m_nodes; }
     std::uint32_t root = kNone;
     std::uint8_t inputCount = 0;
+    std::vector<std::uint32_t> openLoops; ///< recording only: LoopStarts of the loops whose bodies are being recorded
     /// Vertex programs: the results, [position (.xy in target pixels), varying 0, varying 1, ...]; `root` unused.
     std::vector<std::uint32_t> outputs;
     /// Structural hash: ops, wiring, constants and offsets; not uniform *values*.
@@ -166,6 +171,27 @@ Expr Fwidth(Expr a);
 /// derivatives (Fwidth, texture filtering) stay valid. Example: ClipIfNegative(colour.w() - cutoff, colour).
 Expr ClipIfNegative(Expr test, Expr value);
 
+/// Loops, for backends. A node runs inside loop L when it depends on L's LoopStart (the start's own `b` is its
+/// enclosing loop); everything else made while a body was recorded is loop invariant and runs before the loop.
+struct LoopInfo {
+    std::vector<std::uint32_t> inner; ///< per node: the LoopStart of the innermost loop it runs in, kNone = none
+    std::vector<std::uint32_t> end;   ///< per LoopStart node: its LoopEnd (kNone otherwise)
+    std::vector<std::uint32_t> number; ///< per LoopStart node: 0, 1, 2 ... in creation order (kNone otherwise)
+    std::uint32_t loops = 0;
+    /// False: a value made in a loop body is used after the loop, a Clip runs inside a loop, the count is outside
+    /// 1..kMaxLoopCount, or there are more than kMaxLoops loops / deeper nesting than kMaxLoopDepth.
+    bool valid = true;
+};
+constexpr int kMaxLoopCount = 4096, kMaxLoops = 64, kMaxLoopDepth = 8;
+LoopInfo AnalyseLoops(const KernelGraph& graph);
+/// Live nodes in an order every backend can emit: dependencies first; each loop's nodes between Open and Close
+/// steps, placed where its LoopEnd is (so loop-invariant values made in the body come before the loop).
+struct EmitStep {
+    enum Kind : std::uint8_t { Node, Open, Close } kind = Node;
+    std::uint32_t id = 0; ///< the node, or the LoopStart for Open / Close
+};
+std::vector<EmitStep> EmissionOrder(const KernelGraph& graph, const std::vector<bool>& live, const LoopInfo& loops);
+
 /// Handed to a kernel function while it is recorded.
 class KernelContext {
 public:
@@ -189,7 +215,26 @@ public:
     Expr Const(float x, float y, float z, float w);
     Expr Uniform(std::array<float, 4> value);
     Expr Uniform(float v) { return Uniform({v, v, v, v}); }
+    /// A loop with one float4 carried across iterations: acc = init; for i = 0 .. count - 1: acc = body(i, acc);
+    /// returns acc. `index` is i as a float. GPUs run a real loop (count 1..4096, fixed when the kernel is built);
+    /// count <= 0 returns `init`. Values made inside `body` that depend on `index` or `acc` belong to the loop: use
+    /// them only there (the frame is skipped otherwise); the rest is computed once, before the loop. Example, a
+    /// 31-tap horizontal blur:
+    ///   k.Loop(31, 0.0f, [&](Expr i, Expr acc) { return acc + k.Texel(0, k.Pixel() + Combine(i - 15.0f, 0, 0, 0)) * (1.0f / 31); })
+    template <typename F>
+    Expr Loop(int count, Expr init, F&& body) {
+        if (count <= 0) { return init; }
+        const std::uint32_t start = BeginLoop(count, init);
+        const Expr next = body(Expr(&m_graph, LoopIndexOf(start)), Expr(&m_graph, start));
+        return EndLoop(start, next);
+    }
     KernelGraph& Graph() noexcept { return m_graph; }
+
+private:
+    std::uint32_t BeginLoop(int count, Expr init);
+    std::uint32_t LoopIndexOf(std::uint32_t start);
+    Expr EndLoop(std::uint32_t start, Expr next);
+public:
 
 private:
     KernelGraph& m_graph;

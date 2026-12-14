@@ -201,6 +201,20 @@ void Setup() {
                  return Combine(u, v.y(), ToFloat(IAdd(v.z(), Bits(1))), ToFloat(IAnd(v.w(), Bits(0xffffu))));
              });
          }, 0.0f, 0.0f},
+        {"loops: 15-tap blur into a kernel, nested loops in a raster program", [](FrameBuilder& f, int frame) {
+             Image in = f.Upload("source", {64, 48, Format::RGBA32F}, Pattern(64, 48));
+             Image blur = f.Kernel("blur", {in}, {64, 48, Format::RGBA32F}, [](KernelContext& k) {
+                 const Expr p = k.Pixel();
+                 return k.Loop(15, 0.0f, [&](Expr i, Expr acc) { return acc + k.Texel(0, Combine(p.x() + i - 7.0f, p.y(), 0.0f, 0.0f)) * (1.0f / 15.0f); });
+             });
+             const std::vector<float> q = QuadVerts(8, 6, 56, 42, {{0, 0, 0, 0}, {1, 0, 0, 0}, {1, 1, 0, 0}, {0, 1, 0, 0}});
+             return f.Raster("rings", {64, 48, Format::RGBA32F}, q, 1, {}, [frame](KernelContext& k) {
+                 const Expr uv = k.Varying(0);
+                 return k.Loop(3, Combine(0.0f, 0.0f, 0.0f, 0.5f), [&](Expr i, Expr acc) {
+                     return k.Loop(4, acc, [&](Expr j, Expr a2) { return a2 + Combine(Sin(uv.x() * (i + 1.0f) + j), Cos(uv.y() * (j + 1.0f)), float(frame) * 0.01f, 0.0f) * 0.05f; });
+                 });
+             }, Blend::Alpha, blur);
+         }, 2e-4f, 0.03f},
         {"crt (persistence history, gathers, masks)", [](FrameBuilder& f, int frame) {
              Image s = f.Upload("sig", {40, 30, Format::RGBA16F}, Pattern(40, 30));
              CrtSettings cs;

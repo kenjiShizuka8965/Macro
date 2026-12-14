@@ -23,6 +23,15 @@ std::string Num(float v) {
 }
 std::string V(std::uint32_t id) { return "m" + std::to_string(id); }
 
+/// The text around a loop body (KernelContext::Loop): "acc<S>" carries the value, "i<S>" counts.
+std::string LoopText(const std::vector<gfx::Node>& nodes, const gfx::LoopInfo& loops, const gfx::EmitStep& step) {
+    const std::string id = std::to_string(step.id);
+    if (step.kind == gfx::EmitStep::Open) {
+        return "    vec4 acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (int i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n";
+    }
+    return "    acc" + id + " = " + V(nodes[loops.end[step.id]].b) + ";\n    }\n";
+}
+
 /// The 32 bits of a float as a uint literal.
 std::string Hex(float v) {
     char buf[16];
@@ -71,8 +80,10 @@ std::string EmitMaterialGlsl(const MaterialFn& material) {
     }
     static const char* kXyzw = "xyzw";
     std::string s = "// generated from a C++ material (macro/render/Material.hpp)\nvec4 Material() {\n";
-    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
-        if (!live[i]) { continue; }
+    const gfx::LoopInfo loopInfo = gfx::AnalyseLoops(g);
+    for (const gfx::EmitStep& step : gfx::EmissionOrder(g, live, loopInfo)) {
+        if (step.kind != gfx::EmitStep::Node) { s += LoopText(nodes, loopInfo, step); continue; }
+        const std::uint32_t i = step.id;
         const gfx::Node& n = nodes[i];
         auto a = [&] { return V(n.a); };
         auto b = [&] { return V(n.b); };
@@ -127,6 +138,9 @@ std::string EmitMaterialGlsl(const MaterialFn& material) {
             case Op::Atan2: e = "atan(" + a() + ", " + b() + ")"; break;
             case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
             case Op::ToInt: case Op::ToFloat: e = IntExpr(nodes, n); break;
+            case Op::LoopStart: e = "acc" + std::to_string(i); break;
+            case Op::LoopIndex: e = "vec4(float(i" + std::to_string(n.a) + "))"; break;
+            case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
             case Op::Fwidth: e = "fwidth(" + a() + ")"; break;
             case Op::Count: e = "vec4(0.0)"; break;
         }

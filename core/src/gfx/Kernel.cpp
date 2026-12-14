@@ -10,7 +10,7 @@ constexpr const char* kOpNames[] = {"const", "uniform", "pixel", "sample", "samp
                                     "min", "max", "pow", "neg", "abs", "floor", "fract", "sqrt", "exp", "log", "sin", "cos",
                                     "less", "select", "mix", "dot3", "dot4", "swizzle", "combine", "atan2", "fwidth", "varying",
                                     "sampleNearest", "instance", "corner", "attribute", "clip", "iadd", "isub", "imul", "iand",
-                                    "ior", "ixor", "ishl", "ishr", "toInt", "toFloat"};
+                                    "ior", "ixor", "ishl", "ishr", "toInt", "toFloat", "loopStart", "loopIndex", "loopEnd"};
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<std::size_t>(Op::Count));
 
 std::uint64_t Mix64(std::uint64_t h, std::uint64_t v) {
@@ -319,11 +319,14 @@ std::uint32_t KernelGraph::Simplify(Node& n) {
 
 std::uint32_t KernelGraph::Add(const Node& in) {
     Node n = in;
-    if (n.op != Op::Const) {
+    const bool shared = n.op != Op::LoopStart; // every loop is its own (copies of a graph get their own loops too)
+    if (n.op != Op::Const && shared) {
         if (const std::uint32_t same = Simplify(n); same != kNone) { return same; }
     }
     const std::uint64_t h = NodeKey(n);
-    if (const std::uint32_t existing = Find(n, h); existing != kNone) { return existing; }
+    if (shared) {
+        if (const std::uint32_t existing = Find(n, h); existing != kNone) { return existing; }
+    }
     const auto id = static_cast<std::uint32_t>(m_nodes.size());
     m_nodes.push_back(n);
     if ((m_nodes.size() + 1) * 2 > m_index.size()) { // keep the table at most half full
@@ -357,11 +360,102 @@ std::uint64_t KernelGraph::Hash() const {
 }
 
 std::uint32_t KernelGraph::Cost() const {
-    std::uint32_t c = 0;
-    for (const Node& n : m_nodes) {
-        c += (n.op == Op::Const || n.op == Op::Uniform || n.op == Op::Swizzle) ? 0 : (n.op == Op::Sample || n.op == Op::SampleUV || n.op == Op::SampleNearest) ? 2 : 1;
+    bool loops = false;
+    for (const Node& n : m_nodes) { loops = loops || n.op == Op::LoopStart; }
+    const LoopInfo info = loops ? AnalyseLoops(*this) : LoopInfo{};
+    std::uint64_t c = 0;
+    for (std::uint32_t i = 0; i < m_nodes.size(); ++i) {
+        const Node& n = m_nodes[i];
+        std::uint64_t w = (n.op == Op::Const || n.op == Op::Uniform || n.op == Op::Swizzle) ? 0 : (n.op == Op::Sample || n.op == Op::SampleUV || n.op == Op::SampleNearest) ? 2 : 1;
+        for (std::uint32_t l = loops ? info.inner[i] : kNone; l != kNone && w; l = m_nodes[l].b) { w *= std::uint64_t(std::max<int>(1, m_nodes[l].dx)); }
+        c += w;
     }
-    return c;
+    return std::uint32_t(std::min<std::uint64_t>(c, 0xffffffffu));
+}
+
+LoopInfo AnalyseLoops(const KernelGraph& graph) {
+    const auto& nodes = graph.Nodes();
+    const std::uint32_t count = std::uint32_t(nodes.size());
+    LoopInfo info;
+    info.inner.assign(count, kNone);
+    info.end.assign(count, kNone);
+    info.number.assign(count, kNone);
+    std::vector<int> depth(count, 0);
+    // Is loop `outer` (kNone = the top) `inner` itself or one that encloses it?
+    const auto encloses = [&](std::uint32_t outer, std::uint32_t in) {
+        for (std::uint32_t l = in;; l = nodes[l].b) {
+            if (l == outer) { return true; }
+            if (l == kNone) { return false; }
+        }
+    };
+    const auto innerOf = [&](std::uint32_t o) { return o == kNone ? kNone : info.inner[o]; };
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const Node& n = nodes[i];
+        if (n.op == Op::LoopStart) {
+            info.inner[i] = i;
+            info.number[i] = info.loops++;
+            depth[i] = n.b == kNone ? 1 : depth[n.b] + 1;
+            const bool parentOk = n.b == kNone || (n.b < i && nodes[n.b].op == Op::LoopStart);
+            info.valid = info.valid && parentOk && n.dx >= 1 && n.dx <= kMaxLoopCount && depth[i] <= kMaxLoopDepth && info.loops <= std::uint32_t(kMaxLoops) &&
+                         (!parentOk || encloses(innerOf(n.a), n.b));
+            continue;
+        }
+        if (n.op == Op::LoopEnd) {
+            const std::uint32_t s = n.a;
+            const bool ok = s != kNone && nodes[s].op == Op::LoopStart && info.end[s] == kNone;
+            info.valid = info.valid && ok && (innerOf(n.b) == s || encloses(innerOf(n.b), nodes[s].b));
+            if (ok) { info.end[s] = i, info.inner[i] = nodes[s].b; }
+            continue;
+        }
+        std::uint32_t deepest = kNone;
+        for (std::uint32_t o : {n.a, n.b, n.c, n.d, n.base}) {
+            const std::uint32_t l = innerOf(o);
+            if (encloses(deepest, l)) {
+                deepest = l;
+            } else if (!encloses(l, deepest)) {
+                info.valid = false; // operands from two loops that are not nested
+            }
+        }
+        info.inner[i] = deepest;
+        if (n.op == Op::Clip && deepest != kNone) { info.valid = false; }
+    }
+    for (std::uint32_t i = 0; i < count; ++i) { // used after its loop ended (or the loop never ended)
+        for (std::uint32_t l = info.inner[i]; l != kNone; l = nodes[l].b) {
+            if (info.end[l] == kNone || i > info.end[l]) { info.valid = false; }
+        }
+    }
+    return info;
+}
+
+std::vector<EmitStep> EmissionOrder(const KernelGraph& graph, const std::vector<bool>& live, const LoopInfo& loops) {
+    const auto& nodes = graph.Nodes();
+    std::vector<EmitStep> steps;
+    if (loops.loops == 0) {
+        for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+            if (live[i]) { steps.push_back({EmitStep::Node, i}); }
+        }
+        return steps;
+    }
+    // members[k]: live nodes whose innermost loop is loop number k (the top level is the last list), in index order
+    std::vector<std::vector<std::uint32_t>> members(loops.loops + 1);
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+        if (!live[i]) { continue; }
+        const std::uint32_t l = loops.inner[i];
+        members[l == kNone ? loops.loops : loops.number[l]].push_back(i);
+    }
+    const auto emit = [&](const auto& self, std::uint32_t list) -> void {
+        for (std::uint32_t i : members[list]) {
+            if (nodes[i].op == Op::LoopEnd) {
+                const std::uint32_t s = nodes[i].a;
+                steps.push_back({EmitStep::Open, s});
+                self(self, loops.number[s]);
+                steps.push_back({EmitStep::Close, s});
+            }
+            steps.push_back({EmitStep::Node, i});
+        }
+    };
+    emit(emit, loops.loops);
+    return steps;
 }
 
 Expr::Expr(float v) { constant = v; }
@@ -576,6 +670,58 @@ void EvaluateVertices(const KernelGraph& graph, const float* instance, const flo
         }
         v[i] = r;
     };
+    bool hasLoops = false;
+    for (const Node& n : nodes) { hasLoops = hasLoops || n.op == Op::LoopStart; }
+    if (hasLoops) { // in emission order, jumping back at each LoopEnd; every loop node counts as per corner
+        const LoopInfo info = AnalyseLoops(graph);
+        const std::size_t outs = graph.outputs.size();
+        if (!info.valid) {
+            for (std::size_t k = 0; k < outs * std::size_t(cornerCount); ++k) { outputs[k] = {}; }
+            return;
+        }
+        std::vector<std::uint32_t> order;
+        for (const EmitStep& st : EmissionOrder(graph, std::vector<bool>(nodes.size(), true), info)) {
+            if (st.kind == EmitStep::Node) { order.push_back(st.id); }
+        }
+        std::vector<std::uint32_t> counter(info.loops, 0), startAt(info.loops, 0);
+        for (std::uint32_t i : order) {
+            const Node& n = nodes[i];
+            const auto dep = [&](std::uint32_t o) { return o != kNone && perCorner[o]; };
+            perCorner[i] = n.op == Op::Corner || n.op == Op::Attribute || info.inner[i] != kNone || n.op == Op::LoopEnd || dep(n.a) || dep(n.b) ||
+                           dep(n.c) || dep(n.d);
+        }
+        const auto run = [&](bool all) {
+            for (std::size_t at = 0; at < order.size(); ++at) {
+                const std::uint32_t i = order[at];
+                const Node& n = nodes[i];
+                if (!all && !perCorner[i]) { continue; }
+                if (n.op == Op::LoopStart) {
+                    v[i] = v[n.a], counter[info.number[i]] = 0, startAt[info.number[i]] = std::uint32_t(at);
+                } else if (n.op == Op::LoopIndex) {
+                    v[i].fill(float(counter[info.number[n.a]]));
+                } else if (n.op == Op::LoopEnd) {
+                    const std::uint32_t k = info.number[n.a];
+                    if (++counter[k] < std::uint32_t(nodes[n.a].dx)) {
+                        v[n.a] = v[n.b];
+                        at = startAt[k]; // the body again (from the node after the LoopStart)
+                    } else {
+                        v[i] = v[n.b];
+                    }
+                } else {
+                    eval(i);
+                }
+            }
+        };
+        run(true);
+        for (std::size_t k = 0; k < outs; ++k) { outputs[k] = v[graph.outputs[k]]; }
+        for (int c = 1; c < cornerCount; ++c) {
+            if (corners) { cornerX = corners[c][0], cornerY = corners[c][1]; }
+            if (attributes) { attr = attributes + std::size_t(c) * attributeStride; }
+            run(false);
+            for (std::size_t k = 0; k < outs; ++k) { outputs[std::size_t(c) * outs + k] = v[graph.outputs[k]]; }
+        }
+        return;
+    }
     // First corner: every node, noting which ones depend on the corner (operands always come before their users).
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         const Node& n = nodes[i];
@@ -609,6 +755,33 @@ Expr KernelContext::Texel(int input, Expr xy) {
     n.op = Op::Sample;
     n.input = static_cast<std::uint8_t>(input);
     n.base = Materialise(&m_graph, xy);
+    return {&m_graph, m_graph.Add(n)};
+}
+
+std::uint32_t KernelContext::BeginLoop(int count, Expr init) {
+    Node n;
+    n.op = Op::LoopStart;
+    n.a = Materialise(&m_graph, init);
+    n.b = m_graph.openLoops.empty() ? kNone : m_graph.openLoops.back();
+    n.dx = std::int16_t(std::min(count, kMaxLoopCount + 1)); // > kMaxLoopCount: AnalyseLoops refuses it
+    const std::uint32_t s = m_graph.Add(n);
+    m_graph.openLoops.push_back(s);
+    return s;
+}
+
+std::uint32_t KernelContext::LoopIndexOf(std::uint32_t start) {
+    Node n;
+    n.op = Op::LoopIndex;
+    n.a = start;
+    return m_graph.Add(n);
+}
+
+Expr KernelContext::EndLoop(std::uint32_t start, Expr next) {
+    if (!m_graph.openLoops.empty()) { m_graph.openLoops.pop_back(); }
+    Node n;
+    n.op = Op::LoopEnd;
+    n.a = start;
+    n.b = Materialise(&m_graph, next);
     return {&m_graph, m_graph.Add(n)};
 }
 

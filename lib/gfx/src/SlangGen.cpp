@@ -18,6 +18,15 @@ std::string F(float v) {
     return s;
 }
 std::string V(std::uint32_t id) { return "v" + std::to_string(id); }
+
+/// The text around a loop body (KernelContext::Loop): "acc<S>" carries the value, "i<S>" counts.
+std::string LoopText(const std::vector<Node>& nodes, const LoopInfo& loops, const EmitStep& step) {
+    const std::string id = std::to_string(step.id);
+    if (step.kind == EmitStep::Open) {
+        return "    float4 acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (int i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n";
+    }
+    return "    acc" + id + " = " + V(nodes[loops.end[step.id]].b) + ";\n    }\n";
+}
 } // namespace
 
 std::string GenerateSlang(const Step& step, const std::vector<ImageDesc>& inputDescs) {
@@ -44,7 +53,11 @@ std::string GenerateSlang(const Step& step, const std::vector<ImageDesc>& inputD
         s += "    uint2 size" + k + "; input" + k + ".GetDimensions(size" + k + ".x, size" + k + ".y);\n";
     }
     static const char* kXyzw = "xyzw";
-    for (std::uint32_t i = 0; i < g.Nodes().size(); ++i) {
+    const std::vector<bool> live(g.Nodes().size(), true);
+    const LoopInfo loopInfo = AnalyseLoops(g);
+    for (const EmitStep& step : EmissionOrder(g, live, loopInfo)) {
+        if (step.kind != EmitStep::Node) { s += LoopText(g.Nodes(), loopInfo, step); continue; }
+        const std::uint32_t i = step.id;
         const Node& n = g.Nodes()[i];
         std::string e;
         const std::string coord = n.base == kNone ? "pix" : "int2(" + V(n.base) + ".xy)";
@@ -95,6 +108,9 @@ std::string GenerateSlang(const Step& step, const std::vector<ImageDesc>& inputD
             }
             case Op::ToInt: e = "asfloat(int4(" + V(n.a) + "))"; break;
             case Op::ToFloat: e = "float4(asint(" + V(n.a) + "))"; break;
+            case Op::LoopStart: e = "acc" + std::to_string(i); break;
+            case Op::LoopIndex: e = "float4(float(i" + std::to_string(n.a) + "))"; break;
+            case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
             case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break;
         }
         s += "    float4 " + V(i) + " = " + e + ";\n";

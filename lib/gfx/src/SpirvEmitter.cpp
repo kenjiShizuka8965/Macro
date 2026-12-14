@@ -25,7 +25,7 @@ enum : std::uint16_t {
     OpDot = 148, OpLogicalAnd = 167, OpSelect = 169, OpULessThan = 176, OpFOrdLessThan = 184,
     OpFOrdGreaterThan = 186, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249, OpBranchConditional = 250,
     OpReturn = 253, OpKill = 252, OpFwidth = 209, OpUDiv = 134, OpUMod = 137, OpBitwiseAnd = 199, OpShiftRightLogical = 194, OpLogicalOr = 166, OpIEqual = 170,
-    OpISub = 130, OpShiftLeftLogical = 196, OpBitwiseOr = 197, OpBitwiseXor = 198,
+    OpISub = 130, OpShiftLeftLogical = 196, OpLoopMerge = 246, OpBitwiseOr = 197, OpBitwiseXor = 198,
 };
 // GLSL.std.450
 enum : std::uint32_t {
@@ -38,7 +38,7 @@ enum : std::uint32_t {
     CapShader = 1, AddressingLogical = 0, MemoryGlsl450 = 1, ModelVertex = 0, ModelFragment = 4, ModelGLCompute = 5, ModeLocalSize = 17,
     ModeOriginUpperLeft = 7, DecArrayStride = 6, DecBlock = 2, DecBuiltIn = 11, DecLocation = 30, DecBinding = 33, DecDescriptorSet = 34,
     DecOffset = 35, BuiltInPosition = 0, BuiltInVertexIndex = 42, BuiltInInstanceIndex = 43, BuiltInFragCoord = 15, BuiltInGlobalInvocationId = 28, ScInput = 1,
-    ScOutput = 3, ScPushConstant = 9, ScStorageBuffer = 12, DecNonWritable = 24,
+    ScOutput = 3, ScFunction = 7, ScPushConstant = 9, ScStorageBuffer = 12, DecNonWritable = 24,
 };
 
 using Words = std::vector<std::uint32_t>;
@@ -231,6 +231,18 @@ public:
         Emit(m.code, OpFunction, {tVoid, main, 0, tFn});
         const std::uint32_t entry = m.Id(), body = m.Id(), end = m.Id();
         Emit(m.code, OpLabel, {entry});
+        // loops (KernelContext::Loop): an acc and a counter variable each (function variables come first)
+        m_loops = AnalyseLoops(m_graph);
+        m_accVar.assign(m_graph.Nodes().size(), 0), m_counterVar.assign(m_graph.Nodes().size(), 0);
+        if (m_loops.loops) {
+            const std::uint32_t tPtrFnVec4 = m.Global(OpTypePointer, {ScFunction, tVec4}), tPtrFnUint = m.Global(OpTypePointer, {ScFunction, tUint});
+            for (std::uint32_t i = 0; i < m_graph.Nodes().size(); ++i) {
+                if (m_graph.Nodes()[i].op != Op::LoopStart) { continue; }
+                m_accVar[i] = m.Id(), m_counterVar[i] = m.Id();
+                Emit(m.code, OpVariable, {tPtrFnVec4, m_accVar[i], ScFunction});
+                Emit(m.code, OpVariable, {tPtrFnUint, m_counterVar[i], ScFunction});
+            }
+        }
 
         // parameters
         const std::uint32_t c0 = U(0);
@@ -299,8 +311,38 @@ public:
             }
         }
         m_values.assign(nodes.size(), 0);
-        for (std::uint32_t i = 0; i < nodes.size(); ++i) {
-            if (live[i]) { m_values[i] = Node_(nodes[i]); }
+        // Loops: acc = init; counter = 0; header: loop merge; if counter < count { body; acc = next; continue:
+        // counter++; back to header } merge: result = acc.
+        struct Blocks { std::uint32_t header, cont, merge; };
+        std::vector<Blocks> blocks(nodes.size());
+        for (const EmitStep& st : EmissionOrder(m_graph, live, m_loops)) {
+            const std::uint32_t s = st.id;
+            if (st.kind == EmitStep::Open) {
+                const Node& start = nodes[s];
+                Blocks& b = blocks[s];
+                b.header = m.Id(), b.cont = m.Id(), b.merge = m.Id();
+                const std::uint32_t check = m.Id(), body = m.Id();
+                Emit(m.code, OpStore, {m_accVar[s], m_values[start.a]});
+                Emit(m.code, OpStore, {m_counterVar[s], U(0)});
+                Emit(m.code, OpBranch, {b.header});
+                Emit(m.code, OpLabel, {b.header});
+                Emit(m.code, OpLoopMerge, {b.merge, b.cont, 0});
+                Emit(m.code, OpBranch, {check});
+                Emit(m.code, OpLabel, {check});
+                const std::uint32_t more = m.Inst(OpULessThan, tBool, {m.Inst(OpLoad, tUint, {m_counterVar[s]}), U(std::uint32_t(start.dx))});
+                Emit(m.code, OpBranchConditional, {more, body, b.merge});
+                Emit(m.code, OpLabel, {body});
+            } else if (st.kind == EmitStep::Close) {
+                const Blocks& b = blocks[s];
+                Emit(m.code, OpStore, {m_accVar[s], m_values[nodes[m_loops.end[s]].b]});
+                Emit(m.code, OpBranch, {b.cont});
+                Emit(m.code, OpLabel, {b.cont});
+                Emit(m.code, OpStore, {m_counterVar[s], m.Inst(OpIAdd, tUint, {m.Inst(OpLoad, tUint, {m_counterVar[s]}), U(1)})});
+                Emit(m.code, OpBranch, {b.header});
+                Emit(m.code, OpLabel, {b.merge});
+            } else {
+                m_values[s] = Node_(nodes[s]);
+            }
         }
         if (m_vertex && m_mesh) { // already clip space (depth 0..1, as Vulkan)
             Emit(m.code, OpStore, {m_position, m_values[m_graph.outputs.at(0)]});
@@ -521,6 +563,9 @@ private:
                 return m.Inst(OpBitcast, tVec4, {m.Inst(op, tUvec4, {a, b})});
             }
             case Op::ToInt: return m.Inst(OpBitcast, tVec4, {m.Inst(OpConvertFToS, tIvec4, {v(n.a)})});
+            case Op::LoopStart: return m.Inst(OpLoad, tVec4, {m_accVar[NodeId(n)]});
+            case Op::LoopIndex: return Splat(m.Inst(OpConvertUToF, tFloat, {m.Inst(OpLoad, tUint, {m_counterVar[n.a]})}));
+            case Op::LoopEnd: return m.Inst(OpLoad, tVec4, {m_accVar[n.a]});
             case Op::ToFloat: return m.Inst(OpConvertSToF, tVec4, {m.Inst(OpBitcast, tIvec4, {UV4(m_graph.Nodes(), n.a)})});
             case Op::Fwidth: return m_fragment ? m.Inst(OpFwidth, tVec4, {v(n.a)}) : F4(0, 0, 0, 0);
             case Op::Clip: // the value passes through; the discard waits until the end (derivatives stay valid)
@@ -564,6 +609,9 @@ private:
     std::vector<std::uint32_t> m_varyingVars, m_varyingValues;
     Module m_m;
     std::uint32_t m_glsl = 0;
+    LoopInfo m_loops;
+    std::vector<std::uint32_t> m_accVar, m_counterVar; ///< per LoopStart node: Function variables
+    std::uint32_t NodeId(const Node& n) const { return std::uint32_t(&n - m_graph.Nodes().data()); }
     std::uint32_t tVoid = 0, tBool = 0, tUint = 0, tInt = 0, tFloat = 0, tVec2 = 0, tVec3 = 0, tVec4 = 0, tBvec4 = 0, tUvec3 = 0, tIvec2 = 0, tUvec4 = 0, tIvec4 = 0;
     std::uint32_t m_gid = 0, m_heap = 0, m_tPtrWord = 0, m_root = 0, m_gx = 0, m_gy = 0;
     std::uint32_t m_outOffset = 0, m_outW = 0, m_outH = 0, m_uniformBase = 0;

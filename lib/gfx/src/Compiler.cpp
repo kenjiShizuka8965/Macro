@@ -82,11 +82,21 @@ void Compact(Work& w) {
 }
 
 /// Distinct taps (Sample nodes) a kernel takes of input slot `slot`; false if it reads it any other way.
+/// A tap inside a loop counts once per iteration (the producer would run that often).
 bool OffsetTaps(const Work& w, std::uint32_t slot, std::uint32_t& taps) {
     taps = 0;
-    for (const Node& n : w.graph.Nodes()) {
+    const auto& nodes = w.graph.Nodes();
+    bool loops = false;
+    for (const Node& n : nodes) { loops = loops || n.op == Op::LoopStart; }
+    const LoopInfo info = loops ? AnalyseLoops(w.graph) : LoopInfo{};
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+        const Node& n = nodes[i];
         if ((n.op == Op::SampleUV || n.op == Op::SampleNearest) && n.input == slot) { return false; }
-        if (n.op == Op::Sample && n.input == slot) { ++taps; }
+        if (n.op == Op::Sample && n.input == slot) {
+            std::uint64_t times = 1;
+            for (std::uint32_t l = loops ? info.inner[i] : kNone; l != kNone; l = nodes[l].b) { times *= std::uint64_t(std::max<int>(1, nodes[l].dx)); }
+            taps = std::uint32_t(std::min<std::uint64_t>(taps + times, 0xffffffffu));
+        }
     }
     return true;
 }
@@ -105,6 +115,9 @@ void Inline(Work& c, std::uint32_t slot, const Work& p) {
     }
     KernelGraph out;
     std::vector<std::uint32_t> map(c.graph.Nodes().size(), kNone);
+    bool consumerLoops = false;
+    for (const Node& n : c.graph.Nodes()) { consumerLoops = consumerLoops || n.op == Op::LoopStart; }
+    const LoopInfo cloops = consumerLoops ? AnalyseLoops(c.graph) : LoopInfo{};
     for (std::uint32_t i = 0; i < c.graph.Nodes().size(); ++i) {
         Node n = c.graph.Nodes()[i];
         auto m = [&](std::uint32_t x) { return x == kNone ? kNone : map[x]; };
@@ -128,6 +141,8 @@ void Inline(Work& c, std::uint32_t slot, const Work& p) {
                 if (pn.op == Op::Sample || pn.op == Op::SampleUV || pn.op == Op::SampleNearest) { pn.input = pslot[pn.input]; }
                 if ((pn.op == Op::Sample || pn.op == Op::Pixel) && pn.base == kNone) { pn.base = qid; }
                 if (pn.op == Op::ClampCoord && pn.a == kNone) { pn.a = qid; } // from an earlier fusion: "current pixel"
+                // a producer loop inlined into a consumer loop's body runs inside that loop
+                if (pn.op == Op::LoopStart && pn.b == kNone && consumerLoops && cloops.inner[i] != kNone) { pn.b = map[cloops.inner[i]]; }
                 pmap[k] = out.Add(pn);
             }
             map[i] = pmap[p.graph.root];
