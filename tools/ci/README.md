@@ -20,7 +20,10 @@ python3 tools/ci/ci_runner.py --machine xtx-linux        # or xtx-windows (py to
 - Stop it with Ctrl+C. To try one run without publishing anything, add `--once --no-push`.
 - Linux needs the usual build deps, plus `vulkaninfo` (vulkan-tools) for the GPU probe.
 
-The runner pushes with your normal git credentials (SSH key or credential helper), and only to `ci-results`.
+The runner clones from the same remote URL as the checkout you start it from. If you cloned with SSH (`git@github.com:...`),
+it uses your SSH key, so check `ssh -T git@github.com` works. Over HTTPS it needs a credential helper or token, or
+pass `--repo git@github.com:kenjiShizuka8965/Macro.git`. It never waits at a password prompt: a clone or push it
+can't authenticate fails at once with a message. It pushes only to `ci-results`.
 
 ## What a run contains
 

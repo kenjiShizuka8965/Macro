@@ -47,7 +47,18 @@ import sys
 import time
 from pathlib import Path
 
-DEFAULT_REPO = "https://github.com/kenjiShizuka8965/Macro.git"
+FALLBACK_REPO = "git@github.com:kenjiShizuka8965/Macro.git" # SSH: uses the machine's SSH key
+# git must never wait for a password: no prompt, fail with a message (SSH: no host-key question either).
+os.environ["GIT_TERMINAL_PROMPT"] = "0"
+os.environ.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+
+
+def default_repo():
+    """The URL of the checkout this script was started from (so SSH clones use SSH), else the SSH URL."""
+    here = Path(__file__).resolve().parent
+    code, out, _, _ = run(["git", "-C", str(here), "remote", "get-url", "origin"], timeout=30)
+    url = out.strip() if code == 0 else ""
+    return url if url and "macro-ci" not in str(here) else FALLBACK_REPO
 RESULTS_BRANCH = "ci-results"
 SCHEMA = 1
 # Output lines that carry no information (driver chatter); everything else from the tests is kept as metrics.
@@ -407,7 +418,7 @@ def restart_if_updated(repo):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--machine", required=True, help="a short name for this machine (results/<machine>/), e.g. m5-air, xtx-linux")
-    ap.add_argument("--repo", default=DEFAULT_REPO, help="the repository URL (default: %(default)s)")
+    ap.add_argument("--repo", help="the repository URL (default: the origin of the checkout this script is in, else " + FALLBACK_REPO + ")")
     ap.add_argument("--branch", default="main")
     ap.add_argument("--home", default=str(Path.home() / ".macro-ci"), help="where the runner keeps its clone, logs and state")
     ap.add_argument("--zig", default=shutil.which("zig") or "zig", help="the zig executable (0.17.x)")
@@ -436,9 +447,19 @@ def main():
     signal.signal(signal.SIGINT, lambda *_: (lock.unlink(missing_ok=True), sys.exit(130)))
 
     repo = home / "repo"
+    url = args.repo or os.environ.get("MACRO_CI_REPO") or default_repo()
+    os.environ["MACRO_CI_REPO"] = url # (kept when the runner restarts from its clone)
     if not (repo / ".git").exists():
-        log(f"cloning {args.repo} into {repo}")
-        run(["git", "clone", "-q", args.repo, str(repo)], timeout=1800, check=True)
+        shutil.rmtree(repo, ignore_errors=True) # a half-made clone from an earlier failed attempt
+        log(f"cloning {url} into {repo}")
+        code, out, _, _ = run(["git", "clone", "-q", url, str(repo)], timeout=1800)
+        if code != 0:
+            sys.exit(f"could not clone {url}:\n{out.strip()}\n"
+                     "HTTPS needs a credential helper or token; with an SSH key use --repo git@github.com:<owner>/<repo>.git "
+                     "(test: ssh -T git@github.com)")
+    elif git(repo, "remote", "get-url", "origin", check=False) != url:
+        log(f"origin -> {url}")
+        git(repo, "remote", "set-url", "origin", url)
     state_file = home / "state.json"
     state = json.loads(state_file.read_text()) if state_file.exists() else {}
     try:
