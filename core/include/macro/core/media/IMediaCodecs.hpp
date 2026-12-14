@@ -41,6 +41,12 @@ public:
     virtual ByteBuffer EncodeImage(const ImageRgba8& image, std::string_view format) const = 0;
     /// Unpacks `data` stored as `container`: "gzip", "zlib" or "deflate" (raw). nullopt (and `error`) when corrupt,
     /// unsupported, or the result would exceed `maxSize` bytes. Default: unsupported.
+    virtual std::optional<ByteBuffer> Decompress(std::span<const std::byte> data, std::string_view container, std::size_t maxSize,
+                                                 std::string* error = nullptr) const {
+        (void)data, (void)container, (void)maxSize;
+        if (error) { *error = "this media backend cannot decompress"; }
+        return std::nullopt;
+    }
     /// File extensions DecodeAudio understands: "wav", "flac", "mp3", ...
     virtual std::vector<std::string> AudioFormats() const { return {}; }
     /// A whole audio file -> PCM (sound effects; music streams). nullopt (and `error`) when corrupt or unsupported, or
@@ -48,12 +54,6 @@ public:
     virtual std::optional<AudioPcm> DecodeAudio(std::span<const std::byte> file, std::string* error = nullptr, double maxSeconds = 600.0) const {
         (void)file, (void)maxSeconds;
         if (error) { *error = "this media backend cannot decode audio"; }
-        return std::nullopt;
-    }
-    virtual std::optional<ByteBuffer> Decompress(std::span<const std::byte> data, std::string_view container, std::size_t maxSize,
-                                                 std::string* error = nullptr) const {
-        (void)data, (void)container, (void)maxSize;
-        if (error) { *error = "this media backend cannot decompress"; }
         return std::nullopt;
     }
 };
