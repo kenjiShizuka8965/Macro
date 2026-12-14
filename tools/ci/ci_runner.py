@@ -13,13 +13,22 @@ What it does, every --interval seconds:
   3. writes results/<machine>/<commit>.json + latest.json on the `ci-results` branch (a separate worktree) and
      pushes (rebasing on other machines' results; each machine only writes its own folder, so they never conflict).
 
-Jobs (fixed list - the runner only ever runs these commands, never anything read from results or the network):
-  probe   OS, CPU model + SIMD flags, GPUs, Vulkan device + video-codec extensions, zig version
-  build   zig build -Doptimize=fast
-  test    zig build test -Doptimize=fast   (core, module and gfx tests: software + the machine's GPU backend -
-          Vulkan on Linux/Windows, Metal on macOS; the gfx lines carry accuracy and timing numbers)
-  raster  zig-out/bin/gfx_raster_bench     (software renderer timings)
-  bench   tools/dev/bench.py (engine frame times; only with --assets pointing at glTF-Sample-Assets/Models)
+Jobs (fixed list - the runner only ever runs these commands, never anything read from results or the network),
+in three groups:
+  correctness  test    zig build test -Doptimize=fast (core, module and gfx tests: software + this machine's GPU
+                       backend - Vulkan on Linux/Windows, Metal on macOS; accuracy numbers per check)
+               fuzz    zig build fuzz (parsers under UBSan + hardened libc++)
+               web     the WebGPU suite in headless Chrome (only when Chrome and `websocket-client` are installed)
+  perf         raster  zig-out/bin/gfx_raster_bench (software renderer)
+               compile build times: nothing changed, one module .cpp changed, a core header changed
+               (the test job also prints GPU-synced timings: compute, loops, storage)
+  usage        usage   the apps on real models (Khronos glTF samples, fetched once into --home/assets with a
+                       sparse git clone): model_viewer on gl / gfx / software, a UTF-8 file name, ui_demo,
+                       audio_lab - exit code, frame times p50 / p99, input-to-present latency, peak RAM, errors
+  plus         probe   OS, CPU + SIMD flags, GPUs, Vulkan device + extensions (video codecs, ray tracing ...)
+               build   zig build -Doptimize=fast (everything else needs it)
+The runner updates itself: after each fetch it restarts into the newest tools/ci/ci_runner.py of its clone, so
+starting it once is enough.
 
 Needs: git with access to the repo (your usual SSH key / credential helper: it pushes to `ci-results` only),
 zig 0.17.x on PATH (or --zig), Python 3.9+. Trust: it builds and runs whatever is on the repo's main branch, as a
@@ -145,16 +154,137 @@ def metrics_from(text):
     return keep[-400:]
 
 
-def jobs_for(args, repo, zig):
+ASSETS_REPO = "https://github.com/KhronosGroup/glTF-Sample-Assets.git"
+ASSET_MODELS = ["Fox", "CesiumMan", "DamagedHelmet", "Sponza", "MorphPrimitivesTest", "Unicode❤♻Test"]
+# usage scenarios: name -> (app, arguments); {m} = the models folder. Frame counts keep each run under ~30 s.
+USAGE = [
+    ("fox-anim-gl", "model_viewer", ["{m}/Fox/glTF-Binary/Fox.glb", "--anim", "--renderer", "gl"], 600),
+    ("fox-anim-gfx", "model_viewer", ["{m}/Fox/glTF-Binary/Fox.glb", "--anim", "--renderer", "gfx"], 600),
+    ("cesium-gfx", "model_viewer", ["{m}/CesiumMan/glTF-Binary/CesiumMan.glb", "--anim", "--renderer", "gfx"], 600),
+    ("cesium-software", "model_viewer", ["{m}/CesiumMan/glTF-Binary/CesiumMan.glb", "--renderer", "software"], 60),
+    ("helmet-gl", "model_viewer", ["{m}/DamagedHelmet/glTF-Binary/DamagedHelmet.glb", "--renderer", "gl"], 600),
+    ("helmet-gfx", "model_viewer", ["{m}/DamagedHelmet/glTF-Binary/DamagedHelmet.glb", "--renderer", "gfx"], 600),
+    ("sponza-gl", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gl"], 300),
+    ("sponza-gfx", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx"], 300),
+    ("morph-gfx", "model_viewer", ["{m}/MorphPrimitivesTest/glTF-Binary/MorphPrimitivesTest.glb", "--renderer", "gfx"], 300),
+    ("utf8-name-gl", "model_viewer", ["{m}/Unicode❤♻Test/glTF-Binary/Unicode❤♻Test.glb", "--renderer", "gl"], 120),
+    ("ui-gl", "ui_demo", ["--renderer", "gl"], 300),
+    ("ui-gfx", "ui_demo", ["--renderer", "gfx"], 300),
+    ("audio-lab", "audio_lab", [], 300),
+]
+# Runs one command and reports its peak RAM (POSIX: the wrapper is the app's only parent, so RUSAGE_CHILDREN is it).
+RSS_WRAPPER = (
+    "import resource, subprocess, sys\n"
+    "code = subprocess.call(sys.argv[1:])\n"
+    "kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss\n"
+    "kb = kb // 1024 if sys.platform == 'darwin' else kb\n"
+    "print(f'[ci-rss-kb] {kb}', file=sys.stderr)\n"
+    "sys.exit(code)\n")
+
+
+def ensure_assets(home):
+    """The glTF sample models the usage scenarios load: a sparse, shallow clone (only the listed models)."""
+    dst = home / "assets"
+    if not (dst / ".git").exists():
+        log("fetching glTF sample models (sparse clone, once)")
+        code, out, _, _ = run(["git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse", ASSETS_REPO, str(dst)], timeout=1800)
+        if code != 0:
+            log("could not fetch the glTF samples: usage scenarios with models are skipped")
+            return None
+    git(dst, "sparse-checkout", "set", *[f"Models/{m}" for m in ASSET_MODELS], check=False, timeout=1800)
+    return dst / "Models"
+
+
+def display_prefix():
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and shutil.which("xvfb-run"):
+        return ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24 +extension GLX"]
+    return []
+
+
+def usage_job(home, repo, logs):
     exe = ".exe" if platform.system() == "Windows" else ""
-    bin_dir = repo / "zig-out" / "bin"
+    models = ensure_assets(home)
+    lines, failures, worst = [], [], 0
+    t0 = time.time()
+    for name, app, args, frames in USAGE:
+        if models is None and any("{m}" in a for a in args):
+            lines.append(f"usage {name}: skipped (no models)")
+            continue
+        argv = [a.replace("{m}", str(models)) for a in args]
+        if any(a.endswith((".glb", ".gltf")) and not os.path.exists(a) for a in argv):
+            lines.append(f"usage {name}: skipped (model missing)")
+            continue
+        report = logs / f"usage-{name}.json"
+        report.unlink(missing_ok=True)
+        cmd = [str(repo / "zig-out" / "bin" / (app + exe)), *argv, "--size", "1280x720", "--frames", str(frames), "--no-vsync", "--bench", str(report)]
+        if platform.system() != "Windows":
+            cmd = [sys.executable, "-c", RSS_WRAPPER, *cmd]
+        code, out, secs, timed_out = run(display_prefix() + cmd, cwd=repo, timeout=300)
+        (logs / f"usage-{name}.log").write_text(out, encoding="utf-8")
+        m = re.search(r"\[ci-rss-kb\] (\d+)", out)
+        rss = f", peak RAM {int(m.group(1)) / 1024:.0f} MB" if m else ""
+        errors = [l.strip() for l in out.splitlines() if "[ERROR]" in l or FAIL.search(l)][:8]
+        try:
+            b = json.loads(report.read_text())
+            rows = {r["name"]: r for r in b.get("rows", [])}
+            lat = next((r for k, r in rows.items() if "latency" in k.lower()), None)
+            perf = (f", frames {b['frames']}, p50 {b['p50_ms']:.2f} ms, p99 {b['p99_ms']:.2f} ms, cpu {b['cpu_avg_ms']:.2f} ms" +
+                    (f", latency {lat['avg']:.2f} ms" if lat else "") + f", simd {b.get('simd', '?')}")
+        except (OSError, ValueError, KeyError):
+            perf = ", no bench report"
+        lines.append(f"usage {name}: exit {code}{' TIMEOUT' if timed_out else ''} in {secs:.1f} s{perf}{rss}" + (f", {len(errors)} error lines" if errors else ""))
+        if code != 0 or timed_out:
+            failures.append(f"usage {name}: exit {code}" + (f" ({errors[0]})" if errors else ""))
+            worst = code if code != 0 else -1
+        failures += [f"usage {name}: {e}" for e in errors[:3]]
+    return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures[:60], "metrics": lines, "tail": []}
+
+
+def compile_job(repo, zig):
+    """Build times a developer feels: nothing changed, one module .cpp changed, a core header everything includes."""
+    lines, worst = [], 0
+    t0 = time.time()
+    code, _, secs, _ = run([zig, "build", "-Doptimize=fast"], cwd=repo, timeout=3600)
+    lines.append(f"compile no-op: {secs:.1f} s (exit {code})")
+    for label, rel in (("one module .cpp", "modules/render/src/RenderModule.cpp"), ("core header", "core/include/macro/core/Module.hpp")):
+        path = repo / rel
+        if not path.exists():
+            continue
+        original = path.read_bytes()
+        try:
+            path.write_bytes(original + f"\n// ci compile probe {time.time()}\n".encode())
+            code, out, secs, _ = run([zig, "build", "-Doptimize=fast"], cwd=repo, timeout=3600)
+            lines.append(f"compile {label} changed: {secs:.1f} s (exit {code})")
+            worst = worst or code
+        finally:
+            path.write_bytes(original)
+        run([zig, "build", "-Doptimize=fast"], cwd=repo, timeout=3600) # back to the commit's state (cache hits)
+    return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": [], "metrics": lines, "tail": []}
+
+
+def web_available():
+    if not (shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")):
+        return False
+    code, _, _, _ = run([sys.executable, "-c", "import websocket"], timeout=30)
+    return code == 0
+
+
+def jobs_for(args, home, repo, zig):
+    """(name, group, command or callable, timeout) in run order."""
+    exe = ".exe" if platform.system() == "Windows" else ""
     jobs = [
-        ("build", [zig, "build", "-Doptimize=fast"], 3600),
-        ("test", [zig, "build", "test", "-Doptimize=fast"], 3600),
-        ("raster", [str(bin_dir / ("gfx_raster_bench" + exe))], 900),
+        ("build", "build", [zig, "build", "-Doptimize=fast"], 3600),
+        ("test", "correctness", [zig, "build", "test", "-Doptimize=fast"], 3600),
+        ("fuzz", "correctness", [zig, "build", "fuzz"], 1800),
+        ("raster", "perf", [str(repo / "zig-out" / "bin" / ("gfx_raster_bench" + exe))], 900),
+        ("usage", "usage", None, 3600),
+        ("compile", "perf", None, 7200),
     ]
-    if args.assets:
-        jobs.append(("bench", [sys.executable, str(repo / "tools" / "dev" / "bench.py"), "--assets", args.assets], 3600))
+    if web_available():
+        jobs.insert(3, ("web", "correctness", [sys.executable, "-c",
+                     "import subprocess, sys; "
+                     f"r = subprocess.call([{zig!r}, 'build', '-Dtarget=wasm32-wasi', '-Doptimize=fast', '--prefix', {str(home / 'web')!r}], cwd={str(repo)!r}); "
+                     f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}]))"], 3600))
     wanted = set(args.jobs.split(",")) if args.jobs else None
     return [j for j in jobs if wanted is None or j[0] in wanted]
 
@@ -169,19 +299,25 @@ def test_commit(args, home, repo, zig, sha):
         log("probe")
         result["host"] = probe(zig)
     ok = True
-    for name, cmd, timeout in jobs_for(args, repo, zig):
+    for name, group, cmd, timeout in jobs_for(args, home, repo, zig):
         if name != "build" and result["jobs"].get("build", {}).get("exit", 0) != 0:
-            result["jobs"][name] = {"skipped": "build failed"}
+            result["jobs"][name] = {"group": group, "skipped": "build failed"}
             continue
-        log(f"{name}: {' '.join(map(str, cmd))}")
-        code, out, secs, timed_out = run(cmd, cwd=repo, timeout=timeout)
-        (logs / f"{name}.log").write_text(out, encoding="utf-8")
-        failures = [l.strip() for l in out.splitlines() if FAIL.search(l) and not NOISE.search(l)][:60]
-        job = {"exit": code, "seconds": round(secs, 1), "timed_out": timed_out, "failures": failures,
-               "metrics": metrics_from(out) if name != "build" else [], "tail": out.splitlines()[-40:]}
+        log(f"{name} ({group})")
+        if name == "usage":
+            job = usage_job(home, repo, logs)
+        elif name == "compile":
+            job = compile_job(repo, zig)
+        else:
+            code, out, secs, timed_out = run(cmd, cwd=repo, timeout=timeout)
+            (logs / f"{name}.log").write_text(out, encoding="utf-8")
+            failures = [l.strip() for l in out.splitlines() if FAIL.search(l) and not NOISE.search(l)][:60]
+            job = {"exit": code, "seconds": round(secs, 1), "timed_out": timed_out, "failures": failures,
+                   "metrics": metrics_from(out) if name != "build" else [], "tail": out.splitlines()[-40:]}
+        job["group"] = group
         result["jobs"][name] = job
-        ok = ok and code == 0
-        log(f"{name}: exit {code} in {secs:.0f} s" + (" (TIMEOUT)" if timed_out else ""))
+        ok = ok and job["exit"] == 0
+        log(f"{name}: exit {job['exit']} in {job['seconds']:.0f} s" + (" (TIMEOUT)" if job.get("timed_out") else ""))
     result["ok"] = ok
     result["finished"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     # keep the last --keep commits' logs
@@ -237,6 +373,31 @@ def publish(args, home, repo, result):
 
 # --------------------------------------------------------------------------------------------------------- main
 
+def restart_if_updated(repo):
+    """Runs the newest runner: if the commit just checked out has a different tools/ci/ci_runner.py, restart into it
+    (same arguments). It must compile first - a broken runner in a commit must not stop the machine's CI."""
+    new = repo / "tools" / "ci" / "ci_runner.py"
+    me = Path(__file__).resolve()
+    if not new.exists() or new.resolve() == me:
+        return
+    try:
+        if new.read_bytes() == me.read_bytes():
+            return
+        compile(new.read_text(encoding="utf-8"), str(new), "exec")
+    except (OSError, SyntaxError, ValueError) as e:
+        log(f"not restarting into the new runner ({e})")
+        return
+    log("the runner changed in this commit: restarting into it")
+    lock = Path(os.environ.get("MACRO_CI_LOCK", "")) if os.environ.get("MACRO_CI_LOCK") else None
+    if lock:
+        lock.unlink(missing_ok=True)
+    env = dict(os.environ)
+    if platform.system() == "Windows": # no real exec on Windows: run the new one and exit with its code
+        sys.exit(subprocess.call([sys.executable, str(new), *sys.argv[1:]], env=env))
+    os.execve(sys.executable, [sys.executable, str(new), *sys.argv[1:]], env)
+
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--machine", required=True, help="a short name for this machine (results/<machine>/), e.g. m5-air, xtx-linux")
@@ -244,8 +405,7 @@ def main():
     ap.add_argument("--branch", default="main")
     ap.add_argument("--home", default=str(Path.home() / ".macro-ci"), help="where the runner keeps its clone, logs and state")
     ap.add_argument("--zig", default=shutil.which("zig") or "zig", help="the zig executable (0.17.x)")
-    ap.add_argument("--assets", help="glTF-Sample-Assets/Models folder: also run tools/dev/bench.py")
-    ap.add_argument("--jobs", help="comma list of probe,build,test,raster,bench (default: all that apply)")
+    ap.add_argument("--jobs", help="comma list of probe,build,test,fuzz,web,raster,usage,compile (default: all that apply)")
     ap.add_argument("--interval", type=int, default=120, help="seconds between checks in loop mode")
     ap.add_argument("--keep", type=int, default=30, help="runs kept per machine (results branch and local logs)")
     ap.add_argument("--once", action="store_true", help="test the newest commit (even if tested before) and exit")
@@ -266,6 +426,7 @@ def main():
         except (ValueError, ProcessLookupError):
             pass # stale lock
     lock.write_text(str(os.getpid()))
+    os.environ["MACRO_CI_LOCK"] = str(lock)
     signal.signal(signal.SIGINT, lambda *_: (lock.unlink(missing_ok=True), sys.exit(130)))
 
     repo = home / "repo"
@@ -282,6 +443,7 @@ def main():
                 log(f"testing {sha[:12]}")
                 git(repo, "checkout", "-q", "--detach", "--force", sha)
                 git(repo, "clean", "-q", "-fdx", "-e", ".zig-cache", "-e", "zig-out", check=False)
+                restart_if_updated(repo)
                 result = test_commit(args, home, repo, args.zig, sha)
                 publish(args, home, repo, result)
                 state["last"] = sha
