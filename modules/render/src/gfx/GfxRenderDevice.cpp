@@ -400,8 +400,11 @@ private:
         static const float kWhite[4] = {1, 1, 1, 1};
         if (const auto view = m_viewImages.find(id.value); view != m_viewImages.end()) { return view->second; } // rendered this frame
         if (!t || t->desc.width <= 0 || t->desc.height <= 0) { return f.Texture("white", {1, 1, gfx::Format::RGBA8}, kWhite, 0); }
-        return f.Texture("t" + std::to_string(id.value), {std::uint32_t(t->desc.width), std::uint32_t(t->desc.height), gfx::Format::RGBA16F}, t->rgba,
-                         t->version);
+        // 8-bit data textures (normal / metal-roughness / occlusion maps: linear already) stay 8-bit on the GPU, lossless
+        // and half the heap of RGBA16F; sRGB colour keeps 16-bit linear (8-bit linear would band in the darks).
+        const bool data8 = t->desc.format == PixelFormat::RGBA8 && !t->desc.srgb;
+        return f.Texture("t" + std::to_string(id.value), {std::uint32_t(t->desc.width), std::uint32_t(t->desc.height), data8 ? gfx::Format::RGBA8 : gfx::Format::RGBA16F},
+                         t->rgba, t->version);
     }
 
     /// One vertex: target pixel position, then the 4 varyings.
