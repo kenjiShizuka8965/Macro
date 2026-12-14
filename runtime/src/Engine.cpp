@@ -410,6 +410,7 @@ bool Engine::RunFrame(double now) {
         m_debugDraw.Clear();
         m_subtitles.Update(m_time.unscaledDeltaTime);
     }
+    m_time.inputSeconds = NowSeconds(); // Platform's BeginFrame polls input next
     for (std::size_t i = 0; i < m_modules.size(); ++i) {
         FrameProfiler::Scope scope(&m_profiler, m_moduleBegin[i]);
         m_modules[i]->BeginFrame(m_ctx);

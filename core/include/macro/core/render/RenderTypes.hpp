@@ -85,6 +85,7 @@ struct DrawCommand {
 /// per-frame data lives in three linear arrays that are uploaded once; commands only reference ranges.
 struct RenderFrame {
     Vec2 framebufferSize{1, 1};
+    double inputSeconds = 0.0; ///< FrameTime::inputSeconds of the frame that recorded this (latency measurement)
     float clear[4] = {0.12f, 0.12f, 0.12f, 1.0f};
     Mat3 views[2]{};                ///< world and canvas view-projection matrices
     Vec2 aspect[2]{{1, 1}, {1, 1}}; ///< x scale that makes canvas shapes round (per view)

@@ -33,6 +33,9 @@ struct FrameTime {
     float interpolation = 0.0f;  ///< 0..1 progress between the last two fixed steps (for rendering)
     std::uint64_t frame = 0;
     std::uint64_t fixedStep = 0;
+    /// steady_clock seconds (since its epoch) just before this frame's input was polled: the start of the
+    /// input -> screen / speaker latency the render and audio modules measure.
+    double inputSeconds = 0.0;
 };
 
 using SystemFn = std::function<void(World&, const FrameTime&)>;

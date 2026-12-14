@@ -88,13 +88,12 @@ struct EngineConfig {
     /// Settings given on the command line (key, value text): win over config://settings.txt for this run, not saved.
     std::vector<std::pair<std::string, std::string>> settingOverrides;
     /// Execute GPU command lists on a dedicated render thread that owns the graphics context, so
-    /// frame N is drawn while frame N+1 is simulated. Off by default on macOS (AppKit wants GL on the
-    /// main thread during live resize); ignored where threads are unavailable.
-#if defined(__APPLE__)
+    /// frame N is drawn while frame N+1 is simulated. Off by default (latency first, user 14 Dec): the pipelining
+    /// adds a whole frame between input and screen - measured input -> present 17.6 ms with it vs 8.0 ms without
+    /// at the same 8 ms frames (GL), 75 vs 38 ms on gfx. It only pays when the main thread's CPU work is a large
+    /// share of the frame (check "phase: ..." vs "wait for the render thread" in the profiler): --render-thread.
+    /// macOS also wants GL on the main thread during live resize. Ignored where threads are unavailable.
     bool renderThread = false;
-#else
-    bool renderThread = true;
-#endif
 };
 
 /// Published (immediately) right before the engine clears the World for a reset / new episode, so

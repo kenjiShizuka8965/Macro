@@ -27,6 +27,15 @@ void stbi_image_free(void* data);
 }
 
 namespace macro {
+
+namespace {
+/// Input poll -> the present call returned (the display adds its scan-out / compositor time on top: ~0.5-1 frame).
+double LatencyMs(double inputSeconds, std::chrono::steady_clock::time_point presented) {
+    if (inputSeconds <= 0) { return 0.0; }
+    return (std::chrono::duration<double>(presented.time_since_epoch()).count() - inputSeconds) * 1000.0;
+}
+} // namespace
+
 namespace {
 
 /// Bakes TrueType / OpenType fonts into a glyph atlas (stb_truetype, Latin-1, 2x horizontal oversampling).
@@ -168,6 +177,7 @@ bool RenderModule::Initialize(EngineContext& ctx) {
     }, ctx.owner);
     ctx.scheduler->Add("Render.Begin", Phase::Render, [this](World&, const FrameTime& time) {
         m_renderer->BeginFrame(m_context ? m_context->FramebufferSize() : Vec2{1280, 720}, static_cast<float>(time.elapsed));
+        m_frameInputSeconds = time.inputSeconds;
     }, ctx.owner, -100000);
     ctx.scheduler->Add("Render.Sprites", Phase::Render, [this, moduleCtx](World& world, const FrameTime& time) mutable {
         RecordWorld(moduleCtx, world, time);
@@ -272,6 +282,7 @@ void RenderModule::Submit(EngineContext& ctx) {
     {
         FrameProfiler::Scope scope(ctx.profiler, "render: sort + batch the frame's draws");
         m_renderer->EndFrame(m_recorded);
+        m_recorded.inputSeconds = m_frameInputSeconds;
         m_renderer3D->TakeViews(m_recorded.views3D);
         m_recorded.afterExecute.swap(m_hooks), m_hooks.clear();
         m_recorded.beforeExecute.swap(m_beforeHooks), m_beforeHooks.clear();
@@ -299,6 +310,7 @@ void RenderModule::Submit(EngineContext& ctx) {
                               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
             ctx.profiler->Add("render thread: execute", FrameProfiler::Kind::Thread, m_executeMs);
             ctx.profiler->Add("render thread: present (vsync waits here)", FrameProfiler::Kind::Thread, m_presentMs);
+            if (m_latencyMs > 0) { ctx.profiler->Add("latency: input -> present (ms)", FrameProfiler::Kind::Value, m_latencyMs); }
         }
         std::swap(m_recorded, m_executing);
         m_frameReady = true;
@@ -322,6 +334,9 @@ void RenderModule::Submit(EngineContext& ctx) {
             using ms = std::chrono::duration<double, std::milli>;
             ctx.profiler->Add("render: execute (without waits)", FrameProfiler::Kind::Cpu, std::max(0.0, ms(t1 - t0).count() - waited));
             ctx.profiler->Add("render: present (OpenGL vsync waits here)", FrameProfiler::Kind::Wait, ms(t2 - t1).count());
+            if (const double latency = LatencyMs(m_recorded.inputSeconds, t2); latency > 0) {
+                ctx.profiler->Add("latency: input -> present (ms)", FrameProfiler::Kind::Value, latency);
+            }
         }
     }
     if (const std::string error = m_device->TakeError(); !error.empty()) { ctx.log->Error("Render", "{}", error); }
@@ -352,6 +367,7 @@ void RenderModule::StartRenderThread() {
             lock.lock();
             m_executeMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
             m_presentMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
+            m_latencyMs = LatencyMs(m_executing.inputSeconds, t2);
             m_frameReady = false;
             lock.unlock();
             m_wake.notify_all();
