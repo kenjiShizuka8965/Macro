@@ -4,11 +4,16 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 
 #include "PlatformCodecs.hpp"
 #include "miniaudio.h"     // decoders only (the library is built once, in the audio module's vendor lib)
 #include "stb_image.h"       // declarations only: the implementation is stb_media_impl.c
 #include "stb_image_write.h"
+#define STB_VORBIS_HEADER_ONLY
+#define STB_VORBIS_NO_STDIO
+#define STB_VORBIS_NO_PUSHDATA_API
+#include "stb_vorbis.c" // declarations only (STB_VORBIS_HEADER_ONLY): built in stb_media_impl.c
 
 namespace macro {
 namespace {
@@ -101,8 +106,41 @@ public:
     }
 };
 
-/// miniaudio's decoders (dr_wav, dr_flac, dr_mp3 inside it): WAV, FLAC, MP3 -> float PCM at the file's own rate.
+/// miniaudio's decoders (dr_wav, dr_flac, dr_mp3 inside it): WAV, FLAC, MP3 -> float PCM at the file's own rate;
+/// stb_vorbis for Ogg Vorbis (Ogg Opus is not read).
 class MiniaudioCodecs final : public IMediaCodecs {
+    static std::optional<AudioPcm> DecodeVorbis(std::span<const std::byte> file, std::string* error, double maxSeconds) {
+        auto fail = [&](const char* why) -> std::optional<AudioPcm> {
+            if (error) { *error = why; }
+            return std::nullopt;
+        };
+        if (file.size() > std::size_t(INT32_MAX)) { return fail("too large"); }
+        int err = 0;
+        stb_vorbis* v = stb_vorbis_open_memory(reinterpret_cast<const unsigned char*>(file.data()), int(file.size()), &err, nullptr);
+        if (!v) { return fail("not an Ogg Vorbis stream (Ogg Opus is not supported)"); }
+        const stb_vorbis_info info = stb_vorbis_get_info(v);
+        AudioPcm pcm;
+        pcm.sampleRate = int(info.sample_rate), pcm.channels = info.channels;
+        if (pcm.channels < 1 || pcm.channels > 8 || pcm.sampleRate < 1) {
+            stb_vorbis_close(v);
+            return fail("unsupported channel count or sample rate");
+        }
+        const std::size_t maxFrames = std::size_t(maxSeconds * pcm.sampleRate);
+        float chunk[4096];
+        for (;;) {
+            const int frames = stb_vorbis_get_samples_float_interleaved(v, pcm.channels, chunk, int(sizeof(chunk) / sizeof(float)));
+            if (frames <= 0) { break; }
+            pcm.samples.insert(pcm.samples.end(), chunk, chunk + std::size_t(frames) * std::size_t(pcm.channels));
+            if (pcm.Frames() > maxFrames) {
+                stb_vorbis_close(v);
+                return fail("longer than allowed");
+            }
+        }
+        stb_vorbis_close(v);
+        if (pcm.samples.empty()) { return fail("no audio in the file"); }
+        return pcm;
+    }
+
 public:
     std::vector<std::string> ImageFormats() const override { return {}; }
     std::optional<ImageRgba8> DecodeImage(std::span<const std::byte>, std::string* error) const override {
@@ -110,13 +148,14 @@ public:
         return std::nullopt;
     }
     ByteBuffer EncodeImage(const ImageRgba8&, std::string_view) const override { return {}; }
-    std::vector<std::string> AudioFormats() const override { return {"wav", "flac", "mp3"}; }
+    std::vector<std::string> AudioFormats() const override { return {"wav", "flac", "mp3", "ogg"}; }
 
     std::optional<AudioPcm> DecodeAudio(std::span<const std::byte> file, std::string* error, double maxSeconds) const override {
         auto fail = [&](const char* why) -> std::optional<AudioPcm> {
             if (error) { *error = why; }
             return std::nullopt;
         };
+        if (file.size() >= 4 && std::memcmp(file.data(), "OggS", 4) == 0) { return DecodeVorbis(file, error, maxSeconds); }
         ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, 0); // the file's channels and rate
         ma_decoder decoder;
         if (file.empty() || ma_decoder_init_memory(file.data(), file.size(), &cfg, &decoder) != MA_SUCCESS) { return fail("not a WAV, FLAC or MP3 file"); }

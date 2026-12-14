@@ -1,7 +1,11 @@
-/* The one compilation unit of the image codecs (stb_image decode, stb_image_write encode) for the media module. */
+/* The one compilation unit of the stb codecs for the media module: image decode / encode, Ogg Vorbis decode. */
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO
 #include "stb_image.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STBI_WRITE_NO_STDIO
 #include "stb_image_write.h"
+/* Ogg Vorbis (IMediaCodecs::DecodeAudio). Its header part is the top of the file (STB_VORBIS_HEADER_ONLY). */
+#define STB_VORBIS_NO_STDIO
+#define STB_VORBIS_NO_PUSHDATA_API
+#include "stb_vorbis.c"
