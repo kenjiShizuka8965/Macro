@@ -33,16 +33,27 @@ def shape(line):
     return NUMBER.sub("#", line)
 
 
+# Lines that vary for reasons that are not results (driver bookkeeping, run durations).
+IGNORE = re.compile(r"GPU timestamps: on|frame skipped: '(leak|bad|fixed)'")
+
+
 def changes(old, new, tolerance):
-    """Lines whose numbers moved by more than `tolerance` (relative), matched by shape."""
-    before = {shape(l): l for l in old}
+    """Lines whose numbers moved by more than `tolerance` (relative). Lines are matched by shape (numbers blanked); lines
+    of the same shape pair up in order (fft 4 with fft 4, not with fft 1024)."""
+    queue = {}
+    for l in old:
+        queue.setdefault(shape(l), []).append(l)
     out = []
     for l in new:
-        o = before.get(shape(l))
+        if IGNORE.search(l):
+            continue
+        same = queue.get(shape(l))
+        o = same.pop(0) if same else None
         if o is None or o == l:
             continue
-        a = [float(x) for x in NUMBER.findall(o)]
-        b = [float(x) for x in NUMBER.findall(l)]
+        # durations of the run itself ("in 1.4 s") are not results
+        a = [float(x) for x in NUMBER.findall(re.sub(r" in \d+(\.\d+)? s", "", o))]
+        b = [float(x) for x in NUMBER.findall(re.sub(r" in \d+(\.\d+)? s", "", l))]
         if any(abs(y - x) > tolerance * max(abs(x), abs(y), 1e-9) for x, y in zip(a, b)):
             out.append((o, l))
     return out

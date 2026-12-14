@@ -206,10 +206,31 @@ def ensure_assets(home):
     return dst / "Models"
 
 
-def display_prefix():
-    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") and shutil.which("xvfb-run"):
-        return ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24 +extension GLX"]
-    return []
+def pick_display(repo):
+    """Where the apps can open a window: the runner's own session, else the machine's desktop (:0 - a real GPU, as
+    when started over SSH), else a virtual X server (xvfb-run: Vulkan still uses the GPU, OpenGL is software there).
+    Each candidate is tried with a 3-frame ui_demo. Returns (label, env, command prefix) or None."""
+    candidates = []
+    if not sys.platform.startswith("linux"):
+        return ("desktop", dict(os.environ), [])
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        candidates.append(("session " + os.environ.get("DISPLAY", os.environ.get("WAYLAND_DISPLAY", "")), dict(os.environ), []))
+    if Path("/tmp/.X11-unix/X0").exists():
+        uid = os.getuid()
+        auths = [Path.home() / ".Xauthority", Path(f"/run/user/{uid}/gdm/Xauthority")] + sorted(Path(f"/run/user/{uid}").glob(".mutter-Xwaylandauth.*"))
+        auth = next((str(a) for a in auths if a.exists()), None)
+        env = dict(os.environ, DISPLAY=":0")
+        if auth:
+            env["XAUTHORITY"] = auth
+        candidates.append(("desktop :0", env, []))
+    if shutil.which("xvfb-run"):
+        candidates.append(("xvfb (OpenGL is software here)", dict(os.environ), ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24 +extension GLX"]))
+    exe = repo / "zig-out" / "bin" / "ui_demo"
+    for label, env, prefix in candidates:
+        code, _, _, _ = run(prefix + [str(exe), "--frames", "3", "--size", "320x240"], cwd=repo, timeout=60, env=env)
+        if code == 0:
+            return (label, env, prefix)
+    return None
 
 
 def usage_job(home, repo, logs):
@@ -217,6 +238,12 @@ def usage_job(home, repo, logs):
     models = ensure_assets(home)
     lines, failures, worst = [], [], 0
     t0 = time.time()
+    display = pick_display(repo)
+    if display is None:
+        msg = "no display for the apps: start the runner inside the desktop session, or install xvfb (sudo apt install xvfb)"
+        return {"exit": -1, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": [msg], "metrics": [f"usage: {msg}"], "tail": []}
+    label, env, prefix = display
+    lines.append(f"usage display: {label}")
     for name, app, args, frames in USAGE:
         if models is None and any("{m}" in a for a in args):
             lines.append(f"usage {name}: skipped (no models)")
@@ -230,7 +257,7 @@ def usage_job(home, repo, logs):
         cmd = [str(repo / "zig-out" / "bin" / (app + exe)), *argv, "--size", "1280x720", "--frames", str(frames), "--no-vsync", "--bench", str(report)]
         if platform.system() != "Windows":
             cmd = [sys.executable, "-c", RSS_WRAPPER, *cmd]
-        code, out, secs, timed_out = run(display_prefix() + cmd, cwd=repo, timeout=300)
+        code, out, secs, timed_out = run(prefix + cmd, cwd=repo, timeout=300, env=env)
         (logs / f"usage-{name}.log").write_text(out, encoding="utf-8")
         m = re.search(r"\[ci-rss-kb\] (\d+)", out)
         rss = f", peak RAM {int(m.group(1)) / 1024:.0f} MB" if m else ""
