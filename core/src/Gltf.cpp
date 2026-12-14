@@ -341,6 +341,13 @@ struct Loader {
             const Json& ext = jm["extensions"];
             if (ext.Has("KHR_materials_emissive_strength")) { m.emissive *= ext["KHR_materials_emissive_strength"]["emissiveStrength"].Float(1.0); }
             m.unlit = ext.Has("KHR_materials_unlit");
+            if (const Json& sg = ext["KHR_materials_pbrSpecularGlossiness"]; !sg.IsNull()) { // approximated: diffuse, smoothness
+                if (const Json& d = sg["diffuseFactor"]; d.Size() == 4) { m.baseColor = {d[0].Float(), d[1].Float(), d[2].Float(), d[3].Float()}; }
+                else { m.baseColor = {1, 1, 1, 1}; }
+                if (sg.Has("diffuseTexture")) { m.baseColorTexture = ReadTextureRef(sg["diffuseTexture"]); }
+                m.metallic = 0.0f, m.roughness = 1.0f - float(sg["glossinessFactor"].Float(1.0));
+                m.metallicRoughnessTexture = {};
+            }
             for (const auto& [name, value] : ext.Members()) {
                 if (name != "KHR_materials_emissive_strength" && name != "KHR_materials_unlit") { Warn("material extension " + name + " is ignored"); }
             }
@@ -575,8 +582,16 @@ struct Loader {
         model.generator = asset["generator"].String();
         static constexpr std::string_view kSupported[] = {"KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
                                                           "KHR_lights_punctual", "KHR_texture_transform"};
+        // Material extensions drawn approximately (the metal-rough base of the material, a warning): a viewer shows
+        // something close instead of refusing the file.
+        static constexpr std::string_view kApproximated[] = {
+            "KHR_materials_specular", "KHR_materials_sheen", "KHR_materials_clearcoat", "KHR_materials_iridescence", "KHR_materials_transmission",
+            "KHR_materials_volume", "KHR_materials_ior", "KHR_materials_anisotropy", "KHR_materials_dispersion", "KHR_materials_diffuse_transmission",
+            "KHR_materials_pbrSpecularGlossiness", "KHR_node_visibility"};
         for (const Json& e : doc["extensionsRequired"].Items()) {
-            if (std::find(std::begin(kSupported), std::end(kSupported), e.String()) == std::end(kSupported)) {
+            if (std::find(std::begin(kApproximated), std::end(kApproximated), e.String()) != std::end(kApproximated)) {
+                Warn("required extension " + e.String() + " is approximated");
+            } else if (std::find(std::begin(kSupported), std::end(kSupported), e.String()) == std::end(kSupported)) {
                 return Fail("requires the unsupported extension " + e.String());
             }
         }
