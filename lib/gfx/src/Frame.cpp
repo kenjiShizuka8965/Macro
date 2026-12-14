@@ -239,7 +239,9 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
         d.firstVertex = std::min(d.firstVertex, total);
         d.vertexCount = d.vertexCount == 0 ? total - d.firstVertex : std::min(d.vertexCount, total - d.firstVertex);
         d.vertexCount -= d.vertexCount % 3; // whole triangles
-        for (std::uint32_t i = 0; i < pass.instanceFloats; ++i) { n.vertexData.push_back(i < d.record.size() ? d.record[i] : 0.0f); }
+        const std::size_t given = std::min<std::size_t>(d.record.size(), pass.instanceFloats);
+        n.vertexData.insert(n.vertexData.end(), d.record.begin(), d.record.begin() + std::ptrdiff_t(given));
+        n.vertexData.resize(n.vertexData.size() + (pass.instanceFloats - given), 0.0f);
         d.record = {};
         n.draws.push_back(d);
     }

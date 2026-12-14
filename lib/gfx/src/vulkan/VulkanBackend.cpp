@@ -168,9 +168,9 @@ private:
     bool CreateTarget(VkImageCreateInfo info, VkImageAspectFlags aspect, Target& t);
     Target& RasterTarget(const ImageDesc& d);
     Target& DepthTarget(const std::string& name, std::uint32_t width, std::uint32_t height);
-    const ComputePipeline& Kernel(const Step& s, const Plan& plan);
+    const ComputePipeline& Kernel(const Step& s, const Plan& plan, std::uint32_t native);
     VkPipeline RasterPipeline(Blend blend, Format format);
-    VkPipeline ProgramPipeline(const Step& s, const Plan& plan, const FrameNode& node); // raster programs
+    VkPipeline ProgramPipeline(const Step& s, const Plan& plan, const FrameNode& node, std::uint32_t native); // raster programs
     VkPipeline GraphicsPipeline(VkShaderModule vs, VkShaderModule fs, Blend blend, Format format, const FrameNode* mesh = nullptr);
 
     // ---- recording helpers ----
@@ -223,7 +223,7 @@ private:
     std::map<std::pair<int, int>, VkPipeline> m_rasterPipelines;
     std::unordered_map<std::uint64_t, VkPipeline> m_programs;
     std::map<std::uint64_t, Target> m_targets;
-    std::map<std::string, Target> m_depthTargets; ///< mesh passes' depth buffers, by name and size
+    std::map<std::pair<std::string, std::uint64_t>, Target, std::less<>> m_depthTargets; ///< mesh passes' depth buffers, by name and size
 
     // Native textures (TextureMode::Filtered): images with mipmaps in set 1 (an array of kNativeTextureSlots sampled
     // images + one trilinear clamp sampler), indexed by HeapTexture::offset. Unused slots hold a 1x1 image.
@@ -748,9 +748,11 @@ Target& VulkanBackend::RasterTarget(const ImageDesc& d) {
 }
 
 Target& VulkanBackend::DepthTarget(const std::string& name, std::uint32_t width, std::uint32_t height) {
-    const std::string key = name + "@" + std::to_string(width) + "x" + std::to_string(height);
-    auto it = m_depthTargets.find(key);
-    if (it != m_depthTargets.end()) { return it->second; }
+    const std::uint64_t size = (std::uint64_t(width) << 32) | height;
+    // Looked up every mesh pass: by (name view, size), no string made unless the target is new.
+    auto it = m_depthTargets.lower_bound(std::pair<std::string_view, std::uint64_t>(name, size));
+    if (it != m_depthTargets.end() && it->first.first == name && it->first.second == size) { return it->second; }
+    const auto key = std::make_pair(name, size);
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = VK_FORMAT_D32_SFLOAT; // required by Vulkan for depth attachments
@@ -765,18 +767,15 @@ Target& VulkanBackend::DepthTarget(const std::string& name, std::uint32_t width,
     return m_depthTargets.emplace(key, t).first->second;
 }
 
-const ComputePipeline& VulkanBackend::Kernel(const Step& s, const Plan& plan) {
-    std::vector<Format> inputs;
+const ComputePipeline& VulkanBackend::Kernel(const Step& s, const Plan& plan, std::uint32_t native) {
     std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(s.desc.format) * 0x9e3779b97f4a7c15ull) ^ (std::uint64_t(s.storage) << 56) ^
                         (s.kind == StepKind::Compute ? 0x8000000000000000ull : 0u);
-    for (std::uint32_t in : s.inputs) {
-        inputs.push_back(plan.buffers[in].format);
-        key = key * 31 + std::uint64_t(plan.buffers[in].format) + 1;
-    }
-    const std::uint32_t native = NativeInputMask(m_heapState, plan, s, s.inputs.size() - s.storage);
+    for (std::uint32_t in : s.inputs) { key = key * 31 + std::uint64_t(plan.buffers[in].format) + 1; }
     key = key * 31 + native;
     auto it = m_kernels.find(key);
-    if (it != m_kernels.end()) { return it->second; }
+    if (it != m_kernels.end()) { return it->second; } // (the common case: no allocation)
+    std::vector<Format> inputs;
+    for (std::uint32_t in : s.inputs) { inputs.push_back(plan.buffers[in].format); }
     const KernelSpirv spirv = EmitKernelSpirv(s.kernel, inputs, s.desc.format, s.storage, s.kind == StepKind::Compute, native); // microseconds: no stutter
     VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     moduleInfo.codeSize = spirv.words.size() * 4;
@@ -800,19 +799,17 @@ VkPipeline VulkanBackend::RasterPipeline(Blend blend, Format format) {
     return m_rasterPipelines[key] = GraphicsPipeline(m_rasterVs, m_rasterFs, blend, format);
 }
 
-VkPipeline VulkanBackend::ProgramPipeline(const Step& s, const Plan& plan, const FrameNode& node) {
-    std::vector<Format> textures;
+VkPipeline VulkanBackend::ProgramPipeline(const Step& s, const Plan& plan, const FrameNode& node, std::uint32_t native) {
     std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(s.desc.format) * 0x9e3779b97f4a7c15ull) ^ (std::uint64_t(node.blend) << 40) ^
                         (std::uint64_t(node.varyings) << 48);
     if (node.instanced || node.mesh) { key ^= node.vertexProgram.Hash() * 0xff51afd7ed558ccdull; } // the vertex stage is part of the pipeline
     if (node.mesh) { key ^= (0x5bd1e995ull << 20) ^ (std::uint64_t(node.cull) << 4) ^ (std::uint64_t(node.depthTest) << 6) ^ (std::uint64_t(node.depthWrite) << 7); }
-    for (std::size_t i = 0; i < s.inputs.size() - (node.hasBase ? 1 : 0); ++i) {
-        textures.push_back(plan.buffers[s.inputs[i]].format);
-        key = key * 31 + std::uint64_t(textures.back()) + 1;
-    }
-    const std::uint32_t native = NativeInputMask(m_heapState, plan, s, textures.size());
+    const std::size_t inputs = s.inputs.size() - (node.hasBase ? 1 : 0);
+    for (std::size_t i = 0; i < inputs; ++i) { key = key * 31 + std::uint64_t(plan.buffers[s.inputs[i]].format) + 1; }
     key = key * 31 + native;
-    if (auto it = m_programs.find(key); it != m_programs.end()) { return it->second; }
+    if (auto it = m_programs.find(key); it != m_programs.end()) { return it->second; } // (the common case: no allocation)
+    std::vector<Format> textures;
+    for (std::size_t i = 0; i < inputs; ++i) { textures.push_back(plan.buffers[s.inputs[i]].format); }
     const RasterSpirv spirv = EmitRasterSpirv(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh, native);
     auto module = [&](const std::vector<std::uint32_t>& words) {
         VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -1106,7 +1103,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
             }
             case StepKind::Storage: break; // its data went with the frame's uploads
             case StepKind::Kernel: case StepKind::Compute: {
-                const ComputePipeline& k = Kernel(s, plan);
+                const ComputePipeline& k = Kernel(s, plan, NativeInputMask(layout, s, s.inputs.size() - s.storage));
                 const std::uint32_t root = frameBase + stepData[i];
                 m_api.vkCmdBindPipeline(m_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline);
                 m_api.vkCmdPushConstants(m_cmd, m_layout, kAllStages, 0, 4, &root);
@@ -1187,7 +1184,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                     m_api.vkCmdSetViewport(m_cmd, 0, 1, &vp);
                     m_api.vkCmdSetScissor(m_cmd, 0, 1, &scissor);
                     m_api.vkCmdBindPipeline(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                            node.program ? ProgramPipeline(s, plan, node) : RasterPipeline(node.blend, s.desc.format));
+                                            node.program ? ProgramPipeline(s, plan, node, NativeInputMask(layout, s, s.inputs.size() - (node.hasBase ? 1 : 0))) : RasterPipeline(node.blend, s.desc.format));
                     const std::uint32_t root = frameBase + stepData[i];
                     m_api.vkCmdPushConstants(m_cmd, m_layout, kAllStages, 0, 4, &root);
                     if (node.mesh) { // one draw per mesh: its vertices from firstVertex, its record from the instance index

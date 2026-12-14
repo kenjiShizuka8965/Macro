@@ -307,13 +307,13 @@ private:
                     break;
                 }
                 case StepKind::Storage: break; // its data went with the frame's uploads
-                case StepKind::Kernel: case StepKind::Compute: dispatch(Kernel(s, plan), {layout.Root(i)}, s.desc.width, s.desc.height, nullptr); break;
+                case StepKind::Kernel: case StepKind::Compute: dispatch(Kernel(s, plan, NativeInputMask(layout, s, s.inputs.size() - s.storage)), {layout.Root(i)}, s.desc.width, s.desc.height, nullptr); break;
                 case StepKind::Raster: {
                     // RGBA32F render targets are drawn in RGBA16F when blending (as on WebGPU: not every GPU blends 32-bit floats).
                     std::uint32_t targetFormat = FormatCode(s.desc.format);
                     if (targetFormat == 3 && node.blend != Blend::Opaque) { targetFormat = 2; }
                     const int blend = node.blend == Blend::Opaque ? 0 : node.blend == Blend::Alpha ? 1 : 2;
-                    id pipeline = node.program ? ProgramPipeline(s, plan, node, targetFormat, blend) : FixedRaster(targetFormat, blend);
+                    id pipeline = node.program ? ProgramPipeline(s, plan, node, targetFormat, blend, NativeInputMask(layout, s, s.inputs.size() - (node.hasBase ? 1 : 0))) : FixedRaster(targetFormat, blend);
                     if (node.mesh) { // own render pass with a depth attachment; one draw per mesh (record = instance id)
                         // Consecutive passes of one view (same target, same depth) share ONE render pass: no reload of
                         // the base, no copy back to the heap and no depth store/load between them (tile memory stays).
@@ -757,7 +757,7 @@ private:
         return pipeline;
     }
 
-    id Kernel(const Step& s, const Plan& plan) {
+    id Kernel(const Step& s, const Plan& plan, std::uint32_t native) {
         std::vector<Format> inputs;
         std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(s.desc.format) * 0x9e3779b97f4a7c15ull) ^ (std::uint64_t(s.storage) << 56) ^
                             (s.kind == StepKind::Compute ? 0x8000000000000000ull : 0u);
@@ -765,14 +765,13 @@ private:
             inputs.push_back(plan.buffers[in].format);
             key = key * 31 + std::uint64_t(plan.buffers[in].format) + 1;
         }
-        const std::uint32_t native = NativeInputMask(m_heapState, plan, s, s.inputs.size() - s.storage);
         key = key * 31 + native;
         id& p = m_kernels[key];
         if (!p) { p = ComputePipeline(EmitKernelMsl(s.kernel, inputs, s.desc.format, s.storage, s.kind == StepKind::Compute, native)); }
         return p;
     }
 
-    id ProgramPipeline(const Step& s, const Plan& plan, const FrameNode& node, std::uint32_t targetFormat, int blend) {
+    id ProgramPipeline(const Step& s, const Plan& plan, const FrameNode& node, std::uint32_t targetFormat, int blend, std::uint32_t native) {
         std::vector<Format> textures;
         std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(targetFormat) << 56) ^ (std::uint64_t(blend) << 40) ^ (std::uint64_t(node.varyings) << 48);
         if (node.instanced || node.mesh) { key ^= node.vertexProgram.Hash() * 0xff51afd7ed558ccdull; } // the vertex stage is part of the pipeline
@@ -781,7 +780,6 @@ private:
             textures.push_back(plan.buffers[s.inputs[i]].format);
             key = key * 31 + std::uint64_t(textures.back()) + 1;
         }
-        const std::uint32_t native = NativeInputMask(m_heapState, plan, s, textures.size());
         key = key * 31 + native;
         id& p = m_programs[key];
         if (!p) {

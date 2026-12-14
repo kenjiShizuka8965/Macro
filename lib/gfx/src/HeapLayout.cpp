@@ -247,10 +247,16 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
     const auto& nodes = frame.Nodes();
     const auto& uniforms = frame.Uniforms();
     HeapFrame h;
+    // Each texture looked up once (by name) per frame: its step and its slot use the pointer (std::map: stable).
+    std::vector<HeapTexture*> textureOfStep(plan.steps.size(), nullptr), textureOfSlot(plan.buffers.size(), nullptr);
+    h.nativeSlot.assign(plan.buffers.size(), 0);
     // Persistent images: new or resized ones get fresh space (old space is not reused - they rarely change size).
-    for (const Step& s : plan.steps) {
+    for (std::size_t si = 0; si < plan.steps.size(); ++si) {
+        const Step& s = plan.steps[si];
         if (s.kind == StepKind::Texture) {
             HeapTexture& t = state.textures[s.history];
+            textureOfStep[si] = &t;
+            if (s.output < textureOfSlot.size()) { textureOfSlot[s.output] = &t; }
             const bool native = NativeTextureSlot(state, plan, s.output) && (t.native || state.nativeCount < kNativeTextureSlots);
             if (native && (!t.native || t.desc != s.desc)) { // a native texture: an index, no heap room (kept if it was one)
                 if (!t.native) { t.offset = state.nativeCount++; }
@@ -285,7 +291,11 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
     std::uint32_t cursor = state.persistentEnd;
     h.slotOffset.resize(plan.buffers.size());
     for (std::size_t i = 0; i < plan.buffers.size(); ++i) {
-        if (!plan.textureOf[i].empty()) { h.slotOffset[i] = state.textures[plan.textureOf[i]].offset; continue; } // read in place
+        if (!plan.textureOf[i].empty()) { // read in place
+            HeapTexture& t = textureOfSlot[i] ? *textureOfSlot[i] : state.textures[plan.textureOf[i]];
+            h.slotOffset[i] = t.offset, h.nativeSlot[i] = t.native ? 1 : 0;
+            continue;
+        }
         if (!plan.storageOf[i].empty()) { h.slotOffset[i] = state.storage[plan.storageOf[i]].offset; continue; }
         if (i < plan.historyOf.size() && !plan.historyOf[i].empty()) { h.slotOffset[i] = state.histories[plan.historyOf[i]].offset; continue; } // read in place
         h.slotOffset[i] = cursor, cursor += Align4(ImageWords(plan.buffers[i]));
@@ -323,7 +333,7 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
             PackPixels(s.desc.format, node.pixels.data(), pixels, h.staged.data() + at);
             h.stepData[i] = at;
         } else if (s.kind == StepKind::Texture) {
-            HeapTexture& t = state.textures[s.history];
+            HeapTexture& t = *textureOfStep[i];
             if (t.loaded && t.version == node.version) { continue; } // already on the GPU: nothing crosses
             t.loaded = true, t.version = node.version;
             ++h.texturesUploaded;
@@ -507,13 +517,10 @@ bool NativeTextureSlot(const HeapState& state, const Plan& plan, std::uint32_t s
            (plan.buffers[slot].format == Format::RGBA8 || plan.buffers[slot].format == Format::SRGBA8);
 }
 
-std::uint32_t NativeInputMask(const HeapState& state, const Plan& plan, const Step& s, std::size_t inputs) {
+std::uint32_t NativeInputMask(const HeapFrame& h, const Step& s, std::size_t inputs) {
     std::uint32_t mask = 0;
     for (std::size_t i = 0; i < inputs && i < s.inputs.size() && i < 32; ++i) { // as laid out (LayoutHeapFrame decides)
-        const std::uint32_t slot = s.inputs[i];
-        if (slot >= plan.textureOf.size() || plan.textureOf[slot].empty()) { continue; }
-        const auto it = state.textures.find(plan.textureOf[slot]);
-        if (it != state.textures.end() && it->second.native) { mask |= 1u << i; }
+        if (s.inputs[i] < h.nativeSlot.size() && h.nativeSlot[s.inputs[i]]) { mask |= 1u << i; }
     }
     return mask;
 }

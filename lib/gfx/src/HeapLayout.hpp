@@ -96,6 +96,7 @@ struct HeapState {
 
 struct HeapFrame {
     std::vector<std::uint32_t> slotOffset;    ///< per plan buffer slot (textures: their persistent offset)
+    std::vector<std::uint8_t> nativeSlot;     ///< per plan buffer slot: a native texture (slotOffset = its index)
     std::vector<std::uint32_t> pendingOffset; ///< per step: HistoryStore needing a pending copy, else ~0u
     std::vector<std::uint32_t> stepData;      ///< per step: its data in `staged` (word index), else ~0u
     std::vector<std::vector<std::uint32_t>> meshFirst; ///< per mesh pass step, per draw: its first vertex index (indexed: the base vertex)
@@ -135,7 +136,7 @@ void WriteUploads(const HeapFrame& h, std::uint32_t* upload, std::vector<HeapCop
 /// Plan slot `slot` may be a native texture on this backend (TextureMode::Filtered, 8-bit, nativeTextures on).
 bool NativeTextureSlot(const HeapState& state, const Plan& plan, std::uint32_t slot);
 /// Bit i: program input i (s.inputs[i]) is a native texture - what the emitters sample with the hardware.
-std::uint32_t NativeInputMask(const HeapState& state, const Plan& plan, const Step& s, std::size_t inputs);
+std::uint32_t NativeInputMask(const HeapFrame& h, const Step& s, std::size_t inputs);
 /// For backends that send only `staged`: moves the bulk pieces into it (as `uploads`; heapBytes grows to match).
 void InlineBulk(HeapFrame& h);
 
