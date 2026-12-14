@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "macro/core/Log.hpp"
 #include <cstdio>
 #if defined(_WIN32)
@@ -11,6 +12,22 @@
 #endif
 
 namespace macro {
+
+std::string LinkPath(std::string_view path) {
+    const bool plain = std::all_of(path.begin(), path.end(), [](char c) { return c > ' ' && static_cast<unsigned char>(c) < 0x80; });
+    if (plain || path.empty()) { return std::string(path); }
+    std::string out = "file://";
+    const bool drive = path.size() >= 2 && path[1] == ':'; // C:\... -> file:///C:/...
+    if (drive || path.starts_with("\\")) { out += '/'; }
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    for (char ch : path) {
+        const auto c = static_cast<unsigned char>(ch);
+        if (c == '\\') { out += '/'; }
+        else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~' || c == '/' || c == ':') { out += char(c); }
+        else { out += '%', out += kHex[c >> 4], out += kHex[c & 15]; }
+    }
+    return out;
+}
 
 std::string_view ToString(LogLevel level) noexcept {
     switch (level) {

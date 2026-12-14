@@ -147,6 +147,14 @@ static void TestJson() {
 }
 
 // glTF: a hand-built file (data URI buffer): hierarchy, sparse accessor, skin, animation; the same as GLB.
+/// LinkPath: paths a terminal can click whole.
+static void TestLinkPath() {
+    CHECK(LinkPath("/home/a/b.png") == "/home/a/b.png");
+    CHECK(LinkPath("C:\\Program Files\\Game\\shot 1.png") == "file:///C:/Program%20Files/Game/shot%201.png");
+    CHECK(LinkPath("/Users/x/My Pictures/a.png") == "file:///Users/x/My%20Pictures/a.png");
+    CHECK(LinkPath("/m/Unicode\xe2\x9d\xa4.glb") == "file:///m/Unicode%E2%9D%A4.glb");
+}
+
 /// TAS scripts: parsing (relative ticks, quotes, errors) and playback (holds, taps, waits that stop script time).
 static void TestTas() {
     const char* text = "seed 9\n@2 hold move.x -0.5   # comment\n+3 tap jump\n+0 key Space tap\n+1 release move.x\n"
@@ -1101,6 +1109,7 @@ int main() {
     TestGltf();
     TestGltfExtensions();
     TestTas();
+    TestLinkPath();
     // ECS
     World world;
     Entity a = world.Create();

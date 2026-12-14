@@ -272,7 +272,7 @@ void RenderModule::SaveScreenshot(EngineContext& ctx) {
     if (ctx.files->Write(uri, m_shotPng.data(), m_shotPng.size())) {
         const std::string path = ctx.files->NativePath(uri);
         ctx.log->Info("Render", "Screenshot {}x{} saved to {} (encoded in {:.0f} ms off the main thread)", m_shotWidth, m_shotHeight,
-                      path.empty() ? uri.ToString() : path, m_shotEncodeMs);
+                      path.empty() ? uri.ToString() : LinkPath(path), m_shotEncodeMs);
     } else {
         ctx.log->Warn("Render", "Could not write {}", uri.ToString());
     }
@@ -497,7 +497,7 @@ void RenderModule::SaveRecording(EngineContext& ctx, const char* why, bool reque
                                      kBuildKind, why, info.empty() ? "" : " - ", info);
     if (ctx.files && ctx.files->WriteText(Uri(uri), ctx.profiler->ToJson(FrameProfiler::kFrames, title))) {
         const std::string path = ctx.files->NativePath(Uri(uri));
-        ctx.log->Info("Profiler", "Frame recording ({}) saved to {} - open it with tools/profiler/viewer.html", why, path.empty() ? uri : path);
+        ctx.log->Info("Profiler", "Frame recording ({}) saved to {} - open it with tools/profiler/viewer.html", why, path.empty() ? uri : LinkPath(path));
     } else {
         ctx.log->Warn("Profiler", "Could not save the frame recording to {}", uri);
     }

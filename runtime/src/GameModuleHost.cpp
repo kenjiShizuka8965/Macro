@@ -106,7 +106,7 @@ bool GameModuleHost::OpenAndStart(EngineContext& ctx, bool isReload) {
     auto getApi = reinterpret_cast<GetGameApiFn>(m_library.Symbol(kGameEntryPoint));
     const GameModuleApi* api = getApi ? getApi() : nullptr;
     if (!api || api->abiVersion != kGameAbiVersion) {
-        ctx.log->Error("Game", "'{}' is not a compatible MacroEngine game (missing {} or ABI mismatch)", m_sourcePath, kGameEntryPoint);
+        ctx.log->Error("Game", "{} is not a compatible MacroEngine game (missing {} or ABI mismatch)", LinkPath(m_sourcePath), kGameEntryPoint);
         m_library.Close();
         return false;
     }

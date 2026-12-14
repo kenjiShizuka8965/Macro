@@ -107,7 +107,8 @@ bool Engine::Initialize() {
                                                    portable ? m_config.gameDirectory + "/user" : std::string{});
     MountUserFolders(m_files, folders);
     if (const std::string saves = m_files.NativePath(Uri("save://")); !saves.empty()) { // the Web keeps them in browser storage
-        m_logger.Info("Engine", "User files{}: saves '{}', config '{}', logs '{}'", portable ? " (portable)" : "", saves, m_files.NativePath(Uri("config://")), m_files.NativePath(Uri("logs://")));
+        m_logger.Info("Engine", "User files{}: saves '{}', config '{}', logs '{}'", portable ? " (portable)" : "", LinkPath(saves),
+                      LinkPath(m_files.NativePath(Uri("config://"))), LinkPath(m_files.NativePath(Uri("logs://"))));
     }
     // Replays: playback restores the seed and the fixed rate the recording was made with.
     if (!m_config.playReplay.empty()) {

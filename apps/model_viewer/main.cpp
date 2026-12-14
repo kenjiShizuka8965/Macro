@@ -74,10 +74,10 @@ public:
             if (const Model3D* model = ctx.assets->State(m_model.id) == AssetState::Loaded ? ctx.assets->Get(m_model) : nullptr) {
                 std::size_t primitives = 0;
                 for (const auto& mesh : model->meshes) { primitives += mesh.size(); }
-                ctx.log->Info("Viewer", "loaded '{}': {} meshes ({} primitives), {} materials, {} textures, {} animations", m_file, model->meshes.size(), primitives,
+                ctx.log->Info("Viewer", "loaded {}: {} meshes ({} primitives), {} materials, {} textures, {} animations", LinkPath(m_file), model->meshes.size(), primitives,
                               model->materials.size(), model->textures.size(), model->data.animations.size());
             } else {
-                ctx.log->Error("Viewer", "could not load '{}'", m_file);
+                ctx.log->Error("Viewer", "could not load {}", LinkPath(m_file));
             }
         }
         m_assets = ctx.assets;

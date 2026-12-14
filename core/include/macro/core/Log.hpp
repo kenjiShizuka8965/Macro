@@ -14,6 +14,11 @@ enum class LogLevel : std::uint8_t { Trace, Debug, Info, Warning, Error, Fatal }
 
 std::string_view ToString(LogLevel level) noexcept;
 
+/// A file path for a log line that terminals can open with a click: as it is when it has no spaces or non-ASCII
+/// characters, else a file:// URI with %20 escapes and forward slashes (Windows terminals cut "C:\Program Files\x"
+/// at the space). Use it for every path the engine prints.
+std::string LinkPath(std::string_view nativePath);
+
 /// Output target for log messages (console, file, HTML, in-game overlay, ...).
 class ILogSink : public NonCopyable {
 public:
