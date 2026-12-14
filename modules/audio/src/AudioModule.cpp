@@ -60,12 +60,21 @@ private:
 
 class MusicClipLoader final : public IAssetLoader {
 public:
-    explicit MusicClipLoader(IAudioDevice& device) : m_device(device) {}
+    MusicClipLoader(IAudioDevice& device, ServiceRegistry* services) : m_device(device), m_services(services) {}
     TypeId AssetType() const override { return TypeIdOf<MusicClip>(); }
     std::string_view DebugName() const override { return "MusicClipLoader"; }
     std::vector<std::string> Extensions() const override { return {}; } // music is always requested explicitly by type
     std::shared_ptr<void> Load(const ByteBuffer& bytes, const Uri&) override {
-        auto track = m_device.CreateMusicTrack(bytes);
+        // Streamed through the media service when there is one (the system's codecs: AAC, Vorbis, ...), else the device's.
+        std::unique_ptr<IMusicTrack> track;
+        if (const IMediaCodecs* codecs = m_services ? m_services->Get<IMediaCodecs>() : nullptr) {
+            auto file = std::make_shared<const ByteBuffer>(bytes);
+            if (auto probe = codecs->OpenAudio(file)) {
+                const float seconds = probe->SampleRate() > 0 ? float(double(probe->Frames()) / probe->SampleRate()) : 0.0f;
+                track = m_device.CreateMusicStream([codecs, file] { return codecs->OpenAudio(file); }, seconds);
+            }
+        }
+        if (!track) { track = m_device.CreateMusicTrack(bytes); }
         if (!track) { return nullptr; }
         return std::make_shared<MusicClip>(MusicClip{std::shared_ptr<IMusicTrack>(std::move(track)), false});
     }
@@ -75,6 +84,7 @@ public:
 
 private:
     IAudioDevice& m_device;
+    ServiceRegistry* m_services = nullptr;
 };
 
 struct ListenerPose { Vec2 position{}; bool valid = false; };
@@ -138,7 +148,7 @@ bool AudioModule::Initialize(EngineContext& ctx) {
         }
     }
     ctx.assets->RegisterLoader(std::make_unique<SoundClipLoader>(*m_device, ctx.services));
-    ctx.assets->RegisterLoader(std::make_unique<MusicClipLoader>(*m_device));
+    ctx.assets->RegisterLoader(std::make_unique<MusicClipLoader>(*m_device, ctx.services));
 
     AssetManager* assets = ctx.assets;
     World* world = ctx.world;

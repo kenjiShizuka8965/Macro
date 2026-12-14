@@ -106,6 +106,79 @@ public:
     }
 };
 
+/// WAV / FLAC / MP3 decoded as read (miniaudio's ma_decoder over the bytes).
+class MiniaudioStream final : public IAudioStream {
+public:
+    static std::unique_ptr<IAudioStream> Open(std::shared_ptr<const ByteBuffer> file) {
+        auto s = std::unique_ptr<MiniaudioStream>(new MiniaudioStream());
+        s->m_file = std::move(file);
+        ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, 0);
+        if (!s->m_file || ma_decoder_init_memory(s->m_file->data(), s->m_file->size(), &cfg, &s->m_decoder) != MA_SUCCESS) { return nullptr; }
+        s->m_open = true;
+        if (s->m_decoder.outputChannels < 1 || s->m_decoder.outputChannels > 8 || s->m_decoder.outputSampleRate < 1) { return nullptr; }
+        ma_uint64 length = 0;
+        if (ma_decoder_get_length_in_pcm_frames(&s->m_decoder, &length) == MA_SUCCESS) { s->m_frames = length; }
+        return s;
+    }
+    ~MiniaudioStream() override { if (m_open) { ma_decoder_uninit(&m_decoder); } }
+    int SampleRate() const override { return int(m_decoder.outputSampleRate); }
+    int Channels() const override { return int(m_decoder.outputChannels); }
+    std::uint64_t Frames() const override { return m_frames; }
+    std::size_t Read(float* out, std::size_t frames) override {
+        ma_uint64 read = 0;
+        if (ma_decoder_read_pcm_frames(&m_decoder, out, frames, &read) != MA_SUCCESS) { return std::size_t(read); }
+        return std::size_t(read);
+    }
+    bool Seek(std::uint64_t frame) override { return ma_decoder_seek_to_pcm_frame(&m_decoder, frame) == MA_SUCCESS; }
+
+private:
+    MiniaudioStream() = default;
+    std::shared_ptr<const ByteBuffer> m_file;
+    ma_decoder m_decoder{};
+    bool m_open = false;
+    std::uint64_t m_frames = 0;
+};
+
+/// Ogg Vorbis decoded as read (stb_vorbis over the bytes).
+class VorbisStream final : public IAudioStream {
+public:
+    static std::unique_ptr<IAudioStream> Open(std::shared_ptr<const ByteBuffer> file) {
+        if (!file || file->size() > std::size_t(INT32_MAX)) { return nullptr; }
+        int err = 0;
+        stb_vorbis* v = stb_vorbis_open_memory(reinterpret_cast<const unsigned char*>(file->data()), int(file->size()), &err, nullptr);
+        if (!v) { return nullptr; }
+        auto s = std::unique_ptr<VorbisStream>(new VorbisStream());
+        s->m_file = std::move(file), s->m_v = v;
+        const stb_vorbis_info info = stb_vorbis_get_info(v);
+        s->m_rate = int(info.sample_rate), s->m_channels = info.channels;
+        s->m_frames = stb_vorbis_stream_length_in_samples(v);
+        if (s->m_channels < 1 || s->m_channels > 8 || s->m_rate < 1) { return nullptr; }
+        return s;
+    }
+    ~VorbisStream() override { if (m_v) { stb_vorbis_close(m_v); } }
+    int SampleRate() const override { return m_rate; }
+    int Channels() const override { return m_channels; }
+    std::uint64_t Frames() const override { return m_frames; }
+    std::size_t Read(float* out, std::size_t frames) override {
+        std::size_t done = 0;
+        while (done < frames) {
+            const int n = stb_vorbis_get_samples_float_interleaved(m_v, m_channels, out + done * std::size_t(m_channels),
+                                                                     int(std::min<std::size_t>(frames - done, 1u << 20) * std::size_t(m_channels)));
+            if (n <= 0) { break; }
+            done += std::size_t(n);
+        }
+        return done;
+    }
+    bool Seek(std::uint64_t frame) override { return stb_vorbis_seek(m_v, unsigned(frame)) != 0; }
+
+private:
+    VorbisStream() = default;
+    std::shared_ptr<const ByteBuffer> m_file;
+    stb_vorbis* m_v = nullptr;
+    int m_rate = 0, m_channels = 0;
+    std::uint64_t m_frames = 0;
+};
+
 /// miniaudio's decoders (dr_wav, dr_flac, dr_mp3 inside it): WAV, FLAC, MP3 -> float PCM at the file's own rate;
 /// stb_vorbis for Ogg Vorbis (Ogg Opus is not read).
 class MiniaudioCodecs final : public IMediaCodecs {
@@ -149,6 +222,13 @@ public:
     }
     ByteBuffer EncodeImage(const ImageRgba8&, std::string_view) const override { return {}; }
     std::vector<std::string> AudioFormats() const override { return {"wav", "flac", "mp3", "ogg"}; }
+
+    std::unique_ptr<IAudioStream> OpenAudio(std::shared_ptr<const ByteBuffer> file, std::string* error) const override {
+        const bool ogg = file && file->size() >= 4 && std::memcmp(file->data(), "OggS", 4) == 0;
+        auto s = ogg ? VorbisStream::Open(std::move(file)) : MiniaudioStream::Open(std::move(file));
+        if (!s && error) { *error = ogg ? "not an Ogg Vorbis stream (Ogg Opus is not supported)" : "not a WAV, FLAC or MP3 file"; }
+        return s;
+    }
 
     std::optional<AudioPcm> DecodeAudio(std::span<const std::byte> file, std::string* error, double maxSeconds) const override {
         auto fail = [&](const char* why) -> std::optional<AudioPcm> {
@@ -241,6 +321,19 @@ public:
         }
         if (error) { *error = last; }
         return std::nullopt;
+    }
+
+    std::unique_ptr<IAudioStream> OpenAudio(std::shared_ptr<const ByteBuffer> file, std::string* error) const override {
+        const std::string format = file ? SniffAudioFormat(*file) : std::string();
+        std::string last = format.empty() ? "unknown audio format" : "no decoder for ." + format + " on this system";
+        for (std::size_t k = 0; k < m_layers.size(); ++k) {
+            const auto& l = m_layers[format.empty() ? m_layers.size() - 1 - k : k];
+            const std::vector<std::string> formats = l->AudioFormats();
+            if (formats.empty() || (!format.empty() && std::find(formats.begin(), formats.end(), format) == formats.end())) { continue; }
+            if (auto s = l->OpenAudio(file, &last)) { return s; }
+        }
+        if (error) { *error = last; }
+        return nullptr;
     }
 
     std::optional<ByteBuffer> Decompress(std::span<const std::byte> data, std::string_view container, std::size_t maxSize, std::string* error) const override {

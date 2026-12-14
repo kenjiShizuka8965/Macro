@@ -36,6 +36,7 @@ public:
 class MaMusicTrack final : public IMusicTrack {
 public:
     ByteBuffer file;
+    std::function<std::unique_ptr<IAudioStream>()> open; ///< set: decoded by the media service's stream, not ma_decoder
     float duration = 0.0f;
     float DurationSeconds() const override { return duration; }
 };
@@ -210,6 +211,31 @@ struct StreamSource {
     static ma_result OnCursor(ma_data_source*, ma_uint64* c) { *c = 0; return MA_SUCCESS; }
     static ma_result OnLength(ma_data_source*, ma_uint64* l) { *l = 0; return MA_NOT_IMPLEMENTED; }
 };
+/// Music from an IAudioStream (the media service decodes; miniaudio resamples and mixes it).
+struct CodecSource {
+    ma_data_source_base base{};
+    std::unique_ptr<IAudioStream> stream;
+    static ma_result OnRead(ma_data_source* ds, void* out, ma_uint64 frameCount, ma_uint64* framesRead) {
+        auto* s = static_cast<CodecSource*>(ds);
+        const std::size_t got = s->stream->Read(static_cast<float*>(out), std::size_t(frameCount));
+        if (framesRead) { *framesRead = got; }
+        return got == 0 && frameCount > 0 ? MA_AT_END : MA_SUCCESS;
+    }
+    static ma_result OnSeek(ma_data_source* ds, ma_uint64 frame) { return static_cast<CodecSource*>(ds)->stream->Seek(frame) ? MA_SUCCESS : MA_ERROR; }
+    static ma_result OnFormat(ma_data_source* ds, ma_format* f, ma_uint32* ch, ma_uint32* rate, ma_channel*, size_t) {
+        auto* s = static_cast<CodecSource*>(ds);
+        *f = ma_format_f32, *ch = ma_uint32(s->stream->Channels()), *rate = ma_uint32(s->stream->SampleRate());
+        return MA_SUCCESS;
+    }
+    static ma_result OnCursor(ma_data_source*, ma_uint64* c) { *c = 0; return MA_NOT_IMPLEMENTED; }
+    static ma_result OnLength(ma_data_source* ds, ma_uint64* l) {
+        *l = static_cast<CodecSource*>(ds)->stream->Frames();
+        return *l ? MA_SUCCESS : MA_NOT_IMPLEMENTED;
+    }
+};
+const ma_data_source_vtable kCodecVTable = {CodecSource::OnRead, CodecSource::OnSeek, CodecSource::OnFormat, CodecSource::OnCursor,
+                                            CodecSource::OnLength, nullptr, 0};
+
 const ma_data_source_vtable kStreamVTable = {StreamSource::OnRead, StreamSource::OnSeek, StreamSource::OnFormat, StreamSource::OnCursor,
                                              StreamSource::OnLength, nullptr, 0};
 
@@ -394,6 +420,13 @@ public:
         track->duration = probe.outputSampleRate ? static_cast<float>(length) / static_cast<float>(probe.outputSampleRate) : 0.0f;
         ma_decoder_uninit(&probe);
         track->file = std::move(encoded);
+        return track;
+    }
+
+    std::unique_ptr<IMusicTrack> CreateMusicStream(std::function<std::unique_ptr<IAudioStream>()> open, float durationSeconds) override {
+        if (!open) { return nullptr; }
+        auto track = std::make_unique<MaMusicTrack>();
+        track->open = std::move(open), track->duration = durationSeconds;
         return track;
     }
 
@@ -590,10 +623,24 @@ public:
         StopMusicNow();
         auto& t = static_cast<MaMusicTrack&>(track);
         m_music = std::make_unique<MusicState>();
-        if (ma_decoder_init_memory(t.file.data(), t.file.size(), nullptr, &m_music->decoder) != MA_SUCCESS) { m_music.reset(); return; }
-        if (ma_sound_init_from_data_source(&m_engine, &m_music->decoder, MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_STREAM,
+        ma_data_source* source = nullptr;
+        if (t.open) { // the media service's stream
+            auto stream = t.open();
+            if (!stream || stream->Channels() < 1 || stream->SampleRate() < 1) { m_music.reset(); return; }
+            m_music->codec = std::make_unique<CodecSource>();
+            m_music->codec->stream = std::move(stream);
+            ma_data_source_config cfg = ma_data_source_config_init();
+            cfg.vtable = &kCodecVTable;
+            if (ma_data_source_init(&cfg, &m_music->codec->base) != MA_SUCCESS) { m_music.reset(); return; }
+            source = &m_music->codec->base;
+        } else {
+            if (ma_decoder_init_memory(t.file.data(), t.file.size(), nullptr, &m_music->decoder) != MA_SUCCESS) { m_music.reset(); return; }
+            m_music->hasDecoder = true;
+            source = &m_music->decoder;
+        }
+        if (ma_sound_init_from_data_source(&m_engine, source, MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_STREAM,
                                            Group(AudioBus::Music), &m_music->sound) != MA_SUCCESS) {
-            ma_decoder_uninit(&m_music->decoder);
+            ReleaseMusicSource();
             m_music.reset();
             return;
         }
@@ -631,9 +678,15 @@ public:
 private:
     struct MusicState {
         ma_decoder decoder{};
+        bool hasDecoder = false;
+        std::unique_ptr<CodecSource> codec; ///< or: an IAudioStream (CreateMusicStream)
         ma_sound sound{};
         bool stopping = false;
     };
+    void ReleaseMusicSource() {
+        if (m_music->hasDecoder) { ma_decoder_uninit(&m_music->decoder), m_music->hasDecoder = false; }
+        if (m_music->codec) { ma_data_source_uninit(&m_music->codec->base), m_music->codec.reset(); }
+    }
 
     ma_sound_group* Group(AudioBus bus) { return &m_groups[static_cast<std::size_t>(bus)]; }
     Voice& AcquireVoice() {
@@ -684,7 +737,7 @@ private:
     void StopMusicNow() {
         if (!m_music) { return; }
         ma_sound_uninit(&m_music->sound);
-        ma_decoder_uninit(&m_music->decoder);
+        ReleaseMusicSource();
         m_music.reset();
     }
 

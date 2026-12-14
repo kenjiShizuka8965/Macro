@@ -57,6 +57,7 @@ OSStatus ExtAudioFileGetProperty(ExtAudioFileRef, std::uint32_t, std::uint32_t*,
 OSStatus ExtAudioFileSetProperty(ExtAudioFileRef, std::uint32_t, std::uint32_t, const void*);
 OSStatus ExtAudioFileRead(ExtAudioFileRef, std::uint32_t*, AudioBufferList*);
 OSStatus ExtAudioFileDispose(ExtAudioFileRef);
+OSStatus ExtAudioFileSeek(ExtAudioFileRef, std::int64_t);
 }
 #elif defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -119,6 +120,8 @@ public:
 
     ByteBuffer EncodeImage(const ImageRgba8&, std::string_view) const override { return {}; }
 
+    std::unique_ptr<IAudioStream> OpenAudio(std::shared_ptr<const ByteBuffer> file, std::string* error) const override;
+
     // AudioToolbox: AAC / ALAC (.m4a, .mp4, .caf), AIFF, and the rest of what Core Audio reads (MP3, WAV, FLAC too:
     // the built-in layer keeps those, see AudioFormats).
     std::vector<std::string> AudioFormats() const override { return {"m4a", "aac", "caf", "aiff"}; }
@@ -172,6 +175,64 @@ public:
         return out;
     }
 };
+/// AudioToolbox decoding as read: ExtAudioFile over AudioFile callbacks on the bytes.
+class AppleAudioStream final : public IAudioStream {
+public:
+    static std::unique_ptr<IAudioStream> Open(std::shared_ptr<const ByteBuffer> file) {
+        auto s = std::unique_ptr<AppleAudioStream>(new AppleAudioStream());
+        s->m_file = std::move(file);
+        if (!s->m_file || s->m_file->empty() || AudioFileOpenWithCallbacks(s.get(), ReadProc, nullptr, SizeProc, nullptr, 0, &s->m_af) != 0) { return nullptr; }
+        if (ExtAudioFileWrapAudioFileID(s->m_af, 0, &s->m_ext) != 0) { return nullptr; }
+        constexpr std::uint32_t kFileDataFormat = 0x66666d74, kClientDataFormat = 0x63666d74, kFileLengthFrames = 0x2366726d; // 'ffmt' 'cfmt' '#frm'
+        AudioStreamBasicDescription in{};
+        std::uint32_t bytes = sizeof(in);
+        if (ExtAudioFileGetProperty(s->m_ext, kFileDataFormat, &bytes, &in) != 0 || in.mChannelsPerFrame < 1 || in.mChannelsPerFrame > 8 || in.mSampleRate < 1) { return nullptr; }
+        const std::uint32_t ch = in.mChannelsPerFrame;
+        AudioStreamBasicDescription f32{in.mSampleRate, 0x6c70636d, 1 | 8, 4 * ch, 1, 4 * ch, ch, 32, 0};
+        if (ExtAudioFileSetProperty(s->m_ext, kClientDataFormat, sizeof(f32), &f32) != 0) { return nullptr; }
+        s->m_rate = int(in.mSampleRate + 0.5), s->m_channels = int(ch);
+        std::int64_t frames = 0;
+        bytes = sizeof(frames);
+        if (ExtAudioFileGetProperty(s->m_ext, kFileLengthFrames, &bytes, &frames) == 0 && frames > 0) { s->m_frames = std::uint64_t(frames); }
+        return s;
+    }
+    ~AppleAudioStream() override {
+        if (m_ext) { ExtAudioFileDispose(m_ext); }
+        if (m_af) { AudioFileClose(m_af); }
+    }
+    int SampleRate() const override { return m_rate; }
+    int Channels() const override { return m_channels; }
+    std::uint64_t Frames() const override { return m_frames; }
+    std::size_t Read(float* out, std::size_t frames) override {
+        std::uint32_t n = std::uint32_t(std::min<std::size_t>(frames, 1u << 20));
+        AudioBufferList list{1, {{std::uint32_t(m_channels), n * 4u * std::uint32_t(m_channels), out}}};
+        if (ExtAudioFileRead(m_ext, &n, &list) != 0) { return 0; }
+        return n;
+    }
+    bool Seek(std::uint64_t frame) override { return ExtAudioFileSeek(m_ext, std::int64_t(frame)) == 0; }
+
+private:
+    AppleAudioStream() = default;
+    static OSStatus ReadProc(void* c, std::int64_t at, std::uint32_t n, void* out, std::uint32_t* got) {
+        const ByteBuffer& s = *static_cast<AppleAudioStream*>(c)->m_file;
+        const std::size_t from = std::size_t(std::max<std::int64_t>(at, 0)), count = from < s.size() ? std::min<std::size_t>(n, s.size() - from) : 0;
+        if (count) { std::memcpy(out, s.data() + from, count); }
+        *got = std::uint32_t(count);
+        return 0;
+    }
+    static std::int64_t SizeProc(void* c) { return std::int64_t(static_cast<AppleAudioStream*>(c)->m_file->size()); }
+    std::shared_ptr<const ByteBuffer> m_file;
+    AudioFileID m_af = nullptr;
+    ExtAudioFileRef m_ext = nullptr;
+    int m_rate = 0, m_channels = 0;
+    std::uint64_t m_frames = 0;
+};
+
+std::unique_ptr<IAudioStream> AppleImageCodecs::OpenAudio(std::shared_ptr<const ByteBuffer> file, std::string* error) const {
+    auto s = AppleAudioStream::Open(std::move(file));
+    if (!s && error) { *error = "AudioToolbox cannot open it"; }
+    return s;
+}
 #elif defined(_WIN32)
 class WicImageCodecs final : public IMediaCodecs {
 public:

@@ -18,6 +18,8 @@
 #include "macro/core/audio/Hrtf.hpp"
 #include "macro/core/audio/RingBuffer.hpp"
 #include "macro/core/FileSystem.hpp"
+#include "macro/core/media/IMediaCodecs.hpp" // IAudioStream
+#include <functional>
 
 namespace macro {
 
@@ -140,6 +142,12 @@ public:
     /// Offline devices (no hardware: tests, rendering a mix to a file) produce the mix here: interleaved stereo at
     /// the device's rate. False on devices that play to hardware.
     virtual bool RenderOffline(std::span<float> stereo) { (void)stereo; return false; }
+    /// Music decoded by `open` each time it plays (the media service's streams: IMediaCodecs::OpenAudio). Null on
+    /// devices without it (then CreateMusicTrack decodes the file itself).
+    virtual std::unique_ptr<IMusicTrack> CreateMusicStream(std::function<std::unique_ptr<IAudioStream>()> open, float durationSeconds) {
+        (void)open, (void)durationSeconds;
+        return nullptr;
+    }
 };
 
 std::unique_ptr<IAudioDevice> CreateDefaultAudioDevice();

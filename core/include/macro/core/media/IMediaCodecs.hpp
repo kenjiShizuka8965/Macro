@@ -7,6 +7,7 @@
 //   if (auto image = codecs->DecodeImage(bytes)) { ...image->width, image->rgba... }
 //   ByteBuffer png = codecs->EncodeImage(image, "png");
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -28,6 +29,21 @@ struct AudioPcm {
     int sampleRate = 0, channels = 0;
     std::vector<float> samples;
     std::size_t Frames() const { return channels > 0 ? samples.size() / std::size_t(channels) : 0; }
+};
+
+/// Audio decoded as it is read (music): float samples, interleaved, at the file's own rate. Not thread-safe: one
+/// reader (the audio thread) at a time.
+class IAudioStream {
+public:
+    virtual ~IAudioStream() = default;
+    virtual int SampleRate() const = 0;
+    virtual int Channels() const = 0;
+    /// Length in frames; 0 when unknown (some MP3s).
+    virtual std::uint64_t Frames() const = 0;
+    /// Up to `frames` frames into `out` (frames x channels floats). Returns the frames read; 0 = the end.
+    virtual std::size_t Read(float* out, std::size_t frames) = 0;
+    /// To a frame (0 = the start: looping). False when the stream cannot seek there.
+    virtual bool Seek(std::uint64_t frame) = 0;
 };
 
 class IMediaCodecs {
@@ -55,6 +71,13 @@ public:
         (void)file, (void)maxSeconds;
         if (error) { *error = "this media backend cannot decode audio"; }
         return std::nullopt;
+    }
+    /// An audio file decoded as it is read (music). The stream keeps `file` alive. Null (and `error`) when the file is
+    /// not one this backend reads. Default: unsupported.
+    virtual std::unique_ptr<IAudioStream> OpenAudio(std::shared_ptr<const ByteBuffer> file, std::string* error = nullptr) const {
+        (void)file;
+        if (error) { *error = "this media backend cannot stream audio"; }
+        return nullptr;
     }
 };
 

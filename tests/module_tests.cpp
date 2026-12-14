@@ -1090,6 +1090,39 @@ void TestSpatialAudio() {
     (void)ahead, (void)farLeft;
 }
 
+/// Music through the media service: IMediaCodecs::OpenAudio streams (read, seek), played by the offline device.
+void TestMusicStream() {
+    const auto codecs = CreateDefaultMediaCodecs();
+    // A 1 s 440 Hz mono 16-bit WAV at 22050 Hz.
+    auto wav = std::make_shared<ByteBuffer>();
+    auto put = [&](std::uint32_t v, int bytes) { for (int i = 0; i < bytes; ++i) { wav->push_back(std::byte((v >> (8 * i)) & 0xffu)); } };
+    auto tag = [&](const char* t) { for (int i = 0; i < 4; ++i) { wav->push_back(std::byte(t[i])); } };
+    const std::uint32_t n = 22050;
+    tag("RIFF"), put(36 + n * 2, 4), tag("WAVE"), tag("fmt "), put(16, 4), put(1, 2), put(1, 2), put(22050, 4), put(22050 * 2, 4), put(2, 2), put(16, 2);
+    tag("data"), put(n * 2, 4);
+    for (std::uint32_t i = 0; i < n; ++i) { put(std::uint16_t(std::int16_t(std::lround(16000.0 * std::sin(2 * dsp::kPi * 440.0 * i / 22050.0)))), 2); }
+    std::shared_ptr<const ByteBuffer> file = wav;
+    auto stream = codecs->OpenAudio(file);
+    CHECK(stream && stream->SampleRate() == 22050 && stream->Channels() == 1 && stream->Frames() == n);
+    if (!stream) { return; }
+    float a[64], b[64];
+    CHECK(stream->Read(a, 64) == 64 && stream->Seek(0) && stream->Read(b, 64) == 64 && std::memcmp(a, b, sizeof(a)) == 0);
+    auto device = CreateOfflineAudioDevice();
+    if (!device->Initialize()) { std::printf("music stream: offline device unavailable, skipped\n"); return; }
+    auto track = device->CreateMusicStream([&codecs, file] { return codecs->OpenAudio(file); }, 1.0f);
+    CHECK(track && std::fabs(track->DurationSeconds() - 1.0f) < 1e-6f);
+    if (!track) { return; }
+    device->PlayMusic(*track, 0.0f, true);
+    std::vector<float> buf(48000 * 2 * 3 / 2); // 1.5 s: past the end, looping
+    device->RenderOffline(buf);
+    double early = 0, late = 0;
+    for (std::size_t i = 0; i < 9600; ++i) { early += double(buf[i]) * buf[i]; }
+    for (std::size_t i = buf.size() - 9600; i < buf.size(); ++i) { late += double(buf[i]) * buf[i]; }
+    std::printf("music stream: rms %.3f at the start, %.3f after the loop\n", std::sqrt(early / 9600), std::sqrt(late / 9600));
+    CHECK(early > 9600 * 0.01 && late > 9600 * 0.01); // playing, and still playing after looping
+    device->StopMusic(0.0f);
+}
+
 /// The miniaudio backend offline: per-voice low-pass, binaural placement and bus effects change the mix as expected.
 void TestAudioDsp() {
     auto device = CreateOfflineAudioDevice();
@@ -1364,6 +1397,7 @@ int main() {
     TestSpz();
     TestAudioInput();
     TestAudioDsp();
+    TestMusicStream();
     TestSpatialAudio();
     TestVr();
     TestScene3D();
