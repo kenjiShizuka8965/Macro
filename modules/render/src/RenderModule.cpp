@@ -1,5 +1,6 @@
 #include "macro/render/RenderModule.hpp"
 #include "macro/core/Profiler.hpp"
+#include "macro/core/Settings.hpp"
 #include "macro/core/ThreadBudget.hpp"
 #include "macro/gfx/Frame.hpp" // EncodePng (screenshots)
 #include "macro/core/media/IMediaCodecs.hpp"
@@ -8,6 +9,7 @@
 #include "macro/core/Subtitles.hpp"
 #include <algorithm>
 #include <chrono>
+#include <thread>
 #include <climits>
 #include <cmath>
 #include <ctime>
@@ -128,6 +130,12 @@ Transform2D Interpolate(const WorldTransform& wt, float alpha) { return wt.Inter
 } // namespace
 
 bool RenderModule::Initialize(EngineContext& ctx) {
+    m_settings = ctx.settings;
+    if (ctx.settings) {
+        ctx.settings->Define({.key = "render.frame_pacing", .label = "Low-latency frame pacing", .category = "Display",
+                              .help = "With vsync: start each frame just in time for the display, so what you see is newer (less input lag)",
+                              .kind = SettingKind::Toggle, .defaultValue = 1});
+    }
     m_context = ctx.services->Get<IGraphicsContext>();
     const GraphicsApi api = m_context ? m_context->Api() : GraphicsApi::None;
     m_device = CreateRenderDevice(api);
@@ -340,6 +348,11 @@ void RenderModule::Submit(EngineContext& ctx) {
                 ctx.profiler->Add("latency: input -> present (ms)", FrameProfiler::Kind::Value, latency);
             }
         }
+        { // the present call started when the device stopped working: its own vsync waits (gfx) count as presenting
+            const double ret = std::chrono::duration<double>(t2.time_since_epoch()).count();
+            const double call = std::chrono::duration<double>(t1.time_since_epoch()).count() - waited / 1000.0;
+            Pace(ctx, call, ret);
+        }
     }
     if (const std::string error = m_device->TakeError(); !error.empty()) { ctx.log->Error("Render", "{}", error); }
 }
@@ -402,6 +415,25 @@ constexpr const char* kBuildKind = "DEBUG build (zig build -Doptimize=fast for r
 #endif
 
 /// The device's own timings (gfx: GPU per step, backend CPU) into the profiler; hitch recordings with --profile.
+/// Low-latency pacing (FramePacer.hpp): after a present that waited for vsync, sleep so the next frame polls input
+/// as late as still meets the next vsync. Sleeps coarsely to 2 ms before the target, then yields to it (Windows'
+/// default timer can overshoot a plain sleep by ~15 ms).
+void RenderModule::Pace(EngineContext& ctx, double presentCall, double presentReturn) {
+#if !MACRO_HAS_STD_THREADS
+    (void)ctx, (void)presentCall, (void)presentReturn; // the browser paces frames (requestAnimationFrame)
+#else
+    if (!m_settings || !m_settings->GetBool("render.frame_pacing")) { return; }
+    m_pacer.Record(m_recorded.inputSeconds, presentCall, presentReturn);
+    const double sleep = m_pacer.SleepSeconds();
+    if (sleep <= 0.0) { return; }
+    using clock = std::chrono::steady_clock;
+    const auto until = clock::now() + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(sleep));
+    if (sleep > 0.003) { std::this_thread::sleep_for(std::chrono::duration<double>(sleep - 0.002)); }
+    while (clock::now() < until) { std::this_thread::yield(); }
+    if (ctx.profiler) { ctx.profiler->Add("frame pacing: wait before input (ms)", FrameProfiler::Kind::Wait, sleep * 1000.0); }
+#endif
+}
+
 double RenderModule::ReportTimings(EngineContext& ctx) {
     if (!ctx.profiler) { m_device->TakeTimings(); return 0.0; }
     double waited = 0.0;

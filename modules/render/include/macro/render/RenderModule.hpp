@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <memory>
+#include "macro/core/FramePacer.hpp"
 #include "macro/core/Module.hpp"
 #include "macro/core/render/IRenderHooks.hpp"
 #include "macro/core/SpinLock.hpp"
@@ -83,6 +84,9 @@ private:
 #if MACRO_HAS_STD_THREADS
     std::thread m_shotThread;
 #endif
+    FramePacer m_pacer;            ///< low-latency vsync pacing (render.frame_pacing), main-thread path only
+    Settings* m_settings = nullptr;
+    void Pace(EngineContext& ctx, double presentCallSeconds, double presentReturnSeconds);
     double m_latencyMs = 0.0;          ///< input -> present of the frame the render thread finished last (m_mutex)
     double m_frameInputSeconds = 0.0;  ///< FrameTime::inputSeconds of the frame being recorded
     double m_executeMs = 0.0, m_presentMs = 0.0; ///< measured on whichever thread executes (guarded by m_mutex when threaded)

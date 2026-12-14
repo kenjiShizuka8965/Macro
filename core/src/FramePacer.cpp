@@ -22,6 +22,8 @@ void FramePacer::Record(double input, double call, double ret) {
     std::sort(iv.begin(), iv.begin() + std::ptrdiff_t(m_count));
     m_workP95 = std::max(w[(m_count * 95) / 100], work); // a slow frame counts at once
     m_refresh = iv[m_count / 2];                         // the median interval = the refresh period
+    // Only a display paces that regularly: a busy GPU or compositor also blocks Present, but at uneven intervals.
+    if (m_refresh <= 0.0 || iv[(m_count * 90) / 100] - iv[(m_count * 10) / 100] > 0.1 * m_refresh) { m_sleep = 0.0; return; }
     m_sleep = std::clamp(m_refresh - m_workP95 - margin, 0.0, m_refresh * 0.9);
 }
 

@@ -966,6 +966,15 @@ void TestFramePacer() {
     macro::FramePacer free;
     for (int f = 0; f < 100; ++f) { free.Record(f * 0.004, f * 0.004 + 0.003, f * 0.004 + 0.0031); }
     CHECK(free.SleepSeconds() == 0.0);
+    // Present blocks, but at uneven intervals (a busy GPU, not a display): never sleeps.
+    macro::FramePacer busy;
+    double t = 0.0;
+    for (int f = 0; f < 100; ++f) {
+        const double input = t, call = t + 0.003, ret = call + 0.002 + 0.004 * ((f * 7) % 5);
+        busy.Record(input, call, ret);
+        t = ret;
+    }
+    CHECK(busy.SleepSeconds() == 0.0);
 }
 
 void TestVecMath() {
