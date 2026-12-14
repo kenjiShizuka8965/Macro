@@ -8,4 +8,7 @@
 /* Ogg Vorbis (IMediaCodecs::DecodeAudio). Its header part is the top of the file (STB_VORBIS_HEADER_ONLY). */
 #define STB_VORBIS_NO_STDIO
 #define STB_VORBIS_NO_PUSHDATA_API
+#if defined(__wasm__) && !defined(alloca) /* wasi-libc has no alloca.h */
+#define alloca __builtin_alloca
+#endif
 #include "stb_vorbis.c"
