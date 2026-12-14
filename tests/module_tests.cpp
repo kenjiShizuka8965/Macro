@@ -177,7 +177,7 @@ static void TestMediaCodecs() {
     ImageRgba8 img;
     img.width = 5, img.height = 3;
     for (int i = 0; i < 15; ++i) { img.rgba.insert(img.rgba.end(), {std::uint8_t(i * 17), std::uint8_t(255 - i * 9), 40, std::uint8_t(200 + i)}); }
-    for (const char* fmt : {"png", "bmp", "tga"}) {
+    for (const char* fmt : {"png", "bmp", "tga", "qoi"}) {
         const ByteBuffer file = codecs->EncodeImage(img, fmt);
         const auto back = codecs->DecodeImage(file);
         CHECK(!file.empty() && back && back->width == 5 && back->height == 3 && back->rgba == img.rgba);

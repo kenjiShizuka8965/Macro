@@ -4,12 +4,15 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
 #include "PlatformCodecs.hpp"
 #include "miniaudio.h"     // decoders only (the library is built once, in the audio module's vendor lib)
 #include "stb_image.h"       // declarations only: the implementation is stb_media_impl.c
 #include "stb_image_write.h"
+#define QOI_NO_STDIO
+#include "qoi.h"           // declarations only: built in stb_media_impl.c
 #define STB_VORBIS_HEADER_ONLY
 #define STB_VORBIS_NO_STDIO
 #define STB_VORBIS_NO_PUSHDATA_API
@@ -22,7 +25,7 @@ namespace {
 /// JPEG (quality 90), BMP and TGA.
 class StbMediaCodecs final : public IMediaCodecs {
 public:
-    std::vector<std::string> ImageFormats() const override { return {"png", "jpg", "jpeg", "bmp", "tga", "gif", "psd", "hdr", "pic", "pnm", "ppm", "pgm"}; }
+    std::vector<std::string> ImageFormats() const override { return {"png", "jpg", "jpeg", "bmp", "tga", "gif", "psd", "hdr", "pic", "pnm", "ppm", "pgm", "qoi"}; }
 
     std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
         auto fail = [&](const char* why) -> std::optional<ImageRgba8> {
@@ -30,6 +33,17 @@ public:
             return std::nullopt;
         };
         if (file.empty() || file.size() > std::size_t(INT32_MAX)) { return fail("empty or too large"); }
+        if (file.size() >= 4 && std::memcmp(file.data(), "qoif", 4) == 0) { // QOI (qoi.h)
+            qoi_desc d{};
+            void* px = qoi_decode(file.data(), int(file.size()), &d, 4);
+            if (!px) { return fail("corrupt QOI image"); }
+            if (d.width == 0 || d.height == 0 || d.width > 16384 || d.height > 16384) { std::free(px); return fail("image larger than 16384 pixels"); }
+            ImageRgba8 out;
+            out.width = int(d.width), out.height = int(d.height);
+            out.rgba.assign(static_cast<std::uint8_t*>(px), static_cast<std::uint8_t*>(px) + std::size_t(d.width) * d.height * 4);
+            std::free(px);
+            return out;
+        }
         int w = 0, h = 0, n = 0;
         unsigned char* pixels = stbi_load_from_memory(reinterpret_cast<const unsigned char*>(file.data()), int(file.size()), &w, &h, &n, 4);
         if (!pixels) { return fail(stbi_failure_reason() ? stbi_failure_reason() : "cannot decode"); }
@@ -59,6 +73,15 @@ public:
         else if (format == "jpg" || format == "jpeg") { ok = stbi_write_jpg_to_func(sink, &out, w, h, 4, px, 90); }
         else if (format == "bmp") { ok = stbi_write_bmp_to_func(sink, &out, w, h, 4, px); }
         else if (format == "tga") { ok = stbi_write_tga_to_func(sink, &out, w, h, 4, px); }
+        else if (format == "qoi") {
+            const qoi_desc d{unsigned(w), unsigned(h), 4, QOI_SRGB};
+            int len = 0;
+            if (void* q = qoi_encode(px, &d, &len)) {
+                out.assign(static_cast<const std::byte*>(q), static_cast<const std::byte*>(q) + len);
+                std::free(q);
+                ok = 1;
+            }
+        }
         if (!ok) { out.clear(); }
         return out;
     }

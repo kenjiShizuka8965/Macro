@@ -79,7 +79,7 @@ std::optional<ImageRgba8> Fail(std::string* error, const char* why) {
 #if defined(__APPLE__)
 class AppleImageCodecs final : public IMediaCodecs {
 public:
-    std::vector<std::string> ImageFormats() const override { return {"webp", "heic", "heif", "avif", "jxl", "tiff", "tif", "jp2"}; }
+    std::vector<std::string> ImageFormats() const override { return {"webp", "heic", "heif", "avif", "jxl", "tiff", "tif", "jp2", "exr"}; }
 
     std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
         if (file.empty()) { return Fail(error, "empty"); }
@@ -321,6 +321,8 @@ std::string SniffImageFormat(std::span<const std::byte> file) {
     if (is(4, "jP  ") || (at(0) == 0xFF && at(1) == 0x4F && at(2) == 0xFF && at(3) == 0x51)) { return "jp2"; }
     if (is(0, "\xABKTX 20")) { return "ktx2"; }
     if (is(0, "8BPS")) { return "psd"; }
+    if (is(0, "qoif")) { return "qoi"; }
+    if (at(0) == 0x76 && at(1) == 0x2F && at(2) == 0x31 && at(3) == 0x01) { return "exr"; }
     if (is(0, "#?RADIANCE") || is(0, "#?RGBE")) { return "hdr"; }
     if (at(0) == 'P' && at(1) >= '1' && at(1) <= '6') { return "pnm"; }
     return {};
