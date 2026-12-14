@@ -184,7 +184,9 @@ struct Runner {
     }
 
     template <typename F>
-    static void Each(std::uint8_t mask, float* MACRO_RESTRICT o, F&& f) {
+    // Force-inlined (with its lambdas): a template called from EvalAvx2 is otherwise compiled once, for the baseline
+    // ISA, and the AVX2 copy ran its elementwise loops 4 wide (measured 14 Dec: 0 ymm instructions in Each).
+    MACRO_FORCE_INLINE static void Each(std::uint8_t mask, float* MACRO_RESTRICT o, F&& f) {
         for (std::uint32_t k = 0; k < 4; ++k) {
             if (mask & (1u << k)) { f(o + k * kLanes, k * kLanes); }
         }
@@ -208,7 +210,7 @@ struct Runner {
         const float* base = n.base != kNone ? regs + std::size_t(n.base) * kN : nullptr;
         const std::uint8_t m = n.mask;
 #define MACRO_ELEMENTWISE(expr)                                                                      \
-    Each(m, o, [&](float* MACRO_RESTRICT oc, std::uint32_t off) {                                    \
+    Each(m, o, [&](float* MACRO_RESTRICT oc, std::uint32_t off) MACRO_LAMBDA_INLINE {                \
         MACRO_VECTORIZE for (std::uint32_t l = 0; l < kLanes; ++l) { const std::uint32_t i = off + l; oc[l] = (expr); } \
     })
         switch (n.op) {
@@ -306,7 +308,7 @@ struct Runner {
                 }
                 break;
             case Op::Fwidth: // 2x2 quads: x neighbour = lane ^ 1 (same row), y neighbour = lane ^ columns (same column)
-                Each(m, o, [&](float* MACRO_RESTRICT oc, std::uint32_t off) {
+                Each(m, o, [&](float* MACRO_RESTRICT oc, std::uint32_t off) MACRO_LAMBDA_INLINE {
                     if (!laneX) {
                         std::fill_n(oc, kLanes, 0.0f);
                         return;

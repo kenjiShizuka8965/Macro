@@ -12,12 +12,15 @@
 #if defined(__clang__) || defined(__GNUC__)
 #define MACRO_RESTRICT __restrict
 #define MACRO_FORCE_INLINE inline __attribute__((always_inline))
+#define MACRO_LAMBDA_INLINE __attribute__((always_inline)) ///< after a lambda's parameter list: `[&](int x) MACRO_LAMBDA_INLINE {`
 #elif defined(_MSC_VER)
 #define MACRO_RESTRICT __restrict
 #define MACRO_FORCE_INLINE __forceinline
+#define MACRO_LAMBDA_INLINE
 #else
 #define MACRO_RESTRICT
 #define MACRO_FORCE_INLINE inline
+#define MACRO_LAMBDA_INLINE
 #endif
 
 #if defined(MACRO_SIMD_DISABLE) // -DMACRO_SIMD_DISABLE: scalar reference build (for comparisons)
