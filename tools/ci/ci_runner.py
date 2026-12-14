@@ -188,7 +188,11 @@ USAGE = [
     ("helmet-gfx", "model_viewer", ["{m}/DamagedHelmet/glTF-Binary/DamagedHelmet.glb", "--renderer", "gfx"], 600),
     ("sponza-gl", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gl"], 300),
     ("sponza-gfx", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx"], 300),
-    ("sponza-gfx-tex512", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_TEXTURE_MAX=512"], 300), # experiment: texture size vs GPU time
+    # experiments (14 Dec): what makes gfx's lit pass slow - each removes one part of the lit program
+    ("sponza-gfx-notex", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=notex"], 300),
+    ("sponza-gfx-noshadow", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=noshadow"], 300),
+    ("sponza-gfx-nolights", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=nolights"], 300),
+    ("sponza-gfx-flat", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "env:MACRO_GFX_LIT_EXPERIMENT=flat"], 300),
     ("morph-gfx", "model_viewer", ["{m}/MorphPrimitivesTest/glTF-Binary/MorphPrimitivesTest.glb", "--renderer", "gfx"], 300),
     ("utf8-name-gl", "model_viewer", ["{m}/Unicode❤♻Test/glTF-Binary/Unicode❤♻Test.glb", "--renderer", "gl"], 120),
     ("ui-gl", "ui_demo", ["--renderer", "gl"], 300),
