@@ -149,14 +149,16 @@ struct Loader {
         count = a["count"].Unsigned();
         const bool normalized = a["normalized"].Bool();
         if (!components || !size) { return Fail("accessor " + std::to_string(index) + ": unknown type"); }
-        if (count > (1u << 28)) { return Fail("accessor " + std::to_string(index) + ": too many elements"); }
+        if (count > (1u << 28) || std::uint64_t(count) * std::uint64_t(components) > (1u << 28)) { return Fail("accessor " + std::to_string(index) + ": too many elements"); }
         out.assign(count * std::size_t(components), 0.0f);
         if (exactInts) { exactInts->assign(count * std::size_t(components), 0); }
         auto readInto = [&](std::span<const std::byte> data, std::size_t stride, std::size_t offset, std::size_t n, auto&& place) -> bool {
             // Matrices of 1- and 2-byte components pad each column to 4 bytes (spec 3.6.2.4); not supported: rare.
             const std::size_t element = size * std::size_t(components);
             if (!stride) { stride = element; }
-            if (n && offset + (n - 1) * stride + element > data.size()) { return Fail("accessor " + std::to_string(index) + " reads past its view"); }
+            // 64-bit and a stride cap (spec: <= 252) so a hostile file cannot wrap the bound (size_t is 32-bit on the web).
+            if (stride > 256 || offset > data.size()) { return Fail("accessor " + std::to_string(index) + ": bad stride or offset"); }
+            if (n && std::uint64_t(offset) + std::uint64_t(n - 1) * stride + element > data.size()) { return Fail("accessor " + std::to_string(index) + " reads past its view"); }
             for (std::size_t i = 0; i < n; ++i) {
                 const std::byte* p = data.data() + offset + i * stride;
                 for (int c = 0; c < components; ++c) { place(i, c, p + std::size_t(c) * size); }
@@ -186,9 +188,10 @@ struct Loader {
             const auto idxView = View(idx["bufferView"].Int(-1));
             const auto valView = View(val["bufferView"].Int(-1));
             if (!error.empty()) { return false; }
+            if (n > count) { return Fail("accessor " + std::to_string(index) + ": more sparse values than elements"); }
             std::vector<std::uint32_t> targets(n);
             const std::size_t idxSize = ComponentSize(idxType), idxOffset = idx["byteOffset"].Unsigned();
-            if (!idxSize || idxOffset + n * idxSize > idxView.size()) { return Fail("accessor " + std::to_string(index) + ": bad sparse indices"); }
+            if (!idxSize || std::uint64_t(idxOffset) + std::uint64_t(n) * idxSize > idxView.size()) { return Fail("accessor " + std::to_string(index) + ": bad sparse indices"); }
             for (std::size_t i = 0; i < n; ++i) {
                 std::uint32_t v = 0;
                 std::memcpy(&v, idxView.data() + idxOffset + i * idxSize, idxSize);

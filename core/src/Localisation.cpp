@@ -142,6 +142,7 @@ private:
     std::vector<std::string>& errors;
 
     int Line(std::size_t at) const { return 1 + int(std::count(s.begin(), s.begin() + std::ptrdiff_t(std::min(at, s.size())), '\n')); }
+    int m_depth = 0;
     void Error(const std::string& what) { errors.push_back("line " + std::to_string(Line(p)) + ": " + what); }
     void SkipLine() {
         while (p < s.size() && s[p] != '\n') { ++p; }
@@ -242,6 +243,14 @@ private:
     }
 
     bool ParsePlaceable(Expr& out) { // at '{'
+        // Every recursion (patterns, selectors, arguments) passes through here: cap the nesting so a hostile
+        // .ftl cannot overflow the stack (the evaluator is capped separately).
+        struct Depth {
+            int& d;
+            explicit Depth(int& v) : d(++v) {}
+            ~Depth() { --d; }
+        } depth(m_depth);
+        if (m_depth > 32) { Error("placeables nested too deeply"); return false; }
         ++p;
         Blank();
         Expr inner;

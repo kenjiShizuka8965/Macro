@@ -9,9 +9,17 @@
 
 namespace macro::dsp {
 
+namespace {
+std::size_t PowerOfTwo(std::size_t n) { // the FFT is radix-2: blocks are rounded up (192 -> 256)
+    std::size_t p = 16;
+    while (p < n && p < 8192) { p <<= 1; }
+    return p;
+}
+} // namespace
+
 PartitionedConvolver::PartitionedConvolver(std::size_t blockSize, std::size_t maxIrLength, std::size_t outputs)
-    : m_block(blockSize), m_fftSize(blockSize * 2), m_parts(std::max<std::size_t>(1, (maxIrLength + blockSize - 1) / blockSize)),
-      m_outputs(outputs), m_fft(blockSize * 2) {
+    : m_block(PowerOfTwo(blockSize)), m_fftSize(PowerOfTwo(blockSize) * 2), m_parts(std::max<std::size_t>(1, (maxIrLength + PowerOfTwo(blockSize) - 1) / PowerOfTwo(blockSize))),
+      m_outputs(std::max<std::size_t>(outputs, 1)), m_fft(PowerOfTwo(blockSize) * 2) {
     const std::size_t spectra = m_parts * m_fftSize;
     m_fdlRe.assign(spectra, 0), m_fdlIm.assign(spectra, 0);
     for (int s = 0; s < 2; ++s) { m_filtRe[s].assign(spectra * outputs, 0), m_filtIm[s].assign(spectra * outputs, 0); }
@@ -123,12 +131,14 @@ bool HrirSet::Parse(std::span<const std::byte> b, std::string* error) {
     std::size_t at = 8;
     std::uint32_t rate = 0, count = 0, len = 0;
     Read(b, at, rate), Read(b, at, count), Read(b, at, len);
-    if (rate == 0 || count == 0 || len == 0 || len > 65536 || count > 100000) { return fail("bad .hrir header"); }
-    if (b.size() - at != std::size_t(count) * (2 + 2 * std::size_t(len)) * 4) { return fail(".hrir size does not match its header"); }
+    // 64-bit maths and a total cap: a hostile header must not wrap size_t (wasm32) into a small, "matching" size.
+    if (rate == 0 || rate > 384000 || count == 0 || len == 0 || len > 65536 || count > 100000) { return fail("bad .hrir header"); }
+    if (std::uint64_t(count) * len > (std::uint64_t(1) << 24)) { return fail(".hrir too large (count x length > 16 M samples)"); }
+    if (std::uint64_t(b.size() - at) != std::uint64_t(count) * (2 + 2 * std::uint64_t(len)) * 4) { return fail(".hrir size does not match its header"); }
     sampleRate = float(rate), length = len;
     azimuth.resize(count), elevation.resize(count), left.resize(std::size_t(count) * len), right.resize(std::size_t(count) * len);
     for (std::size_t i = 0; i < count; ++i) {
-        Read(b, at, azimuth[i]), Read(b, at, elevation[i]);
+        if (!Read(b, at, azimuth[i]) || !Read(b, at, elevation[i]) || at + std::size_t(len) * 8 > b.size()) { return fail(".hrir truncated"); }
         std::memcpy(&left[i * len], b.data() + at, len * 4), at += len * 4;
         std::memcpy(&right[i * len], b.data() + at, len * 4), at += len * 4;
     }

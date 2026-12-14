@@ -229,7 +229,7 @@ void GfxScene3D::UpdateVertices(std::uint32_t id, std::span<const Vertex3D> vert
 void GfxScene3D::DestroyMesh(std::uint32_t id) { m_meshes.erase(id); }
 
 std::span<const float> GfxScene3D::Vertices(const Mesh& mesh, const Draw3D& draw, const View3D& view) {
-    if (!mesh.skinned || draw.jointCount == 0) { return mesh.vertices; }
+    if (!mesh.skinned || draw.jointCount == 0 || std::size_t(draw.firstJoint) + draw.jointCount > view.joints.size()) { return mesh.vertices; }
     // The shadow and lit passes draw the same skinned mesh: skin it once per frame.
     for (const Skinned& s : m_skinned) {
         if (s.mesh == &mesh && s.joints == view.joints.data() + draw.firstJoint) { return m_frameVertices[s.slot]; }

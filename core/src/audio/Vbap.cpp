@@ -51,6 +51,7 @@ void VbapGains(const SpeakerLayout& layout, float azimuth, float elevation, std:
             const float ax = std::sin(a0), ay = std::cos(a0), bx = std::sin(a0 + span), by = std::cos(a0 + span);
             const float px = std::sin(az), py = std::cos(az);
             const float det = ax * by - bx * ay;
+            if (std::fabs(det) < 1e-6f) { g[a] = g[b] = 0.70710678f; break; } // coincident speakers: share equally
             const float ga = (px * by - bx * py) / det, gb = (ax * py - px * ay) / det;
             g[a] = std::max(ga, 0.0f), g[b] = std::max(gb, 0.0f);
             break;

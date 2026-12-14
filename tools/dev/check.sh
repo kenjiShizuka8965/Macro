@@ -20,7 +20,7 @@ for s in $steps; do case $s in
   web)   run web bash -c "cd '$GAME' && zig build web -Doptimize=fast" ;;
   cmake) run cmake bash -c "python3 tools/dev/gen_cmake.py && cmake -S . -B /tmp/build-cmake -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ >/dev/null && ninja -C /tmp/build-cmake && cd /tmp/build-cmake && ctest --output-on-failure" ;;
   game)  run game bash -c "cd '$GAME' && zig build -Doptimize=fast --prefix /tmp/fast" ;;
-  smoke) (pgrep -f "http.server 8124" >/dev/null || (cd "$GAME/zig-out/web" && nohup python3 -m http.server 8124 >/dev/null 2>&1 &)); sleep 1
+  smoke) (pgrep -f "http.server 8124" >/dev/null || (cd "$GAME/zig-out/web" && nohup python3 -m http.server 8124 --bind 127.0.0.1 >/dev/null 2>&1 &)); sleep 1
          n=$(timeout 150 python3 tools/web/web_touch_smoke.py http://localhost:8124/ 250 300 350 400 2>&1 | tee /tmp/check-smoke.log | grep -c "Race built")
          [ "$n" = 2 ] && echo "ok   smoke" || { echo "FAIL smoke (Race built x$n)"; grep -iE "error|missing" /tmp/check-smoke.log | head -5; } ;;
 esac; done

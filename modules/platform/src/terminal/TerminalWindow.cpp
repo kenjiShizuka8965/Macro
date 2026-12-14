@@ -199,7 +199,11 @@ public:
         std::lock_guard lock(m_mutex);
         return {float(m_width), float(m_height)};
     }
-    void SetTitle(const std::string& title) override { Send("\x1b]2;" + title + "\x07"); }
+    void SetTitle(const std::string& title) override { // control bytes would end the OSC and start new sequences
+        std::string safe;
+        for (char c : title) { safe += (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) ? ' ' : c; }
+        Send("\x1b]2;" + safe + "\x07");
+    }
     void SetFullscreen(bool) override {}
     bool IsFullscreen() const override { return true; }
     void SetCursorVisible(bool) override {}

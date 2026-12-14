@@ -296,12 +296,13 @@ void GLScene3D::CreateMesh(std::uint32_t id, const MeshData& data) {
     for (GLuint a = 0; a < 7; ++a) { EnableVertexAttribArray(a); }
     BindVertexArray(0);
     m.indices = GLsizei(data.indices.size());
+    m.vertexCount = data.vertices.size();
     m_meshes[id] = m;
 }
 
 void GLScene3D::UpdateVertices(std::uint32_t id, std::span<const Vertex3D> vertices) {
     const auto it = m_meshes.find(id);
-    if (it == m_meshes.end()) { return; }
+    if (it == m_meshes.end() || vertices.size() > it->second.vertexCount) { return; } // same count only (indices unchanged)
     BindBuffer(ARRAY_BUFFER, it->second.vbo);
     BufferSubData(ARRAY_BUFFER, 0, GLsizeiptr(vertices.size() * sizeof(Vertex3D)), vertices.data());
     BindBuffer(ARRAY_BUFFER, 0);
@@ -366,7 +367,8 @@ void GLScene3D::DrawMesh(const Program& p, const Draw3D& d, const View3D& view, 
     if (d.jointCount > 0) {
         // Rows 0-2 of each joint matrix (the last row is 0 0 0 1).
         float rows[64 * 12];
-        const std::uint32_t n = std::min<std::uint32_t>(d.jointCount, 64);
+        const std::uint32_t available = d.firstJoint < view.joints.size() ? std::uint32_t(view.joints.size() - d.firstJoint) : 0u;
+        const std::uint32_t n = std::min<std::uint32_t>({d.jointCount, 64u, available});
         for (std::uint32_t j = 0; j < n; ++j) {
             const Mat4& m = view.joints[d.firstJoint + j];
             for (int r = 0; r < 3; ++r) {

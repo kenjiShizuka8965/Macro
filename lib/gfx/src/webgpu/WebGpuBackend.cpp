@@ -231,7 +231,8 @@ private:
         if (n < 2 || m_frameNo - words[0] > kNameFrames) { return; } // nothing new, or older than the names kept
         if (!m_reportedTimings) { m_reportedTimings = true, std::fprintf(stderr, "[gfx] WebGPU GPU timestamps: on (%u passes per frame)\n", words[1]); }
         const auto& names = m_passNames[words[0] % kNameFrames];
-        for (std::uint32_t k = 0; k < words[1]; ++k) {
+        const std::uint32_t passes = std::min<std::uint32_t>(words[1], std::uint32_t(std::min(n, int(std::size(words))) - 2) / 2); // trust neither count blindly
+        for (std::uint32_t k = 0; k < passes; ++k) {
             const std::uint32_t at = words[2 + k * 2];
             float ms = 0.0f;
             std::memcpy(&ms, &words[3 + k * 2], 4);

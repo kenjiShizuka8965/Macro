@@ -31,7 +31,7 @@ bool Replay::StartPlayback(const std::string& path, std::uint64_t& seed, double&
     char magic[8] = {};
     std::uint32_t version = 0;
     if (std::fread(magic, 1, 8, m_file) != 8 || std::memcmp(magic, kMagic, 8) != 0 || !Get(m_file, version) || version != kVersion || !Get(m_file, seed) ||
-        !Get(m_file, fixedHz)) {
+        !Get(m_file, fixedHz) || !(fixedHz >= 1.0 && fixedHz <= 1000.0)) { // also rejects NaN
         m_error = path + " is not a MacroEngine replay (or a different version)";
         std::fclose(m_file), m_file = nullptr;
         return false;
@@ -52,6 +52,7 @@ bool Replay::BeginFrame() {
     if (m_mode != Mode::Play) { return true; }
     std::uint32_t count = 0;
     if (!Get(m_file, count)) { return false; } // end of the recording
+    if (count > 4096) { m_error = "corrupt replay (chunk count)"; return false; }
     for (std::uint32_t i = 0; i < count; ++i) {
         Chunk c;
         std::uint32_t size = 0;

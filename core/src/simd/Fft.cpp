@@ -8,6 +8,7 @@
 namespace macro::simd {
 
 Fft::Fft(std::size_t n) : m_n(n) {
+    if (n < 2 || (n & (n - 1)) != 0 || n > (std::size_t(1) << 24)) { m_n = 0; return; } // radix-2 only: Forward/Inverse do nothing
     std::size_t bits = 0;
     while ((std::size_t(1) << bits) < n) { ++bits; }
     for (std::uint32_t i = 0; i < n; ++i) {
@@ -25,6 +26,7 @@ Fft::Fft(std::size_t n) : m_n(n) {
 }
 
 void Fft::Forward(float* re, float* im) const {
+    if (m_n == 0) { return; }
     for (std::size_t s = 0; s < m_swap.size(); s += 2) {
         std::swap(re[m_swap[s]], re[m_swap[s + 1]]);
         std::swap(im[m_swap[s]], im[m_swap[s + 1]]);
@@ -53,6 +55,7 @@ void Fft::Forward(float* re, float* im) const {
 }
 
 void Fft::Inverse(float* re, float* im) const {
+    if (m_n == 0) { return; }
     Forward(im, re); // swapping real and imaginary parts conjugates in and out: the inverse transform, unscaled
     const F32x4 scale(1.0f / float(m_n));
     std::size_t i = 0;

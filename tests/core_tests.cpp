@@ -781,6 +781,21 @@ void TestConvolver() {
     std::string err;
     CHECK(back.Parse(bytes, &err) && back.Count() == set.Count() && back.left == set.left && back.azimuth == set.azimuth);
     CHECK(!back.Parse(std::span<const std::byte>(bytes.data(), bytes.size() - 4), &err));
+    { // audit F-001: a header whose sizes wrap 32-bit size_t (count = len = 65536) with an 8-byte payload
+        std::vector<std::byte> evil(bytes.begin(), bytes.begin() + 8);
+        const std::uint32_t hdr[3] = {48000, 65536, 65536};
+        const auto* h = reinterpret_cast<const std::byte*>(hdr);
+        evil.insert(evil.end(), h, h + 12), evil.resize(evil.size() + 8);
+        CHECK(!back.Parse(evil, &err));
+    }
+    { // audit F-005: non-power-of-two FFT sizes are refused (no out-of-range swaps); convolver blocks round up
+        macro::simd::Fft bad(192);
+        std::vector<float> re(192, 1.0f), im(192, 0.0f);
+        bad.Forward(re.data(), im.data());
+        CHECK(bad.Size() == 0 && re[0] == 1.0f);
+        macro::dsp::PartitionedConvolver odd(192, 300, 1);
+        CHECK(odd.BlockSize() == 256);
+    }
     const std::size_t right = set.Nearest(1.5708f, 0.0f);
     CHECK(std::fabs(set.azimuth[right] - 1.5708f) < 0.01f && std::fabs(set.elevation[right]) < 0.01f);
     macro::dsp::HrtfBinaural pan;

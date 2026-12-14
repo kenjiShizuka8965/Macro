@@ -24,6 +24,7 @@
 namespace macro::gfx {
 
 inline std::uint32_t HeapWordsPerPixel(Format f) { return f == Format::RGBA8 ? 1u : f == Format::RGBA16F ? 2u : 4u; }
+/// Images are at most 16384 x 16384 (Renderer::EndFrame refuses bigger ones), so this fits 32 bits.
 inline std::uint32_t ImageWords(const ImageDesc& d) { return d.width * d.height * HeapWordsPerPixel(d.format); }
 inline std::uint32_t Align4(std::uint32_t words) { return (words + 3u) & ~3u; } // 16 bytes: RGBA32F texels need it
 

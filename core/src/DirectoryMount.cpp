@@ -61,10 +61,14 @@ std::optional<ByteBuffer> DirectoryMount::Read(std::string_view path) const {
     const std::string native = NativePath(path);
     std::error_code ec;
     if (!fs::is_regular_file(native, ec)) { return std::nullopt; } // directories open "successfully" on POSIX
-    const auto size = fs::file_size(native, ec);
-    if (ec) { return std::nullopt; }
     const FilePtr file = OpenFile(native, "rb");
     if (!file) { return std::nullopt; }
+    // The size comes from the open file itself (not a second lookup by name that could see another file), and is
+    // capped: one asset never needs more than 1 GiB (256 MiB on 32-bit / web), a bigger "file" is refused.
+    constexpr long long kMaxBytes = sizeof(void*) >= 8 ? (1ll << 30) : (1ll << 28);
+    if (std::fseek(file.get(), 0, SEEK_END) != 0) { return std::nullopt; }
+    const long long size = static_cast<long long>(std::ftell(file.get()));
+    if (size < 0 || size > kMaxBytes || std::fseek(file.get(), 0, SEEK_SET) != 0) { return std::nullopt; }
     ByteBuffer data(static_cast<std::size_t>(size));
     if (size > 0 && std::fread(data.data(), 1, data.size(), file.get()) != data.size()) { return std::nullopt; }
     return data;

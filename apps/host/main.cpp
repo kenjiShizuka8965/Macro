@@ -11,6 +11,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+#include <cstdint>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include "macro/audio/AudioModule.hpp"
@@ -25,6 +35,30 @@
 
 using namespace macro;
 
+namespace {
+/// This program's own file, from the OS (argv[0] only as a last resort).
+std::filesystem::path ExecutablePath(const char* argv0) {
+    std::error_code ec;
+#if defined(_WIN32)
+    wchar_t buffer[32768];
+    const DWORD n = GetModuleFileNameW(nullptr, buffer, DWORD(std::size(buffer)));
+    if (n > 0 && n < std::size(buffer)) { return std::filesystem::path(std::wstring(buffer, n)); }
+#elif defined(__APPLE__)
+    char buffer[4096];
+    std::uint32_t size = sizeof(buffer);
+    if (_NSGetExecutablePath(buffer, &size) == 0) {
+        const auto self = std::filesystem::canonical(buffer, ec);
+        if (!ec) { return self; }
+    }
+#elif defined(__linux__)
+    const auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (!ec) { return self; }
+#endif
+    const auto fallback = std::filesystem::canonical(argv0 ? argv0 : "", ec);
+    return ec ? std::filesystem::path(argv0 ? argv0 : "") : fallback;
+}
+} // namespace
+
 int main(int argc, char** argv) {
 #if defined(_MSC_VER) && defined(_DEBUG)
     // Visual Studio Debug builds: the debug CRT lists every block still allocated at exit in the Output window
@@ -37,7 +71,8 @@ int main(int argc, char** argv) {
     // (double-click, a shortcut). --dir overrides.
     {
         std::error_code ec;
-        const std::filesystem::path exeDir = std::filesystem::path(argv[0]).parent_path();
+        // The real executable (not argv[0], which the launcher chooses): game modules are loaded from here.
+        const std::filesystem::path exeDir = ExecutablePath(argv[0]).parent_path();
         if (!exeDir.empty() && std::filesystem::exists(exeDir, ec)) { config.gameDirectory = exeDir.string(); }
     }
     const CommandLineResult cli = ParseCommandLine(argc, argv, config);

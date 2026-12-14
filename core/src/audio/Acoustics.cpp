@@ -12,6 +12,7 @@ std::uint16_t AcousticScene::AddMaterial(const AcousticMaterial& m) {
 
 void AcousticScene::AddMesh(std::span<const Vec3> p, std::span<const std::uint32_t> idx, std::uint16_t material) {
     for (std::size_t i = 0; i + 2 < idx.size(); i += 3) {
+        if (idx[i] >= p.size() || idx[i + 1] >= p.size() || idx[i + 2] >= p.size()) { continue; } // bad index: skip the triangle
         const Vec3 a = p[idx[i]], b = p[idx[i + 1]], c = p[idx[i + 2]];
         const Vec3 n = Cross(b - a, c - a);
         if (n.LengthSquared() < 1e-12f) { continue; } // degenerate

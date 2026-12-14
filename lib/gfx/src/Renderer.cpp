@@ -113,6 +113,15 @@ FrameBuilder& Renderer::BeginFrame() {
 
 FrameStats Renderer::EndFrame() {
     FrameStats stats;
+    // Images up to 16384 x 16384: the heap layout counts words in 32 bits (16384^2 x 4 words fits); a bigger image
+    // would wrap the layout and make the GPU write past its heap - refuse the frame instead (audit F-007).
+    for (const FrameNode& n : m->frame.Nodes()) {
+        if (n.desc.width > 16384 || n.desc.height > 16384) {
+            std::fprintf(stderr, "[gfx] frame skipped: an image of %u x %u is larger than 16384 x 16384\n", n.desc.width, n.desc.height);
+            stats.skipped = true;
+            return stats;
+        }
+    }
     const auto t0 = std::chrono::steady_clock::now();
     const std::uint64_t shape = FrameShape(m->frame);
     const double shapeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

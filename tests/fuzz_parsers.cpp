@@ -5,6 +5,8 @@
 #include "macro/core/FileSystem.hpp"
 #include "macro/core/Gltf.hpp"
 #include "macro/core/Json.hpp"
+#include "macro/core/Localisation.hpp"
+#include "macro/core/audio/Hrtf.hpp"
 #include "macro/core/Profiler.hpp"
 #include "macro/core/ThreadBudget.hpp"
 #include "macro/core/input/ActionMap.hpp"
@@ -20,6 +22,8 @@ int main() {
         "frame = 16.7\npeak cpu = 3 # x\nasset .png = 4 MB\n",
         R"({"root":"m","rootMotion":"Hips","params":{"s":1,"b":true},"nodes":{"m":{"base":{"states":[{"name":"A","node":{"blend1d":"s","points":[[0,{"clip":"Idle"}],[1,"w"]]}},{"name":"B","node":"w"}],"transitions":[{"from":"any","to":"B","when":["s > 1","!b","trigger t"],"exitTime":0.5}]},"layers":[{"node":"w","mask":"Hips","additive":true,"reference":"Idle"}]},"w":{"blend2d":["x","y"],"points":[[0,0,{"clip":"Idle"}]]}}})",
         std::string("ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nend_header\n\0\0\x80?\0\0\0@\0\0@@\xff", 147),
+        "hello = Hi { $name }!\nsel = { $n ->\n [one] one { NUMBER($n) }\n *[other] { $n } { -brand }\n}\n-brand = X\n",
+        std::string("MHRIR1\0\0\x80\xbb\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\x80?\0\0\0\0\0\0\x80?\0\0\0\0", 44),
         std::string("NGSP\3\0\0\0\1\0\0\0\1\x0c\0\0\0\x10\0\0\x20\0\0\x30\0\xff\x80\x80\x80\xa0\xa0\xa0\0\0\0\xc0\x80\x80\x80\x80\x80\x80\x80\x80\x80", 45)};
     const char alphabet[] = ":+-.0123456789abcxyzKeyPadAxis/ \n=_\xff\x80{}[],\"";
     auto pool = CreateJobSystem(0);
@@ -52,6 +56,8 @@ int main() {
         (void)ParseBudgets(s);
         const std::span<const std::byte> bytes{reinterpret_cast<const std::byte*>(s.data()), s.size()};
         for (const char* format : {"ply", "splat", "spz"}) { (void)LoadGaussianCloud(bytes, format); }
+        { dsp::HrirSet h; (void)h.Parse(bytes); }
+        { Localisation loc; (void)loc.Add("en", s); (void)loc.Format("a"); }
         if (auto g = anim::LoadAnimGraph(s, animModel, animSkeleton)) {
             anim::Animator a = g->MakeAnimator(animSkeleton);
             a.params.SetTrigger("t");

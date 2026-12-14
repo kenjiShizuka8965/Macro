@@ -39,7 +39,7 @@ public:
     std::uint32_t DrawCalls() const { return m_drawCalls; }
 
 private:
-    struct Mesh { GLuint vao = 0, vbo = 0, ibo = 0; GLsizei indices = 0; };
+    struct Mesh { GLuint vao = 0, vbo = 0, ibo = 0; GLsizei indices = 0; std::size_t vertexCount = 0; };
     struct Program {
         GLuint id = 0;
         GLint model = -1, viewProjection = -1, joints = -1, skinned = -1, shadowMatrix = -1;

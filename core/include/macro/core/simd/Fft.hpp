@@ -10,6 +10,7 @@ namespace macro::simd {
 
 class Fft {
 public:
+    /// n must be a power of two (2 .. 2^24); otherwise Size() is 0 and the transforms do nothing.
     explicit Fft(std::size_t n);
     std::size_t Size() const { return m_n; }
     /// X[k] = sum x[j] e^(-2 pi i jk / n), in place.
