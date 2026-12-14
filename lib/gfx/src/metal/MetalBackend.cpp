@@ -43,6 +43,7 @@ namespace {
 
 using NSUInteger = unsigned long;
 struct MTLSize { NSUInteger width, height, depth; };
+struct MTLOrigin { NSUInteger x, y, z; };
 struct MTLClearColor { double red, green, blue, alpha; };
 struct MTLScissorRect { NSUInteger x, y, width, height; };
 struct MTLViewport { double originX, originY, width, height, znear, zfar; };
@@ -52,7 +53,7 @@ constexpr NSUInteger kDontSample = ~NSUInteger(0); // MTLCounterDontSample
 
 // Metal enum values (MTLPixelFormat, MTLResourceOptions, ... from the Metal headers).
 enum : NSUInteger {
-    kRGBA8Unorm = 70, kBGRA8Unorm = 80, kBGRA8Unorm_sRGB = 81, kRGBA16Float = 115, kRGBA32Float = 125,
+    kRGBA8Unorm = 70, kRGBA8Unorm_sRGB = 71, kBGRA8Unorm = 80, kGpuFamilyMetal3 = 5001, kResourceUsageRead = 1, kRenderStageFragment = 2, kBGRA8Unorm_sRGB = 81, kRGBA16Float = 115, kRGBA32Float = 125,
     kResourceShared = 0, kResourceWriteCombined = 1, kResourcePrivate = 2u << 4,
     kStoragePrivate = 2, kUsageShaderRead = 1, kUsageRenderTarget = 4,
     kLoadLoad = 1, kLoadClear = 2, kStoreStore = 1, kTriangle = 3,
@@ -98,6 +99,8 @@ public:
         for (auto& [key, t] : m_depthTargets) { Release(t); }
         for (auto& row : m_depthStates) { for (id& d : row) { Release(d); } }
         for (auto& [key, p] : m_loads) { Release(p); }
+        for (NativeTexture& n : m_native) { Release(n.texture); }
+        Release(m_textureTable);
         Release(m_pack), Release(m_present), Release(m_presentTexture), Release(m_layer), Release(m_heap), Release(m_queue), Release(m_device);
     }
 
@@ -117,6 +120,14 @@ public:
         InitCounters();
         m_pack = ComputePipeline(kMslPack);
         if (!m_pack) { error = "the Metal shader compiler rejected the built-in shaders"; return false; }
+        // Native textures (TextureMode::Filtered): Metal 3 argument buffers, written as gpuResourceIDs.
+        const char* off = std::getenv("MACRO_GFX_NATIVE_TEXTURES"); // "0": Exact everywhere (A/B comparisons)
+        m_nativeSupported = Send<bool, NSUInteger>(m_device, "supportsFamily:", kGpuFamilyMetal3) && !(off && off[0] == '0');
+        if (m_nativeSupported) {
+            m_textureTable = Send<id, NSUInteger, NSUInteger>(m_device, "newBufferWithLength:options:", kNativeTextureSlots * 8, kResourceShared);
+            m_nativeSupported = m_textureTable != nullptr;
+        }
+        m_heapState.nativeTextures = m_nativeSupported;
         return true;
     }
 
@@ -188,8 +199,12 @@ private:
         // This slot's staging (frame data) and readback buffers; its previous frame has finished.
         const NSUInteger uploadBytes = NSUInteger(UploadWords(layout)) * 4;
         Ensure(slot.upload, slot.uploadBytes, std::max<NSUInteger>(uploadBytes, 16), kResourceShared | kResourceWriteCombined);
-        std::vector<HeapCopy> uploadCopies;
-        if (uploadBytes) { WriteUploads(layout, static_cast<std::uint32_t*>(Send<void*>(slot.upload, "contents")), uploadCopies); }
+        std::vector<HeapCopy> uploadCopies, textureCopies;
+        if (uploadBytes) { WriteUploads(layout, static_cast<std::uint32_t*>(Send<void*>(slot.upload, "contents")), uploadCopies, &textureCopies); }
+        for (const HeapBulk& b : layout.bulk) { // native textures new or resized
+            if (b.texture == ~0u || (b.texture < m_native.size() && m_native[b.texture].texture && m_native[b.texture].desc == b.desc)) { continue; }
+            if (!CreateNative(b.texture, b.desc)) { std::fprintf(stderr, "[metal] cannot allocate a %ux%u texture: frame skipped\n", b.desc.width, b.desc.height); return; }
+        }
         Ensure(slot.readback, slot.readbackBytes, std::max<NSUInteger>(NSUInteger(layout.readBytes), 16), kResourceShared);
 
         id cb = Send(Send(m_queue, "commandBuffer"), "retain");
@@ -209,6 +224,10 @@ private:
             Send<void, id>(e, "setComputePipelineState:", pipeline);
             Send<void, id, NSUInteger, NSUInteger>(e, "setBuffer:offset:atIndex:", m_heap, 0, 0);
             Send<void, const void*, NSUInteger, NSUInteger>(e, "setBytes:length:atIndex:", &root, sizeof(root), 1);
+            if (!m_nativeResident.empty()) { // native textures: the handle table, and the textures resident
+                Send<void, id, NSUInteger, NSUInteger>(e, "setBuffer:offset:atIndex:", m_textureTable, 0, 2);
+                Send<void, const id*, NSUInteger, NSUInteger>(e, "useResources:count:usage:", m_nativeResident.data(), m_nativeResident.size(), kResourceUsageRead);
+            }
             if (texture) { Send<void, id, NSUInteger>(e, "setTexture:atIndex:", texture, 0); }
             Send<void, MTLSize, MTLSize>(e, "dispatchThreadgroups:threadsPerThreadgroup:", MTLSize{(width + 7) / 8, (height + 7) / 8, 1}, MTLSize{8, 8, 1});
             Send<void>(e, "endEncoding");
@@ -218,6 +237,11 @@ private:
             Send<void, const void*, NSUInteger, NSUInteger>(e, "setVertexBytes:length:atIndex:", &root, sizeof(root), 1);
             Send<void, id, NSUInteger, NSUInteger>(e, "setFragmentBuffer:offset:atIndex:", m_heap, 0, 0);
             Send<void, const void*, NSUInteger, NSUInteger>(e, "setFragmentBytes:length:atIndex:", &root, sizeof(root), 1);
+            if (!m_nativeResident.empty()) { // native textures: the handle table, and the textures resident
+                Send<void, id, NSUInteger, NSUInteger>(e, "setFragmentBuffer:offset:atIndex:", m_textureTable, 0, 2);
+                Send<void, const id*, NSUInteger, NSUInteger, NSUInteger>(e, "useResources:count:usage:stages:", m_nativeResident.data(), m_nativeResident.size(),
+                                                                         kResourceUsageRead, kRenderStageFragment);
+            }
         };
         auto draw = [&](id e, NSUInteger vertices) {
             Send<void, NSUInteger, NSUInteger, NSUInteger>(e, "drawPrimitives:vertexStart:vertexCount:", kTriangle, 0, vertices);
@@ -233,6 +257,16 @@ private:
             cb = Send(Send(m_queue, "commandBuffer"), "retain");
         };
         for (const HeapCopy& c : uploadCopies) { copy(slot.upload, std::uint64_t(c.from) * 4, m_heap, std::uint64_t(c.to) * 4, std::uint64_t(c.words) * 4); }
+        for (const HeapCopy& c : textureCopies) { // level 0 from the upload buffer, then the mipmaps
+            const NativeTexture& n = m_native[c.to];
+            id e = blit();
+            Send<void, id, NSUInteger, NSUInteger, NSUInteger, MTLSize, id, NSUInteger, NSUInteger, MTLOrigin>(e,
+                "copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:",
+                slot.upload, NSUInteger(c.from) * 4, NSUInteger(n.desc.width) * 4, NSUInteger(n.desc.width) * n.desc.height * 4, MTLSize{n.desc.width, n.desc.height, 1},
+                n.texture, 0, 0, MTLOrigin{0, 0, 0});
+            Send<void, id>(e, "generateMipmapsForTexture:", n.texture);
+            Send<void>(e, "endEncoding");
+        }
         for (const HeapCopy& c : layout.uploads) { heapCopy(c.from, c.to, c.words); } // kept meshes
         split("upload frame data");
         auto& histories = m_heapState.histories;
@@ -662,6 +696,9 @@ private:
 
     id Library(const std::string& source) {
         id options = Send(SendClass("MTLCompileOptions", "alloc"), "init");
+        if (source.find("struct NativeTextures") != std::string::npos) { // gpuResourceID argument buffers: Metal 3 layout
+            Send<void, NSUInteger>(options, "setLanguageVersion:", 0x30000); // MTLLanguageVersion3_0
+        }
         // Fast maths (Metal's default): measured on an M5, Turbo Racers 1.16 W -> 0.79 W at 60 fps. Results differ from
         // the software backend in the last bits of pow/exp/sin. MACRO_METAL_FAST_MATH=0 gives exact IEEE maths (the
         // cross-backend tests use it).
@@ -728,8 +765,10 @@ private:
             inputs.push_back(plan.buffers[in].format);
             key = key * 31 + std::uint64_t(plan.buffers[in].format) + 1;
         }
+        const std::uint32_t native = NativeInputMask(m_heapState, plan, s, s.inputs.size() - s.storage);
+        key = key * 31 + native;
         id& p = m_kernels[key];
-        if (!p) { p = ComputePipeline(EmitKernelMsl(s.kernel, inputs, s.desc.format, s.storage, s.kind == StepKind::Compute)); }
+        if (!p) { p = ComputePipeline(EmitKernelMsl(s.kernel, inputs, s.desc.format, s.storage, s.kind == StepKind::Compute, native)); }
         return p;
     }
 
@@ -742,9 +781,11 @@ private:
             textures.push_back(plan.buffers[s.inputs[i]].format);
             key = key * 31 + std::uint64_t(textures.back()) + 1;
         }
+        const std::uint32_t native = NativeInputMask(m_heapState, plan, s, textures.size());
+        key = key * 31 + native;
         id& p = m_programs[key];
         if (!p) {
-            p = RenderPipeline(EmitRasterMsl(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh),
+            p = RenderPipeline(EmitRasterMsl(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh, native),
                                PixelFormat(targetFormat), blend, node.mesh);
         }
         return p;
@@ -757,6 +798,27 @@ private:
     }
 
     /// depth: for a mesh pass (its render pass has a depth attachment).
+    /// A mipmapped texture for native index `index`; its gpuResourceID goes into the handle table.
+    bool CreateNative(std::uint32_t index, const ImageDesc& desc) {
+        if (m_native.size() <= index) { m_native.resize(index + 1); }
+        NativeTexture& n = m_native[index];
+        if (n.texture) { FinishAll(); } // resized (rare): frames in flight may still sample the old one
+        id desc2 = SendClass<id, NSUInteger, NSUInteger, NSUInteger, bool>("MTLTextureDescriptor", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:",
+                                                                          desc.format == Format::SRGBA8 ? kRGBA8Unorm_sRGB : kRGBA8Unorm, desc.width, desc.height, true);
+        Send<void, NSUInteger>(desc2, "setUsage:", kUsageShaderRead);
+        Send<void, NSUInteger>(desc2, "setStorageMode:", kStoragePrivate);
+        id t = Send<id, id>(m_device, "newTextureWithDescriptor:", desc2);
+        if (!t) { return false; }
+        if (n.texture) {
+            std::erase(m_nativeResident, n.texture);
+            Release(n.texture);
+        }
+        n.texture = t, n.desc = desc;
+        m_nativeResident.push_back(t);
+        static_cast<std::uint64_t*>(Send<void*>(m_textureTable, "contents"))[index] = Send<std::uint64_t>(t, "gpuResourceID");
+        return true;
+    }
+
     id LoadPipeline(std::uint32_t targetFormat, bool depth = false) {
         id& p = m_loads[targetFormat | (depth ? 0x100u : 0u)];
         if (!p) { p = RenderPipeline(kMslLoad, PixelFormat(targetFormat), 0, depth); }
@@ -769,6 +831,15 @@ private:
     bool m_reportedTimings = false; ///< this frame's wait in nextDrawable (reported as a wait, not as work)
     std::uint64_t m_heapBytes = 0, m_maxHeapBytes = 0;
     HeapState m_heapState = [] { HeapState st; st.indexedMeshes = true; return st; }(); // indexed meshes: the heap is the index buffer
+    // Native textures (TextureMode::Filtered): mipmapped MTLTextures; m_textureTable holds their gpuResourceIDs by index.
+    struct NativeTexture {
+        id texture = nullptr;
+        ImageDesc desc{};
+    };
+    bool m_nativeSupported = false;
+    id m_textureTable = nullptr;
+    std::vector<NativeTexture> m_native;
+    std::vector<id> m_nativeResident; // every native texture: made resident on each encoder that may sample them
     Slot m_slots[kFramesInFlight];
     std::uint64_t m_frameNumber = 0;
     std::vector<FrameStats::StepTime> m_gpuSteps;

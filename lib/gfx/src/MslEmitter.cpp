@@ -133,7 +133,8 @@ std::string MemoryOp(const Node& n, std::uint32_t id, std::size_t images, std::s
 }
 
 std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Format output, bool fragment, std::uint32_t varyings,
-                 const KernelGraph* vertexProgram = nullptr, bool mesh = false, std::size_t storage = 0, bool compute = false) {
+                 const KernelGraph* vertexProgram = nullptr, bool mesh = false, std::size_t storage = 0, bool compute = false, std::uint32_t native = 0) {
+    auto isNative = [&](std::uint32_t i) { return i < 32 && ((native >> i) & 1u) != 0; };
     const auto& nodes = graph.Nodes();
     std::vector<bool> live(nodes.size(), false);
     live[graph.root] = true;
@@ -147,8 +148,15 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
     const std::uint32_t uniformBase = 4u + 4u * std::uint32_t(inputs.size());
 
     std::string s = Header();
+    // Native textures (TextureMode::Filtered): an argument buffer of texture handles at buffer 2 (Metal 3 layout:
+    // MetalBackend writes gpuResourceIDs), indexed by the input's parameter-block offset; trilinear, clamped.
+    const std::string nativeArg = native ? ", constant NativeTextures& nt [[buffer(2)]]" : "";
+    if (native) {
+        s += "\nstruct NativeTextures { array<texture2d<float>, " + std::to_string(kNativeTextureSlots) + "> t; };\n";
+        s += "constexpr sampler kTrilinear(filter::linear, mip_filter::linear, address::clamp_to_edge);\n";
+    }
     if (!fragment) {
-        s += "\nkernel void kmain(device uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]], uint2 gid [[thread_position_in_grid]]) {\n";
+        s += "\nkernel void kmain(device uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]]" + nativeArg + ", uint2 gid [[thread_position_in_grid]]) {\n";
         s += "    const uint outOff = P(0u); const uint outW = P(1u); const uint outH = P(2u);\n";
         s += "    if (gid.x >= outW || gid.y >= outH) { return; }\n";
         s += "    const int px = int(gid.x); const int py = int(gid.y);\n";
@@ -172,7 +180,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             s += "    return o;\n}\n\n";
         }
         // Fragment stage: straight-line code (fwidth needs uniform control flow).
-        s += "fragment float4 fs(VOut frag [[stage_in]], const device uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]]) {\n";
+        s += "fragment float4 fs(VOut frag [[stage_in]], const device uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]]" + nativeArg + ") {\n";
         s += "    const uint outW = P(1u); const uint outH = P(2u);\n";
         s += "    const int px = int(frag.position.x); const int py = int(frag.position.y);\n";
     }
@@ -212,12 +220,25 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
                 break;
             case Op::Sample: {
                 const std::string k = std::to_string(n.input);
+                if (isNative(n.input)) {
+                    e = "nt.t[o" + k + "].read(uint2(clamp(" + coordX(n.base) + " + " + std::to_string(n.dx) + ", 0, w" + k + " - 1), clamp(" + coordY(n.base) +
+                        " + " + std::to_string(n.dy) + ", 0, h" + k + " - 1)), 0)";
+                    break;
+                }
                 e = std::string(Fetch(inputs[n.input])) + "(heap, o" + k + ", w" + k + ", clamp(" + coordX(n.base) + " + " + std::to_string(n.dx) + ", 0, w" + k +
                     " - 1), clamp(" + coordY(n.base) + " + " + std::to_string(n.dy) + ", 0, h" + k + " - 1))";
                 break;
             }
             case Op::SampleUV: { // bilinear with clamped taps, exactly like the software backend
                 const std::string k = std::to_string(n.input), f = Fetch(inputs[n.input]), a = V(n.a), id = V(i);
+                if (isNative(n.input)) { // hardware trilinear (fragment: the level from derivatives; else level 0)
+                    const Node& coord = nodes[n.a];
+                    const std::string level = !fragment ? ", level(0.0f)"
+                                            : coord.op == Op::Fract ? ", gradient2d(dfdx(" + V(coord.a) + ".xy), dfdy(" + V(coord.a) + ".xy))" // (seams: unwrapped)
+                                                                    : "";
+                    e = "nt.t[o" + k + "].sample(kTrilinear, " + a + ".xy" + level + ")";
+                    break;
+                }
                 s += "    const float " + id + "fx = " + a + ".x * float(w" + k + ") - 0.5f; const float " + id + "fy = " + a + ".y * float(h" + k + ") - 0.5f;\n";
                 s += "    const float " + id + "lx = floor(" + id + "fx); const float " + id + "ly = floor(" + id + "fy);\n";
                 s += "    const float " + id + "tx = " + id + "fx - " + id + "lx; const float " + id + "ty = " + id + "fy - " + id + "ly;\n";
@@ -266,6 +287,11 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("float4(0.0f)"); break;
             case Op::SampleNearest: {
                 const std::string k = std::to_string(n.input), a = V(n.a);
+                if (isNative(n.input)) {
+                    e = "nt.t[o" + k + "].read(uint2(clamp(int(floor(" + a + ".x * float(w" + k + "))), 0, w" + k + " - 1), clamp(int(floor(" + a + ".y * float(h" + k +
+                        "))), 0, h" + k + " - 1)), 0)";
+                    break;
+                }
                 e = std::string(Fetch(inputs[n.input])) + "(heap, o" + k + ", w" + k + ", clamp(int(floor(" + a + ".x * float(w" + k + "))), 0, w" + k +
                     " - 1), clamp(int(floor(" + a + ".y * float(h" + k + "))), 0, h" + k + " - 1))";
                 break;
@@ -390,11 +416,12 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
 
 } // namespace
 
-std::string EmitKernelMsl(const KernelGraph& graph, std::span<const Format> inputs, Format output, std::size_t storage, bool compute) {
-    return Emit(graph, inputs, output, false, 0, nullptr, false, storage, compute);
+std::string EmitKernelMsl(const KernelGraph& graph, std::span<const Format> inputs, Format output, std::size_t storage, bool compute, std::uint32_t native) {
+    return Emit(graph, inputs, output, false, 0, nullptr, false, storage, compute, native);
 }
-std::string EmitRasterMsl(const KernelGraph& program, std::span<const Format> textures, std::uint32_t varyings, const KernelGraph* vertexProgram, bool mesh) {
-    return Emit(program, textures, Format::RGBA32F, true, varyings, vertexProgram, mesh);
+std::string EmitRasterMsl(const KernelGraph& program, std::span<const Format> textures, std::uint32_t varyings, const KernelGraph* vertexProgram, bool mesh,
+                          std::uint32_t native) {
+    return Emit(program, textures, Format::RGBA32F, true, varyings, vertexProgram, mesh, 0, false, native);
 }
 
 // ---------------------------------------------------------------------------------------------- fixed shaders
