@@ -298,6 +298,12 @@ def usage_job(home, repo, logs):
         except (OSError, ValueError, KeyError):
             perf = ", no bench report"
         lines.append(f"usage {name}: exit {code}{' TIMEOUT' if timed_out else ''} in {secs:.1f} s{perf}{rss}" + (f", {len(errors)} error lines" if errors else ""))
+        try: # where the time goes: GPU timings and the renderer's own steps (the 6 biggest)
+            rows = [r for r in json.loads(report.read_text()).get("rows", []) if re.match(r"(gpu|gfx|render: (execute|present)|system: Render)", r.get("name", ""))]
+            for r in sorted(rows, key=lambda r: -r.get("avg", 0))[:6]:
+                lines.append(f"usage {name} | {r['name']}: avg {r['avg']:.3f} max {r['max']:.3f}")
+        except (OSError, ValueError, KeyError):
+            pass
         if code != 0 or timed_out:
             failures.append(f"usage {name}: exit {code}" + (f" ({errors[0]})" if errors else ""))
         failures += [f"usage {name}: {e}" for e in errors[:3]]
