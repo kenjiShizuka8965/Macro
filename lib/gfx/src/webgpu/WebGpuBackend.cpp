@@ -125,6 +125,7 @@ public:
                     break;
                 case StepKind::HistoryLoad: {
                     const HeapHistory& h = histories[s.history];
+                    if (h.valid && s.output < plan.historyOf.size() && !plan.historyOf[s.output].empty()) { break; } // read in place: nothing to copy
                     if (h.valid) {
                         copy(h.offset, layout.slotOffset[s.output], ImageWords(s.desc));
                     } else {

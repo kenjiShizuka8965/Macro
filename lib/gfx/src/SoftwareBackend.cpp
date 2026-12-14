@@ -98,6 +98,12 @@ public:
                     break;
                 }
                 case StepKind::HistoryLoad: {
+                    if (s.output < plan.historyOf.size() && !plan.historyOf[s.output].empty()) { // read in place: the stored image itself
+                        Buffer& stored = m_history[s.history];
+                        if (stored.desc != s.desc) { Fill(stored, s.desc); }
+                        m_slots[s.output] = &stored;
+                        break;
+                    }
                     Buffer& b = (*m_slots[s.output]);
                     auto it = m_history.find(s.history);
                     if (it != m_history.end() && it->second.desc == s.desc) {

@@ -29,7 +29,9 @@ struct Plan {
     std::vector<Step> steps;
     std::vector<ImageDesc> buffers;       ///< buffer slots after aliasing
     std::vector<std::string> textureOf;   ///< per slot: the persistent texture it is (read in place), or "" (transient)
-    std::vector<std::string> storageOf;   ///< per slot: the storage buffer it is (desc = words x 1 RGBA8: one word each), or ""
+    std::vector<std::string> storageOf;
+    /// per slot: a history read in place (its HistoryLoad copies nothing: nothing in the frame stores that history), or ""
+    std::vector<std::string> historyOf;   ///< per slot: the storage buffer it is (desc = words x 1 RGBA8: one word each), or ""
     std::uint32_t readbacks = 0;          ///< Readback steps (results in FrameOutput::readbacks)
     std::uint32_t laterReadbacks = 0;     ///< ReadbackLater steps (results through their callbacks)
     bool readsHistory = false;

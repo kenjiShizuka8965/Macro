@@ -911,6 +911,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                 break;
             case StepKind::HistoryLoad: {
                 const HeapHistory& h = histories[s.history];
+                if (h.valid && s.output < plan.historyOf.size() && !plan.historyOf[s.output].empty()) { break; } // read in place: nothing to copy
                 if (h.valid) {
                     Copy(m_heap.buffer, heapAt(h.offset), m_heap.buffer, heapAt(slotOffset[s.output]), heapAt(ImageWords(s.desc)));
                 } else {

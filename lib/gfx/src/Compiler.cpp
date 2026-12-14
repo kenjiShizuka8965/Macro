@@ -339,7 +339,11 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
                     slot = baseSlot;
                 }
             }
-            if (slot == kNone && options.aliasing && s.kind != StepKind::Texture && s.kind != StepKind::Storage) { // a texture's slot is the texture itself
+            // A history that nothing in this frame stores is read in place (a cached shadow map, a still frame): its
+            // slot IS the persistent image - no copy, and never reused for another image.
+            const bool historyInPlace = s.kind == StepKind::HistoryLoad &&
+                std::none_of(nodes.begin(), nodes.end(), [&](const FrameNode& o) { return o.kind == NodeKind::HistoryStore && o.history == s.history; });
+            if (slot == kNone && options.aliasing && s.kind != StepKind::Texture && s.kind != StepKind::Storage && !historyInPlace) { // a texture's slot is the texture itself
                 for (std::size_t f = 0; f < freeSlots.size(); ++f) {
                     const ImageDesc& d = plan.buffers[freeSlots[f]];
                     // Same size and format only: GPU backends store an image at its slot's format, and every
@@ -357,6 +361,7 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
                 plan.buffers.push_back(s.desc);
                 plan.textureOf.push_back(s.kind == StepKind::Texture ? s.history : std::string());
                 plan.storageOf.push_back(s.kind == StepKind::Storage ? s.history : std::string());
+                plan.historyOf.push_back(historyInPlace ? s.history : std::string());
             }
             s.output = slot;
             slotOf[s.node] = slot;
@@ -364,11 +369,13 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
         // Free the buffers whose last reader is this step (after choosing the output: never alias own inputs).
         for (const auto& [node, last] : lastReader) {
             if (last == si && slotOf[node] != kNone && options.aliasing && plan.textureOf[slotOf[node]].empty() && plan.storageOf[slotOf[node]].empty() &&
+                plan.historyOf[slotOf[node]].empty() &&
                 slotOf[node] != s.output) {
                 freeSlots.push_back(slotOf[node]);
             }
         }
-        if (produces && !lastReader.contains(s.node) && options.aliasing && s.kind != StepKind::Texture && s.kind != StepKind::Storage) { freeSlots.push_back(s.output); }
+        if (produces && !lastReader.contains(s.node) && options.aliasing && s.kind != StepKind::Texture && s.kind != StepKind::Storage &&
+            plan.historyOf[s.output].empty()) { freeSlots.push_back(s.output); }
     }
     for (Step& s : plan.steps) { // the parameter blocks' uniform slots: per graph, not per frame
         if (!s.kernel.Nodes().empty()) { s.uniformTable = KernelUniformTable(s.kernel), s.uniformTableReady = true; }

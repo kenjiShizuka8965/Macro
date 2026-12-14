@@ -278,6 +278,7 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
     for (std::size_t i = 0; i < plan.buffers.size(); ++i) {
         if (!plan.textureOf[i].empty()) { h.slotOffset[i] = state.textures[plan.textureOf[i]].offset; continue; } // read in place
         if (!plan.storageOf[i].empty()) { h.slotOffset[i] = state.storage[plan.storageOf[i]].offset; continue; }
+        if (i < plan.historyOf.size() && !plan.historyOf[i].empty()) { h.slotOffset[i] = state.histories[plan.historyOf[i]].offset; continue; } // read in place
         h.slotOffset[i] = cursor, cursor += Align4(ImageWords(plan.buffers[i]));
     }
     // A store needs a pending copy only if the same history is loaded later in this frame (that load must still see
