@@ -226,14 +226,18 @@ def pick_display(repo):
         return ("desktop", dict(os.environ), [])
     if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         candidates.append(("session " + os.environ.get("DISPLAY", os.environ.get("WAYLAND_DISPLAY", "")), dict(os.environ), []))
-    if Path("/tmp/.X11-unix/X0").exists():
-        uid = os.getuid()
-        auths = [Path.home() / ".Xauthority", Path(f"/run/user/{uid}/gdm/Xauthority")] + sorted(Path(f"/run/user/{uid}").glob(".mutter-Xwaylandauth.*"))
-        auth = next((str(a) for a in auths if a.exists()), None)
-        env = dict(os.environ, DISPLAY=":0")
-        if auth:
-            env["XAUTHORITY"] = auth
-        candidates.append(("desktop :0", env, []))
+    # The desktop's X server or Xwayland (Wayland sessions): every display socket, with every auth file it may use.
+    uid = os.getuid()
+    run_dir = Path(f"/run/user/{uid}")
+    auths = [None, Path.home() / ".Xauthority", run_dir / "gdm" / "Xauthority"] + sorted(run_dir.glob(".mutter-Xwaylandauth.*")) + sorted(run_dir.glob("xauth_*"))
+    for sock in sorted(Path("/tmp/.X11-unix").glob("X*")):
+        for auth in auths:
+            if auth is not None and not auth.exists():
+                continue
+            env = dict(os.environ, DISPLAY=":" + sock.name[1:])
+            if auth is not None:
+                env["XAUTHORITY"] = str(auth)
+            candidates.append((f"desktop :{sock.name[1:]}" + (" (Xwayland)" if auth and "Xwayland" in auth.name else ""), env, []))
     if shutil.which("xvfb-run"):
         candidates.append(("xvfb (OpenGL is software here)", dict(os.environ), ["xvfb-run", "-a", "-s", "-screen 0 1600x900x24 +extension GLX"]))
     exe = repo / "zig-out" / "bin" / "ui_demo"
@@ -251,7 +255,8 @@ def usage_job(home, repo, logs):
     t0 = time.time()
     display = pick_display(repo)
     if display is None:
-        msg = "no display for the apps: start the runner inside the desktop session, or install xvfb (sudo apt install xvfb)"
+        msg = ("no display for the apps: start the runner from a terminal in the desktop session (best: real GPU), "
+               "or install xvfb (sudo apt install xvfb; OpenGL is software there)")
         return {"exit": -1, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": [msg], "metrics": [f"usage: {msg}"], "tail": []}
     label, env, prefix = display
     lines.append(f"usage display: {label}")
