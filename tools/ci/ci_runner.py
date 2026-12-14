@@ -224,6 +224,11 @@ def usage_job(home, repo, logs):
         m = re.search(r"\[ci-rss-kb\] (\d+)", out)
         rss = f", peak RAM {int(m.group(1)) / 1024:.0f} MB" if m else ""
         errors = [l.strip() for l in out.splitlines() if "[ERROR]" in l or FAIL.search(l)][:8]
+        skipped = sum(1 for l in out.splitlines() if "frame needs" in l or "frame skipped" in l)
+        if skipped: # the renderer refused frames (heap too small, invalid frame): the run drew nothing real
+            errors.insert(0, f"{skipped} frames not drawn (e.g. {next(l.strip() for l in out.splitlines() if 'frame needs' in l or 'frame skipped' in l)})")
+        if app == "model_viewer" and "[Viewer] loaded" not in out:
+            errors.insert(0, "the model was not loaded (no '[Viewer] loaded' line)")
         try:
             b = json.loads(report.read_text())
             rows = {r["name"]: r for r in b.get("rows", [])}
@@ -235,8 +240,9 @@ def usage_job(home, repo, logs):
         lines.append(f"usage {name}: exit {code}{' TIMEOUT' if timed_out else ''} in {secs:.1f} s{perf}{rss}" + (f", {len(errors)} error lines" if errors else ""))
         if code != 0 or timed_out:
             failures.append(f"usage {name}: exit {code}" + (f" ({errors[0]})" if errors else ""))
-            worst = code if code != 0 else -1
         failures += [f"usage {name}: {e}" for e in errors[:3]]
+        if code != 0 or timed_out or errors:
+            worst = code if code != 0 else -1 # a run that exits 0 but drew nothing or logged errors fails too
     return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures[:60], "metrics": lines, "tail": []}
 
 

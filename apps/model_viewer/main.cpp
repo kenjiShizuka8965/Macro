@@ -70,6 +70,15 @@ public:
             ctx.log->Info("Viewer", "{} splats, spherical harmonics degree {}  (U: flip up axis)", cloud->Count(), cloud->shDegree);
         } else {
             m_model = ctx.assets->Load<Model3D>("view://" + path.filename().string());
+            // One line saying what was loaded (CI usage scenarios check for it: a run without a model is no test).
+            if (const Model3D* model = ctx.assets->State(m_model.id) == AssetState::Loaded ? ctx.assets->Get(m_model) : nullptr) {
+                std::size_t primitives = 0;
+                for (const auto& mesh : model->meshes) { primitives += mesh.size(); }
+                ctx.log->Info("Viewer", "loaded '{}': {} meshes ({} primitives), {} materials, {} textures, {} animations", m_file, model->meshes.size(), primitives,
+                              model->materials.size(), model->textures.size(), model->data.animations.size());
+            } else {
+                ctx.log->Error("Viewer", "could not load '{}'", m_file);
+            }
         }
         m_assets = ctx.assets;
         m_ground = m_r3->CreateMesh(MakePlane({1, 1}));
