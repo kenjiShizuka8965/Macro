@@ -341,6 +341,7 @@ def compile_job(repo, zig):
 
 def tas_job(home, repo, logs):
     """tests/tas/*.tas (core/include/macro/core/Tas.hpp): scripted input with checks, on the real apps. Each script
+    (models: only those in ASSET_MODELS are there outside the coverage job)
     names its runs in comment lines: `# ci: APP ARGS...` ({m} = the glTF sample models folder)."""
     exe = ".exe" if platform.system() == "Windows" else ""
     models = ensure_assets(home)

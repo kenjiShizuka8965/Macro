@@ -1,6 +1,6 @@
 # Model viewer smoke test (CI: tas job). The model loads, the camera is framed, a screenshot is saved, all checked.
-# ci: model_viewer {m}/Box/glTF/Box.gltf --renderer gfx
-# ci: model_viewer {m}/Box/glTF/Box.gltf --renderer gl
+# ci: model_viewer {m}/Fox/glTF-Binary/Fox.glb --renderer gfx
+# ci: model_viewer {m}/Fox/glTF-Binary/Fox.glb --renderer gl
 seed 7
 @0 wait log "[Viewer] loaded" 30s
 +5 key F tap                       # frame the model
