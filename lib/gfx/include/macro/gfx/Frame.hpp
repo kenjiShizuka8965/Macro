@@ -107,6 +107,10 @@ struct MeshPass {
     std::uint32_t varyings = 0;
     const KernelGraph* fragment = nullptr; ///< reads k.Varying(i) (perspective-correct) and the textures
     KernelFn fragmentFn;                 ///< used when `fragment` is null: built this frame, so it may use k.Uniform
+    /// Uniform values for a prebuilt `fragment` (materials built once, lights and camera changing every frame): build
+    /// the graph with a KernelContext over a vector of your own, then pass this frame's values in the same order -
+    /// the graph's Uniform(i) reads uniforms[i]. The graph (and so the compiled plan) stays the same every frame.
+    std::span<const std::array<float, 4>> uniforms;
     std::span<const Image> textures;
     std::span<const MeshDraw> draws;
     Blend blend = Blend::Opaque;
@@ -170,6 +174,7 @@ struct FrameNode {
     std::string history;                 ///< HistoryLoad / HistoryStore / Texture / Storage: name of the persistent image / buffer
     std::vector<std::uint32_t> storage;  ///< Kernel / Compute: the Storage nodes of its buffers (KernelContext buffer i)
     std::uint32_t words = 0;             ///< Storage: size in words
+    std::uint32_t uniformBase = 0;       ///< the graph's Uniform(i) reads the frame's uniform uniformBase + i (MeshPass::uniforms)
     std::span<const std::uint32_t> storageData; ///< Storage: contents sent when `version` changes (empty: zeros)
     std::function<void(ImageData&&)> done; ///< Readback (ReadbackLater): receives the pixels when the GPU is done
     NativeImageTarget external;           ///< Readback made by Export: copy into this image instead (Vulkan)

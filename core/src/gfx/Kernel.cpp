@@ -352,12 +352,18 @@ std::uint32_t KernelGraph::Add(const Node& in) {
 std::uint64_t KernelGraph::Hash() const {
     std::uint64_t h = Mix64(0x84222325cbf29ce4ull, (std::uint64_t(root) << 8) | inputCount);
     for (std::uint32_t o : outputs) { h = Mix64(h, 0x6f7574ull ^ (std::uint64_t(o) << 24)); }
-    for (const Node& n : m_nodes) {
-        Node s = n;
-        if (s.op == Op::Uniform) { s.value = {}; } // values are data, not shape (uniform *index* stays)
-        h = Mix64(h, NodeKey(s));
+    // The nodes' part, cached: nodes only change through Add (which clears it). Prebuilt graphs (materials) are
+    // hashed every frame by FrameShape - thousands of nodes per pass.
+    if (m_nodesHashed != m_nodes.size()) {
+        std::uint64_t nh = 0x9ae16a3b2f90404full;
+        for (const Node& n : m_nodes) {
+            Node s = n;
+            if (s.op == Op::Uniform) { s.value = {}; } // values are data, not shape (uniform *index* stays)
+            nh = Mix64(nh, NodeKey(s));
+        }
+        m_nodesHash = nh, m_nodesHashed = m_nodes.size();
     }
-    return h;
+    return Mix64(h, m_nodesHash);
 }
 
 std::uint32_t KernelGraph::Cost() const {

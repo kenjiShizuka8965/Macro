@@ -114,12 +114,19 @@ public:
                         const std::size_t count = s.inputs.size() - (node.hasBase ? 1 : 0);
                         for (std::size_t i = 0; i < count; ++i) { textures.push_back(m_slots[s.inputs[i]]); }
                         const Buffer* base = node.hasBase ? m_slots[s.inputs.back()] : nullptr;
+                        // a prebuilt program's uniforms start at the pass's base (MeshPass::uniforms)
+                        std::vector<std::array<float, 4>> local;
+                        if (node.uniformBase != 0) {
+                            const auto& all = frame.Uniforms();
+                            local.assign(all.begin() + std::ptrdiff_t(std::min<std::size_t>(node.uniformBase, all.size())), all.end());
+                        }
+                        const auto& uniforms = node.uniformBase != 0 ? local : frame.Uniforms();
                         if (node.mesh) {
                             std::vector<float> local;
                             std::vector<float>& depth = node.depthName.empty() ? local : m_depth[node.depthName];
-                            RasteriseMeshes(node, Program(s), textures, base, *m_slots[s.output], frame.Uniforms(), m_jobs, m_scratch, depth);
+                            RasteriseMeshes(node, Program(s), textures, base, *m_slots[s.output], uniforms, m_jobs, m_scratch, depth);
                         } else {
-                            RasteriseProgram(node, Program(s), textures, base, *m_slots[s.output], frame.Uniforms(), m_jobs, m_scratch);
+                            RasteriseProgram(node, Program(s), textures, base, *m_slots[s.output], uniforms, m_jobs, m_scratch);
                         }
                     } else {
                         Rasterise(node, s.inputs.empty() ? nullptr : &(*m_slots[s.inputs[0]]), (*m_slots[s.output]), m_jobs);

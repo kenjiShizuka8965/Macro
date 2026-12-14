@@ -4,6 +4,8 @@
 // (software, Vulkan, WebGPU, Metal). Shading matches the OpenGL device (GLScene3D): metal-rough GGX, hemisphere
 // ambient, up to 8 lights, 3x3 PCF sun shadows, ACES. Skinning runs on the CPU here (joint matrices exceed what a
 // draw record holds).
+#include <string>
+#include <memory>
 #include <cstdint>
 #include <functional>
 #include <unordered_map>
@@ -43,6 +45,7 @@ private:
     std::vector<Skinned> m_skinned;                  ///< this frame's skinned meshes (shadow + lit pass share one)
     std::vector<Vec3> m_skinPos, m_skinNrm, m_skinTan; ///< scratch: skinned source vertices
     std::uint64_t m_frame = 0;
+    std::unordered_map<std::string, std::unique_ptr<gfx::KernelGraph>> m_litPrograms; ///< lit fragment programs by shape (GfxScene3D.cpp LitProgramKey)
     std::uint32_t m_passes = 0;
 };
 

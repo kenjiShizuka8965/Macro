@@ -106,6 +106,8 @@ public:
 private:
     std::vector<Node> m_nodes;
     std::vector<std::pair<std::uint64_t, std::uint32_t>> m_index; ///< open-addressed (key hash -> node)
+    mutable std::uint64_t m_nodesHash = 0;  ///< Hash(): the nodes' part, valid while m_nodesHashed == m_nodes.size()
+    mutable std::size_t m_nodesHashed = ~std::size_t(0);
     std::uint32_t Find(const Node& n, std::uint64_t h) const;
     /// Algebraic simplification at construction (see Kernel.cpp): an existing node the new one equals, or kNone.
     std::uint32_t Simplify(Node& n);

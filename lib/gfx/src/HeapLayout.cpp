@@ -339,7 +339,10 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
                 p[4 + 4 * j] = h.slotOffset[s.inputs[j]], p[5 + 4 * j] = plan.buffers[s.inputs[j]].width, p[6 + 4 * j] = plan.buffers[s.inputs[j]].height;
             }
             std::uint32_t* u = p + 4 + 4 * s.inputs.size();
-            for (std::size_t j = 0; j < table.size(); ++j) { std::memcpy(u + 4 * j, uniforms[table[j]].data(), 16); }
+            for (std::size_t j = 0; j < table.size(); ++j) {
+                const std::size_t at = node.uniformBase + table[j];
+                if (at < uniforms.size()) { std::memcpy(u + 4 * j, uniforms[at].data(), 16); } // (missing values: zeros)
+            }
             h.stepData[i] = at;
         } else if (s.kind == StepKind::Raster && node.program) {
             // A kernel's block ([0] vertex offset, [3] vertex stride) for the program, then the vertices.
@@ -355,7 +358,10 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
                 p[4 + 4 * j] = h.slotOffset[s.inputs[j]], p[5 + 4 * j] = plan.buffers[s.inputs[j]].width, p[6 + 4 * j] = plan.buffers[s.inputs[j]].height;
             }
             std::uint32_t* u = p + 4 + 4 * textures;
-            for (std::size_t j = 0; j < table.size(); ++j) { std::memcpy(u + 4 * j, uniforms[table[j]].data(), 16); }
+            for (std::size_t j = 0; j < table.size(); ++j) {
+                const std::size_t at = node.uniformBase + table[j];
+                if (at < uniforms.size()) { std::memcpy(u + 4 * j, uniforms[at].data(), 16); } // (missing values: zeros)
+            }
             std::memcpy(p + header, node.vertexData.data(), node.vertexData.size() * sizeof(float));
             h.stepData[i] = at;
             if (node.mesh) {

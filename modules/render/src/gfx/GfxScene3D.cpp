@@ -99,8 +99,31 @@ struct LightUniforms {
     std::array<float, 4> camera{}, sky{}, ground{}, shadow{};
 };
 
+/// The lit programs' uniform values, in the order LitFragment creates its Uniform nodes: camera, shadow, ground, sky,
+/// then per light pos, dir, colour, cone. A cached program reads them from MeshPass::uniforms (same order).
+std::vector<std::array<float, 4>> LitUniformValues(const LightUniforms& L) {
+    std::vector<std::array<float, 4>> u{L.camera, L.shadow, L.ground, L.sky};
+    for (std::size_t i = 0; i < L.pos.size(); ++i) { u.insert(u.end(), {L.pos[i], L.dir[i], L.colour[i], L.cone[i]}); }
+    return u;
+}
+
+/// What a lit program's shape depends on besides its texture slots: the light count, each light's type and whether
+/// it casts the sun shadow (the values themselves are uniforms).
+std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend) {
+    std::string key;
+    for (int s : slot) { key += char('a' + (s + 1)); }
+    key += char('a' + (shadowSlot + 1));
+    key += blend ? 'B' : 'O';
+    for (std::size_t i = 0; i < L.pos.size(); ++i) { key += char('0' + int(L.pos[i][3])), key += L.colour[i][3] > 0.5f ? 'S' : '-'; }
+    return key;
+}
+
 /// The lit fragment program for one pass (textures present in `slot`, -1 = none; shadow map in shadowSlot).
 Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend) {
+    // Every uniform first, in LitUniformValues order (a cached program is fed by index).
+    std::vector<Expr> U;
+    for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
+    const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
     const Expr world = k.Varying(0), tangentIn = k.Varying(2), uv = k.Varying(3), vcolour = k.Varying(4), shadowClip = k.Varying(5);
     const Expr baseFactor = k.Varying(6), material = k.Varying(7), emissiveIn = k.Varying(8), extra = k.Varying(9);
     const Expr wrapped = Fract(uv); // glTF textures repeat
@@ -122,7 +145,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         m = Combine(m.x() * material.z(), m.y() * material.z(), m.z(), 0.0f);
         n = Normalize3(t * m.x() + b * m.y() + n * m.z());
     }
-    const Expr camera = k.Uniform(L.camera);
+    const Expr camera = uCamera;
     const Expr v = Normalize3(camera - world);
     const Expr nv = Max(Dot3(n, v), Expr(1e-4f));
     const Expr albedo = base * (1.0f - metallic);
@@ -134,7 +157,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     if (shadowSlot >= 0) {
         const Expr p = shadowClip / shadowClip.w();
         const Expr suv = Combine(p.x() * 0.5f + 0.5f, p.y() * 0.5f + 0.5f, 0.0f, 0.0f);
-        const Expr texel = k.Uniform(L.shadow).y(), bias = k.Uniform(L.shadow).z();
+        const Expr texel = uShadow.y(), bias = uShadow.z();
         Expr lit = Expr(0.0f);
         for (int y = -1; y <= 1; ++y) {
             for (int x = -1; x <= 1; ++x) {
@@ -147,7 +170,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     }
     Expr colour = Expr(0.0f);
     for (std::size_t i = 0; i < L.pos.size(); ++i) {
-        const Expr lp = k.Uniform(L.pos[i]), ld = k.Uniform(L.dir[i]), lc = k.Uniform(L.colour[i]), cone = k.Uniform(L.cone[i]);
+        const Expr lp = U[4 + 4 * i], ld = U[5 + 4 * i], lc = U[6 + 4 * i], cone = U[7 + 4 * i];
         Expr l, attenuation;
         if (L.pos[i][3] < 0.5f) { // directional
             l = -ld;
@@ -176,7 +199,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         colour = colour + (diffuse + specular) * lc * nl * attenuation * 3.14159265f;
     }
     // Ambient (hemisphere) with the analytic environment BRDF (Karis 2014).
-    const Expr ambient = Mix(k.Uniform(L.ground), k.Uniform(L.sky), n.y() * 0.5f + 0.5f);
+    const Expr ambient = Mix(uGround, uSky, n.y() * 0.5f + 0.5f);
     const Expr rr = roughness * Expr(-1.0f) + 1.0f;
     const Expr rrz = roughness * -0.572f + 1.04f, rrw = roughness * 0.022f - 0.04f, rry = roughness * -0.0275f + 0.0425f;
     const Expr a004 = Min(rr * rr, Exp(nv * (-9.28f * 0.6931472f))) * rr + rry;
@@ -329,6 +352,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         L.colour.push_back(c);
         L.cone.push_back({std::cos(l.innerCone), std::cos(l.outerCone), 0, 0});
     }
+    const std::vector<std::array<float, 4>> litUniforms = LitUniformValues(L);
     // 3. Lit passes: runs of draws with the same textures and pipeline state (draws are already in order: opaque
     //    front to back, then blended back to front).
     Image colour{};
@@ -358,7 +382,22 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         gfx::MeshPass p;
         p.vertexFloats = kVertexFloats, p.instanceFloats = kRecordFloats;
         p.vertex = &LitVertex(), p.varyings = kVaryings;
-        p.fragmentFn = [&](KernelContext& k) { return LitFragment(k, slot, shadowSlot, L, key.blend); };
+        // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
+        // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
+        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend);
+        auto program = m_litPrograms.find(programKey);
+        if (program == m_litPrograms.end()) {
+            if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
+            auto g = std::make_unique<gfx::KernelGraph>();
+            std::vector<std::array<float, 4>> scratch;
+            KernelContext k(*g, scratch);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend);
+            if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+            g->root = root.id;
+            program = m_litPrograms.emplace(programKey, std::move(g)).first;
+        }
+        p.fragment = program->second.get();
+        p.uniforms = litUniforms;
         p.textures = textures, p.draws = draws;
         p.blend = key.blend ? gfx::Blend::Alpha : gfx::Blend::Opaque;
         p.base = colour;
