@@ -45,7 +45,9 @@ fn engineModule(ctx: Ctx, core: *std.Build.Step.Compile, comptime name: []const 
     lib.root_module.addIncludePath(ctx.b.path("modules/" ++ name ++ "/include"));
     if (vendor_include) |inc| lib.root_module.addIncludePath(ctx.b.path(inc));
     lib.root_module.addCSourceFiles(.{ .root = ctx.b.path("modules/" ++ name ++ "/src"), .files = sources, .flags = ctx.cpp });
-    lib.root_module.linkLibrary(core);
+    // No linkLibrary(core): a static library only needs core's headers (added above), and linking it would make this
+    // step wait for core's whole step - the libraries now compile side by side. Executables link core themselves.
+    _ = core;
     lib.installHeadersDirectory(ctx.b.path("modules/" ++ name ++ "/include"), "", .{ .include_extensions = &.{ ".h", ".hpp" } });
     ctx.b.installArtifact(lib);
     return lib;
@@ -59,7 +61,7 @@ fn engineLib(ctx: Ctx, core: *std.Build.Step.Compile, comptime name: []const u8,
     lib.root_module.addIncludePath(ctx.b.path("lib/" ++ name ++ "/include"));
     if (vendor_include) |inc| lib.root_module.addIncludePath(ctx.b.path(inc));
     lib.root_module.addCSourceFiles(.{ .root = ctx.b.path("lib/" ++ name ++ "/src"), .files = sources, .flags = ctx.cpp });
-    lib.root_module.linkLibrary(core);
+    _ = core; // headers only (see engineModule)
     lib.installHeadersDirectory(ctx.b.path("lib/" ++ name ++ "/include"), "", .{ .include_extensions = &.{ ".h", ".hpp" } });
     ctx.b.installArtifact(lib);
     return lib;
@@ -125,7 +127,6 @@ pub fn build(b: *std.Build) void {
     runtime.root_module.addIncludePath(b.path("core/include"));
     runtime.root_module.addIncludePath(b.path("runtime/include"));
     runtime.root_module.addCSourceFiles(.{ .root = b.path("runtime/src"), .files = &.{ "CommandLine.cpp", "Engine.cpp", "GameModuleHost.cpp", "PowerSampler.cpp", "ThreadCalibrator.cpp", "UserFolders.cpp" }, .flags = ctx.cpp });
-    runtime.root_module.linkLibrary(core);
     runtime.installHeadersDirectory(b.path("runtime/include"), "", .{ .include_extensions = &.{ ".h", ".hpp" } });
     b.installArtifact(runtime);
 
@@ -159,7 +160,6 @@ pub fn build(b: *std.Build) void {
     const render = engineModule(ctx, core, "render", &.{ "BatchRenderer2D.cpp", "Font.cpp", "RenderModule.cpp", "gl/GLLoader.cpp", "gl/GLRenderDevice.cpp", "gl/GLScene3D.cpp", "gl/GLSplats.cpp", "gl/GlslMaterial.cpp", "Renderer3D.cpp", "gfx/GfxRenderDevice.cpp", "gfx/GfxScene3D.cpp" }, "vendor/stb");
     _ = addVendorC(ctx, render, "modules/render/src", &.{"stb_impl.c"}, "vendor/stb");
     render.root_module.addIncludePath(b.path("lib/gfx/include")); // materials are gfx op graphs; GfxRenderDevice
-    render.root_module.linkLibrary(gfx);
 
 
     const audio = engineModule(ctx, core, "audio", &.{ "AudioModule.cpp", "miniaudio/MiniaudioDevice.cpp", "miniaudio/AudioInput.cpp" }, "vendor/miniaudio");
@@ -252,7 +252,7 @@ pub fn build(b: *std.Build) void {
     host.root_module.addCMacro("MACRO_ORGANIZATION", b.fmt("\"{s}\"", .{organization}));
     host.root_module.addCSourceFiles(.{ .root = b.path("apps/host"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
     addAllPublicIncludes(b, host.root_module); // only the composition root may see every module
-    for ([_]*std.Build.Step.Compile{ runtime, platform, input, physics, audio, media, render, core }) |lib| host.root_module.linkLibrary(lib);
+    for ([_]*std.Build.Step.Compile{ runtime, platform, input, physics, audio, media, render, gfx, core }) |lib| host.root_module.linkLibrary(lib);
     linkPlatformLibraries(ctx, host.root_module);
     if (ctx.target.result.os.tag == .windows) host.subsystem = .console;
     b.installArtifact(host);
