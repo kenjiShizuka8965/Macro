@@ -1756,6 +1756,35 @@ void TestSrgbTextures() {
     }
 }
 
+/// ReleaseTexture / ReleaseMesh: memory given back is reused, and a released texture given again uploads again.
+void TestRelease() {
+    for (Backend backend : {Backend::Software, kGpu}) {
+        for (TextureMode mode : {TextureMode::Exact, TextureMode::Filtered}) {
+            Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+            if (backend == kGpu && r.BackendName() == "software") { continue; }
+            auto colour = [&](const char* name, std::uint32_t rgba) { // one frame reading texture `name` (8x8, one colour)
+                const std::vector<std::uint32_t> px(64, rgba);
+                FrameBuilder& f = r.BeginFrame();
+                const Image t = f.Texture(name, {8, 8, Format::RGBA8}, std::span<const std::uint32_t>(px), 1, mode);
+                f.Readback(f.Kernel("read", {t}, {4, 4, Format::RGBA32F}, [](KernelContext& k) { return k.SampleUV(0, Combine(k.Pixel().x() * 0.25f, k.Pixel().y() * 0.25f, 0.0f, 0.0f)); }));
+                r.EndFrame();
+                const ImageData* d = r.Read({0});
+                return d && !d->rgba.empty() ? std::array<float, 4>{d->rgba[0], d->rgba[1], d->rgba[2], d->rgba[3]} : std::array<float, 4>{-1, -1, -1, -1};
+            };
+            const auto a = colour("a", 0xff0000ffu);        // red
+            r.ReleaseTexture("a");
+            const auto b = colour("b", 0xff00ff00u);        // green, in a's place
+            r.ReleaseTexture("b");
+            const auto again = colour("a", 0xffff0000u);    // "a" again (blue): uploaded anew
+            CHECK(a[0] == 1.0f && a[1] == 0.0f && b[1] == 1.0f && b[0] == 0.0f && again[2] == 1.0f && again[0] == 0.0f);
+            for (int i = 0; i < 50; ++i) { colour(i % 2 ? "x" : "y", 0xffffffffu), r.ReleaseTexture(i % 2 ? "x" : "y"); } // churn
+            const auto last = colour("z", 0xff00ffffu);
+            CHECK(last[0] == 1.0f && last[1] == 1.0f && last[2] == 0.0f);
+            std::printf("release (%s, %s): reuse ok\n", r.BackendName().c_str(), mode == TextureMode::Exact ? "exact" : "filtered");
+        }
+    }
+}
+
 /// TextureMode::Filtered: on GPU backends a native texture (mipmaps, hardware sRGB + trilinear). Level 0 at texel
 /// centres reads what Exact reads; minified, the mipmaps average (a 1-texel checker becomes flat grey, not moire).
 void TestFilteredTextures() {
@@ -1806,6 +1835,7 @@ void TestFilteredTextures() {
 
 int main() {
     TestFilteredTextures();
+    TestRelease();
     TestStorage();
     TestLoops();
     TestIntOps();

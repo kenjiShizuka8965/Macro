@@ -118,6 +118,18 @@ class VulkanBackend final : public IBackend {
 public:
     ~VulkanBackend() override { Destroy(); }
     std::string Name() const override { return "vulkan: " + m_deviceName; }
+    void ReleaseTexture(const std::string& name) override {
+        if (!m_heapState.textures.contains(name)) { return; }
+        FinishAll(); // frames in flight may still read it
+        const std::uint32_t native = gfx::ReleaseTexture(m_heapState, name);
+        if (native < m_native.size() && m_native[native].t.image) {
+            WriteNativeDescriptor(native, m_nativeDummy.t.view);
+            NativeTexture& n = m_native[native];
+            m_api.vkDestroyImageView(m_device, n.t.view, nullptr), m_api.vkDestroyImage(m_device, n.t.image, nullptr), m_api.vkFreeMemory(m_device, n.t.memory, nullptr);
+            n = {};
+        }
+    }
+    void ReleaseMesh(std::uint64_t key) override { gfx::ReleaseMesh(m_heapState, key); } // (its space is reused by later frames: queue order)
     bool TextureResident(const std::string& name, std::uint64_t version) const override {
         const auto it = m_heapState.textures.find(name);
         return it != m_heapState.textures.end() && it->second.loaded && it->second.version == version;

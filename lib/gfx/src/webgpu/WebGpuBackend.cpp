@@ -59,6 +59,8 @@ struct PendingRead {
 class WebGpuBackend final : public IBackend {
 public:
     std::string Name() const override { return "webgpu"; }
+    void ReleaseTexture(const std::string& name) override { (void)gfx::ReleaseTexture(m_heap, name); } // (the queue orders later reuse)
+    void ReleaseMesh(std::uint64_t key) override { gfx::ReleaseMesh(m_heap, key); }
     bool TextureResident(const std::string& name, std::uint64_t version) const override {
         const auto it = m_heap.textures.find(name);
         return it != m_heap.textures.end() && it->second.loaded && it->second.version == version;

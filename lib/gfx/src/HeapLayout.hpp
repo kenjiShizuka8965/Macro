@@ -43,13 +43,14 @@ struct HeapHistory {
     std::uint32_t offset = 0; // words
     ImageDesc desc{};
     bool valid = false;       // false: reads as zeros (first frame, size change)
+    std::uint32_t allocated = 0; // words reserved at offset (0: none yet)
 };
 inline constexpr std::uint32_t kHeapSinkWords = 4;
 /// Native textures a backend holds at most (the size of the shaders' texture array); later Filtered ones are Exact.
 inline constexpr std::uint32_t kNativeTextureSlots = 1024;
 /// A storage buffer (FrameBuilder::Storage) kept in the heap; its data is sent when the version changes.
 struct HeapStorage {
-    std::uint32_t offset = 0, words = 0;
+    std::uint32_t offset = 0, words = 0, allocated = 0;
     std::uint64_t version = 0;
     bool loaded = false;
 };
@@ -59,11 +60,13 @@ struct HeapTexture {
     std::uint64_t version = 0;
     bool loaded = false;
     bool native = false;      // a native GPU texture (TextureMode::Filtered, HeapState::nativeTextures): no heap room
+    std::uint32_t allocated = 0; // heap words reserved at offset (not native)
 };
 /// A mesh pass's mesh kept in the heap between frames (MeshDraw key != 0), re-sent only when its version changes.
 struct HeapMesh {
     std::uint32_t offset = 0, words = 0, vertexFloats = 0; // offset: a multiple of vertexFloats
     std::uint32_t indexOffset = 0, indexWords = 0;          // indexed meshes: the indices after the vertices (0 words: none)
+    std::uint32_t allocOffset = 0, allocated = 0;           // the reserved block (offset is aligned inside it)
     std::uint64_t version = 0;
     bool loaded = false;
 };
@@ -91,7 +94,11 @@ struct HeapState {
     /// a sink: storage stores / atomics out of range go there (branch-free bounds checks; never read as data).
     std::uint32_t persistentEnd = kHeapSinkWords;
     bool nativeTextures = false;         // the backend makes native textures for TextureMode::Filtered (set it at creation)
-    std::uint32_t nativeCount = 0;       // native texture indices handed out (never reused: textures rarely go)
+    std::uint32_t nativeCount = 0;       // native texture indices handed out
+    std::vector<std::uint32_t> freeNative; // native indices given back (ReleaseTexture), used first
+    /// Persistent space given back (released or resized textures, meshes, histories, buffers): (offset, words),
+    /// sorted, merged; AllocatePersistent takes the first block that fits before growing persistentEnd.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> freeSpace;
 };
 
 struct HeapFrame {
@@ -127,6 +134,15 @@ bool RasterOnlyPresented(const Plan& plan, std::size_t i);
 
 /// Lays out one frame. `presentReadsBack`: Present steps go to the readback area (no window attached).
 HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState& state, bool presentReadsBack);
+
+/// Persistent heap space: `words` at a multiple of `align` words, from given-back space first. FreePersistent gives
+/// a block back (merged with its neighbours; the end of the persistent part shrinks when it was the last block).
+std::uint32_t AllocatePersistent(HeapState& state, std::uint32_t words, std::uint32_t align, std::uint32_t& blockStart, std::uint32_t& blockWords);
+void FreePersistent(HeapState& state, std::uint32_t start, std::uint32_t words);
+/// Forget a texture / kept mesh (the caller destroyed it): its space is reused. Returns the native index the backend
+/// must release, or ~0u. Call between frames.
+std::uint32_t ReleaseTexture(HeapState& state, const std::string& name);
+void ReleaseMesh(HeapState& state, std::uint64_t key);
 
 /// Upload buffer contents: `staged` at word 0, then each bulk piece at a multiple of 4 words (UploadWords in all).
 /// `upload` receives the copies to make into the heap: (upload word, heap word, words), staged first.

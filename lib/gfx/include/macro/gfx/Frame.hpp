@@ -351,6 +351,10 @@ public:
     /// True once texture `name` at `version` is held by the backend: later frames may pass it with no pixels (same
     /// name, desc and version), so the caller can free its copy - as with GL, the GPU keeps the only one.
     bool TextureResident(std::string_view name, std::uint64_t version) const;
+    /// The texture `name` / the kept mesh `key` (MeshDraw::key) will not be drawn again: its GPU memory is freed (and
+    /// reused). Call between frames; using it again later uploads it again.
+    void ReleaseTexture(std::string_view name);
+    void ReleaseMesh(std::uint64_t key);
     /// The API handles underneath (Vulkan: instance, device, queue) - for OpenXR's session binding.
     NativeGraphics Native() const;
     const std::string& BackendError() const;

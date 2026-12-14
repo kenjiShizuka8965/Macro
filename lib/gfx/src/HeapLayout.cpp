@@ -259,18 +259,33 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
             if (s.output < textureOfSlot.size()) { textureOfSlot[s.output] = &t; }
             const bool native = NativeTextureSlot(state, plan, s.output) && (t.native || state.nativeCount < kNativeTextureSlots);
             if (native && (!t.native || t.desc != s.desc)) { // a native texture: an index, no heap room (kept if it was one)
-                if (!t.native) { t.offset = state.nativeCount++; }
+                if (!t.native) {
+                    if (t.allocated) { FreePersistent(state, t.offset, t.allocated), t.allocated = 0; }
+                    if (!state.freeNative.empty()) { t.offset = state.freeNative.back(), state.freeNative.pop_back(); }
+                    else { t.offset = state.nativeCount++; }
+                }
                 t.native = true, t.desc = s.desc, t.loaded = false;
             } else if (!native && (t.native || t.desc != s.desc)) {
-                t.native = false, t.offset = state.persistentEnd, t.desc = s.desc, t.loaded = false, state.persistentEnd += Align4(ImageWords(s.desc));
+                if (t.native) { state.freeNative.push_back(t.offset); } // (the backend replaces the image when the index is reused)
+                if (t.allocated) { FreePersistent(state, t.offset, t.allocated); }
+                std::uint32_t start = 0;
+                t.native = false, t.offset = AllocatePersistent(state, ImageWords(s.desc), 4, start, t.allocated), t.desc = s.desc, t.loaded = false;
             }
         } else if (s.kind == StepKind::HistoryLoad || s.kind == StepKind::HistoryStore) {
             const ImageDesc d = s.kind == StepKind::HistoryLoad ? s.desc : plan.buffers[s.inputs[0]];
             HeapHistory& hi = state.histories[s.history];
-            if (hi.desc != d) { hi.offset = state.persistentEnd, hi.desc = d, hi.valid = false, state.persistentEnd += Align4(ImageWords(d)); }
+            if (hi.desc != d) {
+                if (hi.allocated) { FreePersistent(state, hi.offset, hi.allocated); }
+                std::uint32_t start = 0;
+                hi.offset = AllocatePersistent(state, ImageWords(d), 4, start, hi.allocated), hi.desc = d, hi.valid = false;
+            }
         } else if (s.kind == StepKind::Storage) {
             HeapStorage& b = state.storage[s.history];
-            if (b.words != nodes[s.node].words) { b.offset = state.persistentEnd, b.words = nodes[s.node].words, b.loaded = false, state.persistentEnd += Align4(b.words); }
+            if (b.words != nodes[s.node].words) {
+                if (b.allocated) { FreePersistent(state, b.offset, b.allocated); }
+                std::uint32_t start = 0;
+                b.words = nodes[s.node].words, b.offset = AllocatePersistent(state, b.words, 4, start, b.allocated), b.loaded = false;
+            }
         } else if (s.kind == StepKind::Raster && nodes[s.node].mesh) {
             // Kept meshes: new or resized ones get fresh space at a multiple of the vertex size (as textures, not reused).
             const std::uint32_t vf = std::max(nodes[s.node].vertexFloats, 1u);
@@ -281,9 +296,11 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
                 const std::uint32_t words = !d.indices.empty() && !indexed ? std::uint32_t(d.indices.size()) * vf : std::uint32_t(d.vertices.size() / vf * vf);
                 const std::uint32_t indexWords = indexed ? std::uint32_t(d.indices.size()) : 0u;
                 if (m.words != words || m.vertexFloats != vf || m.indexWords != indexWords) {
-                    m.offset = (state.persistentEnd + vf - 1) / vf * vf, m.words = words, m.vertexFloats = vf, m.loaded = false;
+                    if (m.allocated) { FreePersistent(state, m.allocOffset, m.allocated); }
+                    // vertices at a multiple of the vertex size, then the indices at a multiple of 4 (room for that padding)
+                    m.offset = AllocatePersistent(state, Align4(words) + 4 + indexWords, vf, m.allocOffset, m.allocated);
+                    m.words = words, m.vertexFloats = vf, m.loaded = false;
                     m.indexOffset = Align4(m.offset + words), m.indexWords = indexWords;
-                    state.persistentEnd = Align4(m.indexOffset + indexWords);
                 }
             }
         }
@@ -511,6 +528,52 @@ bool RasterOnlyPresented(const Plan& plan, std::size_t i) {
 }
 
 std::uint64_t UploadWords(const HeapFrame& h) { return h.staged.size() + h.bulkWords; }
+
+std::uint32_t AllocatePersistent(HeapState& state, std::uint32_t words, std::uint32_t align, std::uint32_t& blockStart, std::uint32_t& blockWords) {
+    align = std::max(align, 1u);
+    const std::uint32_t need = Align4(std::max(words, 1u));
+    for (std::size_t i = 0; i < state.freeSpace.size(); ++i) { // first fit
+        const auto [start, size] = state.freeSpace[i];
+        const std::uint32_t at = (start + align - 1) / align * align;
+        if (at + need > start + size) { continue; }
+        const std::uint32_t end = Align4(at + need);
+        blockStart = start, blockWords = std::min(end, start + size) - start; // the head padding goes with the block
+        if (start + size > blockStart + blockWords) { state.freeSpace[i] = {blockStart + blockWords, start + size - blockStart - blockWords}; }
+        else { state.freeSpace.erase(state.freeSpace.begin() + std::ptrdiff_t(i)); }
+        return at;
+    }
+    const std::uint32_t start = state.persistentEnd, at = (start + align - 1) / align * align;
+    state.persistentEnd = Align4(at + need);
+    blockStart = start, blockWords = state.persistentEnd - start;
+    return at;
+}
+
+void FreePersistent(HeapState& state, std::uint32_t start, std::uint32_t words) {
+    if (words == 0) { return; }
+    auto& f = state.freeSpace;
+    auto it = std::lower_bound(f.begin(), f.end(), std::make_pair(start, 0u));
+    it = f.insert(it, {start, words});
+    if (it + 1 != f.end() && it->first + it->second == (it + 1)->first) { it->second += (it + 1)->second, f.erase(it + 1); } // merge right
+    if (it != f.begin() && (it - 1)->first + (it - 1)->second == it->first) { (it - 1)->second += it->second, it = f.erase(it) - 1; } // left
+    if (it->first + it->second == state.persistentEnd) { state.persistentEnd = it->first, f.erase(it); } // the last block: the end shrinks
+}
+
+std::uint32_t ReleaseTexture(HeapState& state, const std::string& name) {
+    const auto it = state.textures.find(name);
+    if (it == state.textures.end()) { return ~0u; }
+    std::uint32_t native = ~0u;
+    if (it->second.native) { native = it->second.offset, state.freeNative.push_back(native); }
+    else if (it->second.allocated) { FreePersistent(state, it->second.offset, it->second.allocated); }
+    state.textures.erase(it);
+    return native;
+}
+
+void ReleaseMesh(HeapState& state, std::uint64_t key) {
+    const auto it = state.meshes.find(key);
+    if (it == state.meshes.end()) { return; }
+    if (it->second.allocated) { FreePersistent(state, it->second.allocOffset, it->second.allocated); }
+    state.meshes.erase(it);
+}
 
 bool NativeTextureSlot(const HeapState& state, const Plan& plan, std::uint32_t slot) {
     return state.nativeTextures && slot < plan.textureFiltered.size() && plan.textureFiltered[slot] &&

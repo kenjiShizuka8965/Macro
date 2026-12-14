@@ -33,6 +33,7 @@ class SoftwareBackend final : public IBackend {
 public:
     explicit SoftwareBackend(IJobSystem& jobs) : m_jobs(jobs) {}
     std::string Name() const override { return "software"; }
+    void ReleaseTexture(const std::string& name) override { m_textures.erase(name); }
     bool TextureResident(const std::string& name, std::uint64_t version) const override {
         const auto it = m_textures.find(name);
         return it != m_textures.end() && it->second.loaded && it->second.version == version;

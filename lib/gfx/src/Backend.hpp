@@ -44,6 +44,9 @@ public:
     virtual bool SupportsStorage() const { return false; }
     /// The texture `name` at `version` is held by the backend (its pixels need not be given again).
     virtual bool TextureResident(const std::string& /*name*/, std::uint64_t /*version*/) const { return false; }
+    /// The caller is done with a texture / kept mesh: free its GPU memory (between frames).
+    virtual void ReleaseTexture(const std::string& /*name*/) {}
+    virtual void ReleaseMesh(std::uint64_t /*key*/) {}
     /// The API handles underneath (Vulkan only).
     virtual NativeGraphics Native() const { return {}; }
 };

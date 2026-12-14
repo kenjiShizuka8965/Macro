@@ -105,6 +105,19 @@ public:
     }
 
     std::string Name() const override { return "metal: " + m_deviceName; }
+    void ReleaseTexture(const std::string& name) override {
+        if (!m_heapState.textures.contains(name)) { return; }
+        FinishAll(); // frames in flight may still read it
+        const std::uint32_t native = gfx::ReleaseTexture(m_heapState, name);
+        if (native < m_native.size() && m_native[native].texture) {
+            NativeTexture& n = m_native[native];
+            std::erase(m_nativeResident, n.texture);
+            static_cast<std::uint64_t*>(Send<void*>(m_textureTable, "contents"))[native] = 0;
+            Release(n.texture);
+            n = {};
+        }
+    }
+    void ReleaseMesh(std::uint64_t key) override { gfx::ReleaseMesh(m_heapState, key); }
     bool TextureResident(const std::string& name, std::uint64_t version) const override {
         const auto it = m_heapState.textures.find(name);
         return it != m_heapState.textures.end() && it->second.loaded && it->second.version == version;

@@ -227,8 +227,9 @@ public:
         ++it->second.version;
     }
     void DestroyTexture(TextureId id) override {
-        LockGuard lock(m_mutex);
+        LockGuard lock(m_mutex); // (no frame is being recorded: Execute holds it)
         m_textures.erase(id.value);
+        if (m_renderer) { m_renderer->ReleaseTexture("t" + std::to_string(id.value)); } // its GPU memory
     }
     // 3D (GfxScene3D): meshes are kept on the CPU side; gfx uploads them once per backend.
     bool Supports3D() const override { return true; }
@@ -241,6 +242,7 @@ public:
     void DestroyMesh(MeshId id) override {
         LockGuard lock(m_mutex);
         m_scene.DestroyMesh(id.value);
+        if (m_renderer) { m_renderer->ReleaseMesh(id.value); } // its GPU memory (mesh passes key draws by the mesh id)
     }
     void UpdateMeshVertices(MeshId id, std::span<const Vertex3D> vertices) override {
         LockGuard lock(m_mutex);
