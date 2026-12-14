@@ -1,7 +1,7 @@
 // Image decoders the operating system provides (IMediaCodecs layer, MediaModule.cpp puts it before the built-in
 // ones): Apple ImageIO (WebP, HEIC / HEIF, AVIF, JPEG XL, TIFF, JPEG 2000, ...), Windows WIC (WebP, HEIF and AVIF
 // with the store extensions, TIFF, JPEG XR, ...). Other systems: none (the built-in decoders only).
-#include "PlatformImageCodecs.hpp"
+#include "PlatformCodecs.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -36,6 +36,27 @@ CGContextRef CGBitmapContextCreate(void*, std::size_t, std::size_t, std::size_t,
 void CGContextDrawImage(CGContextRef, CGRect, CGImageRef);
 void CGContextRelease(CGContextRef);
 void CGImageRelease(CGImageRef);
+// AudioToolbox: AudioFile with read callbacks (the file in memory), wrapped by ExtAudioFile for decoding to float.
+typedef int OSStatus;
+typedef struct OpaqueAudioFileID* AudioFileID;
+typedef struct OpaqueExtAudioFile* ExtAudioFileRef;
+struct AudioStreamBasicDescription {
+    double mSampleRate;
+    std::uint32_t mFormatID, mFormatFlags, mBytesPerPacket, mFramesPerPacket, mBytesPerFrame, mChannelsPerFrame, mBitsPerChannel, mReserved;
+};
+struct AudioBuffer { std::uint32_t mNumberChannels, mDataByteSize; void* mData; };
+struct AudioBufferList { std::uint32_t mNumberBuffers; AudioBuffer mBuffers[1]; };
+typedef OSStatus (*AudioFile_ReadProc)(void*, std::int64_t, std::uint32_t, void*, std::uint32_t*);
+typedef OSStatus (*AudioFile_WriteProc)(void*, std::int64_t, std::uint32_t, const void*, std::uint32_t*);
+typedef std::int64_t (*AudioFile_GetSizeProc)(void*);
+typedef OSStatus (*AudioFile_SetSizeProc)(void*, std::int64_t);
+OSStatus AudioFileOpenWithCallbacks(void*, AudioFile_ReadProc, AudioFile_WriteProc, AudioFile_GetSizeProc, AudioFile_SetSizeProc, std::uint32_t, AudioFileID*);
+OSStatus AudioFileClose(AudioFileID);
+OSStatus ExtAudioFileWrapAudioFileID(AudioFileID, unsigned char, ExtAudioFileRef*);
+OSStatus ExtAudioFileGetProperty(ExtAudioFileRef, std::uint32_t, std::uint32_t*, void*);
+OSStatus ExtAudioFileSetProperty(ExtAudioFileRef, std::uint32_t, std::uint32_t, const void*);
+OSStatus ExtAudioFileRead(ExtAudioFileRef, std::uint32_t*, AudioBufferList*);
+OSStatus ExtAudioFileDispose(ExtAudioFileRef);
 }
 #elif defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -97,6 +118,59 @@ public:
     }
 
     ByteBuffer EncodeImage(const ImageRgba8&, std::string_view) const override { return {}; }
+
+    // AudioToolbox: AAC / ALAC (.m4a, .mp4, .caf), AIFF, and the rest of what Core Audio reads (MP3, WAV, FLAC too:
+    // the built-in layer keeps those, see AudioFormats).
+    std::vector<std::string> AudioFormats() const override { return {"m4a", "aac", "caf", "aiff"}; }
+
+    std::optional<AudioPcm> DecodeAudio(std::span<const std::byte> file, std::string* error, double maxSeconds) const override {
+        auto fail = [&](const char* why) -> std::optional<AudioPcm> {
+            if (error) { *error = why; }
+            return std::nullopt;
+        };
+        struct Source { std::span<const std::byte> bytes; } source{file};
+        auto read = [](void* c, std::int64_t at, std::uint32_t n, void* out, std::uint32_t* got) -> OSStatus {
+            const auto& s = static_cast<Source*>(c)->bytes;
+            const std::size_t from = std::size_t(std::max<std::int64_t>(at, 0)), count = from < s.size() ? std::min<std::size_t>(n, s.size() - from) : 0;
+            if (count) { std::memcpy(out, s.data() + from, count); }
+            *got = std::uint32_t(count);
+            return 0;
+        };
+        auto size = [](void* c) -> std::int64_t { return std::int64_t(static_cast<Source*>(c)->bytes.size()); };
+        AudioFileID af = nullptr;
+        if (file.empty() || AudioFileOpenWithCallbacks(&source, read, nullptr, size, nullptr, 0, &af) != 0) { return fail("AudioToolbox cannot open it"); }
+        ExtAudioFileRef ext = nullptr;
+        std::optional<AudioPcm> out;
+        if (ExtAudioFileWrapAudioFileID(af, 0, &ext) == 0) {
+            constexpr std::uint32_t kFileDataFormat = 0x66666d74, kClientDataFormat = 0x63666d74; // 'ffmt', 'cfmt'
+            AudioStreamBasicDescription in{};
+            std::uint32_t bytes = sizeof(in);
+            if (ExtAudioFileGetProperty(ext, kFileDataFormat, &bytes, &in) == 0 && in.mChannelsPerFrame >= 1 && in.mChannelsPerFrame <= 8 && in.mSampleRate >= 1) {
+                const std::uint32_t ch = in.mChannelsPerFrame;
+                AudioStreamBasicDescription f32{in.mSampleRate, 0x6c70636d /* 'lpcm' */, 1 /* float */ | 8 /* packed */, 4 * ch, 1, 4 * ch, ch, 32, 0};
+                if (ExtAudioFileSetProperty(ext, kClientDataFormat, sizeof(f32), &f32) == 0) {
+                    AudioPcm pcm;
+                    pcm.sampleRate = int(in.mSampleRate + 0.5), pcm.channels = int(ch);
+                    const std::size_t maxFrames = std::size_t(maxSeconds * in.mSampleRate);
+                    std::vector<float> chunk(4096 * ch);
+                    bool ok = true;
+                    for (;;) {
+                        std::uint32_t frames = 4096;
+                        AudioBufferList list{1, {{ch, std::uint32_t(chunk.size() * 4), chunk.data()}}};
+                        if (ExtAudioFileRead(ext, &frames, &list) != 0) { ok = false; break; }
+                        if (frames == 0) { break; }
+                        pcm.samples.insert(pcm.samples.end(), chunk.begin(), chunk.begin() + std::ptrdiff_t(frames * ch));
+                        if (pcm.Frames() > maxFrames) { ok = false; break; }
+                    }
+                    if (ok && !pcm.samples.empty()) { out = std::move(pcm); }
+                }
+            }
+            ExtAudioFileDispose(ext);
+        }
+        AudioFileClose(af);
+        if (!out) { return fail("AudioToolbox cannot decode it"); }
+        return out;
+    }
 };
 #elif defined(_WIN32)
 class WicImageCodecs final : public IMediaCodecs {
@@ -140,7 +214,7 @@ public:
 
 } // namespace
 
-std::unique_ptr<IMediaCodecs> CreatePlatformImageCodecs() {
+std::unique_ptr<IMediaCodecs> CreatePlatformCodecs() {
 #if defined(__APPLE__)
     return std::make_unique<AppleImageCodecs>();
 #elif defined(_WIN32)
@@ -148,6 +222,22 @@ std::unique_ptr<IMediaCodecs> CreatePlatformImageCodecs() {
 #else
     return nullptr;
 #endif
+}
+
+std::string SniffAudioFormat(std::span<const std::byte> file) {
+    auto is = [&](std::size_t offset, std::string_view magic) {
+        return file.size() >= offset + magic.size() && std::memcmp(file.data() + offset, magic.data(), magic.size()) == 0;
+    };
+    auto at = [&](std::size_t i) { return i < file.size() ? std::uint8_t(file[i]) : std::uint8_t(0); };
+    if (is(0, "RIFF") && is(8, "WAVE")) { return "wav"; }
+    if (is(0, "fLaC")) { return "flac"; }
+    if (is(0, "ID3") || (at(0) == 0xFF && (at(1) & 0xE0) == 0xE0 && (at(1) & 0x06) != 0)) { return "mp3"; } // ID3 tag or an MPEG audio frame
+    if (is(0, "OggS")) { return "ogg"; }
+    if (is(4, "ftyp")) { return "m4a"; }
+    if (is(0, "caff")) { return "caf"; }
+    if (is(0, "FORM") && (is(8, "AIFF") || is(8, "AIFC"))) { return "aiff"; }
+    if (at(0) == 0xFF && (at(1) & 0xF6) == 0xF0) { return "aac"; } // ADTS
+    return {};
 }
 
 std::string SniffImageFormat(std::span<const std::byte> file) {

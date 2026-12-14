@@ -9,10 +9,12 @@
 namespace macro {
 
 /// Apple ImageIO or Windows WIC; nullptr where the system has none to offer (Linux, the Web: the built-in decoders).
-std::unique_ptr<IMediaCodecs> CreatePlatformImageCodecs();
+std::unique_ptr<IMediaCodecs> CreatePlatformCodecs();
 
 /// The image format from the file's first bytes: "png", "jpg", "webp", "avif", "heic", "jxl", "tiff", ... or "" when
 /// unknown (TGA has no signature).
 std::string SniffImageFormat(std::span<const std::byte> file);
+/// The same for audio: "wav", "flac", "mp3", "ogg", "m4a", "caf", "aiff", "aac" or "".
+std::string SniffAudioFormat(std::span<const std::byte> file);
 
 } // namespace macro

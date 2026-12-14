@@ -92,7 +92,7 @@ fn linkPlatformLibraries(ctx: Ctx, m: *std.Build.Module) void {
                 m.linkSystemLibrary(l, .{});
         },
         .macos => {
-            for ([_][]const u8{ "Cocoa", "CoreVideo", "IOKit", "OpenGL", "CoreAudio", "AudioToolbox", "CoreFoundation", "Foundation", "GameController", "UniformTypeIdentifiers", "Metal", "QuartzCore", "ImageIO", "CoreGraphics" }) |f|
+            for ([_][]const u8{ "Cocoa", "CoreVideo", "IOKit", "OpenGL", "CoreAudio", "AudioToolbox", "CoreFoundation", "Foundation", "GameController", "UniformTypeIdentifiers", "Metal", "QuartzCore", "ImageIO", "CoreGraphics", "AudioToolbox" }) |f|
                 m.linkFramework(f, .{});
         },
         .linux => {
@@ -176,7 +176,7 @@ pub fn build(b: *std.Build) void {
     // glTF models (Model3D assets) through the IRenderer3D service: only 3D games / scenes link it.
     const models = engineModule(ctx, core, "models", &.{"ModelsModule.cpp"}, null);
     // Media codecs (IMediaCodecs: image decode / encode) - the one place codec libraries live.
-    const media = engineModule(ctx, core, "media", &.{ "MediaModule.cpp", "PlatformImageCodecs.cpp" }, "vendor/stb");
+    const media = engineModule(ctx, core, "media", &.{ "MediaModule.cpp", "PlatformCodecs.cpp" }, "vendor/stb");
     // Audio decoding (IMediaCodecs::DecodeAudio) uses miniaudio's decoders: the audio module's build of the library.
     media.root_module.addIncludePath(b.path("vendor/miniaudio"));
     media.root_module.linkLibrary(miniaudio);

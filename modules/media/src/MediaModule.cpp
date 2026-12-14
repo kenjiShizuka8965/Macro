@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstdint>
 
-#include "PlatformImageCodecs.hpp"
+#include "PlatformCodecs.hpp"
 #include "miniaudio.h"     // decoders only (the library is built once, in the audio module's vendor lib)
 #include "stb_image.h"       // declarations only: the implementation is stb_media_impl.c
 #include "stb_image_write.h"
@@ -191,9 +191,13 @@ public:
     }
 
     std::optional<AudioPcm> DecodeAudio(std::span<const std::byte> file, std::string* error, double maxSeconds) const override {
-        std::string last = "no audio decoder";
-        for (const auto& l : m_layers) {
-            if (l->AudioFormats().empty()) { continue; }
+        // As images: the first layer that lists the sniffed format (unknown formats: every layer, built-in first).
+        const std::string format = SniffAudioFormat(file);
+        std::string last = format.empty() ? "unknown audio format" : "no decoder for ." + format + " on this system";
+        for (std::size_t k = 0; k < m_layers.size(); ++k) {
+            const auto& l = m_layers[format.empty() ? m_layers.size() - 1 - k : k];
+            const std::vector<std::string> formats = l->AudioFormats();
+            if (formats.empty() || (!format.empty() && std::find(formats.begin(), formats.end(), format) == formats.end())) { continue; }
             if (auto pcm = l->DecodeAudio(file, &last, maxSeconds)) { return pcm; }
         }
         if (error) { *error = last; }
@@ -217,7 +221,7 @@ private:
 
 std::unique_ptr<IMediaCodecs> CreateDefaultMediaCodecs() {
     std::vector<std::unique_ptr<IMediaCodecs>> layers;
-    if (auto system = CreatePlatformImageCodecs()) { layers.push_back(std::move(system)); }
+    if (auto system = CreatePlatformCodecs()) { layers.push_back(std::move(system)); }
     layers.push_back(std::make_unique<StbMediaCodecs>());
     layers.push_back(std::make_unique<MiniaudioCodecs>());
     return std::make_unique<LayeredMediaCodecs>(std::move(layers));
