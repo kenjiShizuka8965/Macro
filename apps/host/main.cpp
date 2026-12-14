@@ -74,6 +74,10 @@ int main(int argc, char** argv) {
         // The real executable (not argv[0], which the launcher chooses): game modules are loaded from here.
         const std::filesystem::path exeDir = ExecutablePath(argv[0]).parent_path();
         if (!exeDir.empty() && std::filesystem::exists(exeDir, ec)) { config.gameDirectory = exeDir.string(); }
+        // A macOS app bundle keeps them in Contents/Resources (tools/package.py), next to Contents/MacOS.
+        if (const auto resources = exeDir.parent_path() / "Resources"; exeDir.filename() == "MacOS" && std::filesystem::exists(resources / "assets", ec)) {
+            config.gameDirectory = resources.string();
+        }
     }
     const CommandLineResult cli = ParseCommandLine(argc, argv, config);
     if (cli.action != CommandLineResult::Action::Run) {
