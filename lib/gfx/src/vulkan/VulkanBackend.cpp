@@ -214,7 +214,7 @@ private:
     VkShaderModule m_rasterVs = VK_NULL_HANDLE, m_rasterFs = VK_NULL_HANDLE;
 
     GpuBuffer m_heap;
-    HeapState m_heapState; // histories + textures (persistent part of the heap)
+    HeapState m_heapState = [] { HeapState s; s.indexedMeshes = true; return s; }(); // histories + textures (persistent part of the heap); indexed meshes drawn from the heap
     std::unordered_map<std::uint64_t, ComputePipeline> m_kernels;
     std::map<std::pair<int, int>, VkPipeline> m_rasterPipelines;
     std::unordered_map<std::uint64_t, VkPipeline> m_programs;
@@ -814,7 +814,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         keepBytes = std::min<VkDeviceSize>(oldHeap.size, VkDeviceSize(m_heapState.persistentEnd) * 4);
         m_heap = {};
         const VkDeviceSize size = std::min<VkDeviceSize>(m_props.limits.maxStorageBufferRange, std::max<VkDeviceSize>(heapBytes + heapBytes / 2, 1u << 20));
-        if (!CreateBuffer(m_heap, size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, false)) {
+        if (!CreateBuffer(m_heap, size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, false)) {
             std::fprintf(stderr, "[vulkan] out of GPU memory for a %llu-byte heap: frame skipped\n", (unsigned long long)size); // audit F-003
             m_heap = oldHeap;
             return;
@@ -1018,7 +1018,13 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                     m_api.vkCmdPushConstants(m_cmd, m_layout, kAllStages, 0, 4, &root);
                     if (node.mesh) { // one draw per mesh: its vertices from firstVertex, its record from the instance index
                         for (std::uint32_t d = 0; d < node.draws.size(); ++d) {
-                            if (node.draws[d].vertexCount >= 3) { m_api.vkCmdDraw(m_cmd, node.draws[d].vertexCount, 1, layout.meshFirst[i][d], d); }
+                            if (node.draws[d].vertexCount < 3) { continue; }
+                            if (layout.meshIndex[i][d] != ~0u) { // indexed: the heap is the index buffer, base vertex = the mesh's first vertex
+                                m_api.vkCmdBindIndexBuffer(m_cmd, m_heap.buffer, heapAt(layout.meshIndex[i][d]), VK_INDEX_TYPE_UINT32);
+                                m_api.vkCmdDrawIndexed(m_cmd, node.draws[d].vertexCount, 1, 0, std::int32_t(layout.meshFirst[i][d]), d);
+                            } else {
+                                m_api.vkCmdDraw(m_cmd, node.draws[d].vertexCount, 1, layout.meshFirst[i][d], d);
+                            }
                         }
                     } else {
                         m_api.vkCmdDraw(m_cmd, vertexCount, 1, 0, 0);

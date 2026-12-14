@@ -233,7 +233,7 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
     n.draws.reserve(pass.draws.size());
     n.vertexData.reserve(pass.draws.size() * pass.instanceFloats);
     for (MeshDraw d : pass.draws) {
-        const std::uint32_t total = std::uint32_t(d.vertices.size() / n.vertexFloats);
+        const std::uint32_t total = d.indices.empty() ? std::uint32_t(d.vertices.size() / n.vertexFloats) : std::uint32_t(d.indices.size());
         d.firstVertex = std::min(d.firstVertex, total);
         d.vertexCount = d.vertexCount == 0 ? total - d.firstVertex : std::min(d.vertexCount, total - d.firstVertex);
         d.vertexCount -= d.vertexCount % 3; // whole triangles

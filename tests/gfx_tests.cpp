@@ -1010,6 +1010,7 @@ void TestMeshPassOn(Backend backend) {
     const std::vector<float> nearQuad = quad(-2.0f, 0.5f), farQuad = quad(-4.0f, 4.0f);
     const std::vector<float> redRec = record(proj, {1, 0, 0, 1}), greenRec = record(proj, {0, 1, 0, 1});
     auto centre = [](const ImageData& img) { return &img.rgba[(std::size_t(32) * 64 + 32) * 4]; };
+    auto at0 = [](const ImageData& img, int x, int y) { return &img.rgba[(std::size_t(y) * 64 + std::size_t(x)) * 4]; };
     std::string name;
     auto render = [&](auto&& build) {
         Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
@@ -1030,6 +1031,25 @@ void TestMeshPassOn(Backend backend) {
     });
     CHECK(!one.rgba.empty() && centre(one)[0] == 1.0f && centre(one)[1] == 0.0f);
     CHECK(one.rgba[0] == 0.0f && one.rgba[1] == 1.0f); // corner: the big far quad
+    // 1a. Indexed meshes (4 unique vertices + 6 indices; the near quad draws only its second triangle via
+    //     firstVertex/vertexCount): the same image where both triangles draw, nothing where the first was skipped.
+    {
+        auto unique = [](float depth, float s) { return std::vector<float>{-s, -s, depth, 0, s, -s, depth, 1, s, s, depth, 1, -s, s, depth, 0}; };
+        const std::vector<float> nearU = unique(-2.0f, 0.5f), farU = unique(-4.0f, 4.0f);
+        const std::vector<std::uint32_t> idx = {0, 1, 2, 0, 2, 3};
+        const ImageData indexed = render([&](FrameBuilder& f) {
+            const MeshDraw draws[2] = {{11, 0, nearU, 0, 0, redRec, idx}, {12, 0, farU, 0, 0, greenRec, idx}};
+            MeshPass p{.vertexFloats = 4, .instanceFloats = 20, .vertex = &vertex, .varyings = 2, .fragment = &colourFrag, .draws = draws, .clear = {0, 0, 1, 1}};
+            return f.RasterMeshes("indexed", Desc(64, 64, Format::RGBA32F), p);
+        });
+        CHECK(indexed.rgba == one.rgba);
+        const ImageData half = render([&](FrameBuilder& f) {
+            const MeshDraw draws[1] = {{13, 0, nearU, 3, 3, redRec, idx}}; // triangle 0 2 3: the upper-left half
+            MeshPass p{.vertexFloats = 4, .instanceFloats = 20, .vertex = &vertex, .varyings = 2, .fragment = &colourFrag, .draws = draws, .clear = {0, 0, 1, 1}};
+            return f.RasterMeshes("indexed half", Desc(64, 64, Format::RGBA32F), p);
+        });
+        CHECK(!half.rgba.empty() && at0(half, 26, 38)[0] == 1.0f && at0(half, 38, 26)[0] == 0.0f); // one side of the diagonal
+    }
     // 1b. ClipIfNegative (alpha test): the near quad drops its left half (u < 0.5) - no colour and no depth, so the
     //     far quad drawn after it (second pass, same depth buffer, no clip) shows there; its right half still wins.
     const KernelGraph clipFrag = BuildProgram([](KernelContext& k) { return ClipIfNegative(k.Varying(1).x() - 0.5f, k.Varying(0)); }, 0);

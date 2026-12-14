@@ -315,7 +315,12 @@ private:
                             bindHeap(e, {layout.Root(i)});
                             for (std::size_t d = 0; d < node.draws.size(); ++d) {
                                 const NSUInteger count = node.draws[d].vertexCount;
-                                if (count >= 3) {
+                                if (count < 3) { continue; }
+                                if (layout.meshIndex[i][d] != ~0u) { // indexed: the heap is the index buffer (MTLIndexTypeUInt32 = 1)
+                                    Send<void, NSUInteger, NSUInteger, NSUInteger, id, NSUInteger, NSUInteger, long, NSUInteger>(
+                                        e, "drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:baseVertex:baseInstance:", kTriangle, count, 1,
+                                        m_heap, NSUInteger(layout.meshIndex[i][d]) * 4, 1, long(layout.meshFirst[i][d]), d);
+                                } else {
                                     Send<void, NSUInteger, NSUInteger, NSUInteger, NSUInteger, NSUInteger>(
                                         e, "drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:", kTriangle, NSUInteger(layout.meshFirst[i][d]), count, 1, d);
                                 }
@@ -757,7 +762,7 @@ private:
     double m_drawableWaitMs = 0.0;
     bool m_reportedTimings = false; ///< this frame's wait in nextDrawable (reported as a wait, not as work)
     std::uint64_t m_heapBytes = 0, m_maxHeapBytes = 0;
-    HeapState m_heapState;
+    HeapState m_heapState = [] { HeapState st; st.indexedMeshes = true; return st; }(); // indexed meshes: the heap is the index buffer
     Slot m_slots[kFramesInFlight];
     std::uint64_t m_frameNumber = 0;
     std::vector<FrameStats::StepTime> m_gpuSteps;

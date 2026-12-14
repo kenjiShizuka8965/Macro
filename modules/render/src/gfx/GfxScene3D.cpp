@@ -242,11 +242,14 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
 void GfxScene3D::CreateMesh(std::uint32_t id, const MeshData& data) {
     Mesh m;
     m.skinned = data.skinned;
-    m.vertices.reserve(data.indices.size() * kVertexFloats);
-    for (std::uint32_t i : data.indices) {
-        if (i < data.vertices.size()) { PushVertex(m.vertices, data.vertices[i]); }
+    // Each vertex once plus an index list (drawn indexed: up to 3x less vertex work and memory than expanding).
+    m.vertices.reserve(data.vertices.size() * kVertexFloats);
+    for (const Vertex3D& v : data.vertices) { PushVertex(m.vertices, v); }
+    m.indices.reserve(data.indices.size());
+    for (std::size_t t = 0; t + 2 < data.indices.size(); t += 3) { // triangles with an index past the vertices are dropped
+        const std::uint32_t a = data.indices[t], b = data.indices[t + 1], c = data.indices[t + 2];
+        if (a < data.vertices.size() && b < data.vertices.size() && c < data.vertices.size()) { m.indices.insert(m.indices.end(), {a, b, c}); }
     }
-    m.indices = data.indices; // kept for UpdateVertices (and skinning)
     if (m.skinned) { m.source = data.vertices; }
     auto& slot = m_meshes[id];
     m.version = slot.version + 1;
@@ -257,10 +260,9 @@ void GfxScene3D::UpdateVertices(std::uint32_t id, std::span<const Vertex3D> vert
     const auto it = m_meshes.find(id);
     if (it == m_meshes.end()) { return; }
     Mesh& m = it->second;
+    if (vertices.size() * kVertexFloats != m.vertices.size()) { return; } // the index list assumes the same vertex count
     m.vertices.clear();
-    for (std::uint32_t i : m.indices) {
-        if (i < vertices.size()) { PushVertex(m.vertices, vertices[i]); }
-    }
+    for (const Vertex3D& v : vertices) { PushVertex(m.vertices, v); }
     if (m.skinned) { m.source.assign(vertices.begin(), vertices.end()); }
     ++m.version; // re-uploaded by the backend
 }
@@ -274,8 +276,7 @@ std::span<const float> GfxScene3D::Vertices(const Mesh& mesh, const Draw3D& draw
         if (s.mesh == &mesh && s.joints == view.joints.data() + draw.firstJoint) { return m_frameVertices[s.slot]; }
     }
     // Linear blend skinning on the CPU (joint matrices are relative to the mesh: the record's model matrix follows).
-    // Each source vertex once (it appears in ~3-6 triangles), then scattered into a copy of the expanded bind pose,
-    // whose uv / colour (sRGB-decoded at load) are already right.
+    // Each vertex once, written over a copy of the bind pose, whose uv / colour (sRGB-decoded at load) are already right.
     const std::size_t n = mesh.source.size();
     m_skinPos.resize(n), m_skinNrm.resize(n), m_skinTan.resize(n);
     const Mat4* joints = view.joints.data() + draw.firstJoint;
@@ -298,13 +299,10 @@ std::span<const float> GfxScene3D::Vertices(const Mesh& mesh, const Draw3D& draw
     }
     const std::size_t slot = m_frameVertices.size();
     std::vector<float>& out = m_frameVertices.emplace_back(mesh.vertices);
-    std::size_t k = 0;
-    for (std::uint32_t index : mesh.indices) {
-        if (index >= n) { continue; } // (CreateMesh skipped these too)
-        float* o = out.data() + k * kVertexFloats;
-        const Vec3 p = m_skinPos[index], nr = m_skinNrm[index], t = m_skinTan[index];
+    for (std::size_t i = 0; i < n && (i + 1) * kVertexFloats <= out.size(); ++i) {
+        float* o = out.data() + i * kVertexFloats;
+        const Vec3 p = m_skinPos[i], nr = m_skinNrm[i], t = m_skinTan[i];
         o[0] = p.x, o[1] = p.y, o[2] = p.z, o[3] = nr.x, o[4] = nr.y, o[5] = nr.z, o[6] = t.x, o[7] = t.y, o[8] = t.z;
-        ++k;
     }
     m_skinned.push_back({&mesh, joints, slot});
     return out;
@@ -353,7 +351,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             for (int k : {0, 32}) {
                 for (int c = 0; c < 16; ++c) { mix(std::bit_cast<std::uint32_t>(r[std::size_t(k + c)])); }
             }
-            draws.push_back({d.mesh.value, perFrame ? m_frame : it->second.version, v, 0, 0, std::span<const float>(r.data(), r.size())});
+            draws.push_back({d.mesh.value, perFrame ? m_frame : it->second.version, v, 0, 0, std::span<const float>(r.data(), r.size()), std::span<const std::uint32_t>(it->second.indices)});
         }
         const std::string shadowName = "3D shadow " + std::to_string(view.target.value);
         const gfx::ImageDesc shadowDesc{std::uint32_t(shadowSize), std::uint32_t(shadowSize), gfx::Format::RGBA8};
@@ -410,7 +408,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             const auto& r = records.back();
             const std::span<const float> v = Vertices(it->second, d, view);
             const bool perFrame = v.data() != it->second.vertices.data();
-            draws.push_back({d.mesh.value, perFrame ? m_frame : it->second.version, v, 0, 0, std::span<const float>(r.data(), r.size())});
+            draws.push_back({d.mesh.value, perFrame ? m_frame : it->second.version, v, 0, 0, std::span<const float>(r.data(), r.size()), std::span<const std::uint32_t>(it->second.indices)});
         }
         std::vector<Image> textures;
         std::array<int, 5> slot{-1, -1, -1, -1, -1};

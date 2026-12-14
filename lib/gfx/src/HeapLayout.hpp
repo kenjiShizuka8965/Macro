@@ -60,6 +60,7 @@ struct HeapTexture {
 /// A mesh pass's mesh kept in the heap between frames (MeshDraw key != 0), re-sent only when its version changes.
 struct HeapMesh {
     std::uint32_t offset = 0, words = 0, vertexFloats = 0; // offset: a multiple of vertexFloats
+    std::uint32_t indexOffset = 0, indexWords = 0;          // indexed meshes: the indices after the vertices (0 words: none)
     std::uint64_t version = 0;
     bool loaded = false;
 };
@@ -72,6 +73,8 @@ struct HeapState {
     std::map<std::string, HeapTexture> textures;
     std::map<std::uint64_t, HeapMesh> meshes;
     std::map<std::string, HeapStorage> storage;
+    /// The backend draws indexed meshes from the heap (index buffer = the heap). Otherwise indices are expanded here.
+    bool indexedMeshes = false;
     /// Words used by histories, textures, kept meshes and storage buffers at the start of the heap. Words 0..3 are
     /// a sink: storage stores / atomics out of range go there (branch-free bounds checks; never read as data).
     std::uint32_t persistentEnd = kHeapSinkWords;
@@ -81,7 +84,8 @@ struct HeapFrame {
     std::vector<std::uint32_t> slotOffset;    ///< per plan buffer slot (textures: their persistent offset)
     std::vector<std::uint32_t> pendingOffset; ///< per step: HistoryStore needing a pending copy, else ~0u
     std::vector<std::uint32_t> stepData;      ///< per step: its data in `staged` (word index), else ~0u
-    std::vector<std::vector<std::uint32_t>> meshFirst; ///< per mesh pass step, per draw: its first vertex index
+    std::vector<std::vector<std::uint32_t>> meshFirst; ///< per mesh pass step, per draw: its first vertex index (indexed: the base vertex)
+    std::vector<std::vector<std::uint32_t>> meshIndex; ///< per mesh pass step, per draw: heap word of its first index, ~0u = not indexed
     std::vector<HeapCopy> uploads;            ///< copies to make before the frame's steps (meshes)
     std::vector<std::uint32_t> staged;        ///< frame data, copied to the heap at `frameBase`
     std::uint32_t frameBase = 0;

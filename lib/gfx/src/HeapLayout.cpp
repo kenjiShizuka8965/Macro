@@ -265,10 +265,13 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
             for (const MeshDraw& d : nodes[s.node].draws) {
                 if (d.key == 0) { continue; }
                 HeapMesh& m = state.meshes[d.key];
-                const std::uint32_t words = std::uint32_t(d.vertices.size() / vf * vf);
-                if (m.words != words || m.vertexFloats != vf) {
+                const bool indexed = !d.indices.empty() && state.indexedMeshes;
+                const std::uint32_t words = !d.indices.empty() && !indexed ? std::uint32_t(d.indices.size()) * vf : std::uint32_t(d.vertices.size() / vf * vf);
+                const std::uint32_t indexWords = indexed ? std::uint32_t(d.indices.size()) : 0u;
+                if (m.words != words || m.vertexFloats != vf || m.indexWords != indexWords) {
                     m.offset = (state.persistentEnd + vf - 1) / vf * vf, m.words = words, m.vertexFloats = vf, m.loaded = false;
-                    state.persistentEnd = Align4(m.offset + words);
+                    m.indexOffset = Align4(m.offset + words), m.indexWords = indexWords;
+                    state.persistentEnd = Align4(m.indexOffset + indexWords);
                 }
             }
         }
@@ -294,6 +297,7 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
     // Frame data.
     h.stepData.assign(plan.steps.size(), ~0u);
     h.meshFirst.assign(plan.steps.size(), {});
+    h.meshIndex.assign(plan.steps.size(), {});
     auto stage = [&](std::size_t words) {
         const std::uint32_t at = std::uint32_t(h.staged.size());
         h.staged.resize(h.staged.size() + Align4(std::uint32_t(words)), 0u);
@@ -374,7 +378,16 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
                 // changes; the others are frame data, one after another.
                 const std::uint32_t vf = std::max(node.vertexFloats, 1u);
                 std::size_t total = 0;
-                for (const MeshDraw& d : node.draws) { total += d.key ? 0 : std::size_t(d.vertexCount) * vf; }
+                for (const MeshDraw& d : node.draws) { total += d.key ? 0 : std::size_t(d.vertexCount) * vf; } // (frame data: indices expanded)
+                // Expanded copy of an indexed range (backends without indexed meshes, frame-data meshes).
+                const auto expand = [vf](const MeshDraw& d, std::uint32_t first, std::uint32_t count, std::uint32_t* out) {
+                    const std::size_t vertices = d.vertices.size() / vf;
+                    for (std::uint32_t k = 0; k < count; ++k) {
+                        const std::uint32_t v = d.indices[first + k];
+                        if (v < vertices) { std::memcpy(out + std::size_t(k) * vf, d.vertices.data() + std::size_t(v) * vf, vf * sizeof(float)); }
+                        else { std::memset(out + std::size_t(k) * vf, 0, vf * sizeof(float)); }
+                    }
+                };
                 const std::uint32_t pad = (vf - (cursor + std::uint32_t(h.staged.size())) % vf) % vf;
                 const std::uint32_t start = std::uint32_t(h.staged.size()) + pad;
                 h.staged.resize(Align4(std::uint32_t(start + total)), 0u);
@@ -383,17 +396,29 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
                 for (const MeshDraw& d : node.draws) {
                     if (d.key) {
                         HeapMesh& m = state.meshes[d.key];
+                        const bool indexed = m.indexWords != 0;
                         if (!m.loaded || m.version != d.version) {
-                            const std::uint32_t at = stage(m.words);
-                            std::memcpy(h.staged.data() + at, d.vertices.data(), std::size_t(m.words) * sizeof(float));
-                            h.uploads.push_back({cursor + at, m.offset, m.words});
+                            const std::uint32_t at = stage(m.words + m.indexWords + 4);
+                            if (indexed) { // vertices as given, then the indices
+                                std::memcpy(h.staged.data() + at, d.vertices.data(), std::size_t(m.words) * sizeof(float));
+                                const std::uint32_t ia = at + (m.indexOffset - m.offset);
+                                std::memcpy(h.staged.data() + ia, d.indices.data(), std::size_t(m.indexWords) * sizeof(std::uint32_t));
+                                h.uploads.push_back({cursor + at, m.offset, m.indexOffset - m.offset + m.indexWords});
+                            } else {
+                                if (d.indices.empty()) { std::memcpy(h.staged.data() + at, d.vertices.data(), std::size_t(m.words) * sizeof(float)); }
+                                else { expand(d, 0, std::uint32_t(d.indices.size()), h.staged.data() + at); }
+                                h.uploads.push_back({cursor + at, m.offset, m.words});
+                            }
                             m.loaded = true, m.version = d.version;
                             w = h.staged.data() + start + (std::size_t(next) * vf - cursor - start); // staged may have moved
                         }
-                        h.meshFirst[i].push_back(m.offset / vf + d.firstVertex);
+                        h.meshFirst[i].push_back(m.offset / vf + (indexed ? 0u : d.firstVertex));
+                        h.meshIndex[i].push_back(indexed ? m.indexOffset + d.firstVertex : ~0u);
                         continue;
                     }
-                    std::memcpy(w, d.vertices.data() + std::size_t(d.firstVertex) * vf, std::size_t(d.vertexCount) * vf * sizeof(float));
+                    h.meshIndex[i].push_back(~0u);
+                    if (!d.indices.empty()) { expand(d, d.firstVertex, d.vertexCount, w); }
+                    else { std::memcpy(w, d.vertices.data() + std::size_t(d.firstVertex) * vf, std::size_t(d.vertexCount) * vf * sizeof(float)); }
                     w += std::size_t(d.vertexCount) * vf;
                     h.meshFirst[i].push_back(next), next += d.vertexCount;
                 }

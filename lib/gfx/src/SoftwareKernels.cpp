@@ -836,18 +836,25 @@ void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::v
         const MeshDraw& d = node.draws[di];
         if (d.vertexCount < 3) { continue; }
         const float* record = node.instanceFloats ? node.vertexData.data() + di * node.instanceFloats : nullptr;
-        outs.resize(std::size_t(d.vertexCount) * nOut);
-        EvaluateVertices(node.vertexProgram, record, nullptr, int(d.vertexCount), outs.data(), vs,
-                         d.vertices.data() + std::size_t(d.firstVertex) * node.vertexFloats, node.vertexFloats);
+        // Indexed: every vertex once, then the triangles pick theirs; otherwise the range as listed.
+        const bool indexed = !d.indices.empty();
+        const std::uint32_t evaluated = indexed ? std::uint32_t(d.vertices.size() / node.vertexFloats) : d.vertexCount;
+        outs.resize(std::size_t(evaluated) * nOut);
+        EvaluateVertices(node.vertexProgram, record, nullptr, int(evaluated), outs.data(), vs,
+                         d.vertices.data() + (indexed ? 0 : std::size_t(d.firstVertex) * node.vertexFloats), node.vertexFloats);
         for (std::uint32_t t = 0; t + 2 < d.vertexCount; t += 3) {
             poly.clear();
+            bool valid = true;
             for (std::uint32_t c = 0; c < 3; ++c) {
-                const std::array<float, 4>* o = outs.data() + std::size_t(t + c) * nOut;
+                const std::uint32_t v = indexed ? d.indices[d.firstVertex + t + c] : t + c;
+                if (v >= evaluated) { valid = false; break; }
+                const std::array<float, 4>* o = outs.data() + std::size_t(v) * nOut;
                 for (int k = 0; k < 4; ++k) { poly.push_back(nOut ? o[0][std::size_t(k)] : 0.0f); }
                 for (int i = 0; i < V; ++i) {
                     for (int k = 0; k < 4; ++k) { poly.push_back(std::size_t(i) + 1 < nOut ? o[i + 1][std::size_t(k)] : 0.0f); }
                 }
             }
+            if (!valid) { continue; } // an index past the vertices: skipped (as GPUs with robust access draw nothing useful)
             // Clip only when needed (most triangles are fully inside the near and far planes).
             bool inside = true;
             for (int c = 0; c < 3; ++c) {

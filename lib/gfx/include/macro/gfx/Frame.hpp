@@ -94,9 +94,12 @@ enum class Cull : std::uint8_t { None, Back, Front };
 struct MeshDraw {
     std::uint64_t key = 0;               ///< identifies the mesh across frames (any unique number, e.g. a mesh id)
     std::uint64_t version = 0;           ///< bump when its vertices change
-    std::span<const float> vertices;     ///< the whole mesh: vertexFloats floats per vertex, triangle list
+    std::span<const float> vertices;     ///< the whole mesh: vertexFloats floats per vertex, triangle list (or indexed, below)
     std::uint32_t firstVertex = 0, vertexCount = 0; ///< the range drawn (0 count = all)
     std::span<const float> record;       ///< instanceFloats floats
+    /// Optional triangle list of indices into `vertices` (each vertex stored once: up to 3x less vertex work and
+    /// memory). With indices, firstVertex / vertexCount select a range of indices.
+    std::span<const std::uint32_t> indices;
 };
 
 /// A depth-tested pass of meshes (3D): see FrameBuilder::RasterMeshes.
