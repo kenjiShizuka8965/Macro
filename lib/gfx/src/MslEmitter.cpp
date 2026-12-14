@@ -95,8 +95,45 @@ std::string Header() { return std::string("#define HEAP device\n") + kHeader; }
 
 std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh);
 
+/// Storage buffer ops (KernelContext::Load / Store / Atomic), as statements before the node's value; same rules as the
+/// SPIR-V emitter (branch-free bounds: out-of-range addresses become heap word 0, the sink). Atomics on the heap's
+/// words through `device atomic_uint*` (relaxed). UNTESTED here (no Mac): TESTING.md 9.11.
+std::string MemoryOp(const Node& n, std::uint32_t id, std::size_t images, std::size_t storage, std::string& s) {
+    if (n.input >= storage) { return "float4(0.0f)"; }
+    const std::string k = std::to_string(images + n.input), t = "m" + std::to_string(id);
+    static const char* kXyzw = "xyzw";
+    s += "    const uint " + t + "i = as_type<uint>(" + V(n.a) + ".x); const uint " + t + "w = uint(w" + k + ");\n";
+    const auto ok = [&](std::uint32_t c) {
+        return "(" + t + "i < " + t + "w" + (c ? " && " + std::to_string(c) + "u < " + t + "w - " + t + "i" : std::string()) + ")";
+    };
+    const auto addr = [&](std::uint32_t c) { return "(" + ok(c) + " ? o" + k + " + " + t + "i + " + std::to_string(c) + "u : 0u)"; };
+    if (n.op == Op::BufLoad) {
+        const std::uint32_t count = n.dx == 1 ? 1u : 4u;
+        for (std::uint32_t c = 0; c < count; ++c) { s += "    const uint " + t + "r" + std::to_string(c) + " = " + ok(c) + " ? heap[" + addr(c) + "] : 0u;\n"; }
+        if (count == 1) { return "float4(as_type<float>(" + t + "r0))"; }
+        return "float4(as_type<float>(" + t + "r0), as_type<float>(" + t + "r1), as_type<float>(" + t + "r2), as_type<float>(" + t + "r3))";
+    }
+    if (n.op == Op::BufStore) {
+        for (std::uint32_t c = 0; c < std::uint32_t(n.dx); ++c) { s += "    heap[" + addr(c) + "] = as_type<uint>(" + V(n.b) + "." + kXyzw[c] + ");\n"; }
+        return "float4(0.0f)";
+    }
+    const std::string v = "as_type<uint>(" + V(n.b) + ".x)", ptr = "(device atomic_uint*)&heap[" + addr(0) + "]";
+    const AtomicOp op = AtomicOp(n.dy);
+    if (op == AtomicOp::CompareExchange) { // MSL has only the weak form: retry until it swaps or sees another value
+        const std::string cmp = "as_type<uint>(" + V(n.d) + ".x)";
+        s += "    uint " + t + "o = " + cmp + ";\n    while (!atomic_compare_exchange_weak_explicit(" + ptr + ", &" + t + "o, " + v +
+             ", memory_order_relaxed, memory_order_relaxed) && " + t + "o == " + cmp + ") {}\n";
+    } else {
+        const char* fn = op == AtomicOp::Add ? "atomic_fetch_add_explicit" : op == AtomicOp::Min ? "atomic_fetch_min_explicit" : op == AtomicOp::Max ? "atomic_fetch_max_explicit"
+                       : op == AtomicOp::And ? "atomic_fetch_and_explicit" : op == AtomicOp::Or ? "atomic_fetch_or_explicit" : op == AtomicOp::Xor ? "atomic_fetch_xor_explicit"
+                       : "atomic_exchange_explicit";
+        s += "    const uint " + t + "o = " + fn + "(" + ptr + ", " + v + ", memory_order_relaxed);\n";
+    }
+    return "float4(as_type<float>(" + ok(0) + " ? " + t + "o : 0u))";
+}
+
 std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Format output, bool fragment, std::uint32_t varyings,
-                 const KernelGraph* vertexProgram = nullptr, bool mesh = false) {
+                 const KernelGraph* vertexProgram = nullptr, bool mesh = false, std::size_t storage = 0, bool compute = false) {
     const auto& nodes = graph.Nodes();
     std::vector<bool> live(nodes.size(), false);
     live[graph.root] = true;
@@ -224,7 +261,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::LoopIndex: e = "float4(float(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
             case Op::Then: e = V(n.a); break;
-            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = "float4(0.0f)"; break; // (storage: Vulkan / software so far; Renderer skips such frames elsewhere)
+            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = MemoryOp(n, i, inputs.size() - storage, storage, s); break;
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("float4(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("float4(0.0f)"); break;
             case Op::SampleNearest: {
@@ -244,6 +281,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
     const std::string r = V(graph.root);
     for (const std::string& c : clips) { s += "    if (" + c + ".x < 0.0f) { discard_fragment(); }\n"; }
     if (fragment) { return s + "    return " + r + ";\n}\n"; }
+    if (compute) { return s + "}\n"; } // effects only: no image
     s += "    const uint at = outOff + (gid.y * outW + gid.x) * " + std::to_string(HeapWordsPerPixel(output)) + "u;\n";
     if (output == Format::RGBA8) {
         s += "    heap[at] = pack_float_to_unorm4x8(" + r + ");\n"; // clamps to 0..1 and rounds, like RoundTo<RGBA8>
@@ -352,7 +390,9 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
 
 } // namespace
 
-std::string EmitKernelMsl(const KernelGraph& graph, std::span<const Format> inputs, Format output) { return Emit(graph, inputs, output, false, 0); }
+std::string EmitKernelMsl(const KernelGraph& graph, std::span<const Format> inputs, Format output, std::size_t storage, bool compute) {
+    return Emit(graph, inputs, output, false, 0, nullptr, false, storage, compute);
+}
 std::string EmitRasterMsl(const KernelGraph& program, std::span<const Format> textures, std::uint32_t varyings, const KernelGraph* vertexProgram, bool mesh) {
     return Emit(program, textures, Format::RGBA32F, true, varyings, vertexProgram, mesh);
 }

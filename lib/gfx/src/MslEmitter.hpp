@@ -11,7 +11,8 @@
 
 namespace macro::gfx {
 
-std::string EmitKernelMsl(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat);
+/// `storage`: the last `storage` inputs are storage buffers; `compute`: no image output (effects only).
+std::string EmitKernelMsl(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat, std::size_t storage = 0, bool compute = false);
 /// A raster program (vertex pulling from the heap + the graph as the fragment stage). Parameter block as for WGSL.
 /// `vertexProgram`: an instanced raster's vertex program (null = vertices pulled from the heap).
 /// `mesh`: a mesh pass's vertex program (record by instance id, Attribute by vertex id, clip-space output).

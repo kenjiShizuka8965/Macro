@@ -102,6 +102,7 @@ public:
     }
 
     std::string Name() const override { return "metal: " + m_deviceName; }
+    bool SupportsStorage() const override { return true; }
 
     bool Init(std::string& error) {
         m_device = MTLCreateSystemDefaultDevice();
@@ -265,7 +266,8 @@ private:
                     histories[s.history].valid = true;
                     break;
                 }
-                case StepKind::Kernel: dispatch(Kernel(s, plan), {layout.Root(i)}, s.desc.width, s.desc.height, nullptr); break;
+                case StepKind::Storage: break; // its data went with the frame's uploads
+                case StepKind::Kernel: case StepKind::Compute: dispatch(Kernel(s, plan), {layout.Root(i)}, s.desc.width, s.desc.height, nullptr); break;
                 case StepKind::Raster: {
                     // RGBA32F render targets are drawn in RGBA16F when blending (as on WebGPU: not every GPU blends 32-bit floats).
                     std::uint32_t targetFormat = FormatCode(s.desc.format);
@@ -700,13 +702,14 @@ private:
 
     id Kernel(const Step& s, const Plan& plan) {
         std::vector<Format> inputs;
-        std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(s.desc.format) * 0x9e3779b97f4a7c15ull);
+        std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(s.desc.format) * 0x9e3779b97f4a7c15ull) ^ (std::uint64_t(s.storage) << 56) ^
+                            (s.kind == StepKind::Compute ? 0x8000000000000000ull : 0u);
         for (std::uint32_t in : s.inputs) {
             inputs.push_back(plan.buffers[in].format);
             key = key * 31 + std::uint64_t(plan.buffers[in].format) + 1;
         }
         id& p = m_kernels[key];
-        if (!p) { p = ComputePipeline(EmitKernelMsl(s.kernel, inputs, s.desc.format)); }
+        if (!p) { p = ComputePipeline(EmitKernelMsl(s.kernel, inputs, s.desc.format, s.storage, s.kind == StepKind::Compute)); }
         return p;
     }
 

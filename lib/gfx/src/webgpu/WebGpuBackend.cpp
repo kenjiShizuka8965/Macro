@@ -59,6 +59,7 @@ struct PendingRead {
 class WebGpuBackend final : public IBackend {
 public:
     std::string Name() const override { return "webgpu"; }
+    bool SupportsStorage() const override { return true; }
 
     bool Init(std::string& error) {
         if (!wgpu_available()) { error = "no WebGPU device (the browser has no WebGPU, or MacroWebGpu.init was not awaited)"; return false; }
@@ -142,7 +143,8 @@ public:
                     histories[s.history].valid = true;
                     break;
                 }
-                case StepKind::Kernel:
+                case StepKind::Storage: break; // its data went with the frame's uploads
+                case StepKind::Kernel: case StepKind::Compute:
                     m_commands.insert(m_commands.end(), {kDispatch, std::uint32_t(Kernel(s, plan)), root(layout.Root(i)), (s.desc.width + 7) / 8,
                                                          (s.desc.height + 7) / 8});
                     break;
@@ -270,14 +272,15 @@ private:
 
     int Kernel(const Step& s, const Plan& plan) {
         std::vector<Format> inputs;
-        std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(s.desc.format) * 0x9e3779b97f4a7c15ull);
+        std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(s.desc.format) * 0x9e3779b97f4a7c15ull) ^ (std::uint64_t(s.storage) << 56) ^
+                            (s.kind == StepKind::Compute ? 0x8000000000000000ull : 0u);
         for (std::uint32_t in : s.inputs) {
             inputs.push_back(plan.buffers[in].format);
             key = key * 31 + std::uint64_t(plan.buffers[in].format) + 1;
         }
         auto it = m_kernels.find(key);
         if (it != m_kernels.end()) { return it->second; }
-        const int id = Pipeline(kKernelPipeline, EmitKernelWgsl(s.kernel, inputs, s.desc.format));
+        const int id = Pipeline(kKernelPipeline, EmitKernelWgsl(s.kernel, inputs, s.desc.format, s.storage, s.kind == StepKind::Compute));
         m_kernels.emplace(key, id);
         return id;
     }

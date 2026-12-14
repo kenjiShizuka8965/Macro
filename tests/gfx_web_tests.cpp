@@ -1,6 +1,7 @@
 // WebGPU backend tests, run in a browser (tools/web/gfx_web_tests.html, headless Chrome in CI): the same frames on
 // the software backend and on WebGPU, compared. WebGPU results arrive asynchronously (ReadbackLater), so the page
 // calls gfx_web_test_step() once per animation frame until it returns 0 (passed) or -1 (failed).
+#include <bit>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -215,6 +216,34 @@ void Setup() {
                  });
              }, Blend::Alpha, blur);
          }, 2e-4f, 0.03f},
+        {"storage + compute: agents kept on the GPU, atomics (histogram, CAS, append), bounds; exact", [](FrameBuilder& f, int) {
+             static std::vector<std::uint32_t> init = [] {
+                 std::vector<std::uint32_t> v(64 * 48 * 4);
+                 for (std::uint32_t i = 0; i < 64 * 48; ++i) {
+                     const float a[4] = {float(i % 64), float(i / 64), float(int(i % 7) - 3) * 0.5f, float(int(i % 5) - 2) * 0.25f};
+                     for (int k = 0; k < 4; ++k) { v[i * 4 + k] = std::bit_cast<std::uint32_t>(a[k]); }
+                 }
+                 return v;
+             }();
+             const StorageBuffer bufs[] = {f.Storage("web_agents", 64 * 48 * 4, init, 1), f.Storage("web_bins", 16), f.Storage("web_misc", 4)};
+             f.Compute("move", 64, 48, {}, bufs, [](KernelContext& k) {
+                 const Expr t = k.ThreadIndex(), at = IMul(t, Bits(4));
+                 const Expr a = k.Load(0, at);
+                 k.Store(0, at, Combine(a.x() + a.z(), a.y() + a.w(), a.z(), a.w()));
+                 k.Atomic(AtomicOp::Add, 1, IAnd(t, Bits(15)), Bits(1));
+                 k.Atomic(AtomicOp::Max, 2, Bits(0), t);
+                 k.Atomic(AtomicOp::CompareExchange, 2, Bits(1), IAdd(t, Bits(1)), Bits(0));
+                 return k.StoreWord(2, Bits(99999), t); // out of range: dropped
+             });
+             const StorageBuffer read[] = {bufs[0], bufs[1], bufs[2]};
+             return f.Kernel("dump", {}, read, {64, 48, Format::RGBA32F}, [](KernelContext& k) {
+                 const Expr t = k.ThreadIndex();
+                 const Expr a = k.Load(0, IMul(t, Bits(4)));
+                 const Expr bin = k.LoadWord(1, IAnd(t, Bits(15)));
+                 const Expr cas = k.LoadWord(2, Bits(1));
+                 return Combine(a.x(), a.y(), ToFloat(bin), ToFloat(IAdd(k.LoadWord(2, Bits(0)), Select(Less(ToFloat(cas), 0.5f), Bits(0), Bits(1000000)))));
+             });
+         }, 0.0f, 0.0f},
         {"crt (persistence history, gathers, masks)", [](FrameBuilder& f, int frame) {
              Image s = f.Upload("sig", {40, 30, Format::RGBA16F}, Pattern(40, 30));
              CrtSettings cs;

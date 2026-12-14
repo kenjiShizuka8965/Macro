@@ -62,6 +62,69 @@ std::string IntExpr(const std::vector<Node>& nodes, const Node& n) {
     return "bitcast<vec4f>(" + a + op + b + ")";
 }
 
+/// Storage buffer ops (KernelContext::Load / Store / Atomic), as statements before the node's `let`; same rules as
+/// the SPIR-V emitter (branch-free bounds: out-of-range addresses become heap word 0, the sink).
+std::string MemoryOp(const Node& n, std::uint32_t id, std::size_t images, std::size_t storage, std::string& s) {
+    if (n.input >= storage) { return "vec4f(0.0f)"; }
+    const std::string k = std::to_string(images + n.input), t = "m" + std::to_string(id);
+    static const char* kXyzw = "xyzw";
+    s += "    let " + t + "i = bitcast<u32>(" + V(n.a) + ".x); let " + t + "w = u32(w" + k + ");\n";
+    const auto ok = [&](std::uint32_t c) {
+        return "(" + t + "i < " + t + "w" + (c ? " && " + std::to_string(c) + "u < " + t + "w - " + t + "i" : std::string()) + ")";
+    };
+    const auto addr = [&](std::uint32_t c) { return "select(0u, o" + k + " + " + t + "i + " + std::to_string(c) + "u, " + ok(c) + ")"; };
+    if (n.op == Op::BufLoad) {
+        const std::uint32_t count = n.dx == 1 ? 1u : 4u;
+        for (std::uint32_t c = 0; c < count; ++c) { s += "    let " + t + "r" + std::to_string(c) + " = select(0u, heap[" + addr(c) + "], " + ok(c) + ");\n"; }
+        if (count == 1) { return "vec4f(bitcast<f32>(" + t + "r0))"; }
+        return "vec4f(bitcast<f32>(" + t + "r0), bitcast<f32>(" + t + "r1), bitcast<f32>(" + t + "r2), bitcast<f32>(" + t + "r3))";
+    }
+    if (n.op == Op::BufStore) {
+        for (std::uint32_t c = 0; c < std::uint32_t(n.dx); ++c) { s += "    heap[" + addr(c) + "] = bitcast<u32>(" + V(n.b) + "." + kXyzw[c] + ");\n"; }
+        return "vec4f(0.0f)";
+    }
+    const std::string v = "bitcast<u32>(" + V(n.b) + ".x)";
+    const AtomicOp op = AtomicOp(n.dy);
+    if (op == AtomicOp::CompareExchange) { // the weak form may fail spuriously: retry until it either swaps or sees another value
+        const std::string cmp = "bitcast<u32>(" + V(n.d) + ".x)";
+        s += "    var " + t + "o = 0u;\n    loop {\n        let r = atomicCompareExchangeWeak(&heap[" + addr(0) + "], " + cmp + ", " + v +
+             ");\n        if (r.exchanged || r.old_value != " + cmp + ") { " + t + "o = r.old_value; break; }\n    }\n";
+    } else {
+        const char* fn = op == AtomicOp::Add ? "atomicAdd" : op == AtomicOp::Min ? "atomicMin" : op == AtomicOp::Max ? "atomicMax" : op == AtomicOp::And ? "atomicAnd"
+                       : op == AtomicOp::Or ? "atomicOr" : op == AtomicOp::Xor ? "atomicXor" : "atomicExchange";
+        s += "    let " + t + "o = " + fn + "(&heap[" + addr(0) + "], " + v + ");\n";
+    }
+    return "vec4f(bitcast<f32>(select(0u, " + t + "o, " + ok(0) + ")))";
+}
+
+/// WGSL atomics need an atomic<u32> array: in kernels that use them the heap is declared so, and every plain access
+/// becomes atomicLoad / atomicStore (relaxed: compiled to ordinary loads and stores).
+std::string AtomicHeap(const std::string& in) {
+    std::string s = in;
+    const std::string from = "var<storage, read_write> heap : array<u32>;";
+    if (const auto at = s.find(from); at != std::string::npos) { s.replace(at, from.size(), "var<storage, read_write> heap : array<atomic<u32>>;"); }
+    std::string out;
+    std::size_t i = 0;
+    while (true) {
+        const std::size_t h = s.find("heap[", i);
+        if (h == std::string::npos) { out += s.substr(i); break; }
+        out += s.substr(i, h - i);
+        if (h > 0 && s[h - 1] == '&') { out += "heap["; i = h + 5; continue; } // already an atomic op's pointer
+        std::size_t j = h + 5;
+        for (int depth = 1; j < s.size() && depth > 0; ++j) { depth += s[j] == '[' ? 1 : s[j] == ']' ? -1 : 0; }
+        const std::string access = s.substr(h, j - h); // heap[...]
+        if (s.compare(j, 3, " = ") == 0) { // heap[x] = v;  ->  atomicStore(&heap[x], v);
+            const std::size_t end = s.find(';', j);
+            out += "atomicStore(&" + access + ", " + s.substr(j + 3, end - j - 3) + ")";
+            i = end;
+        } else {
+            out += "atomicLoad(&" + access + ")";
+            i = j;
+        }
+    }
+    return out;
+}
+
 const char* Fetch(Format f) { return f == Format::SRGBA8 ? "fetchS8" : f == Format::RGBA8 ? "fetch8" : f == Format::RGBA16F ? "fetch16" : "fetch32"; }
 
 // Shared helpers: parameter words and texel decoding (unpack4x8unorm / unpack2x16float / raw floats). Kernels
@@ -93,7 +156,7 @@ fn fetch32(off : u32, w : i32, x : i32, y : i32) -> vec4f {
 std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh);
 
 std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Format output, bool fragment, std::uint32_t varyings,
-                 const KernelGraph* vertexProgram = nullptr, bool mesh = false) {
+                 const KernelGraph* vertexProgram = nullptr, bool mesh = false, std::size_t storage = 0, bool compute = false) {
     const auto& nodes = graph.Nodes();
     std::vector<bool> live(nodes.size(), false);
     live[graph.root] = true;
@@ -220,7 +283,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::LoopIndex: e = "vec4f(f32(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
             case Op::Then: e = V(n.a); break;
-            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = "vec4f(0.0f)"; break; // (storage: Vulkan / software so far; Renderer skips such frames elsewhere)
+            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = MemoryOp(n, i, inputs.size() - storage, storage, s); break;
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("vec4f(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("vec4f(0.0f)"); break;
             case Op::SampleNearest: {
@@ -240,6 +303,12 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
     const std::string r = V(graph.root);
     for (const std::string& c : clips) { s += "    if (" + c + ".x < 0.0f) { discard; }\n"; }
     if (fragment) { return s + "    return " + r + ";\n}\n"; }
+    bool atomics = false;
+    for (std::size_t i = 0; i < nodes.size(); ++i) { atomics = atomics || (live[i] && nodes[i].op == Op::BufAtomic); }
+    if (compute) { // effects only: no image
+        s += "}\n";
+        return atomics ? AtomicHeap(s) : s;
+    }
     s += "    let at = outOff + (gid.y * outW + gid.x) * " + std::to_string(HeapWordsPerPixel(output)) + "u;\n";
     if (output == Format::RGBA8) {
         s += "    heap[at] = pack4x8unorm(" + r + ");\n"; // clamps to 0..1 and rounds, like RoundTo<RGBA8>
@@ -252,7 +321,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
         s += "    heap[at + 2u] = bitcast<u32>(" + r + ".z); heap[at + 3u] = bitcast<u32>(" + r + ".w);\n";
     }
     s += "}\n";
-    return s;
+    return atomics ? AtomicHeap(s) : s;
 }
 
 
@@ -347,7 +416,9 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
 
 } // namespace
 
-std::string EmitKernelWgsl(const KernelGraph& graph, std::span<const Format> inputs, Format output) { return Emit(graph, inputs, output, false, 0); }
+std::string EmitKernelWgsl(const KernelGraph& graph, std::span<const Format> inputs, Format output, std::size_t storage, bool compute) {
+    return Emit(graph, inputs, output, false, 0, nullptr, false, storage, compute);
+}
 std::string EmitRasterWgsl(const KernelGraph& program, std::span<const Format> textures, std::uint32_t varyings, const KernelGraph* vertexProgram, bool mesh) {
     return Emit(program, textures, Format::RGBA32F, true, varyings, vertexProgram, mesh);
 }
