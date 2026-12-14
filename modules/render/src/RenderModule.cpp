@@ -230,9 +230,24 @@ void RenderModule::SaveScreenshot(EngineContext& ctx) {
         if (!shot) { return; }
         m_shotEncoding = true;
         m_shotWidth = shot->desc.width, m_shotHeight = shot->desc.height;
-        auto encode = [this](std::unique_ptr<gfx::ImageData> image) {
+        const IMediaCodecs* codecs = ctx.services ? ctx.services->Get<IMediaCodecs>() : nullptr;
+        auto encode = [this, codecs](std::unique_ptr<gfx::ImageData> image) {
             const auto t0 = std::chrono::steady_clock::now();
-            m_shotPng = gfx::EncodePng(*image);
+            m_shotPng.clear();
+            // Through the media service (the engine's one place for codecs) when there is one: 8-bit sRGB, top row first.
+            if (codecs) {
+                ImageRgba8 rgba;
+                rgba.width = int(image->desc.width), rgba.height = int(image->desc.height);
+                rgba.rgba.resize(std::size_t(rgba.width) * std::size_t(rgba.height) * 4);
+                auto srgb = [](float v) { v = std::clamp(v, 0.0f, 1.0f); return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f; };
+                for (int y = 0; y < rgba.height && image->rgba.size() >= rgba.rgba.size(); ++y) {
+                    const float* p = image->rgba.data() + std::size_t(rgba.height - 1 - y) * std::size_t(rgba.width) * 4; // (gfx: row 0 at the bottom)
+                    std::uint8_t* o = rgba.rgba.data() + std::size_t(y) * std::size_t(rgba.width) * 4;
+                    for (int x = 0; x < rgba.width * 4; ++x) { o[x] = std::uint8_t(std::lround((x % 4 == 3 ? std::clamp(p[x], 0.0f, 1.0f) : srgb(p[x])) * 255.0f)); }
+                }
+                m_shotPng = codecs->EncodeImage(rgba, "png");
+            }
+            if (m_shotPng.empty()) { m_shotPng = gfx::EncodePng(*image); }
             m_shotEncodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             m_shotEncoded.store(true, std::memory_order_release);
         };
