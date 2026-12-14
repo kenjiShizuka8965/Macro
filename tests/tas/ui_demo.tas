@@ -1,0 +1,10 @@
+# UI demo: the example page loads, the keyboard moves the focus and activates a button.
+# ci: ui_demo
+@0 wait log "[UI demo] Loaded" 300
++5 key Tab tap                     # focus the first control
++5 key Enter tap                   # activate it
++0 wait log "[UI demo] action 'play'" 60     # the first button is Play
++5 key Down tap
++5 key Enter tap
++0 wait log "[UI demo] action 'settings'" 60 # the one below it
++1 quit
