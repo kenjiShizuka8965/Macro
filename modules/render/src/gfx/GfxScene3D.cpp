@@ -1,3 +1,4 @@
+#include <bit>
 #include <string_view>
 #include <cstdlib>
 #include "GfxScene3D.hpp"
@@ -333,7 +334,13 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     Image shadowMap{};
     const int shadowSize = std::clamp(view.shadows.resolution, 256, 2048);
     if (view.hasShadows && !view.shadowCasters.empty()) {
+        // The shadow map only changes when a caster, a caster's mesh or the light does: hash what the shadow pass reads
+        // (mesh, its version, world matrix, light view-projection - not the camera) and reuse last frame's map when it
+        // is the same (static scenes: no shadow pass at all; it was ~1/3 of Sponza's GPU frame on an M1).
         std::vector<gfx::MeshDraw> draws;
+        std::uint64_t key = 0xcbf29ce484222325ull ^ std::uint64_t(shadowSize);
+        auto mix = [&](std::uint64_t v) { key = (key ^ v) * 0x100000001b3ull; };
+        bool dynamic = false;
         for (const Draw3D& d : view.shadowCasters) {
             const auto it = m_meshes.find(d.mesh.value);
             if (it == m_meshes.end()) { continue; }
@@ -341,12 +348,30 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             const auto& r = records.back();
             const std::span<const float> v = Vertices(it->second, d, view);
             const bool perFrame = v.data() != it->second.vertices.data();
+            dynamic = dynamic || perFrame; // skinned / morphing: changes every frame
+            mix(d.mesh.value), mix(it->second.version);
+            for (int k : {0, 32}) {
+                for (int c = 0; c < 16; ++c) { mix(std::bit_cast<std::uint32_t>(r[std::size_t(k + c)])); }
+            }
             draws.push_back({d.mesh.value, perFrame ? m_frame : it->second.version, v, 0, 0, std::span<const float>(r.data(), r.size())});
+        }
+        const std::string shadowName = "3D shadow " + std::to_string(view.target.value);
+        const gfx::ImageDesc shadowDesc{std::uint32_t(shadowSize), std::uint32_t(shadowSize), gfx::Format::RGBA8};
+        ShadowCache& cache = m_shadowCache[view.target.value];
+        const bool reuse = !dynamic && cache.valid && cache.key == key && m_frame - cache.frame < 256; // (refreshed now and then: cheap safety)
+        if (reuse) {
+            shadowMap = f.History(shadowName, shadowDesc);
+            records.resize(records.size() - draws.size()); // their records are not needed
+            draws.clear();
         }
         gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &ShadowVertex(), .varyings = 1,
                         .fragment = &ShadowFragment(), .draws = draws, .clear = {1, 1, 1, 1}, .cull = gfx::Cull::None};
-        shadowMap = f.RasterMeshes("3D shadow map", {std::uint32_t(shadowSize), std::uint32_t(shadowSize), gfx::Format::RGBA8}, p); // depth packed: ShadowFragment
-        ++m_passes;
+        if (!reuse) {
+            shadowMap = f.RasterMeshes("3D shadow map", shadowDesc, p); // depth packed: ShadowFragment
+            f.StoreHistory(shadowName, shadowMap);
+            cache = {key, m_frame, !dynamic};
+            ++m_passes;
+        }
     }
     // 2. Light uniforms for the lit passes.
     auto linear = [](Color c, float k) { return std::array<float, 4>{SrgbToLinear(c.r) * k, SrgbToLinear(c.g) * k, SrgbToLinear(c.b) * k, 0.0f}; };

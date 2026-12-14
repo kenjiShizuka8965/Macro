@@ -46,6 +46,11 @@ private:
     std::vector<Vec3> m_skinPos, m_skinNrm, m_skinTan; ///< scratch: skinned source vertices
     std::uint64_t m_frame = 0;
     std::unordered_map<std::string, std::unique_ptr<gfx::KernelGraph>> m_litPrograms; ///< lit fragment programs by shape (GfxScene3D.cpp LitProgramKey)
+    struct ShadowCache {
+        std::uint64_t key = 0, frame = 0;
+        bool valid = false;
+    };
+    std::unordered_map<std::uint32_t, ShadowCache> m_shadowCache; ///< per view target: what its stored shadow map shows
     std::uint32_t m_passes = 0;
 };
 
