@@ -44,6 +44,13 @@ enum class Op : std::uint8_t {
     Corner,     ///< vertex programs: (x, y, 0, 0) of this corner, x and y each -1 or +1
     Attribute,  ///< mesh vertex programs: float `input` of this vertex's record in the mesh buffer (splatted)
     Clip,       ///< raster programs: the pixel is discarded (no colour, no depth) where a.x < 0; the value is b
+    // Integer ops: each component is read as the 32 bits of its float (a uint32), the result's bits are stored the
+    // same way (GLSL floatBitsToUint / uintBitsToFloat). Exact on every backend; see Bits / ToInt / ToFloat.
+    IAdd, ISub, IMul, ///< wrapping (mod 2^32)
+    IAnd, IOr, IXor,
+    IShl, IShr, ///< shift left / logical shift right by (b & 31)
+    ToInt,      ///< float value -> int32 bits, rounded towards zero (|a| < 2^31; others are backend-defined)
+    ToFloat,    ///< int32 bits -> float value
     Count
 };
 
@@ -63,6 +70,10 @@ struct Node {
 const char* OpName(Op op);
 bool IsUnary(Op op);
 bool IsBinary(Op op);
+bool IsIntOp(Op op); ///< IAdd .. ToFloat
+/// The reference for one component of an integer op (folding, the CPU vertex evaluator, the software backend's
+/// scalar fallback): bits in, bits out, carried in floats. `b` is ignored by ToInt / ToFloat.
+float IntOp(Op op, float a, float b);
 
 /// The nodes of one kernel, in creation order (every node only refers to earlier nodes). Identical nodes are
 /// shared (hash-consing), so sampling the same tap twice costs one node.
@@ -131,6 +142,22 @@ Expr Dot4(Expr a, Expr b);
 Expr Combine(Expr x, Expr y, Expr z, Expr w);
 Expr Luma(Expr rgb); ///< Rec. 709 luminance, splatted
 Expr Atan2(Expr y, Expr x);
+/// Integer maths on the bits of float4 values (hashing, bit packing, grid lookups). A value made by these ops is a
+/// bit pattern, not a number: use it only with other integer ops, Swizzle / Combine / Select (which move bits as
+/// they are) or ToFloat, and write it to RGBA32F images only (other formats convert). Example: a hash in [0, 1):
+///   Expr h = IMul(IXor(ToInt(p.x()), IShr(ToInt(p.y()), Bits(16))), Bits(0x9e3779b9u));
+///   Expr u = ToFloat(IShr(h, Bits(8))) * (1.0f / 16777216.0f);
+Expr Bits(std::uint32_t v); ///< an integer constant (splatted)
+Expr IAdd(Expr a, Expr b);
+Expr ISub(Expr a, Expr b);
+Expr IMul(Expr a, Expr b);
+Expr IAnd(Expr a, Expr b);
+Expr IOr(Expr a, Expr b);
+Expr IXor(Expr a, Expr b);
+Expr IShl(Expr a, Expr bits); ///< by bits & 31
+Expr IShr(Expr a, Expr bits); ///< logical, by bits & 31
+Expr ToInt(Expr a);   ///< float -> int32 bits, towards zero
+Expr ToFloat(Expr a); ///< int32 bits -> float
 /// How much `a` changes from one pixel to the next (|ddx| + |ddy|), for edges that stay one pixel soft at any
 /// zoom: Saturate(0.5 - d / Fwidth(d)) is the coverage of a distance d. Only meaningful in raster programs.
 Expr Fwidth(Expr a);

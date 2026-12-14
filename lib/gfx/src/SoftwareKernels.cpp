@@ -345,6 +345,22 @@ struct Runner {
             case Op::Sin: MACRO_ELEMENTWISE(fm::Sin(a[i])); break;
             case Op::Cos: MACRO_ELEMENTWISE(fm::Cos(a[i])); break;
             case Op::Less: MACRO_ELEMENTWISE(a[i] < b[i] ? 1.0f : 0.0f); break;
+#define MACRO_U(p) std::bit_cast<std::uint32_t>(p[i])
+#define MACRO_F(u) std::bit_cast<float>(std::uint32_t(u))
+            case Op::IAdd: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(a) + MACRO_U(b))); break;
+            case Op::ISub: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(a) - MACRO_U(b))); break;
+            case Op::IMul: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(a) * MACRO_U(b))); break;
+            case Op::IAnd: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(a) & MACRO_U(b))); break;
+            case Op::IOr: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(a) | MACRO_U(b))); break;
+            case Op::IXor: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(a) ^ MACRO_U(b))); break;
+            case Op::IShl: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(a) << (MACRO_U(b) & 31u))); break;
+            case Op::IShr: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(a) >> (MACRO_U(b) & 31u))); break;
+            case Op::ToInt: // as IntOp: out of range -> 0x80000000 (what cvttps2dq gives)
+                MACRO_ELEMENTWISE(MACRO_F((a[i] > -2147483648.0f && a[i] < 2147483648.0f) ? std::uint32_t(std::int32_t(a[i])) : 0x80000000u));
+                break;
+            case Op::ToFloat: MACRO_ELEMENTWISE(float(std::bit_cast<std::int32_t>(a[i]))); break;
+#undef MACRO_U
+#undef MACRO_F
             case Op::Select: MACRO_ELEMENTWISE(a[i] > 0.0f ? b[i] : c[i]); break;
             case Op::Clip: {
                 float* MACRO_RESTRICT kill = regs + std::size_t(n.c) * kN; // lanes of x: test.x < 0 -> dropped

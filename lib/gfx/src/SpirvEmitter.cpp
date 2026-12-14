@@ -25,6 +25,7 @@ enum : std::uint16_t {
     OpDot = 148, OpLogicalAnd = 167, OpSelect = 169, OpULessThan = 176, OpFOrdLessThan = 184,
     OpFOrdGreaterThan = 186, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249, OpBranchConditional = 250,
     OpReturn = 253, OpKill = 252, OpFwidth = 209, OpUDiv = 134, OpUMod = 137, OpBitwiseAnd = 199, OpShiftRightLogical = 194, OpLogicalOr = 166, OpIEqual = 170,
+    OpISub = 130, OpShiftLeftLogical = 196, OpBitwiseOr = 197, OpBitwiseXor = 198,
 };
 // GLSL.std.450
 enum : std::uint32_t {
@@ -136,6 +137,8 @@ public:
         tBvec4 = m.Global(OpTypeVector, {tBool, 4});
         tUvec3 = m.Global(OpTypeVector, {tUint, 3});
         tIvec2 = m.Global(OpTypeVector, {tInt, 2});
+        tUvec4 = m.Global(OpTypeVector, {tUint, 4});
+        tIvec4 = m.Global(OpTypeVector, {tInt, 4});
         // interface: GlobalInvocationId (kernels) or FragCoord + varyings + colour output (raster programs), the
         // heap (runtime array of words), the push-constant root
         std::vector<std::uint32_t> interface;
@@ -341,6 +344,16 @@ private:
     std::uint32_t I(std::int32_t v) { return m_m.Global(OpConstant, {tInt, std::bit_cast<std::uint32_t>(v)}, true); }
     std::uint32_t F(float v) { return m_m.Global(OpConstant, {tFloat, std::bit_cast<std::uint32_t>(v)}, true); }
     std::uint32_t F4(float x, float y, float z, float w) { return m_m.Global(OpConstantComposite, {tVec4, F(x), F(y), F(z), F(w)}, true); }
+    /// Operand of an integer op as uvec4: constants as uint constants (their bits may be denormal floats, which a
+    /// driver may flush), everything else bit-cast.
+    std::uint32_t UV4(const std::vector<Node>& nodes, std::uint32_t id) {
+        const Node& c = nodes[id];
+        if (c.op == Op::Const) {
+            return m_m.Global(OpConstantComposite, {tUvec4, U(std::bit_cast<std::uint32_t>(c.value[0])), U(std::bit_cast<std::uint32_t>(c.value[1])),
+                                                    U(std::bit_cast<std::uint32_t>(c.value[2])), U(std::bit_cast<std::uint32_t>(c.value[3]))}, true);
+        }
+        return m_m.Inst(OpBitcast, tUvec4, {m_values[id]});
+    }
     std::uint32_t Splat(std::uint32_t s) { return m_m.Inst(OpCompositeConstruct, tVec4, {s, s, s, s}); }
     std::uint32_t Ext(std::uint32_t type, std::uint32_t fn, std::initializer_list<std::uint32_t> args) {
         const std::uint32_t id = m_m.Id();
@@ -499,6 +512,16 @@ private:
             case Op::Swizzle: return m.Inst(OpVectorShuffle, tVec4, {v(n.a), v(n.a), n.swz[0], n.swz[1], n.swz[2], n.swz[3]});
             case Op::Combine: return m.Inst(OpCompositeConstruct, tVec4, {X(v(n.a), 0), X(v(n.b), 0), X(v(n.c), 0), X(v(n.d), 0)});
             case Op::Atan2: return Ext(tVec4, GlslAtan2, {v(n.a), v(n.b)});
+            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr: {
+                const std::uint32_t a = UV4(m_graph.Nodes(), n.a);
+                std::uint32_t b = UV4(m_graph.Nodes(), n.b);
+                if (n.op == Op::IShl || n.op == Op::IShr) { b = m.Inst(OpBitwiseAnd, tUvec4, {b, m.Global(OpConstantComposite, {tUvec4, U(31), U(31), U(31), U(31)}, true)}); }
+                const std::uint16_t op = n.op == Op::IAdd ? OpIAdd : n.op == Op::ISub ? OpISub : n.op == Op::IMul ? OpIMul : n.op == Op::IAnd ? OpBitwiseAnd
+                                       : n.op == Op::IOr ? OpBitwiseOr : n.op == Op::IXor ? OpBitwiseXor : n.op == Op::IShl ? OpShiftLeftLogical : OpShiftRightLogical;
+                return m.Inst(OpBitcast, tVec4, {m.Inst(op, tUvec4, {a, b})});
+            }
+            case Op::ToInt: return m.Inst(OpBitcast, tVec4, {m.Inst(OpConvertFToS, tIvec4, {v(n.a)})});
+            case Op::ToFloat: return m.Inst(OpConvertSToF, tVec4, {m.Inst(OpBitcast, tIvec4, {UV4(m_graph.Nodes(), n.a)})});
             case Op::Fwidth: return m_fragment ? m.Inst(OpFwidth, tVec4, {v(n.a)}) : F4(0, 0, 0, 0);
             case Op::Clip: // the value passes through; the discard waits until the end (derivatives stay valid)
                 if (m_fragment) { m_clips.push_back(v(n.a)); }
@@ -541,7 +564,7 @@ private:
     std::vector<std::uint32_t> m_varyingVars, m_varyingValues;
     Module m_m;
     std::uint32_t m_glsl = 0;
-    std::uint32_t tVoid = 0, tBool = 0, tUint = 0, tInt = 0, tFloat = 0, tVec2 = 0, tVec3 = 0, tVec4 = 0, tBvec4 = 0, tUvec3 = 0, tIvec2 = 0;
+    std::uint32_t tVoid = 0, tBool = 0, tUint = 0, tInt = 0, tFloat = 0, tVec2 = 0, tVec3 = 0, tVec4 = 0, tBvec4 = 0, tUvec3 = 0, tIvec2 = 0, tUvec4 = 0, tIvec4 = 0;
     std::uint32_t m_gid = 0, m_heap = 0, m_tPtrWord = 0, m_root = 0, m_gx = 0, m_gy = 0;
     std::uint32_t m_outOffset = 0, m_outW = 0, m_outH = 0, m_uniformBase = 0;
     std::vector<std::uint32_t> m_inOffset, m_inW, m_inH, m_values, m_uniformTable, m_clips;

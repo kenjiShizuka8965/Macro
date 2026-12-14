@@ -9,7 +9,8 @@ namespace {
 constexpr const char* kOpNames[] = {"const", "uniform", "pixel", "sample", "sampleUV", "clampCoord", "add", "sub", "mul", "div",
                                     "min", "max", "pow", "neg", "abs", "floor", "fract", "sqrt", "exp", "log", "sin", "cos",
                                     "less", "select", "mix", "dot3", "dot4", "swizzle", "combine", "atan2", "fwidth", "varying",
-                                    "sampleNearest", "instance", "corner", "attribute", "clip"};
+                                    "sampleNearest", "instance", "corner", "attribute", "clip", "iadd", "isub", "imul", "iand",
+                                    "ior", "ixor", "ishl", "ishr", "toInt", "toFloat"};
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<std::size_t>(Op::Count));
 
 std::uint64_t Mix64(std::uint64_t h, std::uint64_t v) {
@@ -50,6 +51,7 @@ std::uint32_t Materialise(KernelGraph* g, const Expr& e) {
 }
 
 float FoldBinary(Op op, float a, float b) {
+    if (IsIntOp(op)) { return IntOp(op, a, b); }
     switch (op) {
         case Op::Add: return a + b;
         case Op::Sub: return a - b;
@@ -92,6 +94,7 @@ Expr Unary(Op op, Expr a) {
             case Op::Log: r.constant = std::log(v); break;
             case Op::Sin: r.constant = std::sin(v); break;
             case Op::Cos: r.constant = std::cos(v); break;
+            case Op::ToInt: case Op::ToFloat: r.constant = IntOp(op, v, 0.0f); break;
             default: break;
         }
         return r;
@@ -120,8 +123,32 @@ Expr Ternary(Op op, Expr a, Expr b, Expr c) {
 } // namespace
 
 const char* OpName(Op op) { return kOpNames[static_cast<std::size_t>(op)]; }
-bool IsUnary(Op op) { return op >= Op::Neg && op <= Op::Cos; }
-bool IsBinary(Op op) { return (op >= Op::Add && op <= Op::Pow) || op == Op::Less || op == Op::Dot3 || op == Op::Dot4 || op == Op::Atan2; }
+bool IsUnary(Op op) { return (op >= Op::Neg && op <= Op::Cos) || op == Op::ToInt || op == Op::ToFloat; }
+bool IsBinary(Op op) {
+    return (op >= Op::Add && op <= Op::Pow) || op == Op::Less || op == Op::Dot3 || op == Op::Dot4 || op == Op::Atan2 || (op >= Op::IAdd && op <= Op::IShr);
+}
+bool IsIntOp(Op op) { return op >= Op::IAdd && op <= Op::ToFloat; }
+
+float IntOp(Op op, float a, float b) {
+    const std::uint32_t x = std::bit_cast<std::uint32_t>(a), y = std::bit_cast<std::uint32_t>(b);
+    std::uint32_t r = 0;
+    switch (op) {
+        case Op::IAdd: r = x + y; break;
+        case Op::ISub: r = x - y; break;
+        case Op::IMul: r = x * y; break;
+        case Op::IAnd: r = x & y; break;
+        case Op::IOr: r = x | y; break;
+        case Op::IXor: r = x ^ y; break;
+        case Op::IShl: r = x << (y & 31u); break;
+        case Op::IShr: r = x >> (y & 31u); break;
+        case Op::ToInt: // towards zero; out of range as x86 cvttps2dq (0x80000000) - GPUs differ there (documented)
+            r = (a > -2147483648.0f && a < 2147483648.0f) ? std::uint32_t(std::int32_t(a)) : 0x80000000u;
+            break;
+        case Op::ToFloat: return float(std::int32_t(x));
+        default: break;
+    }
+    return std::bit_cast<float>(r);
+}
 
 std::uint32_t KernelGraph::Find(const Node& n, std::uint64_t h) const {
     if (m_index.empty()) { return kNone; }
@@ -171,6 +198,7 @@ std::uint32_t KernelGraph::Simplify(Node& n) {
                 case Op::Log: v = std::log(v); break;
                 case Op::Sin: v = std::sin(v); break;
                 case Op::Cos: v = std::cos(v); break;
+                case Op::ToInt: case Op::ToFloat: v = IntOp(op, v, 0.0f); break;
                 default: break;
             }
         }
@@ -371,6 +399,21 @@ Expr Mix(Expr a, Expr b, Expr t) { return Ternary(Op::Mix, a, b, t); }
 Expr Dot3(Expr a, Expr b) { return Binary(Op::Dot3, a, b); }
 Expr Dot4(Expr a, Expr b) { return Binary(Op::Dot4, a, b); }
 Expr Atan2(Expr y, Expr x) { return Binary(Op::Atan2, y, x); }
+Expr Bits(std::uint32_t v) {
+    Expr r;
+    r.constant = std::bit_cast<float>(v);
+    return r;
+}
+Expr IAdd(Expr a, Expr b) { return Binary(Op::IAdd, a, b); }
+Expr ISub(Expr a, Expr b) { return Binary(Op::ISub, a, b); }
+Expr IMul(Expr a, Expr b) { return Binary(Op::IMul, a, b); }
+Expr IAnd(Expr a, Expr b) { return Binary(Op::IAnd, a, b); }
+Expr IOr(Expr a, Expr b) { return Binary(Op::IOr, a, b); }
+Expr IXor(Expr a, Expr b) { return Binary(Op::IXor, a, b); }
+Expr IShl(Expr a, Expr b) { return Binary(Op::IShl, a, b); }
+Expr IShr(Expr a, Expr b) { return Binary(Op::IShr, a, b); }
+Expr ToInt(Expr a) { return Unary(Op::ToInt, a); }
+Expr ToFloat(Expr a) { return Unary(Op::ToFloat, a); }
 Expr Fwidth(Expr a) {
     if (!a.graph) { return Expr(0.0f); } // a constant does not change across pixels
     Node n;
@@ -523,6 +566,12 @@ void EvaluateVertices(const KernelGraph& graph, const float* instance, const flo
                 for (int k = 0; k < 4; ++k) { r[k] = v[n.a][n.swz[static_cast<std::size_t>(k)]]; }
                 break;
             case Op::Combine: r = {v[n.a][0], v[n.b][0], v[n.c][0], v[n.d][0]}; break;
+            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
+                for (int k = 0; k < 4; ++k) { r[k] = IntOp(n.op, v[n.a][k], v[n.b][k]); }
+                break;
+            case Op::ToInt: case Op::ToFloat:
+                for (int k = 0; k < 4; ++k) { r[k] = IntOp(n.op, v[n.a][k], 0.0f); }
+                break;
             default: break; // pixels, textures, varyings, uniforms: not available to vertex programs
         }
         v[i] = r;

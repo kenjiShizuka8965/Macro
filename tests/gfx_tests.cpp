@@ -1,4 +1,5 @@
 // Tests for the gfx prototype: frame description, frame compiler, software backend, Slang generation.
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1348,6 +1349,63 @@ static void TestPackPixels() {
 
 // SRGBA8 textures: a quarter of RGBA16F's memory, sampled (decoded to linear) the same as the exact linear data on
 // every backend; outputs in SRGBA8 and fixed-function rasters reading it are refused.
+/// Integer ops (R-6 of docs/research/GfxIrEvaluation.md): bit-exact on every backend against plain uint32 maths,
+/// through fusion (the hash is a separate kernel the second reads), Select (moves bits as they are), shifts >= 32
+/// (masked), denormal-pattern constants and negative conversions.
+void TestIntOps() {
+    constexpr std::uint32_t W = 64, H = 48;
+    auto record = [&](FrameBuilder& f) {
+        Image hash = f.Kernel("hash", {}, {W, H, Format::RGBA32F}, [&](KernelContext& k) {
+            const Expr p = k.Pixel();
+            const Expr xi = ToInt(p.x()), yi = ToInt(p.y());
+            const Expr h = IMul(IXor(xi, IShl(yi, Bits(16))), Bits(0x9e3779b9u));
+            const Expr h2 = IXor(h, IShr(h, Bits(15 + 32)));
+            const Expr s = ISub(IAdd(h2, Bits(7)), IAnd(h, IOr(yi, Bits(0xff00u))));
+            return Combine(Select(Less(p.x(), 32.0f), s, h2), ToFloat(IShr(s, Bits(8))) * (1.0f / 16777216.0f),
+                           ToFloat(ISub(Bits(0), xi)), ToInt(p.x() * -3.7f));
+        });
+        Image out = f.Kernel("mix", {hash}, {W, H, Format::RGBA32F}, [&](KernelContext& k) {
+            const Expr v = k.Sample(0);
+            return Combine(IXor(v.x(), Bits(0x5a5a5a5au)), v.y(), v.z(), IAdd(v.w(), Bits(1)));
+        });
+        f.Readback(out);
+    };
+    std::vector<std::uint32_t> ref(std::size_t(W) * H * 4);
+    for (std::uint32_t y = 0; y < H; ++y) {
+        for (std::uint32_t x = 0; x < W; ++x) {
+            const std::uint32_t h = (x ^ (y << 16)) * 0x9e3779b9u, h2 = h ^ (h >> 15), s = (h2 + 7u) - (h & (y | 0xff00u));
+            std::uint32_t* r = &ref[(std::size_t(y) * W + x) * 4];
+            r[0] = (x < 32 ? s : h2) ^ 0x5a5a5a5au;
+            r[1] = std::bit_cast<std::uint32_t>(float(std::int32_t(s >> 8)) * (1.0f / 16777216.0f));
+            r[2] = std::bit_cast<std::uint32_t>(float(-std::int32_t(x))); // (+0 for x = 0: integer negation)
+            r[3] = std::uint32_t(std::int32_t((float(x) + 0.5f) * -3.7f)) + 1u;
+        }
+    }
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+        if (backend == kGpu && r.BackendName() == "software") { continue; }
+        record(r.BeginFrame()), r.EndFrame();
+        const ImageData* got = r.Read({0});
+        std::size_t wrong = got && got->rgba.size() == ref.size() ? 0 : ref.size();
+        for (std::size_t i = 0; wrong == 0 && i < ref.size(); ++i) {
+            if (std::bit_cast<std::uint32_t>(got->rgba[i]) != ref[i]) {
+                std::printf("  int ops (%s): component %zu = 0x%08x, expected 0x%08x\n", r.BackendName().c_str(), i, std::bit_cast<std::uint32_t>(got->rgba[i]), ref[i]);
+                wrong = 1;
+            }
+        }
+        std::printf("int ops (%s): %s\n", r.BackendName().c_str(), wrong ? "MISMATCH" : "bit exact");
+        CHECK(wrong == 0);
+    }
+    { // folding: all-constant expressions fold to the same bits
+        KernelGraph g;
+        std::vector<std::array<float, 4>> u;
+        KernelContext k(g, u);
+        const Expr c = IShl(IAdd(k.Const(std::bit_cast<float>(3u), 0, 0, 0), Bits(4)), Bits(33)); // (3 + 4) << 1
+        CHECK(g.Nodes()[c.id].op == Op::Const && std::bit_cast<std::uint32_t>(g.Nodes()[c.id].value[0]) == 14u);
+        CHECK(std::bit_cast<std::uint32_t>(ToInt(Expr(-2.9f)).constant) == std::uint32_t(-2) && ToFloat(Bits(0xfffffffbu)).constant == -5.0f);
+    }
+}
+
 void TestSrgbTextures() {
     const float* dec = SrgbDecodeTable();
     std::vector<float> lin(16 * 16 * 4);
@@ -1409,6 +1467,7 @@ void TestSrgbTextures() {
 }
 
 int main() {
+    TestIntOps();
     TestSrgbTextures();
     TestPackPixels();
     TestExport();

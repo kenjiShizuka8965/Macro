@@ -35,10 +35,14 @@ std::string GenerateSlang(const Step& step, const std::vector<ImageDesc>& inputD
     for (std::size_t i = 0; i < inputDescs.size(); ++i) { s += "Texture2D<float4> input" + std::to_string(i) + ";\n"; }
     s += "SamplerState linearClamp;\nRWTexture2D<float4> output;\n";
     if (!uniformSlot.empty()) { s += "cbuffer Uniforms { float4 u[" + std::to_string(uniformSlot.size()) + "]; };\n"; }
-    s += "float4 tap(Texture2D<float4> t, int2 p) { uint2 s; t.GetDimensions(s.x, s.y); return t.Load(int3(clamp(p, int2(0, 0), int2(s) - 1), 0)); }\n\n";
+    s += "float4 tap(Texture2D<float4> t, uint2 s, int2 p) { return t.Load(int3(clamp(p, int2(0, 0), int2(s) - 1), 0)); }\n\n";
     s += "[shader(\"compute\")]\n[numthreads(8, 8, 1)]\nvoid main(uint3 id : SV_DispatchThreadID)\n{\n";
     s += "    uint2 size; output.GetDimensions(size.x, size.y);\n    if (id.x >= size.x || id.y >= size.y) return;\n";
     s += "    int2 pix = int2(id.xy);\n";
+    for (std::size_t i = 0; i < inputDescs.size(); ++i) { // once per input, not per tap (R-3)
+        const std::string k = std::to_string(i);
+        s += "    uint2 size" + k + "; input" + k + ".GetDimensions(size" + k + ".x, size" + k + ".y);\n";
+    }
     static const char* kXyzw = "xyzw";
     for (std::uint32_t i = 0; i < g.Nodes().size(); ++i) {
         const Node& n = g.Nodes()[i];
@@ -55,7 +59,7 @@ std::string GenerateSlang(const Step& step, const std::vector<ImageDesc>& inputD
                 break;
             }
             case Op::Sample:
-                e = "tap(input" + std::to_string(n.input) + ", " + coord + " + int2(" + std::to_string(n.dx) + ", " + std::to_string(n.dy) + "))";
+                e = "tap(input" + std::to_string(n.input) + ", size" + std::to_string(n.input) + ", " + coord + " + int2(" + std::to_string(n.dx) + ", " + std::to_string(n.dy) + "))";
                 break;
             case Op::SampleUV: e = "input" + std::to_string(n.input) + ".SampleLevel(linearClamp, " + V(n.a) + ".xy, 0.0)"; break;
             case Op::Add: e = V(n.a) + " + " + V(n.b); break;
@@ -83,6 +87,14 @@ std::string GenerateSlang(const Step& step, const std::vector<ImageDesc>& inputD
                 e = V(n.a) + "." + std::string{kXyzw[n.swz[0]], kXyzw[n.swz[1]], kXyzw[n.swz[2]], kXyzw[n.swz[3]]};
                 break;
             case Op::Combine: e = "float4(" + V(n.a) + ".x, " + V(n.b) + ".x, " + V(n.c) + ".x, " + V(n.d) + ".x)"; break;
+            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr: {
+                const char* o = n.op == Op::IAdd ? " + " : n.op == Op::ISub ? " - " : n.op == Op::IMul ? " * " : n.op == Op::IAnd ? " & " : n.op == Op::IOr ? " | " : n.op == Op::IXor ? " ^ " : n.op == Op::IShl ? " << " : " >> ";
+                const std::string b = (n.op == Op::IShl || n.op == Op::IShr) ? "(asuint(" + V(n.b) + ") & 31u)" : "asuint(" + V(n.b) + ")";
+                e = "asfloat(asuint(" + V(n.a) + ")" + o + b + ")";
+                break;
+            }
+            case Op::ToInt: e = "asfloat(int4(" + V(n.a) + "))"; break;
+            case Op::ToFloat: e = "float4(asint(" + V(n.a) + "))"; break;
             case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break;
         }
         s += "    float4 " + V(i) + " = " + e + ";\n";

@@ -1,3 +1,4 @@
+#include <array>
 #include "GlslMaterial.hpp"
 #include <bit>
 #include <cmath>
@@ -21,6 +22,34 @@ std::string Num(float v) {
     return s;
 }
 std::string V(std::uint32_t id) { return "m" + std::to_string(id); }
+
+/// The 32 bits of a float as a uint literal.
+std::string Hex(float v) {
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "0x%08xu", std::bit_cast<std::uint32_t>(v));
+    return buf;
+}
+/// A constant whose bits a decimal literal would not keep (integer bit patterns: NaN, inf, denormal or -0 floats).
+bool NeedsBits(const std::array<float, 4>& v) {
+    for (float x : v) {
+        if ((x != 0.0f && !std::isnormal(x)) || (x == 0.0f && std::signbit(x))) { return true; }
+    }
+    return false;
+}
+std::string UintConst(const std::array<float, 4>& v) { return "uvec4(" + Hex(v[0]) + ", " + Hex(v[1]) + ", " + Hex(v[2]) + ", " + Hex(v[3]) + ")"; }
+/// An operand of an integer op as unsigned bits (constants as uint literals: denormal float literals may be flushed).
+std::string UintOf(const std::vector<gfx::Node>& nodes, std::uint32_t id) {
+    return nodes[id].op == Op::Const ? UintConst(nodes[id].value) : "floatBitsToUint(" + V(id) + ")";
+}
+/// Integer ops (Kernel.hpp): bits in, bits out.
+std::string IntExpr(const std::vector<gfx::Node>& nodes, const gfx::Node& n) {
+    if (n.op == Op::ToInt) { return "uintBitsToFloat(uvec4(ivec4(" + V(n.a) + ")))"; }
+    if (n.op == Op::ToFloat) { return "vec4(ivec4(" + UintOf(nodes, n.a) + "))"; }
+    const std::string a = UintOf(nodes, n.a), b = UintOf(nodes, n.b);
+    const char* op = n.op == Op::IAdd ? " + " : n.op == Op::ISub ? " - " : n.op == Op::IMul ? " * " : n.op == Op::IAnd ? " & " : n.op == Op::IOr ? " | " : n.op == Op::IXor ? " ^ " : n.op == Op::IShl ? " << " : " >> ";
+    if (n.op == Op::IShl || n.op == Op::IShr) { return "uintBitsToFloat(" + a + op + "(" + b + " & uvec4(31u)))"; }
+    return "uintBitsToFloat(" + a + op + b + ")";
+}
 std::string Tex(int i) { return i == 0 ? "uTexture0" : "uTexture1"; }
 } // namespace
 
@@ -54,7 +83,7 @@ std::string EmitMaterialGlsl(const MaterialFn& material) {
         };
         std::string e;
         switch (n.op) {
-            case Op::Const: e = "vec4(" + Num(n.value[0]) + ", " + Num(n.value[1]) + ", " + Num(n.value[2]) + ", " + Num(n.value[3]) + ")"; break;
+            case Op::Const: e = NeedsBits(n.value) ? "uintBitsToFloat(" + UintConst(n.value) + ")" : "vec4(" + Num(n.value[0]) + ", " + Num(n.value[1]) + ", " + Num(n.value[2]) + ", " + Num(n.value[3]) + ")"; break;
             case Op::Uniform: {
                 const auto& u = uniforms[n.uniform];
                 e = n.uniform == m.TimeUniform() ? std::string("vec4(uTime)") : "vec4(" + Num(u[0]) + ", " + Num(u[1]) + ", " + Num(u[2]) + ", " + Num(u[3]) + ")";
@@ -96,6 +125,8 @@ std::string EmitMaterialGlsl(const MaterialFn& material) {
             case Op::Swizzle: e = a() + "." + std::string{kXyzw[n.swz[0]], kXyzw[n.swz[1]], kXyzw[n.swz[2]], kXyzw[n.swz[3]]}; break;
             case Op::Combine: e = "vec4(" + a() + ".x, " + b() + ".x, " + c() + ".x, " + V(n.d) + ".x)"; break;
             case Op::Atan2: e = "atan(" + a() + ", " + b() + ")"; break;
+            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
+            case Op::ToInt: case Op::ToFloat: e = IntExpr(nodes, n); break;
             case Op::Fwidth: e = "fwidth(" + a() + ")"; break;
             case Op::Count: e = "vec4(0.0)"; break;
         }

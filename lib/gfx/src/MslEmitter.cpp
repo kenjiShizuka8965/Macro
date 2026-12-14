@@ -2,6 +2,7 @@
 // WGSL emitter (WgslEmitter.cpp), which follows the SPIR-V emitter, the reference for every case. MSL is C++ based,
 // so the differences are spelling: float4 for vec4f, as_type<> for bitcast, unpack_unorm4x8_to_float for
 // unpack4x8unorm, half2 for the 16-bit pairs. MACRO_RENDER_DEBUG=2 prints the generated code.
+#include <array>
 #include "MslEmitter.hpp"
 #include <bit>
 #include <cmath>
@@ -26,6 +27,34 @@ std::string Num(float v) { // a float literal; MSL has no inf/nan literals eithe
 }
 
 std::string V(std::uint32_t id) { return "v" + std::to_string(id); }
+
+/// The 32 bits of a float as a uint literal.
+std::string Hex(float v) {
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "0x%08xu", std::bit_cast<std::uint32_t>(v));
+    return buf;
+}
+/// A constant whose bits a decimal literal would not keep (integer bit patterns: NaN, inf, denormal or -0 floats).
+bool NeedsBits(const std::array<float, 4>& v) {
+    for (float x : v) {
+        if ((x != 0.0f && !std::isnormal(x)) || (x == 0.0f && std::signbit(x))) { return true; }
+    }
+    return false;
+}
+std::string UintConst(const std::array<float, 4>& v) { return "uint4(" + Hex(v[0]) + ", " + Hex(v[1]) + ", " + Hex(v[2]) + ", " + Hex(v[3]) + ")"; }
+/// An operand of an integer op as unsigned bits (constants as uint literals: denormal float literals may be flushed).
+std::string UintOf(const std::vector<Node>& nodes, std::uint32_t id) {
+    return nodes[id].op == Op::Const ? UintConst(nodes[id].value) : "as_type<uint4>(" + V(id) + ")";
+}
+/// Integer ops (Kernel.hpp): bits in, bits out.
+std::string IntExpr(const std::vector<Node>& nodes, const Node& n) {
+    if (n.op == Op::ToInt) { return "as_type<float4>(uint4(int4(" + V(n.a) + ")))"; }
+    if (n.op == Op::ToFloat) { return "float4(int4(" + UintOf(nodes, n.a) + "))"; }
+    const std::string a = UintOf(nodes, n.a), b = UintOf(nodes, n.b);
+    const char* op = n.op == Op::IAdd ? " + " : n.op == Op::ISub ? " - " : n.op == Op::IMul ? " * " : n.op == Op::IAnd ? " & " : n.op == Op::IOr ? " | " : n.op == Op::IXor ? " ^ " : n.op == Op::IShl ? " << " : " >> ";
+    if (n.op == Op::IShl || n.op == Op::IShr) { return "as_type<float4>(" + a + op + "(" + b + " & uint4(31u)))"; }
+    return "as_type<float4>(" + a + op + b + ")";
+}
 
 const char* Fetch(Format f) { return f == Format::SRGBA8 ? "fetchS8" : f == Format::RGBA8 ? "fetch8" : f == Format::RGBA16F ? "fetch16" : "fetch32"; }
 
@@ -116,7 +145,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
         const Node& n = nodes[i];
         std::string e;
         switch (n.op) {
-            case Op::Const: e = "float4(" + Num(n.value[0]) + ", " + Num(n.value[1]) + ", " + Num(n.value[2]) + ", " + Num(n.value[3]) + ")"; break;
+            case Op::Const: e = NeedsBits(n.value) ? "as_type<float4>(" + UintConst(n.value) + ")" : "float4(" + Num(n.value[0]) + ", " + Num(n.value[1]) + ", " + Num(n.value[2]) + ", " + Num(n.value[3]) + ")"; break;
             case Op::Uniform: {
                 std::uint32_t slot = 0;
                 while (slot < table.size() && table[slot] != n.uniform) { ++slot; }
@@ -178,6 +207,8 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::Swizzle: e = V(n.a) + "." + std::string{kXyzw[n.swz[0]], kXyzw[n.swz[1]], kXyzw[n.swz[2]], kXyzw[n.swz[3]]}; break;
             case Op::Combine: e = "float4(" + V(n.a) + ".x, " + V(n.b) + ".x, " + V(n.c) + ".x, " + V(n.d) + ".x)"; break;
             case Op::Atan2: e = "atan2(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
+            case Op::ToInt: case Op::ToFloat: e = IntExpr(nodes, n); break;
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("float4(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("float4(0.0f)"); break;
             case Op::SampleNearest: {
@@ -250,7 +281,7 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
         const Node& n = nodes[i];
         std::string e;
         switch (n.op) {
-            case Op::Const: e = "float4(" + Num(n.value[0]) + ", " + Num(n.value[1]) + ", " + Num(n.value[2]) + ", " + Num(n.value[3]) + ")"; break;
+            case Op::Const: e = NeedsBits(n.value) ? "as_type<float4>(" + UintConst(n.value) + ")" : "float4(" + Num(n.value[0]) + ", " + Num(n.value[1]) + ", " + Num(n.value[2]) + ", " + Num(n.value[3]) + ")"; break;
             case Op::Instance: e = "float4(F(heap, rec + " + std::to_string(n.input) + "u))"; break;
             case Op::Corner: e = "float4(cx, cy, 0.0f, 0.0f)"; break;
             case Op::Attribute: e = "float4(F(heap, att + " + std::to_string(n.input) + "u))"; break;
@@ -278,6 +309,8 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
             case Op::Swizzle: e = V(n.a) + "." + std::string{kXyzw[n.swz[0]], kXyzw[n.swz[1]], kXyzw[n.swz[2]], kXyzw[n.swz[3]]}; break;
             case Op::Combine: e = "float4(" + V(n.a) + ".x, " + V(n.b) + ".x, " + V(n.c) + ".x, " + V(n.d) + ".x)"; break;
             case Op::Atan2: e = "atan2(" + V(n.a) + ", " + V(n.b) + ")"; break;
+            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
+            case Op::ToInt: case Op::ToFloat: e = IntExpr(nodes, n); break;
             default: e = "float4(0.0f)"; break; // pixels, textures, varyings, uniforms: not available to vertex programs
         }
         s += "    const float4 " + V(i) + " = " + e + ";\n";

@@ -187,6 +187,20 @@ void Setup() {
                  return k.SampleNearest(0, uv) * 0.5f + k.SampleUV(1, uv) * k.Uniform(0.5f);
              }, Blend::Additive, {}, {0.1f, 0, 0, 1});
          }, 2e-3f, 0.03f},
+        {"integer ops (hash, shifts >= 32, select of bits, conversions; exact)", [](FrameBuilder& f, int frame) {
+             Image h = f.Kernel("hash", {}, {64, 48, Format::RGBA32F}, [frame](KernelContext& k) {
+                 const Expr p = k.Pixel();
+                 const Expr xi = ToInt(p.x()), yi = ToInt(p.y());
+                 const Expr v = IMul(IXor(IAdd(xi, Bits(std::uint32_t(frame))), IShl(yi, Bits(16))), Bits(0x9e3779b9u));
+                 const Expr s = ISub(IXor(v, IShr(v, Bits(47))), IAnd(v, IOr(yi, Bits(0xff00u))));
+                 return Combine(Select(Less(p.x(), 32.0f), s, v), ToFloat(ISub(Bits(0), xi)), ToInt(p.x() * -3.7f), v);
+             });
+             return f.Kernel("unpack", {h}, {64, 48, Format::RGBA32F}, [](KernelContext& k) { // bits -> exact floats for the comparison
+                 const Expr v = k.Sample(0);
+                 const Expr u = [&](Expr b) { return ToFloat(IShr(b, Bits(8))) * (1.0f / 16777216.0f); }(IXor(v.x(), Bits(0x5a5a5a5au)));
+                 return Combine(u, v.y(), ToFloat(IAdd(v.z(), Bits(1))), ToFloat(IAnd(v.w(), Bits(0xffffu))));
+             });
+         }, 0.0f, 0.0f},
         {"crt (persistence history, gathers, masks)", [](FrameBuilder& f, int frame) {
              Image s = f.Upload("sig", {40, 30, Format::RGBA16F}, Pattern(40, 30));
              CrtSettings cs;
