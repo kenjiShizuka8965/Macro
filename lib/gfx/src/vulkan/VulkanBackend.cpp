@@ -941,8 +941,8 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
             case StepKind::Raster: {
                 Target& t = RasterTarget(s.desc);
                 const bool onBase = node.program && node.hasBase;
-                const bool continues = i > 0 && RasterChainsToNext(plan, frame, i - 1); // the target already holds the base
-                const bool chainsOn = RasterChainsToNext(plan, frame, i);               // the next draw continues on it
+                const bool continues = i > 0 && RasterChainsToNext(plan, frame, i - 1, true); // the target already holds the base
+                const bool chainsOn = RasterChainsToNext(plan, frame, i, true);               // the next draw continues on it
                 if (continues) {
                     // still COLOR_ATTACHMENT_OPTIMAL; the global barrier after the previous step ordered the writes
                 } else if (onBase) { // start from the base image: heap -> render target, then draw on top (LOAD)
@@ -974,7 +974,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                 rendering.colorAttachmentCount = 1;
                 rendering.pColorAttachments = &colour;
                 VkRenderingAttachmentInfo depthAttachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-                if (node.mesh) { // the pass's depth buffer: cleared, or kept from the view's earlier pass
+                if (node.mesh && !continues) { // the pass's depth buffer: cleared, or kept from the view's earlier pass (a chain keeps it attached)
                     Target& d = DepthTarget(node.depthName, s.desc.width, s.desc.height);
                     const bool load = !node.clearDepth && d.initialised && !node.depthName.empty();
                     VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
@@ -1063,7 +1063,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         if (timed) { m_api.vkCmdWriteTimestamp2(m_cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, slot.queries, query++); }
         // One global barrier between steps (GpuInterface.md) - except inside a chain of layered draws, which are one
         // rendering instance (draws there are ordered by the rasteriser, blending in submission order).
-        if (!(s.kind == StepKind::Raster && RasterChainsToNext(plan, frame, i))) { Barrier(); }
+        if (!(s.kind == StepKind::Raster && RasterChainsToNext(plan, frame, i, true))) { Barrier(); }
     }
     for (const auto& [step, pending] : commits) {
         const Step& s = plan.steps[step];

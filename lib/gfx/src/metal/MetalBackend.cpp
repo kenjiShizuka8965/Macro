@@ -275,25 +275,31 @@ private:
                     const int blend = node.blend == Blend::Opaque ? 0 : node.blend == Blend::Alpha ? 1 : 2;
                     id pipeline = node.program ? ProgramPipeline(s, plan, node, targetFormat, blend) : FixedRaster(targetFormat, blend);
                     if (node.mesh) { // own render pass with a depth attachment; one draw per mesh (record = instance id)
+                        // Consecutive passes of one view (same target, same depth) share ONE render pass: no reload of
+                        // the base, no copy back to the heap and no depth store/load between them (tile memory stays).
+                        const bool continues = i > 0 && RasterChainsToNext(plan, frame, i - 1, true), chainsOn = RasterChainsToNext(plan, frame, i, true);
                         id target = Target(s.desc.width, s.desc.height, targetFormat);
                         // Depth buffers by name and size (unnamed: not kept); a named one is loaded unless the pass clears it.
                         const std::string depthKey = node.depthName + "," + std::to_string(s.desc.width) + "," + std::to_string(s.desc.height);
                         const bool loadDepth = !node.clearDepth && !node.depthName.empty() && m_depthInitialised.contains(depthKey);
                         if (!node.depthName.empty()) { m_depthInitialised.insert(depthKey); }
-                        id pass = SendClass("MTLRenderPassDescriptor", "renderPassDescriptor");
-                        id attachment = Send<id, NSUInteger>(Send(pass, "colorAttachments"), "objectAtIndexedSubscript:", 0);
-                        Send<void, id>(attachment, "setTexture:", target);
-                        Send<void, NSUInteger>(attachment, "setLoadAction:", kLoadClear);
-                        Send<void, NSUInteger>(attachment, "setStoreAction:", kStoreStore);
-                        Send<void, MTLClearColor>(attachment, "setClearColor:", MTLClearColor{node.clear[0], node.clear[1], node.clear[2], node.clear[3]});
-                        id depth = Send(pass, "depthAttachment");
-                        Send<void, id>(depth, "setTexture:", DepthTarget(depthKey, s.desc.width, s.desc.height));
-                        Send<void, NSUInteger>(depth, "setLoadAction:", loadDepth ? kLoadLoad : kLoadClear);
-                        Send<void, NSUInteger>(depth, "setStoreAction:", kStoreStore);
-                        Send<void, double>(depth, "setClearDepth:", 1.0);
-                        SampleRenderPass(pass, slot, s.name);
-                        id e = Send<id, id>(cb, "renderCommandEncoderWithDescriptor:", pass);
-                        if (node.hasBase) { // the target starts as the base image (no depth test or write)
+                        id e = continues ? openPass : nullptr;
+                        if (!e) {
+                            id pass = SendClass("MTLRenderPassDescriptor", "renderPassDescriptor");
+                            id attachment = Send<id, NSUInteger>(Send(pass, "colorAttachments"), "objectAtIndexedSubscript:", 0);
+                            Send<void, id>(attachment, "setTexture:", target);
+                            Send<void, NSUInteger>(attachment, "setLoadAction:", kLoadClear);
+                            Send<void, NSUInteger>(attachment, "setStoreAction:", kStoreStore);
+                            Send<void, MTLClearColor>(attachment, "setClearColor:", MTLClearColor{node.clear[0], node.clear[1], node.clear[2], node.clear[3]});
+                            id depth = Send(pass, "depthAttachment");
+                            Send<void, id>(depth, "setTexture:", DepthTarget(depthKey, s.desc.width, s.desc.height));
+                            Send<void, NSUInteger>(depth, "setLoadAction:", loadDepth ? kLoadLoad : kLoadClear);
+                            Send<void, NSUInteger>(depth, "setStoreAction:", kStoreStore);
+                            Send<void, double>(depth, "setClearDepth:", 1.0);
+                            SampleRenderPass(pass, slot, chainsOn ? "3D passes from " + s.name + " on (one pass)" : s.name);
+                            e = Send<id, id>(cb, "renderCommandEncoderWithDescriptor:", pass);
+                        }
+                        if (node.hasBase && !continues) { // the target starts as the base image (no depth test or write)
                             Send<void, id>(e, "setRenderPipelineState:", LoadPipeline(targetFormat, true));
                             Send<void, id>(e, "setDepthStencilState:", DepthState(false, false));
                             bindHeap(e, {layout.slotOffset[s.inputs.back()], s.desc.width, s.desc.height, FormatCode(s.desc.format)});
@@ -314,6 +320,8 @@ private:
                                 }
                             }
                         }
+                        if (chainsOn) { openPass = e; break; } // the next pass continues in this one
+                        openPass = nullptr;
                         Send<void>(e, "endEncoding");
                         dispatch(m_pack, {layout.slotOffset[s.output], s.desc.width, s.desc.height, FormatCode(s.desc.format)}, s.desc.width, s.desc.height, target);
                         break;

@@ -228,13 +228,16 @@ std::vector<std::uint32_t> KernelUniformTable(const KernelGraph& graph) {
     return table;
 }
 
-bool RasterChainsToNext(const Plan& plan, const FrameBuilder& frame, std::size_t i) {
+bool RasterChainsToNext(const Plan& plan, const FrameBuilder& frame, std::size_t i, bool meshes) {
     if (i + 1 >= plan.steps.size()) { return false; }
     const Step& s = plan.steps[i];
     const Step& n = plan.steps[i + 1];
     const FrameNode& nn = frame.Nodes()[n.node];
     if (s.kind != StepKind::Raster || n.kind != StepKind::Raster || !nn.program || !nn.hasBase) { return false; }
-    if (nn.mesh || frame.Nodes()[s.node].mesh) { return false; } // mesh passes begin their own rendering (depth attachment)
+    const FrameNode& sn = frame.Nodes()[s.node];
+    if (nn.mesh || sn.mesh) { // mesh passes: chain only mesh -> mesh with the same named depth buffer, kept (not cleared)
+        if (!meshes || !nn.mesh || !sn.mesh || nn.clearDepth || nn.depthName.empty() || nn.depthName != sn.depthName) { return false; }
+    }
     if (n.inputs.back() != s.output || n.output != s.output || !(n.desc == s.desc)) { return false; }
     // The next draw must not also sample the image it draws onto (it reads the heap copy, which is not written).
     return std::find(n.inputs.begin(), n.inputs.end() - 1, s.output) == n.inputs.end() - 1;

@@ -94,7 +94,10 @@ struct HeapFrame {
 
 /// True when raster step i's result is only drawn onto by raster step i + 1, in place (layered 2D drawing): GPU
 /// backends then keep the render target between the two - no copy out of it into the heap, no copy back in.
-bool RasterChainsToNext(const Plan& plan, const FrameBuilder& frame, std::size_t i);
+/// `meshes`: also chain consecutive mesh passes that keep the same depth buffer (the backend must then keep the depth
+/// attachment and skip per-pass depth barriers inside the chain). Every pass boundary otherwise reloads the base from
+/// the heap and copies the target back: ~0.7 ms per pass on an M1 for Sponza's 25 material passes.
+bool RasterChainsToNext(const Plan& plan, const FrameBuilder& frame, std::size_t i, bool meshes = false);
 
 /// True when raster step i's image is only presented, with no other raster step before that present (which could
 /// reuse its render target): a backend can present straight from the render target and skip copying it into the heap.
