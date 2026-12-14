@@ -11,6 +11,7 @@
 #include "macro/core/audio/Acoustics.hpp"
 #include "macro/core/audio/Vbap.hpp"
 #include "macro/core/render/Morph.hpp"
+#include "macro/core/FramePacer.hpp"
 #include "macro/core/anim/Procedural.hpp"
 #include "macro/core/audio/Dsp.hpp"
 #include "macro/core/render/Splats.hpp"
@@ -926,6 +927,32 @@ void TestMorphTargets() {
     CHECK(std::fabs(out[2].normal.Length() - 1) < 1e-5f && out[2].normal.x > 0.4f && out[1].normal == (Vec3{0, 0, 1}));
 }
 
+void TestFramePacer() {
+    // 60 Hz vsync, frames that take 3 ms (+-0.5): without pacing input is polled right after vsync.
+    macro::FramePacer pacer;
+    const double refresh = 1.0 / 60.0;
+    double vsync = 0.0, latencyBefore = 0, latencyAfter = 0;
+    int missed = 0;
+    for (int f = 0; f < 200; ++f) {
+        const double input = vsync + pacer.SleepSeconds();               // the render module sleeps, then polls input
+        const double work = 0.003 + 0.0005 * std::sin(f * 1.7) + (f == 150 ? 0.006 : 0.0); // one slow frame
+        const double call = input + work;
+        double next = vsync + refresh;
+        while (next < call) { next += refresh, ++missed; }               // missed vsync: one more refresh
+        pacer.Record(input, call, next);
+        if (f < 12) { latencyBefore += next - input; } else if (f >= 30) { latencyAfter += next - input; }
+        vsync = next;
+    }
+    latencyBefore /= 12, latencyAfter /= 170;
+    std::printf("frame pacer: input->vsync %.1f ms unpaced, %.1f ms paced (refresh %.1f, work p95 %.1f ms), %d missed\n", latencyBefore * 1000,
+                latencyAfter * 1000, pacer.RefreshSeconds() * 1000, pacer.WorkP95() * 1000, missed);
+    CHECK(latencyBefore > 0.016 && latencyAfter < 0.0075 && missed <= 1);
+    // No vsync (present returns at once): never sleeps.
+    macro::FramePacer free;
+    for (int f = 0; f < 100; ++f) { free.Record(f * 0.004, f * 0.004 + 0.003, f * 0.004 + 0.0031); }
+    CHECK(free.SleepSeconds() == 0.0);
+}
+
 void TestVecMath() {
     using namespace macro::simd;
     double worst[6] = {};
@@ -964,6 +991,7 @@ int main() {
     TestAcoustics();
     TestVbap();
     TestMorphTargets();
+    TestFramePacer();
     TestAnimation();
     TestDynamicChoices();
     TestDsp();
