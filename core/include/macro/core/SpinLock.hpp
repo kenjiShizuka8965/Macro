@@ -19,7 +19,7 @@ public:
             // hyper-thread); after a short burst give the core away, so a lock held across a long section (a frame's
             // Execute) never burns a whole core. (14 Dec: under valgrind, which runs one thread at a time, the old bare spin was 64% of the main thread.)
             for (int spins = 0; m_flag.test(std::memory_order_relaxed); ++spins) {
-                if (spins < 64) { Pause(); } else { Yield(); }
+                if (spins < 64) { Pause(); } else { GiveUpCore(); }
             }
         }
     }
@@ -36,7 +36,7 @@ private:
         __asm__ __volatile__("yield");
 #endif
     }
-    static void Yield() noexcept {
+    static void GiveUpCore() noexcept { // (not "Yield": <windows.h> defines a Yield() macro)
 #if !defined(__wasm__)
         std::this_thread::yield();
 #else
