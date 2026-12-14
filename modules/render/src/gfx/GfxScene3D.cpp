@@ -66,13 +66,21 @@ const gfx::KernelGraph& ShadowVertex() {
     }, 1);
     return g;
 }
+/// Shadow depth in an RGBA8 target: 24 bits as three base-255 digits (exact under unorm rounding: each channel
+/// stores a whole k / 255). A quarter of the memory and write bandwidth of RGBA32F (2048^2: 16 MB, was 64 MB),
+/// about float32's precision near 1. ShadowDepth decodes it.
 const gfx::KernelGraph& ShadowFragment() {
     static const gfx::KernelGraph g = gfx::BuildProgram([](KernelContext& k) {
         const Expr c = k.Varying(0);
-        return Combine(c.z() / c.w(), 0.0f, 0.0f, 1.0f);
+        const Expr a0 = Saturate(c.z() / c.w()) * 255.0f;
+        const Expr r = Floor(a0), a1 = (a0 - r) * 255.0f;
+        const Expr gg = Floor(a1), a2 = (a1 - gg) * 255.0f;
+        const Expr b = Min(Floor(a2 + 0.5f), Expr(255.0f));
+        return Combine(r * (1.0f / 255.0f), gg * (1.0f / 255.0f), b * (1.0f / 255.0f), 1.0f);
     }, 0);
     return g;
 }
+Expr ShadowDepth(Expr texel) { return gfx::Dot3(texel, gfx::Combine(1.0f, 1.0f / 255.0f, 1.0f / 65025.0f, 0.0f)); }
 
 /// Which material textures a pass binds, and its pipeline state: draws in a row with the same key share a pass.
 struct PassKey {
@@ -161,7 +169,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         Expr lit = Expr(0.0f);
         for (int y = -1; y <= 1; ++y) {
             for (int x = -1; x <= 1; ++x) {
-                const Expr stored = k.SampleNearest(shadowSlot, suv + Combine(texel * float(x), texel * float(y), 0.0f, 0.0f)).x();
+                const Expr stored = ShadowDepth(k.SampleNearest(shadowSlot, suv + Combine(texel * float(x), texel * float(y), 0.0f, 0.0f)));
                 lit = lit + Select(stored - (p.z() - bias), Expr(1.0f), Expr(0.0f)); // stored > depth - bias: lit
             }
         }
@@ -330,7 +338,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         }
         gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &ShadowVertex(), .varyings = 1,
                         .fragment = &ShadowFragment(), .draws = draws, .clear = {1, 1, 1, 1}, .cull = gfx::Cull::None};
-        shadowMap = f.RasterMeshes("3D shadow map", {std::uint32_t(shadowSize), std::uint32_t(shadowSize), gfx::Format::RGBA32F}, p);
+        shadowMap = f.RasterMeshes("3D shadow map", {std::uint32_t(shadowSize), std::uint32_t(shadowSize), gfx::Format::RGBA8}, p); // depth packed: ShadowFragment
         ++m_passes;
     }
     // 2. Light uniforms for the lit passes.
