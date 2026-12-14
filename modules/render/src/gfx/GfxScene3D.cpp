@@ -86,11 +86,12 @@ Expr ShadowDepth(Expr texel) { return gfx::Dot3(texel, gfx::Combine(1.0f, 1.0f /
 struct PassKey {
     TextureId textures[5]{};
     bool blend = false, doubleSided = false;
+    bool mask = false; ///< alpha-tested: only these programs may discard (a discard turns off early depth / hidden-surface removal)
     bool operator==(const PassKey& o) const noexcept {
         for (int i = 0; i < 5; ++i) {
             if (!(textures[i] == o.textures[i])) { return false; }
         }
-        return blend == o.blend && doubleSided == o.doubleSided;
+        return blend == o.blend && doubleSided == o.doubleSided && mask == o.mask;
     }
 };
 
@@ -98,7 +99,7 @@ PassKey KeyOf(const Material3D& m) {
     PassKey k;
     k.textures[0] = m.baseColorTexture, k.textures[1] = m.metallicRoughnessTexture, k.textures[2] = m.normalTexture;
     k.textures[3] = m.occlusionTexture, k.textures[4] = m.emissiveTexture;
-    k.blend = m.alpha == Material3D::Alpha::Blend, k.doubleSided = m.doubleSided;
+    k.blend = m.alpha == Material3D::Alpha::Blend, k.doubleSided = m.doubleSided, k.mask = m.alpha == Material3D::Alpha::Mask;
     return k;
 }
 
@@ -117,17 +118,18 @@ std::vector<std::array<float, 4>> LitUniformValues(const LightUniforms& L) {
 
 /// What a lit program's shape depends on besides its texture slots: the light count, each light's type and whether
 /// it casts the sun shadow (the values themselves are uniforms).
-std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend) {
+std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask) {
     std::string key;
     for (int s : slot) { key += char('a' + (s + 1)); }
     key += char('a' + (shadowSlot + 1));
     key += blend ? 'B' : 'O';
+    key += mask ? 'M' : '-';
     for (std::size_t i = 0; i < L.pos.size(); ++i) { key += char('0' + int(L.pos[i][3])), key += L.colour[i][3] > 0.5f ? 'S' : '-'; }
     return key;
 }
 
 /// The lit fragment program for one pass (textures present in `slot`, -1 = none; shadow map in shadowSlot).
-Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend) {
+Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index).
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -226,6 +228,9 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     const Expr masked = Select(extra.y(), Combine(lit.x(), lit.y(), lit.z(), Expr(1.0f)), lit);
     Expr result = Select(emissiveIn.w(), unlitColour, masked);
     if (!blend) { result = Combine(result.x(), result.y(), result.z(), Expr(1.0f)); } // opaque: texture alpha is not coverage
+    // Only alpha-tested materials get a discard: in any other program it would turn off early depth testing (and
+    // hidden-surface removal on tile-based GPUs), shading every hidden pixel of the overdraw.
+    if (!mask) { return result; }
     return ClipIfNegative(Select(extra.y(), base.w() - extra.x(), Expr(1.0f)), result);
 }
 
@@ -392,14 +397,14 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         p.vertex = &LitVertex(), p.varyings = kVaryings;
         // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
         // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
-        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend);
+        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask);
         auto program = m_litPrograms.find(programKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
             auto g = std::make_unique<gfx::KernelGraph>();
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(programKey, std::move(g)).first;
