@@ -65,9 +65,16 @@ fn engineLib(ctx: Ctx, core: *std.Build.Step.Compile, comptime name: []const u8,
     return lib;
 }
 
-fn addVendorC(ctx: Ctx, lib: *std.Build.Step.Compile, root: []const u8, files: []const []const u8, include: []const u8) void {
-    lib.root_module.addCSourceFiles(.{ .root = ctx.b.path(root), .files = files, .flags = &c_flags });
+/// Vendored C in its own static library ("vendor_<module>"), linked into the module. Its own build step depends on
+/// nothing of ours, so editing engine code - even a core header - never re-examines the vendor files (measured: a
+/// one-file change in the audio module re-checked the 97k-line miniaudio for ~3 s while it lived in macro_audio).
+fn addVendorC(ctx: Ctx, lib: *std.Build.Step.Compile, root: []const u8, files: []const []const u8, include: []const u8) *std.Build.Step.Compile {
+    const v = staticLib(ctx, ctx.b.fmt("vendor_{s}", .{lib.name}));
+    v.root_module.addCSourceFiles(.{ .root = ctx.b.path(root), .files = files, .flags = &c_flags });
+    v.root_module.addIncludePath(ctx.b.path(include));
     lib.root_module.addIncludePath(ctx.b.path(include));
+    lib.root_module.linkLibrary(v);
+    return v;
 }
 
 fn addAllPublicIncludes(b: *std.Build, m: *std.Build.Module) void {
@@ -138,7 +145,7 @@ pub fn build(b: *std.Build) void {
         engineModule(ctx, core, "platform", &.{ "PlatformModule.cpp", "FileDialogs.cpp", dialogs, "web/WebWindow.cpp" }, null)
     else
         engineModule(ctx, core, "platform", &.{ "PlatformModule.cpp", "FileDialogs.cpp", dialogs, "rgfw/RgfwWindow.cpp", "terminal/TerminalWindow.cpp" }, "vendor/rgfw");
-    if (!web) addVendorC(ctx, platform, "modules/platform/src/rgfw", &.{"rgfw_impl.c"}, "vendor/rgfw");
+    if (!web) _ = addVendorC(ctx, platform, "modules/platform/src/rgfw", &.{"rgfw_impl.c"}, "vendor/rgfw");
 
     // gfx: the next-generation renderer (frame description -> frame compiler -> backends). Prototype stage: the
     // software backend runs it; Metal / Vulkan / WebGPU backends come next. Not used by the current hosts yet.
@@ -150,19 +157,22 @@ pub fn build(b: *std.Build) void {
         engineLib(ctx, core, "gfx", &(gfx_sources ++ [_][]const u8{ "vulkan/VulkanApi.cpp", "vulkan/VulkanBackend.cpp", "webgpu/WebGpuUnavailable.cpp" }), "vendor/vulkan");
 
     const render = engineModule(ctx, core, "render", &.{ "BatchRenderer2D.cpp", "Font.cpp", "RenderModule.cpp", "gl/GLLoader.cpp", "gl/GLRenderDevice.cpp", "gl/GLScene3D.cpp", "gl/GLSplats.cpp", "gl/GlslMaterial.cpp", "Renderer3D.cpp", "gfx/GfxRenderDevice.cpp", "gfx/GfxScene3D.cpp" }, "vendor/stb");
-    addVendorC(ctx, render, "modules/render/src", &.{"stb_impl.c"}, "vendor/stb");
+    _ = addVendorC(ctx, render, "modules/render/src", &.{"stb_impl.c"}, "vendor/stb");
     render.root_module.addIncludePath(b.path("lib/gfx/include")); // materials are gfx op graphs; GfxRenderDevice
     render.root_module.linkLibrary(gfx);
 
 
     const audio = engineModule(ctx, core, "audio", &.{ "AudioModule.cpp", "miniaudio/MiniaudioDevice.cpp", "miniaudio/AudioInput.cpp" }, "vendor/miniaudio");
-    if (web) {
-        for ([_][]const u8{ "MA_NO_DEVICE_IO", "MA_NO_THREADING", "MA_NO_RUNTIME_LINKING", "MA_NO_ENCODING" }) |m| audio.root_module.addCMacro(m, "1");
+    const miniaudio = addVendorC(ctx, audio, "modules/audio/src/miniaudio", &.{"miniaudio_impl.c"}, "vendor/miniaudio");
+    if (web) { // the same configuration for miniaudio itself and for our code that includes its header
+        for ([_][]const u8{ "MA_NO_DEVICE_IO", "MA_NO_THREADING", "MA_NO_RUNTIME_LINKING", "MA_NO_ENCODING" }) |m| {
+            audio.root_module.addCMacro(m, "1");
+            miniaudio.root_module.addCMacro(m, "1");
+        }
     }
-    addVendorC(ctx, audio, "modules/audio/src/miniaudio", &.{"miniaudio_impl.c"}, "vendor/miniaudio");
 
     const physics = engineModule(ctx, core, "physics", &.{ "PhysicsModule.cpp", "box2d/Box2DPhysicsWorld.cpp" }, "vendor/box2d/include");
-    addVendorC(ctx, physics, "vendor/box2d/src", &box2d_sources, "vendor/box2d/include");
+    _ = addVendorC(ctx, physics, "vendor/box2d/src", &box2d_sources, "vendor/box2d/include");
     // glTF models (Model3D assets) through the IRenderer3D service: only 3D games / scenes link it.
     const models = engineModule(ctx, core, "models", &.{"ModelsModule.cpp"}, null);
     // Media codecs (IMediaCodecs: image decode / encode) - the one place codec libraries live.
@@ -179,18 +189,21 @@ pub fn build(b: *std.Build) void {
             "-DFALLBACK_DATA_DIRS=\"/usr/local/share:/usr/share\"", "-DSYSCONFDIR=\"/etc\"" };
         const xr_win = [_][]const u8{ "-DXR_USE_PLATFORM_WIN32", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX" };
         const flags = if (os_tag == .windows) &(xr_flags ++ xr_win) else &xr_flags;
-        vr.root_module.addCSourceFiles(.{ .root = b.path("vendor/openxr/src"), .files = &openxr_loader_sources, .flags = flags });
-        vr.root_module.addCSourceFiles(.{ .root = b.path("vendor/openxr/src"), .files = &.{"xr_generated_dispatch_table_core.c"}, .flags = &c_flags });
-        for ([_][]const u8{ "vendor/openxr/src", "vendor/openxr/src/loader", "vendor/openxr/src/common", "vendor/openxr/src/jsoncpp/include" }) |p| vr.root_module.addIncludePath(b.path(p));
+        const xr_loader = staticLib(ctx, "vendor_openxr"); // own step: engine edits never re-check the loader (see addVendorC)
+        xr_loader.root_module.addCSourceFiles(.{ .root = b.path("vendor/openxr/src"), .files = &openxr_loader_sources, .flags = flags });
+        xr_loader.root_module.addCSourceFiles(.{ .root = b.path("vendor/openxr/src"), .files = &.{"xr_generated_dispatch_table_core.c"}, .flags = &c_flags });
+        for ([_][]const u8{ "vendor/openxr/include", "vendor/openxr/src", "vendor/openxr/src/loader", "vendor/openxr/src/common", "vendor/openxr/src/jsoncpp/include" }) |p| xr_loader.root_module.addIncludePath(b.path(p));
+        if (os_tag == .windows) xr_loader.root_module.linkSystemLibrary("advapi32", .{});
+        vr.root_module.linkLibrary(xr_loader);
         if (os_tag == .windows) {
             vr.root_module.linkSystemLibrary("opengl32", .{});
             vr.root_module.linkSystemLibrary("advapi32", .{});
         }
     }
-    addVendorC(ctx, media, "modules/media/src", &.{"stb_media_impl.c"}, "vendor/stb");
+    _ = addVendorC(ctx, media, "modules/media/src", &.{"stb_media_impl.c"}, "vendor/stb");
     // 3D physics is its own module (Box3D): only 3D games / scenes link it.
     const physics3d = engineModule(ctx, core, "physics3d", &.{ "Physics3DModule.cpp", "box3d/Box3DPhysicsWorld.cpp" }, "vendor/box3d/include");
-    addVendorC(ctx, physics3d, "vendor/box3d/src", &box3d_sources, "vendor/box3d/include");
+    _ = addVendorC(ctx, physics3d, "vendor/box3d/src", &box3d_sources, "vendor/box3d/include");
 
     // Gamepads: the page's Gamepad API on the Web, Apple's GameController framework on macOS (maps DualSense,
     // DualShock and Xbox pads natively), minigamepad (XInput / evdev) elsewhere.
@@ -201,7 +214,7 @@ pub fn build(b: *std.Build) void {
         engineModule(ctx, core, "input", &.{ "InputModule.cpp", "macos/GameControllerBackend.mm" }, null)
     else
         engineModule(ctx, core, "input", &.{ "InputModule.cpp", "minigamepad/MinigamepadBackend.cpp" }, "vendor/minigamepad");
-    if (!web and !macos) addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
+    if (!web and !macos) _ = addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
 
     // UI: retained tree + flexbox layout + CSS/HTML subsets, drawn through IRenderer2D.
     const ui = engineModule(ctx, core, "ui", &.{ "Document.cpp", "Draw.cpp", "Markup.cpp", "UiModule.cpp" }, null);
