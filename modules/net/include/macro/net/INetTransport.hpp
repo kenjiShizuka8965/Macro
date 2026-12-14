@@ -71,9 +71,32 @@ public:
 };
 
 // ---- Planned backends (declared for the design; not implemented yet) ------------------------------
-/// In-process transport: pairs of endpoints in one process (tests, several local instances).
+/// The medium loopback transports share: addresses are port numbers, time is simulated (Advance) so tests are
+/// deterministic, and the link can be made bad on purpose (latency, jitter, loss of unreliable packets).
+class LoopbackNetwork {
+public:
+    struct Conditions {
+        float latencyMs = 0.0f;  ///< one way
+        float jitterMs = 0.0f;   ///< + 0..jitter, so unreliable packets can arrive out of order (sequencing drops the old)
+        float loss = 0.0f;       ///< 0..1, unreliable channels only (reliable ones are delayed, never lost)
+    } conditions;
+    void Advance(double ms) { m_nowMs += ms; }
+    double Now() const { return m_nowMs; }
+
+private:
+    friend class LoopbackTransport;
+    struct Endpoint;
+    double m_nowMs = 0.0;
+    std::uint64_t m_random = 0x9E3779B97F4A7C15ull;
+    std::vector<Endpoint*> m_endpoints;
+    float Random01();
+};
+
+/// In-process transport: endpoints on one LoopbackNetwork (tests, several local instances in one process).
 class LoopbackTransport final : public INetTransport {
 public:
+    explicit LoopbackTransport(LoopbackNetwork& network);
+    ~LoopbackTransport() override;
     bool Listen(std::uint16_t port, const TransportDesc& desc) override;
     PeerId Connect(const std::string& address, const TransportDesc& desc) override;
     void Disconnect(PeerId peer) override;
@@ -81,8 +104,10 @@ public:
     void Broadcast(std::uint8_t channel, std::span<const std::byte> bytes) override;
     void Poll(std::vector<NetEvent>& out) override;
     TransportStats Stats(PeerId peer) const override;
+
 private:
-    std::vector<NetEvent> m_inbox;
+    LoopbackNetwork* m_network;
+    LoopbackNetwork::Endpoint* m_self;
 };
 /// UDP through ENet (reliable + unreliable-sequenced channels); desktop.
 class EnetTransport final : public INetTransport {

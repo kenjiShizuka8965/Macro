@@ -99,7 +99,7 @@ out.append(exe("gfx_raster_bench", ["apps/gfx_demo/raster_bench.cpp"], ["gfx", "
 out.append(exe("gltf_info", ["apps/tools/gltf_info.cpp"], ["core"]))
 out.append(exe("core_tests", ["tests/core_tests.cpp"], ["core"]))
 out.append(exe("module_tests", ["tests/module_tests.cpp", "tests/interface_tests.cpp"],
-               ["runtime", "input", "physics", "physics3d", "models", "media", "vr", "spatial_audio", "audio", "ui", "render", "gfx", "core"]))
+               ["runtime", "input", "physics", "physics3d", "models", "media", "vr", "spatial_audio", "audio", "ui", "net", "render", "gfx", "core"]))
 out.append(exe("gfx_tests", ["tests/gfx_tests.cpp"], ["gfx", "core"]))
 out.append("""enable_testing()
 add_test(NAME core_tests COMMAND core_tests)

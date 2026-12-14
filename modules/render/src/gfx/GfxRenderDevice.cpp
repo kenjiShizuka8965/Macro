@@ -11,6 +11,7 @@
 // Sprites and shapes are expanded to 6 vertices each on the CPU (4 float4 values per vertex: local + uv, world +
 // half size, colour, params). The OpenGL device expands instances on the GPU; doing that here needs vertex
 // programs in gfx (planned).
+#include <cstring>
 #include <cstdlib>
 #include <cstdio>
 #include <algorithm>

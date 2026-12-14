@@ -34,6 +34,7 @@ include_directories(
     modules/spatial_audio/include
     modules/physics3d/include
     modules/input/include
+    modules/net/include
     modules/ui/include
     vendor/stb
     vendor/rgfw
@@ -303,6 +304,11 @@ add_library(macro_input STATIC
     modules/input/src/minigamepad/minigamepad_impl.c)
 target_link_libraries(macro_input PUBLIC macro_core)
 
+add_library(macro_net STATIC
+    modules/net/src/loopback/LoopbackTransport.cpp
+    modules/net/src/EcsReplicator.cpp)
+target_link_libraries(macro_net PUBLIC macro_core)
+
 add_library(macro_ui STATIC
     modules/ui/src/Document.cpp
     modules/ui/src/Draw.cpp
@@ -347,7 +353,7 @@ add_executable(core_tests tests/core_tests.cpp)
 target_link_libraries(core_tests PRIVATE macro_core ${MACRO_SYSTEM_LIBS})
 
 add_executable(module_tests tests/module_tests.cpp tests/interface_tests.cpp)
-target_link_libraries(module_tests PRIVATE macro_runtime macro_input macro_physics macro_physics3d macro_models macro_media macro_vr macro_spatial_audio macro_audio macro_ui macro_render macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
+target_link_libraries(module_tests PRIVATE macro_runtime macro_input macro_physics macro_physics3d macro_models macro_media macro_vr macro_spatial_audio macro_audio macro_ui macro_net macro_render macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
 
 add_executable(gfx_tests tests/gfx_tests.cpp)
 target_link_libraries(gfx_tests PRIVATE macro_gfx macro_core ${MACRO_SYSTEM_LIBS})

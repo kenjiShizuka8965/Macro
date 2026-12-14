@@ -1,5 +1,6 @@
 #pragma once
-// Networking, layer 3: passing ECS state and events. DESIGNED INTERFACE - not implemented yet.
+// Networking, layer 3: passing ECS state and events. EcsReplicator implements state + inputs (14 Dec); networked
+// events, per-peer delta encoding and prediction smoothing are still to come.
 //
 // The ECS makes this mostly mechanical: game state already lives in plain, trivially copyable
 // components (NFR-07) keyed by entity, and gameplay already talks through events. So:
@@ -65,6 +66,8 @@ private:
 /// How one component type travels.
 struct ComponentCodec {
     TypeId type{};
+    std::size_t size = 0;                     ///< bytes of the component (trivially copyable, NFR-07)
+    std::function<ComponentPool&(World&)> pool; ///< the world's pool for it (World::Pool<T>), made on first use
     std::function<void(const void* component, BitWriter&)> write;
     std::function<bool(void* component, BitReader&)> read;
     /// Optional: true if two values differ enough to be worth sending (quantised comparison).
@@ -111,14 +114,18 @@ template <Component T>
 ComponentCodec RawCodec() {
     ComponentCodec c;
     c.type = TypeIdOf<T>();
+    c.size = sizeof(T);
+    c.pool = [](World& w) -> ComponentPool& { return w.Pool<T>(); };
     c.write = [](const void* p, BitWriter& w) { w.Write(p, sizeof(T)); };
     c.read = [](void* p, BitReader& r) { return r.Read(p, sizeof(T)); };
     c.changed = [](const void* a, const void* b) { return std::memcmp(a, b, sizeof(T)) != 0; };
     return c;
 }
 
-// ---- Planned backend (declared for the design; not implemented yet) -------------------------------
-/// Replicates registered components of Replicated entities and networked events over a session.
+/// Replicates registered components of Replicated entities (full snapshots: every replicated entity, the
+/// registered components it has; an entity missing from a snapshot is destroyed on the client) and player inputs.
+/// Snapshot: "MS" u16, u32 tick, u32 count, then per entity u32 netId, u8 owner, u16 component mask, payloads.
+/// A malformed snapshot is rejected whole (nothing applied); older ticks than the last applied are ignored.
 class EcsReplicator final : public IReplicator {
 public:
     EcsReplicator(World& world, INetTransport& transport);
@@ -132,11 +139,18 @@ public:
     void SetPredicted(Entity entity, bool predicted) override;
     void SubmitLocalInput(const PlayerInputFrame& frame) override;
     bool InputsForTick(std::uint32_t tick, std::vector<PlayerInputFrame>& out) const override;
+    /// The local entity mirroring / replicating a network id (invalid if none).
+    Entity Find(NetId id) const;
+    std::uint32_t LastAppliedTick() const { return m_lastTick; }
+
 private:
     World* m_world;
     INetTransport* m_transport;
     std::vector<ComponentCodec> m_codecs;
     std::vector<PlayerInputFrame> m_inputs;
-    std::uint32_t m_nextNetId = 1;
+    std::vector<std::pair<NetId, Entity>> m_entities; ///< authority: replicated; client: mirrors
+    std::vector<Entity> m_predicted;
+    std::uint32_t m_nextNetId = 1, m_lastTick = 0;
+    bool m_applied = false;
 };
 } // namespace macro::net

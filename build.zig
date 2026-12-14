@@ -216,6 +216,9 @@ pub fn build(b: *std.Build) void {
         engineModule(ctx, core, "input", &.{ "InputModule.cpp", "minigamepad/MinigamepadBackend.cpp" }, "vendor/minigamepad");
     if (!web and !macos) _ = addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
 
+    // Networking: transports (loopback today), ECS replication. Plain libraries until the net module wires a session.
+    const net = engineModule(ctx, core, "net", &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp" }, null);
+
     // UI: retained tree + flexbox layout + CSS/HTML subsets, drawn through IRenderer2D.
     const ui = engineModule(ctx, core, "ui", &.{ "Document.cpp", "Draw.cpp", "Markup.cpp", "UiModule.cpp" }, null);
 
@@ -320,7 +323,7 @@ pub fn build(b: *std.Build) void {
     module_tests.root_module.addIncludePath(b.path("modules/spatial_audio/include"));
     module_tests.root_module.addIncludePath(b.path("modules/audio/include"));
     module_tests.root_module.addIncludePath(b.path("vendor/miniaudio"));
-    for ([_]*std.Build.Step.Compile{ runtime, input, physics, physics3d, models, media, vr, spatial_audio, audio, ui, render, gfx, core }) |lib| module_tests.root_module.linkLibrary(lib);
+    for ([_]*std.Build.Step.Compile{ runtime, input, physics, physics3d, models, media, vr, spatial_audio, audio, ui, net, render, gfx, core }) |lib| module_tests.root_module.linkLibrary(lib);
     linkPlatformLibraries(ctx, module_tests.root_module);
     test_step.dependOn(&b.addRunArtifact(module_tests).step);
 

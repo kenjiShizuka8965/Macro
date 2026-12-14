@@ -1,4 +1,5 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
+#include "macro/net/Replication.hpp"
 #include "macro/core/audio/Acoustics.hpp"
 #include "macro/core/ThreadBudget.hpp"
 #include <chrono>
@@ -1269,8 +1270,83 @@ void TestSpz() {
     CHECK(!LoadGaussianCloud(std::as_bytes(std::span(v4)), "spz", &error) && error.find("v4") != std::string::npos);
 }
 
+/// Networking: loopback transport over a bad link + ECS replication (net module).
+void TestNetReplication() {
+    using namespace macro::net;
+    struct Body { float x = 0, y = 0, vx = 0, vy = 0; std::uint32_t colour = 0; };
+    LoopbackNetwork network;
+    network.conditions = {50.0f, 30.0f, 0.2f}; // 50 ms one way, +0..30 ms jitter, 20% of snapshots lost
+    LoopbackTransport server(network), client(network);
+    CHECK(server.Listen(7777, {}));
+    const PeerId toServer = client.Connect("127.0.0.1:7777", {});
+    CHECK(toServer.IsValid() && !client.Connect("7778", {}).IsValid());
+    World serverWorld, clientWorld;
+    EcsReplicator authority(serverWorld, server), mirror(clientWorld, client);
+    authority.RegisterComponent(RawCodec<Body>()), mirror.RegisterComponent(RawCodec<Body>());
+    std::vector<Entity> bodies;
+    for (int i = 0; i < 40; ++i) {
+        const Entity e = serverWorld.Create();
+        serverWorld.Add(e, Body{float(i), 0, 1.0f + i * 0.1f, 0.5f, std::uint32_t(i)});
+        authority.Replicate(e, 0xff), bodies.push_back(e);
+    }
+    std::map<std::uint32_t, std::map<std::uint32_t, Body>> history; // tick -> netId -> state sent
+    PeerId clientPeer{};
+    std::vector<NetEvent> events;
+    int snapshotsApplied = 0, reliableInOrder = 0, reliableNext = 0, reliableFirst = 0;
+    for (std::uint32_t tick = 1; tick <= 240; ++tick) {
+        serverWorld.Each<Body>([](Entity, Body& b) { b.x += b.vx / 60.0f, b.y += b.vy / 60.0f; });
+        if (tick == 60) { serverWorld.Destroy(bodies[3]), serverWorld.Destroy(bodies[7]); }
+        if (tick == 90) { const Entity e = serverWorld.Create(); serverWorld.Add(e, Body{-5, -5, 0, 1, 99}); authority.Replicate(e, 1); }
+        events.clear(), server.Poll(events);
+        for (const NetEvent& e : events) { if (e.type == NetEvent::Type::Connected) { clientPeer = e.peer; } }
+        if (clientPeer.IsValid()) {
+            BitWriter w;
+            authority.WriteSnapshot(clientPeer, tick, w);
+            server.Send(clientPeer, 1, w.Bytes()); // channel 1: unreliable sequenced
+            serverWorld.Each<Replicated, Body>([&](Entity, Replicated& r, Body& b) { history[tick][r.id.value] = b; });
+            const std::uint32_t n = tick; // and a reliable counter on channel 0
+            server.Send(clientPeer, 0, std::as_bytes(std::span<const std::uint32_t>(&n, 1)));
+        }
+        network.Advance(1000.0 / 60.0);
+        events.clear(), client.Poll(events);
+        for (const NetEvent& e : events) {
+            if (e.type != NetEvent::Type::Message) { continue; }
+            if (e.channel == 1) {
+                BitReader r(e.payload);
+                CHECK(mirror.ReadSnapshot(r));
+                ++snapshotsApplied;
+            } else {
+                std::uint32_t n = 0;
+                std::memcpy(&n, e.payload.data(), 4);
+                if (reliableFirst == 0) { reliableFirst = int(n); }
+                reliableInOrder += n == std::uint32_t(reliableNext) + 1 || reliableNext == 0 ? 1 : 0, reliableNext = int(n);
+            }
+        }
+    }
+    // The client mirrors exactly the state of the tick it last applied.
+    const auto& sent = history[mirror.LastAppliedTick()];
+    std::size_t matched = 0, alive = 0;
+    clientWorld.Each<Replicated, Body>([&](Entity, Replicated& r, Body& b) {
+        ++alive;
+        const auto it = sent.find(r.id.value);
+        if (it != sent.end() && std::memcmp(&it->second, &b, sizeof(Body)) == 0) { ++matched; }
+    });
+    std::printf("net: %d snapshots applied of 240 (20%% loss, jitter), last tick %u, %zu mirrors match (want %zu), reliable %d of %d..%d in order\n",
+                snapshotsApplied, mirror.LastAppliedTick(), matched, sent.size(), reliableInOrder, reliableFirst, reliableNext);
+    CHECK(sent.size() == 39 && alive == 39 && matched == 39);     // 40 - 2 destroyed + 1 spawned
+    CHECK(snapshotsApplied > 120 && snapshotsApplied < 220);       // losses and stale ones dropped
+    CHECK(reliableNext >= 230 && reliableInOrder == reliableNext - reliableFirst + 1); // every reliable message, in order, none missing
+    // A truncated snapshot changes nothing and is rejected.
+    BitWriter w;
+    authority.WriteSnapshot(clientPeer, 1000, w);
+    const auto bytes = w.Bytes();
+    BitReader cut(bytes.first(bytes.size() - 3));
+    CHECK(!mirror.ReadSnapshot(cut) && mirror.LastAppliedTick() < 1000);
+}
+
 int main() {
     g_failures += RunInterfaceTests();
+    TestNetReplication();
     TestSpz();
     TestAudioInput();
     TestAudioDsp();
