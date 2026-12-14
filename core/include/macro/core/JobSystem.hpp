@@ -67,7 +67,8 @@ public:
     }
     /// Starts one task. May run it immediately (returns an invalid handle) if no worker can take it.
     virtual JobHandle Run(TaskFn fn, void* context) = 0;
-    /// Waits for a task from Run(). Does not execute other tasks meanwhile.
+    /// Waits for a task from Run(). Does not execute other tasks meanwhile. Call it exactly once per handle: the
+    /// handle's slot is recycled for later tasks afterwards.
     virtual void Wait(JobHandle handle) = 0;
 };
 

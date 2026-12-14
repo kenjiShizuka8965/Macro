@@ -78,9 +78,17 @@ public:
             fn(context);
             return {};
         }
-        auto* done = new std::atomic<bool>(false);
+        std::atomic<bool>* done = nullptr;
         {
             std::lock_guard lock(m_mutex);
+            // Completion flags are recycled (audit F-024: no allocation per task once warmed up).
+            if (m_freeFlags.empty()) {
+                m_flagStore.push_back(std::make_unique<std::atomic<bool>>(false));
+                done = m_flagStore.back().get();
+            } else {
+                done = m_freeFlags.back(), m_freeFlags.pop_back();
+            }
+            done->store(false, std::memory_order_relaxed);
             m_queue.push_back(Item{nullptr, fn, context, done});
         }
         m_wake.notify_one();
@@ -95,7 +103,8 @@ public:
         for (int spin = 0; !done->load(std::memory_order_acquire); ++spin) {
             if (spin > 64) { std::this_thread::yield(); }
         }
-        delete done;
+        std::lock_guard lock(m_mutex);
+        m_freeFlags.push_back(done); // the handle is spent: Wait exactly once per Run (documented)
     }
 
 private:
@@ -149,6 +158,8 @@ private:
     std::mutex m_mutex;
     std::condition_variable m_wake;
     std::deque<Item> m_queue;
+    std::vector<std::unique_ptr<std::atomic<bool>>> m_flagStore; ///< every completion flag ever made (stable addresses)
+    std::vector<std::atomic<bool>*> m_freeFlags;                  ///< flags of finished, waited-for tasks
     bool m_stop = false;
 };
 
