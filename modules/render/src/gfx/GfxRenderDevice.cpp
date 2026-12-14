@@ -87,7 +87,9 @@ Expr Instantiate(KernelContext& k, const MaterialEntry& m, std::array<bool, 2> l
 /// as they are (RGBA8 / SRGBA8 store the same words). R8 makes a float copy for the upload frame only.
 struct TextureEntry {
     TextureDesc desc{};
-    std::vector<std::uint32_t> words; ///< RGBA8 as given: one word per pixel - handed to gfx as it is (no float copy)
+    std::vector<std::uint32_t> words; ///< RGBA8 as given: one word per pixel - handed to gfx as it is (no float copy);
+                                      ///< freed once the GPU holds it (the GPU keeps the only copy, as with GL)
+    bool released = false;            ///< words freed: resident in the renderer
     std::vector<std::uint8_t> bytes;  ///< R8 as given
     std::vector<float> floats;        ///< RGBA16F: data as given (float[4]), kept
     std::uint64_t version = 1;
@@ -397,7 +399,7 @@ private:
     static void Store(TextureEntry& t, const TextureDesc& desc, const void* pixels) {
         t.desc = desc;
         const std::size_t n = std::size_t(std::max(desc.width, 0)) * std::size_t(std::max(desc.height, 0));
-        t.words.clear(), t.bytes.clear(), t.floats.clear(), t.staging.clear(), t.stagedVersion = 0;
+        t.words.clear(), t.bytes.clear(), t.floats.clear(), t.staging.clear(), t.stagedVersion = 0, t.released = false;
         if (desc.format == PixelFormat::RGBA8) {
             t.words.assign(n, 0u);
             if (pixels) { std::memcpy(t.words.data(), pixels, n * 4); }
@@ -432,6 +434,9 @@ private:
     void ReleaseStaging() {
         for (auto& [id, t] : m_textures) {
             if (!t.staging.empty() && ++t.stagingAge > 2) { std::vector<float>().swap(t.staging); }
+            if (!t.words.empty() && m_renderer->TextureResident("t" + std::to_string(id), t.version)) {
+                std::vector<std::uint32_t>().swap(t.words), t.released = true; // on the GPU: the CPU copy goes
+            }
         }
     }
 

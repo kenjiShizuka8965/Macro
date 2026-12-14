@@ -59,6 +59,10 @@ struct PendingRead {
 class WebGpuBackend final : public IBackend {
 public:
     std::string Name() const override { return "webgpu"; }
+    bool TextureResident(const std::string& name, std::uint64_t version) const override {
+        const auto it = m_heap.textures.find(name);
+        return it != m_heap.textures.end() && it->second.loaded && it->second.version == version;
+    }
     bool SupportsStorage() const override { return true; }
 
     bool Init(std::string& error) {
@@ -80,7 +84,8 @@ public:
         const auto t0 = std::chrono::steady_clock::now();
         Deliver(out);
         const auto& nodes = frame.Nodes();
-        const HeapFrame layout = LayoutHeapFrame(plan, frame, m_heap, !m_canvas);
+        HeapFrame layout = LayoutHeapFrame(plan, frame, m_heap, !m_canvas);
+        InlineBulk(layout); // the JS side takes one block of frame data
         out.texturesUploaded = layout.texturesUploaded;
         if (layout.heapBytes > m_heapBytes) {
             if (layout.heapBytes > m_maxHeapBytes) {

@@ -102,6 +102,10 @@ public:
     }
 
     std::string Name() const override { return "metal: " + m_deviceName; }
+    bool TextureResident(const std::string& name, std::uint64_t version) const override {
+        const auto it = m_heapState.textures.find(name);
+        return it != m_heapState.textures.end() && it->second.loaded && it->second.version == version;
+    }
     bool SupportsStorage() const override { return true; }
 
     bool Init(std::string& error) {
@@ -182,9 +186,10 @@ private:
         if (!GrowHeap(layout.heapBytes)) { return; }
 
         // This slot's staging (frame data) and readback buffers; its previous frame has finished.
-        const NSUInteger stagedBytes = layout.staged.size() * 4;
-        Ensure(slot.upload, slot.uploadBytes, std::max<NSUInteger>(stagedBytes, 16), kResourceShared | kResourceWriteCombined);
-        if (stagedBytes) { std::memcpy(Send<void*>(slot.upload, "contents"), layout.staged.data(), stagedBytes); }
+        const NSUInteger uploadBytes = NSUInteger(UploadWords(layout)) * 4;
+        Ensure(slot.upload, slot.uploadBytes, std::max<NSUInteger>(uploadBytes, 16), kResourceShared | kResourceWriteCombined);
+        std::vector<HeapCopy> uploadCopies;
+        if (uploadBytes) { WriteUploads(layout, static_cast<std::uint32_t*>(Send<void*>(slot.upload, "contents")), uploadCopies); }
         Ensure(slot.readback, slot.readbackBytes, std::max<NSUInteger>(NSUInteger(layout.readBytes), 16), kResourceShared);
 
         id cb = Send(Send(m_queue, "commandBuffer"), "retain");
@@ -227,7 +232,7 @@ private:
             slot.profiled.push_back({std::move(name), cb});
             cb = Send(Send(m_queue, "commandBuffer"), "retain");
         };
-        copy(slot.upload, 0, m_heap, std::uint64_t(layout.frameBase) * 4, stagedBytes);
+        for (const HeapCopy& c : uploadCopies) { copy(slot.upload, std::uint64_t(c.from) * 4, m_heap, std::uint64_t(c.to) * 4, std::uint64_t(c.words) * 4); }
         for (const HeapCopy& c : layout.uploads) { heapCopy(c.from, c.to, c.words); } // kept meshes
         split("upload frame data");
         auto& histories = m_heapState.histories;
@@ -609,9 +614,10 @@ private:
     }
 
     void Ensure(id& buffer, NSUInteger& bytes, NSUInteger needed, NSUInteger options) {
-        if (buffer && bytes >= needed) { return; }
+        // Room to spare when growing; a big one-off (a scene's textures) is not kept: shrunk when 4x too big.
+        if (buffer && bytes >= needed && !(bytes > (NSUInteger(16) << 20) && bytes > needed * 4)) { return; }
         Release(buffer);
-        bytes = needed + needed / 2;
+        bytes = needed + (needed > (NSUInteger(64) << 20) ? 0 : needed / 2);
         buffer = Send<id, NSUInteger, NSUInteger>(m_device, "newBufferWithLength:options:", bytes, options);
     }
 

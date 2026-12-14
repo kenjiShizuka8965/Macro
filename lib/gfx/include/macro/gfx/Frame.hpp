@@ -339,6 +339,9 @@ public:
     bool SaveProgramCache();
     /// "software", or "vulkan: <device name>".
     std::string BackendName() const;
+    /// True once texture `name` at `version` is held by the backend: later frames may pass it with no pixels (same
+    /// name, desc and version), so the caller can free its copy - as with GL, the GPU keeps the only one.
+    bool TextureResident(std::string_view name, std::uint64_t version) const;
     /// The API handles underneath (Vulkan: instance, device, queue) - for OpenXR's session binding.
     NativeGraphics Native() const;
     const std::string& BackendError() const;

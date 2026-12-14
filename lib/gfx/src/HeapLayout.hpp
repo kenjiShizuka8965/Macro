@@ -66,6 +66,10 @@ struct HeapMesh {
 };
 /// Frame data copied into a persistent place at the start of the frame (mesh uploads).
 struct HeapCopy { std::uint32_t from = 0, to = 0, words = 0; }; // from: absolute (frame data), to: absolute
+/// Caller data that goes as it is into a persistent heap slot (texture words, kept mesh vertices / indices): the
+/// backend writes it straight into its upload buffer - no copy in `staged`, no room in the frame part of the heap.
+/// `src` is the caller's span, valid until the frame is executed.
+struct HeapBulk { const void* src = nullptr; std::uint32_t words = 0, to = 0; };
 
 /// What outlives a frame: owned by the backend.
 struct HeapState {
@@ -87,6 +91,8 @@ struct HeapFrame {
     std::vector<std::vector<std::uint32_t>> meshFirst; ///< per mesh pass step, per draw: its first vertex index (indexed: the base vertex)
     std::vector<std::vector<std::uint32_t>> meshIndex; ///< per mesh pass step, per draw: heap word of its first index, ~0u = not indexed
     std::vector<HeapCopy> uploads;            ///< copies to make before the frame's steps (meshes)
+    std::vector<HeapBulk> bulk;               ///< caller data for persistent slots, uploaded before the steps
+    std::uint64_t bulkWords = 0;              ///< upload-buffer room for bulk: each piece rounded up to 4 words
     std::vector<std::uint32_t> staged;        ///< frame data, copied to the heap at `frameBase`
     std::uint32_t frameBase = 0;
     std::uint64_t heapBytes = 0;              ///< heap size this frame needs
@@ -109,5 +115,12 @@ bool RasterOnlyPresented(const Plan& plan, std::size_t i);
 
 /// Lays out one frame. `presentReadsBack`: Present steps go to the readback area (no window attached).
 HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState& state, bool presentReadsBack);
+
+/// Upload buffer contents: `staged` at word 0, then each bulk piece at a multiple of 4 words (UploadWords in all).
+/// `upload` receives the copies to make into the heap: (upload word, heap word, words), staged first.
+std::uint64_t UploadWords(const HeapFrame& h);
+void WriteUploads(const HeapFrame& h, std::uint32_t* upload, std::vector<HeapCopy>& copies);
+/// For backends that send only `staged`: moves the bulk pieces into it (as `uploads`; heapBytes grows to match).
+void InlineBulk(HeapFrame& h);
 
 } // namespace macro::gfx

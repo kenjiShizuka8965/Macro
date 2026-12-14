@@ -215,6 +215,7 @@ FrameStats Renderer::EndFrame() {
 const ImageData& Renderer::Presented() const { return m->output.presented; }
 const ImageData* Renderer::Read(ReadbackId id) const { return id.value < m->output.readbacks.size() ? &m->output.readbacks[id.value] : nullptr; }
 std::string Renderer::BackendName() const { return m->backend->Name(); }
+bool Renderer::TextureResident(std::string_view name, std::uint64_t version) const { return m->backend->TextureResident(std::string(name), version); }
 NativeGraphics Renderer::Native() const { return m->backend->Native(); }
 bool Renderer::AttachWindow(const NativeWindow& window, PresentMode mode) { return m->backend->AttachWindow(window, mode, m->windowError); }
 void Renderer::ResizeWindow(std::uint32_t width, std::uint32_t height) { m->backend->ResizeWindow(width, height); }

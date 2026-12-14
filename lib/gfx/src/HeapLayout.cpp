@@ -298,6 +298,11 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
     h.stepData.assign(plan.steps.size(), ~0u);
     h.meshFirst.assign(plan.steps.size(), {});
     h.meshIndex.assign(plan.steps.size(), {});
+    auto bulk = [&](const void* src, std::uint32_t words, std::uint32_t to) {
+        if (words == 0) { return; }
+        h.bulk.push_back({src, words, to});
+        h.bulkWords += Align4(words);
+    };
     auto stage = [&](std::size_t words) {
         const std::uint32_t at = std::uint32_t(h.staged.size());
         h.staged.resize(h.staged.size() + Align4(std::uint32_t(words)), 0u);
@@ -314,6 +319,12 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
         } else if (s.kind == StepKind::Texture) {
             HeapTexture& t = state.textures[s.history];
             if (t.loaded && t.version == node.version) { continue; } // already on the GPU: nothing crosses
+            t.loaded = true, t.version = node.version;
+            ++h.texturesUploaded;
+            if (node.texturePacked.size() >= pixels && (s.desc.format == Format::RGBA8 || s.desc.format == Format::SRGBA8)) {
+                bulk(node.texturePacked.data(), std::uint32_t(pixels), t.offset); // stored as given, straight into its slot
+                continue;
+            }
             const std::uint32_t at = stage(ImageWords(s.desc));
             if (!node.texturePacked.empty() && (s.desc.format == Format::RGBA8 || s.desc.format == Format::SRGBA8)) {
                 std::memcpy(h.staged.data() + at, node.texturePacked.data(), std::min(node.texturePacked.size(), pixels) * 4); // stored as given
@@ -329,8 +340,6 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
                 PackPixels(s.desc.format, padded.data(), pixels, h.staged.data() + at);
             }
             h.stepData[i] = at;
-            t.loaded = true, t.version = node.version;
-            ++h.texturesUploaded;
         } else if (s.kind == StepKind::Storage) {
             HeapStorage& b = state.storage[s.history];
             if (b.loaded && (node.storageData.empty() || b.version == node.version)) { continue; } // on the GPU, changed only by the GPU since
@@ -398,15 +407,12 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
                         HeapMesh& m = state.meshes[d.key];
                         const bool indexed = m.indexWords != 0;
                         if (!m.loaded || m.version != d.version) {
-                            const std::uint32_t at = stage(m.words + m.indexWords + 4);
-                            if (indexed) { // vertices as given, then the indices
-                                std::memcpy(h.staged.data() + at, d.vertices.data(), std::size_t(m.words) * sizeof(float));
-                                const std::uint32_t ia = at + (m.indexOffset - m.offset);
-                                std::memcpy(h.staged.data() + ia, d.indices.data(), std::size_t(m.indexWords) * sizeof(std::uint32_t));
-                                h.uploads.push_back({cursor + at, m.offset, m.indexOffset - m.offset + m.indexWords});
-                            } else {
-                                if (d.indices.empty()) { std::memcpy(h.staged.data() + at, d.vertices.data(), std::size_t(m.words) * sizeof(float)); }
-                                else { expand(d, 0, std::uint32_t(d.indices.size()), h.staged.data() + at); }
+                            if (indexed || d.indices.empty()) { // as given: straight into its slot (vertices, then any indices)
+                                bulk(d.vertices.data(), m.words, m.offset);
+                                if (indexed) { bulk(d.indices.data(), m.indexWords, m.indexOffset); }
+                            } else { // expanded for a backend without indexed meshes
+                                const std::uint32_t at = stage(m.words + 4);
+                                expand(d, 0, std::uint32_t(d.indices.size()), h.staged.data() + at);
                                 h.uploads.push_back({cursor + at, m.offset, m.words});
                             }
                             m.loaded = true, m.version = d.version;
@@ -470,6 +476,33 @@ bool RasterOnlyPresented(const Plan& plan, std::size_t i) {
         if (reads || (t.kind == StepKind::Raster && !presented)) { return false; }
     }
     return presented;
+}
+
+std::uint64_t UploadWords(const HeapFrame& h) { return h.staged.size() + h.bulkWords; }
+
+void WriteUploads(const HeapFrame& h, std::uint32_t* upload, std::vector<HeapCopy>& copies) {
+    copies.clear();
+    if (!h.staged.empty()) {
+        std::memcpy(upload, h.staged.data(), h.staged.size() * 4);
+        copies.push_back({0, h.frameBase, std::uint32_t(h.staged.size())});
+    }
+    std::uint32_t at = std::uint32_t(h.staged.size());
+    for (const HeapBulk& b : h.bulk) {
+        std::memcpy(upload + at, b.src, std::size_t(b.words) * 4);
+        copies.push_back({at, b.to, b.words});
+        at += Align4(b.words);
+    }
+}
+
+void InlineBulk(HeapFrame& h) {
+    for (const HeapBulk& b : h.bulk) {
+        const std::uint32_t at = std::uint32_t(h.staged.size());
+        h.staged.resize(at + Align4(b.words), 0u);
+        std::memcpy(h.staged.data() + at, b.src, std::size_t(b.words) * 4);
+        h.uploads.push_back({h.frameBase + at, b.to, b.words});
+    }
+    h.bulk.clear(), h.bulkWords = 0;
+    h.heapBytes = std::max<std::uint64_t>(h.heapBytes, std::uint64_t(h.frameBase + h.staged.size()) * 4);
 }
 
 } // namespace macro::gfx

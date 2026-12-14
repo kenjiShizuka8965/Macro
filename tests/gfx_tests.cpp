@@ -1723,6 +1723,17 @@ void TestSrgbTextures() {
         }
         std::printf("srgb textures (%s): packed words vs floats %.2g\n", a.BackendName().c_str(), packedDiff);
         CHECK(packedDiff < 1e-6f);
+        // Resident: the next frame gives the same texture with no pixels (the caller freed its copy) and reads the same.
+        CHECK(c.TextureResident("tex", 1) && !c.TextureResident("tex", 2));
+        const std::vector<float> first = z ? z->rgba : std::vector<float>{};
+        {
+            const std::vector<std::uint32_t> keep = std::move(packed);
+            packed.clear();
+            record(c.BeginFrame(), Format::SRGBA8, true), c.EndFrame();
+            packed = keep;
+        }
+        const ImageData* again = c.Read({0});
+        CHECK(again && !first.empty() && again->rgba == first);
     }
     { // guards: SRGBA8 as an output, and a fixed-function raster sampling it
         Renderer r(nullptr, CompileOptions{.debug = 0}, Backend::Software);

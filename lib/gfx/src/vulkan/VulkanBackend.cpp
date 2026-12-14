@@ -118,6 +118,10 @@ class VulkanBackend final : public IBackend {
 public:
     ~VulkanBackend() override { Destroy(); }
     std::string Name() const override { return "vulkan: " + m_deviceName; }
+    bool TextureResident(const std::string& name, std::uint64_t version) const override {
+        const auto it = m_heapState.textures.find(name);
+        return it != m_heapState.textures.end() && it->second.loaded && it->second.version == version;
+    }
     bool SupportsStorage() const override { return true; }
 
     bool Init(std::string& error);
@@ -827,16 +831,20 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         write.pBufferInfo = &bufferInfo;
         m_api.vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
     }
-    const VkDeviceSize uploadBytes = std::max<VkDeviceSize>(staged.size() * 4, 16);
-    if (slot.upload.size < uploadBytes) { // the slot's previous frame has finished: its buffers are free
+    const VkDeviceSize uploadBytes = std::max<VkDeviceSize>(UploadWords(layout) * 4, 16);
+    // Grown with room to spare; a big one-off upload (a scene's textures) is not kept: shrunk when 4x too big.
+    const bool shrink = slot.upload.size > (VkDeviceSize(16) << 20) && slot.upload.size > uploadBytes * 4;
+    if (slot.upload.size < uploadBytes || shrink) { // the slot's previous frame has finished: its buffers are free
         DestroyBuffer(slot.upload);
-        if (!CreateBuffer(slot.upload, uploadBytes + uploadBytes / 2, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true)) {
+        const VkDeviceSize spare = uploadBytes > (VkDeviceSize(64) << 20) ? 0 : uploadBytes / 2; // (big: exact)
+        if (!CreateBuffer(slot.upload, uploadBytes + spare, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true)) {
             std::fprintf(stderr, "[vulkan] cannot allocate the upload buffer: frame skipped\n");
             if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
             return;
         }
     }
-    std::memcpy(slot.upload.mapped, staged.data(), staged.size() * 4);
+    std::vector<HeapCopy> uploadCopies;
+    WriteUploads(layout, static_cast<std::uint32_t*>(slot.upload.mapped), uploadCopies);
     if (slot.readback.size < std::max<VkDeviceSize>(readBytes, 16)) {
         DestroyBuffer(slot.readback);
         if (!CreateBuffer(slot.readback, std::max<VkDeviceSize>(readBytes, 16), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
@@ -883,7 +891,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         Copy(oldHeap.buffer, 0, m_heap.buffer, 0, keepBytes); // history images survive a heap resize
         slot.retired.push_back(oldHeap);
     }
-    Copy(slot.upload.buffer, 0, m_heap.buffer, heapAt(frameBase), heapAt(std::uint32_t(staged.size())));
+    for (const HeapCopy& c : uploadCopies) { Copy(slot.upload.buffer, heapAt(c.from), m_heap.buffer, heapAt(c.to), heapAt(c.words)); } // frame data, textures, meshes
     Barrier();
     m_api.vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, m_layout, 0, 1, &m_set, 0, nullptr);
     m_api.vkCmdBindDescriptorSets(m_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_layout, 0, 1, &m_set, 0, nullptr);
