@@ -10,6 +10,7 @@
 #include "macro/core/audio/Hrtf.hpp"
 #include "macro/core/audio/Acoustics.hpp"
 #include "macro/core/audio/Vbap.hpp"
+#include "macro/core/render/Morph.hpp"
 #include "macro/core/anim/Procedural.hpp"
 #include "macro/core/audio/Dsp.hpp"
 #include "macro/core/render/Splats.hpp"
@@ -880,6 +881,51 @@ void TestVbap() {
     CHECK(same);
 }
 
+void TestMorphTargets() {
+    // A triangle with one target ("Blink": vertex 2 moves +1 z), default weight 0.25, animated 0 -> 1 over 1 s.
+    std::vector<std::byte> buf;
+    auto put = [&](const void* p, std::size_t n) { const auto* b = static_cast<const std::byte*>(p); buf.insert(buf.end(), b, b + n); };
+    const float pos[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0}, delta[9] = {0, 0, 0, 0, 0, 0, 0, 0, 1};
+    const std::uint16_t idx[4] = {0, 1, 2, 0};
+    const float times[2] = {0, 1}, weights[2] = {0, 1};
+    put(pos, 36), put(idx, 8), put(delta, 36), put(times, 8), put(weights, 8);
+    static const char* kB64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string b64;
+    for (std::size_t i = 0; i < buf.size(); i += 3) {
+        std::uint32_t v = std::uint32_t(buf[i]) << 16;
+        if (i + 1 < buf.size()) { v |= std::uint32_t(buf[i + 1]) << 8; }
+        if (i + 2 < buf.size()) { v |= std::uint32_t(buf[i + 2]); }
+        b64 += kB64[(v >> 18) & 63], b64 += kB64[(v >> 12) & 63];
+        b64 += i + 1 < buf.size() ? kB64[(v >> 6) & 63] : '=';
+        b64 += i + 2 < buf.size() ? kB64[v & 63] : '=';
+    }
+    const std::string text = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"face","mesh":0}],
+ "meshes":[{"weights":[0.25],"extras":{"targetNames":["Blink"]},"primitives":[{"attributes":{"POSITION":0},"indices":1,"targets":[{"POSITION":2}]}]}],
+ "animations":[{"channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}],"samplers":[{"input":3,"output":4}]}],
+ "buffers":[{"byteLength":)" + std::to_string(buf.size()) + R"(,"uri":"data:application/octet-stream;base64,)" + b64 + R"("}],
+ "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6},{"buffer":0,"byteOffset":44,"byteLength":36},
+   {"buffer":0,"byteOffset":80,"byteLength":8},{"buffer":0,"byteOffset":88,"byteLength":8}],
+ "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"},
+   {"bufferView":2,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":3,"componentType":5126,"count":2,"type":"SCALAR"},
+   {"bufferView":4,"componentType":5126,"count":2,"type":"SCALAR"}]})";
+    gltf::Model model;
+    std::string error;
+    CHECK(gltf::Load({reinterpret_cast<const std::byte*>(text.data()), text.size()}, {}, model, &error));
+    const auto& prim = model.meshes[0].primitives[0];
+    CHECK(prim.targets.size() == 1 && prim.targets[0].positions[2] == (Vec3{0, 0, 1}) && model.meshes[0].targetNames == std::vector<std::string>{"Blink"});
+    CHECK(model.nodes[0].weights.size() == 1 && model.nodes[0].weights[0] == 0.25f);
+    gltf::Animate(model, model.animations[0], 0.5f);
+    CHECK(std::fabs(model.nodes[0].weights[0] - 0.5f) < 1e-6f);
+    // Sparse blend: only vertex 2 is stored, moved by weight * delta; normals renormalised.
+    const SparseMorphTarget target = MakeSparseTarget(prim.targets[0].positions, std::vector<Vec3>{{0, 0, 0}, {0, 0, 0}, {1, 0, 0}});
+    CHECK(target.vertices == std::vector<std::uint32_t>{2});
+    std::vector<Vertex3D> base(3), out(3);
+    for (int i = 0; i < 3; ++i) { base[std::size_t(i)].position = prim.positions[std::size_t(i)], base[std::size_t(i)].normal = {0, 0, 1}; }
+    BlendMorphs(base, std::span<const SparseMorphTarget>(&target, 1), model.nodes[0].weights, out);
+    CHECK(out[2].position == (Vec3{0, 1, 0.5f}) && out[0].position == base[0].position);
+    CHECK(std::fabs(out[2].normal.Length() - 1) < 1e-5f && out[2].normal.x > 0.4f && out[1].normal == (Vec3{0, 0, 1}));
+}
+
 void TestVecMath() {
     using namespace macro::simd;
     double worst[6] = {};
@@ -917,6 +963,7 @@ int main() {
     TestConvolver();
     TestAcoustics();
     TestVbap();
+    TestMorphTargets();
     TestAnimation();
     TestDynamicChoices();
     TestDsp();

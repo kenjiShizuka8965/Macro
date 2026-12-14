@@ -1,7 +1,8 @@
 // model_viewer: shows a glTF model with the engine's 3D renderer - orbit camera, sun with shadows, animation.
 //   model_viewer path/to/model.glb [--animation N] [engine options]
 // Mouse: left-drag orbits, wheel zooms. Keys: Space pauses the animation, N next animation, S shadows, F frames the model.
-// --no-shadows starts with shadows off. --vr: in a headset through OpenXR (Windows: add --renderer gl); --vr-sim: the
+// M steps through the morph targets (blendshapes): each at weight 1 in turn, name logged; --morph NAME=W sets one
+// (repeatable; e.g. --morph Blink=1). --no-shadows starts with shadows off. --vr: in a headset through OpenXR (Windows: add --renderer gl); --vr-sim: the
 // desktop VR simulator (the window mirrors the left eye).
 #include <cctype>
 #include <cmath>
@@ -121,12 +122,34 @@ private:
                 m_animation = (m_animation + 1) % int(model->data.animations.size());
                 ctx.log->Info("Viewer", "animation {}: {}", m_animation, model->data.animations[std::size_t(m_animation)].name);
             }
+            if (model && m_input->WasKeyPressed(Key::M) && !m_morphNames.empty()) {
+                if (m_morphStep >= 0) { model->SetMorphWeight(m_morphNames[std::size_t(m_morphStep)], 0.0f); }
+                m_morphStep = m_morphStep + 1 >= int(m_morphNames.size()) ? -1 : m_morphStep + 1;
+                if (m_morphStep >= 0) {
+                    model->SetMorphWeight(m_morphNames[std::size_t(m_morphStep)], 1.0f);
+                    ctx.log->Info("Viewer", "morph {}/{}: {}", m_morphStep + 1, m_morphNames.size(), m_morphNames[std::size_t(m_morphStep)]);
+                } else {
+                    ctx.log->Info("Viewer", "morphs off");
+                }
+            }
             if (m_input->WasKeyPressed(Key::F)) { Frame(bounds); }
             if (m_input->WasKeyPressed(Key::S)) { m_shadows = !m_shadows; }
             if (m_input->WasKeyPressed(Key::I) && ctx.settings) { // mouse vertical: Auto (inverted on trackpads) / Off / On
                 const double next = std::fmod(ctx.settings->Get("input.invert_y") + 1.0, 3.0);
                 ctx.settings->Set("input.invert_y", next);
                 ctx.log->Info("Viewer", "invert vertical: {}", ctx.settings->GetChoice("input.invert_y"));
+            }
+        }
+        if (model && !model->isFallback && !m_morphListed) { // once loaded: list the blendshapes and apply --morph
+            m_morphListed = true;
+            m_morphNames = model->MorphTargetNames();
+            if (!m_morphNames.empty()) {
+                std::string list;
+                for (std::size_t i = 0; i < m_morphNames.size() && i < 12; ++i) { list += (i ? ", " : "") + m_morphNames[i]; }
+                ctx.log->Info("Viewer", "{} morph targets (M steps through them): {}{}", m_morphNames.size(), list, m_morphNames.size() > 12 ? ", ..." : "");
+            }
+            for (const auto& [name, weight] : m_morphs) {
+                if (!model->SetMorphWeight(name, weight)) { ctx.log->Warn("Viewer", "--morph: no target named '{}'", name); }
             }
         }
         if (!m_paused) { m_time += t.unscaledDeltaTime; }
@@ -415,6 +438,11 @@ private:
     bool m_animDemo = false, m_step = true, m_wall = true, m_lookAtCamera = true, m_sitting = false, m_crossLegs = false, m_procedural = true;
 public:
     void EnableAnimDemo() { m_animDemo = true; }
+    void SetMorph(std::string name, float weight) { m_morphs.emplace_back(std::move(name), weight); }
+    std::vector<std::pair<std::string, float>> m_morphs; ///< --morph overrides
+    std::vector<std::string> m_morphNames;
+    int m_morphStep = -1; ///< M: the target shown at weight 1 (-1 = none)
+    bool m_morphListed = false;
 private:
     SplatsId m_splats;
     MeshId m_cube;
@@ -445,6 +473,7 @@ int main(int argc, char** argv) {
     bool shadows = true;
     int vr = 0; // 1 = OpenXR, 2 = simulator
     bool animDemo = false;
+    std::vector<std::pair<std::string, float>> morphs;
     float yaw = 0.6f, pitch = 0.35f;
     std::vector<char*> rest{argv[0]};
     for (int i = 1; i < argc; ++i) {
@@ -454,6 +483,11 @@ int main(int argc, char** argv) {
         else if (a == "--vr") { vr = 1; }
         else if (a == "--vr-sim") { vr = 2; }
         else if (a == "--anim") { animDemo = true; }
+        else if (a == "--morph" && i + 1 < argc) { // NAME=WEIGHT
+            const std::string_view m = argv[++i];
+            const auto eq = m.find('=');
+            morphs.emplace_back(std::string(m.substr(0, eq)), eq == std::string_view::npos ? 1.0f : float(std::atof(std::string(m.substr(eq + 1)).c_str())));
+        }
         else if (a == "--yaw" && i + 1 < argc) { yaw = float(std::atof(argv[++i])); } // starting orbit, radians
         else if (a == "--pitch" && i + 1 < argc) { pitch = float(std::atof(argv[++i])); }
         else if (!a.starts_with("-") && file.empty()) { file = argv[i]; }
@@ -474,6 +508,7 @@ int main(int argc, char** argv) {
     engine.AddModule(std::make_unique<ModelsModule>()); // glTF loading (needs the render module's IRenderer3D)
     auto viewer = std::make_unique<ViewerModule>(file, animation, shadows, yaw, pitch);
     if (animDemo) { viewer->EnableAnimDemo(); }
+    for (auto& [name, weight] : morphs) { viewer->SetMorph(name, weight); }
     engine.AddModule(std::move(viewer));
     if (vr == 1) { // OpenXR: SteamVR, Meta's runtime... (--renderer gl: Windows OpenGL; --renderer gfx: Vulkan)
         // Before engine.Initialize: with Vulkan the runtime picks the GPU and extensions the renderer then uses.
