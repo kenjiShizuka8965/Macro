@@ -135,6 +135,17 @@ def probe(zig):
         code, out, _, _ = run(ps + ["(Get-CimInstance Win32_VideoController).Name"], timeout=60)
         if code == 0:
             info["gpus"] = [l.strip() for l in out.splitlines() if l.strip()]
+    # memory: a peak-RAM number means little without it (swapping turns frame times into disk times)
+    try:
+        if system == "Linux":
+            m = re.search(r"^MemTotal:\s+(\d+) kB", Path("/proc/meminfo").read_text(), re.M)
+            info["ram_gb"] = round(int(m.group(1)) / 1024 / 1024, 1) if m else None
+        elif system == "Darwin":
+            info["ram_gb"] = round(int(first_line(["sysctl", "-n", "hw.memsize"]) or 0) / 2**30, 1)
+        elif system == "Windows":
+            info["ram_gb"] = round(int(first_line(["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"]) or 0) / 2**30, 1)
+    except (OSError, ValueError, TypeError):
+        pass
     interesting = {"sse4_2", "avx", "avx2", "fma", "f16c", "avx512f", "avx512bw", "avx512vl", "avx512_bf16", "avx_vnni",
                    "asimd", "fp16", "asimdhp", "asimddp", "sve", "sve2", "i8mm", "bf16", "neon", "arm.FEAT_FP16",
                    "arm.FEAT_DotProd", "arm.FEAT_I8MM", "arm.FEAT_BF16", "arm.FEAT_SME", "arm.FEAT_SME2"}

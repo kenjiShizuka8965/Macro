@@ -94,7 +94,7 @@ def main():
         host = cur.get("host", {})
         print(f"== {m}: {cur['commit'][:12]} {'OK' if cur.get('ok') else 'FAILED'}  ({cur.get('finished', '?')})  {cur.get('subject', '')}")
         if host:
-            print(f"   {host.get('cpu', '?')} | {', '.join(host.get('gpus', []) or ['?'])} | {host.get('os', '?')} | zig {host.get('zig', '?')}")
+            print(f"   {host.get('cpu', '?')} | {host.get('ram_gb', '?')} GB | {', '.join(host.get('gpus', []) or ['?'])} | {host.get('os', '?')} | zig {host.get('zig', '?')}")
             if host.get("cpu_flags"):
                 print(f"   cpu: {' '.join(host['cpu_flags'])}")
             for l in host.get("vulkan_summary", [])[:6]:
