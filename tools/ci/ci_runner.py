@@ -538,15 +538,19 @@ def publish(args, home, repo, result):
 
 # --------------------------------------------------------------------------------------------------------- main
 
+# The code this process runs, read at start-up: the runner usually runs from its clone, whose file each checkout
+# rewrites - comparing against the file on disk would never see an update.
+RUNNING_CODE = Path(__file__).read_bytes()
+
+
 def restart_if_updated(repo):
     """Runs the newest runner: if the commit just checked out has a different tools/ci/ci_runner.py, restart into it
     (same arguments). It must compile first - a broken runner in a commit must not stop the machine's CI."""
     new = repo / "tools" / "ci" / "ci_runner.py"
-    me = Path(__file__).resolve()
-    if not new.exists() or new.resolve() == me:
+    if not new.exists():
         return
     try:
-        if new.read_bytes() == me.read_bytes():
+        if new.read_bytes() == RUNNING_CODE:
             return
         compile(new.read_text(encoding="utf-8"), str(new), "exec")
     except (OSError, SyntaxError, ValueError) as e:
