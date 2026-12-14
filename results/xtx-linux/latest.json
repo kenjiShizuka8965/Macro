@@ -1,6 +1,6 @@
 {
- "commit": "ee828cd49a1135521651d920b4061d89b29a1bd7146bc9250d4222d1679b098a",
- "finished": "2026-12-14T19:06:26+00:00",
+ "commit": "96196b7a9a72ee0587c03d0025952c07f3149e45d9edc588ca318c589a2a6608",
+ "finished": "2026-12-14T19:09:48+00:00",
  "host": {
   "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
   "cpu_flags": [
@@ -101,7 +101,7 @@
    "failures": [],
    "group": "build",
    "metrics": [],
-   "seconds": 3.5,
+   "seconds": 3.4,
    "tail": [],
    "timed_out": false
   },
@@ -111,10 +111,10 @@
    "group": "perf",
    "metrics": [
     "compile no-op: 0.1 s (exit 0)",
-    "compile one module .cpp changed: 3.3 s (exit 0)",
+    "compile one module .cpp changed: 3.4 s (exit 0)",
     "compile core header changed: 7.7 s (exit 0)"
    ],
-   "seconds": 18.4,
+   "seconds": 22.4,
    "tail": [],
    "timed_out": false
   },
@@ -125,7 +125,7 @@
    "metrics": [
     "fuzz: 300000 inputs, no crash"
    ],
-   "seconds": 37.0,
+   "seconds": 36.9,
    "tail": [
     "fuzz: 300000 inputs, no crash"
    ],
@@ -136,18 +136,18 @@
    "failures": [],
    "group": "perf",
    "metrics": [
-    "sprites 20k quads alpha+tex:      3.94 ms  (checksum 5338967.5)",
-    "triangles 4k rotated add+tex:     3.23 ms  (checksum 8288254.9)",
-    "kernel ~40 ops full screen:       1.06 ms  (checksum 3140311.5)",
-    "material 1080p raster program:    9.04 ms  (checksum 15075054.5)",
+    "sprites 20k quads alpha+tex:      3.83 ms  (checksum 5338967.5)",
+    "triangles 4k rotated add+tex:     3.13 ms  (checksum 8288254.9)",
+    "kernel ~40 ops full screen:       1.03 ms  (checksum 3140311.5)",
+    "material 1080p raster program:    8.61 ms  (checksum 15075054.5)",
     "31 worker threads + main"
    ],
    "seconds": 0.5,
    "tail": [
-    "sprites 20k quads alpha+tex:      3.94 ms  (checksum 5338967.5)",
-    "triangles 4k rotated add+tex:     3.23 ms  (checksum 8288254.9)",
-    "kernel ~40 ops full screen:       1.06 ms  (checksum 3140311.5)",
-    "material 1080p raster program:    9.04 ms  (checksum 15075054.5)",
+    "sprites 20k quads alpha+tex:      3.83 ms  (checksum 5338967.5)",
+    "triangles 4k rotated add+tex:     3.13 ms  (checksum 8288254.9)",
+    "kernel ~40 ops full screen:       1.03 ms  (checksum 3140311.5)",
+    "material 1080p raster program:    8.61 ms  (checksum 15075054.5)",
     "31 worker threads + main"
    ],
    "timed_out": false
@@ -184,31 +184,31 @@
     "cpu: SIMD avx2",
     "bvh (built): frustum 502, box 20, ray nearest 55.72, quality 1.00",
     "bvh (refit): frustum 532, box 17, ray nearest 134.91, quality 28.47",
-    "profiler: 10 frames, max 20.1 ms, json 652 bytes",
+    "profiler: 10 frames, max 20.1 ms, json 654 bytes",
     "gltf: data URI + GLB, sparse, hierarchy, animation, skin; 5 broken files rejected",
     "all core tests passed",
     "[gfx] frame skipped: 'leak' uses a loop value after its loop, a Clip inside a loop, or more than 4096 iterations / 64 loops / 8 levels",
     "[gfx] frame skipped: 'bad' writes SRGBA8 or samples it without a program (SRGBA8: texture input of programs only)",
     "[gfx] frame skipped: 'fixed' writes SRGBA8 or samples it without a program (SRGBA8: texture input of programs only)",
     "storage (software): 10000 agents x 5 frames on the GPU, 0 of 40000 words differ from C++",
-    "storage (software): 1M agents (16 MB read + written) in 8.28 ms per frame incl. sync, step 8.279 ms (4.1 GB/s)",
+    "storage (software): 1M agents (16 MB read + written) in 8.09 ms per frame incl. sync, step 8.086 ms (4.1 GB/s)",
     "storage (software): histogram exact, max/min 16383/1000, cas winners 1, append 5462 (all t%3==0, once), bounds ok, loop store/load ok",
     "storage (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): 10000 agents x 5 frames on the GPU, 0 of 40000 words differ from C++",
-    "storage (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): 1M agents (16 MB read + written) in 0.13 ms per frame incl. sync",
+    "storage (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): 1M agents (16 MB read + written) in 0.19 ms per frame incl. sync",
     "storage (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): histogram exact, max/min 16383/1000, cas winners 1, append 5462 (all t%3==0, once), bounds ok, loop store/load ok",
     "loops (software, fusion on): max diff 1.2e-07 (31-tap blur, nested 4x5, invariant reuse, int hash; 1 kernels run)",
     "loops (software, fusion off): max diff 1.2e-07 (31-tap blur, nested 4x5, invariant reuse, int hash; 2 kernels run)",
     "loops (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31), fusion on): max diff 6e-07 (31-tap blur, nested 4x5, invariant reuse, int hash; 1 kernels run)",
     "loops (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31), fusion off): max diff 6e-07 (31-tap blur, nested 4x5, invariant reuse, int hash; 2 kernels run)",
-    "loops: 31-tap blur 512x512 software, Loop: 20.71 ms",
-    "loops: 31-tap blur 512x512 software, unrolled: 18.85 ms",
+    "loops: 31-tap blur 512x512 software, Loop: 23.52 ms",
+    "loops: 31-tap blur 512x512 software, unrolled: 20.83 ms",
     "int ops (software): bit exact",
     "int ops (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): bit exact",
     "srgb textures (software): max diff vs exact linear 1.2e-07",
     "srgb textures (software): packed words vs floats 1.2e-07",
     "srgb textures (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): max diff vs exact linear 3e-07",
     "srgb textures (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): packed words vs floats 0",
-    "pack pixels: rgba8 exact, rgba16f exact, unpack exact; 2 Mpx rgba16f 1.78 ms (scalar 15.84), rgba8 1.48 ms (scalar 2.03)",
+    "pack pixels: rgba8 exact, rgba16f exact, unpack exact; 2 Mpx rgba16f 1.59 ms (scalar 15.97), rgba8 1.46 ms (scalar 2.02)",
     "export (vulkan): top 188 (want ~188: 0.5 sRGB-encoded), bottom 0 (want 0)",
     "mesh pass (software) kept meshes: 1 1 0 0",
     "mesh pass (software) wide: centre 1 0 corner 0 1",
@@ -237,7 +237,7 @@
     "  crt (persistence history, gathers, masks)    mean 0.528, max diff 0.00098, 0 of 172800 values above 0.004",
     "  beam simulator (3 histories)                 mean 0.269, max diff 0.00049, 0 of 19200 values above 0.004",
     "frames in flight: 8 unwaited frames then a present, max diff 0.00049 (mean 0.510)",
-    "program cache: 11236 bytes, warm start + first frame 21 ms",
+    "program cache: 11236 bytes, warm start + first frame 20 ms",
     "textures (software): uploads 1,0,0,1,0 as versions change; max diff vs Upload 0",
     "textures (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): uploads 1,0,0,1,0 as versions change; max diff vs Upload 0",
     "readback later (software): 6 of 6 delivered in order, 6 at their own EndFrame",
@@ -268,7 +268,7 @@
     "physics 3D: sphere rests at 0.500, hull on mesh, ray, sensor, cleanup",
     "all module tests passed"
    ],
-   "seconds": 1.4,
+   "seconds": 1.5,
    "tail": [
     "backends: software vs vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)",
     "  kernel chain (fused)                         mean 0.505, max diff 1e-06, 0 of 17168 values above 2e-05",
@@ -280,7 +280,7 @@
     "  crt (persistence history, gathers, masks)    mean 0.528, max diff 0.00098, 0 of 172800 values above 0.004",
     "  beam simulator (3 histories)                 mean 0.269, max diff 0.00049, 0 of 19200 values above 0.004",
     "frames in flight: 8 unwaited frames then a present, max diff 0.00049 (mean 0.510)",
-    "program cache: 11236 bytes, warm start + first frame 21 ms",
+    "program cache: 11236 bytes, warm start + first frame 20 ms",
     "textures (software): uploads 1,0,0,1,0 as versions change; max diff vs Upload 0",
     "textures (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): uploads 1,0,0,1,0 as versions change; max diff vs Upload 0",
     "readback later (software): 6 of 6 delivered in order, 6 at their own EndFrame",
@@ -319,21 +319,21 @@
    "group": "usage",
    "metrics": [
     "usage display: session :0",
-    "usage fox-anim-gl: exit 0 in 0.2 s, frames 540, p50 0.13 ms, p99 0.27 ms, cpu 0.07 ms, latency 0.13 ms, simd avx2, peak RAM 101 MB",
-    "usage fox-anim-gfx: exit 0 in 0.3 s, frames 540, p50 0.19 ms, p99 0.34 ms, cpu 0.17 ms, latency 0.19 ms, simd avx2, peak RAM 87 MB",
-    "usage cesium-gfx: exit 0 in 0.3 s, frames 540, p50 0.30 ms, p99 0.42 ms, cpu 0.29 ms, latency 0.30 ms, simd avx2, peak RAM 85 MB",
-    "usage cesium-software: exit 0 in 1.9 s, frames 59, p50 28.08 ms, p99 89.63 ms, cpu 29.54 ms, latency 29.51 ms, simd avx2, peak RAM 162 MB",
-    "usage helmet-gl: exit 0 in 0.4 s, frames 540, p50 0.11 ms, p99 0.18 ms, cpu 0.05 ms, latency 0.11 ms, simd avx2, peak RAM 251 MB",
-    "usage helmet-gfx: exit 0 in 0.5 s, frames 540, p50 0.18 ms, p99 0.29 ms, cpu 0.16 ms, latency 0.18 ms, simd avx2, peak RAM 363 MB",
-    "usage sponza-gl: exit 0 in 1.1 s, frames 240, p50 0.27 ms, p99 0.36 ms, cpu 0.16 ms, latency 0.27 ms, simd avx2, peak RAM 706 MB",
-    "usage sponza-gfx: exit 0 in 1.9 s, frames 240, p50 1.99 ms, p99 2.19 ms, cpu 1.97 ms, latency 1.99 ms, simd avx2, peak RAM 1223 MB",
-    "usage morph-gfx: exit 0 in 0.2 s, frames 240, p50 0.16 ms, p99 0.48 ms, cpu 0.16 ms, latency 0.18 ms, simd avx2, peak RAM 73 MB",
-    "usage utf8-name-gl: exit 0 in 0.1 s, frames 119, p50 0.11 ms, p99 0.35 ms, cpu 0.10 ms, latency 0.18 ms, simd avx2, peak RAM 93 MB",
-    "usage ui-gl: exit 0 in 0.2 s, frames 240, p50 0.10 ms, p99 0.46 ms, cpu 0.05 ms, latency 0.10 ms, simd avx2, peak RAM 86 MB",
-    "usage ui-gfx: exit 0 in 0.1 s, frames 240, p50 0.12 ms, p99 0.23 ms, cpu 0.10 ms, latency 0.12 ms, simd avx2, peak RAM 72 MB",
-    "usage audio-lab: exit 0 in 0.2 s, frames 240, p50 0.08 ms, p99 0.25 ms, cpu 0.04 ms, latency 0.08 ms, simd avx2, peak RAM 92 MB"
+    "usage fox-anim-gl: exit 0 in 0.2 s, frames 540, p50 0.13 ms, p99 0.30 ms, cpu 0.07 ms, latency 0.13 ms, simd avx2, peak RAM 101 MB",
+    "usage fox-anim-gfx: exit 0 in 0.2 s, frames 540, p50 0.18 ms, p99 0.36 ms, cpu 0.17 ms, latency 0.19 ms, simd avx2, peak RAM 81 MB",
+    "usage cesium-gfx: exit 0 in 0.3 s, frames 540, p50 0.31 ms, p99 0.45 ms, cpu 0.30 ms, latency 0.32 ms, simd avx2, peak RAM 85 MB",
+    "usage cesium-software: exit 0 in 1.8 s, frames 59, p50 26.79 ms, p99 87.81 ms, cpu 28.57 ms, latency 28.54 ms, simd avx2, peak RAM 161 MB",
+    "usage helmet-gl: exit 0 in 0.4 s, frames 540, p50 0.11 ms, p99 0.19 ms, cpu 0.05 ms, latency 0.11 ms, simd avx2, peak RAM 252 MB",
+    "usage helmet-gfx: exit 0 in 0.5 s, frames 540, p50 0.18 ms, p99 0.29 ms, cpu 0.17 ms, latency 0.18 ms, simd avx2, peak RAM 361 MB",
+    "usage sponza-gl: exit 0 in 1.1 s, frames 240, p50 0.28 ms, p99 0.36 ms, cpu 0.16 ms, latency 0.28 ms, simd avx2, peak RAM 706 MB",
+    "usage sponza-gfx: exit 0 in 1.9 s, frames 240, p50 1.99 ms, p99 2.19 ms, cpu 1.97 ms, latency 1.98 ms, simd avx2, peak RAM 1223 MB",
+    "usage morph-gfx: exit 0 in 0.2 s, frames 240, p50 0.16 ms, p99 0.34 ms, cpu 0.16 ms, latency 0.18 ms, simd avx2, peak RAM 73 MB",
+    "usage utf8-name-gl: exit 0 in 0.1 s, frames 119, p50 0.12 ms, p99 0.92 ms, cpu 0.12 ms, latency 0.21 ms, simd avx2, peak RAM 93 MB",
+    "usage ui-gl: exit 0 in 0.2 s, frames 240, p50 0.10 ms, p99 0.33 ms, cpu 0.05 ms, latency 0.10 ms, simd avx2, peak RAM 87 MB",
+    "usage ui-gfx: exit 0 in 0.1 s, frames 240, p50 0.13 ms, p99 0.31 ms, cpu 0.11 ms, latency 0.13 ms, simd avx2, peak RAM 73 MB",
+    "usage audio-lab: exit 0 in 0.2 s, frames 240, p50 0.07 ms, p99 0.12 ms, cpu 0.04 ms, latency 0.08 ms, simd avx2, peak RAM 93 MB"
    ],
-   "seconds": 7.7,
+   "seconds": 7.6,
    "tail": [],
    "timed_out": false
   }
@@ -341,6 +341,6 @@
  "machine": "xtx-linux",
  "ok": true,
  "schema": 1,
- "started": "2026-12-14T19:05:18+00:00",
- "subject": "tools/ci: usage lines carry the GPU / renderer step timings (6 biggest rows of the bench report)"
+ "started": "2026-12-14T19:08:35+00:00",
+ "subject": "tools/ci: self-update compares the checked-out runner with the code loaded at start-up (running from the clone, the file changes under the process)"
 }
