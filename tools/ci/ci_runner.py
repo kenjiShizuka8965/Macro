@@ -349,7 +349,13 @@ def test_commit(args, home, repo, zig, sha):
 def results_worktree(home, repo):
     wt = home / "results"
     if (wt / ".git").exists():
-        return wt
+        if git(wt, "rev-parse", "--git-dir", check=False) is not None:
+            return wt
+        # A leftover from an earlier clone (e.g. --home/repo was deleted): its link points nowhere. Rebuild it; the
+        # results themselves are on the remote branch.
+        log("results worktree is stale: recreating it")
+        shutil.rmtree(wt, ignore_errors=True)
+    git(repo, "worktree", "prune", check=False)
     if git(repo, "rev-parse", "--verify", "--quiet", f"origin/{RESULTS_BRANCH}", check=False):
         git(repo, "worktree", "add", "--force", "-B", RESULTS_BRANCH, str(wt), f"origin/{RESULTS_BRANCH}")
     else: # first machine ever: an orphan branch with only results in it
@@ -427,6 +433,7 @@ def main():
     ap.add_argument("--keep", type=int, default=30, help="runs kept per machine (results branch and local logs)")
     ap.add_argument("--once", action="store_true", help="test the newest commit (even if tested before) and exit")
     ap.add_argument("--no-push", action="store_true", help="commit results locally only")
+    ap.add_argument("--no-self-update", action="store_true", help="keep running this file (testing changes to the runner)")
     args = ap.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", args.machine):
         sys.exit("--machine: letters, digits, . _ - only")
@@ -470,9 +477,14 @@ def main():
                 log(f"testing {sha[:12]}")
                 git(repo, "checkout", "-q", "--detach", "--force", sha)
                 git(repo, "clean", "-q", "-fdx", "-e", ".zig-cache", "-e", "zig-out", check=False)
-                restart_if_updated(repo)
+                if not args.no_self_update:
+                    restart_if_updated(repo)
                 result = test_commit(args, home, repo, args.zig, sha)
-                publish(args, home, repo, result)
+                try:
+                    publish(args, home, repo, result)
+                except Exception as e: # never let publishing stop the runner: keep the result locally, retry next commit
+                    log(f"could not publish the results: {e}")
+                    (home / "logs" / sha[:12] / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
                 state["last"] = sha
                 state_file.write_text(json.dumps(state))
                 log(f"{sha[:12]}: {'OK' if result['ok'] else 'FAILED'}")
