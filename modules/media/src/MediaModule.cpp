@@ -101,7 +101,7 @@ public:
 };
 
 /// The codecs as layers, the system's first: a file goes to the first layer that lists its format (sniffed from its
-/// bytes; unknown formats try every layer). The system layer lists only what the built-in decoders cannot read (WebP,
+/// bytes; unknown formats try every layer, the built-in ones first). The system layer lists only what the built-in decoders cannot read (WebP,
 /// HEIC, AVIF, JPEG XL, ...): for PNG / JPEG / ... the built-in ones are exact (ImageIO un-premultiplies alpha).
 class LayeredMediaCodecs final : public IMediaCodecs {
 public:
@@ -120,7 +120,9 @@ public:
     std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
         const std::string format = SniffImageFormat(file);
         std::string last = format.empty() ? "unknown image format" : "no decoder for ." + format + " on this system";
-        for (std::size_t i = 0; i < m_layers.size(); ++i) {
+        for (std::size_t k = 0; k < m_layers.size(); ++k) {
+            // Unknown formats (TGA has no signature) try the built-in layers first: they are exact.
+            const std::size_t i = format.empty() ? m_layers.size() - 1 - k : k;
             const auto& f = m_formats[i];
             if (!format.empty() && std::find(f.begin(), f.end(), format) == f.end()) { continue; }
             if (auto image = m_layers[i]->DecodeImage(file, &last)) { return image; }
