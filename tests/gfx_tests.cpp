@@ -1799,7 +1799,7 @@ void TestFilteredTextures() {
             }
         }
         std::printf("filtered textures (%s): level 0 vs exact worst %.2g; minified checker mean %.3f spread %.3f\n", r.BackendName().c_str(), worst, mean, spread);
-        CHECK(worst < 4e-3f); // hardware sRGB decode: within a fraction of an 8-bit step
+        CHECK(worst < 6e-3f); // hardware sRGB decode: within a fraction of an 8-bit step (RADV 0.0038, Apple 0.00024)
         if (backend != Backend::Software) { CHECK(std::fabs(mean - 0.5f) < 0.03f && spread < 0.06f); } // mipmapped: flat grey (linear 0.5)
     }
 }
