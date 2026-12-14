@@ -16,6 +16,7 @@
 #include "FastMath.hpp"
 #include "Software.hpp"
 #include "macro/core/JobSystem.hpp"
+#include "macro/core/Cpu.hpp"
 #include "macro/core/Simd.hpp"
 
 namespace macro::gfx {
@@ -189,7 +190,17 @@ struct Runner {
         }
     }
 
+    /// Runs one instruction over kLanes pixels. The body is compiled twice - baseline (SSE2 / NEON / WASM) and AVX2+FMA
+    /// (8-wide) - and the copy for this CPU is picked once (core/Cpu.hpp; MACRO_SIMD=sse4 caps it).
     void Eval(const KernelProgram::Instr& n, float* regs, int x0, int y) const {
+        using Fn = void (Runner::*)(const KernelProgram::Instr&, float*, int, int) const;
+        static const Fn chosen = ChosenSimd() >= SimdLevel::Avx2 ? &Runner::EvalAvx2 : &Runner::EvalBase;
+        (this->*chosen)(n, regs, x0, y);
+    }
+    void EvalBase(const KernelProgram::Instr& n, float* regs, int x0, int y) const { EvalBody(n, regs, x0, y); }
+    MACRO_SIMD_TARGET_AVX2 void EvalAvx2(const KernelProgram::Instr& n, float* regs, int x0, int y) const { EvalBody(n, regs, x0, y); }
+
+    MACRO_FORCE_INLINE void EvalBody(const KernelProgram::Instr& n, float* regs, int x0, int y) const {
         float* MACRO_RESTRICT o = regs + std::size_t(n.dst) * kN;
         const float* a = n.a != kNone ? regs + std::size_t(n.a) * kN : nullptr;
         const float* b = n.b != kNone ? regs + std::size_t(n.b) * kN : nullptr;

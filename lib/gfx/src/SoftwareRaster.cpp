@@ -14,7 +14,9 @@
 #include <cmath>
 #include "FastMath.hpp"
 #include "Software.hpp"
+#include "macro/core/Cpu.hpp"
 #include "macro/core/JobSystem.hpp"
+#include "macro/core/Simd.hpp"
 
 namespace macro::gfx {
 
@@ -40,7 +42,7 @@ inline int CeilHalf(float v) { return static_cast<int>(std::ceil(v - 0.5f)); } /
 // ---- the span loop, one instantiation per state -------------------------------------------------
 
 template <bool Linear>
-inline void Texel(const Buffer& t, float u, float v, float* o) {
+MACRO_FORCE_INLINE void Texel(const Buffer& t, float u, float v, float* o) {
     const int tw = int(t.desc.width), th = int(t.desc.height);
     if constexpr (!Linear) {
         const int x = std::clamp(int(fm::Floor(u * float(tw))), 0, tw - 1), y = std::clamp(int(fm::Floor(v * float(th))), 0, th - 1);
@@ -62,7 +64,7 @@ inline void Texel(const Buffer& t, float u, float v, float* o) {
 }
 
 template <Format F, Blend B, bool Smooth, bool Tex, bool Linear>
-void Span(const Prim& p, int y, int xa, int xb, const Buffer* tex, float* row) {
+MACRO_FORCE_INLINE void SpanBody(const Prim& p, int y, int xa, int xb, const Buffer* tex, float* row) {
     const float xc = float(xa) + 0.5f, yc = float(y) + 0.5f;
     float attr[kAttrs];
     for (int k = 0; k < kAttrs; ++k) { attr[k] = p.a0[k] + p.adx[k] * xc + p.ady[k] * yc; }
@@ -86,8 +88,19 @@ void Span(const Prim& p, int y, int xa, int xb, const Buffer* tex, float* row) {
     }
 }
 
+// Each variant compiled twice: baseline and AVX2+FMA+F16C (half-float rounding in hardware); picked once per CPU.
+template <Format F, Blend B, bool S, bool T, bool L>
+void SpanBase(const Prim& p, int y, int xa, int xb, const Buffer* tex, float* row) { SpanBody<F, B, S, T, L>(p, y, xa, xb, tex, row); }
+template <Format F, Blend B, bool S, bool T, bool L>
+MACRO_SIMD_TARGET_AVX2 void SpanAvx2(const Prim& p, int y, int xa, int xb, const Buffer* tex, float* row) { SpanBody<F, B, S, T, L>(p, y, xa, xb, tex, row); }
+inline bool UseAvx2() {
+    static const bool avx2 = ChosenSimd() >= SimdLevel::Avx2;
+    return avx2;
+}
+template <Format F, Blend B, bool S, bool T, bool L>
+SpanFn PickIsa() { return UseAvx2() ? &SpanAvx2<F, B, S, T, L> : &SpanBase<F, B, S, T, L>; }
 template <Format F, Blend B, bool S, bool T>
-SpanFn PickFilter(bool linear) { return linear ? &Span<F, B, S, T, true> : &Span<F, B, S, T, false>; }
+SpanFn PickFilter(bool linear) { return linear ? PickIsa<F, B, S, T, true>() : PickIsa<F, B, S, T, false>(); }
 template <Format F, Blend B, bool S>
 SpanFn PickTex(bool tex, bool linear) { return tex ? PickFilter<F, B, S, true>(linear) : PickFilter<F, B, S, false>(false); }
 template <Format F, Blend B>
