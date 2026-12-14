@@ -19,6 +19,8 @@ struct Step {
     KernelGraph kernel;                   ///< Kernel: the fused graph (uniform nodes index the frame's table)
     std::string history;
     std::uint32_t readback = kNone;       ///< Readback: index of the readback in the frame
+    std::vector<std::uint32_t> uniformTable; ///< KernelUniformTable(kernel), computed once when the plan is compiled
+    bool uniformTableReady = false;
     std::uint32_t storage = 0;            ///< Kernel / Compute: the last `storage` inputs are storage buffer slots (buffer i = inputs[size - storage + i])
 };
 

@@ -331,7 +331,7 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
             h.uploads.push_back({cursor + at, b.offset, b.words});
             b.loaded = true, b.version = node.version;
         } else if (s.kind == StepKind::Kernel || s.kind == StepKind::Compute) {
-            const std::vector<std::uint32_t> table = KernelUniformTable(s.kernel);
+            const std::vector<std::uint32_t> table = s.uniformTableReady ? s.uniformTable : KernelUniformTable(s.kernel);
             const std::uint32_t at = stage(4 + 4 * s.inputs.size() + 4 * table.size());
             std::uint32_t* p = h.staged.data() + at;
             p[0] = s.output != kNone ? h.slotOffset[s.output] : 0u, p[1] = s.desc.width, p[2] = s.desc.height; // compute: the grid
@@ -346,7 +346,7 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
             h.stepData[i] = at;
         } else if (s.kind == StepKind::Raster && node.program) {
             // A kernel's block ([0] vertex offset, [3] vertex stride) for the program, then the vertices.
-            const std::vector<std::uint32_t> table = KernelUniformTable(s.kernel);
+            const std::vector<std::uint32_t> table = s.uniformTableReady ? s.uniformTable : KernelUniformTable(s.kernel);
             const std::size_t textures = s.inputs.size() - (node.hasBase ? 1 : 0);
             const std::uint32_t header = std::uint32_t(4 + 4 * textures + 4 * table.size());
             const std::uint32_t at = stage(header + node.vertexData.size());

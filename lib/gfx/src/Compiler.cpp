@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include "Plan.hpp"
+#include "HeapLayout.hpp"
 
 namespace macro::gfx {
 
@@ -368,6 +369,9 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
             }
         }
         if (produces && !lastReader.contains(s.node) && options.aliasing && s.kind != StepKind::Texture && s.kind != StepKind::Storage) { freeSlots.push_back(s.output); }
+    }
+    for (Step& s : plan.steps) { // the parameter blocks' uniform slots: per graph, not per frame
+        if (!s.kernel.Nodes().empty()) { s.uniformTable = KernelUniformTable(s.kernel), s.uniformTableReady = true; }
     }
     plan.stats.transientImages = images;
     plan.stats.transientBuffers = static_cast<std::uint32_t>(std::count(plan.textureOf.begin(), plan.textureOf.end(), std::string()));

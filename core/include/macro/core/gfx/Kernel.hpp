@@ -105,7 +105,18 @@ public:
 
 private:
     std::vector<Node> m_nodes;
-    std::vector<std::pair<std::uint64_t, std::uint32_t>> m_index; ///< open-addressed (key hash -> node)
+    /// The hash-consing table. Copies of a graph start without it (Add rebuilds it when needed): graphs are copied
+    /// into every frame (prebuilt materials) and the copies are never added to - copying the table was a third of
+    /// the 3D frame's CPU time.
+    struct LazyIndex {
+        std::vector<std::pair<std::uint64_t, std::uint32_t>> v; ///< open-addressed (key hash -> node)
+        LazyIndex() = default;
+        LazyIndex(const LazyIndex&) {}
+        LazyIndex& operator=(const LazyIndex&) { v.clear(); return *this; }
+        LazyIndex(LazyIndex&&) noexcept = default;
+        LazyIndex& operator=(LazyIndex&&) noexcept = default;
+    } m_index;
+    void RebuildIndex();
     mutable std::uint64_t m_nodesHash = 0;  ///< Hash(): the nodes' part, valid while m_nodesHashed == m_nodes.size()
     mutable std::size_t m_nodesHashed = ~std::size_t(0);
     std::uint32_t Find(const Node& n, std::uint64_t h) const;

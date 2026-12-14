@@ -152,10 +152,10 @@ float IntOp(Op op, float a, float b) {
 }
 
 std::uint32_t KernelGraph::Find(const Node& n, std::uint64_t h) const {
-    if (m_index.empty()) { return kNone; }
-    const std::size_t mask = m_index.size() - 1;
+    if (m_index.v.empty()) { return kNone; }
+    const std::size_t mask = m_index.v.size() - 1;
     for (std::size_t i = h & mask;; i = (i + 1) & mask) {
-        const auto& [key, id] = m_index[i];
+        const auto& [key, id] = m_index.v[i];
         if (id == kNone) { return kNone; }
         if (key == h && SameNode(m_nodes[id], n)) { return id; }
     }
@@ -319,6 +319,7 @@ std::uint32_t KernelGraph::Simplify(Node& n) {
 }
 
 std::uint32_t KernelGraph::Add(const Node& in) {
+    if (m_index.v.empty() && !m_nodes.empty()) { RebuildIndex(); } // a copy: its table was not copied
     Node n = in;
     const bool shared = n.op != Op::LoopStart; // every loop is its own (copies of a graph get their own loops too)
     if (n.op != Op::Const && shared) {
@@ -330,23 +331,36 @@ std::uint32_t KernelGraph::Add(const Node& in) {
     }
     const auto id = static_cast<std::uint32_t>(m_nodes.size());
     m_nodes.push_back(n);
-    if ((m_nodes.size() + 1) * 2 > m_index.size()) { // keep the table at most half full
-        std::vector<std::pair<std::uint64_t, std::uint32_t>> old(std::max<std::size_t>(64, m_index.size() * 2), {0, kNone});
-        old.swap(m_index);
-        const std::size_t mask = m_index.size() - 1;
+    if ((m_nodes.size() + 1) * 2 > m_index.v.size()) { // keep the table at most half full
+        std::vector<std::pair<std::uint64_t, std::uint32_t>> old(std::max<std::size_t>(64, m_index.v.size() * 2), {0, kNone});
+        old.swap(m_index.v);
+        const std::size_t mask = m_index.v.size() - 1;
         for (std::uint32_t i = 0; i < m_nodes.size(); ++i) {
             const std::uint64_t k = NodeKey(m_nodes[i]);
             std::size_t s = k & mask;
-            while (m_index[s].second != kNone) { s = (s + 1) & mask; }
-            m_index[s] = {k, i};
+            while (m_index.v[s].second != kNone) { s = (s + 1) & mask; }
+            m_index.v[s] = {k, i};
         }
         return id;
     }
-    const std::size_t mask = m_index.size() - 1;
+    const std::size_t mask = m_index.v.size() - 1;
     std::size_t s = h & mask;
-    while (m_index[s].second != kNone) { s = (s + 1) & mask; }
-    m_index[s] = {h, id};
+    while (m_index.v[s].second != kNone) { s = (s + 1) & mask; }
+    m_index.v[s] = {h, id};
     return id;
+}
+
+void KernelGraph::RebuildIndex() {
+    std::size_t size = 64;
+    while ((m_nodes.size() + 1) * 2 > size) { size *= 2; }
+    m_index.v.assign(size, {0, kNone});
+    const std::size_t mask = size - 1;
+    for (std::uint32_t i = 0; i < m_nodes.size(); ++i) {
+        const std::uint64_t k = NodeKey(m_nodes[i]);
+        std::size_t slot = k & mask;
+        while (m_index.v[slot].second != kNone) { slot = (slot + 1) & mask; }
+        m_index.v[slot] = {k, i};
+    }
 }
 
 std::uint64_t KernelGraph::Hash() const {
