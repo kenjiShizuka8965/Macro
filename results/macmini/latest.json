@@ -1,6 +1,6 @@
 {
- "commit": "e1e32db331f22bd9dfa27c48f51f963e6e97895aca181b5ac83bce32ee065b3d",
- "finished": "2026-12-15T20:36:37+00:00",
+ "commit": "88eaa1c917fa6f460d440c8d5354b81bd6d740a9c6a4559ac498498fe7d3a23a",
+ "finished": "2026-12-15T20:43:03+00:00",
  "host": {
   "cpu": "Apple M1",
   "cpu_flags": [
@@ -29,7 +29,7 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 4.3,
+   "seconds": 13.4,
    "tail": [
     "#include <random>",
     "         ^",
@@ -102,6 +102,6 @@
  "machine": "macmini",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T20:36:32+00:00",
- "subject": "build: basisu compiled with its own flags (keeps libc++ transitive includes: macOS <random> INFINITY)"
+ "started": "2026-12-15T20:42:49+00:00",
+ "subject": "gfx: GPU particles (compute ring-buffer spawn + gravity/drag/ground bounce, instanced camera-facing quads reading the storage buffer); IRenderer3D::DrawParticles (gfx scene, stepped once per frame); viewer key X; test: exact semi-implicit Euler on software + Vulkan"
 }
