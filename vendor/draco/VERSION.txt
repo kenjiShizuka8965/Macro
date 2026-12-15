@@ -1,0 +1,1 @@
+Draco decoder (src/draco subset: decoding only) from https://github.com/google/draco at d6c1acf366a9c8745e6f1e96d94c2ddcad279e21 (16 Nov 2026), unmodified; gen/draco/draco_features.h written here (what CMake would generate). Apache-2.0 (LICENSE).

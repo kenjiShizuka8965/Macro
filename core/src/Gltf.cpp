@@ -1,9 +1,11 @@
 #include "macro/core/Gltf.hpp"
 
 #include <algorithm>
+#include <unordered_map>
 #include <cstring>
 
 #include "macro/core/Json.hpp"
+#include "GltfDraco.hpp"
 #include "meshoptimizer.h" // vendor/meshoptimizer (MIT): EXT_meshopt_compression
 
 namespace macro::gltf {
@@ -63,6 +65,8 @@ struct Loader {
     std::string error;
     std::vector<ByteBuffer> buffers;
     std::vector<bool> buffersLoaded;
+    struct Decoded { std::vector<float> values; std::vector<std::uint32_t> ints; int components = 0; std::size_t count = 0; };
+    std::unordered_map<int, Decoded> decodedAccessors; ///< KHR_draco_mesh_compression: the primitive's accessors, decoded
     std::vector<ByteBuffer> decodedViews; ///< EXT/KHR_meshopt_compression views, decoded on first use
     std::vector<bool> viewsDecoded;
 
@@ -143,6 +147,36 @@ struct Loader {
         return out;
     }
 
+    /// KHR_draco_mesh_compression: decodes the primitive's stream and stands its results in for the accessors it
+    /// names (attributes, and indices), so the usual reading below takes them.
+    bool Draco(const Json& jp, const Json& dr) {
+        const auto view = View(dr["bufferView"].Int(-1));
+        if (!error.empty()) { return false; }
+        std::vector<detail::DracoAttribute> attrs;
+        std::vector<int> accessors;
+        for (const auto& [name, id] : dr["attributes"].Members()) {
+            const int acc = jp["attributes"][name].Int(-1);
+            const Json& a = doc["accessors"][std::size_t(acc)];
+            if (acc < 0 || a.IsNull()) { continue; } // (a Draco attribute the primitive does not use)
+            detail::DracoAttribute d;
+            d.uniqueId = id.Int(-1), d.components = ComponentCount(a["type"].String("")), d.normalized = a["normalized"].Bool();
+            attrs.push_back(std::move(d)), accessors.push_back(acc);
+        }
+        std::vector<std::uint32_t> indices;
+        std::size_t points = 0;
+        std::string why;
+        if (!detail::DecodeDraco(view, attrs, indices, points, why)) { return Fail(why); }
+        for (std::size_t i = 0; i < attrs.size(); ++i) {
+            decodedAccessors[accessors[i]] = {std::move(attrs[i].values), std::move(attrs[i].ints), attrs[i].components, points};
+        }
+        if (const int ia = jp["indices"].Int(-1); ia >= 0) {
+            std::vector<float> f(indices.begin(), indices.end());
+            decodedAccessors[ia] = {std::move(f), std::move(indices), 1, 0};
+            decodedAccessors[ia].count = decodedAccessors[ia].ints.size();
+        }
+        return true;
+    }
+
     static int ComponentCount(std::string_view type) {
         if (type == "SCALAR") { return 1; }
         if (type == "VEC2") { return 2; }
@@ -177,6 +211,11 @@ struct Loader {
     bool Accessor(int index, std::vector<float>& out, int& components, std::size_t& count, std::vector<std::uint32_t>* exactInts = nullptr) {
         const Json& a = doc["accessors"][std::size_t(index)];
         if (index < 0 || a.IsNull()) { return Fail("bad accessor " + std::to_string(index)); }
+        if (const auto d = decodedAccessors.find(index); d != decodedAccessors.end()) {
+            out = d->second.values, components = d->second.components, count = d->second.count;
+            if (exactInts) { *exactInts = d->second.ints; }
+            return true;
+        }
         components = ComponentCount(a["type"].String(""));
         const int type = a["componentType"].Int();
         const std::size_t size = ComponentSize(type);
@@ -270,7 +309,8 @@ struct Loader {
         for (const Json& jp : jm["primitives"].Items()) {
             const int mode = jp["mode"].Int(4);
             if (mode < 4) { Warn("points and lines are skipped (mode " + std::to_string(mode) + ")"); continue; }
-            if (jp["extensions"].Has("KHR_draco_mesh_compression")) { Warn("Draco-compressed primitives are skipped"); continue; }
+            decodedAccessors.clear();
+            if (const Json& dr = jp["extensions"]["KHR_draco_mesh_compression"]; !dr.IsNull() && !Draco(jp, dr)) { return false; }
             Primitive p;
             const Json& attrs = jp["attributes"];
             if (!attrs.Has("POSITION")) { Warn("a primitive without POSITION was skipped"); continue; }
@@ -636,7 +676,7 @@ struct Loader {
         const std::string_view version = asset["version"].String("");
         if (!version.starts_with("2.")) { return Fail("not glTF 2.x (version '" + std::string(version) + "')"); }
         model.generator = asset["generator"].String();
-        static constexpr std::string_view kSupported[] = {"EXT_mesh_gpu_instancing", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
+        static constexpr std::string_view kSupported[] = {"KHR_draco_mesh_compression", "EXT_mesh_gpu_instancing", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
                                                           "KHR_lights_punctual", "KHR_texture_transform",
                                                           "EXT_texture_webp"}; // (WebP: decoded by IMediaCodecs where the system can)
         // Material extensions drawn approximately (the metal-rough base of the material, a warning): a viewer shows

@@ -278,6 +278,41 @@ static void TestGltfMeshopt() {
     CHECK(!gltf::Load({reinterpret_cast<const std::byte*>(bad.data()), bad.size()}, [](std::string_view) { return std::optional<ByteBuffer>(); }, m2, &error));
 }
 
+/// KHR_draco_mesh_compression: a 2x2 grid of quads (8 triangles, positions 14-bit, UVs 12-bit) made with Draco's
+/// encoder here (/tmp tool, not part of the engine), stored as base64.
+static void TestGltfDraco() {
+    const std::string b64 = "RFJBQ08CAgEBAAAAGAgBCAAAA/////8CiEABAQAC/wAAAAAAAQAJAwAAAgEDCQIAAQIBAQEADwNVBS+tOgSxiMCA6/8BAAAAAOj/AQD/HwAAAAAA/x8A6P/7fwAAAPD/AYD/HwAAAACA/h8A+P8BAAAAAPD/AYD/v/8HANL/AwAAAADw/wMA/j8AAAAAAP8/AND///8AAADw/wMA/z8AAAAAAP8/APD/AwAAAADw/wMA////DwAAAAAAAP8/AAAAAAAAAAAAAAAAAAAAAABADgEBAQANA1UFJ606BLGIwID3PwAAQP/7PwAAgP/3f/8DgP//PwAAQP//PwAAgP//f//X/wAAAP/v/wAAAP/f//8PAP///wAAAP///wAAAP////8PAAAAAP8PAAAAAAAAAAAAAAAAgD8M";
+    const std::string text = R"({"asset":{"version":"2.0"},"extensionsUsed":["KHR_draco_mesh_compression"],"extensionsRequired":["KHR_draco_mesh_compression"],
+ "scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+ "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,
+   "extensions":{"KHR_draco_mesh_compression":{"bufferView":0,"attributes":{"POSITION":0,"TEXCOORD_0":1}}}}]}],
+ "buffers":[{"byteLength":312,"uri":"data:application/octet-stream;base64,)" + b64 + R"("}],
+ "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":312}],
+ "accessors":[{"componentType":5126,"count":24,"type":"VEC3","min":[0,0,0],"max":[2,2,0]},{"componentType":5126,"count":24,"type":"VEC2"},
+              {"componentType":5123,"count":24,"type":"SCALAR"}]})";
+    gltf::Model m;
+    std::string error;
+    const bool ok = gltf::Load({reinterpret_cast<const std::byte*>(text.data()), text.size()}, [](std::string_view) { return std::optional<ByteBuffer>(); }, m, &error);
+    CHECK(ok && m.warnings.empty());
+    if (!ok) { std::printf("gltf draco: %s\n", error.c_str()); return; }
+    const auto& p = m.meshes[0].primitives[0];
+    float worst = 0;
+    for (std::size_t i = 0; i < p.positions.size() && i < p.uv0.size(); ++i) { // UV = position / 2 by construction
+        worst = std::max({worst, std::fabs(p.uv0[i].x - p.positions[i].x * 0.5f), std::fabs(p.uv0[i].y - p.positions[i].y * 0.5f)});
+    }
+    float area = 0; // the 8 triangles cover the 2x2 square once
+    for (std::size_t t = 0; t + 2 < p.indices.size(); t += 3) {
+        const Vec3 a = p.positions[p.indices[t]], b = p.positions[p.indices[t + 1]], c = p.positions[p.indices[t + 2]];
+        area += 0.5f * std::fabs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
+    }
+    CHECK(p.positions.size() == 24 && p.indices.size() == 24 && worst < 1e-3f && std::fabs(area - 4.0f) < 1e-3f);
+    std::printf("gltf draco: %zu points, %zu triangles, uv error %.5f, area %.4f\n", p.positions.size(), p.indices.size() / 3, worst, area);
+    std::string bad = text; // corrupt stream: an error, not a crash
+    bad.replace(bad.find("base64,") + 30, 12, "AAAAAAAAAAAA");
+    gltf::Model m2;
+    CHECK(!gltf::Load({reinterpret_cast<const std::byte*>(bad.data()), bad.size()}, [](std::string_view) { return std::optional<ByteBuffer>(); }, m2, &error));
+}
+
 static void TestGltf() {
     // Buffer: 3 positions (36 B), 3 u16 indices (6 B + 2 pad), sparse: 1 u16 index (2 B + 2 pad) + 1 vec3 (12 B),
     // animation: 2 times (8 B) + 2 vec3 (24 B), inverse bind: 1 mat4 (64 B).
@@ -356,7 +391,7 @@ static void TestGltf() {
     // Broken files fail with a message instead of crashing.
     for (const char* bad : {"{}", R"({"asset":{"version":"1.0"}})", R"({"asset":{"version":"2.0"},"nodes":[{"children":[0]}]})",
                             R"({"asset":{"version":"2.0"},"nodes":[{"children":[1]},{"children":[0]}]})",
-                            R"({"asset":{"version":"2.0"},"extensionsRequired":["KHR_draco_mesh_compression"]})"}) {
+                            R"({"asset":{"version":"2.0"},"extensionsRequired":["EXT_not_a_real_extension"]})"}) {
         gltf::Model m;
         CHECK(!gltf::Load({reinterpret_cast<const std::byte*>(bad), std::strlen(bad)}, {}, m, &error) && !error.empty());
     }
@@ -1160,6 +1195,7 @@ int main() {
     TestGltf();
     TestGltfExtensions();
     TestGltfMeshopt();
+    TestGltfDraco();
     TestTas();
     TestLinkPath();
     // ECS
