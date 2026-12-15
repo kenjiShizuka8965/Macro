@@ -1,6 +1,6 @@
 {
- "commit": "e477f550ebf79796610e2e76841ef761192028cbc7295a0a884bee83f04245df",
- "finished": "2026-12-15T19:38:42+00:00",
+ "commit": "ddf1a53b0a066a9eb97df3862bc7708949dce8725282ea42760b4dc118ed9970",
+ "finished": "2026-12-15T19:45:06+00:00",
  "host": {
   "cpu": "Apple M5",
   "cpu_flags": [
@@ -38,11 +38,11 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 3.2,
+   "seconds": 9.8,
    "tail": [
     "install",
-    "+- install media_info",
-    "   +- compile exe media_info fast native",
+    "+- install macro_host",
+    "   +- compile exe macro_host fast native",
     "      +- compile lib macro_media fast native",
     "         +- compile lib vendor_basisu fast native 1 errors",
     "vendor/basisu/transcoder/basisu_transcoder_internal.h:2329:12: error: use of undeclared identifier 'FLT_MIN'",
@@ -99,6 +99,6 @@
  "machine": "m5-air",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T19:38:39+00:00",
- "subject": "media: KTX2 textures (Basis Universal ETC1S / UASTC + zstd via the vendored basisu transcoder, Apache-2.0; plain RGBA8 KTX2); THIRD_PARTY.md; tests"
+ "started": "2026-12-15T19:44:56+00:00",
+ "subject": "glTF: EXT/KHR_meshopt_compression (vendored meshoptimizer, MIT), EXT_mesh_gpu_instancing (Node::instances, IRenderer3D::DrawInstanced); buffer view overflow check; tests"
 }
