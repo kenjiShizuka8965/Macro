@@ -4,6 +4,10 @@
 #include "PlatformCodecs.hpp"
 
 #include <algorithm>
+
+#include "Mp4Demux.hpp"
+
+#include <algorithm>
 #include <cstring>
 
 #if defined(__APPLE__)

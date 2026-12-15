@@ -17,6 +17,9 @@ class PosixCodecs final : public IMediaCodecs {
     Lib m_jxl{"libjxl.so.0.11", "libjxl.so.0.10", "libjxl.so.0.9", "libjxl.so.0.8", "libjxl.so.0.7", "libjxl.so", "/opt/homebrew/lib/libjxl.dylib"};
     Lib m_opus{"libopus.so.0", "libopus.so", "/opt/homebrew/lib/libopus.0.dylib", "/usr/local/lib/libopus.0.dylib"};
 
+#include "FfmpegVideo.inc"
+    Ffmpeg m_ffmpeg;
+
     static bool SizeOk(int w, int h) { return w > 0 && h > 0 && w <= 16384 && h <= 16384; }
 
     std::optional<ImageRgba8> Webp(std::span<const std::byte> file, std::string* error) const {
@@ -173,7 +176,11 @@ class PosixCodecs final : public IMediaCodecs {
     }
 
 public:
-    bool Any() const { return m_webp.handle || m_avif.handle || m_jxl.handle || m_opus.handle; }
+    bool Any() const { return m_webp.handle || m_avif.handle || m_jxl.handle || m_opus.handle || m_ffmpeg.Ready(); }
+    std::unique_ptr<IVideoStream> OpenVideo(std::shared_ptr<const ByteBuffer> file, std::string* error) const override {
+        if (!file) { return nullptr; }
+        return FfmpegVideoStream::Open(m_ffmpeg, std::move(file), error);
+    }
 
     std::vector<std::string> ImageFormats() const override {
         std::vector<std::string> f;

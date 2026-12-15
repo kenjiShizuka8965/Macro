@@ -46,6 +46,30 @@ public:
     virtual bool Seek(std::uint64_t frame) = 0;
 };
 
+/// A decoded video frame on the CPU (straight RGBA8; colour matrix and range already applied). The zero-copy GPU
+/// path (NV12 / P010 planes sampled by gfx) comes later behind the same stream (docs/research/HardwareVideo.md).
+struct VideoFrame {
+    int width = 0, height = 0;
+    std::int64_t ptsUs = 0;           ///< presentation time
+    std::vector<std::uint8_t> rgba;
+};
+
+/// A video track decoded as it is read, frames in presentation order. Not thread-safe: one reader at a time.
+class IVideoStream {
+public:
+    virtual ~IVideoStream() = default;
+    virtual int Width() const = 0;
+    virtual int Height() const = 0;
+    virtual std::int64_t DurationUs() const = 0;
+    virtual std::string Codec() const = 0;      ///< "h264", "hevc", "av1", "vp9"
+    virtual std::string Decoder() const = 0;    ///< who decodes it ("ffmpeg (system)", "VideoToolbox", "Media Foundation"...)
+    /// The next frame; false at the end (or on an error: Error()).
+    virtual bool Next(VideoFrame& out) = 0;
+    /// To the sync frame at or before `us`; Next() then continues from there.
+    virtual bool Seek(std::int64_t us) = 0;
+    virtual std::string Error() const { return {}; }
+};
+
 class IMediaCodecs {
 public:
     virtual ~IMediaCodecs() = default;
@@ -77,6 +101,12 @@ public:
     virtual std::unique_ptr<IAudioStream> OpenAudio(std::shared_ptr<const ByteBuffer> file, std::string* error = nullptr) const {
         (void)file;
         if (error) { *error = "this media backend cannot stream audio"; }
+        return nullptr;
+    }
+    /// The first video track of a file (MP4 / MOV; WebM later). The stream keeps `file` alive. Default: unsupported.
+    virtual std::unique_ptr<IVideoStream> OpenVideo(std::shared_ptr<const ByteBuffer> file, std::string* error = nullptr) const {
+        (void)file;
+        if (error) { *error = "this media backend cannot decode video"; }
         return nullptr;
     }
 };

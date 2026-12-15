@@ -363,6 +363,17 @@ public:
         return nullptr;
     }
 
+    std::unique_ptr<IVideoStream> OpenVideo(std::shared_ptr<const ByteBuffer> file, std::string* error) const override {
+        std::string last = "no video decoder on this system";
+        for (const auto& l : m_layers) {
+            std::string why;
+            if (auto v = l->OpenVideo(file, &why)) { return v; }
+            if (why != "this media backend cannot decode video") { last = why; }
+        }
+        if (error) { *error = last; }
+        return nullptr;
+    }
+
     std::optional<ByteBuffer> Decompress(std::span<const std::byte> data, std::string_view container, std::size_t maxSize, std::string* error) const override {
         std::optional<ByteBuffer> out;
         for (const auto& l : m_layers) {

@@ -4,7 +4,7 @@
 //   media_info file.png song.flac clip.mp4 ...
 //   file.png: image 320x240
 //   song.flac: audio 2 ch, 48000 Hz, 1.00 s
-//   clip.mp4: UNSUPPORTED: no video decoder yet
+//   clip.mp4: video h264 320x240, 30 frames, 1.00 s, ffmpeg (system, software)
 //   bad.webp: FAILED: <the decoder's reason>
 //
 // Everything through IMediaCodecs, the engine's one media service: images (the system's decoders, then stb_image),
@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 #include "macro/core/Utf8Path.hpp"
+#include <memory>
+
 #include "macro/media/MediaModule.hpp"
 
 namespace {
@@ -53,7 +55,30 @@ int main(int argc, char** argv) {
         const std::size_t dot = path.find_last_of('.');
         const std::string ext = dot == std::string::npos ? "" : Lower(path.substr(dot + 1));
         if (OneOf(ext, {"mp4", "webm", "mkv", "mov", "avi", "ivf", "m4v", "ts"})) {
-            std::printf("%s: UNSUPPORTED: no video decoder yet\n", path.c_str());
+            // Decodes every frame: checks the decoder end to end and that presentation times only go forward.
+            std::string error;
+            auto file = std::make_shared<macro::ByteBuffer>(reinterpret_cast<const std::byte*>(bytes.data()), reinterpret_cast<const std::byte*>(bytes.data()) + bytes.size());
+            auto video = codecs->OpenVideo(file, &error);
+            if (!video) {
+                std::printf("%s: UNSUPPORTED: %s\n", path.c_str(), error.c_str());
+                continue;
+            }
+            macro::VideoFrame frame;
+            int frames = 0;
+            bool ordered = true;
+            std::int64_t last = -1;
+            double luma = 0;
+            while (frames < 100000 && video->Next(frame)) {
+                ordered = ordered && frame.ptsUs > last, last = frame.ptsUs;
+                if (frames == 0) { for (std::size_t i = 0; i < frame.rgba.size(); i += 4) { luma += frame.rgba[i + 1]; } luma /= double(frame.rgba.size() / 4); }
+                ++frames;
+            }
+            if (frames == 0) {
+                std::printf("%s: FAILED: %s video, no frame decoded (%s)\n", path.c_str(), video->Codec().c_str(), video->Error().c_str());
+                continue;
+            }
+            std::printf("%s: video %s %dx%d, %d frames, %.2f s, %s%s, first frame mean green %.0f\n", path.c_str(), video->Codec().c_str(), frame.width, frame.height, frames,
+                        double(video->DurationUs()) / 1e6, video->Decoder().c_str(), ordered ? "" : ", TIMESTAMPS OUT OF ORDER", luma);
             continue;
         }
         if (OneOf(ext, {"wav", "flac", "mp3", "ogg", "opus", "m4a", "aac", "aiff", "aif", "wma"})) {

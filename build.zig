@@ -224,7 +224,7 @@ pub fn build(b: *std.Build) void {
         basis.root_module.addCSourceFiles(.{ .root = b.path("vendor/basisu"), .files = &.{"transcoder/basisu_transcoder.cpp"}, .flags = std.mem.concat(b.allocator, []const u8, &.{ basis_cpp, &defs }) catch @panic("oom") });
         basis.root_module.addCSourceFiles(.{ .root = b.path("vendor/basisu"), .files = &.{"zstd/zstddeclib.c"}, .flags = &c_flags });
         media.root_module.addIncludePath(b.path("vendor/basisu/transcoder"));
-        media.root_module.addCSourceFiles(.{ .root = b.path("modules/media/src"), .files = &.{ "Ktx2.cpp", "Tiff.cpp" }, .flags = ctx.cpp });
+        media.root_module.addCSourceFiles(.{ .root = b.path("modules/media/src"), .files = &.{ "Ktx2.cpp", "Tiff.cpp", "Mp4Demux.cpp" }, .flags = ctx.cpp });
         media.root_module.linkLibrary(basis);
     }
     // 3D physics is its own module (Box3D): only 3D games / scenes link it.
