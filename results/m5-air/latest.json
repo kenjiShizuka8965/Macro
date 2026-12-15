@@ -1,6 +1,6 @@
 {
- "commit": "24f8346c214a7ed6e0979de0a40c152913446c1263b92fc4db5845e3afdfba96",
- "finished": "2026-12-15T20:34:04+00:00",
+ "commit": "e1e32db331f22bd9dfa27c48f51f963e6e97895aca181b5ac83bce32ee065b3d",
+ "finished": "2026-12-15T20:36:17+00:00",
  "host": {
   "cpu": "Apple M5",
   "cpu_flags": [
@@ -38,7 +38,7 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 11.1,
+   "seconds": 2.6,
    "tail": [
     "#include <random>",
     "         ^",
@@ -55,7 +55,7 @@
     "#include <__random/clamp_to_integral.h>",
     "         ^",
     "error: 1 compilation errors",
-    "failed command: /opt/homebrew/Cellar/zig/0.17.1/bin/zig build-lib -cflags -std=c++20 -Wall -Wextra -Wno-missing-field-initializers -fno-sanitize=undefined -fno-math-errno -D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES -DBASISD_SUPPORT_KTX2_ZSTD=1 -DBASISD_SUPPORT_PVRTC1=0 -DBASISD_SUPPORT_PVRTC2=0 -DBASISD_SUPPORT_ATC=0 -DBASISD_SUPPORT_FXT1=0 -Wno-everything -include modules/media/src/basisu_prefix.h -- vendor/basisu/transcoder/basisu_transcoder.cpp -cflags -std=c17 -fno-sanitize=undefined -- vendor/basisu/zstd/zstddeclib.c -fPIC -Ofast -Mroot -lc++ -lc --cache-dir .zig-cache --global-cache-dir /Users/etlikrep/.cache/zig --build-root . --name vendor_basisu -static --zig-lib-dir /opt/homebrew/Cellar/zig/0.17.1/lib/zig/ --listen=-",
+    "failed command: /opt/homebrew/Cellar/zig/0.17.1/bin/zig build-lib -cflags -std=c++20 -fno-sanitize=undefined -DBASISD_SUPPORT_KTX2_ZSTD=1 -DBASISD_SUPPORT_PVRTC1=0 -DBASISD_SUPPORT_PVRTC2=0 -DBASISD_SUPPORT_ATC=0 -DBASISD_SUPPORT_FXT1=0 -Wno-everything -include modules/media/src/basisu_prefix.h -- vendor/basisu/transcoder/basisu_transcoder.cpp -cflags -std=c17 -fno-sanitize=undefined -- vendor/basisu/zstd/zstddeclib.c -fPIC -Ofast -Mroot -lc++ -lc --cache-dir .zig-cache --global-cache-dir /Users/etlikrep/.cache/zig --build-root . --name vendor_basisu -static --zig-lib-dir /opt/homebrew/Cellar/zig/0.17.1/lib/zig/ --listen=-",
     "",
     "Build Summary: 66/78 steps succeeded (1 failed)",
     "install transitive failure",
@@ -99,6 +99,6 @@
  "machine": "m5-air",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T20:33:53+00:00",
- "subject": "gfx: SMAA 1x (medium preset, vendored MIT lookup textures, passes as gfx kernels) and FXAA console; on 3D views by default (View3D::antiAlias, IRenderer3D::SetAntiAlias); viewer keys A (AA) and V (material variant); test: coverage error along a slant 16.4 -> 9.5, identical on software and Vulkan"
+ "started": "2026-12-15T20:36:14+00:00",
+ "subject": "build: basisu compiled with its own flags (keeps libc++ transitive includes: macOS <random> INFINITY)"
 }
