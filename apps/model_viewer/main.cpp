@@ -1,6 +1,6 @@
 // model_viewer: shows a glTF model with the engine's 3D renderer - orbit camera, sun with shadows, animation.
 //   model_viewer path/to/model.glb [--animation N] [engine options]
-// Mouse: left-drag orbits, wheel zooms. Keys: Space pauses the animation, N next animation, S shadows, F frames the model, A anti-aliasing (SMAA / FXAA / off), V material variant.
+// Mouse: left-drag orbits, wheel zooms. Keys: Space pauses the animation, N next animation, S shadows, F frames the model, A anti-aliasing (SMAA / FXAA / off), V material variant, X particles.
 // M steps through the morph targets (blendshapes): each at weight 1 in turn, name logged; --morph NAME=W sets one
 // (repeatable; e.g. --morph Blink=1). --no-shadows starts with shadows off. --vr: in a headset through OpenXR (Windows: add --renderer gl); --vr-sim: the
 // desktop VR simulator (the window mirrors the left eye).
@@ -145,6 +145,7 @@ private:
             }
             if (m_input->WasKeyPressed(Key::F)) { Frame(bounds); }
             if (m_input->WasKeyPressed(Key::S)) { m_shadows = !m_shadows; }
+            if (m_input->WasKeyPressed(Key::X)) { m_particles = !m_particles; }
             if (m_input->WasKeyPressed(Key::A)) { // anti-aliasing (gfx): SMAA -> FXAA -> off
                 m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
                 if (ctx.log) { ctx.log->Info("Viewer", "anti-aliasing: {}", m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off"); }
@@ -173,6 +174,7 @@ private:
             }
         }
         if (!m_paused) { m_time += t.unscaledDeltaTime; }
+        m_dt = t.unscaledDeltaTime;
         if (model && m_animDemo) {
             AnimDemo(ctx, *model, t.unscaledDeltaTime);
         } else if (model && !model->data.animations.empty()) {
@@ -191,6 +193,14 @@ private:
             m_r3->SetAntiAlias(m_aa);
             m_r3->AddLight(Light3D::Sun({-0.5f, -1.0f, -0.35f}, Color::FromHex(0xFFF4E0FF), 2.5f, m_shadows));
             if (model) { model->Draw(*m_r3, m_animDemo ? world * m_animWorld : world); }
+            if (m_particles) { // X: a spark fountain on top of the model (gfx renderer)
+                ParticleSettings sparks;
+                sparks.maxParticles = 20000, sparks.spawnPerSecond = 6000.0f, sparks.velocity = {0, 4, 0}, sparks.spread = 1.5f;
+                sparks.groundY = bounds.min.y, sparks.lifetimeMin = 1.5f, sparks.lifetimeMax = 3.0f, sparks.sizeStart = 0.02f, sparks.sizeEnd = 0.005f;
+                const float scale = std::max((bounds.max - bounds.min).Length(), 1e-3f);
+                sparks.velocity = sparks.velocity * scale * 0.5f, sparks.spread *= scale * 0.5f, sparks.sizeStart *= scale, sparks.sizeEnd *= scale;
+                m_r3->DrawParticles(1, sparks, world * Mat4::Translation({(bounds.min.x + bounds.max.x) * 0.5f, bounds.max.y, (bounds.min.z + bounds.max.z) * 0.5f}), m_dt);
+            }
             if (m_animDemo) { DrawProps(world); }
             if (m_splats.IsValid()) { m_r3->DrawSplats(m_splats, world * SplatOrientation()); }
             Material3D ground;
@@ -483,6 +493,8 @@ private:
     float m_radius = 1, m_distance = 3, m_floor = 0, m_time = 0;
     bool m_framed = false, m_paused = false, m_shadows = true;
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
+    bool m_particles = false;
+    float m_dt = 0.0f;
     int m_variant = -1;
 };
 

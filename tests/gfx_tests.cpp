@@ -10,6 +10,7 @@
 #include "macro/core/Math3D.hpp"
 #include "macro/gfx/Antialias.hpp"
 #include "macro/gfx/Frame.hpp"
+#include "macro/gfx/Particles.hpp"
 #include "../src/FastMath.hpp"
 #include "../src/Plan.hpp"
 #include "../src/HeapLayout.hpp"
@@ -1661,6 +1662,43 @@ void TestAntialias() {
     }
 }
 
+/// GPU particles: 3 frames of 200 spawns under gravity (semi-implicit Euler: y = -g dt^2 (1 + 2) after two steps),
+/// then drawn as additive quads around the origin.
+void TestParticles() {
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        ParticleSettings s;
+        s.maxParticles = 1000, s.spawnPerSecond = 4000.0f, s.velocity = {0, 0, 0}, s.spread = 0.0f, s.spawnRadius = 0.0f, s.drag = 0.0f;
+        s.sizeStart = s.sizeEnd = 0.05f;
+        ParticleState st;
+        const float dt = 0.05f;
+        ImageData words, picture;
+        for (int frame = 0; frame < 3; ++frame) {
+            FrameBuilder& f = r.BeginFrame();
+            const StorageBuffer b = SimulateParticles(f, st, s, Mat4::Identity(), dt);
+            const StorageBuffer list[] = {b};
+            const Image dump = f.Kernel("dump", {}, list, {2000, 1, Format::RGBA32F}, [](KernelContext& k) { return k.Load(0, IMul(ToInt(k.Pixel().x() - 0.5f), Bits(4))); });
+            const Image canvas = f.Upload("canvas", {64, 64, Format::RGBA32F}, std::vector<float>(64 * 64 * 4, 0.0f));
+            const Mat4 vp = Mat4::Perspective(1.2f, 1.0f, 0.1f, 50.0f) * Mat4::Translation({0, 0, -2});
+            const Image drawn = DrawParticles(f, b, s, canvas, "", vp, {1, 0, 0}, {0, 1, 0});
+            const ReadbackId a = f.Readback(dump), c = f.Readback(drawn);
+            f.Present(drawn);
+            r.EndFrame();
+            if (const ImageData* d = r.Read(a)) { words = *d; }
+            if (const ImageData* d = r.Read(c)) { picture = *d; }
+        }
+        const float g = 9.81f * dt * dt;
+        auto y = [&](int i) { return words.rgba.size() >= 8000 ? words.rgba[std::size_t(i) * 8 + 1] : 99.0f; };
+        auto alive = [&](int i) { return words.rgba.size() >= 8000 && words.rgba[std::size_t(i) * 8 + 3] < words.rgba[std::size_t(i) * 8 + 7]; };
+        const bool kinematics = std::fabs(y(10) + 3 * g) < 1e-4f && std::fabs(y(250) + g) < 1e-4f && std::fabs(y(450)) < 1e-6f && alive(10) && alive(599) && !alive(600);
+        float lit = 0;
+        for (std::size_t i = 0; i < picture.rgba.size(); i += 4) { lit += picture.rgba[i]; }
+        std::printf("particles (%s): y %.4f %.4f %.4f (want %.4f %.4f 0), alive 599 %d / 600 %d, red light %.1f\n", r.BackendName().c_str(), y(10), y(250), y(450), -3 * g, -g,
+                    alive(599) ? 1 : 0, alive(600) ? 1 : 0, lit);
+        CHECK(kinematics && lit > 1.0f);
+    }
+}
+
 void TestLoopWhile() {
     constexpr std::uint32_t T = 300; // threads; thread t runs t % 37 iterations, each storing its index
     for (Backend backend : {Backend::Software, kGpu}) {
@@ -2029,6 +2067,7 @@ void TestFilteredTextures() {
 int main() {
     TestLoopWhile();
     TestAntialias();
+    TestParticles();
     TestFilteredTextures();
     TestRelease();
     TestStorage();

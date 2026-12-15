@@ -4,6 +4,7 @@
 #include "GfxScene3D.hpp"
 
 #include "macro/gfx/Antialias.hpp"
+#include "macro/gfx/Particles.hpp"
 
 #include <algorithm>
 #include <array>
@@ -525,6 +526,17 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &LitVertex(), .varyings = kVaryings,
                         .fragment = &ShadowFragment(), .clear = {SrgbToLinear(view.clear[0]), SrgbToLinear(view.clear[1]), SrgbToLinear(view.clear[2]), view.clear[3]}};
         colour = f.RasterMeshes("3D clear", target, p);
+    }
+    // GPU particles (stepped once per frame, drawn in every view), depth tested against the view, not written.
+    for (const View3D::Particles& pd : view.particles) {
+        ParticleEmitter& em = m_particles[pd.id];
+        if (em.state.name == "particles") { em.state.name = "3D particles " + std::to_string(pd.id); }
+        const gfx::StorageBuffer buffer = em.frame != m_frameCount ? gfx::SimulateParticles(f, em.state, pd.settings, pd.emitter, pd.dt)
+                                                              : f.Storage(em.state.name, std::max<std::uint32_t>(pd.settings.maxParticles, 1u) * 8u);
+        em.frame = m_frameCount;
+        const Mat4& v = view.view;
+        const Vec3 right{v.m[0][0], v.m[1][0], v.m[2][0]}, up{v.m[0][1], v.m[1][1], v.m[2][1]};
+        colour = gfx::DrawParticles(f, buffer, pd.settings, colour, depthName, view.projection * view.view, right, up, true);
     }
     // Post anti-aliasing on the lit view (SMAA by default).
     if (view.antiAlias == View3D::AntiAlias::Smaa) {

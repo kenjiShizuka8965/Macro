@@ -13,6 +13,7 @@
 
 #include "macro/core/render/RenderTypes.hpp"
 #include "macro/gfx/Frame.hpp"
+#include "macro/gfx/Particles.hpp"
 
 namespace macro::gfx3d {
 
@@ -27,7 +28,7 @@ public:
     /// pipeline can draw it as one). `texture` maps material textures to frame images.
     gfx::Image Record(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture);
     /// Call after EndFrame: per-frame vertex arrays (skinned meshes) may be reused.
-    void EndFrame() { m_frameVertices.clear(), m_skinned.clear(); }
+    void EndFrame() { m_frameVertices.clear(), m_skinned.clear(), ++m_frameCount; }
     std::uint32_t Passes() const noexcept { return m_passes; }
 
 private:
@@ -41,11 +42,14 @@ private:
     };
     std::span<const float> Vertices(const Mesh& mesh, const Draw3D& draw, const View3D& view);
     std::unordered_map<std::uint32_t, Mesh> m_meshes;
+    struct ParticleEmitter { gfx::ParticleState state; std::uint64_t frame = ~0ull; };
+    std::unordered_map<std::uint64_t, ParticleEmitter> m_particles; ///< DrawParticles emitters by id
     std::vector<std::vector<float>> m_frameVertices; ///< alive until EndFrame
     struct Skinned { const Mesh* mesh; const Mat4* joints; std::size_t slot; };
     std::vector<Skinned> m_skinned;                  ///< this frame's skinned meshes (shadow + lit pass share one)
     std::vector<Vec3> m_skinPos, m_skinNrm, m_skinTan; ///< scratch: skinned source vertices
-    std::uint64_t m_frame = 0;
+    std::uint64_t m_frame = 0;      ///< (counts recorded views)
+    std::uint64_t m_frameCount = 0; ///< frames (EndFrame): particles step once per frame
     std::unordered_map<std::string, std::unique_ptr<gfx::KernelGraph>> m_litPrograms; ///< lit fragment programs by shape (GfxScene3D.cpp LitProgramKey)
     struct ShadowCache {
         std::uint64_t key = 0, frame = 0;

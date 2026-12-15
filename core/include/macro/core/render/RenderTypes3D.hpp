@@ -5,6 +5,7 @@
 
 #include "macro/core/Math3D.hpp"
 #include "macro/core/PbrExtensions.hpp"
+#include "macro/core/render/ParticleSettings.hpp"
 #include "macro/core/render/RenderIds.hpp"
 
 namespace macro {
@@ -126,6 +127,8 @@ struct View3D {
     /// Post anti-aliasing of the view (gfx renderer): SMAA by default, FXAA for low-end devices, None for pixel art.
     enum class AntiAlias : std::uint8_t { None, Smaa, Fxaa };
     AntiAlias antiAlias = AntiAlias::Smaa;
+    struct Particles { std::uint64_t id; ParticleSettings settings; Mat4 emitter; float dt; };
+    std::vector<Particles> particles; ///< IRenderer3D::DrawParticles (gfx renderer)
     Mat4 shadowViewProjection{};  ///< filled by the front end when a light casts shadows
     float shadowDepthBias = 0.0f; ///< shadows.bias in shadow-map depth units (front end)
     bool hasShadows = false;

@@ -26,6 +26,7 @@ public:
     void SetAmbient(Color sky, Color ground) override;
     void SetShadows(const ShadowSettings& settings) override;
     void SetAntiAlias(View3D::AntiAlias mode) override;
+    void DrawParticles(std::uint64_t id, const ParticleSettings& settings, const Mat4& emitter, float dt) override;
     void AddLight(const Light3D& light) override;
     void Draw(MeshId mesh, const Material3D& material, const Mat4& world, std::span<const Mat4> joints = {}) override;
     void SetLods(MeshId mesh, std::span<const MeshLod> lods) override;
