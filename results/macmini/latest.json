@@ -1,6 +1,6 @@
 {
- "commit": "88eaa1c917fa6f460d440c8d5354b81bd6d740a9c6a4559ac498498fe7d3a23a",
- "finished": "2026-12-15T20:43:03+00:00",
+ "commit": "8e26b6761a7f53be312aba72e9c435406c916aeeee4f58bb40956be39b5d917f",
+ "finished": "2026-12-15T20:47:22+00:00",
  "host": {
   "cpu": "Apple M1",
   "cpu_flags": [
@@ -29,7 +29,7 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 13.4,
+   "seconds": 7.4,
    "tail": [
     "#include <random>",
     "         ^",
@@ -102,6 +102,6 @@
  "machine": "macmini",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T20:42:49+00:00",
- "subject": "gfx: GPU particles (compute ring-buffer spawn + gravity/drag/ground bounce, instanced camera-facing quads reading the storage buffer); IRenderer3D::DrawParticles (gfx scene, stepped once per frame); viewer key X; test: exact semi-implicit Euler on software + Vulkan"
+ "started": "2026-12-15T20:47:14+00:00",
+ "subject": "gfx: small-steps XPBD cloth/hair on the GPU (graph-coloured Gauss-Seidel distance constraints, pins, sphere/capsule/ground collisions, wind drag); test: 12x12 cloth drapes over a sphere, 1.8% stretch, no penetration, backends identical until contact chaos"
 }
