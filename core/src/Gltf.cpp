@@ -375,6 +375,13 @@ struct Loader {
                 continue;
             }
             p.material = jp["material"].Int(-1);
+            for (const Json& mp : jp["extensions"]["KHR_materials_variants"]["mappings"].Items()) {
+                const int mat = mp["material"].Int(-1);
+                if (mat < 0 || mat >= int(doc["materials"].Size())) { Warn("a material variant refers to a missing material"); continue; }
+                for (const Json& v : mp["variants"].Items()) {
+                    if (v.Int(-1) >= 0 && v.Int(-1) < int(doc["extensions"]["KHR_materials_variants"]["variants"].Size())) { p.variants.emplace_back(v.Int(), mat); }
+                }
+            }
             if (p.material >= int(doc["materials"].Size())) { return Fail("bad material index"); }
             for (const Vec3& v : p.positions) { p.bounds.Add(v); }
             mesh.primitives.push_back(std::move(p));
@@ -676,7 +683,8 @@ struct Loader {
         const std::string_view version = asset["version"].String("");
         if (!version.starts_with("2.")) { return Fail("not glTF 2.x (version '" + std::string(version) + "')"); }
         model.generator = asset["generator"].String();
-        static constexpr std::string_view kSupported[] = {"KHR_draco_mesh_compression", "EXT_mesh_gpu_instancing", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
+        for (const Json& v : doc["extensions"]["KHR_materials_variants"]["variants"].Items()) { model.variants.emplace_back(v["name"].String()); }
+        static constexpr std::string_view kSupported[] = {"KHR_materials_variants", "KHR_draco_mesh_compression", "EXT_mesh_gpu_instancing", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
                                                           "KHR_lights_punctual", "KHR_texture_transform",
                                                           "EXT_texture_webp"}; // (WebP: decoded by IMediaCodecs where the system can)
         // Material extensions drawn approximately (the metal-rough base of the material, a warning): a viewer shows

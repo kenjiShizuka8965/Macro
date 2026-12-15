@@ -60,6 +60,19 @@ void DrawNodes(const Model3D& model, IRenderer3D& renderer, const Mat4& world, c
 
 } // namespace
 
+void Model3D::SetVariant(int index) {
+    for (std::size_t m = 0; m < materialOf.size() && m < data.meshes.size(); ++m) {
+        for (std::size_t k = 0; k < materialOf[m].size() && k < data.meshes[m].primitives.size(); ++k) {
+            const gltf::Primitive& p = data.meshes[m].primitives[k];
+            int mat = p.material;
+            for (const auto& [variant, material] : p.variants) {
+                if (variant == index) { mat = material; }
+            }
+            materialOf[m][k] = mat >= 0 && std::size_t(mat) < materials.size() ? mat : -1;
+        }
+    }
+}
+
 void Model3D::Animate(int index, float time, bool loop) {
     if (index < 0 || std::size_t(index) >= data.animations.size()) { return; }
     gltf::Animate(data, data.animations[std::size_t(index)], time, loop);

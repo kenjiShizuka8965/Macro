@@ -225,6 +225,15 @@ static void TestGltfExtensions() {
     CHECK(t.size() == 3 && std::fabs(t[2].x - 2.5f) < 1e-5f && std::fabs(t[2].y) < 1e-5f);
     CHECK(m.lights.size() == 1 && m.lights[0].type == gltf::Light::Type::Spot && m.lights[0].intensity == 20.0f && m.lights[0].outerCone == 0.5f);
     CHECK(m.nodes.size() == 2 && m.nodes[1].light == 0 && m.nodes[0].light == -1);
+    // KHR_materials_variants: a second material picked by variant "red".
+    std::string var = text;
+    var.replace(var.find(R"("material":0}]}])"), 16, R"("material":0,"extensions":{"KHR_materials_variants":{"mappings":[{"material":1,"variants":[0]}]}}}]}])");
+    var.replace(var.find(R"("materials":[)"), 13, R"("materials":[{"name":"red"},)");
+    var.replace(var.find(R"("scene":0)"), 9, R"("scene":0,"extensionsUsed":["KHR_materials_variants"])");
+    var.replace(var.find(R"("extensions":{"KHR_lights_punctual")"), 14, R"("extensions":{"KHR_materials_variants":{"variants":[{"name":"red"}]},)");
+    gltf::Model mv;
+    CHECK(gltf::Load({reinterpret_cast<const std::byte*>(var.data()), var.size()}, [](std::string_view) { return std::optional<ByteBuffer>(ByteBuffer(4)); }, mv, &error));
+    CHECK(mv.variants.size() == 1 && mv.variants[0] == "red" && mv.meshes[0].primitives[0].variants.size() == 1 && mv.meshes[0].primitives[0].variants[0].second == 1);
     std::printf("gltf extensions: texture transform baked, %zu light\n", m.lights.size());
 }
 

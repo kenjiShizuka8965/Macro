@@ -35,6 +35,8 @@ struct Model3D {
     std::vector<std::vector<MorphMesh>> morphs;
     bool isFallback = false;
 
+    /// KHR_materials_variants: draws with the materials of variant `index` (data.variants names them); -1 = defaults.
+    void SetVariant(int index);
     /// Poses the nodes from animation `index` at `time` seconds and updates world matrices.
     void Animate(int index, float time, bool loop = true);
     /// Names of every morph target (blendshape) of the model's meshes, without repeats.

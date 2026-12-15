@@ -45,6 +45,8 @@ struct Primitive {
     std::vector<MorphTarget> targets;
     int material = -1;
     Aabb bounds;
+    /// KHR_materials_variants: (variant, material) pairs; the variant's material replaces `material` when chosen.
+    std::vector<std::pair<int, int>> variants;
 };
 
 struct Mesh {
@@ -164,6 +166,7 @@ struct Model {
     std::vector<Light> lights;           ///< KHR_lights_punctual (placed by nodes' `light`)
     std::vector<Animation> animations;
     std::vector<int> roots;              ///< nodes of the default scene
+    std::vector<std::string> variants;   ///< KHR_materials_variants: names (Model3D::SetVariant picks one)
     std::vector<std::string> warnings;   ///< unsupported features met (the rest still loads)
     std::string generator;
 };

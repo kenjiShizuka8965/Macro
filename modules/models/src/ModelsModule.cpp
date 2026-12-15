@@ -193,7 +193,7 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
                 if (!lods.empty()) { renderer.SetLods(ids.back(), lods); }
             }
             mats.push_back(p.material);
-            p = gltf::Primitive{.bounds = p.bounds}; // on the GPU now: keep only the bounds
+            p = gltf::Primitive{.material = p.material, .bounds = p.bounds, .variants = std::move(p.variants)}; // on the GPU now: keep only these
         }
         out->meshes.push_back(std::move(ids));
         out->morphs.push_back(anyMorph ? std::move(morphs) : std::vector<Model3D::MorphMesh>{});
