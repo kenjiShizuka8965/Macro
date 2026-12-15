@@ -170,6 +170,7 @@ add_library(macro_gfx STATIC
     lib/gfx/src/Crt.cpp
     lib/gfx/src/Antialias.cpp
     lib/gfx/src/Particles.cpp
+    lib/gfx/src/Xpbd.cpp
     lib/gfx/src/SpirvEmitter.cpp
     lib/gfx/src/HeapLayout.cpp
     lib/gfx/src/WgslEmitter.cpp

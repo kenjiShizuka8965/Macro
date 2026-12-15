@@ -11,6 +11,7 @@
 #include "macro/gfx/Antialias.hpp"
 #include "macro/gfx/Frame.hpp"
 #include "macro/gfx/Particles.hpp"
+#include "macro/gfx/Xpbd.hpp"
 #include "../src/FastMath.hpp"
 #include "../src/Plan.hpp"
 #include "../src/HeapLayout.hpp"
@@ -1699,6 +1700,55 @@ void TestParticles() {
     }
 }
 
+/// XPBD cloth: a 12 x 12 sheet pinned at two corners drapes over a sphere for 1.5 s (90 frames, 15 substeps).
+void TestXpbd() {
+    std::vector<float> first;
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        XpbdBody cloth = XpbdBody::Cloth(12, 12, 0.05f);
+        XpbdState st;
+        XpbdSettings set;
+        const XpbdCollider ball{XpbdCollider::Shape::Sphere, {0.275f, -0.3f, 0.3f}, {}, 0.15f};
+        const std::pair<std::uint32_t, Vec3> pins[] = {{0u, cloth.positions[0]}, {11u, cloth.positions[11]}};
+        ImageData words;
+        const auto t0 = std::chrono::steady_clock::now();
+        const int frames = std::getenv("XPBD_FRAMES") ? std::atoi(std::getenv("XPBD_FRAMES")) : 90;
+        for (int frame = 0; frame < frames; ++frame) {
+            FrameBuilder& f = r.BeginFrame();
+            const StorageBuffer b = SimulateXpbd(f, st, cloth, set, 1.0f / 60.0f, pins, std::span(&ball, 1));
+            if (frame == frames - 1) {
+                const StorageBuffer list[] = {b};
+                const Image dump = f.Kernel("dump", {}, list, {144 * 3, 1, Format::RGBA32F}, [](KernelContext& k) { return k.Load(0, IMul(ToInt(k.Pixel().x() - 0.5f), Bits(4))); });
+                const ReadbackId id = f.Readback(dump);
+                f.Present(dump);
+                r.EndFrame();
+                if (const ImageData* d = r.Read(id)) { words = *d; }
+            } else {
+                r.EndFrame();
+            }
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 90.0;
+        CHECK(words.rgba.size() == 144 * 12);
+        if (words.rgba.size() != 144 * 12) { continue; }
+        auto pos = [&](int i) { return Vec3{words.rgba[std::size_t(i) * 12], words.rgba[std::size_t(i) * 12 + 1], words.rgba[std::size_t(i) * 12 + 2]}; };
+        float stretch = 0, inside = 1e9f, lowest = 0;
+        bool finite = true;
+        for (int i = 0; i < 144; ++i) {
+            const Vec3 p = pos(i);
+            finite = finite && std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+            inside = std::min(inside, (p - ball.a).Length() / ball.radius), lowest = std::min(lowest, p.y);
+            if (i % 12 < 11) { stretch = std::max(stretch, (pos(i + 1) - p).Length() / 0.05f - 1.0f); }
+            if (i < 132) { stretch = std::max(stretch, (pos(i + 12) - p).Length() / 0.05f - 1.0f); }
+        }
+        float diff = 0;
+        if (first.empty()) { first = words.rgba; }
+        for (std::size_t i = 0; i < first.size(); ++i) { diff = std::max(diff, std::fabs(first[i] - words.rgba[i])); }
+        std::printf("xpbd cloth (%s): stretch %.1f%%, nearest to the ball %.3f r, lowest y %.3f, corner %.4f, vs software %.4f, %.2f ms/frame\n", r.BackendName().c_str(),
+                    stretch * 100.0f, inside, lowest, (pos(11) - cloth.positions[11]).Length(), diff, ms);
+        CHECK(finite && stretch < 0.1f && inside > 0.97f && lowest < -0.2f && (pos(0) - cloth.positions[0]).Length() < 1e-5f);
+    }
+}
+
 void TestLoopWhile() {
     constexpr std::uint32_t T = 300; // threads; thread t runs t % 37 iterations, each storing its index
     for (Backend backend : {Backend::Software, kGpu}) {
@@ -2068,6 +2118,7 @@ int main() {
     TestLoopWhile();
     TestAntialias();
     TestParticles();
+    TestXpbd();
     TestFilteredTextures();
     TestRelease();
     TestStorage();
