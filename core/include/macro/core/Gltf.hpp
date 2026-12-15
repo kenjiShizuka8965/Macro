@@ -42,6 +42,9 @@ struct Primitive {
     std::vector<std::array<std::uint16_t, 4>> joints;
     std::vector<Vec4> weights;
     std::vector<std::uint32_t> indices;   ///< triangle list (strips / fans are converted); generated when absent
+    /// POINTS, or LINES / LINE_LOOP / LINE_STRIP (as a line list in `indices`); tangents and normals not generated.
+    enum class Topology : std::uint8_t { Triangles, Lines, Points };
+    Topology topology = Topology::Triangles;
     std::vector<MorphTarget> targets;
     int material = -1;
     Aabb bounds;

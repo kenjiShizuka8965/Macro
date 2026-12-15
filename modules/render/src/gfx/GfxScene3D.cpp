@@ -90,16 +90,18 @@ struct PassKey {
     TextureId textures[5]{};
     bool blend = false, doubleSided = false;
     bool mask = false; ///< alpha-tested: only these programs may discard (a discard turns off early depth / hidden-surface removal)
+    gfx::Topology topology = gfx::Topology::Triangles;
     bool operator==(const PassKey& o) const noexcept {
         for (int i = 0; i < 5; ++i) {
             if (!(textures[i] == o.textures[i])) { return false; }
         }
-        return blend == o.blend && doubleSided == o.doubleSided && mask == o.mask;
+        return blend == o.blend && doubleSided == o.doubleSided && mask == o.mask && topology == o.topology;
     }
 };
 
-PassKey KeyOf(const Material3D& m) {
+PassKey KeyOf(const Material3D& m, gfx::Topology topology = gfx::Topology::Triangles) {
     PassKey k;
+    k.topology = topology;
     k.textures[0] = m.baseColorTexture, k.textures[1] = m.metallicRoughnessTexture, k.textures[2] = m.normalTexture;
     k.textures[3] = m.occlusionTexture, k.textures[4] = m.emissiveTexture;
     k.blend = m.alpha == Material3D::Alpha::Blend, k.doubleSided = m.doubleSided, k.mask = m.alpha == Material3D::Alpha::Mask;
@@ -246,9 +248,12 @@ void GfxScene3D::CreateMesh(std::uint32_t id, const MeshData& data) {
     m.vertices.reserve(data.vertices.size() * kVertexFloats);
     for (const Vertex3D& v : data.vertices) { PushVertex(m.vertices, v); }
     m.indices.reserve(data.indices.size());
-    for (std::size_t t = 0; t + 2 < data.indices.size(); t += 3) { // triangles with an index past the vertices are dropped
-        const std::uint32_t a = data.indices[t], b = data.indices[t + 1], c = data.indices[t + 2];
-        if (a < data.vertices.size() && b < data.vertices.size() && c < data.vertices.size()) { m.indices.insert(m.indices.end(), {a, b, c}); }
+    m.topology = data.topology == MeshData::Topology::Lines ? gfx::Topology::Lines : data.topology == MeshData::Topology::Points ? gfx::Topology::Points : gfx::Topology::Triangles;
+    const std::size_t per = m.topology == gfx::Topology::Triangles ? 3 : m.topology == gfx::Topology::Lines ? 2 : 1;
+    for (std::size_t t = 0; t + per <= data.indices.size(); t += per) { // primitives with an index past the vertices are dropped
+        bool ok = true;
+        for (std::size_t c = 0; c < per; ++c) { ok = ok && data.indices[t + c] < data.vertices.size(); }
+        if (ok) { m.indices.insert(m.indices.end(), data.indices.begin() + std::ptrdiff_t(t), data.indices.begin() + std::ptrdiff_t(t + per)); }
     }
     if (m.skinned) { m.source = data.vertices; }
     auto& slot = m_meshes[id];
@@ -312,6 +317,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     ++m_frame;
     m_passes = 0;
     const gfx::ImageDesc target{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), gfx::Format::RGBA16F};
+    auto topologyOf = [&](const Draw3D& d) {
+        const auto it = m_meshes.find(d.mesh.value);
+        return it == m_meshes.end() ? gfx::Topology::Triangles : it->second.topology;
+    };
+    auto unlitDraw = [&](const Draw3D& d) { return topologyOf(d) != gfx::Topology::Triangles; };
     // Draw records (shared by the shadow and lit passes).
     auto record = [&](const Draw3D& d) {
         std::array<float, kRecordFloats> r{};
@@ -322,7 +332,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         const Material3D& m = d.material;
         r[48] = SrgbToLinear(m.baseColor.r), r[49] = SrgbToLinear(m.baseColor.g), r[50] = SrgbToLinear(m.baseColor.b), r[51] = m.baseColor.a;
         r[52] = m.metallic, r[53] = m.roughness, r[54] = m.normalScale, r[55] = m.occlusionStrength;
-        r[56] = m.emissive.x, r[57] = m.emissive.y, r[58] = m.emissive.z, r[59] = m.unlit ? 1.0f : 0.0f;
+        r[56] = m.emissive.x, r[57] = m.emissive.y, r[58] = m.emissive.z, r[59] = m.unlit || unlitDraw(d) ? 1.0f : 0.0f; // (lines / points: unlit)
         r[60] = m.alphaCutoff, r[61] = m.alpha == Material3D::Alpha::Mask ? 1.0f : 0.0f;
         return r;
     };
@@ -341,7 +351,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         bool dynamic = false;
         for (const Draw3D& d : view.shadowCasters) {
             const auto it = m_meshes.find(d.mesh.value);
-            if (it == m_meshes.end()) { continue; }
+            if (it == m_meshes.end() || it->second.topology != gfx::Topology::Triangles) { continue; } // (lines / points cast none)
             records.push_back(record(d));
             const auto& r = records.back();
             const std::span<const float> v = Vertices(it->second, d, view);
@@ -397,10 +407,10 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     std::size_t i = 0;
     const std::string depthName = "3D depth " + std::to_string(view.target.value);
     while (i < view.draws.size()) {
-        const PassKey key = KeyOf(view.draws[i].material);
+        const PassKey key = KeyOf(view.draws[i].material, topologyOf(view.draws[i]));
         std::vector<gfx::MeshDraw> draws;
         std::size_t j = i;
-        for (; j < view.draws.size() && KeyOf(view.draws[j].material) == key; ++j) {
+        for (; j < view.draws.size() && KeyOf(view.draws[j].material, topologyOf(view.draws[j])) == key; ++j) {
             const Draw3D& d = view.draws[j];
             const auto it = m_meshes.find(d.mesh.value);
             if (it == m_meshes.end()) { continue; }
@@ -444,6 +454,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         p.clearDepth = !colour.IsValid();
         p.depthWrite = !key.blend;
         p.cull = key.doubleSided ? gfx::Cull::None : gfx::Cull::Front; // y is flipped: front faces wind clockwise
+        p.topology = key.topology;
         colour = f.RasterMeshes("3D lit", target, p);
         ++m_passes;
         i = j;

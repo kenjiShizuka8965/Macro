@@ -308,7 +308,6 @@ struct Loader {
     bool Primitives(const Json& jm, Mesh& mesh) {
         for (const Json& jp : jm["primitives"].Items()) {
             const int mode = jp["mode"].Int(4);
-            if (mode < 4) { Warn("points and lines are skipped (mode " + std::to_string(mode) + ")"); continue; }
             decodedAccessors.clear();
             if (const Json& dr = jp["extensions"]["KHR_draco_mesh_compression"]; !dr.IsNull() && !Draco(jp, dr)) { return false; }
             Primitive p;
@@ -360,7 +359,16 @@ struct Loader {
                 indices.resize(n);
                 for (std::size_t i = 0; i < n; ++i) { indices[i] = std::uint32_t(i); }
             }
-            if (mode == 4) {
+            if (mode == 0) { // points
+                p.topology = Primitive::Topology::Points, p.indices = std::move(indices);
+            } else if (mode == 1) { // lines
+                p.topology = Primitive::Topology::Lines, p.indices = std::move(indices);
+                p.indices.resize(p.indices.size() / 2 * 2);
+            } else if (mode == 2 || mode == 3) { // line loop / strip: as a line list
+                p.topology = Primitive::Topology::Lines;
+                for (std::size_t i = 1; i < indices.size(); ++i) { p.indices.insert(p.indices.end(), {indices[i - 1], indices[i]}); }
+                if (mode == 2 && indices.size() > 2) { p.indices.insert(p.indices.end(), {indices.back(), indices.front()}); }
+            } else if (mode == 4) {
                 p.indices = std::move(indices);
                 p.indices.resize(p.indices.size() / 3 * 3);
             } else if (mode == 5) { // strip: alternate winding

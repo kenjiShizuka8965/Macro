@@ -40,7 +40,7 @@ enum : std::uint32_t {
 enum : std::uint32_t {
     CapShader = 1, AddressingLogical = 0, MemoryGlsl450 = 1, ModelVertex = 0, ModelFragment = 4, ModelGLCompute = 5, ModeLocalSize = 17,
     ModeOriginUpperLeft = 7, DecArrayStride = 6, DecBlock = 2, DecBuiltIn = 11, DecLocation = 30, DecBinding = 33, DecDescriptorSet = 34,
-    DecOffset = 35, BuiltInPosition = 0, BuiltInVertexIndex = 42, BuiltInInstanceIndex = 43, BuiltInFragCoord = 15, BuiltInGlobalInvocationId = 28, ScInput = 1,
+    DecOffset = 35, BuiltInPosition = 0, BuiltInPointSize = 1, BuiltInVertexIndex = 42, BuiltInInstanceIndex = 43, BuiltInFragCoord = 15, BuiltInGlobalInvocationId = 28, ScInput = 1,
     ScOutput = 3, ScFunction = 7, ScUniformConstant = 0, CapSampledImageArrayDynamicIndexing = 29, ImageOperandsLod = 2, ImageOperandsGrad = 4, ScPushConstant = 9, ScStorageBuffer = 12, DecNonWritable = 24,
 };
 
@@ -154,6 +154,12 @@ public:
             Emit(m.annotations, OpDecorate, {m_vertexIndex, DecBuiltIn, BuiltInVertexIndex});
             Emit(m.annotations, OpDecorate, {m_position, DecBuiltIn, BuiltInPosition});
             interface.push_back(m_vertexIndex), interface.push_back(m_position);
+            if (m_points) { // Topology::Points: Vulkan needs the size written (1 pixel)
+                m_pointSize = m.Id();
+                Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {ScOutput, tFloat}), m_pointSize, ScOutput});
+                Emit(m.annotations, OpDecorate, {m_pointSize, DecBuiltIn, BuiltInPointSize});
+                interface.push_back(m_pointSize);
+            }
             if (m_mesh) { // the draw's record comes from the instance index (firstInstance = draw number)
                 m_instanceIndex = m.Id();
                 Emit(m.globals, OpVariable, {tPtrInInt, m_instanceIndex, ScInput});
@@ -375,6 +381,7 @@ public:
         }
         if (m_vertex && m_mesh) { // already clip space (depth 0..1, as Vulkan)
             Emit(m.code, OpStore, {m_position, m_values[m_graph.outputs.at(0)]});
+            if (m_pointSize) { Emit(m.code, OpStore, {m_pointSize, F(1.0f)}); }
             for (std::uint32_t i = 0; i < m_varyingCount && i + 1 < m_graph.outputs.size(); ++i) {
                 Emit(m.code, OpStore, {m_varyingVars[i], m_values[m_graph.outputs[i + 1]]});
             }
@@ -710,6 +717,7 @@ private:
     std::span<const Format> m_inputs;
     Format m_output;
 public:
+    bool m_points = false;       ///< vertex stage of a Topology::Points pass (writes PointSize)
     std::uint32_t m_storage = 0; ///< the last m_storage inputs are storage buffers
     bool m_compute = false;      ///< no image output
     std::uint32_t m_native = 0;  ///< bit i: input i is a native texture (set 1)
@@ -717,7 +725,7 @@ public:
 private:
     bool m_fragment = false, m_vertex = false;
     std::uint32_t m_vertexIndex = 0, m_position = 0, m_record = 0, m_cornerX = 0, m_cornerY = 0;
-    std::uint32_t m_instanceIndex = 0, m_attributes = 0, m_instanceIdF = 0;
+    std::uint32_t m_instanceIndex = 0, m_attributes = 0, m_instanceIdF = 0, m_pointSize = 0;
     bool m_mesh = false;
     std::uint32_t m_varyingCount = 0, m_fragCoord = 0, m_colourOut = 0, m_fx = 0, m_fy = 0;
     std::vector<std::uint32_t> m_varyingVars, m_varyingValues;
@@ -804,12 +812,18 @@ std::vector<std::uint32_t> RasterVertex(std::uint32_t varyings) {
 } // namespace
 
 RasterSpirv EmitRasterSpirv(const KernelGraph& program, std::span<const Format> textureFormats, std::uint32_t varyings,
-                            const KernelGraph* vertexProgram, bool mesh, std::uint32_t native, std::uint32_t storage) {
+                            const KernelGraph* vertexProgram, bool mesh, std::uint32_t native, std::uint32_t storage, bool points) {
     KernelEmitter fe(program, textureFormats, Format::RGBA32F, true, varyings);
     fe.m_native = native, fe.m_storage = storage;
     KernelSpirv fragment = fe.Run();
-    std::vector<std::uint32_t> vertex =
-        vertexProgram ? KernelEmitter::Vertex(*vertexProgram, varyings, mesh, textureFormats, storage).Run().words : RasterVertex(varyings);
+    std::vector<std::uint32_t> vertex;
+    if (vertexProgram) {
+        KernelEmitter ve = KernelEmitter::Vertex(*vertexProgram, varyings, mesh, textureFormats, storage);
+        ve.m_points = points;
+        vertex = ve.Run().words;
+    } else {
+        vertex = RasterVertex(varyings);
+    }
     return {std::move(vertex), std::move(fragment.words), std::move(fragment.uniforms)};
 }
 

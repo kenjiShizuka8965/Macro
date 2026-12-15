@@ -23,8 +23,11 @@ static_assert(sizeof(Vertex3D) == 64, "Vertex3D is a GPU layout");
 
 struct MeshData {
     std::vector<Vertex3D> vertices;
-    std::vector<std::uint32_t> indices; ///< triangle list, counter-clockwise front faces
+    std::vector<std::uint32_t> indices; ///< triangle list, counter-clockwise front faces (or lines / points, below)
     bool skinned = false;               ///< joints / weights are used (the vertex shader skins)
+    /// What the indices make: triangles, line segments (2 each) or points; lines and points are 1 pixel wide, unlit.
+    enum class Topology : std::uint8_t { Triangles, Lines, Points };
+    Topology topology = Topology::Triangles;
     Aabb bounds;                        ///< filled by FinishMesh if empty
 };
 

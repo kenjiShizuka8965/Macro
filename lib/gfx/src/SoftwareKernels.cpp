@@ -866,7 +866,7 @@ void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::v
     static constexpr float kNear[4] = {0, 0, 1, 0}, kFar[4] = {0, 0, -1, 1}; // z >= 0, z <= w
     for (std::size_t di = 0; di < node.draws.size(); ++di) {
         const MeshDraw& d = node.draws[di];
-        if (d.vertexCount < 3) { continue; }
+        if (d.vertexCount == 0) { continue; }
         const float* record = node.instanceFloats ? node.vertexData.data() + di * node.instanceFloats : nullptr;
         // Indexed: every vertex once, then the triangles pick theirs; otherwise the range as listed.
         const bool indexed = !d.indices.empty();
@@ -881,6 +881,63 @@ void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::v
         vs.instanceId = float(copy);
         EvaluateVertices(node.vertexProgram, record, nullptr, int(evaluated), outs.data(), vs,
                          d.vertices.data() + (indexed ? 0 : std::size_t(d.firstVertex) * node.vertexFloats), node.vertexFloats);
+        if (node.topology != Topology::Triangles) { // lines / points: 1-pixel-wide quads in screen space, never culled
+            const std::uint32_t per = node.topology == Topology::Lines ? 2u : 1u;
+            std::vector<float> ends(std::size_t(2 * clipStride)), scr(std::size_t(2 * stride));
+            for (std::uint32_t t = 0; t + per <= d.vertexCount; t += per) {
+                bool valid = true;
+                for (std::uint32_t c = 0; c < per; ++c) {
+                    const std::uint32_t v = indexed ? d.indices[d.firstVertex + t + c] : t + c;
+                    if (v >= evaluated) { valid = false; break; }
+                    const std::array<float, 4>* o = outs.data() + std::size_t(v) * nOut;
+                    float* e = &ends[std::size_t(c) * std::size_t(clipStride)];
+                    for (int k = 0; k < 4; ++k) { e[k] = nOut ? o[0][std::size_t(k)] : 0.0f; }
+                    for (int i = 0; i < V; ++i) {
+                        for (int k = 0; k < 4; ++k) { e[4 + 4 * i + k] = std::size_t(i) + 1 < nOut ? o[i + 1][std::size_t(k)] : 0.0f; }
+                    }
+                }
+                if (!valid) { continue; }
+                // Clip to the near (z >= 0) and far (z <= w) planes: points outside are dropped, lines are cut.
+                bool keep = true;
+                for (int plane = 0; plane < 2 && keep; ++plane) {
+                    auto dist = [&](const float* v) { return plane == 0 ? v[2] : v[3] - v[2]; };
+                    const float d0 = dist(&ends[0]), d1 = per == 2 ? dist(&ends[std::size_t(clipStride)]) : d0;
+                    if (d0 < 0 && d1 < 0) { keep = false; break; }
+                    if (per == 2 && (d0 < 0) != (d1 < 0)) {
+                        float* out = d0 < 0 ? &ends[0] : &ends[std::size_t(clipStride)];
+                        const float* a = &ends[0];
+                        const float* b = &ends[std::size_t(clipStride)];
+                        const float f = d0 / (d0 - d1);
+                        for (int k = 0; k < clipStride; ++k) { out[k] = a[k] + (b[k] - a[k]) * f; }
+                    }
+                }
+                if (!keep) { continue; }
+                for (std::uint32_t c = 0; c < per; ++c) { // project (as the triangles below)
+                    const float* v = &ends[std::size_t(c) * std::size_t(clipStride)];
+                    float* o = &scr[std::size_t(c) * std::size_t(stride)];
+                    const float invW = 1.0f / std::max(v[3], 1e-20f);
+                    o[0] = (v[0] * invW * 0.5f + 0.5f) * float(W), o[1] = (v[1] * invW * 0.5f + 0.5f) * float(H), o[2] = v[2] * invW, o[3] = invW;
+                    for (int k = 0; k < 4 * V; ++k) { o[4 + k] = v[4 + k] * invW; }
+                }
+                const float* s0 = &scr[0];
+                const float* s1 = per == 2 ? &scr[std::size_t(stride)] : s0;
+                float nx = 0.5f, ny = 0.0f, tx = 0.0f, ty = 0.5f; // points: a pixel-sized square
+                if (per == 2) {
+                    const float dx = s1[0] - s0[0], dy = s1[1] - s0[1], len = std::sqrt(dx * dx + dy * dy);
+                    if (len < 1e-6f) { continue; }
+                    nx = -dy / len * 0.5f, ny = dx / len * 0.5f, tx = 0.0f, ty = 0.0f;
+                }
+                auto corner = [&](const float* src, float ox, float oy) {
+                    screen.insert(screen.end(), src, src + stride);
+                    screen[screen.size() - std::size_t(stride)] += ox, screen[screen.size() - std::size_t(stride) + 1] += oy;
+                };
+                // a = s0 - n - t, b = s1 - n + t, c = s1 + n + t, d = s0 + n - t: triangles a b c, a c d
+                const float ax = -nx - tx, ay = -ny - ty, bx = -nx + tx, by = -ny + ty, cx = nx + tx, cy = ny + ty, dx = nx - tx, dy = ny - ty;
+                corner(s0, ax, ay), corner(s1, bx, by), corner(s1, cx, cy);
+                corner(s0, ax, ay), corner(s1, cx, cy), corner(s0, dx, dy);
+            }
+            continue;
+        }
         for (std::uint32_t t = 0; t + 2 < d.vertexCount; t += 3) {
             poly.clear();
             bool valid = true;

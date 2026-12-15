@@ -162,7 +162,8 @@ const MacroWebGpu = (() => {
             layout: device.createPipelineLayout({ bindGroupLayouts: [layoutRO] }),
             vertex: { module, entryPoint: "vs" },
             fragment: { module, entryPoint: "fs", targets: [{ format: targetFormat, blend: blendState }] },
-            primitive: (mesh & 16) ? { topology: "triangle-list", frontFace: "cw", cullMode: ["none", "back", "front"][mesh & 3] }
+            primitive: (mesh & 16) ? { topology: ["triangle-list", "line-list", "point-list"][(mesh >> 5) & 3], frontFace: "cw",
+                                       cullMode: ((mesh >> 5) & 3) ? "none" : ["none", "back", "front"][mesh & 3] }
                                    : { topology: "triangle-list", cullMode: "none" },
             depthStencil: (mesh & 16) ? { format: "depth32float", depthWriteEnabled: (mesh & 8) !== 0, depthCompare: (mesh & 4) ? "less" : "always" } : undefined,
           });
@@ -296,7 +297,7 @@ const MacroWebGpu = (() => {
               let indexBound = false;
               for (let d = 0; d < drawCount; d++) {
                 const first = cmd[i + 15 + d * 4], count = cmd[i + 16 + d * 4], index = cmd[i + 17 + d * 4], copies = cmd[i + 18 + d * 4];
-                if (count < 3 || copies === 0) continue;
+                if (count === 0 || copies === 0) continue;
                 // instance index = draw << 16 | copy (the shader splits it: record, InstanceIndex)
                 if (index !== 0xffffffff) { // indexed: index words in the heap, `first` the base vertex
                   if (!indexBound) { rp.setIndexBuffer(heap, "uint32"); indexBound = true; }

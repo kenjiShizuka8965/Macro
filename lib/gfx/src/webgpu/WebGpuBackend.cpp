@@ -310,8 +310,9 @@ private:
         std::vector<Format> textures;
         std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(targetFormat) << 56) ^ (std::uint64_t(blend) << 40) ^ (std::uint64_t(node.varyings) << 48);
         if (node.instanced || node.mesh) { key ^= node.vertexProgram.Hash() * 0xff51afd7ed558ccdull; } // the vertex stage is part of the pipeline
-        // mesh state for the JS side: bit 4 mesh, bits 0-1 cull (0 none, 1 back, 2 front), bit 2 depth test, bit 3 depth write
-        const int mesh = node.mesh ? 16 | int(node.cull) | (node.depthTest ? 4 : 0) | (node.depthWrite ? 8 : 0) : 0;
+        // mesh state for the JS side: bit 4 mesh, bits 0-1 cull (0 none, 1 back, 2 front), bit 2 depth test, bit 3 depth write,
+        // bits 5-6 topology (0 triangles, 1 lines, 2 points)
+        const int mesh = node.mesh ? 16 | int(node.cull) | (node.depthTest ? 4 : 0) | (node.depthWrite ? 8 : 0) | (int(node.topology) << 5) : 0;
         key ^= std::uint64_t(mesh) << 32;
         for (std::size_t i = 0; i < s.inputs.size() - (node.hasBase ? 1 : 0); ++i) {
             textures.push_back(plan.buffers[s.inputs[i]].format);

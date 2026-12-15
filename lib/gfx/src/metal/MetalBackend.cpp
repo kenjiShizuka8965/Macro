@@ -381,16 +381,18 @@ private:
                             Send<void, NSUInteger>(e, "setCullMode:", node.cull == Cull::None ? kCullNone : node.cull == Cull::Back ? kCullBack : kCullFront);
                             Send<void, NSUInteger>(e, "setFrontFacingWinding:", kWindingClockwise);
                             bindHeap(e, {layout.Root(i)});
+                            // MTLPrimitiveType: point 0, line 1, triangle 3
+                            const NSUInteger prim = node.topology == Topology::Triangles ? kTriangle : node.topology == Topology::Lines ? 1 : 0;
                             for (std::size_t d = 0; d < node.draws.size(); ++d) {
                                 const NSUInteger count = node.draws[d].vertexCount;
-                                if (count < 3) { continue; }
+                                if (count == 0 || node.draws[d].instances == 0) { continue; }
                                 if (layout.meshIndex[i][d] != ~0u) { // indexed: the heap is the index buffer (MTLIndexTypeUInt32 = 1)
                                     Send<void, NSUInteger, NSUInteger, NSUInteger, id, NSUInteger, NSUInteger, long, NSUInteger>(
-                                        e, "drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:baseVertex:baseInstance:", kTriangle, count, 1,
+                                        e, "drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:baseVertex:baseInstance:", prim, count, 1,
                                         m_heap, NSUInteger(layout.meshIndex[i][d]) * 4, NSUInteger(node.draws[d].instances), long(layout.meshFirst[i][d]), NSUInteger(d) << 16);
                                 } else {
                                     Send<void, NSUInteger, NSUInteger, NSUInteger, NSUInteger, NSUInteger>(
-                                        e, "drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:", kTriangle, NSUInteger(layout.meshFirst[i][d]), count,
+                                        e, "drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:", prim, NSUInteger(layout.meshFirst[i][d]), count,
                                         NSUInteger(node.draws[d].instances), NSUInteger(d) << 16); // (instance = draw << 16 | copy)
                                 }
                             }
@@ -805,7 +807,7 @@ private:
         std::vector<Format> textures;
         std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(targetFormat) << 56) ^ (std::uint64_t(blend) << 40) ^ (std::uint64_t(node.varyings) << 48);
         if (node.instanced || node.mesh) { key ^= node.vertexProgram.Hash() * 0xff51afd7ed558ccdull; } // the vertex stage is part of the pipeline
-        if (node.mesh) { key ^= 0x5bd1e995ull << 20; } // cull and depth state are set on the encoder
+        if (node.mesh) { key ^= (0x5bd1e995ull << 20) ^ (std::uint64_t(node.topology) << 9); } // cull and depth state are set on the encoder
         for (std::size_t i = 0; i < s.inputs.size() - (node.hasBase ? 1 : 0); ++i) {
             textures.push_back(plan.buffers[s.inputs[i]].format);
             key = key * 31 + std::uint64_t(textures.back()) + 1;
@@ -813,7 +815,8 @@ private:
         key = (key * 31 + native) * 31 + s.storage;
         id& p = m_programs[key];
         if (!p) {
-            p = RenderPipeline(EmitRasterMsl(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh, native, s.storage),
+            p = RenderPipeline(EmitRasterMsl(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh, native, s.storage,
+                                             node.mesh && node.topology == Topology::Points),
                                PixelFormat(targetFormat), blend, node.mesh);
         }
         return p;

@@ -427,8 +427,18 @@ std::string EmitKernelMsl(const KernelGraph& graph, std::span<const Format> inpu
     return Emit(graph, inputs, output, false, 0, nullptr, false, storage, compute, native);
 }
 std::string EmitRasterMsl(const KernelGraph& program, std::span<const Format> textures, std::uint32_t varyings, const KernelGraph* vertexProgram, bool mesh,
-                          std::uint32_t native, std::uint32_t storage) {
-    return Emit(program, textures, Format::RGBA32F, true, varyings, vertexProgram, mesh, storage, false, native);
+                          std::uint32_t native, std::uint32_t storage, bool points) {
+    std::string s = Emit(program, textures, Format::RGBA32F, true, varyings, vertexProgram, mesh, storage, false, native);
+    if (points && mesh) { // Topology::Points: the vertex stage returns VOut plus [[point_size]] (the fragment's VOut matches by name)
+        std::string p = "struct VOutP {\n    float4 position [[position]];\n    float ps [[point_size]];\n";
+        for (std::uint32_t i = 0; i < varyings; ++i) { p += "    float4 v" + std::to_string(i) + ";\n"; }
+        p += "};\n\n";
+        const std::size_t at = s.find("vertex VOut vs(");
+        if (at != std::string::npos) { s.replace(at, 15, p + "vertex VOutP vs("); }
+        const std::size_t o = s.find("    VOut o;\n", at);
+        if (o != std::string::npos) { s.replace(o, 12, "    VOutP o;\n    o.ps = 1.0f;\n"); }
+    }
+    return s;
 }
 
 // ---------------------------------------------------------------------------------------------- fixed shaders

@@ -249,6 +249,15 @@ static void TestGltfExtensions() {
             CHECK(std::fabs(ma.lights[0].intensity - 0.5f) < 1e-5f && std::fabs(ma.materials[0].roughness - 0.5f) < 1e-5f);
         }
     }
+    // Line strips become line lists (mode 3: 3 points -> 2 segments).
+    {
+        std::string ln = text;
+        ln.replace(ln.find(R"("material":0})"), 13, R"("material":0,"mode":3})");
+        gltf::Model ml;
+        CHECK(gltf::Load({reinterpret_cast<const std::byte*>(ln.data()), ln.size()}, [](std::string_view) { return std::optional<ByteBuffer>(ByteBuffer(4)); }, ml, &error));
+        CHECK(!ml.meshes.empty() && ml.meshes[0].primitives.size() == 1 && ml.meshes[0].primitives[0].topology == gltf::Primitive::Topology::Lines &&
+              ml.meshes[0].primitives[0].indices == std::vector<std::uint32_t>({0, 1, 1, 2}));
+    }
     std::printf("gltf extensions: texture transform baked, %zu light\n", m.lights.size());
 }
 

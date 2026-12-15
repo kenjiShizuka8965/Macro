@@ -296,6 +296,7 @@ void GLScene3D::CreateMesh(std::uint32_t id, const MeshData& data) {
     for (GLuint a = 0; a < 7; ++a) { EnableVertexAttribArray(a); }
     BindVertexArray(0);
     m.indices = GLsizei(data.indices.size());
+    m.mode = data.topology == MeshData::Topology::Lines ? LINES_ : data.topology == MeshData::Topology::Points ? POINTS_ : TRIANGLES;
     m.vertexCount = data.vertices.size();
     m_meshes[id] = m;
 }
@@ -398,7 +399,7 @@ void GLScene3D::DrawMesh(const Program& p, const Draw3D& d, const View3D& view, 
         else { Disable(BLEND), DepthMask(1); }
     }
     BindVertexArray(it->second.vao);
-    DrawElements(TRIANGLES, it->second.indices, UNSIGNED_INT, nullptr);
+    DrawElements(it->second.mode, it->second.indices, UNSIGNED_INT, nullptr);
     ++m_drawCalls;
 }
 

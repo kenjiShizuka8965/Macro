@@ -95,6 +95,9 @@ struct StorageBuffer {
 
 /// Which triangles a mesh pass skips: Back = clockwise on screen (counter-clockwise faces are the front).
 enum class Cull : std::uint8_t { None, Back, Front };
+/// What a mesh pass's vertices (or indices) make: triangles (3 each), lines (2 each, 1 pixel wide) or points (1
+/// pixel each). Lines and points are never culled.
+enum class Topology : std::uint8_t { Triangles, Lines, Points };
 
 /// One mesh draw in a mesh pass: vertices from a mesh the caller keeps (persistent: a GPU backend uploads it once per
 /// `key` and `version`, the software backend reads it in place - keep it valid until EndFrame), and the draw's own
@@ -142,6 +145,7 @@ struct MeshPass {
     std::string_view depth;
     bool clearDepth = true, depthTest = true, depthWrite = true;
     Cull cull = Cull::Back;
+    Topology topology = Topology::Triangles;
 };
 
 
@@ -188,6 +192,7 @@ struct FrameNode {
     std::string depthName;
     bool clearDepth = true, depthTest = true, depthWrite = true;
     Cull cull = Cull::Back;
+    Topology topology = Topology::Triangles; ///< mesh passes
     std::array<float, 4> clear{0, 0, 0, 0};
     /// Raster: only pixels with x0 <= x < x1, y0 <= y < y1 (target pixels, like the vertex positions) are drawn;
     /// x1 <= x0 = no limit. Set with FrameBuilder::SetScissor.

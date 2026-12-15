@@ -840,7 +840,7 @@ VkPipeline VulkanBackend::ProgramPipeline(const Step& s, const Plan& plan, const
     std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(s.desc.format) * 0x9e3779b97f4a7c15ull) ^ (std::uint64_t(node.blend) << 40) ^
                         (std::uint64_t(node.varyings) << 48);
     if (node.instanced || node.mesh) { key ^= node.vertexProgram.Hash() * 0xff51afd7ed558ccdull; } // the vertex stage is part of the pipeline
-    if (node.mesh) { key ^= (0x5bd1e995ull << 20) ^ (std::uint64_t(node.cull) << 4) ^ (std::uint64_t(node.depthTest) << 6) ^ (std::uint64_t(node.depthWrite) << 7); }
+    if (node.mesh) { key ^= (0x5bd1e995ull << 20) ^ (std::uint64_t(node.cull) << 4) ^ (std::uint64_t(node.depthTest) << 6) ^ (std::uint64_t(node.depthWrite) << 7) ^ (std::uint64_t(node.topology) << 9); }
     const std::size_t inputs = s.inputs.size() - (node.hasBase ? 1 : 0);
     for (std::size_t i = 0; i < inputs; ++i) { key = key * 31 + std::uint64_t(plan.buffers[s.inputs[i]].format) + 1; }
     key = (key * 31 + native) * 31 + s.storage;
@@ -848,7 +848,7 @@ VkPipeline VulkanBackend::ProgramPipeline(const Step& s, const Plan& plan, const
     std::vector<Format> textures;
     for (std::size_t i = 0; i < inputs; ++i) { textures.push_back(plan.buffers[s.inputs[i]].format); }
     const RasterSpirv spirv = EmitRasterSpirv(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh, native,
-                                              s.storage);
+                                              s.storage, node.mesh && node.topology == Topology::Points);
     auto module = [&](const std::vector<std::uint32_t>& words) {
         VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         info.codeSize = words.size() * 4;
@@ -870,13 +870,15 @@ VkPipeline VulkanBackend::GraphicsPipeline(VkShaderModule vs, VkShaderModule fs,
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr}};
     VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO}; // pulled from the heap
     VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    assembly.topology = !mesh || mesh->topology == Topology::Triangles ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+                        : mesh->topology == Topology::Lines        ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST
+                                                                   : VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
     VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     viewport.viewportCount = 1;
     viewport.scissorCount = 1;
     VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     raster.polygonMode = VK_POLYGON_MODE_FILL;
-    raster.cullMode = !mesh || mesh->cull == Cull::None ? VK_CULL_MODE_NONE : mesh->cull == Cull::Back ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_FRONT_BIT;
+    raster.cullMode = !mesh || mesh->cull == Cull::None || mesh->topology != Topology::Triangles ? VK_CULL_MODE_NONE : mesh->cull == Cull::Back ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_FRONT_BIT;
     // Front = counter-clockwise in gfx's y-up pixels. Image row 0 is gfx's bottom row but Vulkan's top one, so the
     // framebuffer sees the triangle mirrored: clockwise (TestMeshPass checks culling against the software backend).
     raster.frontFace = mesh ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
@@ -1211,7 +1213,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                 }
                 if (!continues) { m_api.vkCmdBeginRendering(m_cmd, &rendering); }
                 const std::uint32_t vertexCount = node.RasterVertexCount();
-                if (vertexCount >= 3) {
+                if (vertexCount >= (node.mesh ? 1u : 3u)) { // (mesh passes: lines and points too)
                     const VkViewport vp{0.0f, 0.0f, float(s.desc.width), float(s.desc.height), 0.0f, 1.0f};
                     VkRect2D scissor{{0, 0}, {s.desc.width, s.desc.height}};
                     if (node.Scissored()) { // pixel y = framebuffer row here (the vertex stage maps row 0 to the top)
@@ -1227,7 +1229,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                     m_api.vkCmdPushConstants(m_cmd, m_layout, kAllStages, 0, 4, &root);
                     if (node.mesh) { // one draw per mesh: its vertices from firstVertex, its record from the instance index
                         for (std::uint32_t d = 0; d < node.draws.size(); ++d) {
-                            if (node.draws[d].vertexCount < 3 || node.draws[d].instances == 0) { continue; }
+                            if (node.draws[d].vertexCount == 0 || node.draws[d].instances == 0) { continue; }
                             if (layout.meshIndex[i][d] != ~0u) { // indexed: the heap is the index buffer, base vertex = the mesh's first vertex
                                 m_api.vkCmdBindIndexBuffer(m_cmd, m_heap.buffer, heapAt(layout.meshIndex[i][d]), VK_INDEX_TYPE_UINT32);
                                 m_api.vkCmdDrawIndexed(m_cmd, node.draws[d].vertexCount, node.draws[d].instances, 0, std::int32_t(layout.meshFirst[i][d]), d << 16);

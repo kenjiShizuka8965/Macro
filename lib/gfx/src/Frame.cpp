@@ -244,7 +244,8 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
         const std::uint32_t total = d.indices.empty() ? std::uint32_t(d.vertices.size() / n.vertexFloats) : std::uint32_t(d.indices.size());
         d.firstVertex = std::min(d.firstVertex, total);
         d.vertexCount = d.vertexCount == 0 ? total - d.firstVertex : std::min(d.vertexCount, total - d.firstVertex);
-        d.vertexCount -= d.vertexCount % 3; // whole triangles
+        const std::uint32_t per = pass.topology == Topology::Triangles ? 3u : pass.topology == Topology::Lines ? 2u : 1u;
+        d.vertexCount -= d.vertexCount % per; // whole triangles / lines
         const std::size_t given = std::min<std::size_t>(d.record.size(), pass.instanceFloats);
         n.vertexData.insert(n.vertexData.end(), d.record.begin(), d.record.begin() + std::ptrdiff_t(given));
         n.vertexData.resize(n.vertexData.size() + (pass.instanceFloats - given), 0.0f);
@@ -284,6 +285,7 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
     n.depthName = pass.depth;
     n.clearDepth = pass.clearDepth, n.depthTest = pass.depthTest, n.depthWrite = pass.depthWrite;
     n.cull = pass.cull;
+    n.topology = pass.topology;
     return {Push(std::move(n)), target};
 }
 
@@ -358,7 +360,7 @@ std::uint64_t FrameShape(const FrameBuilder& frame) {
         if (n.instanced) { h = Mix(h, n.vertexProgram.Hash() ^ (std::uint64_t(n.instanceFloats) << 40)); }
         if (n.mesh) {
             h = Mix(h, n.vertexProgram.Hash() ^ (std::uint64_t(n.instanceFloats) << 40) ^ (std::uint64_t(n.vertexFloats) << 48));
-            h = Mix(h, std::uint64_t(n.cull) | (std::uint64_t(n.clearDepth) << 4) | (std::uint64_t(n.depthTest) << 5) | (std::uint64_t(n.depthWrite) << 6));
+            h = Mix(h, std::uint64_t(n.cull) | (std::uint64_t(n.clearDepth) << 4) | (std::uint64_t(n.depthTest) << 5) | (std::uint64_t(n.depthWrite) << 6) | (std::uint64_t(n.topology) << 8));
             h = HashText(h, n.depthName);
         }
         if (n.kind == NodeKind::Readback) { h = Mix(Mix(h, n.done ? 1u : 0u), n.external.image ? 2u : 0u); }

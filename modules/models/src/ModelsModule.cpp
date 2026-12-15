@@ -44,6 +44,13 @@ MeshData ConvertPrimitive(const gltf::Primitive& p) {
         }
     }
     m.indices = p.indices;
+    m.topology = p.topology == gltf::Primitive::Topology::Lines ? MeshData::Topology::Lines
+               : p.topology == gltf::Primitive::Topology::Points ? MeshData::Topology::Points : MeshData::Topology::Triangles;
+    if (m.topology != MeshData::Topology::Triangles) { // unlit: no normals or tangents to make
+        m.bounds = p.bounds;
+        FinishMesh(m, false);
+        return m;
+    }
     // Missing normals: smooth normals from the triangles (area weighted).
     if (p.normals.size() != n) {
         std::vector<Vec3> acc(n);
@@ -178,7 +185,7 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
                 for (const gltf::MorphTarget& t : p.targets) { morph.targets.push_back(MakeSparseTarget(t.positions, t.normals)); }
                 anyMorph = true;
             }
-            if (options.autoLods && p.targets.empty() && data.indices.size() / 3 >= options.lodMinTriangles) {
+            if (options.autoLods && p.targets.empty() && data.topology == MeshData::Topology::Triangles && data.indices.size() / 3 >= options.lodMinTriangles) {
                 // Grid cells of 1/60 and 1/25 of the primitive's diagonal; each level must save 40%+ triangles.
                 const float diagonal = (data.bounds.max - data.bounds.min).Length();
                 std::vector<MeshLod> lods;

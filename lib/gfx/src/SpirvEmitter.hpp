@@ -44,6 +44,6 @@ struct RasterSpirv {
 /// `mesh`: a mesh pass's vertex stage (Attribute, Instance from the instance index, clip-space position).
 RasterSpirv EmitRasterSpirv(const KernelGraph& program, std::span<const Format> textureFormats, std::uint32_t varyings,
                             const KernelGraph* vertexProgram = nullptr, bool mesh = false, std::uint32_t native = 0,
-                            std::uint32_t storage = 0); ///< storage: the last `storage` of textureFormats are buffers (mesh passes)
+                            std::uint32_t storage = 0, bool points = false); ///< storage: the last `storage` of textureFormats are buffers (mesh passes)
 
 } // namespace macro::gfx

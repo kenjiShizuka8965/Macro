@@ -36,6 +36,7 @@ private:
         std::vector<Vertex3D> source; ///< skinned meshes: the bind pose, skinned per draw on the CPU
         std::vector<std::uint32_t> indices;
         bool skinned = false;
+        gfx::Topology topology = gfx::Topology::Triangles;
         std::uint64_t version = 1;
     };
     std::span<const float> Vertices(const Mesh& mesh, const Draw3D& draw, const View3D& view);

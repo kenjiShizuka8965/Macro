@@ -1114,6 +1114,40 @@ void TestMeshPassOn(Backend backend) {
                         at0(crowd, 46, 32)[0], at0(crowd, 39, 32)[0]);
         }
     }
+    // 2b. Lines and points (Topology): a horizontal line across the middle at depth -2 and one point above it.
+    {
+        const KernelGraph lineVertex = BuildVertexProgram([](KernelContext& k) {
+            const Expr p = Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
+            const Expr clip = Combine(k.Instance(0), k.Instance(1), k.Instance(2), k.Instance(3)) * p.x() + Combine(k.Instance(4), k.Instance(5), k.Instance(6), k.Instance(7)) * p.y() +
+                   Combine(k.Instance(8), k.Instance(9), k.Instance(10), k.Instance(11)) * p.z() + Combine(k.Instance(12), k.Instance(13), k.Instance(14), k.Instance(15));
+            return VertexOutput{clip, {Combine(k.Instance(16), k.Instance(17), k.Instance(18), k.Instance(19))}};
+        }, 1);
+        const std::vector<float> line = {-0.6f, 0.0f, -2.0f, 0, 0.6f, 0.0f, -2.0f, 0}, point = {0.0f, 0.3f, -2.0f, 0};
+        const ImageData lp = render([&](FrameBuilder& f) {
+            const MeshDraw dl[1] = {{21, 0, line, 0, 0, redRec}}, dp[1] = {{22, 0, point, 0, 0, greenRec}};
+            MeshPass p{.vertexFloats = 4, .instanceFloats = 20, .vertex = &lineVertex, .varyings = 1, .fragment = &colourFrag, .draws = dl, .clear = {0, 0, 1, 1}, .depth = "lp"};
+            p.topology = Topology::Lines;
+            const Image first = f.RasterMeshes("lines", Desc(64, 64, Format::RGBA32F), p);
+            p.draws = dp, p.base = first, p.clearDepth = false, p.topology = Topology::Points;
+            return f.RasterMeshes("points", Desc(64, 64, Format::RGBA32F), p);
+        });
+        int lineRows = 0, lineCols = 0, pointPixels = 0;
+        if (!lp.rgba.empty()) {
+            for (int y = 0; y < 64; ++y) {
+                int n = 0;
+                for (int x = 0; x < 64; ++x) { n += at0(lp, x, y)[0] == 1.0f ? 1 : 0, pointPixels += at0(lp, x, y)[1] == 1.0f ? 1 : 0; }
+                if (n) { ++lineRows, lineCols = std::max(lineCols, n); }
+            }
+        }
+        // x = +-0.6 at z = -2: +-0.6 * 1.46 / 2 * 32 = +-14 pixels around the centre -> ~28 long, 1 row thick; the point: 1 pixel
+        CHECK(lineRows == 1 && lineCols >= 26 && lineCols <= 30 && pointPixels == 1);
+        std::printf("mesh pass (%s): line %d rows x %d pixels, point %d pixel(s)\n", name.c_str(), lineRows, lineCols, pointPixels);
+        if (lineRows != 1 && !lp.rgba.empty()) {
+            int other = 0;
+            for (std::size_t i = 0; i < lp.rgba.size(); i += 4) { other += (lp.rgba[i] != 0.0f || lp.rgba[i + 1] != 0.0f || lp.rgba[i + 2] != 1.0f) ? 1 : 0; }
+            std::printf("  (%d pixels not the clear colour; centre %.2f %.2f %.2f)\n", other, at0(lp, 32, 32)[0], at0(lp, 32, 32)[1], at0(lp, 32, 32)[2]);
+        }
+    }
     // 3. Back faces are culled: the same quad wound clockwise is invisible (Cull::None draws it).
     std::vector<float> backQuad = nearQuad;
     for (std::size_t t = 0; t < 2; ++t) { std::swap_ranges(backQuad.begin() + std::ptrdiff_t(t * 12 + 4), backQuad.begin() + std::ptrdiff_t(t * 12 + 8), backQuad.begin() + std::ptrdiff_t(t * 12 + 8)); }
