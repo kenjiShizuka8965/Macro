@@ -1,6 +1,6 @@
 {
- "commit": "b3f3a0815359f029dad1a01963cd518723b66d81bdd38e591bef6a42eb9e9952",
- "finished": "2026-12-15T20:19:21+00:00",
+ "commit": "d0a6f38fc6078a5ba4e9900d654676a88f0ca87a1e35ebf68d8d81189996ce21",
+ "finished": "2026-12-15T20:23:40+00:00",
  "host": {
   "cpu": "Apple M5",
   "cpu_flags": [
@@ -38,7 +38,7 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 2.7,
+   "seconds": 6.4,
    "tail": [
     "#include <random>",
     "         ^",
@@ -99,6 +99,6 @@
  "machine": "m5-air",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T20:19:18+00:00",
- "subject": "build: basisu <cfloat> via a forced-include header (the -include cfloat form was read as a path)"
+ "started": "2026-12-15T20:23:33+00:00",
+ "subject": "glTF PBR extensions drawn by gfx: clearcoat, sheen, specular, ior, transmission (blended), diffuse transmission, volume tint factors (PbrExtensions in gltf::Material and Material3D; extended lit pass with 4 more varyings); textures of these not read yet; TAS smoke scene"
 }
