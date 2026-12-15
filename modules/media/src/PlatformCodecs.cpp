@@ -66,6 +66,10 @@ OSStatus ExtAudioFileSeek(ExtAudioFileRef, std::int64_t);
 #include <objbase.h>
 #include <shlwapi.h>
 #include <wincodec.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+extern "C" HRESULT WINAPI MFCreateMFByteStreamOnStream(IStream* stream, IMFByteStream** out); // (mfplat; missing from mingw's mfidl.h)
 #elif defined(__linux__) || defined(__FreeBSD__)
 #include <dlfcn.h>
 #include <cstdlib>
@@ -78,6 +82,31 @@ std::optional<ImageRgba8> Fail(std::string* error, const char* why) {
     if (error) { *error = why; }
     return std::nullopt;
 }
+
+/// Music from a fully decoded file (system decoders without a streaming path here: Opus, Media Foundation).
+class PcmStream final : public IAudioStream {
+public:
+    explicit PcmStream(AudioPcm pcm) : m_pcm(std::move(pcm)) {}
+    int SampleRate() const override { return m_pcm.sampleRate; }
+    int Channels() const override { return m_pcm.channels; }
+    std::uint64_t Frames() const override { return m_pcm.Frames(); }
+    std::size_t Read(float* out, std::size_t frames) override {
+        const std::size_t n = std::min(frames, m_pcm.Frames() - std::min<std::size_t>(m_at, m_pcm.Frames()));
+        std::memcpy(out, m_pcm.samples.data() + m_at * std::size_t(m_pcm.channels), n * std::size_t(m_pcm.channels) * sizeof(float));
+        m_at += n;
+        return n;
+    }
+    bool Seek(std::uint64_t frame) override {
+        if (frame > m_pcm.Frames()) { return false; }
+        m_at = std::size_t(frame);
+        return true;
+    }
+
+private:
+    AudioPcm m_pcm;
+    std::size_t m_at = 0;
+};
+
 
 #if defined(__APPLE__)
 class AppleImageCodecs final : public IMediaCodecs {
@@ -273,6 +302,76 @@ public:
     }
 
     ByteBuffer EncodeImage(const ImageRgba8&, std::string_view) const override { return {}; }
+
+    // Audio through Media Foundation's Source Reader (AAC / M4A, MP3, WMA, FLAC, ALAC, WAV...), as 32-bit float PCM.
+    std::vector<std::string> AudioFormats() const override { return {"m4a", "aac", "mp3", "wav", "flac", "caf", "aiff"}; }
+
+    std::optional<AudioPcm> DecodeAudio(std::span<const std::byte> file, std::string* error, double maxSeconds) const override {
+        auto fail = [&](const char* why) -> std::optional<AudioPcm> {
+            if (error) { *error = why; }
+            return std::nullopt;
+        };
+        if (file.empty() || file.size() > 0x7fffffffu) { return fail("empty or too large"); }
+        const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        const bool started = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
+        std::optional<AudioPcm> out;
+        IStream* stream = SHCreateMemStream(reinterpret_cast<const BYTE*>(file.data()), UINT(file.size()));
+        IMFByteStream* bytes = nullptr;
+        IMFSourceReader* reader = nullptr;
+        IMFMediaType* want = nullptr;
+        IMFMediaType* got = nullptr;
+        if (started && stream && SUCCEEDED(MFCreateMFByteStreamOnStream(stream, &bytes)) && SUCCEEDED(MFCreateSourceReaderFromByteStream(bytes, nullptr, &reader)) &&
+            SUCCEEDED(MFCreateMediaType(&want)) && SUCCEEDED(want->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio)) && SUCCEEDED(want->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float)) &&
+            SUCCEEDED(reader->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE)) &&
+            SUCCEEDED(reader->SetStreamSelection(DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM), TRUE)) &&
+            SUCCEEDED(reader->SetCurrentMediaType(DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM), nullptr, want)) &&
+            SUCCEEDED(reader->GetCurrentMediaType(DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM), &got))) {
+            UINT32 channels = 0, rate = 0;
+            got->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &channels);
+            got->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate);
+            if (channels >= 1 && channels <= 8 && rate >= 8000 && rate <= 384000) {
+                AudioPcm pcm;
+                pcm.channels = int(channels), pcm.sampleRate = int(rate);
+                const std::size_t maxSamples = std::size_t(std::max(maxSeconds, 0.0) * rate) * channels;
+                for (;;) {
+                    DWORD flags = 0;
+                    IMFSample* sample = nullptr;
+                    if (FAILED(reader->ReadSample(DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0, nullptr, &flags, nullptr, &sample))) { break; }
+                    if (sample) {
+                        IMFMediaBuffer* buffer = nullptr;
+                        if (SUCCEEDED(sample->ConvertToContiguousBuffer(&buffer))) {
+                            BYTE* data = nullptr;
+                            DWORD length = 0;
+                            if (SUCCEEDED(buffer->Lock(&data, nullptr, &length))) {
+                                const float* f = reinterpret_cast<const float*>(data);
+                                pcm.samples.insert(pcm.samples.end(), f, f + length / sizeof(float));
+                                buffer->Unlock();
+                            }
+                            buffer->Release();
+                        }
+                        sample->Release();
+                    }
+                    if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) || pcm.samples.size() >= maxSamples) { break; }
+                }
+                pcm.samples.resize(std::min(pcm.samples.size(), maxSamples) / channels * channels);
+                if (!pcm.samples.empty()) { out = std::move(pcm); }
+            }
+        }
+        if (got) { got->Release(); }
+        if (want) { want->Release(); }
+        if (reader) { reader->Release(); }
+        if (bytes) { bytes->Release(); }
+        if (stream) { stream->Release(); }
+        if (started) { MFShutdown(); }
+        if (SUCCEEDED(init)) { CoUninitialize(); }
+        return out ? out : fail("Media Foundation cannot decode it");
+    }
+
+    std::unique_ptr<IAudioStream> OpenAudio(std::shared_ptr<const ByteBuffer> file, std::string* error) const override {
+        if (!file) { return nullptr; }
+        auto pcm = DecodeAudio(*file, error, 3600.0);
+        return pcm ? std::make_unique<PcmStream>(std::move(*pcm)) : nullptr;
+    }
 };
 #endif
 

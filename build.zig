@@ -90,7 +90,7 @@ fn linkPlatformLibraries(ctx: Ctx, m: *std.Build.Module) void {
     const os = ctx.target.result.os.tag;
     switch (os) {
         .windows => {
-            for ([_][]const u8{ "gdi32", "user32", "shell32", "opengl32", "winmm", "ole32", "uuid", "psapi", "windowscodecs", "shlwapi" }) |l|
+            for ([_][]const u8{ "gdi32", "user32", "shell32", "opengl32", "winmm", "ole32", "uuid", "psapi", "windowscodecs", "shlwapi", "mfplat", "mfreadwrite", "mfuuid" }) |l|
                 m.linkSystemLibrary(l, .{});
         },
         .macos => {

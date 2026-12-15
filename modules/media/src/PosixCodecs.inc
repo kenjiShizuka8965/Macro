@@ -172,30 +172,6 @@ class PosixCodecs final : public IMediaCodecs {
         return pcm;
     }
 
-    /// Music from a fully decoded Opus file (Opus files are small; decoding is fast).
-    class PcmStream final : public IAudioStream {
-    public:
-        explicit PcmStream(AudioPcm pcm) : m_pcm(std::move(pcm)) {}
-        int SampleRate() const override { return m_pcm.sampleRate; }
-        int Channels() const override { return m_pcm.channels; }
-        std::uint64_t Frames() const override { return m_pcm.Frames(); }
-        std::size_t Read(float* out, std::size_t frames) override {
-            const std::size_t n = std::min(frames, m_pcm.Frames() - std::min<std::size_t>(m_at, m_pcm.Frames()));
-            std::memcpy(out, m_pcm.samples.data() + m_at * std::size_t(m_pcm.channels), n * std::size_t(m_pcm.channels) * sizeof(float));
-            m_at += n;
-            return n;
-        }
-        bool Seek(std::uint64_t frame) override {
-            if (frame > m_pcm.Frames()) { return false; }
-            m_at = std::size_t(frame);
-            return true;
-        }
-
-    private:
-        AudioPcm m_pcm;
-        std::size_t m_at = 0;
-    };
-
 public:
     bool Any() const { return m_webp.handle || m_avif.handle || m_jxl.handle || m_opus.handle; }
 
