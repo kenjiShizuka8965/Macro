@@ -119,6 +119,7 @@ add_library(macro_core STATIC
     core/src/render/Mesh3D.cpp
     core/src/render/Model3D.cpp
     core/src/render/Morph.cpp
+    core/src/render/SoftBody.cpp
     core/src/render/Scene3D.cpp
     core/src/render/Splats.cpp
     core/src/render/NativeGraphics.cpp

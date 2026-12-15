@@ -91,6 +91,13 @@ public:
     /// GPU particles in this view: emitter `id` (any number, kept between frames: its particles live on) at `emitter`,
     /// stepped by `dt` once per frame however many views draw it. Renderers without GPU particles draw nothing.
     virtual void DrawParticles(std::uint64_t id, const ParticleSettings& settings, const Mat4& emitter, float dt) { (void)id, (void)settings, (void)emitter, (void)dt; }
+    /// Cloth or hair simulated on the GPU (XPBD, SoftBody.hpp): body `id` keeps its state between frames; `pins` place
+    /// its pinned particles this frame, `colliders` push it out (character capsules, props). Stepped once per frame.
+    /// `body` must stay alive until the frame ends. Renderers without GPU soft bodies draw nothing.
+    virtual void DrawSoftBody(std::uint64_t id, const XpbdBody& body, const XpbdSettings& settings, std::span<const std::pair<std::uint32_t, Vec3>> pins,
+                              std::span<const XpbdCollider> colliders, float dt, Color colour) {
+        (void)id, (void)body, (void)settings, (void)pins, (void)colliders, (void)dt, (void)colour;
+    }
 };
 
 } // namespace macro

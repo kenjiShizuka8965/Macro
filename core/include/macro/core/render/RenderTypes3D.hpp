@@ -6,6 +6,7 @@
 #include "macro/core/Math3D.hpp"
 #include "macro/core/PbrExtensions.hpp"
 #include "macro/core/render/ParticleSettings.hpp"
+#include "macro/core/render/SoftBody.hpp"
 #include "macro/core/render/RenderIds.hpp"
 
 namespace macro {
@@ -129,6 +130,16 @@ struct View3D {
     AntiAlias antiAlias = AntiAlias::Smaa;
     struct Particles { std::uint64_t id; ParticleSettings settings; Mat4 emitter; float dt; };
     std::vector<Particles> particles; ///< IRenderer3D::DrawParticles (gfx renderer)
+    struct SoftBody {
+        std::uint64_t id;
+        const XpbdBody* body; ///< the caller's, alive until the frame ends
+        XpbdSettings settings;
+        std::vector<std::pair<std::uint32_t, Vec3>> pins;
+        std::vector<XpbdCollider> colliders;
+        float dt;
+        Color colour;
+    };
+    std::vector<SoftBody> softBodies; ///< IRenderer3D::DrawSoftBody (gfx renderer)
     Mat4 shadowViewProjection{};  ///< filled by the front end when a light casts shadows
     float shadowDepthBias = 0.0f; ///< shadows.bias in shadow-map depth units (front end)
     bool hasShadows = false;

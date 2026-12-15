@@ -65,6 +65,10 @@ void Renderer3D::BeginView(TextureId target, const Mat4& view, const Mat4& proje
 void Renderer3D::SetAmbient(Color sky, Color ground) { m_view.ambientSky = sky, m_view.ambientGround = ground; }
 void Renderer3D::SetShadows(const ShadowSettings& settings) { m_view.shadows = settings; }
 void Renderer3D::SetAntiAlias(View3D::AntiAlias mode) { m_view.antiAlias = mode; }
+void Renderer3D::DrawSoftBody(std::uint64_t id, const XpbdBody& body, const XpbdSettings& settings, std::span<const std::pair<std::uint32_t, Vec3>> pins,
+                              std::span<const XpbdCollider> colliders, float dt, Color colour) {
+    m_view.softBodies.push_back({id, &body, settings, {pins.begin(), pins.end()}, {colliders.begin(), colliders.end()}, dt, colour});
+}
 void Renderer3D::DrawParticles(std::uint64_t id, const ParticleSettings& settings, const Mat4& emitter, float dt) {
     m_view.particles.push_back({id, settings, emitter, dt});
 }

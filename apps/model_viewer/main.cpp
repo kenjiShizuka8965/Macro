@@ -1,6 +1,6 @@
 // model_viewer: shows a glTF model with the engine's 3D renderer - orbit camera, sun with shadows, animation.
 //   model_viewer path/to/model.glb [--animation N] [engine options]
-// Mouse: left-drag orbits, wheel zooms. Keys: Space pauses the animation, N next animation, S shadows, F frames the model, A anti-aliasing (SMAA / FXAA / off), V material variant, X particles.
+// Mouse: left-drag orbits, wheel zooms. Keys: Space pauses the animation, N next animation, S shadows, F frames the model, A anti-aliasing (SMAA / FXAA / off), V material variant, X particles, B cloth.
 // M steps through the morph targets (blendshapes): each at weight 1 in turn, name logged; --morph NAME=W sets one
 // (repeatable; e.g. --morph Blink=1). --no-shadows starts with shadows off. --vr: in a headset through OpenXR (Windows: add --renderer gl); --vr-sim: the
 // desktop VR simulator (the window mirrors the left eye).
@@ -146,6 +146,7 @@ private:
             if (m_input->WasKeyPressed(Key::F)) { Frame(bounds); }
             if (m_input->WasKeyPressed(Key::S)) { m_shadows = !m_shadows; }
             if (m_input->WasKeyPressed(Key::X)) { m_particles = !m_particles; }
+            if (m_input->WasKeyPressed(Key::B)) { m_cloth = !m_cloth; }
             if (m_input->WasKeyPressed(Key::A)) { // anti-aliasing (gfx): SMAA -> FXAA -> off
                 m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
                 if (ctx.log) { ctx.log->Info("Viewer", "anti-aliasing: {}", m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off"); }
@@ -193,6 +194,20 @@ private:
             m_r3->SetAntiAlias(m_aa);
             m_r3->AddLight(Light3D::Sun({-0.5f, -1.0f, -0.35f}, Color::FromHex(0xFFF4E0FF), 2.5f, m_shadows));
             if (model) { model->Draw(*m_r3, m_animDemo ? world * m_animWorld : world); }
+            if (m_cloth) { // B: a cloth sheet held at two corners above the model, falling onto its bounding sphere
+                const Vec3 centre = bounds.Center();
+                const float size = std::max((bounds.max - bounds.min).Length(), 1e-3f);
+                if (m_clothBody.positions.empty()) {
+                    m_clothBody = XpbdBody::Cloth(24, 24, size / 23.0f * 0.8f);
+                    const Vec3 origin{centre.x - size * 0.4f, bounds.max.y + size * 0.05f, centre.z - size * 0.4f};
+                    for (Vec3& p : m_clothBody.positions) { p = world.TransformPoint(p + origin); }
+                }
+                const std::pair<std::uint32_t, Vec3> pins[] = {{0u, m_clothBody.positions[0]}, {23u, m_clothBody.positions[23]}};
+                const XpbdCollider ball{XpbdCollider::Shape::Sphere, world.TransformPoint(centre), {}, size * 0.35f};
+                XpbdSettings cs;
+                cs.groundY = world.TransformPoint(bounds.min).y;
+                m_r3->DrawSoftBody(2, m_clothBody, cs, pins, std::span(&ball, 1), m_dt, Color::FromHex(0x3F7FBFFF));
+            }
             if (m_particles) { // X: a spark fountain on top of the model (gfx renderer)
                 ParticleSettings sparks;
                 sparks.maxParticles = 20000, sparks.spawnPerSecond = 6000.0f, sparks.velocity = {0, 4, 0}, sparks.spread = 1.5f;
@@ -493,7 +508,8 @@ private:
     float m_radius = 1, m_distance = 3, m_floor = 0, m_time = 0;
     bool m_framed = false, m_paused = false, m_shadows = true;
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
-    bool m_particles = false;
+    bool m_particles = false, m_cloth = false;
+    XpbdBody m_clothBody;
     float m_dt = 0.0f;
     int m_variant = -1;
 };

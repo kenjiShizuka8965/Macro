@@ -276,6 +276,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     Expr emissive = Combine(emissiveIn.x(), emissiveIn.y(), emissiveIn.z(), 0.0f);
     if (slot[4] >= 0) { emissive = emissive * tex(4); }
     colour = colour + emissive;
+    if (extended) { colour = colour * Mix(Expr(1.0f), Combine(x3.x(), x3.y(), x3.z(), Expr(1.0f)), transmission); } // volume tint (thick glass)
     const Expr x = Max(colour, Expr(0.0f)); // ACES fitted (Narkowicz 2015)
     const Expr mapped = Saturate((x * (x * 2.51f + 0.03f)) / (x * (x * 2.43f + 0.59f) + 0.14f));
     // Transmission: what is behind shows through the transmitting share (blended pass; not refracted or tinted yet).
@@ -293,6 +294,60 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
 }
 
 } // namespace
+
+/// A soft body's mesh, built once per body: cloth = per particle [index, left, right, back, front] (neighbours for
+/// the normal), two triangles per grid cell; hair = per particle [index], line segments along each strand.
+Image GfxScene3D::DrawSoftBodyMesh(gfx::FrameBuilder& f, SoftBodyState& st, const XpbdBody& body, gfx::StorageBuffer particles, Image target,
+                                   const std::string& depth, const Mat4& viewProjection, Color colour, std::uint64_t id) {
+    const bool cloth = body.gridWidth > 0;
+    const int n = int(body.positions.size());
+    if (st.vertices.empty()) {
+        if (cloth) {
+            const int w = body.gridWidth, h = n / w;
+            for (int i = 0; i < n; ++i) {
+                const int x = i % w, z = i / w;
+                st.vertices.insert(st.vertices.end(), {float(i), float(z * w + std::max(x - 1, 0)), float(z * w + std::min(x + 1, w - 1)), float(std::max(z - 1, 0) * w + x),
+                                                       float(std::min(z + 1, h - 1) * w + x)});
+            }
+            for (int z = 0; z + 1 < h; ++z) {
+                for (int x = 0; x + 1 < w; ++x) {
+                    const std::uint32_t a = std::uint32_t(z * w + x), b = a + 1, c = a + std::uint32_t(w), d = c + 1;
+                    st.indices.insert(st.indices.end(), {a, c, b, b, c, d});
+                }
+            }
+        } else {
+            const int p = std::max(body.strandPoints, 2);
+            for (int i = 0; i < n; ++i) { st.vertices.insert(st.vertices.end(), {float(i), 0.0f, 0.0f, 0.0f, 0.0f}); }
+            for (int i = 0; i + 1 < n; ++i) {
+                if ((i + 1) % p != 0) { st.indices.insert(st.indices.end(), {std::uint32_t(i), std::uint32_t(i + 1)}); }
+            }
+        }
+    }
+    static const gfx::KernelGraph vertex = gfx::BuildVertexProgram([](KernelContext& k) {
+        auto load = [&](int a) { const Expr p = k.Load(0, gfx::IMul(gfx::ToInt(k.Attribute(a)), gfx::Bits(12))); return Combine(p.x(), p.y(), p.z(), Expr(0.0f)); };
+        const Expr p = load(0);
+        const Expr normal = Normalize3(Cross3(load(2) - load(1), load(4) - load(3)));
+        Expr clip = Inst4(k, 0) * p.x() + Inst4(k, 4) * p.y() + Inst4(k, 8) * p.z() + Inst4(k, 12);
+        clip = Combine(clip.x(), -clip.y(), clip.z(), clip.w()); // (the view's image: row 0 at the top)
+        return gfx::VertexOutput{clip, {normal, Inst4(k, 16)}};
+    }, 2);
+    static const gfx::KernelGraph fragment = gfx::BuildProgram([](KernelContext& k) {
+        const Expr nrm = k.Varying(0), c = k.Varying(1);
+        const Expr sun = Combine(Expr(0.4f), Expr(0.8f), Expr(0.35f), Expr(0.0f));
+        const Expr light = Abs(Dot3(nrm, sun)) * 0.75f + 0.3f; // two-sided lambert + ambient
+        return Combine(c.x() * light, c.y() * light, c.z() * light, c.w());
+    }, 0);
+    std::vector<float>& rec = st.record;
+    rec.assign(viewProjection.Data(), viewProjection.Data() + 16);
+    rec.insert(rec.end(), {SrgbToLinear(colour.r), SrgbToLinear(colour.g), SrgbToLinear(colour.b), 1.0f});
+    gfx::MeshDraw d{0x50f7'b0d1'0000'0000ull ^ id, 1, st.vertices, 0, 0, rec, st.indices};
+    const gfx::StorageBuffer buffers[] = {particles};
+    gfx::MeshPass p;
+    p.vertexFloats = 5, p.instanceFloats = 20, p.vertex = &vertex, p.varyings = 2, p.fragment = &fragment;
+    p.buffers = buffers, p.draws = std::span(&d, 1), p.base = target, p.depth = depth, p.clearDepth = false;
+    p.cull = gfx::Cull::None, p.topology = cloth ? gfx::Topology::Triangles : gfx::Topology::Lines;
+    return f.RasterMeshes("3D soft body", target.desc, p);
+}
 
 void GfxScene3D::CreateMesh(std::uint32_t id, const MeshData& data) {
     Mesh m;
@@ -526,6 +581,17 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &LitVertex(), .varyings = kVaryings,
                         .fragment = &ShadowFragment(), .clear = {SrgbToLinear(view.clear[0]), SrgbToLinear(view.clear[1]), SrgbToLinear(view.clear[2]), view.clear[3]}};
         colour = f.RasterMeshes("3D clear", target, p);
+    }
+    // GPU soft bodies (XPBD; stepped once per frame): cloth as a two-sided lambert sheet, hair as lines.
+    for (const View3D::SoftBody& sb : view.softBodies) {
+        if (!sb.body || sb.body->positions.empty()) { continue; }
+        SoftBodyState& st = m_softBodies[sb.id];
+        XpbdSettings settings = sb.settings;
+        settings.name = "3D soft body " + std::to_string(sb.id);
+        const gfx::StorageBuffer buffer = st.frame != m_frameCount ? gfx::SimulateXpbd(f, st.xpbd, *sb.body, settings, sb.dt, sb.pins, sb.colliders)
+                                                                    : f.Storage(settings.name + ".particles", std::uint32_t(sb.body->positions.size()) * 12u);
+        st.frame = m_frameCount;
+        colour = DrawSoftBodyMesh(f, st, *sb.body, buffer, colour, depthName, view.projection * view.view, sb.colour, sb.id);
     }
     // GPU particles (stepped once per frame, drawn in every view), depth tested against the view, not written.
     for (const View3D::Particles& pd : view.particles) {
