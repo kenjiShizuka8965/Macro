@@ -263,8 +263,14 @@ target_link_libraries(macro_models PUBLIC macro_core)
 
 add_library(macro_media STATIC
     modules/media/src/MediaModule.cpp
-    modules/media/src/stb_media_impl.c)
+    modules/media/src/PlatformCodecs.cpp
+    modules/media/src/Ktx2.cpp
+    modules/media/src/stb_media_impl.c
+    vendor/basisu/transcoder/basisu_transcoder.cpp
+    vendor/basisu/zstd/zstddeclib.c)
 target_link_libraries(macro_media PUBLIC macro_core)
+target_include_directories(macro_media PRIVATE vendor/basisu/transcoder vendor/stb)
+target_compile_definitions(macro_media PRIVATE BASISD_SUPPORT_KTX2_ZSTD=1 BASISD_SUPPORT_PVRTC1=0 BASISD_SUPPORT_PVRTC2=0 BASISD_SUPPORT_ATC=0 BASISD_SUPPORT_FXT1=0)
 
 add_library(macro_vr STATIC
     modules/vr/src/VrModule.cpp
