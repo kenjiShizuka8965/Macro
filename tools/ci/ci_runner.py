@@ -553,6 +553,8 @@ def jobs_for(args, home, repo, zig):
         ("raster", "perf", [str(repo / "zig-out" / "bin" / ("gfx_raster_bench" + exe))], 900),
         ("usage", "usage", None, 3600),
         ("compile", "perf", None, 7200),
+        # Windows builds from here too (the coursework is marked on Windows): Windows-only compile errors show at once.
+        ("cross", "correctness", [zig, "build", "-Dtarget=x86_64-windows-gnu", "-Doptimize=fast", "--prefix", str(home / "cross-windows")], 3600),
         ("coverage", "coverage", None, 7200),
         ("tas", "usage", None, 3600),
     ]

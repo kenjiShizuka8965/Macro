@@ -33,7 +33,8 @@
         "usage",
         "compile",
         "coverage",
-        "tas"
+        "tas",
+        "cross"
       ]
     }
   },
