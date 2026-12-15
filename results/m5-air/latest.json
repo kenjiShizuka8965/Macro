@@ -1,6 +1,6 @@
 {
- "commit": "d0a6f38fc6078a5ba4e9900d654676a88f0ca87a1e35ebf68d8d81189996ce21",
- "finished": "2026-12-15T20:23:40+00:00",
+ "commit": "24f8346c214a7ed6e0979de0a40c152913446c1263b92fc4db5845e3afdfba96",
+ "finished": "2026-12-15T20:34:04+00:00",
  "host": {
   "cpu": "Apple M5",
   "cpu_flags": [
@@ -38,7 +38,7 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 6.4,
+   "seconds": 11.1,
    "tail": [
     "#include <random>",
     "         ^",
@@ -99,6 +99,6 @@
  "machine": "m5-air",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T20:23:33+00:00",
- "subject": "glTF PBR extensions drawn by gfx: clearcoat, sheen, specular, ior, transmission (blended), diffuse transmission, volume tint factors (PbrExtensions in gltf::Material and Material3D; extended lit pass with 4 more varyings); textures of these not read yet; TAS smoke scene"
+ "started": "2026-12-15T20:33:53+00:00",
+ "subject": "gfx: SMAA 1x (medium preset, vendored MIT lookup textures, passes as gfx kernels) and FXAA console; on 3D views by default (View3D::antiAlias, IRenderer3D::SetAntiAlias); viewer keys A (AA) and V (material variant); test: coverage error along a slant 16.4 -> 9.5, identical on software and Vulkan"
 }
