@@ -47,7 +47,7 @@ std::uint32_t Materialise(KernelGraph* g, const Expr& e) {
     if (e.graph) { return e.id; }
     Node n;
     n.op = Op::Const;
-    n.value = {e.constant, e.constant, e.constant, e.constant};
+    n.value = e.Literal();
     return g->Add(n);
 }
 
@@ -69,8 +69,15 @@ float FoldBinary(Op op, float a, float b) {
 
 Expr Binary(Op op, Expr a, Expr b) {
     KernelGraph* g = GraphOf(a, b);
-    if (!g) { // both literals: fold
+    if (!g) { // both literals: fold (per component when either has different components)
         Expr r;
+        if (a.vec || b.vec) {
+            const auto x = a.Literal(), y = b.Literal();
+            r.vec = true;
+            for (int i = 0; i < 4; ++i) { r.lanes[i] = FoldBinary(op, x[i], y[i]); }
+            r.constant = r.lanes[0];
+            return r;
+        }
         r.constant = FoldBinary(op, a.constant, b.constant);
         return r;
     }
@@ -82,6 +89,17 @@ Expr Binary(Op op, Expr a, Expr b) {
 }
 
 Expr Unary(Op op, Expr a) {
+    if (!a.graph && a.vec) { // per component
+        Expr r;
+        r.vec = true;
+        for (int i = 0; i < 4; ++i) {
+            Expr one;
+            one.constant = a.lanes[i];
+            r.lanes[i] = Unary(op, one).constant;
+        }
+        r.constant = r.lanes[0];
+        return r;
+    }
     if (!a.graph) {
         Expr r;
         const float v = a.constant;
@@ -108,6 +126,14 @@ Expr Unary(Op op, Expr a) {
 
 Expr Ternary(Op op, Expr a, Expr b, Expr c) {
     KernelGraph* g = GraphOf(a, b, &c);
+    if (!g && (a.vec || b.vec || c.vec)) {
+        Expr r;
+        r.vec = true;
+        const auto x = a.Literal(), y = b.Literal(), z = c.Literal();
+        for (int i = 0; i < 4; ++i) { r.lanes[i] = op == Op::Select ? (x[i] > 0 ? y[i] : z[i]) : x[i] + (y[i] - x[i]) * z[i]; }
+        r.constant = r.lanes[0];
+        return r;
+    }
     if (!g) {
         Expr r;
         r.constant = op == Op::Select ? (a.constant > 0 ? b.constant : c.constant) : a.constant + (b.constant - a.constant) * c.constant;
@@ -494,7 +520,13 @@ std::vector<EmitStep> EmissionOrder(const KernelGraph& graph, const std::vector<
 Expr::Expr(float v) { constant = v; }
 
 Expr Expr::Swz(int i, int j, int k, int l) const {
-    if (!graph) { return *this; }
+    if (!graph) {
+        if (!vec) { return *this; }
+        Expr r;
+        r.vec = true, r.lanes = {lanes[std::size_t(i)], lanes[std::size_t(j)], lanes[std::size_t(k)], lanes[std::size_t(l)]};
+        r.constant = r.lanes[0];
+        return r;
+    }
     Node n;
     n.op = Op::Swizzle;
     n.a = id;
@@ -561,7 +593,12 @@ Expr ClipIfNegative(Expr test, Expr value) {
 
 Expr Combine(Expr x, Expr y, Expr z, Expr w) {
     KernelGraph* g = x.graph ? x.graph : y.graph ? y.graph : z.graph ? z.graph : w.graph;
-    if (!g) { return x; } // all literals: callers should use KernelContext::Const
+    if (!g) { // all literals: a vector literal (made a Const node when it meets an expression)
+        Expr r;
+        r.vec = true, r.lanes = {x.Literal()[0], y.Literal()[0], z.Literal()[0], w.Literal()[0]};
+        r.constant = r.lanes[0];
+        return r;
+    }
     Node n;
     n.op = Op::Combine;
     n.a = Materialise(g, x);
@@ -812,7 +849,9 @@ std::uint32_t KernelContext::LoopIndexOf(std::uint32_t start) {
     return m_graph.Add(n);
 }
 
-Expr KernelContext::EndLoop(std::uint32_t start, Expr next) {
+Expr KernelContext::EndLoop(std::uint32_t start, Expr next) { return EndLoop(start, next, Expr(&m_graph, kNone)); }
+
+Expr KernelContext::EndLoop(std::uint32_t start, Expr next, Expr keepGoing) {
     if (!m_graph.openLoops.empty()) { m_graph.openLoops.pop_back(); }
     const std::uint32_t before = m_loopMemory.empty() ? kNone : m_loopMemory.back();
     if (!m_loopMemory.empty()) { m_loopMemory.pop_back(); }
@@ -820,6 +859,7 @@ Expr KernelContext::EndLoop(std::uint32_t start, Expr next) {
     n.op = Op::LoopEnd;
     n.a = start;
     n.b = Materialise(&m_graph, next);
+    n.d = keepGoing.id == kNone ? kNone : Materialise(&m_graph, keepGoing); // LoopWhile's condition
     n.c = m_graph.memory == start ? kNone : m_graph.memory; // the body's last store / atomic: kept, and ordered before what follows
     const std::uint32_t end = m_graph.Add(n);
     m_graph.memory = n.c == kNone ? before : end;

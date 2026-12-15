@@ -53,7 +53,7 @@ void OperandNeeds(const Node& n, std::uint8_t need, std::uint8_t& a, std::uint8_
         case Op::Clip: a = 1, b = need; break; // test.x; the value passes through
         case Op::LoopStart: a = 0xf, c = 1; break; // init (whole: the acc register is copied); b is the enclosing loop, not data; c orders memory
         case Op::LoopIndex: break;              // reads the loop's counter, not a register
-        case Op::LoopEnd: a = b = 0xf, c = 1; break;
+        case Op::LoopEnd: a = b = 0xf, c = 1, d = 1; break;
         case Op::BufLoad: a = 1, c = 1; break;  // the index; c: an earlier store (runs first)
         case Op::BufStore: a = 1, b = n.dx == 1 ? 1 : 0xf, c = 1; break;
         case Op::BufAtomic: a = b = d = 1, c = 1; break;
@@ -250,11 +250,13 @@ struct Runner {
     }
     /// Storage buffer ops, lane by lane (lanes past the row's end do nothing). Every access is an atomic_ref (relaxed):
     /// other workers touch the same words, and plain accesses would be a data race in C++.
+    mutable std::uint64_t laneOff = 0; ///< lanes whose LoopWhile has ended (their stores and atomics are skipped)
     void Memory(const KernelProgram::Instr& n, float* o, const float* a, const float* b, const float* d, int x0) const {
         const int lanes = std::min<int>(int(kLanes), W - x0);
         const StorageView sv = n.input < storage.size() ? storage[n.input] : StorageView{};
         const auto word = [&](std::uint32_t i) { return std::atomic_ref<std::uint32_t>(sv.words[i]); };
         for (int l = 0; l < lanes; ++l) {
+            if (n.op != Op::BufLoad && (laneOff >> l) & 1u) { continue; } // a lane whose LoopWhile ended: no effects
             const std::uint32_t idx = std::bit_cast<std::uint32_t>(a[l]);
             const auto inRange = [&](std::uint32_t k) { return idx < sv.count && sv.count - idx > k; };
             if (n.op == Op::BufLoad) {
@@ -303,23 +305,52 @@ struct Runner {
             return;
         }
         std::array<std::uint32_t, kMaxLoops> counter{};
+        std::array<std::uint64_t, kMaxLoops> done{}; // LoopWhile: lanes that stopped (bit per lane)
+        std::array<std::uint32_t, kMaxLoopDepth> open{};
+        std::uint32_t depth = 0;
+        laneOff = 0;
+        constexpr std::uint64_t kAllLanes = kLanes >= 64 ? ~0ull : (1ull << kLanes) - 1;
         const auto& code = p.perPixel;
         for (std::size_t k = 0; k < code.size(); ++k) {
             const auto& in = code[k];
             float* dst = regs + std::size_t(in.dst) * kN;
             switch (in.op) {
-                case Op::LoopStart: counter[in.input] = 0, std::memcpy(dst, regs + std::size_t(in.a) * kN, kN * sizeof(float)); break;
+                case Op::LoopStart:
+                    counter[in.input] = 0, std::memcpy(dst, regs + std::size_t(in.a) * kN, kN * sizeof(float));
+                    done[in.input] = 0, open[depth++] = in.input;
+                    break;
                 case Op::LoopIndex: // only the components read (usually one)
                     for (std::uint32_t c = 0; c < 4; ++c) {
                         if (in.mask & (1u << c)) { std::fill_n(dst + c * kLanes, kLanes, float(counter[in.input])); }
                     }
                     break;
                 case Op::LoopEnd:
+                    if (in.d != kNone) { // LoopWhile: lanes stop one by one; the loop ends when all have
+                        float* acc = regs + std::size_t(in.a) * kN;
+                        const float* next = regs + std::size_t(in.b) * kN;
+                        const float* keep = regs + std::size_t(in.d) * kN;
+                        for (std::uint32_t l = 0; l < kLanes; ++l) {
+                            if (done[in.input] & (1ull << l)) { continue; }
+                            for (std::uint32_t c = 0; c < 4; ++c) { acc[c * kLanes + l] = next[c * kLanes + l]; }
+                            if (!(keep[l] > 0.0f)) { done[in.input] |= 1ull << l; }
+                        }
+                        laneOff = 0;
+                        for (std::uint32_t o = 0; o < depth; ++o) { laneOff |= done[open[o]]; }
+                        if (++counter[in.input] < std::uint32_t(in.dx) && done[in.input] != kAllLanes) { k = std::size_t(in.uniform) - 1; }
+                        else {
+                            std::memcpy(dst, acc, kN * sizeof(float));
+                            --depth, laneOff = 0;
+                            for (std::uint32_t o = 0; o < depth; ++o) { laneOff |= done[open[o]]; }
+                        }
+                        break;
+                    }
                     if (++counter[in.input] < std::uint32_t(in.dx)) { // acc = next; the body again
                         std::memcpy(regs + std::size_t(in.a) * kN, regs + std::size_t(in.b) * kN, kN * sizeof(float));
                         k = std::size_t(in.uniform) - 1;
                     } else {
                         std::memcpy(dst, regs + std::size_t(in.b) * kN, kN * sizeof(float));
+                        --depth, laneOff = 0;
+                        for (std::uint32_t o = 0; o < depth; ++o) { laneOff |= done[open[o]]; }
                     }
                     break;
                 default: Eval(in, regs, x0, y); break;

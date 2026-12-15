@@ -1520,6 +1520,59 @@ void TestStorage() {
 }
 
 /// Loops (R-5 of docs/research/GfxIrEvaluation.md): KernelContext::Loop on every backend against plain C++.
+/// LoopWhile (R-8): loops that stop early, per thread, with values and stores; nested in a fixed loop.
+void TestLoopWhile() {
+    constexpr std::uint32_t T = 300; // threads; thread t runs t % 37 iterations, each storing its index
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+        if (backend == kGpu && r.BackendName() == "software") { continue; }
+        FrameBuilder& f = r.BeginFrame();
+        const StorageBuffer bufs[] = {f.Storage("while", T * 40)};
+        f.Compute("while", T, 1, {}, bufs, [](KernelContext& k) {
+            const Expr t = k.ThreadIndex();
+            const Expr n = ToFloat(IAnd(t, Bits(0xffffu))) - Floor(ToFloat(t) * (1.0f / 37.0f)) * 37.0f; // t % 37 as a float
+            const Expr count = k.LoopWhile(64, 0.0f, [&](Expr i, Expr acc) {
+                const Expr go = n - i; // > 0 while i < n
+                // iterations that run store i + 1 where i < n (iteration 0 always runs: 0 there when n = 0)
+                k.StoreWord(0, IAdd(IMul(t, Bits(40)), ToInt(i)), Select(go, ToInt(i + 1.0f), Bits(0u)));
+                return std::pair{Select(go, acc + 1.0f, acc), go - 1.0f};
+            });
+            k.StoreWord(0, IAdd(IMul(t, Bits(40)), Bits(39)), ToInt(count));
+            return count;
+        });
+        // A value-only while loop inside a fixed loop: sum over j < 3 of (iterations until 2^i > x + j).
+        const Image out = f.Kernel("nested while", {}, {16, 4, Format::RGBA32F}, [](KernelContext& k) {
+            const Expr x = Floor(k.Pixel().x());
+            return k.Loop(3, 0.0f, [&](Expr j, Expr acc) {
+                const Expr steps = k.LoopWhile(32, Combine(1.0f, 0.0f, 0.0f, 0.0f), [&](Expr, Expr st) {
+                    const Expr p = st.x() * 2.0f;
+                    return std::pair{Combine(p, st.y() + 1.0f, 0.0f, 0.0f), x + j - p + 0.5f};
+                });
+                return acc + steps.y();
+            });
+        });
+        f.Readback(out);
+        r.EndFrame();
+        const ImageData* img = r.Read({0});
+        bool valuesOk = img && img->rgba.size() == 16 * 4 * 4;
+        for (int x = 0; valuesOk && x < 16; ++x) {
+            float want = 0;
+            for (int j = 0; j < 3; ++j) { int st = 0; for (float p = 1; st < 32;) { p *= 2, ++st; if (!(x + j - p + 0.5f > 0)) { break; } } want += float(st); }
+            valuesOk = img->rgba[std::size_t(x) * 4] == want;
+            if (!valuesOk) { std::printf("loop while nested: x %d got %g want %g (row: %g %g %g %g)\n", x, img->rgba[std::size_t(x) * 4], want, img->rgba[4], img->rgba[8], img->rgba[12], img->rgba[16]); }
+        }
+        const std::vector<std::uint32_t> words = DumpStorage(r, "while", T * 40);
+        int wrong = 0;
+        for (std::uint32_t t = 0; t < T; ++t) {
+            const std::uint32_t n = t % 37;
+            for (std::uint32_t i = 0; i < 39; ++i) { wrong += words[t * 40 + i] != (i < n ? i + 1 : 0u); }
+            wrong += words[t * 40 + 39] != n;
+        }
+        std::printf("loop while (%s): %d of %u words wrong, nested values %s\n", r.BackendName().c_str(), wrong, T * 40, valuesOk ? "ok" : "WRONG");
+        CHECK(wrong == 0 && valuesOk);
+    }
+}
+
 void TestLoops() {
     constexpr std::uint32_t W = 40, H = 24;
     const std::vector<float> src = Pattern(W, H);
@@ -1834,6 +1887,7 @@ void TestFilteredTextures() {
 }
 
 int main() {
+    TestLoopWhile();
     TestFilteredTextures();
     TestRelease();
     TestStorage();

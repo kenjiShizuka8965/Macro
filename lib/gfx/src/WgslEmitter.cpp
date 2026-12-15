@@ -31,7 +31,9 @@ std::string LoopText(const std::vector<Node>& nodes, const LoopInfo& loops, cons
     if (step.kind == EmitStep::Open) {
         return "    var acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (var i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n";
     }
-    return "    acc" + id + " = " + V(nodes[loops.end[step.id]].b) + ";\n    }\n";
+    const Node& end = nodes[loops.end[step.id]];
+    const std::string keep = end.d == kNone ? std::string() : "    if (!(" + V(end.d) + ".x > 0" + std::string(".0") + ")) { break; }\n"; // LoopWhile
+    return "    acc" + id + " = " + V(end.b) + ";\n" + keep + "    }\n";
 }
 
 /// The 32 bits of a float as a uint literal.

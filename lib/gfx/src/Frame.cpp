@@ -71,7 +71,7 @@ Image FrameBuilder::Kernel(std::string_view name, std::span<const Image> inputs,
     n.kernel.inputCount = static_cast<std::uint8_t>(inputs.size());
     KernelContext k(n.kernel, m_uniforms);
     Expr root = fn(k);
-    if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+    if (!root.graph) { root = k.Const(root.Literal()[0], root.Literal()[1], root.Literal()[2], root.Literal()[3]); }
     n.kernel.root = k.Finish(root).id;
     return {Push(std::move(n)), out};
 }
@@ -140,7 +140,7 @@ Image FrameBuilder::Raster(std::string_view name, ImageDesc target, std::span<co
     n.kernel.inputCount = static_cast<std::uint8_t>(textures.size());
     KernelContext k(n.kernel, m_uniforms);
     Expr root = program(k);
-    if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+    if (!root.graph) { root = k.Const(root.Literal()[0], root.Literal()[1], root.Literal()[2], root.Literal()[3]); }
     n.kernel.root = root.id;
     n.blend = blend;
     n.clear = clear;
@@ -153,7 +153,7 @@ KernelGraph BuildProgram(const KernelFn& program, std::uint8_t textures) {
     std::vector<std::array<float, 4>> uniforms;
     KernelContext k(g, uniforms);
     Expr root = program(k);
-    if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+    if (!root.graph) { root = k.Const(root.Literal()[0], root.Literal()[1], root.Literal()[2], root.Literal()[3]); }
     g.root = root.id;
     return g;
 }
@@ -163,7 +163,7 @@ KernelGraph BuildVertexProgram(const VertexFn& vertex, std::uint32_t varyings) {
     std::vector<std::array<float, 4>> noUniforms;
     KernelContext k(g, noUniforms);
     VertexOutput out = vertex(k);
-    auto resolve = [&](Expr e) { return e.graph ? e.id : k.Const(e.constant, e.constant, e.constant, e.constant).id; };
+    auto resolve = [&](Expr e) { return e.graph ? e.id : k.Const(e.Literal()[0], e.Literal()[1], e.Literal()[2], e.Literal()[3]).id; };
     g.outputs.push_back(resolve(out.position));
     for (std::uint32_t i = 0; i < varyings; ++i) {
         g.outputs.push_back(i < out.varyings.size() ? resolve(out.varyings[i]) : k.Const(0, 0, 0, 0).id);
@@ -213,7 +213,7 @@ Image FrameBuilder::Raster(std::string_view name, ImageDesc target, std::span<co
     n.kernel.inputCount = static_cast<std::uint8_t>(textures.size());
     KernelContext k(n.kernel, m_uniforms);
     Expr root = program(k);
-    if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+    if (!root.graph) { root = k.Const(root.Literal()[0], root.Literal()[1], root.Literal()[2], root.Literal()[3]); }
     n.kernel.root = root.id;
     n.vertexProgram = BuildVertexProgram(vertex, varyings);
     n.blend = blend;
@@ -257,7 +257,7 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
     } else if (pass.fragmentFn) {
         KernelContext k(n.kernel, m_uniforms);
         Expr root = pass.fragmentFn(k);
-        if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+        if (!root.graph) { root = k.Const(root.Literal()[0], root.Literal()[1], root.Literal()[2], root.Literal()[3]); }
         n.kernel.root = root.id;
     }
     if (pass.vertex) {

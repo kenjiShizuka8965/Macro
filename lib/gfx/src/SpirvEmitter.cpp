@@ -353,8 +353,14 @@ public:
                 Emit(m.code, OpLabel, {body});
             } else if (st.kind == EmitStep::Close) {
                 const Blocks& b = blocks[s];
-                Emit(m.code, OpStore, {m_accVar[s], m_values[nodes[m_loops.end[s]].b]});
-                Emit(m.code, OpBranch, {b.cont});
+                const Node& end = nodes[m_loops.end[s]];
+                Emit(m.code, OpStore, {m_accVar[s], m_values[end.b]});
+                if (end.d != kNone) { // LoopWhile: break to the merge block where keep-going <= 0
+                    const std::uint32_t keep = m.Inst(OpFOrdGreaterThan, tBool, {X(m_values[end.d], 0), F(0.0f)});
+                    Emit(m.code, OpBranchConditional, {keep, b.cont, b.merge});
+                } else {
+                    Emit(m.code, OpBranch, {b.cont});
+                }
                 Emit(m.code, OpLabel, {b.cont});
                 Emit(m.code, OpStore, {m_counterVar[s], m.Inst(OpIAdd, tUint, {m.Inst(OpLoad, tUint, {m_counterVar[s]}), U(1)})});
                 Emit(m.code, OpBranch, {b.header});

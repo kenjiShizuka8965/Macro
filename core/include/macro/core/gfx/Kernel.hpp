@@ -55,7 +55,8 @@ enum class Op : std::uint8_t {
     // Loops (KernelContext::Loop): acc = init; repeat `dx` times: acc = body; result = acc.
     LoopStart,  ///< a = init, b = the enclosing loop's LoopStart (kNone at the top), dx = count; value = acc in the body. Never shared.
     LoopIndex,  ///< a = LoopStart: the iteration (0, 1, 2 ...) as a float, splatted
-    LoopEnd,    ///< a = LoopStart, b = the body's new acc, c = the body's last memory op (or kNone): the final acc
+    LoopEnd,    ///< a = LoopStart, b = the body's new acc, c = the body's last memory op (or kNone), d = keep going
+                ///< (LoopWhile: after acc = b, the loop stops where d.x <= 0; kNone = run all dx): the final acc
     // Storage buffers (KernelContext::Load / Store / Atomic): `input` = the buffer (the step's storage list), a = word
     // index (x, as int bits), c = the previous memory op (orders loads and stores; kNone = none yet).
     BufLoad,    ///< dx = 1: word a.x splatted; dx = 4: words a.x .. a.x + 3. Out of range: 0
@@ -167,6 +168,12 @@ public:
     KernelGraph* graph = nullptr;
     std::uint32_t id = kNone;
     float constant = 0.0f; ///< for a graph-less scalar literal (resolved when combined with a real expression)
+    /// A graph-less literal with different components (Combine of literals: Combine(1.0f, 0.0f, 0.0f, 0.0f)); maths
+    /// on literals folds per component. `constant` is lanes[0] then.
+    bool vec = false;
+    std::array<float, 4> lanes{};
+    /// The literal's four components (scalars splatted).
+    std::array<float, 4> Literal() const { return vec ? lanes : std::array<float, 4>{constant, constant, constant, constant}; }
 };
 
 Expr operator+(Expr a, Expr b);
@@ -276,6 +283,17 @@ public:
         const Expr next = body(Expr(&m_graph, LoopIndexOf(start)), Expr(&m_graph, start));
         return EndLoop(start, next);
     }
+    /// The same with an early exit (a while loop; GPUs really stop): `body` returns {next acc, keep going}; after
+    /// acc = next, the loop ends where keepGoing.x <= 0, or after maxCount iterations. Stores and atomics in the body
+    /// happen only in iterations that run. Example, walk a linked list in a storage buffer:
+    ///   k.LoopWhile(256, start, [&](Expr i, Expr node) { Expr next = k.LoadWord(0, node); return std::pair{next, next}; })
+    template <typename F>
+    Expr LoopWhile(int maxCount, Expr init, F&& body) {
+        if (maxCount <= 0) { return init; }
+        const std::uint32_t start = BeginLoop(maxCount, init);
+        const auto [next, keepGoing] = body(Expr(&m_graph, LoopIndexOf(start)), Expr(&m_graph, start));
+        return EndLoop(start, next, keepGoing);
+    }
     /// Storage buffers (FrameBuilder::Compute / Kernel with buffers): `buffer` indexes the step's buffer list;
     /// indices are words (int bits: ToInt(x) or Bits(n)). Loads see earlier stores of the same invocation; between
     /// invocations there is no order (atomics excepted). Out-of-range loads give 0, stores are dropped.
@@ -299,6 +317,7 @@ private:
     std::uint32_t LoopIndexOf(std::uint32_t start);
     std::vector<std::uint32_t> m_loopMemory; ///< per open loop: the memory op before it
     Expr EndLoop(std::uint32_t start, Expr next);
+    Expr EndLoop(std::uint32_t start, Expr next, Expr keepGoing);
 public:
 
 private:
