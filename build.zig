@@ -217,7 +217,7 @@ pub fn build(b: *std.Build) void {
     _ = addVendorC(ctx, media, "modules/media/src", &.{"stb_media_impl.c"}, "vendor/stb");
     { // KTX2 / Basis Universal textures (Apache-2.0 + zstd BSD: vendor/basisu): transcoded on the CPU for now
         const basis = staticLib(ctx, "vendor_basisu");
-        const defs = [_][]const u8{ "-DBASISD_SUPPORT_KTX2_ZSTD=1", "-DBASISD_SUPPORT_PVRTC1=0", "-DBASISD_SUPPORT_PVRTC2=0", "-DBASISD_SUPPORT_ATC=0", "-DBASISD_SUPPORT_FXT1=0", "-Wno-everything", "-include", "cfloat" }; // (cfloat: FLT_MIN, which libc++ no longer pulls in transitively)
+        const defs = [_][]const u8{ "-DBASISD_SUPPORT_KTX2_ZSTD=1", "-DBASISD_SUPPORT_PVRTC1=0", "-DBASISD_SUPPORT_PVRTC2=0", "-DBASISD_SUPPORT_ATC=0", "-DBASISD_SUPPORT_FXT1=0", "-Wno-everything", "-include", "modules/media/src/basisu_prefix.h" };
         basis.root_module.addCSourceFiles(.{ .root = b.path("vendor/basisu"), .files = &.{"transcoder/basisu_transcoder.cpp"}, .flags = std.mem.concat(b.allocator, []const u8, &.{ ctx.cpp, &defs }) catch @panic("oom") });
         basis.root_module.addCSourceFiles(.{ .root = b.path("vendor/basisu"), .files = &.{"zstd/zstddeclib.c"}, .flags = &c_flags });
         media.root_module.addIncludePath(b.path("vendor/basisu/transcoder"));
