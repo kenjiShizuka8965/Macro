@@ -3,3 +3,10 @@
 #pragma once
 #include <cfloat>
 #include <cmath>
+// (macOS + -Ofast: the SDK math.h leaves INFINITY / NAN undefined, which libc++ <random> needs)
+#ifndef INFINITY
+#define INFINITY __builtin_inff()
+#endif
+#ifndef NAN
+#define NAN __builtin_nanf("")
+#endif
