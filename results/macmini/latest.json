@@ -1,6 +1,6 @@
 {
- "commit": "1c2d27519413e31c260458296a8160ac410e0fa51d269c528612a09b8fd7498d",
- "finished": "2026-12-15T20:12:45+00:00",
+ "commit": "b5c906a357af10fa842ac8d972603f731df9dbc4dea56b4622e3fc5e633e7201",
+ "finished": "2026-12-15T20:14:58+00:00",
  "host": {
   "cpu": "Apple M1",
   "cpu_flags": [
@@ -24,29 +24,21 @@
   "build": {
    "exit": 1,
    "failures": [
-    "vendor/basisu/transcoder/basisu_transcoder_internal.h:2329:12: error: use of undeclared identifier 'FLT_MIN'",
+    "vendor/basisu/transcoder/basisu_transcoder.cpp:1:1: error: checking cache failed: file_open FileNotFound /Users/etlikrep/.macro-ci/repo/cfloat",
     "error: 1 compilation errors"
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 17.8,
+   "seconds": 3.3,
    "tail": [
     "install",
-    "+- install media_info",
-    "   +- compile exe media_info fast native",
+    "+- install macro_host",
+    "   +- compile exe macro_host fast native",
     "      +- compile lib macro_media fast native",
     "         +- compile lib vendor_basisu fast native 1 errors",
-    "vendor/basisu/transcoder/basisu_transcoder_internal.h:2329:12: error: use of undeclared identifier 'FLT_MIN'",
-    "   if (p < FLT_MIN)",
-    "           ^",
-    "vendor/basisu/transcoder/basisu_transcoder.cpp:16:10: note: in file included from vendor/basisu/transcoder/basisu_transcoder.cpp:16:",
-    "#include \"basisu_transcoder.h\"",
-    "         ^",
-    "vendor/basisu/transcoder/basisu_transcoder.h:32:10: note: in file included from vendor/basisu/transcoder/basisu_transcoder.h:32:",
-    "#include \"basisu_transcoder_internal.h\"",
-    "         ^",
+    "vendor/basisu/transcoder/basisu_transcoder.cpp:1:1: error: checking cache failed: file_open FileNotFound /Users/etlikrep/.macro-ci/repo/cfloat",
     "error: 1 compilation errors",
-    "failed command: /opt/homebrew/Cellar/zig/0.17.1/bin/zig build-lib -cflags -std=c++20 -Wall -Wextra -Wno-missing-field-initializers -fno-sanitize=undefined -fno-math-errno -D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES -DBASISD_SUPPORT_KTX2_ZSTD=1 -DBASISD_SUPPORT_PVRTC1=0 -DBASISD_SUPPORT_PVRTC2=0 -DBASISD_SUPPORT_ATC=0 -DBASISD_SUPPORT_FXT1=0 -Wno-everything -- vendor/basisu/transcoder/basisu_transcoder.cpp -cflags -std=c17 -fno-sanitize=undefined -- vendor/basisu/zstd/zstddeclib.c -fPIC -Ofast -Mroot -lc++ -lc --cache-dir .zig-cache --global-cache-dir /Users/etlikrep/.cache/zig --build-root . --name vendor_basisu -static --zig-lib-dir /opt/homebrew/Cellar/zig/0.17.1/lib/zig/ --listen=-",
+    "failed command: /opt/homebrew/Cellar/zig/0.17.1/bin/zig build-lib -cflags -std=c++20 -Wall -Wextra -Wno-missing-field-initializers -fno-sanitize=undefined -fno-math-errno -D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES -DBASISD_SUPPORT_KTX2_ZSTD=1 -DBASISD_SUPPORT_PVRTC1=0 -DBASISD_SUPPORT_PVRTC2=0 -DBASISD_SUPPORT_ATC=0 -DBASISD_SUPPORT_FXT1=0 -Wno-everything -include cfloat -- vendor/basisu/transcoder/basisu_transcoder.cpp -cflags -std=c17 -fno-sanitize=undefined -- vendor/basisu/zstd/zstddeclib.c -fPIC -Ofast -Mroot -lc++ -lc --cache-dir .zig-cache --global-cache-dir /Users/etlikrep/.cache/zig --build-root . --name vendor_basisu -static --zig-lib-dir /opt/homebrew/Cellar/zig/0.17.1/lib/zig/ --listen=-",
     "",
     "Build Summary: 66/78 steps succeeded (1 failed)",
     "install transitive failure",
@@ -102,6 +94,6 @@
  "machine": "macmini",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T20:12:27+00:00",
- "subject": "glTF points + lines (modes 0-3): gfx Topology for mesh passes on every backend (Vulkan/Metal/WebGPU native, software 1-pixel quads), MeshData::Topology through GL + gfx scenes (unlit, no shadows); tests"
+ "started": "2026-12-15T20:14:54+00:00",
+ "subject": "build: basisu gets <cfloat> (macOS libc++ build fix); CMake: media module's KTX2/basisu/PlatformCodecs sources"
 }
