@@ -7,27 +7,19 @@
 #include <vector>
 
 #include "macro/core/Math3D.hpp"
+#include "macro/core/render/FluidSettings.hpp"
 #include "macro/gfx/Frame.hpp"
 
 namespace macro::gfx {
 
-struct FluidSettings {
-    std::string name = "fluid";
-    float radius = 0.1f;         ///< kernel radius h (m); particles start h / 2 apart
-    float restDensity = 1000.0f; ///< kg/m^3
-    int substeps = 3, iterations = 4;
-    float viscosity = 0.05f;     ///< XSPH: share of the neighbours' mean velocity taken each substep
-    Vec3 gravity{0, -9.81f, 0};
-    Vec3 boxMin{-1, 0, -1}, boxMax{1, 2, 1}; ///< the container (also the grid's extent: at most 64 cells per axis)
-};
+using FluidSettings = macro::FluidSettings; // (core/render/FluidSettings.hpp: renderers share it)
 
 struct FluidState {
     std::uint32_t particles = 0;
     std::uint64_t frames = 0;
 };
 
-/// A block of particles filling [min, max] at h / 2 spacing (the starting state).
-std::vector<Vec3> FluidBlock(const FluidSettings& settings, Vec3 min, Vec3 max);
+using macro::FluidBlock; // (core/render/FluidSettings.hpp)
 
 /// Steps the liquid (first call uploads `start`). Returns the particle buffer: 8 words per particle (position xyz,
 /// 0; velocity xyz, 1e9) - DrawParticles' layout, every particle alive.

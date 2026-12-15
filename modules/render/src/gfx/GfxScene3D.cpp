@@ -4,6 +4,7 @@
 #include "GfxScene3D.hpp"
 
 #include "macro/gfx/Antialias.hpp"
+#include "macro/gfx/Fluid.hpp"
 #include "macro/gfx/Particles.hpp"
 
 #include <algorithm>
@@ -632,6 +633,21 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                                                                     : f.Storage(settings.name + ".particles", std::uint32_t(sb.body->positions.size()) * 12u);
         st.frame = m_frameCount;
         colour = DrawSoftBodyMesh(f, st, *sb.body, buffer, colour, depthName, view.projection * view.view, sb.colour, sb.id);
+    }
+    // GPU liquids (PBF; stepped once per frame), drawn as alpha-blended soft sprites.
+    for (const View3D::Fluid& fl : view.fluids) {
+        FluidBody& st = m_fluids[fl.id];
+        FluidSettings settings = fl.settings;
+        settings.name = "3D fluid " + std::to_string(fl.id);
+        if (st.state.frames == 0 && fl.start.empty()) { continue; } // (no start yet)
+        const gfx::StorageBuffer buffer = st.frame != m_frameCount ? gfx::SimulateFluid(f, st.state, settings, fl.start, fl.dt)
+                                                                   : f.Storage(settings.name + ".particles", std::max(st.state.particles, 1u) * 8u);
+        st.frame = m_frameCount;
+        ParticleSettings look;
+        look.sizeStart = look.sizeEnd = settings.radius * 0.45f, look.additive = false;
+        look.colourStart = look.colourEnd = {SrgbToLinear(fl.colour.r), SrgbToLinear(fl.colour.g), SrgbToLinear(fl.colour.b), fl.colour.a};
+        const Mat4& v = view.view;
+        colour = gfx::DrawParticles(f, buffer, look, colour, depthName, view.projection * view.view, {v.m[0][0], v.m[1][0], v.m[2][0]}, {v.m[0][1], v.m[1][1], v.m[2][1]}, true);
     }
     // GPU particles (stepped once per frame, drawn in every view), depth tested against the view, not written.
     for (const View3D::Particles& pd : view.particles) {

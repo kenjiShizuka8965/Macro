@@ -13,6 +13,7 @@
 
 #include "macro/core/render/RenderTypes.hpp"
 #include "macro/gfx/Frame.hpp"
+#include "macro/gfx/Fluid.hpp"
 #include "macro/gfx/Particles.hpp"
 #include "macro/gfx/Xpbd.hpp"
 
@@ -46,6 +47,8 @@ private:
     struct ParticleEmitter { gfx::ParticleState state; std::uint64_t frame = ~0ull; };
     struct SoftBodyState { gfx::XpbdState xpbd; std::uint64_t frame = ~0ull; std::vector<float> vertices, record; std::vector<std::uint32_t> indices; };
     std::unordered_map<std::uint64_t, SoftBodyState> m_softBodies; ///< DrawSoftBody bodies by id
+    struct FluidBody { gfx::FluidState state; std::uint64_t frame = ~0ull; };
+    std::unordered_map<std::uint64_t, FluidBody> m_fluids; ///< DrawFluid liquids by id
     gfx::Image DrawSoftBodyMesh(gfx::FrameBuilder& f, SoftBodyState& st, const XpbdBody& body, gfx::StorageBuffer particles, gfx::Image target,
                                 const std::string& depth, const Mat4& viewProjection, Color colour, std::uint64_t id);
     std::unordered_map<std::uint64_t, ParticleEmitter> m_particles; ///< DrawParticles emitters by id

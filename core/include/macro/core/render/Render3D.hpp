@@ -86,6 +86,11 @@ public:
     virtual void DrawInstanced(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) {
         for (const Mat4& w : worlds) { Draw(mesh, material, w); }
     }
+    /// A liquid simulated on the GPU (PBF, FluidSettings.hpp): `start` (e.g. FluidBlock-style positions) is used on
+    /// the first frame of `id` only; drawn as soft sprites. Renderers without GPU liquids draw nothing.
+    virtual void DrawFluid(std::uint64_t id, const FluidSettings& settings, std::span<const Vec3> start, float dt, Color colour) {
+        (void)id, (void)settings, (void)start, (void)dt, (void)colour;
+    }
     /// Anti-aliasing of the following views (renderers without post AA ignore it).
     virtual void SetAntiAlias(View3D::AntiAlias mode) { (void)mode; }
     /// GPU particles in this view: emitter `id` (any number, kept between frames: its particles live on) at `emitter`,

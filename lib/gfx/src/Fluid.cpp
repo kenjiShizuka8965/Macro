@@ -67,17 +67,6 @@ Expr Neighbours(KernelContext& k, int grid, int aux, Expr xi, const FluidSetting
 
 } // namespace
 
-std::vector<Vec3> FluidBlock(const FluidSettings& s, Vec3 min, Vec3 max) {
-    std::vector<Vec3> out;
-    const float d = s.radius * 0.5f;
-    for (float z = min.z + d * 0.5f; z < max.z; z += d) {
-        for (float y = min.y + d * 0.5f; y < max.y; y += d) {
-            for (float x = min.x + d * 0.5f; x < max.x; x += d) { out.push_back({x, y, z}); }
-        }
-    }
-    return out;
-}
-
 StorageBuffer SimulateFluid(FrameBuilder& f, FluidState& st, const FluidSettings& s, std::span<const Vec3> start, float dt) {
     const std::uint32_t n = st.frames == 0 ? std::uint32_t(start.size()) : st.particles;
     const Grid g = GridOf(s);

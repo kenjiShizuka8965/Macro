@@ -1,6 +1,6 @@
 // model_viewer: shows a glTF model with the engine's 3D renderer - orbit camera, sun with shadows, animation.
 //   model_viewer path/to/model.glb [--animation N] [engine options]
-// Mouse: left-drag orbits, wheel zooms. Keys: Space pauses the animation, N next animation, S shadows, F frames the model, A anti-aliasing (SMAA / FXAA / off), V material variant, X particles, B cloth.
+// Mouse: left-drag orbits, wheel zooms. Keys: Space pauses the animation, N next animation, S shadows, F frames the model, A anti-aliasing (SMAA / FXAA / off), V material variant, X particles, B cloth, J liquid.
 // M steps through the morph targets (blendshapes): each at weight 1 in turn, name logged; --morph NAME=W sets one
 // (repeatable; e.g. --morph Blink=1). --no-shadows starts with shadows off. --vr: in a headset through OpenXR (Windows: add --renderer gl); --vr-sim: the
 // desktop VR simulator (the window mirrors the left eye).
@@ -147,6 +147,7 @@ private:
             if (m_input->WasKeyPressed(Key::S)) { m_shadows = !m_shadows; }
             if (m_input->WasKeyPressed(Key::X)) { m_particles = !m_particles; }
             if (m_input->WasKeyPressed(Key::B)) { m_cloth = !m_cloth; }
+            if (!m_animDemo && m_input->WasKeyPressed(Key::J)) { m_liquid = !m_liquid; }
             if (m_input->WasKeyPressed(Key::A)) { // anti-aliasing (gfx): SMAA -> FXAA -> off
                 m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
                 if (ctx.log) { ctx.log->Info("Viewer", "anti-aliasing: {}", m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off"); }
@@ -207,6 +208,16 @@ private:
                 XpbdSettings cs;
                 cs.groundY = world.TransformPoint(bounds.min).y;
                 m_r3->DrawSoftBody(2, m_clothBody, cs, pins, std::span(&ball, 1), m_dt, Color::FromHex(0x3F7FBFFF));
+            }
+            if (m_liquid) { // J: a dam break in a box beside the model (gfx renderer)
+                const float size = std::max((bounds.max - bounds.min).Length(), 1e-3f);
+                FluidSettings water;
+                water.radius = size * 0.04f;
+                const Vec3 base = world.TransformPoint({bounds.max.x + size * 0.1f, bounds.min.y, bounds.min.z});
+                water.boxMin = base, water.boxMax = base + Vec3{size * 0.6f, size * 0.6f, size * 0.3f};
+                const std::vector<Vec3> start = m_liquidStarted ? std::vector<Vec3>{} : FluidBlock(water, water.boxMin, water.boxMin + Vec3{size * 0.2f, size * 0.3f, size * 0.3f});
+                m_liquidStarted = true;
+                m_r3->DrawFluid(3, water, start, m_dt, Color::FromHex(0x3A8FE0E0));
             }
             if (m_particles) { // X: a spark fountain on top of the model (gfx renderer)
                 ParticleSettings sparks;
@@ -508,7 +519,7 @@ private:
     float m_radius = 1, m_distance = 3, m_floor = 0, m_time = 0;
     bool m_framed = false, m_paused = false, m_shadows = true;
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
-    bool m_particles = false, m_cloth = false;
+    bool m_particles = false, m_cloth = false, m_liquid = false, m_liquidStarted = false;
     XpbdBody m_clothBody;
     float m_dt = 0.0f;
     int m_variant = -1;

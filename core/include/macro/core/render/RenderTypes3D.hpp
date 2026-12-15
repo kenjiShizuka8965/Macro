@@ -7,6 +7,7 @@
 #include "macro/core/PbrExtensions.hpp"
 #include "macro/core/render/ParticleSettings.hpp"
 #include "macro/core/render/SoftBody.hpp"
+#include "macro/core/render/FluidSettings.hpp"
 #include "macro/core/render/RenderIds.hpp"
 
 namespace macro {
@@ -143,6 +144,8 @@ struct View3D {
     };
     std::vector<SoftBody> softBodies; ///< IRenderer3D::DrawSoftBody (gfx renderer)
     std::vector<Mat4> instances;      ///< world matrices of instanced draws (Draw3D::firstInstance)
+    struct Fluid { std::uint64_t id; FluidSettings settings; std::vector<Vec3> start; float dt; Color colour; };
+    std::vector<Fluid> fluids;        ///< IRenderer3D::DrawFluid (gfx renderer)
     Mat4 shadowViewProjection{};  ///< filled by the front end when a light casts shadows
     float shadowDepthBias = 0.0f; ///< shadows.bias in shadow-map depth units (front end)
     bool hasShadows = false;
