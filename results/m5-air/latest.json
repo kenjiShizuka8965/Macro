@@ -1,6 +1,6 @@
 {
- "commit": "ddf1a53b0a066a9eb97df3862bc7708949dce8725282ea42760b4dc118ed9970",
- "finished": "2026-12-15T19:45:06+00:00",
+ "commit": "f4bd4eab120860d0cd36b418293ca57c8b733bb18f457276f488ebdbcbc1875c",
+ "finished": "2026-12-15T19:57:40+00:00",
  "host": {
   "cpu": "Apple M5",
   "cpu_flags": [
@@ -38,7 +38,7 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 9.8,
+   "seconds": 13.7,
    "tail": [
     "install",
     "+- install macro_host",
@@ -99,6 +99,6 @@
  "machine": "m5-air",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T19:44:56+00:00",
- "subject": "glTF: EXT/KHR_meshopt_compression (vendored meshoptimizer, MIT), EXT_mesh_gpu_instancing (Node::instances, IRenderer3D::DrawInstanced); buffer view overflow check; tests"
+ "started": "2026-12-15T19:57:27+00:00",
+ "subject": "glTF: KHR_draco_mesh_compression (vendored Draco decoder subset, Apache-2.0; core/src/GltfDraco.cpp); test with an embedded Draco grid"
 }
