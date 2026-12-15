@@ -6,7 +6,16 @@
 #include <cstring>
 #include <mutex>
 
+#include "basisu_prefix.h" // (FLT_MIN, INFINITY: see there)
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
+#pragma clang diagnostic ignored "-Wdeprecated-anon-enum-enum-conversion"
+#endif
 #include "basisu_transcoder.h"
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
 
 namespace macro {
 
