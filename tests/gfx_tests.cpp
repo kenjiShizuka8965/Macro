@@ -9,6 +9,7 @@
 #include "macro/core/JobSystem.hpp"
 #include "macro/core/Math3D.hpp"
 #include "macro/gfx/Antialias.hpp"
+#include "macro/gfx/Fluid.hpp"
 #include "macro/gfx/Frame.hpp"
 #include "macro/gfx/Particles.hpp"
 #include "macro/gfx/RayTracing.hpp"
@@ -1809,6 +1810,63 @@ void TestRayTracing() {
     }
 }
 
+/// Liquid (PBF): a dam break - a block of 800 particles in the left half of a box collapses, spreads and settles (2 s),
+/// with its density (measured on the CPU) held at the rest density.
+void TestFluid() {
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        FluidSettings s;
+        s.boxMin = {-0.5f, 0.0f, -0.25f}, s.boxMax = {0.5f, 1.0f, 0.25f};
+        const std::vector<Vec3> block = FluidBlock(s, {-0.5f, 0.0f, -0.25f}, {-0.1f, 0.5f, 0.25f});
+        FluidState st;
+        ImageData words;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int frame = 0; frame < 120; ++frame) {
+            FrameBuilder& f = r.BeginFrame();
+            const StorageBuffer b = SimulateFluid(f, st, s, block, 1.0f / 60.0f);
+            if (frame == 119) {
+                const StorageBuffer list[] = {b};
+                const Image dump = f.Kernel("dump", {}, list, {std::uint32_t(block.size() * 2), 1, Format::RGBA32F}, [](KernelContext& k) { return k.Load(0, IMul(ToInt(k.Pixel().x() - 0.5f), Bits(4))); });
+                const ReadbackId id = f.Readback(dump);
+                f.Present(dump);
+                r.EndFrame();
+                if (const ImageData* d = r.Read(id)) { words = *d; }
+            } else {
+                r.EndFrame();
+            }
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 120.0;
+        CHECK(words.rgba.size() == block.size() * 8);
+        if (words.rgba.size() != block.size() * 8) { continue; }
+        bool ok = true;
+        float meanX = 0, top = 0, startX = 0, meanY = 0;
+        int high = 0;
+        for (std::size_t i = 0; i < block.size(); ++i) {
+            const float x = words.rgba[i * 8], y = words.rgba[i * 8 + 1], z = words.rgba[i * 8 + 2];
+            ok = ok && std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && x >= -0.5f && x <= 0.5f && y >= 0.0f && y <= 1.0f && z >= -0.25f && z <= 0.25f;
+            meanX += x, top = std::max(top, y), startX += block[i].x, meanY += y, high += y > 0.35f ? 1 : 0;
+        }
+        meanX /= float(block.size()), startX /= float(block.size()), meanY /= float(block.size());
+        double maxRho = 0, sumRho = 0;
+        { // densities from the final positions (CPU, the solver's kernel): the constraint keeps them near rest
+            const float H = s.radius, m = s.restDensity * std::pow(H * 0.5f, 3.0f), c = 315.0f / (64.0f * 3.14159265f * std::pow(H, 9.0f));
+            for (std::size_t i = 0; i < block.size(); ++i) {
+                double rho = 0;
+                for (std::size_t j = 0; j < block.size(); ++j) {
+                    const float dx = words.rgba[i * 8] - words.rgba[j * 8], dy = words.rgba[i * 8 + 1] - words.rgba[j * 8 + 1], dz = words.rgba[i * 8 + 2] - words.rgba[j * 8 + 2];
+                    const float r2 = dx * dx + dy * dy + dz * dz;
+                    if (r2 < H * H) { rho += m * c * std::pow(H * H - r2, 3.0f); }
+                }
+                maxRho = std::max(maxRho, rho / s.restDensity), sumRho += rho / s.restDensity;
+            }
+        }
+        std::printf("  density / rest: mean %.2f, max %.2f\n", sumRho / double(block.size()), maxRho);
+        std::printf("fluid (%s): %zu particles, mean x %.3f (start %.3f), mean y %.3f, top %.3f (start 0.5, %d above 0.35), inside %d, %.2f ms/frame\n",
+                    r.BackendName().c_str(), block.size(), meanX, startX, meanY, top, high, ok ? 1 : 0, ms);
+        CHECK(ok && meanX > startX + 0.15f && top < 0.35f && high == 0 && maxRho < 1.1 && sumRho / double(block.size()) > 0.85);
+    }
+}
+
 void TestLoopWhile() {
     constexpr std::uint32_t T = 300; // threads; thread t runs t % 37 iterations, each storing its index
     for (Backend backend : {Backend::Software, kGpu}) {
@@ -2180,6 +2238,7 @@ int main() {
     TestParticles();
     TestXpbd();
     TestRayTracing();
+    TestFluid();
     TestFilteredTextures();
     TestRelease();
     TestStorage();

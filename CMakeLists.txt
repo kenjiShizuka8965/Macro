@@ -173,6 +173,7 @@ add_library(macro_gfx STATIC
     lib/gfx/src/Particles.cpp
     lib/gfx/src/Xpbd.cpp
     lib/gfx/src/RayTracing.cpp
+    lib/gfx/src/Fluid.cpp
     lib/gfx/src/SpirvEmitter.cpp
     lib/gfx/src/HeapLayout.cpp
     lib/gfx/src/WgslEmitter.cpp
