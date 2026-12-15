@@ -26,6 +26,10 @@
 #include "macro/core/Subtitles.hpp"
 #include "macro/core/Json.hpp"
 #include "macro/core/Gltf.hpp"
+#include "macro/core/mods/IModSystem.hpp"        // (interfaces for later systems: compiled here so they stay valid)
+#include "macro/core/online/IOnlineService.hpp"
+#include "macro/core/render/ILightmapBaker.hpp"
+#include "macro/core/world/IVoxelWorld.hpp"
 #include "meshoptimizer.h"
 #include "macro/core/Tas.hpp"
 #include "macro/core/TextEdit.hpp"
