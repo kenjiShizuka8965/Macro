@@ -66,6 +66,9 @@ OSStatus ExtAudioFileSeek(ExtAudioFileRef, std::int64_t);
 #include <objbase.h>
 #include <shlwapi.h>
 #include <wincodec.h>
+#elif defined(__linux__) || defined(__FreeBSD__)
+#include <dlfcn.h>
+#include <cstdlib>
 #endif
 
 namespace macro {
@@ -273,6 +276,9 @@ public:
 };
 #endif
 
+#if (defined(__linux__) || defined(__FreeBSD__)) && !defined(__APPLE__)
+#include "PosixCodecs.inc"
+#endif
 } // namespace
 
 std::unique_ptr<IMediaCodecs> CreatePlatformCodecs() {
@@ -280,6 +286,10 @@ std::unique_ptr<IMediaCodecs> CreatePlatformCodecs() {
     return std::make_unique<AppleImageCodecs>();
 #elif defined(_WIN32)
     return std::make_unique<WicImageCodecs>();
+#elif defined(__linux__) || defined(__FreeBSD__)
+    auto posix = std::make_unique<PosixCodecs>();
+    if (!posix->Any()) { return nullptr; }
+    return posix;
 #else
     return nullptr;
 #endif
