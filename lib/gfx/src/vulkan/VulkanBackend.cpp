@@ -118,6 +118,29 @@ class VulkanBackend final : public IBackend {
 public:
     ~VulkanBackend() override { Destroy(); }
     std::string Name() const override { return "vulkan: " + m_deviceName; }
+    GpuCapabilities Capabilities() const override {
+        GpuCapabilities c;
+        c.device = m_deviceName, c.cpu = m_props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+        auto has = [&](const char* e) { return std::find(m_deviceExtensions.begin(), m_deviceExtensions.end(), e) != m_deviceExtensions.end(); };
+        VkPhysicalDeviceSubgroupProperties sub{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+        VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        p2.pNext = &sub;
+        m_api.vkGetPhysicalDeviceProperties2(m_physical, &p2);
+        c.subgroupSize = (sub.supportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT) ? sub.subgroupSize : 0;
+        VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        f.pNext = &f12;
+        m_api.vkGetPhysicalDeviceFeatures2(m_physical, &f);
+        c.float16 = f12.shaderFloat16, c.int64 = f.features.shaderInt64, c.atomics64 = f12.shaderBufferInt64Atomics;
+        c.int8Dot = has("VK_KHR_shader_integer_dot_product");
+        c.matrixUnits = has("VK_KHR_cooperative_matrix") || has("VK_NV_cooperative_matrix");
+        c.rayQuery = has("VK_KHR_ray_query");
+        c.meshShaders = has("VK_EXT_mesh_shader");
+        c.bindless = m_nativeSupported;
+        c.videoDecode = has("VK_KHR_video_decode_queue"), c.videoEncode = has("VK_KHR_video_encode_queue");
+        c.maxBufferBytes = m_props.limits.maxStorageBufferRange, c.maxTextureSize = m_props.limits.maxImageDimension2D;
+        return c;
+    }
     void ReleaseTexture(const std::string& name) override {
         if (!m_heapState.textures.contains(name)) { return; }
         FinishAll(); // frames in flight may still read it
@@ -197,6 +220,7 @@ private:
     VkPhysicalDevice m_physical = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties m_memory{};
     VkPhysicalDeviceProperties m_props{};
+    std::vector<std::string> m_deviceExtensions; ///< what the device offers (Capabilities)
     std::uint32_t m_queueFamily = 0;
     bool m_surfaceExtensions = false, m_swapchainExtension = false;
     VkDevice m_device = VK_NULL_HANDLE;
@@ -407,6 +431,7 @@ bool VulkanBackend::CreateDevice(std::string& error) {
     m_api.vkEnumerateDeviceExtensionProperties(m_physical, nullptr, &count, nullptr);
     std::vector<VkExtensionProperties> available(count);
     m_api.vkEnumerateDeviceExtensionProperties(m_physical, nullptr, &count, available.data());
+    for (const auto& e : available) { m_deviceExtensions.emplace_back(e.extensionName); } // (Capabilities)
     std::vector<const char*> extensions;
     for (const auto& e : available) { // MoltenVK: must be enabled when present
         if (std::strcmp(e.extensionName, "VK_KHR_portability_subset") == 0) { extensions.push_back("VK_KHR_portability_subset"); }

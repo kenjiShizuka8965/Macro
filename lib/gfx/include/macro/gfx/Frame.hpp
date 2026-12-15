@@ -296,6 +296,24 @@ struct CompileOptions {
     int debug = -1;                   ///< -1: read MACRO_RENDER_DEBUG; 0 quiet; 1 plan; 2 plan + generated Slang
 };
 
+/// What this GPU can do, probed once at start (like the CPU's SIMD level): ops are lowered per capability, with a
+/// plain-maths fallback (ray tracing: hardware queries or a BVH walk in compute; matrix units or loops; ...).
+struct GpuCapabilities {
+    std::string device;                  ///< name
+    bool cpu = false;                    ///< a software device (llvmpipe, the software backend)
+    std::uint32_t subgroupSize = 0;      ///< 0: no subgroup ops
+    bool float16 = false, int8Dot = false, int64 = false, atomics64 = false;
+    bool matrixUnits = false;            ///< cooperative matrix / simdgroup_matrix (ML ops: denoise, upscale)
+    bool rayQuery = false;               ///< hardware ray tracing from any shader
+    bool meshShaders = false;
+    bool bindless = false;               ///< large descriptor arrays (native textures: TextureMode::Filtered)
+    bool videoDecode = false, videoEncode = false; ///< hardware video (Vulkan Video, VideoToolbox, ...)
+    std::uint64_t maxBufferBytes = 0;    ///< largest storage buffer range (the heap's ceiling)
+    std::uint32_t maxTextureSize = 0;
+    /// One line for the log: "AMD Radeon RX 7900 XTX: subgroup 64, f16, i8dot, matrix, rayquery, mesh, ..."
+    std::string Summary() const;
+};
+
 struct FrameStats {
     bool compiled = false;   ///< false: the plan was replayed from the cache
     bool skipped = false;    ///< nothing changed: the previous output was kept
@@ -348,6 +366,8 @@ public:
     bool SaveProgramCache();
     /// "software", or "vulkan: <device name>".
     std::string BackendName() const;
+    /// The device's capabilities (probed when the backend started).
+    const GpuCapabilities& Capabilities() const;
     /// True once texture `name` at `version` is held by the backend: later frames may pass it with no pixels (same
     /// name, desc and version), so the caller can free its copy - as with GL, the GPU keeps the only one.
     bool TextureResident(std::string_view name, std::uint64_t version) const;

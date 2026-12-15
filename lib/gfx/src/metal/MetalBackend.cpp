@@ -105,6 +105,22 @@ public:
     }
 
     std::string Name() const override { return "metal: " + m_deviceName; }
+    GpuCapabilities Capabilities() const override {
+        GpuCapabilities c;
+        c.device = m_deviceName;
+        auto family = [&](NSUInteger f) { return Send<bool, NSUInteger>(m_device, "supportsFamily:", f); };
+        constexpr NSUInteger kApple7 = 1007, kApple9 = 1009, kMetal3 = 5001;
+        c.subgroupSize = 32, c.float16 = true, c.int64 = true;
+        c.matrixUnits = family(kApple7);                                  // simdgroup_matrix (M1 and later)
+        c.rayQuery = Send<bool>(m_device, "supportsRaytracing");
+        c.meshShaders = family(kMetal3);
+        c.atomics64 = family(kApple9);                                    // 64-bit atomic min/max (M3 and later)
+        c.bindless = m_nativeSupported;
+        c.videoDecode = c.videoEncode = true;                             // VideoToolbox (Apple silicon)
+        c.maxBufferBytes = Send<NSUInteger>(m_device, "maxBufferLength");
+        c.maxTextureSize = 16384;
+        return c;
+    }
     void ReleaseTexture(const std::string& name) override {
         if (!m_heapState.textures.contains(name)) { return; }
         FinishAll(); // frames in flight may still read it

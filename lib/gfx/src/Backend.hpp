@@ -42,6 +42,8 @@ public:
     virtual std::uint64_t ProgramsCompiled() const { return 0; }
     /// Storage buffers and compute steps (FrameBuilder::Storage / Compute, KernelContext::Load / Store / Atomic).
     virtual bool SupportsStorage() const { return false; }
+    /// Filled once at creation (Renderer::Capabilities).
+    virtual GpuCapabilities Capabilities() const { GpuCapabilities c; c.device = Name(); return c; }
     /// The texture `name` at `version` is held by the backend (its pixels need not be given again).
     virtual bool TextureResident(const std::string& /*name*/, std::uint64_t /*version*/) const { return false; }
     /// The caller is done with a texture / kept mesh: free its GPU memory (between frames).

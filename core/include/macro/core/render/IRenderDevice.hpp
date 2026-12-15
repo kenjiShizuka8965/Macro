@@ -81,6 +81,8 @@ public:
     /// The device's own timings of the newest frame it has measured: (name, ms). Names starting with "[cpu]" are CPU
     /// work in the backend, "[wait]" waiting (vsync: acquire / next drawable), the others GPU time. Empty when the device measures nothing.
     virtual std::vector<std::pair<std::string, double>> TakeTimings() { return {}; }
+    /// The GPU's capabilities in one line (gfx: GpuCapabilities::Summary), or empty. (Kept last: vtable order.)
+    virtual std::string GpuSummary() const { return {}; }
 };
 
 /// Picks the device implementation that matches the context's API (GL family -> GLRenderDevice).

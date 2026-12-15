@@ -157,6 +157,7 @@ bool RenderModule::Initialize(EngineContext& ctx) {
         return false;
     }
     if (const std::string what = m_device->Description(); !what.empty()) { ctx.log->Info("Render", "Drawing with {}", what); }
+    if (const std::string gpu = m_device->GpuSummary(); !gpu.empty()) { ctx.log->Info("Render", "GPU: {}", gpu); }
     m_renderer = std::make_unique<BatchRenderer2D>(*m_device);
     m_renderer->SetReferenceResolution(m_options.reference);
     ctx.assets->RegisterLoader(std::make_unique<TextureLoader>(*m_device, *ctx.services, ctx.log));

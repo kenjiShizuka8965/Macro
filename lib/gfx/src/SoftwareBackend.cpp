@@ -33,6 +33,12 @@ class SoftwareBackend final : public IBackend {
 public:
     explicit SoftwareBackend(IJobSystem& jobs) : m_jobs(jobs) {}
     std::string Name() const override { return "software"; }
+    GpuCapabilities Capabilities() const override {
+        GpuCapabilities c;
+        c.device = "software", c.cpu = true, c.int64 = true, c.atomics64 = true, c.bindless = true;
+        c.maxBufferBytes = std::uint64_t(1) << 32, c.maxTextureSize = 16384;
+        return c;
+    }
     void ReleaseTexture(const std::string& name) override { m_textures.erase(name); }
     bool TextureResident(const std::string& name, std::uint64_t version) const override {
         const auto it = m_textures.find(name);

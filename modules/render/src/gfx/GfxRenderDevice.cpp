@@ -209,6 +209,7 @@ public:
         return true;
     }
     GraphicsApi Api() const override { return m_api; }
+    std::string GpuSummary() const override { return m_renderer ? m_renderer->Capabilities().Summary() : std::string(); }
     std::string Description() const override {
         return m_renderer ? "gfx / " + m_renderer->BackendName() + (m_window.system == NativeWindow::System::None ? " (offscreen)" : "") : "gfx";
     }

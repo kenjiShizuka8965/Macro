@@ -22,6 +22,8 @@ double Ms(std::chrono::steady_clock::time_point t0) {
 } // namespace
 
 struct Renderer::Impl {
+    GpuCapabilities caps;
+    bool capsProbed = false;
     IJobSystem* jobs = nullptr;
     std::unique_ptr<IJobSystem> ownJobs;
     CompileOptions options;
@@ -226,6 +228,20 @@ FrameStats Renderer::EndFrame() {
 const ImageData& Renderer::Presented() const { return m->output.presented; }
 const ImageData* Renderer::Read(ReadbackId id) const { return id.value < m->output.readbacks.size() ? &m->output.readbacks[id.value] : nullptr; }
 std::string Renderer::BackendName() const { return m->backend->Name(); }
+const GpuCapabilities& Renderer::Capabilities() const {
+    if (!m->capsProbed) { m->caps = m->backend->Capabilities(), m->capsProbed = true; }
+    return m->caps;
+}
+
+std::string GpuCapabilities::Summary() const {
+    std::string s = device + (cpu ? " (CPU)" : "") + ":";
+    auto add = [&](bool on, const char* what) { if (on) { s += ' ', s += what, s += ','; } };
+    if (subgroupSize) { s += " subgroup " + std::to_string(subgroupSize) + ","; }
+    add(float16, "f16"), add(int8Dot, "i8dot"), add(int64, "i64"), add(atomics64, "atomic64"), add(matrixUnits, "matrix");
+    add(rayQuery, "rayquery"), add(meshShaders, "mesh"), add(bindless, "bindless"), add(videoDecode, "video-decode"), add(videoEncode, "video-encode");
+    s += " buffer " + std::to_string(maxBufferBytes >> 20) + " MB, texture " + std::to_string(maxTextureSize);
+    return s;
+}
 bool Renderer::TextureResident(std::string_view name, std::uint64_t version) const { return m->backend->TextureResident(std::string(name), version); }
 void Renderer::ReleaseTexture(std::string_view name) { m->backend->ReleaseTexture(std::string(name)); }
 void Renderer::ReleaseMesh(std::uint64_t key) { m->backend->ReleaseMesh(key); }
