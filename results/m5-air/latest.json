@@ -1,6 +1,6 @@
 {
- "commit": "fd198550459f1012bee33704aa5b8e083347f051efcc5700df1c85dd8307ad5a",
- "finished": "2026-12-15T20:00:09+00:00",
+ "commit": "85ebddb96dabbd2bc30ede3f9ffe7851705cdf6442cfbf63b203771001d61a51",
+ "finished": "2026-12-15T20:02:24+00:00",
  "host": {
   "cpu": "Apple M5",
   "cpu_flags": [
@@ -38,7 +38,7 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 5.5,
+   "seconds": 4.8,
    "tail": [
     "install",
     "+- install model_viewer",
@@ -99,6 +99,6 @@
  "machine": "m5-air",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T20:00:03+00:00",
- "subject": "glTF: KHR_materials_variants (Primitive::variants, Model::variants, Model3D::SetVariant); test"
+ "started": "2026-12-15T20:02:19+00:00",
+ "subject": "glTF: KHR_animation_pointer (node TRS/weights, material factors, light colour/intensity/range/cones, camera yfov; Model3D::Animate syncs materials); test"
 }
