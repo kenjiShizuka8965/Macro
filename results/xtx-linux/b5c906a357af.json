@@ -1,0 +1,186 @@
+{
+ "commit": "b5c906a357af10fa842ac8d972603f731df9dbc4dea56b4622e3fc5e633e7201",
+ "finished": "2026-12-15T20:14:06+00:00",
+ "host": {
+  "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+  "cpu_flags": [
+   "avx",
+   "avx2",
+   "f16c",
+   "fma",
+   "sse4_2"
+  ],
+  "cpus": 32,
+  "git": "git version 2.53.0",
+  "gpus": [
+   "Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M] (rev c8)"
+  ],
+  "machine": "x86_64",
+  "os": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+  "python": "3.12.1",
+  "ram_gb": 30.3,
+  "vulkan_extensions": [
+   "VK_EXT_buffer_device_address",
+   "VK_EXT_descriptor_buffer",
+   "VK_EXT_external_memory_acquire_unmodified",
+   "VK_EXT_external_memory_dma_buf",
+   "VK_EXT_external_memory_host",
+   "VK_EXT_mesh_shader",
+   "VK_EXT_shader_atomic_float",
+   "VK_EXT_shader_atomic_float2",
+   "VK_EXT_shader_subgroup_ballot",
+   "VK_EXT_shader_subgroup_vote",
+   "VK_EXT_subgroup_size_control",
+   "VK_EXT_surface_maintenance1",
+   "VK_EXT_swapchain_maintenance1",
+   "VK_KHR_16bit_storage",
+   "VK_KHR_8bit_storage",
+   "VK_KHR_acceleration_structure",
+   "VK_KHR_buffer_device_address",
+   "VK_KHR_cooperative_matrix",
+   "VK_KHR_external_memory",
+   "VK_KHR_external_memory_capabilities",
+   "VK_KHR_external_memory_fd",
+   "VK_KHR_maintenance1",
+   "VK_KHR_maintenance10",
+   "VK_KHR_maintenance11",
+   "VK_KHR_maintenance2",
+   "VK_KHR_maintenance3",
+   "VK_KHR_maintenance4",
+   "VK_KHR_maintenance5",
+   "VK_KHR_maintenance6",
+   "VK_KHR_maintenance7",
+   "VK_KHR_maintenance8",
+   "VK_KHR_maintenance9",
+   "VK_KHR_ray_query",
+   "VK_KHR_ray_tracing_maintenance1",
+   "VK_KHR_ray_tracing_pipeline",
+   "VK_KHR_ray_tracing_position_fetch",
+   "VK_KHR_shader_atomic_int64",
+   "VK_KHR_shader_float16_int8",
+   "VK_KHR_shader_integer_dot_product",
+   "VK_KHR_shader_subgroup_extended_types",
+   "VK_KHR_shader_subgroup_rotate",
+   "VK_KHR_shader_subgroup_uniform_control_flow",
+   "VK_KHR_surface_maintenance1",
+   "VK_KHR_swapchain_maintenance1",
+   "VK_KHR_timeline_semaphore",
+   "VK_KHR_video_decode_av1",
+   "VK_KHR_video_decode_h264",
+   "VK_KHR_video_decode_h265",
+   "VK_KHR_video_decode_queue",
+   "VK_KHR_video_decode_vp9",
+   "VK_KHR_video_encode_av1",
+   "VK_KHR_video_encode_h264",
+   "VK_KHR_video_encode_h265",
+   "VK_KHR_video_encode_intra_refresh",
+   "VK_KHR_video_encode_quantization_map",
+   "VK_KHR_video_encode_queue",
+   "VK_KHR_video_maintenance1",
+   "VK_KHR_video_maintenance2",
+   "VK_KHR_video_queue",
+   "VK_NV_cooperative_matrix2"
+  ],
+  "vulkan_summary": [
+   "apiVersion         = 1.4.354",
+   "deviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU",
+   "deviceName         = AMD Radeon RX 7900 XTX (RADV NAVI31)",
+   "driverName         = radv",
+   "driverInfo         = Mesa 26.2.4-1ubuntu1~26.04.1",
+   "apiVersion         = 1.4.354",
+   "deviceType         = PHYSICAL_DEVICE_TYPE_CPU",
+   "deviceName         = llvmpipe (LLVM 22.1.2, 256 bits)",
+   "driverName         = llvmpipe",
+   "driverInfo         = Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)"
+  ],
+  "zig": "0.17.0"
+ },
+ "jobs": {
+  "build": {
+   "exit": 1,
+   "failures": [
+    "vendor/basisu/transcoder/basisu_transcoder.cpp:1:1: error: checking cache failed: file_open FileNotFound /home/etli/.macro-ci/repo/cfloat",
+    "error: 1 compilation errors"
+   ],
+   "group": "build",
+   "metrics": [],
+   "seconds": 10.5,
+   "tail": [
+    "install",
+    "+- install media_info",
+    "   +- compile exe media_info fast native",
+    "      +- compile lib macro_media fast native",
+    "         +- compile lib vendor_basisu fast native 1 errors",
+    "vendor/basisu/transcoder/basisu_transcoder.cpp:1:1: error: checking cache failed: file_open FileNotFound /home/etli/.macro-ci/repo/cfloat",
+    "error: 1 compilation errors",
+    "failed command: /home/etli/Desktop/zig/zig build-lib -cflags -std=c++20 -Wall -Wextra -Wno-missing-field-initializers -fno-sanitize=undefined -fno-math-errno -D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES -DBASISD_SUPPORT_KTX2_ZSTD=1 -DBASISD_SUPPORT_PVRTC1=0 -DBASISD_SUPPORT_PVRTC2=0 -DBASISD_SUPPORT_ATC=0 -DBASISD_SUPPORT_FXT1=0 -Wno-everything -include cfloat -- vendor/basisu/transcoder/basisu_transcoder.cpp -cflags -std=c17 -fno-sanitize=undefined -- vendor/basisu/zstd/zstddeclib.c -fPIC -Ofast -Mroot -lc++ -lc --cache-dir .zig-cache --global-cache-dir /home/etli/.cache/zig --build-root . --name vendor_basisu -static --zig-lib-dir /home/etli/Desktop/zig/lib/ --listen=-",
+    "",
+    "Build Summary: 68/80 steps succeeded (1 failed)",
+    "install transitive failure",
+    "+- install macro_media transitive failure",
+    "|  +- compile lib macro_media fast native transitive failure",
+    "|     +- compile lib vendor_basisu fast native 1 errors",
+    "|     +- compile lib vendor_basisu fast native (reused)",
+    "+- install macro_host transitive failure",
+    "|  +- compile exe macro_host fast native transitive failure",
+    "|     +- compile lib macro_media fast native (+9 more reused dependencies)",
+    "|     +- compile lib macro_media fast native (+9 more reused dependencies)",
+    "+- install model_viewer transitive failure",
+    "|  +- compile exe model_viewer fast native transitive failure",
+    "|     +- compile lib macro_media fast native (+9 more reused dependencies)",
+    "|     +- compile lib macro_media fast native (+9 more reused dependencies)",
+    "+- install ui_demo transitive failure",
+    "|  +- compile exe ui_demo fast native transitive failure",
+    "|     +- compile lib macro_media fast native (+9 more reused dependencies)",
+    "|     +- compile lib macro_media fast native (+9 more reused dependencies)",
+    "+- install media_info transitive failure",
+    "   +- compile exe media_info fast native transitive failure",
+    "      +- compile lib macro_media fast native (+9 more reused dependencies)",
+    "      +- compile lib macro_media fast native (+9 more reused dependencies)",
+    ""
+   ],
+   "timed_out": false
+  },
+  "compile": {
+   "group": "perf",
+   "skipped": "build failed"
+  },
+  "coverage": {
+   "group": "coverage",
+   "skipped": "build failed"
+  },
+  "cross": {
+   "group": "correctness",
+   "skipped": "build failed"
+  },
+  "fuzz": {
+   "group": "correctness",
+   "skipped": "build failed"
+  },
+  "raster": {
+   "group": "perf",
+   "skipped": "build failed"
+  },
+  "tas": {
+   "group": "usage",
+   "skipped": "build failed"
+  },
+  "test": {
+   "group": "correctness",
+   "skipped": "build failed"
+  },
+  "usage": {
+   "group": "usage",
+   "skipped": "build failed"
+  },
+  "web": {
+   "group": "correctness",
+   "skipped": "build failed"
+  }
+ },
+ "machine": "xtx-linux",
+ "ok": false,
+ "schema": 1,
+ "started": "2026-12-15T20:13:56+00:00",
+ "subject": "build: basisu gets <cfloat> (macOS libc++ build fix); CMake: media module's KTX2/basisu/PlatformCodecs sources"
+}
