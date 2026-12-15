@@ -2,6 +2,7 @@
 // translation unit so binaries that only *use* the VFS (game libraries) do not link std::filesystem.
 #include <algorithm>
 #include "macro/core/FileSystem.hpp"
+#include "macro/core/Utf8Path.hpp"
 #if !defined(__wasm__)
 #include <cstdio>
 #include <filesystem>
@@ -49,16 +50,16 @@ DirectoryMount::DirectoryMount(std::string rootDirectory, bool writable, FileVis
     : m_root(std::move(rootDirectory)), m_writable(writable), m_visibility(visibility) {}
 
 std::string DirectoryMount::NativePath(std::string_view path) const {
-    return (fs::path(m_root) / fs::path(std::string(path))).lexically_normal().string();
+    return Utf8FromPath((PathFromUtf8(m_root) / PathFromUtf8(path)).lexically_normal()); // UTF-8 in, UTF-8 out (Utf8Path.hpp)
 }
 
 bool DirectoryMount::Exists(std::string_view path) const {
     std::error_code ec;
-    return fs::is_regular_file(NativePath(path), ec);
+    return fs::is_regular_file(PathFromUtf8(NativePath(path)), ec);
 }
 
 std::optional<ByteBuffer> DirectoryMount::Read(std::string_view path) const {
-    const std::string native = NativePath(path);
+    const fs::path native = PathFromUtf8(NativePath(path));
     std::error_code ec;
     if (!fs::is_regular_file(native, ec)) { return std::nullopt; } // directories open "successfully" on POSIX
     const FilePtr file = OpenFile(native, "rb");
@@ -98,18 +99,18 @@ bool WriteFileAtomically(const fs::path& native, const void* data, std::size_t s
 
 bool DirectoryMount::Write(std::string_view path, const void* data, std::size_t size) {
     if (!m_writable || (size > 0 && !data)) { return false; }
-    return WriteFileAtomically(NativePath(path), data, size);
+    return WriteFileAtomically(PathFromUtf8(NativePath(path)), data, size);
 }
 
 bool DirectoryMount::Remove(std::string_view path) {
     if (!m_writable) { return false; }
     std::error_code ec;
-    return fs::remove(NativePath(path), ec) && !ec;
+    return fs::remove(PathFromUtf8(NativePath(path)), ec) && !ec;
 }
 
 std::uint64_t DirectoryMount::ModifiedStamp(std::string_view path) const {
     std::error_code ec;
-    const auto t = fs::last_write_time(NativePath(path), ec);
+    const auto t = fs::last_write_time(PathFromUtf8(NativePath(path)), ec);
     if (ec) { return 0; }
     return static_cast<std::uint64_t>(t.time_since_epoch().count());
 }
@@ -117,10 +118,10 @@ std::uint64_t DirectoryMount::ModifiedStamp(std::string_view path) const {
 std::vector<std::string> DirectoryMount::List(std::string_view directory) const {
     std::vector<std::string> out;
     std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(NativePath(directory), ec)) {
+    for (const auto& entry : fs::directory_iterator(PathFromUtf8(NativePath(directory)), ec)) {
         std::string rel = std::string(directory);
         if (!rel.empty()) { rel += '/'; }
-        out.push_back(rel + entry.path().filename().string());
+        out.push_back(rel + Utf8FromPath(entry.path().filename()));
     }
     std::ranges::sort(out);
     return out;
@@ -165,14 +166,14 @@ std::uint64_t PickedFileMount::ModifiedStamp(std::string_view) const { return 0;
 bool PickedFileMount::Exists(std::string_view path) const {
     const Entry* e = Find(path);
     std::error_code ec;
-    return e && fs::is_regular_file(e->native, ec);
+    return e && fs::is_regular_file(PathFromUtf8(e->native), ec);
 }
 
 std::optional<ByteBuffer> PickedFileMount::Read(std::string_view path) const {
     const Entry* e = Find(path);
     if (!e) { return std::nullopt; }
-    const fs::path p(e->native);
-    return DirectoryMount(p.parent_path().string()).Read(p.filename().string());
+    const fs::path p = PathFromUtf8(e->native);
+    return DirectoryMount(Utf8FromPath(p.parent_path())).Read(Utf8FromPath(p.filename()));
 }
 
 bool PickedFileMount::Write(std::string_view path, const void* data, std::size_t size) {
@@ -184,7 +185,7 @@ std::uint64_t PickedFileMount::ModifiedStamp(std::string_view path) const {
     const Entry* e = Find(path);
     std::error_code ec;
     if (!e) { return 0; }
-    const auto t = fs::last_write_time(e->native, ec);
+    const auto t = fs::last_write_time(PathFromUtf8(e->native), ec);
     return ec ? 0 : static_cast<std::uint64_t>(t.time_since_epoch().count());
 }
 #endif
