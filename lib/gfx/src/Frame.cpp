@@ -231,7 +231,12 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
     n.mesh = true;
     n.varyings = pass.varyings;
     n.vertexFloats = std::max<std::uint32_t>(1, pass.vertexFloats);
-    n.instanceFloats = pass.instanceFloats;
+    // GPU-driven counts: every record gets its count word appended, and the vertex program (below) collapses the
+    // copies at or past the count to a point outside the clip volume - the same on every backend (GPUs that draw
+    // indirectly also skip their vertex work; software skips them outright).
+    const bool counted = pass.vertex && pass.countBuffer >= 0 && std::size_t(pass.countBuffer) < pass.buffers.size() && pass.instanceFloats < 255;
+    n.instanceFloats = pass.instanceFloats + (counted ? 1u : 0u);
+    n.countBuffer = counted ? pass.countBuffer : -1;
     n.draws.reserve(pass.draws.size());
     n.vertexData.reserve(pass.draws.size() * pass.instanceFloats);
     for (MeshDraw d : pass.draws) {
@@ -243,6 +248,7 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
         const std::size_t given = std::min<std::size_t>(d.record.size(), pass.instanceFloats);
         n.vertexData.insert(n.vertexData.end(), d.record.begin(), d.record.begin() + std::ptrdiff_t(given));
         n.vertexData.resize(n.vertexData.size() + (pass.instanceFloats - given), 0.0f);
+        if (counted) { n.vertexData.push_back(std::bit_cast<float>(d.countWord)); } // the hidden last record float
         d.record = {};
         n.draws.push_back(d);
     }
@@ -265,6 +271,13 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
     if (pass.vertex) {
         (void)pass.vertex->Hash(), (void)pass.vertex->OpKinds();
         n.vertexProgram = *pass.vertex;
+        if (counted && !n.vertexProgram.outputs.empty()) {
+            std::vector<std::array<float, 4>> noUniforms;
+            KernelContext k(n.vertexProgram, noUniforms);
+            const Expr count = ToFloat(k.LoadWord(pass.countBuffer, k.Instance(int(pass.instanceFloats))));
+            const Expr position{&n.vertexProgram, n.vertexProgram.outputs[0]};
+            n.vertexProgram.outputs[0] = Select(count - k.InstanceIndex() - 0.5f, position, Combine(0.0f, 0.0f, 2.0f, 1.0f)).id; // z > w: clipped
+        }
     }
     n.blend = pass.blend;
     n.clear = pass.clear;

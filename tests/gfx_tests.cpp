@@ -1094,6 +1094,18 @@ void TestMeshPassOn(Backend backend) {
             p.buffers = bufs;
             return f.RasterMeshes("crowd", Desc(64, 64, Format::RGBA32F), p);
         });
+        // GPU-driven count: word 4 = 2, so only the first two copies (x -0.6 and 0) are drawn.
+        const ImageData counted = render([&](FrameBuilder& f) {
+            const std::uint32_t words[5] = {std::bit_cast<std::uint32_t>(-0.6f), 0u, std::bit_cast<std::uint32_t>(0.6f), std::bit_cast<std::uint32_t>(1.0f), 2u};
+            const StorageBuffer bufs[] = {f.Storage("offsets", 5, words, 1)};
+            MeshDraw d{1, 0, small, 0, 0, greenRec};
+            d.instances = 3, d.countWord = 4;
+            const MeshDraw draws[1] = {d};
+            MeshPass p{.vertexFloats = 4, .instanceFloats = 20, .vertex = &crowdVertex, .varyings = 1, .fragment = &storageFrag, .draws = draws, .countBuffer = 0, .clear = {0, 0, 1, 1}};
+            p.buffers = bufs;
+            return f.RasterMeshes("counted", Desc(64, 64, Format::RGBA32F), p);
+        });
+        CHECK(!counted.rgba.empty() && at0(counted, 18, 32)[0] == 1.0f && at0(counted, 32, 32)[0] == 1.0f && at0(counted, 46, 32)[0] == 0.0f);
         const bool ok = !crowd.rgba.empty() && at0(crowd, 32, 32)[0] == 1.0f && at0(crowd, 32, 32)[1] == 1.0f && at0(crowd, 18, 32)[0] == 1.0f &&
                         at0(crowd, 46, 32)[0] == 1.0f && at0(crowd, 25, 32)[2] == 1.0f && at0(crowd, 39, 32)[0] == 0.0f;
         CHECK(ok);

@@ -872,7 +872,12 @@ void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::v
         const bool indexed = !d.indices.empty();
         const std::uint32_t evaluated = indexed ? std::uint32_t(d.vertices.size() / node.vertexFloats) : d.vertexCount;
         outs.resize(std::size_t(evaluated) * nOut);
-        for (std::uint32_t copy = 0; copy < d.instances; ++copy) { // MeshDraw::instances: InstanceIndex() = copy
+        std::uint32_t copies = d.instances;
+        if (node.countBuffer >= 0 && std::size_t(node.countBuffer) < storage.size()) { // GPU-driven count: skip the culled copies outright
+            const StorageView& b = storage[std::size_t(node.countBuffer)];
+            copies = std::min(copies, d.countWord < b.count ? b.words[d.countWord] : 0u);
+        }
+        for (std::uint32_t copy = 0; copy < copies; ++copy) { // MeshDraw::instances: InstanceIndex() = copy
         vs.instanceId = float(copy);
         EvaluateVertices(node.vertexProgram, record, nullptr, int(evaluated), outs.data(), vs,
                          d.vertices.data() + (indexed ? 0 : std::size_t(d.firstVertex) * node.vertexFloats), node.vertexFloats);

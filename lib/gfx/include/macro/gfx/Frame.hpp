@@ -111,6 +111,9 @@ struct MeshDraw {
     /// Copies of the draw (instancing): the vertex program tells them apart with k.InstanceIndex() - usually to
     /// read each one's data from MeshPass::buffers. At most 65535 per draw (split bigger crowds over draws).
     std::uint32_t instances = 1;
+    /// GPU-driven count (with MeshPass::countBuffer): copies drawn = min(instances, word countWord of that buffer),
+    /// e.g. what a culling compute step appended this frame. `instances` is then the most there can be.
+    std::uint32_t countWord = 0;
 };
 
 /// A depth-tested pass of meshes (3D): see FrameBuilder::RasterMeshes.
@@ -130,6 +133,8 @@ struct MeshPass {
     /// compute step made on the GPU this frame or kept from earlier ones (agents, particles, bones). Read only here.
     std::span<const StorageBuffer> buffers;
     std::span<const MeshDraw> draws;
+    /// GPU-driven instance counts: buffers[countBuffer] holds each draw's count at MeshDraw::countWord; -1 = none.
+    int countBuffer = -1;
     Blend blend = Blend::Opaque;
     Image base{};                        ///< drawn onto this image (earlier passes of the same view); invalid = clear
     std::array<float, 4> clear{0, 0, 0, 1};
@@ -179,6 +184,7 @@ struct FrameNode {
     bool mesh = false;
     std::vector<MeshDraw> draws;          ///< records point into vertexData once pushed
     std::uint32_t vertexFloats = 0;
+    int countBuffer = -1;                 ///< MeshPass::countBuffer (the vertex program already culls copies past it)
     std::string depthName;
     bool clearDepth = true, depthTest = true, depthWrite = true;
     Cull cull = Cull::Back;
