@@ -1,0 +1,1 @@
+basis_universal transcoder + zstd decoder from https://github.com/BinomialLLC/basis_universal at c9891ef68870d5e9e46b4ba73a9d7be960e2a019 (15 Dec 2026), unmodified. Apache-2.0 (LICENSE, NOTICE); zstd BSD (zstd/LICENSE).

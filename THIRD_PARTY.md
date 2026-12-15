@@ -1,0 +1,25 @@
+# Third-party code
+
+Macro includes the libraries below, unmodified, under vendor/. Each folder has the library's full licence text, and
+any NOTICE file it ships. Every licence here allows commercial use and closed or open redistribution, provided the
+notices are kept.
+
+| Library | Folder | Licence | Used for |
+|---|---|---|---|
+| Basis Universal transcoder (Binomial LLC) | vendor/basisu | Apache-2.0 (LICENSE, NOTICE) | KTX2 / Basis textures |
+| Zstandard decoder (Meta) | vendor/basisu/zstd | BSD-3-Clause | KTX2 supercompression |
+| Box2D (Erin Catto) | vendor/box2d | MIT | 2D physics |
+| Box3D (Erin Catto) | vendor/box3d | MIT | 3D physics |
+| miniaudio (David Reid) | vendor/miniaudio | Public domain or MIT-0 | audio devices, fallback decoders |
+| minigamepad (Riley Mabb) | vendor/minigamepad | zlib | gamepads |
+| RGFW (Riley Mabb) | vendor/rgfw | zlib | windows, input |
+| OpenXR headers and loader (Khronos) | vendor/openxr | Apache-2.0 | XR |
+| Vulkan headers (Khronos) | vendor/vulkan | Apache-2.0 / MIT (LICENSE.md) | Vulkan backend |
+| stb, qoi (Sean Barrett et al.; Dominic Szablewski) | vendor/stb | Public domain or MIT | images, fonts, Vorbis |
+
+"Basis Universal" is a trademark of Binomial LLC. Basis Universal is provided "as is", without warranty of any kind
+(see Apache 2.0 §§7–8 in vendor/basisu/LICENSE).
+
+Not allowed in this repository: copyleft licences (GPL, LGPL, MPL...), non-commercial licences, and code with
+patent restrictions (for example fdk-aac). Patent-encumbered formats (AAC, H.264/H.265) are decoded only through
+the operating system's own codecs.

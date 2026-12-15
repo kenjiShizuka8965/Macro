@@ -12,6 +12,7 @@
 #include "stb_image.h"       // declarations only: the implementation is stb_media_impl.c
 #include "stb_image_write.h"
 #define QOI_NO_STDIO
+#include "Ktx2.hpp"
 #include "qoi.h"           // declarations only: built in stb_media_impl.c
 #define STB_VORBIS_HEADER_ONLY
 #define STB_VORBIS_NO_STDIO
@@ -25,7 +26,7 @@ namespace {
 /// JPEG (quality 90), BMP and TGA.
 class StbMediaCodecs final : public IMediaCodecs {
 public:
-    std::vector<std::string> ImageFormats() const override { return {"png", "jpg", "jpeg", "bmp", "tga", "gif", "psd", "hdr", "pic", "pnm", "ppm", "pgm", "qoi"}; }
+    std::vector<std::string> ImageFormats() const override { return {"png", "jpg", "jpeg", "bmp", "tga", "gif", "psd", "hdr", "pic", "pnm", "ppm", "pgm", "qoi", "ktx2"}; }
 
     std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
         auto fail = [&](const char* why) -> std::optional<ImageRgba8> {
@@ -33,6 +34,7 @@ public:
             return std::nullopt;
         };
         if (file.empty() || file.size() > std::size_t(INT32_MAX)) { return fail("empty or too large"); }
+        if (file.size() >= 12 && std::memcmp(file.data(), "\xABKTX 20", 7) == 0) { return DecodeKtx2(file, error); } // KTX2 / Basis (Ktx2.cpp)
         if (file.size() >= 4 && std::memcmp(file.data(), "qoif", 4) == 0) { // QOI (qoi.h)
             qoi_desc d{};
             void* px = qoi_decode(file.data(), int(file.size()), &d, 4);

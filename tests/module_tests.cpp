@@ -172,6 +172,7 @@ static void TestPhysics3D() {
 }
 
 // Media codecs: PNG / BMP / TGA encode -> decode round trips, JPEG decodes close, junk is rejected with a reason.
+#include "data/ktx2_samples.inc"
 static void TestMediaCodecs() {
     const auto codecs = CreateDefaultMediaCodecs();
     ImageRgba8 img;
@@ -184,6 +185,26 @@ static void TestMediaCodecs() {
     }
     const auto jpg = codecs->DecodeImage(codecs->EncodeImage(img, "jpg"));
     CHECK(jpg && jpg->width == 5);
+    // KTX2 / Basis Universal (ETC1S and UASTC + zstd): mean error against the source gradient.
+    for (int k = 0; k < 2; ++k) {
+        const auto* data = k == 0 ? kKtx2Etc1s : kKtx2Uastc;
+        const std::size_t size = k == 0 ? sizeof(kKtx2Etc1s) : sizeof(kKtx2Uastc);
+        const auto tex = codecs->DecodeImage(std::span(reinterpret_cast<const std::byte*>(data), size));
+        double err = 0;
+        if (tex && tex->width == 64 && tex->height == 48) {
+            for (int y = 0; y < 48; ++y) {
+                for (int x = 0; x < 64; ++x) {
+                    const std::uint8_t* p = &tex->rgba[(std::size_t(y) * 64 + std::size_t(x)) * 4];
+                    const int want[4] = {x * 4, y * 5, (x + y) * 2 & 255, x < 32 ? 255 : 128};
+                    for (int c = 0; c < 4; ++c) { err += std::abs(int(p[c]) - want[c]); }
+                }
+            }
+            err /= 64.0 * 48 * 4;
+        }
+        CHECK(tex && tex->width == 64 && err < (k == 0 ? 12.0 : 4.0));
+        std::printf("ktx2 %s: mean error %.2f\n", k == 0 ? "etc1s" : "uastc+zstd", tex ? err : -1.0);
+        CHECK(!codecs->DecodeImage(std::span(reinterpret_cast<const std::byte*>(data), size / 2))); // truncated: rejected
+    }
     std::string error;
     const std::byte junk[4] = {std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}};
     CHECK(!codecs->DecodeImage(junk, &error) && !error.empty());
