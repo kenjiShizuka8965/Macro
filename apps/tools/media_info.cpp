@@ -16,6 +16,7 @@
 #include <iterator>
 #include <string>
 #include <vector>
+#include "macro/core/Utf8Path.hpp"
 #include "macro/media/MediaModule.hpp"
 
 namespace {
@@ -32,6 +33,8 @@ bool OneOf(const std::string& ext, std::initializer_list<const char*> list) {
 } // namespace
 
 int main(int argc, char** argv) {
+    macro::Utf8Args utf8Args(argc, argv); // argv as UTF-8 (Windows: from the wide command line)
+    argc = utf8Args.Count(), argv = utf8Args.Argv();
     if (argc < 2) {
         std::fprintf(stderr, "usage: media_info file [more ...]\n");
         return 2;
@@ -40,13 +43,13 @@ int main(int argc, char** argv) {
     int unreadable = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string path = argv[i];
-        std::ifstream in(path, std::ios::binary);
-        if (!in) {
+        std::string raw;
+        if (!macro::ReadFileUtf8(path, raw)) {
             std::printf("%s: FAILED: cannot read\n", path.c_str());
             ++unreadable;
             continue;
         }
-        const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::vector<char> bytes(raw.begin(), raw.end());
         const std::size_t dot = path.find_last_of('.');
         const std::string ext = dot == std::string::npos ? "" : Lower(path.substr(dot + 1));
         if (OneOf(ext, {"mp4", "webm", "mkv", "mov", "avi", "ivf", "m4v", "ts"})) {

@@ -1,3 +1,4 @@
+#include "macro/core/Utf8Path.hpp"
 #include "macro/runtime/Engine.hpp"
 #include "macro/core/Settings.hpp"
 #include "macro/core/ThreadBudget.hpp"
@@ -123,13 +124,7 @@ bool Engine::Initialize() {
         m_logger.Info("Engine", "Playing replay {} (seed {}, {} Hz); live input is ignored", m_config.playReplay, m_seed, hz);
     } else if (!m_config.tasScript.empty()) {
         std::string text, error;
-        if (std::FILE* f = std::fopen(m_config.tasScript.c_str(), "rb")) {
-            char buf[4096];
-            for (std::size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) { text.append(buf, n); }
-            std::fclose(f);
-        } else {
-            error = "cannot read the file";
-        }
+        if (!ReadFileUtf8(m_config.tasScript, text)) { error = "cannot read the file"; }
         auto script = error.empty() ? ParseTas(text, &error) : std::nullopt;
         if (!script) {
             m_logger.Error("Engine", "TAS {}: {}", m_config.tasScript, error);
@@ -232,7 +227,7 @@ void Engine::WriteBenchReport() {
         json += Format("{}{{\"name\":\"{}\",\"avg\":{:.4f},\"max\":{:.4f}}}", i ? "," : "", name, s.rows[i].average, s.rows[i].max);
     }
     json += "]}\n";
-    if (std::FILE* f = std::fopen(m_config.benchFile.c_str(), "wb")) {
+    if (std::FILE* f = OpenFileUtf8(m_config.benchFile, "wb")) {
         std::fwrite(json.data(), 1, json.size(), f), std::fclose(f);
         m_logger.Info("Engine", "Benchmark: {} frames, avg {:.2f} ms, p99 {:.2f} ms, max {:.2f} ms -> {}", s.frames, s.averageMs, s.p99Ms, s.maxMs, m_config.benchFile);
     } else {

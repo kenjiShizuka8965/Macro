@@ -1,3 +1,4 @@
+#include "macro/core/Utf8Path.hpp"
 #include "macro/runtime/GameModuleHost.hpp"
 #if !defined(__wasm__)
 #include <filesystem>
@@ -64,11 +65,11 @@ bool GameModuleHost::OpenAndStart(EngineContext& ctx, bool) {
 #else
 bool GameModuleHost::OpenAndStart(EngineContext& ctx, bool isReload) {
     std::error_code ec;
-    if (!fs::exists(m_sourcePath, ec)) {
+    if (!fs::exists(PathFromUtf8(m_sourcePath), ec)) {
         ctx.log->Error("Game", "Game library not found: {}", m_sourcePath);
         return false;
     }
-    const fs::path source(m_sourcePath);
+    const fs::path source = PathFromUtf8(m_sourcePath);
     fs::path copy = source;
     {
         // Always load a private copy, so the build system can overwrite the original while we run (hot
@@ -83,23 +84,23 @@ bool GameModuleHost::OpenAndStart(EngineContext& ctx, bool isReload) {
             // Copies left by processes that were killed (no clean unload). Removing a library another
             // process has loaded is harmless on POSIX (the mapping keeps the file alive) and refused on
             // Windows (the file is locked), so this never breaks a running engine.
-            const std::string prefix = source.stem().string() + "_";
+            const std::string prefix = Utf8FromPath(source.stem()) + "_";
             for (const auto& entry : fs::directory_iterator(tempDir, ec)) {
-                if (entry.path().filename().string().starts_with(prefix)) {
+                if (Utf8FromPath(entry.path().filename()).starts_with(prefix)) {
                     std::error_code ignored;
                     fs::remove(entry.path(), ignored);
                 }
             }
         }
-        copy = tempDir / (source.stem().string() + "_" + std::to_string(CurrentProcessId()) + "_" + std::to_string(m_instanceId) + "_" +
-                          std::to_string(m_reloadCount++) + source.extension().string());
+        copy = tempDir / (Utf8FromPath(source.stem()) + "_" + std::to_string(CurrentProcessId()) + "_" + std::to_string(m_instanceId) + "_" +
+                          std::to_string(m_reloadCount++) + Utf8FromPath(source.extension()));
         fs::copy_file(source, copy, fs::copy_options::overwrite_existing, ec);
         if (ec) {
             ctx.log->Error("Game", "Could not copy game library: {}", ec.message());
             return false;
         }
     }
-    if (!m_library.Open(copy.string())) {
+    if (!m_library.Open(Utf8FromPath(copy))) {
         ctx.log->Error("Game", "Could not open game library: {}", m_library.LastError());
         return false;
     }
@@ -110,8 +111,8 @@ bool GameModuleHost::OpenAndStart(EngineContext& ctx, bool isReload) {
         m_library.Close();
         return false;
     }
-    if (!m_loadedCopy.empty() && m_loadedCopy != copy.string() && m_loadedCopy != m_sourcePath) { fs::remove(m_loadedCopy, ec); }
-    m_loadedCopy = copy.string();
+    if (!m_loadedCopy.empty() && m_loadedCopy != Utf8FromPath(copy) && m_loadedCopy != m_sourcePath) { fs::remove(m_loadedCopy, ec); }
+    m_loadedCopy = Utf8FromPath(copy);
     m_loadedStamp = static_cast<std::uint64_t>(fs::last_write_time(source, ec).time_since_epoch().count());
     m_api = api;
 

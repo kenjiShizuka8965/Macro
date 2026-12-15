@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 
+#include "macro/core/Utf8Path.hpp"
 #include "macro/core/Assets.hpp"
 #include "macro/core/Log.hpp"
 #include "macro/core/input/IInput.hpp"
@@ -52,13 +53,14 @@ public:
         if (!m_r2 || !m_r3) { return false; }
         if (!m_r3->Supported()) { ctx.log->Warn("Viewer", "this renderer has no 3D yet: try --renderer gl"); }
         // The model's folder becomes view:// so its .bin and textures load beside it.
-        const std::filesystem::path path(m_file);
-        ctx.files->Mount("view", std::make_unique<DirectoryMount>(path.parent_path().empty() ? "." : path.parent_path().string()));
-        std::string ext = path.extension().string();
+        const std::filesystem::path path = PathFromUtf8(m_file);
+        ctx.files->Mount("view", std::make_unique<DirectoryMount>(path.parent_path().empty() ? "." : Utf8FromPath(path.parent_path())));
+        std::string ext = Utf8FromPath(path.extension());
         if (!ext.empty()) { ext.erase(0, 1); }
         if (ext == "ply" || ext == "splat" || ext == "spz") { // Gaussian splats
-            std::ifstream in(m_file, std::ios::binary);
-            const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::string raw;
+            ReadFileUtf8(m_file, raw);
+            const std::vector<char> bytes(raw.begin(), raw.end());
             std::string error;
             const IMediaCodecs* codecs = ctx.services->Get<IMediaCodecs>();
             const auto cloud = codecs ? LoadGaussianCloud(std::as_bytes(std::span(bytes)), ext, *codecs, &error) : LoadGaussianCloud(std::as_bytes(std::span(bytes)), ext, &error);
@@ -69,7 +71,7 @@ public:
             m_splatBounds = cloud->coreBounds;
             ctx.log->Info("Viewer", "{} splats, spherical harmonics degree {}  (U: flip up axis)", cloud->Count(), cloud->shDegree);
         } else {
-            m_model = ctx.assets->Load<Model3D>("view://" + path.filename().string());
+            m_model = ctx.assets->Load<Model3D>("view://" + Utf8FromPath(path.filename()));
             // One line saying what was loaded (CI usage scenarios check for it: a run without a model is no test).
             if (const Model3D* model = ctx.assets->State(m_model.id) == AssetState::Loaded ? ctx.assets->Get(m_model) : nullptr) {
                 std::size_t primitives = 0;
@@ -475,6 +477,8 @@ private:
 } // namespace
 
 int main(int argc, char** argv) {
+    macro::Utf8Args utf8Args(argc, argv); // argv as UTF-8 (Windows: from the wide command line)
+    argc = utf8Args.Count(), argv = utf8Args.Argv();
     EngineConfig config;
     config.appName = "Model viewer";
     std::string file;

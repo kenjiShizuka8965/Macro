@@ -23,6 +23,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include "macro/core/Utf8Path.hpp"
 #include "macro/audio/AudioModule.hpp"
 #include "macro/audio/NullAudioDevice.hpp"
 #include "macro/input/InputModule.hpp"
@@ -60,6 +61,8 @@ std::filesystem::path ExecutablePath(const char* argv0) {
 } // namespace
 
 int main(int argc, char** argv) {
+    macro::Utf8Args utf8Args(argc, argv); // argv as UTF-8 (Windows: from the wide command line)
+    argc = utf8Args.Count(), argv = utf8Args.Argv();
 #if defined(_MSC_VER) && defined(_DEBUG)
     // Visual Studio Debug builds: the debug CRT lists every block still allocated at exit in the Output window
     // ("Detected memory leaks!"). Nothing listed = no leaks. (Linux: valgrind --leak-check=full, see README.)
@@ -73,15 +76,15 @@ int main(int argc, char** argv) {
         std::error_code ec;
         // The real executable (not argv[0], which the launcher chooses): game modules are loaded from here.
         const std::filesystem::path exeDir = ExecutablePath(argv[0]).parent_path();
-        if (!exeDir.empty() && std::filesystem::exists(exeDir, ec)) { config.gameDirectory = exeDir.string(); }
+        if (!exeDir.empty() && std::filesystem::exists(exeDir, ec)) { config.gameDirectory = Utf8FromPath(exeDir); }
         // A macOS app bundle keeps them in Contents/Resources (tools/package.py), next to Contents/MacOS.
         if (const auto resources = exeDir.parent_path() / "Resources"; exeDir.filename() == "MacOS" && std::filesystem::exists(resources / "assets", ec)) {
-            config.gameDirectory = resources.string();
+            config.gameDirectory = Utf8FromPath(resources);
         }
     }
     const CommandLineResult cli = ParseCommandLine(argc, argv, config);
     if (cli.action != CommandLineResult::Action::Run) {
-        const std::string program = std::filesystem::path(argv[0]).filename().string();
+        const std::string program = Utf8FromPath(PathFromUtf8(argv[0]).filename());
         if (cli.action == CommandLineResult::Action::Error) { std::fprintf(stderr, "%s: %s (see --help)\n", program.c_str(), cli.message.c_str()); }
         else { std::fputs(CommandLineHelp(program).c_str(), stdout); }
         return cli.action == CommandLineResult::Action::Error ? 2 : 0;

@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include "macro/core/Utf8Path.hpp"
 #include "macro/core/Events.hpp"
 #include "macro/core/Log.hpp"
 #include "macro/input/InputModule.hpp"
@@ -50,10 +51,9 @@ constexpr const char* kExample = R"(<style>
 </div>)";
 
 std::string ReadFile(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    std::ostringstream s;
-    s << in.rdbuf();
-    return s.str();
+    std::string text;
+    ReadFileUtf8(path, text); // (UTF-8 names on Windows too)
+    return text;
 }
 
 /// Loads the page into the "demo" screen; watches the file for changes.
@@ -138,6 +138,8 @@ private:
 } // namespace
 
 int main(int argc, char** argv) {
+    macro::Utf8Args utf8Args(argc, argv); // argv as UTF-8 (Windows: from the wide command line)
+    argc = utf8Args.Count(), argv = utf8Args.Argv();
     EngineConfig config;
     config.appName = "UI demo";
     std::string page;

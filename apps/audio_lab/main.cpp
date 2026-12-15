@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "macro/core/Utf8Path.hpp"
 #include "macro/audio/AudioComponents.hpp"
 #include "macro/audio/AudioModule.hpp"
 #include "macro/core/Assets.hpp"
@@ -310,6 +311,8 @@ private:
 } // namespace
 
 int main(int argc, char** argv) {
+    macro::Utf8Args utf8Args(argc, argv); // argv as UTF-8 (Windows: from the wide command line)
+    argc = utf8Args.Count(), argv = utf8Args.Argv();
     EngineConfig config;
     config.appName = "Audio lab";
     const CommandLineResult cli = ParseCommandLine(argc, argv, config);

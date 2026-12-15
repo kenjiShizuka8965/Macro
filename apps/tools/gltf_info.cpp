@@ -7,20 +7,22 @@
 #include <iterator>
 #include <string>
 
+#include "macro/core/Utf8Path.hpp"
 #include "macro/core/Gltf.hpp"
 
 using namespace macro;
 
 static std::optional<ByteBuffer> ReadFile(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) { return std::nullopt; }
-    const std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::string s;
+    if (!ReadFileUtf8(path, s)) { return std::nullopt; }
     ByteBuffer out(s.size());
     for (std::size_t i = 0; i < s.size(); ++i) { out[i] = std::byte(s[i]); }
     return out;
 }
 
 int main(int argc, char** argv) {
+    macro::Utf8Args utf8Args(argc, argv); // argv as UTF-8 (Windows: from the wide command line)
+    argc = utf8Args.Count(), argv = utf8Args.Argv();
     if (argc < 2) {
         std::fprintf(stderr, "usage: gltf_info model.glb [more.gltf ...]\n");
         return 2;

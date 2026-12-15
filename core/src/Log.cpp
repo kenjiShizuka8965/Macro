@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "macro/core/Utf8Path.hpp"
 #include "macro/core/Log.hpp"
 #include <cstdio>
 #if defined(_WIN32)
@@ -79,7 +80,7 @@ void ConsoleLogSink::Write(LogLevel level, std::string_view category, std::strin
     std::fflush(out);
 }
 
-FileLogSink::FileLogSink(std::string path) : m_path(std::move(path)), m_file(std::fopen(m_path.c_str(), "w")) {}
+FileLogSink::FileLogSink(std::string path) : m_path(std::move(path)), m_file(OpenFileUtf8(m_path, "w")) {}
 
 FileLogSink::~FileLogSink() = default;
 

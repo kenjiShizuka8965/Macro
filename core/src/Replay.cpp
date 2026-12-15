@@ -1,3 +1,4 @@
+#include "macro/core/Utf8Path.hpp"
 #include "macro/core/Replay.hpp"
 
 namespace macro {
@@ -15,7 +16,7 @@ bool Get(std::FILE* f, T& v) { return std::fread(&v, sizeof(T), 1, f) == 1; }
 
 bool Replay::StartRecording(const std::string& path, std::uint64_t seed, double fixedHz) {
     Stop();
-    m_file = std::fopen(path.c_str(), "wb");
+    m_file = OpenFileUtf8(path, "wb");
     if (!m_file) { m_error = "cannot write " + path; return false; }
     std::fwrite(kMagic, 1, 8, m_file);
     Put(m_file, kVersion), Put(m_file, seed), Put(m_file, fixedHz);
@@ -26,7 +27,7 @@ bool Replay::StartRecording(const std::string& path, std::uint64_t seed, double 
 
 bool Replay::StartPlayback(const std::string& path, std::uint64_t& seed, double& fixedHz) {
     Stop();
-    m_file = std::fopen(path.c_str(), "rb");
+    m_file = OpenFileUtf8(path, "rb");
     if (!m_file) { m_error = "cannot read " + path; return false; }
     char magic[8] = {};
     std::uint32_t version = 0;
