@@ -1,6 +1,6 @@
 {
- "commit": "bbffcb2b9d84310ee4cbcf344501ebb836cb4cb74c0b0920e939b6303c006713",
- "finished": "2026-12-15T20:51:22+00:00",
+ "commit": "15b48e8d9be069d4a988cfb2f718d25407c79f9a3f2cb18cc52988e4b5d80a04",
+ "finished": "2026-12-15T20:53:37+00:00",
  "host": {
   "cpu": "Apple M5",
   "cpu_flags": [
@@ -39,7 +39,7 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 11.9,
+   "seconds": 4.3,
    "tail": [
     "                     ~~~~~~~~~~^~~",
     "modules/media/src/Ktx2.cpp:9:10: note: in file included from modules/media/src/Ktx2.cpp:9:",
@@ -100,6 +100,6 @@
  "machine": "m5-air",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T20:51:10+00:00",
- "subject": "build: basisu prefix defines INFINITY / NAN when the macOS SDK leaves them out (-Ofast)"
+ "started": "2026-12-15T20:53:32+00:00",
+ "subject": "gfx: compute ray tracing (binned-SAH BVH, depth-first flattening with miss links, stackless LoopWhile traversal, RtTrace for kernels); test: 1024/1024 rays match brute force over 2000 triangles on software + Vulkan"
 }
