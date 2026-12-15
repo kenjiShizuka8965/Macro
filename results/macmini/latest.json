@@ -1,6 +1,6 @@
 {
- "commit": "f4bd4eab120860d0cd36b418293ca57c8b733bb18f457276f488ebdbcbc1875c",
- "finished": "2026-12-15T19:57:36+00:00",
+ "commit": "fd198550459f1012bee33704aa5b8e083347f051efcc5700df1c85dd8307ad5a",
+ "finished": "2026-12-15T19:59:53+00:00",
  "host": {
   "cpu": "Apple M1",
   "cpu_flags": [
@@ -29,11 +29,11 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 27.1,
+   "seconds": 7.3,
    "tail": [
     "install",
-    "+- install model_viewer",
-    "   +- compile exe model_viewer fast native",
+    "+- install media_info",
+    "   +- compile exe media_info fast native",
     "      +- compile lib macro_media fast native",
     "         +- compile lib vendor_basisu fast native 1 errors",
     "vendor/basisu/transcoder/basisu_transcoder_internal.h:2329:12: error: use of undeclared identifier 'FLT_MIN'",
@@ -102,6 +102,6 @@
  "machine": "macmini",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T19:57:09+00:00",
- "subject": "glTF: KHR_draco_mesh_compression (vendored Draco decoder subset, Apache-2.0; core/src/GltfDraco.cpp); test with an embedded Draco grid"
+ "started": "2026-12-15T19:59:46+00:00",
+ "subject": "glTF: KHR_materials_variants (Primitive::variants, Model::variants, Model3D::SetVariant); test"
 }
