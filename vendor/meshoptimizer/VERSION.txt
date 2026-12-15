@@ -1,0 +1,1 @@
+meshoptimizer src/ from https://github.com/zeux/meshoptimizer at 67a14bf4845963b35b67f857234ab3baf62260d9 (12 Dec 2026), unmodified. MIT (LICENSE.md).

@@ -61,6 +61,9 @@ add_library(macro_core STATIC
     core/src/Format.cpp
     core/src/Json.cpp
     core/src/Gltf.cpp
+    vendor/meshoptimizer/vertexcodec.cpp
+    vendor/meshoptimizer/indexcodec.cpp
+    vendor/meshoptimizer/vertexfilter.cpp
     core/src/input/Bindings.cpp
     core/src/gfx/Kernel.cpp
     core/src/render/Mesh3D.cpp
@@ -94,6 +97,7 @@ add_library(macro_core STATIC
     core/src/Subtitles.cpp
     core/src/TextEdit.cpp
     core/src/ThreadBudget.cpp)
+target_include_directories(macro_core PRIVATE vendor/meshoptimizer)
 
 add_library(macro_runtime STATIC
     runtime/src/CommandLine.cpp
@@ -351,6 +355,7 @@ target_link_libraries(gltf_info PRIVATE macro_core ${MACRO_SYSTEM_LIBS})
 
 add_executable(core_tests tests/core_tests.cpp)
 target_link_libraries(core_tests PRIVATE macro_core ${MACRO_SYSTEM_LIBS})
+target_include_directories(core_tests PRIVATE vendor/meshoptimizer)
 
 add_executable(module_tests tests/module_tests.cpp tests/interface_tests.cpp)
 target_link_libraries(module_tests PRIVATE macro_runtime macro_input macro_physics macro_physics3d macro_models macro_media macro_vr macro_spatial_audio macro_audio macro_ui macro_net macro_render macro_gfx macro_core ${MACRO_SYSTEM_LIBS})

@@ -10,6 +10,7 @@ namespace {
 
 void DrawNodes(const Model3D& model, IRenderer3D& renderer, const Mat4& world, const Material3D* overrideMaterial) {
     static thread_local std::vector<Mat4> joints;
+    static thread_local std::vector<Mat4> instanced; // EXT_mesh_gpu_instancing worlds
     for (std::size_t i = 0; i < model.data.nodes.size(); ++i) {
         const gltf::Node& node = model.data.nodes[i];
         if (node.light >= 0 && std::size_t(node.light) < model.data.lights.size() && !overrideMaterial) { // KHR_lights_punctual
@@ -46,6 +47,12 @@ void DrawNodes(const Model3D& model, IRenderer3D& renderer, const Mat4& world, c
             const int mat = model.materialOf[std::size_t(node.mesh)][k];
             static const Material3D kDefault{};
             const Material3D& material = overrideMaterial ? *overrideMaterial : mat >= 0 ? model.materials[std::size_t(mat)] : kDefault;
+            if (!node.instances.empty()) { // EXT_mesh_gpu_instancing (not skinned: the extension forbids skins)
+                instanced.resize(node.instances.size());
+                for (std::size_t i = 0; i < node.instances.size(); ++i) { instanced[i] = nodeWorld * node.instances[i]; }
+                renderer.DrawInstanced(prims[k], material, instanced);
+                continue;
+            }
             renderer.Draw(prims[k], material, nodeWorld, joints);
         }
     }

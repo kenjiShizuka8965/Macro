@@ -26,6 +26,7 @@
 #include "macro/core/Subtitles.hpp"
 #include "macro/core/Json.hpp"
 #include "macro/core/Gltf.hpp"
+#include "meshoptimizer.h"
 #include "macro/core/Tas.hpp"
 #include "macro/core/TextEdit.hpp"
 #include "macro/core/Clipboard.hpp"
@@ -225,6 +226,56 @@ static void TestGltfExtensions() {
     CHECK(m.lights.size() == 1 && m.lights[0].type == gltf::Light::Type::Spot && m.lights[0].intensity == 20.0f && m.lights[0].outerCone == 0.5f);
     CHECK(m.nodes.size() == 2 && m.nodes[1].light == 0 && m.nodes[0].light == -1);
     std::printf("gltf extensions: texture transform baked, %zu light\n", m.lights.size());
+}
+
+/// EXT_meshopt_compression: positions (ATTRIBUTES) and indices (TRIANGLES) encoded here, decoded by the loader; the
+/// fallback buffer has no data at all (as gltfpack writes it), so any read of it would fail the load.
+static void TestGltfMeshopt() {
+    const float pos[12] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    const unsigned idx[6] = {0, 1, 2, 2, 1, 3};
+    std::vector<unsigned char> vb(meshopt_encodeVertexBufferBound(4, 12)), ib(meshopt_encodeIndexBufferBound(6, 4));
+    vb.resize(meshopt_encodeVertexBuffer(vb.data(), vb.size(), pos, 4, 12));
+    ib.resize(meshopt_encodeIndexBuffer(ib.data(), ib.size(), idx, 6));
+    std::vector<unsigned char> buf(vb);
+    buf.insert(buf.end(), ib.begin(), ib.end());
+    static const char* kB64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string b64;
+    for (std::size_t i = 0; i < buf.size(); i += 3) {
+        const std::size_t n = std::min<std::size_t>(3, buf.size() - i);
+        std::uint32_t v = std::uint32_t(buf[i]) << 16;
+        if (n > 1) { v |= std::uint32_t(buf[i + 1]) << 8; }
+        if (n > 2) { v |= buf[i + 2]; }
+        b64 += kB64[(v >> 18) & 63], b64 += kB64[(v >> 12) & 63], b64 += n > 1 ? kB64[(v >> 6) & 63] : '=', b64 += n > 2 ? kB64[v & 63] : '=';
+    }
+    const std::string text = R"({"asset":{"version":"2.0"},"extensionsUsed":["EXT_meshopt_compression"],"extensionsRequired":["EXT_meshopt_compression"],
+ "scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+ "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
+ "buffers":[{"byteLength":)" + std::to_string(buf.size()) + R"(,"uri":"data:application/octet-stream;base64,)" + b64 + R"("},
+            {"byteLength":72,"extensions":{"EXT_meshopt_compression":{"fallback":true}}}],
+ "bufferViews":[{"buffer":1,"byteOffset":0,"byteLength":48,"byteStride":12,"extensions":{"EXT_meshopt_compression":{"buffer":0,"byteOffset":0,"byteLength":)" +
+                             std::to_string(vb.size()) + R"(,"byteStride":12,"count":4,"mode":"ATTRIBUTES"}}},
+                {"buffer":1,"byteOffset":48,"byteLength":24,"extensions":{"EXT_meshopt_compression":{"buffer":0,"byteOffset":)" + std::to_string(vb.size()) +
+                             R"(,"byteLength":)" + std::to_string(ib.size()) + R"(,"byteStride":4,"count":6,"mode":"TRIANGLES"}}}],
+ "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5125,"count":6,"type":"SCALAR"}]})";
+    gltf::Model m;
+    std::string error;
+    const bool ok = gltf::Load({reinterpret_cast<const std::byte*>(text.data()), text.size()}, [](std::string_view) { return std::optional<ByteBuffer>(); }, m, &error);
+    CHECK(ok && error.empty() && m.warnings.empty());
+    if (!ok) { std::printf("gltf meshopt: %s\n", error.c_str()); return; }
+    const auto& p = m.meshes[0].primitives[0];
+    CHECK(p.positions.size() == 4 && p.positions[3].x == 1.0f && p.positions[3].y == 1.0f && p.indices.size() == 6 && p.indices[5] == 3 && p.indices[3] == 2);
+    // EXT_mesh_gpu_instancing on the same mesh: 2 copies, moved by +x 5 and scaled by 2 (positions reuse accessor 0).
+    std::string inst = text;
+    inst.replace(inst.find(R"("nodes":[{"mesh":0}])"), 20, R"("nodes":[{"mesh":0,"extensions":{"EXT_mesh_gpu_instancing":{"attributes":{"TRANSLATION":0,"SCALE":0}}}}])");
+    gltf::Model mi;
+    CHECK(gltf::Load({reinterpret_cast<const std::byte*>(inst.data()), inst.size()}, [](std::string_view) { return std::optional<ByteBuffer>(); }, mi, &error));
+    CHECK(mi.nodes.size() == 1 && mi.nodes[0].instances.size() == 4 && mi.nodes[0].instances[3].TransformPoint({1, 0, 0}).x == 2.0f);
+    std::printf("gltf meshopt: %zu vertices, %zu indices decoded (%zu compressed bytes)\n", p.positions.size(), p.indices.size(), buf.size());
+    // A corrupt stream is an error, not a crash.
+    std::string bad = text;
+    bad.replace(bad.find("base64,") + 7, 8, "AAAAAAAA");
+    gltf::Model m2;
+    CHECK(!gltf::Load({reinterpret_cast<const std::byte*>(bad.data()), bad.size()}, [](std::string_view) { return std::optional<ByteBuffer>(); }, m2, &error));
 }
 
 static void TestGltf() {
@@ -1108,6 +1159,7 @@ int main() {
     TestJson();
     TestGltf();
     TestGltfExtensions();
+    TestGltfMeshopt();
     TestTas();
     TestLinkPath();
     // ECS

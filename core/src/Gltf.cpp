@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "macro/core/Json.hpp"
+#include "meshoptimizer.h" // vendor/meshoptimizer (MIT): EXT_meshopt_compression
 
 namespace macro::gltf {
 
@@ -62,6 +63,8 @@ struct Loader {
     std::string error;
     std::vector<ByteBuffer> buffers;
     std::vector<bool> buffersLoaded;
+    std::vector<ByteBuffer> decodedViews; ///< EXT/KHR_meshopt_compression views, decoded on first use
+    std::vector<bool> viewsDecoded;
 
     bool Fail(std::string message) {
         if (error.empty()) { error = std::move(message); }
@@ -101,12 +104,43 @@ struct Loader {
     std::span<const std::byte> View(int index, std::size_t* stride = nullptr) {
         const Json& v = doc["bufferViews"][std::size_t(index)];
         if (index < 0 || v.IsNull()) { Fail("bad buffer view " + std::to_string(index)); return {}; }
+        if (stride) { *stride = v["byteStride"].Unsigned(); }
+        const Json& mo = v["extensions"].Has("KHR_meshopt_compression") ? v["extensions"]["KHR_meshopt_compression"] : v["extensions"]["EXT_meshopt_compression"];
+        if (!mo.IsNull()) { return MeshoptView(index, mo); }
         const ByteBuffer* buffer = Buffer(v["buffer"].Int(-1));
         if (!buffer) { Fail("bad buffer in view " + std::to_string(index)); return {}; }
         const std::size_t offset = v["byteOffset"].Unsigned(), length = v["byteLength"].Unsigned();
-        if (offset + length > buffer->size()) { Fail("buffer view " + std::to_string(index) + " is out of range"); return {}; }
-        if (stride) { *stride = v["byteStride"].Unsigned(); }
+        if (offset > buffer->size() || length > buffer->size() - offset) { Fail("buffer view " + std::to_string(index) + " is out of range"); return {}; }
         return {buffer->data() + offset, length};
+    }
+
+    /// A meshoptimizer-compressed view (EXT_meshopt_compression / KHR_meshopt_compression): decoded once into
+    /// count * byteStride bytes; the view's own buffer is then only a fallback and never read.
+    std::span<const std::byte> MeshoptView(int index, const Json& mo) {
+        if (viewsDecoded.empty()) { viewsDecoded.resize(doc["bufferViews"].Size()), decodedViews.resize(viewsDecoded.size()); }
+        ByteBuffer& out = decodedViews[std::size_t(index)];
+        if (viewsDecoded[std::size_t(index)]) { return out; }
+        viewsDecoded[std::size_t(index)] = true;
+        const std::string name = "compressed buffer view " + std::to_string(index);
+        const ByteBuffer* buffer = Buffer(mo["buffer"].Int(-1));
+        const std::size_t offset = mo["byteOffset"].Unsigned(), length = mo["byteLength"].Unsigned();
+        const std::size_t stride = mo["byteStride"].Unsigned(), count = mo["count"].Unsigned();
+        const std::string_view mode = mo["mode"].String(""), filter = mo["filter"].String("NONE");
+        if (!buffer || offset > buffer->size() || length > buffer->size() - offset) { Fail(name + " is out of range"); return {}; }
+        if (stride == 0 || stride > 256 || count > (std::size_t(1) << 28) / stride) { Fail(name + ": bad count or byteStride"); return {}; }
+        out.resize(count * stride);
+        const auto* src = reinterpret_cast<const unsigned char*>(buffer->data() + offset);
+        int rc = -1;
+        if (mode == "ATTRIBUTES" && stride % 4 == 0) { rc = meshopt_decodeVertexBuffer(out.data(), count, stride, src, length); }
+        else if (mode == "TRIANGLES" && (stride == 2 || stride == 4) && count % 3 == 0) { rc = meshopt_decodeIndexBuffer(out.data(), count, stride, src, length); }
+        else if (mode == "INDICES" && (stride == 2 || stride == 4)) { rc = meshopt_decodeIndexSequence(out.data(), count, stride, src, length); }
+        if (rc != 0) { out.clear(); Fail(name + ": cannot decode (mode " + std::string(mode) + ")"); return {}; }
+        if (filter == "OCTAHEDRAL" && (stride == 4 || stride == 8)) { meshopt_decodeFilterOct(out.data(), count, stride); }
+        else if (filter == "QUATERNION" && stride == 8) { meshopt_decodeFilterQuat(out.data(), count, stride); }
+        else if (filter == "EXPONENTIAL" && stride % 4 == 0) { meshopt_decodeFilterExp(out.data(), count, stride); }
+        else if (filter == "COLOR" && (stride == 4 || stride == 8)) { meshopt_decodeFilterColor(out.data(), count, stride); }
+        else if (filter != "NONE") { out.clear(); Fail(name + ": unsupported filter " + std::string(filter)); return {}; }
+        return out;
     }
 
     static int ComponentCount(std::string_view type) {
@@ -419,6 +453,28 @@ struct Loader {
             if (n.mesh >= int(model.meshes.size()) || n.skin >= int(doc["skins"].Size()) || n.camera >= int(doc["cameras"].Size())) {
                 return Fail("node " + std::to_string(i) + " refers to a missing mesh, skin or camera");
             }
+            if (const Json& gi = jn["extensions"]["EXT_mesh_gpu_instancing"]["attributes"]; !gi.IsNull() && n.mesh >= 0) {
+                std::vector<float> v[3];
+                std::size_t count = 0;
+                const char* names[3] = {"TRANSLATION", "ROTATION", "SCALE"};
+                for (int k = 0; k < 3; ++k) {
+                    if (!gi.Has(names[k])) { continue; }
+                    int comps = 0;
+                    std::size_t c = 0;
+                    if (!Accessor(gi[names[k]].Int(-1), v[k], comps, c) || comps != (k == 1 ? 4 : 3) || (count && c != count)) {
+                        return Fail("node " + std::to_string(i) + ": bad EXT_mesh_gpu_instancing " + names[k]);
+                    }
+                    count = c;
+                }
+                if (count > (1u << 24)) { return Fail("node " + std::to_string(i) + ": too many instances"); }
+                n.instances.reserve(count);
+                for (std::size_t k = 0; k < count; ++k) {
+                    const Vec3 t = v[0].empty() ? Vec3{} : Vec3{v[0][k * 3], v[0][k * 3 + 1], v[0][k * 3 + 2]};
+                    const Quat r = v[1].empty() ? Quat{} : Quat{v[1][k * 4], v[1][k * 4 + 1], v[1][k * 4 + 2], v[1][k * 4 + 3]};
+                    const Vec3 s = v[2].empty() ? Vec3{1, 1, 1} : Vec3{v[2][k * 3], v[2][k * 3 + 1], v[2][k * 3 + 2]};
+                    n.instances.push_back(Mat4::Trs(t, r, s));
+                }
+            }
             if (n.mesh >= 0 && n.weights.empty()) { // the mesh's defaults, else zeros for each target
                 const Mesh& mesh = model.meshes[std::size_t(n.mesh)];
                 n.weights = mesh.weights;
@@ -580,7 +636,7 @@ struct Loader {
         const std::string_view version = asset["version"].String("");
         if (!version.starts_with("2.")) { return Fail("not glTF 2.x (version '" + std::string(version) + "')"); }
         model.generator = asset["generator"].String();
-        static constexpr std::string_view kSupported[] = {"KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
+        static constexpr std::string_view kSupported[] = {"EXT_mesh_gpu_instancing", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
                                                           "KHR_lights_punctual", "KHR_texture_transform",
                                                           "EXT_texture_webp"}; // (WebP: decoded by IMediaCodecs where the system can)
         // Material extensions drawn approximately (the metal-rough base of the material, a warning): a viewer shows

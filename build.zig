@@ -12,6 +12,7 @@ const std = @import("std");
 
 // -fno-math-errno: sqrt/floor can then compile to SIMD instructions (results are identical; only errno is not set).
 const cpp_flags = [_][]const u8{ "-std=c++20", "-Wall", "-Wextra", "-Wno-missing-field-initializers", "-fno-sanitize=undefined", "-fno-math-errno", "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES" }; // (libc++ only: fewer headers per file, faster builds; MSVC ignores it)
+const meshopt_sources = [_][]const u8{ "vertexcodec.cpp", "indexcodec.cpp", "vertexfilter.cpp" };
 const c_flags = [_][]const u8{ "-std=c17", "-fno-sanitize=undefined" };
 // WebAssembly (wasm32-wasi) has no C++ exception runtime; nothing in the engine relies on exceptions.
 // SIMD128: every current browser (Chrome 91, Firefox 89, Safari 16.4); core/simd uses it for F32x4.
@@ -119,6 +120,9 @@ pub fn build(b: *std.Build) void {
         .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gltf.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "Bvh.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "vr/VrBody.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
         .flags = ctx.cpp,
     });
+    // meshoptimizer (MIT): glTF meshopt decoding now; simplification (LODs) later.
+    core.root_module.addIncludePath(b.path("vendor/meshoptimizer"));
+    core.root_module.addCSourceFiles(.{ .root = b.path("vendor/meshoptimizer"), .files = &meshopt_sources, .flags = ctx.cpp });
     core.installHeadersDirectory(b.path("core/include"), "", .{ .include_extensions = &.{ ".h", ".hpp" } });
     b.installArtifact(core);
 
@@ -318,7 +322,8 @@ pub fn build(b: *std.Build) void {
     // source with libc++ bounds checks and UBSan traps: any out-of-range access aborts.
     const fuzz = b.addExecutable(.{ .name = "fuzz_parsers", .root_module = newModule(ctx) });
     const fuzz_flags = [_][]const u8{ "-std=c++20", "-g", "-Wno-macro-redefined", "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG", "-fsanitize=undefined", "-fsanitize-trap=undefined" };
-    fuzz.root_module.addCSourceFiles(.{ .root = b.path("."), .files = &.{ "tests/fuzz_parsers.cpp", "core/src/ThreadBudget.cpp", "core/src/JobSystem.cpp", "core/src/Uri.cpp", "core/src/Format.cpp", "core/src/PlatformEvents.cpp", "core/src/input/Bindings.cpp", "runtime/src/CommandLine.cpp", "core/src/Json.cpp", "core/src/Gltf.cpp", "core/src/Profiler.cpp", "core/src/render/Splats.cpp", "core/src/anim/Pose.cpp", "core/src/anim/AnimGraph.cpp", "core/src/anim/AnimGraphFile.cpp", "core/src/audio/Hrtf.cpp", "core/src/audio/Dsp.cpp", "core/src/simd/Fft.cpp", "core/src/Localisation.cpp", "core/src/FileSystem.cpp", "core/src/DirectoryMount.cpp", "core/src/Cpu.cpp", "core/src/Utf8Path.cpp" }, .flags = &fuzz_flags });
+    fuzz.root_module.addCSourceFiles(.{ .root = b.path("."), .files = &.{ "tests/fuzz_parsers.cpp", "core/src/ThreadBudget.cpp", "core/src/JobSystem.cpp", "core/src/Uri.cpp", "core/src/Format.cpp", "core/src/PlatformEvents.cpp", "core/src/input/Bindings.cpp", "runtime/src/CommandLine.cpp", "core/src/Json.cpp", "core/src/Gltf.cpp", "core/src/Profiler.cpp", "core/src/render/Splats.cpp", "core/src/anim/Pose.cpp", "core/src/anim/AnimGraph.cpp", "core/src/anim/AnimGraphFile.cpp", "core/src/audio/Hrtf.cpp", "core/src/audio/Dsp.cpp", "core/src/simd/Fft.cpp", "core/src/Localisation.cpp", "core/src/FileSystem.cpp", "core/src/DirectoryMount.cpp", "core/src/Cpu.cpp", "core/src/Utf8Path.cpp", "vendor/meshoptimizer/vertexcodec.cpp", "vendor/meshoptimizer/indexcodec.cpp", "vendor/meshoptimizer/vertexfilter.cpp" }, .flags = &fuzz_flags });
+    fuzz.root_module.addIncludePath(b.path("vendor/meshoptimizer"));
     for ([_][]const u8{ "core/include", "modules/input/include", "runtime/include", "modules/platform/include" }) |dir| fuzz.root_module.addIncludePath(b.path(dir));
     b.step("fuzz", "Fuzz the engine's text parsers (bounds-checked build)").dependOn(&b.addRunArtifact(fuzz).step);
 
@@ -326,6 +331,7 @@ pub fn build(b: *std.Build) void {
     const tests = b.addExecutable(.{ .name = "core_tests", .root_module = newModule(ctx) });
     tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{"core_tests.cpp"}, .flags = &cpp_flags });
     tests.root_module.linkLibrary(core);
+    tests.root_module.addIncludePath(b.path("vendor/meshoptimizer")); // (the meshopt glTF test encodes its own data)
     const run_tests = b.addRunArtifact(tests);
     const test_step = b.step("test", "Run core unit tests and module integration tests");
     test_step.dependOn(&run_tests.step);

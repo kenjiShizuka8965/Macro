@@ -119,6 +119,8 @@ struct Node {
     Quat rotation{};
     Vec3 scale{1, 1, 1};
     std::vector<float> weights; ///< morph weights of its mesh: node.weights, else the mesh's; animated
+    /// EXT_mesh_gpu_instancing: the mesh drawn once per transform (relative to the node), instead of once.
+    std::vector<Mat4> instances;
     Mat4 world; ///< UpdateWorld fills it
 };
 

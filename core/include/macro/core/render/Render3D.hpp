@@ -81,6 +81,11 @@ public:
     virtual void EndView() = 0;
     virtual Stats3D LastStats() const = 0;
     virtual bool Supported() const = 0; ///< the device draws 3D
+    /// The same mesh many times (forests, crowds, EXT_mesh_gpu_instancing): one transform per copy. Devices that
+    /// instance on the GPU override it; the default draws each copy.
+    virtual void DrawInstanced(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) {
+        for (const Mat4& w : worlds) { Draw(mesh, material, w); }
+    }
 };
 
 } // namespace macro
