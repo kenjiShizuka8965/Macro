@@ -44,6 +44,23 @@ struct CrtSettings {
     bool exposure = true;              ///< compensate scanline + mask darkening with Lottes' CRTS tone curve
 };
 
+/// The video signal before the tube: how the picture reached the set. RGB (arcade / SCART: clean), S-Video (luma and
+/// chroma apart: soft colour edges), composite (one wire: dot crawl, rainbow fringes on fine luma detail, colour
+/// bleed) and RF (composite through an aerial modulator: plus snow and a faint ghost). An NTSC-style encode to YIQ,
+/// chroma on a subcarrier whose phase flips every line and every frame, then the set's decode filters.
+enum class CrtSignal : std::uint8_t { Rgb, SVideo, Composite, Rf };
+struct SignalSettings {
+    std::string name = "signal";
+    CrtSignal signal = CrtSignal::Composite;
+    float cyclesPerLine = 189.0f;  ///< subcarrier cycles across the visible line (NTSC ~189): sets the fringe pitch
+    float lumaSharpness = 0.6f;    ///< 1 = sharp luma (chroma subtracted); 0 = a plain notch filter (soft)
+    float chromaBandwidth = 0.35f; ///< chroma's share of the luma bandwidth (NTSC I ~1.3 of 4.2 MHz)
+    float noise = 0.04f;           ///< RF snow (Rf only)
+    float ghost = 0.08f, ghostOffset = 6.0f; ///< RF multipath echo: strength and delay in source pixels
+};
+/// Applies the signal path to a linear-RGB image at its own (source) resolution; the result feeds Crt().
+Image CrtSignalPath(FrameBuilder& f, Image source, const SignalSettings& settings, std::uint64_t frame);
+
 /// The full tube: persistence -> beam (scanlines, horizontal filter, convergence) -> warp -> mask -> glow ->
 /// hum -> exposure -> vignette. `signal` and the result are linear RGB. Uses history images named settings.name.*.
 Image Crt(FrameBuilder& f, Image signal, ImageDesc screen, const CrtSettings& settings, float seconds);

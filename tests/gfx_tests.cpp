@@ -1867,6 +1867,48 @@ void TestFluid() {
     }
 }
 
+/// The CRT signal path: a flat colour survives composite and S-Video nearly unchanged; fine 1-pixel luma stripes turn
+/// into false colour (rainbow artefacts) through composite but not through S-Video.
+void TestCrtSignal() {
+    constexpr std::uint32_t W = 320, H = 8;
+    std::vector<float> px(std::size_t(W) * H * 4);
+    for (std::uint32_t y = 0; y < H; ++y) {
+        for (std::uint32_t x = 0; x < W; ++x) {
+            float* p = &px[(std::size_t(y) * W + x) * 4];
+            if (x < 160) { p[0] = 0.6f, p[1] = 0.2f, p[2] = 0.1f; } // a flat orange
+            else { const float v = (x / 2) % 2 ? 1.0f : 0.0f; p[0] = p[1] = p[2] = v; } // 2-pixel stripes near the subcarrier
+            p[3] = 1.0f;
+        }
+    }
+    for (CrtSignal mode : {CrtSignal::Composite, CrtSignal::SVideo}) {
+        Renderer r(nullptr, CompileOptions{}, Backend::Software);
+        FrameBuilder& f = r.BeginFrame();
+        const Image in = f.Upload("signal in", {W, H, Format::RGBA32F}, px);
+        SignalSettings set;
+        set.signal = mode;
+        const Image out = CrtSignalPath(f, in, set, 0);
+        const ReadbackId id = f.Readback(out);
+        f.Present(out);
+        r.EndFrame();
+        const ImageData* d = r.Read(id);
+        CHECK(d && d->rgba.size() == px.size());
+        if (!d || d->rgba.size() != px.size()) { continue; }
+        float flatErr = 0, stripeSat = 0;
+        for (std::uint32_t y = 2; y < 6; ++y) {
+            for (std::uint32_t x = 40; x < 120; ++x) {
+                for (int c = 0; c < 3; ++c) { flatErr = std::max(flatErr, std::fabs(d->rgba[(std::size_t(y) * W + x) * 4 + std::size_t(c)] - px[(std::size_t(y) * W + x) * 4 + std::size_t(c)])); }
+            }
+            for (std::uint32_t x = 200; x < 300; ++x) {
+                const float* p = &d->rgba[(std::size_t(y) * W + x) * 4];
+                stripeSat = std::max(stripeSat, std::max({p[0], p[1], p[2]}) - std::min({p[0], p[1], p[2]}));
+            }
+        }
+        std::printf("crt signal (%s): flat colour error %.3f, false colour on stripes %.3f\n", mode == CrtSignal::Composite ? "composite" : "s-video", flatErr, stripeSat);
+        CHECK(flatErr < 0.08f);
+        CHECK(mode == CrtSignal::Composite ? stripeSat > 0.15f : stripeSat < 0.05f);
+    }
+}
+
 void TestLoopWhile() {
     constexpr std::uint32_t T = 300; // threads; thread t runs t % 37 iterations, each storing its index
     for (Backend backend : {Backend::Software, kGpu}) {
@@ -2239,6 +2281,7 @@ int main() {
     TestXpbd();
     TestRayTracing();
     TestFluid();
+    TestCrtSignal();
     TestFilteredTextures();
     TestRelease();
     TestStorage();
