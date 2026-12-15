@@ -145,6 +145,29 @@ void Renderer3D::Draw(MeshId mesh, const Material3D& material, const Mat4& world
     m_candidates.push_back(std::move(c));
 }
 
+// One draw for all copies (GPU instancing where the device has it): the copies outside the view are dropped here, the
+// rest's matrices go to View3D::instances. (Devices without instancing get Draw3D::instanceCount and loop.)
+void Renderer3D::DrawInstanced(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) {
+    if (!m_open || worlds.empty()) { return; }
+    const auto info = m_meshes.find(mesh.value);
+    if (info == m_meshes.end()) { return; }
+    m_stats.submitted += std::uint32_t(worlds.size());
+    Candidate c;
+    c.draw.mesh = mesh, c.draw.material = material, c.draw.world = Mat4::Identity();
+    c.draw.firstInstance = std::uint32_t(m_view.instances.size());
+    for (const Mat4& w : worlds) {
+        const Aabb b = info->second.bounds.Transformed(w);
+        c.bounds.Add(b.min), c.bounds.Add(b.max);
+        m_view.instances.push_back(w); // (all: the shadow pass needs the ones outside the camera too)
+    }
+    c.draw.instanceCount = std::uint32_t(worlds.size());
+    c.visible = m_frustum.Intersects(c.bounds);
+    c.depth = -m_view.view.TransformPoint(c.bounds.Center()).z;
+    if (c.visible) { m_stats.triangles += info->second.triangles * c.draw.instanceCount; }
+    else { ++m_stats.culled; }
+    m_candidates.push_back(std::move(c));
+}
+
 void Renderer3D::EndView() {
     if (!m_open) { return; }
     m_open = false;

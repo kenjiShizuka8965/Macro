@@ -921,6 +921,25 @@ void TestAutoLods() {
     CHECK(nearS.lodDraws == 0 && midS.lodDraws == 1 && farS.lodDraws == 1 && farS.triangles < midS.triangles && midS.triangles * 10 < nearS.triangles * 6);
 }
 
+// DrawInstanced: one draw for every copy, matrices in View3D::instances (devices instance them on the GPU).
+void TestDrawInstanced() {
+    NullRenderDevice device;
+    Renderer3D r3(device);
+    const MeshData box = MakeSphere(0.5f, 8, 4);
+    const MeshId mesh = r3.CreateMesh(box);
+    Camera3D camera;
+    camera.position = {0, 0, 0};
+    r3.BeginView({}, camera, Color::Black());
+    const Mat4 worlds[3] = {Mat4::Translation({0, 0, -5}), Mat4::Translation({1, 0, -5}), Mat4::Translation({-1, 0, -5})};
+    r3.DrawInstanced(mesh, Material3D{}, worlds);
+    r3.EndView();
+    std::vector<View3D> views;
+    r3.TakeViews(views);
+    // (a null device keeps no views: the stats say what was drawn)
+    CHECK(r3.LastStats().triangles == box.indices.size() / 3 * 3 && r3.LastStats().submitted == 3 && r3.LastStats().culled == 0);
+    std::printf("draw instanced: %u triangles for 3 copies\n", r3.LastStats().triangles);
+}
+
 void TestLods() {
     const MeshData sphere = MakeSphere(1.0f, 48, 24);
     const MeshData coarse = SimplifyMesh(sphere, 0.3f);
@@ -1423,6 +1442,7 @@ int main() {
     TestVr();
     TestScene3D();
     TestLods();
+    TestDrawInstanced();
     TestAutoLods();
     TestThreadCalibration();
     TestUi();

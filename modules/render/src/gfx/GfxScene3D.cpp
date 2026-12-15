@@ -44,47 +44,51 @@ Expr Inst4(KernelContext& k, int first) { return Combine(k.Instance(first), k.In
 Expr Normalize3(Expr v) { return v / Sqrt(Max(Dot3(v, v), Expr(1e-12f))); }
 Expr Cross3(Expr a, Expr b) { return a.Swz(1, 2, 0, 3) * b.Swz(2, 0, 1, 3) - a.Swz(2, 0, 1, 3) * b.Swz(1, 2, 0, 3); }
 
-/// The lit pass's vertex program (built once). The view's image is drawn as a texture whose row 0 is the top, so y is
-/// flipped here (and the winding with it: the passes cull the other side).
-const gfx::KernelGraph& LitVertex(bool extended = false) {
-    static const gfx::KernelGraph gx = gfx::BuildVertexProgram([](KernelContext& k) { // + the extension values as 4 more varyings
+/// The model matrix times v: the draw record's (floats 0-15), or for instanced draws (DrawInstanced) the instance's
+/// from the view's instance buffer (storage buffer 0; record float 62 = the draw's first instance).
+Expr ModelMul(KernelContext& k, bool instanced, Expr v) {
+    if (!instanced) { return MulMat(k, 0, v); }
+    const Expr at = gfx::IMul(gfx::ToInt(k.Instance(62) + k.InstanceIndex()), gfx::Bits(16));
+    auto col = [&](int c) { return k.Load(0, gfx::IAdd(at, gfx::Bits(std::uint32_t(c * 4)))); };
+    return col(0) * v.x() + col(1) * v.y() + col(2) * v.z() + col(3) * v.w();
+}
+
+/// The lit pass's vertex program (built once per variant). The view's image is drawn as a texture whose row 0 is the
+/// top, so y is flipped here (and the winding with it: the passes cull the other side).
+gfx::KernelGraph BuildLitVertex(bool extended, bool instanced) {
+    return gfx::BuildVertexProgram([=](KernelContext& k) {
         const Expr pos = Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
-        const Expr world = MulMat(k, 0, pos);
+        const Expr world = ModelMul(k, instanced, pos);
         Expr clip = MulMat(k, 16, world);
         clip = Combine(clip.x(), -clip.y(), clip.z(), clip.w());
-        const Expr normal = MulMat(k, 0, Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f));
-        const Expr tangent = MulMat(k, 0, Combine(k.Attribute(6), k.Attribute(7), k.Attribute(8), 0.0f));
+        const Expr normal = ModelMul(k, instanced, Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f));
+        const Expr tangent = ModelMul(k, instanced, Combine(k.Attribute(6), k.Attribute(7), k.Attribute(8), 0.0f));
         const Expr shadow = MulMat(k, 32, world);
-        return gfx::VertexOutput{clip,
-                                 {world, normal, Combine(tangent.x(), tangent.y(), tangent.z(), k.Attribute(9)),
-                                  Combine(k.Attribute(10), k.Attribute(11), 0.0f, 0.0f), Attr4(k, 12), shadow, Inst4(k, 48), Inst4(k, 52),
-                                  Inst4(k, 56), Inst4(k, 60), Inst4(k, 64), Inst4(k, 68), Inst4(k, 72), Inst4(k, 76)}};
-    }, kVaryingsExtended);
-    if (extended) { return gx; }
-    static const gfx::KernelGraph g = gfx::BuildVertexProgram([](KernelContext& k) {
-        const Expr pos = Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
-        const Expr world = MulMat(k, 0, pos);
-        Expr clip = MulMat(k, 16, world);
-        clip = Combine(clip.x(), -clip.y(), clip.z(), clip.w());
-        const Expr normal = MulMat(k, 0, Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f));
-        const Expr tangent = MulMat(k, 0, Combine(k.Attribute(6), k.Attribute(7), k.Attribute(8), 0.0f));
-        const Expr shadow = MulMat(k, 32, world);
-        return gfx::VertexOutput{clip,
-                                 {world, normal, Combine(tangent.x(), tangent.y(), tangent.z(), k.Attribute(9)),
-                                  Combine(k.Attribute(10), k.Attribute(11), 0.0f, 0.0f), Attr4(k, 12), shadow, Inst4(k, 48), Inst4(k, 52),
-                                  Inst4(k, 56), Inst4(k, 60)}};
-    }, kVaryings);
-    return g;
+        std::vector<Expr> v = {world, normal, Combine(tangent.x(), tangent.y(), tangent.z(), k.Attribute(9)), Combine(k.Attribute(10), k.Attribute(11), 0.0f, 0.0f),
+                               Attr4(k, 12), shadow, Inst4(k, 48), Inst4(k, 52), Inst4(k, 56), Inst4(k, 60)};
+        if (extended) { v.insert(v.end(), {Inst4(k, 64), Inst4(k, 68), Inst4(k, 72), Inst4(k, 76)}); } // the PBR extension values
+        return gfx::VertexOutput{clip, v};
+    }, extended ? kVaryingsExtended : kVaryings);
+}
+const gfx::KernelGraph& LitVertex(bool extended = false, bool instanced = false) {
+    static const gfx::KernelGraph g[4] = {BuildLitVertex(false, false), BuildLitVertex(true, false), BuildLitVertex(false, true), BuildLitVertex(true, true)};
+    return g[(extended ? 1 : 0) + (instanced ? 2 : 0)];
 }
 
 /// Shadow map pass: light-space clip position; the fragment program stores its depth.
-const gfx::KernelGraph& ShadowVertex() {
-    static const gfx::KernelGraph g = gfx::BuildVertexProgram([](KernelContext& k) {
-        const Expr world = MulMat(k, 0, Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f));
-        const Expr clip = MulMat(k, 32, world);
-        return gfx::VertexOutput{clip, {clip}};
-    }, 1);
-    return g;
+const gfx::KernelGraph& ShadowVertex(bool instanced = false) {
+    static const gfx::KernelGraph built[2] = {
+        gfx::BuildVertexProgram([](KernelContext& k) {
+            const Expr world = ModelMul(k, false, Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f));
+            const Expr clip = MulMat(k, 32, world);
+            return gfx::VertexOutput{clip, {clip}};
+        }, 1),
+        gfx::BuildVertexProgram([](KernelContext& k) {
+            const Expr world = ModelMul(k, true, Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f));
+            const Expr clip = MulMat(k, 32, world);
+            return gfx::VertexOutput{clip, {clip}};
+        }, 1)};
+    return built[instanced ? 1 : 0];
 }
 /// Shadow depth in an RGBA8 target: 24 bits as three base-255 digits (exact under unorm rounding: each channel
 /// stores a whole k / 255). A quarter of the memory and write bandwidth of RGBA32F (2048^2: 16 MB, was 64 MB),
@@ -109,11 +113,12 @@ struct PassKey {
     bool mask = false; ///< alpha-tested: only these programs may discard (a discard turns off early depth / hidden-surface removal)
     gfx::Topology topology = gfx::Topology::Triangles;
     bool extended = false; ///< PBR extensions: the longer vertex output and the layered fragment program
+    bool instanced = false; ///< DrawInstanced: model matrices from the view's instance buffer
     bool operator==(const PassKey& o) const noexcept {
         for (int i = 0; i < 5; ++i) {
             if (!(textures[i] == o.textures[i])) { return false; }
         }
-        return blend == o.blend && doubleSided == o.doubleSided && mask == o.mask && topology == o.topology && extended == o.extended;
+        return blend == o.blend && doubleSided == o.doubleSided && mask == o.mask && topology == o.topology && extended == o.extended && instanced == o.instanced;
     }
 };
 
@@ -441,7 +446,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         r[48] = SrgbToLinear(m.baseColor.r), r[49] = SrgbToLinear(m.baseColor.g), r[50] = SrgbToLinear(m.baseColor.b), r[51] = m.baseColor.a;
         r[52] = m.metallic, r[53] = m.roughness, r[54] = m.normalScale, r[55] = m.occlusionStrength;
         r[56] = m.emissive.x, r[57] = m.emissive.y, r[58] = m.emissive.z, r[59] = m.unlit || unlitDraw(d) ? 1.0f : 0.0f; // (lines / points: unlit)
-        r[60] = m.alphaCutoff, r[61] = m.alpha == Material3D::Alpha::Mask ? 1.0f : 0.0f;
+        r[60] = m.alphaCutoff, r[61] = m.alpha == Material3D::Alpha::Mask ? 1.0f : 0.0f, r[62] = float(d.firstInstance);
         if (m.pbr.Any()) { // PBR extensions (read by extended passes only)
             const PbrExtensions& x = m.pbr;
             const float f = (x.ior - 1.0f) / (x.ior + 1.0f);
@@ -455,7 +460,31 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         return r;
     };
     std::vector<std::array<float, kRecordFloats>> records; // stable storage for the passes' spans
-    records.reserve(view.draws.size() + view.shadowCasters.size());
+    std::size_t chunks = 0; // instanced draws of more than 65535 copies take one record per 65535
+    for (const Draw3D& d : view.draws) { chunks += d.instanceCount > 65535 ? (d.instanceCount - 1) / 65535 : 0; }
+    for (const Draw3D& d : view.shadowCasters) { chunks += d.instanceCount > 65535 ? (d.instanceCount - 1) / 65535 : 0; }
+    records.reserve(view.draws.size() + view.shadowCasters.size() + chunks);
+    // Instanced draws' world matrices (DrawInstanced), uploaded once per view; vertex programs read them by instance.
+    gfx::StorageBuffer instanceBuffer{};
+    if (!view.instances.empty()) {
+        instanceBuffer = f.Storage("3D instances " + std::to_string(view.target.value), std::uint32_t(view.instances.size() * 16),
+                                   std::span(reinterpret_cast<const std::uint32_t*>(view.instances.data()->Data()), view.instances.size() * 16), m_frame);
+    }
+    const gfx::StorageBuffer instanceBuffers[] = {instanceBuffer};
+    // Pushes a draw: plain, or its instanced copies in chunks of 65535 (record float 62 = the chunk's first instance).
+    auto pushDraw = [&](std::vector<gfx::MeshDraw>& out, const Draw3D& d, const Mesh& mesh, std::span<const float> v, bool perFrame) {
+        const auto& r = records.back();
+        gfx::MeshDraw md{d.mesh.value, perFrame ? m_frame : mesh.version, v, 0, 0, std::span<const float>(r.data(), r.size()), std::span<const std::uint32_t>(mesh.indices)};
+        if (d.instanceCount == 0) { out.push_back(md); return; }
+        for (std::uint32_t first = 0; first < d.instanceCount; first += 65535) {
+            if (first > 0) {
+                records.push_back(records.back()), records.back()[62] = float(d.firstInstance + first);
+                md.record = std::span<const float>(records.back().data(), records.back().size());
+            }
+            md.instances = std::min<std::uint32_t>(65535u, d.instanceCount - first);
+            out.push_back(md);
+        }
+    };
     // 1. Shadow map: depth of the casters seen from the sun.
     Image shadowMap{};
     const int shadowSize = std::clamp(view.shadows.resolution, 256, 2048);
@@ -463,7 +492,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         // The shadow map only changes when a caster, a caster's mesh or the light does: hash what the shadow pass reads
         // (mesh, its version, world matrix, light view-projection - not the camera) and reuse last frame's map when it
         // is the same (static scenes: no shadow pass at all; it was ~1/3 of Sponza's GPU frame on an M1).
-        std::vector<gfx::MeshDraw> draws;
+        std::vector<gfx::MeshDraw> draws, instancedDraws;
         std::uint64_t key = 0xcbf29ce484222325ull ^ std::uint64_t(shadowSize);
         auto mix = [&](std::uint64_t v) { key = (key ^ v) * 0x100000001b3ull; };
         bool dynamic = false;
@@ -479,7 +508,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             for (int k : {0, 32}) {
                 for (int c = 0; c < 16; ++c) { mix(std::bit_cast<std::uint32_t>(r[std::size_t(k + c)])); }
             }
-            draws.push_back({d.mesh.value, perFrame ? m_frame : it->second.version, v, 0, 0, std::span<const float>(r.data(), r.size()), std::span<const std::uint32_t>(it->second.indices)});
+            if (d.instanceCount > 0) { // their matrices too
+                mix(d.instanceCount);
+                for (std::uint32_t c = 0; c < d.instanceCount; ++c) { mix(std::hash<std::string_view>{}(std::string_view(reinterpret_cast<const char*>(view.instances[d.firstInstance + c].Data()), 64))); }
+            }
+            pushDraw(d.instanceCount > 0 ? instancedDraws : draws, d, it->second, v, perFrame);
         }
         const std::string shadowName = "3D shadow " + std::to_string(view.target.value);
         const gfx::ImageDesc shadowDesc{std::uint32_t(shadowSize), std::uint32_t(shadowSize), gfx::Format::RGBA8};
@@ -487,13 +520,17 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         const bool reuse = !dynamic && cache.valid && cache.key == key && m_frame - cache.frame < 256; // (refreshed now and then: cheap safety)
         if (reuse) {
             shadowMap = f.History(shadowName, shadowDesc);
-            records.resize(records.size() - draws.size()); // their records are not needed
-            draws.clear();
+            draws.clear(), instancedDraws.clear(); // (their records stay unused)
         }
         gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &ShadowVertex(), .varyings = 1,
                         .fragment = &ShadowFragment(), .draws = draws, .clear = {1, 1, 1, 1}, .cull = gfx::Cull::None};
+        p.depth = shadowName; // (shared with the instanced casters' pass)
         if (!reuse) {
             shadowMap = f.RasterMeshes("3D shadow map", shadowDesc, p); // depth packed: ShadowFragment
+            if (!instancedDraws.empty()) {
+                p.vertex = &ShadowVertex(true), p.draws = instancedDraws, p.buffers = instanceBuffers, p.base = shadowMap, p.clearDepth = false;
+                shadowMap = f.RasterMeshes("3D shadow map (instanced)", shadowDesc, p);
+            }
             f.StoreHistory(shadowName, shadowMap);
             cache = {key, m_frame, !dynamic};
             ++m_passes;
@@ -525,10 +562,12 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     std::size_t i = 0;
     const std::string depthName = "3D depth " + std::to_string(view.target.value);
     while (i < view.draws.size()) {
-        const PassKey key = KeyOf(view.draws[i].material, topologyOf(view.draws[i]));
+        PassKey key = KeyOf(view.draws[i].material, topologyOf(view.draws[i]));
+        key.instanced = view.draws[i].instanceCount > 0;
         std::vector<gfx::MeshDraw> draws;
         std::size_t j = i;
-        for (; j < view.draws.size() && KeyOf(view.draws[j].material, topologyOf(view.draws[j])) == key; ++j) {
+        auto keyAt = [&](std::size_t n) { PassKey kk = KeyOf(view.draws[n].material, topologyOf(view.draws[n])); kk.instanced = view.draws[n].instanceCount > 0; return kk; };
+        for (; j < view.draws.size() && keyAt(j) == key; ++j) {
             const Draw3D& d = view.draws[j];
             const auto it = m_meshes.find(d.mesh.value);
             if (it == m_meshes.end()) { continue; }
@@ -536,7 +575,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             const auto& r = records.back();
             const std::span<const float> v = Vertices(it->second, d, view);
             const bool perFrame = v.data() != it->second.vertices.data();
-            draws.push_back({d.mesh.value, perFrame ? m_frame : it->second.version, v, 0, 0, std::span<const float>(r.data(), r.size()), std::span<const std::uint32_t>(it->second.indices)});
+            pushDraw(draws, d, it->second, v, perFrame);
         }
         std::vector<Image> textures;
         std::array<int, 5> slot{-1, -1, -1, -1, -1};
@@ -547,7 +586,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         if (shadowMap.IsValid()) { textures.push_back(shadowMap); }
         gfx::MeshPass p;
         p.vertexFloats = kVertexFloats, p.instanceFloats = kRecordFloats;
-        p.vertex = &LitVertex(key.extended), p.varyings = key.extended ? kVaryingsExtended : kVaryings;
+        p.vertex = &LitVertex(key.extended, key.instanced), p.varyings = key.extended ? kVaryingsExtended : kVaryings;
+        if (key.instanced) { p.buffers = instanceBuffers; }
         // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
         // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
         const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask, key.extended);

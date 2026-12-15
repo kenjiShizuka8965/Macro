@@ -9,6 +9,14 @@ namespace macro::gl {
 
 namespace {
 
+/// DrawInstanced copies drawn one by one (GL draws them as separate draws; the gfx renderer instances them).
+template <typename Fn> void ForEachCopy(const Draw3D& d, const View3D& view, Fn&& fn) {
+    if (d.instanceCount == 0) { fn(d); return; }
+    Draw3D copy = d;
+    copy.instanceCount = 0;
+    for (std::uint32_t i = 0; i < d.instanceCount && d.firstInstance + i < view.instances.size(); ++i) { copy.world = view.instances[d.firstInstance + i], fn(copy); }
+}
+
 // Vertex stage shared by the lit and depth-only programs: optional skinning (4 joints per vertex, joint matrices
 // as 3 rows each so 64 joints fit WebGL 2's minimum uniform space).
 constexpr const char* kVertex = R"(
@@ -431,7 +439,7 @@ void GLScene3D::Render(const View3D& view, const Target& target, const TextureLo
         UseProgram(m_depth.id);
         const Mat4 lightVp = shadowToGl * view.shadowViewProjection;
         UniformMatrix4fv(m_depth.viewProjection, 1, 0, lightVp.Data());
-        for (const Draw3D& d : view.shadowCasters) { DrawMesh(m_depth, d, view, texture, false); }
+        for (const Draw3D& d : view.shadowCasters) { ForEachCopy(d, view, [&](const Draw3D& c) { DrawMesh(m_depth, c, view, texture, false); }); }
         Disable(POLYGON_OFFSET_FILL);
     }
     BindFramebuffer(FRAMEBUFFER, target.framebuffer);
@@ -475,7 +483,7 @@ void GLScene3D::Render(const View3D& view, const Target& target, const TextureLo
     ActiveTexture(TEXTURE0 + 5);
     BindTexture(TEXTURE_2D, shadows ? m_shadowTexture : 0);
     BlendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA);
-    for (const Draw3D& d : view.draws) { DrawMesh(m_lit, d, view, texture, true); }
+    for (const Draw3D& d : view.draws) { ForEachCopy(d, view, [&](const Draw3D& c) { DrawMesh(m_lit, c, view, texture, true); }); }
     m_splats.Render(view, toGl);
     // Back to the 2D pipeline's state.
     ActiveTexture(TEXTURE0 + 5);

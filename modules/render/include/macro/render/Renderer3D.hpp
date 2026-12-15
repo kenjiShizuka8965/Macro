@@ -26,6 +26,7 @@ public:
     void SetAmbient(Color sky, Color ground) override;
     void SetShadows(const ShadowSettings& settings) override;
     void SetAntiAlias(View3D::AntiAlias mode) override;
+    void DrawInstanced(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) override;
     void DrawParticles(std::uint64_t id, const ParticleSettings& settings, const Mat4& emitter, float dt) override;
     void DrawSoftBody(std::uint64_t id, const XpbdBody& body, const XpbdSettings& settings, std::span<const std::pair<std::uint32_t, Vec3>> pins,
                       std::span<const XpbdCollider> colliders, float dt, Color colour) override;

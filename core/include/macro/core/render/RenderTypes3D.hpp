@@ -106,6 +106,8 @@ struct Draw3D {
     Material3D material{};
     Mat4 world{};
     std::uint32_t firstJoint = 0, jointCount = 0; ///< into View3D::joints (0 = not skinned)
+    /// DrawInstanced: this many copies, their world matrices View3D::instances[firstInstance ..] (`world` unused).
+    std::uint32_t firstInstance = 0, instanceCount = 0;
 };
 
 /// Everything a device needs to render one 3D view.
@@ -140,6 +142,7 @@ struct View3D {
         Color colour;
     };
     std::vector<SoftBody> softBodies; ///< IRenderer3D::DrawSoftBody (gfx renderer)
+    std::vector<Mat4> instances;      ///< world matrices of instanced draws (Draw3D::firstInstance)
     Mat4 shadowViewProjection{};  ///< filled by the front end when a light casts shadows
     float shadowDepthBias = 0.0f; ///< shadows.bias in shadow-map depth units (front end)
     bool hasShadows = false;
