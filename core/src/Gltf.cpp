@@ -440,8 +440,28 @@ struct Loader {
                 m.metallic = 0.0f, m.roughness = 1.0f - float(sg["glossinessFactor"].Float(1.0));
                 m.metallicRoughnessTexture = {};
             }
+            auto vec3 = [](const Json& j, Vec3 fallback) { return j.Size() == 3 ? Vec3{j[0].Float(), j[1].Float(), j[2].Float()} : fallback; };
+            PbrExtensions& x = m.ext;
+            if (const Json& e = ext["KHR_materials_clearcoat"]; !e.IsNull()) { x.clearcoat = e["clearcoatFactor"].Float(0.0), x.clearcoatRoughness = e["clearcoatRoughnessFactor"].Float(0.0); }
+            if (const Json& e = ext["KHR_materials_sheen"]; !e.IsNull()) { x.sheenColor = vec3(e["sheenColorFactor"], {0, 0, 0}), x.sheenRoughness = e["sheenRoughnessFactor"].Float(0.0); }
+            if (const Json& e = ext["KHR_materials_specular"]; !e.IsNull()) { x.specular = e["specularFactor"].Float(1.0), x.specularColor = vec3(e["specularColorFactor"], {1, 1, 1}); }
+            if (const Json& e = ext["KHR_materials_ior"]; !e.IsNull()) { x.ior = e["ior"].Float(1.5); }
+            if (const Json& e = ext["KHR_materials_transmission"]; !e.IsNull()) { x.transmission = e["transmissionFactor"].Float(0.0); }
+            if (const Json& e = ext["KHR_materials_volume"]; !e.IsNull()) {
+                x.thickness = e["thicknessFactor"].Float(0.0), x.attenuationDistance = e["attenuationDistance"].Float(0.0);
+                x.attenuationColor = vec3(e["attenuationColor"], {1, 1, 1});
+            }
+            if (const Json& e = ext["KHR_materials_diffuse_transmission"]; !e.IsNull()) {
+                x.diffuseTransmission = e["diffuseTransmissionFactor"].Float(0.0), x.diffuseTransmissionColor = vec3(e["diffuseTransmissionColorFactor"], {1, 1, 1});
+            }
+            static constexpr std::string_view kDrawn[] = {"KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_clearcoat", "KHR_materials_sheen",
+                                                          "KHR_materials_specular", "KHR_materials_ior", "KHR_materials_transmission", "KHR_materials_volume",
+                                                          "KHR_materials_diffuse_transmission"};
             for (const auto& [name, value] : ext.Members()) {
-                if (name != "KHR_materials_emissive_strength" && name != "KHR_materials_unlit") { Warn("material extension " + name + " is ignored"); }
+                if (std::find(std::begin(kDrawn), std::end(kDrawn), name) == std::end(kDrawn)) { Warn("material extension " + name + " is approximated"); continue; }
+                for (const auto& [field, v] : value.Members()) { // factors are drawn; textures not yet
+                    if (field.ends_with("Texture")) { Warn("material extension " + name + ": " + field + " is not read yet (its factor is)"); }
+                }
             }
             const std::string_view alpha = jm["alphaMode"].String("OPAQUE");
             m.alphaMode = alpha == "MASK" ? Material::Alpha::Mask : alpha == "BLEND" ? Material::Alpha::Blend : Material::Alpha::Opaque;

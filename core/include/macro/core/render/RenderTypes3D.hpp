@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "macro/core/Math3D.hpp"
+#include "macro/core/PbrExtensions.hpp"
 #include "macro/core/render/RenderIds.hpp"
 
 namespace macro {
@@ -43,6 +44,9 @@ struct Material3D {
     bool doubleSided = false;
     bool unlit = false;         ///< base colour only (UI in 3D, skyboxes, stylised art)
     bool castsShadows = true;
+    /// Clearcoat, sheen, specular / ior, transmission, volume, diffuse transmission (glTF KHR_materials_*):
+    /// drawn by the gfx renderer (the GL one ignores them).
+    PbrExtensions pbr;
 };
 
 struct Light3D {

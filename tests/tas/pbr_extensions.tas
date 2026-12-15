@@ -1,0 +1,9 @@
+# PBR extensions smoke test (CI: tas job): two spheres, plain and clearcoat + sheen (tests/data/gltf, made by a script),
+# drawn by the gfx renderer's extended lit program on each backend; the screenshot is for the user's visual check.
+# ci: model_viewer tests/data/gltf/pbr_extensions.gltf --renderer gfx
+seed 7
+@0 wait log "[Viewer] loaded" 30s
++5 key F tap
++30 screenshot
++0 wait log "Screenshot" 10s
++1 quit

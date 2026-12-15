@@ -169,6 +169,7 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
         m.normalTexture = tex(gm.normalTexture), m.occlusionTexture = tex(gm.occlusionTexture), m.emissiveTexture = tex(gm.emissiveTexture);
         m.alpha = gm.alphaMode == gltf::Material::Alpha::Mask ? Material3D::Alpha::Mask : gm.alphaMode == gltf::Material::Alpha::Blend ? Material3D::Alpha::Blend : Material3D::Alpha::Opaque;
         m.alphaCutoff = gm.alphaCutoff, m.doubleSided = gm.doubleSided, m.unlit = gm.unlit;
+        m.pbr = gm.ext;
         out->materials.push_back(m);
     }
     for (gltf::Mesh& mesh : model.meshes) {

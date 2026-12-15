@@ -26,6 +26,7 @@
 
 #include "macro/core/FileSystem.hpp"
 #include "macro/core/Math3D.hpp"
+#include "macro/core/PbrExtensions.hpp"
 
 namespace macro::gltf {
 
@@ -97,6 +98,9 @@ struct Material {
     Alpha alphaMode = Alpha::Opaque;
     float alphaCutoff = 0.5f;
     bool doubleSided = false, unlit = false;
+    /// KHR_materials_* factors (their textures are not read yet): clearcoat, sheen, specular, ior, transmission,
+    /// volume, diffuse_transmission; iridescence, anisotropy and dispersion are approximated (not drawn).
+    PbrExtensions ext;
 };
 
 /// KHR_lights_punctual. Directional lights shine down the node's -Z; spots too, from the node's position.

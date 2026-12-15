@@ -19,8 +19,8 @@ namespace {
 constexpr std::uint32_t kVertexFloats = 16;
 // Draw record: model 16, view-projection 16, shadow view-projection 16, base colour 4 (linear), material 4
 // (metallic, roughness, normal scale, occlusion strength), emissive 4 (rgb, unlit), extra 4 (alpha cutoff).
-constexpr std::uint32_t kRecordFloats = 64;
-constexpr std::uint32_t kVaryings = 10;
+constexpr std::uint32_t kRecordFloats = 80; ///< 64..79: PBR extension values (ExtendedLit passes only read them)
+constexpr std::uint32_t kVaryings = 10, kVaryingsExtended = 14;
 
 float SrgbToLinear(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
 
@@ -43,7 +43,21 @@ Expr Cross3(Expr a, Expr b) { return a.Swz(1, 2, 0, 3) * b.Swz(2, 0, 1, 3) - a.S
 
 /// The lit pass's vertex program (built once). The view's image is drawn as a texture whose row 0 is the top, so y is
 /// flipped here (and the winding with it: the passes cull the other side).
-const gfx::KernelGraph& LitVertex() {
+const gfx::KernelGraph& LitVertex(bool extended = false) {
+    static const gfx::KernelGraph gx = gfx::BuildVertexProgram([](KernelContext& k) { // + the extension values as 4 more varyings
+        const Expr pos = Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
+        const Expr world = MulMat(k, 0, pos);
+        Expr clip = MulMat(k, 16, world);
+        clip = Combine(clip.x(), -clip.y(), clip.z(), clip.w());
+        const Expr normal = MulMat(k, 0, Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f));
+        const Expr tangent = MulMat(k, 0, Combine(k.Attribute(6), k.Attribute(7), k.Attribute(8), 0.0f));
+        const Expr shadow = MulMat(k, 32, world);
+        return gfx::VertexOutput{clip,
+                                 {world, normal, Combine(tangent.x(), tangent.y(), tangent.z(), k.Attribute(9)),
+                                  Combine(k.Attribute(10), k.Attribute(11), 0.0f, 0.0f), Attr4(k, 12), shadow, Inst4(k, 48), Inst4(k, 52),
+                                  Inst4(k, 56), Inst4(k, 60), Inst4(k, 64), Inst4(k, 68), Inst4(k, 72), Inst4(k, 76)}};
+    }, kVaryingsExtended);
+    if (extended) { return gx; }
     static const gfx::KernelGraph g = gfx::BuildVertexProgram([](KernelContext& k) {
         const Expr pos = Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
         const Expr world = MulMat(k, 0, pos);
@@ -91,20 +105,22 @@ struct PassKey {
     bool blend = false, doubleSided = false;
     bool mask = false; ///< alpha-tested: only these programs may discard (a discard turns off early depth / hidden-surface removal)
     gfx::Topology topology = gfx::Topology::Triangles;
+    bool extended = false; ///< PBR extensions: the longer vertex output and the layered fragment program
     bool operator==(const PassKey& o) const noexcept {
         for (int i = 0; i < 5; ++i) {
             if (!(textures[i] == o.textures[i])) { return false; }
         }
-        return blend == o.blend && doubleSided == o.doubleSided && mask == o.mask && topology == o.topology;
+        return blend == o.blend && doubleSided == o.doubleSided && mask == o.mask && topology == o.topology && extended == o.extended;
     }
 };
 
 PassKey KeyOf(const Material3D& m, gfx::Topology topology = gfx::Topology::Triangles) {
     PassKey k;
     k.topology = topology;
+    k.extended = m.pbr.Any();
     k.textures[0] = m.baseColorTexture, k.textures[1] = m.metallicRoughnessTexture, k.textures[2] = m.normalTexture;
     k.textures[3] = m.occlusionTexture, k.textures[4] = m.emissiveTexture;
-    k.blend = m.alpha == Material3D::Alpha::Blend, k.doubleSided = m.doubleSided, k.mask = m.alpha == Material3D::Alpha::Mask;
+    k.blend = m.alpha == Material3D::Alpha::Blend || m.pbr.transmission > 0.0f, k.doubleSided = m.doubleSided, k.mask = m.alpha == Material3D::Alpha::Mask;
     return k;
 }
 
@@ -123,8 +139,8 @@ std::vector<std::array<float, 4>> LitUniformValues(const LightUniforms& L) {
 
 /// What a lit program's shape depends on besides its texture slots: the light count, each light's type and whether
 /// it casts the sun shadow (the values themselves are uniforms).
-std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask) {
-    std::string key;
+std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended) {
+    std::string key = extended ? "X" : "";
     for (int s : slot) { key += char('a' + (s + 1)); }
     key += char('a' + (shadowSlot + 1));
     key += blend ? 'B' : 'O';
@@ -134,7 +150,7 @@ std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const 
 }
 
 /// The lit fragment program for one pass (textures present in `slot`, -1 = none; shadow map in shadowSlot).
-Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask) {
+Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index).
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -163,8 +179,22 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     const Expr camera = uCamera;
     const Expr v = Normalize3(camera - world);
     const Expr nv = Max(Dot3(n, v), Expr(1e-4f));
-    const Expr albedo = base * (1.0f - metallic);
-    const Expr f0 = Mix(Expr(0.04f), base, metallic);
+    // PBR extensions (extended passes): x0 = clearcoat, clearcoat roughness, sheen roughness, transmission;
+    // x1 = sheen colour, specular; x2 = dielectric F0 (ior, specular colour), diffuse transmission; x3 = volume tint.
+    const Expr x0 = extended ? k.Varying(10) : Expr(0.0f), x1 = extended ? k.Varying(11) : Expr(0.0f);
+    const Expr x2 = extended ? k.Varying(12) : Expr(0.0f), x3 = extended ? k.Varying(13) : Expr(1.0f);
+    const Expr transmission = extended ? x0.w() * (1.0f - metallic) : Expr(0.0f);
+    const Expr diffuseTransmission = extended ? x2.w() * (1.0f - metallic) : Expr(0.0f);
+    const Expr albedo = base * (1.0f - metallic) * (1.0f - transmission);
+    const Expr f0 = extended ? Mix(Combine(x2.x(), x2.y(), x2.z(), 0.0f), base, metallic) : Mix(Expr(0.04f), base, metallic);
+    const Expr f90 = extended ? Mix(x1.w(), Expr(1.0f), metallic) : Expr(1.0f); // KHR_materials_specular: the dielectric lobe's weight
+    // Clearcoat (geometric normal, F0 0.04) and sheen (Charlie distribution, Neubelt visibility)
+    const Expr ccRough = extended ? Clamp(x0.y(), Expr(0.045f), Expr(1.0f)) : Expr(1.0f), cca2 = ccRough * ccRough * ccRough * ccRough;
+    const Expr gn = Normalize3(k.Varying(1)), gnv = Max(Dot3(gn, v), Expr(1e-4f));
+    const Expr ccFresnelV = extended ? x0.x() * (0.04f + 0.96f * Pow(1.0f - gnv, Expr(5.0f))) : Expr(0.0f);
+    const Expr sheenAlpha = extended ? Max(x0.z() * x0.z(), Expr(0.007f)) : Expr(1.0f);
+    const Expr sheenColour = extended ? Combine(x1.x(), x1.y(), x1.z(), 0.0f) : Expr(0.0f);
+    const Expr sheenScale = extended ? 1.0f - Max(Max(x1.x(), x1.y()), x1.z()) * 0.157f : Expr(1.0f); // ~ 1 - max(sheen) * E(sheen)
     const Expr a = roughness * roughness, a2 = a * a;
     const Expr kk = (roughness + 1.0f) * (roughness + 1.0f) / 8.0f;
     // Sun shadow: 3x3 PCF on the depth stored by the shadow pass.
@@ -208,8 +238,24 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         const Expr denom = nh * nh * (a2 - 1.0f) + 1.0f;
         const Expr dterm = a2 / (3.14159265f * denom * denom);
         const Expr vis = 1.0f / ((nl * (1.0f - kk) + kk) * (nv * (1.0f - kk) + kk) * 4.0f);
-        const Expr fresnel = f0 + (1.0f - f0) * Pow(1.0f - vh, Expr(5.0f));
+        const Expr fresnel = f0 + (f90 - f0) * Pow(1.0f - vh, Expr(5.0f));
         const Expr specular = dterm * vis * fresnel;
+        if (extended) {
+            const Expr gnl = Max(Dot3(gn, l), Expr(0.0f)), gnh = Max(Dot3(gn, h), Expr(0.0f));
+            const Expr ccd = gnh * gnh * (cca2 - 1.0f) + 1.0f;
+            const Expr kc = (ccRough + 1.0f) * (ccRough + 1.0f) / 8.0f;
+            const Expr ccVis = 1.0f / ((gnl * (1.0f - kc) + kc) * (gnv * (1.0f - kc) + kc) * 4.0f);
+            const Expr ccSpec = cca2 / (3.14159265f * ccd * ccd) * ccVis * (0.04f + 0.96f * Pow(1.0f - vh, Expr(5.0f)));
+            const Expr sinH = Sqrt(Max(1.0f - nh * nh, Expr(0.0f)));
+            const Expr sheenD = (2.0f + 1.0f / sheenAlpha) * Pow(sinH, 1.0f / sheenAlpha) / (2.0f * 3.14159265f);
+            const Expr sheenV = 1.0f / Max(4.0f * (nl + nv - nl * nv), Expr(1e-4f));
+            const Expr diffuseT = (1.0f - fresnel) * albedo / 3.14159265f;
+            const Expr back = diffuseTransmission * albedo / 3.14159265f * Max(Dot3(-n, l), Expr(0.0f)); // thin translucency
+            const Expr layered = ((diffuseT * (1.0f - diffuseTransmission) + specular) * nl * sheenScale + sheenColour * sheenD * sheenV * nl + back) * (1.0f - ccFresnelV) +
+                                 ccSpec * x0.x() * gnl;
+            colour = colour + layered * lc * attenuation * 3.14159265f;
+            continue;
+        }
         const Expr diffuse = (1.0f - fresnel) * albedo / 3.14159265f;
         colour = colour + (diffuse + specular) * lc * nl * attenuation * 3.14159265f;
     }
@@ -221,13 +267,17 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     const Expr envSpecular = f0 * (a004 * -1.04f + rrz) + (a004 * 1.04f + rrw);
     Expr occlusion = Expr(1.0f);
     if (slot[3] >= 0) { occlusion = 1.0f + material.w() * (tex(3).x() - 1.0f); }
-    colour = colour + (albedo + envSpecular) * ambient * occlusion;
+    Expr ambientTerm = (albedo + envSpecular) * ambient * occlusion;
+    if (extended) { ambientTerm = (ambientTerm * sheenScale + sheenColour * ambient * occlusion * 0.1f) * (1.0f - ccFresnelV) + ccFresnelV * ambient * occlusion; }
+    colour = colour + ambientTerm;
     Expr emissive = Combine(emissiveIn.x(), emissiveIn.y(), emissiveIn.z(), 0.0f);
     if (slot[4] >= 0) { emissive = emissive * tex(4); }
     colour = colour + emissive;
     const Expr x = Max(colour, Expr(0.0f)); // ACES fitted (Narkowicz 2015)
     const Expr mapped = Saturate((x * (x * 2.51f + 0.03f)) / (x * (x * 2.43f + 0.59f) + 0.14f));
-    const Expr lit = Combine(mapped.x(), mapped.y(), mapped.z(), base.w());
+    // Transmission: what is behind shows through the transmitting share (blended pass; not refracted or tinted yet).
+    const Expr alpha = extended ? base.w() * (1.0f - transmission * (1.0f - (f0.x() + (1.0f - f0.x()) * Pow(1.0f - nv, Expr(5.0f))))) : base.w();
+    const Expr lit = Combine(mapped.x(), mapped.y(), mapped.z(), alpha);
     // Mask: alpha cut (extra.y = 1 for mask materials); unlit: the base colour alone.
     // Mask pixels below the cutoff are dropped (no colour, no depth: what is behind shows through and casts no hole).
     const Expr masked = Select(extra.y(), Combine(lit.x(), lit.y(), lit.z(), Expr(1.0f)), lit);
@@ -334,6 +384,16 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         r[52] = m.metallic, r[53] = m.roughness, r[54] = m.normalScale, r[55] = m.occlusionStrength;
         r[56] = m.emissive.x, r[57] = m.emissive.y, r[58] = m.emissive.z, r[59] = m.unlit || unlitDraw(d) ? 1.0f : 0.0f; // (lines / points: unlit)
         r[60] = m.alphaCutoff, r[61] = m.alpha == Material3D::Alpha::Mask ? 1.0f : 0.0f;
+        if (m.pbr.Any()) { // PBR extensions (read by extended passes only)
+            const PbrExtensions& x = m.pbr;
+            const float f = (x.ior - 1.0f) / (x.ior + 1.0f);
+            r[64] = x.clearcoat, r[65] = x.clearcoatRoughness, r[66] = x.sheenRoughness, r[67] = x.transmission;
+            r[68] = x.sheenColor.x, r[69] = x.sheenColor.y, r[70] = x.sheenColor.z, r[71] = x.specular;
+            r[72] = std::min(f * f * x.specularColor.x, 1.0f) * x.specular, r[73] = std::min(f * f * x.specularColor.y, 1.0f) * x.specular;
+            r[74] = std::min(f * f * x.specularColor.z, 1.0f) * x.specular, r[75] = x.diffuseTransmission;
+            const float depth = x.attenuationDistance > 0 ? x.thickness / x.attenuationDistance : 0.0f;
+            r[76] = std::pow(x.attenuationColor.x, depth), r[77] = std::pow(x.attenuationColor.y, depth), r[78] = std::pow(x.attenuationColor.z, depth);
+        }
         return r;
     };
     std::vector<std::array<float, kRecordFloats>> records; // stable storage for the passes' spans
@@ -429,17 +489,17 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         if (shadowMap.IsValid()) { textures.push_back(shadowMap); }
         gfx::MeshPass p;
         p.vertexFloats = kVertexFloats, p.instanceFloats = kRecordFloats;
-        p.vertex = &LitVertex(), p.varyings = kVaryings;
+        p.vertex = &LitVertex(key.extended), p.varyings = key.extended ? kVaryingsExtended : kVaryings;
         // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
         // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
-        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask);
+        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask, key.extended);
         auto program = m_litPrograms.find(programKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
             auto g = std::make_unique<gfx::KernelGraph>();
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(programKey, std::move(g)).first;
