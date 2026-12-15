@@ -108,6 +108,9 @@ struct MeshDraw {
     /// Optional triangle list of indices into `vertices` (each vertex stored once: up to 3x less vertex work and
     /// memory). With indices, firstVertex / vertexCount select a range of indices.
     std::span<const std::uint32_t> indices;
+    /// Copies of the draw (instancing): the vertex program tells them apart with k.InstanceIndex() - usually to
+    /// read each one's data from MeshPass::buffers. At most 65535 per draw (split bigger crowds over draws).
+    std::uint32_t instances = 1;
 };
 
 /// A depth-tested pass of meshes (3D): see FrameBuilder::RasterMeshes.
@@ -123,6 +126,9 @@ struct MeshPass {
     /// the graph's Uniform(i) reads uniforms[i]. The graph (and so the compiled plan) stays the same every frame.
     std::span<const std::array<float, 4>> uniforms;
     std::span<const Image> textures;
+    /// Storage buffers the vertex and fragment programs read (k.Load / k.LoadWord, buffer i = buffers[i]): data a
+    /// compute step made on the GPU this frame or kept from earlier ones (agents, particles, bones). Read only here.
+    std::span<const StorageBuffer> buffers;
     std::span<const MeshDraw> draws;
     Blend blend = Blend::Opaque;
     Image base{};                        ///< drawn onto this image (earlier passes of the same view); invalid = clear

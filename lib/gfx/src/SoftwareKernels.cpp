@@ -840,7 +840,7 @@ void ClipPolygon(const std::vector<float>& in, std::vector<float>& out, int stri
 
 void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::vector<const Buffer*>& textures, const Buffer* base,
                      Buffer& out, const std::vector<std::array<float, 4>>& uniforms, IJobSystem& jobs, std::vector<std::vector<float>>& scratch,
-                     std::vector<float>& depth) {
+                     std::vector<float>& depth, std::span<const StorageView> storage) {
     if (&out != base) {
         if (out.desc.width != node.desc.width || out.desc.height != node.desc.height || out.px.size() != std::size_t(node.desc.width) * node.desc.height * 4) {
             Fill(out, node.desc);
@@ -861,6 +861,7 @@ void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::v
     const std::size_t nOut = node.vertexProgram.outputs.size();
     std::vector<std::array<float, 4>> outs;
     VertexScratch vs;
+    for (const StorageView& b : storage) { vs.buffers.emplace_back(b.words, b.count); }
     std::vector<float> poly, tmp;
     static constexpr float kNear[4] = {0, 0, 1, 0}, kFar[4] = {0, 0, -1, 1}; // z >= 0, z <= w
     for (std::size_t di = 0; di < node.draws.size(); ++di) {
@@ -871,6 +872,8 @@ void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::v
         const bool indexed = !d.indices.empty();
         const std::uint32_t evaluated = indexed ? std::uint32_t(d.vertices.size() / node.vertexFloats) : d.vertexCount;
         outs.resize(std::size_t(evaluated) * nOut);
+        for (std::uint32_t copy = 0; copy < d.instances; ++copy) { // MeshDraw::instances: InstanceIndex() = copy
+        vs.instanceId = float(copy);
         EvaluateVertices(node.vertexProgram, record, nullptr, int(evaluated), outs.data(), vs,
                          d.vertices.data() + (indexed ? 0 : std::size_t(d.firstVertex) * node.vertexFloats), node.vertexFloats);
         for (std::uint32_t t = 0; t + 2 < d.vertexCount; t += 3) {
@@ -924,6 +927,7 @@ void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::v
             screen.resize(first);
             screen.insert(screen.end(), fan.begin(), fan.end());
         }
+        }
     }
     // 2. Triangle setup and binning, as RasteriseProgram (attributes: depth, 1/w, varyings / w).
     std::vector<ProgramTri> tris;
@@ -956,6 +960,7 @@ void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::v
         float* laneW = laneDepth + kLanes;
         int lx[kLanes], ly[kLanes];
         Runner run{textures, uniforms, W, H};
+        run.storage = storage; // fragment reads (mesh passes)
         run.laneX = lx, run.laneY = ly, run.varyings = vary;
         for (const auto& in : p.invariant) { run.Eval(in, regs.data(), 0, 0); }
         const float* root = regs.data() + std::size_t(p.root) * kN;

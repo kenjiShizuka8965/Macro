@@ -113,8 +113,9 @@ public:
         : m_graph(g), m_inputs(inputs), m_output(output), m_fragment(fragment), m_varyingCount(varyings) {}
 
     /// The vertex stage of an instanced raster: `g` is the vertex program (outputs = position, varyings).
-    static KernelEmitter Vertex(const KernelGraph& g, std::uint32_t varyings, bool mesh = false) {
-        KernelEmitter e(g, {}, Format::RGBA32F, false, varyings);
+    static KernelEmitter Vertex(const KernelGraph& g, std::uint32_t varyings, bool mesh = false, std::span<const Format> inputs = {}, std::uint32_t storage = 0) {
+        KernelEmitter e(g, inputs, Format::RGBA32F, false, varyings); // inputs: the parameter block's offsets (storage reads)
+        e.m_storage = storage;
         e.m_vertex = true;
         e.m_mesh = mesh;
         return e;
@@ -278,7 +279,10 @@ public:
             const std::uint32_t vi = m.Inst(OpBitcast, tUint, {m.Inst(OpLoad, tInt, {m_vertexIndex})});
             const std::uint32_t ii = m.Inst(OpBitcast, tUint, {m.Inst(OpLoad, tInt, {m_instanceIndex})});
             const std::uint32_t strides = Param(3);
-            m_record = m.Inst(OpIAdd, tUint, {m_outOffset, m.Inst(OpIMul, tUint, {ii, m.Inst(OpBitwiseAnd, tUint, {strides, U(0xffff)})})});
+            // instance index = draw << 16 | copy (MeshDraw::instances): the draw picks the record, the copy is InstanceIndex()
+            const std::uint32_t draw = m.Inst(OpShiftRightLogical, tUint, {ii, U(16)});
+            m_instanceIdF = m.Inst(OpConvertUToF, tFloat, {m.Inst(OpBitwiseAnd, tUint, {ii, U(0xffff)})});
+            m_record = m.Inst(OpIAdd, tUint, {m_outOffset, m.Inst(OpIMul, tUint, {draw, m.Inst(OpBitwiseAnd, tUint, {strides, U(0xffff)})})});
             m_attributes = m.Inst(OpIMul, tUint, {vi, m.Inst(OpShiftRightLogical, tUint, {strides, U(16)})});
             m_cornerX = m_cornerY = F(0.0f);
             Emit(m.code, OpBranch, {body});
@@ -500,6 +504,7 @@ private:
                 case Op::Instance: return Splat(AsFloat(LoadWord(m.Inst(OpIAdd, tUint, {m_record, U(n.input)}))));
                 case Op::Corner: return m.Inst(OpCompositeConstruct, tVec4, {m_cornerX, m_cornerY, F(0.0f), F(0.0f)});
                 case Op::Attribute: return Splat(AsFloat(LoadWord(m.Inst(OpIAdd, tUint, {m_attributes, U(n.input)}))));
+                case Op::InstanceId: return Splat(m_instanceIdF ? m_instanceIdF : F(0.0f));
                 case Op::Uniform: case Op::Pixel: case Op::ClampCoord: case Op::Sample: case Op::SampleUV: case Op::SampleNearest:
                 case Op::Varying: case Op::Fwidth: return F4(0, 0, 0, 0);
                 default: break;
@@ -633,7 +638,7 @@ private:
                 const std::uint32_t iy = m.Inst(OpConvertFToS, tInt, {Ext(tFloat, GlslFloor, {m.Inst(OpFMul, tFloat, {X(v(n.a), 1), h})})});
                 return Texel(i, Clamp(ix, m.Inst(OpIAdd, tInt, {AsInt(m_inW[i]), I(-1)})), Clamp(iy, m.Inst(OpIAdd, tInt, {AsInt(m_inH[i]), I(-1)})));
             }
-            case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break;
+            case Op::Instance: case Op::Corner: case Op::Attribute: case Op::InstanceId: case Op::Count: break;
         }
         return F4(0, 0, 0, 0);
     }
@@ -712,7 +717,7 @@ public:
 private:
     bool m_fragment = false, m_vertex = false;
     std::uint32_t m_vertexIndex = 0, m_position = 0, m_record = 0, m_cornerX = 0, m_cornerY = 0;
-    std::uint32_t m_instanceIndex = 0, m_attributes = 0;
+    std::uint32_t m_instanceIndex = 0, m_attributes = 0, m_instanceIdF = 0;
     bool m_mesh = false;
     std::uint32_t m_varyingCount = 0, m_fragCoord = 0, m_colourOut = 0, m_fx = 0, m_fy = 0;
     std::vector<std::uint32_t> m_varyingVars, m_varyingValues;
@@ -799,11 +804,12 @@ std::vector<std::uint32_t> RasterVertex(std::uint32_t varyings) {
 } // namespace
 
 RasterSpirv EmitRasterSpirv(const KernelGraph& program, std::span<const Format> textureFormats, std::uint32_t varyings,
-                            const KernelGraph* vertexProgram, bool mesh, std::uint32_t native) {
+                            const KernelGraph* vertexProgram, bool mesh, std::uint32_t native, std::uint32_t storage) {
     KernelEmitter fe(program, textureFormats, Format::RGBA32F, true, varyings);
-    fe.m_native = native;
+    fe.m_native = native, fe.m_storage = storage;
     KernelSpirv fragment = fe.Run();
-    std::vector<std::uint32_t> vertex = vertexProgram ? KernelEmitter::Vertex(*vertexProgram, varyings, mesh).Run().words : RasterVertex(varyings);
+    std::vector<std::uint32_t> vertex =
+        vertexProgram ? KernelEmitter::Vertex(*vertexProgram, varyings, mesh, textureFormats, storage).Run().words : RasterVertex(varyings);
     return {std::move(vertex), std::move(fragment.words), std::move(fragment.uniforms)};
 }
 

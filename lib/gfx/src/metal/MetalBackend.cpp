@@ -387,10 +387,11 @@ private:
                                 if (layout.meshIndex[i][d] != ~0u) { // indexed: the heap is the index buffer (MTLIndexTypeUInt32 = 1)
                                     Send<void, NSUInteger, NSUInteger, NSUInteger, id, NSUInteger, NSUInteger, long, NSUInteger>(
                                         e, "drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:baseVertex:baseInstance:", kTriangle, count, 1,
-                                        m_heap, NSUInteger(layout.meshIndex[i][d]) * 4, 1, long(layout.meshFirst[i][d]), d);
+                                        m_heap, NSUInteger(layout.meshIndex[i][d]) * 4, NSUInteger(node.draws[d].instances), long(layout.meshFirst[i][d]), NSUInteger(d) << 16);
                                 } else {
                                     Send<void, NSUInteger, NSUInteger, NSUInteger, NSUInteger, NSUInteger>(
-                                        e, "drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:", kTriangle, NSUInteger(layout.meshFirst[i][d]), count, 1, d);
+                                        e, "drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:", kTriangle, NSUInteger(layout.meshFirst[i][d]), count,
+                                        NSUInteger(node.draws[d].instances), NSUInteger(d) << 16); // (instance = draw << 16 | copy)
                                 }
                             }
                         }
@@ -809,10 +810,10 @@ private:
             textures.push_back(plan.buffers[s.inputs[i]].format);
             key = key * 31 + std::uint64_t(textures.back()) + 1;
         }
-        key = key * 31 + native;
+        key = (key * 31 + native) * 31 + s.storage;
         id& p = m_programs[key];
         if (!p) {
-            p = RenderPipeline(EmitRasterMsl(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh, native),
+            p = RenderPipeline(EmitRasterMsl(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh, native, s.storage),
                                PixelFormat(targetFormat), blend, node.mesh);
         }
         return p;

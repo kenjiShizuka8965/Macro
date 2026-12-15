@@ -155,7 +155,7 @@ fn fetch32(off : u32, w : i32, x : i32, y : i32) -> vec4f {
 
 /// A kernel (compute, one invocation per output pixel) or a raster program (vertex stage pulling the vertices +
 /// fragment stage), sharing the lowering of the graph.
-std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh);
+std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh, std::size_t inputs = 0, std::size_t storage = 0);
 
 std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Format output, bool fragment, std::uint32_t varyings,
                  const KernelGraph* vertexProgram = nullptr, bool mesh = false, std::size_t storage = 0, bool compute = false) {
@@ -181,7 +181,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
         // Vertex stage: vertex `i` at P(0) + i * P(3) words: x, y, then the varyings. WebGPU's clip y points up:
         // flipped so that image row r is framebuffer row r (as on Vulkan) and the fragment position is the pixel.
         if (vertexProgram) {
-            s += VertexStage(*vertexProgram, varyings, mesh);
+            s += VertexStage(*vertexProgram, varyings, mesh, inputs.size(), storage);
         } else {
             s += "\nstruct VOut {\n    @builtin(position) position : vec4f,\n";
             for (std::uint32_t i = 0; i < varyings; ++i) { s += "    @location(" + std::to_string(i) + ") v" + std::to_string(i) + " : vec4f,\n"; }
@@ -298,7 +298,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
                 e = V(n.b);
                 if (fragment) { clips.push_back(V(n.a)); }
                 break;
-            case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: e = "vec4f(0.0f)"; break;
+            case Op::Instance: case Op::Corner: case Op::Attribute: case Op::InstanceId: case Op::Count: e = "vec4f(0.0f)"; break;
         }
         s += "    let " + V(i) + " = " + e + ";\n";
     }
@@ -332,7 +332,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
 /// fragment ones (SpirvEmitter.cpp's KernelEmitter::Vertex is the reference).
 /// Mesh pass: the draw's record at P(0) + instance * (P(3) & 0xffff), the vertex's attributes at vertex * (P(3) >> 16)
 /// (absolute heap words, HeapLayout.hpp); the program's output is clip space, y negated as for the pixel path.
-std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh) {
+std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh, std::size_t inputs, std::size_t storage) {
     const auto& nodes = g.Nodes();
     std::vector<bool> live(nodes.size(), false);
     for (std::uint32_t o : g.outputs) { live[o] = true; }
@@ -347,7 +347,7 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
     for (std::uint32_t i = 0; i < varyings; ++i) { s += "    @location(" + std::to_string(i) + ") v" + std::to_string(i) + " : vec4f,\n"; }
     if (mesh) {
         s += "};\n\n@vertex fn vs(@builtin(vertex_index) vertex : u32, @builtin(instance_index) inst : u32) -> VOut {\n";
-        s += "    let rec = P(0u) + inst * (P(3u) & 0xffffu);\n";
+        s += "    let rec = P(0u) + (inst >> 16u) * (P(3u) & 0xffffu); let iid = f32(inst & 0xffffu); // draw << 16 | copy\n";
         s += "    let att = vertex * (P(3u) >> 16u);\n";
         s += "    let cx = 0.0f; let cy = 0.0f;\n";
     } else {
@@ -359,6 +359,10 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
     }
     static const char* kXyzw = "xyzw";
     const LoopInfo loopInfo = AnalyseLoops(g);
+    for (std::size_t b = 0; b < storage && b < inputs; ++b) { // the pass's storage buffers (read only here)
+        const std::size_t j = inputs - storage + b;
+        s += "    let o" + std::to_string(j) + " = P(" + std::to_string(4 + 4 * j) + "u); let w" + std::to_string(j) + " = i32(P(" + std::to_string(5 + 4 * j) + "u));\n";
+    }
     for (const EmitStep& step : EmissionOrder(g, live, loopInfo)) {
         if (step.kind != EmitStep::Node) { s += LoopText(nodes, loopInfo, step); continue; }
         const std::uint32_t i = step.id;
@@ -369,6 +373,7 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
             case Op::Instance: e = "vec4f(F(rec + " + std::to_string(n.input) + "u))"; break;
             case Op::Corner: e = "vec4f(cx, cy, 0.0f, 0.0f)"; break;
             case Op::Attribute: e = "vec4f(F(att + " + std::to_string(n.input) + "u))"; break;
+            case Op::InstanceId: e = mesh ? "vec4f(iid)" : "vec4f(0.0f)"; break;
             case Op::Add: e = V(n.a) + " + " + V(n.b); break;
             case Op::Sub: e = V(n.a) + " - " + V(n.b); break;
             case Op::Mul: e = V(n.a) + " * " + V(n.b); break;
@@ -399,7 +404,7 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
             case Op::LoopIndex: e = "vec4f(f32(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
             case Op::Then: e = V(n.a); break;
-            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = "vec4f(0.0f)"; break; // (storage: Vulkan / software so far; Renderer skips such frames elsewhere)
+            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = MemoryOp(n, i, inputs - storage, storage, s); break; // (loads only: Renderer)
             default: e = "vec4f(0.0f)"; break; // pixels, textures, varyings, uniforms: not available to vertex programs
         }
         s += "    let " + V(i) + " = " + e + ";\n";
@@ -421,8 +426,9 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh)
 std::string EmitKernelWgsl(const KernelGraph& graph, std::span<const Format> inputs, Format output, std::size_t storage, bool compute) {
     return Emit(graph, inputs, output, false, 0, nullptr, false, storage, compute);
 }
-std::string EmitRasterWgsl(const KernelGraph& program, std::span<const Format> textures, std::uint32_t varyings, const KernelGraph* vertexProgram, bool mesh) {
-    return Emit(program, textures, Format::RGBA32F, true, varyings, vertexProgram, mesh);
+std::string EmitRasterWgsl(const KernelGraph& program, std::span<const Format> textures, std::uint32_t varyings, const KernelGraph* vertexProgram, bool mesh,
+                           std::uint32_t storage) {
+    return Emit(program, textures, Format::RGBA32F, true, varyings, vertexProgram, mesh, storage);
 }
 
 // ---------------------------------------------------------------------------------------------- fixed shaders

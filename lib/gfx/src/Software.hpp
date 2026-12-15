@@ -100,5 +100,6 @@ void RasteriseProgram(const FrameNode& node, const KernelProgram& program, const
 /// varyings, depth test against `depth` (resized to the target and cleared as the node says).
 void RasteriseMeshes(const FrameNode& node, const KernelProgram& program, const std::vector<const Buffer*>& textures, const Buffer* base,
                      Buffer& out, const std::vector<std::array<float, 4>>& uniforms, IJobSystem& jobs, std::vector<std::vector<float>>& scratch,
-                     std::vector<float>& depth);
+                     std::vector<float>& depth,
+                     std::span<const StorageView> storage = {});
 } // namespace macro::gfx

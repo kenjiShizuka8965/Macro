@@ -142,7 +142,9 @@ FrameStats Renderer::EndFrame() {
         // storage ops: kernels and compute steps only (raster programs: later), on backends that have them
         const bool memoryOps = ((n.kernel.OpKinds() | n.vertexProgram.OpKinds()) & 2u) != 0;
         const bool storageNode = n.kind == NodeKind::Storage || n.kind == NodeKind::Compute || memoryOps;
-        if (storageNode && (!m->backend->SupportsStorage() || (memoryOps && n.kind != NodeKind::Kernel && n.kind != NodeKind::Compute))) {
+        // Mesh passes read buffers (no stores / atomics there yet: their order against other draws is not defined).
+        const bool rasterReads = n.kind == NodeKind::Raster && n.mesh && ((n.kernel.OpKinds() | n.vertexProgram.OpKinds()) & 4u) == 0;
+        if (storageNode && (!m->backend->SupportsStorage() || (memoryOps && n.kind != NodeKind::Kernel && n.kind != NodeKind::Compute && !rasterReads))) {
             std::fprintf(stderr, "[gfx] frame skipped: '%s' uses storage buffers, which %s\n", n.name.c_str(),
                          m->backend->SupportsStorage() ? "only kernels and compute steps can access so far" : ("the " + m->backend->Name() + " backend does not run yet").c_str());
             stats.skipped = true;

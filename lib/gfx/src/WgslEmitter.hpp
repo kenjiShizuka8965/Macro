@@ -19,7 +19,7 @@ std::string EmitKernelWgsl(const KernelGraph& graph, std::span<const Format> inp
 /// `vertexProgram`: an instanced raster's vertex program (null = vertices pulled from the heap).
 /// `mesh`: a mesh pass's vertex program (record by instance index, Attribute by vertex index, clip-space output).
 std::string EmitRasterWgsl(const KernelGraph& program, std::span<const Format> textureFormats, std::uint32_t varyings,
-                        const KernelGraph* vertexProgram = nullptr, bool mesh = false);
+                        const KernelGraph* vertexProgram = nullptr, bool mesh = false, std::uint32_t storage = 0);
 /// Starts a render target from a heap image (drawing onto a base image): fullscreen triangle, exact texels.
 /// root = (heap word offset, width, height, format 1..3).
 extern const char* const kWgslLoad;

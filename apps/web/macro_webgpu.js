@@ -295,16 +295,17 @@ const MacroWebGpu = (() => {
               rp.setBindGroup(0, heapGroupRO, [root * 256]);
               let indexBound = false;
               for (let d = 0; d < drawCount; d++) {
-                const first = cmd[i + 15 + d * 3], count = cmd[i + 16 + d * 3], index = cmd[i + 17 + d * 3];
-                if (count < 3) continue;
+                const first = cmd[i + 15 + d * 4], count = cmd[i + 16 + d * 4], index = cmd[i + 17 + d * 4], copies = cmd[i + 18 + d * 4];
+                if (count < 3 || copies === 0) continue;
+                // instance index = draw << 16 | copy (the shader splits it: record, InstanceIndex)
                 if (index !== 0xffffffff) { // indexed: index words in the heap, `first` the base vertex
                   if (!indexBound) { rp.setIndexBuffer(heap, "uint32"); indexBound = true; }
-                  rp.drawIndexed(count, 1, index, first, d);
+                  rp.drawIndexed(count, copies, index, first, d << 16);
                 } else {
-                  rp.draw(count, 1, first, d);
+                  rp.draw(count, copies, first, d << 16);
                 }
               }
-              const next = i + 15 + drawCount * 3;
+              const next = i + 15 + drawCount * 4;
               if (flags & 2) { rasterPass = rp; i = next; break; } // the next MESH continues in this pass
               rasterPass = null;
               rp.end();

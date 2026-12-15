@@ -19,7 +19,7 @@ std::string EmitKernelMsl(const KernelGraph& graph, std::span<const Format> inpu
 /// `vertexProgram`: an instanced raster's vertex program (null = vertices pulled from the heap).
 /// `mesh`: a mesh pass's vertex program (record by instance id, Attribute by vertex id, clip-space output).
 std::string EmitRasterMsl(const KernelGraph& program, std::span<const Format> textureFormats, std::uint32_t varyings,
-                        const KernelGraph* vertexProgram = nullptr, bool mesh = false, std::uint32_t native = 0);
+                        const KernelGraph* vertexProgram = nullptr, bool mesh = false, std::uint32_t native = 0, std::uint32_t storage = 0);
 
 /// Fixed shaders, all reading root = (heap word offset or block, width, height, format 1..3) as their WGSL twins.
 extern const char* const kMslRaster;  ///< vs / fs: vertex pulling + texture sampling (port of shaders/Raster.slang)

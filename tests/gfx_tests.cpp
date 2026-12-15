@@ -1072,6 +1072,36 @@ void TestMeshPassOn(Backend backend) {
         return f.RasterMeshes("far", Desc(64, 64, Format::RGBA32F), p);
     });
     CHECK(!two.rgba.empty() && centre(two)[0] == 1.0f && two.rgba[1] == 1.0f);
+    // 2a. Instancing + storage reads (R-7C): one small quad drawn 3 times, each copy offset in x by a word of a
+    //     storage buffer (vertex stage, InstanceIndex()); the fragment reads its red from the same buffer.
+    {
+        const KernelGraph crowdVertex = BuildVertexProgram([](KernelContext& k) {
+            const Expr dx = k.LoadWord(0, ToInt(k.InstanceIndex()));
+            const Expr p = Combine(k.Attribute(0) + dx.x(), k.Attribute(1), k.Attribute(2), 1.0f);
+            const Expr clip = Combine(k.Instance(0), k.Instance(1), k.Instance(2), k.Instance(3)) * p.x() + Combine(k.Instance(4), k.Instance(5), k.Instance(6), k.Instance(7)) * p.y() +
+                   Combine(k.Instance(8), k.Instance(9), k.Instance(10), k.Instance(11)) * p.z() + Combine(k.Instance(12), k.Instance(13), k.Instance(14), k.Instance(15));
+            return VertexOutput{clip, {Combine(k.Instance(16), k.Instance(17), k.Instance(18), k.Instance(19))}};
+        }, 1);
+        const KernelGraph storageFrag = BuildProgram([](KernelContext& k) { return Combine(k.LoadWord(0, Bits(3)).x(), k.Varying(0).y(), 0.0f, 1.0f); }, 0);
+        const std::vector<float> small = quad(-2.0f, 0.15f);
+        const ImageData crowd = render([&](FrameBuilder& f) {
+            const std::uint32_t words[4] = {std::bit_cast<std::uint32_t>(-0.6f), 0u, std::bit_cast<std::uint32_t>(0.6f), std::bit_cast<std::uint32_t>(1.0f)};
+            const StorageBuffer bufs[] = {f.Storage("offsets", 4, words, 1)};
+            MeshDraw d{1, 0, small, 0, 0, greenRec};
+            d.instances = 3;
+            const MeshDraw draws[1] = {d};
+            MeshPass p{.vertexFloats = 4, .instanceFloats = 20, .vertex = &crowdVertex, .varyings = 1, .fragment = &storageFrag, .draws = draws, .clear = {0, 0, 1, 1}};
+            p.buffers = bufs;
+            return f.RasterMeshes("crowd", Desc(64, 64, Format::RGBA32F), p);
+        });
+        const bool ok = !crowd.rgba.empty() && at0(crowd, 32, 32)[0] == 1.0f && at0(crowd, 32, 32)[1] == 1.0f && at0(crowd, 18, 32)[0] == 1.0f &&
+                        at0(crowd, 46, 32)[0] == 1.0f && at0(crowd, 25, 32)[2] == 1.0f && at0(crowd, 39, 32)[0] == 0.0f;
+        CHECK(ok);
+        if (!ok && !crowd.rgba.empty()) {
+            std::printf("  crowd (%s): x18 %.2f x32 %.2f,%.2f x46 %.2f x39 %.2f\n", name.c_str(), at0(crowd, 18, 32)[0], at0(crowd, 32, 32)[0], at0(crowd, 32, 32)[1],
+                        at0(crowd, 46, 32)[0], at0(crowd, 39, 32)[0]);
+        }
+    }
     // 3. Back faces are culled: the same quad wound clockwise is invisible (Cull::None draws it).
     std::vector<float> backQuad = nearQuad;
     for (std::size_t t = 0; t < 2; ++t) { std::swap_ranges(backQuad.begin() + std::ptrdiff_t(t * 12 + 4), backQuad.begin() + std::ptrdiff_t(t * 12 + 8), backQuad.begin() + std::ptrdiff_t(t * 12 + 8)); }

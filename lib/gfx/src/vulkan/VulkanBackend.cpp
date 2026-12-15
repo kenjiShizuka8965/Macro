@@ -843,11 +843,12 @@ VkPipeline VulkanBackend::ProgramPipeline(const Step& s, const Plan& plan, const
     if (node.mesh) { key ^= (0x5bd1e995ull << 20) ^ (std::uint64_t(node.cull) << 4) ^ (std::uint64_t(node.depthTest) << 6) ^ (std::uint64_t(node.depthWrite) << 7); }
     const std::size_t inputs = s.inputs.size() - (node.hasBase ? 1 : 0);
     for (std::size_t i = 0; i < inputs; ++i) { key = key * 31 + std::uint64_t(plan.buffers[s.inputs[i]].format) + 1; }
-    key = key * 31 + native;
+    key = (key * 31 + native) * 31 + s.storage;
     if (auto it = m_programs.find(key); it != m_programs.end()) { return it->second; } // (the common case: no allocation)
     std::vector<Format> textures;
     for (std::size_t i = 0; i < inputs; ++i) { textures.push_back(plan.buffers[s.inputs[i]].format); }
-    const RasterSpirv spirv = EmitRasterSpirv(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh, native);
+    const RasterSpirv spirv = EmitRasterSpirv(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh, native,
+                                              s.storage);
     auto module = [&](const std::vector<std::uint32_t>& words) {
         VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         info.codeSize = words.size() * 4;
@@ -1226,12 +1227,12 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                     m_api.vkCmdPushConstants(m_cmd, m_layout, kAllStages, 0, 4, &root);
                     if (node.mesh) { // one draw per mesh: its vertices from firstVertex, its record from the instance index
                         for (std::uint32_t d = 0; d < node.draws.size(); ++d) {
-                            if (node.draws[d].vertexCount < 3) { continue; }
+                            if (node.draws[d].vertexCount < 3 || node.draws[d].instances == 0) { continue; }
                             if (layout.meshIndex[i][d] != ~0u) { // indexed: the heap is the index buffer, base vertex = the mesh's first vertex
                                 m_api.vkCmdBindIndexBuffer(m_cmd, m_heap.buffer, heapAt(layout.meshIndex[i][d]), VK_INDEX_TYPE_UINT32);
-                                m_api.vkCmdDrawIndexed(m_cmd, node.draws[d].vertexCount, 1, 0, std::int32_t(layout.meshFirst[i][d]), d);
+                                m_api.vkCmdDrawIndexed(m_cmd, node.draws[d].vertexCount, node.draws[d].instances, 0, std::int32_t(layout.meshFirst[i][d]), d << 16);
                             } else {
-                                m_api.vkCmdDraw(m_cmd, node.draws[d].vertexCount, 1, layout.meshFirst[i][d], d);
+                                m_api.vkCmdDraw(m_cmd, node.draws[d].vertexCount, node.draws[d].instances, layout.meshFirst[i][d], d << 16); // (instance = draw << 16 | copy)
                             }
                         }
                     } else {

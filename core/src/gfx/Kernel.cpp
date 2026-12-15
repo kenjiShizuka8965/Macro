@@ -11,7 +11,7 @@ constexpr const char* kOpNames[] = {"const", "uniform", "pixel", "sample", "samp
                                     "less", "select", "mix", "dot3", "dot4", "swizzle", "combine", "atan2", "fwidth", "varying",
                                     "sampleNearest", "instance", "corner", "attribute", "clip", "iadd", "isub", "imul", "iand",
                                     "ior", "ixor", "ishl", "ishr", "toInt", "toFloat", "loopStart", "loopIndex", "loopEnd",
-                                    "bufLoad", "bufStore", "bufAtomic", "then"};
+                                    "bufLoad", "bufStore", "bufAtomic", "then", "instanceId"};
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<std::size_t>(Op::Count));
 
 std::uint64_t Mix64(std::uint64_t h, std::uint64_t v) {
@@ -380,7 +380,8 @@ std::uint32_t KernelGraph::OpKinds() const {
     if (m_opKindsFor != m_nodes.size()) {
         std::uint32_t k = 0;
         for (const Node& n : m_nodes) {
-            k |= (n.op == Op::LoopStart ? 1u : 0u) | (n.op == Op::BufLoad || n.op == Op::BufStore || n.op == Op::BufAtomic ? 2u : 0u);
+            k |= (n.op == Op::LoopStart ? 1u : 0u) | (n.op == Op::BufLoad || n.op == Op::BufStore || n.op == Op::BufAtomic ? 2u : 0u) |
+                 (n.op == Op::BufStore || n.op == Op::BufAtomic ? 4u : 0u); // 4: writes
         }
         m_opKinds = k, m_opKindsFor = m_nodes.size();
     }
@@ -653,6 +654,12 @@ Expr KernelContext::Instance(int i) {
     return {&m_graph, m_graph.Add(n)};
 }
 
+Expr KernelContext::InstanceIndex() {
+    Node n;
+    n.op = Op::InstanceId;
+    return {&m_graph, m_graph.Add(n)};
+}
+
 Expr KernelContext::Attribute(int i) {
     Node n;
     n.op = Op::Attribute;
@@ -699,6 +706,16 @@ void EvaluateVertices(const KernelGraph& graph, const float* instance, const flo
             case Op::Instance: r.fill(instance[n.input]); break;
             case Op::Corner: r = {cornerX, cornerY, 0.0f, 0.0f}; break;
             case Op::Attribute: r.fill(attr ? attr[n.input] : 0.0f); break;
+            case Op::InstanceId: r.fill(scratch.instanceId); break;
+            case Op::BufLoad: { // the pass's storage buffers, read only (out of range: 0)
+                const std::uint32_t idx = std::bit_cast<std::uint32_t>(v[n.a][0]);
+                const auto buf = n.input < scratch.buffers.size() ? scratch.buffers[n.input] : std::span<const std::uint32_t>();
+                for (int k = 0; k < 4; ++k) {
+                    const std::uint32_t at = n.dx == 1 ? 0u : std::uint32_t(k);
+                    r[std::size_t(k)] = std::bit_cast<float>(idx < buf.size() && buf.size() - idx > at ? buf[idx + at] : 0u);
+                }
+                break;
+            }
             case Op::Add: r = map2(n.a, n.b, [](float x, float y) { return x + y; }); break;
             case Op::Sub: r = map2(n.a, n.b, [](float x, float y) { return x - y; }); break;
             case Op::Mul: r = map2(n.a, n.b, [](float x, float y) { return x * y; }); break;

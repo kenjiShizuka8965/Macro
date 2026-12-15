@@ -319,6 +319,9 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
         if (nodes[i].kind == NodeKind::Kernel || nodes[i].kind == NodeKind::Compute) { // buffers after the images
             s.inputs.insert(s.inputs.end(), nodes[i].storage.begin(), nodes[i].storage.end());
             s.storage = std::uint32_t(nodes[i].storage.size());
+        } else if (nodes[i].kind == NodeKind::Raster && !nodes[i].storage.empty()) { // mesh passes: after the textures, before the base
+            s.inputs.insert(s.inputs.end() - (nodes[i].hasBase ? 1 : 0), nodes[i].storage.begin(), nodes[i].storage.end());
+            s.storage = std::uint32_t(nodes[i].storage.size());
         }
         plan.steps.push_back(std::move(s));
     }

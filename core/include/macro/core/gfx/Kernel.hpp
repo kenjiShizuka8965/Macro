@@ -16,6 +16,7 @@
 // SampleUV(i, uv) with a computed coordinate is a gather (never fused into).
 #include <memory>
 #include <array>
+#include <span>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -63,6 +64,7 @@ enum class Op : std::uint8_t {
     BufStore,   ///< b = value (dx = 1: b.x; dx = 4: b.xyzw); out of range: dropped. The value of the node is 0.
     BufAtomic,  ///< dy = AtomicOp, b.x = operand, d.x = comparand (CompareExchange): the old word, splatted
     Then,       ///< a's value, after memory op c (keeps a kernel's stores when it returns an image value)
+    InstanceId, ///< mesh vertex programs: this instance of the draw (0 .. MeshDraw::instances - 1), splatted
     Count
 };
 
@@ -94,7 +96,7 @@ class KernelGraph {
 public:
     std::uint32_t Add(const Node& n);
     const std::vector<Node>& Nodes() const noexcept { return m_nodes.get(); }
-    /// Which kinds of ops the graph has (bits: 1 loops, 2 storage buffer ops), cached like Hash().
+    /// Which kinds of ops the graph has (bits: 1 loops, 2 storage buffer ops, 4 stores / atomics), cached like Hash().
     std::uint32_t OpKinds() const;
     std::uint32_t root = kNone;
     std::uint8_t inputCount = 0;
@@ -263,6 +265,9 @@ public:
     /// Mesh passes (FrameBuilder::RasterMeshes): float i of the current vertex's record in the mesh buffer. The draw's
     /// own values (model matrix, material) are Instance(i); the program returns a clip-space position (depth 0..1).
     Expr Attribute(int i);
+    /// Mesh vertex programs: which instance of the draw this vertex belongs to (MeshDraw::instances; 0 .. n - 1, as
+    /// a float). With storage buffers (MeshPass::buffers) each instance finds its own data: crowds, particles.
+    Expr InstanceIndex();
     /// Input image at normalised uv, nearest texel (pixel art); SampleUV is the bilinear one.
     Expr SampleNearest(int input, Expr uv);
     /// Input image at integer texel (xy.x, xy.y), clamped - data textures (constants, lookup tables).
@@ -333,6 +338,8 @@ void EvaluateVertex(const KernelGraph& graph, const float* instance, float corne
 struct VertexScratch {
     std::vector<std::array<float, 4>> values;
     std::vector<std::uint8_t> perCorner;
+    float instanceId = 0.0f;                          ///< InstanceIndex() for this call
+    std::vector<std::span<const std::uint32_t>> buffers; ///< Load / LoadWord: the pass's storage buffers (read only)
 };
 /// EvaluateVertex for `cornerCount` corners of one instance; outputs[c * graph.outputs.size() + k]. Nodes that do not depend on
 /// the corner run once.

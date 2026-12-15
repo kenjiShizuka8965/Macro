@@ -235,6 +235,7 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
     n.draws.reserve(pass.draws.size());
     n.vertexData.reserve(pass.draws.size() * pass.instanceFloats);
     for (MeshDraw d : pass.draws) {
+        d.instances = std::clamp<std::uint32_t>(d.instances, 0u, 65535u);
         const std::uint32_t total = d.indices.empty() ? std::uint32_t(d.vertices.size() / n.vertexFloats) : std::uint32_t(d.indices.size());
         d.firstVertex = std::min(d.firstVertex, total);
         d.vertexCount = d.vertexCount == 0 ? total - d.firstVertex : std::min(d.vertexCount, total - d.firstVertex);
@@ -246,6 +247,7 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
         n.draws.push_back(d);
     }
     for (const Image& t : pass.textures) { n.inputs.push_back(t.node); }
+    for (const StorageBuffer& b : pass.buffers) { n.storage.push_back(b.node); } // (after the textures, before the base: Compiler)
     if (pass.base.IsValid()) { n.inputs.push_back(pass.base.node), n.hasBase = true; }
     n.kernel.inputCount = static_cast<std::uint8_t>(pass.textures.size());
     if (pass.fragment) {

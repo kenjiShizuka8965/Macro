@@ -128,8 +128,13 @@ public:
                 case StepKind::Raster:
                     if (node.program) {
                         std::vector<const Buffer*> textures;
-                        const std::size_t count = s.inputs.size() - (node.hasBase ? 1 : 0);
+                        const std::size_t count = s.inputs.size() - (node.hasBase ? 1 : 0) - s.storage;
                         for (std::size_t i = 0; i < count; ++i) { textures.push_back(m_slots[s.inputs[i]]); }
+                        std::vector<StorageView> views; // a mesh pass's storage buffers: after the textures, before the base
+                        for (std::size_t j = count; j < count + s.storage; ++j) {
+                            StorageEntry& b = m_storage[plan.storageOf[s.inputs[j]]];
+                            views.push_back({b.words.data(), std::uint32_t(b.words.size())});
+                        }
                         const Buffer* base = node.hasBase ? m_slots[s.inputs.back()] : nullptr;
                         // a prebuilt program's uniforms start at the pass's base (MeshPass::uniforms)
                         std::vector<std::array<float, 4>> local;
@@ -141,7 +146,7 @@ public:
                         if (node.mesh) {
                             std::vector<float> local;
                             std::vector<float>& depth = node.depthName.empty() ? local : m_depth[node.depthName];
-                            RasteriseMeshes(node, Program(s), textures, base, *m_slots[s.output], uniforms, m_jobs, m_scratch, depth);
+                            RasteriseMeshes(node, Program(s), textures, base, *m_slots[s.output], uniforms, m_jobs, m_scratch, depth, views);
                         } else {
                             RasteriseProgram(node, Program(s), textures, base, *m_slots[s.output], uniforms, m_jobs, m_scratch);
                         }

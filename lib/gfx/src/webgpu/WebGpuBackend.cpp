@@ -180,7 +180,7 @@ public:
                                                              load, loadRoot, it->second, loadDepth ? 1u : 0u, (continues ? 1u : 0u) | (chainsOn ? 2u : 0u),
                                                              std::uint32_t(node.draws.size())});
                         for (std::size_t d = 0; d < node.draws.size(); ++d) {
-                            m_commands.insert(m_commands.end(), {layout.meshFirst[i][d], node.draws[d].vertexCount, layout.meshIndex[i][d]});
+                            m_commands.insert(m_commands.end(), {layout.meshFirst[i][d], node.draws[d].vertexCount, layout.meshIndex[i][d], node.draws[d].instances});
                         }
                         break;
                     }
@@ -317,9 +317,10 @@ private:
             textures.push_back(plan.buffers[s.inputs[i]].format);
             key = key * 31 + std::uint64_t(textures.back()) + 1;
         }
+        key = key * 31 + s.storage;
         auto it = m_programs.find(key);
         if (it != m_programs.end()) { return it->second; }
-        const int id = Pipeline(kRasterPipeline, EmitRasterWgsl(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh),
+        const int id = Pipeline(kRasterPipeline, EmitRasterWgsl(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh, s.storage),
                                 int(targetFormat), blend, mesh);
         m_programs.emplace(key, id);
         return id;
