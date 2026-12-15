@@ -3,6 +3,8 @@
 #include <cstdlib>
 #include "GfxScene3D.hpp"
 
+#include "macro/gfx/Antialias.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -523,6 +525,12 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &LitVertex(), .varyings = kVaryings,
                         .fragment = &ShadowFragment(), .clear = {SrgbToLinear(view.clear[0]), SrgbToLinear(view.clear[1]), SrgbToLinear(view.clear[2]), view.clear[3]}};
         colour = f.RasterMeshes("3D clear", target, p);
+    }
+    // Post anti-aliasing on the lit view (SMAA by default).
+    if (view.antiAlias == View3D::AntiAlias::Smaa) {
+        colour = gfx::Smaa(f, colour, {.name = "3D smaa " + std::to_string(view.target.value)});
+    } else if (view.antiAlias == View3D::AntiAlias::Fxaa) {
+        colour = gfx::Fxaa(f, colour, {.name = "3D fxaa " + std::to_string(view.target.value)});
     }
     return colour;
 }

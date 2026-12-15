@@ -86,6 +86,8 @@ public:
     virtual void DrawInstanced(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) {
         for (const Mat4& w : worlds) { Draw(mesh, material, w); }
     }
+    /// Anti-aliasing of the following views (renderers without post AA ignore it).
+    virtual void SetAntiAlias(View3D::AntiAlias mode) { (void)mode; }
 };
 
 } // namespace macro

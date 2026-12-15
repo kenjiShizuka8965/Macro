@@ -64,6 +64,7 @@ void Renderer3D::BeginView(TextureId target, const Mat4& view, const Mat4& proje
 
 void Renderer3D::SetAmbient(Color sky, Color ground) { m_view.ambientSky = sky, m_view.ambientGround = ground; }
 void Renderer3D::SetShadows(const ShadowSettings& settings) { m_view.shadows = settings; }
+void Renderer3D::SetAntiAlias(View3D::AntiAlias mode) { m_view.antiAlias = mode; }
 void Renderer3D::AddLight(const Light3D& light) { m_view.lights.push_back(light); }
 
 SplatsId Renderer3D::CreateSplats(const GaussianCloud& cloud) {

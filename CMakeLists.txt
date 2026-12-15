@@ -168,6 +168,7 @@ add_library(macro_gfx STATIC
     lib/gfx/src/SoftwareRaster.cpp
     lib/gfx/src/Png.cpp
     lib/gfx/src/Crt.cpp
+    lib/gfx/src/Antialias.cpp
     lib/gfx/src/SpirvEmitter.cpp
     lib/gfx/src/HeapLayout.cpp
     lib/gfx/src/WgslEmitter.cpp
@@ -176,6 +177,7 @@ add_library(macro_gfx STATIC
     lib/gfx/src/vulkan/VulkanApi.cpp
     lib/gfx/src/vulkan/VulkanBackend.cpp
     lib/gfx/src/webgpu/WebGpuUnavailable.cpp)
+target_include_directories(macro_gfx PRIVATE vendor/smaa)
 target_link_libraries(macro_gfx PUBLIC macro_core)
 
 add_library(macro_platform STATIC

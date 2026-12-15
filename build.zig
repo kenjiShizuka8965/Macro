@@ -159,12 +159,13 @@ pub fn build(b: *std.Build) void {
     // gfx: the next-generation renderer (frame description -> frame compiler -> backends). Prototype stage: the
     // software backend runs it; Metal / Vulkan / WebGPU backends come next. Not used by the current hosts yet.
     // Backends: software everywhere; Vulkan wherever a loader may exist (loaded at run time, so no link dependency).
-    const gfx_sources = [_][]const u8{ "Frame.cpp", "Compiler.cpp", "SlangGen.cpp", "Renderer.cpp", "SoftwareBackend.cpp", "SoftwareKernels.cpp", "SoftwareRaster.cpp", "Png.cpp", "Crt.cpp", "SpirvEmitter.cpp", "HeapLayout.cpp", "WgslEmitter.cpp", "MslEmitter.cpp", "metal/MetalBackend.cpp" };
+    const gfx_sources = [_][]const u8{ "Frame.cpp", "Compiler.cpp", "SlangGen.cpp", "Renderer.cpp", "SoftwareBackend.cpp", "SoftwareKernels.cpp", "SoftwareRaster.cpp", "Png.cpp", "Crt.cpp", "Antialias.cpp", "SpirvEmitter.cpp", "HeapLayout.cpp", "WgslEmitter.cpp", "MslEmitter.cpp", "metal/MetalBackend.cpp" };
     const gfx = if (web)
         engineLib(ctx, core, "gfx", &(gfx_sources ++ [_][]const u8{ "vulkan/VulkanUnavailable.cpp", "webgpu/WebGpuBackend.cpp" }), null)
     else
         engineLib(ctx, core, "gfx", &(gfx_sources ++ [_][]const u8{ "vulkan/VulkanApi.cpp", "vulkan/VulkanBackend.cpp", "webgpu/WebGpuUnavailable.cpp" }), "vendor/vulkan");
 
+    gfx.root_module.addIncludePath(b.path("vendor/smaa")); // SMAA lookup textures (MIT)
     const render = engineModule(ctx, core, "render", &.{ "BatchRenderer2D.cpp", "Font.cpp", "RenderModule.cpp", "gl/GLLoader.cpp", "gl/GLRenderDevice.cpp", "gl/GLScene3D.cpp", "gl/GLSplats.cpp", "gl/GlslMaterial.cpp", "Renderer3D.cpp", "gfx/GfxRenderDevice.cpp", "gfx/GfxScene3D.cpp" }, "vendor/stb");
     _ = addVendorC(ctx, render, "modules/render/src", &.{"stb_impl.c"}, "vendor/stb");
     render.root_module.addIncludePath(b.path("lib/gfx/include")); // materials are gfx op graphs; GfxRenderDevice

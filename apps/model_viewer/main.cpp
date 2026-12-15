@@ -1,6 +1,6 @@
 // model_viewer: shows a glTF model with the engine's 3D renderer - orbit camera, sun with shadows, animation.
 //   model_viewer path/to/model.glb [--animation N] [engine options]
-// Mouse: left-drag orbits, wheel zooms. Keys: Space pauses the animation, N next animation, S shadows, F frames the model.
+// Mouse: left-drag orbits, wheel zooms. Keys: Space pauses the animation, N next animation, S shadows, F frames the model, A anti-aliasing (SMAA / FXAA / off), V material variant.
 // M steps through the morph targets (blendshapes): each at weight 1 in turn, name logged; --morph NAME=W sets one
 // (repeatable; e.g. --morph Blink=1). --no-shadows starts with shadows off. --vr: in a headset through OpenXR (Windows: add --renderer gl); --vr-sim: the
 // desktop VR simulator (the window mirrors the left eye).
@@ -145,6 +145,15 @@ private:
             }
             if (m_input->WasKeyPressed(Key::F)) { Frame(bounds); }
             if (m_input->WasKeyPressed(Key::S)) { m_shadows = !m_shadows; }
+            if (m_input->WasKeyPressed(Key::A)) { // anti-aliasing (gfx): SMAA -> FXAA -> off
+                m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
+                if (ctx.log) { ctx.log->Info("Viewer", "anti-aliasing: {}", m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off"); }
+            }
+            if (model && m_input->WasKeyPressed(Key::V) && !model->data.variants.empty()) { // KHR_materials_variants
+                m_variant = m_variant + 1 >= int(model->data.variants.size()) ? -1 : m_variant + 1;
+                model->SetVariant(m_variant);
+                if (ctx.log) { ctx.log->Info("Viewer", "material variant: {}", m_variant < 0 ? std::string("default") : model->data.variants[std::size_t(m_variant)]); }
+            }
             if (m_input->WasKeyPressed(Key::I) && ctx.settings) { // mouse vertical: Auto (inverted on trackpads) / Off / On
                 const double next = std::fmod(ctx.settings->Get("input.invert_y") + 1.0, 3.0);
                 ctx.settings->Set("input.invert_y", next);
@@ -179,6 +188,7 @@ private:
             ShadowSettings shadows;
             shadows.distance = shadowDistance;
             m_r3->SetShadows(shadows);
+            m_r3->SetAntiAlias(m_aa);
             m_r3->AddLight(Light3D::Sun({-0.5f, -1.0f, -0.35f}, Color::FromHex(0xFFF4E0FF), 2.5f, m_shadows));
             if (model) { model->Draw(*m_r3, m_animDemo ? world * m_animWorld : world); }
             if (m_animDemo) { DrawProps(world); }
@@ -472,6 +482,8 @@ private:
     Vec3 m_center{};
     float m_radius = 1, m_distance = 3, m_floor = 0, m_time = 0;
     bool m_framed = false, m_paused = false, m_shadows = true;
+    View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
+    int m_variant = -1;
 };
 
 } // namespace

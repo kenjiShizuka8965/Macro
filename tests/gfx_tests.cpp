@@ -8,6 +8,7 @@
 #include <vector>
 #include "macro/core/JobSystem.hpp"
 #include "macro/core/Math3D.hpp"
+#include "macro/gfx/Antialias.hpp"
 #include "macro/gfx/Frame.hpp"
 #include "../src/FastMath.hpp"
 #include "../src/Plan.hpp"
@@ -1597,6 +1598,69 @@ void TestStorage() {
 
 /// Loops (R-5 of docs/research/GfxIrEvaluation.md): KernelContext::Loop on every backend against plain C++.
 /// LoopWhile (R-8): loops that stop early, per thread, with values and stores; nested in a fixed loop.
+/// SMAA and FXAA on a hard slanted edge (white above y = x / 3 + 8) and a straight horizontal one: the slanted edge
+/// gets in-between values, the straight edge and flat areas are left alone, and backends agree.
+void TestAntialias() {
+    constexpr int W = 64, H = 48;
+    std::vector<float> px(std::size_t(W) * H * 4);
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            const float v = (float(y) > float(x) / 3.0f + 8.0f && y < 40) ? 1.0f : 0.0f; // y = 40: a straight edge
+            for (int c = 0; c < 3; ++c) { px[(std::size_t(y) * W + std::size_t(x)) * 4 + std::size_t(c)] = v; }
+            px[(std::size_t(y) * W + std::size_t(x)) * 4 + 3] = 1.0f;
+        }
+    }
+    std::vector<float> first[2];
+    for (int which = 0; which < 2; ++which) {
+        for (Backend backend : {Backend::Software, kGpu}) {
+            Renderer r(nullptr, CompileOptions{}, backend);
+            FrameBuilder& f = r.BeginFrame();
+            const Image in = f.Upload("aa in", {W, H, Format::RGBA32F}, px);
+            const Image out = which == 0 ? Smaa(f, in) : Fxaa(f, in);
+            const ReadbackId id = f.Readback(out);
+            f.Present(out);
+            r.EndFrame();
+            const ImageData* d = r.Read(id);
+            CHECK(d && d->rgba.size() == px.size());
+            if (!d || d->rgba.size() != px.size()) { continue; }
+            int partial = 0, changedFlat = 0, straight = 0;
+            for (int y = 1; y < H - 1; ++y) {
+                for (int x = 1; x < W - 1; ++x) {
+                    const float v = d->rgba[(std::size_t(y) * W + std::size_t(x)) * 4], src = px[(std::size_t(y) * W + std::size_t(x)) * 4];
+                    const bool nearSlant = std::fabs(float(y) - (float(x) / 3.0f + 8.0f)) < 2.5f, nearStraight = y >= 38 && y <= 41;
+                    if (v > 0.02f && v < 0.98f) { ++partial; }
+                    if (!nearSlant && !nearStraight && std::fabs(v - src) > 1e-3f) { ++changedFlat; }
+                    if (nearStraight && !nearSlant && x > 40 && std::fabs(v - src) > 0.05f) { ++straight; }
+                }
+            }
+            // Against the true coverage of each pixel square by the region above the line (the input's own edge):
+            // anti-aliasing should bring the error along the slant well below the aliased input's.
+            double errIn = 0, errOut = 0;
+            for (int y = 2; y < 36; ++y) {
+                for (int x = 2; x < W - 2; ++x) {
+                    double cov = 0;
+                    for (int sy = 0; sy < 16; ++sy) {
+                        for (int sx = 0; sx < 16; ++sx) {
+                            const double fx = x - 0.5 + (sx + 0.5) / 16.0, fy = y - 0.5 + (sy + 0.5) / 16.0;
+                            cov += fy > fx / 3.0 + 8.0 ? 1.0 / 256.0 : 0.0;
+                        }
+                    }
+                    errIn += std::fabs(px[(std::size_t(y) * W + std::size_t(x)) * 4] - cov), errOut += std::fabs(d->rgba[(std::size_t(y) * W + std::size_t(x)) * 4] - cov);
+                }
+            }
+            std::printf("  coverage error along the slant: input %.1f, output %.1f\n", errIn, errOut);
+            CHECK(errOut < errIn * (which == 0 ? 0.75 : 0.95)); // (FXAA console blurs more than it reconstructs)
+            if (first[which].empty()) { first[which] = d->rgba; }
+            float diff = 0;
+            for (std::size_t i = 0; i < d->rgba.size(); ++i) { diff = std::max(diff, std::fabs(d->rgba[i] - first[which][i])); }
+            std::printf("%s (%s): %d smoothed edge pixels, %d flat pixels changed, %d on the straight edge; vs software %.3f\n", which == 0 ? "smaa" : "fxaa",
+                        r.BackendName().c_str(), partial, changedFlat, straight, diff);
+            CHECK(partial >= 20 && changedFlat == 0 && diff < 0.05f);
+            if (which == 0) { CHECK(straight == 0); } // (FXAA softens straight edges a little: not checked)
+        }
+    }
+}
+
 void TestLoopWhile() {
     constexpr std::uint32_t T = 300; // threads; thread t runs t % 37 iterations, each storing its index
     for (Backend backend : {Backend::Software, kGpu}) {
@@ -1964,6 +2028,7 @@ void TestFilteredTextures() {
 
 int main() {
     TestLoopWhile();
+    TestAntialias();
     TestFilteredTextures();
     TestRelease();
     TestStorage();

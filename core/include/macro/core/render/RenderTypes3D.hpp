@@ -123,6 +123,9 @@ struct View3D {
     Color ambientSky = Color{0.35f, 0.4f, 0.5f, 1.0f}, ambientGround = Color{0.15f, 0.13f, 0.12f, 1.0f};
     std::vector<Light3D> lights;  ///< first directional light with shadows gets the shadow map; up to 8 lights shade
     ShadowSettings shadows{};
+    /// Post anti-aliasing of the view (gfx renderer): SMAA by default, FXAA for low-end devices, None for pixel art.
+    enum class AntiAlias : std::uint8_t { None, Smaa, Fxaa };
+    AntiAlias antiAlias = AntiAlias::Smaa;
     Mat4 shadowViewProjection{};  ///< filled by the front end when a light casts shadows
     float shadowDepthBias = 0.0f; ///< shadows.bias in shadow-map depth units (front end)
     bool hasShadows = false;
