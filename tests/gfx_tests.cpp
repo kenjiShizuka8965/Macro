@@ -11,6 +11,7 @@
 #include "macro/gfx/Antialias.hpp"
 #include "macro/gfx/Frame.hpp"
 #include "macro/gfx/Particles.hpp"
+#include "macro/gfx/RayTracing.hpp"
 #include "macro/gfx/Xpbd.hpp"
 #include "../src/FastMath.hpp"
 #include "../src/Plan.hpp"
@@ -1749,6 +1750,65 @@ void TestXpbd() {
     }
 }
 
+/// Compute ray tracing: a 32 x 32 grid of rays into a scene of 2000 random triangles, against brute force on the CPU.
+void TestRayTracing() {
+    std::vector<Vec3> pos;
+    std::uint32_t seed = 12345;
+    auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / 16777216.0f; };
+    for (int t = 0; t < 2000; ++t) {
+        const Vec3 c{rnd() * 4 - 2, rnd() * 4 - 2, rnd() * 4 - 6};
+        for (int v = 0; v < 3; ++v) { pos.push_back(c + Vec3{rnd() - 0.5f, rnd() - 0.5f, rnd() - 0.5f} * 0.4f); }
+    }
+    const RtScene scene = RtScene::Build(pos);
+    auto bruteForce = [&](Vec3 o, Vec3 d, float& bestT) {
+        int best = -1;
+        bestT = 100.0f;
+        for (int t = 0; t < 2000; ++t) {
+            const Vec3 v0 = pos[std::size_t(t) * 3], e1 = pos[std::size_t(t) * 3 + 1] - v0, e2 = pos[std::size_t(t) * 3 + 2] - v0;
+            const Vec3 p = Cross(d, e2);
+            const float det = Dot(e1, p);
+            if (std::fabs(det) < 1e-12f) { continue; }
+            const Vec3 s = o - v0;
+            const float u = Dot(s, p) / det, v = Dot(d, Cross(s, e1)) / det, tt = Dot(e2, Cross(s, e1)) / det;
+            if (u >= 0 && v >= 0 && u + v <= 1 && tt > 1e-5f && tt < bestT) { bestT = tt, best = t; }
+        }
+        return best;
+    };
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        FrameBuilder& f = r.BeginFrame();
+        const RtBuffers rt = RtUpload(f, "rt", scene, 1);
+        const StorageBuffer list[] = {rt.nodes, rt.triangles};
+        const Image hits = f.Kernel("trace", {}, list, {32, 32, Format::RGBA32F}, [](KernelContext& k) {
+            const Expr p = k.Pixel();
+            const Expr dir = Combine((p.x() / 32.0f - 0.5f) * 1.2f, (p.y() / 32.0f - 0.5f) * 1.2f, Expr(-1.0f), Expr(0.0f));
+            return RtTrace(k, 0, 1, Combine(Expr(0.0f), Expr(0.0f), Expr(0.0f), Expr(0.0f)), dir / Sqrt(Dot3(dir, dir)), 100.0f);
+        });
+        const ReadbackId id = f.Readback(hits);
+        f.Present(hits);
+        r.EndFrame();
+        const ImageData* d = r.Read(id);
+        CHECK(d && d->rgba.size() == 32 * 32 * 4);
+        if (!d || d->rgba.size() != 32 * 32 * 4) { continue; }
+        int agree = 0, hitsFound = 0;
+        float worstT = 0;
+        for (int y = 0; y < 32; ++y) {
+            for (int x = 0; x < 32; ++x) {
+                Vec3 dir{((x + 0.5f) / 32.0f - 0.5f) * 1.2f, ((y + 0.5f) / 32.0f - 0.5f) * 1.2f, -1.0f};
+                dir = dir.Normalized();
+                float t = 0;
+                const int want = bruteForce({0, 0, 0}, dir, t);
+                const float* g = &d->rgba[(std::size_t(y) * 32 + std::size_t(x)) * 4];
+                if (int(g[1]) == want) { ++agree; }
+                if (want >= 0) { ++hitsFound, worstT = std::max(worstT, std::fabs(g[0] - t)); }
+            }
+        }
+        std::printf("ray tracing (%s): %u nodes, depth %u; %d / 1024 rays agree with brute force (%d hits), worst t error %.5f\n", r.BackendName().c_str(),
+                    scene.nodeCount, scene.depth, agree, hitsFound, worstT);
+        CHECK(agree >= 1020 && hitsFound > 300 && worstT < 1e-3f);
+    }
+}
+
 void TestLoopWhile() {
     constexpr std::uint32_t T = 300; // threads; thread t runs t % 37 iterations, each storing its index
     for (Backend backend : {Backend::Software, kGpu}) {
@@ -2119,6 +2179,7 @@ int main() {
     TestAntialias();
     TestParticles();
     TestXpbd();
+    TestRayTracing();
     TestFilteredTextures();
     TestRelease();
     TestStorage();
