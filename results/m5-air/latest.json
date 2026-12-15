@@ -1,6 +1,6 @@
 {
- "commit": "85ebddb96dabbd2bc30ede3f9ffe7851705cdf6442cfbf63b203771001d61a51",
- "finished": "2026-12-15T20:02:24+00:00",
+ "commit": "1c2d27519413e31c260458296a8160ac410e0fa51d269c528612a09b8fd7498d",
+ "finished": "2026-12-15T20:12:51+00:00",
  "host": {
   "cpu": "Apple M5",
   "cpu_flags": [
@@ -38,13 +38,12 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 4.8,
+   "seconds": 9.7,
    "tail": [
     "install",
-    "+- install model_viewer",
-    "   +- compile exe model_viewer fast native",
-    "      +- compile lib macro_media fast native",
-    "         +- compile lib vendor_basisu fast native 1 errors",
+    "+- install macro_media",
+    "   +- compile lib macro_media fast native",
+    "      +- compile lib vendor_basisu fast native 1 errors",
     "vendor/basisu/transcoder/basisu_transcoder_internal.h:2329:12: error: use of undeclared identifier 'FLT_MIN'",
     "   if (p < FLT_MIN)",
     "           ^",
@@ -99,6 +98,6 @@
  "machine": "m5-air",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T20:02:19+00:00",
- "subject": "glTF: KHR_animation_pointer (node TRS/weights, material factors, light colour/intensity/range/cones, camera yfov; Model3D::Animate syncs materials); test"
+ "started": "2026-12-15T20:12:41+00:00",
+ "subject": "glTF points + lines (modes 0-3): gfx Topology for mesh passes on every backend (Vulkan/Metal/WebGPU native, software 1-pixel quads), MeshData::Topology through GL + gfx scenes (unlit, no shadows); tests"
 }
