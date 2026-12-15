@@ -2,3 +2,4 @@
 // transitively. Ours, so vendor/basisu stays unmodified.
 #pragma once
 #include <cfloat>
+#include <cmath>
