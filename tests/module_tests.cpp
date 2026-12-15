@@ -173,6 +173,7 @@ static void TestPhysics3D() {
 
 // Media codecs: PNG / BMP / TGA encode -> decode round trips, JPEG decodes close, junk is rejected with a reason.
 #include "data/ktx2_samples.inc"
+#include "data/tiff_samples.inc"
 static void TestMediaCodecs() {
     const auto codecs = CreateDefaultMediaCodecs();
     ImageRgba8 img;
@@ -185,6 +186,27 @@ static void TestMediaCodecs() {
     }
     const auto jpg = codecs->DecodeImage(codecs->EncodeImage(img, "jpg"));
     CHECK(jpg && jpg->width == 5);
+    // TIFF (ffmpeg-written): YCbCr 4:2:0 + PackBits, RGB + LZW, palette + Deflate, against ffmpeg's own decode.
+    {
+        const unsigned char* files[3] = {kTiff_a_tiff, kTiff_b_tiff, kTiff_c_tiff};
+        const std::size_t sizes[3] = {sizeof(kTiff_a_tiff), sizeof(kTiff_b_tiff), sizeof(kTiff_c_tiff)};
+        const unsigned char* refs[3] = {kTiff_a_rgba, kTiff_b_rgba, kTiff_c_rgba};
+        for (int t = 0; t < 3; ++t) {
+            std::string why;
+            const auto img = codecs->DecodeImage(std::span(reinterpret_cast<const std::byte*>(files[t]), sizes[t]), &why);
+            double mean = 0;
+            int worst = 0;
+            if (img && img->width == 32 && img->height == 24) {
+                for (std::size_t i = 0; i < img->rgba.size(); ++i) {
+                    const int d = std::abs(int(img->rgba[i]) - int(refs[t][i]));
+                    mean += d, worst = std::max(worst, d);
+                }
+                mean /= double(img->rgba.size());
+            }
+            std::printf("tiff %c: %s, mean error %.2f, worst %d\n", 'a' + t, img ? "decoded" : why.c_str(), mean, worst);
+            CHECK(img && img->width == 32 && mean < (t == 0 ? 4.0 : 0.5));
+        }
+    }
     // KTX2 / Basis Universal (ETC1S and UASTC + zstd): mean error against the source gradient.
     for (int k = 0; k < 2; ++k) {
         const auto* data = k == 0 ? kKtx2Etc1s : kKtx2Uastc;

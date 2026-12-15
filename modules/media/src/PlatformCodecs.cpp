@@ -70,9 +70,11 @@ OSStatus ExtAudioFileSeek(ExtAudioFileRef, std::int64_t);
 #include <mfidl.h>
 #include <mfreadwrite.h>
 extern "C" HRESULT WINAPI MFCreateMFByteStreamOnStream(IStream* stream, IMFByteStream** out); // (mfplat; missing from mingw's mfidl.h)
-#elif defined(__linux__) || defined(__FreeBSD__)
+#endif
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__) && !defined(__wasi__)
 #include <dlfcn.h>
 #include <cstdlib>
+#define MACRO_DLOPEN_CODECS 1
 #endif
 
 namespace macro {
@@ -375,7 +377,7 @@ public:
 };
 #endif
 
-#if (defined(__linux__) || defined(__FreeBSD__)) && !defined(__APPLE__)
+#if defined(MACRO_DLOPEN_CODECS)
 #include "PosixCodecs.inc"
 #endif
 } // namespace
@@ -385,7 +387,13 @@ std::unique_ptr<IMediaCodecs> CreatePlatformCodecs() {
     return std::make_unique<AppleImageCodecs>();
 #elif defined(_WIN32)
     return std::make_unique<WicImageCodecs>();
-#elif defined(__linux__) || defined(__FreeBSD__)
+#else
+    return nullptr;
+#endif
+}
+
+std::unique_ptr<IMediaCodecs> CreateLibraryCodecs() {
+#if defined(MACRO_DLOPEN_CODECS)
     auto posix = std::make_unique<PosixCodecs>();
     if (!posix->Any()) { return nullptr; }
     return posix;

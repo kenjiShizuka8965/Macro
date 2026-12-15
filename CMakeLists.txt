@@ -273,6 +273,7 @@ add_library(macro_media STATIC
     modules/media/src/MediaModule.cpp
     modules/media/src/PlatformCodecs.cpp
     modules/media/src/Ktx2.cpp
+    modules/media/src/Tiff.cpp
     modules/media/src/stb_media_impl.c
     vendor/basisu/transcoder/basisu_transcoder.cpp
     vendor/basisu/zstd/zstddeclib.c)

@@ -1,4 +1,4 @@
-// Linux (and other non-Apple POSIX) system codecs, loaded at run time with dlopen so there is nothing to link or
+// System codec libraries on Linux / macOS (Homebrew) / BSD, loaded at run time with dlopen so there is nothing to link or
 // ship: libwebp (WebP), libavif (AVIF), libjxl (JPEG XL) and libopus (Opus in Ogg). A library that is missing just
 // leaves its format to the next layer. Included by PlatformCodecs.cpp.
 

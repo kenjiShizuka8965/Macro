@@ -10,6 +10,8 @@ namespace macro {
 
 /// Apple ImageIO or Windows WIC; nullptr where the system has none to offer (Linux, the Web: the built-in decoders).
 std::unique_ptr<IMediaCodecs> CreatePlatformCodecs();
+/// Codec libraries the system may have (libwebp, libavif, libjxl, libopus), loaded with dlopen; null if none.
+std::unique_ptr<IMediaCodecs> CreateLibraryCodecs();
 
 /// The image format from the file's first bytes: "png", "jpg", "webp", "avif", "heic", "jxl", "tiff", ... or "" when
 /// unknown (TGA has no signature).
