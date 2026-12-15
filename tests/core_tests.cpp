@@ -234,6 +234,21 @@ static void TestGltfExtensions() {
     gltf::Model mv;
     CHECK(gltf::Load({reinterpret_cast<const std::byte*>(var.data()), var.size()}, [](std::string_view) { return std::optional<ByteBuffer>(ByteBuffer(4)); }, mv, &error));
     CHECK(mv.variants.size() == 1 && mv.variants[0] == "red" && mv.meshes[0].primitives[0].variants.size() == 1 && mv.meshes[0].primitives[0].variants[0].second == 1);
+    // KHR_animation_pointer: the light's intensity and the material's roughness animated by one sampler whose keys
+    // reuse the position floats (times = floats 2..3 = {0, 1}, values = floats 3..4 = {1, 0}): 0.5 at t = 0.5.
+    {
+        std::string an = text;
+        an.replace(an.find(R"("scene":0)"), 9, R"("scene":0,"animations":[{"samplers":[{"input":2,"output":3}],"channels":[{"sampler":0,"target":{"path":"pointer","extensions":{"KHR_animation_pointer":{"pointer":"/extensions/KHR_lights_punctual/lights/0/intensity"}}}},{"sampler":0,"target":{"path":"pointer","extensions":{"KHR_animation_pointer":{"pointer":"/materials/0/pbrMetallicRoughness/roughnessFactor"}}}}]}])");
+        const std::string last = R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}]})";
+        an.replace(an.find(last), last.size(), R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"},{"bufferView":0,"byteOffset":8,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},{"bufferView":0,"byteOffset":12,"componentType":5126,"count":2,"type":"SCALAR"}]})");
+        gltf::Model ma;
+        CHECK(gltf::Load({reinterpret_cast<const std::byte*>(an.data()), an.size()}, [](std::string_view) { return std::optional<ByteBuffer>(ByteBuffer(4)); }, ma, &error));
+        CHECK(ma.animations.size() == 1 && ma.animations[0].channels.size() == 2);
+        if (ma.animations.size() == 1) {
+            gltf::Animate(ma, ma.animations[0], 0.5f, false);
+            CHECK(std::fabs(ma.lights[0].intensity - 0.5f) < 1e-5f && std::fabs(ma.materials[0].roughness - 0.5f) < 1e-5f);
+        }
+    }
     std::printf("gltf extensions: texture transform baked, %zu light\n", m.lights.size());
 }
 

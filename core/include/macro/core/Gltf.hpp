@@ -88,7 +88,8 @@ struct Material {
     std::string name;
     Vec4 baseColor{1, 1, 1, 1};
     float metallic = 1.0f, roughness = 1.0f;
-    Vec3 emissive{};
+    Vec3 emissive{};              ///< emissiveFactor * emissiveStrength
+    float emissiveStrength = 1.0f; ///< KHR_materials_emissive_strength (already in `emissive`)
     TextureRef baseColorTexture, metallicRoughnessTexture, normalTexture, occlusionTexture, emissiveTexture;
     Alpha alphaMode = Alpha::Opaque;
     float alphaCutoff = 0.5f;
@@ -142,9 +143,13 @@ struct AnimationSampler {
 };
 
 struct AnimationChannel {
-    enum class Path : std::uint8_t { Translation, Rotation, Scale, Weights };
+    /// Translation..Weights: node paths. The rest: KHR_animation_pointer targets of `index` (a material, light or
+    /// camera) - Model3D::Animate copies animated material values into its Material3Ds.
+    enum class Path : std::uint8_t { Translation, Rotation, Scale, Weights, BaseColor, Emissive, Metallic, Roughness, AlphaCutoff,
+                                     EmissiveStrength, LightColor, LightIntensity, LightRange, SpotInner, SpotOuter, CameraYfov };
     int node = -1, sampler = -1;
     Path path = Path::Translation;
+    int index = -1; ///< pointer targets: the material / light / camera
 };
 
 struct Animation {

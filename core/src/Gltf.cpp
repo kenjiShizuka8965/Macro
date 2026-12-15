@@ -420,7 +420,10 @@ struct Loader {
             m.emissiveTexture = ReadTextureRef(jm["emissiveTexture"]);
             if (const Json& e = jm["emissiveFactor"]; e.Size() == 3) { m.emissive = {e[0].Float(), e[1].Float(), e[2].Float()}; }
             const Json& ext = jm["extensions"];
-            if (ext.Has("KHR_materials_emissive_strength")) { m.emissive *= ext["KHR_materials_emissive_strength"]["emissiveStrength"].Float(1.0); }
+            if (ext.Has("KHR_materials_emissive_strength")) {
+                m.emissiveStrength = ext["KHR_materials_emissive_strength"]["emissiveStrength"].Float(1.0);
+                m.emissive *= m.emissiveStrength;
+            }
             m.unlit = ext.Has("KHR_materials_unlit");
             if (const Json& sg = ext["KHR_materials_pbrSpecularGlossiness"]; !sg.IsNull()) { // approximated: diffuse, smoothness
                 if (const Json& d = sg["diffuseFactor"]; d.Size() == 4) { m.baseColor = {d[0].Float(), d[1].Float(), d[2].Float(), d[3].Float()}; }
@@ -661,9 +664,19 @@ struct Loader {
                 AnimationChannel c;
                 c.sampler = jc["sampler"].Int(-1);
                 c.node = jc["target"]["node"].Int(-1);
-                const std::string_view path = jc["target"]["path"].String("");
-                if (c.node < 0 || std::size_t(c.node) >= model.nodes.size()) { continue; } // allowed: targets from extensions
+                std::string_view path = jc["target"]["path"].String("");
                 if (c.sampler < 0 || std::size_t(c.sampler) >= anim.samplers.size()) { return Fail("an animation channel has a bad sampler"); }
+                if (path == "pointer") { // KHR_animation_pointer: a JSON pointer into the document
+                    if (!Pointer(jc["target"]["extensions"]["KHR_animation_pointer"]["pointer"].String(""), c, path)) { continue; }
+                    if (c.index >= 0) {
+                        const AnimationSampler& s = anim.samplers[std::size_t(c.sampler)];
+                        const int need = c.path == AnimationChannel::Path::BaseColor ? 4 : c.path == AnimationChannel::Path::Emissive || c.path == AnimationChannel::Path::LightColor ? 3 : 1;
+                        if (s.components != need) { Warn("an animation pointer has the wrong value type"); continue; }
+                        anim.channels.push_back(c);
+                        continue;
+                    }
+                }
+                if (c.node < 0 || std::size_t(c.node) >= model.nodes.size()) { continue; } // allowed: targets from extensions
                 if (path == "translation") { c.path = AnimationChannel::Path::Translation; }
                 else if (path == "rotation") { c.path = AnimationChannel::Path::Rotation; }
                 else if (path == "scale") { c.path = AnimationChannel::Path::Scale; }
@@ -678,13 +691,66 @@ struct Loader {
         return true;
     }
 
+    /// KHR_animation_pointer: maps a pointer to a channel. Node TRS / weights become the usual node paths (`path`
+    /// set to their name); materials, lights and cameras set c.path and c.index. False (with a warning) otherwise.
+    bool Pointer(std::string_view ptr, AnimationChannel& c, std::string_view& path) {
+        auto segments = [&] {
+            std::vector<std::string_view> s;
+            for (std::size_t at = 1; at <= ptr.size();) {
+                const std::size_t end = std::min(ptr.find('/', at), ptr.size());
+                s.push_back(ptr.substr(at, end - at)), at = end + 1;
+            }
+            return s;
+        }();
+        auto number = [](std::string_view v) {
+            int n = 0;
+            if (v.empty() || v.size() > 7) { return -1; }
+            for (char ch : v) {
+                if (ch < '0' || ch > '9') { return -1; }
+                n = n * 10 + (ch - '0');
+            }
+            return n;
+        };
+        using P = AnimationChannel::Path;
+        auto set = [&](P p, int index, std::size_t limit) {
+            if (index < 0 || std::size_t(index) >= limit) { return false; }
+            c.path = p, c.index = index;
+            return true;
+        };
+        const auto& s = segments;
+        bool ok = false;
+        if (s.size() == 3 && s[0] == "nodes") {
+            c.node = number(s[1]), path = s[2];
+            ok = c.node >= 0 && std::size_t(c.node) < model.nodes.size();
+        } else if (s.size() >= 3 && s[0] == "materials") {
+            const int m = number(s[1]);
+            const std::size_t n = model.materials.size();
+            if (s.size() == 4 && s[2] == "pbrMetallicRoughness") {
+                ok = s[3] == "baseColorFactor" ? set(P::BaseColor, m, n) : s[3] == "metallicFactor" ? set(P::Metallic, m, n) : s[3] == "roughnessFactor" ? set(P::Roughness, m, n) : false;
+            } else if (s.size() == 3) {
+                ok = s[2] == "emissiveFactor" ? set(P::Emissive, m, n) : s[2] == "alphaCutoff" ? set(P::AlphaCutoff, m, n) : false;
+            } else if (s.size() == 5 && s[2] == "extensions" && s[3] == "KHR_materials_emissive_strength" && s[4] == "emissiveStrength") {
+                ok = set(P::EmissiveStrength, m, n);
+            }
+        } else if (s.size() >= 5 && s[0] == "extensions" && s[1] == "KHR_lights_punctual" && s[2] == "lights") {
+            const int l = number(s[3]);
+            const std::size_t n = model.lights.size();
+            if (s.size() == 5) { ok = s[4] == "color" ? set(P::LightColor, l, n) : s[4] == "intensity" ? set(P::LightIntensity, l, n) : s[4] == "range" ? set(P::LightRange, l, n) : false; }
+            else if (s.size() == 6 && s[4] == "spot") { ok = s[5] == "innerConeAngle" ? set(P::SpotInner, l, n) : s[5] == "outerConeAngle" ? set(P::SpotOuter, l, n) : false; }
+        } else if (s.size() == 4 && s[0] == "cameras" && s[2] == "perspective" && s[3] == "yfov") {
+            ok = set(P::CameraYfov, number(s[1]), model.cameras.size());
+        }
+        if (!ok) { Warn("animation pointer " + std::string(ptr) + " is ignored"); }
+        return ok;
+    }
+
     bool Run() {
         const Json& asset = doc["asset"];
         const std::string_view version = asset["version"].String("");
         if (!version.starts_with("2.")) { return Fail("not glTF 2.x (version '" + std::string(version) + "')"); }
         model.generator = asset["generator"].String();
         for (const Json& v : doc["extensions"]["KHR_materials_variants"]["variants"].Items()) { model.variants.emplace_back(v["name"].String()); }
-        static constexpr std::string_view kSupported[] = {"KHR_materials_variants", "KHR_draco_mesh_compression", "EXT_mesh_gpu_instancing", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
+        static constexpr std::string_view kSupported[] = {"KHR_animation_pointer", "KHR_materials_variants", "KHR_draco_mesh_compression", "EXT_mesh_gpu_instancing", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
                                                           "KHR_lights_punctual", "KHR_texture_transform",
                                                           "EXT_texture_webp"}; // (WebP: decoded by IMediaCodecs where the system can)
         // Material extensions drawn approximately (the metal-rough base of the material, a warning): a viewer shows
@@ -901,12 +967,38 @@ void Animate(Model& model, const Animation& animation, float time, bool loop) {
                 for (int i = 0; i < n; ++i) { value[i] = key(k0, i) + (key(k1, i) - key(k0, i)) * t; }
             }
         }
+        if (c.index >= 0) { // KHR_animation_pointer targets (indices checked at load)
+            using P = AnimationChannel::Path;
+            Material* m = std::size_t(c.index) < model.materials.size() ? &model.materials[std::size_t(c.index)] : nullptr;
+            Light* l = std::size_t(c.index) < model.lights.size() ? &model.lights[std::size_t(c.index)] : nullptr;
+            switch (c.path) {
+            case P::BaseColor: if (m) { m->baseColor = {value[0], value[1], value[2], value[3]}; } break;
+            case P::Emissive: if (m) { m->emissive = Vec3{value[0], value[1], value[2]} * m->emissiveStrength; } break;
+            case P::Metallic: if (m) { m->metallic = value[0]; } break;
+            case P::Roughness: if (m) { m->roughness = value[0]; } break;
+            case P::AlphaCutoff: if (m) { m->alphaCutoff = value[0]; } break;
+            case P::EmissiveStrength:
+                if (m) {
+                    m->emissive = m->emissiveStrength != 0 ? m->emissive * (value[0] / m->emissiveStrength) : m->emissive;
+                    m->emissiveStrength = value[0];
+                }
+                break;
+            case P::LightColor: if (l) { l->color = {value[0], value[1], value[2]}; } break;
+            case P::LightIntensity: if (l) { l->intensity = value[0]; } break;
+            case P::LightRange: if (l) { l->range = value[0]; } break;
+            case P::SpotInner: if (l) { l->innerCone = value[0]; } break;
+            case P::SpotOuter: if (l) { l->outerCone = value[0]; } break;
+            case P::CameraYfov: if (std::size_t(c.index) < model.cameras.size()) { model.cameras[std::size_t(c.index)].yfov = value[0]; } break;
+            default: break;
+            }
+            continue;
+        }
         Node& node = model.nodes[std::size_t(c.node)];
         switch (c.path) {
         case AnimationChannel::Path::Translation: node.translation = {value[0], value[1], value[2]}; break;
         case AnimationChannel::Path::Rotation: node.rotation = Quat{value[0], value[1], value[2], value[3]}.Normalized(); break;
         case AnimationChannel::Path::Scale: node.scale = {value[0], value[1], value[2]}; break;
-        case AnimationChannel::Path::Weights: break;
+        default: break;
         }
     }
 }

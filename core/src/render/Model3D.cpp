@@ -75,8 +75,17 @@ void Model3D::SetVariant(int index) {
 
 void Model3D::Animate(int index, float time, bool loop) {
     if (index < 0 || std::size_t(index) >= data.animations.size()) { return; }
-    gltf::Animate(data, data.animations[std::size_t(index)], time, loop);
+    const gltf::Animation& anim = data.animations[std::size_t(index)];
+    gltf::Animate(data, anim, time, loop);
     gltf::UpdateWorld(data);
+    for (const gltf::AnimationChannel& c : anim.channels) { // KHR_animation_pointer: material values into the Material3Ds
+        if (c.index < 0 || c.path < gltf::AnimationChannel::Path::BaseColor || c.path > gltf::AnimationChannel::Path::EmissiveStrength) { continue; }
+        if (std::size_t(c.index) >= materials.size() || std::size_t(c.index) >= data.materials.size()) { continue; }
+        const gltf::Material& gm = data.materials[std::size_t(c.index)];
+        Material3D& m = materials[std::size_t(c.index)];
+        m.baseColor = {std::pow(gm.baseColor.x, 1.0f / 2.2f), std::pow(gm.baseColor.y, 1.0f / 2.2f), std::pow(gm.baseColor.z, 1.0f / 2.2f), gm.baseColor.w}; // (as ModelsModule)
+        m.metallic = gm.metallic, m.roughness = gm.roughness, m.emissive = gm.emissive, m.alphaCutoff = gm.alphaCutoff;
+    }
 }
 
 void Model3D::Draw(IRenderer3D& renderer, const Mat4& world) const { DrawNodes(*this, renderer, world, nullptr); }
