@@ -1,6 +1,6 @@
 {
- "commit": "85ebddb96dabbd2bc30ede3f9ffe7851705cdf6442cfbf63b203771001d61a51",
- "finished": "2026-12-15T20:02:12+00:00",
+ "commit": "1c2d27519413e31c260458296a8160ac410e0fa51d269c528612a09b8fd7498d",
+ "finished": "2026-12-15T20:12:45+00:00",
  "host": {
   "cpu": "Apple M1",
   "cpu_flags": [
@@ -29,7 +29,7 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 8.6,
+   "seconds": 17.8,
    "tail": [
     "install",
     "+- install media_info",
@@ -102,6 +102,6 @@
  "machine": "macmini",
  "ok": false,
  "schema": 1,
- "started": "2026-12-15T20:02:03+00:00",
- "subject": "glTF: KHR_animation_pointer (node TRS/weights, material factors, light colour/intensity/range/cones, camera yfov; Model3D::Animate syncs materials); test"
+ "started": "2026-12-15T20:12:27+00:00",
+ "subject": "glTF points + lines (modes 0-3): gfx Topology for mesh passes on every backend (Vulkan/Metal/WebGPU native, software 1-pixel quads), MeshData::Topology through GL + gfx scenes (unlit, no shadows); tests"
 }
