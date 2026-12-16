@@ -139,7 +139,7 @@ void Renderer3D::Draw(MeshId mesh, const Material3D& material, const Mat4& world
         const Vec3 grow = local.Extent() * 1.0f + Vec3{0.5f, 0.5f, 0.5f};
         local = {local.min - grow, local.max + grow};
         c.draw.firstJoint = std::uint32_t(m_view.joints.size());
-        c.draw.jointCount = std::uint32_t(std::min<std::size_t>(joints.size(), 64));
+        c.draw.jointCount = std::uint32_t(std::min<std::size_t>(joints.size(), 256)); // (GL: 64 per draw)
         m_view.joints.insert(m_view.joints.end(), joints.begin(), joints.begin() + c.draw.jointCount);
     }
     c.bounds = local.Transformed(world);

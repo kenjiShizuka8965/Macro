@@ -20,6 +20,7 @@ struct Model3D {
     gltf::Model data;                         ///< hierarchy, skins, animations (meshes' CPU arrays are dropped)
     std::vector<std::vector<MeshId>> meshes;  ///< per glTF mesh, per primitive
     std::vector<std::vector<int>> materialOf; ///< material index per primitive (-1 = default)
+    std::vector<std::vector<std::vector<int>>> jointPalettes; ///< per mesh, per primitive: skin joints its vertices index (empty: the skin's order)
     std::vector<Material3D> materials;
     std::vector<TextureId> textures;          ///< per glTF texture
     std::vector<MeshId> lodMeshes;            ///< automatic levels of detail (registered with SetLods; owned here)

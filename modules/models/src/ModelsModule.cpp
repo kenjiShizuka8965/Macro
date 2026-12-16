@@ -16,9 +16,24 @@ namespace {
 
 std::uint8_t ToByte(float v) { return std::uint8_t(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
 
-MeshData ConvertPrimitive(const gltf::Primitive& p) {
+/// palette: filled with the skin joints the primitive uses (its vertices then index this list, so skins of any size
+/// work as long as one primitive uses at most 256 joints).
+MeshData ConvertPrimitive(const gltf::Primitive& p, std::vector<int>* palette = nullptr) {
     MeshData m;
     const std::size_t n = p.positions.size();
+    std::vector<int> local; // skin joint -> palette slot
+    if (palette && p.joints.size() == n && p.weights.size() == n) {
+        palette->clear();
+        for (std::size_t i = 0; i < n; ++i) {
+            const float ws[4] = {p.weights[i].x, p.weights[i].y, p.weights[i].z, p.weights[i].w};
+            for (int k = 0; k < 4; ++k) {
+                const int j = p.joints[i][std::size_t(k)];
+                if (ws[k] <= 0) { continue; }
+                if (std::size_t(j) >= local.size()) { local.resize(std::size_t(j) + 1, -1); }
+                if (local[std::size_t(j)] < 0 && palette->size() < 256) { local[std::size_t(j)] = int(palette->size()), palette->push_back(j); }
+            }
+        }
+    }
     m.vertices.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
         Vertex3D& v = m.vertices[i];
@@ -35,7 +50,8 @@ MeshData ConvertPrimitive(const gltf::Primitive& p) {
             const float ws[4] = {w.x, w.y, w.z, w.w};
             int total = 0;
             for (int k = 0; k < 4; ++k) {
-                v.joints[k] = std::uint8_t(std::min<std::uint16_t>(p.joints[i][std::size_t(k)], 63)); // 64 joints per draw
+                const std::size_t j = p.joints[i][std::size_t(k)];
+                v.joints[k] = palette ? std::uint8_t(j < local.size() && local[j] >= 0 ? local[j] : 0) : std::uint8_t(std::min<std::size_t>(j, 255));
                 v.weights[k] = ToByte(ws[k]);
                 total += v.weights[k];
             }
@@ -194,8 +210,9 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
         std::vector<int> mats;
         std::vector<Model3D::MorphMesh> morphs;
         bool anyMorph = false;
+        std::vector<std::vector<int>> palettes;
         for (gltf::Primitive& p : mesh.primitives) {
-            const MeshData data = ConvertPrimitive(p);
+            const MeshData data = ConvertPrimitive(p, &palettes.emplace_back());
             ids.push_back(renderer.CreateMesh(data));
             Model3D::MorphMesh& morph = morphs.emplace_back();
             if (!p.targets.empty()) { // blendshapes: keep the base vertices and the sparse deltas on the CPU
@@ -223,6 +240,7 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
         out->meshes.push_back(std::move(ids));
         out->morphs.push_back(anyMorph ? std::move(morphs) : std::vector<Model3D::MorphMesh>{});
         out->materialOf.push_back(std::move(mats));
+        out->jointPalettes.push_back(std::move(palettes));
     }
     gltf::UpdateWorld(model);
     out->bounds = gltf::SceneBounds(model);
