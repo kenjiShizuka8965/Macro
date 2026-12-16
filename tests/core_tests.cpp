@@ -3,6 +3,7 @@
 #include <cstdio>
 #include "macro/core/Bvh.hpp"
 #include "macro/core/EntityIndex.hpp"
+#include "macro/core/SpringBones.hpp"
 #include "macro/core/anim/AnimGraph.hpp"
 #include "macro/core/anim/AnimGraphFile.hpp"
 #include "macro/core/Cpu.hpp"
@@ -604,6 +605,33 @@ void TestEntityIndex() {
     std::size_t live = 0;
     for (const Aabb& b : boxes) { live += !b.Empty(); }
     CHECK(ok && index.Size() == live);
+}
+
+/// Spring bones: a 3-bone "Skirt" chain pointing sideways sags under gravity towards straight down, keeps its bone
+/// lengths, and stays out of a "Thigh" capsule placed under it.
+void TestSpringBones() {
+    gltf::Model m;
+    m.nodes.resize(6);
+    m.nodes[0].name = "Hips", m.nodes[0].children = {1, 4};
+    m.nodes[1].name = "Skirt_1", m.nodes[1].parent = 0, m.nodes[1].children = {2};
+    m.nodes[2].name = "Skirt_2", m.nodes[2].parent = 1, m.nodes[2].translation = {0.2f, 0, 0}, m.nodes[2].children = {3};
+    m.nodes[3].name = "Skirt_3", m.nodes[3].parent = 2, m.nodes[3].translation = {0.2f, 0, 0};
+    m.nodes[4].name = "Thigh_L", m.nodes[4].parent = 0, m.nodes[4].translation = {0.25f, -0.3f, 0}, m.nodes[4].children = {5};
+    m.nodes[5].name = "Knee_L", m.nodes[5].parent = 4, m.nodes[5].translation = {0, -0.4f, 0};
+    gltf::UpdateWorld(m);
+    SpringBones springs;
+    springs.Setup(m);
+    springs.settings.stiffness = 0.02f;
+    for (int i = 0; i < 300; ++i) { gltf::UpdateWorld(m), springs.Update(m, 1.0f / 60); }
+    auto pos = [&](int n) { return Vec3{m.nodes[std::size_t(n)].world.m[3][0], m.nodes[std::size_t(n)].world.m[3][1], m.nodes[std::size_t(n)].world.m[3][2]}; };
+    const Vec3 a = pos(1), b = pos(2), c = pos(3);
+    const float l1 = (b - a).Length(), l2 = (c - b).Length();
+    // distance of the tip from the thigh capsule's axis (x = 0.25, y in [-0.7, -0.3])
+    const Vec3 q{0.25f, std::clamp(c.y, -0.7f, -0.3f), 0};
+    std::printf("spring bones: %zu bones %zu colliders, tip (%.2f, %.2f, %.2f), lengths %.3f %.3f, clearance %.3f\n", springs.BoneCount(), springs.ColliderCount(),
+                c.x, c.y, c.z, l1, l2, (c - q).Length());
+    CHECK(springs.BoneCount() == 2 && springs.ColliderCount() == 2);
+    CHECK(std::fabs(l1 - 0.2f) < 1e-3f && std::fabs(l2 - 0.2f) < 1e-3f && c.y < -0.1f && (c - q).Length() > 0.05f);
 }
 
 void TestBvh() {
@@ -1332,6 +1360,7 @@ int main() {
     TestSplats();
     TestBvh();
     TestEntityIndex();
+    TestSpringBones();
     TestProfiler();
     TestTextEdit();
     TestSubtitles();
