@@ -65,6 +65,7 @@ void Renderer3D::BeginView(TextureId target, const Mat4& view, const Mat4& proje
 void Renderer3D::SetAmbient(Color sky, Color ground) { m_view.ambientSky = sky, m_view.ambientGround = ground; }
 void Renderer3D::SetShadows(const ShadowSettings& settings) { m_view.shadows = settings; }
 void Renderer3D::SetAntiAlias(View3D::AntiAlias mode) { m_view.antiAlias = mode; }
+void Renderer3D::SetFog(const FogSettings& fog) { m_view.fog = fog; }
 void Renderer3D::DrawFluid(std::uint64_t id, const FluidSettings& settings, std::span<const Vec3> start, float dt, Color colour) {
     m_view.fluids.push_back({id, settings, {}, dt, colour});
     if (!m_fluidsStarted.contains(id)) { m_view.fluids.back().start.assign(start.begin(), start.end()), m_fluidsStarted.insert(id); } // (copied once)

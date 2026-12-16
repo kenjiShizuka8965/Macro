@@ -11,6 +11,7 @@
 #include "macro/gfx/Antialias.hpp"
 #include "macro/gfx/Fluid.hpp"
 #include "macro/gfx/Frame.hpp"
+#include "macro/gfx/Fog.hpp"
 #include "macro/gfx/Particles.hpp"
 #include "macro/gfx/RayTracing.hpp"
 #include "macro/gfx/Xpbd.hpp"
@@ -1667,6 +1668,41 @@ void TestAntialias() {
 
 /// GPU particles: 3 frames of 200 spawns under gravity (semi-implicit Euler: y = -g dt^2 (1 + 2) after two steps),
 /// then drawn as additive quads around the origin.
+/// Froxel fog: uniform density and an even phase have a closed form along every column: T = exp(-sigma d),
+/// in-scattered = (sun + sky) (1 - T).
+void TestFog() {
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        FogSettings fog;
+        fog.enabled = true, fog.density = 0.05f, fog.heightFalloff = 0.0f, fog.albedo = {1, 1, 1, 1}, fog.anisotropy = 0.0f, fog.maxDistance = 100;
+        fog.gridX = 8, fog.gridY = 4, fog.gridZ = 16;
+        FroxelView v;
+        v.viewProjection = Mat4::Perspective(1.2f, 2.0f, 0.1f, 200.0f), v.camera = {0, 0, 0};
+        v.toSun = {0, 1, 0}, v.sun = {2, 2, 2}, v.sky = {0.5f, 0.5f, 0.5f};
+        FrameBuilder& f = r.BeginFrame();
+        const StorageBuffer b = BuildFroxels(f, "fog test", fog, v);
+        const StorageBuffer list[] = {b};
+        const std::uint32_t cells = 8 * 4 * 17;
+        const Image dump = f.Kernel("dump", {}, list, {cells, 1, Format::RGBA32F}, [](KernelContext& k) { return k.Load(0, IMul(ToInt(k.Pixel().x() - 0.5f), Bits(4))); });
+        const ReadbackId a = f.Readback(dump);
+        f.Present(dump);
+        r.EndFrame();
+        ImageData words;
+        if (const ImageData* d = r.Read(a)) { words = *d; }
+        float worst = 0;
+        bool ok = words.rgba.size() >= std::size_t(cells) * 4;
+        for (int z = 0; ok && z <= 16; ++z) {
+            for (int cell = 0; cell < 32; ++cell) {
+                const float* c = &words.rgba[(std::size_t(z) * 32 + std::size_t(cell)) * 4];
+                const float d = 100.0f * float(z * z) / 256.0f, t = std::exp(-0.05f * d), sc = 2.5f * (1 - t);
+                worst = std::max({worst, std::fabs(c[3] - t), std::fabs(c[0] - sc) / 2.5f, std::fabs(c[2] - sc) / 2.5f});
+            }
+        }
+        std::printf("fog (%s): worst error %.2e over %u cells\n", r.BackendName().c_str(), worst, cells);
+        CHECK(ok && worst < 1e-3f);
+    }
+}
+
 void TestParticles() {
     for (Backend backend : {Backend::Software, kGpu}) {
         Renderer r(nullptr, CompileOptions{}, backend);
@@ -2278,6 +2314,7 @@ int main() {
     TestLoopWhile();
     TestAntialias();
     TestParticles();
+    TestFog();
     TestXpbd();
     TestRayTracing();
     TestFluid();

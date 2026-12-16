@@ -27,6 +27,7 @@ public:
     void SetAmbient(Color sky, Color ground) override;
     void SetShadows(const ShadowSettings& settings) override;
     void SetAntiAlias(View3D::AntiAlias mode) override;
+    void SetFog(const FogSettings& fog) override;
     void DrawFluid(std::uint64_t id, const FluidSettings& settings, std::span<const Vec3> start, float dt, Color colour) override;
     void DrawInstanced(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) override;
     void DrawParticles(std::uint64_t id, const ParticleSettings& settings, const Mat4& emitter, float dt) override;

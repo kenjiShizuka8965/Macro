@@ -5,6 +5,7 @@
 
 #include "macro/gfx/Antialias.hpp"
 #include "macro/gfx/Fluid.hpp"
+#include "macro/gfx/Fog.hpp"
 #include "macro/gfx/Particles.hpp"
 
 #include <algorithm>
@@ -159,10 +160,13 @@ std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const 
 }
 
 /// The lit fragment program for one pass (textures present in `slot`, -1 = none; shadow map in shadowSlot).
-Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended) {
-    // Every uniform first, in LitUniformValues order (a cached program is fed by index).
+Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended,
+                 int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr) {
+    // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
+    std::array<Expr, 5> fogU{};
+    if (fogBuffer >= 0 && fogUniforms) { for (int i = 0; i < 5; ++i) { fogU[std::size_t(i)] = k.Uniform((*fogUniforms)[std::size_t(i)]); } }
     const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
     const Expr world = k.Varying(0), tangentIn = k.Varying(2), uv = k.Varying(3), vcolour = k.Varying(4), shadowClip = k.Varying(5);
     const Expr baseFactor = k.Varying(6), material = k.Varying(7), emissiveIn = k.Varying(8), extra = k.Varying(9);
@@ -283,6 +287,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     if (slot[4] >= 0) { emissive = emissive * tex(4); }
     colour = colour + emissive;
     if (extended) { colour = colour * Mix(Expr(1.0f), Combine(x3.x(), x3.y(), x3.z(), Expr(1.0f)), transmission); } // volume tint (thick glass)
+    if (fogBuffer >= 0) { colour = gfx::ApplyFroxels(k, fogBuffer, colour, world, uCamera, fogU); } // the fog between it and the camera
     const Expr x = Max(colour, Expr(0.0f)); // ACES fitted (Narkowicz 2015)
     const Expr mapped = Saturate((x * (x * 2.51f + 0.03f)) / (x * (x * 2.43f + 0.59f) + 0.14f));
     // Transmission: what is behind shows through the transmitting share (blended pass; not refracted or tinted yet).
@@ -556,7 +561,25 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         L.colour.push_back(c);
         L.cone.push_back({std::cos(l.innerCone), std::cos(l.outerCone), 0, 0});
     }
-    const std::vector<std::array<float, 4>> litUniforms = LitUniformValues(L);
+    std::vector<std::array<float, 4>> litUniforms = LitUniformValues(L);
+    // Volumetric fog: the froxel grid for this view, read by every lit pass (sun = the shadow-casting directional light)
+    gfx::StorageBuffer froxels{};
+    std::vector<std::array<float, 4>> fogUniforms;
+    if (view.fog.enabled) {
+        gfx::FroxelView fv;
+        fv.viewProjection = view.projection * view.view, fv.camera = view.cameraPosition;
+        fv.sky = {L.sky[0], L.sky[1], L.sky[2]};
+        for (std::size_t li = 0; li < L.pos.size(); ++li) {
+            if (L.pos[li][3] >= 0.5f) { continue; } // directional only
+            fv.toSun = {-L.dir[li][0], -L.dir[li][1], -L.dir[li][2]}, fv.sun = {L.colour[li][0], L.colour[li][1], L.colour[li][2]};
+            if (L.colour[li][3] > 0.5f) { break; } // the sun (casts the shadow) wins
+        }
+        if (shadowMap.IsValid()) { fv.shadowMap = shadowMap, fv.shadowViewProjection = view.shadowViewProjection, fv.shadowBias = view.shadowDepthBias * 2.0f; }
+        froxels = gfx::BuildFroxels(f, "3D fog " + std::to_string(view.target.value), view.fog, fv);
+        const auto fu = gfx::FroxelUniforms(view.fog, fv.viewProjection);
+        fogUniforms.assign(fu.begin(), fu.end());
+        litUniforms.insert(litUniforms.end(), fu.begin(), fu.end());
+    }
     // 3. Lit passes: runs of draws with the same textures and pipeline state (draws are already in order: opaque
     //    front to back, then blended back to front).
     Image colour{};
@@ -588,17 +611,21 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         gfx::MeshPass p;
         p.vertexFloats = kVertexFloats, p.instanceFloats = kRecordFloats;
         p.vertex = &LitVertex(key.extended, key.instanced), p.varyings = key.extended ? kVaryingsExtended : kVaryings;
-        if (key.instanced) { p.buffers = instanceBuffers; }
+        std::vector<gfx::StorageBuffer> passBuffers;
+        if (key.instanced) { passBuffers.assign(std::begin(instanceBuffers), std::end(instanceBuffers)); }
+        const int fogBuffer = view.fog.enabled ? int(passBuffers.size()) : -1;
+        if (view.fog.enabled) { passBuffers.push_back(froxels); }
+        p.buffers = passBuffers;
         // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
         // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
-        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask, key.extended);
+        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask, key.extended) + (fogBuffer >= 0 ? "F" + std::to_string(fogBuffer) : "");
         auto program = m_litPrograms.find(programKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
             auto g = std::make_unique<gfx::KernelGraph>();
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, fogBuffer, &fogUniforms);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(programKey, std::move(g)).first;

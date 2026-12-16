@@ -173,6 +173,7 @@ add_library(macro_gfx STATIC
     lib/gfx/src/CrtSignal.cpp
     lib/gfx/src/Antialias.cpp
     lib/gfx/src/Particles.cpp
+    lib/gfx/src/Fog.cpp
     lib/gfx/src/Xpbd.cpp
     lib/gfx/src/RayTracing.cpp
     lib/gfx/src/Fluid.cpp

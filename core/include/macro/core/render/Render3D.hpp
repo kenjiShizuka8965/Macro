@@ -93,6 +93,8 @@ public:
     }
     /// Anti-aliasing of the following views (renderers without post AA ignore it).
     virtual void SetAntiAlias(View3D::AntiAlias mode) { (void)mode; }
+    /// Volumetric height fog (FogSettings.hpp); renderers without it ignore it.
+    virtual void SetFog(const FogSettings& fog) { (void)fog; }
     /// GPU particles in this view: emitter `id` (any number, kept between frames: its particles live on) at `emitter`,
     /// stepped by `dt` once per frame however many views draw it. Renderers without GPU particles draw nothing.
     virtual void DrawParticles(std::uint64_t id, const ParticleSettings& settings, const Mat4& emitter, float dt) { (void)id, (void)settings, (void)emitter, (void)dt; }

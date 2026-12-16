@@ -39,6 +39,8 @@ using namespace macro;
 
 namespace {
 
+bool g_startFog = false; // --fog: start with the volumetric fog on (H toggles)
+
 class ViewerModule final : public IModule {
 public:
     ViewerModule(std::string file, int animation, bool shadows, float yaw, float pitch)
@@ -148,6 +150,10 @@ private:
             if (m_input->WasKeyPressed(Key::X)) { m_particles = !m_particles; }
             if (m_input->WasKeyPressed(Key::B)) { m_cloth = !m_cloth; }
             if (!m_animDemo && m_input->WasKeyPressed(Key::J)) { m_liquid = !m_liquid; }
+            if (m_input->WasKeyPressed(Key::H)) { // H: volumetric height fog (gfx)
+                m_fog = !m_fog;
+                if (ctx.log) { ctx.log->Info("Viewer", "fog: {}", m_fog ? "on" : "off"); }
+            }
             if (m_input->WasKeyPressed(Key::A)) { // anti-aliasing (gfx): SMAA -> FXAA -> off
                 m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
                 if (ctx.log) { ctx.log->Info("Viewer", "anti-aliasing: {}", m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off"); }
@@ -193,6 +199,13 @@ private:
             shadows.distance = shadowDistance;
             m_r3->SetShadows(shadows);
             m_r3->SetAntiAlias(m_aa);
+            if (m_fog) { // scaled to the model: thick near the ground, thin above
+                FogSettings fog;
+                const float size = std::max((bounds.max - bounds.min).Length(), 1e-3f);
+                fog.enabled = true, fog.density = 2.0f / (size * 4.0f), fog.heightFalloff = 3.0f / size, fog.baseHeight = bounds.min.y;
+                fog.maxDistance = m_distance * 4.0f;
+                m_r3->SetFog(fog);
+            }
             m_r3->AddLight(Light3D::Sun({-0.5f, -1.0f, -0.35f}, Color::FromHex(0xFFF4E0FF), 2.5f, m_shadows));
             if (model) { model->Draw(*m_r3, m_animDemo ? world * m_animWorld : world); }
             if (m_cloth) { // B: a cloth sheet held at two corners above the model, falling onto its bounding sphere
@@ -519,6 +532,7 @@ private:
     float m_radius = 1, m_distance = 3, m_floor = 0, m_time = 0;
     bool m_framed = false, m_paused = false, m_shadows = true;
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
+    bool m_fog = g_startFog;
     bool m_particles = false, m_cloth = false, m_liquid = false, m_liquidStarted = false;
     XpbdBody m_clothBody;
     float m_dt = 0.0f;
@@ -544,6 +558,7 @@ int main(int argc, char** argv) {
         const std::string_view a = argv[i];
         if (a == "--animation" && i + 1 < argc) { animation = std::atoi(argv[++i]); }
         else if (a == "--no-shadows") { shadows = false; }
+        else if (a == "--fog") { g_startFog = true; }
         else if (a == "--vr") { vr = 1; }
         else if (a == "--vr-sim") { vr = 2; }
         else if (a == "--anim") { animDemo = true; }
