@@ -19,7 +19,7 @@ template <typename Fn> void ForEachCopy(const Draw3D& d, const View3D& view, Fn&
 }
 
 // Vertex stage shared by the lit and depth-only programs: optional skinning (4 joints per vertex, joint matrices
-// as 3 rows each so 64 joints fit WebGL 2's minimum uniform space).
+// as 3 rows each so 64 joints fit WebGL 2's minimum uniform space; more (up to 256): a 768 x 1 RGBA32F texture).
 constexpr const char* kVertex = R"(
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
@@ -33,7 +33,8 @@ uniform mat4 uViewProjection;
 uniform mat4 uShadowMatrix;
 uniform vec4 uShadowParams;  // w: normal offset in metres (fragment shader: enabled, texel, depth bias)
 uniform vec4 uJoints[192];
-uniform int uSkinned;
+uniform int uSkinned;          // 0 none, 1 uJoints, 2 uJointTexture
+uniform highp sampler2D uJointTexture;
 out vec3 vWorld;
 out vec3 vNormal;
 out vec4 vTangent;
@@ -42,6 +43,10 @@ out vec4 vColor;
 out vec4 vShadow;
 mat4 Joint(float index) {
     int i = int(index) * 3;
+    if (uSkinned == 2) {
+        return transpose(mat4(texelFetch(uJointTexture, ivec2(i, 0), 0), texelFetch(uJointTexture, ivec2(i + 1, 0), 0),
+                              texelFetch(uJointTexture, ivec2(i + 2, 0), 0), vec4(0.0, 0.0, 0.0, 1.0)));
+    }
     return transpose(mat4(uJoints[i], uJoints[i + 1], uJoints[i + 2], vec4(0.0, 0.0, 0.0, 1.0)));
 }
 void main() {
@@ -240,6 +245,7 @@ GLScene3D::Program GLScene3D::Link(const std::string& vertex, const std::string&
         p.samplers[i] = loc(samplers[i]);
         if (p.samplers[i] >= 0) { Uniform1i(p.samplers[i], i); }
     }
+    if (const GLint j = loc("uJointTexture"); j >= 0) { Uniform1i(j, 6); }
     UseProgram(0);
     return p;
 }
@@ -277,9 +283,9 @@ void GLScene3D::Shutdown() {
     m_splats.Shutdown();
     m_lit = m_depth = m_splatProgram = {};
     if (m_shadowFbo) { DeleteFramebuffers(1, &m_shadowFbo); }
-    const GLuint textures[3] = {m_shadowTexture, m_white, m_flatNormal};
-    DeleteTextures(3, textures);
-    m_shadowFbo = m_shadowTexture = m_white = m_flatNormal = 0;
+    const GLuint textures[4] = {m_shadowTexture, m_white, m_flatNormal, m_jointTexture};
+    DeleteTextures(m_jointTexture ? 4 : 3, textures);
+    m_shadowFbo = m_shadowTexture = m_white = m_flatNormal = m_jointTexture = 0;
     m_shadowSize = 0;
 }
 
@@ -373,19 +379,33 @@ void GLScene3D::DrawMesh(const Program& p, const Draw3D& d, const View3D& view, 
     const auto it = m_meshes.find(d.mesh.value);
     if (it == m_meshes.end()) { return; }
     UniformMatrix4fv(p.model, 1, 0, d.world.Data());
-    Uniform1i(p.skinned, d.jointCount > 0 ? 1 : 0);
+    const bool big = d.jointCount > 64;
+    Uniform1i(p.skinned, d.jointCount > 0 ? (big ? 2 : 1) : 0);
     if (d.jointCount > 0) {
         // Rows 0-2 of each joint matrix (the last row is 0 0 0 1).
-        float rows[64 * 12];
+        float rows[256 * 12];
         const std::uint32_t available = d.firstJoint < view.joints.size() ? std::uint32_t(view.joints.size() - d.firstJoint) : 0u;
-        const std::uint32_t n = std::min<std::uint32_t>({d.jointCount, 64u, available});
+        const std::uint32_t n = std::min<std::uint32_t>({d.jointCount, 256u, available});
         for (std::uint32_t j = 0; j < n; ++j) {
             const Mat4& m = view.joints[d.firstJoint + j];
             for (int r = 0; r < 3; ++r) {
                 for (int c = 0; c < 4; ++c) { rows[j * 12 + std::uint32_t(r) * 4 + std::uint32_t(c)] = m.m[c][r]; }
             }
         }
-        Uniform4fv(p.joints, GLsizei(n * 3), rows);
+        if (!big) { Uniform4fv(p.joints, GLsizei(n * 3), rows); }
+        else { // through the joint texture (unit 6)
+            ActiveTexture(TEXTURE0 + 6);
+            if (!m_jointTexture) {
+                GenTextures(1, &m_jointTexture);
+                BindTexture(TEXTURE_2D, m_jointTexture);
+                TexImage2D(TEXTURE_2D, 0, static_cast<GLint>(RGBA32F), 768, 1, 0, RGBA, FLOAT, nullptr);
+                TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, static_cast<GLint>(NEAREST));
+                TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, static_cast<GLint>(NEAREST));
+            }
+            BindTexture(TEXTURE_2D, m_jointTexture);
+            TexSubImage2D(TEXTURE_2D, 0, 0, 0, GLsizei(n * 3), 1, RGBA, FLOAT, rows);
+            ActiveTexture(TEXTURE0);
+        }
     }
     if (shading) {
         const Material3D& m = d.material;

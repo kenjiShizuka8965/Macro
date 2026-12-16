@@ -57,6 +57,7 @@ inline constexpr GLenum TEXTURE_2D = 0x0DE1, RGBA = 0x1908, RED = 0x1903, R8 = 0
     X(void, DeleteTextures, GLsizei, const GLuint*)                                                   \
     X(void, BindTexture, GLenum, GLuint)                                                              \
     X(void, TexImage2D, GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*)   \
+    X(void, TexSubImage2D, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*) \
     X(void, TexParameteri, GLenum, GLenum, GLint)                                                     \
     X(void, PixelStorei, GLenum, GLint)                                                               \
     X(void, ReadPixels, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*)                        \

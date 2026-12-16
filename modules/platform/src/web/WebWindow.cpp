@@ -39,6 +39,7 @@ MACRO_GL_IMPORT(glGenTextures) void web_glGenTextures(GLsizei, GLuint*);
 MACRO_GL_IMPORT(glDeleteTextures) void web_glDeleteTextures(GLsizei, const GLuint*);
 MACRO_GL_IMPORT(glBindTexture) void web_glBindTexture(GLenum, GLuint);
 MACRO_GL_IMPORT(glTexImage2D) void web_glTexImage2D(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
+MACRO_GL_IMPORT(glTexSubImage2D) void web_glTexSubImage2D(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*);
 MACRO_GL_IMPORT(glTexParameteri) void web_glTexParameteri(GLenum, GLenum, GLint);
 MACRO_GL_IMPORT(glPixelStorei) void web_glPixelStorei(GLenum, GLint);
 MACRO_GL_IMPORT(glActiveTexture) void web_glActiveTexture(GLenum);
@@ -108,7 +109,7 @@ const ProcEntry kProcs[] = {
     {"glGetString", reinterpret_cast<IGraphicsContext::ProcAddress>(&WebGetString)},
     MACRO_PROC(glViewport), MACRO_PROC(glScissor), MACRO_PROC(glReadPixels), MACRO_PROC(glClearColor), MACRO_PROC(glClear), MACRO_PROC(glEnable), MACRO_PROC(glDisable),
     MACRO_PROC(glBlendFunc), MACRO_PROC(glGetError), MACRO_PROC(glGenTextures), MACRO_PROC(glDeleteTextures),
-    MACRO_PROC(glBindTexture), MACRO_PROC(glTexImage2D), MACRO_PROC(glTexParameteri), MACRO_PROC(glPixelStorei),
+    MACRO_PROC(glBindTexture), MACRO_PROC(glTexImage2D), MACRO_PROC(glTexSubImage2D), MACRO_PROC(glTexParameteri), MACRO_PROC(glPixelStorei),
     MACRO_PROC(glActiveTexture), MACRO_PROC(glCreateShader), MACRO_PROC(glShaderSource), MACRO_PROC(glCompileShader),
     MACRO_PROC(glGetShaderiv), MACRO_PROC(glGetShaderInfoLog), MACRO_PROC(glDeleteShader), MACRO_PROC(glCreateProgram),
     MACRO_PROC(glAttachShader), MACRO_PROC(glBindAttribLocation), MACRO_PROC(glLinkProgram), MACRO_PROC(glGetProgramiv),

@@ -56,8 +56,8 @@ void DrawNodes(const Model3D& model, IRenderer3D& renderer, const Mat4& world, c
             const std::vector<int>* palette = std::size_t(node.mesh) < model.jointPalettes.size() && k < model.jointPalettes[std::size_t(node.mesh)].size()
                                                   ? &model.jointPalettes[std::size_t(node.mesh)][k] : nullptr;
             if (palette && !palette->empty() && !joints.empty()) { // this primitive's joints only (any skin size)
-                static thread_local std::vector<Mat4> used;
-                used.clear();
+                std::vector<Mat4> used; // (no thread_local: wasm)
+                used.reserve(palette->size());
                 for (int j : *palette) { used.push_back(std::size_t(j) < joints.size() ? joints[std::size_t(j)] : Mat4::Identity()); }
                 renderer.Draw(prims[k], material, nodeWorld, used);
                 continue;

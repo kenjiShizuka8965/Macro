@@ -59,6 +59,7 @@ private:
     GLSplats m_splats;
     std::unordered_map<std::uint32_t, Mesh> m_meshes;
     GLuint m_shadowFbo = 0, m_shadowTexture = 0, m_white = 0, m_flatNormal = 0;
+    GLuint m_jointTexture = 0; ///< > 64 joints in a draw (RGBA32F, 3 texels per joint)
     int m_shadowSize = 0;
     std::uint32_t m_drawCalls = 0;
 };

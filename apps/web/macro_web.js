@@ -142,6 +142,11 @@ const MacroWeb = (() => {
       }
       gl.texImage2D(target, level, internal, w, h, border, format, type, data);
     },
+    glTexSubImage2D: (target, level, x, y, w, h, format, type, ptr) => {
+      const channels = format === 0x1903 /* RED */ ? 1 : 4;
+      const data = type === 0x1406 ? new Float32Array(memory.buffer, ptr, w * h * channels) : u8().subarray(ptr, ptr + w * h * channels);
+      gl.texSubImage2D(target, level, x, y, w, h, format, type, data);
+    },
     glTexParameteri: (t, p, v) => gl.texParameteri(t, p, v),
     glPixelStorei: (p, v) => gl.pixelStorei(p, v),
     glActiveTexture: (t) => gl.activeTexture(t),
