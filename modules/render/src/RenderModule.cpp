@@ -94,6 +94,23 @@ public:
         return MakeTexture(image->width, image->height, image->rgba.data(), false);
     }
 
+    // Background loading: the image is decoded on the loader thread, only the GPU upload waits for the main thread.
+    std::shared_ptr<void> Decode(const ByteBuffer& bytes, const Uri& uri) override {
+        const IMediaCodecs* codecs = m_services.Get<IMediaCodecs>();
+        if (!codecs) { return nullptr; } // (Load reports it)
+        std::string error;
+        auto image = codecs->DecodeImage(bytes, &error);
+        if (!image) {
+            if (m_log) { m_log->Warn("Render", "{}: {}", uri.ToString(), error); }
+            return nullptr;
+        }
+        return std::make_shared<ImageRgba8>(std::move(*image));
+    }
+    std::shared_ptr<void> Finish(std::shared_ptr<void> decoded, const Uri&) override {
+        const auto* image = static_cast<const ImageRgba8*>(decoded.get());
+        return MakeTexture(image->width, image->height, image->rgba.data(), false);
+    }
+
     std::shared_ptr<void> CreateFallback(const Uri&) override {
         constexpr int kSize = 64, kCell = 8;
         std::vector<std::uint32_t> pixels(kSize * kSize);

@@ -76,9 +76,19 @@ public:
     std::string_view DebugName() const override { return "ModelLoader"; }
     std::vector<std::string> Extensions() const override { return {"gltf", "glb"}; }
 
-    std::shared_ptr<void> Load(const ByteBuffer& bytes, const Uri& uri) override {
+    // Background loading: the glTF (and its buffers) is parsed on the loader thread; GPU meshes and textures are made in
+    // Finish on the main thread.
+    std::shared_ptr<void> Decode(const ByteBuffer& bytes, const Uri& uri) override {
+        auto model = std::make_shared<gltf::Model>();
+        if (!Parse(bytes, uri, *model)) { return nullptr; }
+        return model;
+    }
+    std::shared_ptr<void> Finish(std::shared_ptr<void> decoded, const Uri& uri) override {
+        return Build(std::move(*static_cast<gltf::Model*>(decoded.get())), uri);
+    }
+
+    bool Parse(const ByteBuffer& bytes, const Uri& uri, gltf::Model& model) {
         const std::string folder = uri.Path().substr(0, uri.Path().find_last_of('/') + 1); // npos + 1 = 0
-        gltf::Model model;
         std::string error;
         const bool ok = gltf::Load(bytes, [&](std::string_view rel) -> std::optional<ByteBuffer> {
             if (!m_files) { return std::nullopt; }
@@ -86,10 +96,10 @@ public:
             if (!path) { return std::nullopt; }
             return m_files->ReadBytes(Uri(uri.Scheme() + "://" + *path));
         }, model, &error);
-        if (!ok) {
-            if (m_log) { m_log->Error("Models", "{}: {}", uri.ToString(), error); }
-            return nullptr;
-        }
+        if (!ok && m_log) { m_log->Error("Models", "{}: {}", uri.ToString(), error); }
+        return ok;
+    }
+    std::shared_ptr<void> Build(gltf::Model model, const Uri& uri) {
         if (m_log) {
             for (const std::string& w : model.warnings) { m_log->Warn("Models", "{}: {}", uri.ToString(), w); }
             if (!m_renderer.Supported()) { m_log->Warn("Models", "{}: this renderer has no 3D yet (the model loads but won't draw)", uri.ToString()); }
@@ -98,6 +108,13 @@ public:
         if (!codecs && m_log && !model.images.empty()) { m_log->Warn("Models", "{}: no IMediaCodecs service: textures skipped (add the media module)", uri.ToString()); }
         return CreateModel3D(m_renderer, codecs, std::move(model), m_options);
     }
+
+    std::shared_ptr<void> Load(const ByteBuffer& bytes, const Uri& uri) override {
+        gltf::Model parsed;
+        if (!Parse(bytes, uri, parsed)) { return nullptr; }
+        return Build(std::move(parsed), uri);
+    }
+
     std::shared_ptr<void> CreateFallback(const Uri&) override { return CreateFallbackModel3D(m_renderer); }
 
 private:
