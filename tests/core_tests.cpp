@@ -25,6 +25,7 @@
 #include "macro/core/Localisation.hpp"
 #include "macro/core/Subtitles.hpp"
 #include "macro/core/Json.hpp"
+#include "macro/core/Dialogue.hpp"
 #include "macro/core/Gltf.hpp"
 #include "macro/core/mods/IModSystem.hpp"        // (interfaces for later systems: compiled here so they stay valid)
 #include "macro/core/online/IOnlineService.hpp"
@@ -348,6 +349,74 @@ static void TestGltfDraco() {
     bad.replace(bad.find("base64,") + 30, 12, "AAAAAAAAAAAA");
     gltf::Model m2;
     CHECK(!gltf::Load({reinterpret_cast<const std::byte*>(bad.data()), bad.size()}, [](std::string_view) { return std::optional<ByteBuffer>(); }, m2, &error));
+}
+
+static void TestDialogue() {
+    const char* script = R"(title: Start
+tags: intro
+---
+<<declare $name = "traveller">>
+Ada: Hello, {$name}! #line:greet
+// a comment
+Narration without a speaker.
+<<set $coins to 2 + 3 * 2>>
+<<if $coins > 8>>
+    Ada: Rich!
+<<elseif $coins == 9>>
+    Ada: Never.
+<<else>>
+    Ada: You have {$coins} coins.
+<<endif>>
+-> Buy a map <<if $coins >= 5>> #shop
+    <<set $coins to $coins - 5>>
+    <<show map "big map">>
+-> Buy a castle <<if $coins >= 100>>
+    Ada: Ha.
+-> Leave
+    <<jump End>>
+Ada: Left with {$coins}.
+===
+title: End
+---
+Ada: Goodbye{visited("Start") ? "" : "?"}
+===
+)";
+    DialogueRunner d;
+    const bool loaded = d.Load(script, "test.yarn");
+    CHECK(!loaded); // (?: is not Yarn: the error is reported with file and line)
+    CHECK(!d.Errors().empty() && d.Errors()[0].find("test.yarn:") == 0);
+    DialogueRunner r;
+    std::string fixed = script;
+    const std::string bad = R"({visited("Start") ? "" : "?"})";
+    fixed.replace(fixed.find(bad), bad.size(), R"(, visits {visited_count("Start")})");
+    CHECK(r.Load(fixed, "test.yarn"));
+    for (const auto& e : r.Errors()) { std::printf("  dialogue error: %s\n", e.c_str()); }
+    CHECK(r.Start("Start"));
+    DialogueEvent e = r.Next();
+    CHECK(e.kind == DialogueEvent::Kind::Line && e.speaker == "Ada" && e.text == "Hello, traveller!" && e.tags.size() == 1 && e.tags[0] == "line:greet");
+    e = r.Next();
+    CHECK(e.kind == DialogueEvent::Kind::Line && e.speaker.empty() && e.text == "Narration without a speaker.");
+    e = r.Next();
+    CHECK(e.kind == DialogueEvent::Kind::Line && e.text == "You have 8 coins.");
+    e = r.Next();
+    CHECK(e.kind == DialogueEvent::Kind::Options && e.options.size() == 3 && e.options[0].available && !e.options[1].available && e.options[0].tags.size() == 1);
+    CHECK(!r.Choose(1)); // unavailable
+    CHECK(r.Choose(0));
+    e = r.Next();
+    CHECK(e.kind == DialogueEvent::Kind::Command && e.command == "show" && e.arguments.size() == 2 && e.arguments[1] == "big map");
+    e = r.Next();
+    CHECK(e.kind == DialogueEvent::Kind::Line && e.text == "Left with 3.");
+    e = r.Next();
+    CHECK(e.kind == DialogueEvent::Kind::End && !r.Running());
+    // The other path: Leave jumps to End.
+    CHECK(r.Start("Start"));
+    for (int i = 0; i < 3; ++i) { r.Next(); }
+    e = r.Next();
+    CHECK(e.kind == DialogueEvent::Kind::Options && r.Choose(2));
+    e = r.Next();
+    CHECK(e.kind == DialogueEvent::Kind::Line && e.text == "Goodbye, visits 2");
+    CHECK(r.Next().kind == DialogueEvent::Kind::End && r.VisitCount("End") == 1);
+    std::printf("dialogue: ok (%zu nodes)\n", r.Nodes().size());
 }
 
 static void TestGltf() {
@@ -1232,6 +1301,7 @@ int main() {
     TestGltf();
     TestGltfExtensions();
     TestGltfMeshopt();
+    TestDialogue();
     TestGltfDraco();
     TestTas();
     TestLinkPath();

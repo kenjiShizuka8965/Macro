@@ -62,6 +62,7 @@ add_library(macro_core STATIC
     core/src/Json.cpp
     core/src/Gltf.cpp
     core/src/GltfDraco.cpp
+    core/src/Dialogue.cpp
     vendor/draco/src/draco/attributes/attribute_octahedron_transform.cc
     vendor/draco/src/draco/attributes/attribute_quantization_transform.cc
     vendor/draco/src/draco/attributes/attribute_transform.cc
