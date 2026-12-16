@@ -378,6 +378,7 @@ target_link_libraries(macro_input PUBLIC macro_core)
 add_library(macro_net STATIC
     modules/net/src/loopback/LoopbackTransport.cpp
     modules/net/src/EcsReplicator.cpp
+    modules/net/src/NetSession.cpp
     modules/net/src/enet/EnetTransport.cpp
     vendor/enet/callbacks.c vendor/enet/compress.c vendor/enet/host.c vendor/enet/list.c
     vendor/enet/packet.c vendor/enet/peer.c vendor/enet/protocol.c)

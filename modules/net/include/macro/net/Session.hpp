@@ -1,5 +1,6 @@
 #pragma once
-// Networking, layer 2: who is in the game and who decides. DESIGNED INTERFACE - not implemented yet.
+// Networking, layer 2: who is in the game and who decides. NetSession implements client-server (16 Dec); peer-to-peer
+// rollback is designed below and comes next.
 //
 // Two topologies over the same transport:
 //  * Centralised (client-server): one authority - a dedicated server or a player's "listen server" -
@@ -60,23 +61,47 @@ public:
     virtual std::uint32_t ConfirmedTick() const = 0;
 };
 
-// ---- Planned backend (declared for the design; not implemented yet) -------------------------------
-/// Both topologies over any INetTransport: client-server (authority + snapshots) or P2P (inputs + rollback).
+// ---- Backend: client-server over any INetTransport (P2P rollback: next) ------------------------------------------
+class IReplicator;
+struct PlayerInputFrame;
+/// Client-server: the authority (dedicated or listen server) admits players (Hello -> Welcome + roster), clients send
+/// their inputs each tick (unreliable channel, the last few ticks repeated against loss), the authority sends
+/// snapshots from its IReplicator. Call Poll() every frame; the game calls SendInput (client) / SendSnapshots
+/// (authority) at its tick rate. Received inputs land in the replicator (InputsForTick on the authority).
 class NetSession final : public ISession {
 public:
-    explicit NetSession(INetTransport& transport);
+    NetSession(INetTransport& transport, IReplicator* replicator = nullptr);
+    ~NetSession() override;
     bool Host(const SessionDesc& desc) override;
     bool Join(const SessionDesc& desc) override;
     void Leave() override;
-    Role GetRole() const override;
-    std::span<const SessionPlayer> Players() const override;
-    std::uint32_t CurrentTick() const override;
-    std::uint32_t ConfirmedTick() const override;
+    Role GetRole() const override { return m_role; }
+    std::span<const SessionPlayer> Players() const override { return m_players; }
+    std::uint32_t CurrentTick() const override { return m_tick; }
+    std::uint32_t ConfirmedTick() const override { return m_confirmedTick; }
+
+    void SetLocalName(std::string name) { m_name = std::move(name); }
+    /// This machine's player id once welcomed (0xff before).
+    std::uint8_t LocalPlayer() const { return m_localPlayer; }
+    bool Connected() const { return m_role == Role::Server || m_role == Role::ListenServer || m_localPlayer != 0xff; }
+    /// Transport events: joins, leaves, inputs, snapshots. Returns false once the session ended.
+    bool Poll();
+    void SendInput(const PlayerInputFrame& frame);   ///< client: this tick's input for one local player
+    void SendSnapshots(std::uint32_t tick);          ///< authority: one snapshot per client
+    void SetTick(std::uint32_t tick) { m_tick = tick; }
+    std::string EndReason() const { return m_endReason; }
+
 private:
+    void Roster();
     INetTransport* m_transport;
+    IReplicator* m_replicator;
     SessionDesc m_desc;
     Role m_role = Role::Offline;
     std::vector<SessionPlayer> m_players;
+    std::vector<PlayerInputFrame>* m_recentInputs = nullptr; ///< client: the last inputs, resent (owned)
     std::uint32_t m_tick = 0, m_confirmedTick = 0;
+    std::uint8_t m_localPlayer = 0xff;
+    std::string m_name = "player", m_endReason;
+    PeerId m_server{};
 };
 } // namespace macro::net

@@ -1,5 +1,6 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
 #include "macro/net/Replication.hpp"
+#include "macro/net/Session.hpp"
 #include "macro/core/SceneManager.hpp"
 #include "macro/core/audio/Acoustics.hpp"
 #include "macro/core/ThreadBudget.hpp"
@@ -1476,6 +1477,44 @@ void TestEnetTransport() {
 #endif
 }
 
+/// NetSession client-server over the loopback network: join (Hello / Welcome / roster), inputs up (only your own
+/// player's), snapshots down into the client's mirror world.
+void TestNetSession() {
+    using namespace macro::net;
+    struct Body { float x = 0, y = 0; };
+    LoopbackNetwork network;
+    LoopbackTransport serverT(network), clientT(network), cheatT(network);
+    World serverWorld, clientWorld, cheatWorld;
+    EcsReplicator authority(serverWorld, serverT), mirror(clientWorld, clientT), cheatMirror(cheatWorld, cheatT);
+    authority.RegisterComponent(RawCodec<Body>()), mirror.RegisterComponent(RawCodec<Body>()), cheatMirror.RegisterComponent(RawCodec<Body>());
+    NetSession server(serverT, &authority), client(clientT, &mirror), cheat(cheatT, &cheatMirror);
+    SessionDesc desc;
+    desc.port = 7790, desc.seed = 42;
+    CHECK(server.Host(desc));
+    client.SetLocalName("ada"), cheat.SetLocalName("mallory");
+    CHECK(client.Join(desc) && cheat.Join(desc));
+    const Entity car = serverWorld.Create();
+    serverWorld.Add(car, Body{3, 4});
+    authority.Replicate(car, 0);
+    for (int i = 0; i < 50 && (client.LocalPlayer() == 0xff || cheat.LocalPlayer() == 0xff || client.Players().size() < 2); ++i) { server.Poll(), client.Poll(), cheat.Poll(); network.Advance(10.0); }
+    CHECK(client.LocalPlayer() != 0xff && cheat.LocalPlayer() != 0xff && client.LocalPlayer() != cheat.LocalPlayer());
+    CHECK(client.Players().size() == 2 && server.Players().size() == 2);
+    PlayerInputFrame mine{10, client.LocalPlayer(), {{NameId{1}, 0.5f}}}, forged{10, client.LocalPlayer(), {{NameId{1}, -1.0f}}};
+    client.SendInput(mine), cheat.SendInput(forged); // mallory claims ada's player id: dropped
+    for (int i = 0; i < 20; ++i) { server.Poll(), client.Poll(), cheat.Poll(); network.Advance(10.0); }
+    std::vector<PlayerInputFrame> got;
+    CHECK(authority.InputsForTick(10, got) && got.size() == 1 && got[0].actions.size() == 1 && got[0].actions[0].second == 0.5f);
+    server.SendSnapshots(11);
+    for (int i = 0; i < 20; ++i) { server.Poll(), client.Poll(), cheat.Poll(); network.Advance(10.0); }
+    std::size_t mirrored = 0;
+    clientWorld.Each<Body>([&](Entity, Body& b) { mirrored += (b.x == 3 && b.y == 4) ? 1 : 0; });
+    CHECK(mirrored == 1);
+    client.Leave();
+    for (int i = 0; i < 20; ++i) { server.Poll(), cheat.Poll(); network.Advance(10.0); }
+    CHECK(server.Players().size() == 1);
+    std::printf("net session: 2 joined, forged input dropped, snapshot mirrored %zu, 1 left\n", mirrored);
+}
+
 void TestNetReplication() {
     using namespace macro::net;
     struct Body { float x = 0, y = 0, vx = 0, vy = 0; std::uint32_t colour = 0; };
@@ -1552,6 +1591,7 @@ void TestNetReplication() {
 int main() {
     g_failures += RunInterfaceTests();
     TestNetReplication();
+    TestNetSession();
     TestEnetTransport();
     TestSpz();
     TestAudioInput();
