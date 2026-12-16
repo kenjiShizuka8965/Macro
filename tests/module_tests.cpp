@@ -28,6 +28,7 @@
 #include "macro/runtime/Engine.hpp"
 #include "../runtime/src/ThreadCalibrator.hpp"
 #include "macro/core/render/IRenderer2D.hpp"
+#include "macro/physics3d/CharacterController3D.hpp"
 #include "macro/ui/Markup.hpp"
 #include "macro/ui/Ui.hpp"
 #include "macro/core/render/Font.hpp"
@@ -954,6 +955,80 @@ static void TestCssGridMotion() {
         d.SetTime(13), d.Layout({800, 600});
         CHECK(near(d[p].style.background.r, 0.5f) && near(d[p].style.translate.x, 5));
     }
+}
+
+/// Character controller (game-feel layer) on Box3D: landing, walls, step-up limits, steep slopes, coyote time,
+/// variable jump height, moving platforms.
+static void TestCharacterController3D() {
+    auto world = CreateBox3DPhysicsWorld();
+    CHECK(world->Initialize({}));
+    auto box = [&](Vec3 centre, Vec3 half, BodyType type = BodyType::Static, Quat rot = {}) {
+        BodyDesc3D bd;
+        bd.type = type, bd.position = centre, bd.rotation = rot;
+        const BodyId b = world->CreateBody(bd);
+        ShapeDesc3D sd;
+        sd.kind = ShapeKind3D::Box, sd.halfExtents = half;
+        world->AddShape(b, sd);
+        return b;
+    };
+    box({0, -0.5f, 0}, {30, 0.5f, 30});                 // floor, top at 0
+    box({5, 2, 0}, {0.5f, 2, 3});                       // wall at x = 4.5
+    box({0, 0.125f, -6}, {1.5f, 0.125f, 2});            // low step (0.25 high) from z = -4 to -8
+    box({0, 0.3f, 6}, {1.5f, 0.3f, 2});                 // high step (0.6) from z = 4
+    box({-8, 0, 0}, {3, 0.2f, 3}, BodyType::Static, Quat::AxisAngle({0, 0, 1}, -1.0472f)); // 60 degree ramp rising towards -x
+    const BodyId lift = box({10, 0.1f, 10}, {1.5f, 0.1f, 1.5f}, BodyType::Kinematic); // platform, top at 0.2
+    const float dt = 1.0f / 60;
+    auto run = [&](CharacterController3D& c, Vec3 move, float seconds, bool jump = false) {
+        for (int i = 0; i < int(seconds / dt + 0.5f); ++i) {
+            c.Update({move, jump && i == 0, jump}, dt);
+            world->Step(dt);
+        }
+    };
+    CharacterController3D c(*world, {}, {0, 1, 0});
+    run(c, {}, 1.0f);
+    CHECK(c.Grounded() && std::fabs(c.Feet().y) < 0.02f);
+    run(c, {1, 0, 0}, 2.5f); // into the wall
+    std::printf("character: wall stop x %.3f (want 4.2)\n", c.Feet().x);
+    CHECK(std::fabs(c.Feet().x - 4.2f) < 0.03f && c.Grounded());
+    c.Teleport({0, 0, -2}), run(c, {}, 0.3f);
+    run(c, {0, 0, -1}, 1.0f); // onto the low step
+    const float onStep = c.Feet().y;
+    c.Teleport({0, 0, 2}), run(c, {}, 0.3f);
+    run(c, {0, 0, 1}, 1.5f); // the high step blocks
+    std::printf("character: low step y %.3f (want 0.25), high step stop z %.3f y %.3f\n", onStep, c.Feet().z, c.Feet().y);
+    CHECK(std::fabs(onStep - 0.25f) < 0.03f && std::fabs(c.Feet().z - 3.7f) < 0.05f && c.Feet().y < 0.05f);
+    // jump height: held = full, released at once = cut
+    c.Teleport({-1, 0, 0}), run(c, {}, 0.3f);
+    float apex = 0;
+    for (int i = 0; i < 90; ++i) { c.Update({{}, i == 0, true}, dt), world->Step(dt), apex = std::max(apex, c.Feet().y); }
+    float shortApex = 0;
+    for (int i = 0; i < 90; ++i) { c.Update({{}, i == 0, i < 3}, dt), world->Step(dt), shortApex = std::max(shortApex, c.Feet().y); }
+    std::printf("character: jump apex %.2f (want 1.2), released early %.2f\n", apex, shortApex);
+    CHECK(std::fabs(apex - 1.2f) < 0.1f && shortApex < 0.6f * apex && c.Grounded());
+    // coyote time: walk off the high step's far edge (a 0.6 drop: beyond snapping), jump 2 frames after leaving the ground
+    c.Teleport({0, 0.6f, 7}), run(c, {}, 0.2f);
+    int airFrames = 0;
+    bool jumped = false;
+    for (int i = 0; i < 120 && !jumped; ++i) {
+        const bool press = airFrames == 2;
+        c.Update({{0, 0, 1}, press, press}, dt), world->Step(dt);
+        jumped = c.Jumped();
+        if (!c.Grounded()) { ++airFrames; }
+    }
+    CHECK(jumped);
+    // a 60 degree ramp cannot be walked up
+    c.Teleport({-3, 0, 0}), run(c, {}, 0.3f);
+    run(c, {-1, 0, 0}, 2.0f);
+    std::printf("character: steep ramp reached y %.2f x %.2f\n", c.Feet().y, c.Feet().x);
+    CHECK(c.Feet().y < 0.5f);
+    // a moving platform carries the character
+    c.Teleport({10, 0.2f, 10}), run(c, {}, 0.3f);
+    world->SetLinearVelocity(lift, {1, 0, 0});
+    const float x0 = c.Feet().x;
+    run(c, {}, 1.0f);
+    std::printf("character: carried %.2f m (want 1)\n", c.Feet().x - x0);
+    CHECK(std::fabs(c.Feet().x - x0 - 1.0f) < 0.1f && c.Grounded());
+    world->Shutdown();
 }
 
 /// UI: flex layout numbers (as a browser would compute them), cascade, markup, input.
@@ -1901,6 +1976,7 @@ int main() {
     TestCssLayoutText();
     TestCssVisual();
     TestCssGridMotion();
+    TestCharacterController3D();
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

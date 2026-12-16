@@ -194,6 +194,31 @@ public:
         return closest.hit;
     }
 
+    float CastMover(Vec3 origin, const MoverCapsule3D& mover, Vec3 translation, const CollisionFilter& filter) const override {
+        b3QueryFilter f = b3DefaultQueryFilter();
+        f.categoryBits = filter.category, f.maskBits = filter.mask;
+        const b3Capsule capsule{ToB3(mover.a), ToB3(mover.b), mover.radius};
+        return b3World_CastMover(m_world, ToPos(origin), &capsule, ToB3(translation), f, [](b3ShapeId shape, void*) { return !b3Shape_IsSensor(shape); }, nullptr);
+    }
+
+    void CollideMover(Vec3 origin, const MoverCapsule3D& mover, const CollisionFilter& filter, std::vector<MoverPlane3D>& out) const override {
+        b3QueryFilter f = b3DefaultQueryFilter();
+        f.categoryBits = filter.category, f.maskBits = filter.mask;
+        const b3Capsule capsule{ToB3(mover.a), ToB3(mover.b), mover.radius};
+        b3World_CollideMover(m_world, ToPos(origin), &capsule, f,
+                             [](b3ShapeId shape, const b3PlaneResult* planes, int count, void* context) -> bool {
+                                 if (b3Shape_IsSensor(shape)) { return true; }
+                                 auto& list = *static_cast<std::vector<MoverPlane3D>*>(context);
+                                 const BodyId body = FromB3(b3Shape_GetBody(shape));
+                                 for (int i = 0; i < count && list.size() < 64; ++i) {
+                                     MoverPlane3D p;
+                                     p.normal = FromB3(planes[i].plane.normal), p.offset = planes[i].plane.offset, p.body = body;
+                                     list.push_back(p);
+                                 }
+                                 return true;
+                             }, &out);
+    }
+
     std::span<const Moved> MovedBodies() const override { return m_moved; }
     std::span<const ContactPair3D> ContactBegins() const override { return m_begins; }
     std::span<const ContactPair3D> ContactEnds() const override { return m_ends; }

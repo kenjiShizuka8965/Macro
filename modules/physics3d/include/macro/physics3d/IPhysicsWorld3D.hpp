@@ -52,6 +52,19 @@ struct RayHit3D {
     float fraction = 0.0f;
 };
 
+/// A capsule for character movers, relative to an origin (two sphere centres + radius).
+struct MoverCapsule3D { Vec3 a{}, b{0, 1, 0}; float radius = 0.3f; };
+/// A plane the mover touches (CollideMover), relative to the same origin: moving the mover by delta keeps it clear
+/// while dot(normal, delta) >= offset. pushLimit / push / clip are for SolveMoverPlanes.
+struct MoverPlane3D {
+    Vec3 normal{0, 1, 0};
+    float offset = 0;
+    BodyId body{};
+    float pushLimit = 3.0e38f; ///< lower: soft (other characters)
+    float push = 0;            ///< filled by SolveMoverPlanes
+    bool clip = true;          ///< ClipMoverVelocity uses it
+};
+
 struct ContactPair3D {
     Entity a{}, b{};
     BodyId bodyA{}, bodyB{};
@@ -95,6 +108,16 @@ public:
     virtual void ApplyLinearImpulseToCenter(BodyId body, Vec3 impulse) = 0;
 
     virtual std::optional<RayHit3D> RayCast(Vec3 origin, Vec3 translation, const CollisionFilter& filter) const = 0;
+    /// Sweeps a mover capsule (relative to origin) by translation; returns the fraction that is free (1 = no hit).
+    /// Sensors are ignored. Backends without it never hit.
+    virtual float CastMover(Vec3 origin, const MoverCapsule3D& mover, Vec3 translation, const CollisionFilter& filter) const {
+        (void)origin, (void)mover, (void)translation, (void)filter;
+        return 1.0f;
+    }
+    /// The planes of everything the mover capsule touches or overlaps (relative to origin), appended to out.
+    virtual void CollideMover(Vec3 origin, const MoverCapsule3D& mover, const CollisionFilter& filter, std::vector<MoverPlane3D>& out) const {
+        (void)origin, (void)mover, (void)filter, (void)out;
+    }
 
     /// Bodies that moved in the last Step (asleep bodies don't): the module syncs only these to Transform3D.
     struct Moved { BodyId body; Entity entity; Vec3 position; Quat rotation; };
