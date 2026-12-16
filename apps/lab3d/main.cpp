@@ -408,6 +408,11 @@ private:
             const Mat4 world = Mat4::Trs(feet, facing, {s, s, s}) * Mat4::Translation({-model->bounds.Center().x, -model->bounds.min.y, -model->bounds.Center().z});
             gltf::UpdateWorld(mutableModel->data);
             m_springs.Update(mutableModel->data, std::min(m_dt, 1.0f / 30), world);
+            if (m_input->WasKeyPressed(Key::I)) { // toon shading + outline on every material (report E)
+                m_toon = !m_toon;
+                for (Material3D& m : mutableModel->materials) { m.toon.enabled = m_toon, m.toon.outlineWidth = 0.003f / s; }
+                m_log->Info("Lab3D", "toon shading {}", m_toon ? "on" : "off");
+            }
             model->Draw(*m_r3, world);
         } else { // a capsule (sphere + cylinder-ish box)
             const Material3D body = Mat(m_character->Grounded() ? 0xE8C547FF : 0xE87A47FF, 0.0f, 0.4f);
@@ -552,7 +557,7 @@ private:
     bool m_cloth = false, m_liquid = false, m_liquidStarted = false, m_fog = false, m_shadows = true;
     XpbdBody m_clothBody, m_nedoBody;
     std::shared_ptr<const std::vector<float>> m_nedo;
-    bool m_nedoCloth = false;
+    bool m_nedoCloth = false, m_toon = false;
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
     RayTracingSettings m_rt;
     std::vector<VatPart> m_vat;

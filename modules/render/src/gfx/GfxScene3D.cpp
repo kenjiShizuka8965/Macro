@@ -76,10 +76,11 @@ std::pair<Expr, Expr> VatVertex(KernelContext& k) {
 
 /// The lit pass's vertex program (built once per variant). The view's image is drawn as a texture whose row 0 is the
 /// top, so y is flipped here (and the winding with it: the passes cull the other side).
-gfx::KernelGraph BuildLitVertex(bool extended, bool instanced, bool vat = false) {
+gfx::KernelGraph BuildLitVertex(bool extended, bool instanced, bool vat = false, bool hull = false) {
     return gfx::BuildVertexProgram([=](KernelContext& k) {
         const auto animated = vat ? VatVertex(k) : std::pair<Expr, Expr>{};
-        const Expr pos = vat ? animated.first : Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
+        Expr pos = vat ? animated.first : Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
+        if (hull) { pos = pos + Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f) * k.Instance(76); } // toon outline: pushed out along the normal
         const Expr world = ModelMul(k, instanced, pos);
         Expr clip = MulMat(k, 16, world);
         clip = Combine(clip.x(), -clip.y(), clip.z(), clip.w());
@@ -92,9 +93,11 @@ gfx::KernelGraph BuildLitVertex(bool extended, bool instanced, bool vat = false)
         return gfx::VertexOutput{clip, v};
     }, extended ? kVaryingsExtended : kVaryings);
 }
-const gfx::KernelGraph& LitVertex(bool extended = false, bool instanced = false, bool vat = false) {
-    static const gfx::KernelGraph g[6] = {BuildLitVertex(false, false), BuildLitVertex(true, false), BuildLitVertex(false, true), BuildLitVertex(true, true),
-                                          BuildLitVertex(false, true, true), BuildLitVertex(true, true, true)};
+const gfx::KernelGraph& LitVertex(bool extended = false, bool instanced = false, bool vat = false, bool hull = false) {
+    static const gfx::KernelGraph g[8] = {BuildLitVertex(false, false), BuildLitVertex(true, false), BuildLitVertex(false, true), BuildLitVertex(true, true),
+                                          BuildLitVertex(false, true, true), BuildLitVertex(true, true, true), BuildLitVertex(false, false, false, true),
+                                          BuildLitVertex(false, true, false, true)};
+    if (hull) { return g[6 + (instanced ? 1 : 0)]; }
     return g[vat ? 4 + (extended ? 1 : 0) : (extended ? 1 : 0) + (instanced ? 2 : 0)];
 }
 
@@ -144,8 +147,9 @@ struct PassKey {
     bool extended = false; ///< PBR extensions: the longer vertex output and the layered fragment program
     bool instanced = false; ///< DrawInstanced: model matrices from the view's instance buffer
     std::uint64_t vat = 0;  ///< DrawVat: the clip's id (its own buffer)
+    bool toon = false, hull = false; ///< toon ramp shading; toon outline (inverted hull: back faces drawn, pushed out)
     bool operator==(const PassKey& o) const noexcept {
-        if (vat != o.vat) { return false; }
+        if (vat != o.vat || toon != o.toon || hull != o.hull) { return false; }
         for (int i = 0; i < 5; ++i) {
             if (!(textures[i] == o.textures[i])) { return false; }
         }
@@ -156,7 +160,8 @@ struct PassKey {
 PassKey KeyOf(const Material3D& m, gfx::Topology topology = gfx::Topology::Triangles) {
     PassKey k;
     k.topology = topology;
-    k.extended = m.pbr.Any();
+    k.extended = m.pbr.Any() && !m.toon.enabled;
+    k.toon = m.toon.enabled, k.hull = m.toon.hull;
     k.textures[0] = m.baseColorTexture, k.textures[1] = m.metallicRoughnessTexture, k.textures[2] = m.normalTexture;
     k.textures[3] = m.occlusionTexture, k.textures[4] = m.emissiveTexture;
     k.blend = m.alpha == Material3D::Alpha::Blend || m.pbr.transmission > 0.0f, k.doubleSided = m.doubleSided, k.mask = m.alpha == Material3D::Alpha::Mask;
@@ -178,8 +183,8 @@ std::vector<std::array<float, 4>> LitUniformValues(const LightUniforms& L) {
 
 /// What a lit program's shape depends on besides its texture slots: the light count, each light's type and whether
 /// it casts the sun shadow (the values themselves are uniforms).
-std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended) {
-    std::string key = extended ? "X" : "";
+std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon = false) {
+    std::string key = extended ? "X" : toon ? "T" : "";
     for (int s : slot) { key += char('a' + (s + 1)); }
     key += char('a' + (shadowSlot + 1));
     key += blend ? 'B' : 'O';
@@ -193,7 +198,7 @@ std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const 
 /// normal); uniforms: view-projection rows 0-3, (max roughness, fovea, 0, 0).
 struct RtUse { int base = -1; bool shadows = false, reflections = false; const std::vector<std::array<float, 4>>* uniforms = nullptr; };
 
-Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended,
+Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
                  int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
@@ -231,6 +236,8 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     // x1 = sheen colour, specular; x2 = dielectric F0 (ior, specular colour), diffuse transmission; x3 = volume tint.
     const Expr x0 = extended ? k.Varying(10) : Expr(0.0f), x1 = extended ? k.Varying(11) : Expr(0.0f);
     const Expr x2 = extended ? k.Varying(12) : Expr(0.0f), x3 = extended ? k.Varying(13) : Expr(1.0f);
+    // Toon (record 64..76): t0 = shade tint, border; t1 = rim colour, power; t2 = terminator colour, blur.
+    const Expr t0 = toon ? k.Varying(10) : Expr(0.0f), t1 = toon ? k.Varying(11) : Expr(0.0f), t2 = toon ? k.Varying(12) : Expr(0.0f);
     const Expr transmission = extended ? x0.w() * (1.0f - metallic) : Expr(0.0f);
     const Expr diffuseTransmission = extended ? x2.w() * (1.0f - metallic) : Expr(0.0f);
     const Expr albedo = base * (1.0f - metallic) * (1.0f - transmission);
@@ -286,6 +293,16 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
                 attenuation = attenuation * t * t * (3.0f - 2.0f * t);
             }
         }
+        if (toon) { // ramp on half-Lambert (the cast shadow pulls it into shade, never to black) + the warm terminator band
+            const bool directional = L.pos[i][3] < 0.5f;
+            const Expr ndl = Dot3(n, l);
+            const Expr ramp = directional ? (ndl * 0.5f + 0.5f) * attenuation : ndl * 0.5f + 0.5f;
+            const Expr t = Saturate((ramp - (t0.w() - t2.w() * 0.5f)) / Max(t2.w(), Expr(1e-3f)));
+            const Expr shade = Mix(Combine(t0.x(), t0.y(), t0.z(), Expr(1.0f)), Expr(1.0f), t);
+            const Expr band = Saturate(1.0f - Abs(ndl) * 4.0f);
+            colour = colour + (albedo * shade + Combine(t2.x(), t2.y(), t2.z(), Expr(0.0f)) * band) * lc * (directional ? Expr(1.0f) : attenuation);
+            continue;
+        }
         const Expr nl = Max(Dot3(n, l), Expr(0.0f));
         const Expr h = Normalize3(l + v);
         const Expr nh = Max(Dot3(n, h), Expr(0.0f)), vh = Max(Dot3(v, h), Expr(0.0f));
@@ -322,7 +339,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     Expr occlusion = Expr(1.0f);
     if (slot[3] >= 0) { occlusion = 1.0f + material.w() * (tex(3).x() - 1.0f); }
     Expr specularAmbient = ambient;
-    if (rt.base >= 0 && rt.reflections) { // a reflection ray where it shows: glossy, and inside the fovea
+    if (rt.base >= 0 && rt.reflections && !toon) { // a reflection ray where it shows: glossy, and inside the fovea
         Expr weight = Saturate(Expr(1.0f) - roughness / rtU[4].x());
         const Expr hp = Combine(world.x(), world.y(), world.z(), Expr(1.0f));
         const Expr clip = Combine(Dot4(rtU[0], hp), Dot4(rtU[1], hp), Dot4(rtU[2], hp), Dot4(rtU[3], hp));
@@ -347,6 +364,9 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     }
     Expr ambientTerm = (albedo * ambient + envSpecular * specularAmbient) * occlusion;
     if (extended) { ambientTerm = (ambientTerm * sheenScale + sheenColour * ambient * occlusion * 0.1f) * (1.0f - ccFresnelV) + ccFresnelV * ambient * occlusion; }
+    if (toon) { // flat ambient (no specular) and a hard rim
+        ambientTerm = albedo * ambient * occlusion + Combine(t1.x(), t1.y(), t1.z(), Expr(0.0f)) * Saturate((Pow(1.0f - nv, Max(t1.w(), Expr(0.5f))) - 0.35f) / 0.1f);
+    }
     colour = colour + ambientTerm;
     Expr emissive = Combine(emissiveIn.x(), emissiveIn.y(), emissiveIn.z(), 0.0f);
     if (slot[4] >= 0) { emissive = emissive * tex(4); }
@@ -519,7 +539,13 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         r[56] = m.emissive.x, r[57] = m.emissive.y, r[58] = m.emissive.z, r[59] = m.unlit || unlitDraw(d) ? 1.0f : 0.0f; // (lines / points: unlit)
         r[60] = m.alphaCutoff, r[61] = m.alpha == Material3D::Alpha::Mask ? 1.0f : 0.0f, r[62] = float(d.firstInstance);
         if (d.vat) { r[63] = 0.0f, r[79] = float(std::min(d.vat->vertexCount, 65535u)) + float(std::min(d.vat->frameCount, 255u)) * 65536.0f; }
-        if (m.pbr.Any()) { // PBR extensions (read by extended passes only)
+        if (m.toon.enabled || m.toon.hull) { // toon values (toon passes read 64..76 instead of the PBR extensions)
+            const ToonShading& t = m.toon;
+            r[64] = t.shadeTint.x, r[65] = t.shadeTint.y, r[66] = t.shadeTint.z, r[67] = t.border;
+            r[68] = t.rimColor.x, r[69] = t.rimColor.y, r[70] = t.rimColor.z, r[71] = t.rimPower;
+            r[72] = t.terminatorColor.x, r[73] = t.terminatorColor.y, r[74] = t.terminatorColor.z, r[75] = t.blur;
+            r[76] = t.outlineWidth;
+        } else if (m.pbr.Any()) { // PBR extensions (read by extended passes only)
             const PbrExtensions& x = m.pbr;
             const float f = (x.ior - 1.0f) / (x.ior + 1.0f);
             r[64] = x.clearcoat, r[65] = x.clearcoatRoughness, r[66] = x.sheenRoughness, r[67] = x.transmission;
@@ -727,16 +753,32 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     //    front to back, then blended back to front).
     Image colour{};
     std::size_t i = 0;
+    // Toon outlines: each outlined draw gets a copy right after it (opaque, so before any blended draw).
+    std::vector<Draw3D> withHulls;
+    const bool anyHull = std::any_of(view.draws.begin(), view.draws.end(), [](const Draw3D& d) { return d.material.toon.enabled && d.material.toon.outlineWidth > 0 && !d.vat; });
+    if (anyHull) {
+        withHulls.reserve(view.draws.size() * 2);
+        for (const Draw3D& d : view.draws) {
+            withHulls.push_back(d);
+            if (!d.material.toon.enabled || d.material.toon.outlineWidth <= 0 || d.vat) { continue; }
+            Draw3D h = d;
+            h.material = Material3D{};
+            h.material.baseColor = d.material.toon.outlineColor, h.material.unlit = true, h.material.castsShadows = false;
+            h.material.toon.hull = true, h.material.toon.outlineWidth = d.material.toon.outlineWidth;
+            withHulls.push_back(h);
+        }
+    }
+    const std::vector<Draw3D>& drawList = anyHull ? withHulls : view.draws;
     const std::string depthName = "3D depth " + std::to_string(view.target.value);
-    while (i < view.draws.size()) {
-        PassKey key = KeyOf(view.draws[i].material, topologyOf(view.draws[i]));
-        key.instanced = view.draws[i].instanceCount > 0, key.vat = view.draws[i].vat ? view.draws[i].vat->id : 0;
-        const VatClip* vatClip = view.draws[i].vat;
+    while (i < drawList.size()) {
+        PassKey key = KeyOf(drawList[i].material, topologyOf(drawList[i]));
+        key.instanced = drawList[i].instanceCount > 0, key.vat = drawList[i].vat ? drawList[i].vat->id : 0;
+        const VatClip* vatClip = drawList[i].vat;
         std::vector<gfx::MeshDraw> draws;
         std::size_t j = i;
-        auto keyAt = [&](std::size_t n) { PassKey kk = KeyOf(view.draws[n].material, topologyOf(view.draws[n])); kk.instanced = view.draws[n].instanceCount > 0, kk.vat = view.draws[n].vat ? view.draws[n].vat->id : 0; return kk; };
-        for (; j < view.draws.size() && keyAt(j) == key; ++j) {
-            const Draw3D& d = view.draws[j];
+        auto keyAt = [&](std::size_t n) { PassKey kk = KeyOf(drawList[n].material, topologyOf(drawList[n])); kk.instanced = drawList[n].instanceCount > 0, kk.vat = drawList[n].vat ? drawList[n].vat->id : 0; return kk; };
+        for (; j < drawList.size() && keyAt(j) == key; ++j) {
+            const Draw3D& d = drawList[j];
             const auto it = m_meshes.find(d.mesh.value);
             if (it == m_meshes.end()) { continue; }
             records.push_back(record(d));
@@ -753,7 +795,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         if (shadowMap.IsValid()) { textures.push_back(shadowMap); }
         gfx::MeshPass p;
         p.vertexFloats = kVertexFloats, p.instanceFloats = kRecordFloats;
-        p.vertex = &LitVertex(key.extended, key.instanced, vatClip != nullptr), p.varyings = key.extended ? kVaryingsExtended : kVaryings;
+        p.vertex = &LitVertex(key.extended || key.toon, key.instanced, vatClip != nullptr, key.hull), p.varyings = key.extended || key.toon ? kVaryingsExtended : kVaryings;
         std::vector<gfx::StorageBuffer> passBuffers;
         if (vatClip) { passBuffers = vatBuffers(*vatClip); }
         else if (key.instanced) { passBuffers.assign(std::begin(instanceBuffers), std::end(instanceBuffers)); }
@@ -764,7 +806,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         p.buffers = passBuffers;
         // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
         // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
-        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask, key.extended) + (fogBuffer >= 0 ? "F" + std::to_string(fogBuffer) : "") +
+        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon) + (fogBuffer >= 0 ? "F" + std::to_string(fogBuffer) : "") +
                                        (passRt.base >= 0 ? "R" + std::to_string(passRt.base) + (passRt.shadows ? "s" : "") + (passRt.reflections ? "r" : "") : "");
         auto program = m_litPrograms.find(programKey);
         if (program == m_litPrograms.end()) {
@@ -772,7 +814,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             auto g = std::make_unique<gfx::KernelGraph>();
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, fogBuffer, &fogUniforms, passRt);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(programKey, std::move(g)).first;
@@ -786,7 +828,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         p.depth = depthName;
         p.clearDepth = !colour.IsValid();
         p.depthWrite = !key.blend;
-        p.cull = key.doubleSided ? gfx::Cull::None : gfx::Cull::Front; // y is flipped: front faces wind clockwise
+        p.cull = key.hull ? gfx::Cull::Back : key.doubleSided ? gfx::Cull::None : gfx::Cull::Front; // y is flipped: front faces wind clockwise
         p.topology = key.topology;
         colour = f.RasterMeshes("3D lit", target, p);
         ++m_passes;

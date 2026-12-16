@@ -36,6 +36,20 @@ struct MeshData {
     Aabb bounds;                        ///< filled by FinishMesh if empty
 };
 
+/// Anime / toon shading (gfx renderer; the GL one draws these materials lit): a two-tone ramp on half-Lambert lighting
+/// instead of PBR (lilToon-style, MIT, docs/research/reports/E_skin_sss.md). Colours are linear multipliers.
+struct ToonShading {
+    bool enabled = false;
+    Vec3 shadeTint{0.82f, 0.64f, 0.66f};      ///< shadow side = albedo * light * tint (warm pink suits skin)
+    float border = 0.5f, blur = 0.04f;         ///< where light turns to shade on half-Lambert (0..1), and how softly
+    Vec3 rimColor{0.10f, 0.09f, 0.09f};        ///< added at grazing angles (0: none)
+    float rimPower = 5.0f;
+    Vec3 terminatorColor{0.20f, 0.05f, 0.03f}; ///< warm band where light meets shade: the faked subsurface glow
+    float outlineWidth = 0.0f;                 ///< metres along the normal; 0 = no outline (inverted hull: one more draw)
+    Color outlineColor{0.18f, 0.11f, 0.11f, 1.0f};
+    bool hull = false;                         ///< (renderer-internal: marks the outline copy of a draw)
+};
+
 struct Material3D {
     enum class Alpha : std::uint8_t { Opaque, Mask, Blend };
     Color baseColor = Color::White();
@@ -51,6 +65,7 @@ struct Material3D {
     /// Clearcoat, sheen, specular / ior, transmission, volume, diffuse transmission (glTF KHR_materials_*):
     /// drawn by the gfx renderer (the GL one ignores them).
     PbrExtensions pbr;
+    ToonShading toon; ///< anime shading; replaces PBR lighting (and the PBR extensions) when enabled
 };
 
 struct Light3D {

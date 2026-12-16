@@ -1122,6 +1122,55 @@ static void TestRayTracedScene() {
     CHECK(shadowed[0] < plain[0] * 0.99 && reflected[1] > mirror[1] + 5.0);
 }
 
+
+/// Toon shading (report E): a sphere lit from the side keeps two tones (shade side = tint, not black), and an
+/// outline (inverted hull) adds a dark ring around it.
+static void TestToonShading() {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakeSphere(1.0f, 48, 24));
+    auto render = [&](bool toon, float outline) {
+        View3D v;
+        v.width = 96, v.height = 96;
+        v.cameraPosition = {0, 0, 4};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}), v.projection = Mat4::Perspective(0.9f, 1.0f, 0.1f, 100.0f);
+        v.lights.push_back(Light3D::Sun({-1.0f, 0.0f, 0.0f}, Color::White(), 2.0f, false)); // from +x: the left half faces away
+        v.antiAlias = View3D::AntiAlias::None;
+        v.clear[0] = v.clear[1] = v.clear[2] = 1.0f; // white background: the outline is the only dark ring
+        Draw3D d;
+        d.mesh = MeshId{1}, d.world = Mat4::Identity();
+        d.material.baseColor = Color{0.9f, 0.8f, 0.7f, 1};
+        d.material.toon.enabled = toon, d.material.toon.outlineWidth = outline;
+        v.draws = {d};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        // Along the middle row: the darkest sphere pixel relative to the brightest; dark pixels (outline) and
+        // non-background pixels.
+        double lo = 1e9, hi = 0;
+        int dark = 0, covered = 0;
+        if (const gfx::ImageData* img2 = r.Read(id)) {
+            for (int y = 0; y < 96; ++y) {
+                for (int x = 0; x < 96; ++x) {
+                    const float* p = &img2->rgba[std::size_t(y * 96 + x) * 4];
+                    const double l = p[0] + p[1] + p[2];
+                    if (l < 2.9) { ++covered; }
+                    if (l < 0.75) { ++dark; }
+                    if (y == 48 && l < 2.9 && x > 20 && x < 76) { lo = std::min(lo, l), hi = std::max(hi, l); }
+                }
+            }
+        }
+        return std::array<double, 4>{lo / std::max(hi, 1e-6), double(dark), double(covered), hi};
+    };
+    const auto pbr = render(false, 0), toon = render(true, 0), outlined = render(true, 0.08f);
+    std::printf("toon: shade/lit %.2f (pbr %.2f); outline adds %d pixels, %d dark\n", toon[0], pbr[0], int(outlined[2] - toon[2]), int(outlined[1]));
+    CHECK(toon[0] > 0.45 && toon[0] > pbr[0] + 0.15);
+    CHECK(outlined[2] > toon[2] + 100 && outlined[1] > toon[1] + 100);
+}
+
 /// UI: flex layout numbers (as a browser would compute them), cascade, markup, input.
 static void TestUi() {
     using namespace macro::ui;
@@ -2070,6 +2119,7 @@ int main() {
     TestCharacterController3D();
     TestVatBake();
     TestRayTracedScene();
+    TestToonShading();
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

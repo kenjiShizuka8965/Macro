@@ -28,6 +28,7 @@ Look around with the right mouse button held (or the arrow keys). Move with WASD
     - Walking, turning and jumping make the skirt, hair, sleeves, ribbons and tail swing and settle.
     - The skirt should not go through the legs.
     - The character has no animations, so it slides in its bind pose. That is expected.
+    - I toggles toon shading on the character: two flat tones (pinkish shade, never black), a warm band where light meets shade, a light rim at the edges, and a thin dark outline about 3 mm wide. The log says "toon shading on". Check the outline has no gaps at the hair and skirt edges and does not flicker (gfx renderer; GL draws it normally).
 
 ## F2 Rendering gallery
 1. The material spheres: metallic increases left to right, roughness increases bottom to top (gold and red).
