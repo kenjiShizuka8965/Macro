@@ -422,6 +422,9 @@ target_compile_definitions(macro_host PRIVATE MACRO_DEFAULT_GAME="${MACRO_DEFAUL
 add_executable(model_viewer apps/model_viewer/main.cpp)
 target_link_libraries(model_viewer PRIVATE macro_runtime macro_platform macro_input macro_media macro_render macro_models macro_vr macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
 
+add_executable(lab3d apps/lab3d/main.cpp)
+target_link_libraries(lab3d PRIVATE macro_runtime macro_platform macro_input macro_media macro_render macro_models macro_physics3d macro_audio macro_spatial_audio macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
+
 add_executable(audio_lab apps/audio_lab/main.cpp)
 target_link_libraries(audio_lab PRIVATE macro_runtime macro_platform macro_input macro_render macro_audio macro_spatial_audio macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
 

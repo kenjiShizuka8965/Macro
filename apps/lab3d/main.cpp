@@ -1,0 +1,568 @@
+// lab3d: manual test scenes for the 3D features (checklist: TESTING.md, "lab3d").
+//   F1  physics sandbox   third-person capsule (CharacterController3D): steps, ramps, a ledge, a moving platform,
+//                         boxes to push; B cloth, J liquid; --character FILE.glb walks a glTF character instead of the
+//                         capsule, its skirt / hair / sleeves swinging (SpringBones)
+//   F2  rendering gallery material spheres, an instanced forest, a VAT crowd (400 swaying figures), sparks;
+//                         H fog, A anti-aliasing, K shadows
+//   F3  audio room        walk through a hall, a corridor and a small room with two sound sources; G ray-traced
+//                         acoustics (occlusion through walls + reverb from the room) on / off, B binaural
+// Camera: right mouse drag (or arrows) to look, WASD to move, Shift faster. Space jumps (physics). R resets.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "macro/audio/AudioComponents.hpp"
+#include "macro/audio/AudioModule.hpp"
+#include "macro/core/Assets.hpp"
+#include "macro/core/Components.hpp"
+#include "macro/core/FileSystem.hpp"
+#include "macro/core/Format.hpp"
+#include "macro/core/Log.hpp"
+#include "macro/core/Scheduler.hpp"
+#include "macro/core/Services.hpp"
+#include "macro/core/SpringBones.hpp"
+#include "macro/core/Utf8Path.hpp"
+#include "macro/core/audio/Acoustics.hpp"
+#include "macro/core/audio/ISpatialAudio.hpp"
+#include "macro/core/input/IInput.hpp"
+#include "macro/core/render/IRenderer2D.hpp"
+#include "macro/core/render/Model3D.hpp"
+#include "macro/core/render/Render3D.hpp"
+#include "macro/input/InputModule.hpp"
+#include "macro/media/MediaModule.hpp"
+#include "macro/models/ModelsModule.hpp"
+#include "macro/physics3d/CharacterController3D.hpp"
+#include "macro/physics3d/IPhysicsWorld3D.hpp"
+#include "macro/platform/PlatformModule.hpp"
+#include "macro/render/RenderModule.hpp"
+#include "macro/runtime/CommandLine.hpp"
+#include "macro/runtime/Engine.hpp"
+#include "macro/spatial_audio/SpatialAudioModule.hpp"
+
+using namespace macro;
+
+namespace {
+
+constexpr int kRate = 48000;
+std::vector<std::byte> Wav(const std::vector<float>& samples) {
+    std::vector<std::byte> out(44 + samples.size() * 2);
+    auto put = [&](std::size_t at, const void* p, std::size_t n) { std::memcpy(out.data() + at, p, n); };
+    const std::uint32_t dataBytes = std::uint32_t(samples.size() * 2), riff = 36 + dataBytes, fmtSize = 16, rate = kRate, byteRate = kRate * 2;
+    const std::uint16_t pcm = 1, channels = 1, align = 2, bits = 16;
+    put(0, "RIFF", 4), put(4, &riff, 4), put(8, "WAVEfmt ", 8), put(16, &fmtSize, 4), put(20, &pcm, 2), put(22, &channels, 2), put(24, &rate, 4);
+    put(28, &byteRate, 4), put(32, &align, 2), put(34, &bits, 2), put(36, "data", 4), put(40, &dataBytes, 4);
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        const auto s = std::int16_t(std::clamp(samples[i], -1.0f, 1.0f) * 32767.0f);
+        put(44 + i * 2, &s, 2);
+    }
+    return out;
+}
+/// 2 s loops: a buzzy machine hum (110 Hz saw + noise) and a bell-like chime pattern.
+std::vector<float> MakeHum() {
+    std::vector<float> s(kRate * 2);
+    std::uint32_t n = 1;
+    float lp = 0;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const float t = float(i) / kRate, saw = 2.0f * (t * 110.0f - std::floor(t * 110.0f)) - 1.0f;
+        n = n * 1664525u + 1013904223u;
+        lp += (float(n >> 8) / float(1u << 24) - 0.5f - lp) * 0.3f;
+        s[i] = 0.35f * saw + 0.25f * std::sin(t * 55.0f * 6.2831853f) + 0.4f * lp;
+    }
+    return s;
+}
+std::vector<float> MakeChime() {
+    std::vector<float> s(kRate * 2, 0.0f);
+    const float notes[4] = {659.3f, 784.0f, 987.8f, 784.0f};
+    for (int k = 0; k < 4; ++k) {
+        for (int i = 0; i < kRate / 2; ++i) {
+            const float t = float(i) / kRate, env = std::exp(-t * 6.0f);
+            s[std::size_t(k * kRate / 2 + i)] = 0.5f * env * (std::sin(t * notes[k] * 6.2831853f) + 0.3f * std::sin(t * notes[k] * 2.0f * 6.2831853f));
+        }
+    }
+    return s;
+}
+
+/// A tube "figure" (8 x 8 vertices, three stacked bones) swaying left and right: the VAT crowd's source animation.
+gltf::Model SwayingFigure() {
+    gltf::Model m;
+    m.nodes.resize(4);
+    m.nodes[0].mesh = 0, m.nodes[0].skin = 0;
+    m.nodes[1].name = "b0", m.nodes[1].children = {2};
+    m.nodes[2].name = "b1", m.nodes[2].parent = 1, m.nodes[2].translation = {0, 0.6f, 0}, m.nodes[2].children = {3};
+    m.nodes[3].name = "b2", m.nodes[3].parent = 2, m.nodes[3].translation = {0, 0.6f, 0};
+    gltf::Primitive p;
+    const int rings = 8, around = 8;
+    for (int r = 0; r < rings; ++r) {
+        const float y = 1.6f * float(r) / float(rings - 1), radius = 0.18f * (1.0f - 0.4f * y / 1.6f) + (r == rings - 1 ? -0.1f : 0.0f);
+        for (int a = 0; a < around; ++a) {
+            const float ang = 6.2831853f * float(a) / around;
+            p.positions.push_back({std::cos(ang) * radius, y, std::sin(ang) * radius});
+            p.normals.push_back({std::cos(ang), 0, std::sin(ang)});
+            const float f = y / 0.6f;
+            const int j0 = std::min(int(f), 2), j1 = std::min(j0 + 1, 2);
+            const float w1 = j0 == j1 ? 0.0f : f - float(j0);
+            p.joints.push_back({std::uint16_t(j0), std::uint16_t(j1), 0, 0});
+            p.weights.push_back({1.0f - w1, w1, 0, 0});
+        }
+    }
+    for (int r = 0; r + 1 < rings; ++r) {
+        for (int a = 0; a < around; ++a) {
+            const std::uint32_t i0 = std::uint32_t(r * around + a), i1 = std::uint32_t(r * around + (a + 1) % around);
+            p.indices.insert(p.indices.end(), {i0, i0 + around, i1, i1, i0 + around, i1 + around});
+        }
+    }
+    m.meshes.push_back({"figure", {p}, {}, {}});
+    m.skins.push_back({"skin", {1, 2, 3}, {Mat4::Identity(), Mat4::Translation({0, -0.6f, 0}), Mat4::Translation({0, -1.2f, 0})}, -1});
+    gltf::Animation a;
+    const Quat l = Quat::AxisAngle({0, 0, 1}, 0.35f), c{}, r = Quat::AxisAngle({0, 0, 1}, -0.35f);
+    a.samplers.push_back({{0.0f, 0.5f, 1.0f}, {l.x, l.y, l.z, l.w, r.x, r.y, r.z, r.w, l.x, l.y, l.z, l.w}, 4, gltf::AnimationSampler::Interpolation::Linear});
+    a.samplers.push_back({{0.0f, 0.5f, 1.0f}, {c.x, c.y, c.z, c.w, l.x, l.y, l.z, l.w, c.x, c.y, c.z, c.w}, 4, gltf::AnimationSampler::Interpolation::Linear});
+    a.channels.push_back({2, 0, gltf::AnimationChannel::Path::Rotation, -1});
+    a.channels.push_back({3, 1, gltf::AnimationChannel::Path::Rotation, -1});
+    a.duration = 1.0f;
+    m.animations.push_back(a);
+    return m;
+}
+
+Material3D Mat(std::uint32_t hex, float metallic = 0.0f, float roughness = 0.6f) {
+    Material3D m;
+    m.baseColor = Color::FromHex(hex), m.metallic = metallic, m.roughness = roughness;
+    return m;
+}
+
+class LabModule final : public IModule {
+public:
+    LabModule(int scene, std::string character) : m_scene(scene), m_characterFile(std::move(character)) {}
+    std::string_view Name() const override { return "Lab3D"; }
+
+    bool Initialize(EngineContext& ctx) override {
+        m_r2 = ctx.services->Get<IRenderer2D>(), m_r3 = ctx.services->Get<IRenderer3D>(), m_input = ctx.services->Get<IInput>();
+        m_spatial = ctx.services->Get<ISpatialAudio>();
+        if (!m_r2 || !m_r3) { return false; }
+        m_log = ctx.log;
+        m_box = m_r3->CreateMesh(MakeBox({1, 1, 1}));
+        m_sphere = m_r3->CreateMesh(MakeSphere(0.5f, 32, 16));
+        m_plane = m_r3->CreateMesh(MakePlane({1, 1}, {1, 1}));
+        // physics world (stepped here at 60 Hz)
+        m_world = CreateBox3DPhysicsWorld();
+        m_world->Initialize({});
+        BuildPhysics();
+        // the VAT crowd
+        m_vat = BakeVat(SwayingFigure(), 0, 30.0f);
+        for (VatPart& part : m_vat) { m_vatMeshes.push_back(m_r3->CreateMesh(part.mesh)); }
+        // the character (optional)
+        if (!m_characterFile.empty()) {
+            const auto path = PathFromUtf8(m_characterFile);
+            ctx.files->Mount("char", std::make_unique<DirectoryMount>(path.parent_path().empty() ? "." : Utf8FromPath(path.parent_path())));
+            m_model = ctx.assets->Load<Model3D>("char://" + Utf8FromPath(path.filename()));
+        }
+        // audio room
+        if (m_spatial) {
+            ctx.files->Mount("lab", std::make_unique<MemoryMount>());
+            auto write = [&](const char* uri, const std::vector<float>& pcm) { const auto b = Wav(pcm); ctx.files->Write(Uri(uri), b.data(), b.size()); };
+            write("lab://hum.wav", MakeHum()), write("lab://chime.wav", MakeChime());
+            m_humClip = ctx.assets->Load<SoundClip>("lab://hum.wav"), m_chimeClip = ctx.assets->Load<SoundClip>("lab://chime.wav");
+            BuildAudioRoom();
+        }
+        m_assets = ctx.assets;
+        EngineContext c = ctx;
+        ctx.scheduler->Add("Lab3D.Update", Phase::Update, [this, c](World& w, const FrameTime& t) { Update(c, w, std::min(t.unscaledDeltaTime, 0.1f)); }, ctx.owner, 0);
+        ctx.scheduler->Add("Lab3D.Draw", Phase::Render, [this](World&, const FrameTime&) { Draw(); }, ctx.owner, 0);
+        SetScene(*ctx.world, m_scene);
+        return true;
+    }
+    void Shutdown(EngineContext&) override {
+        if (m_world) { m_world->Shutdown(); }
+    }
+
+private:
+    struct Prop { BodyId body; Vec3 size; Material3D material; bool sphere = false; };
+    struct Wall { Vec3 centre, size; Material3D material; };
+
+    BodyId AddBox(Vec3 centre, Vec3 size, BodyType type, const Material3D& m, Quat rot = {}) {
+        BodyDesc3D bd;
+        bd.type = type, bd.position = centre, bd.rotation = rot;
+        const BodyId b = m_world->CreateBody(bd);
+        ShapeDesc3D sd;
+        sd.kind = ShapeKind3D::Box, sd.halfExtents = size * 0.5f, sd.density = 300.0f;
+        m_world->AddShape(b, sd);
+        m_props.push_back({b, size, m});
+        return b;
+    }
+
+    void BuildPhysics() {
+        AddBox({0, -0.5f, 0}, {60, 1, 60}, BodyType::Static, Mat(0x3E4A3DFF));
+        // steps: 0.2 (climb), 0.35 (climb, the limit), 0.6 (blocks)
+        AddBox({4, 0.1f, -4}, {2, 0.2f, 2}, BodyType::Static, Mat(0x7A8C99FF));
+        AddBox({6, 0.175f, -4}, {2, 0.35f, 2}, BodyType::Static, Mat(0x8FA3B3FF));
+        AddBox({8, 0.3f, -4}, {2, 0.6f, 2}, BodyType::Static, Mat(0xA9BCCCFF));
+        // ramps: 25 degrees (walkable) and 60 degrees (slides you off)
+        AddBox({-5, 0.6f, -6}, {6, 0.2f, 3}, BodyType::Static, Mat(0x6E8B5AFF), Quat::AxisAngle({0, 0, 1}, 0.436f));
+        AddBox({-5, 1.2f, 2}, {3, 0.2f, 3}, BodyType::Static, Mat(0xB0574BFF), Quat::AxisAngle({0, 0, 1}, 1.047f));
+        // a 1.5 m ledge (coyote time: jump just after walking off) and a wall
+        AddBox({0, 0.75f, 8}, {4, 1.5f, 4}, BodyType::Static, Mat(0x9C8A6EFF));
+        AddBox({12, 1.5f, 0}, {0.5f, 3, 10}, BodyType::Static, Mat(0x5B5F66FF));
+        // pushable crates (a stack) and a moving platform
+        for (int y = 0; y < 3; ++y) {
+            for (int x = 0; x < 3 - y; ++x) { AddBox({-2.0f + float(x) * 0.62f + float(y) * 0.31f, 0.3f + float(y) * 0.6f, -10}, {0.6f, 0.6f, 0.6f}, BodyType::Dynamic, Mat(0xC88A3AFF)); }
+        }
+        m_platform = AddBox({4, 0.15f, 6}, {2.5f, 0.3f, 2.5f}, BodyType::Kinematic, Mat(0x3A7BC8FF));
+        CharacterDesc3D d;
+        m_character = std::make_unique<CharacterController3D>(*m_world, d, Vec3{0, 0.5f, 0});
+    }
+
+    void BuildAudioRoom() {
+        // A 14 x 4 x 10 m hall (x -7..7, z -10..0), a 2 m wide corridor going +z from its middle (z 0..10), and a small
+        // 4 x 3 x 4 m room at the end (z 10..14) - walls 0.3 m thick, a doorway into each.
+        const Material3D wall = Mat(0xB8B2A6FF), floor = Mat(0x55504AFF);
+        auto add = [&](Vec3 lo, Vec3 hi, const Material3D& m) { m_walls.push_back({(lo + hi) * 0.5f, hi - lo, m}); };
+        add({-7, -0.3f, -10}, {7, 0, 0}, floor), add({-1, -0.3f, 0}, {1, 0, 10}, floor), add({-2, -0.3f, 10}, {2, 0, 14}, floor);
+        add({-7, 4, -10}, {7, 4.3f, 0}, wall), add({-1, 3, 0}, {1, 3.3f, 10}, wall), add({-2, 3, 10}, {2, 3.3f, 14}, wall);
+        add({-7.3f, 0, -10}, {-7, 4, 0}, wall), add({7, 0, -10}, {7.3f, 4, 0}, wall), add({-7, 0, -10.3f}, {7, 4, -10}, wall);
+        add({-7, 0, 0}, {-1, 4, 0.3f}, wall), add({1, 0, 0}, {7, 4, 0.3f}, wall), add({-1, 3, 0}, {1, 4, 0.3f}, wall); // hall's front wall + doorway
+        add({-1.3f, 0, 0.3f}, {-1, 3, 10}, wall), add({1, 0, 0.3f}, {1.3f, 3, 10}, wall);                              // corridor sides
+        add({-2, 0, 10}, {-1, 3, 10.3f}, wall), add({1, 0, 10}, {2, 3, 10.3f}, wall);                                    // small room's doorway wall
+        add({-2.3f, 0, 10}, {-2, 3, 14}, wall), add({2, 0, 10}, {2.3f, 3, 14}, wall), add({-2, 0, 14}, {2, 3, 14.3f}, wall);
+        const auto concrete = m_acoustics.AddMaterial({0.02f, 0.01f});
+        for (const Wall& w : m_walls) {
+            const Vec3 lo = w.centre - w.size * 0.5f, hi = w.centre + w.size * 0.5f;
+            std::vector<Vec3> p;
+            for (int i = 0; i < 8; ++i) { p.push_back({i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z}); }
+            const std::vector<std::uint32_t> idx{0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5};
+            m_acoustics.AddMesh(p, idx, concrete);
+        }
+        m_acoustics.Build();
+    }
+
+    void SetScene(World& w, int scene) {
+        m_scene = scene;
+        m_yaw = 0, m_pitch = -0.15f;
+        if (scene == 3) { m_eye = {0, 1.7f, -5}; } else if (scene == 2) { m_eye = {0, 2.0f, 9}; }
+        // audio entities only in the audio room
+        for (Entity e : m_audioEntities) { w.Destroy(e); }
+        m_audioEntities.clear();
+        if (m_spatial) {
+            m_spatial->SetAcoustics(scene == 3 && m_acousticsOn ? &m_acoustics : nullptr);
+            if (scene == 3) {
+                m_listener = w.Create();
+                w.Add<Transform3D>(m_listener);
+                SpatialListener l;
+                l.binaural = m_binaural;
+                w.Add<SpatialListener>(m_listener, l);
+                m_audioEntities.push_back(m_listener);
+                auto source = [&](Vec3 at, SoundHandle clip, float volume) {
+                    const Entity e = w.Create();
+                    w.Add<Transform3D>(e, {at, {}, {1, 1, 1}});
+                    AudioEmitter em;
+                    em.clip = clip, em.volume = volume, em.loop = true, em.playing = true;
+                    w.Add<AudioEmitter>(e, em);
+                    SpatialEmitter se;
+                    se.minDistance = 1.0f, se.maxDistance = 30.0f;
+                    w.Add<SpatialEmitter>(e, se);
+                    m_audioEntities.push_back(e);
+                };
+                source({4, 1.2f, -6}, m_humClip, 0.7f);  // a machine in the hall's far corner
+                source({0, 1.5f, 12}, m_chimeClip, 0.8f); // a chime in the small room
+            }
+        }
+    }
+
+    void Update(const EngineContext& ctx, World& w, float dt) {
+        m_dt = dt, m_time += dt;
+        if (!m_input) { return; }
+        if (m_input->WasKeyPressed(Key::F1)) { SetScene(w, 1); }
+        if (m_input->WasKeyPressed(Key::F2)) { SetScene(w, 2); }
+        if (m_input->WasKeyPressed(Key::F3)) { SetScene(w, 3); }
+        // look: right mouse drag or arrows
+        if (m_input->IsMouseDown(MouseButton::Right)) { const Vec2 d = m_input->MouseDelta(); m_yaw -= d.x * 0.005f, m_pitch -= d.y * 0.005f; }
+        m_yaw += (float(m_input->IsKeyDown(Key::Left)) - float(m_input->IsKeyDown(Key::Right))) * dt * 1.8f;
+        m_pitch += (float(m_input->IsKeyDown(Key::Up)) - float(m_input->IsKeyDown(Key::Down))) * dt * 1.2f;
+        m_pitch = std::clamp(m_pitch, -1.4f, 1.4f);
+        const Vec3 forward{-std::sin(m_yaw), 0, -std::cos(m_yaw)}, right{std::cos(m_yaw), 0, -std::sin(m_yaw)};
+        Vec3 wish = forward * (float(m_input->IsKeyDown(Key::W)) - float(m_input->IsKeyDown(Key::S))) + right * (float(m_input->IsKeyDown(Key::D)) - float(m_input->IsKeyDown(Key::A)));
+        if (const float l = wish.Length(); l > 1) { wish = wish * (1 / l); }
+        if (m_scene == 1) {
+            if (m_input->WasKeyPressed(Key::B)) { m_cloth = !m_cloth, m_clothBody = {}; }
+            if (m_input->WasKeyPressed(Key::J)) { m_liquid = !m_liquid, m_liquidStarted = false; }
+            if (m_input->WasKeyPressed(Key::R)) { m_character->Teleport({0, 0.5f, 0}), m_springs.Reset(); }
+            CharacterInput3D in;
+            in.move = wish * (m_input->IsKeyDown(Key::LeftShift) ? 1.0f : 0.6f);
+            in.jumpPressed = m_input->WasKeyPressed(Key::Space), in.jumpHeld = m_input->IsKeyDown(Key::Space);
+            // fixed 60 Hz steps
+            m_accumulator += dt;
+            int steps = 0;
+            while (m_accumulator >= 1.0f / 60 && steps < 4) {
+                const float x = 4 + 3 * std::sin(m_time * 0.5f);
+                m_world->SetLinearVelocity(m_platform, {1.5f * std::cos(m_time * 0.5f), 0, 0});
+                (void)x;
+                m_character->Update(in, 1.0f / 60);
+                in.jumpPressed = false;
+                m_world->Step(1.0f / 60);
+                m_accumulator -= 1.0f / 60, ++steps;
+            }
+            if (wish.Length() > 0.1f) { m_facing = std::atan2(-wish.x, -wish.z); }
+        } else {
+            const float speed = m_input->IsKeyDown(Key::LeftShift) ? 8.0f : 3.0f;
+            Vec3 move = wish * (speed * dt);
+            if (m_scene == 3) { // walls stop you (a radius-0.3 point against the wall boxes)
+                const Vec3 next = m_eye + move;
+                for (const Wall& wl : m_walls) {
+                    const Vec3 lo = wl.centre - wl.size * 0.5f - Vec3{0.3f, 0, 0.3f}, hi = wl.centre + wl.size * 0.5f + Vec3{0.3f, 0, 0.3f};
+                    if (next.x > lo.x && next.x < hi.x && next.z > lo.z && next.z < hi.z && m_eye.y > lo.y && m_eye.y < hi.y) { move = {}; break; }
+                }
+            }
+            m_eye = m_eye + move;
+            if (m_scene == 2) {
+                if (m_input->WasKeyPressed(Key::H)) { m_fog = !m_fog; }
+                if (m_input->WasKeyPressed(Key::K)) { m_shadows = !m_shadows; }
+                if (m_input->WasKeyPressed(Key::A) && m_input->IsKeyDown(Key::LeftControl)) {}
+                if (m_input->WasKeyPressed(Key::Num1)) {
+                    m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
+                }
+            }
+            if (m_scene == 3 && m_spatial) {
+                if (m_input->WasKeyPressed(Key::G)) {
+                    m_acousticsOn = !m_acousticsOn;
+                    m_spatial->SetAcoustics(m_acousticsOn ? &m_acoustics : nullptr);
+                }
+                if (m_input->WasKeyPressed(Key::B)) {
+                    m_binaural = !m_binaural;
+                    if (auto* l = w.Get<SpatialListener>(m_listener)) { l->binaural = m_binaural; }
+                }
+                if (auto* t = w.Get<Transform3D>(m_listener)) { t->position = m_eye, t->rotation = Quat::AxisAngle({0, 1, 0}, m_yaw); }
+                m_room = m_acoustics.EstimateRoom(m_eye, 64);
+            }
+        }
+        (void)ctx;
+    }
+
+    void Draw() {
+        const Vec2 window = m_input ? m_input->WindowSize() : Vec2{1280, 720};
+        const int w = std::max(int(window.x), 64), h = std::max(int(window.y), 64);
+        if (!m_target.IsValid() || w != m_tw || h != m_th) {
+            if (m_target.IsValid()) { m_r3->DestroyViewTarget(m_target); }
+            m_target = m_r3->CreateViewTarget(w, h), m_tw = w, m_th = h;
+        }
+        Vec3 eye = m_eye, look{-std::sin(m_yaw) * std::cos(m_pitch), std::sin(m_pitch), -std::cos(m_yaw) * std::cos(m_pitch)};
+        if (m_scene == 1) { // third person behind the character
+            const Vec3 feet = m_character->Feet() + Vec3{0, 1.2f, 0};
+            eye = feet - look * 5.0f;
+            look = feet - eye;
+        }
+        Camera3D camera = Camera3D::LookAt(eye, eye + look, 1.0f);
+        camera.zNear = 0.05f, camera.zFar = 300.0f;
+        m_r3->BeginView(m_target, camera, Color::FromHex(m_scene == 3 ? 0x101114FF : 0x8DB4D8FF));
+        m_r3->SetAmbient(Color::FromHex(0x9FB4CCFF), Color::FromHex(0x3A332CFF));
+        ShadowSettings sh;
+        sh.distance = 40.0f;
+        m_r3->SetShadows(sh);
+        m_r3->SetAntiAlias(m_aa);
+        if (m_scene == 1) { DrawPhysics(); }
+        else if (m_scene == 2) { DrawGallery(); }
+        else { DrawAudioRoom(); }
+        m_r3->EndView();
+        SpriteDraw s;
+        s.texture = m_target, s.space = DrawSpace::Canvas, s.transform.position = {0.5f, 0.5f}, s.size = {1, 1}, s.layer = -30000;
+        m_r2->DrawSprite(s);
+        Hud();
+    }
+
+    void DrawBoxAt(Vec3 c, Vec3 size, const Material3D& m, Quat rot = {}) { m_r3->Draw(m_box, m, Mat4::Trs(c, rot, size)); }
+
+    void DrawPhysics() {
+        m_r3->AddLight(Light3D::Sun({-0.5f, -1.0f, -0.35f}, Color::FromHex(0xFFF4E0FF), 2.5f, true));
+        for (const Prop& p : m_props) { DrawBoxAt(m_world->GetPosition(p.body), p.size, p.material, m_world->GetRotation(p.body)); }
+        const Vec3 feet = m_character->Feet();
+        const Quat facing = Quat::AxisAngle({0, 1, 0}, m_facing);
+        const Model3D* model = m_model.IsValid() && m_assets ? m_assets->Get(m_model) : nullptr;
+        if (model) { // the glTF character, scaled to 1.7 m, its bone chains swinging
+            auto* mutableModel = const_cast<Model3D*>(model); // (the lab owns this asset alone)
+            if (!m_springsReady) { m_springs.Setup(mutableModel->data), m_springsReady = true, m_log->Info("Lab3D", "spring bones: {} bones, {} colliders", m_springs.BoneCount(), m_springs.ColliderCount()); }
+            const float height = std::max(model->bounds.max.y - model->bounds.min.y, 1e-3f), s = 1.7f / height;
+            const Mat4 world = Mat4::Trs(feet, facing, {s, s, s}) * Mat4::Translation({-model->bounds.Center().x, -model->bounds.min.y, -model->bounds.Center().z});
+            gltf::UpdateWorld(mutableModel->data);
+            m_springs.Update(mutableModel->data, std::min(m_dt, 1.0f / 30), world);
+            model->Draw(*m_r3, world);
+        } else { // a capsule (sphere + cylinder-ish box)
+            const Material3D body = Mat(m_character->Grounded() ? 0xE8C547FF : 0xE87A47FF, 0.0f, 0.4f);
+            m_r3->Draw(m_sphere, body, Mat4::Trs(feet + Vec3{0, 0.3f, 0}, {}, {0.6f, 0.6f, 0.6f}));
+            m_r3->Draw(m_sphere, body, Mat4::Trs(feet + Vec3{0, 1.5f, 0}, {}, {0.6f, 0.6f, 0.6f}));
+            DrawBoxAt(feet + Vec3{0, 0.9f, 0}, {0.55f, 1.2f, 0.55f}, body, facing);
+            DrawBoxAt(feet + Vec3{0, 1.55f, 0} + facing.Rotate({0, 0, -0.3f}), {0.15f, 0.1f, 0.15f}, Mat(0x202020FF), facing); // nose: facing
+        }
+        if (m_cloth) { // a sheet pinned at two corners over the crate stack; the character's capsule pushes it
+            if (m_clothBody.positions.empty()) {
+                m_clothBody = XpbdBody::Cloth(24, 24, 0.12f);
+                for (Vec3& p : m_clothBody.positions) { p = p + Vec3{-2.8f, 3.0f, -11.4f}; }
+            }
+            const std::pair<std::uint32_t, Vec3> pins[] = {{0u, m_clothBody.positions[0]}, {23u, m_clothBody.positions[23]}};
+            const XpbdCollider colliders[] = {{XpbdCollider::Shape::Capsule, feet + Vec3{0, 0.3f, 0}, feet + Vec3{0, 1.5f, 0}, 0.35f},
+                                              {XpbdCollider::Shape::Sphere, {-1.4f, 0.9f, -10}, {}, 0.9f}};
+            XpbdSettings cs;
+            cs.groundY = 0.0f;
+            m_r3->DrawSoftBody(2, m_clothBody, cs, pins, colliders, m_dt, Color::FromHex(0x3F7FBFFF));
+        }
+        if (m_liquid) {
+            FluidSettings water;
+            water.radius = 0.08f, water.boxMin = {-10, 0, -10}, water.boxMax = {-6, 3, -6};
+            const std::vector<Vec3> start = m_liquidStarted ? std::vector<Vec3>{} : FluidBlock(water, water.boxMin, water.boxMin + Vec3{1.5f, 2.0f, 4.0f});
+            m_liquidStarted = true;
+            m_r3->DrawFluid(3, water, start, m_dt, Color::FromHex(0x3A8FE0E0));
+            DrawBoxAt({-8, 0.02f, -8}, {4, 0.04f, 4}, Mat(0x2A3440FF));
+        }
+    }
+
+    void DrawGallery() {
+        m_r3->AddLight(Light3D::Sun({-0.4f, -0.8f, -0.45f}, Color::FromHex(0xFFF1DDFF), 3.0f, m_shadows));
+        if (m_fog) {
+            FogSettings fog;
+            fog.enabled = true, fog.density = 0.06f, fog.heightFalloff = 0.35f, fog.maxDistance = 120.0f;
+            m_r3->SetFog(fog);
+        }
+        DrawBoxAt({0, -0.5f, 0}, {200, 1, 200}, Mat(0x4B5A44FF));
+        // material grid: metallic across, roughness down
+        for (int i = 0; i < 6; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                Material3D m = Mat(j < 2 ? 0xD4AF37FF : 0xB03030FF, float(i) / 5.0f, 0.05f + float(j % 2 ? 0.45f : 0.1f) + float(j / 2) * 0.35f);
+                m_r3->Draw(m_sphere, m, Mat4::Trs({-5.0f + float(i) * 2.0f, 0.6f + float(j) * 1.3f, -4}, {}, {1.1f, 1.1f, 1.1f}));
+            }
+        }
+        // instanced forest: 900 trunks + crowns, one draw each
+        if (m_forest.empty()) {
+            std::uint32_t seed = 3;
+            auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1u << 24); };
+            for (int i = 0; i < 900; ++i) {
+                const Vec3 p{-60.0f + rnd() * 120.0f, 0, -80.0f + rnd() * 60.0f};
+                const float s = 0.7f + rnd() * 0.8f;
+                m_forest.push_back(Mat4::Trs(p + Vec3{0, 1.5f * s, 0}, {}, {0.3f * s, 3.0f * s, 0.3f * s}));
+                m_crowns.push_back(Mat4::Trs(p + Vec3{0, 3.5f * s, 0}, Quat::AxisAngle({0, 1, 0}, rnd() * 3.0f), {2.0f * s, 2.2f * s, 2.0f * s}));
+            }
+            std::uint32_t s2 = 9;
+            auto r2 = [&] { s2 = s2 * 1664525u + 1013904223u; return float(s2 >> 8) / float(1u << 24); };
+            for (int i = 0; i < 400; ++i) { // the crowd: 20 x 20, each at its own point of the sway
+                m_crowd.push_back(Mat4::Trs({-12.0f + float(i % 20) * 1.2f + r2() * 0.3f, 0, 4.0f + float(i / 20) * 1.2f + r2() * 0.3f}, Quat::AxisAngle({0, 1, 0}, r2() * 6.28f), {1, 1, 1}));
+                m_crowdTimes.push_back(r2());
+            }
+        }
+        m_r3->DrawInstanced(m_box, Mat(0x6B4A2BFF), m_forest);
+        m_r3->DrawInstanced(m_sphere, Mat(0x2F6B2FFF, 0.0f, 0.8f), m_crowns);
+        std::vector<float> times(m_crowdTimes);
+        for (float& t : times) { t += m_time; }
+        for (std::size_t i = 0; i < m_vat.size(); ++i) { m_r3->DrawVat(m_vatMeshes[i], Mat(0x6A8FD8FF, 0.0f, 0.5f), m_vat[i].clip, m_crowd, times); }
+        ParticleSettings sparks;
+        sparks.maxParticles = 20000, sparks.spawnPerSecond = 5000.0f, sparks.velocity = {0, 6, 0}, sparks.spread = 2.0f;
+        sparks.groundY = 0.0f, sparks.lifetimeMin = 1.5f, sparks.lifetimeMax = 3.0f, sparks.sizeStart = 0.05f, sparks.sizeEnd = 0.01f;
+        m_r3->DrawParticles(1, sparks, Mat4::Translation({8, 0.2f, -2}), m_dt);
+        m_r3->AddLight(Light3D::Point({8, 1.0f, -2}, Color::FromHex(0xFFB347FF), 8.0f, 8.0f));
+    }
+
+    void DrawAudioRoom() {
+        m_r3->AddLight(Light3D::Point({0, 3.5f, -5}, Color::FromHex(0xFFE8C8FF), 25.0f, 20.0f));
+        m_r3->AddLight(Light3D::Point({0, 2.6f, 5}, Color::FromHex(0xC8D8FFFF), 8.0f, 8.0f));
+        m_r3->AddLight(Light3D::Point({0, 2.6f, 12}, Color::FromHex(0xFFD0E0FF), 10.0f, 8.0f));
+        for (const Wall& w : m_walls) { DrawBoxAt(w.centre, w.size, w.material); }
+        Material3D glow = Mat(0xFF8040FF);
+        glow.emissive = {3.0f, 1.2f, 0.4f};
+        m_r3->Draw(m_sphere, glow, Mat4::Trs({4, 1.2f, -6}, {}, {0.5f, 0.5f, 0.5f}));
+        glow.emissive = {0.6f, 1.6f, 3.0f};
+        m_r3->Draw(m_sphere, glow, Mat4::Trs({0, 1.5f, 12}, {}, {0.4f, 0.4f, 0.4f}));
+    }
+
+    void Hud() {
+        auto text = [&](const std::string& s, float y, Color c = Color::White()) { m_r2->DrawText(s, {0.01f, y}, 0.024f, c, 30000, DrawSpace::Canvas); };
+        const Stats3D st = m_r3->LastStats();
+        text(Format("F1 physics  F2 gallery  F3 audio room   |  scene {}   draws {}  tris {}", m_scene, st.drawn, st.triangles), 0.03f, Color{0.8f, 0.9f, 1, 1});
+        if (m_scene == 1) {
+            const Vec3 f = m_character->Feet(), v = m_character->Velocity();
+            text("WASD move (Shift run)  Space jump (hold = higher)  RMB/arrows look  B cloth  J liquid  R reset", 0.065f);
+            text(Format("feet ({:.2f}, {:.2f}, {:.2f})  speed {:.1f} m/s  {}  ground normal y {:.2f}", f.x, f.y, f.z, std::sqrt(v.x * v.x + v.z * v.z),
+                        m_character->Grounded() ? "GROUNDED" : "airborne", m_character->GroundNormal().y), 0.1f);
+            if (m_springsReady) { text(Format("spring bones: {} in chains, {} colliders", m_springs.BoneCount(), m_springs.ColliderCount()), 0.135f); }
+        } else if (m_scene == 2) {
+            text(Format("H fog {}   1 anti-aliasing {}   K shadows {}   (crowd: 400 VAT instances; forest: 1800 instanced)", m_fog ? "on" : "off",
+                        m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off", m_shadows ? "on" : "off"), 0.065f);
+        } else {
+            text(Format("G ray-traced acoustics {}   B binaural {}   (headphones)", m_acousticsOn ? "ON" : "off", m_binaural ? "on" : "off"), 0.065f);
+            text(Format("room at you: enclosure {:.2f}  mean free path {:.1f} m  RT60 {:.2f} s", m_room.enclosure, m_room.meanFreePath, m_room.rt60), 0.1f);
+        }
+    }
+
+    IRenderer2D* m_r2 = nullptr;
+    IRenderer3D* m_r3 = nullptr;
+    IInput* m_input = nullptr;
+    ISpatialAudio* m_spatial = nullptr;
+    AssetManager* m_assets = nullptr;
+    Logger* m_log = nullptr;
+    int m_scene = 1;
+    std::string m_characterFile;
+    TextureId m_target{};
+    int m_tw = 0, m_th = 0;
+    MeshId m_box{}, m_sphere{}, m_plane{};
+    std::unique_ptr<IPhysicsWorld3D> m_world;
+    std::vector<Prop> m_props;
+    BodyId m_platform{};
+    std::unique_ptr<CharacterController3D> m_character;
+    float m_accumulator = 0, m_facing = 0, m_dt = 1.0f / 60, m_time = 0;
+    float m_yaw = 0, m_pitch = -0.15f;
+    Vec3 m_eye{0, 2, 8};
+    bool m_cloth = false, m_liquid = false, m_liquidStarted = false, m_fog = false, m_shadows = true;
+    XpbdBody m_clothBody;
+    View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
+    std::vector<VatPart> m_vat;
+    std::vector<MeshId> m_vatMeshes;
+    std::vector<Mat4> m_forest, m_crowns, m_crowd;
+    std::vector<float> m_crowdTimes;
+    Model3DHandle m_model{};
+    SpringBones m_springs;
+    bool m_springsReady = false;
+    std::vector<Wall> m_walls;
+    dsp::AcousticScene m_acoustics;
+    dsp::AcousticScene::Room m_room{};
+    bool m_acousticsOn = true, m_binaural = true;
+    SoundHandle m_humClip{}, m_chimeClip{};
+    Entity m_listener{};
+    std::vector<Entity> m_audioEntities;
+};
+
+} // namespace
+
+int main(int argc, char** argv) {
+    Utf8Args utf8Args(argc, argv);
+    argc = utf8Args.Count(), argv = utf8Args.Argv();
+    EngineConfig config;
+    config.appName = "Lab3D";
+    int scene = 1;
+    std::string character;
+    std::vector<char*> rest{argv[0]};
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a = argv[i];
+        if (a == "--scene" && i + 1 < argc) {
+            const std::string_view s = argv[++i];
+            scene = s == "gallery" || s == "2" ? 2 : s == "audio" || s == "3" ? 3 : 1;
+        } else if (a == "--character" && i + 1 < argc) { character = argv[++i]; }
+        else { rest.push_back(argv[i]); }
+    }
+    const CommandLineResult cli = ParseCommandLine(int(rest.size()), rest.data(), config);
+    if (cli.action != CommandLineResult::Action::Run) {
+        if (cli.action == CommandLineResult::Action::Error) { std::fprintf(stderr, "lab3d: %s\n", cli.message.c_str()); return 2; }
+        std::fputs("lab3d [--scene physics|gallery|audio] [--character FILE.glb] [engine options]\n\n", stdout);
+        std::fputs(CommandLineHelp("lab3d").c_str(), stdout);
+        return 0;
+    }
+    Engine engine(config);
+    engine.AddModule(std::make_unique<PlatformModule>(CreateDefaultWindow()));
+    engine.AddModule(std::make_unique<InputModule>(CreateDefaultGamepadBackend()));
+    engine.AddModule(std::make_unique<MediaModule>());
+    engine.AddModule(std::make_unique<RenderModule>());
+    engine.AddModule(std::make_unique<ModelsModule>());
+    engine.AddModule(std::make_unique<AudioModule>(CreateDefaultAudioDevice()));
+    engine.AddModule(std::make_unique<SpatialAudioModule>());
+    engine.AddModule(std::make_unique<LabModule>(scene, std::move(character)));
+    if (!engine.Initialize()) { return 1; }
+    engine.Run();
+    return engine.ExitCode();
+}
