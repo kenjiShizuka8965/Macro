@@ -194,8 +194,8 @@ std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const 
 }
 
 /// The lit fragment program for one pass (textures present in `slot`, -1 = none; shadow map in shadowSlot).
-/// Ray tracing in the lit pass: buffers base (BVH nodes), base + 1 (triangles), base + 2 (per triangle: base colour,
-/// normal); uniforms: view-projection rows 0-3, (max roughness, fovea, 0, 0).
+/// Ray tracing in the lit pass: buffers base (BVH nodes), base + 1 (triangles), base + 2 (per triangle: base colour, three vertex normals;
+/// barycentric-interpolated); uniforms: view-projection rows 0-3, (max roughness, fovea, 0, 0).
 struct RtUse { int base = -1; bool shadows = false, reflections = false; const std::vector<std::array<float, 4>>* uniforms = nullptr; };
 
 Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
@@ -349,9 +349,11 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         const Expr r = n * (Dot3(n, v) * 2.0f) - v;
         const Expr origin = Select(weight - 0.001f, world + n * 0.01f, gfx::Combine(1e9f, 1e9f, 1e9f, 0.0f));
         const Expr hit = gfx::RtTrace(k, rt.base, rt.base + 1, origin, r, 200.0f, false, 1024);
-        const Expr at = gfx::IMul(gfx::ToInt(Max(hit.y(), Expr(0.0f))), gfx::Bits(8));
+        const Expr at = gfx::IMul(gfx::ToInt(Max(hit.y(), Expr(0.0f))), gfx::Bits(16));
         const Expr hitColour = k.Load(rt.base + 2, at);
-        Expr hn = Xyz(k.Load(rt.base + 2, gfx::IAdd(at, gfx::Bits(4))));
+        const Expr bu = hit.z(), bv = hit.w();
+        Expr hn = Normalize3(Xyz(k.Load(rt.base + 2, gfx::IAdd(at, gfx::Bits(4)))) * (1.0f - bu - bv) + Xyz(k.Load(rt.base + 2, gfx::IAdd(at, gfx::Bits(8)))) * bu +
+                             Xyz(k.Load(rt.base + 2, gfx::IAdd(at, gfx::Bits(12)))) * bv);
         hn = hn * Select(Dot3(hn, r), Expr(-1.0f), Expr(1.0f)); // facing the ray
         Expr sunLight = Expr(0.0f);
         for (std::size_t i = 0; i < L.pos.size(); ++i) {
@@ -714,8 +716,14 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                         p[k] = item.world.TransformPoint({q[0], q[1], q[2]});
                         positions.push_back(p[k]);
                     }
-                    const Vec3 nrm = Cross(p[1] - p[0], p[2] - p[0]).Normalized();
-                    const float info[8] = {SrgbToLinear(c.r), SrgbToLinear(c.g), SrgbToLinear(c.b), 1.0f, nrm.x, nrm.y, nrm.z, 0.0f};
+                    const Vec3 flat = Cross(p[1] - p[0], p[2] - p[0]).Normalized();
+                    float info[16] = {SrgbToLinear(c.r), SrgbToLinear(c.g), SrgbToLinear(c.b), 1.0f};
+                    for (int k = 0; k < 3; ++k) { // vertex normals: reflections interpolate them (smooth, not faceted)
+                        const float* q = &v[(t * 3 + std::size_t(k)) * kVertexFloats];
+                        Vec3 nk = item.world.TransformDirection({q[3], q[4], q[5]});
+                        nk = nk.Length() > 1e-6f ? nk.Normalized() : flat;
+                        info[4 + k * 4] = nk.x, info[5 + k * 4] = nk.y, info[6 + k * 4] = nk.z, info[7 + k * 4] = 0.0f;
+                    }
                     for (float x : info) { m_rt.info.push_back(std::bit_cast<std::uint32_t>(x)); }
                 }
             }

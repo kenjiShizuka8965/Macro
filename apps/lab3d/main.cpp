@@ -357,7 +357,7 @@ private:
                     if (auto* l = w.Get<SpatialListener>(m_listener)) { l->binaural = m_binaural; }
                 }
                 if (auto* t = w.Get<Transform3D>(m_listener)) { t->position = m_eye, t->rotation = Quat::AxisAngle({0, 1, 0}, m_yaw); }
-                m_room = m_acoustics.EstimateRoom(m_eye, 64);
+                if (m_roomFrames++ % 30 == 0) { m_room = m_acoustics.EstimateRoom(m_eye, 256); } // (HUD only: twice a second)
             }
         }
         (void)ctx;
@@ -560,6 +560,7 @@ private:
     XpbdBody m_clothBody, m_nedoBody;
     std::shared_ptr<const std::vector<float>> m_nedo;
     bool m_nedoCloth = false, m_toon = false;
+    std::uint32_t m_roomFrames = 0;
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
     RayTracingSettings m_rt;
     std::vector<VatPart> m_vat;

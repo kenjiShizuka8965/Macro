@@ -259,7 +259,14 @@ private:
     std::map<std::pair<int, int>, VkPipeline> m_rasterPipelines;
     std::unordered_map<std::uint64_t, VkPipeline> m_programs;
     std::map<std::uint64_t, Target> m_targets;
-    std::map<std::pair<std::string, std::uint64_t>, Target, std::less<>> m_depthTargets; ///< mesh passes' depth buffers, by name and size
+    struct ByNameSize { // (name, size) against a string_view key too: pair's operator< needs equal types (libstdc++, MSVC)
+        using is_transparent = void;
+        template <class A, class B> bool operator()(const A& a, const B& b) const noexcept {
+            const std::string_view an = a.first, bn = b.first;
+            return an < bn || (an == bn && a.second < b.second);
+        }
+    };
+    std::map<std::pair<std::string, std::uint64_t>, Target, ByNameSize> m_depthTargets; ///< mesh passes' depth buffers, by name and size
 
     // Native textures (TextureMode::Filtered): images with mipmaps in set 1 (an array of kNativeTextureSlots sampled
     // images + one trilinear clamp sampler), indexed by HeapTexture::offset. Unused slots hold a 1x1 image.

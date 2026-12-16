@@ -311,7 +311,8 @@ public:
                 case RGFW_mouseScroll: events.Publish(MouseWheelEvent{{e.delta.x, e.delta.y}}); break;
                 case RGFW_mouseMotion: {
                     const Vec2 pos{static_cast<float>(e.mouse.x), height - static_cast<float>(e.mouse.y)};
-                    events.Publish(MouseMoveEvent{pos, pos - m_mouse});
+                    events.Publish(MouseMoveEvent{pos, m_mouseSeen ? pos - m_mouse : Vec2{}});
+                    m_mouseSeen = true;
                     m_mouse = pos;
                     break;
                 }
@@ -488,6 +489,7 @@ private:
     std::unique_ptr<RgfwNativeContext> m_native;
     GraphicsApi m_api = GraphicsApi::OpenGL33;
     Vec2 m_mouse{};
+    bool m_mouseSeen = false; // (the first move reports no delta: the start position is unknown)
     bool m_initialised = false;
 };
 

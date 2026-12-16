@@ -66,11 +66,20 @@ float AcousticScene::Transmission(Vec3 a, Vec3 b) const {
     const float len = d.Length();
     if (len < 1e-5f || m_tris.empty()) { return 1.0f; }
     const Vec3 dir = d * (1.0f / len);
-    float pass = 1.0f;
+    // A solid wall is crossed twice (entry and exit face): an exit within 1 m of an entry of the same material is
+    // the same wall, counted once (a single-face wall counts once too).
+    std::vector<std::pair<float, std::uint32_t>> hits;
     m_bvh.Raycast(a, dir, len, [&](std::uint32_t i, float) {
         float t;
-        if (HitTri(m_tris[i], a, dir, len - 1e-4f, t)) { pass *= m_materials[m_tris[i].material].transmission; }
+        if (HitTri(m_tris[i], a, dir, len - 1e-4f, t)) { hits.push_back({t, m_tris[i].material}); }
     });
+    std::sort(hits.begin(), hits.end());
+    float pass = 1.0f, entry = -1e9f;
+    std::uint32_t wall = ~0u;
+    for (const auto& [t, material] : hits) {
+        if (material == wall && t - entry < 1.0f) { wall = ~0u; continue; } // the exit face
+        pass *= m_materials[material].transmission, wall = material, entry = t;
+    }
     return pass;
 }
 

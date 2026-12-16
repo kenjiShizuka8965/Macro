@@ -532,7 +532,7 @@ bool Engine::RunFrame(double now) {
     ++m_time.frame;
 
     if (m_config.hotReload) {
-        m_hotReloadTimer += frameSeconds;
+        m_hotReloadTimer += m_time.unscaledDeltaTime; // (real time: also polls with --time-scale 0)
         if (m_hotReloadTimer > 0.5) {
             m_hotReloadTimer = 0.0;
             m_game.PollHotReload(m_ctx);

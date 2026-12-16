@@ -35,6 +35,7 @@ include_directories(
     modules/physics3d/include
     modules/input/include
     modules/ui/include
+    modules/net/include
     vendor/stb
     vendor/rgfw
     vendor/miniaudio
@@ -47,7 +48,12 @@ include_directories(
     vendor/openxr/src/loader
     vendor/openxr/src/common
     vendor/openxr/src/jsoncpp/include
-    modules/net/include)
+    modules/net/include
+    vendor/meshoptimizer
+    vendor/draco/src
+    vendor/draco/gen
+    vendor/basisu/transcoder
+    vendor/smaa)
 
 add_library(macro_core STATIC
     core/src/Assets.cpp
@@ -98,7 +104,65 @@ add_library(macro_core STATIC
     core/src/Subtitles.cpp
     core/src/TextEdit.cpp
     core/src/ThreadBudget.cpp
-    core/src/Utf8Path.cpp)
+    core/src/Utf8Path.cpp
+    vendor/meshoptimizer/vertexcodec.cpp
+    vendor/meshoptimizer/indexcodec.cpp
+    vendor/meshoptimizer/vertexfilter.cpp
+    vendor/draco/src/draco/attributes/attribute_octahedron_transform.cc
+    vendor/draco/src/draco/attributes/attribute_quantization_transform.cc
+    vendor/draco/src/draco/attributes/attribute_transform.cc
+    vendor/draco/src/draco/attributes/geometry_attribute.cc
+    vendor/draco/src/draco/attributes/point_attribute.cc
+    vendor/draco/src/draco/compression/attributes/attributes_decoder.cc
+    vendor/draco/src/draco/compression/attributes/kd_tree_attributes_decoder.cc
+    vendor/draco/src/draco/compression/attributes/sequential_attribute_decoder.cc
+    vendor/draco/src/draco/compression/attributes/sequential_attribute_decoders_controller.cc
+    vendor/draco/src/draco/compression/attributes/sequential_integer_attribute_decoder.cc
+    vendor/draco/src/draco/compression/attributes/sequential_normal_attribute_decoder.cc
+    vendor/draco/src/draco/compression/attributes/sequential_quantization_attribute_decoder.cc
+    vendor/draco/src/draco/compression/bit_coders/adaptive_rans_bit_decoder.cc
+    vendor/draco/src/draco/compression/bit_coders/direct_bit_decoder.cc
+    vendor/draco/src/draco/compression/bit_coders/rans_bit_decoder.cc
+    vendor/draco/src/draco/compression/bit_coders/symbol_bit_decoder.cc
+    vendor/draco/src/draco/compression/decode.cc
+    vendor/draco/src/draco/compression/draco_compression_options.cc
+    vendor/draco/src/draco/compression/entropy/symbol_decoding.cc
+    vendor/draco/src/draco/compression/mesh/mesh_decoder.cc
+    vendor/draco/src/draco/compression/mesh/mesh_edgebreaker_decoder.cc
+    vendor/draco/src/draco/compression/mesh/mesh_edgebreaker_decoder_impl.cc
+    vendor/draco/src/draco/compression/mesh/mesh_sequential_decoder.cc
+    vendor/draco/src/draco/compression/pmc/pmc_draco_mesh_decoder.cc
+    vendor/draco/src/draco/compression/pmc/pmc_utils.cc
+    vendor/draco/src/draco/compression/point_cloud/algorithms/dynamic_integer_points_kd_tree_decoder.cc
+    vendor/draco/src/draco/compression/point_cloud/algorithms/float_points_tree_decoder.cc
+    vendor/draco/src/draco/compression/point_cloud/algorithms/integer_points_kd_tree_decoder.cc
+    vendor/draco/src/draco/compression/point_cloud/point_cloud_decoder.cc
+    vendor/draco/src/draco/compression/point_cloud/point_cloud_kd_tree_decoder.cc
+    vendor/draco/src/draco/compression/point_cloud/point_cloud_sequential_decoder.cc
+    vendor/draco/src/draco/core/bit_utils.cc
+    vendor/draco/src/draco/core/data_buffer.cc
+    vendor/draco/src/draco/core/decoder_buffer.cc
+    vendor/draco/src/draco/core/divide.cc
+    vendor/draco/src/draco/core/draco_types.cc
+    vendor/draco/src/draco/core/hash_utils.cc
+    vendor/draco/src/draco/core/options.cc
+    vendor/draco/src/draco/core/quantization_utils.cc
+    vendor/draco/src/draco/core/status.cc
+    vendor/draco/src/draco/mesh/corner_table.cc
+    vendor/draco/src/draco/mesh/mesh.cc
+    vendor/draco/src/draco/mesh/mesh_attribute_corner_table.cc
+    vendor/draco/src/draco/mesh/mesh_features.cc
+    vendor/draco/src/draco/mesh/mesh_misc_functions.cc
+    vendor/draco/src/draco/metadata/geometry_metadata.cc
+    vendor/draco/src/draco/metadata/metadata.cc
+    vendor/draco/src/draco/metadata/metadata_decoder.cc
+    vendor/draco/src/draco/point_cloud/point_cloud.cc)
+
+set_source_files_properties(vendor/draco/src/draco/attributes/attribute_octahedron_transform.cc vendor/draco/src/draco/attributes/attribute_quantization_transform.cc vendor/draco/src/draco/attributes/attribute_transform.cc vendor/draco/src/draco/attributes/geometry_attribute.cc vendor/draco/src/draco/attributes/point_attribute.cc vendor/draco/src/draco/compression/attributes/attributes_decoder.cc vendor/draco/src/draco/compression/attributes/kd_tree_attributes_decoder.cc vendor/draco/src/draco/compression/attributes/sequential_attribute_decoder.cc vendor/draco/src/draco/compression/attributes/sequential_attribute_decoders_controller.cc vendor/draco/src/draco/compression/attributes/sequential_integer_attribute_decoder.cc vendor/draco/src/draco/compression/attributes/sequential_normal_attribute_decoder.cc vendor/draco/src/draco/compression/attributes/sequential_quantization_attribute_decoder.cc vendor/draco/src/draco/compression/bit_coders/adaptive_rans_bit_decoder.cc vendor/draco/src/draco/compression/bit_coders/direct_bit_decoder.cc vendor/draco/src/draco/compression/bit_coders/rans_bit_decoder.cc vendor/draco/src/draco/compression/bit_coders/symbol_bit_decoder.cc vendor/draco/src/draco/compression/decode.cc vendor/draco/src/draco/compression/draco_compression_options.cc vendor/draco/src/draco/compression/entropy/symbol_decoding.cc vendor/draco/src/draco/compression/mesh/mesh_decoder.cc vendor/draco/src/draco/compression/mesh/mesh_edgebreaker_decoder.cc vendor/draco/src/draco/compression/mesh/mesh_edgebreaker_decoder_impl.cc vendor/draco/src/draco/compression/mesh/mesh_sequential_decoder.cc vendor/draco/src/draco/compression/pmc/pmc_draco_mesh_decoder.cc vendor/draco/src/draco/compression/pmc/pmc_utils.cc vendor/draco/src/draco/compression/point_cloud/algorithms/dynamic_integer_points_kd_tree_decoder.cc vendor/draco/src/draco/compression/point_cloud/algorithms/float_points_tree_decoder.cc vendor/draco/src/draco/compression/point_cloud/algorithms/integer_points_kd_tree_decoder.cc vendor/draco/src/draco/compression/point_cloud/point_cloud_decoder.cc vendor/draco/src/draco/compression/point_cloud/point_cloud_kd_tree_decoder.cc vendor/draco/src/draco/compression/point_cloud/point_cloud_sequential_decoder.cc vendor/draco/src/draco/core/bit_utils.cc vendor/draco/src/draco/core/data_buffer.cc vendor/draco/src/draco/core/decoder_buffer.cc vendor/draco/src/draco/core/divide.cc vendor/draco/src/draco/core/draco_types.cc vendor/draco/src/draco/core/hash_utils.cc vendor/draco/src/draco/core/options.cc vendor/draco/src/draco/core/quantization_utils.cc vendor/draco/src/draco/core/status.cc vendor/draco/src/draco/mesh/corner_table.cc vendor/draco/src/draco/mesh/mesh.cc vendor/draco/src/draco/mesh/mesh_attribute_corner_table.cc vendor/draco/src/draco/mesh/mesh_features.cc vendor/draco/src/draco/mesh/mesh_misc_functions.cc vendor/draco/src/draco/metadata/geometry_metadata.cc vendor/draco/src/draco/metadata/metadata.cc vendor/draco/src/draco/metadata/metadata_decoder.cc vendor/draco/src/draco/point_cloud/point_cloud.cc PROPERTIES COMPILE_OPTIONS "-w")
+
+add_library(vendor_basisu STATIC vendor/basisu/transcoder/basisu_transcoder.cpp vendor/basisu/zstd/zstddeclib.c)
+target_compile_definitions(vendor_basisu PRIVATE BASISD_SUPPORT_KTX2_ZSTD=1 BASISD_SUPPORT_PVRTC1=0 BASISD_SUPPORT_PVRTC2=0 BASISD_SUPPORT_ATC=0 BASISD_SUPPORT_FXT1=0)
+target_compile_options(vendor_basisu PRIVATE -w "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_SOURCE_DIR}/modules/media/src/basisu_prefix.h>")
 
 add_library(macro_runtime STATIC
     runtime/src/CommandLine.cpp
@@ -224,6 +288,9 @@ target_link_libraries(macro_models PUBLIC macro_core)
 add_library(macro_media STATIC
     modules/media/src/MediaModule.cpp
     modules/media/src/PlatformCodecs.cpp
+    modules/media/src/Ktx2.cpp
+    modules/media/src/Tiff.cpp
+    modules/media/src/Mp4Demux.cpp
     modules/media/src/stb_media_impl.c)
 target_link_libraries(macro_media PUBLIC macro_core)
 
@@ -327,13 +394,29 @@ add_library(macro_ui STATIC
     modules/ui/src/UiModule.cpp)
 target_link_libraries(macro_ui PUBLIC macro_core)
 
+add_library(macro_net STATIC
+    modules/net/src/loopback/LoopbackTransport.cpp
+    modules/net/src/EcsReplicator.cpp
+    modules/net/src/NetSession.cpp
+    modules/net/src/NetModule.cpp
+    modules/net/src/RollbackSession.cpp
+    modules/net/src/enet/EnetTransport.cpp)
+target_link_libraries(macro_net PUBLIC macro_core)
+
 target_link_libraries(macro_render PUBLIC macro_gfx)
+target_link_libraries(macro_media PUBLIC vendor_basisu macro_audio)  # (audio decoding: the audio module's miniaudio)
+target_sources(macro_net PRIVATE vendor/enet/callbacks.c vendor/enet/compress.c vendor/enet/host.c vendor/enet/list.c vendor/enet/packet.c vendor/enet/peer.c vendor/enet/protocol.c $<IF:$<BOOL:${WIN32}>,vendor/enet/win32.c,vendor/enet/unix.c>)
+target_include_directories(macro_net PRIVATE vendor/enet/include)
+set_source_files_properties(vendor/enet/callbacks.c vendor/enet/compress.c vendor/enet/host.c vendor/enet/list.c vendor/enet/packet.c vendor/enet/peer.c vendor/enet/protocol.c vendor/enet/win32.c vendor/enet/unix.c PROPERTIES COMPILE_OPTIONS "-w" COMPILE_DEFINITIONS "HAS_SOCKLEN_T=1;HAS_POLL=1;HAS_GETADDRINFO=1;HAS_GETNAMEINFO=1;HAS_INET_PTON=1;HAS_INET_NTOP=1;HAS_FCNTL=1;HAS_MSGHDR_FLAGS=1;_GNU_SOURCE")
+if(WIN32)
+  target_link_libraries(macro_net PUBLIC ws2_32 winmm)
+endif()
 # OpenXR loader (vendor C++17, warnings off), as build.zig
 set_source_files_properties(vendor/openxr/src/loader/api_layer_interface.cpp vendor/openxr/src/loader/loader_core.cpp vendor/openxr/src/loader/loader_init_data.cpp vendor/openxr/src/loader/loader_instance.cpp vendor/openxr/src/loader/loader_logger.cpp vendor/openxr/src/loader/loader_logger_recorders.cpp vendor/openxr/src/loader/loader_properties.cpp vendor/openxr/src/loader/manifest_file.cpp vendor/openxr/src/loader/runtime_interface.cpp vendor/openxr/src/loader/xr_generated_loader.cpp vendor/openxr/src/common/filesystem_utils.cpp vendor/openxr/src/common/object_info.cpp vendor/openxr/src/jsoncpp/json_reader.cpp vendor/openxr/src/jsoncpp/json_value.cpp vendor/openxr/src/jsoncpp/json_writer.cpp PROPERTIES COMPILE_OPTIONS "-std=c++17;-w" COMPILE_DEFINITIONS
     "XRLOADER_DISABLE_EXCEPTION_HANDLING;JSON_USE_EXCEPTION=0;XR_CURRENT_API_MAJOR_VERSION=1;XR_CURRENT_API_MINOR_VERSION=1;XR_CURRENT_API_PATCH_VERSION=65;FALLBACK_CONFIG_DIRS=\"/etc/xdg\";FALLBACK_DATA_DIRS=\"/usr/local/share:/usr/share\";SYSCONFDIR=\"/etc\";$<IF:$<BOOL:${WIN32}>,XR_OS_WINDOWS;XR_USE_PLATFORM_WIN32,XR_OS_LINUX>")
 
 add_executable(macro_host apps/host/main.cpp)
-target_link_libraries(macro_host PRIVATE macro_runtime macro_platform macro_input macro_physics macro_audio macro_media macro_render macro_core ${MACRO_SYSTEM_LIBS})
+target_link_libraries(macro_host PRIVATE macro_runtime macro_platform macro_input macro_physics macro_net macro_media macro_audio macro_render macro_core ${MACRO_SYSTEM_LIBS})
 
 set(MACRO_HOST_NAME "macro_host" CACHE STRING "File name of the host executable")
 set(MACRO_DEFAULT_GAME "" CACHE STRING "Game module the host loads when --game is omitted")
@@ -356,6 +439,9 @@ target_link_libraries(gfx_crt_demo PRIVATE macro_gfx macro_platform macro_runtim
 
 add_executable(gfx_raster_bench apps/gfx_demo/raster_bench.cpp)
 target_link_libraries(gfx_raster_bench PRIVATE macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
+
+add_executable(lab3d apps/lab3d/main.cpp)
+target_link_libraries(lab3d PRIVATE macro_runtime macro_platform macro_input macro_media macro_render macro_models macro_physics3d macro_audio macro_spatial_audio macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
 
 add_executable(gltf_info apps/tools/gltf_info.cpp)
 target_link_libraries(gltf_info PRIVATE macro_core ${MACRO_SYSTEM_LIBS})

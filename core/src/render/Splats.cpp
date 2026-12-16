@@ -73,7 +73,7 @@ bool ParsePly(std::span<const std::byte> file, GaussianCloud& out, std::string* 
     }
     const std::size_t body = headerEnd + 11;
     if (count == 0 || stride == 0) { return Fail(error, "PLY without vertices"); }
-    if (count > 50'000'000 || file.size() < body + count * stride) { return Fail(error, "PLY truncated or too large"); }
+    if (count > 50'000'000 || std::uint64_t(file.size()) < std::uint64_t(body) + std::uint64_t(count) * std::uint64_t(stride)) { return Fail(error, "PLY truncated or too large"); }
     auto find = [&](const std::string& name) -> const PlyProperty* {
         for (const PlyProperty& p : props) {
             if (p.name == name) { return &p; }

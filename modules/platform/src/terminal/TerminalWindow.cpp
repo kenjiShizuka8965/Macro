@@ -522,9 +522,13 @@ private:
                     return;
                 }
             }
+            Held* slot = nullptr;
             for (Held& h : m_held) {
-                if (h.key == Key::Unknown) { h = {key, Clock::now(), false}; break; }
+                if (h.key == Key::Unknown) { slot = &h; break; }
+                if (!slot || h.lastSeen < slot->lastSeen) { slot = &h; } // (all taken: reuse the oldest, releasing it)
             }
+            if (slot->key != Key::Unknown) { events.Publish(KeyEvent{slot->key, false, false}); }
+            *slot = {key, Clock::now(), false};
             events.Publish(KeyEvent{key, true, false});
         } else {
             events.Publish(KeyEvent{key, event != 3, event == 2});
@@ -626,7 +630,8 @@ private:
         }
         const Vec2 p{(float(v[1]) - 0.5f) / float(cols) * float(w), float(h) - (float(v[2]) - 0.5f) / float(rows) * float(h)};
         if (p.x != m_mouse.x || p.y != m_mouse.y) {
-            events.Publish(MouseMoveEvent{p, p - m_mouse});
+            events.Publish(MouseMoveEvent{p, m_mouseSeen ? p - m_mouse : Vec2{}});
+            m_mouseSeen = true;
             m_mouse = p;
         }
         const unsigned b = v[0];
@@ -639,6 +644,7 @@ private:
         if ((b & 3) < 3) { events.Publish(MouseButtonEvent{kButtons[b & 3], press, p}); }
     }
     Vec2 m_mouse{};
+    bool m_mouseSeen = false;
 
     std::string m_requested;
     Mode m_mode = Mode::Text;

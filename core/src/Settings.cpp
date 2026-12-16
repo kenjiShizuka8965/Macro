@@ -137,8 +137,8 @@ bool Settings::SetChoices(std::string_view key, std::vector<std::string> choices
     if (!e || e->info.kind != SettingKind::Choice || choices.empty()) { return false; }
     const std::string before = std::string(GetChoice(key));
     // The user's preference by name: the saved choice, or the one remembered while it was missing.
-    std::string preferred = !e->missingChoice.empty() ? e->missingChoice : e->saved ? e->info.choices[std::size_t(*e->saved)] : std::string();
-    const std::string defaultName = e->info.choices[std::size_t(e->info.defaultValue)];
+    std::string preferred = !e->missingChoice.empty() ? e->missingChoice : e->saved && std::size_t(*e->saved) < e->info.choices.size() ? e->info.choices[std::size_t(*e->saved)] : std::string();
+    const std::string defaultName = std::size_t(e->info.defaultValue) < e->info.choices.size() ? e->info.choices[std::size_t(e->info.defaultValue)] : std::string(); // (no options yet)
     e->info.choices = std::move(choices);
     double defaultIndex = 0;
     for (std::size_t i = 0; i < e->info.choices.size(); ++i) {

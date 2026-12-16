@@ -296,6 +296,7 @@ void AudioModule::UpdateEmitters(EngineContext& ctx, World& world, const FrameTi
 
 void AudioModule::Shutdown(EngineContext& ctx) {
     ctx.assets->UnregisterLoader(TypeIdOf<SoundClip>());
+    ctx.assets->UnregisterLoader(TypeIdOf<MusicClip>()); // (holds the device that shuts down below)
     ctx.services->Revoke<IAudioDevice>();
     ctx.services->Revoke<IVoiceMixer>();
     ctx.services->Revoke<IAudioStreams>();

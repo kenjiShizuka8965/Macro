@@ -24,7 +24,8 @@ public:
 
     /// Creates an independent generator (different stream) derived from this one's next output.
     constexpr Random Fork(std::uint64_t streamId) noexcept {
-        const std::uint64_t seed = (static_cast<std::uint64_t>(NextU32()) << 32u) | NextU32();
+        const std::uint64_t high = NextU32(); // (two statements: the same seed on every compiler)
+        const std::uint64_t seed = (high << 32u) | NextU32();
         return Random{seed, streamId};
     }
 
@@ -48,8 +49,9 @@ public:
     /// Uniform integer in [minInclusive, maxInclusive].
     constexpr int Range(int minInclusive, int maxInclusive) noexcept {
         if (maxInclusive <= minInclusive) { return minInclusive; }
-        const auto span = static_cast<std::uint32_t>(maxInclusive - minInclusive) + 1u;
-        return minInclusive + static_cast<int>(NextBounded(span));
+        const auto span = static_cast<std::uint32_t>(static_cast<std::int64_t>(maxInclusive) - minInclusive + 1); // (0 = the full range)
+        if (span == 0u) { return static_cast<int>(NextU32()); }
+        return static_cast<int>(static_cast<std::int64_t>(minInclusive) + static_cast<std::int64_t>(NextBounded(span)));
     }
     /// Uniform float in [0, 1).
     constexpr float NextFloat() noexcept { return static_cast<float>(NextU32() >> 8) * (1.0f / 16777216.0f); }
