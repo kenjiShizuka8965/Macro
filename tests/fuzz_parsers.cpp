@@ -1,5 +1,6 @@
 // Random + mutated inputs through the engine's own text parsers, with libc++ hardening (bounds checks).
 #include <cstdio>
+#include <cstring>
 #include <random>
 #include <string>
 #include "macro/core/FileSystem.hpp"
@@ -13,6 +14,18 @@
 #include "macro/core/anim/AnimGraphFile.hpp"
 #include "macro/core/render/Splats.hpp"
 #include "macro/runtime/CommandLine.hpp"
+#include "macro/core/Dialogue.hpp"
+#include "macro/ui/Markup.hpp"
+#include "macro/ui/Ui.hpp"
+#include "macro/net/INetTransport.hpp"
+#include "macro/net/Rollback.hpp"
+#include "macro/net/Session.hpp"
+#include "Ktx2.hpp"
+#include "Mp4Demux.hpp"
+#include "Tiff.hpp"
+#include "../tests/data/tiff_samples.inc"
+#include "../tests/data/ktx2_samples.inc"
+#include "../tests/data/mp4_sample.inc"
 using namespace macro;
 int main() {
     std::mt19937 rng(42);
@@ -24,7 +37,13 @@ int main() {
         std::string("ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nend_header\n\0\0\x80?\0\0\0@\0\0@@\xff", 147),
         "hello = Hi { $name }!\nsel = { $n ->\n [one] one { NUMBER($n) }\n *[other] { $n } { -brand }\n}\n-brand = X\n",
         std::string("MHRIR1\0\0\x80\xbb\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\x80?\0\0\0\0\0\0\x80?\0\0\0\0", 44),
-        std::string("NGSP\3\0\0\0\1\0\0\0\1\x0c\0\0\0\x10\0\0\x20\0\0\x30\0\xff\x80\x80\x80\xa0\xa0\xa0\0\0\0\xc0\x80\x80\x80\x80\x80\x80\x80\x80\x80", 45)};
+        std::string("NGSP\3\0\0\0\1\0\0\0\1\x0c\0\0\0\x10\0\0\x20\0\0\x30\0\xff\x80\x80\x80\xa0\xa0\xa0\0\0\0\xc0\x80\x80\x80\x80\x80\x80\x80\x80\x80", 45),
+        "title: Start\n---\nAda: Hi {$name}! #tag\n<<set $x to 1 + 2 * (3 % 2)>>\n-> Yes <<if $x > 1>>\n    <<jump End>>\n-> No\n    Bo: {visited(\"End\")}\n<<if not $x or $y == \"s\">>\nZ\n<<elseif $x>>\nW\n<<else>>\n<<wait 1>>\n<<endif>>\n===\ntitle: End\n---\n<<stop>>\n===\n",
+        "<style>@media (min-width: 10px) { .a { color: red } } @keyframes k { from { opacity: 0 } 50% { opacity: .5 } to { opacity: 1 } }"
+        ".a:hover > b, #c .d { display: grid; grid-template-columns: repeat(3, 1fr) minmax(10px, 2fr); grid-column: 1 / -1; box-shadow: 0 1px 2px rgba(0,0,0,.5), 1px 1px red;"
+        " background: linear-gradient(45deg, red 10%, blue) , url(x.png) no-repeat #fff; transition: opacity 1s ease-in, transform 2s; animation: k 1s steps(3) infinite alternate;"
+        " filter: sepia(1) hue-rotate(30deg); transform: scale(1.1) translate(2px, 3px); font: italic bold 12px/1.5 \"A B\", serif; border-radius: 1px 2px / 3px; }</style>"
+        "<div class=\"a\" style=\"white-space: pre-wrap; text-overflow: ellipsis; overflow: hidden; letter-spacing: 1px\"><b>x</b><ul><li>a</li></ul><input value=\"v\"><img src=\"y\"></div>"};
     const char alphabet[] = ":+-.0123456789abcxyzKeyPadAxis/ \n=_\xff\x80{}[],\"";
     auto pool = CreateJobSystem(0);
     gltf::Model animModel; // two bones and one clip for the animation graph parser
@@ -63,6 +82,8 @@ int main() {
             a.params.SetTrigger("t");
             a.Update(0.3f), a.Update(0.3f);
         }
+        { DialogueRunner d; if (d.Load(s) && d.Start("Start")) { for (int i = 0; i < 20; ++i) { const auto e = d.Next(); if (e.kind == DialogueEvent::Kind::Options) { d.Choose(0); } if (e.kind == DialogueEvent::Kind::End) { break; } } } }
+        if (round % 4 == 0) { ui::Document doc; (void)ui::LoadHtml(doc, s); doc.SetTime(0.5); doc.Layout({640, 480}); doc.SetTime(1.5); doc.Layout({640, 480}); }
         Uri u(s);
         (void)u.Scheme(); (void)u.Path();
         std::string args[4] = {"host", s, s, "--size"};
@@ -71,5 +92,86 @@ int main() {
         (void)ParseCommandLine(1 + rng() % 4, argv, c);
         ++iterations;
     }
-    std::printf("fuzz: %ld inputs, no crash\n", iterations);
+    // ---- binary formats and network messages: byte-level mutations of real files / messages
+    using Bytes = std::vector<std::byte>;
+    auto bytesOf = [](const unsigned char* p, std::size_t n) { return Bytes(reinterpret_cast<const std::byte*>(p), reinterpret_cast<const std::byte*>(p) + n); };
+    const Bytes files[] = {bytesOf(kTiff_a_tiff, sizeof kTiff_a_tiff), bytesOf(kTiff_b_tiff, sizeof kTiff_b_tiff), bytesOf(kTiff_c_tiff, sizeof kTiff_c_tiff),
+                           bytesOf(kKtx2Etc1s, sizeof kKtx2Etc1s), bytesOf(kKtx2Uastc, sizeof kKtx2Uastc), bytesOf(kMp4Sample, sizeof kMp4Sample)};
+    auto mutate = [&](Bytes b) {
+        const int edits = 1 + rng() % 8;
+        static const unsigned char interesting[] = {0, 1, 0x7f, 0x80, 0xff, 0xfe, 0x10, 0x40};
+        for (int e = 0; e < edits; ++e) {
+            const std::size_t pos = b.empty() ? 0 : rng() % b.size();
+            switch (rng() % 6) {
+                case 0: if (!b.empty()) { b[pos] = std::byte(rng()); } break;
+                case 1: if (!b.empty()) { b[pos] = std::byte(interesting[rng() % sizeof interesting]); } break;
+                case 2: if (!b.empty()) { b[pos] ^= std::byte(1u << (rng() % 8)); } break;
+                case 3: b.insert(b.begin() + std::ptrdiff_t(pos), std::byte(rng())); break;
+                case 4: if (!b.empty()) { b.erase(b.begin() + std::ptrdiff_t(pos)); } break;
+                default: b.resize(pos); break;
+            }
+        }
+        return b;
+    };
+    long binary = 0;
+    for (int round = 0; round < 60000; ++round) {
+        const std::size_t which = rng() % std::size(files);
+        const Bytes b = mutate(files[which]);
+        std::string err;
+        if (which < 3) { (void)DecodeTiff(b, &err); }
+        else if (which < 5) { if (round % 8 == 0) { (void)DecodeKtx2(b, &err); } } // (transcoding is slower)
+        else { Mp4Track track; (void)DemuxMp4(b, track, err); }
+        ++binary;
+    }
+    // network: a raw client sends mutated messages to a rollback host and a client-server host
+    struct NoGame final : net::IRollbackGame {
+        std::uint64_t x = 0;
+        void SaveState(std::vector<std::byte>& out) override { out.resize(8), std::memcpy(out.data(), &x, 8); }
+        void LoadState(std::span<const std::byte> st) override { if (st.size() == 8) { std::memcpy(&x, st.data(), 8); } }
+        void Advance(std::uint32_t, std::span<const std::byte> in) override { for (std::byte v : in) { x = x * 31 + std::uint64_t(v); } }
+    } game;
+    net::LoopbackNetwork network;
+    net::LoopbackTransport hostT(network), rawT(network), csHostT(network), rawT2(network);
+    auto hello = [](std::uint32_t protocol, bool rollback) {
+        Bytes h{std::byte{1}};
+        for (int i = 0; i < 4; ++i) { h.push_back(std::byte(protocol >> (8 * i))); }
+        if (rollback) { h.push_back(std::byte{2}); }
+        h.push_back(std::byte{1}), h.push_back(std::byte{'f'});
+        return h;
+    };
+    Bytes inputs{std::byte{6}, std::byte{1}, std::byte{2}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{2}, std::byte{1}, std::byte{0}, std::byte{0xff}, std::byte{3}};
+    inputs.resize(inputs.size() + 8 * 4 + 4 + 8, std::byte{2});
+    const Bytes netSeeds[] = {hello(0x4d520001, true), inputs, hello(0x4d4e0001, false), Bytes{std::byte{5}}, Bytes{std::byte{3}, std::byte{2}, std::byte{0}, std::byte{1}, std::byte{'a'}}};
+    long messages = 0;
+    for (int session = 0; session < 40; ++session) {
+        net::RollbackSession host(hostT, game, 2);
+        net::NetSession csHost(csHostT);
+        net::SessionDesc desc;
+        desc.topology = net::Topology::PeerToPeer, desc.port = std::uint16_t(9000 + session);
+        net::SessionDesc csDesc;
+        csDesc.port = std::uint16_t(9500 + session);
+        if (!host.Host(desc) || !csHost.Host(csDesc)) { continue; }
+        const net::PeerId toHost = rawT.Connect("127.0.0.1:" + std::to_string(desc.port), {});
+        const net::PeerId toCs = rawT2.Connect("127.0.0.1:" + std::to_string(csDesc.port), {});
+        std::vector<net::NetEvent> sink;
+        for (int i = 0; i < 4; ++i) { network.Advance(1), host.Poll(), csHost.Poll(), rawT.Poll(sink), rawT2.Poll(sink); }
+        rawT.Send(toHost, 0, hello(0x4d520001, true)), rawT2.Send(toCs, 0, hello(0x4d4e0001, false));
+        for (int i = 0; i < 4; ++i) { network.Advance(1), host.Poll(), csHost.Poll(), rawT.Poll(sink), rawT2.Poll(sink); }
+        host.Start();
+        for (int m = 0; m < 2500; ++m) {
+            const Bytes msg = mutate(netSeeds[rng() % std::size(netSeeds)]);
+            const auto channel = std::uint8_t(rng() % 2);
+            rawT.Send(toHost, channel, msg), rawT2.Send(toCs, channel, msg);
+            network.Advance(1);
+            host.Poll(), csHost.Poll();
+            const std::byte in[2] = {std::byte(rng()), std::byte(rng())};
+            host.SetLocalInput(in);
+            (void)host.Tick();
+            sink.clear(), rawT.Poll(sink), rawT2.Poll(sink);
+            ++messages;
+        }
+        rawT.Disconnect(toHost), rawT2.Disconnect(toCs);
+        for (int i = 0; i < 4; ++i) { network.Advance(1), host.Poll(), csHost.Poll(), rawT.Poll(sink), rawT2.Poll(sink); }
+    }
+    std::printf("fuzz: %ld text inputs, %ld binary files, %ld network messages, no crash\n", iterations, binary, messages);
 }

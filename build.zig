@@ -215,7 +215,8 @@ pub fn build(b: *std.Build) void {
             vr.root_module.linkSystemLibrary("advapi32", .{});
         }
     }
-    _ = addVendorC(ctx, media, "modules/media/src", &.{"stb_media_impl.c"}, "vendor/stb");
+    const stb_media = addVendorC(ctx, media, "modules/media/src", &.{"stb_media_impl.c"}, "vendor/stb");
+    var basis_lib: *std.Build.Step.Compile = undefined; // (also linked by the fuzzer)
     { // KTX2 / Basis Universal textures (Apache-2.0 + zstd BSD: vendor/basisu): transcoded on the CPU for now
         const basis = staticLib(ctx, "vendor_basisu");
         // Its own flags: vendor code needs libc++'s transitive includes (macOS: <random> without INFINITY otherwise).
@@ -226,6 +227,7 @@ pub fn build(b: *std.Build) void {
         media.root_module.addIncludePath(b.path("vendor/basisu/transcoder"));
         media.root_module.addCSourceFiles(.{ .root = b.path("modules/media/src"), .files = &.{ "Ktx2.cpp", "Tiff.cpp", "Mp4Demux.cpp" }, .flags = ctx.cpp });
         media.root_module.linkLibrary(basis);
+        basis_lib = basis;
     }
     // 3D physics is its own module (Box3D): only 3D games / scenes link it.
     const physics3d = engineModule(ctx, core, "physics3d", &.{ "Physics3DModule.cpp", "box3d/Box3DPhysicsWorld.cpp" }, "vendor/box3d/include");
@@ -335,11 +337,14 @@ pub fn build(b: *std.Build) void {
     // source with libc++ bounds checks and UBSan traps: any out-of-range access aborts.
     const fuzz = b.addExecutable(.{ .name = "fuzz_parsers", .root_module = newModule(ctx) });
     const fuzz_flags = [_][]const u8{ "-std=c++20", "-g", "-Wno-macro-redefined", "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG", "-fsanitize=undefined", "-fsanitize-trap=undefined" };
-    fuzz.root_module.addCSourceFiles(.{ .root = b.path("."), .files = &.{ "tests/fuzz_parsers.cpp", "core/src/ThreadBudget.cpp", "core/src/JobSystem.cpp", "core/src/Uri.cpp", "core/src/Format.cpp", "core/src/PlatformEvents.cpp", "core/src/input/Bindings.cpp", "runtime/src/CommandLine.cpp", "core/src/Json.cpp", "core/src/Gltf.cpp", "core/src/GltfDraco.cpp", "core/src/Profiler.cpp", "core/src/render/Splats.cpp", "core/src/anim/Pose.cpp", "core/src/anim/AnimGraph.cpp", "core/src/anim/AnimGraphFile.cpp", "core/src/audio/Hrtf.cpp", "core/src/audio/Dsp.cpp", "core/src/simd/Fft.cpp", "core/src/Localisation.cpp", "core/src/FileSystem.cpp", "core/src/DirectoryMount.cpp", "core/src/Cpu.cpp", "core/src/Utf8Path.cpp", "vendor/meshoptimizer/vertexcodec.cpp", "vendor/meshoptimizer/indexcodec.cpp", "vendor/meshoptimizer/vertexfilter.cpp" }, .flags = &fuzz_flags });
+    fuzz.root_module.addCSourceFiles(.{ .root = b.path("."), .files = &.{ "tests/fuzz_parsers.cpp", "core/src/ThreadBudget.cpp", "core/src/JobSystem.cpp", "core/src/Uri.cpp", "core/src/Format.cpp", "core/src/PlatformEvents.cpp", "core/src/input/Bindings.cpp", "runtime/src/CommandLine.cpp", "core/src/Json.cpp", "core/src/Gltf.cpp", "core/src/GltfDraco.cpp", "core/src/Profiler.cpp", "core/src/render/Splats.cpp", "core/src/anim/Pose.cpp", "core/src/anim/AnimGraph.cpp", "core/src/anim/AnimGraphFile.cpp", "core/src/audio/Hrtf.cpp", "core/src/audio/Dsp.cpp", "core/src/simd/Fft.cpp", "core/src/Localisation.cpp", "core/src/FileSystem.cpp", "core/src/DirectoryMount.cpp", "core/src/Cpu.cpp", "core/src/Utf8Path.cpp", "vendor/meshoptimizer/vertexcodec.cpp", "vendor/meshoptimizer/indexcodec.cpp", "vendor/meshoptimizer/vertexfilter.cpp", "core/src/Dialogue.cpp", "core/src/TextEdit.cpp", "core/src/Settings.cpp", "core/src/Events.cpp", "modules/ui/src/Document.cpp", "modules/ui/src/Draw.cpp", "modules/ui/src/Markup.cpp", "modules/media/src/Tiff.cpp", "modules/media/src/Mp4Demux.cpp", "modules/media/src/Ktx2.cpp", "modules/net/src/loopback/LoopbackTransport.cpp", "modules/net/src/NetSession.cpp", "modules/net/src/RollbackSession.cpp" }, .flags = &fuzz_flags });
+    fuzz.root_module.addIncludePath(b.path("vendor/basisu/transcoder"));
+    fuzz.root_module.linkLibrary(basis_lib);
+    fuzz.root_module.linkLibrary(stb_media);
     fuzz.root_module.addIncludePath(b.path("vendor/meshoptimizer"));
     for ([_][]const u8{ "vendor/draco/src", "vendor/draco/gen" }) |dir| fuzz.root_module.addIncludePath(b.path(dir));
     fuzz.root_module.addCSourceFiles(.{ .root = b.path("vendor/draco/src/draco"), .files = &draco_sources, .flags = &.{ "-std=c++17", "-Wno-everything" } });
-    for ([_][]const u8{ "core/include", "modules/input/include", "runtime/include", "modules/platform/include" }) |dir| fuzz.root_module.addIncludePath(b.path(dir));
+    for ([_][]const u8{ "core/include", "modules/input/include", "runtime/include", "modules/platform/include", "modules/ui/include", "modules/net/include", "modules/media/src" }) |dir| fuzz.root_module.addIncludePath(b.path(dir));
     b.step("fuzz", "Fuzz the engine's text parsers (bounds-checked build)").dependOn(&b.addRunArtifact(fuzz).step);
 
     // ---------------------------------------------------------------- tests
