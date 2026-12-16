@@ -1,6 +1,8 @@
 // NeDO on the GPU (Nedo.hpp). Network layout and maths follow nedo/nn/network.py and nedo/energy/kernels.py of the
 // reference release (Apache-2.0); tools/nedo/convert.py lays the weights out as [inputs][outputs] (padded to 4).
-#include "macro/gfx/Nedo.hpp"
+#include "macro/gfx/lib/Math.hpp"
+#include "macro/gfx/lib/Nn.hpp"
+#include "macro/gfx/effects/Nedo.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -10,9 +12,11 @@
 
 namespace macro::gfx {
 
+using namespace lib;
+
 namespace {
 
-constexpr int kWidth = 96;
+constexpr std::uint32_t kWidth = 96;
 constexpr std::uint32_t kParticle = 12; // words per particle: candidate xyz + inverse mass, velocity, step start
 constexpr std::uint32_t kChunk = 64;    // vertices per partial sum
 
@@ -34,67 +38,8 @@ constexpr Layout MakeLayout() {
 }
 constexpr Layout kL = MakeLayout();
 
-Expr V3(Vec3 v) { return Combine(Expr(v.x), Expr(v.y), Expr(v.z), Expr(0.0f)); }
-Expr Xyz(Expr v) { return Combine(v.x(), v.y(), v.z(), Expr(0.0f)); }
-Expr Cross3(Expr a, Expr b) { return a.Swz(1, 2, 0, 3) * b.Swz(2, 0, 1, 3) - a.Swz(2, 0, 1, 3) * b.Swz(1, 2, 0, 3); }
-Expr Len3(Expr v) { return Sqrt(Max(Dot3(v, v), Expr(1e-30f))); }
-Expr Tanh(Expr x) { const Expr e = Exp(Clamp(x, Expr(-15.0f), Expr(15.0f)) * 2.0f); return Expr(1.0f) - Expr(2.0f) / (e + 1.0f); }
-Expr Silu(Expr x) { return x / (Exp(Clamp(x, Expr(-60.0f), Expr(60.0f)) * -1.0f) + 1.0f); }
-Expr Erf(Expr x) { // Abramowitz & Stegun 7.1.26 (|error| < 1.5e-7)
-    const Expr a = Abs(x), t = Expr(1.0f) / (a * 0.3275911f + 1.0f);
-    const Expr poly = ((((t * 1.061405429f - 1.453152027f) * t + 1.421413741f) * t - 0.284496736f) * t + 0.254829592f) * t;
-    const Expr y = Expr(1.0f) - poly * Exp(a * a * -1.0f);
-    return Select(x, y, y * -1.0f);
-}
-Expr Gelu(Expr x) { return x * 0.5f * (Erf(x * 0.70710678f) + 1.0f); }
-Expr SoftClip(Expr v) { return Tanh(v * 0.1f) * 10.0f; }
+Expr SoftClip(Expr v) { return lib::SoftClip(v, 10.0f); }
 Expr F(std::uint32_t bits) { return Bits(bits); }
-
-enum class Act { None, Silu, Gelu, Tanh };
-Expr Activate(Expr x, Act a) { return a == Act::Silu ? Silu(x) : a == Act::Gelu ? Gelu(x) : a == Act::Tanh ? Tanh(x) : x; }
-
-/// out[row][o..o+3] (+)= act(bias + sum_i in[row][i] * W[i][o]) - one thread per row and 4 outputs. Buffers: 0 weights,
-/// 1 input, 2 output.
-void Dense(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
-           std::uint32_t inWidth, std::uint32_t outBase, std::uint32_t outStride, std::uint32_t outWidth, std::uint32_t w, std::uint32_t b, Act act, bool add) {
-    f.Compute(name, rows, outWidth / 4, {}, buffers, [&](KernelContext& k) {
-        const Expr id = k.ThreadId();
-        const Expr row = id.x(), o4 = IMul(id.y(), Bits(4));
-        const Expr in = IAdd(Bits(inBase), IMul(row, Bits(inStride)));
-        const Expr wcol = IAdd(Bits(w), o4);
-        const Expr acc = k.Loop(int(inWidth / 4), k.Load(0, IAdd(Bits(b), o4)), [&](Expr i, Expr sum) {
-            const Expr i4 = IMul(ToInt(i), Bits(4));
-            const Expr x = k.Load(1, IAdd(in, i4));
-            const Expr w0 = IAdd(wcol, IMul(i4, Bits(outWidth)));
-            return sum + k.Load(0, w0) * x.x() + k.Load(0, IAdd(w0, Bits(outWidth))) * x.y() + k.Load(0, IAdd(w0, Bits(2 * outWidth))) * x.z() +
-                   k.Load(0, IAdd(w0, Bits(3 * outWidth))) * x.w();
-        });
-        const Expr at = IAdd(Bits(outBase), IAdd(IMul(row, Bits(outStride)), o4));
-        Expr value = Activate(acc, act);
-        if (add) { value = value + k.Load(2, at); }
-        return k.Store(2, at, value);
-    });
-}
-
-/// out[row] = LayerNorm(in[row]) * gamma + beta (96 wide). Buffers: 0 weights, 1 input, 2 output.
-void LayerNorm(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t gamma, std::uint32_t beta) {
-    f.Compute(name, rows, 1, {}, buffers, [&](KernelContext& k) {
-        const Expr base = IMul(k.ThreadId().x(), Bits(kWidth));
-        const Expr stats = k.Loop(kWidth / 4, Combine(0.0f, 0.0f, 0.0f, 0.0f), [&](Expr i, Expr s) {
-            const Expr x = k.Load(1, IAdd(base, IMul(ToInt(i), Bits(4))));
-            return s + Combine(x.x() + x.y() + x.z() + x.w(), Dot4(x, x), Expr(0.0f), Expr(0.0f));
-        });
-        const Expr mean = stats.x() / float(kWidth);
-        const Expr inv = Expr(1.0f) / Sqrt(Max(stats.y() / float(kWidth) - mean * mean, Expr(0.0f)) + 1e-5f);
-        return k.Loop(kWidth / 4, Combine(0.0f, 0.0f, 0.0f, 0.0f), [&](Expr i, Expr last) {
-            const Expr i4 = IMul(ToInt(i), Bits(4));
-            const Expr x = k.Load(1, IAdd(base, i4));
-            const Expr y = (x - mean) * inv * k.Load(0, IAdd(Bits(gamma), i4)) + k.Load(0, IAdd(Bits(beta), i4));
-            k.Store(2, IAdd(base, i4), y);
-            return last + y * 0.0f;
-        });
-    });
-}
 
 /// Scalars buffer words.
 constexpr std::uint32_t kLogScale = 0, kRms = 4, kRawLog = 8, kPooled = 16, kScaleHidden = 16 + 96, kScalars = 16 + 192;
@@ -148,11 +93,11 @@ void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n) {
             return k.Store(6, IAdd(IMul(v, Bits(kWidth)), o4), Silu(acc));
         });
         const StorageBuffer d[] = {n.weights, n.scratch, n.hidden};
-        Dense(f, name + ".encode 2", V, d, 0, kWidth, kWidth, 0, kWidth, kWidth, kL.enc2W, kL.enc2B, Act::None, false);
+        Dense(f, name + ".encode 2", V, d, 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.enc2W, kL.enc2B, Activation::None}, false);
     }
     // 3. Graph block: h += proj(mean over neighbours of LN1(h)); h += MLP(LN2(h)).
     const StorageBuffer hn[] = {n.weights, n.hidden, n.norm};
-    LayerNorm(f, name + ".norm 1", V, hn, kL.n1W, kL.n1B);
+    LayerNorm(f, name + ".norm 1", V, kWidth, hn, kL.n1W, kL.n1B);
     {
         const StorageBuffer b[] = {n.norm, n.topology, n.scratch};
         f.Compute(name + ".neighbours", V, kWidth / 4, {}, b, [&](KernelContext& k) {
@@ -168,16 +113,16 @@ void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n) {
         });
     }
     const StorageBuffer proj[] = {n.weights, n.scratch, n.hidden};
-    Dense(f, name + ".projection", V, proj, 0, kWidth, kWidth, 0, kWidth, kWidth, kL.projW, kL.projB, Act::None, true);
-    LayerNorm(f, name + ".norm 2", V, hn, kL.n2W, kL.n2B);
+    Dense(f, name + ".projection", V, proj, 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.projW, kL.projB, Activation::None}, true);
+    LayerNorm(f, name + ".norm 2", V, kWidth, hn, kL.n2W, kL.n2B);
     const StorageBuffer up[] = {n.weights, n.norm, n.wide}, down[] = {n.weights, n.wide, n.hidden};
-    Dense(f, name + ".mlp up", V, up, 0, kWidth, kWidth, 0, 4 * kWidth, 4 * kWidth, kL.mlp0W, kL.mlp0B, Act::Gelu, false);
-    Dense(f, name + ".mlp down", V, down, 0, 4 * kWidth, 4 * kWidth, 0, kWidth, kWidth, kL.mlp2W, kL.mlp2B, Act::None, true);
-    LayerNorm(f, name + ".output norm", V, hn, kL.outW, kL.outB);
+    Dense(f, name + ".mlp up", V, up, 0, kWidth, 0, 4 * kWidth, Linear{kWidth, 4 * kWidth, kL.mlp0W, kL.mlp0B, Activation::Gelu}, false);
+    Dense(f, name + ".mlp down", V, down, 0, 4 * kWidth, 0, kWidth, Linear{4 * kWidth, kWidth, kL.mlp2W, kL.mlp2B, Activation::None}, true);
+    LayerNorm(f, name + ".output norm", V, kWidth, hn, kL.outW, kL.outB);
     // 4. Direction head: tanh(W2 silu(W1 o)).
     const StorageBuffer d1[] = {n.weights, n.norm, n.scratch}, d2[] = {n.weights, n.scratch, n.direction};
-    Dense(f, name + ".direction 1", V, d1, 0, kWidth, kWidth, 0, kWidth, kWidth, kL.dir0W, kL.dir0B, Act::Silu, false);
-    Dense(f, name + ".direction 2", V, d2, 0, kWidth, kWidth, 0, 4, 4, kL.dir2W, kL.dir2B, Act::Tanh, false);
+    Dense(f, name + ".direction 1", V, d1, 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.dir0W, kL.dir0B, Activation::Silu}, false);
+    Dense(f, name + ".direction 2", V, d2, 0, kWidth, 0, 4, Linear{kWidth, 4, kL.dir2W, kL.dir2B, Activation::Tanh}, false);
     // 5. Scale head on the mean over vertices of the output-normed hidden state: log scale += 2 tanh(x / 2) - 1.
     {
         const StorageBuffer b[] = {n.norm, n.partial};
@@ -197,10 +142,10 @@ void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n) {
             return k.Store(1, IAdd(Bits(kPooled), o4), sum / float(V));
         });
         const StorageBuffer s1[] = {n.weights, n.scalars, n.scalars};
-        Dense(f, name + ".scale 1", 1, s1, kPooled, 0, kWidth, kScaleHidden, 0, kWidth, kL.sc0W, kL.sc0B, Act::Silu, false);
+        Dense(f, name + ".scale 1", 1, s1, kPooled, 0, kScaleHidden, 0, Linear{kWidth, kWidth, kL.sc0W, kL.sc0B, Activation::Silu}, false);
         const StorageBuffer s2[] = {n.weights, n.scalars};
         f.Compute(name + ".scale 2", 1, 1, {}, s2, [&](KernelContext& k) {
-            const Expr acc = k.Loop(kWidth / 4, k.Load(0, Bits(kL.sc2B)), [&](Expr i, Expr sum) {
+            const Expr acc = k.Loop(int(kWidth / 4), k.Load(0, Bits(kL.sc2B)), [&](Expr i, Expr sum) {
                 const Expr i4 = IMul(ToInt(i), Bits(4));
                 const Expr x = k.Load(1, IAdd(Bits(kScaleHidden), i4));
                 const Expr w0 = IAdd(Bits(kL.sc2W), IMul(i4, Bits(4)));
@@ -365,7 +310,7 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
                 const Expr t = Clamp(Dot3(x - centre, ab) / Max(Dot3(ab, ab), Expr(1e-12f)), Expr(0.0f), Expr(1.0f));
                 centre = centre + ab * t;
             }
-            const Expr d = x - centre, len = Len3(d);
+            const Expr d = x - centre, len = Length3(d);
             each(d / len, len - a.w()); // normal, distance from the surface
         }
         if (s.groundY > -1e8f) { each(Combine(0.0f, 1.0f, 0.0f, 0.0f), x.y() - s.groundY); }
@@ -431,7 +376,7 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
                     const Expr x2 = Xyz(k.Load(0, IMul(hi.z(), Bits(kParticle)))), x3 = Xyz(k.Load(0, IMul(hi.w(), Bits(kParticle))));
                     const Expr a = x2 - x0, b = x3 - x0, c = x3 - x1, d = x2 - x1;
                     const Expr first = Cross3(a, b), second = Cross3(c, d), edge = x3 - x2;
-                    const Expr al = Len3(first), bl = Len3(second), el = Len3(edge);
+                    const Expr al = Length3(first), bl = Length3(second), el = Length3(edge);
                     const Expr ok = Less(Expr(1e-6f), al) * Less(Expr(1e-6f), bl) * Less(Expr(1e-6f), el);
                     const Expr n1 = first / al, n2 = second / bl, tangent = edge / el;
                     const Expr cr = Cross3(n1, n2);
@@ -452,7 +397,7 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
                     const Expr pen = Max(Expr(r) - dist, Expr(0.0f));
                     const Expr load = pen * pen * (s.contactStiffness / r);
                     g = g - nrm * load;
-                    const Expr rel = x - start, tangent = rel - nrm * Dot3(rel, nrm), tl = Len3(tangent);
+                    const Expr rel = x - start, tangent = rel - nrm * Dot3(rel, nrm), tl = Length3(tangent);
                     const Expr ratio = Min(tl / s.frictionEps, Expr(1.0f));
                     const Expr deriv = load * s.friction * Select(tl - s.frictionEps, Expr(1.0f), ratio * (Expr(2.0f) - ratio));
                     g = g + tangent / tl * deriv * Less(Expr(0.0f), load);

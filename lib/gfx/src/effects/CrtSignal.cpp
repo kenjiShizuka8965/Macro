@@ -4,7 +4,7 @@
 #include <cmath>
 #include <string>
 
-#include "macro/gfx/Crt.hpp"
+#include "macro/gfx/effects/Crt.hpp"
 
 namespace macro::gfx {
 

@@ -1,0 +1,31 @@
+#pragma once
+// gfx standard library: neural-network layers as compute passes (NeDO uses them; usable for any small MLP / graph net).
+// Weights live in a storage buffer as [inputs][outputs] (both padded to multiples of 4), bias after; activations are
+// rows of `stride` floats. One thread per row and 4 outputs, a loop over the inputs: no shared memory needed.
+#include <cstdint>
+#include <span>
+#include <string>
+
+#include "macro/gfx/Frame.hpp"
+
+namespace macro::gfx::lib {
+
+enum class Activation : std::uint8_t { None, Relu, Silu, Gelu, Tanh, Sigmoid };
+
+Expr Activate(Expr x, Activation a);
+
+/// One dense layer: `inputs` x `outputs` (multiples of 4) at word `weights`, `outputs` biases at word `bias`.
+struct Linear {
+    std::uint32_t inputs = 0, outputs = 0, weights = 0, bias = 0;
+    Activation activation = Activation::None;
+};
+
+/// out[row] (+)= act(in[row] * W + b) for `rows` rows. Buffers: 0 weights, 1 input, 2 output (base word + row * stride).
+void Dense(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
+           std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add = false);
+/// out[row] = LayerNorm(in[row]) * gamma + beta over `width` (multiple of 4) floats per row (eps 1e-5, as PyTorch).
+/// Buffers: 0 weights (gamma, beta at those words), 1 input, 2 output.
+void LayerNorm(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::uint32_t width, std::span<const StorageBuffer> buffers, std::uint32_t gamma,
+               std::uint32_t beta);
+
+} // namespace macro::gfx::lib

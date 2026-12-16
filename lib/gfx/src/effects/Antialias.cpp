@@ -1,7 +1,8 @@
 // SMAA 1x and FXAA as gfx kernels (see Antialias.hpp). The SMAA passes follow SMAA.hlsl (iryoku/smaa, MIT) function
 // by function - names in the comments - with SMAA's y axis = our row index (the algorithm is symmetric, and the
 // lookup textures are read in their own row order). Lookup textures: vendor/smaa (MIT).
-#include "macro/gfx/Antialias.hpp"
+#include "macro/gfx/lib/Math.hpp"
+#include "macro/gfx/effects/Antialias.hpp"
 
 #include <array>
 #include <cstdint>
@@ -12,11 +13,10 @@
 
 namespace macro::gfx {
 
+using namespace lib; // (gfx standard library helpers)
+
 namespace {
 
-Expr PerceptualLuma(Expr c) { return Dot3(Sqrt(Max(c, Expr(0.0f))), Combine(Expr(0.2126f), Expr(0.7152f), Expr(0.0722f), Expr(0.0f))); } // perceptual: ~gamma 2
-Expr Step(Expr edge, Expr x) { return 1.0f - Less(x, edge); }                                     // x >= edge
-Expr Round(Expr x) { return Floor(x + 0.5f); }
 
 /// The reference lookup textures as RGBA8 words (area: RG = the two areas; search: R).
 const std::vector<std::uint32_t>& AreaWords() {

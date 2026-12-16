@@ -170,15 +170,16 @@ add_library(macro_gfx STATIC
     lib/gfx/src/SoftwareKernels.cpp
     lib/gfx/src/SoftwareRaster.cpp
     lib/gfx/src/Png.cpp
-    lib/gfx/src/Crt.cpp
-    lib/gfx/src/CrtSignal.cpp
-    lib/gfx/src/Antialias.cpp
-    lib/gfx/src/Particles.cpp
-    lib/gfx/src/Fog.cpp
-    lib/gfx/src/Nedo.cpp
-    lib/gfx/src/Xpbd.cpp
-    lib/gfx/src/RayTracing.cpp
-    lib/gfx/src/Fluid.cpp
+    lib/gfx/src/effects/Crt.cpp
+    lib/gfx/src/effects/CrtSignal.cpp
+    lib/gfx/src/effects/Antialias.cpp
+    lib/gfx/src/effects/Particles.cpp
+    lib/gfx/src/effects/Fog.cpp
+    lib/gfx/src/effects/Nedo.cpp
+    lib/gfx/src/lib/Nn.cpp
+    lib/gfx/src/effects/Xpbd.cpp
+    lib/gfx/src/lib/RayTracing.cpp
+    lib/gfx/src/effects/Fluid.cpp
     lib/gfx/src/SpirvEmitter.cpp
     lib/gfx/src/HeapLayout.cpp
     lib/gfx/src/WgslEmitter.cpp

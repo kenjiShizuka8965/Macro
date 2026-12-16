@@ -13,11 +13,11 @@
 
 #include "macro/core/render/RenderTypes.hpp"
 #include "macro/gfx/Frame.hpp"
-#include "macro/gfx/Fluid.hpp"
-#include "macro/gfx/Particles.hpp"
-#include "macro/gfx/Nedo.hpp"
-#include "macro/gfx/RayTracing.hpp"
-#include "macro/gfx/Xpbd.hpp"
+#include "macro/gfx/effects/Fluid.hpp"
+#include "macro/gfx/effects/Particles.hpp"
+#include "macro/gfx/effects/Nedo.hpp"
+#include "macro/gfx/lib/RayTracing.hpp"
+#include "macro/gfx/effects/Xpbd.hpp"
 
 namespace macro::gfx3d {
 

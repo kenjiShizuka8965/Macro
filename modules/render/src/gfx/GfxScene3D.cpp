@@ -3,11 +3,12 @@
 #include <cstdlib>
 #include "GfxScene3D.hpp"
 
-#include "macro/gfx/Antialias.hpp"
-#include "macro/gfx/Fluid.hpp"
-#include "macro/gfx/Fog.hpp"
-#include "macro/gfx/RayTracing.hpp"
-#include "macro/gfx/Particles.hpp"
+#include "macro/gfx/lib/Math.hpp"
+#include "macro/gfx/effects/Antialias.hpp"
+#include "macro/gfx/effects/Fluid.hpp"
+#include "macro/gfx/effects/Fog.hpp"
+#include "macro/gfx/lib/RayTracing.hpp"
+#include "macro/gfx/effects/Particles.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +20,8 @@ namespace macro::gfx3d {
 using gfx::Expr;
 using gfx::Image;
 using gfx::KernelContext;
+
+using namespace gfx::lib; // (gfx standard library helpers)
 
 namespace {
 
@@ -45,8 +48,6 @@ Expr MulMat(KernelContext& k, int first, Expr v) {
 }
 Expr Attr4(KernelContext& k, int first) { return Combine(k.Attribute(first), k.Attribute(first + 1), k.Attribute(first + 2), k.Attribute(first + 3)); }
 Expr Inst4(KernelContext& k, int first) { return Combine(k.Instance(first), k.Instance(first + 1), k.Instance(first + 2), k.Instance(first + 3)); }
-Expr Normalize3(Expr v) { return v / Sqrt(Max(Dot3(v, v), Expr(1e-12f))); }
-Expr Cross3(Expr a, Expr b) { return a.Swz(1, 2, 0, 3) * b.Swz(2, 0, 1, 3) - a.Swz(2, 0, 1, 3) * b.Swz(1, 2, 0, 3); }
 
 /// The model matrix times v: the draw record's (floats 0-15), or for instanced draws (DrawInstanced) the instance's
 /// from the view's instance buffer (storage buffer 0; record float 62 = the draw's first instance).
@@ -190,7 +191,6 @@ std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const 
 /// The lit fragment program for one pass (textures present in `slot`, -1 = none; shadow map in shadowSlot).
 /// Ray tracing in the lit pass: buffers base (BVH nodes), base + 1 (triangles), base + 2 (per triangle: base colour,
 /// normal); uniforms: view-projection rows 0-3, (max roughness, fovea, 0, 0).
-Expr Xyz(Expr v) { return Combine(v.x(), v.y(), v.z(), Expr(0.0f)); }
 struct RtUse { int base = -1; bool shadows = false, reflections = false; const std::vector<std::array<float, 4>>* uniforms = nullptr; };
 
 Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended,

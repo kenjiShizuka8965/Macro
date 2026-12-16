@@ -30,7 +30,7 @@
 #include "macro/core/audio/ISpatialAudio.hpp"
 #include "macro/core/input/IInput.hpp"
 #include "macro/core/render/IRenderer2D.hpp"
-#include "macro/gfx/Nedo.hpp"
+#include "macro/gfx/effects/Nedo.hpp"
 #include <fstream>
 #include <iterator>
 #include "macro/core/render/Model3D.hpp"

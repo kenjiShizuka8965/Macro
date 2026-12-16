@@ -1,6 +1,7 @@
 // Small-steps XPBD on the GPU (Xpbd.hpp). Per substep: predict (gravity, air drag), place pinned particles, one XPBD
 // pass over each constraint colour, then collisions and the velocity update.
-#include "macro/gfx/Xpbd.hpp"
+#include "macro/gfx/lib/Math.hpp"
+#include "macro/gfx/effects/Xpbd.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -8,11 +9,10 @@
 
 namespace macro::gfx {
 
+using namespace lib; // (gfx standard library helpers)
+
 namespace {
 constexpr std::uint32_t kWords = 12;
-Expr V3(Vec3 v) { return Combine(Expr(v.x), Expr(v.y), Expr(v.z), Expr(0.0f)); }
-Expr Xyz(Expr v) { return Combine(v.x(), v.y(), v.z(), Expr(0.0f)); }
-Expr Length3(Expr v) { return Sqrt(Max(Dot3(v, v), Expr(1e-20f))); }
 } // namespace
 
 StorageBuffer SimulateXpbd(FrameBuilder& f, XpbdState& st, const XpbdBody& body, const XpbdSettings& s, float dt,

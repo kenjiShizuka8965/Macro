@@ -9,7 +9,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "macro/gfx/Crt.hpp"
+#include "macro/gfx/effects/Crt.hpp"
 #include "macro/core/Math3D.hpp"
 #include "macro/gfx/Frame.hpp"
 

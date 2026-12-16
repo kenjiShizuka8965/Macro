@@ -10,7 +10,7 @@ notices are kept.
 | Zstandard decoder (Meta) | vendor/basisu/zstd | BSD-3-Clause | KTX2 supercompression |
 | meshoptimizer (Arseny Kapoulkine) | vendor/meshoptimizer | MIT | glTF meshopt decoding, LOD simplification |
 | Draco decoder (Google) | vendor/draco | Apache-2.0 | glTF KHR_draco_mesh_compression |
-| SMAA lookup textures (Jimenez et al.) | vendor/smaa | MIT | SMAA anti-aliasing (passes ported in lib/gfx/src/Antialias.cpp) |
+| SMAA lookup textures (Jimenez et al.) | vendor/smaa | MIT | SMAA anti-aliasing (passes ported in lib/gfx/src/effects/Antialias.cpp) |
 | ENet (Lee Salzman) | vendor/enet | MIT | UDP networking transport |
 | Box2D (Erin Catto) | vendor/box2d | MIT | 2D physics |
 | Box3D (Erin Catto) | vendor/box3d | MIT | 3D physics |
@@ -32,4 +32,4 @@ the operating system's own codecs.
 - Source: https://github.com/zhojyu/nedo (Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, Anka He Chen)
 - Licence: Apache-2.0 (assets/nedo/LICENSE-NeDO.txt)
 - Used: the released checkpoint 2026-12-08.pt converted to assets/nedo/nedo-2026-12-08.bin (tools/nedo/convert.py,
-  layout change only); lib/gfx/src/Nedo.cpp re-implements the network and energies following the reference code.
+  layout change only); lib/gfx/src/effects/Nedo.cpp re-implements the network and energies following the reference code.

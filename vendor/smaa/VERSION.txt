@@ -1,1 +1,1 @@
-SMAA lookup textures (Textures/AreaTex.h, SearchTex.h) from https://github.com/iryoku/smaa at 71c806a838bdd7d517df19192a20f0c61b3ca29d (Wed Nov 6 16:33:26 2013 +0100), unmodified. MIT (LICENSE.txt). The SMAA passes themselves are ported to gfx kernels in lib/gfx/src/Antialias.cpp.
+SMAA lookup textures (Textures/AreaTex.h, SearchTex.h) from https://github.com/iryoku/smaa at 71c806a838bdd7d517df19192a20f0c61b3ca29d (Wed Nov 6 16:33:26 2013 +0100), unmodified. MIT (LICENSE.txt). The SMAA passes themselves are ported to gfx kernels in lib/gfx/src/effects/Antialias.cpp.

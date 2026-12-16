@@ -2,7 +2,8 @@
 // layout), aux (8 words: predicted position, lambda; corrected position, 0), grid (32 words per cell: count, then up to
 // 31 particle indices). Per substep: predict, clear + fill the grid, `iterations` x (lambda, correction, copy), then
 // velocities with XSPH viscosity.
-#include "macro/gfx/Fluid.hpp"
+#include "macro/gfx/lib/Math.hpp"
+#include "macro/gfx/effects/Fluid.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -11,12 +12,13 @@
 
 namespace macro::gfx {
 
+using namespace lib; // (gfx standard library helpers)
+
 namespace {
 
 constexpr float kPi = 3.14159265f;
 constexpr int kSlots = 31;                // particles a cell holds (cell = h: ~8 at rest density, more when compressed)
 constexpr std::uint32_t kCellWords = 32;  // count + slots
-Expr Xyz(Expr v) { return Combine(v.x(), v.y(), v.z(), Expr(0.0f)); }
 
 struct Grid {
     int nx, ny, nz;

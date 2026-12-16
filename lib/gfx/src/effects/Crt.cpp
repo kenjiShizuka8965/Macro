@@ -1,6 +1,6 @@
 // CRT emulation from layer-1 ops. Read top to bottom: each stage is one kernel with a comment saying where the
 // technique comes from. Tunables are uniforms (data, not shape), so changing them never recompiles the plan.
-#include "macro/gfx/Crt.hpp"
+#include "macro/gfx/effects/Crt.hpp"
 #include <algorithm>
 #include <cmath>
 

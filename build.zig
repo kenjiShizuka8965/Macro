@@ -159,7 +159,7 @@ pub fn build(b: *std.Build) void {
     // gfx: the next-generation renderer (frame description -> frame compiler -> backends). Prototype stage: the
     // software backend runs it; Metal / Vulkan / WebGPU backends come next. Not used by the current hosts yet.
     // Backends: software everywhere; Vulkan wherever a loader may exist (loaded at run time, so no link dependency).
-    const gfx_sources = [_][]const u8{ "Frame.cpp", "Compiler.cpp", "SlangGen.cpp", "Renderer.cpp", "SoftwareBackend.cpp", "SoftwareKernels.cpp", "SoftwareRaster.cpp", "Png.cpp", "Crt.cpp", "CrtSignal.cpp", "Antialias.cpp", "Particles.cpp", "Xpbd.cpp", "RayTracing.cpp", "Fluid.cpp", "Fog.cpp", "Nedo.cpp", "SpirvEmitter.cpp", "HeapLayout.cpp", "WgslEmitter.cpp", "MslEmitter.cpp", "metal/MetalBackend.cpp" };
+    const gfx_sources = [_][]const u8{ "Frame.cpp", "Compiler.cpp", "SlangGen.cpp", "Renderer.cpp", "SoftwareBackend.cpp", "SoftwareKernels.cpp", "SoftwareRaster.cpp", "Png.cpp", "effects/Crt.cpp", "effects/CrtSignal.cpp", "effects/Antialias.cpp", "effects/Particles.cpp", "effects/Xpbd.cpp", "lib/RayTracing.cpp", "effects/Fluid.cpp", "effects/Fog.cpp", "effects/Nedo.cpp", "lib/Nn.cpp", "SpirvEmitter.cpp", "HeapLayout.cpp", "WgslEmitter.cpp", "MslEmitter.cpp", "metal/MetalBackend.cpp" };
     const gfx = if (web)
         engineLib(ctx, core, "gfx", &(gfx_sources ++ [_][]const u8{ "vulkan/VulkanUnavailable.cpp", "webgpu/WebGpuBackend.cpp" }), null)
     else

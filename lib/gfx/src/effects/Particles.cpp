@@ -1,7 +1,8 @@
 // GPU particles (Particles.hpp). State: 8 words per particle - position xyz + age, velocity xyz + lifetime (floats);
 // age >= lifetime = dead (the zeroed buffer starts all dead). Spawning fills a ring: this frame's new particles take
 // slots head .. head + count - 1 (mod max), so no atomics or free lists are needed.
-#include "macro/gfx/Particles.hpp"
+#include "macro/gfx/lib/Math.hpp"
+#include "macro/gfx/effects/Particles.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,19 +10,14 @@
 
 namespace macro::gfx {
 
+using namespace lib; // (gfx standard library helpers)
+
 namespace {
 
 constexpr std::uint32_t kWords = 8;
 
-/// A float in [0, 1) from an integer hash (Kernel.hpp's recipe); `salt` gives independent streams.
-Expr Random(Expr bits, std::uint32_t salt) {
-    Expr h = IMul(IXor(bits, Bits(salt)), Bits(0x9e3779b9u));
-    h = IMul(IXor(h, IShr(h, Bits(15))), Bits(0x85ebca6bu));
-    h = IXor(h, IShr(h, Bits(13)));
-    return ToFloat(IShr(h, Bits(8))) * (1.0f / 16777216.0f);
-}
+Expr Random(Expr bits, std::uint32_t salt) { return lib::Random01(bits, salt); }
 
-Expr Vec(Vec3 v, float w = 0.0f) { return Combine(Expr(v.x), Expr(v.y), Expr(v.z), Expr(w)); }
 
 } // namespace
 

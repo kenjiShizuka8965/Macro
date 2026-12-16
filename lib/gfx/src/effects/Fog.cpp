@@ -1,7 +1,7 @@
 // Froxel fog: see Fog.hpp. Per column: march gridZ slices (quadratic in distance: fine near the camera), each slice
 // adds T * L * (1 - exp(-sigma * length)) of light and multiplies T by exp(-sigma * length) (energy-conserving
 // integration of a constant-coefficient segment, Hillaire 2015).
-#include "macro/gfx/Fog.hpp"
+#include "macro/gfx/effects/Fog.hpp"
 
 #include <algorithm>
 #include <cmath>

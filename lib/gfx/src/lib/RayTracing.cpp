@@ -1,6 +1,7 @@
 // Compute ray tracing (RayTracing.hpp): binned-SAH BVH build, depth-first flattening with miss links, and the
 // stackless traversal kernel (Möller-Trumbore triangle tests, 4 per leaf unrolled).
-#include "macro/gfx/RayTracing.hpp"
+#include "macro/gfx/lib/Math.hpp"
+#include "macro/gfx/lib/RayTracing.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,12 +11,13 @@
 
 namespace macro::gfx {
 
+using namespace lib; // (gfx standard library helpers)
+
 namespace {
 
 struct BuildTri { Aabb box; Vec3 centre; std::uint32_t index; };
 struct BuildNode { Aabb box; int left = -1, right = -1; std::uint32_t first = 0, count = 0; };
 
-Expr Cross3(Expr a, Expr b) { return a.Swz(1, 2, 0, 3) * b.Swz(2, 0, 1, 3) - a.Swz(2, 0, 1, 3) * b.Swz(1, 2, 0, 3); }
 
 float Area(const Aabb& b) {
     if (b.Empty()) { return 0.0f; }
