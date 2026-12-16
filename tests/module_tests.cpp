@@ -909,6 +909,53 @@ static void TestCssVisual() {
     }
 }
 
+/// UI: CSS grid, @media, transitions and @keyframes animations.
+static void TestCssGridMotion() {
+    using namespace macro::ui;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 0.05f; };
+    {   // 300 px wide: 100px + 1fr + 2fr with 10 px gaps -> 100, 60, 120; auto rows; spans and explicit lines
+        Document d;
+        CHECK(LoadHtml(d, R"x(<style>
+#g { display: grid; width: 300px; grid-template-columns: 100px 1fr 2fr; gap: 10px; }
+.c { height: 40px; } #wide { grid-column: 2 / -1; } #tall { grid-row: 2 / span 2; grid-column: 1; height: auto; }
+@media (max-width: 500px) { #g { gap: 0; } }
+@media (min-width: 1500px) { .c { height: 50px; } }
+</style><div id="g"><div class="c" id="a"></div><div class="c" id="wide"></div><div class="c" id="tall"></div><div class="c" id="b"></div><div class="c" id="e"></div></div>)x").ok);
+        d.Layout({1920, 1080});
+        auto box = [&](const char* id) { return d[d.FindById(id)].box; };
+        const Rect g = box("g"), a = box("a"), wide = box("wide"), tall = box("tall"), b = box("b"), e = box("e");
+        std::printf("css grid: a %.0f wide %.0f..%.0f tall %.0f..%.0f b %.0f,%.0f e %.0f,%.0f\n", a.max.x - a.min.x, wide.min.x - g.min.x, wide.max.x - g.min.x,
+                    tall.min.y - g.min.y, tall.max.y - g.min.y, b.min.x - g.min.x, b.min.y - g.min.y, e.min.x - g.min.x, e.min.y - g.min.y);
+        CHECK(near(a.max.x - a.min.x, 100) && near(wide.min.x - g.min.x, 110) && near(wide.max.x - g.min.x, 300));
+        CHECK(near(a.max.y - a.min.y, 50)); // @media (min-width: 1500px) applies at 1920
+        CHECK(near(tall.min.y - g.min.y, 60) && near(tall.max.y - g.min.y, 120)); // rows 50, 50, 0 (only a spanning item, of no height, in row 3)
+        CHECK(near(b.min.x - g.min.x, 110) && near(b.min.y - g.min.y, 60) && near(e.min.x - g.min.x, 180) && near(e.min.y - g.min.y, 60));
+    }
+    {   // transition: opacity 1 -> 0 over 1 s (linear) when a class changes; then an infinite alternate animation
+        Document d;
+        CHECK(LoadHtml(d, R"x(<style>
+#t { opacity: 1; transition: opacity 1s linear; } #t.off { opacity: 0; }
+@keyframes pulse { from { background: #000; } to { background: #fff; transform: translate(10px, 0); } }
+#p { animation: pulse 2s linear infinite alternate; }
+</style><div id="t"></div><div id="p"></div>)x").ok);
+        const NodeId t = d.FindById("t"), p = d.FindById("p");
+        d.SetTime(10), d.Layout({800, 600});
+        CHECK(near(d[t].style.opacity, 1) && d.Animating());
+        d[t].classes.push_back("off");
+        d.SetTime(10.25), d.Layout({800, 600});
+        CHECK(near(d[t].style.opacity, 1)); // (the change starts the transition at this frame)
+        d.SetTime(10.75), d.Layout({800, 600});
+        const float mid = d[t].style.opacity;
+        d.SetTime(12), d.Layout({800, 600});
+        // animation: started at t = 10; at 10.75 0.375 of the way up; at 12 = one full cycle -> back at the start (alternate)
+        std::printf("css motion: opacity mid %.2f end %.2f, pulse %.2f / tx %.2f\n", mid, d[t].style.opacity, d[p].style.background.r, d[p].style.translate.x);
+        CHECK(near(mid, 0.5f) && near(d[t].style.opacity, 0));
+        CHECK(d[p].style.background.r > 0.95f && near(d[p].style.translate.x, 10)); // 2 s in: the "to" end, turning back
+        d.SetTime(13), d.Layout({800, 600});
+        CHECK(near(d[p].style.background.r, 0.5f) && near(d[p].style.translate.x, 5));
+    }
+}
+
 /// UI: flex layout numbers (as a browser would compute them), cascade, markup, input.
 static void TestUi() {
     using namespace macro::ui;
@@ -1853,6 +1900,7 @@ int main() {
     TestUi();
     TestCssLayoutText();
     TestCssVisual();
+    TestCssGridMotion();
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

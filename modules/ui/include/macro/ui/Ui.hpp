@@ -36,7 +36,7 @@ namespace macro::ui {
 using NodeId = std::uint32_t;
 inline constexpr NodeId kNoNode = 0xffffffffu;
 
-enum class Display : std::uint8_t { Flex, None };
+enum class Display : std::uint8_t { Flex, None, Grid }; ///< (block / inline-block: flex columns / rows)
 enum class Overflow : std::uint8_t { Visible, Hidden, Scroll }; ///< hidden/scroll clip the children; scroll adds the wheel
 enum class Position : std::uint8_t { Static, Absolute }; ///< absolute: out of the flex flow, placed by top/left/right/bottom
 enum class Direction : std::uint8_t { Row, Column };
@@ -56,6 +56,18 @@ struct BackgroundLayer {
     Vec2 at{0.5f, 0.5f};        ///< radial centre, fraction of the box
     std::vector<std::pair<Color, float>> stops;
     std::string url;
+};
+/// A grid track size: px, % of the grid's content box, fr (share of what is left), auto (largest item content).
+struct Track { enum class Kind : std::uint8_t { Px, Percent, Fr, Auto } kind = Kind::Auto; float value = 0; };
+/// cubic-bezier(x1, y1, x2, y2) or steps(n) (ease = 0.25 0.1 0.25 1).
+struct Easing { float x1 = 0.25f, y1 = 0.1f, x2 = 0.25f, y2 = 1.0f; int steps = 0; float operator()(float t) const; };
+enum PaintBit : std::uint32_t { kPaintOpacity = 1, kPaintBackground = 2, kPaintColor = 4, kPaintBorder = 8, kPaintOutline = 16, kPaintTransform = 32 };
+/// The properties transitions and animations interpolate (paint only: they never re-run layout).
+struct PaintProps {
+    float opacity = 1;
+    Color background{}, color{}, outline{};
+    std::array<Color, 4> border{};
+    Vec2 translate{}, scale{1, 1};
 };
 enum Decoration : std::uint8_t { kUnderline = 1, kOverline = 2, kLineThrough = 4 };
 
@@ -115,6 +127,18 @@ struct Style {
     bool hasClip = false;
     Vec2 translate{}, scale{1, 1};        ///< transform: translate / scale (drawing and hit tests, not layout)
     Length originX = Length::Percent(50), originY = Length::Percent(50);
+    // ---- grid (display: grid)
+    std::vector<Track> gridColumns, gridRows; ///< grid-template-columns / -rows (repeat(n, ...) expanded)
+    int gridColumnStart = 0, gridColumnSpan = 1, gridRowStart = 0, gridRowSpan = 1; ///< start 0 = auto-placed; < 0 counts from the end line
+    Align justifyItems = Align::Stretch, justifySelf = Align::Auto;
+    // ---- transitions / animations (of PaintProps)
+    float transitionDuration = 0, transitionDelay = 0;
+    std::uint32_t transitionMask = ~0u; ///< PaintBit set of transition-property
+    Easing transitionEasing;
+    std::string animationName;
+    float animationDuration = 0, animationDelay = 0, animationIterations = 1; ///< iterations < 0: infinite
+    bool animationAlternate = false, animationReverse = false, animationForwards = false, animationPaused = false;
+    Easing animationEasing;
     Length width, height, minWidth, minHeight, maxWidth, maxHeight, flexBasis;
     float grow = 0, shrink = 1;
     Color background{0, 0, 0, 0};
@@ -184,6 +208,16 @@ struct Node {
     /// <input> / <textarea>: the editable text (caret, selection, undo) - the value is edit->Text(). Shared so
     /// Node stays copyable; each field owns its own.
     std::shared_ptr<TextEdit> edit;
+    /// Transition / animation state (Document::ComputeStyles). Shared so Node stays copyable.
+    struct Animated {
+        PaintProps target, from, shown;
+        bool has = false;
+        double transitionStart = -1;
+        std::uint32_t mask = ~0u;
+        std::string name;
+        double animationStart = 0, lastTime = 0;
+    };
+    std::shared_ptr<Animated> anim;
     std::string placeholder; ///< shown dimmed while the field is empty
     int rows = 1;            ///< visible lines (textarea rows="")
     float scrollX = 0;       ///< fields: horizontal scroll that keeps the caret visible
@@ -236,7 +270,8 @@ public:
     /// Double click on a field: selects the word under `p`.
     void PointerDoubleClick(Vec2 p);
     /// Caret blink clock (seconds; UiModule sets it). Editing or moving the caret shows it solid again.
-    void SetTime(double seconds) noexcept { m_time = seconds; }
+    void SetTime(double seconds) noexcept { m_time = seconds; } ///< (also the clock of CSS transitions and animations)
+    bool Animating() const; ///< a CSS transition or animation is running
     void CaretMoved() noexcept { m_caretTime = m_time; }
 
     // ---- input (positions in canvas px). Each returns the action of a node that was activated, or "".
@@ -277,7 +312,14 @@ private:
         std::string declarations;
         int specificity = 0;
         int order = 0;
+        float minWidth = -1, maxWidth = -1, minHeight = -1, maxHeight = -1; ///< @media (min-width: ...) etc., px of the viewport
     };
+    struct GridSolution { std::vector<float> cols, rows; struct Place { int col, row, colSpan, rowSpan; }; std::vector<Place> places; };
+    GridSolution SolveGrid(NodeId id, const std::vector<NodeId>& kids, float width, float height, const TextMeasure& measure);
+    void LayoutGrid(NodeId id, const std::vector<NodeId>& kids, Rect content, float height, const TextMeasure& measure);
+    void Animate(Node& n, Style& st);
+    std::vector<std::pair<std::string, std::vector<std::pair<float, std::string>>>> m_keyframes; ///< @keyframes name -> (offset, declarations)
+    Vec2 m_viewport{};
     void LayoutNode(NodeId id, const TextMeasure& measure);
     void Translate(NodeId id, Vec2 by);
     void DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, const Paint& paint, int depth, int zBase) const;
