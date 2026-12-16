@@ -27,3 +27,9 @@ notices are kept.
 Not allowed in this repository: copyleft licences (GPL, LGPL, MPL...), non-commercial licences, and code with
 patent restrictions (for example fdk-aac). Patent-encumbered formats (AAC, H.264/H.265) are decoded only through
 the operating system's own codecs.
+
+## NeDO - Neural Deformable Optimizer (weights + algorithm)
+- Source: https://github.com/zhojyu/nedo (Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, Anka He Chen)
+- Licence: Apache-2.0 (assets/nedo/LICENSE-NeDO.txt)
+- Used: the released checkpoint 2026-12-08.pt converted to assets/nedo/nedo-2026-12-08.bin (tools/nedo/convert.py,
+  layout change only); lib/gfx/src/Nedo.cpp re-implements the network and energies following the reference code.
