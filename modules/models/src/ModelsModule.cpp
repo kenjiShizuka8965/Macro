@@ -258,4 +258,67 @@ std::shared_ptr<Model3D> CreateFallbackModel3D(IRenderer3D& renderer) {
     return model;
 }
 
+std::vector<VatPart> BakeVat(gltf::Model model, int animation, float fps) {
+    std::vector<VatPart> parts;
+    if (animation < 0 || std::size_t(animation) >= model.animations.size() || fps <= 0) { return parts; }
+    const gltf::Animation& anim = model.animations[std::size_t(animation)];
+    const std::uint32_t frames = std::clamp<std::uint32_t>(std::uint32_t(std::ceil(std::max(anim.duration, 1.0f / fps) * fps)), 1, 255);
+    static std::uint64_t nextId = 0x5641540000000000ull; // ("VAT")
+    struct Source { int node; const gltf::Primitive* p; };
+    std::vector<Source> sources;
+    for (std::size_t n = 0; n < model.nodes.size(); ++n) {
+        const gltf::Node& node = model.nodes[n];
+        if (node.mesh < 0) { continue; }
+        for (const gltf::Primitive& p : model.meshes[std::size_t(node.mesh)].primitives) {
+            if (p.topology != gltf::Primitive::Topology::Triangles || p.positions.empty() || p.positions.size() > 65535) { continue; }
+            sources.push_back({int(n), &p});
+        }
+    }
+    for (const Source& src : sources) {
+        VatPart part;
+        part.mesh = ConvertPrimitive(*src.p);
+        part.material = src.p->material;
+        part.clip.id = ++nextId, part.clip.fps = fps, part.clip.frameCount = frames, part.clip.vertexCount = std::uint32_t(src.p->positions.size());
+        part.clip.data.resize(std::size_t(frames) * part.clip.vertexCount * 8);
+        parts.push_back(std::move(part));
+    }
+    std::vector<Mat4> joints;
+    for (std::uint32_t f = 0; f < frames; ++f) {
+        gltf::Animate(model, anim, float(f) / fps, true);
+        gltf::UpdateWorld(model);
+        for (std::size_t k = 0; k < sources.size(); ++k) {
+            const gltf::Node& node = model.nodes[std::size_t(sources[k].node)];
+            const gltf::Primitive& p = *sources[k].p;
+            VatPart& part = parts[k];
+            const bool skinned = node.skin >= 0 && p.joints.size() == p.positions.size() && p.weights.size() == p.positions.size();
+            if (skinned) { gltf::SkinMatrices(model, node.skin, node.world, joints); }
+            float* out = part.clip.data.data() + std::size_t(f) * part.clip.vertexCount * 8;
+            for (std::size_t v = 0; v < p.positions.size(); ++v, out += 8) {
+                Vec3 pos = p.positions[v], nrm = part.mesh.vertices[v].normal;
+                if (skinned) {
+                    Mat4 m{};
+                    for (auto& col : m.m) { for (float& x : col) { x = 0; } } // (Mat4{} is the identity)
+                    const float w[4] = {p.weights[v].x, p.weights[v].y, p.weights[v].z, p.weights[v].w};
+                    bool any = false;
+                    for (int j = 0; j < 4; ++j) {
+                        const std::size_t joint = p.joints[v][std::size_t(j)];
+                        if (w[j] <= 0 || joint >= joints.size()) { continue; }
+                        for (int c = 0; c < 4; ++c) { for (int r = 0; r < 4; ++r) { m.m[c][r] += joints[joint].m[c][r] * w[j]; } }
+                        any = true;
+                    }
+                    if (any) { pos = m.TransformPoint(pos), nrm = m.TransformDirection(nrm); }
+                }
+                pos = node.world.TransformPoint(pos), nrm = node.world.TransformDirection(nrm).Normalized(); // (model space)
+                out[0] = pos.x, out[1] = pos.y, out[2] = pos.z, out[3] = nrm.x, out[4] = nrm.y, out[5] = nrm.z, out[6] = out[7] = 0;
+                part.clip.bounds.Add(pos);
+            }
+        }
+    }
+    for (VatPart& part : parts) { // the drawn mesh carries each vertex's index in position.x
+        for (std::size_t v = 0; v < part.mesh.vertices.size(); ++v) { part.mesh.vertices[v].position = {float(v), 0, 0}; }
+        part.mesh.skinned = false, part.mesh.bounds = part.clip.bounds;
+    }
+    return parts;
+}
+
 } // namespace macro

@@ -38,4 +38,10 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
 /// A magenta box: what a missing or broken model looks like.
 std::shared_ptr<Model3D> CreateFallbackModel3D(IRenderer3D& renderer);
 
+/// Vertex-animation bake for crowds: every triangle primitive of the default scene's mesh nodes, posed by animation
+/// `animation` at `fps` (at most 255 frames, looping), skinned on the CPU, in model space. Draw part i with
+/// renderer.DrawVat(renderer.CreateMesh(parts[i].mesh), material, parts[i].clip, worlds, times).
+struct VatPart { MeshData mesh; VatClip clip; int material = -1; };
+std::vector<VatPart> BakeVat(gltf::Model model, int animation, float fps = 30.0f);
+
 } // namespace macro

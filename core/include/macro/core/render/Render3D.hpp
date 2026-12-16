@@ -86,6 +86,11 @@ public:
     virtual void DrawInstanced(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) {
         for (const Mat4& w : worlds) { Draw(mesh, material, w); }
     }
+    /// A vertex-animated crowd (VatClip, models::BakeVat): copy i plays the clip `times[i]` seconds in (looping; empty =
+    /// all at 0). Renderers without VAT playback draw nothing.
+    virtual void DrawVat(MeshId mesh, const Material3D& material, const VatClip& clip, std::span<const Mat4> worlds, std::span<const float> times = {}) {
+        (void)mesh, (void)material, (void)clip, (void)worlds, (void)times;
+    }
     /// A liquid simulated on the GPU (PBF, FluidSettings.hpp): `start` (e.g. FluidBlock-style positions) is used on
     /// the first frame of `id` only; drawn as soft sprites. Renderers without GPU liquids draw nothing.
     virtual void DrawFluid(std::uint64_t id, const FluidSettings& settings, std::span<const Vec3> start, float dt, Color colour) {

@@ -102,6 +102,17 @@ struct ShadowSettings {
     float normalBias = 0.02f; ///< metres the shadow lookup moves along the surface normal (GL)
 };
 
+/// Vertex animation (crowds): a skinned clip baked to positions + normals per frame per vertex (8 floats: px py pz nx,
+/// ny nz 0 0), played back by the vertex program from a GPU buffer - thousands of animated characters for the cost
+/// of instancing. models::BakeVat makes them; the mesh drawn with it stores each vertex's index in position.x.
+struct VatClip {
+    std::uint64_t id = 0;             ///< unique per clip (the GPU buffer is uploaded once per id)
+    std::uint32_t vertexCount = 0, frameCount = 0; ///< at most 65535 vertices, 255 frames
+    float fps = 30.0f;
+    Aabb bounds;                      ///< over every frame (culling)
+    std::vector<float> data;          ///< frameCount * vertexCount * 8
+};
+
 /// One mesh draw after culling (device-facing).
 struct Draw3D {
     MeshId mesh{};
@@ -110,6 +121,8 @@ struct Draw3D {
     std::uint32_t firstJoint = 0, jointCount = 0; ///< into View3D::joints (0 = not skinned)
     /// DrawInstanced: this many copies, their world matrices View3D::instances[firstInstance ..] (`world` unused).
     std::uint32_t firstInstance = 0, instanceCount = 0;
+    /// DrawVat: the clip the vertices come from (each instance's frame offset in View3D::instanceFrames).
+    const VatClip* vat = nullptr;
 };
 
 /// Everything a device needs to render one 3D view.
@@ -154,6 +167,7 @@ struct View3D {
     std::vector<Draw3D> draws;    ///< opaque + masked first (front to back), then blended (back to front)
     std::vector<Draw3D> shadowCasters;
     std::vector<Mat4> joints;     ///< skinning matrices of all draws
+    std::vector<float> instanceFrames; ///< parallel to `instances`: a VAT instance's clip position in frames (0 otherwise)
     std::vector<SplatDraw3D> splats; ///< Gaussian splat clouds, far to near; drawn after the meshes (depth test, no write)
 };
 

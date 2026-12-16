@@ -1046,6 +1046,35 @@ static void TestCharacterController3D() {
     world->Shutdown();
 }
 
+/// VAT bake: a triangle skinned to a joint that slides 0 -> 2 m along x over 1 s; frames hold the moved positions,
+/// the drawn mesh carries vertex indices, DrawVat records an instanced VAT draw.
+static void TestVatBake() {
+    gltf::Model m;
+    m.nodes.resize(2);
+    m.nodes[0].mesh = 0, m.nodes[0].skin = 0;
+    m.nodes[1].name = "bone";
+    gltf::Primitive p;
+    p.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    p.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+    p.indices = {0, 1, 2};
+    p.joints = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+    p.weights = {{1, 0, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}};
+    m.meshes.push_back({"tri", {p}, {}, {}});
+    m.skins.push_back({"skin", {1}, {Mat4::Identity()}, -1});
+    gltf::Animation a;
+    a.samplers.push_back({{0.0f, 1.0f}, {0, 0, 0, 2, 0, 0}, 3, gltf::AnimationSampler::Interpolation::Linear});
+    a.channels.push_back({1, 0, gltf::AnimationChannel::Path::Translation, -1});
+    a.duration = 1.0f;
+    m.animations.push_back(a);
+    const auto parts = BakeVat(m, 0, 10.0f);
+    CHECK(parts.size() == 1 && parts[0].clip.frameCount == 10 && parts[0].clip.vertexCount == 3);
+    if (parts.empty()) { return; }
+    const VatClip& c = parts[0].clip;
+    const float x5 = c.data[(5 * 3 + 1) * 8]; // frame 5 (0.5 s), vertex 1: 1 + 1
+    std::printf("vat: frame 5 vertex 1 x %.3f (want 2), bounds x %.2f..%.2f\n", x5, c.bounds.min.x, c.bounds.max.x);
+    CHECK(std::fabs(x5 - 2.0f) < 1e-3f && parts[0].mesh.vertices[2].position.x == 2.0f && c.bounds.max.x > 2.7f);
+}
+
 /// UI: flex layout numbers (as a browser would compute them), cascade, markup, input.
 static void TestUi() {
     using namespace macro::ui;
@@ -1992,6 +2021,7 @@ int main() {
     TestCssVisual();
     TestCssGridMotion();
     TestCharacterController3D();
+    TestVatBake();
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

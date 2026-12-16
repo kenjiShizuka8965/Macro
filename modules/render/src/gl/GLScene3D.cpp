@@ -11,6 +11,7 @@ namespace {
 
 /// DrawInstanced copies drawn one by one (GL draws them as separate draws; the gfx renderer instances them).
 template <typename Fn> void ForEachCopy(const Draw3D& d, const View3D& view, Fn&& fn) {
+    if (d.vat) { return; } // (vertex-animated crowds: gfx renderer only)
     if (d.instanceCount == 0) { fn(d); return; }
     Draw3D copy = d;
     copy.instanceCount = 0;

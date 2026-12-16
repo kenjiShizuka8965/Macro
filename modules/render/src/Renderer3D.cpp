@@ -164,11 +164,32 @@ void Renderer3D::DrawInstanced(MeshId mesh, const Material3D& material, std::spa
         const Aabb b = info->second.bounds.Transformed(w);
         c.bounds.Add(b.min), c.bounds.Add(b.max);
         m_view.instances.push_back(w); // (all: the shadow pass needs the ones outside the camera too)
+        m_view.instanceFrames.push_back(0.0f);
     }
     c.draw.instanceCount = std::uint32_t(worlds.size());
     c.visible = m_frustum.Intersects(c.bounds);
     c.depth = -m_view.view.TransformPoint(c.bounds.Center()).z;
     if (c.visible) { m_stats.triangles += info->second.triangles * c.draw.instanceCount; }
+    else { ++m_stats.culled; }
+    m_candidates.push_back(std::move(c));
+}
+
+void Renderer3D::DrawVat(MeshId mesh, const Material3D& material, const VatClip& clip, std::span<const Mat4> worlds, std::span<const float> times) {
+    if (!m_open || worlds.empty() || clip.frameCount == 0 || clip.vertexCount == 0 || m_meshes.find(mesh.value) == m_meshes.end()) { return; }
+    m_stats.submitted += std::uint32_t(worlds.size());
+    Candidate c;
+    c.draw.mesh = mesh, c.draw.material = material, c.draw.world = Mat4::Identity(), c.draw.vat = &clip;
+    c.draw.firstInstance = std::uint32_t(m_view.instances.size());
+    for (std::size_t i = 0; i < worlds.size(); ++i) {
+        const Aabb b = clip.bounds.Transformed(worlds[i]); // (the mesh's own positions are vertex indices)
+        c.bounds.Add(b.min), c.bounds.Add(b.max);
+        m_view.instances.push_back(worlds[i]);
+        m_view.instanceFrames.push_back((i < times.size() ? times[i] : 0.0f) * clip.fps);
+    }
+    c.draw.instanceCount = std::uint32_t(worlds.size());
+    c.visible = m_frustum.Intersects(c.bounds);
+    c.depth = -m_view.view.TransformPoint(c.bounds.Center()).z;
+    if (c.visible) { m_stats.triangles += m_meshes.find(mesh.value)->second.triangles * c.draw.instanceCount; }
     else { ++m_stats.culled; }
     m_candidates.push_back(std::move(c));
 }
