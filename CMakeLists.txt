@@ -377,8 +377,19 @@ target_link_libraries(macro_input PUBLIC macro_core)
 
 add_library(macro_net STATIC
     modules/net/src/loopback/LoopbackTransport.cpp
-    modules/net/src/EcsReplicator.cpp)
+    modules/net/src/EcsReplicator.cpp
+    modules/net/src/enet/EnetTransport.cpp
+    vendor/enet/callbacks.c vendor/enet/compress.c vendor/enet/host.c vendor/enet/list.c
+    vendor/enet/packet.c vendor/enet/peer.c vendor/enet/protocol.c)
 target_link_libraries(macro_net PUBLIC macro_core)
+target_include_directories(macro_net PRIVATE vendor/enet/include)
+if(WIN32)
+  target_sources(macro_net PRIVATE vendor/enet/win32.c)
+  target_link_libraries(macro_net PRIVATE ws2_32 winmm)
+else()
+  target_sources(macro_net PRIVATE vendor/enet/unix.c)
+  target_compile_definitions(macro_net PRIVATE HAS_SOCKLEN_T=1 HAS_POLL=1 HAS_GETADDRINFO=1 HAS_GETNAMEINFO=1 HAS_INET_PTON=1 HAS_INET_NTOP=1 HAS_FCNTL=1 HAS_MSGHDR_FLAGS=1)
+endif()
 
 add_library(macro_ui STATIC
     modules/ui/src/Document.cpp

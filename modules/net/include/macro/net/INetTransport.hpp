@@ -112,6 +112,8 @@ private:
 /// UDP through ENet (reliable + unreliable-sequenced channels); desktop.
 class EnetTransport final : public INetTransport {
 public:
+    EnetTransport() = default;
+    ~EnetTransport() override;
     bool Listen(std::uint16_t port, const TransportDesc& desc) override;
     PeerId Connect(const std::string& address, const TransportDesc& desc) override;
     void Disconnect(PeerId peer) override;

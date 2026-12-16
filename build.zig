@@ -243,7 +243,13 @@ pub fn build(b: *std.Build) void {
     if (!web and !macos) _ = addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
 
     // Networking: transports (loopback today), ECS replication. Plain libraries until the net module wires a session.
-    const net = engineModule(ctx, core, "net", &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp" }, null);
+    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "enet/EnetTransport.cpp" }, null);
+    if (!ctx.target.result.cpu.arch.isWasm()) { // ENet (MIT): UDP transport on desktop
+        net.root_module.addIncludePath(b.path("vendor/enet/include"));
+        const enet_os = if (ctx.target.result.os.tag == .windows) "win32.c" else "unix.c";
+        net.root_module.addCSourceFiles(.{ .root = b.path("vendor/enet"), .files = &.{ "callbacks.c", "compress.c", "host.c", "list.c", "packet.c", "peer.c", "protocol.c", enet_os }, .flags = &.{ "-std=c11", "-Wno-everything", "-DHAS_SOCKLEN_T=1", "-DHAS_POLL=1", "-DHAS_GETADDRINFO=1", "-DHAS_GETNAMEINFO=1", "-DHAS_INET_PTON=1", "-DHAS_INET_NTOP=1", "-DHAS_FCNTL=1", "-DHAS_MSGHDR_FLAGS=1", "-D_GNU_SOURCE" } });
+        if (ctx.target.result.os.tag == .windows) { net.root_module.linkSystemLibrary("ws2_32", .{}); net.root_module.linkSystemLibrary("winmm", .{}); }
+    }
 
     // UI: retained tree + flexbox layout + CSS/HTML subsets, drawn through IRenderer2D.
     const ui = engineModule(ctx, core, "ui", &.{ "Document.cpp", "Draw.cpp", "Markup.cpp", "UiModule.cpp" }, null);

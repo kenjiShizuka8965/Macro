@@ -11,6 +11,7 @@ notices are kept.
 | meshoptimizer (Arseny Kapoulkine) | vendor/meshoptimizer | MIT | glTF meshopt decoding, LOD simplification |
 | Draco decoder (Google) | vendor/draco | Apache-2.0 | glTF KHR_draco_mesh_compression |
 | SMAA lookup textures (Jimenez et al.) | vendor/smaa | MIT | SMAA anti-aliasing (passes ported in lib/gfx/src/Antialias.cpp) |
+| ENet (Lee Salzman) | vendor/enet | MIT | UDP networking transport |
 | Box2D (Erin Catto) | vendor/box2d | MIT | 2D physics |
 | Box3D (Erin Catto) | vendor/box3d | MIT | 3D physics |
 | miniaudio (David Reid) | vendor/miniaudio | Public domain or MIT-0 | audio devices, fallback decoders |

@@ -1436,6 +1436,46 @@ void TestSpz() {
 }
 
 /// Networking: loopback transport over a bad link + ECS replication (net module).
+/// UDP through ENet on this machine: connect, a reliable and an unreliable message each way, round-trip time, leave.
+void TestEnetTransport() {
+#if !defined(__wasm__)
+    using namespace macro::net;
+    EnetTransport server, client;
+    const std::uint16_t port = std::uint16_t(41000 + (std::chrono::steady_clock::now().time_since_epoch().count() / 1000) % 20000);
+    CHECK(server.Listen(port, TransportDesc{}));
+    const PeerId toServer = client.Connect("127.0.0.1:" + std::to_string(port), TransportDesc{});
+    CHECK(toServer.IsValid());
+    std::vector<NetEvent> sv, cl;
+    PeerId toClient{};
+    bool clientConnected = false, gotReliable = false, gotUnreliable = false, gotReply = false, left = false;
+    const std::byte hello[] = {std::byte{'h'}, std::byte{'i'}}, snap[] = {std::byte{7}}, reply[] = {std::byte{9}};
+    for (int i = 0; i < 400 && !(gotReply && gotReliable && gotUnreliable); ++i) {
+        sv.clear(), cl.clear();
+        server.Poll(sv), client.Poll(cl);
+        for (const NetEvent& e : sv) {
+            if (e.type == NetEvent::Type::Connected) { toClient = e.peer; }
+            if (e.type == NetEvent::Type::Message && e.channel == 0 && e.payload.size() == 2) { gotReliable = true, server.Send(toClient, 0, reply); }
+            if (e.type == NetEvent::Type::Message && e.channel == 1 && e.payload.size() == 1) { gotUnreliable = true; }
+        }
+        for (const NetEvent& e : cl) {
+            if (e.type == NetEvent::Type::Connected && !clientConnected) { clientConnected = true, client.Send(toServer, 0, hello), client.Send(toServer, 1, snap); }
+            if (e.type == NetEvent::Type::Message && e.payload.size() == 1 && e.payload[0] == std::byte{9}) { gotReply = true; }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const float rtt = client.Stats(toServer).roundTripMs;
+    client.Disconnect(toServer);
+    for (int i = 0; i < 200 && !left; ++i) {
+        sv.clear(), cl.clear();
+        server.Poll(sv), client.Poll(cl);
+        for (const NetEvent& e : sv) { left = left || e.type == NetEvent::Type::Disconnected; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    std::printf("enet: connected %d, reliable %d, unreliable %d, reply %d, left %d, rtt %.1f ms\n", clientConnected, gotReliable, gotUnreliable, gotReply, left, rtt);
+    CHECK(clientConnected && gotReliable && gotUnreliable && gotReply && left);
+#endif
+}
+
 void TestNetReplication() {
     using namespace macro::net;
     struct Body { float x = 0, y = 0, vx = 0, vy = 0; std::uint32_t colour = 0; };
@@ -1512,6 +1552,7 @@ void TestNetReplication() {
 int main() {
     g_failures += RunInterfaceTests();
     TestNetReplication();
+    TestEnetTransport();
     TestSpz();
     TestAudioInput();
     TestAudioDsp();
