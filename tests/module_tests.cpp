@@ -2,6 +2,7 @@
 #include "macro/net/Replication.hpp"
 #include "macro/net/Session.hpp"
 #include "macro/net/NetModule.hpp"
+#include "macro/net/Rollback.hpp"
 #include "macro/core/SceneManager.hpp"
 #include "macro/core/audio/Acoustics.hpp"
 #include "macro/core/ThreadBudget.hpp"
@@ -1470,6 +1471,70 @@ void TestNetModule() {
 #endif
 }
 
+/// P2P rollback over a bad loopback network (40 ms one way, jitter, 10 % loss), 3 players through the host relay:
+/// inputs change every few ticks so remote predictions miss and peers rewind; every peer must end with the same state
+/// for every confirmed tick. A 4th run with a game that cheats (different state on one peer) must report a desync.
+void TestRollbackSession() {
+    using namespace macro::net;
+    struct Game final : IRollbackGame {
+        std::int32_t pos[8]{}, sum = 0;
+        std::vector<std::int64_t> after; // state checksum after each tick (overwritten when re-simulated)
+        bool cheat = false;
+        void SaveState(std::vector<std::byte>& out) override {
+            out.resize(sizeof pos + sizeof sum);
+            std::memcpy(out.data(), pos, sizeof pos), std::memcpy(out.data() + sizeof pos, &sum, sizeof sum);
+        }
+        void LoadState(std::span<const std::byte> st) override { std::memcpy(pos, st.data(), sizeof pos), std::memcpy(&sum, st.data() + sizeof pos, sizeof sum); }
+        void Advance(std::uint32_t tick, std::span<const std::byte> in) override {
+            for (std::size_t p = 0; p < in.size() / 2; ++p) { pos[p] += std::int8_t(in[p * 2]) * (1 + std::int32_t(in[p * 2 + 1])); }
+            sum = sum * 31 + pos[0] - pos[1] * 7 + pos[2] * 13 + std::int32_t(tick);
+            if (cheat && tick == 40) { sum += 1; }
+            if (after.size() <= tick) { after.resize(tick + 1); }
+            after[tick] = sum;
+        }
+    };
+    for (int run = 0; run < 2; ++run) {
+        LoopbackNetwork net;
+        net.conditions.latencyMs = 40, net.conditions.jitterMs = 15, net.conditions.loss = 0.1f;
+        LoopbackTransport t0(net), t1(net), t2(net);
+        Game g0, g1, g2;
+        g2.cheat = run == 1;
+        RollbackSession s0(t0, g0, 2), s1(t1, g1, 2), s2(t2, g2, 2);
+        RollbackSession* s[3] = {&s0, &s1, &s2};
+        SessionDesc desc;
+        desc.topology = Topology::PeerToPeer, desc.port = 7795, desc.seed = 9, desc.inputDelayTicks = 2, desc.maxRollbackTicks = 8;
+        CHECK(s0.Host(desc) && s1.Join(desc) && s2.Join(desc));
+        for (int i = 0; i < 60 && s0.Players().size() < 3; ++i) { net.Advance(16), s0.Poll(), s1.Poll(), s2.Poll(); }
+        CHECK(s0.Players().size() == 3);
+        s0.Start();
+        constexpr std::uint32_t kTicks = 300;
+        for (int frame = 0; frame < 3000; ++frame) {
+            net.Advance(16.6667);
+            bool done = true;
+            for (int k = 0; k < 3; ++k) {
+                s[k]->Poll();
+                if (!s[k]->Started() || s[k]->CurrentTick() >= kTicks + 30) { continue; }
+                done = false;
+                const std::uint32_t t = s[k]->CurrentTick();
+                const std::byte in[2] = {std::byte(std::uint8_t(((t / (5 + k)) * 37 + k * 11) % 7) - 3), std::byte(std::uint8_t(k))};
+                s[k]->SetLocalInput(in);
+                s[k]->Tick();
+            }
+            if (done) { break; }
+        }
+        bool same = g0.after.size() >= kTicks && g1.after.size() >= kTicks && g2.after.size() >= kTicks;
+        for (std::uint32_t t = 0; same && t < kTicks; ++t) { same = g0.after[t] == g1.after[t] && (run == 1 || g0.after[t] == g2.after[t]); }
+        std::printf("rollback%s: ticks %u/%u/%u, rollbacks %u/%u/%u, resimulated %u, stalls %u, desync at %u/%u/%u, same %d\n",
+                    run ? " (cheater)" : "", s0.CurrentTick(), s1.CurrentTick(), s2.CurrentTick(), s0.Stats().rollbacks, s1.Stats().rollbacks,
+                    s2.Stats().rollbacks, s0.Stats().resimulated + s1.Stats().resimulated + s2.Stats().resimulated,
+                    s0.Stats().stalls + s1.Stats().stalls + s2.Stats().stalls, s0.Stats().desyncTick, s1.Stats().desyncTick, s2.Stats().desyncTick, same);
+        CHECK(same && s0.CurrentTick() >= kTicks && s1.CurrentTick() >= kTicks && s2.CurrentTick() >= kTicks);
+        CHECK(s0.Stats().rollbacks > 0 && s1.Stats().rollbacks > 0);
+        if (run == 0) { CHECK(!s0.Stats().desyncTick && !s1.Stats().desyncTick && !s2.Stats().desyncTick); }
+        else { CHECK(s0.Stats().desyncTick || s2.Stats().desyncTick); }
+    }
+}
+
 void TestEnetTransport() {
 #if !defined(__wasm__)
     using namespace macro::net;
@@ -1626,6 +1691,7 @@ int main() {
     TestNetSession();
     TestEnetTransport();
     TestNetModule();
+    TestRollbackSession();
     TestSpz();
     TestAudioInput();
     TestAudioDsp();

@@ -243,7 +243,7 @@ pub fn build(b: *std.Build) void {
     if (!web and !macos) _ = addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
 
     // Networking: transports (loopback today), ECS replication. Plain libraries until the net module wires a session.
-    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "enet/EnetTransport.cpp" }, null);
+    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "enet/EnetTransport.cpp" }, null);
     if (!ctx.target.result.cpu.arch.isWasm()) { // ENet (MIT): UDP transport on desktop
         net.root_module.addIncludePath(b.path("vendor/enet/include"));
         const enet_os = if (ctx.target.result.os.tag == .windows) "win32.c" else "unix.c";
