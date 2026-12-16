@@ -3,7 +3,7 @@
 // 31 particle indices). Per substep: predict, clear + fill the grid, `iterations` x (lambda, correction, copy), then
 // velocities with XSPH viscosity.
 #include "macro/gfx/lib/Math.hpp"
-#include "macro/gfx/effects/Fluid.hpp"
+#include "macro/gfx/sim/Fluid.hpp"
 
 #include <algorithm>
 #include <bit>

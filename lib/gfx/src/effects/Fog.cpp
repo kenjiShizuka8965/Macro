@@ -2,15 +2,18 @@
 // adds T * L * (1 - exp(-sigma * length)) of light and multiplies T by exp(-sigma * length) (energy-conserving
 // integration of a constant-coefficient segment, Hillaire 2015).
 #include "macro/gfx/effects/Fog.hpp"
+#include "macro/gfx/lib/Math.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace macro::gfx {
 
+using lib::Point;
+
 namespace {
 std::array<float, 4> Row(const Mat4& m, int r) { return {m.m[0][r], m.m[1][r], m.m[2][r], m.m[3][r]}; }
-Expr Point(Expr p) { return Combine(p.x(), p.y(), p.z(), Expr(1.0f)); }
+
 } // namespace
 
 StorageBuffer BuildFroxels(FrameBuilder& f, std::string_view name, const FogSettings& s, const FroxelView& v) {

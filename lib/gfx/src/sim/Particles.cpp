@@ -2,7 +2,7 @@
 // age >= lifetime = dead (the zeroed buffer starts all dead). Spawning fills a ring: this frame's new particles take
 // slots head .. head + count - 1 (mod max), so no atomics or free lists are needed.
 #include "macro/gfx/lib/Math.hpp"
-#include "macro/gfx/effects/Particles.hpp"
+#include "macro/gfx/sim/Particles.hpp"
 
 #include <algorithm>
 #include <cmath>

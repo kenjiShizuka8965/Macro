@@ -5,10 +5,10 @@
 
 #include "macro/gfx/lib/Math.hpp"
 #include "macro/gfx/effects/Antialias.hpp"
-#include "macro/gfx/effects/Fluid.hpp"
+#include "macro/gfx/sim/Fluid.hpp"
 #include "macro/gfx/effects/Fog.hpp"
 #include "macro/gfx/lib/RayTracing.hpp"
-#include "macro/gfx/effects/Particles.hpp"
+#include "macro/gfx/sim/Particles.hpp"
 
 #include <algorithm>
 #include <array>

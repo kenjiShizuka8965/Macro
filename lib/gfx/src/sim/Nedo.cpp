@@ -2,7 +2,7 @@
 // reference release (Apache-2.0); tools/nedo/convert.py lays the weights out as [inputs][outputs] (padded to 4).
 #include "macro/gfx/lib/Math.hpp"
 #include "macro/gfx/lib/Nn.hpp"
-#include "macro/gfx/effects/Nedo.hpp"
+#include "macro/gfx/sim/Nedo.hpp"
 
 #include <algorithm>
 #include <bit>

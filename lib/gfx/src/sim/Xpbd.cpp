@@ -1,7 +1,7 @@
 // Small-steps XPBD on the GPU (Xpbd.hpp). Per substep: predict (gravity, air drag), place pinned particles, one XPBD
 // pass over each constraint colour, then collisions and the velocity update.
 #include "macro/gfx/lib/Math.hpp"
-#include "macro/gfx/effects/Xpbd.hpp"
+#include "macro/gfx/sim/Xpbd.hpp"
 
 #include <algorithm>
 #include <bit>

@@ -14,7 +14,7 @@ set(CMAKE_C_FLAGS_RELEASE "-O3 -DNDEBUG")
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall> $<$<COMPILE_LANGUAGE:CXX>:-Wextra> $<$<COMPILE_LANGUAGE:CXX>:-Wno-missing-field-initializers> -fno-math-errno)
 if(WIN32)
   set(MACRO_DIALOGS dialogs/Win32FileDialogs.cpp)
-  set(MACRO_SYSTEM_LIBS gdi32 user32 shell32 opengl32 winmm ole32 uuid psapi advapi32 windowscodecs shlwapi mfplat mfreadwrite mfuuid)
+  set(MACRO_SYSTEM_LIBS gdi32 user32 shell32 opengl32 winmm ole32 uuid psapi advapi32)
   add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX)
 else()
   set(MACRO_DIALOGS dialogs/LinuxFileDialogs.cpp)
@@ -34,7 +34,6 @@ include_directories(
     modules/spatial_audio/include
     modules/physics3d/include
     modules/input/include
-    modules/net/include
     modules/ui/include
     vendor/stb
     vendor/rgfw
@@ -64,58 +63,6 @@ add_library(macro_core STATIC
     core/src/GltfDraco.cpp
     core/src/Dialogue.cpp
     core/src/SpringBones.cpp
-    vendor/draco/src/draco/attributes/attribute_octahedron_transform.cc
-    vendor/draco/src/draco/attributes/attribute_quantization_transform.cc
-    vendor/draco/src/draco/attributes/attribute_transform.cc
-    vendor/draco/src/draco/attributes/geometry_attribute.cc
-    vendor/draco/src/draco/attributes/point_attribute.cc
-    vendor/draco/src/draco/compression/attributes/attributes_decoder.cc
-    vendor/draco/src/draco/compression/attributes/kd_tree_attributes_decoder.cc
-    vendor/draco/src/draco/compression/attributes/sequential_attribute_decoder.cc
-    vendor/draco/src/draco/compression/attributes/sequential_attribute_decoders_controller.cc
-    vendor/draco/src/draco/compression/attributes/sequential_integer_attribute_decoder.cc
-    vendor/draco/src/draco/compression/attributes/sequential_normal_attribute_decoder.cc
-    vendor/draco/src/draco/compression/attributes/sequential_quantization_attribute_decoder.cc
-    vendor/draco/src/draco/compression/bit_coders/adaptive_rans_bit_decoder.cc
-    vendor/draco/src/draco/compression/bit_coders/direct_bit_decoder.cc
-    vendor/draco/src/draco/compression/bit_coders/rans_bit_decoder.cc
-    vendor/draco/src/draco/compression/bit_coders/symbol_bit_decoder.cc
-    vendor/draco/src/draco/compression/decode.cc
-    vendor/draco/src/draco/compression/draco_compression_options.cc
-    vendor/draco/src/draco/compression/entropy/symbol_decoding.cc
-    vendor/draco/src/draco/compression/mesh/mesh_decoder.cc
-    vendor/draco/src/draco/compression/mesh/mesh_edgebreaker_decoder.cc
-    vendor/draco/src/draco/compression/mesh/mesh_edgebreaker_decoder_impl.cc
-    vendor/draco/src/draco/compression/mesh/mesh_sequential_decoder.cc
-    vendor/draco/src/draco/compression/pmc/pmc_draco_mesh_decoder.cc
-    vendor/draco/src/draco/compression/pmc/pmc_utils.cc
-    vendor/draco/src/draco/compression/point_cloud/algorithms/dynamic_integer_points_kd_tree_decoder.cc
-    vendor/draco/src/draco/compression/point_cloud/algorithms/float_points_tree_decoder.cc
-    vendor/draco/src/draco/compression/point_cloud/algorithms/integer_points_kd_tree_decoder.cc
-    vendor/draco/src/draco/compression/point_cloud/point_cloud_decoder.cc
-    vendor/draco/src/draco/compression/point_cloud/point_cloud_kd_tree_decoder.cc
-    vendor/draco/src/draco/compression/point_cloud/point_cloud_sequential_decoder.cc
-    vendor/draco/src/draco/core/bit_utils.cc
-    vendor/draco/src/draco/core/data_buffer.cc
-    vendor/draco/src/draco/core/decoder_buffer.cc
-    vendor/draco/src/draco/core/divide.cc
-    vendor/draco/src/draco/core/draco_types.cc
-    vendor/draco/src/draco/core/hash_utils.cc
-    vendor/draco/src/draco/core/options.cc
-    vendor/draco/src/draco/core/quantization_utils.cc
-    vendor/draco/src/draco/core/status.cc
-    vendor/draco/src/draco/mesh/corner_table.cc
-    vendor/draco/src/draco/mesh/mesh.cc
-    vendor/draco/src/draco/mesh/mesh_attribute_corner_table.cc
-    vendor/draco/src/draco/mesh/mesh_features.cc
-    vendor/draco/src/draco/mesh/mesh_misc_functions.cc
-    vendor/draco/src/draco/metadata/geometry_metadata.cc
-    vendor/draco/src/draco/metadata/metadata.cc
-    vendor/draco/src/draco/metadata/metadata_decoder.cc
-    vendor/draco/src/draco/point_cloud/point_cloud.cc
-    vendor/meshoptimizer/vertexcodec.cpp
-    vendor/meshoptimizer/indexcodec.cpp
-    vendor/meshoptimizer/vertexfilter.cpp
     core/src/input/Bindings.cpp
     core/src/gfx/Kernel.cpp
     core/src/render/Mesh3D.cpp
@@ -143,14 +90,15 @@ add_library(macro_core STATIC
     core/src/Uri.cpp
     core/src/PlatformEvents.cpp
     core/src/Profiler.cpp
+    core/src/Tas.cpp
     core/src/Localisation.cpp
     core/src/Replay.cpp
     core/src/Scheduler.cpp
     core/src/Settings.cpp
     core/src/Subtitles.cpp
     core/src/TextEdit.cpp
-    core/src/ThreadBudget.cpp)
-target_include_directories(macro_core PRIVATE vendor/meshoptimizer vendor/draco/src vendor/draco/gen)
+    core/src/ThreadBudget.cpp
+    core/src/Utf8Path.cpp)
 
 add_library(macro_runtime STATIC
     runtime/src/CommandLine.cpp
@@ -173,13 +121,13 @@ add_library(macro_gfx STATIC
     lib/gfx/src/effects/Crt.cpp
     lib/gfx/src/effects/CrtSignal.cpp
     lib/gfx/src/effects/Antialias.cpp
-    lib/gfx/src/effects/Particles.cpp
-    lib/gfx/src/effects/Fog.cpp
-    lib/gfx/src/effects/Nedo.cpp
-    lib/gfx/src/lib/Nn.cpp
-    lib/gfx/src/effects/Xpbd.cpp
+    lib/gfx/src/sim/Particles.cpp
+    lib/gfx/src/sim/Xpbd.cpp
     lib/gfx/src/lib/RayTracing.cpp
-    lib/gfx/src/effects/Fluid.cpp
+    lib/gfx/src/sim/Fluid.cpp
+    lib/gfx/src/effects/Fog.cpp
+    lib/gfx/src/sim/Nedo.cpp
+    lib/gfx/src/lib/Nn.cpp
     lib/gfx/src/SpirvEmitter.cpp
     lib/gfx/src/HeapLayout.cpp
     lib/gfx/src/WgslEmitter.cpp
@@ -188,7 +136,6 @@ add_library(macro_gfx STATIC
     lib/gfx/src/vulkan/VulkanApi.cpp
     lib/gfx/src/vulkan/VulkanBackend.cpp
     lib/gfx/src/webgpu/WebGpuUnavailable.cpp)
-target_include_directories(macro_gfx PRIVATE vendor/smaa)
 target_link_libraries(macro_gfx PUBLIC macro_core)
 
 add_library(macro_platform STATIC
@@ -277,15 +224,8 @@ target_link_libraries(macro_models PUBLIC macro_core)
 add_library(macro_media STATIC
     modules/media/src/MediaModule.cpp
     modules/media/src/PlatformCodecs.cpp
-    modules/media/src/Ktx2.cpp
-    modules/media/src/Tiff.cpp
-    modules/media/src/Mp4Demux.cpp
-    modules/media/src/stb_media_impl.c
-    vendor/basisu/transcoder/basisu_transcoder.cpp
-    vendor/basisu/zstd/zstddeclib.c)
+    modules/media/src/stb_media_impl.c)
 target_link_libraries(macro_media PUBLIC macro_core)
-target_include_directories(macro_media PRIVATE vendor/basisu/transcoder vendor/stb)
-target_compile_definitions(macro_media PRIVATE BASISD_SUPPORT_KTX2_ZSTD=1 BASISD_SUPPORT_PVRTC1=0 BASISD_SUPPORT_PVRTC2=0 BASISD_SUPPORT_ATC=0 BASISD_SUPPORT_FXT1=0)
 
 add_library(macro_vr STATIC
     modules/vr/src/VrModule.cpp
@@ -380,25 +320,6 @@ add_library(macro_input STATIC
     modules/input/src/minigamepad/minigamepad_impl.c)
 target_link_libraries(macro_input PUBLIC macro_core)
 
-add_library(macro_net STATIC
-    modules/net/src/loopback/LoopbackTransport.cpp
-    modules/net/src/EcsReplicator.cpp
-    modules/net/src/NetSession.cpp
-    modules/net/src/NetModule.cpp
-    modules/net/src/RollbackSession.cpp
-    modules/net/src/enet/EnetTransport.cpp
-    vendor/enet/callbacks.c vendor/enet/compress.c vendor/enet/host.c vendor/enet/list.c
-    vendor/enet/packet.c vendor/enet/peer.c vendor/enet/protocol.c)
-target_link_libraries(macro_net PUBLIC macro_core)
-target_include_directories(macro_net PRIVATE vendor/enet/include)
-if(WIN32)
-  target_sources(macro_net PRIVATE vendor/enet/win32.c)
-  target_link_libraries(macro_net PRIVATE ws2_32 winmm)
-else()
-  target_sources(macro_net PRIVATE vendor/enet/unix.c)
-  target_compile_definitions(macro_net PRIVATE HAS_SOCKLEN_T=1 HAS_POLL=1 HAS_GETADDRINFO=1 HAS_GETNAMEINFO=1 HAS_INET_PTON=1 HAS_INET_NTOP=1 HAS_FCNTL=1 HAS_MSGHDR_FLAGS=1)
-endif()
-
 add_library(macro_ui STATIC
     modules/ui/src/Document.cpp
     modules/ui/src/Draw.cpp
@@ -424,9 +345,6 @@ target_compile_definitions(macro_host PRIVATE MACRO_DEFAULT_GAME="${MACRO_DEFAUL
 add_executable(model_viewer apps/model_viewer/main.cpp)
 target_link_libraries(model_viewer PRIVATE macro_runtime macro_platform macro_input macro_media macro_render macro_models macro_vr macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
 
-add_executable(lab3d apps/lab3d/main.cpp)
-target_link_libraries(lab3d PRIVATE macro_runtime macro_platform macro_input macro_media macro_render macro_models macro_physics3d macro_audio macro_spatial_audio macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
-
 add_executable(audio_lab apps/audio_lab/main.cpp)
 target_link_libraries(audio_lab PRIVATE macro_runtime macro_platform macro_input macro_render macro_audio macro_spatial_audio macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
 
@@ -444,7 +362,6 @@ target_link_libraries(gltf_info PRIVATE macro_core ${MACRO_SYSTEM_LIBS})
 
 add_executable(core_tests tests/core_tests.cpp)
 target_link_libraries(core_tests PRIVATE macro_core ${MACRO_SYSTEM_LIBS})
-target_include_directories(core_tests PRIVATE vendor/meshoptimizer)
 
 add_executable(module_tests tests/module_tests.cpp tests/interface_tests.cpp)
 target_link_libraries(module_tests PRIVATE macro_runtime macro_input macro_physics macro_physics3d macro_models macro_media macro_vr macro_spatial_audio macro_audio macro_ui macro_net macro_render macro_gfx macro_core ${MACRO_SYSTEM_LIBS})

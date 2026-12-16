@@ -6,6 +6,8 @@
   - `Nn.hpp`: dense and LayerNorm compute layers;
   - `RayTracing.hpp`: the BVH and the trace loop.
   If a helper is defined in two places, move it here.
-- `include/macro/gfx/effects/`, `src/effects/`: user-space effects and simulations built on the core and lib: Antialias (SMAA / FXAA), Crt (+ signal path), Fog (froxels), Particles, Xpbd (cloth / hair), Fluid (PBF), Nedo (neural cloth). Renderers (modules/render) compose them; games can call them directly.
+- `include/macro/gfx/effects/`, `src/effects/`: visual passes with no world state of their own: Antialias (SMAA / FXAA), Crt (+ signal path), Fog (froxels). You call them inside a frame.
+- `include/macro/gfx/sim/`, `src/sim/`: simulations that own state and step with a timestep: Particles, Xpbd (cloth / hair), Fluid (PBF), Nedo (neural cloth). You keep their state struct and step them each frame.
+- Renderers (modules/render) compose both; games can call them directly. Dependencies: effects, sim -> lib -> core.
 
 Effects depend on lib and core, lib depends on core, and core depends on nothing above it.
