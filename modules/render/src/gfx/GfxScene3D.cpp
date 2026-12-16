@@ -704,8 +704,17 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         SoftBodyState& st = m_softBodies[sb.id];
         XpbdSettings settings = sb.settings;
         settings.name = "3D soft body " + std::to_string(sb.id);
-        const gfx::StorageBuffer buffer = st.frame != m_frameCount ? gfx::SimulateXpbd(f, st.xpbd, *sb.body, settings, sb.dt, sb.pins, sb.colliders)
-                                                                    : f.Storage(settings.name + ".particles", std::uint32_t(sb.body->positions.size()) * 12u);
+        gfx::StorageBuffer buffer;
+        if (settings.neuralWeights && sb.body->gridWidth > 0) { // NeDO
+            if (st.nedoWeights.data.size() != settings.neuralWeights->size()) { st.nedoWeights.data = *settings.neuralWeights; }
+            gfx::NedoSettings ns;
+            ns.name = settings.name + " nedo", ns.groundY = settings.groundY, ns.friction = std::min(settings.friction * 2.0f, 1.0f);
+            buffer = st.frame != m_frameCount ? gfx::SimulateNedo(f, st.nedo, *sb.body, ns, st.nedoWeights, sb.dt, sb.pins, sb.colliders)
+                                              : f.Storage(ns.name + ".particles", std::uint32_t(sb.body->positions.size()) * 12u);
+        } else {
+            buffer = st.frame != m_frameCount ? gfx::SimulateXpbd(f, st.xpbd, *sb.body, settings, sb.dt, sb.pins, sb.colliders)
+                                              : f.Storage(settings.name + ".particles", std::uint32_t(sb.body->positions.size()) * 12u);
+        }
         st.frame = m_frameCount;
         colour = DrawSoftBodyMesh(f, st, *sb.body, buffer, colour, depthName, view.projection * view.view, sb.colour, sb.id);
     }

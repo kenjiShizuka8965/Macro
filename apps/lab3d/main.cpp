@@ -30,6 +30,9 @@
 #include "macro/core/audio/ISpatialAudio.hpp"
 #include "macro/core/input/IInput.hpp"
 #include "macro/core/render/IRenderer2D.hpp"
+#include "macro/gfx/Nedo.hpp"
+#include <fstream>
+#include <iterator>
 #include "macro/core/render/Model3D.hpp"
 #include "macro/core/render/Render3D.hpp"
 #include "macro/input/InputModule.hpp"
@@ -134,6 +137,8 @@ Material3D Mat(std::uint32_t hex, float metallic = 0.0f, float roughness = 0.6f)
     return m;
 }
 
+int g_startCloth = 0; // --cloth xpbd|nedo|both (bits 1, 2)
+
 class LabModule final : public IModule {
 public:
     LabModule(int scene, std::string character) : m_scene(scene), m_characterFile(std::move(character)) {}
@@ -168,6 +173,19 @@ public:
             m_humClip = ctx.assets->Load<SoundClip>("lab://hum.wav"), m_chimeClip = ctx.assets->Load<SoundClip>("lab://chime.wav");
             BuildAudioRoom();
         }
+        // NeDO weights (assets/nedo, from the released checkpoint; tools/nedo/convert.py)
+        for (const char* path : {"assets/nedo/nedo-2026-12-08.bin", "../assets/nedo/nedo-2026-12-08.bin", "../../assets/nedo/nedo-2026-12-08.bin"}) {
+            std::ifstream in(path, std::ios::binary);
+            if (!in) { continue; }
+            const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), {});
+            gfx::NedoWeights w;
+            std::string error;
+            if (w.Parse(std::as_bytes(std::span(bytes)), &error)) { m_nedo = std::make_shared<const std::vector<float>>(std::move(w.data)); }
+            else { ctx.log->Warn("Lab3D", "{}: {}", path, error); }
+            break;
+        }
+        m_cloth = (g_startCloth & 1) != 0, m_nedoCloth = (g_startCloth & 2) != 0 && m_nedo;
+        if (!m_nedo) { ctx.log->Warn("Lab3D", "NeDO weights not found (assets/nedo/nedo-2026-12-08.bin; run from the repository root): N disabled"); }
         m_assets = ctx.assets;
         EngineContext c = ctx;
         ctx.scheduler->Add("Lab3D.Update", Phase::Update, [this, c](World& w, const FrameTime& t) { Update(c, w, std::min(t.unscaledDeltaTime, 0.1f)); }, ctx.owner, 0);
@@ -287,6 +305,7 @@ private:
         if (const float l = wish.Length(); l > 1) { wish = wish * (1 / l); }
         if (m_scene == 1) {
             if (m_input->WasKeyPressed(Key::B)) { m_cloth = !m_cloth, m_clothBody = {}; }
+            if (m_input->WasKeyPressed(Key::N) && m_nedo) { m_nedoCloth = !m_nedoCloth, m_nedoBody = {}; }
             if (m_input->WasKeyPressed(Key::J)) { m_liquid = !m_liquid, m_liquidStarted = false; }
             if (m_input->WasKeyPressed(Key::R)) { m_character->Teleport({0, 0.5f, 0}), m_springs.Reset(); }
             CharacterInput3D in;
@@ -406,6 +425,19 @@ private:
             cs.groundY = 0.0f;
             m_r3->DrawSoftBody(2, m_clothBody, cs, pins, colliders, m_dt, Color::FromHex(0x3F7FBFFF));
         }
+        if (m_nedoCloth) { // the same sheet over a ball, solved by NeDO (the learned optimiser) - compare with B (XPBD)
+            if (m_nedoBody.positions.empty()) {
+                m_nedoBody = XpbdBody::Cloth(24, 24, 0.06f);
+                for (Vec3& p : m_nedoBody.positions) { p = p + Vec3{2.3f, 2.0f, -10.7f}; }
+            }
+            const std::pair<std::uint32_t, Vec3> pins[] = {{0u, m_nedoBody.positions[0]}, {23u, m_nedoBody.positions[23]}};
+            const XpbdCollider colliders[] = {{XpbdCollider::Shape::Capsule, feet + Vec3{0, 0.3f, 0}, feet + Vec3{0, 1.5f, 0}, 0.35f},
+                                              {XpbdCollider::Shape::Sphere, {3.0f, 1.0f, -10}, {}, 0.5f}};
+            XpbdSettings cs;
+            cs.groundY = 0.0f, cs.neuralWeights = m_nedo;
+            m_r3->DrawSoftBody(5, m_nedoBody, cs, pins, colliders, m_dt, Color::FromHex(0xBF5F3FFF));
+            m_r3->Draw(m_sphere, Mat(0x808890FF), Mat4::Trs({3.0f, 1.0f, -10}, {}, {0.98f, 0.98f, 0.98f}));
+        }
         if (m_liquid) {
             FluidSettings water;
             water.radius = 0.08f, water.boxMin = {-10, 0, -10}, water.boxMax = {-6, 3, -6};
@@ -478,7 +510,7 @@ private:
         text(Format("F1 physics  F2 gallery  F3 audio room   |  scene {}   draws {}  tris {}", m_scene, st.drawn, st.triangles), 0.03f, Color{0.8f, 0.9f, 1, 1});
         if (m_scene == 1) {
             const Vec3 f = m_character->Feet(), v = m_character->Velocity();
-            text("WASD move (Shift run)  Space jump (hold = higher)  RMB/arrows look  B cloth  J liquid  R reset", 0.065f);
+            text("WASD move (Shift run)  Space jump (hold = higher)  RMB/arrows look  B cloth (XPBD)  N cloth (NeDO)  J liquid  R reset", 0.065f);
             text(Format("feet ({:.2f}, {:.2f}, {:.2f})  speed {:.1f} m/s  {}  ground normal y {:.2f}", f.x, f.y, f.z, std::sqrt(v.x * v.x + v.z * v.z),
                         m_character->Grounded() ? "GROUNDED" : "airborne", m_character->GroundNormal().y), 0.1f);
             if (m_springsReady) { text(Format("spring bones: {} in chains, {} colliders", m_springs.BoneCount(), m_springs.ColliderCount()), 0.135f); }
@@ -510,7 +542,9 @@ private:
     float m_yaw = 0, m_pitch = -0.15f;
     Vec3 m_eye{0, 2, 8};
     bool m_cloth = false, m_liquid = false, m_liquidStarted = false, m_fog = false, m_shadows = true;
-    XpbdBody m_clothBody;
+    XpbdBody m_clothBody, m_nedoBody;
+    std::shared_ptr<const std::vector<float>> m_nedo;
+    bool m_nedoCloth = false;
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
     std::vector<VatPart> m_vat;
     std::vector<MeshId> m_vatMeshes;
@@ -544,6 +578,7 @@ int main(int argc, char** argv) {
             const std::string_view s = argv[++i];
             scene = s == "gallery" || s == "2" ? 2 : s == "audio" || s == "3" ? 3 : 1;
         } else if (a == "--character" && i + 1 < argc) { character = argv[++i]; }
+        else if (a == "--cloth" && i + 1 < argc) { const std::string_view c = argv[++i]; g_startCloth = c == "xpbd" ? 1 : c == "nedo" ? 2 : 3; }
         else { rest.push_back(argv[i]); }
     }
     const CommandLineResult cli = ParseCommandLine(int(rest.size()), rest.data(), config);

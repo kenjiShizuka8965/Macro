@@ -15,6 +15,7 @@
 #include "macro/gfx/Frame.hpp"
 #include "macro/gfx/Fluid.hpp"
 #include "macro/gfx/Particles.hpp"
+#include "macro/gfx/Nedo.hpp"
 #include "macro/gfx/Xpbd.hpp"
 
 namespace macro::gfx3d {
@@ -45,7 +46,7 @@ private:
     std::span<const float> Vertices(const Mesh& mesh, const Draw3D& draw, const View3D& view);
     std::unordered_map<std::uint32_t, Mesh> m_meshes;
     struct ParticleEmitter { gfx::ParticleState state; std::uint64_t frame = ~0ull; };
-    struct SoftBodyState { gfx::XpbdState xpbd; std::uint64_t frame = ~0ull; std::vector<float> vertices, record; std::vector<std::uint32_t> indices; };
+    struct SoftBodyState { gfx::XpbdState xpbd; gfx::NedoState nedo; gfx::NedoWeights nedoWeights; std::uint64_t frame = ~0ull; std::vector<float> vertices, record; std::vector<std::uint32_t> indices; };
     std::unordered_map<std::uint64_t, SoftBodyState> m_softBodies; ///< DrawSoftBody bodies by id
     struct FluidBody { gfx::FluidState state; std::uint64_t frame = ~0ull; };
     std::unordered_map<std::uint64_t, FluidBody> m_fluids; ///< DrawFluid liquids by id

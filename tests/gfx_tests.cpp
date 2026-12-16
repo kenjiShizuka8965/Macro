@@ -12,6 +12,7 @@
 #include "macro/gfx/Fluid.hpp"
 #include "macro/gfx/Frame.hpp"
 #include "macro/gfx/Fog.hpp"
+#include "macro/gfx/Nedo.hpp"
 #include "macro/gfx/Particles.hpp"
 #include "macro/gfx/RayTracing.hpp"
 #include "macro/gfx/Xpbd.hpp"
@@ -1703,6 +1704,80 @@ void TestFog() {
     }
 }
 
+/// NeDO: the GPU network matches a numpy evaluation of the released checkpoint (tests/data/nedo_reference.inc), and a
+/// pinned cloth sheet stepped with it falls and hangs without blowing up.
+void TestNedo() {
+    std::vector<char> file;
+    for (const char* path : {"assets/nedo/nedo-2026-12-08.bin", "../assets/nedo/nedo-2026-12-08.bin", "../../assets/nedo/nedo-2026-12-08.bin"}) {
+        std::ifstream in(path, std::ios::binary);
+        if (in) { file.assign(std::istreambuf_iterator<char>(in), {}); break; }
+    }
+    NedoWeights weights;
+    CHECK(weights.Parse(std::as_bytes(std::span(file))));
+    if (weights.data.empty()) { return; }
+#include "data/nedo_reference.inc"
+    const std::size_t V = std::size(kNedoGradient) / 3;
+    auto vecs = [&](const float* a) { std::vector<Vec3> v(V); for (std::size_t i = 0; i < V; ++i) { v[i] = {a[i * 3], a[i * 3 + 1], a[i * 3 + 2]}; } return v; };
+    const auto g = vecs(kNedoGradient), lg = vecs(kNedoLastGradient), lu = vecs(kNedoLastUpdate);
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;
+    for (std::size_t i = 0; i + 1 < std::size(kNedoEdges); i += 2) { edges.push_back({std::uint32_t(kNedoEdges[i]), std::uint32_t(kNedoEdges[i + 1])}); }
+    const std::uint32_t pinned[] = {0};
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        FrameBuilder& f = r.BeginFrame();
+        StorageBuffer update, scalars;
+        NedoNetworkReference(f, weights, g, lg, lu, {kNedoLogScale[0], kNedoLogScale[1], kNedoLogScale[2]}, edges, pinned, update, scalars);
+        const StorageBuffer list[] = {update, scalars};
+        const Image dump = f.Kernel("dump", {}, list, {std::uint32_t(V) + 3, 1, Format::RGBA32F}, [&](KernelContext& k) {
+            const Expr i = ToInt(k.Pixel().x() - 0.5f);
+            return Select(Less(ToFloat(i), float(V)), k.Load(0, IMul(i, Bits(4))), k.Load(1, IAdd(Bits(8), IMul(ISub(i, Bits(std::uint32_t(V))), Bits(0)))));
+        });
+        const ReadbackId a = f.Readback(dump);
+        f.Present(dump);
+        r.EndFrame();
+        ImageData out;
+        if (const ImageData* d = r.Read(a)) { out = *d; }
+        float worst = 0, worstLog = 0;
+        for (std::size_t v = 0; v < V && !out.rgba.empty(); ++v) {
+            for (int c = 0; c < 3; ++c) { worst = std::max(worst, std::fabs(out.rgba[v * 4 + std::size_t(c)] - kNedoExpectedUpdate[v * 3 + std::size_t(c)]) / std::exp(kNedoExpectedLogScale[c])); }
+        }
+        for (int c = 0; c < 3 && !out.rgba.empty(); ++c) { worstLog = std::max(worstLog, std::fabs(out.rgba[V * 4 + std::size_t(c)] - kNedoExpectedLogScale[c])); }
+        std::printf("nedo network (%s): worst direction error %.2e, log scale error %.2e\n", r.BackendName().c_str(), worst, worstLog);
+        CHECK(!out.rgba.empty() && worst < 2e-3f && worstLog < 1e-3f);
+    }
+    // a 6 x 6 sheet, 10 cm spacing, pinned at two corners: a few steps
+    Renderer r(nullptr, CompileOptions{}, Backend::Software);
+    XpbdBody cloth = XpbdBody::Cloth(6, 6, 0.1f);
+    NedoState st;
+    NedoSettings s;
+    s.iterations = 15, s.maxStepsPerFrame = 3;
+    const std::pair<std::uint32_t, Vec3> pins[] = {{0u, cloth.positions[0]}, {5u, cloth.positions[5]}};
+    StorageBuffer particles;
+    for (int frame = 0; frame < 4; ++frame) {
+        FrameBuilder& f = r.BeginFrame();
+        particles = SimulateNedo(f, st, cloth, s, weights, 0.01f, pins, {});
+        const StorageBuffer list[] = {particles};
+        const Image dump = f.Kernel("dump", {}, list, {36, 1, Format::RGBA32F}, [](KernelContext& k) { return k.Load(0, IMul(ToInt(k.Pixel().x() - 0.5f), Bits(12))); });
+        const ReadbackId a = f.Readback(dump);
+        f.Present(dump);
+        r.EndFrame();
+        if (frame == 3) {
+            const ImageData* d = r.Read(a);
+            bool finite = d && d->rgba.size() >= 36 * 4;
+            float lowest = 1e9f, maxEdge = 0;
+            for (int i = 0; finite && i < 36; ++i) {
+                const float* p = &d->rgba[std::size_t(i) * 4];
+                finite = std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]);
+                lowest = std::min(lowest, p[1]);
+                if (i % 6 < 5) { maxEdge = std::max(maxEdge, std::hypot(p[4] - p[0], p[5] - p[1], p[6] - p[2])); }
+            }
+            const float* p0 = d ? &d->rgba[0] : nullptr;
+            std::printf("nedo cloth: lowest y %.4f, longest row edge %.4f (rest 0.1), pin (%.3f %.3f %.3f)\n", lowest, maxEdge, p0 ? p0[0] : 0, p0 ? p0[1] : 0, p0 ? p0[2] : 0);
+            CHECK(finite && lowest < -0.001f && maxEdge < 0.15f && p0 && std::fabs(p0[1]) < 1e-6f);
+        }
+    }
+}
+
 void TestParticles() {
     for (Backend backend : {Backend::Software, kGpu}) {
         Renderer r(nullptr, CompileOptions{}, backend);
@@ -2315,6 +2390,7 @@ int main() {
     TestAntialias();
     TestParticles();
     TestFog();
+    TestNedo();
     TestXpbd();
     TestRayTracing();
     TestFluid();

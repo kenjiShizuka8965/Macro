@@ -2,6 +2,7 @@
 // Soft bodies for the GPU XPBD solver (gfx::SimulateXpbd) and IRenderer3D::DrawSoftBody: particles, distance
 // constraints, colliders and settings. Building and colouring happen here on the CPU (core/src/render/SoftBody.cpp).
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <utility>
@@ -52,6 +53,9 @@ struct XpbdSettings {
     float groundY = -1e9f;
     float friction = 0.3f;       ///< on colliders and the ground: tangential velocity kept = 1 - friction
     float maxSpeed = 50.0f;      ///< depenetration / velocity clamp (m/s): no explosive pops
+    /// Cloth only: solve with NeDO, the learned optimiser (gfx renderer; tools/nedo, assets/nedo) instead of XPBD.
+    /// These are the network's weights (NedoWeights::data); null = XPBD.
+    std::shared_ptr<const std::vector<float>> neuralWeights;
 };
 
 } // namespace macro
