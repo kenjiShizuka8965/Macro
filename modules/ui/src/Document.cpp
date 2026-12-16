@@ -1,5 +1,7 @@
 #include <string>
 #include <set>
+#include <span>
+#include <vector>
 #include "macro/core/SpinLock.hpp"
 #include <algorithm>
 #include <charconv>
@@ -153,6 +155,191 @@ void NoteUnsupported(std::string_view property) {
 }
 
 /// One declaration ("padding: 8px 16px"). Unknown properties and bad values are ignored, as in a browser.
+std::vector<std::string_view> SplitCommas(std::string_view s) { // top level only: "a(1, 2), b" -> 2 parts
+    std::vector<std::string_view> out;
+    int depth = 0;
+    std::size_t start = 0;
+    for (std::size_t i = 0; i <= s.size(); ++i) {
+        if (i == s.size() || (s[i] == ',' && depth == 0)) { out.push_back(Trim(s.substr(start, i - start))), start = i + 1; }
+        else { depth += s[i] == '(' ? 1 : s[i] == ')' ? -1 : 0; }
+    }
+    return out;
+}
+/// "name(args)" -> args, or empty when s is not a call of name.
+std::string_view Args(std::string_view s, std::string_view name) {
+    if (!s.starts_with(name) || s.size() < name.size() + 2 || s[name.size()] != '(' || s.back() != ')') { return {}; }
+    return s.substr(name.size() + 1, s.size() - name.size() - 2);
+}
+bool ParseAngle(std::string_view s, float& deg) {
+    float v = 0;
+    if (s.ends_with("deg") && ParseNumber(s.substr(0, s.size() - 3), v)) { deg = v; return true; }
+    if (s.ends_with("turn") && ParseNumber(s.substr(0, s.size() - 4), v)) { deg = v * 360; return true; }
+    if (s.ends_with("rad") && ParseNumber(s.substr(0, s.size() - 3), v)) { deg = v * 57.29578f; return true; }
+    return false;
+}
+bool ParseBorderStyle(std::string_view s, BorderStyle& out, bool& none) {
+    none = s == "none" || s == "hidden";
+    if (s == "solid" || s == "groove" || s == "ridge" || s == "inset" || s == "outset") { out = BorderStyle::Solid; return true; } // (3D styles drawn solid)
+    if (s == "dashed") { out = BorderStyle::Dashed; return true; }
+    if (s == "dotted") { out = BorderStyle::Dotted; return true; }
+    if (s == "double") { out = BorderStyle::Double; return true; }
+    return none;
+}
+/// "1px solid #fff" in any order; false if a part is not understood.
+bool ParseBorderShorthand(std::string_view value, float& width, Color& color, BorderStyle& style) {
+    bool none = false;
+    for (std::string_view part : SplitSpaces(value)) {
+        bool partNone = false;
+        if (ParsePx(part, width) || ParseBorderStyle(part, style, partNone) || ParseColor(part, color)) { none = none || partNone; continue; }
+        if (part == "thin") { width = 1; } else if (part == "medium") { width = 3; } else if (part == "thick") { width = 5; } else { return false; }
+    }
+    if (none) { width = 0; }
+    return true;
+}
+bool ParseShadows(std::string_view value, std::vector<Shadow>& out, bool box) {
+    out.clear();
+    if (value == "none") { return true; }
+    for (std::string_view one : SplitCommas(value)) {
+        Shadow s;
+        float len[4];
+        int n = 0;
+        for (std::string_view part : SplitSpaces(one)) {
+            if (part == "inset") { NoteUnsupported("box-shadow: inset"); return false; }
+            if (n < 4 && ParsePx(part, len[n])) { ++n; }
+            else if (!ParseColor(part, s.color)) { return false; }
+        }
+        if (n < 2 || (!box && n > 3)) { return false; }
+        s.x = len[0], s.y = len[1], s.blur = n > 2 ? std::max(0.0f, len[2]) : 0.0f, s.spread = n > 3 ? len[3] : 0.0f;
+        out.push_back(s);
+    }
+    return true;
+}
+bool ParseGradientStops(std::span<const std::string_view> parts, std::vector<std::pair<Color, float>>& stops) {
+    for (std::string_view p : parts) {
+        const auto bits = SplitSpaces(p);
+        Color col;
+        if (bits.empty() || !ParseColor(bits[0], col)) { return false; }
+        float at = -1;
+        if (bits.size() > 1) {
+            Length l;
+            if (!ParseLength(bits[1], l) || l.unit != Length::Unit::Percent) { return false; } // (stops in %)
+            at = l.value / 100;
+        }
+        stops.push_back({col, at});
+    }
+    if (stops.size() < 2) { return false; }
+    // missing positions: first 0, last 1, the rest evenly between their neighbours; then keep them increasing
+    if (stops.front().second < 0) { stops.front().second = 0; }
+    if (stops.back().second < 0) { stops.back().second = 1; }
+    for (std::size_t i = 1; i < stops.size(); ++i) {
+        if (stops[i].second >= 0) { continue; }
+        std::size_t j = i;
+        while (stops[j].second < 0) { ++j; }
+        for (std::size_t k = i; k < j; ++k) { stops[k].second = stops[i - 1].second + (stops[j].second - stops[i - 1].second) * float(k - i + 1) / float(j - i + 1); }
+    }
+    for (std::size_t i = 1; i < stops.size(); ++i) { stops[i].second = std::max(stops[i].second, stops[i - 1].second); }
+    return true;
+}
+bool ParseBackgroundLayer(std::string_view s, BackgroundLayer& layer) {
+    if (std::string_view a = Args(s, "url"); !a.empty()) {
+        a = Trim(a);
+        if (a.size() >= 2 && (a.front() == '"' || a.front() == '\'') && a.back() == a.front()) { a = a.substr(1, a.size() - 2); }
+        layer.kind = BackgroundLayer::Kind::Image, layer.url = std::string(a);
+        return true;
+    }
+    const bool repeating = s.starts_with("repeating-");
+    if (repeating) { return false; }
+    std::string_view a = Args(s, "linear-gradient");
+    std::vector<std::string_view> parts;
+    if (!a.empty()) {
+        layer.kind = BackgroundLayer::Kind::Linear;
+        parts = SplitCommas(a);
+        std::string_view first = parts[0];
+        if (ParseAngle(first, layer.angle)) { parts.erase(parts.begin()); }
+        else if (first.starts_with("to ")) {
+            const bool top = first.find("top") != std::string_view::npos, bottom = first.find("bottom") != std::string_view::npos;
+            const bool left = first.find("left") != std::string_view::npos, right = first.find("right") != std::string_view::npos;
+            const float x = right ? 1.0f : left ? -1.0f : 0.0f, y = top ? 1.0f : bottom ? -1.0f : 0.0f; // (corners: 45 deg steps)
+            layer.angle = std::atan2(x, y) * 57.29578f;
+            parts.erase(parts.begin());
+        }
+    } else if (a = Args(s, "radial-gradient"); !a.empty()) {
+        layer.kind = BackgroundLayer::Kind::Radial;
+        parts = SplitCommas(a);
+        const auto words = SplitSpaces(parts[0]);
+        Color probe;
+        if (!words.empty() && !ParseColor(words[0], probe)) { // shape / position
+            for (std::size_t i = 0; i < words.size(); ++i) {
+                if (words[i] == "circle") { layer.circle = true; }
+                else if (words[i] == "at" && i + 1 < words.size()) {
+                    auto frac = [](std::string_view w, float& out) {
+                        Length l;
+                        if (w == "left" || w == "top") { out = 0; } else if (w == "right" || w == "bottom") { out = 1; } else if (w == "center") { out = 0.5f; }
+                        else if (ParseLength(w, l) && l.unit == Length::Unit::Percent) { out = l.value / 100; }
+                    };
+                    frac(words[i + 1], layer.at.x);
+                    if (i + 2 < words.size()) { frac(words[i + 2], layer.at.y); } else { layer.at.y = 0.5f; }
+                    break;
+                }
+            }
+            parts.erase(parts.begin());
+        }
+    } else {
+        return false;
+    }
+    return ParseGradientStops(parts, layer.stops);
+}
+/// filter: a colour matrix from brightness / contrast / grayscale / invert / opacity / saturate / sepia / hue-rotate.
+bool ParseFilter(std::string_view value, std::array<float, 20>& m, bool& any) {
+    m = {1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0};
+    any = false;
+    if (value == "none") { return true; }
+    auto mul = [&](const std::array<float, 20>& f) { // m = f * m
+        std::array<float, 20> o{};
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 5; ++c) {
+                float v = c == 4 ? f[r * 5 + 4] : 0.0f;
+                for (int k = 0; k < 4; ++k) { v += f[r * 5 + k] * m[k * 5 + c]; }
+                o[r * 5 + c] = v;
+            }
+        }
+        m = o;
+    };
+    for (std::string_view fn : SplitSpaces(value)) {
+        const std::size_t open = fn.find('(');
+        if (open == std::string_view::npos || fn.back() != ')') { return false; }
+        const std::string_view name = fn.substr(0, open), arg = Trim(fn.substr(open + 1, fn.size() - open - 2));
+        if (name != "brightness" && name != "contrast" && name != "opacity" && name != "invert" && name != "grayscale" && name != "saturate" &&
+            name != "sepia" && name != "hue-rotate") { NoteUnsupported("filter: " + std::string(name)); return false; } // blur, drop-shadow: offscreen passes
+        float v = 1;
+        if (name == "hue-rotate") { if (!ParseAngle(arg, v)) { return false; } }
+        else if (arg.ends_with("%")) { if (!ParseNumber(arg.substr(0, arg.size() - 1), v)) { return false; } v /= 100; }
+        else if (!arg.empty() && !ParseNumber(arg, v)) { return false; }
+        const float lr = 0.2126f, lg = 0.7152f, lb = 0.0722f;
+        if (name == "brightness") { mul({v, 0, 0, 0, 0, 0, v, 0, 0, 0, 0, 0, v, 0, 0, 0, 0, 0, 1, 0}); }
+        else if (name == "contrast") { const float o = 0.5f - 0.5f * v; mul({v, 0, 0, 0, o, 0, v, 0, 0, o, 0, 0, v, 0, o, 0, 0, 0, 1, 0}); }
+        else if (name == "opacity") { mul({1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, v, 0}); }
+        else if (name == "invert") { const float a = 1 - 2 * v; mul({a, 0, 0, 0, v, 0, a, 0, 0, v, 0, 0, a, 0, v, 0, 0, 0, 1, 0}); }
+        else if (name == "grayscale" || name == "saturate") {
+            const float s = name == "saturate" ? v : 1 - std::min(v, 1.0f);
+            mul({lr + (1 - lr) * s, lg - lg * s, lb - lb * s, 0, 0, lr - lr * s, lg + (1 - lg) * s, lb - lb * s, 0, 0,
+                 lr - lr * s, lg - lg * s, lb + (1 - lb) * s, 0, 0, 0, 0, 0, 1, 0});
+        }
+        else if (name == "sepia") {
+            const float a = std::min(v, 1.0f), b = 1 - a;
+            mul({0.393f * a + b, 0.769f * a, 0.189f * a, 0, 0, 0.349f * a, 0.686f * a + b, 0.168f * a, 0, 0, 0.272f * a, 0.534f * a, 0.131f * a + b, 0, 0, 0, 0, 0, 1, 0});
+        }
+        else if (name == "hue-rotate") {
+            const float c = std::cos(v / 57.29578f), s = std::sin(v / 57.29578f);
+            mul({lr + c * (1 - lr) - s * lr, lg - c * lg - s * lg, lb - c * lb + s * (1 - lb), 0, 0,
+                 lr - c * lr + s * 0.143f, lg + c * (1 - lg) + s * 0.140f, lb - c * lb - s * 0.283f, 0, 0,
+                 lr - c * lr - s * (1 - lr), lg - c * lg + s * lg, lb + c * (1 - lb) + s * lb, 0, 0, 0, 0, 0, 1, 0});
+        }
+        any = true;
+    }
+    return true;
+}
+
 std::string FirstFamily(std::string_view list) {
     std::string_view f = Trim(list.substr(0, list.find(',')));
     if (f.size() >= 2 && (f.front() == '"' || f.front() == '\'') && f.back() == f.front()) { f = f.substr(1, f.size() - 2); }
@@ -326,17 +513,150 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
             if (parts.size() > 2) { ParseLength(parts[2], st.flexBasis); }
         }
     }
-    else if (property == "background" || property == "background-color") { ParseColor(value, st.background); }
+    else if (property == "background-color") { ParseColor(value, st.background); }
+    else if (property == "background") { // a colour and / or gradient / url layers (sizes, positions in the shorthand: no)
+        const auto layers = SplitCommas(value);
+        std::vector<BackgroundLayer> images;
+        for (std::string_view l : layers) {
+            Color col;
+            BackgroundLayer layer;
+            if (ParseColor(l, col)) { st.background = col; }
+            else if (ParseBackgroundLayer(l, layer)) { images.push_back(std::move(layer)); }
+            else if (l == "none") {}
+            else {
+                for (std::string_view part : SplitSpaces(l)) { // "url(x) no-repeat #123"
+                    if (ParseColor(part, col)) { st.background = col; }
+                    else if (ParseBackgroundLayer(part, layer)) { images.push_back(layer); }
+                    else if (part.find("repeat") != std::string_view::npos) { Apply(st, "background-repeat", part); }
+                }
+            }
+        }
+        st.backgrounds = std::move(images);
+    }
     else if (property == "color") { ParseColor(value, st.color); }
-    else if (property == "border") { // "2px solid #fff": width + colour, any order; "none"
-        if (value == "none") { st.borderWidth = 0; }
-        for (std::string_view part : SplitSpaces(value)) {
-            if (!ParsePx(part, st.borderWidth)) { ParseColor(part, st.borderColor); }
+    else if (property == "border") { // "2px solid #fff": any order; "none"
+        float w = st.border.top;
+        Color col = st.borderColor[0];
+        if (ParseBorderShorthand(value, w, col, st.borderStyle)) { st.border = {w, w, w, w}, st.borderColor = {col, col, col, col}; }
+    }
+    else if (property == "border-top" || property == "border-right" || property == "border-bottom" || property == "border-left") {
+        const int side = property == "border-top" ? 0 : property == "border-right" ? 1 : property == "border-bottom" ? 2 : 3;
+        float* widths[4] = {&st.border.top, &st.border.right, &st.border.bottom, &st.border.left};
+        float w = *widths[side];
+        Color col = st.borderColor[side];
+        if (ParseBorderShorthand(value, w, col, st.borderStyle)) { *widths[side] = w, st.borderColor[side] = col; }
+    }
+    else if (property == "border-width") { ParseEdges(value, st.border); }
+    else if (property == "border-top-width") { ParsePx(value, st.border.top); }
+    else if (property == "border-right-width") { ParsePx(value, st.border.right); }
+    else if (property == "border-bottom-width") { ParsePx(value, st.border.bottom); }
+    else if (property == "border-left-width") { ParsePx(value, st.border.left); }
+    else if (property == "border-style") {
+        bool none = false;
+        if (ParseBorderStyle(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.borderStyle, none) && none) { st.border = {}; }
+    }
+    else if (property == "border-color") { // 1-4 colours
+        const auto p = SplitSpaces(value);
+        Color c[4];
+        bool ok = !p.empty() && p.size() <= 4;
+        for (std::size_t i = 0; ok && i < p.size(); ++i) { ok = ParseColor(p[i], c[i]); }
+        if (ok) {
+            const std::size_t n = p.size();
+            st.borderColor = {c[0], n > 1 ? c[1] : c[0], n > 2 ? c[2] : c[0], n > 3 ? c[3] : (n > 1 ? c[1] : c[0])};
         }
     }
-    else if (property == "border-width") { ParsePx(value, st.borderWidth); }
-    else if (property == "border-radius") { ParsePx(value, st.borderRadius); }
-    else if (property == "border-color") { ParseColor(value, st.borderColor); }
+    else if (property == "border-top-color") { ParseColor(value, st.borderColor[0]); }
+    else if (property == "border-right-color") { ParseColor(value, st.borderColor[1]); }
+    else if (property == "border-bottom-color") { ParseColor(value, st.borderColor[2]); }
+    else if (property == "border-left-color") { ParseColor(value, st.borderColor[3]); }
+    else if (property == "border-radius") { // 1-4 radii (tl tr br bl); "a / b" elliptical: the first set
+        Edges e;
+        if (ParseEdges(Trim(value.substr(0, value.find('/'))), e)) { st.radius = {e.top, e.right, e.bottom, e.left}; }
+    }
+    else if (property == "border-top-left-radius") { ParsePx(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[0]); }
+    else if (property == "border-top-right-radius") { ParsePx(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[1]); }
+    else if (property == "border-bottom-right-radius") { ParsePx(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[2]); }
+    else if (property == "border-bottom-left-radius") { ParsePx(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[3]); }
+    else if (property == "outline") { ParseBorderShorthand(value, st.outlineWidth, st.outlineColor, st.outlineStyle); }
+    else if (property == "outline-width") { ParsePx(value, st.outlineWidth); }
+    else if (property == "outline-color") { ParseColor(value, st.outlineColor); }
+    else if (property == "outline-style") { bool none = false; if (ParseBorderStyle(value, st.outlineStyle, none) && none) { st.outlineWidth = 0; } }
+    else if (property == "outline-offset") { ParsePx(value, st.outlineOffset); }
+    else if (property == "box-shadow") { std::vector<Shadow> s; if (ParseShadows(value, s, true)) { st.boxShadows = std::move(s); } }
+    else if (property == "text-shadow") { std::vector<Shadow> s; if (ParseShadows(value, s, false)) { st.textShadows = std::move(s); } }
+    else if (property == "background-image") {
+        std::vector<BackgroundLayer> layers;
+        bool ok = true;
+        if (value != "none") {
+            for (std::string_view l : SplitCommas(value)) {
+                BackgroundLayer layer;
+                if (!(ok = ParseBackgroundLayer(l, layer))) { NoteUnsupported("background-image: " + std::string(l.substr(0, l.find('(')))); break; }
+                layers.push_back(std::move(layer));
+            }
+        }
+        if (ok) { st.backgrounds = std::move(layers); }
+    }
+    else if (property == "background-size") {
+        const auto p = SplitSpaces(value);
+        if (value == "cover") { st.backgroundSize = 1; }
+        else if (value == "contain") { st.backgroundSize = 2; }
+        else if (value == "auto") { st.backgroundSize = 0; }
+        else if (!p.empty() && ParseLength(p[0], st.backgroundSizeX)) {
+            st.backgroundSize = 3;
+            if (p.size() < 2 || !ParseLength(p[1], st.backgroundSizeY)) { st.backgroundSizeY = {}; }
+        }
+    }
+    else if (property == "background-position") {
+        const auto p = SplitSpaces(value);
+        auto frac = [](std::string_view w, float& out, bool vertical) {
+            Length l;
+            if (w == (vertical ? "top" : "left")) { out = 0; } else if (w == (vertical ? "bottom" : "right")) { out = 1; } else if (w == "center") { out = 0.5f; }
+            else if (ParseLength(w, l) && l.unit == Length::Unit::Percent) { out = l.value / 100; }
+        };
+        if (p.size() == 1 && (p[0] == "top" || p[0] == "bottom")) { st.backgroundPosition = {0.5f, 0}, frac(p[0], st.backgroundPosition.y, true); }
+        else if (!p.empty()) {
+            st.backgroundPosition = {0.5f, 0.5f};
+            frac(p[0], st.backgroundPosition.x, false);
+            if (p.size() > 1) { frac(p[1], st.backgroundPosition.y, true); }
+        }
+    }
+    else if (property == "background-repeat") {
+        st.repeatX = value == "repeat" || value == "repeat-x" || value == "round" || value == "space";
+        st.repeatY = value == "repeat" || value == "repeat-y" || value == "round" || value == "space";
+    }
+    else if (property == "filter") { ParseFilter(value, st.filter, st.hasFilter); }
+    else if (property == "clip-path") {
+        if (value == "none") { st.hasClip = false; }
+        else if (const std::string_view a = Args(value, "inset"); !a.empty() && ParseEdges(Trim(a.substr(0, a.find(" round"))), st.clipInset)) { st.hasClip = true; }
+        else { NoteUnsupported("clip-path: " + std::string(value.substr(0, value.find('(')))); }
+    }
+    else if (property == "transform") {
+        st.translate = {}, st.scale = {1, 1};
+        if (value != "none") {
+            for (std::string_view fn : SplitSpaces(value)) {
+                const std::size_t open = fn.find('(');
+                if (open == std::string_view::npos || fn.back() != ')') { break; }
+                const std::string_view name = fn.substr(0, open);
+                const auto args = SplitCommas(fn.substr(open + 1, fn.size() - open - 2));
+                float a = 0, b = 0;
+                if ((name == "translate" || name == "translateX") && ParsePx(args[0], a)) { st.translate.x += a; if (args.size() > 1 && ParsePx(args[1], b)) { st.translate.y += b; } }
+                else if (name == "translateY" && ParsePx(args[0], a)) { st.translate.y += a; }
+                else if (name == "scale" && ParseNumber(args[0], a)) { st.scale.x *= a, st.scale.y *= args.size() > 1 && ParseNumber(args[1], b) ? b : a; }
+                else if (name == "scaleX" && ParseNumber(args[0], a)) { st.scale.x *= a; }
+                else if (name == "scaleY" && ParseNumber(args[0], a)) { st.scale.y *= a; }
+                else { NoteUnsupported("transform: " + std::string(name)); } // rotate / skew / matrix / 3D: no rotated text or clips yet
+            }
+        }
+    }
+    else if (property == "transform-origin") {
+        const auto p = SplitSpaces(value);
+        auto one = [](std::string_view w, Length& out, bool vertical) {
+            if (w == (vertical ? "top" : "left")) { out = Length::Percent(0); } else if (w == (vertical ? "bottom" : "right")) { out = Length::Percent(100); }
+            else if (w == "center") { out = Length::Percent(50); } else { ParseLength(w, out); }
+        };
+        if (!p.empty()) { one(p[0], st.originX, false), st.originY = Length::Percent(50); }
+        if (p.size() > 1) { one(p[1], st.originY, true); }
+    }
     else if (property == "font-size") { if (ParsePx(value, f) && f > 0) { st.fontSize = f; } }
     else if (property == "text-align") { st.textAlign = value == "center" ? TextAlign::Center : (value == "right" || value == "end") ? TextAlign::End : TextAlign::Start; }
     else if (property == "opacity") { if (ParseNumber(value, f)) { st.opacity = std::clamp(f, 0.0f, 1.0f); } }
@@ -384,9 +704,9 @@ Style TagDefaults(std::string_view tag) {
     else if (tag == "u") { st.decoration = kUnderline; }
     else if (tag == "input" || tag == "textarea") {
         st.padding = {8, 12, 8, 12};
-        st.borderWidth = 2;
+        st.border = {2, 2, 2, 2};
         st.background = Color{1, 1, 1, 0.08f};
-        st.borderColor = Color{1, 1, 1, 0.35f};
+        st.borderColor.fill(Color{1, 1, 1, 0.35f});
     }
     return st;
 }
@@ -538,6 +858,7 @@ void Document::ComputeStyles() {
             st.fontFamily = ps.fontFamily, st.listStyle = ps.listStyle, st.rtl = ps.rtl, st.visible = ps.visible, st.pointerEvents = ps.pointerEvents;
             if (st.fontWeight == 400) { st.fontWeight = ps.fontWeight; }
             st.italic = st.italic || ps.italic;
+            st.textShadows = ps.textShadows;
             st.caretColor = ps.caretColor, st.accentColor = ps.accentColor, st.cursor = ps.cursor;
             if (n.tag == "ol") { st.listStyle = ListStyle::Decimal; }
         } else if (n.tag == "ol") { st.listStyle = ListStyle::Decimal; }
@@ -546,7 +867,7 @@ void Document::ComputeStyles() {
         }
         ApplyDeclarations(st, n.inlineStyle);
         if (st.contentBox) { // px sizes are of the content box: grow them by the frame
-            const float fx = st.padding.Horizontal() + 2 * st.borderWidth, fy = st.padding.Vertical() + 2 * st.borderWidth;
+            const float fx = st.padding.Horizontal() + st.border.Horizontal(), fy = st.padding.Vertical() + st.border.Vertical();
             for (Length* l : {&st.width, &st.minWidth, &st.maxWidth}) { if (l->unit == Length::Unit::Px) { l->value += fx; } }
             for (Length* l : {&st.height, &st.minHeight, &st.maxHeight}) { if (l->unit == Length::Unit::Px) { l->value += fy; } }
         }
@@ -650,7 +971,7 @@ std::vector<std::string> Document::WrapText(const Style& st, std::string_view te
 Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& measure) {
     const Node& n = m_nodes[id];
     const Style& st = n.style;
-    const float frame = st.padding.Horizontal() + 2 * st.borderWidth, frameV = st.padding.Vertical() + 2 * st.borderWidth;
+    const float frame = st.padding.Horizontal() + st.border.Horizontal(), frameV = st.padding.Vertical() + st.border.Vertical();
     float inner = availableWidth < 0 ? -1.0f : std::max(0.0f, availableWidth - frame);
     if (!st.width.IsAuto() && st.width.unit == Length::Unit::Px) { inner = std::max(0.0f, st.width.value - frame); }
     float w = 0, h = 0;
@@ -693,8 +1014,8 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
 void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
     Node& n = m_nodes[id];
     const Style st = n.style;
-    const Rect content{{n.box.min.x + st.borderWidth + st.padding.left, n.box.min.y + st.borderWidth + st.padding.top},
-                       {n.box.max.x - st.borderWidth - st.padding.right, n.box.max.y - st.borderWidth - st.padding.bottom}};
+    const Rect content{{n.box.min.x + st.border.left + st.padding.left, n.box.min.y + st.border.top + st.padding.top},
+                       {n.box.max.x - st.border.right - st.padding.right, n.box.max.y - st.border.bottom - st.padding.bottom}};
     const Vec2 inner{std::max(0.0f, content.max.x - content.min.x), std::max(0.0f, content.max.y - content.min.y)};
     n.lines = n.text.empty() ? std::vector<std::string>{} : WrapText(st, n.text, inner.x, measure);
     if (st.ellipsis && st.overflow != Overflow::Visible) { // cut lines that do not fit with "..."
@@ -718,7 +1039,7 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
     }
     // Absolutely positioned children: relative to this node's padding box; left+right (or top+bottom) stretch,
     // otherwise width/height or the content size.
-    const Rect pad{{n.box.min.x + st.borderWidth, n.box.min.y + st.borderWidth}, {n.box.max.x - st.borderWidth, n.box.max.y - st.borderWidth}};
+    const Rect pad{{n.box.min.x + st.border.left, n.box.min.y + st.border.top}, {n.box.max.x - st.border.right, n.box.max.y - st.border.bottom}};
     const Vec2 padSize{std::max(0.0f, pad.max.x - pad.min.x), std::max(0.0f, pad.max.y - pad.min.y)};
     for (NodeId a : absolute) {
         Node& c = m_nodes[a];
@@ -960,7 +1281,7 @@ void Document::Layout(Vec2 viewport, const TextMeasure& measure) {
     for (Node& n : m_nodes) {
         if (!n.edit || n.edit->multiline) { continue; }
         const Style& st = n.style;
-        const float inner = n.box.max.x - n.box.min.x - st.padding.Horizontal() - 2 * st.borderWidth;
+        const float inner = n.box.max.x - n.box.min.x - st.padding.Horizontal() - st.border.Horizontal();
         const std::string& t = n.edit->Text();
         const std::size_t caret = n.edit->Caret();
         float caretX = n.edit->password ? measure.Width(std::string(t.substr(0, caret).size() == 0 ? 0 : [&] {
@@ -1017,8 +1338,8 @@ std::size_t Document::FieldIndexAt(NodeId id, Vec2 p) const {
     const Style& st = n.style;
     std::vector<std::pair<std::size_t, std::size_t>> map;
     const std::string shown = FieldDisplay(*n.edit, &map);
-    const float left = n.box.min.x + st.borderWidth + st.padding.left - n.scrollX;
-    const float top = n.box.min.y + st.borderWidth + st.padding.top - (n.edit->multiline ? n.scrollY : 0.0f);
+    const float left = n.box.min.x + st.border.left + st.padding.left - n.scrollX;
+    const float top = n.box.min.y + st.border.top + st.padding.top - (n.edit->multiline ? n.scrollY : 0.0f);
     const float lineHeight = LineHeight(st);
     // Line under the pointer, then the boundary nearest to the pointer within it.
     const int line = std::max(0, int((p.y - top) / lineHeight));
@@ -1059,6 +1380,14 @@ void Document::PointerDoubleClick(Vec2 p) {
 NodeId Document::HitNode(NodeId id, Vec2 p) const {
     const Node& n = m_nodes[id];
     if (n.style.display == Display::None) { return kNoNode; }
+    const Style& ts = n.style;
+    if (ts.translate.x != 0 || ts.translate.y != 0 || ts.scale.x != 1 || ts.scale.y != 1) { // into the untransformed layout
+        const Vec2 o{n.box.min.x + ts.originX.Resolve(n.box.max.x - n.box.min.x, 0), n.box.min.y + ts.originY.Resolve(n.box.max.y - n.box.min.y, 0)};
+        if (ts.scale.x == 0 || ts.scale.y == 0) { return kNoNode; }
+        p = {o.x + (p.x - o.x - ts.translate.x) / ts.scale.x, o.y + (p.y - o.y - ts.translate.y) / ts.scale.y};
+    }
+    if (ts.hasClip && !(p.x >= n.box.min.x + ts.clipInset.left && p.x < n.box.max.x - ts.clipInset.right &&
+                        p.y >= n.box.min.y + ts.clipInset.top && p.y < n.box.max.y - ts.clipInset.bottom)) { return kNoNode; }
     const bool inside = p.x >= n.box.min.x && p.x < n.box.max.x && p.y >= n.box.min.y && p.y < n.box.max.y;
     if (!inside && n.style.overflow != Overflow::Visible) { return kNoNode; } // clipped children are not there either
     // Children on top first: higher z-index, then later siblings.
@@ -1098,7 +1427,7 @@ void Document::ScrollIntoView(NodeId id) {
     for (NodeId p = m_nodes[id].parent; p != kNoNode; p = m_nodes[p].parent) {
         Node& s = m_nodes[p];
         if (s.style.overflow != Overflow::Scroll) { continue; }
-        const float top = s.box.min.y + s.style.borderWidth + s.style.padding.top, bottom = s.box.max.y - s.style.borderWidth - s.style.padding.bottom;
+        const float top = s.box.min.y + s.style.border.top + s.style.padding.top, bottom = s.box.max.y - s.style.border.bottom - s.style.padding.bottom;
         float delta = 0;
         if (target.min.y < top) { delta = target.min.y - top; }
         else if (target.max.y > bottom) { delta = std::min(target.max.y - bottom, target.min.y - top); }

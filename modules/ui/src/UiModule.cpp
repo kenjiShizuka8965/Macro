@@ -91,10 +91,21 @@ bool UiModule::Initialize(EngineContext& ctx) {
                 Document& d = *s.doc;
                 for (std::size_t i = 0; i < d.Size(); ++i) {
                     Node& n = d[NodeId(i)];
-                    if (n.src.empty() || n.image.IsValid()) { continue; }
-                    auto [it, added] = m_images.try_emplace(n.src);
-                    if (added) { it->second = moduleCtx.assets->Load<Texture>(n.src); }
-                    if (const Texture* t = moduleCtx.assets->Get(it->second)) { n.image = t->id, n.imageSize = {float(t->width), float(t->height)}; }
+                    auto texture = [&](const std::string& uri) -> const Texture* {
+                        auto [it, added] = m_images.try_emplace(uri);
+                        if (added) { it->second = moduleCtx.assets->Load<Texture>(uri); }
+                        return moduleCtx.assets->Get(it->second);
+                    };
+                    if (!n.src.empty() && !n.image.IsValid()) {
+                        if (const Texture* t = texture(n.src)) { n.image = t->id, n.imageSize = {float(t->width), float(t->height)}; }
+                    }
+                    for (const BackgroundLayer& layer : n.style.backgrounds) { // background-image: url(...) (one image per node)
+                        if (layer.kind != BackgroundLayer::Kind::Image || layer.url.empty()) { continue; }
+                        if (layer.url != n.backgroundSrc || !n.backgroundImage.IsValid()) {
+                            if (const Texture* t = texture(layer.url)) { n.backgroundSrc = layer.url, n.backgroundImage = t->id, n.backgroundImageSize = {float(t->width), float(t->height)}; }
+                        }
+                        break;
+                    }
                 }
             }
             if (IInput* input = moduleCtx.services->Get<IInput>()) { // bound input bindings show their key / button

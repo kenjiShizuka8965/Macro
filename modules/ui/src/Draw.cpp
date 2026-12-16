@@ -13,11 +13,15 @@ std::size_t NextChar(std::string_view s, std::size_t i) {
     return i;
 }
 
-/// Canvas px (y down, origin top-left) -> the renderer's canvas space (0..1, y up).
+/// Canvas px (y down, origin top-left) -> the renderer's canvas space (0..1, y up), through the current transform
+/// (CSS translate / scale of an ancestor: px -> px).
 struct ToCanvas {
     Vec2 reference;
-    Vec2 Point(Vec2 p) const { return {p.x / reference.x, 1.0f - p.y / reference.y}; }
-    Vec2 Size(Vec2 s) const { return {s.x / reference.x, s.y / reference.y}; }
+    Vec2 scale{1, 1}, offset{};
+    Vec2 Point(Vec2 p) const { return {(p.x * scale.x + offset.x) / reference.x, 1.0f - (p.y * scale.y + offset.y) / reference.y}; }
+    Vec2 Size(Vec2 s) const { return {s.x * scale.x / reference.x, s.y * scale.y / reference.y}; }
+    float Y(float px) const { return px * scale.y / reference.y; } ///< lengths the renderer measures in canvas y units
+    Rect Clip(Rect px) const { return {Point({px.min.x, px.max.y}), Point({px.max.x, px.min.y})}; }
 };
 
 void Fill(IRenderer2D& r, const ToCanvas& c, Rect box, Color color, std::int16_t layer) {
@@ -26,110 +30,381 @@ void Fill(IRenderer2D& r, const ToCanvas& c, Rect box, Color color, std::int16_t
     r.DrawRect(c.Point(centre), c.Size(box.max - box.min), 0.0f, color, layer, DrawSpace::Canvas);
 }
 
+/// Outline of a rounded rectangle (px), clockwise from the top-left corner: 4 x (kArc + 1) points, so two outlines
+/// of the same box at different sizes pair up point for point (shadow rings).
+constexpr int kArc = 6;
+std::vector<Vec2> RoundedOutline(Rect b, std::array<float, 4> radius) {
+    std::vector<Vec2> pts;
+    pts.reserve(4 * (kArc + 1));
+    const Vec2 centres[4] = {{b.min.x + radius[0], b.min.y + radius[0]}, {b.max.x - radius[1], b.min.y + radius[1]},
+                             {b.max.x - radius[2], b.max.y - radius[2]}, {b.min.x + radius[3], b.max.y - radius[3]}};
+    for (int corner = 0; corner < 4; ++corner) {
+        for (int i = 0; i <= kArc; ++i) {
+            const float a = 3.14159265f * (1.0f + 0.5f * float(corner) + 0.5f * float(i) / kArc); // 180..270 deg for the top-left, ...
+            pts.push_back({centres[corner].x + std::cos(a) * radius[corner], centres[corner].y + std::sin(a) * radius[corner]});
+        }
+    }
+    return pts;
+}
+
+std::array<float, 4> FitRadii(std::array<float, 4> radius, Rect b) { // CSS: scale all down if two meet
+    const float w = b.max.x - b.min.x, h = b.max.y - b.min.y;
+    float f = 1;
+    const float sums[4] = {radius[0] + radius[1], radius[1] + radius[2], radius[2] + radius[3], radius[3] + radius[0]};
+    const float sides[4] = {w, h, w, h};
+    for (int i = 0; i < 4; ++i) { if (sums[i] > sides[i] && sums[i] > 0) { f = std::min(f, sides[i] / sums[i]); } }
+    for (float& x : radius) { x = std::max(0.0f, x * f); }
+    return radius;
+}
+
+Rect Grow(Rect b, float by) { return {{b.min.x - by, b.min.y - by}, {b.max.x + by, b.max.y + by}}; }
+std::array<float, 4> GrowRadii(std::array<float, 4> r, float by) { for (float& x : r) { x = std::max(0.0f, x + by); } return r; }
+
 } // namespace
 
-void Document::Draw(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font) const { DrawNode(r, reference, layer, font, 0, 1.0f, 0, 0); }
+struct Document::Paint {
+    std::array<float, 20> m{1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0};
+    bool filter = false;
+    float opacity = 1;
+    Color operator()(Color c) const {
+        if (filter) {
+            const float in[4] = {c.r, c.g, c.b, c.a};
+            float o[4];
+            for (int r = 0; r < 4; ++r) { o[r] = std::clamp(m[r * 5] * in[0] + m[r * 5 + 1] * in[1] + m[r * 5 + 2] * in[2] + m[r * 5 + 3] * in[3] + m[r * 5 + 4], 0.0f, 1.0f); }
+            c = {o[0], o[1], o[2], o[3]};
+        }
+        c.a *= opacity;
+        return c;
+    }
+};
 
-void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, float parentOpacity, int depth, int zBase) const {
-    const ToCanvas c{reference};
+namespace {
+
+/// A filled shape with per-corner radii: one distance-field rect if the radii are equal, else four quadrant clips.
+void FillRounded(IRenderer2D& r, const ToCanvas& c, Rect b, std::array<float, 4> radius, Color color, float border, std::int16_t layer) {
+    if (color.a <= 0 || b.max.x <= b.min.x || b.max.y <= b.min.y) { return; }
+    radius = FitRadii(radius, b);
+    const Vec2 centre{(b.min.x + b.max.x) * 0.5f, (b.min.y + b.max.y) * 0.5f};
+    const bool uniform = radius[0] == radius[1] && radius[1] == radius[2] && radius[2] == radius[3];
+    if (uniform && radius[0] <= 0 && border <= 0) { Fill(r, c, b, color, layer); return; }
+    if (uniform) { r.DrawRoundedRect(c.Point(centre), c.Size(b.max - b.min), c.Y(radius[0]), color, c.Y(border), layer, DrawSpace::Canvas); return; }
+    const Rect quads[4] = {{b.min, centre}, {{centre.x, b.min.y}, {b.max.x, centre.y}}, {centre, b.max}, {{b.min.x, centre.y}, {centre.x, b.max.y}}};
+    for (int q = 0; q < 4; ++q) {
+        r.PushClip(c.Clip(quads[q]), DrawSpace::Canvas);
+        if (radius[q] > 0 || border > 0) { r.DrawRoundedRect(c.Point(centre), c.Size(b.max - b.min), c.Y(radius[q]), color, c.Y(border), layer, DrawSpace::Canvas); }
+        else { Fill(r, c, b, color, layer); }
+        r.PopClip();
+    }
+}
+
+/// Straight border sides (any widths and colours; dashed / dotted / double).
+void StraightBorder(IRenderer2D& r, const ToCanvas& c, Rect x, Edges w, const std::array<Color, 4>& col, BorderStyle style, std::int16_t layer) {
+    auto side = [&](Rect bar, Color colour, bool horizontal, float thick) {
+        if (thick <= 0 || colour.a <= 0) { return; }
+        if (style == BorderStyle::Solid) { Fill(r, c, bar, colour, layer); return; }
+        if (style == BorderStyle::Double) {
+            const float t = std::max(1.0f, thick / 3);
+            if (horizontal) { Fill(r, c, {bar.min, {bar.max.x, bar.min.y + t}}, colour, layer), Fill(r, c, {{bar.min.x, bar.max.y - t}, bar.max}, colour, layer); }
+            else { Fill(r, c, {bar.min, {bar.min.x + t, bar.max.y}}, colour, layer), Fill(r, c, {{bar.max.x - t, bar.min.y}, bar.max}, colour, layer); }
+            return;
+        }
+        const float dash = style == BorderStyle::Dashed ? 3 * thick : thick, length = horizontal ? bar.max.x - bar.min.x : bar.max.y - bar.min.y;
+        const int count = std::max(1, int(std::round((length + dash) / (2 * dash)))); // whole dashes, ends included
+        const float step = count > 1 ? (length - dash) / float(count - 1) : 0.0f;
+        for (int i = 0; i < count; ++i) {
+            const float s = horizontal ? bar.min.x + step * float(i) : bar.min.y + step * float(i);
+            Fill(r, c, horizontal ? Rect{{s, bar.min.y}, {std::min(s + dash, bar.max.x), bar.max.y}} : Rect{{bar.min.x, s}, {bar.max.x, std::min(s + dash, bar.max.y)}}, colour, layer);
+        }
+    };
+    side({{x.min.x, x.min.y}, {x.max.x, x.min.y + w.top}}, col[0], true, w.top);
+    side({{x.min.x, x.max.y - w.bottom}, {x.max.x, x.max.y}}, col[2], true, w.bottom);
+    side({{x.min.x, x.min.y + w.top}, {x.min.x + w.left, x.max.y - w.bottom}}, col[3], false, w.left);
+    side({{x.max.x - w.right, x.min.y + w.top}, {x.max.x, x.max.y - w.bottom}}, col[1], false, w.right);
+}
+
+/// Soft shadow: an opaque core, then rings fading to nothing (a piecewise-linear Gaussian edge: 100 % at -blur,
+/// 50 % at the edge, 0 at +blur).
+void SoftShape(IRenderer2D& r, const ToCanvas& c, Rect b, std::array<float, 4> radius, float blur, Color color, std::int16_t layer) {
+    if (blur <= 0.5f) { FillRounded(r, c, b, radius, color, 0, layer); return; }
+    const float inset = std::min(blur, std::min(b.max.x - b.min.x, b.max.y - b.min.y) * 0.5f - 0.01f);
+    const Rect core = Grow(b, -inset);
+    FillRounded(r, c, core, GrowRadii(radius, -inset), color, 0, layer);
+    const auto o0 = RoundedOutline(core, FitRadii(GrowRadii(radius, -inset), core)), o1 = RoundedOutline(b, FitRadii(radius, b));
+    const auto o2 = RoundedOutline(Grow(b, blur), FitRadii(GrowRadii(radius, blur), Grow(b, blur)));
+    const Color mid{color.r, color.g, color.b, color.a * 0.5f}, none{color.r, color.g, color.b, 0};
+    std::vector<Vertex2D> v;
+    std::vector<std::uint32_t> idx;
+    const std::size_t n = o0.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        v.push_back({c.Point(o0[i]), {}, color.ToRGBA8()}), v.push_back({c.Point(o1[i]), {}, mid.ToRGBA8()}), v.push_back({c.Point(o2[i]), {}, none.ToRGBA8()});
+    }
+    for (std::uint32_t i = 0; i < n; ++i) {
+        const std::uint32_t j = (i + 1) % std::uint32_t(n);
+        for (std::uint32_t ring = 0; ring < 2; ++ring) {
+            const std::uint32_t a = i * 3 + ring, b2 = j * 3 + ring;
+            idx.insert(idx.end(), {a, a + 1, b2, b2, a + 1, b2 + 1});
+        }
+    }
+    r.DrawMesh(v, idx, r.WhiteTexture(), layer, DrawSpace::Canvas);
+}
+
+/// A gradient over box b as a vertex-coloured grid (exact for axis-aligned linear gradients: rows at the stops),
+/// its corners pulled onto the rounded outline.
+void Gradient(IRenderer2D& r, const ToCanvas& c, Rect b, std::array<float, 4> radius, const BackgroundLayer& g, const Document::Paint& paint, std::int16_t layer) {
+    const float w = b.max.x - b.min.x, h = b.max.y - b.min.y;
+    if (w <= 0 || h <= 0 || g.stops.size() < 2) { return; }
+    radius = FitRadii(radius, b);
+    const float rad = g.angle / 57.29578f;
+    const Vec2 dir{std::sin(rad), -std::cos(rad)}; // CSS: 0 deg points up (y down here)
+    const float half = (std::fabs(w * dir.x) + std::fabs(h * dir.y)) * 0.5f; // gradient line half-length (CSS)
+    const Vec2 centre{(b.min.x + b.max.x) * 0.5f, (b.min.y + b.max.y) * 0.5f};
+    const Vec2 rc{b.min.x + g.at.x * w, b.min.y + g.at.y * h};
+    float rx = 0, ry = 0; // radial: farthest-corner extent
+    if (g.kind == BackgroundLayer::Kind::Radial) {
+        const float dx = std::max(g.at.x, 1 - g.at.x) * w, dy = std::max(g.at.y, 1 - g.at.y) * h;
+        if (g.circle) { rx = ry = std::sqrt(dx * dx + dy * dy); } else { rx = dx * 1.41421356f, ry = dy * 1.41421356f; }
+    }
+    auto colourAt = [&](Vec2 p) {
+        float t;
+        if (g.kind == BackgroundLayer::Kind::Radial) { const float ux = (p.x - rc.x) / std::max(rx, 1e-3f), uy = (p.y - rc.y) / std::max(ry, 1e-3f); t = std::sqrt(ux * ux + uy * uy); }
+        else { t = half > 0 ? ((p.x - centre.x) * dir.x + (p.y - centre.y) * dir.y) / (2 * half) + 0.5f : 0.0f; }
+        if (t <= g.stops.front().second) { return g.stops.front().first; }
+        for (std::size_t i = 1; i < g.stops.size(); ++i) {
+            if (t <= g.stops[i].second) {
+                const auto& [c0, t0] = g.stops[i - 1];
+                const auto& [c1, t1] = g.stops[i];
+                const float f = t1 > t0 ? (t - t0) / (t1 - t0) : 1.0f;
+                return Color{c0.r + (c1.r - c0.r) * f, c0.g + (c1.g - c0.g) * f, c0.b + (c1.b - c0.b) * f, c0.a + (c1.a - c0.a) * f};
+            }
+        }
+        return g.stops.back().first;
+    };
+    // Grid lines: axis-aligned linear gradients put lines at the stops; others a fixed grid.
+    std::vector<float> xs, ys;
+    const bool vertical = g.kind == BackgroundLayer::Kind::Linear && std::fabs(dir.x) < 1e-4f, horizontal = g.kind == BackgroundLayer::Kind::Linear && std::fabs(dir.y) < 1e-4f;
+    auto grid = [](std::vector<float>& out, float lo, float size, int n) { for (int i = 0; i <= n; ++i) { out.push_back(lo + size * float(i) / float(n)); } };
+    auto stopsAlong = [&](std::vector<float>& out, float lo, float size, bool flip) {
+        out = {lo, lo + size};
+        for (const auto& s : g.stops) { if (s.second > 0 && s.second < 1) { out.push_back(lo + size * (flip ? 1 - s.second : s.second)); } }
+        grid(out, lo, size, 8); // (room for the rounded corners)
+        std::sort(out.begin(), out.end());
+    };
+    if (vertical) { grid(xs, b.min.x, w, 8), stopsAlong(ys, b.min.y, h, dir.y < 0); }
+    else if (horizontal) { stopsAlong(xs, b.min.x, w, dir.x < 0), grid(ys, b.min.y, h, 8); }
+    else { grid(xs, b.min.x, w, 24), grid(ys, b.min.y, h, 24); }
+    std::vector<Vertex2D> v;
+    std::vector<std::uint32_t> idx;
+    const Vec2 corners[4] = {{b.min.x + radius[0], b.min.y + radius[0]}, {b.max.x - radius[1], b.min.y + radius[1]},
+                             {b.max.x - radius[2], b.max.y - radius[2]}, {b.min.x + radius[3], b.max.y - radius[3]}};
+    for (float y : ys) {
+        for (float x : xs) {
+            Vec2 p{x, y};
+            for (int k = 0; k < 4; ++k) { // inside a corner square but outside its arc: onto the arc
+                const bool inX = k == 0 || k == 3 ? p.x < corners[k].x : p.x > corners[k].x, inY = k < 2 ? p.y < corners[k].y : p.y > corners[k].y;
+                if (radius[k] <= 0 || !inX || !inY) { continue; }
+                const Vec2 d = p - corners[k];
+                const float len = std::sqrt(d.x * d.x + d.y * d.y);
+                if (len > radius[k]) { p = corners[k] + d * (radius[k] / len); }
+            }
+            v.push_back({c.Point(p), {}, paint(colourAt({x, y})).ToRGBA8()});
+        }
+    }
+    const auto nx = std::uint32_t(xs.size());
+    for (std::uint32_t j = 0; j + 1 < ys.size(); ++j) {
+        for (std::uint32_t i = 0; i + 1 < nx; ++i) {
+            const std::uint32_t a = j * nx + i;
+            idx.insert(idx.end(), {a, a + 1, a + nx, a + nx, a + 1, a + nx + 1});
+        }
+    }
+    r.DrawMesh(v, idx, r.WhiteTexture(), layer, DrawSpace::Canvas);
+}
+
+} // namespace
+
+void Document::DrawBox(IRenderer2D& r, Vec2 reference, const Node& n, std::int16_t layer, const Paint& paint) const {
+    const ToCanvas c{reference, m_xfScale, m_xfOffset};
+    const Style& st = n.style;
+    const Rect box = n.box;
+    for (auto it = st.boxShadows.rbegin(); it != st.boxShadows.rend(); ++it) { // first shadow on top
+        const Rect sb = Grow(Rect{box.min + Vec2{it->x, it->y}, box.max + Vec2{it->x, it->y}}, it->spread);
+        SoftShape(r, c, sb, GrowRadii(st.radius, it->spread), it->blur, paint(it->color), layer);
+    }
+    FillRounded(r, c, box, st.radius, paint(st.background), 0, layer);
+    for (auto it = st.backgrounds.rbegin(); it != st.backgrounds.rend(); ++it) { // first layer on top
+        if (it->kind != BackgroundLayer::Kind::Image) { Gradient(r, c, box, st.radius, *it, paint, layer); continue; }
+        if (!n.backgroundImage.IsValid() || it->url != n.backgroundSrc) { continue; }
+        const Rect pad{{box.min.x + st.border.left, box.min.y + st.border.top}, {box.max.x - st.border.right, box.max.y - st.border.bottom}};
+        const Vec2 area = pad.max - pad.min, natural = n.backgroundImageSize;
+        if (area.x <= 0 || area.y <= 0 || natural.x <= 0 || natural.y <= 0) { continue; }
+        Vec2 size = natural;
+        if (st.backgroundSize == 1 || st.backgroundSize == 2) {
+            const float f = st.backgroundSize == 1 ? std::max(area.x / natural.x, area.y / natural.y) : std::min(area.x / natural.x, area.y / natural.y);
+            size = natural * f;
+        } else if (st.backgroundSize == 3) {
+            size.x = st.backgroundSizeX.Resolve(area.x, -1), size.y = st.backgroundSizeY.Resolve(area.y, -1);
+            if (size.x < 0 && size.y < 0) { size = natural; } else if (size.x < 0) { size.x = natural.x * size.y / natural.y; } else if (size.y < 0) { size.y = natural.y * size.x / natural.x; }
+        }
+        if (size.x < 0.5f || size.y < 0.5f) { continue; }
+        const Vec2 origin{pad.min.x + (area.x - size.x) * st.backgroundPosition.x, pad.min.y + (area.y - size.y) * st.backgroundPosition.y};
+        const int x0 = st.repeatX ? -int(std::ceil((origin.x - pad.min.x) / size.x)) : 0, x1 = st.repeatX ? int(std::ceil((pad.max.x - origin.x) / size.x)) : 1;
+        const int y0 = st.repeatY ? -int(std::ceil((origin.y - pad.min.y) / size.y)) : 0, y1 = st.repeatY ? int(std::ceil((pad.max.y - origin.y) / size.y)) : 1;
+        if ((x1 - x0) * (y1 - y0) > 4096) { continue; } // (a tiny tile on a huge box)
+        r.PushClip(c.Clip(pad), DrawSpace::Canvas);
+        for (int ty = y0; ty < y1; ++ty) {
+            for (int tx = x0; tx < x1; ++tx) {
+                SpriteDraw s;
+                s.texture = n.backgroundImage;
+                s.transform.position = c.Point({origin.x + size.x * (float(tx) + 0.5f), origin.y + size.y * (float(ty) + 0.5f)});
+                s.size = c.Size(size);
+                s.tint = paint(Color::White());
+                s.layer = layer, s.space = DrawSpace::Canvas;
+                r.DrawSprite(s);
+            }
+        }
+        r.PopClip();
+    }
+    // border
+    const Edges& w = st.border;
+    if (w.top > 0 || w.right > 0 || w.bottom > 0 || w.left > 0) {
+        const bool rounded = st.radius[0] > 0 || st.radius[1] > 0 || st.radius[2] > 0 || st.radius[3] > 0;
+        if (rounded) { // (one width and colour around a rounded box: the widest side, the top colour)
+            FillRounded(r, c, box, st.radius, paint(st.borderColor[0]), std::max(std::max(w.top, w.bottom), std::max(w.left, w.right)), layer);
+        } else {
+            std::array<Color, 4> col;
+            for (int i = 0; i < 4; ++i) { col[i] = paint(st.borderColor[i]); }
+            StraightBorder(r, c, box, w, col, st.borderStyle, layer);
+        }
+    }
+    if (st.outlineWidth > 0) { // outside the border box (+ offset), never takes space
+        const float g = st.outlineOffset + st.outlineWidth;
+        const Rect ob = Grow(box, g);
+        const Color oc = paint(st.outlineColor);
+        if (st.radius[0] > 0 || st.radius[1] > 0 || st.radius[2] > 0 || st.radius[3] > 0) { FillRounded(r, c, ob, GrowRadii(st.radius, g), oc, st.outlineWidth, layer); }
+        else { StraightBorder(r, c, ob, {st.outlineWidth, st.outlineWidth, st.outlineWidth, st.outlineWidth}, {oc, oc, oc, oc}, st.outlineStyle, layer); }
+    }
+}
+
+void Document::Draw(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font) const {
+    m_xfScale = {1, 1}, m_xfOffset = {};
+    DrawNode(r, reference, layer, font, 0, Paint{}, 0, 0);
+}
+
+void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, const Paint& parentPaint, int depth, int zBase) const {
     const Node& n = m_nodes[id];
     const Style& st = n.style;
     if (st.display == Display::None) { return; }
-    const float opacity = parentOpacity * st.opacity;
+    Paint paint = parentPaint;
+    paint.opacity *= st.opacity;
+    if (st.hasFilter) { // this filter first, then the ancestors': combined = parent * own
+        std::array<float, 20> o{};
+        for (int row = 0; row < 4; ++row) {
+            for (int col = 0; col < 5; ++col) {
+                float v = col == 4 ? parentPaint.m[row * 5 + 4] : 0.0f;
+                for (int k = 0; k < 4; ++k) { v += parentPaint.m[row * 5 + k] * st.filter[k * 5 + col]; }
+                o[row * 5 + col] = v;
+            }
+        }
+        paint.m = o, paint.filter = true;
+    }
+    // transform: px -> px about the origin; composes with the ancestors' (screen = S * local + T)
+    const Vec2 savedScale = m_xfScale, savedOffset = m_xfOffset;
+    if (st.translate.x != 0 || st.translate.y != 0 || st.scale.x != 1 || st.scale.y != 1) {
+        const Vec2 o{n.box.min.x + st.originX.Resolve(n.box.max.x - n.box.min.x, 0), n.box.min.y + st.originY.Resolve(n.box.max.y - n.box.min.y, 0)};
+        // local' = o + s * (p - o) + t; screen = S * local' + T
+        m_xfOffset = {m_xfOffset.x + m_xfScale.x * (o.x - st.scale.x * o.x + st.translate.x), m_xfOffset.y + m_xfScale.y * (o.y - st.scale.y * o.y + st.translate.y)};
+        m_xfScale = {m_xfScale.x * st.scale.x, m_xfScale.y * st.scale.y};
+    }
+    const ToCanvas c{reference, m_xfScale, m_xfOffset};
     zBase += st.zIndex * 256; // z-index: this subtree above / below its siblings
     // Each depth gets its own layers (box, then text): the renderer sorts by layer, so a child never ends up under
     // its parent's background.
     const auto boxLayer = std::int16_t(std::clamp(layer + 2 * depth + zBase, -32000, 32000)), textLayer = std::int16_t(boxLayer + 1);
+    if (st.hasClip) { r.PushClip(c.Clip({n.box.min + Vec2{st.clipInset.left, st.clipInset.top}, n.box.max - Vec2{st.clipInset.right, st.clipInset.bottom}}), DrawSpace::Canvas); }
     if (!st.visible) { // visibility: hidden - only the children that are visible again
-        for (NodeId child : n.children) { DrawNode(r, reference, layer, font, child, opacity, depth + 1, zBase); }
-        return;
-    }
-    auto fade = [&](Color col) { return Color{col.r, col.g, col.b, col.a * opacity}; };
-    if (st.borderRadius > 0) { // round corners: distance-field rectangle (background, then the outline on top)
-        const Vec2 centre{(n.box.min.x + n.box.max.x) * 0.5f, (n.box.min.y + n.box.max.y) * 0.5f};
-        const float radius = std::min(st.borderRadius, std::min(n.box.max.x - n.box.min.x, n.box.max.y - n.box.min.y) * 0.5f) / reference.y;
-        if (st.background.a > 0) { r.DrawRoundedRect(c.Point(centre), c.Size(n.box.max - n.box.min), radius, fade(st.background), 0.0f, boxLayer, DrawSpace::Canvas); }
-        if (st.borderWidth > 0) { r.DrawRoundedRect(c.Point(centre), c.Size(n.box.max - n.box.min), radius, fade(st.borderColor), st.borderWidth / reference.y, boxLayer, DrawSpace::Canvas); }
+        for (NodeId child : n.children) { DrawNode(r, reference, layer, font, child, paint, depth + 1, zBase); }
     } else {
-        Fill(r, c, n.box, fade(st.background), boxLayer);
-        if (st.borderWidth > 0) {
-            const float b = st.borderWidth;
-            const Rect& x = n.box;
-            const Color bc = fade(st.borderColor);
-            Fill(r, c, {{x.min.x, x.min.y}, {x.max.x, x.min.y + b}}, bc, boxLayer);
-            Fill(r, c, {{x.min.x, x.max.y - b}, {x.max.x, x.max.y}}, bc, boxLayer);
-            Fill(r, c, {{x.min.x, x.min.y + b}, {x.min.x + b, x.max.y - b}}, bc, boxLayer);
-            Fill(r, c, {{x.max.x - b, x.min.y + b}, {x.max.x, x.max.y - b}}, bc, boxLayer);
-        }
-    }
-    if (n.image.IsValid()) { // the content box (inside border and padding)
-        const Rect inner{{n.box.min.x + st.borderWidth + st.padding.left, n.box.min.y + st.borderWidth + st.padding.top},
-                         {n.box.max.x - st.borderWidth - st.padding.right, n.box.max.y - st.borderWidth - st.padding.bottom}};
-        if (inner.max.x > inner.min.x && inner.max.y > inner.min.y) {
-            SpriteDraw s;
-            s.texture = n.image;
-            s.transform.position = c.Point({(inner.min.x + inner.max.x) * 0.5f, (inner.min.y + inner.max.y) * 0.5f});
-            s.size = c.Size(inner.max - inner.min);
-            s.tint = fade(Color::White());
-            s.layer = textLayer, s.space = DrawSpace::Canvas;
-            r.DrawSprite(s);
-        }
-    }
-    if (n.edit) { DrawField(r, reference, font, id, textLayer, opacity); }
-    if (!n.lines.empty()) { DrawLines(r, reference, font, n, textLayer, opacity); }
-    if (n.tag == "li" && st.listStyle != ListStyle::None && n.parent != kNoNode) { // list marker left of the content
-        const float fs = st.fontSize, lh = LineHeight(st);
-        const float right = n.box.min.x + st.borderWidth + st.padding.left - fs * 0.35f, cy = n.box.min.y + st.borderWidth + st.padding.top + lh * 0.5f;
-        const Color mc = fade(st.color);
-        if (st.listStyle == ListStyle::Decimal) {
-            int index = 1;
-            for (NodeId s : m_nodes[n.parent].children) {
-                if (s == id) { break; }
-                index += m_nodes[s].tag == "li" && m_nodes[s].style.display != Display::None;
+        DrawBox(r, reference, n, boxLayer, paint);
+        if (n.image.IsValid()) { // the content box (inside border and padding)
+            const Rect inner{{n.box.min.x + st.border.left + st.padding.left, n.box.min.y + st.border.top + st.padding.top},
+                             {n.box.max.x - st.border.right - st.padding.right, n.box.max.y - st.border.bottom - st.padding.bottom}};
+            if (inner.max.x > inner.min.x && inner.max.y > inner.min.y) {
+                SpriteDraw s;
+                s.texture = n.image;
+                s.transform.position = c.Point({(inner.min.x + inner.max.x) * 0.5f, (inner.min.y + inner.max.y) * 0.5f});
+                s.size = c.Size(inner.max - inner.min);
+                s.tint = paint(Color::White());
+                s.layer = textLayer, s.space = DrawSpace::Canvas;
+                r.DrawSprite(s);
             }
-            const std::string label = std::to_string(index) + ".";
-            const float h = fs / reference.y;
-            const float w = (font ? r.MeasureText(*font, label, h) : r.MeasureText(label, h)) * reference.x;
-            const Vec2 at = c.Point({right - w, cy - fs * 0.5f});
-            if (font) { r.DrawText(*font, label, at, h, mc, textLayer); } else { r.DrawText(label, at, h, mc, textLayer); }
-        } else {
-            const float d = fs * 0.32f;
-            const Vec2 centre = c.Point({right - d * 0.5f, cy});
-            if (st.listStyle == ListStyle::Square) { r.DrawRect(centre, c.Size({d, d}), 0.0f, mc, textLayer, DrawSpace::Canvas); }
-            else if (st.listStyle == ListStyle::Circle) { r.DrawRing(centre, d * 0.5f / reference.y, std::max(1.0f, fs / 20) / reference.y, mc, textLayer, DrawSpace::Canvas); }
-            else { r.DrawCircle(centre, d * 0.5f / reference.y, mc, textLayer, 16, DrawSpace::Canvas); }
+        }
+        if (n.edit) { DrawField(r, reference, font, id, textLayer, paint); }
+        if (!n.lines.empty()) { DrawLines(r, reference, font, n, textLayer, paint); }
+        if (n.tag == "li" && st.listStyle != ListStyle::None && n.parent != kNoNode) { // list marker left of the content
+            const float fs = st.fontSize, lh = LineHeight(st);
+            const float right = n.box.min.x + st.border.left + st.padding.left - fs * 0.35f, cy = n.box.min.y + st.border.top + st.padding.top + lh * 0.5f;
+            const Color mc = paint(st.color);
+            if (st.listStyle == ListStyle::Decimal) {
+                int index = 1;
+                for (NodeId s : m_nodes[n.parent].children) {
+                    if (s == id) { break; }
+                    index += m_nodes[s].tag == "li" && m_nodes[s].style.display != Display::None;
+                }
+                const std::string label = std::to_string(index) + ".";
+                const float h = c.Y(fs);
+                const float w = (font ? r.MeasureText(*font, label, h) : r.MeasureText(label, h)) * reference.x / m_xfScale.x;
+                const Vec2 at = c.Point({right - w, cy - fs * 0.5f});
+                if (font) { r.DrawText(*font, label, at, h, mc, textLayer); } else { r.DrawText(label, at, h, mc, textLayer); }
+            } else {
+                const float d = fs * 0.32f;
+                const Vec2 centre = c.Point({right - d * 0.5f, cy});
+                if (st.listStyle == ListStyle::Square) { r.DrawRect(centre, c.Size({d, d}), 0.0f, mc, textLayer, DrawSpace::Canvas); }
+                else if (st.listStyle == ListStyle::Circle) { r.DrawRing(centre, c.Y(d * 0.5f), c.Y(std::max(1.0f, fs / 20)), mc, textLayer, DrawSpace::Canvas); }
+                else { r.DrawCircle(centre, c.Y(d * 0.5f), mc, textLayer, 16, DrawSpace::Canvas); }
+            }
+        }
+        const bool clip = st.overflow != Overflow::Visible;
+        if (clip) { // children only inside the padding box
+            r.PushClip(c.Clip({{n.box.min.x + st.border.left, n.box.min.y + st.border.top}, {n.box.max.x - st.border.right, n.box.max.y - st.border.bottom}}), DrawSpace::Canvas);
+        }
+        for (NodeId child : n.children) { DrawNode(r, reference, layer, font, child, paint, depth + 1, zBase); }
+        if (clip) { r.PopClip(); }
+        if (st.overflow == Overflow::Scroll && n.scrollMax > 0) { // thin scroll bar on the right edge
+            const float trackTop = n.box.min.y + st.border.top + 4, trackBottom = n.box.max.y - st.border.bottom - 4;
+            const float track = std::max(trackBottom - trackTop, 1.0f), visible = n.box.max.y - n.box.min.y;
+            const float thumb = std::max(track * visible / (visible + n.scrollMax), 24.0f);
+            const float y0 = trackTop + (track - thumb) * (n.scrollY / n.scrollMax);
+            const float x1 = n.box.max.x - st.border.right - 4;
+            Fill(r, c, {{x1 - 6, y0}, {x1, y0 + thumb}}, paint(Color{1, 1, 1, 0.35f}), std::int16_t(textLayer + 2));
         }
     }
-    const bool clip = st.overflow != Overflow::Visible;
-    if (clip) { // children only inside the padding box
-        const Rect inner{{n.box.min.x + st.borderWidth, n.box.min.y + st.borderWidth}, {n.box.max.x - st.borderWidth, n.box.max.y - st.borderWidth}};
-        r.PushClip({c.Point({inner.min.x, inner.max.y}), c.Point({inner.max.x, inner.min.y})}, DrawSpace::Canvas);
-    }
-    for (NodeId child : n.children) { DrawNode(r, reference, layer, font, child, opacity, depth + 1, zBase); }
-    if (clip) { r.PopClip(); }
-    if (st.overflow == Overflow::Scroll && n.scrollMax > 0) { // thin scroll bar on the right edge
-        const float trackTop = n.box.min.y + st.borderWidth + 4, trackBottom = n.box.max.y - st.borderWidth - 4;
-        const float track = std::max(trackBottom - trackTop, 1.0f), visible = n.box.max.y - n.box.min.y;
-        const float thumb = std::max(track * visible / (visible + n.scrollMax), 24.0f);
-        const float y0 = trackTop + (track - thumb) * (n.scrollY / n.scrollMax);
-        const float x1 = n.box.max.x - st.borderWidth - 4;
-        Fill(r, c, {{x1 - 6, y0}, {x1, y0 + thumb}}, fade(Color{1, 1, 1, 0.35f}), std::int16_t(textLayer + 2));
-    }
+    if (st.hasClip) { r.PopClip(); }
+    m_xfScale = savedScale, m_xfOffset = savedOffset;
 }
 
-void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont, const Node& n, std::int16_t layer, float opacity) const {
-    const ToCanvas c{reference};
+void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont, const Node& n, std::int16_t layer, const Paint& paint) const {
+    const ToCanvas c{reference, m_xfScale, m_xfOffset};
     const Style& st = n.style;
     const Font* own = NodeFont(st);
     const Font* font = own ? own : defaultFont;
     const bool fauxBold = st.fontWeight >= 600 && !own;
     const float bold = fauxBold ? std::max(1.0f, st.fontSize / 24) : 0.0f;
-    const float left = n.box.min.x + st.borderWidth + st.padding.left, right = n.box.max.x - st.borderWidth - st.padding.right;
+    const float left = n.box.min.x + st.border.left + st.padding.left, right = n.box.max.x - st.border.right - st.padding.right;
     const float lineHeight = LineHeight(st);
-    const float h = st.fontSize / reference.y; // the renderer's text height is in canvas units of y
-    const Color color{st.color.r, st.color.g, st.color.b, st.color.a * opacity};
-    const auto measure = [&](std::string_view s) { return (font ? r.MeasureText(*font, s, h) : r.MeasureText(s, h)) * reference.x; };
+    const float h = c.Y(st.fontSize); // the renderer's text height is in canvas units of y
+    const Color color = paint(st.color);
+    const auto measure = [&](std::string_view s) { return (font ? r.MeasureText(*font, s, h) : r.MeasureText(s, h)) * reference.x / m_xfScale.x; };
     const auto put = [&](std::string_view s, float x, float y) {
+        // text-shadow: copies behind (blur: a few spread copies at lower alpha - no real blur pass)
+        for (auto it = st.textShadows.rbegin(); it != st.textShadows.rend(); ++it) {
+            const Color sc = paint(it->color);
+            const int taps = it->blur > 0.5f ? 5 : 1;
+            const Color tc{sc.r, sc.g, sc.b, taps > 1 ? sc.a * 0.3f : sc.a};
+            for (int k = 0; k < taps; ++k) {
+                const float dx = k == 1 ? -it->blur * 0.5f : k == 2 ? it->blur * 0.5f : 0.0f, dy = k == 3 ? -it->blur * 0.5f : k == 4 ? it->blur * 0.5f : 0.0f;
+                const Vec2 at = c.Point({x + it->x + dx, y + it->y + dy});
+                if (font) { r.DrawText(*font, s, at, h, tc, std::int16_t(layer - 1)); } else { r.DrawText(s, at, h, tc, std::int16_t(layer - 1)); }
+            }
+        }
         for (int pass = 0; pass < (fauxBold ? 2 : 1); ++pass) {
             const Vec2 at = c.Point({x + float(pass) * bold, y});
             if (font) { r.DrawText(*font, s, at, h, color, layer); } else { r.DrawText(s, at, h, color, layer); }
@@ -137,7 +412,7 @@ void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont
     };
     TextAlign align = st.textAlign;
     if (st.rtl) { align = align == TextAlign::Start ? TextAlign::End : align == TextAlign::End ? TextAlign::Start : align; }
-    float y = n.box.min.y + st.borderWidth + st.padding.top;
+    float y = n.box.min.y + st.border.top + st.padding.top;
     for (std::size_t li = 0; li < n.lines.size(); ++li) {
         const std::string& line = n.lines[li];
         const bool spaced = st.letterSpacing != 0 || st.wordSpacing != 0;
@@ -158,7 +433,7 @@ void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont
             }
         }
         if (st.decoration) { // underline / overline / line-through as thin bars
-            const Color dc = st.decorationColor.a > 0 ? Color{st.decorationColor.r, st.decorationColor.g, st.decorationColor.b, st.decorationColor.a * opacity} : color;
+            const Color dc = st.decorationColor.a > 0 ? paint(st.decorationColor) : color;
             const float t = std::max(1.0f, st.fontSize / 16);
             for (auto [bit, at] : {std::pair{kUnderline, 0.9f}, std::pair{kOverline, 0.04f}, std::pair{kLineThrough, 0.55f}}) {
                 if (st.decoration & bit) { r.DrawRect(c.Point({x + w * 0.5f, top + st.fontSize * at}), c.Size({w, t}), 0.0f, dc, layer, DrawSpace::Canvas); }
@@ -168,22 +443,23 @@ void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont
     }
 }
 
-void Document::DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, float opacity) const {
-    const ToCanvas c{reference};
+void Document::DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, const Paint& paint) const {
+    const ToCanvas c{reference, m_xfScale, m_xfOffset};
+    const float opacity = 1.0f; // (colours go through paint)
     const Node& n = m_nodes[id];
     const Style& st = n.style;
     const TextEdit& e = *n.edit;
-    const Rect inner{{n.box.min.x + st.borderWidth + st.padding.left, n.box.min.y + st.borderWidth + st.padding.top},
-                     {n.box.max.x - st.borderWidth - st.padding.right, n.box.max.y - st.borderWidth - st.padding.bottom}};
-    const float h = st.fontSize / reference.y, lineHeight = LineHeight(st);
-    const auto width = [&](std::string_view s) { return (font ? r.MeasureText(*font, s, h) : r.MeasureText(s, h)) * reference.x; };
+    const Rect inner{{n.box.min.x + st.border.left + st.padding.left, n.box.min.y + st.border.top + st.padding.top},
+                     {n.box.max.x - st.border.right - st.padding.right, n.box.max.y - st.border.bottom - st.padding.bottom}};
+    const float h = c.Y(st.fontSize), lineHeight = LineHeight(st);
+    const auto width = [&](std::string_view s) { return (font ? r.MeasureText(*font, s, h) : r.MeasureText(s, h)) * reference.x / m_xfScale.x; };
     const auto text = [&](std::string_view s, Vec2 at, Color col) {
         const Vec2 p = c.Point({at.x, at.y + (lineHeight - st.fontSize) * 0.5f});
-        if (font) { r.DrawText(*font, s, p, h, col, layer); }
-        else { r.DrawText(s, p, h, col, layer); }
+        if (font) { r.DrawText(*font, s, p, h, paint(col), layer); }
+        else { r.DrawText(s, p, h, paint(col), layer); }
     };
     // Clip to the content box (with room for the caret at the edges).
-    r.PushClip({c.Point({inner.min.x - 2, inner.max.y}), c.Point({inner.max.x + 2, inner.min.y})}, DrawSpace::Canvas);
+    r.PushClip(c.Clip({{inner.min.x - 2, inner.min.y}, {inner.max.x + 2, inner.max.y}}), DrawSpace::Canvas);
     const float left = inner.min.x - n.scrollX, top = inner.min.y;
     if (e.Text().empty() && !n.placeholder.empty()) {
         text(n.placeholder, {left, top}, Color{st.color.r, st.color.g, st.color.b, st.color.a * 0.45f * opacity});
@@ -220,7 +496,7 @@ void Document::DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeI
         if (sb != se && (a < b || (se > lineEnd && sb <= lineEnd && lineEnd < shown.size()))) {
             const float x0 = left + width(line.substr(0, a - lineStart)), x1 = left + width(line.substr(0, b - lineStart)) + (se > lineEnd ? st.fontSize * 0.3f : 0.0f);
             const Rect box{{x0, y}, {x1, y + lineHeight}};
-            r.DrawRect(c.Point({(box.min.x + box.max.x) * 0.5f, (box.min.y + box.max.y) * 0.5f}), c.Size(box.max - box.min), 0.0f, selection,
+            r.DrawRect(c.Point({(box.min.x + box.max.x) * 0.5f, (box.min.y + box.max.y) * 0.5f}), c.Size(box.max - box.min), 0.0f, paint(selection),
                        std::int16_t(layer - 1), DrawSpace::Canvas);
         }
         if (!line.empty()) { text(line, {left, y}, Color{st.color.r, st.color.g, st.color.b, st.color.a * opacity}); }
@@ -230,7 +506,7 @@ void Document::DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeI
             if (since < 0.5 || std::fmod(since, 1.0) < 0.5) {
                 const float x = left + width(line.substr(0, caret - lineStart));
                 r.DrawRect(c.Point({x, y + lineHeight * 0.5f}), c.Size({2.0f, st.fontSize * 1.05f}), 0.0f,
-                           Color{caretColor.r, caretColor.g, caretColor.b, caretColor.a * opacity}, std::int16_t(layer + 1), DrawSpace::Canvas);
+                           paint(caretColor), std::int16_t(layer + 1), DrawSpace::Canvas);
             }
         }
         if (lineEnd >= shown.size()) { break; }

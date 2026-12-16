@@ -27,6 +27,7 @@
 #include "macro/runtime/UserFolders.hpp"
 #include "macro/runtime/Engine.hpp"
 #include "../runtime/src/ThreadCalibrator.hpp"
+#include "macro/core/render/IRenderer2D.hpp"
 #include "macro/ui/Markup.hpp"
 #include "macro/ui/Ui.hpp"
 #include "macro/core/render/Font.hpp"
@@ -812,6 +813,102 @@ static void TestCssLayoutText() {
     CHECK(d.HitTest({lo.min.x + 5, lo.min.y + 5}) == d.FindById("lo") && d.CursorAt({lo.min.x + 5, lo.min.y + 5}) == "grab"); // z-index above the later sibling
 }
 
+/// UI drawing of the visual CSS (gradients, shadows, per-side / dashed borders, per-corner radii, outline, filter,
+/// transform, clip-path, text-shadow) through a renderer that records what it is asked to draw.
+static void TestCssVisual() {
+    using namespace macro::ui;
+    struct Rec final : IRenderer2D {
+        struct Shape { Vec2 centre, size; Color color; };
+        std::vector<Shape> rects, rounded, texts;
+        std::vector<std::vector<Vertex2D>> meshes;
+        int clips = 0;
+        Camera2D cam; CanvasScaler scaler;
+        void SetCamera(const Camera2D& c) override { cam = c; }
+        const Camera2D& GetCamera() const override { return cam; }
+        void SetReferenceResolution(ReferenceResolution) override {}
+        const CanvasScaler& Canvas() const override { return scaler; }
+        Vec2 ViewportPixels() const override { return {1000, 1000}; }
+        void SetClearColor(Color) override {}
+        void DrawSprite(const SpriteDraw&) override {}
+        void DrawRect(Vec2 c, Vec2 s, float, Color col, std::int16_t, DrawSpace) override { rects.push_back({c, s, col}); }
+        void DrawCircle(Vec2, float, Color, std::int16_t, int, DrawSpace) override {}
+        void DrawLine(Vec2, Vec2, float, Color, std::int16_t, DrawSpace) override {}
+        void DrawPolygon(std::span<const Vec2>, Color, std::int16_t, DrawSpace) override {}
+        void DrawMesh(std::span<const Vertex2D> v, std::span<const std::uint32_t>, TextureId, std::int16_t, DrawSpace) override { meshes.emplace_back(v.begin(), v.end()); }
+        void DrawText(std::string_view, Vec2 p, float h, Color col, std::int16_t, DrawSpace) override { texts.push_back({p, {h, h}, col}); }
+        float MeasureText(std::string_view t, float h, DrawSpace) const override { return 0.5f * h * float(t.size()); }
+        void DrawText(const Font&, std::string_view t, Vec2 p, float h, Color col, std::int16_t l, DrawSpace s) override { DrawText(t, p, h, col, l, s); }
+        float MeasureText(const Font&, std::string_view t, float h, DrawSpace s) const override { return MeasureText(t, h, s); }
+        void PushClip(Rect, DrawSpace) override { ++clips; }
+        void PopClip() override {}
+        void DrawRoundedRect(Vec2 c, Vec2 s, float, Color col, float, std::int16_t, DrawSpace) override { rounded.push_back({c, s, col}); }
+        void DrawRing(Vec2, float, float, Color, std::int16_t, DrawSpace) override {}
+        void DrawMaterial(const MaterialDraw&) override {}
+        ShaderId CreateMaterial(std::string_view) override { return {}; }
+        ShaderId CreateMaterial(MaterialFn) override { return {}; }
+        void DestroyMaterial(ShaderId) override {}
+        TextureId CreateTexture(const TextureDesc&, const void*) override { return {}; }
+        void DestroyTexture(TextureId) override {}
+        TextureId WhiteTexture() const override { return {}; }
+        RenderStats Stats() const override { return {}; }
+    };
+    auto drawInto = [](Rec& r, const char* html) {
+        Document d;
+        CHECK(LoadHtml(d, html).ok);
+        d.Layout({1000, 1000});
+        d.Draw(r, {1000, 1000});
+    };
+    auto unpack = [](std::uint32_t c) { return Color{float(c & 255) / 255, float((c >> 8) & 255) / 255, float((c >> 16) & 255) / 255, float(c >> 24) / 255}; };
+    {   // linear gradient to the right: red at the left edge, blue at the right
+        Rec r;
+        drawInto(r, R"x(<div style="width: 200px; height: 100px; background-image: linear-gradient(to right, #f00, #00f)"></div>)x");
+        CHECK(r.meshes.size() == 1);
+        const Vertex2D* l = &r.meshes[0][0], *rt = &r.meshes[0][0];
+        for (const Vertex2D& v : r.meshes[0]) { if (v.position.x < l->position.x) { l = &v; } if (v.position.x > rt->position.x) { rt = &v; } }
+        const Color a = unpack(l->color), b = unpack(rt->color);
+        std::printf("css gradient: left %.2f %.2f %.2f, right %.2f %.2f %.2f, %zu vertices\n", a.r, a.g, a.b, b.r, b.g, b.b, r.meshes[0].size());
+        CHECK(a.r > 0.95f && a.b < 0.05f && b.b > 0.95f && b.r < 0.05f);
+    }
+    {   // soft box shadow: a core + a ring mesh fading to alpha 0; the shadow is drawn before the background
+        Rec r;
+        drawInto(r, R"x(<div style="width: 100px; height: 100px; background: #fff; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5)"></div>)x");
+        CHECK(r.meshes.size() == 1);
+        float lo = 1, hi = 0;
+        for (const Vertex2D& v : r.meshes[0]) { lo = std::min(lo, unpack(v.color).a), hi = std::max(hi, unpack(v.color).a); }
+        CHECK(lo < 0.01f && hi > 0.45f && !r.rects.empty() && r.rects.back().color.r > 0.99f);
+    }
+    {   // per-side border colours + dashed style -> many short rects; per-corner radii -> quadrant clips
+        Rec r;
+        drawInto(r, R"x(<div style="width: 100px; height: 50px; border: 2px dashed #fff; border-left: 4px solid #0f0"></div>)x");
+        int green = 0, white = 0;
+        for (const auto& s : r.rects) { green += s.color.g > 0.9f && s.color.r < 0.1f; white += s.color.r > 0.9f && s.color.g > 0.9f; }
+        CHECK(green == 1 && white == 3); // (one border-style for every side: border-left's "solid" came last)
+        Rec dashed;
+        drawInto(dashed, R"x(<div style="width: 100px; height: 50px; border: 2px dashed #fff"></div>)x");
+        CHECK(dashed.rects.size() >= 12);
+        Rec q;
+        drawInto(q, R"x(<div style="width: 100px; height: 50px; background: #123; border-radius: 10px 0 20px 0"></div>)x");
+        CHECK(q.clips == 4 && q.rounded.size() == 2);
+    }
+    {   // filter grayscale, transform scale(2) about the centre, clip-path inset, outline, text-shadow
+        Rec g;
+        drawInto(g, R"x(<div style="width: 100px; height: 100px; background: #f00; filter: grayscale(1)"></div>)x");
+        CHECK(!g.rects.empty() && std::fabs(g.rects[0].color.r - g.rects[0].color.g) < 0.01f);
+        Rec t;
+        drawInto(t, R"x(<div style="width: 100px; height: 100px; background: #f00; transform: scale(2) translate(10px, 0)"></div>)x");
+        CHECK(!t.rects.empty() && std::fabs(t.rects[0].size.x - 0.2f) < 1e-4f && std::fabs(t.rects[0].centre.x - 0.06f) < 1e-4f); // centre 50 -> 50 + 10
+        Rec c;
+        drawInto(c, R"x(<div style="width: 100px; height: 100px; clip-path: inset(10px)"></div>)x");
+        CHECK(c.clips == 1);
+        Rec o;
+        drawInto(o, R"x(<div style="width: 100px; height: 100px; outline: 2px solid #ff0; outline-offset: 3px"></div>)x");
+        CHECK(o.rects.size() == 4 && std::fabs(o.rects[0].size.x - 0.11f) < 1e-4f); // 100 + 2 * (3 + 2)
+        Rec s;
+        drawInto(s, R"x(<div style="color: #fff; text-shadow: 2px 2px #000">hi</div>)x");
+        CHECK(s.texts.size() == 2 && s.texts[0].color.r < 0.01f && s.texts[1].color.r > 0.99f);
+    }
+}
+
 /// UI: flex layout numbers (as a browser would compute them), cascade, markup, input.
 static void TestUi() {
     using namespace macro::ui;
@@ -964,7 +1061,7 @@ static void TestUi() {
         d.PointerDown(inStart);
         CHECK(d.PointerUp(inStart) == "start" && d.Focused() == start);
         d.Layout({1920, 1080});
-        CHECK(near(d[start].style.borderWidth, 4));
+        CHECK(near(d[start].style.border.top, 4));
         d.FocusNext();
         CHECK(d.Focused() == quit && d.ActivateFocused() == "quit");
         d.FocusDirection({-1, 0});
@@ -1755,6 +1852,7 @@ int main() {
     TestThreadCalibration();
     TestUi();
     TestCssLayoutText();
+    TestCssVisual();
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

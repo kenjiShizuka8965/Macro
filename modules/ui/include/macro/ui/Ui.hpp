@@ -16,6 +16,7 @@
 //   3. justify-content places the line, align-items / align-self place each child on the cross axis (stretch fills it);
 //   4. text: measured with the renderer's font metrics, wrapped at word boundaries to the available width.
 #include <cstdint>
+#include <array>
 #include <functional>
 #include <memory>
 #include <string>
@@ -45,6 +46,17 @@ enum class TextAlign : std::uint8_t { Start, Center, End };
 enum class WhiteSpace : std::uint8_t { Normal, NoWrap, Pre, PreWrap, PreLine }; ///< (newlines always break, in every mode)
 enum class TextTransform : std::uint8_t { None, Upper, Lower, Capitalize };     ///< (ASCII letters)
 enum class ListStyle : std::uint8_t { None, Disc, Circle, Square, Decimal };    ///< <li> markers
+enum class BorderStyle : std::uint8_t { Solid, Dashed, Dotted, Double };
+struct Shadow { float x = 0, y = 0, blur = 0, spread = 0; Color color{0, 0, 0, 0.5f}; }; ///< box-shadow / text-shadow
+/// One background-image layer: a gradient (stops at 0..1 along it) or an image (url, loaded by UiModule).
+struct BackgroundLayer {
+    enum class Kind : std::uint8_t { Linear, Radial, Image } kind = Kind::Linear;
+    float angle = 180;          ///< linear: degrees, 0 = to top, 90 = to right (CSS)
+    bool circle = false;        ///< radial: circle instead of ellipse
+    Vec2 at{0.5f, 0.5f};        ///< radial centre, fraction of the box
+    std::vector<std::pair<Color, float>> stops;
+    std::string url;
+};
 enum Decoration : std::uint8_t { kUnderline = 1, kOverline = 2, kLineThrough = 4 };
 
 struct Length {
@@ -84,12 +96,28 @@ struct Style {
     float aspectRatio = 0;    ///< width / height, 0 = none: an auto side follows the other
     bool contentBox = false;  ///< box-sizing: content-box (px sizes grow by padding + border; % stays border-box)
     Edges margin, padding;
-    float borderWidth = 0;
-    float borderRadius = 0;
+    Edges border;                         ///< border widths per side
+    std::array<Color, 4> borderColor{Color{1, 1, 1, 1}, Color{1, 1, 1, 1}, Color{1, 1, 1, 1}, Color{1, 1, 1, 1}}; ///< top right bottom left
+    BorderStyle borderStyle = BorderStyle::Solid;
+    std::array<float, 4> radius{};        ///< corner radii: top-left, top-right, bottom-right, bottom-left
+    float outlineWidth = 0, outlineOffset = 0;
+    Color outlineColor{1, 1, 1, 1};
+    BorderStyle outlineStyle = BorderStyle::Solid;
+    std::vector<Shadow> boxShadows, textShadows; ///< (text-shadow is inherited)
+    std::vector<BackgroundLayer> backgrounds;    ///< background-image layers, first on top
+    std::uint8_t backgroundSize = 0;      ///< 0 auto, 1 cover, 2 contain, 3 backgroundSizeX/Y
+    Length backgroundSizeX, backgroundSizeY;
+    Vec2 backgroundPosition{0, 0};        ///< fraction (CSS %: 0 = left/top edge aligned, 1 = right/bottom)
+    bool repeatX = true, repeatY = true;
+    std::array<float, 20> filter{1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0}; ///< colour matrix rows (r g b a, + offset)
+    bool hasFilter = false;
+    Edges clipInset;                      ///< clip-path: inset(...) (px from each side)
+    bool hasClip = false;
+    Vec2 translate{}, scale{1, 1};        ///< transform: translate / scale (drawing and hit tests, not layout)
+    Length originX = Length::Percent(50), originY = Length::Percent(50);
     Length width, height, minWidth, minHeight, maxWidth, maxHeight, flexBasis;
     float grow = 0, shrink = 1;
     Color background{0, 0, 0, 0};
-    Color borderColor{1, 1, 1, 1};
     Color color{1, 1, 1, 1};
     float fontSize = 32;
     TextAlign textAlign = TextAlign::Start;
@@ -138,6 +166,9 @@ struct Node {
     std::string src;
     TextureId image{};
     Vec2 imageSize{};
+    std::string backgroundSrc;   ///< the url of the style's image layer that backgroundImage holds (UiModule)
+    TextureId backgroundImage{};
+    Vec2 backgroundImageSize{};
     /// Localised text: the node's text is the message with this id (Fluent; "menu-start" or "menu-start.tooltip"),
     /// refreshed every frame so a language change shows at once (UiModule does this).
     std::string l10n;
@@ -223,6 +254,7 @@ public:
     void SetFocus(NodeId id);
     /// The deepest visible node under `p` (kNoNode outside every box).
     NodeId HitTest(Vec2 p) const;
+    struct Paint; ///< (drawing) colour filter + opacity, inherited down the tree - Draw.cpp
     /// CSS cursor of the node under p (inherited; "" = default).
     std::string_view CursorAt(Vec2 p) const;
     /// Fonts for font-family / font-weight / font-style: return null for "use the default font" (bold then drawn
@@ -248,8 +280,9 @@ private:
     };
     void LayoutNode(NodeId id, const TextMeasure& measure);
     void Translate(NodeId id, Vec2 by);
-    void DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, float opacity, int depth, int zBase) const;
-    void DrawLines(IRenderer2D& r, Vec2 reference, const Font* font, const Node& n, std::int16_t layer, float opacity) const;
+    void DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, const Paint& paint, int depth, int zBase) const;
+    void DrawLines(IRenderer2D& r, Vec2 reference, const Font* font, const Node& n, std::int16_t layer, const Paint& paint) const;
+    void DrawBox(IRenderer2D& r, Vec2 reference, const Node& n, std::int16_t layer, const Paint& paint) const;
     const Font* NodeFont(const Style& st) const { return m_fontResolver && (!st.fontFamily.empty() || st.fontWeight != 400 || st.italic) ? m_fontResolver(st.fontFamily, st.fontWeight, st.italic) : nullptr; }
     float TextWidth(const Style& st, std::string_view text, const TextMeasure& measure) const;
     float LineHeight(const Style& st) const { return st.lineHeightPx > 0 ? st.lineHeightPx : st.fontSize * (st.lineHeight > 0 ? st.lineHeight : m_measure.lineHeight); }
@@ -260,7 +293,8 @@ private:
     std::vector<Node> m_nodes;
     std::vector<Rule> m_rules;
     std::size_t FieldIndexAt(NodeId id, Vec2 p) const;
-    void DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, float opacity) const;
+    void DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, const Paint& paint) const;
+    mutable Vec2 m_xfScale{1, 1}, m_xfOffset{}; ///< the transform being drawn (px -> px)
     NodeId m_focused = kNoNode, m_pressed = kNoNode, m_clicked = kNoNode;
     TextMeasure m_measure;
     std::function<const Font*(std::string_view, int, bool)> m_fontResolver;
