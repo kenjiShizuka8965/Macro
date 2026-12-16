@@ -304,9 +304,9 @@ private:
         Vec3 wish = forward * (float(m_input->IsKeyDown(Key::W)) - float(m_input->IsKeyDown(Key::S))) + right * (float(m_input->IsKeyDown(Key::D)) - float(m_input->IsKeyDown(Key::A)));
         if (const float l = wish.Length(); l > 1) { wish = wish * (1 / l); }
         if (m_scene == 1) {
-            if (m_input->WasKeyPressed(Key::B)) { m_cloth = !m_cloth, m_clothBody = {}; }
-            if (m_input->WasKeyPressed(Key::N) && m_nedo) { m_nedoCloth = !m_nedoCloth, m_nedoBody = {}; }
-            if (m_input->WasKeyPressed(Key::J)) { m_liquid = !m_liquid, m_liquidStarted = false; }
+            if (m_input->WasKeyPressed(Key::B)) { m_cloth = !m_cloth, m_clothBody = {}, m_r3->ResetSimulation(2); }
+            if (m_input->WasKeyPressed(Key::N) && m_nedo) { m_nedoCloth = !m_nedoCloth, m_nedoBody = {}, m_r3->ResetSimulation(5); }
+            if (m_input->WasKeyPressed(Key::J)) { m_liquid = !m_liquid, m_liquidStarted = false, m_r3->ResetSimulation(3); }
             if (m_input->WasKeyPressed(Key::R)) { m_character->Teleport({0, 0.5f, 0}), m_springs.Reset(); }
             CharacterInput3D in;
             in.move = wish * (m_input->IsKeyDown(Key::LeftShift) ? 1.0f : 0.6f);
@@ -323,6 +323,7 @@ private:
                 m_world->Step(1.0f / 60);
                 m_accumulator -= 1.0f / 60, ++steps;
             }
+            if (steps == 4) { m_accumulator = 0; } // drop a backlog (a slow frame) instead of running fast afterwards
             if (wish.Length() > 0.1f) { m_facing = std::atan2(-wish.x, -wish.z); }
         } else {
             const float speed = m_input->IsKeyDown(Key::LeftShift) ? 8.0f : 3.0f;
@@ -405,7 +406,8 @@ private:
             auto* mutableModel = const_cast<Model3D*>(model); // (the lab owns this asset alone)
             if (!m_springsReady) { m_springs.Setup(mutableModel->data), m_springsReady = true, m_log->Info("Lab3D", "spring bones: {} bones, {} colliders", m_springs.BoneCount(), m_springs.ColliderCount()); }
             const float height = std::max(model->bounds.max.y - model->bounds.min.y, 1e-3f), s = 1.7f / height;
-            const Mat4 world = Mat4::Trs(feet, facing, {s, s, s}) * Mat4::Translation({-model->bounds.Center().x, -model->bounds.min.y, -model->bounds.Center().z});
+            const Quat modelFacing = Quat::AxisAngle({0, 1, 0}, m_facing + 3.14159265f); // glTF models face +Z; the lab's heading is -Z
+            const Mat4 world = Mat4::Trs(feet, modelFacing, {s, s, s}) * Mat4::Translation({-model->bounds.Center().x, -model->bounds.min.y, -model->bounds.Center().z});
             gltf::UpdateWorld(mutableModel->data);
             m_springs.Update(mutableModel->data, std::min(m_dt, 1.0f / 30), world);
             if (m_input->WasKeyPressed(Key::I)) { // toon shading + outline on every material (report E)

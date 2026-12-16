@@ -39,7 +39,7 @@ public:
     SpringBoneSettings settings;
 
 private:
-    struct Bone { int node, child; float length; Vec3 tip, previous; };
+    struct Bone { int node, child; float length; Vec3 tip, previous, previousAnimated; };
     struct Collider { int node, child; float radius; };
     std::vector<Bone> m_bones;          ///< parents before children
     std::vector<Collider> m_colliders;

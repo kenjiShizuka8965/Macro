@@ -53,6 +53,7 @@ private:
     std::unordered_map<std::uint64_t, FluidBody> m_fluids; ///< DrawFluid liquids by id
     gfx::Image DrawSoftBodyMesh(gfx::FrameBuilder& f, SoftBodyState& st, const XpbdBody& body, gfx::StorageBuffer particles, gfx::Image target,
                                 const std::string& depth, const Mat4& viewProjection, Color colour, std::uint64_t id);
+    std::unordered_map<std::uint64_t, std::uint32_t> m_simGeneration; ///< bumped by ResetSimulation: new storage names
     std::unordered_map<std::uint64_t, ParticleEmitter> m_particles; ///< DrawParticles emitters by id
     std::vector<std::vector<float>> m_frameVertices; ///< alive until EndFrame
     struct Skinned { const Mesh* mesh; const Mat4* joints; std::size_t slot; };

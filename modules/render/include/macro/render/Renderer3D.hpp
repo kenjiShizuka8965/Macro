@@ -30,6 +30,7 @@ public:
     void SetFog(const FogSettings& fog) override;
     void SetRayTracing(const RayTracingSettings& rt) override { m_view.rayTracing = rt; }
     void DrawFluid(std::uint64_t id, const FluidSettings& settings, std::span<const Vec3> start, float dt, Color colour) override;
+    void ResetSimulation(std::uint64_t id) override { m_fluidsStarted.erase(id), m_resets.push_back(id); }
     void DrawInstanced(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) override;
     void DrawVat(MeshId mesh, const Material3D& material, const VatClip& clip, std::span<const Mat4> worlds, std::span<const float> times = {}) override;
     void DrawParticles(std::uint64_t id, const ParticleSettings& settings, const Mat4& emitter, float dt) override;
@@ -71,6 +72,7 @@ private:
     std::vector<SplatCandidate> m_splatCandidates;
     std::vector<View3D> m_views;
     View3D m_view;
+    std::vector<std::uint64_t> m_resets; ///< ResetSimulation ids for the next view
     std::unordered_set<std::uint64_t> m_fluidsStarted; ///< DrawFluid ids whose start positions were passed on
     Frustum m_frustum;
     std::vector<Candidate> m_candidates;

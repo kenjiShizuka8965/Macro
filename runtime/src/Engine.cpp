@@ -241,6 +241,7 @@ void Engine::Shutdown() {
     if (!m_config.benchFile.empty()) { WriteBenchReport(); }
     if (m_settings.Dirty()) { m_files.WriteText(Uri(kSettingsFile), m_settings.Save()); }
     m_game.Unload(m_ctx, false);
+    m_assets->ReleaseAll(); // before the modules go: asset deleters call into the render device / renderer they own
     for (std::size_t i = m_moduleOwners.size(); i-- > 0;) {
         EngineContext moduleCtx = m_ctx.WithOwner(m_moduleOwners[i]);
         m_modules[i]->Shutdown(moduleCtx);
@@ -249,7 +250,6 @@ void Engine::Shutdown() {
         m_services.RevokeOwner(m_moduleOwners[i]);
     }
     m_world.Clear();
-    m_assets->ReleaseAll();
     m_modules.clear();
     m_moduleOwners.clear();
     m_logger.Flush();

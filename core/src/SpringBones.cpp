@@ -91,9 +91,12 @@ void SpringBones::Update(gltf::Model& model, float dt, const Mat4& world) {
         known[std::size_t(b.node)] = 0;
         const Vec3 head = at(b.node);
         const Vec3 animated = world.TransformPoint(model.nodes[std::size_t(b.node)].world.TransformPoint(model.nodes[std::size_t(b.child)].translation));
-        if (!m_started) { b.tip = b.previous = animated; }
-        // Verlet: inertia (damped), a spring towards the animated tip, gravity; then bone length and colliders
-        Vec3 next = b.tip + (b.tip - b.previous) * keep + (animated - b.tip) * stiffness + gravity;
+        if (!m_started) { b.tip = b.previous = b.previousAnimated = animated; }
+        // Verlet: inertia relative to the attachment (damped: a moving body drags its chains behind instead of the
+        // chains running ahead), a spring towards the animated tip, gravity; then bone length and colliders
+        const Vec3 relative = (b.tip - b.previous) - (animated - b.previousAnimated);
+        b.previousAnimated = animated;
+        Vec3 next = b.tip + relative * keep + (animated - b.tip) * stiffness + gravity;
         Vec3 d = next - head;
         float l = Len(d);
         const float length = Len(animated - head);

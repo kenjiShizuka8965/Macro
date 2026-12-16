@@ -29,7 +29,8 @@ std::string Lower(std::string_view s) {
 struct AssetManager::Async {
     struct Job { AssetId id; Uri uri; IAssetLoader* loader; std::optional<ByteBuffer> bytes; std::shared_ptr<void> decoded; bool tried = false; };
     std::mutex mutex;
-    std::condition_variable wake;
+    std::condition_variable wake, idle;
+    IAssetLoader* busy = nullptr; ///< the loader the worker is decoding with right now
     std::deque<Job> todo, done;
     bool stop = false;
     std::thread thread;
@@ -91,11 +92,14 @@ AssetId AssetManager::LoadAsyncErased(TypeId type, const Uri& uri) {
                     if (a.stop) { return; }
                     job = std::move(a.todo.front());
                     a.todo.pop_front();
+                    a.busy = job.loader;
                 }
                 job.bytes = m_vfs.ReadBytes(job.uri);
                 if (job.bytes) { job.decoded = job.loader->Decode(*job.bytes, job.uri), job.tried = true; }
                 std::lock_guard lock(a.mutex);
                 a.done.push_back(std::move(job));
+                a.busy = nullptr;
+                a.idle.notify_all();
             }
         });
     }
@@ -170,6 +174,20 @@ void AssetManager::UnregisterLoader(TypeId type) {
     for (auto& e : m_entries) {
         if (e.type == type) { e.object.reset(); e.state = AssetState::Unloaded; }
     }
+#if MACRO_HAS_STD_THREADS
+    // Background jobs hold the raw loader: drop its queued and finished jobs and wait out the one being decoded.
+    if (auto it = m_loaders.find(type); it != m_loaders.end() && m_async) {
+        IAssetLoader* loader = it->second.get();
+        std::unique_lock lock(m_async->mutex);
+        for (auto* q : {&m_async->todo, &m_async->done}) {
+            const auto before = q->size();
+            std::erase_if(*q, [&](const Async::Job& j) { return j.loader == loader; });
+            m_async->inFlight -= before - q->size();
+        }
+        m_async->idle.wait(lock, [&] { return m_async->busy != loader; });
+        std::erase_if(m_async->done, [&](const Async::Job& j) { return j.loader == loader && (--m_async->inFlight, true); });
+    }
+#endif
     m_loaders.erase(type);
 }
 

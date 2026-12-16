@@ -114,7 +114,7 @@ struct ShadowSettings {
     float distance = 40.0f;  ///< shadows cover the view frustum up to here
     float bias = 0.02f;      ///< depth bias in metres, at least ~1.5 shadow texels (raise if surfaces shadow themselves - "acne";
                              ///< too high and shadows detach from their casters' feet)
-    float normalBias = 0.02f; ///< metres the shadow lookup moves along the surface normal (GL)
+    float normalBias = 0.02f; ///< metres the shadow lookup moves along the surface normal (GL and gfx)
 };
 
 /// Vertex animation (crowds): a skinned clip baked to positions + normals per frame per vertex (8 floats: px py pz nx,
@@ -188,6 +188,7 @@ struct View3D {
     std::vector<SoftBody> softBodies; ///< IRenderer3D::DrawSoftBody (gfx renderer)
     std::vector<Mat4> instances;      ///< world matrices of instanced draws (Draw3D::firstInstance)
     struct Fluid { std::uint64_t id; FluidSettings settings; std::vector<Vec3> start; float dt; Color colour; };
+    std::vector<std::uint64_t> simulationResets; ///< IRenderer3D::ResetSimulation ids (first view of the frame)
     std::vector<Fluid> fluids;        ///< IRenderer3D::DrawFluid (gfx renderer)
     Mat4 shadowViewProjection{};  ///< filled by the front end when a light casts shadows
     float shadowDepthBias = 0.0f; ///< shadows.bias in shadow-map depth units (front end)

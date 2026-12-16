@@ -91,7 +91,7 @@ public:
             }
         }
         const std::uint32_t n = std::min<std::uint32_t>(channels, 8);
-        for (std::size_t f = 0; f + channels <= interleaved.size(); f += channels) {
+        for (std::size_t f = 0; channels > 0 && f + channels <= interleaved.size(); f += channels) {
             for (std::uint32_t c = 0; c < n; ++c) {
                 float s = interleaved[f + c];
                 for (std::size_t b = 0; b < m_bands.size(); ++b) {
@@ -122,7 +122,7 @@ public:
         m_attack = std::exp(-1.0f / (0.002f * sampleRate)), m_release = std::exp(-1.0f / (0.150f * sampleRate));
     }
     void Process(std::span<float> interleaved, std::uint32_t channels) override {
-        for (std::size_t f = 0; f + channels <= interleaved.size(); f += channels) {
+        for (std::size_t f = 0; channels > 0 && f + channels <= interleaved.size(); f += channels) {
             float peak = 0;
             for (std::uint32_t c = 0; c < channels; ++c) { peak = std::max(peak, std::fabs(interleaved[f + c])); }
             const float a = peak > m_envelope ? m_attack : m_release;
@@ -155,7 +155,7 @@ public:
         const float target = duck ? m_params.depthDb : 0.0f;
         const float ms = duck ? m_params.attackMs : m_params.releaseMs;
         const float a = std::exp(-1.0f / (std::max(ms, 1.0f) * 0.001f * m_sampleRate));
-        for (std::size_t f = 0; f + channels <= interleaved.size(); f += channels) {
+        for (std::size_t f = 0; channels > 0 && f + channels <= interleaved.size(); f += channels) {
             m_gainDb = a * m_gainDb + (1.0f - a) * target;
             const float g = dsp::DbToGain(m_gainDb);
             for (std::uint32_t c = 0; c < channels; ++c) { interleaved[f + c] *= g; }

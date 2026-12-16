@@ -86,7 +86,7 @@ gfx::KernelGraph BuildLitVertex(bool extended, bool instanced, bool vat = false,
         clip = Combine(clip.x(), -clip.y(), clip.z(), clip.w());
         const Expr normal = ModelMul(k, instanced, vat ? animated.second : Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f));
         const Expr tangent = ModelMul(k, instanced, Combine(k.Attribute(6), k.Attribute(7), k.Attribute(8), 0.0f));
-        const Expr shadow = MulMat(k, 32, world);
+        const Expr shadow = MulMat(k, 32, world + Normalize3(normal) * k.Instance(63)); // normal offset: no acne on curved surfaces
         std::vector<Expr> v = {world, normal, Combine(tangent.x(), tangent.y(), tangent.z(), k.Attribute(9)), Combine(k.Attribute(10), k.Attribute(11), 0.0f, 0.0f),
                                Attr4(k, 12), shadow, Inst4(k, 48), Inst4(k, 52), Inst4(k, 56), Inst4(k, 60)};
         if (extended) { v.insert(v.end(), {Inst4(k, 64), Inst4(k, 68), Inst4(k, 72), Inst4(k, 76)}); } // the PBR extension values
@@ -538,6 +538,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         r[52] = m.metallic, r[53] = m.roughness, r[54] = m.normalScale, r[55] = m.occlusionStrength;
         r[56] = m.emissive.x, r[57] = m.emissive.y, r[58] = m.emissive.z, r[59] = m.unlit || unlitDraw(d) ? 1.0f : 0.0f; // (lines / points: unlit)
         r[60] = m.alphaCutoff, r[61] = m.alpha == Material3D::Alpha::Mask ? 1.0f : 0.0f, r[62] = float(d.firstInstance);
+        r[63] = view.shadows.normalBias; // the lit vertex moves the shadow lookup along the normal (VAT draws: 0)
         if (d.vat) { r[63] = 0.0f, r[79] = float(std::min(d.vat->vertexCount, 65535u)) + float(std::min(d.vat->frameCount, 255u)) * 65536.0f; }
         if (m.toon.enabled || m.toon.hull) { // toon values (toon passes read 64..76 instead of the PBR extensions)
             const ToonShading& t = m.toon;
@@ -561,7 +562,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     std::size_t chunks = 0; // instanced draws of more than 65535 copies take one record per 65535
     for (const Draw3D& d : view.draws) { chunks += d.instanceCount > 65535 ? (d.instanceCount - 1) / 65535 : 0; }
     for (const Draw3D& d : view.shadowCasters) { chunks += d.instanceCount > 65535 ? (d.instanceCount - 1) / 65535 : 0; }
-    records.reserve(view.draws.size() + view.shadowCasters.size() + chunks);
+    records.reserve(2 * (view.draws.size() + chunks) + view.shadowCasters.size()); // x2: toon outlines add a copy per draw (spans into records must not move)
     // Instanced draws' world matrices (DrawInstanced), uploaded once per view; vertex programs read them by instance.
     gfx::StorageBuffer instanceBuffer{};
     if (!view.instances.empty()) {
@@ -657,7 +658,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     LightUniforms L;
     L.camera = {view.cameraPosition.x, view.cameraPosition.y, view.cameraPosition.z, 0};
     L.sky = linear(view.ambientSky, 1.0f), L.ground = linear(view.ambientGround, 1.0f);
-    L.shadow = {shadowMap.IsValid() ? 1.0f : 0.0f, 1.0f / float(shadowSize), view.shadowDepthBias * 2.0f, 0}; // no normal offset here: twice the depth bias
+    L.shadow = {shadowMap.IsValid() ? 1.0f : 0.0f, 1.0f / float(shadowSize), view.shadowDepthBias, 0}; // (plus the normal offset in the lit vertex)
     bool sunAssigned = false;
     for (const Light3D& l : view.lights) {
         if (L.pos.size() == 8) { break; }
@@ -839,12 +840,17 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                         .fragment = &ShadowFragment(), .clear = {SrgbToLinear(view.clear[0]), SrgbToLinear(view.clear[1]), SrgbToLinear(view.clear[2]), view.clear[3]}};
         colour = f.RasterMeshes("3D clear", target, p);
     }
+    for (std::uint64_t id : view.simulationResets) { m_softBodies.erase(id), m_fluids.erase(id), m_particles.erase(id), ++m_simGeneration[id]; }
+    auto simName = [&](const char* what, std::uint64_t id) {
+        const auto g = m_simGeneration.find(id);
+        return std::string(what) + std::to_string(id) + (g == m_simGeneration.end() ? std::string() : "." + std::to_string(g->second));
+    };
     // GPU soft bodies (XPBD; stepped once per frame): cloth as a two-sided lambert sheet, hair as lines.
     for (const View3D::SoftBody& sb : view.softBodies) {
         if (!sb.body || sb.body->positions.empty()) { continue; }
         SoftBodyState& st = m_softBodies[sb.id];
         XpbdSettings settings = sb.settings;
-        settings.name = "3D soft body " + std::to_string(sb.id);
+        settings.name = simName("3D soft body ", sb.id);
         gfx::StorageBuffer buffer;
         if (settings.neuralWeights && sb.body->gridWidth > 0) { // NeDO
             if (st.nedoWeights.data.size() != settings.neuralWeights->size()) { st.nedoWeights.data = *settings.neuralWeights; }
@@ -863,7 +869,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     for (const View3D::Fluid& fl : view.fluids) {
         FluidBody& st = m_fluids[fl.id];
         FluidSettings settings = fl.settings;
-        settings.name = "3D fluid " + std::to_string(fl.id);
+        settings.name = simName("3D fluid ", fl.id);
         if (st.state.frames == 0 && fl.start.empty()) { continue; } // (no start yet)
         const gfx::StorageBuffer buffer = st.frame != m_frameCount ? gfx::SimulateFluid(f, st.state, settings, fl.start, fl.dt)
                                                                    : f.Storage(settings.name + ".particles", std::max(st.state.particles, 1u) * 8u);
@@ -877,7 +883,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     // GPU particles (stepped once per frame, drawn in every view), depth tested against the view, not written.
     for (const View3D::Particles& pd : view.particles) {
         ParticleEmitter& em = m_particles[pd.id];
-        if (em.state.name == "particles") { em.state.name = "3D particles " + std::to_string(pd.id); }
+        if (em.state.name == "particles") { em.state.name = simName("3D particles ", pd.id); }
         const gfx::StorageBuffer buffer = em.frame != m_frameCount ? gfx::SimulateParticles(f, em.state, pd.settings, pd.emitter, pd.dt)
                                                               : f.Storage(em.state.name, std::max<std::uint32_t>(pd.settings.maxParticles, 1u) * 8u);
         em.frame = m_frameCount;

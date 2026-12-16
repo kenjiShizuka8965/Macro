@@ -49,6 +49,7 @@ void Renderer3D::BeginView(TextureId target, const Mat4& view, const Mat4& proje
     if (m_open) { EndView(); }
     m_open = true;
     m_view = View3D{};
+    m_view.simulationResets.swap(m_resets);
     m_candidates.clear();
     m_splatCandidates.clear();
     m_view.target = target;

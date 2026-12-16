@@ -96,6 +96,9 @@ public:
     virtual void DrawFluid(std::uint64_t id, const FluidSettings& settings, std::span<const Vec3> start, float dt, Color colour) {
         (void)id, (void)settings, (void)start, (void)dt, (void)colour;
     }
+    /// Restarts GPU soft body / liquid / particle emitter `id` at its next draw: fresh start positions, solver state and
+    /// particles (cloth or liquid toggled off and on, a level reset).
+    virtual void ResetSimulation(std::uint64_t id) { (void)id; }
     /// Anti-aliasing of the following views (renderers without post AA ignore it).
     virtual void SetAntiAlias(View3D::AntiAlias mode) { (void)mode; }
     /// Volumetric height fog (FogSettings.hpp); renderers without it ignore it.
