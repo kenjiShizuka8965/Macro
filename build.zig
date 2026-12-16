@@ -243,7 +243,7 @@ pub fn build(b: *std.Build) void {
     if (!web and !macos) _ = addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
 
     // Networking: transports (loopback today), ECS replication. Plain libraries until the net module wires a session.
-    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "enet/EnetTransport.cpp" }, null);
+    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "enet/EnetTransport.cpp" }, null);
     if (!ctx.target.result.cpu.arch.isWasm()) { // ENet (MIT): UDP transport on desktop
         net.root_module.addIncludePath(b.path("vendor/enet/include"));
         const enet_os = if (ctx.target.result.os.tag == .windows) "win32.c" else "unix.c";
@@ -287,7 +287,7 @@ pub fn build(b: *std.Build) void {
     host.root_module.addCMacro("MACRO_ORGANIZATION", b.fmt("\"{s}\"", .{organization}));
     host.root_module.addCSourceFiles(.{ .root = b.path("apps/host"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
     addAllPublicIncludes(b, host.root_module); // only the composition root may see every module
-    for ([_]*std.Build.Step.Compile{ runtime, platform, input, physics, audio, media, render, gfx, core }) |lib| host.root_module.linkLibrary(lib);
+    for ([_]*std.Build.Step.Compile{ runtime, platform, input, physics, net, audio, media, render, gfx, core }) |lib| host.root_module.linkLibrary(lib);
     linkPlatformLibraries(ctx, host.root_module);
     if (ctx.target.result.os.tag == .windows) host.subsystem = .console;
     b.installArtifact(host);

@@ -66,6 +66,10 @@ struct EngineConfig {
     std::string renderer = "gl";
     bool fullscreen = false;         ///< start fullscreen (F11 / FullscreenRequestEvent toggle at run time)
     bool headless = false;
+    /// Networking (NetModule): host a session on this UDP port (--server [port]; with --headless = a dedicated
+    /// server), or join one (--connect host:port). 0 / empty = offline.
+    std::uint16_t netServerPort = 0;
+    std::string netConnect;
     long long maxFrames = 0;  ///< quit after this many frames, 0 = run until closed (--frames; tests, leak checks)
     /// Benchmark report (--bench FILE): at exit, frame-time percentiles and the per-sample costs of the last frames
     /// (the first 60 skipped as warm-up) as JSON, for tools/dev/bench.sh and regression checks.

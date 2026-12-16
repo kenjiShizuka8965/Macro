@@ -23,6 +23,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include "macro/net/NetModule.hpp"
 #include "macro/core/Utf8Path.hpp"
 #include "macro/audio/AudioModule.hpp"
 #include "macro/audio/NullAudioDevice.hpp"
@@ -111,6 +112,7 @@ int main(int argc, char** argv) {
         engine.AddModule(std::make_unique<InputModule>(CreateDefaultGamepadBackend()));
     }
     engine.AddModule(std::make_unique<PhysicsModule>(CreateDefaultPhysicsWorld()));
+    engine.AddModule(std::make_unique<net::NetModule>()); // (--server / --connect; offline otherwise)
     if (!config.headless) {
         engine.AddModule(std::make_unique<AudioModule>(CreateDefaultAudioDevice()));
         engine.AddModule(std::make_unique<MediaModule>()); // image codecs (textures, screenshots)

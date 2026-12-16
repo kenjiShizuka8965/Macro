@@ -1,6 +1,7 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
 #include "macro/net/Replication.hpp"
 #include "macro/net/Session.hpp"
+#include "macro/net/NetModule.hpp"
 #include "macro/core/SceneManager.hpp"
 #include "macro/core/audio/Acoustics.hpp"
 #include "macro/core/ThreadBudget.hpp"
@@ -1438,6 +1439,37 @@ void TestSpz() {
 
 /// Networking: loopback transport over a bad link + ECS replication (net module).
 /// UDP through ENet on this machine: connect, a reliable and an unreliable message each way, round-trip time, leave.
+/// NetModule from the command-line config: a "--server PORT" host and a "--connect" client, each with its own World;
+/// both register ISession, and the client ends up in the server's roster.
+void TestNetModule() {
+#if !defined(__wasm__)
+    using namespace macro::net;
+    const std::uint16_t port = std::uint16_t(21000 + (std::chrono::steady_clock::now().time_since_epoch().count() / 1000) % 19000);
+    macro::World w1, w2;
+    macro::ServiceRegistry s1, s2;
+    macro::EngineConfig c1, c2, c3;
+    c1.netServerPort = port, c1.headless = true;
+    c2.netConnect = "127.0.0.1:" + std::to_string(port);
+    macro::EngineContext x1, x2, x3;
+    x1.config = &c1, x1.world = &w1, x1.services = &s1;
+    x2.config = &c2, x2.world = &w2, x2.services = &s2;
+    x3.config = &c3; // offline: initializes, registers nothing
+    NetModule server, client, offline;
+    CHECK(server.Initialize(x1) && client.Initialize(x2) && offline.Initialize(x3));
+    CHECK(s1.Get<ISession>() && s2.Get<ISession>() && s1.Get<IReplicator>() && !offline.Session());
+    std::size_t players = 0;
+    for (int i = 0; i < 400 && players < 1; ++i) {
+        server.BeginFrame(x1), client.BeginFrame(x2);
+        players = s1.Get<ISession>()->Players().size();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    std::printf("net module: server role %d, players %zu\n", int(s1.Get<ISession>()->GetRole()), players);
+    CHECK(players == 1); // (a dedicated server has no player of its own: just the client)
+    client.Shutdown(x2), server.Shutdown(x1);
+    CHECK(!s1.Get<ISession>() && !s2.Get<ISession>());
+#endif
+}
+
 void TestEnetTransport() {
 #if !defined(__wasm__)
     using namespace macro::net;
@@ -1593,6 +1625,7 @@ int main() {
     TestNetReplication();
     TestNetSession();
     TestEnetTransport();
+    TestNetModule();
     TestSpz();
     TestAudioInput();
     TestAudioDsp();

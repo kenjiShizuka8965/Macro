@@ -25,7 +25,7 @@ constexpr std::string_view kOptions[] = {
     "--help", "--size", "--width", "--height", "--fullscreen", "--windowed", "--renderer", "--vsync", "--no-vsync", "--terminal",
     "--profile", "--max-fps", "--threads", "--threads-for", "--calibrate-threads", "--physics-threads", "--single-threaded",
     "--render-thread", "--no-render-thread", "--hz", "--time-scale", "--seed", "--game", "--dir", "--frames", "--bench", "--headless",
-    "--no-hot-reload", "--portable", "--verbose", "--quiet", "--log-level", "--set", "--record", "--replay", "--tas"};
+    "--no-hot-reload", "--portable", "--verbose", "--quiet", "--log-level", "--set", "--record", "--replay", "--tas", "--server", "--connect"};
 
 std::size_t EditDistance(std::string_view a, std::string_view b) {
     std::vector<std::size_t> row(b.size() + 1);
@@ -194,6 +194,15 @@ CommandLineResult ParseCommandLine(int argc, const char* const* argv, EngineConf
         } else if (arg == "--bench") {
             if (!take() || value.empty()) { return fail("--bench needs a file for the report"); }
             config.benchFile = std::string(value);
+        } else if (arg == "--server") { // optional port
+            config.netServerPort = 27015;
+            if (hasValue || (i + 1 < argc && argv[i + 1][0] != '-' && argv[i + 1][0] != 0)) {
+                if (!take() || !ParseInt(value, 1, 65535, n)) { return fail("--server: expected a port (1 .. 65535)"); }
+                config.netServerPort = std::uint16_t(n);
+            }
+        } else if (arg == "--connect") {
+            if (!take() || value.empty()) { return fail("--connect needs host:port"); }
+            config.netConnect = std::string(value);
         } else if (arg == "--headless") {
             config.headless = true;
         } else if (arg == "--no-hot-reload") {
@@ -244,6 +253,8 @@ std::string CommandLineHelp(std::string_view program) {
                   "  --time-scale X        speed up / slow down game time (default 1)\n"
                   "  --seed N              master random seed (default: time based)\n"
                   "  --headless            no window, renderer, audio or input\n"
+                  "  --server [PORT]       host a network session (UDP, default 27015); with --headless: a dedicated server\n"
+                  "  --connect HOST:PORT   join a network session\n"
                   "  --frames N            quit after N frames (tests, leak checks)\n"
                   "  --bench FILE          at exit write frame-time percentiles + per-system costs as JSON\n"
                   "                        (use with --frames and --no-vsync; tools/dev/bench.sh compares runs)\n"
