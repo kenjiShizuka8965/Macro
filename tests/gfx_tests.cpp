@@ -1706,6 +1706,53 @@ void TestFog() {
 
 /// NeDO: the GPU network matches a numpy evaluation of the released checkpoint (tests/data/nedo_reference.inc), and a
 /// pinned cloth sheet stepped with it falls and hangs without blowing up.
+
+// Report A asked whether proving indices in range pays: time two load-heavy kernels on the GPU with the storage bounds
+// checks on and off (a metric for CI, not a pass/fail check). "stream": 262k threads x 64 coalesced float4 loads from
+// 16 MB; "cached": 262k threads x 256 float4 loads from a 4 KB table (ALU-bound: where the checks would show).
+void BenchBoundsChecks() {
+    const std::uint32_t gx = 4096, gy = 64, bigWords = 1u << 22, smallWords = 1024;
+    std::vector<std::uint32_t> big(bigWords), small(smallWords);
+    for (std::uint32_t i = 0; i < bigWords; ++i) { big[i] = std::bit_cast<std::uint32_t>(float(i % 97) * 0.01f); }
+    for (std::uint32_t i = 0; i < smallWords; ++i) { small[i] = std::bit_cast<std::uint32_t>(float(i % 13) * 0.1f); }
+    auto run = [&](bool checks, bool stream) {
+        SetStorageBoundsChecksForBench(checks);
+        Renderer r(nullptr, CompileOptions{.replay = true, .skipUnchanged = false, .debug = 0}, kGpu);
+        double best = 1e9;
+        float probe = 0;
+        for (int frame = 0; frame < 12; ++frame) {
+            FrameBuilder& f = r.BeginFrame();
+            const StorageBuffer bufs[] = {stream ? f.Storage("src", bigWords, big, 1) : f.Storage("src", smallWords, small, 1), f.Storage("dst", gx * gy * 4, {}, 1)};
+            f.Compute("load", gx, gy, {}, bufs, [&](KernelContext& k) {
+                const Expr id = k.ThreadId();
+                const Expr tid = IAdd(id.x(), IMul(id.y(), Bits(gx)));
+                const Expr acc = k.Loop(stream ? 64 : 256, Combine(0.0f, 0.0f, 0.0f, 0.0f), [&](Expr i, Expr sum) {
+                    const Expr ii = ToInt(i);
+                    const Expr f4 = stream ? IAnd(IAdd(IMul(ii, Bits(gx * gy)), tid), Bits(bigWords / 4 - 1)) : IAnd(IAdd(ii, tid), Bits(smallWords / 4 - 1));
+                    return sum * 0.999f + k.Load(0, IMul(f4, Bits(4)));
+                });
+                return k.Store(1, IMul(tid, Bits(4)), acc);
+            });
+            const Image dump = f.Kernel("probe", {}, bufs, {1, 1, Format::RGBA32F}, [](KernelContext& k) { return k.Load(1, Bits(4 * 777)); });
+            const ReadbackId id = f.Readback(dump);
+            f.Present(dump);
+            const auto t0 = std::chrono::steady_clock::now();
+            r.EndFrame();
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (frame >= 2) { best = std::min(best, ms); }
+            if (const ImageData* d = r.Read(id); d && !d->rgba.empty()) { probe = d->rgba[0]; }
+        }
+        SetStorageBoundsChecksForBench(true);
+        return std::pair{best, probe};
+    };
+    for (bool stream : {true, false}) {
+        const auto [on, a] = run(true, stream);
+        const auto [off, b] = run(false, stream);
+        CHECK(a == b); // same results with and without the checks (every index is in range)
+        std::printf("bounds checks %s: %.3f ms checked, %.3f ms unchecked (x%.3f)\n", stream ? "stream" : "cached", on, off, on / std::max(off, 1e-6));
+    }
+}
+
 void TestNedo() {
     std::vector<char> file;
     for (const char* path : {"assets/nedo/nedo-2026-12-08.bin", "../assets/nedo/nedo-2026-12-08.bin", "../../assets/nedo/nedo-2026-12-08.bin"}) {
@@ -2391,6 +2438,7 @@ int main() {
     TestParticles();
     TestFog();
     TestNedo();
+    BenchBoundsChecks();
     TestXpbd();
     TestRayTracing();
     TestFluid();

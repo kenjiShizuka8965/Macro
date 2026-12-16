@@ -313,6 +313,11 @@ struct CompileOptions {
     int debug = -1;                   ///< -1: read MACRO_RENDER_DEBUG; 0 quiet; 1 plan; 2 plan + generated Slang
 };
 
+/// Bench hook (report A: what do storage bounds checks cost?): false drops the checks from emitted Vulkan kernels.
+/// Unsafe - an out-of-range index then touches other buffers. Only the bounds-check benchmark in gfx_tests uses it.
+void SetStorageBoundsChecksForBench(bool on) noexcept;
+bool StorageBoundsChecks() noexcept;
+
 /// What this GPU can do, probed once at start (like the CPU's SIMD level): ops are lowered per capability, with a
 /// plain-maths fallback (ray tracing: hardware queries or a BVH walk in compute; matrix units or loops; ...).
 struct GpuCapabilities {

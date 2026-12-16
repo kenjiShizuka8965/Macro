@@ -11,6 +11,10 @@
 
 namespace macro::gfx {
 
+namespace { bool g_boundsChecks = true; }
+void SetStorageBoundsChecksForBench(bool on) noexcept { g_boundsChecks = on; }
+bool StorageBoundsChecks() noexcept { return g_boundsChecks; }
+
 namespace {
 
 // ---- opcodes (SPIR-V 1.3) ------------------------------------------------------------------
@@ -660,8 +664,9 @@ private:
         const std::uint32_t offset = m_inOffset[e], words = m_inW[e];
         const std::uint32_t idx = m.Inst(OpBitcast, tUint, {X(m_values[n.a], 0)});
         const std::uint32_t room = m.Inst(OpISub, tUint, {words, idx}); // words - idx (wraps when idx >= words: checked first)
-        const std::uint32_t inside = m.Inst(OpULessThan, tBool, {idx, words});
-        auto inRange = [&](std::uint32_t k) { return k == 0 ? inside : m.Inst(OpLogicalAnd, tBool, {inside, m.Inst(OpULessThan, tBool, {U(k), room})}); };
+        const bool checked = StorageBoundsChecks();
+        const std::uint32_t inside = checked ? m.Inst(OpULessThan, tBool, {idx, words}) : m.Inst(OpULessThan, tBool, {U(0), U(1)});
+        auto inRange = [&](std::uint32_t k) { return k == 0 || !checked ? inside : m.Inst(OpLogicalAnd, tBool, {inside, m.Inst(OpULessThan, tBool, {U(k), room})}); };
         auto address = [&](std::uint32_t k, std::uint32_t ok) {
             return m.Inst(OpSelect, tUint, {ok, m.Inst(OpIAdd, tUint, {offset, k == 0 ? idx : m.Inst(OpIAdd, tUint, {idx, U(k)})}), U(0)});
         };

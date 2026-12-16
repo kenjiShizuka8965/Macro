@@ -806,7 +806,7 @@ Target& VulkanBackend::DepthTarget(const std::string& name, std::uint32_t width,
 
 const ComputePipeline& VulkanBackend::Kernel(const Step& s, const Plan& plan, std::uint32_t native) {
     std::uint64_t key = s.kernel.Hash() ^ (std::uint64_t(s.desc.format) * 0x9e3779b97f4a7c15ull) ^ (std::uint64_t(s.storage) << 56) ^
-                        (s.kind == StepKind::Compute ? 0x8000000000000000ull : 0u);
+                        (s.kind == StepKind::Compute ? 0x8000000000000000ull : 0u) ^ (StorageBoundsChecks() ? 0u : 0x5bd1e995ull << 20);
     for (std::uint32_t in : s.inputs) { key = key * 31 + std::uint64_t(plan.buffers[in].format) + 1; }
     key = key * 31 + native;
     auto it = m_kernels.find(key);
