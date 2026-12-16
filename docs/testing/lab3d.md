@@ -20,6 +20,7 @@ Look around with the right mouse button held (or the arrow keys). Move with WASD
 9. The 3 m wall at x 12 stops you cleanly, and sliding along it works.
 10. B toggles a cloth sheet pinned over the crates. It drapes over the crates, and walking into it pushes it.
 11. J toggles a liquid dam break in the corner.
+11b. N toggles the same kind of sheet solved by NeDO (the neural optimiser), draped over a grey ball next to the crates. Compare how it hangs and folds with B (XPBD), and the fps cost (gfx renderer only; run from the repository root so assets/nedo is found). `--cloth both` starts with both.
 12. R resets the character.
 13. With `--character RaddollV3.glb`:
     - The model renders correctly. Before today, its 257-joint skins broke skinning.
@@ -35,6 +36,11 @@ Look around with the right mouse button held (or the arrow keys). Move with WASD
 4. Sparks fountain with an orange point light.
 5. H toggles volumetric fog: haze with distance, thicker near the ground, and sun glow when looking towards the sun. Check the cost in fps.
 6. 1 cycles anti-aliasing (SMAA, FXAA, off). Look at the edges of the trunks.
+7. Ray tracing (gfx renderer):
+   - T turns on ray-traced sun shadows. They should be sharp, with no acne or peter-panning, and reach far beyond the shadow map's range. Compare with K.
+   - Y turns on reflections. The mirror wall and the glossy spheres reflect the scene; rough spheres don't.
+   - U cycles the fovea (whole view, 0.5, 0.25). Reflections only near the centre of the view should save time; the edge should fade out.
+   - Note the fps for each combination. The BVH holds the nearest 150k triangles, so the far forest is left out of reflections and shadows.
 
 ## F3 Ray-traced audio room (headphones)
 You start in a 14 x 10 m concrete hall with a humming machine (orange). A corridor leads +z to a small room with a chime (blue).

@@ -6,6 +6,7 @@
 #include "macro/gfx/Antialias.hpp"
 #include "macro/gfx/Fluid.hpp"
 #include "macro/gfx/Fog.hpp"
+#include "macro/gfx/RayTracing.hpp"
 #include "macro/gfx/Particles.hpp"
 
 #include <algorithm>
@@ -187,13 +188,20 @@ std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const 
 }
 
 /// The lit fragment program for one pass (textures present in `slot`, -1 = none; shadow map in shadowSlot).
+/// Ray tracing in the lit pass: buffers base (BVH nodes), base + 1 (triangles), base + 2 (per triangle: base colour,
+/// normal); uniforms: view-projection rows 0-3, (max roughness, fovea, 0, 0).
+Expr Xyz(Expr v) { return Combine(v.x(), v.y(), v.z(), Expr(0.0f)); }
+struct RtUse { int base = -1; bool shadows = false, reflections = false; const std::vector<std::array<float, 4>>* uniforms = nullptr; };
+
 Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended,
-                 int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr) {
+                 int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
     std::array<Expr, 5> fogU{};
     if (fogBuffer >= 0 && fogUniforms) { for (int i = 0; i < 5; ++i) { fogU[std::size_t(i)] = k.Uniform((*fogUniforms)[std::size_t(i)]); } }
+    std::array<Expr, 5> rtU{};
+    if (rt.base >= 0 && rt.uniforms) { for (int i = 0; i < 5; ++i) { rtU[std::size_t(i)] = k.Uniform((*rt.uniforms)[std::size_t(i)]); } }
     const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
     const Expr world = k.Varying(0), tangentIn = k.Varying(2), uv = k.Varying(3), vcolour = k.Varying(4), shadowClip = k.Varying(5);
     const Expr baseFactor = k.Varying(6), material = k.Varying(7), emissiveIn = k.Varying(8), extra = k.Varying(9);
@@ -260,6 +268,12 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         if (L.pos[i][3] < 0.5f) { // directional
             l = -ld;
             attenuation = L.colour[i][3] > 0.5f ? shadow : Expr(1.0f);
+            if (rt.base >= 0 && rt.shadows && L.colour[i][3] > 0.5f) { // a ray to the sun instead of the shadow map
+                const Expr facing = Dot3(n, l);
+                const Expr origin = Select(facing, world + n * 0.01f + l * 0.01f, gfx::Combine(1e9f, 1e9f, 1e9f, 0.0f)); // (facing away: no ray)
+                const Expr hit = gfx::RtTrace(k, rt.base, rt.base + 1, origin, l, 1000.0f, true, 1024);
+                attenuation = Select(hit.y() + 0.5f, Expr(0.0f), Expr(1.0f));
+            }
         } else {
             const Expr d = lp - world;
             const Expr dist = Sqrt(Max(Dot3(d, d), Expr(1e-8f)));
@@ -307,7 +321,31 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     const Expr envSpecular = f0 * (a004 * -1.04f + rrz) + (a004 * 1.04f + rrw);
     Expr occlusion = Expr(1.0f);
     if (slot[3] >= 0) { occlusion = 1.0f + material.w() * (tex(3).x() - 1.0f); }
-    Expr ambientTerm = (albedo + envSpecular) * ambient * occlusion;
+    Expr specularAmbient = ambient;
+    if (rt.base >= 0 && rt.reflections) { // a reflection ray where it shows: glossy, and inside the fovea
+        Expr weight = Saturate(Expr(1.0f) - roughness / rtU[4].x());
+        const Expr hp = Combine(world.x(), world.y(), world.z(), Expr(1.0f));
+        const Expr clip = Combine(Dot4(rtU[0], hp), Dot4(rtU[1], hp), Dot4(rtU[2], hp), Dot4(rtU[3], hp));
+        const Expr ndc = clip / Max(clip.w(), Expr(1e-6f));
+        const Expr centre = Sqrt(ndc.x() * ndc.x() + ndc.y() * ndc.y());
+        weight = weight * Select(rtU[4].y(), Saturate((rtU[4].y() - centre) / (rtU[4].y() * 0.25f + 1e-4f)), Expr(1.0f));
+        const Expr r = n * (Dot3(n, v) * 2.0f) - v;
+        const Expr origin = Select(weight - 0.001f, world + n * 0.01f, gfx::Combine(1e9f, 1e9f, 1e9f, 0.0f));
+        const Expr hit = gfx::RtTrace(k, rt.base, rt.base + 1, origin, r, 200.0f, false, 1024);
+        const Expr at = gfx::IMul(gfx::ToInt(Max(hit.y(), Expr(0.0f))), gfx::Bits(8));
+        const Expr hitColour = k.Load(rt.base + 2, at);
+        Expr hn = Xyz(k.Load(rt.base + 2, gfx::IAdd(at, gfx::Bits(4))));
+        hn = hn * Select(Dot3(hn, r), Expr(-1.0f), Expr(1.0f)); // facing the ray
+        Expr sunLight = Expr(0.0f);
+        for (std::size_t i = 0; i < L.pos.size(); ++i) {
+            if (L.pos[i][3] < 0.5f) { sunLight = sunLight + U[6 + 4 * i] * Max(Dot3(hn, -U[5 + 4 * i]), Expr(0.0f)); }
+        }
+        const Expr surface = hitColour * (sunLight + Mix(uGround, uSky, hn.y() * 0.5f + 0.5f));
+        const Expr sky = Mix(uGround, uSky, Saturate(r.y() * 0.5f + 0.5f));
+        const Expr reflected = Select(hit.y() + 0.5f, surface, sky);
+        specularAmbient = Mix(ambient, reflected, weight);
+    }
+    Expr ambientTerm = (albedo * ambient + envSpecular * specularAmbient) * occlusion;
     if (extended) { ambientTerm = (ambientTerm * sheenScale + sheenColour * ambient * occlusion * 0.1f) * (1.0f - ccFresnelV) + ccFresnelV * ambient * occlusion; }
     colour = colour + ambientTerm;
     Expr emissive = Combine(emissiveIn.x(), emissiveIn.y(), emissiveIn.z(), 0.0f);
@@ -533,7 +571,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     // 1. Shadow map: depth of the casters seen from the sun.
     Image shadowMap{};
     const int shadowSize = std::clamp(view.shadows.resolution, 256, 2048);
-    if (view.hasShadows && !view.shadowCasters.empty()) {
+    if (view.hasShadows && !view.shadowCasters.empty() && !view.rayTracing.shadows) { // (ray-traced shadows need no map)
         // The shadow map only changes when a caster, a caster's mesh or the light does: hash what the shadow pass reads
         // (mesh, its version, world matrix, light view-projection - not the camera) and reuse last frame's map when it
         // is the same (static scenes: no shadow pass at all; it was ~1/3 of Sponza's GPU frame on an M1).
@@ -601,7 +639,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         L.pos.push_back({l.position.x, l.position.y, l.position.z, float(int(l.type))});
         L.dir.push_back({d.x, d.y, d.z, l.range});
         auto c = linear(l.color, l.intensity);
-        const bool casts = shadowMap.IsValid() && !sunAssigned && l.type == Light3D::Type::Directional && l.shadows;
+        const bool casts = (shadowMap.IsValid() || view.rayTracing.shadows) && !sunAssigned && l.type == Light3D::Type::Directional && l.shadows;
         c[3] = casts ? 1.0f : 0.0f;
         sunAssigned |= casts;
         L.colour.push_back(c);
@@ -609,6 +647,64 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     }
     std::vector<std::array<float, 4>> litUniforms = LitUniformValues(L);
     // Volumetric fog: the froxel grid for this view, read by every lit pass (sun = the shadow-casting directional light)
+    // Ray tracing: the view's triangles in a BVH (rebuilt when the scene changes, at most every rebuildFrames frames)
+    RtUse rtUse;
+    std::vector<std::array<float, 4>> rtUniforms;
+    gfx::RtBuffers rtBuffers{};
+    gfx::StorageBuffer rtInfo{};
+    const RayTracingSettings& rts = view.rayTracing;
+    if (rts.shadows || rts.reflections) {
+        std::uint64_t hash = 1469598103934665603ull;
+        auto mix = [&](const void* p, std::size_t n) { const auto* b = static_cast<const unsigned char*>(p); for (std::size_t i = 0; i < n; ++i) { hash = (hash ^ b[i]) * 1099511628211ull; } };
+        for (const Draw3D& d : view.draws) {
+            if (d.vat) { continue; }
+            mix(&d.mesh, sizeof d.mesh), mix(&d.world, sizeof d.world), mix(&d.firstInstance, 8), mix(&d.jointCount, sizeof d.jointCount);
+            if (d.jointCount) { mix(view.joints.data() + d.firstJoint, std::min<std::size_t>(d.jointCount, view.joints.size() - d.firstJoint) * sizeof(Mat4)); }
+        }
+        mix(view.instances.data(), view.instances.size() * sizeof(Mat4));
+        if (hash != m_rt.hash && (m_rt.version == 0 || m_frameCount - m_rt.builtFrame >= std::uint64_t(std::max(rts.rebuildFrames, 1)))) {
+            struct Item { float distance; const Draw3D* d; Mat4 world; };
+            std::vector<Item> items;
+            for (const Draw3D& d : view.draws) {
+                const auto it = m_meshes.find(d.mesh.value);
+                if (d.vat || it == m_meshes.end() || it->second.topology != gfx::Topology::Triangles) { continue; }
+                auto add = [&](const Mat4& w) { items.push_back({(w.TransformPoint({}) - view.cameraPosition).Length(), &d, w}); };
+                if (d.instanceCount == 0) { add(d.world); }
+                for (std::uint32_t c = 0; c < d.instanceCount && d.firstInstance + c < view.instances.size(); ++c) { add(view.instances[d.firstInstance + c] * d.world); }
+            }
+            std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.distance < b.distance; });
+            std::vector<Vec3> positions;
+            m_rt.info.clear();
+            for (const Item& item : items) {
+                const std::span<const float> v = Vertices(m_meshes[item.d->mesh.value], *item.d, view);
+                const std::size_t tris = v.size() / (kVertexFloats * 3);
+                if (positions.size() / 3 + tris > rts.maxTriangles) { continue; }
+                const Color c = item.d->material.baseColor;
+                for (std::size_t t = 0; t < tris; ++t) {
+                    Vec3 p[3];
+                    for (int k = 0; k < 3; ++k) {
+                        const float* q = &v[(t * 3 + std::size_t(k)) * kVertexFloats];
+                        p[k] = item.world.TransformPoint({q[0], q[1], q[2]});
+                        positions.push_back(p[k]);
+                    }
+                    const Vec3 nrm = Cross(p[1] - p[0], p[2] - p[0]).Normalized();
+                    const float info[8] = {SrgbToLinear(c.r), SrgbToLinear(c.g), SrgbToLinear(c.b), 1.0f, nrm.x, nrm.y, nrm.z, 0.0f};
+                    for (float x : info) { m_rt.info.push_back(std::bit_cast<std::uint32_t>(x)); }
+                }
+            }
+            m_rt.scene = gfx::RtScene::Build(positions);
+            m_rt.hash = hash, m_rt.builtFrame = m_frameCount, ++m_rt.version;
+            if (m_rt.info.empty()) { m_rt.info.assign(8, 0); }
+        }
+        if (m_rt.scene.nodeCount > 0) {
+            rtBuffers = gfx::RtUpload(f, "3D rt " + std::to_string(view.target.value), m_rt.scene, m_rt.version);
+            rtInfo = f.Storage("3D rt info " + std::to_string(view.target.value), std::uint32_t(m_rt.info.size()), m_rt.info, m_rt.version);
+            const Mat4 vp = view.projection * view.view;
+            for (int r = 0; r < 4; ++r) { rtUniforms.push_back({vp.m[0][r], vp.m[1][r], vp.m[2][r], vp.m[3][r]}); }
+            rtUniforms.push_back({std::max(rts.maxRoughness, 0.01f), std::max(rts.fovea, 0.0f), 0.0f, 0.0f});
+            rtUse.shadows = rts.shadows, rtUse.reflections = rts.reflections, rtUse.uniforms = &rtUniforms;
+        }
+    }
     gfx::StorageBuffer froxels{};
     std::vector<std::array<float, 4>> fogUniforms;
     if (view.fog.enabled) {
@@ -626,6 +722,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         fogUniforms.assign(fu.begin(), fu.end());
         litUniforms.insert(litUniforms.end(), fu.begin(), fu.end());
     }
+    litUniforms.insert(litUniforms.end(), rtUniforms.begin(), rtUniforms.end()); // (after the fog's: LitFragment's order)
     // 3. Lit passes: runs of draws with the same textures and pipeline state (draws are already in order: opaque
     //    front to back, then blended back to front).
     Image colour{};
@@ -643,7 +740,6 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             const auto it = m_meshes.find(d.mesh.value);
             if (it == m_meshes.end()) { continue; }
             records.push_back(record(d));
-            const auto& r = records.back();
             const std::span<const float> v = Vertices(it->second, d, view);
             const bool perFrame = v.data() != it->second.vertices.data();
             pushDraw(draws, d, it->second, v, perFrame);
@@ -663,17 +759,20 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         else if (key.instanced) { passBuffers.assign(std::begin(instanceBuffers), std::end(instanceBuffers)); }
         const int fogBuffer = view.fog.enabled ? int(passBuffers.size()) : -1;
         if (view.fog.enabled) { passBuffers.push_back(froxels); }
+        RtUse passRt = rtUse;
+        if (rtUse.uniforms) { passRt.base = int(passBuffers.size()), passBuffers.push_back(rtBuffers.nodes), passBuffers.push_back(rtBuffers.triangles), passBuffers.push_back(rtInfo); }
         p.buffers = passBuffers;
         // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
         // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
-        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask, key.extended) + (fogBuffer >= 0 ? "F" + std::to_string(fogBuffer) : "");
+        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask, key.extended) + (fogBuffer >= 0 ? "F" + std::to_string(fogBuffer) : "") +
+                                       (passRt.base >= 0 ? "R" + std::to_string(passRt.base) + (passRt.shadows ? "s" : "") + (passRt.reflections ? "r" : "") : "");
         auto program = m_litPrograms.find(programKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
             auto g = std::make_unique<gfx::KernelGraph>();
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, fogBuffer, &fogUniforms);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, fogBuffer, &fogUniforms, passRt);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(programKey, std::move(g)).first;

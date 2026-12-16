@@ -16,6 +16,7 @@
 #include "macro/gfx/Fluid.hpp"
 #include "macro/gfx/Particles.hpp"
 #include "macro/gfx/Nedo.hpp"
+#include "macro/gfx/RayTracing.hpp"
 #include "macro/gfx/Xpbd.hpp"
 
 namespace macro::gfx3d {
@@ -58,6 +59,8 @@ private:
     std::vector<Skinned> m_skinned;                  ///< this frame's skinned meshes (shadow + lit pass share one)
     std::vector<Vec3> m_skinPos, m_skinNrm, m_skinTan; ///< scratch: skinned source vertices
     std::uint64_t m_frame = 0;      ///< (counts recorded views)
+    struct RtCache { std::uint64_t hash = 0, version = 0, builtFrame = 0; gfx::RtScene scene; std::vector<std::uint32_t> info; };
+    RtCache m_rt; ///< the ray-traced view's BVH (RayTracingSettings)
     std::uint64_t m_frameCount = 0; ///< frames (EndFrame): particles step once per frame
     std::unordered_map<std::string, std::unique_ptr<gfx::KernelGraph>> m_litPrograms; ///< lit fragment programs by shape (GfxScene3D.cpp LitProgramKey)
     struct ShadowCache {

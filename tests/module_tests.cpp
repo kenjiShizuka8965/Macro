@@ -28,6 +28,7 @@
 #include "macro/runtime/Engine.hpp"
 #include "../runtime/src/ThreadCalibrator.hpp"
 #include "macro/core/render/IRenderer2D.hpp"
+#include "../modules/render/src/gfx/GfxScene3D.hpp"
 #include "macro/physics3d/CharacterController3D.hpp"
 #include "macro/ui/Markup.hpp"
 #include "macro/ui/Ui.hpp"
@@ -1075,6 +1076,52 @@ static void TestVatBake() {
     CHECK(std::fabs(x5 - 2.0f) < 1e-3f && parts[0].mesh.vertices[2].position.x == 2.0f && c.bounds.max.x > 2.7f);
 }
 
+/// Ray tracing in the gfx 3D scene (software backend): a box on a floor under the sun - ray-traced shadows darken
+/// the image; a mirror floor with ray-traced reflections shows the red box in it.
+static void TestRayTracedScene() {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakePlane({10, 10}));
+    scene.CreateMesh(2, MakeBox({1, 1, 1}));
+    auto render = [&](bool shadows, bool reflections, bool mirror) {
+        View3D v;
+        v.width = 64, v.height = 48;
+        v.cameraPosition = {0, 3, 5};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0.3f, 0}), v.projection = Mat4::Perspective(0.9f, 64.0f / 48.0f, 0.1f, 100.0f);
+        v.lights.push_back(Light3D::Sun({1.0f, -0.45f, 0.6f}, Color::White(), 3.0f, true));
+        v.antiAlias = View3D::AntiAlias::None;
+        v.rayTracing.shadows = shadows, v.rayTracing.reflections = reflections, v.rayTracing.maxRoughness = 0.5f;
+        Draw3D floor;
+        floor.mesh = MeshId{1}, floor.world = Mat4::Identity();
+        floor.material.baseColor = Color{0.8f, 0.8f, 0.8f, 1}, floor.material.metallic = mirror ? 1.0f : 0.0f, floor.material.roughness = mirror ? 0.05f : 0.9f;
+        Draw3D box;
+        box.mesh = MeshId{2}, box.world = Mat4::Translation({0, 0.5f, 0});
+        box.material.baseColor = Color{0.9f, 0.1f, 0.1f, 1}, box.material.roughness = 0.6f;
+        v.draws = {box, floor};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        double sum = 0, red = 0;
+        bool finite = true;
+        if (const gfx::ImageData* d = r.Read(id)) {
+            for (std::size_t i = 0; i + 3 < d->rgba.size(); i += 4) {
+                finite = finite && std::isfinite(d->rgba[i]) && std::isfinite(d->rgba[i + 1]);
+                sum += d->rgba[i] + d->rgba[i + 1] + d->rgba[i + 2];
+                red += d->rgba[i] - d->rgba[i + 1];
+            }
+        }
+        return std::array<double, 3>{sum, red, finite ? 1.0 : 0.0};
+    };
+    const auto plain = render(false, false, false), shadowed = render(true, false, false);
+    const auto mirror = render(false, false, true), reflected = render(false, true, true);
+    std::printf("rt scene: brightness %.1f -> %.1f with ray-traced shadows; mirror redness %.1f -> %.1f with reflections\n", plain[0], shadowed[0], mirror[1], reflected[1]);
+    CHECK(plain[2] > 0 && shadowed[2] > 0 && reflected[2] > 0);
+    CHECK(shadowed[0] < plain[0] * 0.99 && reflected[1] > mirror[1] + 5.0);
+}
+
 /// UI: flex layout numbers (as a browser would compute them), cascade, markup, input.
 static void TestUi() {
     using namespace macro::ui;
@@ -2022,6 +2069,7 @@ int main() {
     TestCssGridMotion();
     TestCharacterController3D();
     TestVatBake();
+    TestRayTracedScene();
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

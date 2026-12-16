@@ -113,6 +113,18 @@ struct VatClip {
     std::vector<float> data;          ///< frameCount * vertexCount * 8
 };
 
+/// Compute ray tracing in the lit pass (gfx renderer; no RT cores needed): the view's triangles go into a BVH and
+/// each pixel traces what it needs - a shadow ray to the sun (exact, sharp, no shadow-map acne or limits), and on
+/// glossy surfaces a reflection ray (hit surfaces shaded with their base colour, the sun and the sky). Reflections
+/// are traced only where they show: below maxRoughness, and - with fovea > 0 - near the centre of the view.
+struct RayTracingSettings {
+    bool shadows = false, reflections = false;
+    float maxRoughness = 0.4f;          ///< reflection rays fade out towards this roughness
+    float fovea = 0.0f;                 ///< 0: everywhere; else the radius (fraction of the half screen) traced, fading out
+    std::uint32_t maxTriangles = 150000; ///< nearest draws first; farther ones are left out of the BVH
+    int rebuildFrames = 10;             ///< a changed scene rebuilds the BVH at most this often (moving objects lag)
+};
+
 /// One mesh draw after culling (device-facing).
 struct Draw3D {
     MeshId mesh{};
@@ -146,6 +158,7 @@ struct View3D {
     enum class AntiAlias : std::uint8_t { None, Smaa, Fxaa };
     AntiAlias antiAlias = AntiAlias::Smaa;
     FogSettings fog;              ///< volumetric height fog (gfx renderer; off by default)
+    RayTracingSettings rayTracing; ///< compute ray-traced shadows / reflections (gfx renderer; off by default)
     struct Particles { std::uint64_t id; ParticleSettings settings; Mat4 emitter; float dt; };
     std::vector<Particles> particles; ///< IRenderer3D::DrawParticles (gfx renderer)
     struct SoftBody {

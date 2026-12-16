@@ -28,6 +28,7 @@ public:
     void SetShadows(const ShadowSettings& settings) override;
     void SetAntiAlias(View3D::AntiAlias mode) override;
     void SetFog(const FogSettings& fog) override;
+    void SetRayTracing(const RayTracingSettings& rt) override { m_view.rayTracing = rt; }
     void DrawFluid(std::uint64_t id, const FluidSettings& settings, std::span<const Vec3> start, float dt, Color colour) override;
     void DrawInstanced(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) override;
     void DrawVat(MeshId mesh, const Material3D& material, const VatClip& clip, std::span<const Mat4> worlds, std::span<const float> times = {}) override;

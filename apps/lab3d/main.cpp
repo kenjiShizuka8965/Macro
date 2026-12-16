@@ -338,6 +338,9 @@ private:
             if (m_scene == 2) {
                 if (m_input->WasKeyPressed(Key::H)) { m_fog = !m_fog; }
                 if (m_input->WasKeyPressed(Key::K)) { m_shadows = !m_shadows; }
+                if (m_input->WasKeyPressed(Key::T)) { m_rt.shadows = !m_rt.shadows; }
+                if (m_input->WasKeyPressed(Key::Y)) { m_rt.reflections = !m_rt.reflections; }
+                if (m_input->WasKeyPressed(Key::U)) { m_rt.fovea = m_rt.fovea == 0.0f ? 0.5f : m_rt.fovea == 0.5f ? 0.25f : 0.0f; }
                 if (m_input->WasKeyPressed(Key::A) && m_input->IsKeyDown(Key::LeftControl)) {}
                 if (m_input->WasKeyPressed(Key::Num1)) {
                     m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
@@ -450,6 +453,9 @@ private:
 
     void DrawGallery() {
         m_r3->AddLight(Light3D::Sun({-0.4f, -0.8f, -0.45f}, Color::FromHex(0xFFF1DDFF), 3.0f, m_shadows));
+        m_r3->SetRayTracing(m_rt);
+        Material3D mirror = Mat(0xE0E4E8FF, 1.0f, 0.03f); // a mirror wall behind the spheres (reflections: Y)
+        DrawBoxAt({0, 2.5f, -7}, {14, 5, 0.2f}, mirror);
         if (m_fog) {
             FogSettings fog;
             fog.enabled = true, fog.density = 0.06f, fog.heightFalloff = 0.35f, fog.maxDistance = 120.0f;
@@ -517,6 +523,8 @@ private:
         } else if (m_scene == 2) {
             text(Format("H fog {}   1 anti-aliasing {}   K shadows {}   (crowd: 400 VAT instances; forest: 1800 instanced)", m_fog ? "on" : "off",
                         m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off", m_shadows ? "on" : "off"), 0.065f);
+            text(Format("ray tracing (gfx): T shadows {}   Y reflections {}   U fovea {}   (BVH: nearest {}k triangles)", m_rt.shadows ? "on" : "off",
+                        m_rt.reflections ? "on" : "off", m_rt.fovea == 0.0f ? "whole view" : Format("{:.2f}", m_rt.fovea), m_rt.maxTriangles / 1000), 0.1f);
         } else {
             text(Format("G ray-traced acoustics {}   B binaural {}   (headphones)", m_acousticsOn ? "ON" : "off", m_binaural ? "on" : "off"), 0.065f);
             text(Format("room at you: enclosure {:.2f}  mean free path {:.1f} m  RT60 {:.2f} s", m_room.enclosure, m_room.meanFreePath, m_room.rt60), 0.1f);
@@ -546,6 +554,7 @@ private:
     std::shared_ptr<const std::vector<float>> m_nedo;
     bool m_nedoCloth = false;
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
+    RayTracingSettings m_rt;
     std::vector<VatPart> m_vat;
     std::vector<MeshId> m_vatMeshes;
     std::vector<Mat4> m_forest, m_crowns, m_crowd;
