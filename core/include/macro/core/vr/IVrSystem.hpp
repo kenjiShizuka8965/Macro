@@ -59,6 +59,12 @@ struct VrFrame {
     VrPose head;
     std::array<VrEye, 2> eyes{}; ///< 0 = left, 1 = right
     double predictedSeconds = 0; ///< when the frame will be shown (animate to this time)
+    /// The app has input focus (OpenXR FOCUSED). Visible but not focused (a system menu on top): keep drawing,
+    /// ignore controller input - controllers report inactive then.
+    bool focused = true;
+    /// The play space was re-centred (the user held the system button): poses jumped. Set on the first frame whose
+    /// poses are in the new space - reset smoothing, reposition the player rig, re-anchor UI.
+    bool recentered = false;
 };
 
 enum class VrHand : std::uint8_t { Left, Right };
@@ -119,7 +125,7 @@ inline constexpr std::size_t kVrHandJoints = 26;
 struct VrHandSkeleton {
     bool active = false;
     std::array<VrPose, kVrHandJoints> joints{};
-    std::array<float, kVrHandJoints> radii{}; ///< metres
+    std::array<float, kVrHandJoints> radii{}; ///< metres; 0 = this joint is not tracked this frame (pose invalid)
 };
 
 /// Eye tracking (OpenXR: XR_EXT_eye_gaze_interaction for the gaze; vendor extensions for per-eye data). Poses in

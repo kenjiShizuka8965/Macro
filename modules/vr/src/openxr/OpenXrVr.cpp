@@ -82,6 +82,8 @@ struct OpenXrVr::State {
     XrSpace stage = XR_NULL_HANDLE, head = XR_NULL_HANDLE;
     XrSessionState sessionState = XR_SESSION_STATE_UNKNOWN;
     bool running = false, frameBegun = false, failed = false;
+    XrTime recenterAt = 0;
+    bool viewsValid = false; ///< this frame's views located with a valid orientation (else: end it with no layers)   ///< REFERENCE_SPACE_CHANGE_PENDING: the change time; reported once poses at or after it are located
     std::string runtimeName, systemName;
     std::uint32_t vendorId = 0;
     std::array<int, 2> eyeSize{1440, 1584};
@@ -525,8 +527,25 @@ bool OpenXrVr::CreateSession(IRenderDevice& device) {
 void OpenXrVr::PollEvents() {
     State& s = *m_state;
     XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
+    bool lose = false;
+    const char* why = nullptr;
     while (xrPollEvent(s.instance, &event) == XR_SUCCESS) {
-        if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
+        if (event.type == XR_TYPE_EVENT_DATA_EVENTS_LOST) { // polled too slowly: state changes may be missing
+            std::fprintf(stderr, "[openxr] %u events lost\n", reinterpret_cast<XrEventDataEventsLost*>(&event)->lostEventCount);
+        } else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) { // the runtime is going away: stop using XR at once
+            lose = true, why = "the OpenXR runtime is shutting down (instance loss pending)";
+        } else if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+            const auto& change = *reinterpret_cast<XrEventDataReferenceSpaceChangePending*>(&event);
+            if (change.session == s.session) { s.recenterAt = std::max<XrTime>(change.changeTime, 1); }
+        } else if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) { // (bindings are suggested for every profile: nothing to redo)
+            XrInteractionProfileState profile{XR_TYPE_INTERACTION_PROFILE_STATE};
+            char name[XR_MAX_PATH_LENGTH] = "none";
+            std::uint32_t n = 0;
+            if (xrGetCurrentInteractionProfile(s.session, s.handPaths[1], &profile) == XR_SUCCESS && profile.interactionProfile != XR_NULL_PATH) {
+                xrPathToString(s.instance, profile.interactionProfile, sizeof(name), &n, name);
+            }
+            std::fprintf(stderr, "[openxr] controllers: %s\n", name);
+        } else if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             const auto& changed = *reinterpret_cast<XrEventDataSessionStateChanged*>(&event);
             s.sessionState = changed.state;
             if (changed.state == XR_SESSION_STATE_READY) {
@@ -535,11 +554,30 @@ void OpenXrVr::PollEvents() {
                 s.running = xrBeginSession(s.session, &begin) == XR_SUCCESS;
             } else if (changed.state == XR_SESSION_STATE_STOPPING) {
                 xrEndSession(s.session), s.running = false, s.frameBegun = false;
-            } else if (changed.state == XR_SESSION_STATE_EXITING || changed.state == XR_SESSION_STATE_LOSS_PENDING) {
-                s.running = false, s.frameBegun = false;
+            } else if (changed.state == XR_SESSION_STATE_EXITING) { // the user quit from the runtime's menu
+                lose = true, why = "the OpenXR runtime ended the session (exiting)";
+            } else if (changed.state == XR_SESSION_STATE_LOSS_PENDING) { // headset unplugged / runtime crashed
+                lose = true, why = "the OpenXR session was lost (headset disconnected?)";
             }
         }
         event = {XR_TYPE_EVENT_DATA_BUFFER};
+    }
+    if (lose) { // release everything that belongs to the session now; the app sees Failed() + LastError and goes flat
+        if (s.running) { xrEndSession(s.session); }
+        s.running = false, s.frameBegun = false;
+        for (auto& h : s.handTrackers) {
+            if (h && s.destroyHandTracker) { s.destroyHandTracker(h); }
+            h = XR_NULL_HANDLE;
+        }
+        if (s.bodyTracker && s.destroyBodyTracker) { s.destroyBodyTracker(s.bodyTracker); }
+        s.bodyTracker = XR_NULL_HANDLE;
+        for (auto& sc : s.swapchains) {
+            if (sc.handle) { xrDestroySwapchain(sc.handle); }
+            sc.handle = XR_NULL_HANDLE, sc.acquired = false;
+        }
+        if (s.session) { xrDestroySession(s.session); }
+        s.session = XR_NULL_HANDLE;
+        Fail(why, 0);
     }
 }
 
@@ -565,7 +603,7 @@ void OpenXrVr::OnRenderThread(IRenderDevice& device) {
 /// Vulkan: acquire both eyes' swapchain images and have the renderer copy the eye views into them in this frame.
 void OpenXrVr::BeforeRenderThread(IRenderDevice& device) {
     State& s = *m_state;
-    if (!s.vulkan || !s.session || !s.running || !s.frameBegun || !s.frameState.shouldRender) { return; }
+    if (!s.vulkan || !s.session || !s.running || !s.frameBegun || !s.frameState.shouldRender || !s.viewsValid) { return; }
     std::array<TextureId, 2> images;
     {
         std::lock_guard lock(s.mutex);
@@ -601,7 +639,7 @@ void OpenXrVr::SubmitFrame(IRenderDevice& device) {
         images = s.submitted, mode = s.mode;
     }
     XrCompositionLayerProjectionView projViews[2]{};
-    bool drawn = s.frameState.shouldRender && images[0].IsValid() && images[1].IsValid();
+    bool drawn = s.frameState.shouldRender && s.viewsValid && images[0].IsValid() && images[1].IsValid();
     if (s.vulkan) { // the copies ran inside the frame (BeforeRenderThread + ExportView): hand the images back
         for (int eye = 0; eye < 2; ++eye) {
             auto& sc = s.swapchains[std::size_t(eye)];
@@ -685,11 +723,15 @@ void OpenXrVr::BeginNextFrame() {
     XrViewState viewState{XR_TYPE_VIEW_STATE};
     std::uint32_t n = 0;
     s.views = {XrView{XR_TYPE_VIEW}, XrView{XR_TYPE_VIEW}};
-    xrLocateViews(s.session, &locate, &viewState, 2, &n, s.views.data());
+    const bool located = xrLocateViews(s.session, &locate, &viewState, 2, &n, s.views.data()) == XR_SUCCESS &&
+                         (viewState.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT);
 
     VrFrame frame;
-    frame.shouldRender = s.frameState.shouldRender == XR_TRUE;
+    frame.shouldRender = s.frameState.shouldRender == XR_TRUE && located;
+    s.viewsValid = located; // (no valid views: end the frame with no layers)
     frame.predictedSeconds = double(t) * 1e-9;
+    frame.focused = s.sessionState == XR_SESSION_STATE_FOCUSED;
+    if (s.recenterAt && t >= s.recenterAt) { frame.recentered = true, s.recenterAt = 0; } // poses are in the new space from here
     for (int eye = 0; eye < 2; ++eye) {
         const XrView& v = s.views[std::size_t(eye)];
         frame.eyes[std::size_t(eye)] = {ToPose(v.pose), {v.fov.angleLeft, v.fov.angleRight, v.fov.angleUp, v.fov.angleDown}};
@@ -702,7 +744,7 @@ void OpenXrVr::BeginNextFrame() {
     VrEyes eyes;
     std::vector<VrTracker>& trackers = s.trackers; // render-thread scratch; published under the lock below
     std::vector<VrTracker> published;
-    if (s.actionSet) {
+    if (s.actionSet && frame.focused) { // actions only mean something while focused (VISIBLE: a system overlay has the input)
         XrActiveActionSet active{s.actionSet, XR_NULL_PATH};
         XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
         sync.countActiveActionSets = 1, sync.activeActionSets = &active;
@@ -768,8 +810,12 @@ void OpenXrVr::BeginNextFrame() {
         info.baseSpace = s.stage, info.time = t;
         if (s.locateHandJoints(s.handTrackers[std::size_t(h)], &info, &locations) == XR_SUCCESS && locations.isActive) {
             VrHandSkeleton& hand = hands[std::size_t(h)];
-            hand.active = true;
-            for (std::size_t j = 0; j < kVrHandJoints; ++j) { hand.joints[j] = ToPose(joints[j].pose), hand.radii[j] = joints[j].radius; }
+            hand.active = (joints[XR_HAND_JOINT_WRIST_EXT].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
+            for (std::size_t j = 0; j < kVrHandJoints; ++j) { // an untracked joint is invalidated (radius 0), never frozen
+                const bool valid = (joints[j].locationFlags & (XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) ==
+                                   (XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
+                hand.joints[j] = valid ? ToPose(joints[j].pose) : VrPose{}, hand.radii[j] = valid ? joints[j].radius : 0.0f;
+            }
         }
     }
     VrBody runtimeBody; // XR_FB_body_tracking: upper body (the default joint set has no legs)
