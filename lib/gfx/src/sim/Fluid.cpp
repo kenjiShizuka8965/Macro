@@ -23,18 +23,21 @@ constexpr std::uint32_t kCellWords = 32;  // count + slots
 struct Grid {
     int nx, ny, nz;
     std::uint32_t cells;
+    float cell; ///< cell size: the kernel radius, larger when the box would need more than 64 cells on an axis
 };
 
 Grid GridOf(const FluidSettings& s) {
-    auto n = [&](float lo, float hi) { return std::clamp(int(std::ceil((hi - lo) / s.radius)), 1, 64); };
-    Grid g{n(s.boxMin.x, s.boxMax.x), n(s.boxMin.y, s.boxMax.y), n(s.boxMin.z, s.boxMax.z), 0};
+    const Vec3 e = s.boxMax - s.boxMin;
+    const float cell = std::max(s.radius, std::max({e.x, e.y, e.z}) / 64.0f); // (64 cells per axis at most: no particle is dropped)
+    auto n = [&](float lo, float hi) { return std::clamp(int(std::ceil((hi - lo) / cell)), 1, 64); };
+    Grid g{n(s.boxMin.x, s.boxMax.x), n(s.boxMin.y, s.boxMax.y), n(s.boxMin.z, s.boxMax.z), 0, cell};
     g.cells = std::uint32_t(g.nx * g.ny * g.nz);
     return g;
 }
 
 /// The cell coordinates (floats) of p, clamped to the grid.
 Expr CellOf(Expr p, const FluidSettings& s, const Grid& g) {
-    const Expr c = Floor((Xyz(p) - Combine(Expr(s.boxMin.x), Expr(s.boxMin.y), Expr(s.boxMin.z), Expr(0.0f))) * (1.0f / s.radius));
+    const Expr c = Floor((Xyz(p) - Combine(Expr(s.boxMin.x), Expr(s.boxMin.y), Expr(s.boxMin.z), Expr(0.0f))) * (1.0f / g.cell));
     return Combine(Clamp(c.x(), Expr(0.0f), Expr(float(g.nx - 1))), Clamp(c.y(), Expr(0.0f), Expr(float(g.ny - 1))), Clamp(c.z(), Expr(0.0f), Expr(float(g.nz - 1))), Expr(0.0f));
 }
 Expr CellIndex(Expr c, const Grid& g) { return c.x() + c.y() * float(g.nx) + c.z() * float(g.nx * g.ny); }

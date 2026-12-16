@@ -20,8 +20,8 @@ StorageBuffer SimulateXpbd(FrameBuilder& f, XpbdState& st, const XpbdBody& body,
     const std::uint32_t n = std::uint32_t(body.positions.size()), m = std::uint32_t(body.constraints.size());
     // Static data, uploaded once (version 1): the particles' start state and the constraints.
     static thread_local std::vector<std::uint32_t> init, cons, pinWords;
-    init.assign(std::size_t(n) * kWords, 0);
-    if (st.frames == 0) {
+    if (st.frames == 0) { // (later frames pass no data: the GPU copies are kept)
+        init.assign(std::size_t(n) * kWords, 0);
         for (std::uint32_t i = 0; i < n; ++i) {
             const Vec3 p = body.positions[i];
             const float w = i < body.inverseMass.size() ? body.inverseMass[i] : 1.0f;
@@ -29,14 +29,14 @@ StorageBuffer SimulateXpbd(FrameBuilder& f, XpbdState& st, const XpbdBody& body,
             for (int k = 0; k < 12; ++k) { init[std::size_t(i) * kWords + std::size_t(k)] = std::bit_cast<std::uint32_t>(v[k]); }
         }
     }
-    cons.assign(std::size_t(std::max(m, 1u)) * 4, 0);
-    for (std::uint32_t i = 0; i < m; ++i) {
-        const XpbdConstraint& c = body.constraints[i];
-        cons[std::size_t(i) * 4] = c.a, cons[std::size_t(i) * 4 + 1] = c.b;
-        cons[std::size_t(i) * 4 + 2] = std::bit_cast<std::uint32_t>(c.rest), cons[std::size_t(i) * 4 + 3] = std::bit_cast<std::uint32_t>(c.compliance);
-    }
+        cons.assign(std::size_t(std::max(m, 1u)) * 4, 0);
+        for (std::uint32_t i = 0; i < m; ++i) {
+            const XpbdConstraint& c = body.constraints[i];
+            cons[std::size_t(i) * 4] = c.a, cons[std::size_t(i) * 4 + 1] = c.b;
+            cons[std::size_t(i) * 4 + 2] = std::bit_cast<std::uint32_t>(c.rest), cons[std::size_t(i) * 4 + 3] = std::bit_cast<std::uint32_t>(c.compliance);
+        }
     const StorageBuffer particles = f.Storage(s.name + ".particles", n * kWords, st.frames == 0 ? std::span<const std::uint32_t>(init) : std::span<const std::uint32_t>{}, 1);
-    const StorageBuffer constraints = f.Storage(s.name + ".constraints", std::max(m, 1u) * 4, cons, 1);
+    const StorageBuffer constraints = f.Storage(s.name + ".constraints", std::max(m, 1u) * 4, st.frames == 0 ? std::span<const std::uint32_t>(cons) : std::span<const std::uint32_t>{}, 1); // (constraint edits: ResetSimulation)
     pinWords.assign(std::max<std::size_t>(pins.size(), 1) * 4, 0xffffffffu); // (index ~0: out of range, skipped)
     for (std::size_t i = 0; i < pins.size(); ++i) {
         pinWords[i * 4] = pins[i].first;
@@ -62,7 +62,7 @@ StorageBuffer SimulateXpbd(FrameBuilder& f, XpbdState& st, const XpbdBody& body,
             const Expr hh = k.Uniform(h);
             Expr vel = Xyz(v) + (k.Uniform({s.gravity.x, s.gravity.y, s.gravity.z, 0.0f}) + (k.Uniform({s.wind.x, s.wind.y, s.wind.z, 0.0f}) - Xyz(v)) * s.drag) * hh;
             const Expr speed = Length3(vel);
-            vel = vel * Min(Expr(1.0f), Expr(s.maxSpeed) / speed);
+            vel = vel * Min(Expr(1.0f), Expr(std::max(s.maxSpeed, 1e-3f)) / Max(speed, Expr(1e-6f)));
             vel = Select(p.w(), vel, Expr(0.0f)); // pinned (w = 0): still
             const Expr x = Xyz(p) + vel * hh;
             k.Store(0, IAdd(at, Bits(8)), Combine(p.x(), p.y(), p.z(), Expr(0.0f)));

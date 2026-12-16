@@ -179,7 +179,8 @@ bool NedoWeights::Parse(std::span<const std::byte> file, std::string* error) {
 
 StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body, const NedoSettings& s, const NedoWeights& weights,
                            float frameDt, std::span<const std::pair<std::uint32_t, Vec3>> pins, std::span<const XpbdCollider> colliders) {
-    const std::uint32_t V = std::uint32_t(body.positions.size());
+    std::uint32_t V = std::uint32_t(body.positions.size());
+    if (body.gridWidth < 2 || V % std::uint32_t(body.gridWidth) != 0) { V = 0; } // NeDO needs a full grid (Cloth): nothing to solve
     const std::string& name = s.name;
     std::vector<std::uint32_t>& init = st.init;
     init.clear();
@@ -219,7 +220,7 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
             area[t] = 0.5f * cr.Length();
             const Vec3 b0 = e1.Normalized(), b1 = Cross(cr.Normalized(), b0).Normalized();
             const float d00 = Dot(b0, e1), d01 = Dot(b0, e2), d10 = Dot(b1, e1), d11 = Dot(b1, e2); // dm = [b0; b1] [e1 e2]
-            const float det = d00 * d11 - d01 * d10;
+            const float raw = d00 * d11 - d01 * d10, det = std::fabs(raw) < 1e-12f ? (raw < 0 ? -1e-12f : 1e-12f) : raw; // (degenerate rest triangle)
             dmInv[t] = {d11 / det, -d01 / det, -d10 / det, d00 / det}; // [00 01; 10 11]
             for (int c = 0; c < 3; ++c) { mass[tris[t][std::size_t(c)]] += area[t] / 3.0f * s.density; vf[tris[t][std::size_t(c)]].push_back(t * 3 + std::uint32_t(c)); }
         }
@@ -264,8 +265,9 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
         }
     }
     const StorageBuffer particles = f.Storage(name + ".particles", std::max(V, 1u) * kParticle, init, 1);
+    if (V == 0) { return particles; } // (frames not counted: the topology is built by the first call with vertices)
     ++st.frames;
-    if (V == 0 || weights.data.size() != kL.total) { return particles; }
+    if (weights.data.size() != kL.total) { return particles; }
     const auto& T = st.topology;
     const std::uint32_t maxF = T[T.size() - 4], maxH = T[T.size() - 3], maxN = T[T.size() - 2], faceBase = T[T.size() - 1];
     const std::uint32_t hingeBase = faceBase + st.faces * 8;

@@ -163,7 +163,7 @@ public:
         if (!m_characterFile.empty()) {
             const auto path = PathFromUtf8(m_characterFile);
             ctx.files->Mount("char", std::make_unique<DirectoryMount>(path.parent_path().empty() ? "." : Utf8FromPath(path.parent_path())));
-            m_model = ctx.assets->Load<Model3D>("char://" + Utf8FromPath(path.filename()));
+            m_model = ctx.assets->LoadAsync<Model3D>("char://" + Utf8FromPath(path.filename()));
         }
         // audio room
         if (m_spatial) {
@@ -401,7 +401,7 @@ private:
         for (const Prop& p : m_props) { DrawBoxAt(m_world->GetPosition(p.body), p.size, p.material, m_world->GetRotation(p.body)); }
         const Vec3 feet = m_character->Feet();
         const Quat facing = Quat::AxisAngle({0, 1, 0}, m_facing);
-        const Model3D* model = m_model.IsValid() && m_assets ? m_assets->Get(m_model) : nullptr;
+        const Model3D* model = m_model.IsValid() && m_assets && m_assets->State(m_model.id) == AssetState::Loaded ? m_assets->Get(m_model) : nullptr; // (loading in the background: the capsule meanwhile)
         if (model) { // the glTF character, scaled to 1.7 m, its bone chains swinging
             auto* mutableModel = const_cast<Model3D*>(model); // (the lab owns this asset alone)
             if (!m_springsReady) { m_springs.Setup(mutableModel->data), m_springsReady = true, m_log->Info("Lab3D", "spring bones: {} bones, {} colliders", m_springs.BoneCount(), m_springs.ColliderCount()); }

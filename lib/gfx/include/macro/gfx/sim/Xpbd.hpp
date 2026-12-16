@@ -31,7 +31,7 @@ struct XpbdState {
 
 /// Steps `body` by dt (first call uploads it). `pins`: (particle index, world target) pairs for this frame - pinned
 /// particles (inverse mass 0) are placed there; colliders are this frame's (at most 16). Returns the particle buffer:
-/// 8 words per particle (position xyz, inverse mass; previous position xyz, 0).
+/// 12 words per particle: position xyz + inverse mass, velocity xyz + 0, substep-start position xyz + 0.
 StorageBuffer SimulateXpbd(FrameBuilder& f, XpbdState& state, const XpbdBody& body, const XpbdSettings& settings, float dt,
                            std::span<const std::pair<std::uint32_t, Vec3>> pins, std::span<const XpbdCollider> colliders);
 

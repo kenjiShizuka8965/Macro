@@ -25,7 +25,7 @@ StorageBuffer SimulateParticles(FrameBuilder& f, ParticleState& st, const Partic
     const std::uint32_t max = std::clamp<std::uint32_t>(s.maxParticles, 1u, 1u << 22);
     const StorageBuffer buffer = f.Storage(st.name, max * kWords);
     dt = std::clamp(dt, 0.0f, 0.1f); // (a long hitch would launch everything through the ground)
-    st.carry += s.spawnPerSecond * dt;
+    st.carry = std::min(st.carry + s.spawnPerSecond * dt, float(max)); // (a rate above what fits must not grow without bound)
     const std::uint32_t spawn = std::min<std::uint32_t>(std::uint32_t(st.carry), max);
     st.carry -= float(spawn);
     const std::uint32_t head = st.head;
