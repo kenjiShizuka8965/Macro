@@ -153,12 +153,127 @@ void NoteUnsupported(std::string_view property) {
 }
 
 /// One declaration ("padding: 8px 16px"). Unknown properties and bad values are ignored, as in a browser.
+std::string FirstFamily(std::string_view list) {
+    std::string_view f = Trim(list.substr(0, list.find(',')));
+    if (f.size() >= 2 && (f.front() == '"' || f.front() == '\'') && f.back() == f.front()) { f = f.substr(1, f.size() - 2); }
+    return std::string(f);
+}
+bool ParseWeight(std::string_view s, int& out) {
+    float f = 0;
+    if (s == "normal") { out = 400; return true; }
+    if (s == "bold" || s == "bolder") { out = 700; return true; }
+    if (s == "lighter") { out = 300; return true; }
+    if (ParseNumber(s, f) && f >= 1 && f <= 1000) { out = int(f); return true; }
+    return false;
+}
+
 void Apply(Style& st, std::string_view property, std::string_view value) {
     property = Trim(property), value = Trim(value);
     if (value.ends_with("!important")) { value = Trim(value.substr(0, value.size() - 10)); } // accepted, not ranked
     float f = 0;
     if (property == "overflow" || property == "overflow-y") {
         st.overflow = value == "hidden" || value == "clip" ? Overflow::Hidden : (value == "scroll" || value == "auto") ? Overflow::Scroll : Overflow::Visible;
+    }
+    else if (property == "overflow-x") { if (value == "hidden" || value == "clip" || value == "scroll" || value == "auto") { st.overflow = std::max(st.overflow, Overflow::Hidden); } } // (clips; no sideways scrolling)
+    else if (property == "inset") { // 1-4 values like margin
+        const auto p = SplitSpaces(value);
+        Length v[4];
+        bool ok = !p.empty() && p.size() <= 4;
+        for (std::size_t i = 0; ok && i < p.size(); ++i) { ok = ParseLength(p[i], v[i]); }
+        if (ok) {
+            const std::size_t n = p.size();
+            st.top = v[0], st.right = n > 1 ? v[1] : v[0], st.bottom = n > 2 ? v[2] : v[0], st.left = n > 3 ? v[3] : (n > 1 ? v[1] : v[0]);
+        }
+    }
+    else if (property == "box-sizing") { st.contentBox = value == "content-box"; }
+    else if (property == "order") { if (ParseNumber(value, f)) { st.order = int(f); } }
+    else if (property == "z-index") { if (ParseNumber(value, f)) { st.zIndex = std::clamp(int(f), -100, 100); } else if (value == "auto") { st.zIndex = 0; } }
+    else if (property == "visibility") { st.visible = value != "hidden" && value != "collapse"; }
+    else if (property == "pointer-events") { st.pointerEvents = value != "none"; }
+    else if (property == "user-select" || property == "-webkit-user-select") { st.userSelect = value != "none"; }
+    else if (property == "cursor") { st.cursor = std::string(SplitSpaces(value).empty() ? value : SplitSpaces(value).back()); }
+    else if (property == "caret-color") { if (value == "auto") { st.caretColor = {}; } else { ParseColor(value, st.caretColor); } }
+    else if (property == "accent-color") { if (value == "auto") { st.accentColor = {}; } else { ParseColor(value, st.accentColor); } }
+    else if (property == "appearance" || property == "-webkit-appearance" || property == "will-change") {} // (no native widget look to remove; no layers to promote)
+    else if (property == "direction") { st.rtl = value == "rtl"; }
+    else if (property == "aspect-ratio") { // "16 / 9", "1.5", "auto"
+        const std::size_t slash = value.find('/');
+        float a = 0, b = 1;
+        if (value == "auto") { st.aspectRatio = 0; }
+        else if (ParseNumber(slash == std::string_view::npos ? value : value.substr(0, slash), a) &&
+                 (slash == std::string_view::npos || ParseNumber(value.substr(slash + 1), b)) && a > 0 && b > 0) { st.aspectRatio = a / b; }
+    }
+    else if (property == "row-gap") { ParsePx(value, st.rowGap); }
+    else if (property == "column-gap") { ParsePx(value, st.columnGap); }
+    else if (property == "place-items") { ParseAlign(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.alignItems); }
+    else if (property == "align-content") {
+        st.alignContentStretch = value == "normal" || value == "stretch";
+        if (value == "center") { st.alignContent = Justify::Center; }
+        else if (value == "flex-end" || value == "end") { st.alignContent = Justify::End; }
+        else if (value == "space-between") { st.alignContent = Justify::SpaceBetween; }
+        else if (value == "space-around") { st.alignContent = Justify::SpaceAround; }
+        else if (value == "space-evenly") { st.alignContent = Justify::SpaceEvenly; }
+        else { st.alignContent = Justify::Start; }
+    }
+    else if (property == "line-height") {
+        if (value == "normal") { st.lineHeight = 0, st.lineHeightPx = 0; }
+        else if (value.ends_with("%") && ParseNumber(value.substr(0, value.size() - 1), f) && f > 0) { st.lineHeight = f / 100, st.lineHeightPx = 0; }
+        else if (value.ends_with("px") && ParsePx(value, f) && f > 0) { st.lineHeightPx = f; }
+        else if (ParseNumber(value, f) && f > 0) { st.lineHeight = f, st.lineHeightPx = 0; }
+    }
+    else if (property == "letter-spacing") { if (value == "normal") { st.letterSpacing = 0; } else { ParsePx(value, st.letterSpacing); } }
+    else if (property == "word-spacing") { if (value == "normal") { st.wordSpacing = 0; } else { ParsePx(value, st.wordSpacing); } }
+    else if (property == "text-indent") { ParsePx(value, st.textIndent); }
+    else if (property == "text-transform") {
+        st.textTransform = value == "uppercase" ? TextTransform::Upper : value == "lowercase" ? TextTransform::Lower : value == "capitalize" ? TextTransform::Capitalize : TextTransform::None;
+    }
+    else if (property == "white-space") {
+        st.whiteSpace = value == "nowrap" ? WhiteSpace::NoWrap : value == "pre" ? WhiteSpace::Pre : (value == "pre-wrap" || value == "break-spaces") ? WhiteSpace::PreWrap
+                      : value == "pre-line" ? WhiteSpace::PreLine : WhiteSpace::Normal;
+    }
+    else if (property == "overflow-wrap" || property == "word-wrap") { st.breakWords = value == "anywhere" || value == "break-word"; }
+    else if (property == "word-break") { st.breakWords = value == "break-all" || value == "break-word"; }
+    else if (property == "text-overflow") { st.ellipsis = value == "ellipsis"; }
+    else if (property == "text-decoration" || property == "text-decoration-line") {
+        if (value == "none") { st.decoration = 0; }
+        for (std::string_view part : SplitSpaces(value)) {
+            if (part == "underline") { st.decoration |= kUnderline; }
+            else if (part == "overline") { st.decoration |= kOverline; }
+            else if (part == "line-through") { st.decoration |= kLineThrough; }
+            else if (property == "text-decoration" && part != "none" && part != "solid") { ParseColor(part, st.decorationColor); }
+        }
+    }
+    else if (property == "text-decoration-color") { ParseColor(value, st.decorationColor); }
+    else if (property == "list-style" || property == "list-style-type") {
+        for (std::string_view part : SplitSpaces(value)) {
+            if (part == "none") { st.listStyle = ListStyle::None; }
+            else if (part == "disc") { st.listStyle = ListStyle::Disc; }
+            else if (part == "circle") { st.listStyle = ListStyle::Circle; }
+            else if (part == "square") { st.listStyle = ListStyle::Square; }
+            else if (part == "decimal") { st.listStyle = ListStyle::Decimal; }
+        }
+    }
+    else if (property == "font-family") { st.fontFamily = FirstFamily(value); }
+    else if (property == "font-weight") { ParseWeight(value, st.fontWeight); }
+    else if (property == "font-style") { st.italic = value == "italic" || value.starts_with("oblique"); }
+    else if (property == "font-variant") { if (value != "normal") { NoteUnsupported("font-variant: " + std::string(value)); } }
+    else if (property == "font") { // [style] [variant] [weight] size[/line-height] family
+        const auto parts = SplitSpaces(value);
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            const std::string_view p = parts[i];
+            if (p == "italic" || p == "oblique") { st.italic = true; continue; }
+            if (p == "normal") { continue; }
+            if (p == "small-caps") { NoteUnsupported("font-variant: small-caps"); continue; }
+            if (ParseWeight(p, st.fontWeight)) { continue; }
+            const std::size_t slash = p.find('/');
+            if (ParsePx(p.substr(0, slash), f) && f > 0) {
+                st.fontSize = f;
+                if (slash != std::string_view::npos) { Apply(st, "line-height", p.substr(slash + 1)); }
+                const std::size_t rest = value.find(p) + p.size();
+                st.fontFamily = FirstFamily(value.substr(rest));
+                break;
+            }
+        }
     }
     else if (property == "position") { st.position = value == "absolute" ? Position::Absolute : Position::Static; }
     else if (property == "top") { ParseLength(value, st.top); }
@@ -167,7 +282,7 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
     else if (property == "bottom") { ParseLength(value, st.bottom); }
     else if (property == "display") { st.display = value == "none" ? Display::None : Display::Flex; }
     else if (property == "flex-wrap") { st.wrap = value == "wrap" || value == "wrap-reverse"; }
-    else if (property == "flex-direction") { st.direction = value.starts_with("row") ? Direction::Row : Direction::Column; }
+    else if (property == "flex-direction") { st.direction = value.starts_with("row") ? Direction::Row : Direction::Column; st.reverse = value.ends_with("-reverse"); }
     else if (property == "justify-content") {
         if (value == "flex-start" || value == "start") { st.justify = Justify::Start; }
         else if (value == "center") { st.justify = Justify::Center; }
@@ -178,7 +293,10 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
     }
     else if (property == "align-items") { ParseAlign(value, st.alignItems); }
     else if (property == "align-self") { ParseAlign(value, st.alignSelf); }
-    else if (property == "gap") { ParsePx(value, st.gap); }
+    else if (property == "gap" || property == "grid-gap") { // "row column" or one for both
+        const auto p = SplitSpaces(value);
+        if (!p.empty() && ParsePx(p[0], st.rowGap)) { st.columnGap = st.rowGap; if (p.size() > 1) { ParsePx(p[1], st.columnGap); } }
+    }
     else if (property == "margin") { ParseEdges(value, st.margin); }
     else if (property == "padding") { ParseEdges(value, st.padding); }
     else if (property == "margin-top") { ParsePx(value, st.margin.top); }
@@ -260,6 +378,10 @@ Style TagDefaults(std::string_view tag) {
     else if (tag == "small") { st.fontSize = 24; }
     else if (tag == "button") { st.padding = {12, 24, 12, 24}; st.textAlign = TextAlign::Center; }
     else if (tag == "row" || tag == "span") { st.direction = Direction::Row; }
+    else if (tag == "ul" || tag == "ol") { st.padding.left = 48; }
+    else if (tag == "b" || tag == "strong") { st.fontWeight = 700; }
+    else if (tag == "i" || tag == "em") { st.italic = true; }
+    else if (tag == "u") { st.decoration = kUnderline; }
     else if (tag == "input" || tag == "textarea") {
         st.padding = {8, 12, 8, 12};
         st.borderWidth = 2;
@@ -409,11 +531,25 @@ void Document::ComputeStyles() {
             st.color = ps.color;
             st.textAlign = (n.tag == "button") ? st.textAlign : ps.textAlign;
             if (n.tag != "h1" && n.tag != "h2" && n.tag != "h3" && n.tag != "small") { st.fontSize = ps.fontSize; }
-        }
+            st.lineHeight = ps.lineHeight, st.lineHeightPx = ps.lineHeightPx;
+            st.letterSpacing = ps.letterSpacing, st.wordSpacing = ps.wordSpacing, st.textIndent = ps.textIndent;
+            st.whiteSpace = ps.whiteSpace, st.textTransform = ps.textTransform, st.breakWords = ps.breakWords;
+            st.decoration |= ps.decoration, st.decorationColor = ps.decorationColor.a > 0 ? ps.decorationColor : st.decorationColor;
+            st.fontFamily = ps.fontFamily, st.listStyle = ps.listStyle, st.rtl = ps.rtl, st.visible = ps.visible, st.pointerEvents = ps.pointerEvents;
+            if (st.fontWeight == 400) { st.fontWeight = ps.fontWeight; }
+            st.italic = st.italic || ps.italic;
+            st.caretColor = ps.caretColor, st.accentColor = ps.accentColor, st.cursor = ps.cursor;
+            if (n.tag == "ol") { st.listStyle = ListStyle::Decimal; }
+        } else if (n.tag == "ol") { st.listStyle = ListStyle::Decimal; }
         for (const Rule& r : m_rules) {
             if (Matches(n, r.selector)) { ApplyDeclarations(st, r.declarations); }
         }
         ApplyDeclarations(st, n.inlineStyle);
+        if (st.contentBox) { // px sizes are of the content box: grow them by the frame
+            const float fx = st.padding.Horizontal() + 2 * st.borderWidth, fy = st.padding.Vertical() + 2 * st.borderWidth;
+            for (Length* l : {&st.width, &st.minWidth, &st.maxWidth}) { if (l->unit == Length::Unit::Px) { l->value += fx; } }
+            for (Length* l : {&st.height, &st.minHeight, &st.maxHeight}) { if (l->unit == Length::Unit::Px) { l->value += fy; } }
+        }
         n.style = st;
     }
 }
@@ -422,28 +558,64 @@ void Document::ComputeStyles() {
 
 namespace {
 
-std::vector<std::string> Wrap(std::string_view text, float maxWidth, float fontSize, const TextMeasure& m) {
+std::size_t NextCodepoint(std::string_view s, std::size_t i) {
+    ++i;
+    while (i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) { ++i; }
+    return i;
+}
+
+std::string Transformed(std::string_view text, TextTransform t) {
+    std::string out(text);
+    bool wordStart = true;
+    for (char& c : out) {
+        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        if (t == TextTransform::Upper || (t == TextTransform::Capitalize && wordStart && letter)) { if (c >= 'a' && c <= 'z') { c = char(c - 32); } }
+        else if (t == TextTransform::Lower) { if (c >= 'A' && c <= 'Z') { c = char(c + 32); } }
+        wordStart = c == ' ' || c == '\n' || c == '-';
+    }
+    return out;
+}
+
+/// Lines of `text` at most maxWidth wide (< 0: no limit). Newlines always break. Collapsing modes squeeze runs of
+/// spaces to one; pre modes keep them; breakWords splits a word wider than the line; indent shortens the first line.
+std::vector<std::string> Wrap(std::string_view text, float maxWidth, const std::function<float(std::string_view)>& width, WhiteSpace ws, bool breakWords, float indent) {
+    const bool collapse = ws == WhiteSpace::Normal || ws == WhiteSpace::NoWrap || ws == WhiteSpace::PreLine;
+    if (ws == WhiteSpace::NoWrap || ws == WhiteSpace::Pre) { maxWidth = -1; }
     std::vector<std::string> lines;
     std::size_t start = 0;
-    while (start <= text.size()) { // explicit newlines first
+    auto avail = [&] { return maxWidth - (lines.empty() ? indent : 0.0f); };
+    while (start <= text.size()) {
         const std::size_t nl = text.find('\n', start);
         const std::string_view para = text.substr(start, nl == std::string_view::npos ? std::string_view::npos : nl - start);
         std::string line;
         std::size_t i = 0;
         while (i < para.size()) {
-            while (i < para.size() && para[i] == ' ') { ++i; }
             std::size_t j = i;
-            while (j < para.size() && para[j] != ' ') { ++j; }
-            if (j == i) { break; }
-            const std::string_view word = para.substr(i, j - i);
-            std::string candidate = line.empty() ? std::string(word) : line + " " + std::string(word);
-            if (!line.empty() && maxWidth > 0 && m.Width(candidate, fontSize) > maxWidth + 0.01f) {
+            while (j < para.size() && para[j] == ' ') { ++j; }
+            const std::string_view spaces = para.substr(i, j - i);
+            std::size_t k = j;
+            while (k < para.size() && para[k] != ' ') { ++k; }
+            const std::string_view word = para.substr(j, k - j);
+            if (word.empty() && collapse) { break; } // trailing spaces
+            const std::string sep = collapse ? (line.empty() || spaces.empty() ? std::string() : std::string(" ")) : std::string(spaces);
+            std::string candidate = line + sep + std::string(word);
+            if (!line.empty() && maxWidth > 0 && width(candidate) > avail() + 0.01f) {
                 lines.push_back(std::move(line));
                 line = std::string(word);
             } else {
                 line = std::move(candidate);
             }
-            i = j;
+            while (breakWords && maxWidth > 0 && width(line) > avail() + 0.01f) { // a word longer than the line: split it
+                std::size_t cut = NextCodepoint(line, 0);
+                for (std::size_t c = cut; c < line.size(); c = NextCodepoint(line, c)) {
+                    if (width(std::string_view(line).substr(0, NextCodepoint(line, c))) > avail() + 0.01f) { break; }
+                    cut = NextCodepoint(line, c);
+                }
+                if (cut >= line.size()) { break; }
+                lines.push_back(line.substr(0, cut));
+                line.erase(0, cut);
+            }
+            i = k;
         }
         lines.push_back(std::move(line));
         if (nl == std::string_view::npos) { break; }
@@ -460,6 +632,21 @@ float Clamp(float v, const Length& mn, const Length& mx, float parent) {
 
 } // namespace
 
+float Document::TextWidth(const Style& st, std::string_view text, const TextMeasure& measure) const {
+    const Font* font = NodeFont(st);
+    float w = measure.Width(text, st.fontSize, font);
+    if (st.letterSpacing != 0 || st.wordSpacing != 0) {
+        for (std::size_t i = 0; i < text.size(); i = NextCodepoint(text, i)) { w += st.letterSpacing + (text[i] == ' ' ? st.wordSpacing : 0.0f); }
+    }
+    if (st.fontWeight >= 600 && !font && !text.empty()) { w += std::max(1.0f, st.fontSize / 24); } // faux bold
+    return w;
+}
+
+std::vector<std::string> Document::WrapText(const Style& st, std::string_view text, float maxWidth, const TextMeasure& measure) const {
+    const std::string t = st.textTransform == TextTransform::None ? std::string(text) : Transformed(text, st.textTransform);
+    return Wrap(t, maxWidth, [&](std::string_view s) { return TextWidth(st, s, measure); }, st.whiteSpace, st.breakWords, st.textIndent);
+}
+
 Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& measure) {
     const Node& n = m_nodes[id];
     const Style& st = n.style;
@@ -469,7 +656,7 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
     float w = 0, h = 0;
     if (n.edit) { // fields: about 20 characters wide, `rows` lines tall
         w = inner > 0 && st.width.IsAuto() ? std::min(inner, st.fontSize * 11.0f) : st.fontSize * 11.0f;
-        h = float(n.rows) * st.fontSize * measure.lineHeight;
+        h = float(n.rows) * LineHeight(st);
     } else if (!n.src.empty() || n.image.IsValid()) { // images: natural size, aspect kept when one side is set
         w = n.imageSize.x, h = n.imageSize.y;
         if (!st.width.IsAuto() && st.width.unit == Length::Unit::Px && w > 0) {
@@ -479,9 +666,13 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
             w *= ih / h, h = ih;
         }
     } else if (!n.text.empty()) {
-        const auto lines = Wrap(n.text, inner, st.fontSize, measure);
-        for (const auto& l : lines) { w = std::max(w, measure.Width(l, st.fontSize)); }
-        h = float(lines.size()) * st.fontSize * measure.lineHeight;
+        const auto lines = WrapText(st, n.text, inner, measure);
+        for (std::size_t i = 0; i < lines.size(); ++i) { w = std::max(w, TextWidth(st, lines[i], measure) + (i == 0 ? st.textIndent : 0.0f)); }
+        h = float(lines.size()) * LineHeight(st);
+    }
+    if (st.aspectRatio > 0) { // one side given: the other follows
+        if (!st.width.IsAuto() && st.width.unit == Length::Unit::Px && st.height.IsAuto()) { h = std::max(h, st.width.value / st.aspectRatio - frameV); }
+        else if (!st.height.IsAuto() && st.height.unit == Length::Unit::Px && st.width.IsAuto()) { w = std::max(w, st.height.value * st.aspectRatio - frame); }
     }
     int visible = 0;
     for (NodeId c : n.children) {
@@ -495,7 +686,7 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
         if (st.direction == Direction::Row) { w += cz.x, h = std::max(h, cz.y); }
         else { w = std::max(w, cz.x), h += cz.y; }
     }
-    if (visible > 1) { (st.direction == Direction::Row ? w : h) += st.gap * float(visible - 1); }
+    if (visible > 1) { (st.direction == Direction::Row ? w : h) += (st.direction == Direction::Row ? st.columnGap : st.rowGap) * float(visible - 1); }
     return {w + frame, h + frameV};
 }
 
@@ -505,8 +696,19 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
     const Rect content{{n.box.min.x + st.borderWidth + st.padding.left, n.box.min.y + st.borderWidth + st.padding.top},
                        {n.box.max.x - st.borderWidth - st.padding.right, n.box.max.y - st.borderWidth - st.padding.bottom}};
     const Vec2 inner{std::max(0.0f, content.max.x - content.min.x), std::max(0.0f, content.max.y - content.min.y)};
-    n.lines = n.text.empty() ? std::vector<std::string>{} : Wrap(n.text, inner.x, st.fontSize, measure);
-    const float textHeight = float(n.lines.size()) * st.fontSize * measure.lineHeight;
+    n.lines = n.text.empty() ? std::vector<std::string>{} : WrapText(st, n.text, inner.x, measure);
+    if (st.ellipsis && st.overflow != Overflow::Visible) { // cut lines that do not fit with "..."
+        for (std::string& line : n.lines) {
+            if (TextWidth(st, line, measure) <= inner.x + 0.01f) { continue; }
+            while (!line.empty() && TextWidth(st, line + "...", measure) > inner.x + 0.01f) {
+                std::size_t last = 0;
+                for (std::size_t c = 0; c < line.size(); c = NextCodepoint(line, c)) { last = c; }
+                line.erase(last);
+            }
+            line += "...";
+        }
+    }
+    const float textHeight = float(n.lines.size()) * LineHeight(st);
 
     std::vector<NodeId> kids, absolute;
     for (NodeId c : n.children) {
@@ -534,12 +736,20 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
         float x = 0, y = 0, w = 0, h = 0;
         axis(cs.left, cs.right, cs.width, padSize.x, content.x, cs.margin.left, cs.margin.right, x, w);
         axis(cs.top, cs.bottom, cs.height, padSize.y, content.y, cs.margin.top, cs.margin.bottom, y, h);
+        if (cs.aspectRatio > 0 && cs.height.IsAuto() && (cs.top.IsAuto() || cs.bottom.IsAuto())) { h = w / cs.aspectRatio; }
         w = Clamp(w, cs.minWidth, cs.maxWidth, padSize.x), h = Clamp(h, cs.minHeight, cs.maxHeight, padSize.y);
         c.box = Rect::FromPosSize({pad.min.x + x, pad.min.y + y}, {w, h});
         LayoutNode(a, measure);
     }
     if (kids.empty()) { return; }
     const bool row = st.direction == Direction::Row;
+    std::stable_sort(kids.begin(), kids.end(), [&](NodeId a, NodeId b) { return m_nodes[a].style.order < m_nodes[b].style.order; });
+    Justify justify = st.justify;
+    if (st.reverse != (row && st.rtl)) { // *-reverse (and rtl rows): items run from the end
+        std::reverse(kids.begin(), kids.end());
+        justify = justify == Justify::Start ? Justify::End : justify == Justify::End ? Justify::Start : justify;
+    }
+    const float mainGap = row ? st.columnGap : st.rowGap, crossGap = row ? st.rowGap : st.columnGap;
     const float mainSize = row ? inner.x : std::max(0.0f, inner.y - textHeight);
     const float crossTotal = row ? inner.y - textHeight : inner.x;
     // One flex line: sizes along the main axis, then cross sizes and positions inside [crossOffset, + crossSize).
@@ -548,7 +758,7 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
             float base, size, cross, marginMain, marginCross0, marginCross1, marginMain0;
         };
         std::vector<Item> items(kids.size());
-        float used = st.gap * float(kids.size() - 1);
+        float used = mainGap * float(kids.size() - 1);
         for (std::size_t k = 0; k < kids.size(); ++k) {
             const Style& cs = m_nodes[kids[k]].style;
             Item& it = items[k];
@@ -562,6 +772,11 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
             float base = -1;
             if (!cs.flexBasis.IsAuto()) { base = cs.flexBasis.Resolve(mainSize, -1); }
             if (base < 0 && !mainLen.IsAuto()) { base = mainLen.Resolve(mainSize, -1); }
+            if (base < 0 && cs.aspectRatio > 0) { // the cross side is known: the main side follows
+                const Length& crossLen = row ? cs.height : cs.width;
+                const float cross = !crossLen.IsAuto() ? crossLen.Resolve(crossSize, crossAvail) : row ? -1.0f : crossAvail;
+                if (cross >= 0) { base = row ? cross * cs.aspectRatio : cross / cs.aspectRatio; }
+            }
             if (base < 0) {
                 const Vec2 c = ContentSize(kids[k], row ? -1.0f : (cs.width.IsAuto() ? crossAvail : cs.width.Resolve(inner.x, crossAvail)), measure);
                 base = row ? c.x : c.y;
@@ -576,7 +791,7 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
             for (std::size_t k = 0; k < kids.size(); ++k) { items[k].size = items[k].base; }
             const bool growing = mainSize - used > 0; // used = bases + margins + gaps
             for (int pass = 0; pass < int(kids.size()) + 1; ++pass) {
-                float occupied = st.gap * float(kids.size() - 1), weight = 0;
+                float occupied = mainGap * float(kids.size() - 1), weight = 0;
                 for (std::size_t k = 0; k < kids.size(); ++k) {
                     const Style& cs = m_nodes[kids[k]].style;
                     occupied += items[k].marginMain + (frozen[k] ? items[k].size : items[k].base);
@@ -613,6 +828,7 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
             const Align align = cs.alignSelf == Align::Auto ? (st.alignItems == Align::Auto ? Align::Stretch : st.alignItems) : cs.alignSelf;
             const float avail = std::max(0.0f, crossSize - it.marginCross0 - it.marginCross1);
             if (!crossLen.IsAuto()) { it.cross = crossLen.Resolve(crossSize, avail); }
+            else if (cs.aspectRatio > 0 && row) { it.cross = it.size / cs.aspectRatio; } // (a column item's width is known first)
             else if (align == Align::Stretch) { it.cross = avail; }
             else {
                 const Vec2 c = ContentSize(kids[k], row ? it.size : avail, measure);
@@ -621,12 +837,12 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
             it.cross = Clamp(it.cross, row ? cs.minHeight : cs.minWidth, row ? cs.maxHeight : cs.maxWidth, crossSize);
         }
         // main-axis placement
-        float total = st.gap * float(kids.size() - 1);
+        float total = mainGap * float(kids.size() - 1);
         for (const Item& it : items) { total += it.size + it.marginMain; }
         const float leftover = mainSize - total;
-        float pos = 0, between = st.gap;
+        float pos = 0, between = mainGap;
         const float count = float(kids.size());
-        switch (st.justify) {
+        switch (justify) {
             case Justify::Start: break;
             case Justify::Center: pos = leftover * 0.5f; break;
             case Justify::End: pos = leftover; break;
@@ -667,7 +883,7 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
                 base = row ? c.x : c.y;
             }
             base += row ? cs.margin.Horizontal() : cs.margin.Vertical();
-            const float need = lines.back().empty() ? base : used + st.gap + base;
+            const float need = lines.back().empty() ? base : used + mainGap + base;
             if (!lines.back().empty() && need > mainSize + 0.01f) {
                 lines.emplace_back();
                 used = base;
@@ -676,7 +892,7 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
             }
             lines.back().push_back(k);
         }
-        float offset = 0;
+        std::vector<float> crosses;
         for (const auto& line : lines) {
             float lineCross = 0;
             for (NodeId k : line) {
@@ -689,9 +905,27 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
                 }
                 lineCross = std::max(lineCross, size + (row ? cs.margin.Vertical() : cs.margin.Horizontal()));
             }
-            if (lines.size() == 1) { lineCross = crossTotal; }
-            layoutLine(line, offset, lineCross);
-            offset += lineCross + st.gap;
+            crosses.push_back(lineCross);
+        }
+        // align-content: the cross space left over (stretch: shared among the lines)
+        float crossUsed = crossGap * float(lines.size() - 1);
+        for (float c : crosses) { crossUsed += c; }
+        const float spare = crossTotal - crossUsed, count = float(lines.size());
+        float offset = 0, between = crossGap;
+        if (spare > 0) {
+            if (st.alignContentStretch) { for (float& c : crosses) { c += spare / count; } }
+            else switch (st.alignContent) {
+                case Justify::Start: break;
+                case Justify::Center: offset = spare * 0.5f; break;
+                case Justify::End: offset = spare; break;
+                case Justify::SpaceBetween: if (lines.size() > 1) { between += spare / (count - 1); } break;
+                case Justify::SpaceAround: offset = spare / count * 0.5f, between += spare / count; break;
+                case Justify::SpaceEvenly: offset = spare / (count + 1), between += spare / (count + 1); break;
+            }
+        }
+        for (std::size_t l = 0; l < lines.size(); ++l) {
+            layoutLine(lines[l], offset, crosses[l]);
+            offset += crosses[l] + between;
         }
     }
     // Scrolling: the content may be taller than the box; clamp the offset and move the children up by it.
@@ -785,7 +1019,7 @@ std::size_t Document::FieldIndexAt(NodeId id, Vec2 p) const {
     const std::string shown = FieldDisplay(*n.edit, &map);
     const float left = n.box.min.x + st.borderWidth + st.padding.left - n.scrollX;
     const float top = n.box.min.y + st.borderWidth + st.padding.top - (n.edit->multiline ? n.scrollY : 0.0f);
-    const float lineHeight = st.fontSize * m_measure.lineHeight;
+    const float lineHeight = LineHeight(st);
     // Line under the pointer, then the boundary nearest to the pointer within it.
     const int line = std::max(0, int((p.y - top) / lineHeight));
     std::size_t lineStart = 0;
@@ -807,7 +1041,7 @@ std::size_t Document::FieldIndexAt(NodeId id, Vec2 p) const {
 }
 
 void Document::PointerDrag(Vec2 p) {
-    if (m_pressed == kNoNode || !m_nodes[m_pressed].edit) { return; }
+    if (m_pressed == kNoNode || !m_nodes[m_pressed].edit || !m_nodes[m_pressed].style.userSelect) { return; }
     m_nodes[m_pressed].edit->SetCaret(FieldIndexAt(m_pressed, p), true);
     CaretMoved();
 }
@@ -815,7 +1049,7 @@ void Document::PointerDrag(Vec2 p) {
 void Document::PointerDoubleClick(Vec2 p) {
     NodeId id = HitTest(p);
     while (id != kNoNode && !m_nodes[id].edit) { id = m_nodes[id].parent; }
-    if (id == kNoNode) { return; }
+    if (id == kNoNode || !m_nodes[id].style.userSelect) { return; }
     m_nodes[id].edit->SelectWordAt(FieldIndexAt(id, p));
     CaretMoved();
 }
@@ -827,13 +1061,24 @@ NodeId Document::HitNode(NodeId id, Vec2 p) const {
     if (n.style.display == Display::None) { return kNoNode; }
     const bool inside = p.x >= n.box.min.x && p.x < n.box.max.x && p.y >= n.box.min.y && p.y < n.box.max.y;
     if (!inside && n.style.overflow != Overflow::Visible) { return kNoNode; } // clipped children are not there either
-    for (auto it = n.children.rbegin(); it != n.children.rend(); ++it) { // later siblings are drawn on top
-        if (const NodeId hit = HitNode(*it, p); hit != kNoNode) { return hit; }
+    // Children on top first: higher z-index, then later siblings.
+    std::vector<NodeId> order(n.children.rbegin(), n.children.rend());
+    std::stable_sort(order.begin(), order.end(), [&](NodeId a, NodeId b) { return m_nodes[a].style.zIndex > m_nodes[b].style.zIndex; });
+    for (NodeId c : order) {
+        if (const NodeId hit = HitNode(c, p); hit != kNoNode) { return hit; }
     }
-    return inside ? id : kNoNode;
+    return inside && n.style.visible && n.style.pointerEvents ? id : kNoNode; // (hidden / pointer-events: none: see through)
 }
 
 NodeId Document::HitTest(Vec2 p) const { return HitNode(0, p); }
+
+std::string_view Document::CursorAt(Vec2 p) const {
+    const NodeId id = HitTest(p);
+    if (id == kNoNode) { return {}; }
+    const Node& n = m_nodes[id];
+    if (!n.style.cursor.empty() && n.style.cursor != "auto") { return n.style.cursor; }
+    return n.edit ? std::string_view("text") : std::string_view();
+}
 
 bool Document::Scroll(Vec2 p, float dy) {
     for (NodeId id = HitTest(p); id != kNoNode; id = m_nodes[id].parent) {
@@ -911,7 +1156,7 @@ void Document::SetFocus(NodeId id) {
 namespace {
 bool Visible(const std::vector<Node>& nodes, NodeId id) {
     for (; id != kNoNode; id = nodes[id].parent) {
-        if (nodes[id].style.display == Display::None) { return false; }
+        if (nodes[id].style.display == Display::None || !nodes[id].style.visible) { return false; }
     }
     return true;
 }

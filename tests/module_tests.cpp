@@ -762,6 +762,56 @@ static void TestCollisionExitAndDestruction() {
     CHECK(before == 10 && after == 5);
 }
 
+/// UI: the wider CSS set - order / reverse / row+column gap / align-content / aspect-ratio / box-sizing / inset,
+/// white-space / text-transform / letter-spacing / text-indent / ellipsis / break-word, visibility / pointer-events /
+/// z-index hit tests, cursor, line-height, inheritance.
+static void TestCssLayoutText() {
+    using namespace macro::ui;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    Document d;
+    const MarkupResult r = LoadHtml(d, R"(<style>
+#row { flex-direction: row-reverse; width: 300px; height: 100px; column-gap: 10px; }
+.a { width: 50px; height: 20px; } #first { order: 2; }
+#wrap { flex-direction: row; flex-wrap: wrap; width: 100px; height: 200px; row-gap: 20px; align-content: center; }
+.w { width: 60px; height: 30px; }
+#sq { width: 80px; aspect-ratio: 2 / 1; }
+#cb { box-sizing: content-box; width: 100px; padding: 10px; border: 5px solid red; }
+#abs { position: absolute; inset: 10px 20px; }
+#t { width: 1000px; text-transform: uppercase; letter-spacing: 2px; text-indent: 30px; line-height: 2; }
+#nw { width: 100px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#bw { width: 100px; overflow-wrap: anywhere; }
+#hid { visibility: hidden; width: 50px; height: 50px; }
+#thru { pointer-events: none; width: 50px; height: 50px; cursor: pointer; }
+#lo { position: absolute; left: 0; top: 0; width: 40px; height: 40px; z-index: 5; cursor: grab; }
+#hi { position: absolute; left: 0; top: 0; width: 40px; height: 40px; }
+</style>
+<div id="row"><div class="a" id="first"></div><div class="a" id="second"></div></div>
+<div id="wrap"><div class="w" id="w1"></div><div class="w" id="w2"></div></div>
+<div id="sq"></div><div id="cb"></div><div id="t">abc def</div><div id="nw">a long line of text</div>
+<div id="bw">abcdefghijklmnopqrstuvwxyz</div><div id="hid"></div><div id="thru"></div>
+<div id="box" style="position: relative; width: 200px; height: 100px"><div id="abs"></div><div id="lo"></div><div id="hi"></div></div>)");
+    CHECK(r.ok);
+    d.Layout({1920, 1080});
+    auto box = [&](const char* id) { return d[d.FindById(id)].box; };
+    // row-reverse: DOM order second, first (order 2) -> laid out from the right: second at the right edge
+    CHECK(near(box("second").max.x, 300) && near(box("first").max.x, 240));
+    // two wrapped lines of 30 + 20 gap = 80 in 200: centred -> first line at 60
+    CHECK(near(box("w1").min.y - box("wrap").min.y, 60) && near(box("w2").min.y - box("w1").min.y, 50));
+    CHECK(near(box("sq").max.y - box("sq").min.y, 40));
+    CHECK(near(box("cb").max.x - box("cb").min.x, 130));
+    const Rect bx = box("box"), ab = box("abs");
+    CHECK(near(ab.min.x - bx.min.x, 20) && near(ab.min.y - bx.min.y, 10) && near(bx.max.x - ab.max.x, 20));
+    const Node& t = d[d.FindById("t")];
+    CHECK(t.lines.size() == 1 && t.lines[0] == "ABC DEF" && near(t.box.max.y - t.box.min.y, 64)); // line-height 2 x 32
+    const Node& nw = d[d.FindById("nw")];
+    CHECK(nw.lines.size() == 1 && nw.lines[0].ends_with("...") && nw.lines[0].size() < 19);
+    CHECK(d[d.FindById("bw")].lines.size() >= 4); // 26 letters at 17.6 px in 100 px: split
+    const Rect hid = box("hid"), thru = box("thru"), lo = box("lo");
+    CHECK(near(hid.max.y - hid.min.y, 50)); // hidden still takes space
+    CHECK(d.HitTest({hid.min.x + 5, hid.min.y + 5}) != d.FindById("hid") && d.HitTest({thru.min.x + 5, thru.min.y + 5}) != d.FindById("thru"));
+    CHECK(d.HitTest({lo.min.x + 5, lo.min.y + 5}) == d.FindById("lo") && d.CursorAt({lo.min.x + 5, lo.min.y + 5}) == "grab"); // z-index above the later sibling
+}
+
 /// UI: flex layout numbers (as a browser would compute them), cascade, markup, input.
 static void TestUi() {
     using namespace macro::ui;
@@ -1704,6 +1754,7 @@ int main() {
     TestAutoLods();
     TestThreadCalibration();
     TestUi();
+    TestCssLayoutText();
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

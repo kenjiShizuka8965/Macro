@@ -42,6 +42,10 @@ enum class Direction : std::uint8_t { Row, Column };
 enum class Justify : std::uint8_t { Start, Center, End, SpaceBetween, SpaceAround, SpaceEvenly };
 enum class Align : std::uint8_t { Auto, Stretch, Start, Center, End }; ///< Auto: align-self = the parent's align-items
 enum class TextAlign : std::uint8_t { Start, Center, End };
+enum class WhiteSpace : std::uint8_t { Normal, NoWrap, Pre, PreWrap, PreLine }; ///< (newlines always break, in every mode)
+enum class TextTransform : std::uint8_t { None, Upper, Lower, Capitalize };     ///< (ASCII letters)
+enum class ListStyle : std::uint8_t { None, Disc, Circle, Square, Decimal };    ///< <li> markers
+enum Decoration : std::uint8_t { kUnderline = 1, kOverline = 2, kLineThrough = 4 };
 
 struct Length {
     enum class Unit : std::uint8_t { Auto, Px, Percent };
@@ -72,7 +76,13 @@ struct Style {
     Justify justify = Justify::Start;
     Align alignItems = Align::Stretch;
     Align alignSelf = Align::Auto;
-    float gap = 0;
+    float rowGap = 0, columnGap = 0; ///< gap / row-gap / column-gap (main axis = column-gap in a row)
+    Justify alignContent = Justify::Start; ///< wrapped lines along the cross axis (alignContentStretch: "normal")
+    bool alignContentStretch = true;
+    bool reverse = false;     ///< row-reverse / column-reverse
+    int order = 0;            ///< flex order (layout only; drawing and Tab order stay in document order)
+    float aspectRatio = 0;    ///< width / height, 0 = none: an auto side follows the other
+    bool contentBox = false;  ///< box-sizing: content-box (px sizes grow by padding + border; % stays border-box)
     Edges margin, padding;
     float borderWidth = 0;
     float borderRadius = 0;
@@ -84,6 +94,28 @@ struct Style {
     float fontSize = 32;
     TextAlign textAlign = TextAlign::Start;
     float opacity = 1;
+    // ---- inherited text properties
+    float lineHeight = 0;     ///< multiple of fontSize (0 = the TextMeasure's lineHeight)
+    float lineHeightPx = 0;   ///< line-height in px (wins over lineHeight)
+    float letterSpacing = 0, wordSpacing = 0, textIndent = 0;
+    WhiteSpace whiteSpace = WhiteSpace::Normal;
+    TextTransform textTransform = TextTransform::None;
+    bool breakWords = false;  ///< overflow-wrap: anywhere / break-word, word-break: break-all
+    std::uint8_t decoration = 0; ///< Decoration bits (propagated to the text of descendants)
+    Color decorationColor{0, 0, 0, 0}; ///< a = 0: the text colour
+    std::string fontFamily;   ///< first family of font-family / font (Document::SetFontResolver picks the Font)
+    int fontWeight = 400;     ///< 600+ without a bold font from the resolver: drawn faux bold
+    bool italic = false;
+    ListStyle listStyle = ListStyle::Disc;
+    bool rtl = false;         ///< direction: rtl (text-align start = right, rows run right to left)
+    bool visible = true;      ///< visibility: hidden keeps the space, draws nothing, ignores the pointer
+    bool pointerEvents = true;
+    Color caretColor{0, 0, 0, 0}, accentColor{0, 0, 0, 0}; ///< a = 0: text colour / default blue (selection)
+    std::string cursor;       ///< CSS cursor name ("pointer", "text", ...): Document::CursorAt
+    // ---- not inherited
+    bool ellipsis = false;    ///< text-overflow: ellipsis (lines cut with "..." when overflow is not visible)
+    bool userSelect = true;   ///< user-select: none - fields ignore drag / double-click selection
+    int zIndex = 0;           ///< drawn above (or below) siblings and their subtrees; any element, positioned or not
 };
 
 struct Node {
@@ -133,7 +165,12 @@ struct Node {
 struct TextMeasure {
     std::function<float(std::string_view text, float fontSize)> width;
     float lineHeight = 1.2f; ///< multiple of fontSize
-    float Width(std::string_view text, float fontSize) const { return width ? width(text, fontSize) : 0.55f * fontSize * float(text.size()); }
+    /// Optional: width in a given font (Document::SetFontResolver's fonts); MeasureWith sets it.
+    std::function<float(std::string_view text, float fontSize, const Font* font)> fontWidth;
+    float Width(std::string_view text, float fontSize, const Font* font = nullptr) const {
+        if (font && fontWidth) { return fontWidth(text, fontSize, font); }
+        return width ? width(text, fontSize) : 0.55f * fontSize * float(text.size());
+    }
 };
 
 class Document {
@@ -186,6 +223,11 @@ public:
     void SetFocus(NodeId id);
     /// The deepest visible node under `p` (kNoNode outside every box).
     NodeId HitTest(Vec2 p) const;
+    /// CSS cursor of the node under p (inherited; "" = default).
+    std::string_view CursorAt(Vec2 p) const;
+    /// Fonts for font-family / font-weight / font-style: return null for "use the default font" (bold then drawn
+    /// faux bold). Called while laying out and drawing.
+    void SetFontResolver(std::function<const Font*(std::string_view family, int weight, bool italic)> resolver) { m_fontResolver = std::move(resolver); }
     /// Mouse wheel over `p`: scrolls the innermost scrollable box under it by `dy` px (positive = down). True if
     /// something scrolled.
     bool Scroll(Vec2 p, float dy);
@@ -206,7 +248,12 @@ private:
     };
     void LayoutNode(NodeId id, const TextMeasure& measure);
     void Translate(NodeId id, Vec2 by);
-    void DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, float opacity, int depth) const;
+    void DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, float opacity, int depth, int zBase) const;
+    void DrawLines(IRenderer2D& r, Vec2 reference, const Font* font, const Node& n, std::int16_t layer, float opacity) const;
+    const Font* NodeFont(const Style& st) const { return m_fontResolver && (!st.fontFamily.empty() || st.fontWeight != 400 || st.italic) ? m_fontResolver(st.fontFamily, st.fontWeight, st.italic) : nullptr; }
+    float TextWidth(const Style& st, std::string_view text, const TextMeasure& measure) const;
+    float LineHeight(const Style& st) const { return st.lineHeightPx > 0 ? st.lineHeightPx : st.fontSize * (st.lineHeight > 0 ? st.lineHeight : m_measure.lineHeight); }
+    std::vector<std::string> WrapText(const Style& st, std::string_view text, float maxWidth, const TextMeasure& measure) const;
     NodeId HitNode(NodeId id, Vec2 p) const;
     Vec2 ContentSize(NodeId id, float availableWidth, const TextMeasure& measure);
     bool Matches(const Node& n, std::string_view selector) const;
@@ -216,6 +263,7 @@ private:
     void DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, float opacity) const;
     NodeId m_focused = kNoNode, m_pressed = kNoNode, m_clicked = kNoNode;
     TextMeasure m_measure;
+    std::function<const Font*(std::string_view, int, bool)> m_fontResolver;
     double m_time = 0, m_caretTime = 0;
 };
 
