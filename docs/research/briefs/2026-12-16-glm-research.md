@@ -105,7 +105,14 @@ Our renderer:
 - forward PBR with one colour target per pass;
 - depth is not readable yet.
 
-We also want stylised (anime / toon) skin options alongside realistic skin. Recommend one path for each.
+**Priority: anime / toon skin first** (characters like a VRoid-style doll). Cover:
+- ramp shading;
+- SDF face shadows;
+- rim light and soft "wrap" scattering colour at the terminator;
+- outline methods (inverted hull versus post edge);
+- how Genshin, Blue Protocol and Guilty Gear-style renderers fake subsurface warmth.
+
+Then give one realistic path for later.
 
 ## F. A standard library of kernel functions
 
@@ -122,6 +129,14 @@ What should a "gfx std lib" of reusable IR functions contain? Cover:
 
 Give the exact formulas and their numeric pitfalls (precision on mobile GPUs and WebGPU).
 
+Also cover:
+- small ML helpers for kernels: which activations and norms are worth having, int8 / fp16 weight packing, and
+  fused MLP patterns. We already have Linear and LayerNorm.
+- A game-side utility library that is not gameplay: save / load serialisers (versioned, binary + JSON, schema
+  evolution), timers and cooldowns, tweening, event queues, finite state machines, object pools, random utilities
+  (seeded, deterministic across platforms). Point to permissive reference implementations and the pitfalls each one
+  hits.
+
 ## G. Review: engine module organisation
 
 Look at how other engines and libraries organise their built-in effects and components into a standard library:
@@ -130,8 +145,15 @@ Look at how other engines and libraries organise their built-in effects and comp
 - The Forge (Apache-2.0);
 - Filament (Apache-2.0).
 
-Today, our effects such as Fog, Particles, Xpbd, Fluid, Nedo, RayTracing, Antialias and Crt sit flat in lib/gfx with
-module-specific glue in modules/render. Propose:
+We just reorganised lib/gfx into three parts:
+- the core: IR, compiler, emitters and backends;
+- `lib/`: a standard library (Math helpers, Nn layers, RayTracing);
+- `effects/`: Antialias, Crt, Fog, Particles, Xpbd, Fluid, Nedo.
+
+Renderers in modules/render compose these parts (see lib/gfx/README.md). Review that split and propose:
+- what should still move (e.g. should simulations be separate from visual effects?);
+- whether a "common shaders / post effects" folder of ready-made kernels (bloom, DOF, colour grading, outlines,
+  toon ramps, SSAO) belongs in effects/;
 - a directory and namespace layout (e.g. lib/gfx/std/… with macro::gfx::std or similar);
 - naming rules;
 - what is core versus optional;
