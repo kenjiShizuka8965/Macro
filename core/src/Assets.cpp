@@ -1,6 +1,16 @@
 #include "macro/core/Assets.hpp"
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <optional>
+
+#include "macro/core/Threading.hpp"
+#if MACRO_HAS_STD_THREADS
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
+#endif
 #include "macro/core/Log.hpp"
 
 namespace macro {
@@ -13,7 +23,140 @@ std::string Lower(std::string_view s) {
 }
 } // namespace
 
+// Background loading: one loader thread reads files (and runs IAssetLoader::Decode); PumpAsync finishes on the main
+// thread. Jobs carry everything they need, so entries can move (m_entries grows) while a job is in flight.
+#if MACRO_HAS_STD_THREADS
+struct AssetManager::Async {
+    struct Job { AssetId id; Uri uri; IAssetLoader* loader; std::optional<ByteBuffer> bytes; std::shared_ptr<void> decoded; bool tried = false; };
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::deque<Job> todo, done;
+    bool stop = false;
+    std::thread thread;
+    std::size_t inFlight = 0;
+};
+#else
+struct AssetManager::Async {}; // (no threads, e.g. the web build: LoadAsync loads at once)
+#endif
+
 AssetManager::AssetManager(VirtualFileSystem& vfs, Logger& logger) : m_vfs(vfs), m_logger(logger) {}
+
+AssetManager::~AssetManager() {
+#if MACRO_HAS_STD_THREADS
+    if (m_async) {
+        {
+            std::lock_guard lock(m_async->mutex);
+            m_async->stop = true;
+        }
+        m_async->wake.notify_all();
+        if (m_async->thread.joinable()) { m_async->thread.join(); }
+    }
+#endif
+}
+
+AssetId AssetManager::LoadAsyncErased(TypeId type, const Uri& uri) {
+    const std::string key = uri.ToString();
+    if (auto it = m_byUri.find(key); it != m_byUri.end()) {
+        Entry& existing = m_entries[it->second];
+        if (existing.type != type) { m_logger.Error("Assets", "'{}' requested as a different asset type", key); return kInvalidAsset; }
+        if (existing.object || existing.state == AssetState::Loading) { return it->second; }
+    }
+    IAssetLoader* loader = FindLoader(type);
+    if (!loader) { m_logger.Error("Assets", "No loader registered for '{}'", key); return kInvalidAsset; }
+    AssetId id;
+    if (auto it = m_byUri.find(key); it != m_byUri.end()) {
+        id = it->second;
+    } else {
+        Entry entry;
+        entry.uri = uri, entry.type = type;
+        id = static_cast<AssetId>(m_entries.size());
+        m_entries.push_back(std::move(entry));
+        m_byUri.emplace(key, id);
+    }
+    Entry& e = m_entries[id];
+#if !MACRO_HAS_STD_THREADS
+    LoadInto(e, *loader);
+    return id;
+#else
+    e.state = AssetState::Loading, e.object = loader->CreateFallback(uri), e.stamp = m_vfs.ModifiedStamp(uri);
+    if (!m_async) {
+        m_async = std::make_unique<Async>();
+        m_async->thread = std::thread([this] {
+            Async& a = *m_async;
+            for (;;) {
+                Async::Job job;
+                {
+                    std::unique_lock lock(a.mutex);
+                    a.wake.wait(lock, [&] { return a.stop || !a.todo.empty(); });
+                    if (a.stop) { return; }
+                    job = std::move(a.todo.front());
+                    a.todo.pop_front();
+                }
+                job.bytes = m_vfs.ReadBytes(job.uri);
+                if (job.bytes) { job.decoded = job.loader->Decode(*job.bytes, job.uri), job.tried = true; }
+                std::lock_guard lock(a.mutex);
+                a.done.push_back(std::move(job));
+            }
+        });
+    }
+    {
+        std::lock_guard lock(m_async->mutex);
+        m_async->todo.push_back({id, uri, loader, std::nullopt, nullptr, false});
+        ++m_async->inFlight;
+    }
+    m_async->wake.notify_one();
+    return id;
+#endif
+}
+
+AssetId AssetManager::LoadAsyncByExtension(std::string_view uri) {
+    const Uri u{uri};
+    const std::string path = u.ToString();
+    const std::size_t dot = path.find_last_of('.');
+    IAssetLoader* loader = dot == std::string::npos ? nullptr : FindLoaderByExtension(path.substr(dot + 1));
+    if (!loader) { m_logger.Warn("Assets", "No loader for '{}'", path); return kInvalidAsset; }
+    return LoadAsyncErased(loader->AssetType(), u);
+}
+
+std::size_t AssetManager::PumpAsync(double budgetMs) {
+#if !MACRO_HAS_STD_THREADS
+    (void)budgetMs;
+    return 0;
+#else
+    if (!m_async) { return 0; }
+    const auto start = std::chrono::steady_clock::now();
+    for (;;) {
+        Async::Job job;
+        {
+            std::lock_guard lock(m_async->mutex);
+            if (m_async->done.empty()) { break; }
+            job = std::move(m_async->done.front());
+            m_async->done.pop_front();
+            --m_async->inFlight;
+        }
+        if (job.id < m_entries.size() && m_entries[job.id].state == AssetState::Loading && FindLoader(m_entries[job.id].type) == job.loader) {
+            Entry& e = m_entries[job.id];
+            std::shared_ptr<void> object;
+            if (!job.bytes) {
+                m_logger.Warn("Assets", "Missing asset '{}' - using fallback", job.uri.ToString());
+                e.state = AssetState::Missing;
+            } else {
+                object = job.decoded ? job.loader->Finish(std::move(job.decoded), job.uri) : job.loader->Load(*job.bytes, job.uri);
+                if (object) { e.object = std::move(object), e.state = AssetState::Loaded; }
+                else { m_logger.Error("Assets", "Failed to decode '{}' - using fallback", job.uri.ToString()), e.state = AssetState::Failed; }
+            }
+        }
+        if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() > budgetMs) { break; }
+    }
+    std::lock_guard lock(m_async->mutex);
+    return m_async->inFlight;
+#endif
+}
+
+void AssetManager::Release(AssetId id) {
+    if (id == kInvalidAsset || id >= m_entries.size()) { return; }
+    m_entries[id].object.reset(), m_entries[id].state = AssetState::Unloaded;
+}
 
 void AssetManager::RegisterLoader(std::unique_ptr<IAssetLoader> loader) {
     if (!loader) { return; }

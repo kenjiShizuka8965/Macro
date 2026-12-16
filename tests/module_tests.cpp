@@ -1,5 +1,6 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
 #include "macro/net/Replication.hpp"
+#include "macro/core/SceneManager.hpp"
 #include "macro/core/audio/Acoustics.hpp"
 #include "macro/core/ThreadBudget.hpp"
 #include <chrono>
@@ -8,6 +9,7 @@
 #include <cstdlib>
 #include "macro/core/Format.hpp"
 #include <cmath>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include "macro/core/Components.hpp"
@@ -466,6 +468,60 @@ static void TestAssetFallback() {
     CHECK(assets.Get(ok) == nullptr);
     assets.RegisterLoader(std::make_unique<BlobLoader>());
     CHECK(assets.Load<Blob>("mem://ok.blob") == ok && assets.Get(ok) && assets.Get(ok)->value == 11);
+}
+
+/// Background loading, scenes and streaming cells (AssetManager::LoadAsync, SceneManager, StreamingGrid).
+static void TestAsyncScenes() {
+    Engine engine(HeadlessConfig());
+    engine.Context().log->SetMinimumLevel(LogLevel::Fatal);
+    CHECK(engine.Initialize());
+    struct Blob { int value = 0; bool fallback = false; };
+    struct BlobLoader final : IAssetLoader {
+        std::atomic<int>* decodes;
+        explicit BlobLoader(std::atomic<int>* d) : decodes(d) {}
+        TypeId AssetType() const override { return TypeIdOf<Blob>(); }
+        std::string_view DebugName() const override { return "BlobLoader"; }
+        std::vector<std::string> Extensions() const override { return {"blob"}; }
+        std::shared_ptr<void> Load(const ByteBuffer& bytes, const Uri&) override { return std::make_shared<Blob>(Blob{int(bytes.size()), false}); }
+        std::shared_ptr<void> Decode(const ByteBuffer& bytes, const Uri&) override { ++*decodes; return std::make_shared<Blob>(Blob{int(bytes.size()) * 10, false}); }
+        std::shared_ptr<void> CreateFallback(const Uri&) override { return std::make_shared<Blob>(Blob{-1, true}); }
+    };
+    std::atomic<int> decodes{0};
+    AssetManager& assets = *engine.Context().assets;
+    assets.RegisterLoader(std::make_unique<BlobLoader>(&decodes));
+    for (const char* f : {"mem://a.blob", "mem://b.blob", "mem://c.blob", "mem://cell0.blob", "mem://cell1.blob", "mem://shared.blob"}) { engine.Context().files->WriteText(Uri(f), "xyz"); }
+    auto pump = [&](auto&& done) {
+        for (int i = 0; i < 2000 && !done(); ++i) { assets.PumpAsync(5.0), std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+    };
+    const auto a = assets.LoadAsync<Blob>("mem://a.blob");
+    CHECK(assets.Get(a) && (assets.State(a.id) == AssetState::Loading || assets.State(a.id) == AssetState::Loaded));
+    pump([&] { return assets.State(a.id) != AssetState::Loading; });
+    CHECK(assets.State(a.id) == AssetState::Loaded && assets.Get(a)->value == 30 && decodes >= 1); // Decode ran (x10), not Load
+    // Scenes: menu -> level (preload, swap, release what only the menu used).
+    SceneManager scenes(assets);
+    int entered = 0, exited = 0;
+    scenes.Register({"menu", {"mem://b.blob"}, [&] { ++entered; }, [&] { ++exited; }});
+    scenes.Register({"level", {"mem://c.blob", "mem://a.blob"}, [&] { ++entered; }, {}});
+    CHECK(scenes.Request("menu"));
+    pump([&] { scenes.Update(); return scenes.Current() == "menu"; });
+    CHECK(scenes.Current() == "menu" && entered == 1);
+    const AssetId b = assets.LoadAsyncByExtension("mem://b.blob");
+    CHECK(scenes.Request("level"));
+    pump([&] { scenes.Update(); return scenes.Current() == "level"; });
+    CHECK(scenes.Current() == "level" && entered == 2 && exited == 1 && assets.State(b) == AssetState::Unloaded);
+    // Streaming: cells 10 m wide; load within 15 m, unload beyond 25 m; a shared asset survives until both cells go.
+    StreamingGrid grid(assets, 10.0f, 15.0f, 25.0f);
+    int live = 0;
+    grid.SetCell(0, 0, {{"mem://cell0.blob", "mem://shared.blob"}, [&] { ++live; }, [&] { --live; }});
+    grid.SetCell(3, 0, {{"mem://cell1.blob", "mem://shared.blob"}, [&] { ++live; }, [&] { --live; }});
+    pump([&] { grid.Update({5, 0, 5}); return grid.Live(0, 0); });
+    CHECK(grid.Live(0, 0) && !grid.Live(3, 0) && live == 1);
+    pump([&] { grid.Update({20, 0, 5}); return grid.Live(3, 0); }); // both within reach of x = 20 (cell 0 at 15 m, cell 3 at 15 m)
+    CHECK(grid.Live(0, 0) && grid.Live(3, 0) && live == 2);
+    grid.Update({40, 0, 5}); // cell 0 is 35 m away now: unloaded; the shared asset stays for cell 3
+    const AssetId shared = assets.LoadAsyncByExtension("mem://shared.blob");
+    CHECK(!grid.Live(0, 0) && grid.Live(3, 0) && live == 1 && assets.State(shared) == AssetState::Loaded);
+    std::printf("async scenes: %d background decodes, %zu live cells\n", decodes.load(), grid.LiveCells());
 }
 
 /// A module that fails to initialise must not leave the modules before it running.
@@ -1477,6 +1533,7 @@ int main() {
     TestPhysicsEvents();
     TestCollisionExitAndDestruction();
     TestAssetFallback();
+    TestAsyncScenes();
     TestFontBake();
     TestPartialInitialisation();
     std::printf(g_failures ? "%d module test(s) FAILED\n" : "all module tests passed\n", g_failures);
