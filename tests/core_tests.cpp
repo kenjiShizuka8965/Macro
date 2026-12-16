@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdio>
 #include "macro/core/Bvh.hpp"
+#include "macro/core/EntityIndex.hpp"
 #include "macro/core/anim/AnimGraph.hpp"
 #include "macro/core/anim/AnimGraphFile.hpp"
 #include "macro/core/Cpu.hpp"
@@ -569,6 +570,42 @@ static void TestTextEdit() {
 }
 
 /// Bvh queries against brute force: random boxes, frustum / box / ray, after a build and after a refit.
+/// EntityIndex: add / move / remove against brute force on 500 random boxes, nearest, sphere, ray.
+void TestEntityIndex() {
+    EntityIndex index;
+    std::vector<Aabb> boxes(500);
+    std::uint32_t seed = 7;
+    auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1u << 24); };
+    auto randomBox = [&] { const Vec3 c{rnd() * 100, rnd() * 10, rnd() * 100}; return Aabb{c - Vec3{0.5f, 0.5f, 0.5f}, c + Vec3{0.5f, 0.5f, 0.5f}}; };
+    for (std::uint32_t i = 0; i < 500; ++i) { boxes[i] = randomBox(), index.Set(Entity{i, 1}, boxes[i]); }
+    bool ok = true;
+    for (int round = 0; round < 50; ++round) {
+        for (int k = 0; k < 20; ++k) { const std::uint32_t i = std::uint32_t(rnd() * 499); boxes[i] = randomBox(), index.Set(Entity{i, 1}, boxes[i]); } // movers
+        if (round % 10 == 9) { const std::uint32_t i = std::uint32_t(rnd() * 499); index.Remove(Entity{i, 1}), boxes[i] = Aabb{}; }
+        const Vec3 c{rnd() * 100, 5, rnd() * 100};
+        const Aabb q{c - Vec3{8, 8, 8}, c + Vec3{8, 8, 8}};
+        std::size_t got = 0, want = 0;
+        index.Query(q, [&](Entity) { ++got; });
+        for (const Aabb& b : boxes) { want += Bvh::Overlaps(b, q); }
+        ok = ok && got == want;
+        Entity near = index.Nearest(c, 20);
+        float best = 1e30f;
+        std::uint32_t bestI = ~0u;
+        for (std::uint32_t i = 0; i < 500; ++i) {
+            if (boxes[i].Empty()) { continue; }
+            const float d = EntityIndex::DistanceSquared(boxes[i], c);
+            if (d < best) { best = d, bestI = i; }
+        }
+        ok = ok && (best > 400 ? !near.IsValid() : (near.index == bestI || std::fabs(EntityIndex::DistanceSquared(boxes[near.index], c) - best) < 1e-4f));
+    }
+    std::size_t hits = 0;
+    index.Raycast({-1, 5, 50}, {1, 0, 0}, 200, [&](Entity, float) { ++hits; });
+    std::printf("entity index: %zu entities, queries match brute force %d, ray hits %zu\n", index.Size(), ok, hits);
+    std::size_t live = 0;
+    for (const Aabb& b : boxes) { live += !b.Empty(); }
+    CHECK(ok && index.Size() == live);
+}
+
 void TestBvh() {
     std::uint32_t seed = 12345;
     auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / float(1u << 24); };
@@ -1294,6 +1331,7 @@ int main() {
     TestDsp();
     TestSplats();
     TestBvh();
+    TestEntityIndex();
     TestProfiler();
     TestTextEdit();
     TestSubtitles();

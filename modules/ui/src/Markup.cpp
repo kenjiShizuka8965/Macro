@@ -312,4 +312,42 @@ void BuildSettingsScreen(Document& doc, const Settings& settings, const std::vec
     translate(back, "settings-back");
 }
 
+const char* const kDefaultLoadingCss = R"css(
+.loading { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 100; background: #0b0d12; justify-content: center; align-items: center; gap: 28px; }
+.loading-title { font-size: 56px; color: #e8ecf4; letter-spacing: 2px; }
+.loading-track { width: 60%; height: 14px; background: rgba(255, 255, 255, 0.12); border-radius: 7px; overflow: hidden; align-items: start; }
+.loading-fill { height: 14px; width: 0%; background: linear-gradient(to right, #3b82f6, #22d3ee); border-radius: 7px; }
+.loading-text { font-size: 26px; color: #8a93a6; }
+)css";
+
+LoadingScreen BuildLoadingScreen(Document& doc, std::string_view title, NodeId parent) {
+    LoadingScreen s;
+    s.root = doc.Add(parent, "div");
+    doc[s.root].classes = {"loading"};
+    const NodeId t = doc.Add(s.root, "div", std::string(title));
+    doc[t].classes = {"loading-title"};
+    const NodeId track = doc.Add(s.root, "div");
+    doc[track].classes = {"loading-track"};
+    s.fill = doc.Add(track, "div");
+    doc[s.fill].classes = {"loading-fill"};
+    s.text = doc.Add(s.root, "div");
+    doc[s.text].classes = {"loading-text"};
+    return s;
+}
+
+void SetLoadingProgress(Document& doc, const LoadingScreen& s, float progress, std::string_view text) {
+    if (s.root == kNoNode) { return; }
+    progress = std::clamp(progress, 0.0f, 1.0f);
+    // the bar never moves backwards (a new batch of assets would otherwise make it jump back)
+    float shown = 0;
+    if (const std::size_t at = doc[s.fill].inlineStyle.find("width:"); at != std::string::npos) { shown = std::strtof(doc[s.fill].inlineStyle.c_str() + at + 6, nullptr) / 100; }
+    doc[s.fill].inlineStyle = "width: " + std::to_string(std::max(shown, progress) * 100) + "%";
+    doc[s.text].text = std::string(text);
+    doc[s.root].inlineStyle.clear(); // visible
+}
+
+void HideLoadingScreen(Document& doc, const LoadingScreen& s) {
+    if (s.root != kNoNode) { doc[s.root].inlineStyle = "display: none"; }
+}
+
 } // namespace macro::ui

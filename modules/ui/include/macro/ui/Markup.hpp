@@ -53,4 +53,16 @@ void BuildControlsScreen(Document& doc, const IInput& input, const std::vector<s
 /// browser ignores unknown ones), sorted. UiScreens logs them once per page.
 std::vector<std::string> TakeUnsupportedCss();
 
+/// A loading screen over everything (z-index 100): title, a progress bar that never moves backwards and a line of
+/// text (a tip, or what is loading). Classes .loading, .loading-title, .loading-track,
+/// .loading-fill, .loading-text, styled by kDefaultLoadingCss (add it, or your own, with AddStyleSheet).
+///     const LoadingScreen screen = BuildLoadingScreen(doc, "Loading track");
+///     SetLoadingProgress(doc, screen, scenes.Progress(), "Tip: brake before the corner");
+///     if (!scenes.Loading()) { HideLoadingScreen(doc, screen); }
+struct LoadingScreen { NodeId root = kNoNode, fill = kNoNode, text = kNoNode; };
+LoadingScreen BuildLoadingScreen(Document& doc, std::string_view title, NodeId parent = 0);
+void SetLoadingProgress(Document& doc, const LoadingScreen& screen, float progress, std::string_view text = {});
+void HideLoadingScreen(Document& doc, const LoadingScreen& screen); ///< (display: none; show again with SetLoadingProgress)
+extern const char* const kDefaultLoadingCss;
+
 } // namespace macro::ui

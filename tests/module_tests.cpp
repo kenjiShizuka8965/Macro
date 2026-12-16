@@ -952,6 +952,21 @@ static void TestCssGridMotion() {
         std::printf("css motion: opacity mid %.2f end %.2f, pulse %.2f / tx %.2f\n", mid, d[t].style.opacity, d[p].style.background.r, d[p].style.translate.x);
         CHECK(near(mid, 0.5f) && near(d[t].style.opacity, 0));
         CHECK(d[p].style.background.r > 0.95f && near(d[p].style.translate.x, 10)); // 2 s in: the "to" end, turning back
+    {   // loading screen: covers the viewport, bar width follows progress and never goes back
+        Document l;
+        l.AddStyleSheet(kDefaultLoadingCss);
+        const LoadingScreen screen = BuildLoadingScreen(l, "Loading");
+        SetLoadingProgress(l, screen, 0.5f, "tip");
+        l.Layout({1000, 500});
+        const Rect root = l[screen.root].box, fill = l[screen.fill].box, track = l[l[screen.fill].parent].box;
+        CHECK(near(root.max.x - root.min.x, 1000) && near(root.max.y - root.min.y, 500) && near(fill.max.x - fill.min.x, (track.max.x - track.min.x) * 0.5f));
+        SetLoadingProgress(l, screen, 0.25f);
+        l.Layout({1000, 500});
+        CHECK(near(l[screen.fill].box.max.x - l[screen.fill].box.min.x, (track.max.x - track.min.x) * 0.5f) && l[screen.text].text.empty());
+        HideLoadingScreen(l, screen);
+        l.Layout({1000, 500});
+        CHECK(l.HitTest({500, 250}) != screen.root);
+    }
         d.SetTime(13), d.Layout({800, 600});
         CHECK(near(d[p].style.background.r, 0.5f) && near(d[p].style.translate.x, 5));
     }
