@@ -340,6 +340,7 @@ struct FrameStats {
     bool compiled = false;   ///< false: the plan was replayed from the cache
     bool skipped = false;    ///< nothing changed: the previous output was kept
     std::uint32_t recordedNodes = 0, executedKernels = 0, fusedAway = 0, deadRemoved = 0;
+    std::uint32_t provenAccesses = 0; ///< storage loads / stores the range analysis proved in range (no bounds check)
     std::uint32_t transientImages = 0, transientBuffers = 0; ///< images vs. memory buffers after aliasing
     std::uint32_t texturesUploaded = 0; ///< Texture pixels sent to the GPU this frame (0 in a steady state)
     double compileMs = 0.0, executeMs = 0.0;

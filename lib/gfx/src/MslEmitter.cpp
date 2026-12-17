@@ -106,6 +106,7 @@ std::string MemoryOp(const Node& n, std::uint32_t id, std::size_t images, std::s
     static const char* kXyzw = "xyzw";
     s += "    const uint " + t + "i = as_type<uint>(" + V(n.a) + ".x); const uint " + t + "w = uint(w" + k + ");\n";
     const auto ok = [&](std::uint32_t c) {
+        if (n.base != kNone) { return std::string("true"); } // proven in range (RangeAnalysis.cpp): no check
         return "(" + t + "i < " + t + "w" + (c ? " && " + std::to_string(c) + "u < " + t + "w - " + t + "i" : std::string()) + ")";
     };
     const auto addr = [&](std::uint32_t c) { return "(" + ok(c) + " ? o" + k + " + " + t + "i + " + std::to_string(c) + "u : 0u)"; };

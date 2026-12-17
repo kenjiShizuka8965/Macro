@@ -664,7 +664,7 @@ private:
         const std::uint32_t offset = m_inOffset[e], words = m_inW[e];
         const std::uint32_t idx = m.Inst(OpBitcast, tUint, {X(m_values[n.a], 0)});
         const std::uint32_t room = m.Inst(OpISub, tUint, {words, idx}); // words - idx (wraps when idx >= words: checked first)
-        const bool checked = StorageBoundsChecks();
+        const bool checked = StorageBoundsChecks() && n.base == kNone; // (base 0: the range analysis proved it in range)
         const std::uint32_t inside = checked ? m.Inst(OpULessThan, tBool, {idx, words}) : m.Inst(OpULessThan, tBool, {U(0), U(1)});
         auto inRange = [&](std::uint32_t k) { return k == 0 || !checked ? inside : m.Inst(OpLogicalAnd, tBool, {inside, m.Inst(OpULessThan, tBool, {U(k), room})}); };
         auto address = [&](std::uint32_t k, std::uint32_t ok) {

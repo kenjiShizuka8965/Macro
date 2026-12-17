@@ -96,6 +96,9 @@ class KernelGraph {
 public:
     std::uint32_t Add(const Node& n);
     const std::vector<Node>& Nodes() const noexcept { return m_nodes.get(); }
+    /// Marks a BufLoad / BufStore / BufAtomic as proven in range (`base` = 0; emitters then skip its bounds check),
+    /// or not (`base` = kNone). Part of Hash(), so programs are compiled per proof. (The frame compiler's range analysis.)
+    void SetInRange(std::uint32_t node, bool inRange);
     /// Which kinds of ops the graph has (bits: 1 loops, 2 storage buffer ops, 4 stores / atomics), cached like Hash().
     std::uint32_t OpKinds() const;
     std::uint32_t root = kNone;

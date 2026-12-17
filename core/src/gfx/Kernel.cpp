@@ -401,6 +401,14 @@ void KernelGraph::RebuildIndex() {
     }
 }
 
+void KernelGraph::SetInRange(std::uint32_t node, bool inRange) {
+    if (node >= m_nodes.size()) { return; }
+    const std::uint32_t want = inRange ? 0u : kNone;
+    if (m_nodes[node].base == want) { return; }
+    m_nodes.mut()[node].base = want;
+    m_nodesHashed = ~std::size_t(0); // (the cached node hash is stale)
+}
+
 std::uint64_t KernelGraph::Hash() const {
     std::uint64_t h = Mix64(0x84222325cbf29ce4ull, (std::uint64_t(root) << 8) | inputCount);
     for (std::uint32_t o : outputs) { h = Mix64(h, 0x6f7574ull ^ (std::uint64_t(o) << 24)); }

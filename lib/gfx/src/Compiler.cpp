@@ -381,6 +381,13 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
         if (produces && !lastReader.contains(s.node) && options.aliasing && s.kind != StepKind::Texture && s.kind != StepKind::Storage &&
             plan.historyOf[s.output].empty()) { freeSlots.push_back(s.output); }
     }
+    for (Step& s : plan.steps) { // range analysis: drop the bounds checks it can prove (storage sizes are part of the shape)
+        if ((s.kind == StepKind::Compute || s.kind == StepKind::Kernel) && s.storage > 0 && s.storage <= s.inputs.size()) {
+            std::vector<std::uint32_t> words;
+            for (std::uint32_t i = 0; i < s.storage; ++i) { words.push_back(plan.buffers[s.inputs[s.inputs.size() - s.storage + i]].width); }
+            plan.stats.provenAccesses += ProveStorageAccesses(s.kernel, words, s.desc.width, s.desc.height);
+        }
+    }
     for (Step& s : plan.steps) { // the parameter blocks' uniform slots: per graph, not per frame
         if (!s.kernel.Nodes().empty()) { s.uniformTable = KernelUniformTable(s.kernel), s.uniformTableReady = true; }
     }

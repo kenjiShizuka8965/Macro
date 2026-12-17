@@ -1,6 +1,7 @@
 #pragma once
 // Internal: the compiled form of a frame (layer 2's output, layer 3's input).
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 #include "macro/gfx/Frame.hpp"
@@ -46,6 +47,9 @@ std::uint64_t FrameShape(const FrameBuilder& frame);
 /// Hash of everything, data included (for skipping unchanged frames).
 std::uint64_t FrameContent(const FrameBuilder& frame, std::uint64_t shape);
 Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options);
+/// Range analysis (RangeAnalysis.cpp): marks the storage accesses of a kernel / compute step that provably stay inside
+/// their buffers (`words` per storage index; width x height the step's size). Returns how many it proved.
+std::uint32_t ProveStorageAccesses(KernelGraph& graph, std::span<const std::uint32_t> words, std::uint32_t width, std::uint32_t height);
 std::string GenerateSlang(const Step& kernelStep, const std::vector<ImageDesc>& inputDescs);
 
 } // namespace macro::gfx
