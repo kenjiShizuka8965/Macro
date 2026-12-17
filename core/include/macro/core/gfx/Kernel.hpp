@@ -254,6 +254,9 @@ struct LoopInfo {
 };
 constexpr int kMaxLoopCount = 4096, kMaxLoops = 64, kMaxLoopDepth = 8;
 LoopInfo AnalyseLoops(const KernelGraph& graph);
+/// True when LoopStart `start` (or a loop inside it) writes workgroup memory (KernelContext::kShared): only such loops
+/// need a barrier every iteration (a loop that only reads shared memory needs none).
+bool LoopWritesShared(const KernelGraph& graph, const LoopInfo& loops, std::uint32_t start);
 /// Live nodes in an order every backend can emit: dependencies first; each loop's nodes between Open and Close
 /// steps, placed where its LoopEnd is (so loop-invariant values made in the body come before the loop).
 struct EmitStep {

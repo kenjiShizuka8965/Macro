@@ -27,17 +27,19 @@ std::string V(std::uint32_t id) { return "v" + std::to_string(id); }
 
 /// Workgroup memory of the kernel being emitted (KernelContext::Shared): size and what happened since the last barrier
 /// (1 read, 2 written). (Static: kernels are emitted one at a time.)
-struct SharedState { std::uint32_t words = 0, pending = 0; } g_shared;
+struct SharedState { std::uint32_t words = 0, pending = 0; const KernelGraph* graph = nullptr; } g_shared;
 constexpr const char* kBarrier = "    workgroupBarrier();\n";
 
 /// The text around a loop body (KernelContext::Loop): "acc<S>" carries the value, "i<S>" counts.
 std::string LoopText(const std::vector<Node>& nodes, const LoopInfo& loops, const EmitStep& step) {
     const std::string id = std::to_string(step.id);
     const Node& end = nodes[loops.end[step.id]];
-    const bool barriers = g_shared.words > 0 && end.d == kNone; // (fixed loops only)
+    const bool barriers = g_shared.words > 0 && end.d == kNone && g_shared.graph && LoopWritesShared(*g_shared.graph, loops, step.id); // (fixed loops only)
     if (step.kind == EmitStep::Open) {
-        if (barriers) { g_shared.pending = 0; }
-        return "    var acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (var i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n" +
+        const std::string before = g_shared.words > 0 && g_shared.pending ? kBarrier : ""; // (once, before the loop)
+        if (g_shared.words > 0) { g_shared.pending = 0; }
+        (void)barriers;
+        return before + "    var acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (var i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n" +
                (barriers ? kBarrier : "");
     }
     const std::string keep = end.d == kNone ? std::string() : "    if (!(" + V(end.d) + ".x > 0" + std::string(".0") + ")) { break; }\n"; // LoopWhile
@@ -472,7 +474,7 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
 } // namespace
 
 std::string EmitKernelWgsl(const KernelGraph& graph, std::span<const Format> inputs, Format output, std::size_t storage, bool compute) {
-    g_shared = {compute ? graph.sharedWords : 0u, 0u};
+    g_shared = {compute ? graph.sharedWords : 0u, 0u, &graph};
     return Emit(graph, inputs, output, false, 0, nullptr, false, storage, compute);
 }
 std::string EmitRasterWgsl(const KernelGraph& program, std::span<const Format> textures, std::uint32_t varyings, const KernelGraph* vertexProgram, bool mesh,

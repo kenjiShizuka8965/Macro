@@ -365,6 +365,7 @@ public:
                 Blocks& b = blocks[s];
                 b.header = m.Id(), b.cont = m.Id(), b.merge = m.Id();
                 const std::uint32_t check = m.Id(), body = m.Id();
+                if (m_shared && m_sharedPending) { Barrier(); } // (before the loop, once - not inside it every iteration)
                 Emit(m.code, OpStore, {m_accVar[s], m_values[start.a]});
                 Emit(m.code, OpStore, {m_counterVar[s], U(0)});
                 Emit(m.code, OpBranch, {b.header});
@@ -375,11 +376,11 @@ public:
                 const std::uint32_t more = m.Inst(OpULessThan, tBool, {m.Inst(OpLoad, tUint, {m_counterVar[s]}), U(std::uint32_t(start.dx))});
                 Emit(m.code, OpBranchConditional, {more, body, b.merge});
                 Emit(m.code, OpLabel, {body});
-                if (m_shared && nodes[m_loops.end[s]].d == kNone) { Barrier(); } // (each iteration: the last one's writes)
+                if (m_shared && nodes[m_loops.end[s]].d == kNone && LoopWritesShared(m_graph, m_loops, s)) { Barrier(); } // (each iteration: the last one's writes)
             } else if (st.kind == EmitStep::Close) {
                 const Blocks& b = blocks[s];
                 const Node& end = nodes[m_loops.end[s]];
-                if (m_shared && end.d == kNone && m_sharedPending) { Barrier(); }
+                if (m_shared && end.d == kNone && m_sharedPending && LoopWritesShared(m_graph, m_loops, s)) { Barrier(); }
                 Emit(m.code, OpStore, {m_accVar[s], m_values[end.b]});
                 if (end.d != kNone) { // LoopWhile: break to the merge block where keep-going <= 0
                     const std::uint32_t keep = m.Inst(OpFOrdGreaterThan, tBool, {X(m_values[end.d], 0), F(0.0f)});

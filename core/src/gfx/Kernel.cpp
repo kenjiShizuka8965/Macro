@@ -442,6 +442,18 @@ std::uint32_t KernelGraph::Cost() const {
     return std::uint32_t(std::min<std::uint64_t>(c, 0xffffffffu));
 }
 
+bool LoopWritesShared(const KernelGraph& graph, const LoopInfo& loops, std::uint32_t start) {
+    const auto& nodes = graph.Nodes();
+    for (std::uint32_t i = 0; i < nodes.size() && i < loops.inner.size(); ++i) {
+        const Node& n = nodes[i];
+        if ((n.op != Op::BufStore && n.op != Op::BufAtomic) || n.input != std::uint8_t(KernelContext::kShared)) { continue; }
+        for (std::uint32_t l = loops.inner[i], guard = 0; l != kNone && l < loops.inner.size() && guard < 64; l = loops.inner[l], ++guard) {
+            if (l == start) { return true; }
+        }
+    }
+    return false;
+}
+
 LoopInfo AnalyseLoops(const KernelGraph& graph) {
     const auto& nodes = graph.Nodes();
     const std::uint32_t count = std::uint32_t(nodes.size());
