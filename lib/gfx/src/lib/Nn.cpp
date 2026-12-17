@@ -116,10 +116,12 @@ void DenseTiled(FrameBuilder& f, const std::string& name, std::uint32_t rows, st
     });
 }
 
-void DenseMatrix(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
-                 std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add) {
-    std::uint32_t kc = 0; // input chunk: the largest multiple of 8 up to 96 that divides the inputs
-    for (std::uint32_t c = 96; c >= 8; c -= 8) { if (layer.inputs % c == 0) { kc = c; break; } }
+namespace {
+void DenseMatrixImpl(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
+                     std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add, bool half) {
+    std::uint32_t kc = 0; // input chunk: the largest multiple of 8 (16 with half inputs: the matrix units' K) up to 96 that divides the inputs
+    for (std::uint32_t c = 96; c >= 8; c -= 8) { if (layer.inputs % c == 0 && (!half || c % 16 == 0)) { kc = c; break; } }
+    if (half && kc == 0) { for (std::uint32_t c = 96; c >= 8; c -= 8) { if (layer.inputs % c == 0) { kc = c; break; } } }
     if (kc == 0 || layer.outputs % 16 != 0 || rows == 0) { Dense(f, name, rows, buffers, inBase, inStride, outBase, outStride, layer, add); return; }
     const std::uint32_t rowTiles = (rows + 15) / 16, outTiles = layer.outputs / 16, ow = layer.outputs, A = 0, B = kc * 16, C = 2 * kc * 16;
     f.Compute(name, rowTiles * outTiles * 64, 1, {}, buffers, [&](KernelContext& k) {
@@ -141,13 +143,23 @@ void DenseMatrix(FrameBuilder& f, const std::string& name, std::uint32_t rows, s
                 k.Store(sh, IAdd(Bits(B), IAdd(IMul(bk, Bits(16u)), bn)),
                         k.Load(0, IAdd(Bits(layer.weights), IAdd(IMul(IAdd(Bits(c * kc), bk), Bits(ow)), IAdd(IMul(outTile, Bits(16u)), bn)))));
             }
-            k.MatMulAcc(A, B, C, kc);
+            k.MatMulAcc(A, B, C, kc, half);
         }
         const Expr at = IAdd(Bits(outBase), IAdd(IMul(row, Bits(outStride)), o));
         Expr value = Activate(k.Load(sh, cAt), layer.activation);
         if (add) { value = value + k.Load(2, at); }
         return k.Store(2, Select(Less(ToFloat(row), Expr(float(rows))), at, Bits(0xFFFFFFF0u)), value);
     });
+}
+} // namespace
+
+void DenseMatrix(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
+                 std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add) {
+    DenseMatrixImpl(f, name, rows, buffers, inBase, inStride, outBase, outStride, layer, add, false);
+}
+void DenseMatrixHalf(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
+                     std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add) {
+    DenseMatrixImpl(f, name, rows, buffers, inBase, inStride, outBase, outStride, layer, add, true);
 }
 
 void LayerNorm(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::uint32_t width, std::span<const StorageBuffer> buffers, std::uint32_t gamma,

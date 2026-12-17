@@ -11,7 +11,9 @@
 
 namespace macro::gfx {
 
-namespace { bool g_boundsChecks = true; }
+namespace { bool g_boundsChecks = true, g_matrixF16 = false; }
+void SetCooperativeMatrixF16(bool on) noexcept { g_matrixF16 = on; }
+bool CooperativeMatrixF16() noexcept { return g_matrixF16; }
 void SetStorageBoundsChecksForBench(bool on) noexcept { g_boundsChecks = on; }
 bool StorageBoundsChecks() noexcept { return g_boundsChecks; }
 
@@ -24,7 +26,7 @@ enum : std::uint16_t {
     OpTypeRuntimeArray = 29, OpTypeStruct = 30, OpTypePointer = 32, OpTypeFunction = 33, OpConstant = 43,
     OpConstantComposite = 44, OpFunction = 54, OpFunctionEnd = 56, OpVariable = 59, OpLoad = 61, OpStore = 62,
     OpAccessChain = 65, OpDecorate = 71, OpMemberDecorate = 72, OpVectorShuffle = 79, OpCompositeConstruct = 80,
-    OpCompositeExtract = 81, OpConvertFToS = 110, OpConvertSToF = 111, OpConvertUToF = 112, OpBitcast = 124,
+    OpCompositeExtract = 81, OpConvertFToS = 110, OpConvertSToF = 111, OpConvertUToF = 112, OpFConvert = 115, OpBitcast = 124,
     OpFNegate = 127, OpIAdd = 128, OpFAdd = 129, OpFSub = 131, OpIMul = 132, OpFMul = 133, OpFDiv = 136,
     OpDot = 148, OpLogicalAnd = 167, OpSelect = 169, OpULessThan = 176, OpFOrdLessThan = 184,
     OpFOrdGreaterThan = 186, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249, OpBranchConditional = 250,
@@ -129,6 +131,17 @@ public:
         Module& m = m_m;
         m_uniformTable = KernelUniformTable(m_graph); // the parameter block's uniform slots (HeapLayout.hpp)
         Emit(m.capabilities, OpCapability, {CapShader});
+        if (g_matrixF16 && m_graph.sharedWords > 0 && !m_vertex && !m_fragment) { // MatMulAcc on matrix units (half inputs, K % 16 == 0)
+            for (const Node& n : m_graph.Nodes()) {
+                if (n.op == Op::MatMulAcc && n.dy == 1 && n.dx % 16 == 0) { m_coopK = std::max<std::uint32_t>(m_coopK, std::uint32_t(n.dx)); }
+            }
+        }
+        if (m_coopK > 0) {
+            Emit(m.capabilities, OpCapability, {9 /* Float16 */});
+            Emit(m.capabilities, OpCapability, {61 /* GroupNonUniform */});
+            Emit(m.capabilities, OpCapability, {6022 /* CooperativeMatrixKHR */});
+            EmitString(m.extImports, 10 /* OpExtension */, {}, "SPV_KHR_cooperative_matrix");
+        }
         m_glsl = m.Id();
         EmitString(m.extImports, OpExtInstImport, {m_glsl}, "GLSL.std.450");
         Emit(m.memoryModel, OpMemoryModel, {AddressingLogical, MemoryGlsl450});
@@ -181,6 +194,12 @@ public:
             m_gid = m.Id();
             Emit(m.globals, OpVariable, {tPtrInUvec3, m_gid, ScInput});
             interface.push_back(m_gid);
+            if (m_coopK > 0) { // SubgroupId: the first subgroup of the group drives the matrix units
+                m_subgroupId = m.Id();
+                Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {ScInput, tUint}), m_subgroupId, ScInput});
+                Emit(m.annotations, OpDecorate, {m_subgroupId, DecBuiltIn, 40 /* SubgroupId */});
+                interface.push_back(m_subgroupId);
+            }
         } else {
             const std::uint32_t tPtrInVec4 = m.Global(OpTypePointer, {ScInput, tVec4});
             const std::uint32_t tPtrOutVec4 = m.Global(OpTypePointer, {ScOutput, tVec4});
@@ -212,6 +231,16 @@ public:
             m_tPtrShared = m.Global(OpTypePointer, {kScWorkgroup, tUint});
             m_shared = m.Id();
             Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {kScWorkgroup, tShared}), m_shared, kScWorkgroup});
+        }
+        if (m_coopK > 0) { // matrix staging: A and B as halves (16 K + K 16), C as floats (256)
+            m_tHalf = m.Global(OpTypeFloat, {16});
+            m_tPtrHalfW = m.Global(OpTypePointer, {kScWorkgroup, m_tHalf});
+            m_tPtrFloatW = m.Global(OpTypePointer, {kScWorkgroup, tFloat});
+            m_halfStage = m.Id(), m_floatStage = m.Id();
+            Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {kScWorkgroup, m.Global(OpTypeArray, {m_tHalf, U(32 * m_coopK)})}), m_halfStage, kScWorkgroup});
+            Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {kScWorkgroup, m.Global(OpTypeArray, {tFloat, U(256)})}), m_floatStage, kScWorkgroup});
+            auto matrix = [&](std::uint32_t component, std::uint32_t use) { return m.Global(4456 /* OpTypeCooperativeMatrixKHR */, {component, U(3), U(16), U(16), U(use)}); };
+            m_tMatA = matrix(m_tHalf, 0), m_tMatB = matrix(m_tHalf, 1), m_tMatC = matrix(tFloat, 2);
         }
         const std::uint32_t tRoot = m.Id();
         Emit(m.globals, OpTypeStruct, {tRoot, tUint});
@@ -656,7 +685,7 @@ private:
             case Op::LoopEnd: return m.Inst(OpLoad, tVec4, {m_accVar[n.a]});
             case Op::Then: return v(n.a);
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: return Memory(n);
-            case Op::MatMulAcc: return m_shared ? SharedMatMul(n) : F4(0, 0, 0, 0);
+            case Op::MatMulAcc: return !m_shared ? F4(0, 0, 0, 0) : m_coopK > 0 && n.dy == 1 && n.dx % 16 == 0 ? CoopMatMul(n) : SharedMatMul(n);
             case Op::PackHalf2: {
                 const std::uint32_t v2 = m.Inst(OpCompositeConstruct, tVec2, {X(v(n.a), 0), X(v(n.a), 1)});
                 return m.Inst(OpCompositeConstruct, tVec4, {AsFloat(Ext(tUint, GlslPackHalf2x16, {v2})), F(0.0f), F(0.0f), F(0.0f)});
@@ -731,8 +760,58 @@ private:
         return Splat(AsFloat(old));
     }
 
+    /// KernelContext::MatMulAcc on matrix units (VK_KHR_cooperative_matrix, 16x16x16 f16*f16+f32): the group stages A
+    /// and B as halves and C as floats (each thread a share), the first subgroup loads them as matrices and does K / 16
+    /// multiply-adds, and the group copies C back.
+    std::uint32_t CoopMatMul(const Node& n) {
+        Module& m = m_m;
+        if (m_sharedPending) { Barrier(); }
+        const std::uint32_t A = std::bit_cast<std::uint32_t>(n.value[0]), B = std::bit_cast<std::uint32_t>(n.value[1]), C = std::bit_cast<std::uint32_t>(n.value[2]);
+        const std::uint32_t K = std::uint32_t(n.dx), last = m_graph.sharedWords;
+        const std::uint32_t l = m.Inst(OpBitwiseAnd, tUint, {m_gx, U(63)});
+        auto word = [&](std::uint32_t index) { // shared word (out of range -> the sink word)
+            const std::uint32_t safe = m.Inst(OpSelect, tUint, {m.Inst(OpULessThan, tBool, {index, U(last)}), index, U(last)});
+            return m.Inst(OpAccessChain, m_tPtrShared, {m_shared, safe});
+        };
+        auto half = [&](std::uint32_t index) { return m.Inst(OpAccessChain, m_tPtrHalfW, {m_halfStage, index}); };
+        auto single = [&](std::uint32_t index) { return m.Inst(OpAccessChain, m_tPtrFloatW, {m_floatStage, index}); };
+        for (std::uint32_t j = 0; j < K / 4; ++j) { // A then B: 16 K words each, K / 4 per thread
+            const std::uint32_t i = m.Inst(OpIAdd, tUint, {l, U(64 * j)});
+            for (std::uint32_t part = 0; part < 2; ++part) {
+                const std::uint32_t value = AsFloat(m.Inst(OpLoad, tUint, {word(m.Inst(OpIAdd, tUint, {i, U(part ? B : A)}))}));
+                Emit(m.code, OpStore, {half(m.Inst(OpIAdd, tUint, {i, U(part * 16 * K)})), m.Inst(OpFConvert, m_tHalf, {value})});
+            }
+        }
+        for (std::uint32_t j = 0; j < 4; ++j) {
+            const std::uint32_t i = m.Inst(OpIAdd, tUint, {l, U(64 * j)});
+            Emit(m.code, OpStore, {single(i), AsFloat(m.Inst(OpLoad, tUint, {word(m.Inst(OpIAdd, tUint, {i, U(C)}))}))});
+        }
+        Barrier();
+        const std::uint32_t first = m.Inst(OpIEqual, tBool, {m.Inst(OpLoad, tUint, {m_subgroupId}), U(0)});
+        const std::uint32_t body = m.Id(), merge = m.Id();
+        Emit(m.code, OpSelectionMerge, {merge, 0});
+        Emit(m.code, OpBranchConditional, {first, body, merge});
+        Emit(m.code, OpLabel, {body});
+        std::uint32_t c = m.Inst(4457 /* OpCooperativeMatrixLoadKHR */, m_tMatC, {single(U(0)), U(0) /* row major */, U(16)});
+        for (std::uint32_t kk = 0; kk < K; kk += 16) {
+            const std::uint32_t a = m.Inst(4457, m_tMatA, {half(U(kk)), U(0), U(K)});
+            const std::uint32_t b = m.Inst(4457, m_tMatB, {half(U(16 * K + kk * 16)), U(0), U(16)});
+            c = m.Inst(4459 /* OpCooperativeMatrixMulAddKHR */, m_tMatC, {a, b, c});
+        }
+        Emit(m.code, 4458 /* OpCooperativeMatrixStoreKHR */, {single(U(0)), c, U(0), U(16)});
+        Emit(m.code, OpBranch, {merge});
+        Emit(m.code, OpLabel, {merge});
+        Barrier();
+        for (std::uint32_t j = 0; j < 4; ++j) {
+            const std::uint32_t i = m.Inst(OpIAdd, tUint, {l, U(64 * j)});
+            Emit(m.code, OpStore, {word(m.Inst(OpIAdd, tUint, {i, U(C)})), m.Inst(OpBitcast, tUint, {m.Inst(OpLoad, tFloat, {single(i)})})});
+        }
+        m_sharedPending = 2;
+        return F4(0, 0, 0, 0);
+    }
+
     /// KernelContext::MatMulAcc, portable form: thread l of the group computes C[l / 4][4 (l % 4) .. + 3] (unrolled over K).
-    /// TODO: VK_KHR_cooperative_matrix where the device has it (RDNA3: fp16 inputs).
+    /// (Matrix units: CoopMatMul, for nodes that allow half inputs.)
     std::uint32_t SharedMatMul(const Node& n) {
         Module& m = m_m;
         if (m_sharedPending) { Barrier(); }
@@ -846,6 +925,7 @@ private:
     std::uint32_t NodeId(const Node& n) const { return std::uint32_t(&n - m_graph.Nodes().data()); }
     std::uint32_t tVoid = 0, tBool = 0, tUint = 0, tInt = 0, tFloat = 0, tVec2 = 0, tVec3 = 0, tVec4 = 0, tBvec4 = 0, tUvec3 = 0, tIvec2 = 0, tUvec4 = 0, tIvec4 = 0;
     std::uint32_t m_gid = 0, m_heap = 0, m_tPtrWord = 0, m_root = 0, m_gx = 0, m_gy = 0;
+    std::uint32_t m_coopK = 0, m_subgroupId = 0, m_tHalf = 0, m_tPtrHalfW = 0, m_tPtrFloatW = 0, m_halfStage = 0, m_floatStage = 0, m_tMatA = 0, m_tMatB = 0, m_tMatC = 0;
     std::uint32_t m_shared = 0, m_tPtrShared = 0, m_sharedPending = 0; ///< workgroup memory; 1 = read, 2 = written since the last barrier
     static constexpr std::uint32_t kScWorkgroup = 4;
     static constexpr std::uint16_t kOpControlBarrier = 224;

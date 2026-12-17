@@ -34,6 +34,10 @@ void DenseTiled(FrameBuilder& f, const std::string& name, std::uint32_t rows, st
 /// else Dense.
 void DenseMatrix(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
                  std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add = false);
+/// DenseMatrix allowing fp16 inputs and weights (fp32 sums): Vulkan matrix units (VK_KHR_cooperative_matrix) when the
+/// input chunk is a multiple of 16; elsewhere the same as DenseMatrix.
+void DenseMatrixHalf(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
+                     std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add = false);
 /// out[row] = LayerNorm(in[row]) * gamma + beta over `width` (multiple of 4) floats per row (eps 1e-5, as PyTorch).
 /// Buffers: 0 weights (gamma, beta at those words), 1 input, 2 output.
 void LayerNorm(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::uint32_t width, std::span<const StorageBuffer> buffers, std::uint32_t gamma,

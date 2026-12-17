@@ -2136,15 +2136,15 @@ void TestDenseTiled() {
         for (auto& v : input) { v = std::bit_cast<std::uint32_t>(rnd()); }
         for (Backend backend : {Backend::Software, kGpu}) {
             if (backend == Backend::Software && rows > 1000) { continue; }
-            std::vector<float> results[3];
-            double ms[3] = {1e9, 1e9, 1e9};
-            for (int tiled = 0; tiled < 3; ++tiled) {
+            std::vector<float> results[4];
+            double ms[4] = {1e9, 1e9, 1e9, 1e9};
+            for (int tiled = 0; tiled < 4; ++tiled) {
                 Renderer r(nullptr, CompileOptions{.replay = true, .skipUnchanged = false, .debug = 0}, backend);
                 for (int frame = 0; frame < (backend == kGpu ? 8 : 1); ++frame) {
                     FrameBuilder& f = r.BeginFrame();
                     const StorageBuffer bufs[] = {f.Storage("w", std::uint32_t(weights.size()), weights, 1), f.Storage("in", rows * width, input, 1), f.Storage("out", rows * width, {}, 1)};
                     for (int rep = 0; rep < 8; ++rep) { // (8 layers a frame: enough work to time)
-                        if (tiled == 2) { lib::DenseMatrix(f, "d", rows, bufs, 0, width, 0, width, layer); } else if (tiled) { lib::DenseTiled(f, "d", rows, bufs, 0, width, 0, width, layer); } else { lib::Dense(f, "d", rows, bufs, 0, width, 0, width, layer); }
+                        if (tiled == 3) { lib::DenseMatrixHalf(f, "d", rows, bufs, 0, width, 0, width, layer); } else if (tiled == 2) { lib::DenseMatrix(f, "d", rows, bufs, 0, width, 0, width, layer); } else if (tiled) { lib::DenseTiled(f, "d", rows, bufs, 0, width, 0, width, layer); } else { lib::Dense(f, "d", rows, bufs, 0, width, 0, width, layer); }
                     }
                     const Image dump = f.Kernel("dump", {}, bufs, {width / 4, rows, Format::RGBA32F}, [&](KernelContext& k) {
                         const Expr p = k.Pixel();
@@ -2158,12 +2158,15 @@ void TestDenseTiled() {
                     if (const ImageData* d = r.Read(id)) { results[tiled] = d->rgba; }
                 }
             }
-            float worst = 0;
-            bool sized = results[0].size() == rows * width && results[1].size() == rows * width && results[2].size() == rows * width;
-            for (std::size_t i = 0; sized && i < results[0].size(); ++i) { worst = std::max({worst, std::fabs(results[0][i] - results[1][i]), std::fabs(results[0][i] - results[2][i])}); }
-            std::printf("dense tiled (%s, %u rows): worst difference %.2g%s\n", backend == Backend::Software ? "software" : "gpu", rows, worst,
-                        backend == kGpu ? (" - dense " + std::to_string(ms[0]) + " ms, tiled " + std::to_string(ms[1]) + " ms, matrix " + std::to_string(ms[2]) + " ms (8 layers)").c_str() : "");
-            CHECK(sized && worst < 1e-4f);
+            float worst = 0, worstHalf = 0;
+            bool sized = results[0].size() == rows * width && results[1].size() == rows * width && results[2].size() == rows * width && results[3].size() == rows * width;
+            for (std::size_t i = 0; sized && i < results[0].size(); ++i) {
+                worst = std::max({worst, std::fabs(results[0][i] - results[1][i]), std::fabs(results[0][i] - results[2][i])});
+                worstHalf = std::max(worstHalf, std::fabs(results[0][i] - results[3][i]));
+            }
+            std::printf("dense tiled (%s, %u rows): worst difference %.2g, half %.2g%s\n", backend == Backend::Software ? "software" : "gpu", rows, worst, worstHalf,
+                        backend == kGpu ? (" - dense " + std::to_string(ms[0]) + " ms, tiled " + std::to_string(ms[1]) + " ms, matrix " + std::to_string(ms[2]) + " ms, half " + std::to_string(ms[3]) + " ms (8 layers)").c_str() : "");
+            CHECK(sized && worst < 1e-4f && worstHalf < 1e-2f);
         }
     }
 }
@@ -2209,6 +2212,7 @@ void TestMatMulAcc() {
     std::vector<std::uint32_t> data(groups * (aWords + bWords));
     std::uint32_t seed = 7;
     for (auto& w : data) { seed = seed * 1664525u + 1013904223u; w = std::bit_cast<std::uint32_t>(float(int(seed >> 24) - 128) / 64.0f); }
+    for (int half = 0; half < 2; ++half) // (half inputs: the values are exact in fp16, so the results are too)
     for (Backend backend : {Backend::Software, kGpu}) {
         Renderer r(nullptr, CompileOptions{}, backend);
         FrameBuilder& f = r.BeginFrame();
@@ -2222,7 +2226,7 @@ void TestMatMulAcc() {
                 k.StoreWord(KernelContext::kShared, w, k.LoadWord(0, IAdd(src, w)));
             }
             for (std::uint32_t i = 0; i < 4; ++i) { k.StoreWord(KernelContext::kShared, IAdd(Bits(aWords + bWords), IAdd(IMul(l, Bits(4u)), Bits(i))), Expr(0.5f)); }
-            k.MatMulAcc(0, aWords, aWords + bWords, K);
+            k.MatMulAcc(0, aWords, aWords + bWords, K, half == 1);
             Expr last = Expr(0.0f);
             for (std::uint32_t i = 0; i < 4; ++i) {
                 const Expr e = IAdd(IMul(l, Bits(4u)), Bits(i));
@@ -2251,8 +2255,8 @@ void TestMatMulAcc() {
                 }
             }
         }
-        std::printf("matmul tile (%s): worst error %.2g\n", r.BackendName().c_str(), worst);
-        if (backend == kGpu) { // (one line per matrix shape: CI keeps lines up to 400 characters)
+        std::printf("matmul tile (%s%s): worst error %.2g\n", r.BackendName().c_str(), half ? ", half inputs" : "", worst);
+        if (backend == kGpu && half == 0) { // (one line per matrix shape: CI keeps lines up to 400 characters)
             const std::string shapes = r.Capabilities().matrixShapes;
             for (std::size_t at = 0; at < shapes.size();) {
                 const std::size_t end = std::min(shapes.find("; ", at), shapes.size());

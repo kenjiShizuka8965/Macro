@@ -947,9 +947,10 @@ Expr KernelContext::Memory(Node n, bool effect) {
     if (effect) { m_graph.memory = id; }
     return {&m_graph, id};
 }
-void KernelContext::MatMulAcc(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t k) {
+void KernelContext::MatMulAcc(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t k, bool halfInputs) {
     Node n;
     n.op = Op::MatMulAcc, n.input = std::uint8_t(kShared), n.dx = std::int16_t(std::min<std::uint32_t>(std::max<std::uint32_t>(k / 8 * 8, 8), 256));
+    n.dy = halfInputs ? 1 : 0;
     n.value = {std::bit_cast<float>(a), std::bit_cast<float>(b), std::bit_cast<float>(c), 0.0f};
     Memory(n, true);
 }

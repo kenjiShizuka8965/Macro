@@ -498,6 +498,39 @@ bool VulkanBackend::CreateDevice(std::string& error) {
         features.features.shaderSampledImageArrayDynamicIndexing = m_nativeSupported ? VK_TRUE : VK_FALSE;
         m_heapState.nativeTextures = m_nativeSupported;
     }
+    // Matrix units (KernelContext::MatMulAcc with half inputs): VK_KHR_cooperative_matrix with a 16x16x16
+    // f16*f16+f32->f32 subgroup shape (RDNA3, NVIDIA) and shaderFloat16 (SpirvEmitter.cpp: SetCooperativeMatrixF16).
+    VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR coop{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+    bool matrix = false;
+    if (std::any_of(available.begin(), available.end(), [](const VkExtensionProperties& a) { return std::strcmp(a.extensionName, "VK_KHR_cooperative_matrix") == 0; }) &&
+        m_api.vkGetInstanceProcAddr && m_props.apiVersion >= VK_API_VERSION_1_2) {
+        const char* off = std::getenv("MACRO_GFX_MATRIX_UNITS"); // "0": the portable form (A/B comparisons)
+        const auto get = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
+            m_api.vkGetInstanceProcAddr(m_instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
+        VkPhysicalDeviceVulkan12Features have12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        VkPhysicalDeviceCooperativeMatrixFeaturesKHR haveCoop{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+        have12.pNext = &haveCoop;
+        VkPhysicalDeviceFeatures2 have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        have.pNext = &have12;
+        m_api.vkGetPhysicalDeviceFeatures2(m_physical, &have);
+        std::uint32_t n = 0;
+        if (get && !(off && off[0] == '0') && have12.shaderFloat16 && haveCoop.cooperativeMatrix && get(m_physical, &n, nullptr) == VK_SUCCESS && n > 0) {
+            std::vector<VkCooperativeMatrixPropertiesKHR> props(n, {VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR});
+            get(m_physical, &n, props.data());
+            for (const auto& p : props) {
+                matrix |= p.MSize == 16 && p.NSize == 16 && p.KSize == 16 && p.AType == VK_COMPONENT_TYPE_FLOAT16_KHR && p.BType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
+                          p.CType == VK_COMPONENT_TYPE_FLOAT32_KHR && p.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR && p.scope == VK_SCOPE_SUBGROUP_KHR;
+            }
+        }
+    }
+    if (matrix) {
+        extensions.push_back("VK_KHR_cooperative_matrix");
+        f12.shaderFloat16 = VK_TRUE;
+        coop.cooperativeMatrix = VK_TRUE;
+        f13.pNext = &f12, f12.pNext = &coop;
+    }
+    { const char* force = std::getenv("MACRO_GFX_MATRIX_UNITS"); SetCooperativeMatrixF16(matrix || (force && force[0] == 'f')); } // ("force": emit them anyway, to validate the SPIR-V)
     VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     info.pNext = &features;
     info.queueCreateInfoCount = 1;
@@ -846,6 +879,11 @@ const ComputePipeline& VulkanBackend::Kernel(const Step& s, const Plan& plan, st
     std::vector<Format> inputs;
     for (std::uint32_t in : s.inputs) { inputs.push_back(plan.buffers[in].format); }
     const KernelSpirv spirv = EmitKernelSpirv(s.kernel, inputs, s.desc.format, s.storage, s.kind == StepKind::Compute, native); // microseconds: no stutter
+    if (const char* dir = std::getenv("MACRO_GFX_DUMP_SPIRV")) { // (debugging: spirv-val / spirv-dis the kernels)
+        static int counter = 0;
+        const std::string path = std::string(dir) + "/kernel" + std::to_string(counter++) + ".spv";
+        if (std::FILE* file = std::fopen(path.c_str(), "wb")) { std::fwrite(spirv.words.data(), 4, spirv.words.size(), file), std::fclose(file); }
+    }
     VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     moduleInfo.codeSize = spirv.words.size() * 4;
     moduleInfo.pCode = spirv.words.data();

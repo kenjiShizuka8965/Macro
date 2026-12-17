@@ -23,6 +23,11 @@ struct KernelSpirv {
     std::vector<std::uint32_t> uniforms; ///< frame uniform index for each uniform slot of the parameter block
 };
 
+/// Matrix units for KernelContext::MatMulAcc nodes that allow half inputs: VK_KHR_cooperative_matrix, 16x16x16
+/// f16*f16+f32 (VulkanBackend.cpp sets it when the device was created with it).
+void SetCooperativeMatrixF16(bool on) noexcept;
+bool CooperativeMatrixF16() noexcept;
+
 inline constexpr std::uint32_t kKernelGroupSize = 8; // 8x8 threads per group
 
 inline std::uint32_t WordsPerPixel(Format f) { return f == Format::RGBA8 || f == Format::SRGBA8 ? 1u : f == Format::RGBA16F ? 2u : 4u; }

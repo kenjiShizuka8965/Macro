@@ -56,7 +56,7 @@ enum class Op : std::uint8_t {
     ToFloat,    ///< int32 bits -> float value
     PackHalf2,  ///< x = the bits of (half(a.x) | half(a.y) << 16), yzw 0 (round to nearest even)
     UnpackHalf2, ///< (float(low half of a.x bits), float(high half), 0, 0)
-    MatMulAcc,  ///< workgroup op: C[16x16] += A[16xK] B[Kx16] in workgroup memory; value bits = (A, B, C word offsets), dx = K
+    MatMulAcc,  ///< workgroup op: C[16x16] += A[16xK] B[Kx16] in workgroup memory; value bits = (A, B, C word offsets), dx = K, dy = 1: A and B may be rounded to fp16 (matrix units)
     // Loops (KernelContext::Loop): acc = init; repeat `dx` times: acc = body; result = acc.
     LoopStart,  ///< a = init, b = the enclosing loop's LoopStart (kNone at the top), dx = count; value = acc in the body. Never shared.
     LoopIndex,  ///< a = LoopStart: the iteration (0, 1, 2 ...) as a float, splatted
@@ -330,7 +330,7 @@ public:
     /// memory: C[16x16] += A[16xK] * B[Kx16], row-major floats at word offsets a, b, c (K a multiple of 8, <= 256).
     /// Native matrix units where the backend has them (Metal: simdgroup matrices), else each thread computes 4 of C.
     /// Barriers around it are inserted like other shared accesses.
-    void MatMulAcc(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t k);
+    void MatMulAcc(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t k, bool halfInputs = false);
     Expr Load(int buffer, Expr wordIndex);     ///< 4 words (x = word i, y = i + 1 ...) as float bits
     Expr LoadWord(int buffer, Expr wordIndex); ///< one word, splatted
     Expr Store(int buffer, Expr wordIndex, Expr value);     ///< 4 words; returns a value to ignore
