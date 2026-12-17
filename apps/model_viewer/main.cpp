@@ -34,6 +34,8 @@
 #include "macro/vr/VrModule.hpp"
 #include "macro/runtime/CommandLine.hpp"
 #include "macro/runtime/Engine.hpp"
+#include "macro/ui/PauseMenu.hpp"
+#include "macro/ui/UiModule.hpp"
 
 using namespace macro;
 
@@ -585,6 +587,8 @@ int main(int argc, char** argv) {
     engine.AddModule(std::make_unique<MediaModule>());
     engine.AddModule(std::make_unique<RenderModule>());
     engine.AddModule(std::make_unique<ModelsModule>()); // glTF loading (needs the render module's IRenderer3D)
+    engine.AddModule(std::make_unique<ui::UiModule>());
+    engine.AddModule(std::make_unique<ui::PauseMenuModule>()); // Esc: Resume / Settings / Controls / Quit
     auto viewer = std::make_unique<ViewerModule>(file, animation, shadows, yaw, pitch);
     if (animDemo) { viewer->EnableAnimDemo(); }
     for (auto& [name, weight] : morphs) { viewer->SetMorph(name, weight); }

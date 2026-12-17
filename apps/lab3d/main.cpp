@@ -44,6 +44,8 @@
 #include "macro/render/RenderModule.hpp"
 #include "macro/runtime/CommandLine.hpp"
 #include "macro/runtime/Engine.hpp"
+#include "macro/ui/PauseMenu.hpp"
+#include "macro/ui/UiModule.hpp"
 #include "macro/spatial_audio/SpatialAudioModule.hpp"
 
 using namespace macro;
@@ -616,6 +618,8 @@ int main(int argc, char** argv) {
     engine.AddModule(std::make_unique<ModelsModule>());
     engine.AddModule(std::make_unique<AudioModule>(CreateDefaultAudioDevice()));
     engine.AddModule(std::make_unique<SpatialAudioModule>());
+    engine.AddModule(std::make_unique<ui::UiModule>());
+    engine.AddModule(std::make_unique<ui::PauseMenuModule>()); // Esc: Resume / Settings / Controls / Quit
     engine.AddModule(std::make_unique<LabModule>(scene, std::move(character)));
     if (!engine.Initialize()) { return 1; }
     engine.Run();

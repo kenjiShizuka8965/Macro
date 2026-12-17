@@ -254,7 +254,7 @@ pub fn build(b: *std.Build) void {
     }
 
     // UI: retained tree + flexbox layout + CSS/HTML subsets, drawn through IRenderer2D.
-    const ui = engineModule(ctx, core, "ui", &.{ "Document.cpp", "Draw.cpp", "Markup.cpp", "UiModule.cpp" }, null);
+    const ui = engineModule(ctx, core, "ui", &.{ "Document.cpp", "Draw.cpp", "Markup.cpp", "UiModule.cpp", "PauseMenu.cpp" }, null);
 
     if (web) {
         // WebGPU backend tests for the browser: zig build -Dtarget=wasm32-wasi -> zig-out/web/gfx_web_tests.html
@@ -309,7 +309,7 @@ pub fn build(b: *std.Build) void {
         const viewer = b.addExecutable(.{ .name = "model_viewer", .root_module = newModule(ctx) });
         viewer.root_module.addCSourceFiles(.{ .root = b.path("apps/model_viewer"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
         addAllPublicIncludes(b, viewer.root_module);
-        for ([_]*std.Build.Step.Compile{ runtime, platform, input, media, render, models, vr, gfx, core }) |lib| viewer.root_module.linkLibrary(lib);
+        for ([_]*std.Build.Step.Compile{ runtime, ui, platform, input, media, render, models, vr, gfx, core }) |lib| viewer.root_module.linkLibrary(lib);
         linkPlatformLibraries(ctx, viewer.root_module);
         b.installArtifact(viewer);
     }
@@ -318,7 +318,7 @@ pub fn build(b: *std.Build) void {
         const lab = b.addExecutable(.{ .name = "audio_lab", .root_module = newModule(ctx) });
         lab.root_module.addCSourceFiles(.{ .root = b.path("apps/audio_lab"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
         addAllPublicIncludes(b, lab.root_module);
-        for ([_]*std.Build.Step.Compile{ runtime, platform, input, render, audio, spatial_audio, gfx, core }) |lib| lab.root_module.linkLibrary(lib);
+        for ([_]*std.Build.Step.Compile{ runtime, ui, platform, input, render, audio, spatial_audio, gfx, core }) |lib| lab.root_module.linkLibrary(lib);
         linkPlatformLibraries(ctx, lab.root_module);
         b.installArtifact(lab);
     }
@@ -327,7 +327,7 @@ pub fn build(b: *std.Build) void {
         const lab3d = b.addExecutable(.{ .name = "lab3d", .root_module = newModule(ctx) });
         lab3d.root_module.addCSourceFiles(.{ .root = b.path("apps/lab3d"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
         addAllPublicIncludes(b, lab3d.root_module);
-        for ([_]*std.Build.Step.Compile{ runtime, platform, input, media, render, models, physics3d, audio, spatial_audio, gfx, core }) |lib| lab3d.root_module.linkLibrary(lib);
+        for ([_]*std.Build.Step.Compile{ runtime, ui, platform, input, media, render, models, physics3d, audio, spatial_audio, gfx, core }) |lib| lab3d.root_module.linkLibrary(lib);
         linkPlatformLibraries(ctx, lab3d.root_module);
         b.installArtifact(lab3d);
     }
