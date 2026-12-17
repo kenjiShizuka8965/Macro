@@ -79,12 +79,13 @@ StorageBuffer BuildFroxels(FrameBuilder& f, std::string_view name, const FogSett
     return buffer;
 }
 
-std::array<std::array<float, 4>, 5> FroxelUniforms(const FogSettings& s, const Mat4& vp) {
+std::array<std::array<float, 4>, 6> FroxelUniforms(const FogSettings& s, const Mat4& vp) {
     return {Row(vp, 0), Row(vp, 1), Row(vp, 2), Row(vp, 3),
-            std::array<float, 4>{float(std::clamp(s.gridX, 1, 256)), float(std::clamp(s.gridY, 1, 256)), float(std::clamp(s.gridZ, 1, 256)), s.maxDistance}};
+            std::array<float, 4>{float(std::clamp(s.gridX, 1, 256)), float(std::clamp(s.gridY, 1, 256)), float(std::clamp(s.gridZ, 1, 256)), s.maxDistance},
+            std::array<float, 4>{s.density, s.heightFalloff, s.baseHeight, 0.0f}};
 }
 
-Expr ApplyFroxels(KernelContext& k, int buffer, Expr radiance, Expr world, Expr camera, const std::array<Expr, 5>& u) {
+Expr ApplyFroxels(KernelContext& k, int buffer, Expr radiance, Expr world, Expr camera, const std::array<Expr, 6>& u) {
     const Expr grid = u[4];
     const Expr hp = Point(world);
     const Expr clip = Combine(Dot4(u[0], hp), Dot4(u[1], hp), Dot4(u[2], hp), Dot4(u[3], hp));
@@ -101,7 +102,13 @@ Expr ApplyFroxels(KernelContext& k, int buffer, Expr radiance, Expr world, Expr 
     auto cell = [&](Expr x, Expr y, Expr z) { return k.Load(buffer, ToInt(((z * grid.y() + y) * grid.x() + x) * 4.0f)); };
     auto plane = [&](Expr z) { return Mix(Mix(cell(x0, y0, z), cell(x1, y0, z), wx), Mix(cell(x0, y1, z), cell(x1, y1, z), wx), wy); };
     const Expr fog = Mix(plane(z0), plane(z1), wz);
-    const Expr lit = radiance * fog.w() + Combine(fog.x(), fog.y(), fog.z(), Expr(0.0f));
+    // Beyond the grid: more fog at the density of the point's height, in the colour the grid's fog has per unit of
+    // opacity (so far geometry fades into the haze instead of stopping at maxDistance)
+    const Expr beyond = Max(distance - grid.w(), Expr(0.0f));
+    const Expr sigma = u[5].x() * Exp(-u[5].y() * Max(world.y() - u[5].z(), Expr(0.0f)));
+    const Expr through = Exp(-sigma * beyond);
+    const Expr farColour = Combine(fog.x(), fog.y(), fog.z(), Expr(0.0f)) / Max(1.0f - fog.w(), Expr(1e-3f));
+    const Expr lit = (radiance * through + farColour * (1.0f - through)) * fog.w() + Combine(fog.x(), fog.y(), fog.z(), Expr(0.0f));
     return Combine(lit.x(), lit.y(), lit.z(), radiance.w());
 }
 

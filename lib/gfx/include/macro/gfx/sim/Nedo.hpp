@@ -40,6 +40,7 @@ struct NedoSettings {
     float maxStretch = 1.1f;     ///< grid edges are pulled back to at most this x their rest length after each step
     int strainIterations = 3;    ///< passes of that pull per step (2 small dispatches each)
     float maxSpeed = 8.0f;       ///< m/s: faster particles are slowed (no flinging off the map)
+    float maxIterationStep = 0.02f; ///< m: one optimiser iteration moves a particle at most this far (and never to inf/NaN)
 };
 
 /// The network's weights, as tools/nedo/convert.py writes them ("NEDO", version 1, width 96, then floats).

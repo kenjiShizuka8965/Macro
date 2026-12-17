@@ -412,10 +412,12 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
             f.Compute(name + ".apply", V, 1, {}, ab, [&](KernelContext& k) {
                 const Expr v = k.ThreadId().x(), at = IMul(v, Bits(kParticle));
                 const Expr p = k.Load(0, at), x = Xyz(p);
-                const Expr step4 = Exp(k.Load(2, Bits(kRawLog))) * Xyz(k.Load(1, IMul(v, Bits(4)))) * p.w();
+                Expr step4 = Exp(Min(k.Load(2, Bits(kRawLog)), Expr(4.0f))) * Xyz(k.Load(1, IMul(v, Bits(4)))) * p.w();
+                step4 = step4 * Min(Expr(1.0f), Expr(s.maxIterationStep) / Length3(step4)); // (outside training: a capped step)
                 Expr next = x + Combine(step4.x(), step4.y(), step4.z(), Expr(0.0f));
                 collide(k, next, [&](Expr nrm, Expr dist) { next = next + nrm * Max(Expr(s.contactRadius * 0.5f) - dist, Expr(0.0f)); });
                 next = Mix(x, next, p.w());
+                next = Select(Less(Abs(next.x()) + Abs(next.y()) + Abs(next.z()), Expr(1e5f)), next, x); // (NaN / inf: stay)
                 k.Store(5, IMul(v, Bits(4)), next - x);
                 k.Store(4, IMul(v, Bits(4)), k.Load(3, IMul(v, Bits(4))));
                 return k.Store(0, at, Combine(next.x(), next.y(), next.z(), p.w()));
@@ -432,7 +434,7 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
                 const Expr v = k.ThreadId().x(), at = IMul(v, Bits(kParticle));
                 const Expr p = k.Load(0, at), x = Xyz(p);
                 const Expr vf = ToFloat(v), row = Floor(vf / float(gw)), col = vf - row * float(gw);
-                Expr corr = Combine(Expr(0.0f), Expr(0.0f), Expr(0.0f), Expr(0.0f));
+                Expr corr = Combine(Expr(0.0f), Expr(0.0f), Expr(0.0f), Expr(0.0f)), active = Expr(0.0f);
                 const int dirs[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
                 for (const auto& d : dirs) {
                     const Expr valid = Less(Expr(-0.5f), col + float(d[0])) * Less(col + float(d[0]), Expr(float(gw) - 0.5f)) *
@@ -444,8 +446,10 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
                     const Expr excess = Max(len - (d[0] != 0 ? restX : restY) * s.maxStretch, Expr(0.0f));
                     const Expr share = p.w() / Max(p.w() + pn.w(), Expr(1e-6f));
                     corr = corr + delta / len * (excess * share * valid);
+                    active = active + valid * Less(Expr(0.0f), excess);
                 }
-                const Expr next = x + corr;
+                Expr next = x + corr / Max(active, Expr(1.0f)); // averaged (Jacobi): summed corrections overshoot and grow
+                next = Select(Less(Abs(next.x()) + Abs(next.y()) + Abs(next.z()), Expr(1e5f)), next, x);
                 return k.Store(1, IMul(v, Bits(4)), Combine(next.x(), next.y(), next.z(), p.w()));
             });
             f.Compute(name + ".strain copy", V, 1, {}, sb, [&](KernelContext& k) {
@@ -457,9 +461,13 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
         const StorageBuffer fb[] = {particles};
         f.Compute(name + ".finish", V, 1, {}, fb, [&](KernelContext& k) {
             const Expr at = IMul(k.ThreadId().x(), Bits(kParticle));
-            const Expr p = k.Load(0, at), start = k.Load(0, IAdd(at, Bits(8)));
+            const Expr raw = k.Load(0, at), start = k.Load(0, IAdd(at, Bits(8)));
+            const Expr finite = Less(Abs(raw.x()) + Abs(raw.y()) + Abs(raw.z()), Expr(1e5f)); // (any kernel went to inf/NaN: back to the step start)
+            const Expr p = Select(finite, raw, Combine(start.x(), start.y(), start.z(), raw.w()));
+            k.Store(0, at, p);
             Expr vel = (Xyz(p) - Xyz(start)) / dt;
             vel = vel * Min(Expr(1.0f), Expr(std::max(s.maxSpeed, 0.1f)) / Length3(vel));
+            vel = Select(Less(Abs(vel.x()) + Abs(vel.y()) + Abs(vel.z()), Expr(1e5f)), vel, Expr(0.0f));
             k.Store(0, IAdd(at, Bits(8)), Xyz(p));
             return k.Store(0, IAdd(at, Bits(4)), vel);
         });

@@ -1825,6 +1825,48 @@ void TestNedo() {
     }
 }
 
+// NeDO under abuse (lab3d play-test: "still explodes"): the 24x24 sheet hangs from two corners and a body-sized capsule
+// walks through it at 2 m/s. Every particle must stay finite, near the sheet, and no edge may stretch past 1.5x.
+void TestNedoStress() {
+    std::vector<char> file;
+    if (std::ifstream in("assets/nedo/nedo-2026-12-08.bin", std::ios::binary); in) { file.assign(std::istreambuf_iterator<char>(in), {}); }
+    NedoWeights weights;
+    if (!weights.Parse(std::as_bytes(std::span(file)))) { CHECK(false); return; }
+    Renderer r(nullptr, CompileOptions{}, kGpu);
+    XpbdBody cloth = XpbdBody::Cloth(24, 24, 0.06f);
+    for (Vec3& p : cloth.positions) { p = p + Vec3{0, 1.6f, 0}; }
+    NedoState st;
+    NedoSettings s;
+    s.iterations = 15, s.groundY = 0.0f, s.friction = 1.0f;
+    const std::pair<std::uint32_t, Vec3> pins[] = {{0u, cloth.positions[0]}, {23u, cloth.positions[23]}};
+    const int frames = 120; // 60 with the walker going through, 60 after it has gone
+    float worstEdge = 0, worstDistance = 0;
+    bool finite = true;
+    for (int frame = 0; frame < frames; ++frame) {
+        const float z = frame < 60 ? -1.5f + 3.0f * float(frame) / 60 : 50.0f; // the walker: 3 m/s along z through the sheet, then gone
+        const XpbdCollider walker[] = {{XpbdCollider::Shape::Capsule, {0.7f, 0.3f, z}, {0.7f, 1.5f, z}, 0.35f}};
+        FrameBuilder& f = r.BeginFrame();
+        const StorageBuffer particles = SimulateNedo(f, st, cloth, s, weights, 1.0f / 60.0f, pins, walker);
+        const StorageBuffer list[] = {particles};
+        const Image dump = f.Kernel("dump", {}, list, {576, 1, Format::RGBA32F}, [](KernelContext& k) { return k.Load(0, IMul(ToInt(k.Pixel().x() - 0.5f), Bits(12))); });
+        const ReadbackId a = f.Readback(dump);
+        f.Present(dump);
+        r.EndFrame();
+        const ImageData* d = r.Read(a);
+        if (!d || d->rgba.size() < 576 * 4) { finite = false; break; }
+        for (int i = 0; i < 576; ++i) {
+            const float* p = &d->rgba[std::size_t(i) * 4];
+            finite = finite && std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]);
+            worstDistance = std::max(worstDistance, (Vec3{p[0], p[1], p[2]} - cloth.positions[std::size_t(i)]).Length());
+            if (frame == frames - 1 && i % 24 < 23) { worstEdge = std::max(worstEdge, std::hypot(p[4] - p[0], p[5] - p[1], p[6] - p[2])); }
+            if (frame == frames - 1 && i < 552) { const float* q = &d->rgba[std::size_t(i + 24) * 4]; worstEdge = std::max(worstEdge, std::hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2])); }
+        }
+        if (!finite) { std::printf("nedo stress: not finite at frame %d\n", frame); break; }
+    }
+    std::printf("nedo stress: after the walker: worst edge %.3f (rest 0.06); farthest any particle got %.2f m from its start\n", worstEdge, worstDistance);
+    CHECK(finite && worstEdge < 0.09f && worstDistance < 4.0f); // (it starts flat: a corner falls ~2 m to hang, then is pushed 1.5 m)
+}
+
 void TestParticles() {
     for (Backend backend : {Backend::Software, kGpu}) {
         Renderer r(nullptr, CompileOptions{}, backend);
@@ -2486,6 +2528,7 @@ int main() {
     TestParticles();
     TestFog();
     TestNedo();
+    TestNedoStress();
     BenchBoundsChecks();
     TestXpbd();
     TestRayTracing();

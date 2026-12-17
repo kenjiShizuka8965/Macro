@@ -27,8 +27,9 @@ struct FroxelView {
 StorageBuffer BuildFroxels(FrameBuilder& f, std::string_view name, const FogSettings& fog, const FroxelView& view);
 
 /// The uniforms ApplyFroxels reads (append them to the program's uniforms in this order).
-std::array<std::array<float, 4>, 5> FroxelUniforms(const FogSettings& fog, const Mat4& viewProjection);
-/// radiance (linear rgb) seen at `world` from `camera`, through the fog in `buffer`; u = the 5 FroxelUniforms nodes.
-Expr ApplyFroxels(KernelContext& k, int buffer, Expr radiance, Expr world, Expr camera, const std::array<Expr, 5>& u);
+std::array<std::array<float, 4>, 6> FroxelUniforms(const FogSettings& fog, const Mat4& viewProjection);
+/// radiance (linear rgb) seen at `world` from `camera`, through the fog in `buffer`; u = the 6 FroxelUniforms nodes.
+/// Past maxDistance the fog goes on analytically (the density at that height, the far cells' colour): no hard edge.
+Expr ApplyFroxels(KernelContext& k, int buffer, Expr radiance, Expr world, Expr camera, const std::array<Expr, 6>& u);
 
 } // namespace macro::gfx
