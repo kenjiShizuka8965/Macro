@@ -61,6 +61,7 @@ std::string IntExpr(const std::vector<Node>& nodes, const Node& n) {
     const std::string a = UintOf(nodes, n.a), b = UintOf(nodes, n.b);
     const char* op = n.op == Op::IAdd ? " + " : n.op == Op::ISub ? " - " : n.op == Op::IMul ? " * " : n.op == Op::IAnd ? " & " : n.op == Op::IOr ? " | " : n.op == Op::IXor ? " ^ " : n.op == Op::IShl ? " << " : " >> ";
     if (n.op == Op::IShl || n.op == Op::IShr) { return "bitcast<vec4f>(" + a + op + "(" + b + " & vec4u(31u)))"; }
+    if (n.op == Op::IDiv || n.op == Op::IMod) { return "bitcast<vec4f>(select(" + a + (n.op == Op::IDiv ? " / " : " % ") + "max(" + b + ", vec4u(1u)), vec4u(0u), " + b + " == vec4u(0u)))"; }
     return "bitcast<vec4f>(" + a + op + b + ")";
 }
 
@@ -280,7 +281,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::Swizzle: e = V(n.a) + "." + std::string{kXyzw[n.swz[0]], kXyzw[n.swz[1]], kXyzw[n.swz[2]], kXyzw[n.swz[3]]}; break;
             case Op::Combine: e = "vec4f(" + V(n.a) + ".x, " + V(n.b) + ".x, " + V(n.c) + ".x, " + V(n.d) + ".x)"; break;
             case Op::Atan2: e = "atan2(" + V(n.a) + ", " + V(n.b) + ")"; break;
-            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
+            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr: case Op::IDiv: case Op::IMod:
             case Op::ToInt: case Op::ToFloat: e = IntExpr(nodes, n); break;
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "vec4f(f32(i" + std::to_string(n.a) + "))"; break;
@@ -399,7 +400,7 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
             case Op::Swizzle: e = V(n.a) + "." + std::string{kXyzw[n.swz[0]], kXyzw[n.swz[1]], kXyzw[n.swz[2]], kXyzw[n.swz[3]]}; break;
             case Op::Combine: e = "vec4f(" + V(n.a) + ".x, " + V(n.b) + ".x, " + V(n.c) + ".x, " + V(n.d) + ".x)"; break;
             case Op::Atan2: e = "atan2(" + V(n.a) + ", " + V(n.b) + ")"; break;
-            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
+            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr: case Op::IDiv: case Op::IMod:
             case Op::ToInt: case Op::ToFloat: e = IntExpr(nodes, n); break;
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "vec4f(f32(i" + std::to_string(n.a) + "))"; break;

@@ -51,6 +51,7 @@ enum class Op : std::uint8_t {
     IAdd, ISub, IMul, ///< wrapping (mod 2^32)
     IAnd, IOr, IXor,
     IShl, IShr, ///< shift left / logical shift right by (b & 31)
+    IDiv, IMod, ///< unsigned divide / remainder; by 0: 0 (defined on every backend). Constant powers of two become shifts / masks
     ToInt,      ///< float value -> int32 bits, rounded towards zero (|a| < 2^31; others are backend-defined)
     ToFloat,    ///< int32 bits -> float value
     // Loops (KernelContext::Loop): acc = init; repeat `dx` times: acc = body; result = acc.
@@ -221,6 +222,8 @@ Expr IOr(Expr a, Expr b);
 Expr IXor(Expr a, Expr b);
 Expr IShl(Expr a, Expr bits); ///< by bits & 31
 Expr IShr(Expr a, Expr bits); ///< logical, by bits & 31
+Expr IDiv(Expr a, Expr b);     ///< unsigned a / b (b = 0: 0); b a constant power of two: a shift
+Expr IMod(Expr a, Expr b);     ///< unsigned a % b (b = 0: 0); b a constant power of two: a mask
 Expr ToInt(Expr a);   ///< float -> int32 bits, towards zero
 Expr ToFloat(Expr a); ///< int32 bits -> float
 /// How much `a` changes from one pixel to the next (|ddx| + |ddy|), for edges that stay one pixel soft at any

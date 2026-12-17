@@ -2000,6 +2000,32 @@ void TestRayTracedShadowSphere() {
     }
 }
 
+// Integer divide / remainder (unsigned, by 0 -> 0; constant powers of two become shifts / masks) on every backend.
+void TestIntegerDivision() {
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        FrameBuilder& f = r.BeginFrame();
+        const Image img = f.Kernel("div", {}, {}, {64, 1, Format::RGBA32F}, [](KernelContext& k) {
+            const Expr i = ToInt(k.Pixel().x() - 0.5f);
+            const Expr a = IAdd(IMul(i, Bits(977u)), Bits(13u)), b = IAnd(i, Bits(7u)); // b = 0 every 8th pixel
+            return Combine(ToFloat(IDiv(a, b)), ToFloat(IMod(a, b)), ToFloat(IDiv(a, Bits(8u))), ToFloat(IMod(a, Bits(10u))));
+        });
+        const ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        const ImageData* d = r.Read(id);
+        if (!d || d->rgba.size() != 64 * 4) { CHECK(false); continue; }
+        int wrong = 0;
+        for (std::uint32_t i = 0; i < 64; ++i) {
+            const std::uint32_t a = i * 977u + 13u, b = i & 7u;
+            const float want[4] = {float(b ? a / b : 0u), float(b ? a % b : 0u), float(a / 8u), float(a % 10u)};
+            for (int c = 0; c < 4; ++c) { wrong += d->rgba[i * 4 + std::uint32_t(c)] != want[c]; }
+        }
+        std::printf("integer division (%s): %d wrong of 256\n", backend == Backend::Software ? "software" : "gpu", wrong);
+        CHECK(wrong == 0);
+    }
+}
+
 void TestRayTracing() {
     std::vector<Vec3> pos;
     std::uint32_t seed = 12345;
@@ -2532,6 +2558,7 @@ int main() {
     BenchBoundsChecks();
     TestXpbd();
     TestRayTracing();
+    TestIntegerDivision();
     TestRayTracedShadowSphere();
     TestFluid();
     TestCrtSignal();

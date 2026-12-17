@@ -76,6 +76,8 @@ Range IBin(Op op, const Range& a, const Range& b) {
         case Op::IOr: case Op::IXor: return Uint(0, NextPow2Minus1(std::max(a.ihi, b.ihi)));
         case Op::IShl: return b.ilo == b.ihi && b.ilo < 32 ? Uint(a.ilo * std::ldexp(1.0, int(b.ilo)), a.ihi * std::ldexp(1.0, int(b.ilo))) : Range{};
         case Op::IShr: return b.ilo == b.ihi && b.ilo < 32 ? Uint(std::floor(a.ilo / std::ldexp(1.0, int(b.ilo))), std::floor(a.ihi / std::ldexp(1.0, int(b.ilo)))) : Range{};
+        case Op::IDiv: return b.ilo > 0 ? Uint(std::floor(a.ilo / b.ihi), std::floor(a.ihi / b.ilo)) : Uint(0, a.ihi); // (b = 0: 0)
+        case Op::IMod: return Uint(0, std::min(a.ihi, std::max(b.ihi - 1, 0.0)));
         default: return {};
     }
 }
@@ -148,7 +150,7 @@ std::uint32_t ProveStorageAccesses(KernelGraph& graph, std::span<const std::uint
             case Op::ToFloat:
                 for (int c = 0; c < 4; ++c) { const Range a = get(nd.a, c); if (a.i && a.ihi < 2147483647.0) { out[std::size_t(c)] = Float(a.ilo, a.ihi); } }
                 break;
-            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
+            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr: case Op::IDiv: case Op::IMod:
                 for (int c = 0; c < 4; ++c) { out[std::size_t(c)] = IBin(nd.op, get(nd.a, c), get(nd.b, c)); }
                 break;
             case Op::Then:

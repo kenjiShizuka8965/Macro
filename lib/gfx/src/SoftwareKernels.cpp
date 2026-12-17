@@ -513,6 +513,8 @@ struct Runner {
             case Op::IXor: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(a) ^ MACRO_U(b))); break;
             case Op::IShl: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(a) << (MACRO_U(b) & 31u))); break;
             case Op::IShr: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(a) >> (MACRO_U(b) & 31u))); break;
+            case Op::IDiv: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(b) ? MACRO_U(a) / MACRO_U(b) : 0u)); break;
+            case Op::IMod: MACRO_ELEMENTWISE(MACRO_F(MACRO_U(b) ? MACRO_U(a) % MACRO_U(b) : 0u)); break;
             case Op::ToInt: // as IntOp: out of range -> 0x80000000 (what cvttps2dq gives)
                 MACRO_ELEMENTWISE(MACRO_F((a[i] > -2147483648.0f && a[i] < 2147483648.0f) ? std::uint32_t(std::int32_t(a[i])) : 0x80000000u));
                 break;

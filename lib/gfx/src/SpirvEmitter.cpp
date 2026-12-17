@@ -622,12 +622,19 @@ private:
             case Op::Swizzle: return m.Inst(OpVectorShuffle, tVec4, {v(n.a), v(n.a), n.swz[0], n.swz[1], n.swz[2], n.swz[3]});
             case Op::Combine: return m.Inst(OpCompositeConstruct, tVec4, {X(v(n.a), 0), X(v(n.b), 0), X(v(n.c), 0), X(v(n.d), 0)});
             case Op::Atan2: return Ext(tVec4, GlslAtan2, {v(n.a), v(n.b)});
-            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr: {
+            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr: case Op::IDiv: case Op::IMod: {
                 const std::uint32_t a = UV4(m_graph.Nodes(), n.a);
                 std::uint32_t b = UV4(m_graph.Nodes(), n.b);
                 if (n.op == Op::IShl || n.op == Op::IShr) { b = m.Inst(OpBitwiseAnd, tUvec4, {b, m.Global(OpConstantComposite, {tUvec4, U(31), U(31), U(31), U(31)}, true)}); }
                 const std::uint16_t op = n.op == Op::IAdd ? OpIAdd : n.op == Op::ISub ? OpISub : n.op == Op::IMul ? OpIMul : n.op == Op::IAnd ? OpBitwiseAnd
                                        : n.op == Op::IOr ? OpBitwiseOr : n.op == Op::IXor ? OpBitwiseXor : n.op == Op::IShl ? OpShiftLeftLogical : OpShiftRightLogical;
+                if (n.op == Op::IDiv || n.op == Op::IMod) { // b = 0 -> 0 (undefined in SPIR-V): divide by max(b, 1), then select
+                    const std::uint32_t zeros = m.Global(OpConstantComposite, {tUvec4, U(0), U(0), U(0), U(0)}, true);
+                    const std::uint32_t ones = m.Global(OpConstantComposite, {tUvec4, U(1), U(1), U(1), U(1)}, true);
+                    const std::uint32_t isZero = m.Inst(OpIEqual, tBvec4, {b, zeros});
+                    const std::uint32_t q = m.Inst(n.op == Op::IDiv ? OpUDiv : OpUMod, tUvec4, {a, m.Inst(OpSelect, tUvec4, {isZero, ones, b})});
+                    return m.Inst(OpBitcast, tVec4, {m.Inst(OpSelect, tUvec4, {isZero, zeros, q})});
+                }
                 return m.Inst(OpBitcast, tVec4, {m.Inst(op, tUvec4, {a, b})});
             }
             case Op::ToInt: return m.Inst(OpBitcast, tVec4, {m.Inst(OpConvertFToS, tIvec4, {v(n.a)})});

@@ -57,6 +57,7 @@ std::string IntExpr(const std::vector<gfx::Node>& nodes, const gfx::Node& n) {
     const std::string a = UintOf(nodes, n.a), b = UintOf(nodes, n.b);
     const char* op = n.op == Op::IAdd ? " + " : n.op == Op::ISub ? " - " : n.op == Op::IMul ? " * " : n.op == Op::IAnd ? " & " : n.op == Op::IOr ? " | " : n.op == Op::IXor ? " ^ " : n.op == Op::IShl ? " << " : " >> ";
     if (n.op == Op::IShl || n.op == Op::IShr) { return "uintBitsToFloat(" + a + op + "(" + b + " & uvec4(31u)))"; }
+    if (n.op == Op::IDiv || n.op == Op::IMod) { return "uintBitsToFloat((" + a + (n.op == Op::IDiv ? " / " : " % ") + "max(" + b + ", uvec4(1u))) * uvec4(notEqual(" + b + ", uvec4(0u))))"; }
     return "uintBitsToFloat(" + a + op + b + ")";
 }
 std::string Tex(int i) { return i == 0 ? "uTexture0" : "uTexture1"; }
@@ -136,7 +137,7 @@ std::string EmitMaterialGlsl(const MaterialFn& material) {
             case Op::Swizzle: e = a() + "." + std::string{kXyzw[n.swz[0]], kXyzw[n.swz[1]], kXyzw[n.swz[2]], kXyzw[n.swz[3]]}; break;
             case Op::Combine: e = "vec4(" + a() + ".x, " + b() + ".x, " + c() + ".x, " + V(n.d) + ".x)"; break;
             case Op::Atan2: e = "atan(" + a() + ", " + b() + ")"; break;
-            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
+            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr: case Op::IDiv: case Op::IMod:
             case Op::ToInt: case Op::ToFloat: e = IntExpr(nodes, n); break;
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "vec4(float(i" + std::to_string(n.a) + "))"; break;

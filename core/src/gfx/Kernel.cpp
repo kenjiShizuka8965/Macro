@@ -10,7 +10,7 @@ constexpr const char* kOpNames[] = {"const", "uniform", "pixel", "sample", "samp
                                     "min", "max", "pow", "neg", "abs", "floor", "fract", "sqrt", "exp", "log", "sin", "cos",
                                     "less", "select", "mix", "dot3", "dot4", "swizzle", "combine", "atan2", "fwidth", "varying",
                                     "sampleNearest", "instance", "corner", "attribute", "clip", "iadd", "isub", "imul", "iand",
-                                    "ior", "ixor", "ishl", "ishr", "toInt", "toFloat", "loopStart", "loopIndex", "loopEnd",
+                                    "ior", "ixor", "ishl", "ishr", "idiv", "imod", "toInt", "toFloat", "loopStart", "loopIndex", "loopEnd",
                                     "bufLoad", "bufStore", "bufAtomic", "then", "instanceId"};
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<std::size_t>(Op::Count));
 
@@ -152,7 +152,7 @@ Expr Ternary(Op op, Expr a, Expr b, Expr c) {
 const char* OpName(Op op) { return kOpNames[static_cast<std::size_t>(op)]; }
 bool IsUnary(Op op) { return (op >= Op::Neg && op <= Op::Cos) || op == Op::ToInt || op == Op::ToFloat; }
 bool IsBinary(Op op) {
-    return (op >= Op::Add && op <= Op::Pow) || op == Op::Less || op == Op::Dot3 || op == Op::Dot4 || op == Op::Atan2 || (op >= Op::IAdd && op <= Op::IShr);
+    return (op >= Op::Add && op <= Op::Pow) || op == Op::Less || op == Op::Dot3 || op == Op::Dot4 || op == Op::Atan2 || (op >= Op::IAdd && op <= Op::IMod);
 }
 bool IsIntOp(Op op) { return op >= Op::IAdd && op <= Op::ToFloat; }
 
@@ -168,6 +168,8 @@ float IntOp(Op op, float a, float b) {
         case Op::IXor: r = x ^ y; break;
         case Op::IShl: r = x << (y & 31u); break;
         case Op::IShr: r = x >> (y & 31u); break;
+        case Op::IDiv: r = y ? x / y : 0u; break;
+        case Op::IMod: r = y ? x % y : 0u; break;
         case Op::ToInt: // towards zero; out of range as x86 cvttps2dq (0x80000000) - GPUs differ there (documented)
             r = (a > -2147483648.0f && a < 2147483648.0f) ? std::uint32_t(std::int32_t(a)) : 0x80000000u;
             break;
@@ -580,6 +582,30 @@ Expr IOr(Expr a, Expr b) { return Binary(Op::IOr, a, b); }
 Expr IXor(Expr a, Expr b) { return Binary(Op::IXor, a, b); }
 Expr IShl(Expr a, Expr b) { return Binary(Op::IShl, a, b); }
 Expr IShr(Expr a, Expr b) { return Binary(Op::IShr, a, b); }
+namespace {
+/// b's bits when b is a constant with the same power of two in every component (0 otherwise).
+std::uint32_t PowerOfTwo(Expr b) {
+    std::array<float, 4> lanes{b.constant, b.constant, b.constant, b.constant}; // (a graph-less literal: Bits(8))
+    if (b.graph) {
+        const Node& n = b.graph->Nodes()[b.id];
+        if (n.op != Op::Const) { return 0; }
+        lanes = n.value;
+    } else if (b.vec) {
+        lanes = b.lanes;
+    }
+    const std::uint32_t v = std::bit_cast<std::uint32_t>(lanes[0]);
+    for (float c : lanes) { if (std::bit_cast<std::uint32_t>(c) != v) { return 0; } }
+    return v != 0 && (v & (v - 1)) == 0 ? v : 0;
+}
+} // namespace
+Expr IDiv(Expr a, Expr b) {
+    if (const std::uint32_t p = PowerOfTwo(b)) { return p == 1 ? a : IShr(a, Bits(std::uint32_t(std::countr_zero(p)))); }
+    return Binary(Op::IDiv, a, b);
+}
+Expr IMod(Expr a, Expr b) {
+    if (const std::uint32_t p = PowerOfTwo(b)) { return IAnd(a, Bits(p - 1)); }
+    return Binary(Op::IMod, a, b);
+}
 Expr ToInt(Expr a) { return Unary(Op::ToInt, a); }
 Expr ToFloat(Expr a) { return Unary(Op::ToFloat, a); }
 Expr Fwidth(Expr a) {
@@ -755,7 +781,7 @@ void EvaluateVertices(const KernelGraph& graph, const float* instance, const flo
                 for (int k = 0; k < 4; ++k) { r[k] = v[n.a][n.swz[static_cast<std::size_t>(k)]]; }
                 break;
             case Op::Combine: r = {v[n.a][0], v[n.b][0], v[n.c][0], v[n.d][0]}; break;
-            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
+            case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr: case Op::IDiv: case Op::IMod:
                 for (int k = 0; k < 4; ++k) { r[k] = IntOp(n.op, v[n.a][k], v[n.b][k]); }
                 break;
             case Op::ToInt: case Op::ToFloat:
