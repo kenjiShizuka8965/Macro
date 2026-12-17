@@ -41,10 +41,11 @@ void DenseTiled(FrameBuilder& f, const std::string& name, std::uint32_t rows, st
                 std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add) {
     if (layer.inputs % 16 != 0 || layer.outputs % 16 != 0 || rows == 0) { Dense(f, name, rows, buffers, inBase, inStride, outBase, outStride, layer, add); return; }
     const std::uint32_t rowTiles = (rows + 15) / 16, outTiles = layer.outputs / 16, ow = layer.outputs;
-    // Enough rows to fill the GPU 4x over (>= 1024 groups of 16): register blocking - each thread 4 rows x 4 outputs
+    // Enough rows to fill the GPU many times over (>= 4096 groups of 16; at 1536 the XTX and M1 were slower, the M5
+    // 2.4x faster; at 6144: XTX 1.04x, M1 1.17x, M5 1.6x over Dense): register blocking - each thread 4 rows x 4 outputs
     // (64 rows x 16 outputs per group), input chunks unrolled when the graph is built (one accumulator per row), so
     // every value read from workgroup memory feeds 4x more multiply-adds.
-    if (rowTiles * outTiles >= 1024 && layer.inputs <= 1024) {
+    if (rowTiles * outTiles >= 4096 && layer.inputs <= 1024) {
         const std::uint32_t blocks = (rows + 63) / 64;
         f.Compute(name, blocks * outTiles * 64, 1, {}, buffers, [&](KernelContext& k) {
             k.Shared(1280); // [0, 1024): activations, 64 rows x 16 inputs; [1024, 1280): weights, 16 inputs x 16 outputs
