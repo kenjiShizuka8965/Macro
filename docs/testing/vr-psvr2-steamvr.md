@@ -1,7 +1,8 @@
 # VR test: PS VR2 through SteamVR on Windows 11
 
-The engine reaches the headset through OpenXR, and SteamVR is the OpenXR runtime for a PS VR2 on PC. On Windows the VR
-path renders with OpenGL (`--renderer gl`). Write down anything that fails, with the log line next to it.
+The engine reaches the headset through OpenXR, and SteamVR is the OpenXR runtime for a PS VR2 on PC. The main path is
+Vulkan (`--renderer gfx`, the 3D-optimised renderer); OpenGL (`--renderer gl`) is the fallback, checked once in section 8.
+Write down anything that fails, with the log line next to it.
 
 ## Before you start
 
@@ -23,7 +24,9 @@ If this fails, the problem is ours, not the headset's: stop and send the log.
 
 ## 2. Headset start-up
 
-`zig-out\bin\model_viewer.exe --vr --renderer gl RaddollV3.glb`
+`zig-out\bin\model_viewer.exe --vr --renderer gfx RaddollV3.glb`
+
+- [ ] The log says the renderer is Vulkan on your GPU (the OpenXR runtime picks the GPU the headset is on).
 
 - [ ] The log has a line like `VR: <system> on SteamVR/<version> (hands ..., body ..., eyes ..., passthrough ...);
       controllers: <profile> / <profile>`. Copy that line into your notes: it says what the runtime exposes.
@@ -74,6 +77,12 @@ Record what the start-up line says for each. "No" is fine. What must not happen 
 - [ ] Text and model edges look sharp at normal distance (we render at the runtime's recommended size).
 - [ ] No flicker at the edges of the eye views or in the shadows.
 - [ ] After 5 minutes, check the frame timing graph again: no drops building up over time.
+
+## 8. OpenGL fallback
+
+`zig-out\bin\model_viewer.exe --vr --renderer gl RaddollV3.glb`
+
+- [ ] Same start-up line and image as with Vulkan; a quick look around and the left stick is enough.
 
 ## What to send back
 

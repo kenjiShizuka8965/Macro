@@ -2,7 +2,7 @@
 //   model_viewer path/to/model.glb [--animation N] [engine options]
 // Mouse: left-drag orbits, wheel zooms. Keys: Space pauses the animation, N next animation, S shadows, F frames the model, A anti-aliasing (SMAA / FXAA / off), V material variant, X particles, B cloth, J liquid.
 // M steps through the morph targets (blendshapes): each at weight 1 in turn, name logged; --morph NAME=W sets one
-// (repeatable; e.g. --morph Blink=1). --no-shadows starts with shadows off. --vr: in a headset through OpenXR (Windows: add --renderer gl); --vr-sim: the
+// (repeatable; e.g. --morph Blink=1). --no-shadows starts with shadows off. --vr: in a headset through OpenXR (Vulkan with --renderer gfx; or OpenGL on Windows with --renderer gl); --vr-sim: the
 // desktop VR simulator (the window mirrors the left eye).
 #include <cctype>
 #include <cmath>

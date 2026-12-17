@@ -1,6 +1,7 @@
 // OpenXR backend for IVrSystem (SteamVR, Meta's runtime, Monado...). The loader is linked statically
-// (vendor/openxr, built from the OpenXR SDK sources). Graphics: OpenGL on Windows (XR_KHR_opengl_enable); the
-// eye images the app rendered are copied into the runtime's swapchain images (glCopyImageSubData, GL 4.3).
+// (vendor/openxr, built from the OpenXR SDK sources). Graphics: Vulkan (XR_KHR_vulkan_enable, --renderer gfx, Windows
+// and Linux) or OpenGL on Windows (XR_KHR_opengl_enable, --renderer gl); the eye images the app rendered are copied
+// into the runtime's swapchain images.
 //
 // Threads: everything that touches the XR session runs in OnRenderThread (the render thread, GL context current):
 // end the previous XR frame with the eye images, then wait for / begin the next one and locate the views,
