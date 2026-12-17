@@ -53,7 +53,7 @@ struct Net {
 
 /// One network evaluation: gradient / history (buffers) -> direction (vertices x 4, update = exp(rawLog) * dir) and
 /// the scalars' new log scale. Vertex records in `topology`: words 4, 5 = neighbour list start / count, 7 = free (1/0).
-void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n, bool fusedTail = true) {
+void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n, bool fusedTail = false) {
     const std::uint32_t V = n.vertices, chunks = (V + kChunk - 1) / kChunk;
     // 1. Gradient scale: rms over the free vertices' components (two levels).
     {

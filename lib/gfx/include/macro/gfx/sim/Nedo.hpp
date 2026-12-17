@@ -40,7 +40,9 @@ struct NedoSettings {
     float maxStretch = 1.1f;     ///< grid edges are pulled back to at most this x their rest length after each step
     int strainIterations = 3;    ///< passes of that pull per step (2 small dispatches each)
     float maxSpeed = 8.0f;       ///< m/s: faster particles are slowed (no flinging off the map)
-    bool fusedTail = true;       ///< the network after the neighbour gather in one workgroup-memory kernel (false: 7 passes)
+    /// The network after the neighbour gather in one workgroup-memory kernel instead of 7 passes. Off: measured slower
+    /// at 576 vertices (XTX 0.55x, M1 0.58x, M5 0.64x - the 384-wide layer loses its parallelism); try it for big meshes.
+    bool fusedTail = false;
     float maxIterationStep = 0.02f; ///< m: one optimiser iteration moves a particle at most this far (and never to inf/NaN)
 };
 
