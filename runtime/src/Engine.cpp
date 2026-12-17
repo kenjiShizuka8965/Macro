@@ -16,6 +16,7 @@
 #include "macro/core/PlatformEvents.hpp"
 #include "macro/core/input/IInput.hpp"
 #include "macro/core/Services.hpp"
+#include "macro/core/render/IRenderer2D.hpp"
 #include "macro/core/Hash.hpp"
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
@@ -449,6 +450,19 @@ bool Engine::RunFrame(double now) {
             if (state != 1) { m_events.Publish(KeyEvent{key, false, false}); }
             if (state == 2 && key != Key::Unknown) { // a tap also types its character, like a real keyboard would
                 if (const char32_t c = TasKeyChar(key); c != 0) { m_events.Publish(TextInputEvent{c}); }
+            }
+        }
+        if (!tas.clicks.empty()) { // canvas/CSS px -> window px through the canvas scaler (needs a renderer)
+            if (IRenderer2D* r = m_ctx.services->Get<IRenderer2D>()) {
+                const ReferenceResolution ref = r->Canvas().Reference();
+                for (const Vec2& css : tas.clicks) {
+                    const Vec2 windowPx = r->Canvas().ToPixels({css.x / ref.width, 1.0f - css.y / ref.height});
+                    m_events.Publish(MouseMoveEvent{windowPx, {}});
+                    m_events.Publish(MouseButtonEvent{MouseButton::Left, true, windowPx});
+                    m_events.Publish(MouseButtonEvent{MouseButton::Left, false, windowPx});
+                }
+            } else {
+                m_logger.Warn("Engine", "TAS: click needs a renderer (no display?), skipped");
             }
         }
         if (tas.screenshot) { m_events.Publish(KeyEvent{Key::F12, true, false}), m_events.Publish(KeyEvent{Key::F12, false, false}), m_tasQuitAt = -2.0; }

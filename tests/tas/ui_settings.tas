@@ -1,0 +1,14 @@
+# UI settings screen, like a user: the example page's focusables are input, Play, Settings, Controls,
+# Quit - so three Tabs reach Settings; its screen rows step with the arrows (the change is logged).
+# ci: ui_demo
+@0 wait log "[UI demo] Loaded" 30s
++5 key Tab tap                     # the input
++5 key Tab tap                     # Play
++5 key Tab tap                     # Settings
++5 key Enter tap                   # open the engine's settings screen
++0 wait log "[UI demo] action 'settings' from screen 'demo'" 60
++5 key Down tap                    # focus a row
++5 key Right tap                   # step the value (logged as "[UI] setting ...")
++0 wait log "[UI] setting '" 60
++5 key Escape tap                  # close the settings screen
++1 quit

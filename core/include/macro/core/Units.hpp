@@ -107,6 +107,7 @@ public:
     /// Visible canvas rectangle in normalised units (extends beyond 0..1 on non-reference aspects).
     constexpr Rect VisibleCanvas() const noexcept { return {ToNorm({0, 0}), ToNorm(m_window)}; }
     constexpr float Scale() const noexcept { return m_scale; }
+    constexpr ReferenceResolution Reference() const noexcept { return m_reference; }
     constexpr Vec2 WindowPixels() const noexcept { return m_window; }
 
 private:

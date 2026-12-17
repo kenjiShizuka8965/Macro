@@ -1,0 +1,13 @@
+# UI mouse, like a user: a TAS click (canvas px) focuses the field, keys type into it, a click on the
+# button fires its action. The page's controls are absolutely positioned, so the clicks are deterministic.
+# ci: ui_demo --page tests/ui/click.html
+@0 wait log "[UI demo] Loaded" 30s
++5 click 160 64                    # into the field: focus + the caret shows at 0
++0 wait log "[UI demo] caret 'field' = 0" 60
++5 key H tap                       # types 'h' (a TAS key tap types its character)
++5 key I tap
++0 wait log "[UI demo] field 'field' = 'hi'" 60
++0 wait log "[UI demo] caret 'field' = 2" 60
++5 click 140 164                   # on the button: the action fires
++0 wait log "[UI demo] action 'play' from screen 'demo'" 60
++1 quit

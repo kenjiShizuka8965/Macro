@@ -357,6 +357,7 @@ void UiModule::StepSetting(const std::string& key, int direction, bool wrap) {
             break;
         }
     }
+    if (m_screens.m_log) { m_screens.m_log->Info("UI", "setting '{}' = {}", key, m_settings->Get(key)); } // TAS scripts assert on this
 }
 
 } // namespace macro::ui

@@ -15,11 +15,13 @@
 //                               began, else a failure
 //   +0 wait log "Race over" 600 script time stops until such a line appears; a failure after 600 ticks
 //   +0 wait log "loaded" 20s    ... or after 20 s of real time (loading: frames can be very short with no vsync)
+//   +0 click 960 540            a left click at canvas/CSS pixels (the 1920x1080 reference, top-left origin)
 //   +0 screenshot               as F12
 //   +10 quit                    ends the run (also at the end of the script): exit code 0 when every check held
 //
 // The engine runs the script (EngineConfig::tasScript); failures are logged with their line and make the exit code 1.
 #include <cstdint>
+#include "macro/core/Math.hpp"
 #include "macro/core/SpinLock.hpp"
 #include <optional>
 #include <string>
@@ -31,7 +33,7 @@
 namespace macro {
 
 struct TasCommand {
-    enum class Kind : std::uint8_t { Hold, Release, Tap, Key, ExpectLog, WaitLog, Screenshot, Quit };
+    enum class Kind : std::uint8_t { Hold, Release, Tap, Key, Click, ExpectLog, WaitLog, Screenshot, Quit };
     Kind kind = Kind::Quit;
     std::uint64_t tick = 0;   ///< absolute (relative lines are resolved when parsed)
     std::string name;         ///< action, key name or log text
@@ -40,6 +42,7 @@ struct TasCommand {
     std::uint64_t timeout = 0; ///< wait: ticks
     double timeoutSeconds = -1.0; ///< wait: real seconds instead (a value with an "s" suffix)
     int line = 0;
+    float x = 0.0f, y = 0.0f; ///< click: canvas/CSS pixels
 };
 
 struct TasScript {
@@ -57,6 +60,7 @@ public:
     struct Frame {
         std::vector<std::pair<std::string, float>> actions; ///< override these actions this frame
         std::vector<std::pair<std::string, int>> keys;      ///< key name, 1 down / 0 up / 2 tap
+        std::vector<Vec2> clicks;                           ///< left clicks in canvas/CSS pixels (top-left origin)
         bool screenshot = false, quit = false;
     };
     explicit TasPlayer(TasScript script) : m_script(std::move(script)) {}

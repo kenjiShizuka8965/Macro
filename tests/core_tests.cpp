@@ -199,6 +199,13 @@ static void TestTas() {
         CHECK(w.Failures().size() == 1 && w.Finished());
     }
     CHECK(!ParseTas("@5 tap a\n@3 tap b\n", &error) && error.find("backwards") != std::string::npos);
+    {   // clicks: canvas/CSS pixels, validated
+        auto t = ParseTas("@10 click 320.5 180\n", &error);
+        CHECK(t && t->commands.size() == 1 && t->commands[0].kind == TasCommand::Kind::Click);
+        CHECK(t && t->commands[0].x == 320.5f && t->commands[0].y == 180.0f);
+        CHECK(!ParseTas("@1 click 10\n", &error) && error.find("line 1") == 0);
+        CHECK(!ParseTas("@1 click -3 0\n", &error) && error.find("line 1") == 0);
+    }
     std::printf("tas: parse + playback ok (%zu failure as expected)\n", p.Failures().size());
 }
 

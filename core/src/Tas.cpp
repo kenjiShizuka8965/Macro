@@ -76,6 +76,11 @@ std::optional<TasScript> ParseTas(std::string_view text, std::string* error) {
         } else if (cmd == "key") {
             if (w.size() < 4 || (w[3] != "down" && w[3] != "up" && w[3] != "tap")) { return fail("key NAME down|up|tap"); }
             c.kind = TasCommand::Kind::Key, c.name = w[2], c.keyState = w[3] == "down" ? 1 : w[3] == "up" ? 0 : 2;
+        } else if (cmd == "click") {
+            if (w.size() != 4) { return fail("click X Y (canvas/CSS pixels)"); }
+            c.kind = TasCommand::Kind::Click;
+            c.x = std::strtof(w[2].c_str(), nullptr), c.y = std::strtof(w[3].c_str(), nullptr);
+            if (c.x < 0.0f || c.y < 0.0f) { return fail("click coordinates are canvas/CSS pixels (>= 0)"); }
         } else if (cmd == "expect" || cmd == "wait") {
             if (w.size() < 4 || w[2] != "log") { return fail(cmd + " log \"text\"" + (cmd == "wait" ? " TICKS" : "")); }
             c.kind = cmd == "expect" ? TasCommand::Kind::ExpectLog : TasCommand::Kind::WaitLog, c.name = w[3];
@@ -135,6 +140,7 @@ TasPlayer::Frame TasPlayer::Step(double nowSeconds) {
             case TasCommand::Kind::Release: std::erase_if(m_held, [&](const auto& h) { return h.first == c.name; }); break;
             case TasCommand::Kind::Tap: f.actions.emplace_back(c.name, 1.0f); break;
             case TasCommand::Kind::Key: f.keys.emplace_back(c.name, c.keyState); break;
+            case TasCommand::Kind::Click: f.clicks.push_back({c.x, c.y}); break;
             case TasCommand::Kind::ExpectLog:
                 if (!Seen(c.name)) { m_failures.push_back("line " + std::to_string(c.line) + ": no log line with \"" + c.name + "\""); }
                 break;

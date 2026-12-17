@@ -2,19 +2,19 @@
 # character), edit with arrows, submit with Enter. ui_demo logs every caret move ("[UI demo] caret ...").
 # ci: ui_demo --page tests/ui/coverage/interaction.html
 @0 wait log "[UI demo] Loaded" 30s
-+5 key Tab tap                     # focus the button
-+5 key Tab tap                     # focus the input; the caret sits at the end of "text"
-+0 expect log "[UI demo] caret 'field' = 4" 60
++5 key Tab tap                     # focus the button (the first focusable)
++5 key Tab tap                     # focus the input; its caret sits at the end of "text"
++0 wait log "[UI demo] caret 'field' = 4" 60
 +5 key T tap                       # types 't'
 +5 key E tap
 +5 key S tap
-+0 expect log "[UI demo] field 'field' = 'texttes'" 60
-+0 expect log "[UI demo] caret 'field' = 7" 60
++0 wait log "[UI demo] field 'field' = 'texttes'" 60
++0 wait log "[UI demo] caret 'field' = 7" 60
 +5 key Left tap                    # the caret goes back into the text
-+0 expect log "[UI demo] caret 'field' = 6" 60
++0 wait log "[UI demo] caret 'field' = 6" 60
 +5 key Right tap                   # to the end again (and no characters appear)
-+0 expect log "[UI demo] caret 'field' = 7" 60
-+0 expect log "[UI demo] field 'field' = 'texttes'" 60
++0 wait log "[UI demo] caret 'field' = 7" 60
++0 wait log "[UI demo] field 'field' = 'texttes'" 60
 +5 key Enter tap                   # submit (the field has no action attribute)
-+0 expect log "[UI demo] action 'submit' from screen 'demo'" 60
++0 wait log "[UI demo] action 'submit' from screen 'demo'" 60
 +1 quit
