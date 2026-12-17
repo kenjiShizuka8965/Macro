@@ -36,6 +36,10 @@ struct NedoSettings {
     float dt = 1.0f / 300.0f;    ///< the step the network was trained with
     int iterations = 30;         ///< optimiser iterations per step (the reference: 15..30)
     int maxStepsPerFrame = 6;    ///< frame time beyond this many steps is dropped (slow motion instead of a spiral)
+    // Safety rails outside what the network was trained on (a character dragging the sheet far):
+    float maxStretch = 1.1f;     ///< grid edges are pulled back to at most this x their rest length after each step
+    int strainIterations = 3;    ///< passes of that pull per step (2 small dispatches each)
+    float maxSpeed = 8.0f;       ///< m/s: faster particles are slowed (no flinging off the map)
 };
 
 /// The network's weights, as tools/nedo/convert.py writes them ("NEDO", version 1, width 96, then floats).

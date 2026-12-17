@@ -421,12 +421,45 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
                 return k.Store(0, at, Combine(next.x(), next.y(), next.z(), p.w()));
             });
         }
-        // finish: velocity from the step
+        // strain limit: grid neighbours further apart than maxStretch x rest are pulled together (Jacobi: gather into a
+        // scratch buffer, then copy back), split by inverse mass (a pinned neighbour does not move)
+        const std::uint32_t gw = std::uint32_t(body.gridWidth), gh = V / gw;
+        const float restX = (body.positions[1] - body.positions[0]).Length(), restY = (body.positions[gw] - body.positions[0]).Length();
+        const StorageBuffer strain = f.Storage(name + ".strain", V * 4, {}, 1);
+        for (int it = 0; it < s.strainIterations; ++it) {
+            const StorageBuffer sb[] = {particles, strain};
+            f.Compute(name + ".strain", V, 1, {}, sb, [&](KernelContext& k) {
+                const Expr v = k.ThreadId().x(), at = IMul(v, Bits(kParticle));
+                const Expr p = k.Load(0, at), x = Xyz(p);
+                const Expr vf = ToFloat(v), row = Floor(vf / float(gw)), col = vf - row * float(gw);
+                Expr corr = Combine(Expr(0.0f), Expr(0.0f), Expr(0.0f), Expr(0.0f));
+                const int dirs[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+                for (const auto& d : dirs) {
+                    const Expr valid = Less(Expr(-0.5f), col + float(d[0])) * Less(col + float(d[0]), Expr(float(gw) - 0.5f)) *
+                                       Less(Expr(-0.5f), row + float(d[1])) * Less(row + float(d[1]), Expr(float(gh) - 0.5f));
+                    const Expr n = IAdd(v, Bits(std::uint32_t(d[1] * int(gw) + d[0])));
+                    const Expr pn = k.Load(0, IMul(n, Bits(kParticle)));
+                    const Expr delta = Xyz(pn) - x;
+                    const Expr len = Length3(delta);
+                    const Expr excess = Max(len - (d[0] != 0 ? restX : restY) * s.maxStretch, Expr(0.0f));
+                    const Expr share = p.w() / Max(p.w() + pn.w(), Expr(1e-6f));
+                    corr = corr + delta / len * (excess * share * valid);
+                }
+                const Expr next = x + corr;
+                return k.Store(1, IMul(v, Bits(4)), Combine(next.x(), next.y(), next.z(), p.w()));
+            });
+            f.Compute(name + ".strain copy", V, 1, {}, sb, [&](KernelContext& k) {
+                const Expr v = k.ThreadId().x();
+                return k.Store(0, IMul(v, Bits(kParticle)), k.Load(1, IMul(v, Bits(4))));
+            });
+        }
+        // finish: velocity from the step (capped)
         const StorageBuffer fb[] = {particles};
         f.Compute(name + ".finish", V, 1, {}, fb, [&](KernelContext& k) {
             const Expr at = IMul(k.ThreadId().x(), Bits(kParticle));
             const Expr p = k.Load(0, at), start = k.Load(0, IAdd(at, Bits(8)));
-            const Expr vel = (Xyz(p) - Xyz(start)) / dt;
+            Expr vel = (Xyz(p) - Xyz(start)) / dt;
+            vel = vel * Min(Expr(1.0f), Expr(std::max(s.maxSpeed, 0.1f)) / Length3(vel));
             k.Store(0, IAdd(at, Bits(8)), Xyz(p));
             return k.Store(0, IAdd(at, Bits(4)), vel);
         });

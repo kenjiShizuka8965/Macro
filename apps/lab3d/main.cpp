@@ -226,7 +226,7 @@ private:
         AddBox({12, 1.5f, 0}, {0.5f, 3, 10}, BodyType::Static, Mat(0x5B5F66FF));
         // pushable crates (a stack) and a moving platform
         for (int y = 0; y < 3; ++y) {
-            for (int x = 0; x < 3 - y; ++x) { AddBox({-2.0f + float(x) * 0.62f + float(y) * 0.31f, 0.3f + float(y) * 0.6f, -10}, {0.6f, 0.6f, 0.6f}, BodyType::Dynamic, Mat(0xC88A3AFF)); }
+            for (int x = 0; x < 3 - y; ++x) { m_crates.push_back(AddBox({-2.0f + float(x) * 0.62f + float(y) * 0.31f, 0.3f + float(y) * 0.6f, -10}, {0.6f, 0.6f, 0.6f}, BodyType::Dynamic, Mat(0xC88A3AFF))); }
         }
         m_platform = AddBox({4, 0.15f, 6}, {2.5f, 0.3f, 2.5f}, BodyType::Kinematic, Mat(0x3A7BC8FF));
         CharacterDesc3D d;
@@ -429,8 +429,10 @@ private:
                 for (Vec3& p : m_clothBody.positions) { p = p + Vec3{-2.8f, 3.0f, -11.4f}; }
             }
             const std::pair<std::uint32_t, Vec3> pins[] = {{0u, m_clothBody.positions[0]}, {23u, m_clothBody.positions[23]}};
-            const XpbdCollider colliders[] = {{XpbdCollider::Shape::Capsule, feet + Vec3{0, 0.3f, 0}, feet + Vec3{0, 1.5f, 0}, 0.35f},
-                                              {XpbdCollider::Shape::Sphere, {-1.4f, 0.9f, -10}, {}, 0.9f}};
+            // The character's capsule and one sphere per crate, where the physics has them now (push the stack over:
+            // the sheet falls with it)
+            std::vector<XpbdCollider> colliders = {{XpbdCollider::Shape::Capsule, feet + Vec3{0, 0.3f, 0}, feet + Vec3{0, 1.5f, 0}, 0.35f}};
+            for (BodyId c : m_crates) { colliders.push_back({XpbdCollider::Shape::Sphere, m_world->GetPosition(c), {}, 0.4f}); }
             XpbdSettings cs;
             cs.groundY = 0.0f;
             m_r3->DrawSoftBody(2, m_clothBody, cs, pins, colliders, m_dt, Color::FromHex(0x3F7FBFFF));
@@ -551,6 +553,7 @@ private:
     MeshId m_box{}, m_sphere{}, m_plane{};
     std::unique_ptr<IPhysicsWorld3D> m_world;
     std::vector<Prop> m_props;
+    std::vector<BodyId> m_crates; ///< the stack the cloth drapes over: one sphere collider each, followed every frame
     BodyId m_platform{};
     std::unique_ptr<CharacterController3D> m_character;
     float m_accumulator = 0, m_facing = 0, m_dt = 1.0f / 60, m_time = 0;
