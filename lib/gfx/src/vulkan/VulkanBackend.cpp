@@ -134,6 +134,31 @@ public:
         c.float16 = f12.shaderFloat16, c.int64 = f.features.shaderInt64, c.atomics64 = f12.shaderBufferInt64Atomics;
         c.int8Dot = has("VK_KHR_shader_integer_dot_product");
         c.matrixUnits = has("VK_KHR_cooperative_matrix") || has("VK_NV_cooperative_matrix");
+        if (has("VK_KHR_cooperative_matrix") && m_api.vkGetInstanceProcAddr) { // which shapes / types (the matrix op picks from these)
+            const auto get = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
+                m_api.vkGetInstanceProcAddr(m_instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
+            std::uint32_t n = 0;
+            if (get && get(m_physical, &n, nullptr) == VK_SUCCESS && n > 0) {
+                std::vector<VkCooperativeMatrixPropertiesKHR> props(n, {VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR});
+                get(m_physical, &n, props.data());
+                auto type = [](VkComponentTypeKHR t) {
+                    switch (t) {
+                        case VK_COMPONENT_TYPE_FLOAT16_KHR: return "f16";
+                        case VK_COMPONENT_TYPE_FLOAT32_KHR: return "f32";
+                        case VK_COMPONENT_TYPE_SINT8_KHR: return "s8";
+                        case VK_COMPONENT_TYPE_UINT8_KHR: return "u8";
+                        case VK_COMPONENT_TYPE_SINT32_KHR: return "s32";
+                        case VK_COMPONENT_TYPE_UINT32_KHR: return "u32";
+                        default: return "?";
+                    }
+                };
+                for (const auto& p : props) {
+                    if (!c.matrixShapes.empty()) { c.matrixShapes += "; "; }
+                    c.matrixShapes += std::to_string(p.MSize) + "x" + std::to_string(p.NSize) + "x" + std::to_string(p.KSize) + " " + type(p.AType) + "*" + type(p.BType) + "+" +
+                                      type(p.CType) + "->" + type(p.ResultType) + (p.scope == VK_SCOPE_SUBGROUP_KHR ? " sg" : " wg");
+                }
+            }
+        }
         c.rayQuery = has("VK_KHR_ray_query");
         c.meshShaders = has("VK_EXT_mesh_shader");
         c.bindless = m_nativeSupported;

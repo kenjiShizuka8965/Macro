@@ -326,6 +326,7 @@ struct GpuCapabilities {
     std::uint32_t subgroupSize = 0;      ///< 0: no subgroup ops
     bool float16 = false, int8Dot = false, int64 = false, atomics64 = false;
     bool matrixUnits = false;            ///< cooperative matrix / simdgroup_matrix (ML ops: denoise, upscale)
+    std::string matrixShapes;            ///< Vulkan: the cooperative-matrix shapes ("16x16x16 f16*f16+f32 sg", ...)
     bool rayQuery = false;               ///< hardware ray tracing from any shader
     bool meshShaders = false;
     bool bindless = false;               ///< large descriptor arrays (native textures: TextureMode::Filtered)

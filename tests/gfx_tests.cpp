@@ -2252,6 +2252,7 @@ void TestMatMulAcc() {
             }
         }
         std::printf("matmul tile (%s): worst error %.2g\n", r.BackendName().c_str(), worst);
+        if (backend == kGpu) { std::printf("gpu summary: %s\n", r.Capabilities().Summary().c_str()); }
         CHECK(worst < 1e-3f);
     }
 }
