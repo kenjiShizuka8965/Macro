@@ -23,6 +23,12 @@ struct Linear {
 /// out[row] (+)= act(in[row] * W + b) for `rows` rows. Buffers: 0 weights, 1 input, 2 output (base word + row * stride).
 void Dense(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
            std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add = false);
+/// Dense, tiled through workgroup memory: each group of 64 threads computes 16 rows x 16 outputs, stepping through
+/// the inputs 16 at a time (a 16x16 tile of activations and of weights staged in shared memory: ~4x fewer global
+/// reads). Same buffers and result as Dense (summation order aside). Needs inputs and outputs multiples of 16 -
+/// otherwise it runs Dense.
+void DenseTiled(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
+                std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add = false);
 /// out[row] = LayerNorm(in[row]) * gamma + beta over `width` (multiple of 4) floats per row (eps 1e-5, as PyTorch).
 /// Buffers: 0 weights (gamma, beta at those words), 1 input, 2 output.
 void LayerNorm(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::uint32_t width, std::span<const StorageBuffer> buffers, std::uint32_t gamma,

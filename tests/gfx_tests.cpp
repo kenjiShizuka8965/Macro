@@ -11,6 +11,7 @@
 #include "macro/gfx/effects/Antialias.hpp"
 #include "macro/gfx/sim/Fluid.hpp"
 #include "macro/gfx/Frame.hpp"
+#include "macro/gfx/lib/Nn.hpp"
 #include "macro/gfx/effects/Fog.hpp"
 #include "macro/gfx/sim/Nedo.hpp"
 #include "macro/gfx/sim/Particles.hpp"
@@ -2084,6 +2085,52 @@ void TestWorkgroupMemory() {
     }
 }
 
+// lib::DenseTiled (workgroup-memory tiles) against lib::Dense: same results, and a hardware timing (4096 rows, 96 x 96,
+// the NeDO layer shape; a 97-row case checks the padded last tile).
+void TestDenseTiled() {
+    const std::uint32_t width = 96;
+    lib::Linear layer{width, width, 0, width * width, lib::Activation::Silu};
+    std::vector<std::uint32_t> weights(width * width + width);
+    std::uint32_t seed = 1;
+    auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / 16777216.0f - 0.5f; };
+    for (auto& w : weights) { w = std::bit_cast<std::uint32_t>(rnd() * 0.2f); }
+    for (std::uint32_t rows : {97u, 4096u}) {
+        std::vector<std::uint32_t> input(rows * width);
+        for (auto& v : input) { v = std::bit_cast<std::uint32_t>(rnd()); }
+        for (Backend backend : {Backend::Software, kGpu}) {
+            if (backend == Backend::Software && rows > 1000) { continue; }
+            std::vector<float> results[2];
+            double ms[2] = {1e9, 1e9};
+            for (int tiled = 0; tiled < 2; ++tiled) {
+                Renderer r(nullptr, CompileOptions{.replay = true, .skipUnchanged = false, .debug = 0}, backend);
+                for (int frame = 0; frame < (backend == kGpu ? 8 : 1); ++frame) {
+                    FrameBuilder& f = r.BeginFrame();
+                    const StorageBuffer bufs[] = {f.Storage("w", std::uint32_t(weights.size()), weights, 1), f.Storage("in", rows * width, input, 1), f.Storage("out", rows * width, {}, 1)};
+                    for (int rep = 0; rep < 8; ++rep) { // (8 layers a frame: enough work to time)
+                        if (tiled) { lib::DenseTiled(f, "d", rows, bufs, 0, width, 0, width, layer); } else { lib::Dense(f, "d", rows, bufs, 0, width, 0, width, layer); }
+                    }
+                    const Image dump = f.Kernel("dump", {}, bufs, {width / 4, rows, Format::RGBA32F}, [&](KernelContext& k) {
+                        const Expr p = k.Pixel();
+                        return k.Load(2, IAdd(IMul(ToInt(p.y() - 0.5f), Bits(width)), IMul(ToInt(p.x() - 0.5f), Bits(4u))));
+                    });
+                    const ReadbackId id = f.Readback(dump);
+                    f.Present(dump);
+                    const auto t0 = std::chrono::steady_clock::now();
+                    r.EndFrame();
+                    if (frame >= 2) { ms[tiled] = std::min(ms[tiled], std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); }
+                    if (const ImageData* d = r.Read(id)) { results[tiled] = d->rgba; }
+                }
+            }
+            float worst = 0;
+            bool sized = results[0].size() == rows * width && results[1].size() == rows * width;
+            for (std::size_t i = 0; sized && i < results[0].size(); ++i) { worst = std::max(worst, std::fabs(results[0][i] - results[1][i])); }
+            std::printf("dense tiled (%s, %u rows): worst difference %.2g%s\n", backend == Backend::Software ? "software" : "gpu", rows, worst,
+                        backend == kGpu ? (" - dense " + std::to_string(ms[0]) + " ms, tiled " + std::to_string(ms[1]) + " ms (8 layers)").c_str() : "");
+            CHECK(sized && worst < 1e-4f);
+        }
+    }
+}
+
 void TestRayTracing() {
     std::vector<Vec3> pos;
     std::uint32_t seed = 12345;
@@ -2618,6 +2665,7 @@ int main() {
     TestRayTracing();
     TestIntegerDivision();
     TestWorkgroupMemory();
+    TestDenseTiled();
     TestRayTracedShadowSphere();
     TestFluid();
     TestCrtSignal();
