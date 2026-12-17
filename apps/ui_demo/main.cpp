@@ -106,6 +106,17 @@ public:
                 m_screens->Close(m_close);
                 m_close.clear();
             }
+            if (ui::Document* d = m_screens->Find("demo")) { // caret tracking for TAS scripts / debugging
+                const ui::NodeId f = d->Focused();
+                const std::size_t caret = f != ui::kNoNode && (*d)[f].edit ? (*d)[f].edit->Caret() : 0;
+                if (f != m_caretNode || caret != m_caret) {
+                    m_caretNode = f, m_caret = caret;
+                    if (f != ui::kNoNode && (*d)[f].edit) {
+                        const ui::Node& n = (*d)[f];
+                        c.log->Info("UI demo", "caret '{}' = {}", n.id.empty() ? n.tag : n.id, caret);
+                    }
+                }
+            }
             if (m_page.empty() || ++m_frames % 30 != 0) { return; }
             std::error_code ec;
             const auto stamp = std::filesystem::last_write_time(m_page, ec);
@@ -129,6 +140,8 @@ private:
     }
     std::string m_page;
     ui::UiScreens* m_screens = nullptr;
+    ui::NodeId m_caretNode = ui::kNoNode; ///< logs "[UI demo] caret 'id' = N" whenever the focused caret moves
+    std::size_t m_caret = 0;
     std::filesystem::file_time_type m_stamp{};
     long long m_frames = 0;
     bool m_openSettings = false, m_openControls = false;

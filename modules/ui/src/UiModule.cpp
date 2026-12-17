@@ -65,7 +65,10 @@ bool UiModule::Initialize(EngineContext& ctx) {
     }
     // Text fields want every key press including auto-repeats, and the typed characters / pastes.
     ctx.events->Subscribe<KeyEvent>([this](const KeyEvent& e) { if (e.down && m_keys.size() < 256) { m_keys.push_back(e); } }, ctx.owner);
-    ctx.events->Subscribe<TextInputEvent>([this](const TextInputEvent& e) { if (m_typed.size() < 1024) { m_typed.push_back(e.codepoint); } }, ctx.owner);
+    // Only real characters: some backends emit control bytes for navigation keys (RGFW's keysym fallback sends 0).
+    ctx.events->Subscribe<TextInputEvent>([this](const TextInputEvent& e) {
+        if (m_typed.size() < 1024 && e.codepoint >= 0x20 && e.codepoint != 0x7F) { m_typed.push_back(e.codepoint); }
+    }, ctx.owner);
     ctx.events->Subscribe<PasteEvent>([this](const PasteEvent& e) { if (m_pastes.size() < 8) { m_pastes.push_back(e.text); } }, ctx.owner);
     EngineContext moduleCtx = ctx;
     ctx.scheduler->Add("UI.Input", Phase::Update, [this, moduleCtx](World&, const FrameTime&) mutable { HandleInput(moduleCtx); }, ctx.owner, -1000);
@@ -244,7 +247,11 @@ void UiModule::HandleInput(EngineContext& ctx) {
         const bool padUp = gp.connected && gp.Button(GamepadButton::DpadUp), padDown = gp.connected && gp.Button(GamepadButton::DpadDown);
         if ((!multiline && input->WasKeyPressed(Key::Up)) || (padUp && !m_padUp)) { doc.FocusDirection({0, -1}); }
         if ((!multiline && input->WasKeyPressed(Key::Down)) || (padDown && !m_padDown)) { doc.FocusDirection({0, 1}); }
-        m_padUp = padUp, m_padDown = padDown;
+        // D-pad left / right leave the field from its text edges (the D-pad is not a text key; keyboard arrows are).
+        const bool padLeft = gp.connected && gp.Button(GamepadButton::DpadLeft), padRight = gp.connected && gp.Button(GamepadButton::DpadRight);
+        if (padLeft && !m_padLeft && edit->Caret() == 0) { doc.FocusDirection({-1, 0}); }
+        if (padRight && !m_padRight && edit->Caret() >= edit->Text().size()) { doc.FocusDirection({1, 0}); }
+        m_padUp = padUp, m_padDown = padDown, m_padLeft = padLeft, m_padRight = padRight;
         if (!action.empty()) { ctx.events->Publish(UiActionEvent{top.name, action}); }
         return;
     }

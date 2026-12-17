@@ -87,8 +87,8 @@ private:
     bool m_hasMotion = false;
     std::unique_ptr<IGamepadBackend> m_gamepadBackend;
     std::array<GamepadState, kMaxGamepads> m_pads{};
-    std::array<bool, static_cast<std::size_t>(Key::Count)> m_keys{}, m_prevKeys{}, m_currentKeysSnapshot{}, m_keyTapped{};
-    std::array<bool, static_cast<std::size_t>(MouseButton::Count)> m_buttons{}, m_prevButtons{}, m_currentButtonsSnapshot{}, m_buttonTapped{};
+    std::array<bool, static_cast<std::size_t>(Key::Count)> m_keys{}, m_prevKeys{}, m_currentKeysSnapshot{}, m_keyTapped{}, m_keyPressedEdge{};
+    std::array<bool, static_cast<std::size_t>(MouseButton::Count)> m_buttons{}, m_prevButtons{}, m_currentButtonsSnapshot{}, m_buttonTapped{}, m_buttonPressedEdge{};
     Vec2 m_windowSize{1.0f, 1.0f};
     Vec2 m_mouse{}, m_mouseDelta{}, m_wheel{}, m_pendingDelta{}, m_pendingWheel{};
     Settings* m_settings = nullptr;

@@ -85,6 +85,15 @@ void Engine::SetJobSystem(std::unique_ptr<IJobSystem> jobs) {
     m_ctx.threads = m_threadBudgets.get();
 }
 
+
+/// The character a TAS key tap types (text fields read TextInputEvent, like a real keyboard's input):
+/// letters lower-case, digits and space; navigation / modifier keys type nothing (they are handled as keys).
+static char32_t TasKeyChar(Key key) {
+    if (key >= Key::A && key <= Key::Z) { return char32_t('a' + (int(key) - int(Key::A))); }
+    if (key >= Key::Num0 && key <= Key::Num9) { return char32_t('0' + (int(key) - int(Key::Num0))); }
+    return key == Key::Space ? char32_t(' ') : char32_t(0);
+}
+
 Engine::~Engine() { Shutdown(); }
 
 void Engine::AddModule(std::unique_ptr<IModule> module) {
@@ -438,6 +447,9 @@ bool Engine::RunFrame(double now) {
             if (key == Key::Unknown) { m_logger.Warn("Engine", "TAS: unknown key '{}'", name); continue; }
             if (state != 0) { m_events.Publish(KeyEvent{key, true, false}); }
             if (state != 1) { m_events.Publish(KeyEvent{key, false, false}); }
+            if (state == 2 && key != Key::Unknown) { // a tap also types its character, like a real keyboard would
+                if (const char32_t c = TasKeyChar(key); c != 0) { m_events.Publish(TextInputEvent{c}); }
+            }
         }
         if (tas.screenshot) { m_events.Publish(KeyEvent{Key::F12, true, false}), m_events.Publish(KeyEvent{Key::F12, false, false}), m_tasQuitAt = -2.0; }
         if (tas.quit && m_tasQuitAt == -1.0) { m_tasQuitAt = now + 0.05; }

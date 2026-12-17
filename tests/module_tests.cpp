@@ -17,6 +17,8 @@
 #include <cstring>
 #include "macro/core/Components.hpp"
 #include "macro/input/InputModule.hpp"
+#include "macro/ui/UiModule.hpp"
+#include "macro/core/Utf8Path.hpp"
 #include "macro/physics/PhysicsComponents.hpp"
 #include "macro/physics/PhysicsModule.hpp"
 #include "macro/physics3d/Physics3DModule.hpp"
@@ -1446,6 +1448,133 @@ static void TestToonShading() {
 }
 
 /// UI: flex layout numbers (as a browser would compute them), cascade, markup, input.
+/// Interactive elements as a user drives them: the real engine loop, event bus and input module, with the
+/// coverage page's button + text field. Focus with Tab (also on consecutive frames - a fast typist), place
+/// the caret by click, type, arrow to the text edges, Escape. Nothing calls Document APIs directly.
+static void TestUiInteractiveUser() {
+    using namespace macro::ui;
+    struct Loader final : IModule {
+        std::string_view Name() const override { return "UiUserLoader"; }
+        bool Initialize(EngineContext& ctx) override {
+            UiScreens* screens = ctx.services->Get<UiScreens>();
+            if (!screens) { return false; }
+            std::string html;
+            ReadFileUtf8("tests/ui/coverage/interaction.html", html);
+            Document& doc = screens->Open("demo");
+            return LoadHtml(doc, html).ok;
+        }
+        void Shutdown(EngineContext&) override {}
+    };
+    Engine engine(HeadlessConfig());
+    engine.AddModule(std::make_unique<InputModule>(std::make_unique<NullGamepadBackend>()));
+    engine.AddModule(std::make_unique<UiModule>());
+    engine.AddModule(std::make_unique<Loader>());
+    engine.Context().log->SetMinimumLevel(LogLevel::Error);
+    CHECK(engine.Initialize());
+    EngineContext& ctx = engine.Context();
+    CHECK(ctx.services->Get<IInput>() != nullptr);
+    Document* doc = ctx.services->Get<UiScreens>()->Find("demo");
+    CHECK(doc != nullptr);
+    if (!doc) { return; }
+    const auto tap = [&](Key k) { ctx.events->Publish(KeyEvent{k, true, false}); ctx.events->Publish(KeyEvent{k, false, false}); };
+    const auto step = [&] { engine.StepFixed(); };
+
+    // Two Tabs on consecutive frames: the second press edge must survive the first tap's release latch.
+    tap(Key::Tab); step();
+    CHECK(doc->Focused() != kNoNode && (*doc)[doc->Focused()].tag == "button");
+    tap(Key::Tab); step();
+    CHECK(doc->Focused() != kNoNode && (*doc)[doc->Focused()].tag == "input");
+    TextEdit* edit = doc->FocusedEdit();
+    CHECK(edit && edit->Caret() == 4 && edit->Text() == "text"); // focus puts the caret at the end of the value
+
+    // Arrows move the caret with no click (focus placed it).
+    tap(Key::Left); step();
+    CHECK(edit && edit->Caret() == 3);
+    tap(Key::Right); step();
+    CHECK(edit && edit->Caret() == 4);
+    // Right at the very end: the caret stays and the value gains nothing (no stray characters from key events).
+    tap(Key::Right); step();
+    CHECK(edit && edit->Caret() == 4 && edit->Text() == "text");
+
+    // Typing appends at the caret; Backspace edits inside the text.
+    ctx.events->Publish(TextInputEvent{'a'});
+    ctx.events->Publish(TextInputEvent{'b'});
+    step();
+    CHECK(edit && edit->Text() == "textab" && edit->Caret() == 6);
+    tap(Key::Backspace); step();
+    CHECK(edit && edit->Text() == "texta" && edit->Caret() == 5);
+
+    // Control bytes (some backends emit them for navigation keys) never become text.
+    ctx.events->Publish(TextInputEvent{char32_t(0)});
+    ctx.events->Publish(TextInputEvent{char32_t(9)});
+    step();
+    CHECK(edit && edit->Text() == "texta");
+
+    // Tab leaves the field for the next control, Escape clears the focus.
+    tap(Key::Tab); step();
+    CHECK(doc->Focused() != kNoNode && (*doc)[doc->Focused()].tag == "button");
+    tap(Key::Tab); step();
+    CHECK(doc->Focused() != kNoNode && (*doc)[doc->Focused()].tag == "input");
+    tap(Key::Escape); step();
+    CHECK(doc->Focused() == kNoNode);
+
+    // A click places the caret at the pointer. The pointer path needs a renderer, so provide one with an
+    // identity canvas (window == viewport == 1920x1080 reference; window pixels are y-flipped layout pixels).
+    struct UserRec final : IRenderer2D {
+        Camera2D cam; CanvasScaler scaler{ReferenceResolution{1920, 1080}, {1920, 1080}};
+        void SetCamera(const Camera2D& c) override { cam = c; }
+        const Camera2D& GetCamera() const override { return cam; }
+        void SetReferenceResolution(ReferenceResolution) override {}
+        const CanvasScaler& Canvas() const override { return scaler; }
+        Vec2 ViewportPixels() const override { return {1920, 1080}; }
+        void SetClearColor(Color) override {}
+        void DrawSprite(const SpriteDraw&) override {}
+        void DrawRect(Vec2, Vec2, float, Color, std::int16_t, DrawSpace) override {}
+        void DrawCircle(Vec2, float, Color, std::int16_t, int, DrawSpace) override {}
+        void DrawLine(Vec2, Vec2, float, Color, std::int16_t, DrawSpace) override {}
+        void DrawPolygon(std::span<const Vec2>, Color, std::int16_t, DrawSpace) override {}
+        void DrawMesh(std::span<const Vertex2D>, std::span<const std::uint32_t>, TextureId, std::int16_t, DrawSpace) override {}
+        void DrawText(std::string_view, Vec2, float, Color, std::int16_t, DrawSpace) override {}
+        float MeasureText(std::string_view t, float h, DrawSpace) const override { return 0.5f * h * float(t.size()); }
+        void DrawText(const Font&, std::string_view t, Vec2 p, float h, Color c, std::int16_t l, DrawSpace s) override { DrawText(t, p, h, c, l, s); }
+        float MeasureText(const Font&, std::string_view t, float h, DrawSpace s) const override { return MeasureText(t, h, s); }
+        void PushClip(Rect, DrawSpace) override {}
+        void PopClip() override {}
+        void DrawRoundedRect(Vec2, Vec2, float, Color, float, std::int16_t, DrawSpace) override {}
+        void DrawRing(Vec2, float, float, Color, std::int16_t, DrawSpace) override {}
+        void DrawMaterial(const MaterialDraw&) override {}
+        ShaderId CreateMaterial(std::string_view) override { return {}; }
+        ShaderId CreateMaterial(MaterialFn) override { return {}; }
+        void DestroyMaterial(ShaderId) override {}
+        TextureId CreateTexture(const TextureDesc&, const void*) override { return {}; }
+        void DestroyTexture(TextureId) override {}
+        TextureId WhiteTexture() const override { return {}; }
+        RenderStats Stats() const override { return {}; }
+    } rec;
+    ctx.services->Provide<IRenderer2D>(&rec, ctx.owner);
+    ctx.events->Publish(WindowResizedEvent{{1920, 1080}, {1920, 1080}});
+    step(); // UI.Draw lays the page out with this renderer's measure
+    NodeId inputId = kNoNode;
+    for (std::size_t i = 0; i < doc->Size(); ++i) { if ((*doc)[NodeId(i)].tag == "input") { inputId = NodeId(i); break; } }
+    CHECK(inputId != kNoNode);
+    const Node& field = (*doc)[inputId];
+    const float left = field.box.min.x + field.style.border.left + field.style.padding.left;
+    const TextMeasure measure = Document::MeasureWith(rec, {1920, 1080}); // what FieldIndexAt measures with
+    const Vec2 layoutClick{left + measure.Width("xx", field.style.fontSize), (field.box.min.y + field.box.max.y) * 0.5f};
+    const Vec2 at{layoutClick.x, 1080.0f - layoutClick.y};
+    ctx.events->Publish(MouseMoveEvent{at, {}});
+    ctx.events->Publish(MouseButtonEvent{MouseButton::Left, true, at});
+    step();
+    CHECK(field.focused && doc->FocusedEdit() && doc->FocusedEdit()->Caret() == 2);
+    ctx.events->Publish(MouseButtonEvent{MouseButton::Left, false, at});
+    step();
+    CHECK(doc->FocusedEdit() && doc->FocusedEdit()->Caret() == 2);
+    // Typing right after the click inserts at the caret (selection collapsed to the click point).
+    ctx.events->Publish(TextInputEvent{'X'});
+    step();
+    CHECK(doc->FocusedEdit() && doc->FocusedEdit()->Text() == "teXxta"); // X goes at the click point in "texta"
+}
+
 static void TestUi() {
     using namespace macro::ui;
     auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
@@ -2387,6 +2516,7 @@ int main() {
     TestAutoLods();
     TestThreadCalibration();
     TestUi();
+    TestUiInteractiveUser();
     TestCssLayoutText();
     TestCssVisual();
     TestCssGridMotion();

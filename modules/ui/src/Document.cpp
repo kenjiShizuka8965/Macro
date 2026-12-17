@@ -2581,6 +2581,7 @@ void Document::SetFocus(NodeId id) {
     if (id != kNoNode) {
         m_nodes[id].focused = true;
         ScrollIntoView(id);
+        if (m_nodes[id].edit) { CaretMoved(); } // the caret shows right away, not in an off blink phase
     }
 }
 

@@ -91,7 +91,7 @@ private:
     std::vector<char32_t> m_typed;
     std::vector<std::string> m_pastes;
     double m_lastClickTime = -1;
-    bool m_padUp = false, m_padDown = false; ///< D-pad edges while a field has the focus
+    bool m_padUp = false, m_padDown = false, m_padLeft = false, m_padRight = false; ///< D-pad edges while a field has the focus
     Vec2 m_lastClickPos{};
 };
 

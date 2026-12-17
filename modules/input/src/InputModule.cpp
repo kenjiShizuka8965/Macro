@@ -31,7 +31,7 @@ bool InputModule::Initialize(EngineContext& ctx) {
     ctx.events->Subscribe<KeyEvent>([this](const KeyEvent& e) {
         if (e.key != Key::Unknown && e.key < Key::Count) {
             At(m_keys, e.key) = e.down;
-            if (e.down) { At(m_keyTapped, e.key) = true; }
+            if (e.down && !e.repeat) { At(m_keyTapped, e.key) = true; } // auto-repeats are not new presses
         }
     }, ctx.owner);
     ctx.events->Subscribe<MouseButtonEvent>([this](const MouseButtonEvent& e) {
@@ -129,9 +129,11 @@ void InputModule::Update(EngineContext& ctx, float dt) {
     m_touchView.assign(m_touches.begin(), m_touches.end());
     m_prevKeys = m_currentKeysSnapshot;
     m_prevButtons = m_currentButtonsSnapshot;
+    const auto tappedKeys = m_keyTapped;       // press edges seen since the last Update
+    const auto tappedButtons = m_buttonTapped;
     // A press and release between two frames still counts as down for one frame (fast taps, injected input).
-    for (std::size_t i = 0; i < m_keys.size(); ++i) { m_currentKeysSnapshot[i] = m_keys[i] || m_keyTapped[i]; }
-    for (std::size_t i = 0; i < m_buttons.size(); ++i) { m_currentButtonsSnapshot[i] = m_buttons[i] || m_buttonTapped[i]; }
+    for (std::size_t i = 0; i < m_keys.size(); ++i) { m_currentKeysSnapshot[i] = m_keys[i] || tappedKeys[i]; }
+    for (std::size_t i = 0; i < m_buttons.size(); ++i) { m_currentButtonsSnapshot[i] = m_buttons[i] || tappedButtons[i]; }
     m_keyTapped.fill(false);
     m_buttonTapped.fill(false);
     m_mouseDelta = m_pendingDelta;
@@ -169,6 +171,11 @@ void InputModule::Update(EngineContext& ctx, float dt) {
             m_touchView.assign(r.touches.begin(), r.touches.begin() + std::min<std::uint32_t>(r.touchCount, kMaxTouches));
         }
     }
+    // Press edges, after the replay block (a replayed frame's down state is an edge against the frame before it):
+    // explicit taps this frame, or a down edge in the (possibly replayed) snapshot. Kept separate from the down
+    // snapshot so a tap released within one frame cannot mask the next frame's tap of the same key.
+    for (std::size_t i = 0; i < m_keyPressedEdge.size(); ++i) { m_keyPressedEdge[i] = tappedKeys[i] || (m_currentKeysSnapshot[i] && !m_prevKeys[i]); }
+    for (std::size_t i = 0; i < m_buttonPressedEdge.size(); ++i) { m_buttonPressedEdge[i] = tappedButtons[i] || (m_currentButtonsSnapshot[i] && !m_prevButtons[i]); }
     // Actions stay idle from the start of a capture until its binding is taken, including the frame of the press
     // (or of the Escape that cancelled it), so the key never also drives the game or its menu.
     const bool capturing = m_capture != CaptureState::Off;
@@ -257,10 +264,10 @@ float InputModule::EvaluateBinding(const InputBinding& b, bool& isDigital) const
 }
 
 bool InputModule::IsKeyDown(Key key) const { return key < Key::Count && At(m_currentKeysSnapshot, key); }
-bool InputModule::WasKeyPressed(Key key) const { return IsKeyDown(key) && !At(m_prevKeys, key); }
+bool InputModule::WasKeyPressed(Key key) const { return key < Key::Count && At(m_keyPressedEdge, key); }
 bool InputModule::WasKeyReleased(Key key) const { return key < Key::Count && !At(m_currentKeysSnapshot, key) && At(m_prevKeys, key); }
 bool InputModule::IsMouseDown(MouseButton b) const { return At(m_currentButtonsSnapshot, b); }
-bool InputModule::WasMousePressed(MouseButton b) const { return At(m_currentButtonsSnapshot, b) && !At(m_prevButtons, b); }
+bool InputModule::WasMousePressed(MouseButton b) const { return At(m_buttonPressedEdge, b); }
 
 Vec2 InputModule::MouseJoystick() const {
     if (!m_joystickActive) { return {}; }
