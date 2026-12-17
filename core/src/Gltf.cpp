@@ -839,8 +839,10 @@ struct Loader {
                     std::vector<Vec2>& uv = set == 0 ? p.uv0 : p.uv1;
                     const float c = std::cos(chosen->rotation), s = std::sin(chosen->rotation);
                     for (Vec2& t : uv) {
+                        // KHR_texture_transform: uv' = R(rotation) * scale * uv + offset, R counter-clockwise
+                        // in UV space: [[c, -s], [s, c]].
                         const float u = t.x * chosen->uvScale.x, v = t.y * chosen->uvScale.y;
-                        t = {c * u + s * v + chosen->offset.x, -s * u + c * v + chosen->offset.y};
+                        t = {c * u - s * v + chosen->offset.x, s * u + c * v + chosen->offset.y};
                     }
                 }
             }
@@ -902,9 +904,16 @@ bool Load(std::span<const std::byte> bytes, const FileReader& readFile, Model& o
 }
 
 void UpdateWorld(Model& model) {
-    // Iterative from the roots (deep hierarchies cannot overflow the stack).
+    // (the allocating form: hot per-frame callers pass their own scratch to the overload below)
     std::vector<std::pair<int, Mat4>> stack;
-    std::vector<bool> done(model.nodes.size());
+    std::vector<char> done;
+    UpdateWorld(model, stack, done);
+}
+
+void UpdateWorld(Model& model, std::vector<std::pair<int, Mat4>>& stack, std::vector<char>& done) {
+    // Iterative from the roots (deep hierarchies cannot overflow the stack); `stack` / `done` are reused scratch.
+    stack.clear();
+    done.assign(model.nodes.size(), 0);
     auto visitFrom = [&](int root) {
         stack.push_back({root, Mat4{}});
         while (!stack.empty()) {

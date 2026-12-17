@@ -95,7 +95,8 @@ private:
         }
         double v = 0.0;
         const auto r = std::from_chars(m_text.data() + start, m_text.data() + m_pos, v);
-        if (r.ec != std::errc() && r.ec != std::errc::result_out_of_range) { return Fail("bad number"); }
+        // result_out_of_range ("1e999") writes nothing and would silently parse as 0: a parse error instead.
+        if (r.ec != std::errc()) { return Fail(r.ec == std::errc::result_out_of_range ? "number out of range" : "bad number"); }
         out = Json::MakeNumber(v);
         return true;
     }

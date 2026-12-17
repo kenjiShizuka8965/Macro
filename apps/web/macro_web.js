@@ -92,10 +92,24 @@ const MacroWeb = (() => {
   });
 
   // ---------------------------------------------------------------- WebGL2 shim
-  const objects = [null]; // engine-visible integer ids -> WebGL objects
-  const store = (o) => { objects.push(o); return objects.length - 1; };
+  const objects = [null]; // engine-visible integer ids -> WebGL objects (id 0 stays the null sentinel)
+  const freeIds = []; // freed slots, reused so shader / program churn does not grow the table forever
+  const store = (o) => {
+    if (freeIds.length) { const id = freeIds.pop(); objects[id] = o; return id; }
+    objects.push(o);
+    return objects.length - 1;
+  };
   const genObjects = (n, ptr, make) => { const m = i32(); for (let i = 0; i < n; i++) m[(ptr >> 2) + i] = store(make()); };
-  const delObjects = (n, ptr, del) => { const m = i32(); for (let i = 0; i < n; i++) { const id = m[(ptr >> 2) + i]; if (objects[id]) del(objects[id]); objects[id] = null; } };
+  const delObjects = (n, ptr, del) => {
+    const m = i32();
+    for (let i = 0; i < n; i++) {
+      const id = m[(ptr >> 2) + i];
+      if (!objects[id]) { continue; } // (already deleted: not freed twice)
+      del(objects[id]);
+      objects[id] = null;
+      freeIds.push(id);
+    }
+  };
   const writeLog = (log, maxLen, lenPtr, outPtr) => {
     const bytes = encoder.encode(log || "").subarray(0, Math.max(0, maxLen - 1));
     u8().set(bytes, outPtr); u8()[outPtr + bytes.length] = 0;

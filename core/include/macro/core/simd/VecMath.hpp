@@ -32,12 +32,14 @@ template <typename T> inline T Fract(T x) { return x - Floor(x); }
 
 template <typename T> inline T Exp(T x) {
     using I = IntOf<T>;
-    const T c = Min(Max(x, T(-87.33f)), T(88.37f));
+    // One overflow threshold (ln(FLT_MAX) = 88.72) for the clamp and the inf switch: the old 88.37 clamp left the
+    // range (88.37, 88.72] returning exp(88.37) - a ~30 % error where the true value is still finite.
+    const T c = Min(Max(x, T(-87.33f)), T(88.72f));
     const T n = Round(c * T(1.44269504089f));
     const T r = (c - n * T(0.693359375f)) + n * T(2.12194440e-4f); // c - n ln2, ln2 split in two
     const T p = T(1.0f) + r * (T(1.0f) + r * (T(0.5f) + r * (T(1.0f / 6.0f) + r * (T(1.0f / 24.0f) + r * (T(1.0f / 120.0f) + r * T(1.0f / 720.0f))))));
-    const T scale = FromBits((TruncToInt(n) + I(127)) << 23);
-    const T v = p * scale;
+    const T scale = FromBits((TruncToInt(n) + I(126)) << 23); // 2^(n-1): n may be 128 and 2^128 would overflow the exponent field
+    const T v = p * scale * T(2.0f);                          // (an exact extra power of two, so the accuracy holds)
     const T inf(std::numeric_limits<float>::infinity());
     return Select(x > T(88.72f), inf, Select(x < T(-87.33f), T(0.0f), Select(x != x, x, v)));
 }

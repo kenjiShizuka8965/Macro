@@ -66,10 +66,20 @@ void PhysicsModule::StepAndSync(EngineContext& ctx, World& world, const FrameTim
     // 2. Simulate.
     m_world->Step(time.fixedDeltaTime);
 
-    // 3. Dynamic bodies write their pose back into the ECS.
-    world.Each<RigidBody, Transform>([&](Entity, RigidBody& rb, Transform& t) {
-        if (rb.type == BodyType::Dynamic && m_world->IsValid(rb.body)) {
-            const Transform2D pose = m_world->GetTransform(rb.body);
+    // 3. Dynamic bodies write their pose back into the ECS. Transform::local is relative to Parent, so a body with
+    // a parent must write its local pose (the inverse parent world x body world pose) - the world pose written
+    // directly would get the parent's transform applied a second time by the scene graph. The parent's cached
+    // WorldTransform is the previous frame's (the scene graph runs after physics); the next transform pass
+    // reconciles it, as in Unity's rigidbody-in-hierarchy handling.
+    world.Each<RigidBody, Transform>([&](Entity e, RigidBody& rb, Transform& t) {
+        if (rb.type != BodyType::Dynamic || !m_world->IsValid(rb.body)) { return; }
+        const Transform2D pose = m_world->GetTransform(rb.body);
+        const Parent* p = world.Get<Parent>(e);
+        const WorldTransform* pw = p && world.IsAlive(p->entity) ? world.Get<WorldTransform>(p->entity) : nullptr;
+        if (pw) {
+            t.local.position = pw->value.InverseTransformPoint(pose.position);
+            t.local.rotation = pose.rotation - pw->value.rotation;
+        } else {
             t.local.position = pose.position;
             t.local.rotation = pose.rotation;
         }

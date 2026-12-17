@@ -418,7 +418,10 @@ void Gaze::Update(PoseEditor& pose, const HumanoidRig& rig, Vec3 forward, Vec3 u
     }
     m_eyeYaw = std::clamp(gazeYaw - m_headYaw, -settings.eyeRangeYaw, settings.eyeRangeYaw);
     m_eyePitch = std::clamp(gazePitch - m_headPitch, -settings.eyeRangeDown, settings.eyeRangeUp);
-    if (InSaccade() && m_saccadeTime >= m_saccadeDuration) { m_saccadeTime = m_saccadeDuration = 1; } // landed
+    // Landed: normalise to the idle sentinel (1, 1) once. The old condition (InSaccade() && time >= duration) was a
+    // contradiction - InSaccade() is time < duration - so the branch never ran. Real saccades are < 1 s, so
+    // duration > 0 && duration < 1 separates them from the sentinel (and from the 1, 0 construction state).
+    if (!InSaccade() && m_saccadeTime >= m_saccadeDuration && m_saccadeDuration > 0 && m_saccadeDuration < 1) { m_saccadeTime = m_saccadeDuration = 1; }
 
     // Blinks: spontaneous at a natural rate (irregular intervals), fast close (~70 ms) and slower open (~150 ms).
     if (m_blinkTime < 0 && (m_nextBlink -= dt) <= 0) { m_blinkTime = 0; }

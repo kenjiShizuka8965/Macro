@@ -24,8 +24,8 @@ const MacroWebGpu = (() => {
   let device = null, canvas = null, context = null, canvasFormat = "bgra8unorm", errors = 0, float32Blend = false;
   let heap = null, heapBytes = 0, roots = null, rootsBytes = 0;
   const pipelines = [null]; // id 0 = none
-  const targets = new Map(); // "w,h,format" -> { texture, view, packGroup }
-  const depths = new Map(); // "id,w,h" -> depth32float view (mesh passes)
+  const targets = new Map(); // "w,h,format" -> { texture, view, packGroup, lastUsed }
+  const depths = new Map(); // "id,w,h" -> { texture, view } (depth32float, mesh passes); both swept by last use
   let heapGroupRW = null, heapGroupRO = null;
   // GPU timestamps per pass ("timestamp-query", where the browser offers it): [frame, [cmdOffset, ms]...] of the newest
   // frame the GPU finished; the engine takes them with wgpu.timings().
@@ -86,10 +86,24 @@ const MacroWebGpu = (() => {
       const texture = device.createTexture({ size: [w, h], format: TARGET_FORMATS[format],
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
       const view = texture.createView();
-      t = { texture, view, packGroup: device.createBindGroup({ layout: layoutPack, entries: [{ binding: 0, resource: view }] }) };
+      t = { texture, view, packGroup: device.createBindGroup({ layout: layoutPack, entries: [{ binding: 0, resource: view }] }), lastUsed: frameNo };
       targets.set(key, t);
     }
+    t.lastUsed = frameNo;
     return t;
+  }
+
+  // Destroys targets and depth views unused for ~10 s (600 frames): a resize or a changed pass size would
+  // otherwise grow the maps forever. Runs every ~2 s once warm; entries in flight are far newer than the cutoff.
+  function sweepTargets() {
+    if ((targets.size + depths.size) < 32 || frameNo % 120 !== 0) { return; }
+    const cutoff = frameNo - 600;
+    for (const [key, t] of targets) {
+      if (t.lastUsed < cutoff) { t.texture.destroy(); targets.delete(key); }
+    }
+    for (const [key, d] of depths) {
+      if (d.lastUsed < cutoff) { d.texture.destroy(); depths.delete(key); }
+    }
   }
 
   // Copies the canvas texture out after this frame (canvas readback through drawImage/toDataURL is not reliable for
@@ -202,6 +216,7 @@ const MacroWebGpu = (() => {
         const cmd = u32().slice(cmdPtr / 4, cmdPtr / 4 + cmdCount);
         const encoder = device.createCommandEncoder();
         let pass = null, rasterPass = null;
+        sweepTargets(); // per frame: drop targets / depths unused for ~10 s (window resizes would leak them)
         // Timestamps: each pass writes its begin/end query; passes[] remembers which command opened it.
         const passes = [];
         if (timestamps && !querySet) {
@@ -277,15 +292,17 @@ const MacroWebGpu = (() => {
               const dkey = `${depthId},${w},${h}`;
               let depth = depths.get(dkey);
               if (!depth) {
-                depth = device.createTexture({ size: [w, h], format: "depth32float", usage: GPUTextureUsage.RENDER_ATTACHMENT }).createView();
+                const texture = device.createTexture({ size: [w, h], format: "depth32float", usage: GPUTextureUsage.RENDER_ATTACHMENT });
+                depth = { texture, view: texture.createView(), lastUsed: frameNo };
                 depths.set(dkey, depth);
               }
+              depth.lastUsed = frameNo;
               // Chained mesh passes (flags bit 0 = continue the open pass, bit 1 = the next continues this one) share one
               // render pass: no pack into the heap, no reload of colour and depth between them.
               const continues = (flags & 1) && rasterPass;
               const rp = continues ? rasterPass : encoder.beginRenderPass({
                 colorAttachments: [{ view: t.view, loadOp: "clear", storeOp: "store", clearValue: { r: c[0], g: c[1], b: c[2], a: c[3] } }],
-                depthStencilAttachment: { view: depth, depthLoadOp: loadDepth ? "load" : "clear", depthStoreOp: "store", depthClearValue: 1 },
+                depthStencilAttachment: { view: depth.view, depthLoadOp: loadDepth ? "load" : "clear", depthStoreOp: "store", depthClearValue: 1 },
                 timestampWrites: tw(i) });
               if (loadPipe && !continues) {
                 rp.setPipeline(pipelines[loadPipe]);
@@ -374,7 +391,12 @@ const MacroWebGpu = (() => {
               u32()[status / 4] = 1;
             }
             staging.unmap(); staging.destroy();
-          }, (e) => { console.error("MacroEngine WebGPU: readback failed", e); for (const r of reads) u32()[r[3] / 4] = 2; });
+          }, (e) => {
+            console.error("MacroEngine WebGPU: readback failed", e);
+            for (const r of reads) { u32()[r[3] / 4] = 2; }
+            try { staging.unmap(); } catch (e2) { /* a failed map may already be unmapped */ }
+            staging.destroy();
+          });
         }
       },
     };

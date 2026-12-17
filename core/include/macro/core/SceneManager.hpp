@@ -85,6 +85,9 @@ public:
     /// Once per frame with the viewer's position (x, z plane).
     void Update(Vec3 viewer, double budgetMs = 2.0) {
         m_assets.PumpAsync(budgetMs);
+        // Decide per cell first and run the load / unload callbacks after the map loop: a callback may add a cell
+        // (SetCell) or remove one, which would invalidate the iterator it is called from.
+        std::vector<std::uint64_t> toLoad, toUnload;
         for (auto& [key, cell] : m_cells) {
             const int x = int(std::int32_t(key >> 32)), z = int(std::int32_t(key & 0xffffffffu));
             const float cx = (float(x) + 0.5f) * m_cellSize - viewer.x, cz = (float(z) + 0.5f) * m_cellSize - viewer.z;
@@ -96,20 +99,26 @@ public:
                     if (id != kInvalidAsset) { cell.ids.push_back(id), ++m_refs[id]; }
                 }
             } else if (cell.requested && d > m_unload) {
-                if (cell.live && cell.desc.unload) { cell.desc.unload(); }
-                for (AssetId id : cell.ids) {
-                    if (--m_refs[id] == 0) { m_assets.Release(id), m_refs.erase(id); }
-                }
-                cell.requested = cell.live = false, cell.ids.clear();
+                cell.requested = false, toUnload.push_back(key); // (ids released below, after the unload callback)
             }
             if (cell.requested && !cell.live) {
                 bool ready = true;
                 for (AssetId id : cell.ids) { ready = ready && m_assets.State(id) != AssetState::Loading; }
-                if (ready) {
-                    cell.live = true;
-                    if (cell.desc.load) { cell.desc.load(); }
-                }
+                if (ready) { cell.live = true, toLoad.push_back(key); }
             }
+        }
+        for (const std::uint64_t key : toUnload) { // the cell still exists (only callbacks add / remove cells)
+            const auto it = m_cells.find(key);
+            if (it == m_cells.end() || !it->second.requested) { continue; } // a callback already handled it
+            Cell& cell = it->second;
+            if (cell.live && cell.desc.unload) { cell.desc.unload(); }
+            for (AssetId id : cell.ids) {
+                if (--m_refs[id] == 0) { m_assets.Release(id), m_refs.erase(id); }
+            }
+            cell.requested = cell.live = false, cell.ids.clear();
+        }
+        for (const std::uint64_t key : toLoad) {
+            if (const auto it = m_cells.find(key); it != m_cells.end() && it->second.live && it->second.desc.load) { it->second.desc.load(); }
         }
     }
     std::size_t LiveCells() const {
