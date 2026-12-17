@@ -53,7 +53,7 @@ struct Net {
 
 /// One network evaluation: gradient / history (buffers) -> direction (vertices x 4, update = exp(rawLog) * dir) and
 /// the scalars' new log scale. Vertex records in `topology`: words 4, 5 = neighbour list start / count, 7 = free (1/0).
-void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n) {
+void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n, bool fusedTail = true) {
     const std::uint32_t V = n.vertices, chunks = (V + kChunk - 1) / kChunk;
     // 1. Gradient scale: rms over the free vertices' components (two levels).
     {
@@ -114,7 +114,7 @@ void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n) {
     }
     // From the projection to the direction head every step is per vertex: one kernel, 8 vertices per group of 64
     // threads, activations in workgroup memory (was 7 dispatches - each one a launch and a trip through global memory).
-    {
+    if (fusedTail) {
         const StorageBuffer b[] = {n.weights, n.scratch, n.hidden, n.norm, n.direction};
         constexpr std::uint32_t W = kWidth, S = 0, H = W * 8, N = 2 * W * 8, U = 3 * W * 8; // shared: 4 arrays of 8 rows x 96
         f.Compute(name + ".tail", (V + 7) / 8 * 64, 1, {}, b, [&](KernelContext& k) {
@@ -180,6 +180,18 @@ void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n) {
             const Expr dir = Activate(dense(S, kL.dir2W, 4, Bits(0u), k.Load(0, Bits(kL.dir2B))), Activation::Tanh);
             return k.Store(4, Select(Less(ToFloat(t), Expr(0.5f)), drop(IMul(row, Bits(4u))), Bits(0xFFFFFFF0u)), dir);
         });
+    } else { // (the separate passes: NedoSettings::fusedTail off, for comparison)
+        const StorageBuffer proj[] = {n.weights, n.scratch, n.hidden};
+        Dense(f, name + ".projection", V, proj, 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.projW, kL.projB, Activation::None}, true);
+        LayerNorm(f, name + ".norm 2", V, kWidth, hn, kL.n2W, kL.n2B);
+        const StorageBuffer up[] = {n.weights, n.norm, n.wide}, down[] = {n.weights, n.wide, n.hidden};
+        Dense(f, name + ".mlp up", V, up, 0, kWidth, 0, 4 * kWidth, Linear{kWidth, 4 * kWidth, kL.mlp0W, kL.mlp0B, Activation::Gelu}, false);
+        Dense(f, name + ".mlp down", V, down, 0, 4 * kWidth, 0, kWidth, Linear{4 * kWidth, kWidth, kL.mlp2W, kL.mlp2B, Activation::None}, true);
+        LayerNorm(f, name + ".output norm", V, kWidth, hn, kL.outW, kL.outB);
+        // 4. Direction head: tanh(W2 silu(W1 o)).
+        const StorageBuffer d1[] = {n.weights, n.norm, n.scratch}, d2[] = {n.weights, n.scratch, n.direction};
+        Dense(f, name + ".direction 1", V, d1, 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.dir0W, kL.dir0B, Activation::Silu}, false);
+        Dense(f, name + ".direction 2", V, d2, 0, kWidth, 0, 4, Linear{kWidth, 4, kL.dir2W, kL.dir2B, Activation::Tanh}, false);
     }
     // 5. Scale head on the mean over vertices of the output-normed hidden state: log scale += 2 tanh(x / 2) - 1.
     {
@@ -464,7 +476,7 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
                 });
                 return k.Store(3, IMul(v, Bits(4)), g * p.w()); // (pinned: 0)
             });
-            RunNetwork(f, name, net);
+            RunNetwork(f, name, net, s.fusedTail);
             // apply: candidate += exp(raw log scale) * direction, out of the colliders; history
             const StorageBuffer ab[] = {particles, net.direction, net.scalars, net.gradient, net.lastGradient, net.lastUpdate};
             f.Compute(name + ".apply", V, 1, {}, ab, [&](KernelContext& k) {

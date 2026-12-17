@@ -1871,6 +1871,37 @@ void TestNedoStress() {
     CHECK(finite && worstEdge < 0.09f && worstDistance < 4.0f); // (it starts flat: a corner falls ~2 m to hang, then is pushed 1.5 m)
 }
 
+// Hardware metric: NeDO frame time with the fused network tail against the 7 separate passes (same scene as the
+// stress test's start: the hanging sheet, 576 vertices, 15 iterations, 20 frames each).
+void BenchNedoFusion() {
+    std::vector<char> file;
+    if (std::ifstream in("assets/nedo/nedo-2026-12-08.bin", std::ios::binary); in) { file.assign(std::istreambuf_iterator<char>(in), {}); }
+    NedoWeights weights;
+    if (!weights.Parse(std::as_bytes(std::span(file)))) { return; }
+    double ms[2] = {0, 0};
+    for (int fused = 0; fused < 2; ++fused) {
+        Renderer r(nullptr, CompileOptions{}, kGpu);
+        XpbdBody cloth = XpbdBody::Cloth(24, 24, 0.06f);
+        NedoState st;
+        NedoSettings s;
+        s.iterations = 15, s.groundY = 0.0f, s.fusedTail = fused == 1;
+        const std::pair<std::uint32_t, Vec3> pins[] = {{0u, cloth.positions[0]}, {23u, cloth.positions[23]}};
+        for (int frame = 0; frame < 25; ++frame) {
+            FrameBuilder& f = r.BeginFrame();
+            const StorageBuffer particles = SimulateNedo(f, st, cloth, s, weights, 1.0f / 60.0f, pins, {});
+            const StorageBuffer list[] = {particles};
+            const Image dump = f.Kernel("dump", {}, list, {1, 1, Format::RGBA32F}, [](KernelContext& k) { return k.Load(0, Bits(0u)); });
+            const ReadbackId id = f.Readback(dump);
+            f.Present(dump);
+            const auto t0 = std::chrono::steady_clock::now();
+            r.EndFrame();
+            if (frame >= 5) { ms[fused] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 20.0; }
+            (void)r.Read(id);
+        }
+    }
+    std::printf("nedo fusion: %.2f ms/frame with 7 tail passes, %.2f ms/frame fused (x%.2f)\n", ms[0], ms[1], ms[0] / std::max(ms[1], 1e-6));
+}
+
 void TestParticles() {
     for (Backend backend : {Backend::Software, kGpu}) {
         Renderer r(nullptr, CompileOptions{}, backend);
@@ -2697,6 +2728,7 @@ int main() {
     TestFog();
     TestNedo();
     TestNedoStress();
+    BenchNedoFusion();
     BenchBoundsChecks();
     TestXpbd();
     TestRayTracing();
