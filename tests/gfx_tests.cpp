@@ -2252,7 +2252,14 @@ void TestMatMulAcc() {
             }
         }
         std::printf("matmul tile (%s): worst error %.2g\n", r.BackendName().c_str(), worst);
-        if (backend == kGpu) { std::printf("gpu summary: %s\n", r.Capabilities().Summary().c_str()); }
+        if (backend == kGpu) { // (one line per matrix shape: CI keeps lines up to 400 characters)
+            const std::string shapes = r.Capabilities().matrixShapes;
+            for (std::size_t at = 0; at < shapes.size();) {
+                const std::size_t end = std::min(shapes.find("; ", at), shapes.size());
+                std::printf("matrix shape: %s\n", shapes.substr(at, end - at).c_str());
+                at = end + 2;
+            }
+        }
         CHECK(worst < 1e-3f);
     }
 }
