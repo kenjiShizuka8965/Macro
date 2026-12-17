@@ -218,12 +218,42 @@ def ensure_assets(home, full=False):
             return None
     want = ["Models"] if full else [f"Models/{m}" for m in ASSET_MODELS]
     marker = dst / ".macro-ci-sparse"
+    # Only ever widen: once every model is checked out, keep it (switching the sparse set back and forth made git
+    # fetch the full set again on every coverage run - packs piled up into 100+ GB).
+    if marker.exists() and marker.read_text() == "Models":
+        return dst / "Models"
     if not marker.exists() or marker.read_text() != "\n".join(want):
         if full:
             log("fetching every glTF sample model (coverage; once)")
         git(dst, "sparse-checkout", "set", *want, check=False, timeout=3600)
         marker.write_text("\n".join(want))
     return dst / "Models"
+
+
+def dir_bytes(path):
+    """Size of a folder (du when there is one: much faster than walking millions of cache files in Python)."""
+    if not path.exists():
+        return 0
+    if shutil.which("du"):
+        code, out, _, _ = run(["du", "-sk", str(path)], timeout=600)
+        if code == 0 and out.split():
+            return int(out.split()[0]) * 1024
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+
+
+def trim_caches(home, repo, limit_gb):
+    """Zig's caches grow with every commit tested and are never pruned by zig: a cache over the limit is deleted whole
+    (the next build is a full one, then hits again). Also compacts the asset clone's git objects."""
+    zig_global = Path(os.environ.get("ZIG_GLOBAL_CACHE_DIR", Path.home() / ".cache" / "zig"))
+    for cache in (repo / ".zig-cache", zig_global):
+        size = dir_bytes(cache)
+        if size > limit_gb * 1e9:
+            log(f"{cache} is {size / 1e9:.1f} GB (limit {limit_gb} GB): deleting it")
+            shutil.rmtree(cache, ignore_errors=True)
+    assets = home / "assets"
+    if (assets / ".git").exists() and dir_bytes(assets / ".git") > 4e9:
+        log("compacting the glTF sample clone's git objects")
+        git(assets, "gc", "-q", "--prune=now", check=False, timeout=3600)
 
 
 def pick_display(repo):
@@ -705,6 +735,7 @@ def main():
     ap.add_argument("--zig", default=shutil.which("zig") or "zig", help="the zig executable (0.17.x)")
     ap.add_argument("--jobs", help="comma list of probe,build,test,fuzz,web,raster,usage,compile (default: all that apply)")
     ap.add_argument("--interval", type=int, default=120, help="seconds between checks in loop mode")
+    ap.add_argument("--cache-limit-gb", type=float, default=30.0, help="a zig cache (the clone's or the global one) above this is deleted before a run")
     ap.add_argument("--keep", type=int, default=30, help="runs kept per machine (results branch and local logs)")
     ap.add_argument("--once", action="store_true", help="test the newest commit (even if tested before) and exit")
     ap.add_argument("--no-push", action="store_true", help="commit results locally only")
@@ -752,6 +783,7 @@ def main():
                 log(f"testing {sha[:12]}")
                 git(repo, "checkout", "-q", "--detach", "--force", sha)
                 git(repo, "clean", "-q", "-fdx", "-e", ".zig-cache", "-e", "zig-out", check=False)
+                trim_caches(home, repo, args.cache_limit_gb)
                 if not args.no_self_update:
                     restart_if_updated(repo)
                 result = test_commit(args, home, repo, args.zig, sha)

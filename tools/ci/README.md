@@ -52,7 +52,7 @@ Each run writes `results/<machine>/<commit>.json` and `latest.json`:
   Linux without a display uses `xvfb-run`.
 
 Each job records its exit code, time, failure lines, every metric line, and the end of its output. Full logs stay
-on the machine in `~/.macro-ci/logs/<commit>/`. The last 30 runs are kept (`--keep`). `--jobs test,usage` runs a
+on the machine in `~/.macro-ci/logs/<commit>/`. The last 30 runs are kept (`--keep`). Before each run a zig cache (the clone's `.zig-cache` or the global one) over 30 GB is deleted whole (`--cache-limit-gb`), and the glTF sample clone is never narrowed again once it holds every model (it used to re-fetch them each coverage run). `--jobs test,usage` runs a
 subset.
 
 ## Which jobs a machine runs
