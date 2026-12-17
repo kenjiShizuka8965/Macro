@@ -116,17 +116,20 @@ void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n, bool fus
     // threads, activations in workgroup memory (was 7 dispatches - each one a launch and a trip through global memory).
     if (fusedTail) {
         const StorageBuffer b[] = {n.weights, n.scratch, n.hidden, n.norm, n.direction};
-        constexpr std::uint32_t W = kWidth, S = 0, H = W * 8, N = 2 * W * 8, U = 3 * W * 8; // shared: 4 arrays of 8 rows x 96
-        f.Compute(name + ".tail", (V + 7) / 8 * 64, 1, {}, b, [&](KernelContext& k) {
-            k.Shared(4 * W * 8);
+        // 2 vertices per group, one float4 of each layer's outputs per thread (24 of each 32 threads busy): enough
+        // groups to fill the GPU at a few hundred vertices (8 per group with 3 float4 each was slower: too few threads)
+        constexpr std::uint32_t W = kWidth, R = 2, S = 0, H = W * R, N = 2 * W * R, U = 3 * W * R; // shared: 4 arrays of R rows x 96
+        f.Compute(name + ".tail", (V + R - 1) / R * 64, 1, {}, b, [&](KernelContext& k) {
+            k.Shared(4 * W * R);
             const int sh = KernelContext::kShared;
             const Expr x = k.ThreadId().x(), l = IAnd(x, Bits(63u));
-            const Expr r = IShr(l, Bits(3u)), t = IAnd(l, Bits(7u));
-            const Expr row = IAdd(IMul(IShr(x, Bits(6u)), Bits(8u)), r);
+            const Expr r = IShr(l, Bits(5u)), t = IAnd(l, Bits(31u));
+            const Expr row = IAdd(IMul(IShr(x, Bits(6u)), Bits(R)), r);
             const Expr valid = Less(ToFloat(row), Expr(float(V)));
             const Expr rowW = IMul(row, Bits(W)), shRow = IMul(r, Bits(W));
-            Expr o[3]; // this thread's 3 float4 of the row: words 4t, 4t + 32, 4t + 64
-            for (std::uint32_t j = 0; j < 3; ++j) { o[j] = IAdd(IMul(t, Bits(4u)), Bits(32u * j)); }
+            // this thread's float4 of the row: words 4t (t < 24; the other 8 threads get an index past everything:
+            // their loads read 0, their stores are dropped)
+            Expr o[1] = {Select(Less(ToFloat(t), Expr(23.5f)), IMul(t, Bits(4u)), Bits(0x00FFFF00u))};
             const auto drop = [&](Expr at) { return Select(valid, at, Bits(0xFFFFFFF0u)); }; // rows past V: dropped
             // in[r] (shared, 96 wide) x W (columns col .. col + 3 of a [in][ow] matrix at word w) + init
             const auto dense = [&](std::uint32_t in, std::uint32_t w, std::uint32_t ow, Expr col, Expr init) {
@@ -153,22 +156,22 @@ void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n, bool fus
                 k.Store(sh, IAdd(Bits(S), IAdd(shRow, oj)), k.Load(1, IAdd(rowW, oj)));
                 k.Store(sh, IAdd(Bits(H), IAdd(shRow, oj)), k.Load(2, IAdd(rowW, oj)));
             }
-            Expr h[3];
-            for (std::uint32_t j = 0; j < 3; ++j) { // h += proj(neighbour mean)
+            Expr h[1];
+            for (std::uint32_t j = 0; j < 1; ++j) { // h += proj(neighbour mean)
                 h[j] = k.Load(sh, IAdd(Bits(H), IAdd(shRow, o[j]))) + dense(S, kL.projW, W, o[j], k.Load(0, IAdd(Bits(kL.projB), o[j])));
             }
-            for (std::uint32_t j = 0; j < 3; ++j) { k.Store(sh, IAdd(Bits(H), IAdd(shRow, o[j])), h[j]); }
+            for (std::uint32_t j = 0; j < 1; ++j) { k.Store(sh, IAdd(Bits(H), IAdd(shRow, o[j])), h[j]); }
             layerNorm(H, N, kL.n2W, kL.n2B);
-            Expr down[3];
-            for (std::uint32_t j = 0; j < 3; ++j) { down[j] = k.Load(0, IAdd(Bits(kL.mlp2B), o[j])); }
+            Expr down[1];
+            for (std::uint32_t j = 0; j < 1; ++j) { down[j] = k.Load(0, IAdd(Bits(kL.mlp2B), o[j])); }
             for (std::uint32_t c = 0; c < 4; ++c) { // MLP 96 -> 384 -> 96 in four 96-wide chunks of the hidden layer
-                for (std::uint32_t j = 0; j < 3; ++j) {
+                for (std::uint32_t j = 0; j < 1; ++j) {
                     const Expr col = IAdd(o[j], Bits(c * W));
                     k.Store(sh, IAdd(Bits(U), IAdd(shRow, o[j])), Activate(dense(N, kL.mlp0W, 4 * W, col, k.Load(0, IAdd(Bits(kL.mlp0B), col))), Activation::Gelu));
                 }
-                for (std::uint32_t j = 0; j < 3; ++j) { down[j] = dense(U, kL.mlp2W + c * W * W, W, o[j], down[j]); }
+                for (std::uint32_t j = 0; j < 1; ++j) { down[j] = dense(U, kL.mlp2W + c * W * W, W, o[j], down[j]); }
             }
-            for (std::uint32_t j = 0; j < 3; ++j) {
+            for (std::uint32_t j = 0; j < 1; ++j) {
                 h[j] = h[j] + down[j];
                 k.Store(sh, IAdd(Bits(H), IAdd(shRow, o[j])), h[j]);
                 k.Store(2, drop(IAdd(rowW, o[j])), h[j]);
@@ -178,7 +181,7 @@ void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n, bool fus
             for (const Expr& oj : o) { k.Store(sh, IAdd(Bits(S), IAdd(shRow, oj)), Activate(dense(N, kL.dir0W, W, oj, k.Load(0, IAdd(Bits(kL.dir0B), oj))), Activation::Silu)); }
             // direction: tanh(W2 . silu(...)), 4 outputs per vertex - every thread computes it, the row's first stores it
             const Expr dir = Activate(dense(S, kL.dir2W, 4, Bits(0u), k.Load(0, Bits(kL.dir2B))), Activation::Tanh);
-            return k.Store(4, Select(Less(ToFloat(t), Expr(0.5f)), drop(IMul(row, Bits(4u))), Bits(0xFFFFFFF0u)), dir);
+            return k.Store(4, Select(Less(ToFloat(t), Expr(0.5f)), drop(IMul(row, Bits(4u))), Bits(0xFFFFFFF0u)), dir); // (thread 0 of the row)
         });
     } else { // (the separate passes: NedoSettings::fusedTail off, for comparison)
         const StorageBuffer proj[] = {n.weights, n.scratch, n.hidden};
