@@ -1,7 +1,9 @@
 #include "macro/gfx/lib/Autotune.hpp"
 #include <algorithm>
 #include <chrono>
+#if !defined(__wasm__)
 #include <fstream>
+#endif
 #include <sstream>
 
 namespace macro::gfx::lib {
@@ -10,6 +12,10 @@ namespace {
 std::string CacheKey(Renderer& r, const std::string& key) { return key + "|" + r.BackendName(); }
 
 bool ReadCache(const std::string& file, const std::string& key, std::size_t& choice) {
+#if defined(__wasm__)
+    (void)file, (void)key, (void)choice;
+    return false; // (no files in the browser build: always timed)
+#else
     std::ifstream in(file);
     std::string line;
     while (std::getline(in, line)) { // "<key>|<backend name>\t<index>"
@@ -20,6 +26,7 @@ bool ReadCache(const std::string& file, const std::string& key, std::size_t& cho
         }
     }
     return false;
+#endif
 }
 
 } // namespace
@@ -48,7 +55,9 @@ std::size_t Autotune(Renderer& renderer, const std::string& key, std::span<const
     }
     choice = std::size_t(std::min_element(best.begin(), best.end()) - best.begin());
     if (times) { *times = best; }
+#if !defined(__wasm__)
     if (!cacheFile.empty()) { std::ofstream(cacheFile, std::ios::app) << full << '\t' << choice << '\n'; }
+#endif
     return choice;
 }
 
