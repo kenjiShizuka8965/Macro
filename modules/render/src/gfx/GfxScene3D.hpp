@@ -37,7 +37,7 @@ public:
 
 private:
     struct Mesh {
-        std::vector<float> vertices; ///< kVertexFloats per vertex, triangle list (indices expanded)
+        std::vector<float> vertices; ///< kVertexFloats per vertex (triangles through `indices` when it is not empty)
         std::vector<Vertex3D> source; ///< skinned meshes: the bind pose, skinned per draw on the CPU
         std::vector<std::uint32_t> indices;
         bool skinned = false;

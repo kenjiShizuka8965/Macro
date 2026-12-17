@@ -540,7 +540,9 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         r[52] = m.metallic, r[53] = m.roughness, r[54] = m.normalScale, r[55] = m.occlusionStrength;
         r[56] = m.emissive.x, r[57] = m.emissive.y, r[58] = m.emissive.z, r[59] = m.unlit || unlitDraw(d) ? 1.0f : 0.0f; // (lines / points: unlit)
         r[60] = m.alphaCutoff, r[61] = m.alpha == Material3D::Alpha::Mask ? 1.0f : 0.0f, r[62] = float(d.firstInstance);
-        r[63] = view.shadows.normalBias; // the lit vertex moves the shadow lookup along the normal (VAT draws: 0)
+        // The lit vertex moves the shadow lookup along the normal (VAT draws: 0): at least 1.5 shadow texels (the map
+        // covers ~2 x shadows.distance), else curved surfaces shadow themselves in bands ("onion layers").
+        r[63] = std::max(view.shadows.normalBias, 3.0f * view.shadows.distance / float(std::max(view.shadows.resolution, 1)));
         if (d.vat) { r[63] = 0.0f, r[79] = float(std::min(d.vat->vertexCount, 65535u)) + float(std::min(d.vat->frameCount, 255u)) * 65536.0f; }
         if (m.toon.enabled || m.toon.hull) { // toon values (toon passes read 64..76 instead of the PBR extensions)
             const ToonShading& t = m.toon;
@@ -705,21 +707,27 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             std::vector<Vec3> positions;
             m_rt.info.clear();
             for (const Item& item : items) {
-                const std::span<const float> v = Vertices(m_meshes[item.d->mesh.value], *item.d, view);
-                const std::size_t tris = v.size() / (kVertexFloats * 3);
+                const Mesh& mesh = m_meshes[item.d->mesh.value];
+                const std::span<const float> v = Vertices(mesh, *item.d, view);
+                // Indexed meshes (most): triangles through the index list, not consecutive vertices
+                const std::size_t tris = v.empty() ? 0 : mesh.indices.empty() ? v.size() / (kVertexFloats * 3) : mesh.indices.size() / 3;
+                auto corner = [&](std::size_t t, int k) {
+                    const std::size_t i = mesh.indices.empty() ? t * 3 + std::size_t(k) : mesh.indices[t * 3 + std::size_t(k)];
+                    return &v[std::min(i, v.size() / kVertexFloats - 1) * kVertexFloats];
+                };
                 if (positions.size() / 3 + tris > rts.maxTriangles) { continue; }
                 const Color c = item.d->material.baseColor;
                 for (std::size_t t = 0; t < tris; ++t) {
                     Vec3 p[3];
                     for (int k = 0; k < 3; ++k) {
-                        const float* q = &v[(t * 3 + std::size_t(k)) * kVertexFloats];
+                        const float* q = corner(t, k);
                         p[k] = item.world.TransformPoint({q[0], q[1], q[2]});
                         positions.push_back(p[k]);
                     }
                     const Vec3 flat = Cross(p[1] - p[0], p[2] - p[0]).Normalized();
                     float info[16] = {SrgbToLinear(c.r), SrgbToLinear(c.g), SrgbToLinear(c.b), 1.0f};
                     for (int k = 0; k < 3; ++k) { // vertex normals: reflections interpolate them (smooth, not faceted)
-                        const float* q = &v[(t * 3 + std::size_t(k)) * kVertexFloats];
+                        const float* q = corner(t, k);
                         Vec3 nk = item.world.TransformDirection({q[3], q[4], q[5]});
                         nk = nk.Length() > 1e-6f ? nk.Normalized() : flat;
                         info[4 + k * 4] = nk.x, info[5 + k * 4] = nk.y, info[6 + k * 4] = nk.z, info[7 + k * 4] = 0.0f;

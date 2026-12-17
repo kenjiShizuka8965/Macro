@@ -1910,6 +1910,54 @@ void TestXpbd() {
 }
 
 /// Compute ray tracing: a 32 x 32 grid of rays into a scene of 2000 random triangles, against brute force on the CPU.
+// Shadow rays (anyHit) against a UV sphere over a floor, the lab3d case that drew mesh lines instead of a shadow:
+// every floor point's ray to the sun must agree with an exact ray-sphere test.
+void TestRayTracedShadowSphere() {
+    std::vector<Vec3> pos;
+    const Vec3 c{0, 1, 0};
+    const float R = 0.5f;
+    auto at = [&](int i, int j) { const float th = 3.14159265f * float(j) / 16, ph = 6.2831853f * float(i) / 32; return c + Vec3{R * std::sin(th) * std::cos(ph), R * std::cos(th), R * std::sin(th) * std::sin(ph)}; };
+    for (int j = 0; j < 16; ++j) {
+        for (int i = 0; i < 32; ++i) {
+            const Vec3 a = at(i, j), b = at(i + 1, j), cc = at(i + 1, j + 1), d = at(i, j + 1);
+            pos.insert(pos.end(), {a, b, cc, a, cc, d});
+        }
+    }
+    pos.insert(pos.end(), {{-5, 0, -5}, {5, 0, -5}, {5, 0, 5}, {-5, 0, -5}, {5, 0, 5}, {-5, 0, 5}});
+    const RtScene scene = RtScene::Build(pos);
+    const Vec3 l = Vec3{-0.5f, 1.0f, -0.2f}.Normalized();
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        FrameBuilder& f = r.BeginFrame();
+        const RtBuffers rt = RtUpload(f, "rt", scene, 1);
+        const StorageBuffer list[] = {rt.nodes, rt.triangles};
+        const Image hits = f.Kernel("shadow", {}, list, {64, 64, Format::RGBA32F}, [&](KernelContext& k) {
+            const Expr p = k.Pixel();
+            const Expr o = Combine((p.x() / 64.0f) * 3.0f - 1.0f, Expr(0.01f), (p.y() / 64.0f) * 3.0f - 1.5f, Expr(1.0f));
+            return RtTrace(k, 0, 1, o, Combine(Expr(l.x), Expr(l.y), Expr(l.z), Expr(0.0f)), 1000.0f, true, 1024);
+        });
+        const ReadbackId id = f.Readback(hits);
+        f.Present(hits);
+        r.EndFrame();
+        const ImageData* d = r.Read(id);
+        if (!d || d->rgba.size() != 64 * 64 * 4) { CHECK(false); continue; }
+        int want = 0, got = 0, disagree = 0;
+        for (int y = 0; y < 64; ++y) {
+            for (int x = 0; x < 64; ++x) {
+                const Vec3 o{(x + 0.5f) / 64.0f * 3.0f - 1.0f, 0.01f, (y + 0.5f) / 64.0f * 3.0f - 1.5f};
+                const Vec3 oc = o - c;
+                const float b = Dot(oc, l), q = Dot(oc, oc) - R * R * 0.995f, disc = b * b - q;
+                const bool w = disc > 0 && -b - std::sqrt(disc) > 0; // (slightly inside the facets: no edge cases)
+                const bool g = d->rgba[(std::size_t(y) * 64 + std::size_t(x)) * 4 + 1] >= 0;
+                want += w, got += g;
+                if (w && !g) { ++disagree; }
+            }
+        }
+        std::printf("rt shadow sphere (%s): %d shadowed expected, %d found, %d missed\n", backend == Backend::Software ? "software" : "gpu", want, got, disagree);
+        CHECK(want > 100 && disagree < want / 50);
+    }
+}
+
 void TestRayTracing() {
     std::vector<Vec3> pos;
     std::uint32_t seed = 12345;
@@ -2441,6 +2489,7 @@ int main() {
     BenchBoundsChecks();
     TestXpbd();
     TestRayTracing();
+    TestRayTracedShadowSphere();
     TestFluid();
     TestCrtSignal();
     TestFilteredTextures();

@@ -1123,6 +1123,62 @@ static void TestRayTracedScene() {
 }
 
 
+/// Shadows are solid blobs, not mesh lines (play-test bug): a sphere over a floor, shadow map and RT shadows. Counts the
+/// floor pixels the shadow darkens and how many of those are interior (all 4 neighbours darkened too).
+static void TestShadowShape() {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakePlane({10, 10}));
+    scene.CreateMesh(2, MakeSphere(0.5f, 32, 16));
+    constexpr int W = 96, H = 72;
+    auto render = [&](int mode) { // 0 none, 1 shadow map, 2 RT
+        View3D v;
+        v.width = W, v.height = H;
+        v.cameraPosition = {0, 4, 4};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}), v.projection = Mat4::Perspective(0.9f, float(W) / H, 0.1f, 100.0f);
+        v.lights.push_back(Light3D::Sun({0.5f, -1.0f, 0.2f}, Color::White(), 3.0f, mode != 0));
+        v.antiAlias = View3D::AntiAlias::None;
+        v.rayTracing.shadows = mode == 2;
+        Draw3D floor, ball;
+        floor.mesh = MeshId{1}, floor.world = Mat4::Identity(), floor.material.baseColor = Color{0.8f, 0.8f, 0.8f, 1}, floor.material.roughness = 0.9f;
+        ball.mesh = MeshId{2}, ball.world = Mat4::Translation({0, 1.0f, 0}), ball.material.baseColor = Color{0.9f, 0.9f, 0.9f, 1}, ball.material.roughness = 0.9f;
+        v.draws = {ball, floor};
+        v.shadowCasters = {ball, floor};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        std::vector<float> lum(W * H, 0.0f);
+        if (const gfx::ImageData* d = r.Read(id)) {
+            for (int i = 0; i < W * H; ++i) { lum[std::size_t(i)] = d->rgba[std::size_t(i) * 4] + d->rgba[std::size_t(i) * 4 + 1] + d->rgba[std::size_t(i) * 4 + 2]; }
+        }
+        return lum;
+    };
+    const auto none = render(0);
+    for (int mode : {2}) { // (the shadow map needs the Renderer3D front end for its matrices: lab3d checks it)
+        const auto lit = render(mode);
+        std::vector<char> dark(W * H, 0);
+        int count = 0, interior = 0, selfDark = 0;
+        for (int i = 0; i < W * H; ++i) { dark[std::size_t(i)] = lit[std::size_t(i)] < none[std::size_t(i)] * 0.7f; count += dark[std::size_t(i)]; }
+        for (int y = 1; y < H - 1; ++y) {
+            for (int x = 1; x < W - 1; ++x) {
+                const int i = y * W + x;
+                if (dark[std::size_t(i)] && dark[std::size_t(i - 1)] && dark[std::size_t(i + 1)] && dark[std::size_t(i - W)] && dark[std::size_t(i + W)]) { ++interior; }
+                if (lit[std::size_t(i)] < none[std::size_t(i)] * 0.97f && lit[std::size_t(i)] > none[std::size_t(i)] * 0.7f) { ++selfDark; }
+            }
+        }
+        float minRatio = 9;
+        int below95 = 0;
+        for (int i = 0; i < W * H; ++i) { const float q = lit[std::size_t(i)] / std::max(none[std::size_t(i)], 1e-4f); minRatio = std::min(minRatio, q); below95 += q < 0.95f; }
+        std::printf("shadow ratio min %.3f, %d px below 0.95\n", minRatio, below95);
+        std::printf("shadow shape (%s): %d darkened px, %d interior, %d slightly darkened (acne)\n", mode == 1 ? "shadow map" : "rt", count, interior, selfDark);
+        CHECK(count > 80 && interior > count / 2);
+        CHECK(selfDark < count / 4);
+    }
+}
+
 /// Toon shading (report E): a sphere lit from the side keeps two tones (shade side = tint, not black), and an
 /// outline (inverted hull) adds a dark ring around it.
 static void TestToonShading() {
@@ -2120,6 +2176,7 @@ int main() {
     TestVatBake();
     TestRayTracedScene();
     TestToonShading();
+    TestShadowShape();
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();
