@@ -32,4 +32,9 @@ the operating system's own codecs.
 - Source: https://github.com/zhojyu/nedo (Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, Anka He Chen)
 - Licence: Apache-2.0 (assets/nedo/LICENSE-NeDO.txt)
 - Used: the released checkpoint 2026-12-08.pt converted to assets/nedo/nedo-2026-12-08.bin (tools/nedo/convert.py,
-  layout change only); lib/gfx/src/effects/Nedo.cpp re-implements the network and energies following the reference code.
+  layout change only); lib/gfx/src/sim/Nedo.cpp re-implements the network and energies following the reference code.
+
+## WebXR input profile controller models
+- Source: https://github.com/immersive-web/webxr-input-profiles (packages/assets/profiles)
+- Licence: MIT (assets/vr/controllers/LICENSE-webxr-input-profiles.md); trademarks depicted are not licensed
+- Used: generic-trigger-squeeze-thumbstick and oculus-touch-v3 left/right .glb in assets/vr/controllers (vr_lab)

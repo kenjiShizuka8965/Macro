@@ -313,6 +313,15 @@ pub fn build(b: *std.Build) void {
         linkPlatformLibraries(ctx, viewer.root_module);
         b.installArtifact(viewer);
     }
+    // ---------------------------------------------------------------- vr_lab (VR test app: docs/testing/vr-psvr2-steamvr.md)
+    if (!web) {
+        const vrlab = b.addExecutable(.{ .name = "vr_lab", .root_module = newModule(ctx) });
+        vrlab.root_module.addCSourceFiles(.{ .root = b.path("apps/vr_lab"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, vrlab.root_module);
+        for ([_]*std.Build.Step.Compile{ runtime, ui, platform, input, media, render, models, vr, gfx, core }) |lib| vrlab.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, vrlab.root_module);
+        b.installArtifact(vrlab);
+    }
     // ---------------------------------------------------------------- audio_lab (spatial audio + DSP listening test)
     if (!web) {
         const lab = b.addExecutable(.{ .name = "audio_lab", .root_module = newModule(ctx) });

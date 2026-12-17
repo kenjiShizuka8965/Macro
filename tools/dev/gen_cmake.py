@@ -117,6 +117,7 @@ out.append(exe("ui_demo", ["apps/ui_demo/main.cpp"], ["runtime", "platform", "ui
 out.append(exe("gfx_crt_demo", ["apps/gfx_demo/crt_demo.cpp"], ["gfx", "platform", "runtime", "core"]))
 out.append(exe("gfx_raster_bench", ["apps/gfx_demo/raster_bench.cpp"], ["gfx", "core"]))
 out.append(exe("lab3d", ["apps/lab3d/main.cpp"], ["runtime", "ui", "platform", "input", "media", "render", "models", "physics3d", "audio", "spatial_audio", "gfx", "core"]))
+out.append(exe("vr_lab", ["apps/vr_lab/main.cpp"], ["runtime", "ui", "platform", "input", "media", "render", "models", "vr", "gfx", "core"]))
 out.append(exe("gltf_info", ["apps/tools/gltf_info.cpp"], ["core"]))
 out.append(exe("core_tests", ["tests/core_tests.cpp"], ["core"]))
 out.append(exe("module_tests", ["tests/module_tests.cpp", "tests/interface_tests.cpp"],

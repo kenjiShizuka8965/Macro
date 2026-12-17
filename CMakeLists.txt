@@ -446,6 +446,9 @@ target_link_libraries(gfx_raster_bench PRIVATE macro_gfx macro_core ${MACRO_SYST
 add_executable(lab3d apps/lab3d/main.cpp)
 target_link_libraries(lab3d PRIVATE macro_runtime macro_ui macro_platform macro_input macro_media macro_render macro_models macro_physics3d macro_audio macro_spatial_audio macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
 
+add_executable(vr_lab apps/vr_lab/main.cpp)
+target_link_libraries(vr_lab PRIVATE macro_runtime macro_ui macro_platform macro_input macro_media macro_render macro_models macro_vr macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
+
 add_executable(gltf_info apps/tools/gltf_info.cpp)
 target_link_libraries(gltf_info PRIVATE macro_core ${MACRO_SYSTEM_LIBS})
 
