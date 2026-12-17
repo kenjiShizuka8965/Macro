@@ -112,17 +112,75 @@ void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n) {
             return k.Store(2, IAdd(IMul(v, Bits(kWidth)), o4), sum / Max(count, Expr(1.0f)));
         });
     }
-    const StorageBuffer proj[] = {n.weights, n.scratch, n.hidden};
-    Dense(f, name + ".projection", V, proj, 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.projW, kL.projB, Activation::None}, true);
-    LayerNorm(f, name + ".norm 2", V, kWidth, hn, kL.n2W, kL.n2B);
-    const StorageBuffer up[] = {n.weights, n.norm, n.wide}, down[] = {n.weights, n.wide, n.hidden};
-    Dense(f, name + ".mlp up", V, up, 0, kWidth, 0, 4 * kWidth, Linear{kWidth, 4 * kWidth, kL.mlp0W, kL.mlp0B, Activation::Gelu}, false);
-    Dense(f, name + ".mlp down", V, down, 0, 4 * kWidth, 0, kWidth, Linear{4 * kWidth, kWidth, kL.mlp2W, kL.mlp2B, Activation::None}, true);
-    LayerNorm(f, name + ".output norm", V, kWidth, hn, kL.outW, kL.outB);
-    // 4. Direction head: tanh(W2 silu(W1 o)).
-    const StorageBuffer d1[] = {n.weights, n.norm, n.scratch}, d2[] = {n.weights, n.scratch, n.direction};
-    Dense(f, name + ".direction 1", V, d1, 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.dir0W, kL.dir0B, Activation::Silu}, false);
-    Dense(f, name + ".direction 2", V, d2, 0, kWidth, 0, 4, Linear{kWidth, 4, kL.dir2W, kL.dir2B, Activation::Tanh}, false);
+    // From the projection to the direction head every step is per vertex: one kernel, 8 vertices per group of 64
+    // threads, activations in workgroup memory (was 7 dispatches - each one a launch and a trip through global memory).
+    {
+        const StorageBuffer b[] = {n.weights, n.scratch, n.hidden, n.norm, n.direction};
+        constexpr std::uint32_t W = kWidth, S = 0, H = W * 8, N = 2 * W * 8, U = 3 * W * 8; // shared: 4 arrays of 8 rows x 96
+        f.Compute(name + ".tail", (V + 7) / 8 * 64, 1, {}, b, [&](KernelContext& k) {
+            k.Shared(4 * W * 8);
+            const int sh = KernelContext::kShared;
+            const Expr x = k.ThreadId().x(), l = IAnd(x, Bits(63u));
+            const Expr r = IShr(l, Bits(3u)), t = IAnd(l, Bits(7u));
+            const Expr row = IAdd(IMul(IShr(x, Bits(6u)), Bits(8u)), r);
+            const Expr valid = Less(ToFloat(row), Expr(float(V)));
+            const Expr rowW = IMul(row, Bits(W)), shRow = IMul(r, Bits(W));
+            Expr o[3]; // this thread's 3 float4 of the row: words 4t, 4t + 32, 4t + 64
+            for (std::uint32_t j = 0; j < 3; ++j) { o[j] = IAdd(IMul(t, Bits(4u)), Bits(32u * j)); }
+            const auto drop = [&](Expr at) { return Select(valid, at, Bits(0xFFFFFFF0u)); }; // rows past V: dropped
+            // in[r] (shared, 96 wide) x W (columns col .. col + 3 of a [in][ow] matrix at word w) + init
+            const auto dense = [&](std::uint32_t in, std::uint32_t w, std::uint32_t ow, Expr col, Expr init) {
+                return k.Loop(int(W / 4), init, [&](Expr i, Expr acc) {
+                    const Expr i4 = IMul(ToInt(i), Bits(4u));
+                    const Expr xv = k.Load(sh, IAdd(Bits(in), IAdd(shRow, i4)));
+                    const Expr w0 = IAdd(Bits(w), IAdd(IMul(i4, Bits(ow)), col));
+                    return acc + k.Load(0, w0) * xv.x() + k.Load(0, IAdd(w0, Bits(ow))) * xv.y() + k.Load(0, IAdd(w0, Bits(2 * ow))) * xv.z() + k.Load(0, IAdd(w0, Bits(3 * ow))) * xv.w();
+                });
+            };
+            const auto layerNorm = [&](std::uint32_t from, std::uint32_t to, std::uint32_t gamma, std::uint32_t beta) {
+                const Expr stats = k.Loop(int(W / 4), Combine(0.0f, 0.0f, 0.0f, 0.0f), [&](Expr i, Expr st) {
+                    const Expr xv = k.Load(sh, IAdd(Bits(from), IAdd(shRow, IMul(ToInt(i), Bits(4u)))));
+                    return st + Combine(xv.x() + xv.y() + xv.z() + xv.w(), Dot4(xv, xv), Expr(0.0f), Expr(0.0f));
+                });
+                const Expr mean = stats.x() / float(W);
+                const Expr inv = Expr(1.0f) / Sqrt(Max(stats.y() / float(W) - mean * mean, Expr(0.0f)) + 1e-5f);
+                for (const Expr& oj : o) {
+                    const Expr xv = k.Load(sh, IAdd(Bits(from), IAdd(shRow, oj)));
+                    k.Store(sh, IAdd(Bits(to), IAdd(shRow, oj)), (xv - mean) * inv * k.Load(0, IAdd(Bits(gamma), oj)) + k.Load(0, IAdd(Bits(beta), oj)));
+                }
+            };
+            for (const Expr& oj : o) { // the neighbour means (projection input) and the hidden state
+                k.Store(sh, IAdd(Bits(S), IAdd(shRow, oj)), k.Load(1, IAdd(rowW, oj)));
+                k.Store(sh, IAdd(Bits(H), IAdd(shRow, oj)), k.Load(2, IAdd(rowW, oj)));
+            }
+            Expr h[3];
+            for (std::uint32_t j = 0; j < 3; ++j) { // h += proj(neighbour mean)
+                h[j] = k.Load(sh, IAdd(Bits(H), IAdd(shRow, o[j]))) + dense(S, kL.projW, W, o[j], k.Load(0, IAdd(Bits(kL.projB), o[j])));
+            }
+            for (std::uint32_t j = 0; j < 3; ++j) { k.Store(sh, IAdd(Bits(H), IAdd(shRow, o[j])), h[j]); }
+            layerNorm(H, N, kL.n2W, kL.n2B);
+            Expr down[3];
+            for (std::uint32_t j = 0; j < 3; ++j) { down[j] = k.Load(0, IAdd(Bits(kL.mlp2B), o[j])); }
+            for (std::uint32_t c = 0; c < 4; ++c) { // MLP 96 -> 384 -> 96 in four 96-wide chunks of the hidden layer
+                for (std::uint32_t j = 0; j < 3; ++j) {
+                    const Expr col = IAdd(o[j], Bits(c * W));
+                    k.Store(sh, IAdd(Bits(U), IAdd(shRow, o[j])), Activate(dense(N, kL.mlp0W, 4 * W, col, k.Load(0, IAdd(Bits(kL.mlp0B), col))), Activation::Gelu));
+                }
+                for (std::uint32_t j = 0; j < 3; ++j) { down[j] = dense(U, kL.mlp2W + c * W * W, W, o[j], down[j]); }
+            }
+            for (std::uint32_t j = 0; j < 3; ++j) {
+                h[j] = h[j] + down[j];
+                k.Store(sh, IAdd(Bits(H), IAdd(shRow, o[j])), h[j]);
+                k.Store(2, drop(IAdd(rowW, o[j])), h[j]);
+            }
+            layerNorm(H, N, kL.outW, kL.outB);
+            for (const Expr& oj : o) { k.Store(3, drop(IAdd(rowW, oj)), k.Load(sh, IAdd(Bits(N), IAdd(shRow, oj)))); } // (the scale head pools it)
+            for (const Expr& oj : o) { k.Store(sh, IAdd(Bits(S), IAdd(shRow, oj)), Activate(dense(N, kL.dir0W, W, oj, k.Load(0, IAdd(Bits(kL.dir0B), oj))), Activation::Silu)); }
+            // direction: tanh(W2 . silu(...)), 4 outputs per vertex - every thread computes it, the row's first stores it
+            const Expr dir = Activate(dense(S, kL.dir2W, 4, Bits(0u), k.Load(0, Bits(kL.dir2B))), Activation::Tanh);
+            return k.Store(4, Select(Less(ToFloat(t), Expr(0.5f)), drop(IMul(row, Bits(4u))), Bits(0xFFFFFFF0u)), dir);
+        });
+    }
     // 5. Scale head on the mean over vertices of the output-normed hidden state: log scale += 2 tanh(x / 2) - 1.
     {
         const StorageBuffer b[] = {n.norm, n.partial};

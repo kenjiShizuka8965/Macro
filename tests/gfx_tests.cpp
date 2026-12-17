@@ -1843,6 +1843,7 @@ void TestNedoStress() {
     const int frames = 120; // 60 with the walker going through, 60 after it has gone
     float worstEdge = 0, worstDistance = 0;
     bool finite = true;
+    double totalMs = 0;
     for (int frame = 0; frame < frames; ++frame) {
         const float z = frame < 60 ? -1.5f + 3.0f * float(frame) / 60 : 50.0f; // the walker: 3 m/s along z through the sheet, then gone
         const XpbdCollider walker[] = {{XpbdCollider::Shape::Capsule, {0.7f, 0.3f, z}, {0.7f, 1.5f, z}, 0.35f}};
@@ -1852,7 +1853,9 @@ void TestNedoStress() {
         const Image dump = f.Kernel("dump", {}, list, {576, 1, Format::RGBA32F}, [](KernelContext& k) { return k.Load(0, IMul(ToInt(k.Pixel().x() - 0.5f), Bits(12))); });
         const ReadbackId a = f.Readback(dump);
         f.Present(dump);
+        const auto t0 = std::chrono::steady_clock::now();
         r.EndFrame();
+        if (frame >= 10) { totalMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); }
         const ImageData* d = r.Read(a);
         if (!d || d->rgba.size() < 576 * 4) { finite = false; break; }
         for (int i = 0; i < 576; ++i) {
@@ -1864,7 +1867,7 @@ void TestNedoStress() {
         }
         if (!finite) { std::printf("nedo stress: not finite at frame %d\n", frame); break; }
     }
-    std::printf("nedo stress: after the walker: worst edge %.3f (rest 0.06); farthest any particle got %.2f m from its start\n", worstEdge, worstDistance);
+    std::printf("nedo stress: after the walker: worst edge %.3f (rest 0.06); farthest any particle got %.2f m from its start; %.2f ms/frame (576 vertices, 15 iterations)\n", worstEdge, worstDistance, totalMs / (frames - 10));
     CHECK(finite && worstEdge < 0.09f && worstDistance < 4.0f); // (it starts flat: a corner falls ~2 m to hang, then is pushed 1.5 m)
 }
 
