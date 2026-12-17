@@ -14,20 +14,29 @@ std::size_t NextChar(std::string_view s, std::size_t i) {
 }
 
 /// Canvas px (y down, origin top-left) -> the renderer's canvas space (0..1, y up), through the current transform
-/// (CSS translate / scale of an ancestor: px -> px).
+/// (CSS translate / rotate / scale of an ancestor: px -> px, kept as a 2x2 matrix + translation).
 struct ToCanvas {
     Vec2 reference;
-    Vec2 scale{1, 1}, offset{};
-    Vec2 Point(Vec2 p) const { return {(p.x * scale.x + offset.x) / reference.x, 1.0f - (p.y * scale.y + offset.y) / reference.y}; }
-    Vec2 Size(Vec2 s) const { return {s.x * scale.x / reference.x, s.y * scale.y / reference.y}; }
-    float Y(float px) const { return px * scale.y / reference.y; } ///< lengths the renderer measures in canvas y units
-    Rect Clip(Rect px) const { return {Point({px.min.x, px.max.y}), Point({px.max.x, px.min.y})}; }
+    Vec2 xx{1, 0}, yy{0, 1}, offset{}; // linear part (columns) + translation, in px
+    Vec2 Apply(Vec2 p) const { return {xx.x * p.x + yy.x * p.y + offset.x, xx.y * p.x + yy.y * p.y + offset.y}; }
+    Vec2 Point(Vec2 p) const { const Vec2 q = Apply(p); return {q.x / reference.x, 1.0f - q.y / reference.y}; }
+    Vec2 Size(Vec2 s) const { // magnitudes along the axes: exact for an axis-aligned rect under the affine
+        const float mx = std::hypot(xx.x, xx.y), my = std::hypot(yy.x, yy.y);
+        return {mx * s.x / reference.x, my * s.y / reference.y};
+    }
+    float Y(float px) const { return std::hypot(yy.x, yy.y) * px / reference.y; } ///< lengths the renderer measures in canvas y units
+    float Angle() const { return std::atan2(xx.y, xx.x); } ///< the rotation the affine applies to an axis-aligned rect
+    Rect Clip(Rect px) const { // the bounding rect of the mapped corners (exact while no ancestor rotates)
+        const Vec2 p0 = Point(px.min), p1 = Point(px.max), p2 = Point({px.max.x, px.min.y}), p3 = Point({px.min.x, px.max.y});
+        return {{std::min({p0.x, p1.x, p2.x, p3.x}), std::min({p0.y, p1.y, p2.y, p3.y})},
+                {std::max({p0.x, p1.x, p2.x, p3.x}), std::max({p0.y, p1.y, p2.y, p3.y})}};
+    }
 };
 
 void Fill(IRenderer2D& r, const ToCanvas& c, Rect box, Color color, std::int16_t layer) {
     if (color.a <= 0 || box.max.x <= box.min.x || box.max.y <= box.min.y) { return; }
     const Vec2 centre{(box.min.x + box.max.x) * 0.5f, (box.min.y + box.max.y) * 0.5f};
-    r.DrawRect(c.Point(centre), c.Size(box.max - box.min), 0.0f, color, layer, DrawSpace::Canvas);
+    r.DrawRect(c.Point(centre), c.Size(box.max - box.min), c.Angle(), color, layer, DrawSpace::Canvas);
 }
 
 /// Outline of a rounded rectangle (px), clockwise from the top-left corner: 4 x (kArc + 1) points, so two outlines
@@ -81,12 +90,14 @@ struct Document::Paint {
 namespace {
 
 /// A filled shape with per-corner radii: one distance-field rect if the radii are equal, else four quadrant clips.
+/// (Under a rotated ancestor: a plain rotated rect - the rounded-corner shaders are axis-aligned.)
 void FillRounded(IRenderer2D& r, const ToCanvas& c, Rect b, std::array<float, 4> radius, Color color, float border, std::int16_t layer) {
     if (color.a <= 0 || b.max.x <= b.min.x || b.max.y <= b.min.y) { return; }
     radius = FitRadii(radius, b);
     const Vec2 centre{(b.min.x + b.max.x) * 0.5f, (b.min.y + b.max.y) * 0.5f};
     const bool uniform = radius[0] == radius[1] && radius[1] == radius[2] && radius[2] == radius[3];
     if (uniform && radius[0] <= 0 && border <= 0) { Fill(r, c, b, color, layer); return; }
+    if (std::fabs(c.Angle()) > 1e-4f) { Fill(r, c, b, color, layer); return; }
     if (uniform) { r.DrawRoundedRect(c.Point(centre), c.Size(b.max - b.min), c.Y(radius[0]), color, c.Y(border), layer, DrawSpace::Canvas); return; }
     const Rect quads[4] = {{b.min, centre}, {{centre.x, b.min.y}, {b.max.x, centre.y}}, {centre, b.max}, {{b.min.x, centre.y}, {centre.x, b.max.y}}};
     for (int q = 0; q < 4; ++q) {
@@ -222,7 +233,7 @@ void Gradient(IRenderer2D& r, const ToCanvas& c, Rect b, std::array<float, 4> ra
 } // namespace
 
 void Document::DrawBox(IRenderer2D& r, Vec2 reference, const Node& n, std::int16_t layer, const Paint& paint) const {
-    const ToCanvas c{reference, m_xfScale, m_xfOffset};
+    const ToCanvas c{reference, m_xfXx, m_xfYy, m_xfOffset};
     const Style& st = n.style;
     const Rect box = n.box;
     for (auto it = st.boxShadows.rbegin(); it != st.boxShadows.rend(); ++it) { // first shadow on top
@@ -241,7 +252,8 @@ void Document::DrawBox(IRenderer2D& r, Vec2 reference, const Node& n, std::int16
             const float f = st.backgroundSize == 1 ? std::max(area.x / natural.x, area.y / natural.y) : std::min(area.x / natural.x, area.y / natural.y);
             size = natural * f;
         } else if (st.backgroundSize == 3) {
-            size.x = st.backgroundSizeX.Resolve(area.x, -1), size.y = st.backgroundSizeY.Resolve(area.y, -1);
+            const CssEnv env{st.fontSize, m_rootFontSize, reference};
+            size.x = st.backgroundSizeX.Resolve(area.x, -1, env), size.y = st.backgroundSizeY.Resolve(area.y, -1, env);
             if (size.x < 0 && size.y < 0) { size = natural; } else if (size.x < 0) { size.x = natural.x * size.y / natural.y; } else if (size.y < 0) { size.y = natural.y * size.x / natural.x; }
         }
         if (size.x < 0.5f || size.y < 0.5f) { continue; }
@@ -256,6 +268,7 @@ void Document::DrawBox(IRenderer2D& r, Vec2 reference, const Node& n, std::int16
                 s.texture = n.backgroundImage;
                 s.transform.position = c.Point({origin.x + size.x * (float(tx) + 0.5f), origin.y + size.y * (float(ty) + 0.5f)});
                 s.size = c.Size(size);
+                s.transform.rotation = c.Angle();
                 s.tint = paint(Color::White());
                 s.layer = layer, s.space = DrawSpace::Canvas;
                 r.DrawSprite(s);
@@ -285,7 +298,7 @@ void Document::DrawBox(IRenderer2D& r, Vec2 reference, const Node& n, std::int16
 }
 
 void Document::Draw(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font) const {
-    m_xfScale = {1, 1}, m_xfOffset = {};
+    m_xfXx = {1, 0}, m_xfYy = {0, 1}, m_xfOffset = {};
     DrawNode(r, reference, layer, font, 0, Paint{}, 0, 0);
 }
 
@@ -306,15 +319,21 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
         }
         paint.m = o, paint.filter = true;
     }
-    // transform: px -> px about the origin; composes with the ancestors' (screen = S * local + T)
-    const Vec2 savedScale = m_xfScale, savedOffset = m_xfOffset;
-    if (st.translate.x != 0 || st.translate.y != 0 || st.scale.x != 1 || st.scale.y != 1) {
-        const Vec2 o{n.box.min.x + st.originX.Resolve(n.box.max.x - n.box.min.x, 0), n.box.min.y + st.originY.Resolve(n.box.max.y - n.box.min.y, 0)};
-        // local' = o + s * (p - o) + t; screen = S * local' + T
-        m_xfOffset = {m_xfOffset.x + m_xfScale.x * (o.x - st.scale.x * o.x + st.translate.x), m_xfOffset.y + m_xfScale.y * (o.y - st.scale.y * o.y + st.translate.y)};
-        m_xfScale = {m_xfScale.x * st.scale.x, m_xfScale.y * st.scale.y};
+    // transform: px -> px about the origin; composes with the ancestors' affine (screen = Lp * (L * local + d) + Tp)
+    const Vec2 savedXx = m_xfXx, savedYy = m_xfYy, savedOffset = m_xfOffset;
+    if (st.translate.x != 0 || st.translate.y != 0 || st.scale.x != 1 || st.scale.y != 1 || st.rotate != 0) {
+        const CssEnv env{st.fontSize, m_rootFontSize, reference};
+        const Vec2 o{n.box.min.x + st.originX.Resolve(n.box.max.x - n.box.min.x, 0, env), n.box.min.y + st.originY.Resolve(n.box.max.y - n.box.min.y, 0, env)};
+        // local affine: rotate * scale with the translation folded in: local' = L * p + d, d = o + t - L * o
+        const float rad = st.rotate / 57.29578f, cosr = std::cos(rad), sinr = std::sin(rad);
+        const Vec2 lx{st.scale.x * cosr, st.scale.x * sinr}, ly{-st.scale.y * sinr, st.scale.y * cosr};
+        const Vec2 d{st.translate.x + o.x - (lx.x * o.x + ly.x * o.y), st.translate.y + o.y - (lx.y * o.x + ly.y * o.y)};
+        const Vec2 newXx{savedXx.x * lx.x + savedYy.x * lx.y, savedXx.y * lx.x + savedYy.y * lx.y};
+        const Vec2 newYy{savedXx.x * ly.x + savedYy.x * ly.y, savedXx.y * ly.x + savedYy.y * ly.y};
+        m_xfXx = newXx, m_xfYy = newYy; // (both composed with the PARENT's columns; Yy must not see the new Xx)
+        m_xfOffset = {savedXx.x * d.x + savedYy.x * d.y + savedOffset.x, savedXx.y * d.x + savedYy.y * d.y + savedOffset.y}; // (parent affine x the local translation)
     }
-    const ToCanvas c{reference, m_xfScale, m_xfOffset};
+    const ToCanvas c{reference, m_xfXx, m_xfYy, m_xfOffset};
     zBase += st.zIndex * 256; // z-index: this subtree above / below its siblings
     // Each depth gets its own layers (box, then text): the renderer sorts by layer, so a child never ends up under
     // its parent's background.
@@ -332,6 +351,7 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
                 s.texture = n.image;
                 s.transform.position = c.Point({(inner.min.x + inner.max.x) * 0.5f, (inner.min.y + inner.max.y) * 0.5f});
                 s.size = c.Size(inner.max - inner.min);
+                s.transform.rotation = c.Angle();
                 s.tint = paint(Color::White());
                 s.layer = textLayer, s.space = DrawSpace::Canvas;
                 r.DrawSprite(s);
@@ -351,7 +371,7 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
                 }
                 const std::string label = std::to_string(index) + ".";
                 const float h = c.Y(fs);
-                const float w = (font ? r.MeasureText(*font, label, h) : r.MeasureText(label, h)) * reference.x / m_xfScale.x;
+                const float w = (font ? r.MeasureText(*font, label, h) : r.MeasureText(label, h)) * reference.x / std::hypot(m_xfXx.x, m_xfXx.y);
                 const Vec2 at = c.Point({right - w, cy - fs * 0.5f});
                 if (font) { r.DrawText(*font, label, at, h, mc, textLayer); } else { r.DrawText(label, at, h, mc, textLayer); }
             } else {
@@ -378,11 +398,11 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
         }
     }
     if (st.hasClip) { r.PopClip(); }
-    m_xfScale = savedScale, m_xfOffset = savedOffset;
+    m_xfXx = savedXx, m_xfYy = savedYy, m_xfOffset = savedOffset;
 }
 
 void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont, const Node& n, std::int16_t layer, const Paint& paint) const {
-    const ToCanvas c{reference, m_xfScale, m_xfOffset};
+    const ToCanvas c{reference, m_xfXx, m_xfYy, m_xfOffset};
     const Style& st = n.style;
     const Font* own = NodeFont(st);
     const Font* font = own ? own : defaultFont;
@@ -392,7 +412,7 @@ void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont
     const float lineHeight = LineHeight(st);
     const float h = c.Y(st.fontSize); // the renderer's text height is in canvas units of y
     const Color color = paint(st.color);
-    const auto measure = [&](std::string_view s) { return (font ? r.MeasureText(*font, s, h) : r.MeasureText(s, h)) * reference.x / m_xfScale.x; };
+    const auto measure = [&](std::string_view s) { return (font ? r.MeasureText(*font, s, h) : r.MeasureText(s, h)) * reference.x / std::hypot(c.xx.x, c.xx.y); };
     const auto put = [&](std::string_view s, float x, float y) {
         // text-shadow: copies behind (blur: a few spread copies at lower alpha - no real blur pass)
         for (auto it = st.textShadows.rbegin(); it != st.textShadows.rend(); ++it) {
@@ -436,7 +456,7 @@ void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont
             const Color dc = st.decorationColor.a > 0 ? paint(st.decorationColor) : color;
             const float t = std::max(1.0f, st.fontSize / 16);
             for (auto [bit, at] : {std::pair{kUnderline, 0.9f}, std::pair{kOverline, 0.04f}, std::pair{kLineThrough, 0.55f}}) {
-                if (st.decoration & bit) { r.DrawRect(c.Point({x + w * 0.5f, top + st.fontSize * at}), c.Size({w, t}), 0.0f, dc, layer, DrawSpace::Canvas); }
+                if (st.decoration & bit) { r.DrawRect(c.Point({x + w * 0.5f, top + st.fontSize * at}), c.Size({w, t}), c.Angle(), dc, layer, DrawSpace::Canvas); }
             }
         }
         y += lineHeight;
@@ -444,7 +464,7 @@ void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont
 }
 
 void Document::DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, const Paint& paint) const {
-    const ToCanvas c{reference, m_xfScale, m_xfOffset};
+    const ToCanvas c{reference, m_xfXx, m_xfYy, m_xfOffset};
     const float opacity = 1.0f; // (colours go through paint)
     const Node& n = m_nodes[id];
     const Style& st = n.style;
@@ -452,7 +472,7 @@ void Document::DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeI
     const Rect inner{{n.box.min.x + st.border.left + st.padding.left, n.box.min.y + st.border.top + st.padding.top},
                      {n.box.max.x - st.border.right - st.padding.right, n.box.max.y - st.border.bottom - st.padding.bottom}};
     const float h = c.Y(st.fontSize), lineHeight = LineHeight(st);
-    const auto width = [&](std::string_view s) { return (font ? r.MeasureText(*font, s, h) : r.MeasureText(s, h)) * reference.x / m_xfScale.x; };
+    const auto width = [&](std::string_view s) { return (font ? r.MeasureText(*font, s, h) : r.MeasureText(s, h)) * reference.x / std::hypot(c.xx.x, c.xx.y); };
     const auto text = [&](std::string_view s, Vec2 at, Color col) {
         const Vec2 p = c.Point({at.x, at.y + (lineHeight - st.fontSize) * 0.5f});
         if (font) { r.DrawText(*font, s, p, h, paint(col), layer); }
@@ -496,7 +516,7 @@ void Document::DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeI
         if (sb != se && (a < b || (se > lineEnd && sb <= lineEnd && lineEnd < shown.size()))) {
             const float x0 = left + width(line.substr(0, a - lineStart)), x1 = left + width(line.substr(0, b - lineStart)) + (se > lineEnd ? st.fontSize * 0.3f : 0.0f);
             const Rect box{{x0, y}, {x1, y + lineHeight}};
-            r.DrawRect(c.Point({(box.min.x + box.max.x) * 0.5f, (box.min.y + box.max.y) * 0.5f}), c.Size(box.max - box.min), 0.0f, paint(selection),
+            r.DrawRect(c.Point({(box.min.x + box.max.x) * 0.5f, (box.min.y + box.max.y) * 0.5f}), c.Size(box.max - box.min), c.Angle(), paint(selection),
                        std::int16_t(layer - 1), DrawSpace::Canvas);
         }
         if (!line.empty()) { text(line, {left, y}, Color{st.color.r, st.color.g, st.color.b, st.color.a * opacity}); }
@@ -505,7 +525,7 @@ void Document::DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeI
             const double since = m_time - m_caretTime;
             if (since < 0.5 || std::fmod(since, 1.0) < 0.5) {
                 const float x = left + width(line.substr(0, caret - lineStart));
-                r.DrawRect(c.Point({x, y + lineHeight * 0.5f}), c.Size({2.0f, st.fontSize * 1.05f}), 0.0f,
+                r.DrawRect(c.Point({x, y + lineHeight * 0.5f}), c.Size({2.0f, st.fontSize * 1.05f}), c.Angle(),
                            paint(caretColor), std::int16_t(layer + 1), DrawSpace::Canvas);
             }
         }

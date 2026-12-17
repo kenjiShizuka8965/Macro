@@ -1,6 +1,8 @@
 #pragma once
-// UI module: a retained tree of boxes laid out with a CSS flexbox subset, styled by a small CSS subset, built from
-// code or from an HTML subset (Markup.hpp), drawn through IRenderer2D, driven by mouse, keyboard and gamepad.
+// UI module: a retained tree of boxes laid out with a CSS flexbox subset, styled by a CSS subset (custom properties
+// with var(), calc() / min() / max() / clamp() lengths, em / rem / vw / vh / vmin / vmax units, the selectors below,
+// the colour syntaxes below, ::before / ::after), built from code or from an HTML subset (Markup.hpp), drawn through
+// IRenderer2D, driven by mouse, keyboard and gamepad.
 //
 // Why a retained tree: menus are hierarchies with focus, hover and layout that depends on siblings - the part of a
 // game that never fit the ECS (Part 1 reflection). The tree is plain data (no virtual widgets): a Node has a tag,
@@ -15,9 +17,36 @@
 //      flex-shrink * base size;
 //   3. justify-content places the line, align-items / align-self place each child on the cross axis (stretch fills it);
 //   4. text: measured with the renderer's font metrics, wrapped at word boundaries to the available width.
+//
+// CSS coverage and simplifications (beyond the flexbox above):
+//   - Custom properties: "--name: value" on any rule or inline style, var(--name, fallback) in any value; a var()
+//     without a value drops the declaration (CSS invalid-at-computed-value-time). Inherited; substitutions resolve in
+//     cascade order (a later declaration cannot reach back into an earlier one on the same element).
+//   - Lengths: px, %, em, rem, vw, vh, vmin, vmax, auto and calc() / min() / max() / clamp() mixing them (including
+//     division; a division by zero drops the value). em in font-size is the parent's size, everywhere else the
+//     element's own (a font-size in the same block is applied first, so the rest see the final size; a font-size in a
+//     later rule does not retro-resolve earlier em lengths). Margin / padding / border / radius / gaps / shadows take
+//     calc() and the new units too, but % in a margin or padding stays unsupported (it would defer to layout).
+//   - Selectors: tag, .class, #id, *; [attr] and [attr=value]; :hover / :focus / :active, :not(), :nth-child(an+b),
+//     :first-child, :last-child; descendant and child combinators. Specificity (ids, classes, tags) with ties broken
+//     by source order; :not() counts as its most specific argument, a pseudo-element as a tag.
+//   - Colours: #rgb #rgba #rrggbb #rrggbbaa, the CSS named colours, currentColor, transparent, rgb() / rgba() and
+//     hsl() / hsla() in the comma and the space-slash syntax. currentColor resolves after the cascade (a keyframe's
+//     currentColor resolves against the animated element's colour).
+//   - Visual: opacity, box-shadow (outer, blur approximated), linear / radial gradients, clip-path: inset,
+//     transform: translate / scale / rotate (composed translate -> rotate -> scale about transform-origin). Boxes,
+//     gradients, images and hit tests rotate exactly; rounded corners collapse to plain rects and text does not
+//     rotate (the text renderer has no angle).
+//   - Pseudo-elements: ::before / ::after with a content: "text" (one generated box each, styled by their rules,
+//     laid out as the first / last child; no rules -> hidden).
+//   - HTML: named entities (Latin-1 + punctuation / symbols / arrows; &nbsp; is a real non-breaking space), numeric
+//     entities, <input type=checkbox/range/button> as setting-row style toggles / sliders (setting="..." binds them).
 #include <cstdint>
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -68,19 +97,78 @@ struct PaintProps {
     Color background{}, color{}, outline{};
     std::array<Color, 4> border{};
     Vec2 translate{}, scale{1, 1};
+    float rotate = 0;
 };
 enum Decoration : std::uint8_t { kUnderline = 1, kOverline = 2, kLineThrough = 4 };
 
+/// One token of a calc() / min() / max() / clamp() expression, kept in reverse-Polish order (Length::expr):
+/// value tokens carry their unit, the rest are operators / functions (Min / Max take two operands).
+struct CalcToken {
+    enum class Kind : std::uint8_t { Number, Px, Percent, Em, Rem, Vw, Vh, Vmin, Vmax, Add, Sub, Mul, Div, Min, Max };
+    Kind kind = Kind::Number;
+    float value = 0;
+};
+
+/// Context a length resolves against: the element's font size (em), the root's (rem) and the canvas (vw / vh /
+/// vmin / vmax, canvas px - the same space the CSS pixels refer to).
+struct CssEnv { float fontSize = 32, rootFontSize = 32; Vec2 viewport{1920, 1080}; };
+
 struct Length {
-    enum class Unit : std::uint8_t { Auto, Px, Percent };
+    enum class Unit : std::uint8_t { Auto, Px, Percent, Em, Rem, Vw, Vh, Vmin, Vmax, Expr };
     float value = 0;
     Unit unit = Unit::Auto;
-    static constexpr Length Px(float v) noexcept { return {v, Unit::Px}; }
-    static constexpr Length Percent(float v) noexcept { return {v, Unit::Percent}; }
+    std::shared_ptr<const std::vector<CalcToken>> expr; ///< Unit::Expr: the calc() expression, reverse Polish
+    static Length Px(float v) noexcept { return {v, Unit::Px, nullptr}; }
+    static Length Percent(float v) noexcept { return {v, Unit::Percent, nullptr}; }
     constexpr bool IsAuto() const noexcept { return unit == Unit::Auto; }
     /// Resolved against the parent's size on that axis; `fallback` for auto (or a percent of an unknown size).
-    float Resolve(float parent, float fallback) const noexcept {
-        return unit == Unit::Px ? value : unit == Unit::Percent && parent >= 0 ? value * 0.01f * parent : fallback;
+    /// (The two-argument overload keeps the pre-calc call sites: context units resolve against the default CssEnv.)
+    float Resolve(float parent, float fallback) const noexcept { return Resolve(parent, fallback, CssEnv{}); }
+    float Resolve(float parent, float fallback, const CssEnv& env) const noexcept {
+        switch (unit) {
+            case Unit::Px: return value;
+            case Unit::Percent: return parent >= 0 ? value * 0.01f * parent : fallback;
+            case Unit::Em: return value * env.fontSize;
+            case Unit::Rem: return value * env.rootFontSize;
+            case Unit::Vw: return value * env.viewport.x * 0.01f;
+            case Unit::Vh: return value * env.viewport.y * 0.01f;
+            case Unit::Vmin: return value * std::min(env.viewport.x, env.viewport.y) * 0.01f;
+            case Unit::Vmax: return value * std::max(env.viewport.x, env.viewport.y) * 0.01f;
+            case Unit::Expr: {
+                if (!expr) { return fallback; }
+                float stack[16];
+                int top = 0;
+                for (const CalcToken& t : *expr) { // reverse-Polish evaluation; a broken expression -> fallback
+                    float v = 0;
+                    if (t.kind == CalcToken::Kind::Number) { v = t.value; }
+                    else if (t.kind == CalcToken::Kind::Px) { v = t.value; }
+                    else if (t.kind == CalcToken::Kind::Percent) { v = parent >= 0 ? t.value * 0.01f * parent : fallback; }
+                    else if (t.kind == CalcToken::Kind::Em) { v = t.value * env.fontSize; }
+                    else if (t.kind == CalcToken::Kind::Rem) { v = t.value * env.rootFontSize; }
+                    else if (t.kind == CalcToken::Kind::Vw) { v = t.value * env.viewport.x * 0.01f; }
+                    else if (t.kind == CalcToken::Kind::Vh) { v = t.value * env.viewport.y * 0.01f; }
+                    else if (t.kind == CalcToken::Kind::Vmin) { v = t.value * std::min(env.viewport.x, env.viewport.y) * 0.01f; }
+                    else if (t.kind == CalcToken::Kind::Vmax) { v = t.value * std::max(env.viewport.x, env.viewport.y) * 0.01f; }
+                    else if (t.kind == CalcToken::Kind::Add || t.kind == CalcToken::Kind::Sub || t.kind == CalcToken::Kind::Mul || t.kind == CalcToken::Kind::Div) {
+                        if (top < 2) { return fallback; }
+                        const float b = stack[--top], a = stack[--top];
+                        if (t.kind == CalcToken::Kind::Add) { v = a + b; }
+                        else if (t.kind == CalcToken::Kind::Sub) { v = a - b; }
+                        else if (t.kind == CalcToken::Kind::Mul) { v = a * b; }
+                        else { v = std::fabs(b) > 1e-12f ? a / b : fallback; } // division by (near) zero: invalid, CSS drops it
+                    }
+                    else { // Min / Max
+                        if (top < 2) { return fallback; }
+                        const float b = stack[--top], a = stack[--top];
+                        v = t.kind == CalcToken::Kind::Min ? std::min(a, b) : std::max(a, b);
+                    }
+                    if (std::isnan(v) || top >= 16) { return fallback; }
+                    stack[top++] = v;
+                }
+                return top == 1 ? stack[0] : fallback;
+            }
+            default: return fallback;
+        }
     }
 };
 
@@ -126,6 +214,7 @@ struct Style {
     Edges clipInset;                      ///< clip-path: inset(...) (px from each side)
     bool hasClip = false;
     Vec2 translate{}, scale{1, 1};        ///< transform: translate / scale (drawing and hit tests, not layout)
+    float rotate = 0;                     ///< transform: rotate, degrees (CSS: positive = clockwise); composed translate -> rotate -> scale
     Length originX = Length::Percent(50), originY = Length::Percent(50);
     // ---- grid (display: grid)
     std::vector<Track> gridColumns, gridRows; ///< grid-template-columns / -rows (repeat(n, ...) expanded)
@@ -164,6 +253,10 @@ struct Style {
     bool pointerEvents = true;
     Color caretColor{0, 0, 0, 0}, accentColor{0, 0, 0, 0}; ///< a = 0: text colour / default blue (selection)
     std::string cursor;       ///< CSS cursor name ("pointer", "text", ...): Document::CursorAt
+    std::string content;      ///< ::before / ::after: the text from content: "..." ("" = no generated box)
+    /// Custom properties declared on the element, "--name" -> value, shared with the children that inherit them
+    /// (copy on write: a node that declares one gets its own map). Read by var().
+    std::shared_ptr<const std::map<std::string, std::string, std::less<>>> custom;
     // ---- not inherited
     bool ellipsis = false;    ///< text-overflow: ellipsis (lines cut with "..." when overflow is not visible)
     bool userSelect = true;   ///< user-select: none - fields ignore drag / double-click selection
@@ -177,6 +270,11 @@ struct Node {
     std::string text;  ///< own text (drawn after the background, before children)
     std::string action; ///< sent by Activate (click, Enter, gamepad A) - "start", "settings", ...
     std::string inlineStyle; ///< CSS declarations from style="..." (applied after the rules)
+    /// Every HTML attribute as written ("name" -> value, "" for a bare attribute), read by attribute selectors.
+    std::vector<std::pair<std::string, std::string>> attributes;
+    /// A generated box: 1 = ::before (first child), 2 = ::after (last child). Created by ComputeStyles when a
+    /// matching ::before / ::after rule declares content; styled by that rule, invisible without one.
+    std::uint8_t pseudo = 0;
     bool focusable = false; ///< buttons, inputs; Tab / arrows / D-pad move between them
     /// Bound engine setting ("audio.music", Settings.hpp): the node shows its value; left/right change it, activate
     /// toggles / cycles (UiModule does this).
@@ -331,12 +429,13 @@ private:
     std::vector<std::string> WrapText(const Style& st, std::string_view text, float maxWidth, const TextMeasure& measure) const;
     NodeId HitNode(NodeId id, Vec2 p) const;
     Vec2 ContentSize(NodeId id, float availableWidth, const TextMeasure& measure);
-    bool Matches(const Node& n, std::string_view selector) const;
+    bool Matches(NodeId id, std::string_view selector) const;
     std::vector<Node> m_nodes;
     std::vector<Rule> m_rules;
     std::size_t FieldIndexAt(NodeId id, Vec2 p) const;
     void DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, const Paint& paint) const;
-    mutable Vec2 m_xfScale{1, 1}, m_xfOffset{}; ///< the transform being drawn (px -> px)
+    mutable Vec2 m_xfXx{1, 0}, m_xfYy{0, 1}, m_xfOffset{}; ///< the transform being drawn: columns of the linear part + translation (px -> px)
+    float m_rootFontSize = 32; ///< rem resolves against the root's computed font size (updated by ComputeStyles)
     NodeId m_focused = kNoNode, m_pressed = kNoNode, m_clicked = kNoNode;
     TextMeasure m_measure;
     std::function<const Font*(std::string_view, int, bool)> m_fontResolver;

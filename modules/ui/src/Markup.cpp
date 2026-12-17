@@ -26,6 +26,154 @@ void AppendUtf8(std::string& out, unsigned cp) {
     else if (cp < 0x110000) { out += char(0xF0 | (cp >> 18)), out += char(0x80 | ((cp >> 12) & 0x3F)), out += char(0x80 | ((cp >> 6) & 0x3F)), out += char(0x80 | (cp & 0x3F)); }
 }
 
+/// The named entities the parser knows (HTML Latin-1, punctuation, symbols, arrows + quot / amp / apos / lt / gt),
+/// sorted by name; &nbsp; is a real non-breaking space (U+00A0: it is not collapsed and does not end a line).
+struct NamedEntity { std::string_view name; const char* utf8; };
+constexpr NamedEntity kEntities[] = {
+    {"AElig", "\xC3\x86"},
+    {"Aacute", "\xC3\x81"},
+    {"Acirc", "\xC3\x82"},
+    {"Agrave", "\xC3\x80"},
+    {"Aring", "\xC3\x85"},
+    {"Atilde", "\xC3\x83"},
+    {"Auml", "\xC3\x84"},
+    {"Ccedil", "\xC3\x87"},
+    {"Dagger", "\xE2\x80\xA1"},
+    {"ETH", "\xC3\x90"},
+    {"Eacute", "\xC3\x89"},
+    {"Ecirc", "\xC3\x8A"},
+    {"Egrave", "\xC3\x88"},
+    {"Euml", "\xC3\x8B"},
+    {"Iacute", "\xC3\x8D"},
+    {"Icirc", "\xC3\x8E"},
+    {"Igrave", "\xC3\x8C"},
+    {"Iuml", "\xC3\x8F"},
+    {"Ntilde", "\xC3\x91"},
+    {"Oacute", "\xC3\x93"},
+    {"Ocirc", "\xC3\x94"},
+    {"Ograve", "\xC3\x92"},
+    {"Oslash", "\xC3\x98"},
+    {"Otilde", "\xC3\x95"},
+    {"Ouml", "\xC3\x96"},
+    {"Prime", "\xE2\x80\xB3"},
+    {"THORN", "\xC3\x9E"},
+    {"Uacute", "\xC3\x9A"},
+    {"Ucirc", "\xC3\x9B"},
+    {"Ugrave", "\xC3\x99"},
+    {"Uuml", "\xC3\x9C"},
+    {"Yacute", "\xC3\x9D"},
+    {"aacute", "\xC3\xA1"},
+    {"acirc", "\xC3\xA2"},
+    {"acute", "\xC2\xB4"},
+    {"aelig", "\xC3\xA6"},
+    {"agrave", "\xC3\xA0"},
+    {"amp", "\x26"},
+    {"apos", "\x27"},
+    {"aring", "\xC3\xA5"},
+    {"asymp", "\xE2\x89\x88"},
+    {"atilde", "\xC3\xA3"},
+    {"auml", "\xC3\xA4"},
+    {"bdquo", "\xE2\x80\x9E"},
+    {"brvbar", "\xC2\xA6"},
+    {"bull", "\xE2\x80\xA2"},
+    {"ccedil", "\xC3\xA7"},
+    {"cedil", "\xC2\xB8"},
+    {"cent", "\xC2\xA2"},
+    {"copy", "\xC2\xA9"},
+    {"crarr", "\xE2\x86\xB5"},
+    {"curren", "\xC2\xA4"},
+    {"dagger", "\xE2\x80\xA0"},
+    {"darr", "\xE2\x86\x93"},
+    {"deg", "\xC2\xB0"},
+    {"divide", "\xC3\xB7"},
+    {"eacute", "\xC3\xA9"},
+    {"ecirc", "\xC3\xAA"},
+    {"egrave", "\xC3\xA8"},
+    {"eth", "\xC3\xB0"},
+    {"euml", "\xC3\xAB"},
+    {"euro", "\xE2\x82\xAC"},
+    {"frac12", "\xC2\xBD"},
+    {"frac14", "\xC2\xBC"},
+    {"frac34", "\xC2\xBE"},
+    {"ge", "\xE2\x89\xA5"},
+    {"gt", "\x3E"},
+    {"harr", "\xE2\x86\x94"},
+    {"hellip", "\xE2\x80\xA6"},
+    {"iacute", "\xC3\xAD"},
+    {"icirc", "\xC3\xAE"},
+    {"iexcl", "\xC2\xA1"},
+    {"igrave", "\xC3\xAC"},
+    {"infin", "\xE2\x88\x9E"},
+    {"iquest", "\xC2\xBF"},
+    {"iuml", "\xC3\xAF"},
+    {"laquo", "\xC2\xAB"},
+    {"larr", "\xE2\x86\x90"},
+    {"ldquo", "\xE2\x80\x9C"},
+    {"le", "\xE2\x89\xA4"},
+    {"lowast", "\xE2\x88\x97"},
+    {"lsaquo", "\xE2\x80\xB9"},
+    {"lsquo", "\xE2\x80\x98"},
+    {"lt", "\x3C"},
+    {"macr", "\xC2\xAF"},
+    {"mdash", "\xE2\x80\x94"},
+    {"micro", "\xC2\xB5"},
+    {"middot", "\xC2\xB7"},
+    {"minus", "\xE2\x88\x92"},
+    {"nbsp", "\xC2\xA0"},
+    {"ndash", "\xE2\x80\x93"},
+    {"ne", "\xE2\x89\xA0"},
+    {"not", "\xC2\xAC"},
+    {"ntilde", "\xC3\xB1"},
+    {"oacute", "\xC3\xB3"},
+    {"ocirc", "\xC3\xB4"},
+    {"ograve", "\xC3\xB2"},
+    {"ordf", "\xC2\xAA"},
+    {"ordm", "\xC2\xBA"},
+    {"oslash", "\xC3\xB8"},
+    {"otilde", "\xC3\xB5"},
+    {"ouml", "\xC3\xB6"},
+    {"para", "\xC2\xB6"},
+    {"part", "\xE2\x88\x82"},
+    {"permil", "\xE2\x80\xB0"},
+    {"plusmn", "\xC2\xB1"},
+    {"pound", "\xC2\xA3"},
+    {"prime", "\xE2\x80\xB2"},
+    {"prod", "\xE2\x88\x8F"},
+    {"quot", "\x22"},
+    {"radic", "\xE2\x88\x9A"},
+    {"raquo", "\xC2\xBB"},
+    {"rarr", "\xE2\x86\x92"},
+    {"rdquo", "\xE2\x80\x9D"},
+    {"reg", "\xC2\xAE"},
+    {"rsaquo", "\xE2\x80\xBA"},
+    {"rsquo", "\xE2\x80\x99"},
+    {"sbquo", "\xE2\x80\x9A"},
+    {"sect", "\xC2\xA7"},
+    {"shy", "\xC2\xAD"},
+    {"sum", "\xE2\x88\x91"},
+    {"sup1", "\xC2\xB9"},
+    {"sup2", "\xC2\xB2"},
+    {"sup3", "\xC2\xB3"},
+    {"szlig", "\xC3\x9F"},
+    {"thorn", "\xC3\xBE"},
+    {"times", "\xC3\x97"},
+    {"trade", "\xE2\x84\xA2"},
+    {"uacute", "\xC3\xBA"},
+    {"uarr", "\xE2\x86\x91"},
+    {"ucirc", "\xC3\xBB"},
+    {"ugrave", "\xC3\xB9"},
+    {"uml", "\xC2\xA8"},
+    {"uuml", "\xC3\xBC"},
+    {"yacute", "\xC3\xBD"},
+    {"yen", "\xC2\xA5"},
+    {"yuml", "\xC3\xBF"},
+};
+
+std::string_view NamedEntityValue(std::string_view name) {
+    const auto it = std::lower_bound(std::begin(kEntities), std::end(kEntities), name, [](const NamedEntity& e, std::string_view n) { return e.name < n; });
+    return it != std::end(kEntities) && it->name == name ? std::string_view(it->utf8) : std::string_view{};
+}
+
 std::string Decode(std::string_view s) {
     std::string out;
     for (std::size_t i = 0; i < s.size(); ++i) {
@@ -33,12 +181,7 @@ std::string Decode(std::string_view s) {
         const std::size_t semi = s.find(';', i);
         if (semi == std::string_view::npos || semi - i > 10) { out += '&'; continue; }
         const std::string_view name = s.substr(i + 1, semi - i - 1);
-        if (name == "amp") { out += '&'; }
-        else if (name == "lt") { out += '<'; }
-        else if (name == "gt") { out += '>'; }
-        else if (name == "quot") { out += '"'; }
-        else if (name == "apos") { out += '\''; }
-        else if (name == "nbsp") { out += ' '; }
+        if (const std::string_view named = NamedEntityValue(name); !named.empty()) { out += named; }
         else if (name.size() > 1 && name[0] == '#') {
             unsigned cp = 0;
             const bool hex = name[1] == 'x' || name[1] == 'X';
@@ -177,6 +320,7 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
             }
             if (name.empty()) { continue; }
             Node& node = doc[id];
+            node.attributes.emplace_back(name, value); // attribute selectors ([attr], [attr=value]) read these
             if (name == "id") { node.id = value; }
             else if (name == "class") {
                 std::size_t p = 0;
@@ -197,7 +341,10 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
             else if (node.edit && name == "value") { node.edit->SetText(value); }
             else if (node.edit && name == "placeholder") { node.placeholder = value; }
             else if (node.edit && name == "maxlength") { node.edit->maxLength = std::size_t(std::max(0, std::atoi(value.c_str()))); }
-            else if (node.edit && name == "type") { node.edit->password = value == "password"; }
+            else if (node.edit && name == "type") {
+                if (value == "checkbox" || value == "radio" || value == "range" || value == "button" || value == "submit") { node.edit.reset(); } // a toggle / slider: see setting="..." (UiModule)
+                else { node.edit->password = value == "password"; }
+            }
             else if (node.edit && name == "rows") { node.rows = std::clamp(std::atoi(value.c_str()), 1, 100); }
         }
         if (!selfClosing && !IsVoid(tag)) { open.push_back(id); }

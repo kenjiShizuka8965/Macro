@@ -973,6 +973,224 @@ static void TestCssGridMotion() {
     }
 }
 
+/// CSS custom properties with var() (fallback, unresolved, cycles), calc() / min() / max() / clamp() (including
+/// division), and the em / rem / vw / vh / vmin / vmax units.
+static void TestCssVarsCalc() {
+    using namespace macro::ui;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    Document d;
+    const MarkupResult r = LoadHtml(d, R"css(<style>
+root { align-items: start; }
+#page { --accent: #ff0000; --gap: 10px; --edges: 8px 16px; --loop-a: var(--loop-b); --loop-b: var(--loop-a); width: 400px; height: 100px; align-items: start; }
+#page > div { flex-shrink: 0; } /* the children's heights overflow the 100 px page: without this they shrink (CSS flex-shrink) */
+#use { background: var(--accent); padding: var(--pad, 7px); width: calc(100px + var(--gap)); }
+#fallback { width: var(--missing, calc(2 * 30px)); }
+#unresolved { width: var(--nope); }
+#cycle { width: var(--loop-a); }
+#em { width: 2em; font-size: 25px; margin-left: 1em; }
+#vw { width: 10vw; height: 5vh; }
+#mn { width: min(300px, 50%); }
+#mx { width: max(100px, 25%); }
+#cl { width: clamp(50px, 30%, 90px); }
+#div { height: calc(90px / 3); margin-top: calc(1em + 5px); font-size: 20px; }
+#sh { margin: var(--edges); width: 10px; height: 10px; }
+#vminmax { width: 10vmax; height: 10vmin; }
+#zero { width: calc(10px / 0); }
+</style>
+<div id="page"><div id="use"></div><div id="fallback"></div><div id="unresolved"></div><div id="cycle"></div><div id="em"></div>
+<div id="vw"></div><div id="mn"></div><div id="mx"></div><div id="cl"></div><div id="div"></div><div id="sh"></div>
+<div id="vminmax"></div><div id="zero"></div><div id="inh" style="color: var(--accent)"></div></div>)css");
+    CHECK(r.ok);
+    d.Layout({1920, 1080});
+    auto box = [&](const char* id) { return d[d.FindById(id)].box; };
+    const Node& use = d[d.FindById("use")];
+    CHECK(near(use.style.background.r, 1) && use.style.background.g < 0.01f); // var() into a colour
+    CHECK(near(use.style.padding.top, 7) && near(use.style.padding.left, 7)); // var() fallback for a missing name
+    CHECK(near(box("use").max.x - box("use").min.x, 110));                    // calc(100px + var(--gap))
+    CHECK(near(box("fallback").max.x - box("fallback").min.x, 60));           // calc fallback: 2 * 30px
+    CHECK(near(box("unresolved").max.x - box("unresolved").min.x, 0));        // var() without fallback: dropped
+    CHECK(near(box("cycle").max.x - box("cycle").min.x, 0));                  // a var() cycle drops the declaration
+    CHECK(near(box("zero").max.x - box("zero").min.x, 0));                    // division by zero: dropped
+    CHECK(near(box("em").max.x - box("em").min.x, 50) && near(d[d.FindById("em")].style.margin.left, 25)); // em of the own font size
+    CHECK(near(box("vw").max.x - box("vw").min.x, 192) && near(box("vw").max.y - box("vw").min.y, 54));
+    CHECK(near(box("mn").max.x - box("mn").min.x, 200));                      // min(300px, 50% of 400)
+    CHECK(near(box("mx").max.x - box("mx").min.x, 100));                      // max(100px, 25% of 400)
+    CHECK(near(box("cl").max.x - box("cl").min.x, 90));                       // clamp(50px, 30% of 400 = 120, 90px)
+    const Node& div = d[d.FindById("div")];
+    CHECK(near(box("div").max.y - box("div").min.y, 30) && near(div.style.margin.top, 25)); // calc(1em + 5px) at 20 px
+    const Node& sh = d[d.FindById("sh")];
+    CHECK(near(sh.style.margin.top, 8) && near(sh.style.margin.left, 16));    // var() in a shorthand
+    CHECK(near(box("vminmax").max.x - box("vminmax").min.x, 192) && near(box("vminmax").max.y - box("vminmax").min.y, 108));
+    CHECK(near(d[d.FindById("inh")].style.color.r, 1) && d[d.FindById("inh")].style.color.g < 0.01f); // inherited property
+}
+
+/// Selectors: :not(), :nth-child(an+b), :first-child / :last-child, attribute selectors, specificity ties by order.
+static void TestCssSelectors() {
+    using namespace macro::ui;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    Document d;
+    const MarkupResult r = LoadHtml(d, R"css(<style>
+root { align-items: start; }
+li { width: 40px; height: 10px; }
+li:nth-child(2n+1) { height: 20px; }
+#l li:first-child { background: #ff0000; }
+li:last-child { background: #0000ff; }
+.box:not(.off) { width: 30px; height: 10px; }
+.cell { width: 20px; }
+.row > .cell { height: 12px; }
+.row .cell { margin-left: 5px; }
+[data-kind=big] { width: 60px; height: 8px; }
+[type] { height: 14px; }
+.tie { width: 20px; height: 2px; }
+.tie { width: 40px; }
+#x { width: 10px; height: 3px; }
+.cls { width: 80px; }
+div { width: 33px; }
+</style>
+<ul id="l"><li id="one"></li><li id="two"></li><li id="three"></li><li id="four"></li></ul>
+<div class="row" style="align-items: start; height: 50px"><div class="cell" id="direct"></div><div><div class="cell" id="deep"></div></div></div>
+<div class="box on" id="on"></div><div class="box off" id="off"></div>
+<div data-kind="big" id="attr"></div><div type="text" id="present"></div>
+<div class="tie" id="tie"></div><div id="x" class="cls"></div>)css");
+    CHECK(r.ok);
+    d.Layout({1920, 1080});
+    auto box = [&](const char* id) { return d[d.FindById(id)].box; };
+    CHECK(near(box("one").max.y - box("one").min.y, 20) && near(box("two").max.y - box("two").min.y, 10)); // nth-child(2n+1)
+    CHECK(near(box("three").max.y - box("three").min.y, 20) && near(box("four").max.y - box("four").min.y, 10));
+    CHECK(d[d.FindById("one")].style.background.r > 0.9f && d[d.FindById("four")].style.background.b > 0.9f); // first / last child
+    CHECK(near(box("on").max.x - box("on").min.x, 30) && near(box("off").max.x - box("off").min.x, 33));      // :not(.off) matches on; off falls to the tag rule (33, not 30: the :not excluded it)
+    CHECK(near(box("direct").max.y - box("direct").min.y, 12) && near(box("deep").max.y - box("deep").min.y, 0)); // child combinator
+    CHECK(near(d[d.FindById("direct")].style.margin.left, 5) && near(d[d.FindById("deep")].style.margin.left, 5)); // descendant
+    CHECK(near(box("attr").max.x - box("attr").min.x, 60) && near(box("attr").max.y - box("attr").min.y, 8)); // [attr=value]
+    CHECK(near(box("present").max.y - box("present").min.y, 14));                                             // [attr]
+    CHECK(near(box("tie").max.x - box("tie").min.x, 40) && near(box("tie").max.y - box("tie").min.y, 2));     // tie -> later rule
+    CHECK(near(box("x").max.x - box("x").min.x, 10)); // id beats class beats tag
+}
+
+/// Colours (hsl, modern rgb() with / alpha, the named colours, currentColor) and transform: rotate (draw + hit test).
+static void TestCssColorsRotate() {
+    using namespace macro::ui;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    Document d;
+    const MarkupResult r = LoadHtml(d, R"css(<style>
+#a { color: hsl(0, 100%, 50%); } #b { color: hsl(120deg 100% 50%); } #c { color: hsl(0.333turn, 100%, 50%); }
+#d { background: rgb(255 0 0 / 50%); } #e { background: rgba(255, 0, 0, 0.25); } #f { color: rebeccapurple; }
+#g { color: teal; } #h { color: #abc; } #i { color: #abcdef40; }
+#j { color: #00ff00; border: 2px solid currentColor; }
+</style>
+<div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div><div id="e"></div><div id="f"></div>
+<div id="g"></div><div id="h"></div><div id="i"></div><div id="j"></div>)css");
+    CHECK(r.ok);
+    d.Layout({1920, 1080});
+    CHECK(near(d[d.FindById("a")].style.color.r, 1) && d[d.FindById("a")].style.color.g < 0.01f); // hsl red
+    CHECK(d[d.FindById("b")].style.color.g > 0.95f && d[d.FindById("b")].style.color.r < 0.05f);  // space syntax
+    CHECK(d[d.FindById("c")].style.color.g > 0.9f && d[d.FindById("c")].style.color.r < 0.05f);   // turn hue
+    CHECK(near(d[d.FindById("d")].style.background.a, 0.5f) && near(d[d.FindById("e")].style.background.a, 0.25f));
+    CHECK(near(d[d.FindById("f")].style.color.r, 0.4f) && near(d[d.FindById("f")].style.color.b, 0.6f)); // named
+    CHECK(d[d.FindById("g")].style.color.g > 0.45f && d[d.FindById("g")].style.color.g < 0.55f && d[d.FindById("g")].style.color.r < 0.01f);
+    CHECK(near(d[d.FindById("h")].style.color.r, 170.0f / 255) && near(d[d.FindById("i")].style.color.a, 0x40 / 255.0f));
+    const Node& j = d[d.FindById("j")];
+    CHECK(near(j.style.borderColor[0].g, 1) && j.style.borderColor[0].r < 0.01f); // currentColor -> the element's colour
+    struct Rec final : IRenderer2D {
+        struct Shape { Vec2 centre, size; Color color; float rotation; };
+        std::vector<Shape> rects;
+        int clips = 0;
+        Camera2D cam; CanvasScaler scaler;
+        void SetCamera(const Camera2D& c) override { cam = c; }
+        const Camera2D& GetCamera() const override { return cam; }
+        void SetReferenceResolution(ReferenceResolution) override {}
+        const CanvasScaler& Canvas() const override { return scaler; }
+        Vec2 ViewportPixels() const override { return {1000, 1000}; }
+        void SetClearColor(Color) override {}
+        void DrawSprite(const SpriteDraw&) override {}
+        void DrawRect(Vec2 c, Vec2 s, float rot, Color col, std::int16_t, DrawSpace) override { rects.push_back({c, s, col, rot}); }
+        void DrawCircle(Vec2, float, Color, std::int16_t, int, DrawSpace) override {}
+        void DrawLine(Vec2, Vec2, float, Color, std::int16_t, DrawSpace) override {}
+        void DrawPolygon(std::span<const Vec2>, Color, std::int16_t, DrawSpace) override {}
+        void DrawMesh(std::span<const Vertex2D>, std::span<const std::uint32_t>, TextureId, std::int16_t, DrawSpace) override {}
+        void DrawText(std::string_view, Vec2, float, Color, std::int16_t, DrawSpace) override {}
+        float MeasureText(std::string_view t, float h, DrawSpace) const override { return 0.5f * h * float(t.size()); }
+        void DrawText(const Font&, std::string_view t, Vec2 p, float h, Color col, std::int16_t l, DrawSpace s) override { DrawText(t, p, h, col, l, s); }
+        float MeasureText(const Font&, std::string_view t, float h, DrawSpace s) const override { return MeasureText(t, h, s); }
+        void PushClip(Rect, DrawSpace) override { ++clips; }
+        void PopClip() override {}
+        void DrawRoundedRect(Vec2, Vec2, float, Color, float, std::int16_t, DrawSpace) override {}
+        void DrawRing(Vec2, float, float, Color, std::int16_t, DrawSpace) override {}
+        void DrawMaterial(const MaterialDraw&) override {}
+        ShaderId CreateMaterial(std::string_view) override { return {}; }
+        ShaderId CreateMaterial(MaterialFn) override { return {}; }
+        void DestroyMaterial(ShaderId) override {}
+        TextureId CreateTexture(const TextureDesc&, const void*) override { return {}; }
+        void DestroyTexture(TextureId) override {}
+        TextureId WhiteTexture() const override { return {}; }
+        RenderStats Stats() const override { return {}; }
+    };
+    {   // rotate(90deg) translate(100px, 0) on a 100x50 box at (100, 100): drawn rotated about its centre...
+        Rec r2;
+        Document d2;
+        CHECK(LoadHtml(d2, R"css(<div id="rot" style="position: absolute; left: 100px; top: 100px; width: 100px; height: 50px; background: #f00; transform: rotate(90deg) translate(100px, 0)"></div>)css").ok);
+        d2.Layout({1000, 1000});
+        d2.Draw(r2, {1000, 1000});
+        CHECK(!r2.rects.empty() && std::fabs(r2.rects[0].rotation - 1.5708f) < 0.01f);
+        CHECK(near(r2.rects[0].centre.x, 0.25f) && near(r2.rects[0].centre.y, 0.875f)); // 150 + 100, 125 in canvas space
+        CHECK(near(r2.rects[0].size.x, 0.1f) && near(r2.rects[0].size.y, 0.05f));
+        const Rect b = d2[d2.FindById("rot")].box; // the layout box ignores the transform
+        CHECK(near(b.min.x, 100) && near(b.min.y, 100) && near(b.max.x, 200) && near(b.max.y, 150));
+        // ...and hit-tested through the inverse: the rotated box covers x 225..275, y 75..175
+        CHECK(d2.HitTest({270, 130}) == d2.FindById("rot"));
+        CHECK(d2.HitTest({105, 105}) != d2.FindById("rot"));
+    }
+}
+
+/// Pseudo-elements (::before / ::after with content, state-dependent) and the named entities.
+static void TestCssPseudoEntities() {
+    using namespace macro::ui;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    Document d;
+    const MarkupResult r = LoadHtml(d, R"css(<style>
+#b { flex-direction: row; align-items: start; width: 100px; height: 40px; }
+#b::before { content: "A"; width: 10px; height: 10px; background: #00ff00; }
+#b::after { content: "B"; width: 12px; height: 12px; }
+#none::before { content: "x"; width: 10px; height: 10px; }
+#none.off::before { content: none; }
+#t { font-size: 20px; }
+</style>
+<div id="b"></div><div id="none" class="off"></div>
+<div id="t">Fish &amp; Chips&nbsp;! caf&eacute; &deg; &bogus; &#8364;</div>)css");
+    CHECK(r.ok);
+    d.Layout({1920, 1080});
+    const Node& b = d[d.FindById("b")];
+    CHECK(b.children.size() == 2);
+    const Node& before = d[b.children[0]], after = d[b.children[1]];
+    CHECK(before.pseudo == 1 && before.text == "A" && near(before.box.max.x - before.box.min.x, 10));
+    CHECK(after.pseudo == 2 && after.text == "B" && near(after.box.min.x - b.box.min.x, 10)); // ::before first in the row
+    CHECK(near(before.style.background.g, 1) && before.style.background.r < 0.01f);
+    const NodeId nid = d.FindById("none");
+    CHECK(d[nid].children.size() == 1 && d[d[nid].children[0]].style.display == Display::None); // content: none -> no box
+    d[nid].classes.clear();
+    d.Layout({1920, 1080});
+    CHECK(near(d[d[nid].children[0]].box.max.x - d[d[nid].children[0]].box.min.x, 10)); // content is back
+    const Node& t = d[d.FindById("t")];
+    CHECK(t.text == "Fish & Chips\xC2\xA0! caf\xC3\xA9 \xC2\xB0 &bogus; \xE2\x82\xAC"); // nbsp kept, unknown stays
+    {   // a hover-only ::before: the generated box appears and hides with the state
+        Document h;
+        CHECK(LoadHtml(h, R"css(<style>#h:hover::before { content: "H"; width: 10px; height: 10px; }</style><div id="h"></div>)css").ok);
+        const NodeId hid = h.FindById("h");
+        h.Layout({1920, 1080});
+        CHECK(h[hid].children.empty()); // not hovered: no generated box
+        h[hid].hovered = true;
+        h.Layout({1920, 1080});
+        CHECK(h[hid].children.size() == 1 && h[h[hid].children[0]].text == "H");
+        h[hid].hovered = false;
+        h.Layout({1920, 1080});
+        CHECK(h[h[hid].children[0]].style.display == Display::None);
+        // checkbox / range inputs are toggles bound to a setting, not text fields; passwords stay fields
+        CHECK(LoadHtml(h, R"css(<div><input type="checkbox" id="cb" setting="audio.music"><input type="password" id="pw"></div>)css").ok);
+        CHECK(h[h.FindById("cb")].edit == nullptr && h[h.FindById("cb")].setting == "audio.music" && h[h.FindById("cb")].focusable);
+        CHECK(h[h.FindById("pw")].edit != nullptr && h[h.FindById("pw")].edit->password);
+    }
+}
+
 /// Character controller (game-feel layer) on Box3D: landing, walls, step-up limits, steep slopes, coyote time,
 /// variable jump height, moving platforms.
 static void TestCharacterController3D() {
@@ -2172,6 +2390,10 @@ int main() {
     TestCssLayoutText();
     TestCssVisual();
     TestCssGridMotion();
+    TestCssVarsCalc();
+    TestCssSelectors();
+    TestCssColorsRotate();
+    TestCssPseudoEntities();
     TestCharacterController3D();
     TestVatBake();
     TestRayTracedScene();

@@ -46,14 +46,160 @@ bool ParseNumber(std::string_view s, float& out) {
     return ec == std::errc() && end == s.data() + s.size() && std::isfinite(out);
 }
 
+bool ParseCalc(std::string_view s, Length& out); // (defined below: calc() / min() / max() / clamp())
+std::vector<std::string_view> SplitCommas(std::string_view s); // (defined below)
+bool ParseAngle(std::string_view s, float& deg);               // (defined below)
+
 bool ParseLength(std::string_view s, Length& out) {
     s = Trim(s);
     if (s == "auto") { out = {}; return true; }
+    if (const std::size_t open = s.find('('); open != std::string_view::npos && !s.empty() && s.back() == ')') {
+        if (ParseCalc(s, out)) { return true; } // calc() / min() / max() / clamp()
+    }
     float v = 0;
     if (s.ends_with("px") && ParseNumber(s.substr(0, s.size() - 2), v)) { out = Length::Px(v); return true; }
     if (s.ends_with("%") && ParseNumber(s.substr(0, s.size() - 1), v)) { out = Length::Percent(v); return true; }
+    if (s.ends_with("rem") && ParseNumber(s.substr(0, s.size() - 3), v)) { out = {v, Length::Unit::Rem}; return true; }
+    if (s.ends_with("em") && ParseNumber(s.substr(0, s.size() - 2), v)) { out = {v, Length::Unit::Em}; return true; }
+    if (s.ends_with("vmin") && ParseNumber(s.substr(0, s.size() - 4), v)) { out = {v, Length::Unit::Vmin}; return true; }
+    if (s.ends_with("vmax") && ParseNumber(s.substr(0, s.size() - 4), v)) { out = {v, Length::Unit::Vmax}; return true; }
+    if (s.ends_with("vw") && ParseNumber(s.substr(0, s.size() - 2), v)) { out = {v, Length::Unit::Vw}; return true; }
+    if (s.ends_with("vh") && ParseNumber(s.substr(0, s.size() - 2), v)) { out = {v, Length::Unit::Vh}; return true; }
     if (ParseNumber(s, v)) { out = Length::Px(v); return true; } // unitless = px (lenient)
     return false;
+}
+
+// ------------------------------------------------------------------------------------------------- calc()
+
+/// Parses calc() / min() / max() / clamp() into reverse-Polish CalcTokens (evaluated by Length::Resolve).
+/// Grammar after the CSS Values spec (calc-summation / calc-product), simplified: we accept + and - without the
+/// spaces the spec requires, and unitless numbers count as px. var() is substituted before this runs.
+struct CalcParser {
+    std::string_view s;
+    std::size_t i = 0;
+    std::vector<CalcToken> out;
+
+    void Space() { while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) { ++i; } }
+    bool AtEnd() { Space(); return i >= s.size(); }
+    char Peek() { Space(); return i < s.size() ? s[i] : '\0'; }
+    bool Take(char c) { if (Peek() == c) { ++i; return true; } return false; }
+
+    /// A number with an optional unit ("12", "4.5px", "10%", "1e3em").
+    bool Value() {
+        Space();
+        const std::size_t start = i;
+        if (i < s.size() && (s[i] == '+' || s[i] == '-')) { ++i; }
+        std::size_t d = i;
+        while (d < s.size() && (std::isdigit(static_cast<unsigned char>(s[d])) || s[d] == '.')) { ++d; }
+        if (d + 1 < s.size() && (s[d] == 'e' || s[d] == 'E') && (std::isdigit(static_cast<unsigned char>(s[d + 1])) || ((s[d + 1] == '+' || s[d + 1] == '-') && d + 2 < s.size() && std::isdigit(static_cast<unsigned char>(s[d + 2]))))) {
+            d += s[d + 1] == '+' || s[d + 1] == '-' ? 2 : 1;
+            while (d < s.size() && std::isdigit(static_cast<unsigned char>(s[d]))) { ++d; }
+        }
+        if (d == i) { return false; }
+        std::string_view num = s.substr(start, d - start);
+        if (num.front() == '+') { num.remove_prefix(1); } // std::from_chars takes no leading +
+        float v = 0;
+        if (!ParseNumber(num, v)) { return false; }
+        i = d;
+        std::size_t u = i;
+        while (u < s.size() && std::isalpha(static_cast<unsigned char>(s[u]))) { ++u; }
+        if (u < s.size() && s[u] == '%') { ++u; } // (the one non-letter unit)
+        const std::string_view unit = s.substr(i, u - i);
+        i = u;
+        CalcToken::Kind kind = CalcToken::Kind::Px; // unitless = px (lenient, as in ParseLength)
+        if (unit == "%") { kind = CalcToken::Kind::Percent; }
+        else if (unit == "px") {}
+        else if (unit == "em") { kind = CalcToken::Kind::Em; }
+        else if (unit == "rem") { kind = CalcToken::Kind::Rem; }
+        else if (unit == "vw") { kind = CalcToken::Kind::Vw; }
+        else if (unit == "vh") { kind = CalcToken::Kind::Vh; }
+        else if (unit == "vmin") { kind = CalcToken::Kind::Vmin; }
+        else if (unit == "vmax") { kind = CalcToken::Kind::Vmax; }
+        else if (!unit.empty()) { return false; }
+        out.push_back({kind, v});
+        return true;
+    }
+    /// min(a, b[, ...]) / max(...) / clamp(min, val, max) with i just after the '(' of `name`.
+    bool Call(std::string_view name) {
+        std::vector<std::vector<CalcToken>> args;
+        while (true) {
+            const std::size_t begin = out.size();
+            if (!Sum()) { return false; }
+            args.emplace_back(out.begin() + static_cast<std::ptrdiff_t>(begin), out.end());
+            out.resize(begin);
+            if (Peek() == ',') { ++i; continue; }
+            break;
+        }
+        if (!Take(')')) { return false; }
+        if (name == "clamp") { // clamp(a, b, c) = max(a, min(b, c))
+            if (args.size() != 3) { return false; }
+            for (const CalcToken& t : args[1]) { out.push_back(t); }
+            for (const CalcToken& t : args[2]) { out.push_back(t); }
+            out.push_back({CalcToken::Kind::Min, 0});
+            for (const CalcToken& t : args[0]) { out.push_back(t); }
+            out.push_back({CalcToken::Kind::Max, 0});
+            return true;
+        }
+        if (args.size() < 2) { return false; }
+        const CalcToken::Kind op = name == "min" ? CalcToken::Kind::Min : CalcToken::Kind::Max;
+        for (std::size_t k = 0; k < args.size(); ++k) {
+            for (const CalcToken& t : args[k]) { out.push_back(t); }
+            if (k > 0) { out.push_back({op, 0}); }
+        }
+        return true;
+    }
+    bool Sum() { // term (('+'|'-') term)*
+        if (!Product()) { return false; }
+        while (true) {
+            const char c = Peek();
+            if (c != '+' && c != '-') { return true; }
+            ++i;
+            if (!Product()) { return false; }
+            out.push_back({c == '+' ? CalcToken::Kind::Add : CalcToken::Kind::Sub, 0});
+        }
+    }
+    bool Product() { // atom (('*'|'/') atom)*
+        if (!Atom()) { return false; }
+        while (true) {
+            const char c = Peek();
+            if (c != '*' && c != '/') { return true; }
+            ++i;
+            if (!Atom()) { return false; }
+            out.push_back({c == '*' ? CalcToken::Kind::Mul : CalcToken::Kind::Div, 0});
+        }
+    }
+    bool Atom() { // '(' sum ')' | min(...) / max(...) / clamp(...) | number[unit]
+        Space();
+        if (i >= s.size()) { return false; }
+        if (s[i] == '(') { ++i; return Sum() && Take(')'); }
+        std::size_t u = i;
+        while (u < s.size() && std::isalpha(static_cast<unsigned char>(s[u]))) { ++u; }
+        if (u > i && u < s.size() && s[u] == '(') {
+            const std::string_view name = s.substr(i, u - i);
+            if (name != "min" && name != "max" && name != "clamp") { return false; }
+            i = u + 1;
+            return Call(name);
+        }
+        return Value();
+    }
+};
+
+/// "calc(...)" / "min(...)" / "max(...)" / "clamp(...)" -> an Expr Length (false on a bad expression).
+bool ParseCalc(std::string_view s, Length& out) {
+    const std::size_t open = s.find('(');
+    if (open == std::string_view::npos || open == 0 || s.back() != ')') { return false; }
+    const std::string_view name = Trim(s.substr(0, open));
+    CalcParser p;
+    p.s = s, p.i = open + 1;
+    const bool ok = name == "calc" ? p.Sum() && p.Take(')') && p.AtEnd() : (name == "min" || name == "max" || name == "clamp") && p.Call(name) && p.AtEnd();
+    if (!ok || p.out.empty()) { return false; }
+    for (std::size_t k = 1; k < p.out.size(); ++k) { // calc(10px / 0) is invalid at parse time (CSS): no value
+        if (p.out[k].kind == CalcToken::Kind::Div && p.out[k - 1].kind <= CalcToken::Kind::Vmax && p.out[k - 1].value == 0.0f) { return false; }
+    }
+    out = {};
+    out.unit = Length::Unit::Expr;
+    out.expr = std::make_shared<const std::vector<CalcToken>>(std::move(p.out));
+    return true;
 }
 
 bool ParsePx(std::string_view s, float& out) {
@@ -63,20 +209,196 @@ bool ParsePx(std::string_view s, float& out) {
     return true;
 }
 
+/// Any length (calc(), em / rem / vw / vh / vmin / vmax included) resolved to px against `env`. Percent resolves
+/// only when its base is known (`parent` >= 0); NaN results (division by zero, unknown base) are rejected.
+bool ParsePxEnv(std::string_view s, float& out, const CssEnv& env, float parent = -1) {
+    Length l;
+    if (!ParseLength(s, l) || l.IsAuto()) { return false; }
+    if (l.unit == Length::Unit::Percent && parent < 0) { return false; } // (no base: as the old ParsePx, which rejected %)
+    if (l.unit == Length::Unit::Expr && l.expr && parent < 0) {
+        for (const CalcToken& t : *l.expr) { if (t.kind == CalcToken::Kind::Percent) { return false; } }
+    }
+    out = l.Resolve(parent, -1, env);
+    return std::isfinite(out);
+}
+
 int Hex(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+
+/// HSL -> RGB, CSS Color 4: hue in degrees, saturation / lightness 0..1.
+Color HslToRgb(float h, float s, float l) {
+    h = std::fmod(h, 360.0f);
+    if (h < 0) { h += 360.0f; }
+    const float a = s * std::min(l, 1.0f - l);
+    const auto f = [&](float n) {
+        const float k = std::fmod(n + h / 30.0f, 12.0f);
+        return l - a * std::max(-1.0f, std::min(std::min(k - 3.0f, 9.0f - k), 1.0f));
+    };
+    return {f(0), f(8), f(4), 1};
+}
+
+/// The CSS named colours (CSS Color 4) packed 0xRRGGBBAA; currentColor is handled by the caller.
+struct NamedColor { std::string_view name; std::uint32_t rgba; };
+constexpr NamedColor kNamedColors[] = {
+    {"aliceblue", 0xF0F8FFFFu},
+    {"antiquewhite", 0xFAEBD7FFu},
+    {"aqua", 0x00FFFFFFu},
+    {"aquamarine", 0x7FFFD4FFu},
+    {"azure", 0xF0FFFFFFu},
+    {"beige", 0xF5F5DCFFu},
+    {"bisque", 0xFFE4C4FFu},
+    {"black", 0x000000FFu},
+    {"blanchedalmond", 0xFFEBCDFFu},
+    {"blue", 0x0000FFFFu},
+    {"blueviolet", 0x8A2BE2FFu},
+    {"brown", 0xA52A2AFFu},
+    {"burlywood", 0xDEB887FFu},
+    {"cadetblue", 0x5F9EA0FFu},
+    {"chartreuse", 0x7FFF00FFu},
+    {"chocolate", 0xD2691EFFu},
+    {"coral", 0xFF7F50FFu},
+    {"cornflowerblue", 0x6495EDFFu},
+    {"cornsilk", 0xFFF8DCFFu},
+    {"crimson", 0xDC143CFFu},
+    {"cyan", 0x00FFFFFFu},
+    {"darkblue", 0x00008BFFu},
+    {"darkcyan", 0x008B8BFFu},
+    {"darkgoldenrod", 0xB8860BFFu},
+    {"darkgray", 0xA9A9A9FFu},
+    {"darkgreen", 0x006400FFu},
+    {"darkgrey", 0xA9A9A9FFu},
+    {"darkkhaki", 0xBDB76BFFu},
+    {"darkmagenta", 0x8B008BFFu},
+    {"darkolivegreen", 0x556B2FFFu},
+    {"darkorange", 0xFF8C00FFu},
+    {"darkorchid", 0x9932CCFFu},
+    {"darkred", 0x8B0000FFu},
+    {"darksalmon", 0xE9967AFFu},
+    {"darkseagreen", 0x8FBC8FFFu},
+    {"darkslateblue", 0x483D8BFFu},
+    {"darkslategray", 0x2F4F4FFFu},
+    {"darkslategrey", 0x2F4F4FFFu},
+    {"darkturquoise", 0x00CED1FFu},
+    {"darkviolet", 0x9400D3FFu},
+    {"deeppink", 0xFF1493FFu},
+    {"deepskyblue", 0x00BFFFFFu},
+    {"dimgray", 0x696969FFu},
+    {"dimgrey", 0x696969FFu},
+    {"dodgerblue", 0x1E90FFFFu},
+    {"firebrick", 0xB22222FFu},
+    {"floralwhite", 0xFFFAF0FFu},
+    {"forestgreen", 0x228B22FFu},
+    {"fuchsia", 0xFF00FFFFu},
+    {"gainsboro", 0xDCDCDCFFu},
+    {"ghostwhite", 0xF8F8FFFFu},
+    {"gold", 0xFFD700FFu},
+    {"goldenrod", 0xDAA520FFu},
+    {"gray", 0x808080FFu},
+    {"green", 0x008000FFu},
+    {"greenyellow", 0xADFF2FFFu},
+    {"grey", 0x808080FFu},
+    {"honeydew", 0xF0FFF0FFu},
+    {"hotpink", 0xFF69B4FFu},
+    {"indianred", 0xCD5C5CFFu},
+    {"indigo", 0x4B0082FFu},
+    {"ivory", 0xFFFFF0FFu},
+    {"khaki", 0xF0E68CFFu},
+    {"lavender", 0xE6E6FAFFu},
+    {"lavenderblush", 0xFFF0F5FFu},
+    {"lawngreen", 0x7CFC00FFu},
+    {"lemonchiffon", 0xFFFACDFFu},
+    {"lightblue", 0xADD8E6FFu},
+    {"lightcoral", 0xF08080FFu},
+    {"lightcyan", 0xE0FFFFFFu},
+    {"lightgoldenrodyellow", 0xFAFAD2FFu},
+    {"lightgray", 0xD3D3D3FFu},
+    {"lightgreen", 0x90EE90FFu},
+    {"lightgrey", 0xD3D3D3FFu},
+    {"lightpink", 0xFFB6C1FFu},
+    {"lightsalmon", 0xFFA07AFFu},
+    {"lightseagreen", 0x20B2AAFFu},
+    {"lightskyblue", 0x87CEFAFFu},
+    {"lightslategray", 0x778899FFu},
+    {"lightslategrey", 0x778899FFu},
+    {"lightsteelblue", 0xB0C4DEFFu},
+    {"lightyellow", 0xFFFFE0FFu},
+    {"lime", 0x00FF00FFu},
+    {"limegreen", 0x32CD32FFu},
+    {"linen", 0xFAF0E6FFu},
+    {"magenta", 0xFF00FFFFu},
+    {"maroon", 0x800000FFu},
+    {"mediumaquamarine", 0x66CDAAFFu},
+    {"mediumblue", 0x0000CDFFu},
+    {"mediumorchid", 0xBA55D3FFu},
+    {"mediumpurple", 0x9370DBFFu},
+    {"mediumseagreen", 0x3CB371FFu},
+    {"mediumslateblue", 0x7B68EEFFu},
+    {"mediumspringgreen", 0x00FA9AFFu},
+    {"mediumturquoise", 0x48D1CCFFu},
+    {"mediumvioletred", 0xC71585FFu},
+    {"midnightblue", 0x191970FFu},
+    {"mintcream", 0xF5FFFAFFu},
+    {"mistyrose", 0xFFE4E1FFu},
+    {"moccasin", 0xFFE4B5FFu},
+    {"navajowhite", 0xFFDEADFFu},
+    {"navy", 0x000080FFu},
+    {"oldlace", 0xFDF5E6FFu},
+    {"olive", 0x808000FFu},
+    {"olivedrab", 0x6B8E23FFu},
+    {"orange", 0xFFA500FFu},
+    {"orangered", 0xFF4500FFu},
+    {"orchid", 0xDA70D6FFu},
+    {"palegoldenrod", 0xEEE8AAFFu},
+    {"palegreen", 0x98FB98FFu},
+    {"paleturquoise", 0xAFEEEEFFu},
+    {"palevioletred", 0xDB7093FFu},
+    {"papayawhip", 0xFFEFD5FFu},
+    {"peachpuff", 0xFFDAB9FFu},
+    {"peru", 0xCD853FFFu},
+    {"pink", 0xFFC0CBFFu},
+    {"plum", 0xDDA0DDFFu},
+    {"powderblue", 0xB0E0E6FFu},
+    {"purple", 0x800080FFu},
+    {"rebeccapurple", 0x663399FFu},
+    {"red", 0xFF0000FFu},
+    {"rosybrown", 0xBC8F8FFFu},
+    {"royalblue", 0x4169E1FFu},
+    {"saddlebrown", 0x8B4513FFu},
+    {"salmon", 0xFA8072FFu},
+    {"sandybrown", 0xF4A460FFu},
+    {"seagreen", 0x2E8B57FFu},
+    {"seashell", 0xFFF5EEFFu},
+    {"sienna", 0xA0522DFFu},
+    {"silver", 0xC0C0C0FFu},
+    {"skyblue", 0x87CEEBFFu},
+    {"slateblue", 0x6A5ACDFFu},
+    {"slategray", 0x708090FFu},
+    {"slategrey", 0x708090FFu},
+    {"snow", 0xFFFAFAFFu},
+    {"springgreen", 0x00FF7FFFu},
+    {"steelblue", 0x4682B4FFu},
+    {"tan", 0xD2B48CFFu},
+    {"teal", 0x008080FFu},
+    {"thistle", 0xD8BFD8FFu},
+    {"tomato", 0xFF6347FFu},
+    {"transparent", 0x00000000u},
+    {"turquoise", 0x40E0D0FFu},
+    {"violet", 0xEE82EEFFu},
+    {"wheat", 0xF5DEB3FFu},
+    {"white", 0xFFFFFFFFu},
+    {"whitesmoke", 0xF5F5F5FFu},
+    {"yellow", 0xFFFF00FFu},
+    {"yellowgreen", 0x9ACD32FFu},
+};
 
 bool ParseColor(std::string_view s, Color& out) {
     s = Trim(s);
-    struct Named {
-        std::string_view name;
-        Color color;
-    };
-    static const Named kNamed[] = {{"transparent", {0, 0, 0, 0}}, {"white", {1, 1, 1, 1}}, {"black", {0, 0, 0, 1}}, {"red", {1, 0, 0, 1}},
-                                   {"green", {0, 0.5f, 0, 1}},    {"blue", {0, 0, 1, 1}},  {"gray", {0.5f, 0.5f, 0.5f, 1}},
-                                   {"grey", {0.5f, 0.5f, 0.5f, 1}}, {"yellow", {1, 1, 0, 1}}, {"orange", {1, 0.65f, 0, 1}}};
-    for (const Named& n : kNamed) {
-        if (s == n.name) { out = n.color; return true; }
+    for (const NamedColor& n : kNamedColors) {
+        if (s == n.name) {
+            out = {float((n.rgba >> 24) & 255) / 255.0f, float((n.rgba >> 16) & 255) / 255.0f, float((n.rgba >> 8) & 255) / 255.0f, float(n.rgba & 255) / 255.0f};
+            return true;
+        }
     }
+    if (s == "currentColor") { out = {0, 0, 0, -1}; return true; } // sentinel: ResolveCurrentColor swaps it for color
     if (s.starts_with('#')) {
         const std::string_view h = s.substr(1);
         int v[8] = {};
@@ -94,36 +416,65 @@ bool ParseColor(std::string_view s, Color& out) {
         }
         return false;
     }
-    if ((s.starts_with("rgb(") || s.starts_with("rgba(")) && s.ends_with(")")) {
+    if (s.starts_with("rgb(") || s.starts_with("rgba(") || s.starts_with("hsl(") || s.starts_with("hsla(")) {
+        if (s.back() != ')') { return false; }
+        const bool hsl = s.starts_with("hsl(") || s.starts_with("hsla(");
         std::string_view inner = s.substr(s.find('(') + 1);
         inner.remove_suffix(1);
-        float c[4] = {0, 0, 0, 1};
-        int count = 0;
-        while (!inner.empty() && count < 4) {
-            const std::size_t comma = inner.find(',');
-            std::string_view part = Trim(inner.substr(0, comma));
-            bool percent = part.ends_with('%');
-            if (percent) { part.remove_suffix(1); }
-            if (!ParseNumber(part, c[count])) { return false; }
-            if (count < 3) { c[count] = percent ? c[count] / 100.0f : c[count] / 255.0f; }
-            else if (percent) { c[count] /= 100.0f; }
-            ++count;
-            if (comma == std::string_view::npos) { break; }
-            inner.remove_prefix(comma + 1);
+        // legacy "rgb(1, 2, 3, 0.5)" and modern "rgb(255 0 0 / 50%)": channels at commas or spaces, alpha after /
+        std::string_view alphaPart;
+        const std::size_t slash = inner.find('/');
+        if (slash != std::string_view::npos) {
+            alphaPart = Trim(inner.substr(slash + 1));
+            inner = Trim(inner.substr(0, slash));
         }
-        if (count < 3) { return false; }
-        out = {std::clamp(c[0], 0.0f, 1.0f), std::clamp(c[1], 0.0f, 1.0f), std::clamp(c[2], 0.0f, 1.0f), std::clamp(c[3], 0.0f, 1.0f)};
+        const std::vector<std::string_view> parts = inner.find(',') != std::string_view::npos ? SplitCommas(inner) : SplitSpaces(inner);
+        if (parts.size() < 3 || parts.size() > 4) { return false; }
+        float c[3] = {0, 0, 0}, a = 1;
+        bool alphaPercent = false;
+        const std::string_view alpha = parts.size() == 4 ? parts[3] : alphaPart;
+        if (!alpha.empty()) {
+            alphaPercent = alpha.ends_with("%");
+            const std::string_view num = alphaPercent ? alpha.substr(0, alpha.size() - 1) : alpha;
+            if (!ParseNumber(num, a)) { return false; }
+            if (alphaPercent) { a /= 100.0f; }
+        }
+        for (int i = 0; i < 3; ++i) {
+            std::string_view p = Trim(parts[i]);
+            if (hsl) {
+                if (i == 0) { // hue: a number (deg) or an angle
+                    if (!ParseNumber(p, c[0]) && !ParseAngle(p, c[0])) { return false; }
+                    continue;
+                }
+                bool percent = p.ends_with("%");
+                if (percent) { p.remove_suffix(1); }
+                if (!ParseNumber(p, c[i])) { return false; }
+                if (!percent) { c[i] = std::clamp(c[i], 0.0f, 100.0f); } // (a bare number counts as its percentage)
+                c[i] = std::clamp(c[i], 0.0f, 100.0f) / 100.0f;
+                continue;
+            }
+            const bool percent = p.ends_with("%");
+            if (percent) { p.remove_suffix(1); }
+            if (!ParseNumber(p, c[i])) { return false; }
+            if (percent) { c[i] = std::clamp(c[i], 0.0f, 100.0f) / 100.0f * 255.0f; }
+        }
+        if (hsl) {
+            out = HslToRgb(c[0], c[1], c[2]);
+        } else {
+            out = {std::clamp(c[0], 0.0f, 255.0f) / 255.0f, std::clamp(c[1], 0.0f, 255.0f) / 255.0f, std::clamp(c[2], 0.0f, 255.0f) / 255.0f, 1};
+        }
+        out.a = std::clamp(a, 0.0f, 1.0f);
         return true;
     }
     return false;
 }
 
-bool ParseEdges(std::string_view s, Edges& out) {
+bool ParseEdges(std::string_view s, Edges& out, const CssEnv& env) {
     const auto parts = SplitSpaces(s);
     float v[4];
     if (parts.empty() || parts.size() > 4) { return false; }
     for (std::size_t i = 0; i < parts.size(); ++i) {
-        if (!ParsePx(parts[i], v[i])) { return false; }
+        if (!ParsePxEnv(parts[i], v[i], env)) { return false; }
     }
     switch (parts.size()) {
         case 1: out = {v[0], v[0], v[0], v[0]}; break;
@@ -186,17 +537,17 @@ bool ParseBorderStyle(std::string_view s, BorderStyle& out, bool& none) {
     return none;
 }
 /// "1px solid #fff" in any order; false if a part is not understood.
-bool ParseBorderShorthand(std::string_view value, float& width, Color& color, BorderStyle& style) {
+bool ParseBorderShorthand(std::string_view value, float& width, Color& color, BorderStyle& style, const CssEnv& env) {
     bool none = false;
     for (std::string_view part : SplitSpaces(value)) {
         bool partNone = false;
-        if (ParsePx(part, width) || ParseBorderStyle(part, style, partNone) || ParseColor(part, color)) { none = none || partNone; continue; }
+        if (ParsePxEnv(part, width, env) || ParseBorderStyle(part, style, partNone) || ParseColor(part, color)) { none = none || partNone; continue; }
         if (part == "thin") { width = 1; } else if (part == "medium") { width = 3; } else if (part == "thick") { width = 5; } else { return false; }
     }
     if (none) { width = 0; }
     return true;
 }
-bool ParseShadows(std::string_view value, std::vector<Shadow>& out, bool box) {
+bool ParseShadows(std::string_view value, std::vector<Shadow>& out, bool box, const CssEnv& env) {
     out.clear();
     if (value == "none") { return true; }
     for (std::string_view one : SplitCommas(value)) {
@@ -205,7 +556,7 @@ bool ParseShadows(std::string_view value, std::vector<Shadow>& out, bool box) {
         int n = 0;
         for (std::string_view part : SplitSpaces(one)) {
             if (part == "inset") { NoteUnsupported("box-shadow: inset"); return false; }
-            if (n < 4 && ParsePx(part, len[n])) { ++n; }
+            if (n < 4 && ParsePxEnv(part, len[n], env)) { ++n; }
             else if (!ParseColor(part, s.color)) { return false; }
         }
         if (n < 2 || (!box && n > 3)) { return false; }
@@ -379,7 +730,7 @@ std::uint32_t PaintMask(std::string_view property) {
     if (property == "transform" || property == "translate" || property == "scale") { return kPaintTransform; }
     return 0;
 }
-bool ParseTracks(std::string_view value, std::vector<Track>& out) {
+bool ParseTracks(std::string_view value, std::vector<Track>& out, const CssEnv& env) {
     out.clear();
     if (value == "none") { return true; }
     for (std::string_view p : SplitSpaces(value)) {
@@ -387,14 +738,14 @@ bool ParseTracks(std::string_view value, std::vector<Track>& out) {
             const std::size_t comma = a.find(',');
             float n = 0;
             std::vector<Track> inner;
-            if (comma == std::string_view::npos || !ParseNumber(Trim(a.substr(0, comma)), n) || n < 1 || n > 64 || !ParseTracks(Trim(a.substr(comma + 1)), inner)) { return false; } // (auto-fill / auto-fit: no)
+            if (comma == std::string_view::npos || !ParseNumber(Trim(a.substr(0, comma)), n) || n < 1 || n > 64 || !ParseTracks(Trim(a.substr(comma + 1)), inner, env)) { return false; } // (auto-fill / auto-fit: no)
             for (int i = 0; i < int(n); ++i) { out.insert(out.end(), inner.begin(), inner.end()); }
             continue;
         }
         if (const std::string_view a = Args(p, "minmax"); !a.empty()) { // the max side (an fr max: fr)
             const auto mm = SplitCommas(a);
             std::vector<Track> one;
-            if (mm.size() != 2 || !ParseTracks(mm[1], one) || one.size() != 1) { return false; }
+            if (mm.size() != 2 || !ParseTracks(mm[1], one, env) || one.size() != 1) { return false; }
             out.push_back(one[0]);
             continue;
         }
@@ -403,7 +754,11 @@ bool ParseTracks(std::string_view value, std::vector<Track>& out) {
         Length l;
         if (p.ends_with("fr") && ParseNumber(p.substr(0, p.size() - 2), v) && v >= 0) { t = {Track::Kind::Fr, v}; }
         else if (p == "auto" || p == "min-content" || p == "max-content") { t = {Track::Kind::Auto, 0}; }
-        else if (ParseLength(p, l) && !l.IsAuto()) { t = {l.unit == Length::Unit::Percent ? Track::Kind::Percent : Track::Kind::Px, l.value}; }
+        else if (ParseLength(p, l) && !l.IsAuto()) {
+            if (l.unit == Length::Unit::Percent) { t = {Track::Kind::Percent, l.value}; }
+            else { t = {Track::Kind::Px, l.Resolve(-1, -1, env)}; } // em / rem / vw / ... and calc() resolve here
+            if (!std::isfinite(t.value)) { return false; }
+        }
         else { return false; }
         out.push_back(t);
     }
@@ -440,9 +795,59 @@ bool ParseWeight(std::string_view s, int& out) {
     return false;
 }
 
-void Apply(Style& st, std::string_view property, std::string_view value) {
+/// The index of the ')' matching the '(' at `open`, or npos.
+std::size_t MatchingParen(std::string_view s, std::size_t open) {
+    int depth = 0;
+    for (std::size_t i = open; i < s.size(); ++i) {
+        depth += s[i] == '(' ? 1 : s[i] == ')' ? -1 : 0;
+        if (depth == 0) { return i; }
+    }
+    return std::string_view::npos;
+}
+
+/// var(--name, fallback) substituted from the element's custom properties (inherited ones and the ones declared so
+/// far, in cascade order). Returns "" when a var() cannot be resolved and has no fallback: the declaration is then
+/// dropped, as CSS does (invalid at computed-value time). A substituted value may itself contain var().
+std::string SubstituteVars(std::string_view value, const Style& st, int depth = 0) {
+    if (depth > 8) { return {}; }
+    std::string out;
+    std::size_t i = 0;
+    while (i <= value.size()) {
+        const std::size_t at = value.find("var(", i);
+        if (at == std::string_view::npos) { out += value.substr(i); break; }
+        out += value.substr(i, at - i);
+        const std::size_t end = MatchingParen(value, at + 3); // (the index OF the '(' - depth 1 -> 0)
+        if (end == std::string_view::npos) { return {}; }
+        const std::string_view inner = value.substr(at + 4, end - at - 4);
+        const std::size_t comma = inner.find(','); // (a fallback with commas: everything after the first one)
+        const std::string_view name = Trim(comma == std::string_view::npos ? inner : inner.substr(0, comma));
+        std::string resolved;
+        if (st.custom && name.starts_with("--")) {
+            if (const auto it = st.custom->find(name); it != st.custom->end()) { resolved = it->second; }
+        }
+        if (resolved.empty()) {
+            if (comma == std::string_view::npos) { return {}; } // unresolved, no fallback
+            resolved = SubstituteVars(Trim(inner.substr(comma + 1)), st, depth + 1);
+        }
+        out += resolved;
+        i = end + 1;
+    }
+    return out;
+}
+
+void Apply(Style& st, std::string_view property, std::string_view value, CssEnv& env) {
     property = Trim(property), value = Trim(value);
     if (value.ends_with("!important")) { value = Trim(value.substr(0, value.size() - 10)); } // accepted, not ranked
+    if (property.starts_with("--")) { // a custom property: stored raw for var() (and inherited by the children)
+        auto own = std::make_shared<std::map<std::string, std::string, std::less<>>>();
+        if (st.custom) { *own = *st.custom; }
+        (*own)[std::string(property)] = std::string(value);
+        st.custom = std::move(own);
+        return;
+    }
+    const std::string vars = SubstituteVars(value, st);
+    if (vars.empty() && value.find("var(") != std::string_view::npos) { return; } // var() without a value: drop
+    if (value.find("var(") != std::string_view::npos) { value = vars; }
     float f = 0;
     if (property == "overflow" || property == "overflow-y") {
         st.overflow = value == "hidden" || value == "clip" ? Overflow::Hidden : (value == "scroll" || value == "auto") ? Overflow::Scroll : Overflow::Visible;
@@ -476,8 +881,8 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
         else if (ParseNumber(slash == std::string_view::npos ? value : value.substr(0, slash), a) &&
                  (slash == std::string_view::npos || ParseNumber(value.substr(slash + 1), b)) && a > 0 && b > 0) { st.aspectRatio = a / b; }
     }
-    else if (property == "row-gap") { ParsePx(value, st.rowGap); }
-    else if (property == "column-gap") { ParsePx(value, st.columnGap); }
+    else if (property == "row-gap") { ParsePxEnv(value, st.rowGap, env); }
+    else if (property == "column-gap") { ParsePxEnv(value, st.columnGap, env); }
     else if (property == "place-items") { ParseAlign(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.alignItems); }
     else if (property == "align-content") {
         st.alignContentStretch = value == "normal" || value == "stretch";
@@ -492,11 +897,12 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
         if (value == "normal") { st.lineHeight = 0, st.lineHeightPx = 0; }
         else if (value.ends_with("%") && ParseNumber(value.substr(0, value.size() - 1), f) && f > 0) { st.lineHeight = f / 100, st.lineHeightPx = 0; }
         else if (value.ends_with("px") && ParsePx(value, f) && f > 0) { st.lineHeightPx = f; }
-        else if (ParseNumber(value, f) && f > 0) { st.lineHeight = f, st.lineHeightPx = 0; }
+        else if (ParseNumber(value, f) && f > 0) { st.lineHeight = f, st.lineHeightPx = 0; } // unitless: a multiple
+        else if (ParsePxEnv(value, f, env) && f > 0) { st.lineHeightPx = f; } // em / rem / vw / vh (em: the own font size)
     }
-    else if (property == "letter-spacing") { if (value == "normal") { st.letterSpacing = 0; } else { ParsePx(value, st.letterSpacing); } }
-    else if (property == "word-spacing") { if (value == "normal") { st.wordSpacing = 0; } else { ParsePx(value, st.wordSpacing); } }
-    else if (property == "text-indent") { ParsePx(value, st.textIndent); }
+    else if (property == "letter-spacing") { if (value == "normal") { st.letterSpacing = 0; } else { ParsePxEnv(value, st.letterSpacing, env); } }
+    else if (property == "word-spacing") { if (value == "normal") { st.wordSpacing = 0; } else { ParsePxEnv(value, st.wordSpacing, env); } }
+    else if (property == "text-indent") { ParsePxEnv(value, st.textIndent, env); }
     else if (property == "text-transform") {
         st.textTransform = value == "uppercase" ? TextTransform::Upper : value == "lowercase" ? TextTransform::Lower : value == "capitalize" ? TextTransform::Capitalize : TextTransform::None;
     }
@@ -539,9 +945,9 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
             if (p == "small-caps") { NoteUnsupported("font-variant: small-caps"); continue; }
             if (ParseWeight(p, st.fontWeight)) { continue; }
             const std::size_t slash = p.find('/');
-            if (ParsePx(p.substr(0, slash), f) && f > 0) {
+            if (ParsePxEnv(p.substr(0, slash), f, env) && f > 0) {
                 st.fontSize = f;
-                if (slash != std::string_view::npos) { Apply(st, "line-height", p.substr(slash + 1)); }
+                if (slash != std::string_view::npos) { Apply(st, "line-height", p.substr(slash + 1), env); }
                 const std::size_t rest = value.find(p) + p.size();
                 st.fontFamily = FirstFamily(value.substr(rest));
                 break;
@@ -554,8 +960,8 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
     else if (property == "right") { ParseLength(value, st.right); }
     else if (property == "bottom") { ParseLength(value, st.bottom); }
     else if (property == "display") { st.display = value == "none" ? Display::None : (value == "grid" || value == "inline-grid") ? Display::Grid : Display::Flex; }
-    else if (property == "grid-template-columns") { ParseTracks(value, st.gridColumns); }
-    else if (property == "grid-template-rows") { ParseTracks(value, st.gridRows); }
+    else if (property == "grid-template-columns") { ParseTracks(value, st.gridColumns, env); }
+    else if (property == "grid-template-rows") { ParseTracks(value, st.gridRows, env); }
     else if (property == "grid-column") { ParseGridLine(value, st.gridColumnStart, st.gridColumnSpan); }
     else if (property == "grid-row") { ParseGridLine(value, st.gridRowStart, st.gridRowSpan); }
     else if (property == "justify-items") { ParseAlign(value == "normal" ? std::string_view("stretch") : value, st.justifyItems); }
@@ -621,18 +1027,18 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
     else if (property == "align-self") { ParseAlign(value, st.alignSelf); }
     else if (property == "gap" || property == "grid-gap") { // "row column" or one for both
         const auto p = SplitSpaces(value);
-        if (!p.empty() && ParsePx(p[0], st.rowGap)) { st.columnGap = st.rowGap; if (p.size() > 1) { ParsePx(p[1], st.columnGap); } }
+        if (!p.empty() && ParsePxEnv(p[0], st.rowGap, env)) { st.columnGap = st.rowGap; if (p.size() > 1) { ParsePxEnv(p[1], st.columnGap, env); } }
     }
-    else if (property == "margin") { ParseEdges(value, st.margin); }
-    else if (property == "padding") { ParseEdges(value, st.padding); }
-    else if (property == "margin-top") { ParsePx(value, st.margin.top); }
-    else if (property == "margin-right") { ParsePx(value, st.margin.right); }
-    else if (property == "margin-bottom") { ParsePx(value, st.margin.bottom); }
-    else if (property == "margin-left") { ParsePx(value, st.margin.left); }
-    else if (property == "padding-top") { ParsePx(value, st.padding.top); }
-    else if (property == "padding-right") { ParsePx(value, st.padding.right); }
-    else if (property == "padding-bottom") { ParsePx(value, st.padding.bottom); }
-    else if (property == "padding-left") { ParsePx(value, st.padding.left); }
+    else if (property == "margin") { ParseEdges(value, st.margin, env); }
+    else if (property == "padding") { ParseEdges(value, st.padding, env); }
+    else if (property == "margin-top") { ParsePxEnv(value, st.margin.top, env); }
+    else if (property == "margin-right") { ParsePxEnv(value, st.margin.right, env); }
+    else if (property == "margin-bottom") { ParsePxEnv(value, st.margin.bottom, env); }
+    else if (property == "margin-left") { ParsePxEnv(value, st.margin.left, env); }
+    else if (property == "padding-top") { ParsePxEnv(value, st.padding.top, env); }
+    else if (property == "padding-right") { ParsePxEnv(value, st.padding.right, env); }
+    else if (property == "padding-bottom") { ParsePxEnv(value, st.padding.bottom, env); }
+    else if (property == "padding-left") { ParsePxEnv(value, st.padding.left, env); }
     else if (property == "width") { ParseLength(value, st.width); }
     else if (property == "height") { ParseLength(value, st.height); }
     else if (property == "min-width") { ParseLength(value, st.minWidth); }
@@ -666,7 +1072,7 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
                 for (std::string_view part : SplitSpaces(l)) { // "url(x) no-repeat #123"
                     if (ParseColor(part, col)) { st.background = col; }
                     else if (ParseBackgroundLayer(part, layer)) { images.push_back(layer); }
-                    else if (part.find("repeat") != std::string_view::npos) { Apply(st, "background-repeat", part); }
+                    else if (part.find("repeat") != std::string_view::npos) { Apply(st, "background-repeat", part, env); }
                 }
             }
         }
@@ -676,20 +1082,20 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
     else if (property == "border") { // "2px solid #fff": any order; "none"
         float w = st.border.top;
         Color col = st.borderColor[0];
-        if (ParseBorderShorthand(value, w, col, st.borderStyle)) { st.border = {w, w, w, w}, st.borderColor = {col, col, col, col}; }
+        if (ParseBorderShorthand(value, w, col, st.borderStyle, env)) { st.border = {w, w, w, w}, st.borderColor = {col, col, col, col}; }
     }
     else if (property == "border-top" || property == "border-right" || property == "border-bottom" || property == "border-left") {
         const int side = property == "border-top" ? 0 : property == "border-right" ? 1 : property == "border-bottom" ? 2 : 3;
         float* widths[4] = {&st.border.top, &st.border.right, &st.border.bottom, &st.border.left};
         float w = *widths[side];
         Color col = st.borderColor[side];
-        if (ParseBorderShorthand(value, w, col, st.borderStyle)) { *widths[side] = w, st.borderColor[side] = col; }
+        if (ParseBorderShorthand(value, w, col, st.borderStyle, env)) { *widths[side] = w, st.borderColor[side] = col; }
     }
-    else if (property == "border-width") { ParseEdges(value, st.border); }
-    else if (property == "border-top-width") { ParsePx(value, st.border.top); }
-    else if (property == "border-right-width") { ParsePx(value, st.border.right); }
-    else if (property == "border-bottom-width") { ParsePx(value, st.border.bottom); }
-    else if (property == "border-left-width") { ParsePx(value, st.border.left); }
+    else if (property == "border-width") { ParseEdges(value, st.border, env); }
+    else if (property == "border-top-width") { ParsePxEnv(value, st.border.top, env); }
+    else if (property == "border-right-width") { ParsePxEnv(value, st.border.right, env); }
+    else if (property == "border-bottom-width") { ParsePxEnv(value, st.border.bottom, env); }
+    else if (property == "border-left-width") { ParsePxEnv(value, st.border.left, env); }
     else if (property == "border-style") {
         bool none = false;
         if (ParseBorderStyle(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.borderStyle, none) && none) { st.border = {}; }
@@ -710,19 +1116,19 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
     else if (property == "border-left-color") { ParseColor(value, st.borderColor[3]); }
     else if (property == "border-radius") { // 1-4 radii (tl tr br bl); "a / b" elliptical: the first set
         Edges e;
-        if (ParseEdges(Trim(value.substr(0, value.find('/'))), e)) { st.radius = {e.top, e.right, e.bottom, e.left}; }
+        if (ParseEdges(Trim(value.substr(0, value.find('/'))), e, env)) { st.radius = {e.top, e.right, e.bottom, e.left}; }
     }
-    else if (property == "border-top-left-radius") { ParsePx(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[0]); }
-    else if (property == "border-top-right-radius") { ParsePx(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[1]); }
-    else if (property == "border-bottom-right-radius") { ParsePx(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[2]); }
-    else if (property == "border-bottom-left-radius") { ParsePx(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[3]); }
-    else if (property == "outline") { ParseBorderShorthand(value, st.outlineWidth, st.outlineColor, st.outlineStyle); }
-    else if (property == "outline-width") { ParsePx(value, st.outlineWidth); }
+    else if (property == "border-top-left-radius") { ParsePxEnv(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[0], env); }
+    else if (property == "border-top-right-radius") { ParsePxEnv(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[1], env); }
+    else if (property == "border-bottom-right-radius") { ParsePxEnv(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[2], env); }
+    else if (property == "border-bottom-left-radius") { ParsePxEnv(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[3], env); }
+    else if (property == "outline") { ParseBorderShorthand(value, st.outlineWidth, st.outlineColor, st.outlineStyle, env); }
+    else if (property == "outline-width") { ParsePxEnv(value, st.outlineWidth, env); }
     else if (property == "outline-color") { ParseColor(value, st.outlineColor); }
     else if (property == "outline-style") { bool none = false; if (ParseBorderStyle(value, st.outlineStyle, none) && none) { st.outlineWidth = 0; } }
-    else if (property == "outline-offset") { ParsePx(value, st.outlineOffset); }
-    else if (property == "box-shadow") { std::vector<Shadow> s; if (ParseShadows(value, s, true)) { st.boxShadows = std::move(s); } }
-    else if (property == "text-shadow") { std::vector<Shadow> s; if (ParseShadows(value, s, false)) { st.textShadows = std::move(s); } }
+    else if (property == "outline-offset") { ParsePxEnv(value, st.outlineOffset, env); }
+    else if (property == "box-shadow") { std::vector<Shadow> s; if (ParseShadows(value, s, true, env)) { st.boxShadows = std::move(s); } }
+    else if (property == "text-shadow") { std::vector<Shadow> s; if (ParseShadows(value, s, false, env)) { st.textShadows = std::move(s); } }
     else if (property == "background-image") {
         std::vector<BackgroundLayer> layers;
         bool ok = true;
@@ -766,11 +1172,11 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
     else if (property == "filter") { ParseFilter(value, st.filter, st.hasFilter); }
     else if (property == "clip-path") {
         if (value == "none") { st.hasClip = false; }
-        else if (const std::string_view a = Args(value, "inset"); !a.empty() && ParseEdges(Trim(a.substr(0, a.find(" round"))), st.clipInset)) { st.hasClip = true; }
+        else if (const std::string_view a = Args(value, "inset"); !a.empty() && ParseEdges(Trim(a.substr(0, a.find(" round"))), st.clipInset, env)) { st.hasClip = true; }
         else { NoteUnsupported("clip-path: " + std::string(value.substr(0, value.find('(')))); }
     }
     else if (property == "transform") {
-        st.translate = {}, st.scale = {1, 1};
+        st.translate = {}, st.scale = {1, 1}, st.rotate = 0;
         if (value != "none") {
             for (std::string_view fn : SplitSpaces(value)) {
                 const std::size_t open = fn.find('(');
@@ -778,12 +1184,13 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
                 const std::string_view name = fn.substr(0, open);
                 const auto args = SplitCommas(fn.substr(open + 1, fn.size() - open - 2));
                 float a = 0, b = 0;
-                if ((name == "translate" || name == "translateX") && ParsePx(args[0], a)) { st.translate.x += a; if (args.size() > 1 && ParsePx(args[1], b)) { st.translate.y += b; } }
-                else if (name == "translateY" && ParsePx(args[0], a)) { st.translate.y += a; }
+                if ((name == "translate" || name == "translateX") && ParsePxEnv(args[0], a, env)) { st.translate.x += a; if (args.size() > 1 && ParsePxEnv(args[1], b, env)) { st.translate.y += b; } }
+                else if (name == "translateY" && ParsePxEnv(args[0], a, env)) { st.translate.y += a; }
                 else if (name == "scale" && ParseNumber(args[0], a)) { st.scale.x *= a, st.scale.y *= args.size() > 1 && ParseNumber(args[1], b) ? b : a; }
                 else if (name == "scaleX" && ParseNumber(args[0], a)) { st.scale.x *= a; }
                 else if (name == "scaleY" && ParseNumber(args[0], a)) { st.scale.y *= a; }
-                else { NoteUnsupported("transform: " + std::string(name)); } // rotate / skew / matrix / 3D: no rotated text or clips yet
+                else if (name == "rotate" || name == "rotateZ") { st.rotate += ParseAngle(args[0], f) ? f : 0.0f; } // (degrees; composed translate -> rotate -> scale)
+                else { NoteUnsupported("transform: " + std::string(name)); } // rotateX / rotateY / skew / matrix / 3D: no
             }
         }
     }
@@ -796,34 +1203,100 @@ void Apply(Style& st, std::string_view property, std::string_view value) {
         if (!p.empty()) { one(p[0], st.originX, false), st.originY = Length::Percent(50); }
         if (p.size() > 1) { one(p[1], st.originY, true); }
     }
-    else if (property == "font-size") { if (ParsePx(value, f) && f > 0) { st.fontSize = f; } }
+    else if (property == "font-size") { // em / % here are the parent's size (CSS): env.fontSize still holds the inherited one
+        Length l;
+        if (ParseLength(value, l) && !l.IsAuto()) {
+            const float px = l.unit == Length::Unit::Percent ? st.fontSize * l.value * 0.01f : l.Resolve(-1, -1, CssEnv{st.fontSize, env.rootFontSize, env.viewport});
+            if (px > 0 && std::isfinite(px)) { st.fontSize = px; }
+        }
+    }
     else if (property == "text-align") { st.textAlign = value == "center" ? TextAlign::Center : (value == "right" || value == "end") ? TextAlign::End : TextAlign::Start; }
+    else if (property == "content") { // ::before / ::after text; ComputeStyles moves it onto the generated box
+        if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front()) { st.content = std::string(value.substr(1, value.size() - 2)); }
+        else if (value == "none" || value == "normal") { st.content.clear(); }
+        else { NoteUnsupported("content: " + std::string(value.substr(0, value.find('(')))); }
+    }
     else if (property == "opacity") { if (ParseNumber(value, f)) { st.opacity = std::clamp(f, 0.0f, 1.0f); } }
     else { NoteUnsupported(property); }
 }
 
-void ApplyDeclarations(Style& st, std::string_view block) {
+/// One declaration block. A font-size declaration in the block is applied first and updates `env`, so the lengths
+/// in em below it resolve against the element's own size (CSS); a font-size in em resolves against the parent.
+void ApplyDeclarations(Style& st, std::string_view block, CssEnv& env) {
+    std::string_view scan = block, hoist;
+    bool hasFontSize = false;
+    while (!scan.empty()) { // find a font-size declaration to hoist before the others
+        const std::size_t semi = scan.find(';');
+        const std::string_view decl = scan.substr(0, semi);
+        const std::size_t colon = decl.find(':');
+        if (colon != std::string_view::npos && Trim(decl.substr(0, colon)) == "font-size") { hoist = decl.substr(colon + 1), hasFontSize = true; }
+        if (semi == std::string_view::npos || hasFontSize) { break; }
+        scan.remove_prefix(semi + 1);
+    }
+    if (hasFontSize) {
+        Apply(st, "font-size", hoist, env);
+        env.fontSize = st.fontSize;
+    }
     while (!block.empty()) {
         const std::size_t semi = block.find(';');
         const std::string_view decl = block.substr(0, semi);
-        if (const std::size_t colon = decl.find(':'); colon != std::string_view::npos) { Apply(st, decl.substr(0, colon), decl.substr(colon + 1)); }
+        const std::size_t colon = decl.find(':');
+        if (colon != std::string_view::npos && !(hasFontSize && Trim(decl.substr(0, colon)) == "font-size")) {
+            Apply(st, decl.substr(0, colon), decl.substr(colon + 1), env);
+        }
         if (semi == std::string_view::npos) { break; }
         block.remove_prefix(semi + 1);
     }
 }
 
-/// Specificity of one complex selector: (ids, classes + pseudo-classes, tags) packed in one number.
+/// Atoms of a compound selector run until one of these (names, :not(...), [attr=value] contents skipped by callers).
+bool IsSelectorBreak(char c) {
+    return c == '.' || c == '#' || c == ':' || c == '[' || c == ']' || c == '(' || c == ')' || c == '>' || c == ',' ||
+           std::isspace(static_cast<unsigned char>(c)) != 0;
+}
+std::size_t SkipSelectorAtom(std::string_view sel, std::size_t i) {
+    while (i < sel.size() && !IsSelectorBreak(sel[i])) { ++i; }
+    return i;
+}
+/// The index of the ')' matching the '(' at `open`, or npos.
+std::size_t MatchParenSel(std::string_view s, std::size_t open) {
+    int depth = 0;
+    for (std::size_t i = open; i < s.size(); ++i) {
+        depth += s[i] == '(' ? 1 : s[i] == ')' ? -1 : 0;
+        if (depth == 0) { return i; }
+    }
+    return std::string_view::npos;
+}
+
+/// Specificity of one complex selector: (ids, classes + attribute selectors + pseudo-classes, tags) packed in one
+/// number. A pseudo-element (::before / ::after) counts as a tag; :not() as its most specific argument (CSS).
 int Specificity(std::string_view sel) {
     int ids = 0, classes = 0, tags = 0;
-    bool start = true;
-    for (std::size_t i = 0; i < sel.size(); ++i) {
+    bool start = true; // at the start of a compound a bare name is a tag
+    for (std::size_t i = 0; i < sel.size();) {
         const char c = sel[i];
-        if (c == '#') { ++ids; }
-        else if (c == '.' || c == ':') { ++classes; }
-        else if (c == ' ' || c == '>') { start = true; continue; }
-        else if (start && c != '*') { ++tags; }
+        if (c == '#') { ++ids, i = SkipSelectorAtom(sel, i + 1); }
+        else if (c == '.') { ++classes, i = SkipSelectorAtom(sel, i + 1); }
+        else if (c == '[') { const std::size_t close = sel.find(']', i); ++classes, i = close == std::string_view::npos ? sel.size() : close + 1; }
+        else if (c == ':') {
+            if (i + 1 < sel.size() && sel[i + 1] == ':') { ++tags, i = SkipSelectorAtom(sel, i + 2); continue; } // pseudo-element
+            const std::size_t nameEnd = SkipSelectorAtom(sel, i + 1);
+            const std::string_view name = sel.substr(i + 1, nameEnd - i - 1);
+            if (name == "not" && nameEnd < sel.size() && sel[nameEnd] == '(') { // the most specific argument counts (CSS)
+                const std::size_t close = MatchParenSel(sel, nameEnd);
+                int best = 0;
+                for (std::string_view arg : SplitCommas(close == std::string_view::npos ? std::string_view{} : sel.substr(nameEnd + 1, close - nameEnd - 1))) { best = std::max(best, Specificity(Trim(arg))); }
+                ids += best / 10000, classes += best / 100 % 100, tags += best % 100;
+                i = close == std::string_view::npos ? sel.size() : close + 1;
+            } else if (nameEnd < sel.size() && sel[nameEnd] == '(') { // :nth-child(an+b), :is(...): one class
+                const std::size_t close = MatchParenSel(sel, nameEnd);
+                ++classes;
+                i = close == std::string_view::npos ? sel.size() : close + 1;
+            } else { ++classes, i = nameEnd; }
+        }
+        else if (c == ' ' || c == '>') { start = true, ++i; continue; }
+        else { if (start && c != '*') { ++tags; } i = SkipSelectorAtom(sel, i + 1); }
         start = false;
-        while (i + 1 < sel.size() && sel[i + 1] != '.' && sel[i + 1] != '#' && sel[i + 1] != ':' && sel[i + 1] != ' ') { ++i; }
     }
     return ids * 10000 + classes * 100 + tags;
 }
@@ -996,25 +1469,100 @@ void Document::AddStyleSheet(std::string_view css) {
 
 namespace {
 
-/// One compound selector ("button.primary:hover") against one node.
-bool MatchCompound(const Node& n, std::string_view c) {
+/// [attr] (attribute present) and [attr=value], against the attributes as written by LoadHtml.
+bool HasAttribute(const Node& n, std::string_view attr, std::string_view value, bool exists) {
+    for (const auto& [name, have] : n.attributes) {
+        if (name != attr) { continue; }
+        if (exists || have == value) { return true; }
+    }
+    return false;
+}
+
+/// :first-child / :last-child / :nth-child(an+b) among the element children of the parent (generated boxes excluded;
+/// the root is its own first and last child).
+bool MatchChild(const std::vector<Node>& nodes, NodeId self, std::string_view fn, std::string_view arg) {
+    const NodeId parent = nodes[self].parent;
+    std::vector<NodeId> siblings;
+    if (parent == kNoNode) { siblings.push_back(self); }
+    else {
+        for (NodeId k : nodes[parent].children) { if (nodes[k].pseudo == 0) { siblings.push_back(k); } }
+    }
+    if (fn == "first-child") { return !siblings.empty() && siblings.front() == self; }
+    if (fn == "last-child") { return !siblings.empty() && siblings.back() == self; }
+    // nth-child: odd / even / b / an / an+b / an-b / -an+b
+    float a = 0, b = 0;
+    arg = Trim(arg);
+    if (arg == "odd") { a = 2, b = 1; }
+    else if (arg == "even") { a = 2, b = 0; }
+    else if (!arg.empty()) {
+        const std::size_t at = arg.find('n');
+        if (at == std::string_view::npos) {
+            if (!ParseNumber(arg, b)) { return false; }
+        } else {
+            std::string_view aPart = Trim(arg.substr(0, at)), bPart = Trim(arg.substr(at + 1));
+            if (aPart.empty() || aPart == "+") { a = 1; }
+            else if (aPart == "-") { a = -1; }
+            else if (!ParseNumber(aPart, a)) { return false; }
+            if (!bPart.empty()) {
+                if (bPart.front() == '+') { bPart.remove_prefix(1); }
+                if (!ParseNumber(bPart, b)) { return false; }
+            }
+        }
+    }
+    std::size_t index = 0;
+    for (std::size_t k = 0; k < siblings.size(); ++k) { if (siblings[k] == self) { index = k + 1; break; } }
+    if (index == 0) { return false; }
+    if (a == 0) { return float(index) == b; }
+    const float d = (float(index) - b) / a;
+    return d >= 0 && std::fabs(d - std::round(d)) < 1e-4f;
+}
+
+/// One compound selector ("button.primary:hover", "li:nth-child(2n+1)", "[action=start]:not(.off)") against one node.
+bool MatchCompound(const std::vector<Node>& nodes, NodeId self, std::string_view c) {
+    const Node& n = nodes[self];
     std::size_t i = 0;
     // tag
-    std::size_t end = c.find_first_of(".#:");
+    std::size_t end = c.find_first_of(".#:[");
     const std::string_view tag = c.substr(0, end);
     if (!tag.empty() && tag != "*" && tag != n.tag) { return false; }
     i = end == std::string_view::npos ? c.size() : end;
     while (i < c.size()) {
         const char kind = c[i];
-        std::size_t next = c.find_first_of(".#:", i + 1);
+        std::size_t next = c.find_first_of(".#:[", i + 1);
+        if (kind == ':') { // a functional pseudo-class's argument may contain . # [ (":not(.off)"): skip to its ')'
+            const std::size_t paren = c.find('(', i);
+            if (paren != std::string_view::npos && (next == std::string_view::npos || paren < next)) {
+                int depth = 0;
+                std::size_t close = paren;
+                for (; close < c.size(); ++close) { depth += c[close] == '(' ? 1 : c[close] == ')' ? -1 : 0; if (depth == 0) { break; } }
+                if (close < c.size()) { next = close + 1; }
+            }
+        }
         if (next == std::string_view::npos) { next = c.size(); }
-        const std::string_view name = c.substr(i + 1, next - i - 1);
+        std::string_view name = c.substr(i + 1, next - i - 1);
         if (kind == '.') {
             if (std::find(n.classes.begin(), n.classes.end(), name) == n.classes.end()) { return false; }
         } else if (kind == '#') {
             if (n.id != name) { return false; }
-        } else if (kind == ':') {
-            if (name == "hover" ? !n.hovered : name == "focus" ? !n.focused : name == "active" ? !n.pressed : true) { return false; }
+        } else if (kind == '[') {
+            if (!name.empty() && name.back() == ']') { name.remove_suffix(1); }
+            const std::size_t eq = name.find('=');
+            if (!HasAttribute(n, Trim(name.substr(0, eq == std::string_view::npos ? name.size() : eq)),
+                              eq == std::string_view::npos ? std::string_view{} : Trim(name.substr(eq + 1)), eq == std::string_view::npos)) { return false; }
+        } else if (kind == ':') { // a pseudo-class (or pseudo-element: never matches here, ComputeStyles handles those)
+            const std::size_t paren = name.find('(');
+            const std::string_view fn = Trim(paren == std::string_view::npos ? name : name.substr(0, paren));
+            const std::string_view arg = paren == std::string_view::npos ? std::string_view{}
+                                        : name.substr(paren + 1, name.size() - paren - (name.back() == ')' ? 2u : 1u));
+            if (fn == "hover" ? !n.hovered : fn == "focus" ? !n.focused : fn == "active" ? !n.pressed : false) { return false; }
+            if (fn != "hover" && fn != "focus" && fn != "active") {
+                if (fn == "not") {
+                    for (std::string_view one : SplitCommas(arg)) { if (MatchCompound(nodes, self, Trim(one))) { return false; } }
+                } else if (fn == "first-child" || fn == "last-child" || fn == "nth-child") {
+                    if (!MatchChild(nodes, self, fn, arg)) { return false; }
+                } else if (fn == "before" || fn == "after") { return false; }
+                else { return false; } // an unknown pseudo-class never matches (the rule stays, like a browser's)
+            }
         }
         i = next;
     }
@@ -1023,18 +1571,18 @@ bool MatchCompound(const Node& n, std::string_view c) {
 
 } // namespace
 
-bool Document::Matches(const Node& node, std::string_view selector) const {
+bool Document::Matches(NodeId id, std::string_view selector) const {
     // Split at combinators from the right: the last compound must match the node, earlier ones ancestors
     // (' ' any ancestor, '>' the parent).
     std::size_t cut = selector.find_last_of(" >");
     const std::string_view last = cut == std::string_view::npos ? selector : selector.substr(cut + 1);
-    if (!MatchCompound(node, last)) { return false; }
+    if (!MatchCompound(m_nodes, id, last)) { return false; }
     if (cut == std::string_view::npos) { return true; }
     const char combinator = selector[cut];
     const std::string_view before = selector.substr(0, cut);
-    NodeId p = node.parent;
+    NodeId p = m_nodes[id].parent;
     while (p != kNoNode) {
-        if (Matches(m_nodes[p], before)) { return true; }
+        if (Matches(p, before)) { return true; }
         if (combinator == '>') { return false; }
         p = m_nodes[p].parent;
     }
@@ -1059,15 +1607,15 @@ float Easing::operator()(float t) const {
 }
 
 namespace {
-PaintProps PaintOf(const Style& s) { return {s.opacity, s.background, s.color, s.outlineColor, s.borderColor, s.translate, s.scale}; }
+PaintProps PaintOf(const Style& s) { return {s.opacity, s.background, s.color, s.outlineColor, s.borderColor, s.translate, s.scale, s.rotate}; }
 void PaintTo(const PaintProps& p, Style& s) {
-    s.opacity = p.opacity, s.background = p.background, s.color = p.color, s.outlineColor = p.outline, s.borderColor = p.border, s.translate = p.translate, s.scale = p.scale;
+    s.opacity = p.opacity, s.background = p.background, s.color = p.color, s.outlineColor = p.outline, s.borderColor = p.border, s.translate = p.translate, s.scale = p.scale, s.rotate = p.rotate;
 }
 Color Mix(Color a, Color b, float f) { return {a.r + (b.r - a.r) * f, a.g + (b.g - a.g) * f, a.b + (b.b - a.b) * f, a.a + (b.a - a.a) * f}; }
 bool Same(Color a, Color b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
 bool Same(const PaintProps& a, const PaintProps& b) {
     bool same = a.opacity == b.opacity && Same(a.background, b.background) && Same(a.color, b.color) && Same(a.outline, b.outline) &&
-                a.translate.x == b.translate.x && a.translate.y == b.translate.y && a.scale.x == b.scale.x && a.scale.y == b.scale.y;
+                a.translate.x == b.translate.x && a.translate.y == b.translate.y && a.scale.x == b.scale.x && a.scale.y == b.scale.y && a.rotate == b.rotate;
     for (int i = 0; i < 4 && same; ++i) { same = Same(a.border[i], b.border[i]); }
     return same;
 }
@@ -1079,7 +1627,7 @@ PaintProps Mix(const PaintProps& a, const PaintProps& b, float f, std::uint32_t 
     if (mask & kPaintColor) { o.color = Mix(a.color, b.color, f); }
     if (mask & kPaintOutline) { o.outline = Mix(a.outline, b.outline, f); }
     if (mask & kPaintBorder) { for (int i = 0; i < 4; ++i) { o.border[i] = Mix(a.border[i], b.border[i], f); } }
-    if (mask & kPaintTransform) { o.translate = a.translate + (b.translate - a.translate) * f, o.scale = a.scale + (b.scale - a.scale) * f; }
+    if (mask & kPaintTransform) { o.translate = a.translate + (b.translate - a.translate) * f, o.scale = a.scale + (b.scale - a.scale) * f, o.rotate = a.rotate + (b.rotate - a.rotate) * f; }
     return o;
 }
 std::uint32_t DeclaredMask(std::string_view block) { // the PaintBits a declaration block sets
@@ -1142,7 +1690,15 @@ void Document::Animate(Node& n, Style& st) {
                 const auto& [t0, d0] = frames[i - 1];
                 const auto& [t1, d1] = frames[i];
                 Style s0 = st, s1 = st;
-                ApplyDeclarations(s0, *d0), ApplyDeclarations(s1, *d1);
+                {
+                    CssEnv kfEnv{st.fontSize, m_rootFontSize, m_viewport.x > 0 ? m_viewport : Vec2{1920, 1080}};
+                    ApplyDeclarations(s0, *d0, kfEnv), ApplyDeclarations(s1, *d1, kfEnv);
+                    for (Style* s : {&s0, &s1}) { // keyframe values may use currentColor: resolve against the element's
+                        auto fix = [&](Color& c) { if (c.a < 0) { c = st.color; } };
+                        fix(s->background), fix(s->outlineColor);
+                        for (Color& c : s->borderColor) { fix(c); }
+                    }
+                }
                 const float local = t1 > t0 ? (f - t0) / (t1 - t0) : 1.0f;
                 std::uint32_t mask = 0;
                 for (const auto& [at, decl] : kf->second) { mask |= DeclaredMask(decl); }
@@ -1163,6 +1719,32 @@ bool Document::Animating() const {
 }
 
 void Document::ComputeStyles() {
+    // ::before / ::after: every element a content-bearing pseudo rule matches gets its generated box (created once;
+    // boxes that no rule matches any more are hidden in the cascade below).
+    {
+        std::vector<std::pair<NodeId, int>> wanted; // (origin, 1 = ::before / 2 = ::after)
+        for (const Rule& r : m_rules) {
+            const std::string_view sel = r.selector;
+            const bool before = sel.ends_with("::before"), after = !before && sel.ends_with("::after");
+            if (!before && !after) { continue; }
+            const std::string_view base = sel.substr(0, sel.size() - (before ? 8u : 7u));
+            for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+                if (m_nodes[i].pseudo == 0 && Matches(NodeId(i), base)) { wanted.emplace_back(NodeId(i), before ? 1 : 2); }
+            }
+        }
+        for (const auto& [origin, kind] : wanted) {
+            const auto& kids = m_nodes[origin].children;
+            if (std::any_of(kids.begin(), kids.end(), [&](NodeId k) { return m_nodes[k].pseudo == kind; })) { continue; }
+            Node p;
+            p.tag = kind == 1 ? "before" : "after";
+            p.pseudo = std::uint8_t(kind);
+            p.parent = origin;
+            const NodeId id = static_cast<NodeId>(m_nodes.size());
+            m_nodes.push_back(std::move(p));
+            if (kind == 1) { m_nodes[origin].children.insert(m_nodes[origin].children.begin(), id); }
+            else { m_nodes[origin].children.push_back(id); }
+        }
+    }
     // Tree order guarantees parents before children (Add appends), so inheritance is one pass.
     for (std::size_t i = 0; i < m_nodes.size(); ++i) {
         Node& n = m_nodes[i];
@@ -1181,19 +1763,44 @@ void Document::ComputeStyles() {
             st.italic = st.italic || ps.italic;
             st.textShadows = ps.textShadows;
             st.caretColor = ps.caretColor, st.accentColor = ps.accentColor, st.cursor = ps.cursor;
+            st.custom = ps.custom; // custom properties inherit (a node that declares one gets its own map in Apply)
             if (n.tag == "ol") { st.listStyle = ListStyle::Decimal; }
         } else if (n.tag == "ol") { st.listStyle = ListStyle::Decimal; }
-        for (const Rule& r : m_rules) {
-            if ((r.minWidth >= 0 && m_viewport.x < r.minWidth) || (r.maxWidth >= 0 && m_viewport.x > r.maxWidth) ||
-                (r.minHeight >= 0 && m_viewport.y < r.minHeight) || (r.maxHeight >= 0 && m_viewport.y > r.maxHeight)) { continue; } // @media
-            if (Matches(n, r.selector)) { ApplyDeclarations(st, r.declarations); }
+        CssEnv env{st.fontSize, m_rootFontSize, m_viewport.x > 0 ? m_viewport : Vec2{1920, 1080}};
+        if (n.pseudo != 0) { // a generated box: only its own ::before / ::after rules style it
+            const std::string_view suffix = n.pseudo == 1 ? "::before" : "::after";
+            bool any = false;
+            for (const Rule& r : m_rules) {
+                if (!r.selector.ends_with(suffix) || !Matches(NodeId(n.parent), r.selector.substr(0, r.selector.size() - suffix.size()))) { continue; }
+                ApplyDeclarations(st, r.declarations, env); // (content lands in st.content; later rules win)
+                any = true;
+            }
+            if (!any || st.content.empty()) { st.display = Display::None; } // no rule, or content: none -> no box
+            n.text = st.content;
+        } else {
+            for (const Rule& r : m_rules) {
+                if ((r.minWidth >= 0 && m_viewport.x < r.minWidth) || (r.maxWidth >= 0 && m_viewport.x > r.maxWidth) ||
+                    (r.minHeight >= 0 && m_viewport.y < r.minHeight) || (r.maxHeight >= 0 && m_viewport.y > r.maxHeight)) { continue; } // @media
+                if (Matches(NodeId(i), r.selector)) { ApplyDeclarations(st, r.declarations, env); }
+            }
+            ApplyDeclarations(st, n.inlineStyle, env);
         }
-        ApplyDeclarations(st, n.inlineStyle);
+        // currentColor (alpha < 0 sentinel) -> the element's own colour, then transitions / animations see real values
+        {
+            const Color color = st.color;
+            auto fix = [&](Color& c) { if (c.a < 0) { c = color; } };
+            fix(st.background), fix(st.outlineColor), fix(st.caretColor), fix(st.accentColor), fix(st.decorationColor);
+            for (Color& c : st.borderColor) { fix(c); }
+            for (BackgroundLayer& layer : st.backgrounds) { for (auto& stop : layer.stops) { fix(stop.first); } }
+            for (Shadow& s : st.boxShadows) { fix(s.color); }
+            for (Shadow& s : st.textShadows) { fix(s.color); }
+        }
         if (st.contentBox) { // px sizes are of the content box: grow them by the frame
             const float fx = st.padding.Horizontal() + st.border.Horizontal(), fy = st.padding.Vertical() + st.border.Vertical();
             for (Length* l : {&st.width, &st.minWidth, &st.maxWidth}) { if (l->unit == Length::Unit::Px) { l->value += fx; } }
             for (Length* l : {&st.height, &st.minHeight, &st.maxHeight}) { if (l->unit == Length::Unit::Px) { l->value += fy; } }
         }
+        if (i == 0) { m_rootFontSize = st.fontSize; } // rem resolves against the root (its own rem: the previous frame's)
         Animate(n, st);
         n.style = st;
     }
@@ -1269,10 +1876,20 @@ std::vector<std::string> Wrap(std::string_view text, float maxWidth, const std::
     return lines;
 }
 
-float Clamp(float v, const Length& mn, const Length& mx, float parent) {
-    if (!mx.IsAuto()) { v = std::min(v, mx.Resolve(parent, v)); }
-    if (!mn.IsAuto()) { v = std::max(v, mn.Resolve(parent, v)); }
+float Clamp(float v, const Length& mn, const Length& mx, float parent, const CssEnv& env) {
+    if (!mx.IsAuto()) { v = std::min(v, mx.Resolve(parent, v, env)); }
+    if (!mn.IsAuto()) { v = std::max(v, mn.Resolve(parent, v, env)); }
     return std::max(v, 0.0f);
+}
+
+/// The fixed (px-like) size of a length: px, em, rem, vw / vh / vmin / vmax and calc() without a percent; -1 when
+/// the length depends on the container (auto / percent / calc with %).
+float Fixed(const Length& l, const CssEnv& env) {
+    if (l.IsAuto() || l.unit == Length::Unit::Percent) { return -1; }
+    if (l.unit == Length::Unit::Expr && l.expr) {
+        for (const CalcToken& t : *l.expr) { if (t.kind == CalcToken::Kind::Percent) { return -1; } }
+    }
+    return l.Resolve(-1, -1, env);
 }
 
 } // namespace
@@ -1375,7 +1992,8 @@ Document::GridSolution Document::SolveGrid(NodeId id, const std::vector<NodeId>&
         for (std::size_t i = 0; i < kids.size(); ++i) {
             if (out.places[i].col != c || out.places[i].colSpan != 1) { continue; }
             const Style& cs = m_nodes[kids[i]].style;
-            w = std::max(w, (cs.width.unit == Length::Unit::Px ? cs.width.value : ContentSize(kids[i], -1.0f, measure).x) + cs.margin.Horizontal());
+            const float fixed = Fixed(cs.width, CssEnv{cs.fontSize, m_rootFontSize, m_viewport});
+            w = std::max(w, (fixed >= 0 ? fixed : ContentSize(kids[i], -1.0f, measure).x) + cs.margin.Horizontal());
         }
         return w;
     });
@@ -1409,11 +2027,12 @@ void Document::LayoutGrid(NodeId id, const std::vector<NodeId>& kids, Rect conte
         const float aw = std::max(0.0f, cw - cs.margin.Horizontal()), ah = std::max(0.0f, ch - cs.margin.Vertical());
         const Align justify = cs.justifySelf == Align::Auto ? st.justifyItems : cs.justifySelf;
         const Align align = cs.alignSelf == Align::Auto ? (st.alignItems == Align::Auto ? Align::Stretch : st.alignItems) : cs.alignSelf;
-        float w = !cs.width.IsAuto() ? cs.width.Resolve(cw, aw) : justify == Align::Stretch ? aw : std::min(aw, ContentSize(kids[i], aw, measure).x);
-        w = Clamp(w, cs.minWidth, cs.maxWidth, cw);
-        float h = !cs.height.IsAuto() ? cs.height.Resolve(ch, ah) : (cs.aspectRatio > 0 && align != Align::Stretch) ? w / cs.aspectRatio
+        const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
+        float w = !cs.width.IsAuto() ? cs.width.Resolve(cw, aw, env) : justify == Align::Stretch ? aw : std::min(aw, ContentSize(kids[i], aw, measure).x);
+        w = Clamp(w, cs.minWidth, cs.maxWidth, cw, env);
+        float h = !cs.height.IsAuto() ? cs.height.Resolve(ch, ah, env) : (cs.aspectRatio > 0 && align != Align::Stretch) ? w / cs.aspectRatio
                   : align == Align::Stretch ? ah : ContentSize(kids[i], w, measure).y;
-        h = Clamp(h, cs.minHeight, cs.maxHeight, ch);
+        h = Clamp(h, cs.minHeight, cs.maxHeight, ch, env);
         const float x = cell.min.x + cs.margin.left + (justify == Align::Center ? (aw - w) * 0.5f : justify == Align::End ? aw - w : 0.0f);
         const float y = cell.min.y + cs.margin.top + (align == Align::Center ? (ah - h) * 0.5f : align == Align::End ? ah - h : 0.0f);
         k.box = Rect::FromPosSize({x, y}, {w, h});
@@ -1426,17 +2045,19 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
     const Style& st = n.style;
     const float frame = st.padding.Horizontal() + st.border.Horizontal(), frameV = st.padding.Vertical() + st.border.Vertical();
     float inner = availableWidth < 0 ? -1.0f : std::max(0.0f, availableWidth - frame);
-    if (!st.width.IsAuto() && st.width.unit == Length::Unit::Px) { inner = std::max(0.0f, st.width.value - frame); }
+    const CssEnv env{st.fontSize, m_rootFontSize, m_viewport};
+    const float fixedW = Fixed(st.width, env), fixedH = Fixed(st.height, env);
+    if (fixedW >= 0) { inner = std::max(0.0f, fixedW - frame); }
     float w = 0, h = 0;
     if (n.edit) { // fields: about 20 characters wide, `rows` lines tall
         w = inner > 0 && st.width.IsAuto() ? std::min(inner, st.fontSize * 11.0f) : st.fontSize * 11.0f;
         h = float(n.rows) * LineHeight(st);
     } else if (!n.src.empty() || n.image.IsValid()) { // images: natural size, aspect kept when one side is set
         w = n.imageSize.x, h = n.imageSize.y;
-        if (!st.width.IsAuto() && st.width.unit == Length::Unit::Px && w > 0) {
+        if (fixedW >= 0 && w > 0) {
             h *= inner / w, w = inner;
-        } else if (!st.height.IsAuto() && st.height.unit == Length::Unit::Px && h > 0) {
-            const float ih = std::max(0.0f, st.height.value - frameV);
+        } else if (fixedH >= 0 && h > 0) {
+            const float ih = std::max(0.0f, fixedH - frameV);
             w *= ih / h, h = ih;
         }
     } else if (!n.text.empty()) {
@@ -1445,8 +2066,8 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
         h = float(lines.size()) * LineHeight(st);
     }
     if (st.aspectRatio > 0) { // one side given: the other follows
-        if (!st.width.IsAuto() && st.width.unit == Length::Unit::Px && st.height.IsAuto()) { h = std::max(h, st.width.value / st.aspectRatio - frameV); }
-        else if (!st.height.IsAuto() && st.height.unit == Length::Unit::Px && st.width.IsAuto()) { w = std::max(w, st.height.value * st.aspectRatio - frame); }
+        if (fixedW >= 0 && st.height.IsAuto()) { h = std::max(h, fixedW / st.aspectRatio - frameV); }
+        else if (fixedH >= 0 && st.width.IsAuto()) { w = std::max(w, fixedH * st.aspectRatio - frame); }
     }
     if (st.display == Display::Grid) {
         std::vector<NodeId> kids;
@@ -1470,8 +2091,10 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
         if (cs.display == Display::None || cs.position == Position::Absolute) { continue; } // out of the flow
         ++visible;
         Vec2 cz = ContentSize(c, st.direction == Direction::Column ? inner : -1.0f, measure);
-        cz.x = cs.width.unit == Length::Unit::Px ? cs.width.value : cz.x;
-        cz.y = cs.height.unit == Length::Unit::Px ? cs.height.value : cz.y;
+        const CssEnv cenv{cs.fontSize, m_rootFontSize, m_viewport};
+        const float cw = Fixed(cs.width, cenv), chh = Fixed(cs.height, cenv);
+        cz.x = cw >= 0 ? cw : cz.x;
+        cz.y = chh >= 0 ? chh : cz.y;
         cz.x += cs.margin.Horizontal(), cz.y += cs.margin.Vertical();
         if (st.direction == Direction::Row) { w += cz.x, h = std::max(h, cz.y); }
         else { w = std::max(w, cz.x), h += cz.y; }
@@ -1513,21 +2136,22 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
     for (NodeId a : absolute) {
         Node& c = m_nodes[a];
         const Style& cs = c.style;
-        const Vec2 content = ContentSize(a, cs.width.IsAuto() ? padSize.x : cs.width.Resolve(padSize.x, padSize.x), measure);
+        const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
+        const Vec2 content = ContentSize(a, cs.width.IsAuto() ? padSize.x : cs.width.Resolve(padSize.x, padSize.x, env), measure);
         auto axis = [](const Length& lo, const Length& hi, const Length& size, float avail, float contentSize, float marginLo, float marginHi,
-                       float& start, float& extent) {
+                       const CssEnv& env, float& start, float& extent) {
             const bool hasLo = !lo.IsAuto(), hasHi = !hi.IsAuto();
-            extent = !size.IsAuto() ? size.Resolve(avail, contentSize)
-                     : hasLo && hasHi ? avail - lo.Resolve(avail, 0) - hi.Resolve(avail, 0) - marginLo - marginHi
+            extent = !size.IsAuto() ? size.Resolve(avail, contentSize, env)
+                     : hasLo && hasHi ? avail - lo.Resolve(avail, 0, env) - hi.Resolve(avail, 0, env) - marginLo - marginHi
                                       : contentSize;
             extent = std::max(extent, 0.0f);
-            start = hasLo ? lo.Resolve(avail, 0) + marginLo : hasHi ? avail - hi.Resolve(avail, 0) - marginHi - extent : marginLo;
+            start = hasLo ? lo.Resolve(avail, 0, env) + marginLo : hasHi ? avail - hi.Resolve(avail, 0, env) - marginHi - extent : marginLo;
         };
         float x = 0, y = 0, w = 0, h = 0;
-        axis(cs.left, cs.right, cs.width, padSize.x, content.x, cs.margin.left, cs.margin.right, x, w);
-        axis(cs.top, cs.bottom, cs.height, padSize.y, content.y, cs.margin.top, cs.margin.bottom, y, h);
+        axis(cs.left, cs.right, cs.width, padSize.x, content.x, cs.margin.left, cs.margin.right, env, x, w);
+        axis(cs.top, cs.bottom, cs.height, padSize.y, content.y, cs.margin.top, cs.margin.bottom, env, y, h);
         if (cs.aspectRatio > 0 && cs.height.IsAuto() && (cs.top.IsAuto() || cs.bottom.IsAuto())) { h = w / cs.aspectRatio; }
-        w = Clamp(w, cs.minWidth, cs.maxWidth, padSize.x), h = Clamp(h, cs.minHeight, cs.maxHeight, padSize.y);
+        w = Clamp(w, cs.minWidth, cs.maxWidth, padSize.x, env), h = Clamp(h, cs.minHeight, cs.maxHeight, padSize.y, env);
         c.box = Rect::FromPosSize({pad.min.x + x, pad.min.y + y}, {w, h});
         LayoutNode(a, measure);
     }
@@ -1560,15 +2184,16 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
             const float crossAvail = std::max(0.0f, crossSize - it.marginCross0 - it.marginCross1);
             // flex basis: flex-basis, else width/height, else the content (in a column the width is known: wrap to it)
             float base = -1;
-            if (!cs.flexBasis.IsAuto()) { base = cs.flexBasis.Resolve(mainSize, -1); }
-            if (base < 0 && !mainLen.IsAuto()) { base = mainLen.Resolve(mainSize, -1); }
+            const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
+            if (!cs.flexBasis.IsAuto()) { base = cs.flexBasis.Resolve(mainSize, -1, env); }
+            if (base < 0 && !mainLen.IsAuto()) { base = mainLen.Resolve(mainSize, -1, env); }
             if (base < 0 && cs.aspectRatio > 0) { // the cross side is known: the main side follows
                 const Length& crossLen = row ? cs.height : cs.width;
-                const float cross = !crossLen.IsAuto() ? crossLen.Resolve(crossSize, crossAvail) : row ? -1.0f : crossAvail;
+                const float cross = !crossLen.IsAuto() ? crossLen.Resolve(crossSize, crossAvail, env) : row ? -1.0f : crossAvail;
                 if (cross >= 0) { base = row ? cross * cs.aspectRatio : cross / cs.aspectRatio; }
             }
             if (base < 0) {
-                const Vec2 c = ContentSize(kids[k], row ? -1.0f : (cs.width.IsAuto() ? crossAvail : cs.width.Resolve(inner.x, crossAvail)), measure);
+                const Vec2 c = ContentSize(kids[k], row ? -1.0f : (cs.width.IsAuto() ? crossAvail : cs.width.Resolve(inner.x, crossAvail, env)), measure);
                 base = row ? c.x : c.y;
             }
             it.base = base;
@@ -1592,16 +2217,17 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
                 for (std::size_t k = 0; k < kids.size(); ++k) {
                     if (frozen[k]) { continue; }
                     const Style& cs = m_nodes[kids[k]].style;
+                    const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
                     const float share = weight > 0 ? (growing ? cs.grow : cs.shrink * items[k].base) / weight : 0.0f;
                     const float target = items[k].base + ((growing ? space > 0 : space < 0) ? space * share : 0.0f);
-                    float limited = Clamp(target, row ? cs.minWidth : cs.minHeight, row ? cs.maxWidth : cs.maxHeight, mainSize);
+                    float limited = Clamp(target, row ? cs.minWidth : cs.minHeight, row ? cs.maxWidth : cs.maxHeight, mainSize, env);
                     if (!growing && (row ? cs.minWidth : cs.minHeight).IsAuto() && cs.overflow == Overflow::Visible) {
                         // CSS automatic minimum size: a flex item does not shrink below its content (or its specified
                         // size, if smaller) - lists overflow (and scroll) instead of squashing their rows.
                         const Vec2 content = ContentSize(kids[k], row ? -1.0f : crossSize, measure);
                         const Length& specified = row ? cs.width : cs.height;
                         float autoMin = row ? content.x : content.y;
-                        if (!specified.IsAuto()) { autoMin = std::min(autoMin, specified.Resolve(mainSize, autoMin)); }
+                        if (!specified.IsAuto()) { autoMin = std::min(autoMin, specified.Resolve(mainSize, autoMin, env)); }
                         if (limited < autoMin) { limited = autoMin; }
                     }
                     items[k].size = limited;
@@ -1614,17 +2240,18 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
         for (std::size_t k = 0; k < kids.size(); ++k) {
             const Style& cs = m_nodes[kids[k]].style;
             Item& it = items[k];
+            const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
             const Length& crossLen = row ? cs.height : cs.width;
             const Align align = cs.alignSelf == Align::Auto ? (st.alignItems == Align::Auto ? Align::Stretch : st.alignItems) : cs.alignSelf;
             const float avail = std::max(0.0f, crossSize - it.marginCross0 - it.marginCross1);
-            if (!crossLen.IsAuto()) { it.cross = crossLen.Resolve(crossSize, avail); }
+            if (!crossLen.IsAuto()) { it.cross = crossLen.Resolve(crossSize, avail, env); }
             else if (cs.aspectRatio > 0 && row) { it.cross = it.size / cs.aspectRatio; } // (a column item's width is known first)
             else if (align == Align::Stretch) { it.cross = avail; }
             else {
                 const Vec2 c = ContentSize(kids[k], row ? it.size : avail, measure);
                 it.cross = std::min(row ? c.y : c.x, row ? 1e9f : avail);
             }
-            it.cross = Clamp(it.cross, row ? cs.minHeight : cs.minWidth, row ? cs.maxHeight : cs.maxWidth, crossSize);
+            it.cross = Clamp(it.cross, row ? cs.minHeight : cs.minWidth, row ? cs.maxHeight : cs.maxWidth, crossSize, env);
         }
         // main-axis placement
         float total = mainGap * float(kids.size() - 1);
@@ -1668,8 +2295,9 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
         for (NodeId k : kids) {
             const Style& cs = m_nodes[k].style;
             const Length& mainLen = row ? cs.width : cs.height;
-            float base = !cs.flexBasis.IsAuto() ? cs.flexBasis.Resolve(mainSize, -1) : -1;
-            if (base < 0 && !mainLen.IsAuto()) { base = mainLen.Resolve(mainSize, -1); }
+            const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
+            float base = !cs.flexBasis.IsAuto() ? cs.flexBasis.Resolve(mainSize, -1, env) : -1;
+            if (base < 0 && !mainLen.IsAuto()) { base = mainLen.Resolve(mainSize, -1, env); }
             if (base < 0) {
                 const Vec2 c = ContentSize(k, row ? -1.0f : crossTotal, measure);
                 base = row ? c.x : c.y;
@@ -1689,8 +2317,9 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
             float lineCross = 0;
             for (NodeId k : line) {
                 const Style& cs = m_nodes[k].style;
+                const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
                 const Length& crossLen = row ? cs.height : cs.width;
-                float size = !crossLen.IsAuto() ? crossLen.Resolve(crossTotal, 0) : -1;
+                float size = !crossLen.IsAuto() ? crossLen.Resolve(crossTotal, 0, env) : -1;
                 if (size < 0) {
                     const Vec2 c = ContentSize(k, row ? -1.0f : crossTotal, measure);
                     size = row ? c.y : c.x;
@@ -1854,7 +2483,8 @@ NodeId Document::HitNode(NodeId id, Vec2 p) const {
     if (n.style.display == Display::None) { return kNoNode; }
     const Style& ts = n.style;
     if (ts.translate.x != 0 || ts.translate.y != 0 || ts.scale.x != 1 || ts.scale.y != 1) { // into the untransformed layout
-        const Vec2 o{n.box.min.x + ts.originX.Resolve(n.box.max.x - n.box.min.x, 0), n.box.min.y + ts.originY.Resolve(n.box.max.y - n.box.min.y, 0)};
+        const CssEnv env{ts.fontSize, m_rootFontSize, m_viewport};
+    const Vec2 o{n.box.min.x + ts.originX.Resolve(n.box.max.x - n.box.min.x, 0, env), n.box.min.y + ts.originY.Resolve(n.box.max.y - n.box.min.y, 0, env)};
         if (ts.scale.x == 0 || ts.scale.y == 0) { return kNoNode; }
         p = {o.x + (p.x - o.x - ts.translate.x) / ts.scale.x, o.y + (p.y - o.y - ts.translate.y) / ts.scale.y};
     }

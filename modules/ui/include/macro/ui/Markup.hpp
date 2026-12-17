@@ -5,10 +5,12 @@
 //   <button action="start">Start</button>           focusable; Activate sends "start" (also data-action, onclick)
 //   <p tabindex="0">                                 tabindex makes any element focusable
 //   <button setting="audio.music"></button>          shows an engine setting; left/right/activate change it
+//   <input type="checkbox" setting="audio.music">    same row behaviour for checkbox / radio / range / button inputs
 //   <h1 l10n="title"></h1>                           translated text (Fluent message id; data-l10n-id works too)
-//   text, &amp; &lt; &gt; &quot; &#39; &#NNN;, <br>, <!-- comments -->
+//   text, &amp; &lt; &gt; &quot; &#39; &#x263A;, the named entities (Latin-1 + punctuation / symbols / arrows;
+//   &nbsp; is a real non-breaking space), <br>, <!-- comments -->
 // An element's text is its direct text content (whitespace collapsed); it is drawn above the element's children.
-// No scripts, images or forms - the game reacts to actions instead.
+// No scripts or forms - the game reacts to actions instead.
 #include <string>
 #include <string_view>
 #include <vector>
