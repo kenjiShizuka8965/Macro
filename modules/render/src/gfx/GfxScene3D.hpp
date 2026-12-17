@@ -25,7 +25,7 @@ class GfxScene3D {
 public:
     using TextureLookup = std::function<gfx::Image(TextureId)>;
 
-    /// NeDO's dense layers through workgroup-memory tiles (measured faster on Apple GPUs: M1 1.21x, M5 1.69x; slower on RDNA3).
+    /// NeDO's dense layers through workgroup-memory tiles (on every GPU: NeDO frame XTX 1.04x, M1 1.30x, M5 1.18x).
     void SetTiledLayers(bool on) { m_tiledLayers = on; }
     void CreateMesh(std::uint32_t id, const MeshData& mesh);
     void UpdateVertices(std::uint32_t id, std::span<const Vertex3D> vertices);

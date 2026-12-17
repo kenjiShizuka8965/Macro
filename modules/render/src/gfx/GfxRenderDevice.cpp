@@ -167,7 +167,7 @@ public:
                                    : m_api == GraphicsApi::Metal    ? gfx::Backend::Metal
                                                                     : gfx::Backend::Vulkan;
         m_renderer = std::make_unique<gfx::Renderer>(backend == gfx::Backend::Software ? m_jobs : nullptr, gfx::CompileOptions{}, backend);
-        m_scene.SetTiledLayers(m_renderer->Capabilities().device.find("Apple") != std::string::npos);
+        m_scene.SetTiledLayers(!m_renderer->Capabilities().cpu); // NeDO frame: XTX 1.04x, M1 1.30x, M5 1.18x faster tiled
         // Driver-compiled pipelines kept between runs: the second start skips the shader compiles (no first-frame stutter).
         if (m_files && m_renderer) { m_renderer->UseProgramCache(*m_files); }
         if (!m_renderer->BackendError().empty()) { SetError("gfx: " + m_renderer->BackendError() + " (drawing with the software backend)"); }
