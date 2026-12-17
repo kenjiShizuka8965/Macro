@@ -155,10 +155,11 @@ public:
             m_api = desc.api;
             u32 flags = 0;
             if (!desc.resizable) { flags |= RGFW_windowNoResize; }
-            const Placement at = Place(desc);
+            Placement at = Place(desc);
+            const bool startFull = StartFullscreen(desc, flags, at);
             m_window = RGFW_createWindow(desc.title.c_str(), at.x, at.y, at.w, at.h, static_cast<RGFW_windowFlags>(flags));
             AfterCreate(desc);
-            if (m_window && desc.fullscreen) { SetFullscreen(true); }
+            if (m_window && desc.fullscreen) { startFull ? ShowFullscreen() : SetFullscreen(true); }
             if (m_window && (desc.api == GraphicsApi::Vulkan || desc.api == GraphicsApi::Metal || desc.api == GraphicsApi::Software)) {
                 m_native = std::make_unique<RgfwNativeContext>(*this, desc.api);
                 m_native->SetVSync(desc.vsync);
@@ -182,11 +183,12 @@ public:
 
         u32 flags = RGFW_windowOpenGL;
         if (!desc.resizable) { flags |= RGFW_windowNoResize; }
-        const Placement at = Place(desc);
+        Placement at = Place(desc);
+        const bool startFull = StartFullscreen(desc, flags, at);
         m_window = RGFW_createWindow(desc.title.c_str(), at.x, at.y, at.w, at.h, static_cast<RGFW_windowFlags>(flags));
         AfterCreate(desc);
         if (!m_window) { return false; }
-        if (desc.fullscreen) { SetFullscreen(true); }
+        if (desc.fullscreen) { startFull ? ShowFullscreen() : SetFullscreen(true); }
         m_context = std::make_unique<RgfwGLContext>(m_window, m_api);
         m_context->MakeCurrent();
         m_context->SetVSync(desc.vsync);
@@ -363,8 +365,32 @@ public:
     }
 #endif
 
+    // macOS: a window made fullscreen at launch with toggleFullScreen: first shows centred, then animates into its own
+    // Space while the old frame lingers. Instead it starts hidden, borderless and screen-sized, goes borderless
+    // fullscreen, and only then is shown. (F11 later still uses the native Space transition.)
+    bool StartFullscreen(const WindowDesc& desc, u32& flags, Placement& at) {
+#if defined(__APPLE__)
+        if (!desc.fullscreen) { return false; }
+        if (RGFW_monitor* m = RGFW_getPrimaryMonitor(); m && m->mode.w > 0) { at.x = 0, at.y = 0, at.w = m->mode.w, at.h = m->mode.h; }
+        flags |= RGFW_windowHide | RGFW_windowNoBorder;
+        return true;
+#else
+        (void)desc, (void)flags, (void)at;
+        return false;
+#endif
+    }
+    void ShowFullscreen() {
+        RGFW_window_setFullscreen(m_window, RGFW_fullscreenBorderless);
+        RGFW_window_show(m_window);
+        m_borderlessFull = true, m_fullscreen = true;
+    }
     void SetFullscreen(bool fullscreen) override {
         if (!m_window || fullscreen == IsFullscreen()) { return; }
+        if (m_borderlessFull) { // (left the launch-time borderless fullscreen)
+            RGFW_window_setFullscreen(m_window, fullscreen ? RGFW_fullscreenBorderless : RGFW_fullscreenNone);
+            m_borderlessFull = fullscreen, m_fullscreen = fullscreen;
+            return;
+        }
 #if defined(__APPLE__)
         reinterpret_cast<void (*)(id, SEL, id)>(objc_msgSend)(WindowMac(), sel_registerName("toggleFullScreen:"), nullptr);
 #else
@@ -377,7 +403,7 @@ public:
         RGFW_monitor* monitor = m_window ? RGFW_window_getMonitor(m_window) : nullptr;
         return monitor ? static_cast<float>(monitor->mode.refreshRate) : 0.0f;
     }
-    bool IsFullscreen() const override { return IsFullscreenMac(); }
+    bool IsFullscreen() const override { return m_borderlessFull || IsFullscreenMac(); }
 #else
     bool IsFullscreen() const override { return m_fullscreen; }
 #endif
@@ -489,7 +515,8 @@ private:
     std::unique_ptr<RgfwNativeContext> m_native;
     GraphicsApi m_api = GraphicsApi::OpenGL33;
     Vec2 m_mouse{};
-    bool m_mouseSeen = false; // (the first move reports no delta: the start position is unknown)
+    bool m_mouseSeen = false;
+    bool m_borderlessFull = false; ///< macOS launch-time fullscreen (borderless, not a Space) // (the first move reports no delta: the start position is unknown)
     bool m_initialised = false;
 };
 
