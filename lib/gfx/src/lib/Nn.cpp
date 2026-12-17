@@ -41,6 +41,48 @@ void DenseTiled(FrameBuilder& f, const std::string& name, std::uint32_t rows, st
                 std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add) {
     if (layer.inputs % 16 != 0 || layer.outputs % 16 != 0 || rows == 0) { Dense(f, name, rows, buffers, inBase, inStride, outBase, outStride, layer, add); return; }
     const std::uint32_t rowTiles = (rows + 15) / 16, outTiles = layer.outputs / 16, ow = layer.outputs;
+    // Enough rows to fill the GPU 4x over (>= 1024 groups of 16): register blocking - each thread 4 rows x 4 outputs
+    // (64 rows x 16 outputs per group), input chunks unrolled when the graph is built (one accumulator per row), so
+    // every value read from workgroup memory feeds 4x more multiply-adds.
+    if (rowTiles * outTiles >= 1024 && layer.inputs <= 1024) {
+        const std::uint32_t blocks = (rows + 63) / 64;
+        f.Compute(name, blocks * outTiles * 64, 1, {}, buffers, [&](KernelContext& k) {
+            k.Shared(1280); // [0, 1024): activations, 64 rows x 16 inputs; [1024, 1280): weights, 16 inputs x 16 outputs
+            const int sh = KernelContext::kShared;
+            const Expr x = k.ThreadId().x(), l = IAnd(x, Bits(63u)), g = IShr(x, Bits(6u));
+            const Expr block = IDiv(g, Bits(outTiles)), outTile = IMod(g, Bits(outTiles));
+            const Expr rb = IShr(l, Bits(2u)), q4 = IMul(IAnd(l, Bits(3u)), Bits(4u));
+            const Expr o = IAdd(IMul(outTile, Bits(16u)), q4);
+            Expr row[4], acc[4];
+            for (std::uint32_t j = 0; j < 4; ++j) {
+                row[j] = IAdd(IMul(block, Bits(64u)), IAdd(rb, Bits(16 * j)));
+                acc[j] = k.Load(0, IAdd(Bits(layer.bias), o));
+            }
+            for (std::uint32_t c = 0; c < layer.inputs / 16; ++c) {
+                for (std::uint32_t j = 0; j < 4; ++j) { // stage: 4 activation float4 (rows rb + 16j) and 1 weight float4
+                    k.Store(sh, IAdd(IMul(IAdd(rb, Bits(16 * j)), Bits(16u)), q4), k.Load(1, IAdd(Bits(inBase), IAdd(IMul(row[j], Bits(inStride)), IAdd(Bits(16 * c), q4)))));
+                }
+                k.Store(sh, IAdd(Bits(1024u), IAdd(IMul(rb, Bits(16u)), q4)), k.Load(0, IAdd(Bits(layer.weights), IAdd(IMul(IAdd(Bits(16 * c), rb), Bits(ow)), o))));
+                for (std::uint32_t m = 0; m < 4; ++m) {
+                    Expr w[4];
+                    for (std::uint32_t i = 0; i < 4; ++i) { w[i] = k.Load(sh, IAdd(Bits(1024u + (4 * m + i) * 16), q4)); }
+                    for (std::uint32_t j = 0; j < 4; ++j) {
+                        const Expr xv = k.Load(sh, IAdd(IMul(IAdd(rb, Bits(16 * j)), Bits(16u)), Bits(4 * m)));
+                        acc[j] = acc[j] + w[0] * xv.x() + w[1] * xv.y() + w[2] * xv.z() + w[3] * xv.w();
+                    }
+                }
+            }
+            Expr last = Expr(0.0f);
+            for (std::uint32_t j = 0; j < 4; ++j) {
+                const Expr at = IAdd(Bits(outBase), IAdd(IMul(row[j], Bits(outStride)), o));
+                Expr value = Activate(acc[j], layer.activation);
+                if (add) { value = value + k.Load(2, at); }
+                last = k.Store(2, Select(Less(ToFloat(row[j]), Expr(float(rows))), at, Bits(0xFFFFFFF0u)), value);
+            }
+            return last;
+        });
+        return;
+    }
     f.Compute(name, rowTiles * outTiles * 64, 1, {}, buffers, [&](KernelContext& k) {
         k.Shared(512); // [0, 256): activations, 16 rows x 16 inputs; [256, 512): weights, 16 inputs x 16 outputs
         const Expr x = k.ThreadId().x();

@@ -2130,7 +2130,7 @@ void TestDenseTiled() {
     std::uint32_t seed = 1;
     auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / 16777216.0f - 0.5f; };
     for (auto& w : weights) { w = std::bit_cast<std::uint32_t>(rnd() * 0.2f); }
-    for (std::uint32_t rows : {97u, 4096u}) {
+    for (std::uint32_t rows : {97u, 4096u, 16384u}) { // (4096 and up: the register-blocked path)
         std::vector<std::uint32_t> input(rows * width);
         for (auto& v : input) { v = std::bit_cast<std::uint32_t>(rnd()); }
         for (Backend backend : {Backend::Software, kGpu}) {
