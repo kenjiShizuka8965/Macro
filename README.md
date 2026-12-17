@@ -38,11 +38,17 @@ sudo apt install libx11-dev libxrandr-dev libxcursor-dev libxi-dev libxext-dev l
 
 ```
 zig build                                   # libraries, macro_host, macro_sim
-zig build test                              # core unit tests + module integration tests
+zig build test                              # core unit tests + module integration tests + a short fuzz round
+zig build tas                               # the scripted app tests headless (tests/tas/*.tas; a display or
+                                            #   xvfb-run is needed, MACRO_SAMPLE_MODELS for the {m} runs)
 zig-out/bin/macro_host --help               # options: --size WxH, --fullscreen, --threads N, --single-threaded, ...
 zig build -Dtarget=x86_64-windows-gnu       # Windows from any OS
 zig build -Dtarget=wasm32-wasi              # engine libraries for the Web (a game links apps/web)
 ```
+
+`zig build test` runs the unit and integration tests plus a short fixed-seed fuzz round (a few seconds), so a
+parser crash shows up in every test run; the full fuzzers stay at `zig build fuzz`. The TAS tests drive the real apps
+with scripted input and checks (how CI runs them: tools/ci/ci_runner.py's tas_job).
 
 Games are separate repositories that depend on this package (see Turbo Racers). A game can brand the host (`host_name`, `default_game` build options: Turbo Racers ships it as `TurboRacers`, which loads its game library without `--game`). Their `zig build run` launches the host with the game library, and `zig build --watch` hot-reloads it while the game runs.
 

@@ -1,5 +1,6 @@
 // Random + mutated inputs through the engine's own text parsers, with libc++ hardening (bounds checks).
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <string>
@@ -27,7 +28,14 @@
 #include "../tests/data/ktx2_samples.inc"
 #include "../tests/data/mp4_sample.inc"
 using namespace macro;
-int main() {
+int main(int argc, char** argv) {
+    // Short run (MACRO_FUZZ_SHORT=1, set by `zig build test`): a few seconds per family on the same fixed seeds, so
+    // a crash in a parser shows up in every test run. Full depth stays `zig build fuzz`.
+    const bool shortRun = (argc > 1 && std::strcmp(argv[1], "--short") == 0) || std::getenv("MACRO_FUZZ_SHORT") != nullptr;
+    const int textRounds = shortRun ? 3000 : 300000;
+    const int binaryRounds = shortRun ? 600 : 60000;
+    const int netSessions = shortRun ? 1 : 40;
+    const int netRounds = shortRun ? 200 : 2500;
     std::mt19937 rng(42);
     const std::string seeds[] = {"key:Space", "pad:0:button:South", "mouse:Left", "pad:1:axis:LeftX:+:0.25",
         "machine: x, 2 hardware threads, release build\nsoftware-render 2\n", "config://a/b.txt", "save://../x", "game://a//b",
@@ -53,7 +61,7 @@ int main() {
     gltf::UpdateWorld(animModel);
     const anim::Skeleton animSkeleton = anim::Skeleton::FromModel(animModel);
     long iterations = 0;
-    for (int round = 0; round < 300000; ++round) {
+    for (int round = 0; round < textRounds; ++round) {
         std::string s = seeds[rng() % std::size(seeds)];
         const int edits = 1 + rng() % 6;
         for (int e = 0; e < edits; ++e) {
@@ -114,7 +122,7 @@ int main() {
         return b;
     };
     long binary = 0;
-    for (int round = 0; round < 60000; ++round) {
+    for (int round = 0; round < binaryRounds; ++round) {
         const std::size_t which = rng() % std::size(files);
         const Bytes b = mutate(files[which]);
         std::string err;
@@ -143,7 +151,7 @@ int main() {
     inputs.resize(inputs.size() + 8 * 4 + 4 + 8, std::byte{2});
     const Bytes netSeeds[] = {hello(0x4d520001, true), inputs, hello(0x4d4e0001, false), Bytes{std::byte{5}}, Bytes{std::byte{3}, std::byte{2}, std::byte{0}, std::byte{1}, std::byte{'a'}}};
     long messages = 0;
-    for (int session = 0; session < 40; ++session) {
+    for (int session = 0; session < netSessions; ++session) {
         net::RollbackSession host(hostT, game, 2);
         net::NetSession csHost(csHostT);
         net::SessionDesc desc;
@@ -158,7 +166,7 @@ int main() {
         rawT.Send(toHost, 0, hello(0x4d520001, true)), rawT2.Send(toCs, 0, hello(0x4d4e0001, false));
         for (int i = 0; i < 4; ++i) { network.Advance(1), host.Poll(), csHost.Poll(), rawT.Poll(sink), rawT2.Poll(sink); }
         host.Start();
-        for (int m = 0; m < 2500; ++m) {
+        for (int m = 0; m < netRounds; ++m) {
             const Bytes msg = mutate(netSeeds[rng() % std::size(netSeeds)]);
             const auto channel = std::uint8_t(rng() % 2);
             rawT.Send(toHost, channel, msg), rawT2.Send(toCs, channel, msg);
@@ -173,5 +181,5 @@ int main() {
         rawT.Disconnect(toHost), rawT2.Disconnect(toCs);
         for (int i = 0; i < 4; ++i) { network.Advance(1), host.Poll(), csHost.Poll(), rawT.Poll(sink), rawT2.Poll(sink); }
     }
-    std::printf("fuzz: %ld text inputs, %ld binary files, %ld network messages, no crash\n", iterations, binary, messages);
+    std::printf("fuzz%s: %ld text inputs, %ld binary files, %ld network messages, no crash\n", shortRun ? " (short)" : "", iterations, binary, messages);
 }

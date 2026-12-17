@@ -364,6 +364,19 @@ pub fn build(b: *std.Build) void {
     fuzz.root_module.addCSourceFiles(.{ .root = b.path("vendor/draco/src/draco"), .files = &draco_sources, .flags = &.{ "-std=c++17", "-Wno-everything" } });
     for ([_][]const u8{ "core/include", "modules/input/include", "runtime/include", "modules/platform/include", "modules/ui/include", "modules/net/include", "modules/media/src" }) |dir| fuzz.root_module.addIncludePath(b.path(dir));
     b.step("fuzz", "Fuzz the engine's text parsers (bounds-checked build)").dependOn(&b.addRunArtifact(fuzz).step);
+    // A short round in every test run (fixed seeds, a few seconds): a parser crash fails `zig build test` too.
+    const run_fuzz_short = b.addRunArtifact(fuzz);
+    run_fuzz_short.setEnvironmentVariable("MACRO_FUZZ_SHORT", "1");
+    b.step("fuzz-short", "A short fuzz round (fixed seeds; also part of zig build test)").dependOn(&run_fuzz_short.step);
+
+    // ---------------------------------------------------------------- tas (the scripted app tests, headless)
+    if (!web) {
+        const tas = b.step("tas", "Run the TAS app tests headless (tests/tas/*.tas; skips without a display)");
+        const run_tas = b.addSystemCommand(&.{ "python3", "tools/tas/run_tas.py" });
+        run_tas.setCwd(b.path("."));
+        run_tas.step.dependOn(b.getInstallStep()); // the runner needs the apps in zig-out/bin
+        tas.dependOn(&run_tas.step);
+    }
 
     // ---------------------------------------------------------------- tests
     const tests = b.addExecutable(.{ .name = "core_tests", .root_module = newModule(ctx) });
@@ -371,8 +384,9 @@ pub fn build(b: *std.Build) void {
     tests.root_module.linkLibrary(core);
     tests.root_module.addIncludePath(b.path("vendor/meshoptimizer")); // (the meshopt glTF test encodes its own data)
     const run_tests = b.addRunArtifact(tests);
-    const test_step = b.step("test", "Run core unit tests and module integration tests");
+    const test_step = b.step("test", "Run core unit tests and module integration tests (plus a short fuzz round)");
     test_step.dependOn(&run_tests.step);
+    test_step.dependOn(&run_fuzz_short.step);
 
     const module_tests = b.addExecutable(.{ .name = "module_tests", .root_module = newModule(ctx) });
     module_tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{ "module_tests.cpp", "interface_tests.cpp" }, .flags = &cpp_flags });
