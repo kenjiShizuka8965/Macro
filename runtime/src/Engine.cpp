@@ -530,6 +530,7 @@ bool Engine::RunFrame(double now) {
     m_powerHolder->sampler.Sample(m_profiler);
     if (!m_pumping) { m_profiler.EndFrame(); }
     ++m_time.frame;
+    m_assets->PumpAsync(2.0); // finish background loads (LoadAsync) on this thread, ~2 ms a frame
 
     if (m_config.hotReload) {
         m_hotReloadTimer += m_time.unscaledDeltaTime; // (real time: also polls with --time-scale 0)
