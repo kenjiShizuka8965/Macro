@@ -2131,6 +2131,40 @@ void TestDenseTiled() {
     }
 }
 
+// PackHalf2 / UnpackHalf2: values a half holds exactly come back exactly; others within one half step (GPUs may round
+// differently - round to nearest even on most, toward zero allowed).
+void TestHalfPacking() {
+    const float values[8] = {1.0f, -2.5f, 65504.0f, 0.000061035156f, 0.1f, -3.14159f, 1000.7f, 0.0f};
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        FrameBuilder& f = r.BeginFrame();
+        const Image img = f.Kernel("half", {}, {}, {4, 1, Format::RGBA32F}, [&](KernelContext& k) {
+            const Expr i = k.Pixel().x() - 0.5f;
+            const Expr ab = Select(Less(i, Expr(0.5f)), Combine(values[0], values[1], 0.0f, 0.0f),
+                                   Select(Less(i, Expr(1.5f)), Combine(values[2], values[3], 0.0f, 0.0f),
+                                          Select(Less(i, Expr(2.5f)), Combine(values[4], values[5], 0.0f, 0.0f), Combine(values[6], values[7], 0.0f, 0.0f))));
+            const Expr back = UnpackHalf2(PackHalf2(ab + 0.0f * i)); // (+0*i: a graph value, not a literal)
+            return Combine(back.x(), back.y(), Expr(0.0f), Expr(0.0f));
+        });
+        const ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        const ImageData* d = r.Read(id);
+        if (!d || d->rgba.size() != 16) { CHECK(false); continue; }
+        int bad = 0;
+        for (int p = 0; p < 4; ++p) {
+            for (int c = 0; c < 2; ++c) {
+                const float want = values[p * 2 + c], got = d->rgba[std::size_t(p) * 4 + std::size_t(c)];
+                const bool exact = want == 1.0f || want == -2.5f || want == 65504.0f || want == 0.000061035156f || want == 0.0f;
+                const float step = std::max(std::fabs(want) / 1024.0f, 6.1e-5f / 1024.0f);
+                bad += exact ? got != want : std::fabs(got - want) > step;
+            }
+        }
+        std::printf("half packing (%s): %d bad of 8\n", backend == Backend::Software ? "software" : "gpu", bad);
+        CHECK(bad == 0);
+    }
+}
+
 void TestRayTracing() {
     std::vector<Vec3> pos;
     std::uint32_t seed = 12345;
@@ -2664,6 +2698,7 @@ int main() {
     TestXpbd();
     TestRayTracing();
     TestIntegerDivision();
+    TestHalfPacking();
     TestWorkgroupMemory();
     TestDenseTiled();
     TestRayTracedShadowSphere();

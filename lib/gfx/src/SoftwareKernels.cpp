@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include "FastMath.hpp"
+#include "HeapLayout.hpp"
 #include "Software.hpp"
 #include "macro/core/JobSystem.hpp"
 #include "macro/core/Cpu.hpp"
@@ -58,6 +59,8 @@ void OperandNeeds(const Node& n, std::uint8_t need, std::uint8_t& a, std::uint8_
         case Op::BufStore: a = 1, b = n.dx == 1 ? 1 : 0xf, c = 1; break;
         case Op::BufAtomic: a = b = d = 1, c = 1; break;
         case Op::Then: a = need, c = 1; break;
+        case Op::PackHalf2: a = 3; break;   // a.xy
+        case Op::UnpackHalf2: a = 1; break; // a.x
         case Op::Combine: // component k of the result is component x of operand k
             a = (need & 1) ? 1 : 0, b = (need & 2) ? 1 : 0, c = (need & 4) ? 1 : 0, d = (need & 8) ? 1 : 0;
             break;
@@ -526,6 +529,19 @@ struct Runner {
                 MACRO_ELEMENTWISE(MACRO_F((a[i] > -2147483648.0f && a[i] < 2147483648.0f) ? std::uint32_t(std::int32_t(a[i])) : 0x80000000u));
                 break;
             case Op::ToFloat: MACRO_ELEMENTWISE(float(std::bit_cast<std::int32_t>(a[i]))); break;
+            case Op::PackHalf2:
+                for (std::uint32_t l = 0; l < kLanes; ++l) {
+                    o[l] = std::bit_cast<float>(std::uint32_t(FloatToHalf(a[l])) | (std::uint32_t(FloatToHalf(a[kLanes + l])) << 16));
+                    o[kLanes + l] = o[2 * kLanes + l] = o[3 * kLanes + l] = 0.0f;
+                }
+                break;
+            case Op::UnpackHalf2:
+                for (std::uint32_t l = 0; l < kLanes; ++l) {
+                    const std::uint32_t w = std::bit_cast<std::uint32_t>(a[l]);
+                    o[l] = HalfToFloat(std::uint16_t(w & 0xffffu)), o[kLanes + l] = HalfToFloat(std::uint16_t(w >> 16));
+                    o[2 * kLanes + l] = o[3 * kLanes + l] = 0.0f;
+                }
+                break;
 #undef MACRO_U
 #undef MACRO_F
             case Op::Select: MACRO_ELEMENTWISE(a[i] > 0.0f ? b[i] : c[i]); break;

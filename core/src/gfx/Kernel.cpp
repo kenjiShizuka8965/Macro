@@ -10,7 +10,7 @@ constexpr const char* kOpNames[] = {"const", "uniform", "pixel", "sample", "samp
                                     "min", "max", "pow", "neg", "abs", "floor", "fract", "sqrt", "exp", "log", "sin", "cos",
                                     "less", "select", "mix", "dot3", "dot4", "swizzle", "combine", "atan2", "fwidth", "varying",
                                     "sampleNearest", "instance", "corner", "attribute", "clip", "iadd", "isub", "imul", "iand",
-                                    "ior", "ixor", "ishl", "ishr", "idiv", "imod", "toInt", "toFloat", "loopStart", "loopIndex", "loopEnd",
+                                    "ior", "ixor", "ishl", "ishr", "idiv", "imod", "toInt", "toFloat", "packHalf2", "unpackHalf2", "loopStart", "loopIndex", "loopEnd",
                                     "bufLoad", "bufStore", "bufAtomic", "then", "instanceId"};
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<std::size_t>(Op::Count));
 
@@ -608,6 +608,18 @@ Expr IMod(Expr a, Expr b) {
 }
 Expr ToInt(Expr a) { return Unary(Op::ToInt, a); }
 Expr ToFloat(Expr a) { return Unary(Op::ToFloat, a); }
+Expr PackHalf2(Expr ab) {
+    if (!ab.graph) { return Bits(0); } // (literals: not supported - pack on the CPU)
+    Node n;
+    n.op = Op::PackHalf2, n.a = ab.id;
+    return Expr(ab.graph, ab.graph->Add(n));
+}
+Expr UnpackHalf2(Expr word) {
+    if (!word.graph) { return Expr(0.0f); }
+    Node n;
+    n.op = Op::UnpackHalf2, n.a = word.id;
+    return Expr(word.graph, word.graph->Add(n));
+}
 Expr Fwidth(Expr a) {
     if (!a.graph) { return Expr(0.0f); } // a constant does not change across pixels
     Node n;

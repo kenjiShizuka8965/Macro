@@ -327,6 +327,8 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::Atan2: e = "atan2(" + V(n.a) + ", " + V(n.b) + ")"; break;
             case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr: case Op::IDiv: case Op::IMod:
             case Op::ToInt: case Op::ToFloat: e = IntExpr(nodes, n); break;
+            case Op::PackHalf2: e = "float4(as_type<float>(as_type<uint>(half2(" + V(n.a) + ".xy))), 0.0f, 0.0f, 0.0f)"; break;
+            case Op::UnpackHalf2: e = "float4(float2(as_type<half2>(as_type<uint>(" + V(n.a) + ".x))), 0.0f, 0.0f)"; break;
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "float4(float(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
@@ -447,6 +449,8 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
             case Op::Atan2: e = "atan2(" + V(n.a) + ", " + V(n.b) + ")"; break;
             case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr: case Op::IDiv: case Op::IMod:
             case Op::ToInt: case Op::ToFloat: e = IntExpr(nodes, n); break;
+            case Op::PackHalf2: e = "float4(as_type<float>(as_type<uint>(half2(" + V(n.a) + ".xy))), 0.0f, 0.0f, 0.0f)"; break;
+            case Op::UnpackHalf2: e = "float4(float2(as_type<half2>(as_type<uint>(" + V(n.a) + ".x))), 0.0f, 0.0f)"; break;
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "float4(float(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;

@@ -139,6 +139,8 @@ std::string EmitMaterialGlsl(const MaterialFn& material) {
             case Op::Atan2: e = "atan(" + a() + ", " + b() + ")"; break;
             case Op::IAdd: case Op::ISub: case Op::IMul: case Op::IAnd: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr: case Op::IDiv: case Op::IMod:
             case Op::ToInt: case Op::ToFloat: e = IntExpr(nodes, n); break;
+            case Op::PackHalf2: e = "vec4(uintBitsToFloat(packHalf2x16(" + V(n.a) + ".xy)), 0.0, 0.0, 0.0)"; break;
+            case Op::UnpackHalf2: e = "vec4(unpackHalf2x16(floatBitsToUint(" + V(n.a) + ".x)), 0.0, 0.0)"; break;
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "vec4(float(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;

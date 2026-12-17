@@ -54,6 +54,8 @@ enum class Op : std::uint8_t {
     IDiv, IMod, ///< unsigned divide / remainder; by 0: 0 (defined on every backend). Constant powers of two become shifts / masks
     ToInt,      ///< float value -> int32 bits, rounded towards zero (|a| < 2^31; others are backend-defined)
     ToFloat,    ///< int32 bits -> float value
+    PackHalf2,  ///< x = the bits of (half(a.x) | half(a.y) << 16), yzw 0 (round to nearest even)
+    UnpackHalf2, ///< (float(low half of a.x bits), float(high half), 0, 0)
     // Loops (KernelContext::Loop): acc = init; repeat `dx` times: acc = body; result = acc.
     LoopStart,  ///< a = init, b = the enclosing loop's LoopStart (kNone at the top), dx = count; value = acc in the body. Never shared.
     LoopIndex,  ///< a = LoopStart: the iteration (0, 1, 2 ...) as a float, splatted
@@ -224,6 +226,9 @@ Expr IOr(Expr a, Expr b);
 Expr IXor(Expr a, Expr b);
 Expr IShl(Expr a, Expr bits); ///< by bits & 31
 Expr IShr(Expr a, Expr bits); ///< logical, by bits & 31
+/// Half floats, two to a word (fp16 storage: half the memory traffic of float weights / activations). Graph values only.
+Expr PackHalf2(Expr ab);   ///< x = half(ab.x) | half(ab.y) << 16, as bits
+Expr UnpackHalf2(Expr word); ///< (low half, high half, 0, 0) of word.x
 Expr IDiv(Expr a, Expr b);     ///< unsigned a / b (b = 0: 0); b a constant power of two: a shift
 Expr IMod(Expr a, Expr b);     ///< unsigned a % b (b = 0: 0); b a constant power of two: a mask
 Expr ToInt(Expr a);   ///< float -> int32 bits, towards zero

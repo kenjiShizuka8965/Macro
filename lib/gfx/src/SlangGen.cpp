@@ -111,6 +111,8 @@ std::string GenerateSlang(const Step& step, const std::vector<ImageDesc>& inputD
             }
             case Op::ToInt: e = "asfloat(int4(" + V(n.a) + "))"; break;
             case Op::ToFloat: e = "float4(asint(" + V(n.a) + "))"; break;
+            case Op::PackHalf2: e = "float4(asfloat(f32tof16(" + V(n.a) + ".x) | (f32tof16(" + V(n.a) + ".y) << 16)), 0, 0, 0)"; break;
+            case Op::UnpackHalf2: e = "float4(f16tof32(asuint(" + V(n.a) + ".x)), f16tof32(asuint(" + V(n.a) + ".x) >> 16), 0, 0)"; break;
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "float4(float(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;

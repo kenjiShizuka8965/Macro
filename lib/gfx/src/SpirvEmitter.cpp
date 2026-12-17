@@ -655,6 +655,14 @@ private:
             case Op::LoopEnd: return m.Inst(OpLoad, tVec4, {m_accVar[n.a]});
             case Op::Then: return v(n.a);
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: return Memory(n);
+            case Op::PackHalf2: {
+                const std::uint32_t v2 = m.Inst(OpCompositeConstruct, tVec2, {X(v(n.a), 0), X(v(n.a), 1)});
+                return m.Inst(OpCompositeConstruct, tVec4, {AsFloat(Ext(tUint, GlslPackHalf2x16, {v2})), F(0.0f), F(0.0f), F(0.0f)});
+            }
+            case Op::UnpackHalf2: {
+                const std::uint32_t v2 = Ext(tVec2, GlslUnpackHalf2x16, {m.Inst(OpBitcast, tUint, {X(v(n.a), 0)})});
+                return m.Inst(OpCompositeConstruct, tVec4, {m.Inst(OpCompositeExtract, tFloat, {v2, 0}), m.Inst(OpCompositeExtract, tFloat, {v2, 1}), F(0.0f), F(0.0f)});
+            }
             case Op::ToFloat: return m.Inst(OpConvertSToF, tVec4, {m.Inst(OpBitcast, tIvec4, {UV4(m_graph.Nodes(), n.a)})});
             case Op::Fwidth: return m_fragment ? m.Inst(OpFwidth, tVec4, {v(n.a)}) : F4(0, 0, 0, 0);
             case Op::Clip: // the value passes through; the discard waits until the end (derivatives stay valid)
