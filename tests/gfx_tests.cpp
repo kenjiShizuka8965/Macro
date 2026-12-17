@@ -13,6 +13,12 @@
 #include "macro/gfx/Frame.hpp"
 #include "macro/gfx/lib/Autotune.hpp"
 #include "macro/gfx/lib/Nn.hpp"
+#include "macro/gfx/lib/Noise.hpp"
+#include "macro/gfx/lib/Colour.hpp"
+#include "macro/gfx/lib/Sampling.hpp"
+#include "macro/gfx/lib/Pack.hpp"
+#include "macro/gfx/lib/Sdf.hpp"
+#include "macro/gfx/lib/Quat.hpp"
 #include "macro/gfx/effects/Fog.hpp"
 #include "macro/gfx/sim/Nedo.hpp"
 #include "macro/gfx/sim/Particles.hpp"
@@ -2812,7 +2818,475 @@ void TestFilteredTextures() {
     }
 }
 
+// ------------------------------------------------------------------------------------------------- stdlib test
+
+// The reference ports below mirror the lib/ kernel graphs step by step in plain C++; the kernels run on the software
+// backend and the test prints the worst error per family over the image's 512 inputs.
+namespace {
+
+float Mod289f(float x) { return x - std::floor(x * (1.0f / 289.0f)) * 289.0f; }
+float Permutef(float x) { return Mod289f((x * 34.0f + 1.0f) * x); }
+float TaylorInvSqrtf(float r) { return 1.79284291400159f - r * 0.85373472095314f; }
+float Stepf(float edge, float x) { return x >= edge ? 1.0f : 0.0f; }
+float Mixf(float a, float b, float t) { return a + (b - a) * t; }
+float Clampf(float v, float lo, float hi) { return std::min(std::max(v, lo), hi); }
+float Fadef(float t) { return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f); }
+
+std::uint32_t HashRef(std::uint32_t bits, std::uint32_t salt) {
+    std::uint32_t h = (bits ^ salt) * 0x9e3779b9u;
+    h ^= h >> 15;
+    h *= 0x85ebca6bu;
+    return h ^ (h >> 13);
+}
+float Random01Ref(std::uint32_t bits, std::uint32_t salt) { return float(HashRef(bits, salt) >> 8) / 16777216.0f; }
+std::uint32_t Hash2Ref(float a, float b, std::uint32_t salt) {
+    return HashRef(std::uint32_t(int(a)) ^ std::uint32_t(int(b) * 0x9e3779b9), salt);
+}
+
+float ValueNoise2DRef(float x, float y, std::uint32_t salt) {
+    const float ix = std::floor(x), iy = std::floor(y);
+    const float u = Fadef(x - ix), v = Fadef(y - iy);
+    auto corner = [&](float dx, float dy) { return Random01Ref(Hash2Ref(ix + dx, iy + dy, salt), salt) * 2.0f - 1.0f; };
+    return Mixf(Mixf(corner(0, 0), corner(1, 0), u), Mixf(corner(0, 1), corner(1, 1), u), v);
+}
+
+float Simplex2DRef(float x, float y, std::uint32_t salt) {
+    constexpr float kC0 = 0.211324865405187f, kC1 = 0.366025403784439f, kC2 = -0.577350269189626f, kC3 = 0.024390243902439f;
+    const float skew = (x + y) * kC1;
+    const float ix = std::floor(x + skew), iy = std::floor(y + skew);
+    const float t = (ix + iy) * kC0;
+    const float x0x = x - ix + t, x0y = y - iy + t;
+    const float greater = Stepf(x0y, x0x);
+    const float i1x = greater, i1y = 1.0f - greater;
+    const float x1x = x0x + kC0 - i1x, x1y = x0y + kC0 - i1y;
+    const float x2x = x0x + kC2, x2y = x0y + kC2;
+    float p[3];
+    for (int k = 0; k < 3; ++k) {
+        const float first = Permutef(iy + (k == 1 ? i1y : k == 2 ? 1.0f : 0.0f));
+        p[k] = Permutef(first + ix + (k == 1 ? i1x : k == 2 ? 1.0f : 0.0f) + float(int(salt)));
+    }
+    const float d[3] = {x0x * x0x + x0y * x0y, x1x * x1x + x1y * x1y, x2x * x2x + x2y * x2y};
+    float sum = 0.0f;
+    const float cx[3] = {x0x, x1x, x2x}, cy[3] = {x0y, x1y, x2y};
+    for (int k = 0; k < 3; ++k) {
+        float m = std::max(0.5f - d[k], 0.0f);
+        m = m * m * m * m;
+        const float g = 2.0f * (p[k] * kC3 - std::floor(p[k] * kC3)) - 1.0f;
+        const float h = std::fabs(g) - 0.5f;
+        const float a0 = g - std::floor(g + 0.5f);
+        const float w = TaylorInvSqrtf(a0 * a0 + h * h);
+        sum += m * w * (a0 * cx[k] + h * cy[k]);
+    }
+    return sum * 130.0f;
+}
+
+float Simplex3DRef(const float v[3], std::uint32_t salt) {
+    constexpr float kCx = 1.0f / 6.0f;
+    auto dot3 = [](const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    const float s = (v[0] + v[1] + v[2]) * (-1.0f / 3.0f);
+    float i[3], x0[3];
+    for (int k = 0; k < 3; ++k) { i[k] = std::floor(v[k] + s); }
+    const float t = (i[0] + i[1] + i[2]) * kCx;
+    for (int k = 0; k < 3; ++k) { x0[k] = v[k] - i[k] + t; }
+    float g[3], l[3], i1[3], i2[3];
+    for (int k = 0; k < 3; ++k) {
+        g[k] = Stepf(x0[(k + 1) % 3], x0[k]); // step(x0.yzx, x0.xyz)
+        l[k] = 1.0f - g[k];
+    }
+    for (int k = 0; k < 3; ++k) {
+        i1[k] = std::min(g[k], l[(k + 2) % 3]); // min(g.xyz, l.zxy)
+        i2[k] = std::max(g[k], l[(k + 2) % 3]);
+    }
+    float x1[3], x2[3], x3[3];
+    for (int k = 0; k < 3; ++k) {
+        x1[k] = x0[k] - i1[k] + kCx;
+        x2[k] = x0[k] - i2[k] + kCx * 2.0f;
+        x3[k] = x0[k] - 0.5f;
+    }
+    float p[4]; // the permutation vec4 (lane 3 adds 1)
+    for (int k = 0; k < 4; ++k) {
+        float acc = Permutef(i[2] + (k == 1 ? i1[2] : k == 2 ? i2[2] : k == 3 ? 1.0f : 0.0f));
+        acc = Permutef(acc + i[1] + (k == 1 ? i1[1] : k == 2 ? i2[1] : k == 3 ? 1.0f : 0.0f));
+        p[k] = Permutef(acc + i[0] + (k == 1 ? i1[0] : k == 2 ? i2[0] : k == 3 ? 1.0f : 0.0f) + float(int(salt)));
+    }
+    // gradients: the 7x7 grid mapped onto an octahedron (the float4 layout of the kernel, lane = corner)
+    const float nsx = 0.2857142857142857f, nsy = -0.9285714285714286f, nsz = 0.14285714285714285f;
+    float gx[4], gy[4], h4[4];
+    for (int k = 0; k < 4; ++k) {
+        const float j = p[k] - std::floor(p[k] * nsz * nsz) * 49.0f;
+        const float xg = std::floor(j * nsz);
+        const float yg = std::floor(j - xg * 7.0f);
+        gx[k] = xg * nsx + nsy;
+        gy[k] = yg * nsx + nsy;
+        h4[k] = 1.0f - std::fabs(gx[k]) - std::fabs(gy[k]);
+    }
+    const float b0[4] = {gx[0], gx[1], gy[0], gy[1]};
+    const float b1[4] = {gx[2], gx[3], gy[2], gy[3]};
+    const float s0[4] = {std::floor(b0[0]) * 2.0f + 1.0f, std::floor(b0[1]) * 2.0f + 1.0f, std::floor(b0[2]) * 2.0f + 1.0f, std::floor(b0[3]) * 2.0f + 1.0f};
+    const float s1[4] = {std::floor(b1[0]) * 2.0f + 1.0f, std::floor(b1[1]) * 2.0f + 1.0f, std::floor(b1[2]) * 2.0f + 1.0f, std::floor(b1[3]) * 2.0f + 1.0f};
+    const float sh[4] = {h4[0] <= 0.0f ? -1.0f : 0.0f, h4[1] <= 0.0f ? -1.0f : 0.0f, h4[2] <= 0.0f ? -1.0f : 0.0f, h4[3] <= 0.0f ? -1.0f : 0.0f};
+    const float a0[4] = {b0[0] + s0[0] * sh[0], b0[3] + s0[3] * sh[0], b0[1] + s0[1] * sh[1], b0[2] + s0[2] * sh[1]}; // b0.xzyw + s0.xzyw * sh.xxyy
+    const float a1[4] = {b1[0] + s1[0] * sh[2], b1[3] + s1[3] * sh[2], b1[1] + s1[1] * sh[3], b1[2] + s1[2] * sh[3]}; // b1.xzyw + s1.xzyw * sh.zzww
+    const float pn[4][3] = {{a0[0], a0[1], h4[0]}, {a0[2], a0[3], h4[1]}, {a1[0], a1[1], h4[2]}, {a1[2], a1[3], h4[3]}};
+    const float* corners[4] = {x0, x1, x2, x3};
+    float sum = 0.0f;
+    for (int k = 0; k < 4; ++k) {
+        const float inv = TaylorInvSqrtf(dot3(pn[k], pn[k]));
+        float md = 0.6f - dot3(corners[k], corners[k]);
+        md = std::max(md, 0.0f);
+        md = md * md;
+        sum += md * inv * dot3(pn[k], corners[k]);
+    }
+    return sum * 42.0f;
+}
+
+float Worley2DRef(float x, float y, std::uint32_t salt) {
+    const float ix = std::floor(x), iy = std::floor(y);
+    float best = 8.0f;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const float jx = Random01Ref(Hash2Ref(ix + float(dx), iy + float(dy), salt), salt + 1u);
+            const float jy = Random01Ref(Hash2Ref(ix + float(dx), iy + float(dy), salt + 2u), salt + 3u);
+            const float ddx = x - (ix + float(dx) + jx), ddy = y - (iy + float(dy) + jy);
+            best = std::min(best, ddx * ddx + ddy * ddy);
+        }
+    }
+    return best;
+}
+
+float SrgbEncodeRef(float c) { return c >= 0.0031308f ? 1.055f * std::pow(std::max(c, 0.0f), 1.0f / 2.4f) - 0.055f : c * 12.92f; }
+float SrgbDecodeRef(float c) { return c >= 0.04045f ? std::pow((c + 0.055f) / 1.055f, 2.4f) : c / 12.92f; }
+
+void Mul3Ref(const float m[3][3], const float in[3], float out[3]) {
+    for (int r = 0; r < 3; ++r) { out[r] = m[r][0] * in[0] + m[r][1] * in[1] + m[r][2] * in[2]; }
+}
+
+void AcesFittedRef(const float in[3], float out[3]) {
+    const float inputMat[3][3] = {{0.59719f, 0.07600f, 0.02840f}, {0.35458f, 0.90834f, 0.13383f}, {0.04823f, 0.01566f, 0.83777f}};
+    const float outputMat[3][3] = {{1.60475f, -0.10208f, -0.00327f}, {-0.53108f, 1.10813f, -0.07276f}, {-0.07367f, -0.00605f, 1.07602f}};
+    float c[3];
+    Mul3Ref(inputMat, in, c);
+    for (int k = 0; k < 3; ++k) {
+        const float x = c[k] * 1.8f;
+        c[k] = (c[k] * (x + 0.0245786f) - 0.000090537f) / (c[k] * (0.983729f * x + 0.4329510f) + 0.238081f);
+    }
+    float o[3];
+    Mul3Ref(outputMat, c, o);
+    for (int k = 0; k < 3; ++k) { out[k] = std::clamp(o[k], 0.0f, 1.0f); }
+}
+
+float AgxContrastRef(float x) {
+    const float x2 = x * x, x4 = x2 * x2;
+    return 15.5f * x4 * x2 - 40.14f * x4 * x + 31.96f * x4 - 6.868f * x2 * x + 0.4298f * x2 + 0.1191f * x - 0.00232f;
+}
+
+void AgXToneMappingRef(const float in[3], float out[3]) {
+    constexpr float kMinEv = -12.47393f, kMaxEv = 4.026069f;
+    const float to2020[3][3] = {{0.6274f, 0.3293f, 0.0433f}, {0.0691f, 0.9195f, 0.0113f}, {0.0164f, 0.0880f, 0.8956f}};
+    const float inset[3][3] = {{0.856627153315983f, 0.0951212405381588f, 0.0482516061458583f},
+                               {0.137318972929847f, 0.761241990602591f, 0.101439036467562f},
+                               {0.11189821299995f, 0.0767994186031903f, 0.811302368396859f}};
+    const float outset[3][3] = {{1.1271005818144368f, -0.11060664309660323f, -0.016493938717834573f},
+                                {-0.1413297634984383f, 1.157823702216272f, -0.016493938717834257f},
+                                {-0.14132976349843826f, -0.11060664309660294f, 1.2519364065950405f}};
+    const float toSrgb[3][3] = {{1.6605f, -0.5876f, -0.0728f}, {-0.1246f, 1.1329f, -0.0083f}, {-0.0182f, -0.1006f, 1.1187f}};
+    float c[3], t[3];
+    Mul3Ref(to2020, in, c);
+    Mul3Ref(inset, c, c);
+    for (float& v : c) { v = Clampf(std::log(std::max(v, 1e-10f)) * 1.4426950408889634f, kMinEv, kMaxEv); }
+    for (float& v : c) { v = (v - kMinEv) / (kMaxEv - kMinEv); }
+    for (float& v : c) { v = AgxContrastRef(v); }
+    Mul3Ref(outset, c, c);
+    for (float& v : c) { v = std::pow(std::max(v, 0.0f), 2.2f); }
+    Mul3Ref(toSrgb, c, t);
+    for (int k = 0; k < 3; ++k) { out[k] = std::clamp(t[k], 0.0f, 1.0f); }
+}
+
+void PbrNeutralRef(const float in[3], float out[3]) {
+    constexpr float kStart = 0.8f - 0.04f, kDesaturation = 0.15f;
+    float c[3] = {in[0], in[1], in[2]};
+    const float x = std::min(c[0], std::min(c[1], c[2]));
+    const float offset = x - 0.08f > 0.0f ? x - 6.25f * x * x : 0.04f;
+    for (float& v : c) { v -= offset; }
+    const float peak = std::max(c[0], std::max(c[1], c[2]));
+    const float d = 1.0f - kStart;
+    const float newPeak = 1.0f - d * d / std::max(peak + d - kStart, 1e-6f);
+    const float compressing = Stepf(kStart, peak);
+    const float scale = Mixf(1.0f, newPeak / std::max(peak, 1e-6f), compressing);
+    for (float& v : c) { v *= scale; }
+    const float g = compressing * (1.0f - 1.0f / (kDesaturation * (peak - newPeak) * compressing + 1.0f));
+    for (int k = 0; k < 3; ++k) { out[k] = Mixf(c[k], newPeak, g); }
+}
+
+void OkLabFromRef(const float in[3], float out[3]) {
+    const float l = 0.4122214708f * in[0] + 0.536338055f * in[1] + 0.0514459929f * in[2];
+    const float m = 0.2119034982f * in[0] + 0.6806995451f * in[1] + 0.1073969566f * in[2];
+    const float s = 0.0883024619f * in[0] + 0.2817188376f * in[1] + 0.6299787005f * in[2];
+    const float c[3] = {std::cbrt(std::max(l, 0.0f)), std::cbrt(std::max(m, 0.0f)), std::cbrt(std::max(s, 0.0f))};
+    out[0] = 0.2104542553f * c[0] + 0.7936177850f * c[1] - 0.0040720468f * c[2];
+    out[1] = 1.9779984951f * c[0] - 2.4285922050f * c[1] + 0.4505937099f * c[2];
+    out[2] = 0.0259040371f * c[0] + 0.7827717662f * c[1] - 0.8086757660f * c[2];
+}
+
+void OkLabToRef(const float lab[3], float out[3]) {
+    const float c[3] = {lab[0] + 0.3963377774f * lab[1] + 0.2158037573f * lab[2],
+                        lab[0] - 0.1055613458f * lab[1] - 0.0638541728f * lab[2],
+                        lab[0] - 0.0894841775f * lab[1] - 1.2914855480f * lab[2]};
+    const float lms[3] = {c[0] * c[0] * c[0], c[1] * c[1] * c[1], c[2] * c[2] * c[2]};
+    out[0] = 4.0767416621f * lms[0] - 3.3077115913f * lms[1] + 0.2309699292f * lms[2];
+    out[1] = -1.2684380046f * lms[0] + 2.6097574011f * lms[1] - 0.3413193965f * lms[2];
+    out[2] = -0.0041960863f * lms[0] - 0.7034186147f * lms[1] + 1.7076147010f * lms[2];
+}
+
+std::uint32_t ReverseBitsRef(std::uint32_t bits) {
+    bits = (bits << 16u) | (bits >> 16u);
+    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+    return bits;
+}
+float RadicalInverseRef(std::uint32_t bits) { return float(ReverseBitsRef(bits) >> 8) / 16777216.0f; }
+
+void CrossRef(const float a[3], const float b[3], float out[3]) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+void TangentFrameRef(const float n[3], float t[3], float b[3]) {
+    const float up[3] = {std::fabs(n[1]) - 0.999f > 0.0f ? 0.0f : 1.0f, 0.0f, std::fabs(n[1]) - 0.999f > 0.0f ? 1.0f : 0.0f};
+    CrossRef(up, n, t);
+    const float len = std::sqrt(std::max(t[0] * t[0] + t[1] * t[1] + t[2] * t[2], 1e-12f));
+    for (int k = 0; k < 3; ++k) { t[k] /= len; }
+    CrossRef(n, t, b);
+}
+
+} // namespace
+
+/// The gfx standard library (Noise / Colour / Sampling / Pack / Sdf / Quat) on the software backend against the
+/// reference ports above, 512 inputs per family; prints the worst error.
+void TestGfxStdlib() {
+    using namespace macro::gfx::lib;
+    const ImageDesc d = Desc(64, 8);
+    const std::vector<float> in = Pattern(64, 8);
+    Renderer r(nullptr, CompileOptions{.debug = 0});
+    FrameBuilder& f = r.BeginFrame();
+    Image src = f.Upload("in", d, in);
+    f.Present(f.Kernel("stdlibNoise", {src}, d, [](KernelContext& k) {
+        const Expr p = k.Sample(0);
+        const Expr fbm = FractalSum(k, [](Expr x, Expr y) { return ValueNoise2D(x, y, 11u); }, p.x() * 2.0f, p.y() * 2.0f, 4);
+        return Combine(ValueNoise2D(p.x() * 4.0f, p.y() * 4.0f), Simplex2D(p.x() * 3.0f, p.y() * 3.0f), Simplex3D(p * 8.0f, 5u), fbm);
+    }));
+    f.Present(f.Kernel("stdlibWorleyColour", {src}, d, [](KernelContext& k) {
+        const Expr p = k.Sample(0);
+        const Expr rgb = Combine(Saturate(p.x()), Saturate(p.y()), Saturate(p.z()), 0);
+        return Combine(Worley2D(p.x() * 3.0f, p.y() * 3.0f, 2u), SrgbEncode(Saturate(p.x())), SrgbDecode(Saturate(p.x())), AcesFitted(rgb).x());
+    }));
+    f.Present(f.Kernel("stdlibColour2", {src}, d, [](KernelContext& k) {
+        const Expr p = k.Sample(0);
+        const Expr rgb = Combine(Saturate(p.x()), Saturate(p.y()), Saturate(p.z()), 0);
+        const Expr agx = AgXToneMapping(rgb);
+        return Combine(agx.x(), agx.y(), PbrNeutralToneMapping(rgb).x(), OkLabToLinearSrgb(OkLabFromLinearSrgb(rgb)).x());
+    }));
+    f.Present(f.Kernel("stdlibSampling", {src}, d, [](KernelContext& k) {
+        const Expr p = k.Sample(0);
+        const Expr s = Hammersley2D(p.x() * 64.0f, Expr(64.0f));
+        const Expr n = Normalize3(Combine(p.x() - 0.5f, p.y() - 0.5f, p.z() - 0.5f, 0));
+        return Combine(s.x(), CosineHemisphere(n, Combine(s.x(), s.y(), 0, 0)).x(),
+                       SampleGGXVndf(Combine(0, 0, 1, 0), 0.5f, Combine(s.x(), s.y(), 0, 0)).x(), SphericalFibonacci(p.x() * 64.0f, Expr(64.0f)).y());
+    }));
+    f.Present(f.Kernel("stdlibPack", {src}, d, [](KernelContext& k) {
+        const Expr p = k.Sample(0);
+        const Expr n = Normalize3(Combine(p.x() - 0.5f, p.y() - 0.5f, p.z() - 0.5f, 0));
+        const Expr oct = OctahedralDecode(OctahedralEncode(n));
+        const Expr rgbm = RgbmDecode(RgbmEncode(Combine(p.x(), p.y(), p.z(), 0), 8.0f), 8.0f);
+        const Expr i8 = UnpackInt8(ToInt(p.x() * 1000000.0f));
+        return Combine(oct.x() - n.x(), rgbm.x(), i8.x(), i8.w());
+    }));
+    f.Present(f.Kernel("stdlibSdf", {src}, d, [](KernelContext& k) {
+        const Expr p = k.Sample(0);
+        const Expr at = Combine(p.x(), p.y(), p.z(), 0) * 2.0f - Combine(0.5f, 0.5f, 0.5f, 0);
+        return Combine(SdSphere(at, 0.3f), SdBox(at, {0.2f, 0.15f, 0.1f}), SdCapsule(at, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f}, 0.1f), SdTorus(at, 0.3f, 0.05f));
+    }));
+    f.Present(f.Kernel("stdlibQuat", {src}, d, [](KernelContext& k) {
+        const Expr p = k.Sample(0);
+        const Expr q = QuatFromAxisAngle(Combine(0, 1, 0, 0), p.x() * 6.283185307179586f);
+        const Expr q2 = QuatFromAxisAngle(Combine(0, 0, 1, 0), p.y() * 6.283185307179586f);
+        const Expr rotated = QuatRotate(q, Combine(1, 0, 0, 0));
+        return Combine(rotated.x(), rotated.y(), QuatSlerp(q, q2, Saturate(p.z())).x(), QuatMul(q, q2).w());
+    }));
+    r.EndFrame();
+    const auto& out = r.Presented().rgba;
+    float worst[7] = {};
+    const auto acc = [&](int kernel, int x, int y, int c, float ref) {
+        worst[kernel] = std::max(worst[kernel], std::fabs(out[(std::size_t(y) * 64 + x) * 4 + c] - ref));
+    };
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            const float* s = &in[(std::size_t(y) * 64 + x) * 4];
+            const float px = s[0], py = s[1], pz = s[2];
+            const float v3[3] = {px * 8.0f, py * 8.0f, pz * 8.0f};
+            acc(0, x, y, 0, ValueNoise2DRef(px * 4.0f, py * 4.0f, 0));
+            acc(0, x, y, 1, Simplex2DRef(px * 3.0f, py * 3.0f, 0));
+            acc(0, x, y, 2, Simplex3DRef(v3, 5u));
+            float fbm = 0, amp = 1, freq = 1;
+            for (int o = 0; o < 4; ++o) {
+                fbm += amp * ValueNoise2DRef(px * 2.0f * freq, py * 2.0f * freq, 11u);
+                amp *= 0.5f;
+                freq *= 2.0f;
+            }
+            acc(0, x, y, 3, fbm);
+            acc(1, x, y, 0, Worley2DRef(px * 3.0f, py * 3.0f, 2u));
+            acc(1, x, y, 1, SrgbEncodeRef(std::clamp(px, 0.0f, 1.0f)));
+            acc(1, x, y, 2, SrgbDecodeRef(std::clamp(px, 0.0f, 1.0f)));
+            {
+                const float rgb[3] = {std::clamp(px, 0.0f, 1.0f), std::clamp(py, 0.0f, 1.0f), std::clamp(pz, 0.0f, 1.0f)};
+                float a[3], agx[3], pbr[3], lab[3], back[3];
+                AcesFittedRef(rgb, a);
+                acc(1, x, y, 3, a[0]);
+                AgXToneMappingRef(rgb, agx);
+                acc(2, x, y, 0, agx[0]);
+                acc(2, x, y, 1, agx[1]);
+                PbrNeutralRef(rgb, pbr);
+                acc(2, x, y, 2, pbr[0]);
+                OkLabFromRef(rgb, lab);
+                OkLabToRef(lab, back);
+                acc(2, x, y, 3, back[0]);
+            }
+            {
+                const int i = int(px * 64.0f);
+                const float sX = RadicalInverseRef(std::uint32_t(i)), sY = float(i) / 64.0f;
+                acc(3, x, y, 0, sX);
+                float n[3] = {px - 0.5f, py - 0.5f, pz - 0.5f};
+                const float len = std::sqrt(std::max(n[0] * n[0] + n[1] * n[1] + n[2] * n[2], 1e-12f));
+                for (float& v : n) { v /= len; }
+                float t[3], b[3];
+                TangentFrameRef(n, t, b);
+                const float phi = sX * 6.283185307179586f, rr = std::sqrt(sY);
+                const float root = std::sqrt(std::max(1.0f - sY, 0.0f));
+                float dir[3];
+                for (int c = 0; c < 3; ++c) { dir[c] = t[c] * (rr * std::cos(phi)) + b[c] * (rr * std::sin(phi)) + n[c] * root; }
+                acc(3, x, y, 1, dir[0]);
+                {   // GGX VNDF (Heitz 2018, Listing 1) reference, view (0, 0, 1), alpha 0.5
+                    const float alpha = 0.5f;
+                    float vh[3] = {0.0f, 0.0f, 1.0f}; // stretch: view is +z, so Vh == V (already normalised)
+                    float T1[3];
+                    if (vh[0] * vh[0] + vh[1] * vh[1] > 1e-12f) {
+                        const float il = 1.0f / std::sqrt(vh[0] * vh[0] + vh[1] * vh[1]);
+                        T1[0] = -vh[1] * il, T1[1] = vh[0] * il, T1[2] = 0;
+                    } else { T1[0] = 1, T1[1] = 0, T1[2] = 0; }
+                    float T2[3];
+                    CrossRef(vh, T1, T2);
+                    const float rr2 = std::sqrt(sX), phi2 = sY * 6.283185307179586f;
+                    float t1v = rr2 * std::cos(phi2), t2v = rr2 * std::sin(phi2);
+                    const float sv = 0.5f * (1.0f + vh[2]);
+                    t2v = (1.0f - sv) * std::sqrt(std::max(1.0f - t1v * t1v, 0.0f)) + sv * t2v;
+                    const float root2 = std::sqrt(std::max(1.0f - t1v * t1v - t2v * t2v, 0.0f));
+                    float nh[3] = {T1[0] * t1v + T2[0] * t2v + vh[0] * root2, T1[1] * t1v + T2[1] * t2v + vh[1] * root2,
+                                   T1[2] * t1v + T2[2] * t2v + vh[2] * root2};
+                    nh[0] *= alpha, nh[1] *= alpha;
+                    nh[2] = std::max(nh[2], 0.0f);
+                    const float nl = std::sqrt(std::max(nh[0] * nh[0] + nh[1] * nh[1] + nh[2] * nh[2], 1e-12f));
+                    acc(3, x, y, 2, nh[0] / nl);
+                }
+                {   // spherical Fibonacci
+                    const float z = 1.0f - (2.0f * i + 1.0f) / 64.0f;
+                    const float rr3 = std::sqrt(std::max(1.0f - z * z, 0.0f));
+                    const float theta = 3.141592653589793f * (3.0f - std::sqrt(5.0f)) * float(i);
+                    acc(3, x, y, 3, rr3 * std::sin(theta));
+                }
+            }
+            {   // pack: octahedral round trip, RGBM round trip, int8 bytes
+                float n[3] = {px - 0.5f, py - 0.5f, pz - 0.5f};
+                const float len = std::sqrt(std::max(n[0] * n[0] + n[1] * n[1] + n[2] * n[2], 1e-12f));
+                for (float& v : n) { v /= len; }
+                const float absSum = std::fabs(n[0]) + std::fabs(n[1]) + std::fabs(n[2]);
+                const float pX = n[0] / absSum, pY = n[1] / absSum;
+                const float eX = n[2] < 0 ? (1.0f - std::fabs(pY)) * (pX > 0 ? 1.0f : -1.0f) : pX;
+                const float eY = n[2] < 0 ? (1.0f - std::fabs(pX)) * (pY > 0 ? 1.0f : -1.0f) : pY;
+                float vX = eX, vY = eY, vZ = 1.0f - std::fabs(eX) - std::fabs(eY);
+                if (vZ < 0) {
+                    const float fx = (1.0f - std::fabs(vY)) * (vX > 0 ? 1.0f : -1.0f);
+                    const float fy = (1.0f - std::fabs(vX)) * (vY > 0 ? 1.0f : -1.0f);
+                    vX = fx, vY = fy, vZ = 1.0f - std::fabs(fx) - std::fabs(fy);
+                }
+                const float nl = std::sqrt(vX * vX + vY * vY + vZ * vZ);
+                acc(4, x, y, 0, vX / nl - n[0]); // the round-trip error itself
+                const float m = std::ceil(std::clamp(std::max(px, std::max(py, pz)) / 8.0f, 0.0f, 1.0f) * 255.0f) / 255.0f;
+                acc(4, x, y, 1, px / std::max(m * 8.0f, 1e-6f) * (m * 8.0f));
+                const std::int32_t word = std::int32_t(px * 1000000.0f);
+                acc(4, x, y, 2, float((std::uint32_t(word) & 0xFFu) ^ 0x80u) - 128.0f);
+                acc(4, x, y, 3, float(((std::uint32_t(word) >> 24) & 0xFFu) ^ 0x80u) - 128.0f);
+            }
+            {   // sdf
+                const float at[3] = {px * 2.0f - 0.5f, py * 2.0f - 0.5f, pz * 2.0f - 0.5f};
+                acc(5, x, y, 0, std::sqrt(at[0] * at[0] + at[1] * at[1] + at[2] * at[2]) - 0.3f);
+                const float q[3] = {std::fabs(at[0]) - 0.2f, std::fabs(at[1]) - 0.15f, std::fabs(at[2]) - 0.1f};
+                const float oq[3] = {std::max(q[0], 0.0f), std::max(q[1], 0.0f), std::max(q[2], 0.0f)};
+                acc(5, x, y, 1, std::sqrt(oq[0] * oq[0] + oq[1] * oq[1] + oq[2] * oq[2]) + std::min(std::max(std::max(q[0], q[1]), q[2]), 0.0f));
+                {
+                    const float pa[3] = {at[0], at[1], at[2]}, ba[3] = {1, 1, 0};
+                    const float dot = pa[0] * ba[0] + pa[1] * ba[1] + pa[2] * ba[2];
+                    const float h = std::clamp(dot / std::max(ba[0] * ba[0] + ba[1] * ba[1] + ba[2] * ba[2], 1e-12f), 0.0f, 1.0f);
+                    const float dx = pa[0] - ba[0] * h, dy = pa[1] - ba[1] * h, dz = pa[2] - ba[2] * h;
+                    acc(5, x, y, 2, std::sqrt(dx * dx + dy * dy + dz * dz) - 0.1f);
+                }
+                {
+                    const float qx = std::sqrt(at[0] * at[0] + at[2] * at[2]) - 0.3f;
+                    acc(5, x, y, 3, std::sqrt(qx * qx + at[1] * at[1]) - 0.05f);
+                }
+                {   // quaternions
+                    const float angle = px * 6.283185307179586f;
+                    const float q[4] = {0, std::sin(angle * 0.5f), 0, std::cos(angle * 0.5f)}; // axis (0, 1, 0)
+                    const float v[3] = {1, 0, 0};
+                    const float axis[3] = {q[0], q[1], q[2]};
+                    float t1[3];
+                    CrossRef(axis, v, t1);
+                    for (int c = 0; c < 3; ++c) { t1[c] += axis[c] * q[3]; }
+                    float t2[3];
+                    CrossRef(axis, t1, t2);
+                    acc(6, x, y, 0, v[0] + 2 * t2[0]);
+                    acc(6, x, y, 1, v[1] + 2 * t2[1]);
+                    const float angle2 = py * 6.283185307179586f;
+                    const float q2[4] = {0, 0, std::sin(angle2 * 0.5f), std::cos(angle2 * 0.5f)};
+                    const float dot = q[0] * q2[0] + q[1] * q2[1] + q[2] * q2[2] + q[3] * q2[3];
+                    const float flip = dot < 0 ? -1.0f : 1.0f;
+                    const float bn[4] = {q2[0] * flip, q2[1] * flip, q2[2] * flip, q2[3] * flip};
+                    const float cosT = std::clamp(dot * flip, -1.0f, 1.0f);
+                    const float theta = std::atan2(std::sqrt(std::max(1.0f - cosT * cosT, 0.0f)), cosT);
+                    const float sinT = std::sin(theta);
+                    const float tt = std::clamp(pz, 0.0f, 1.0f);
+                    float res[4];
+                    if (sinT > 1e-4f) {
+                        const float kA = std::sin((1.0f - tt) * theta) / std::max(sinT, 1e-6f);
+                        const float kB = std::sin(tt * theta) / std::max(sinT, 1e-6f);
+                        const float alen = std::sqrt(std::max(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3], 1e-12f));
+                        for (int c = 0; c < 4; ++c) { res[c] = (q[c] * kA + bn[c] * kB) / alen; }
+                    } else {
+                        for (int c = 0; c < 4; ++c) {
+                            const float l = Mixf(q[c], bn[c], tt);
+                            res[c] = l / std::sqrt(std::max(4.0f * l * l, 1e-12f));
+                        }
+                    }
+                    acc(6, x, y, 2, res[0]);
+                    acc(6, x, y, 3, q[3] * q2[3] - (q[0] * q2[0] + q[1] * q2[1] + q[2] * q2[2])); // Hamilton w
+                }
+            }
+        }
+    }
+    std::printf("gfx stdlib: noise %.2e, colour %.2e, agx/pbr %.2e, sampling %.2e, pack %.2e, sdf %.2e, quat %.2e\n",
+                worst[0], worst[1], worst[2], worst[3], worst[4], worst[5], worst[6]);
+    CHECK(worst[0] < 2e-3f); // noise: the permutes and logs amplify rounding a little
+    CHECK(worst[1] < 1e-4f);
+    CHECK(worst[2] < 1e-3f);
+    CHECK(worst[3] < 1e-4f);
+    CHECK(worst[4] < 1e-4f);
+    CHECK(worst[5] < 1e-4f);
+    CHECK(worst[6] < 1e-4f);
+}
+
 int main() {
+    TestGfxStdlib();
     TestLoopWhile();
     TestAntialias();
     TestParticles();
