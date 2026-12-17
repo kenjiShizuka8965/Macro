@@ -8,14 +8,14 @@ existing UI tests had run against it.
    checkbox/password test closes with `)"` instead of `)css"`, and `unpack` is unused in `TestCssColorsRotate`
    (-Werror build).
 2. With those fixed, `module_tests` reports 26 failures, listed below. They include regressions in tests that
-   passed before your change (lines 804, 808, 901, 1526-1528 and 1599 in your version of the file are existing UI
+   passed before your change (lines 804, 808, 901, 1526-1528 and 1599 in the list below are existing UI
    tests). Fix the code, not the expectations, unless an expectation contradicts the CSS spec (say which, and why).
 3. Run the whole of `zig build test -Doptimize=fast` and include its exit code and the last 20 lines in your
    report. Also run the wasm build (`zig build -Dtarget=wasm32-wasi -Doptimize=fast`). Don't hand the patch back
    until both pass.
 4. Deliverable: one patch against latest main, plus a short report of each failure's cause.
 
-Failures (line numbers are in your version of tests/module_tests.cpp):
+Failures (line numbers are from your version of tests/module_tests.cpp, with the unused `unpack` line (1073) deleted: add 1 to any number above 1072):
 ```
 FAIL tests/module_tests.cpp:1526  near(d[flow].box.min.y, 12)
 FAIL tests/module_tests.cpp:1527  near(d[badge].box.min.x, 2 + 396 - 8 - 40) && near(d[badge].box.min.y, 10)
