@@ -5,7 +5,7 @@ namespace macro {
 std::span<float> DataChannels::Define(std::string_view name, std::size_t size) {
     auto it = m_channels.find(name);
     if (it == m_channels.end()) { it = m_channels.emplace(std::string(name), std::vector<float>{}).first; }
-    it->second.resize(size, 0.0f);
+    if (it->second.size() < size) { it->second.resize(size, 0.0f); } // only grows: other writers keep their data
     return it->second;
 }
 

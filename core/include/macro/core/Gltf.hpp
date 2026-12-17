@@ -192,6 +192,8 @@ bool Load(std::span<const std::byte> bytes, const FileReader& readFile, Model& o
 
 /// World matrices for every node (roots downwards).
 void UpdateWorld(Model& model);
+/// The same with caller-owned scratch (reused, no allocation per call) for per-frame hot paths.
+void UpdateWorld(Model& model, std::vector<std::pair<int, Mat4>>& stack, std::vector<char>& done);
 /// Bounds of the default scene in world space (call UpdateWorld first; skinned meshes use their bind pose).
 Aabb SceneBounds(const Model& model);
 /// Poses the animated nodes' TRS at `time` seconds (wrapped to the animation's duration when `loop`).

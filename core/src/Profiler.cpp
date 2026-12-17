@@ -84,7 +84,7 @@ void FrameProfiler::EndFrame() {
 }
 
 std::uint16_t FrameProfiler::Intern(std::string_view name) {
-    auto it = m_ids.find(std::string(name));
+    auto it = m_ids.find(name);
     if (it != m_ids.end()) { return it->second; }
     if (m_names.size() >= 0xFFFF) { return 0xFFFF; } // out of names: lumped together
     const auto id = std::uint16_t(m_names.size());

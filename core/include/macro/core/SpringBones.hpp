@@ -39,6 +39,8 @@ public:
     SpringBoneSettings settings;
 
 private:
+    std::vector<Quat> m_rotWorld;   // scratch reused every Update (no per-frame allocation)
+    std::vector<char> m_knownWorld;
     struct Bone { int node, child; float length; Vec3 tip, previous, previousAnimated; };
     struct Collider { int node, child; float radius; };
     std::vector<Bone> m_bones;          ///< parents before children

@@ -32,6 +32,20 @@
 #include <vector>
 
 namespace macro {
+#ifndef MACRO_STRING_HASH_DEFINED
+#define MACRO_STRING_HASH_DEFINED
+/// Hash / equality that accept string_view keys without constructing a std::string - hot-path lookups
+/// (per-frame profiler names, per-request file paths) stop allocating (std::unordered_map transparent lookup).
+struct StringHash {
+    using is_transparent = void;
+    std::size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
+};
+struct StringEqual {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
+};
+#endif
+
 
 using ByteBuffer = std::vector<std::byte>;
 
@@ -72,6 +86,9 @@ public:
     /// Replaces the whole file. Native folders write a temporary file and rename it, so a crash or a full
     /// disk never leaves a half-written save behind.
     virtual bool Write(std::string_view path, const void* data, std::size_t size) = 0;
+    /// Whether the mount accepts writes at all (OverlayMount skips the read-only layers and reports the first
+    /// writable layer's failure instead of falling through to a lower one). Per-path refusals stay in Write.
+    virtual bool Writable() const { return true; }
     virtual bool Remove(std::string_view path) { (void)path; return false; }
     virtual FileVisibility Visibility() const { return FileVisibility::Internal; }
     /// Monotonic modification stamp, 0 if unknown. Used for hot reload of assets and game modules.
@@ -118,7 +135,7 @@ public:
 private:
     struct Entry { std::string native; bool writable = false; };
     const Entry* Find(std::string_view path) const;
-    std::unordered_map<std::string, Entry> m_files;
+    std::unordered_map<std::string, Entry, StringHash, StringEqual> m_files; // (transparent: string_view lookups)
     std::uint32_t m_next = 1;
 };
 
@@ -144,7 +161,7 @@ public:
 
 private:
     struct Entry { ByteBuffer data; std::uint64_t stamp = 0; };
-    std::unordered_map<std::string, Entry> m_files;
+    std::unordered_map<std::string, Entry, StringHash, StringEqual> m_files; // (transparent: string_view lookups)
     std::uint64_t m_counter = 0;
     FileVisibility m_visibility;
     Observer m_observer;

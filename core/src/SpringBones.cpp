@@ -68,9 +68,12 @@ void SpringBones::Setup(const gltf::Model& model, std::vector<std::string> patte
 
 void SpringBones::Update(gltf::Model& model, float dt, const Mat4& world) {
     if (m_bones.empty() || dt <= 0) { return; }
-    // world rotations without scale: parents' local rotations composed (computed on demand, memoised)
-    std::vector<Quat> rot(model.nodes.size());
-    std::vector<char> known(model.nodes.size(), 0);
+    // world rotations without scale: parents' local rotations composed (computed on demand, memoised). The buffers
+    // are members reused every step (no per-frame allocation); assign re-stamps `known`.
+    m_rotWorld.resize(model.nodes.size());
+    m_knownWorld.assign(model.nodes.size(), 0);
+    std::vector<Quat>& rot = m_rotWorld;
+    std::vector<char>& known = m_knownWorld;
     auto worldRot = [&](auto&& self, int n) -> Quat {
         if (known[std::size_t(n)]) { return rot[std::size_t(n)]; }
         const gltf::Node& node = model.nodes[std::size_t(n)];

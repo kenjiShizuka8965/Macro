@@ -6,10 +6,10 @@ namespace macro {
 
 // ---- MemoryMount -------------------------------------------------------------------------
 
-bool MemoryMount::Exists(std::string_view path) const { return m_files.contains(std::string(path)); }
+bool MemoryMount::Exists(std::string_view path) const { return m_files.contains(path); }
 
 std::optional<ByteBuffer> MemoryMount::Read(std::string_view path) const {
-    auto it = m_files.find(std::string(path));
+    auto it = m_files.find(path);
     if (it == m_files.end()) { return std::nullopt; }
     return it->second.data;
 }
@@ -23,19 +23,19 @@ bool MemoryMount::Write(std::string_view path, const void* data, std::size_t siz
 }
 
 void MemoryMount::Restore(std::string_view path, std::span<const std::byte> data) {
-    auto& entry = m_files[std::string(path)];
+    auto& entry = m_files[std::string(path)]; // (insert: still needs the key)
     entry.data.assign(data.begin(), data.end());
     entry.stamp = ++m_counter;
 }
 
 bool MemoryMount::Remove(std::string_view path) {
-    if (m_files.erase(std::string(path)) == 0) { return false; }
+    if (m_files.erase(std::string(path)) == 0) { return false; } // (erase's heterogeneous overload is libc++-finicky; removal is not hot)
     if (m_observer) { m_observer(path, nullptr, 0, true); }
     return true;
 }
 
 std::uint64_t MemoryMount::ModifiedStamp(std::string_view path) const {
-    auto it = m_files.find(std::string(path));
+    auto it = m_files.find(path);
     return it == m_files.end() ? 0 : it->second.stamp;
 }
 
@@ -64,7 +64,13 @@ std::optional<ByteBuffer> OverlayMount::Read(std::string_view path) const {
 }
 
 bool OverlayMount::Write(std::string_view path, const void* data, std::size_t size) {
-    return std::ranges::any_of(m_layers, [&](const auto& l) { return l->Write(path, data, size); });
+    // The first writable layer owns the write: if it fails (a full disk), report the failure instead of writing
+    // into a lower layer, which the overlay's reads would never see above the failed one.
+    for (const auto& l : m_layers) {
+        if (!l->Writable()) { continue; }
+        return l->Write(path, data, size);
+    }
+    return false;
 }
 
 std::uint64_t OverlayMount::ModifiedStamp(std::string_view path) const {

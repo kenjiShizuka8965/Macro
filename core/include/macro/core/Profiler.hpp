@@ -23,6 +23,20 @@
 #include "macro/core/SpinLock.hpp"
 
 namespace macro {
+#ifndef MACRO_STRING_HASH_DEFINED
+#define MACRO_STRING_HASH_DEFINED
+/// Hash / equality that accept string_view keys without constructing a std::string - hot-path lookups
+/// (per-frame profiler names, per-request file paths) stop allocating (std::unordered_map transparent lookup).
+struct StringHash {
+    using is_transparent = void;
+    std::size_t operator()(std::string_view s) const noexcept { return std::hash<std::string_view>{}(s); }
+};
+struct StringEqual {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const noexcept { return a == b; }
+};
+#endif
+
 
 /// Resident memory of this process in bytes (0 where unknown): Linux /proc, macOS task_info, Windows
 /// GetProcessMemoryInfo. For the resource monitor.
@@ -138,7 +152,7 @@ private:
     std::vector<std::string> m_names;
     std::vector<std::pair<std::string, std::string>> m_info;
     std::vector<Budget> m_budgets;
-    std::unordered_map<std::string, std::uint16_t> m_ids;
+    std::unordered_map<std::string, std::uint16_t, StringHash, StringEqual> m_ids; // (transparent: string_view lookups, no allocation per Add)
     double m_origin = 0.0, m_frameStart = 0.0; ///< NowMs()
 };
 
