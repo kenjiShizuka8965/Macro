@@ -60,7 +60,13 @@ public:
     }
     std::size_t Size() const noexcept { return m_slots.size() - m_free.size(); } ///< live slots
     void Reserve(std::size_t n) { m_slots.reserve(n); }
-    void Reset() { m_slots.clear(), m_free.clear(); } ///< invalidates every handle (the generations restart)
+    /// Releases every live slot (each generation bumped: old handles stay stale - the slots are kept, not cleared, so
+    /// a new allocation can never revive a handle from before the reset).
+    void Reset() {
+        for (std::uint32_t i = 0; i < m_slots.size(); ++i) {
+            if (m_slots[i].alive) { Release(Handle{i, m_slots[i].generation}); }
+        }
+    }
     /// Test hook: forces a slot's generation, so tests can exercise the wrap-to-zero retire path without
     /// four billion releases.
     void SetGenerationForTest(Handle h, std::uint32_t generation) {

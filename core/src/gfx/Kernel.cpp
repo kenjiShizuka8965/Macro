@@ -71,6 +71,11 @@ Expr Binary(Op op, Expr a, Expr b) {
     KernelGraph* g = GraphOf(a, b);
     if (!g) { // both literals: fold (per component when either has different components)
         Expr r;
+        if (op == Op::Dot3 || op == Op::Dot4) { // (across lanes, splatted: not a per-lane op)
+            const auto x = a.Literal(), y = b.Literal();
+            r.constant = x[0] * y[0] + x[1] * y[1] + x[2] * y[2] + (op == Op::Dot4 ? x[3] * y[3] : 0.0f);
+            return r;
+        }
         if (a.vec || b.vec) {
             const auto x = a.Literal(), y = b.Literal();
             r.vec = true;

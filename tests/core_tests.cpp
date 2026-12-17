@@ -229,11 +229,12 @@ static void TestGltfExtensions() {
     const bool ok = gltf::Load({reinterpret_cast<const std::byte*>(text.data()), text.size()}, [](std::string_view) { return std::optional<ByteBuffer>(ByteBuffer(4)); }, m, &error);
     CHECK(ok && error.empty());
     if (!ok) { std::printf("gltf extensions: %s\n", error.c_str()); return; }
-    // uv' = T * R * S * uv: (1, 0) -> scale (2, 0) -> rotate 90 degrees (0, -2) -> offset (0.5, -2)
+    // uv' = T * R * S * uv, R counter-clockwise as the spec's sample shader (mat3(c, s, 0, -s, c, 0, 0, 0, 1)):
+    // (1, 0) -> scale (2, 0) -> rotate 90 degrees (0, 2) -> offset (0.5, 2); (0, 1) -> (0, 2) -> (-2, 0) -> (-1.5, 0)
     const auto& t = m.meshes[0].primitives[0].uv0;
     CHECK(t.size() == 3 && std::fabs(t[0].x - 0.5f) < 1e-5f && std::fabs(t[0].y) < 1e-5f);
-    CHECK(t.size() == 3 && std::fabs(t[1].x - 0.5f) < 1e-5f && std::fabs(t[1].y + 2.0f) < 1e-5f);
-    CHECK(t.size() == 3 && std::fabs(t[2].x - 2.5f) < 1e-5f && std::fabs(t[2].y) < 1e-5f);
+    CHECK(t.size() == 3 && std::fabs(t[1].x - 0.5f) < 1e-5f && std::fabs(t[1].y - 2.0f) < 1e-5f);
+    CHECK(t.size() == 3 && std::fabs(t[2].x + 1.5f) < 1e-5f && std::fabs(t[2].y) < 1e-5f);
     CHECK(m.lights.size() == 1 && m.lights[0].type == gltf::Light::Type::Spot && m.lights[0].intensity == 20.0f && m.lights[0].outerCone == 0.5f);
     CHECK(m.nodes.size() == 2 && m.nodes[1].light == 0 && m.nodes[0].light == -1);
     // KHR_materials_variants: a second material picked by variant "red".
@@ -1357,6 +1358,7 @@ static void TestGameUtilities() {
     int checks = 0;
     const auto check = [&](bool ok, std::string_view what) {
         if (!ok) { std::printf("FAIL game utils: %s\n", what.data()); }
+        CHECK(ok);
         ++checks;
     };
     {   // handle pool: stale handles rejected, ids reused only with a new generation
@@ -1424,7 +1426,7 @@ static void TestGameUtilities() {
         queue.Publish(5);
         queue.Update();
         std::size_t delivered = queue.Drain([&](int) { queue.Publish(6); }); // publish inside the handler
-        check(delivered == 1 && queue.Count() == 1, "a publish inside Drain is not re-entered");
+        check(delivered == 1 && queue.Count() == 2, "a publish inside Drain is not re-entered (5 still readable, 6 queued)");
         queue.Update();
         got.clear();
         queue.Drain([&](int v) { got.push_back(v); });
@@ -1445,8 +1447,7 @@ static void TestGameUtilities() {
         check(sm.Pending(), "the request from the enter callback is queued, not applied re-entrantly");
         sm.Update();
         check(sm.Current() == kFlee && log.back() == "enter-flee", "applied on the next update");
-        sm.Request(kIdle);
-        sm.Request(kIdle); // same state: no transition
+        sm.Request(kFlee); // same state: no transition
         sm.Update();
         check(sm.Current() == kFlee && !sm.Pending(), "requesting the current state is a no-op");
         sm.Request(kIdle);

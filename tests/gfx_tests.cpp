@@ -2992,11 +2992,13 @@ void AgXToneMappingRef(const float in[3], float out[3]) {
     const float toSrgb[3][3] = {{1.6605f, -0.5876f, -0.0728f}, {-0.1246f, 1.1329f, -0.0083f}, {-0.0182f, -0.1006f, 1.1187f}};
     float c[3], t[3];
     Mul3Ref(to2020, in, c);
-    Mul3Ref(inset, c, c);
+    Mul3Ref(inset, c, t);
+    std::copy(t, t + 3, c); // (Mul3Ref must not alias in and out)
     for (float& v : c) { v = Clampf(std::log(std::max(v, 1e-10f)) * 1.4426950408889634f, kMinEv, kMaxEv); }
     for (float& v : c) { v = (v - kMinEv) / (kMaxEv - kMinEv); }
     for (float& v : c) { v = AgxContrastRef(v); }
-    Mul3Ref(outset, c, c);
+    Mul3Ref(outset, c, t);
+    std::copy(t, t + 3, c);
     for (float& v : c) { v = std::pow(std::max(v, 0.0f), 2.2f); }
     Mul3Ref(toSrgb, c, t);
     for (int k = 0; k < 3; ++k) { out[k] = std::clamp(t[k], 0.0f, 1.0f); }
@@ -3071,31 +3073,33 @@ void TestGfxStdlib() {
     const std::vector<float> in = Pattern(64, 8);
     Renderer r(nullptr, CompileOptions{.debug = 0});
     FrameBuilder& f = r.BeginFrame();
+    std::vector<ReadbackId> ids; // (one readback per kernel: Presented() only holds the last one)
+    const auto keep = [&](Image img) { ids.push_back(f.Readback(img)), f.Present(img); };
     Image src = f.Upload("in", d, in);
-    f.Present(f.Kernel("stdlibNoise", {src}, d, [](KernelContext& k) {
+    keep(f.Kernel("stdlibNoise", {src}, d, [](KernelContext& k) {
         const Expr p = k.Sample(0);
         const Expr fbm = FractalSum(k, [](Expr x, Expr y) { return ValueNoise2D(x, y, 11u); }, p.x() * 2.0f, p.y() * 2.0f, 4);
         return Combine(ValueNoise2D(p.x() * 4.0f, p.y() * 4.0f), Simplex2D(p.x() * 3.0f, p.y() * 3.0f), Simplex3D(p * 8.0f, 5u), fbm);
     }));
-    f.Present(f.Kernel("stdlibWorleyColour", {src}, d, [](KernelContext& k) {
+    keep(f.Kernel("stdlibWorleyColour", {src}, d, [](KernelContext& k) {
         const Expr p = k.Sample(0);
         const Expr rgb = Combine(Saturate(p.x()), Saturate(p.y()), Saturate(p.z()), 0);
         return Combine(Worley2D(p.x() * 3.0f, p.y() * 3.0f, 2u), SrgbEncode(Saturate(p.x())), SrgbDecode(Saturate(p.x())), AcesFitted(rgb).x());
     }));
-    f.Present(f.Kernel("stdlibColour2", {src}, d, [](KernelContext& k) {
+    keep(f.Kernel("stdlibColour2", {src}, d, [](KernelContext& k) {
         const Expr p = k.Sample(0);
         const Expr rgb = Combine(Saturate(p.x()), Saturate(p.y()), Saturate(p.z()), 0);
         const Expr agx = AgXToneMapping(rgb);
         return Combine(agx.x(), agx.y(), PbrNeutralToneMapping(rgb).x(), OkLabToLinearSrgb(OkLabFromLinearSrgb(rgb)).x());
     }));
-    f.Present(f.Kernel("stdlibSampling", {src}, d, [](KernelContext& k) {
+    keep(f.Kernel("stdlibSampling", {src}, d, [](KernelContext& k) {
         const Expr p = k.Sample(0);
         const Expr s = Hammersley2D(p.x() * 64.0f, Expr(64.0f));
         const Expr n = Normalize3(Combine(p.x() - 0.5f, p.y() - 0.5f, p.z() - 0.5f, 0));
         return Combine(s.x(), CosineHemisphere(n, Combine(s.x(), s.y(), 0, 0)).x(),
                        SampleGGXVndf(Combine(0, 0, 1, 0), 0.5f, Combine(s.x(), s.y(), 0, 0)).x(), SphericalFibonacci(p.x() * 64.0f, Expr(64.0f)).y());
     }));
-    f.Present(f.Kernel("stdlibPack", {src}, d, [](KernelContext& k) {
+    keep(f.Kernel("stdlibPack", {src}, d, [](KernelContext& k) {
         const Expr p = k.Sample(0);
         const Expr n = Normalize3(Combine(p.x() - 0.5f, p.y() - 0.5f, p.z() - 0.5f, 0));
         const Expr oct = OctahedralDecode(OctahedralEncode(n));
@@ -3103,12 +3107,12 @@ void TestGfxStdlib() {
         const Expr i8 = UnpackInt8(ToInt(p.x() * 1000000.0f));
         return Combine(oct.x() - n.x(), rgbm.x(), i8.x(), i8.w());
     }));
-    f.Present(f.Kernel("stdlibSdf", {src}, d, [](KernelContext& k) {
+    keep(f.Kernel("stdlibSdf", {src}, d, [](KernelContext& k) {
         const Expr p = k.Sample(0);
         const Expr at = Combine(p.x(), p.y(), p.z(), 0) * 2.0f - Combine(0.5f, 0.5f, 0.5f, 0);
         return Combine(SdSphere(at, 0.3f), SdBox(at, {0.2f, 0.15f, 0.1f}), SdCapsule(at, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f}, 0.1f), SdTorus(at, 0.3f, 0.05f));
     }));
-    f.Present(f.Kernel("stdlibQuat", {src}, d, [](KernelContext& k) {
+    keep(f.Kernel("stdlibQuat", {src}, d, [](KernelContext& k) {
         const Expr p = k.Sample(0);
         const Expr q = QuatFromAxisAngle(Combine(0, 1, 0, 0), p.x() * 6.283185307179586f);
         const Expr q2 = QuatFromAxisAngle(Combine(0, 0, 1, 0), p.y() * 6.283185307179586f);
@@ -3116,10 +3120,13 @@ void TestGfxStdlib() {
         return Combine(rotated.x(), rotated.y(), QuatSlerp(q, q2, Saturate(p.z())).x(), QuatMul(q, q2).w());
     }));
     r.EndFrame();
-    const auto& out = r.Presented().rgba;
-    float worst[7] = {};
+    std::vector<const ImageData*> outs;
+    for (const ReadbackId id : ids) { outs.push_back(r.Read(id)); }
+    if (outs.size() != 7 || std::any_of(outs.begin(), outs.end(), [](const ImageData* o) { return !o || o->rgba.size() != 64 * 8 * 4; })) { CHECK(false); return; }
+    float worst[7] = {}, worstC[7][4] = {};
     const auto acc = [&](int kernel, int x, int y, int c, float ref) {
-        worst[kernel] = std::max(worst[kernel], std::fabs(out[(std::size_t(y) * 64 + x) * 4 + c] - ref));
+        worstC[kernel][c] = std::max(worstC[kernel][c], std::fabs(outs[std::size_t(kernel)]->rgba[(std::size_t(y) * 64 + x) * 4 + c] - ref));
+        worst[kernel] = std::max(worst[kernel], std::fabs(outs[std::size_t(kernel)]->rgba[(std::size_t(y) * 64 + x) * 4 + c] - ref));
     };
     for (int y = 0; y < 8; ++y) {
         for (int x = 0; x < 64; ++x) {
@@ -3208,7 +3215,7 @@ void TestGfxStdlib() {
                 if (vZ < 0) {
                     const float fx = (1.0f - std::fabs(vY)) * (vX > 0 ? 1.0f : -1.0f);
                     const float fy = (1.0f - std::fabs(vX)) * (vY > 0 ? 1.0f : -1.0f);
-                    vX = fx, vY = fy, vZ = 1.0f - std::fabs(fx) - std::fabs(fy);
+                    vX = fx, vY = fy; // (z keeps 1 - |x| - |y| from before the fold: the unfold of the encode's fold)
                 }
                 const float nl = std::sqrt(vX * vX + vY * vY + vZ * vZ);
                 acc(4, x, y, 0, vX / nl - n[0]); // the round-trip error itself
@@ -3274,6 +3281,7 @@ void TestGfxStdlib() {
             }
         }
     }
+    for (int kk = 0; kk < 7; ++kk) { std::printf("gfx stdlib %d: %.2e %.2e %.2e %.2e\n", kk, worstC[kk][0], worstC[kk][1], worstC[kk][2], worstC[kk][3]); }
     std::printf("gfx stdlib: noise %.2e, colour %.2e, agx/pbr %.2e, sampling %.2e, pack %.2e, sdf %.2e, quat %.2e\n",
                 worst[0], worst[1], worst[2], worst[3], worst[4], worst[5], worst[6]);
     CHECK(worst[0] < 2e-3f); // noise: the permutes and logs amplify rounding a little

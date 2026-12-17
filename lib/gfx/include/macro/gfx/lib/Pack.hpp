@@ -30,7 +30,7 @@ inline Expr OctahedralEncode(Expr v) {
 inline Expr OctahedralDecode(Expr e) {
     Expr v = Combine(e.x(), e.y(), 1.0f - Abs(e.x()) - Abs(e.y()), 0);
     const Expr folded = (1.0f - Abs(v.Swz(1, 0, 1, 0))) * SignNotZero(v); // (1 - |v.yx|) * signNotZero(v)
-    v = Select(BelowZero(v.z()), folded, v);                              // z < 0 ? folded : v
+    v = Select(BelowZero(v.z()), Combine(folded.x(), folded.y(), v.z(), 0), v); // z < 0: xy unfolded, z kept
     return Normalize3(v);
 }
 

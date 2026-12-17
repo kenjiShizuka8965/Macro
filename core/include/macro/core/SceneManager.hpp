@@ -99,7 +99,7 @@ public:
                     if (id != kInvalidAsset) { cell.ids.push_back(id), ++m_refs[id]; }
                 }
             } else if (cell.requested && d > m_unload) {
-                cell.requested = false, toUnload.push_back(key); // (ids released below, after the unload callback)
+                toUnload.push_back(key); // (released below, after the map loop: still requested until then)
             }
             if (cell.requested && !cell.live) {
                 bool ready = true;
