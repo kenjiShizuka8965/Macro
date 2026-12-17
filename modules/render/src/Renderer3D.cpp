@@ -256,6 +256,9 @@ void Renderer3D::EndView() {
     for (const Candidate* c : opaque) { m_view.draws.push_back(c->draw); }
     for (const Candidate* c : blended) { m_view.draws.push_back(c->draw); }
     m_stats.drawn += std::uint32_t(m_view.draws.size());
+    if (m_view.rayTracing.shadows || m_view.rayTracing.reflections) { // (not frustum-culled: rays leave the screen)
+        for (const Candidate& c : m_candidates) { m_view.rtDraws.push_back(c.draw); }
+    }
     // Splat clouds far to near (each cloud sorts its own splats on the device).
     std::sort(m_splatCandidates.begin(), m_splatCandidates.end(), [](const SplatCandidate& a, const SplatCandidate& b) { return a.depth > b.depth; });
     for (const SplatCandidate& s : m_splatCandidates) { m_view.splats.push_back(s.draw); }

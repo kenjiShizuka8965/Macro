@@ -7,6 +7,7 @@
 //   F3  audio room        walk through a hall, a corridor and a small room with two sound sources; G ray-traced
 //                         acoustics (occlusion through walls + reverb from the room) on / off, B binaural
 // Camera: right mouse drag (or arrows) to look, WASD to move, Shift faster. Space jumps (physics). R resets.
+#include <cctype>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -409,7 +410,15 @@ private:
             if (!m_springsReady) { m_springs.Setup(mutableModel->data), m_springsReady = true, m_log->Info("Lab3D", "spring bones: {} bones, {} colliders", m_springs.BoneCount(), m_springs.ColliderCount()); }
             const float height = std::max(model->bounds.max.y - model->bounds.min.y, 1e-3f), s = 1.7f / height;
             const Quat modelFacing = Quat::AxisAngle({0, 1, 0}, m_facing + 3.14159265f); // glTF models face +Z; the lab's heading is -Z
-            const Mat4 world = Mat4::Trs(feet, modelFacing, {s, s, s}) * Mat4::Translation({-model->bounds.Center().x, -model->bounds.min.y, -model->bounds.Center().z});
+            if (!m_centreKnown) { // stand the character on its hips (the bounds' centre includes hair / skirt at the back)
+                m_centre = model->bounds.Center(), m_centreKnown = true;
+                for (const gltf::Node& n : model->data.nodes) {
+                    std::string lower = n.name;
+                    for (char& c : lower) { c = char(std::tolower(static_cast<unsigned char>(c))); }
+                    if (lower.find("hips") != std::string::npos || lower.find("pelvis") != std::string::npos) { m_centre = n.world.TransformPoint({}); break; }
+                }
+            }
+            const Mat4 world = Mat4::Trs(feet, modelFacing, {s, s, s}) * Mat4::Translation({-m_centre.x, -model->bounds.min.y, -m_centre.z});
             gltf::UpdateWorld(mutableModel->data);
             m_springs.Update(mutableModel->data, std::min(m_dt, 1.0f / 30), world);
             if (m_input->WasKeyPressed(Key::I)) { // toon shading + outline on every material (report E)
@@ -566,6 +575,8 @@ private:
     std::shared_ptr<const std::vector<float>> m_nedo;
     bool m_nedoCloth = false, m_toon = false;
     std::uint32_t m_roomFrames = 0;
+    Vec3 m_centre{};
+    bool m_centreKnown = false;
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
     RayTracingSettings m_rt;
     std::vector<VatPart> m_vat;

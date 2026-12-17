@@ -379,16 +379,37 @@ public:
         return false;
 #endif
     }
+    // (RGFW's own borderless mode calls toggleFullScreen: on macOS too - the Space animation again - so this is done
+    // here: above the menu bar, menu bar and Dock hidden, then shown.)
     void ShowFullscreen() {
+#if defined(__APPLE__)
+        MacBorderless(true);
+#else
         RGFW_window_setFullscreen(m_window, RGFW_fullscreenBorderless);
+#endif
         RGFW_window_show(m_window);
         m_borderlessFull = true, m_fullscreen = true;
     }
+#if defined(__APPLE__)
+    void MacBorderless(bool on) {
+        id app = reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(reinterpret_cast<id>(objc_getClass("NSApplication")), sel_registerName("sharedApplication"));
+        // NSApplicationPresentationHideDock (1 << 1) | NSApplicationPresentationHideMenuBar (1 << 3)
+        reinterpret_cast<void (*)(id, SEL, unsigned long)>(objc_msgSend)(app, sel_registerName("setPresentationOptions:"), on ? (1ul << 1) | (1ul << 3) : 0ul);
+        reinterpret_cast<void (*)(id, SEL, long)>(objc_msgSend)(WindowMac(), sel_registerName("setLevel:"), on ? 25 : 0); // above the menu bar
+    }
+#endif
     void SetFullscreen(bool fullscreen) override {
         if (!m_window || fullscreen == IsFullscreen()) { return; }
-        if (m_borderlessFull) { // (left the launch-time borderless fullscreen)
-            RGFW_window_setFullscreen(m_window, fullscreen ? RGFW_fullscreenBorderless : RGFW_fullscreenNone);
-            m_borderlessFull = fullscreen, m_fullscreen = fullscreen;
+        if (m_borderlessFull) { // (leaving the launch-time borderless fullscreen: a normal centred window)
+#if defined(__APPLE__)
+            MacBorderless(false);
+            RGFW_window_setBorder(m_window, 1);
+            RGFW_window_resize(m_window, 1280, 720);
+            RGFW_window_center(m_window);
+#else
+            RGFW_window_setFullscreen(m_window, RGFW_fullscreenNone);
+#endif
+            m_borderlessFull = false, m_fullscreen = false;
             return;
         }
 #if defined(__APPLE__)

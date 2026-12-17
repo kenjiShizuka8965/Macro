@@ -929,7 +929,16 @@ Aabb SceneBounds(const Model& model) {
         const Node& n = model.nodes[std::size_t(stack.back())];
         stack.pop_back();
         if (n.mesh >= 0) {
-            for (const Primitive& p : model.meshes[std::size_t(n.mesh)].primitives) { out.Add(p.bounds.Transformed(n.world)); }
+            // Skinned meshes are drawn through their joints (the node's own transform is ignored, glTF 2.0 3.7.3): in the
+            // bind pose that is joint world x inverse bind (the first joint's; rigid at bind time)
+            Mat4 placed = n.world;
+            if (n.skin >= 0 && std::size_t(n.skin) < model.skins.size()) {
+                const Skin& skin = model.skins[std::size_t(n.skin)];
+                if (!skin.joints.empty() && std::size_t(skin.joints[0]) < model.nodes.size()) {
+                    placed = model.nodes[std::size_t(skin.joints[0])].world * (skin.inverseBind.empty() ? Mat4::Identity() : skin.inverseBind[0]);
+                }
+            }
+            for (const Primitive& p : model.meshes[std::size_t(n.mesh)].primitives) { out.Add(p.bounds.Transformed(placed)); }
         }
         stack.insert(stack.end(), n.children.begin(), n.children.end());
     }

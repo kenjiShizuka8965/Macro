@@ -203,8 +203,8 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
-    std::array<Expr, 5> fogU{};
-    if (fogBuffer >= 0 && fogUniforms) { for (int i = 0; i < 5; ++i) { fogU[std::size_t(i)] = k.Uniform((*fogUniforms)[std::size_t(i)]); } }
+    std::array<Expr, 6> fogU{};
+    if (fogBuffer >= 0 && fogUniforms) { for (int i = 0; i < 6; ++i) { fogU[std::size_t(i)] = k.Uniform((*fogUniforms)[std::size_t(i)]); } }
     std::array<Expr, 5> rtU{};
     if (rt.base >= 0 && rt.uniforms) { for (int i = 0; i < 5; ++i) { rtU[std::size_t(i)] = k.Uniform((*rt.uniforms)[std::size_t(i)]); } }
     const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
@@ -685,9 +685,10 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     gfx::StorageBuffer rtInfo{};
     const RayTracingSettings& rts = view.rayTracing;
     if (rts.shadows || rts.reflections) {
+        const std::vector<Draw3D>& rtList = view.rtDraws.empty() ? view.draws : view.rtDraws; // (unculled when the front end gives them)
         std::uint64_t hash = 1469598103934665603ull;
         auto mix = [&](const void* p, std::size_t n) { const auto* b = static_cast<const unsigned char*>(p); for (std::size_t i = 0; i < n; ++i) { hash = (hash ^ b[i]) * 1099511628211ull; } };
-        for (const Draw3D& d : view.draws) {
+        for (const Draw3D& d : rtList) {
             if (d.vat) { continue; }
             mix(&d.mesh, sizeof d.mesh), mix(&d.world, sizeof d.world), mix(&d.firstInstance, 8), mix(&d.jointCount, sizeof d.jointCount);
             if (d.jointCount) { mix(view.joints.data() + d.firstJoint, std::min<std::size_t>(d.jointCount, view.joints.size() - d.firstJoint) * sizeof(Mat4)); }
@@ -696,7 +697,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         if (hash != m_rt.hash && (m_rt.version == 0 || m_frameCount - m_rt.builtFrame >= std::uint64_t(std::max(rts.rebuildFrames, 1)))) {
             struct Item { float distance; const Draw3D* d; Mat4 world; };
             std::vector<Item> items;
-            for (const Draw3D& d : view.draws) {
+            for (const Draw3D& d : rtList) {
                 const auto it = m_meshes.find(d.mesh.value);
                 if (d.vat || it == m_meshes.end() || it->second.topology != gfx::Topology::Triangles) { continue; }
                 auto add = [&](const Mat4& w) { items.push_back({(w.TransformPoint({}) - view.cameraPosition).Length(), &d, w}); };

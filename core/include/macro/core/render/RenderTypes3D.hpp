@@ -195,6 +195,9 @@ struct View3D {
     bool hasShadows = false;
     std::vector<Draw3D> draws;    ///< opaque + masked first (front to back), then blended (back to front)
     std::vector<Draw3D> shadowCasters;
+    /// Ray tracing on: every draw, on screen or not (rays hit what is behind the camera and off screen too); the
+    /// BVH takes the nearest of them up to RayTracingSettings::maxTriangles.
+    std::vector<Draw3D> rtDraws;
     std::vector<Mat4> joints;     ///< skinning matrices of all draws
     std::vector<float> instanceFrames; ///< parallel to `instances`: a VAT instance's clip position in frames (0 otherwise)
     std::vector<SplatDraw3D> splats; ///< Gaussian splat clouds, far to near; drawn after the meshes (depth test, no write)
