@@ -1886,7 +1886,7 @@ void BenchNedoFusion() {
         XpbdBody cloth = XpbdBody::Cloth(24, 24, 0.06f);
         NedoState st;
         NedoSettings s;
-        s.iterations = 15, s.groundY = 0.0f, s.fusedTail = fused == 1;
+        s.iterations = 15, s.groundY = 0.0f, s.tiledLayers = fused == 1;
         const std::pair<std::uint32_t, Vec3> pins[] = {{0u, cloth.positions[0]}, {23u, cloth.positions[23]}};
         for (int frame = 0; frame < 25; ++frame) {
             FrameBuilder& f = r.BeginFrame();
@@ -1901,7 +1901,7 @@ void BenchNedoFusion() {
             (void)r.Read(id);
         }
     }
-    std::printf("nedo fusion: %.2f ms/frame with 7 tail passes, %.2f ms/frame fused (x%.2f)\n", ms[0], ms[1], ms[0] / std::max(ms[1], 1e-6));
+    std::printf("nedo layers: %.2f ms/frame plain, %.2f ms/frame tiled (x%.2f)\n", ms[0], ms[1], ms[0] / std::max(ms[1], 1e-6));
 }
 
 void TestParticles() {

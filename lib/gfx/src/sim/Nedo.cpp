@@ -53,7 +53,8 @@ struct Net {
 
 /// One network evaluation: gradient / history (buffers) -> direction (vertices x 4, update = exp(rawLog) * dir) and
 /// the scalars' new log scale. Vertex records in `topology`: words 4, 5 = neighbour list start / count, 7 = free (1/0).
-void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n, bool fusedTail = false) {
+void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n, bool fusedTail = false, bool tiled = false) {
+    const auto Dense = tiled ? &lib::DenseTiled : &lib::Dense; // (same signature; DenseTiled falls back for other shapes)
     const std::uint32_t V = n.vertices, chunks = (V + kChunk - 1) / kChunk;
     // 1. Gradient scale: rms over the free vertices' components (two levels).
     {
@@ -479,7 +480,7 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
                 });
                 return k.Store(3, IMul(v, Bits(4)), g * p.w()); // (pinned: 0)
             });
-            RunNetwork(f, name, net, s.fusedTail);
+            RunNetwork(f, name, net, s.fusedTail, s.tiledLayers);
             // apply: candidate += exp(raw log scale) * direction, out of the colliders; history
             const StorageBuffer ab[] = {particles, net.direction, net.scalars, net.gradient, net.lastGradient, net.lastUpdate};
             f.Compute(name + ".apply", V, 1, {}, ab, [&](KernelContext& k) {
