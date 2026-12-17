@@ -11,6 +11,7 @@
 #include "macro/gfx/effects/Antialias.hpp"
 #include "macro/gfx/sim/Fluid.hpp"
 #include "macro/gfx/Frame.hpp"
+#include "macro/gfx/lib/Autotune.hpp"
 #include "macro/gfx/lib/Nn.hpp"
 #include "macro/gfx/effects/Fog.hpp"
 #include "macro/gfx/sim/Nedo.hpp"
@@ -1886,7 +1887,7 @@ void BenchNedoFusion() {
         XpbdBody cloth = XpbdBody::Cloth(24, 24, 0.06f);
         NedoState st;
         NedoSettings s;
-        s.iterations = 15, s.groundY = 0.0f, s.tiledLayers = fused == 1;
+        s.iterations = 15, s.groundY = 0.0f, s.layers = std::uint8_t(fused);
         const std::pair<std::uint32_t, Vec3> pins[] = {{0u, cloth.positions[0]}, {23u, cloth.positions[23]}};
         for (int frame = 0; frame < 25; ++frame) {
             FrameBuilder& f = r.BeginFrame();
@@ -2253,6 +2254,28 @@ void TestMatMulAcc() {
         std::printf("matmul tile (%s): worst error %.2g\n", r.BackendName().c_str(), worst);
         CHECK(worst < 1e-3f);
     }
+}
+
+// lib::Autotune: of two candidates, the one doing 8x the work must lose; the cache file then answers without timing.
+void TestAutotune() {
+    Renderer r(nullptr, CompileOptions{.replay = true, .skipUnchanged = false, .debug = 0}, kGpu);
+    const auto work = [](int repeats) {
+        return lib::Candidate([repeats](FrameBuilder& f) {
+            for (int i = 0; i < repeats; ++i) {
+                (void)f.Kernel("busy", {}, {}, {512, 512, Format::RGBA32F}, [](KernelContext& k) {
+                    return k.Loop(64, Combine(0.0f, 0.0f, 0.0f, 0.0f), [&](Expr j, Expr a) { return a + Sin(k.Pixel() * j); });
+                });
+            }
+        });
+    };
+    const lib::Candidate candidates[] = {work(8), work(1)};
+    const std::string cache = "zig-out/autotune-test.txt";
+    std::remove(cache.c_str());
+    std::vector<double> ms;
+    const std::size_t pick = lib::Autotune(r, "test", candidates, 6, cache, &ms);
+    const std::size_t cached = lib::Autotune(r, "test", candidates, 6, cache, &ms);
+    std::printf("autotune: picked %zu (8x work vs 1x), cached answer %zu\n", pick, cached);
+    CHECK(pick == 1 && cached == 1 && ms.empty());
 }
 
 void TestRayTracing() {
@@ -2792,6 +2815,7 @@ int main() {
     TestHalfPacking();
     TestWorkgroupMemory();
     TestMatMulAcc();
+    TestAutotune();
     TestDenseTiled();
     TestRayTracedShadowSphere();
     TestFluid();

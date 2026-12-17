@@ -874,7 +874,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             gfx::NedoSettings ns;
             ns.name = settings.name + " nedo", ns.groundY = settings.groundY, ns.friction = std::min(settings.friction * 2.0f, 1.0f);
             ns.gravity = -settings.gravity.y;
-            ns.tiledLayers = m_tiledLayers; // (NeDO: a down-positive scalar; XPBD: a vector)
+            ns.layers = m_layerKind; // (NeDO: a down-positive scalar; XPBD: a vector)
             buffer = st.frame != m_frameCount ? gfx::SimulateNedo(f, st.nedo, *sb.body, ns, st.nedoWeights, sb.dt, sb.pins, sb.colliders)
                                               : f.Storage(ns.name + ".particles", std::uint32_t(sb.body->positions.size()) * 12u);
         } else {

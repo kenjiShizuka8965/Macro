@@ -27,6 +27,8 @@
 #include "macro/gfx/Frame.hpp"
 #include "macro/core/render/IRenderDevice.hpp"
 #include "GfxScene3D.hpp"
+#include "macro/gfx/lib/Autotune.hpp"
+#include "macro/gfx/lib/Nn.hpp"
 #include <unordered_map>
 
 namespace macro {
@@ -167,7 +169,29 @@ public:
                                    : m_api == GraphicsApi::Metal    ? gfx::Backend::Metal
                                                                     : gfx::Backend::Vulkan;
         m_renderer = std::make_unique<gfx::Renderer>(backend == gfx::Backend::Software ? m_jobs : nullptr, gfx::CompileOptions{}, backend);
-        m_scene.SetTiledLayers(!m_renderer->Capabilities().cpu); // NeDO frame: XTX 1.04x, M1 1.30x, M5 1.18x faster tiled
+        if (!m_renderer->Capabilities().cpu) { // NeDO's layer kind: measured on this GPU (lib::Autotune, ~30 short frames)
+            static const std::vector<std::uint32_t> weights(96 * 96 + 96, std::bit_cast<std::uint32_t>(0.01f)), rows(576 * 96, std::bit_cast<std::uint32_t>(0.5f));
+            const auto layers = [](int kind) {
+                return gfx::lib::Candidate([kind](gfx::FrameBuilder& f) {
+                    const gfx::StorageBuffer b[] = {f.Storage("tune w", std::uint32_t(weights.size()), weights, 1), f.Storage("tune in", std::uint32_t(rows.size()), rows, 1),
+                                                    f.Storage("tune out", std::uint32_t(rows.size()), {}, 1)};
+                    const gfx::lib::Linear layer{96, 96, 0, 96 * 96, gfx::lib::Activation::Silu};
+                    for (int i = 0; i < 8; ++i) {
+                        kind == 2 ? gfx::lib::DenseMatrix(f, "tune", 576, b, 0, 96, 0, 96, layer) : kind == 1 ? gfx::lib::DenseTiled(f, "tune", 576, b, 0, 96, 0, 96, layer)
+                                                                                                    : gfx::lib::Dense(f, "tune", 576, b, 0, 96, 0, 96, layer);
+                    }
+                });
+            };
+            const gfx::lib::Candidate candidates[] = {layers(0), layers(1), layers(2)};
+            std::vector<double> ms;
+            const std::size_t kind = gfx::lib::Autotune(*m_renderer, "nedo layers 576x96", candidates, 10, {}, &ms);
+            m_scene.SetLayerKind(std::uint8_t(kind));
+            if (ms.size() == 3) { // (reported with the GPU summary at start-up)
+                char line[160];
+                std::snprintf(line, sizeof line, "; NeDO layers (tuned): plain %.3f ms, tiled %.3f ms, matrix %.3f ms -> %s", ms[0], ms[1], ms[2], kind == 2 ? "matrix" : kind == 1 ? "tiled" : "plain");
+                m_tuned = line;
+            }
+        }
         // Driver-compiled pipelines kept between runs: the second start skips the shader compiles (no first-frame stutter).
         if (m_files && m_renderer) { m_renderer->UseProgramCache(*m_files); }
         if (!m_renderer->BackendError().empty()) { SetError("gfx: " + m_renderer->BackendError() + " (drawing with the software backend)"); }
@@ -210,7 +234,7 @@ public:
         return true;
     }
     GraphicsApi Api() const override { return m_api; }
-    std::string GpuSummary() const override { return m_renderer ? m_renderer->Capabilities().Summary() : std::string(); }
+    std::string GpuSummary() const override { return m_renderer ? m_renderer->Capabilities().Summary() + m_tuned : std::string(); }
     std::string Description() const override {
         return m_renderer ? "gfx / " + m_renderer->BackendName() + (m_window.system == NativeWindow::System::None ? " (offscreen)" : "") : "gfx";
     }
@@ -655,6 +679,7 @@ private:
     SpinLock m_mutex, m_errorMutex; // (std::mutex is unavailable in the single-threaded Web build)
     std::map<std::uint32_t, TextureEntry> m_textures;
     gfx3d::GfxScene3D m_scene;
+    std::string m_tuned; ///< boot-time tuning results, for the log
     std::unordered_map<std::uint32_t, Image> m_viewImages; ///< this frame's 3D view images, by target texture
     std::vector<std::pair<TextureId, NativeImageTarget>> m_exports; ///< ExportView requests for the next Execute
     std::map<std::uint32_t, MaterialEntry> m_materials;

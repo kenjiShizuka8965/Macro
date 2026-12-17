@@ -43,7 +43,9 @@ struct NedoSettings {
     /// The network after the neighbour gather in one workgroup-memory kernel instead of 7 passes. Off: measured slower
     /// at 576 vertices (XTX 0.55x, M1 0.58x, M5 0.64x - the 384-wide layer loses its parallelism); try it for big meshes.
     bool fusedTail = false;
-    bool tiledLayers = false; ///< dense layers through workgroup-memory tiles (lib::DenseTiled): faster on Apple GPUs
+    /// How the dense layers run: 0 lib::Dense, 1 lib::DenseTiled (workgroup-memory tiles), 2 lib::DenseMatrix (matrix
+    /// units). The 3D renderer picks it at boot with lib::Autotune on the actual GPU.
+    std::uint8_t layers = 0;
     float maxIterationStep = 0.02f; ///< m: one optimiser iteration moves a particle at most this far (and never to inf/NaN)
 };
 

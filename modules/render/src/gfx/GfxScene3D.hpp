@@ -25,8 +25,7 @@ class GfxScene3D {
 public:
     using TextureLookup = std::function<gfx::Image(TextureId)>;
 
-    /// NeDO's dense layers through workgroup-memory tiles (on every GPU: NeDO frame XTX 1.04x, M1 1.30x, M5 1.18x).
-    void SetTiledLayers(bool on) { m_tiledLayers = on; }
+    void SetLayerKind(std::uint8_t kind) { m_layerKind = kind; } ///< NedoSettings::layers (chosen at boot by lib::Autotune)
     void CreateMesh(std::uint32_t id, const MeshData& mesh);
     void UpdateVertices(std::uint32_t id, std::span<const Vertex3D> vertices);
     void DestroyMesh(std::uint32_t id);
@@ -55,7 +54,7 @@ private:
     std::unordered_map<std::uint64_t, FluidBody> m_fluids; ///< DrawFluid liquids by id
     gfx::Image DrawSoftBodyMesh(gfx::FrameBuilder& f, SoftBodyState& st, const XpbdBody& body, gfx::StorageBuffer particles, gfx::Image target,
                                 const std::string& depth, const Mat4& viewProjection, Color colour, std::uint64_t id);
-    bool m_tiledLayers = false;
+    std::uint8_t m_layerKind = 0;
     std::unordered_map<std::uint64_t, std::uint32_t> m_simGeneration; ///< bumped by ResetSimulation: new storage names
     std::unordered_map<std::uint64_t, ParticleEmitter> m_particles; ///< DrawParticles emitters by id
     std::vector<std::vector<float>> m_frameVertices; ///< alive until EndFrame

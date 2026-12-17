@@ -177,6 +177,7 @@ add_library(macro_gfx STATIC
     lib/gfx/src/Frame.cpp
     lib/gfx/src/Compiler.cpp
     lib/gfx/src/RangeAnalysis.cpp
+    lib/gfx/src/lib/Autotune.cpp
     lib/gfx/src/SlangGen.cpp
     lib/gfx/src/Renderer.cpp
     lib/gfx/src/SoftwareBackend.cpp
