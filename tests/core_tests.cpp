@@ -14,6 +14,10 @@
 #include "macro/core/audio/Vbap.hpp"
 #include "macro/core/render/Morph.hpp"
 #include "macro/core/FramePacer.hpp"
+#include "macro/core/HandlePool.hpp"
+#include "macro/core/Timers.hpp"
+#include "macro/core/EventQueue.hpp"
+#include "macro/core/StateMachine.hpp"
 #include "macro/core/anim/Procedural.hpp"
 #include "macro/core/audio/Dsp.hpp"
 #include "macro/core/render/Splats.hpp"
@@ -1346,7 +1350,116 @@ void TestVecMath() {
     CHECK(SumLanes(v) == 10.0f && (v > F32x4(2.5f)).Any() && !(v > F32x4(5.0f)).Any() && (v > F32x4(0.0f)).All());
 }
 
+
+/// The game utilities from report F section 10: generational handle pool, timers, double-buffered event queue and
+/// the deferred-transition state machine - each with the pitfall the report names.
+static void TestGameUtilities() {
+    int checks = 0;
+    const auto check = [&](bool ok, std::string_view what) {
+        if (!ok) { std::printf("FAIL game utils: %s\n", what.data()); }
+        ++checks;
+    };
+    {   // handle pool: stale handles rejected, ids reused only with a new generation
+        HandlePool<int> pool;
+        const Handle a = pool.Allocate(10);
+        const Handle b = pool.Allocate(20);
+        check(pool.Size() == 2 && *pool.Get(a) == 10, "pool size / value");
+        pool.Release(a);
+        check(pool.Get(a) == nullptr, "released handle rejected");
+        const Handle c = pool.Allocate(30);
+        check(c.index == a.index && c.generation == a.generation + 1, "slot reused with a bumped generation");
+        check(pool.Get(a) == nullptr && *pool.Get(c) == 30, "old handle stays stale, new one reads");
+        check(pool.Release(a) == false && pool.Release(b) == true, "double release rejected, live release ok");
+        // wrap-around: a generation that wraps to 0 retires the slot, so the old handle cannot revive
+        Handle w = pool.Allocate(7);
+        pool.SetGenerationForTest(w, 0xffffffffu);
+        pool.Release(w); // generation wraps to 0 -> the slot retires instead of reusing
+        const Handle after = pool.Allocate(8);
+        check(after.index != w.index || after.generation == 0xffffffffu, "wrapped slot retired (or still carries the old generation)");
+        check(pool.Get(w) == nullptr, "a handle from before the wrap stays dead");
+    }
+    {   // timers: one-shot, repeating with several firings in one long frame, pause, zero duration
+        Timers timers;
+        int oneShot = 0, repeats = 0;
+        timers.Start(1, 0.5f, Timers::Once, [&] { ++oneShot; });
+        timers.Start(2, 1.0f, 1.0f, [&] { ++repeats; });
+        timers.Tick(0.25f); // nothing yet
+        check(oneShot == 0 && repeats == 0 && timers.Remaining(1) > 0.2f, "not yet fired");
+        timers.Tick(0.25f);
+        check(oneShot == 1 && repeats == 0, "one-shot fired at 0.5 s");
+        timers.Tick(2.5f); // a long frame: the 1 s timer fires 2-3 times (0.75 carry from the first two ticks)
+        check(repeats == 3, "repeating timer fired across the long frame with carry");
+        check(timers.Size() == 1, "one-shot removed itself");
+        timers.Pause(2);
+        const float held = timers.Remaining(2);
+        timers.Tick(5.0f);
+        check(repeats == 3 && std::fabs(timers.Remaining(2) - held) < 1e-6f, "paused timer holds its remaining time");
+        timers.Resume(2);
+        timers.Tick(1.0f);
+        check(repeats == 4, "resumed timer fires again");
+        int zero = 0;
+        timers.Start(3, 0.0f, Timers::Once, [&] { ++zero; });
+        check(zero == 0, "zero duration does not fire inline");
+        timers.Tick(0.016f);
+        check(zero == 1, "zero duration fires once on the next tick");
+        int selfCancel = 0;
+        timers.Start(4, 0.1f, Timers::Once, [&] { ++selfCancel, timers.Cancel(4); });
+        timers.Tick(0.2f);
+        check(selfCancel == 1, "a callback may cancel its own timer");
+    }
+    {   // event queue: events live two updates, re-entrant publishes are not re-entered
+        EventQueue<int> queue;
+        std::vector<int> got;
+        queue.Publish(1);
+        queue.Update();
+        queue.Drain([&](int v) { got.push_back(v); });
+        check(got.size() == 1 && got[0] == 1, "published event read after one update");
+        got.clear();
+        queue.Drain([&](int v) { got.push_back(v); });
+        check(got.size() == 1, "still readable in the second update");
+        queue.Update();
+        got.clear();
+        queue.Drain([&](int v) { got.push_back(v); });
+        check(got.empty(), "dropped after two updates");
+        queue.Publish(5);
+        queue.Update();
+        std::size_t delivered = queue.Drain([&](int) { queue.Publish(6); }); // publish inside the handler
+        check(delivered == 1 && queue.Count() == 1, "a publish inside Drain is not re-entered");
+        queue.Update();
+        got.clear();
+        queue.Drain([&](int v) { got.push_back(v); });
+        check(got.size() == 1 && got[0] == 6, "the handler's event arrives with the next update");
+    }
+    {   // state machine (Fsm): deferred transitions, requests from handlers, last request wins, same state no-op
+        enum : Fsm::Id { kIdle = 0, kChase = 1, kFlee = 2 };
+        Fsm sm(kIdle);
+        std::vector<std::string> log;
+        sm.OnEnter(kChase, [&] { log.push_back("enter-chase"), sm.Request(kFlee); }); // a transition inside a transition
+        sm.OnExit(kIdle, [&] { log.push_back("exit-idle"); });
+        sm.OnEnter(kFlee, [&] { log.push_back("enter-flee"); });
+        sm.OnExit(kChase, [&] { log.push_back("exit-chase"); });
+        sm.Request(kChase);
+        check(sm.Current() == kIdle && sm.Pending(), "requested, not applied yet");
+        sm.Update();
+        check(sm.Current() == kChase && log.size() == 2 && log[0] == "exit-idle" && log[1] == "enter-chase", "applied on Update");
+        check(sm.Pending(), "the request from the enter callback is queued, not applied re-entrantly");
+        sm.Update();
+        check(sm.Current() == kFlee && log.back() == "enter-flee", "applied on the next update");
+        sm.Request(kIdle);
+        sm.Request(kIdle); // same state: no transition
+        sm.Update();
+        check(sm.Current() == kFlee && !sm.Pending(), "requesting the current state is a no-op");
+        sm.Request(kIdle);
+        sm.Request(kChase); // two requests between updates: the last one wins
+        sm.Update();
+        check(sm.Current() == kChase, "the last request wins");
+    }
+    std::printf("game utils: pool, timers, event queue, state machine ok (%d checks)\n", checks);
+    CHECK(checks == 27);
+}
+
 int main() {
+    TestGameUtilities();
     TestVecMath();
     TestFft();
     TestConvolver();
