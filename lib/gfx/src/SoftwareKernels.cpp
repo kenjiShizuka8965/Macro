@@ -72,6 +72,7 @@ KernelProgram CompileKernel(const KernelGraph& graph) {
     const std::uint32_t count = static_cast<std::uint32_t>(nodes.size());
     KernelProgram p;
     p.graphNodes = count;
+    p.sharedWords = graph.sharedWords;
 
     // 1. live components, backwards from the root (which writes all four)
     std::vector<std::uint8_t> need(count, 0);
@@ -224,6 +225,8 @@ struct Runner {
     const int* laneY = nullptr;
     const float* varyings = nullptr; // per varying: 4 components x kLanes
     std::span<const StorageView> storage{}; // Load / Store / Atomic buffers (kernels and compute steps)
+    std::size_t sharedAt = 0;       // workgroup memory: floats from the register file's start (0: none)
+    std::uint32_t sharedWords = 0;
 
     static void Fetch(const Buffer& b, int x, int y, float* o) {
         x = std::clamp(x, 0, static_cast<int>(b.desc.width) - 1);
@@ -251,9 +254,13 @@ struct Runner {
     /// Storage buffer ops, lane by lane (lanes past the row's end do nothing). Every access is an atomic_ref (relaxed):
     /// other workers touch the same words, and plain accesses would be a data race in C++.
     mutable std::uint64_t laneOff = 0; ///< lanes whose LoopWhile has ended (their stores and atomics are skipped)
-    void Memory(const KernelProgram::Instr& n, float* o, const float* a, const float* b, const float* d, int x0) const {
+    void Memory(const KernelProgram::Instr& n, float* o, const float* a, const float* b, const float* d, int x0, float* regs) const {
         const int lanes = std::min<int>(int(kLanes), W - x0);
-        const StorageView sv = n.input < storage.size() ? storage[n.input] : StorageView{};
+        // (workgroup memory: this segment's 64 lanes are the group; instructions run for all lanes in order, so a
+        // barrier holds by construction)
+        const StorageView sv = n.input == std::uint8_t(KernelContext::kShared) && sharedWords
+                                   ? StorageView{reinterpret_cast<std::uint32_t*>(regs + sharedAt), sharedWords}
+                                   : n.input < storage.size() ? storage[n.input] : StorageView{};
         const auto word = [&](std::uint32_t i) { return std::atomic_ref<std::uint32_t>(sv.words[i]); };
         for (int l = 0; l < lanes; ++l) {
             if (n.op != Op::BufLoad && (laneOff >> l) & 1u) { continue; } // a lane whose LoopWhile ended: no effects
@@ -557,7 +564,7 @@ struct Runner {
             case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break; // vertex programs only (EvaluateVertex)
             case Op::LoopStart: case Op::LoopIndex: case Op::LoopEnd: break; // RunPixels
             case Op::Then: MACRO_ELEMENTWISE(a[i]); break;
-            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: Memory(n, o, a, b, regs + (n.d != kNone ? std::size_t(n.d) * kN : 0), x0); break;
+            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: Memory(n, o, a, b, regs + (n.d != kNone ? std::size_t(n.d) * kN : 0), x0, regs); break;
         }
 #undef MACRO_ELEMENTWISE
     }
@@ -577,15 +584,17 @@ void RunKernel(const KernelProgram& p, const std::vector<const Buffer*>& inputs,
                std::span<const StorageView> storage, bool compute) {
     Runner run{inputs, uniforms, int(out.desc.width), int(out.desc.height)};
     run.storage = storage;
+    run.sharedAt = std::size_t(std::max(p.slots, 1u)) * kN, run.sharedWords = compute ? p.sharedWords : 0u;
     const Format format = out.desc.format;
     jobs.ParallelFor(out.desc.height, 8, [&](std::uint32_t y0, std::uint32_t y1, std::uint32_t worker) {
         std::vector<float>& regs = scratch[worker % scratch.size()];
-        regs.resize(std::size_t(std::max(p.slots, 1u)) * kN);
+        regs.resize(std::size_t(std::max(p.slots, 1u)) * kN + run.sharedWords);
         for (const auto& in : p.invariant) { run.Eval(in, regs.data(), 0, 0); }
         const float* root = regs.data() + std::size_t(p.root) * kN;
         for (std::uint32_t y = y0; y < y1; ++y) {
             for (const auto& in : p.perRow) { run.Eval(in, regs.data(), 0, int(y)); }
             for (int x0 = 0; x0 < run.W; x0 += int(kLanes)) {
+                if (run.sharedWords) { std::fill(regs.begin() + std::ptrdiff_t(run.sharedAt), regs.end(), 0.0f); } // (a new group)
                 run.RunPixels(p, regs.data(), x0, int(y));
                 if (compute) { continue; } // effects only: no image
                 float* dst = out.px.data() + (std::size_t(y) * run.W + x0) * 4;

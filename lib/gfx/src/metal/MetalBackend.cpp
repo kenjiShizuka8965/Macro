@@ -248,7 +248,7 @@ private:
         auto heapCopy = [&](std::uint32_t srcWords, std::uint32_t dstWords, std::uint32_t words) {
             copy(m_heap, std::uint64_t(srcWords) * 4, m_heap, std::uint64_t(dstWords) * 4, std::uint64_t(words) * 4);
         };
-        auto dispatch = [&](id pipeline, Root root, std::uint32_t width, std::uint32_t height, id texture) {
+        auto dispatch = [&](id pipeline, Root root, std::uint32_t width, std::uint32_t height, id texture, bool group64 = false) {
             id e = ComputeEncoder(cb, slot, passName);
             Send<void, id>(e, "setComputePipelineState:", pipeline);
             Send<void, id, NSUInteger, NSUInteger>(e, "setBuffer:offset:atIndex:", m_heap, 0, 0);
@@ -258,7 +258,11 @@ private:
                 Send<void, const id*, NSUInteger, NSUInteger>(e, "useResources:count:usage:", m_nativeResident.data(), m_nativeResident.size(), kResourceUsageRead);
             }
             if (texture) { Send<void, id, NSUInteger>(e, "setTexture:atIndex:", texture, 0); }
-            Send<void, MTLSize, MTLSize>(e, "dispatchThreadgroups:threadsPerThreadgroup:", MTLSize{(width + 7) / 8, (height + 7) / 8, 1}, MTLSize{8, 8, 1});
+            if (group64) { // (KernelContext::Shared: groups of 64 along x)
+                Send<void, MTLSize, MTLSize>(e, "dispatchThreadgroups:threadsPerThreadgroup:", MTLSize{(width + 63) / 64, height, 1}, MTLSize{64, 1, 1});
+            } else {
+                Send<void, MTLSize, MTLSize>(e, "dispatchThreadgroups:threadsPerThreadgroup:", MTLSize{(width + 7) / 8, (height + 7) / 8, 1}, MTLSize{8, 8, 1});
+            }
             Send<void>(e, "endEncoding");
         };
         auto bindHeap = [&](id e, const Root& root) { // render encoders: both stages read the heap and the root
@@ -336,7 +340,7 @@ private:
                     break;
                 }
                 case StepKind::Storage: break; // its data went with the frame's uploads
-                case StepKind::Kernel: case StepKind::Compute: dispatch(Kernel(s, plan, NativeInputMask(layout, s, s.inputs.size() - s.storage)), {layout.Root(i)}, s.desc.width, s.desc.height, nullptr); break;
+                case StepKind::Kernel: case StepKind::Compute: dispatch(Kernel(s, plan, NativeInputMask(layout, s, s.inputs.size() - s.storage)), {layout.Root(i)}, s.desc.width, s.desc.height, nullptr, s.kind == StepKind::Compute && s.kernel.sharedWords > 0); break;
                 case StepKind::Raster: {
                     // RGBA32F render targets are drawn in RGBA16F when blending (as on WebGPU: not every GPU blends 32-bit floats).
                     std::uint32_t targetFormat = FormatCode(s.desc.format);

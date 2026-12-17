@@ -159,7 +159,8 @@ std::uint32_t ProveStorageAccesses(KernelGraph& graph, std::span<const std::uint
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: {
                 const Range idx = get(nd.a, 0);
                 const double last = nd.op == Op::BufAtomic ? 0.0 : double(nd.dx == 4 ? 3 : std::max<int>(nd.dx, 1) - 1);
-                const bool ok = idx.i && nd.input < words.size() && idx.ihi + last < double(words[nd.input]);
+                const double size = nd.input == std::uint8_t(KernelContext::kShared) ? double(graph.sharedWords) : nd.input < words.size() ? double(words[nd.input]) : 0.0;
+                const bool ok = idx.i && idx.ihi + last < size;
                 if (ok != (nd.base != kNone)) { marks.push_back({std::uint32_t(n), ok}); }
                 proven += ok ? 1u : 0u;
                 break; // (the loaded value: unknown)

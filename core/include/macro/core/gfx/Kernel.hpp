@@ -105,6 +105,8 @@ public:
     std::uint32_t root = kNone;
     std::uint8_t inputCount = 0;
     std::vector<std::uint32_t> openLoops; ///< recording only: LoopStarts of the loops whose bodies are being recorded
+    /// Workgroup memory words (KernelContext::Shared; 0 = none). Kernels with it run in groups of 64 threads along x.
+    std::uint32_t sharedWords = 0;
     std::uint32_t memory = kNone;         ///< recording only: the last memory op (BufStore / BufAtomic / a LoopStart or LoopEnd carrying them)
     /// Vertex programs: the results, [position (.xy in target pixels), varying 0, varying 1, ...]; `root` unused.
     std::vector<std::uint32_t> outputs;
@@ -308,6 +310,13 @@ public:
     /// Storage buffers (FrameBuilder::Compute / Kernel with buffers): `buffer` indexes the step's buffer list;
     /// indices are words (int bits: ToInt(x) or Bits(n)). Loads see earlier stores of the same invocation; between
     /// invocations there is no order (atomics excepted). Out-of-range loads give 0, stores are dropped.
+    /// Workgroup memory: `words` (at most 4096 = 16 KB, WebGPU's default limit) shared by the 64 threads of a group -
+    /// threads x = 64g .. 64g + 63 of one row (local index = IAnd(x, 63), group = IShr(x, 6)); threadsX must be a
+    /// multiple of 64. Load / Store / LoadWord / StoreWord / Atomic with buffer kShared use it. Barriers are inserted by
+    /// the backends wherever a shared read follows a write (or a write a read) and at each fixed Loop's iteration -
+    /// so do not touch shared memory inside LoopWhile (its threads leave at different times). Out of range: 0 / dropped.
+    static constexpr int kShared = 255;
+    void Shared(std::uint32_t words);
     Expr Load(int buffer, Expr wordIndex);     ///< 4 words (x = word i, y = i + 1 ...) as float bits
     Expr LoadWord(int buffer, Expr wordIndex); ///< one word, splatted
     Expr Store(int buffer, Expr wordIndex, Expr value);     ///< 4 words; returns a value to ignore

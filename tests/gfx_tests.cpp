@@ -2026,6 +2026,64 @@ void TestIntegerDivision() {
     }
 }
 
+// Workgroup memory (KernelContext::Shared): each group of 64 threads sums its 64 values with a tree in shared memory
+// (6 halvings, barriers inserted by the backend), thread 0 writes the group's sum. Checked against the CPU on every
+// backend; then timed against the no-shared way (every thread reads all 64 values itself) as a hardware metric.
+Expr GroupSum(KernelContext& k, Expr tid, bool shared) {
+    const Expr l = IAnd(tid, Bits(63u)), g = IShr(tid, Bits(6u));
+    if (!shared) {
+        return k.Loop(64, Combine(0.0f, 0.0f, 0.0f, 0.0f), [&](Expr i, Expr acc) { return acc + k.LoadWord(0, IAdd(IMul(g, Bits(64u)), ToInt(i))); });
+    }
+    k.Shared(64);
+    k.StoreWord(KernelContext::kShared, l, k.LoadWord(0, tid));
+    k.Loop(6, Combine(0.0f, 0.0f, 0.0f, 0.0f), [&](Expr i, Expr acc) {
+        const Expr stride = IShr(Bits(32u), ToInt(i));
+        const Expr a = k.LoadWord(KernelContext::kShared, l), b = k.LoadWord(KernelContext::kShared, IAdd(l, stride));
+        k.StoreWord(KernelContext::kShared, l, Select(Less(ToFloat(l), ToFloat(stride)), a + b, a));
+        return acc;
+    });
+    return k.LoadWord(KernelContext::kShared, Bits(0u));
+}
+void TestWorkgroupMemory() {
+    const std::uint32_t groups = 4096, n = groups * 64;
+    std::vector<std::uint32_t> data(n);
+    for (std::uint32_t i = 0; i < n; ++i) { data[i] = std::bit_cast<std::uint32_t>(float(i % 17) * 0.25f); }
+    for (Backend backend : {Backend::Software, kGpu}) {
+        for (bool shared : {true, false}) {
+            Renderer r(nullptr, CompileOptions{.replay = true, .skipUnchanged = false, .debug = 0}, backend);
+            double best = 1e9;
+            int wrong = -1;
+            for (int frame = 0; frame < (backend == kGpu ? 8 : 1); ++frame) {
+                FrameBuilder& f = r.BeginFrame();
+                const StorageBuffer bufs[] = {f.Storage("in", n, data, 1), f.Storage("out", groups, {}, 1)};
+                f.Compute("sum", n, 1, {}, bufs, [&](KernelContext& k) {
+                    const Expr tid = k.ThreadId().x();
+                    const Expr sum = GroupSum(k, tid, shared);
+                    // thread 0 of each group writes (others: an index past the buffer - dropped)
+                    return k.StoreWord(1, IAdd(IShr(tid, Bits(6u)), IMul(IAnd(tid, Bits(63u)), Bits(0x100000u))), sum);
+                });
+                const Image dump = f.Kernel("dump", {}, bufs, {groups, 1, Format::RGBA32F}, [](KernelContext& k) { return k.LoadWord(1, ToInt(k.Pixel().x() - 0.5f)); });
+                const ReadbackId id = f.Readback(dump);
+                f.Present(dump);
+                const auto t0 = std::chrono::steady_clock::now();
+                r.EndFrame();
+                if (frame >= 2) { best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); }
+                const ImageData* d = r.Read(id);
+                if (!d || d->rgba.size() != groups * 4) { break; }
+                wrong = 0;
+                for (std::uint32_t g = 0; g < groups; ++g) {
+                    float want = 0;
+                    for (std::uint32_t i = 0; i < 64; ++i) { want += float((g * 64 + i) % 17) * 0.25f; }
+                    wrong += d->rgba[g * 4] != want;
+                }
+            }
+            std::printf("workgroup sum (%s, %s): %d wrong of %u%s\n", backend == Backend::Software ? "software" : "gpu", shared ? "shared" : "no shared", wrong, groups,
+                        backend == kGpu ? (" - " + std::to_string(best) + " ms").c_str() : "");
+            CHECK(wrong == 0);
+        }
+    }
+}
+
 void TestRayTracing() {
     std::vector<Vec3> pos;
     std::uint32_t seed = 12345;
@@ -2559,6 +2617,7 @@ int main() {
     TestXpbd();
     TestRayTracing();
     TestIntegerDivision();
+    TestWorkgroupMemory();
     TestRayTracedShadowSphere();
     TestFluid();
     TestCrtSignal();

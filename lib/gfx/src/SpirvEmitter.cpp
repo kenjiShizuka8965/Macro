@@ -207,6 +207,12 @@ public:
         m_tPtrWord = m.Global(OpTypePointer, {ScStorageBuffer, tUint});
         m_heap = m.Id();
         Emit(m.globals, OpVariable, {tPtrHeap, m_heap, ScStorageBuffer});
+        if (m_graph.sharedWords > 0 && !m_vertex && !m_fragment) { // workgroup memory (+1 word: the sink out-of-range accesses use)
+            const std::uint32_t tShared = m.Global(OpTypeArray, {tUint, U(m_graph.sharedWords + 1)});
+            m_tPtrShared = m.Global(OpTypePointer, {kScWorkgroup, tUint});
+            m_shared = m.Id();
+            Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {kScWorkgroup, tShared}), m_shared, kScWorkgroup});
+        }
         const std::uint32_t tRoot = m.Id();
         Emit(m.globals, OpTypeStruct, {tRoot, tUint});
         const std::uint32_t tPtrRoot = m.Global(OpTypePointer, {ScPushConstant, tRoot});
@@ -254,7 +260,11 @@ public:
         } else if (m_fragment) {
             Emit(m.executionModes, OpExecutionMode, {main, ModeOriginUpperLeft});
         } else {
-            Emit(m.executionModes, OpExecutionMode, {main, ModeLocalSize, kKernelGroupSize, kKernelGroupSize, 1});
+            if (m_graph.sharedWords > 0) { // (shared memory: groups of 64 threads along x, as the software backend's lanes)
+                Emit(m.executionModes, OpExecutionMode, {main, ModeLocalSize, 64, 1, 1});
+            } else {
+                Emit(m.executionModes, OpExecutionMode, {main, ModeLocalSize, kKernelGroupSize, kKernelGroupSize, 1});
+            }
         }
         EmitString(m.debug, OpName, {main}, "main");
 
@@ -365,9 +375,11 @@ public:
                 const std::uint32_t more = m.Inst(OpULessThan, tBool, {m.Inst(OpLoad, tUint, {m_counterVar[s]}), U(std::uint32_t(start.dx))});
                 Emit(m.code, OpBranchConditional, {more, body, b.merge});
                 Emit(m.code, OpLabel, {body});
+                if (m_shared && nodes[m_loops.end[s]].d == kNone) { Barrier(); } // (each iteration: the last one's writes)
             } else if (st.kind == EmitStep::Close) {
                 const Blocks& b = blocks[s];
                 const Node& end = nodes[m_loops.end[s]];
+                if (m_shared && end.d == kNone && m_sharedPending) { Barrier(); }
                 Emit(m.code, OpStore, {m_accVar[s], m_values[end.b]});
                 if (end.d != kNone) { // LoopWhile: break to the merge block where keep-going <= 0
                     const std::uint32_t keep = m.Inst(OpFOrdGreaterThan, tBool, {X(m_values[end.d], 0), F(0.0f)});
@@ -664,8 +676,54 @@ private:
     /// Storage buffer ops (KernelContext::Load / Store / Atomic). Buffer b is parameter-block entry (inputs - storage
     /// + b): offset, size in words. Bounds checks are branch-free: an out-of-range address becomes heap word 0 (the
     /// sink, HeapLayout.hpp) and a load from it is replaced by 0.
+    /// Workgroup execution + memory barrier (OpControlBarrier: Workgroup scopes, acquire-release on workgroup memory).
+    void Barrier() {
+        Emit(m_m.code, kOpControlBarrier, {U(2), U(2), U(0x108)});
+        m_sharedPending = 0;
+    }
+    /// KernelContext::kShared: the group's array; out of range -> the extra sink word. Barriers where needed.
+    std::uint32_t SharedMemory(const Node& n) {
+        Module& m = m_m;
+        const bool load = n.op == Op::BufLoad, store = n.op == Op::BufStore;
+        if ((load && (m_sharedPending & 2)) || (!load && (m_sharedPending & 1))) { Barrier(); }
+        m_sharedPending |= load ? 1 : store ? 2 : 3;
+        const std::uint32_t words = U(m_graph.sharedWords), idx = m.Inst(OpBitcast, tUint, {X(m_values[n.a], 0)});
+        auto address = [&](std::uint32_t k) {
+            const std::uint32_t at = k == 0 ? idx : m.Inst(OpIAdd, tUint, {idx, U(k)});
+            if (n.base != kNone) { return at; }
+            return m.Inst(OpSelect, tUint, {m.Inst(OpULessThan, tBool, {at, words}), at, words}); // (k < words - idx, without wrap: idx < 2^32 - 4)
+        };
+        auto pointer = [&](std::uint32_t k) { return m.Inst(OpAccessChain, m_tPtrShared, {m_shared, address(k)}); };
+        if (load) {
+            std::uint32_t c[4];
+            for (std::uint32_t k = 0; k < (n.dx == 1 ? 1u : 4u); ++k) {
+                const std::uint32_t at = k == 0 ? idx : m.Inst(OpIAdd, tUint, {idx, U(k)});
+                const std::uint32_t w = m.Inst(OpLoad, tUint, {pointer(k)});
+                c[k] = AsFloat(n.base != kNone ? w : m.Inst(OpSelect, tUint, {m.Inst(OpULessThan, tBool, {at, words}), w, U(0)}));
+            }
+            return n.dx == 1 ? Splat(c[0]) : m.Inst(OpCompositeConstruct, tVec4, {c[0], c[1], c[2], c[3]});
+        }
+        if (store) {
+            for (std::uint32_t k = 0; k < std::uint32_t(n.dx); ++k) { Emit(m.code, OpStore, {pointer(k), m.Inst(OpBitcast, tUint, {X(m_values[n.b], k)})}); }
+            return F4(0, 0, 0, 0);
+        }
+        const std::uint32_t ptr = pointer(0), value = m.Inst(OpBitcast, tUint, {X(m_values[n.b], 0)});
+        const std::uint32_t scope = U(2), relaxed = U(0); // Workgroup scope
+        std::uint32_t old = 0;
+        const AtomicOp op = AtomicOp(n.dy);
+        if (op == AtomicOp::CompareExchange) {
+            old = m.Inst(OpAtomicCompareExchange, tUint, {ptr, scope, relaxed, relaxed, value, m.Inst(OpBitcast, tUint, {X(m_values[n.d], 0)})});
+        } else {
+            const std::uint16_t code = op == AtomicOp::Add ? OpAtomicIAdd : op == AtomicOp::Min ? OpAtomicUMin : op == AtomicOp::Max ? OpAtomicUMax
+                                     : op == AtomicOp::And ? OpAtomicAnd : op == AtomicOp::Or ? OpAtomicOr : op == AtomicOp::Xor ? OpAtomicXor : OpAtomicExchange;
+            old = m.Inst(code, tUint, {ptr, scope, relaxed, value});
+        }
+        return Splat(AsFloat(old));
+    }
+
     std::uint32_t Memory(const Node& n) {
         Module& m = m_m;
+        if (n.input == std::uint8_t(KernelContext::kShared) && m_shared) { return SharedMemory(n); }
         const std::uint32_t e = std::uint32_t(m_inputs.size()) - m_storage + n.input;
         if (n.input >= m_storage) { return F4(0, 0, 0, 0); }
         const std::uint32_t offset = m_inOffset[e], words = m_inW[e];
@@ -748,6 +806,9 @@ private:
     std::uint32_t NodeId(const Node& n) const { return std::uint32_t(&n - m_graph.Nodes().data()); }
     std::uint32_t tVoid = 0, tBool = 0, tUint = 0, tInt = 0, tFloat = 0, tVec2 = 0, tVec3 = 0, tVec4 = 0, tBvec4 = 0, tUvec3 = 0, tIvec2 = 0, tUvec4 = 0, tIvec4 = 0;
     std::uint32_t m_gid = 0, m_heap = 0, m_tPtrWord = 0, m_root = 0, m_gx = 0, m_gy = 0;
+    std::uint32_t m_shared = 0, m_tPtrShared = 0, m_sharedPending = 0; ///< workgroup memory; 1 = read, 2 = written since the last barrier
+    static constexpr std::uint32_t kScWorkgroup = 4;
+    static constexpr std::uint16_t kOpControlBarrier = 224;
     std::uint32_t m_outOffset = 0, m_outW = 0, m_outH = 0, m_uniformBase = 0;
     std::vector<std::uint32_t> m_inOffset, m_inW, m_inH, m_values, m_uniformTable, m_clips;
 };

@@ -68,6 +68,7 @@ struct KernelProgram {
     std::vector<Instr> perRow;
     std::vector<Instr> perPixel;
     std::uint32_t slots = 0;      ///< registers after allocation (dead values' slots are reused)
+    std::uint32_t sharedWords = 0; ///< workgroup memory (KernelContext::Shared): after the registers, zeroed per 64-lane segment (= one group)
     std::uint32_t root = 0;
     std::uint32_t kill = kNone;   ///< raster programs with Clip: register whose x lanes are 1 for dropped pixels
     std::uint32_t graphNodes = 0;

@@ -1154,7 +1154,11 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                 const std::uint32_t root = frameBase + stepData[i];
                 m_api.vkCmdBindPipeline(m_cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.pipeline);
                 m_api.vkCmdPushConstants(m_cmd, m_layout, kAllStages, 0, 4, &root);
-                m_api.vkCmdDispatch(m_cmd, (s.desc.width + kKernelGroupSize - 1) / kKernelGroupSize, (s.desc.height + kKernelGroupSize - 1) / kKernelGroupSize, 1);
+                if (s.kernel.sharedWords > 0) { // (groups of 64 along x: KernelContext::Shared; the emitter's local size matches)
+                    m_api.vkCmdDispatch(m_cmd, (s.desc.width + 63) / 64, s.desc.height, 1);
+                } else {
+                    m_api.vkCmdDispatch(m_cmd, (s.desc.width + kKernelGroupSize - 1) / kKernelGroupSize, (s.desc.height + kKernelGroupSize - 1) / kKernelGroupSize, 1);
+                }
                 break;
             }
             case StepKind::Raster: {

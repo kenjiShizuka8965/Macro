@@ -28,15 +28,25 @@ std::string Num(float v) { // a float literal; MSL has no inf/nan literals eithe
 
 std::string V(std::uint32_t id) { return "v" + std::to_string(id); }
 
+/// Workgroup memory of the kernel being emitted (KernelContext::Shared): its size, and what happened since the last
+/// barrier (1 read, 2 written). (Static: kernels are emitted one at a time, on the render thread.)
+struct SharedState { std::uint32_t words = 0, pending = 0; } g_shared;
+constexpr const char* kBarrier = "    threadgroup_barrier(mem_flags::mem_threadgroup);\n";
+
 /// The text around a loop body (KernelContext::Loop): "acc<S>" carries the value, "i<S>" counts.
 std::string LoopText(const std::vector<Node>& nodes, const LoopInfo& loops, const EmitStep& step) {
     const std::string id = std::to_string(step.id);
-    if (step.kind == EmitStep::Open) {
-        return "    float4 acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (int i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n";
-    }
     const Node& end = nodes[loops.end[step.id]];
+    const bool barriers = g_shared.words > 0 && end.d == kNone; // (fixed loops only: every thread runs every iteration)
+    if (step.kind == EmitStep::Open) {
+        if (barriers) { g_shared.pending = 0; }
+        return "    float4 acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (int i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n" +
+               (barriers ? kBarrier : "");
+    }
     const std::string keep = end.d == kNone ? std::string() : "    if (!(" + V(end.d) + ".x > 0" + std::string(".0f") + ")) { break; }\n"; // LoopWhile
-    return "    acc" + id + " = " + V(end.b) + ";\n" + keep + "    }\n";
+    const std::string sync = barriers && g_shared.pending ? kBarrier : "";
+    if (barriers) { g_shared.pending = 0; }
+    return sync + "    acc" + id + " = " + V(end.b) + ";\n" + keep + "    }\n";
 }
 
 /// The 32 bits of a float as a uint literal.
@@ -102,6 +112,40 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
 /// SPIR-V emitter (branch-free bounds: out-of-range addresses become heap word 0, the sink). Atomics on the heap's
 /// words through `device atomic_uint*` (relaxed). UNTESTED here (no Mac): TESTING.md 9.11.
 std::string MemoryOp(const Node& n, std::uint32_t id, std::size_t images, std::size_t storage, std::string& s) {
+    if (n.input == std::uint8_t(KernelContext::kShared) && g_shared.words > 0) { // workgroup memory (+1 sink word)
+        const bool load = n.op == Op::BufLoad, store = n.op == Op::BufStore;
+        if ((load && (g_shared.pending & 2)) || (!load && (g_shared.pending & 1))) { s += kBarrier, g_shared.pending = 0; }
+        g_shared.pending |= load ? 1u : store ? 2u : 3u;
+        const std::string t = "m" + std::to_string(id), w = std::to_string(g_shared.words);
+        s += "    const uint " + t + "i = as_type<uint>(" + V(n.a) + ".x);\n";
+        const auto at = [&](std::uint32_t c) {
+            const std::string i = t + "i + " + std::to_string(c) + "u";
+            return n.base != kNone ? "(" + i + ")" : "(" + i + " < " + w + "u ? " + i + " : " + w + "u)";
+        };
+        if (load) {
+            const std::uint32_t count = n.dx == 1 ? 1u : 4u;
+            std::string out = "float4(";
+            for (std::uint32_t c = 0; c < count; ++c) {
+                s += "    const uint " + t + "r" + std::to_string(c) + " = " + (n.base != kNone ? "" : "(" + t + "i + " + std::to_string(c) + "u < " + w + "u) ? ") + "sh[" + at(c) + "]" + (n.base != kNone ? "" : " : 0u") + ";\n";
+                out += (c ? ", " : "") + std::string("as_type<float>(") + t + "r" + std::to_string(c) + ")";
+            }
+            return count == 1 ? "float4(as_type<float>(" + t + "r0))" : out + ")";
+        }
+        static const char* kXyzw = "xyzw";
+        if (store) {
+            for (std::uint32_t c = 0; c < std::uint32_t(n.dx); ++c) { s += "    sh[" + at(c) + "] = as_type<uint>(" + V(n.b) + "." + kXyzw[c] + ");\n"; }
+            return "float4(0.0f)";
+        }
+        const std::string v = "as_type<uint>(" + V(n.b) + ".x)", ptr = "(threadgroup atomic_uint*)&sh[" + at(0) + "]";
+        const AtomicOp op = AtomicOp(n.dy);
+        if (op == AtomicOp::CompareExchange) {
+            s += "    uint " + t + "o = as_type<uint>(" + V(n.d) + ".x);\n    while (!atomic_compare_exchange_weak_explicit(" + ptr + ", &" + t + "o, " + v +
+                 ", memory_order_relaxed, memory_order_relaxed) && " + t + "o == as_type<uint>(" + V(n.d) + ".x)) {}\n";
+            return "float4(as_type<float>(" + t + "o))";
+        }
+        const char* fn = op == AtomicOp::Add ? "add" : op == AtomicOp::Min ? "min" : op == AtomicOp::Max ? "max" : op == AtomicOp::And ? "and" : op == AtomicOp::Or ? "or" : op == AtomicOp::Xor ? "xor" : "exchange";
+        return "float4(as_type<float>(atomic_" + std::string(op == AtomicOp::Exchange ? "exchange" : std::string("fetch_") + fn) + "_explicit(" + ptr + ", " + v + ", memory_order_relaxed)))";
+    }
     if (n.input >= storage) { return "float4(0.0f)"; }
     const std::string k = std::to_string(images + n.input), t = "m" + std::to_string(id);
     static const char* kXyzw = "xyzw";
@@ -163,6 +207,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
         s += "\nkernel void kmain(device uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]]" + nativeArg + ", uint2 gid [[thread_position_in_grid]]) {\n";
         s += "    const uint outOff = P(0u); const uint outW = P(1u); const uint outH = P(2u);\n";
         s += "    if (gid.x >= outW || gid.y >= outH) { return; }\n";
+        if (g_shared.words > 0) { s += "    threadgroup uint sh[" + std::to_string(g_shared.words + 1) + "];\n"; }
         s += "    const int px = int(gid.x); const int py = int(gid.y);\n";
     } else {
         // Vertex stage: vertex `i` at P(0) + i * P(3) words: x, y, then the varyings. Metal's clip y points up:
@@ -426,10 +471,12 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
 } // namespace
 
 std::string EmitKernelMsl(const KernelGraph& graph, std::span<const Format> inputs, Format output, std::size_t storage, bool compute, std::uint32_t native) {
+    g_shared = {compute ? graph.sharedWords : 0u, 0u};
     return Emit(graph, inputs, output, false, 0, nullptr, false, storage, compute, native);
 }
 std::string EmitRasterMsl(const KernelGraph& program, std::span<const Format> textures, std::uint32_t varyings, const KernelGraph* vertexProgram, bool mesh,
                           std::uint32_t native, std::uint32_t storage, bool points) {
+    g_shared = {}; // (raster programs: no workgroup memory)
     std::string s = Emit(program, textures, Format::RGBA32F, true, varyings, vertexProgram, mesh, storage, false, native);
     if (points && mesh) { // Topology::Points: the vertex stage returns VOut plus [[point_size]] (the fragment's VOut matches by name)
         std::string p = "struct VOutP {\n    float4 position [[position]];\n    float ps [[point_size]];\n";

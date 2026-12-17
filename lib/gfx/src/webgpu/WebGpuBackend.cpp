@@ -153,8 +153,12 @@ public:
                 }
                 case StepKind::Storage: break; // its data went with the frame's uploads
                 case StepKind::Kernel: case StepKind::Compute:
-                    m_commands.insert(m_commands.end(), {kDispatch, std::uint32_t(Kernel(s, plan)), root(layout.Root(i)), (s.desc.width + 7) / 8,
-                                                         (s.desc.height + 7) / 8});
+                    if (s.kind == StepKind::Compute && s.kernel.sharedWords > 0) { // groups of 64 along x (KernelContext::Shared)
+                        m_commands.insert(m_commands.end(), {kDispatch, std::uint32_t(Kernel(s, plan)), root(layout.Root(i)), (s.desc.width + 63) / 64, s.desc.height});
+                    } else {
+                        m_commands.insert(m_commands.end(), {kDispatch, std::uint32_t(Kernel(s, plan)), root(layout.Root(i)), (s.desc.width + 7) / 8,
+                                                             (s.desc.height + 7) / 8});
+                    }
                     break;
                 case StepKind::Raster: {
                     // rgba32float cannot blend without the float32-blendable feature: draw in rgba16float then.

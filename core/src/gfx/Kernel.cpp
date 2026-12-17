@@ -412,7 +412,7 @@ void KernelGraph::SetInRange(std::uint32_t node, bool inRange) {
 }
 
 std::uint64_t KernelGraph::Hash() const {
-    std::uint64_t h = Mix64(0x84222325cbf29ce4ull, (std::uint64_t(root) << 8) | inputCount);
+    std::uint64_t h = Mix64(0x84222325cbf29ce4ull, (std::uint64_t(root) << 8) | inputCount | (std::uint64_t(sharedWords) << 40));
     for (std::uint32_t o : outputs) { h = Mix64(h, 0x6f7574ull ^ (std::uint64_t(o) << 24)); }
     // The nodes' part, cached: nodes only change through Add (which clears it). Prebuilt graphs (materials) are
     // hashed every frame by FrameShape - thousands of nodes per pass.
@@ -923,6 +923,7 @@ Expr KernelContext::Memory(Node n, bool effect) {
     if (effect) { m_graph.memory = id; }
     return {&m_graph, id};
 }
+void KernelContext::Shared(std::uint32_t words) { m_graph.sharedWords = std::min<std::uint32_t>(words, 4096); }
 Expr KernelContext::Load(int buffer, Expr wordIndex) {
     Node n;
     n.op = Op::BufLoad, n.input = std::uint8_t(buffer), n.dx = 4, n.a = Materialise(&m_graph, wordIndex);
