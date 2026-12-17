@@ -2135,15 +2135,15 @@ void TestDenseTiled() {
         for (auto& v : input) { v = std::bit_cast<std::uint32_t>(rnd()); }
         for (Backend backend : {Backend::Software, kGpu}) {
             if (backend == Backend::Software && rows > 1000) { continue; }
-            std::vector<float> results[2];
-            double ms[2] = {1e9, 1e9};
-            for (int tiled = 0; tiled < 2; ++tiled) {
+            std::vector<float> results[3];
+            double ms[3] = {1e9, 1e9, 1e9};
+            for (int tiled = 0; tiled < 3; ++tiled) {
                 Renderer r(nullptr, CompileOptions{.replay = true, .skipUnchanged = false, .debug = 0}, backend);
                 for (int frame = 0; frame < (backend == kGpu ? 8 : 1); ++frame) {
                     FrameBuilder& f = r.BeginFrame();
                     const StorageBuffer bufs[] = {f.Storage("w", std::uint32_t(weights.size()), weights, 1), f.Storage("in", rows * width, input, 1), f.Storage("out", rows * width, {}, 1)};
                     for (int rep = 0; rep < 8; ++rep) { // (8 layers a frame: enough work to time)
-                        if (tiled) { lib::DenseTiled(f, "d", rows, bufs, 0, width, 0, width, layer); } else { lib::Dense(f, "d", rows, bufs, 0, width, 0, width, layer); }
+                        if (tiled == 2) { lib::DenseMatrix(f, "d", rows, bufs, 0, width, 0, width, layer); } else if (tiled) { lib::DenseTiled(f, "d", rows, bufs, 0, width, 0, width, layer); } else { lib::Dense(f, "d", rows, bufs, 0, width, 0, width, layer); }
                     }
                     const Image dump = f.Kernel("dump", {}, bufs, {width / 4, rows, Format::RGBA32F}, [&](KernelContext& k) {
                         const Expr p = k.Pixel();
@@ -2158,10 +2158,10 @@ void TestDenseTiled() {
                 }
             }
             float worst = 0;
-            bool sized = results[0].size() == rows * width && results[1].size() == rows * width;
-            for (std::size_t i = 0; sized && i < results[0].size(); ++i) { worst = std::max(worst, std::fabs(results[0][i] - results[1][i])); }
+            bool sized = results[0].size() == rows * width && results[1].size() == rows * width && results[2].size() == rows * width;
+            for (std::size_t i = 0; sized && i < results[0].size(); ++i) { worst = std::max({worst, std::fabs(results[0][i] - results[1][i]), std::fabs(results[0][i] - results[2][i])}); }
             std::printf("dense tiled (%s, %u rows): worst difference %.2g%s\n", backend == Backend::Software ? "software" : "gpu", rows, worst,
-                        backend == kGpu ? (" - dense " + std::to_string(ms[0]) + " ms, tiled " + std::to_string(ms[1]) + " ms (8 layers)").c_str() : "");
+                        backend == kGpu ? (" - dense " + std::to_string(ms[0]) + " ms, tiled " + std::to_string(ms[1]) + " ms, matrix " + std::to_string(ms[2]) + " ms (8 layers)").c_str() : "");
             CHECK(sized && worst < 1e-4f);
         }
     }
@@ -2198,6 +2198,60 @@ void TestHalfPacking() {
         }
         std::printf("half packing (%s): %d bad of 8\n", backend == Backend::Software ? "software" : "gpu", bad);
         CHECK(bad == 0);
+    }
+}
+
+// KernelContext::MatMulAcc: 64 groups each multiply their 16x32 A by a 32x16 B in workgroup memory (C starts at a
+// bias), checked against the CPU on every backend (Metal: simdgroup matrices).
+void TestMatMulAcc() {
+    constexpr std::uint32_t K = 32, groups = 64, aWords = 16 * K, bWords = K * 16;
+    std::vector<std::uint32_t> data(groups * (aWords + bWords));
+    std::uint32_t seed = 7;
+    for (auto& w : data) { seed = seed * 1664525u + 1013904223u; w = std::bit_cast<std::uint32_t>(float(int(seed >> 24) - 128) / 64.0f); }
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        FrameBuilder& f = r.BeginFrame();
+        const StorageBuffer bufs[] = {f.Storage("ab", std::uint32_t(data.size()), data, 1), f.Storage("c", groups * 256, {}, 1)};
+        f.Compute("matmul", groups * 64, 1, {}, bufs, [&](KernelContext& k) {
+            k.Shared(aWords + bWords + 256);
+            const Expr x = k.ThreadId().x(), l = IAnd(x, Bits(63u)), g = IShr(x, Bits(6u));
+            const Expr src = IMul(g, Bits(aWords + bWords));
+            for (std::uint32_t i = 0; i < (aWords + bWords) / 64; ++i) { // stage A and B: 64 threads x 16 words
+                const Expr w = IAdd(l, Bits(64 * i));
+                k.StoreWord(KernelContext::kShared, w, k.LoadWord(0, IAdd(src, w)));
+            }
+            for (std::uint32_t i = 0; i < 4; ++i) { k.StoreWord(KernelContext::kShared, IAdd(Bits(aWords + bWords), IAdd(IMul(l, Bits(4u)), Bits(i))), Expr(0.5f)); }
+            k.MatMulAcc(0, aWords, aWords + bWords, K);
+            Expr last = Expr(0.0f);
+            for (std::uint32_t i = 0; i < 4; ++i) {
+                const Expr e = IAdd(IMul(l, Bits(4u)), Bits(i));
+                last = k.StoreWord(1, IAdd(IMul(g, Bits(256u)), e), k.LoadWord(KernelContext::kShared, IAdd(Bits(aWords + bWords), e)));
+            }
+            return last;
+        });
+        const Image dump = f.Kernel("dump", {}, bufs, {256, groups, Format::RGBA32F}, [](KernelContext& k) {
+            const Expr p = k.Pixel();
+            return k.LoadWord(1, IAdd(IMul(ToInt(p.y() - 0.5f), Bits(256u)), ToInt(p.x() - 0.5f)));
+        });
+        const ReadbackId id = f.Readback(dump);
+        f.Present(dump);
+        r.EndFrame();
+        const ImageData* d = r.Read(id);
+        if (!d || d->rgba.size() != groups * 256 * 4) { CHECK(false); continue; }
+        float worst = 0;
+        for (std::uint32_t g = 0; g < groups; ++g) {
+            const float* A = reinterpret_cast<const float*>(&data[g * (aWords + bWords)]);
+            const float* B = A + aWords;
+            for (std::uint32_t row = 0; row < 16; ++row) {
+                for (std::uint32_t col = 0; col < 16; ++col) {
+                    float want = 0.5f;
+                    for (std::uint32_t kk = 0; kk < K; ++kk) { want += A[row * K + kk] * B[kk * 16 + col]; }
+                    worst = std::max(worst, std::fabs(d->rgba[(std::size_t(g) * 256 + row * 16 + col) * 4] - want));
+                }
+            }
+        }
+        std::printf("matmul tile (%s): worst error %.2g\n", r.BackendName().c_str(), worst);
+        CHECK(worst < 1e-3f);
     }
 }
 
@@ -2737,6 +2791,7 @@ int main() {
     TestIntegerDivision();
     TestHalfPacking();
     TestWorkgroupMemory();
+    TestMatMulAcc();
     TestDenseTiled();
     TestRayTracedShadowSphere();
     TestFluid();

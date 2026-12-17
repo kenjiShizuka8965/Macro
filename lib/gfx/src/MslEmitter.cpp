@@ -113,6 +113,29 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
 /// Storage buffer ops (KernelContext::Load / Store / Atomic), as statements before the node's value; same rules as the
 /// SPIR-V emitter (branch-free bounds: out-of-range addresses become heap word 0, the sink). Atomics on the heap's
 /// words through `device atomic_uint*` (relaxed). UNTESTED here (no Mac): TESTING.md 9.11.
+/// KernelContext::MatMulAcc: simdgroup matrices (Apple GPUs: 32-wide simdgroups, 2 per group of 64; each takes two
+/// of C's four 8x8 tiles, K in steps of 8). TODO: Metal 4 tensor ops (mpp::tensor_ops::matmul2d) on M5 and later.
+std::string MatMulOp(const Node& n, std::string& s) {
+    if (g_shared.words == 0) { return "float4(0.0f)"; }
+    if (g_shared.pending) { s += kBarrier; }
+    g_shared.pending = 3;
+    const std::string A = std::to_string(std::bit_cast<std::uint32_t>(n.value[0])), B = std::to_string(std::bit_cast<std::uint32_t>(n.value[1])),
+                      C = std::to_string(std::bit_cast<std::uint32_t>(n.value[2])), K = std::to_string(n.dx);
+    s += "    { const uint sg = (gid.x & 63u) >> 5u;\n"
+         "      for (uint tile = sg * 2u; tile < sg * 2u + 2u; ++tile) {\n"
+         "        const uint tr = (tile >> 1u) * 8u, tc = (tile & 1u) * 8u;\n"
+         "        simdgroup_float8x8 acc; simdgroup_load(acc, (threadgroup float*)&sh[" + C + "u + tr * 16u + tc], 16);\n"
+         "        for (uint kk = 0u; kk < " + K + "u; kk += 8u) {\n"
+         "          simdgroup_float8x8 ma, mb;\n"
+         "          simdgroup_load(ma, (threadgroup float*)&sh[" + A + "u + tr * " + K + "u + kk], " + K + ");\n"
+         "          simdgroup_load(mb, (threadgroup float*)&sh[" + B + "u + kk * 16u + tc], 16);\n"
+         "          simdgroup_multiply_accumulate(acc, ma, mb, acc);\n"
+         "        }\n"
+         "        simdgroup_store(acc, (threadgroup float*)&sh[" + C + "u + tr * 16u + tc], 16);\n"
+         "      } }\n";
+    return "float4(0.0f)";
+}
+
 std::string MemoryOp(const Node& n, std::uint32_t id, std::size_t images, std::size_t storage, std::string& s) {
     if (n.input == std::uint8_t(KernelContext::kShared) && g_shared.words > 0) { // workgroup memory (+1 sink word)
         const bool load = n.op == Op::BufLoad, store = n.op == Op::BufStore;
@@ -336,6 +359,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
             case Op::Then: e = V(n.a); break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = MemoryOp(n, i, inputs.size() - storage, storage, s); break;
+            case Op::MatMulAcc: e = MatMulOp(n, s); break;
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("float4(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("float4(0.0f)"); break;
             case Op::SampleNearest: {

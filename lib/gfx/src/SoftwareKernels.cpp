@@ -60,6 +60,7 @@ void OperandNeeds(const Node& n, std::uint8_t need, std::uint8_t& a, std::uint8_
         case Op::BufAtomic: a = b = d = 1, c = 1; break;
         case Op::Then: a = need, c = 1; break;
         case Op::PackHalf2: a = 3; break;   // a.xy
+        case Op::MatMulAcc: c = 1; break;   // memory order only
         case Op::UnpackHalf2: a = 1; break; // a.x
         case Op::Combine: // component k of the result is component x of operand k
             a = (need & 1) ? 1 : 0, b = (need & 2) ? 1 : 0, c = (need & 4) ? 1 : 0, d = (need & 8) ? 1 : 0;
@@ -581,6 +582,21 @@ struct Runner {
             case Op::LoopStart: case Op::LoopIndex: case Op::LoopEnd: break; // RunPixels
             case Op::Then: MACRO_ELEMENTWISE(a[i]); break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: Memory(n, o, a, b, regs + (n.d != kNone ? std::size_t(n.d) * kN : 0), x0, regs); break;
+            case Op::MatMulAcc: { // the group = these 64 lanes: one product for all of them, in this segment's shared words
+                if (!sharedWords) { break; }
+                auto* sh = reinterpret_cast<std::uint32_t*>(regs + sharedAt);
+                const std::uint32_t A = std::bit_cast<std::uint32_t>(n.value[0]), B = std::bit_cast<std::uint32_t>(n.value[1]), C = std::bit_cast<std::uint32_t>(n.value[2]);
+                const std::uint32_t K = std::uint32_t(n.dx);
+                const auto at = [&](std::uint32_t w) { return w < sharedWords ? std::bit_cast<float>(sh[w]) : 0.0f; };
+                for (std::uint32_t r = 0; r < 16; ++r) {
+                    for (std::uint32_t c = 0; c < 16; ++c) {
+                        float sum = at(C + r * 16 + c);
+                        for (std::uint32_t kk = 0; kk < K; ++kk) { sum += at(A + r * K + kk) * at(B + kk * 16 + c); }
+                        if (C + r * 16 + c < sharedWords) { sh[C + r * 16 + c] = std::bit_cast<std::uint32_t>(sum); }
+                    }
+                }
+                break;
+            }
         }
 #undef MACRO_ELEMENTWISE
     }

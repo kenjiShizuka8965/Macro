@@ -656,6 +656,7 @@ private:
             case Op::LoopEnd: return m.Inst(OpLoad, tVec4, {m_accVar[n.a]});
             case Op::Then: return v(n.a);
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: return Memory(n);
+            case Op::MatMulAcc: return m_shared ? SharedMatMul(n) : F4(0, 0, 0, 0);
             case Op::PackHalf2: {
                 const std::uint32_t v2 = m.Inst(OpCompositeConstruct, tVec2, {X(v(n.a), 0), X(v(n.a), 1)});
                 return m.Inst(OpCompositeConstruct, tVec4, {AsFloat(Ext(tUint, GlslPackHalf2x16, {v2})), F(0.0f), F(0.0f), F(0.0f)});
@@ -728,6 +729,36 @@ private:
             old = m.Inst(code, tUint, {ptr, scope, relaxed, value});
         }
         return Splat(AsFloat(old));
+    }
+
+    /// KernelContext::MatMulAcc, portable form: thread l of the group computes C[l / 4][4 (l % 4) .. + 3] (unrolled over K).
+    /// TODO: VK_KHR_cooperative_matrix where the device has it (RDNA3: fp16 inputs).
+    std::uint32_t SharedMatMul(const Node& n) {
+        Module& m = m_m;
+        if (m_sharedPending) { Barrier(); }
+        m_sharedPending = 3;
+        const std::uint32_t A = std::bit_cast<std::uint32_t>(n.value[0]), B = std::bit_cast<std::uint32_t>(n.value[1]), C = std::bit_cast<std::uint32_t>(n.value[2]);
+        const std::uint32_t K = std::uint32_t(n.dx), last = m_graph.sharedWords; // (out of range -> the sink word)
+        const std::uint32_t l = m.Inst(OpBitwiseAnd, tUint, {m_gx, U(63)});
+        const std::uint32_t row = m.Inst(OpShiftRightLogical, tUint, {l, U(2)}), c0 = m.Inst(OpIMul, tUint, {m.Inst(OpBitwiseAnd, tUint, {l, U(3)}), U(4)});
+        auto ptr = [&](std::uint32_t index) {
+            const std::uint32_t safe = m.Inst(OpSelect, tUint, {m.Inst(OpULessThan, tBool, {index, U(last)}), index, U(last)});
+            return m.Inst(OpAccessChain, m_tPtrShared, {m_shared, safe});
+        };
+        auto load = [&](std::uint32_t index) { return AsFloat(m.Inst(OpLoad, tUint, {ptr(index)})); };
+        const std::uint32_t aRow = m.Inst(OpIAdd, tUint, {U(A), m.Inst(OpIMul, tUint, {row, U(K)})});
+        const std::uint32_t cRow = m.Inst(OpIAdd, tUint, {U(C), m.Inst(OpIMul, tUint, {row, U(16)})});
+        std::vector<std::uint32_t> a(K);
+        for (std::uint32_t kk = 0; kk < K; ++kk) { a[kk] = load(m.Inst(OpIAdd, tUint, {aRow, U(kk)})); }
+        for (std::uint32_t i = 0; i < 4; ++i) {
+            const std::uint32_t col = m.Inst(OpIAdd, tUint, {c0, U(i)}), cAt = m.Inst(OpIAdd, tUint, {cRow, col});
+            std::uint32_t sum = load(cAt);
+            for (std::uint32_t kk = 0; kk < K; ++kk) {
+                sum = m.Inst(OpFAdd, tFloat, {sum, m.Inst(OpFMul, tFloat, {a[kk], load(m.Inst(OpIAdd, tUint, {U(B + kk * 16), col}))})});
+            }
+            Emit(m.code, OpStore, {ptr(cAt), m.Inst(OpBitcast, tUint, {sum})});
+        }
+        return F4(0, 0, 0, 0);
     }
 
     std::uint32_t Memory(const Node& n) {

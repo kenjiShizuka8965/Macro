@@ -116,6 +116,40 @@ void DenseTiled(FrameBuilder& f, const std::string& name, std::uint32_t rows, st
     });
 }
 
+void DenseMatrix(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
+                 std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add) {
+    std::uint32_t kc = 0; // input chunk: the largest multiple of 8 up to 96 that divides the inputs
+    for (std::uint32_t c = 96; c >= 8; c -= 8) { if (layer.inputs % c == 0) { kc = c; break; } }
+    if (kc == 0 || layer.outputs % 16 != 0 || rows == 0) { Dense(f, name, rows, buffers, inBase, inStride, outBase, outStride, layer, add); return; }
+    const std::uint32_t rowTiles = (rows + 15) / 16, outTiles = layer.outputs / 16, ow = layer.outputs, A = 0, B = kc * 16, C = 2 * kc * 16;
+    f.Compute(name, rowTiles * outTiles * 64, 1, {}, buffers, [&](KernelContext& k) {
+        k.Shared(C + 256);
+        const int sh = KernelContext::kShared;
+        const Expr x = k.ThreadId().x(), l = IAnd(x, Bits(63u)), g = IShr(x, Bits(6u));
+        const Expr rowTile = IDiv(g, Bits(outTiles)), outTile = IMod(g, Bits(outTiles));
+        const Expr r = IShr(l, Bits(2u)), q4 = IMul(IAnd(l, Bits(3u)), Bits(4u));
+        const Expr o = IAdd(IMul(outTile, Bits(16u)), q4), row = IAdd(IMul(rowTile, Bits(16u)), r);
+        const Expr cAt = IAdd(Bits(C), IAdd(IMul(r, Bits(16u)), q4));
+        k.Store(sh, cAt, k.Load(0, IAdd(Bits(layer.bias), o))); // C starts at the bias
+        for (std::uint32_t c = 0; c < layer.inputs / kc; ++c) {
+            for (std::uint32_t i = 0; i < kc / 16; ++i) { // A: 16 rows x kc (kc * 4 float4); B: kc x 16 (kc * 4 float4) - 64 threads
+                const Expr idx = IAdd(l, Bits(64 * i));
+                const Expr ar = IDiv(idx, Bits(kc / 4)), ac = IMul(IMod(idx, Bits(kc / 4)), Bits(4u));
+                const Expr inRow = IAdd(IMul(rowTile, Bits(16u)), ar);
+                k.Store(sh, IAdd(Bits(A), IAdd(IMul(ar, Bits(kc)), ac)), k.Load(1, IAdd(Bits(inBase), IAdd(IMul(inRow, Bits(inStride)), IAdd(Bits(c * kc), ac)))));
+                const Expr bk = IShr(idx, Bits(2u)), bn = IMul(IAnd(idx, Bits(3u)), Bits(4u));
+                k.Store(sh, IAdd(Bits(B), IAdd(IMul(bk, Bits(16u)), bn)),
+                        k.Load(0, IAdd(Bits(layer.weights), IAdd(IMul(IAdd(Bits(c * kc), bk), Bits(ow)), IAdd(IMul(outTile, Bits(16u)), bn)))));
+            }
+            k.MatMulAcc(A, B, C, kc);
+        }
+        const Expr at = IAdd(Bits(outBase), IAdd(IMul(row, Bits(outStride)), o));
+        Expr value = Activate(k.Load(sh, cAt), layer.activation);
+        if (add) { value = value + k.Load(2, at); }
+        return k.Store(2, Select(Less(ToFloat(row), Expr(float(rows))), at, Bits(0xFFFFFFF0u)), value);
+    });
+}
+
 void LayerNorm(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::uint32_t width, std::span<const StorageBuffer> buffers, std::uint32_t gamma,
                std::uint32_t beta) {
     f.Compute(name, rows, 1, {}, buffers, [&](KernelContext& k) {

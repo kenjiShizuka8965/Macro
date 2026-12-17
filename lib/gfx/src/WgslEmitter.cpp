@@ -79,6 +79,22 @@ std::string IntExpr(const std::vector<Node>& nodes, const Node& n) {
 
 /// Storage buffer ops (KernelContext::Load / Store / Atomic), as statements before the node's `let`; same rules as
 /// the SPIR-V emitter (branch-free bounds: out-of-range addresses become heap word 0, the sink).
+/// KernelContext::MatMulAcc, portable form (WebGPU has no matrix units yet): thread l computes C[l / 4][4 (l % 4) ..].
+std::string MatMulOp(const Node& n, std::string& s) {
+    if (g_shared.words == 0) { return "vec4f(0.0)"; }
+    if (g_shared.pending) { s += kBarrier; }
+    g_shared.pending = 3;
+    const std::string A = std::to_string(std::bit_cast<std::uint32_t>(n.value[0])), B = std::to_string(std::bit_cast<std::uint32_t>(n.value[1])),
+                      C = std::to_string(std::bit_cast<std::uint32_t>(n.value[2])), K = std::to_string(n.dx);
+    s += "    { let ml = gid.x & 63u; let mr = ml >> 2u; let mc = (ml & 3u) * 4u;\n"
+         "      for (var i = 0u; i < 4u; i++) {\n"
+         "        var sum = bitcast<f32>(sh[" + C + "u + mr * 16u + mc + i]);\n"
+         "        for (var kk = 0u; kk < " + K + "u; kk++) { sum += bitcast<f32>(sh[" + A + "u + mr * " + K + "u + kk]) * bitcast<f32>(sh[" + B + "u + kk * 16u + mc + i]); }\n"
+         "        sh[" + C + "u + mr * 16u + mc + i] = bitcast<u32>(sum);\n"
+         "      } }\n";
+    return "vec4f(0.0)";
+}
+
 std::string MemoryOp(const Node& n, std::uint32_t id, std::size_t images, std::size_t storage, std::string& s) {
     if (n.input == std::uint8_t(KernelContext::kShared) && g_shared.words > 0) { // workgroup memory (+1 sink word)
         const bool load = n.op == Op::BufLoad, store = n.op == Op::BufStore;
@@ -334,6 +350,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
             case Op::Then: e = V(n.a); break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = MemoryOp(n, i, inputs.size() - storage, storage, s); break;
+            case Op::MatMulAcc: e = MatMulOp(n, s); break;
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("vec4f(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("vec4f(0.0f)"); break;
             case Op::SampleNearest: {

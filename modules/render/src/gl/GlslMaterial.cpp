@@ -145,7 +145,7 @@ std::string EmitMaterialGlsl(const MaterialFn& material) {
             case Op::LoopIndex: e = "vec4(float(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
             case Op::Then: e = V(n.a); break;
-            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = "vec4(0.0)"; break; // (storage: Vulkan / software so far; Renderer skips such frames elsewhere)
+            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: case Op::MatMulAcc: e = "vec4(0.0)"; break; // (storage: Vulkan / software so far; Renderer skips such frames elsewhere)
             case Op::Fwidth: e = "fwidth(" + a() + ")"; break;
             case Op::Count: e = "vec4(0.0)"; break;
         }

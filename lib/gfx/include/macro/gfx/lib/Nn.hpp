@@ -29,6 +29,11 @@ void Dense(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::sp
 /// otherwise it runs Dense.
 void DenseTiled(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
                 std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add = false);
+/// Dense through KernelContext::MatMulAcc (native matrix units where the backend has them: Metal simdgroup
+/// matrices): per group 16 rows x 16 outputs, inputs in chunks of up to 96. Inputs a multiple of 8 and outputs of 16,
+/// else Dense.
+void DenseMatrix(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::span<const StorageBuffer> buffers, std::uint32_t inBase, std::uint32_t inStride,
+                 std::uint32_t outBase, std::uint32_t outStride, const Linear& layer, bool add = false);
 /// out[row] = LayerNorm(in[row]) * gamma + beta over `width` (multiple of 4) floats per row (eps 1e-5, as PyTorch).
 /// Buffers: 0 weights (gamma, beta at those words), 1 input, 2 output.
 void LayerNorm(FrameBuilder& f, const std::string& name, std::uint32_t rows, std::uint32_t width, std::span<const StorageBuffer> buffers, std::uint32_t gamma,

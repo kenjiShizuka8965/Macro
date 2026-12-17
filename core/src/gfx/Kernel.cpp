@@ -10,7 +10,7 @@ constexpr const char* kOpNames[] = {"const", "uniform", "pixel", "sample", "samp
                                     "min", "max", "pow", "neg", "abs", "floor", "fract", "sqrt", "exp", "log", "sin", "cos",
                                     "less", "select", "mix", "dot3", "dot4", "swizzle", "combine", "atan2", "fwidth", "varying",
                                     "sampleNearest", "instance", "corner", "attribute", "clip", "iadd", "isub", "imul", "iand",
-                                    "ior", "ixor", "ishl", "ishr", "idiv", "imod", "toInt", "toFloat", "packHalf2", "unpackHalf2", "loopStart", "loopIndex", "loopEnd",
+                                    "ior", "ixor", "ishl", "ishr", "idiv", "imod", "toInt", "toFloat", "packHalf2", "unpackHalf2", "matMulAcc", "loopStart", "loopIndex", "loopEnd",
                                     "bufLoad", "bufStore", "bufAtomic", "then", "instanceId"};
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<std::size_t>(Op::Count));
 
@@ -946,6 +946,12 @@ Expr KernelContext::Memory(Node n, bool effect) {
     const std::uint32_t id = m_graph.Add(n);
     if (effect) { m_graph.memory = id; }
     return {&m_graph, id};
+}
+void KernelContext::MatMulAcc(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t k) {
+    Node n;
+    n.op = Op::MatMulAcc, n.input = std::uint8_t(kShared), n.dx = std::int16_t(std::min<std::uint32_t>(std::max<std::uint32_t>(k / 8 * 8, 8), 256));
+    n.value = {std::bit_cast<float>(a), std::bit_cast<float>(b), std::bit_cast<float>(c), 0.0f};
+    Memory(n, true);
 }
 void KernelContext::Shared(std::uint32_t words) { m_graph.sharedWords = std::min<std::uint32_t>(words, 4096); }
 Expr KernelContext::Load(int buffer, Expr wordIndex) {
