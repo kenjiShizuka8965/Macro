@@ -1,0 +1,104 @@
+{
+ "commit": "ee5933e33651f52859596087403eb9a109ba8546e6a422083da90636ac496bb2",
+ "finished": "2026-12-17T03:16:30+00:00",
+ "host": {
+  "cpu": "Apple M5",
+  "cpu_flags": [
+   "arm.FEAT_BF16",
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "arm.FEAT_I8MM",
+   "arm.FEAT_SME",
+   "arm.FEAT_SME2",
+   "arm.FEAT_SME2p1",
+   "arm.FEAT_SME_B16B16",
+   "arm.FEAT_SME_F16F16",
+   "arm.FEAT_SME_F64F64",
+   "arm.FEAT_SME_I16I64",
+   "neon"
+  ],
+  "cpus": 10,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M5"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.2.1-arm64-arm-64bit",
+  "python": "3.11.8",
+  "ram_gb": 16.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "build": {
+   "exit": 1,
+   "failures": [
+    "modules/render/src/gfx/GfxScene3D.cpp:377:92: error: no viable conversion from 'array<[...], 5>' to 'const array<[...], 6>'",
+    "error: 1 compilation errors"
+   ],
+   "group": "build",
+   "metrics": [],
+   "seconds": 3.0,
+   "tail": [
+    "modules/render/src/gfx/GfxScene3D.cpp:377:92: error: no viable conversion from 'array<[...], 5>' to 'const array<[...], 6>'",
+    "    if (fogBuffer >= 0) { colour = gfx::ApplyFroxels(k, fogBuffer, colour, world, uCamera, fogU); } // the fog between it and the camera",
+    "                                                                                           ^",
+    "/opt/homebrew/Cellar/zig/0.17.1/lib/zig/libcxx/include/array:175:8: note: candidate constructor (the implicit copy constructor) not viable: no known conversion from 'std::array<Expr, 5>' to 'const array<macro::gfx::Expr, 6> &' for 1st argument",
+    "struct array {",
+    "       ^",
+    "/opt/homebrew/Cellar/zig/0.17.1/lib/zig/libcxx/include/array:175:8: note: candidate constructor (the implicit move constructor) not viable: no known conversion from 'std::array<Expr, 5>' to 'array<macro::gfx::Expr, 6> &&' for 1st argument",
+    "struct array {",
+    "       ^",
+    "lib/gfx/include/macro/gfx/effects/Fog.hpp:33:116: note: passing argument to parameter 'u' here",
+    "Expr ApplyFroxels(KernelContext& k, int buffer, Expr radiance, Expr world, Expr camera, const std::array<Expr, 6>& u);",
+    "                                                                                                                   ^",
+    "error: 1 compilation errors",
+    "failed command: /opt/homebrew/Cellar/zig/0.17.1/bin/zig build-lib -cflags -std=c++20 -Wall -Wextra -Wno-missing-field-initializers -fno-sanitize=undefined -fno-math-errno -D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES -- modules/render/src/BatchRenderer2D.cpp modules/render/src/Font.cpp modules/render/src/RenderModule.cpp modules/render/src/gl/GLLoader.cpp modules/render/src/gl/GLRenderDevice.cpp modules/render/src/gl/GLScene3D.cpp modules/render/src/gl/GLSplats.cpp modules/render/src/gl/GlslMaterial.cpp modules/render/src/Renderer3D.cpp modules/render/src/gfx/GfxRenderDevice.cpp modules/render/src/gfx/GfxScene3D.cpp -fPIC -Ofast -I core/include -I modules/render/include -I vendor/stb -I vendor/stb -I .zig-cache/o/31862b6f660dd84890962575457bffc9 -I lib/gfx/include -Mroot -lc++ -lc --cache-dir .zig-cache --global-cache-dir /Users/etlikrep/.cache/zig --build-root . --name macro_render -static --zig-lib-dir /opt/homebrew/Cellar/zig/0.17.1/lib/zig/ --listen=-",
+    "",
+    "Build Summary: 69/82 steps succeeded (1 failed)",
+    "install transitive failure",
+    "+- install macro_render transitive failure",
+    "|  +- compile lib macro_render fast native 1 errors",
+    "+- install macro_host transitive failure",
+    "|  +- compile exe macro_host fast native transitive failure",
+    "|     +- compile lib macro_render fast native (+3 more reused dependencies)",
+    "|     +- compile lib macro_render fast native (+3 more reused dependencies)",
+    "+- install model_viewer transitive failure",
+    "|  +- compile exe model_viewer fast native transitive failure",
+    "|     +- compile lib macro_render fast native (+3 more reused dependencies)",
+    "|     +- compile lib macro_render fast native (+3 more reused dependencies)",
+    "+- install audio_lab transitive failure",
+    "|  +- compile exe audio_lab fast native transitive failure",
+    "|     +- compile lib macro_render fast native (+3 more reused dependencies)",
+    "|     +- compile lib macro_render fast native (+3 more reused dependencies)",
+    "+- install lab3d transitive failure",
+    "|  +- compile exe lab3d fast native transitive failure",
+    "|     +- compile lib macro_render fast native (+3 more reused dependencies)",
+    "|     +- compile lib macro_render fast native (+3 more reused dependencies)",
+    "+- install ui_demo transitive failure",
+    "   +- compile exe ui_demo fast native transitive failure",
+    "      +- compile lib macro_render fast native (+3 more reused dependencies)",
+    "      +- compile lib macro_render fast native (+3 more reused dependencies)",
+    ""
+   ],
+   "timed_out": false
+  },
+  "tas": {
+   "group": "usage",
+   "skipped": "build failed"
+  },
+  "test": {
+   "group": "correctness",
+   "skipped": "build failed"
+  },
+  "usage": {
+   "group": "usage",
+   "skipped": "build failed"
+  }
+ },
+ "machine": "m5-air",
+ "ok": false,
+ "schema": 1,
+ "started": "2026-12-17T03:16:27+00:00",
+ "subject": "NeDO: stop the explosion - strain limit averaged (Jacobi sums overshot and grew), capped optimiser step, NaN/inf guards; fog continues past the froxel grid (no hard edge); test: NeDO stress (walker through a pinned sheet)"
+}
