@@ -137,6 +137,7 @@ struct VrEyes {
     std::array<float, 2> openness{1, 1};
     std::array<float, 2> pupilMillimetres{};
     float sampleAgeMs = 0;             ///< how old the eye sample is at the predicted display time (0: unknown)
+    double sampleTime = 0;             ///< the sample's time in seconds (runtime clock; 0: unknown): a new value = a fresh sample
 };
 
 /// Foveated rendering with layers: per eye a second image covering only `fov` (a window inside the eye's view, around
@@ -146,6 +147,12 @@ struct VrInsetLayer {
     std::array<TextureId, 2> images{}; ///< invalid: no inset this frame
     std::array<VrFov, 2> fov{};
     std::array<int, 2> size{};         ///< the images' pixel size
+    /// With `posed`: each inset is its own camera looking along the gaze (pose: the eye's position, turned to the gaze;
+    /// fov symmetric) - a small view tangent to the sphere of directions at the gaze, so the window keeps its angular
+    /// size and shape anywhere in the field of view (a window cut from the eye's flat image plane stretches away from
+    /// the centre). Without: the window is a part of the eye's own image plane (fov inside the eye's).
+    std::array<VrPose, 2> pose{};
+    bool posed = false;
     bool insetOnly = false;
 };
 

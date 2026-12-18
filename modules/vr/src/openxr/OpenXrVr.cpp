@@ -703,6 +703,11 @@ void OpenXrVr::SubmitFrame(IRenderDevice& device) {
         v = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
         v.pose = s.views[std::size_t(eye)].pose, v.fov = s.views[std::size_t(eye)].fov;
         if (fov) { v.fov = {fov->left, fov->right, fov->up, fov->down}; }
+        if (fov && inset.posed) { // the inset's own camera, turned to the gaze
+            const VrPose& q = inset.pose[std::size_t(eye)];
+            v.pose.orientation = {q.orientation.x, q.orientation.y, q.orientation.z, q.orientation.w};
+            v.pose.position = {q.position.x, q.position.y, q.position.z};
+        }
         v.subImage.swapchain = sc.handle;
         v.subImage.imageRect = {{0, 0}, {sc.width, sc.height}};
     };
@@ -875,6 +880,7 @@ void OpenXrVr::BeginNextFrame() {
                 VrPose gaze = ToPose(g.pose);
                 const bool old = sample.time > 0 && sample.time < t;
                 eyes.sampleAgeMs = old ? float(double(t - sample.time) * 1e-6) : 0.0f;
+                eyes.sampleTime = sample.time > 0 ? double(sample.time) * 1e-9 : 0.0;
                 // The eye-in-head part is from sample.time, combined with the head at t: during a head turn the gaze swings
                 // with the head until a new sample arrives. Take the head's rotation since the sample back out (a held gaze
                 // stays on its world point - the vestibulo-ocular reflex keeps it there).

@@ -403,6 +403,7 @@ private:
         if (m_shadowMap) { ShadowSettings sh; sh.distance = 12.0f; m_r3->SetShadows(sh); }
         m_r3->AddLight(Light3D::Sun({-0.4f, -1.0f, -0.3f}, Color{1, 0.96f, 0.9f, 1}, 2.5f, m_shadowMap || m_rt.shadows));
         RayTracingSettings rt = m_rt;
+        if (m_periphery3D) { rt.shadows = rt.reflections = false; } // (the low-res surround while foveated: the inset traces)
         rt.fovea = m_fovea == 0 ? 0.0f : 0.35f, rt.foveaX = rt.foveaY = 0.0f;
         if (m_fovea == 2 && m_gaze.active) {
             const Vec3 p = m_gaze.gaze.position + m_gazeDir * 10.0f;
@@ -433,6 +434,17 @@ private:
     }
 
     /// The fovea's window for one eye: centred on the gaze (or ahead), kept inside the eye's field of view.
+    /// The inset's camera for one eye: the eye's position turned (shortest arc) from the eye's forward to the gaze.
+    VrPose InsetPose(const VrEye& eye) const {
+        const Vec3 forward = eye.pose.orientation.Rotate({0, 0, -1});
+        Vec3 dir = m_gaze.active ? m_gazeDir : forward;
+        if (Dot(dir, forward) < 0.2f) { dir = forward; } // (behind or far outside the view: keep it ahead)
+        const Vec3 axis = Cross(forward, dir);
+        const float s = axis.Length(), c = Dot(forward, dir);
+        const Quat turn = s > 1e-6f ? Quat::AxisAngle(axis * (1.0f / s), std::atan2(s, c)) : Quat{};
+        return {eye.pose.position, turn * eye.pose.orientation};
+    }
+
     VrFov InsetFov(const VrEye& eye) const {
         float ax = 0, ay = 0;
         if (m_gaze.active) {
@@ -466,22 +478,28 @@ private:
         for (int e = 0; e < 2; ++e) {
             const VrEye& eye = frame.eyes[std::size_t(e)];
             const Mat4 view = eye.pose.View();
-            if (!insetOnly) { // the eye (low resolution while foveated)
+            if (!insetOnly) { // the eye (low resolution while foveated: no ray tracing there, the inset traces)
                 const Mat4 projection = ProjectionFromFov(eye.fov, 0.05f, 100.0f);
+                m_periphery3D = m_foveation != 0;
                 m_r3->BeginView(m_eyes[std::size_t(e)], view, projection, clear);
                 DrawWorld(projection * view);
                 m_r3->EndView();
             }
-            if (m_foveation != 0) { // the gaze window at full density
-                inset.fov[std::size_t(e)] = InsetFov(eye);
+            if (m_foveation != 0) { // the gaze window at full density: its own camera along the gaze, a square of +-h
+                const float h = m_foveaDegrees[m_foveaSize] * 0.0174533f;
+                inset.pose[std::size_t(e)] = InsetPose(eye), inset.posed = true;
+                inset.fov[std::size_t(e)] = {-h, h, h, -h};
+                m_insetCentre = InsetFov(eye); // (the desktop mirror's placement: the window's centre on the eye's image)
+                const Mat4 insetView = inset.pose[std::size_t(e)].View();
                 const Mat4 projection = ProjectionFromFov(inset.fov[std::size_t(e)], 0.05f, 100.0f);
-                m_r3->BeginView(m_insets[std::size_t(e)], view, projection, clear);
-                DrawWorld(projection * view);
+                m_periphery3D = false;
+                m_r3->BeginView(m_insets[std::size_t(e)], insetView, projection, clear);
+                DrawWorld(projection * insetView);
                 m_r3->EndView();
                 inset.images[std::size_t(e)] = m_insets[std::size_t(e)];
             }
         }
-        m_insetFov = inset.fov[0];
+        m_insetFov = m_insetCentre;
         if (m_foveation != 0) {
             inset.size = m_insetSize, inset.insetOnly = insetOnly;
             if (!m_vr->SetInsetLayer(inset) && !m_warnedInset) { m_log->Warn("VrLab", "this VR backend has no inset layers"), m_warnedInset = true; }
@@ -560,8 +578,16 @@ private:
         if (eyes.active) {
             const Vec3 raw = eyes.gaze.orientation.Rotate({0, 0, -1});
             const float kCut[3] = {0, 2.0f, 0.7f}, kBeta[3] = {0, 1.2f, 0.7f};
-            if (m_smoothing == 0) { m_gazeDir = raw; }
-            else { m_gazeFilter.SetParameters(kCut[m_smoothing], kBeta[m_smoothing]); m_gazeDir = m_gazeFilter(raw, float(t.unscaledDeltaTime)).Normalized(); }
+            // fed only fresh samples, with the time between samples (a repeated sample is not a measurement of
+            // stillness: it would drag the filter's speed estimate down and the fovea would trail the next saccade)
+            const bool fresh = eyes.sampleTime <= 0 || eyes.sampleTime != m_lastSample;
+            const float dt = eyes.sampleTime > 0 && m_lastSample > 0 ? float(eyes.sampleTime - m_lastSample) : float(t.unscaledDeltaTime);
+            if (fresh) {
+                m_lastSample = eyes.sampleTime, ++m_freshSamples;
+                if (m_smoothing == 0) { m_gazeDir = raw; }
+                else if (dt > 0 && dt < 0.25f) { m_gazeFilter.SetParameters(kCut[m_smoothing], kBeta[m_smoothing]); m_gazeDir = m_gazeFilter(raw, dt).Normalized(); }
+                else { m_gazeFilter.Reset(), m_gazeDir = m_gazeFilter(raw, dt).Normalized(); }
+            }
         } else {
             m_gazeFilter.Reset();
         }
@@ -577,7 +603,8 @@ private:
             const float fps = m_fpsFrames > 0 ? float(m_fpsFrames) / std::max(m_fpsTime, 1e-3f) : 0.0f;
             ctx.log->Info("VrLab", "drawn {} objects; {:.1f} s running; {:.1f} fps (app); head at y {:.2f} m{}", s.drawn, m_time, fps, frame.eyes[0].pose.position.y,
                           m_gaze.active ? Format("; gaze ({:.2f}, {:.2f}, {:.2f})", m_gazeDir.x, m_gazeDir.y, m_gazeDir.z) : std::string());
-            m_fpsFrames = 0, m_fpsTime = 0;
+            if (m_freshSamples > 0) { ctx.log->Info("VrLab", "eye samples: {:.0f} fresh / s (age {:.0f} ms)", float(m_freshSamples) / std::max(m_fpsTime, 1e-3f), m_gaze.sampleAgeMs); }
+            m_fpsFrames = 0, m_fpsTime = 0, m_freshSamples = 0;
         }
     }
 
@@ -612,9 +639,12 @@ private:
     const float m_peripheryScales[3] = {0.25f, 0.35f, 0.5f};
     std::array<TextureId, 2> m_insets{};
     std::array<int, 2> m_fullEye{1024, 1024}, m_eyeSize{}, m_insetSize{};
-    VrFov m_eyeFov{}, m_insetFov{};
+    VrFov m_eyeFov{}, m_insetFov{}, m_insetCentre{};
+    bool m_periphery3D = false; ///< drawing the foveated surround (no ray tracing)
     OneEuroFilter3 m_gazeFilter{0.7f, 0.7f};
     Vec3 m_gazeDir{0, 0, -1};
+    double m_lastSample = 0;
+    std::uint64_t m_freshSamples = 0; ///< unique eye samples (the log shows their rate)
     int m_smoothing = 2; ///< gaze smoothing: 0 off, 1 light, 2 strong
     int m_row = 0, m_lastVertical = 0, m_lastSideways = 0;
     bool m_panel = true, m_triggerDown = false, m_gazeComp = true, m_warnedInset = false;
