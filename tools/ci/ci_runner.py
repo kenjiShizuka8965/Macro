@@ -633,6 +633,7 @@ def test_commit(args, home, repo, zig, sha):
             if code != 0 and name == "test": # a test program that died without a FAIL line: run it alone, keep its last lines
                 for m in re.finditer(r'failed command: "?([^"\n]+?(?:core|gfx|module|interface)_tests(?:\.exe)?)"?\s*$', out, re.M):
                     exe = m.group(1).replace("\\\\", "\\")
+                    exe = str((Path(repo) / exe).resolve()) # (Windows resolves a relative program against the runner's cwd, not cwd=)
                     c2, o2, _, _ = run([exe], cwd=repo, timeout=600)
                     failures += [f"{Path(exe).name} alone (exit {c2}): {l.strip()[:300]}" for l in o2.splitlines()[-12:]]
             job = {"exit": code, "seconds": round(secs, 1), "timed_out": timed_out, "failures": failures,
