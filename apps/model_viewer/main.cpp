@@ -525,7 +525,8 @@ private:
         m_center = b.Center();
         m_radius = std::max(b.Extent().Length(), 0.01f);
         m_distance = m_radius * 2.6f;
-        m_floor = b.min.y;
+        // A hair below the model: flat models (MorphPrimitivesTest's base) would z-fight a ground at min.y.
+        m_floor = b.min.y - m_radius * 0.004f;
     }
 
     std::string m_file;

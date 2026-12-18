@@ -19,7 +19,7 @@ StorageBuffer SimulateXpbd(FrameBuilder& f, XpbdState& st, const XpbdBody& body,
                            std::span<const std::pair<std::uint32_t, Vec3>> pins, std::span<const XpbdCollider> colliders) {
     const std::uint32_t n = std::uint32_t(body.positions.size()), m = std::uint32_t(body.constraints.size());
     // Static data, uploaded once (version 1): the particles' start state and the constraints.
-    static thread_local std::vector<std::uint32_t> init, cons, pinWords;
+    std::vector<std::uint32_t>&init = st.init, &cons = st.cons, &pinWords = st.pinWords; // (per body: two bodies in one frame must not share them)
     if (st.frames == 0) { // (later frames pass no data: the GPU copies are kept)
         init.assign(std::size_t(n) * kWords, 0);
         for (std::uint32_t i = 0; i < n; ++i) {
@@ -98,7 +98,7 @@ StorageBuffer SimulateXpbd(FrameBuilder& f, XpbdState& st, const XpbdBody& body,
                 const Expr w = pa.w() + pbv.w();
                 const Expr constraint = len - con.z();
                 const Expr dl = -constraint / Max(w + con.w() / range.z(), Expr(1e-12f));
-                const Expr dir = d / len;
+                const Expr dir = d / Max(len, Expr(1e-6f)); // (coincident ends: a zero direction, not NaN)
                 const Expr na = Xyz(pa) + dir * (pa.w() * dl), nb = Xyz(pbv) - dir * (pbv.w() * dl);
                 k.Store(0, atA, Combine(na.x(), na.y(), na.z(), pa.w()));
                 return k.Store(0, atB, Combine(nb.x(), nb.y(), nb.z(), pbv.w()));

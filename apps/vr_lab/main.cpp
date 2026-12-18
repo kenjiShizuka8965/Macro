@@ -18,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <memory>
 #include <string>
 #include <vector>
@@ -43,6 +44,8 @@
 #include "macro/vr/VrModule.hpp"
 #include "macro/core/Format.hpp"
 #include "macro/core/Utf8Path.hpp"
+#include "macro/core/vr/AimStabilizer.hpp"
+#include "macro/core/vr/GazeTest.hpp"
 #include "macro/core/vr/GazeTracker.hpp"
 #include <algorithm>
 
@@ -53,6 +56,7 @@ extern "C" int macro_easy_font_print(float x, float y, char* text, unsigned char
 namespace {
 
 bool g_rayTracing = true; ///< the renderer traces rays (gfx; not --renderer gl / software)
+float g_aimPitch = 0.0f; ///< --aim-pitch: degrees the aim ray tilts down
 float g_eyeScale = 0.0f; ///< --vr-scale (0: auto, at most 2048 px a side - PSVR2's panel is 2000 x 2040)
 
 Material3D Mat(Color c, float roughness = 0.6f) {
@@ -237,8 +241,15 @@ private:
                 const bool on = (c.buttons & bits[b]) != 0;
                 Box(at({-0.015f + 0.01f * float(b), 0.075f, 0.03f}), {0.007f, 0.007f, 0.007f}, on ? Color{1, 1, 1, 1} : Color{0.15f, 0.15f, 0.2f, 1}, c.grip.orientation);
             }
-            const Vec3 forward = c.aim.orientation.Rotate({0, 0, -1});
-            Box(c.aim.position + forward * 1.0f, {0.002f, 0.002f, 2.0f}, Color{0.3f, 0.8f, 1.0f, 1}, c.aim.orientation);
+            // the aim ray, held still through trigger pulls (the wrist kicks it up as the click lands); while held,
+            // a dim ray shows the live pose it ignores
+            AimStabilizer& stabilizer = m_aim[hand == VrHand::Right ? 1 : 0];
+            stabilizer.settings().pitchOffsetDeg = g_aimPitch;
+            const Quat ray = m_stabilize ? stabilizer.Update(m_time, c.aim.orientation, c.trigger) : c.aim.orientation;
+            Box(c.aim.position + ray.Rotate({0, 0, -1}) * 1.0f, {0.002f, 0.002f, 2.0f}, Color{0.3f, 0.8f, 1.0f, 1}, ray);
+            if (m_stabilize && stabilizer.Holding()) {
+                Box(c.aim.position + c.aim.orientation.Rotate({0, 0, -1}) * 0.5f, {0.001f, 0.001f, 1.0f}, Color{0.3f, 0.3f, 0.35f, 1}, c.aim.orientation);
+            }
         }
     }
 
@@ -326,9 +337,10 @@ private:
         for (int r = 0; r < kRows && m_input; ++r) { // keys 1-9, then 0 for row 10
             if (m_input->WasKeyPressed(r < 9 ? Key(int(Key::Num1) + r) : Key::Num0)) { m_row = r, Change(ctx, r, 1); }
         }
+        if (m_input && m_input->WasKeyPressed(Key::G)) { m_row = 10, Change(ctx, 10, 1); }
     }
 
-    static constexpr int kRows = 10;
+    static constexpr int kRows = 12;
     /// Row r of the menu: its label and current value.
     std::string RowText(int r) const {
         static const char* const kFov[] = {"off", "layered (sharp inset over low-res eyes)", "inset only (just the gaze window)"};
@@ -343,6 +355,9 @@ private:
             case 5: return Format("RT shadows: {}{}", m_rt.shadows ? "on" : "off", rt);
             case 6: return Format("Shadow map: {}", m_shadowMap ? "on" : "off");
             case 7: return Format("Gaze ray: {}", m_gazeRay ? "on" : "off");
+            case 10: return m_gazeTest.Running() ? Format("Gaze test: running, {:.0f} s left (change to stop)", GazeTest::kDuration - (m_time - m_testStart))
+                                                 : m_gazeTestScore.empty() ? std::string("Gaze test: start (1 minute: stare, snap, follow; key G)") : "Gaze test: " + m_gazeTestScore;
+            case 11: return Format("Aim ray: {}", m_stabilize ? "held still through trigger pulls" : "raw controller pose");
             case 9: return Format("Gaze filter: {}", m_smoothing == 0 ? "off (raw samples)" : m_smoothing == 1 ? "fixations steadied" : "fixations steadied + saccade landing predicted");
             default: return Format("Gaze latency compensation: {}{}", m_gazeComp ? "on" : "off", m_gaze.sampleAgeMs > 0 ? Format(" (sample {:.0f} ms old)", m_gaze.sampleAgeMs) : std::string());
         }
@@ -359,6 +374,12 @@ private:
             case 6: m_shadowMap = !m_shadowMap; break;
             case 7: m_gazeRay = !m_gazeRay; break;
             case 9: cycle(m_smoothing, 3); m_tracker.Reset(); break;
+            case 11: m_stabilize = !m_stabilize; break;
+            case 10:
+                if (m_gazeTest.Running()) { m_gazeTest.Stop(); break; }
+                if (!m_gaze.active) { ctx.log->Warn("VrLab", "gaze test: no eye tracking"); break; }
+                m_gazeTest.Start(m_head.position, m_head.orientation), m_testStart = m_time, m_testClock = m_gaze.sampleTime > 0 ? m_gaze.sampleTime - m_time : 0;
+                break;
             default: m_gazeComp = !m_gazeComp, m_vr->SetGazeCompensation(m_gazeComp); break;
         }
         ctx.log->Info("VrLab", "{}", RowText(r));
@@ -394,7 +415,7 @@ private:
         if (!yellow.empty()) { m_r3->DrawInstanced(m_cube, m, yellow); }
         Material3D back;
         back.unlit = true, back.castsShadows = false, back.baseColor = Color{0.05f, 0.06f, 0.08f, 1};
-        m_r3->Draw(m_cube, back, place * Mat4::Trs({185, -38, -1.5f}, {}, {390, 120, 1}));
+        m_r3->Draw(m_cube, back, place * Mat4::Trs({185, -50, -1.5f}, {}, {390, 150, 1}));
     }
 
     /// Lights for one eye, and the ray tracing with the fovea at the gaze (projected into this eye) or the middle.
@@ -466,6 +487,59 @@ private:
         DrawControllers();
         DrawTracking();
         DrawPanel();
+        DrawGazeTest();
+    }
+
+    /// The gaze test's dot (white, red while the filter sees a saccade) and its instruction above.
+    void DrawGazeTest() {
+        if (!m_gazeTest.Running()) { return; }
+        const double t = m_time - m_testStart;
+        const Vec3 p = m_gazeTest.Target(t);
+        Material3D m;
+        m.unlit = true, m.castsShadows = false;
+        m.baseColor = m_tracker.InSaccade() ? Color{1, 0.3f, 0.2f, 1} : Color::White();
+        m_r3->Draw(m_ball, m, Mat4::Trs(p, {}, {0.025f, 0.025f, 0.025f})); // 0.7 degrees at 2 m
+        m.baseColor = Color{0, 0, 0, 1};
+        m_r3->Draw(m_ball, m, Mat4::Trs(p + (m_head.position - p).Normalized() * 0.013f, {}, {0.006f, 0.006f, 0.006f})); // a centre to aim at
+        const Vec3 f = m_head.orientation.Rotate({0, 0, -1});
+        const Quat facing = Quat::AxisAngle({0, 1, 0}, std::atan2(-f.x, -f.z));
+        const Mat4 place = Mat4::Trs(m_head.position + facing.Rotate({0, 0.45f, -kTextDistance}), facing, {0.0016f, 0.0016f, 0.0016f});
+        std::vector<Mat4> text;
+        const std::string_view say = GazeTest::Instruction(GazeTest::PhaseAt(t));
+        Text3D(say, -float(say.size()) * 2.6f, 0, place, Color::White(), text);
+        m.baseColor = Color{0.9f, 0.9f, 0.9f, 1};
+        if (!text.empty()) { m_r3->DrawInstanced(m_cube, m, text); }
+    }
+    static constexpr float kTextDistance = 2.0f;
+
+    /// The finished test: scores in the log and the menu, every sample in exports://gaze-test-<time>.csv.
+    void FinishGazeTest(const EngineContext& ctx) {
+        const GazeTest::Result r = m_gazeTest.Score();
+        auto line = [&](const char* name, const GazeTest::Scores& s) {
+            ctx.log->Info("VrLab", "gaze test {}: accuracy {:.2f} deg, jitter {:.3f} deg s2s / {:.3f} deg sd; snaps {}/{} landed, median {:.0f} ms, settled error {:.2f} deg; pursuit error {:.2f} deg, lag {:.0f} ms",
+                          name, s.accuracy, s.precisionS2S, s.precisionSd, s.snapsLanded, GazeTest::kJumps, s.snapLatencyMs, s.snapAccuracy, s.pursuitError, s.pursuitLagMs);
+        };
+        ctx.log->Info("VrLab", "gaze test: {} samples, {:.0f} / s, {} saccades seen in {} jumps", r.samples, r.rate, r.saccades, GazeTest::kJumps);
+        line("raw", r.raw), line("filtered", r.filtered);
+        m_gazeTestScore = Format("jitter {:.2f} -> {:.2f} deg, snap {:.0f} -> {:.0f} ms, lag {:.0f} -> {:.0f} ms (raw -> filtered)", r.raw.precisionS2S, r.filtered.precisionS2S,
+                                 r.raw.snapLatencyMs, r.filtered.snapLatencyMs, r.raw.pursuitLagMs, r.filtered.pursuitLagMs);
+        std::string csv = "time,phase,target_x,target_y,target_z,origin_x,origin_y,origin_z,raw_x,raw_y,raw_z,filtered_x,filtered_y,filtered_z,saccade,error_raw,error_filtered\n";
+        for (const GazeTest::Sample& s : m_gazeTest.Samples()) {
+            const Vec3 tg = m_gazeTest.Target(s.time);
+            csv += Format("{:.5f},{},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{:.5f},{:.5f},{:.5f},{:.5f},{:.5f},{:.5f},{},{:.3f},{:.3f}\n", s.time, int(GazeTest::PhaseAt(s.time)),
+                          tg.x, tg.y, tg.z, s.origin.x, s.origin.y, s.origin.z, s.raw.x, s.raw.y, s.raw.z, s.filtered.x, s.filtered.y, s.filtered.z, s.saccade ? 1 : 0,
+                          m_gazeTest.Error(s, false), m_gazeTest.Error(s, true));
+        }
+        char stamp[40] = "gaze-test";
+        const std::time_t now = std::time(nullptr);
+        if (const std::tm* tm = std::localtime(&now)) { std::strftime(stamp, sizeof(stamp), "gaze-test-%Y%m%d-%H%M%S", tm); }
+        const Uri uri(std::string("exports://") + stamp + ".csv");
+        if (ctx.files && ctx.files->Write(uri, csv.data(), csv.size())) {
+            const std::string path = ctx.files->NativePath(uri);
+            ctx.log->Info("VrLab", "gaze test samples saved to {}", path.empty() ? uri.ToString() : path);
+        } else {
+            ctx.log->Warn("VrLab", "gaze test: could not write {}", uri.ToString());
+        }
     }
 
     void RenderEyes(const VrFrame& frame) {
@@ -574,6 +648,8 @@ private:
         const VrEyes eyes = m_vr->Eyes();
         if (eyes.active != m_gaze.active) { ctx.log->Info("VrLab", "eye tracking {}", eyes.active ? "on (gaze ray + red highlight on what you look at)" : "off / lost"); }
         m_gaze = eyes;
+        m_head = frame.eyes[0].pose;
+        m_head.position = (frame.eyes[0].pose.position + frame.eyes[1].pose.position) * 0.5f;
         // the gaze: every eye sample since the last frame (a sampler thread polls the tracker faster than frames come),
         // each with the head pose of its moment, through the gaze tracker (fixations steadied, saccade landings predicted)
         if (eyes.active) {
@@ -585,7 +661,13 @@ private:
             }
             GazeTracker::Settings& gs = m_tracker.settings();
             gs.smooth = m_smoothing != 0, gs.predict = m_smoothing == 2;
-            for (std::size_t i = 0; i < n; ++i) { m_tracker.Add(samples[i].time, samples[i].direction); }
+            for (std::size_t i = 0; i < n; ++i) {
+                m_tracker.Add(samples[i].time, samples[i].direction);
+                if (m_gazeTest.Running()) { // the sample's time on the app clock (offset taken at the start), from the test's start
+                    m_gazeTest.Add({samples[i].time - m_testClock - m_testStart, samples[i].origin, samples[i].direction, m_tracker.Direction(), m_tracker.InSaccade()});
+                    if (!m_gazeTest.Running()) { FinishGazeTest(ctx); }
+                }
+            }
             m_freshSamples += n;
             m_gazeDir = m_tracker.Direction();
         } else {
@@ -644,6 +726,12 @@ private:
     VrFov m_eyeFov{}, m_insetFov{}, m_insetCentre{};
     bool m_periphery3D = false; ///< drawing the foveated surround (no ray tracing)
     GazeTracker m_tracker;
+    GazeTest m_gazeTest;
+    std::array<AimStabilizer, 2> m_aim{};
+    bool m_stabilize = true;
+    double m_testStart = 0, m_testClock = 0; ///< app time at the start; eye-sample clock minus app clock
+    std::string m_gazeTestScore;
+    VrPose m_head{};
     Vec3 m_gazeDir{0, 0, -1};
     double m_lastSample = 0;
     std::uint64_t m_freshSamples = 0; ///< unique eye samples (the log shows their rate)
@@ -669,7 +757,8 @@ int main(int argc, char** argv) {
                               "right stick picks / changes a row, trigger changes it, B hides it; keys 1-9 change rows from the desktop.");
     cli.Flag("--vr", "a headset through OpenXR (Vulkan with --renderer gfx, else OpenGL)", [&] { vr = 1; })
         .Flag("--vr-sim", "the desktop simulator (the default): drag to look, arrows walk", [&] { vr = 2; })
-        .Option("--vr-scale", "F", "eye resolution x the runtime's recommendation, 0.25..2 (default: capped at 2048 px)", g_eyeScale, 0.25f, 2.0f);
+        .Option("--vr-scale", "F", "eye resolution x the runtime's recommendation, 0.25..2 (default: capped at 2048 px)", g_eyeScale, 0.25f, 2.0f)
+        .Option("--aim-pitch", "DEG", "tilt the controller aim ray down by DEG (-30..30; for aim poses that point high)", g_aimPitch, -30.0f, 30.0f);
     if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
     g_rayTracing = config.renderer != "gl" && config.renderer != "software";
     bool vsyncAsked = false;

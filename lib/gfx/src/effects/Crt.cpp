@@ -82,7 +82,8 @@ Image Crt(FrameBuilder& f, Image signal, ImageDesc screen, const CrtSettings& s,
     if (s.glow > 0.0f) {
         std::array<float, 4> w0{}, w1{}; // 9 taps: weights for offsets 0..4 (normalised)
         float wt[5], total = 0.0f;
-        for (int i = 0; i < 5; ++i) { wt[i] = std::exp(-0.5f * float(i * i) / (s.glowRadius * s.glowRadius)), total += i ? 2 * wt[i] : wt[i]; }
+        const float radius = std::max(s.glowRadius, 1e-3f); // (0: 0/0 -> NaN everywhere)
+        for (int i = 0; i < 5; ++i) { wt[i] = std::exp(-0.5f * float(i * i) / (radius * radius)), total += i ? 2 * wt[i] : wt[i]; }
         for (int i = 0; i < 5; ++i) { wt[i] /= total; }
         w0 = {wt[0], wt[1], wt[2], wt[3]};
         w1 = {wt[4], 0, 0, 0};

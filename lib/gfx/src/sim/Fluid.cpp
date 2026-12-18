@@ -75,7 +75,7 @@ Expr Neighbours(KernelContext& k, int grid, int aux, Expr xi, const FluidSetting
 StorageBuffer SimulateFluid(FrameBuilder& f, FluidState& st, const FluidSettings& s, std::span<const Vec3> start, float dt) {
     const std::uint32_t n = st.frames == 0 ? std::uint32_t(start.size()) : st.particles;
     const Grid g = GridOf(s);
-    static thread_local std::vector<std::uint32_t> init;
+    std::vector<std::uint32_t>& init = st.init; // (per state: two fluids in one frame must not share the words)
     init.clear();
     if (st.frames == 0) {
         for (const Vec3& p : start) {

@@ -381,7 +381,11 @@ std::uint64_t FrameContent(const FrameBuilder& frame, std::uint64_t shape) {
         for (float v : n.clear) { h = Mix(h, std::bit_cast<std::uint32_t>(v)); }
         for (float v : n.vertexData) { h = Mix(h, std::bit_cast<std::uint32_t>(v)); }
         if (n.kind == NodeKind::Texture) { h = Mix(h, n.version); } // its content is its version
-        for (const MeshDraw& d : n.draws) { h = Mix(Mix(Mix(h, d.key), d.version), (std::uint64_t(d.firstVertex) << 32) | d.vertexCount); }
+        for (const MeshDraw& d : n.draws) {
+            h = Mix(Mix(Mix(h, d.key), d.version), (std::uint64_t(d.firstVertex) << 32) | d.vertexCount);
+            h = Mix(h, (std::uint64_t(d.instances) << 32) | d.countWord); // (a culling result changes only these)
+        }
+        for (int v : n.scissor) { h = Mix(h, std::uint32_t(v)); } // (a scrolled list moves only its scissor)
     }
     return h;
 }

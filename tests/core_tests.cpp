@@ -16,6 +16,8 @@
 #include "macro/core/FramePacer.hpp"
 #include "macro/core/HandlePool.hpp"
 #include "macro/core/OneEuroFilter.hpp"
+#include "macro/core/vr/AimStabilizer.hpp"
+#include "macro/core/vr/GazeTest.hpp"
 #include "macro/core/vr/GazeTracker.hpp"
 #include "macro/core/Timers.hpp"
 #include "macro/core/EventQueue.hpp"
@@ -1556,6 +1558,56 @@ static void TestControllerAnimator() {
 }
 
 /// Gaze tracker: steady fixations, saccades detected, landing predicted before the eye gets there.
+static void TestAimStabilizer() { // the wrist kicks the ray up 4 degrees during a trigger pull: the ray must not move
+    AimStabilizer aim;
+    auto pitched = [](float deg) { return Quat::AxisAngle({1, 0, 0}, deg * 0.0174533f); };
+    double t = 0;
+    const double dt = 1.0 / 120.0;
+    for (int i = 0; i < 60; ++i, t += dt) { aim.Update(t, pitched(0), 0); }
+    float worst = 0;
+    for (int i = 0; i < 12; ++i, t += dt) { // 100 ms pull: trigger 0 -> 1 while the pose tilts up 4 degrees
+        const float k = float(i + 1) / 12.0f;
+        worst = std::max(worst, AimStabilizer::Angle(aim.Update(t, pitched(4 * k), k), pitched(0)));
+    }
+    for (int i = 0; i < 12; ++i, t += dt) { worst = std::max(worst, AimStabilizer::Angle(aim.Update(t, pitched(4), 1), pitched(0))); }
+    CHECK(worst < 0.5f);
+    CHECK(aim.Holding());
+    for (int i = 0; i < 60; ++i, t += dt) { aim.Update(t, pitched(4), 0); } // released: eases back to the live pose
+    CHECK(!aim.Holding());
+    CHECK(AimStabilizer::Angle(aim.Update(t, pitched(4), 0), pitched(4)) < 0.01f);
+    for (int i = 0; i < 4; ++i, t += dt) { aim.Update(t, pitched(4), 0.5f); } // a pull, then a deliberate 20 degree drag
+    CHECK(aim.Holding());
+    for (int i = 0; i < 12; ++i, t += dt) { aim.Update(t, pitched(4 + 20.0f * float(i + 1) / 12.0f), 1); }
+    CHECK(!aim.Holding());
+}
+
+static void TestGazeTest() { // a simulated eye: 200 ms saccade latency, 40 ms pursuit lag, +-0.35 deg noise
+    GazeTest test;
+    GazeTracker tracker;
+    const Vec3 head{0, 1.6f, 0};
+    test.Start(head, Quat{});
+    std::uint32_t seed = 7;
+    auto noise = [&] { seed = seed * 1664525u + 1013904223u; return (float((seed >> 8) & 0xFFFF) / 65535.0f - 0.5f) * 0.012f; };
+    for (double t = 0; t < GazeTest::kDuration + 0.1; t += 1.0 / 240.0) {
+        const GazeTest::Phase phase = GazeTest::PhaseAt(t);
+        const double seen = phase == GazeTest::Phase::Snap ? t - 0.2 : t - 0.04;
+        const Vec3 raw = ((test.Target(seen) - head).Normalized() + Vec3{noise(), noise(), noise()}).Normalized();
+        tracker.Add(t, raw);
+        test.Add({t, head, raw, tracker.Direction(), tracker.InSaccade()});
+    }
+    CHECK(!test.Running());
+    const GazeTest::Result r = test.Score();
+    CHECK(r.rate > 230 && r.rate < 250);
+    CHECK(r.raw.accuracy < 0.6f);
+    CHECK(r.filtered.precisionS2S < r.raw.precisionS2S * 0.5f);
+    CHECK(r.raw.snapsLanded == GazeTest::kJumps);
+    CHECK(r.raw.snapLatencyMs >= 190 && r.raw.snapLatencyMs < 260);
+    CHECK(std::abs(r.raw.pursuitLagMs - 40) <= 10);
+    CHECK(r.saccades >= 10 && r.saccades <= 14);
+    std::printf("gaze test (simulated eye): raw accuracy %.2f, jitter %.3f -> %.3f deg; snap %.0f -> %.0f ms; pursuit lag %.0f -> %.0f ms; %d saccades\n",
+                r.raw.accuracy, r.raw.precisionS2S, r.filtered.precisionS2S, r.raw.snapLatencyMs, r.filtered.snapLatencyMs, r.raw.pursuitLagMs, r.filtered.pursuitLagMs, r.saccades);
+}
+
 static void TestGazeTracker() {
     GazeTracker g;
     const double dt = 1.0 / 200.0;
@@ -1590,6 +1642,8 @@ static void TestGazeTracker() {
 
 int main() {
     TestGazeTracker();
+    TestGazeTest();
+    TestAimStabilizer();
     TestOneEuro();
     TestGameUtilities();
     TestControllerAnimator();

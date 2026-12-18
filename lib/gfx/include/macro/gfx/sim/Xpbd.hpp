@@ -27,6 +27,7 @@ struct XpbdState {
     std::uint64_t frames = 0;
     std::uint32_t particles = 0, constraintCount = 0;
     std::vector<std::uint32_t> colourStart;
+    std::vector<std::uint32_t> init, cons, pinWords; ///< uploads (Storage keeps a span until EndFrame: per body, not shared)
 };
 
 /// Steps `body` by dt (first call uploads it). `pins`: (particle index, world target) pairs for this frame - pinned

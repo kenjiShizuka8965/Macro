@@ -17,6 +17,7 @@ using FluidSettings = macro::FluidSettings; // (core/render/FluidSettings.hpp: r
 struct FluidState {
     std::uint32_t particles = 0;
     std::uint64_t frames = 0;
+    std::vector<std::uint32_t> init; ///< the first frame's upload (Storage keeps a span until EndFrame: per state, not shared)
 };
 
 using macro::FluidBlock; // (core/render/FluidSettings.hpp)
