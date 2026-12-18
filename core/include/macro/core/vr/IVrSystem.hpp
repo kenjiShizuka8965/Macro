@@ -140,6 +140,12 @@ struct VrEyes {
     double sampleTime = 0;             ///< the sample's time in seconds (runtime clock; 0: unknown): a new value = a fresh sample
 };
 
+/// One eye-tracker sample: when it was taken and where the gaze pointed (stage space, the head pose of that moment).
+struct VrGazeSample {
+    double time = 0;   ///< seconds, runtime clock (VrEyes::sampleTime's)
+    Vec3 origin{}, direction{0, 0, -1};
+};
+
 /// Foveated rendering with layers: per eye a second image covering only `fov` (a window inside the eye's view, around
 /// the gaze) at full pixel density, drawn by the runtime over the (lower resolution) eye images. With `insetOnly` the
 /// eye images are left out: only the window around the gaze is shown (a "foveated only" demonstration).
@@ -225,6 +231,10 @@ public:
     /// Eye-tracker latency compensation: the gaze's eye-in-head part is old (sampleAgeMs); with this on, the head's
     /// rotation since the sample is taken back out, so a gaze held on a world point stays on it while the head turns.
     virtual void SetGazeCompensation(bool on) { (void)on; }
+    /// Every eye sample since the last call, oldest first (a thread polls the tracker faster than frames come: the
+    /// tracker may run at 115-250 Hz while frames are 72-120). Each is put in stage space with the head pose of its own
+    /// moment. Returns how many were written into `out`; 0 where the backend has no sampler.
+    virtual std::size_t TakeGazeSamples(std::span<VrGazeSample> out) { (void)out; return 0; }
     virtual VrController Controller(VrHand hand) const = 0;
     /// Hands tracked without controllers (camera hand tracking); inactive when unavailable.
     virtual VrHandSkeleton HandSkeleton(VrHand hand) const = 0;

@@ -36,6 +36,7 @@ public:
     void SetEyeImageSize(std::array<int, 2> size) override;
     bool SetInsetLayer(const VrInsetLayer& inset) override;
     void SetGazeCompensation(bool on) override;
+    std::size_t TakeGazeSamples(std::span<VrGazeSample> out) override;
     VrController Controller(VrHand hand) const override;
     VrHandSkeleton HandSkeleton(VrHand hand) const override;
     std::span<const VrTracker> Trackers() const override { return m_trackers; }

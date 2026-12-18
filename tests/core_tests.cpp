@@ -16,6 +16,7 @@
 #include "macro/core/FramePacer.hpp"
 #include "macro/core/HandlePool.hpp"
 #include "macro/core/OneEuroFilter.hpp"
+#include "macro/core/vr/GazeTracker.hpp"
 #include "macro/core/Timers.hpp"
 #include "macro/core/EventQueue.hpp"
 #include "macro/core/StateMachine.hpp"
@@ -1554,7 +1555,41 @@ static void TestControllerAnimator() {
     std::printf("controller animator: trigger / squeeze / stick poses match min and max nodes\n");
 }
 
+/// Gaze tracker: steady fixations, saccades detected, landing predicted before the eye gets there.
+static void TestGazeTracker() {
+    GazeTracker g;
+    const double dt = 1.0 / 200.0;
+    double time = 0;
+    std::uint32_t seed = 1;
+    auto noise = [&] { seed = seed * 1664525u + 1013904223u; return (float((seed >> 8) & 0xFFFF) / 65535.0f - 0.5f) * 0.012f; }; // ~ +-0.35 deg
+    auto dirAt = [](float yawDeg) { const float r = yawDeg / 57.2957795f; return Vec3{std::sin(r), 0, -std::cos(r)}; };
+    float rawJitter = 0, outJitter = 0;
+    for (int i = 0; i < 200; ++i, time += dt) { // 1 s fixation at 0 deg
+        const Vec3 d = (dirAt(0) + Vec3{noise(), noise(), 0}).Normalized();
+        g.Add(time, d);
+        if (i > 40) { rawJitter = std::max(rawJitter, GazeTracker::Angle(d, dirAt(0))), outJitter = std::max(outJitter, GazeTracker::Angle(g.Direction(), dirAt(0))); }
+    }
+    // a 20 degree saccade on the main sequence: peak 560 (1 - e^(-20/14)) = 426 deg/s; this bell profile peaks at
+    // 2 A / T, so T = 94 ms
+    const float amplitude = 20.0f, duration = 2.0f * amplitude / 426.0f;
+    float firstPredictionError = -1;
+    double firstPredictionAt = 0;
+    for (double s = dt; s <= duration + 1e-9; s += dt, time += dt) {
+        const float u = float(s / duration), pos = amplitude * (u - std::sin(6.2831853f * u) / 6.2831853f); // smooth bell velocity
+        g.Add(time, dirAt(pos));
+        if (g.InSaccade() && firstPredictionError < 0 && GazeTracker::Angle(g.Direction(), dirAt(pos)) > 1.0f) {
+            firstPredictionError = GazeTracker::Angle(g.Direction(), dirAt(amplitude)), firstPredictionAt = s;
+        }
+    }
+    for (int i = 0; i < 60; ++i, time += dt) { g.Add(time, dirAt(amplitude)); }
+    const float landed = GazeTracker::Angle(g.Direction(), dirAt(amplitude));
+    std::printf("gaze tracker: fixation jitter %.2f deg raw -> %.2f filtered; saccades %llu; prediction %.1f deg off the landing at %.0f ms of %.0f; settled %.2f deg\n",
+                rawJitter, outJitter, (unsigned long long)g.Saccades(), firstPredictionError, firstPredictionAt * 1000, duration * 1000, landed);
+    CHECK(outJitter < rawJitter * 0.5f && g.Saccades() == 1 && firstPredictionError >= 0 && firstPredictionError < 6.0f && landed < 0.5f);
+}
+
 int main() {
+    TestGazeTracker();
     TestOneEuro();
     TestGameUtilities();
     TestControllerAnimator();

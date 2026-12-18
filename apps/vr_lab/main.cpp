@@ -43,7 +43,7 @@
 #include "macro/vr/VrModule.hpp"
 #include "macro/core/Format.hpp"
 #include "macro/core/Utf8Path.hpp"
-#include "macro/core/OneEuroFilter.hpp"
+#include "macro/core/vr/GazeTracker.hpp"
 #include <algorithm>
 
 using namespace macro;
@@ -343,7 +343,7 @@ private:
             case 5: return Format("RT shadows: {}{}", m_rt.shadows ? "on" : "off", rt);
             case 6: return Format("Shadow map: {}", m_shadowMap ? "on" : "off");
             case 7: return Format("Gaze ray: {}", m_gazeRay ? "on" : "off");
-            case 9: return Format("Gaze smoothing: {}", m_smoothing == 0 ? "off (raw samples)" : m_smoothing == 1 ? "light" : "strong");
+            case 9: return Format("Gaze filter: {}", m_smoothing == 0 ? "off (raw samples)" : m_smoothing == 1 ? "fixations steadied" : "fixations steadied + saccade landing predicted");
             default: return Format("Gaze latency compensation: {}{}", m_gazeComp ? "on" : "off", m_gaze.sampleAgeMs > 0 ? Format(" (sample {:.0f} ms old)", m_gaze.sampleAgeMs) : std::string());
         }
     }
@@ -358,7 +358,7 @@ private:
             case 5: m_rt.shadows = !m_rt.shadows; break;
             case 6: m_shadowMap = !m_shadowMap; break;
             case 7: m_gazeRay = !m_gazeRay; break;
-            case 9: cycle(m_smoothing, 3); m_gazeFilter.Reset(); break;
+            case 9: cycle(m_smoothing, 3); m_tracker.Reset(); break;
             default: m_gazeComp = !m_gazeComp, m_vr->SetGazeCompensation(m_gazeComp); break;
         }
         ctx.log->Info("VrLab", "{}", RowText(r));
@@ -574,22 +574,22 @@ private:
         const VrEyes eyes = m_vr->Eyes();
         if (eyes.active != m_gaze.active) { ctx.log->Info("VrLab", "eye tracking {}", eyes.active ? "on (gaze ray + red highlight on what you look at)" : "off / lost"); }
         m_gaze = eyes;
-        // the gaze direction, smoothed with a 1-euro filter (steady while fixating, quick on saccades)
+        // the gaze: every eye sample since the last frame (a sampler thread polls the tracker faster than frames come),
+        // each with the head pose of its moment, through the gaze tracker (fixations steadied, saccade landings predicted)
         if (eyes.active) {
-            const Vec3 raw = eyes.gaze.orientation.Rotate({0, 0, -1});
-            const float kCut[3] = {0, 2.0f, 0.7f}, kBeta[3] = {0, 1.2f, 0.7f};
-            // fed only fresh samples, with the time between samples (a repeated sample is not a measurement of
-            // stillness: it would drag the filter's speed estimate down and the fovea would trail the next saccade)
-            const bool fresh = eyes.sampleTime <= 0 || eyes.sampleTime != m_lastSample;
-            const float dt = eyes.sampleTime > 0 && m_lastSample > 0 ? float(eyes.sampleTime - m_lastSample) : float(t.unscaledDeltaTime);
-            if (fresh) {
-                m_lastSample = eyes.sampleTime, ++m_freshSamples;
-                if (m_smoothing == 0) { m_gazeDir = raw; }
-                else if (dt > 0 && dt < 0.25f) { m_gazeFilter.SetParameters(kCut[m_smoothing], kBeta[m_smoothing]); m_gazeDir = m_gazeFilter(raw, dt).Normalized(); }
-                else { m_gazeFilter.Reset(), m_gazeDir = m_gazeFilter(raw, dt).Normalized(); }
+            std::array<VrGazeSample, 128> samples;
+            std::size_t n = m_vr->TakeGazeSamples(samples);
+            if (n == 0 && (eyes.sampleTime <= 0 || eyes.sampleTime != m_lastSample)) { // no sampler: the frame's sample
+                samples[0] = {eyes.sampleTime > 0 ? eyes.sampleTime : m_time, eyes.gaze.position, eyes.gaze.orientation.Rotate({0, 0, -1})}, n = 1;
+                m_lastSample = eyes.sampleTime;
             }
+            GazeTracker::Settings& gs = m_tracker.settings();
+            gs.smooth = m_smoothing != 0, gs.predict = m_smoothing == 2;
+            for (std::size_t i = 0; i < n; ++i) { m_tracker.Add(samples[i].time, samples[i].direction); }
+            m_freshSamples += n;
+            m_gazeDir = m_tracker.Direction();
         } else {
-            m_gazeFilter.Reset();
+            m_tracker.Reset();
         }
         if (frame.focused) { Input(ctx); }
         if (frame.shouldRender) {
@@ -603,7 +603,9 @@ private:
             const float fps = m_fpsFrames > 0 ? float(m_fpsFrames) / std::max(m_fpsTime, 1e-3f) : 0.0f;
             ctx.log->Info("VrLab", "drawn {} objects; {:.1f} s running; {:.1f} fps (app); head at y {:.2f} m{}", s.drawn, m_time, fps, frame.eyes[0].pose.position.y,
                           m_gaze.active ? Format("; gaze ({:.2f}, {:.2f}, {:.2f})", m_gazeDir.x, m_gazeDir.y, m_gazeDir.z) : std::string());
-            if (m_freshSamples > 0) { ctx.log->Info("VrLab", "eye samples: {:.0f} fresh / s (age {:.0f} ms)", float(m_freshSamples) / std::max(m_fpsTime, 1e-3f), m_gaze.sampleAgeMs); }
+            if (m_freshSamples > 0) {
+                ctx.log->Info("VrLab", "eye samples: {:.0f} / s (age {:.0f} ms), saccades so far {}", float(m_freshSamples) / std::max(m_fpsTime, 1e-3f), m_gaze.sampleAgeMs, m_tracker.Saccades());
+            }
             m_fpsFrames = 0, m_fpsTime = 0, m_freshSamples = 0;
         }
     }
@@ -641,7 +643,7 @@ private:
     std::array<int, 2> m_fullEye{1024, 1024}, m_eyeSize{}, m_insetSize{};
     VrFov m_eyeFov{}, m_insetFov{}, m_insetCentre{};
     bool m_periphery3D = false; ///< drawing the foveated surround (no ray tracing)
-    OneEuroFilter3 m_gazeFilter{0.7f, 0.7f};
+    GazeTracker m_tracker;
     Vec3 m_gazeDir{0, 0, -1};
     double m_lastSample = 0;
     std::uint64_t m_freshSamples = 0; ///< unique eye samples (the log shows their rate)

@@ -19,7 +19,10 @@
 #include <cstdio>
 #include <algorithm>
 #include <cstring>
+#include <atomic>
+#include <chrono>
 #include <mutex>
+#include <thread>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -124,6 +127,13 @@ struct OpenXrVr::State {
     std::array<XrPath, 2> handPaths{};
     std::array<XrSpace, 2> gripSpaces{}, aimSpaces{};
     XrSpace gazeSpace = XR_NULL_HANDLE;
+    // the gaze sampler: a thread polling the eye tracker (each fresh sample, put in stage space with the head pose of
+    // its moment) into a ring the app takes with TakeGazeSamples
+    std::thread gazeThread;
+    std::atomic<bool> gazeRun{false};
+    std::atomic<XrTime> latestTime{0}; ///< the newest predicted display time (the sampler asks for the latest sample by it)
+    std::mutex gazeMutex;
+    std::vector<VrGazeSample> gazeRing;
     // XR_HTCX_vive_tracker_interaction (SteamVR: Vive / Tundra / SlimeVR-as-Vive trackers assigned a role in
     // SteamVR's "Manage Trackers"): one pose action, one subaction path per role.
     XrAction trackerPose = XR_NULL_HANDLE;
@@ -153,6 +163,43 @@ struct OpenXrVr::State {
     VrBody runtimeBody;                    ///< from XR_FB_body_tracking (source None when not tracking)
     VrBlendMode mode = VrBlendMode::Opaque;
 };
+
+/// Stops the gaze sampler (before the session and its spaces go).
+template <typename State>
+void StopGazeSampler(State& s) {
+    s.gazeRun = false;
+    if (s.gazeThread.joinable()) { s.gazeThread.join(); }
+}
+
+/// Starts the gaze sampler: ~500 polls a second, keeping each sample once (by its time).
+template <typename State>
+void StartGazeSampler(State& s) {
+    if (s.gazeThread.joinable() || !s.gazeSpace || !s.head) { return; }
+    s.gazeRun = true;
+    s.gazeThread = std::thread([&s] {
+        XrTime last = 0;
+        while (s.gazeRun) {
+            std::this_thread::sleep_for(std::chrono::microseconds(2000));
+            const XrTime t = s.latestTime.load();
+            if (t == 0) { continue; }
+            XrEyeGazeSampleTimeEXT sample{XR_TYPE_EYE_GAZE_SAMPLE_TIME_EXT};
+            XrSpaceLocation inHead{XR_TYPE_SPACE_LOCATION};
+            inHead.next = &sample;
+            if (xrLocateSpace(s.gazeSpace, s.head, t, &inHead) != XR_SUCCESS || !(inHead.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) ||
+                sample.time <= 0 || sample.time == last) { continue; }
+            last = sample.time;
+            XrSpaceLocation head{XR_TYPE_SPACE_LOCATION}; // the head when the eyes were sampled
+            if (xrLocateSpace(s.head, s.stage, sample.time, &head) != XR_SUCCESS || !(head.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) { continue; }
+            const VrPose h = ToPose(head.pose), g = ToPose(inHead.pose);
+            VrGazeSample out;
+            out.time = double(sample.time) * 1e-9;
+            out.origin = h.position + h.orientation.Rotate(g.position);
+            out.direction = (h.orientation * g.orientation).Rotate({0, 0, -1});
+            std::lock_guard lock(s.gazeMutex);
+            if (s.gazeRing.size() < 512) { s.gazeRing.push_back(out); }
+        }
+    });
+}
 
 /// (Re)makes one swapchain at width x height in the session's format (the eyes, or a foveated inset).
 template <typename State, typename Swapchain> // (templates: the types are OpenXrVr's private ones)
@@ -190,6 +237,7 @@ OpenXrVr::OpenXrVr(Graphics graphics) : m_state(std::make_unique<State>()) {
 
 OpenXrVr::~OpenXrVr() {
     State& s = *m_state;
+    StopGazeSampler(s);
     if (s.bodyTracker && s.destroyBodyTracker) { s.destroyBodyTracker(s.bodyTracker); }
     for (auto& h : s.handTrackers) {
         if (h && s.destroyHandTracker) { s.destroyHandTracker(h); }
@@ -585,6 +633,7 @@ void OpenXrVr::PollEvents() {
     if (lose) { // release everything that belongs to the session now; the app sees Failed() + LastError and goes flat
         if (s.running) { xrEndSession(s.session); }
         s.running = false, s.frameBegun = false;
+        StopGazeSampler(s);
         for (auto& h : s.handTrackers) {
             if (h && s.destroyHandTracker) { s.destroyHandTracker(h); }
             h = XR_NULL_HANDLE;
@@ -817,6 +866,8 @@ void OpenXrVr::BeginNextFrame() {
     }
     XrSpaceLocation headLoc{XR_TYPE_SPACE_LOCATION};
     if (xrLocateSpace(s.head, s.stage, t, &headLoc) == XR_SUCCESS) { frame.head = ToPose(headLoc.pose); }
+    s.latestTime = t;
+    StartGazeSampler(s);
 
     std::array<VrController, 2> controllers{};
     std::array<VrHandSkeleton, 2> hands{};
@@ -1015,6 +1066,15 @@ void OpenXrVr::EndFrame(std::span<const TextureId> eyeImages) {
 void OpenXrVr::SetEyeImageSize(std::array<int, 2> size) {
     std::lock_guard lock(m_state->mutex);
     m_state->wantEye = size;
+}
+
+std::size_t OpenXrVr::TakeGazeSamples(std::span<VrGazeSample> out) {
+    State& s = *m_state;
+    std::lock_guard lock(s.gazeMutex);
+    const std::size_t n = std::min(out.size(), s.gazeRing.size());
+    std::copy(s.gazeRing.end() - std::ptrdiff_t(n), s.gazeRing.end(), out.begin()); // (the newest n, oldest first)
+    s.gazeRing.clear();
+    return n;
 }
 
 bool OpenXrVr::SetInsetLayer(const VrInsetLayer& inset) {
