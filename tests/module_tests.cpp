@@ -1406,7 +1406,12 @@ static void TestShadowShape() {
 /// software backend and this machine's GPU: each object must cover its part of the view (Windows / AMD showed only the
 /// spheres in vr_lab).
 static void TestVrStationMeshes() {
-    for (gfx::Backend backend : {gfx::Backend::Software, gfx::Backend::Default}) {
+#if defined(__APPLE__)
+    constexpr gfx::Backend gpu = gfx::Backend::Metal;
+#else
+    constexpr gfx::Backend gpu = gfx::Backend::Vulkan;
+#endif
+    for (gfx::Backend backend : {gfx::Backend::Software, gpu}) {
         gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
         gfx3d::GfxScene3D scene;
         scene.CreateMesh(1, MakeBox({1, 1, 1}));
