@@ -86,6 +86,7 @@ add_library(macro_core STATIC
     core/src/anim/AnimGraph.cpp
     core/src/anim/AnimGraphFile.cpp
     core/src/anim/Procedural.cpp
+    core/src/anim/BodyIk.cpp
     core/src/Bvh.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp

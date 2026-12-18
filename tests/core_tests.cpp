@@ -22,6 +22,7 @@
 #include "macro/core/Timers.hpp"
 #include "macro/core/EventQueue.hpp"
 #include "macro/core/StateMachine.hpp"
+#include "macro/core/anim/BodyIk.hpp"
 #include "macro/core/anim/Procedural.hpp"
 #include "macro/core/audio/Dsp.hpp"
 #include "macro/core/render/Splats.hpp"
@@ -866,6 +867,115 @@ gltf::Model TestHumanoid() {
     return m;
 }
 
+/// Body IK on the test humanoid: headset + controllers, lost tracking, collision.
+void TestBodyIk() {
+    using namespace anim;
+    gltf::Model model = TestHumanoid();
+    const Skeleton skeleton = Skeleton::FromModel(model);
+    const HumanoidRig rig = HumanoidRig::Detect(skeleton);
+    const Mat4 world = Mat4::Identity();
+    BodyIk ik;
+    {
+        PoseEditor pose(model, world);
+        ik.Bind(pose, rig);
+    }
+    CHECK(ik.Bound());
+    auto yawQ = [](float deg) { return Quat::AxisAngle({0, 1, 0}, deg * 0.0174533f); };
+    const Vec3 eyes{0, 1.72f, -0.09f};
+    auto frame = [&](gltf::Model& m, const BodyIk::Input& in, const IAnimationProbe* probe = nullptr) {
+        ApplyToModel(skeleton.rest, m);
+        PoseEditor pose(m, world);
+        ik.Update(pose, rig, in, probe);
+    };
+    gltf::Model m = model;
+    BodyIk::Input in;
+    in.dt = 1.0f / 90;
+    in.head = {eyes + Vec3{0.05f, -0.03f, 0.02f}, yawQ(15) * Quat::AxisAngle({1, 0, 0}, -0.3f)};
+    in.tracked = {true, true};
+    in.hands[0] = {{-0.25f, 1.2f, -0.35f}, yawQ(10)};
+    in.hands[1] = {{0.3f, 1.35f, -0.4f}, yawQ(-20) * Quat::AxisAngle({0, 0, 1}, 0.8f)};
+    for (int f = 0; f < 30; ++f) { frame(m, in); }
+    {
+        PoseEditor pose(m, world);
+        const float headErr = GazeTest::Angle(pose.Rotation(rig.head).Rotate({0, 0, -1}), in.head.orientation.Rotate({0, 0, -1}));
+        float handErr = 0;
+        for (int s = 0; s < 2; ++s) {
+            const Vec3 wrist = in.hands[std::size_t(s)].position + in.hands[std::size_t(s)].orientation.Rotate(ik.settings.gripToWrist);
+            handErr = std::max(handErr, (pose.Position(rig.hand[std::size_t(s)]) - wrist).Length());
+        }
+        const Vec3 hipsFwd = pose.Rotation(rig.hips).Rotate({0, 0, -1});
+        const float hipsYaw = std::atan2(-hipsFwd.x, -hipsFwd.z) * 57.29578f;
+        std::printf("body ik: head %.2f deg off, hands %.2f mm off, hips yaw %.1f deg (head 15)\n", headErr, handErr * 1000, hipsYaw);
+        CHECK(headErr < 0.5f && handErr < 0.001f && std::fabs(hipsYaw - 15) < 1.0f); // the hips start facing the head's way
+        CHECK(pose.Position(rig.foot[0]).y > 0.09f && pose.Position(rig.foot[0]).y < 0.12f);
+    }
+    in.head.orientation = yawQ(35); // 20 more: inside the dead zone, the hips stay put
+    for (int f = 0; f < 60; ++f) { frame(m, in); }
+    {
+        PoseEditor pose(m, world);
+        const Vec3 hipsFwd = pose.Rotation(rig.hips).Rotate({0, 0, -1});
+        CHECK(std::fabs(std::atan2(-hipsFwd.x, -hipsFwd.z) * 57.29578f - 15) < 1.0f);
+    }
+    // turn the head 80 degrees: the hips follow to within the dead zone, then catch up
+    in.head.orientation = yawQ(80);
+    for (int f = 0; f < 180; ++f) { frame(m, in); }
+    {
+        PoseEditor pose(m, world);
+        const Vec3 hipsFwd = pose.Rotation(rig.hips).Rotate({0, 0, -1});
+        CHECK(std::atan2(-hipsFwd.x, -hipsFwd.z) * 57.29578f > 70.0f);
+    }
+    // lost tracking: the right hand moves behind the back and disappears; the left disappears in front
+    in.head.orientation = Quat{};
+    for (int f = 0; f < 120; ++f) { frame(m, in); }
+    for (int f = 0; f < 20; ++f) { in.hands[1].position = in.hands[1].position + Vec3{0, 0.005f, 0.03f}; frame(m, in); } // towards the shoulder, backwards
+    in.tracked = {false, false};
+    for (int f = 0; f < 120; ++f) { frame(m, in); }
+    CHECK(ik.State(1) == BodyIk::HandState::Held && ik.BehindBack(1));
+    CHECK(ik.State(0) == BodyIk::HandState::Rest && !ik.BehindBack(0));
+    {
+        PoseEditor pose(m, world);
+        const Vec3 left = pose.Position(rig.hand[0]);
+        CHECK(left.y < 1.1f && left.y > 0.8f && std::isfinite(left.x)); // hanging at the side
+    }
+    // collision: a hand target inside the chest ends on the torso's surface; a wall in front stops a reach
+    in.tracked = {false, true};
+    in.hands[1] = {{0.0f, 1.3f, -0.02f}, Quat{}};
+    for (int f = 0; f < 40; ++f) { frame(m, in); }
+    {
+        PoseEditor pose(m, world);
+        const Vec3 h = pose.Position(rig.hand[1]);
+        CHECK((Vec3{h.x, 0, h.z}).Length() > 0.14f);
+    }
+    struct Wall final : IAnimationProbe { // a wall at z = -0.35
+        std::optional<ProbeHit> Raycast(Vec3 o, Vec3 d, float max) const override {
+            if (d.z >= -1e-4f) { return std::nullopt; }
+            const float t = (-0.35f - o.z) / d.z;
+            if (t < 0 || t > max) { return std::nullopt; }
+            return ProbeHit{o + d * t, {0, 0, 1}, t};
+        }
+    } wall;
+    in.hands[1] = {{0.2f, 1.4f, -0.7f}, Quat{}};
+    for (int f = 0; f < 40; ++f) { frame(m, in, &wall); }
+    {
+        PoseEditor pose(m, world);
+        CHECK(pose.Position(rig.hand[1]).z > -0.36f);
+    }
+    {   // cost per frame (the brief's budget: 0.05 ms per character)
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int f = 0; f < 1000; ++f) { frame(m, in, &wall); }
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 1000.0;
+        std::printf("body ik: %.1f us per update (rest pose reset included)\n", us);
+    }
+    // far out of reach: an extended arm pointing at it, no NaNs
+    in.hands[1] = {{2.0f, 1.5f, -2.0f}, Quat{}};
+    for (int f = 0; f < 10; ++f) { frame(m, in); }
+    {
+        PoseEditor pose(m, world);
+        const Vec3 h = pose.Position(rig.hand[1]), sh = pose.Position(rig.upperArm[1]);
+        CHECK(std::isfinite(h.x) && (h - sh).Length() > 0.5f);
+    }
+}
+
 /// Procedural animation and the animation graph on the test humanoid.
 void TestAnimation() {
     using namespace anim;
@@ -1655,6 +1765,7 @@ int main() {
     TestMorphTargets();
     TestFramePacer();
     TestAnimation();
+    TestBodyIk();
     TestDynamicChoices();
     TestDsp();
     TestSplats();

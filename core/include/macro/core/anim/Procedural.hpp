@@ -19,6 +19,8 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #include "macro/core/anim/Pose.hpp"
 
@@ -69,7 +71,20 @@ public:
     const Mat4& World() const { return m_world; }
 
 private:
-    void Refresh() { gltf::UpdateWorld(m_model); }
+    /// World matrices of `bone` and its subtree again (the rest of the model is unchanged by an edit to `bone`).
+    void Refresh(int bone) {
+        gltf::Node& n = m_model.nodes[std::size_t(bone)];
+        m_stack.clear();
+        m_stack.push_back({bone, n.parent >= 0 ? m_model.nodes[std::size_t(n.parent)].world : Mat4{}});
+        while (!m_stack.empty()) {
+            const auto [index, parentWorld] = m_stack.back();
+            m_stack.pop_back();
+            gltf::Node& c = m_model.nodes[std::size_t(index)];
+            c.world = parentWorld * Mat4::Trs(c.translation, c.rotation, c.scale);
+            for (int child : c.children) { m_stack.push_back({child, c.world}); }
+        }
+    }
+    std::vector<std::pair<int, Mat4>> m_stack;
     gltf::Model& m_model;
     Mat4 m_world, m_inverse;
 };

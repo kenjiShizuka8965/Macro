@@ -148,7 +148,7 @@ void PoseEditor::RotateWorld(int bone, Quat delta) {
     const Quat parent = n.parent >= 0 ? Rotation(n.parent) : QuatFromMatrix(m_world);
     const Quat world = parent * n.rotation;
     n.rotation = (parent.Conjugate() * delta * world).Normalized();
-    Refresh();
+    Refresh(bone);
 }
 
 void PoseEditor::TranslateWorld(int bone, Vec3 offset) {
@@ -156,7 +156,7 @@ void PoseEditor::TranslateWorld(int bone, Vec3 offset) {
     const Mat4 parent = n.parent >= 0 ? m_world * m_model.nodes[std::size_t(n.parent)].world : m_world;
     const Vec4 local = parent.Inverse() * Vec4{offset.x, offset.y, offset.z, 0.0f};
     n.translation += Vec3{local.x, local.y, local.z};
-    Refresh();
+    Refresh(bone);
 }
 
 void PoseEditor::TwoBoneIk(int root, int mid, int end, Vec3 target, Vec3 pole, float weight) {
