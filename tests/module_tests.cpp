@@ -619,7 +619,7 @@ static void TestUserFiles() {
     ::unsetenv("XDG_DATA_HOME");
 #endif
     const UserFolders portable = ResolveUserFolders("MacroEngine", "Turbo Racers", (root / "user").string());
-    CHECK(portable.save == (root / "user" / "saves").string());
+    CHECK(std::filesystem::path(portable.save) == root / "user" / "saves"); // (as paths: Windows writes either separator)
 
     VirtualFileSystem files;
     MountUserFolders(files, portable);

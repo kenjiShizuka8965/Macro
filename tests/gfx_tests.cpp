@@ -2278,12 +2278,17 @@ void TestMatMulAcc() {
 void TestAutotune() {
     Renderer r(nullptr, CompileOptions{.replay = true, .skipUnchanged = false, .debug = 0}, kGpu);
     const auto work = [](int repeats) {
-        return lib::Candidate([repeats](FrameBuilder& f) {
-            for (int i = 0; i < repeats; ++i) {
-                (void)f.Kernel("busy", {}, {}, {512, 512, Format::RGBA32F}, [](KernelContext& k) {
-                    return k.Loop(64, Combine(0.0f, 0.0f, 0.0f, 0.0f), [&](Expr j, Expr a) { return a + Sin(k.Pixel() * j); });
+        return lib::Candidate([repeats](FrameBuilder& f) { // a chain (each reads the last, the end is shown): nothing is merged or dropped
+            const ImageDesc d{512, 512, Format::RGBA32F};
+            Image img = f.Kernel("busy0", {}, {}, d, [](KernelContext& k) {
+                return k.Loop(64, Combine(0.0f, 0.0f, 0.0f, 0.0f), [&](Expr j, Expr a) { return a + Sin(k.Pixel() * j); });
+            });
+            for (int i = 1; i < repeats; ++i) {
+                img = f.Kernel("busy" + std::to_string(i), {img}, d, [i](KernelContext& k) {
+                    return k.Loop(64, k.Sample(0) * 0.5f, [&](Expr j, Expr a) { return a + Sin(k.Pixel() * (j + float(i))); });
                 });
             }
+            f.Present(img);
         });
     };
     const lib::Candidate candidates[] = {work(8), work(1)};
