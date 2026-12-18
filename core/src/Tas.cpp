@@ -8,6 +8,20 @@
 namespace macro {
 
 namespace {
+/// One code point from UTF-8 at s[i] (advancing i); malformed bytes come out as themselves.
+char32_t DecodeUtf8(const std::string& s, std::size_t& i) {
+    const unsigned char b = static_cast<unsigned char>(s[i]);
+    const int n = b < 0x80 ? 0 : (b >> 5) == 6 ? 1 : (b >> 4) == 14 ? 2 : (b >> 3) == 30 ? 3 : -1;
+    if (n <= 0 || i + std::size_t(n) >= s.size()) { ++i; return b; }
+    char32_t c = b & (0x3F >> n);
+    for (int k = 1; k <= n; ++k) { c = (c << 6) | (static_cast<unsigned char>(s[i + std::size_t(k)]) & 0x3F); }
+    i += std::size_t(n) + 1;
+    return c;
+}
+} // namespace
+
+
+namespace {
 
 /// Words of a line; a "quoted text" is one word (without its quotes).
 std::vector<std::string> Words(std::string_view line) {
@@ -76,6 +90,9 @@ std::optional<TasScript> ParseTas(std::string_view text, std::string* error) {
         } else if (cmd == "key") {
             if (w.size() < 4 || (w[3] != "down" && w[3] != "up" && w[3] != "tap")) { return fail("key NAME down|up|tap"); }
             c.kind = TasCommand::Kind::Key, c.name = w[2], c.keyState = w[3] == "down" ? 1 : w[3] == "up" ? 0 : 2;
+        } else if (cmd == "text") { // text "abc" or text U+F703: characters as a platform delivers them, no key presses
+            if (w.size() != 3) { return fail("text \"chars\" | text U+XXXX"); }
+            c.kind = TasCommand::Kind::Text, c.name = w[2];
         } else if (cmd == "click") {
             if (w.size() != 4) { return fail("click X Y (canvas/CSS pixels)"); }
             c.kind = TasCommand::Kind::Click;
@@ -140,6 +157,13 @@ TasPlayer::Frame TasPlayer::Step(double nowSeconds) {
             case TasCommand::Kind::Release: std::erase_if(m_held, [&](const auto& h) { return h.first == c.name; }); break;
             case TasCommand::Kind::Tap: f.actions.emplace_back(c.name, 1.0f); break;
             case TasCommand::Kind::Key: f.keys.emplace_back(c.name, c.keyState); break;
+            case TasCommand::Kind::Text:
+                if (c.name.size() > 2 && (c.name[0] == 'U' || c.name[0] == 'u') && c.name[1] == '+') {
+                    f.text.push_back(char32_t(std::strtoul(c.name.c_str() + 2, nullptr, 16)));
+                } else {
+                    for (std::size_t i = 0; i < c.name.size();) { f.text.push_back(DecodeUtf8(c.name, i)); }
+                }
+                break;
             case TasCommand::Kind::Click: f.clicks.push_back({c.x, c.y}); break;
             case TasCommand::Kind::ExpectLog:
                 if (!Seen(c.name)) { m_failures.push_back("line " + std::to_string(c.line) + ": no log line with \"" + c.name + "\""); }

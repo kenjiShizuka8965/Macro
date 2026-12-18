@@ -527,6 +527,12 @@ static void TestGltf() {
 
 // Text editing: caret moves (chars, words, UTF-8), selection, clipboard, undo coalescing, limits, multi-line.
 static void TestTextEdit() {
+    {   // non-text keys delivered as characters (macOS arrows U+F700..F703, C1 controls) type nothing
+        TextEdit k;
+        for (char32_t cp : {char32_t(0xF703), char32_t(0xF702), char32_t(0x85), char32_t(0x7F), char32_t(0xD800)}) { CHECK(!k.Type(cp)); }
+        CHECK(k.Text().empty() && k.Caret() == 0);
+        CHECK(k.Type(0x00E9) && k.Type(0x1F600) && k.Caret() == 6); // e-acute and an emoji still type
+    }
     TextEdit e;
     LocalClipboard clip;
     using M = TextEdit::Modifiers;

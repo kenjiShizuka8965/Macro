@@ -456,6 +456,7 @@ bool Engine::RunFrame(double now) {
                 if (const char32_t c = TasKeyChar(key); c != 0) { m_events.Publish(TextInputEvent{c}); }
             }
         }
+        for (const char32_t c : tas.text) { m_events.Publish(TextInputEvent{c}); }
         if (!tas.clicks.empty()) { // canvas/CSS px -> window px through the canvas scaler (needs a renderer)
             if (IRenderer2D* r = m_ctx.services->Get<IRenderer2D>()) {
                 const ReferenceResolution ref = r->Canvas().Reference();

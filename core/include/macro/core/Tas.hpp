@@ -33,7 +33,7 @@
 namespace macro {
 
 struct TasCommand {
-    enum class Kind : std::uint8_t { Hold, Release, Tap, Key, Click, ExpectLog, WaitLog, Screenshot, Quit };
+    enum class Kind : std::uint8_t { Hold, Release, Tap, Key, Text, Click, ExpectLog, WaitLog, Screenshot, Quit };
     Kind kind = Kind::Quit;
     std::uint64_t tick = 0;   ///< absolute (relative lines are resolved when parsed)
     std::string name;         ///< action, key name or log text
@@ -61,6 +61,7 @@ public:
         std::vector<std::pair<std::string, float>> actions; ///< override these actions this frame
         std::vector<std::pair<std::string, int>> keys;      ///< key name, 1 down / 0 up / 2 tap
         std::vector<Vec2> clicks;                           ///< left clicks in canvas/CSS pixels (top-left origin)
+        std::vector<char32_t> text;                         ///< typed characters (text input events, no key presses)
         bool screenshot = false, quit = false;
     };
     explicit TasPlayer(TasScript script) : m_script(std::move(script)) {}

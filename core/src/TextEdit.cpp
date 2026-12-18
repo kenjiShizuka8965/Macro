@@ -168,7 +168,11 @@ bool TextEdit::Insert(std::string_view input) {
 }
 
 bool TextEdit::Type(char32_t cp) {
-    if (cp < 0x20 || cp == 0x7F) { return false; }
+    // Controls, and what platforms send for non-text keys: macOS gives the arrows / F-keys / Home / End as characters
+    // U+F700..U+F8FF (NSUpArrowFunctionKey...), which inserted invisible text on every arrow press.
+    if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F) || (cp >= 0xD800 && cp <= 0xDFFF) || (cp >= 0xF700 && cp <= 0xF8FF) || cp == 0xFFFE || cp == 0xFFFF || cp > 0x10FFFF) {
+        return false;
+    }
     std::string s;
     AppendUtf8(s, cp);
     const bool word = cp == ' ';

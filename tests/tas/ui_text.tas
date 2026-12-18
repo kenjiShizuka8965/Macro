@@ -1,5 +1,5 @@
 # UI text field, like a user: Tab into the coverage page's input, type with raw keys (a tap types its
-# character), edit with arrows, submit with Enter. ui_demo logs every caret move ("[UI demo] caret ...").
+# character), edit with arrows (also as macOS delivers them: characters U+F700..F703), submit with Enter. ui_demo logs every caret move ("[UI demo] caret ...").
 # ci: ui_demo --page tests/ui/coverage/interaction.html
 @0 wait log "[UI demo] Loaded" 30s
 +5 key Tab tap                     # focus the button (the first focusable)
@@ -15,6 +15,10 @@
 +5 key Right tap                   # to the end again (and no characters appear)
 +0 wait log "[UI demo] caret 'field' = 7" 60
 +0 wait log "[UI demo] field 'field' = 'texttes'" 60
++5 text U+F703                     # macOS sends the arrow keys as characters U+F700..F703: they must type nothing
++5 text U+F702
++5 key X tap                       # so the next letter lands right after "texttes"
++0 wait log "[UI demo] field 'field' = 'texttesx'" 60
 +5 key Enter tap                   # submit (the field has no action attribute)
 +0 wait log "[UI demo] action 'submit' from screen 'demo'" 60
 +1 quit
