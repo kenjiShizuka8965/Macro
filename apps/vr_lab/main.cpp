@@ -9,11 +9,11 @@
 // passthrough. Hands, eye gaze, trackers and body joints are drawn when the runtime gives them. Everything the
 // runtime reports, and every change (focus, recentre, profile, tracking lost), is logged.
 // Eye tracking: a gaze ray and dot; the depth spheres and grey-ramp tiles you look at light up red.
-// Options (logged when changed; the ray-traced ones need --renderer gfx):
-//   right B / keyboard F   foveated reflections: off -> screen centre -> gaze (eye tracking)
-//   left B  / keyboard T   ray-traced reflections (the floor turns glossy)
-//   right stick click / R  ray-traced shadows       left stick click / H   shadow map
-//   keyboard G             gaze ray on / off
+// The menu (a panel above the left controller, and text in the desktop window): right stick up / down picks a row,
+// right trigger or the stick sideways changes it, right B hides the panel; keys 1-9 change rows 1-9. Rows: foveated
+// rendering (off / layered: a sharp window around the gaze over low-resolution eyes, composited by the runtime /
+// inset only: just the gaze window), fovea size, periphery resolution, the RT reflections' fovea, RT reflections,
+// RT shadows, shadow map, gaze ray, gaze latency compensation. Every change is logged.
 // --vr-scale F sets the eye resolution against the runtime's recommendation (default: capped at 2048 px a side).
 #include <array>
 #include <cmath>
@@ -45,6 +45,8 @@
 #include <algorithm>
 
 using namespace macro;
+
+extern "C" int macro_easy_font_print(float x, float y, char* text, unsigned char color[4], void* vertex_buffer, int vbuf_size); // (render module, stb_easy_font)
 
 namespace {
 
@@ -237,30 +239,90 @@ private:
             ctx.log->Info("VrLab", "passthrough {}", m_vr->SetBlendMode(next) ? (next == VrBlendMode::Opaque ? "off" : "on") : "not supported by this headset/runtime");
         }
         m_aDown = a;
-        // options: controller edges, or the desktop keyboard
+        // The options menu (the panel above the left controller, and the desktop window): right stick up / down picks
+        // a row, right trigger (or the stick pushed right / left) changes it; right B shows / hides the panel. Keyboard:
+        // 1-9 change rows 1-9 directly.
         auto edge = [&](bool now, bool& was) { const bool e = now && !was; was = now; return e; };
-        auto key = [&](Key k) { return m_input && m_input->WasKeyPressed(k); };
-        const bool gfx = g_rayTracing;
-        auto rtNote = [&] { return gfx ? "" : " (ray tracing needs --renderer gfx)"; };
-        if (edge(right.active && (right.buttons & kVrButtonB), m_bDown[1]) || key(Key::F)) {
-            m_fovea = (m_fovea + 1) % 3;
-            if (m_fovea != 0 && !m_rt.reflections) { m_rt.reflections = true; }
-            ctx.log->Info("VrLab", "foveated reflections: {}{}{}", m_fovea == 0 ? "off (traced everywhere)" : m_fovea == 1 ? "screen centre" : "gaze",
-                          m_fovea == 2 && !m_gaze.active ? " (no eye tracking: the centre)" : "", rtNote());
+        if (edge(right.active && (right.buttons & kVrButtonB), m_bDown[1])) { m_panel = !m_panel; }
+        const int vertical = right.active ? (right.stick.y > 0.7f ? -1 : right.stick.y < -0.7f ? 1 : 0) : 0;
+        if (vertical != 0 && m_lastVertical == 0) { m_row = (m_row + vertical + kRows) % kRows; }
+        m_lastVertical = vertical;
+        const int sideways = right.active ? (right.stick.x > 0.7f ? 1 : right.stick.x < -0.7f ? -1 : 0) : 0;
+        int change = 0;
+        if (sideways != 0 && m_lastSideways == 0) { change = sideways; }
+        m_lastSideways = sideways;
+        if (edge(right.active && right.trigger > 0.75f, m_triggerDown)) { change = 1; }
+        if (change != 0) { Change(ctx, m_row, change); }
+        for (int r = 0; r < kRows && r < 9 && m_input; ++r) {
+            if (m_input->WasKeyPressed(Key(int(Key::Num1) + r))) { m_row = r, Change(ctx, r, 1); }
         }
-        if (edge(left.active && (left.buttons & kVrButtonB), m_bDown[0]) || key(Key::T)) {
-            m_rt.reflections = !m_rt.reflections;
-            ctx.log->Info("VrLab", "ray-traced reflections {}{}", m_rt.reflections ? "on" : "off", rtNote());
+    }
+
+    static constexpr int kRows = 9;
+    /// Row r of the menu: its label and current value.
+    std::string RowText(int r) const {
+        static const char* const kFov[] = {"off", "layered (sharp inset over low-res eyes)", "inset only (just the gaze window)"};
+        static const char* const kRt[] = {"off (traced everywhere)", "screen centre", "gaze"};
+        const char* rt = g_rayTracing ? "" : " (needs gfx)";
+        switch (r) {
+            case 0: return Format("Foveated rendering: {}", kFov[m_foveation]);
+            case 1: return Format("Fovea size: {} degrees across", int(m_foveaDegrees[m_foveaSize] * 2));
+            case 2: return Format("Periphery resolution: {:.0f}%", m_peripheryScales[m_periphery] * 100);
+            case 3: return Format("RT reflections fovea: {}{}", kRt[m_fovea], rt);
+            case 4: return Format("RT reflections: {}{}", m_rt.reflections ? "on" : "off", rt);
+            case 5: return Format("RT shadows: {}{}", m_rt.shadows ? "on" : "off", rt);
+            case 6: return Format("Shadow map: {}", m_shadowMap ? "on" : "off");
+            case 7: return Format("Gaze ray: {}", m_gazeRay ? "on" : "off");
+            default: return Format("Gaze latency compensation: {}{}", m_gazeComp ? "on" : "off", m_gaze.sampleAgeMs > 0 ? Format(" (sample {:.0f} ms old)", m_gaze.sampleAgeMs) : std::string());
         }
-        if (edge(right.active && (right.buttons & kVrButtonStick), m_stickDown[1]) || key(Key::R)) {
-            m_rt.shadows = !m_rt.shadows;
-            ctx.log->Info("VrLab", "ray-traced shadows {}{}", m_rt.shadows ? "on" : "off", rtNote());
+    }
+    void Change(const EngineContext& ctx, int r, int d) {
+        auto cycle = [&](int& v, int n) { v = (v + d + n) % n; };
+        switch (r) {
+            case 0: cycle(m_foveation, 3); break;
+            case 1: cycle(m_foveaSize, 4); break;
+            case 2: cycle(m_periphery, 3); break;
+            case 3: cycle(m_fovea, 3); if (m_fovea != 0) { m_rt.reflections = true; } break;
+            case 4: m_rt.reflections = !m_rt.reflections; break;
+            case 5: m_rt.shadows = !m_rt.shadows; break;
+            case 6: m_shadowMap = !m_shadowMap; break;
+            case 7: m_gazeRay = !m_gazeRay; break;
+            default: m_gazeComp = !m_gazeComp, m_vr->SetGazeCompensation(m_gazeComp); break;
         }
-        if (edge(left.active && (left.buttons & kVrButtonStick), m_stickDown[0]) || key(Key::H)) {
-            m_shadowMap = !m_shadowMap;
-            ctx.log->Info("VrLab", "shadow map {}", m_shadowMap ? "on" : "off");
+        ctx.log->Info("VrLab", "{}", RowText(r));
+    }
+
+    /// Text as small boxes (stb_easy_font's quads), one instanced draw per colour: `place` maps the text's pixels
+    /// (x right, y down) to the world.
+    void Text3D(std::string_view text, float x, float y, const Mat4& place, Color colour, std::vector<Mat4>& out) {
+        static thread_local std::vector<float> quads(4 * 4 * 2000);
+        std::string t(text);
+        unsigned char c[4] = {255, 255, 255, 255};
+        const int n = macro_easy_font_print(x, y, t.data(), c, quads.data(), int(quads.size() * sizeof(float)));
+        (void)colour;
+        for (int q = 0; q < n; ++q) {
+            const float* v = &quads[std::size_t(q) * 16]; // 4 vertices of (x, y, z, rgba)
+            const float x0 = v[0], y0 = v[1], x1 = v[8], y1 = v[9];
+            out.push_back(place * Mat4::Trs({(x0 + x1) * 0.5f, -(y0 + y1) * 0.5f, 0}, {}, {std::max(x1 - x0, 0.3f), std::max(y1 - y0, 0.3f), 0.4f}));
         }
-        if (key(Key::G)) { m_gazeRay = !m_gazeRay, ctx.log->Info("VrLab", "gaze ray {}", m_gazeRay ? "on" : "off"); }
+    }
+    void DrawPanel() {
+        const VrController left = m_vr->Controller(VrHand::Left);
+        if (!m_panel || !left.active) { return; }
+        // 1 text pixel = 1.1 mm; the panel floats 12 cm above the grip, tilted to face the user
+        const Mat4 place = left.grip.Matrix() * Mat4::Trs({-0.05f, 0.12f, -0.02f}, Quat::AxisAngle({1, 0, 0}, -0.6f), {0.0011f, 0.0011f, 0.0011f});
+        std::vector<Mat4> white, yellow;
+        Text3D("VR lab  (right stick: pick / change, trigger: change, B: hide)", 0, -12, place, Color::White(), white);
+        for (int r = 0; r < kRows; ++r) { Text3D((r == m_row ? "> " : "  ") + RowText(r), 0, float(r) * 10.0f, place, Color::White(), r == m_row ? yellow : white); }
+        Material3D m;
+        m.unlit = true, m.castsShadows = false;
+        m.baseColor = Color{0.95f, 0.95f, 0.95f, 1};
+        if (!white.empty()) { m_r3->DrawInstanced(m_cube, m, white); }
+        m.baseColor = Color{1, 0.85f, 0.2f, 1};
+        if (!yellow.empty()) { m_r3->DrawInstanced(m_cube, m, yellow); }
+        Material3D back;
+        back.unlit = true, back.castsShadows = false, back.baseColor = Color{0.05f, 0.06f, 0.08f, 1};
+        m_r3->Draw(m_cube, back, place * Mat4::Trs({185, -38, -1.5f}, {}, {390, 120, 1}));
     }
 
     /// Lights for one eye, and the ray tracing with the fovea at the gaze (projected into this eye) or the middle.
@@ -278,6 +340,105 @@ private:
         m_r3->SetRayTracing(rt);
     }
 
+    /// The eye (and inset) render targets for the current settings: made again when a size changes.
+    void FitTargets() {
+        const bool fov = m_foveation != 0;
+        std::array<int, 2> base = m_fullEye;
+        if (fov) { for (int& v : base) { v = std::max(64, int(float(v) * m_peripheryScales[m_periphery] + 0.5f)); } }
+        if (base != m_eyeSize) {
+            for (TextureId& e : m_eyes) { if (e.IsValid()) { m_r3->DestroyViewTarget(e); } e = m_r3->CreateViewTarget(base[0], base[1]); }
+            m_eyeSize = base;
+            m_vr->SetEyeImageSize(base);
+        }
+        // the inset: the full eye's pixel density over the fovea's angle (from the eye's horizontal field of view)
+        const float span = std::tan(m_eyeFov.right) - std::tan(m_eyeFov.left), half = std::tan(m_foveaDegrees[m_foveaSize] * 0.0174533f);
+        const int side = std::max(64, int(float(m_fullEye[0]) * 2.0f * half / std::max(span, 0.1f) + 0.5f));
+        const std::array<int, 2> inset{fov ? side : 0, fov ? side : 0};
+        if (inset != m_insetSize) {
+            for (TextureId& e : m_insets) { if (e.IsValid()) { m_r3->DestroyViewTarget(e), e = {}; } if (fov) { e = m_r3->CreateViewTarget(side, side); } }
+            m_insetSize = inset;
+        }
+    }
+
+    /// The fovea's window for one eye: centred on the gaze (or ahead), kept inside the eye's field of view.
+    VrFov InsetFov(const VrEye& eye) const {
+        float ax = 0, ay = 0;
+        if (m_gaze.active) {
+            const Vec3 d = eye.pose.View().TransformDirection(m_gaze.gaze.orientation.Rotate({0, 0, -1}));
+            if (d.z < -0.1f) { ax = std::atan2(d.x, -d.z), ay = std::atan2(d.y, -d.z); }
+        } else {
+            ax = (eye.fov.left + eye.fov.right) * 0.5f, ay = (eye.fov.up + eye.fov.down) * 0.5f;
+        }
+        const float h = m_foveaDegrees[m_foveaSize] * 0.0174533f;
+        ax = std::clamp(ax, eye.fov.left + h, eye.fov.right - h), ay = std::clamp(ay, eye.fov.down + h, eye.fov.up - h);
+        return {ax - h, ax + h, ay + h, ay - h};
+    }
+
+    void DrawWorld(const Mat4& viewProjection) {
+        Lighting(viewProjection);
+        m_world = m_rig.Inverse(); // (the stations turn with snap turn: the world is drawn through the inverse rig turn)
+        DrawStations(m_time);
+        m_world = Mat4::Identity();
+        DrawControllers();
+        DrawTracking();
+        DrawPanel();
+    }
+
+    void RenderEyes(const VrFrame& frame) {
+        m_eyeFov = frame.eyes[0].fov;
+        FitTargets();
+        Color clear{0.11f, 0.15f, 0.2f, 1};
+        if (m_vr->BlendMode() != VrBlendMode::Opaque) { clear.a = 0; }
+        const bool insetOnly = m_foveation == 2;
+        VrInsetLayer inset;
+        for (int e = 0; e < 2; ++e) {
+            const VrEye& eye = frame.eyes[std::size_t(e)];
+            const Mat4 view = eye.pose.View();
+            if (!insetOnly) { // the eye (low resolution while foveated)
+                const Mat4 projection = ProjectionFromFov(eye.fov, 0.05f, 100.0f);
+                m_r3->BeginView(m_eyes[std::size_t(e)], view, projection, clear);
+                DrawWorld(projection * view);
+                m_r3->EndView();
+            }
+            if (m_foveation != 0) { // the gaze window at full density
+                inset.fov[std::size_t(e)] = InsetFov(eye);
+                const Mat4 projection = ProjectionFromFov(inset.fov[std::size_t(e)], 0.05f, 100.0f);
+                m_r3->BeginView(m_insets[std::size_t(e)], view, projection, clear);
+                DrawWorld(projection * view);
+                m_r3->EndView();
+                inset.images[std::size_t(e)] = m_insets[std::size_t(e)];
+            }
+        }
+        m_insetFov = inset.fov[0];
+        if (m_foveation != 0) {
+            inset.size = m_insetSize, inset.insetOnly = insetOnly;
+            if (!m_vr->SetInsetLayer(inset) && !m_warnedInset) { m_log->Warn("VrLab", "this VR backend has no inset layers"), m_warnedInset = true; }
+        }
+        m_vr->EndFrame(insetOnly ? std::span<const TextureId>{} : std::span<const TextureId>(m_eyes));
+    }
+
+    /// The desktop window: the left eye, with the inset where the headset shows it, and the menu as text.
+    void Mirror() {
+        SpriteDraw sprite;
+        sprite.space = DrawSpace::Canvas, sprite.layer = -30000;
+        if (m_foveation != 2 && m_eyes[0].IsValid()) {
+            sprite.texture = m_eyes[0], sprite.transform.position = {0.5f, 0.5f}, sprite.size = {1.0f, 1.0f};
+            m_r2->DrawSprite(sprite);
+        }
+        if (m_foveation != 0 && m_insets[0].IsValid()) {
+            const VrFov& f = m_eyeFov;
+            const float l = std::tan(f.left), r = std::tan(f.right), u = std::tan(f.up), d = std::tan(f.down);
+            const float u0 = (std::tan(m_insetFov.left) - l) / (r - l), u1 = (std::tan(m_insetFov.right) - l) / (r - l);
+            const float v0 = (std::tan(m_insetFov.down) - d) / (u - d), v1 = (std::tan(m_insetFov.up) - d) / (u - d);
+            sprite.texture = m_insets[0], sprite.layer = -29990;
+            sprite.transform.position = {(u0 + u1) * 0.5f, (v0 + v1) * 0.5f}, sprite.size = {u1 - u0, v1 - v0};
+            m_r2->DrawSprite(sprite);
+        }
+        for (int r = 0; r < kRows; ++r) {
+            m_r2->DrawText((r == m_row ? "> " : "  ") + RowText(r), {0.01f, 0.97f - 0.03f * float(r)}, 0.022f, r == m_row ? Color{1, 0.85f, 0.2f, 1} : Color::White(), 10);
+        }
+    }
+
     void Frame(const EngineContext& ctx, const FrameTime& t) {
         m_time += t.unscaledDeltaTime;
         m_fpsTime += float(t.unscaledDeltaTime), ++m_fpsFrames;
@@ -293,12 +454,12 @@ private:
             const float scale = g_eyeScale > 0 ? g_eyeScale : std::min(1.0f, 2048.0f / float(std::max({size[0], size[1], 1})));
             const std::array<int, 2> recommended = size;
             for (int& v : size) { v = std::max(64, int(float(v) * scale + 0.5f)); }
-            ctx.log->Info("VrLab", "eye resolution {}x{} ({:.2f} x the runtime's {}x{}{}); controls: right B / F foveated reflections, left B / T reflections, "
-                          "right stick / R RT shadows, left stick / H shadow map, G gaze ray", size[0], size[1], scale, recommended[0], recommended[1],
+            ctx.log->Info("VrLab", "eye resolution {}x{} ({:.2f} x the runtime's {}x{}{}); menu above the left controller: right stick picks / changes, "
+                          "trigger changes, B hides it; keys 1-9 change rows", size[0], size[1], scale, recommended[0], recommended[1],
                           g_eyeScale > 0 ? "" : ", capped at 2048: --vr-scale 1 for full");
             ctx.log->Info("VrLab", "VR: {} on {}; eye {}x{}; hands {}, body {}, eyes {}, passthrough {}", info.system, info.runtime, size[0], size[1], info.handTracking,
                           info.bodyTracking, info.eyeTracking, info.passthrough);
-            for (TextureId& e : m_eyes) { e = m_r3->CreateViewTarget(size[0], size[1]); }
+            m_fullEye = size; // (targets: FitTargets, from the first frame)
         }
         if (m_vr->BackendName() == "simulator" && m_input) {
             if (m_input->IsMouseDown(MouseButton::Left)) {
@@ -325,23 +486,11 @@ private:
         m_gaze = eyes;
         if (frame.focused) { Input(ctx); }
         if (frame.shouldRender) {
-            // (the stations turn with snap turn: the world is drawn through the inverse rig turn)
-            const Mat4 worldTurn = m_rig.Inverse();
-            RecordEyes(*m_r3, frame, m_vr->BlendMode(), std::span<const TextureId, 2>(m_eyes), 0.05f, 100.0f, Color{0.11f, 0.15f, 0.2f, 1}, [&](int, const Mat4& viewProjection) {
-                Lighting(viewProjection);
-                m_world = worldTurn;
-                DrawStations(m_time);
-                m_world = Mat4::Identity();
-                DrawControllers();
-                DrawTracking();
-            });
-            m_vr->EndFrame(m_eyes);
+            RenderEyes(frame);
         } else {
             m_vr->EndFrame({});
         }
-        SpriteDraw sprite; // the desktop window mirrors the left eye
-        sprite.texture = m_eyes[0], sprite.space = DrawSpace::Canvas, sprite.transform.position = {0.5f, 0.5f}, sprite.size = {1.0f, 1.0f}, sprite.layer = -30000;
-        m_r2->DrawSprite(sprite);
+        Mirror();
         if ((m_frames++ % 600) == 0 && m_frames > 1) { // every ~10 s: the 3D stats (frame-time drift shows in SteamVR's graph)
             const Stats3D s = m_r3->LastStats();
             const float fps = m_fpsFrames > 0 ? float(m_fpsFrames) / std::max(m_fpsTime, 1e-3f) : 0.0f;
@@ -374,7 +523,15 @@ private:
     std::array<std::string, 2> m_profile{};
     RayTracingSettings m_rt;
     VrEyes m_gaze{};
-    int m_fovea = 0; ///< 0 off, 1 screen centre, 2 gaze
+    int m_fovea = 0; ///< RT reflections fovea: 0 off, 1 screen centre, 2 gaze
+    int m_foveation = 0, m_foveaSize = 1, m_periphery = 1; ///< foveated rendering: 0 off, 1 layered, 2 inset only
+    const float m_foveaDegrees[4] = {10, 15, 20, 30};      ///< half-angles
+    const float m_peripheryScales[3] = {0.25f, 0.35f, 0.5f};
+    std::array<TextureId, 2> m_insets{};
+    std::array<int, 2> m_fullEye{1024, 1024}, m_eyeSize{}, m_insetSize{};
+    VrFov m_eyeFov{}, m_insetFov{};
+    int m_row = 0, m_lastVertical = 0, m_lastSideways = 0;
+    bool m_panel = true, m_triggerDown = false, m_gazeComp = true, m_warnedInset = false;
     bool m_shadowMap = false, m_gazeRay = true;
     std::array<bool, 2> m_bDown{}, m_stickDown{};
     std::uint64_t m_fpsFrames = 0;
@@ -390,8 +547,8 @@ int main(int argc, char** argv) {
     EngineConfig config;
     config.appName = "VR lab";
     int vr = 0; // 1 = OpenXR, 2 = simulator
-    CommandLine cli("vr_lab", "Test stations for VR headsets (docs/testing/vr-psvr2-steamvr.md). In VR: right B foveated reflections, left B\n"
-                              "reflections, right stick click RT shadows, left stick click shadow map; keyboard F / T / R / H the same, G gaze ray.");
+    CommandLine cli("vr_lab", "Test stations for VR headsets (docs/testing/vr-psvr2-steamvr.md). The menu floats above the left controller:\n"
+                              "right stick picks / changes a row, trigger changes it, B hides it; keys 1-9 change rows from the desktop.");
     cli.Flag("--vr", "a headset through OpenXR (Vulkan with --renderer gfx, else OpenGL)", [&] { vr = 1; })
         .Flag("--vr-sim", "the desktop simulator (the default): drag to look, arrows walk", [&] { vr = 2; })
         .Option("--vr-scale", "F", "eye resolution x the runtime's recommendation, 0.25..2 (default: capped at 2048 px)", g_eyeScale, 0.25f, 2.0f);

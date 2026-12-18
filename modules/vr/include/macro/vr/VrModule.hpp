@@ -30,6 +30,7 @@ public:
     VrBlendMode BlendMode() const override { return m_mode; }
     VrFrame BeginFrame() override;
     void EndFrame(std::span<const TextureId> eyeImages) override;
+    bool SetInsetLayer(const VrInsetLayer&) override { return true; } ///< (the app mirrors it on the desktop)
     VrController Controller(VrHand hand) const override;
     VrHandSkeleton HandSkeleton(VrHand hand) const override { return m_hands[hand == VrHand::Left ? 0 : 1]; }
     std::span<const VrTracker> Trackers() const override { return m_trackers; }

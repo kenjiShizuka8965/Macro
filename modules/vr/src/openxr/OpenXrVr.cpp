@@ -108,6 +108,11 @@ struct OpenXrVr::State {
     bool vulkan = false;   ///< Graphics::Vulkan: the gfx renderer's Vulkan device, eyes exported inside its frame
     bool exported = false; ///< Vulkan: this frame's eyes were handed to ExportView
     std::array<Swapchain, 2> swapchains{};
+    std::array<Swapchain, 2> insets{};      ///< foveated inset layer (VrInsetLayer), made at its first use
+    std::array<int, 2> wantEye{};           ///< SetEyeImageSize: the eye swapchains follow (0: recommended)
+    bool gazeCompensation = true;
+    VrEyes lastGaze;        ///< held through blinks (eye tracking flickered on / off every blink)
+    XrTime lastGazeTime = 0;
     XrFrameState frameState{XR_TYPE_FRAME_STATE};
     std::array<XrView, 2> views{};
 
@@ -141,10 +146,41 @@ struct OpenXrVr::State {
     std::array<VrHandSkeleton, 2> hands{};
     VrEyes eyes;
     std::array<TextureId, 2> submitted{};
+    VrInsetLayer inset;   ///< for the next submitted frame (images invalid: none)
+    VrInsetLayer insetRT; ///< the render thread's copy for the frame it is copying
     std::vector<VrTracker> trackersShared; ///< latest trackers for the main thread (copied out in BeginFrame)
     VrBody runtimeBody;                    ///< from XR_FB_body_tracking (source None when not tracking)
     VrBlendMode mode = VrBlendMode::Opaque;
 };
+
+/// (Re)makes one swapchain at width x height in the session's format (the eyes, or a foveated inset).
+template <typename State, typename Swapchain> // (templates: the types are OpenXrVr's private ones)
+bool MakeSwapchain(State& s, Swapchain& sc, int width, int height) {
+    if (sc.handle) { xrDestroySwapchain(sc.handle), sc.handle = XR_NULL_HANDLE; }
+    sc.acquired = false;
+    XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+    ci.format = s.swapchainFormat, ci.sampleCount = 1, ci.width = std::uint32_t(width), ci.height = std::uint32_t(height);
+    ci.faceCount = 1, ci.arraySize = 1, ci.mipCount = 1;
+    if (XrResult r = xrCreateSwapchain(s.session, &ci, &sc.handle); r != XR_SUCCESS) { std::fprintf(stderr, "[openxr] xrCreateSwapchain %dx%d failed (%d)\n", width, height, int(r)); return false; }
+    sc.width = std::int32_t(ci.width), sc.height = std::int32_t(ci.height);
+    std::uint32_t n = 0;
+    if (XrResult r = xrEnumerateSwapchainImages(sc.handle, 0, &n, nullptr); r != XR_SUCCESS || n == 0) { std::fprintf(stderr, "[openxr] xrEnumerateSwapchainImages failed (%d)\n", int(r)); return false; }
+    if (s.vulkan) {
+        sc.vkImages.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR});
+        if (XrResult r = xrEnumerateSwapchainImages(sc.handle, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(sc.vkImages.data())); r != XR_SUCCESS) {
+            std::fprintf(stderr, "[openxr] xrEnumerateSwapchainImages failed (%d)\n", int(r)); return false;
+        }
+    } else {
+#if defined(_WIN32)
+        sc.images.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR});
+        if (XrResult r = xrEnumerateSwapchainImages(sc.handle, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(sc.images.data())); r != XR_SUCCESS) {
+            std::fprintf(stderr, "[openxr] xrEnumerateSwapchainImages failed (%d)\n", int(r)); return false;
+        }
+#endif
+    }
+    return true;
+}
 
 OpenXrVr::OpenXrVr(Graphics graphics) : m_state(std::make_unique<State>()) {
     m_state->vulkan = graphics == Graphics::Vulkan;
@@ -157,8 +193,10 @@ OpenXrVr::~OpenXrVr() {
     for (auto& h : s.handTrackers) {
         if (h && s.destroyHandTracker) { s.destroyHandTracker(h); }
     }
-    for (auto& sc : s.swapchains) {
-        if (sc.handle) { xrDestroySwapchain(sc.handle); }
+    for (auto* set : {&s.swapchains, &s.insets}) {
+        for (auto& sc : *set) {
+            if (sc.handle) { xrDestroySwapchain(sc.handle); }
+        }
     }
     if (s.session) { xrDestroySession(s.session); } // destroys its spaces too
     if (s.actionSet) { xrDestroyActionSet(s.actionSet); }
@@ -456,27 +494,7 @@ bool OpenXrVr::CreateSession(IRenderDevice& device) {
 #endif
     }
     for (auto& sc : s.swapchains) {
-        XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-        ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
-        ci.format = s.swapchainFormat, ci.sampleCount = 1, ci.width = std::uint32_t(s.eyeSize[0]), ci.height = std::uint32_t(s.eyeSize[1]);
-        ci.faceCount = 1, ci.arraySize = 1, ci.mipCount = 1;
-        if (XrResult r = xrCreateSwapchain(s.session, &ci, &sc.handle); r != XR_SUCCESS) { return Fail("xrCreateSwapchain", r); }
-        sc.width = std::int32_t(ci.width), sc.height = std::int32_t(ci.height);
-        std::uint32_t n = 0;
-        if (XrResult r = xrEnumerateSwapchainImages(sc.handle, 0, &n, nullptr); r != XR_SUCCESS || n == 0) { return Fail("xrEnumerateSwapchainImages", r); }
-        if (s.vulkan) {
-            sc.vkImages.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR});
-            if (XrResult r = xrEnumerateSwapchainImages(sc.handle, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(sc.vkImages.data())); r != XR_SUCCESS) {
-                return Fail("xrEnumerateSwapchainImages", r);
-            }
-        } else {
-#if defined(_WIN32)
-            sc.images.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR});
-            if (XrResult r = xrEnumerateSwapchainImages(sc.handle, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(sc.images.data())); r != XR_SUCCESS) {
-                return Fail("xrEnumerateSwapchainImages", r);
-            }
-#endif
-        }
+        if (!MakeSwapchain(s, sc, s.eyeSize[0], s.eyeSize[1])) { return false; }
     }
 
     if (s.actionSet) {
@@ -572,9 +590,11 @@ void OpenXrVr::PollEvents() {
         }
         if (s.bodyTracker && s.destroyBodyTracker) { s.destroyBodyTracker(s.bodyTracker); }
         s.bodyTracker = XR_NULL_HANDLE;
-        for (auto& sc : s.swapchains) {
-            if (sc.handle) { xrDestroySwapchain(sc.handle); }
-            sc.handle = XR_NULL_HANDLE, sc.acquired = false;
+        for (auto* set : {&s.swapchains, &s.insets}) {
+            for (auto& sc : *set) {
+                if (sc.handle) { xrDestroySwapchain(sc.handle); }
+                sc.handle = XR_NULL_HANDLE, sc.acquired = false;
+            }
         }
         if (s.session) { xrDestroySession(s.session); }
         s.session = XR_NULL_HANDLE;
@@ -588,6 +608,13 @@ void OpenXrVr::OnRenderThread(IRenderDevice& device) {
     if (!s.session && !CreateSession(device)) { return; }
     PollEvents();
     if (!s.running) { // the session stopped after BeforeRenderThread acquired this frame's images: hand them back (audit F-015)
+        for (auto& sc : s.insets) {
+            if (sc.acquired && sc.handle) {
+                XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+                xrReleaseSwapchainImage(sc.handle, &release);
+            }
+            sc.acquired = false;
+        }
         for (auto& sc : s.swapchains) {
             if (sc.acquired && sc.handle) {
                 XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
@@ -601,109 +628,154 @@ void OpenXrVr::OnRenderThread(IRenderDevice& device) {
     BeginNextFrame();
 }
 
-/// Vulkan: acquire both eyes' swapchain images and have the renderer copy the eye views into them in this frame.
+/// The eye swapchains follow SetEyeImageSize, the inset ones the inset's size (remade between frames when they change).
+template <typename State> // (template: OpenXrVr::State is private)
+void FitSwapchains(State& s, const std::array<int, 2>& want, const VrInsetLayer& inset, bool useInset) {
+    for (auto& sc : s.swapchains) {
+        const int w = want[0] > 0 ? want[0] : s.eyeSize[0], h = want[1] > 0 ? want[1] : s.eyeSize[1];
+        if (!sc.acquired && (sc.width != w || sc.height != h)) { MakeSwapchain(s, sc, w, h); }
+    }
+    for (auto& sc : s.insets) {
+        if (useInset && !sc.acquired && inset.size[0] > 0 && (!sc.handle || sc.width != inset.size[0] || sc.height != inset.size[1])) { MakeSwapchain(s, sc, inset.size[0], inset.size[1]); }
+    }
+}
+
+
+/// Vulkan: acquire the swapchain images (eyes, and the foveated inset) and have the renderer copy the app's images
+/// into them in this frame.
 void OpenXrVr::BeforeRenderThread(IRenderDevice& device) {
     State& s = *m_state;
     if (!s.vulkan || !s.session || !s.running || !s.frameBegun || !s.frameState.shouldRender || !s.viewsValid) { return; }
     std::array<TextureId, 2> images;
+    std::array<int, 2> want;
     {
         std::lock_guard lock(s.mutex);
-        images = s.submitted;
+        images = s.submitted, s.insetRT = s.inset, want = s.wantEye;
     }
-    if (!images[0].IsValid() || !images[1].IsValid()) { return; }
+    const VrInsetLayer& inset = s.insetRT;
+    const bool useInset = inset.images[0].IsValid() && inset.images[1].IsValid();
+    const bool useBase = images[0].IsValid() && images[1].IsValid() && !(useInset && inset.insetOnly);
+    if (!useBase && !useInset) { return; }
+    FitSwapchains(s, want, inset, useInset);
     bool ok = true;
-    for (int eye = 0; eye < 2; ++eye) {
-        auto& sc = s.swapchains[std::size_t(eye)];
-        std::uint32_t index = 0;
-        XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-        if (xrAcquireSwapchainImage(sc.handle, &acquire, &index) != XR_SUCCESS || index >= sc.vkImages.size()) { ok = false; continue; }
-        sc.acquired = true;
-        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-        wait.timeout = XR_INFINITE_DURATION;
-        xrWaitSwapchainImage(sc.handle, &wait);
-        NativeImageTarget target;
-        target.image = reinterpret_cast<std::uintptr_t>(sc.vkImages[index].image);
-        target.width = std::uint32_t(sc.width), target.height = std::uint32_t(sc.height);
-        target.layoutAfter = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; // what the compositor expects on release
-        ok = device.ExportView(images[std::size_t(eye)], target) && ok;
-    }
+    auto exportSet = [&](auto& set, const std::array<TextureId, 2>& from) {
+        for (int eye = 0; eye < 2; ++eye) {
+            auto& sc = set[std::size_t(eye)];
+            if (!sc.handle) { ok = false; continue; }
+            std::uint32_t index = 0;
+            XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+            if (xrAcquireSwapchainImage(sc.handle, &acquire, &index) != XR_SUCCESS || index >= sc.vkImages.size()) { ok = false; continue; }
+            sc.acquired = true;
+            XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+            wait.timeout = XR_INFINITE_DURATION;
+            xrWaitSwapchainImage(sc.handle, &wait);
+            NativeImageTarget target;
+            target.image = reinterpret_cast<std::uintptr_t>(sc.vkImages[index].image);
+            target.width = std::uint32_t(sc.width), target.height = std::uint32_t(sc.height);
+            target.layoutAfter = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; // what the compositor expects on release
+            ok = device.ExportView(from[std::size_t(eye)], target) && ok;
+        }
+    };
+    if (useBase) { exportSet(s.swapchains, images); }
+    if (useInset) { exportSet(s.insets, inset.images); }
     s.exported = ok;
 }
+
 
 /// Copies the app's eye images into the swapchains and ends the XR frame begun last time.
 void OpenXrVr::SubmitFrame(IRenderDevice& device) {
     State& s = *m_state;
     std::array<TextureId, 2> images;
+    std::array<int, 2> want;
     VrBlendMode mode;
     {
         std::lock_guard lock(s.mutex);
-        images = s.submitted, mode = s.mode;
+        images = s.submitted, mode = s.mode, want = s.wantEye;
+        if (!s.vulkan) { s.insetRT = s.inset; }
     }
-    XrCompositionLayerProjectionView projViews[2]{};
-    bool drawn = s.frameState.shouldRender && s.viewsValid && images[0].IsValid() && images[1].IsValid();
+    const VrInsetLayer& inset = s.insetRT;
+    const bool useInset = inset.images[0].IsValid() && inset.images[1].IsValid();
+    const bool useBase = images[0].IsValid() && images[1].IsValid() && !(useInset && inset.insetOnly);
+    XrCompositionLayerProjectionView projViews[2]{}, insetViews[2]{};
+    const bool canDraw = s.frameState.shouldRender && s.viewsValid;
+    bool drawBase = canDraw && useBase, drawInset = canDraw && useInset;
+    auto view = [&](XrCompositionLayerProjectionView& v, int eye, const auto& sc, const VrFov* fov) {
+        v = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+        v.pose = s.views[std::size_t(eye)].pose, v.fov = s.views[std::size_t(eye)].fov;
+        if (fov) { v.fov = {fov->left, fov->right, fov->up, fov->down}; }
+        v.subImage.swapchain = sc.handle;
+        v.subImage.imageRect = {{0, 0}, {sc.width, sc.height}};
+    };
     if (s.vulkan) { // the copies ran inside the frame (BeforeRenderThread + ExportView): hand the images back
-        for (int eye = 0; eye < 2; ++eye) {
-            auto& sc = s.swapchains[std::size_t(eye)];
-            if (sc.acquired) {
+        for (auto* set : {&s.swapchains, &s.insets}) {
+            for (auto& sc : *set) {
+                if (!sc.acquired) { continue; }
                 XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
                 xrReleaseSwapchainImage(sc.handle, &release);
                 sc.acquired = false;
             }
-            projViews[eye] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
-            projViews[eye].pose = s.views[std::size_t(eye)].pose, projViews[eye].fov = s.views[std::size_t(eye)].fov;
-            projViews[eye].subImage.swapchain = sc.handle;
-            projViews[eye].subImage.imageRect = {{0, 0}, {sc.width, sc.height}};
         }
-        drawn = drawn && s.exported;
+        drawBase = drawBase && s.exported, drawInset = drawInset && s.exported;
         s.exported = false;
     }
 #if defined(_WIN32)
-    for (int eye = 0; eye < 2 && drawn && !s.vulkan; ++eye) {
-        auto& sc = s.swapchains[std::size_t(eye)];
-        const std::uint64_t source = device.NativeTexture(images[std::size_t(eye)]);
-        if (!source) { drawn = false; break; }
-        std::uint32_t index = 0;
-        XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-        if (xrAcquireSwapchainImage(sc.handle, &acquire, &index) != XR_SUCCESS || index >= sc.images.size()) { drawn = false; break; } // audit F-014
-        XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-        wait.timeout = XR_INFINITE_DURATION;
-        if (xrWaitSwapchainImage(sc.handle, &wait) != XR_SUCCESS) {
+    if (!s.vulkan && (drawBase || drawInset)) { FitSwapchains(s, want, inset, useInset); }
+    // The GL renderer draws 3D views upside down (row 0 = top, for the 2D pipeline); GL swapchain images want row 0 at
+    // the bottom: blit flipped. sRGB conversion off: the bytes are already display-encoded.
+    auto glCopy = [&](auto& set, const std::array<TextureId, 2>& from) {
+        for (int eye = 0; eye < 2; ++eye) {
+            auto& sc = set[std::size_t(eye)];
+            const std::uint64_t source = device.NativeTexture(from[std::size_t(eye)]);
+            if (!source || !sc.handle) { return false; }
+            std::uint32_t index = 0;
+            XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+            if (xrAcquireSwapchainImage(sc.handle, &acquire, &index) != XR_SUCCESS || index >= sc.images.size()) { return false; } // audit F-014
+            XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+            wait.timeout = XR_INFINITE_DURATION;
+            if (xrWaitSwapchainImage(sc.handle, &wait) != XR_SUCCESS) {
+                XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+                xrReleaseSwapchainImage(sc.handle, &release);
+                return false;
+            }
+            GlBlit& b = s.blit;
+            glDisable(kGlFramebufferSrgb);
+            b.bindFramebuffer(kGlReadFramebuffer, b.readFbo);
+            b.framebufferTexture2D(kGlReadFramebuffer, kGlColorAttachment0, kGlTexture2D, unsigned(source), 0);
+            b.bindFramebuffer(kGlDrawFramebuffer, b.drawFbo);
+            b.framebufferTexture2D(kGlDrawFramebuffer, kGlColorAttachment0, kGlTexture2D, sc.images[index].image, 0);
+            b.blitFramebuffer(0, 0, sc.width, sc.height, 0, sc.height, sc.width, 0, kGlColorBufferBit, kGlNearest);
+            b.bindFramebuffer(kGlReadFramebuffer, 0), b.bindFramebuffer(kGlDrawFramebuffer, 0);
             XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
             xrReleaseSwapchainImage(sc.handle, &release);
-            drawn = false;
-            break;
         }
-        // The GL renderer draws 3D views upside down (row 0 = top, for the 2D pipeline); GL swapchain images want
-        // row 0 at the bottom: blit flipped. sRGB conversion off: the bytes are already display-encoded.
-        GlBlit& b = s.blit;
-        glDisable(kGlFramebufferSrgb);
-        b.bindFramebuffer(kGlReadFramebuffer, b.readFbo);
-        b.framebufferTexture2D(kGlReadFramebuffer, kGlColorAttachment0, kGlTexture2D, unsigned(source), 0);
-        b.bindFramebuffer(kGlDrawFramebuffer, b.drawFbo);
-        b.framebufferTexture2D(kGlDrawFramebuffer, kGlColorAttachment0, kGlTexture2D, sc.images[index].image, 0);
-        b.blitFramebuffer(0, 0, sc.width, sc.height, 0, sc.height, sc.width, 0, kGlColorBufferBit, kGlNearest);
-        b.bindFramebuffer(kGlReadFramebuffer, 0), b.bindFramebuffer(kGlDrawFramebuffer, 0);
-        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        xrReleaseSwapchainImage(sc.handle, &release);
-        projViews[eye] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
-        projViews[eye].pose = s.views[std::size_t(eye)].pose, projViews[eye].fov = s.views[std::size_t(eye)].fov;
-        projViews[eye].subImage.swapchain = sc.handle;
-        projViews[eye].subImage.imageRect = {{0, 0}, {sc.width, sc.height}};
+        return true;
+    };
+    if (!s.vulkan) {
+        if (drawBase) { drawBase = glCopy(s.swapchains, images); }
+        if (drawInset) { drawInset = glCopy(s.insets, inset.images); }
     }
 #else
-    (void)device;
-    drawn = drawn && s.vulkan;
+    (void)device, (void)want;
+    drawBase = drawBase && s.vulkan, drawInset = drawInset && s.vulkan;
 #endif
-    XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+    for (int eye = 0; eye < 2; ++eye) {
+        view(projViews[eye], eye, s.swapchains[std::size_t(eye)], nullptr);
+        view(insetViews[eye], eye, s.insets[std::size_t(eye)], &inset.fov[std::size_t(eye)]);
+    }
+    XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION}, insetLayer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     layer.space = s.stage, layer.viewCount = 2, layer.views = projViews;
-    if (mode != VrBlendMode::Opaque) { layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; }
-    const XrCompositionLayerBaseHeader* layers[1] = {reinterpret_cast<XrCompositionLayerBaseHeader*>(&layer)};
+    insetLayer.space = s.stage, insetLayer.viewCount = 2, insetLayer.views = insetViews; // (its narrower fov: the compositor places it over the eyes)
+    if (mode != VrBlendMode::Opaque) { layer.layerFlags = insetLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; }
+    const XrCompositionLayerBaseHeader* layers[2];
+    std::uint32_t count = 0;
+    if (drawBase) { layers[count++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&layer); }
+    if (drawInset) { layers[count++] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&insetLayer); }
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime = s.frameState.predictedDisplayTime;
     end.environmentBlendMode = mode == VrBlendMode::AlphaBlend ? XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND
                                : mode == VrBlendMode::Additive ? XR_ENVIRONMENT_BLEND_MODE_ADDITIVE
                                                                : XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    end.layerCount = drawn ? 1 : 0, end.layers = layers;
+    end.layerCount = count, end.layers = layers;
     xrEndFrame(s.session, &end);
     s.frameBegun = false;
 }
@@ -796,9 +868,27 @@ void OpenXrVr::BeginNextFrame() {
             }
         }
         if (s.gazeSpace) {
+            XrEyeGazeSampleTimeEXT sample{XR_TYPE_EYE_GAZE_SAMPLE_TIME_EXT};
             XrSpaceLocation g{XR_TYPE_SPACE_LOCATION};
-            if (xrLocateSpace(s.gazeSpace, s.stage, t, &g) == XR_SUCCESS && (g.locationFlags & XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT)) {
-                eyes.active = true, eyes.gaze = ToPose(g.pose), eyes.eye = {eyes.gaze, eyes.gaze};
+            g.next = &sample;
+            if (xrLocateSpace(s.gazeSpace, s.stage, t, &g) == XR_SUCCESS && (g.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+                VrPose gaze = ToPose(g.pose);
+                const bool old = sample.time > 0 && sample.time < t;
+                eyes.sampleAgeMs = old ? float(double(t - sample.time) * 1e-6) : 0.0f;
+                // The eye-in-head part is from sample.time, combined with the head at t: during a head turn the gaze swings
+                // with the head until a new sample arrives. Take the head's rotation since the sample back out (a held gaze
+                // stays on its world point - the vestibulo-ocular reflex keeps it there).
+                if (s.gazeCompensation && old && s.head && eyes.sampleAgeMs < 200.0f) {
+                    XrSpaceLocation now{XR_TYPE_SPACE_LOCATION}, then{XR_TYPE_SPACE_LOCATION};
+                    if (xrLocateSpace(s.head, s.stage, t, &now) == XR_SUCCESS && xrLocateSpace(s.head, s.stage, sample.time, &then) == XR_SUCCESS &&
+                        (now.locationFlags & then.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+                        gaze.orientation = (ToPose(then.pose).orientation * ToPose(now.pose).orientation.Conjugate()) * gaze.orientation;
+                    }
+                }
+                eyes.active = true, eyes.gaze = gaze, eyes.eye = {gaze, gaze};
+                s.lastGaze = eyes, s.lastGazeTime = t;
+            } else if (s.lastGaze.active && t - s.lastGazeTime < 300000000) { // a blink or a dropped sample: hold the last gaze for 0.3 s
+                eyes = s.lastGaze;
             }
         }
     }
@@ -912,6 +1002,22 @@ void OpenXrVr::EndFrame(std::span<const TextureId> eyeImages) {
     std::lock_guard lock(m_state->mutex);
     m_state->submitted = {};
     for (std::size_t i = 0; i < eyeImages.size() && i < 2; ++i) { m_state->submitted[i] = eyeImages[i]; }
+    m_state->inset = m_pendingInset, m_pendingInset = {}; // (an inset is for one frame: set it again for the next)
+}
+
+void OpenXrVr::SetEyeImageSize(std::array<int, 2> size) {
+    std::lock_guard lock(m_state->mutex);
+    m_state->wantEye = size;
+}
+
+bool OpenXrVr::SetInsetLayer(const VrInsetLayer& inset) {
+    m_pendingInset = inset;
+    return true;
+}
+
+void OpenXrVr::SetGazeCompensation(bool on) {
+    std::lock_guard lock(m_state->mutex);
+    m_state->gazeCompensation = on;
 }
 
 VrController OpenXrVr::Controller(VrHand hand) const {

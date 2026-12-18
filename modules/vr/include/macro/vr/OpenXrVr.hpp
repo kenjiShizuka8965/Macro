@@ -33,6 +33,9 @@ public:
     VrBlendMode BlendMode() const override;
     VrFrame BeginFrame() override;
     void EndFrame(std::span<const TextureId> eyeImages) override;
+    void SetEyeImageSize(std::array<int, 2> size) override;
+    bool SetInsetLayer(const VrInsetLayer& inset) override;
+    void SetGazeCompensation(bool on) override;
     VrController Controller(VrHand hand) const override;
     VrHandSkeleton HandSkeleton(VrHand hand) const override;
     std::span<const VrTracker> Trackers() const override { return m_trackers; }
@@ -44,6 +47,7 @@ public:
 
 private:
     struct State;
+    VrInsetLayer m_pendingInset; ///< (main thread) for the next EndFrame
     bool Start();
     void CreateActions();
     bool CreateSession(IRenderDevice& device);

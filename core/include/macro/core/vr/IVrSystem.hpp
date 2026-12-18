@@ -136,6 +136,17 @@ struct VrEyes {
     std::array<VrPose, 2> eye{};       ///< per eye when the runtime gives them (else both = gaze)
     std::array<float, 2> openness{1, 1};
     std::array<float, 2> pupilMillimetres{};
+    float sampleAgeMs = 0;             ///< how old the eye sample is at the predicted display time (0: unknown)
+};
+
+/// Foveated rendering with layers: per eye a second image covering only `fov` (a window inside the eye's view, around
+/// the gaze) at full pixel density, drawn by the runtime over the (lower resolution) eye images. With `insetOnly` the
+/// eye images are left out: only the window around the gaze is shown (a "foveated only" demonstration).
+struct VrInsetLayer {
+    std::array<TextureId, 2> images{}; ///< invalid: no inset this frame
+    std::array<VrFov, 2> fov{};
+    std::array<int, 2> size{};         ///< the images' pixel size
+    bool insetOnly = false;
 };
 
 /// Face expressions as the 52 ARKit blendshapes (the common avatar standard: glTF / VRM morph targets match by these
@@ -200,6 +211,13 @@ public:
     virtual VrFrame BeginFrame() = 0;
     /// Hands the eyes' images (render targets, left then right) to the headset; empty = nothing drawn this frame.
     virtual void EndFrame(std::span<const TextureId> eyeImages) = 0;
+    /// The eye images' pixel size, when not RecommendedEyeSize (the headset's buffers are sized to match: no rescale).
+    virtual void SetEyeImageSize(std::array<int, 2> size) { (void)size; }
+    /// The foveated inset for the next EndFrame (VrInsetLayer); call each frame it is wanted. False: not supported.
+    virtual bool SetInsetLayer(const VrInsetLayer& inset) { (void)inset; return false; }
+    /// Eye-tracker latency compensation: the gaze's eye-in-head part is old (sampleAgeMs); with this on, the head's
+    /// rotation since the sample is taken back out, so a gaze held on a world point stays on it while the head turns.
+    virtual void SetGazeCompensation(bool on) { (void)on; }
     virtual VrController Controller(VrHand hand) const = 0;
     /// Hands tracked without controllers (camera hand tracking); inactive when unavailable.
     virtual VrHandSkeleton HandSkeleton(VrHand hand) const = 0;
