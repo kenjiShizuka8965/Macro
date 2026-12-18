@@ -2083,7 +2083,9 @@ int main() {
         std::ofstream(path, std::ios::binary) << "not a replay";
         Replay bad;
         CHECK(!bad.StartPlayback(path, seed, hz) && !bad.Error().empty());
-        std::filesystem::remove(path);
+        play.Stop(), bad.Stop(); // close the file first: Windows can't remove an open file (core_tests died with exit 9 here)
+        std::error_code removeError;
+        std::filesystem::remove(path, removeError);
     }
 
     // Localisation (Fluent subset): messages, terms, attributes, plurals per language, NUMBER, fallback, errors

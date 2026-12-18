@@ -460,8 +460,16 @@ bool Engine::RunFrame(double now) {
         if (!tas.clicks.empty()) { // canvas/CSS px -> window px through the canvas scaler (needs a renderer)
             if (IRenderer2D* r = m_ctx.services->Get<IRenderer2D>()) {
                 const ReferenceResolution ref = r->Canvas().Reference();
+                // ToPixels gives framebuffer pixels; mouse events are in window units, which differ on HiDPI
+                // (Retina: 2 pixels a point - the m5-air's clicks landed at twice the distance and missed).
+                Vec2 toWindow{1, 1};
+                if (IInput* input = m_ctx.services->Get<IInput>()) {
+                    const Vec2 window = input->WindowSize(), viewport = r->ViewportPixels();
+                    if (window.x > 0 && window.y > 0 && viewport.x > 0 && viewport.y > 0) { toWindow = {window.x / viewport.x, window.y / viewport.y}; }
+                }
                 for (const Vec2& css : tas.clicks) {
-                    const Vec2 windowPx = r->Canvas().ToPixels({css.x / ref.width, 1.0f - css.y / ref.height});
+                    const Vec2 px = r->Canvas().ToPixels({css.x / ref.width, 1.0f - css.y / ref.height});
+                    const Vec2 windowPx{px.x * toWindow.x, px.y * toWindow.y};
                     m_events.Publish(MouseMoveEvent{windowPx, {}});
                     m_events.Publish(MouseButtonEvent{MouseButton::Left, true, windowPx});
                     m_events.Publish(MouseButtonEvent{MouseButton::Left, false, windowPx});

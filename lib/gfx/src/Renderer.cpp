@@ -121,8 +121,10 @@ FrameStats Renderer::EndFrame() {
     std::uint64_t totalWords = 0; // every image and buffer of the frame, 64-bit (the heap layout counts in 32 bits)
     for (const FrameNode& n : m->frame.Nodes()) {
         if (n.kind == NodeKind::Storage) { totalWords += n.desc.width; }
-        else if (n.kind == NodeKind::Upload || n.kind == NodeKind::Texture || n.kind == NodeKind::Kernel || n.kind == NodeKind::Raster || n.kind == NodeKind::HistoryLoad) {
-            totalWords += std::uint64_t(n.desc.width) * n.desc.height * 4; // (Compute's desc is its grid; Readback / Present repeat their input)
+        else if (n.kind == NodeKind::Upload || n.kind == NodeKind::Kernel || n.kind == NodeKind::Raster || n.kind == NodeKind::HistoryLoad) {
+            // this frame's images (Texture nodes are persistent and packed / native: a scene's textures are not counted
+            // as 4 words a pixel; Compute's desc is its grid; Readback / Present repeat their input)
+            totalWords += std::uint64_t(n.desc.width) * n.desc.height * 4;
         }
         // SRGBA8 is a texture format: only Texture / Upload nodes make it, and only programs (which decode it) read it.
         bool srgbBad = n.kind != NodeKind::Texture && n.kind != NodeKind::Upload && n.desc.format == Format::SRGBA8;

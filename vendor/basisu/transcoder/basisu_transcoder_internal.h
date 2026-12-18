@@ -35,6 +35,7 @@
 #define BASISD_BUILD_RELEASE
 #endif
 
+#include <cfloat> // (Macro: FLT_MIN; libc++ without transitive includes doesn't bring it in)
 #include "basisu.h"
 #include "basisu_astc_helpers.h"
 
