@@ -1100,7 +1100,7 @@ void TestMeshPassOn(Backend backend) {
         const KernelGraph storageFrag = BuildProgram([](KernelContext& k) { return Combine(k.LoadWord(0, Bits(3)).x(), k.Varying(0).y(), 0.0f, 1.0f); }, 0);
         const std::vector<float> small = quad(-2.0f, 0.15f);
         const ImageData crowd = render([&](FrameBuilder& f) {
-            const std::uint32_t words[4] = {std::bit_cast<std::uint32_t>(-0.6f), 0u, std::bit_cast<std::uint32_t>(0.6f), std::bit_cast<std::uint32_t>(1.0f)};
+            static const std::uint32_t words[4] = {std::bit_cast<std::uint32_t>(-0.6f), 0u, std::bit_cast<std::uint32_t>(0.6f), std::bit_cast<std::uint32_t>(1.0f)}; // (static: Storage data must outlive EndFrame - a stack array dangled, and Windows overwrote it)
             const StorageBuffer bufs[] = {f.Storage("offsets", 4, words, 1)};
             MeshDraw d{1, 0, small, 0, 0, greenRec};
             d.instances = 3;
@@ -1111,7 +1111,7 @@ void TestMeshPassOn(Backend backend) {
         });
         // GPU-driven count: word 4 = 2, so only the first two copies (x -0.6 and 0) are drawn.
         const ImageData counted = render([&](FrameBuilder& f) {
-            const std::uint32_t words[5] = {std::bit_cast<std::uint32_t>(-0.6f), 0u, std::bit_cast<std::uint32_t>(0.6f), std::bit_cast<std::uint32_t>(1.0f), 2u};
+            static const std::uint32_t words[5] = {std::bit_cast<std::uint32_t>(-0.6f), 0u, std::bit_cast<std::uint32_t>(0.6f), std::bit_cast<std::uint32_t>(1.0f), 2u}; // (static: Storage data must outlive EndFrame - a stack array dangled, and Windows overwrote it)
             const StorageBuffer bufs[] = {f.Storage("offsets", 5, words, 1)};
             MeshDraw d{1, 0, small, 0, 0, greenRec};
             d.instances = 3, d.countWord = 4;

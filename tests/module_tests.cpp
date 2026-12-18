@@ -17,6 +17,7 @@
 #include <cstring>
 #include "macro/core/Components.hpp"
 #include "macro/input/InputModule.hpp"
+#include "macro/core/vr/IVrSystem.hpp"
 #include "macro/ui/UiModule.hpp"
 #include "macro/core/Utf8Path.hpp"
 #include "macro/physics/PhysicsComponents.hpp"
@@ -1401,6 +1402,48 @@ static void TestShadowShape() {
 
 /// Toon shading (report E): a sphere lit from the side keeps two tones (shade side = tint, not black), and an
 /// outline (inverted hull) adds a dark ring around it.
+/// The VR lab's station meshes (box, plane, sphere) through GfxScene3D with a headset's asymmetric projection, on the
+/// software backend and this machine's GPU: each object must cover its part of the view (Windows / AMD showed only the
+/// spheres in vr_lab).
+static void TestVrStationMeshes() {
+    for (gfx::Backend backend : {gfx::Backend::Software, gfx::Backend::Default}) {
+        gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+        gfx3d::GfxScene3D scene;
+        scene.CreateMesh(1, MakeBox({1, 1, 1}));
+        scene.CreateMesh(2, MakeSphere(0.5f, 24, 12));
+        scene.CreateMesh(3, MakePlane({1, 1}));
+        View3D v;
+        v.width = 128, v.height = 128;
+        v.cameraPosition = {0, 1.6f, 2.5f};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0.6f, 0}), v.projection = ProjectionFromFov(VrFov{-0.87f, 0.75f, 0.8f, -0.9f}, 0.05f, 100.0f);
+        v.ambientSky = Color{0.55f, 0.62f, 0.72f, 1}, v.ambientGround = Color{0.25f, 0.22f, 0.2f, 1};
+        v.lights.push_back(Light3D::Sun({-0.4f, -1.0f, -0.3f}, Color{1, 0.96f, 0.9f, 1}, 2.5f, false));
+        v.antiAlias = View3D::AntiAlias::None;
+        v.clear[0] = 1.0f, v.clear[1] = 0.0f, v.clear[2] = 1.0f; // magenta: nothing drawn
+        auto draw = [&](std::uint32_t mesh, Mat4 world, Color c) { Draw3D d; d.mesh = MeshId{mesh}, d.world = world, d.material.baseColor = c; v.draws.push_back(d); };
+        draw(3, Mat4::Scale({20, 1, 20}), Color{0.22f, 0.24f, 0.27f, 1});                              // floor: bottom rows
+        draw(1, Mat4::Trs({-0.8f, 0.5f, 0}, {}, {0.6f, 1.0f, 0.6f}), Color{0.8f, 0.5f, 0.3f, 1});        // box: left
+        draw(1, Mat4::Trs({-0.8f, 1.2f, 0}, Quat::AxisAngle({0, 1, 0}, 0.5f), {0.3f, 0.3f, 0.3f}), Color{0.9f, 0.3f, 0.3f, 1});
+        draw(2, Mat4::Trs({0.8f, 0.6f, 0}, {}, {0.8f, 0.8f, 0.8f}), Color{0.3f, 0.6f, 1, 1});           // sphere: right
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        int floor = 0, box = 0, sphere = 0;
+        if (const gfx::ImageData* out = r.Read(id)) {
+            auto covered = [&](int x, int y) { const float* p = &out->rgba[std::size_t(y * 128 + x) * 4]; return !(p[0] > 0.9f && p[1] < 0.1f && p[2] > 0.9f); };
+            for (int x = 0; x < 128; ++x) { floor += covered(x, 4) ? 1 : 0; } // (rows count from the bottom or the top: both ends checked below)
+            for (int x = 0; x < 128; ++x) { floor += covered(x, 123) ? 1 : 0; }
+            for (int y = 0; y < 128; ++y) { for (int x = 20; x < 56; ++x) { box += covered(x, y) ? 1 : 0; } }
+            for (int y = 0; y < 128; ++y) { for (int x = 76; x < 112; ++x) { sphere += covered(x, y) ? 1 : 0; } }
+        }
+        std::printf("vr station meshes (%s): floor rows %d, box columns %d px, sphere columns %d px\n", r.BackendName().c_str(), floor, box, sphere);
+        CHECK(floor >= 128 && box > 400 && sphere > 400);
+    }
+}
+
 static void TestToonShading() {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
     gfx3d::GfxScene3D scene;
@@ -2528,6 +2571,7 @@ int main() {
     TestVatBake();
     TestRayTracedScene();
     TestToonShading();
+    TestVrStationMeshes();
     TestShadowShape();
     TestPhysics3D();
     TestMediaCodecs();
