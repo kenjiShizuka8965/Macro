@@ -1,5 +1,6 @@
 // RGFW backend for the platform module. The only file in the engine that includes RGFW.h
 // (apart from its implementation unit); RGFW types never appear in a public header.
+#include "macro/core/Log.hpp"
 #include <cstdio>
 #include <algorithm>
 #include <array>
@@ -241,7 +242,7 @@ public:
         RGFW_window_resize(m_window, w, h);
         const i32 px = std::max(monitor->x, ax + (aw - w) / 2), py = std::max(monitor->y, ay + titleBar / 2 + (ah - titleBar - h) / 2);
         RGFW_window_move(m_window, px, py);
-        std::fprintf(stderr, "[INFO]  [Platform] Window placed at %d,%d (%dx%d) on a %dx%d monitor at %d,%d (work area %d,%d %dx%d, scale %.2f)\n",
+        LogPrintf(LogLevel::Info, "[Platform] Window placed at %d,%d (%dx%d) on a %dx%d monitor at %d,%d (work area %d,%d %dx%d, scale %.2f)\n",
                      px, py, w, h, monitor->mode.w, monitor->mode.h,
                      monitor->x, monitor->y, ax, ay, aw, ah, static_cast<double>(monitor->scaleX));
     }

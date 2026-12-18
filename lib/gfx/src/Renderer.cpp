@@ -1,4 +1,5 @@
 // Renderer: compile cache + capture/replay (layer 2) driving a backend (layer 3: Software*.cpp, vulkan/).
+#include "macro/core/Log.hpp"
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -67,15 +68,15 @@ Renderer::Renderer(IJobSystem* jobs, CompileOptions options, Backend backend) : 
     }
     if (backend == Backend::Vulkan) {
         m->backend = CreateVulkanBackend(m->backendError);
-        if (!m->backend) { std::fprintf(stderr, "[gfx] Vulkan unavailable (%s): using the software backend\n", m->backendError.c_str()); }
+        if (!m->backend) { LogPrintf(LogLevel::Warning, "[gfx] Vulkan unavailable (%s): using the software backend\n", m->backendError.c_str()); }
     }
     if (backend == Backend::WebGpu) {
         m->backend = CreateWebGpuBackend(m->backendError);
-        if (!m->backend) { std::fprintf(stderr, "[gfx] WebGPU unavailable (%s): using the software backend\n", m->backendError.c_str()); }
+        if (!m->backend) { LogPrintf(LogLevel::Warning, "[gfx] WebGPU unavailable (%s): using the software backend\n", m->backendError.c_str()); }
     }
     if (backend == Backend::Metal) {
         m->backend = CreateMetalBackend(m->backendError);
-        if (!m->backend) { std::fprintf(stderr, "[gfx] Metal unavailable (%s): using the software backend\n", m->backendError.c_str()); }
+        if (!m->backend) { LogPrintf(LogLevel::Warning, "[gfx] Metal unavailable (%s): using the software backend\n", m->backendError.c_str()); }
     }
     if (!m->backend) { m->backend = CreateSoftwareBackend(*jobs); }
 }
@@ -92,7 +93,7 @@ bool Renderer::UseProgramCache(VirtualFileSystem& files, const Uri& folder) {
     m->cacheFiles = &files, m->cacheUri = Uri(base + key + ".bin");
     if (const auto bytes = files.ReadBytes(m->cacheUri)) {
         if (!m->backend->LoadProgramCache(*bytes) && m->options.debug > 0) {
-            std::fprintf(stderr, "[gfx] %s: stale or damaged program cache ignored\n", m->cacheUri.ToString().c_str());
+            LogPrintf(LogLevel::Warning, "[gfx] %s: stale or damaged program cache ignored\n", m->cacheUri.ToString().c_str());
         }
     }
     m->savedPrograms = m->seenPrograms = m->backend->ProgramsCompiled();
@@ -104,7 +105,7 @@ bool Renderer::SaveProgramCache() {
     const ByteBuffer bytes = m->backend->SaveProgramCache();
     if (bytes.empty() || !m->cacheFiles->Write(m->cacheUri, bytes.data(), bytes.size())) { return false; }
     m->savedPrograms = m->backend->ProgramsCompiled();
-    if (m->options.debug > 0) { std::fprintf(stderr, "[gfx] saved %zu bytes of compiled programs to %s\n", bytes.size(), m->cacheUri.ToString().c_str()); }
+    if (m->options.debug > 0) { LogPrintf(LogLevel::Warning, "[gfx] saved %zu bytes of compiled programs to %s\n", bytes.size(), m->cacheUri.ToString().c_str()); }
     return true;
 }
 
@@ -124,7 +125,7 @@ FrameStats Renderer::EndFrame() {
             for (std::uint32_t in : n.inputs) { srgbBad |= m->frame.Nodes()[in].desc.format == Format::SRGBA8; }
         }
         if (srgbBad) {
-            std::fprintf(stderr, "[gfx] frame skipped: '%s' writes SRGBA8 or samples it without a program (SRGBA8: texture input of programs only)\n", n.name.c_str());
+            LogPrintf(LogLevel::Warning, "[gfx] frame skipped: '%s' writes SRGBA8 or samples it without a program (SRGBA8: texture input of programs only)\n", n.name.c_str());
             stats.skipped = true;
             return stats;
         }
@@ -134,7 +135,7 @@ FrameStats Renderer::EndFrame() {
             if (in.kind != NodeKind::Texture || in.textureMode != TextureMode::Filtered) { continue; }
             const bool program = n.kind == NodeKind::Kernel || n.kind == NodeKind::Compute || (n.kind == NodeKind::Raster && n.program);
             if (!program || (n.hasBase && j + 1 == n.inputs.size())) {
-                std::fprintf(stderr, "[gfx] frame skipped: '%s' reads the Filtered texture '%s' other than as a program input\n", n.name.c_str(), in.history.c_str());
+                LogPrintf(LogLevel::Warning, "[gfx] frame skipped: '%s' reads the Filtered texture '%s' other than as a program input\n", n.name.c_str(), in.history.c_str());
                 stats.skipped = true;
                 return stats;
             }
@@ -145,14 +146,14 @@ FrameStats Renderer::EndFrame() {
         // Mesh passes read buffers (no stores / atomics there yet: their order against other draws is not defined).
         const bool rasterReads = n.kind == NodeKind::Raster && n.mesh && ((n.kernel.OpKinds() | n.vertexProgram.OpKinds()) & 4u) == 0;
         if (storageNode && (!m->backend->SupportsStorage() || (memoryOps && n.kind != NodeKind::Kernel && n.kind != NodeKind::Compute && !rasterReads))) {
-            std::fprintf(stderr, "[gfx] frame skipped: '%s' uses storage buffers, which %s\n", n.name.c_str(),
+            LogPrintf(LogLevel::Warning, "[gfx] frame skipped: '%s' uses storage buffers, which %s\n", n.name.c_str(),
                          m->backend->SupportsStorage() ? "only kernels and compute steps can access so far" : ("the " + m->backend->Name() + " backend does not run yet").c_str());
             stats.skipped = true;
             return stats;
         }
         for (const KernelGraph* g : {&n.kernel, &n.vertexProgram}) { // loops used wrongly (KernelContext::Loop)
             if ((g->OpKinds() & 1u) && !AnalyseLoops(*g).valid) {
-                std::fprintf(stderr, "[gfx] frame skipped: '%s' uses a loop value after its loop, a Clip inside a loop, or more than %d iterations / %d loops / %d levels\n",
+                LogPrintf(LogLevel::Warning, "[gfx] frame skipped: '%s' uses a loop value after its loop, a Clip inside a loop, or more than %d iterations / %d loops / %d levels\n",
                              n.name.c_str(), kMaxLoopCount, kMaxLoops, kMaxLoopDepth);
                 stats.skipped = true;
                 return stats;
@@ -162,7 +163,7 @@ FrameStats Renderer::EndFrame() {
         // device dispatches (65535 groups of 8 per dimension). Images: 16384.
         const std::uint32_t limit = n.kind == NodeKind::Storage ? (1u << 30) : n.kind == NodeKind::Compute ? 65535u * 8u : 16384u;
         if (n.desc.width > limit || n.desc.height > limit) {
-            std::fprintf(stderr, "[gfx] frame skipped: '%s' is %u x %u, more than %u\n", n.name.c_str(), n.desc.width, n.desc.height, limit);
+            LogPrintf(LogLevel::Warning, "[gfx] frame skipped: '%s' is %u x %u, more than %u\n", n.name.c_str(), n.desc.width, n.desc.height, limit);
             stats.skipped = true;
             return stats;
         }
@@ -178,9 +179,9 @@ FrameStats Renderer::EndFrame() {
         stats.compiled = true;
         m->lastText = it->second.text;
         m->lastSlang = it->second.slang;
-        if (m->options.debug >= 1) { std::fputs(it->second.text.c_str(), stderr); }
+        if (m->options.debug >= 1) { LogPrintf(LogLevel::Info, "%s", it->second.text.c_str()); }
         if (m->options.debug >= 2) {
-            for (const std::string& s : it->second.slang) { std::fputs(s.c_str(), stderr); }
+            for (const std::string& s : it->second.slang) { LogPrintf(LogLevel::Info, "%s", s.c_str()); }
         }
     }
     const Plan& plan = it->second;

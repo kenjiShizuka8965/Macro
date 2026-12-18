@@ -31,6 +31,7 @@ constexpr const char* kSettingsFile = "config://settings.txt";  ///< engine + ga
 
 Engine::Engine(EngineConfig config) : m_config(std::move(config)) {
     m_logger.AddSink(std::make_unique<ConsoleLogSink>(!m_config.terminal.empty()));
+    SetDefaultLogger(&m_logger); // (backends and windows log through it: LogPrintf)
     if (m_config.logLevel < 0) { // MACRO_DEBUG=N, like tinygrad's DEBUG
         const char* env = std::getenv("MACRO_DEBUG");
         m_config.logLevel = env && *env ? std::clamp(std::atoi(env), 0, 3) : 1;
@@ -95,7 +96,10 @@ static char32_t TasKeyChar(Key key) {
     return key == Key::Space ? char32_t(' ') : char32_t(0);
 }
 
-Engine::~Engine() { Shutdown(); }
+Engine::~Engine() {
+    Shutdown();
+    if (DefaultLogger() == &m_logger) { SetDefaultLogger(nullptr); }
+}
 
 void Engine::AddModule(std::unique_ptr<IModule> module) {
     if (!module) { return; }

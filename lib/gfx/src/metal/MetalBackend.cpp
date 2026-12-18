@@ -13,6 +13,7 @@
 //   - one encoder per step: Metal orders encoders and tracks hazards between them (the "global barrier");
 //   - 2 frames in flight: a slot's command buffer is waited for before the slot is reused;
 //   - window: a CAMetalLayer on the NSView, present = letterboxed blit shader into the drawable.
+#include "macro/core/Log.hpp"
 #include "../Backend.hpp"
 
 #if defined(__APPLE__)
@@ -232,7 +233,7 @@ private:
         if (uploadBytes) { WriteUploads(layout, static_cast<std::uint32_t*>(Send<void*>(slot.upload, "contents")), uploadCopies, &textureCopies); }
         for (const HeapBulk& b : layout.bulk) { // native textures new or resized
             if (b.texture == ~0u || (b.texture < m_native.size() && m_native[b.texture].texture && m_native[b.texture].desc == b.desc)) { continue; }
-            if (!CreateNative(b.texture, b.desc)) { std::fprintf(stderr, "[metal] cannot allocate a %ux%u texture: frame skipped\n", b.desc.width, b.desc.height); return; }
+            if (!CreateNative(b.texture, b.desc)) { LogPrintf(LogLevel::Warning, "[metal] cannot allocate a %ux%u texture: frame skipped\n", b.desc.width, b.desc.height); return; }
         }
         Ensure(slot.readback, slot.readbackBytes, std::max<NSUInteger>(NSUInteger(layout.readBytes), 16), kResourceShared);
 
@@ -522,7 +523,7 @@ private:
         for (Slot& slot : m_slots) {
             id error = nullptr;
             slot.samples = Send<id, id, id*>(m_device, "newCounterSampleBufferWithDescriptor:error:", desc, &error);
-            if (!slot.samples) { std::fprintf(stderr, "[metal] no GPU timestamps: %s\n", Describe(error).c_str()); break; }
+            if (!slot.samples) { LogPrintf(LogLevel::Warning, "[metal] no GPU timestamps: %s\n", Describe(error).c_str()); break; }
         }
         Release(desc);
     }
@@ -588,7 +589,7 @@ private:
             for (auto& [name, ms] : passes) { m_gpuSteps.push_back({"[gpu] " + name, ms}); }
             if (!m_reportedTimings && !passes.empty()) {
                 m_reportedTimings = true;
-                std::fprintf(stderr, "[gfx] Metal GPU timestamps: on (%zu passes per frame)\n", passes.size());
+                LogPrintf(LogLevel::Warning, "[gfx] Metal GPU timestamps: on (%zu passes per frame)\n", passes.size());
             }
         }
         slot.samplesUsed = 0;
@@ -632,7 +633,7 @@ private:
         if (!slot.commands) { return; }
         Send<void>(slot.commands, "waitUntilCompleted");
         if (Send<NSUInteger>(slot.commands, "status") == 5) { // MTLCommandBufferStatusError
-            std::fprintf(stderr, "[metal] frame failed: %s\n", Describe(Send(slot.commands, "error")).c_str());
+            LogPrintf(LogLevel::Warning, "[metal] frame failed: %s\n", Describe(Send(slot.commands, "error")).c_str());
         }
         const double gpu = Send<double>(slot.commands, "GPUEndTime") - Send<double>(slot.commands, "GPUStartTime");
         m_gpuSteps.assign(1, {"[gpu] whole frame (command buffer)", gpu * 1000.0});
@@ -663,7 +664,7 @@ private:
     bool GrowHeap(std::uint64_t needed) {
         if (needed <= m_heapBytes) { return true; }
         if (needed > m_maxHeapBytes) {
-            std::fprintf(stderr, "[metal] frame needs %llu bytes of heap, the device allows %llu\n", (unsigned long long)needed, (unsigned long long)m_maxHeapBytes);
+            LogPrintf(LogLevel::Warning, "[metal] frame needs %llu bytes of heap, the device allows %llu\n", (unsigned long long)needed, (unsigned long long)m_maxHeapBytes);
             return false;
         }
         FinishAll(); // nothing may still use the old heap
@@ -748,9 +749,9 @@ private:
         id library = Send<id, id, id, id*>(m_device, "newLibraryWithSource:options:error:", Str(source.c_str()), options, &error);
         Release(options);
         if (!library) {
-            std::fprintf(stderr, "[metal] shader compile failed: %s\n%s\n", Describe(error).c_str(), source.c_str());
+            LogPrintf(LogLevel::Warning, "[metal] shader compile failed: %s\n%s\n", Describe(error).c_str(), source.c_str());
         } else if (m_debug >= 2) {
-            std::fprintf(stderr, "[metal] compiled:\n%s\n", source.c_str());
+            LogPrintf(LogLevel::Warning, "[metal] compiled:\n%s\n", source.c_str());
         }
         return library;
     }
@@ -761,7 +762,7 @@ private:
         id function = Send<id, id>(library, "newFunctionWithName:", Str("kmain"));
         id error = nullptr;
         id pipeline = function ? Send<id, id, id*>(m_device, "newComputePipelineStateWithFunction:error:", function, &error) : nullptr;
-        if (!pipeline) { std::fprintf(stderr, "[metal] compute pipeline failed: %s\n", Describe(error).c_str()); }
+        if (!pipeline) { LogPrintf(LogLevel::Warning, "[metal] compute pipeline failed: %s\n", Describe(error).c_str()); }
         Release(function), Release(library);
         return pipeline;
     }
@@ -788,7 +789,7 @@ private:
         }
         id error = nullptr;
         id pipeline = Send<id, id, id*>(m_device, "newRenderPipelineStateWithDescriptor:error:", desc, &error);
-        if (!pipeline) { std::fprintf(stderr, "[metal] render pipeline failed: %s\n", Describe(error).c_str()); }
+        if (!pipeline) { LogPrintf(LogLevel::Warning, "[metal] render pipeline failed: %s\n", Describe(error).c_str()); }
         Release(desc), Release(vs), Release(fs), Release(library);
         return pipeline;
     }

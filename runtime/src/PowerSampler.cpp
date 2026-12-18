@@ -1,3 +1,4 @@
+#include "macro/core/Log.hpp"
 #include "PowerSampler.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -119,7 +120,7 @@ void ReadIoReport(PowerSampler::Platform& p, double& gpuWatts, double& cpuWatts)
                 const std::string name = ToStd(p.channelName(ch)), unit = ToStd(p.unitLabel(ch));
                 const double scale = unit == "nJ" ? 1e-9 : unit == "uJ" ? 1e-6 : unit == "mJ" ? 1e-3 : 0.0;
                 const double joules = double(p.integerValue(ch, 0)) * scale;
-                if (debug && printed < 4) { std::fprintf(stderr, "[power] IOReport channel '%s' (%s): %.4f J since the last sample\n", name.c_str(), unit.c_str(), joules); }
+                if (debug && printed < 4) { LogPrintf(LogLevel::Info, "[power] IOReport channel '%s' (%s): %.4f J since the last sample\n", name.c_str(), unit.c_str(), joules); }
                 // Chips report the same energy in several channels (M5: "GPU" and "GPU Energy"; "CPU Energy" and the
                 // cluster totals "ECPU" / "PCPU" and their cores): take one of each, best first.
                 if (name == "GPU Energy") { gpuEnergy = joules; }

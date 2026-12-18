@@ -11,6 +11,7 @@
 // Sprites and shapes are expanded to 6 vertices each on the CPU (4 float4 values per vertex: local + uv, world +
 // half size, colour, params). The OpenGL device expands instances on the GPU; doing that here needs vertex
 // programs in gfx (planned).
+#include "macro/core/Log.hpp"
 #include <cstring>
 #include <cstdlib>
 #include <cstdio>
@@ -416,8 +417,8 @@ public:
             std::vector<std::pair<double, std::string>> rows;
             for (const auto& [name, total] : ms) { rows.emplace_back(total / frames, name); }
             std::sort(rows.rbegin(), rows.rend());
-            std::fprintf(stderr, "[profile] %u frames in %.1f s (%.1f fps), ms per frame:\n", frames, seconds, frames / seconds);
-            for (std::size_t i = 0; i < rows.size() && i < 24; ++i) { std::fprintf(stderr, "  %8.3f  %s\n", rows[i].first, rows[i].second.c_str()); }
+            LogPrintf(LogLevel::Info, "[profile] %u frames in %.1f s (%.1f fps), ms per frame:\n", frames, seconds, frames / seconds);
+            for (std::size_t i = 0; i < rows.size() && i < 24; ++i) { LogPrintf(LogLevel::Info, "  %8.3f  %s\n", rows[i].first, rows[i].second.c_str()); }
             ms.clear(), frames = 0, since = std::chrono::steady_clock::now();
         }
     } m_profile;

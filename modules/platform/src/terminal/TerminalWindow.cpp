@@ -9,6 +9,7 @@
 // Input: the kitty keyboard protocol (press, repeat AND release events - needed for driving). Terminals without it
 // only send presses; those keys are released after a short time.
 // POSIX only (Linux, macOS, BSD). Elsewhere CreateTerminalWindow returns null.
+#include "macro/core/Log.hpp"
 #include "macro/platform/IWindow.hpp"
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -166,7 +167,7 @@ public:
         RestoreTerminal();
         ::close(m_fd);
         m_fd = -1;
-        std::fprintf(stderr, "[INFO]  [Platform] Terminal output: %s%s, keyboard %s\n", ModeName(),
+        LogPrintf(LogLevel::Info, "[Platform] Terminal output: %s%s, keyboard %s\n", ModeName(),
                      m_mode == Mode::Kitty ? (m_kittyShm ? " (shared memory)" : " (inline)") : "",
                      m_keyboardProtocol ? "kitty protocol (key releases)" : "legacy (presses only)");
     }

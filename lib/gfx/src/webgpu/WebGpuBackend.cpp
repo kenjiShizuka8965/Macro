@@ -10,6 +10,7 @@
 //     in the same frame. ReadbackLater works as everywhere; Present without a canvas fills Presented() a few
 //     frames late; a plain Readback logs a warning once and stays empty.
 //   - no GPU timestamps (an optional feature): FrameStats::steps has the CPU side only.
+#include "macro/core/Log.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -91,7 +92,7 @@ public:
         out.texturesUploaded = layout.texturesUploaded;
         if (layout.heapBytes > m_heapBytes) {
             if (layout.heapBytes > m_maxHeapBytes) {
-                std::fprintf(stderr, "[webgpu] frame needs %llu bytes of heap, the device allows %llu\n", (unsigned long long)layout.heapBytes,
+                LogPrintf(LogLevel::Warning, "[webgpu] frame needs %llu bytes of heap, the device allows %llu\n", (unsigned long long)layout.heapBytes,
                              (unsigned long long)m_maxHeapBytes);
                 return;
             }
@@ -207,7 +208,7 @@ public:
                     if (s.readback == kNone) {
                         read(layout.slotOffset[s.inputs[0]], plan.buffers[s.inputs[0]], node.done);
                     } else if (!m_warnedReadback) {
-                        std::fprintf(stderr, "[webgpu] Readback cannot be answered in the same frame on the Web (the page must not block): "
+                        LogPrintf(LogLevel::Warning, "[webgpu] Readback cannot be answered in the same frame on the Web (the page must not block): "
                                              "use ReadbackLater\n");
                         m_warnedReadback = true;
                     }
@@ -247,7 +248,7 @@ private:
         std::uint32_t words[2 + 2 * 256];
         const int n = wgpu_timings(words, int(std::size(words)));
         if (n < 2 || m_frameNo - words[0] > kNameFrames) { return; } // nothing new, or older than the names kept
-        if (!m_reportedTimings) { m_reportedTimings = true, std::fprintf(stderr, "[gfx] WebGPU GPU timestamps: on (%u passes per frame)\n", words[1]); }
+        if (!m_reportedTimings) { m_reportedTimings = true, LogPrintf(LogLevel::Warning, "[gfx] WebGPU GPU timestamps: on (%u passes per frame)\n", words[1]); }
         const auto& names = m_passNames[words[0] % kNameFrames];
         const std::uint32_t passes = std::min<std::uint32_t>(words[1], std::uint32_t(std::min(n, int(std::size(words))) - 2) / 2); // trust neither count blindly
         for (std::uint32_t k = 0; k < passes; ++k) {

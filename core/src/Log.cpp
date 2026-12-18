@@ -1,7 +1,10 @@
 #include <algorithm>
 #include "macro/core/Utf8Path.hpp"
 #include "macro/core/Log.hpp"
+#include <atomic>
+#include <cstdarg>
 #include <cstdio>
+#include <string>
 #if defined(_WIN32)
 #include <io.h>
 #define MACRO_ISATTY(f) _isatty(_fileno(f))
@@ -94,6 +97,32 @@ void FileLogSink::Write(LogLevel level, std::string_view category, std::string_v
 
 void FileLogSink::Flush() {
     if (m_file) { std::fflush(m_file.get()); }
+}
+
+namespace {
+std::atomic<Logger*> g_defaultLogger{nullptr};
+}
+
+Logger* DefaultLogger() noexcept { return g_defaultLogger.load(std::memory_order_acquire); }
+void SetDefaultLogger(Logger* logger) noexcept { g_defaultLogger.store(logger, std::memory_order_release); }
+
+void LogPrintf(LogLevel level, const char* format, ...) {
+    char buffer[2048];
+    va_list args;
+    va_start(args, format);
+    const int n = std::vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+    if (n < 0) { return; }
+    std::string_view text(buffer, std::min<std::size_t>(std::size_t(n), sizeof(buffer) - 1));
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) { text.remove_suffix(1); }
+    std::string_view category = "gfx";
+    if (text.size() > 2 && text.front() == '[') {
+        if (const std::size_t close = text.find("] "); close != std::string_view::npos && close < 24) { category = text.substr(1, close - 1), text.remove_prefix(close + 2); }
+    }
+    if (level == LogLevel::Warning && (text.find("failed") != std::string_view::npos || text.find("lost") != std::string_view::npos ||
+                                       text.find("error") != std::string_view::npos)) { level = LogLevel::Error; }
+    if (Logger* logger = DefaultLogger()) { logger->Write(level, category, text); return; }
+    std::fprintf(stderr, "[%.*s] %.*s\n", int(category.size()), category.data(), int(text.size()), text.data());
 }
 
 } // namespace macro

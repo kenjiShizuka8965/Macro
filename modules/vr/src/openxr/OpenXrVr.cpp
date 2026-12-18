@@ -13,6 +13,7 @@
 // (roles from SteamVR's Manage Trackers; body roles feed SolveBody). TODO: XR_MNDX_xdev_space (Monado), body (XR_FB/META/HTC/BD body tracking), face (XR_FB_face_tracking2 / XR_HTC_facial_tracking),
 // passthrough (XR_FB_passthrough), controller models (XR_FB_render_model), Vulkan binding, Linux/Android.
 
+#include "macro/core/Log.hpp"
 #include "macro/vr/OpenXrVr.hpp"
 
 #include <cstdio>
@@ -162,20 +163,20 @@ bool MakeSwapchain(State& s, Swapchain& sc, int width, int height) {
     ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
     ci.format = s.swapchainFormat, ci.sampleCount = 1, ci.width = std::uint32_t(width), ci.height = std::uint32_t(height);
     ci.faceCount = 1, ci.arraySize = 1, ci.mipCount = 1;
-    if (XrResult r = xrCreateSwapchain(s.session, &ci, &sc.handle); r != XR_SUCCESS) { std::fprintf(stderr, "[openxr] xrCreateSwapchain %dx%d failed (%d)\n", width, height, int(r)); return false; }
+    if (XrResult r = xrCreateSwapchain(s.session, &ci, &sc.handle); r != XR_SUCCESS) { LogPrintf(LogLevel::Warning, "[openxr] xrCreateSwapchain %dx%d failed (%d)\n", width, height, int(r)); return false; }
     sc.width = std::int32_t(ci.width), sc.height = std::int32_t(ci.height);
     std::uint32_t n = 0;
-    if (XrResult r = xrEnumerateSwapchainImages(sc.handle, 0, &n, nullptr); r != XR_SUCCESS || n == 0) { std::fprintf(stderr, "[openxr] xrEnumerateSwapchainImages failed (%d)\n", int(r)); return false; }
+    if (XrResult r = xrEnumerateSwapchainImages(sc.handle, 0, &n, nullptr); r != XR_SUCCESS || n == 0) { LogPrintf(LogLevel::Warning, "[openxr] xrEnumerateSwapchainImages failed (%d)\n", int(r)); return false; }
     if (s.vulkan) {
         sc.vkImages.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR});
         if (XrResult r = xrEnumerateSwapchainImages(sc.handle, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(sc.vkImages.data())); r != XR_SUCCESS) {
-            std::fprintf(stderr, "[openxr] xrEnumerateSwapchainImages failed (%d)\n", int(r)); return false;
+            LogPrintf(LogLevel::Warning, "[openxr] xrEnumerateSwapchainImages failed (%d)\n", int(r)); return false;
         }
     } else {
 #if defined(_WIN32)
         sc.images.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR});
         if (XrResult r = xrEnumerateSwapchainImages(sc.handle, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(sc.images.data())); r != XR_SUCCESS) {
-            std::fprintf(stderr, "[openxr] xrEnumerateSwapchainImages failed (%d)\n", int(r)); return false;
+            LogPrintf(LogLevel::Warning, "[openxr] xrEnumerateSwapchainImages failed (%d)\n", int(r)); return false;
         }
 #endif
     }
@@ -501,7 +502,7 @@ bool OpenXrVr::CreateSession(IRenderDevice& device) {
         XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
         attach.countActionSets = 1, attach.actionSets = &s.actionSet;
         if (XrResult r = xrAttachSessionActionSets(s.session, &attach); r != XR_SUCCESS) { // controllers unavailable, the headset still works
-            std::fprintf(stderr, "[openxr] xrAttachSessionActionSets failed (%d): no controller input\n", int(r));
+            LogPrintf(LogLevel::Warning, "[openxr] xrAttachSessionActionSets failed (%d): no controller input\n", int(r));
         }
         for (int h = 0; h < 2; ++h) {
             XrActionSpaceCreateInfo as{XR_TYPE_ACTION_SPACE_CREATE_INFO};
@@ -550,7 +551,7 @@ void OpenXrVr::PollEvents() {
     const char* why = nullptr;
     while (xrPollEvent(s.instance, &event) == XR_SUCCESS) {
         if (event.type == XR_TYPE_EVENT_DATA_EVENTS_LOST) { // polled too slowly: state changes may be missing
-            std::fprintf(stderr, "[openxr] %u events lost\n", reinterpret_cast<XrEventDataEventsLost*>(&event)->lostEventCount);
+            LogPrintf(LogLevel::Warning, "[openxr] %u events lost\n", reinterpret_cast<XrEventDataEventsLost*>(&event)->lostEventCount);
         } else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) { // the runtime is going away: stop using XR at once
             lose = true, why = "the OpenXR runtime is shutting down (instance loss pending)";
         } else if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
@@ -563,7 +564,7 @@ void OpenXrVr::PollEvents() {
             if (xrGetCurrentInteractionProfile(s.session, s.handPaths[1], &profile) == XR_SUCCESS && profile.interactionProfile != XR_NULL_PATH) {
                 xrPathToString(s.instance, profile.interactionProfile, sizeof(name), &n, name);
             }
-            std::fprintf(stderr, "[openxr] controllers: %s\n", name);
+            LogPrintf(LogLevel::Debug, "[openxr] controllers: %s\n", name); // (the app logs the profile; this repeats per event)
         } else if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             const auto& changed = *reinterpret_cast<XrEventDataSessionStateChanged*>(&event);
             s.sessionState = changed.state;

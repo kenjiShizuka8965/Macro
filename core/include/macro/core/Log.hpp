@@ -95,4 +95,16 @@ private:
     std::unique_ptr<std::FILE, FileCloser> m_file; ///< closed automatically (RAII)
 };
 
+/// The process's logger, for code that has no EngineContext (graphics backends, windows, the VR runtime): the engine
+/// sets it while it lives. Null before and after: LogPrintf then writes to stderr.
+Logger* DefaultLogger() noexcept;
+void SetDefaultLogger(Logger* logger) noexcept;
+/// A printf-style line to the default logger. A "[category] " prefix becomes the category ("gfx" otherwise); a
+/// Warning whose text says failed / lost / error is raised to an Error. A trailing newline is dropped.
+void LogPrintf(LogLevel level, const char* format, ...)
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((format(printf, 2, 3)))
+#endif
+    ;
+
 } // namespace macro

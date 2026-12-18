@@ -17,6 +17,7 @@
 //   - Windows: AttachWindow makes a surface and swapchain; the Present step copies its heap image into a staging
 //     image and blits that to the swapchain image (scaled to fit, flipped to top-down, sRGB-encoded by the blit).
 // Debugging: MACRO_VK_VALIDATION=1 enables Khronos' validation layer; MACRO_VK_DEVICE=<text> picks a device by name.
+#include "macro/core/Log.hpp"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -55,7 +56,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL OnValidation(VkDebugUtilsMessageSeverityFlagBitsE
                                             const VkDebugUtilsMessengerCallbackDataEXT* data, void*) {
     if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) { ++g_vulkanValidationErrors; }
     if (severity & (VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT)) {
-        std::fprintf(stderr, "[vulkan] %s\n", data->pMessage);
+        LogPrintf(LogLevel::Warning, "[vulkan] %s\n", data->pMessage);
     }
     return VK_FALSE;
 }
@@ -338,7 +339,7 @@ bool VulkanBackend::CreateInstance(std::string& error) {
         for (const auto& l : layerProps) {
             if (std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0) { layers.push_back("VK_LAYER_KHRONOS_validation"); }
         }
-        if (layers.empty()) { std::fprintf(stderr, "[vulkan] MACRO_VK_VALIDATION=1 but the validation layer is not installed\n"); }
+        if (layers.empty()) { LogPrintf(LogLevel::Warning, "[vulkan] MACRO_VK_VALIDATION=1 but the validation layer is not installed\n"); }
         if (has(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) { extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME); }
     }
     // Surfaces: enabled whenever the loader has them, so a window can be attached at any time.
@@ -444,11 +445,11 @@ bool VulkanBackend::PickDevice(std::string& error) {
     const char* debug = std::getenv("MACRO_RENDER_DEBUG");
     const bool onCpu = m_physical && m_props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
     if (rejectedGpu || onCpu || (debug && std::atoi(debug) > 0)) {
-        std::fprintf(stderr, "[vulkan] devices (MACRO_VK_DEVICE=<part of a name> picks one):\n");
-        for (const Seen& d : seen) { std::fprintf(stderr, "[vulkan]   %s\n", d.line.c_str()); }
-        if (m_physical) { std::fprintf(stderr, "[vulkan] using %s\n", m_deviceName.c_str()); }
+        LogPrintf(LogLevel::Warning, "[vulkan] devices (MACRO_VK_DEVICE=<part of a name> picks one):\n");
+        for (const Seen& d : seen) { LogPrintf(LogLevel::Warning, "[vulkan]   %s\n", d.line.c_str()); }
+        if (m_physical) { LogPrintf(LogLevel::Warning, "[vulkan] using %s\n", m_deviceName.c_str()); }
         if (onCpu) { // a GPU driver that fails to start never appears in the list at all (the loader drops it)
-            std::fprintf(stderr, "[vulkan] warning: running on a CPU emulation. If this machine has a GPU, its Vulkan driver failed to start:\n"
+            LogPrintf(LogLevel::Warning, "[vulkan] warning: running on a CPU emulation. If this machine has a GPU, its Vulkan driver failed to start:\n"
                                  "[vulkan]   run `vulkaninfo --summary` and look for errors above the device list (Linux: render-node\n"
                                  "[vulkan]   permissions, or ROCm's older libdrm_amdgpu shadowing the system one - see docs/design/GpuInterface.md).\n");
         }
@@ -1066,7 +1067,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     VkDeviceSize keepBytes = 0;
     if (m_heap.size < heapBytes) {
         if (heapBytes > m_props.limits.maxStorageBufferRange) {
-            std::fprintf(stderr, "[vulkan] frame needs %llu bytes of heap, the device allows %u\n", (unsigned long long)heapBytes, m_props.limits.maxStorageBufferRange);
+            LogPrintf(LogLevel::Warning, "[vulkan] frame needs %llu bytes of heap, the device allows %u\n", (unsigned long long)heapBytes, m_props.limits.maxStorageBufferRange);
             return;
         }
         FinishAll(); // the descriptor set is rewritten below: no frame may still be using it
@@ -1075,7 +1076,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         m_heap = {};
         const VkDeviceSize size = std::min<VkDeviceSize>(m_props.limits.maxStorageBufferRange, std::max<VkDeviceSize>(heapBytes + heapBytes / 2, 1u << 20));
         if (!CreateBuffer(m_heap, size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, false)) {
-            std::fprintf(stderr, "[vulkan] out of GPU memory for a %llu-byte heap: frame skipped\n", (unsigned long long)size); // audit F-003
+            LogPrintf(LogLevel::Warning, "[vulkan] out of GPU memory for a %llu-byte heap: frame skipped\n", (unsigned long long)size); // audit F-003
             m_heap = oldHeap;
             return;
         }
@@ -1094,7 +1095,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         DestroyBuffer(slot.upload);
         const VkDeviceSize spare = uploadBytes > (VkDeviceSize(64) << 20) ? 0 : uploadBytes / 2; // (big: exact)
         if (!CreateBuffer(slot.upload, uploadBytes + spare, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true)) {
-            std::fprintf(stderr, "[vulkan] cannot allocate the upload buffer: frame skipped\n");
+            LogPrintf(LogLevel::Warning, "[vulkan] cannot allocate the upload buffer: frame skipped\n");
             if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
             return;
         }
@@ -1106,7 +1107,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         if (b.texture < m_native.size() && m_native[b.texture].t.image && m_native[b.texture].desc == b.desc) { continue; }
         FinishAll(); // no frame in flight may use the descriptor set while it is written
         if (!CreateNative(b.texture, b.desc)) {
-            std::fprintf(stderr, "[vulkan] cannot allocate a %ux%u texture: frame skipped\n", b.desc.width, b.desc.height);
+            LogPrintf(LogLevel::Warning, "[vulkan] cannot allocate a %ux%u texture: frame skipped\n", b.desc.width, b.desc.height);
             if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
             return;
         }
@@ -1115,7 +1116,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     if (slot.readback.size < std::max<VkDeviceSize>(readBytes, 16)) {
         DestroyBuffer(slot.readback);
         if (!CreateBuffer(slot.readback, std::max<VkDeviceSize>(readBytes, 16), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
-            std::fprintf(stderr, "[vulkan] cannot allocate the readback buffer: frame skipped\n");
+            LogPrintf(LogLevel::Warning, "[vulkan] cannot allocate the readback buffer: frame skipped\n");
             if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
             return;
         }
@@ -1126,7 +1127,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         if (s.kind != StepKind::Raster) { continue; }
         const FrameNode& node = frame.Nodes()[s.node];
         if (!RasterTarget(s.desc).view || (node.mesh && !DepthTarget(node.depthName, s.desc.width, s.desc.height).view)) {
-            std::fprintf(stderr, "[vulkan] cannot allocate a %ux%u render target: frame skipped\n", s.desc.width, s.desc.height);
+            LogPrintf(LogLevel::Warning, "[vulkan] cannot allocate a %ux%u render target: frame skipped\n", s.desc.width, s.desc.height);
             if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
             return;
         }
@@ -1384,7 +1385,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     }
     if (const VkResult r = m_api.vkQueueSubmit(m_queue, 1, &submit, slot.fence); r != VK_SUCCESS) { // audit F-008
         // Nothing will signal the fence: don't wait for it. A lost device stays lost (no more frames, no hang).
-        std::fprintf(stderr, "[vulkan] submit failed (%d)%s\n", int(r), r == VK_ERROR_DEVICE_LOST ? ": the GPU was lost, rendering stops" : "");
+        LogPrintf(LogLevel::Warning, "[vulkan] submit failed (%d)%s\n", int(r), r == VK_ERROR_DEVICE_LOST ? ": the GPU was lost, rendering stops" : "");
         if (r == VK_ERROR_DEVICE_LOST) { m_deviceLost = true; }
         return;
     }
@@ -1400,7 +1401,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         if (r == VK_SUBOPTIMAL_KHR || r == VK_ERROR_OUT_OF_DATE_KHR) {
             m_swapchainDirty = true;
         } else if (r != VK_SUCCESS) {
-            std::fprintf(stderr, "[vulkan] present failed (%d): window detached\n", int(r));
+            LogPrintf(LogLevel::Warning, "[vulkan] present failed (%d): window detached\n", int(r));
             DetachWindow();
         }
     }
@@ -1495,7 +1496,7 @@ void VulkanBackend::Finish(FrameSlot& slot) {
     if (!slot.inFlight) { return; }
     // A finite wait: a hung or lost GPU must not freeze the process forever (audit F-008). 5 s covers any real frame.
     if (const VkResult r = m_api.vkWaitForFences(m_device, 1, &slot.fence, VK_TRUE, 5'000'000'000ull); r != VK_SUCCESS) {
-        std::fprintf(stderr, "[vulkan] the GPU did not finish a frame (%d): treating the device as lost\n", int(r));
+        LogPrintf(LogLevel::Warning, "[vulkan] the GPU did not finish a frame (%d): treating the device as lost\n", int(r));
         m_deviceLost = true, slot.inFlight = false;
         return;
     }
@@ -1611,7 +1612,7 @@ bool VulkanBackend::RecreateSwapchain() {
     m_swapExtent = extent;
     if (extent.width == 0 || extent.height == 0) { return false; } // minimised: try again on the next resize
     if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
-        std::fprintf(stderr, "[vulkan] the swapchain images cannot be blitted into (no TRANSFER_DST usage)\n");
+        LogPrintf(LogLevel::Warning, "[vulkan] the swapchain images cannot be blitted into (no TRANSFER_DST usage)\n");
         return false;
     }
 
@@ -1635,7 +1636,7 @@ bool VulkanBackend::RecreateSwapchain() {
         }
     }
     if (!srgb) {
-        std::fprintf(stderr, "[vulkan] warning: no sRGB swapchain format; colours will look too dark\n");
+        LogPrintf(LogLevel::Warning, "[vulkan] warning: no sRGB swapchain format; colours will look too dark\n");
         for (const VkSurfaceFormatKHR& f : formats) {
             if (blitDst(f.format)) { chosen = f; break; }
         }
@@ -1692,7 +1693,7 @@ bool VulkanBackend::RecreateSwapchain() {
     }
     const char* modeName = presentMode == VK_PRESENT_MODE_FIFO_KHR ? "fifo (vsync)" : presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : "immediate";
     if (const char* debug = std::getenv("MACRO_RENDER_DEBUG"); debug && std::atoi(debug) > 0) {
-        std::fprintf(stderr, "[vulkan] swapchain %ux%u, %u images, format %d, %s\n", extent.width, extent.height, count, int(chosen.format), modeName);
+        LogPrintf(LogLevel::Warning, "[vulkan] swapchain %ux%u, %u images, format %d, %s\n", extent.width, extent.height, count, int(chosen.format), modeName);
     }
     return true;
 }
@@ -1708,7 +1709,7 @@ std::uint32_t VulkanBackend::AcquireImage(FrameSlot& slot) {
         if (r == VK_SUCCESS) { return index; }
         if (r == VK_SUBOPTIMAL_KHR) { m_swapchainDirty = true; return index; } // usable; recreated after this frame
         if (r != VK_ERROR_OUT_OF_DATE_KHR) {
-            std::fprintf(stderr, "[vulkan] acquiring a swapchain image failed (%d)\n", int(r));
+            LogPrintf(LogLevel::Warning, "[vulkan] acquiring a swapchain image failed (%d)\n", int(r));
             return ~0u;
         }
         m_swapchainDirty = true;
