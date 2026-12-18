@@ -157,7 +157,10 @@ input{font:inherit;padding:.3rem .5rem;margin:.5rem 0;width:20rem;max-width:100%
 
 def render(machines, ref):
     out = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
-           f"<title>Macro engine performance history</title><style>{CSS}</style></head><body>",
+           f"<title>Macro engine performance history</title>"
+           '<meta name="claude:search" content="A performance history report for a game engine: every benchmark the CI machines run, per machine, '
+           'with first, best and latest values, signed changes and a sparkline per metric. A filterable table, like a benchmark dashboard or regression tracker.">'
+           f"<style>{CSS}</style></head><body>",
            "<h1>Macro engine performance history</h1>",
            f'<p class="sub">Every benchmark the CI machines publish, from the history of <code>{html.escape(ref)}</code>. '
            "Changes are signed so that <span class=improved>positive is better</span> (faster, less power, more throughput). "
