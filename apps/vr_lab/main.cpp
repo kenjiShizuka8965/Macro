@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -44,6 +45,7 @@
 #include "macro/vr/VrModule.hpp"
 #include "macro/core/Format.hpp"
 #include "macro/core/Utf8Path.hpp"
+#include "macro/core/anim/BodyIk.hpp"
 #include "macro/core/vr/AimStabilizer.hpp"
 #include "macro/core/vr/GazeTest.hpp"
 #include "macro/core/vr/GazeTracker.hpp"
@@ -56,6 +58,7 @@ extern "C" int macro_easy_font_print(float x, float y, char* text, unsigned char
 namespace {
 
 bool g_rayTracing = true; ///< the renderer traces rays (gfx; not --renderer gl / software)
+std::string g_avatar; ///< --avatar: a humanoid glTF driven by the headset and controllers
 float g_aimPitch = 0.0f; ///< --aim-pitch: degrees the aim ray tilts down
 float g_eyeScale = 0.0f; ///< --vr-scale (0: auto, at most 2048 px a side - PSVR2's panel is 2000 x 2040)
 
@@ -111,6 +114,11 @@ public:
             for (const char* side : {"left", "right"}) {
                 m_models.push_back(ctx.assets->LoadAsync<Model3D>(std::string("ctl://") + std::string(row.folder) + "/" + side + ".glb"));
             }
+        }
+        if (!g_avatar.empty()) {
+            const std::filesystem::path path = PathFromUtf8(g_avatar);
+            ctx.files->Mount("avatar", std::make_unique<DirectoryMount>(path.parent_path().empty() ? "." : Utf8FromPath(path.parent_path())));
+            m_avatar = ctx.assets->LoadAsync<Model3D>("avatar://" + Utf8FromPath(path.filename()));
         }
         for (int i = 0; i < 6; ++i) { m_grabbables.push_back({{-0.3f + 0.12f * float(i % 3), 0.85f, 1.0f + 0.12f * float(i / 3)}, {}, -1}); }
         EngineContext c = ctx;
@@ -340,7 +348,7 @@ private:
         if (m_input && m_input->WasKeyPressed(Key::G)) { m_row = 10, Change(ctx, 10, 1); }
     }
 
-    static constexpr int kRows = 12;
+    static constexpr int kRows = 13;
     /// Row r of the menu: its label and current value.
     std::string RowText(int r) const {
         static const char* const kFov[] = {"off", "layered (sharp inset over low-res eyes)", "inset only (just the gaze window)"};
@@ -357,6 +365,17 @@ private:
             case 7: return Format("Gaze ray: {}", m_gazeRay ? "on" : "off");
             case 10: return m_gazeTest.Running() ? Format("Gaze test: running, {:.0f} s left (change to stop)", GazeTest::kDuration - (m_time - m_testStart))
                                                  : m_gazeTestScore.empty() ? std::string("Gaze test: start (1 minute: stare, snap, follow; key G)") : "Gaze test: " + m_gazeTestScore;
+            case 12: {
+                if (g_avatar.empty()) { return "Avatar: none (start with --avatar FILE.glb)"; }
+                static const char* const kAvatar[] = {"off", "your body + a copy facing you", "only the copy facing you"};
+                std::string hands;
+                if (m_bodyIk.Bound()) {
+                    static const char* const kState[] = {"tracked", "predicted", "held", "resting"};
+                    hands = Format(" (hands: {} / {}{})", kState[int(m_bodyIk.State(0))], kState[int(m_bodyIk.State(1))],
+                                   m_bodyIk.BehindBack(0) || m_bodyIk.BehindBack(1) ? ", behind the back" : m_bodyIk.AtHip(0) || m_bodyIk.AtHip(1) ? ", at the hip" : "");
+                }
+                return Format("Avatar: {}{}", kAvatar[m_avatarMode], hands);
+            }
             case 11: return Format("Aim ray: {}", m_stabilize ? "held still through trigger pulls" : "raw controller pose");
             case 9: return Format("Gaze filter: {}", m_smoothing == 0 ? "off (raw samples)" : m_smoothing == 1 ? "fixations steadied" : "fixations steadied + saccade landing predicted");
             default: return Format("Gaze latency compensation: {}{}", m_gazeComp ? "on" : "off", m_gaze.sampleAgeMs > 0 ? Format(" (sample {:.0f} ms old)", m_gaze.sampleAgeMs) : std::string());
@@ -375,6 +394,7 @@ private:
             case 7: m_gazeRay = !m_gazeRay; break;
             case 9: cycle(m_smoothing, 3); m_tracker.Reset(); break;
             case 11: m_stabilize = !m_stabilize; break;
+            case 12: cycle(m_avatarMode, 3); break;
             case 10:
                 if (m_gazeTest.Running()) { m_gazeTest.Stop(); break; }
                 if (!m_gaze.active) { ctx.log->Warn("VrLab", "gaze test: no eye tracking"); break; }
@@ -415,7 +435,7 @@ private:
         if (!yellow.empty()) { m_r3->DrawInstanced(m_cube, m, yellow); }
         Material3D back;
         back.unlit = true, back.castsShadows = false, back.baseColor = Color{0.05f, 0.06f, 0.08f, 1};
-        m_r3->Draw(m_cube, back, place * Mat4::Trs({185, -50, -1.5f}, {}, {390, 150, 1}));
+        m_r3->Draw(m_cube, back, place * Mat4::Trs({185, -55, -1.5f}, {}, {390, 160, 1}));
     }
 
     /// Lights for one eye, and the ray tracing with the fovea at the gaze (projected into this eye) or the middle.
@@ -488,6 +508,7 @@ private:
         DrawTracking();
         DrawPanel();
         DrawGazeTest();
+        DrawAvatar();
     }
 
     /// The gaze test's dot (white, red while the filter sees a saccade) and its instruction above.
@@ -511,6 +532,57 @@ private:
         if (!text.empty()) { m_r3->DrawInstanced(m_cube, m, text); }
     }
     static constexpr float kTextDistance = 2.0f;
+
+    /// The avatar (--avatar): body IK from the headset and controllers, drawn around the user (head hidden) and as a
+    /// copy 1.2 m ahead facing the user. Posed once per frame (the first eye's draw), drawn in both eyes.
+    void DrawAvatar() {
+        if (m_avatarMode == 0 || !m_avatar.IsValid() || m_assets->State(m_avatar.id) != AssetState::Loaded) { return; }
+        Model3D& model = *m_assets->Get(m_avatar);
+        if (!m_avatarBound) {
+            if (m_head.position.y < 0.5f) { return; } // wait for the headset: the avatar is scaled to the user's eye height
+            m_avatarSkeleton = anim::Skeleton::FromModel(model.data);
+            m_avatarRig = anim::HumanoidRig::Detect(m_avatarSkeleton);
+            anim::ApplyToModel(m_avatarSkeleton.rest, model.data);
+            gltf::UpdateWorld(model.data);
+            const Mat4 turn = Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, 3.14159265f)); // glTF characters face +z; the IK wants -z
+            float eyeY = 0;
+            if (m_avatarRig.head >= 0) { eyeY = model.data.nodes[std::size_t(m_avatarRig.head)].world.TransformPoint({0, 0, 0}).y; }
+            const float scale = eyeY > 0.1f ? m_head.position.y / (eyeY + 0.08f * eyeY / 1.6f) : 1.0f;
+            m_avatarWorld = turn * Mat4::Scale({scale, scale, scale});
+            anim::PoseEditor pose(model.data, m_avatarWorld);
+            m_bodyIk.Bind(pose, m_avatarRig);
+            m_avatarBound = true;
+            m_log->Info("VrLab", "avatar: {} bones, rig {} (arms {}, legs {}), scaled x{:.2f} to your eye height", m_avatarSkeleton.Count(),
+                          m_bodyIk.Bound() ? "ok" : "not humanoid", m_avatarRig.HasArms(), m_avatarRig.HasLegs(), scale);
+        }
+        if (!m_bodyIk.Bound()) { return; }
+        if (m_avatarPosedFrame != m_frames) {
+            m_avatarPosedFrame = m_frames;
+            anim::ApplyToModel(m_avatarSkeleton.rest, model.data);
+            gltf::UpdateWorld(model.data);
+            anim::PoseEditor pose(model.data, m_avatarWorld);
+            anim::BodyIk::Input in;
+            in.head = {m_head.position, m_head.orientation};
+            in.dt = std::clamp(float(m_time - m_avatarTime), 1e-3f, 0.1f), m_avatarTime = m_time;
+            for (VrHand hand : {VrHand::Left, VrHand::Right}) {
+                const VrController c = m_vr->Controller(hand);
+                const std::size_t i = hand == VrHand::Right ? 1 : 0;
+                in.tracked[i] = c.active, in.hands[i] = {c.grip.position, c.grip.orientation};
+            }
+            m_bodyIk.Update(pose, m_avatarRig, in);
+        }
+        const Vec3 c{0, 0, -1.2f}; // the copy: turned to face the user around a point 1.2 m ahead
+        model.Draw(*m_r3, Mat4::Translation(c) * Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, 3.14159265f)) * Mat4::Translation(-c) * m_avatarWorld);
+        if (m_avatarMode == 1 && m_avatarRig.head >= 0) { // first person: the same body, head shrunk away
+            gltf::Node& head = model.data.nodes[std::size_t(m_avatarRig.head)];
+            const Vec3 keep = head.scale;
+            head.scale = {1e-3f, 1e-3f, 1e-3f};
+            gltf::UpdateWorld(model.data);
+            model.Draw(*m_r3, m_avatarWorld);
+            head.scale = keep;
+            gltf::UpdateWorld(model.data);
+        }
+    }
 
     /// The finished test: scores in the log and the menu, every sample in exports://gaze-test-<time>.csv.
     void FinishGazeTest(const EngineContext& ctx) {
@@ -728,6 +800,15 @@ private:
     GazeTracker m_tracker;
     GazeTest m_gazeTest;
     std::array<AimStabilizer, 2> m_aim{};
+    Model3DHandle m_avatar;
+    anim::Skeleton m_avatarSkeleton;
+    anim::HumanoidRig m_avatarRig;
+    anim::BodyIk m_bodyIk;
+    Mat4 m_avatarWorld;
+    std::uint64_t m_avatarPosedFrame = ~0ull;
+    double m_avatarTime = 0;
+    int m_avatarMode = 1; ///< 0 off, 1 body + copy, 2 copy only
+    bool m_avatarBound = false;
     bool m_stabilize = true;
     double m_testStart = 0, m_testClock = 0; ///< app time at the start; eye-sample clock minus app clock
     std::string m_gazeTestScore;
@@ -758,6 +839,7 @@ int main(int argc, char** argv) {
     cli.Flag("--vr", "a headset through OpenXR (Vulkan with --renderer gfx, else OpenGL)", [&] { vr = 1; })
         .Flag("--vr-sim", "the desktop simulator (the default): drag to look, arrows walk", [&] { vr = 2; })
         .Option("--vr-scale", "F", "eye resolution x the runtime's recommendation, 0.25..2 (default: capped at 2048 px)", g_eyeScale, 0.25f, 2.0f)
+        .Option("--avatar", "FILE", "a humanoid glTF / glb to drive with body IK (menu: Avatar)", g_avatar)
         .Option("--aim-pitch", "DEG", "tilt the controller aim ray down by DEG (-30..30; for aim poses that point high)", g_aimPitch, -30.0f, 30.0f);
     if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
     g_rayTracing = config.renderer != "gl" && config.renderer != "software";

@@ -193,6 +193,7 @@ USAGE = [
     ("sponza-gl-small", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gl", "--size", "320x180"], 300),
     ("morph-gfx", "model_viewer", ["{m}/MorphPrimitivesTest/glTF-Binary/MorphPrimitivesTest.glb", "--renderer", "gfx"], 300),
     ("utf8-name-gl", "model_viewer", ["{m}/Unicode❤♻Test/glTF-Binary/Unicode❤♻Test.glb", "--renderer", "gl"], 120),
+    ("vr-avatar-gfx", "vr_lab", ["--vr-sim", "--avatar", "{m}/CesiumMan/glTF-Binary/CesiumMan.glb", "--renderer", "gfx"], 300),
     ("ui-gl", "ui_demo", ["--renderer", "gl"], 300),
     ("ui-gfx", "ui_demo", ["--renderer", "gfx"], 300),
     ("audio-lab", "audio_lab", [], 300),

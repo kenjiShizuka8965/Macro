@@ -24,6 +24,7 @@
 #include "macro/core/StateMachine.hpp"
 #include "macro/core/anim/BodyIk.hpp"
 #include "macro/core/anim/Procedural.hpp"
+#include "macro/core/anim/Retarget.hpp"
 #include "macro/core/audio/Dsp.hpp"
 #include "macro/core/render/Splats.hpp"
 #include "macro/core/render/RenderTypes3D.hpp"
@@ -976,6 +977,92 @@ void TestBodyIk() {
     }
 }
 
+/// Retargeting a walk onto a differently built skeleton: other names, proportions and rest orientations.
+void TestRetarget() {
+    using namespace anim;
+    gltf::Model src = TestHumanoid();
+    const Skeleton srcSkel = Skeleton::FromModel(src);
+    const HumanoidRig srcRig = HumanoidRig::Detect(srcSkel);
+    // the target: no "mixamorig:" prefix, short thighs / long shins / longer arms, and a rolled thigh rest rotation
+    gltf::Model dstModel = TestHumanoid();
+    for (gltf::Node& n : dstModel.nodes) {
+        const std::string name = n.name;
+        if (const auto c = name.find(':'); c != std::string::npos) { n.name = name.substr(c + 1); }
+        float k = 0.7f;
+        if (name.find("UpLeg") == std::string::npos && name.find("Leg") != std::string::npos) { k = 0.9f; }      // shin (knee -> ankle)
+        else if (name.find("Arm") != std::string::npos || name.find("Hand") != std::string::npos) { k = 0.85f; }
+        n.translation = n.translation * k;
+    }
+    {   // thigh roll: rotate the rest about the bone and counter-rotate its child, so the shape is unchanged
+        const Skeleton tmp = Skeleton::FromModel(dstModel);
+        const int thigh = tmp.Find("LeftUpLeg"), knee = tmp.Find("LeftLeg");
+        const Quat roll = Quat::AxisAngle({0, 1, 0}, 1.0f);
+        dstModel.nodes[std::size_t(thigh)].rotation = roll;
+        dstModel.nodes[std::size_t(knee)].translation = roll.Conjugate().Rotate(dstModel.nodes[std::size_t(knee)].translation);
+        dstModel.nodes[std::size_t(knee)].rotation = roll.Conjugate();
+        gltf::UpdateWorld(dstModel);
+    }
+    const Skeleton dstSkel = Skeleton::FromModel(dstModel);
+    Retargeter rt;
+    CHECK(rt.Bind(srcSkel, dstSkel));
+    const HumanoidRig dstRig = HumanoidRig::Detect(dstSkel);
+    int matched = 0;
+    for (int m : rt.Map()) { matched += m >= 0; }
+    CHECK(matched >= int(dstSkel.Count()) - 1 && rt.Map()[std::size_t(dstRig.foot[0])] == srcRig.foot[0]);
+    // the source walk: hips forward at 1 m/s, each foot planted for 0.6 s then swinging 1 m to its next spot
+    const float period = 1.0f, stance = 0.6f, dt = 1.0f / 60;
+    auto footAt = [&](int side, float t, bool& planted) {
+        const float phase = t / period + (side == 0 ? 0.0f : 0.5f);
+        const float cycle = std::floor(phase), u = phase - cycle;
+        const float x = side == 0 ? -0.1f : 0.1f;
+        const float plant = -(cycle * period + stance * 0.5f * period) + (side == 0 ? 0.0f : 0.5f * period);
+        planted = u < stance;
+        if (planted) { return Vec3{x, 0.1f, plant}; }
+        const float w = (u - stance) / (1 - stance);
+        return Vec3{x, 0.1f + 0.1f * std::sin(w * 3.14159265f), plant - period * (0.5f - 0.5f * std::cos(w * 3.14159265f))};
+    };
+    float drift[2] = {0, 0}, rawDrift[2] = {0, 0};
+    for (int pass = 0; pass < 2; ++pass) {
+        rt.settings.fixFeet = pass == 0;
+        rt.Reset();
+        Vec3 lockAt[2]{};
+        bool was[2]{};
+        Pose dstPose;
+        std::vector<Mat4> mats;
+        for (int f = 0; f < 240; ++f) {
+            const float t = float(f) * dt;
+            ApplyToModel(srcSkel.rest, src);
+            PoseEditor pose(src, Mat4::Identity());
+            pose.TranslateWorld(srcRig.hips, {0, -0.06f, -t});
+            bool planted[2];
+            for (int s = 0; s < 2; ++s) {
+                const Vec3 target = footAt(s, t, planted[s]);
+                pose.TwoBoneIk(srcRig.upperLeg[std::size_t(s)], srcRig.lowerLeg[std::size_t(s)], srcRig.foot[std::size_t(s)], target,
+                               pose.Position(srcRig.lowerLeg[std::size_t(s)]) + Vec3{0, 0, -1}, 1.0f);
+            }
+            Pose srcPose(srcSkel.Count());
+            for (std::size_t i = 0; i < srcSkel.Count(); ++i) { srcPose[i] = {src.nodes[i].translation, src.nodes[i].rotation, src.nodes[i].scale}; }
+            rt.Apply(srcPose, dstPose, f == 0 ? 0.0f : dt);
+            for (std::size_t i = 0; i < dstSkel.Count(); ++i) { // bone lengths are the target's
+                if (int(i) != dstRig.hips) { CHECK((dstPose[i].translation - dstSkel.rest[i].translation).Length() < 1e-6f); }
+            }
+            ModelSpace(dstSkel, dstPose, mats);
+            for (int s = 0; s < 2; ++s) {
+                const Mat4& m = mats[std::size_t(dstRig.foot[std::size_t(s)])];
+                const Vec3 p{m.m[3][0], m.m[3][1], m.m[3][2]};
+                const bool contact = planted[s] && f > 0 && footAt(s, t - dt, planted[s]).z == footAt(s, t, planted[s]).z;
+                if (contact && was[s]) { (pass == 0 ? drift : rawDrift)[s] = std::max((pass == 0 ? drift : rawDrift)[s], (p - lockAt[s]).Length()); }
+                if (contact && !was[s]) { lockAt[s] = p; }
+                was[s] = contact;
+            }
+        }
+    }
+    std::printf("retarget: scale %.3f, foot drift while planted %.1f / %.1f mm (locked), %.1f / %.1f mm (rotations only)\n", rt.Scale(),
+                drift[0] * 1000, drift[1] * 1000, rawDrift[0] * 1000, rawDrift[1] * 1000);
+    CHECK(drift[0] < 0.005f && drift[1] < 0.005f);
+    CHECK(rawDrift[0] > drift[0] * 2);
+}
+
 /// Procedural animation and the animation graph on the test humanoid.
 void TestAnimation() {
     using namespace anim;
@@ -1766,6 +1853,7 @@ int main() {
     TestFramePacer();
     TestAnimation();
     TestBodyIk();
+    TestRetarget();
     TestDynamicChoices();
     TestDsp();
     TestSplats();
