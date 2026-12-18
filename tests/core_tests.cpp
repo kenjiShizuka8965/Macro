@@ -95,12 +95,12 @@ static void TestProfiler() {
         p.Add("watts", FrameProfiler::Kind::Value, 5.0 + i);        // a value: the newest wins
         p.Add("vsync", FrameProfiler::Kind::Wait, 1000.0);          // more than the frame took: work clamps to 0
         p.EndFrame();
-        std::this_thread::sleep_for(std::chrono::milliseconds(i == 9 ? 20 : 2));
+        std::this_thread::sleep_for(std::chrono::milliseconds(i == 9 ? 30 : 2)); // (Windows sleeps in ~15.6 ms ticks)
     }
     p.BeginFrame(); // closes frame 9 (the slow one)
     const auto s = p.Summarize(100);
     CHECK(s.frames == 10);
-    CHECK(s.maxMs >= 19.0 && s.p999Ms == s.maxMs && s.p50Ms < 10.0);
+    CHECK(s.maxMs >= 25.0 && s.p999Ms == s.maxMs && s.p50Ms < 20.0);
     CHECK(s.cpuAverageMs == 0.0);
     bool sawWork = false, sawWatts = false;
     for (const auto& r : s.rows) {

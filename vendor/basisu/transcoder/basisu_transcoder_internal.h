@@ -36,6 +36,9 @@
 #endif
 
 #include <cfloat> // (Macro: FLT_MIN; libc++ without transitive includes doesn't bring it in)
+#ifndef FLT_MIN // (and zig's macOS headers in the UBSan fuzz build still lacked it)
+#define FLT_MIN 1.17549435e-38F
+#endif
 #include "basisu.h"
 #include "basisu_astc_helpers.h"
 
