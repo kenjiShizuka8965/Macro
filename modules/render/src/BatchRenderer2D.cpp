@@ -70,7 +70,7 @@ void BatchRenderer2D::SetReferenceResolution(ReferenceResolution ref) {
 void BatchRenderer2D::BeginFrame(Vec2 framebufferPixels, float timeSeconds) {
     if (framebufferPixels.x > 0 && framebufferPixels.y > 0) { m_viewport = framebufferPixels; }
     m_canvas.Update(m_reference, m_viewport);
-    m_time = timeSeconds;
+    m_time = static_cast<float>(std::fmod(double(timeSeconds), 3600.0)); // looped hourly: a float of many hours' seconds loses the steps animations need
     m_instances.clear();
     m_items.clear();
     m_meshes.clear();

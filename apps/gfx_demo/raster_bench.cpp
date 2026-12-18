@@ -122,7 +122,10 @@ int main(int argc, char** argv) {
             Expr mow = 1.0f - Less(Fract((world.x() + world.y()) * (1.0f / 16.0f)), Expr(0.5f));
             Expr grass = Mix(k.Const(0.1f, 0.4f, 0.1f, 1), k.Const(0.12f, 0.45f, 0.12f, 1), mow);
             Expr grain = Floor(Combine(world.x(), world.y(), 0.0f, 0.0f) * 2.0f);
-            Expr hash = Fract(Sin(Dot3(grain, k.Const(12.9898f, 78.233f, 0.0f, 0.0f))) * 43758.5453f);
+            // an integer hash of the cell (fract(sin(x) * 43758.5453) is not a hash: it bands, and differs between GPUs)
+            Expr cell = IMul(IXor(ToInt(grain.x()), IMul(ToInt(grain.y()), Bits(0x27d4eb2du))), Bits(0x9e3779b9u));
+            cell = IMul(IXor(cell, IShr(cell, Bits(15))), Bits(0x85ebca6bu));
+            Expr hash = ToFloat(IShr(IXor(cell, IShr(cell, Bits(13))), Bits(8))) * (1.0f / 16777216.0f);
             Expr asphalt = k.Const(0.23f, 0.23f, 0.25f, 1) * (0.96f + 0.08f * hash);
             Expr kerb = Mix(k.Const(0.8f, 0.2f, 0.2f, 1), k.Const(1, 1, 1, 1), Mod2(Floor(metres * 0.25f)));
             Expr c = grass;
