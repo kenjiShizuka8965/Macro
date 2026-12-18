@@ -42,6 +42,7 @@
 #include "macro/vr/VrModule.hpp"
 #include "macro/core/Format.hpp"
 #include "macro/core/Utf8Path.hpp"
+#include "macro/core/OneEuroFilter.hpp"
 #include <algorithm>
 
 using namespace macro;
@@ -134,7 +135,7 @@ private:
     /// Whether the gaze (eye tracking) points at a station object at `p` (stage space before the snap turn) of radius r.
     bool Gazed(Vec3 p, float r) const {
         if (!m_gaze.active) { return false; }
-        const Vec3 at = m_world.TransformPoint(p) - m_gaze.gaze.position, dir = m_gaze.gaze.orientation.Rotate({0, 0, -1});
+        const Vec3 at = m_world.TransformPoint(p) - m_gaze.gaze.position, dir = m_gazeDir;
         const float along = Dot(at, dir);
         return along > 0 && (at - dir * along).Length() < r + along * 0.035f; // (+ ~2 degrees: the tracker's accuracy)
     }
@@ -182,7 +183,7 @@ private:
             }
         }
         if (m_gaze.active && m_gazeRay) { // a thin ray from below the eyes (so it does not fill the view) and a dot 2 m out
-            const Vec3 dir = m_gaze.gaze.orientation.Rotate({0, 0, -1});
+            const Vec3 dir = m_gazeDir;
             m_r3->Draw(m_ball, Mat(Color{1, 1, 0, 1}), Mat4::Trs(m_gaze.gaze.position + dir * 2.0f, {}, {0.03f, 0.03f, 0.03f}));
             const Vec3 from = m_gaze.gaze.position + Vec3{0, -0.025f, 0} + dir * 0.45f, to = m_gaze.gaze.position + dir * 2.0f; // (starts just below the line of sight)
             for (int i = 0; i <= 16; ++i) { // a dotted line
@@ -253,12 +254,12 @@ private:
         m_lastSideways = sideways;
         if (edge(right.active && right.trigger > 0.75f, m_triggerDown)) { change = 1; }
         if (change != 0) { Change(ctx, m_row, change); }
-        for (int r = 0; r < kRows && r < 9 && m_input; ++r) {
-            if (m_input->WasKeyPressed(Key(int(Key::Num1) + r))) { m_row = r, Change(ctx, r, 1); }
+        for (int r = 0; r < kRows && m_input; ++r) { // keys 1-9, then 0 for row 10
+            if (m_input->WasKeyPressed(r < 9 ? Key(int(Key::Num1) + r) : Key::Num0)) { m_row = r, Change(ctx, r, 1); }
         }
     }
 
-    static constexpr int kRows = 9;
+    static constexpr int kRows = 10;
     /// Row r of the menu: its label and current value.
     std::string RowText(int r) const {
         static const char* const kFov[] = {"off", "layered (sharp inset over low-res eyes)", "inset only (just the gaze window)"};
@@ -273,6 +274,7 @@ private:
             case 5: return Format("RT shadows: {}{}", m_rt.shadows ? "on" : "off", rt);
             case 6: return Format("Shadow map: {}", m_shadowMap ? "on" : "off");
             case 7: return Format("Gaze ray: {}", m_gazeRay ? "on" : "off");
+            case 9: return Format("Gaze smoothing: {}", m_smoothing == 0 ? "off (raw samples)" : m_smoothing == 1 ? "light" : "strong");
             default: return Format("Gaze latency compensation: {}{}", m_gazeComp ? "on" : "off", m_gaze.sampleAgeMs > 0 ? Format(" (sample {:.0f} ms old)", m_gaze.sampleAgeMs) : std::string());
         }
     }
@@ -287,6 +289,7 @@ private:
             case 5: m_rt.shadows = !m_rt.shadows; break;
             case 6: m_shadowMap = !m_shadowMap; break;
             case 7: m_gazeRay = !m_gazeRay; break;
+            case 9: cycle(m_smoothing, 3); m_gazeFilter.Reset(); break;
             default: m_gazeComp = !m_gazeComp, m_vr->SetGazeCompensation(m_gazeComp); break;
         }
         ctx.log->Info("VrLab", "{}", RowText(r));
@@ -333,7 +336,7 @@ private:
         RayTracingSettings rt = m_rt;
         rt.fovea = m_fovea == 0 ? 0.0f : 0.35f, rt.foveaX = rt.foveaY = 0.0f;
         if (m_fovea == 2 && m_gaze.active) {
-            const Vec3 p = m_gaze.gaze.position + m_gaze.gaze.orientation.Rotate({0, 0, -10});
+            const Vec3 p = m_gaze.gaze.position + m_gazeDir * 10.0f;
             const Vec4 clip = viewProjection * Vec4{p.x, p.y, p.z, 1};
             if (clip.w > 1e-4f) { rt.foveaX = std::clamp(clip.x / clip.w, -1.0f, 1.0f), rt.foveaY = std::clamp(clip.y / clip.w, -1.0f, 1.0f); }
         }
@@ -364,7 +367,7 @@ private:
     VrFov InsetFov(const VrEye& eye) const {
         float ax = 0, ay = 0;
         if (m_gaze.active) {
-            const Vec3 d = eye.pose.View().TransformDirection(m_gaze.gaze.orientation.Rotate({0, 0, -1}));
+            const Vec3 d = eye.pose.View().TransformDirection(m_gazeDir);
             if (d.z < -0.1f) { ax = std::atan2(d.x, -d.z), ay = std::atan2(d.y, -d.z); }
         } else {
             ax = (eye.fov.left + eye.fov.right) * 0.5f, ay = (eye.fov.up + eye.fov.down) * 0.5f;
@@ -484,6 +487,15 @@ private:
         const VrEyes eyes = m_vr->Eyes();
         if (eyes.active != m_gaze.active) { ctx.log->Info("VrLab", "eye tracking {}", eyes.active ? "on (gaze ray + red highlight on what you look at)" : "off / lost"); }
         m_gaze = eyes;
+        // the gaze direction, smoothed with a 1-euro filter (steady while fixating, quick on saccades)
+        if (eyes.active) {
+            const Vec3 raw = eyes.gaze.orientation.Rotate({0, 0, -1});
+            const float kCut[3] = {0, 2.0f, 0.7f}, kBeta[3] = {0, 1.2f, 0.7f};
+            if (m_smoothing == 0) { m_gazeDir = raw; }
+            else { m_gazeFilter.SetParameters(kCut[m_smoothing], kBeta[m_smoothing]); m_gazeDir = m_gazeFilter(raw, float(t.unscaledDeltaTime)).Normalized(); }
+        } else {
+            m_gazeFilter.Reset();
+        }
         if (frame.focused) { Input(ctx); }
         if (frame.shouldRender) {
             RenderEyes(frame);
@@ -495,8 +507,7 @@ private:
             const Stats3D s = m_r3->LastStats();
             const float fps = m_fpsFrames > 0 ? float(m_fpsFrames) / std::max(m_fpsTime, 1e-3f) : 0.0f;
             ctx.log->Info("VrLab", "drawn {} objects; {:.1f} s running; {:.1f} fps (app); head at y {:.2f} m{}", s.drawn, m_time, fps, frame.eyes[0].pose.position.y,
-                          m_gaze.active ? Format("; gaze ({:.2f}, {:.2f}, {:.2f})", m_gaze.gaze.orientation.Rotate({0, 0, -1}).x, m_gaze.gaze.orientation.Rotate({0, 0, -1}).y,
-                                                 m_gaze.gaze.orientation.Rotate({0, 0, -1}).z) : std::string());
+                          m_gaze.active ? Format("; gaze ({:.2f}, {:.2f}, {:.2f})", m_gazeDir.x, m_gazeDir.y, m_gazeDir.z) : std::string());
             m_fpsFrames = 0, m_fpsTime = 0;
         }
     }
@@ -530,6 +541,9 @@ private:
     std::array<TextureId, 2> m_insets{};
     std::array<int, 2> m_fullEye{1024, 1024}, m_eyeSize{}, m_insetSize{};
     VrFov m_eyeFov{}, m_insetFov{};
+    OneEuroFilter3 m_gazeFilter{0.7f, 0.7f};
+    Vec3 m_gazeDir{0, 0, -1};
+    int m_smoothing = 2; ///< gaze smoothing: 0 off, 1 light, 2 strong
     int m_row = 0, m_lastVertical = 0, m_lastSideways = 0;
     bool m_panel = true, m_triggerDown = false, m_gazeComp = true, m_warnedInset = false;
     bool m_shadowMap = false, m_gazeRay = true;
@@ -554,6 +568,9 @@ int main(int argc, char** argv) {
         .Option("--vr-scale", "F", "eye resolution x the runtime's recommendation, 0.25..2 (default: capped at 2048 px)", g_eyeScale, 0.25f, 2.0f);
     if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
     g_rayTracing = config.renderer != "gl" && config.renderer != "software";
+    bool vsyncAsked = false;
+    for (int i = 1; i < argc; ++i) { vsyncAsked = vsyncAsked || std::string_view(argv[i]) == "--vsync"; }
+    if (vr == 1 && !vsyncAsked) { config.vsync = false; } // the headset paces the frames: the desktop mirror's vsync (60 Hz) held the app near 55 fps
     if (vr == 0) { vr = 2, std::fprintf(stderr, "VR lab: no --vr given, using the desktop simulator (--vr-sim)\n"); }
     Engine engine(config);
     engine.AddModule(std::make_unique<PlatformModule>(CreateDefaultWindow()));

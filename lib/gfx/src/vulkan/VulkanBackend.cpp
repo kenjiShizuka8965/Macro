@@ -167,7 +167,7 @@ public:
         return c;
     }
     void ReleaseTexture(const std::string& name) override {
-        if (!m_heapState.textures.contains(name)) { return; }
+        if (!m_device || !m_heapState.textures.contains(name)) { return; } // (after Destroy: textures released late at shutdown)
         FinishAll(); // frames in flight may still read it
         const std::uint32_t native = gfx::ReleaseTexture(m_heapState, name);
         if (native < m_native.size() && m_native[native].t.image) {
@@ -720,6 +720,7 @@ bool VulkanBackend::CreateBuffer(GpuBuffer& b, VkDeviceSize size, VkBufferUsageF
 }
 
 void VulkanBackend::DestroyBuffer(GpuBuffer& b) {
+    if (!m_device) { b = {}; return; } // (after Destroy: the device and everything on it are gone)
     if (b.buffer) { m_api.vkDestroyBuffer(m_device, b.buffer, nullptr); }
     if (b.memory) { m_api.vkFreeMemory(m_device, b.memory, nullptr); } // unmapped implicitly
     b = {};
@@ -1581,7 +1582,7 @@ bool VulkanBackend::AttachWindow(const NativeWindow& window, PresentMode mode, s
 }
 
 void VulkanBackend::DetachWindow() {
-    if (!m_surface && !m_swapchain) { return; }
+    if (!m_device || (!m_surface && !m_swapchain)) { return; } // (the window closing after the renderer shut down)
     m_api.vkDeviceWaitIdle(m_device); // presents hold semaphores the fences do not cover
     FinishAll();
     for (VkSemaphore sem : m_rendered) { m_api.vkDestroySemaphore(m_device, sem, nullptr); }
@@ -1596,6 +1597,7 @@ void VulkanBackend::DetachWindow() {
 }
 
 bool VulkanBackend::RecreateSwapchain() {
+    if (!m_device) { return false; }
     m_api.vkDeviceWaitIdle(m_device);
     FinishAll();
     m_swapchainDirty = false;

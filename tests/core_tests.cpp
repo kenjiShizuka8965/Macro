@@ -15,6 +15,7 @@
 #include "macro/core/render/Morph.hpp"
 #include "macro/core/FramePacer.hpp"
 #include "macro/core/HandlePool.hpp"
+#include "macro/core/OneEuroFilter.hpp"
 #include "macro/core/Timers.hpp"
 #include "macro/core/EventQueue.hpp"
 #include "macro/core/StateMachine.hpp"
@@ -1466,7 +1467,22 @@ static void TestGameUtilities() {
     CHECK(checks == 27);
 }
 
+/// 1-euro filter: noise at rest is damped, a fast step is followed quickly.
+static void TestOneEuro() {
+    OneEuroFilter f(1.0f, 0.5f);
+    float worst = 0, value = 0;
+    for (int i = 0; i < 600; ++i) { // 5 s of +-0.05 noise around 0 at 120 Hz
+        value = f((i % 2 ? 0.05f : -0.05f), 1.0f / 120.0f);
+        if (i > 120) { worst = std::max(worst, std::fabs(value)); }
+    }
+    int frames = 0;
+    for (; frames < 120 && value < 0.9f; ++frames) { value = f(1.0f, 1.0f / 120.0f); } // a step to 1
+    std::printf("one euro: rest jitter %.4f (raw 0.05), step reaches 90%% in %d frames\n", worst, frames);
+    CHECK(worst < 0.01f && frames < 30);
+}
+
 int main() {
+    TestOneEuro();
     TestGameUtilities();
     TestVecMath();
     TestFft();
