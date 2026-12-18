@@ -592,6 +592,30 @@ bool OpenXrVr::CreateSession(IRenderDevice& device) {
     return true;
 }
 
+namespace {
+/// Hands back every swapchain image acquired for the current frame.
+template <typename S> void ReleaseAcquired(S& s) { // (S: OpenXrVr::State, private)
+    for (auto* set : {&s.swapchains, &s.insets}) {
+        for (auto& sc : *set) {
+            if (sc.acquired && sc.handle) {
+                XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+                xrReleaseSwapchainImage(sc.handle, &release);
+            }
+            sc.acquired = false;
+        }
+    }
+}
+/// Ends a begun frame with no layers (the compositor keeps showing the last one).
+template <typename S> void EndFrameEmpty(S& s) {
+    if (!s.frameBegun || !s.session) { return; }
+    XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
+    end.displayTime = s.frameState.predictedDisplayTime;
+    end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    xrEndFrame(s.session, &end);
+    s.frameBegun = false, s.exported = false;
+}
+} // namespace
+
 void OpenXrVr::PollEvents() {
     State& s = *m_state;
     XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
@@ -621,6 +645,10 @@ void OpenXrVr::PollEvents() {
                 begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 s.running = xrBeginSession(s.session, &begin) == XR_SUCCESS;
             } else if (changed.state == XR_SESSION_STATE_STOPPING) {
+                // Balance this frame first: images acquired for it go back, and a begun frame is ended (no layers)
+                // before the session ends - else xrBeginFrame / xrEndFrame and acquire / release fall out of step.
+                ReleaseAcquired(s);
+                EndFrameEmpty(s);
                 xrEndSession(s.session), s.running = false, s.frameBegun = false;
             } else if (changed.state == XR_SESSION_STATE_EXITING) { // the user quit from the runtime's menu
                 lose = true, why = "the OpenXR runtime ended the session (exiting)";
@@ -631,7 +659,8 @@ void OpenXrVr::PollEvents() {
         event = {XR_TYPE_EVENT_DATA_BUFFER};
     }
     if (lose) { // release everything that belongs to the session now; the app sees Failed() + LastError and goes flat
-        if (s.running) { xrEndSession(s.session); }
+        ReleaseAcquired(s);
+        if (s.running) { EndFrameEmpty(s), xrEndSession(s.session); }
         s.running = false, s.frameBegun = false;
         StopGazeSampler(s);
         for (auto& h : s.handTrackers) {
@@ -658,20 +687,7 @@ void OpenXrVr::OnRenderThread(IRenderDevice& device) {
     if (!s.session && !CreateSession(device)) { return; }
     PollEvents();
     if (!s.running) { // the session stopped after BeforeRenderThread acquired this frame's images: hand them back (audit F-015)
-        for (auto& sc : s.insets) {
-            if (sc.acquired && sc.handle) {
-                XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-                xrReleaseSwapchainImage(sc.handle, &release);
-            }
-            sc.acquired = false;
-        }
-        for (auto& sc : s.swapchains) {
-            if (sc.acquired && sc.handle) {
-                XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-                xrReleaseSwapchainImage(sc.handle, &release);
-            }
-            sc.acquired = false;
-        }
+        ReleaseAcquired(s);
         return;
     }
     if (s.frameBegun) { SubmitFrame(device); }
@@ -714,11 +730,12 @@ void OpenXrVr::BeforeRenderThread(IRenderDevice& device) {
             if (!sc.handle) { ok = false; continue; }
             std::uint32_t index = 0;
             XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-            if (xrAcquireSwapchainImage(sc.handle, &acquire, &index) != XR_SUCCESS || index >= sc.vkImages.size()) { ok = false; continue; }
-            sc.acquired = true;
+            if (xrAcquireSwapchainImage(sc.handle, &acquire, &index) != XR_SUCCESS) { ok = false; continue; }
+            sc.acquired = true; // released in SubmitFrame (or on STOPPING) whatever happens below
+            if (index >= sc.vkImages.size()) { ok = false; continue; } // acquired, but not an image we know: no export
             XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
             wait.timeout = XR_INFINITE_DURATION;
-            xrWaitSwapchainImage(sc.handle, &wait);
+            if (xrWaitSwapchainImage(sc.handle, &wait) != XR_SUCCESS) { ok = false; continue; } // not ready: don't write it
             NativeImageTarget target;
             target.image = reinterpret_cast<std::uintptr_t>(sc.vkImages[index].image);
             target.width = std::uint32_t(sc.width), target.height = std::uint32_t(sc.height);
@@ -784,10 +801,10 @@ void OpenXrVr::SubmitFrame(IRenderDevice& device) {
             if (!source || !sc.handle) { return false; }
             std::uint32_t index = 0;
             XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-            if (xrAcquireSwapchainImage(sc.handle, &acquire, &index) != XR_SUCCESS || index >= sc.images.size()) { return false; } // audit F-014
+            if (xrAcquireSwapchainImage(sc.handle, &acquire, &index) != XR_SUCCESS) { return false; } // audit F-014
             XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
             wait.timeout = XR_INFINITE_DURATION;
-            if (xrWaitSwapchainImage(sc.handle, &wait) != XR_SUCCESS) {
+            if (index >= sc.images.size() || xrWaitSwapchainImage(sc.handle, &wait) != XR_SUCCESS) { // acquired: always hand it back
                 XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
                 xrReleaseSwapchainImage(sc.handle, &release);
                 return false;

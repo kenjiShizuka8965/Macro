@@ -33,8 +33,12 @@ Image FrameBuilder::Upload(std::string_view name, ImageDesc desc, std::span<cons
     n.kind = NodeKind::Upload;
     n.name = name;
     n.desc = desc;
-    n.pixels.assign(rgba.begin(), rgba.end());
-    n.pixels.resize(std::size_t(desc.width) * desc.height * 4, 0.0f);
+    // Past the image limit (16384) the frame is refused at EndFrame: don't allocate width x height x 4 floats here
+    // first (a huge descriptor threw std::bad_alloc at the call site instead of skipping the frame).
+    if (desc.width <= kMaxImageSide && desc.height <= kMaxImageSide) {
+        n.pixels.assign(rgba.begin(), rgba.end());
+        n.pixels.resize(std::size_t(desc.width) * desc.height * 4, 0.0f);
+    }
     return {Push(std::move(n)), desc};
 }
 

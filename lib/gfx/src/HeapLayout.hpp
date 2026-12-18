@@ -101,7 +101,15 @@ struct HeapState {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> freeSpace;
 };
 
+struct HeapFrame;
+/// The frame `frame` will not run (an allocation or submit failed after LayoutHeapFrame): what it marked resident
+/// is not, and the histories it marked valid (newlyValid: the backend's list) are not either.
+void AbandonHeapFrame(HeapState& state, const HeapFrame& frame, const std::vector<std::string>& newlyValid = {});
+
 struct HeapFrame {
+    /// Residency flags this layout set (textures, storage buffers, meshes now "on the GPU"): if the backend abandons
+    /// the frame before its uploads run, AbandonHeapFrame clears them so the next frame uploads again.
+    std::vector<bool*> madeResident;
     std::vector<std::uint32_t> slotOffset;    ///< per plan buffer slot (textures: their persistent offset)
     std::vector<std::uint8_t> nativeSlot;     ///< per plan buffer slot: a native texture (slotOffset = its index)
     std::vector<std::uint32_t> pendingOffset; ///< per step: HistoryStore needing a pending copy, else ~0u

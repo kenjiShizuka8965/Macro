@@ -409,7 +409,9 @@ pub fn build(b: *std.Build) void {
     gfx_tests.root_module.addIncludePath(b.path("vendor/vulkan")); // the Export test drives Vulkan directly
     for ([_]*std.Build.Step.Compile{ gfx, core }) |lib| gfx_tests.root_module.linkLibrary(lib);
     linkPlatformLibraries(ctx, gfx_tests.root_module);
-    test_step.dependOn(&b.addRunArtifact(gfx_tests).step);
+    const run_gfx_tests = b.addRunArtifact(gfx_tests);
+    test_step.dependOn(&run_gfx_tests.step);
+    b.step("gfx-test", "Run only the gfx (renderer) tests").dependOn(&run_gfx_tests.step);
 
     // ---------------------------------------------------------------- gfx demo: a CRT pipeline on the software backend
     const gfx_demo = b.addExecutable(.{ .name = "gfx_crt_demo", .root_module = newModule(ctx) });

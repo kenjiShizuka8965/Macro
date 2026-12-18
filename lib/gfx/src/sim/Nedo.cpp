@@ -551,7 +551,8 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
 
 void NedoNetworkReference(FrameBuilder& f, const NedoWeights& weights, std::span<const Vec3> gradient, std::span<const Vec3> lastGradient,
                           std::span<const Vec3> lastUpdate, Vec3 logScale, std::span<const std::pair<std::uint32_t, std::uint32_t>> edges,
-                          std::span<const std::uint32_t> pinned, StorageBuffer& updateOut, StorageBuffer& logScaleOut) {
+                          std::span<const std::uint32_t> pinned, StorageBuffer& updateOut, StorageBuffer& logScaleOut,
+                          NedoReferenceScratch& scratch, const std::string& name) {
     const std::uint32_t V = std::uint32_t(gradient.size());
     std::vector<std::vector<std::uint32_t>> nbr(V);
     for (auto [a, b] : edges) { nbr[a].push_back(b), nbr[b].push_back(a); }
@@ -569,23 +570,23 @@ void NedoNetworkReference(FrameBuilder& f, const NedoWeights& weights, std::span
         for (std::size_t i = 0; i < vs.size(); ++i) { out[i * 4] = U(vs[i].x), out[i * 4 + 1] = U(vs[i].y), out[i * 4 + 2] = U(vs[i].z); }
         return out;
     };
-    static std::vector<std::uint32_t> g, lg, lu, sc; // (valid until EndFrame)
+    std::vector<std::uint32_t> &g = scratch.gradient, &lg = scratch.lastGradient, &lu = scratch.lastUpdate, &sc = scratch.scalars; // (valid until EndFrame)
     g = vec4s(gradient), lg = vec4s(lastGradient), lu = vec4s(lastUpdate);
     sc.assign(kScalars, 0);
     sc[0] = U(logScale.x), sc[1] = U(logScale.y), sc[2] = U(logScale.z);
-    static std::vector<std::uint32_t> topoKeep;
+    std::vector<std::uint32_t>& topoKeep = scratch.topology;
     topoKeep = topo;
-    net.weights = f.Storage("nedo test.weights", kL.total, std::span(reinterpret_cast<const std::uint32_t*>(weights.data.data()), weights.data.size()), 1);
-    net.topology = f.Storage("nedo test.topology", std::uint32_t(topoKeep.size()), topoKeep, 1);
-    net.gradient = f.Storage("nedo test.gradient", V * 4, g, 1), net.lastGradient = f.Storage("nedo test.lg", V * 4, lg, 1), net.lastUpdate = f.Storage("nedo test.lu", V * 4, lu, 1);
-    net.scalars = f.Storage("nedo test.scalars", kScalars, sc, 1);
-    net.hidden = f.Storage("nedo test.hidden", V * kWidth), net.norm = f.Storage("nedo test.norm", V * kWidth), net.scratch = f.Storage("nedo test.scratch", V * kWidth);
-    net.wide = f.Storage("nedo test.wide", V * 4 * kWidth), net.direction = f.Storage("nedo test.direction", V * 4);
-    net.partial = f.Storage("nedo test.partial", ((V + kChunk - 1) / kChunk) * kWidth);
-    RunNetwork(f, "nedo test", net);
-    const StorageBuffer ub = f.Storage("nedo test.update", V * 4);
+    net.weights = f.Storage(name + ".weights", kL.total, std::span(reinterpret_cast<const std::uint32_t*>(weights.data.data()), weights.data.size()), 1);
+    net.topology = f.Storage(name + ".topology", std::uint32_t(topoKeep.size()), topoKeep, 1);
+    net.gradient = f.Storage(name + ".gradient", V * 4, g, 1), net.lastGradient = f.Storage(name + ".lg", V * 4, lg, 1), net.lastUpdate = f.Storage(name + ".lu", V * 4, lu, 1);
+    net.scalars = f.Storage(name + ".scalars", kScalars, sc, 1);
+    net.hidden = f.Storage(name + ".hidden", V * kWidth), net.norm = f.Storage(name + ".norm", V * kWidth), net.scratch = f.Storage(name + ".scratch", V * kWidth);
+    net.wide = f.Storage(name + ".wide", V * 4 * kWidth), net.direction = f.Storage(name + ".direction", V * 4);
+    net.partial = f.Storage(name + ".partial", ((V + kChunk - 1) / kChunk) * kWidth);
+    RunNetwork(f, name, net);
+    const StorageBuffer ub = f.Storage(name + ".update", V * 4);
     const StorageBuffer b[] = {net.direction, net.scalars, ub};
-    f.Compute("nedo test.update", V, 1, {}, b, [&](KernelContext& k) {
+    f.Compute(name + ".update", V, 1, {}, b, [&](KernelContext& k) {
         const Expr v = k.ThreadId().x();
         return k.Store(2, IMul(v, Bits(4)), Exp(k.Load(1, Bits(kRawLog))) * Xyz(k.Load(0, IMul(v, Bits(4)))));
     });

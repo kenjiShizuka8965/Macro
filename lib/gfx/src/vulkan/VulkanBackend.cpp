@@ -224,6 +224,8 @@ private:
 
     // ---- resources ----
     std::uint32_t MemoryType(std::uint32_t bits, VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred) const;
+    bool CreateStaging(const ImageDesc& d, StagingImage& out);
+    void AbandonSubmit(FrameSlot& slot, bool acquired);
     bool CreateBuffer(GpuBuffer& b, VkDeviceSize size, VkBufferUsageFlags usage, bool hostVisible);
     void DestroyBuffer(GpuBuffer& b);
     bool CreateTarget(VkImageCreateInfo info, VkImageAspectFlags aspect, Target& t);
@@ -1061,6 +1063,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     const std::uint64_t heapBytes = layout.heapBytes;
     const VkDeviceSize readBytes = layout.readBytes;
     auto& histories = m_heapState.histories;
+    std::vector<std::string> newlyValid; // histories this frame makes valid (undone if its submit fails)
 
     // 2. Buffers: grow the heap (keeping history images), this slot's upload and readback buffers.
     GpuBuffer oldHeap{};
@@ -1068,6 +1071,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     if (m_heap.size < heapBytes) {
         if (heapBytes > m_props.limits.maxStorageBufferRange) {
             LogPrintf(LogLevel::Warning, "[vulkan] frame needs %llu bytes of heap, the device allows %u\n", (unsigned long long)heapBytes, m_props.limits.maxStorageBufferRange);
+            AbandonHeapFrame(m_heapState, layout);
             return;
         }
         FinishAll(); // the descriptor set is rewritten below: no frame may still be using it
@@ -1078,6 +1082,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         if (!CreateBuffer(m_heap, size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, false)) {
             LogPrintf(LogLevel::Warning, "[vulkan] out of GPU memory for a %llu-byte heap: frame skipped\n", (unsigned long long)size); // audit F-003
             m_heap = oldHeap;
+            AbandonHeapFrame(m_heapState, layout);
             return;
         }
         VkDescriptorBufferInfo bufferInfo{m_heap.buffer, 0, VK_WHOLE_SIZE};
@@ -1097,6 +1102,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         if (!CreateBuffer(slot.upload, uploadBytes + spare, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true)) {
             LogPrintf(LogLevel::Warning, "[vulkan] cannot allocate the upload buffer: frame skipped\n");
             if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
+            AbandonHeapFrame(m_heapState, layout);
             return;
         }
     }
@@ -1109,6 +1115,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         if (!CreateNative(b.texture, b.desc)) {
             LogPrintf(LogLevel::Warning, "[vulkan] cannot allocate a %ux%u texture: frame skipped\n", b.desc.width, b.desc.height);
             if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
+            AbandonHeapFrame(m_heapState, layout);
             return;
         }
         WriteNativeDescriptor(b.texture, m_native[b.texture].t.view);
@@ -1118,6 +1125,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         if (!CreateBuffer(slot.readback, std::max<VkDeviceSize>(readBytes, 16), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) {
             LogPrintf(LogLevel::Warning, "[vulkan] cannot allocate the readback buffer: frame skipped\n");
             if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
+            AbandonHeapFrame(m_heapState, layout);
             return;
         }
     }
@@ -1129,6 +1137,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         if (!RasterTarget(s.desc).view || (node.mesh && !DepthTarget(node.depthName, s.desc.width, s.desc.height).view)) {
             LogPrintf(LogLevel::Warning, "[vulkan] cannot allocate a %ux%u render target: frame skipped\n", s.desc.width, s.desc.height);
             if (oldHeap.buffer) { DestroyBuffer(oldHeap); }
+            AbandonHeapFrame(m_heapState, layout);
             return;
         }
     }
@@ -1137,10 +1146,12 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     }));
     if (m_timestamps && slot.queryCount < 2 * timedSteps) {
         if (slot.queries) { m_api.vkDestroyQueryPool(m_device, slot.queries, nullptr); }
+        slot.queries = VK_NULL_HANDLE, slot.queryCount = 0; // (no destroyed handle left behind if creation fails)
         VkQueryPoolCreateInfo q{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         q.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        q.queryCount = slot.queryCount = std::max(64u, 2 * timedSteps);
-        m_api.vkCreateQueryPool(m_device, &q, nullptr, &slot.queries);
+        q.queryCount = std::max(64u, 2 * timedSteps);
+        if (m_api.vkCreateQueryPool(m_device, &q, nullptr, &slot.queries) == VK_SUCCESS) { slot.queryCount = q.queryCount; }
+        else { slot.queries = VK_NULL_HANDLE; } // this frame goes untimed
     }
     // The swapchain image comes last: acquiring can wait for the display (VSync), so everything above runs first.
     const bool presents = std::any_of(plan.steps.begin(), plan.steps.end(), [](const Step& s) { return s.kind == StepKind::Present; });
@@ -1211,6 +1222,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                 } else {
                     Copy(m_heap.buffer, heapAt(slotOffset[s.inputs[0]]), m_heap.buffer, heapAt(histories[s.history].offset), bytes);
                 }
+                if (!histories[s.history].valid) { newlyValid.push_back(s.history); }
                 histories[s.history].valid = true;
                 break;
             }
@@ -1387,6 +1399,8 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         // Nothing will signal the fence: don't wait for it. A lost device stays lost (no more frames, no hang).
         LogPrintf(LogLevel::Warning, "[vulkan] submit failed (%d)%s\n", int(r), r == VK_ERROR_DEVICE_LOST ? ": the GPU was lost, rendering stops" : "");
         if (r == VK_ERROR_DEVICE_LOST) { m_deviceLost = true; }
+        AbandonSubmit(slot, imageIndex != ~0u);
+        AbandonHeapFrame(m_heapState, layout, newlyValid);
         return;
     }
     slot.inFlight = true, slot.submitted = t0, slot.queriesUsed = query, slot.timedNames = std::move(timedNames);
@@ -1521,6 +1535,27 @@ void VulkanBackend::Finish(FrameSlot& slot) {
         UnpackPixels(l.desc.format, reinterpret_cast<const std::uint32_t*>(static_cast<const char*>(slot.readback.mapped) + l.offset),
                std::size_t(l.desc.width) * l.desc.height, img.rgba.data());
         l.done(std::move(img));
+    }
+}
+
+/// A frame whose submit failed: nothing will signal its fence or wait its acquire semaphore. Keep the slot reusable -
+/// pending ReadbackLater callbacks get zero images (callers always hear back), retired buffers are freed once older
+/// frames are done, a signalled-but-unwaited acquire semaphore is replaced, and the swapchain (which still holds the
+/// acquired image) is rebuilt before the next present.
+void VulkanBackend::AbandonSubmit(FrameSlot& slot, bool acquired) {
+    FinishAll();
+    for (GpuBuffer& b : slot.retired) { DestroyBuffer(b); }
+    slot.retired.clear();
+    slot.queriesUsed = 0, slot.timedNames.clear();
+    std::vector<FrameSlot::Later> later = std::move(slot.later);
+    slot.later.clear();
+    for (FrameSlot::Later& l : later) { l.done(ImageData{l.desc, std::vector<float>(std::size_t(l.desc.width) * l.desc.height * 4)}); }
+    if (acquired && !m_deviceLost) {
+        m_api.vkDestroySemaphore(m_device, slot.acquired, nullptr);
+        slot.acquired = VK_NULL_HANDLE;
+        VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        if (m_api.vkCreateSemaphore(m_device, &si, nullptr, &slot.acquired) != VK_SUCCESS) { m_deviceLost = true; }
+        m_swapchainDirty = true;
     }
 }
 
@@ -1717,6 +1752,38 @@ std::uint32_t VulkanBackend::AcquireImage(FrameSlot& slot) {
     return ~0u;
 }
 
+/// A staging image of `d`'s size and format (device local, transfer source and destination). Every call is checked:
+/// on any failure nothing is kept (out stays empty) and false comes back, so callers skip instead of recording
+/// commands on a null image and a later frame retries.
+bool VulkanBackend::CreateStaging(const ImageDesc& d, StagingImage& out) {
+    out = {};
+    if (d.width == 0 || d.height == 0) { return false; }
+    StagingImage st;
+    st.desc = d;
+    VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.imageType = VK_IMAGE_TYPE_2D, info.format = ToVk(d.format), info.extent = {d.width, d.height, 1};
+    info.mipLevels = 1, info.arrayLayers = 1, info.samples = VK_SAMPLE_COUNT_1_BIT, info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if (m_api.vkCreateImage(m_device, &info, nullptr, &st.image) != VK_SUCCESS) { return false; }
+    VkMemoryRequirements req{};
+    m_api.vkGetImageMemoryRequirements(m_device, st.image, &req);
+    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    alloc.allocationSize = req.size, alloc.memoryTypeIndex = MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+    if (alloc.memoryTypeIndex == ~0u || m_api.vkAllocateMemory(m_device, &alloc, nullptr, &st.memory) != VK_SUCCESS) {
+        m_api.vkDestroyImage(m_device, st.image, nullptr);
+        return false;
+    }
+    if (m_api.vkBindImageMemory(m_device, st.image, st.memory, 0) != VK_SUCCESS) {
+        m_api.vkDestroyImage(m_device, st.image, nullptr), m_api.vkFreeMemory(m_device, st.memory, nullptr);
+        return false;
+    }
+    VkFormatProperties props{};
+    m_api.vkGetPhysicalDeviceFormatProperties(m_physical, info.format, &props);
+    st.filter = (props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    out = st;
+    return true;
+}
+
 void VulkanBackend::RecordBlitToWindow(const ImageDesc& d, std::uint32_t heapOffsetWords, std::uint32_t imageIndex, VkImage fromTarget) {
     // Heap image -> staging image (its own format) -> blit into the swapchain image. The blit converts the format,
     // scales to fit (keeping the aspect ratio, black bars around), flips row 0 to the top and encodes sRGB.
@@ -1728,30 +1795,13 @@ void VulkanBackend::RecordBlitToWindow(const ImageDesc& d, std::uint32_t heapOff
             m_api.vkFreeMemory(m_device, m_staging.memory, nullptr);
         }
         m_staging = {};
-        m_staging.desc = d;
-        VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-        info.imageType = VK_IMAGE_TYPE_2D;
-        info.format = ToVk(d.format);
-        info.extent = {d.width, d.height, 1};
-        info.mipLevels = 1;
-        info.arrayLayers = 1;
-        info.samples = VK_SAMPLE_COUNT_1_BIT;
-        info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        m_api.vkCreateImage(m_device, &info, nullptr, &m_staging.image);
-        VkMemoryRequirements req{};
-        m_api.vkGetImageMemoryRequirements(m_device, m_staging.image, &req);
-        VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        alloc.allocationSize = req.size;
-        alloc.memoryTypeIndex = MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-        m_api.vkAllocateMemory(m_device, &alloc, nullptr, &m_staging.memory);
-        m_api.vkBindImageMemory(m_device, m_staging.image, m_staging.memory, 0);
-        VkFormatProperties props{};
-        m_api.vkGetPhysicalDeviceFormatProperties(m_physical, info.format, &props);
-        m_staging.filter = (props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+        if (!CreateStaging(d, m_staging)) { // no image: the window shows black this frame and the next frame retries
+            LogPrintf(LogLevel::Warning, "[vulkan] could not allocate the %ux%u present staging image\n", d.width, d.height);
+        }
     }
     const VkImage swap = m_swapImages[imageIndex];
-    if (!fromTarget) {
+    const bool haveSource = fromTarget || m_staging.image;
+    if (!fromTarget && m_staging.image) {
     ImageBarrier(m_staging.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0,
                  VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     VkBufferImageCopy region{};
@@ -1776,6 +1826,11 @@ void VulkanBackend::RecordBlitToWindow(const ImageDesc& d, std::uint32_t heapOff
     m_api.vkCmdClearColorImage(m_cmd, swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     ImageBarrier(swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                  VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    if (!haveSource || d.width == 0 || d.height == 0) { // nothing to show: black, still handed to the presentation engine
+        ImageBarrier(swap, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                     VK_PIPELINE_STAGE_2_NONE, 0);
+        return;
+    }
     const double scale = std::min(double(m_swapExtent.width) / d.width, double(m_swapExtent.height) / d.height);
     const std::int32_t w = std::max(1, std::int32_t(d.width * scale + 0.5)), h = std::max(1, std::int32_t(d.height * scale + 0.5));
     const std::int32_t x0 = (std::int32_t(m_swapExtent.width) - w) / 2, y0 = (std::int32_t(m_swapExtent.height) - h) / 2;
@@ -1798,24 +1853,13 @@ void VulkanBackend::RecordExport(const ImageDesc& d, std::uint32_t heapOffsetWor
     // replaced here would be freed while this frame's command buffer still copies through it (a lost device on AMD).
     auto found = std::find_if(m_exportStagings.begin(), m_exportStagings.end(), [&](const StagingImage& x) { return x.desc == d; });
     if (found == m_exportStagings.end()) {
-        m_exportStagings.push_back({});
+        StagingImage made;
+        if (!CreateStaging(d, made)) { // skipped this frame (the target keeps its last image); a later frame retries
+            LogPrintf(LogLevel::Warning, "[vulkan] could not allocate a %ux%u export staging image\n", d.width, d.height);
+            return;
+        }
+        m_exportStagings.push_back(made);
         found = m_exportStagings.end() - 1;
-        StagingImage& m_exportStaging = *found;
-        m_exportStaging.desc = d;
-        VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-        info.imageType = VK_IMAGE_TYPE_2D, info.format = ToVk(d.format), info.extent = {d.width, d.height, 1};
-        info.mipLevels = 1, info.arrayLayers = 1, info.samples = VK_SAMPLE_COUNT_1_BIT, info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        m_api.vkCreateImage(m_device, &info, nullptr, &m_exportStaging.image);
-        VkMemoryRequirements req{};
-        m_api.vkGetImageMemoryRequirements(m_device, m_exportStaging.image, &req);
-        VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        alloc.allocationSize = req.size, alloc.memoryTypeIndex = MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-        m_api.vkAllocateMemory(m_device, &alloc, nullptr, &m_exportStaging.memory);
-        m_api.vkBindImageMemory(m_device, m_exportStaging.image, m_exportStaging.memory, 0);
-        VkFormatProperties props{};
-        m_api.vkGetPhysicalDeviceFormatProperties(m_physical, info.format, &props);
-        m_exportStaging.filter = (props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     }
     StagingImage& m_exportStaging = *found;
     ImageBarrier(m_exportStaging.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0,

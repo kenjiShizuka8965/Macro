@@ -69,10 +69,18 @@ struct NedoState {
 StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& state, const XpbdBody& body, const NedoSettings& settings, const NedoWeights& weights,
                            float dt, std::span<const std::pair<std::uint32_t, Vec3>> pins, std::span<const XpbdCollider> colliders);
 
+/// The words NedoNetworkReference uploads: FrameBuilder::Storage keeps only a view until EndFrame, so the caller owns
+/// them (one per call when several calls share a frame).
+struct NedoReferenceScratch {
+    std::vector<std::uint32_t> gradient, lastGradient, lastUpdate, scalars, topology;
+};
+
 /// Test hook: one network evaluation on given inputs (per vertex: gradient, last gradient, last update; the
 /// global log step scale; an edge list; pinned vertices). Returns the update (3 floats per vertex) and the new log scale.
+/// `name` prefixes its storage buffers: calls in one frame need different names.
 void NedoNetworkReference(FrameBuilder& f, const NedoWeights& weights, std::span<const Vec3> gradient, std::span<const Vec3> lastGradient,
                           std::span<const Vec3> lastUpdate, Vec3 logScale, std::span<const std::pair<std::uint32_t, std::uint32_t>> edges,
-                          std::span<const std::uint32_t> pinned, StorageBuffer& updateOut, StorageBuffer& logScaleOut);
+                          std::span<const std::uint32_t> pinned, StorageBuffer& updateOut, StorageBuffer& logScaleOut,
+                          NedoReferenceScratch& scratch, const std::string& name = "nedo test");
 
 } // namespace macro::gfx

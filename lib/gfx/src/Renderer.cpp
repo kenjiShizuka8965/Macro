@@ -118,7 +118,12 @@ FrameStats Renderer::EndFrame() {
     FrameStats stats;
     // Images up to 16384 x 16384: the heap layout counts words in 32 bits (16384^2 x 4 words fits); a bigger image
     // would wrap the layout and make the GPU write past its heap - refuse the frame instead (audit F-007).
+    std::uint64_t totalWords = 0; // every image and buffer of the frame, 64-bit (the heap layout counts in 32 bits)
     for (const FrameNode& n : m->frame.Nodes()) {
+        if (n.kind == NodeKind::Storage) { totalWords += n.desc.width; }
+        else if (n.kind == NodeKind::Upload || n.kind == NodeKind::Texture || n.kind == NodeKind::Kernel || n.kind == NodeKind::Raster || n.kind == NodeKind::HistoryLoad) {
+            totalWords += std::uint64_t(n.desc.width) * n.desc.height * 4; // (Compute's desc is its grid; Readback / Present repeat their input)
+        }
         // SRGBA8 is a texture format: only Texture / Upload nodes make it, and only programs (which decode it) read it.
         bool srgbBad = n.kind != NodeKind::Texture && n.kind != NodeKind::Upload && n.desc.format == Format::SRGBA8;
         if (n.kind == NodeKind::Raster && !n.program) { // the fixed-function raster samples without decoding
@@ -161,12 +166,26 @@ FrameStats Renderer::EndFrame() {
         }
         // Storage buffers: up to 2^30 words (word indices stay 32-bit with room); compute grids: what every Vulkan
         // device dispatches (65535 groups of 8 per dimension). Images: 16384.
-        const std::uint32_t limit = n.kind == NodeKind::Storage ? (1u << 30) : n.kind == NodeKind::Compute ? 65535u * 8u : 16384u;
+        const std::uint32_t limit = n.kind == NodeKind::Storage ? (1u << 30) : n.kind == NodeKind::Compute ? 65535u * 8u : kMaxImageSide;
+        // Images need both sides: a zero-size one divides by zero in every Present path (scale to fit the window).
+        const bool image = n.kind == NodeKind::Upload || n.kind == NodeKind::Texture || n.kind == NodeKind::Kernel || n.kind == NodeKind::Raster;
+        if (image && (n.desc.width == 0 || n.desc.height == 0)) {
+            LogPrintf(LogLevel::Warning, "[gfx] frame skipped: '%s' is %u x %u (an image needs both sides)\n", n.name.c_str(), n.desc.width, n.desc.height);
+            stats.skipped = true;
+            return stats;
+        }
         if (n.desc.width > limit || n.desc.height > limit) {
             LogPrintf(LogLevel::Warning, "[gfx] frame skipped: '%s' is %u x %u, more than %u\n", n.name.c_str(), n.desc.width, n.desc.height, limit);
             stats.skipped = true;
             return stats;
         }
+    }
+    // Heap offsets, command fields and byte counts are 32-bit (WebGPU's command ABI counts bytes): a frame past 2^30
+    // words (4 GiB) would wrap them - several maximum-size images, or a 16384^2 RGBA32F readback (audit F-032/033).
+    if (totalWords > (std::uint64_t(1) << 30)) {
+        LogPrintf(LogLevel::Warning, "[gfx] frame skipped: %.1f GiB of images and buffers (the heap holds at most 4 GiB)\n", double(totalWords) * 4 / double(1u << 30));
+        stats.skipped = true;
+        return stats;
     }
     const auto t0 = std::chrono::steady_clock::now();
     const std::uint64_t shape = FrameShape(m->frame);

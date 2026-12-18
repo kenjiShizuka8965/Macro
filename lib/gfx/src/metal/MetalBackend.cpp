@@ -224,18 +224,41 @@ private:
         const bool toWindow = m_layer != nullptr;
         const HeapFrame layout = LayoutHeapFrame(plan, frame, m_heapState, !toWindow);
         out.texturesUploaded = layout.texturesUploaded;
-        if (!GrowHeap(layout.heapBytes)) { return; }
+        if (!GrowHeap(layout.heapBytes)) { AbandonHeapFrame(m_heapState, layout); return; }
 
         // This slot's staging (frame data) and readback buffers; its previous frame has finished.
         const NSUInteger uploadBytes = NSUInteger(UploadWords(layout)) * 4;
-        Ensure(slot.upload, slot.uploadBytes, std::max<NSUInteger>(uploadBytes, 16), kResourceShared | kResourceWriteCombined);
+        if (!Ensure(slot.upload, slot.uploadBytes, std::max<NSUInteger>(uploadBytes, 16), kResourceShared | kResourceWriteCombined)) {
+            LogPrintf(LogLevel::Warning, "[metal] cannot allocate %lu bytes of upload buffer: frame skipped\n", (unsigned long)uploadBytes);
+            AbandonHeapFrame(m_heapState, layout);
+            return;
+        }
         std::vector<HeapCopy> uploadCopies, textureCopies;
         if (uploadBytes) { WriteUploads(layout, static_cast<std::uint32_t*>(Send<void*>(slot.upload, "contents")), uploadCopies, &textureCopies); }
         for (const HeapBulk& b : layout.bulk) { // native textures new or resized
             if (b.texture == ~0u || (b.texture < m_native.size() && m_native[b.texture].texture && m_native[b.texture].desc == b.desc)) { continue; }
-            if (!CreateNative(b.texture, b.desc)) { LogPrintf(LogLevel::Warning, "[metal] cannot allocate a %ux%u texture: frame skipped\n", b.desc.width, b.desc.height); return; }
+            if (!CreateNative(b.texture, b.desc)) { LogPrintf(LogLevel::Warning, "[metal] cannot allocate a %ux%u texture: frame skipped\n", b.desc.width, b.desc.height); AbandonHeapFrame(m_heapState, layout); return; }
         }
-        Ensure(slot.readback, slot.readbackBytes, std::max<NSUInteger>(NSUInteger(layout.readBytes), 16), kResourceShared);
+        if (!Ensure(slot.readback, slot.readbackBytes, std::max<NSUInteger>(NSUInteger(layout.readBytes), 16), kResourceShared)) {
+            LogPrintf(LogLevel::Warning, "[metal] cannot allocate %llu bytes of readback buffer: frame skipped\n", (unsigned long long)layout.readBytes);
+            AbandonHeapFrame(m_heapState, layout);
+            return;
+        }
+        // Render targets and depth buffers before anything is recorded: a missing one skips the frame here (nothing
+        // half-encoded), instead of a render pass on a nil attachment.
+        for (const Step& s : plan.steps) {
+            if (s.kind != StepKind::Raster) { continue; }
+            const FrameNode& node = nodes[s.node];
+            std::uint32_t targetFormat = FormatCode(s.desc.format);
+            if (targetFormat == 3 && node.blend != Blend::Opaque) { targetFormat = 2; }
+            bool ok = Target(s.desc.width, s.desc.height, targetFormat) != nullptr;
+            if (node.mesh) { ok = ok && DepthTarget(node.depthName + "," + std::to_string(s.desc.width) + "," + std::to_string(s.desc.height), s.desc.width, s.desc.height) != nullptr; }
+            if (!ok) {
+                LogPrintf(LogLevel::Warning, "[metal] cannot allocate a %ux%u render target for '%s': frame skipped\n", s.desc.width, s.desc.height, node.name.c_str());
+                AbandonHeapFrame(m_heapState, layout);
+            return;
+            }
+        }
 
         id cb = Send(Send(m_queue, "commandBuffer"), "retain");
         std::string passName = "upload frame data"; // the step the next pass belongs to (GPU timestamps)
@@ -356,7 +379,7 @@ private:
                         // Depth buffers by name and size (unnamed: not kept); a named one is loaded unless the pass clears it.
                         const std::string depthKey = node.depthName + "," + std::to_string(s.desc.width) + "," + std::to_string(s.desc.height);
                         const bool loadDepth = !node.clearDepth && !node.depthName.empty() && m_depthInitialised.contains(depthKey);
-                        if (!node.depthName.empty()) { m_depthInitialised.insert(depthKey); }
+                        if (!node.depthName.empty() && DepthTarget(depthKey, s.desc.width, s.desc.height)) { m_depthInitialised.insert(depthKey); } // (exists: checked before recording)
                         id e = continues ? openPass : nullptr;
                         if (!e) {
                             id pass = SendClass("MTLRenderPassDescriptor", "renderPassDescriptor");
@@ -670,6 +693,10 @@ private:
         FinishAll(); // nothing may still use the old heap
         const std::uint64_t size = std::min<std::uint64_t>(m_maxHeapBytes, std::max<std::uint64_t>(needed + needed / 2, 1u << 20)) & ~std::uint64_t(3);
         id heap = Send<id, NSUInteger, NSUInteger>(m_device, "newBufferWithLength:options:", NSUInteger(size), kResourcePrivate);
+        if (!heap) { // keep the old heap (and what it holds); this frame is skipped
+            LogPrintf(LogLevel::Warning, "[metal] cannot allocate a %llu-byte heap: frame skipped\n", (unsigned long long)size);
+            return false;
+        }
         const std::uint64_t keep = std::min<std::uint64_t>(m_heapBytes, std::uint64_t(m_heapState.persistentEnd) * 4);
         if (m_heap && keep > 0) { // histories and textures live at the start: carry them over
             id cb = Send(m_queue, "commandBuffer");
@@ -684,12 +711,15 @@ private:
         return true;
     }
 
-    void Ensure(id& buffer, NSUInteger& bytes, NSUInteger needed, NSUInteger options) {
+    /// false: no buffer (out of memory) - bytes is 0 so the next frame tries again; the caller skips its frame.
+    bool Ensure(id& buffer, NSUInteger& bytes, NSUInteger needed, NSUInteger options) {
         // Room to spare when growing; a big one-off (a scene's textures) is not kept: shrunk when 4x too big.
-        if (buffer && bytes >= needed && !(bytes > (NSUInteger(16) << 20) && bytes > needed * 4)) { return; }
+        if (buffer && bytes >= needed && !(bytes > (NSUInteger(16) << 20) && bytes > needed * 4)) { return true; }
         Release(buffer);
         bytes = needed + (needed > (NSUInteger(64) << 20) ? 0 : needed / 2);
         buffer = Send<id, NSUInteger, NSUInteger>(m_device, "newBufferWithLength:options:", bytes, options);
+        if (!buffer) { bytes = 0; }
+        return buffer != nullptr;
     }
 
     id Target(std::uint32_t w, std::uint32_t h, std::uint32_t format) {

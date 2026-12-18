@@ -260,15 +260,21 @@ const MacroWebGpu = (() => {
                 rp.draw(3);
               }
               if (vertices >= 3) {
+                // a scissor clamped to nothing draws nothing (WebGPU rejects a zero-extent scissor rect)
+                let visible = true;
                 if (sx1 > sx0) {
                   const x0 = Math.min(Math.max(sx0, 0), w), y0 = Math.min(Math.max(sy0, 0), h);
-                  rp.setScissorRect(x0, y0, Math.max(Math.min(sx1, w) - x0, 0), Math.max(Math.min(sy1, h) - y0, 0));
+                  const sw = Math.max(Math.min(sx1, w) - x0, 0), sh = Math.max(Math.min(sy1, h) - y0, 0);
+                  visible = sw > 0 && sh > 0;
+                  if (visible) rp.setScissorRect(x0, y0, sw, sh);
                 } else {
                   rp.setScissorRect(0, 0, w, h);
                 }
-                rp.setPipeline(pipelines[pipe]);
-                rp.setBindGroup(0, heapGroupRO, [root * 256]);
-                rp.draw(vertices);
+                if (visible) {
+                  rp.setPipeline(pipelines[pipe]);
+                  rp.setBindGroup(0, heapGroupRO, [root * 256]);
+                  rp.draw(vertices);
+                }
               }
               if (flags & 2) { rasterPass = rp; i += 17; break; } // the next RASTER continues in this pass
               rasterPass = null;

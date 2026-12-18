@@ -94,6 +94,7 @@ public:
             if (layout.heapBytes > m_maxHeapBytes) {
                 LogPrintf(LogLevel::Warning, "[webgpu] frame needs %llu bytes of heap, the device allows %llu\n", (unsigned long long)layout.heapBytes,
                              (unsigned long long)m_maxHeapBytes);
+                AbandonHeapFrame(m_heap, layout);
                 return;
             }
             const std::uint64_t size = std::min<std::uint64_t>(m_maxHeapBytes, std::max<std::uint64_t>(layout.heapBytes + layout.heapBytes / 2, 1u << 20));

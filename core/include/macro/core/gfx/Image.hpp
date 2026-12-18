@@ -9,6 +9,9 @@ namespace macro::gfx {
 /// when sampled - a quarter of the memory of linear RGBA16F with no banding in the darks. Pixels are given linear.
 enum class Format : std::uint8_t { RGBA8, RGBA16F, RGBA32F, SRGBA8 };
 
+/// The largest image side the renderer takes (its heap layout counts words in 32 bits: 16384^2 x 4 words fits).
+inline constexpr std::uint32_t kMaxImageSide = 16384;
+
 struct ImageDesc {
     std::uint32_t width = 0, height = 0;
     Format format = Format::RGBA16F;

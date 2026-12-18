@@ -1781,7 +1781,8 @@ void TestNedo() {
         Renderer r(nullptr, CompileOptions{}, backend);
         FrameBuilder& f = r.BeginFrame();
         StorageBuffer update, scalars;
-        NedoNetworkReference(f, weights, g, lg, lu, {kNedoLogScale[0], kNedoLogScale[1], kNedoLogScale[2]}, edges, pinned, update, scalars);
+        NedoReferenceScratch scratch;
+        NedoNetworkReference(f, weights, g, lg, lu, {kNedoLogScale[0], kNedoLogScale[1], kNedoLogScale[2]}, edges, pinned, update, scalars, scratch);
         const StorageBuffer list[] = {update, scalars};
         const Image dump = f.Kernel("dump", {}, list, {std::uint32_t(V) + 3, 1, Format::RGBA32F}, [&](KernelContext& k) {
             const Expr i = ToInt(k.Pixel().x() - 0.5f);
@@ -3298,7 +3299,55 @@ void TestGfxStdlib() {
     CHECK(worst[6] < 1e-4f);
 }
 
+/// Regressions from the renderer logic scan (18 Dec): changed scissors are drawn, oversized and zero-size images skip
+/// the frame without throwing, a zero CRT glow radius stays finite.
+void TestLogicScanFixes() {
+    const QuadInstances q = MakeQuadInstances(40, 96.0f, 64.0f);
+    {   // a frame that differs only in its scissor is not skipped as unchanged
+        Renderer r(nullptr, CompileOptions{.debug = 0}, Backend::Software);
+        auto frame = [&](int x0, int x1) {
+            FrameBuilder& f = r.BeginFrame();
+            f.SetScissor(x0, 0, x1, 64);
+            const Image img = f.Raster("quads", Desc(96, 64, Format::RGBA16F), q.expanded, 2, {}, QuadFragment, Blend::Alpha, {}, {0.1f, 0.1f, 0.1f, 1.0f});
+            f.ClearScissor();
+            f.Present(img);
+            return r.EndFrame();
+        };
+        frame(0, 48);
+        const ImageData left = r.Presented();
+        const FrameStats moved = frame(48, 96);
+        CHECK(!moved.skipped && MaxDiff(left, r.Presented()) > 1e-3f);
+    }
+    {   // past the size limit: the frame is skipped, nothing is allocated or thrown at the call site
+        Renderer r(nullptr, CompileOptions{.debug = 0}, Backend::Software);
+        bool threw = false;
+        FrameStats s;
+        try {
+            FrameBuilder& f = r.BeginFrame();
+            f.Present(f.Upload("huge", {100000, 100000, Format::RGBA16F}, {}));
+            s = r.EndFrame();
+        } catch (...) { threw = true; }
+        CHECK(!threw && s.skipped);
+        FrameBuilder& f = r.BeginFrame(); // zero-size: skipped too (it divided by zero when presented)
+        f.Present(f.Upload("empty", {0, 0, Format::RGBA16F}, {}));
+        CHECK(r.EndFrame().skipped);
+    }
+    {   // CRT glow radius 0: finite pixels
+        Renderer r(nullptr, CompileOptions{.debug = 0}, Backend::Software);
+        FrameBuilder& f = r.BeginFrame();
+        CrtSettings cs;
+        cs.glow = 0.1f, cs.glowRadius = 0.0f;
+        const Image tube = Crt(f, f.Upload("sig", {40, 30, Format::RGBA16F}, Pattern(40, 30)), {120, 90, Format::RGBA16F}, cs, 0.0f);
+        const ReadbackId id = f.Readback(tube);
+        f.Present(tube);
+        r.EndFrame();
+        const ImageData* img = r.Read(id);
+        CHECK(img && std::all_of(img->rgba.begin(), img->rgba.end(), [](float v) { return std::isfinite(v); }));
+    }
+}
+
 int main() {
+    TestLogicScanFixes();
     TestGfxStdlib();
     TestLoopWhile();
     TestAntialias();

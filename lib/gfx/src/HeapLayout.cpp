@@ -244,6 +244,13 @@ bool RasterChainsToNext(const Plan& plan, const FrameBuilder& frame, std::size_t
     return std::find(n.inputs.begin(), n.inputs.end() - 1, s.output) == n.inputs.end() - 1;
 }
 
+void AbandonHeapFrame(HeapState& state, const HeapFrame& frame, const std::vector<std::string>& newlyValid) {
+    for (bool* loaded : frame.madeResident) { *loaded = false; } // (map nodes: stable until erased, and nothing is erased in between)
+    for (const std::string& name : newlyValid) {
+        if (auto it = state.histories.find(name); it != state.histories.end()) { it->second.valid = false; }
+    }
+}
+
 HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState& state, bool presentReadsBack) {
     const auto& nodes = frame.Nodes();
     const auto& uniforms = frame.Uniforms();
@@ -353,7 +360,7 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
         } else if (s.kind == StepKind::Texture) {
             HeapTexture& t = *textureOfStep[i];
             if (t.loaded && t.version == node.version) { continue; } // already on the GPU: nothing crosses
-            t.loaded = true, t.version = node.version;
+            t.loaded = true, t.version = node.version, h.madeResident.push_back(&t.loaded);
             ++h.texturesUploaded;
             if (t.native) { // level 0 as stored words (8-bit formats only); the backend makes the mipmaps
                 const std::uint32_t* words = node.texturePacked.data();
@@ -396,7 +403,7 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
             const std::uint32_t at = stage(b.words); // zeros unless data is given
             std::memcpy(h.staged.data() + at, node.storageData.data(), std::min<std::size_t>(node.storageData.size(), b.words) * 4);
             h.uploads.push_back({cursor + at, b.offset, b.words});
-            b.loaded = true, b.version = node.version;
+            b.loaded = true, b.version = node.version, h.madeResident.push_back(&b.loaded);
         } else if (s.kind == StepKind::Kernel || s.kind == StepKind::Compute) {
             const std::vector<std::uint32_t> table = s.uniformTableReady ? s.uniformTable : KernelUniformTable(s.kernel);
             const std::uint32_t at = stage(4 + 4 * s.inputs.size() + 4 * table.size());
@@ -465,7 +472,7 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
                                 expand(d, 0, std::uint32_t(d.indices.size()), h.staged.data() + at);
                                 h.uploads.push_back({cursor + at, m.offset, m.words});
                             }
-                            m.loaded = true, m.version = d.version;
+                            m.loaded = true, m.version = d.version, h.madeResident.push_back(&m.loaded);
                             w = h.staged.data() + start + (std::size_t(next) * vf - cursor - start); // staged may have moved
                         }
                         h.meshFirst[i].push_back(m.offset / vf + (indexed ? 0u : d.firstVertex));
