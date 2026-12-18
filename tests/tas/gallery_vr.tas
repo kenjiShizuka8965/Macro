@@ -1,0 +1,10 @@
+# Gallery (CI screenshots, results/<machine>/gallery.html): the VR lab's stations in the desktop simulator, then
+# foveated rendering layered and inset only (key 1 cycles the mode).
+# ci: vr_lab --vr-sim --renderer gfx
+# ci: vr_lab --vr-sim --renderer gl
+@180 screenshot
++30 key 1 tap
++60 screenshot
++30 key 1 tap
++60 screenshot
++30 quit

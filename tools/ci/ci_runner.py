@@ -391,9 +391,18 @@ def tas_job(home, repo, logs):
             if models is None and any("{m}" in a for a in run_args):
                 lines.append(f"tas {name}: skipped (no models)")
                 continue
-            # --portable: saves, settings and screenshots under zig-out/bin/user (not the machine owner's Pictures folder)
+            # --portable: saves, settings and screenshots under <repo>/user (not the machine owner's Pictures folder)
             cmd = [str(repo / "zig-out" / "bin" / (app + exe)), *args, "--tas", str(script), "--no-vsync", "--size", "640x360", "--portable"]
+            shots_dir = repo / "user" / "screenshots" # (--portable: <game dir = cwd>/user)
+            before = set(shots_dir.glob("*.png")) if shots_dir.exists() else set()
             code, out, secs, timed_out = run(prefix + cmd, cwd=repo, timeout=600, env=env)
+            # screenshots this run took: kept for the gallery (results/<machine>/gallery.html), named by script and app
+            new = sorted(set(shots_dir.glob("*.png")) - before) if shots_dir.exists() else []
+            gallery = logs / "shots"
+            for k, shot in enumerate(new):
+                gallery.mkdir(exist_ok=True)
+                tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{script.stem}-{app}-{' '.join(run_args[1:])}")[:80]
+                shutil.copy2(shot, gallery / f"{tag}-{k + 1}.png")
             (logs / f"tas-{script.stem}-{app}.log").write_text(out, encoding="utf-8")
             failed = [l.split("TAS failed: ", 1)[1].strip() for l in out.splitlines() if "TAS failed: " in l]
             if code == 0 and not timed_out:
@@ -602,6 +611,22 @@ def jobs_for(args, home, repo, zig):
     return [j for j in jobs if wanted is None or j[0] in wanted]
 
 
+# What a commit touched decides what is worth running (most commits change one corner of the tree):
+DOCS_ONLY = re.compile(r"^(docs/|.*\.md$|THIRD_PARTY|LICENSE|\.github/)")
+ENGINE = re.compile(r"^(core/|lib/|modules/|runtime/|vendor/|build\.zig|tools/ci/)")
+HEAVY_JOBS = {"compile", "coverage", "fuzz"} # hours together: at most every HEAVY_HOURS unless the engine changed
+HEAVY_HOURS = 12
+
+
+def changed_files(repo, home, sha):
+    """Paths changed since the commit this machine tested last (or since the parent); None: unknown (run all)."""
+    state_file = home / "state.json"
+    last = json.loads(state_file.read_text()).get("last") if state_file.exists() else None
+    base = last if last and git(repo, "cat-file", "-e", last + "^{commit}", check=False) is not None else f"{sha}^"
+    out = git(repo, "diff", "--name-only", base, sha, check=False)
+    return None if out is None else [l for l in out.splitlines() if l.strip()]
+
+
 def test_commit(args, home, repo, zig, sha):
     logs = home / "logs" / sha[:12]
     logs.mkdir(parents=True, exist_ok=True)
@@ -613,10 +638,28 @@ def test_commit(args, home, repo, zig, sha):
         log("probe")
         result["host"] = probe(zig)
     ok = True
+    changed = None if args.jobs else changed_files(repo, home, sha)
+    state_file = home / "state.json"
+    state = json.loads(state_file.read_text()) if state_file.exists() else {}
+    heavy_due = time.time() - state.get("heavy_at", 0) > HEAVY_HOURS * 3600
+    engine_changed = changed is None or any(ENGINE.match(f) for f in changed)
+    if changed is not None:
+        result["changed"] = len(changed)
+    if changed is not None and changed and all(DOCS_ONLY.match(f) for f in changed):
+        log("docs only: nothing to run")
+        result["skipped"] = "docs only"
+        result["ok"] = True
+        result["finished"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        return result
+    ran_heavy = False
     for name, group, cmd, timeout in jobs_for(args, home, repo, zig):
         if name != "build" and result["jobs"].get("build", {}).get("exit", 0) != 0:
             result["jobs"][name] = {"group": group, "skipped": "build failed"}
             continue
+        if name in HEAVY_JOBS and not args.jobs and not heavy_due and not engine_changed:
+            result["jobs"][name] = {"group": group, "skipped": f"no engine change, ran within {HEAVY_HOURS} h"}
+            continue
+        ran_heavy = ran_heavy or name in HEAVY_JOBS
         log(f"{name} ({group})")
         if name == "usage":
             job = usage_job(home, repo, logs)
@@ -643,6 +686,7 @@ def test_commit(args, home, repo, zig, sha):
         ok = ok and job["exit"] == 0
         log(f"{name}: exit {job['exit']} in {job['seconds']:.0f} s" + (" (TIMEOUT)" if job.get("timed_out") else ""))
     result["ok"] = ok
+    result["ranHeavy"] = ran_heavy
     result["finished"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     # keep the last --keep commits' logs
     all_logs = sorted((p for p in (home / "logs").iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
@@ -673,6 +717,42 @@ def results_worktree(home, repo):
     return wt
 
 
+GALLERY_HOURS = 6 # screenshots go to the results branch at most this often (they are the bulky part of it)
+
+
+def publish_gallery(home, folder, result):
+    """The TAS runs' screenshots as results/<machine>/gallery/*.jpg (PNG without Pillow) + gallery.html: what each app
+    really drew on this machine, to look over (no golden images yet: a person judges them)."""
+    shots = sorted((home / "logs" / result["commit"][:12] / "shots").glob("*.png"))
+    stamp = folder / "gallery" / ".published"
+    if not shots or (stamp.exists() and time.time() - stamp.stat().st_mtime < GALLERY_HOURS * 3600):
+        return
+    gallery = folder / "gallery"
+    shutil.rmtree(gallery, ignore_errors=True)
+    gallery.mkdir(parents=True)
+    names = []
+    try:
+        from PIL import Image  # optional: smaller files
+    except ImportError:
+        Image = None
+    for shot in shots:
+        if Image is not None:
+            name = shot.stem + ".jpg"
+            img = Image.open(shot).convert("RGB")
+            img.thumbnail((640, 640))
+            img.save(gallery / name, quality=80)
+        else:
+            name = shot.name
+            shutil.copy2(shot, gallery / name)
+        names.append(name)
+    cells = "".join(f'<figure><img src="{n}" loading="lazy"><figcaption>{n.rsplit(".", 1)[0]}</figcaption></figure>' for n in names)
+    (folder / "gallery.html").write_text(
+        f"<!doctype html><meta charset=utf-8><title>{result['machine']} gallery</title><style>body{{font:14px sans-serif;background:#111;color:#ddd}}"
+        f"figure{{display:inline-block;margin:8px;vertical-align:top}}img{{width:480px;display:block}}</style>"
+        f"<h1>{result['machine']}: {result['commit'][:12]} {result.get('subject', '')[:80]}</h1>{cells}\n", encoding="utf-8")
+    stamp.write_text(result["commit"], encoding="utf-8")
+
+
 def publish(args, home, repo, result):
     wt = results_worktree(home, repo)
     folder = wt / "results" / args.machine
@@ -680,6 +760,7 @@ def publish(args, home, repo, result):
     text = json.dumps(result, indent=1, sort_keys=True)
     (folder / f"{result['commit'][:12]}.json").write_text(text + "\n", encoding="utf-8")
     (folder / "latest.json").write_text(text + "\n", encoding="utf-8")
+    publish_gallery(home, folder, result)
     runs = sorted((p for p in folder.glob("*.json") if p.name != "latest.json"), key=lambda p: p.stat().st_mtime)
     for old in runs[:-args.keep]:
         old.unlink()
@@ -799,6 +880,8 @@ def main():
                     log(f"could not publish the results: {e}")
                     (home / "logs" / sha[:12] / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
                 state["last"] = sha
+                if result.get("ranHeavy"):
+                    state["heavy_at"] = time.time()
                 state_file.write_text(json.dumps(state))
                 log(f"{sha[:12]}: {'OK' if result['ok'] else 'FAILED'}")
             if args.once:

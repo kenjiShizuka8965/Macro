@@ -1,0 +1,18 @@
+# Gallery (CI screenshots): the 3D lab's scenes, then shadow map, RT shadows, RT reflections and toon shading on.
+# ci: lab3d --scene 1 --renderer gfx
+# ci: lab3d --scene 2 --renderer gfx
+# ci: lab3d --scene 3 --renderer gfx
+# ci: lab3d --scene 1 --renderer gl
+@240 screenshot
++20 key K tap
++60 screenshot
++20 key K tap
++20 key T tap
++60 screenshot
++20 key T tap
++20 key Y tap
++60 screenshot
++20 key Y tap
++20 key I tap
++60 screenshot
++30 quit

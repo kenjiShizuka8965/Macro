@@ -1,0 +1,8 @@
+# Gallery (CI screenshots): the UI coverage pages as the engine lays them out and draws them.
+# ci: ui_demo --page tests/ui/coverage/layout.html
+# ci: ui_demo --page tests/ui/coverage/text.html
+# ci: ui_demo --page tests/ui/coverage/visual.html
+# ci: ui_demo --page tests/ui/coverage/interaction.html
+# ci: ui_demo
+@60 screenshot
++30 quit
