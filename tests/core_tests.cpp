@@ -34,6 +34,7 @@
 #include "macro/core/Json.hpp"
 #include "macro/core/Dialogue.hpp"
 #include "macro/core/Gltf.hpp"
+#include "macro/core/vr/ControllerAnimator.hpp"
 #include "macro/core/mods/IModSystem.hpp"        // (interfaces for later systems: compiled here so they stay valid)
 #include "macro/core/online/IOnlineService.hpp"
 #include "macro/core/render/ILightmapBaker.hpp"
@@ -1481,9 +1482,82 @@ static void TestOneEuro() {
     CHECK(worst < 0.01f && frames < 30);
 }
 
+static void TestControllerAnimator() {
+    // Loads the bundled generic-trigger-squeeze-thumbstick profile and model (paths as in gfx_tests: the
+    // suite runs from the repo root or a build directory) and checks the trigger response's world matrices.
+    const std::filesystem::path base =
+        std::filesystem::path(__FILE__).parent_path() / ".." / "assets" / "vr" / "controllers" / "generic-trigger-squeeze-thumbstick";
+    const auto read = [](const std::filesystem::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const std::string profileText = read(base / "profile.json"), glb = read(base / "left.glb");
+    if (profileText.empty() || glb.empty()) {
+        std::printf("SKIP controller animator: %s not found\n", base.string().c_str());
+        return;
+    }
+    std::string error;
+    const Json profile = Json::Parse(profileText, &error);
+    CHECK(profile.IsObject() && error.empty());
+    gltf::Model model;
+    CHECK(gltf::Load({reinterpret_cast<const std::byte*>(glb.data()), glb.size()}, [](std::string_view) { return std::optional<ByteBuffer>{}; }, model, &error));
+    CHECK(model.nodes.size() > 10);
+    const auto node = [&model](std::string_view name) {
+        for (std::size_t i = 0; i < model.nodes.size(); ++i) {
+            if (model.nodes[i].name == name) { return int(i); }
+        }
+        return -1;
+    };
+    const auto sameWorld = [](const Mat4& a, const Mat4& b) {
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                if (std::fabs(a.m[r][c] - b.m[r][c]) > 1e-5f) { return false; }
+            }
+        }
+        return true;
+    };
+    const int triggerValue = node("xr_standard_trigger_pressed_value"), triggerMin = node("xr_standard_trigger_pressed_min"),
+              triggerMax = node("xr_standard_trigger_pressed_max");
+    CHECK(triggerValue >= 0 && triggerMin >= 0 && triggerMax >= 0);
+    ControllerAnimator animator;
+    const bool parsed = animator.Parse(profile, model, VrHand::Left, &error);
+    if (!parsed) { std::printf("animator parse: %s\n", error.c_str()); }
+    CHECK(parsed && animator.Parsed());
+    VrController controller;
+    controller.trigger = 1.0f;
+    animator.Animate(model, controller);
+    CHECK(sameWorld(model.nodes[std::size_t(triggerValue)].world, model.nodes[std::size_t(triggerMax)].world));
+    controller.trigger = 0.0f;
+    animator.Animate(model, controller);
+    CHECK(sameWorld(model.nodes[std::size_t(triggerValue)].world, model.nodes[std::size_t(triggerMin)].world));
+    controller.trigger = 0.5f; // halfway: equal to neither end (the pose really interpolates)
+    animator.Animate(model, controller);
+    const Mat4 halfway = model.nodes[std::size_t(triggerValue)].world;
+    CHECK(!sameWorld(halfway, model.nodes[std::size_t(triggerMax)].world) && !sameWorld(halfway, model.nodes[std::size_t(triggerMin)].world));
+    controller.trigger = 1.0f; // and back to the pressed pose: no state leaks between frames
+    animator.Animate(model, controller);
+    CHECK(sameWorld(model.nodes[std::size_t(triggerValue)].world, model.nodes[std::size_t(triggerMax)].world));
+    const int stickYValue = node("xr_standard_thumbstick_yaxis_pressed_value"), stickYMax = node("xr_standard_thumbstick_yaxis_pressed_max"),
+              squeezeValue = node("xr_standard_squeeze_pressed_value"), squeezeMax = node("xr_standard_squeeze_pressed_max");
+    CHECK(stickYValue >= 0 && stickYMax >= 0 && squeezeValue >= 0 && squeezeMax >= 0);
+    controller.trigger = 0.0f, controller.squeeze = 1.0f, controller.stick = {0.0f, 1.0f};
+    animator.Animate(model, controller);
+    CHECK(sameWorld(model.nodes[std::size_t(stickYValue)].world, model.nodes[std::size_t(stickYMax)].world));
+    CHECK(sameWorld(model.nodes[std::size_t(squeezeValue)].world, model.nodes[std::size_t(squeezeMax)].world));
+    CHECK(!sameWorld(model.nodes[std::size_t(triggerValue)].world, model.nodes[std::size_t(triggerMax)].world)); // trigger released again
+    {   // a profile without a usable layout fails with an error, no responses
+        ControllerAnimator bad;
+        const Json empty = Json::Parse("{}", &error);
+        CHECK(!bad.Parse(empty, model, VrHand::Left, &error) && !error.empty());
+        CHECK(!bad.Parsed());
+    }
+    std::printf("controller animator: trigger / squeeze / stick poses match min and max nodes\n");
+}
+
 int main() {
     TestOneEuro();
     TestGameUtilities();
+    TestControllerAnimator();
     TestVecMath();
     TestFft();
     TestConvolver();

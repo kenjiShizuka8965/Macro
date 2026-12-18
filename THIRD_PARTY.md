@@ -37,4 +37,6 @@ the operating system's own codecs.
 ## WebXR input profile controller models
 - Source: https://github.com/immersive-web/webxr-input-profiles (packages/assets/profiles)
 - Licence: MIT (assets/vr/controllers/LICENSE-webxr-input-profiles.md); trademarks depicted are not licensed
-- Used: generic-trigger-squeeze-thumbstick and oculus-touch-v3 left/right .glb in assets/vr/controllers (vr_lab)
+- Used: generic-trigger-squeeze-thumbstick, oculus-touch-v3, valve-index, meta-quest-touch-plus,
+  meta-quest-touch-pro, pico-4 and samsung-odyssey (left/right .glb + profile.json) and htc-vive's
+  profile.json in assets/vr/controllers (vr_lab; the moving parts are posed by core's ControllerAnimator)

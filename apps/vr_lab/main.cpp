@@ -28,6 +28,7 @@
 #include "macro/core/render/IRenderer2D.hpp"
 #include "macro/core/render/Model3D.hpp"
 #include "macro/core/render/Render3D.hpp"
+#include "macro/core/vr/ControllerAnimator.hpp"
 #include "macro/core/vr/IVrSystem.hpp"
 #include "macro/input/InputModule.hpp"
 #include "macro/media/MediaModule.hpp"
@@ -60,6 +61,28 @@ Material3D Mat(Color c, float roughness = 0.6f) {
     return m;
 }
 
+/// The bundled controller models by interaction profile (assets/vr/controllers, the WebXR input profiles
+/// project's models, MIT). The first row whose `in` appears in the runtime's interaction profile wins;
+/// empty `in` (the last row) is the fallback for unknown profiles. sony/playstation_vr2_sense_controller:
+/// runtimes usually report oculus/touch_controller for the PSVR2 Sense, and no PSVR2 model ships upstream
+/// - the generic model shows it (see assets/vr/controllers/README.md).
+struct ProfileModel {
+    std::string_view in;
+    std::string_view folder;
+};
+constexpr ProfileModel kProfileModels[] = {
+    {"/interaction_profiles/valve/index_controller", "valve-index"},
+    {"/interaction_profiles/htc/vive_controller", "htc-vive"},
+    {"/interaction_profiles/oculus/touch_controller", "oculus-touch-v3"},
+    {"/interaction_profiles/meta/touch_controller_plus", "meta-quest-touch-plus"},
+    {"/interaction_profiles/meta/touch_pro_controller", "meta-quest-touch-pro"},
+    {"/interaction_profiles/bytedance/pico4_controller", "pico-4"},
+    {"/interaction_profiles/microsoft/motion_controller", "samsung-odyssey"},
+    {"/interaction_profiles/sony/playstation_vr2_sense_controller", "generic-trigger-squeeze-thumbstick"},
+    {"", "generic-trigger-squeeze-thumbstick"}, // fallback: any profile without a model of its own
+};
+constexpr std::size_t kFallbackProfileModel = std::size(kProfileModels) - 1;
+
 class VrLab final : public IModule {
 public:
     std::string_view Name() const override { return "VR lab"; }
@@ -68,15 +91,21 @@ public:
         m_r2 = ctx.services->Get<IRenderer2D>();
         m_r3 = ctx.services->Get<IRenderer3D>();
         m_input = ctx.services->Get<IInput>();
-        m_services = ctx.services, m_assets = ctx.assets, m_log = ctx.log;
+        m_services = ctx.services, m_assets = ctx.assets, m_log = ctx.log, m_files = ctx.files;
         if (!m_r2 || !m_r3) { return false; }
         m_cube = m_r3->CreateMesh(MakeBox({1, 1, 1}));
         m_ball = m_r3->CreateMesh(MakeSphere(0.5f, 24, 12));
         m_floor = m_r3->CreateMesh(MakePlane({1, 1}));
         ctx.files->Mount("ctl", std::make_unique<DirectoryMount>("assets/vr/controllers"));
-        for (const char* profile : {"generic-trigger-squeeze-thumbstick", "oculus-touch-v3"}) {
+        for (const ProfileModel& row : kProfileModels) { // one load per folder and side (rows share folders)
+            const auto seen = [&folders = m_modelFolders](std::string_view folder) {
+                return std::find(folders.begin(), folders.end(), folder) != folders.end();
+            };
+            if (seen(row.folder)) { continue; }
+            if (!ctx.files->Exists(Uri(std::string("ctl://") + std::string(row.folder) + "/left.glb"))) { continue; } // htc-vive ships its profile only
+            m_modelFolders.push_back(std::string(row.folder));
             for (const char* side : {"left", "right"}) {
-                m_models.push_back(ctx.assets->LoadAsync<Model3D>(std::string("ctl://") + profile + "/" + side + ".glb"));
+                m_models.push_back(ctx.assets->LoadAsync<Model3D>(std::string("ctl://") + std::string(row.folder) + "/" + side + ".glb"));
             }
         }
         for (int i = 0; i < 6; ++i) { m_grabbables.push_back({{-0.3f + 0.12f * float(i % 3), 0.85f, 1.0f + 0.12f * float(i / 3)}, {}, -1}); }
@@ -140,18 +169,58 @@ private:
         return along > 0 && (at - dir * along).Length() < r + along * 0.035f; // (+ ~2 degrees: the tracker's accuracy)
     }
 
-    const Model3D* ControllerModel(VrHand hand) const {
+    /// The folder the hand's controller model comes from (kProfileModels: the first row whose `in` appears
+    /// in the runtime's interaction profile, else the fallback row).
+    std::string_view ControllerFolder(VrHand hand) const {
         const std::string_view profile = m_vr->ControllerModel(hand).profile;
-        const std::size_t set = profile.find("oculus") != std::string_view::npos || profile.find("meta") != std::string_view::npos ? 2 : 0;
-        const auto& h = m_models[set + (hand == VrHand::Right ? 1 : 0)];
-        return m_assets->State(h.id) == AssetState::Loaded ? m_assets->Get(h) : nullptr;
+        for (std::size_t i = 0; i < kFallbackProfileModel; ++i) {
+            if (profile.find(kProfileModels[i].in) != std::string_view::npos) { return kProfileModels[i].folder; }
+        }
+        return kProfileModels[kFallbackProfileModel].folder;
+    }
+
+    /// The hand's controller model, posed by the animator in DrawControllers (mutable: the animator writes
+    /// the nodes' TRS into the model's data). Falls back to the generic model when the profile's own folder
+    /// has none (htc-vive ships its profile only).
+    Model3D* ControllerModel(VrHand hand) {
+        const std::string_view folder = ControllerFolder(hand);
+        if (Model3D* model = LoadedModel(folder, hand)) { return model; }
+        const std::string_view fallback = kProfileModels[kFallbackProfileModel].folder;
+        return folder == fallback ? nullptr : LoadedModel(fallback, hand);
+    }
+
+    Model3D* LoadedModel(std::string_view folder, VrHand hand) {
+        for (std::size_t i = 0; i < m_modelFolders.size(); ++i) {
+            if (m_modelFolders[i] != folder) { continue; }
+            const auto& h = m_models[i * 2 + (hand == VrHand::Right ? 1 : 0)];
+            if (m_assets->State(h.id) == AssetState::Loaded) { return m_assets->Get(h); }
+        }
+        return nullptr;
+    }
+
+    /// Re-parses the hand's animator when the controller's model folder changed (a controller swap); the
+    /// profile.json sits next to the model. No profile.json: the parts keep the bind pose.
+    void UpdateControllerAnimator(VrHand hand, const gltf::Model& model) {
+        const std::size_t h = hand == VrHand::Right ? 1 : 0;
+        const std::string folder(ControllerFolder(hand));
+        if (folder == m_animatorFolder[h]) { return; }
+        m_animatorFolder[h] = folder;
+        m_animators[h] = ControllerAnimator{};
+        const auto bytes = m_files->ReadBytes(Uri("ctl://" + folder + "/profile.json"));
+        if (!bytes) { return; }
+        const Json profile = Json::Parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+        std::string error;
+        if (!m_animators[h].Parse(profile, model, hand, &error)) { m_log->Info("VrLab", "{} animator: {}", h ? "right" : "left", error); }
     }
 
     void DrawControllers() {
         for (VrHand hand : {VrHand::Left, VrHand::Right}) {
             const VrController c = m_vr->Controller(hand);
             if (!c.active) { continue; }
-            if (const Model3D* model = ControllerModel(hand)) {
+            if (Model3D* model = ControllerModel(hand)) {
+                UpdateControllerAnimator(hand, model->data);
+                ControllerAnimator& animator = m_animators[hand == VrHand::Right ? 1 : 0];
+                if (animator.Parsed()) { animator.Animate(model->data, c); }
                 model->Draw(*m_r3, c.grip.Matrix());
             } else {
                 Box(c.grip.position, {0.04f, 0.04f, 0.1f}, Color{0.6f, 0.6f, 0.6f, 1}, c.grip.orientation);
@@ -520,8 +589,11 @@ private:
     AssetManager* m_assets = nullptr;
     Logger* m_log = nullptr;
     MeshId m_cube{}, m_ball{}, m_floor{};
-    std::vector<Model3DHandle> m_models; ///< generic left/right, touch left/right
-    std::array<TextureId, 2> m_eyes{};
+    std::vector<Model3DHandle> m_models;      ///< per folder in m_modelFolders, left then right
+    std::vector<std::string> m_modelFolders;  ///< the kProfileModels folders that ship a model
+    std::array<ControllerAnimator, 2> m_animators; ///< per hand, bound to the models' node data
+    std::array<std::string, 2> m_animatorFolder;   ///< the model folder each animator was parsed for
+    VirtualFileSystem* m_files = nullptr;    std::array<TextureId, 2> m_eyes{};
     std::vector<Grabbable> m_grabbables;
     Mat4 m_rig = Mat4::Identity(), m_world = Mat4::Identity();
     Quat m_rigTurn{};
