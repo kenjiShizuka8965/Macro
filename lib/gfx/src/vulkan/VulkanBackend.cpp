@@ -273,7 +273,7 @@ private:
     std::uint32_t m_windowWidth = 0, m_windowHeight = 0;
     bool m_swapchainDirty = false;
     StagingImage m_staging;
-    StagingImage m_exportStaging; ///< Export (VR eyes): source of the blit into the caller's image
+    std::vector<StagingImage> m_exportStagings; ///< Export (VR eyes, foveated insets): blit sources, one per size (a frame exports several sizes)
     VkPipelineCache m_pipelineCache = VK_NULL_HANDLE; // driver-compiled pipelines, kept between runs (UseProgramCache)
     std::uint64_t m_programsCompiled = 0;
     VkShaderModule m_rasterVs = VK_NULL_HANDLE, m_rasterFs = VK_NULL_HANDLE;
@@ -646,9 +646,9 @@ void VulkanBackend::Destroy() {
             m_api.vkFreeMemory(m_device, t.memory, nullptr);
         }
         DetachWindow();
-        if (m_exportStaging.image) {
-            m_api.vkDestroyImage(m_device, m_exportStaging.image, nullptr);
-            m_api.vkFreeMemory(m_device, m_exportStaging.memory, nullptr);
+        for (const StagingImage& st : m_exportStagings) {
+            m_api.vkDestroyImage(m_device, st.image, nullptr);
+            m_api.vkFreeMemory(m_device, st.memory, nullptr);
         }
         DestroyBuffer(m_heap);
         for (FrameSlot& slot : m_slots) {
@@ -1156,6 +1156,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     if (oldHeap.buffer) {
         Copy(oldHeap.buffer, 0, m_heap.buffer, 0, keepBytes); // history images survive a heap resize
         slot.retired.push_back(oldHeap);
+        Barrier(); // the uploads below write into the copied range (meshes, textures): they must land after it, not race it
     }
     for (const HeapCopy& c : uploadCopies) { Copy(slot.upload.buffer, heapAt(c.from), m_heap.buffer, heapAt(c.to), heapAt(c.words)); } // frame data, textures, meshes
     if (m_nativeSupported && !m_nativeDummyReady) {
@@ -1790,13 +1791,13 @@ void VulkanBackend::RecordBlitToWindow(const ImageDesc& d, std::uint32_t heapOff
 /// Export (FrameBuilder::Export): heap image -> the staging image -> blit into the caller's image (an OpenXR
 /// swapchain image), which takes its whole extent; the blit converts the format and sRGB-encodes for sRGB targets.
 void VulkanBackend::RecordExport(const ImageDesc& d, std::uint32_t heapOffsetWords, const NativeImageTarget& target) {
-    if (m_exportStaging.desc != d) { // its own staging image (the window's may change size in the same frame)
-        if (m_exportStaging.image) {
-            FinishAll();
-            m_api.vkDestroyImage(m_device, m_exportStaging.image, nullptr);
-            m_api.vkFreeMemory(m_device, m_exportStaging.memory, nullptr);
-        }
-        m_exportStaging = {};
+    // One staging image per size, kept: the eyes and the foveated insets differ in size within one frame, and an image
+    // replaced here would be freed while this frame's command buffer still copies through it (a lost device on AMD).
+    auto found = std::find_if(m_exportStagings.begin(), m_exportStagings.end(), [&](const StagingImage& x) { return x.desc == d; });
+    if (found == m_exportStagings.end()) {
+        m_exportStagings.push_back({});
+        found = m_exportStagings.end() - 1;
+        StagingImage& m_exportStaging = *found;
         m_exportStaging.desc = d;
         VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         info.imageType = VK_IMAGE_TYPE_2D, info.format = ToVk(d.format), info.extent = {d.width, d.height, 1};
@@ -1813,6 +1814,7 @@ void VulkanBackend::RecordExport(const ImageDesc& d, std::uint32_t heapOffsetWor
         m_api.vkGetPhysicalDeviceFormatProperties(m_physical, info.format, &props);
         m_exportStaging.filter = (props.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     }
+    StagingImage& m_exportStaging = *found;
     ImageBarrier(m_exportStaging.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0,
                  VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     VkBufferImageCopy region{};

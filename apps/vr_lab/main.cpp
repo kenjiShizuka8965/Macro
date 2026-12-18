@@ -184,7 +184,7 @@ private:
         if (m_gaze.active && m_gazeRay) { // a thin ray from below the eyes (so it does not fill the view) and a dot 2 m out
             const Vec3 dir = m_gaze.gaze.orientation.Rotate({0, 0, -1});
             m_r3->Draw(m_ball, Mat(Color{1, 1, 0, 1}), Mat4::Trs(m_gaze.gaze.position + dir * 2.0f, {}, {0.03f, 0.03f, 0.03f}));
-            const Vec3 from = m_gaze.gaze.position + Vec3{0, -0.08f, 0} + dir * 0.3f, to = m_gaze.gaze.position + dir * 2.0f;
+            const Vec3 from = m_gaze.gaze.position + Vec3{0, -0.025f, 0} + dir * 0.45f, to = m_gaze.gaze.position + dir * 2.0f; // (starts just below the line of sight)
             for (int i = 0; i <= 16; ++i) { // a dotted line
                 const Vec3 p = from + (to - from) * (float(i) / 16.0f);
                 m_r3->Draw(m_ball, Mat(Color{1, 1, 0.2f, 1}), Mat4::Trs(p, {}, {0.006f, 0.006f, 0.006f}));
