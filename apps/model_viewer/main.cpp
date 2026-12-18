@@ -1,5 +1,6 @@
 // model_viewer: shows a glTF model with the engine's 3D renderer - orbit camera, sun with shadows, animation.
 //   model_viewer path/to/model.glb [--animation N] [engine options]
+//   model_viewer path/to/folder         every .gltf / .glb under it: PageDown / PageUp step through them
 // Mouse: left-drag orbits, wheel zooms. Keys: Space pauses the animation, N next animation, S shadows, F frames the model, A anti-aliasing (SMAA / FXAA / off), V material variant, X particles, B cloth, J liquid.
 // M steps through the morph targets (blendshapes): each at weight 1 in turn, name logged; --morph NAME=W sets one
 // (repeatable; e.g. --morph Blink=1). --no-shadows starts with shadows off. --vr: in a headset through OpenXR (Vulkan with --renderer gfx; or OpenGL on Windows with --renderer gl); --vr-sim: the
@@ -56,6 +57,19 @@ public:
         m_services = ctx.services; // the VR service (--vr / --vr-sim) comes from a module added after this one
         if (!m_r2 || !m_r3) { return false; }
         if (!m_r3->Supported()) { ctx.log->Warn("Viewer", "this renderer has no 3D yet: try --renderer gl"); }
+        m_ctx = ctx;
+        // A folder: every .gltf / .glb under it, stepped through with PageDown / PageUp (the Khronos sample models:
+        // each variant - glTF, -Binary, -Draco, -KTX-BasisU, -Meshopt, -Quantized ... - is its own entry).
+        if (std::error_code ec; std::filesystem::is_directory(PathFromUtf8(m_file), ec)) {
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(PathFromUtf8(m_file), std::filesystem::directory_options::skip_permission_denied, ec)) {
+                const std::string ext = Utf8FromPath(entry.path().extension());
+                if (entry.is_regular_file(ec) && (ext == ".gltf" || ext == ".glb")) { m_playlist.push_back(Utf8FromPath(entry.path())); }
+            }
+            std::sort(m_playlist.begin(), m_playlist.end());
+            if (m_playlist.empty()) { ctx.log->Error("Viewer", "no .gltf / .glb under {}", LinkPath(m_file)); return false; }
+            ctx.log->Info("Viewer", "{} models under {}: PageDown next, PageUp previous, Home first", m_playlist.size(), LinkPath(m_file));
+            m_file = m_playlist[0];
+        }
         // The model's folder becomes view:// so its .bin and textures load beside it.
         const std::filesystem::path path = PathFromUtf8(m_file);
         ctx.files->Mount("view", std::make_unique<DirectoryMount>(path.parent_path().empty() ? "." : Utf8FromPath(path.parent_path())));
@@ -75,16 +89,7 @@ public:
             m_splatBounds = cloud->coreBounds;
             ctx.log->Info("Viewer", "{} splats, spherical harmonics degree {}  (U: flip up axis)", cloud->Count(), cloud->shDegree);
         } else {
-            m_model = ctx.assets->Load<Model3D>("view://" + Utf8FromPath(path.filename()));
-            // One line saying what was loaded (CI usage scenarios check for it: a run without a model is no test).
-            if (const Model3D* model = ctx.assets->State(m_model.id) == AssetState::Loaded ? ctx.assets->Get(m_model) : nullptr) {
-                std::size_t primitives = 0;
-                for (const auto& mesh : model->meshes) { primitives += mesh.size(); }
-                ctx.log->Info("Viewer", "loaded {}: {} meshes ({} primitives), {} materials, {} textures, {} animations", LinkPath(m_file), model->meshes.size(), primitives,
-                              model->materials.size(), model->textures.size(), model->data.animations.size());
-            } else {
-                ctx.log->Error("Viewer", "could not load {}", LinkPath(m_file));
-            }
+            LoadModel(ctx);
         }
         m_assets = ctx.assets;
         m_ground = m_r3->CreateMesh(MakePlane({1, 1}));
@@ -106,7 +111,36 @@ public:
     }
 
 private:
+    /// Loads m_file (its folder mounted as view://) and logs what came in.
+    void LoadModel(const EngineContext& ctx) {
+        const std::filesystem::path path = PathFromUtf8(m_file);
+        ctx.files->Unmount("view");
+        ctx.files->Mount("view", std::make_unique<DirectoryMount>(path.parent_path().empty() ? "." : Utf8FromPath(path.parent_path())));
+        m_model = ctx.assets->Load<Model3D>("view://" + Utf8FromPath(path.filename()));
+        const std::string which = m_playlist.empty() ? std::string() : Format("{}/{} ", m_index + 1, m_playlist.size());
+        // One line saying what was loaded (CI usage scenarios check for it: a run without a model is no test).
+        if (const Model3D* model = ctx.assets->State(m_model.id) == AssetState::Loaded ? ctx.assets->Get(m_model) : nullptr) {
+            std::size_t primitives = 0;
+            for (const auto& mesh : model->meshes) { primitives += mesh.size(); }
+            ctx.log->Info("Viewer", "{}loaded {}: {} meshes ({} primitives), {} materials, {} textures, {} animations", which, LinkPath(m_file), model->meshes.size(), primitives,
+                          model->materials.size(), model->textures.size(), model->data.animations.size());
+        } else {
+            ctx.log->Error("Viewer", "{}could not load {}", which, LinkPath(m_file));
+        }
+        m_framed = false;
+    }
+
     void Frame(const EngineContext& ctx, const FrameTime& t) {
+        if (!m_playlist.empty() && m_input) { // folder mode: step through the models
+            const int step = m_input->WasKeyPressed(Key::PageDown) ? 1 : m_input->WasKeyPressed(Key::PageUp) ? -1 : 0;
+            if (step != 0 || m_input->WasKeyPressed(Key::Home)) {
+                if (m_model.id != kInvalidAsset) { m_assets->Release(m_model.id); }
+                m_index = step == 0 ? 0 : (m_index + step + int(m_playlist.size())) % int(m_playlist.size());
+                m_file = m_playlist[std::size_t(m_index)];
+                LoadModel(m_ctx);
+            }
+            m_r2->DrawText(Format("{}/{}  {}   PageDown / PageUp: next / previous", m_index + 1, m_playlist.size(), m_file), {0.01f, 0.97f}, 0.022f, Color::White(), 10);
+        }
         Model3D* model = m_splats.IsValid() ? nullptr : m_assets->Get(m_model);
         if (!model && !m_splats.IsValid()) { return; }
         Aabb bounds = model ? model->bounds : m_splatBounds.Transformed(SplatOrientation());
@@ -495,6 +529,9 @@ private:
     }
 
     std::string m_file;
+    std::vector<std::string> m_playlist; ///< folder mode
+    int m_index = 0;
+    EngineContext m_ctx{};
     int m_animation = 0;
     float m_yaw = 0.6f, m_pitch = 0.35f;
     IRenderer2D* m_r2 = nullptr;
