@@ -8,6 +8,13 @@
 // dot, button lights, and the aim ray. Squeeze near a cube grabs it. Left stick: snap turn 30 degrees. Right A:
 // passthrough. Hands, eye gaze, trackers and body joints are drawn when the runtime gives them. Everything the
 // runtime reports, and every change (focus, recentre, profile, tracking lost), is logged.
+// Eye tracking: a gaze ray and dot; the depth spheres and grey-ramp tiles you look at light up red.
+// Options (logged when changed; the ray-traced ones need --renderer gfx):
+//   right B / keyboard F   foveated reflections: off -> screen centre -> gaze (eye tracking)
+//   left B  / keyboard T   ray-traced reflections (the floor turns glossy)
+//   right stick click / R  ray-traced shadows       left stick click / H   shadow map
+//   keyboard G             gaze ray on / off
+// --vr-scale F sets the eye resolution against the runtime's recommendation (default: capped at 2048 px a side).
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -33,10 +40,16 @@
 #include "macro/ui/UiModule.hpp"
 #include "macro/vr/OpenXrVr.hpp"
 #include "macro/vr/VrModule.hpp"
+#include "macro/core/Format.hpp"
+#include "macro/core/Utf8Path.hpp"
+#include <algorithm>
 
 using namespace macro;
 
 namespace {
+
+bool g_rayTracing = true; ///< the renderer traces rays (gfx; not --renderer gl / software)
+float g_eyeScale = 0.0f; ///< --vr-scale (0: auto, at most 2048 px a side - PSVR2's panel is 2000 x 2040)
 
 Material3D Mat(Color c, float roughness = 0.6f) {
     Material3D m;
@@ -81,7 +94,7 @@ private:
 
     // The test stations (stage space, metres; the player starts at the origin facing -z).
     void DrawStations(double time) {
-        m_r3->Draw(m_floor, Mat(Color{0.22f, 0.24f, 0.27f, 1}, 0.9f), m_world * Mat4::Scale({20, 1, 20}));
+        m_r3->Draw(m_floor, Mat(Color{0.22f, 0.24f, 0.27f, 1}, m_rt.reflections ? 0.15f : 0.9f), m_world * Mat4::Scale({20, 1, 20}));
         for (int i = -5; i <= 5; ++i) { // 1 m grid, the 2 x 2 m play square brighter
             const Color line = std::abs(i) <= 1 ? Color{0.9f, 0.8f, 0.3f, 1} : Color{0.4f, 0.45f, 0.5f, 1};
             Box({float(i), 0.002f, 0}, {0.01f, 0.002f, 10}, line), Box({0, 0.002f, float(i)}, {10, 0.002f, 0.01f}, line);
@@ -92,9 +105,16 @@ private:
             for (int b = 0; b < 6; ++b) { Box({x + w * float(b) * 2, 1.5f, -1.5f}, {w, 0.25f, 0.005f}, b % 2 ? Color{0.05f, 0.05f, 0.05f, 1} : Color{0.95f, 0.95f, 0.95f, 1}); }
             x += w * 14 + 0.05f;
         }
-        for (int g = 0; g < 8; ++g) { const float v = float(g) / 7.0f; Box({-0.35f + 0.1f * float(g), 1.15f, -1.5f}, {0.09f, 0.09f, 0.01f}, Color{v, v, v, 1}); }
+        for (int g = 0; g < 8; ++g) {
+            const float v = float(g) / 7.0f;
+            const Vec3 p{-0.35f + 0.1f * float(g), 1.15f, -1.5f};
+            Box(p, {0.09f, 0.09f, 0.01f}, Gazed(p, 0.05f) ? Color{1, 0.15f, 0.1f, 1} : Color{v, v, v, 1});
+        }
         // Right: depth markers at 0.5, 1, 2, 4, 8 m (stereo and scale), with a 1 m cube and a door at 3 m
-        for (float d : {0.5f, 1.0f, 2.0f, 4.0f, 8.0f}) { m_r3->Draw(m_ball, Mat(Color{0.3f, 0.6f, 1, 1}), m_world * Mat4::Trs({d, 1.5f, -0.3f}, {}, {0.1f, 0.1f, 0.1f})); }
+        for (float d : {0.5f, 1.0f, 2.0f, 4.0f, 8.0f}) {
+            const Vec3 p{d, 1.5f, -0.3f};
+            m_r3->Draw(m_ball, Mat(Gazed(p, 0.05f) ? Color{1, 0.15f, 0.1f, 1} : Color{0.3f, 0.6f, 1, 1}), m_world * Mat4::Trs(p, {}, {0.1f, 0.1f, 0.1f}));
+        }
         Box({3.0f, 0.5f, 1.5f}, {1, 1, 1}, Color{0.8f, 0.5f, 0.3f, 1});
         Box({3.0f, 1.0f, -1.5f}, {0.9f, 2.0f, 0.05f}, Color{0.5f, 0.35f, 0.25f, 1});
         // Left: a spinning cube and a fast pendulum (judder, frame pacing)
@@ -107,6 +127,14 @@ private:
         // Behind (+z): a table with grabbable cubes
         Box({0, 0.375f, 1.1f}, {0.8f, 0.75f, 0.5f}, Color{0.45f, 0.35f, 0.25f, 1});
         for (const Grabbable& g : m_grabbables) { Box(g.position, {0.08f, 0.08f, 0.08f}, g.heldBy >= 0 ? Color{0.3f, 1, 0.4f, 1} : Color{0.3f, 0.7f, 1, 1}, g.orientation); }
+    }
+
+    /// Whether the gaze (eye tracking) points at a station object at `p` (stage space before the snap turn) of radius r.
+    bool Gazed(Vec3 p, float r) const {
+        if (!m_gaze.active) { return false; }
+        const Vec3 at = m_world.TransformPoint(p) - m_gaze.gaze.position, dir = m_gaze.gaze.orientation.Rotate({0, 0, -1});
+        const float along = Dot(at, dir);
+        return along > 0 && (at - dir * along).Length() < r + along * 0.035f; // (+ ~2 degrees: the tracker's accuracy)
     }
 
     const Model3D* ControllerModel(VrHand hand) const {
@@ -151,8 +179,15 @@ private:
                 Box(s.joints[j].position, {r, r, r}, Color{1, 0.85f, 0.6f, 1}, s.joints[j].orientation);
             }
         }
-        const VrEyes eyes = m_vr->Eyes();
-        if (eyes.active) { m_r3->Draw(m_ball, Mat(Color{1, 1, 0, 1}), Mat4::Trs(eyes.gaze.position + eyes.gaze.orientation.Rotate({0, 0, -2}), {}, {0.04f, 0.04f, 0.04f})); }
+        if (m_gaze.active && m_gazeRay) { // a thin ray from below the eyes (so it does not fill the view) and a dot 2 m out
+            const Vec3 dir = m_gaze.gaze.orientation.Rotate({0, 0, -1});
+            m_r3->Draw(m_ball, Mat(Color{1, 1, 0, 1}), Mat4::Trs(m_gaze.gaze.position + dir * 2.0f, {}, {0.03f, 0.03f, 0.03f}));
+            const Vec3 from = m_gaze.gaze.position + Vec3{0, -0.08f, 0} + dir * 0.3f, to = m_gaze.gaze.position + dir * 2.0f;
+            for (int i = 0; i <= 16; ++i) { // a dotted line
+                const Vec3 p = from + (to - from) * (float(i) / 16.0f);
+                m_r3->Draw(m_ball, Mat(Color{1, 1, 0.2f, 1}), Mat4::Trs(p, {}, {0.006f, 0.006f, 0.006f}));
+            }
+        }
         for (const VrTracker& t : m_vr->Trackers()) {
             Box(t.pose.position, {0.07f, 0.03f, 0.07f}, IsBodyRole(t.role) ? Color{1, 0.5f, 0.1f, t.active ? 1.0f : 0.4f} : Color{0.7f, 0.3f, 1, 1}, t.pose.orientation);
         }
@@ -202,10 +237,50 @@ private:
             ctx.log->Info("VrLab", "passthrough {}", m_vr->SetBlendMode(next) ? (next == VrBlendMode::Opaque ? "off" : "on") : "not supported by this headset/runtime");
         }
         m_aDown = a;
+        // options: controller edges, or the desktop keyboard
+        auto edge = [&](bool now, bool& was) { const bool e = now && !was; was = now; return e; };
+        auto key = [&](Key k) { return m_input && m_input->WasKeyPressed(k); };
+        const bool gfx = g_rayTracing;
+        auto rtNote = [&] { return gfx ? "" : " (ray tracing needs --renderer gfx)"; };
+        if (edge(right.active && (right.buttons & kVrButtonB), m_bDown[1]) || key(Key::F)) {
+            m_fovea = (m_fovea + 1) % 3;
+            if (m_fovea != 0 && !m_rt.reflections) { m_rt.reflections = true; }
+            ctx.log->Info("VrLab", "foveated reflections: {}{}{}", m_fovea == 0 ? "off (traced everywhere)" : m_fovea == 1 ? "screen centre" : "gaze",
+                          m_fovea == 2 && !m_gaze.active ? " (no eye tracking: the centre)" : "", rtNote());
+        }
+        if (edge(left.active && (left.buttons & kVrButtonB), m_bDown[0]) || key(Key::T)) {
+            m_rt.reflections = !m_rt.reflections;
+            ctx.log->Info("VrLab", "ray-traced reflections {}{}", m_rt.reflections ? "on" : "off", rtNote());
+        }
+        if (edge(right.active && (right.buttons & kVrButtonStick), m_stickDown[1]) || key(Key::R)) {
+            m_rt.shadows = !m_rt.shadows;
+            ctx.log->Info("VrLab", "ray-traced shadows {}{}", m_rt.shadows ? "on" : "off", rtNote());
+        }
+        if (edge(left.active && (left.buttons & kVrButtonStick), m_stickDown[0]) || key(Key::H)) {
+            m_shadowMap = !m_shadowMap;
+            ctx.log->Info("VrLab", "shadow map {}", m_shadowMap ? "on" : "off");
+        }
+        if (key(Key::G)) { m_gazeRay = !m_gazeRay, ctx.log->Info("VrLab", "gaze ray {}", m_gazeRay ? "on" : "off"); }
+    }
+
+    /// Lights for one eye, and the ray tracing with the fovea at the gaze (projected into this eye) or the middle.
+    void Lighting(const Mat4& viewProjection) {
+        m_r3->SetAmbient(Color{0.55f, 0.62f, 0.72f, 1}, Color{0.25f, 0.22f, 0.2f, 1});
+        if (m_shadowMap) { ShadowSettings sh; sh.distance = 12.0f; m_r3->SetShadows(sh); }
+        m_r3->AddLight(Light3D::Sun({-0.4f, -1.0f, -0.3f}, Color{1, 0.96f, 0.9f, 1}, 2.5f, m_shadowMap || m_rt.shadows));
+        RayTracingSettings rt = m_rt;
+        rt.fovea = m_fovea == 0 ? 0.0f : 0.35f, rt.foveaX = rt.foveaY = 0.0f;
+        if (m_fovea == 2 && m_gaze.active) {
+            const Vec3 p = m_gaze.gaze.position + m_gaze.gaze.orientation.Rotate({0, 0, -10});
+            const Vec4 clip = viewProjection * Vec4{p.x, p.y, p.z, 1};
+            if (clip.w > 1e-4f) { rt.foveaX = std::clamp(clip.x / clip.w, -1.0f, 1.0f), rt.foveaY = std::clamp(clip.y / clip.w, -1.0f, 1.0f); }
+        }
+        m_r3->SetRayTracing(rt);
     }
 
     void Frame(const EngineContext& ctx, const FrameTime& t) {
         m_time += t.unscaledDeltaTime;
+        m_fpsTime += float(t.unscaledDeltaTime), ++m_fpsFrames;
         if (!m_vr && m_services) { m_vr = m_services->Get<IVrSystem>(); }
         if (!m_vr || !m_vr->Available()) {
             if (!m_warned) { ctx.log->Warn("VrLab", "no VR system: start with --vr (headset) or --vr-sim (desktop simulator)"), m_warned = true; }
@@ -214,7 +289,13 @@ private:
         if (!m_started) {
             m_started = true;
             const VrSystemInfo info = m_vr->Info();
-            const std::array<int, 2> size = m_vr->RecommendedEyeSize();
+            std::array<int, 2> size = m_vr->RecommendedEyeSize();
+            const float scale = g_eyeScale > 0 ? g_eyeScale : std::min(1.0f, 2048.0f / float(std::max({size[0], size[1], 1})));
+            const std::array<int, 2> recommended = size;
+            for (int& v : size) { v = std::max(64, int(float(v) * scale + 0.5f)); }
+            ctx.log->Info("VrLab", "eye resolution {}x{} ({:.2f} x the runtime's {}x{}{}); controls: right B / F foveated reflections, left B / T reflections, "
+                          "right stick / R RT shadows, left stick / H shadow map, G gaze ray", size[0], size[1], scale, recommended[0], recommended[1],
+                          g_eyeScale > 0 ? "" : ", capped at 2048: --vr-scale 1 for full");
             ctx.log->Info("VrLab", "VR: {} on {}; eye {}x{}; hands {}, body {}, eyes {}, passthrough {}", info.system, info.runtime, size[0], size[1], info.handTracking,
                           info.bodyTracking, info.eyeTracking, info.passthrough);
             for (TextureId& e : m_eyes) { e = m_r3->CreateViewTarget(size[0], size[1]); }
@@ -239,11 +320,15 @@ private:
         if (frame.recentered) { ctx.log->Info("VrLab", "recentred ({} so far)", ++m_recentres); }
         if (frame.shouldRender != m_rendering) { ctx.log->Info("VrLab", "rendering {}", frame.shouldRender ? "on" : "off (headset off or app hidden)"); }
         m_rendering = frame.shouldRender;
+        const VrEyes eyes = m_vr->Eyes();
+        if (eyes.active != m_gaze.active) { ctx.log->Info("VrLab", "eye tracking {}", eyes.active ? "on (gaze ray + red highlight on what you look at)" : "off / lost"); }
+        m_gaze = eyes;
         if (frame.focused) { Input(ctx); }
         if (frame.shouldRender) {
             // (the stations turn with snap turn: the world is drawn through the inverse rig turn)
             const Mat4 worldTurn = m_rig.Inverse();
-            RecordEyes(*m_r3, frame, m_vr->BlendMode(), std::span<const TextureId, 2>(m_eyes), 0.05f, 100.0f, Color{0.11f, 0.15f, 0.2f, 1}, [&](int, const Mat4&) {
+            RecordEyes(*m_r3, frame, m_vr->BlendMode(), std::span<const TextureId, 2>(m_eyes), 0.05f, 100.0f, Color{0.11f, 0.15f, 0.2f, 1}, [&](int, const Mat4& viewProjection) {
+                Lighting(viewProjection);
                 m_world = worldTurn;
                 DrawStations(m_time);
                 m_world = Mat4::Identity();
@@ -259,7 +344,11 @@ private:
         m_r2->DrawSprite(sprite);
         if ((m_frames++ % 600) == 0 && m_frames > 1) { // every ~10 s: the 3D stats (frame-time drift shows in SteamVR's graph)
             const Stats3D s = m_r3->LastStats();
-            ctx.log->Info("VrLab", "drawn {} objects; {:.1f} s running", s.drawn, m_time);
+            const float fps = m_fpsFrames > 0 ? float(m_fpsFrames) / std::max(m_fpsTime, 1e-3f) : 0.0f;
+            ctx.log->Info("VrLab", "drawn {} objects; {:.1f} s running; {:.1f} fps (app); head at y {:.2f} m{}", s.drawn, m_time, fps, frame.eyes[0].pose.position.y,
+                          m_gaze.active ? Format("; gaze ({:.2f}, {:.2f}, {:.2f})", m_gaze.gaze.orientation.Rotate({0, 0, -1}).x, m_gaze.gaze.orientation.Rotate({0, 0, -1}).y,
+                                                 m_gaze.gaze.orientation.Rotate({0, 0, -1}).z) : std::string());
+            m_fpsFrames = 0, m_fpsTime = 0;
         }
     }
 
@@ -283,23 +372,31 @@ private:
     int m_lastTurn = 0, m_recentres = 0;
     std::array<bool, 2> m_wasActive{}, m_holding{};
     std::array<std::string, 2> m_profile{};
+    RayTracingSettings m_rt;
+    VrEyes m_gaze{};
+    int m_fovea = 0; ///< 0 off, 1 screen centre, 2 gaze
+    bool m_shadowMap = false, m_gazeRay = true;
+    std::array<bool, 2> m_bDown{}, m_stickDown{};
+    std::uint64_t m_fpsFrames = 0;
+    float m_fpsTime = 0;
     bool m_started = false, m_warned = false, m_focused = true, m_rendering = false, m_aDown = false;
 };
 
 } // namespace
 
 int main(int argc, char** argv) {
+    Utf8Args utf8Args(argc, argv);
+    argc = utf8Args.Count(), argv = utf8Args.Argv();
     EngineConfig config;
     config.appName = "VR lab";
     int vr = 0; // 1 = OpenXR, 2 = simulator
-    std::vector<char*> rest = {argv[0]};
-    for (int i = 1; i < argc; ++i) {
-        const std::string a = argv[i];
-        if (a == "--vr") { vr = 1; } else if (a == "--vr-sim") { vr = 2; } else { rest.push_back(argv[i]); }
-    }
-    const CommandLineResult cli = ParseCommandLine(static_cast<int>(rest.size()), rest.data(), config);
-    if (cli.action == CommandLineResult::Action::Error) { std::fprintf(stderr, "vr_lab: %s\n", cli.message.c_str()); return 2; }
-    if (cli.action != CommandLineResult::Action::Run) { std::printf("%s", cli.message.c_str()); return 0; }
+    CommandLine cli("vr_lab", "Test stations for VR headsets (docs/testing/vr-psvr2-steamvr.md). In VR: right B foveated reflections, left B\n"
+                              "reflections, right stick click RT shadows, left stick click shadow map; keyboard F / T / R / H the same, G gaze ray.");
+    cli.Flag("--vr", "a headset through OpenXR (Vulkan with --renderer gfx, else OpenGL)", [&] { vr = 1; })
+        .Flag("--vr-sim", "the desktop simulator (the default): drag to look, arrows walk", [&] { vr = 2; })
+        .Option("--vr-scale", "F", "eye resolution x the runtime's recommendation, 0.25..2 (default: capped at 2048 px)", g_eyeScale, 0.25f, 2.0f);
+    if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
+    g_rayTracing = config.renderer != "gl" && config.renderer != "software";
     if (vr == 0) { vr = 2, std::fprintf(stderr, "VR lab: no --vr given, using the desktop simulator (--vr-sim)\n"); }
     Engine engine(config);
     engine.AddModule(std::make_unique<PlatformModule>(CreateDefaultWindow()));

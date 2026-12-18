@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <cmath>
 #include <vector>
+#include <cstdio>
 #include <cstdlib>
 #include "macro/core/Format.hpp"
 
@@ -276,6 +277,111 @@ std::string CommandLineHelp(std::string_view program) {
                   "  -h, --help            show this text\n"
                   "Options take their value as '--opt value' or '--opt=value'.\n",
                   program);
+}
+
+// ------------------------------------------------------------------------------------------------- CommandLine
+
+CommandLine::CommandLine(std::string program, std::string summary) : m_program(std::move(program)), m_summary(std::move(summary)) {}
+
+CommandLine& CommandLine::Flag(std::string name, std::string help, bool& out) {
+    return Flag(std::move(name), std::move(help), std::function<void()>([&out] { out = true; }));
+}
+CommandLine& CommandLine::Flag(std::string name, std::string help, std::function<void()> apply) {
+    m_entries.push_back({std::move(name), {}, std::move(help), [f = std::move(apply)](std::string_view) { f(); return true; }, true});
+    return *this;
+}
+CommandLine& CommandLine::Option(std::string name, std::string metavar, std::string help, Apply apply) {
+    m_entries.push_back({std::move(name), std::move(metavar), std::move(help), std::move(apply)});
+    return *this;
+}
+CommandLine& CommandLine::Option(std::string name, std::string metavar, std::string help, std::string& out) {
+    return Option(std::move(name), std::move(metavar), std::move(help), [&out](std::string_view v) { out = std::string(v); return true; });
+}
+CommandLine& CommandLine::Option(std::string name, std::string metavar, std::string help, int& out, int low, int high) {
+    return Option(std::move(name), std::move(metavar), std::move(help), [&out, low, high](std::string_view v) {
+        long long n = 0;
+        if (!ParseInt(v, low, high, n)) { return false; }
+        out = static_cast<int>(n);
+        return true;
+    });
+}
+CommandLine& CommandLine::Option(std::string name, std::string metavar, std::string help, float& out, float low, float high) {
+    return Option(std::move(name), std::move(metavar), std::move(help), [&out, low, high](std::string_view v) {
+        double x = 0.0;
+        if (!ParseFloat(v, low, high, x)) { return false; }
+        out = static_cast<float>(x);
+        return true;
+    });
+}
+CommandLine& CommandLine::Choice(std::string name, std::vector<std::string> choices, std::string help, int& out) {
+    std::string metavar;
+    for (const std::string& c : choices) { metavar += (metavar.empty() ? "" : "|") + c; }
+    return Option(std::move(name), std::move(metavar), std::move(help), [&out, choices = std::move(choices)](std::string_view v) {
+        for (std::size_t i = 0; i < choices.size(); ++i) { if (choices[i] == v) { out = static_cast<int>(i); return true; } }
+        return false;
+    });
+}
+CommandLine& CommandLine::Positional(std::string metavar, std::string help, std::string& out, bool required) {
+    m_entries.push_back({{}, std::move(metavar), std::move(help), [&out](std::string_view v) { out = std::string(v); return true; }, false, true, required});
+    return *this;
+}
+
+CommandLineResult CommandLine::Parse(int argc, const char* const* argv, EngineConfig& config) const {
+    std::vector<const char*> rest{argc > 0 ? argv[0] : m_program.c_str()};
+    std::vector<bool> seen(m_entries.size(), false);
+    auto fail = [](std::string message) { CommandLineResult r; r.action = CommandLineResult::Action::Error, r.message = std::move(message); return r; };
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        bool used = false;
+        for (std::size_t e = 0; e < m_entries.size() && !used; ++e) {
+            const Entry& en = m_entries[e];
+            if (en.positional) {
+                if (!arg.starts_with("-") && !seen[e]) { en.apply(arg), seen[e] = true, used = true; }
+                continue;
+            }
+            const bool exact = arg == en.name, joined = !en.flag && arg.size() > en.name.size() && arg.starts_with(en.name) && arg[en.name.size()] == '=';
+            if (!exact && !joined) { continue; }
+            used = true, seen[e] = true;
+            if (en.flag) { en.apply({}); continue; }
+            std::string_view value;
+            if (joined) { value = arg.substr(en.name.size() + 1); }
+            else if (i + 1 < argc) { value = argv[++i]; }
+            else { return fail(Format("{} needs a value ({})", en.name, en.metavar)); }
+            if (!en.apply(value)) { return fail(Format("{}: bad value '{}' ({})", en.name, value, en.help)); }
+        }
+        if (!used) { rest.push_back(argv[i]); }
+    }
+    CommandLineResult r = ParseCommandLine(static_cast<int>(rest.size()), rest.data(), config);
+    if (r.action != CommandLineResult::Action::Run) { return r; }
+    for (std::size_t e = 0; e < m_entries.size(); ++e) {
+        if (m_entries[e].positional && m_entries[e].required && !seen[e]) { return fail(Format("missing {} (see --help)", m_entries[e].metavar)); }
+    }
+    return r;
+}
+
+std::string CommandLine::Help() const {
+    std::string usage = "usage: " + m_program + " [options]";
+    for (const Entry& e : m_entries) { if (e.positional) { usage += e.required ? " " + e.metavar : " [" + e.metavar + "]"; } }
+    std::string out = usage + "\n";
+    if (!m_summary.empty()) { out += "\n" + m_summary + "\n"; }
+    if (!m_entries.empty()) {
+        out += "\n" + m_program + " options\n";
+        for (const Entry& e : m_entries) {
+            std::string left = e.positional ? e.metavar : e.flag ? e.name : e.name + " " + e.metavar;
+            out += "  " + left + (left.size() < 22 ? std::string(22 - left.size(), ' ') : "\n" + std::string(24, ' ')) + e.help + "\n";
+        }
+    }
+    std::string engine = CommandLineHelp(m_program);
+    if (const std::size_t nl = engine.find('\n'); engine.starts_with("usage:") && nl != std::string::npos) { engine = engine.substr(nl + 1); } // one usage line
+    return out + "\nEngine options" + engine;
+}
+
+std::optional<int> CommandLine::Run(int argc, const char* const* argv, EngineConfig& config) const {
+    const CommandLineResult r = Parse(argc, argv, config);
+    if (r.action == CommandLineResult::Action::ShowHelp) { std::fputs(Help().c_str(), stdout); return 0; }
+    if (r.action == CommandLineResult::Action::Error) { std::fprintf(stderr, "%s: %s\n", m_program.c_str(), r.message.c_str()); return 2; }
+    if (!r.message.empty()) { std::fprintf(stderr, "%s: %s\n", m_program.c_str(), r.message.c_str()); }
+    return std::nullopt;
 }
 
 } // namespace macro

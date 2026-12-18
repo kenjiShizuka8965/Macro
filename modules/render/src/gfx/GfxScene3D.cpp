@@ -195,7 +195,7 @@ std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const 
 
 /// The lit fragment program for one pass (textures present in `slot`, -1 = none; shadow map in shadowSlot).
 /// Ray tracing in the lit pass: buffers base (BVH nodes), base + 1 (triangles), base + 2 (per triangle: base colour, three vertex normals;
-/// barycentric-interpolated); uniforms: view-projection rows 0-3, (max roughness, fovea, 0, 0).
+/// barycentric-interpolated); uniforms: view-projection rows 0-3, (max roughness, fovea, fovea centre x, y).
 struct RtUse { int base = -1; bool shadows = false, reflections = false; const std::vector<std::array<float, 4>>* uniforms = nullptr; };
 
 Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
@@ -344,7 +344,8 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         const Expr hp = Combine(world.x(), world.y(), world.z(), Expr(1.0f));
         const Expr clip = Combine(Dot4(rtU[0], hp), Dot4(rtU[1], hp), Dot4(rtU[2], hp), Dot4(rtU[3], hp));
         const Expr ndc = clip / Max(clip.w(), Expr(1e-6f));
-        const Expr centre = Sqrt(ndc.x() * ndc.x() + ndc.y() * ndc.y());
+        const Expr fx = ndc.x() - rtU[4].z(), fy = ndc.y() - rtU[4].w(); // (from the fovea's centre: the gaze, or the middle)
+        const Expr centre = Sqrt(fx * fx + fy * fy);
         weight = weight * Select(rtU[4].y(), Saturate((rtU[4].y() - centre) / (rtU[4].y() * 0.25f + 1e-4f)), Expr(1.0f));
         const Expr r = n * (Dot3(n, v) * 2.0f) - v;
         const Expr origin = Select(weight - 0.001f, world + n * 0.01f, gfx::Combine(1e9f, 1e9f, 1e9f, 0.0f));
@@ -745,7 +746,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             rtInfo = f.Storage("3D rt info " + std::to_string(view.target.value), std::uint32_t(m_rt.info.size()), m_rt.info, m_rt.version);
             const Mat4 vp = view.projection * view.view;
             for (int r = 0; r < 4; ++r) { rtUniforms.push_back({vp.m[0][r], vp.m[1][r], vp.m[2][r], vp.m[3][r]}); }
-            rtUniforms.push_back({std::max(rts.maxRoughness, 0.01f), std::max(rts.fovea, 0.0f), 0.0f, 0.0f});
+            rtUniforms.push_back({std::max(rts.maxRoughness, 0.01f), std::max(rts.fovea, 0.0f), rts.foveaX, rts.foveaY});
             rtUse.shadows = rts.shadows, rtUse.reflections = rts.reflections, rtUse.uniforms = &rtUniforms;
         }
     }
