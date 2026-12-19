@@ -887,6 +887,11 @@ void TestBodyIk() {
         ik.Bind(pose, rig);
     }
     CHECK(ik.Bound());
+    {
+        PoseEditor pose(model, world);
+        const Vec3 facing = BodyIk::RestFacing(pose, rig);
+        CHECK(facing.z < -0.99f); // the test humanoid faces -z
+    }
     auto yawQ = [](float deg) { return Quat::AxisAngle({0, 1, 0}, deg * 0.0174533f); };
     const Vec3 eyes{0, 1.72f, -0.09f};
     auto frame = [&](gltf::Model& m, const BodyIk::Input& in, const IAnimationProbe* probe = nullptr) {

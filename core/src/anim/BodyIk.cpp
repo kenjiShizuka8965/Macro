@@ -43,6 +43,14 @@ void BodyIk::Bind(const PoseEditor& pose, const HumanoidRig& rig, Vec3 up) {
     for (int side = 0; side < 2; ++side) {
         const std::size_t i = std::size_t(side);
         m_handRest[i] = unturn * pose.Rotation(rig.hand[i]);
+        { // the grip a controller would have in this rest hand: -z along the forearm, +y as near up as it can be
+            Vec3 arm = unturn.Rotate(pose.Position(rig.hand[i]) - pose.Position(rig.lowerArm[i]));
+            arm = arm.LengthSquared() > 1e-10f ? arm.Normalized() : Vec3{side == 0 ? -1.0f : 1.0f, 0, 0};
+            Vec3 upish = m_up - arm * Dot(m_up, arm);
+            if (upish.LengthSquared() < 1e-6f) { upish = Vec3{0, 0, -1} - arm * Dot(Vec3{0, 0, -1}, arm); }
+            const Quat along = FromTo({0, 0, -1}, arm);
+            m_gripRest[i] = (FromTo(along.Rotate({0, 1, 0}), upish.Normalized()) * along).Normalized();
+        }
         if (rig.HasLegs()) {
             m_footRest[i] = unturn * pose.Rotation(rig.foot[i]);
             const Vec3 foot = unturn.Rotate(pose.Position(rig.foot[i]) - hips);
@@ -66,6 +74,22 @@ void BodyIk::Bind(const PoseEditor& pose, const HumanoidRig& rig, Vec3 up) {
     }
     m_started = false;
     m_bound = true;
+}
+
+Vec3 BodyIk::RestFacing(const PoseEditor& pose, const HumanoidRig& rig, Vec3 up) {
+    up = up.Normalized();
+    auto flat = [&](Vec3 v) { return v - up * Dot(v, up); };
+    Vec3 f{};
+    if (rig.HasLegs() && rig.toes[0] >= 0 && rig.toes[1] >= 0) {
+        f = flat(pose.Position(rig.toes[0]) - pose.Position(rig.foot[0]) + pose.Position(rig.toes[1]) - pose.Position(rig.foot[1]));
+    }
+    if (f.LengthSquared() < 1e-8f && rig.head >= 0 && rig.eye[0] >= 0 && rig.eye[1] >= 0) {
+        f = flat((pose.Position(rig.eye[0]) + pose.Position(rig.eye[1])) * 0.5f - pose.Position(rig.head));
+    }
+    if (f.LengthSquared() < 1e-8f && rig.HasArms()) { // facing = up x (right shoulder - left shoulder)
+        f = flat(Cross(up, pose.Position(rig.upperArm[1]) - pose.Position(rig.upperArm[0])));
+    }
+    return f.LengthSquared() > 1e-8f ? f.Normalized() : Vec3{0, 0, 1};
 }
 
 Vec3 BodyIk::Collide(const PoseEditor& pose, Vec3 from, Vec3 target, const IAnimationProbe* probe) const {
@@ -214,7 +238,7 @@ void BodyIk::Update(PoseEditor& pose, const HumanoidRig& rig, const Input& in, c
     for (int side = 0; side < 2; ++side) {
         const std::size_t i = std::size_t(side);
         Hand& h = m_hand[i];
-        const Quat canonical = Quat::AxisAngle(up, side == 0 ? kPi * 0.5f : -kPi * 0.5f); // a controller held in the rest (T) pose
+        const Quat canonical = m_gripRest[i]; // a controller held in the rest pose (T or A)
         const Vec3 shoulder = pose.Position(rig.upperArm[i]);
         const Vec3 out = Cross(forward, up).Normalized() * (side == 0 ? -1.0f : 1.0f);
         const float arm = m_metrics.upperArm + m_metrics.forearm;

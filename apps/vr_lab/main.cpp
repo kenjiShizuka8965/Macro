@@ -59,6 +59,7 @@ extern "C" int macro_easy_font_print(float x, float y, char* text, unsigned char
 namespace {
 
 bool g_rayTracing = true; ///< the renderer traces rays (gfx; not --renderer gl / software)
+bool g_glRenderer = false; ///< --renderer gl: foveation is off (its GL compositor path shows stale layers: needs fixing)
 std::string g_avatar; ///< --avatar: a humanoid glTF driven by the headset and controllers
 float g_aimPitch = 0.0f; ///< --aim-pitch: degrees the aim ray tilts down
 float g_eyeScale = 0.0f; ///< --vr-scale (0: auto, at most 2048 px a side - PSVR2's panel is 2000 x 2040)
@@ -356,7 +357,7 @@ private:
         static const char* const kRt[] = {"off (traced everywhere)", "screen centre", "gaze"};
         const char* rt = g_rayTracing ? "" : " (needs gfx)";
         switch (r) {
-            case 0: return Format("Foveated rendering: {}", kFov[m_foveation]);
+            case 0: return g_glRenderer ? std::string("Foveated rendering: needs --renderer gfx (the GL path shows stale layers)") : Format("Foveated rendering: {}", kFov[m_foveation]);
             case 1: return Format("Fovea size: {} degrees across", int(m_foveaDegrees[m_foveaSize] * 2));
             case 2: return Format("Periphery resolution: {:.0f}%", m_peripheryScales[m_periphery] * 100);
             case 3: return Format("RT reflections fovea: {}{}", kRt[m_fovea], rt);
@@ -385,7 +386,7 @@ private:
     void Change(const EngineContext& ctx, int r, int d) {
         auto cycle = [&](int& v, int n) { v = (v + d + n) % n; };
         switch (r) {
-            case 0: cycle(m_foveation, 3); break;
+            case 0: if (!g_glRenderer) { cycle(m_foveation, 3); } break;
             case 1: cycle(m_foveaSize, 4); break;
             case 2: cycle(m_periphery, 3); break;
             case 3: cycle(m_fovea, 3); if (m_fovea != 0) { m_rt.reflections = true; } break;
@@ -545,7 +546,12 @@ private:
             m_avatarRig = anim::HumanoidRig::Detect(m_avatarSkeleton);
             anim::ApplyToModel(m_avatarSkeleton.rest, model.data);
             gltf::UpdateWorld(model.data);
-            const Mat4 turn = Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, 3.14159265f)); // glTF characters face +z; the IK wants -z
+            Vec3 facing;
+            {
+                anim::PoseEditor probe(model.data, Mat4::Identity());
+                facing = anim::BodyIk::RestFacing(probe, m_avatarRig); // glTF characters face +z, VRM 0.x ones -z
+            }
+            const Mat4 turn = Mat4::Rotation(anim::FromTo(facing, {0, 0, -1})); // the IK wants -z
             float eyeY = 0;
             if (m_avatarRig.head >= 0) { eyeY = model.data.nodes[std::size_t(m_avatarRig.head)].world.TransformPoint({0, 0, 0}).y; }
             const float scale = eyeY > 0.1f ? m_head.position.y / (eyeY + 0.08f * eyeY / 1.6f) : 1.0f;
@@ -553,8 +559,8 @@ private:
             anim::PoseEditor pose(model.data, m_avatarWorld);
             m_bodyIk.Bind(pose, m_avatarRig);
             m_avatarBound = true;
-            m_log->Info("VrLab", "avatar: {} bones, rig {} (arms {}, legs {}), scaled x{:.2f} to your eye height", m_avatarSkeleton.Count(),
-                          m_bodyIk.Bound() ? "ok" : "not humanoid", m_avatarRig.HasArms(), m_avatarRig.HasLegs(), scale);
+            m_log->Info("VrLab", "avatar: {} bones, rig {} (arms {}, legs {}), faces ({:.2f}, {:.2f}, {:.2f}) at rest, scaled x{:.2f} to your eye height", m_avatarSkeleton.Count(),
+                          m_bodyIk.Bound() ? "ok" : "not humanoid", m_avatarRig.HasArms(), m_avatarRig.HasLegs(), facing.x, facing.y, facing.z, scale);
         }
         if (!m_bodyIk.Bound()) { return; }
         if (m_avatarPosedFrame != m_frames) {
@@ -854,6 +860,7 @@ int main(int argc, char** argv) {
         .Option("--aim-pitch", "DEG", "tilt the controller aim ray down by DEG (-30..30; for aim poses that point high)", g_aimPitch, -30.0f, 30.0f);
     if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
     g_rayTracing = config.renderer != "gl" && config.renderer != "software";
+    g_glRenderer = config.renderer == "gl";
     bool vsyncAsked = false;
     for (int i = 1; i < argc; ++i) { vsyncAsked = vsyncAsked || std::string_view(argv[i]) == "--vsync"; }
     if (vr == 1 && !vsyncAsked) { config.vsync = false; } // the headset paces the frames: the desktop mirror's vsync (60 Hz) held the app near 55 fps

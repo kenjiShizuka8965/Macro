@@ -210,7 +210,13 @@ bool MakeSwapchain(State& s, Swapchain& sc, int width, int height) {
     ci.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
     ci.format = s.swapchainFormat, ci.sampleCount = 1, ci.width = std::uint32_t(width), ci.height = std::uint32_t(height);
     ci.faceCount = 1, ci.arraySize = 1, ci.mipCount = 1;
-    if (XrResult r = xrCreateSwapchain(s.session, &ci, &sc.handle); r != XR_SUCCESS) { LogPrintf(LogLevel::Warning, "[openxr] xrCreateSwapchain %dx%d failed (%d)\n", width, height, int(r)); return false; }
+    if (XrResult r = xrCreateSwapchain(s.session, &ci, &sc.handle); r != XR_SUCCESS) {
+        // No handle (it's undefined after a failure), and the size it was asked for: FitSwapchains doesn't retry the
+        // same size every frame (it would log every frame); a different size tries again.
+        sc.handle = XR_NULL_HANDLE, sc.width = std::int32_t(width), sc.height = std::int32_t(height);
+        LogPrintf(LogLevel::Error, "[openxr] xrCreateSwapchain %dx%d failed (%d)\n", width, height, int(r));
+        return false;
+    }
     sc.width = std::int32_t(ci.width), sc.height = std::int32_t(ci.height);
     std::uint32_t n = 0;
     if (XrResult r = xrEnumerateSwapchainImages(sc.handle, 0, &n, nullptr); r != XR_SUCCESS || n == 0) { LogPrintf(LogLevel::Warning, "[openxr] xrEnumerateSwapchainImages failed (%d)\n", int(r)); return false; }

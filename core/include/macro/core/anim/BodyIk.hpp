@@ -62,7 +62,7 @@ public:
     Settings settings;
 
     /// Measures the rig (proportions, rest orientations, capsules) from the model's current pose, which must be its
-    /// rest pose facing -z. Call once after loading.
+    /// rest pose facing -z (RestFacing tells which way a model faces). Call once after loading.
     void Bind(const PoseEditor& pose, const HumanoidRig& rig, Vec3 up = {0, 1, 0});
     bool Bound() const noexcept { return m_bound; }
     /// One frame. The model should be in its rest (or animated) pose first: everything is relative to it.
@@ -79,6 +79,9 @@ public:
     /// Where the IK put each hand's target this frame (after prediction and collision), for debugging.
     Vec3 HandTarget(int side) const { return m_hand[std::size_t(side)].target; }
     void Reset() { m_started = false; }
+    /// Which way the rig faces in its rest pose (world, horizontal): toes ahead of the feet, else the eyes ahead of the
+    /// head, else +z (the glTF convention; VRM 0.x models face -z). Turn the model so this becomes -z before Bind.
+    static Vec3 RestFacing(const PoseEditor& pose, const HumanoidRig& rig, Vec3 up = {0, 1, 0});
 
 private:
     struct Hand {
@@ -99,6 +102,7 @@ private:
     std::vector<BodyCapsule> m_capsules;
     Quat m_headRest, m_chestRestInv;      ///< rest world rotations (model facing -z)
     std::array<Quat, 2> m_handRest{}, m_footRest{}; ///< rest world rotations (model facing -z)
+    std::array<Quat, 2> m_gripRest{};     ///< a controller held in each rest hand: -z along the forearm, +y up (T or A pose)
     std::array<float, 2> m_footSide{}, m_ankle{};   ///< rest: sideways offset from the hips, ankle height
     Vec3 m_eyeOffset{0, 0.07f, -0.09f};   ///< head bone -> between the eyes, head-local (rest)
     float m_restHeadHeight = 1.6f;        ///< above the feet
