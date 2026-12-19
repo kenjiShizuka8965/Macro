@@ -46,6 +46,7 @@
 #include "macro/core/Format.hpp"
 #include "macro/core/Utf8Path.hpp"
 #include "macro/core/anim/BodyIk.hpp"
+#include "macro/core/Profiler.hpp"
 #include "macro/core/vr/AimStabilizer.hpp"
 #include "macro/core/vr/GazeTest.hpp"
 #include "macro/core/vr/GazeTracker.hpp"
@@ -759,6 +760,16 @@ private:
                           m_gaze.active ? Format("; gaze ({:.2f}, {:.2f}, {:.2f})", m_gazeDir.x, m_gazeDir.y, m_gazeDir.z) : std::string());
             if (m_freshSamples > 0) {
                 ctx.log->Info("VrLab", "eye samples: {:.0f} / s (age {:.0f} ms), saccades so far {}", float(m_freshSamples) / std::max(m_fpsTime, 1e-3f), m_gaze.sampleAgeMs, m_tracker.Saccades());
+            }
+            if (ctx.profiler) { // where the frame goes (the app should run at the headset's rate: 90 / 120 Hz)
+                const FrameProfiler::Summary sum = ctx.profiler->Summarize(300);
+                std::string top;
+                int shown = 0;
+                for (const FrameProfiler::Row& row : sum.rows) {
+                    if (row.kind == FrameProfiler::Kind::Value || shown >= 6) { continue; }
+                    top += Format("{}{} {:.2f}", shown ? ", " : "", row.name, row.average), ++shown;
+                }
+                ctx.log->Info("VrLab", "frame {:.2f} ms (p99 {:.2f}), main thread {:.2f} ms; most: {}", sum.averageMs, sum.p99Ms, sum.cpuAverageMs, top);
             }
             m_fpsFrames = 0, m_fpsTime = 0, m_freshSamples = 0;
         }

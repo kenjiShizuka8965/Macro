@@ -214,6 +214,9 @@ public:
     virtual VrControllerModel ControllerModel(VrHand hand) const = 0;
     /// A headset (or the simulator) is there.
     virtual bool Available() const = 0;
+    /// A session is running on a real headset: the user is looking at it, not at the desktop window, so the engine
+    /// must not slow down when that window loses focus (the background frame cap held VR at 15 fps).
+    virtual bool Presenting() const { return false; }
     /// Pixel size per eye that the runtime recommends (render targets for RecordEyes).
     virtual std::array<int, 2> RecommendedEyeSize() const = 0;
     virtual bool Supports(VrBlendMode mode) const = 0;

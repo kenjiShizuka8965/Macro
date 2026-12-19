@@ -27,6 +27,7 @@ public:
     VrSystemInfo Info() const override;
     VrControllerModel ControllerModel(VrHand hand) const override;
     bool Available() const override;
+    bool Presenting() const override;
     std::array<int, 2> RecommendedEyeSize() const override;
     bool Supports(VrBlendMode mode) const override;
     bool SetBlendMode(VrBlendMode mode) override;

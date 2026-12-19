@@ -16,6 +16,7 @@
 #include "macro/core/Components.hpp"
 #include "macro/core/PlatformEvents.hpp"
 #include "macro/core/input/IInput.hpp"
+#include "macro/core/vr/IVrSystem.hpp"
 #include "macro/core/Services.hpp"
 #include "macro/core/render/IRenderer2D.hpp"
 #include "macro/core/Hash.hpp"
@@ -665,7 +666,9 @@ void Engine::Run() {
         if (m_config.maxFrames > 0 && static_cast<long long>(m_time.frame) >= m_config.maxFrames) { break; }
         const auto t0 = std::chrono::steady_clock::now();
         int fps = m_config.maxFps;
-        if (!m_focused) { // in the background: no one is watching closely, save power
+        const IVrSystem* vr = m_services.Get<IVrSystem>();
+        if (!m_focused && !(vr && vr->Presenting())) { // in the background: no one is watching closely, save power
+                                                       // (not in VR: the headset is what's being watched)
             const int background = static_cast<int>(m_settings.Get("display.backgroundFps"));
             if (background > 0) { fps = fps > 0 ? std::min(fps, background) : background; }
         }

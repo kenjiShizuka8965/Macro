@@ -1021,6 +1021,7 @@ void OpenXrVr::BeginNextFrame() {
 // ---- main thread ---------------------------------------------------------------------------------------------
 
 bool OpenXrVr::Available() const { return m_state->instance && m_state->system != XR_NULL_SYSTEM_ID && !m_state->failed; }
+bool OpenXrVr::Presenting() const { return m_state->session && m_state->running && !m_state->failed; }
 
 std::array<int, 2> OpenXrVr::RecommendedEyeSize() const { return m_state->eyeSize; }
 
