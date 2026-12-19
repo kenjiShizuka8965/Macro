@@ -14553,9 +14553,11 @@ static void RGFW__osxKeyDown(id self, SEL _cmd, id event) {
 
     RGFW_keyCallback(win, value, win->internal.mod, repeat, 1);
 
-	id nsstring = ((id(*)(id, SEL))objc_msgSend)(event, sel_registerName("charactersIgnoringModifiers"));
+	/* Macro: "characters" (what the layout types: Option+m is a micro sign, Shift+1 is "!"), not
+	   charactersIgnoringModifiers; and walk the UTF-8 bytes (length counted UTF-16 units: multi-byte text was cut) */
+	id nsstring = ((id(*)(id, SEL))objc_msgSend)(event, sel_registerName("characters"));
     const char* string = NSString_to_char(nsstring);
-	size_t count = (size_t)((int (*)(id, SEL))objc_msgSend)(nsstring, sel_registerName("length"));
+	size_t count = string ? strlen(string) : 0;
 
 	for (size_t index = 0; index < count;
 			RGFW_keyCharCallback(win, RGFW_decodeUTF8(&string[index], &index))

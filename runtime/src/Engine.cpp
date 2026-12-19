@@ -8,6 +8,7 @@
 #include "PowerSampler.hpp"
 #include "ThreadCalibrator.hpp"
 #include <algorithm>
+#include <filesystem>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -114,7 +115,11 @@ bool Engine::Initialize() {
         if (!m_files.GetMount(scheme)) { m_files.Mount(scheme, factory()); }
     };
     mountIfMissing("bin", [&] { return std::make_unique<DirectoryMount>(m_config.gameDirectory); });
-    mountIfMissing("engine", [&] { return std::make_unique<DirectoryMount>(m_config.gameDirectory + "/engine_assets"); });
+    mountIfMissing("engine", [&] { // the engine's own assets (fonts, controller models): installed beside the game, or the
+        std::error_code ec;      // repository's assets/ when run from the source tree
+        const std::string installed = m_config.gameDirectory + "/engine_assets";
+        return std::make_unique<DirectoryMount>(std::filesystem::is_directory(installed, ec) ? installed : m_config.gameDirectory + "/assets");
+    });
     mountIfMissing("mem", [] { return std::make_unique<MemoryMount>(); });
     // Per-user folders: save://, config://, cache://, logs://, mods://, user://, screenshots://, exports://.
     const bool portable = m_config.portable || m_files.Exists(Uri("bin://portable.txt"));

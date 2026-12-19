@@ -263,6 +263,7 @@ void BatchRenderer2D::DrawText(const Font& font, std::string_view text, Vec2 pos
         }
         pen += g->advance;
     }
+    if (font.source) { font.source->Flush(); } // glyphs baked for this text (first use of a character) reach the GPU
 }
 
 float BatchRenderer2D::MeasureText(const Font& font, std::string_view text, float height, DrawSpace space) const {

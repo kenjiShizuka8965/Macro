@@ -353,6 +353,36 @@ static void TestFontBake() {
     // Garbage is rejected (the loader then serves its fallback font).
     ByteBuffer junk(4096, std::byte{0x5A});
     CHECK(!BakeFontAtlas(junk, font, rgba));
+
+    // On-demand glyphs: Greek from the font itself (Noto Sans has it), then from a fallback (Archivo Black has no
+    // Greek; MACRO_FONT_FALLBACKS points at Noto Sans), and a character nobody has stays absent.
+    auto read = [](const std::filesystem::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        const std::vector<char> raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        ByteBuffer b(raw.size());
+        if (!raw.empty()) { std::memcpy(b.data(), raw.data(), raw.size()); }
+        return b;
+    };
+    const std::filesystem::path noto = std::filesystem::path(__FILE__).parent_path().parent_path() / "assets" / "fonts" / "NotoSans-Regular.ttf";
+#if defined(_WIN32)
+    _putenv_s("MACRO_FONT_FALLBACKS", noto.string().c_str());
+#else
+    setenv("MACRO_FONT_FALLBACKS", noto.string().c_str(), 1);
+#endif
+    Font own;
+    CHECK(BakeFont(read(noto), own, rgba) != nullptr);
+    const Font::Glyph* alpha = own.Find(0x03B1);
+    CHECK(alpha && alpha->advance > 10.0f && alpha->u1 > alpha->u0);
+    Font archivo;
+    CHECK(BakeFont(bytes, archivo, rgba) != nullptr);
+    const Font::Glyph* fromFallback = archivo.Find(0x03B2); // beta
+    CHECK(fromFallback && fromFallback->x1 > fromFallback->x0);
+    CHECK(archivo.Find(0x10FFFD) == nullptr && archivo.Find(0x10FFFD) == nullptr); // private use plane: nobody (asked twice: cached)
+    // Many new glyphs: the atlas grows once and earlier glyphs keep pointing at their texels (UVs halved).
+    const float u1Before = fromFallback->u1;
+    for (std::uint32_t cp = 0x0400; cp < 0x0500; ++cp) { archivo.Find(cp); } // Cyrillic from the fallback
+    for (std::uint32_t cp = 0x1F00; cp < 0x2000; ++cp) { archivo.Find(cp); } // Greek extended
+    CHECK(archivo.atlasWidth == 2048 && std::abs(archivo.Find(0x03B2)->u1 - u1Before * 0.5f) < 1e-6f);
 }
 
 /// Rebinding: capture the next press, idle actions while capturing, conflicts, reset, and the saved text.

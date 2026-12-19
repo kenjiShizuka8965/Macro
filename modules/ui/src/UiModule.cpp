@@ -50,6 +50,11 @@ bool UiModule::Initialize(EngineContext& ctx) {
     m_screens.m_log = ctx.log;
     m_settings = ctx.settings;
     ctx.services->Provide<UiScreens>(&m_screens, ctx.owner);
+    // The default font for every screen (unless the game sets UiScreens::font): Noto Sans from the engine's assets -
+    // Latin, Greek and Cyrillic; other scripts come from the system's fonts as they are needed (Font::source).
+    const Uri defaultFont("engine://fonts/NotoSans-Regular.ttf");
+    m_assets = ctx.assets;
+    if (ctx.assets && ctx.files && ctx.files->Exists(defaultFont)) { m_defaultFont = ctx.assets->Load<Font>("engine://fonts/NotoSans-Regular.ttf"); }
     if (IInput* input = ctx.services->Get<IInput>()) {
         using B = InputBinding;
         for (const ActionDesc& a : {
@@ -80,7 +85,7 @@ bool UiModule::Initialize(EngineContext& ctx) {
         }
         IRenderer2D* r = moduleCtx.services->Get<IRenderer2D>();
         if (!r) { return; }
-        const TextMeasure measure = Document::MeasureWith(*r, m_screens.reference, m_screens.font);
+        const TextMeasure measure = Document::MeasureWith(*r, m_screens.reference, ScreenFont());
         std::int16_t layer = 200;
         for (auto& s : m_screens.m_screens) {
             if (const Localisation* loc = moduleCtx.localisation) { // translated text, current language
@@ -141,7 +146,7 @@ bool UiModule::Initialize(EngineContext& ctx) {
                 }
             }
             s.doc->Layout(m_screens.reference, measure);
-            s.doc->Draw(*r, m_screens.reference, layer, m_screens.font);
+            s.doc->Draw(*r, m_screens.reference, layer, ScreenFont());
             layer = std::int16_t(layer + 100);
         }
     }, ctx.owner, 1000);

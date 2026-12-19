@@ -5,15 +5,30 @@
 //     FontHandle title = ctx.assets->Load<Font>("game://fonts/Title.ttf");
 //     if (const Font* f = ctx.assets->Get(title)) { renderer.DrawText(*f, "SCORE 120", pos, height, Color::White()); }
 //
-// Glyphs cover Latin-1 (U+0020..U+00FF); other characters draw as '?'. A missing or broken file gives a fallback
-// Font (isFallback, no texture) that IRenderer2D draws with the built-in debug font, so text never disappears.
+// Latin-1 (U+0020..U+00FF) is baked when the font loads. Any other character is baked the first time it is drawn
+// (Font::source): from the font itself, else from fallback fonts (the system's: CJK, Hangul, Arabic, Devanagari...),
+// into the same atlas; a character no font has draws as '?'. A missing or broken file gives a fallback Font
+// (isFallback, no texture) that IRenderer2D draws with the built-in debug font, so text never disappears.
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <unordered_map>
 #include <vector>
 #include "macro/core/Assets.hpp"
 #include "macro/core/render/RenderTypes.hpp"
 
 namespace macro {
+
+struct Font;
+
+/// Bakes characters outside Latin-1 on demand (the render module's atlas; see Font::Find). Flush uploads what was
+/// baked since the last call (one texture update per text draw that needed new glyphs).
+class FontGlyphSource {
+public:
+    virtual ~FontGlyphSource() = default;
+    virtual void Bake(std::uint32_t codepoint, Font& font) = 0; ///< adds font.more[codepoint] (present or not)
+    virtual void Flush() = 0;
+};
 
 struct Font {
     struct Glyph {
@@ -34,11 +49,23 @@ struct Font {
     bool sdf = false;         ///< the atlas alpha is a distance field (0.5 = outline), drawn with Shape::SdfGlyph
     float sdfSpread = 0;      ///< baked pixels of distance on each side of the outline
     bool isFallback = false;
+    /// Glyphs baked on demand (outside Latin-1, or Latin-1 ones the font lacks), and who bakes them.
+    mutable std::unordered_map<std::uint32_t, Glyph> more;
+    std::shared_ptr<FontGlyphSource> source;
 
-    const Glyph* Find(std::uint32_t codepoint) const noexcept {
-        if (codepoint < kFirst || codepoint > kLast) { return nullptr; }
-        const Glyph& g = glyphs[codepoint - kFirst];
-        return g.present ? &g : nullptr;
+    const Glyph* Find(std::uint32_t codepoint) const {
+        if (codepoint >= kFirst && codepoint <= kLast) {
+            const Glyph& g = glyphs[codepoint - kFirst];
+            if (g.present) { return &g; }
+        }
+        auto it = more.find(codepoint);
+        if (it == more.end()) {
+            if (!source || codepoint < kFirst) { return nullptr; }
+            source->Bake(codepoint, const_cast<Font&>(*this)); // (the atlas is a cache: logically const)
+            it = more.find(codepoint);
+            if (it == more.end()) { return nullptr; }
+        }
+        return it->second.present ? &it->second : nullptr;
     }
 };
 

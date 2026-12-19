@@ -1,6 +1,6 @@
 # Third-party code
 
-Macro includes the libraries below, unmodified, under vendor/. Each folder has the library's full licence text, and
+Macro includes the libraries below under vendor/, unmodified except for the small fixes listed under "Local changes". Each folder has the library's full licence text, and
 any NOTICE file it ships. Every licence here allows commercial use and closed or open redistribution, provided the
 notices are kept.
 
@@ -40,3 +40,22 @@ the operating system's own codecs.
 - Used: generic-trigger-squeeze-thumbstick, oculus-touch-v3, valve-index, meta-quest-touch-plus,
   meta-quest-touch-pro, pico-4 and samsung-odyssey (left/right .glb + profile.json) and htc-vive's
   profile.json in assets/vr/controllers (vr_lab; the moving parts are posed by core's ControllerAnimator)
+
+## Assets
+
+| Asset | Folder | Licence | Used for |
+|---|---|---|---|
+| Noto Sans Regular (The Noto Project Authors) | assets/fonts/NotoSans-Regular.ttf | SIL OFL 1.1 (assets/fonts/OFL-NotoSans.txt) | the UI's default font (Latin, Greek, Cyrillic) |
+
+Other scripts (Japanese, Chinese, Korean, Indic, Arabic...) come from the fonts installed on the user's system at run
+time; none are shipped.
+
+## Local changes
+
+- RGFW (`vendor/rgfw/RGFW.h`):
+  - The macOS clipboard read takes the text's exact UTF-8 length (`lengthOfBytesUsingEncoding:`); the maximum
+    length pasted bytes past the end of the string.
+  - macOS typed text uses `characters`, so Option and Shift layouts work (Option+m is µ), and the bytes of
+    multi-byte text are walked.
+- Basis Universal (`vendor/basisu/transcoder/basisu_transcoder_internal.h`): includes `<cfloat>`, with an `FLT_MIN`
+  fallback for libc++ builds without transitive includes.

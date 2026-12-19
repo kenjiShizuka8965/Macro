@@ -400,7 +400,9 @@ pub fn build(b: *std.Build) void {
     module_tests.root_module.addIncludePath(b.path("vendor/miniaudio"));
     for ([_]*std.Build.Step.Compile{ runtime, input, physics, physics3d, models, media, vr, spatial_audio, audio, ui, net, render, gfx, core }) |lib| module_tests.root_module.linkLibrary(lib);
     linkPlatformLibraries(ctx, module_tests.root_module);
-    test_step.dependOn(&b.addRunArtifact(module_tests).step);
+    const run_module_tests = b.addRunArtifact(module_tests);
+    test_step.dependOn(&run_module_tests.step);
+    b.step("module-test", "Run only the module tests").dependOn(&run_module_tests.step);
 
     const gfx_tests = b.addExecutable(.{ .name = "gfx_tests", .root_module = newModule(ctx) });
     gfx_tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{"gfx_tests.cpp"}, .flags = &cpp_flags });

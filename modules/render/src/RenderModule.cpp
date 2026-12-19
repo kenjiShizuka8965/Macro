@@ -37,7 +37,7 @@ double LatencyMs(double inputSeconds, std::chrono::steady_clock::time_point pres
 
 namespace {
 
-/// Bakes TrueType / OpenType fonts into a glyph atlas (stb_truetype, Latin-1, 2x horizontal oversampling).
+/// Bakes TrueType / OpenType fonts into a glyph atlas (stb_truetype: Latin-1 now, other characters when first drawn).
 class FontLoader final : public IAssetLoader {
 public:
     explicit FontLoader(IRenderDevice& device) : m_device(device) {}
@@ -48,10 +48,11 @@ public:
     std::shared_ptr<void> Load(const ByteBuffer& bytes, const Uri&) override {
         auto font = std::make_unique<Font>();
         std::vector<std::uint32_t> rgba;
-        if (!BakeFontAtlas(bytes, *font, rgba)) { return nullptr; }
+        if (!BakeFont(bytes, *font, rgba)) { return nullptr; }
         TextureDesc desc{font->atlasWidth, font->atlasHeight};
         desc.filter = TextureFilter::Linear;
         font->texture = m_device.CreateTexture(desc, rgba.data());
+        AttachFontTexture(*font, &m_device); // other characters: baked when first drawn, the texture updated then
         IRenderDevice* device = &m_device;
         return std::shared_ptr<Font>(font.release(), [device](Font* f) {
             device->DestroyTexture(f->texture);

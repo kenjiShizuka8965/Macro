@@ -17,6 +17,7 @@
 #include "macro/core/FileSystem.hpp"
 #include "macro/core/Module.hpp"
 #include "macro/core/PlatformEvents.hpp"
+#include "macro/core/render/Font.hpp"
 #include "macro/core/render/Texture.hpp"
 #include "macro/ui/Ui.hpp"
 
@@ -82,6 +83,13 @@ private:
     std::string m_bindingNote;     ///< shown in #controls-note
     bool m_waitRelease = false;    ///< after a capture: ignore UI input until the keys / buttons are released
     std::unordered_map<std::string, AssetHandle<Texture>> m_images; ///< <img src> URIs loaded so far
+    AssetHandle<Font> m_defaultFont; ///< engine://fonts/NotoSans-Regular.ttf when present
+    AssetManager* m_assets = nullptr;
+    const Font* ScreenFont() const {
+        if (m_screens.font) { return m_screens.font; }
+        const Font* f = m_defaultFont.IsValid() && m_assets ? m_assets->Get(m_defaultFont) : nullptr;
+        return f && !f->isFallback ? f : nullptr;
+    }
     Settings* m_settings = nullptr;
     UiScreens m_screens;
     bool m_mouseWasDown = false;
