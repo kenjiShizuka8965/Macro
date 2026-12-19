@@ -1,0 +1,15 @@
+# Escape leaves the field (typing after it changes nothing), Tab then moves the focus to the first
+# focusable (the button); activating it fires no action (the coverage page's button has no action).
+# ci: ui_demo --page tests/ui/coverage/interaction.html
+@0 wait log "[UI demo] Loaded" 30s
++5 key Tab tap
++5 key Tab tap                     # #field
++0 wait log "[UI demo] focus 'field'" 60
++5 key Escape tap                  # leaves the field
++5 key T tap                       # nothing is focused: no field text changes
++10 expect nolog "field 'field' = 'textt'"
++5 key Tab tap                     # the focus starts over at the first focusable
++0 wait log "[UI demo] focus 'button'" 60
++5 key Enter tap                   # the button has no action attribute: nothing fires
++10 expect nolog "action '"
++5 quit

@@ -1,0 +1,14 @@
+# A double click selects the word under the pointer in #field: the caret snaps to the word's end and typing
+# replaces the whole word ("hello world" -> "hello x").
+# ci: ui_demo --page tests/ui/click.html
+@0 wait log "[UI demo] Loaded" 30s
++5 click 160 64                    # into #field (absolute position in click.html)
++0 wait log "[UI demo] caret 'field' = 0" 60
++5 text "hello world"
++0 wait log "[UI demo] field 'field' = 'hello world'" 60
++20 click 250 64                   # on "world" (the field starts at x 60; 20 px text)
++3 click 250 64                    # again within 0.4 s: a double click
++0 wait log "[UI demo] caret 'field' = 11" 60
++5 key X tap
++0 wait log "[UI demo] field 'field' = 'hello x'" 60
++5 quit

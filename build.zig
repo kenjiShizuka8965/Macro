@@ -272,6 +272,19 @@ pub fn build(b: *std.Build) void {
         b.getInstallStep().dependOn(&b.addInstallArtifact(web_tests, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
         b.installFile("apps/web/macro_webgpu.js", "web/macro_webgpu.js");
         b.installFile("tools/web/gfx_web_tests.html", "web/gfx_web_tests.html");
+        // File system storage tests for the browser (save:// through IndexedDB / localStorage, a reload apart):
+        // zig-out/web/fs_web_tests.html, run by tools/web/run_gfx_web_tests.py --fs.
+        const fs_tests = b.addExecutable(.{ .name = "fs_web_tests", .root_module = newModule(ctx) });
+        fs_tests.wasi_exec_model = .reactor;
+        fs_tests.entry = .disabled;
+        fs_tests.rdynamic = true;
+        fs_tests.initial_memory = 64 * 1024 * 1024;
+        fs_tests.max_memory = 512 * 1024 * 1024;
+        fs_tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{"fs_web_tests.cpp"}, .flags = ctx.cpp });
+        fs_tests.root_module.addIncludePath(b.path("core/include"));
+        fs_tests.root_module.linkLibrary(core);
+        b.getInstallStep().dependOn(&b.addInstallArtifact(fs_tests, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
+        b.installFile("tools/web/fs_web_tests.html", "web/fs_web_tests.html");
         return; // the Web host (apps/web) is linked by the game's build together with the game code
     }
 

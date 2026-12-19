@@ -1,0 +1,17 @@
+# maxlength cuts typed text in #short (maxlength=4): six characters type four, more typing changes nothing.
+# ci: ui_demo --page tests/ui/coverage/interaction2.html
+@0 wait log "[UI demo] Loaded" 30s
++5 key Tab tap
++5 key Tab tap
++5 key Tab tap                     # #short (the third focusable, empty, maxlength 4)
++0 wait log "[UI demo] focus 'short'" 60
++5 key A tap
++2 key B tap
++2 key C tap
++2 key D tap
++2 key E tap
++2 key F tap                       # six characters: the field keeps four
++0 wait log "[UI demo] field 'short' = 'abcd'" 60
++5 expect nolog "field 'short' = 'abcde'"
++0 wait log "[UI demo] caret 'short' = 4" 60
++5 quit

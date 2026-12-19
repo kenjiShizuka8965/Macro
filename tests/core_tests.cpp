@@ -57,6 +57,7 @@
 #include <atomic>
 #include <numeric>
 #include "macro/core/FileSystem.hpp"
+#include "macro/core/Utf8Path.hpp"
 #include "macro/core/GameModule.hpp"
 #include "macro/core/Random.hpp"
 #include "macro/core/Scheduler.hpp"
@@ -1866,6 +1867,164 @@ static void TestGazeTracker() {
     CHECK(outJitter < rawJitter * 0.6f && g.Saccades() == 1 && firstPredictionError >= 0 && firstPredictionError < 6.0f && landed < 0.5f);
 }
 
+static void TestFileSystemStorage() {
+    int checks = 0;
+    const auto check = [&](bool ok, std::string_view what) {
+        if (!ok) { std::printf("FAIL file system: %s\n", what.data()); }
+        CHECK(ok);
+        ++checks;
+    };
+    // ---- URI handling: schemes are isolated, nothing escapes a mount, odd names round-trip
+    {
+        VirtualFileSystem vfs;
+        vfs.Mount("mem", std::make_unique<MemoryMount>());
+        vfs.Mount("mem2", std::make_unique<MemoryMount>());
+        check(vfs.WriteText(Uri("mem://iso.txt"), "one") && vfs.WriteText(Uri("mem2://iso.txt"), "two"), "same path in two schemes");
+        check(vfs.ReadText(Uri("mem://iso.txt")).value_or("") == "one" && vfs.ReadText(Uri("mem2://iso.txt")).value_or("") == "two", "schemes do not see each other");
+        check(!Uri("mem://../secret.txt").IsValid() && !Uri("mem://a/../../secret.txt").IsValid(), "dot-dot refused");
+        check(!vfs.ReadBytes(Uri("mem://../secret.txt")).has_value(), "no read outside the mount");
+        check(vfs.WriteText(Uri("mem://\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e/\xf0\x9f\x99\x82.txt"), "unicode"), "Japanese + emoji name write");
+        check(vfs.ReadText(Uri("mem://\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e/\xf0\x9f\x99\x82.txt")).value_or("") == "unicode", "Japanese + emoji name read");
+        check(vfs.WriteText(Uri("mem://with space/file name.txt"), "spaced"), "spaces in the name");
+        check(vfs.ReadText(Uri("mem://with space/file name.txt")).value_or("") == "spaced", "spaces read back");
+        const std::string longName(255, 'n');
+        check(vfs.WriteText(Uri("mem://" + longName + ".txt"), "long") && vfs.Exists(Uri("mem://" + longName + ".txt")), "255-character name");
+        check(vfs.WriteText(Uri("mem://Case.txt"), "upper") && vfs.Exists(Uri("mem://Case.txt")) && !vfs.Exists(Uri("mem://case.txt")), "names are case-sensitive");
+    }
+    // ---- MemoryMount: overwrite, zero bytes, a 50 MB file, remove, list
+    {
+        VirtualFileSystem vfs;
+        vfs.Mount("mem", std::make_unique<MemoryMount>());
+        check(vfs.WriteText(Uri("mem://a.txt"), "first") && vfs.WriteText(Uri("mem://a.txt"), "second"), "overwrite");
+        check(vfs.ReadText(Uri("mem://a.txt")).value_or("") == "second", "read sees the overwrite");
+        check(vfs.Write(Uri("mem://empty.bin"), nullptr, 0), "zero-byte write");
+        const auto empty = vfs.ReadBytes(Uri("mem://empty.bin"));
+        check(empty.has_value() && empty->empty(), "zero-byte read");
+        ByteBuffer big(50u << 20);
+        for (std::size_t i = 0; i < big.size(); i += 4096) { big[i] = std::byte(i & 0xff); }
+        check(vfs.Write(Uri("mem://big.bin"), big.data(), big.size()), "50 MB write");
+        const auto back = vfs.ReadBytes(Uri("mem://big.bin"));
+        check(back.has_value() && *back == big, "50 MB read matches");
+        check(vfs.List(Uri("mem://")).size() == 3, "list counts the files");
+        check(vfs.Remove(Uri("mem://a.txt")) && !vfs.Exists(Uri("mem://a.txt")), "remove");
+        check(!vfs.Remove(Uri("mem://a.txt")) && !vfs.Remove(Uri("mem://never.txt")), "removing a missing file fails");
+        check(!vfs.ReadBytes(Uri("mem://missing.txt")).has_value(), "missing file: an error, not a crash");
+    }
+#if !defined(__wasm__)
+    // ---- DirectoryMount: real files (Unicode + spaces on disk), read-only refuses, a file removed while open
+    {
+        std::error_code ec;
+        const auto root = std::filesystem::temp_directory_path(ec) / "macro-fs-test";
+        std::filesystem::create_directories(root, ec);
+        check(!ec, "temp directory created");
+        {
+            VirtualFileSystem vfs;
+            vfs.Mount("dir", std::make_unique<DirectoryMount>(Utf8FromPath(root), true));
+            check(vfs.WriteText(Uri("dir://saves/\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e save.txt"), "on disk"), "DirectoryMount unicode + spaces write");
+            check(vfs.ReadText(Uri("dir://saves/\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e save.txt")).value_or("") == "on disk", "DirectoryMount unicode read");
+            check(vfs.List(Uri("dir://saves")).size() == 1, "DirectoryMount list");
+            const auto stamp = vfs.ModifiedStamp(Uri("dir://saves/\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e save.txt"));
+            check(stamp > 0, "DirectoryMount modification stamp");
+            {   // the file is open while it is removed: POSIX unlinks it, Windows refuses (the bug that killed
+                // core_tests with exit 9 - the tests use error_code everywhere and only assert POSIX)
+                const std::string native = vfs.NativePath(Uri("dir://saves/\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e save.txt"));
+                std::ofstream open(native, std::ios::binary);
+                const bool removed = vfs.Remove(Uri("dir://saves/\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e save.txt"));
+#if defined(_WIN32)
+                check(!removed || !std::filesystem::exists(PathFromUtf8(native), ec), "Windows may refuse to remove an open file");
+#else
+                check(removed, "remove while the file is open (POSIX unlinks)");
+#endif
+                open.close();
+                std::filesystem::remove(std::filesystem::path(native), ec); // tidy up either way (error_code: may be gone)
+            }
+        }
+        {
+            VirtualFileSystem vfs;
+            vfs.Mount("ro", std::make_unique<DirectoryMount>(Utf8FromPath(root), false));
+            check(!vfs.WriteText(Uri("ro://no.txt"), "refused"), "a read-only mount refuses writes");
+            check(!vfs.Remove(Uri("ro://no.txt")), "a read-only mount refuses removes");
+        }
+        std::filesystem::remove_all(root, ec);
+    }
+    // ---- PickedFileMount: one file picked for reading (not writable), one for saving
+    {
+        std::error_code ec;
+        const auto root = std::filesystem::temp_directory_path(ec) / "macro-fs-picked";
+        std::filesystem::create_directories(root, ec);
+        const auto open = root / "chosen.txt", save = root / "target.txt";
+        { std::ofstream f(open, std::ios::binary); f << "picked"; }
+        VirtualFileSystem vfs;
+        auto mount = std::make_unique<PickedFileMount>();
+        PickedFileMount* picked = mount.get();
+        vfs.Mount("picked", std::move(mount));
+        const Uri forReading = picked->Add(Utf8FromPath(open), false);
+        const Uri forSaving = picked->Add(Utf8FromPath(save), true);
+        check(vfs.ReadText(forReading).value_or("") == "picked", "picked file reads");
+        check(!vfs.WriteText(forReading, "no"), "a file picked for reading refuses writes");
+        check(vfs.WriteText(forSaving, "saved") && vfs.ReadText(forSaving).value_or("") == "saved", "a file picked for saving writes");
+        std::filesystem::remove_all(root, ec);
+    }
+#endif
+    // ---- OverlayMount: the top layer wins reads, writes go to the first writable layer, List merges
+    {
+        std::error_code ec;
+        const auto topDir = std::filesystem::temp_directory_path(ec) / "macro-fs-overlay";
+        std::filesystem::create_directories(topDir, ec);
+        { std::ofstream f(topDir / "shadowed.txt", std::ios::binary); f << "top"; }
+        VirtualFileSystem vfs;
+        std::vector<std::unique_ptr<IMount>> layers;
+        layers.push_back(std::make_unique<DirectoryMount>(Utf8FromPath(topDir), false)); // top: read-only
+        layers.push_back(std::make_unique<MemoryMount>());                               // mid: takes the writes
+        layers.push_back(std::make_unique<MemoryMount>());                               // bottom
+        MemoryMount* mid = static_cast<MemoryMount*>(layers[1].get());
+        MemoryMount* bottom = static_cast<MemoryMount*>(layers[2].get());
+        bottom->Restore("base.txt", std::as_bytes(std::span{"bottom", 6}));
+        vfs.Mount("over", std::make_unique<OverlayMount>(std::move(layers)));
+        check(vfs.ReadText(Uri("over://base.txt")).value_or("") == "bottom", "the bottom layer is reachable");
+        check(vfs.ReadText(Uri("over://shadowed.txt")).value_or("") == "top", "the top layer wins the read");
+        check(vfs.WriteText(Uri("over://shadowed.txt"), "from the overlay"), "write through the overlay");
+        const auto inMid = mid->Read("shadowed.txt");
+        check(inMid.has_value() && !bottom->Exists("shadowed.txt"), "the write landed in the first writable layer");
+        check(vfs.ReadText(Uri("over://shadowed.txt")).value_or("") == "top", "a read-only layer above still shadows it (reads go top first)");
+        check(vfs.WriteText(Uri("over://fresh.txt"), "new") && vfs.ReadText(Uri("over://fresh.txt")).value_or("") == "new", "a new file written through the overlay is visible");
+        const auto names = vfs.List(Uri("over://"));
+        check(names.size() >= 2, "List merges the layers");
+        std::filesystem::remove_all(topDir, ec);
+    }
+    // ---- Concurrency: writes from several jobs to different files at once (MemoryMount had no lock until
+    // this test found it, 19 Dec)
+    {
+        VirtualFileSystem vfs;
+        vfs.Mount("mem", std::make_unique<MemoryMount>());
+        auto jobs = CreateJobSystem(4);
+        struct Write {
+            VirtualFileSystem* vfs;
+            std::atomic<int> index{0};
+            std::atomic<int> refused{0};
+        };
+        Write ctx{&vfs};
+        constexpr int kWrites = 12;
+        std::vector<JobHandle> handles;
+        const TaskFn task = [](void* p) {
+            Write& w = *static_cast<Write*>(p);
+            const int i = w.index.fetch_add(1);
+            std::string text = "payload " + std::to_string(i) + " " + std::string(500, char('a' + i % 26));
+            if (!w.vfs->WriteText(Uri("mem://jobs/file" + std::to_string(i) + ".txt"), text)) { ++w.refused; }
+        };
+        for (int i = 0; i < kWrites; ++i) { handles.push_back(jobs->Run(task, &ctx)); }
+        for (const JobHandle h : handles) { jobs->Wait(h); }
+        check(ctx.refused.load() == 0, "no job's write was refused");
+        bool all = true;
+        for (int i = 0; i < kWrites; ++i) {
+            const std::string text = "payload " + std::to_string(i) + " " + std::string(500, char('a' + i % 26));
+            all = all && vfs.ReadText(Uri("mem://jobs/file" + std::to_string(i) + ".txt")).value_or("") == text;
+        }
+        check(all, "every concurrent write landed intact");
+    }
+    std::printf("file system storage: %d checks\n", checks);
+}
+
 int main() {
     TestGazeTracker();
     TestGazeTest();
@@ -1873,6 +2032,7 @@ int main() {
     TestOneEuro();
     TestGameUtilities();
     TestControllerAnimator();
+    TestFileSystemStorage();
     TestVecMath();
     TestFft();
     TestConvolver();

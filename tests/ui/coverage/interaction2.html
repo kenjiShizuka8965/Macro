@@ -1,0 +1,33 @@
+<!-- CSS coverage: selectors, states, forms. Unsupported selectors are not reported yet: properties only. -->
+<style>
+button { padding: 6px 12px; background: #345; color: #fff; border-radius: 4px; cursor: pointer; user-select: none; pointer-events: auto; }
+button:hover { background: #456; }
+button:focus { outline: 2px solid #fff; }
+button:active { background: #234; }
+input { width: 200px; caret-color: red; accent-color: blue; appearance: none; resize: none; }
+.parent > .child { margin-left: 4px; }
+.a .b { margin-right: 4px; }
+li:nth-child(2) { color: red; }
+div::before { content: "x"; }
+@media (max-width: 600px) { button { padding: 2px; } }
+#list { height: 120px; overflow-y: scroll; background: #223; }
+.item { height: 40px; background: #334; color: #ccd; }
+</style>
+<button>Click</button><input id="field" type="text" value="text"><div class="parent"><div class="child">child</div></div>
+<!-- interaction.html + the controls the TAS coverage scripts need (tests/tas/ui_text_maxlength.tas,
+     ui_text_textarea.tas, ui_nav_*.tas): everything after the two focusables, so Tab still reaches the
+     button and #field first. A separate page: tests/module_tests.cpp walks interaction.html's Tab cycle. -->
+<input id="short" maxlength="4">
+<textarea id="story" rows="3">line one</textarea>
+<button id="one" action="nav-one">One</button>
+<button id="two" action="nav-two">Two</button>
+<div id="list">
+  <div class="item">item 1</div>
+  <div class="item">item 2</div>
+  <div class="item">item 3</div>
+  <div class="item">item 4</div>
+  <div class="item">item 5</div>
+  <div class="item">item 6</div>
+  <div class="item">item 7</div>
+  <div class="item">item 8</div>
+</div>

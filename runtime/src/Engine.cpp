@@ -263,7 +263,10 @@ void Engine::Shutdown() {
     // Also runs after a failed Initialize(): modules that did initialise are shut down in reverse order.
     if (!m_initialized && m_moduleOwners.empty()) { return; }
     if (!m_config.benchFile.empty()) { WriteBenchReport(); }
-    if (m_settings.Dirty()) { m_files.WriteText(Uri(kSettingsFile), m_settings.Save()); }
+    if (m_settings.Dirty()) { // Save() clears the flag: one write (and line) per burst of changes
+        m_files.WriteText(Uri(kSettingsFile), m_settings.Save());
+        m_logger.Info("Settings", "saved changed settings to {}", kSettingsFile);
+    }
     m_game.Unload(m_ctx, false);
     m_assets->ReleaseAll(); // before the modules go: asset deleters call into the render device / renderer they own
     for (std::size_t i = m_moduleOwners.size(); i-- > 0;) {
@@ -464,6 +467,8 @@ bool Engine::RunFrame(double now) {
 #else
                 key = Key::LeftControl;
 #endif
+            } else if (name == "Shift" || name == "Ctrl" || name == "Control" || name == "Alt") { // the left one
+                key = name == "Shift" ? Key::LeftShift : name == "Alt" ? Key::LeftAlt : Key::LeftControl;
             }
             for (int k = 0; k < int(Key::Count) && key == Key::Unknown; ++k) { if (ToString(Key(k)) == name) { key = Key(k); break; } }
             if (key == Key::Unknown) { m_logger.Warn("Engine", "TAS: unknown key '{}'", name); continue; }
@@ -496,6 +501,7 @@ bool Engine::RunFrame(double now) {
                 m_logger.Warn("Engine", "TAS: click needs a renderer (no display?), skipped");
             }
         }
+        for (const Vec2& notch : tas.scrolls) { m_events.Publish(MouseWheelEvent{notch * 60.0f}); } // one notch = 60 px, like the platform's wheel
         if (tas.screenshot) { m_events.Publish(KeyEvent{Key::F12, true, false}), m_events.Publish(KeyEvent{Key::F12, false, false}), m_tasQuitAt = -2.0; }
         if (tas.quit && m_tasQuitAt == -1.0) { m_tasQuitAt = now + 0.05; }
         if (tas.quit && m_tasQuitAt == -2.0) { m_tasQuitAt = now + 2.0; } // a screenshot is still being read back and saved
@@ -576,7 +582,7 @@ bool Engine::RunFrame(double now) {
         m_replay.EndFrame();
     }
     if (m_calibrator && m_threadBudgets && !m_pumping) {
-        if (m_settings.Dirty()) { m_files.WriteText(Uri(kSettingsFile), m_settings.Save()); }
+        if (m_settings.Dirty()) { m_files.WriteText(Uri(kSettingsFile), m_settings.Save()), m_logger.Info("Settings", "saved changed settings to {}", kSettingsFile); }
         if (m_calibrator->calibrator.Frame(*m_threadBudgets, m_logger)) {
             m_files.WriteText(Uri(kThreadsFile), m_threadBudgets->Save());
             PublishThreadInfo();

@@ -1,0 +1,14 @@
+# Home / End in the coverage page's #field ("text"; the caret starts at the end = 4), then typing still
+# lands at the right spot after the jumps.
+# ci: ui_demo --page tests/ui/coverage/interaction.html
+@0 wait log "[UI demo] Loaded" 30s
++5 key Tab tap                     # the button
++5 key Tab tap                     # #field; the caret sits at the end of "text"
++0 wait log "[UI demo] caret 'field' = 4" 60
++5 key Home tap                    # line start
++0 wait log "[UI demo] caret 'field' = 0" 60
++5 key End tap                     # line end
++0 wait log "[UI demo] caret 'field' = 4" 60
++5 key T tap                       # typing lands at the end again
++0 wait log "[UI demo] field 'field' = 'textt'" 60
++5 quit

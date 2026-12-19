@@ -6,9 +6,13 @@ namespace macro {
 
 // ---- MemoryMount -------------------------------------------------------------------------
 
-bool MemoryMount::Exists(std::string_view path) const { return m_files.contains(path); }
+bool MemoryMount::Exists(std::string_view path) const {
+    LockGuard lock(m_lock);
+    return m_files.contains(path);
+}
 
 std::optional<ByteBuffer> MemoryMount::Read(std::string_view path) const {
+    LockGuard lock(m_lock);
     auto it = m_files.find(path);
     if (it == m_files.end()) { return std::nullopt; }
     return it->second.data;
@@ -23,24 +27,30 @@ bool MemoryMount::Write(std::string_view path, const void* data, std::size_t siz
 }
 
 void MemoryMount::Restore(std::string_view path, std::span<const std::byte> data) {
+    LockGuard lock(m_lock);
     auto& entry = m_files[std::string(path)]; // (insert: still needs the key)
     entry.data.assign(data.begin(), data.end());
     entry.stamp = ++m_counter;
 }
 
 bool MemoryMount::Remove(std::string_view path) {
-    if (m_files.erase(std::string(path)) == 0) { return false; } // (erase's heterogeneous overload is libc++-finicky; removal is not hot)
+    {
+        LockGuard lock(m_lock);
+        if (m_files.erase(std::string(path)) == 0) { return false; } // (erase's heterogeneous overload is libc++-finicky; removal is not hot)
+    }
     if (m_observer) { m_observer(path, nullptr, 0, true); }
     return true;
 }
 
 std::uint64_t MemoryMount::ModifiedStamp(std::string_view path) const {
+    LockGuard lock(m_lock);
     auto it = m_files.find(path);
     return it == m_files.end() ? 0 : it->second.stamp;
 }
 
 std::vector<std::string> MemoryMount::List(std::string_view directory) const {
     std::vector<std::string> out;
+    LockGuard lock(m_lock);
     for (const auto& [path, entry] : m_files) {
         if (directory.empty() || (path.starts_with(directory) && path.size() > directory.size() && path[directory.size()] == '/')) {
             out.push_back(path);

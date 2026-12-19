@@ -1,0 +1,35 @@
+# Selection and per-character deletes in #field: Shift+arrows extend a selection, typing replaces it,
+# Backspace / Delete at both ends of the text do nothing, Ctrl+Backspace deletes the word before the caret.
+# ci: ui_demo --page tests/ui/coverage/interaction.html
+@0 wait log "[UI demo] Loaded" 30s
++5 key Tab tap
++5 key Tab tap                     # #field ("text", caret 4)
++0 wait log "[UI demo] caret 'field' = 4" 60
++5 key Home tap                    # to the start, then Shift+Right selects "te"
++0 wait log "[UI demo] caret 'field' = 0" 60
++5 key Shift down
++2 key Right tap
++0 wait log "[UI demo] caret 'field' = 1" 60
++2 key Right tap
++0 wait log "[UI demo] caret 'field' = 2" 60
++2 key Shift up
++5 key X tap                       # typing over the selection replaces it
++0 wait log "[UI demo] field 'field' = 'xxt'" 60
++0 wait log "[UI demo] caret 'field' = 1" 60
++5 key Backspace tap               # deletes 'x' before the caret
++0 wait log "[UI demo] field 'field' = 'xt'" 60
++5 key Left tap                    # to the very start (caret 0, logged)
++0 wait log "[UI demo] caret 'field' = 0" 60
++5 key Backspace tap               # at the start: nothing to delete
++10 expect nolog "field 'field' = 't'"
++5 key End tap
++0 wait log "[UI demo] caret 'field' = 2" 60
++5 key Delete tap                  # at the end: nothing to delete
++10 expect nolog "field 'field' = 'x'"
++5 key Left tap                    # caret between 'x' and 't'
++0 wait log "[UI demo] caret 'field' = 1" 60
++5 key Command down
++2 key Backspace tap               # Ctrl+Backspace deletes the word before the caret ("x")
++2 key Command up
++0 wait log "[UI demo] field 'field' = 't'" 60
++5 quit

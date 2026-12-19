@@ -106,15 +106,21 @@ public:
                 m_screens->Close(m_close);
                 m_close.clear();
             }
-            if (ui::Document* d = m_screens->Find("demo")) { // caret tracking for TAS scripts / debugging
+            if (ui::Document* d = m_screens->Find("demo")) { // focus + caret tracking for TAS scripts / debugging
                 const ui::NodeId f = d->Focused();
-                const std::size_t caret = f != ui::kNoNode && (*d)[f].edit ? (*d)[f].edit->Caret() : 0;
-                if (f != m_caretNode || caret != m_caret) {
-                    m_caretNode = f, m_caret = caret;
-                    if (f != ui::kNoNode && (*d)[f].edit) {
+                const bool focusChanged = f != m_caretNode;
+                if (focusChanged) {
+                    m_caretNode = f;
+                    if (f != ui::kNoNode) {
                         const ui::Node& n = (*d)[f];
-                        c.log->Info("UI demo", "caret '{}' = {}", n.id.empty() ? n.tag : n.id, caret);
+                        c.log->Info("UI demo", "focus '{}'", n.id.empty() ? n.tag : n.id); // the focus order, for TAS scripts
                     }
+                }
+                const std::size_t caret = f != ui::kNoNode && (*d)[f].edit ? (*d)[f].edit->Caret() : 0;
+                if (f != ui::kNoNode && (*d)[f].edit && (focusChanged || caret != m_caret)) {
+                    m_caret = caret;
+                    const ui::Node& n = (*d)[f];
+                    c.log->Info("UI demo", "caret '{}' = {}", n.id.empty() ? n.tag : n.id, caret);
                 }
             }
             if (m_page.empty() || ++m_frames % 30 != 0) { return; }

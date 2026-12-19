@@ -19,6 +19,7 @@
 // Paths always use '/', are case-preserving and may not escape their mount ("..").
 // Each scheme is backed by an IMount, so a folder on disk, a zip pack or a WebAssembly preload
 // bundle are interchangeable and game code never sees an OS path.
+#include "macro/core/SpinLock.hpp"
 #include "macro/core/NonCopyable.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -112,6 +113,7 @@ public:
     std::string NativePath(std::string_view path) const override;
     std::vector<std::string> List(std::string_view directory) const override;
     const std::string& Root() const noexcept { return m_root; }
+    bool Writable() const override { return m_writable; } // (OverlayMount picks its write layer by this)
 
 private:
     std::string m_root;
@@ -165,6 +167,7 @@ private:
     std::uint64_t m_counter = 0;
     FileVisibility m_visibility;
     Observer m_observer;
+    mutable SpinLock m_lock; ///< jobs may read and write files at once (wasm-safe: no std::mutex)
 };
 
 /// Several mounts seen as one, searched first to last; writes go to the first writable layer. Used to let

@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>MacroEngine - file system storage tests</title></head>
+<body style="background:#222;color:#ddd;font:14px monospace">
+<pre id="log"></pre>
+<script src="macro_web.js"></script>
+<script>
+// Runs fs_web_tests.wasm (tests/fs_web_tests.cpp): files written through save:// must survive a page reload
+// through the page's storage mirror (macro_web.js: IndexedDB, or localStorage with ?noidb), and a removed
+// file must stay removed. First load: the module writes, the page reloads itself; second load: it verifies.
+(async () => {
+  const log = (s) => { document.getElementById("log").textContent += s + "\n"; console.log(s); };
+  let memory = null;
+  const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
+  let line = "";
+  const wasi = { // a minimal WASI: console output and clocks only
+    fd_write(fd, iovs, n, out) {
+      let written = 0;
+      for (let i = 0; i < n; i++) {
+        const p = dv().getUint32(iovs + i * 8, true), len = dv().getUint32(iovs + i * 8 + 4, true);
+        line += new TextDecoder().decode(u8().slice(p, p + len)); written += len;
+      }
+      let nl; while ((nl = line.indexOf("\n")) >= 0) { log(line.slice(0, nl)); line = line.slice(nl + 1); }
+      dv().setUint32(out, written, true); return 0;
+    },
+    clock_time_get(id, precision, out) { dv().setBigUint64(out, BigInt(Math.round(performance.now() * 1e6)), true); return 0; },
+    random_get(ptr, len) { crypto.getRandomValues(u8().subarray(ptr, ptr + len)); return 0; },
+    environ_sizes_get(c, s) { dv().setUint32(c, 0, true); dv().setUint32(s, 0, true); return 0; },
+    environ_get() { return 0; },
+    args_sizes_get(c, s) { dv().setUint32(c, 0, true); dv().setUint32(s, 0, true); return 0; },
+    args_get() { return 0; },
+    proc_exit(code) { throw new Error("exit " + code); },
+  };
+  const macro = { // what the module imports from the page: the storage mirror (as macro_web.js's store)
+    storage_put(keyPtr, keyLen, dataPtr, size, removed) {
+      const key = new TextDecoder().decode(u8().slice(keyPtr, keyPtr + keyLen));
+      engine.storage.put(key, removed ? null : u8().slice(dataPtr, dataPtr + size));
+    },
+  };
+  const engine = MacroWeb; // storage + the ?noidb localStorage fallback come from the engine's page JS
+  await engine.storage.open("macro:fs-web-tests");
+  const module = await WebAssembly.compileStreaming(fetch("fs_web_tests.wasm"));
+  const imports = { macro, wasi_snapshot_preview1: {} };
+  for (const imp of WebAssembly.Module.imports(module)) {
+    if (imp.module === "wasi_snapshot_preview1") imports.wasi_snapshot_preview1[imp.name] = wasi[imp.name] || (() => 52);
+  }
+  const instance = await WebAssembly.instantiate(module, imports);
+  memory = instance.exports.memory;
+  if (instance.exports._initialize) instance.exports._initialize();
+  // restore what the storage holds into the module, as macro_web.js's restoreStorage does for the engine
+  const files = await engine.storage.loadAll();
+  for (const [key, bytes] of files) {
+    const k = new TextEncoder().encode(key);
+    const kp = instance.exports.macro_web_alloc(k.length), dp = instance.exports.macro_web_alloc(bytes.length || 1);
+    u8().set(k, kp); u8().set(bytes, dp);
+    instance.exports.macro_web_restore_file(kp, k.length, dp, bytes.length);
+    instance.exports.macro_web_free(kp); instance.exports.macro_web_free(dp);
+  }
+  log("restored " + files.length + " file(s) from " + (engine.storage.db ? "IndexedDB" : "localStorage"));
+  const out = instance.exports.fs_web_test_run(); // (its printf lines came out through fd_write above)
+  if (out === 0 && document.getElementById("log").textContent.includes("FS-WRITE-OK")) {
+    log("reloading to verify persistence...");
+    setTimeout(() => location.reload(), 300); // give the storage writes a moment to flush
+    return; // the second load finishes the run
+  }
+  document.title = out === 0 ? "PASSED" : "FAILED";
+  log("done: " + document.title);
+})().catch((e) => { console.error("harness error: " + e.stack); document.title = "FAILED"; });
+</script>
+</body>
+</html>

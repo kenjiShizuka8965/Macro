@@ -63,7 +63,9 @@ std::optional<TasScript> ParseTas(std::string_view text, std::string* error) {
         std::string_view line = text.substr(0, nl);
         text = nl == std::string_view::npos ? std::string_view() : text.substr(nl + 1);
         ++lineNo;
-        if (const std::size_t hash = line.find('#'); hash != std::string_view::npos && line.find('"') > hash) { line = line.substr(0, hash); }
+        for (std::size_t i = 0, quotes = 0; i < line.size(); ++i) { // a comment: '#' outside "quoted text"
+            if (line[i] == '"') { ++quotes; } else if (line[i] == '#' && quotes % 2 == 0) { line = line.substr(0, i); break; }
+        }
         std::vector<std::string> w = Words(line);
         if (!w.empty() && w.back().ends_with('\r')) { w.back().pop_back(); }
         if (w.empty()) { continue; }
@@ -98,6 +100,10 @@ std::optional<TasScript> ParseTas(std::string_view text, std::string* error) {
             c.kind = TasCommand::Kind::Click;
             c.x = std::strtof(w[2].c_str(), nullptr), c.y = std::strtof(w[3].c_str(), nullptr);
             if (c.x < 0.0f || c.y < 0.0f) { return fail("click coordinates are canvas/CSS pixels (>= 0)"); }
+        } else if (cmd == "scroll") {
+            if (w.size() != 4) { return fail("scroll DX DY (mouse wheel, notches; a scrollable UI list scrolls 60 px a notch)"); }
+            c.kind = TasCommand::Kind::Scroll;
+            c.x = std::strtof(w[2].c_str(), nullptr), c.y = std::strtof(w[3].c_str(), nullptr);
         } else if (cmd == "focus") {
             if (w.size() != 3 || (w[2] != "on" && w[2] != "off")) { return fail("focus on | focus off"); }
             c.kind = TasCommand::Kind::Focus, c.keyState = w[2] == "on" ? 1 : 0;
@@ -170,6 +176,7 @@ TasPlayer::Frame TasPlayer::Step(double nowSeconds) {
                 }
                 break;
             case TasCommand::Kind::Click: f.clicks.push_back({c.x, c.y}); break;
+            case TasCommand::Kind::Scroll: f.scrolls.push_back({c.x, c.y}); break;
             case TasCommand::Kind::Focus: f.focus = c.keyState; break;
             case TasCommand::Kind::ExpectNoLog:
                 if (Seen(c.name)) { m_failures.push_back("line " + std::to_string(c.line) + ": a log line with \"" + c.name + "\" should not have been written"); }

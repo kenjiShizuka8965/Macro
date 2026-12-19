@@ -389,7 +389,13 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     // Only alpha-tested materials get a discard: in any other program it would turn off early depth testing (and
     // hidden-surface removal on tile-based GPUs), shading every hidden pixel of the overdraw.
     if (!mask) { return result; }
-    return ClipIfNegative(Select(extra.y(), base.w() - extra.x(), Expr(1.0f)), result);
+    // Mipmaps average a cut-out texture's alpha towards its mean, so lashes, brows and eye parts fell under the cutoff
+    // and vanished a few metres away. Scale alpha up by ~1/4 per mip level the sampler goes down (the level estimated
+    // from the UV footprint of a 1024-texel texture; a level out either way changes little) to keep their coverage.
+    const Expr texels = Max(Fwidth(uv.x()), Fwidth(uv.y())) * 1024.0f;
+    const Expr level = Max(Log(Max(texels, Expr(1.0f))) * 1.4427f, Expr(0.0f));
+    const Expr alphaKept = base.w() * (level * 0.25f + 1.0f);
+    return ClipIfNegative(Select(extra.y(), alphaKept - extra.x(), Expr(1.0f)), result);
 }
 
 } // namespace

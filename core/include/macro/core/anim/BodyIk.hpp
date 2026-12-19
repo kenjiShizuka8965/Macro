@@ -57,6 +57,8 @@ public:
         float predictSeconds = 0.25f;      ///< lost tracking: coast on the last velocity this long
         float settleSeconds = 0.6f;        ///< then blend to the held / resting pose over this long
         float returnSeconds = 0.15f;       ///< tracking back: blend to the controller over this long
+        float gripPitch = -0.7f;           ///< radians the hand is tipped about the controller's x from a pure handshake (-40 deg:
+                                           ///< runtimes' grip -z runs up the fist, steeper than the forearm)
         float handRadius = 0.045f;         ///< x scale: kept this far out of the body and the world
     };
     Settings settings;

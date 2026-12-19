@@ -409,6 +409,10 @@ onmessage = (e) => {
     db: null, prefix: "", persistAsked: false, chain: Promise.resolve(),
     async open(app) {
       this.prefix = "macro:" + app + ":";
+      if (new URLSearchParams(location.search).has("noidb")) { // tests: pretend IndexedDB is missing
+        console.warn("MacroEngine: IndexedDB disabled by the noidb flag, saving to localStorage (small files only)");
+        return;
+      }
       try {
         this.db = await new Promise((resolve, reject) => {
           const req = indexedDB.open("macro:" + app, 1);
@@ -605,5 +609,8 @@ onmessage = (e) => {
     requestAnimationFrame(frame);
   }
 
-  return { start, onLog: null, get exports() { return exports; }, get memory() { return memory; }, get workers() { return workers.length; } };
+  // storage / restoreStorage: exposed for the file system storage tests (tools/web/fs_web_tests.html); the
+  // engine start() uses them through the same objects.
+  return { start, onLog: null, get exports() { return exports; }, get memory() { return memory; }, get workers() { return workers.length; },
+           get storage() { return storage; }, restoreStorage };
 })();

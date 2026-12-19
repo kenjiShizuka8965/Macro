@@ -254,7 +254,7 @@ void BodyIk::Update(PoseEditor& pose, const HumanoidRig& rig, const Input& in, c
         if (in.tracked[i]) {
             const IkPose& g = in.hands[i];
             goal = g.position + g.orientation.Rotate(settings.gripToWrist);
-            goalRot = (g.orientation * canonical.Conjugate() * m_handRest[i]).Normalized();
+            goalRot = (g.orientation * Quat::AxisAngle({1, 0, 0}, settings.gripPitch) * canonical.Conjugate() * m_handRest[i]).Normalized();
             const Vec3 local = unyaw.Rotate(goal - chest);
             if (h.state == HandState::Tracked && h.hadPose) {
                 h.localVel = Lerp(h.localVel, (local - h.localPos) * (1.0f / dt), 0.5f);

@@ -1,0 +1,22 @@
+# Word jumps in #field: type " one two", Ctrl+Right skips to each word's start, Ctrl+Left back.
+# ci: ui_demo --page tests/ui/coverage/interaction.html
+@0 wait log "[UI demo] Loaded" 30s
++5 key Tab tap
++5 key Tab tap                     # #field ("text", caret 4)
++0 wait log "[UI demo] caret 'field' = 4" 60
++5 text " one two"                 # "text one two", the caret at the end (12)
++0 wait log "[UI demo] field 'field' = 'text one two'" 60
++0 wait log "[UI demo] caret 'field' = 12" 60
++5 key Home tap
++0 wait log "[UI demo] caret 'field' = 0" 60
++5 key Command down
++2 key Right tap                   # to the start of "one"
++0 wait log "[UI demo] caret 'field' = 5" 60
++2 key Right tap                   # to the start of "two"
++0 wait log "[UI demo] caret 'field' = 9" 60
++2 key Left tap                    # and back through them
++0 wait log "[UI demo] caret 'field' = 5" 60
++2 key Left tap                    # to the start of the text
++0 wait log "[UI demo] caret 'field' = 0" 60
++2 key Command up
++5 quit

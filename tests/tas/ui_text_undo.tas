@@ -1,0 +1,18 @@
+# Undo / redo in #field: consecutive typing undoes as one step (Ctrl+Z back to the start value in one
+# press), Ctrl+Y redoes it.
+# ci: ui_demo --page tests/ui/coverage/interaction.html
+@0 wait log "[UI demo] Loaded" 30s
++5 key Tab tap
++5 key Tab tap                     # #field ("text", caret 4)
++0 wait log "[UI demo] caret 'field' = 4" 60
++5 key H tap
++2 key I tap                       # "texthi" - two taps, one undo step
++0 wait log "[UI demo] field 'field' = 'texthi'" 60
++5 key Command down
++2 key Z tap                       # one undo: the whole typed run goes at once
++0 wait log "[UI demo] field 'field' = 'text'" 60
++2 key Y tap                       # redo puts it back (the caret lands at 6: fresh evidence)
++0 wait log "[UI demo] caret 'field' = 6" 60
++2 key Command up
++0 wait log "[UI demo] field 'field' = 'texthi'" 60
++5 quit

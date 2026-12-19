@@ -41,9 +41,12 @@ bool PauseMenu::Install(EngineContext& ctx) {
     }
     ctx.events->Subscribe<UiActionEvent>([this](const UiActionEvent& e) {
         if (e.screen == "pause") {
-            if (e.action == "resume" || e.action == "back") { m_pending = "close"; }
+            if (e.action == "resume" || e.action == "back") { m_pending = "close"; } // the close logs "[Pause] resume" (TAS asserts on it)
             if (e.action == "settings" || e.action == "controls") { m_pending = e.action; }
-            if (e.action == "quit") { m_ctx.events->Publish(QuitRequestedEvent{}); }
+            if (e.action == "quit") {
+                if (m_ctx.log) { m_ctx.log->Info("Pause", "quit"); } // TAS scripts assert on this
+                m_ctx.events->Publish(QuitRequestedEvent{});
+            }
         } else if ((e.screen == "settings" || e.screen == "controls") && e.action == "back") {
             m_pending = "back:" + std::string(e.screen);
         }
@@ -75,9 +78,11 @@ void PauseMenu::Open() {
     LoadHtml(doc, kPauseHtml);
     doc.FocusNext();
     m_open = true;
+    if (m_ctx.log) { m_ctx.log->Info("Pause", "open"); } // TAS scripts assert on this
 }
 
 void PauseMenu::Close() {
+    if (m_open && m_ctx.log) { m_ctx.log->Info("Pause", "resume"); } // TAS scripts assert on this
     m_screens->Close("settings"), m_screens->Close("controls"), m_screens->Close("pause");
     m_open = false;
 }

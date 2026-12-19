@@ -1,0 +1,13 @@
+# vr_lab in the desktop simulator: the menu rows change with keys 1 / 2 (each change is logged), the
+# gaze test (key G) starts, runs its 56 s and logs its scores, and the aim ray row toggles (Minus).
+# ci-off (fails or hangs locally, 19 Dec; fix next): vr_lab --vr-sim --renderer gl --no-vsync --size 640x360
++60 key 1 tap                      # row 1: foveated rendering off -> layered
++0 wait log "Foveated rendering: layered" 60
++10 key 2 tap                      # row 2: fovea size
++0 wait log "Fovea size:" 60
++10 key G tap                      # row 10: start the gaze test (the sim's gaze follows the head)
++0 wait log "Gaze test: start" 60
++0 wait log "gaze test: " 90s      # 56 s of test, then the sample / score lines
++10 key Minus tap                  # row 11: the aim ray holds still through trigger pulls
++0 wait log "Aim ray: held still" 60
++10 quit

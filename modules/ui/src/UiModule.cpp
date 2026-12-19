@@ -200,7 +200,9 @@ void UiModule::HandleInput(EngineContext& ctx) {
                 else { m_lastClickTime = now, m_lastClickPos = p; }
             }
             if (!down && m_mouseWasDown) { send(doc.PointerUp(p)); }
-            if (const float wheel = input->MouseWheel().y; wheel != 0.0f) { doc.Scroll(p, -wheel * 60.0f); } // one notch = 60 px
+            if (const float wheel = input->MouseWheel().y; wheel != 0.0f) { // one notch = 60 px
+                if (doc.Scroll(p, -wheel * 60.0f) && m_screens.m_log) { m_screens.m_log->Info("UI", "scrolled by {}", -wheel * 60.0f); } // TAS scripts assert on this
+            }
             m_lastPointer = p;
             m_mouseWasDown = down;
         }
@@ -301,8 +303,13 @@ void UiModule::ActivateBinding(IInput& input, Document& doc, NodeId node) {
     const std::string action = b.substr(0, hash), what = b.substr(hash + 1);
     m_bindingNote.clear();
     if (what == "reset") {
-        if (action == "*") { input.ResetAllBindings(); }
-        else { input.ResetBindings(NameId{Fnv1a64(action)}); }
+        if (action == "*") {
+            input.ResetAllBindings();
+            if (m_screens.m_log) { m_screens.m_log->Info("UI", "all bindings reset to defaults"); } // TAS scripts assert on this
+        } else {
+            input.ResetBindings(NameId{Fnv1a64(action)});
+            if (m_screens.m_log) { m_screens.m_log->Info("UI", "bindings of '{}' reset to defaults", action); }
+        }
         return;
     }
     m_capturing = b;
@@ -327,18 +334,21 @@ void UiModule::UpdateCapture(IInput& input, const Localisation* loc) {
         if (i != slot && SameSource(bindings[i], *got)) {
             const std::string already = loc && loc->Has("controls-already") ? loc->Format("controls-already") : std::string("is already set here");
             m_bindingNote = DescribeBinding(*got) + " " + already;
+            if (m_screens.m_log) { m_screens.m_log->Info("UI", "{} {}", DescribeBinding(*got), m_bindingNote); } // TAS scripts assert on this
             return;
         }
     }
     if (slot < bindings.size()) { bindings[slot] = *got; }
     else { bindings.push_back(*got); }
     input.SetBindings(id, std::move(bindings));
+    if (m_screens.m_log) { m_screens.m_log->Info("UI", "bound '{}' slot {} = {}", action, slot, DescribeBinding(*got)); } // TAS scripts assert on this
     const std::vector<std::string> others = input.Conflicts(*got, id);
     if (!others.empty()) { // a warning, not a refusal: sharing a key can be intended
         std::string list;
         for (const std::string& o : others) { list += (list.empty() ? "" : ", ") + o.substr(o.rfind('.') == std::string::npos ? 0 : o.rfind('.') + 1); }
         const std::string also = loc && loc->Has("controls-also") ? loc->Format("controls-also") : std::string("is also used by");
         m_bindingNote = DescribeBinding(*got) + " " + also + ": " + list;
+        if (m_screens.m_log) { m_screens.m_log->Info("UI", "{} {}", DescribeBinding(*got), m_bindingNote); } // TAS scripts assert on this
     }
 }
 

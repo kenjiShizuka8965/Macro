@@ -1,0 +1,24 @@
+# The multiline textarea #story ("line one", caret 8): Enter adds a line, Up / Down move within it,
+# Ctrl+Enter submits.
+# ci: ui_demo --page tests/ui/coverage/interaction2.html
+@0 wait log "[UI demo] Loaded" 30s
++5 key Tab tap
++5 key Tab tap
++5 key Tab tap
++5 key Tab tap                     # #story (the fourth focusable)
++0 wait log "[UI demo] focus 'story'" 60
++0 wait log "[UI demo] caret 'story' = 8" 60
++5 key Enter tap                   # a newline instead of submitting (multiline)
++0 wait log "[UI demo] caret 'story' = 9" 60
++5 key Up tap                      # up into line 1, same column (column 0)
++0 wait log "[UI demo] caret 'story' = 0" 60
++5 key Down tap                    # back down to line 2's start (the caret logs there again)
++0 wait log "[UI demo] caret 'story' = 9" 60
++5 key X tap                       # the insert goes after the newline ("line one\nX...")
++0 wait log "[UI demo] field 'story' = 'line one" 60   # (the value's newline splits the log line)
++0 wait log "[UI demo] caret 'story' = 10" 60
++5 key Command down
++2 key Enter tap                   # Ctrl+Enter submits a multiline field
++0 wait log "[UI demo] action 'submit' from screen 'demo'" 60
++2 key Command up
++5 quit

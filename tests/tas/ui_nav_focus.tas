@@ -1,0 +1,23 @@
+# Focus order on the coverage page: Tab walks button -> #field -> #short -> #story -> #one -> #two, the
+# gamepad-style Ui.* actions move and activate too, and Ui.Back sends the "back" action.
+# ci: ui_demo --page tests/ui/coverage/interaction2.html
+@0 wait log "[UI demo] Loaded" 30s
++5 key Tab tap
++0 wait log "[UI demo] focus 'button'" 60
++5 key Tab tap
++0 wait log "[UI demo] focus 'field'" 60
++5 key Tab tap
++0 wait log "[UI demo] focus 'short'" 60
++5 key Tab tap
++0 wait log "[UI demo] focus 'story'" 60
++5 key Tab tap
++0 wait log "[UI demo] focus 'one'" 60
++5 key Tab tap
++0 wait log "[UI demo] focus 'two'" 60
++5 tap Ui.Up                       # the gamepad-style actions move the focus (up: Two -> One)
++0 wait log "[UI demo] focus 'one'" 60
++5 tap Ui.Activate                 # and activate: One's action fires
++0 wait log "[UI demo] action 'nav-one' from screen 'demo'" 60
++5 tap Ui.Back                     # the back action, as a gamepad's East would
++0 wait log "[UI demo] action 'back' from screen 'demo'" 60
++5 quit

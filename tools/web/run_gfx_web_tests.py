@@ -3,6 +3,7 @@
 
     zig build -Dtarget=wasm32-wasi -Doptimize=fast
     python3 tools/web/run_gfx_web_tests.py [zig-out/web] [--screenshot out.png] [--timeout 120]
+    python3 tools/web/run_gfx_web_tests.py --fs   # the save:// storage tests (also try --fs with &noidb=1 appended in the page URL: edit url)
 
 Chrome runs WebGPU on SwiftShader (a CPU Vulkan) here, so no GPU is needed. Needs `pip install websocket-client`.
 Exit code 0 when the page reports PASSED.
@@ -15,6 +16,8 @@ def main():
     ap.add_argument("--screenshot", default=None)
     ap.add_argument("--timeout", type=float, default=180)
     ap.add_argument("--chrome", default=shutil.which("google-chrome") or shutil.which("chromium") or "google-chrome")
+    ap.add_argument("--fs", action="store_true", help="run fs_web_tests.html instead (save:// storage: write, reload, verify)")
+    ap.add_argument("--fs-noidb", action="store_true", help="--fs with ?noidb=1: the localStorage fallback path")
     args = ap.parse_args()
     import websocket  # pip install websocket-client
 
@@ -22,13 +25,13 @@ def main():
     handler.log_message = lambda *a: None
     server = socketserver.TCPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_address[1]}/gfx_web_tests.html"
+    url = f"http://127.0.0.1:{server.server_address[1]}/{'fs_web_tests' if args.fs or args.fs_noidb else 'gfx_web_tests'}.html" + ("?noidb=1" if args.fs_noidb else "")
 
     port = 9340
     profile = tempfile.mkdtemp()
+    gpu = () if args.fs else ("--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader")
     chrome = subprocess.Popen([args.chrome, "--headless=new", f"--remote-debugging-port={port}", f"--user-data-dir={profile}", "--no-sandbox",
-                               "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan",
-                               "--use-angle=swiftshader", "--window-size=800,700", "about:blank"],
+                               *gpu, "--window-size=800,700", "about:blank"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     result = "TIMEOUT"
     try:
@@ -54,9 +57,22 @@ def main():
         call("Page.navigate", {"url": url})
         end = time.time() + args.timeout
         ws.settimeout(0.5)
-        while time.time() < end:
+        while time.time() < end and result == "TIMEOUT":
             try: show(json.loads(ws.recv()))
-            except Exception: pass
+            except (websocket.WebSocketTimeoutException, TimeoutError): pass
+            except Exception:
+                # fs_web_tests reloads itself mid-run, which detaches this socket: reconnect and keep watching
+                # the same page (no navigate: that would restart the test)
+                time.sleep(0.3)
+                try:
+                    tabs = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json"))
+                    pages = [x for x in tabs if x["type"] == "page"]
+                    if pages:
+                        ws = websocket.create_connection(pages[0]["webSocketDebuggerUrl"], max_size=None)
+                        ids[0] += 1000
+                        call("Runtime.enable")
+                except Exception: pass
+                continue
             ws.settimeout(30)
             r = call("Runtime.evaluate", {"expression": "document.title"})
             ws.settimeout(0.5)

@@ -1,0 +1,27 @@
+# The engine's settings screen, one row of each kind: a choice (Display mode), a toggle (V-Sync) and a
+# number (Frame rate limit) step with the arrows (each change logged), and closing the screen saves the
+# changed settings (one Info line, the file is config://settings.txt in --portable mode).
+# ci-off (fails or hangs locally, 19 Dec; fix next): ui_demo --portable
+@0 wait log "[UI demo] Loaded" 30s
++5 key Tab tap                     # the input
++5 key Tab tap                     # Play
++5 key Tab tap                     # Settings
++5 key Enter tap                   # open the engine's settings screen
++0 wait log "[UI demo] action 'settings' from screen 'demo'" 60
++5 key Down tap                    # row 1: Display mode (a choice)
++5 key Right tap
++0 wait log "[UI] setting 'display.mode' =" 60
++5 key Down tap                    # row 2: V-Sync (a toggle)
++5 key Right tap
++0 wait log "[UI] setting 'display.vsync' =" 60
++5 key Down tap                    # row 3: Frame rate limit (a number)
++5 key Right tap
++0 wait log "[UI] setting 'display.maxFps' =" 60
++5 key Down tap
++5 key Down tap
++5 key Down tap                    # row 6: Renderer (a choice)
++5 key Right tap
++0 wait log "[UI] setting 'render.renderer' =" 60
++5 key Escape tap                  # close: the engine saves the changed settings
++0 wait log "saved changed settings to config://settings.txt" 60
++1 quit

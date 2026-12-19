@@ -5,7 +5,7 @@
 // Stations around the start spot (you face -z): ahead a resolution chart and a grey ramp; to the right depth
 // markers at 0.5-8 m; to the left a spinning cube and a fast pendulum (judder); behind a table of grabbable cubes.
 // Controllers: the MIT models from assets/vr/controllers (by interaction profile), trigger / squeeze bars, a stick
-// dot, button lights, and the aim ray. Squeeze near a cube grabs it. Left stick: snap turn 30 degrees. Right A:
+// dot, button lights, and the aim ray. Squeeze near a cube grabs it. Left stick (menu: Move): walk or teleport, sideways snap turn 30 degrees. Right A:
 // passthrough. Hands, eye gaze, trackers and body joints are drawn when the runtime gives them. Everything the
 // runtime reports, and every change (focus, recentre, profile, tracking lost), is logged.
 // Eye tracking: a gaze ray and dot; the depth spheres and grey-ramp tiles you look at light up red.
@@ -60,6 +60,7 @@ namespace {
 
 bool g_rayTracing = true; ///< the renderer traces rays (gfx; not --renderer gl / software)
 bool g_glRenderer = false; ///< --renderer gl: foveation is off (its GL compositor path shows stale layers: needs fixing)
+float g_handPitch = -40.0f; ///< --hand-pitch: the avatar hands' tilt from a handshake grip (menu: Hand angle)
 std::string g_avatar; ///< --avatar: a humanoid glTF driven by the headset and controllers
 float g_aimPitch = 0.0f; ///< --aim-pitch: degrees the aim ray tilts down
 float g_eyeScale = 0.0f; ///< --vr-scale (0: auto, at most 2048 px a side - PSVR2's panel is 2000 x 2040)
@@ -291,6 +292,71 @@ private:
         }
     }
 
+    /// Where the head is in the world (the rig moves and turns the stage in it).
+    Vec3 HeadInWorld() const { return m_rig.TransformPoint(m_head.position); }
+
+    /// Left stick (menu row "Move"): sideways snap-turns 30 degrees about the head in every mode. Walk: forward / back
+    /// along where the head looks, 1.5 m/s at full tilt. Teleport: push forward to aim an arc from the left controller,
+    /// let go to land on the floor where it ends (the head's spot moves there).
+    void Locomotion(const EngineContext& ctx, const VrController& left, float dt) {
+        const bool aiming = m_locomotion == 2 && left.active && left.stick.y > 0.6f;
+        const int turn = left.active && !aiming && !m_teleportAiming ? (left.stick.x > 0.7f ? 1 : left.stick.x < -0.7f ? -1 : 0) : 0;
+        if (turn != 0 && m_lastTurn == 0) {
+            const Vec3 head = HeadInWorld();
+            m_yaw -= float(turn) * 0.5235988f;
+            const Quat q = Quat::AxisAngle({0, 1, 0}, m_yaw); // keep the head where it is: turn about it, not the stage centre
+            m_move = head - q.Rotate(m_head.position), m_move.y = 0;
+            ctx.log->Info("VrLab", "snap turn {}", turn > 0 ? "right" : "left");
+        }
+        m_lastTurn = turn;
+        if (m_locomotion == 1 && left.active && std::abs(left.stick.y) > 0.15f) {
+            Vec3 f = m_rigTurn.Rotate(m_head.orientation.Rotate({0, 0, -1}));
+            f.y = 0;
+            if (f.Length() > 1e-3f) {
+                const float tilt = (std::abs(left.stick.y) - 0.15f) / 0.85f * (left.stick.y > 0 ? 1.0f : -1.0f);
+                m_move = m_move + f.Normalized() * (tilt * 1.5f * dt);
+            }
+        }
+        if (aiming) { // the arc: 7 m/s along the aim ray, falling at 9.8 m/s^2, until it reaches the floor (or 1.5 s)
+            const Vec3 o = m_rig.TransformPoint(left.aim.position), v0 = m_rigTurn.Rotate(left.aim.orientation.Rotate({0, 0, -1})) * 7.0f;
+            m_arc.clear(), m_teleportValid = false;
+            Vec3 p = o;
+            for (int i = 1; i <= 75; ++i) {
+                const float t = float(i) * 0.02f;
+                const Vec3 next = o + v0 * t + Vec3{0, -4.9f * t * t, 0};
+                if (next.y <= 0) {
+                    const float k = p.y / std::max(p.y - next.y, 1e-6f);
+                    m_teleportTarget = p + (next - p) * k, m_teleportTarget.y = 0;
+                    m_teleportValid = std::abs(m_teleportTarget.x) < 10 && std::abs(m_teleportTarget.z) < 10; // on the floor
+                    m_arc.push_back(m_teleportTarget);
+                    break;
+                }
+                m_arc.push_back(next), p = next;
+            }
+        } else if (m_teleportAiming) { // released: jump
+            if (m_teleportValid) {
+                const Vec3 head = HeadInWorld();
+                m_move = m_move + Vec3{m_teleportTarget.x - head.x, 0, m_teleportTarget.z - head.z};
+                ctx.log->Info("VrLab", "teleport to ({:.1f}, {:.1f})", m_teleportTarget.x, m_teleportTarget.z);
+            }
+            m_arc.clear(), m_teleportValid = false;
+        }
+        m_teleportAiming = aiming;
+    }
+
+    /// The teleport arc and its landing ring (world space: drawn through m_world = the inverse rig).
+    void DrawLocomotion() {
+        if (m_arc.empty()) { return; }
+        const Color c = m_teleportValid ? Color{0.3f, 0.8f, 1, 1} : Color{1, 0.3f, 0.2f, 1};
+        for (const Vec3& p : m_arc) { Box(p, {0.012f, 0.012f, 0.012f}, c); }
+        if (m_teleportValid) {
+            for (int i = 0; i < 16; ++i) {
+                const float a = float(i) * 0.3926991f;
+                Box(m_teleportTarget + Vec3{std::cos(a) * 0.3f, 0.01f, std::sin(a) * 0.3f}, {0.04f, 0.01f, 0.04f}, c);
+            }
+        }
+    }
+
     void Input(const EngineContext& ctx) {
         for (int h = 0; h < 2; ++h) {
             const VrHand hand = h ? VrHand::Right : VrHand::Left;
@@ -318,12 +384,9 @@ private:
             for (const Grabbable& g : m_grabbables) { m_holding[h] = m_holding[h] || g.heldBy == h; }
         }
         const VrController left = m_vr->Controller(VrHand::Left), right = m_vr->Controller(VrHand::Right);
-        const int turn = left.active ? (left.stick.x > 0.7f ? 1 : left.stick.x < -0.7f ? -1 : 0) : 0; // snap turn
-        if (turn != 0 && m_lastTurn == 0) {
-            m_yaw -= float(turn) * 0.5235988f;
-            ctx.log->Info("VrLab", "snap turn {}", turn > 0 ? "right" : "left");
-        }
-        m_lastTurn = turn;
+        const float dt = float(std::clamp(m_time - m_lastInputTime, 0.0, 0.1));
+        m_lastInputTime = m_time;
+        Locomotion(ctx, left, dt);
         const bool a = right.active && (right.buttons & kVrButtonA);
         if (a && !m_aDown) {
             const VrBlendMode next = m_vr->BlendMode() == VrBlendMode::Opaque ? VrBlendMode::AlphaBlend : VrBlendMode::Opaque;
@@ -348,9 +411,11 @@ private:
             if (m_input->WasKeyPressed(r < 9 ? Key(int(Key::Num1) + r) : Key::Num0)) { m_row = r, Change(ctx, r, 1); }
         }
         if (m_input && m_input->WasKeyPressed(Key::G)) { m_row = 10, Change(ctx, 10, 1); }
+        if (m_input && m_input->WasKeyPressed(Key::Minus)) { m_row = 11, Change(ctx, 11, 1); }  // the aim ray: the stick's rows, on keys too (TAS)
+        if (m_input && m_input->WasKeyPressed(Key::Equals)) { m_row = 12, Change(ctx, 12, 1); }  // the avatar mode
     }
 
-    static constexpr int kRows = 13;
+    static constexpr int kRows = 15;
     /// Row r of the menu: its label and current value.
     std::string RowText(int r) const {
         static const char* const kFov[] = {"off", "layered (sharp inset over low-res eyes)", "inset only (just the gaze window)"};
@@ -378,6 +443,8 @@ private:
                 }
                 return Format("Avatar: {}{}", kAvatar[m_avatarMode], hands);
             }
+            case 13: return Format("Move (left stick): {}", m_locomotion == 0 ? "snap turn only" : m_locomotion == 1 ? "walk (forward / back), sideways snap-turns" : "teleport (push forward, aim, let go), sideways snap-turns");
+            case 14: return Format("Hand angle: {:+.0f} degrees from a handshake grip", m_bodyIk.settings.gripPitch * 57.29578f);
             case 11: return Format("Aim ray: {}", m_stabilize ? "held still through trigger pulls" : "raw controller pose");
             case 9: return Format("Gaze filter: {}", m_smoothing == 0 ? "off (raw samples)" : m_smoothing == 1 ? "fixations steadied" : "fixations steadied + saccade landing predicted");
             default: return Format("Gaze latency compensation: {}{}", m_gazeComp ? "on" : "off", m_gaze.sampleAgeMs > 0 ? Format(" (sample {:.0f} ms old)", m_gaze.sampleAgeMs) : std::string());
@@ -396,6 +463,14 @@ private:
             case 7: m_gazeRay = !m_gazeRay; break;
             case 9: cycle(m_smoothing, 3); m_tracker.Reset(); break;
             case 11: m_stabilize = !m_stabilize; break;
+            case 13: cycle(m_locomotion, 3); m_arc.clear(), m_teleportAiming = false; break;
+            case 14: { // -70..+20 in 10 degree steps (the stick sideways goes both ways)
+                float deg = std::round(m_bodyIk.settings.gripPitch * 57.29578f / 10.0f) * 10.0f + float(d) * 10.0f;
+                if (deg > 20.5f) { deg = -70.0f; } else if (deg < -70.5f) { deg = 20.0f; }
+                m_bodyIk.settings.gripPitch = deg * 0.0174533f;
+                ctx.log->Info("VrLab", "hand angle {:+.0f} degrees", deg);
+                break;
+            }
             case 12: cycle(m_avatarMode, 3); break;
             case 10:
                 if (m_gazeTest.Running()) { m_gazeTest.Stop(); break; }
@@ -505,6 +580,7 @@ private:
         Lighting(viewProjection);
         m_world = m_rig.Inverse(); // (the stations turn with snap turn: the world is drawn through the inverse rig turn)
         DrawStations(m_time);
+        DrawLocomotion();
         m_world = Mat4::Identity();
         DrawControllers();
         DrawTracking();
@@ -557,6 +633,7 @@ private:
             const float scale = eyeY > 0.1f ? m_head.position.y / (eyeY + 0.08f * eyeY / 1.6f) : 1.0f;
             m_avatarWorld = turn * Mat4::Scale({scale, scale, scale});
             anim::PoseEditor pose(model.data, m_avatarWorld);
+            if (!m_handPitchSet) { m_bodyIk.settings.gripPitch = g_handPitch * 0.0174533f, m_handPitchSet = true; }
             m_bodyIk.Bind(pose, m_avatarRig);
             m_avatarBound = true;
             m_log->Info("VrLab", "avatar: {} bones, rig {} (arms {}, legs {}), faces ({:.2f}, {:.2f}, {:.2f}) at rest, scaled x{:.2f} to your eye height", m_avatarSkeleton.Count(),
@@ -717,7 +794,7 @@ private:
             static_cast<SimulatorVr*>(m_vr)->SetHeadPose({m_simPos, Quat::AxisAngle({0, 1, 0}, m_simYaw) * Quat::AxisAngle({1, 0, 0}, m_simPitch)});
         }
         m_rigTurn = Quat::AxisAngle({0, 1, 0}, m_yaw);
-        m_rig = Mat4::Rotation(m_rigTurn);
+        m_rig = Mat4::Translation(m_move) * Mat4::Rotation(m_rigTurn); // (Move row: walk / teleport / snap turn)
         const VrFrame frame = m_vr->BeginFrame();
         if (frame.focused != m_focused) { ctx.log->Info("VrLab", "focus {}", frame.focused ? "back (input on)" : "lost (a system menu is open: input off)"); }
         m_focused = frame.focused;
@@ -804,6 +881,11 @@ private:
     std::vector<Grabbable> m_grabbables;
     Mat4 m_rig = Mat4::Identity(), m_world = Mat4::Identity();
     Quat m_rigTurn{};
+    Vec3 m_move{}, m_teleportTarget{};  ///< the rig's offset in the world (walk / teleport); where the arc lands
+    std::vector<Vec3> m_arc;            ///< the teleport arc while aiming (world space)
+    int m_locomotion = 1;               ///< Move row: 0 snap turn only, 1 walk, 2 teleport
+    bool m_teleportAiming = false, m_teleportValid = false, m_handPitchSet = false;
+    double m_lastInputTime = 0;
     float m_yaw = 0, m_simYaw = 0, m_simPitch = 0;
     Vec3 m_simPos{0, 1.6f, 0};
     double m_time = 0;
@@ -864,6 +946,7 @@ int main(int argc, char** argv) {
         .Flag("--vr-sim", "the desktop simulator (the default): drag to look, arrows walk", [&] { vr = 2; })
         .Option("--vr-scale", "F", "eye resolution x the runtime's recommendation, 0.25..2 (default: capped at 2048 px)", g_eyeScale, 0.25f, 2.0f)
         .Option("--avatar", "FILE", "a humanoid glTF / glb to drive with body IK (menu: Avatar)", g_avatar)
+        .Option("--hand-pitch", "DEG", "tip the avatar's hands from a handshake grip by DEG (-90..45, default -40; menu: Hand angle)", g_handPitch, -90.0f, 45.0f)
         .Option("--aim-pitch", "DEG", "tilt the controller aim ray down by DEG (-30..30; for aim poses that point high)", g_aimPitch, -30.0f, 30.0f);
     if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
     g_rayTracing = config.renderer != "gl" && config.renderer != "software";
