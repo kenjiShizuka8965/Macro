@@ -2572,7 +2572,8 @@ std::string Document::PointerUp(Vec2 p) {
     const Rect& b = m_nodes[pressed].box;
     const bool inside = p.x >= b.min.x && p.x < b.max.x && p.y >= b.min.y && p.y < b.max.y;
     if (inside) { m_clicked = pressed; }
-    return inside ? m_nodes[pressed].action : std::string{};
+    // A text field's action is its submit (Enter): clicking into it only focuses it (it fired 'play' on every click).
+    return inside && !m_nodes[pressed].edit ? m_nodes[pressed].action : std::string{};
 }
 
 void Document::SetFocus(NodeId id) {

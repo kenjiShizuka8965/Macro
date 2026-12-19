@@ -10,12 +10,16 @@
 //   @120 hold jump              at tick 120: the action "jump" held (value 1, or `hold move.x -0.5`) until released
 //   +30 release jump            30 ticks after the previous line
 //   +1 tap ui.confirm           pressed for one tick
-//   +0 key Space tap            raw keys: down / up / tap (Key names as in InputTypes: A..Z, Space, Enter, Up, F12 ...)
+//   +0 key Space tap            raw keys: down / up / tap (Key names as in InputTypes: A..Z, Space, Enter, Up, F12 ...;
+//                               Command = Cmd on macOS, Ctrl elsewhere)
 //   +60 expect log "Lap 1"      a log line containing the text ("[Category] message") was written since the script
 //                               began, else a failure
 //   +0 wait log "Race over" 600 script time stops until such a line appears; a failure after 600 ticks
 //   +0 wait log "loaded" 20s    ... or after 20 s of real time (loading: frames can be very short with no vsync)
 //   +0 click 960 540            a left click at canvas/CSS pixels (the 1920x1080 reference, top-left origin)
+//   +0 text "abc" / text U+F703 characters as text input only (no key presses), as a platform delivers them
+//   +0 focus off / focus on     the window loses / gains focus (alt-tab)
+//   +5 expect nolog "action"    no log line containing the text since the script began, else a failure
 //   +0 screenshot               as F12
 //   +10 quit                    ends the run (also at the end of the script): exit code 0 when every check held
 //
@@ -33,7 +37,7 @@
 namespace macro {
 
 struct TasCommand {
-    enum class Kind : std::uint8_t { Hold, Release, Tap, Key, Text, Click, ExpectLog, WaitLog, Screenshot, Quit };
+    enum class Kind : std::uint8_t { Hold, Release, Tap, Key, Text, Focus, Click, ExpectLog, ExpectNoLog, WaitLog, Screenshot, Quit };
     Kind kind = Kind::Quit;
     std::uint64_t tick = 0;   ///< absolute (relative lines are resolved when parsed)
     std::string name;         ///< action, key name or log text
@@ -62,6 +66,7 @@ public:
         std::vector<std::pair<std::string, int>> keys;      ///< key name, 1 down / 0 up / 2 tap
         std::vector<Vec2> clicks;                           ///< left clicks in canvas/CSS pixels (top-left origin)
         std::vector<char32_t> text;                         ///< typed characters (text input events, no key presses)
+        int focus = -1;                                     ///< 0 / 1: the window loses / gains focus this frame
         bool screenshot = false, quit = false;
     };
     explicit TasPlayer(TasScript script) : m_script(std::move(script)) {}

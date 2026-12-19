@@ -14074,7 +14074,7 @@ const char* NSPasteboard_stringForType(id pasteboard, const char* dataType, size
 	id nsString = ((id(*)(id, SEL, id))objc_msgSend)(pasteboard, func, nsstr);
 	const char* str = NSString_to_char(nsString);
 	if (len != NULL)
-		*len = (size_t)((NSUInteger(*)(id, SEL, int))objc_msgSend)(nsString, sel_registerName("maximumLengthOfBytesUsingEncoding:"), 4);
+		*len = (size_t)((NSUInteger(*)(id, SEL, int))objc_msgSend)(nsString, sel_registerName("lengthOfBytesUsingEncoding:"), 4); /* Macro: exact UTF-8 bytes (the maximum, 3x UTF-16 units, copied bytes past the string: pastes got garbage like "0" / "p_0" after them) */
 	return str;
 }
 

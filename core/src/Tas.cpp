@@ -98,6 +98,11 @@ std::optional<TasScript> ParseTas(std::string_view text, std::string* error) {
             c.kind = TasCommand::Kind::Click;
             c.x = std::strtof(w[2].c_str(), nullptr), c.y = std::strtof(w[3].c_str(), nullptr);
             if (c.x < 0.0f || c.y < 0.0f) { return fail("click coordinates are canvas/CSS pixels (>= 0)"); }
+        } else if (cmd == "focus") {
+            if (w.size() != 3 || (w[2] != "on" && w[2] != "off")) { return fail("focus on | focus off"); }
+            c.kind = TasCommand::Kind::Focus, c.keyState = w[2] == "on" ? 1 : 0;
+        } else if (cmd == "expect" && w.size() == 4 && w[2] == "nolog") {
+            c.kind = TasCommand::Kind::ExpectNoLog, c.name = w[3];
         } else if (cmd == "expect" || cmd == "wait") {
             if (w.size() < 4 || w[2] != "log") { return fail(cmd + " log \"text\"" + (cmd == "wait" ? " TICKS" : "")); }
             c.kind = cmd == "expect" ? TasCommand::Kind::ExpectLog : TasCommand::Kind::WaitLog, c.name = w[3];
@@ -165,6 +170,10 @@ TasPlayer::Frame TasPlayer::Step(double nowSeconds) {
                 }
                 break;
             case TasCommand::Kind::Click: f.clicks.push_back({c.x, c.y}); break;
+            case TasCommand::Kind::Focus: f.focus = c.keyState; break;
+            case TasCommand::Kind::ExpectNoLog:
+                if (Seen(c.name)) { m_failures.push_back("line " + std::to_string(c.line) + ": a log line with \"" + c.name + "\" should not have been written"); }
+                break;
             case TasCommand::Kind::ExpectLog:
                 if (!Seen(c.name)) { m_failures.push_back("line " + std::to_string(c.line) + ": no log line with \"" + c.name + "\""); }
                 break;

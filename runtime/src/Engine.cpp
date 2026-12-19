@@ -448,7 +448,14 @@ bool Engine::RunFrame(double now) {
         tas = m_tas->Step(now);
         for (const auto& [name, state] : tas.keys) {
             Key key = Key::Unknown;
-            for (int k = 0; k < int(Key::Count); ++k) { if (ToString(Key(k)) == name) { key = Key(k); break; } }
+            if (name == "Command") { // the platform's shortcut modifier: Cmd on macOS, Ctrl elsewhere (one script for all)
+#if defined(__APPLE__)
+                key = Key::LeftSuper;
+#else
+                key = Key::LeftControl;
+#endif
+            }
+            for (int k = 0; k < int(Key::Count) && key == Key::Unknown; ++k) { if (ToString(Key(k)) == name) { key = Key(k); break; } }
             if (key == Key::Unknown) { m_logger.Warn("Engine", "TAS: unknown key '{}'", name); continue; }
             if (state != 0) { m_events.Publish(KeyEvent{key, true, false}); }
             if (state != 1) { m_events.Publish(KeyEvent{key, false, false}); }
@@ -457,6 +464,7 @@ bool Engine::RunFrame(double now) {
             }
         }
         for (const char32_t c : tas.text) { m_events.Publish(TextInputEvent{c}); }
+        if (tas.focus >= 0) { m_events.Publish(WindowFocusEvent{tas.focus == 1}); }
         if (!tas.clicks.empty()) { // canvas/CSS px -> window px through the canvas scaler (needs a renderer)
             if (IRenderer2D* r = m_ctx.services->Get<IRenderer2D>()) {
                 const ReferenceResolution ref = r->Canvas().Reference();

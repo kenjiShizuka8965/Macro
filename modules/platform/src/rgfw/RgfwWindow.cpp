@@ -434,13 +434,15 @@ public:
     std::string GetText() override {
         const RGFW_dataTransfer* data = RGFW_readClipboardString();
         if (!data || !data->data) { return {}; }
-        std::string text(data->data, data->length);
-        while (!text.empty() && text.back() == '\0') { text.pop_back(); }
+        // up to the first NUL: lengths from the platform can overshoot the string (macOS gave a maximum, not the size)
+        std::string text(data->data, ::strnlen(data->data, data->length));
         return text;
     }
     void SetText(std::string_view text) override {
         std::string copy(text);
-        RGFW_dataTransfer data{copy.c_str(), copy.size(), RGFW_dataText};
+        // length counts the terminator: Windows converts with it into a buffer of `length` UTF-16 units, and without
+        // room for it the conversion failed part-way ("wasd" was copied as "was")
+        RGFW_dataTransfer data{copy.c_str(), copy.size() + 1, RGFW_dataText};
         RGFW_writeClipboard(&data);
     }
     IGraphicsContext* GraphicsContext() override { return m_context ? static_cast<IGraphicsContext*>(m_context.get()) : m_native.get(); }

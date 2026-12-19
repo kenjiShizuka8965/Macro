@@ -1,0 +1,15 @@
+# Clicking into a text field only focuses it (its action is its Enter / submit: clicking fired it), and alt-tab
+# away and back activates nothing.
+# ci: ui_demo --page tests/ui/click.html
+@0 wait log "[UI demo] Loaded" 30s
++5 click 160 64                    # into the field
++0 wait log "[UI demo] caret 'field' = 0" 60
++5 expect nolog "action 'send'"
++0 focus off
++30 focus on
++30 expect nolog "action 'play'"
++5 key H tap                       # the field still has the keyboard
++0 wait log "[UI demo] field 'field' = 'h'" 60
++5 key Enter tap                   # Enter is the field's submit: now its action fires
++0 wait log "[UI demo] action 'send'" 60
++5 quit

@@ -1,0 +1,21 @@
+# Copy and paste through the system clipboard: select all, copy, paste at the end -> the text twice, nothing more
+# (macOS pasted garbage after the text, "wasd" -> "wasdp_0"; Windows copied "was").
+# ci: ui_demo --page tests/ui/click.html
+@0 wait log "[UI demo] Loaded" 30s
++5 click 160 64
++0 wait log "[UI demo] caret 'field' = 0" 60
++5 key W tap
++2 key A tap
++2 key S tap
++2 key D tap
++0 wait log "[UI demo] field 'field' = 'wasd'" 60
++5 key Command down
++2 key A tap                       # select all
++2 key C tap                       # copy
++2 key Command up
++2 key End tap                     # caret to the end, selection gone
++2 key Command down
++2 key V tap                       # paste
++2 key Command up
++0 wait log "[UI demo] field 'field' = 'wasdwasd'" 60
++5 quit
