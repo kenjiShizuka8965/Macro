@@ -11,9 +11,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <mutex>
 #include <string>
 #include "macro/core/Log.hpp"
+#include "macro/core/SpinLock.hpp"
 #include "macro/core/render/IRenderDevice.hpp"
 #include "stb_truetype.h" // implementation in stb_impl.c
 
@@ -109,7 +109,7 @@ public:
     static Fallbacks& Get() { static Fallbacks f; return f; }
     /// The first fallback face with a glyph for `codepoint` (null: none has it).
     const Face* Find(std::uint32_t codepoint) {
-        std::lock_guard<std::mutex> lock(m_mutex);
+        LockGuard lock(m_mutex); // (font loads are rare: a spin lock is fine, and wasm has no std::mutex)
         if (!m_listed) { m_files = SystemFallbacks(), m_listed = true; }
         for (std::size_t i = 0;; ++i) {
             while (i >= m_faces.size() && m_nextFile < m_files.size()) { Open(m_files[m_nextFile++]); }
@@ -130,7 +130,7 @@ private:
         }
         if (opened) { LogPrintf(LogLevel::Debug, "[font] fallback %s (%d face%s)\n", path.c_str(), opened, opened == 1 ? "" : "s"); }
     }
-    std::mutex m_mutex;
+    SpinLock m_mutex;
     std::vector<std::string> m_files;
     std::vector<std::unique_ptr<Face>> m_faces; // (pointers stay valid as the list grows)
     std::size_t m_nextFile = 0;

@@ -117,9 +117,13 @@ bool Engine::Initialize() {
     };
     mountIfMissing("bin", [&] { return std::make_unique<DirectoryMount>(m_config.gameDirectory); });
     mountIfMissing("engine", [&] { // the engine's own assets (fonts, controller models): installed beside the game, or the
-        std::error_code ec;      // repository's assets/ when run from the source tree
-        const std::string installed = m_config.gameDirectory + "/engine_assets";
+        const std::string installed = m_config.gameDirectory + "/engine_assets"; // repository's assets/ from the source tree
+#if defined(__wasi__) || defined(__EMSCRIPTEN__)
+        return std::make_unique<DirectoryMount>(installed);
+#else
+        std::error_code ec;
         return std::make_unique<DirectoryMount>(std::filesystem::is_directory(installed, ec) ? installed : m_config.gameDirectory + "/assets");
+#endif
     });
     mountIfMissing("mem", [] { return std::make_unique<MemoryMount>(); });
     // Per-user folders: save://, config://, cache://, logs://, mods://, user://, screenshots://, exports://.
