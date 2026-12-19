@@ -892,6 +892,22 @@ void TestBodyIk() {
         const Vec3 facing = BodyIk::RestFacing(pose, rig);
         CHECK(facing.z < -0.99f); // the test humanoid faces -z
     }
+    {   // a model whose rest faces the other way in the world (a glTF character turned, or not): the body still faces
+        // where the headset looks
+        gltf::Model turned = TestHumanoid();
+        const Mat4 back = Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, 3.14159265f));
+        BodyIk other;
+        { PoseEditor pose(turned, back); other.Bind(pose, rig); }
+        BodyIk::Input in2;
+        in2.head = {{0, 1.72f, 0}, Quat{}};
+        for (int f = 0; f < 5; ++f) {
+            ApplyToModel(skeleton.rest, turned);
+            PoseEditor pose(turned, back);
+            other.Update(pose, rig, in2);
+        }
+        PoseEditor pose(turned, back);
+        CHECK(BodyIk::RestFacing(pose, rig).z < -0.95f);
+    }
     auto yawQ = [](float deg) { return Quat::AxisAngle({0, 1, 0}, deg * 0.0174533f); };
     const Vec3 eyes{0, 1.72f, -0.09f};
     auto frame = [&](gltf::Model& m, const BodyIk::Input& in, const IAnimationProbe* probe = nullptr) {

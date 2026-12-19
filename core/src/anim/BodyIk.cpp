@@ -29,7 +29,9 @@ void BodyIk::Bind(const PoseEditor& pose, const HumanoidRig& rig, Vec3 up) {
     m_up = up.Normalized();
     m_metrics = BodyMetrics::Measure(pose, rig, m_up);
     const float s = m_metrics.scale;
-    const Quat unturn = Quat::AxisAngle(m_up, -YawOf(pose.World().TransformDirection({0, 0, -1})));
+    // Which way the rest pose faces in the world, from the rig itself (toes, eyes, shoulders): not from the world
+    // matrix, which only says where model -z goes (glTF characters face +z, VRM 0.x ones -z).
+    const Quat unturn = Quat::AxisAngle(m_up, -YawOf(RestFacing(pose, rig, m_up)));
     const int chest = rig.chest >= 0 ? rig.chest : rig.spine >= 0 ? rig.spine : rig.hips;
     m_headRest = unturn * pose.Rotation(rig.head);
     m_chestRestInv = (unturn * pose.Rotation(chest)).Conjugate();
@@ -179,7 +181,7 @@ void BodyIk::Update(PoseEditor& pose, const HumanoidRig& rig, const Input& in, c
     }
     const Quat yaw = Quat::AxisAngle(up, m_yaw);
     const Vec3 forward = yaw.Rotate({0, 0, -1});
-    pose.RotateWorld(rig.hips, Quat::AxisAngle(up, Wrap(m_yaw - YawOf(pose.World().TransformDirection({0, 0, -1})))));
+    pose.RotateWorld(rig.hips, Quat::AxisAngle(up, Wrap(m_yaw - YawOf(RestFacing(pose, rig, up))))); // (the pose is still the rest / animated one here)
     // ---- spine: the head's rotation shared down the spine; the head takes the rest exactly
     const Quat headTarget = (in.head.orientation * m_headRest).Normalized();
     float done = 0;

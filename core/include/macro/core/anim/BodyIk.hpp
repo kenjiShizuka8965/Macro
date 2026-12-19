@@ -14,7 +14,7 @@
 //   collide hand targets are pushed out of the body (capsules from the rig's proportions) and out of the world
 //           (IAnimationProbe) before the IK, so the solve stays consistent
 //
-// Coordinates: world space (the PoseEditor's), `up` given; the model's rest pose faces -z in model space.
+// Coordinates: world space (the PoseEditor's), `up` given; the rest pose may face any way (RestFacing finds it).
 
 #include <array>
 #include <vector>
@@ -62,7 +62,7 @@ public:
     Settings settings;
 
     /// Measures the rig (proportions, rest orientations, capsules) from the model's current pose, which must be its
-    /// rest pose facing -z (RestFacing tells which way a model faces). Call once after loading.
+    /// rest pose (facing any way: RestFacing). Call once after loading.
     void Bind(const PoseEditor& pose, const HumanoidRig& rig, Vec3 up = {0, 1, 0});
     bool Bound() const noexcept { return m_bound; }
     /// One frame. The model should be in its rest (or animated) pose first: everything is relative to it.

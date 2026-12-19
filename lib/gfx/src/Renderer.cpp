@@ -118,14 +118,7 @@ FrameStats Renderer::EndFrame() {
     FrameStats stats;
     // Images up to 16384 x 16384: the heap layout counts words in 32 bits (16384^2 x 4 words fits); a bigger image
     // would wrap the layout and make the GPU write past its heap - refuse the frame instead (audit F-007).
-    std::uint64_t totalWords = 0; // every image and buffer of the frame, 64-bit (the heap layout counts in 32 bits)
     for (const FrameNode& n : m->frame.Nodes()) {
-        if (n.kind == NodeKind::Storage) { totalWords += n.desc.width; }
-        else if (n.kind == NodeKind::Upload || n.kind == NodeKind::Kernel || n.kind == NodeKind::Raster || n.kind == NodeKind::HistoryLoad) {
-            // this frame's images (Texture nodes are persistent and packed / native: a scene's textures are not counted
-            // as 4 words a pixel; Compute's desc is its grid; Readback / Present repeat their input)
-            totalWords += std::uint64_t(n.desc.width) * n.desc.height * 4;
-        }
         // SRGBA8 is a texture format: only Texture / Upload nodes make it, and only programs (which decode it) read it.
         bool srgbBad = n.kind != NodeKind::Texture && n.kind != NodeKind::Upload && n.desc.format == Format::SRGBA8;
         if (n.kind == NodeKind::Raster && !n.program) { // the fixed-function raster samples without decoding
@@ -182,13 +175,8 @@ FrameStats Renderer::EndFrame() {
             return stats;
         }
     }
-    // Heap offsets, command fields and byte counts are 32-bit (WebGPU's command ABI counts bytes): a frame past 2^30
-    // words (4 GiB) would wrap them - several maximum-size images, or a 16384^2 RGBA32F readback (audit F-032/033).
-    if (totalWords > (std::uint64_t(1) << 30)) {
-        LogPrintf(LogLevel::Warning, "[gfx] frame skipped: %.1f GiB of images and buffers (the heap holds at most 4 GiB)\n", double(totalWords) * 4 / double(1u << 30));
-        stats.skipped = true;
-        return stats;
-    }
+    // (A frame's total size is checked where it is known, after the compiler aliases and drops images: each
+    // backend refuses a heap larger than its device allows. Summing the nodes here refused VR frames that fit.)
     const auto t0 = std::chrono::steady_clock::now();
     const std::uint64_t shape = FrameShape(m->frame);
     const double shapeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
