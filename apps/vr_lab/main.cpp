@@ -400,7 +400,7 @@ private:
             case 10:
                 if (m_gazeTest.Running()) { m_gazeTest.Stop(); break; }
                 if (!m_gaze.active) { ctx.log->Warn("VrLab", "gaze test: no eye tracking"); break; }
-                m_gazeTest.Start(m_head.position, m_head.orientation), m_testStart = m_time, m_testClock = m_gaze.sampleTime > 0 ? m_gaze.sampleTime - m_time : 0;
+                m_gazeTest.Start(m_head.position, m_head.orientation), m_testStart = m_time, m_testClock = m_gaze.sampleTime > 0 ? m_gaze.sampleTime - m_time : 0, m_testClockBest = m_testClock;
                 break;
             default: m_gazeComp = !m_gazeComp, m_vr->SetGazeCompensation(m_gazeComp); break;
         }
@@ -743,8 +743,15 @@ private:
             for (std::size_t i = 0; i < n; ++i) {
                 m_tracker.Add(samples[i].time, samples[i].direction);
                 if (m_gazeTest.Running()) { // the sample's time on the app clock (offset taken at the start), from the test's start
+                    // The freshest sample bounds the clock offset (a sample is never newer than its arrival): keep the
+                    // largest seen, and correct every sample by it at the end. One offset taken at the start was off
+                    // by 150 ms in a run (a stale first sample), which read as 150 ms more lag.
+                    m_testClockBest = std::max(m_testClockBest, samples[i].time - m_time);
                     m_gazeTest.Add({samples[i].time - m_testClock - m_testStart, samples[i].origin, samples[i].direction, m_tracker.Direction(), m_tracker.InSaccade()});
-                    if (!m_gazeTest.Running()) { FinishGazeTest(ctx); }
+                    if (!m_gazeTest.Running()) {
+                        m_gazeTest.ShiftTimes(m_testClock - m_testClockBest);
+                        FinishGazeTest(ctx);
+                    }
                 }
             }
             m_freshSamples += n;
@@ -827,7 +834,7 @@ private:
     int m_avatarMode = 1; ///< 0 off, 1 body + copy, 2 copy only
     bool m_avatarBound = false;
     bool m_stabilize = true;
-    double m_testStart = 0, m_testClock = 0; ///< app time at the start; eye-sample clock minus app clock
+    double m_testStart = 0, m_testClock = 0, m_testClockBest = 0; ///< app time at the start; eye-sample clock minus app clock (at the start, best seen)
     std::string m_gazeTestScore;
     VrPose m_head{};
     Vec3 m_gazeDir{0, 0, -1};

@@ -220,7 +220,9 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
                 for (const gltf::MorphTarget& t : p.targets) { morph.targets.push_back(MakeSparseTarget(t.positions, t.normals)); }
                 anyMorph = true;
             }
-            if (options.autoLods && p.targets.empty() && data.topology == MeshData::Topology::Triangles && data.indices.size() / 3 >= options.lodMinTriangles) {
+            // Not skinned meshes: vertex clustering over a whole character (cells of 1/60 of its height, ~2.5 cm)
+            // erased faces and fingers on avatars a metre or two away.
+            if (options.autoLods && p.targets.empty() && p.joints.empty() && data.topology == MeshData::Topology::Triangles && data.indices.size() / 3 >= options.lodMinTriangles) {
                 // Grid cells of 1/60 and 1/25 of the primitive's diagonal; each level must save 40%+ triangles.
                 const float diagonal = (data.bounds.max - data.bounds.min).Length();
                 std::vector<MeshLod> lods;

@@ -102,6 +102,8 @@ public:
         if (s.time >= kDuration) { m_running = false; }
     }
     const std::vector<Sample>& Samples() const noexcept { return m_samples; }
+    /// Moves every sample in time (the eye-tracker clock's offset, known better at the end of the run).
+    void ShiftTimes(double dt) { for (Sample& s : m_samples) { s.time += dt; } }
 
     static float Angle(Vec3 a, Vec3 b) noexcept { return std::atan2(Cross(a, b).Length(), Dot(a, b)) * 57.2957795f; }
     float Error(const Sample& s, bool filtered, double delay = 0) const {

@@ -123,7 +123,7 @@ public:
             m_falling = fast < m_peak * 0.97f && m_peak > 0;
             m_peak = std::max(m_peak, fast);
             if (speed < m_settings.saccadeEnd) { // landed: the filter starts here
-                m_saccade = false, m_filter.Reset(), m_filter(direction, 0.0f), m_kalman.Reset();
+                m_saccade = false, m_filter.Reset(), m_filter(direction, 0.0f); // (the Kalman filter restarts on its own gate)
             }
         }
         m_raw = direction, m_time = time;
@@ -131,8 +131,12 @@ public:
         const Vec3 euro = m_filter(direction, float(dt)).Normalized();
         const Vec3 kalman = m_kalman.Add(time, direction);
         const Vec3 filtered = m_settings.filter == Settings::Filter::Kalman ? kalman : euro;
+        // The Kalman filter tracks through saccades itself (its gate restarts it on the jump): resetting it whenever
+        // the speed test saw a "saccade" - noise at 60 samples/s often does - fed raw samples through (0.21 deg s2s
+        // in vr_lab against 0.07 replaying the same recording through the filter alone).
+        const bool kalmanMode = m_settings.filter == Settings::Filter::Kalman;
         if (!m_settings.smooth) { m_out = direction; }
-        else if (!m_saccade) { m_out = filtered; }
+        else if (!m_saccade || (kalmanMode && !(m_settings.predict && m_falling && m_peak > m_settings.saccadeStart * 1.25f))) { m_out = filtered; }
         else if (m_settings.predict && m_falling && m_peak > m_settings.saccadeStart * 1.25f) { m_out = PredictLanding(direction); } // (past the peak: the amplitude is known)
         else { m_out = direction; }
     }

@@ -102,7 +102,7 @@ private:
     std::vector<BodyCapsule> m_capsules;
     Quat m_headRest, m_chestRestInv;      ///< rest world rotations (model facing -z)
     std::array<Quat, 2> m_handRest{}, m_footRest{}; ///< rest world rotations (model facing -z)
-    std::array<Quat, 2> m_gripRest{};     ///< a controller held in each rest hand: -z along the forearm, +y up (T or A pose)
+    std::array<Quat, 2> m_gripRest{};     ///< a controller held in each rest hand like a handshake: -z along the forearm, +y the thumb side
     std::array<float, 2> m_footSide{}, m_ankle{};   ///< rest: sideways offset from the hips, ankle height
     Vec3 m_eyeOffset{0, 0.07f, -0.09f};   ///< head bone -> between the eyes, head-local (rest)
     float m_restHeadHeight = 1.6f;        ///< above the feet

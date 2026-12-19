@@ -1833,7 +1833,9 @@ static void TestGazeTest() { // a simulated eye: 200 ms saccade latency, 40 ms p
 }
 
 static void TestGazeTracker() {
-    GazeTracker g;
+    GazeTracker::Settings euro;
+    euro.filter = GazeTracker::Settings::Filter::OneEuro; // (this test follows the speed-based saccade logic and its landing prediction)
+    GazeTracker g(euro);
     const double dt = 1.0 / 200.0;
     double time = 0;
     std::uint32_t seed = 1;

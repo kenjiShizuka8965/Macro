@@ -45,11 +45,14 @@ void BodyIk::Bind(const PoseEditor& pose, const HumanoidRig& rig, Vec3 up) {
     for (int side = 0; side < 2; ++side) {
         const std::size_t i = std::size_t(side);
         m_handRest[i] = unturn * pose.Rotation(rig.hand[i]);
-        { // the grip a controller would have in this rest hand: -z along the forearm, +y as near up as it can be
+        { // the grip a controller has in this rest hand, held like a handshake: -z along the forearm and +y out of
+          // the thumb side of the fist. In a rest pose (T or A, palms down) the thumbs point forward (-z), so the
+          // controller's top faces forward there.
             Vec3 arm = unturn.Rotate(pose.Position(rig.hand[i]) - pose.Position(rig.lowerArm[i]));
             arm = arm.LengthSquared() > 1e-10f ? arm.Normalized() : Vec3{side == 0 ? -1.0f : 1.0f, 0, 0};
-            Vec3 upish = m_up - arm * Dot(m_up, arm);
-            if (upish.LengthSquared() < 1e-6f) { upish = Vec3{0, 0, -1} - arm * Dot(Vec3{0, 0, -1}, arm); }
+            const Vec3 thumb{0, 0, -1};
+            Vec3 upish = thumb - arm * Dot(thumb, arm);
+            if (upish.LengthSquared() < 1e-6f) { upish = m_up - arm * Dot(m_up, arm); }
             const Quat along = FromTo({0, 0, -1}, arm);
             m_gripRest[i] = (FromTo(along.Rotate({0, 1, 0}), upish.Normalized()) * along).Normalized();
         }

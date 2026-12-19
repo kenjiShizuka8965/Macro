@@ -64,11 +64,13 @@ std::vector<std::string> SystemFallbacks() {
         files.push_back(dir + f);
     }
 #elif defined(__APPLE__)
-    for (const char* f : {"/System/Library/Fonts/\xE3\x83\x92\xE3\x83\xA9\xE3\x82\xAE\xE3\x83\x8E\xE8\xA7\x92\xE3\x82\xB4\xE3\x82\xB7\xE3\x83\x83\xE3\x82\xAF W3.ttc", // Hiragino Sans W3
-                          "/System/Library/Fonts/Hiragino Sans GB.ttc", "/System/Library/Fonts/AppleSDGothicNeo.ttc", "/System/Library/Fonts/STHeiti Light.ttc",
-                          "/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf",
+    // TrueType-outline fonts first: Hiragino and Apple SD Gothic are CID-keyed CFF collections, which stb_truetype
+    // draws as gibberish (seen with Japanese on macOS 15), so they come last and only for what nothing else has.
+    for (const char* f : {"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf",
+                          "/System/Library/Fonts/STHeiti Light.ttc", "/System/Library/Fonts/STHeiti Medium.ttc",
                           "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Apple Symbols.ttf",
-                          "/System/Library/Fonts/Supplemental/DevanagariMT.ttc", "/System/Library/Fonts/SFArabic.ttf"}) {
+                          "/System/Library/Fonts/Supplemental/DevanagariMT.ttc", "/System/Library/Fonts/SFArabic.ttf",
+                          "/System/Library/Fonts/Hiragino Sans GB.ttc", "/System/Library/Fonts/AppleSDGothicNeo.ttc"}) {
         files.push_back(f);
     }
 #elif !defined(__wasi__) && !defined(__EMSCRIPTEN__)
@@ -126,6 +128,7 @@ private:
         for (int index = 0; index < 4; ++index) { // a collection's first faces (regular weights come first)
             auto face = std::make_unique<Face>();
             if (!InitFace(*face, bytes, index)) { break; }
+            if (face->info.fdselect.size > 0) { continue; } // CID-keyed CFF: stb_truetype maps its glyphs wrongly (gibberish)
             m_faces.push_back(std::move(face)), ++opened;
         }
         if (opened) { LogPrintf(LogLevel::Debug, "[font] fallback %s (%d face%s)\n", path.c_str(), opened, opened == 1 ? "" : "s"); }
