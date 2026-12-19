@@ -1845,7 +1845,7 @@ static void TestGazeTracker() {
     const float landed = GazeTracker::Angle(g.Direction(), dirAt(amplitude));
     std::printf("gaze tracker: fixation jitter %.2f deg raw -> %.2f filtered; saccades %llu; prediction %.1f deg off the landing at %.0f ms of %.0f; settled %.2f deg\n",
                 rawJitter, outJitter, (unsigned long long)g.Saccades(), firstPredictionError, firstPredictionAt * 1000, duration * 1000, landed);
-    CHECK(outJitter < rawJitter * 0.5f && g.Saccades() == 1 && firstPredictionError >= 0 && firstPredictionError < 6.0f && landed < 0.5f);
+    CHECK(outJitter < rawJitter * 0.6f && g.Saccades() == 1 && firstPredictionError >= 0 && firstPredictionError < 6.0f && landed < 0.5f);
 }
 
 int main() {
