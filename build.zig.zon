@@ -4,5 +4,6 @@
     .fingerprint = 0x3dcb2636aea52f39,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{},
-    .paths = .{ "build.zig", "build.zig.zon", "core", "runtime", "modules", "apps", "vendor", "tests", "LICENSE", "README.md" },
+    // What a game that fetches the engine gets (everything build.zig reads; not docs/ or user/).
+    .paths = .{ "build.zig", "build.zig.zon", "core", "lib", "runtime", "modules", "apps", "vendor", "assets", "tools", "tests", "README.md", "THIRD_PARTY.md" },
 }

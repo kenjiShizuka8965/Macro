@@ -23,15 +23,41 @@
 #include <iterator>
 #include <string>
 #include <string_view>
-#include "macro/net/NetModule.hpp"
 #include "macro/core/Utf8Path.hpp"
+// The engine modules this host carries: build.zig's host_modules option defines MACRO_HOST_<NAME> for each (a build
+// without these macros at all, e.g. CMake or Visual Studio, gets every module).
+#if !defined(MACRO_HOST_PLATFORM) && !defined(MACRO_HOST_INPUT) && !defined(MACRO_HOST_PHYSICS) && !defined(MACRO_HOST_NET) && \
+    !defined(MACRO_HOST_AUDIO) && !defined(MACRO_HOST_MEDIA) && !defined(MACRO_HOST_RENDER)
+#define MACRO_HOST_PLATFORM 1
+#define MACRO_HOST_INPUT 1
+#define MACRO_HOST_PHYSICS 1
+#define MACRO_HOST_NET 1
+#define MACRO_HOST_AUDIO 1
+#define MACRO_HOST_MEDIA 1
+#define MACRO_HOST_RENDER 1
+#endif
+#if MACRO_HOST_NET
+#include "macro/net/NetModule.hpp"
+#endif
+#if MACRO_HOST_AUDIO
 #include "macro/audio/AudioModule.hpp"
 #include "macro/audio/NullAudioDevice.hpp"
+#endif
+#if MACRO_HOST_INPUT
 #include "macro/input/InputModule.hpp"
+#endif
+#if MACRO_HOST_PHYSICS
 #include "macro/physics/PhysicsModule.hpp"
+#endif
+#if MACRO_HOST_PLATFORM
 #include "macro/platform/PlatformModule.hpp"
+#endif
+#if MACRO_HOST_MEDIA
 #include "macro/media/MediaModule.hpp"
+#endif
+#if MACRO_HOST_RENDER
 #include "macro/render/RenderModule.hpp"
+#endif
 #include "macro/runtime/CommandLine.hpp"
 #include "macro/runtime/Engine.hpp"
 
@@ -102,6 +128,7 @@ int main(int argc, char** argv) {
     }
 
     Engine engine(config);
+#if MACRO_HOST_PLATFORM
     if (!config.headless) {
         std::unique_ptr<IWindow> window = config.terminal.empty() ? CreateDefaultWindow() : CreateTerminalWindow(config.terminal);
         if (!window) {
@@ -109,14 +136,27 @@ int main(int argc, char** argv) {
             return 1;
         }
         engine.AddModule(std::make_unique<PlatformModule>(std::move(window)));
+#if MACRO_HOST_INPUT
         engine.AddModule(std::make_unique<InputModule>(CreateDefaultGamepadBackend()));
+#endif
     }
+#endif
+#if MACRO_HOST_PHYSICS
     engine.AddModule(std::make_unique<PhysicsModule>(CreateDefaultPhysicsWorld()));
+#endif
+#if MACRO_HOST_NET
     engine.AddModule(std::make_unique<net::NetModule>()); // (--server / --connect; offline otherwise)
+#endif
     if (!config.headless) {
+#if MACRO_HOST_AUDIO
         engine.AddModule(std::make_unique<AudioModule>(CreateDefaultAudioDevice()));
+#endif
+#if MACRO_HOST_MEDIA
         engine.AddModule(std::make_unique<MediaModule>()); // image codecs (textures, screenshots)
+#endif
+#if MACRO_HOST_RENDER
         engine.AddModule(std::make_unique<RenderModule>());
+#endif
     }
     if (!engine.Initialize()) { return 1; }
     engine.Run();

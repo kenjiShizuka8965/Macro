@@ -302,7 +302,42 @@ pub fn build(b: *std.Build) void {
     host.root_module.addCMacro("MACRO_ORGANIZATION", b.fmt("\"{s}\"", .{organization}));
     host.root_module.addCSourceFiles(.{ .root = b.path("apps/host"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
     addAllPublicIncludes(b, host.root_module); // only the composition root may see every module
-    for ([_]*std.Build.Step.Compile{ runtime, platform, input, physics, net, audio, media, render, gfx, core }) |lib| host.root_module.linkLibrary(lib);
+    // Which engine modules the host carries: a game names what it uses, e.g. `.host_modules = "input,audio,render"`
+    // (a 2D game without networking or physics), and only those libraries are compiled and linked (Zig builds only
+    // what an artifact reaches). What a module needs comes with it: input and render bring the platform (window),
+    // render brings media (image codecs). Default: all of them.
+    const host_modules = b.option([]const u8, "host_modules", "Engine modules in the host, comma-separated: platform,input,physics,net,audio,media,render (default: all)") orelse "platform,input,physics,net,audio,media,render";
+    const HostModule = struct { name: []const u8, lib: *std.Build.Step.Compile, needs: []const []const u8 = &.{} };
+    const host_choices = [_]HostModule{
+        .{ .name = "platform", .lib = platform },
+        .{ .name = "input", .lib = input, .needs = &.{"platform"} },
+        .{ .name = "physics", .lib = physics },
+        .{ .name = "net", .lib = net },
+        .{ .name = "audio", .lib = audio },
+        .{ .name = "media", .lib = media },
+        .{ .name = "render", .lib = render, .needs = &.{ "platform", "media" } },
+    };
+    var wanted: [host_choices.len]bool = @splat(false);
+    var names = std.mem.tokenizeAny(u8, host_modules, ", ");
+    while (names.next()) |name| {
+        var found = false;
+        for (host_choices, 0..) |m, i| {
+            if (!std.mem.eql(u8, m.name, name)) continue;
+            found = true;
+            wanted[i] = true;
+            for (m.needs) |need| for (host_choices, 0..) |n, j| {
+                if (std.mem.eql(u8, n.name, need)) wanted[j] = true;
+            };
+        }
+        if (!found) std.debug.panic("host_modules: unknown engine module '{s}' (platform, input, physics, net, audio, media, render)", .{name});
+    }
+    for (host_choices, wanted) |m, on| {
+        if (!on) continue;
+        host.root_module.linkLibrary(m.lib);
+        host.root_module.addCMacro(b.fmt("MACRO_HOST_{s}", .{std.ascii.allocUpperString(b.allocator, m.name) catch @panic("oom")}), "1");
+    }
+    if (wanted[6]) host.root_module.linkLibrary(gfx); // (the renderer's backends)
+    for ([_]*std.Build.Step.Compile{ runtime, core }) |lib| host.root_module.linkLibrary(lib);
     linkPlatformLibraries(ctx, host.root_module);
     if (ctx.target.result.os.tag == .windows) host.subsystem = .console;
     b.installArtifact(host);
