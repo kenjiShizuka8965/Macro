@@ -1,3 +1,4 @@
+#include "macro/core/GraphicsBackends.hpp"
 #include "macro/platform/PlatformModule.hpp"
 #include "macro/core/Profiler.hpp"
 #include "FileDialogs.hpp"
@@ -31,12 +32,25 @@ bool PlatformModule::Initialize(EngineContext& ctx) {
 #endif
         if (ctx.config->renderer == "software") { m_desc.api = GraphicsApi::Software; } // gfx on the CPU, frames blitted
     }
+#if !MACRO_GRAPHICS_OPENGL
+    if (m_desc.api == GraphicsApi::OpenGL33 || m_desc.api == GraphicsApi::OpenGLES3 || m_desc.api == GraphicsApi::WebGL2) { // GL not compiled in
+#if defined(__wasm__)
+        m_desc.api = GraphicsApi::WebGPU;
+#elif defined(__APPLE__)
+        m_desc.api = GraphicsApi::Metal;
+#else
+        m_desc.api = MACRO_GRAPHICS_VULKAN ? GraphicsApi::Vulkan : GraphicsApi::Software;
+#endif
+    }
+#endif
     bool created = m_window->Create(m_desc);
+#if MACRO_GRAPHICS_OPENGL
     if (!created && (m_desc.api == GraphicsApi::Vulkan || m_desc.api == GraphicsApi::Metal || m_desc.api == GraphicsApi::Software)) {
         ctx.log->Warn("Platform", "No window for the gfx renderer: using OpenGL");
         m_desc.api = GraphicsApi::OpenGL33;
         created = m_window->Create(m_desc);
     }
+#endif
     if (!created) {
         ctx.log->Error("Platform", "Failed to create window");
         return false;

@@ -6,6 +6,7 @@
 // ServiceRegistry and talk to other modules exclusively via events and components. The host
 // application (composition root) decides which modules exist - a headless RL simulation simply
 // does not create platform/render/audio.
+#include "macro/core/GraphicsBackends.hpp"
 #include "macro/core/JobSystem.hpp"
 #include "macro/core/NonCopyable.hpp"
 // Only pointers to these live in EngineContext: include their headers where they are used (keeps every module
@@ -63,7 +64,7 @@ struct EngineConfig {
     bool profileOverlay = false;
     /// "gl": the OpenGL device (compatibility); "gfx": the gfx renderer on Vulkan (falls back to "gl" when the
     /// machine has no Vulkan); "software": the gfx renderer on the CPU, frames copied into the window. The Web build picks its own (WebGL today).
-    std::string renderer = "gl";
+    std::string renderer = kDefaultRenderer; ///< ("gfx" in a build without OpenGL)
     bool fullscreen = false;         ///< start fullscreen (F11 / FullscreenRequestEvent toggle at run time)
     bool headless = false;
     /// Networking (NetModule): host a session on this UDP port (--server [port]; with --headless = a dedicated

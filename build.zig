@@ -24,16 +24,71 @@ const Ctx = struct {
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     cpp: []const []const u8 = &cpp_flags,
+    graphics: Graphics = .{},
+};
+
+/// The graphics APIs compiled in (-Dgraphics=...): only these backends' code and system libraries are built and
+/// linked. The software rasteriser is gfx's reference executor and always present (headless runs, tests, last resort).
+const Graphics = struct {
+    opengl: bool = true, // OpenGL 3.3 / GLES 3 / WebGL 2 (the GL render device)
+    vulkan: bool = true,
+    metal: bool = true,
+    webgpu: bool = true,
+
+    /// What each platform actually offers: macOS only Metal (its OpenGL is deprecated, Vulkan only via a translation
+    /// layer); the web WebGPU with WebGL 2 as the fallback; Windows / Linux Vulkan with OpenGL as the fallback.
+    fn defaults(target: std.Target) []const u8 {
+        if (target.cpu.arch.isWasm()) return "webgpu,opengl";
+        return switch (target.os.tag) {
+            .macos, .ios => "metal",
+            else => "vulkan,opengl",
+        };
+    }
+
+    fn parse(list: []const u8, target: std.Target) Graphics {
+        var g = Graphics{ .opengl = false, .vulkan = false, .metal = false, .webgpu = false };
+        var names = std.mem.tokenizeAny(u8, list, ", ");
+        while (names.next()) |name| {
+            if (std.mem.eql(u8, name, "opengl") or std.mem.eql(u8, name, "gl") or std.mem.eql(u8, name, "webgl")) {
+                g.opengl = true;
+            } else if (std.mem.eql(u8, name, "vulkan")) {
+                g.vulkan = true;
+            } else if (std.mem.eql(u8, name, "metal")) {
+                g.metal = true;
+            } else if (std.mem.eql(u8, name, "webgpu")) {
+                g.webgpu = true;
+            } else if (!std.mem.eql(u8, name, "software")) {
+                std.debug.panic("graphics: unknown API '{s}' (opengl, vulkan, metal, webgpu, software)", .{name});
+            }
+        }
+        // (what the target cannot have is dropped, so one list can serve several targets)
+        const wasm = target.cpu.arch.isWasm();
+        const apple = target.os.tag == .macos or target.os.tag == .ios;
+        if (wasm) g.vulkan = false;
+        if (wasm) g.metal = false;
+        if (!wasm) g.webgpu = false;
+        if (!apple) g.metal = false;
+        return g;
+    }
+
+    fn define(g: Graphics, m: *std.Build.Module) void {
+        m.addCMacro("MACRO_GRAPHICS_OPENGL", if (g.opengl) "1" else "0");
+        m.addCMacro("MACRO_GRAPHICS_VULKAN", if (g.vulkan) "1" else "0");
+        m.addCMacro("MACRO_GRAPHICS_METAL", if (g.metal) "1" else "0");
+        m.addCMacro("MACRO_GRAPHICS_WEBGPU", if (g.webgpu) "1" else "0");
+    }
 };
 
 fn newModule(ctx: Ctx) *std.Build.Module {
-    return ctx.b.createModule(.{
+    const m = ctx.b.createModule(.{
         .target = ctx.target,
         .optimize = ctx.optimize,
         .link_libc = true,
         .link_libcpp = true,
         .pic = true, // game libraries link macro_core into a shared object
     });
+    ctx.graphics.define(m);
+    return m;
 }
 
 fn staticLib(ctx: Ctx, name: []const u8) *std.Build.Step.Compile {
@@ -90,12 +145,15 @@ fn linkPlatformLibraries(ctx: Ctx, m: *std.Build.Module) void {
     const os = ctx.target.result.os.tag;
     switch (os) {
         .windows => {
-            for ([_][]const u8{ "gdi32", "user32", "shell32", "opengl32", "winmm", "ole32", "uuid", "psapi", "windowscodecs", "shlwapi", "mfplat", "mfreadwrite", "mfuuid" }) |l|
+            for ([_][]const u8{ "gdi32", "user32", "shell32", "winmm", "ole32", "uuid", "psapi", "windowscodecs", "shlwapi", "mfplat", "mfreadwrite", "mfuuid" }) |l|
                 m.linkSystemLibrary(l, .{});
+            if (ctx.graphics.opengl) m.linkSystemLibrary("opengl32", .{});
         },
         .macos => {
-            for ([_][]const u8{ "Cocoa", "CoreVideo", "IOKit", "OpenGL", "CoreAudio", "AudioToolbox", "CoreFoundation", "Foundation", "GameController", "UniformTypeIdentifiers", "Metal", "QuartzCore", "ImageIO", "CoreGraphics", "AudioToolbox" }) |f|
+            for ([_][]const u8{ "Cocoa", "CoreVideo", "IOKit", "CoreAudio", "AudioToolbox", "CoreFoundation", "Foundation", "GameController", "UniformTypeIdentifiers", "QuartzCore", "ImageIO", "CoreGraphics" }) |f|
                 m.linkFramework(f, .{});
+            if (ctx.graphics.opengl) m.linkFramework("OpenGL", .{});
+            if (ctx.graphics.metal) m.linkFramework("Metal", .{});
         },
         .linux => {
             // X11/GL are loaded at runtime (RGFW XDL, miniaudio backends): only libdl/libm/pthread needed.
@@ -112,6 +170,8 @@ pub fn build(b: *std.Build) void {
         .optimize = b.standardOptimizeOption(.{}),
     };
     if (ctx.target.result.cpu.arch.isWasm()) ctx.cpp = &cpp_flags_web;
+    const graphics_list = b.option([]const u8, "graphics", "Graphics APIs to compile in, comma-separated: opengl, vulkan, metal, webgpu (software is always in). Default: what the target offers (macOS metal; web webgpu,opengl; else vulkan,opengl)") orelse Graphics.defaults(ctx.target.result);
+    ctx.graphics = Graphics.parse(graphics_list, ctx.target.result);
 
     // ---------------------------------------------------------------- core (no dependencies)
     const core = staticLib(ctx, "macro_core");
@@ -160,13 +220,16 @@ pub fn build(b: *std.Build) void {
     // software backend runs it; Metal / Vulkan / WebGPU backends come next. Not used by the current hosts yet.
     // Backends: software everywhere; Vulkan wherever a loader may exist (loaded at run time, so no link dependency).
     const gfx_sources = [_][]const u8{ "Frame.cpp", "Compiler.cpp", "RangeAnalysis.cpp", "lib/Autotune.cpp", "SlangGen.cpp", "Renderer.cpp", "SoftwareBackend.cpp", "SoftwareKernels.cpp", "SoftwareRaster.cpp", "Png.cpp", "effects/Crt.cpp", "effects/CrtSignal.cpp", "effects/Antialias.cpp", "sim/Particles.cpp", "sim/Xpbd.cpp", "lib/RayTracing.cpp", "sim/Fluid.cpp", "effects/Fog.cpp", "sim/Nedo.cpp", "lib/Nn.cpp", "SpirvEmitter.cpp", "HeapLayout.cpp", "WgslEmitter.cpp", "MslEmitter.cpp", "metal/MetalBackend.cpp" };
-    const gfx = if (web)
-        engineLib(ctx, core, "gfx", &(gfx_sources ++ [_][]const u8{ "vulkan/VulkanUnavailable.cpp", "webgpu/WebGpuBackend.cpp" }), null)
-    else
-        engineLib(ctx, core, "gfx", &(gfx_sources ++ [_][]const u8{ "vulkan/VulkanApi.cpp", "vulkan/VulkanBackend.cpp", "webgpu/WebGpuUnavailable.cpp" }), "vendor/vulkan");
+    // Each GPU API: its backend, or a stub that reports it unavailable (-Dgraphics; Metal's file is a stub without it).
+    const gfx_vulkan: []const []const u8 = if (ctx.graphics.vulkan) &.{ "vulkan/VulkanApi.cpp", "vulkan/VulkanBackend.cpp" } else &.{"vulkan/VulkanUnavailable.cpp"};
+    const gfx_webgpu: []const []const u8 = if (ctx.graphics.webgpu) &.{"webgpu/WebGpuBackend.cpp"} else &.{"webgpu/WebGpuUnavailable.cpp"};
+    const gfx = engineLib(ctx, core, "gfx", std.mem.concat(b.allocator, []const u8, &.{ &gfx_sources, gfx_vulkan, gfx_webgpu }) catch @panic("oom"), if (ctx.graphics.vulkan) "vendor/vulkan" else null);
 
     gfx.root_module.addIncludePath(b.path("vendor/smaa")); // SMAA lookup textures (MIT)
-    const render = engineModule(ctx, core, "render", &.{ "BatchRenderer2D.cpp", "Font.cpp", "RenderModule.cpp", "gl/GLLoader.cpp", "gl/GLRenderDevice.cpp", "gl/GLScene3D.cpp", "gl/GLSplats.cpp", "gl/GlslMaterial.cpp", "Renderer3D.cpp", "gfx/GfxRenderDevice.cpp", "gfx/GfxScene3D.cpp" }, "vendor/stb");
+    // The render module: one device per graphics API family (GL; gfx = Vulkan / Metal / WebGPU / software), each drawing
+    // 2D and 3D. The GL device is compiled only with -Dgraphics containing opengl.
+    const render_gl: []const []const u8 = if (ctx.graphics.opengl) &.{ "gl/GLLoader.cpp", "gl/GLRenderDevice.cpp", "gl/GLScene3D.cpp", "gl/GLSplats.cpp", "gl/GlslMaterial.cpp" } else &.{};
+    const render = engineModule(ctx, core, "render", std.mem.concat(b.allocator, []const u8, &.{ &.{ "BatchRenderer2D.cpp", "Font.cpp", "RenderModule.cpp", "RenderDevices.cpp", "Renderer3D.cpp", "gfx/GfxRenderDevice.cpp", "gfx/GfxScene3D.cpp" }, render_gl }) catch @panic("oom"), "vendor/stb");
     _ = addVendorC(ctx, render, "modules/render/src", &.{"stb_impl.c"}, "vendor/stb");
     render.root_module.addIncludePath(b.path("lib/gfx/include")); // materials are gfx op graphs; GfxRenderDevice
 
@@ -306,8 +369,9 @@ pub fn build(b: *std.Build) void {
     // (a 2D game without networking or physics), and only those libraries are compiled and linked (Zig builds only
     // what an artifact reaches). What a module needs comes with it: input and render bring the platform (window),
     // render brings media (image codecs). Default: all of them.
-    const host_modules = b.option([]const u8, "host_modules", "Engine modules in the host, comma-separated: platform,input,physics,net,audio,media,render (default: all)") orelse "platform,input,physics,net,audio,media,render";
-    const HostModule = struct { name: []const u8, lib: *std.Build.Step.Compile, needs: []const []const u8 = &.{} };
+    const host_modules = b.option([]const u8, "host_modules", "Engine modules in the host, comma-separated: platform,input,physics,net,audio,media,render,ui (default: all but ui)") orelse "platform,input,physics,net,audio,media,render";
+    // assets: what of the engine's assets/ the module reads at run time (engine://...), shipped only with it
+    const HostModule = struct { name: []const u8, lib: *std.Build.Step.Compile, needs: []const []const u8 = &.{}, assets: []const []const u8 = &.{} };
     const host_choices = [_]HostModule{
         .{ .name = "platform", .lib = platform },
         .{ .name = "input", .lib = input, .needs = &.{"platform"} },
@@ -316,6 +380,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "audio", .lib = audio },
         .{ .name = "media", .lib = media },
         .{ .name = "render", .lib = render, .needs = &.{ "platform", "media" } },
+        .{ .name = "ui", .lib = ui, .needs = &.{ "platform", "input", "render", "media" }, .assets = &.{"fonts"} }, // the default UI font (Noto Sans)
     };
     var wanted: [host_choices.len]bool = @splat(false);
     var names = std.mem.tokenizeAny(u8, host_modules, ", ");
@@ -329,7 +394,15 @@ pub fn build(b: *std.Build) void {
                 if (std.mem.eql(u8, n.name, need)) wanted[j] = true;
             };
         }
-        if (!found) std.debug.panic("host_modules: unknown engine module '{s}' (platform, input, physics, net, audio, media, render)", .{name});
+        if (!found) std.debug.panic("host_modules: unknown engine module '{s}' (platform, input, physics, net, audio, media, render, ui)", .{name});
+    }
+    // The engine assets the host's modules use, as one folder a game installs next to the host as engine_assets/
+    // (engine.namedWriteFiles("engine_assets")): a game without the UI ships no fonts, one without VR no controller
+    // models.
+    const engine_assets = b.addNamedWriteFiles("engine_assets");
+    for (host_choices, wanted) |m, on| {
+        if (!on) continue;
+        for (m.assets) |dir| _ = engine_assets.addCopyDirectory(b.path(b.fmt("assets/{s}", .{dir})), dir, .{});
     }
     for (host_choices, wanted) |m, on| {
         if (!on) continue;

@@ -1,31 +1,39 @@
 # MacroEngine
 
-A modular, interface-driven 2D game engine in C++23, built with Zig. Every subsystem is a replaceable module behind an interface, so the same code runs on desktop (Windows, Linux, macOS), in the browser (WebAssembly, no Emscripten) and headless (for reinforcement learning).
+A modular, interface-driven game engine in C++20 (MSVC-safe), built with Zig. Every subsystem is a replaceable
+module behind an interface, so the same game runs on desktop (Windows, Linux, macOS), in the browser (WebAssembly,
+no Emscripten), in VR (OpenXR) and headless (reinforcement learning, dedicated servers). 2D and 3D, with a
+GPU-agnostic renderer (gfx) that compiles one frame description for Vulkan, Metal, WebGPU or the CPU.
 
 ```
-core/      maths & compile-time screen units, PCG32 random, logging, URI virtual file system, events,
-           ECS, scheduler, services, assets, data channels, job system, SIMD kernels,
-           module & game-module contracts                                              (no dependencies)
-runtime/   Engine (main loop, fixed timestep), GameModuleHost (game DLL + hot reload), command line
-modules/   platform | render | audio | physics | input  -- each: include/ = interfaces, src/ = module + backends
-           net | spatial_audio  -- designed interfaces only (not implemented yet)
-apps/      host (desktop composition root), sim (headless C API), web (browser host + JS runtime)
-vendor/    RGFW, minigamepad, Box2D 3.2, miniaudio, stb  (vendored, nothing to download)
-tools/     uml/uml_gen.py (UML from code), build_doc.py (design document PDF)
-docs/      design document, generated UML, diagrams
-tests/     core unit tests, module integration tests, interface compile checks
+core/      maths, random, logging, URI virtual file system, events, ECS, scheduler, services, assets, job system,
+           SIMD kernels, glTF, animation / body IK, TAS scripts, settings, module & game-module contracts
+runtime/   Engine (main loop, fixed timestep), GameModuleHost (game library + hot reload), command line
+lib/gfx/   the gfx renderer: frame graph -> compiler -> backends (Vulkan, Metal, WebGPU, software), effects,
+           ray tracing, particles / fluids
+modules/   platform | input | render | audio | media | physics | physics3d | models | net | ui | vr | spatial_audio
+           -- each: include/ = interfaces, src/ = module + backends
+apps/      host (desktop composition root), sim (headless C API), web (browser host + JS runtime),
+           test apps: ui_demo, lab3d, model_viewer, vr_lab, audio_lab, gfx_demo
+vendor/    RGFW, minigamepad, Box2D, Box3D, miniaudio, stb, OpenXR loader, ENet, basisu, meshoptimizer, draco, SMAA
+           (vendored, nothing to download; licences in THIRD_PARTY.md)
+tools/     CI runner, packager, TAS runner, profiler viewer, Visual Studio generator, UML / document builders
+tests/     unit tests, module integration tests, TAS scripts (tests/tas), fuzzers
 ```
 
 | Interface | Backends |
 |---|---|
-| `IWindow`, `IGraphicsContext` | `RgfwWindow`/`RgfwGLContext` (desktop), `WebWindow`/`WebGLContext` (browser) |
-| `IRenderer2D` → `IRenderDevice` | `BatchRenderer2D` (records a frame as data) → `GLRenderDevice` (instanced, GL 3.3 / GLES 3 / WebGL2; optional render thread), `NullRenderDevice` |
-| `IAudioDevice` (+ `ISoundEffect`, `IMusicTrack`, `ISynthVoice`) | `MiniaudioDevice`, `NullAudioDevice` |
-| `IPhysicsWorld` | `Box2DPhysicsWorld` |
-| `IGamepadBackend`, `IInput` | `MinigamepadBackend`, `GameControllerBackend` (macOS), `WebGamepadBackend`, `NullGamepadBackend`; `InputModule` |
-| `IJobSystem` | `InlineJobSystem` (single-threaded), `ThreadPoolJobSystem`, `WebJobSystem` (Web Workers on shared memory) |
+| `IWindow`, `IGraphicsContext` | `RgfwWindow` (desktop), `WebWindow` (browser), `TerminalWindow` |
+| `IRenderer2D`, `IRenderer3D` → `IRenderDevice` | `GfxRenderDevice` (Vulkan / Metal / WebGPU / software), `GLRenderDevice` (GL 3.3 / GLES 3 / WebGL 2), `NullRenderDevice` |
+| `IAudioDevice` | `MiniaudioDevice`, `NullAudioDevice` |
+| `IPhysicsWorld` / 3D | `Box2DPhysicsWorld` / `Box3DPhysicsWorld` |
+| `IInput`, `IGamepadBackend` | `MinigamepadBackend`, `GameControllerBackend` (macOS), `WebGamepadBackend` |
+| `IVrSystem` | `OpenXrVr`, `SimulatorVr` |
+| `IJobSystem` | `InlineJobSystem`, `ThreadPoolJobSystem`, `WebJobSystem` (Web Workers on shared memory) |
 
-**The rule:** a module may include only `core/` and its own headers. `build.zig` enforces this through include paths, so cross-module coupling does not compile. Modules talk to each other only through events, components and interfaces in the service registry.
+**The rule:** a module may include only `core/` and its own headers. `build.zig` enforces this through include
+paths, so cross-module coupling does not compile. Modules talk to each other only through events, components and
+interfaces in the service registry.
 
 ## Build
 
@@ -37,24 +45,60 @@ sudo apt install libx11-dev libxrandr-dev libxcursor-dev libxi-dev libxext-dev l
 ```
 
 ```
-zig build                                   # libraries, macro_host, macro_sim
-zig build test                              # core unit tests + module integration tests + a short fuzz round
-zig build tas                               # the scripted app tests headless (tests/tas/*.tas; a display or
-                                            #   xvfb-run is needed, MACRO_SAMPLE_MODELS for the {m} runs)
-zig-out/bin/macro_host --help               # options: --size WxH, --fullscreen, --threads N, --single-threaded, ...
+zig build -Doptimize=ReleaseFast            # libraries, macro_host, macro_sim, the test apps
+zig build test                              # unit + integration tests + a short fixed-seed fuzz round
+zig build core-test | module-test | gfx-test   # one suite (fast)
+zig build tas                               # the scripted app tests (tests/tas/*.tas; needs a display or xvfb-run)
+zig-out/bin/macro_host --help               # --renderer gl|gfx|software, --size WxH, --threads N, ...
 zig build -Dtarget=x86_64-windows-gnu       # Windows from any OS
 zig build -Dtarget=wasm32-wasi              # engine libraries for the Web (a game links apps/web)
 ```
 
-`zig build test` runs the unit and integration tests plus a short fixed-seed fuzz round (a few seconds), so a
-parser crash shows up in every test run; the full fuzzers stay at `zig build fuzz`. The TAS tests drive the real apps
-with scripted input and checks (how CI runs them: tools/ci/ci_runner.py's tas_job).
+### Build options
 
-Games are separate repositories that depend on this package (see Turbo Racers). A game can brand the host (`host_name`, `default_game` build options: Turbo Racers ships it as `TurboRacers`, which loads its game library without `--game`). Their `zig build run` launches the host with the game library, and `zig build --watch` hot-reloads it while the game runs.
+| Option | What it does |
+|---|---|
+| `-Dgraphics=...` | Graphics APIs compiled in: `opengl`, `vulkan`, `metal`, `webgpu` (the software rasteriser is always in). Default: what the target offers — macOS `metal`, Web `webgpu,opengl` (WebGL 2 as the fallback), Windows / Linux `vulkan,opengl`. Only those backends' code and system libraries are built and linked. |
+| `-Dhost_modules=...` | Engine modules in the host: `platform,input,physics,net,audio,media,render,ui`. What a module needs comes with it (render brings platform and media). Default: all but `ui`. |
+| `-Dhost_name=`, `-Ddefault_game=`, `-Dapp_name=`, `-Dorganization=` | Brand the host for a game: its executable name, the game library it loads without `--game`, and the per-user folder names. |
+
+Zig builds only what an artifact actually reaches, so a game compiles just the modules and backends it uses.
+The engine's own assets follow the modules too: the `engine_assets` folder a game installs
+(`engine.namedWriteFiles("engine_assets")`) holds only what the host's modules read (the UI's font only with `ui`).
+
+## Making a game
+
+Games are separate repositories that depend on this package — see
+[Turbo Racers](https://github.com/kenjiShizuka8965/TurboRacers). In the game's `build.zig.zon`:
+
+```
+zig fetch --save=macro_engine https://github.com/kenjiShizuka8965/Macro/archive/<commit>.tar.gz
+```
+
+The first `zig build` downloads that engine commit and checks it by hash. In `build.zig`:
+
+```zig
+const engine = b.dependency("macro_engine", .{
+    .target = target, .optimize = optimize,
+    .host_name = @as([]const u8, "MyGame"), .default_game = @as([]const u8, "my_game"),
+    .host_modules = @as([]const u8, "input,audio,render"),   // a 2D game without physics or networking
+    .graphics = @as([]const u8, "vulkan,opengl"),            // optional: the target's default otherwise
+});
+// the game library links macro_core (+ macro_gfx for materials) and sees the modules' interfaces only
+game.root_module.linkLibrary(engine.artifact("macro_core"));
+b.installArtifact(engine.artifact("MyGame"));               // the host
+b.installDirectory(.{ .source_dir = engine.namedWriteFiles("engine_assets").getDirectory(),
+                      .install_dir = .bin, .install_subdir = "engine_assets" });
+```
+
+Working on the engine and the game together: `zig build --fork=../MacroEngine` builds against a local checkout
+instead of the pinned commit. `zig build --watch` hot-reloads the game library while it runs, and
+`python tools/package.py` makes player packages (Linux tar.gz / AppImage, Windows zip, macOS .app, Web zip).
 
 ## Documentation
 
-`docs/DesignDocument.pdf` is the architecture and design specification. Regenerate the UML and the PDF from the code with:
+`docs/` holds the feature list (`Features.md`), testing notes (`docs/testing/`), research and generated UML.
+The design document is built from the code with:
 
 ```
 PLANTUML_JAR=path/to/plantuml.jar python tools/build_doc.py --game ../TurboRacers

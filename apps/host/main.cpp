@@ -27,7 +27,7 @@
 // The engine modules this host carries: build.zig's host_modules option defines MACRO_HOST_<NAME> for each (a build
 // without these macros at all, e.g. CMake or Visual Studio, gets every module).
 #if !defined(MACRO_HOST_PLATFORM) && !defined(MACRO_HOST_INPUT) && !defined(MACRO_HOST_PHYSICS) && !defined(MACRO_HOST_NET) && \
-    !defined(MACRO_HOST_AUDIO) && !defined(MACRO_HOST_MEDIA) && !defined(MACRO_HOST_RENDER)
+    !defined(MACRO_HOST_AUDIO) && !defined(MACRO_HOST_MEDIA) && !defined(MACRO_HOST_RENDER) && !defined(MACRO_HOST_UI)
 #define MACRO_HOST_PLATFORM 1
 #define MACRO_HOST_INPUT 1
 #define MACRO_HOST_PHYSICS 1
@@ -57,6 +57,9 @@
 #endif
 #if MACRO_HOST_RENDER
 #include "macro/render/RenderModule.hpp"
+#endif
+#if MACRO_HOST_UI
+#include "macro/ui/UiModule.hpp"
 #endif
 #include "macro/runtime/CommandLine.hpp"
 #include "macro/runtime/Engine.hpp"
@@ -156,6 +159,9 @@ int main(int argc, char** argv) {
 #endif
 #if MACRO_HOST_RENDER
         engine.AddModule(std::make_unique<RenderModule>());
+#endif
+#if MACRO_HOST_UI
+        engine.AddModule(std::make_unique<ui::UiModule>()); // HTML / CSS screens, menus (engine://fonts/ for text)
 #endif
     }
     if (!engine.Initialize()) { return 1; }

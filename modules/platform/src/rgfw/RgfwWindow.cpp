@@ -14,8 +14,11 @@
 #include <objc/runtime.h>
 #endif
 #include "macro/platform/IWindow.hpp"
+#include "macro/core/GraphicsBackends.hpp"
 
+#if MACRO_GRAPHICS_OPENGL // (build.zig -Dgraphics: without OpenGL the window never has a GL context)
 #define RGFW_OPENGL
+#endif
 /* Plain external functions. Left undefined, the header declares everything `inline`, and MSVC then emits no
    symbols for C code (unresolved externals); clang happened to. Must match in the .c and the .cpp that include it. */
 #define RGFWDEF
@@ -93,6 +96,7 @@ inline void PixelSize(RGFW_window* window, i32& w, i32& h) {
 #endif
 }
 
+#if MACRO_GRAPHICS_OPENGL
 class RgfwGLContext final : public IGraphicsContext {
 public:
     RgfwGLContext(RGFW_window* window, GraphicsApi api) : m_window(window), m_api(api) {}
@@ -115,6 +119,9 @@ private:
     RGFW_window* m_window;
     GraphicsApi m_api;
 };
+#else
+class RgfwGLContext; // (never made: Create refuses OpenGL)
+#endif
 
 /// For renderers that make their own surface (Vulkan through gfx): no context, just the window's handles.
 class RgfwNativeContext final : public IGraphicsContext {
@@ -150,7 +157,11 @@ public:
     bool Create(const WindowDesc& desc) override {
         const bool openGL = desc.api != GraphicsApi::None && desc.api != GraphicsApi::Vulkan && desc.api != GraphicsApi::Metal &&
                             desc.api != GraphicsApi::Software;
+        #if MACRO_GRAPHICS_OPENGL
         if (RGFW_init(desc.title.c_str(), openGL ? RGFW_initOpenGL : RGFW_initFlags(0)) != 0) { return false; }
+#else
+        if (openGL || RGFW_init(desc.title.c_str(), RGFW_initFlags(0)) != 0) { return false; }
+#endif
         m_initialised = true;
         if (!openGL) { // the renderer makes its own surface from Native()
             m_api = desc.api;
@@ -167,6 +178,9 @@ public:
             }
             return m_window != nullptr;
         }
+#if !MACRO_GRAPHICS_OPENGL
+        return false; // OpenGL is not compiled in (the platform module falls back to an API that is)
+#else
         RGFW_glHints* hints = RGFW_getGlobalHints_OpenGL();
 #if defined(__EMSCRIPTEN__)
         hints->major = 3; hints->minor = 0; hints->profile = RGFW_glES;
@@ -194,6 +208,7 @@ public:
         m_context->MakeCurrent();
         m_context->SetVSync(desc.vsync);
         return true;
+#endif
     }
 
     struct Placement { i32 x = 0, y = 0, w = 0, h = 0; };
@@ -445,7 +460,7 @@ public:
         RGFW_dataTransfer data{copy.c_str(), copy.size() + 1, RGFW_dataText};
         RGFW_writeClipboard(&data);
     }
-    IGraphicsContext* GraphicsContext() override { return m_context ? static_cast<IGraphicsContext*>(m_context.get()) : m_native.get(); }
+    IGraphicsContext* GraphicsContext() override { return m_context ? m_context.get() : m_native.get(); }
     NativeWindow Native() const override {
         NativeWindow n;
         if (!m_window) { return n; }
@@ -535,7 +550,7 @@ private:
 #endif
     bool m_fullscreen = false;
     RGFW_window* m_window = nullptr;
-    std::unique_ptr<RgfwGLContext> m_context;
+    std::unique_ptr<IGraphicsContext> m_context; ///< the GL context (OpenGL windows)
     std::unique_ptr<RgfwNativeContext> m_native;
     GraphicsApi m_api = GraphicsApi::OpenGL33;
     Vec2 m_mouse{};

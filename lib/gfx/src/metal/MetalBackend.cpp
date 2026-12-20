@@ -16,7 +16,8 @@
 #include "macro/core/Log.hpp"
 #include "../Backend.hpp"
 
-#if defined(__APPLE__)
+#include "macro/core/GraphicsBackends.hpp"
+#if defined(__APPLE__) && MACRO_GRAPHICS_METAL
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <algorithm>

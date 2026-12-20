@@ -677,17 +677,6 @@ private:
 
 } // namespace
 
-std::unique_ptr<IRenderDevice> CreateRenderDevice(GraphicsApi api) {
-    switch (api) {
-        case GraphicsApi::OpenGL33:
-        case GraphicsApi::OpenGLES3:
-        case GraphicsApi::WebGL2: return std::make_unique<GLRenderDevice>();
-        case GraphicsApi::Vulkan:
-        case GraphicsApi::Metal:
-        case GraphicsApi::WebGPU:
-        case GraphicsApi::Software: return CreateGfxRenderDevice(api);
-        default: return std::make_unique<NullRenderDevice>();
-    }
-}
+std::unique_ptr<IRenderDevice> CreateGlRenderDevice() { return std::make_unique<GLRenderDevice>(); }
 
 } // namespace macro

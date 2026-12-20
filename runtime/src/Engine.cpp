@@ -325,9 +325,17 @@ void Engine::DefineEngineSettings() {
                        .kind = SettingKind::Toggle, .apply = SettingApply::Restart, .defaultValue = defaults.vsync ? 1.0 : 0.0});
     m_settings.Define({.key = "display.maxFps", .label = "Frame rate limit", .category = "Display", .help = "0 = unlimited; a limit saves power",
                        .kind = SettingKind::Number, .defaultValue = double(defaults.maxFps), .min = 0, .max = 480, .step = 1, .unit = "fps"});
+    // (only the renderers compiled in: build.zig -Dgraphics)
+#if MACRO_GRAPHICS_OPENGL
     const char* renderers[] = {"gl", "gfx", "software"};
+    const std::vector<std::string> rendererNames{"OpenGL", "gfx", "Software"};
+#else
+    const char* renderers[] = {"gfx", "software"};
+    const std::vector<std::string> rendererNames{"gfx", "Software"};
+#endif
+    constexpr int kRenderers = int(std::size(renderers));
     double rendererDefault = 0;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kRenderers; ++i) {
         if (defaults.renderer == renderers[i]) { rendererDefault = i; }
     }
     m_settings.Define({.key = "display.backgroundFps", .label = "Frame rate in the background", .category = "Display",
@@ -335,7 +343,7 @@ void Engine::DefineEngineSettings() {
                        .defaultValue = 15, .min = 0, .max = 240, .step = 1, .unit = "fps"});
     m_settings.Define({.key = "render.renderer", .label = "Renderer", .category = "Graphics",
                        .help = "OpenGL (compatible), gfx (Vulkan / Metal), Software (CPU only)", .kind = SettingKind::Choice,
-                       .apply = SettingApply::Restart, .defaultValue = rendererDefault, .choices = {"OpenGL", "gfx", "Software"}});
+                       .apply = SettingApply::Restart, .defaultValue = rendererDefault, .choices = rendererNames});
     m_settings.Define({.key = "performance.threads", .label = "CPU threads", .category = "Performance",
                        .help = "Threads in the job pool, main thread included; 0 = every core", .kind = SettingKind::Number,
                        .apply = SettingApply::Restart, .defaultValue = 0, .min = 0, .max = 64, .step = 1});
@@ -368,7 +376,7 @@ void Engine::DefineEngineSettings() {
     m_config.fullscreen = m_settings.Get("display.mode") == 1.0;
     m_config.vsync = m_settings.GetBool("display.vsync");
     m_config.maxFps = static_cast<int>(m_settings.Get("display.maxFps"));
-    if (m_config.terminal.empty()) { m_config.renderer = renderers[static_cast<int>(m_settings.Get("render.renderer"))]; }
+    if (m_config.terminal.empty()) { m_config.renderer = renderers[std::clamp(static_cast<int>(m_settings.Get("render.renderer")), 0, kRenderers - 1)]; }
     const int threads = static_cast<int>(m_settings.Get("performance.threads"));
     const int workers = threads <= 0 ? -1 : threads - 1;
     if (!m_settings.IsOverridden("performance.threads") && threads > 0 && workers != m_config.workerThreads) {

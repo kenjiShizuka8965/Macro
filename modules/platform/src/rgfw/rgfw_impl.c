@@ -1,6 +1,8 @@
 /* Single compilation unit for the vendored RGFW windowing library (C). */
 #define RGFW_IMPLEMENTATION
+#if !defined(MACRO_GRAPHICS_OPENGL) || MACRO_GRAPHICS_OPENGL /* (build.zig -Dgraphics: without OpenGL, no GL context code) */
 #define RGFW_OPENGL
+#endif
 #if defined(_WIN32)
 #define RGFW_ADVANCED_SMOOTH_RESIZE /* timer during the modal move/size loop -> refresh events (RgfwWindow runs frames) */
 #endif
