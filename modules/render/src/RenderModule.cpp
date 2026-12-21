@@ -250,7 +250,13 @@ void RenderModule::SaveScreenshot(EngineContext& ctx) {
             LockGuard lock(m_shotMutex);
             shot = std::move(m_shot);
         }
-        if (!shot) { return; }
+        if (!shot) {
+            if (m_shotWaitFrames > 0 && ++m_shotWaitFrames % 120 == 0) { // (diagnosis: a capture that never arrives)
+                ctx.log->Warn("Render", "Screenshot: still waiting for the captured frame after {} frames", m_shotWaitFrames);
+            }
+            return;
+        }
+        m_shotWaitFrames = 0;
         m_shotEncoding = true;
         m_shotWidth = shot->desc.width, m_shotHeight = shot->desc.height;
         const IMediaCodecs* codecs = ctx.services ? ctx.services->Get<IMediaCodecs>() : nullptr;
@@ -343,6 +349,7 @@ void RenderModule::Submit(EngineContext& ctx) {
         if (m_screenshotRequested) {
             m_screenshotRequested = false;
             if (m_device->CanCapture()) {
+                m_shotWaitFrames = 1;
                 m_recorded.capture = [this](gfx::ImageData&& image) {
                     LockGuard lock(m_shotMutex);
                     m_shot = std::make_unique<gfx::ImageData>(std::move(image));

@@ -34,8 +34,9 @@ void OverrideSelectionForTests(const KernelSelection& s);
 void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint32_t n, std::uint32_t k,
             std::span<const StorageBuffer> buffers, bool half = false, bool add = false);
 
-/// out[i] = in[0] + ... + in[i] (inclusive) over `words` f32 words. Buffers: 0 = in, 1 = out, 2 = block
-/// sums (only read by the MultiBlock variant: ceil(words / 4096) words). `inPlace` allows out == in.
+/// out[i] = in[0] + ... + in[i] (inclusive) over `words` f32 words. Buffers: 0 = in, 1 = out, 2 = group totals
+/// (ceil(words / 1024) words; only needed above 1024 words). 3 dispatches (reduce, scan the totals, rescan with
+/// carries), all groups in parallel; up to 268M words. `inPlace` allows out == in.
 void PrefixScan(FrameBuilder& f, const std::string& name, std::uint32_t words,
                 std::span<const StorageBuffer> buffers, bool inPlace = false);
 

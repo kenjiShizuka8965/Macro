@@ -1,4 +1,4 @@
-// gfx kernel library - the first two names: MatMul and PrefixScan (docs/research/gfx-kernel-library.md).
+// gfx kernel library - the first two names: MatMul and PrefixScan.
 // The portable variants are the spec; the matrix-units MatMul (KernelContext::MatMulAcc, the cooperative-
 // matrix path SpirvEmitter emits on Vulkan, MetalBackend reports on Apple-family >= 7) is checked against
 // it in the gfx tests on every backend that has the capability. Modelled on lib/Nn.cpp's verified patterns:
@@ -16,53 +16,32 @@
 namespace macro::gfx::lib {
 namespace {
 
-constexpr std::uint32_t kScanBlock = 2048; // words per block: two banks of it fit the shared-memory limit
+// ---- PrefixScan: reduce, scan the group totals, then each group rescans its block with its offset (3 dispatches,
+// every group in parallel). A group = 64 threads x 16 contiguous words (4 float4 loads each) = 1024 words.
+constexpr std::uint32_t kScanPerThread = 16, kScanGroupWords = 64 * kScanPerThread;
+constexpr std::uint32_t kOob = 0xFFFFFFF0u; // an index past every buffer: loads give 0, stores are dropped
 
-/// Inclusive scan of one block (<= kScanBlock words) in shared memory: load strided, then Hillis-Steele
-/// doubling inside a fixed Loop (barriers are automatic at each iteration). Each step reads bank A and
-/// writes bank B, swapping per iteration - no thread ever reads a word another thread writes in the same
-/// iteration (the race a single-buffer Hillis-Steele has). Word-at-a-time (LoadWord / StoreWord).
-void ScanBlock(FrameBuilder& f, const std::string& label, std::uint32_t blockWords, std::uint32_t inBuf,
-               std::uint32_t outBuf, std::uint32_t inBase, std::uint32_t outBase,
-               std::span<const StorageBuffer> buffers) {
-    std::uint32_t steps = 0;
-    for (std::uint32_t d = 1; d < blockWords; d *= 2) { ++steps; }
-    const std::uint32_t strided = (blockWords + 63) / 64; // words per thread (64 threads, word w = 64 j + lane)
-    // Less compares floats, so integer indices are compared through ToFloat (exact below 2^24).
-    const auto lessU = [](Expr a, std::uint32_t b) { return Less(ToFloat(a), Expr(float(b))); };
-    f.Compute(label, 64, 1, {}, buffers, [&](KernelContext& kt) {
-        kt.Shared(2 * kScanBlock);
-        const int sh = KernelContext::kShared;
-        const Expr l = IAnd(kt.ThreadId().x(), Bits(63u));
-        Expr last;
-        for (std::uint32_t j = 0; j < strided; ++j) { // bank A = words [0, blockWords)
-            const Expr w = IAdd(Bits(64u * j), l);
-            last = kt.StoreWord(sh, w, kt.LoadWord(inBuf, Select(lessU(w, blockWords), IAdd(Bits(inBase), w), Bits(0xFFFFFFF0u))));
-        }
-        if (steps > 0) {
-            kt.Loop(int(steps), Expr(0.0f), [&](Expr i, Expr acc) {
-                const Expr odd = IAnd(ToInt(i), Bits(1u));
-                const Expr rb = IMul(odd, Bits(kScanBlock)); // even step: read A, write B; odd: the reverse
-                const Expr wb = IMul(ISub(Bits(1u), odd), Bits(kScanBlock));
-                const Expr stride = IShl(Bits(1u), ToInt(i));
-                for (std::uint32_t j = 0; j < strided; ++j) {
-                    const Expr w = IAdd(Bits(64u * j), l);
-                    const Expr has = Less(ToFloat(w), ToFloat(stride)); // positive: no left neighbour
-                    const Expr here = kt.LoadWord(sh, IAdd(rb, w));
-                    const Expr left = kt.LoadWord(sh, IAdd(rb, Select(has, w, ISub(w, stride))));
-                    kt.StoreWord(sh, IAdd(wb, w), Select(has, here, here + left));
-                }
-                return acc;
-            });
-        }
-        const std::uint32_t finalBank = steps % 2 == 1 ? kScanBlock : 0; // where the last step wrote
-        for (std::uint32_t j = 0; j < strided; ++j) {
-            const Expr w = IAdd(Bits(64u * j), l);
-            last = kt.StoreWord(outBuf, Select(lessU(w, blockWords), IAdd(Bits(outBase), w), Bits(0xFFFFFFF0u)),
-                                kt.LoadWord(sh, IAdd(Bits(finalBank), w)));
-        }
-        return last;
+/// Inclusive scan of one value per thread across the 64 threads of a group (Hillis-Steele in workgroup memory,
+/// two banks at word offset `at` (128 words), swapped per step so no thread reads a word written in the same step).
+Expr GroupScan64(KernelContext& k, Expr lane, Expr value, std::uint32_t at) {
+    const int sh = KernelContext::kShared;
+    k.StoreWord(sh, IAdd(Bits(at), lane), value);
+    k.Loop(6, Expr(0.0f), [&](Expr i, Expr acc) {
+        const Expr odd = IAnd(ToInt(i), Bits(1u));
+        const Expr rb = IAdd(Bits(at), IMul(odd, Bits(64u))), wb = IAdd(Bits(at), IMul(ISub(Bits(1u), odd), Bits(64u)));
+        const Expr stride = IShl(Bits(1u), ToInt(i));
+        const Expr none = Less(ToFloat(lane), ToFloat(stride)); // positive: no left neighbour at this distance
+        const Expr here = k.LoadWord(sh, IAdd(rb, lane));
+        const Expr left = k.LoadWord(sh, IAdd(rb, Select(none, lane, ISub(lane, stride))));
+        k.StoreWord(sh, IAdd(wb, lane), Select(none, here, here + left));
+        return acc;
     });
+    return k.LoadWord(sh, IAdd(Bits(at), lane)); // 6 steps (even): the result is back in the first bank
+}
+
+/// The grid for `groups` groups of 64 threads: rows of up to 1024 groups (one side of a dispatch is capped).
+void ScanGrid(std::uint32_t groups, std::uint32_t& w, std::uint32_t& h) {
+    w = 64 * std::min(groups, 1024u), h = (groups + 1023) / 1024;
 }
 
 // ---- MatMul, portable: one thread per row x 4 output columns; no shared memory, always valid.
@@ -163,45 +142,80 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
 
 void PrefixScan(FrameBuilder& f, const std::string& name, std::uint32_t words,
                 std::span<const StorageBuffer> buffers, bool inPlace) {
-    const bool multi = words > kScanBlock;
-    if (words == 0 || buffers.size() < (multi ? 3u : 2u)) {
+    const std::uint32_t groups = (words + kScanGroupWords - 1) / kScanGroupWords;
+    if (words == 0 || buffers.size() < (groups > 1 ? 3u : 2u)) {
         LogPrintf(LogLevel::Error, "[gfx.lib] %s: prefix-scan needs words > 0 and %u buffers (words=%u buffers=%u)",
-                  name.c_str(), multi ? 3u : 2u, words, unsigned(buffers.size()));
+                  name.c_str(), groups > 1 ? 3u : 2u, words, unsigned(buffers.size()));
         return;
     }
-    if (!multi) {
-        ScanBlock(f, name + ".block", words, 0, 1, 0, 0, buffers);
+    const std::uint32_t chunk = (groups + 63) / 64; // group totals per thread in the carries pass
+    if (chunk > std::uint32_t(kMaxLoopCount)) {
+        LogPrintf(LogLevel::Error, "[gfx.lib] %s: prefix-scan supports at most %u words (got %u)", name.c_str(),
+                  std::uint32_t(kMaxLoopCount) * 64 * kScanGroupWords, words);
         return;
     }
-    // MultiBlock: scan each block in place into the output buffer, scan the per-block sums (buffer 2),
-    // then every block > 0 adds the scanned carry of its predecessor.
-    const std::uint32_t blocks = (words + kScanBlock - 1) / kScanBlock;
-    if (blocks > kScanBlock) { // the carries are scanned as one block
-        LogPrintf(LogLevel::Error, "[gfx.lib] %s: prefix-scan supports at most %u words (got %u)", name.c_str(), kScanBlock * kScanBlock, words);
-        return;
+    std::uint32_t gw = 0, gh = 0;
+    ScanGrid(groups, gw, gh);
+    // The 16 words of this thread, as 4 float4 loads (contiguous: one cache line or two per thread).
+    const auto threadWords = [](KernelContext& k, Expr base, Expr (&v)[4]) {
+        for (std::uint32_t q = 0; q < 4; ++q) { v[q] = k.Load(0, IAdd(base, Bits(4 * q))); }
+    };
+    const auto sum4 = [](Expr v) { return v.x() + v.y() + v.z() + v.w(); };
+    if (groups > 1) {
+        // 1. reduce: each group's total into buffer 2
+        f.Compute(name + ".reduce", gw, gh, {}, buffers, [&](KernelContext& k) {
+            k.Shared(128);
+            const Expr t = k.ThreadIndex(), lane = IAnd(t, Bits(63u)), g = IShr(t, Bits(6u));
+            Expr v[4];
+            threadWords(k, IMul(t, Bits(kScanPerThread)), v);
+            const Expr total = sum4(v[0]) + sum4(v[1]) + sum4(v[2]) + sum4(v[3]);
+            const Expr scanned = GroupScan64(k, lane, total, 0);
+            return k.StoreWord(2, Select(Less(Expr(62.5f), ToFloat(lane)), g, Bits(kOob)), scanned); // lane 63: the group total
+        });
+        // 2. carries: one group scans the totals in place (inclusive); each thread walks `chunk` of them
+        f.Compute(name + ".carries", 64, 1, {}, buffers, [&](KernelContext& k) {
+            k.Shared(128);
+            const Expr lane = IAnd(k.ThreadIndex(), Bits(63u));
+            const Expr first = IMul(lane, Bits(chunk));
+            const Expr mine = k.Loop(int(chunk), Expr(0.0f), [&](Expr i, Expr acc) { return acc + k.LoadWord(2, IAdd(first, ToInt(i))); });
+            const Expr before = GroupScan64(k, lane, mine, 0) - mine; // exclusive: the totals of the lanes to the left
+            Expr last = k.Loop(int(chunk), before, [&](Expr i, Expr acc) {
+                const Expr at = IAdd(first, ToInt(i));
+                const Expr run = acc + k.LoadWord(2, at);
+                k.StoreWord(2, Select(Less(ToFloat(at), Expr(float(groups))), at, Bits(kOob)), run);
+                return run;
+            });
+            return k.StoreWord(2, Bits(kOob), last); // (keeps the loop's value live; dropped)
+        });
     }
-    for (std::uint32_t b = 0; b < blocks; ++b) {
-        const std::uint32_t base = b * kScanBlock;
-        ScanBlock(f, macro::Format("{}{}.block{}", name, "", b), std::min(kScanBlock, words - base), 0, 1, base, base, buffers);
-    }
-    // Block totals (the last word of each scanned block) into buffer 2, then scan them in place.
-    f.Compute(name + ".sums", (blocks + 63) / 64 * 64, 1, {}, buffers, [&](KernelContext& kt) {
-        const Expr i = kt.ThreadId().x();
-        const Expr lastWord = Select(Less(ToFloat(i), Expr(float(blocks - 1))),
-                                     ISub(IMul(IAdd(i, Bits(1u)), Bits(kScanBlock)), Bits(1u)), Bits(words - 1));
-        return kt.StoreWord(2, Select(Less(ToFloat(i), Expr(float(blocks))), i, Bits(0xFFFFFFF0u)), kt.LoadWord(1, lastWord));
+    // 3. each group rescans its block, starting from the carry of the groups before it
+    f.Compute(name + (groups > 1 ? ".down" : ".block"), gw, gh, {}, buffers, [&](KernelContext& k) {
+        k.Shared(128);
+        const Expr t = k.ThreadIndex(), lane = IAnd(t, Bits(63u)), g = IShr(t, Bits(6u));
+        const Expr base = IMul(t, Bits(kScanPerThread));
+        Expr v[4];
+        threadWords(k, base, v);
+        const Expr total = sum4(v[0]) + sum4(v[1]) + sum4(v[2]) + sum4(v[3]);
+        Expr run = GroupScan64(k, lane, total, 0) - total;
+        if (groups > 1) { run = run + Select(Less(Expr(0.5f), ToFloat(g)), k.LoadWord(2, ISub(g, Bits(1u))), Expr(0.0f)); }
+        Expr last;
+        for (std::uint32_t q = 0; q < 4; ++q) {
+            const Expr a = run + v[q].x(), b = a + v[q].y(), c = b + v[q].z(), d = c + v[q].w();
+            const Expr at = IAdd(base, Bits(4 * q));
+            // a float4 store when all 4 words are in range, else word by word (the tail of the last group)
+            const Expr full = Less(ToFloat(at), Expr(float(words) - 3.5f));
+            last = k.Store(1, Select(full, at, Bits(kOob)), Combine(a, b, c, d));
+            const Expr parts[4] = {a, b, c, d};
+            for (std::uint32_t e = 0; e < 4; ++e) {
+                const Expr w = IAdd(at, Bits(e));
+                const Expr tail = Less(Expr(0.5f), Less(ToFloat(w), Expr(float(words))) - full); // in range, not stored above
+                last = k.StoreWord(1, Select(tail, w, Bits(kOob)), parts[e]);
+            }
+            run = d;
+        }
+        return last;
     });
-    ScanBlock(f, name + ".carries", blocks, 2, 2, 0, 0, buffers);
-    // 2D grid: one dimension of a dispatch is limited (about 512K threads), a 1M-word scan is not
-    constexpr std::uint32_t kRow = 4096;
-    f.Compute(name + ".fixup", std::min(kRow, (words + 63) / 64 * 64), (words + kRow - 1) / kRow, {}, buffers, [&](KernelContext& kt) {
-        const Expr id = kt.ThreadId();
-        const Expr i = IAdd(IMul(id.y(), Bits(kRow)), id.x());
-        const Expr block = IDiv(i, Bits(kScanBlock));
-        const Expr carry = Select(Less(Expr(0.5f), ToFloat(block)), kt.LoadWord(2, ISub(block, Bits(1u))), Expr(0.0f));
-        return kt.StoreWord(1, Select(Less(ToFloat(i), Expr(float(words))), i, Bits(0xFFFFFFF0u)), kt.LoadWord(1, i) + carry);
-    });
-    (void)inPlace; // out == in is safe: each pass reads only words < i, or its own block's staged copy
+    (void)inPlace; // out == in is safe: every thread reads its 16 words before writing them, and no others
 }
 
 } // namespace macro::gfx::lib

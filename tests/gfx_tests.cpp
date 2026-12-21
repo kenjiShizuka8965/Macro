@@ -2164,7 +2164,7 @@ void TestKernelLibrary() {
         // PrefixScan: inclusive scan against a CPU reference. The portable scan sums in tree order (Hillis-
         // Steele), the reference sequentially: float rounding differs, but a wrong carry or a missed block
         // would be an O(1) error against a 2e-3 tolerance.
-        constexpr std::uint32_t n1 = 1000, n2 = 10000; // n2 spans 5 blocks of 2048
+        constexpr std::uint32_t n1 = 1003, n2 = 10000; // n1: a tail that is not a whole float4 // n2 spans 10 groups of 1024
         std::vector<float> v(n2);
         for (float& x : v) { x = rnd(); }
         std::vector<float> ref1(n1), ref2(n2);
@@ -2180,7 +2180,7 @@ void TestKernelLibrary() {
         const StorageBuffer bufs[] = {f.Storage("a", m * k, wa, 1), f.Storage("b", k * n, wb, 1), f.Storage("c", m * n, {}, 1)};
         const StorageBuffer bufsAdd[] = {bufs[0], bufs[1], f.Storage("cadd", m * n, wc0, 1)};
         const StorageBuffer bufs1[] = {f.Storage("scanin", n1, wv1, 1), f.Storage("scanout", n1, {}, 1)};
-        const StorageBuffer bufs2[] = {f.Storage("scanin2", n2, wv, 1), f.Storage("scanout2", n2, {}, 1), f.Storage("sums", (n2 + 2047) / 2048, {}, 1)};
+        const StorageBuffer bufs2[] = {f.Storage("scanin2", n2, wv, 1), f.Storage("scanout2", n2, {}, 1), f.Storage("sums", (n2 + 1023) / 1024, {}, 1)};
         lib::MatMul(f, "test.matmul", m, n, k, bufs);
         lib::MatMul(f, "test.matmul.add", m, n, k, bufsAdd, false, true);
         lib::PrefixScan(f, "test.scan", n1, bufs1);
@@ -2208,7 +2208,7 @@ void TestKernelLibrary() {
             for (std::uint32_t i = 0; i < n2; ++i) { if (!std::isfinite(dScan2->rgba[4 * i])) { worstScan2 = INFINITY; } } // max() skips NaN
             for (std::uint32_t i = 0; i < m * n; ++i) { if (!std::isfinite(d->rgba[4 * i]) || !std::isfinite(dAdd->rgba[4 * i])) { worst = INFINITY; } }
             CHECK(worst < 1e-3f && worstAdd < 1e-3f && worstScan < 2e-3f && worstScan2 < 2e-3f);
-            std::printf("kernel lib: matmul %ux%ux%u worst %.2e (add %.2e), scan %u worst %.2e, scan %u (5 blocks) worst %.2e\n",
+            std::printf("kernel lib: matmul %ux%ux%u worst %.2e (add %.2e), scan %u worst %.2e, scan %u (10 groups) worst %.2e\n",
                         m, n, k, worst, worstAdd, n1, worstScan, n2, worstScan2);
         }
 
@@ -2257,7 +2257,7 @@ void TestKernelLibrary() {
         for (int frame = 0; frame < 4; ++frame) {
             FrameBuilder& fb = r.BeginFrame();
             const StorageBuffer bufs3[] = {fb.Storage("a3", m3 * m3, wa3, 1), fb.Storage("b3", m3 * m3, wb3, 1), fb.Storage("c3", m3 * m3, {}, 1)};
-            const StorageBuffer sbufs[] = {fb.Storage("in3", nW, {}, 1), fb.Storage("out3", nW, {}, 1), fb.Storage("sums3", (nW + 2047) / 2048, {}, 1)};
+            const StorageBuffer sbufs[] = {fb.Storage("in3", nW, {}, 1), fb.Storage("out3", nW, {}, 1), fb.Storage("sums3", (nW + 1023) / 1024, {}, 1)};
             lib::MatMul(fb, "bench.matmul", m3, m3, m3, bufs3);
             lib::PrefixScan(fb, "bench.scan", nW, sbufs);
             const Image probe = fb.Kernel("probe", {}, sbufs, {1, 1, Format::RGBA32F}, [](KernelContext& kk) { return kk.LoadWord(1, Bits(0)); });

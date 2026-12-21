@@ -68,7 +68,7 @@ std::vector<std::uint32_t> Words(std::size_t n, std::uint32_t seed) {
 }
 
 struct Data { // inputs kept alive for the whole run (Storage / Texture keep spans until EndFrame)
-    std::vector<std::uint32_t> big = Words(1u << 25, 1), scanIn = Words(1u << 20, 2), a = Words(256 * 256, 3), b = Words(256 * 256, 4);
+    std::vector<std::uint32_t> big = Words(1u << 25, 1);
     std::vector<float> image = [] {
         std::vector<float> v(2048u * 2048u * 4u);
         for (std::size_t i = 0; i < v.size(); ++i) { v[i] = float((i * 2654435761u) % 1000) / 1000.0f; }
@@ -161,10 +161,12 @@ std::vector<BenchOp> MakeOps(Data& d) {
                        const StorageBuffer bufs[] = {f.Storage("op.mm.a", mm * mm, a, 1), f.Storage("op.mm.b", mm * mm, b, 1), f.Storage("op.mm.c", mm * mm, {}, 1)};
                        lib::MatMul(f, "op.lib.matmul", mm, mm, mm, bufs);
                    }});
-    ops.push_back({"lib.scan", "GB/s", double(1u << 20) * 8 / 1e9, "1M-word inclusive prefix scan (portable)",
-                   [&d](FrameBuilder& f) {
-                       const std::uint32_t n = 1u << 20;
-                       const StorageBuffer bufs[] = {f.Storage("op.scan.in", n, d.scanIn, 1), f.Storage("op.scan.out", n, {}, 1), f.Storage("op.scan.sums", (n + 2047) / 2048, {}, 1)};
+    const std::uint32_t scanWords = g_small ? 1u << 20 : 1u << 24;
+    ops.push_back({"lib.scan", "GB/s", double(scanWords) * 8 / 1e9, "1M (software) / 16M (GPU) word inclusive prefix scan",
+                   [&d, scanWords](FrameBuilder& f) {
+                       const std::uint32_t n = scanWords;
+                       const StorageBuffer bufs[] = {f.Storage("op.scan.in", n, std::span<const std::uint32_t>(d.big.data(), n), 1), f.Storage("op.scan.out", n, {}, 1),
+                                                     f.Storage("op.scan.sums", (n + 1023) / 1024, {}, 1)};
                        lib::PrefixScan(f, "op.lib.scan", n, bufs);
                    }});
     ops.push_back({"rt.trace", "Mrays/s", double(g_raySide) * g_raySide / 1e6, "primary rays (1024^2 GPU, 256^2 software) into a 20k-triangle BVH (compute, no RT cores)",
@@ -209,6 +211,7 @@ struct Result {
     bool ok = true;
     std::string timing;
     double peakShare = 0;
+    std::vector<FrameStats::StepTime> steps; ///< the op's steps in the last timed frame (multi-step ops: where the time goes)
     std::string note;
 };
 
@@ -237,10 +240,17 @@ Result RunOp(const BenchOp& op, Backend backend, int reps, double seconds, IJobS
         }
         double t = 0;
         bool found = false, ran = false;
+        if (frame >= 2) { res.steps.clear(); }
         for (const auto& s : st.steps) { ran = ran || s.name.rfind("[cpu] frame ", 0) != 0; } // (the renderer's own two lines)
         if (!ran) { res.ok = false, res.note = "the backend skipped the frame (too big for this device? see the log)"; return res; }
         for (const auto& s : st.steps) {
-            if (s.name.find(prefix) != std::string::npos || s.name.find(op.name) != std::string::npos) { t += s.ms, found = true; }
+            if (s.name.find(prefix) != std::string::npos || s.name.find(op.name) != std::string::npos) {
+                t += s.ms, found = true;
+                if (frame >= 2) {
+                    if (res.steps.size() > 64) { res.steps.clear(); }
+                    res.steps.push_back(s);
+                }
+            }
         }
         if (!found) { t = wallMs; } // (no per-step GPU timestamps on this device: the frame's wall time, incl. submit + wait)
         res.timing = found ? (backend == Backend::Software ? "cpu steps" : "gpu timestamps") : "frame wall time";
@@ -269,6 +279,17 @@ Result RunOp(const BenchOp& op, Backend backend, int reps, double seconds, IJobS
 std::string Escape(const std::string& s) {
     std::string o;
     for (char c : s) { if (c == '"' || c == '\\') { o += '\\'; } o += c; }
+    return o;
+}
+
+std::string StepsJson(const Result& r) {
+    if (r.steps.size() < 2) { return ""; }
+    std::string o;
+    for (const auto& s : r.steps) {
+        char ms[32];
+        std::snprintf(ms, sizeof(ms), "%.4f", s.ms);
+        o += (o.empty() ? "" : ", ") + std::string("[\"") + Escape(s.name) + "\", " + ms + "]";
+    }
     return o;
 }
 
@@ -325,9 +346,9 @@ int main(int argc, char** argv) {
             for (std::size_t i = 0; i < results.size(); ++i) {
                 const Result& r = results[i];
                 std::fprintf(f, "  {\"op\": \"%s\", \"backend\": \"%s\", \"device\": \"%s\", \"ok\": %s, \"median_ms\": %.6f, \"min_ms\": %.6f, "
-                                "\"mad_ms\": %.6f, \"throughput\": %.4f, \"unit\": \"%s\", \"iterations\": %d, \"first_frame_compile_ms\": %.3f, \"timing\": \"%s\", \"peak_share\": %.4f, \"what\": \"%s\"}%s\n",
+                                "\"mad_ms\": %.6f, \"throughput\": %.4f, \"unit\": \"%s\", \"iterations\": %d, \"first_frame_compile_ms\": %.3f, \"timing\": \"%s\", \"peak_share\": %.4f, \"what\": \"%s\", \"steps\": [%s]}%s\n",
                              r.op.c_str(), r.backend.c_str(), Escape(r.device).c_str(), r.ok ? "true" : "false", r.medianMs, r.minMs, r.madMs,
-                             r.throughput, r.unit.c_str(), r.iterations, r.compileMs, r.timing.c_str(), r.peakShare, Escape(r.what).c_str(), i + 1 < results.size() ? "," : "");
+                             r.throughput, r.unit.c_str(), r.iterations, r.compileMs, r.timing.c_str(), r.peakShare, Escape(r.what).c_str(), StepsJson(r).c_str(), i + 1 < results.size() ? "," : "");
             }
             std::fprintf(f, "]}\n");
             std::fclose(f);

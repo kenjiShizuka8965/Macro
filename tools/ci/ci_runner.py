@@ -468,6 +468,8 @@ def ops_job(home, repo, logs, machine):
                    "unit": r["unit"], "iterations": r["iterations"], "device": r["device"], "what": r["what"],
                    "first_frame_compile_ms": r["first_frame_compile_ms"], "timing": r.get("timing", ""),
                    "peak_share": r.get("peak_share", 0.0)}
+            if r.get("steps"):
+                rec["steps"] = r["steps"] # multi-step ops: [name, ms] per step (where the time goes)
             energy = stats.get("energy_total_j")
             if energy and r["iterations"]:
                 rec["j_per_op"] = round(energy / r["iterations"], 6)
