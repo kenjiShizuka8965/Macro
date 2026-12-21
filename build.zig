@@ -623,6 +623,16 @@ pub fn build(b: *std.Build) void {
     for ([_]*std.Build.Step.Compile{ gfx, core }) |lib| bench.root_module.linkLibrary(lib);
     linkPlatformLibraries(ctx, bench.root_module);
     b.installArtifact(bench);
+    const op_bench = b.addExecutable(.{ .name = "op_bench", .root_module = newModule(ctx) }); // per-op perf (CI "ops" job)
+    op_bench.root_module.addCSourceFiles(.{ .root = b.path("apps/gfx_demo"), .files = &.{"op_bench.cpp"}, .flags = &cpp_flags });
+    op_bench.root_module.addIncludePath(b.path("core/include"));
+    op_bench.root_module.addIncludePath(b.path("lib/gfx/include"));
+    for ([_]*std.Build.Step.Compile{ gfx, core }) |lib| op_bench.root_module.linkLibrary(lib);
+    linkPlatformLibraries(ctx, op_bench.root_module);
+    b.installArtifact(op_bench);
+    const op_bench_run = b.addRunArtifact(op_bench);
+    op_bench_run.addPassthruArgs();
+    b.step("op-bench", "Time each gfx op on its own (software + GPU): `zig build op-bench -- --op rt.trace`").dependOn(&op_bench_run.step);
     const gltf_info = b.addExecutable(.{ .name = "gltf_info", .root_module = newModule(ctx) });
     gltf_info.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"gltf_info.cpp"}, .flags = &cpp_flags });
     gltf_info.root_module.addIncludePath(b.path("core/include"));

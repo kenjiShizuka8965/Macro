@@ -18,7 +18,7 @@ import subprocess
 import sys
 
 LOWER_BETTER = {"ms", "s", "us", "ns", "W", "J", "mJ", "MB", "GB", "KB", "%cpu"}
-HIGHER_BETTER = {"fps", "GB/s", "MB/s", "GFLOPS", "TFLOPS", "Mrays/s", "/s", "ops/s", "x"}
+HIGHER_BETTER = {"fps", "Gops/s", "GB/s", "MB/s", "GFLOPS", "TFLOPS", "Mrays/s", "/s", "ops/s", "x"}
 UNITS = sorted(LOWER_BETTER | HIGHER_BETTER, key=len, reverse=True)
 NUM_UNIT = re.compile(r"(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)\s*(" + "|".join(re.escape(u) for u in UNITS) + r")(?![\w/])")
 FIELD = re.compile(r"^\s*([A-Za-z][\w .+/-]*?)\s+(-?\d+(?:\.\d+)?)\s*(" + "|".join(re.escape(u) for u in UNITS) + r")\b")

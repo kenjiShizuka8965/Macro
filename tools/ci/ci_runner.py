@@ -424,6 +424,72 @@ def stress_job(home, repo, logs):
             "metrics": lines, "tail": [], "runs": all_counters}
 
 
+def ops_job(home, repo, logs, machine):
+    """Per-op perf "unit tests" (apps/gfx_demo/op_bench.cpp): every gfx op on its own, on the software backend and the
+    GPU, one process per op so counters.Measure gives its energy (joules per op = process energy / iterations).
+    Compared with this machine's previous result on the ci-results branch: a median more than 25% slower (and
+    beyond 4x the run's spread) is reported; more than 60% slower fails the job (noise rarely does that)."""
+    exe = ".exe" if platform.system() == "Windows" else ""
+    bench = repo / "zig-out" / "bin" / ("op_bench" + exe)
+    t0 = time.time()
+    if not bench.exists():
+        return {"exit": -1, "seconds": 0.0, "timed_out": False, "failures": ["op_bench is not built"], "metrics": [], "tail": []}
+    code, out, _, _ = run([str(bench), "--list"], timeout=60)
+    ops = [l.split()[0] for l in out.splitlines() if l.strip()]
+    previous = {}
+    git(repo, "fetch", "-q", "origin", RESULTS_BRANCH, check=False)
+    old = git(repo, "show", f"origin/{RESULTS_BRANCH}:results/{machine}/latest.json", check=False)
+    try:
+        for key, rec in (json.loads(old)["jobs"].get("ops", {}).get("runs", {}) if old else {}).items():
+            previous[key] = rec
+    except (ValueError, KeyError, AttributeError):
+        previous = {}
+    lines, failures, runs, worst = [], [], {}, 0
+    for backend in ("software", "gpu"):
+        for op in ops:
+            key = f"{op}-{backend}"
+            report = logs / f"ops-{key}.json"
+            report.unlink(missing_ok=True)
+            meter = counters.Measure(f"ops-{key}", logs)
+            cmd = [str(bench), "--backend", backend, "--op", op, "--seconds", "2", "--json", str(report)]
+            code, out, secs, timed_out = run(meter.wrap(cmd), cwd=repo, timeout=600)
+            stats = meter.finish()
+            (logs / f"ops-{key}.log").write_text(out, encoding="utf-8")
+            try:
+                r = json.loads(report.read_text())["ops"][0]
+            except (OSError, ValueError, KeyError, IndexError):
+                failures.append(f"op {key}: no result (exit {code}{' TIMEOUT' if timed_out else ''})")
+                worst = worst or (code or -1)
+                continue
+            if not r.get("ok"):
+                lines.append(f"op {op} ({backend}): skipped")
+                continue
+            rec = {"median_ms": r["median_ms"], "min_ms": r["min_ms"], "mad_ms": r["mad_ms"], "throughput": r["throughput"],
+                   "unit": r["unit"], "iterations": r["iterations"], "device": r["device"],
+                   "first_frame_compile_ms": r["first_frame_compile_ms"]}
+            energy = stats.get("energy_total_j")
+            if energy and r["iterations"]:
+                rec["j_per_op"] = round(energy / r["iterations"], 6)
+            rec["counters"] = stats # wall / CPU time, cycles, cache and branch misses, energy (whatever this machine allows)
+            runs[key] = rec
+            thr = f", {r['throughput']:.2f} {r['unit']}" if r["throughput"] else ""
+            jpo = f", {rec['j_per_op'] * 1000:.3f} mJ/op" if "j_per_op" in rec else ""
+            line = f"op {op} ({backend}): {r['median_ms']:.3f} ms{thr}{jpo}"
+            prev = previous.get(key)
+            if prev and prev.get("median_ms") and prev.get("device") == r["device"]:
+                change = r["median_ms"] / prev["median_ms"] - 1.0
+                line += f" ({change * 100:+.1f}% vs previous)"
+                noise = 4.0 * max(r["mad_ms"], prev.get("mad_ms", 0.0), 0.002)
+                if change > 0.25 and r["median_ms"] - prev["median_ms"] > noise:
+                    lines.append(f"op {op} ({backend}): SLOWER than the previous run: {prev['median_ms']:.3f} -> {r['median_ms']:.3f} ms")
+                    if change > 0.60:
+                        failures.append(f"op {op} ({backend}): {change * 100:.0f}% slower than the previous run")
+                        worst = worst or 1
+            lines.append(line)
+    return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures[:60],
+            "metrics": lines, "tail": [], "runs": runs}
+
+
 def render_validate_job(home, repo, logs):
     """tools/ci/render_validate.py: representative scenes on every renderer this machine has, one exact frame each,
     compared image against image (against the software render). Writes side-by-side + difference PNGs into logs."""
@@ -786,6 +852,7 @@ def jobs_for(args, home, repo, zig):
         ("coverage", "coverage", None, 7200),
         ("tas", "usage", None, 3600),
         ("stress", "perf", None, 1800),
+        ("ops", "perf", None, 1800),
         ("render-validate", "perf", None, 3600),
     ]
     # The web build always (a wasm-only compile error fails the job); its tests in a browser when one is installed.
@@ -870,6 +937,8 @@ def test_commit(args, home, repo, zig, sha):
             job = tas_job(home, repo, logs)
         elif name == "stress":
             job = stress_job(home, repo, logs)
+        elif name == "ops":
+            job = ops_job(home, repo, logs, args.machine)
         elif name == "render-validate":
             job = render_validate_job(home, repo, logs)
         elif name == "validate":

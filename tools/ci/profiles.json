@@ -9,7 +9,8 @@
         "validate",
         "net",
         "usage",
-        "tas"
+        "tas",
+        "ops"
       ]
     },
     "perf": {
@@ -26,6 +27,7 @@
         "coverage",
         "tas",
         "stress",
+        "ops",
         "render-validate"
       ]
     },
@@ -45,6 +47,7 @@
         "coverage",
         "tas",
         "stress",
+        "ops",
         "render-validate",
         "cross"
       ]

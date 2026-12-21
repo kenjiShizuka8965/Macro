@@ -18,8 +18,7 @@ namespace {
 
 /// Jimenez's soft-threshold bright pass: quadratic knee under the threshold, hard above it. The colour is
 /// scaled by its luma's contribution, so hue survives and only brightness is gated.
-Expr BrightColour(KernelContext& k, float threshold, float knee) {
-    const Expr c = k.Sample(0);
+Expr BrightColour(Expr c, float threshold, float knee) {
     const Expr l = PerceptualLuma(c);
     const Expr soft = Clamp(l - threshold + knee, 0.0f, 2.0f * knee);
     const Expr contribution = knee > 0.0f
@@ -51,24 +50,28 @@ Image Bloom(FrameBuilder& f, Image colour, const BloomSettings& s) {
     const ImageDesc full = colour.desc;
     const int levels = std::max(1, std::min(s.levels, 8));
 
-    // 1. bright pass at full resolution
-    Image prev = f.Kernel(s.name + ".bright", {colour}, full, [&](KernelContext& k) { return BrightColour(k, s.threshold, s.softKnee); });
-
-    // 2. downsample chain (each level half the size; 4 corner samples of the 13-tap dual filter)
-    std::vector<Image> level{prev};
+    // 1 + 2. downsample chain (each level half the size; 4 bilinear taps one source texel off the centre = a 4x4
+    //    box). The first level applies the bright pass to each tap, so nothing runs at full resolution but the
+    //    final combine (op_bench fx.bloom: a full-size bright pass + blur was 70% of the software cost).
+    std::vector<Image> level;
+    Image prev = colour;
     for (int i = 1; i <= levels; ++i) {
         const ImageDesc d{std::max(1u, full.width >> i), std::max(1u, full.height >> i), full.format};
         if (d.width <= 1 && d.height <= 1) { break; } // the chain stops at 1x1
         const ImageDesc src = prev.desc;
+        const bool first = i == 1;
         prev = f.Kernel(s.name + ".down" + std::to_string(i), {prev}, d, [&](KernelContext& k) {
-            // 4 bilinear taps one source texel off the centre: each averages a 2x2 quad, together a 4x4 box
             const Expr uv = PixelUV(k, d);
             const float sx = 1.0f / float(src.width), sy = 1.0f / float(src.height);
-            return (k.SampleUV(0, uv + Combine(-sx, -sy, 0.0f, 0.0f)) + k.SampleUV(0, uv + Combine(sx, -sy, 0.0f, 0.0f))
-                  + k.SampleUV(0, uv + Combine(-sx, sy, 0.0f, 0.0f)) + k.SampleUV(0, uv + Combine(sx, sy, 0.0f, 0.0f))) * 0.25f;
+            auto tap = [&](float dx, float dy) {
+                const Expr c = k.SampleUV(0, uv + Combine(dx, dy, 0.0f, 0.0f));
+                return first ? BrightColour(c, s.threshold, s.softKnee) : c;
+            };
+            return (tap(-sx, -sy) + tap(sx, -sy) + tap(-sx, sy) + tap(sx, sy)) * 0.25f;
         });
         level.push_back(prev);
     }
+    if (level.empty()) { return colour; } // a 1x1 or 2x1 image: nothing to bloom
 
     // 3. per level, smallest first: separable blur, then add the smaller level's blurred image (bilinear
     //    SampleUV(1) upsamples it) - the additive upsample chain
@@ -87,10 +90,10 @@ Image Bloom(FrameBuilder& f, Image colour, const BloomSettings& s) {
         }
     }
 
-    // 4. combine: the view's colour + intensity * bloom
+    // 4. combine: the view's colour + intensity * bloom (the half-size blur, upsampled bilinearly)
     const std::vector<Image> inputs{colour, blurred[0]};
     return f.Kernel(s.name + ".combine", inputs, full, [&](KernelContext& k) {
-        return k.Sample(0) + k.Sample(1) * Expr(s.intensity);
+        return k.Sample(0) + k.SampleUV(1, PixelUV(k, full)) * Expr(s.intensity);
     });
 }
 
