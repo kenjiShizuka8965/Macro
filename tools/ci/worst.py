@@ -65,6 +65,7 @@ def main():
     ap.add_argument("--history", type=int, default=5, help="previous runs for the regression median")
     ap.add_argument("--md", help="also write a markdown table here")
     ap.add_argument("--no-fetch", action="store_true")
+    ap.add_argument("--ignore", action="append", help="leave this machine out (e.g. its latest run is known to be muddied)")
     args = ap.parse_args()
     if not args.no_fetch:
         git("fetch", "-q", "origin", "ci-results", check=False)
@@ -161,6 +162,16 @@ def main():
             reason += f" [stale: {latest[m].get('commit', '?')[:8]}, {latest[m].get('started', '?')[:10]}]"
         return (score, m, what, reason)
     items = [weigh(i) for i in items]
+    # a machine that was busy with other work during its ops run (ci_runner's machine_load): results muddied
+    def muddied(item):
+        score, m, what, reason = item
+        load = latest[m].get("jobs", {}).get("ops", {}).get("machine_load") or {}
+        if load.get("busy") and not what.startswith("job "):
+            return (score * 0.3, m, what, reason + f" [busy machine: {', '.join(load.get('others', [])) or 'load ' + str(load.get('load1'))}]")
+        return item
+    items = [muddied(i) for i in items]
+    for m in args.ignore or []:
+        items = [i for i in items if i[1] != m]
     items.sort(key=lambda t: -t[0])
     rows = items[: args.top]
     w = max([len(f"{m}  {what}") for _, m, what, _ in rows] + [10])

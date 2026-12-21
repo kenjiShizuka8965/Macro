@@ -424,6 +424,39 @@ def stress_job(home, repo, logs):
             "metrics": lines, "tail": [], "runs": all_counters}
 
 
+OWN_PROCESSES = ("python", "zig", "op_bench", "gfx_tests", "core_tests", "module_tests", "macro", "lab3d", "ui_demo", "model_viewer",
+                 "stress", "net_test", "xvfb", "Xvfb", "perf", "clang", "ld", "ps", "sh", "bash", "git")
+
+
+def machine_load():
+    """What else the machine is doing (perf results from a busy machine are muddied: someone transcoding video, a
+    build): the 1-minute load average and the busiest other processes (ps, Unix only)."""
+    info = {"cpus": os.cpu_count() or 1}
+    try:
+        info["load1"] = round(os.getloadavg()[0], 2)
+    except (OSError, AttributeError):
+        pass
+    if platform.system() != "Windows":
+        code, out, _, _ = run(["ps", "-Ao", "pcpu=,comm="], timeout=20)
+        others = []
+        for line in out.splitlines() if code == 0 else []:
+            parts = line.strip().split(None, 1)
+            if len(parts) != 2:
+                continue
+            try:
+                cpu = float(parts[0])
+            except ValueError:
+                continue
+            name = os.path.basename(parts[1].strip())
+            if cpu >= 30.0 and not name.startswith(OWN_PROCESSES):
+                others.append((cpu, name))
+        others.sort(reverse=True)
+        info["others"] = [f"{n} {c:.0f}%" for c, n in others[:4]]
+    busy_cpu = sum(float(o.rsplit(" ", 1)[1].rstrip("%")) for o in info.get("others", [])) / 100.0
+    info["busy"] = busy_cpu >= 0.5 or info.get("load1", 0.0) > 0.75 * info["cpus"]
+    return info
+
+
 def ops_job(home, repo, logs, machine):
     """Per-op perf "unit tests" (apps/gfx_demo/op_bench.cpp): every gfx op on its own, on the software backend and the
     GPU, one process per op so counters.Measure gives its energy (joules per op = process energy / iterations).
@@ -934,6 +967,7 @@ def test_commit(args, home, repo, zig, sha):
             continue
         ran_heavy = ran_heavy or name in HEAVY_JOBS
         log(f"{name} ({group})")
+        load_before = machine_load() if group in ("perf", "usage") else None
         if name == "usage":
             job = usage_job(home, repo, logs)
         elif name == "compile":
@@ -970,6 +1004,10 @@ def test_commit(args, home, repo, zig, sha):
                 job["runs"] = {name: stats}
                 job["metrics"].append(f"{name} counters: {counters.summary(stats)}")
         job["group"] = group
+        if load_before is not None: # perf numbers are only as clean as the machine was quiet
+            job["machine_load"] = load_before
+            if load_before.get("busy"):
+                job.setdefault("metrics", []).append(f"{name}: machine busy during the run ({', '.join(load_before.get('others', [])) or 'load ' + str(load_before.get('load1'))}): numbers muddied")
         result["jobs"][name] = job
         if name == "build" and job["exit"] == 0:
             result["sizes"] = binary_sizes(repo)
