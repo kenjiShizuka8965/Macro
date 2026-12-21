@@ -67,8 +67,99 @@ float FoldBinary(Op op, float a, float b) {
     }
 }
 
+Expr Binary(Op op, Expr a, Expr b);
+
+/// A splatted integer constant's bits (a literal, or a Const node with four equal lanes).
+bool ConstBits(const Expr& e, std::uint32_t& out) {
+    if (!e.graph) {
+        if (e.vec) { return false; }
+        out = std::bit_cast<std::uint32_t>(e.constant);
+        return true;
+    }
+    const Node& n = e.graph->Nodes()[e.id];
+    if (n.op != Op::Const || n.value[0] != n.value[1] || n.value[0] != n.value[2] || n.value[0] != n.value[3]) { return false; }
+    out = std::bit_cast<std::uint32_t>(n.value[0]);
+    return std::bit_cast<std::uint32_t>(n.value[1]) == out; // (bitwise: -0 / NaN lanes)
+}
+Expr IntLiteral(std::uint32_t bits) { Expr r; r.constant = std::bit_cast<float>(bits); return r; }
+
+/// Known trailing zero bits of an integer value in every lane (0 = unknown). Exact under 32-bit wraparound: a
+/// product or shift that wraps keeps its low zero bits.
+int TrailingZeros(const KernelGraph& g, std::uint32_t id, int depth = 0) {
+    const Node& n = g.Nodes()[id];
+    if (depth > 16) { return 0; }
+    std::uint32_t c = 0;
+    switch (n.op) {
+        case Op::Const: {
+            if (!ConstBits(Expr{const_cast<KernelGraph*>(&g), id}, c)) { return 0; }
+            return c == 0 ? 32 : std::countr_zero(c);
+        }
+        case Op::IMul: return std::min(32, TrailingZeros(g, n.a, depth + 1) + TrailingZeros(g, n.b, depth + 1));
+        case Op::IShl: {
+            const Node& k = g.Nodes()[n.b];
+            if (k.op != Op::Const || !ConstBits(Expr{const_cast<KernelGraph*>(&g), n.b}, c)) { return 0; }
+            return std::min(32, TrailingZeros(g, n.a, depth + 1) + int(c & 31u));
+        }
+        case Op::IAdd: case Op::ISub: case Op::IOr: return std::min(TrailingZeros(g, n.a, depth + 1), TrailingZeros(g, n.b, depth + 1));
+        case Op::IAnd: return std::max(TrailingZeros(g, n.a, depth + 1), TrailingZeros(g, n.b, depth + 1));
+        default: return 0;
+    }
+}
+
+/// Index algebra for integer ops, applied as nodes are made (tinygrad-style symbolic rewrites, all exact in 32-bit
+/// wraparound arithmetic): constants to the right, x + 0, x * 1, shifts by 0, (x + c1) + c2 = x + (c1 + c2), and with
+/// a known multiple of 2^s (low s bits zero): (a + c) & (2^s - 1) = c & (2^s - 1), and (a + c) >> s = (a >> s) + (c >> s)
+/// - exact unless a + c wraps past 2^32, which buffer indices never do. So the word of element 4i + e is one node
+/// for every e (8-bit data), or two (16-bit): neighbouring loads share them (CSE).
+bool SimplifyInt(Op op, Expr& a, Expr& b, Expr& out) {
+    std::uint32_t ca = 0, cb = 0;
+    const bool aConst = ConstBits(a, ca), bConst = ConstBits(b, cb);
+    const bool commutative = op == Op::IAdd || op == Op::IMul || op == Op::IAnd || op == Op::IOr || op == Op::IXor;
+    if (commutative && aConst && !bConst) { std::swap(a, b), std::swap(ca, cb); return SimplifyInt(op, a, b, out); }
+    if (!bConst || !a.graph) { return false; }
+    KernelGraph& g = *a.graph;
+    const Node an = g.Nodes()[a.id];
+    switch (op) {
+        case Op::IAdd: case Op::ISub: case Op::IOr: case Op::IXor: case Op::IShl: case Op::IShr:
+            if (cb == 0) { out = a; return true; }
+            break;
+        case Op::IMul: if (cb == 1) { out = a; return true; } break;
+        case Op::IAnd: if (cb == 0xFFFFFFFFu) { out = a; return true; } break;
+        default: break;
+    }
+    if (op == Op::IAdd && an.op == Op::IAdd) { // (x + c1) + c2
+        std::uint32_t c1 = 0;
+        if (ConstBits(Expr{&g, an.b}, c1)) {
+            out = Binary(Op::IAdd, Expr{&g, an.a}, IntLiteral(c1 + cb));
+            return true;
+        }
+    }
+    if ((op == Op::IShr || op == Op::IAnd) && an.op == Op::IAdd) {
+        std::uint32_t c = 0;
+        if (ConstBits(Expr{&g, an.b}, c)) {
+            const int tz = TrailingZeros(g, an.a);
+            if (op == Op::IShr) {
+                const std::uint32_t s = cb & 31u;
+                if (s > 0 && int(s) <= tz) { // (a + c) >> s = (a >> s) + (c >> s): the low bits of c never carry
+                    out = Binary(Op::IAdd, Binary(Op::IShr, Expr{&g, an.a}, b), IntLiteral(c >> s)); // (assumes a + c does not
+                    return true;                                                                     //  wrap past 2^32: indices)
+                }
+            } else if (cb != 0 && ((cb + 1) & cb) == 0) { // mask 2^s - 1
+                const int s = std::popcount(cb);
+                if (s <= tz) { out = IntLiteral(c & cb); return true; }
+            }
+        }
+    }
+    if (op == Op::IAnd && cb != 0 && ((cb + 1) & cb) == 0 && std::popcount(cb) <= TrailingZeros(g, a.id)) { out = IntLiteral(0); return true; }
+    return false;
+}
+
 Expr Binary(Op op, Expr a, Expr b) {
     KernelGraph* g = GraphOf(a, b);
+    if (g && IsIntOp(op) && op != Op::ToInt && op != Op::ToFloat) {
+        Expr simplified;
+        if (SimplifyInt(op, a, b, simplified)) { return simplified; }
+    }
     if (!g) { // both literals: fold (per component when either has different components)
         Expr r;
         if (op == Op::Dot3 || op == Op::Dot4) { // (across lanes, splatted: not a per-lane op)

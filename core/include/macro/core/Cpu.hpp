@@ -19,13 +19,22 @@ enum class SimdLevel : std::uint8_t { Scalar, Sse2, Sse4, Avx2, Avx512, Neon };
 struct CpuFeatures {
     bool sse2 = false, sse41 = false, sse42 = false, avx = false, avx2 = false, fma = false, f16c = false;
     bool avx512f = false, avx512bw = false, avx512vl = false;
+    // AVX-512 extensions (Zen 4+, Ice Lake+, Sapphire Rapids): int8 dot (VNNI), bf16 dot, fp16 arithmetic, byte permutes
+    bool avx512vnni = false, avx512bf16 = false, avx512fp16 = false, avx512vbmi = false;
+    bool avxvnni = false;                        ///< VNNI on 256-bit registers (Alder Lake+, Zen 5)
+    bool amxTile = false, amxBf16 = false, amxInt8 = false; ///< Intel AMX tiles (usable only after the OS grants them)
     bool neon = false;
+    // 64-bit ARM extensions: int8 dot (SDOT), fp16 arithmetic, bf16 dot, int8 matrix multiply (SMMLA), scalable vectors,
+    // the scalable matrix extension (Apple M4+ / M5: an outer-product engine)
+    bool dotprod = false, fp16 = false, bf16 = false, i8mm = false, sve = false, sve2 = false, sme = false, sme2 = false;
 };
 
 const CpuFeatures& DetectCpu();
 /// The best level this CPU (and OS) supports, lowered by MACRO_SIMD if set. Decided once per process.
 SimdLevel ChosenSimd();
 const char* SimdName(SimdLevel level);
+/// Every detected feature, for the log: "avx2 fma f16c avx512f ... vnni" / "neon dotprod fp16 bf16 i8mm sme2".
+const char* CpuFeatureSummary();
 
 } // namespace macro
 

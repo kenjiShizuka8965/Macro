@@ -696,7 +696,8 @@ void Engine::Run() {
         std::fflush(stdout);
         return;
     }
-    m_logger.Info("Engine", "Main loop starting ({} Hz fixed step, {} worker thread(s), SIMD {})", m_config.fixedHz, m_jobs->WorkerCount(), SimdName(ChosenSimd()));
+    m_logger.Info("Engine", "Main loop starting ({} Hz fixed step, {} worker thread(s), SIMD {}; CPU features: {})", m_config.fixedHz, m_jobs->WorkerCount(),
+                  SimdName(ChosenSimd()), CpuFeatureSummary());
     m_lastTime = NowSeconds();
 #if defined(__EMSCRIPTEN__)
     emscripten_set_main_loop_arg(EmscriptenFrame, this, 0, true);

@@ -2321,6 +2321,21 @@ void TestKernelLibrary() {
 /// decoded, a spread of floats (edge cases: zero, -0, overflow, NaN, inf, ties) encoded, StoreAs + LoadAs round trips
 /// through atomics, and GGUF block dequantisation. f32 denormal results may be flushed by GPUs: those count as 0.
 void TestDtypes() {
+    { // index algebra (Kernel.cpp SimplifyInt): elements 4i .. 4i+3 of 8-bit data read one word, of 16-bit data two
+        for (const auto& [t, want] : {std::pair{Dtype::U8, 1}, std::pair{Dtype::F16, 2}, std::pair{Dtype::FP8_E4M3, 1}}) {
+            KernelGraph g;
+            std::vector<std::array<float, 4>> u;
+            KernelContext k(g, u);
+            const Expr i = IMul(k.ThreadIndex(), Bits(4));
+            Expr sum = LoadAs(k, 0, t, i);
+            for (std::uint32_t e = 1; e < 4; ++e) { sum = sum + LoadAs(k, 0, t, IAdd(i, Bits(e))); }
+            g.root = sum.id;
+            int loads = 0;
+            for (const Node& n : g.Nodes()) { loads += n.op == Op::BufLoad; }
+            std::printf("index algebra: 4 neighbouring %s loads -> %d word load(s)\n", std::string(DtypeName(t)).c_str(), loads);
+            CHECK(loads == want);
+        }
+    }
     auto same = [](float a, float b) {
         if (std::isnan(a) || std::isnan(b)) { return std::isnan(a) && std::isnan(b); }
         auto flushed = [](float v) { return v != 0.0f && std::fabs(v) < 1.17549435e-38f ? 0.0f : v; };
