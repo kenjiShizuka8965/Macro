@@ -39,6 +39,15 @@ constexpr Backend kGpu = Backend::Vulkan;
 /// One op: records its work into a frame (names of its steps start with "op."), and says how much work one run is.
 /// Rays per side for the ray-tracing ops: 1024 on GPUs, 256 on the software backend (1M rays there take ~15 s).
 int g_raySide = 1024;
+/// Smaller work sizes on the software backend (the CPU is ~100x slower than a GPU at these).
+bool g_small = false;
+
+/// Published peaks for devices CI runs on (FP32 TFLOPS, memory GB/s): results are also shown as a share of these.
+struct Peak { const char* match; double tflops, gbps; };
+constexpr Peak kPeaks[] = {
+    {"7900 XTX", 61.4, 960.0},  // RDNA3 dual-issue FP32 (30.7 single-issue); 384-bit GDDR6
+    {"Apple M1", 2.6, 68.25},   // 8-core GPU, LPDDR4X
+};
 
 struct BenchOp {
     const char* name;
@@ -59,7 +68,7 @@ std::vector<std::uint32_t> Words(std::size_t n, std::uint32_t seed) {
 }
 
 struct Data { // inputs kept alive for the whole run (Storage / Texture keep spans until EndFrame)
-    std::vector<std::uint32_t> big = Words(1u << 22, 1), scanIn = Words(1u << 20, 2), a = Words(256 * 256, 3), b = Words(256 * 256, 4);
+    std::vector<std::uint32_t> big = Words(1u << 25, 1), scanIn = Words(1u << 20, 2), a = Words(256 * 256, 3), b = Words(256 * 256, 4);
     std::vector<float> image = [] {
         std::vector<float> v(2048u * 2048u * 4u);
         for (std::size_t i = 0; i < v.size(); ++i) { v[i] = float((i * 2654435761u) % 1000) / 1000.0f; }
@@ -84,21 +93,23 @@ struct Data { // inputs kept alive for the whole run (Storage / Texture keep spa
 
 std::vector<BenchOp> MakeOps(Data& d) {
     std::vector<BenchOp> ops;
-    constexpr std::uint32_t kAluThreads = 1u << 20, kAluIters = 128;
-    ops.push_back({"alu.fma", "GFLOPS", double(kAluThreads) * kAluIters * 8 / 1e9, "1M threads x 128 float4 multiply-adds",
-                   [](FrameBuilder& f) {
-                       const StorageBuffer out[] = {f.Storage("op.alu.out", kAluThreads, {}, 1)};
+    const std::uint32_t kAluThreads = g_small ? 1u << 20 : 1u << 24, kAluIters = 128;
+    ops.push_back({"alu.fma", "GFLOPS", double(kAluThreads) * kAluIters * 8 / 1e9, "1M (software) / 16M (GPU) threads x 128 float4 multiply-adds",
+                   [kAluThreads](FrameBuilder& f) {
+                       const StorageBuffer out[] = {f.Storage("op.alu.out", 65536, {}, 1)}; // (results overlap: the stores only keep the maths alive)
                        f.Compute("op.alu.fma", 1024, kAluThreads / 1024, {}, out, [](KernelContext& k) { // 2D: one side is capped
                            const Expr id = ToFloat(k.ThreadIndex());
                            const Expr v = k.Loop(int(kAluIters), Combine(id, id + 1.0f, id + 2.0f, id + 3.0f) * 1e-6f,
                                                  [](Expr, Expr acc) { return acc * 0.99991f + 0.37f; });
-                           return k.StoreWord(0, k.ThreadIndex(), v.x() + v.y() + v.z() + v.w());
+                           return k.StoreWord(0, IAnd(k.ThreadIndex(), Bits(65535u)), v.x() + v.y() + v.z() + v.w());
                        });
                    }});
-    ops.push_back({"mem.copy", "GB/s", double(d.big.size()) * 8 / 1e9, "16 MB buffer to buffer, float4 per thread",
-                   [&d](FrameBuilder& f) {
-                       const std::uint32_t n = std::uint32_t(d.big.size());
-                       const StorageBuffer bufs[] = {f.Storage("op.copy.in", n, d.big, 1), f.Storage("op.copy.out", n, {}, 1)};
+    const std::uint32_t copyWords = g_small ? 1u << 22 : 1u << 25;
+    ops.push_back({"mem.copy", "GB/s", double(copyWords) * 8 / 1e9, "16 MB (software) / 128 MB (GPU) buffer to buffer, float4 per thread",
+                   [&d, copyWords](FrameBuilder& f) {
+                       const std::uint32_t n = copyWords;
+                       const std::span<const std::uint32_t> in(d.big.data(), n);
+                       const StorageBuffer bufs[] = {f.Storage("op.copy.in", n, in, 1), f.Storage("op.copy.out", n, {}, 1)};
                        f.Compute("op.mem.copy", 1024, n / 4 / 1024, {}, bufs, [](KernelContext& k) {
                            const Expr i = IMul(k.ThreadIndex(), Bits(4u));
                            return k.Store(1, i, k.Load(0, i));
@@ -116,10 +127,11 @@ std::vector<BenchOp> MakeOps(Data& d) {
                            return k.StoreWord(0, k.ThreadIndex(), s.x() + s.y() + s.z() + s.w());
                        });
                    }});
-    ops.push_back({"shared.reduce", "GB/s", double(1u << 22) * 4 / 1e9, "4M words summed per 64-thread group in workgroup memory",
-                   [&d](FrameBuilder& f) {
-                       const std::uint32_t n = 1u << 22;
-                       const StorageBuffer bufs[] = {f.Storage("op.red.in", n, d.big, 1), f.Storage("op.red.out", n / 64, {}, 1)};
+    const std::uint32_t redWords = g_small ? 1u << 22 : 1u << 25;
+    ops.push_back({"shared.reduce", "GB/s", double(redWords) * 4 / 1e9, "4M (software) / 32M (GPU) words summed per 64-thread group in workgroup memory",
+                   [&d, redWords](FrameBuilder& f) {
+                       const std::uint32_t n = redWords;
+                       const StorageBuffer bufs[] = {f.Storage("op.red.in", n, std::span<const std::uint32_t>(d.big.data(), n), 1), f.Storage("op.red.out", n / 64, {}, 1)};
                        f.Compute("op.shared.reduce", 4096, n / 4096, {}, bufs, [](KernelContext& k) {
                            k.Shared(64);
                            const int sh = KernelContext::kShared;
@@ -134,17 +146,20 @@ std::vector<BenchOp> MakeOps(Data& d) {
                            return k.StoreWord(1, Select(Less(ToFloat(l), Expr(0.5f)), IShr(tid, Bits(6u)), Bits(0xFFFFFFF0u)), k.LoadWord(sh, Bits(0u)));
                        });
                    }});
-    ops.push_back({"atomic.add", "Gops/s", double(1u << 20) / 1e9, "1M atomic adds into 256 counters (contended)",
-                   [](FrameBuilder& f) {
+    const std::uint32_t atomics = g_small ? 1u << 20 : 1u << 24;
+    ops.push_back({"atomic.add", "Gops/s", double(atomics) / 1e9, "1M (software) / 16M (GPU) atomic adds into 256 counters (contended)",
+                   [atomics](FrameBuilder& f) {
                        const StorageBuffer bins[] = {f.Storage("op.atomic.bins", 256, {}, 1)};
-                       f.Compute("op.atomic.add", 1024, 1024, {}, bins, [](KernelContext& k) {
+                       f.Compute("op.atomic.add", 1024, atomics / 1024, {}, bins, [](KernelContext& k) {
                            return k.Atomic(AtomicOp::Add, 0, IAnd(k.ThreadIndex(), Bits(255u)), Bits(1u));
                        });
                    }});
-    ops.push_back({"lib.matmul", "GFLOPS", 2.0 * 256 * 256 * 256 / 1e9, "256^3 float MatMul (the selected kernel)",
-                   [&d](FrameBuilder& f) {
-                       const StorageBuffer bufs[] = {f.Storage("op.mm.a", 256 * 256, d.a, 1), f.Storage("op.mm.b", 256 * 256, d.b, 1), f.Storage("op.mm.c", 256 * 256, {}, 1)};
-                       lib::MatMul(f, "op.lib.matmul", 256, 256, 256, bufs);
+    const std::uint32_t mm = g_small ? 512 : 2048;
+    ops.push_back({"lib.matmul", "GFLOPS", 2.0 * mm * mm * mm / 1e9, "512^3 (software) / 2048^3 (GPU) float MatMul (the selected kernel)",
+                   [&d, mm](FrameBuilder& f) {
+                       const std::span<const std::uint32_t> a(d.big.data(), mm * mm), b(d.big.data() + mm * mm, mm * mm);
+                       const StorageBuffer bufs[] = {f.Storage("op.mm.a", mm * mm, a, 1), f.Storage("op.mm.b", mm * mm, b, 1), f.Storage("op.mm.c", mm * mm, {}, 1)};
+                       lib::MatMul(f, "op.lib.matmul", mm, mm, mm, bufs);
                    }});
     ops.push_back({"lib.scan", "GB/s", double(1u << 20) * 8 / 1e9, "1M-word inclusive prefix scan (portable)",
                    [&d](FrameBuilder& f) {
@@ -192,6 +207,8 @@ struct Result {
     double medianMs = 0, minMs = 0, madMs = 0, throughput = 0, compileMs = 0;
     int iterations = 0;
     bool ok = true;
+    std::string timing;
+    double peakShare = 0;
     std::string note;
 };
 
@@ -215,15 +232,18 @@ Result RunOp(const BenchOp& op, Backend backend, int reps, double seconds, IJobS
         const FrameStats st = r.EndFrame();
         const double wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         if (frame == 0) { res.compileMs = st.compileMs; }
-        if (frame == 2 && std::getenv("OP_BENCH_STEPS")) { // per-step breakdown of one timed frame
+        if (frame >= 1 && frame <= 4 && std::getenv("OP_BENCH_STEPS")) { // per-step breakdown of one timed frame
             for (const auto& s : st.steps) { std::printf("  step %-40s %8.3f ms\n", s.name.c_str(), s.ms); }
         }
         double t = 0;
-        bool found = false;
+        bool found = false, ran = false;
+        for (const auto& s : st.steps) { ran = ran || s.name.rfind("[cpu] frame ", 0) != 0; } // (the renderer's own two lines)
+        if (!ran) { res.ok = false, res.note = "the backend skipped the frame (too big for this device? see the log)"; return res; }
         for (const auto& s : st.steps) {
             if (s.name.find(prefix) != std::string::npos || s.name.find(op.name) != std::string::npos) { t += s.ms, found = true; }
         }
-        if (backend != Backend::Software || !found) { t = wallMs; }
+        if (!found) { t = wallMs; } // (no per-step GPU timestamps on this device: the frame's wall time, incl. submit + wait)
+        res.timing = found ? (backend == Backend::Software ? "cpu steps" : "gpu timestamps") : "frame wall time";
         if (frame >= 2) { ms.push_back(t); } // two warm-up frames: compile, upload, pipeline creation
         ++res.iterations;
         const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -238,6 +258,11 @@ Result RunOp(const BenchOp& op, Backend backend, int reps, double seconds, IJobS
     std::sort(dev.begin(), dev.end());
     res.madMs = dev[dev.size() / 2];
     if (op.work > 0 && res.medianMs > 0) { res.throughput = op.work / (res.medianMs / 1000.0); }
+    for (const Peak& p : kPeaks) {
+        if (res.device.find(p.match) == std::string::npos) { continue; }
+        if (res.unit == "GFLOPS") { res.peakShare = res.throughput / (p.tflops * 1000.0); }
+        if (res.unit == "GB/s" && std::string(op.name) == "mem.copy") { res.peakShare = res.throughput / p.gbps; }
+    }
     return res;
 }
 
@@ -280,6 +305,7 @@ int main(int argc, char** argv) {
     std::vector<Result> results;
     for (Backend b : backends) {
         g_raySide = b == Backend::Software ? 256 : 1024;
+        g_small = b == Backend::Software;
         ops = MakeOps(data); // (work sizes that depend on the backend)
         for (const BenchOp& op : ops) {
             if (!opArg.empty() && ("," + opArg + ",").find(std::string(",") + op.name + ",") == std::string::npos) { continue; }
@@ -288,6 +314,8 @@ int main(int argc, char** argv) {
             if (!r.ok) { std::printf("op %s (%s): skipped - %s\n", r.op.c_str(), r.backend.c_str(), r.note.c_str()); continue; }
             std::printf("op %s (%s): %.3f ms median, min %.3f, mad %.3f", r.op.c_str(), r.backend.c_str(), r.medianMs, r.minMs, r.madMs);
             if (r.throughput > 0) { std::printf(", %.2f %s", r.throughput, r.unit.c_str()); }
+            if (r.peakShare > 0) { std::printf(" (%.0f%% of peak)", r.peakShare * 100.0); }
+            std::printf(" {%s}", r.timing.c_str());
             std::printf(" [%d runs, %s]\n", r.iterations, r.device.c_str());
         }
     }
@@ -297,9 +325,9 @@ int main(int argc, char** argv) {
             for (std::size_t i = 0; i < results.size(); ++i) {
                 const Result& r = results[i];
                 std::fprintf(f, "  {\"op\": \"%s\", \"backend\": \"%s\", \"device\": \"%s\", \"ok\": %s, \"median_ms\": %.6f, \"min_ms\": %.6f, "
-                                "\"mad_ms\": %.6f, \"throughput\": %.4f, \"unit\": \"%s\", \"iterations\": %d, \"first_frame_compile_ms\": %.3f, \"what\": \"%s\"}%s\n",
+                                "\"mad_ms\": %.6f, \"throughput\": %.4f, \"unit\": \"%s\", \"iterations\": %d, \"first_frame_compile_ms\": %.3f, \"timing\": \"%s\", \"peak_share\": %.4f, \"what\": \"%s\"}%s\n",
                              r.op.c_str(), r.backend.c_str(), Escape(r.device).c_str(), r.ok ? "true" : "false", r.medianMs, r.minMs, r.madMs,
-                             r.throughput, r.unit.c_str(), r.iterations, r.compileMs, Escape(r.what).c_str(), i + 1 < results.size() ? "," : "");
+                             r.throughput, r.unit.c_str(), r.iterations, r.compileMs, r.timing.c_str(), r.peakShare, Escape(r.what).c_str(), i + 1 < results.size() ? "," : "");
             }
             std::fprintf(f, "]}\n");
             std::fclose(f);

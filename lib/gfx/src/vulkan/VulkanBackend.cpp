@@ -1156,7 +1156,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         }
     }
     const std::uint32_t timedSteps = std::uint32_t(std::count_if(plan.steps.begin(), plan.steps.end(), [](const Step& s) {
-        return s.kind == StepKind::Kernel || s.kind == StepKind::Raster;
+        return s.kind == StepKind::Kernel || s.kind == StepKind::Raster || s.kind == StepKind::Compute;
     }));
     if (m_timestamps && slot.queryCount < 2 * timedSteps) {
         if (slot.queries) { m_api.vkDestroyQueryPool(m_device, slot.queries, nullptr); }
@@ -1206,7 +1206,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     for (std::size_t i = 0; i < plan.steps.size(); ++i) {
         const Step& s = plan.steps[i];
         const FrameNode& node = nodes[s.node];
-        const bool timed = m_timestamps && slot.queries && (s.kind == StepKind::Kernel || s.kind == StepKind::Raster);
+        const bool timed = m_timestamps && slot.queries && (s.kind == StepKind::Kernel || s.kind == StepKind::Raster || s.kind == StepKind::Compute);
         if (timed) {
             m_api.vkCmdWriteTimestamp2(m_cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, slot.queries, query++);
             timedNames.push_back(s.name);

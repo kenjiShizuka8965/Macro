@@ -465,18 +465,21 @@ def ops_job(home, repo, logs, machine):
                 lines.append(f"op {op} ({backend}): skipped")
                 continue
             rec = {"median_ms": r["median_ms"], "min_ms": r["min_ms"], "mad_ms": r["mad_ms"], "throughput": r["throughput"],
-                   "unit": r["unit"], "iterations": r["iterations"], "device": r["device"],
-                   "first_frame_compile_ms": r["first_frame_compile_ms"]}
+                   "unit": r["unit"], "iterations": r["iterations"], "device": r["device"], "what": r["what"],
+                   "first_frame_compile_ms": r["first_frame_compile_ms"], "timing": r.get("timing", ""),
+                   "peak_share": r.get("peak_share", 0.0)}
             energy = stats.get("energy_total_j")
             if energy and r["iterations"]:
                 rec["j_per_op"] = round(energy / r["iterations"], 6)
             rec["counters"] = stats # wall / CPU time, cycles, cache and branch misses, energy (whatever this machine allows)
             runs[key] = rec
             thr = f", {r['throughput']:.2f} {r['unit']}" if r["throughput"] else ""
+            if r.get("peak_share"):
+                thr += f" ({r['peak_share'] * 100:.0f}% of peak)"
             jpo = f", {rec['j_per_op'] * 1000:.3f} mJ/op" if "j_per_op" in rec else ""
             line = f"op {op} ({backend}): {r['median_ms']:.3f} ms{thr}{jpo}"
             prev = previous.get(key)
-            if prev and prev.get("median_ms") and prev.get("device") == r["device"]:
+            if prev and prev.get("median_ms") and prev.get("device") == r["device"] and prev.get("what", r["what"]) == r["what"]:
                 change = r["median_ms"] / prev["median_ms"] - 1.0
                 line += f" ({change * 100:+.1f}% vs previous)"
                 noise = 4.0 * max(r["mad_ms"], prev.get("mad_ms", 0.0), 0.002)

@@ -769,3 +769,10 @@
 - Stress runs from stress.txt all rc=0 locally (voices: no audio device here, so 0 mixed).
 - Steamworks SDK 1.65 at /home/claude/work/sdk/sdk (outside git, never commit). Plan written to docs/research/online-steam-modding-plan.md.
 - docs/notes/ = scrubbed backup of these notes (user asked 19:00).
+
+## 2026-12-21 ~20:45
+- CI results (962590f) reviewed. Fixed: matrix-unit MatMul staging (wrote past A into B; worst 33 on RDNA3/Apple) and a test that runs the matrix path on every backend via lib::OverrideSelectionForTests; cooperative-matrix SPIR-V now declares VulkanMemoryModel + Logical Vulkan memory model (device enables vulkanMemoryModel; 1332 dumped modules pass spirv-val with MACRO_GFX_MATRIX_UNITS=force); module test 653 broke under CI's MACRO_SET (test unsets it); stress PNG had a wrong IHDR width and stored-block NLEN; --screenshot-at lost to --frames (fast runs ended first) - now quits when the file exists (10 s max) and --frames waits; render-validate uses gl as base for the gallery (software 100+ s).
+- Not fixed: Firefox fs / fs-localstorage browser tests on xtx-linux; xtx-linux counters need perf_event_paranoid<=2, RAPL needs chmod; macOS energy needs powermetrics sudoers.
+- db9a458, e2f9099. op_bench (apps/gfx_demo/op_bench.cpp, `zig build op-bench -- --op X`), CI "ops" job in every profile: one process per op per backend, --seconds 2, J/op = energy/iterations, compared with the machine's previous latest.json (warn >25% beyond 4xMAD, fail >60%). GPU times = EndFrame wall time with a 1x1 readback (Vulkan steps only carry CPU times). Software Renderer gets a job system (as apps do).
+- op_bench findings (2-core container, software vs llvmpipe): rt.trace 0.10 vs 0.76 Mrays/s (software LoopWhile path ~7x slower: next target); shared.reduce 116 / 167 ms for 4M words (barrier emulation); lib.scan ~93 ms per 1M words (needs a wide scan); hardware-filtered RGBA32F texture SampleUV on llvmpipe 5x slower than heap images.
+- Bloom: no full-resolution passes now (bright pass folded into the first downsample's taps, no level-0 blur, combine upsamples the half-size blur): software 110 -> 48 ms at 1080p, llvmpipe ~11 -> 8 ms.
