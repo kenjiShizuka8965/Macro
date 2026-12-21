@@ -1,0 +1,12 @@
+# Stress runs for the CI runner's "stress" job (tools/ci/ci_runner.py): one run per line, the
+# arguments for zig-out/bin/stress. Every run passes tests/stress/fixed.tas: one fixed step per
+# frame, so a run of --frames N is N fixed steps of work on every machine. --scale keeps the whole
+# list under ~2 minutes on a laptop; the job measures every run with counters.Measure and --bench.
+# Run it standalone with:  python3 tools/ci/ci_runner.py --jobs stress
+# (lines starting with '#' are comments; --headless where no renderer is needed)
+--scenario entities --scale 0.05 --frames 360 --headless --tas tests/stress/fixed.tas
+--scenario voices --scale 0.25 --frames 360 --tas tests/stress/fixed.tas
+--scenario physics2d --scale 0.1 --frames 360 --headless --tas tests/stress/fixed.tas
+--scenario physics3d --scale 0.1 --frames 360 --headless --tas tests/stress/fixed.tas
+--scenario assets --scale 0.25 --frames 600 --tas tests/stress/fixed.tas
+--scenario sprites --scale 0.05 --frames 300 --tas tests/stress/fixed.tas

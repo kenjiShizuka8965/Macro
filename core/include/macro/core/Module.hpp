@@ -96,6 +96,11 @@ struct EngineConfig {
     std::string recordReplay, playReplay;
     /// A TAS script to play (Tas.hpp, --tas FILE): scripted input and checks; the exit code says whether they held.
     std::string tasScript;
+    /// Screenshot automation (--screenshot-at N FILE): at the end of frame N (1-based) save the rendered frame as
+    /// PNG to FILE and quit. Render validation compares this one frame across backends; pair it with --tas (one
+    /// fixed step per frame), --seed and --frames so every backend draws the same pose.
+    long long screenshotAtFrame = -1;
+    std::string screenshotFile;
     /// Settings given on the command line (key, value text): win over config://settings.txt for this run, not saved.
     std::vector<std::pair<std::string, std::string>> settingOverrides;
     bool listSettings = false; ///< --list-settings: print every setting (key, values, current, help) and quit

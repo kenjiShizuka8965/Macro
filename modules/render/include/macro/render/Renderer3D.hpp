@@ -27,6 +27,7 @@ public:
     void SetAmbient(Color sky, Color ground) override;
     void SetShadows(const ShadowSettings& settings) override;
     void SetAntiAlias(View3D::AntiAlias mode) override;
+    void SetBloom(bool on) override;
     void SetFog(const FogSettings& fog) override;
     void SetRayTracing(const RayTracingSettings& rt) override { m_view.rayTracing = rt; }
     void DrawFluid(std::uint64_t id, const FluidSettings& settings, std::span<const Vec3> start, float dt, Color colour) override;

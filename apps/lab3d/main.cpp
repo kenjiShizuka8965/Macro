@@ -346,6 +346,12 @@ private:
                 if (m_input->WasKeyPressed(Key::Y)) { m_rt.reflections = !m_rt.reflections; }
                 if (m_input->WasKeyPressed(Key::U)) { m_rt.fovea = m_rt.fovea == 0.0f ? 0.5f : m_rt.fovea == 0.5f ? 0.25f : 0.0f; }
                 if (m_input->WasKeyPressed(Key::A) && m_input->IsKeyDown(Key::LeftControl)) {}
+                if (m_input->WasKeyPressed(Key::G) && ctx.settings) { // bloom (the render.bloom setting)
+                    const bool on = ctx.settings->Get("render.bloom") == 0.0;
+                    ctx.settings->Set("render.bloom", on ? 1.0 : 0.0);
+                    m_log->Info("Lab3D", "bloom {}", on ? "on" : "off");
+                }
+                m_bloom = ctx.settings && ctx.settings->Get("render.bloom") != 0.0;
                 if (m_input->WasKeyPressed(Key::Num1)) {
                     m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
                 }
@@ -387,6 +393,7 @@ private:
         sh.distance = 40.0f;
         m_r3->SetShadows(sh);
         m_r3->SetAntiAlias(m_aa);
+        m_r3->SetBloom(m_bloom);
         if (m_scene == 1) { DrawPhysics(); }
         else if (m_scene == 2) { DrawGallery(); }
         else { DrawAudioRoom(); }
@@ -557,6 +564,7 @@ private:
     ISpatialAudio* m_spatial = nullptr;
     AssetManager* m_assets = nullptr;
     Logger* m_log = nullptr;
+    bool m_bloom = false; ///< render.bloom (key G in the gallery)
     int m_scene = 1;
     std::string m_characterFile;
     TextureId m_target{};

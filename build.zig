@@ -225,7 +225,7 @@ pub fn build(b: *std.Build) void {
     // gfx: the next-generation renderer (frame description -> frame compiler -> backends). Prototype stage: the
     // software backend runs it; Metal / Vulkan / WebGPU backends come next. Not used by the current hosts yet.
     // Backends: software everywhere; Vulkan wherever a loader may exist (loaded at run time, so no link dependency).
-    const gfx_sources = [_][]const u8{ "Frame.cpp", "Compiler.cpp", "RangeAnalysis.cpp", "lib/Autotune.cpp", "SlangGen.cpp", "Renderer.cpp", "SoftwareBackend.cpp", "SoftwareKernels.cpp", "SoftwareRaster.cpp", "Png.cpp", "effects/Crt.cpp", "effects/CrtSignal.cpp", "effects/Antialias.cpp", "sim/Particles.cpp", "sim/Xpbd.cpp", "lib/RayTracing.cpp", "sim/Fluid.cpp", "effects/Fog.cpp", "sim/Nedo.cpp", "lib/Nn.cpp", "SpirvEmitter.cpp", "HeapLayout.cpp", "WgslEmitter.cpp", "MslEmitter.cpp", "metal/MetalBackend.cpp" };
+    const gfx_sources = [_][]const u8{ "Frame.cpp", "Compiler.cpp", "RangeAnalysis.cpp", "lib/Autotune.cpp", "SlangGen.cpp", "Renderer.cpp", "SoftwareBackend.cpp", "SoftwareKernels.cpp", "SoftwareRaster.cpp", "Png.cpp", "effects/Crt.cpp", "effects/CrtSignal.cpp", "effects/Antialias.cpp", "effects/Bloom.cpp", "sim/Particles.cpp", "sim/Xpbd.cpp", "lib/RayTracing.cpp", "sim/Fluid.cpp", "effects/Fog.cpp", "sim/Nedo.cpp", "lib/Nn.cpp", "lib/Kernels.cpp", "SpirvEmitter.cpp", "HeapLayout.cpp", "WgslEmitter.cpp", "MslEmitter.cpp", "metal/MetalBackend.cpp" };
     // Each GPU API: its backend, or a stub that reports it unavailable (-Dgraphics; Metal's file is a stub without it).
     const gfx_vulkan: []const []const u8 = if (ctx.graphics.vulkan) &.{ "vulkan/VulkanApi.cpp", "vulkan/VulkanBackend.cpp" } else &.{"vulkan/VulkanUnavailable.cpp"};
     const gfx_webgpu: []const []const u8 = if (ctx.graphics.webgpu) &.{"webgpu/WebGpuBackend.cpp"} else &.{"webgpu/WebGpuUnavailable.cpp"};
@@ -528,6 +528,16 @@ pub fn build(b: *std.Build) void {
         for ([_]*std.Build.Step.Compile{ runtime, platform, ui, input, media, render, gfx, core }) |lib| ui_demo.root_module.linkLibrary(lib);
         linkPlatformLibraries(ctx, ui_demo.root_module);
         b.installArtifact(ui_demo);
+    }
+
+    // ---------------------------------------------------------------- stress (engine stress scenarios)
+    if (!web) {
+        const stress = b.addExecutable(.{ .name = "stress", .root_module = newModule(ctx) });
+        stress.root_module.addCSourceFiles(.{ .root = b.path("apps/stress"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, stress.root_module);
+        for ([_]*std.Build.Step.Compile{ runtime, platform, input, media, render, models, physics, physics3d, audio, spatial_audio, gfx, core }) |lib| stress.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, stress.root_module);
+        b.installArtifact(stress);
     }
 
     // ---------------------------------------------------------------- fuzz (zig build fuzz)

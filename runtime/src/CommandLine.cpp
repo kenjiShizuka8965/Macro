@@ -27,7 +27,7 @@ constexpr std::string_view kOptions[] = {
     "--help", "--size", "--width", "--height", "--fullscreen", "--windowed", "--renderer", "--vsync", "--no-vsync", "--terminal",
     "--profile", "--max-fps", "--threads", "--threads-for", "--calibrate-threads", "--physics-threads", "--single-threaded",
     "--render-thread", "--no-render-thread", "--hz", "--time-scale", "--seed", "--game", "--dir", "--frames", "--bench", "--headless",
-    "--no-hot-reload", "--portable", "--verbose", "--quiet", "--log-level", "--set", "--list-settings", "--help-all", "--record", "--replay", "--tas", "--server", "--connect"};
+    "--no-hot-reload", "--portable", "--verbose", "--quiet", "--log-level", "--set", "--list-settings", "--help-all", "--record", "--replay", "--tas", "--screenshot-at", "--server", "--connect"};
 
 std::size_t EditDistance(std::string_view a, std::string_view b) {
     std::vector<std::size_t> row(b.size() + 1);
@@ -147,6 +147,11 @@ CommandLineResult ParseCommandLine(int argc, const char* const* argv, EngineConf
         } else if (arg == "--tas") {
             if (!take() || value.empty()) { return fail("--tas: expected a script file (Tas.hpp)"); }
             config.tasScript = std::string(value);
+        } else if (arg == "--screenshot-at") { // N FILE: at frame N save the frame as PNG and quit (render validation)
+            if (!take() || !ParseInt(value, 1, 100000000, n)) { return fail("--screenshot-at: expected a frame number, then a .png file"); }
+            if (!take() || value.empty()) { return fail("--screenshot-at: expected a file for the image"); }
+            config.screenshotAtFrame = n;
+            config.screenshotFile = std::string(value);
         } else if (arg == "--record" || arg == "--replay") {
             if (!take() || value.empty()) { return fail(Format("{}: expected a file name", arg)); }
             (arg == "--record" ? config.recordReplay : config.playReplay) = std::string(value);
@@ -304,6 +309,9 @@ std::string CommandLineHelp(std::string_view program) {
                   "  --frames N            quit after N frames (tests, leak checks)\n"
                   "  --bench FILE          at exit write frame-time percentiles + per-system costs as JSON\n"
                   "                        (use with --frames and --no-vsync; tools/dev/bench.sh compares runs)\n"
+                  "  --screenshot-at N FILE\n"
+                  "                        at the end of frame N (1-based) write the rendered frame as PNG to FILE and\n"
+                  "                        quit (render validation: pair with --tas and --seed for the same pose)\n"
                   "  --physics-threads N   physics solver threads: 1 (default), 0 = all, N (only for big worlds)\n"
                   "Game\n"
                   "  --game NAME           game module to load (default: the one this program was built for)\n"

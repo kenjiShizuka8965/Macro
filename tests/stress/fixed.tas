@@ -1,0 +1,4 @@
+# stress: keeps every run at one fixed step per frame (a deterministic workload per frame, like the
+# render-validation runs). --frames ends the run long before this wait times out; the scenarios drive
+# themselves, so the script does nothing but wait.
++0 wait log "[Stress] never" 100000s

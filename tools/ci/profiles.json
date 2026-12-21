@@ -24,7 +24,9 @@
         "usage",
         "compile",
         "coverage",
-        "tas"
+        "tas",
+        "stress",
+        "render-validate"
       ]
     },
     "heavy": {
@@ -42,6 +44,8 @@
         "compile",
         "coverage",
         "tas",
+        "stress",
+        "render-validate",
         "cross"
       ]
     }

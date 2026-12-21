@@ -523,6 +523,15 @@ bool Engine::RunFrame(double now) {
             return false;
         }
     }
+    if (m_config.screenshotAtFrame > 0 && m_screenshotQuitAt < 0.0 && static_cast<long long>(m_time.frame) + 1 == m_config.screenshotAtFrame) {
+        m_events.Publish(KeyEvent{Key::F12, true, false}), m_events.Publish(KeyEvent{Key::F12, false, false});
+        m_screenshotQuitAt = now + 2.0; // the frame is read back and PNG-encoded off the main thread: give it a moment
+        m_logger.Info("Engine", "--screenshot-at: frame {} -> {}", m_config.screenshotAtFrame, m_config.screenshotFile);
+    }
+    if (m_screenshotQuitAt >= 0.0 && now >= m_screenshotQuitAt) {
+        m_quit = true;
+        return false;
+    }
     m_replay.WriteValue(ReplayTag("dt  "), frameSeconds);
     m_time.unscaledDeltaTime = static_cast<float>(frameSeconds);
     frameSeconds *= m_config.timeScale;

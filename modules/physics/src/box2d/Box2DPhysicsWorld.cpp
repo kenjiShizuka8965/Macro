@@ -194,6 +194,7 @@ public:
     float GetMass(BodyId body) const override { return IsValid(body) ? b2Body_GetMass(ToB2(body)) : 0.0f; }
     float GetInertia(BodyId body) const override { return IsValid(body) ? b2Body_GetRotationalInertia(ToB2(body)) : 0.0f; }
     void SetAwake(BodyId body, bool awake) override { if (IsValid(body)) { b2Body_SetAwake(ToB2(body), awake); } }
+    int AwakeBodyCount() const override { return b2World_GetAwakeBodyCount(m_world); }
 
     // Non-finite forces would poison the solver (NaN spreads to every touching body): reject them.
     void ApplyForce(BodyId body, Vec2 f, Vec2 p) override {

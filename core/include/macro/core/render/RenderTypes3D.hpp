@@ -173,6 +173,8 @@ struct View3D {
     /// Post anti-aliasing of the view (gfx renderer): SMAA by default, FXAA for low-end devices, None for pixel art.
     enum class AntiAlias : std::uint8_t { None, Smaa, Fxaa };
     AntiAlias antiAlias = AntiAlias::Smaa;
+    /// Bloom post effect (gfx renderer; off by default): bright pixels bleed light (effects/Bloom.cpp).
+    bool bloom = false;
     FogSettings fog;              ///< volumetric height fog (gfx renderer; off by default)
     RayTracingSettings rayTracing; ///< compute ray-traced shadows / reflections (gfx renderer; off by default)
     struct Particles { std::uint64_t id; ParticleSettings settings; Mat4 emitter; float dt; };

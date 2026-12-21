@@ -9,9 +9,11 @@
 #include "macro/core/JobSystem.hpp"
 #include "macro/core/Math3D.hpp"
 #include "macro/gfx/effects/Antialias.hpp"
+#include "macro/gfx/effects/Bloom.hpp"
 #include "macro/gfx/sim/Fluid.hpp"
 #include "macro/gfx/Frame.hpp"
 #include "macro/gfx/lib/Autotune.hpp"
+#include "macro/gfx/lib/Kernels.hpp"
 #include "macro/gfx/lib/Nn.hpp"
 #include "macro/gfx/lib/Noise.hpp"
 #include "macro/gfx/lib/Colour.hpp"
@@ -1321,6 +1323,7 @@ static void TestExport() {
     VKF(vkGetBufferMemoryRequirements); VKF(vkBindBufferMemory); VKF(vkMapMemory); VKF(vkCreateCommandPool); VKF(vkAllocateCommandBuffers);
     VKF(vkBeginCommandBuffer); VKF(vkEndCommandBuffer); VKF(vkCmdCopyImageToBuffer); VKF(vkCmdPipelineBarrier); VKF(vkGetDeviceQueue);
     VKF(vkQueueSubmit); VKF(vkQueueWaitIdle); VKF(vkDeviceWaitIdle); VKF(vkDestroyImage); VKF(vkDestroyBuffer); VKF(vkFreeMemory); VKF(vkDestroyCommandPool);
+(void)vkCmdPipelineBarrier; // loaded with the rest; this step alone fails -Wunused-variable
 #undef VKF
     auto memProps = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(gipa(instance, "vkGetPhysicalDeviceMemoryProperties"));
     VkPhysicalDeviceMemoryProperties mp{};
@@ -2131,6 +2134,153 @@ void TestWorkgroupMemory() {
 
 // lib::DenseTiled (workgroup-memory tiles) against lib::Dense: same results, and a hardware timing (4096 rows, 96 x 96,
 // the NeDO layer shape; a 97-row case checks the padded last tile).
+/// The kernel library (lib/Kernels.cpp): MatMul and PrefixScan checked against CPU references on every
+/// backend the machine has; SelectKernels logs the per-device choice once ("[gfx.lib] device ...").
+/// The micro-benchmark prints its per-frame time into the gfx-test output (Autotune's input).
+void TestKernelLibrary() {
+    std::uint32_t seed = 7;
+    auto rnd = [&seed] { seed = seed * 1664525u + 1013904223u; return float(int(seed >> 24) - 128) / 64.0f; };
+    auto words = [](const std::vector<float>& v) {
+        std::vector<std::uint32_t> w(v.size());
+        for (std::size_t i = 0; i < v.size(); ++i) { w[i] = std::bit_cast<std::uint32_t>(v[i]); }
+        return w;
+    };
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        lib::SelectKernels(r); // logs once per device: "[gfx.lib] device software: matmul portable, ..."
+
+        // MatMul: c = a * b (and the add variant c += a * b from 0.25), against a CPU reference.
+        constexpr std::uint32_t m = 64, n = 48, k = 32;
+        std::vector<float> a(m * k), b(k * n), c0(m * n, 0.25f), ref(m * n), refAdd(m * n);
+        for (float& x : a) { x = rnd(); }
+        for (float& x : b) { x = rnd(); }
+        for (std::uint32_t i = 0; i < m; ++i) {
+            for (std::uint32_t j = 0; j < n; ++j) {
+                float sum = 0;
+                for (std::uint32_t p = 0; p < k; ++p) { sum += a[i * k + p] * b[p * n + j]; }
+                ref[i * n + j] = sum, refAdd[i * n + j] = 0.25f + sum;
+            }
+        }
+        // PrefixScan: inclusive scan against a CPU reference. The portable scan sums in tree order (Hillis-
+        // Steele), the reference sequentially: float rounding differs, but a wrong carry or a missed block
+        // would be an O(1) error against a 2e-3 tolerance.
+        constexpr std::uint32_t n1 = 1000, n2 = 10000; // n2 spans 5 blocks of 2048
+        std::vector<float> v(n2);
+        for (float& x : v) { x = rnd(); }
+        std::vector<float> ref1(n1), ref2(n2);
+        float s = 0;
+        for (std::uint32_t i = 0; i < n1; ++i) { s += v[i], ref1[i] = s; }
+        s = 0;
+        for (std::uint32_t i = 0; i < n2; ++i) { s += v[i], ref2[i] = s; }
+
+        FrameBuilder& f = r.BeginFrame();
+        // Storage keeps a span of its data until EndFrame: the word vectors must outlive the frame
+        const std::vector<std::uint32_t> wa = words(a), wb = words(b), wc0 = words(c0), wv = words(v);
+        const std::span<const std::uint32_t> wv1(wv.data(), n1);
+        const StorageBuffer bufs[] = {f.Storage("a", m * k, wa, 1), f.Storage("b", k * n, wb, 1), f.Storage("c", m * n, {}, 1)};
+        const StorageBuffer bufsAdd[] = {bufs[0], bufs[1], f.Storage("cadd", m * n, wc0, 1)};
+        const StorageBuffer bufs1[] = {f.Storage("scanin", n1, wv1, 1), f.Storage("scanout", n1, {}, 1)};
+        const StorageBuffer bufs2[] = {f.Storage("scanin2", n2, wv, 1), f.Storage("scanout2", n2, {}, 1), f.Storage("sums", (n2 + 2047) / 2048, {}, 1)};
+        lib::MatMul(f, "test.matmul", m, n, k, bufs);
+        lib::MatMul(f, "test.matmul.add", m, n, k, bufsAdd, false, true);
+        lib::PrefixScan(f, "test.scan", n1, bufs1);
+        lib::PrefixScan(f, "test.scan.multi", n2, bufs2);
+        const Image dump = f.Kernel("dump", {}, bufs, {m * n, 1, Format::RGBA32F}, [](KernelContext& kk) { return kk.LoadWord(2, ToInt(kk.Pixel().x() - 0.5f)); });
+        const Image dumpAdd = f.Kernel("dumpAdd", {}, bufsAdd, {m * n, 1, Format::RGBA32F}, [](KernelContext& kk) { return kk.LoadWord(2, ToInt(kk.Pixel().x() - 0.5f)); });
+        const Image dumpScan = f.Kernel("dumpScan", {}, bufs1, {n1, 1, Format::RGBA32F}, [](KernelContext& kk) { return kk.LoadWord(1, ToInt(kk.Pixel().x() - 0.5f)); });
+        const Image dumpScan2 = f.Kernel("dumpScan2", {}, bufs2, {n2, 1, Format::RGBA32F}, [](KernelContext& kk) { return kk.LoadWord(1, ToInt(kk.Pixel().x() - 0.5f)); });
+        const ReadbackId id = f.Readback(dump), idAdd = f.Readback(dumpAdd), idScan = f.Readback(dumpScan), idScan2 = f.Readback(dumpScan2);
+        f.Present(dump);
+        r.EndFrame();
+        const ImageData* d = r.Read(id);
+        const ImageData* dAdd = r.Read(idAdd);
+        const ImageData* dScan = r.Read(idScan);
+        const ImageData* dScan2 = r.Read(idScan2);
+        CHECK(d && dAdd && dScan && dScan2);
+        if (d && dAdd && dScan && dScan2) {
+            float worst = 0, worstAdd = 0, worstScan = 0, worstScan2 = 0;
+            for (std::uint32_t i = 0; i < m * n; ++i) {
+                worst = std::max(worst, std::abs(d->rgba[4 * i] - ref[i]));
+                worstAdd = std::max(worstAdd, std::abs(dAdd->rgba[4 * i] - refAdd[i]));
+            }
+            for (std::uint32_t i = 0; i < n1; ++i) { worstScan = std::max(worstScan, std::abs(dScan->rgba[4 * i] - ref1[i])); }
+            for (std::uint32_t i = 0; i < n2; ++i) { worstScan2 = std::max(worstScan2, std::abs(dScan2->rgba[4 * i] - ref2[i])); }
+            for (std::uint32_t i = 0; i < n2; ++i) { if (!std::isfinite(dScan2->rgba[4 * i])) { worstScan2 = INFINITY; } } // max() skips NaN
+            for (std::uint32_t i = 0; i < m * n; ++i) { if (!std::isfinite(d->rgba[4 * i]) || !std::isfinite(dAdd->rgba[4 * i])) { worst = INFINITY; } }
+            CHECK(worst < 1e-3f && worstAdd < 1e-3f && worstScan < 2e-3f && worstScan2 < 2e-3f);
+            std::printf("kernel lib: matmul %ux%ux%u worst %.2e (add %.2e), scan %u worst %.2e, scan %u (5 blocks) worst %.2e\n",
+                        m, n, k, worst, worstAdd, n1, worstScan, n2, worstScan2);
+        }
+
+        // Micro-bench (feeds Autotune where a caller repeats an op): portable MatMul 256^3 and the 1M-word
+        // multi-block scan in one frame; the per-frame time (around EndFrame, the Autotune way) is printed.
+        constexpr std::uint32_t m3 = 256, nW = 1u << 20;
+        std::vector<float> a3(m3 * m3), b3(m3 * m3);
+        for (float& x : a3) { x = rnd(); }
+        for (float& x : b3) { x = rnd(); }
+        const std::vector<std::uint32_t> wa3 = words(a3), wb3 = words(b3);
+        double best = 1e9;
+        for (int frame = 0; frame < 4; ++frame) {
+            FrameBuilder& fb = r.BeginFrame();
+            const StorageBuffer bufs3[] = {fb.Storage("a3", m3 * m3, wa3, 1), fb.Storage("b3", m3 * m3, wb3, 1), fb.Storage("c3", m3 * m3, {}, 1)};
+            const StorageBuffer sbufs[] = {fb.Storage("in3", nW, {}, 1), fb.Storage("out3", nW, {}, 1), fb.Storage("sums3", (nW + 2047) / 2048, {}, 1)};
+            lib::MatMul(fb, "bench.matmul", m3, m3, m3, bufs3);
+            lib::PrefixScan(fb, "bench.scan", nW, sbufs);
+            const Image probe = fb.Kernel("probe", {}, sbufs, {1, 1, Format::RGBA32F}, [](KernelContext& kk) { return kk.LoadWord(1, Bits(0)); });
+            const ReadbackId idB = fb.Readback(probe);
+            fb.Present(probe);
+            const auto t0 = std::chrono::steady_clock::now();
+            r.EndFrame();
+            if (frame >= 1) { best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); }
+            (void)idB;
+        }
+        std::printf("kernel lib bench: matmul %u^3 + scan %u words, %s: %.2f ms/frame\n", m3, nW,
+                    backend == kGpu ? "gpu" : "software", best);
+    }
+}
+
+/// Bloom (effects/Bloom.cpp): numeric checks, no golden images - a below-threshold image passes through
+/// untouched, a bright dot bleeds into its neighbourhood, far corners stay dark, and the dot's own value is
+/// kept (bloom adds light, never replaces it).
+void TestBloom() {
+    constexpr std::uint32_t W = 64, H = 64;
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        FrameBuilder& f = r.BeginFrame();
+        std::vector<float> zero(W * H * 4, 0.0f), dot(W * H * 4, 0.0f);
+        for (int c = 0; c < 4; ++c) { dot[((H / 2) * W + W / 2) * 4 + c] = 32.0f; } // one very bright texel
+        const Image inZero = f.Texture("bloom.zero", ImageDesc{W, H, Format::RGBA32F}, zero, 1);
+        const Image inDot = f.Texture("bloom.dot", ImageDesc{W, H, Format::RGBA32F}, dot, 1);
+        const Image outZero = Bloom(f, inZero, {.name = "test.bloom.zero", .threshold = 0.9f, .softKnee = 0.5f, .intensity = 1.0f, .levels = 4});
+        const Image outDot = Bloom(f, inDot, {.name = "test.bloom.dot", .threshold = 0.9f, .softKnee = 0.5f, .intensity = 1.0f, .levels = 4});
+        const Image dZero = f.Kernel("dumpZero", {outZero}, ImageDesc{W, H, Format::RGBA32F}, [](KernelContext& k) { return k.Sample(0); });
+        const Image dDot = f.Kernel("dumpDot", {outDot}, ImageDesc{W, H, Format::RGBA32F}, [](KernelContext& k) { return k.Sample(0); });
+        const ReadbackId idZero = f.Readback(dZero), idDot = f.Readback(dDot);
+        f.Present(dZero);
+        r.EndFrame();
+        const ImageData* z = r.Read(idZero);
+        const ImageData* dd = r.Read(idDot);
+        CHECK(z && dd && z->rgba.size() == W * H * 4 && dd->rgba.size() == W * H * 4);
+        if (z && dd && z->rgba.size() == W * H * 4 && dd->rgba.size() == W * H * 4) {
+            float zeroMax = 0;
+            for (float v : z->rgba) { zeroMax = std::max(zeroMax, std::abs(v)); }
+            CHECK(zeroMax < 1e-4f);
+            const auto at = [&](std::uint32_t x, std::uint32_t y) { return dd->rgba[(std::size_t(y) * W + x) * 4]; };
+            const float centre = at(W / 2, H / 2);
+            CHECK(centre >= 7.9f);
+            float ring = 0, far = 0;
+            for (int d = 4; d <= 12; ++d) { ring = std::max(ring, std::max(at(W / 2 + std::uint32_t(d), H / 2), at(W / 2, H / 2 + std::uint32_t(d)))); }
+            far = std::max(at(W / 2 + 24, H / 2), at(W / 2, H / 2 + 24));
+            const float corner = std::max(std::abs(at(1, 1)), std::abs(at(W - 2, H - 2)));
+            CHECK(ring > 0.005f);
+            CHECK(far < ring);       // the glow decays with distance
+            CHECK(corner < 0.1f * 32.0f); // the far corner is far dimmer than the dot (no full-image wash)
+            std::printf("bloom: zero-input max %.2e, centre %.2f, ring (4..12 px) %.4f, far (24 px) %.4f, corner %.2e\n",
+                        zeroMax, centre, ring, far, corner);
+        }
+    }
+}
+
 void TestDenseTiled() {
     const std::uint32_t width = 96;
     lib::Linear layer{width, width, 0, width * width, lib::Activation::Silu};
@@ -3347,65 +3497,76 @@ void TestLogicScanFixes() {
 }
 
 int main() {
-    TestLogicScanFixes();
-    TestGfxStdlib();
-    TestLoopWhile();
-    TestAntialias();
-    TestParticles();
-    TestFog();
-    TestNedo();
-    TestNedoStress();
-    BenchNedoFusion();
-    BenchBoundsChecks();
-    TestXpbd();
-    TestRayTracing();
-    TestIntegerDivision();
-    TestHalfPacking();
-    TestWorkgroupMemory();
-    TestMatMulAcc();
-    TestAutotune();
-    TestDenseTiled();
-    TestRayTracedShadowSphere();
-    TestFluid();
-    TestCrtSignal();
-    TestFilteredTextures();
-    TestRelease();
-    TestStorage();
-    TestLoops();
-    TestIntOps();
-    TestSrgbTextures();
-    TestPackPixels();
-    TestExport();
-    TestMeshPass();
-    TestSimplify();
-    TestScissor();
+    // MACRO_GFX_TEST=Name[,Name...] runs only those tests (e.g. MACRO_GFX_TEST=TestBloom,TestKernelLibrary).
+    const char* only = std::getenv("MACRO_GFX_TEST");
+    const auto run = [&](const char* name, void (*fn)()) {
+        if (only && *only) {
+            const std::string list = std::string(",") + only + ",";
+            if (list.find(std::string(",") + name + ",") == std::string::npos) { return; }
+        }
+        fn();
+    };
+    run("TestLogicScanFixes", &TestLogicScanFixes);
+    run("TestGfxStdlib", &TestGfxStdlib);
+    run("TestLoopWhile", &TestLoopWhile);
+    run("TestAntialias", &TestAntialias);
+    run("TestParticles", &TestParticles);
+    run("TestFog", &TestFog);
+    run("TestNedo", &TestNedo);
+    run("TestNedoStress", &TestNedoStress);
+    run("BenchNedoFusion", &BenchNedoFusion);
+    run("BenchBoundsChecks", &BenchBoundsChecks);
+    run("TestXpbd", &TestXpbd);
+    run("TestRayTracing", &TestRayTracing);
+    run("TestIntegerDivision", &TestIntegerDivision);
+    run("TestHalfPacking", &TestHalfPacking);
+    run("TestWorkgroupMemory", &TestWorkgroupMemory);
+    run("TestMatMulAcc", &TestMatMulAcc);
+    run("TestAutotune", &TestAutotune);
+    run("TestDenseTiled", &TestDenseTiled);
+    run("TestKernelLibrary", &TestKernelLibrary);
+    run("TestBloom", &TestBloom);
+    run("TestRayTracedShadowSphere", &TestRayTracedShadowSphere);
+    run("TestFluid", &TestFluid);
+    run("TestCrtSignal", &TestCrtSignal);
+    run("TestFilteredTextures", &TestFilteredTextures);
+    run("TestRelease", &TestRelease);
+    run("TestStorage", &TestStorage);
+    run("TestLoops", &TestLoops);
+    run("TestIntOps", &TestIntOps);
+    run("TestSrgbTextures", &TestSrgbTextures);
+    run("TestPackPixels", &TestPackPixels);
+    run("TestExport", &TestExport);
+    run("TestMeshPass", &TestMeshPass);
+    run("TestSimplify", &TestSimplify);
+    run("TestScissor", &TestScissor);
 #if !defined(_WIN32)
     setenv("MACRO_METAL_FAST_MATH", "0", 1); // exact maths: compared with the software backend (MetalBackend.cpp)
 #endif
-    TestFusionEquivalence();
-    TestBudgetAndGather();
-    TestAliasing();
-    TestReplayAndSkip();
-    TestHistory();
-    TestHistoryStoreSurvivesAliasing();
-    TestRasterAndReadback();
-    TestFormatsRound();
-    TestThreads();
-    TestFastMath();
-    TestTopLeftRule();
-    TestRectFastPath();
-    TestInterpreterReference();
-    TestPngRoundTrip();
-    TestSlangCompiles();
-    TestSpirvEmitter();
-    TestMslEmitter();
-    TestBackendsAgree();
-    TestFramesInFlight();
-    TestProgramCache();
-    TestTextures();
-    TestReadbackLater();
-    TestRasterPrograms();
-    TestInstancedRaster();
+    run("TestFusionEquivalence", &TestFusionEquivalence);
+    run("TestBudgetAndGather", &TestBudgetAndGather);
+    run("TestAliasing", &TestAliasing);
+    run("TestReplayAndSkip", &TestReplayAndSkip);
+    run("TestHistory", &TestHistory);
+    run("TestHistoryStoreSurvivesAliasing", &TestHistoryStoreSurvivesAliasing);
+    run("TestRasterAndReadback", &TestRasterAndReadback);
+    run("TestFormatsRound", &TestFormatsRound);
+    run("TestThreads", &TestThreads);
+    run("TestFastMath", &TestFastMath);
+    run("TestTopLeftRule", &TestTopLeftRule);
+    run("TestRectFastPath", &TestRectFastPath);
+    run("TestInterpreterReference", &TestInterpreterReference);
+    run("TestPngRoundTrip", &TestPngRoundTrip);
+    run("TestSlangCompiles", &TestSlangCompiles);
+    run("TestSpirvEmitter", &TestSpirvEmitter);
+    run("TestMslEmitter", &TestMslEmitter);
+    run("TestBackendsAgree", &TestBackendsAgree);
+    run("TestFramesInFlight", &TestFramesInFlight);
+    run("TestProgramCache", &TestProgramCache);
+    run("TestTextures", &TestTextures);
+    run("TestReadbackLater", &TestReadbackLater);
+    run("TestRasterPrograms", &TestRasterPrograms);
+    run("TestInstancedRaster", &TestInstancedRaster);
     if (g_failures == 0) { std::printf("all gfx tests passed\n"); }
     return g_failures == 0 ? 0 : 1;
 }

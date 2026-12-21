@@ -1,4 +1,5 @@
 #include "macro/render/RenderModule.hpp"
+#include "macro/core/Utf8Path.hpp" // OpenFileUtf8 (--screenshot-at)
 #include "macro/core/Profiler.hpp"
 #include "macro/core/Settings.hpp"
 #include "macro/core/ThreadBudget.hpp"
@@ -148,6 +149,9 @@ bool RenderModule::Initialize(EngineContext& ctx) {
         ctx.settings->Define({.key = "render.frame_pacing", .label = "Low-latency frame pacing", .category = "Display",
                               .help = "With vsync: start each frame just in time for the display, so what you see is newer (less input lag)",
                               .kind = SettingKind::Toggle, .defaultValue = 1});
+        ctx.settings->Define({.key = "render.bloom", .label = "Bloom", .category = "Graphics",
+                              .help = "Bright light bleeds a soft glow (gfx renderer; costs ~0.3 ms at 1080p on a laptop GPU)",
+                              .kind = SettingKind::Toggle, .defaultValue = 0});
     }
     m_context = ctx.services->Get<IGraphicsContext>();
     const GraphicsApi api = m_context ? m_context->Api() : GraphicsApi::None;
@@ -282,6 +286,17 @@ void RenderModule::SaveScreenshot(EngineContext& ctx) {
     if (m_shotThread.joinable()) { m_shotThread.join(); }
 #endif
     m_shotEncoded.store(false), m_shotEncoding = false;
+    if (ctx.config && !ctx.config->screenshotFile.empty()) { // --screenshot-at N FILE: the caller picks the path
+        if (std::FILE* f = OpenFileUtf8(ctx.config->screenshotFile, "wb")) {
+            std::fwrite(m_shotPng.data(), 1, m_shotPng.size(), f), std::fclose(f);
+            ctx.log->Info("Render", "Screenshot {}x{} saved to {} (encoded in {:.0f} ms off the main thread)", m_shotWidth, m_shotHeight,
+                          LinkPath(ctx.config->screenshotFile), m_shotEncodeMs);
+        } else {
+            ctx.log->Warn("Render", "--screenshot-at: could not write {}", ctx.config->screenshotFile);
+        }
+        m_shotPng.clear();
+        return;
+    }
     const std::time_t now = std::time(nullptr);
     char stamp[48] = "screenshot";
     if (const std::tm* t = std::localtime(&now)) { std::strftime(stamp, sizeof(stamp), "screenshot-%Y%m%d-%H%M%S", t); }

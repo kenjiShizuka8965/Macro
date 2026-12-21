@@ -71,6 +71,7 @@ private:
     Replay m_replay;
     std::shared_ptr<TasPlayer> m_tas; ///< --tas (shared: the logger's sink holds it too)
     double m_tasQuitAt = -1.0;        ///< real time to quit at, once the script ended (screenshots finish first)
+    double m_screenshotQuitAt = -1.0; ///< real time to quit at, after --screenshot-at's save is done
     int m_exitCode = 0;
     Localisation m_localisation;
     std::uint64_t m_seed = 0;

@@ -33,6 +33,10 @@ in three groups:
   usage        usage   the apps on real models (Khronos glTF samples, fetched once into --home/assets with a
                        sparse git clone): model_viewer on gl / gfx / software, a UTF-8 file name, ui_demo,
                        audio_lab - exit code, frame times p50 / p99, input-to-present latency, peak RAM, errors
+               stress  apps/stress scenarios from tests/stress/stress.txt (one line per run): entity churn, audio
+                       voices, physics, asset loading, 2D sprites - [Stress] numbers + frame times + counters
+               render-validate tools/ci/render_validate.py: the same representative scenes on every renderer this
+                       machine has (gl / gfx / software), the identical frame compared image against image
   plus         probe   OS, CPU + SIMD flags, GPUs, Vulkan device + extensions (video codecs, ray tracing ...)
                build   zig build -Doptimize=fast (everything else needs it)
 The runner updates itself: after each fetch it restarts into the newest tools/ci/ci_runner.py of its clone, so
@@ -362,6 +366,75 @@ def usage_job(home, repo, logs):
             worst = code if code != 0 else -1 # a run that exits 0 but drew nothing or logged errors fails too
     return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures[:60], "metrics": lines, "tail": [],
             "runs": all_counters}
+
+
+def stress_job(home, repo, logs):
+    """apps/stress scenarios from tests/stress/stress.txt: one line = one run (arguments), measured with
+    counters.Measure + --bench like the usage runs. A run counts when it exits 0 and logs its [Stress] result."""
+    exe = ".exe" if platform.system() == "Windows" else ""
+    script = repo / "tests" / "stress" / "stress.txt"
+    runs = []
+    if script.exists():
+        for raw in script.read_text(encoding="utf-8").splitlines():
+            raw = raw.strip()
+            if raw and not raw.startswith("#"):
+                runs.append(raw.split())
+    lines, failures, worst, all_counters = [], [], 0, {}
+    t0 = time.time()
+    if not runs:
+        return {"exit": -1, "seconds": 0.0, "timed_out": False, "failures": ["no runs in tests/stress/stress.txt"],
+                "metrics": ["stress: no runs in tests/stress/stress.txt"], "tail": []}
+    display = pick_display(repo)
+    if display is None and not all("--headless" in a for a in runs):
+        msg = ("no display for the windowed stress runs: start the runner from a terminal in the desktop session, "
+               "or install xvfb (sudo apt install xvfb)")
+        return {"exit": -1, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": [msg], "metrics": [f"stress: {msg}"], "tail": []}
+    label, env, prefix = display if display else ("none (headless runs only)", dict(os.environ), [])
+    lines.append(f"stress display: {label}")
+    for i, args in enumerate(runs):
+        scen = args[args.index("--scenario") + 1] if "--scenario" in args else f"run{i}"
+        report = logs / f"stress-{scen}-{i}.json"
+        report.unlink(missing_ok=True)
+        cmd = [str(repo / "zig-out" / "bin" / ("stress" + exe)), *args, "--no-vsync", "--bench", str(report)]
+        if "--headless" not in args and "--size" not in args:
+            cmd += ["--size", "640x360"]
+        meter = counters.Measure(f"stress-{scen}-{i}", logs)
+        code, out, secs, timed_out = run(prefix + meter.wrap(cmd), cwd=repo, timeout=600, env=env)
+        stats = counters.run_record(meter.finish(), report)
+        all_counters[f"{scen}-{i}"] = stats
+        (logs / f"stress-{scen}-{i}.log").write_text(out, encoding="utf-8")
+        errors = [l.strip() for l in out.splitlines() if "[ERROR]" in l or FAIL.search(l)][:8]
+        result_line = next((l.strip() for l in out.splitlines() if "[Stress] " in l and " scale " in l), "")
+        try:
+            b = json.loads(report.read_text())
+            perf = f", p50 {b['p50_ms']:.2f} ms, p99 {b['p99_ms']:.2f} ms, cpu {b['cpu_avg_ms']:.2f} ms"
+        except (OSError, ValueError, KeyError):
+            perf = ", no bench report"
+        lines.append(f"stress {scen}: exit {code}{' TIMEOUT' if timed_out else ''} in {secs:.1f} s{perf}")
+        lines.append(f"stress {scen} | {result_line if result_line else 'no [Stress] result line'}")
+        lines.append(f"stress {scen} | counters: {counters.summary(stats)}")
+        if not result_line:
+            failures.append(f"stress {scen}: no '[Stress] <scenario> scale <N>: ...' result line")
+        if code != 0 or timed_out:
+            failures.append(f"stress {scen}: exit {code}" + (f" ({errors[0]})" if errors else ""))
+        failures += [f"stress {scen}: {e}" for e in errors[:3]]
+        if code != 0 or timed_out or errors or not result_line:
+            worst = code if code != 0 else -1
+    return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures[:60],
+            "metrics": lines, "tail": [], "runs": all_counters}
+
+
+def render_validate_job(home, repo, logs):
+    """tools/ci/render_validate.py: representative scenes on every renderer this machine has, one exact frame each,
+    compared image against image (against the software render). Writes side-by-side + difference PNGs into logs."""
+    code, out, secs, timed_out = run([sys.executable, str(repo / "tools" / "ci" / "render_validate.py"),
+                                      "--repo", str(repo), "--logs", str(logs), "--models", str(home / "assets" / "Models")],
+                                     cwd=repo, timeout=3600)
+    (logs / "render-validate.log").write_text(out, encoding="utf-8")
+    failures = [l.strip() for l in out.splitlines() if l.startswith("FAIL ") or "[ERROR]" in l][:60]
+    metrics = [l.rstrip() for l in out.splitlines() if l.startswith(("render-validate", "scene ", "compare ", "PASS ", "FAIL "))][:200]
+    return {"exit": -1 if timed_out else code, "seconds": round(secs, 1), "timed_out": timed_out, "failures": failures,
+            "metrics": metrics, "tail": out.splitlines()[-40:]}
 
 
 def binary_sizes(repo):
@@ -712,6 +785,8 @@ def jobs_for(args, home, repo, zig):
         ("cross", "correctness", [zig, "build", "-Dtarget=x86_64-windows-gnu", "-Doptimize=fast", "--prefix", str(home / "cross-windows")], 3600),
         ("coverage", "coverage", None, 7200),
         ("tas", "usage", None, 3600),
+        ("stress", "perf", None, 1800),
+        ("render-validate", "perf", None, 3600),
     ]
     # The web build always (a wasm-only compile error fails the job); its tests in a browser when one is installed.
     browser = web_available()
@@ -793,6 +868,10 @@ def test_commit(args, home, repo, zig, sha):
             job = coverage_job(home, repo, logs)
         elif name == "tas":
             job = tas_job(home, repo, logs)
+        elif name == "stress":
+            job = stress_job(home, repo, logs)
+        elif name == "render-validate":
+            job = render_validate_job(home, repo, logs)
         elif name == "validate":
             job = validate_job(home, repo, logs, zig)
         elif name == "net":

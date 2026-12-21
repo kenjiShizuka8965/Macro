@@ -101,6 +101,7 @@ public:
     virtual void ResetSimulation(std::uint64_t id) { (void)id; }
     /// Anti-aliasing of the following views (renderers without post AA ignore it).
     virtual void SetAntiAlias(View3D::AntiAlias mode) { (void)mode; }
+    virtual void SetBloom(bool on) { (void)on; }
     /// Volumetric height fog (FogSettings.hpp); renderers without it ignore it.
     virtual void SetFog(const FogSettings& fog) { (void)fog; }
     /// Compute ray-traced shadows / reflections (RayTracingSettings); renderers without it ignore it.

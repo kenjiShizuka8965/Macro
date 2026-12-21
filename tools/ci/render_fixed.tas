@@ -1,0 +1,9 @@
+# render validation: one exact frame per renderer.
+#
+# The TAS mode gives every frame exactly one fixed step (so animation, physics and camera land on the
+# same pose on every backend), and the engine's --screenshot-at writes the frame as PNG and quits.
+# This script waits for the "[Render] Screenshot ... saved" line, then ends the run; if the screenshot
+# never appears (renderer refused, --screenshot-at never fired), the run fails after 600 s - the software
+# backend's heaviest scenes (gallery) can take several seconds per frame, so the wait is long.
++0 wait log "Screenshot" 600s
++0 quit

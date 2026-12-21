@@ -85,6 +85,7 @@ servers and training) · **All** = every one of these where the feature makes se
 | Gaussian splats | ✅ | All | unit | `.spz` |
 | Particles, fluids, XPBD cloth, neural cloth (NeDO), soft bodies | ✅ | All (gfx) | unit | |
 | Anti-aliasing (SMAA), CRT simulation | ✅ | All (gfx) | unit | TAA planned |
+| Bloom (soft-knee bright pass, downsample chain, additive upsample) | ✅ | All (gfx) | unit (TestBloom), TAS | `render.bloom` setting; lab3d gallery key G. GTAO next |
 | Screenshots (F12) | ✅ | All | manual | |
 | Golden-image tests | ❌ | | | Rendering is checked by pixel statistics, not reference images |
 

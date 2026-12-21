@@ -5,6 +5,7 @@
 
 #include "macro/gfx/lib/Math.hpp"
 #include "macro/gfx/effects/Antialias.hpp"
+#include "macro/gfx/effects/Bloom.hpp"
 #include "macro/gfx/sim/Fluid.hpp"
 #include "macro/gfx/effects/Fog.hpp"
 #include "macro/gfx/lib/RayTracing.hpp"
@@ -918,6 +919,9 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         colour = gfx::DrawParticles(f, buffer, pd.settings, colour, depthName, view.projection * view.view, right, up, true);
     }
     // Post anti-aliasing on the lit view (SMAA by default).
+    if (view.bloom) {
+        colour = gfx::Bloom(f, colour, {.name = "3D bloom " + std::to_string(view.target.value)});
+    }
     if (view.antiAlias == View3D::AntiAlias::Smaa) {
         colour = gfx::Smaa(f, colour, {.name = "3D smaa " + std::to_string(view.target.value)});
     } else if (view.antiAlias == View3D::AntiAlias::Fxaa) {

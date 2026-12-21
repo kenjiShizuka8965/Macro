@@ -106,6 +106,8 @@ public:
     virtual float GetMass(BodyId body) const = 0;
     virtual float GetInertia(BodyId body) const = 0;
     virtual void SetAwake(BodyId body, bool awake) = 0;
+    /// How many bodies are awake right now (tests log the sleeping share at the end). Optional for backends.
+    virtual int AwakeBodyCount() const { return 0; }
 
     // forces
     virtual void ApplyForce(BodyId body, Vec2 force, Vec2 worldPoint) = 0;

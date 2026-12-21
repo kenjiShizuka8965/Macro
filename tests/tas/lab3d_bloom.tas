@@ -1,0 +1,8 @@
+# lab3d gallery: G toggles bloom (the render.bloom setting) and logs it; the gfx renderer draws it.
+# ci: lab3d --scene 2 --renderer gfx
+@120 key G tap
++0 wait log "[Lab3D] bloom on" 60
++30 screenshot
++0 key G tap
++0 wait log "[Lab3D] bloom off" 60
++5 quit
