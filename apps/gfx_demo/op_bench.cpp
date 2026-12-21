@@ -224,6 +224,15 @@ std::vector<BenchOp> MakeOps(Data& d) {
                            return StoreAs(k, 0, Dtype::FP8_E4M3, k.ThreadIndex(), ToFloat(k.ThreadIndex()) * 0.001f);
                        });
                    }});
+    ops.push_back({"dtype.store4.fp8e4m3", "GB/s", double(dtElems) / 1e9, "f32 -> e4m3, 4 per thread packed into one word store (no atomics)",
+                   [dtElems](FrameBuilder& f) {
+                       const StorageBuffer bufs[] = {f.Storage("op.dts4.out", dtElems / 4, {}, 1)};
+                       f.Compute("op.dtype.store4.fp8e4m3", 1024, dtElems / 4 / 1024, {}, bufs, [](KernelContext& k) {
+                           const Expr i = IMul(k.ThreadIndex(), Bits(4));
+                           const Expr v = ToFloat(i) * 0.001f;
+                           return StoreAs4(k, 0, Dtype::FP8_E4M3, i, Combine(v, v + 0.25f, v + 0.5f, v + 0.75f));
+                       });
+                   }});
     for (const QuantFormat q : {QuantFormat::Q4_0, QuantFormat::Q8_0, QuantFormat::MXFP4, QuantFormat::Q4_K, QuantFormat::Q6_K}) {
         static std::string names[int(QuantFormat::Count)];
         names[int(q)] = "quant." + std::string(QuantName(q));

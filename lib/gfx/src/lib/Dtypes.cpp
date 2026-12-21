@@ -271,6 +271,16 @@ Expr StoreAs(KernelContext& k, int buffer, Dtype t, Expr index, Expr value) {
     return k.Atomic(AtomicOp::Or, buffer, word, IShl(code, shift));
 }
 
+Expr StoreAs4(KernelContext& k, int buffer, Dtype t, Expr index, Expr value) {
+    const std::uint32_t bits = DtypeBits(t);
+    const Expr c[4] = {EncodeExpr(t, value.x()), EncodeExpr(t, value.y()), EncodeExpr(t, value.z()), EncodeExpr(t, value.w())};
+    if (bits == 32) { return k.Store(buffer, index, Combine(c[0].x(), c[1].x(), c[2].x(), c[3].x())); }
+    if (bits == 8) { return k.StoreWord(buffer, IShr(index, Bits(2)), IOr(IOr(c[0], IShl(c[1], Bits(8))), IOr(IShl(c[2], Bits(16)), IShl(c[3], Bits(24))))); }
+    const Expr word = IShr(index, Bits(1));
+    k.StoreWord(buffer, word, IOr(c[0], IShl(c[1], Bits(16))));
+    return k.StoreWord(buffer, IAdd(word, Bits(1)), IOr(c[2], IShl(c[3], Bits(16))));
+}
+
 // ---------------------------------------------------------------------------------------------- GGUF blocks
 
 namespace {

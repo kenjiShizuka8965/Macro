@@ -2372,7 +2372,7 @@ void TestDtypes() {
             const std::uint64_t version = std::uint64_t(ti) + 1;
             const StorageBuffer bufs[] = {f.Storage("dt.in", std::uint32_t(packed.size()), packed, version), f.Storage("dt.out", codes, {}, version),
                                           f.Storage("dt.probes", nProbes, probeWords, 1), f.Storage("dt.codes", (nProbes * bits + 31) / 32, {}, version),
-                                          f.Storage("dt.back", std::max(nProbes, codes), {}, version)};
+                                          f.Storage("dt.back", std::max(nProbes, codes), {}, version), f.Storage("dt.codes4", (nProbes * bits + 31) / 32, {}, version)};
             f.Compute("dt.decode", 256, (codes + 255) / 256, {}, bufs, [t](KernelContext& k) {
                 const Expr i = k.ThreadIndex();
                 return k.StoreWord(1, i, LoadAs(k, 0, t, i));
@@ -2390,18 +2390,25 @@ void TestDtypes() {
                 const Expr p = k.Pixel();
                 return k.LoadWord(1, ToInt((p.y() - 0.5f) * 256.0f + p.x() - 0.5f));
             });
+            f.Compute("dt.encode4", 256, (nProbes / 4 + 255) / 256, {}, bufs, [t, nProbes](KernelContext& k) { // StoreAs4 into dt.codes4
+                const Expr i = IMul(k.ThreadIndex(), Bits(4));
+                const Expr in = Less(ToFloat(i), Expr(float(nProbes / 4 * 4) - 0.5f));
+                return StoreAs4(k, 5, t, Select(in, i, Bits(0xFFFFFFF0u)), k.Load(2, i));
+            });
             const Image encoded = dumpWords(f, "dt.dumpEncoded", bufs, 3, (nProbes * bits + 31) / 32);
+            const Image encoded4 = dumpWords(f, "dt.dumpEncoded4", bufs, 5, (nProbes * bits + 31) / 32);
             const Image decoded4 = f.Kernel("dt.dumpDecoded4", {}, bufs, {256, (codes + 255) / 256, Format::RGBA32F}, [](KernelContext& k) {
                 const Expr p = k.Pixel();
                 return k.LoadWord(4, ToInt((p.y() - 0.5f) * 256.0f + p.x() - 0.5f));
             });
-            const ReadbackId idDec = f.Readback(decoded), idEnc = f.Readback(encoded), idDec4 = f.Readback(decoded4);
+            const ReadbackId idDec = f.Readback(decoded), idEnc = f.Readback(encoded), idDec4 = f.Readback(decoded4), idEnc4 = f.Readback(encoded4);
             f.Present(decoded);
             r.EndFrame();
             const ImageData* dec = r.Read(idDec);
             const ImageData* enc = r.Read(idEnc);
             const ImageData* dec4 = r.Read(idDec4);
-            if (!dec || !enc || !dec4) { ++bad, firstBad = std::string(DtypeName(t)) + ": no readback"; continue; }
+            const ImageData* enc4 = r.Read(idEnc4);
+            if (!dec || !enc || !dec4 || !enc4) { ++bad, firstBad = std::string(DtypeName(t)) + ": no readback"; continue; }
             for (std::uint32_t c = 0; c < codes; ++c) {
                 const float want = DecodeDtype(t, codeOf[c]), got = dec->rgba[4 * c], got4 = dec4->rgba[4 * c];
                 ++checked;
@@ -2417,9 +2424,10 @@ void TestDtypes() {
                 const std::uint32_t mask = bits == 32 ? 0xFFFFFFFFu : (1u << bits) - 1;
                 const std::uint32_t want = EncodeDtype(t, x) & mask;
                 const std::uint32_t got = bits == 32 ? word(enc, i) : (word(enc, i * bits / 32) >> ((i * bits) % 32)) & mask;
+                const std::uint32_t got4 = i >= nProbes / 4 * 4 ? want : bits == 32 ? word(enc4, i) : (word(enc4, i * bits / 32) >> ((i * bits) % 32)) & mask;
                 ++checked;
-                const bool nanMatch = DtypeIsFloat(t) && std::isnan(DecodeDtype(t, want)) && std::isnan(DecodeDtype(t, got));
-                if (got != want && !nanMatch) {
+                auto nanMatch = [&](std::uint32_t g) { return DtypeIsFloat(t) && std::isnan(DecodeDtype(t, want)) && std::isnan(DecodeDtype(t, g)); };
+                if ((got != want && !nanMatch(got)) || (got4 != want && !nanMatch(got4))) {
                     ++badOf[ti];
                     if (bad++ == 0) { firstBad = fmt("%s encode %g: got %#x want %#x", std::string(DtypeName(t)).c_str(), double(x), got, want); }
                 }

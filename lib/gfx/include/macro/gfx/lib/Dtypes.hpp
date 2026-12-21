@@ -47,6 +47,9 @@ Expr LoadBitsAs(KernelContext& k, int buffer, Dtype t, Expr index);
 /// Writes `value.x` as element `index`. Sub-word types use two atomics (clear the field, then set it), so threads
 /// may write neighbouring elements of one word in any order; whole-word types are plain stores.
 Expr StoreAs(KernelContext& k, int buffer, Dtype t, Expr index, Expr value);
+/// Elements index .. index + 3 (index a multiple of 4) from value.xyzw: whole words, no atomics (one store for 8-bit
+/// types, two for 16-bit, one 4-word store for 32-bit). The fast path for writing typed data.
+Expr StoreAs4(KernelContext& k, int buffer, Dtype t, Expr index, Expr value);
 /// Graph-level conversions (the pieces LoadAs / StoreAs use): bits <-> f32 value.
 Expr DecodeExpr(Dtype t, Expr bits);
 Expr EncodeExpr(Dtype t, Expr value);
