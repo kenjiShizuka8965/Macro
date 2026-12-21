@@ -49,6 +49,22 @@ Expr RoundHalfEven(Expr q) { // q >= 0, < 2^22
     return f + up;
 }
 
+/// f32 -> f16 bits, round to nearest even, on the bits. Not PackHalf2: RADV lowers GLSL packHalf2x16 to a
+/// round-towards-zero instruction (v_cvt_pkrtz), so 1e6 became 65504 instead of inf there (CI, 7900 XTX).
+Expr EncodeHalfExact(Expr x) {
+    const Expr a = IAnd(x, Bits(0x7FFFFFFFu));
+    const Expr sign = IAnd(IShr(x, Bits(16)), Bits(0x8000u));
+    const Expr af = Abs(x);
+    const Expr r = IAdd(IAdd(a, Bits(0xFFFu)), IAnd(IShr(a, Bits(13)), Bits(1)));        // normal: round 13 bits away
+    const Expr normal = IShr(ISub(r, Bits(0x38000000u)), Bits(13));                        // rebias 127 -> 15
+    const Expr finite = Select(Less(af, Expr(6.103515625e-05f)), ToInt(RoundHalfEven(af * 16777216.0f)), // subnormal: units of 2^-24
+                               Select(Less(ToFloat(normal), Expr(31743.5f)), normal, Bits(0x7C00u)));   // overflow -> inf
+    const Expr exponent = ToFloat(IShr(a, Bits(23)));
+    const Expr nan = Less(Expr(0.5f), ToFloat(IAnd(a, Bits(0x7FFFFFu)))) * Less(Expr(254.5f), exponent);
+    const Expr special = Select(nan, Bits(0x7E00u), Bits(0x7C00u));
+    return IOr(sign, Select(Less(Expr(254.5f), exponent), special, finite));
+}
+
 Expr DecodeFp8(const Fp8& p, Expr bits) {
     const Expr s = IAnd(IShr(bits, Bits(7)), Bits(1));
     const Expr e = IAnd(IShr(bits, Bits(std::uint32_t(p.m))), Bits((1u << p.e) - 1));
@@ -209,7 +225,7 @@ Expr EncodeExpr(Dtype t, Expr v) {
         case Dtype::U16: case Dtype::I16: return IAnd(ToInt(v), Bits(0xFFFFu));
         case Dtype::U32: return Select(Less(v, Expr(2147483648.0f)), ToInt(v), IAdd(ToInt(v - 2147483648.0f), Bits(0x80000000u)));
         case Dtype::I32: return ToInt(v);
-        case Dtype::F16: return IAnd(PackHalf2(Combine(v.x(), Expr(0.0f), Expr(0.0f), Expr(0.0f))), Bits(0xFFFFu));
+        case Dtype::F16: return EncodeHalfExact(v);
         case Dtype::BF16: return IShr(IAdd(IAdd(v, Bits(0x7FFFu)), IAnd(IShr(v, Bits(16)), Bits(1))), Bits(16));
         case Dtype::F32: return v;
         default: return EncodeFp8(Fp8Of(t), v);
