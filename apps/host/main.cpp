@@ -112,14 +112,13 @@ int main(int argc, char** argv) {
             config.gameDirectory = Utf8FromPath(resources);
         }
     }
-    const CommandLineResult cli = ParseCommandLine(argc, argv, config);
-    if (cli.action != CommandLineResult::Action::Run) {
-        const std::string program = Utf8FromPath(PathFromUtf8(argv[0]).filename());
-        if (cli.action == CommandLineResult::Action::Error) { std::fprintf(stderr, "%s: %s (see --help)\n", program.c_str(), cli.message.c_str()); }
-        else { std::fputs(CommandLineHelp(program).c_str(), stdout); }
-        return cli.action == CommandLineResult::Action::Error ? 2 : 0;
-    }
-    if (!cli.message.empty()) { std::fprintf(stderr, "warning: %s\n", cli.message.c_str()); }
+    const std::string program = Utf8FromPath(PathFromUtf8(argv[0]).filename());
+    CommandLine cli(program, "Runs a MacroEngine game: the game library next to this program (or --game NAME), its assets/ beside it.");
+    cli.Example("", "play the game this program was built for")
+        .Example("--game my_game --dir path/to/build", "run another game library from its build folder (hot-reloads when it changes)")
+        .Example("--list-settings", "see every setting, then e.g. --set audio.music=50 for one run")
+        .Example("--headless --frames 600 --bench out.json", "10 s without a window, frame-time report at the end");
+    if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
 #ifdef MACRO_DEFAULT_GAME
     if (config.gameModule.empty()) { config.gameModule = MACRO_DEFAULT_GAME; } // set by the game's build (host_name/default_game)
 #endif

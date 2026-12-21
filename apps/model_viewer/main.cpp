@@ -5,6 +5,7 @@
 // M steps through the morph targets (blendshapes): each at weight 1 in turn, name logged; --morph NAME=W sets one
 // (repeatable; e.g. --morph Blink=1). --no-shadows starts with shadows off. --vr: in a headset through OpenXR (Vulkan with --renderer gfx; or OpenGL on Windows with --renderer gl); --vr-sim: the
 // desktop VR simulator (the window mirrors the left eye).
+#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <optional>
@@ -593,32 +594,32 @@ int main(int argc, char** argv) {
     bool animDemo = false;
     std::vector<std::pair<std::string, float>> morphs;
     float yaw = 0.6f, pitch = 0.35f;
-    std::vector<char*> rest{argv[0]};
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view a = argv[i];
-        if (a == "--animation" && i + 1 < argc) { animation = std::atoi(argv[++i]); }
-        else if (a == "--no-shadows") { shadows = false; }
-        else if (a == "--fog") { g_startFog = true; }
-        else if (a == "--vr") { vr = 1; }
-        else if (a == "--vr-sim") { vr = 2; }
-        else if (a == "--anim") { animDemo = true; }
-        else if (a == "--morph" && i + 1 < argc) { // NAME=WEIGHT
-            const std::string_view m = argv[++i];
+    bool noShadows = false;
+    CommandLine cli("model_viewer", "Shows a glTF / glb model (PBR, skinning, morph targets, animations; .vrm.glb avatars too).");
+    cli.Positional("MODEL.glb|.gltf", "the model to show", file, true)
+        .Option("--animation", "N", "the animation to play (0 = the first)", animation, 0, 1000)
+        .Flag("--anim", "the animation-graph demo (blend trees, layers) on the model's clips", animDemo)
+        .Option("--morph", "NAME=WEIGHT", "set a morph target (blendshape) weight; repeatable", [&](std::string_view m) {
             const auto eq = m.find('=');
-            morphs.emplace_back(std::string(m.substr(0, eq)), eq == std::string_view::npos ? 1.0f : float(std::atof(std::string(m.substr(eq + 1)).c_str())));
-        }
-        else if (a == "--yaw" && i + 1 < argc) { yaw = float(std::atof(argv[++i])); } // starting orbit, radians
-        else if (a == "--pitch" && i + 1 < argc) { pitch = float(std::atof(argv[++i])); }
-        else if (!a.starts_with("-") && file.empty()) { file = argv[i]; }
-        else { rest.push_back(argv[i]); }
-    }
-    const CommandLineResult cli = ParseCommandLine(static_cast<int>(rest.size()), rest.data(), config);
-    if (cli.action != CommandLineResult::Action::Run || file.empty()) {
-        if (cli.action == CommandLineResult::Action::Error) { std::fprintf(stderr, "model_viewer: %s\n", cli.message.c_str()); return 2; }
-        std::fputs("model_viewer MODEL.glb|.gltf [--animation N] [engine options]\n\n", stdout);
-        std::fputs(CommandLineHelp("model_viewer").c_str(), stdout);
-        return file.empty() ? 2 : 0;
-    }
+            float w = 1.0f;
+            if (eq != std::string_view::npos) {
+                const std::string_view t = m.substr(eq + 1);
+                if (std::from_chars(t.data(), t.data() + t.size(), w).ec != std::errc()) { return false; }
+            }
+            morphs.emplace_back(std::string(m.substr(0, eq)), w);
+            return true;
+        })
+        .Flag("--no-shadows", "draw without the shadow map", noShadows)
+        .Flag("--fog", "start with volumetric fog on", g_startFog)
+        .Option("--yaw", "RAD", "starting orbit angle around the model (radians)", yaw, -100.0f, 100.0f)
+        .Option("--pitch", "RAD", "starting orbit height (radians)", pitch, -1.5f, 1.5f)
+        .Flag("--vr", "view it in a headset (OpenXR)", [&] { vr = 1; })
+        .Flag("--vr-sim", "the VR desktop simulator", [&] { vr = 2; })
+        .Example("DamagedHelmet.glb", "a model, orbiting")
+        .Example("Fox.glb --animation 2", "play its third animation")
+        .Example("Avatar.vrm.glb --morph Blink=1 --renderer gfx", "a blendshape set, drawn with gfx (Vulkan / Metal)");
+    if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
+    shadows = !noShadows;
     Engine engine(config);
     engine.AddModule(std::make_unique<PlatformModule>(CreateDefaultWindow()));
     engine.AddModule(std::make_unique<InputModule>(CreateDefaultGamepadBackend()));

@@ -1,0 +1,8 @@
+# The guide's example game (examples/stars) runs in the host: it loads, takes the Move action, and a round ends
+# after three missed stars (logged).
+# ci: macro_host --game stars --seed 7
+@0 wait log "[Stars] ready" 30s
++10 key D down                     # the paddle runs right (the Move action, keys A / D)
++60 key D up
++0 wait log "[Stars] round over" 30s
++5 quit

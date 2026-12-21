@@ -98,6 +98,7 @@ struct EngineConfig {
     std::string tasScript;
     /// Settings given on the command line (key, value text): win over config://settings.txt for this run, not saved.
     std::vector<std::pair<std::string, std::string>> settingOverrides;
+    bool listSettings = false; ///< --list-settings: print every setting (key, values, current, help) and quit
     /// Execute GPU command lists on a dedicated render thread that owns the graphics context, so
     /// frame N is drawn while frame N+1 is simulated. Off by default (latency first, user 14 Dec): the pipelining
     /// adds a whole frame between input and screen - measured input -> present 17.6 ms with it vs 8.0 ms without

@@ -11,7 +11,7 @@
 namespace macro {
 
 struct CommandLineResult {
-    enum class Action { Run, ShowHelp, Error } action = Action::Run;
+    enum class Action { Run, ShowHelp, ShowFullHelp, Error } action = Action::Run; ///< ShowFullHelp: --help-all
     std::string message; ///< the error (Action::Error); warnings for ignored options otherwise
 };
 
@@ -20,8 +20,10 @@ struct CommandLineResult {
 /// -1..64, rate 10..1000 Hz, time scale 0..16).
 CommandLineResult ParseCommandLine(int argc, const char* const* argv, EngineConfig& config);
 
-/// The option list, for --help. `program` is the executable name shown in the usage line.
+/// Every engine option, for --help-all. `program` is the executable name shown in the usage line.
 std::string CommandLineHelp(std::string_view program);
+/// The engine options most runs need (window, renderer, settings, logging), for --help.
+std::string CommandLineCommonHelp();
 
 /// An app's own options on top of the engine's, declared like argparse: Parse takes them out of argv (as
 /// "--name value" or "--name=value"), hands the rest to ParseCommandLine and builds one --help text.
@@ -46,10 +48,12 @@ public:
     CommandLine& Choice(std::string name, std::vector<std::string> choices, std::string help, int& out);
     /// A bare argument (the first one not starting with '-'); `required`: missing -> an error.
     CommandLine& Positional(std::string metavar, std::string help, std::string& out, bool required = false);
+    /// A usage example for --help: the arguments after the program name, and what they do.
+    CommandLine& Example(std::string arguments, std::string what);
 
     CommandLineResult Parse(int argc, const char* const* argv, EngineConfig& config) const;
-    /// The app's options, then the engine's.
-    std::string Help() const;
+    /// The app's options and examples, then the common engine options (`full`: every engine option).
+    std::string Help(bool full = false) const;
     /// Parse, then: --help prints Help() (exit 0); an error goes to stderr (exit 2); warnings (unknown options) go
     /// to stderr and the program runs (nullopt).
     std::optional<int> Run(int argc, const char* const* argv, EngineConfig& config) const;
@@ -58,6 +62,7 @@ private:
     struct Entry { std::string name, metavar, help; Apply apply; bool flag = false, positional = false, required = false; };
     std::string m_program, m_summary;
     std::vector<Entry> m_entries;
+    std::vector<std::pair<std::string, std::string>> m_examples;
 };
 
 } // namespace macro

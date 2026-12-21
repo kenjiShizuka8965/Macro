@@ -35,6 +35,9 @@ tests/     unit tests, module integration tests, TAS scripts (tests/tas), fuzzer
 paths, so cross-module coupling does not compile. Modules talk to each other only through events, components and
 interfaces in the service registry.
 
+**New here?** Start with the guide in [`docs/guide/`](docs/guide/README.md): build the engine, run the example game
+(`zig build stars`), then read it line by line and make your own.
+
 ## Build
 
 Requires Zig 0.17. On Linux, the window code needs the X11 development headers at build time (the libraries
@@ -49,7 +52,8 @@ zig build -Doptimize=ReleaseFast            # libraries, macro_host, macro_sim, 
 zig build test                              # unit + integration tests + a short fixed-seed fuzz round
 zig build core-test | module-test | gfx-test   # one suite (fast)
 zig build tas                               # the scripted app tests (tests/tas/*.tas; needs a display or xvfb-run)
-zig-out/bin/macro_host --help               # --renderer gl|gfx|software, --size WxH, --threads N, ...
+zig build stars                             # the example game (examples/stars)
+zig-out/bin/macro_host --help               # options and examples; --help-all for all; --list-settings
 zig build -Dtarget=x86_64-windows-gnu       # Windows from any OS
 zig build -Dtarget=wasm32-wasi              # engine libraries for the Web (a game links apps/web)
 ```
@@ -80,9 +84,9 @@ The first `zig build` downloads that engine commit and checks it by hash. In `bu
 ```zig
 const engine = b.dependency("macro_engine", .{
     .target = target, .optimize = optimize,
-    .host_name = @as([]const u8, "MyGame"), .default_game = @as([]const u8, "my_game"),
-    .host_modules = @as([]const u8, "input,audio,render"),   // a 2D game without physics or networking
-    .graphics = @as([]const u8, "vulkan,opengl"),            // optional: the target's default otherwise
+    .host_name = "MyGame", .default_game = "my_game",
+    .host_modules = "input,audio,render",   // a 2D game without physics or networking
+    .graphics = "vulkan,opengl",            // optional: the target's default otherwise
 });
 // the game library links macro_core (+ macro_gfx for materials) and sees the modules' interfaces only
 game.root_module.linkLibrary(engine.artifact("macro_core"));
@@ -97,7 +101,8 @@ instead of the pinned commit. `zig build --watch` hot-reloads the game library w
 
 ## Documentation
 
-`docs/` holds the feature list (`Features.md`), testing notes (`docs/testing/`), research and generated UML.
+[`docs/guide/`](docs/guide/README.md) is the place to start: getting started, your first game, how the engine
+fits together, recipes, the command line, and setting up your own game repository. `docs/` also holds the feature list (`Features.md`), testing notes (`docs/testing/`), research and generated UML.
 The design document is built from the code with:
 
 ```

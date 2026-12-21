@@ -317,12 +317,12 @@ int main(int argc, char** argv) {
     argc = utf8Args.Count(), argv = utf8Args.Argv();
     EngineConfig config;
     config.appName = "Audio lab";
-    const CommandLineResult cli = ParseCommandLine(argc, argv, config);
-    if (cli.action != CommandLineResult::Action::Run) {
-        if (cli.action == CommandLineResult::Action::Error) { std::fprintf(stderr, "audio_lab: %s\n", cli.message.c_str()); return 2; }
-        std::fputs(CommandLineHelp("audio_lab").c_str(), stdout);
-        return 0;
-    }
+    CommandLine cli("audio_lab", "Listen to the spatial audio and DSP: a humming source circles you; keys switch features on and off.\n"
+                                 "Headphones recommended. Keys: 1 orbit, B binaural/stereo, W wall, R reverb, G ray-traced room, F fly-by,\n"
+                                 "M music, C compressor, V microphone, T talk, D / O next input / output device, Space a blip.");
+    cli.Example("", "start listening (the window shows a top-down map)")
+        .Example("--list-settings", "the audio settings (volumes, devices) you can --set");
+    if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
     Engine engine(config);
     engine.AddModule(std::make_unique<PlatformModule>(CreateDefaultWindow()));
     engine.AddModule(std::make_unique<InputModule>(CreateDefaultGamepadBackend()));

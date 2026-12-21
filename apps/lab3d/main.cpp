@@ -602,25 +602,19 @@ int main(int argc, char** argv) {
     argc = utf8Args.Count(), argv = utf8Args.Argv();
     EngineConfig config;
     config.appName = "Lab3D";
-    int scene = 1;
+    int scene = 0, cloth = -1;
     std::string character;
-    std::vector<char*> rest{argv[0]};
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view a = argv[i];
-        if (a == "--scene" && i + 1 < argc) {
-            const std::string_view s = argv[++i];
-            scene = s == "gallery" || s == "2" ? 2 : s == "audio" || s == "3" ? 3 : 1;
-        } else if (a == "--character" && i + 1 < argc) { character = argv[++i]; }
-        else if (a == "--cloth" && i + 1 < argc) { const std::string_view c = argv[++i]; g_startCloth = c == "xpbd" ? 1 : c == "nedo" ? 2 : 3; }
-        else { rest.push_back(argv[i]); }
-    }
-    const CommandLineResult cli = ParseCommandLine(int(rest.size()), rest.data(), config);
-    if (cli.action != CommandLineResult::Action::Run) {
-        if (cli.action == CommandLineResult::Action::Error) { std::fprintf(stderr, "lab3d: %s\n", cli.message.c_str()); return 2; }
-        std::fputs("lab3d [--scene physics|gallery|audio] [--character FILE.glb] [engine options]\n\n", stdout);
-        std::fputs(CommandLineHelp("lab3d").c_str(), stdout);
-        return 0;
-    }
+    CommandLine cli("lab3d", "3D test scenes: physics (Box3D), a lit gallery (PBR, shadows, ray-traced reflections, cloth) and spatial audio.\n"
+                             "In the window: F1 / F2 / F3 switch scenes; the keys of each scene are listed on screen.");
+    cli.Choice("--scene", {"physics", "gallery", "audio"}, "the scene to start in (default physics; F1-F3 at run time)", scene)
+        .Option("--character", "FILE.glb", "a skinned glTF character to drop into the scene", character)
+        .Choice("--cloth", {"xpbd", "nedo", "both"}, "start the gallery's cloth on: xpbd (solver), nedo (neural), both (default: off; key B)", cloth)
+        .Example("--scene gallery", "the PBR gallery")
+        .Example("--scene gallery --character model.glb --renderer gfx", "a character in the gallery on Vulkan / Metal")
+        .Example("--scene physics --frames 600 --bench physics.json --no-vsync", "a 600-frame physics benchmark");
+    if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
+    ++scene;                                         // (the scenes are numbered 1-3)
+    if (cloth >= 0) { g_startCloth = cloth + 1; } // bits: 1 xpbd, 2 nedo
     Engine engine(config);
     engine.AddModule(std::make_unique<PlatformModule>(CreateDefaultWindow()));
     engine.AddModule(std::make_unique<InputModule>(CreateDefaultGamepadBackend()));

@@ -674,6 +674,11 @@ static void EmscriptenFrame(void* engine) {
 #endif
 
 void Engine::Run() {
+    if (m_config.listSettings) { // --list-settings: every module has defined its settings by now
+        std::fputs(m_settings.Listing().c_str(), stdout);
+        std::fflush(stdout);
+        return;
+    }
     m_logger.Info("Engine", "Main loop starting ({} Hz fixed step, {} worker thread(s), SIMD {})", m_config.fixedHz, m_jobs->WorkerCount(), SimdName(ChosenSimd()));
     m_lastTime = NowSeconds();
 #if defined(__EMSCRIPTEN__)

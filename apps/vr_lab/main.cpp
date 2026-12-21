@@ -947,7 +947,10 @@ int main(int argc, char** argv) {
         .Option("--vr-scale", "F", "eye resolution x the runtime's recommendation, 0.25..2 (default: capped at 2048 px)", g_eyeScale, 0.25f, 2.0f)
         .Option("--avatar", "FILE", "a humanoid glTF / glb to drive with body IK (menu: Avatar)", g_avatar)
         .Option("--hand-pitch", "DEG", "tip the avatar's hands from a handshake grip by DEG (-90..45, default -40; menu: Hand angle)", g_handPitch, -90.0f, 45.0f)
-        .Option("--aim-pitch", "DEG", "tilt the controller aim ray down by DEG (-30..30; for aim poses that point high)", g_aimPitch, -30.0f, 30.0f);
+        .Option("--aim-pitch", "DEG", "tilt the controller aim ray down by DEG (-30..30
+        .Example("--vr-sim", "the stations on the desktop: drag to look, arrows walk")
+        .Example("--vr --renderer gfx", "in a headset over OpenXR with the gfx renderer (foveated rendering)")
+        .Example("--vr --avatar Avatar.vrm.glb --hand-pitch -30", "with a body driven by the headset and controllers"); for aim poses that point high)", g_aimPitch, -30.0f, 30.0f);
     if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
     g_rayTracing = config.renderer != "gl" && config.renderer != "software";
     g_glRenderer = config.renderer == "gl";

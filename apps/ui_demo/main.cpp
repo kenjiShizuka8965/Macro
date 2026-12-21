@@ -162,20 +162,12 @@ int main(int argc, char** argv) {
     EngineConfig config;
     config.appName = "UI demo";
     std::string page;
-    std::vector<char*> rest{argv[0]};
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view a = argv[i];
-        if (a == "--page" && i + 1 < argc) { page = argv[++i]; }
-        else if (a.starts_with("--page=")) { page = std::string(a.substr(7)); }
-        else { rest.push_back(argv[i]); }
-    }
-    const CommandLineResult cli = ParseCommandLine(static_cast<int>(rest.size()), rest.data(), config);
-    if (cli.action != CommandLineResult::Action::Run) {
-        if (cli.action == CommandLineResult::Action::Error) { std::fprintf(stderr, "ui_demo: %s\n", cli.message.c_str()); return 2; }
-        std::fputs("ui_demo [--page FILE.html] [engine options]\n\n", stdout);
-        std::fputs(CommandLineHelp("ui_demo").c_str(), stdout);
-        return 0;
-    }
+    CommandLine cli("ui_demo", "The UI module's demo and test page: HTML / CSS screens, focus, text fields, settings and key bindings.");
+    cli.Option("--page", "FILE.html", "show this page instead of the built-in demo (tests/ui/*.html)", page)
+        .Example("", "the demo page: Tab moves focus, Enter activates")
+        .Example("--page tests/ui/coverage/interaction.html", "one of the CSS / interaction test pages")
+        .Example("--terminal", "the same UI drawn in this terminal (software renderer)");
+    if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
     Engine engine(config);
     std::unique_ptr<IWindow> window = config.terminal.empty() ? CreateDefaultWindow() : CreateTerminalWindow(config.terminal);
     if (!window) { std::fprintf(stderr, "ui_demo: --terminal needs a terminal\n"); return 1; }

@@ -840,6 +840,12 @@ void TestDynamicChoices() {
     s.SetChoices("audio.microphone", {"System default"});                         // unplugged
     CHECK(s.GetChoice("audio.microphone") == "System default" && s.Save().find("audio.microphone = Built-in") != std::string::npos);
     CHECK(s.Reset("audio.microphone") && s.Save().find("audio.microphone") == std::string::npos);
+    // --list-settings: by category, the key, the values --set takes, the current value
+    s.Define({.key = "game.speed", .label = "Speed", .category = "Game", .help = "How fast", .kind = SettingKind::Number, .defaultValue = 5, .min = 1, .max = 9, .unit = "m/s"});
+    s.Override("game.speed", "7");
+    const std::string list = s.Listing();
+    CHECK(list.find("Game\n") != std::string::npos && list.find("game.speed") != std::string::npos && list.find("7 m/s (--set)") != std::string::npos);
+    CHECK(list.find("1..9 m/s  - How fast") != std::string::npos && list.find("System default") != std::string::npos);
 }
 
 /// A 1.75 m test humanoid (Mixamo-style names) as a glTF model.

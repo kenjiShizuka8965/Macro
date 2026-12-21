@@ -1,3 +1,4 @@
+#include "macro/core/GraphicsBackends.hpp"
 #include "macro/runtime/CommandLine.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -26,7 +27,7 @@ constexpr std::string_view kOptions[] = {
     "--help", "--size", "--width", "--height", "--fullscreen", "--windowed", "--renderer", "--vsync", "--no-vsync", "--terminal",
     "--profile", "--max-fps", "--threads", "--threads-for", "--calibrate-threads", "--physics-threads", "--single-threaded",
     "--render-thread", "--no-render-thread", "--hz", "--time-scale", "--seed", "--game", "--dir", "--frames", "--bench", "--headless",
-    "--no-hot-reload", "--portable", "--verbose", "--quiet", "--log-level", "--set", "--record", "--replay", "--tas", "--server", "--connect"};
+    "--no-hot-reload", "--portable", "--verbose", "--quiet", "--log-level", "--set", "--list-settings", "--help-all", "--record", "--replay", "--tas", "--server", "--connect"};
 
 std::size_t EditDistance(std::string_view a, std::string_view b) {
     std::vector<std::size_t> row(b.size() + 1);
@@ -93,6 +94,12 @@ CommandLineResult ParseCommandLine(int argc, const char* const* argv, EngineConf
         if (arg == "-h" || arg == "--help") {
             result.action = CommandLineResult::Action::ShowHelp;
             return result;
+        } else if (arg == "--help-all") {
+            result.action = CommandLineResult::Action::ShowFullHelp;
+            return result;
+        } else if (arg == "--list-settings") {
+            config.listSettings = true;
+            if (config.logLevel < 0) { config.logLevel = 0; } // just the table (warnings still show)
         } else if (arg == "--size") { // WIDTHxHEIGHT
             if (!take()) { return fail("--size needs a value such as 1600x900"); }
             const auto x_ = value.find_first_of("xX");
@@ -227,6 +234,31 @@ CommandLineResult ParseCommandLine(int argc, const char* const* argv, EngineConf
     return result;
 }
 
+/// The --renderer line: only the renderers this build has (build.zig -Dgraphics).
+std::string RendererHelp() {
+    std::string gpu;
+    if (MACRO_GRAPHICS_VULKAN) { gpu += "Vulkan"; }
+    if (MACRO_GRAPHICS_METAL) { gpu += gpu.empty() ? "Metal" : " / Metal"; }
+    if (MACRO_GRAPHICS_WEBGPU) { gpu += gpu.empty() ? "WebGPU" : " / WebGPU"; }
+    std::string out = MACRO_GRAPHICS_OPENGL ? Format("  --renderer R          gl = OpenGL{}, gfx = gfx on {}{},\n", std::string_view(kDefaultRenderer) == "gl" ? " (default)" : "",
+                                                     gpu.empty() ? "the GPU" : gpu, " (falls back to gl)")
+                                            : Format("  --renderer R          gfx = gfx on {} (default),\n", gpu.empty() ? "the GPU" : gpu);
+    return out + "                        software = gfx on the CPU, no GPU API needed\n";
+}
+
+std::string CommandLineCommonHelp() {
+    return "  --size WxH            window size in pixels (default: 1280x720 scaled to the monitor)\n"
+           "  --fullscreen          start fullscreen (F11 toggles at run time)\n"
+           "  --no-vsync            don't wait for the display (measure the real frame rate)\n"
+           + RendererHelp() +
+           "  --set KEY=VALUE       change a setting for this run, e.g. --set audio.music=50\n"
+           "  --list-settings       print every setting with its values and quit\n"
+           "  --portable            keep saves / settings next to the program (user/)\n"
+           "  -v, --verbose         more log output (-v -v: trace); -q: warnings only\n"
+           "  -h, --help            this text; --help-all: every engine option (threads, simulation,\n"
+           "                        networking, replays, TAS scripts, diagnostics)\n";
+}
+
 std::string CommandLineHelp(std::string_view program) {
     return Format("usage: {} [options]\n"
                   "\n"
@@ -237,8 +269,7 @@ std::string CommandLineHelp(std::string_view program) {
                   "  --max-fps N           frame limiter, 0 = unlimited (default)\n"
                   "  --profile             show the frame-time overlay (Ctrl+Shift+O toggles, Ctrl+Shift+L saves a recording)\n"
                   "  --terminal [MODE]     draw in this terminal (software renderer): auto (default), kitty, text, ascii\n"
-                  "  --renderer R          gl = OpenGL (default), gfx = gfx on Vulkan (falls back to gl),\n"
-                  "                        software = gfx on the CPU, no GPU API needed\n"
+                  "{}"
                   "Threads\n"
                   "  --threads N           threads in the job pool, main thread included: 1 = single-threaded,\n"
                   "                        -1 = every core (default). Each part uses only what pays off (below)\n"
@@ -267,6 +298,7 @@ std::string CommandLineHelp(std::string_view program) {
                   "  --portable            keep saves/settings in <dir>/user instead of the OS user folders\n"
                   "  --set KEY=VALUE       change an engine setting for this run (not saved), e.g. audio.music=50;\n"
                   "                        saved settings live in config://settings.txt\n"
+                  "  --list-settings       print every setting (key, values, current value, help) and quit\n"
                   "  --record FILE         record frame times + input of this run (a replay)\n"
                   "  --replay FILE         play a recording back exactly; reports desyncs, quits at the end\n"
                   "Diagnostics\n"
@@ -274,9 +306,9 @@ std::string CommandLineHelp(std::string_view program) {
                   "  -q, --quiet           warnings and errors only\n"
                   "  --log-level N         0 = warnings/errors, 1 = info (default), 2 = debug, 3 = trace\n"
                   "                        (MACRO_DEBUG=3 also prints renderer plans, 4 the generated shader code)\n"
-                  "  -h, --help            show this text\n"
+                  "  -h, --help            the common options; --help-all: this full list\n"
                   "Options take their value as '--opt value' or '--opt=value'.\n",
-                  program);
+                  program, RendererHelp());
 }
 
 // ------------------------------------------------------------------------------------------------- CommandLine
@@ -318,11 +350,18 @@ CommandLine& CommandLine::Choice(std::string name, std::vector<std::string> choi
     for (const std::string& c : choices) { metavar += (metavar.empty() ? "" : "|") + c; }
     return Option(std::move(name), std::move(metavar), std::move(help), [&out, choices = std::move(choices)](std::string_view v) {
         for (std::size_t i = 0; i < choices.size(); ++i) { if (choices[i] == v) { out = static_cast<int>(i); return true; } }
+        long long n = 0; // or its number, from 1
+        if (ParseInt(v, 1, static_cast<long long>(choices.size()), n)) { out = static_cast<int>(n - 1); return true; }
         return false;
     });
 }
 CommandLine& CommandLine::Positional(std::string metavar, std::string help, std::string& out, bool required) {
     m_entries.push_back({{}, std::move(metavar), std::move(help), [&out](std::string_view v) { out = std::string(v); return true; }, false, true, required});
+    return *this;
+}
+
+CommandLine& CommandLine::Example(std::string arguments, std::string what) {
+    m_examples.emplace_back(std::move(arguments), std::move(what));
     return *this;
 }
 
@@ -347,7 +386,7 @@ CommandLineResult CommandLine::Parse(int argc, const char* const* argv, EngineCo
             if (joined) { value = arg.substr(en.name.size() + 1); }
             else if (i + 1 < argc) { value = argv[++i]; }
             else { return fail(Format("{} needs a value ({})", en.name, en.metavar)); }
-            if (!en.apply(value)) { return fail(Format("{}: bad value '{}' ({})", en.name, value, en.help)); }
+            if (!en.apply(value)) { return fail(Format("{} {}: '{}' isn't valid ({})", en.name, en.metavar, value, en.help)); }
         }
         if (!used) { rest.push_back(argv[i]); }
     }
@@ -359,18 +398,23 @@ CommandLineResult CommandLine::Parse(int argc, const char* const* argv, EngineCo
     return r;
 }
 
-std::string CommandLine::Help() const {
+std::string CommandLine::Help(bool full) const {
+    auto row = [](std::string left, const std::string& help) {
+        return "  " + left + (left.size() < 22 ? std::string(22 - left.size(), ' ') : "\n" + std::string(24, ' ')) + help + "\n";
+    };
     std::string usage = "usage: " + m_program + " [options]";
     for (const Entry& e : m_entries) { if (e.positional) { usage += e.required ? " " + e.metavar : " [" + e.metavar + "]"; } }
     std::string out = usage + "\n";
     if (!m_summary.empty()) { out += "\n" + m_summary + "\n"; }
     if (!m_entries.empty()) {
-        out += "\n" + m_program + " options\n";
-        for (const Entry& e : m_entries) {
-            std::string left = e.positional ? e.metavar : e.flag ? e.name : e.name + " " + e.metavar;
-            out += "  " + left + (left.size() < 22 ? std::string(22 - left.size(), ' ') : "\n" + std::string(24, ' ')) + e.help + "\n";
-        }
+        out += "\nOptions\n";
+        for (const Entry& e : m_entries) { out += row(e.positional ? e.metavar : e.flag ? e.name : e.name + " " + e.metavar, e.help); }
     }
+    if (!m_examples.empty()) {
+        out += "\nExamples\n";
+        for (const auto& [args, what] : m_examples) { out += "  " + m_program + (args.empty() ? "" : " " + args) + "\n      " + what + "\n"; }
+    }
+    if (!full) { return out + "\nEngine options (common)\n" + CommandLineCommonHelp(); }
     std::string engine = CommandLineHelp(m_program);
     if (const std::size_t nl = engine.find('\n'); engine.starts_with("usage:") && nl != std::string::npos) { engine = engine.substr(nl + 1); } // one usage line
     return out + "\nEngine options" + engine;
@@ -378,7 +422,10 @@ std::string CommandLine::Help() const {
 
 std::optional<int> CommandLine::Run(int argc, const char* const* argv, EngineConfig& config) const {
     const CommandLineResult r = Parse(argc, argv, config);
-    if (r.action == CommandLineResult::Action::ShowHelp) { std::fputs(Help().c_str(), stdout); return 0; }
+    if (r.action == CommandLineResult::Action::ShowHelp || r.action == CommandLineResult::Action::ShowFullHelp) {
+        std::fputs(Help(r.action == CommandLineResult::Action::ShowFullHelp).c_str(), stdout);
+        return 0;
+    }
     if (r.action == CommandLineResult::Action::Error) { std::fprintf(stderr, "%s: %s\n", m_program.c_str(), r.message.c_str()); return 2; }
     if (!r.message.empty()) { std::fprintf(stderr, "%s: %s\n", m_program.c_str(), r.message.c_str()); }
     return std::nullopt;

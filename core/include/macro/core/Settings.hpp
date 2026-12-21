@@ -80,6 +80,9 @@ public:
     bool RestartPending() const noexcept;
     /// "Off"/"On", "75 %", "Vulkan": the value as a menu shows it.
     std::string Describe(std::string_view key) const;
+    /// Every setting as a table for people (--list-settings): by category, the key, what --set takes, the current
+    /// value (marked when --set overrides it or it needs a restart) and the help line.
+    std::string Listing() const;
 
     void Load(std::string_view text);
     std::string Save() const;

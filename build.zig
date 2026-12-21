@@ -415,6 +415,25 @@ pub fn build(b: *std.Build) void {
     if (ctx.target.result.os.tag == .windows) host.subsystem = .console;
     b.installArtifact(host);
 
+    // ---------------------------------------------------------------- examples/stars (the guide's example game)
+    // A game library like any game's: links macro_core only and reaches the modules through their interfaces.
+    // `zig build stars` runs it in the host; the hot reload picks up a rebuilt library while it runs.
+    {
+        const stars = b.addLibrary(.{ .name = "stars", .linkage = .dynamic, .root_module = newModule(ctx) });
+        stars.root_module.addCSourceFiles(.{ .root = b.path("examples/stars"), .files = &.{"stars.cpp"}, .flags = &cpp_flags });
+        stars.root_module.addIncludePath(b.path("core/include"));
+        stars.root_module.linkLibrary(core);
+        const install_stars = b.addInstallArtifact(stars, .{ .dest_dir = .{ .override = .bin } });
+        b.getInstallStep().dependOn(&install_stars.step);
+        const run_stars = b.addRunArtifact(host);
+        run_stars.addArgs(&.{ "--game", "stars", "--dir", "." });
+        run_stars.setCwd(b.path("zig-out/bin")); // (the default install prefix)
+        run_stars.addPassthruArgs();
+        run_stars.step.dependOn(&install_stars.step);
+        run_stars.step.dependOn(b.getInstallStep());
+        b.step("stars", "Run the example game (examples/stars; extra options after --)").dependOn(&run_stars.step);
+    }
+
     // ---------------------------------------------------------------- headless simulation library (RL / tests)
     const sim = b.addLibrary(.{ .name = "macro_sim", .linkage = .dynamic, .root_module = newModule(ctx) });
     sim.root_module.addCSourceFiles(.{ .root = b.path("apps/sim"), .files = &.{"macro_sim.cpp"}, .flags = &cpp_flags });

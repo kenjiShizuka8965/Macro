@@ -221,6 +221,35 @@ std::string Settings::Describe(std::string_view key) const {
     return {};
 }
 
+std::string Settings::Listing() const {
+    std::vector<const SettingInfo*> all = All();
+    std::stable_sort(all.begin(), all.end(), [](const SettingInfo* a, const SettingInfo* b) { return a->category < b->category; });
+    std::string out, category = "\x01";
+    for (const SettingInfo* info : all) {
+        if (info->category != category) {
+            category = info->category;
+            out += (out.empty() ? "" : "\n") + (category.empty() ? std::string("Other") : category) + "\n";
+        }
+        std::string values; // what --set KEY=... takes
+        switch (info->kind) {
+            case SettingKind::Toggle: values = "on|off"; break;
+            case SettingKind::Choice:
+                for (const std::string& c : info->choices) { values += (values.empty() ? "" : "|") + c; }
+                if (values.size() > 90 && info->choices.size() > 2) { // device lists: the first two and a count
+                    values = info->choices[0] + "|" + info->choices[1] + "|... (" + std::to_string(info->choices.size()) + " choices, see the settings menu)";
+                }
+                break;
+            case SettingKind::Number: values = Number(info->min) + ".." + Number(info->max) + (info->unit.empty() ? "" : " " + info->unit); break;
+        }
+        std::string line = "  " + info->key;
+        line += std::string(line.size() < 36 ? 36 - line.size() : 1, ' ') + Describe(info->key);
+        if (IsOverridden(info->key)) { line += " (--set)"; }
+        out += line + "\n      " + values + (info->apply == SettingApply::Restart ? "  (needs a restart)" : "") + (info->help.empty() ? "" : "  - " + info->help) + "\n";
+    }
+    if (!out.empty()) { out += "\nChange one for a run: --set KEY=VALUE (e.g. --set audio.music=50). Saved choices live in config://settings.txt.\n"; }
+    return out;
+}
+
 void Settings::Load(std::string_view text) {
     std::size_t pos = 0;
     while (pos < text.size()) {
