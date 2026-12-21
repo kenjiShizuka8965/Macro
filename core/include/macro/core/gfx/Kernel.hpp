@@ -73,6 +73,9 @@ enum class Op : std::uint8_t {
     /// acceleration structure's 64-bit address as bits, a.xyz = origin, b.xyz = direction, value.x = tMax, value.y =
     /// tMin, dx = 1: any hit (stop at the first). Value: (t or tMax, primitive index or -1, barycentric u, v).
     RayQuery,
+    /// a * b + c per component. Not made by KernelContext: the software backend fuses a Mul into its single Add user
+    /// (half the register traffic of the two instructions); other backends' compilers fuse on their own.
+    Fma,
     Count
 };
 

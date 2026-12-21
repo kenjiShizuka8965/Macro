@@ -11,7 +11,7 @@ constexpr const char* kOpNames[] = {"const", "uniform", "pixel", "sample", "samp
                                     "less", "select", "mix", "dot3", "dot4", "swizzle", "combine", "atan2", "fwidth", "varying",
                                     "sampleNearest", "instance", "corner", "attribute", "clip", "iadd", "isub", "imul", "iand",
                                     "ior", "ixor", "ishl", "ishr", "idiv", "imod", "toInt", "toFloat", "packHalf2", "unpackHalf2", "matMulAcc", "loopStart", "loopIndex", "loopEnd",
-                                    "bufLoad", "bufStore", "bufAtomic", "then", "instanceId", "rayQuery"};
+                                    "bufLoad", "bufStore", "bufAtomic", "then", "instanceId", "rayQuery", "fma"};
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<std::size_t>(Op::Count));
 
 std::uint64_t Mix64(std::uint64_t h, std::uint64_t v) {

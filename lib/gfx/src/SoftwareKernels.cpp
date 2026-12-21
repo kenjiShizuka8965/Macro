@@ -148,12 +148,36 @@ KernelProgram CompileKernel(const KernelGraph& graph) {
         }
     };
 
+    // 3b. fused multiply-add: a per-pixel Mul whose only reader is an Add in the same loop body becomes part of that
+    //     Add (one instruction: the product never goes through a register). Its operands are read at the Add instead.
+    std::vector<std::uint32_t> users(count, 0);
+    for (std::uint32_t i : order) {
+        const Node& n = nodes[i];
+        for (std::uint32_t o : {n.a, n.b, n.c, n.d, n.base}) { if (o != kNone) { ++users[o]; } }
+    }
+    std::vector<std::uint32_t> fusedInto(count, kNone), fusedMul(count, kNone); // mul -> add, add -> mul
+    for (std::uint32_t i : order) {
+        const Node& n = nodes[i];
+        if (n.op != Op::Add || invariant[i] || perRow[i]) { continue; }
+        for (std::uint32_t m : {n.a, n.b}) {
+            if (m == kNone || nodes[m].op != Op::Mul || users[m] != 1 || invariant[m] || perRow[m] || m == graph.root) { continue; }
+            if (loops.inner[m] != loops.inner[i] || (need[i] & ~need[m]) != 0 || fusedInto[m] != kNone) { continue; }
+            if (n.a == n.b) { continue; }
+            fusedInto[m] = i, fusedMul[i] = m;
+            break;
+        }
+    }
+
     // 4. register allocation: invariant and per-row values keep their slot for the whole job; per-pixel values are
     //    freed after their last per-pixel reader - inside a loop, values from outside it live until the loop ends.
     std::vector<std::uint32_t> lastUse(count, 0), slot(count, kNone);
     for (std::uint32_t i : order) {
+        if (fusedInto[i] != kNone) { continue; } // (its operands are read by the Add it joined)
         const Node& n = nodes[i];
-        for (std::uint32_t o : {n.a, n.b, n.c, n.d, n.base}) {
+        const std::uint32_t mul = fusedMul[i];
+        const std::uint32_t extra[2] = {mul != kNone ? nodes[mul].a : kNone, mul != kNone ? nodes[mul].b : kNone};
+        for (std::uint32_t o : {n.a, n.b, n.c, n.d, n.base, extra[0], extra[1]}) {
+            if (o == mul && mul != kNone) { continue; }
             if (o == kNone || (n.op == Op::LoopStart && o == n.b) || n.op == Op::LoopIndex) { continue; } // not data
             lastUse[o] = std::max(lastUse[o], pos[i]);
             for (std::uint32_t l = loops.inner[i]; l != kNone && !encloses(l, loops.inner[o]); l = nodes[l].b) {
@@ -164,7 +188,7 @@ KernelProgram CompileKernel(const KernelGraph& graph) {
     lastUse[graph.root] = std::uint32_t(order.size()); // never freed
     std::vector<std::vector<std::uint32_t>> dies(order.size() + 1);
     for (std::uint32_t i : order) {
-        if (!invariant[i] && !perRow[i]) { dies[lastUse[i]].push_back(i); }
+        if (!invariant[i] && !perRow[i] && fusedInto[i] == kNone) { dies[lastUse[i]].push_back(i); }
     }
     std::vector<std::uint32_t> freeSlots;
     auto allocate = [&]() {
@@ -187,11 +211,20 @@ KernelProgram CompileKernel(const KernelGraph& graph) {
     for (std::uint32_t at = 0; at < order.size(); ++at) {
         const std::uint32_t i = order[at];
         const Node& n = nodes[i];
+        if (fusedInto[i] != kNone) { // emitted as part of its Add
+            for (std::uint32_t o : dies[at]) {
+                if (slot[o] != kNone && std::find(freeSlots.begin(), freeSlots.end(), slot[o]) == freeSlots.end()) { freeSlots.push_back(slot[o]); }
+            }
+            continue;
+        }
         if (!invariant[i] && !perRow[i]) { slot[i] = allocate(); }
         KernelProgram::Instr in;
         in.op = n.op, in.mask = need[i], in.dst = slot[i];
         auto s = [&](std::uint32_t o) { return o == kNone ? kNone : slot[o]; };
         in.a = readsRowPixel[i] ? rowPixel : s(n.a), in.b = s(n.b), in.c = s(n.c), in.d = s(n.d), in.base = s(n.base);
+        if (const std::uint32_t mul = fusedMul[i]; mul != kNone) { // d = mul.a * mul.b + (the Add's other operand)
+            in.op = Op::Fma, in.a = s(nodes[mul].a), in.b = s(nodes[mul].b), in.c = s(n.a == mul ? n.b : n.a), in.d = kNone;
+        }
         in.dx = n.dx, in.dy = n.dy, in.input = n.input, in.uniform = n.uniform, in.swz = n.swz, in.value = n.value;
         if (n.op == Op::LoopStart) {
             in.b = kNone, in.input = loops.number[i], startAt[i] = std::uint32_t(p.perPixel.size());
@@ -554,6 +587,7 @@ struct Runner {
                 break;
             }
             case Op::Mix: MACRO_ELEMENTWISE(a[i] + (b[i] - a[i]) * c[i]); break;
+            case Op::Fma: MACRO_ELEMENTWISE(a[i] * b[i] + c[i]); break;
             case Op::Dot3:
             case Op::Dot4: {
                 float* MACRO_RESTRICT d0 = o + std::countr_zero(static_cast<unsigned>(m)) * kLanes; // first needed component
