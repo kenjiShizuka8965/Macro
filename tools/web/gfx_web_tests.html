@@ -10,6 +10,7 @@
 // A minimal WASI (console output, clocks, random); everything else answers "not supported".
 (async () => {
   const log = (s) => { document.getElementById("log").textContent += s + "\n"; console.log(s); };
+  if (!navigator.gpu) { log("this browser has no WebGPU: skipped"); document.title = "SKIPPED"; return; }
   let memory = null;
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
   let line = "";

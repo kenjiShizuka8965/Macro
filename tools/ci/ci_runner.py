@@ -19,6 +19,10 @@ in three groups:
                        backend - Vulkan on Linux/Windows, Metal on macOS; accuracy numbers per check)
                fuzz    zig build fuzz (parsers under UBSan + hardened libc++)
                web     the WebGPU suite in headless Chrome (only when Chrome and `websocket-client` are installed)
+               browsers the web test pages in every browser found, through WebDriver (tools/web/webdriver_tests.py:
+                       Chrome, Edge, Firefox / LibreWolf / Floorp / Waterfox / Zen, Safari; their drivers on PATH)
+  counters     every test program, TAS script and usage run reports hardware counters and energy where the machine
+               gives them (tools/ci/counters.py: Linux perf + RAPL + amdgpu power, macOS powermetrics with sudo)
   perf         raster  zig-out/bin/gfx_raster_bench (software renderer)
                compile build times: nothing changed, one module .cpp changed, a core header changed
                (the test job also prints GPU-synced timings: compute, loops, storage)
@@ -44,6 +48,8 @@ import shutil
 import signal
 import subprocess
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import counters  # hardware counters + energy per run (tools/ci/counters.py)
 import time
 from pathlib import Path
 
@@ -300,6 +306,7 @@ def usage_job(home, repo, logs):
         return {"exit": -1, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": [msg], "metrics": [f"usage: {msg}"], "tail": []}
     label, env, prefix = display
     lines.append(f"usage display: {label}")
+    all_counters = {}
     for name, app, args, frames in USAGE:
         if models is None and any("{m}" in a for a in args):
             lines.append(f"usage {name}: skipped (no models)")
@@ -315,7 +322,10 @@ def usage_job(home, repo, logs):
         cmd = [str(repo / "zig-out" / "bin" / (app + exe)), *argv, *size, "--frames", str(frames), "--no-vsync", "--bench", str(report)]
         if platform.system() != "Windows":
             cmd = [sys.executable, "-c", RSS_WRAPPER, *cmd]
-        code, out, secs, timed_out = run(prefix + cmd, cwd=repo, timeout=300, env=dict(env, **extra_env))
+        meter = counters.Measure(f"usage-{name}", logs)
+        code, out, secs, timed_out = run(prefix + meter.wrap(cmd), cwd=repo, timeout=300, env=dict(env, **extra_env))
+        stats = meter.finish()
+        all_counters[name] = stats
         (logs / f"usage-{name}.log").write_text(out, encoding="utf-8")
         m = re.search(r"\[ci-rss-kb\] (\d+)", out)
         rss = f", peak RAM {int(m.group(1)) / 1024:.0f} MB" if m else ""
@@ -334,6 +344,7 @@ def usage_job(home, repo, logs):
         except (OSError, ValueError, KeyError):
             perf = ", no bench report"
         lines.append(f"usage {name}: exit {code}{' TIMEOUT' if timed_out else ''} in {secs:.1f} s{perf}{rss}" + (f", {len(errors)} error lines" if errors else ""))
+        lines.append(f"usage {name} | counters: {counters.summary(stats)}")
         try: # where the time goes: GPU timings and the renderer's own steps (the 10 biggest)
             rows = [r for r in json.loads(report.read_text()).get("rows", []) if re.match(r"(gpu|gfx|render: (execute|present)|system: Render)", r.get("name", ""))]
             for r in sorted(rows, key=lambda r: -r.get("avg", 0))[:10]:
@@ -345,7 +356,8 @@ def usage_job(home, repo, logs):
         failures += [f"usage {name}: {e}" for e in errors[:3]]
         if code != 0 or timed_out or errors:
             worst = code if code != 0 else -1 # a run that exits 0 but drew nothing or logged errors fails too
-    return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures[:60], "metrics": lines, "tail": []}
+    return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures[:60], "metrics": lines, "tail": [],
+            "counters": all_counters}
 
 
 def compile_job(repo, zig):
@@ -382,6 +394,7 @@ def tas_job(home, repo, logs):
     if display is None:
         return {"exit": -1, "seconds": 0.0, "timed_out": False, "failures": ["tas: no display"], "metrics": ["tas: skipped (no display)"], "tail": []}
     label, env, prefix = display
+    all_counters = {}
     for script in sorted((repo / "tests" / "tas").glob("*.tas")):
         runs = [l[len("# ci:"):].split() for l in script.read_text(encoding="utf-8").splitlines() if l.startswith("# ci:")]
         for run_args in runs:
@@ -396,7 +409,9 @@ def tas_job(home, repo, logs):
             cmd = [str(repo / "zig-out" / "bin" / (app + exe)), *args, "--tas", str(script), "--no-vsync", "--size", "640x360", "--portable"]
             shots_dir = repo / "user" / "screenshots" # (--portable: <game dir = cwd>/user)
             before = set(shots_dir.glob("*.png")) if shots_dir.exists() else set()
-            code, out, secs, timed_out = run(prefix + cmd, cwd=repo, timeout=600, env=env)
+            meter = counters.Measure(f"tas-{script.stem}-{app}", logs)
+            code, out, secs, timed_out = run(prefix + meter.wrap(cmd), cwd=repo, timeout=600, env=env)
+            all_counters[name] = stats = meter.finish()
             # screenshots this run took: kept for the gallery (results/<machine>/gallery.html), named by script and app
             new = sorted(set(shots_dir.glob("*.png")) - before) if shots_dir.exists() else []
             gallery = logs / "shots"
@@ -408,13 +423,13 @@ def tas_job(home, repo, logs):
             failed = [l.split("TAS failed: ", 1)[1].strip() for l in out.splitlines() if "TAS failed: " in l]
             if code == 0 and not timed_out:
                 ticks = re.search(r"finished at tick (\d+)", out)
-                lines.append(f"tas {name}: ok in {secs:.1f} s ({ticks.group(1) if ticks else '?'} ticks)")
+                lines.append(f"tas {name}: ok in {secs:.1f} s ({ticks.group(1) if ticks else '?'} ticks); {counters.summary(stats)}")
             else:
                 why = failed[0] if failed else ("TIMEOUT" if timed_out else f"exit {code}")
                 lines.append(f"tas {name}: FAILED {why}")
                 failures.append(f"tas {name}: {why}")
     return {"exit": 1 if failures else 0, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures,
-            "metrics": [f"tas display: {label}"] + lines, "tail": []}
+            "metrics": [f"tas display: {label}"] + lines, "tail": [], "counters": all_counters}
 
 
 def coverage_job(home, repo, logs):
@@ -605,6 +620,12 @@ def jobs_for(args, home, repo, zig):
                  f"r = subprocess.call([{zig!r}, 'build', '-Dtarget=wasm32-wasi', '-Doptimize=fast', '--prefix', {str(home / 'web')!r}], cwd={str(repo)!r}); "
                  + (f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}]))"
                     if browser else "print('web: built; no Chrome / chromium (or python websocket) here: browser tests not run'); sys.exit(r)")], 3600))
+    # Every browser installed here (Chrome, Edge, Firefox and Gecko forks like LibreWolf, Safari) through WebDriver.
+    # (builds the web output first: cached when the web job already built this commit)
+    jobs.insert(4, ("browsers", "correctness", [sys.executable, "-c",
+                 "import subprocess, sys, os; "
+                 f"r = subprocess.call([{zig!r}, 'build', '-Dtarget=wasm32-wasi', '-Doptimize=fast', '--prefix', {str(home / 'web')!r}], cwd={str(repo)!r}); "
+                 f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'webdriver_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--json', {str(home / 'browsers.json')!r}]))"], 3600))
     profile, profile_jobs = load_profile(repo, args.machine)
     wanted = set(args.jobs.split(",")) if args.jobs else (set(profile_jobs) if profile_jobs else None)
     if not args.jobs and profile:
@@ -671,7 +692,9 @@ def test_commit(args, home, repo, zig, sha):
         elif name == "tas":
             job = tas_job(home, repo, logs)
         else:
-            code, out, secs, timed_out = run(cmd, cwd=repo, timeout=timeout)
+            meter = counters.Measure(name, logs) if name not in ("build", "cross") else None
+            code, out, secs, timed_out = run(meter.wrap(cmd) if meter else cmd, cwd=repo, timeout=timeout)
+            stats = meter.finish() if meter else None
             (logs / f"{name}.log").write_text(out, encoding="utf-8")
             failures = [l.strip() for l in out.splitlines() if FAIL.search(l) and not NOISE.search(l)][:60]
             if code != 0 and name == "test": # a test program that died without a FAIL line: run it alone, keep its last lines
@@ -682,6 +705,9 @@ def test_commit(args, home, repo, zig, sha):
                     failures += [f"{Path(exe).name} alone (exit {c2}): {l.strip()[:300]}" for l in o2.splitlines()[-12:]]
             job = {"exit": code, "seconds": round(secs, 1), "timed_out": timed_out, "failures": failures,
                    "metrics": metrics_from(out) if name != "build" else [], "tail": out.splitlines()[-40:]}
+            if stats:
+                job["counters"] = stats
+                job["metrics"].append(f"{name} counters: {counters.summary(stats)}")
         job["group"] = group
         result["jobs"][name] = job
         ok = ok and job["exit"] == 0
