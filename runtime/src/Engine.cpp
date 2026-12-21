@@ -525,12 +525,20 @@ bool Engine::RunFrame(double now) {
     }
     if (m_config.screenshotAtFrame > 0 && m_screenshotQuitAt < 0.0 && static_cast<long long>(m_time.frame) + 1 == m_config.screenshotAtFrame) {
         m_events.Publish(KeyEvent{Key::F12, true, false}), m_events.Publish(KeyEvent{Key::F12, false, false});
-        m_screenshotQuitAt = now + 2.0; // the frame is read back and PNG-encoded off the main thread: give it a moment
+        // The frame is read back and PNG-encoded off the main thread: quit once the file exists (10 s at most).
+        // --frames does not end the run before then (a fast uncapped run reaches its frame limit first).
+        std::remove(m_config.screenshotFile.c_str());
+        m_screenshotQuitAt = now + 10.0;
         m_logger.Info("Engine", "--screenshot-at: frame {} -> {}", m_config.screenshotAtFrame, m_config.screenshotFile);
     }
-    if (m_screenshotQuitAt >= 0.0 && now >= m_screenshotQuitAt) {
-        m_quit = true;
-        return false;
+    if (m_screenshotQuitAt >= 0.0) {
+        bool written = false;
+        if (std::FILE* f = OpenFileUtf8(m_config.screenshotFile, "rb")) { written = true, std::fclose(f); }
+        if (written || now >= m_screenshotQuitAt) {
+            if (!written) { m_logger.Error("Engine", "--screenshot-at: no screenshot was saved within 10 s"), m_exitCode = 1; }
+            m_quit = true;
+            return false;
+        }
     }
     m_replay.WriteValue(ReplayTag("dt  "), frameSeconds);
     m_time.unscaledDeltaTime = static_cast<float>(frameSeconds);
@@ -695,7 +703,7 @@ void Engine::Run() {
 #else
     FrameLimiter limiter;
     while (RunFrame()) {
-        if (m_config.maxFrames > 0 && static_cast<long long>(m_time.frame) >= m_config.maxFrames) { break; }
+        if (m_config.maxFrames > 0 && static_cast<long long>(m_time.frame) >= m_config.maxFrames && m_screenshotQuitAt < 0.0) { break; }
         const auto t0 = std::chrono::steady_clock::now();
         int fps = m_config.maxFps;
         const IVrSystem* vr = m_services.Get<IVrSystem>();

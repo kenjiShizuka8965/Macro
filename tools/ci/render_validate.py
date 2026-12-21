@@ -31,6 +31,8 @@ SCENES = {
     "ui": ["ui_demo", "--page", "tests/ui/coverage/interaction.html"],
     "helmet": ["model_viewer", "{m}/DamagedHelmet/glTF-Binary/DamagedHelmet.glb"],
 }
+# Scenes the software renderer takes 100+ s for at frame 90 (soft shadows, many lights): base = gl there.
+SOFTWARE_TOO_SLOW = {"gallery"}
 # Pass/fail per scene, against the software image (0..255 per channel). GL and gfx differ in shading details
 # (soft-shadow quality, tone-mapping precision), so thresholds are generous; the structural checks catch
 # layout-level drift (a missing mesh shifts a block's mean far more than shading noise does).
@@ -244,6 +246,9 @@ def main():
             continue
         images = {}
         for r in renderers:
+            if r == "software" and scene in SOFTWARE_TOO_SLOW:
+                log(f"scene {scene} renderer software: skipped (over a second a frame; gfx is compared with gl instead)")
+                continue
             png = logs / f"{scene}-{r}.png"
             png.unlink(missing_ok=True)
             cmd = [str(app), *argv[1:], "--renderer", r, "--seed", "1", "--hz", "120", "--no-vsync", "--size", args.size,
@@ -267,8 +272,8 @@ def main():
                 log(f"  scene {scene} renderer {r}: {e}")
             if code != 0:
                 worst = worst or code
-        base = images.get("software") or (images[renderers[-1]] if renderers[-1] in images else None)
-        base_name = "software" if "software" in images else (renderers[-1] if base else "")
+        base_name = "software" if "software" in images else ("gl" if "gl" in images else "")
+        base = images.get(base_name) if base_name else None
         if base is None:
             log(f"scene {scene}: no image to compare against (no renderer produced a frame)")
             worst = worst or -1

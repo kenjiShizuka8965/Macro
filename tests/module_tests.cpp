@@ -648,6 +648,11 @@ static void TestCommandLine() {
         CHECK(ParseCommandLine(7, argv, c).action == CommandLineResult::Action::Run);
         CHECK(c.workerThreads == 3 && c.calibrateThreads && c.threadSettings.size() == 2);
         CHECK(c.threadSettings[0] == std::make_pair(std::string("software-render"), 2) && c.threadSettings[1].second == -1);
+#if defined(_WIN32)
+        _putenv_s("MACRO_SET", ""); // CI sets MACRO_SET (audio.master=5): it would add an override here
+#else
+        unsetenv("MACRO_SET");
+#endif
         const char* argv2[] = {"host", "--renderer", "gfx", "--set", "audio.music=50", "--fullscreen"};
         EngineConfig d;
         CHECK(ParseCommandLine(6, argv2, d).action == CommandLineResult::Action::Run && d.settingOverrides.size() == 3);

@@ -310,4 +310,6 @@ cd /home/claude/work/MacroEngine && python3 tools/build_doc.py --game ../TurboRa
 - Linux system codecs via dlopen are fine (user 15 Dec: system FFmpeg too, not shipped / linked).
 - TurboRacers repo: github.com/kenjiShizuka8965/TurboRacers (public, SHA-256), clone /home/claude/turboracers; push from there (copy from work/TurboRacers, PII-grep first).
 - TurboRacers dev build now: zig build --fork=../MacroEngine (zon pins an engine commit tarball). Bump: zig fetch --save=macro_engine <archive url>.
-- NOTES BACKUP (user 21 Dec): copy MEMORY/HISTORY/TODO/TESTING/PLAN.md into MacroEngine/docs/notes/ at checkpoints, scrubbing the author's name and student ID (python re.sub to [author] / [student ID]), grep before push. The repo is PUBLIC.
+- NOTES BACKUP (user 21 Dec): run `python3 /home/claude/work/scrub_notes.py /tmp/staged.diff` after `git add -A; git diff --cached > /tmp/staged.diff` - it copies MEMORY/HISTORY/TODO/TESTING/PLAN.md into MacroEngine/docs/notes/ scrubbed (patterns read from the gitignored design doc) and prints PII hits in the staged diff (must be 0; rerun the add after the copy). Repo is PUBLIC.
+- STEAMWORKS SDK 1.65: /home/claude/work/sdk/sdk (outside git, never commit). Plan: MacroEngine/docs/research/online-steam-modding-plan.md.
+- gfx_tests filter: MACRO_GFX_TEST=TestA,TestB zig build gfx-test. Storage() keeps a span of its data until EndFrame (keep vectors alive). Sample(i,dx,dy) = integer texel at the OUTPUT pixel coordinate: use SampleUV for other-size images. Less() compares floats: compare int indices via ToFloat.

@@ -529,7 +529,7 @@ bool VulkanBackend::CreateDevice(std::string& error) {
         have.pNext = &have12;
         m_api.vkGetPhysicalDeviceFeatures2(m_physical, &have);
         std::uint32_t n = 0;
-        if (get && !(off && off[0] == '0') && have12.shaderFloat16 && haveCoop.cooperativeMatrix && get(m_physical, &n, nullptr) == VK_SUCCESS && n > 0) {
+        if (get && !(off && off[0] == '0') && have12.shaderFloat16 && have12.vulkanMemoryModel && haveCoop.cooperativeMatrix && get(m_physical, &n, nullptr) == VK_SUCCESS && n > 0) {
             std::vector<VkCooperativeMatrixPropertiesKHR> props(n, {VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR});
             get(m_physical, &n, props.data());
             for (const auto& p : props) {
@@ -541,6 +541,7 @@ bool VulkanBackend::CreateDevice(std::string& error) {
     if (matrix) {
         extensions.push_back("VK_KHR_cooperative_matrix");
         f12.shaderFloat16 = VK_TRUE;
+        f12.vulkanMemoryModel = VK_TRUE; // the matrix-unit SPIR-V declares the Vulkan memory model
         coop.cooperativeMatrix = VK_TRUE;
         f13.pNext = &f12, f12.pNext = &coop;
     }

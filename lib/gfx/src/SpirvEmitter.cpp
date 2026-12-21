@@ -141,10 +141,15 @@ public:
             Emit(m.capabilities, OpCapability, {61 /* GroupNonUniform */});
             Emit(m.capabilities, OpCapability, {6022 /* CooperativeMatrixKHR */});
             EmitString(m.extImports, 10 /* OpExtension */, {}, "SPV_KHR_cooperative_matrix");
+            // Shader + CooperativeMatrixKHR requires the Vulkan memory model (spirv-val; the device enables
+            // vulkanMemoryModel with the matrix units). No Coherent / Volatile decorations are emitted, and barriers
+            // and atomics use Workgroup scope, so nothing else changes.
+            Emit(m.capabilities, OpCapability, {5345 /* VulkanMemoryModel */});
+            EmitString(m.extImports, 10 /* OpExtension */, {}, "SPV_KHR_vulkan_memory_model");
         }
         m_glsl = m.Id();
         EmitString(m.extImports, OpExtInstImport, {m_glsl}, "GLSL.std.450");
-        Emit(m.memoryModel, OpMemoryModel, {AddressingLogical, MemoryGlsl450});
+        Emit(m.memoryModel, OpMemoryModel, {AddressingLogical, m_coopK > 0 ? 3u /* Vulkan */ : MemoryGlsl450});
 
         // types
         tVoid = m.Global(OpTypeVoid, {});

@@ -2212,6 +2212,40 @@ void TestKernelLibrary() {
                         m, n, k, worst, worstAdd, n1, worstScan, n2, worstScan2);
         }
 
+        // The matrix-unit MatMul on every backend (MatMulAcc falls back to plain maths where there are no units):
+        // CI machines with units (RDNA3, Apple) take this path for real, so it must be checked everywhere.
+        {
+            const lib::KernelSelection saved = lib::SelectKernels(r);
+            lib::KernelSelection forced = saved;
+            forced.matMul = lib::KernelSelection::MatMulKind::MatrixUnits;
+            forced.matMulHalf = false;
+            lib::OverrideSelectionForTests(forced);
+            FrameBuilder& fm = r.BeginFrame();
+            const StorageBuffer mb[] = {fm.Storage("ma", m * k, wa, 1), fm.Storage("mb", k * n, wb, 1), fm.Storage("mc", m * n, {}, 1)};
+            const StorageBuffer mbAdd[] = {mb[0], mb[1], fm.Storage("mcadd", m * n, wc0, 1)};
+            lib::MatMul(fm, "test.matmul.mu", m, n, k, mb);
+            lib::MatMul(fm, "test.matmul.mu.add", m, n, k, mbAdd, false, true);
+            const Image dm = fm.Kernel("dumpMu", {}, mb, {m * n, 1, Format::RGBA32F}, [](KernelContext& kk) { return kk.LoadWord(2, ToInt(kk.Pixel().x() - 0.5f)); });
+            const Image dmAdd = fm.Kernel("dumpMuAdd", {}, mbAdd, {m * n, 1, Format::RGBA32F}, [](KernelContext& kk) { return kk.LoadWord(2, ToInt(kk.Pixel().x() - 0.5f)); });
+            const ReadbackId im = fm.Readback(dm), imAdd = fm.Readback(dmAdd);
+            fm.Present(dm);
+            r.EndFrame();
+            lib::OverrideSelectionForTests(saved);
+            const ImageData* a1 = r.Read(im);
+            const ImageData* a2 = r.Read(imAdd);
+            CHECK(a1 && a2);
+            if (a1 && a2) {
+                float worstMu = 0, worstMuAdd = 0;
+                for (std::uint32_t i = 0; i < m * n; ++i) {
+                    const float e1 = std::abs(a1->rgba[4 * i] - ref[i]), e2 = std::abs(a2->rgba[4 * i] - refAdd[i]);
+                    worstMu = std::isfinite(e1) ? std::max(worstMu, e1) : INFINITY;
+                    worstMuAdd = std::isfinite(e2) ? std::max(worstMuAdd, e2) : INFINITY;
+                }
+                CHECK(worstMu < 1e-3f && worstMuAdd < 1e-3f);
+                std::printf("kernel lib: matmul (matrix-unit path) worst %.2e (add %.2e)\n", worstMu, worstMuAdd);
+            }
+        }
+
         // Micro-bench (feeds Autotune where a caller repeats an op): portable MatMul 256^3 and the 1M-word
         // multi-block scan in one frame; the per-frame time (around EndFrame, the Autotune way) is printed.
         constexpr std::uint32_t m3 = 256, nW = 1u << 20;

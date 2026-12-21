@@ -92,6 +92,8 @@ KernelSelection g_selection;
 
 } // namespace
 
+void OverrideSelectionForTests(const KernelSelection& s) { g_selection = s; }
+
 const KernelSelection& SelectKernels(Renderer& r) {
     static SpinLock mutex;
     static std::unordered_map<std::string, KernelSelection> cache;
@@ -140,22 +142,22 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
         const Expr r = IShr(l, Bits(2u)), q4 = IMul(IAnd(l, Bits(3u)), Bits(4u));
         const Expr o = IAdd(IMul(outTile, Bits(16u)), q4), row = IAdd(IMul(rowTile, Bits(16u)), r);
         const Expr cAt = IAdd(Bits(C), IAdd(IMul(r, Bits(16u)), q4));
-        kt.Store(sh, cAt, add ? kt.Load(2, IAdd(IMul(row, Bits(n)), o)) : Expr(0.0f));
+        const Expr rowOk = Less(ToFloat(row), Expr(float(m)));
+        kt.Store(sh, cAt, add ? kt.Load(2, Select(rowOk, IAdd(IMul(row, Bits(n)), o), Bits(0xFFFFFFF0u))) : Expr(0.0f));
         for (std::uint32_t c = 0; c < k / kc; ++c) {
-            for (std::uint32_t i = 0; i < kc / 4; ++i) { // stage A: 16 rows x kc, B: kc x 16 (64 threads)
-                const Expr idx = IAdd(l, Bits(16u * i));
-                const Expr ar = IDiv(idx, Bits(kc / 4)), ac = IMul(IMod(idx, Bits(kc / 4)), Bits(4u));
+            { // stage A (16 rows x kc) and B (kc x 16): 256 words each = one float4 per thread (64 threads)
+                const Expr ar = IShr(l, Bits(2u)), ac = IMul(IAnd(l, Bits(3u)), Bits(4u)); // kc / 4 = 4 float4 per row
                 const Expr inRow = IAdd(IMul(rowTile, Bits(16u)), ar);
                 kt.Store(sh, IAdd(Bits(A), IAdd(IMul(ar, Bits(kc)), ac)),
-                         kt.Load(0, IAdd(IMul(inRow, Bits(k)), IAdd(Bits(c * kc), ac))));
-                const Expr bk = IShr(idx, Bits(2u)), bn = IMul(IAnd(idx, Bits(3u)), Bits(4u));
+                         kt.Load(0, Select(Less(ToFloat(inRow), Expr(float(m))), IAdd(IMul(inRow, Bits(k)), IAdd(Bits(c * kc), ac)), Bits(0xFFFFFFF0u))));
+                const Expr bk = IShr(l, Bits(2u)), bn = IMul(IAnd(l, Bits(3u)), Bits(4u));
                 kt.Store(sh, IAdd(Bits(B), IAdd(IMul(bk, Bits(16u)), bn)),
-                         kt.Load(1, IAdd(IMul(IAdd(Bits(c * kc), bk), Bits(n)), IAdd(IMul(outTile, Bits(16u)), q4))));
+                         kt.Load(1, IAdd(IMul(IAdd(Bits(c * kc), bk), Bits(n)), IAdd(IMul(outTile, Bits(16u)), bn))));
             }
             kt.MatMulAcc(A, B, C, kc, half);
         }
         const Expr at = IAdd(IMul(row, Bits(n)), o);
-        return kt.Store(2, Select(Less(ToFloat(row), Expr(float(m))), at, Bits(0xFFFFFFF0u)), kt.Load(sh, cAt));
+        return kt.Store(2, Select(rowOk, at, Bits(0xFFFFFFF0u)), kt.Load(sh, cAt));
     });
 }
 

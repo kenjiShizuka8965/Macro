@@ -133,7 +133,8 @@ std::vector<std::byte> TinyPng(int w, int h) {
     zraw[0] = 0x78, zraw[1] = 0x01;
     zraw[2] = 0x01; // final stored block
     zraw[3] = std::uint8_t(rawSize & 0xFF), zraw[4] = std::uint8_t((rawSize >> 8) & 0xFF);
-    zraw[5] = std::uint8_t((rawSize + 0xFFFF) & 0xFF), zraw[6] = std::uint8_t(((rawSize + 0xFFFF) >> 8) & 0xFF);
+    const std::size_t nlen = ~rawSize & 0xFFFF; // a stored block's NLEN is the one's complement of LEN
+    zraw[5] = std::uint8_t(nlen & 0xFF), zraw[6] = std::uint8_t((nlen >> 8) & 0xFF);
     std::uint8_t* rows = zraw.data() + 7;
     for (int y = 0; y < h; ++y) {
         std::uint8_t* row = rows + std::size_t(y) * (1 + std::size_t(w) * 4);
@@ -155,8 +156,9 @@ std::vector<std::byte> TinyPng(int w, int h) {
 
     std::vector<std::uint8_t> png{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     std::uint8_t ihdr[13];
-    ihdr[0] = std::uint8_t(w >> 24), ihdr[1] = std::uint8_t(w >> 8), ihdr[2] = std::uint8_t(w), ihdr[3] = 0;
-    ihdr[4] = std::uint8_t(h >> 24), ihdr[5] = std::uint8_t(h >> 8), ihdr[6] = std::uint8_t(h), ihdr[7] = 0;
+    for (int i = 0; i < 4; ++i) { // big-endian width, height
+        ihdr[i] = std::uint8_t(std::uint32_t(w) >> (24 - 8 * i)), ihdr[4 + i] = std::uint8_t(std::uint32_t(h) >> (24 - 8 * i));
+    }
     ihdr[8] = 8;  // bit depth
     ihdr[9] = 6;  // RGBA
     ihdr[10] = ihdr[11] = ihdr[12] = 0;
@@ -526,7 +528,7 @@ private:
             const char* base = i < m_count ? "stress://async" : "stress://sync";
             const char* kind = k % 3 == 0 ? "tex" : k % 3 == 1 ? "snd" : "mdl";
             const char* ext = k % 3 == 0 ? ".png" : k % 3 == 1 ? ".wav" : ".gltf";
-            const std::string uri = Format("{}/{}{}.{}", base, kind, k, ext);
+            const std::string uri = Format("{}/{}{}{}", base, kind, k, ext);
             std::vector<std::byte> bytes;
             if (k % 3 == 0) { bytes = TinyPng(48, 48); }
             else if (k % 3 == 1) { bytes = Wav(MakeBlip()); }
