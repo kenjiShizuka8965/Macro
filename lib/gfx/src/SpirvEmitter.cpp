@@ -147,6 +147,11 @@ public:
             Emit(m.capabilities, OpCapability, {5345 /* VulkanMemoryModel */});
             EmitString(m.extImports, 10 /* OpExtension */, {}, "SPV_KHR_vulkan_memory_model");
         }
+        for (const Node& n : m_graph.Nodes()) { m_rayQuery = m_rayQuery || n.op == Op::RayQuery; }
+        if (m_rayQuery) { // hardware ray queries (VK_KHR_ray_query): the acceleration structure comes from a 64-bit address
+            Emit(m.capabilities, OpCapability, {4472 /* RayQueryKHR */});
+            EmitString(m.extImports, 10 /* OpExtension */, {}, "SPV_KHR_ray_query");
+        }
         m_glsl = m.Id();
         EmitString(m.extImports, OpExtInstImport, {m_glsl}, "GLSL.std.450");
         Emit(m.memoryModel, OpMemoryModel, {AddressingLogical, m_coopK > 0 ? 3u /* Vulkan */ : MemoryGlsl450});
@@ -316,6 +321,13 @@ public:
                 Emit(m.code, OpVariable, {tPtrFnVec4, m_accVar[i], ScFunction});
                 Emit(m.code, OpVariable, {tPtrFnUint, m_counterVar[i], ScFunction});
             }
+        }
+
+        if (m_rayQuery) { // one ray query object, reinitialised by every trace
+            m_tRayQuery = m.Global(4472 /* OpTypeRayQueryKHR */, {});
+            m_tAccel = m.Global(5341 /* OpTypeAccelerationStructureKHR */, {});
+            m_rayQueryVar = m.Id();
+            Emit(m.code, OpVariable, {m.Global(OpTypePointer, {ScFunction, m_tRayQuery}), m_rayQueryVar, ScFunction});
         }
 
         // parameters
@@ -492,6 +504,31 @@ private:
         return id;
     }
     std::uint32_t X(std::uint32_t v, std::uint32_t k) { return m_m.Inst(OpCompositeExtract, tFloat, {v, k}); }
+    /// Op::RayQuery: trace one ray with SPV_KHR_ray_query. Geometry is opaque (the Opaque flag), so one Proceed runs
+    /// the whole traversal and commits the closest hit (or the first, with TerminateOnFirstHit).
+    std::uint32_t RayQuery(const Node& n) {
+        Module& m = m_m;
+        auto v = [&](std::uint32_t id) { return m_values[id]; };
+        const std::uint32_t handle = v(n.c);
+        const std::uint32_t tUvec2 = m.Global(OpTypeVector, {tUint, 2});
+        const std::uint32_t address = m.Inst(OpCompositeConstruct, tUvec2, {m.Inst(OpBitcast, tUint, {X(handle, 0)}), m.Inst(OpBitcast, tUint, {X(handle, 1)})});
+        const std::uint32_t accel = m.Inst(4447 /* OpConvertUToAccelerationStructureKHR */, m_tAccel, {address});
+        const std::uint32_t origin = m.Inst(OpVectorShuffle, tVec3, {v(n.a), v(n.a), 0, 1, 2});
+        const std::uint32_t direction = m.Inst(OpVectorShuffle, tVec3, {v(n.b), v(n.b), 0, 1, 2});
+        const std::uint32_t flags = U(0x1u /* Opaque */ | (n.dx == 1 ? 0x4u /* TerminateOnFirstHit */ : 0u));
+        Emit(m.code, 4473 /* OpRayQueryInitializeKHR */, {m_rayQueryVar, accel, flags, U(0xFF), origin, F(n.value[1]), direction, F(n.value[0])});
+        m.Inst(4477 /* OpRayQueryProceedKHR */, tBool, {m_rayQueryVar});
+        const std::uint32_t committed = U(1);
+        const std::uint32_t type = m.Inst(4479 /* OpRayQueryGetIntersectionTypeKHR */, tUint, {m_rayQueryVar, committed});
+        const std::uint32_t hit = m.Inst(OpIEqual, tBool, {type, U(1) /* triangle */});
+        const std::uint32_t t = m.Inst(6018 /* OpRayQueryGetIntersectionTKHR */, tFloat, {m_rayQueryVar, committed});
+        const std::uint32_t prim = m.Inst(6023 /* OpRayQueryGetIntersectionPrimitiveIndexKHR */, tInt, {m_rayQueryVar, committed});
+        const std::uint32_t bary = m.Inst(6024 /* OpRayQueryGetIntersectionBarycentricsKHR */, tVec2, {m_rayQueryVar, committed});
+        const std::uint32_t u = m.Inst(OpCompositeExtract, tFloat, {bary, 0}), w = m.Inst(OpCompositeExtract, tFloat, {bary, 1});
+        return m.Inst(OpCompositeConstruct, tVec4, {m.Inst(OpSelect, tFloat, {hit, t, F(n.value[0])}),
+                                                    m.Inst(OpSelect, tFloat, {hit, m.Inst(OpConvertSToF, tFloat, {prim}), F(-1.0f)}),
+                                                    m.Inst(OpSelect, tFloat, {hit, u, F(0.0f)}), m.Inst(OpSelect, tFloat, {hit, w, F(0.0f)})});
+    }
     std::uint32_t LoadWord(std::uint32_t index) { // heap[index] as uint
         return m_m.Inst(OpLoad, tUint, {m_m.Inst(OpAccessChain, m_tPtrWord, {m_heap, U(0), index})});
     }
@@ -690,6 +727,7 @@ private:
             case Op::LoopEnd: return m.Inst(OpLoad, tVec4, {m_accVar[n.a]});
             case Op::Then: return v(n.a);
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: return Memory(n);
+            case Op::RayQuery: return RayQuery(n);
             case Op::MatMulAcc: return !m_shared ? F4(0, 0, 0, 0) : m_coopK > 0 && n.dy == 1 && n.dx % 16 == 0 ? CoopMatMul(n) : SharedMatMul(n);
             case Op::PackHalf2: {
                 const std::uint32_t v2 = m.Inst(OpCompositeConstruct, tVec2, {X(v(n.a), 0), X(v(n.a), 1)});
@@ -930,6 +968,8 @@ private:
     std::uint32_t NodeId(const Node& n) const { return std::uint32_t(&n - m_graph.Nodes().data()); }
     std::uint32_t tVoid = 0, tBool = 0, tUint = 0, tInt = 0, tFloat = 0, tVec2 = 0, tVec3 = 0, tVec4 = 0, tBvec4 = 0, tUvec3 = 0, tIvec2 = 0, tUvec4 = 0, tIvec4 = 0;
     std::uint32_t m_gid = 0, m_heap = 0, m_tPtrWord = 0, m_root = 0, m_gx = 0, m_gy = 0;
+    bool m_rayQuery = false;
+    std::uint32_t m_tRayQuery = 0, m_tAccel = 0, m_rayQueryVar = 0;
     std::uint32_t m_coopK = 0, m_subgroupId = 0, m_tHalf = 0, m_tPtrHalfW = 0, m_tPtrFloatW = 0, m_halfStage = 0, m_floatStage = 0, m_tMatA = 0, m_tMatB = 0, m_tMatC = 0;
     std::uint32_t m_shared = 0, m_tPtrShared = 0, m_sharedPending = 0; ///< workgroup memory; 1 = read, 2 = written since the last barrier
     static constexpr std::uint32_t kScWorkgroup = 4;

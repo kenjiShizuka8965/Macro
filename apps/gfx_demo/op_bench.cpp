@@ -55,6 +55,7 @@ struct BenchOp {
     double work;        ///< units of `unit` x 1e9 (GB, GFLOP) or 1e6 (Mrays) done by one run; 0 = time only
     const char* what;
     std::function<void(FrameBuilder&)> record;
+    bool onlyWithHardwareRt = false; ///< an A/B variant that only differs where the GPU has ray queries
 };
 
 std::vector<std::uint32_t> Words(std::size_t n, std::uint32_t seed) {
@@ -193,6 +194,23 @@ std::vector<BenchOp> MakeOps(Data& d) {
                            return k.StoreWord(2, k.ThreadIndex(), hit.y());
                        });
                    }});
+    // A/B: the same rays through the compute BVH walk on GPUs that trace them with hardware ray queries above
+    for (const bool shadow : {false, true}) {
+        ops.push_back({shadow ? "rt.shadow.compute" : "rt.trace.compute", "Mrays/s", double(g_raySide) * g_raySide / 1e6,
+                       "the rt op above through the compute BVH walk (only where it used hardware ray queries)",
+                       [&d, shadow](FrameBuilder& f) {
+                           f.SetHardwareRayQuery(false);
+                           const RtBuffers rt = RtUpload(f, "op.rtc", d.rt, 1);
+                           const StorageBuffer bufs[] = {rt.nodes, rt.triangles, f.Storage("op.rtc.out", std::uint32_t(g_raySide * g_raySide), {}, 1)};
+                           f.Compute(shadow ? "op.rt.shadow.compute" : "op.rt.trace.compute", g_raySide, g_raySide, {}, bufs, [shadow](KernelContext& k) {
+                               const Expr id = k.ThreadId();
+                               const float side = float(g_raySide);
+                               const Expr dir = Combine((ToFloat(id.x()) / side - 0.5f) * 1.2f, (ToFloat(id.y()) / side - 0.5f) * 1.2f, Expr(-1.0f), Expr(0.0f));
+                               const Expr hit = RtTrace(k, 0, 1, Combine(0.0f, 0.0f, 0.0f, 0.0f), dir / Sqrt(Dot3(dir, dir)), 100.0f, shadow);
+                               return k.StoreWord(2, k.ThreadIndex(), shadow ? hit.y() : hit.x());
+                           });
+                       }, true});
+    }
     ops.push_back({"fx.bloom", "", 0.0, "bloom on a 1920x1080 HDR image (6 levels; all its steps)",
                    [&d](FrameBuilder& f) {
                        // Bloom gets a rendered view in apps (a heap image), not a texture: copy the texture into one
@@ -220,6 +238,7 @@ Result RunOp(const BenchOp& op, Backend backend, int reps, double seconds, IJobS
     Renderer r(jobs, CompileOptions{.replay = true, .skipUnchanged = false, .debug = std::getenv("OP_BENCH_PLAN") ? 1 : 0}, backend);
     if (backend != Backend::Software && !r.BackendError().empty()) { res.ok = false, res.note = "no GPU backend here: " + r.BackendError(); return res; }
     res.device = r.Capabilities().device;
+    if (op.onlyWithHardwareRt && !r.BeginFrame().HardwareRayQuery()) { res.ok = false, res.note = "no hardware ray queries here (the op above already walked the BVH)"; return res; }
     lib::SelectKernels(r);
     std::vector<double> ms;
     const auto start = std::chrono::steady_clock::now();

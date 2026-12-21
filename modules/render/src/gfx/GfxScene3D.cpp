@@ -833,13 +833,15 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
         // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
         const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon) + (fogBuffer >= 0 ? "F" + std::to_string(fogBuffer) : "") +
-                                       (passRt.base >= 0 ? "R" + std::to_string(passRt.base) + (passRt.shadows ? "s" : "") + (passRt.reflections ? "r" : "") : "");
+                                       (passRt.base >= 0 ? "R" + std::to_string(passRt.base) + (passRt.shadows ? "s" : "") + (passRt.reflections ? "r" : "") +
+                                                               (f.HardwareRayQuery() ? "q" : "") : "");
         auto program = m_litPrograms.find(programKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
             auto g = std::make_unique<gfx::KernelGraph>();
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
+            k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
             Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;

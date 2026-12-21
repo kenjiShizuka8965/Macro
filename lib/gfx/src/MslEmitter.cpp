@@ -136,6 +136,20 @@ std::string MatMulOp(const Node& n, std::string& s) {
     return "float4(0.0f)";
 }
 
+/// Op::RayQuery: Metal ray tracing (MSL 2.3+). The handle's first word is the scene's slot in MetalBackend's
+/// acceleration-structure table (an argument buffer of gpuResourceIDs at buffer 3).
+std::string RayQueryOp(const Node& n, std::uint32_t id, std::string& s) {
+    const std::string q = "rq" + std::to_string(id);
+    s += "    raytracing::intersector<raytracing::triangle_data> " + q + "i;\n";
+    s += "    " + q + "i.assume_geometry_type(raytracing::geometry_type::triangle);\n";
+    s += "    " + q + "i.force_opacity(raytracing::forced_opacity::opaque);\n";
+    s += "    " + q + "i.accept_any_intersection(" + (n.dx == 1 ? "true" : "false") + ");\n";
+    s += "    const raytracing::ray " + q + "r(" + V(n.a) + ".xyz, " + V(n.b) + ".xyz, " + Num(n.value[1]) + ", " + Num(n.value[0]) + ");\n";
+    s += "    const auto " + q + " = " + q + "i.intersect(" + q + "r, rs.as[min(as_type<uint>(" + V(n.c) + ".x), " + std::to_string(kRaySceneSlots - 1) + "u)]);\n";
+    s += "    const bool " + q + "h = " + q + ".type == raytracing::intersection_type::triangle;\n";
+    return "(" + q + "h ? float4(" + q + ".distance, float(" + q + ".primitive_id), " + q + ".triangle_barycentric_coord) : float4(" + Num(n.value[0]) + ", -1.0f, 0.0f, 0.0f))";
+}
+
 std::string MemoryOp(const Node& n, std::uint32_t id, std::size_t images, std::size_t storage, std::string& s) {
     if (n.input == std::uint8_t(KernelContext::kShared) && g_shared.words > 0) { // workgroup memory (+1 sink word)
         const bool load = n.op == Op::BufLoad, store = n.op == Op::BufStore;
@@ -223,7 +237,12 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
     std::string s = Header();
     // Native textures (TextureMode::Filtered): an argument buffer of texture handles at buffer 2 (Metal 3 layout:
     // MetalBackend writes gpuResourceIDs), indexed by the input's parameter-block offset; trilinear, clamped.
-    const std::string nativeArg = native ? ", constant NativeTextures& nt [[buffer(2)]]" : "";
+    bool rays = false; // hardware ray queries: the acceleration-structure table at buffer 3
+    for (const Node& n : nodes) { rays = rays || n.op == Op::RayQuery; }
+    const std::string nativeArg = std::string(native ? ", constant NativeTextures& nt [[buffer(2)]]" : "") + (rays ? ", constant RayScenes& rs [[buffer(3)]]" : "");
+    if (rays) {
+        s += "\n#include <metal_raytracing>\nstruct RayScenes { array<raytracing::primitive_acceleration_structure, " + std::to_string(kRaySceneSlots) + "> as; };\n";
+    }
     if (native) {
         s += "\nstruct NativeTextures { array<texture2d<float>, " + std::to_string(kNativeTextureSlots) + "> t; };\n";
         s += "constexpr sampler kTrilinear(filter::linear, mip_filter::linear, address::clamp_to_edge);\n";
@@ -360,6 +379,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::Then: e = V(n.a); break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = MemoryOp(n, i, inputs.size() - storage, storage, s); break;
             case Op::MatMulAcc: e = MatMulOp(n, s); break;
+            case Op::RayQuery: e = RayQueryOp(n, i, s); break;
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("float4(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("float4(0.0f)"); break;
             case Op::SampleNearest: {

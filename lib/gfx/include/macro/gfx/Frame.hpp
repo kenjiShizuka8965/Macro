@@ -205,6 +205,11 @@ struct FrameNode {
     std::uint32_t words = 0;             ///< Storage: size in words
     std::uint32_t uniformBase = 0;       ///< the graph's Uniform(i) reads the frame's uniform uniformBase + i (MeshPass::uniforms)
     std::span<const std::uint32_t> storageData; ///< Storage: contents sent when `version` changes (empty: zeros)
+    /// Storage made by AccelerationStructure: the triangles (9 floats each: 3 vertices) the backend builds a hardware
+    /// acceleration structure from, and the 4 words it writes the structure's address into before the frame's uploads
+    /// (`storageData` views them). Rebuilt when `version` changes.
+    std::span<const float> accelVertices;
+    std::shared_ptr<std::array<std::uint32_t, 4>> accelHandle;
     std::function<void(ImageData&&)> done; ///< Readback (ReadbackLater): receives the pixels when the GPU is done
     NativeImageTarget external;           ///< Readback made by Export: copy into this image instead (Vulkan)
 };
@@ -234,6 +239,13 @@ public:
     /// valid until EndFrame) is sent the first time and whenever `version` changes; without data the buffer keeps
     /// what the GPU left in it (zeros when new or resized). Sizes are limited by the device's heap, not by image limits.
     StorageBuffer Storage(std::string_view name, std::uint32_t words, std::span<const std::uint32_t> data = {}, std::uint64_t version = 0);
+    /// A hardware ray-tracing acceleration structure over `vertices` (9 floats per triangle; not copied, read only when
+    /// `version` is new), for backends with GpuCapabilities::rayQuery. Kernels read its address from the returned
+    /// 4-word buffer (KernelContext::RayQueryHit(Load(buffer, 0), ...)); lib/RayTracing.hpp wraps all of this.
+    StorageBuffer AccelerationStructure(std::string_view name, std::span<const float> vertices, std::uint64_t version);
+    /// Whether this frame's backend runs ray queries (set by the Renderer from its capabilities).
+    bool HardwareRayQuery() const noexcept { return m_rayQuery; }
+    void SetHardwareRayQuery(bool on) noexcept { m_rayQuery = on; }
     /// A compute step: `fn` runs once per invocation of a threadsX x threadsY grid (k.ThreadId(), k.ThreadIndex()),
     /// reading `images` like a kernel and reading / writing / atomically updating `buffers`. It produces no image;
     /// its effects are what later steps of this frame and later frames see. Always runs (never removed as dead).
@@ -299,6 +311,7 @@ public:
 
 private:
     std::array<int, 4> m_scissor{0, 0, 0, 0};
+    bool m_rayQuery = false;
     std::uint32_t Push(FrameNode node);
     std::vector<FrameNode> m_nodes;
     std::vector<std::array<float, 4>> m_uniforms;

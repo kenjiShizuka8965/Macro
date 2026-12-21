@@ -112,6 +112,8 @@ RtScene RtScene::Build(std::span<const Vec3> positions, std::span<const std::uin
                 const Vec3 v0 = vertex(src, 0), e1 = vertex(src, 1) - v0, e2 = vertex(src, 2) - v0;
                 out.triangles.insert(out.triangles.end(), {bits(v0.x), bits(v0.y), bits(v0.z), std::uint32_t(src), bits(e1.x), bits(e1.y), bits(e1.z), 0u,
                                                            bits(e2.x), bits(e2.y), bits(e2.z), 0u});
+                const Vec3 v1 = vertex(src, 1), v2 = vertex(src, 2); // (hardware acceleration structures: plain vertices, same order)
+                out.vertices.insert(out.vertices.end(), {v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z});
             }
         }
         out.nodes.insert(out.nodes.end(), {bits(n.box.min.x), bits(n.box.min.y), bits(n.box.min.z), miss[i], bits(n.box.max.x), bits(n.box.max.y), bits(n.box.max.z), info});
@@ -122,13 +124,25 @@ RtScene RtScene::Build(std::span<const Vec3> positions, std::span<const std::uin
 
 RtBuffers RtUpload(FrameBuilder& f, std::string_view name, const RtScene& scene, std::uint64_t version) {
     static const std::uint32_t kEmpty[12] = {};
+    static const float kEmptyTriangle[9] = {}; // (a degenerate triangle: nothing is ever hit)
     const std::span<const std::uint32_t> nodes = scene.nodes.empty() ? std::span<const std::uint32_t>(kEmpty, 8) : std::span<const std::uint32_t>(scene.nodes);
     const std::span<const std::uint32_t> tris = scene.triangles.empty() ? std::span<const std::uint32_t>(kEmpty, 12) : std::span<const std::uint32_t>(scene.triangles);
+    if (f.HardwareRayQuery()) { // "nodes" = the acceleration structure's address; the triangles give original indices
+        const std::span<const float> v = scene.vertices.empty() ? std::span<const float>(kEmptyTriangle, 9) : std::span<const float>(scene.vertices);
+        return {f.AccelerationStructure(std::string(name) + ".accel", v, version),
+                f.Storage(std::string(name) + ".triangles", std::uint32_t(tris.size()), tris, version)};
+    }
     return {f.Storage(std::string(name) + ".nodes", std::uint32_t(nodes.size()), nodes, version),
             f.Storage(std::string(name) + ".triangles", std::uint32_t(tris.size()), tris, version)};
 }
 
 Expr RtTrace(KernelContext& k, int nodes, int triangles, Expr origin, Expr direction, float tMax, bool anyHit, int maxSteps) {
+    if (k.HardwareRayQuery()) { // ray query against RtUpload's acceleration structure (same results as the walk below)
+        const Expr hit = k.RayQueryHit(k.Load(nodes, Bits(0u)), origin, direction, 1e-5f, tMax, anyHit);
+        const Expr found = 1.0f - Less(hit.y(), Expr(0.0f));
+        const Expr original = k.LoadWord(triangles, IAdd(IMul(ToInt(Max(hit.y(), Expr(0.0f))), Bits(12u)), Bits(3u))); // v0.w: the index
+        return Combine(hit.x(), Select(found, ToFloat(original), Expr(-1.0f)), hit.z(), hit.w());
+    }
     const Expr o = Combine(origin.x(), origin.y(), origin.z(), Expr(0.0f)), d = Combine(direction.x(), direction.y(), direction.z(), Expr(0.0f));
     auto safeInv = [](Expr c) { return 1.0f / Select(Less(Abs(c), Expr(1e-20f)), Expr(1e-20f), c); };
     const Expr inv = Combine(safeInv(d.x()), safeInv(d.y()), safeInv(d.z()), Expr(0.0f));

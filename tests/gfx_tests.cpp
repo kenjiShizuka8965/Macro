@@ -2273,6 +2273,32 @@ void TestKernelLibrary() {
     }
 }
 
+/// Hardware ray queries: the SPIR-V for an RtTrace lowered to Op::RayQuery, emitted without a device (CPU CI machines
+/// have no ray tracing). MACRO_GFX_DUMP_SPIRV=dir writes it there, where the CI validate job runs spirv-val on it;
+/// the traced results are checked by TestRayTracing on GPUs that have ray queries.
+void TestRayQuerySpirv() {
+    KernelGraph g;
+    std::vector<std::array<float, 4>> uniforms;
+    KernelContext k(g, uniforms);
+    k.SetHardwareRayQuery(true);
+    const Expr p = k.Pixel();
+    const Expr dir = Combine(p.x() / 32.0f - 0.5f, p.y() / 32.0f - 0.5f, Expr(-1.0f), Expr(0.0f));
+    const Expr closest = RtTrace(k, 0, 1, Combine(0.0f, 0.0f, 0.0f, 0.0f), dir, 100.0f);
+    const Expr shadow = RtTrace(k, 0, 1, Combine(0.0f, 0.0f, 0.0f, 0.0f), dir, 100.0f, true);
+    g.root = (closest + shadow).id; // (both are graph values: no literal to materialise)
+    bool hasQuery = false;
+    for (const Node& n : g.Nodes()) { hasQuery = hasQuery || n.op == Op::RayQuery; }
+    CHECK(hasQuery);
+    const Format none[] = {Format::RGBA32F, Format::RGBA32F};
+    const KernelSpirv spv = EmitKernelSpirv(g, none, Format::RGBA32F, 2);
+    CHECK(spv.words.size() > 100);
+    if (const char* dir = std::getenv("MACRO_GFX_DUMP_SPIRV")) {
+        std::ofstream out(std::string(dir) + "/rayquery_test.spv", std::ios::binary);
+        out.write(reinterpret_cast<const char*>(spv.words.data()), std::streamsize(spv.words.size() * 4));
+    }
+    std::printf("ray query SPIR-V: %zu words\n", spv.words.size());
+}
+
 /// Bloom (effects/Bloom.cpp): numeric checks, no golden images - a below-threshold image passes through
 /// untouched, a bright dot bleeds into its neighbourhood, far corners stay dark, and the dot's own value is
 /// kept (bloom adds light, never replaces it).
@@ -2495,6 +2521,7 @@ void TestRayTracing() {
         for (int v = 0; v < 3; ++v) { pos.push_back(c + Vec3{rnd() - 0.5f, rnd() - 0.5f, rnd() - 0.5f} * 0.4f); }
     }
     const RtScene scene = RtScene::Build(pos);
+    float bestU = 0, bestV = 0; // (the brute force's barycentrics of its last best hit)
     auto bruteForce = [&](Vec3 o, Vec3 d, float& bestT) {
         int best = -1;
         bestT = 100.0f;
@@ -2505,7 +2532,7 @@ void TestRayTracing() {
             if (std::fabs(det) < 1e-12f) { continue; }
             const Vec3 s = o - v0;
             const float u = Dot(s, p) / det, v = Dot(d, Cross(s, e1)) / det, tt = Dot(e2, Cross(s, e1)) / det;
-            if (u >= 0 && v >= 0 && u + v <= 1 && tt > 1e-5f && tt < bestT) { bestT = tt, best = t; }
+            if (u >= 0 && v >= 0 && u + v <= 1 && tt > 1e-5f && tt < bestT) { bestT = tt, best = t, bestU = u, bestV = v; }
         }
         return best;
     };
@@ -2526,7 +2553,7 @@ void TestRayTracing() {
         CHECK(d && d->rgba.size() == 32 * 32 * 4);
         if (!d || d->rgba.size() != 32 * 32 * 4) { continue; }
         int agree = 0, hitsFound = 0;
-        float worstT = 0;
+        float worstT = 0, worstUv = 0;
         for (int y = 0; y < 32; ++y) {
             for (int x = 0; x < 32; ++x) {
                 Vec3 dir{((x + 0.5f) / 32.0f - 0.5f) * 1.2f, ((y + 0.5f) / 32.0f - 0.5f) * 1.2f, -1.0f};
@@ -2536,11 +2563,12 @@ void TestRayTracing() {
                 const float* g = &d->rgba[(std::size_t(y) * 32 + std::size_t(x)) * 4];
                 if (int(g[1]) == want) { ++agree; }
                 if (want >= 0) { ++hitsFound, worstT = std::max(worstT, std::fabs(g[0] - t)); }
+                if (want >= 0 && int(g[1]) == want) { worstUv = std::max(worstUv, std::max(std::fabs(g[2] - bestU), std::fabs(g[3] - bestV))); }
             }
         }
-        std::printf("ray tracing (%s): %u nodes, depth %u; %d / 1024 rays agree with brute force (%d hits), worst t error %.5f\n", r.BackendName().c_str(),
-                    scene.nodeCount, scene.depth, agree, hitsFound, worstT);
-        CHECK(agree >= 1020 && hitsFound > 300 && worstT < 1e-3f);
+        std::printf("ray tracing (%s, %s): %u nodes, depth %u; %d / 1024 rays agree with brute force (%d hits), worst t error %.5f, barycentrics %.5f\n",
+                    r.BackendName().c_str(), r.BeginFrame().HardwareRayQuery() ? "hardware ray queries" : "BVH walk", scene.nodeCount, scene.depth, agree, hitsFound, worstT, worstUv);
+        CHECK(agree >= 1020 && hitsFound > 300 && worstT < 1e-3f && worstUv < 1e-3f);
     }
 }
 
@@ -3560,6 +3588,7 @@ int main() {
     run("TestDenseTiled", &TestDenseTiled);
     run("TestKernelLibrary", &TestKernelLibrary);
     run("TestBloom", &TestBloom);
+    run("TestRayQuerySpirv", &TestRayQuerySpirv);
     run("TestRayTracedShadowSphere", &TestRayTracedShadowSphere);
     run("TestFluid", &TestFluid);
     run("TestCrtSignal", &TestCrtSignal);

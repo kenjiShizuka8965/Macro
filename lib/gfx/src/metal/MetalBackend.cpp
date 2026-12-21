@@ -38,6 +38,9 @@
 extern "C" id MTLCreateSystemDefaultDevice(void);
 extern "C" void* objc_autoreleasePoolPush(void);
 extern "C" void objc_autoreleasePoolPop(void* pool);
+#if defined(__x86_64__)
+extern "C" void objc_msgSend_stret(void); // (Intel Macs: struct returns over 16 bytes)
+#endif
 
 namespace macro::gfx {
 
@@ -103,6 +106,8 @@ public:
         for (auto& [key, p] : m_loads) { Release(p); }
         for (NativeTexture& n : m_native) { Release(n.texture); }
         Release(m_textureTable);
+        for (auto& [k, r] : m_rayScenes) { Release(r.accel), Release(r.vertices); }
+        Release(m_rayTable);
         Release(m_pack), Release(m_present), Release(m_presentTexture), Release(m_layer), Release(m_heap), Release(m_queue), Release(m_device);
     }
 
@@ -114,7 +119,7 @@ public:
         constexpr NSUInteger kApple7 = 1007, kApple9 = 1009, kMetal3 = 5001;
         c.subgroupSize = 32, c.float16 = true, c.int64 = true;
         c.matrixUnits = family(kApple7);                                  // simdgroup_matrix (M1 and later)
-        c.rayQuery = Send<bool>(m_device, "supportsRaytracing");
+        c.rayQuery = m_rayQuery; // (enabled: supportsRaytracing, Metal 3 argument buffers, MACRO_GFX_RAY_QUERY not 0)
         c.meshShaders = family(kMetal3);
         c.atomics64 = family(kApple9);                                    // 64-bit atomic min/max (M3 and later)
         c.bindless = m_nativeSupported;
@@ -141,6 +146,7 @@ public:
         return it != m_heapState.textures.end() && it->second.loaded && it->second.version == version;
     }
     bool SupportsStorage() const override { return true; }
+    bool SupportsRayQuery() const override { return m_rayQuery; }
 
     bool Init(std::string& error) {
         m_device = MTLCreateSystemDefaultDevice();
@@ -157,6 +163,10 @@ public:
         if (m_nativeSupported) {
             m_textureTable = Send<id, NSUInteger, NSUInteger>(m_device, "newBufferWithLength:options:", kNativeTextureSlots * 8, kResourceShared);
             m_nativeSupported = m_textureTable != nullptr;
+            { // ray queries: Metal ray tracing + gpuResourceID argument buffers (the same Metal 3 layout)
+                const char* rayOff = std::getenv("MACRO_GFX_RAY_QUERY");
+                m_rayQuery = Send<bool>(m_device, "supportsRaytracing") && !(rayOff && rayOff[0] == '0');
+            }
         }
         m_heapState.nativeTextures = m_nativeSupported;
         return true;
@@ -222,6 +232,14 @@ private:
         Finish(slot); // the frame that used this slot two frames ago
         const auto tSlot = std::chrono::steady_clock::now();
         const auto& nodes = frame.Nodes();
+        // Acceleration structures (FrameBuilder::AccelerationStructure) before the layout stages their handles
+        for (const Step& s : plan.steps) {
+            if (s.kind != StepKind::Storage || !nodes[s.node].accelHandle) { continue; }
+            if (!m_rayQuery || !PrepareRayScene(s.history, nodes[s.node])) {
+                LogPrintf(LogLevel::Warning, "[metal] cannot build the acceleration structure '%s': frame skipped\n", s.history.c_str());
+                return;
+            }
+        }
         const bool toWindow = m_layer != nullptr;
         const HeapFrame layout = LayoutHeapFrame(plan, frame, m_heapState, !toWindow);
         out.texturesUploaded = layout.texturesUploaded;
@@ -281,6 +299,10 @@ private:
             if (!m_nativeResident.empty()) { // native textures: the handle table, and the textures resident
                 Send<void, id, NSUInteger, NSUInteger>(e, "setBuffer:offset:atIndex:", m_textureTable, 0, 2);
                 Send<void, const id*, NSUInteger, NSUInteger>(e, "useResources:count:usage:", m_nativeResident.data(), m_nativeResident.size(), kResourceUsageRead);
+            }
+            if (!m_rayResident.empty()) { // ray tracing: the acceleration-structure table, and the structures resident
+                Send<void, id, NSUInteger, NSUInteger>(e, "setBuffer:offset:atIndex:", m_rayTable, 0, 3);
+                Send<void, const id*, NSUInteger, NSUInteger>(e, "useResources:count:usage:", m_rayResident.data(), m_rayResident.size(), kResourceUsageRead);
             }
             if (texture) { Send<void, id, NSUInteger>(e, "setTexture:atIndex:", texture, 0); }
             if (group64) { // (KernelContext::Shared: groups of 64 along x)
@@ -764,7 +786,7 @@ private:
 
     id Library(const std::string& source) {
         id options = Send(SendClass("MTLCompileOptions", "alloc"), "init");
-        if (source.find("struct NativeTextures") != std::string::npos) { // gpuResourceID argument buffers: Metal 3 layout
+        if (source.find("struct NativeTextures") != std::string::npos || source.find("struct RayScenes") != std::string::npos) { // gpuResourceID argument buffers: Metal 3 layout
             Send<void, NSUInteger>(options, "setLanguageVersion:", 0x30000); // MTLLanguageVersion3_0
         }
         // Fast maths (Metal's default): measured on an M5, Turbo Racers 1.16 W -> 0.79 W at 60 fps. Results differ from
@@ -904,6 +926,67 @@ private:
         ImageDesc desc{};
     };
     bool m_nativeSupported = false;
+    // Hardware ray tracing: one primitive acceleration structure per scene; m_rayTable = their gpuResourceIDs by slot
+    // (the handle's first word), bound at buffer 3 for kernels with ray queries (MslEmitter.cpp, RayQueryOp).
+    struct RayScene { id vertices = nullptr, accel = nullptr; std::uint64_t version = 0; std::uint32_t slot = 0; };
+    std::unordered_map<std::string, RayScene> m_rayScenes;
+    std::vector<id> m_rayResident;
+    id m_rayTable = nullptr;
+    bool m_rayQuery = false;
+    struct AccelSizes { NSUInteger accelerationStructureSize, buildScratchBufferSize, refitScratchBufferSize; };
+    AccelSizes SizesFor(id descriptor) {
+#if defined(__x86_64__) // (structs over 16 bytes come back through objc_msgSend_stret there; arm64 uses x8 with plain objc_msgSend)
+        AccelSizes out{};
+        reinterpret_cast<void (*)(AccelSizes*, id, SEL, id)>(objc_msgSend_stret)(&out, m_device, sel_registerName("accelerationStructureSizesWithDescriptor:"), descriptor);
+        return out;
+#else
+        return Send<AccelSizes, id>(m_device, "accelerationStructureSizesWithDescriptor:", descriptor);
+#endif
+    }
+    bool PrepareRayScene(const std::string& key, const FrameNode& node) {
+        auto it = m_rayScenes.find(key);
+        if (it == m_rayScenes.end()) {
+            if (m_rayScenes.size() >= kRaySceneSlots) { return false; }
+            it = m_rayScenes.emplace(key, RayScene{}).first;
+            it->second.slot = std::uint32_t(m_rayScenes.size() - 1);
+        }
+        RayScene& r = it->second;
+        (*node.accelHandle)[0] = r.slot, (*node.accelHandle)[1] = 0, (*node.accelHandle)[3] = 0;
+        if (r.accel && r.version == node.version) { return true; }
+        const NSUInteger triangles = node.accelVertices.size() / 9;
+        if (triangles == 0) { return false; }
+        if (!m_rayTable) {
+            m_rayTable = Send<id, NSUInteger, NSUInteger>(m_device, "newBufferWithLength:options:", kRaySceneSlots * 8, kResourceShared);
+            if (!m_rayTable) { return false; }
+        }
+        if (r.accel) { FinishAll(); } // a new version: frames in flight may still trace the old structure (rare: static scenes)
+        Release(r.accel), Release(r.vertices);
+        r.vertices = Send<id, const void*, NSUInteger, NSUInteger>(m_device, "newBufferWithBytes:length:options:", node.accelVertices.data(), triangles * 36, kResourceShared);
+        id geometry = SendClass("MTLAccelerationStructureTriangleGeometryDescriptor", "descriptor");
+        Send<void, id>(geometry, "setVertexBuffer:", r.vertices);
+        Send<void, NSUInteger>(geometry, "setVertexStride:", 12);
+        Send<void, NSUInteger>(geometry, "setTriangleCount:", triangles);
+        Send<void, bool>(geometry, "setOpaque:", true);
+        id descriptor = SendClass("MTLPrimitiveAccelerationStructureDescriptor", "descriptor");
+        Send<void, id>(descriptor, "setGeometryDescriptors:", SendClass("NSArray", "arrayWithObject:", geometry));
+        const AccelSizes sizes = SizesFor(descriptor);
+        r.accel = Send<id, NSUInteger>(m_device, "newAccelerationStructureWithSize:", sizes.accelerationStructureSize);
+        id scratch = Send<id, NSUInteger, NSUInteger>(m_device, "newBufferWithLength:options:", std::max<NSUInteger>(sizes.buildScratchBufferSize, 16), kResourcePrivate);
+        if (!r.vertices || !r.accel || !scratch) { Release(scratch); return false; }
+        // Built at once on its own command buffer (scenes change rarely): ready before this frame's kernels run.
+        id cb = Send(m_queue, "commandBuffer");
+        id enc = Send(cb, "accelerationStructureCommandEncoder");
+        Send<void, id, id, id, NSUInteger>(enc, "buildAccelerationStructure:descriptor:scratchBuffer:scratchBufferOffset:", r.accel, descriptor, scratch, 0);
+        Send<void>(enc, "endEncoding");
+        Send<void>(cb, "commit");
+        Send<void>(cb, "waitUntilCompleted");
+        Release(scratch);
+        static_cast<std::uint64_t*>(Send<void*>(m_rayTable, "contents"))[r.slot] = Send<std::uint64_t>(r.accel, "gpuResourceID");
+        r.version = node.version;
+        m_rayResident.clear();
+        for (auto& [k, scene] : m_rayScenes) { if (scene.accel) { m_rayResident.push_back(scene.accel); } }
+        return true;
+    }
     id m_textureTable = nullptr;
     std::vector<NativeTexture> m_native;
     std::vector<id> m_nativeResident; // every native texture: made resident on each encoder that may sample them

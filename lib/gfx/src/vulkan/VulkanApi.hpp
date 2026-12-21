@@ -120,9 +120,18 @@ struct Api {
     X(vkGetSwapchainImagesKHR)          \
     X(vkAcquireNextImageKHR)            \
     X(vkQueuePresentKHR)
+    // Optional: hardware ray tracing (VK_KHR_acceleration_structure + VK_KHR_ray_query; bufferDeviceAddress)
+#define MACRO_VK_RAY_FUNCTIONS(X)                    \
+    X(vkGetBufferDeviceAddress)                      \
+    X(vkGetAccelerationStructureBuildSizesKHR)       \
+    X(vkCreateAccelerationStructureKHR)              \
+    X(vkDestroyAccelerationStructureKHR)             \
+    X(vkCmdBuildAccelerationStructuresKHR)           \
+    X(vkGetAccelerationStructureDeviceAddressKHR)
 #define MACRO_VK_DECLARE_OPTIONAL(name) PFN_##name name = nullptr;
     MACRO_VK_SURFACE_FUNCTIONS(MACRO_VK_DECLARE_OPTIONAL)
     MACRO_VK_SWAPCHAIN_FUNCTIONS(MACRO_VK_DECLARE_OPTIONAL)
+    MACRO_VK_RAY_FUNCTIONS(MACRO_VK_DECLARE_OPTIONAL)
 #undef MACRO_VK_DECLARE_OPTIONAL
     PFN_vkVoidFunction vkCreateXlibSurfaceKHR = nullptr, vkCreateWaylandSurfaceKHR = nullptr, vkCreateWin32SurfaceKHR = nullptr,
                        vkCreateMetalSurfaceEXT = nullptr;

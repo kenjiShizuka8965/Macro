@@ -76,6 +76,7 @@ bool Api::LoadDevice(VkDevice device) {
 #undef MACRO_VK_LOAD
 #define MACRO_VK_LOAD_OPTIONAL(name) name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(device, #name));
     MACRO_VK_SWAPCHAIN_FUNCTIONS(MACRO_VK_LOAD_OPTIONAL)
+    MACRO_VK_RAY_FUNCTIONS(MACRO_VK_LOAD_OPTIONAL)
 #undef MACRO_VK_LOAD_OPTIONAL
     return ok;
 }

@@ -69,6 +69,10 @@ enum class Op : std::uint8_t {
     BufAtomic,  ///< dy = AtomicOp, b.x = operand, d.x = comparand (CompareExchange): the old word, splatted
     Then,       ///< a's value, after memory op c (keeps a kernel's stores when it returns an image value)
     InstanceId, ///< mesh vertex programs: this instance of the draw (0 .. MeshDraw::instances - 1), splatted
+    /// Hardware ray query (KernelContext::RayQueryHit; only emitted where GpuCapabilities::rayQuery): c.xy = the
+    /// acceleration structure's 64-bit address as bits, a.xyz = origin, b.xyz = direction, value.x = tMax, value.y =
+    /// tMin, dx = 1: any hit (stop at the first). Value: (t or tMax, primitive index or -1, barycentric u, v).
+    RayQuery,
     Count
 };
 
@@ -331,6 +335,14 @@ public:
     /// Native matrix units where the backend has them (Metal: simdgroup matrices), else each thread computes 4 of C.
     /// Barriers around it are inserted like other shared accesses.
     void MatMulAcc(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t k, bool halfInputs = false);
+    /// Hardware ray tracing: traces one ray against the acceleration structure whose address is in `handle`.xy (the
+    /// words lib/RayTracing.cpp's RtUpload gets from FrameBuilder::AccelerationStructure). Opaque triangles, both
+    /// faces. Returns (t, primitive index in build order or -1, u, v); t = tMax on a miss. Only where the backend
+    /// supports ray queries (HardwareRayQuery()): RtTrace falls back to a BVH walk elsewhere.
+    Expr RayQueryHit(Expr handle, Expr origin, Expr direction, float tMin, float tMax, bool anyHit);
+    /// Set by FrameBuilder: whether this frame's backend runs ray queries (RtTrace picks its lowering from it).
+    bool HardwareRayQuery() const noexcept { return m_rayQuery; }
+    void SetHardwareRayQuery(bool on) noexcept { m_rayQuery = on; }
     Expr Load(int buffer, Expr wordIndex);     ///< 4 words (x = word i, y = i + 1 ...) as float bits
     Expr LoadWord(int buffer, Expr wordIndex); ///< one word, splatted
     Expr Store(int buffer, Expr wordIndex, Expr value);     ///< 4 words; returns a value to ignore
@@ -355,6 +367,7 @@ private:
 public:
 
 private:
+    bool m_rayQuery = false;
     KernelGraph& m_graph;
     std::vector<std::array<float, 4>>& m_uniforms;
 };

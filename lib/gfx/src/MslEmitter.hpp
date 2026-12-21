@@ -11,6 +11,9 @@
 
 namespace macro::gfx {
 
+/// Acceleration-structure slots in MetalBackend's ray-scene table (Op::RayQuery handles name a slot).
+inline constexpr std::uint32_t kRaySceneSlots = 16;
+
 /// `storage`: the last `storage` inputs are storage buffers; `compute`: no image output (effects only).
 /// `native`: bit i = input i is a native texture (argument buffer at buffer 2: MetalBackend).
 std::string EmitKernelMsl(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat, std::size_t storage = 0, bool compute = false,

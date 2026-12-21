@@ -74,6 +74,7 @@ Image FrameBuilder::Kernel(std::string_view name, std::span<const Image> inputs,
     for (const Image& i : inputs) { n.inputs.push_back(i.node); }
     n.kernel.inputCount = static_cast<std::uint8_t>(inputs.size());
     KernelContext k(n.kernel, m_uniforms);
+    k.SetHardwareRayQuery(m_rayQuery);
     Expr root = fn(k);
     if (!root.graph) { root = k.Const(root.Literal()[0], root.Literal()[1], root.Literal()[2], root.Literal()[3]); }
     n.kernel.root = k.Finish(root).id;
@@ -98,6 +99,14 @@ StorageBuffer FrameBuilder::Storage(std::string_view name, std::uint32_t words, 
     return {Push(std::move(n)), words};
 }
 
+StorageBuffer FrameBuilder::AccelerationStructure(std::string_view name, std::span<const float> vertices, std::uint64_t version) {
+    auto handle = std::make_shared<std::array<std::uint32_t, 4>>();
+    const StorageBuffer b = Storage(name, 4, std::span<const std::uint32_t>(handle->data(), 4), version);
+    m_nodes[b.node].accelVertices = vertices;
+    m_nodes[b.node].accelHandle = std::move(handle);
+    return b;
+}
+
 void FrameBuilder::Compute(std::string_view name, std::uint32_t threadsX, std::uint32_t threadsY, std::span<const Image> images,
                            std::span<const StorageBuffer> buffers, const KernelFn& fn) {
     FrameNode n;
@@ -108,6 +117,7 @@ void FrameBuilder::Compute(std::string_view name, std::uint32_t threadsX, std::u
     for (const StorageBuffer& b : buffers) { n.storage.push_back(b.node); }
     n.kernel.inputCount = static_cast<std::uint8_t>(images.size());
     KernelContext k(n.kernel, m_uniforms);
+    k.SetHardwareRayQuery(m_rayQuery);
     fn(k); // (the value is ignored: a compute step is its effects)
     n.kernel.root = n.kernel.memory != kNone ? n.kernel.memory : k.Const(0, 0, 0, 0).id; // the last effect: keeps the chain alive
     Push(std::move(n));
@@ -143,6 +153,7 @@ Image FrameBuilder::Raster(std::string_view name, ImageDesc target, std::span<co
     if (base.IsValid()) { n.inputs.push_back(base.node), n.hasBase = true; }
     n.kernel.inputCount = static_cast<std::uint8_t>(textures.size());
     KernelContext k(n.kernel, m_uniforms);
+    k.SetHardwareRayQuery(m_rayQuery);
     Expr root = program(k);
     if (!root.graph) { root = k.Const(root.Literal()[0], root.Literal()[1], root.Literal()[2], root.Literal()[3]); }
     n.kernel.root = root.id;
@@ -216,6 +227,7 @@ Image FrameBuilder::Raster(std::string_view name, ImageDesc target, std::span<co
     if (base.IsValid()) { n.inputs.push_back(base.node), n.hasBase = true; }
     n.kernel.inputCount = static_cast<std::uint8_t>(textures.size());
     KernelContext k(n.kernel, m_uniforms);
+    k.SetHardwareRayQuery(m_rayQuery);
     Expr root = program(k);
     if (!root.graph) { root = k.Const(root.Literal()[0], root.Literal()[1], root.Literal()[2], root.Literal()[3]); }
     n.kernel.root = root.id;
@@ -269,6 +281,7 @@ Image FrameBuilder::RasterMeshes(std::string_view name, ImageDesc target, const 
         m_uniforms.insert(m_uniforms.end(), pass.uniforms.begin(), pass.uniforms.end());
     } else if (pass.fragmentFn) {
         KernelContext k(n.kernel, m_uniforms);
+    k.SetHardwareRayQuery(m_rayQuery);
         Expr root = pass.fragmentFn(k);
         if (!root.graph) { root = k.Const(root.Literal()[0], root.Literal()[1], root.Literal()[2], root.Literal()[3]); }
         n.kernel.root = root.id;
