@@ -2386,12 +2386,18 @@ void TestDtypes() {
         // GGUF blocks: random bytes with finite fp16 scales, dequantised against ggml's formulas
         for (int qi = 0; qi < int(QuantFormat::Count); ++qi) {
             const QuantFormat q = QuantFormat(qi);
-            constexpr std::uint32_t blocks = 64, count = blocks * 32;
+            const std::uint32_t blocks = 64, count = blocks * QuantBlockElements(q);
             std::vector<std::uint8_t> bytes(blocks * QuantBlockBytes(q) + 4, 0);
             for (auto& b : bytes) { seed = seed * 1664525u + 1013904223u; b = std::uint8_t(seed >> 24); }
             for (std::uint32_t b = 0; b < blocks; ++b) { // scales: finite halves (and a sane E8M0 for mxfp4)
                 const std::size_t o = b * QuantBlockBytes(q);
                 if (q == QuantFormat::MXFP4) { bytes[o] = std::uint8_t(100 + b % 50); continue; }
+                if (q == QuantFormat::Q6_K) { const std::uint16_t d6 = FloatToHalf(0.001f * float(1 + b % 9)); bytes[o + 208] = std::uint8_t(d6), bytes[o + 209] = std::uint8_t(d6 >> 8); continue; }
+                if (q == QuantFormat::Q4_K) { // d and dmin
+                    const std::uint16_t d4 = FloatToHalf(0.002f * float(1 + b % 5)), m4 = FloatToHalf(0.003f * float(b % 4));
+                    bytes[o] = std::uint8_t(d4), bytes[o + 1] = std::uint8_t(d4 >> 8), bytes[o + 2] = std::uint8_t(m4), bytes[o + 3] = std::uint8_t(m4 >> 8);
+                    continue;
+                }
                 const std::uint16_t d = FloatToHalf(0.01f * float(1 + b % 7)), m = FloatToHalf(-0.03f * float(b % 5));
                 bytes[o] = std::uint8_t(d), bytes[o + 1] = std::uint8_t(d >> 8);
                 if (q == QuantFormat::Q4_1 || q == QuantFormat::Q5_1) { bytes[o + 2] = std::uint8_t(m), bytes[o + 3] = std::uint8_t(m >> 8); }

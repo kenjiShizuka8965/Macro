@@ -218,13 +218,13 @@ std::vector<BenchOp> MakeOps(Data& d) {
                            return StoreAs(k, 0, Dtype::FP8_E4M3, k.ThreadIndex(), ToFloat(k.ThreadIndex()) * 0.001f);
                        });
                    }});
-    for (const QuantFormat q : {QuantFormat::Q4_0, QuantFormat::Q8_0, QuantFormat::MXFP4}) {
+    for (const QuantFormat q : {QuantFormat::Q4_0, QuantFormat::Q8_0, QuantFormat::MXFP4, QuantFormat::Q4_K, QuantFormat::Q6_K}) {
         static std::string names[int(QuantFormat::Count)];
         names[int(q)] = "quant." + std::string(QuantName(q));
-        const double bytes = double(dtElems) / 32 * QuantBlockBytes(q);
+        const double bytes = double(dtElems) / QuantBlockElements(q) * QuantBlockBytes(q);
         ops.push_back({names[int(q)].c_str(), "GB/s", bytes / 1e9, "GGUF blocks dequantised to f32 (4 elements per thread)",
                        [&d, q, dtElems](FrameBuilder& f) {
-                           const std::uint32_t words = std::uint32_t(std::uint64_t(dtElems) / 32 * QuantBlockBytes(q) / 4 + 1);
+                           const std::uint32_t words = std::uint32_t(std::uint64_t(dtElems) / QuantBlockElements(q) * QuantBlockBytes(q) / 4 + 1);
                            const StorageBuffer bufs[] = {f.Storage("op.q.in", words, std::span<const std::uint32_t>(d.big.data(), words), 1), f.Storage("op.q.out", dtElems / 4, {}, 1)};
                            f.Compute("op." + names[int(q)], 1024, dtElems / 4 / 1024, {}, bufs, [q](KernelContext& k) {
                                const Expr v = LoadQuant4(k, 0, q, IMul(k.ThreadIndex(), Bits(4)));

@@ -260,7 +260,8 @@ Expr StoreAs(KernelContext& k, int buffer, Dtype t, Expr index, Expr value) {
 namespace {
 struct QuantInfo { QuantFormat f; std::uint32_t bytes; std::string_view name; };
 constexpr QuantInfo kQuant[] = {{QuantFormat::Q8_0, 34, "q8_0"}, {QuantFormat::Q4_0, 18, "q4_0"}, {QuantFormat::Q4_1, 20, "q4_1"},
-                                {QuantFormat::Q5_0, 22, "q5_0"}, {QuantFormat::Q5_1, 24, "q5_1"}, {QuantFormat::MXFP4, 17, "mxfp4"}};
+                                {QuantFormat::Q5_0, 22, "q5_0"}, {QuantFormat::Q5_1, 24, "q5_1"}, {QuantFormat::MXFP4, 17, "mxfp4"},
+                                {QuantFormat::Q4_K, 144, "q4_K"}, {QuantFormat::Q6_K, 210, "q6_K"}};
 static_assert(sizeof(kQuant) / sizeof(kQuant[0]) == std::size_t(QuantFormat::Count));
 constexpr int kFp4[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12}; // ggml kvalues_mxfp4 (2 x E2M1)
 
@@ -284,7 +285,7 @@ Expr ByteOf4(KernelContext& k, int buffer, Expr at, std::uint32_t e) {
 float E8m0Half(std::uint32_t e) { return e < 2 ? std::bit_cast<float>(0x00200000u << e) : std::bit_cast<float>((e - 1) << 23); }
 } // namespace
 
-std::uint32_t QuantBlockElements(QuantFormat) { return 32; }
+std::uint32_t QuantBlockElements(QuantFormat f) { return f == QuantFormat::Q4_K || f == QuantFormat::Q6_K ? 256u : 32u; }
 std::uint32_t QuantBlockBytes(QuantFormat f) { return kQuant[std::size_t(f)].bytes; }
 std::string_view QuantName(QuantFormat f) { return kQuant[std::size_t(f)].name; }
 
@@ -304,6 +305,33 @@ Expr QuantElement(KernelContext& k, int buffer, QuantFormat f, Expr base, Expr j
         const Expr lo = Half16(k, buffer, IAdd(base, Bits(qhAt))), hi = Half16(k, buffer, IAdd(base, Bits(qhAt + 2)));
         return IAnd(IShr(IOr(lo, IShl(hi, Bits(16))), je), Bits(1));
     };
+    if (f == QuantFormat::Q4_K) { // d, dmin, 12 bytes of 6-bit scales / mins, 128 bytes of nibbles (ggml get_scale_min_k4)
+        const Expr g = IShr(je, Bits(6)), hi = IAnd(IShr(je, Bits(5)), Bits(1)), l = IAnd(je, Bits(31));
+        const Expr qb = ByteOf4(k, buffer, IAdd(base, IAdd(Bits(16), IAdd(IMul(g, Bits(32)), IAnd(j, Bits(31))))), e);
+        const Expr q = Select(Less(ToFloat(hi), Expr(0.5f)), IAnd(qb, Bits(15)), IShr(qb, Bits(4)));
+        (void)l;
+        const Expr sj = IAdd(IMul(g, Bits(2)), hi); // sub-block 0..7
+        auto sb = [&](Expr at) { return Byte(k, buffer, IAdd(base, IAdd(Bits(4), at))); };
+        const Expr firstFour = Less(ToFloat(sj), Expr(3.5f));
+        const Expr jLow = IAnd(sj, Bits(3));                       // j, or j - 4
+        const Expr sc = Select(firstFour, IAnd(sb(jLow), Bits(63)), IOr(IAnd(sb(IAdd(jLow, Bits(8))), Bits(15)), IShl(IShr(sb(jLow), Bits(6)), Bits(4))));
+        const Expr mn = Select(firstFour, IAnd(sb(IAdd(jLow, Bits(4))), Bits(63)), IOr(IShr(sb(IAdd(jLow, Bits(8))), Bits(4)), IShl(IShr(sb(IAdd(jLow, Bits(4))), Bits(6)), Bits(4))));
+        return fp16(0) * ToFloat(sc) * ToFloat(q) - fp16(2) * ToFloat(mn);
+    }
+    if (f == QuantFormat::Q6_K) { // 128 bytes low nibbles, 64 bytes of 2-bit highs, 16 int8 scales, d
+        const Expr half = IShr(je, Bits(7)), r = IAnd(je, Bits(127)), quarter = IShr(r, Bits(5));
+        const Expr l0 = IAnd(j, Bits(31)); // (j's lane 0; e is added inside ByteOf4)
+        const Expr qlAt = IAdd(base, IAdd(IMul(half, Bits(64)), IAdd(l0, IMul(IAnd(quarter, Bits(1)), Bits(32)))));
+        const Expr qlb = ByteOf4(k, buffer, qlAt, e);
+        const Expr low = Select(Less(ToFloat(quarter), Expr(1.5f)), IAnd(qlb, Bits(15)), IShr(qlb, Bits(4)));
+        const Expr qhb = ByteOf4(k, buffer, IAdd(base, IAdd(Bits(128), IAdd(IMul(half, Bits(32)), l0))), e);
+        const Expr high = IAnd(IShr(qhb, IMul(quarter, Bits(2))), Bits(3));
+        const Expr q = ToFloat(IOr(low, IShl(high, Bits(4)))) - 32.0f;
+        const Expr scAt = IAdd(base, IAdd(Bits(192), IAdd(IMul(half, Bits(8)), IAdd(IShr(IAnd(je, Bits(31)), Bits(4)), IMul(quarter, Bits(2))))));
+        const Expr scb = Byte(k, buffer, scAt);
+        const Expr sc = ToFloat(scb) - 256.0f * ToFloat(IShr(scb, Bits(7)));
+        return fp16(208) * sc * q;
+    }
     switch (f) {
         case QuantFormat::Q8_0: {
             const Expr q = ByteOf4(k, buffer, IAdd(base, IAdd(Bits(2), j)), e);
@@ -326,11 +354,13 @@ Expr QuantElement(KernelContext& k, int buffer, QuantFormat f, Expr base, Expr j
 } // namespace
 
 Expr LoadQuant(KernelContext& k, int buffer, QuantFormat f, Expr index) {
-    return QuantElement(k, buffer, f, IMul(IShr(index, Bits(5)), Bits(QuantBlockBytes(f))), IAnd(index, Bits(31)), 0);
+    const std::uint32_t shift = QuantBlockElements(f) == 256 ? 8 : 5;
+    return QuantElement(k, buffer, f, IMul(IShr(index, Bits(shift)), Bits(QuantBlockBytes(f))), IAnd(index, Bits(QuantBlockElements(f) - 1)), 0);
 }
 
 Expr LoadQuant4(KernelContext& k, int buffer, QuantFormat f, Expr index) {
-    const Expr base = IMul(IShr(index, Bits(5)), Bits(QuantBlockBytes(f))), j = IAnd(index, Bits(31));
+    const std::uint32_t shift = QuantBlockElements(f) == 256 ? 8 : 5;
+    const Expr base = IMul(IShr(index, Bits(shift)), Bits(QuantBlockBytes(f))), j = IAnd(index, Bits(QuantBlockElements(f) - 1));
     return Combine(QuantElement(k, buffer, f, base, j, 0).x(), QuantElement(k, buffer, f, base, j, 1).x(), QuantElement(k, buffer, f, base, j, 2).x(),
                    QuantElement(k, buffer, f, base, j, 3).x());
 }
@@ -339,6 +369,48 @@ std::vector<float> DequantizeReference(QuantFormat f, std::span<const std::uint8
     std::vector<float> out(count, 0.0f);
     const std::uint32_t bytes = QuantBlockBytes(f);
     auto half = [&](std::size_t at) { return HalfToFloat(std::uint16_t(b[at] | (b[at + 1] << 8))); };
+    if (f == QuantFormat::Q4_K || f == QuantFormat::Q6_K) { // ggml dequantize_row_q4_K / _q6_K
+        for (std::size_t blk = 0; blk * 256 < count && (blk + 1) * bytes <= b.size(); ++blk) {
+            const std::uint8_t* x = &b[blk * bytes];
+            float* y = &out[blk * 256];
+            if (f == QuantFormat::Q4_K) {
+                const float d = HalfToFloat(std::uint16_t(x[0] | (x[1] << 8))), mn = HalfToFloat(std::uint16_t(x[2] | (x[3] << 8)));
+                const std::uint8_t* sc = x + 4;
+                const std::uint8_t* q = x + 16;
+                auto scaleMin = [&](int j, std::uint8_t& s, std::uint8_t& m) {
+                    if (j < 4) { s = sc[j] & 63, m = sc[j + 4] & 63; }
+                    else { s = std::uint8_t((sc[j + 4] & 0xF) | ((sc[j - 4] >> 6) << 4)), m = std::uint8_t((sc[j + 4] >> 4) | ((sc[j] >> 6) << 4)); }
+                };
+                int is = 0;
+                for (int j = 0; j < 256; j += 64) {
+                    std::uint8_t s, m;
+                    scaleMin(is, s, m);
+                    const float d1 = d * float(s), m1 = mn * float(m);
+                    scaleMin(is + 1, s, m);
+                    const float d2 = d * float(s), m2 = mn * float(m);
+                    for (int l = 0; l < 32; ++l) { y[j + l] = d1 * float(q[l] & 0xF) - m1; }
+                    for (int l = 0; l < 32; ++l) { y[j + 32 + l] = d2 * float(q[l] >> 4) - m2; }
+                    q += 32, is += 2;
+                }
+            } else {
+                const float d = HalfToFloat(std::uint16_t(x[208] | (x[209] << 8)));
+                const std::uint8_t* ql = x;
+                const std::uint8_t* qh = x + 128;
+                const std::int8_t* sc = reinterpret_cast<const std::int8_t*>(x + 192);
+                for (int n = 0; n < 256; n += 128) {
+                    for (int l = 0; l < 32; ++l) {
+                        const int is = l / 16;
+                        const int q1 = int((ql[l] & 0xF) | (((qh[l] >> 0) & 3) << 4)) - 32, q2 = int((ql[l + 32] & 0xF) | (((qh[l] >> 2) & 3) << 4)) - 32;
+                        const int q3 = int((ql[l] >> 4) | (((qh[l] >> 4) & 3) << 4)) - 32, q4 = int((ql[l + 32] >> 4) | (((qh[l] >> 6) & 3) << 4)) - 32;
+                        y[n + l] = d * float(sc[is]) * float(q1), y[n + l + 32] = d * float(sc[is + 2]) * float(q2);
+                        y[n + l + 64] = d * float(sc[is + 4]) * float(q3), y[n + l + 96] = d * float(sc[is + 6]) * float(q4);
+                    }
+                    ql += 64, qh += 32, sc += 8;
+                }
+            }
+        }
+        return out;
+    }
     for (std::size_t blk = 0; blk * 32 < count && (blk + 1) * bytes <= b.size(); ++blk) {
         const std::size_t o = blk * bytes;
         for (int j = 0; j < 16; ++j) {

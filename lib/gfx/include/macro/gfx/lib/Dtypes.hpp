@@ -52,8 +52,8 @@ Expr DecodeExpr(Dtype t, Expr bits);
 Expr EncodeExpr(Dtype t, Expr value);
 
 /// GGUF / ggml block formats (ggml-common.h). Elements are dequantised exactly as ggml's dequantize_row_*.
-enum class QuantFormat : std::uint8_t { Q8_0, Q4_0, Q4_1, Q5_0, Q5_1, MXFP4, Count };
-std::uint32_t QuantBlockElements(QuantFormat f); ///< 32 for all of these
+enum class QuantFormat : std::uint8_t { Q8_0, Q4_0, Q4_1, Q5_0, Q5_1, MXFP4, Q4_K, Q6_K, Count };
+std::uint32_t QuantBlockElements(QuantFormat f); ///< 32, or 256 for the K-quants (super-blocks)
 std::uint32_t QuantBlockBytes(QuantFormat f);
 std::string_view QuantName(QuantFormat f);
 /// Element `index` of a tensor stored as consecutive blocks from byte 0 of `buffer`.
