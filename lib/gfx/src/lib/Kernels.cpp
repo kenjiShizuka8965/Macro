@@ -113,11 +113,12 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
     // the DenseMatrixImpl staging (lib/Nn.cpp) with arbitrary a/b/c instead of a layer's fixed layout.
     const std::uint32_t rowTiles = (m + 15) / 16, outTiles = n / 16;
     constexpr std::uint32_t kc = 16, A = 0, B = kc * 16, C = 2 * kc * 16;
-    f.Compute(name + ".matrix", rowTiles * outTiles * 64, 1, {}, buffers, [&](KernelContext& kt) {
+    // 2D grid (one dispatch side is capped near 512K threads): x = output tile x 64 threads, y = row tile
+    f.Compute(name + ".matrix", outTiles * 64, rowTiles, {}, buffers, [&](KernelContext& kt) {
         kt.Shared(C + 256);
         const int sh = KernelContext::kShared;
-        const Expr x = kt.ThreadId().x(), l = IAnd(x, Bits(63u)), g = IShr(x, Bits(6u));
-        const Expr rowTile = IDiv(g, Bits(outTiles)), outTile = IMod(g, Bits(outTiles));
+        const Expr x = kt.ThreadId().x(), l = IAnd(x, Bits(63u));
+        const Expr rowTile = kt.ThreadId().y(), outTile = IShr(x, Bits(6u));
         const Expr r = IShr(l, Bits(2u)), q4 = IMul(IAnd(l, Bits(3u)), Bits(4u));
         const Expr o = IAdd(IMul(outTile, Bits(16u)), q4), row = IAdd(IMul(rowTile, Bits(16u)), r);
         const Expr cAt = IAdd(Bits(C), IAdd(IMul(r, Bits(16u)), q4));
