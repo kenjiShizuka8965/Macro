@@ -248,11 +248,11 @@ struct Runner {
         }
     }
 
-    /// Runs one instruction over kLanes pixels. The body is compiled twice - baseline (SSE2 / NEON / WASM) and AVX2+FMA
-    /// (8-wide) - and the copy for this CPU is picked once (core/Cpu.hpp; MACRO_SIMD=sse4 caps it).
+    /// Runs one instruction over kLanes pixels. The body is compiled three times - baseline (SSE2 / NEON / WASM), AVX2+FMA
+    /// (8-wide) and AVX-512 (16-wide) - and the copy for this CPU is picked once (core/Cpu.hpp; MACRO_SIMD=avx2 caps it).
     void Eval(const KernelProgram::Instr& n, float* regs, int x0, int y) const {
         using Fn = void (Runner::*)(const KernelProgram::Instr&, float*, int, int) const;
-        static const Fn chosen = ChosenSimd() >= SimdLevel::Avx2 ? &Runner::EvalAvx2 : &Runner::EvalBase;
+        static const Fn chosen = ChosenSimd() >= SimdLevel::Avx512 ? &Runner::EvalAvx512 : ChosenSimd() >= SimdLevel::Avx2 ? &Runner::EvalAvx2 : &Runner::EvalBase;
         (this->*chosen)(n, regs, x0, y);
     }
     /// Storage buffer ops, lane by lane (lanes past the row's end do nothing). Every access is an atomic_ref (relaxed):
@@ -370,6 +370,7 @@ struct Runner {
     }
     void EvalBase(const KernelProgram::Instr& n, float* regs, int x0, int y) const { EvalBody(n, regs, x0, y); }
     MACRO_SIMD_TARGET_AVX2 void EvalAvx2(const KernelProgram::Instr& n, float* regs, int x0, int y) const { EvalBody(n, regs, x0, y); }
+    MACRO_SIMD_TARGET_AVX512 void EvalAvx512(const KernelProgram::Instr& n, float* regs, int x0, int y) const { EvalBody(n, regs, x0, y); } // (16-wide)
 
     MACRO_FORCE_INLINE void EvalBody(const KernelProgram::Instr& n, float* regs, int x0, int y) const {
         float* MACRO_RESTRICT o = regs + std::size_t(n.dst) * kN;

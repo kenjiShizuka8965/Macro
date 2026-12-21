@@ -88,17 +88,23 @@ MACRO_FORCE_INLINE void SpanBody(const Prim& p, int y, int xa, int xb, const Buf
     }
 }
 
-// Each variant compiled twice: baseline and AVX2+FMA+F16C (half-float rounding in hardware); picked once per CPU.
+// Each variant compiled three times: baseline, AVX2+FMA+F16C (half-float rounding in hardware) and AVX-512; picked
+// once per CPU.
 template <Format F, Blend B, bool S, bool T, bool L>
 void SpanBase(const Prim& p, int y, int xa, int xb, const Buffer* tex, float* row) { SpanBody<F, B, S, T, L>(p, y, xa, xb, tex, row); }
 template <Format F, Blend B, bool S, bool T, bool L>
 MACRO_SIMD_TARGET_AVX2 void SpanAvx2(const Prim& p, int y, int xa, int xb, const Buffer* tex, float* row) { SpanBody<F, B, S, T, L>(p, y, xa, xb, tex, row); }
+template <Format F, Blend B, bool S, bool T, bool L>
+MACRO_SIMD_TARGET_AVX512 void SpanAvx512(const Prim& p, int y, int xa, int xb, const Buffer* tex, float* row) { SpanBody<F, B, S, T, L>(p, y, xa, xb, tex, row); }
 inline bool UseAvx2() {
     static const bool avx2 = ChosenSimd() >= SimdLevel::Avx2;
     return avx2;
 }
 template <Format F, Blend B, bool S, bool T, bool L>
-SpanFn PickIsa() { return UseAvx2() ? &SpanAvx2<F, B, S, T, L> : &SpanBase<F, B, S, T, L>; }
+SpanFn PickIsa() {
+    static const bool avx512 = ChosenSimd() >= SimdLevel::Avx512;
+    return avx512 ? &SpanAvx512<F, B, S, T, L> : UseAvx2() ? &SpanAvx2<F, B, S, T, L> : &SpanBase<F, B, S, T, L>;
+}
 template <Format F, Blend B, bool S, bool T>
 SpanFn PickFilter(bool linear) { return linear ? PickIsa<F, B, S, T, true>() : PickIsa<F, B, S, T, false>(); }
 template <Format F, Blend B, bool S>

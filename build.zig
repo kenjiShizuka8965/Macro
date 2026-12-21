@@ -152,7 +152,7 @@ fn linkPlatformLibraries(ctx: Ctx, m: *std.Build.Module) void {
             if (ctx.graphics.opengl) m.linkSystemLibrary("opengl32", .{});
         },
         .macos => {
-            for ([_][]const u8{ "Cocoa", "CoreVideo", "IOKit", "CoreAudio", "AudioToolbox", "CoreFoundation", "Foundation", "GameController", "CoreHaptics", "UniformTypeIdentifiers", "QuartzCore", "ImageIO", "CoreGraphics" }) |f|
+            for ([_][]const u8{ "Cocoa", "CoreVideo", "IOKit", "CoreAudio", "AudioToolbox", "CoreFoundation", "Foundation", "GameController", "CoreHaptics", "UniformTypeIdentifiers", "QuartzCore", "ImageIO", "CoreGraphics", "Accelerate" }) |f|
                 m.linkFramework(f, .{});
             if (ctx.graphics.opengl) m.linkFramework("OpenGL", .{});
             if (ctx.graphics.metal) m.linkFramework("Metal", .{});
@@ -184,7 +184,7 @@ pub fn build(b: *std.Build) void {
     core.root_module.addIncludePath(b.path("core/include"));
     core.root_module.addCSourceFiles(.{
         .root = b.path("core/src"),
-        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gltf.cpp", "GltfDraco.cpp", "Dialogue.cpp", "SpringBones.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/SoftBody.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "anim/BodyIk.cpp", "anim/Retarget.cpp", "Bvh.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "vr/VrBody.cpp", "vr/ControllerAnimator.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
+        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gltf.cpp", "GltfDraco.cpp", "Dialogue.cpp", "SpringBones.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/SoftBody.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "anim/BodyIk.cpp", "anim/Retarget.cpp", "Bvh.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "simd/Gemm.cpp", "vr/VrBody.cpp", "vr/ControllerAnimator.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
         .flags = ctx.cpp,
     });
     // meshoptimizer (MIT): glTF meshopt decoding now; simplification (LODs) later.

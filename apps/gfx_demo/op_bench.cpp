@@ -18,7 +18,9 @@
 #include <string>
 #include <vector>
 
+#include "macro/core/Cpu.hpp"
 #include "macro/core/JobSystem.hpp"
+#include "macro/core/simd/Gemm.hpp"
 #include <thread>
 #include "macro/gfx/Frame.hpp"
 #include "macro/gfx/effects/Bloom.hpp"
@@ -348,6 +350,49 @@ Result RunOp(const BenchOp& op, Backend backend, int reps, double seconds, IJobS
     return res;
 }
 
+/// CPU ops (backend "cpu"): engine CPU kernels (core/simd), timed with the wall clock.
+struct CpuOp { const char* name; const char* unit; double work; const char* what; std::function<void()> run; };
+
+std::vector<CpuOp> MakeCpuOps(IJobSystem* jobs) {
+    static std::vector<float> a(1024 * 1024), b(1024 * 1024), c(1024 * 1024);
+    static const bool filled = [] {
+        for (std::size_t i = 0; i < a.size(); ++i) { a[i] = float(i % 97) * 0.01f, b[i] = float(i % 89) * 0.01f; }
+        return true;
+    }();
+    (void)filled;
+    return {
+        {"cpu.sgemm", "GFLOPS", 2.0 * 1024 * 1024 * 1024 / 1e9, "1024^3 fp32 SGEMM on every thread (core/simd/Gemm)",
+         [jobs] { Sgemm(1024, 1024, 1024, a.data(), 1024, b.data(), 1024, c.data(), 1024, false, jobs); }},
+        {"cpu.sgemm.1t", "GFLOPS", 2.0 * 512 * 512 * 512 / 1e9, "512^3 fp32 SGEMM on one thread",
+         [] { Sgemm(512, 512, 512, a.data(), 512, b.data(), 512, c.data(), 512, false, nullptr); }},
+    };
+}
+
+Result RunCpuOp(const CpuOp& op, int reps, double seconds) {
+    Result res{op.name, "cpu", std::string(SgemmKernelName()) + "; " + CpuFeatureSummary(), op.unit, op.what};
+    std::vector<double> ms;
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0;; ++i) {
+        const auto t0 = std::chrono::steady_clock::now();
+        op.run();
+        const double t = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (i >= 1) { ms.push_back(t); }
+        ++res.iterations;
+        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        if (int(ms.size()) >= reps && elapsed >= seconds) { break; }
+        if (elapsed > std::max(seconds * 2, 60.0)) { break; }
+    }
+    std::sort(ms.begin(), ms.end());
+    res.medianMs = ms[ms.size() / 2], res.minMs = ms.front();
+    std::vector<double> dev;
+    for (double v : ms) { dev.push_back(std::fabs(v - res.medianMs)); }
+    std::sort(dev.begin(), dev.end());
+    res.madMs = dev[dev.size() / 2];
+    res.throughput = op.work / (res.medianMs / 1000.0);
+    res.timing = "wall clock";
+    return res;
+}
+
 std::string Escape(const std::string& s) {
     std::string o;
     for (char c : s) { if (c == '"' || c == '\\') { o += '\\'; } o += c; }
@@ -387,11 +432,13 @@ int main(int argc, char** argv) {
     std::vector<BenchOp> ops = MakeOps(data);
     if (list) {
         for (const BenchOp& op : ops) { std::printf("%-14s %s\n", op.name, op.what); }
+        for (const CpuOp& op : MakeCpuOps(nullptr)) { std::printf("%-14s %s (cpu)\n", op.name, op.what); }
         return 0;
     }
     std::vector<Backend> backends;
     if (backendArg == "software" || backendArg == "all") { backends.push_back(Backend::Software); }
     if (backendArg == "gpu" || backendArg == "all") { backends.push_back(kGpu); }
+    const bool cpuOps = backendArg == "cpu" || backendArg == "all";
     // The software backend splits steps over worker threads, as it does in apps (one per core beside the caller).
     const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
     std::unique_ptr<IJobSystem> jobs = CreateJobSystem(cores > 1 ? cores - 1 : 0);
@@ -410,6 +457,15 @@ int main(int argc, char** argv) {
             if (r.peakShare > 0) { std::printf(" (%.0f%% of peak)", r.peakShare * 100.0); }
             std::printf(" {%s}", r.timing.c_str());
             std::printf(" [%d runs, %s]\n", r.iterations, r.device.c_str());
+        }
+    }
+    if (cpuOps) {
+        for (const CpuOp& op : MakeCpuOps(jobs.get())) {
+            if (!opArg.empty() && ("," + opArg + ",").find(std::string(",") + op.name + ",") == std::string::npos) { continue; }
+            const Result r = RunCpuOp(op, reps, seconds);
+            results.push_back(r);
+            std::printf("op %s (cpu): %.3f ms median, min %.3f, mad %.3f, %.2f %s [%d runs, %s]\n", r.op.c_str(), r.medianMs, r.minMs, r.madMs, r.throughput,
+                        r.unit.c_str(), r.iterations, r.device.c_str());
         }
     }
     if (!jsonPath.empty()) {

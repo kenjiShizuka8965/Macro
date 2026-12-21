@@ -9,6 +9,7 @@
 #include "macro/core/Cpu.hpp"
 #include "macro/core/simd/VecMath.hpp"
 #include "macro/core/simd/Fft.hpp"
+#include "macro/core/simd/Gemm.hpp"
 #include "macro/core/audio/Hrtf.hpp"
 #include "macro/core/audio/Acoustics.hpp"
 #include "macro/core/audio/Vbap.hpp"
@@ -2031,7 +2032,32 @@ static void TestFileSystemStorage() {
     std::printf("file system storage: %d checks\n", checks);
 }
 
+static void TestSgemm() { // the CPU SGEMM kernel this machine picked, against a double-precision reference (odd sizes: edges)
+    std::uint32_t seed = 5;
+    auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(int(seed >> 24) - 128) / 64.0f; };
+    std::unique_ptr<IJobSystem> jobs = CreateJobSystem(3);
+    for (const auto& [m, n, k] : {std::array<int, 3>{37, 53, 300}, std::array<int, 3>{64, 64, 64}, std::array<int, 3>{1, 7, 513}, std::array<int, 3>{129, 31, 17}}) {
+        std::vector<float> a(std::size_t(m) * k), b(std::size_t(k) * n), c(std::size_t(m) * n, 0.5f), c2 = c;
+        for (float& x : a) { x = rnd(); }
+        for (float& x : b) { x = rnd(); }
+        Sgemm(m, n, k, a.data(), k, b.data(), n, c.data(), n, false, jobs.get());
+        Sgemm(m, n, k, a.data(), k, b.data(), n, c2.data(), n, true, nullptr);
+        double worst = 0;
+        for (int i = 0; i < m; ++i) {
+            for (int j = 0; j < n; ++j) {
+                double ref = 0;
+                for (int p = 0; p < k; ++p) { ref += double(a[std::size_t(i) * k + p]) * double(b[std::size_t(p) * n + j]); }
+                worst = std::max({worst, std::fabs(double(c[std::size_t(i) * n + j]) - ref), std::fabs(double(c2[std::size_t(i) * n + j]) - 0.5 - ref)});
+            }
+        }
+        CHECK(worst < 1e-2);
+        if (worst >= 1e-2) { std::printf("sgemm %dx%dx%d worst %g\n", m, n, k, worst); }
+    }
+    std::printf("sgemm (%s): odd sizes, accumulate and threads match the reference\n", SgemmKernelName());
+}
+
 int main() {
+    TestSgemm();
     TestGazeTracker();
     TestGazeTest();
     TestAimStabilizer();

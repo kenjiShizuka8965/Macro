@@ -435,7 +435,9 @@ def ops_job(home, repo, logs, machine):
     if not bench.exists():
         return {"exit": -1, "seconds": 0.0, "timed_out": False, "failures": ["op_bench is not built"], "metrics": [], "tail": []}
     code, out, _, _ = run([str(bench), "--list"], timeout=60)
-    ops = [l.split()[0] for l in out.splitlines() if l.strip()]
+    lines_list = [l for l in out.splitlines() if l.strip()]
+    gfx_ops = [l.split()[0] for l in lines_list if not l.rstrip().endswith("(cpu)")]
+    cpu_ops = [l.split()[0] for l in lines_list if l.rstrip().endswith("(cpu)")]
     previous = {}
     git(repo, "fetch", "-q", "origin", RESULTS_BRANCH, check=False)
     old = git(repo, "show", f"origin/{RESULTS_BRANCH}:results/{machine}/latest.json", check=False)
@@ -445,7 +447,7 @@ def ops_job(home, repo, logs, machine):
     except (ValueError, KeyError, AttributeError):
         previous = {}
     lines, failures, runs, worst = [], [], {}, 0
-    for backend in ("software", "gpu"):
+    for backend, ops in (("software", gfx_ops), ("gpu", gfx_ops), ("cpu", cpu_ops)):
         for op in ops:
             key = f"{op}-{backend}"
             report = logs / f"ops-{key}.json"
