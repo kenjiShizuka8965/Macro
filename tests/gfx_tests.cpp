@@ -2225,8 +2225,8 @@ void TestKernelLibrary() {
             FrameBuilder& fm = r.BeginFrame();
             const StorageBuffer mb[] = {fm.Storage("ma", m * k, wa, 1), fm.Storage("mb", k * n, wb, 1), fm.Storage("mc", m * n, {}, 1)};
             const StorageBuffer mbAdd[] = {mb[0], mb[1], fm.Storage("mcadd", m * n, wc0, 1)};
-            lib::MatMul(fm, "test.matmul.mu", m, n, k, mb);
-            lib::MatMul(fm, "test.matmul.mu.add", m, n, k, mbAdd, false, true);
+            lib::MatMul(fm, "test.matmul.mu", m, n, k, mb, true); // (fp16 inputs: the matrix path; the test values are exact in fp16)
+            lib::MatMul(fm, "test.matmul.mu.add", m, n, k, mbAdd, true, true);
             const Image dm = fm.Kernel("dumpMu", {}, mb, {m * n, 1, Format::RGBA32F}, [](KernelContext& kk) { return kk.LoadWord(2, ToInt(kk.Pixel().x() - 0.5f)); });
             const Image dmAdd = fm.Kernel("dumpMuAdd", {}, mbAdd, {m * n, 1, Format::RGBA32F}, [](KernelContext& kk) { return kk.LoadWord(2, ToInt(kk.Pixel().x() - 0.5f)); });
             const ReadbackId im = fm.Readback(dm), imAdd = fm.Readback(dmAdd);
@@ -2245,6 +2245,48 @@ void TestKernelLibrary() {
                 }
                 CHECK(worstMu < 1e-3f && worstMuAdd < 1e-3f);
                 std::printf("kernel lib: matmul (matrix-unit path) worst %.2e (add %.2e)\n", worstMu, worstMuAdd);
+            }
+        }
+
+        // The tiled fp32 kernel (m, n, k multiples of 32): 96x64x64, plain and accumulating
+        {
+            constexpr std::uint32_t tm = 96, tn = 64, tk = 64;
+            std::vector<float> ta(tm * tk), tb(tk * tn), tc0(tm * tn, 0.5f), tref(tm * tn), trefAdd(tm * tn);
+            for (float& x : ta) { x = rnd(); }
+            for (float& x : tb) { x = rnd(); }
+            for (std::uint32_t i = 0; i < tm; ++i) {
+                for (std::uint32_t j = 0; j < tn; ++j) {
+                    float sum = 0;
+                    for (std::uint32_t p = 0; p < tk; ++p) { sum += ta[i * tk + p] * tb[p * tn + j]; }
+                    tref[i * tn + j] = sum, trefAdd[i * tn + j] = 0.5f + sum;
+                }
+            }
+            const std::vector<std::uint32_t> wta = words(ta), wtb = words(tb), wtc0 = words(tc0);
+            FrameBuilder& ft = r.BeginFrame();
+            const StorageBuffer tb3[] = {ft.Storage("ta", tm * tk, wta, 1), ft.Storage("tb", tk * tn, wtb, 1), ft.Storage("tc", tm * tn, {}, 1)};
+            const StorageBuffer tb3Add[] = {tb3[0], tb3[1], ft.Storage("tcadd", tm * tn, wtc0, 1)};
+            lib::MatMul(ft, "test.matmul.tiled", tm, tn, tk, tb3);
+            lib::MatMul(ft, "test.matmul.tiled.add", tm, tn, tk, tb3Add, false, true);
+            auto dumpOf = [&](const char* nm, std::span<const StorageBuffer> b) {
+                return ft.Kernel(nm, {}, b, {tn, tm, Format::RGBA32F}, [](KernelContext& kk) {
+                    const Expr p = kk.Pixel();
+                    return kk.LoadWord(2, ToInt((p.y() - 0.5f) * float(tn) + p.x() - 0.5f));
+                });
+            };
+            const ReadbackId it1 = ft.Readback(dumpOf("dumpTiled", tb3)), it2 = ft.Readback(dumpOf("dumpTiledAdd", tb3Add));
+            ft.Present(dumpOf("dumpTiledP", tb3));
+            r.EndFrame();
+            const ImageData* d1 = r.Read(it1);
+            const ImageData* d2 = r.Read(it2);
+            CHECK(d1 && d2);
+            if (d1 && d2) {
+                float w1 = 0, w2 = 0;
+                for (std::uint32_t i = 0; i < tm * tn; ++i) {
+                    const float e1 = std::abs(d1->rgba[4 * i] - tref[i]), e2 = std::abs(d2->rgba[4 * i] - trefAdd[i]);
+                    w1 = std::isfinite(e1) ? std::max(w1, e1) : INFINITY, w2 = std::isfinite(e2) ? std::max(w2, e2) : INFINITY;
+                }
+                CHECK(w1 < 1e-3f && w2 < 1e-3f);
+                std::printf("kernel lib: matmul (tiled 96x64x64) worst %.2e (add %.2e)\n", w1, w2);
             }
         }
 
