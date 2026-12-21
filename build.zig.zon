@@ -5,5 +5,5 @@
     .minimum_zig_version = "0.17.0",
     .dependencies = .{},
     // What a game that fetches the engine gets (everything build.zig reads; not docs/ or user/).
-    .paths = .{ "build.zig", "build.zig.zon", "core", "lib", "runtime", "modules", "apps", "vendor", "assets", "tools", "tests", "README.md", "THIRD_PARTY.md" },
+    .paths = .{ "build.zig", "build.zig.zon", "core", "lib", "runtime", "modules", "apps", "vendor", "assets", "tools", "tests", "LICENSE", "README.md", "THIRD_PARTY.md" },
 }

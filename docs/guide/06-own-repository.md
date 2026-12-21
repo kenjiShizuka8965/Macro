@@ -69,6 +69,7 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(engine.artifact("MyGame"));
     b.installDirectory(.{ .source_dir = b.path("assets"), .install_dir = .bin, .install_subdir = "assets" });
     b.installDirectory(.{ .source_dir = engine.namedWriteFiles("engine_assets").getDirectory(), .install_dir = .bin, .install_subdir = "engine_assets" });
+    b.installDirectory(.{ .source_dir = engine.namedWriteFiles("licenses").getDirectory(), .install_dir = .bin, .install_subdir = "licenses" });
 
     // zig build run
     const run = b.addRunArtifact(engine.artifact("MyGame"));
@@ -109,7 +110,11 @@ zig build -Dtarget=aarch64-macos           # macOS (on a Mac, for the system fra
 ```
 
 The engine's `tools/package.py` makes player packages: a Linux tar.gz or AppImage, a Windows zip, a macOS `.app`
-and a Web zip. They contain only what players need: the host, your library, `assets/` and `engine_assets/`.
+and a Web zip. They contain only what players need: the host, your library, `assets/`, `engine_assets/` and `licenses/`.
+
+`licenses/` holds the notices the engine's libraries require with every copy (MIT, BSD and Apache-2.0 ask for that,
+even in binaries). Keep it in whatever you ship. MacroEngine itself is under the zlib licence, so credit is
+appreciated but not required. See `THIRD_PARTY.md`.
 
 On Windows you can also work in **Visual Studio**:
 

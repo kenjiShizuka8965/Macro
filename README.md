@@ -110,3 +110,10 @@ PLANTUML_JAR=path/to/plantuml.jar python tools/build_doc.py --game ../TurboRacer
 ```
 
 This needs `pip install libclang markdown weasyprint`, plus Java and Graphviz for PlantUML.
+
+## Licence
+
+MacroEngine is under the [zlib licence](LICENSE): use it for anything, commercial or not. Credit in your game is
+appreciated but not required. The libraries in `vendor/` are all permissive (MIT, zlib, BSD, Apache-2.0, public
+domain). Some of them require their notices to travel with your game. A game build installs them as `licenses/`,
+and [`THIRD_PARTY.md`](THIRD_PARTY.md) explains exactly what's needed.

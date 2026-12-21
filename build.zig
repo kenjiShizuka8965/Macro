@@ -404,6 +404,22 @@ pub fn build(b: *std.Build) void {
         if (!on) continue;
         for (m.assets) |dir| _ = engine_assets.addCopyDirectory(b.path(b.fmt("assets/{s}", .{dir})), dir, .{});
     }
+    // The notices shipped builds must carry (THIRD_PARTY.md, "What shipping a game requires"): installed by a game
+    // as licenses/ next to its host.
+    const licenses = b.addNamedWriteFiles("licenses");
+    _ = licenses.addCopyFile(b.path("LICENSE"), "MacroEngine-LICENSE.txt");
+    _ = licenses.addCopyFile(b.path("THIRD_PARTY.md"), "THIRD_PARTY.md");
+    for ([_][2][]const u8{
+        .{ "vendor/basisu/LICENSE", "basisu-LICENSE.txt" },      .{ "vendor/basisu/NOTICE", "basisu-NOTICE.txt" },
+        .{ "vendor/basisu/zstd/LICENSE", "zstd-LICENSE.txt" },   .{ "vendor/box2d/LICENSE", "box2d-LICENSE.txt" },        .{ "vendor/box3d/LICENSE", "box3d-LICENSE.txt" },
+        .{ "vendor/draco/LICENSE", "draco-LICENSE.txt" },        .{ "vendor/enet/LICENSE", "enet-LICENSE.txt" },
+        .{ "vendor/meshoptimizer/LICENSE.md", "meshoptimizer-LICENSE.txt" }, .{ "vendor/miniaudio/LICENSE", "miniaudio-LICENSE.txt" },
+        .{ "vendor/minigamepad/LICENSE", "minigamepad-LICENSE.txt" }, .{ "vendor/openxr/LICENSE", "openxr-LICENSE.txt" },
+        .{ "vendor/rgfw/LICENSE", "rgfw-LICENSE.txt" },          .{ "vendor/smaa/LICENSE.txt", "smaa-LICENSE.txt" },
+        .{ "vendor/stb/LICENSE", "stb-LICENSE.txt" },            .{ "vendor/vulkan/LICENSE.md", "vulkan-LICENSE.txt" },
+        .{ "assets/fonts/OFL-NotoSans.txt", "NotoSans-OFL.txt" }, .{ "assets/nedo/LICENSE-NeDO.txt", "NeDO-LICENSE.txt" },
+        .{ "assets/vr/controllers/LICENSE-webxr-input-profiles.md", "webxr-input-profiles-LICENSE.txt" },
+    }) |f| _ = licenses.addCopyFile(b.path(f[0]), f[1]);
     for (host_choices, wanted) |m, on| {
         if (!on) continue;
         host.root_module.linkLibrary(m.lib);

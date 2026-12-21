@@ -57,7 +57,7 @@ def player_files(bin_dir):
             continue
         src = os.path.join(bin_dir, name)
         if os.path.isdir(src):
-            if name not in ("assets", "engine_assets"):
+            if name not in ("assets", "engine_assets", "licenses"): # (licenses/: the notices every build must carry)
                 continue
             for root, _, files in os.walk(src):
                 for f in files:

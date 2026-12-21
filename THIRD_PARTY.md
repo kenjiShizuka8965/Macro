@@ -24,6 +24,24 @@ notices are kept.
 "Basis Universal" is a trademark of Binomial LLC. Basis Universal is provided "as is", without warranty of any kind
 (see Apache 2.0 §§7–8 in vendor/basisu/LICENSE).
 
+### What shipping a game requires
+
+MacroEngine itself is under the zlib licence (LICENSE): credit is welcome but not required. The libraries above
+are what bring obligations, and they are the same whatever licence a game uses:
+
+- **Keep their notices with every copy, including binaries.** MIT, BSD-3-Clause and Apache-2.0 require the
+  copyright notice and licence text to accompany redistributed software, compiled or not. zlib (RGFW, minigamepad)
+  and public domain / MIT-0 (miniaudio, stb) do not require it for binaries.
+- **Apache-2.0** (Basis Universal, Draco, OpenXR, Vulkan headers, NeDO weights): ship its licence and the library's
+  NOTICE file; modified files must say so (ours do: "Macro:" comments, listed under Local changes); no use of the
+  licensors' trademarks beyond describing the origin.
+- **BSD-3-Clause** (zstd): no use of the authors' names to endorse a product.
+- **SIL OFL** (Noto Sans): the font ships with its licence, and may not be sold on its own.
+
+The build does this for you: every game build installs `licenses/` next to the host (`engine.namedWriteFiles("licenses")`:
+MacroEngine's LICENSE, this file, and each library's licence and NOTICE files), and `tools/package.py` puts it in
+every player package.
+
 Not allowed in this repository: copyleft licences (GPL, LGPL, MPL...), non-commercial licences, and code with
 patent restrictions (for example fdk-aac). Patent-encumbered formats (AAC, H.264/H.265) are decoded only through
 the operating system's own codecs.
