@@ -146,6 +146,13 @@ void InputModule::Update(EngineContext& ctx, float dt) {
     m_pendingDelta = {};
     m_pendingWheel = {};
     m_gamepadBackend->Poll(m_pads, *ctx.events);
+    m_clock += ctx.time ? ctx.time->unscaledDeltaTime : 0.0;
+    for (int i = 0; i < kMaxGamepads; ++i) { // timed rumble runs out (also when the pad went away)
+        if (m_rumbleUntil[std::size_t(i)] > 0.0 && (m_clock >= m_rumbleUntil[std::size_t(i)] || !m_pads[std::size_t(i)].connected)) {
+            m_rumbleUntil[std::size_t(i)] = 0.0;
+            m_gamepadBackend->SetRumble(i, 0.0f, 0.0f);
+        }
+    }
     // Replays: record the state the game will read this frame, or replace it with the recorded one.
     if (ctx.replay && ctx.replay->GetMode() != Replay::Mode::Off) {
         struct Recorded {
@@ -182,6 +189,20 @@ void InputModule::Update(EngineContext& ctx, float dt) {
     if (m_capture == CaptureState::Waiting) { UpdateCapture(); }
 
     if (dt <= 0.0f) { dt = 1.0f / 60.0f; }
+    if (m_combosDirty) { // every key + modifiers binding of every action
+        m_combos.clear();
+        for (const auto& [cid, ca] : m_actions) {
+            for (const InputBinding& b : ca.desc.bindings) {
+                if (b.modifiers == 0 || (b.source != InputBinding::Source::Key && b.source != InputBinding::Source::KeyAxis)) { continue; }
+                m_combos.emplace_back(b.key, b.modifiers);
+                if (b.source == InputBinding::Source::KeyAxis) { m_combos.emplace_back(b.negativeKey, b.modifiers); }
+            }
+        }
+        m_combosDirty = false;
+    }
+    m_heldMods = ModifiersDown();
+    m_heldCombos.clear();
+    for (const auto& [k, m] : m_combos) { if ((m_heldMods & m) == m) { m_heldCombos.emplace_back(k, m); } }
     for (auto& [id, a] : m_actions) {
         float target = 0.0f;
         bool digital = false;
@@ -221,15 +242,38 @@ float InputModule::ApplyDeadzone(float v, float deadzone) {
     return std::copysign((mag - deadzone) / (1.0f - deadzone), v); // rescale so output still reaches 1
 }
 
+std::uint8_t InputModule::ModifiersDown() const {
+    std::uint8_t m = 0;
+    const bool ctrl = IsKeyDown(Key::LeftControl) || IsKeyDown(Key::RightControl), super = IsKeyDown(Key::LeftSuper) || IsKeyDown(Key::RightSuper);
+    if (ctrl) { m |= KeyMod::Ctrl; }
+    if (IsKeyDown(Key::LeftShift) || IsKeyDown(Key::RightShift)) { m |= KeyMod::Shift; }
+    if (IsKeyDown(Key::LeftAlt) || IsKeyDown(Key::RightAlt)) { m |= KeyMod::Alt; }
+    if (super) { m |= KeyMod::Super; }
+#if defined(__APPLE__)
+    if (super) { m |= KeyMod::Command; }
+#else
+    if (ctrl) { m |= KeyMod::Command; }
+#endif
+    return m;
+}
+
+bool InputModule::KeyBindingLive(const InputBinding& b, Key key) const {
+    if (b.modifiers != 0) { return (m_heldMods & b.modifiers) == b.modifiers; }
+    // A plain key yields while a combo on the same key is held (S waits while Ctrl+S is pressed). Modifiers alone
+    // never block a plain binding: holding Ctrl to crouch while W walks still works.
+    for (const auto& [k, m] : m_heldCombos) { if (k == key && m != 0) { return false; } }
+    return true;
+}
+
 float InputModule::EvaluateBinding(const InputBinding& b, bool& isDigital) const {
     isDigital = false;
     switch (b.source) {
         case InputBinding::Source::Key:
             isDigital = true;
-            return IsKeyDown(b.key) ? b.scale : 0.0f;
+            return IsKeyDown(b.key) && KeyBindingLive(b, b.key) ? b.scale : 0.0f;
         case InputBinding::Source::KeyAxis:
             isDigital = true;
-            return ((IsKeyDown(b.key) ? 1.0f : 0.0f) - (IsKeyDown(b.negativeKey) ? 1.0f : 0.0f)) * b.scale;
+            return ((IsKeyDown(b.key) && KeyBindingLive(b, b.key) ? 1.0f : 0.0f) - (IsKeyDown(b.negativeKey) && KeyBindingLive(b, b.negativeKey) ? 1.0f : 0.0f)) * b.scale;
         case InputBinding::Source::MouseButton:
             isDigital = true;
             return IsMouseDown(b.mouseButton) ? b.scale : 0.0f;
@@ -263,6 +307,13 @@ float InputModule::EvaluateBinding(const InputBinding& b, bool& isDigital) const
     return 0.0f;
 }
 
+bool InputModule::Rumble(int index, float lowFrequency, float highFrequency, float seconds) {
+    if (index < 0 || index >= kMaxGamepads || !m_pads[std::size_t(index)].connected) { return false; }
+    if (!m_gamepadBackend->SetRumble(index, std::clamp(lowFrequency, 0.0f, 1.0f), std::clamp(highFrequency, 0.0f, 1.0f))) { return false; }
+    m_rumbleUntil[std::size_t(index)] = seconds > 0.0f ? m_clock + seconds : 0.0;
+    return true;
+}
+
 bool InputModule::IsKeyDown(Key key) const { return key < Key::Count && At(m_currentKeysSnapshot, key); }
 bool InputModule::WasKeyPressed(Key key) const { return key < Key::Count && At(m_keyPressedEdge, key); }
 bool InputModule::WasKeyReleased(Key key) const { return key < Key::Count && !At(m_currentKeysSnapshot, key) && At(m_prevKeys, key); }
@@ -290,6 +341,7 @@ void InputModule::DefineAction(const ActionDesc& desc) {
     runtime.defaults = desc.bindings;
     if (auto saved = m_saved.find(desc.name); saved != m_saved.end()) { runtime.desc.bindings = saved->second; } // player's choice
     m_actions[id] = std::move(runtime);
+    m_combosDirty = true;
 }
 
 std::vector<std::string> InputModule::ActionNames() const {
@@ -309,6 +361,7 @@ bool InputModule::SetBindings(NameId action, std::vector<InputBinding> bindings)
     auto it = m_actions.find(action);
     if (it == m_actions.end()) { return false; }
     it->second.desc.bindings = std::move(bindings);
+    m_combosDirty = true;
     m_saved[it->second.desc.name] = it->second.desc.bindings;
     SaveBindings();
     return true;
@@ -318,12 +371,14 @@ void InputModule::ResetBindings(NameId action) {
     auto it = m_actions.find(action);
     if (it == m_actions.end()) { return; }
     it->second.desc.bindings = it->second.defaults;
+    m_combosDirty = true;
     m_saved.erase(it->second.desc.name);
     SaveBindings();
 }
 
 void InputModule::ResetAllBindings() {
     for (auto& [id, a] : m_actions) { a.desc.bindings = a.defaults; }
+    m_combosDirty = true;
     m_saved.clear();
     SaveBindings();
 }
@@ -340,6 +395,14 @@ std::vector<std::string> InputModule::Conflicts(const InputBinding& binding, Nam
     }
     return names;
 }
+
+namespace {
+#if defined(__APPLE__)
+constexpr std::uint8_t kPlatformCommandKey = KeyMod::Super;
+#else
+constexpr std::uint8_t kPlatformCommandKey = KeyMod::Ctrl;
+#endif
+} // namespace
 
 void InputModule::BeginCapture(CaptureDevices devices) {
     m_capture = CaptureState::Waiting;
@@ -361,8 +424,23 @@ void InputModule::UpdateCapture() {
     };
     if (WasKeyPressed(Key::Escape)) { finish(std::nullopt); return; } // cancel
     if (HasDevice(m_captureDevices, CaptureDevices::Keyboard)) {
+        // A key with the modifiers held becomes a combo (Command for the platform's shortcut key, so a binding made on
+        // Windows as Ctrl+S is Cmd+S on a Mac); a modifier pressed and released alone binds itself.
+        auto isModifier = [](Key k) { return k >= Key::LeftShift && k <= Key::RightSuper; };
         for (std::size_t i = 1; i < m_keys.size(); ++i) {
-            if (WasKeyPressed(static_cast<Key>(i))) { finish(InputBinding::FromKey(static_cast<Key>(i))); return; }
+            const Key k = static_cast<Key>(i);
+            if (!WasKeyPressed(k)) { continue; }
+            if (isModifier(k)) { m_captureModifier = true, m_captureModifierKey = k; continue; }
+            std::uint8_t mods = ModifiersDown();
+            if (mods & KeyMod::Command) { mods &= std::uint8_t(~kPlatformCommandKey); } // (Command alone stands for that key)
+            m_captureModifier = false;
+            finish(InputBinding::FromKey(k, mods));
+            return;
+        }
+        if (m_captureModifier && !IsKeyDown(m_captureModifierKey)) {
+            m_captureModifier = false;
+            finish(InputBinding::FromKey(m_captureModifierKey));
+            return;
         }
     }
     if (HasDevice(m_captureDevices, CaptureDevices::Mouse)) {

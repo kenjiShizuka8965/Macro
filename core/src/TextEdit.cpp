@@ -249,6 +249,7 @@ TextEdit::Result TextEdit::HandleKey(Key key, Modifiers m, IClipboard* clipboard
         return Result::Edited;
     }
     case Key::Enter:
+    case Key::NumpadEnter:
         if (multiline && !m.ctrl) { return Insert("\n") ? Result::Edited : Result::Ignored; }
         return Result::Submit;
     case Key::Escape: return Result::Cancel;

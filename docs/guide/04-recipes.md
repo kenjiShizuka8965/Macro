@@ -75,6 +75,70 @@ if (in.WasMousePressed(MouseButton::Left)) { const Vec2 where = in.MousePosition
 const GamepadState& pad = in.Gamepad(0);
 ```
 
+## Shortcuts: key combinations
+
+```cpp
+using B = InputBinding;
+input->DefineAction({.name = "Save", .type = ActionType::Button,
+                     .bindings = {B::FromCombo(KeyMod::Command, Key::S)}});    // Cmd+S on macOS, Ctrl+S elsewhere
+input->DefineAction({.name = "Redo", .type = ActionType::Button,
+                     .bindings = {B::FromCombo(KeyMod::Command | KeyMod::Shift, Key::Z)}});
+```
+
+A plain `S` binding elsewhere waits while Ctrl+S is held, so saving doesn't also move you backwards. Holding a
+modifier on its own never blocks other keys, so "hold Ctrl to crouch, W to walk" still works. When players rebind
+an action, holding a modifier while pressing a key records the combo.
+
+## Rumble, motion and HD haptics
+
+```cpp
+IInput& in = *ctx->services->Get<IInput>();
+in.Rumble(0, 0.8f, 0.3f, 0.25f);          // pad 0: heavy motor 80 %, light motor 30 %, for a quarter second
+
+const GamepadState& pad = in.Gamepad(0);
+if (pad.hasMotion) {
+    aim += Vec2{-pad.gyro.y, pad.gyro.x} * dt;   // gyro aiming: radians per second
+}
+```
+
+Newer controllers (the DualSense) move voice-coil actuators with an **audio signal**, which can do textures,
+clicks and impacts that motors can't. The audio module gives you that as `IControllerHaptics`:
+
+```cpp
+#include "macro/core/audio/IControllerHaptics.hpp"
+
+if (auto* haptics = ctx->services->Get<IControllerHaptics>(); haptics && !haptics->Devices().empty()) {
+    haptics->Start(0, [phase = 0.0f](std::span<float> lr, int rate) mutable {   // runs on the audio thread
+        for (std::size_t i = 0; i < lr.size(); i += 2) {
+            lr[i] = lr[i + 1] = 0.8f * std::sin(phase);                            // left, right actuator
+            phase += 6.2831853f * 160.0f / float(rate);                            // a 160 Hz buzz
+        }
+    }, 48000);
+}
+```
+
+Platform support is in [Features.md](../Features.md#input). HD haptics needs the controller plugged in by USB for now.
+
+## Generated audio: synths and procedural sound
+
+Two ways, both through `IAudioDevice` (needs `modules/audio/include`):
+
+```cpp
+// Pulled: the audio thread calls your function for every block (lowest latency).
+device->PlayCallback([phase = 0.0f](std::span<float> out, int rate) mutable {
+    for (float& s : out) { s = 0.3f * std::sin(phase); phase += 6.2831853f * 220.0f / float(rate); }
+}, /*channels*/ 1, /*sampleRate*/ 48000, PlayParams{});
+
+// Pushed: you write into a ring buffer whenever you like; the device drains it (silence if it runs dry).
+auto ring = std::make_shared<AudioRingBuffer>(48000);
+device->PlayStream(ring, 1, 48000, PlayParams{});
+ring->Write(samples);   // e.g. every frame
+```
+
+The callback runs on the audio thread, so no locks, no allocation and no file access inside it. Keep its state in
+the lambda, or in atomics the game writes. Both kinds are normal voices: volume, pan, buses and spatial audio
+apply.
+
 ## Save and load progress
 
 ```cpp

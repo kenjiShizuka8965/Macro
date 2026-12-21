@@ -185,10 +185,19 @@ const ma_data_source_vtable kSynthVTable = {SynthSource::OnRead, SynthSource::On
 struct StreamSource {
     ma_data_source_base base{};
     std::shared_ptr<AudioRingBuffer> ring;
+    AudioFill fill; ///< PlayCallback: the game's function fills each block instead of the ring
     ma_uint32 channels = 1, sampleRate = 48000;
     float maxLatency = 0.25f;
     static ma_result OnRead(ma_data_source* ds, void* out, ma_uint64 frameCount, ma_uint64* framesRead) {
         auto* s = static_cast<StreamSource*>(ds);
+        if (s->fill) {
+            auto* f = static_cast<float*>(out);
+            const std::span<float> block(f, std::size_t(frameCount) * s->channels);
+            std::fill(block.begin(), block.end(), 0.0f);
+            s->fill(block, int(s->sampleRate));
+            if (framesRead) { *framesRead = frameCount; }
+            return MA_SUCCESS;
+        }
         const std::size_t samples = std::size_t(frameCount) * s->channels;
         const std::size_t limit = std::size_t(s->maxLatency * float(s->sampleRate * s->channels));
         if (s->ring->Available() > limit + samples) { // catch up: drop the oldest beyond the latency limit
@@ -461,11 +470,22 @@ public:
         return VoiceHandle{v.id};
     }
 
+    VoiceHandle PlayCallback(AudioFill fill, int channels, int sampleRate, const PlayParams& params) override {
+        if (!fill) { return {}; }
+        return StartLiveVoice(nullptr, std::move(fill), channels, sampleRate, params);
+    }
+
     VoiceHandle PlayStream(std::shared_ptr<AudioRingBuffer> source, int channels, int sampleRate, const PlayParams& params) override {
-        if (!source || channels < 1 || channels > 2 || sampleRate <= 0) { return {}; }
+        if (!source) { return {}; }
+        return StartLiveVoice(std::move(source), {}, channels, sampleRate, params);
+    }
+
+    VoiceHandle StartLiveVoice(std::shared_ptr<AudioRingBuffer> source, AudioFill fill, int channels, int sampleRate, const PlayParams& params) {
+        if (channels < 1 || channels > 2 || sampleRate <= 0) { return {}; }
         Voice& v = AcquireVoice();
         v.stream = std::make_unique<StreamSource>();
-        v.stream->ring = std::move(source), v.stream->channels = ma_uint32(channels), v.stream->sampleRate = ma_uint32(sampleRate);
+        v.stream->ring = std::move(source), v.stream->fill = std::move(fill);
+        v.stream->channels = ma_uint32(channels), v.stream->sampleRate = ma_uint32(sampleRate);
         ma_data_source_config dsc = ma_data_source_config_init();
         dsc.vtable = &kStreamVTable;
         if (ma_data_source_init(&dsc, &v.stream->base) != MA_SUCCESS ||

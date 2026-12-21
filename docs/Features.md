@@ -53,16 +53,17 @@ servers and training) · **All** = every one of these where the feature makes se
 |---|---|---|---|---|
 | Input actions (buttons and axes, many bindings each) | ✅ | All | unit, TAS | Keyboard, mouse, gamepad, tilt, "mouse joystick" |
 | Rebinding with capture, conflicts, reset, saved | ✅ | W L M Web | TAS | `config://input.txt` |
-| Keyboard keys | 🟡 | W L M Web | TAS | 89 keys: letters, digits, F1–F12, navigation, modifiers, punctuation. **Missing:** numpad, PrintScreen / ScrollLock / Pause, Menu, F13–F24, the ISO extra key (105th), media keys |
-| Key combinations as bindings (Ctrl+S) | ❌ | | | Games check modifiers themselves; the UI's text fields handle shortcuts internally |
+| Keyboard keys (full 104 / 105-key boards) | ✅ | W L M Web | unit, TAS | Numpad (its own Enter), PrintScreen / ScrollLock / Pause, Menu, F1–F24, the ISO key (`IntlBackslash`) and JIS / Brazilian extra key. **Missing:** media / volume keys. The terminal can't tell numpad keys apart |
+| Key combinations as bindings (Ctrl+S) | ✅ | W L M Web | unit | `FromCombo(KeyMod::Command, Key::S)`: Cmd on macOS, Ctrl elsewhere. Plain S yields while Ctrl+S is held; holding a modifier alone never blocks other keys. Rebinding records combos |
 | Mouse (buttons, wheel, raw delta) | ✅ | W L M Web | TAS | |
 | Touch | ✅ | Web | manual | Touch events and `IInput::Touches()` |
 | Gamepads (buttons, sticks, triggers) | ✅ | W L M Web | manual | minigamepad; Apple GameController on macOS; the Gamepad API on the web |
 | Local multiplayer (players and their devices) | ✅ | W L M | manual | `LocalPlayers` |
 | Phone / browser tilt (accelerometer) | ✅ | Web | manual | `TiltX` / `TiltY` bindings |
-| Gamepad motion (gyro / accelerometer) | ❌ | | | DualSense, DualShock 4, Switch Pro |
+| Gamepad motion (gyro / accelerometer) | 🟡 | L M | build only | `GamepadState::gyro / accel`. macOS: GameController (DualSense, DualShock 4, Switch Pro, Joy-Con). Linux: the kernel's "Motion Sensors" device. **Not yet:** Windows (needs raw HID), web. Untested on hardware; axis directions may differ per platform |
 | Gamepad touchpad, light bar, battery | ❌ | | | |
-| Rumble and HD haptics (audio-driven actuators) | ❌ | | | |
+| Rumble (two motors) | 🟡 | W L M Web | build only | `IInput::Rumble(pad, low, high, seconds)`. Windows: XInput pads (not DirectInput ones). Linux: force feedback. macOS: Core Haptics. Web: the Gamepad API (Chrome, Edge, Safari; renewed every 5 s). Untested on hardware |
+| HD haptics (actuators driven by audio) | 🟡 | W L M | build only | `IControllerHaptics`: a DualSense over USB is a 4-channel sound card, and the game's stereo signal goes to its actuator channels (a fill function or a ring buffer). **Not yet:** Bluetooth (needs HID), Switch HD rumble. Untested on hardware |
 
 ## Rendering
 
@@ -105,7 +106,7 @@ servers and training) · **All** = every one of these where the feature makes se
 | Output and input device choice (hot-plug) | ✅ | W L M | manual | |
 | Microphone capture | ✅ | W L M Web | unit, manual | |
 | Generated audio, pushed (`PlayStream` + ring buffer) | ✅ | All | unit | You fill a buffer; the device drains it (<0.25 s latency) |
-| Generated audio, pulled (the audio thread calls your function) | ❌ | | | The lowest-latency path for synths |
+| Generated audio, pulled (the audio thread calls your function) | ✅ | All | unit | `IAudioDevice::PlayCallback`: your function fills each block, on the audio thread |
 | Built-in synth voices | ✅ | All | unit | |
 | Spatial audio: distance, Doppler, occlusion, air absorption | ✅ | All | unit, manual | `spatial_audio` module |
 | Binaural (HRTF), speaker arrays (VBAP) | ✅ | All | unit | |

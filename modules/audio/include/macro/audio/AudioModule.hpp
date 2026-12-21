@@ -23,6 +23,8 @@ private:
     void UpdateEmitters(EngineContext& ctx, World& world, const FrameTime& time);
     std::unique_ptr<IAudioDevice> m_device;
     std::unique_ptr<AudioDeviceVoiceMixer> m_mixer;
+    bool m_nullDevice = false;
+    std::unique_ptr<IControllerHaptics> m_haptics; ///< HD haptics over controllers' audio devices (IControllerHaptics service)
     std::unique_ptr<SelectedAudioInput> m_input; ///< microphones (IAudioInput service; opened only when the game asks)
     /// IAudioStreams: ids -> registered live streams.
     class Streams final : public IAudioStreams {

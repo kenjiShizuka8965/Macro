@@ -444,6 +444,51 @@ static void TestRebinding() {
     }
     CHECK(!BindingFromText("key:NoSuchKey") && !BindingFromText("axis:LeftX*nan") && !BindingFromText("bogus"));
 
+    // Combos: Command+S saves (Ctrl here, Cmd on macOS); plain S waits while the combo is held; Ctrl alone doesn't
+    // block other keys (crouch + walk); combos round-trip through the saved text and read nicely.
+    input->DefineAction({"Save", ActionType::Button, {B::FromCombo(KeyMod::Command, Key::S)}, 0.0f, 1.0f});
+    input->DefineAction({"Back", ActionType::Button, {B::FromKey(Key::S)}, 0.0f, 1.0f});
+#if defined(__APPLE__)
+    const Key command = Key::LeftSuper;
+#else
+    const Key command = Key::LeftControl;
+#endif
+    events.Publish(KeyEvent{Key::S, true, false});
+    engine.StepFixed();
+    CHECK(input->Action("Back").down && !input->Action("Save").down);
+    events.Publish(KeyEvent{Key::S, false, false});
+    events.Publish(KeyEvent{command, true, false});
+    events.Publish(KeyEvent{Key::S, true, false});
+    engine.StepFixed();
+    CHECK(input->Action("Save").pressed && !input->Action("Back").down);
+    events.Publish(KeyEvent{Key::S, false, false});
+    events.Publish(KeyEvent{Key::J, true, false});
+    engine.StepFixed();
+    CHECK(input->Action("Jump").down && !input->Action("Save").down); // Ctrl held + J: J still jumps
+    events.Publish(KeyEvent{Key::J, false, false});
+    // Capture with the modifier held makes a combo; a modifier tapped alone binds itself.
+    input->BeginCapture();
+    events.Publish(KeyEvent{Key::K, true, false});
+    engine.StepFixed();
+    const auto combo = input->TakeCapture();
+    CHECK(combo && combo->key == Key::K && combo->modifiers == KeyMod::Command);
+    events.Publish(KeyEvent{Key::K, false, false});
+    events.Publish(KeyEvent{command, false, false});
+    engine.StepFixed();
+    input->BeginCapture();
+    events.Publish(KeyEvent{Key::LeftShift, true, false});
+    engine.StepFixed();
+    CHECK(input->IsCapturing());
+    events.Publish(KeyEvent{Key::LeftShift, false, false});
+    engine.StepFixed();
+    const auto shift = input->TakeCapture();
+    CHECK(shift && shift->key == Key::LeftShift && shift->modifiers == 0);
+    const B ctrlShiftS = B::FromCombo(KeyMod::Ctrl | KeyMod::Shift, Key::S);
+    CHECK(BindingToText(ctrlShiftS) == "key:Ctrl+Shift+S" && DescribeBinding(ctrlShiftS) == "Ctrl+Shift+S");
+    const auto back = BindingFromText("key:Command+S");
+    CHECK(back && back->modifiers == KeyMod::Command && back->key == Key::S && !BindingFromText("key:Hyper+S"));
+    CHECK(!SameSource(B::FromKey(Key::S), ctrlShiftS) && BindingFromText("key:NumpadEnter") && ToString(Key::IntlBackslash) == "IntlBackslash");
+
     // Touch: the first finger is also the mouse; edges last one frame; tilt from motion, bindable.
     events.Publish(TouchEvent{7, TouchEvent::Phase::Began, {100, 50}});
     engine.StepFixed();
@@ -2220,6 +2265,25 @@ void TestAudioDsp() {
         for (float s : buf) { starved += double(s) * s; }
         std::printf("audio dsp: stream voice L %.3f R %.3f, starved %.6f, still playing %d\n", std::sqrt(l / 9600), std::sqrt(r / 9600), starved, device->IsPlaying(v));
         CHECK(l > r * 4.0 && l > 100.0 && starved < 1e-6 && device->IsPlaying(v));
+        device->Stop(v);
+    }
+    // Callback voices (generated audio, pulled): the audio thread asks the game's function for every block.
+    {
+        std::atomic<int> calls{0};
+        float phase = 0.0f;
+        const VoiceHandle v = device->PlayCallback([&](std::span<float> out, int rate) {
+            ++calls;
+            for (std::size_t i = 0; i < out.size(); i += 2) {
+                out[i] = out[i + 1] = 0.5f * std::sin(phase);
+                phase += 2.0f * dsp::kPi * 440.0f / float(rate);
+            }
+        }, 2, 48000, PlayParams{1.0f, 0.0f, 1.0f, false, AudioBus::Sfx});
+        std::vector<float> buf(9600);
+        double energy = 0;
+        for (int block = 0; block < 3; ++block) { device->RenderOffline(buf); }
+        for (float x : buf) { energy += double(x) * x; }
+        std::printf("audio dsp: callback voice rms %.3f after %d calls\n", std::sqrt(energy / 9600), calls.load());
+        CHECK(v.IsValid() && calls.load() > 0 && energy > 100.0 && device->IsPlaying(v));
         device->Stop(v);
     }
     std::printf("audio dsp: plain %.3f/%.3f, low-pass 300 Hz %.3f, binaural right L %.3f R %.3f, compressed %.3f\n", plain.first, plain.second,

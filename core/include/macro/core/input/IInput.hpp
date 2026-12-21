@@ -29,6 +29,13 @@ public:
     virtual Vec2 MouseJoystick() const = 0;
     // gamepads
     virtual const GamepadState& Gamepad(int index) const = 0;
+    /// Rumble: the low-frequency (heavy, left) and high-frequency (light, right) motors 0..1 for `seconds`, then off
+    /// (0 seconds: until changed). False when the pad can't rumble (GamepadState::hasRumble). For audio-driven HD
+    /// haptics (DualSense voice-coil actuators) see IControllerHaptics, a service of the audio module.
+    virtual bool Rumble(int index, float lowFrequency, float highFrequency, float seconds) {
+        (void)index, (void)lowFrequency, (void)highFrequency, (void)seconds;
+        return false;
+    }
     // touch + motion (defaults: none)
     struct Touch {
         int id = 0;

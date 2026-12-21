@@ -25,9 +25,14 @@ const MacroWeb = (() => {
     "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight",
     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
     "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Comma", "Period", "Slash", "Backquote",
-    "CapsLock"];
+    "CapsLock",
+    ..."0123456789".split("").map(c => "Numpad" + c),
+    "NumpadDecimal", "NumpadDivide", "NumpadMultiply", "NumpadSubtract", "NumpadAdd", "NumpadEnter", "NumpadEqual", "NumLock",
+    "PrintScreen", "ScrollLock", "Pause", "ContextMenu",
+    ..."13 14 15 16 17 18 19 20 21 22 23 24".split(" ").map(n => "F" + n),
+    "IntlBackslash", "IntlRo"];
   const KEY_CODES = new Map(KEY_NAMES.map((n, i) => [n, i]));
-  KEY_CODES.set("NumpadEnter", KEY_CODES.get("Enter"));
+  KEY_CODES.set("IntlYen", KEY_CODES.get("IntlRo")); // (JIS: either is the engine's IntlExtra)
 
   let instance = null, memory = null, gl = null, canvas = null, exports = null;
   let resolutionScale = 1; // start({ scale }): render resolution relative to the device's pixels
@@ -123,6 +128,13 @@ const MacroWeb = (() => {
     macro_web_clipboard_write: (ptr, len) => { // copy / cut: the async clipboard API (needs a user gesture: a key press is one)
       const text = new TextDecoder().decode(u8().slice(ptr, ptr + len));
       if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+    },
+    macro_web_rumble: (index, low, high) => { // a pad's motors (Gamepad.vibrationActuator, "dual-rumble"); 1 = reached
+      const p = navigator.getGamepads ? navigator.getGamepads()[index] : null, act = p && p.vibrationActuator;
+      if (!act) return 0;
+      if (low <= 0 && high <= 0) { (act.reset ? act.reset() : act.playEffect("dual-rumble", { duration: 0 })).catch(() => {}); return 1; }
+      act.playEffect("dual-rumble", { startDelay: 0, duration: 5000, strongMagnitude: low, weakMagnitude: high }).catch(() => {});
+      return 1;
     },
     macro_web_set_fullscreen: (on) => {
       const el = canvas;

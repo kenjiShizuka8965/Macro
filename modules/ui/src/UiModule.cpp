@@ -62,7 +62,7 @@ bool UiModule::Initialize(EngineContext& ctx) {
                  ActionDesc{"Ui.Down", ActionType::Button, {B::FromKey(Key::Down), B::FromKey(Key::S), B::FromGamepadButton(GamepadButton::DpadDown)}, 0.0f, 1.0f},
                  ActionDesc{"Ui.Left", ActionType::Button, {B::FromKey(Key::Left), B::FromKey(Key::A), B::FromGamepadButton(GamepadButton::DpadLeft)}, 0.0f, 1.0f},
                  ActionDesc{"Ui.Right", ActionType::Button, {B::FromKey(Key::Right), B::FromKey(Key::D), B::FromGamepadButton(GamepadButton::DpadRight)}, 0.0f, 1.0f},
-                 ActionDesc{"Ui.Activate", ActionType::Button, {B::FromKey(Key::Enter), B::FromKey(Key::Space), B::FromGamepadButton(GamepadButton::South)}, 0.0f, 1.0f},
+                 ActionDesc{"Ui.Activate", ActionType::Button, {B::FromKey(Key::Enter), B::FromKey(Key::NumpadEnter), B::FromKey(Key::Space), B::FromGamepadButton(GamepadButton::South)}, 0.0f, 1.0f},
                  ActionDesc{"Ui.Back", ActionType::Button, {B::FromKey(Key::Escape), B::FromGamepadButton(GamepadButton::East)}, 0.0f, 1.0f},
              }) {
             input->DefineAction(a);

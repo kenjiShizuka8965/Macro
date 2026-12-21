@@ -1,3 +1,4 @@
+#include "miniaudio/ControllerHaptics.hpp"
 #include "macro/audio/AudioModule.hpp"
 #include "macro/core/Localisation.hpp"
 #include "macro/core/Subtitles.hpp"
@@ -108,6 +109,7 @@ bool AudioModule::Initialize(EngineContext& ctx) {
         if (m_device) { m_device->Shutdown(); }
         m_device = std::make_unique<NullAudioDevice>();
         m_device->Initialize();
+        m_nullDevice = true;
     }
     ctx.services->Provide<IAudioDevice>(m_device.get(), ctx.owner);
     m_mixer = std::make_unique<AudioDeviceVoiceMixer>(*m_device);
@@ -115,6 +117,11 @@ bool AudioModule::Initialize(EngineContext& ctx) {
     ctx.services->Provide<IAudioStreams>(&m_streams, ctx.owner);
     m_input = std::make_unique<SelectedAudioInput>(CreateDefaultAudioInput());
     ctx.services->Provide<IAudioInput>(m_input.get(), ctx.owner);
+    if (!m_nullDevice) { // (a run without sound hardware has no controller audio either)
+        m_haptics = CreateControllerHaptics();
+        if (m_haptics) { ctx.services->Provide<IControllerHaptics>(m_haptics.get(), ctx.owner); }
+        if (m_haptics && !m_haptics->Devices().empty()) { ctx.log->Info("Audio", "HD haptics: {}", m_haptics->Devices().front()); }
+    }
     if (ctx.settings) { // the microphone setting: System default + the devices present (refreshed while running)
         ctx.settings->Define({.key = "audio.microphone", .label = "Microphone", .category = "Audio",
                               .help = "Input device for voice. Devices plugged in while playing appear here.", .kind = SettingKind::Choice,
@@ -302,6 +309,8 @@ void AudioModule::Shutdown(EngineContext& ctx) {
     ctx.services->Revoke<IAudioStreams>();
     ctx.services->Revoke<IAudioInput>();
     if (m_input) { m_input->Close(), m_input.reset(); }
+    ctx.services->Revoke<IControllerHaptics>();
+    m_haptics.reset();
     ctx.services->Revoke<IAudioDevice>();
     if (m_device) { m_device->Shutdown(); }
 }

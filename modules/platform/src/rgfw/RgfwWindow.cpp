@@ -31,10 +31,26 @@ Key TranslateKey(RGFW_key k) {
     if (k >= RGFW_keyA && k <= RGFW_keyZ) { return static_cast<Key>(static_cast<int>(Key::A) + (k - RGFW_keyA)); }
     if (k >= RGFW_key0 && k <= RGFW_key9) { return static_cast<Key>(static_cast<int>(Key::Num0) + (k - RGFW_key0)); }
     if (k >= RGFW_keyF1 && k <= RGFW_keyF12) { return static_cast<Key>(static_cast<int>(Key::F1) + (k - RGFW_keyF1)); }
+    if (k >= RGFW_keyF13 && k <= RGFW_keyF24) { return static_cast<Key>(static_cast<int>(Key::F13) + (k - RGFW_keyF13)); }
+    if (k >= RGFW_keyPad1 && k <= RGFW_keyPad9) { return static_cast<Key>(static_cast<int>(Key::Numpad1) + (k - RGFW_keyPad1)); }
     switch (k) {
         case RGFW_keySpace: return Key::Space;
         case RGFW_keyReturn: return Key::Enter;
-        case RGFW_keyPadReturn: return Key::Enter;
+        case RGFW_keyPadReturn: return Key::NumpadEnter;
+        case RGFW_keyPad0: return Key::Numpad0;
+        case RGFW_keyPadPeriod: return Key::NumpadDecimal;
+        case RGFW_keyPadSlash: return Key::NumpadDivide;
+        case RGFW_keyPadMultiply: return Key::NumpadMultiply;
+        case RGFW_keyPadMinus: return Key::NumpadSubtract;
+        case RGFW_keyPadPlus: return Key::NumpadAdd;
+        case RGFW_keyPadEqual: return Key::NumpadEquals;
+        case RGFW_keyNumLock: return Key::NumLock;
+        case RGFW_keyPrintScreen: return Key::PrintScreen;
+        case RGFW_keyScrollLock: return Key::ScrollLock;
+        case RGFW_keyPause: return Key::Pause;
+        case RGFW_keyMenu: return Key::Menu;
+        case RGFW_keyWorld1: return Key::IntlBackslash;
+        case RGFW_keyWorld2: return Key::IntlExtra;
         case RGFW_keyEscape: return Key::Escape;
         case RGFW_keyTab: return Key::Tab;
         case RGFW_keyBackSpace: return Key::Backspace;

@@ -6,6 +6,7 @@
 //            looping, fade-in/out and pause/resume.
 // plus procedural synth voices (ISynthVoice) for generated sounds such as engine noise.
 // Backend: MiniaudioDevice (miniaudio); NullAudioDevice for headless runs.
+#include "macro/core/audio/IControllerHaptics.hpp" // AudioFill
 #include "macro/core/NonCopyable.hpp"
 #include <cstdint>
 #include <memory>
@@ -101,6 +102,13 @@ public:
     /// voice otherwise: volume, pan, low-pass, binaural and the spatial module all apply. Stop() ends it.
     virtual VoiceHandle PlayStream(std::shared_ptr<AudioRingBuffer> source, int channels, int sampleRate, const PlayParams& params) {
         (void)source, (void)channels, (void)sampleRate, (void)params;
+        return {};
+    }
+    /// A live voice the audio thread fills: `fill` is called with each block it needs (interleaved, `channels` 1-2 at
+    /// `sampleRate`) - the lowest-latency way to play generated audio (synths, procedural engines). It runs on the
+    /// audio thread: no locks, no allocation, no blocking. Otherwise a normal voice; Stop() ends it.
+    virtual VoiceHandle PlayCallback(AudioFill fill, int channels, int sampleRate, const PlayParams& params) {
+        (void)fill, (void)channels, (void)sampleRate, (void)params;
         return {};
     }
     virtual void SetVoiceParams(VoiceHandle voice, float volume, float pan, float pitch) = 0;

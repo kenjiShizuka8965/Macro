@@ -6,6 +6,8 @@
 // slot are retained explicitly, and every poll runs in its own autorelease pool.
 #import <Foundation/Foundation.h>
 #import <GameController/GameController.h>
+#import <CoreHaptics/CoreHaptics.h>
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include "macro/input/IGamepadBackend.hpp"
@@ -26,6 +28,7 @@ public:
     }
 
     void Shutdown() override {
+        for (int i = 0; i < kMaxGamepads; ++i) { ReleaseHaptics(i); }
         for (GCController*& c : m_slots) {
             if (c) { [c release]; }
             c = nil;
@@ -41,6 +44,7 @@ public:
             for (int i = 0; i < kMaxGamepads; ++i) {
                 GCController* c = m_slots[static_cast<std::size_t>(i)];
                 if (c && ![controllers containsObject:c]) {
+                    ReleaseHaptics(i);
                     [c release];
                     m_slots[static_cast<std::size_t>(i)] = nil;
                     states[static_cast<std::size_t>(i)] = GamepadState{};
@@ -91,6 +95,22 @@ public:
                 s.axes[static_cast<std::size_t>(GamepadAxis::RightY)] = pad.rightThumbstick.yAxis.value;
                 s.axes[static_cast<std::size_t>(GamepadAxis::LeftTrigger)] = pad.leftTrigger.value;
                 s.axes[static_cast<std::size_t>(GamepadAxis::RightTrigger)] = pad.rightTrigger.value;
+                // Motion (DualSense, DualShock 4, Switch Pro, Joy-Con): the sensors are off until asked for.
+                if (GCMotion* motion = c.motion) {
+                    if (@available(macOS 11.3, *)) {
+                        if (motion.sensorsRequireManualActivation && !motion.sensorsActive) { motion.sensorsActive = YES; }
+                    }
+                    s.hasMotion = true;
+                    s.gyro = {float(motion.rotationRate.x), float(motion.rotationRate.y), float(motion.rotationRate.z)};
+                    if (@available(macOS 11.0, *)) {
+                        const GCAcceleration a = motion.hasGravityAndUserAcceleration
+                                                     ? GCAcceleration{motion.gravity.x + motion.userAcceleration.x, motion.gravity.y + motion.userAcceleration.y,
+                                                                      motion.gravity.z + motion.userAcceleration.z}
+                                                     : motion.acceleration;
+                        s.accel = {float(a.x), float(a.y), float(a.z)};
+                    }
+                }
+                if (@available(macOS 11.0, *)) { s.hasRumble = c.haptics != nil; }
                 // Button edges as events (the minigamepad and web backends publish these too).
                 auto& prev = m_previous[static_cast<std::size_t>(i)];
                 for (std::size_t b = 0; b < s.buttons.size(); ++b) {
@@ -101,7 +121,56 @@ public:
         }
     }
 
+    /// Core Haptics through the controller (macOS 11+): one continuous event whose intensity follows the stronger motor
+    /// and whose sharpness leans towards the high-frequency one.
+    bool SetRumble(int index, float low, float high) override {
+        if (index < 0 || index >= kMaxGamepads) { return false; }
+        GCController* c = m_slots[static_cast<std::size_t>(index)];
+        if (!c) { return false; }
+        if (@available(macOS 11.0, *)) {
+            Haptics& h = m_haptics[static_cast<std::size_t>(index)];
+            NSError* error = nil;
+            const float intensity = std::max(low, high), sharpness = low + high > 0.0f ? high / (low + high) : 0.5f;
+            if (intensity <= 0.0f) {
+                if (h.player && h.playing) { [h.player stopAtTime:CHHapticTimeImmediate error:&error]; }
+                h.playing = false;
+                return true;
+            }
+            if (!h.engine) {
+                if (!c.haptics) { return false; }
+                CHHapticEngine* engine = [c.haptics createEngineWithLocality:GCHapticsLocalityDefault];
+                if (!engine || ![engine startAndReturnError:&error]) { return false; }
+                h.engine = [engine retain];
+                CHHapticEventParameter* full = [[[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity value:1.0f] autorelease];
+                CHHapticEvent* event = [[[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:@[ full ] relativeTime:0 duration:30.0] autorelease];
+                CHHapticPattern* pattern = [[[CHHapticPattern alloc] initWithEvents:@[ event ] parameters:@[] error:&error] autorelease];
+                id<CHHapticAdvancedPatternPlayer> player = pattern ? [h.engine createAdvancedPlayerWithPattern:pattern error:&error] : nil;
+                if (!player) { ReleaseHaptics(index); return false; }
+                player.loopEnabled = YES; // (renewed every 30 s while it runs)
+                h.player = [player retain];
+            }
+            if (!h.playing) { h.playing = [h.player startAtTime:CHHapticTimeImmediate error:&error]; }
+            CHHapticDynamicParameter* i = [[[CHHapticDynamicParameter alloc] initWithParameterID:CHHapticDynamicParameterIDHapticIntensityControl value:intensity relativeTime:0] autorelease];
+            CHHapticDynamicParameter* sh = [[[CHHapticDynamicParameter alloc] initWithParameterID:CHHapticDynamicParameterIDHapticSharpnessControl value:sharpness - 0.5f relativeTime:0] autorelease];
+            return [h.player sendParameters:@[ i, sh ] atTime:CHHapticTimeImmediate error:&error];
+        }
+        return false;
+    }
+
 private:
+    struct Haptics {
+        CHHapticEngine* engine = nil;
+        id<CHHapticAdvancedPatternPlayer> player = nil;
+        bool playing = false;
+    };
+    void ReleaseHaptics(int i) {
+        Haptics& h = m_haptics[static_cast<std::size_t>(i)];
+        if (h.player) { [h.player stopAtTime:CHHapticTimeImmediate error:nil]; [h.player release]; }
+        if (h.engine) { [h.engine stopWithCompletionHandler:nil]; [h.engine release]; }
+        h = Haptics{};
+    }
+    std::array<Haptics, kMaxGamepads> m_haptics{};
+
     int SlotOf(GCController* c) const {
         for (int i = 0; i < kMaxGamepads; ++i) {
             if (m_slots[static_cast<std::size_t>(i)] == c) { return i; }

@@ -23,9 +23,13 @@ constexpr int kStandardToEngine[17] = {
     static_cast<int>(GamepadButton::DpadLeft), static_cast<int>(GamepadButton::DpadRight), static_cast<int>(GamepadButton::Guide),
 };
 
+extern "C" __attribute__((import_module("webgl"), import_name("macro_web_rumble"))) int macro_web_rumble(int index, float low, float high);
+
 class WebGamepadBackend final : public IGamepadBackend {
 public:
     bool Initialize() override { return true; }
+    /// The Gamepad API's dual-rumble effect (Chrome, Edge, Safari; up to 5 s per call, InputModule renews / stops it).
+    bool SetRumble(int index, float low, float high) override { return macro_web_rumble(index, low, high) != 0; }
     void Shutdown() override {}
     void Poll(std::span<GamepadState, kMaxGamepads> states, EventBus& events) override {
         for (int i = 0; i < kMaxGamepads; ++i) {

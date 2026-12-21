@@ -37,9 +37,10 @@ public:
     Vec2 Tilt() const override { return m_tilt; }
     bool HasMotion() const override { return m_hasMotion; }
     const GamepadState& Gamepad(int index) const override;
+    bool Rumble(int index, float lowFrequency, float highFrequency, float seconds) override;
     int ConnectedGamepads() const override;
     void DefineAction(const ActionDesc& desc) override;
-    void ClearActions() override { m_actions.clear(); m_order.clear(); }
+    void ClearActions() override { m_actions.clear(); m_order.clear(); m_combosDirty = true; }
     ActionState Action(NameId action) const override;
     void OverrideAction(NameId action, float value) override;
     std::vector<std::string> ActionNames() const override;
@@ -73,6 +74,16 @@ private:
     void UpdateCapture();
     void Update(EngineContext& ctx, float dt);
     float EvaluateBinding(const InputBinding& b, bool& isDigital) const;
+    /// KeyMod bits of the modifier keys held now (Command = Cmd on macOS, Ctrl elsewhere, set along with its key).
+    std::uint8_t ModifiersDown() const;
+    /// Whether a key binding's modifiers hold and no longer combo on its key is being pressed instead.
+    bool KeyBindingLive(const InputBinding& b, Key key) const;
+    /// Combos (key + modifiers) of every defined action, rebuilt when bindings change; and which hold this frame.
+    std::vector<std::pair<Key, std::uint8_t>> m_combos, m_heldCombos;
+    bool m_combosDirty = true;
+    std::uint8_t m_heldMods = 0;
+    bool m_captureModifier = false; ///< capturing: a modifier went down alone (it binds on release if no key follows)
+    Key m_captureModifierKey = Key::Unknown;
     static float ApplyDeadzone(float v, float deadzone);
 
     void OnTouch(const TouchEvent& e);
@@ -87,6 +98,8 @@ private:
     bool m_hasMotion = false;
     std::unique_ptr<IGamepadBackend> m_gamepadBackend;
     std::array<GamepadState, kMaxGamepads> m_pads{};
+    std::array<double, kMaxGamepads> m_rumbleUntil{}; ///< when a timed rumble stops (0 = no timer); seconds of m_clock
+    double m_clock = 0.0;
     std::array<bool, static_cast<std::size_t>(Key::Count)> m_keys{}, m_prevKeys{}, m_currentKeysSnapshot{}, m_keyTapped{}, m_keyPressedEdge{};
     std::array<bool, static_cast<std::size_t>(MouseButton::Count)> m_buttons{}, m_prevButtons{}, m_currentButtonsSnapshot{}, m_buttonTapped{}, m_buttonPressedEdge{};
     Vec2 m_windowSize{1.0f, 1.0f};

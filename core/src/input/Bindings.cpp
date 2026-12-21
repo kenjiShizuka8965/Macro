@@ -48,11 +48,50 @@ std::string_view NameOf(const std::array<std::string_view, N>& names, Enum value
 
 } // namespace
 
+/// "Ctrl+Shift+" for a binding's modifiers. `forPeople`: Command shows as the platform's key (Cmd / Ctrl).
+std::string ModifierPrefix(std::uint8_t m, bool forPeople) {
+    std::string out;
+    if (m & KeyMod::Command) {
+#if defined(__APPLE__)
+        out += forPeople ? "Cmd+" : "Command+";
+#else
+        out += forPeople ? "Ctrl+" : "Command+";
+#endif
+    }
+    if (m & KeyMod::Ctrl) { out += "Ctrl+"; }
+    if (m & KeyMod::Alt) {
+#if defined(__APPLE__)
+        out += forPeople ? "Option+" : "Alt+";
+#else
+        out += "Alt+";
+#endif
+    }
+    if (m & KeyMod::Shift) { out += "Shift+"; }
+    if (m & KeyMod::Super) { out += "Super+"; }
+    return out;
+}
+
+/// Takes "Ctrl+Shift+" off the front of `name` into `mods`; false on an unknown modifier.
+bool ParseModifiers(std::string_view& name, std::uint8_t& mods) {
+    while (true) {
+        const auto plus = name.find('+');
+        if (plus == std::string_view::npos || plus + 1 >= name.size()) { return true; }
+        const std::string_view m = name.substr(0, plus);
+        if (m == "Ctrl") { mods |= KeyMod::Ctrl; }
+        else if (m == "Shift") { mods |= KeyMod::Shift; }
+        else if (m == "Alt") { mods |= KeyMod::Alt; }
+        else if (m == "Super") { mods |= KeyMod::Super; }
+        else if (m == "Command") { mods |= KeyMod::Command; }
+        else { return false; }
+        name = name.substr(plus + 1);
+    }
+}
+
 std::string DescribeBinding(const InputBinding& b) {
     using S = InputBinding::Source;
     switch (b.source) {
-        case S::Key: return std::string(ToString(b.key));
-        case S::KeyAxis: return Format("{} / {}", ToString(b.negativeKey), ToString(b.key));
+        case S::Key: return ModifierPrefix(b.modifiers, true) + std::string(ToString(b.key));
+        case S::KeyAxis: return ModifierPrefix(b.modifiers, true) + Format("{} / {}", ToString(b.negativeKey), ToString(b.key));
         case S::MouseButton: return Format("Mouse {}", NameOf(kMouse, b.mouseButton));
         case S::MouseWheelY: return "Mouse Wheel";
         case S::MouseJoystickX: return "Mouse Yoke X";
@@ -71,8 +110,8 @@ std::string DescribeBinding(const InputBinding& b) {
 std::string BindingToText(const InputBinding& b) {
     using S = InputBinding::Source;
     switch (b.source) {
-        case S::Key: return Format("key:{}", ToString(b.key));
-        case S::KeyAxis: return Format("keys:{},{}", ToString(b.negativeKey), ToString(b.key));
+        case S::Key: return Format("key:{}{}", ModifierPrefix(b.modifiers, false), ToString(b.key));
+        case S::KeyAxis: return Format("keys:{}{},{}", ModifierPrefix(b.modifiers, false), ToString(b.negativeKey), ToString(b.key));
         case S::MouseButton: return Format("mouse:{}", NameOf(kMouse, b.mouseButton));
         case S::MouseWheelY: return Format("wheel*{}", b.scale);
         case S::MouseJoystickX: return Format("yoke:X*{}@{}", b.scale, b.deadzone);
@@ -99,18 +138,21 @@ std::optional<InputBinding> BindingFromText(std::string_view text) {
     }
     const auto colon = text.find(':');
     const std::string_view kind = text.substr(0, colon);
-    const std::string_view name = colon == std::string_view::npos ? std::string_view{} : text.substr(colon + 1);
+    std::string_view name = colon == std::string_view::npos ? std::string_view{} : text.substr(colon + 1);
     using S = InputBinding::Source;
+    std::uint8_t mods = 0; // "key:Command+S", "keys:Shift+A,D"
+    if ((kind == "key" || kind == "keys") && !ParseModifiers(name, mods)) { return std::nullopt; }
     if (kind == "key") {
         const auto k = KeyFromName(name);
         if (!k) { return std::nullopt; }
-        b = InputBinding::FromKey(*k);
+        b = InputBinding::FromKey(*k, mods);
     } else if (kind == "keys") {
         const auto comma = name.find(',');
         if (comma == std::string_view::npos) { return std::nullopt; }
         const auto neg = KeyFromName(name.substr(0, comma)), pos = KeyFromName(name.substr(comma + 1));
         if (!neg || !pos) { return std::nullopt; }
         b = InputBinding::FromKeyAxis(*neg, *pos);
+        b.modifiers = mods;
     } else if (kind == "mouse") {
         const auto m = Lookup<MouseButton>(kMouse, name);
         if (!m) { return std::nullopt; }
@@ -143,8 +185,8 @@ bool SameSource(const InputBinding& a, const InputBinding& b) noexcept {
     using S = InputBinding::Source;
     auto keys = [](const InputBinding& x, Key k) { return (x.source == S::Key && x.key == k) || (x.source == S::KeyAxis && (x.key == k || x.negativeKey == k)); };
     switch (a.source) {
-        case S::Key: return keys(b, a.key);
-        case S::KeyAxis: return keys(b, a.key) || keys(b, a.negativeKey);
+        case S::Key: return a.modifiers == b.modifiers && keys(b, a.key);   // (Ctrl+S and S are different inputs)
+        case S::KeyAxis: return a.modifiers == b.modifiers && (keys(b, a.key) || keys(b, a.negativeKey));
         case S::MouseButton: return b.source == S::MouseButton && b.mouseButton == a.mouseButton;
         case S::GamepadButton: return b.source == S::GamepadButton && b.gamepadButton == a.gamepadButton;
         case S::GamepadAxis:

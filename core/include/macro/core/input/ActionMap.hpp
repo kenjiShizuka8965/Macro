@@ -15,6 +15,12 @@ namespace macro {
 
 enum class ActionType : std::uint8_t { Button, Axis };
 
+/// Modifier keys a key binding needs held (bits; either side's key counts). `Command` is the platform's shortcut
+/// key: Cmd on macOS, Ctrl elsewhere, so one binding ("Command+S") is right on every platform.
+namespace KeyMod {
+inline constexpr std::uint8_t Ctrl = 1, Shift = 2, Alt = 4, Super = 8, Command = 16;
+}
+
 struct InputBinding {
     enum class Source : std::uint8_t {
         Key, KeyAxis, MouseButton, MouseWheelY, MouseJoystickX, MouseJoystickY, GamepadButton, GamepadAxis, TiltX, TiltY
@@ -22,6 +28,8 @@ struct InputBinding {
     Source source = Source::Key;
     Key key = Key::Unknown;          ///< Key / KeyAxis positive
     Key negativeKey = Key::Unknown;  ///< KeyAxis negative
+    std::uint8_t modifiers = 0;      ///< Key / KeyAxis: KeyMod bits that must be held (Ctrl+S). A binding with fewer
+                                     ///< modifiers on the same key yields while a combo using it is held (S waits for Ctrl+S)
     MouseButton mouseButton = MouseButton::Left;
     GamepadButton gamepadButton = GamepadButton::South;
     GamepadAxis gamepadAxis = GamepadAxis::LeftX;
@@ -29,7 +37,9 @@ struct InputBinding {
     float scale = 1.0f;              ///< multiply (use -1 to invert)
     float deadzone = 0.15f;          ///< analogue sources: values inside are 0, outside rescaled to 0..1
 
-    static InputBinding FromKey(Key k) { InputBinding b; b.source = Source::Key; b.key = k; return b; }
+    static InputBinding FromKey(Key k, std::uint8_t modifiers = 0) { InputBinding b; b.source = Source::Key; b.key = k; b.modifiers = modifiers; return b; }
+    /// A key with modifiers: FromCombo(KeyMod::Command, Key::S) = Cmd+S on macOS, Ctrl+S elsewhere.
+    static InputBinding FromCombo(std::uint8_t modifiers, Key k) { return FromKey(k, modifiers); }
     static InputBinding FromKeyAxis(Key negative, Key positive) {
         InputBinding b; b.source = Source::KeyAxis; b.negativeKey = negative; b.key = positive; return b;
     }
@@ -70,7 +80,7 @@ constexpr bool HasDevice(CaptureDevices set, CaptureDevices device) noexcept {
 }
 
 /// Bindings as text, for a Controls screen and the saved file:
-///   DescribeBinding -> what the player reads: "W", "A / D", "Mouse Right", "Pad South", "Pad Left Stick X -"
+///   DescribeBinding -> what the player reads: "W", "Ctrl+S", "A / D", "Mouse Right", "Pad South", "Pad Left Stick X -"
 ///   BindingToText / BindingFromText -> a stable, parseable form: "key:W", "keys:A,D", "mouse:Right",
 ///   "pad:South", "axis:LeftX*-1@0.15" (scale after *, deadzone after @), "wheel", "yoke:X"
 std::string DescribeBinding(const InputBinding& binding);

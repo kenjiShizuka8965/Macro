@@ -150,7 +150,7 @@ fn linkPlatformLibraries(ctx: Ctx, m: *std.Build.Module) void {
             if (ctx.graphics.opengl) m.linkSystemLibrary("opengl32", .{});
         },
         .macos => {
-            for ([_][]const u8{ "Cocoa", "CoreVideo", "IOKit", "CoreAudio", "AudioToolbox", "CoreFoundation", "Foundation", "GameController", "UniformTypeIdentifiers", "QuartzCore", "ImageIO", "CoreGraphics" }) |f|
+            for ([_][]const u8{ "Cocoa", "CoreVideo", "IOKit", "CoreAudio", "AudioToolbox", "CoreFoundation", "Foundation", "GameController", "CoreHaptics", "UniformTypeIdentifiers", "QuartzCore", "ImageIO", "CoreGraphics" }) |f|
                 m.linkFramework(f, .{});
             if (ctx.graphics.opengl) m.linkFramework("OpenGL", .{});
             if (ctx.graphics.metal) m.linkFramework("Metal", .{});
@@ -234,7 +234,7 @@ pub fn build(b: *std.Build) void {
     render.root_module.addIncludePath(b.path("lib/gfx/include")); // materials are gfx op graphs; GfxRenderDevice
 
 
-    const audio = engineModule(ctx, core, "audio", &.{ "AudioModule.cpp", "miniaudio/MiniaudioDevice.cpp", "miniaudio/AudioInput.cpp" }, "vendor/miniaudio");
+    const audio = engineModule(ctx, core, "audio", &.{ "AudioModule.cpp", "miniaudio/MiniaudioDevice.cpp", "miniaudio/AudioInput.cpp", "miniaudio/ControllerHaptics.cpp" }, "vendor/miniaudio");
     const miniaudio = addVendorC(ctx, audio, "modules/audio/src/miniaudio", &.{"miniaudio_impl.c"}, "vendor/miniaudio");
     if (web) { // the same configuration for miniaudio itself and for our code that includes its header
         for ([_][]const u8{ "MA_NO_DEVICE_IO", "MA_NO_THREADING", "MA_NO_RUNTIME_LINKING", "MA_NO_ENCODING" }) |m| {
