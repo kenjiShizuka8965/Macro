@@ -1,52 +1,164 @@
-# MacroEngine features (kept current; TODO item 22)
+# MacroEngine feature coverage
 
-What is finished and tested. Plans and half-done work live in TODO.md, not here.
+This is the honest map of what the engine does today: what's finished, what's partly there, and what's missing. If
+you're deciding whether MacroEngine fits your game, read the area you care about. If you're contributing, the 🟡
+and ❌ rows are the to-do list. Plans in more detail live in TODO.md. This page only claims what the code does.
+
+**Status:** ✅ done and tested · 🟡 partial (works, with gaps listed in Notes) · ❌ missing
+
+**Platforms:** **W** Windows · **L** Linux · **M** macOS · **Web** browser (WebAssembly) · **H** headless (no window,
+servers and training) · **All** = every one of these where the feature makes sense.
+
+**Tested by:** *unit* = `zig build test` (core / module / gfx suites) · *TAS* = scripted runs of the real apps
+(`tests/tas`, on 4 CI machines) · *manual* = checked by hand (docs/testing/).
+
+---
 
 ## Core and runtime
-- C++20, built with Zig (`zig build`, `-Doptimize=fast`), Windows cross-build, Visual Studio solution generator
-  (`tools/vs/generate_vs.py`, VS 2022/2026 toolsets), WebAssembly build (`zig build web`, threaded and single-threaded).
-- Composition root (`apps/host`) + game as a hot-reloadable library; modules with Initialize/Begin/End/Shutdown, owners,
-  services, events, ECS world, system scheduler with phases (input, fixed steps, update, late update, render).
-- Tweens, easing curves and keyframe curves (`core/Tween.hpp`).
-- Background frame-rate cap while the window is unfocused (`display.backgroundFps`).
-- Job system (thread pool, Web Workers on the web, inline fallback) with **thread budgets**: each heavy consumer uses
-  only as many threads as pay off, calibrated during play (fewest within 5% of the fastest) and saved per machine.
-- Virtual file system with URI schemes (`game://`, `save://`, `config://`, `logs://`, `screenshots://`, `exports://`,
-  `picked://`...), OS user folders, portable mode, web storage mirror + downloads; native file dialogs.
-- Command line: window, renderer, threads, simulation, diagnostics (`-v`, `-q`, `--log-level`, `MACRO_DEBUG`),
-  did-you-mean hints for mistyped options.
-- Frame profiler: per-frame CPU/GPU/wait/value/thread samples, overlay (Ctrl+Shift+O), recordings (Ctrl+Shift+L,
-  automatic on hitches) with display mode and thread info, viewer (`tools/profiler/viewer.html`), power readings
-  (Linux amdgpu/RAPL, macOS GPU energy).
 
-## Platform and input
-- Windows (RGFW, Win32), Linux (X11/Wayland), macOS (Cocoa, native fullscreen, menu/resize keep the game running),
-  web canvas, terminal output (kitty graphics, text, ASCII).
-- Window placed on its own monitor, scaled default size; `--size` in pixels on every platform.
-- Input actions with bindings (keyboard, mouse, gamepads via minigamepad/GameController), rebinding with capture,
-  conflicts, reset, saved to `config://input.txt`.
+| Feature | Status | Platforms | Tested by | Notes |
+|---|---|---|---|---|
+| Game as a hot-reloadable library (code and assets) | ✅ | W L M | TAS, manual | World survives a reload. The web host links the game statically |
+| ECS (entities, components, resources, queries) | ✅ | All | unit | Components are plain data (checked at compile time) |
+| Scheduler with phases (input, fixed step, update, late update, render) | ✅ | All | unit | 120 Hz fixed step by default (`--hz`) |
+| Events (publish / subscribe, owners) | ✅ | All | unit | Handlers removed with their owner on unload |
+| Services (interfaces between modules) | ✅ | All | unit | |
+| Job system with per-consumer thread budgets | ✅ | All | unit | Thread pool; Web Workers on shared memory; calibrated and saved per machine |
+| Virtual file system (`game://`, `save://`, `config://`, ...) | ✅ | All | unit | OS user folders, portable mode, IndexedDB on the web, native file dialogs |
+| Assets (sync + async loading, loaders per type, hot reload) | ✅ | All | unit | |
+| Settings with metadata (menus, `--set`, `--list-settings`) | ✅ | All | unit, TAS | Saved by name in `config://settings.txt` |
+| Localisation (Fluent `.ftl`) | ✅ | All | unit | |
+| Subtitles and sound captions | ✅ | All | unit | Drawn by the render module; accessibility settings |
+| Random (seeded PCG32), tweens, easing, timers, state machines, dialogue | ✅ | All | unit | |
+| Replays (record input + frame times, exact playback, desync report) | ✅ | All | unit, manual | |
+| TAS scripts (scripted input + log checks) | ✅ | All | TAS | One fixed step per frame: the same every run |
+| Frame profiler (overlay, recordings, viewer, power readings) | ✅ | All | manual | Power: Linux amdgpu / RAPL, macOS GPU energy |
+| Mods (`mods://` overriding game assets) | 🟡 | W L M | unit | Opt-in per game; no mod manager UI |
+
+## Platform and windowing
+
+| Feature | Status | Platforms | Tested by | Notes |
+|---|---|---|---|---|
+| Windows | ✅ | W L M Web | TAS, manual | RGFW; Win32, X11 / Wayland, Cocoa; the web canvas |
+| Fullscreen, monitor placement, HiDPI | ✅ | W L M Web | manual | |
+| Terminal output (kitty graphics, text, ASCII) | ✅ | L M | manual | Software renderer into the terminal |
+| Clipboard (copy / paste text) | ✅ | W L M Web | TAS, manual | |
+| Text input, any layout (incl. Option / AltGr characters) | ✅ | W L M Web | TAS, manual | |
+| IME (Japanese / Chinese composition), dead keys | 🟡 | W L M | manual | Committed text works; no composition window; macOS dead keys missing |
+| Emoji (colour glyphs) | ❌ | | | Fonts fall back to system fonts, but colour emoji don't draw |
+
+## Input
+
+| Feature | Status | Platforms | Tested by | Notes |
+|---|---|---|---|---|
+| Input actions (buttons and axes, many bindings each) | ✅ | All | unit, TAS | Keyboard, mouse, gamepad, tilt, "mouse joystick" |
+| Rebinding with capture, conflicts, reset, saved | ✅ | W L M Web | TAS | `config://input.txt` |
+| Keyboard keys | 🟡 | W L M Web | TAS | 89 keys: letters, digits, F1–F12, navigation, modifiers, punctuation. **Missing:** numpad, PrintScreen / ScrollLock / Pause, Menu, F13–F24, the ISO extra key (105th), media keys |
+| Key combinations as bindings (Ctrl+S) | ❌ | | | Games check modifiers themselves; the UI's text fields handle shortcuts internally |
+| Mouse (buttons, wheel, raw delta) | ✅ | W L M Web | TAS | |
+| Touch | ✅ | Web | manual | Touch events and `IInput::Touches()` |
+| Gamepads (buttons, sticks, triggers) | ✅ | W L M Web | manual | minigamepad; Apple GameController on macOS; the Gamepad API on the web |
+| Local multiplayer (players and their devices) | ✅ | W L M | manual | `LocalPlayers` |
+| Phone / browser tilt (accelerometer) | ✅ | Web | manual | `TiltX` / `TiltY` bindings |
+| Gamepad motion (gyro / accelerometer) | ❌ | | | DualSense, DualShock 4, Switch Pro |
+| Gamepad touchpad, light bar, battery | ❌ | | | |
+| Rumble and HD haptics (audio-driven actuators) | ❌ | | | |
 
 ## Rendering
-- 2D renderer (`IRenderer2D`): sprites, shapes, text, materials written in kernel ops; batched and instanced.
-- Fonts: TrueType baked to signed distance fields (sharp at any size), plus the built-in debug font.
-- OpenGL 3.3 device and the gfx frame-graph renderer: lazy frame graph -> compiler (dead work removal, fusion,
-  graph simplification, memory aliasing, plan cache) -> backends:
-  - Vulkan (SPIR-V emitter), Metal (MSL emitter), WebGPU (WGSL emitter), software (threaded SIMD interpreter);
-  - vertex programs (GPU-side instance expansion), raster programs, kernels, histories, readback, timestamps.
-- Software renderer drawing to a window (BGRA blit) at playable rates on multi-core CPUs.
-- F12 screenshots (PNG in the user's Pictures folder) on every renderer; rounded rectangles (SDF).
-- CRT simulation (beam, masks, persistence, curvature, convergence, halation) + beam simulator.
+
+| Feature | Status | Platforms | Tested by | Notes |
+|---|---|---|---|---|
+| 2D renderer (sprites, shapes, text, materials, batching, instancing) | ✅ | All | unit, TAS | |
+| Fonts (TrueType as signed distance fields, debug font, system fallbacks) | ✅ | All | unit, TAS | Any script through system fonts; CID-keyed CFF faces skipped |
+| gfx renderer: frame graph → compiler → backends | ✅ | All | unit | Dead-work removal, fusion, memory aliasing, plan cache |
+| Vulkan backend | ✅ | W L | unit, TAS | |
+| Metal backend | ✅ | M | unit, TAS | |
+| WebGPU backend | ✅ | Web | unit (browser) | |
+| Software backend (threaded SIMD) | ✅ | All | unit, TAS | Always present; playable on multi-core CPUs |
+| OpenGL 3.3 / GLES 3 / WebGL 2 device | ✅ | W L Web | TAS | The fallback where gfx isn't available |
+| Graphics APIs chosen at build time (`-Dgraphics`) | ✅ | All | manual | Defaults per platform (macOS: Metal only) |
+| 3D: PBR materials and glTF extensions, shadows, fog | ✅ | All (gfx) | unit, TAS | |
+| Ray-traced reflections and shadows, foveated (VR) | ✅ | W L M (gfx) | unit, TAS | |
+| Skinning, morph targets, LODs, instancing | ✅ | All | unit, TAS | Auto-LODs skip skinned meshes |
+| Gaussian splats | ✅ | All | unit | `.spz` |
+| Particles, fluids, XPBD cloth, neural cloth (NeDO), soft bodies | ✅ | All (gfx) | unit | |
+| Anti-aliasing (SMAA), CRT simulation | ✅ | All (gfx) | unit | TAA planned |
+| Screenshots (F12) | ✅ | All | manual | |
+| Golden-image tests | ❌ | | | Rendering is checked by pixel statistics, not reference images |
+
+## Models and animation
+
+| Feature | Status | Platforms | Tested by | Notes |
+|---|---|---|---|---|
+| glTF 2.0 / glb loading (Draco, meshopt, KTX2 / Basis textures) | ✅ | All | unit, TAS | |
+| VRM avatars, spring bones | ✅ | All | unit, manual | |
+| Animation clips, animation graph (blend trees, layers) | ✅ | All | unit | |
+| Retargeting, body IK (VR avatars) | ✅ | All | unit, manual | |
+| Image formats | ✅ | All | unit | System decoders (WebP, HEIC, AVIF, JPEG XL, TIFF ...) + stb (PNG, JPEG, ...) |
+| Video | 🟡 | W L M | unit | MP4 demuxing; decoding through system codecs only |
+
+## Audio
+
+| Feature | Status | Platforms | Tested by | Notes |
+|---|---|---|---|---|
+| Sounds, music (streamed, fades, pause / resume), buses and volumes | ✅ | All | unit | miniaudio |
+| Output and input device choice (hot-plug) | ✅ | W L M | manual | |
+| Microphone capture | ✅ | W L M Web | unit, manual | |
+| Generated audio, pushed (`PlayStream` + ring buffer) | ✅ | All | unit | You fill a buffer; the device drains it (<0.25 s latency) |
+| Generated audio, pulled (the audio thread calls your function) | ❌ | | | The lowest-latency path for synths |
+| Built-in synth voices | ✅ | All | unit | |
+| Spatial audio: distance, Doppler, occlusion, air absorption | ✅ | All | unit, manual | `spatial_audio` module |
+| Binaural (HRTF), speaker arrays (VBAP) | ✅ | All | unit | |
+| Ray-traced room acoustics, reverb zones, DSP (compressor, ducking, convolution) | ✅ | All | unit | |
+
+## Physics
+
+| Feature | Status | Platforms | Tested by | Notes |
+|---|---|---|---|---|
+| 2D physics (Box2D v3): bodies from components, contacts, triggers, ray casts | ✅ | All | unit | Deterministic; solver threads configurable |
+| 3D physics (Box3D): bodies, contacts, sensors | ✅ | All | TAS | |
+| 3D character controller (steps, slopes, moving platforms) | ✅ | All | TAS, manual | |
 
 ## UI
-- `modules/ui`: screens written in an HTML subset + CSS subset (flexbox layout, :hover/:focus/:active, specificity,
-  inheritance), driven by mouse, keyboard and gamepad, actions as events; `ui_demo --page file.html` with live reload.
-- Engine settings with metadata (`core/Settings.hpp`) for options menus; saved in `config://settings.txt`.
 
-## Audio and physics
-- miniaudio playback: sounds, music with pause/resume, volumes.
-- Box2D v3 physics module: bodies from components, collision/trigger enter and exit events (also when a partner is
-  destroyed), deterministic, solver threads configurable.
+| Feature | Status | Platforms | Tested by | Notes |
+|---|---|---|---|---|
+| HTML / CSS subset screens (flexbox, selectors, transitions, animations) | ✅ | All | TAS | Ignores 11 properties (filters, masks, float, vertical-align ...) |
+| Focus navigation (keyboard, mouse, gamepad), actions as events | ✅ | All | TAS | |
+| Text fields (selection, undo, word moves, clipboard, max length, textarea) | ✅ | All | TAS | |
+| Settings and controls screens built from metadata, pause menu | ✅ | All | TAS | |
+| Right-click context menus | ❌ | | | |
 
-## Game (Turbo Racers demo)
-- Simulation and arcade modes, AI drivers (neural, trained with the C++ trainer), item pickups, menus, settings,
-  HUD, generated sounds, web build.
+## VR
+
+| Feature | Status | Platforms | Tested by | Notes |
+|---|---|---|---|---|
+| OpenXR (headsets on PC) | ✅ | W L | manual | Vulkan (gfx) or OpenGL; tested on PSVR2 through SteamVR |
+| Desktop VR simulator | ✅ | All | TAS | |
+| Controllers (models, buttons, aim stabiliser) | ✅ | W L | manual | WebXR input-profile models |
+| Eye tracking (gaze filter, saccade prediction), foveated rendering | ✅ | W L | unit, manual | |
+| Body tracking, avatars with IK, locomotion (walk / teleport) | 🟡 | W L | manual | Hand angle still being tuned |
+| WebXR | ❌ | | | |
+
+## Networking
+
+| Feature | Status | Platforms | Tested by | Notes |
+|---|---|---|---|---|
+| Transports: loopback, UDP (ENet) | ✅ | W L M (loopback: All) | unit | No browser transport (WebRTC / WebSocket) yet |
+| Client-server sessions, ECS state + input replication | 🟡 | W L M | unit | Networked events, delta encoding, smoothing still to come |
+| Peer-to-peer rollback (GGPO-style) | ✅ | W L M | unit | |
+
+## Tooling and shipping
+
+| Feature | Status | Platforms | Tested by | Notes |
+|---|---|---|---|---|
+| Zig build, cross-compiling (Windows from anywhere, wasm) | ✅ | All | CI | |
+| Engine as a Zig package (pinned by hash, `--fork` for local work) | ✅ | All | manual | |
+| Only what's used gets built (`host_modules`, `-Dgraphics`, engine assets per module) | ✅ | All | manual | |
+| Visual Studio solution generator | ✅ | W | manual | |
+| Packager (Linux tar.gz / AppImage, Windows zip, macOS .app, Web zip) | ✅ | W L M Web | manual | Includes `licenses/` |
+| CI on 4 machines (Linux, Windows, two Macs) | ✅ | W L M | CI | Unit tests, TAS, web tests |
+| Command line (`--help`, `--help-all`, `--list-settings`, examples) | ✅ | All | manual | |
+| Fuzzers (parsers) | ✅ | L M | unit (short round) | `zig build fuzz` for the long run |
+| Headless C API for reinforcement learning (`macro_sim`) | ✅ | W L M | unit | |
+| Learning guide and example game | ✅ | | TAS | `docs/guide/`, `examples/stars` |
