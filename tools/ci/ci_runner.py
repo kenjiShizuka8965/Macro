@@ -502,7 +502,7 @@ def render_validate_job(home, repo, logs):
                                       "--repo", str(repo), "--logs", str(logs), "--models", str(home / "assets" / "Models")],
                                      cwd=repo, timeout=3600)
     (logs / "render-validate.log").write_text(out, encoding="utf-8")
-    failures = [l.strip() for l in out.splitlines() if l.startswith("FAIL ") or "[ERROR]" in l][:60]
+    failures = [l.strip() for l in out.splitlines() if l.startswith("FAIL ") or "[ERROR]" in l or "-> FAIL" in l or "png missing" in l][:60]
     metrics = [l.rstrip() for l in out.splitlines() if l.startswith(("render-validate", "scene ", "compare ", "PASS ", "FAIL "))][:200]
     return {"exit": -1 if timed_out else code, "seconds": round(secs, 1), "timed_out": timed_out, "failures": failures,
             "metrics": metrics, "tail": out.splitlines()[-40:]}

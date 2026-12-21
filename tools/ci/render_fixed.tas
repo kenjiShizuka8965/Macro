@@ -5,5 +5,5 @@
 # This script waits for the "[Render] Screenshot ... saved" line, then ends the run; if the screenshot
 # never appears (renderer refused, --screenshot-at never fired), the run fails after 600 s - the software
 # backend's heaviest scenes (gallery) can take several seconds per frame, so the wait is long.
-+0 wait log "Screenshot" 600s
++0 wait log "[Render] Screenshot " 600s
 +0 quit

@@ -252,7 +252,7 @@ void RenderModule::SaveScreenshot(EngineContext& ctx) {
         }
         if (!shot) {
             if (m_shotWaitFrames > 0 && ++m_shotWaitFrames % 120 == 0) { // (diagnosis: a capture that never arrives)
-                ctx.log->Warn("Render", "Screenshot: still waiting for the captured frame after {} frames", m_shotWaitFrames);
+                ctx.log->Warn("Render", "Capture: still waiting for the captured frame after {} frames", m_shotWaitFrames); // (not "Screenshot": render_fixed.tas waits for that word)
             }
             return;
         }
