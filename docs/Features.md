@@ -59,7 +59,8 @@ servers and training) · **All** = every one of these where the feature makes se
 | Touch | ✅ | Web | manual | Touch events and `IInput::Touches()` |
 | Gamepads (buttons, sticks, triggers) | ✅ | W L M Web | manual | minigamepad; Apple GameController on macOS; the Gamepad API on the web |
 | Local multiplayer (players and their devices) | ✅ | W L M | manual | `LocalPlayers` |
-| Phone / browser tilt (accelerometer) | ✅ | Web | manual | `TiltX` / `TiltY` bindings |
+| Phone / tablet motion (accelerometer + gyro) | ✅ | Web | manual | `TiltX` / `TiltY` bindings; raw values in `IInput::DeviceMotion()` |
+| Input lab (live view of every input, rumble / haptics / tone tests) | ✅ | W L M | TAS | `zig-out/bin/input_lab` |
 | Gamepad motion (gyro / accelerometer) | 🟡 | L M | build only | `GamepadState::gyro / accel`. macOS: GameController (DualSense, DualShock 4, Switch Pro, Joy-Con). Linux: the kernel's "Motion Sensors" device. **Not yet:** Windows (needs raw HID), web. Untested on hardware; axis directions may differ per platform |
 | Gamepad touchpad, light bar, battery | ❌ | | | |
 | Rumble (two motors) | 🟡 | W L M Web | build only | `IInput::Rumble(pad, low, high, seconds)`. Windows: XInput pads (not DirectInput ones). Linux: force feedback. macOS: Core Haptics. Web: the Gamepad API (Chrome, Edge, Safari; renewed every 5 s). Untested on hardware |

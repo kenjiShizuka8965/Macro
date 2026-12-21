@@ -1,0 +1,20 @@
+# input_lab: keys by name (incl. the new numpad / ISO keys), combo actions (Command+S yields S), the test tone.
+# ci: input_lab
+@0 wait log "[InputLab] ready" 30s
++5 key NumpadEnter tap
++0 wait log "[InputLab] key NumpadEnter down" 30
++5 key IntlBackslash tap
++0 wait log "[InputLab] key IntlBackslash down" 30
++5 key S tap
++0 wait log "[InputLab] action Back pressed" 30
++5 key Command down
++2 key S tap
++0 wait log "[InputLab] action Save pressed" 30
++2 key Shift down
++2 key Z tap
++0 wait log "[InputLab] action Redo pressed" 30
++2 key Shift up
++2 key Command up
++5 key T tap
++0 wait log "[InputLab] tone" 30
++5 quit

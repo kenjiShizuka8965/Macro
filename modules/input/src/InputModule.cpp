@@ -68,6 +68,9 @@ bool InputModule::Initialize(EngineContext& ctx) {
         constexpr float g = 9.80665f;
         m_tilt = {std::clamp(-e.ax / g, -1.0f, 1.0f), std::clamp(e.ay / g, -1.0f, 1.0f)};
         m_hasMotion = true;
+        m_deviceMotion.accel[0] = e.ax / g, m_deviceMotion.accel[1] = e.ay / g, m_deviceMotion.accel[2] = e.az / g;
+        m_deviceMotion.gyro[0] = e.gx, m_deviceMotion.gyro[1] = e.gy, m_deviceMotion.gyro[2] = e.gz;
+        m_deviceMotion.hasGyro = e.hasGyro;
     }, ctx.owner);
     ctx.events->Subscribe<WindowFocusEvent>([this](const WindowFocusEvent& e) {
         if (!e.focused) { m_keys.fill(false); m_buttons.fill(false); } // avoid stuck keys after alt-tab

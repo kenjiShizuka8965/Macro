@@ -36,6 +36,7 @@ public:
     std::span<const IInput::Touch> Touches() const override { return {m_touchView.data(), m_touchView.size()}; }
     Vec2 Tilt() const override { return m_tilt; }
     bool HasMotion() const override { return m_hasMotion; }
+    DeviceMotionState DeviceMotion() const override { return m_deviceMotion; }
     const GamepadState& Gamepad(int index) const override;
     bool Rumble(int index, float lowFrequency, float highFrequency, float seconds) override;
     int ConnectedGamepads() const override;
@@ -96,6 +97,7 @@ private:
     std::vector<IInput::Touch> m_touchView; ///< what Touches() returns this frame
     Vec2 m_tilt{};
     bool m_hasMotion = false;
+    DeviceMotionState m_deviceMotion{};
     std::unique_ptr<IGamepadBackend> m_gamepadBackend;
     std::array<GamepadState, kMaxGamepads> m_pads{};
     std::array<double, kMaxGamepads> m_rumbleUntil{}; ///< when a timed rumble stops (0 = no timer); seconds of m_clock

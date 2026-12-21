@@ -276,7 +276,10 @@ const MacroWeb = (() => {
       if (!a || a.x === null) return;
       const angle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
       const r = angle * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
-      exports.macro_web_motion(a.x * c + a.y * s, -a.x * s + a.y * c, a.z || 0);
+      // rotationRate: degrees per second about the device's z (alpha), x (beta) and y (gamma) axes -> rad/s, rotated too
+      const rr = e.rotationRate, d = Math.PI / 180, has = rr && rr.alpha !== null ? 1 : 0;
+      const gx = has ? rr.beta * d : 0, gy = has ? rr.gamma * d : 0, gz = has ? rr.alpha * d : 0;
+      exports.macro_web_motion(a.x * c + a.y * s, -a.x * s + a.y * c, a.z || 0, gx * c + gy * s, -gx * s + gy * c, gz, has);
     };
     const requestMotion = () => {
       if (motionAsked) return;

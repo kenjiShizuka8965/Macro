@@ -49,6 +49,10 @@ public:
     /// degrees; (0, 0) flat or without a sensor. Bindable as "tilt:X" / "tilt:Y".
     virtual Vec2 Tilt() const { return {}; }
     virtual bool HasMotion() const { return false; }
+    /// The device's raw motion (phones and tablets; gamepads' sensors are in GamepadState): accelerometer in g with
+    /// gravity, gyro in radians per second (zero without one), in the screen's frame (x right, y up, z out).
+    struct DeviceMotionState { float accel[3]{}, gyro[3]{}; bool hasGyro = false; };
+    virtual DeviceMotionState DeviceMotion() const { return {}; }
     virtual int ConnectedGamepads() const = 0;
     // actions
     virtual void DefineAction(const ActionDesc& desc) = 0;

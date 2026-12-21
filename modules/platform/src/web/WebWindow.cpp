@@ -133,6 +133,7 @@ struct WebEvent {
     enum class Type { Key, Text, MouseMove, MouseButton, Wheel, Resize, Focus, Touch, Motion, Paste } type;
     int a = 0, b = 0, c = 0;
     float x = 0, y = 0, z = 0, w = 0;
+    float gx = 0, gy = 0, gz = 0; ///< Motion: rotation rate (rad/s); `c` = 1 when the device has a gyro
 };
 
 struct WebState {
@@ -220,7 +221,7 @@ public:
                 case WebEvent::Type::Touch:
                     if (e.b >= 0 && e.b <= 3) { events.Publish(TouchEvent{e.a, static_cast<TouchEvent::Phase>(e.b), {e.x, e.y}}); }
                     break;
-                case WebEvent::Type::Motion: events.Publish(MotionEvent{e.x, e.y, e.z}); break;
+                case WebEvent::Type::Motion: events.Publish(MotionEvent{e.x, e.y, e.z, e.gx, e.gy, e.gz, e.c != 0}); break;
             }
         }
     }
@@ -292,13 +293,14 @@ MACRO_WASM_EXPORT(macro_web_touch) void macro_web_touch(int id, int phase, float
     g_web.queue.push_back(e);
 }
 /// accelerationIncludingGravity, already turned into the screen's frame (x right, y up, z out of the screen).
-MACRO_WASM_EXPORT(macro_web_motion) void macro_web_motion(float ax, float ay, float az) {
+/// Rotation rate (rad/s, the same frame) when `hasGyro`.
+MACRO_WASM_EXPORT(macro_web_motion) void macro_web_motion(float ax, float ay, float az, float gx, float gy, float gz, int hasGyro) {
     for (WebEvent& q : g_web.queue) { // keep only the newest reading per frame
-        if (q.type == WebEvent::Type::Motion) { q.x = ax, q.y = ay, q.z = az; return; }
+        if (q.type == WebEvent::Type::Motion) { q.x = ax, q.y = ay, q.z = az, q.gx = gx, q.gy = gy, q.gz = gz, q.c = hasGyro; return; }
     }
     if (QueueFull()) { return; }
     WebEvent e{WebEvent::Type::Motion};
-    e.x = ax; e.y = ay; e.z = az;
+    e.x = ax; e.y = ay; e.z = az; e.gx = gx; e.gy = gy; e.gz = gz; e.c = hasGyro;
     g_web.queue.push_back(e);
 }
 MACRO_WASM_EXPORT(macro_web_mouse_button) void macro_web_mouse_button(int button, int down) { if (QueueFull()) { return; }

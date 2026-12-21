@@ -478,6 +478,15 @@ pub fn build(b: *std.Build) void {
         linkPlatformLibraries(ctx, vrlab.root_module);
         b.installArtifact(vrlab);
     }
+    // ---------------------------------------------------------------- input_lab (keys, combos, gamepads, motion, rumble, haptics)
+    if (!web) {
+        const ilab = b.addExecutable(.{ .name = "input_lab", .root_module = newModule(ctx) });
+        ilab.root_module.addCSourceFiles(.{ .root = b.path("apps/input_lab"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, ilab.root_module);
+        for ([_]*std.Build.Step.Compile{ runtime, platform, input, media, render, audio, gfx, core }) |lib| ilab.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, ilab.root_module);
+        b.installArtifact(ilab);
+    }
     // ---------------------------------------------------------------- audio_lab (spatial audio + DSP listening test)
     if (!web) {
         const lab = b.addExecutable(.{ .name = "audio_lab", .root_module = newModule(ctx) });

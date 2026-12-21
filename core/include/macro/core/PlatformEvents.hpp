@@ -48,7 +48,9 @@ struct TouchEvent {
 };
 /// Device motion (phones, tablets, some laptops): acceleration including gravity in m/s^2, in the screen's frame
 /// (x right, y up, z out of the screen).
-struct MotionEvent { float ax = 0, ay = 0, az = 0; };
+/// The device's own motion sensors (phones, tablets; the browser's devicemotion): acceleration with gravity in m/s^2
+/// and, where present, rotation rate in radians per second, in the screen's frame (x right, y up, z out of the screen).
+struct MotionEvent { float ax = 0, ay = 0, az = 0; float gx = 0, gy = 0, gz = 0; bool hasGyro = false; };
 struct TextInputEvent { char32_t codepoint = 0; };
 
 struct WindowResizedEvent { Vec2 windowSize{}; Vec2 framebufferSize{}; };
