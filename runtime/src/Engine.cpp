@@ -243,8 +243,8 @@ void Engine::WriteBenchReport() {
     const std::size_t recorded = std::min<std::size_t>(std::size_t(m_time.frame), FrameProfiler::kFrames);
     const std::size_t count = recorded > 120 ? std::min(recorded, std::size_t(m_time.frame) - 60) : recorded; // skip warm-up
     const FrameProfiler::Summary s = m_profiler.Summarize(count);
-    std::string json = Format("{{\"app\":\"{}\",\"simd\":\"{}\",\"frames\":{},\"avg_ms\":{:.4f},\"p50_ms\":{:.4f},\"p99_ms\":{:.4f},\"p999_ms\":{:.4f},\"max_ms\":{:.4f},\"cpu_avg_ms\":{:.4f},\"rows\":[",
-                              m_config.appName, SimdName(ChosenSimd()), s.frames, s.averageMs, s.p50Ms, s.p99Ms, s.p999Ms, s.maxMs, s.cpuAverageMs);
+    std::string json = Format("{{\"total_frames\":{},\"seconds\":{:.3f},\"app\":\"{}\",\"simd\":\"{}\",\"frames\":{},\"avg_ms\":{:.4f},\"p50_ms\":{:.4f},\"p99_ms\":{:.4f},\"p999_ms\":{:.4f},\"max_ms\":{:.4f},\"cpu_avg_ms\":{:.4f},\"rows\":[",
+                              m_time.frame, m_time.elapsed, m_config.appName, SimdName(ChosenSimd()), s.frames, s.averageMs, s.p50Ms, s.p99Ms, s.p999Ms, s.maxMs, s.cpuAverageMs);
     for (std::size_t i = 0; i < s.rows.size(); ++i) {
         std::string name;
         for (char c : s.rows[i].name) { if (c != '"' && c != '\\') { name += c; } }

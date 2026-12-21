@@ -83,13 +83,18 @@ public:
     void Stop(int device) override {
         if (device >= 0 && std::size_t(device) < m_outputs.size()) { StopOutput(m_outputs[std::size_t(device)]); }
     }
-    bool Running(int device) const override { return device >= 0 && std::size_t(device) < m_outputs.size() && m_outputs[std::size_t(device)].running; }
+    bool Running(int device) const override {
+        if (device < 0 || std::size_t(device) >= m_outputs.size()) { return false; }
+        const Output& o = m_outputs[std::size_t(device)];
+        return o.running && o.source && !o.source->stopped.load() && o.device && ma_device_is_started(o.device.get());
+    }
 
 private:
     struct Source { // what the audio thread reads (owned by the Output; stable address while the device runs)
         AudioFill fill;
         std::shared_ptr<AudioRingBuffer> ring;
         std::vector<float> stereo; ///< scratch: one block of left / right
+        std::atomic<bool> stopped{false}; ///< the device stopped by itself (unplugged, the controller's audio went to sleep)
     };
     struct Output {
         std::string name;
@@ -111,6 +116,11 @@ private:
         cfg.sampleRate = ma_uint32(sampleRate); // (the device converts if it runs at another rate)
         cfg.performanceProfile = ma_performance_profile_low_latency;
         cfg.pUserData = o.source.get();
+        cfg.notificationCallback = [](const ma_device_notification* n) { // stopped / rerouted under us: Running() says so
+            if (n->type == ma_device_notification_type_stopped || n->type == ma_device_notification_type_interruption_began) {
+                static_cast<Source*>(n->pDevice->pUserData)->stopped = true;
+            }
+        };
         cfg.dataCallback = [](ma_device* d, void* out, const void*, ma_uint32 frames) {
             Source& s = *static_cast<Source*>(d->pUserData);
             auto* dst = static_cast<float*>(out);

@@ -42,6 +42,8 @@ public:
     /// The same from a ring buffer the game pushes stereo samples into (silence while it runs dry).
     virtual bool StartStream(int device, std::shared_ptr<AudioRingBuffer> stereo, int sampleRate) = 0;
     virtual void Stop(int device) = 0;
+    /// Still playing: false after Stop, and when the device stopped by itself (unplugged, or the controller's audio went
+    /// to sleep): call Start again to resume.
     virtual bool Running(int device) const = 0;
 };
 

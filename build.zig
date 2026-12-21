@@ -25,6 +25,7 @@ const Ctx = struct {
     optimize: std.builtin.OptimizeMode,
     cpp: []const []const u8 = &cpp_flags,
     graphics: Graphics = .{},
+    strip: ?bool = null,
 };
 
 /// The graphics APIs compiled in (-Dgraphics=...): only these backends' code and system libraries are built and
@@ -86,6 +87,7 @@ fn newModule(ctx: Ctx) *std.Build.Module {
         .link_libc = true,
         .link_libcpp = true,
         .pic = true, // game libraries link macro_core into a shared object
+        .strip = ctx.strip,
     });
     ctx.graphics.define(m);
     return m;
@@ -172,6 +174,10 @@ pub fn build(b: *std.Build) void {
     if (ctx.target.result.cpu.arch.isWasm()) ctx.cpp = &cpp_flags_web;
     const graphics_list = b.option([]const u8, "graphics", "Graphics APIs to compile in, comma-separated: opengl, vulkan, metal, webgpu (software is always in). Default: what the target offers (macOS metal; web webgpu,opengl; else vulkan,opengl)") orelse Graphics.defaults(ctx.target.result);
     ctx.graphics = Graphics.parse(graphics_list, ctx.target.result);
+    // Release builds leave out debug info by default: ELF and PE binaries carry it inside (a 58 MB Linux host was
+    // 5 MB stripped), while macOS keeps it in the object files, so the sizes differed tenfold between machines.
+    // -Dstrip=false keeps symbols (perf report, debuggers, crash stacks).
+    ctx.strip = b.option(bool, "strip", "Leave out debug info (default: on for release builds, off for Debug)") orelse (ctx.optimize != .debug);
 
     // ---------------------------------------------------------------- core (no dependencies)
     const core = staticLib(ctx, "macro_core");
@@ -477,6 +483,15 @@ pub fn build(b: *std.Build) void {
         for ([_]*std.Build.Step.Compile{ runtime, ui, platform, input, media, render, models, vr, gfx, core }) |lib| vrlab.root_module.linkLibrary(lib);
         linkPlatformLibraries(ctx, vrlab.root_module);
         b.installArtifact(vrlab);
+    }
+    // ---------------------------------------------------------------- net_test (two processes over UDP; CI "net" job)
+    if (!web) {
+        const nt = b.addExecutable(.{ .name = "net_test", .root_module = newModule(ctx) });
+        nt.root_module.addCSourceFiles(.{ .root = b.path("apps/net_test"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, nt.root_module);
+        for ([_]*std.Build.Step.Compile{ runtime, net, core }) |lib| nt.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, nt.root_module);
+        b.installArtifact(nt);
     }
     // ---------------------------------------------------------------- input_lab (keys, combos, gamepads, motion, rumble, haptics)
     if (!web) {

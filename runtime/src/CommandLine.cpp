@@ -74,6 +74,20 @@ CommandLineResult ParseCommandLine(int argc, const char* const* argv, EngineConf
         result.message = std::move(message);
         return result;
     };
+    // MACRO_SET="audio.master=5;display.vsync=off": settings for every run started from this environment (CI keeps
+    // the volume low with it). Applied first, so --set on the command line still wins.
+    if (const char* env = std::getenv("MACRO_SET")) {
+        std::string_view rest(env);
+        while (!rest.empty()) {
+            const std::size_t end = rest.find(';');
+            const std::string_view item = rest.substr(0, end);
+            if (const std::size_t eq = item.find('='); eq != std::string_view::npos && eq > 0) {
+                config.settingOverrides.emplace_back(std::string(item.substr(0, eq)), std::string(item.substr(eq + 1)));
+            }
+            if (end == std::string_view::npos) { break; }
+            rest = rest.substr(end + 1);
+        }
+    }
     for (int i = 1; i < argc; ++i) {
         std::string_view arg = argv[i];
         std::string_view value;
@@ -299,6 +313,7 @@ std::string CommandLineHelp(std::string_view program) {
                   "  --set KEY=VALUE       change an engine setting for this run (not saved), e.g. audio.music=50;\n"
                   "                        saved settings live in config://settings.txt\n"
                   "  --list-settings       print every setting (key, values, current value, help) and quit\n"
+                  "                        (MACRO_SET=\"KEY=VALUE;KEY=VALUE\" in the environment: --set for every run)\n"
                   "  --record FILE         record frame times + input of this run (a replay)\n"
                   "  --replay FILE         play a recording back exactly; reports desyncs, quits at the end\n"
                   "Diagnostics\n"

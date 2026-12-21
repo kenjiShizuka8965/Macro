@@ -90,6 +90,16 @@ private:
         if (in.WasKeyPressed(Key::R) || edge(GamepadButton::South, m_padDown[0])) { m_rumbleStep = 1, m_rumbleTimer = 0; }
         if (in.WasKeyPressed(Key::H) || edge(GamepadButton::East, m_padDown[1])) { NextPattern(); }
         if (in.WasKeyPressed(Key::T) || edge(GamepadButton::North, m_padDown[2])) { ToggleTone(); }
+        // HD haptics that stopped by themselves (the user saw it go quiet): say so, and restart once a second.
+        if (m_haptics && m_pattern != Pattern::Off && !m_haptics->Running(0)) {
+            m_hapticsRetry -= dt;
+            if (m_hapticsRetry <= 0) {
+                m_hapticsRetry = 1.0f;
+                m_ctx.log->Warn("InputLab", "HD haptics stopped by themselves: restarting ({})", kPatternNames[int(m_pattern)]);
+                m_pattern = Pattern(int(m_pattern) - 1);
+                NextPattern(); // (starts the same pattern again)
+            }
+        }
         // Rumble test: 0.4 s heavy motor, a pause, 0.4 s light motor.
         if (m_rumbleStep > 0) {
             m_rumbleTimer -= dt;
@@ -203,7 +213,7 @@ private:
     Pattern m_pattern = Pattern::Off;
     VoiceHandle m_tone{};
     int m_rumbleStep = 0;
-    float m_rumbleTimer = 0, m_y = 0;
+    float m_rumbleTimer = 0, m_y = 0, m_hapticsRetry = 0;
     std::array<bool, 3> m_padDown{};
 };
 

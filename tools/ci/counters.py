@@ -7,7 +7,9 @@
     line = summary(stats)             # one readable line for the job's metrics
 
 What each platform gives:
-  Linux   perf stat (needs `perf` and /proc/sys/kernel/perf_event_paranoid <= 2): cycles, instructions (IPC), branches
+  Linux   perf stat, or without the perf tool the same counters straight from the kernel (perf_event_open; needs
+          /proc/sys/kernel/perf_event_paranoid <= 2: `sudo sysctl kernel.perf_event_paranoid=2`, Ubuntu ships 4):
+          cycles, instructions (IPC), branches
           and branch misses, cache references / misses, L1d load misses, last-level cache misses, context switches,
           CPU migrations, page faults, task-clock. Energy: RAPL package / core / DRAM from /sys/class/powercap
           (root-only on newer kernels: `sudo chmod a+r /sys/class/powercap/*/energy_uj`, or a udev rule), and AMD GPU
@@ -16,7 +18,7 @@ What each platform gives:
           `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics`).
   all     CPU user / system seconds and peak RAM (POSIX), wall time.
 """
-import glob, os, platform, re, shutil, subprocess, sys, threading, time
+import ctypes, glob, os, platform, re, shutil, struct, subprocess, sys, threading, time
 
 EVENTS = ["task-clock", "cycles", "instructions", "branches", "branch-misses", "cache-references", "cache-misses",
           "L1-dcache-loads", "L1-dcache-load-misses", "LLC-load-misses", "context-switches", "cpu-migrations", "page-faults"]
@@ -35,6 +37,62 @@ def perf_available():
             except (OSError, subprocess.TimeoutExpired):
                 pass
     return _perf_ok
+
+
+# ---- perf_event_open without the perf tool (Linux): user-space counters of this process's future children
+_SYSCALL = {"x86_64": 298, "aarch64": 241, "arm64": 241}
+_EVENTS = [  # (name as perf stat prints it, type, config)
+    ("task-clock", 1, 1), ("cycles", 0, 0), ("instructions", 0, 1), ("branches", 0, 4), ("branch-misses", 0, 5),
+    ("cache-references", 0, 2), ("cache-misses", 0, 3), ("L1-dcache-loads", 3, 0 | (0 << 8) | (0 << 16)),
+    ("L1-dcache-load-misses", 3, 0 | (0 << 8) | (1 << 16)), ("LLC-load-misses", 3, 2 | (0 << 8) | (1 << 16)),
+    ("context-switches", 1, 3), ("cpu-migrations", 1, 4), ("page-faults", 1, 2)]
+_libc = None
+
+
+def _paranoid():
+    try:
+        return int(open("/proc/sys/kernel/perf_event_paranoid").read())
+    except (OSError, ValueError):
+        return None
+
+
+class KernelCounters:
+    """Opens the events on this thread with inherit (children count into them), enables them around one run."""
+
+    def __init__(self):
+        global _libc
+        self.fds = []
+        nr = _SYSCALL.get(platform.machine())
+        if platform.system() != "Linux" or nr is None:
+            return
+        if _libc is None:
+            _libc = ctypes.CDLL(None, use_errno=True)
+        for name, typ, config in _EVENTS:
+            # perf_event_attr (PERF_ATTR_SIZE_VER5 = 112 bytes): type, size, config, sample_period, sample_type,
+            # read_format, flags (disabled | inherit | exclude_kernel | exclude_hv), then zeros.
+            flags = (1 << 0) | (1 << 1) | (1 << 5) | (1 << 6)
+            attr = struct.pack("<IIQQQQQ", typ, 112, config, 0, 0, 0, flags).ljust(112, b"\0")
+            buf = ctypes.create_string_buffer(attr, 112)
+            fd = _libc.syscall(nr, buf, 0, -1, -1, 8)  # this thread, any CPU, no group, FD_CLOEXEC
+            if fd >= 0:
+                self.fds.append((name, fd))
+
+    def enable(self):
+        for _, fd in self.fds:
+            _libc.ioctl(fd, 0x2400, 0)  # PERF_EVENT_IOC_ENABLE
+
+    def read(self):
+        out = {}
+        for name, fd in self.fds:
+            _libc.ioctl(fd, 0x2401, 0)  # DISABLE
+            try:
+                value = struct.unpack("<Q", os.read(fd, 8))[0]
+                out[name.replace("-", "_")] = float(value) / (1e6 if name == "task-clock" else 1)  # ns -> ms like perf stat
+            except OSError:
+                pass
+            os.close(fd)
+        self.fds = []
+        return out
 
 
 def _rapl_domains():
@@ -98,6 +156,11 @@ class Measure:
             self.pm_file = os.path.join(str(folder), f"powermetrics-{safe}.txt")
             self.pm = subprocess.Popen(["sudo", "-n", "/usr/bin/powermetrics", "-i", "200", "--samplers", "cpu_power,gpu_power"],
                                        stdout=open(self.pm_file, "w"), stderr=subprocess.DEVNULL)
+        self.kernel = None
+        if platform.system() == "Linux" and not perf_available():
+            self.kernel = KernelCounters()
+            if not self.kernel.fds:
+                self.kernel = None
         self.t0 = time.time()
         self.cpu0 = os.times()
 
@@ -115,6 +178,8 @@ class Measure:
     def wrap(self, cmd):
         if perf_available():
             return ["perf", "stat", "-x", ";", "-o", self.perf_file, "-e", ",".join(EVENTS), "--", *cmd]
+        if self.kernel:
+            self.kernel.enable()
         return cmd
 
     def finish(self):
@@ -138,6 +203,10 @@ class Measure:
             os.remove(self.perf_file)
         except OSError:
             pass
+        if self.kernel:
+            stats.update(self.kernel.read())
+        if not any(k in stats for k in ("instructions", "cycles")):
+            stats["counters_missing"] = why_no_counters()
         if stats.get("cycles") and stats.get("instructions"):
             stats["ipc"] = round(stats["instructions"] / stats["cycles"], 3)
         for a, b, key in (("branch_misses", "branches", "branch_miss_pct"), ("cache_misses", "cache_references", "cache_miss_pct"),
@@ -163,7 +232,34 @@ class Measure:
                 pass
         if energy:
             stats["energy_j"] = energy
+            stats["energy_total_j"] = round(sum(v for k, v in energy.items() if k in ("package-0", "package", "gpu0", "gpu1", "combined") or k.startswith("package")) or sum(energy.values()), 3)
+        missing = why_no_energy(energy)
+        if missing:
+            stats["energy_missing"] = missing
         return stats
+
+
+def why_no_counters():
+    system = platform.system()
+    if system == "Linux":
+        p = _paranoid()
+        return f"perf_event_paranoid is {p}: allow user counters with `sudo sysctl kernel.perf_event_paranoid=2`" if p is not None and p > 2 else "the kernel refused the counters"
+    if system == "Darwin":
+        return "macOS: hardware counters need kperf (root); not read yet"
+    return f"{system}: hardware counters not read yet"
+
+
+def why_no_energy(energy):
+    system = platform.system()
+    if system == "Linux" and not any(k.startswith(("package", "core", "dram", "psys")) for k in energy):
+        if glob.glob("/sys/class/powercap/intel-rapl:*"):
+            return "RAPL is root-only here: `sudo chmod a+r /sys/class/powercap/intel-rapl:*/energy_uj` (or a udev rule)"
+        return "no RAPL powercap interface"
+    if system == "Darwin" and not energy:
+        return "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers"
+    if system == "Windows" and not energy:
+        return "Windows: energy not read yet"
+    return None
 
 
 def summary(stats):
@@ -179,6 +275,34 @@ def summary(stats):
     if "LLC_load_misses" in stats:
         parts.append(f"LLC miss {stats['LLC_load_misses'] / 1e6:.2f} M")
     parts.append(f"cpu {stats['child_user_s'] + stats['child_sys_s']:.2f} s")
+    if "j_per_frame" in stats:
+        parts.append(f"{stats['j_per_frame'] * 1000:.2f} mJ/frame")
     for name, j in stats.get("energy_j", {}).items():
         parts.append(f"{name} {j:.2f} J")
     return ", ".join(parts)
+
+
+def run_record(stats, bench_path=None, frames=None):
+    """One run as structured data for the results JSON: counters, energy, frames, joules per frame, frame times and
+    the most expensive systems (from the engine's --bench report)."""
+    rec = dict(stats)
+    bench = None
+    if bench_path and os.path.exists(str(bench_path)):
+        try:
+            import json
+            bench = json.load(open(str(bench_path)))
+        except (OSError, ValueError):
+            bench = None
+    if bench:
+        frames = bench.get("total_frames") or bench.get("frames") or frames
+        rec["frame_ms"] = {k: bench.get(k) for k in ("avg_ms", "p50_ms", "p99_ms", "p999_ms", "max_ms", "cpu_avg_ms") if k in bench}
+        rows = sorted(bench.get("rows", []), key=lambda r: -r.get("avg", 0))
+        rec["top_systems_ms"] = [{"name": r["name"], "avg": r["avg"], "max": r["max"]} for r in rows[:8]]
+    if frames:
+        rec["frames"] = int(frames)
+        total = rec.get("energy_total_j")
+        if total:
+            rec["j_per_frame"] = round(total / frames, 6)
+        if rec.get("instructions"):
+            rec["instructions_per_frame"] = round(rec["instructions"] / frames)
+    return rec

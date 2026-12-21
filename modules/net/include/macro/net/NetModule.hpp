@@ -1,5 +1,6 @@
 #pragma once
 #include <memory>
+#include <vector>
 
 #include "macro/core/Module.hpp"
 #include "macro/net/INetTransport.hpp"
@@ -24,6 +25,11 @@ private:
     std::unique_ptr<EcsReplicator> m_replicator;
     std::unique_ptr<NetSession> m_session;
     bool m_reported = false;
+    std::vector<std::uint8_t> m_known;   ///< player ids seen last frame (PlayerJoined / PlayerLeft events)
+    double m_snapshotClock = 0.0;        ///< authority: time towards the next snapshot (SessionDesc::tickRate)
+    std::uint32_t m_tick = 0;
+    std::uint32_t m_tickRate = 60;
+    bool m_welcomed = false;
 };
 
 } // namespace macro::net

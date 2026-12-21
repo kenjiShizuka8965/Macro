@@ -6,6 +6,8 @@
         "probe",
         "build",
         "test",
+        "validate",
+        "net",
         "usage",
         "tas"
       ]
@@ -15,6 +17,8 @@
         "probe",
         "build",
         "test",
+        "validate",
+        "net",
         "browsers",
         "raster",
         "usage",
@@ -28,6 +32,8 @@
         "probe",
         "build",
         "test",
+        "validate",
+        "net",
         "browsers",
         "fuzz",
         "web",

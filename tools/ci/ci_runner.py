@@ -21,6 +21,10 @@ in three groups:
                web     the WebGPU suite in headless Chrome (only when Chrome and `websocket-client` are installed)
                browsers the web test pages in every browser found, through WebDriver (tools/web/webdriver_tests.py:
                        Chrome, Edge, Firefox / LibreWolf / Floorp / Waterfox / Zen, Safari; their drivers on PATH)
+  net          a headless net_test server and two clients over UDP on this machine (replication end to end)
+  validate     spirv-val over the Vulkan backend's SPIR-V and the Vulkan validation layer over the gfx tests, with
+               whatever of spirv-val / glslangValidator / naga / tint / dxc / vulkaninfo / xcrun metal is on PATH
+  sizes        bytes of every built program and library, per commit (results JSON "sizes")
   counters     every test program, TAS script and usage run reports hardware counters and energy where the machine
                gives them (tools/ci/counters.py: Linux perf + RAPL + amdgpu power, macOS powermetrics with sudo)
   perf         raster  zig-out/bin/gfx_raster_bench (software renderer)
@@ -324,7 +328,7 @@ def usage_job(home, repo, logs):
             cmd = [sys.executable, "-c", RSS_WRAPPER, *cmd]
         meter = counters.Measure(f"usage-{name}", logs)
         code, out, secs, timed_out = run(prefix + meter.wrap(cmd), cwd=repo, timeout=300, env=dict(env, **extra_env))
-        stats = meter.finish()
+        stats = counters.run_record(meter.finish(), report)
         all_counters[name] = stats
         (logs / f"usage-{name}.log").write_text(out, encoding="utf-8")
         m = re.search(r"\[ci-rss-kb\] (\d+)", out)
@@ -357,7 +361,101 @@ def usage_job(home, repo, logs):
         if code != 0 or timed_out or errors:
             worst = code if code != 0 else -1 # a run that exits 0 but drew nothing or logged errors fails too
     return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures[:60], "metrics": lines, "tail": [],
-            "counters": all_counters}
+            "runs": all_counters}
+
+
+def binary_sizes(repo):
+    """Bytes of every program and library the build installed (tracked per commit: size regressions, strip)."""
+    sizes = {}
+    for sub in ("bin", "lib"):
+        folder = repo / "zig-out" / sub
+        if not folder.is_dir():
+            continue
+        for f in sorted(folder.iterdir()):
+            if f.is_file() and (sub == "lib" or os.access(f, os.X_OK) or f.suffix in (".exe", ".dll", ".so", ".dylib")):
+                sizes[f"{sub}/{f.name}"] = f.stat().st_size
+    return sizes
+
+
+def validate_job(home, repo, logs, zig):
+    """Shader and API validation with the tools this machine has (looked up on PATH; their absence is reported):
+    spirv-val over every SPIR-V module the Vulkan backend creates during the gfx tests (MACRO_GFX_DUMP_SPIRV), and
+    the Vulkan validation layer over the same tests (MACRO_VK_VALIDATION=1; errors are VUID lines)."""
+    t0, lines, failures = time.time(), [], []
+    tools = {}
+    for tool in ("spirv-val", "spirv-dis", "spirv-opt", "glslangValidator", "naga", "tint", "dxc", "vulkaninfo"):
+        tools[tool] = shutil.which(tool)
+    if platform.system() == "Darwin":
+        tools["xcrun metal"] = "xcrun" if run(["xcrun", "--find", "metal"], timeout=30)[0] == 0 else None
+    found = [k for k, v in tools.items() if v]
+    lines.append(f"validate tools found: {', '.join(found) or 'none'}; missing: {', '.join(k for k, v in tools.items() if not v) or 'none'}")
+    worst = 0
+    if platform.system() != "Darwin":
+        dump = logs / "spirv"
+        shutil.rmtree(dump, ignore_errors=True)
+        dump.mkdir(parents=True)
+        code, out, secs, _ = run([zig, "build", "gfx-test", "-Doptimize=fast"], cwd=repo, timeout=3600,
+                                 env=dict(os.environ, MACRO_GFX_DUMP_SPIRV=str(dump), MACRO_VK_VALIDATION="1"))
+        (logs / "validate-gfx.log").write_text(out, encoding="utf-8")
+        modules = sorted(dump.glob("*.spv"))
+        vuids = [l.strip() for l in out.splitlines() if "VUID" in l or "Validation Error" in l]
+        layer = "validation layer NOT installed" if "validation layer is not installed" in out else "validation layer on"
+        lines.append(f"validate vulkan: {len(modules)} SPIR-V modules dumped, {len(vuids)} validation messages ({layer}); gfx tests exit {code}")
+        failures += [f"vulkan validation: {v[:300]}" for v in vuids[:20]]
+        if tools["spirv-val"] and modules:
+            bad = []
+            for m in modules:
+                c, o, _, _ = run([tools["spirv-val"], "--target-env", "vulkan1.2", str(m)], timeout=60)
+                if c != 0:
+                    bad.append(f"{m.name}: {o.strip().splitlines()[0][:300] if o.strip() else 'exit ' + str(c)}")
+            lines.append(f"validate spirv-val: {len(modules) - len(bad)} / {len(modules)} modules valid")
+            failures += [f"spirv-val {b}" for b in bad[:20]]
+        if failures:
+            worst = 1
+    return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures, "metrics": lines, "tail": [],
+            "tools": {k: bool(v) for k, v in tools.items()}}
+
+
+def net_job(home, repo, logs):
+    """Two real processes over UDP on this machine: a headless net_test server and two clients; each client must see
+    every replicated mover and follow it (apps/net_test)."""
+    t0, lines, failures = time.time(), [], []
+    exe = ".exe" if platform.system() == "Windows" else ""
+    app = repo / "zig-out" / "bin" / ("net_test" + exe)
+    if not app.exists():
+        return {"exit": 1, "seconds": 0, "timed_out": False, "failures": ["no net_test binary"], "metrics": [], "tail": []}
+    port = str(27200 + os.getpid() % 500)
+    server_log = open(logs / "net-server.log", "w")
+    server = subprocess.Popen([str(app), "--server", port, "--headless", "--movers", "2000", "--seconds", "12", "--portable"], cwd=repo, stdout=server_log, stderr=subprocess.STDOUT)
+    time.sleep(1.0)
+    clients = []
+    for i in range(2):
+        f = open(logs / f"net-client{i}.log", "w")
+        clients.append((subprocess.Popen([str(app), "--connect", f"127.0.0.1:{port}", "--headless", "--movers", "2000", "--seconds", "8", "--portable"],
+                                         cwd=repo, stdout=f, stderr=subprocess.STDOUT), f))
+    worst = 0
+    for i, (p, f) in enumerate(clients):
+        try:
+            code = p.wait(60)
+        except subprocess.TimeoutExpired:
+            p.kill(); code = -9
+        f.close()
+        text = (logs / f"net-client{i}.log").read_text(errors="replace")
+        verdict = next((l.split("] ", 1)[-1] for l in text.splitlines() if "[NetTest] PASS" in l or "[NetTest] FAIL" in l), "no verdict")
+        lines.append(f"net client {i}: exit {code}: {verdict}")
+        if code != 0:
+            worst = 1
+            failures.append(f"net client {i}: exit {code}: {verdict}")
+    try:
+        server.wait(30)
+    except subprocess.TimeoutExpired:
+        server.kill()
+    server_log.close()
+    joined = (logs / "net-server.log").read_text(errors="replace").count("joined")
+    lines.append(f"net server: {joined} players joined")
+    if joined < 2:
+        worst, failures = 1, failures + [f"net server saw {joined} of 2 clients join"]
+    return {"exit": worst, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures, "metrics": lines, "tail": []}
 
 
 def compile_job(repo, zig):
@@ -406,12 +504,14 @@ def tas_job(home, repo, logs):
                 lines.append(f"tas {name}: skipped (no models)")
                 continue
             # --portable: saves, settings and screenshots under <repo>/user (not the machine owner's Pictures folder)
-            cmd = [str(repo / "zig-out" / "bin" / (app + exe)), *args, "--tas", str(script), "--no-vsync", "--size", "640x360", "--portable"]
+            bench = logs / f"tas-{script.stem}-{app}.bench.json"
+            bench.unlink(missing_ok=True)
+            cmd = [str(repo / "zig-out" / "bin" / (app + exe)), *args, "--tas", str(script), "--no-vsync", "--size", "640x360", "--portable", "--bench", str(bench)]
             shots_dir = repo / "user" / "screenshots" # (--portable: <game dir = cwd>/user)
             before = set(shots_dir.glob("*.png")) if shots_dir.exists() else set()
             meter = counters.Measure(f"tas-{script.stem}-{app}", logs)
             code, out, secs, timed_out = run(prefix + meter.wrap(cmd), cwd=repo, timeout=600, env=env)
-            all_counters[name] = stats = meter.finish()
+            all_counters[name] = stats = counters.run_record(meter.finish(), bench)
             # screenshots this run took: kept for the gallery (results/<machine>/gallery.html), named by script and app
             new = sorted(set(shots_dir.glob("*.png")) - before) if shots_dir.exists() else []
             gallery = logs / "shots"
@@ -429,7 +529,7 @@ def tas_job(home, repo, logs):
                 lines.append(f"tas {name}: FAILED {why}")
                 failures.append(f"tas {name}: {why}")
     return {"exit": 1 if failures else 0, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures,
-            "metrics": [f"tas display: {label}"] + lines, "tail": [], "counters": all_counters}
+            "metrics": [f"tas display: {label}"] + lines, "tail": [], "runs": all_counters}
 
 
 def coverage_job(home, repo, logs):
@@ -626,6 +726,8 @@ def jobs_for(args, home, repo, zig):
                  "import subprocess, sys, os; "
                  f"r = subprocess.call([{zig!r}, 'build', '-Dtarget=wasm32-wasi', '-Doptimize=fast', '--prefix', {str(home / 'web')!r}], cwd={str(repo)!r}); "
                  f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'webdriver_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--json', {str(home / 'browsers.json')!r}]))"], 3600))
+    jobs.insert(4, ("net", "correctness", None, 300))
+    jobs.insert(4, ("validate", "correctness", None, 3600))
     profile, profile_jobs = load_profile(repo, args.machine)
     wanted = set(args.jobs.split(",")) if args.jobs else (set(profile_jobs) if profile_jobs else None)
     if not args.jobs and profile:
@@ -691,6 +793,10 @@ def test_commit(args, home, repo, zig, sha):
             job = coverage_job(home, repo, logs)
         elif name == "tas":
             job = tas_job(home, repo, logs)
+        elif name == "validate":
+            job = validate_job(home, repo, logs, zig)
+        elif name == "net":
+            job = net_job(home, repo, logs)
         else:
             meter = counters.Measure(name, logs) if name not in ("build", "cross") else None
             code, out, secs, timed_out = run(meter.wrap(cmd) if meter else cmd, cwd=repo, timeout=timeout)
@@ -706,10 +812,12 @@ def test_commit(args, home, repo, zig, sha):
             job = {"exit": code, "seconds": round(secs, 1), "timed_out": timed_out, "failures": failures,
                    "metrics": metrics_from(out) if name != "build" else [], "tail": out.splitlines()[-40:]}
             if stats:
-                job["counters"] = stats
+                job["runs"] = {name: stats}
                 job["metrics"].append(f"{name} counters: {counters.summary(stats)}")
         job["group"] = group
         result["jobs"][name] = job
+        if name == "build" and job["exit"] == 0:
+            result["sizes"] = binary_sizes(repo)
         ok = ok and job["exit"] == 0
         log(f"{name}: exit {job['exit']} in {job['seconds']:.0f} s" + (" (TIMEOUT)" if job.get("timed_out") else ""))
     result["ok"] = ok
@@ -871,6 +979,9 @@ def main():
             pass # stale lock
     lock.write_text(str(os.getpid()))
     os.environ["MACRO_CI_LOCK"] = str(lock)
+    # Every program the runner starts plays quietly (a TAS that opens a menu with music must not blast whoever sits
+    # next to the machine): MACRO_SET applies settings like --set (tools: runtime/src/CommandLine.cpp).
+    os.environ["MACRO_SET"] = os.environ.get("MACRO_CI_SET", "audio.master=5")
     signal.signal(signal.SIGINT, lambda *_: (lock.unlink(missing_ok=True), sys.exit(130)))
 
     repo = home / "repo"

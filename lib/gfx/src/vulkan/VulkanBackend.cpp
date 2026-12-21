@@ -41,6 +41,17 @@ std::atomic<int> g_vulkanValidationErrors{0};
 int VulkanValidationErrors() { return g_vulkanValidationErrors.load(); }
 
 namespace {
+/// MACRO_GFX_DUMP_SPIRV=dir: every shader module this backend creates is written there too (CI runs spirv-val on them).
+void DumpSpirv(const std::uint32_t* words, std::size_t bytes, const char* kind) {
+    static const char* dir = std::getenv("MACRO_GFX_DUMP_SPIRV");
+    if (!dir || !*dir) { return; }
+    static std::atomic<int> counter{0};
+    const std::string path = std::string(dir) + "/" + kind + std::to_string(counter++) + ".spv";
+    if (std::FILE* file = std::fopen(path.c_str(), "wb")) { std::fwrite(words, 1, bytes, file), std::fclose(file); }
+}
+} // namespace
+
+namespace {
 
 
 VkFormat ToVk(Format f) {
@@ -614,6 +625,7 @@ bool VulkanBackend::CreateShared(std::string& error) {
     }
 
     auto module = [&](const std::uint32_t* words, std::size_t bytes) {
+        DumpSpirv(words, bytes, "builtin");
         VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         info.codeSize = bytes;
         info.pCode = words;
@@ -924,6 +936,7 @@ VkPipeline VulkanBackend::ProgramPipeline(const Step& s, const Plan& plan, const
     const RasterSpirv spirv = EmitRasterSpirv(s.kernel, textures, node.varyings, node.instanced || node.mesh ? &node.vertexProgram : nullptr, node.mesh, native,
                                               s.storage, node.mesh && node.topology == Topology::Points);
     auto module = [&](const std::vector<std::uint32_t>& words) {
+        DumpSpirv(words.data(), words.size() * 4, "draw");
         VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         info.codeSize = words.size() * 4;
         info.pCode = words.data();

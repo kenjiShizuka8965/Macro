@@ -39,6 +39,21 @@ def find(*names):
     return None
 
 
+def real_binary(path):
+    """Ubuntu's /usr/bin/firefox is a snap launcher script; geckodriver needs the real executable."""
+    if path and platform.system() == "Linux":
+        try:
+            with open(path, "rb") as f:
+                if f.read(2) == b"#!":
+                    name = os.path.basename(path)
+                    for cand in (f"/snap/{name}/current/usr/lib/{name}/{name}", f"/usr/lib/{name}/{name}", f"/opt/{name}/{name}"):
+                        if os.path.exists(cand):
+                            return cand
+        except OSError:
+            pass
+    return path
+
+
 def browsers(headed):
     """(name, driver command, capabilities, why-not) for every browser this machine could run."""
     out = []
@@ -51,10 +66,10 @@ def browsers(headed):
     out.append(("edge", find("msedgedriver"), {"browserName": "MicrosoftEdge", "ms:edgeOptions": {
         "binary": edge or "", "args": headless + ["--window-size=800,700"] + gpu_args}}, None if edge else "no Edge"))
     for name in GECKO:
-        binary = find(name)
+        binary = real_binary(find(name))
         if not binary and name != "firefox":
             continue  # only report the plain Firefox as missing
-        out.append((name, find("geckodriver"), {"browserName": "firefox", "moz:firefoxOptions": {
+        out.append((name, find("geckodriver") or ("/snap/bin/geckodriver" if os.path.exists("/snap/bin/geckodriver") else None), {"browserName": "firefox", "moz:firefoxOptions": {
             "binary": binary or "", "args": [] if headed else ["-headless"],
             "prefs": {"dom.webgpu.enabled": True, "gfx.webgpu.ignore-blocklist": True}}}, None if binary else "no Firefox"))
     if platform.system() == "Darwin":
@@ -146,8 +161,13 @@ def main():
         try:
             d = Driver(driver_cmd, caps)
         except Exception as e:
-            print(f"{name}: could not start: {e}", flush=True)
-            results[name] = {"error": str(e)[:300]}
+            text = str(e)
+            if "Allow remote automation" in text:  # Safari: a one-time switch only the machine's owner can flip
+                print(f"{name}: not run (Safari > Settings > Developer > Allow remote automation is off)", flush=True)
+                results[name] = {"skipped": "Allow remote automation is off"}
+                continue
+            print(f"{name}: could not start: {text}", flush=True)
+            results[name] = {"error": text[:300]}
             ok = False
             continue
         version = d.info.get("browserVersion", "?")
