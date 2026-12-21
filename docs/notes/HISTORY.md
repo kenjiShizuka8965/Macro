@@ -803,3 +803,10 @@
 - tools/ci/worst.py: priority queue across machines (failing jobs, regressions vs median of previous runs, % of published peak, roofline vs the machine's own copy/alu, cross-machine normalised efficiency, J/op vs best machine; software and stale results half weight).
 - 8252a76 tiled fp32 MatMul (32x32 tile, 4x4 per thread, accumulators in shared between K chunks: the IR's loops carry one float4) - llvmpipe 3x; XTX was 13% of peak via the MatMulAcc fallback. Multi-accumulator loops in the IR would allow bigger register blocks.
 - op_bench: lib.matmul.f16 (matrix units), dtype.store4 (StoreAs4: packed words).
+
+## 2026-12-22 ~00:00
+- c0c9d0c: index algebra in Kernel.cpp Binary (SimplifyInt): constants right, x+0, x*1, shifts by 0, (x+c1)+c2, (a+c)&(2^s-1)=c&mask and (a+c)>>s=(a>>s)+(c>>s) when a has s known low zero bits (TrailingZeros over Const/IMul/IShl/IAdd/IAnd/IOr). 4 neighbouring u8/fp8 LoadAs -> 1 word load, f16 -> 2 (test). The >> rule assumes a+c doesn't wrap past 2^32 (indices). All gfx/core/module tests pass.
+- CPU detection extended (AVX-512 VNNI/BF16/FP16/VBMI, AVX-VNNI, AMX tiles with XCR0 check, ARM dotprod/fp16/bf16/i8mm/SVE/SVE2/SME/SME2 via sysctl / getauxval); "CPU features:" in the main-loop log line.
+- 6e72676: AVX-512 copies of software kernels + rasteriser: no gain here - the software backend is interpreter/memory bound (each instruction streams 64-lane registers through L1: alu.fma 20 GFLOPS on 2 cores), not SIMD-width bound. Real fixes: superinstructions (Mul+Add -> FMA), register tiling (several instructions per lane chunk), or a JIT.
+- CPU SGEMM core/simd/Gemm (BLIS-style packing, micro-kernels AVX-512 8x32 / AVX2 6x16 / NEON 8x12 / SSE 4x8; AVX-512 vs AVX2 chosen by timing - here AVX2 won 99 vs 77 GFLOPS 1 thread; Accelerate cblas_sgemm on Apple (AMX/SME); threaded via IJobSystem): 84-99 GFLOPS single thread, 160-180 on 2 cores here. TestSgemm in core tests. op_bench backend "cpu" (cpu.sgemm, cpu.sgemm.1t) + CI ops job runs them.
+- Machines: xtx-linux = Ryzen 9 5950X (AVX2, no AVX-512); M1 (dotprod, fp16); M5 (bf16, i8mm, SME2!).
