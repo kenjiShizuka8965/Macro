@@ -796,3 +796,10 @@
 - Test gotcha: Storage keeps contents while name+version unchanged (and the size matches) - give each test dataset its own version.
 - Optimiser follow-up: CSE cannot merge (i*4+e)>>2 word indices; LoadAs4/LoadQuant4 load words once by construction. A symbolic simplifier (with range proofs against wraparound) is the general fix.
 - Next dtype steps: GGUF file reader, remaining K-quants (Q2_K, Q3_K, Q5_K) + IQ codebooks, native 8/16-bit storage lowering, typed IR values (real int compares), image formats, matmul in f16/bf16/int8/quant.
+
+## 2026-12-21 ~23:40
+- CI 64f5ef8: hardware RT works everywhere: XTX 6.3 Grays/s primary / 7.5 shadow (compute walk 208 / 415: 30x), M5 1180 Mrays/s (compute 22: 53x), M1 140 (compute 10: 14x). TestRayTracing + TestDtypes pass on M1/M5 Metal (MSL intersector compiled first try). XTX: 1129 f16 encode mismatches = RADV lowers packHalf2x16 to RTZ (v_cvt_pkrtz) -> f16 encode now RNE on the bits (c8da0f2). Engine PackHalf2 op is still RTZ on RADV (documented as RNE): fix in the SPIR-V emitter later.
+- render-validate: my "Screenshot: still waiting" diagnostic matched the TAS's wait word and ended runs; renamed + TAS waits "[Render] Screenshot " (ae2f77c). gallery gfx vs gl differs (mean 14.6/255): renderer parity bug to look at.
+- tools/ci/worst.py: priority queue across machines (failing jobs, regressions vs median of previous runs, % of published peak, roofline vs the machine's own copy/alu, cross-machine normalised efficiency, J/op vs best machine; software and stale results half weight).
+- 8252a76 tiled fp32 MatMul (32x32 tile, 4x4 per thread, accumulators in shared between K chunks: the IR's loops carry one float4) - llvmpipe 3x; XTX was 13% of peak via the MatMulAcc fallback. Multi-accumulator loops in the IR would allow bigger register blocks.
+- op_bench: lib.matmul.f16 (matrix units), dtype.store4 (StoreAs4: packed words).
