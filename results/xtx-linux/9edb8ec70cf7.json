@@ -1,6 +1,7 @@
 {
- "commit": "c267e7b23c65ff9043c313adfafa40bba48c055959f39a283493667c1cda6be5",
- "finished": "2026-12-16T01:32:49+00:00",
+ "changed": 5,
+ "commit": "9edb8ec70cf7baaee5bf4c6ad9b1082a2186d410731aa9f6b6d73736a0b7f89c",
+ "finished": "2026-12-21T02:21:27+00:00",
  "host": {
   "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
   "cpu_flags": [
@@ -96,12 +97,40 @@
   "zig": "0.17.0"
  },
  "jobs": {
+  "browsers": {
+   "counters": {
+    "child_sys_s": 0.19,
+    "child_user_s": 0.1,
+    "energy_j": {
+     "gpu0": 12.536
+    },
+    "wall_s": 0.648
+   },
+   "exit": 1,
+   "failures": [],
+   "group": "correctness",
+   "metrics": [
+    "chrome: not run (no Chrome / Chromium)",
+    "edge: not run (no Edge)",
+    "firefox: could not start: {\"value\":{\"error\":\"invalid argument\",\"message\":\"binary is not a Firefox executable\",\"stacktrace\":\"\"}}",
+    "web browsers: FAILURES",
+    "browsers counters: cpu 0.29 s, gpu0 12.54 J"
+   ],
+   "seconds": 0.6,
+   "tail": [
+    "chrome: not run (no Chrome / Chromium)",
+    "edge: not run (no Edge)",
+    "firefox: could not start: {\"value\":{\"error\":\"invalid argument\",\"message\":\"binary is not a Firefox executable\",\"stacktrace\":\"\"}}",
+    "web browsers: FAILURES"
+   ],
+   "timed_out": false
+  },
   "build": {
    "exit": 0,
    "failures": [],
    "group": "build",
    "metrics": [],
-   "seconds": 4.7,
+   "seconds": 4.4,
    "tail": [],
    "timed_out": false
   },
@@ -111,10 +140,10 @@
    "group": "perf",
    "metrics": [
     "compile no-op: 0.1 s (exit 0)",
-    "compile one module .cpp changed: 3.8 s (exit 0)",
-    "compile core header changed: 9.2 s (exit 0)"
+    "compile one module .cpp changed: 4.4 s (exit 0)",
+    "compile core header changed: 11.0 s (exit 0)"
    ],
-   "seconds": 48.5,
+   "seconds": 25.2,
    "tail": [],
    "timed_out": false
   },
@@ -151,11 +180,12 @@
     "coverage media video-vp9.webm: UNSUPPORTED: not an MP4 / MOV file",
     "coverage media video-h264-10bit.mkv: UNSUPPORTED: not an MP4 / MOV file",
     "coverage media video-mjpeg.avi: UNSUPPORTED: not an MP4 / MOV file",
-    "coverage css summary: 112 properties used by the pages, 104 supported, 12 ignored",
-    "coverage css interaction: exit 0, 18 properties, ignored 1: resize",
+    "coverage css summary: 112 properties used by the pages, 104 supported, 11 ignored",
+    "coverage css interaction: exit 0, 20 properties, ignored 1: resize",
+    "coverage css interaction2: exit 0, 20 properties, ignored 1: resize",
     "coverage css layout: exit 0, 48 properties, ignored 3: clear, float, vertical-align",
     "coverage css text: exit 0, 26 properties, ignored 2: font-variant: small-caps, writing-mode",
-    "coverage css visual: exit 0, 29 properties, ignored 6: backdrop-filter, clip-path: circle, filter: blur, mask-image, mix-blend-mode, transform: rotate",
+    "coverage css visual: exit 0, 29 properties, ignored 5: backdrop-filter, clip-path: circle, filter: blur, mask-image, mix-blend-mode",
     "coverage gltf summary: 353 files, ok 189, with warnings 157, failed 7, crashed 0",
     "coverage render summary: 284 models drawn on gfx (session :0), 0 with problems",
     "coverage gltf extension EXT_lights_image_based: required (load fails) 0, ignored 1",
@@ -532,7 +562,7 @@
     "coverage gltf XmpMetadataRoundedCube/glTF: warnings (extension KHR_xmp_json_ld is not supported)",
     "coverage gltf XmpMetadataRoundedCube/glTF-Binary: warnings (extension KHR_xmp_json_ld is not supported)"
    ],
-   "seconds": 112.1,
+   "seconds": 99.0,
    "tail": [],
    "timed_out": false
   },
@@ -541,64 +571,383 @@
    "failures": [],
    "group": "correctness",
    "metrics": [],
-   "seconds": 3.9,
+   "seconds": 4.1,
    "tail": [],
    "timed_out": false
   },
   "fuzz": {
+   "counters": {
+    "child_sys_s": 20.93,
+    "child_user_s": 27.04,
+    "energy_j": {
+     "gpu0": 813.124
+    },
+    "wall_s": 48.274
+   },
    "exit": 0,
    "failures": [],
    "group": "correctness",
    "metrics": [
-    "fuzz: 300000 text inputs, 60000 binary files, 100000 network messages, no crash"
+    "fuzz: 300000 text inputs, 60000 binary files, 100000 network messages, no crash",
+    "fuzz counters: cpu 47.97 s, gpu0 813.12 J"
    ],
-   "seconds": 48.4,
+   "seconds": 48.3,
    "tail": [
     "fuzz: 300000 text inputs, 60000 binary files, 100000 network messages, no crash"
    ],
    "timed_out": false
   },
   "raster": {
+   "counters": {
+    "child_sys_s": 0.17,
+    "child_user_s": 4.97,
+    "energy_j": {
+     "gpu0": 8.324
+    },
+    "wall_s": 0.472
+   },
    "exit": 0,
    "failures": [],
    "group": "perf",
    "metrics": [
-    "sprites 20k quads alpha+tex:      3.91 ms  (checksum 5338967.5)",
-    "triangles 4k rotated add+tex:     3.42 ms  (checksum 8288254.9)",
-    "kernel ~40 ops full screen:       1.01 ms  (checksum 3140311.5)",
-    "material 1080p raster program:    9.02 ms  (checksum 15075054.5)",
-    "31 worker threads + main"
+    "sprites 20k quads alpha+tex:      3.78 ms  (checksum 5338967.5)",
+    "triangles 4k rotated add+tex:     3.32 ms  (checksum 8288254.9)",
+    "kernel ~40 ops full screen:       1.06 ms  (checksum 3140311.5)",
+    "material 1080p raster program:    9.00 ms  (checksum 15075267.0)",
+    "31 worker threads + main",
+    "raster counters: cpu 5.14 s, gpu0 8.32 J"
    ],
    "seconds": 0.5,
    "tail": [
-    "sprites 20k quads alpha+tex:      3.91 ms  (checksum 5338967.5)",
-    "triangles 4k rotated add+tex:     3.42 ms  (checksum 8288254.9)",
-    "kernel ~40 ops full screen:       1.01 ms  (checksum 3140311.5)",
-    "material 1080p raster program:    9.02 ms  (checksum 15075054.5)",
+    "sprites 20k quads alpha+tex:      3.78 ms  (checksum 5338967.5)",
+    "triangles 4k rotated add+tex:     3.32 ms  (checksum 8288254.9)",
+    "kernel ~40 ops full screen:       1.06 ms  (checksum 3140311.5)",
+    "material 1080p raster program:    9.00 ms  (checksum 15075267.0)",
     "31 worker threads + main"
    ],
    "timed_out": false
   },
   "tas": {
+   "counters": {
+    "example_stars (macro_host --game stars --seed 7)": {
+     "child_sys_s": 0.09,
+     "child_user_s": 0.11,
+     "energy_j": {
+      "gpu0": 7.018
+     },
+     "wall_s": 0.269
+    },
+    "gallery_lab3d (lab3d --scene 1 --renderer gfx)": {
+     "child_sys_s": 0.7,
+     "child_user_s": 1.78,
+     "energy_j": {
+      "gpu0": 312.005
+     },
+     "wall_s": 2.349
+    },
+    "gallery_lab3d (lab3d --scene 1 --renderer gl)": {
+     "child_sys_s": 0.73,
+     "child_user_s": 1.68,
+     "energy_j": {
+      "gpu0": 113.279
+     },
+     "wall_s": 2.34
+    },
+    "gallery_lab3d (lab3d --scene 2 --renderer gfx)": {
+     "child_sys_s": 0.57,
+     "child_user_s": 2.13,
+     "energy_j": {
+      "gpu0": 704.515
+     },
+     "wall_s": 2.589
+    },
+    "gallery_lab3d (lab3d --scene 3 --renderer gfx)": {
+     "child_sys_s": 0.12,
+     "child_user_s": 2.14,
+     "energy_j": {
+      "gpu0": 61.5
+     },
+     "wall_s": 2.266
+    },
+    "gallery_ui (ui_demo )": {
+     "child_sys_s": 0.61,
+     "child_user_s": 1.59,
+     "energy_j": {
+      "gpu0": 75.551
+     },
+     "wall_s": 2.215
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.8,
+     "child_user_s": 1.41,
+     "energy_j": {
+      "gpu0": 92.796
+     },
+     "wall_s": 2.206
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/layout.html)": {
+     "child_sys_s": 0.81,
+     "child_user_s": 1.4,
+     "energy_j": {
+      "gpu0": 91.253
+     },
+     "wall_s": 2.207
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/text.html)": {
+     "child_sys_s": 0.7,
+     "child_user_s": 1.51,
+     "energy_j": {
+      "gpu0": 70.837
+     },
+     "wall_s": 2.211
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/visual.html)": {
+     "child_sys_s": 0.71,
+     "child_user_s": 1.53,
+     "energy_j": {
+      "gpu0": 70.94
+     },
+     "wall_s": 2.219
+    },
+    "gallery_vr (vr_lab --vr-sim --renderer gfx)": {
+     "child_sys_s": 0.19,
+     "child_user_s": 2.58,
+     "energy_j": {
+      "gpu0": 71.943
+     },
+     "wall_s": 2.751
+    },
+    "gallery_vr (vr_lab --vr-sim --renderer gl)": {
+     "child_sys_s": 0.81,
+     "child_user_s": 4.64,
+     "energy_j": {
+      "gpu0": 153.54
+     },
+     "wall_s": 3.823
+    },
+    "input_lab (input_lab )": {
+     "child_sys_s": 0.05,
+     "child_user_s": 0.09,
+     "energy_j": {
+      "gpu0": 7.015
+     },
+     "wall_s": 0.218
+    },
+    "model_viewer (model_viewer --renderer gfx)": {
+     "child_sys_s": 0.63,
+     "child_user_s": 1.68,
+     "energy_j": {
+      "gpu0": 465.812
+     },
+     "wall_s": 2.22
+    },
+    "model_viewer (model_viewer --renderer gl)": {
+     "child_sys_s": 0.84,
+     "child_user_s": 1.45,
+     "energy_j": {
+      "gpu0": 116.906
+     },
+     "wall_s": 2.233
+    },
+    "model_viewer_folder (model_viewer tests/models/folder --renderer software)": {
+     "child_sys_s": 0.37,
+     "child_user_s": 5.33,
+     "energy_j": {
+      "gpu0": 20.469
+     },
+     "wall_s": 0.84
+    },
+    "pbr_extensions (model_viewer tests/data/gltf/pbr_extensions.gltf --renderer gfx)": {
+     "child_sys_s": 0.72,
+     "child_user_s": 1.59,
+     "energy_j": {
+      "gpu0": 229.23
+     },
+     "wall_s": 2.225
+    },
+    "ui_clipboard (ui_demo --page tests/ui/click.html)": {
+     "child_sys_s": 0.08,
+     "child_user_s": 0.14,
+     "energy_j": {
+      "gpu0": 6.411
+     },
+     "wall_s": 0.262
+    },
+    "ui_demo (ui_demo )": {
+     "child_sys_s": 0.05,
+     "child_user_s": 0.15,
+     "energy_j": {
+      "gpu0": 6.616
+     },
+     "wall_s": 0.257
+    },
+    "ui_focus (ui_demo --page tests/ui/click.html)": {
+     "child_sys_s": 0.08,
+     "child_user_s": 0.15,
+     "energy_j": {
+      "gpu0": 53.899
+     },
+     "wall_s": 2.251
+    },
+    "ui_mouse (ui_demo --page tests/ui/click.html)": {
+     "child_sys_s": 0.06,
+     "child_user_s": 0.15,
+     "energy_j": {
+      "gpu0": 5.709
+     },
+     "wall_s": 0.266
+    },
+    "ui_nav_focus (ui_demo --page tests/ui/coverage/interaction2.html)": {
+     "child_sys_s": 0.05,
+     "child_user_s": 0.15,
+     "energy_j": {
+      "gpu0": 6.611
+     },
+     "wall_s": 0.254
+    },
+    "ui_settings (ui_demo )": {
+     "child_sys_s": 0.06,
+     "child_user_s": 0.15,
+     "energy_j": {
+      "gpu0": 6.311
+     },
+     "wall_s": 0.257
+    },
+    "ui_text (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.07,
+     "child_user_s": 0.13,
+     "energy_j": {
+      "gpu0": 6.41
+     },
+     "wall_s": 0.258
+    },
+    "ui_text_dblclick (ui_demo --page tests/ui/click.html)": {
+     "child_sys_s": 0.07,
+     "child_user_s": 0.15,
+     "energy_j": {
+      "gpu0": 6.81
+     },
+     "wall_s": 0.253
+    },
+    "ui_text_escape_tab (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.05,
+     "child_user_s": 0.15,
+     "energy_j": {
+      "gpu0": 6.612
+     },
+     "wall_s": 0.258
+    },
+    "ui_text_home_end (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.07,
+     "child_user_s": 0.13,
+     "energy_j": {
+      "gpu0": 7.317
+     },
+     "wall_s": 0.25
+    },
+    "ui_text_maxlength (ui_demo --page tests/ui/coverage/interaction2.html)": {
+     "child_sys_s": 0.06,
+     "child_user_s": 0.15,
+     "energy_j": {
+      "gpu0": 6.619
+     },
+     "wall_s": 0.266
+    },
+    "ui_text_select (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.08,
+     "child_user_s": 0.13,
+     "energy_j": {
+      "gpu0": 6.41
+     },
+     "wall_s": 0.25
+    },
+    "ui_text_textarea (ui_demo --page tests/ui/coverage/interaction2.html)": {
+     "child_sys_s": 0.07,
+     "child_user_s": 0.15,
+     "energy_j": {
+      "gpu0": 6.112
+     },
+     "wall_s": 0.267
+    },
+    "ui_text_undo (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.06,
+     "child_user_s": 0.14,
+     "energy_j": {
+      "gpu0": 6.112
+     },
+     "wall_s": 0.248
+    },
+    "ui_text_words (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.07,
+     "child_user_s": 0.14,
+     "energy_j": {
+      "gpu0": 6.512
+     },
+     "wall_s": 0.251
+    }
+   },
    "exit": 0,
    "failures": [],
    "group": "usage",
    "metrics": [
     "tas display: session :0",
-    "tas model_viewer (model_viewer --renderer gfx): ok in 2.2 s (65 ticks)",
-    "tas model_viewer (model_viewer --renderer gl): ok in 2.2 s (128 ticks)",
-    "tas pbr_extensions (model_viewer tests/data/gltf/pbr_extensions.gltf --renderer gfx): ok in 2.1 s (133 ticks)",
-    "tas ui_demo (ui_demo ): ok in 0.2 s (24 ticks)"
+    "tas example_stars (macro_host --game stars --seed 7): ok in 0.3 s (845 ticks); cpu 0.20 s, gpu0 7.02 J",
+    "tas gallery_lab3d (lab3d --scene 1 --renderer gfx): ok in 2.3 s (651 ticks); cpu 2.48 s, gpu0 312.00 J",
+    "tas gallery_lab3d (lab3d --scene 2 --renderer gfx): ok in 2.6 s (651 ticks); cpu 2.70 s, gpu0 704.51 J",
+    "tas gallery_lab3d (lab3d --scene 3 --renderer gfx): ok in 2.3 s (651 ticks); cpu 2.26 s, gpu0 61.50 J",
+    "tas gallery_lab3d (lab3d --scene 1 --renderer gl): ok in 2.3 s (651 ticks); cpu 2.41 s, gpu0 113.28 J",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/layout.html): ok in 2.2 s (91 ticks); cpu 2.21 s, gpu0 91.25 J",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/text.html): ok in 2.2 s (91 ticks); cpu 2.21 s, gpu0 70.84 J",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/visual.html): ok in 2.2 s (91 ticks); cpu 2.24 s, gpu0 70.94 J",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/interaction.html): ok in 2.2 s (91 ticks); cpu 2.21 s, gpu0 92.80 J",
+    "tas gallery_ui (ui_demo ): ok in 2.2 s (91 ticks); cpu 2.20 s, gpu0 75.55 J",
+    "tas gallery_vr (vr_lab --vr-sim --renderer gfx): ok in 2.8 s (391 ticks); cpu 2.77 s, gpu0 71.94 J",
+    "tas gallery_vr (vr_lab --vr-sim --renderer gl): ok in 3.8 s (391 ticks); cpu 5.45 s, gpu0 153.54 J",
+    "tas input_lab (input_lab ): ok in 0.2 s (47 ticks); cpu 0.14 s, gpu0 7.01 J",
+    "tas model_viewer (model_viewer --renderer gfx): ok in 2.2 s (103 ticks); cpu 2.31 s, gpu0 465.81 J",
+    "tas model_viewer (model_viewer --renderer gl): ok in 2.2 s (125 ticks); cpu 2.29 s, gpu0 116.91 J",
+    "tas model_viewer_folder (model_viewer tests/models/folder --renderer software): ok in 0.8 s (53 ticks); cpu 5.70 s, gpu0 20.47 J",
+    "tas pbr_extensions (model_viewer tests/data/gltf/pbr_extensions.gltf --renderer gfx): ok in 2.2 s (130 ticks); cpu 2.31 s, gpu0 229.23 J",
+    "tas ui_clipboard (ui_demo --page tests/ui/click.html): ok in 0.3 s (43 ticks); cpu 0.22 s, gpu0 6.41 J",
+    "tas ui_demo (ui_demo ): ok in 0.3 s (24 ticks); cpu 0.20 s, gpu0 6.62 J",
+    "tas ui_focus (ui_demo --page tests/ui/click.html): ok in 2.3 s (89 ticks); cpu 0.23 s, gpu0 53.90 J",
+    "tas ui_mouse (ui_demo --page tests/ui/click.html): ok in 0.3 s (26 ticks); cpu 0.21 s, gpu0 5.71 J",
+    "tas ui_nav_focus (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.3 s (59 ticks); cpu 0.20 s, gpu0 6.61 J",
+    "tas ui_settings (ui_demo ): ok in 0.3 s (39 ticks); cpu 0.21 s, gpu0 6.31 J",
+    "tas ui_text (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.3 s (61 ticks); cpu 0.20 s, gpu0 6.41 J",
+    "tas ui_text_dblclick (ui_demo --page tests/ui/click.html): ok in 0.3 s (47 ticks); cpu 0.22 s, gpu0 6.81 J",
+    "tas ui_text_escape_tab (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.3 s (57 ticks); cpu 0.20 s, gpu0 6.61 J",
+    "tas ui_text_home_end (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.2 s (34 ticks); cpu 0.20 s, gpu0 7.32 J",
+    "tas ui_text_maxlength (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.3 s (42 ticks); cpu 0.21 s, gpu0 6.62 J",
+    "tas ui_text_select (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.3 s (102 ticks); cpu 0.21 s, gpu0 6.41 J",
+    "tas ui_text_textarea (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.3 s (60 ticks); cpu 0.22 s, gpu0 6.11 J",
+    "tas ui_text_undo (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.2 s (37 ticks); cpu 0.20 s, gpu0 6.11 J",
+    "tas ui_text_words (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.3 s (46 ticks); cpu 0.21 s, gpu0 6.51 J"
    ],
-   "seconds": 6.9,
+   "seconds": 41.3,
    "tail": [],
    "timed_out": false
   },
   "test": {
+   "counters": {
+    "child_sys_s": 1.9,
+    "child_user_s": 38.17,
+    "energy_j": {
+     "gpu0": 938.051
+    },
+    "wall_s": 42.858
+   },
    "exit": 0,
    "failures": [],
    "group": "correctness",
    "metrics": [
+    "fuzz (short): 3000 text inputs, 600 binary files, 200 network messages, no crash",
+    "gaze tracker: fixation jitter 0.45 deg raw -> 0.06 filtered; saccades 1; prediction 0.9 deg off the landing at 60 ms of 94; settled 0.00 deg",
+    "gaze test (simulated eye): raw accuracy 0.26, jitter 0.391 -> 0.033 deg; snap 204 -> 225 ms; pursuit lag 40 -> 40 ms; 12 saccades",
+    "one euro: rest jitter 0.0014 (raw 0.05), step reaches 90% in 7 frames",
+    "game utils: pool, timers, event queue, state machine ok (27 checks)",
+    "controller animator: trigger / squeeze / stick poses match min and max nodes",
+    "file system storage: 40 checks",
     "simd: exp 2.3e-07 rel, log 2.5e-07, sin 9.6e-08, cos 8.9e-08, atan2 2.7e-07, floor 0 abs; lanes vs scalar max rel diff 1.19182e-07",
     "fft 4: vs dft 3e-08, round trip 6e-08",
     "fft 8: vs dft 7.4e-08, round trip 1.2e-07",
@@ -620,13 +969,18 @@
     "anim: door phases 2 3 4 (2 reach, 3 hold, 4 released), right hand 0.000 m from the moving handle",
     "anim: state after the wave: Move",
     "anim: graph file ok; a typo reports: root.points[0]: unknown animation 'Idel' (model has: Idle, Walk, Wave)",
+    "body ik: head 0.00 deg off, hands 0.00 mm off, hips yaw 15.0 deg (head 15)",
+    "body ik: 5.2 us per update (rest pose reset included)",
+    "retarget: scale 0.720, foot drift while planted 1.7 / 3.0 mm (locked), 46.4 / 46.4 mm (rotations only)",
     "dsp: reverb tail ratio room 0.2 0.011, room 0.9 0.292",
     "dsp: compressor 0 dBFS sine -> -8.59 dB (want -9)",
     "dsp: binaural 90 deg right: ITD 0.646 ms (want ~0.66), level difference 13.5 dB",
     "cpu: SIMD avx2",
     "bvh (built): frustum 502, box 20, ray nearest 55.72, quality 1.00",
     "bvh (refit): frustum 532, box 17, ray nearest 134.91, quality 28.47",
-    "profiler: 10 frames, max 20.1 ms, json 653 bytes",
+    "entity index: 498 entities, queries match brute force 1, ray hits 0",
+    "spring bones: 2 bones 2 colliders, tip (0.27, -0.14, 0.00), lengths 0.200 0.200, clearance 0.160",
+    "profiler: 10 frames, max 30.1 ms, json 653 bytes",
     "gltf: data URI + GLB, sparse, hierarchy, animation, skin; 5 broken files rejected",
     "gltf extensions: texture transform baked, 1 light",
     "gltf meshopt: 4 vertices, 6 indices decoded (59 compressed bytes)",
@@ -634,7 +988,16 @@
     "gltf draco: 24 points, 8 triangles, uv error 0.00009, area 4.0000",
     "tas: parse + playback ok (1 failure as expected)",
     "all core tests passed",
-    "[gfx] frame skipped: 'leak' uses a loop value after its loop, a Clip inside a loop, or more than 4096 iterations / 64 loops / 8 levels",
+    "[gfx] frame skipped: 'huge' is 100000 x 100000, more than 16384",
+    "[gfx] frame skipped: 'empty' is 0 x 0 (an image needs both sides)",
+    "gfx stdlib 0: 1.19e-07 1.13e-06 4.77e-07 1.49e-07",
+    "gfx stdlib 1: 5.96e-08 5.96e-08 2.98e-08 2.38e-07",
+    "gfx stdlib 2: 3.40e-06 2.09e-06 1.79e-07 1.91e-06",
+    "gfx stdlib 3: 0.00e+00 1.19e-07 2.98e-08 7.45e-09",
+    "gfx stdlib 4: 0.00e+00 0.00e+00 0.00e+00 0.00e+00",
+    "gfx stdlib 5: 0.00e+00 0.00e+00 0.00e+00 2.38e-07",
+    "gfx stdlib 6: 1.79e-07 0.00e+00 0.00e+00 5.96e-08",
+    "gfx stdlib: noise 1.13e-06, colour 2.38e-07, agx/pbr 3.40e-06, sampling 1.19e-07, pack 0.00e+00, sdf 2.38e-07, quat 1.79e-07",
     "loop while (software): 0 of 12000 words wrong, nested values ok",
     "loop while (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): 0 of 12000 words wrong, nested values ok",
     "  coverage error along the slant: input 16.4, output 9.5",
@@ -647,14 +1010,59 @@
     "fxaa (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): 227 smoothed edge pixels, 0 flat pixels changed, 44 on the straight edge; vs software 0.000",
     "particles (software): y -0.0736 -0.0245 0.0000 (want -0.0736 -0.0245 0), alive 599 1 / 600 0, red light 870.3",
     "particles (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): y -0.0736 -0.0245 0.0000 (want -0.0736 -0.0245 0), alive 599 1 / 600 0, red light 868.8",
-    "xpbd cloth (software): stretch 1.8%, nearest to the ball 1.000 r, lowest y -0.361, corner 0.0000, vs software 0.0000, 1.94 ms/frame",
-    "xpbd cloth (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): stretch 1.6%, nearest to the ball 1.000 r, lowest y -0.366, corner 0.0000, vs software 0.1637, 1.49 ms/frame",
+    "fog (software): worst error 9.54e-08 over 544 cells",
+    "fog (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): worst error 1.91e-07 over 544 cells",
+    "nedo network (software): worst direction error 1.36e-06, log scale error 4.77e-07",
+    "nedo network (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): worst direction error 1.07e-06, log scale error 4.77e-07",
+    "nedo cloth: lowest y -0.0039, longest row edge 0.1001 (rest 0.1), pin (0.000 0.000 0.000)",
+    "nedo stress: after the walker: worst edge 0.086 (rest 0.06); farthest any particle got 3.03 m from its start; 14.57 ms/frame (576 vertices, 15 iterations)",
+    "nedo layers: 14.49 ms/frame plain, 15.16 ms/frame tiled (x0.96)",
+    "bounds checks stream: 0.148 ms checked, 0.154 ms unchecked (x0.960)",
+    "bounds checks cached: 0.190 ms checked, 0.189 ms unchecked (x1.006)",
+    "xpbd cloth (software): stretch 1.8%, nearest to the ball 1.000 r, lowest y -0.361, corner 0.0000, vs software 0.0000, 1.86 ms/frame",
+    "xpbd cloth (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): stretch 2.4%, nearest to the ball 1.000 r, lowest y -0.363, corner 0.0000, vs software 0.1680, 1.47 ms/frame",
     "ray tracing (software): 1321 nodes, depth 11; 1024 / 1024 rays agree with brute force (673 hits), worst t error 0.00002",
     "ray tracing (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): 1321 nodes, depth 11; 1024 / 1024 rays agree with brute force (673 hits), worst t error 0.00002",
+    "integer division (software): 0 wrong of 256",
+    "integer division (gpu): 0 wrong of 256",
+    "half packing (software): 0 bad of 8",
+    "half packing (gpu): 0 bad of 8",
+    "workgroup sum (software, shared): 0 wrong of 4096",
+    "workgroup sum (software, no shared): 0 wrong of 4096",
+    "workgroup sum (gpu, shared): 0 wrong of 4096 - 0.080740 ms",
+    "workgroup sum (gpu, no shared): 0 wrong of 4096 - 0.100610 ms",
+    "matmul tile (software): worst error 0",
+    "matmul tile (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): worst error 0",
+    "matrix shape: 16x16x16 u8*u8+u32->u32 sg",
+    "matrix shape: 16x16x16 u8*u8+s32->s32 sg",
+    "matrix shape: 16x16x16 u8*u8+s32->s32 sg",
+    "matrix shape: 16x16x16 u8*s8+u32->u32 sg",
+    "matrix shape: 16x16x16 u8*s8+s32->s32 sg",
+    "matrix shape: 16x16x16 u8*s8+s32->s32 sg",
+    "matrix shape: 16x16x16 s8*u8+u32->u32 sg",
+    "matrix shape: 16x16x16 s8*u8+s32->s32 sg",
+    "matrix shape: 16x16x16 s8*u8+s32->s32 sg",
+    "matrix shape: 16x16x16 s8*s8+u32->u32 sg",
+    "matrix shape: 16x16x16 s8*s8+s32->s32 sg",
+    "matrix shape: 16x16x16 s8*s8+s32->s32 sg",
+    "matrix shape: 16x16x16 f16*f16+f16->f16 sg",
+    "matrix shape: 16x16x16 f16*f16+f32->f32 sg",
+    "matmul tile (software, half inputs): worst[gfx] frame skipped: 'leak' uses a loop value after its loop, a Clip inside a loop, or more than 4096 iterations / 64 loops / 8 levels",
+    "[gfx] frame skipped: 'bad' writes SRGBA8 or samples it without a program (SRGBA8: texture input of programs only)",
+    "[gfx] frame skipped: 'fixed' writes SRGBA8 or samples it without a program (SRGBA8: texture input of programs only)",
+    " error 0",
+    "matmul tile (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31), half inputs): worst error 9.5e-07",
+    "autotune: picked 1 (8x work vs 1x), cached answer 1",
+    "dense tiled (software, 97 rows): worst difference 8.9e-08, half 8.9e-08",
+    "dense tiled (gpu, 97 rows): worst difference 0, half 9.5e-05 - dense 0.131909 ms, tiled 0.146379 ms, matrix 0.154739 ms, half 0.152909 ms (8 layers)",
+    "dense tiled (gpu, 4096 rows): worst difference 0, half 0.00014 - dense 0.549896 ms, tiled 0.582216 ms, matrix 0.782235 ms, half 0.813744 ms (8 layers)",
+    "dense tiled (gpu, 16384 rows): worst difference 0, half 0.00016 - dense 2.030566 ms, tiled 2.092566 ms, matrix 2.344604 ms, half 2.509283 ms (8 layers)",
+    "rt shadow sphere (software): 405 shadowed expected, 403 found, 2 missed",
+    "rt shadow sphere (gpu): 405 shadowed expected, 403 found, 2 missed",
     "  density / rest: mean 0.98, max 1.02",
-    "fluid (software): 800 particles, mean x 0.000 (start -0.300), mean y 0.059, top 0.174 (start 0.5, 0 above 0.35), inside 1, 272.75 ms/frame",
-    "  density / rest: mean 0.98, max 1.04",
-    "fluid (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): 800 particles, mean x -0.003 (start -0.300), mean y 0.059, top 0.154 (start 0.5, 0 above 0.35), inside 1, 6.87 ms/frame",
+    "fluid (software): 800 particles, mean x 0.000 (start -0.300), mean y 0.059, top 0.174 (start 0.5, 0 above 0.35), inside 1, 267.35 ms/frame",
+    "  density / rest: mean 0.98, max 1.03",
+    "fluid (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): 800 particles, mean x -0.004 (start -0.300), mean y 0.059, top 0.166 (start 0.5, 0 above 0.35), inside 1, 6.83 ms/frame",
     "crt signal (composite): flat colour error 0.041, false colour on stripes 0.176",
     "crt signal (s-video): flat colour error 0.010, false colour on stripes 0.000",
     "filtered textures (software): level 0 vs exact worst 0; minified checker mean 0.000 spread 1.000",
@@ -664,26 +1072,24 @@
     "release (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31), exact): reuse ok",
     "release (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31), filtered): reuse ok",
     "storage (software): 10000 agents x 5 frames on the GPU, 0 of 40000 words differ from C++",
-    "storage (software): 1M agents (16 MB read + written) in 7.93 ms per frame incl. sync, step 7.928 ms (4.2 GB/s)",
+    "storage (software): 1M agents (16 MB read + written) in 8.67 ms per frame incl. sync, step 8.666 ms (3.9 GB/s)",
     "storage (software): histogram exact, max/min 16383/1000, cas winners 1, append 5462 (all t%3==0, once), bounds ok, loop store/load ok",
     "storage (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): 10000 agents x 5 frames on the GPU, 0 of 40000 words differ from C++",
-    "storage (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): 1M agents (16 MB read + written) in 0.14 ms per frame incl. sync",
+    "storage (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): 1M agents (16 MB read + written) in 0.15 ms per frame incl. sync",
     "storage (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): histogram exact, max/min 16383/1000, cas winners 1, append 5462 (all t%3==0, once), bounds ok, loop store/load ok",
     "loops (software, fusion on): max diff 1.2e-07 (31-tap blur, nested 4x5, invariant reuse, int hash; 1 kernels run)",
     "loops (software, fusion off): max diff 1.2e-07 (31-tap blur, nested 4x5, invariant reuse, int hash; 2 kernels run)",
     "loops (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31), fusion on): max diff 6e-07 (31-tap blur, nested 4x5, invariant reuse, int hash; 1 kernels run)",
     "loops (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31), fusion off): max diff 6e-07 (31-tap blur, nested 4x5, invariant reuse, int hash; 2 kernels run)",
-    "loops: 31-tap blur 512x512 software, Loop: 24.50 ms",
-    "loops: 31-tap blur 512x512 software,[gfx] frame skipped: 'bad' writes SRGBA8 or samples it without a program (SRGBA8: texture input of programs only)",
-    "[gfx] frame skipped: 'fixed' writes SRGBA8 or samples it without a program (SRGBA8: texture input of programs only)",
-    " unrolled: 19.02 ms",
+    "loops: 31-tap blur 512x512 software, Loop: 23.71 ms",
+    "loops: 31-tap blur 512x512 software, unrolled: 22.59 ms",
     "int ops (software): bit exact",
     "int ops (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): bit exact",
     "srgb textures (software): max diff vs exact linear 1.2e-07",
     "srgb textures (software): packed words vs floats 1.2e-07",
     "srgb textures (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): max diff vs exact linear 3e-07",
     "srgb textures (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): packed words vs floats 0",
-    "pack pixels: rgba8 exact, rgba16f exact, unpack exact; 2 Mpx rgba16f 2.08 ms (scalar 15.87), rgba8 1.49 ms (scalar 2.04)",
+    "pack pixels: rgba8 exact, rgba16f exact, unpack exact; 2 Mpx rgba16f 2.10 ms (scalar 18.16), rgba8 1.72 ms (scalar 2.08)",
     "export (vulkan): top 188 (want ~188: 0.5 sRGB-encoded), bottom 0 (want 0)",
     "mesh pass (software): line 1 rows x 28 pixels, point 1 pixel(s)",
     "mesh pass (software) kept meshes: 1 1 0 0",
@@ -714,7 +1120,7 @@
     "  crt (persistence history, gathers, masks)    mean 0.528, max diff 0.00098, 0 of 172800 values above 0.004",
     "  beam simulator (3 histories)                 mean 0.269, max diff 0.00049, 0 of 19200 values above 0.004",
     "frames in flight: 8 unwaited frames then a present, max diff 0.00049 (mean 0.510)",
-    "program cache: 11236 bytes, warm start + first frame 21 ms",
+    "program cache: 11236 bytes, warm start + first frame 19 ms",
     "textures (software): uploads 1,0,0,1,0 as versions change; max diff vs Upload 0",
     "textures (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): uploads 1,0,0,1,0 as versions change; max diff vs Upload 0",
     "readback later (software): 6 of 6 delivered in order, 6 at their own EndFrame",
@@ -724,6 +1130,12 @@
     "instanced raster: software instanced vs CPU-expanded max difference 6.10352e-05 (24576 values)",
     "instanced raster on vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31): 2 of 6144 pixels differ from the CPU expansion",
     "all gfx tests passed",
+    "[ERROR] [Assets] No loader registered for 'engine://fonts/NotoSans-Regular.ttf'",
+    "[font] fallback assets/fonts/NotoSans-Regular.ttf (1 face)",
+    "[font] fallback /usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf (1 face)",
+    "[font] fallback /usr/share/fonts/truetype/noto/NotoSans-Regular.ttf (1 face)",
+    "[font] fallback /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf (1 face)",
+    "[font] no font has U+10FFFD (more may follow): set MACRO_FONT_FALLBACKS to a font file that does",
     "net: 174 snapshots applied of 240 (20% loss, jitter), last tick 235, 39 mirrors match (want 39), reliable 234 of 4..237 in order",
     "net session: 2 joined, forged input dropped, snapshot mirrored 1, 1 left",
     "enet: connected 1, reliable 1, unreliable 1, reply 1, left 1, rtt 5.0 ms",
@@ -739,6 +1151,7 @@
     "audio dsp: environment reverb tail energy 239.403",
     "audio dsp: ducking while effects play: music at -12.0 dB",
     "audio dsp: stream voice L 0.625 R 0.202, starved 0.000000, still playing 1",
+    "audio dsp: callback voice rms 0.353 after 29 calls",
     "audio dsp: plain 0.354/0.354, low-pass 300 Hz 0.008, binaural right L 0.203 R 0.629, compressed 0.027",
     "music stream: rms 0.345 at the start, 0.345 after the loop",
     "spatial: right gain 0.500 pan 0.85; behind wall cutoff 1000 Hz; doppler 1.1111",
@@ -757,6 +1170,13 @@
     "character: jump apex 1.16 (want 1.2), released early 0.45",
     "character: steep ramp reached y -0.00 x -7.60",
     "character: carried 1.00 m (want 1)",
+    "vat: frame 5 vertex 1 x 2.000 (want 2), bounds x 0.00..2.80",
+    "rt scene: brightness 4506.9 -> 4318.3 with ray-traced shadows; mirror redness -42.2 -> -22.2 with reflections",
+    "toon: shade/lit 0.90 (pbr 0.05); outline adds 372 pixels, 372 dark",
+    "vr station meshes (software): floor rows 128, box columns 3078 px, sphere columns 3060 px",
+    "vr station meshes (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): floor rows 128, box columns 3078 px, sphere columns 3060 px",
+    "shadow ratio min 0.129, 117 px below 0.95",
+    "shadow shape (rt): 117 darkened px, 84 interior, 0 slightly darkened (acne)",
     "physics 3D: sphere rests at 0.500, hull on mesh, ray, sensor, cleanup",
     "tiff a: decoded, mean error 1.13, worst 3",
     "tiff b: decoded, mean error 0.00, worst 0",
@@ -764,24 +1184,18 @@
     "ktx2 etc1s: mean error 2.43",
     "ktx2 uastc+zstd: mean error 1.15",
     "async scenes: 6 background decodes, 1 live cells",
-    "all module tests passed"
+    "all module tests passed",
+    "test counters: cpu 40.07 s, gpu0 938.05 J"
    ],
-   "seconds": 35.9,
+   "seconds": 42.8,
    "tail": [
-    "net session: 2 joined, forged input dropped, snapshot mirrored 1, 1 left",
-    "enet: connected 1, reliable 1, unreliable 1, reply 1, left 1, rtt 5.0 ms",
-    "net module: server role 1, players 1",
-    "rollback: ticks 330/330/330, rollbacks 96/46/49, resimulated 1025, stalls 118, desync at 0/0/0, same 1",
-    "rollback (cheater): ticks 330/330/330, rollbacks 96/46/49, resimulated 1025, stalls 118, desync at 45/323/41, same 1",
-    "spz v2: 2 splats, position 1.500 2.000 -0.250, rotation 0.004 0.710 0.004 0.704",
-    "spz v3: 2 splats, position 1.500 2.000 -0.250, rotation 0.000 0.707 0.000 0.707",
-    "audio input: 1 device(s) on the null backend, 7200 samples in 150 ms, level 0.00",
     "audio output: 1 output device(s), switching ok",
     "audio dsp: binaural right L/R 0.203/0.629, hrtf L/R 0.203/0.629",
     "audio dsp: EQ -12 dB at 2 kHz (+ dry reverb in the chain): -12.0 dB",
     "audio dsp: environment reverb tail energy 239.403",
     "audio dsp: ducking while effects play: music at -12.0 dB",
     "audio dsp: stream voice L 0.625 R 0.202, starved 0.000000, still playing 1",
+    "audio dsp: callback voice rms 0.353 after 29 calls",
     "audio dsp: plain 0.354/0.354, low-pass 300 Hz 0.008, binaural right L 0.203 R 0.629, compressed 0.027",
     "music stream: rms 0.345 at the start, 0.345 after the loop",
     "spatial: right gain 0.500 pan 0.85; behind wall cutoff 1000 Hz; doppler 1.1111",
@@ -800,6 +1214,13 @@
     "character: jump apex 1.16 (want 1.2), released early 0.45",
     "character: steep ramp reached y -0.00 x -7.60",
     "character: carried 1.00 m (want 1)",
+    "vat: frame 5 vertex 1 x 2.000 (want 2), bounds x 0.00..2.80",
+    "rt scene: brightness 4506.9 -> 4318.3 with ray-traced shadows; mirror redness -42.2 -> -22.2 with reflections",
+    "toon: shade/lit 0.90 (pbr 0.05); outline adds 372 pixels, 372 dark",
+    "vr station meshes (software): floor rows 128, box columns 3078 px, sphere columns 3060 px",
+    "vr station meshes (vulkan: AMD Radeon RX 7900 XTX (RADV NAVI31)): floor rows 128, box columns 3078 px, sphere columns 3060 px",
+    "shadow ratio min 0.129, 117 px below 0.95",
+    "shadow shape (rt): 117 darkened px, 84 interior, 0 slightly darkened (acne)",
     "physics 3D: sphere rests at 0.500, hull on mesh, ray, sensor, cleanup",
     "tiff a: decoded, mean error 1.13, worst 3",
     "tiff b: decoded, mean error 0.00, worst 0",
@@ -812,168 +1233,334 @@
    "timed_out": false
   },
   "usage": {
+   "counters": {
+    "audio-lab": {
+     "child_sys_s": 0.05,
+     "child_user_s": 0.15,
+     "energy_j": {
+      "gpu0": 5.319
+     },
+     "wall_s": 0.273
+    },
+    "cesium-gfx": {
+     "child_sys_s": 0.14,
+     "child_user_s": 0.27,
+     "energy_j": {
+      "gpu0": 60.593
+     },
+     "wall_s": 0.415
+    },
+    "cesium-software": {
+     "child_sys_s": 2.11,
+     "child_user_s": 26.3,
+     "energy_j": {
+      "gpu0": 100.717
+     },
+     "wall_s": 4.172
+    },
+    "fox-anim-gfx": {
+     "child_sys_s": 0.13,
+     "child_user_s": 0.24,
+     "energy_j": {
+      "gpu0": 30.106
+     },
+     "wall_s": 0.367
+    },
+    "fox-anim-gl": {
+     "child_sys_s": 0.08,
+     "child_user_s": 0.24,
+     "energy_j": {
+      "gpu0": 12.75
+     },
+     "wall_s": 0.314
+    },
+    "helmet-gfx": {
+     "child_sys_s": 0.23,
+     "child_user_s": 0.31,
+     "energy_j": {
+      "gpu0": 33.973
+     },
+     "wall_s": 0.545
+    },
+    "helmet-gl": {
+     "child_sys_s": 0.17,
+     "child_user_s": 0.33,
+     "energy_j": {
+      "gpu0": 22.258
+     },
+     "wall_s": 0.508
+    },
+    "morph-gfx": {
+     "child_sys_s": 0.11,
+     "child_user_s": 0.17,
+     "energy_j": {
+      "gpu0": 10.62
+     },
+     "wall_s": 0.288
+    },
+    "sponza-gfx": {
+     "child_sys_s": 0.37,
+     "child_user_s": 0.84,
+     "energy_j": {
+      "gpu0": 44.625
+     },
+     "wall_s": 1.228
+    },
+    "sponza-gfx-small": {
+     "child_sys_s": 0.36,
+     "child_user_s": 0.85,
+     "energy_j": {
+      "gpu0": 33.535
+     },
+     "wall_s": 1.224
+    },
+    "sponza-gl": {
+     "child_sys_s": 0.37,
+     "child_user_s": 0.86,
+     "energy_j": {
+      "gpu0": 38.111
+     },
+     "wall_s": 1.206
+    },
+    "sponza-gl-small": {
+     "child_sys_s": 0.35,
+     "child_user_s": 0.87,
+     "energy_j": {
+      "gpu0": 26.594
+     },
+     "wall_s": 1.168
+    },
+    "ui-gfx": {
+     "child_sys_s": 0.05,
+     "child_user_s": 0.13,
+     "energy_j": {
+      "gpu0": 6.216
+     },
+     "wall_s": 0.22
+    },
+    "ui-gl": {
+     "child_sys_s": 0.07,
+     "child_user_s": 0.15,
+     "energy_j": {
+      "gpu0": 9.309
+     },
+     "wall_s": 0.256
+    },
+    "utf8-name-gl": {
+     "child_sys_s": 0.05,
+     "child_user_s": 0.16,
+     "energy_j": {
+      "gpu0": 12.118
+     },
+     "wall_s": 0.238
+    },
+    "vr-avatar-gfx": {
+     "child_sys_s": 0.19,
+     "child_user_s": 0.59,
+     "energy_j": {
+      "gpu0": 34.582
+     },
+     "wall_s": 0.775
+    }
+   },
    "exit": 0,
    "failures": [],
    "group": "usage",
    "metrics": [
     "usage display: session :0",
-    "usage fox-anim-gl: exit 0 in 0.2 s, frames 540, p50 0.13 ms, p99 0.19 ms, cpu 0.06 ms, latency 0.13 ms, simd avx2, peak RAM 119 MB",
-    "usage fox-anim-gl | system: Render.Submit: avg 0.102 max 0.230",
-    "usage fox-anim-gl | render: present (OpenGL vsync waits here): avg 0.067 max 0.121",
-    "usage fox-anim-gl | gpu: whole frame (GL timer query): avg 0.044 max 0.054",
-    "usage fox-anim-gl | render: execute (without waits): avg 0.031 max 0.151",
-    "usage fox-anim-gl | system: Render.Animate: avg 0.000 max 0.007",
-    "usage fox-anim-gl | system: Render.Sprites: avg 0.000 max 0.000",
-    "usage fox-anim-gl | system: Render.Begin: avg 0.000 max 0.000",
-    "usage fox-anim-gfx: exit 0 in 0.3 s, frames 540, p50 0.22 ms, p99 0.39 ms, cpu 0.21 ms, latency 0.23 ms, simd avx2, peak RAM 95 MB",
-    "usage fox-anim-gfx | system: Render.Submit: avg 0.204 max 2.741",
-    "usage fox-anim-gfx | render: execute (without waits): avg 0.173 max 2.711",
-    "usage fox-anim-gfx | gfx: layout, pack, record: avg 0.054 max 0.117",
-    "usage fox-anim-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.053 max 0.105",
-    "usage fox-anim-gfx | gfx: submit + present: avg 0.033 max 0.058",
-    "usage fox-anim-gfx | gpu: 3D smaa 6.weights: avg 0.032 max 0.059",
-    "usage fox-anim-gfx | gpu: 3D shadow map: avg 0.032 max 0.060",
-    "usage fox-anim-gfx | gpu: 3D lit: avg 0.028 max 0.049",
-    "usage fox-anim-gfx | gfx: acquire swapchain image (VSync): avg 0.024 max 0.051",
-    "usage fox-anim-gfx | gfx: wait for a free frame slot: avg 0.015 max 0.513",
-    "usage cesium-gfx: exit 0 in 0.3 s, frames 540, p50 0.23 ms, p99 0.38 ms, cpu 0.23 ms, latency 0.24 ms, simd avx2, peak RAM 99 MB",
-    "usage cesium-gfx | system: Render.Submit: avg 0.214 max 2.726",
-    "usage cesium-gfx | render: execute (without waits): avg 0.185 max 2.697",
-    "usage cesium-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.066 max 0.107",
-    "usage cesium-gfx | gfx: layout, pack, record: avg 0.053 max 0.077",
-    "usage cesium-gfx | gpu: 3D smaa 8.weights: avg 0.032 max 0.059",
-    "usage cesium-gfx | gpu: 3D shadow map: avg 0.032 max 0.066",
-    "usage cesium-gfx | gfx: submit + present: avg 0.032 max 0.041",
-    "usage cesium-gfx | gpu: 3D lit: avg 0.029 max 0.051",
-    "usage cesium-gfx | gfx: acquire swapchain image (VSync): avg 0.023 max 0.050",
-    "usage cesium-gfx | gfx: wait for a free frame slot: avg 0.015 max 0.469",
-    "usage cesium-software: exit 0 in 4.2 s, frames 59, p50 65.59 ms, p99 135.26 ms, cpu 67.26 ms, latency 67.18 ms, simd avx2, peak RAM 336 MB",
-    "usage cesium-software | system: Render.Submit: avg 67.088 max 131.699",
-    "usage cesium-software | render: execute (without waits): avg 67.076 max 131.686",
-    "usage cesium-software | gfx: gfx: renderer, not itemised: avg 32.514 max 35.532",
-    "usage cesium-software | gfx: 3D lit: avg 9.926 max 15.117",
-    "usage cesium-software | gfx: 3D smaa 8.weights: avg 6.498 max 8.369",
-    "usage cesium-software | gfx: 3D shadow map: avg 5.386 max 11.222",
-    "usage cesium-software | gfx: 3D smaa 8: avg 2.705 max 3.794",
-    "usage cesium-software | gfx: shapes 0: avg 2.324 max 3.071",
-    "usage cesium-software | gfx: present (convert + blit to the window): avg 2.266 max 6.131",
-    "usage cesium-software | gfx: shapes 1: avg 1.810 max 2.481",
-    "usage helmet-gl: exit 0 in 0.4 s, frames 540, p50 0.11 ms, p99 0.18 ms, cpu 0.05 ms, latency 0.11 ms, simd avx2, peak RAM 269 MB",
-    "usage helmet-gl | system: Render.Submit: avg 0.098 max 0.235",
-    "usage helmet-gl | render: present (OpenGL vsync waits here): avg 0.064 max 0.202",
-    "usage helmet-gl | gpu: whole frame (GL timer query): avg 0.043 max 0.234",
-    "usage helmet-gl | render: execute (without waits): avg 0.032 max 0.148",
+    "usage fox-anim-gl: exit 0 in 0.3 s, frames 540, p50 0.13 ms, p99 0.46 ms, cpu 0.07 ms, latency 0.14 ms, simd avx2, peak RAM 128 MB",
+    "usage fox-anim-gl | counters: cpu 0.32 s, gpu0 12.75 J",
+    "usage fox-anim-gl | system: Render.Submit: avg 0.112 max 0.690",
+    "usage fox-anim-gl | render: present (OpenGL vsync waits here): avg 0.073 max 0.462",
+    "usage fox-anim-gl | gpu: whole frame (GL timer query): avg 0.048 max 0.088",
+    "usage fox-anim-gl | render: execute (without waits): avg 0.034 max 0.549",
+    "usage fox-anim-gl | system: Render.Animate: avg 0.000 max 0.001",
+    "usage fox-anim-gl | system: Render.Sprites: avg 0.000 max 0.001",
+    "usage fox-anim-gl | system: Render.Begin: avg 0.000 max 0.001",
+    "usage fox-anim-gfx: exit 0 in 0.4 s, frames 540, p50 0.21 ms, p99 0.33 ms, cpu 0.20 ms, latency 0.22 ms, simd avx2, peak RAM 104 MB",
+    "usage fox-anim-gfx | counters: cpu 0.37 s, gpu0 30.11 J",
+    "usage fox-anim-gfx | system: Render.Submit: avg 0.194 max 3.385",
+    "usage fox-anim-gfx | render: execute (without waits): avg 0.165 max 3.357",
+    "usage fox-anim-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.053 max 0.081",
+    "usage fox-anim-gfx | gfx: layout, pack, record: avg 0.051 max 0.113",
+    "usage fox-anim-gfx | gfx: submit + present: avg 0.031 max 0.054",
+    "usage fox-anim-gfx | gpu: 3D smaa 7.weights: avg 0.031 max 0.032",
+    "usage fox-anim-gfx | gpu: 3D shadow map: avg 0.030 max 0.032",
+    "usage fox-anim-gfx | gpu: 3D lit: avg 0.026 max 0.029",
+    "usage fox-anim-gfx | gfx: acquire swapchain image (VSync): avg 0.023 max 0.036",
+    "usage fox-anim-gfx | gpu: 3D smaa 7: avg 0.013 max 0.031",
+    "usage cesium-gfx: exit 0 in 0.4 s, frames 540, p50 0.29 ms, p99 0.37 ms, cpu 0.28 ms, latency 0.30 ms, simd avx2, peak RAM 108 MB",
+    "usage cesium-gfx | counters: cpu 0.41 s, gpu0 60.59 J",
+    "usage cesium-gfx | system: Render.Submit: avg 0.268 max 3.553",
+    "usage cesium-gfx | render: execute (without waits): avg 0.240 max 3.524",
+    "usage cesium-gfx | gfx: layout, pack, record: avg 0.100 max 0.137",
+    "usage cesium-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.068 max 0.083",
+    "usage cesium-gfx | gpu: 3D shadow map: avg 0.033 max 0.060",
+    "usage cesium-gfx | gpu: 3D smaa 7.weights: avg 0.032 max 0.059",
+    "usage cesium-gfx | gfx: submit + present: avg 0.032 max 0.046",
+    "usage cesium-gfx | gpu: 3D lit: avg 0.029 max 0.049",
+    "usage cesium-gfx | gfx: acquire swapchain image (VSync): avg 0.023 max 0.036",
+    "usage cesium-gfx | gpu: 3D smaa 7: avg 0.015 max 0.030",
+    "usage cesium-software: exit 0 in 4.2 s, frames 59, p50 64.64 ms, p99 133.17 ms, cpu 66.42 ms, latency 66.38 ms, simd avx2, peak RAM 343 MB",
+    "usage cesium-software | counters: cpu 28.41 s, gpu0 100.72 J",
+    "usage cesium-software | system: Render.Submit: avg 66.298 max 130.625",
+    "usage cesium-software | render: execute (without waits): avg 66.287 max 130.608",
+    "usage cesium-software | gfx: gfx: renderer, not itemised: avg 31.548 max 34.046",
+    "usage cesium-software | gfx: 3D lit: avg 10.292 max 14.168",
+    "usage cesium-software | gfx: 3D smaa 7.weights: avg 6.400 max 8.072",
+    "usage cesium-software | gfx: 3D shadow map: avg 5.308 max 10.780",
+    "usage cesium-software | gfx: 3D smaa 7: avg 2.612 max 3.632",
+    "usage cesium-software | gfx: present (convert + blit to the window): avg 2.433 max 5.932",
+    "usage cesium-software | gfx: shapes 0: avg 2.275 max 2.945",
+    "usage cesium-software | gfx: shapes 1: avg 1.806 max 2.303",
+    "usage helmet-gl: exit 0 in 0.5 s, frames 540, p50 0.11 ms, p99 0.23 ms, cpu 0.06 ms, latency 0.12 ms, simd avx2, peak RAM 277 MB",
+    "usage helmet-gl | counters: cpu 0.50 s, gpu0 22.26 J",
+    "usage helmet-gl | system: Render.Submit: avg 0.109 max 2.136",
+    "usage helmet-gl | render: present (OpenGL vsync waits here): avg 0.068 max 0.200",
+    "usage helmet-gl | gpu: whole frame (GL timer query): avg 0.044 max 0.237",
+    "usage helmet-gl | render: execute (without waits): avg 0.038 max 2.057",
     "usage helmet-gl | system: Render.Animate: avg 0.000 max 0.000",
     "usage helmet-gl | system: Render.Sprites: avg 0.000 max 0.000",
     "usage helmet-gl | system: Render.Begin: avg 0.000 max 0.000",
-    "usage helmet-gfx: exit 0 in 0.5 s, frames 540, p50 0.15 ms, p99 0.26 ms, cpu 0.15 ms, latency 0.16 ms, simd avx2, peak RAM 257 MB",
-    "usage helmet-gfx | system: Render.Submit: avg 0.155 max 2.587",
-    "usage helmet-gfx | render: execute (without waits): avg 0.128 max 2.558",
-    "usage helmet-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.036 max 0.066",
-    "usage helmet-gfx | gpu: 3D smaa 12.weights: avg 0.035 max 0.060",
-    "usage helmet-gfx | gfx: layout, pack, record: avg 0.034 max 0.087",
+    "usage helmet-gfx: exit 0 in 0.5 s, frames 540, p50 0.17 ms, p99 0.26 ms, cpu 0.17 ms, latency 0.18 ms, simd avx2, peak RAM 270 MB",
+    "usage helmet-gfx | counters: cpu 0.54 s, gpu0 33.97 J",
+    "usage helmet-gfx | system: Render.Submit: avg 0.168 max 4.106",
+    "usage helmet-gfx | render: execute (without waits): avg 0.139 max 4.077",
+    "usage helmet-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.039 max 0.064",
+    "usage helmet-gfx | gpu: 3D smaa 13.weights: avg 0.036 max 0.059",
     "usage helmet-gfx | gpu: 3D lit: avg 0.034 max 0.054",
-    "usage helmet-gfx | gfx: submit + present: avg 0.030 max 0.051",
-    "usage helmet-gfx | gfx: acquire swapchain image (VSync): avg 0.023 max 0.047",
-    "usage helmet-gfx | gpu: 3D smaa 12: avg 0.016 max 0.030",
-    "usage helmet-gfx | gfx: wait for a free frame slot: avg 0.011 max 0.162",
-    "usage sponza-gl: exit 0 in 1.1 s, frames 240, p50 0.28 ms, p99 0.36 ms, cpu 0.17 ms, latency 0.28 ms, simd avx2, peak RAM 723 MB",
-    "usage sponza-gl | system: Render.Submit: avg 0.266 max 0.545",
-    "usage sponza-gl | render: execute (without waits): avg 0.144 max 0.425",
-    "usage sponza-gl | render: present (OpenGL vsync waits here): avg 0.118 max 0.193",
-    "usage sponza-gl | gpu: whole frame (GL timer query): avg 0.102 max 0.133",
+    "usage helmet-gfx | gfx: layout, pack, record: avg 0.033 max 0.082",
+    "usage helmet-gfx | gfx: submit + present: avg 0.032 max 0.057",
+    "usage helmet-gfx | gfx: acquire swapchain image (VSync): avg 0.024 max 0.046",
+    "usage helmet-gfx | gpu: 3D smaa 13: avg 0.016 max 0.036",
+    "usage helmet-gfx | gfx: wait for a free frame slot: avg 0.016 max 0.152",
+    "usage sponza-gl: exit 0 in 1.2 s, frames 240, p50 0.29 ms, p99 0.34 ms, cpu 0.17 ms, latency 0.29 ms, simd avx2, peak RAM 726 MB",
+    "usage sponza-gl | counters: cpu 1.23 s, gpu0 38.11 J",
+    "usage sponza-gl | system: Render.Submit: avg 0.268 max 0.523",
+    "usage sponza-gl | render: execute (without waits): avg 0.140 max 0.397",
+    "usage sponza-gl | render: present (OpenGL vsync waits here): avg 0.126 max 0.162",
+    "usage sponza-gl | gpu: whole frame (GL timer query): avg 0.101 max 0.115",
     "usage sponza-gl | system: Render.Animate: avg 0.000 max 0.000",
     "usage sponza-gl | system: Render.Sprites: avg 0.000 max 0.000",
     "usage sponza-gl | system: Render.Begin: avg 0.000 max 0.000",
-    "usage sponza-gfx: exit 0 in 1.1 s, frames 240, p50 0.37 ms, p99 0.46 ms, cpu 0.36 ms, latency 0.37 ms, simd avx2, peak RAM 691 MB",
-    "usage sponza-gfx | system: Render.Submit: avg 0.359 max 2.716",
-    "usage sponza-gfx | render: execute (without waits): avg 0.329 max 2.685",
-    "usage sponza-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.122 max 0.154",
-    "usage sponza-gfx | gfx: layout, pack, record: avg 0.119 max 0.211",
-    "usage sponza-gfx | gpu: 3D lit: avg 0.087 max 0.122",
-    "usage sponza-gfx | gpu: 3D smaa 232.weights: avg 0.041 max 0.059",
-    "usage sponza-gfx | gfx: submit + present: avg 0.030 max 0.039",
-    "usage sponza-gfx | gfx: gfx: renderer, not itemised: avg 0.023 max 2.372",
-    "usage sponza-gfx | gfx: acquire swapchain image (VSync): avg 0.021 max 0.030",
-    "usage sponza-gfx | gpu: 3D smaa 232: avg 0.018 max 0.031",
-    "usage sponza-gfx-small: exit 0 in 1.1 s, frames 240, p50 0.37 ms, p99 0.41 ms, cpu 0.36 ms, latency 0.37 ms, simd avx2, peak RAM 691 MB",
-    "usage sponza-gfx-small | system: Render.Submit: avg 0.357 max 2.744",
-    "usage sponza-gfx-small | render: execute (without waits): avg 0.326 max 2.713",
-    "usage sponza-gfx-small | gfx: 3D scene: record views (draws, shadows, programs): avg 0.120 max 0.136",
-    "usage sponza-gfx-small | gfx: layout, pack, record: avg 0.116 max 0.203",
-    "usage sponza-gfx-small | gpu: 3D lit: avg 0.086 max 0.112",
-    "usage sponza-gfx-small | gfx: submit + present: avg 0.032 max 0.042",
-    "usage sponza-gfx-small | gfx: gfx: renderer, not itemised: avg 0.023 max 2.406",
-    "usage sponza-gfx-small | gfx: acquire swapchain image (VSync): avg 0.021 max 0.028",
-    "usage sponza-gfx-small | gfx: frame shape hash (plan cache key): avg 0.013 max 0.021",
-    "usage sponza-gfx-small | gfx: wait for a free frame slot: avg 0.009 max 0.010",
-    "usage sponza-gl-small: exit 0 in 1.1 s, frames 240, p50 0.29 ms, p99 0.38 ms, cpu 0.17 ms, latency 0.30 ms, simd avx2, peak RAM 724 MB",
-    "usage sponza-gl-small | system: Render.Submit: avg 0.277 max 0.471",
-    "usage sponza-gl-small | render: execute (without waits): avg 0.146 max 0.257",
-    "usage sponza-gl-small | render: present (OpenGL vsync waits here): avg 0.128 max 0.211",
-    "usage sponza-gl-small | gpu: whole frame (GL timer query): avg 0.080 max 0.129",
-    "usage sponza-gl-small | system: Render.Animate: avg 0.000 max 0.001",
-    "usage sponza-gl-small | system: Render.Sprites: avg 0.000 max 0.002",
+    "usage sponza-gfx: exit 0 in 1.2 s, frames 240, p50 0.39 ms, p99 0.43 ms, cpu 0.39 ms, latency 0.40 ms, simd avx2, peak RAM 699 MB",
+    "usage sponza-gfx | counters: cpu 1.21 s, gpu0 44.62 J",
+    "usage sponza-gfx | system: Render.Submit: avg 0.382 max 3.400",
+    "usage sponza-gfx | render: execute (without waits): avg 0.352 max 3.371",
+    "usage sponza-gfx | gfx: layout, pack, record: avg 0.132 max 0.208",
+    "usage sponza-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.127 max 0.163",
+    "usage sponza-gfx | gpu: 3D lit: avg 0.095 max 0.128",
+    "usage sponza-gfx | gpu: 3D smaa 233.weights: avg 0.045 max 0.059",
+    "usage sponza-gfx | gfx: submit + present: avg 0.031 max 0.043",
+    "usage sponza-gfx | gfx: gfx: renderer, not itemised: avg 0.027 max 3.052",
+    "usage sponza-gfx | gfx: acquire swapchain image (VSync): avg 0.022 max 0.032",
+    "usage sponza-gfx | gpu: 3D smaa 233: avg 0.019 max 0.026",
+    "usage sponza-gfx-small: exit 0 in 1.2 s, frames 240, p50 0.42 ms, p99 0.56 ms, cpu 0.42 ms, latency 0.43 ms, simd avx2, peak RAM 700 MB",
+    "usage sponza-gfx-small | counters: cpu 1.21 s, gpu0 33.53 J",
+    "usage sponza-gfx-small | system: Render.Submit: avg 0.409 max 3.561",
+    "usage sponza-gfx-small | render: execute (without waits): avg 0.376 max 3.533",
+    "usage sponza-gfx-small | gfx: layout, pack, record: avg 0.137 max 0.253",
+    "usage sponza-gfx-small | gfx: 3D scene: record views (draws, shadows, programs): avg 0.134 max 0.199",
+    "usage sponza-gfx-small | gpu: 3D lit: avg 0.086 max 0.116",
+    "usage sponza-gfx-small | gfx: submit + present: avg 0.032 max 0.045",
+    "usage sponza-gfx-small | gfx: gfx: renderer, not itemised: avg 0.030 max 3.193",
+    "usage sponza-gfx-small | gfx: acquire swapchain image (VSync): avg 0.021 max 0.030",
+    "usage sponza-gfx-small | gfx: frame shape hash (plan cache key): avg 0.015 max 0.021",
+    "usage sponza-gfx-small | gfx: wait for a free frame slot: avg 0.011 max 0.023",
+    "usage sponza-gl-small: exit 0 in 1.2 s, frames 240, p50 0.31 ms, p99 0.37 ms, cpu 0.18 ms, latency 0.30 ms, simd avx2, peak RAM 727 MB",
+    "usage sponza-gl-small | counters: cpu 1.22 s, gpu0 26.59 J",
+    "usage sponza-gl-small | system: Render.Submit: avg 0.279 max 0.543",
+    "usage sponza-gl-small | render: execute (without waits): avg 0.153 max 0.417",
+    "usage sponza-gl-small | render: present (OpenGL vsync waits here): avg 0.123 max 0.190",
+    "usage sponza-gl-small | gpu: whole frame (GL timer query): avg 0.080 max 0.106",
+    "usage sponza-gl-small | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage sponza-gl-small | system: Render.Animate: avg 0.000 max 0.000",
     "usage sponza-gl-small | system: Render.Begin: avg 0.000 max 0.000",
-    "usage morph-gfx: exit 0 in 0.2 s, frames 240, p50 0.17 ms, p99 0.42 ms, cpu 0.18 ms, latency 0.20 ms, simd avx2, peak RAM 92 MB",
-    "usage morph-gfx | system: Render.Submit: avg 0.188 max 2.898",
-    "usage morph-gfx | render: execute (without waits): avg 0.159 max 2.867",
-    "usage morph-gfx | gpu: 3D smaa 7.weights: avg 0.040 max 0.060",
-    "usage morph-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.037 max 0.053",
-    "usage morph-gfx | gpu: 3D lit: avg 0.036 max 0.049",
-    "usage morph-gfx | gfx: layout, pack, record: avg 0.034 max 0.045",
-    "usage morph-gfx | gfx: wait for a free frame slot: avg 0.033 max 0.435",
-    "usage morph-gfx | gfx: submit + present: avg 0.032 max 0.047",
-    "usage morph-gfx | gfx: acquire swapchain image (VSync): avg 0.024 max 0.034",
-    "usage morph-gfx | gpu: 3D smaa 7: avg 0.018 max 0.037",
-    "usage utf8-name-gl: exit 0 in 0.2 s, frames 119, p50 0.11 ms, p99 1.85 ms, cpu 0.12 ms, latency 0.20 ms, simd avx2, peak RAM 110 MB",
-    "usage utf8-name-gl | system: Render.Submit: avg 0.175 max 6.364",
-    "usage utf8-name-gl | render: present (OpenGL vsync waits here): avg 0.090 max 2.674",
-    "usage utf8-name-gl | render: execute (without waits): avg 0.082 max 3.681",
-    "usage utf8-name-gl | gpu: whole frame (GL timer query): avg 0.043 max 0.275",
+    "usage morph-gfx: exit 0 in 0.3 s, frames 240, p50 0.19 ms, p99 0.38 ms, cpu 0.20 ms, latency 0.22 ms, simd avx2, peak RAM 102 MB",
+    "usage morph-gfx | counters: cpu 0.28 s, gpu0 10.62 J",
+    "usage morph-gfx | system: Render.Submit: avg 0.205 max 4.168",
+    "usage morph-gfx | render: execute (without waits): avg 0.176 max 4.135",
+    "usage morph-gfx | gpu: 3D smaa 8.weights: avg 0.042 max 0.058",
+    "usage morph-gfx | gfx: layout, pack, record: avg 0.041 max 0.056",
+    "usage morph-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.039 max 0.053",
+    "usage morph-gfx | gpu: 3D lit: avg 0.036 max 0.051",
+    "usage morph-gfx | gfx: submit + present: avg 0.033 max 0.056",
+    "usage morph-gfx | gfx: wait for a free frame slot: avg 0.033 max 0.421",
+    "usage morph-gfx | gfx: acquire swapchain image (VSync): avg 0.025 max 0.044",
+    "usage morph-gfx | gfx: gfx: renderer, not itemised: avg 0.021 max 3.959",
+    "usage utf8-name-gl: exit 0 in 0.2 s, frames 119, p50 0.13 ms, p99 0.71 ms, cpu 0.12 ms, latency 0.21 ms, simd avx2, peak RAM 112 MB",
+    "usage utf8-name-gl | counters: cpu 0.21 s, gpu0 12.12 J",
+    "usage utf8-name-gl | system: Render.Submit: avg 0.179 max 6.896",
+    "usage utf8-name-gl | render: present (OpenGL vsync waits here): avg 0.094 max 2.473",
+    "usage utf8-name-gl | render: execute (without waits): avg 0.082 max 4.415",
+    "usage utf8-name-gl | gpu: whole frame (GL timer query): avg 0.043 max 0.107",
     "usage utf8-name-gl | system: Render.Animate: avg 0.000 max 0.001",
     "usage utf8-name-gl | system: Render.Sprites: avg 0.000 max 0.001",
     "usage utf8-name-gl | system: Render.Begin: avg 0.000 max 0.001",
-    "usage ui-gl: exit 0 in 0.2 s, frames 240, p50 0.10 ms, p99 0.26 ms, cpu 0.06 ms, latency 0.11 ms, simd avx2, peak RAM 103 MB",
-    "usage ui-gl | system: Render.Submit: avg 0.076 max 0.467",
-    "usage ui-gl | render: present (OpenGL vsync waits here): avg 0.053 max 0.428",
-    "usage ui-gl | gpu: whole frame (GL timer query): avg 0.019 max 0.036",
-    "usage ui-gl | render: execute (without waits): avg 0.018 max 0.127",
-    "usage ui-gl | system: Render.Animate: avg 0.000 max 0.001",
-    "usage ui-gl | system: Render.Sprites: avg 0.000 max 0.001",
-    "usage ui-gl | system: Render.Begin: avg 0.000 max 0.001",
-    "usage ui-gfx: exit 0 in 0.2 s, frames 240, p50 0.13 ms, p99 0.32 ms, cpu 0.11 ms, latency 0.13 ms, simd avx2, peak RAM 89 MB",
-    "usage ui-gfx | system: Render.Submit: avg 0.100 max 0.329",
-    "usage ui-gfx | render: execute (without waits): avg 0.070 max 0.301",
-    "usage ui-gfx | gfx: submit + present: avg 0.032 max 0.067",
-    "usage ui-gfx | gpu: shapes 0: avg 0.024 max 0.025",
-    "usage ui-gfx | gfx: layout, pack, record: avg 0.024 max 0.041",
-    "usage ui-gfx | gfx: acquire swapchain image (VSync): avg 0.024 max 0.084",
-    "usage ui-gfx | gpu: clear: avg 0.008 max 0.010",
-    "usage ui-gfx | gfx: wait for a free frame slot: avg 0.006 max 0.236",
-    "usage ui-gfx | gpu: shapes 4: avg 0.003 max 0.003",
-    "usage ui-gfx | gfx: 2D device: record frame (programs, textures): avg 0.002 max 0.003",
-    "usage audio-lab: exit 0 in 0.2 s, frames 240, p50 0.08 ms, p99 0.13 ms, cpu 0.04 ms, latency 0.08 ms, simd avx2, peak RAM 93 MB",
-    "usage audio-lab | system: Render.Submit: avg 0.062 max 0.486",
-    "usage audio-lab | render: present (OpenGL vsync waits here): avg 0.047 max 0.471",
-    "usage audio-lab | render: execute (without waits): avg 0.012 max 0.025",
-    "usage audio-lab | gpu: whole frame (GL timer query): avg 0.010 max 0.011",
-    "usage audio-lab | system: Render.Animate: avg 0.000 max 0.000",
+    "usage vr-avatar-gfx: exit 0 in 0.8 s, frames 240, p50 0.54 ms, p99 0.68 ms, cpu 0.53 ms, latency 0.54 ms, simd avx2, peak RAM 313 MB",
+    "usage vr-avatar-gfx | counters: cpu 0.78 s, gpu0 34.58 J",
+    "usage vr-avatar-gfx | system: Render.Submit: avg 0.422 max 0.660",
+    "usage vr-avatar-gfx | render: execute (without waits): avg 0.392 max 0.631",
+    "usage vr-avatar-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.232 max 0.338",
+    "usage vr-avatar-gfx | gpu: 3D smaa 21.weights: avg 0.115 max 0.149",
+    "usage vr-avatar-gfx | gfx: layout, pack, record: avg 0.088 max 0.136",
+    "usage vr-avatar-gfx | gpu: 3D lit: avg 0.060 max 0.078",
+    "usage vr-avatar-gfx | gpu: 3D smaa 21: avg 0.046 max 0.060",
+    "usage vr-avatar-gfx | gfx: submit + present: avg 0.031 max 0.049",
+    "usage vr-avatar-gfx | gpu: 3D smaa 21.edges: avg 0.030 max 0.051",
+    "usage vr-avatar-gfx | gfx: acquire swapchain image (VSync): avg 0.021 max 0.032",
+    "usage ui-gl: exit 0 in 0.3 s, frames 240, p50 0.11 ms, p99 0.49 ms, cpu 0.06 ms, latency 0.11 ms, simd avx2, peak RAM 111 MB",
+    "usage ui-gl | counters: cpu 0.22 s, gpu0 9.31 J",
+    "usage ui-gl | system: Render.Submit: avg 0.074 max 0.631",
+    "usage ui-gl | render: present (OpenGL vsync waits here): avg 0.052 max 0.440",
+    "usage ui-gl | gpu: whole frame (GL timer query): avg 0.018 max 0.032",
+    "usage ui-gl | render: execute (without waits): avg 0.017 max 0.298",
+    "usage ui-gl | system: Render.Begin: avg 0.000 max 0.000",
+    "usage ui-gl | system: Render.Animate: avg 0.000 max 0.000",
+    "usage ui-gl | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage ui-gfx: exit 0 in 0.2 s, frames 240, p50 0.05 ms, p99 0.11 ms, cpu 0.06 ms, latency 0.05 ms, simd avx2, peak RAM 93 MB",
+    "usage ui-gfx | counters: cpu 0.18 s, gpu0 6.22 J",
+    "usage ui-gfx | system: Render.Submit: avg 0.018 max 0.194",
+    "usage ui-gfx | render: execute (without waits): avg 0.015 max 0.189",
+    "usage ui-gfx | gfx: frame content hash (skip unchanged frames): avg 0.008 max 0.010",
+    "usage ui-gfx | gfx: 2D device: record frame (programs, textures): avg 0.002 max 0.006",
+    "usage ui-gfx | gfx: 2D device: expand sprites to vertices: avg 0.002 max 0.004",
+    "usage ui-gfx | gfx: gfx: renderer, not itemised: avg 0.001 max 0.176",
+    "usage ui-gfx | gfx: 2D device: other: avg 0.000 max 0.001",
+    "usage ui-gfx | gfx: frame shape hash (plan cache key): avg 0.000 max 0.000",
+    "usage ui-gfx | system: Render.Begin: avg 0.000 max 0.001",
+    "usage ui-gfx | system: Render.Animate: avg 0.000 max 0.001",
+    "usage audio-lab: exit 0 in 0.3 s, frames 240, p50 0.08 ms, p99 0.32 ms, cpu 0.04 ms, latency 0.08 ms, simd avx2, peak RAM 95 MB",
+    "usage audio-lab | counters: cpu 0.20 s, gpu0 5.32 J",
+    "usage audio-lab | system: Render.Submit: avg 0.063 max 0.575",
+    "usage audio-lab | render: present (OpenGL vsync waits here): avg 0.046 max 0.443",
+    "usage audio-lab | render: execute (without waits): avg 0.013 max 0.289",
+    "usage audio-lab | gpu: whole frame (GL timer query): avg 0.010 max 0.031",
     "usage audio-lab | system: Render.Begin: avg 0.000 max 0.000",
+    "usage audio-lab | system: Render.Animate: avg 0.000 max 0.000",
     "usage audio-lab | system: Render.Sprites: avg 0.000 max 0.000"
    ],
-   "seconds": 11.5,
+   "seconds": 13.5,
    "tail": [],
    "timed_out": false
   },
   "web": {
+   "counters": {
+    "child_sys_s": 0.5,
+    "child_user_s": 2.4,
+    "energy_j": {
+     "gpu0": 54.574
+    },
+    "wall_s": 2.686
+   },
    "exit": 0,
    "failures": [],
    "group": "correctness",
    "metrics": [
-    "web: built; no Chrome / chromium (or python websocket) here: browser tests not run"
+    "web: built; no Chrome / chromium (or python websocket) here: browser tests not run",
+    "web counters: cpu 2.90 s, gpu0 54.57 J"
    ],
-   "seconds": 2.8,
+   "seconds": 2.7,
    "tail": [
     "web: built; no Chrome / chromium (or python websocket) here: browser tests not run"
    ],
@@ -981,8 +1568,9 @@
   }
  },
  "machine": "xtx-linux",
- "ok": true,
+ "ok": false,
+ "ranHeavy": true,
  "schema": 1,
- "started": "2026-12-16T01:28:07+00:00",
- "subject": "physics3d: game-feel layer - CharacterController3D (collide-and-slide on mover queries, accel/decel, walkable slopes + steep walls, step-up without corner hangs, ground snap, coyote time, jump buffer, variable jump height, heavier falls, moving platforms, pushing dynamic bodies); IPhysicsWorld3D::CastMover/CollideMover (Box3D); SolveMoverPlanes/ClipMoverVelocity; test"
+ "started": "2026-12-21T02:16:45+00:00",
+ "subject": "CI: hardware counters + energy for every test / TAS / usage run (tools/ci/counters.py: Linux perf stat, RAPL, amdgpu power; macOS powermetrics via sudo -n); browsers job: the web test pages in every installed browser through W3C WebDriver (Chrome, Edge, Firefox + Gecko forks, Safari); gfx web page SKIPPED without WebGPU"
 }
