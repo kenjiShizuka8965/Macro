@@ -86,6 +86,7 @@ servers and training) · **All** = every one of these where the feature makes se
 | Particles, fluids, XPBD cloth, neural cloth (NeDO), soft bodies | ✅ | All (gfx) | unit | |
 | Anti-aliasing (SMAA), CRT simulation | ✅ | All (gfx) | unit | TAA planned |
 | Bloom (soft-knee bright pass, downsample chain, additive upsample) | ✅ | All (gfx) | unit (TestBloom), TAS | `render.bloom` setting; lab3d gallery key G. GTAO next |
+| Storage dtypes: bool, u8/i8, u16/i16, u32/i32, f16, bf16, f32, fp8 e4m3/e5m2 (+ fnuz); GGUF blocks Q8_0, Q4_0, Q4_1, Q5_0, Q5_1, MXFP4 | ✅ (decomposed to word ops: every backend) | All (gfx) | unit (TestDtypes: every 8/16-bit code, encode edge cases, round trips, blocks), op_bench dtype.* / quant.* | `LoadAs`, `LoadAs4`, `StoreAs`, `LoadQuant(4)` in lib/Dtypes.hpp. Next: K-quants, native 8/16-bit storage, typed IR values, image formats |
 | Ray tracing: hardware ray queries (Vulkan `VK_KHR_ray_query`, Metal intersector) with a compute BVH walk as the fallback | ✅ Vulkan (tested on lavapipe), Metal untested | Vulkan, Metal; walk elsewhere | unit (TestRayTracing vs brute force, TestRayQuerySpirv), op_bench rt.* | RT shadows / reflections in lab3d scene 2 (T / Y). `MACRO_GFX_RAY_QUERY=0` forces the walk |
 | Screenshots (F12) | ✅ | All | manual | |
 | Golden-image tests | ❌ | | | Rendering is checked by pixel statistics, not reference images |

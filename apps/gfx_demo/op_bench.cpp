@@ -22,6 +22,7 @@
 #include <thread>
 #include "macro/gfx/Frame.hpp"
 #include "macro/gfx/effects/Bloom.hpp"
+#include "macro/gfx/lib/Dtypes.hpp"
 #include "macro/gfx/lib/Kernels.hpp"
 #include "macro/gfx/lib/RayTracing.hpp"
 
@@ -194,6 +195,43 @@ std::vector<BenchOp> MakeOps(Data& d) {
                            return k.StoreWord(2, k.ThreadIndex(), hit.y());
                        });
                    }});
+    // Storage dtypes (lib/Dtypes.cpp): typed loads decoded to f32 (GB/s of the stored type), one typed store, and
+    // GGUF dequantisation (GB/s of the quantised bytes read)
+    const std::uint32_t dtElems = g_small ? 1u << 22 : 1u << 25;
+    for (const Dtype t : {Dtype::F16, Dtype::BF16, Dtype::FP8_E4M3, Dtype::U8}) {
+        static std::string names[int(Dtype::Count)];
+        names[int(t)] = "dtype.load." + std::string(DtypeName(t));
+        ops.push_back({names[int(t)].c_str(), "GB/s", double(dtElems) * DtypeBits(t) / 8 / 1e9, "elements of the type decoded to f32 and summed in groups of 4",
+                       [&d, t, dtElems](FrameBuilder& f) {
+                           const std::uint32_t words = dtElems * DtypeBits(t) / 32;
+                           const StorageBuffer bufs[] = {f.Storage("op.dt.in", words, std::span<const std::uint32_t>(d.big.data(), words), 1), f.Storage("op.dt.out", dtElems / 4, {}, 1)};
+                           f.Compute("op." + names[int(t)], 1024, dtElems / 4 / 1024, {}, bufs, [t](KernelContext& k) {
+                               const Expr v = LoadAs4(k, 0, t, IMul(k.ThreadIndex(), Bits(4)));
+                               return k.StoreWord(1, k.ThreadIndex(), v.x() + v.y() + v.z() + v.w());
+                           });
+                       }});
+    }
+    ops.push_back({"dtype.store.fp8e4m3", "GB/s", double(dtElems / 4) / 1e9, "f32 -> e4m3 stores (two atomics each: neighbours share words)",
+                   [dtElems](FrameBuilder& f) {
+                       const StorageBuffer bufs[] = {f.Storage("op.dts.out", dtElems / 16, {}, 1)};
+                       f.Compute("op.dtype.store.fp8e4m3", 1024, dtElems / 4 / 1024, {}, bufs, [](KernelContext& k) {
+                           return StoreAs(k, 0, Dtype::FP8_E4M3, k.ThreadIndex(), ToFloat(k.ThreadIndex()) * 0.001f);
+                       });
+                   }});
+    for (const QuantFormat q : {QuantFormat::Q4_0, QuantFormat::Q8_0, QuantFormat::MXFP4}) {
+        static std::string names[int(QuantFormat::Count)];
+        names[int(q)] = "quant." + std::string(QuantName(q));
+        const double bytes = double(dtElems) / 32 * QuantBlockBytes(q);
+        ops.push_back({names[int(q)].c_str(), "GB/s", bytes / 1e9, "GGUF blocks dequantised to f32 (4 elements per thread)",
+                       [&d, q, dtElems](FrameBuilder& f) {
+                           const std::uint32_t words = std::uint32_t(std::uint64_t(dtElems) / 32 * QuantBlockBytes(q) / 4 + 1);
+                           const StorageBuffer bufs[] = {f.Storage("op.q.in", words, std::span<const std::uint32_t>(d.big.data(), words), 1), f.Storage("op.q.out", dtElems / 4, {}, 1)};
+                           f.Compute("op." + names[int(q)], 1024, dtElems / 4 / 1024, {}, bufs, [q](KernelContext& k) {
+                               const Expr v = LoadQuant4(k, 0, q, IMul(k.ThreadIndex(), Bits(4)));
+                               return k.StoreWord(1, k.ThreadIndex(), v.x() + v.y() + v.z() + v.w());
+                           });
+                       }});
+    }
     // A/B: the same rays through the compute BVH walk on GPUs that trace them with hardware ray queries above
     for (const bool shadow : {false, true}) {
         ops.push_back({shadow ? "rt.shadow.compute" : "rt.trace.compute", "Mrays/s", double(g_raySide) * g_raySide / 1e6,

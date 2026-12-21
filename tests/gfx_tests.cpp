@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "macro/gfx/Frame.hpp"
 #include "macro/gfx/lib/Autotune.hpp"
 #include "macro/gfx/lib/Kernels.hpp"
+#include "macro/gfx/lib/Dtypes.hpp"
 #include "macro/gfx/lib/Nn.hpp"
 #include "macro/gfx/lib/Noise.hpp"
 #include "macro/gfx/lib/Colour.hpp"
@@ -2273,6 +2275,165 @@ void TestKernelLibrary() {
     }
 }
 
+/// Storage dtypes (lib/Dtypes.cpp) on every backend against the CPU references: every code of each 8 / 16-bit type
+/// decoded, a spread of floats (edge cases: zero, -0, overflow, NaN, inf, ties) encoded, StoreAs + LoadAs round trips
+/// through atomics, and GGUF block dequantisation. f32 denormal results may be flushed by GPUs: those count as 0.
+void TestDtypes() {
+    auto same = [](float a, float b) {
+        if (std::isnan(a) || std::isnan(b)) { return std::isnan(a) && std::isnan(b); }
+        auto flushed = [](float v) { return v != 0.0f && std::fabs(v) < 1.17549435e-38f ? 0.0f : v; };
+        return a == b || flushed(a) == flushed(b);
+    };
+    std::vector<float> probes = {0.0f, -0.0f, 1.0f, -1.0f, 0.5f, 1.5f, 2.5f, 3.5f, 448.0f, 449.0f, 456.0f, 464.0f, 465.0f, 480.0f, 1e6f, -1e6f,
+                                 57344.0f, 61439.0f, 61440.0f, 65504.0f, 65520.0f, 240.0f, 247.0f, 248.0f, 1e-3f, 2e-3f, 0.001953125f, 0.0009765625f,
+                                 INFINITY, -INFINITY, NAN, 3.14159265f, -2.71828f, 1e-5f, 6e-8f, 255.0f, 256.0f, -128.0f, -129.0f, 65535.0f, 70000.0f};
+    std::uint32_t seed = 99;
+    for (int i = 0; i < 2000; ++i) { // log-uniform magnitudes 2^-20 .. 2^20, both signs
+        seed = seed * 1664525u + 1013904223u;
+        const float u = float(seed >> 8) / 16777216.0f;
+        seed = seed * 1664525u + 1013904223u;
+        probes.push_back(std::ldexp(1.0f + float(seed >> 9) / 8388608.0f, int(u * 40.0f) - 20) * ((seed & 1) ? -1.0f : 1.0f));
+    }
+    const std::uint32_t nProbes = std::uint32_t(probes.size());
+    std::vector<std::uint32_t> probeWords(nProbes);
+    for (std::uint32_t i = 0; i < nProbes; ++i) { probeWords[i] = std::bit_cast<std::uint32_t>(probes[i]); }
+    // A dump of `count` words of a buffer as (low 16 bits, high 16 bits) - integers, never denormal floats
+    auto dumpWords = [](FrameBuilder& f, const char* name, std::span<const StorageBuffer> bufs, int buffer, std::uint32_t count) {
+        return f.Kernel(name, {}, bufs, {256, (count + 255) / 256, Format::RGBA32F}, [buffer](KernelContext& k) {
+            const Expr p = k.Pixel();
+            const Expr w = k.LoadWord(buffer, ToInt((p.y() - 0.5f) * 256.0f + p.x() - 0.5f));
+            return Combine(ToFloat(IAnd(w, Bits(0xFFFF))), ToFloat(IShr(w, Bits(16))), Expr(0.0f), Expr(0.0f));
+        });
+    };
+    auto fmt = [](const char* f, auto... a) { char buf[256]; std::snprintf(buf, sizeof(buf), f, a...); return std::string(buf); };
+    auto word = [](const ImageData* d, std::uint32_t i) { return std::uint32_t(d->rgba[4 * i]) | (std::uint32_t(d->rgba[4 * i + 1]) << 16); };
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        int bad = 0, checked = 0;
+        std::string firstBad;
+        int badOf[int(Dtype::Count)] = {};
+        for (int ti = 0; ti < int(Dtype::Count); ++ti) {
+            const Dtype t = Dtype(ti);
+            const std::uint32_t bits = DtypeBits(t);
+            // decode: every code (8 / 16 bits) or a sample (32 bits)
+            const std::uint32_t codes = bits == 8 ? 256u : bits == 16 ? 65536u : 4096u;
+            std::vector<std::uint32_t> packed((codes * bits + 31) / 32, 0u);
+            std::vector<std::uint32_t> codeOf(codes);
+            for (std::uint32_t c = 0; c < codes; ++c) {
+                std::uint32_t v = c;
+                if (bits == 32) { seed = seed * 1664525u + 1013904223u; v = seed; }
+                codeOf[c] = v;
+                if (bits == 32) { packed[c] = v; } else { packed[c * bits / 32] |= v << ((c * bits) % 32); }
+            }
+            FrameBuilder& f = r.BeginFrame();
+            // (a new version per type: storage keeps its contents while the version is unchanged)
+            const std::uint64_t version = std::uint64_t(ti) + 1;
+            const StorageBuffer bufs[] = {f.Storage("dt.in", std::uint32_t(packed.size()), packed, version), f.Storage("dt.out", codes, {}, version),
+                                          f.Storage("dt.probes", nProbes, probeWords, 1), f.Storage("dt.codes", (nProbes * bits + 31) / 32, {}, version),
+                                          f.Storage("dt.back", std::max(nProbes, codes), {}, version)};
+            f.Compute("dt.decode", 256, (codes + 255) / 256, {}, bufs, [t](KernelContext& k) {
+                const Expr i = k.ThreadIndex();
+                return k.StoreWord(1, i, LoadAs(k, 0, t, i));
+            });
+            f.Compute("dt.decode4", 256, (codes / 4 + 255) / 256, {}, bufs, [t](KernelContext& k) { // LoadAs4 into the back buffer
+                const Expr i = IMul(k.ThreadIndex(), Bits(4));
+                return k.Store(4, i, LoadAs4(k, 0, t, i));
+            });
+            f.Compute("dt.encode", 256, (nProbes + 255) / 256, {}, bufs, [t, nProbes](KernelContext& k) {
+                const Expr i = k.ThreadIndex();
+                const Expr in = Less(ToFloat(i), Expr(float(nProbes) - 0.5f));
+                return StoreAs(k, 3, t, Select(in, i, Bits(0xFFFFFFF0u)), k.LoadWord(2, i));
+            });
+            const Image decoded = f.Kernel("dt.dumpDecoded", {}, bufs, {256, (codes + 255) / 256, Format::RGBA32F}, [](KernelContext& k) {
+                const Expr p = k.Pixel();
+                return k.LoadWord(1, ToInt((p.y() - 0.5f) * 256.0f + p.x() - 0.5f));
+            });
+            const Image encoded = dumpWords(f, "dt.dumpEncoded", bufs, 3, (nProbes * bits + 31) / 32);
+            const Image decoded4 = f.Kernel("dt.dumpDecoded4", {}, bufs, {256, (codes + 255) / 256, Format::RGBA32F}, [](KernelContext& k) {
+                const Expr p = k.Pixel();
+                return k.LoadWord(4, ToInt((p.y() - 0.5f) * 256.0f + p.x() - 0.5f));
+            });
+            const ReadbackId idDec = f.Readback(decoded), idEnc = f.Readback(encoded), idDec4 = f.Readback(decoded4);
+            f.Present(decoded);
+            r.EndFrame();
+            const ImageData* dec = r.Read(idDec);
+            const ImageData* enc = r.Read(idEnc);
+            const ImageData* dec4 = r.Read(idDec4);
+            if (!dec || !enc || !dec4) { ++bad, firstBad = std::string(DtypeName(t)) + ": no readback"; continue; }
+            for (std::uint32_t c = 0; c < codes; ++c) {
+                const float want = DecodeDtype(t, codeOf[c]), got = dec->rgba[4 * c], got4 = dec4->rgba[4 * c];
+                ++checked;
+                if (!same(want, got) || !same(want, got4)) {
+                    ++badOf[ti];
+                    if (bad++ == 0) { firstBad = fmt("%s decode %#x: got %g want %g", std::string(DtypeName(t)).c_str(), codeOf[c], double(got), double(want)); }
+                }
+            }
+            for (std::uint32_t i = 0; i < nProbes; ++i) {
+                const float x = probes[i];
+                if (x != 0.0f && std::fabs(x) < 1.17549435e-38f) { continue; } // (f32 denormal inputs: GPUs may flush them)
+                if (!DtypeIsFloat(t) && (std::isnan(x) || std::fabs(x) >= 2147483648.0f)) { continue; } // (undefined in C too)
+                const std::uint32_t mask = bits == 32 ? 0xFFFFFFFFu : (1u << bits) - 1;
+                const std::uint32_t want = EncodeDtype(t, x) & mask;
+                const std::uint32_t got = bits == 32 ? word(enc, i) : (word(enc, i * bits / 32) >> ((i * bits) % 32)) & mask;
+                ++checked;
+                const bool nanMatch = DtypeIsFloat(t) && std::isnan(DecodeDtype(t, want)) && std::isnan(DecodeDtype(t, got));
+                if (got != want && !nanMatch) {
+                    ++badOf[ti];
+                    if (bad++ == 0) { firstBad = fmt("%s encode %g: got %#x want %#x", std::string(DtypeName(t)).c_str(), double(x), got, want); }
+                }
+            }
+        }
+        // GGUF blocks: random bytes with finite fp16 scales, dequantised against ggml's formulas
+        for (int qi = 0; qi < int(QuantFormat::Count); ++qi) {
+            const QuantFormat q = QuantFormat(qi);
+            constexpr std::uint32_t blocks = 64, count = blocks * 32;
+            std::vector<std::uint8_t> bytes(blocks * QuantBlockBytes(q) + 4, 0);
+            for (auto& b : bytes) { seed = seed * 1664525u + 1013904223u; b = std::uint8_t(seed >> 24); }
+            for (std::uint32_t b = 0; b < blocks; ++b) { // scales: finite halves (and a sane E8M0 for mxfp4)
+                const std::size_t o = b * QuantBlockBytes(q);
+                if (q == QuantFormat::MXFP4) { bytes[o] = std::uint8_t(100 + b % 50); continue; }
+                const std::uint16_t d = FloatToHalf(0.01f * float(1 + b % 7)), m = FloatToHalf(-0.03f * float(b % 5));
+                bytes[o] = std::uint8_t(d), bytes[o + 1] = std::uint8_t(d >> 8);
+                if (q == QuantFormat::Q4_1 || q == QuantFormat::Q5_1) { bytes[o + 2] = std::uint8_t(m), bytes[o + 3] = std::uint8_t(m >> 8); }
+            }
+            std::vector<std::uint32_t> words((bytes.size() + 3) / 4, 0u);
+            std::memcpy(words.data(), bytes.data(), bytes.size());
+            const std::vector<float> want = DequantizeReference(q, bytes, count);
+            FrameBuilder& f = r.BeginFrame();
+            const StorageBuffer bufs[] = {f.Storage("q.in", std::uint32_t(words.size()), words, std::uint64_t(qi) + 1), f.Storage("q.out", count, {}, std::uint64_t(qi) + 1), f.Storage("q.out4", count, {}, std::uint64_t(qi) + 1)};
+            f.Compute("q.dequant", 256, count / 256, {}, bufs, [q](KernelContext& k) { return k.StoreWord(1, k.ThreadIndex(), LoadQuant(k, 0, q, k.ThreadIndex())); });
+            f.Compute("q.dequant4", 256, count / 4 / 256, {}, bufs, [q](KernelContext& k) {
+                const Expr i = IMul(k.ThreadIndex(), Bits(4));
+                return k.Store(2, i, LoadQuant4(k, 0, q, i));
+            });
+            const Image out = f.Kernel("q.dump", {}, bufs, {256, count / 256, Format::RGBA32F}, [](KernelContext& k) {
+                const Expr p = k.Pixel();
+                return k.LoadWord(1, ToInt((p.y() - 0.5f) * 256.0f + p.x() - 0.5f));
+            });
+            const Image out4 = f.Kernel("q.dump4", {}, bufs, {256, count / 256, Format::RGBA32F}, [](KernelContext& k) {
+                const Expr p = k.Pixel();
+                return k.LoadWord(2, ToInt((p.y() - 0.5f) * 256.0f + p.x() - 0.5f));
+            });
+            const ReadbackId id = f.Readback(out), id4 = f.Readback(out4);
+            f.Present(out);
+            r.EndFrame();
+            const ImageData* d = r.Read(id);
+            const ImageData* d4 = r.Read(id4);
+            if (!d || !d4) { ++bad, firstBad = std::string(QuantName(q)) + ": no readback"; continue; }
+            for (std::uint32_t i = 0; i < count; ++i) {
+                ++checked;
+                if (!same(want[i], d->rgba[4 * i]) || !same(want[i], d4->rgba[4 * i])) {
+                    if (bad++ == 0) { firstBad = fmt("%s element %u: got %g want %g", std::string(QuantName(q)).c_str(), i, double(d->rgba[4 * i]), double(want[i])); }
+                }
+            }
+        }
+        std::string perType;
+        for (int ti = 0; ti < int(Dtype::Count); ++ti) { if (badOf[ti]) { perType += " " + std::string(DtypeName(Dtype(ti))) + "=" + std::to_string(badOf[ti]); } }
+        std::printf("dtypes (%s): %d of %d values wrong%s%s%s\n", r.BackendName().c_str(), bad, checked, perType.c_str(), bad ? " - first: " : "", firstBad.c_str());
+        CHECK(bad == 0);
+    }
+}
+
 /// Hardware ray queries: the SPIR-V for an RtTrace lowered to Op::RayQuery, emitted without a device (CPU CI machines
 /// have no ray tracing). MACRO_GFX_DUMP_SPIRV=dir writes it there, where the CI validate job runs spirv-val on it;
 /// the traced results are checked by TestRayTracing on GPUs that have ray queries.
@@ -3589,6 +3750,7 @@ int main() {
     run("TestKernelLibrary", &TestKernelLibrary);
     run("TestBloom", &TestBloom);
     run("TestRayQuerySpirv", &TestRayQuerySpirv);
+    run("TestDtypes", &TestDtypes);
     run("TestRayTracedShadowSphere", &TestRayTracedShadowSphere);
     run("TestFluid", &TestFluid);
     run("TestCrtSignal", &TestCrtSignal);
