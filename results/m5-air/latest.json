@@ -1,7 +1,7 @@
 {
- "changed": 36,
- "commit": "962590f9d99d5bb6ada0497c9b150e2f2c66142cddee2f2e4cbf09250b3342fd",
- "finished": "2026-12-21T19:38:13+00:00",
+ "changed": 10,
+ "commit": "db9a458d43c3c673c1632035d91d4f223059bd49e8ddf67c94626db28f52445c",
+ "finished": "2026-12-21T20:20:15+00:00",
  "host": {
   "cpu": "Apple M5",
   "cpu_flags": [
@@ -36,7 +36,7 @@
    "failures": [],
    "group": "build",
    "metrics": [],
-   "seconds": 12.2,
+   "seconds": 6.6,
    "tail": [],
    "timed_out": false
   },
@@ -59,127 +59,127 @@
    "group": "usage",
    "metrics": [
     "tas display: desktop",
-    "tas example_stars (macro_host --game stars --seed 7): ok in 8.0 s (845 ticks); cpu 1.26 s, 2.74 mJ/frame, cpu 2.24 J, gpu 0.09 J, ane 0.00 J, combined 2.33 J",
-    "tas gallery_lab3d (lab3d --scene 1 --renderer gfx): ok in 8.2 s (651 ticks); cpu 1.75 s, 3.85 mJ/frame, cpu 2.56 J, gpu 0.86 J, ane 0.00 J, combined 3.42 J",
-    "tas gallery_lab3d (lab3d --scene 2 --renderer gfx): ok in 8.3 s (651 ticks); cpu 2.66 s, 9.78 mJ/frame, cpu 4.40 J, gpu 4.31 J, ane 0.00 J, combined 8.70 J",
-    "tas gallery_lab3d (lab3d --scene 3 --renderer gfx): ok in 2.9 s (651 ticks); cpu 2.22 s, 0.42 mJ/frame, cpu 17.73 J, gpu 0.02 J, ane 0.00 J, combined 17.76 J",
-    "tas gallery_lab3d (lab3d --scene 1 --renderer gl): ok in 8.2 s (651 ticks); cpu 1.71 s, 3.76 mJ/frame, cpu 2.49 J, gpu 0.85 J, ane 0.00 J, combined 3.35 J",
-    "tas gallery_ui (ui_demo --page tests/ui/coverage/layout.html): ok in 2.3 s (91 ticks); cpu 2.20 s, 0.14 mJ/frame, cpu 16.37 J, gpu 0.01 J, ane 0.00 J, combined 16.37 J",
-    "tas gallery_ui (ui_demo --page tests/ui/coverage/text.html): ok in 2.3 s (91 ticks); cpu 2.20 s, 0.29 mJ/frame, cpu 14.84 J, gpu 0.01 J, ane 0.00 J, combined 14.85 J",
-    "tas gallery_ui (ui_demo --page tests/ui/coverage/visual.html): ok in 2.3 s (91 ticks); cpu 2.19 s, 0.43 mJ/frame, cpu 13.52 J, gpu 0.01 J, ane 0.00 J, combined 13.53 J",
-    "tas gallery_ui (ui_demo --page tests/ui/coverage/interaction.html): ok in 2.3 s (91 ticks); cpu 2.19 s, 0.14 mJ/frame, cpu 15.75 J, gpu 0.01 J, ane 0.00 J, combined 15.76 J",
-    "tas gallery_ui (ui_demo ): ok in 2.3 s (91 ticks); cpu 2.19 s, 0.29 mJ/frame, cpu 14.98 J, gpu 0.01 J, ane 0.00 J, combined 14.98 J",
-    "tas gallery_vr (vr_lab --vr-sim --renderer gfx): ok in 5.0 s (391 ticks); cpu 3.34 s, 1.60 mJ/frame, cpu 17.80 J, gpu 2.46 J, ane 0.00 J, combined 20.26 J",
-    "tas gallery_vr (vr_lab --vr-sim --renderer gl): ok in 5.7 s (391 ticks); cpu 2.33 s, 15.41 mJ/frame, cpu 3.38 J, gpu 6.33 J, ane 0.00 J, combined 9.71 J",
-    "tas input_lab (input_lab ): ok in 0.9 s (47 ticks); cpu 0.27 s, 0.93 mJ/frame, cpu 1.16 J, gpu 0.01 J, ane 0.00 J, combined 1.17 J",
-    "tas lab3d_bloom (lab3d --scene 2 --renderer gfx): ok in 4.5 s (158 ticks); cpu 1.19 s, 19.84 mJ/frame, cpu 5.77 J, gpu 2.10 J, ane 0.00 J, combined 7.88 J",
-    "tas model_viewer (model_viewer --renderer gfx): ok in 2.7 s (46 ticks); cpu 0.69 s, 3.63 mJ/frame, cpu 0.60 J, gpu 0.43 J, ane 0.00 J, combined 1.03 J",
-    "tas model_viewer (model_viewer --renderer gl): ok in 2.7 s (45 ticks); cpu 0.71 s, 3.78 mJ/frame, cpu 0.64 J, gpu 0.44 J, ane 0.00 J, combined 1.08 J",
-    "tas model_viewer_folder (model_viewer tests/models/folder --renderer software): ok in 0.6 s (53 ticks); cpu 1.68 s, 170.52 mJ/frame, cpu 10.73 J, gpu 0.01 J, ane 0.00 J, combined 10.74 J",
-    "tas pbr_extensions (model_viewer tests/data/gltf/pbr_extensions.gltf --renderer gfx): ok in 2.6 s (44 ticks); cpu 0.56 s, 2.46 mJ/frame, cpu 0.56 J, gpu 0.13 J, ane 0.00 J, combined 0.70 J",
+    "tas example_stars (macro_host --game stars --seed 7): ok in 7.5 s (845 ticks); cpu 1.32 s, 3.59 mJ/frame, cpu 2.94 J, gpu 0.11 J, ane 0.00 J, combined 3.05 J",
+    "tas gallery_lab3d (lab3d --scene 1 --renderer gfx): ok in 7.9 s (651 ticks); cpu 2.03 s, 5.11 mJ/frame, cpu 3.68 J, gpu 0.87 J, ane 0.00 J, combined 4.54 J",
+    "tas gallery_lab3d (lab3d --scene 2 --renderer gfx): ok in 8.0 s (651 ticks); cpu 2.96 s, 10.18 mJ/frame, cpu 4.45 J, gpu 4.61 J, ane 0.00 J, combined 9.06 J",
+    "tas gallery_lab3d (lab3d --scene 3 --renderer gfx): ok in 2.5 s (651 ticks); cpu 2.18 s, 0.41 mJ/frame, cpu 17.19 J, gpu 0.01 J, ane 0.00 J, combined 17.21 J",
+    "tas gallery_lab3d (lab3d --scene 1 --renderer gl): ok in 7.8 s (651 ticks); cpu 1.98 s, 4.88 mJ/frame, cpu 3.46 J, gpu 0.88 J, ane 0.00 J, combined 4.34 J",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/layout.html): ok in 2.3 s (91 ticks); cpu 2.20 s, 0.15 mJ/frame, cpu 17.05 J, gpu 0.01 J, ane 0.00 J, combined 17.05 J",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/text.html): ok in 2.3 s (91 ticks); cpu 2.18 s, 0.29 mJ/frame, cpu 14.86 J, gpu 0.01 J, ane 0.00 J, combined 14.87 J",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/visual.html): ok in 2.3 s (91 ticks); cpu 2.18 s, 0.43 mJ/frame, cpu 13.50 J, gpu 0.01 J, ane 0.00 J, combined 13.51 J",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/interaction.html): ok in 2.3 s (91 ticks); cpu 2.19 s, 0.14 mJ/frame, cpu 16.18 J, gpu 0.01 J, ane 0.00 J, combined 16.20 J",
+    "tas gallery_ui (ui_demo ): ok in 2.3 s (91 ticks); cpu 2.20 s, 0.30 mJ/frame, cpu 14.94 J, gpu 0.01 J, ane 0.00 J, combined 14.94 J",
+    "tas gallery_vr (vr_lab --vr-sim --renderer gfx): ok in 5.0 s (391 ticks); cpu 3.49 s, 1.64 mJ/frame, cpu 18.17 J, gpu 2.26 J, ane 0.00 J, combined 20.43 J",
+    "tas gallery_vr (vr_lab --vr-sim --renderer gl): ok in 5.7 s (391 ticks); cpu 2.54 s, 15.37 mJ/frame, cpu 3.70 J, gpu 5.98 J, ane 0.00 J, combined 9.69 J",
+    "tas input_lab (input_lab ): ok in 0.6 s (47 ticks); cpu 0.23 s, 1.12 mJ/frame, cpu 1.28 J, gpu 0.01 J, ane 0.00 J, combined 1.29 J",
+    "tas lab3d_bloom (lab3d --scene 2 --renderer gfx): ok in 3.7 s (158 ticks); cpu 1.38 s, 10.47 mJ/frame, cpu 1.98 J, gpu 2.18 J, ane 0.00 J, combined 4.16 J",
+    "tas model_viewer (model_viewer --renderer gfx): ok in 2.7 s (46 ticks); cpu 0.80 s, 6.64 mJ/frame, cpu 1.41 J, gpu 0.49 J, ane 0.00 J, combined 1.89 J",
+    "tas model_viewer (model_viewer --renderer gl): ok in 2.7 s (45 ticks); cpu 0.82 s, 5.49 mJ/frame, cpu 1.12 J, gpu 0.44 J, ane 0.00 J, combined 1.56 J",
+    "tas model_viewer_folder (model_viewer tests/models/folder --renderer software): ok in 0.6 s (53 ticks); cpu 1.69 s, 171.95 mJ/frame, cpu 10.82 J, gpu 0.01 J, ane 0.00 J, combined 10.83 J",
+    "tas pbr_extensions (model_viewer tests/data/gltf/pbr_extensions.gltf --renderer gfx): ok in 2.6 s (44 ticks); cpu 0.64 s, 3.52 mJ/frame, cpu 0.85 J, gpu 0.14 J, ane 0.00 J, combined 1.00 J",
     "tas ui_clipboard (ui_demo --page tests/ui/click.html): ok in 0.4 s (43 ticks); cpu 0.22 s",
     "tas ui_demo (ui_demo ): ok in 0.3 s (24 ticks); cpu 0.24 s",
-    "tas ui_focus (ui_demo --page tests/ui/click.html): ok in 2.3 s (89 ticks); cpu 0.28 s, 0.81 mJ/frame, cpu 0.35 J, gpu 0.01 J, ane 0.00 J, combined 0.36 J",
-    "tas ui_mouse (ui_demo --page tests/ui/click.html): ok in 0.4 s (26 ticks); cpu 0.26 s",
-    "tas ui_nav_focus (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.4 s (59 ticks); cpu 0.24 s",
-    "tas ui_settings (ui_demo ): ok in 0.4 s (39 ticks); cpu 0.23 s",
+    "tas ui_focus (ui_demo --page tests/ui/click.html): ok in 2.3 s (89 ticks); cpu 0.28 s, 2.35 mJ/frame, cpu 1.03 J, gpu 0.01 J, ane 0.00 J, combined 1.04 J",
+    "tas ui_mouse (ui_demo --page tests/ui/click.html): ok in 0.4 s (26 ticks); cpu 0.25 s",
+    "tas ui_nav_focus (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.4 s (59 ticks); cpu 0.23 s",
+    "tas ui_settings (ui_demo ): ok in 0.4 s (39 ticks); cpu 0.24 s",
     "tas ui_text (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.4 s (61 ticks); cpu 0.20 s",
-    "tas ui_text_dblclick (ui_demo --page tests/ui/click.html): ok in 0.3 s (47 ticks); cpu 0.19 s",
-    "tas ui_text_escape_tab (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.3 s (57 ticks); cpu 0.23 s",
-    "tas ui_text_home_end (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.3 s (34 ticks); cpu 0.20 s",
-    "tas ui_text_maxlength (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.4 s (42 ticks); cpu 0.19 s",
+    "tas ui_text_dblclick (ui_demo --page tests/ui/click.html): ok in 0.3 s (47 ticks); cpu 0.21 s",
+    "tas ui_text_escape_tab (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.3 s (57 ticks); cpu 0.24 s",
+    "tas ui_text_home_end (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.3 s (34 ticks); cpu 0.19 s",
+    "tas ui_text_maxlength (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.4 s (42 ticks); cpu 0.20 s",
     "tas ui_text_select (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.4 s (102 ticks); cpu 0.20 s",
     "tas ui_text_textarea (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.4 s (60 ticks); cpu 0.21 s",
-    "tas ui_text_undo (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.4 s (37 ticks); cpu 0.19 s",
+    "tas ui_text_undo (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.4 s (37 ticks); cpu 0.20 s",
     "tas ui_text_words (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.4 s (46 ticks); cpu 0.20 s"
    ],
    "runs": {
     "example_stars (macro_host --game stars --seed 7)": {
-     "child_sys_s": 0.57,
-     "child_user_s": 0.69,
+     "child_sys_s": 0.59,
+     "child_user_s": 0.73,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 2.329,
-      "cpu": 2.236,
-      "gpu": 0.094
+      "combined": 3.048,
+      "cpu": 2.939,
+      "gpu": 0.109
      },
-     "energy_total_j": 2.329,
+     "energy_total_j": 3.048,
      "frame_ms": {
-      "avg_ms": 8.3659,
-      "cpu_avg_ms": 0.4763,
-      "max_ms": 20.5655,
-      "p50_ms": 8.3256,
-      "p999_ms": 20.5655,
-      "p99_ms": 14.837
+      "avg_ms": 8.3581,
+      "cpu_avg_ms": 0.5882,
+      "max_ms": 19.7854,
+      "p50_ms": 8.4183,
+      "p999_ms": 19.7854,
+      "p99_ms": 15.173
      },
-     "frames": 851,
-     "j_per_frame": 0.002737,
+     "frames": 850,
+     "j_per_frame": 0.003586,
      "top_systems_ms": [
       {
-       "avg": 98.6091,
-       "max": 98.8125,
+       "avg": 98.6448,
+       "max": 98.8906,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 24.7016,
+       "avg": 24.7,
        "max": 26.0,
        "name": "draws from Stars.Draw"
       },
       {
-       "avg": 24.7016,
+       "avg": 24.7,
        "max": 26.0,
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 8.1503,
-       "max": 14.7303,
+       "avg": 8.1111,
+       "max": 14.7747,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.103,
-       "max": 14.6936,
+       "avg": 8.0478,
+       "max": 14.703,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 6.9535,
-       "max": 9.4522,
+       "avg": 7.224,
+       "max": 9.5227,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 6.5992,
-       "max": 9.1513,
+       "avg": 6.7643,
+       "max": 9.1602,
        "name": "gfx: next drawable (VSync)"
       },
       {
-       "avg": 4.7016,
+       "avg": 4.7,
        "max": 6.0,
        "name": "world: entities"
       }
      ],
-     "wall_s": 7.963
+     "wall_s": 7.494
     },
     "gallery_lab3d (lab3d --scene 1 --renderer gfx)": {
-     "child_sys_s": 0.6,
-     "child_user_s": 1.15,
+     "child_sys_s": 0.69,
+     "child_user_s": 1.34,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 3.425,
-      "cpu": 2.565,
-      "gpu": 0.86
+      "combined": 4.545,
+      "cpu": 3.677,
+      "gpu": 0.869
      },
-     "energy_total_j": 3.425,
+     "energy_total_j": 4.545,
      "frame_ms": {
-      "avg_ms": 8.3469,
-      "cpu_avg_ms": 0.9228,
-      "max_ms": 15.9455,
-      "p50_ms": 8.5566,
-      "p999_ms": 15.9455,
-      "p99_ms": 14.6879
+      "avg_ms": 8.3518,
+      "cpu_avg_ms": 1.1488,
+      "max_ms": 16.7181,
+      "p50_ms": 8.2114,
+      "p999_ms": 16.7181,
+      "p99_ms": 15.309
      },
      "frames": 890,
-     "j_per_frame": 0.003848,
+     "j_per_frame": 0.005107,
      "top_systems_ms": [
       {
        "avg": 200.0,
@@ -192,28 +192,28 @@
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 116.1921,
-       "max": 117.5312,
+       "avg": 115.4567,
+       "max": 116.9062,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 8.2225,
-       "max": 9.3737,
+       "avg": 8.2099,
+       "max": 9.5428,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.1309,
-       "max": 9.3487,
+       "avg": 8.0879,
+       "max": 9.5324,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0239,
-       "max": 9.3175,
+       "avg": 7.9535,
+       "max": 9.508,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 7.4212,
-       "max": 9.0887,
+       "avg": 7.1988,
+       "max": 9.1703,
        "name": "gfx: next drawable (VSync)"
       },
       {
@@ -222,29 +222,29 @@
        "name": "assets: loaded"
       }
      ],
-     "wall_s": 8.21
+     "wall_s": 7.89
     },
     "gallery_lab3d (lab3d --scene 1 --renderer gl)": {
-     "child_sys_s": 0.59,
-     "child_user_s": 1.12,
+     "child_sys_s": 0.68,
+     "child_user_s": 1.3,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 3.348,
-      "cpu": 2.493,
-      "gpu": 0.854
+      "combined": 4.336,
+      "cpu": 3.456,
+      "gpu": 0.88
      },
-     "energy_total_j": 3.348,
+     "energy_total_j": 4.336,
      "frame_ms": {
-      "avg_ms": 8.3456,
-      "cpu_avg_ms": 0.9122,
-      "max_ms": 16.2897,
-      "p50_ms": 8.5362,
-      "p999_ms": 16.2897,
-      "p99_ms": 13.567
+      "avg_ms": 8.3535,
+      "cpu_avg_ms": 1.1249,
+      "max_ms": 16.97,
+      "p50_ms": 8.202,
+      "p999_ms": 16.97,
+      "p99_ms": 15.6968
      },
-     "frames": 890,
-     "j_per_frame": 0.003762,
+     "frames": 889,
+     "j_per_frame": 0.004877,
      "top_systems_ms": [
       {
        "avg": 200.0,
@@ -257,28 +257,28 @@
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 116.0267,
-       "max": 117.3906,
+       "avg": 115.3026,
+       "max": 116.7188,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 8.2293,
-       "max": 9.3968,
+       "avg": 8.2085,
+       "max": 9.3354,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.1394,
-       "max": 9.3611,
+       "avg": 8.0908,
+       "max": 9.1624,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0332,
-       "max": 9.3265,
+       "avg": 7.9609,
+       "max": 8.9999,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 7.4305,
-       "max": 9.0783,
+       "avg": 7.2245,
+       "max": 8.0363,
        "name": "gfx: next drawable (VSync)"
       },
       {
@@ -287,29 +287,29 @@
        "name": "assets: loaded"
       }
      ],
-     "wall_s": 8.168
+     "wall_s": 7.836
     },
     "gallery_lab3d (lab3d --scene 2 --renderer gfx)": {
-     "child_sys_s": 0.74,
-     "child_user_s": 1.92,
+     "child_sys_s": 0.83,
+     "child_user_s": 2.13,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 8.702,
-      "cpu": 4.396,
-      "gpu": 4.311
+      "combined": 9.056,
+      "cpu": 4.45,
+      "gpu": 4.607
      },
-     "energy_total_j": 8.702,
+     "energy_total_j": 9.056,
      "frame_ms": {
-      "avg_ms": 8.4913,
-      "cpu_avg_ms": 1.6884,
-      "max_ms": 138.4542,
-      "p50_ms": 8.3052,
-      "p999_ms": 138.4542,
-      "p99_ms": 13.87
+      "avg_ms": 8.49,
+      "cpu_avg_ms": 1.9594,
+      "max_ms": 125.5809,
+      "p50_ms": 8.3904,
+      "p999_ms": 125.5809,
+      "p99_ms": 14.8785
      },
      "frames": 890,
-     "j_per_frame": 0.009778,
+     "j_per_frame": 0.010175,
      "top_systems_ms": [
       {
        "avg": 216.9036,
@@ -322,59 +322,59 @@
        "name": "draws from Lab3D.Draw"
       },
       {
-       "avg": 167.4361,
-       "max": 200.1875,
+       "avg": 167.4038,
+       "max": 200.3594,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 8.2521,
-       "max": 135.9624,
-       "name": "phase: update + late update + render"
-      },
-      {
-       "avg": 8.1961,
-       "max": 136.1729,
+       "avg": 8.2542,
+       "max": 125.5673,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.0416,
-       "max": 128.1275,
+       "avg": 8.1939,
+       "max": 125.476,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 7.9523,
+       "max": 119.4628,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 6.6279,
-       "max": 8.0457,
+       "avg": 6.4457,
+       "max": 8.0425,
        "name": "gfx: next drawable (VSync)"
       },
       {
-       "avg": 5.7515,
-       "max": 10.1308,
+       "avg": 5.0414,
+       "max": 10.1535,
        "name": "gpu: whole frame (command buffer)"
       }
      ],
-     "wall_s": 8.311
+     "wall_s": 7.996
     },
     "gallery_lab3d (lab3d --scene 3 --renderer gfx)": {
      "child_sys_s": 0.13,
-     "child_user_s": 2.09,
+     "child_user_s": 2.05,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 17.756,
-      "cpu": 17.735,
-      "gpu": 0.02
+      "combined": 17.207,
+      "cpu": 17.193,
+      "gpu": 0.013
      },
-     "energy_total_j": 17.756,
+     "energy_total_j": 17.207,
      "frame_ms": {
-      "avg_ms": 0.0482,
-      "cpu_avg_ms": 0.0481,
-      "max_ms": 1.3286,
-      "p50_ms": 0.0433,
-      "p999_ms": 1.3039,
-      "p99_ms": 0.0814
+      "avg_ms": 0.0634,
+      "cpu_avg_ms": 0.0633,
+      "max_ms": 16.0059,
+      "p50_ms": 0.0437,
+      "p999_ms": 1.394,
+      "p99_ms": 0.0787
      },
-     "frames": 42234,
-     "j_per_frame": 0.00042,
+     "frames": 41504,
+     "j_per_frame": 0.000415,
      "top_systems_ms": [
       {
        "avg": 142.0,
@@ -387,13 +387,13 @@
        "name": "draws from Lab3D.Draw"
       },
       {
-       "avg": 116.9219,
-       "max": 116.9219,
+       "avg": 116.1016,
+       "max": 116.1094,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 6.6693,
-       "max": 6.6693,
+       "avg": 6.4605,
+       "max": 6.4605,
        "name": "CPU power (W)"
       },
       {
@@ -417,48 +417,48 @@
        "name": "fixed steps per frame"
       }
      ],
-     "wall_s": 2.867
+     "wall_s": 2.509
     },
     "gallery_ui (ui_demo )": {
      "child_sys_s": 0.1,
-     "child_user_s": 2.09,
+     "child_user_s": 2.1,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 14.984,
-      "cpu": 14.976,
+      "combined": 14.942,
+      "cpu": 14.935,
       "gpu": 0.007
      },
-     "energy_total_j": 14.984,
+     "energy_total_j": 14.942,
      "frame_ms": {
-      "avg_ms": 0.039,
-      "cpu_avg_ms": 0.0389,
-      "max_ms": 0.0611,
-      "p50_ms": 0.0389,
-      "p999_ms": 0.0594,
-      "p99_ms": 0.0431
+      "avg_ms": 0.0397,
+      "cpu_avg_ms": 0.0396,
+      "max_ms": 0.0616,
+      "p50_ms": 0.0392,
+      "p999_ms": 0.0586,
+      "p99_ms": 0.0479
      },
-     "frames": 51232,
-     "j_per_frame": 0.000292,
+     "frames": 50381,
+     "j_per_frame": 0.000297,
      "top_systems_ms": [
-      {
-       "avg": 175.0,
-       "max": 175.0,
-       "name": "render: instances (sprites, shapes, text quads)"
-      },
       {
        "avg": 175.0,
        "max": 175.0,
        "name": "draws from UI.Draw"
       },
       {
-       "avg": 108.4688,
-       "max": 108.4688,
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 108.1562,
+       "max": 108.1562,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 6.9806,
-       "max": 6.9806,
+       "avg": 6.9585,
+       "max": 6.9585,
        "name": "CPU power (W)"
       },
       {
@@ -477,38 +477,38 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.038,
-       "max": 0.06,
+       "avg": 0.0387,
+       "max": 0.0606,
        "name": "latency: input -> present (ms)"
       }
      ],
-     "wall_s": 2.278
+     "wall_s": 2.279
     },
     "gallery_ui (ui_demo --page tests/ui/coverage/interaction.html)": {
-     "child_sys_s": 0.15,
-     "child_user_s": 2.04,
+     "child_sys_s": 0.14,
+     "child_user_s": 2.05,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 15.757,
-      "cpu": 15.746,
-      "gpu": 0.011
+      "combined": 16.197,
+      "cpu": 16.183,
+      "gpu": 0.013
      },
-     "energy_total_j": 15.757,
+     "energy_total_j": 16.197,
      "frame_ms": {
-      "avg_ms": 0.0171,
-      "cpu_avg_ms": 0.017,
-      "max_ms": 0.0344,
-      "p50_ms": 0.017,
-      "p999_ms": 0.0324,
-      "p99_ms": 0.0209
+      "avg_ms": 0.0172,
+      "cpu_avg_ms": 0.0171,
+      "max_ms": 0.029,
+      "p50_ms": 0.0171,
+      "p999_ms": 0.0223,
+      "p99_ms": 0.0195
      },
-     "frames": 116304,
-     "j_per_frame": 0.000135,
+     "frames": 116460,
+     "j_per_frame": 0.000139,
      "top_systems_ms": [
       {
-       "avg": 108.3438,
-       "max": 108.3438,
+       "avg": 108.0469,
+       "max": 108.0469,
        "name": "memory: process (MB)"
       },
       {
@@ -522,8 +522,8 @@
        "name": "draws from UI.Draw"
       },
       {
-       "avg": 7.316,
-       "max": 7.316,
+       "avg": 7.4643,
+       "max": 7.4643,
        "name": "CPU power (W)"
       },
       {
@@ -542,118 +542,118 @@
        "name": "fixed steps per frame"
       },
       {
-       "avg": 0.0161,
-       "max": 0.033,
+       "avg": 0.0163,
+       "max": 0.0275,
        "name": "latency: input -> present (ms)"
       }
      ],
-     "wall_s": 2.277
+     "wall_s": 2.283
     },
     "gallery_ui (ui_demo --page tests/ui/coverage/layout.html)": {
-     "child_sys_s": 0.16,
-     "child_user_s": 2.04,
+     "child_sys_s": 0.15,
+     "child_user_s": 2.05,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 16.372,
-      "cpu": 16.366,
-      "gpu": 0.006
+      "combined": 17.054,
+      "cpu": 17.045,
+      "gpu": 0.009
      },
-     "energy_total_j": 16.372,
+     "energy_total_j": 17.054,
      "frame_ms": {
-      "avg_ms": 0.0166,
-      "cpu_avg_ms": 0.0165,
-      "max_ms": 0.0367,
-      "p50_ms": 0.0165,
-      "p999_ms": 0.0317,
-      "p99_ms": 0.0203
+      "avg_ms": 0.0173,
+      "cpu_avg_ms": 0.0172,
+      "max_ms": 0.0382,
+      "p50_ms": 0.0172,
+      "p999_ms": 0.0325,
+      "p99_ms": 0.0199
      },
-     "frames": 119032,
-     "j_per_frame": 0.000138,
+     "frames": 116580,
+     "j_per_frame": 0.000146,
      "top_systems_ms": [
+      {
+       "avg": 108.1562,
+       "max": 108.1562,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 7.7727,
+       "max": 7.7727,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 7.0,
+       "max": 7.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 7.0,
+       "max": 7.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0163,
+       "max": 0.037,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 2.303
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/text.html)": {
+     "child_sys_s": 0.09,
+     "child_user_s": 2.09,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 14.872,
+      "cpu": 14.862,
+      "gpu": 0.01
+     },
+     "energy_total_j": 14.872,
+     "frame_ms": {
+      "avg_ms": 0.0394,
+      "cpu_avg_ms": 0.0393,
+      "max_ms": 0.0575,
+      "p50_ms": 0.0393,
+      "p999_ms": 0.0546,
+      "p99_ms": 0.0438
+     },
+     "frames": 50509,
+     "j_per_frame": 0.000294,
+     "top_systems_ms": [
+      {
+       "avg": 279.0,
+       "max": 279.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 279.0,
+       "max": 279.0,
+       "name": "draws from UI.Draw"
+      },
       {
        "avg": 108.2188,
        "max": 108.2188,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 7.5367,
-       "max": 7.5367,
-       "name": "CPU power (W)"
-      },
-      {
-       "avg": 7.0,
-       "max": 7.0,
-       "name": "render: instances (sprites, shapes, text quads)"
-      },
-      {
-       "avg": 7.0,
-       "max": 7.0,
-       "name": "draws from UI.Draw"
-      },
-      {
-       "avg": 2.0,
-       "max": 2.0,
-       "name": "render: draw calls"
-      },
-      {
-       "avg": 1.0,
-       "max": 1.0,
-       "name": "assets: loaded"
-      },
-      {
-       "avg": 1.0,
-       "max": 1.0,
-       "name": "fixed steps per frame"
-      },
-      {
-       "avg": 0.0156,
-       "max": 0.0353,
-       "name": "latency: input -> present (ms)"
-      }
-     ],
-     "wall_s": 2.308
-    },
-    "gallery_ui (ui_demo --page tests/ui/coverage/text.html)": {
-     "child_sys_s": 0.11,
-     "child_user_s": 2.09,
-     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
-     "energy_j": {
-      "ane": 0.0,
-      "combined": 14.846,
-      "cpu": 14.836,
-      "gpu": 0.01
-     },
-     "energy_total_j": 14.846,
-     "frame_ms": {
-      "avg_ms": 0.0391,
-      "cpu_avg_ms": 0.039,
-      "max_ms": 0.0633,
-      "p50_ms": 0.039,
-      "p999_ms": 0.0607,
-      "p99_ms": 0.0463
-     },
-     "frames": 50969,
-     "j_per_frame": 0.000291,
-     "top_systems_ms": [
-      {
-       "avg": 279.0,
-       "max": 279.0,
-       "name": "render: instances (sprites, shapes, text quads)"
-      },
-      {
-       "avg": 279.0,
-       "max": 279.0,
-       "name": "draws from UI.Draw"
-      },
-      {
-       "avg": 108.5469,
-       "max": 108.5469,
-       "name": "memory: process (MB)"
-      },
-      {
-       "avg": 6.9174,
-       "max": 6.9174,
+       "avg": 6.9507,
+       "max": 6.9507,
        "name": "CPU power (W)"
       },
       {
@@ -672,33 +672,33 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.0381,
-       "max": 0.0622,
+       "avg": 0.0384,
+       "max": 0.056,
        "name": "latency: input -> present (ms)"
       }
      ],
-     "wall_s": 2.282
+     "wall_s": 2.278
     },
     "gallery_ui (ui_demo --page tests/ui/coverage/visual.html)": {
      "child_sys_s": 0.08,
-     "child_user_s": 2.11,
+     "child_user_s": 2.1,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 13.53,
-      "cpu": 13.523,
-      "gpu": 0.007
+      "combined": 13.511,
+      "cpu": 13.501,
+      "gpu": 0.01
      },
-     "energy_total_j": 13.53,
+     "energy_total_j": 13.511,
      "frame_ms": {
       "avg_ms": 0.0654,
-      "cpu_avg_ms": 0.0652,
-      "max_ms": 1.6668,
-      "p50_ms": 0.0637,
-      "p999_ms": 0.085,
-      "p99_ms": 0.0721
+      "cpu_avg_ms": 0.0653,
+      "max_ms": 1.6588,
+      "p50_ms": 0.064,
+      "p999_ms": 0.0828,
+      "p99_ms": 0.0681
      },
-     "frames": 31197,
+     "frames": 31120,
      "j_per_frame": 0.000434,
      "top_systems_ms": [
       {
@@ -707,8 +707,8 @@
        "name": "render: mesh vertices"
       },
       {
-       "avg": 108.4844,
-       "max": 108.4844,
+       "avg": 108.3438,
+       "max": 108.3438,
        "name": "memory: process (MB)"
       },
       {
@@ -727,8 +727,8 @@
        "name": "render: draw calls"
       },
       {
-       "avg": 6.3005,
-       "max": 6.4008,
+       "avg": 6.1988,
+       "max": 6.3313,
        "name": "CPU power (W)"
       },
       {
@@ -742,43 +742,43 @@
        "name": "fixed steps per frame"
       }
      ],
-     "wall_s": 2.272
+     "wall_s": 2.279
     },
     "gallery_vr (vr_lab --vr-sim --renderer gfx)": {
-     "child_sys_s": 0.29,
-     "child_user_s": 3.05,
+     "child_sys_s": 0.31,
+     "child_user_s": 3.18,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 20.258,
-      "cpu": 17.8,
-      "gpu": 2.46
+      "combined": 20.43,
+      "cpu": 18.167,
+      "gpu": 2.264
      },
-     "energy_total_j": 20.258,
+     "energy_total_j": 20.43,
      "frame_ms": {
-      "avg_ms": 0.1609,
-      "cpu_avg_ms": 0.1605,
-      "max_ms": 0.2466,
-      "p50_ms": 0.1601,
-      "p999_ms": 0.246,
-      "p99_ms": 0.1808
+      "avg_ms": 0.1645,
+      "cpu_avg_ms": 0.1641,
+      "max_ms": 0.2455,
+      "p50_ms": 0.164,
+      "p999_ms": 0.1857,
+      "p99_ms": 0.183
      },
-     "frames": 12651,
-     "j_per_frame": 0.001601,
+     "frames": 12499,
+     "j_per_frame": 0.001635,
      "top_systems_ms": [
-      {
-       "avg": 477.0,
-       "max": 477.0,
-       "name": "draws from VrLab.Frame"
-      },
       {
        "avg": 477.0,
        "max": 477.0,
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 368.3438,
-       "max": 368.3438,
+       "avg": 477.0,
+       "max": 477.0,
+       "name": "draws from VrLab.Frame"
+      },
+      {
+       "avg": 368.6562,
+       "max": 368.6562,
        "name": "memory: process (MB)"
       },
       {
@@ -787,8 +787,8 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 5.6868,
-       "max": 5.6868,
+       "avg": 6.3837,
+       "max": 6.3837,
        "name": "CPU power (W)"
       },
       {
@@ -802,34 +802,34 @@
        "name": "fixed steps per frame"
       },
       {
-       "avg": 0.1594,
-       "max": 0.2453,
+       "avg": 0.1628,
+       "max": 0.2439,
        "name": "latency: input -> present (ms)"
       }
      ],
-     "wall_s": 4.987
+     "wall_s": 4.997
     },
     "gallery_vr (vr_lab --vr-sim --renderer gl)": {
-     "child_sys_s": 0.51,
-     "child_user_s": 1.82,
+     "child_sys_s": 0.54,
+     "child_user_s": 2.0,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 9.709,
-      "cpu": 3.375,
-      "gpu": 6.333
+      "combined": 9.685,
+      "cpu": 3.704,
+      "gpu": 5.98
      },
-     "energy_total_j": 9.709,
+     "energy_total_j": 9.685,
      "frame_ms": {
-      "avg_ms": 8.3485,
-      "cpu_avg_ms": 2.1693,
-      "max_ms": 15.8502,
-      "p50_ms": 8.3423,
-      "p999_ms": 15.8502,
-      "p99_ms": 13.1496
+      "avg_ms": 8.3518,
+      "cpu_avg_ms": 2.4735,
+      "max_ms": 16.0039,
+      "p50_ms": 8.3792,
+      "p999_ms": 16.0039,
+      "p99_ms": 14.2503
      },
      "frames": 630,
-     "j_per_frame": 0.015411,
+     "j_per_frame": 0.015373,
      "top_systems_ms": [
       {
        "avg": 524.0,
@@ -842,8 +842,8 @@
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 365.2894,
-       "max": 366.8281,
+       "avg": 365.7351,
+       "max": 367.3281,
        "name": "memory: process (MB)"
       },
       {
@@ -852,49 +852,49 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 8.1577,
-       "max": 9.6082,
+       "avg": 8.2066,
+       "max": 9.4811,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.072,
-       "max": 12.3328,
+       "avg": 8.0395,
+       "max": 9.3615,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 7.5259,
-       "max": 11.6483,
+       "avg": 7.4563,
+       "max": 8.7616,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 6.2008,
-       "max": 9.6467,
+       "avg": 6.6921,
+       "max": 8.6908,
        "name": "gpu: whole frame (command buffer)"
       }
      ],
-     "wall_s": 5.72
+     "wall_s": 5.718
     },
     "input_lab (input_lab )": {
-     "child_sys_s": 0.09,
-     "child_user_s": 0.18,
+     "child_sys_s": 0.07,
+     "child_user_s": 0.16,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 1.166,
-      "cpu": 1.155,
-      "gpu": 0.011
+      "combined": 1.295,
+      "cpu": 1.281,
+      "gpu": 0.013
      },
-     "energy_total_j": 1.166,
+     "energy_total_j": 1.295,
      "frame_ms": {
-      "avg_ms": 0.0405,
-      "cpu_avg_ms": 0.0404,
-      "max_ms": 1.9725,
-      "p50_ms": 0.0355,
-      "p999_ms": 1.398,
-      "p99_ms": 0.046
+      "avg_ms": 0.044,
+      "cpu_avg_ms": 0.0439,
+      "max_ms": 2.0163,
+      "p50_ms": 0.0384,
+      "p999_ms": 1.331,
+      "p99_ms": 0.0551
      },
-     "frames": 1247,
-     "j_per_frame": 0.000935,
+     "frames": 1161,
+     "j_per_frame": 0.001115,
      "top_systems_ms": [
       {
        "avg": 285.0,
@@ -907,8 +907,8 @@
        "name": "draws from InputLab.Draw"
       },
       {
-       "avg": 98.3161,
-       "max": 98.4688,
+       "avg": 98.1506,
+       "max": 98.3438,
        "name": "memory: process (MB)"
       },
       {
@@ -922,44 +922,44 @@
        "name": "fixed steps per frame"
       },
       {
-       "avg": 0.0391,
-       "max": 1.9705,
+       "avg": 0.0425,
+       "max": 2.014,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.0319,
-       "max": 1.9612,
+       "avg": 0.0346,
+       "max": 2.0043,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 0.0217,
-       "max": 0.0416,
+       "avg": 0.0239,
+       "max": 0.0831,
        "name": "system: Render.Submit"
       }
      ],
-     "wall_s": 0.91
+     "wall_s": 0.557
     },
     "lab3d_bloom (lab3d --scene 2 --renderer gfx)": {
-     "child_sys_s": 0.37,
-     "child_user_s": 0.82,
+     "child_sys_s": 0.44,
+     "child_user_s": 0.94,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 7.875,
-      "cpu": 5.772,
-      "gpu": 2.104
+      "combined": 4.156,
+      "cpu": 1.982,
+      "gpu": 2.177
      },
-     "energy_total_j": 7.875,
+     "energy_total_j": 4.156,
      "frame_ms": {
-      "avg_ms": 9.6332,
-      "cpu_avg_ms": 2.7867,
-      "max_ms": 441.333,
-      "p50_ms": 8.3441,
-      "p999_ms": 441.333,
-      "p99_ms": 14.8813
+      "avg_ms": 8.3745,
+      "cpu_avg_ms": 1.8305,
+      "max_ms": 15.8499,
+      "p50_ms": 8.3969,
+      "p999_ms": 15.8499,
+      "p99_ms": 13.9584
      },
      "frames": 397,
-     "j_per_frame": 0.019836,
+     "j_per_frame": 0.010469,
      "top_systems_ms": [
       {
        "avg": 217.0,
@@ -972,134 +972,129 @@
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 121.4534,
-       "max": 123.8281,
+       "avg": 121.1281,
+       "max": 123.5938,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 9.4195,
-       "max": 441.1179,
-       "name": "latency: input -> present (ms)"
-      },
-      {
-       "avg": 9.3698,
-       "max": 441.032,
+       "avg": 8.0661,
+       "max": 13.5154,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 9.1517,
-       "max": 440.8127,
+       "avg": 8.0574,
+       "max": 12.591,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 7.8105,
+       "max": 13.2487,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 6.7666,
-       "max": 9.0407,
+       "avg": 6.3728,
+       "max": 8.0375,
        "name": "gfx: next drawable (VSync)"
       },
       {
-       "avg": 5.1334,
-       "max": 8.5256,
+       "avg": 5.3024,
+       "max": 7.5974,
        "name": "gpu: whole frame (command buffer)"
       }
      ],
-     "wall_s": 4.498
+     "wall_s": 3.741
     },
     "model_viewer (model_viewer --renderer gfx)": {
-     "child_sys_s": 0.24,
-     "child_user_s": 0.45,
+     "child_sys_s": 0.27,
+     "child_user_s": 0.53,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 1.034,
-      "cpu": 0.602,
-      "gpu": 0.432
+      "combined": 1.893,
+      "cpu": 1.408,
+      "gpu": 0.486
      },
-     "energy_total_j": 1.034,
+     "energy_total_j": 1.893,
      "frame_ms": {
-      "avg_ms": 8.332,
-      "cpu_avg_ms": 0.9811,
-      "max_ms": 15.2142,
-      "p50_ms": 8.5768,
-      "p999_ms": 15.2142,
-      "p99_ms": 12.7434
+      "avg_ms": 8.3193,
+      "cpu_avg_ms": 1.2671,
+      "max_ms": 15.4879,
+      "p50_ms": 8.1959,
+      "p999_ms": 15.4879,
+      "p99_ms": 13.9096
      },
      "frames": 285,
-     "j_per_frame": 0.003628,
+     "j_per_frame": 0.006642,
      "top_systems_ms": [
       {
-       "avg": 119.2856,
-       "max": 119.4219,
-       "name": "memory: process (MB)"
-      },
-      {
-       "avg": 93.0,
-       "max": 93.0,
-       "name": "draws from Viewer.Draw"
-      },
-      {
-       "avg": 93.0,
-       "max": 93.0,
-       "name": "render: instances (sprites, shapes, text quads)"
-      },
-      {
-       "avg": 8.2218,
-       "max": 9.113,
-       "name": "latency: input -> present (ms)"
-      },
-      {
-       "avg": 8.1144,
-       "max": 9.0175,
-       "name": "phase: update + late update + render"
-      },
-      {
-       "avg": 8.0504,
-       "max": 8.953,
-       "name": "system: Render.Submit"
-      },
-      {
-       "avg": 7.3473,
-       "max": 8.0173,
-       "name": "gfx: next drawable (VSync)"
-      },
-      {
-       "avg": 2.3011,
-       "max": 2.5974,
-       "name": "gpu: whole frame (command buffer)"
-      }
-     ],
-     "wall_s": 2.688
-    },
-    "model_viewer (model_viewer --renderer gl)": {
-     "child_sys_s": 0.25,
-     "child_user_s": 0.46,
-     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
-     "energy_j": {
-      "ane": 0.0,
-      "combined": 1.076,
-      "cpu": 0.638,
-      "gpu": 0.437
-     },
-     "energy_total_j": 1.076,
-     "frame_ms": {
-      "avg_ms": 8.3059,
-      "cpu_avg_ms": 1.0144,
-      "max_ms": 15.7905,
-      "p50_ms": 8.0705,
-      "p999_ms": 15.7905,
-      "p99_ms": 12.9319
-     },
-     "frames": 285,
-     "j_per_frame": 0.003775,
-     "top_systems_ms": [
-      {
-       "avg": 119.2703,
+       "avg": 119.2658,
        "max": 119.4062,
        "name": "memory: process (MB)"
       },
       {
        "avg": 93.0,
        "max": 93.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 93.0,
+       "max": 93.0,
        "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 8.1959,
+       "max": 9.3424,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 8.05,
+       "max": 9.1911,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 7.9465,
+       "max": 9.0888,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 7.0468,
+       "max": 8.0551,
+       "name": "gfx: next drawable (VSync)"
+      },
+      {
+       "avg": 2.3707,
+       "max": 3.5063,
+       "name": "gpu: whole frame (command buffer)"
+      }
+     ],
+     "wall_s": 2.681
+    },
+    "model_viewer (model_viewer --renderer gl)": {
+     "child_sys_s": 0.29,
+     "child_user_s": 0.53,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 1.56,
+      "cpu": 1.124,
+      "gpu": 0.436
+     },
+     "energy_total_j": 1.56,
+     "frame_ms": {
+      "avg_ms": 8.314,
+      "cpu_avg_ms": 1.2783,
+      "max_ms": 15.9243,
+      "p50_ms": 8.1658,
+      "p999_ms": 15.9243,
+      "p99_ms": 12.2054
+     },
+     "frames": 284,
+     "j_per_frame": 0.005493,
+     "top_systems_ms": [
+      {
+       "avg": 118.8997,
+       "max": 119.0469,
+       "name": "memory: process (MB)"
       },
       {
        "avg": 93.0,
@@ -1107,58 +1102,63 @@
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 8.2019,
-       "max": 9.1373,
+       "avg": 93.0,
+       "max": 93.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 8.1892,
+       "max": 9.4054,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.0861,
-       "max": 8.9693,
+       "avg": 8.0372,
+       "max": 9.1892,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0154,
-       "max": 8.878,
+       "avg": 7.9311,
+       "max": 9.058,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 7.288,
-       "max": 8.0262,
+       "avg": 7.0302,
+       "max": 8.033,
        "name": "gfx: next drawable (VSync)"
       },
       {
-       "avg": 2.2873,
-       "max": 3.0563,
+       "avg": 2.3299,
+       "max": 2.5539,
        "name": "gpu: whole frame (command buffer)"
       }
      ],
-     "wall_s": 2.677
+     "wall_s": 2.669
     },
     "model_viewer_folder (model_viewer tests/models/folder --renderer software)": {
-     "child_sys_s": 0.11,
+     "child_sys_s": 0.12,
      "child_user_s": 1.57,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 10.743,
-      "cpu": 10.732,
-      "gpu": 0.011
+      "combined": 10.833,
+      "cpu": 10.819,
+      "gpu": 0.014
      },
-     "energy_total_j": 10.743,
+     "energy_total_j": 10.833,
      "frame_ms": {
-      "avg_ms": 6.4459,
-      "cpu_avg_ms": 6.4451,
-      "max_ms": 84.4991,
-      "p50_ms": 4.8947,
-      "p999_ms": 84.4991,
-      "p99_ms": 84.4991
+      "avg_ms": 6.4225,
+      "cpu_avg_ms": 6.4217,
+      "max_ms": 82.4555,
+      "p50_ms": 4.9209,
+      "p999_ms": 82.4555,
+      "p99_ms": 82.4555
      },
      "frames": 63,
-     "j_per_frame": 0.170524,
+     "j_per_frame": 0.171952,
      "top_systems_ms": [
       {
-       "avg": 209.4561,
-       "max": 316.8906,
+       "avg": 209.4703,
+       "max": 316.8594,
        "name": "memory: process (MB)"
       },
       {
@@ -1177,59 +1177,54 @@
        "name": "threads: software-render"
       },
       {
-       "avg": 5.9174,
-       "max": 51.9227,
+       "avg": 5.9242,
+       "max": 51.7505,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 4.6509,
-       "max": 15.2156,
+       "avg": 4.6636,
+       "max": 15.775,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 4.5794,
-       "max": 15.173,
+       "avg": 4.6123,
+       "max": 15.732,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 4.5765,
-       "max": 15.162,
+       "avg": 4.6094,
+       "max": 15.7204,
        "name": "render: execute (without waits)"
       }
      ],
-     "wall_s": 0.587
+     "wall_s": 0.589
     },
     "pbr_extensions (model_viewer tests/data/gltf/pbr_extensions.gltf --renderer gfx)": {
-     "child_sys_s": 0.2,
-     "child_user_s": 0.36,
+     "child_sys_s": 0.23,
+     "child_user_s": 0.41,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 0.697,
-      "cpu": 0.564,
-      "gpu": 0.133
+      "combined": 0.999,
+      "cpu": 0.853,
+      "gpu": 0.145
      },
-     "energy_total_j": 0.697,
+     "energy_total_j": 0.999,
      "frame_ms": {
-      "avg_ms": 8.335,
-      "cpu_avg_ms": 0.714,
-      "max_ms": 15.9494,
-      "p50_ms": 8.5792,
-      "p999_ms": 15.9494,
-      "p99_ms": 12.9893
+      "avg_ms": 8.3351,
+      "cpu_avg_ms": 0.8554,
+      "max_ms": 16.119,
+      "p50_ms": 8.5845,
+      "p999_ms": 16.119,
+      "p99_ms": 14.2651
      },
-     "frames": 283,
-     "j_per_frame": 0.002463,
+     "frames": 284,
+     "j_per_frame": 0.003518,
      "top_systems_ms": [
       {
-       "avg": 110.3818,
-       "max": 110.5469,
+       "avg": 110.1978,
+       "max": 110.3594,
        "name": "memory: process (MB)"
-      },
-      {
-       "avg": 94.0,
-       "max": 94.0,
-       "name": "render: instances (sprites, shapes, text quads)"
       },
       {
        "avg": 94.0,
@@ -1237,32 +1232,37 @@
        "name": "draws from Viewer.Draw"
       },
       {
-       "avg": 8.2292,
-       "max": 8.785,
+       "avg": 94.0,
+       "max": 94.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 8.1441,
+       "max": 9.0199,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.1363,
-       "max": 8.6544,
+       "avg": 8.1095,
+       "max": 14.1276,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0921,
-       "max": 8.5951,
+       "avg": 8.0471,
+       "max": 14.1016,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 7.6183,
-       "max": 8.0253,
+       "avg": 7.3967,
+       "max": 8.0235,
        "name": "gfx: next drawable (VSync)"
       },
       {
        "avg": 2.0,
        "max": 2.0,
-       "name": "render: draw calls"
+       "name": "assets: loaded"
       }
      ],
-     "wall_s": 2.631
+     "wall_s": 2.644
     },
     "ui_clipboard (ui_demo --page tests/ui/click.html)": {
      "child_sys_s": 0.06,
@@ -1270,32 +1270,32 @@
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.1462,
-      "cpu_avg_ms": 0.0187,
-      "max_ms": 8.0869,
-      "p50_ms": 0.0165,
-      "p999_ms": 8.0869,
-      "p99_ms": 6.9543
+      "avg_ms": 0.1412,
+      "cpu_avg_ms": 0.0184,
+      "max_ms": 8.0491,
+      "p50_ms": 0.0168,
+      "p999_ms": 8.0491,
+      "p99_ms": 6.9048
      },
-     "frames": 400,
+     "frames": 412,
      "top_systems_ms": [
       {
-       "avg": 108.634,
-       "max": 108.75,
+       "avg": 108.2985,
+       "max": 108.3906,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 18.4706,
+       "avg": 18.4886,
        "max": 19.0,
        "name": "draws from UI.Draw"
       },
       {
-       "avg": 18.4706,
+       "avg": 18.4886,
        "max": 19.0,
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 3.4706,
+       "avg": 3.4886,
        "max": 4.0,
        "name": "render: draw calls"
       },
@@ -1310,17 +1310,17 @@
        "name": "fixed steps per frame"
       },
       {
-       "avg": 0.1449,
-       "max": 8.0803,
+       "avg": 0.1399,
+       "max": 8.0398,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.1372,
-       "max": 8.0773,
+       "avg": 0.1323,
+       "max": 8.0381,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.4
+     "wall_s": 0.404
     },
     "ui_demo (ui_demo )": {
      "child_sys_s": 0.05,
@@ -1328,14 +1328,14 @@
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.127,
-      "cpu_avg_ms": 0.1269,
-      "max_ms": 0.6093,
-      "p50_ms": 0.1249,
-      "p999_ms": 0.6093,
-      "p99_ms": 0.151
+      "avg_ms": 0.1267,
+      "cpu_avg_ms": 0.1265,
+      "max_ms": 0.7051,
+      "p50_ms": 0.1237,
+      "p999_ms": 0.7051,
+      "p99_ms": 0.1608
      },
-     "frames": 417,
+     "frames": 418,
      "top_systems_ms": [
       {
        "avg": 535.0,
@@ -1348,8 +1348,8 @@
        "name": "draws from UI.Draw"
       },
       {
-       "avg": 107.8552,
-       "max": 107.9688,
+       "avg": 107.5739,
+       "max": 107.7188,
        "name": "memory: process (MB)"
       },
       {
@@ -1368,17 +1368,17 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.1258,
-       "max": 0.6082,
+       "avg": 0.1255,
+       "max": 0.7023,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.1173,
-       "max": 0.1588,
+       "avg": 0.1168,
+       "max": 0.1679,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.324
+     "wall_s": 0.339
     },
     "ui_focus (ui_demo --page tests/ui/click.html)": {
      "child_sys_s": 0.09,
@@ -1386,25 +1386,25 @@
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 0.358,
-      "cpu": 0.347,
-      "gpu": 0.011
+      "combined": 1.042,
+      "cpu": 1.032,
+      "gpu": 0.01
      },
-     "energy_total_j": 0.358,
+     "energy_total_j": 1.042,
      "frame_ms": {
-      "avg_ms": 0.1535,
-      "cpu_avg_ms": 0.0908,
-      "max_ms": 9.2299,
-      "p50_ms": 0.0672,
-      "p999_ms": 9.2299,
-      "p99_ms": 3.8079
+      "avg_ms": 0.1529,
+      "cpu_avg_ms": 0.0929,
+      "max_ms": 9.255,
+      "p50_ms": 0.0697,
+      "p999_ms": 9.255,
+      "p99_ms": 3.7096
      },
      "frames": 443,
-     "j_per_frame": 0.000808,
+     "j_per_frame": 0.002352,
      "top_systems_ms": [
       {
-       "avg": 108.0623,
-       "max": 108.1875,
+       "avg": 107.8642,
+       "max": 107.9844,
        "name": "memory: process (MB)"
       },
       {
@@ -1423,6 +1423,11 @@
        "name": "render: draw calls"
       },
       {
+       "avg": 1.1801,
+       "max": 1.2555,
+       "name": "CPU power (W)"
+      },
+      {
        "avg": 1.0,
        "max": 1.0,
        "name": "fixed steps per frame"
@@ -1433,36 +1438,31 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.9065,
-       "max": 1.0113,
-       "name": "CPU power (W)"
-      },
-      {
-       "avg": 0.1335,
-       "max": 8.783,
+       "avg": 0.1328,
+       "max": 8.7782,
        "name": "latency: input -> present (ms)"
       }
      ],
-     "wall_s": 2.341
+     "wall_s": 2.342
     },
     "ui_mouse (ui_demo --page tests/ui/click.html)": {
-     "child_sys_s": 0.06,
+     "child_sys_s": 0.05,
      "child_user_s": 0.2,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.014,
-      "cpu_avg_ms": 0.0139,
-      "max_ms": 0.0477,
-      "p50_ms": 0.0137,
-      "p999_ms": 0.0319,
-      "p99_ms": 0.0194
+      "avg_ms": 0.0138,
+      "cpu_avg_ms": 0.0137,
+      "max_ms": 0.023,
+      "p50_ms": 0.0135,
+      "p999_ms": 0.0228,
+      "p99_ms": 0.0197
      },
-     "frames": 3567,
+     "frames": 3576,
      "top_systems_ms": [
       {
-       "avg": 108.1719,
-       "max": 108.1719,
+       "avg": 107.9371,
+       "max": 107.9375,
        "name": "memory: process (MB)"
       },
       {
@@ -1491,36 +1491,36 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.013,
-       "max": 0.0448,
+       "avg": 0.0128,
+       "max": 0.022,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.0065,
-       "max": 0.0167,
+       "avg": 0.0064,
+       "max": 0.0153,
        "name": "begin: Platform"
       }
      ],
-     "wall_s": 0.369
+     "wall_s": 0.364
     },
     "ui_nav_focus (ui_demo --page tests/ui/coverage/interaction2.html)": {
-     "child_sys_s": 0.05,
+     "child_sys_s": 0.04,
      "child_user_s": 0.19,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.0378,
-      "cpu_avg_ms": 0.0377,
-      "max_ms": 0.0723,
-      "p50_ms": 0.0374,
-      "p999_ms": 0.0618,
-      "p99_ms": 0.047
+      "avg_ms": 0.0387,
+      "cpu_avg_ms": 0.0386,
+      "max_ms": 0.0744,
+      "p50_ms": 0.038,
+      "p999_ms": 0.0707,
+      "p99_ms": 0.0481
      },
-     "frames": 1357,
+     "frames": 1325,
      "top_systems_ms": [
       {
-       "avg": 108.0859,
-       "max": 108.2031,
+       "avg": 107.9938,
+       "max": 108.125,
        "name": "memory: process (MB)"
       },
       {
@@ -1549,32 +1549,32 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.0367,
-       "max": 0.0706,
+       "avg": 0.0376,
+       "max": 0.0728,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.03,
-       "max": 0.0508,
+       "avg": 0.0307,
+       "max": 0.0623,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.369
+     "wall_s": 0.37
     },
     "ui_settings (ui_demo )": {
      "child_sys_s": 0.05,
-     "child_user_s": 0.18,
+     "child_user_s": 0.19,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.0402,
-      "cpu_avg_ms": 0.04,
-      "max_ms": 0.0764,
-      "p50_ms": 0.0396,
-      "p999_ms": 0.071,
-      "p99_ms": 0.0504
+      "avg_ms": 0.0401,
+      "cpu_avg_ms": 0.0399,
+      "max_ms": 0.0924,
+      "p50_ms": 0.0393,
+      "p999_ms": 0.0779,
+      "p99_ms": 0.0493
      },
-     "frames": 1259,
+     "frames": 1268,
      "top_systems_ms": [
       {
        "avg": 175.0,
@@ -1587,8 +1587,8 @@
        "name": "draws from UI.Draw"
       },
       {
-       "avg": 108.4247,
-       "max": 108.5938,
+       "avg": 108.1278,
+       "max": 108.2812,
        "name": "memory: process (MB)"
       },
       {
@@ -1607,17 +1607,17 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.0391,
-       "max": 0.0745,
+       "avg": 0.039,
+       "max": 0.09,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.0323,
-       "max": 0.0629,
+       "avg": 0.0321,
+       "max": 0.0611,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.372
+     "wall_s": 0.36
     },
     "ui_text (ui_demo --page tests/ui/coverage/interaction.html)": {
      "child_sys_s": 0.05,
@@ -1625,32 +1625,32 @@
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.1174,
-      "cpu_avg_ms": 0.0219,
-      "max_ms": 6.9552,
-      "p50_ms": 0.0205,
-      "p999_ms": 6.9552,
-      "p99_ms": 6.9337
+      "avg_ms": 0.1293,
+      "cpu_avg_ms": 0.0231,
+      "max_ms": 6.9399,
+      "p50_ms": 0.0215,
+      "p999_ms": 6.9399,
+      "p99_ms": 6.9221
      },
-     "frames": 419,
+     "frames": 447,
      "top_systems_ms": [
       {
-       "avg": 107.7736,
-       "max": 107.9062,
+       "avg": 107.5776,
+       "max": 107.7031,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 26.4986,
-       "max": 27.0,
-       "name": "draws from UI.Draw"
-      },
-      {
-       "avg": 26.4986,
+       "avg": 26.5349,
        "max": 27.0,
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 4.4986,
+       "avg": 26.5349,
+       "max": 27.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 4.5349,
        "max": 5.0,
        "name": "render: draw calls"
       },
@@ -1665,57 +1665,52 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.1161,
-       "max": 6.9469,
+       "avg": 0.1279,
+       "max": 6.9321,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.1085,
-       "max": 6.9453,
+       "avg": 0.1199,
+       "max": 6.9298,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.365
+     "wall_s": 0.372
     },
     "ui_text_dblclick (ui_demo --page tests/ui/click.html)": {
-     "child_sys_s": 0.05,
-     "child_user_s": 0.14,
+     "child_sys_s": 0.06,
+     "child_user_s": 0.15,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.136,
-      "cpu_avg_ms": 0.0178,
-      "max_ms": 8.074,
-      "p50_ms": 0.0148,
-      "p999_ms": 8.074,
-      "p99_ms": 6.9146
+      "avg_ms": 0.1259,
+      "cpu_avg_ms": 0.019,
+      "max_ms": 8.0414,
+      "p50_ms": 0.0155,
+      "p999_ms": 8.0414,
+      "p99_ms": 6.9348
      },
-     "frames": 426,
+     "frames": 401,
      "top_systems_ms": [
       {
-       "avg": 107.681,
-       "max": 107.7969,
+       "avg": 107.4407,
+       "max": 107.5625,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 16.5082,
-       "max": 17.0,
-       "name": "draws from UI.Draw"
-      },
-      {
-       "avg": 16.5082,
+       "avg": 16.4721,
        "max": 17.0,
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 3.5082,
-       "max": 4.0,
-       "name": "render: draw calls"
+       "avg": 16.4721,
+       "max": 17.0,
+       "name": "draws from UI.Draw"
       },
       {
-       "avg": 1.0,
-       "max": 1.0,
-       "name": "fixed steps per frame"
+       "avg": 3.4721,
+       "max": 4.0,
+       "name": "render: draw calls"
       },
       {
        "avg": 1.0,
@@ -1723,36 +1718,41 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.1348,
-       "max": 8.0662,
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.1247,
+       "max": 8.0338,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.1264,
-       "max": 8.0645,
+       "avg": 0.1155,
+       "max": 8.0322,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.337
+     "wall_s": 0.346
     },
     "ui_text_escape_tab (ui_demo --page tests/ui/coverage/interaction.html)": {
      "child_sys_s": 0.05,
-     "child_user_s": 0.18,
+     "child_user_s": 0.19,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.0177,
-      "cpu_avg_ms": 0.0176,
-      "max_ms": 0.0459,
-      "p50_ms": 0.0174,
-      "p999_ms": 0.0279,
-      "p99_ms": 0.0228
+      "avg_ms": 0.018,
+      "cpu_avg_ms": 0.0179,
+      "max_ms": 0.0259,
+      "p50_ms": 0.0176,
+      "p999_ms": 0.0257,
+      "p99_ms": 0.0237
      },
-     "frames": 2639,
+     "frames": 2791,
      "top_systems_ms": [
       {
-       "avg": 108.0961,
-       "max": 108.1094,
+       "avg": 108.052,
+       "max": 108.0625,
        "name": "memory: process (MB)"
       },
       {
@@ -1781,50 +1781,50 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.0167,
-       "max": 0.0445,
+       "avg": 0.017,
+       "max": 0.0249,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.01,
-       "max": 0.0193,
+       "avg": 0.0102,
+       "max": 0.0184,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.339
+     "wall_s": 0.34
     },
     "ui_text_home_end (ui_demo --page tests/ui/coverage/interaction.html)": {
      "child_sys_s": 0.05,
-     "child_user_s": 0.15,
+     "child_user_s": 0.14,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.1464,
-      "cpu_avg_ms": 0.0219,
-      "max_ms": 8.054,
-      "p50_ms": 0.0188,
-      "p999_ms": 8.054,
-      "p99_ms": 6.9191
+      "avg_ms": 0.1505,
+      "cpu_avg_ms": 0.0221,
+      "max_ms": 8.1094,
+      "p50_ms": 0.0191,
+      "p999_ms": 8.1094,
+      "p99_ms": 6.9282
      },
-     "frames": 398,
+     "frames": 389,
      "top_systems_ms": [
       {
-       "avg": 107.6532,
-       "max": 107.7969,
+       "avg": 107.6652,
+       "max": 107.7656,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 23.4675,
-       "max": 24.0,
-       "name": "render: instances (sprites, shapes, text quads)"
-      },
-      {
-       "avg": 23.4675,
+       "avg": 23.4529,
        "max": 24.0,
        "name": "draws from UI.Draw"
       },
       {
-       "avg": 4.4675,
+       "avg": 23.4529,
+       "max": 24.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.4529,
        "max": 5.0,
        "name": "render: draw calls"
       },
@@ -1839,50 +1839,50 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.1451,
-       "max": 8.0464,
+       "avg": 0.1493,
+       "max": 8.1049,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.1365,
-       "max": 8.0447,
+       "avg": 0.1406,
+       "max": 8.101,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.341
+     "wall_s": 0.35
     },
     "ui_text_maxlength (ui_demo --page tests/ui/coverage/interaction2.html)": {
      "child_sys_s": 0.04,
-     "child_user_s": 0.15,
+     "child_user_s": 0.16,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.1438,
-      "cpu_avg_ms": 0.0439,
-      "max_ms": 5.8255,
-      "p50_ms": 0.0413,
-      "p999_ms": 5.8255,
-      "p99_ms": 5.8076
+      "avg_ms": 0.1408,
+      "cpu_avg_ms": 0.0462,
+      "max_ms": 5.8403,
+      "p50_ms": 0.0433,
+      "p999_ms": 5.8403,
+      "p99_ms": 5.8213
      },
-     "frames": 403,
+     "frames": 410,
      "top_systems_ms": [
       {
-       "avg": 110.4752,
+       "avg": 110.4857,
        "max": 111.0,
        "name": "draws from UI.Draw"
       },
       {
-       "avg": 110.4752,
+       "avg": 110.4857,
        "max": 111.0,
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 107.8094,
-       "max": 107.8906,
+       "avg": 107.5612,
+       "max": 107.6719,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 11.4752,
+       "avg": 11.4857,
        "max": 12.0,
        "name": "render: draw calls"
       },
@@ -1897,17 +1897,17 @@
        "name": "fixed steps per frame"
       },
       {
-       "avg": 0.1425,
-       "max": 5.8184,
+       "avg": 0.1395,
+       "max": 5.8371,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.1337,
-       "max": 5.8152,
+       "avg": 0.1303,
+       "max": 5.832,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.356
+     "wall_s": 0.36
     },
     "ui_text_select (ui_demo --page tests/ui/coverage/interaction.html)": {
      "child_sys_s": 0.05,
@@ -1915,32 +1915,32 @@
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.1717,
-      "cpu_avg_ms": 0.0242,
-      "max_ms": 8.0993,
-      "p50_ms": 0.021,
-      "p999_ms": 8.0993,
-      "p99_ms": 6.9831
+      "avg_ms": 0.1772,
+      "cpu_avg_ms": 0.0249,
+      "max_ms": 9.1851,
+      "p50_ms": 0.0217,
+      "p999_ms": 9.1851,
+      "p99_ms": 6.9102
      },
-     "frames": 455,
+     "frames": 486,
      "top_systems_ms": [
       {
-       "avg": 107.8012,
-       "max": 107.9062,
+       "avg": 107.5226,
+       "max": 107.6719,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 19.6329,
-       "max": 21.0,
-       "name": "render: instances (sprites, shapes, text quads)"
-      },
-      {
-       "avg": 19.6329,
+       "avg": 19.6596,
        "max": 21.0,
        "name": "draws from UI.Draw"
       },
       {
-       "avg": 4.5443,
+       "avg": 19.6596,
+       "max": 21.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.5775,
        "max": 5.0,
        "name": "render: draw calls"
       },
@@ -1955,17 +1955,17 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.1702,
-       "max": 8.0921,
+       "avg": 0.1757,
+       "max": 9.1777,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.1609,
-       "max": 8.0905,
+       "avg": 0.1661,
+       "max": 9.175,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.387
+     "wall_s": 0.388
     },
     "ui_text_textarea (ui_demo --page tests/ui/coverage/interaction2.html)": {
      "child_sys_s": 0.05,
@@ -1973,32 +1973,32 @@
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.1291,
-      "cpu_avg_ms": 0.0434,
-      "max_ms": 5.8213,
-      "p50_ms": 0.0417,
-      "p999_ms": 5.8213,
-      "p99_ms": 5.819
+      "avg_ms": 0.1354,
+      "cpu_avg_ms": 0.0457,
+      "max_ms": 5.8095,
+      "p50_ms": 0.0442,
+      "p999_ms": 5.8095,
+      "p99_ms": 5.7943
      },
-     "frames": 447,
+     "frames": 429,
      "top_systems_ms": [
       {
-       "avg": 107.7448,
-       "max": 107.8594,
+       "avg": 107.7035,
+       "max": 107.7969,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 107.5349,
+       "avg": 107.5122,
        "max": 108.0,
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 107.5349,
+       "avg": 107.5122,
        "max": 108.0,
        "name": "draws from UI.Draw"
       },
       {
-       "avg": 10.5349,
+       "avg": 10.5122,
        "max": 11.0,
        "name": "render: draw calls"
       },
@@ -2013,50 +2013,50 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.1278,
-       "max": 5.8139,
+       "avg": 0.134,
+       "max": 5.8017,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.1202,
-       "max": 5.811,
+       "avg": 0.1259,
+       "max": 5.7979,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.376
+     "wall_s": 0.379
     },
     "ui_text_undo (ui_demo --page tests/ui/coverage/interaction.html)": {
      "child_sys_s": 0.05,
-     "child_user_s": 0.14,
+     "child_user_s": 0.15,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.1303,
-      "cpu_avg_ms": 0.0403,
-      "max_ms": 8.0928,
-      "p50_ms": 0.0202,
-      "p999_ms": 8.0928,
-      "p99_ms": 6.9298
+      "avg_ms": 0.1369,
+      "cpu_avg_ms": 0.0234,
+      "max_ms": 6.9622,
+      "p50_ms": 0.0203,
+      "p999_ms": 6.9622,
+      "p99_ms": 6.93
      },
-     "frames": 390,
+     "frames": 422,
      "top_systems_ms": [
       {
-       "avg": 107.6754,
-       "max": 107.7812,
+       "avg": 107.5754,
+       "max": 107.7031,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 24.4545,
+       "avg": 24.5028,
        "max": 25.0,
        "name": "draws from UI.Draw"
       },
       {
-       "avg": 24.4545,
+       "avg": 24.5028,
        "max": 25.0,
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 4.4545,
+       "avg": 4.5028,
        "max": 5.0,
        "name": "render: draw calls"
       },
@@ -2071,17 +2071,17 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.1291,
-       "max": 8.0868,
+       "avg": 0.1356,
+       "max": 6.9577,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.1024,
-       "max": 8.0837,
+       "avg": 0.1263,
+       "max": 6.9532,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.362
+     "wall_s": 0.359
     },
     "ui_text_words (ui_demo --page tests/ui/coverage/interaction.html)": {
      "child_sys_s": 0.05,
@@ -2089,32 +2089,32 @@
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.1151,
+      "avg_ms": 0.1278,
       "cpu_avg_ms": 0.0236,
-      "max_ms": 6.9469,
-      "p50_ms": 0.0224,
-      "p999_ms": 6.9469,
-      "p99_ms": 6.9378
+      "max_ms": 8.05,
+      "p50_ms": 0.0225,
+      "p999_ms": 8.05,
+      "p99_ms": 6.9149
      },
-     "frames": 459,
+     "frames": 399,
      "top_systems_ms": [
       {
-       "avg": 107.6884,
-       "max": 107.8125,
+       "avg": 107.56,
+       "max": 107.6562,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 28.5489,
-       "max": 29.0,
-       "name": "render: instances (sprites, shapes, text quads)"
-      },
-      {
-       "avg": 28.5489,
+       "avg": 28.469,
        "max": 29.0,
        "name": "draws from UI.Draw"
       },
       {
-       "avg": 4.5489,
+       "avg": 28.469,
+       "max": 29.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.469,
        "max": 5.0,
        "name": "render: draw calls"
       },
@@ -2129,60 +2129,75 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.1137,
-       "max": 6.9426,
+       "avg": 0.1265,
+       "max": 8.0422,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.1055,
-       "max": 6.9383,
+       "avg": 0.1183,
+       "max": 8.0399,
        "name": "phase: update + late update + render"
       }
      ],
-     "wall_s": 0.379
+     "wall_s": 0.384
     }
    },
-   "seconds": 79.4,
+   "seconds": 76.5,
    "tail": [],
    "timed_out": false
   },
   "test": {
-   "exit": 1,
-   "failures": [
-    "FAILED tests/gfx_tests.cpp:2210: worst < 1e-3f && worstAdd < 1e-3f && worstScan < 2e-3f && worstScan2 < 2e-3f",
-    "FAIL tests/module_tests.cpp:653  ParseCommandLine(6, argv2, d).action == CommandLineResult::Action::Run && d.settingOverrides.size() == 3",
-    "FAIL tests/module_tests.cpp:654  d.settingOverrides[1] == std::make_pair(std::string(\"audio.music\"), std::string(\"50\")) && d.settingOverrides[2].second == \"Fullscreen\"",
-    "2 module test(s) FAILED",
-    "error: process exited with code 1",
-    "error: process exited with code 1",
-    "gfx_tests alone (exit 1): raster program: nearest + bilinear textures, additive mean 0.502, max diff 0.00077, 0 of 49152 values above 0.002",
-    "gfx_tests alone (exit 1): crt (persistence history, gathers, masks)    mean 0.528, max diff 0.00049, 0 of 172800 values above 0.004",
-    "gfx_tests alone (exit 1): beam simulator (3 histories)                 mean 0.269, max diff 1.8e-07, 0 of 19200 values above 0.004",
-    "gfx_tests alone (exit 1): frames in flight: 8 unwaited frames then a present, max diff 1.8e-07 (mean 0.510)",
-    "gfx_tests alone (exit 1): textures (software): uploads 1,0,0,1,0 as versions change; max diff vs Upload 0",
-    "gfx_tests alone (exit 1): textures (metal: Apple M5): uploads 1,0,0,1,0 as versions change; max diff vs Upload 0",
-    "gfx_tests alone (exit 1): readback later (software): 6 of 6 delivered in order, 6 at their own EndFrame",
-    "gfx_tests alone (exit 1): readback later (metal: Apple M5): 6 of 6 delivered in order, 0 at their own EndFrame",
-    "gfx_tests alone (exit 1): raster programs: fixed Raster as a program: 17 of 3072 pixels differ (texel ties)",
-    "gfx_tests alone (exit 1): raster programs: AA rim 70 px, 1 buffers for 3 layered draws",
-    "gfx_tests alone (exit 1): instanced raster: software instanced vs CPU-expanded max difference 6.10352e-05 (24576 values)",
-    "gfx_tests alone (exit 1): instanced raster on metal: Apple M5: 2 of 6144 pixels differ from the CPU expansion",
-    "module_tests alone (exit 1): shadow ratio min 0.129, 117 px below 0.95",
-    "module_tests alone (exit 1): shadow shape (rt): 117 darkened px, 84 interior, 0 slightly darkened (acne)",
-    "module_tests alone (exit 1): physics 3D: sphere rests at 0.500, hull on mesh, ray, sensor, cleanup",
-    "module_tests alone (exit 1): tiff a: decoded, mean error 1.13, worst 3",
-    "module_tests alone (exit 1): tiff b: decoded, mean error 0.00, worst 0",
-    "module_tests alone (exit 1): tiff c: decoded, mean error 0.10, worst 1",
-    "module_tests alone (exit 1): ktx2 etc1s: mean error 2.43",
-    "module_tests alone (exit 1): ktx2 uastc+zstd: mean error 1.15",
-    "module_tests alone (exit 1): FAIL tests/module_tests.cpp:653  ParseCommandLine(6, argv2, d).action == CommandLineResult::Action::Run && d.settingOverrides.size() == 3",
-    "module_tests alone (exit 1): FAIL tests/module_tests.cpp:654  d.settingOverrides[1] == std::make_pair(std::string(\"audio.music\"), std::string(\"50\")) && d.settingOverrides[2].second == \"Fullscreen\"",
-    "module_tests alone (exit 1): async scenes: 6 background decodes, 1 live cells",
-    "module_tests alone (exit 1): 2 module test(s) FAILED"
-   ],
+   "exit": 0,
+   "failures": [],
    "group": "correctness",
    "metrics": [
     "fuzz (short): 3000 text inputs, 600 binary files, 200 network messages, no crash",
+    "gaze tracker: fixation jitter 0.45 deg raw -> 0.06 filtered; saccades 1; prediction 0.9 deg off the landing at 60 ms of 94; settled 0.00 deg",
+    "gaze test (simulated eye): raw accuracy 0.26, jitter 0.391 -> 0.033 deg; snap 204 -> 225 ms; pursuit lag 40 -> 40 ms; 12 saccades",
+    "one euro: rest jitter 0.0014 (raw 0.05), step reaches 90% in 7 frames",
+    "game utils: pool, timers, event queue, state machine ok (27 checks)",
+    "controller animator: trigger / squeeze / stick poses match min and max nodes",
+    "file system storage: 40 checks",
+    "simd: exp 2.3e-07 rel, log 2.5e-07, sin 9.6e-08, cos 8.9e-08, atan2 2.7e-07, floor 0 abs; lanes vs scalar max rel diff 1.19182e-07",
+    "fft 4: vs dft 3e-08, round trip 6e-08",
+    "fft 8: vs dft 7.4e-08, round trip 1.2e-07",
+    "fft 64: vs dft 2.8e-07, round trip 3e-07",
+    "fft 1024: vs dft 3.1e-07, round trip 4.8e-07",
+    "convolver: 5 partitions, max error 8.1e-06",
+    "hrtf: 264 dirs, right src L/R 0.08, left src L/R 13.05, max step 0.53",
+    "acoustics: hall enclosure 1.00 mfp 3.85 rt60 5.09 s size 0.92; field enclosure 0.48 rt60 0.22 s; wall pass 0.010",
+    "reflections: 1, delay 3.64 ms (want 3.64), gain 0.637, bounce (2.00 0.00 0.00)",
+    "hall reflections: 6",
+    "frame pacer: input->vsync 16.7 ms unpaced, 5.1 ms paced (refresh 16.7, work p95 3.5 ms), 1 missed",
+    "anim: feet on a step: left 0.100 right 0.300 (ankle 0.10 / 0.30), pelvis 0.000",
+    "anim: right ankle just before the step: 0.300 with look-ahead, 0.100 without (rest 0.10)",
+    "anim: hand on wall: weight 1.00, right hand x 0.480 (wall 0.55, wrist 7 cm off)",
+    "anim: seated: hips 0.00 0.54 0.05, left foot y 0.06 z -0.38, knee y 0.51, hand-knee 0.12 m",
+    "anim: gaze 60 deg right: at 40 ms eyes 0.07 head 0.00 rad; after 1 s eyes 0.00 head 1.09",
+    "anim: 18 blinks in 60 s (people: ~10-25)",
+    "anim: door handle at 0.33 1.15 -0.29, shoulder distance 0.48",
+    "anim: door phases 2 3 4 (2 reach, 3 hold, 4 released), right hand 0.000 m from the moving handle",
+    "anim: state after the wave: Move",
+    "anim: graph file ok; a typo reports: root.points[0]: unknown animation 'Idel' (model has: Idle, Walk, Wave)",
+    "body ik: head 0.00 deg off, hands 0.00 mm off, hips yaw 15.0 deg (head 15)",
+    "body ik: 3.0 us per update (rest pose reset included)",
+    "retarget: scale 0.720, foot drift while planted 1.7 / 3.0 mm (locked), 46.4 / 46.4 mm (rotations only)",
+    "dsp: reverb tail ratio room 0.2 0.011, room 0.9 0.292",
+    "dsp: compressor 0 dBFS sine -> -8.59 dB (want -9)",
+    "dsp: binaural 90 deg right: ITD 0.646 ms (want ~0.66), level difference 13.5 dB",
+    "cpu: SIMD neon",
+    "bvh (built): frustum 502, box 20, ray nearest 55.72, quality 1.00",
+    "bvh (refit): frustum 532, box 17, ray nearest 134.91, quality 28.47",
+    "entity index: 498 entities, queries match brute force 1, ray hits 0",
+    "spring bones: 2 bones 2 colliders, tip (0.27, -0.14, 0.00), lengths 0.200 0.200, clearance 0.160",
+    "profiler: 10 frames, max 32.0 ms, json 655 bytes",
+    "gltf: data URI + GLB, sparse, hierarchy, animation, skin; 5 broken files rejected",
+    "gltf extensions: texture transform baked, 1 light",
+    "gltf meshopt: 4 vertices, 6 indices decoded (59 compressed bytes)",
+    "dialogue: ok (2 nodes)",
+    "gltf draco: 24 points, 8 triangles, uv error 0.00009, area 4.0000",
+    "tas: parse + playback ok (1 failure as expected)",
+    "all core tests passed",
     "[gfx] frame skipped: 'huge' is 100000 x 100000, more than 16384",
     "[gfx] frame skipped: 'empty' is 0 x 0 (an image needs both sides)",
     "[gfx] Metal GPU timestamps: on (4 passes per frame)",
@@ -2285,12 +2300,12 @@
     "nedo network (software): worst direction error 1.36e-06, log scale error 4.77e-07",
     "nedo network (metal: Apple M5): worst direction error 2.04e-06, log scale error 4.77e-07",
     "nedo cloth: lowest y -0.0039, longest row edge 0.1001 (rest 0.1), pin (0.000 0.000 0.000)",
-    "nedo stress: after the walker: worst edge 0.085 (rest 0.06); farthest any particle got 3.04 m from its start; 27.38 ms/frame (576 vertices, 15 iterations)",
-    "nedo layers: 27.21 ms/frame plain, 23.16 ms/frame tiled (x1.17)",
-    "bounds checks stream: 0.647 ms checked, 0.637 ms unchecked (x1.016)",
-    "bounds checks cached: 0.973 ms checked, 0.953 ms unchecked (x1.021)",
-    "xpbd cloth (software): stretch 1.8%, nearest to the ball 1.000 r, lowest y -0.361, corner 0.0000, vs software 0.0000, 1.12 ms/frame",
-    "xpbd cloth (metal: Apple M5): stretch 1.7%, nearest to the ball 1.000 r, lowest y -0.364, corner 0.0000, vs software 0.1241, 4.83 ms/frame",
+    "nedo stress: after the walker: worst edge 0.085 (rest 0.06); farthest any particle got 3.04 m from its start; 27.41 ms/frame (576 vertices, 15 iterations)",
+    "nedo layers: 27.23 ms/frame plain, 23.18 ms/frame tiled (x1.17)",
+    "bounds checks stream: 0.652 ms checked, 0.644 ms unchecked (x1.013)",
+    "bounds checks cached: 0.971 ms checked, 0.971 ms unchecked (x0.999)",
+    "xpbd cloth (software): stretch 1.8%, nearest to the ball 1.000 r, lowest y -0.361, corner 0.0000, vs software 0.0000, 1.13 ms/frame",
+    "xpbd cloth (metal: Apple M5): stretch 1.7%, nearest to the ball 1.000 r, lowest y -0.364, corner 0.0000, vs software 0.1241, 4.96 ms/frame",
     "ray tracing (software): 1321 nodes, depth 11; 1024 / 1024 rays agree with brute force (673 hits), worst t error 0.00002",
     "ray tracing (metal: Apple M5): 1321 nodes, depth 11; 1024 / 1024 rays agree with brute force (673 hits), worst t error 0.00002",
     "integer division (software): 0 wrong of 256",
@@ -2299,30 +2314,31 @@
     "half packing (gpu): 0 bad of 8",
     "workgroup sum (software, shared): 0 wrong of 4096",
     "workgroup sum (software, no shared): 0 wrong of 4096",
-    "workgroup sum (gpu, shared): 0 wrong of 4096 - 0.343042 ms",
-    "workgroup sum (gpu, no shared): 0 wrong of 4096 - 1.161791 ms",
+    "workgroup sum (gpu, shared): 0 wrong of 4096 - 0.315834 ms",
+    "workgroup sum (gpu, no shared): 0 wrong of 4096 - 1.160417 ms",
     "matmul tile (software): worst error 0",
     "matmul tile (metal: Apple M5): worst error 0",
     "matmul tile (software, half inputs): worst error 0",
     "matmul tile (metal: Apple M5, half inputs): worst error 0",
     "autotune: picked 1 (8x work vs 1x), cached answer 1",
     "dense tiled (software, 97 rows): worst difference 8.9e-08, half 8.9e-08",
-    "dense tiled (gpu, 97 rows): worst difference 0, half 0 - dense 0.277833 ms, tiled 0.278500 ms, matrix 0.421542 ms, half 0.277375 ms (8 layers)",
-    "dense tiled (gpu, 4096 rows): worst difference 0, half 0 - dense 1.449291 ms, tiled 1.082500 ms, matrix 0.916750 ms, half 0.919167 ms (8 layers)",
-    "dense tiled (gpu, 16384 rows): worst difference 0, half 0 - dense 4.996750 ms, tiled 2.953667 ms, matrix 2.845792 ms, half 2.849208 ms (8 layers)",
+    "dense tiled (gpu, 97 rows): worst difference 0, half 0 - dense 0.266625 ms, tiled 0.293542 ms, matrix 0.453000 ms, half 0.278000 ms (8 layers)",
+    "dense tiled (gpu, 4096 rows): worst difference 0, half 0 - dense 1.459250 ms, tiled 1.127750 ms, matrix 0.923083 ms, half 0.869709 ms (8 layers)",
+    "dense tiled (gpu, 16384 rows): worst difference 0, half 0 - dense 4.946875 ms, tiled 2.949791 ms, matrix 2.850667 ms, half 2.849375 ms (8 layers)",
     "kernel lib: matmul 64x48x32 worst 0.00e+00 (add 0.00e+00), scan 1000 worst 0.00e+00, scan 10000 (5 blocks) worst 0.00e+00",
-    "kernel lib bench: matmul 256^3 + scan 1048576 words, software: 80.63 ms/frame",
-    "FAILED tests/gfx_tests.cpp:2210: worst < 1e-3f && worstAdd < 1e-3f && worstScan < 2e-3f && worstScan2 < 2e-3f",
-    "kernel lib: matmul 64x48x32 worst 3.32e+01 (add 3.30e+01), scan 1000 worst 0.00e+00, scan 10000 (5 blocks) worst 0.00e+00",
-    "kernel lib bench: matmul 256^3 + scan 1048576 words, gpu: 30.20 ms/frame",
+    "kernel lib: matmul (matrix-unit path) worst 0.00e+00 (add 0.00e+00)",
+    "kernel lib bench: matmul 256^3 + scan 1048576 words, software: 80.54 ms/frame",
+    "kernel lib: matmul 64x48x32 worst 0.00e+00 (add 0.00e+00), scan 1000 worst 0.00e+00, scan 10000 (5 blocks) worst 0.00e+00",
+    "kernel lib: matmul (matrix-unit path) worst 0.00e+00 (add 0.00e+00)",
+    "kernel lib bench: matmul 256^3 + scan 1048576 words, gpu: 30.70 ms/frame",
     "bloom: zero-input max 0.00e+00, centre 33.78, ring (4..12 px) 0.3342, far (24 px) 0.0088, corner 3.18e-03",
     "bloom: zero-input max 0.00e+00, centre 33.78, ring (4..12 px) 0.3342, far (24 px) 0.0088, corner 3.18e-03",
     "rt shadow sphere (software): 405 shadowed expected, 403 found, 2 missed",
     "rt shadow sphere (gpu): 405 shadowed expected, 403 found, 2 missed",
     "  density / rest: mean 0.98, max 1.02",
-    "fluid (software): 800 particles, mean x 0.000 (start -0.300), mean y 0.059, top 0.174 (start 0.5, 0 above 0.35), inside 1, 211.70 ms/frame",
-    "  density / rest: mean 0.98, max 1.03",
-    "fluid (metal: Apple M5): 800 particles, mean x -0.003 (start -0.300), mean y 0.059, top 0.161 (start 0.5, 0 above 0.35), inside 1, 4.76 ms/frame",
+    "fluid (software): 800 particles, mean x 0.000 (start -0.300), mean y 0.059, top 0.174 (start 0.5, 0 above 0.35), inside 1, 212.43 ms/frame",
+    "  density / rest: mean 0.98, max 1.02",
+    "fluid (metal: Apple M5): 800 particles, mean x 0.001 (start -0.300), mean y 0.059, top 0.156 (start 0.5, 0 above 0.35), inside 1, 4.88 ms/frame",
     "crt signal (composite): flat colour error 0.041, false colour on stripes 0.176",
     "crt signal (s-video): flat colour error 0.010, false colour on stripes 0.000",
     "filtered textures (software): level 0 vs exact worst 0; minified checker mean 0.000 spread 1.000",
@@ -2332,24 +2348,24 @@
     "release (metal: Apple M5, exact): reuse ok",
     "release (metal: Apple M5, filtered): reuse ok",
     "storage (software): 10000 agents x 5 frames on the GPU, 0 of 40000 words differ from C++",
-    "storage (software): 1M agents (16 MB read + written) in 5.28 ms per frame incl. sync, step 5.281 ms (6.4 GB/s)",
+    "storage (software): 1M agents (16 MB read + written) in 5.29 ms per frame incl. sync, step 5.289 ms (6.3 GB/s)",
     "storage (software): histogram exact, max/min 16383/1000, cas winners 1, append 5462 (all t%3==0, once), bounds ok, loop store/load ok",
     "storage (metal: Apple M5): 10000 agents x 5 frames on the GPU, 0 of 40000 words differ from C++",
-    "storage (metal: Apple M5): 1M agents (16 MB read + written) in 0.36 ms per frame incl. sync, step 0.149 ms (224.6 GB/s)",
+    "storage (metal: Apple M5): 1M agents (16 MB read + written) in 0.40 ms per frame incl. sync, step 0.185 ms (181.5 GB/s)",
     "storage (metal: Apple M5): histogram exact, max/min 16383/1000, cas winners 1, append 5462 (all t%3==0, once), bounds ok, loop store/load ok",
     "loops (software, fusion on): max diff 1.2e-07 (31-tap blur, nested 4x5, invariant reuse, int hash; 1 kernels run)",
     "loops (software, fusion off): max diff 1.2e-07 (31-tap blur, nested 4x5, invariant reuse, int hash; 2 kernels run)",
     "loops (metal: Apple M5, fusion on): max diff 0 (31-tap blur, nested 4x5, invariant reuse, int hash; 1 kernels run)",
     "loops (metal: Apple M5, fusion off): max diff 0 (31-tap blur, nested 4x5, invariant reuse, int hash; 2 kernels run)",
-    "loops: 31-tap blur 512x512 software, Loop: 16.62 ms",
-    "loops: 31-tap blur 512x512 software, unrolled: 14.32 ms",
+    "loops: 31-tap blur 512x512 software, Loop: 16.74 ms",
+    "loops: 31-tap blur 512x512 software, unrolled: 14.45 ms",
     "int ops (software): bit exact",
     "int ops (metal: Apple M5): bit exact",
     "srgb textures (software): max diff vs exact linear 1.2e-07",
     "srgb textures (software): packed words vs floats 1.2e-07",
     "srgb textures (metal: Apple M5): max diff vs exact linear 1.2e-07",
     "srgb textures (metal: Apple M5): packed words vs floats 0",
-    "pack pixels: rgba8 exact, rgba16f exact, unpack exact; 2 Mpx rgba16f 0.70 ms (scalar 7.17), rgba8 0.75 ms (scalar 1.28)",
+    "pack pixels: rgba8 exact, rgba16f exact, unpack exact; 2 Mpx rgba16f 0.67 ms (scalar 7.09), rgba8 0.78 ms (scalar 1.28)",
     "mesh pass (software): line 1 rows x 28 pixels, point 1 pixel(s)",
     "mesh pass (software) kept meshes: 1 1 0 0",
     "mesh pass (software) wide: centre 1 0 corner 0 1",
@@ -2387,52 +2403,7 @@
     "raster programs: AA rim 70 px, 1 buffers for 3 layered draws",
     "instanced raster: software instanced vs CPU-expanded max difference 6.10352e-05 (24576 values)",
     "instanced raster on metal: Apple M5: 2 of 6144 pixels differ from the CPU expansion",
-    "gaze tracker: fixation jitter 0.45 deg raw -> 0.06 filtered; saccades 1; prediction 0.9 deg off the landing at 60 ms of 94; settled 0.00 deg",
-    "gaze test (simulated eye): raw accuracy 0.26, jitter 0.391 -> 0.033 deg; snap 204 -> 225 ms; pursuit lag 40 -> 40 ms; 12 saccades",
-    "one euro: rest jitter 0.0014 (raw 0.05), step reaches 90% in 7 frames",
-    "game utils: pool, timers, event queue, state machine ok (27 checks)",
-    "controller animator: trigger / squeeze / stick poses match min and max nodes",
-    "file system storage: 40 checks",
-    "simd: exp 2.3e-07 rel, log 2.5e-07, sin 9.6e-08, cos 8.9e-08, atan2 2.7e-07, floor 0 abs; lanes vs scalar max rel diff 1.19182e-07",
-    "fft 4: vs dft 3e-08, round trip 6e-08",
-    "fft 8: vs dft 7.4e-08, round trip 1.2e-07",
-    "fft 64: vs dft 2.8e-07, round trip 3e-07",
-    "fft 1024: vs dft 3.1e-07, round trip 4.8e-07",
-    "convolver: 5 partitions, max error 8.1e-06",
-    "hrtf: 264 dirs, right src L/R 0.08, left src L/R 13.05, max step 0.53",
-    "acoustics: hall enclosure 1.00 mfp 3.85 rt60 5.09 s size 0.92; field enclosure 0.48 rt60 0.22 s; wall pass 0.010",
-    "reflections: 1, delay 3.64 ms (want 3.64), gain 0.637, bounce (2.00 0.00 0.00)",
-    "hall reflections: 6",
-    "frame pacer: input->vsync 16.7 ms unpaced, 5.1 ms paced (refresh 16.7, work p95 3.5 ms), 1 missed",
-    "anim: feet on a step: left 0.100 right 0.300 (ankle 0.10 / 0.30), pelvis 0.000",
-    "anim: right ankle just before the step: 0.300 with look-ahead, 0.100 without (rest 0.10)",
-    "anim: hand on wall: weight 1.00, right hand x 0.480 (wall 0.55, wrist 7 cm off)",
-    "anim: seated: hips 0.00 0.54 0.05, left foot y 0.06 z -0.38, knee y 0.51, hand-knee 0.12 m",
-    "anim: gaze 60 deg right: at 40 ms eyes 0.07 head 0.00 rad; after 1 s eyes 0.00 head 1.09",
-    "anim: 18 blinks in 60 s (people: ~10-25)",
-    "anim: door handle at 0.33 1.15 -0.29, shoulder distance 0.48",
-    "anim: door phases 2 3 4 (2 reach, 3 hold, 4 released), right hand 0.000 m from the moving handle",
-    "anim: state after the wave: Move",
-    "anim: graph file ok; a typo reports: root.points[0]: unknown animation 'Idel' (model has: Idle, Walk, Wave)",
-    "body ik: head 0.00 deg off, hands 0.00 mm off, hips yaw 15.0 deg (head 15)",
-    "body ik: 2.7 us per update (rest pose reset included)",
-    "retarget: scale 0.720, foot drift while planted 1.7 / 3.0 mm (locked), 46.4 / 46.4 mm (rotations only)",
-    "dsp: reverb tail ratio room 0.2 0.011, room 0.9 0.292",
-    "dsp: compressor 0 dBFS sine -> -8.59 dB (want -9)",
-    "dsp: binaural 90 deg right: ITD 0.646 ms (want ~0.66), level difference 13.5 dB",
-    "cpu: SIMD neon",
-    "bvh (built): frustum 502, box 20, ray nearest 55.72, quality 1.00",
-    "bvh (refit): frustum 532, box 17, ray nearest 134.91, quality 28.47",
-    "entity index: 498 entities, queries match brute force 1, ray hits 0",
-    "spring bones: 2 bones 2 colliders, tip (0.27, -0.14, 0.00), lengths 0.200 0.200, clearance 0.160",
-    "profiler: 10 frames, max 35.0 ms, json 656 bytes",
-    "gltf: data URI + GLB, sparse, hierarchy, animation, skin; 5 broken files rejected",
-    "gltf extensions: texture transform baked, 1 light",
-    "gltf meshopt: 4 vertices, 6 indices decoded (59 compressed bytes)",
-    "dialogue: ok (2 nodes)",
-    "gltf draco: 24 points, 8 triangles, uv error 0.00009, area 4.0000",
-    "tas: parse + playback ok (1 failure as expected)",
-    "all core tests passed",
+    "all gfx tests passed",
     "[ERROR] [Assets] No loader registered for 'engine://fonts/NotoSans-Regular.ttf'",
     "[gfx] Metal GPU timestamps: on (4 passes per frame)",
     "[font] fallback assets/fonts/NotoSans-Regular.ttf (1 face)",
@@ -2454,7 +2425,7 @@
     "rollback (cheater): ticks 330/330/330, rollbacks 96/46/49, resimulated 1025, stalls 118, desync at 45/323/41, same 1",
     "spz v2: 2 splats, position 1.500 2.000 -0.250, rotation 0.004 0.710 0.004 0.704",
     "spz v3: 2 splats, position 1.500 2.000 -0.250, rotation 0.000 0.707 0.000 0.707",
-    "audio input: 1 device(s) on the null backend, 7680 samples in 150 ms, level 0.00",
+    "audio input: 1 device(s) on the null backend, 7200 samples in 150 ms, level 0.00",
     "audio output: 1 output device(s), switching ok",
     "audio dsp: binaural right L/R 0.203/0.629, hrtf L/R 0.203/0.629",
     "audio dsp: EQ -12 dB at 2 kHz (+ dry reverb in the chain): -12.0 dB",
@@ -2493,41 +2464,44 @@
     "tiff c: decoded, mean error 0.10, worst 1",
     "ktx2 etc1s: mean error 2.43",
     "ktx2 uastc+zstd: mean error 1.15",
-    "FAIL tests/module_tests.cpp:653  ParseCommandLine(6, argv2, d).action == CommandLineResult::Action::Run && d.settingOverrides.size() == 3",
-    "FAIL tests/module_tests.cpp:654  d.settingOverrides[1] == std::make_pair(std::string(\"audio.music\"), std::string(\"50\")) && d.settingOverrides[2].second == \"Fullscreen\"",
     "async scenes: 6 background decodes, 1 live cells",
-    "2 module test(s) FAILED",
-    "test",
-    "+- run exe gfx_tests failure",
-    "error: process exited with code 1",
-    "failed command: ./.zig-cache/o/d43246decdec03871b8c0d2fbd01c1ea/gfx_tests",
-    "test",
-    "+- run exe module_tests failure",
-    "error: process exited with code 1",
-    "failed command: ./.zig-cache/o/2c7285ee09d14b70326f71db9aec751b/module_tests",
-    "Build Summary: 48/51 steps succeeded (2 failed)",
-    "test transitive failure",
-    "+- run exe module_tests failure",
-    "+- run exe gfx_tests failure",
-    "test counters: cpu 59.12 s, cpu 595.28 J, gpu 47.95 J, ane 0.00 J, combined 643.24 J"
+    "all module tests passed",
+    "test counters: cpu 42.08 s, cpu 330.30 J, gpu 46.66 J, ane 0.00 J, combined 376.96 J"
    ],
    "runs": {
     "test": {
-     "child_sys_s": 5.82,
-     "child_user_s": 53.3,
+     "child_sys_s": 2.39,
+     "child_user_s": 39.69,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 643.235,
-      "cpu": 595.279,
-      "gpu": 47.954
+      "combined": 376.962,
+      "cpu": 330.303,
+      "gpu": 46.658
      },
-     "energy_total_j": 643.235,
-     "wall_s": 72.389
+     "energy_total_j": 376.962,
+     "wall_s": 39.831
     }
    },
-   "seconds": 72.4,
+   "seconds": 39.8,
    "tail": [
+    "audio output: 1 output device(s), switching ok",
+    "audio dsp: binaural right L/R 0.203/0.629, hrtf L/R 0.203/0.629",
+    "audio dsp: EQ -12 dB at 2 kHz (+ dry reverb in the chain): -12.0 dB",
+    "audio dsp: environment reverb tail energy 239.403",
+    "audio dsp: ducking while effects play: music at -12.0 dB",
+    "audio dsp: stream voice L 0.625 R 0.202, starved 0.000000, still playing 1",
+    "audio dsp: callback voice rms 0.353 after 29 calls",
+    "audio dsp: plain 0.354/0.354, low-pass 300 Hz 0.008, binaural right L 0.203 R 0.629, compressed 0.027",
+    "music stream: rms 0.345 at the start, 0.345 after the loop",
+    "spatial: right gain 0.500 pan 0.85; behind wall cutoff 1000 Hz; doppler 1.1111",
+    "spatial: estimated room amount 1.00 size 0.93 pre-delay 12.2 ms",
+    "vr body: hips 0.90, left knee -0.15 0.51 -0.21, thigh 0.429 (want 0.429), shin 0.430",
+    "scene3d: 2500 objects, 374 submitted, 0 culled by the renderer",
+    "lod: sphere 2304 -> 387 triangles",
+    "lod: triangles near 2304 (lod draws 0), mid 387 (1), far 115 (1)",
+    "draw instanced: 192 triangles for 3 copies",
+    "auto lods: 2 levels; triangles near 25600, mid 8483, far 1875",
     "css gradient: left 1.00 0.00 0.00, right 0.00 0.00 1.00, 99 vertices",
     "css grid: a 100 wide 110..300 tall 60..120 b 110,60 e 180,60",
     "css motion: opacity mid 0.50 end 0.00, pulse 1.00 / tx 10.00",
@@ -2549,25 +2523,8 @@
     "tiff c: decoded, mean error 0.10, worst 1",
     "ktx2 etc1s: mean error 2.43",
     "ktx2 uastc+zstd: mean error 1.15",
-    "FAIL tests/module_tests.cpp:653  ParseCommandLine(6, argv2, d).action == CommandLineResult::Action::Run && d.settingOverrides.size() == 3",
-    "FAIL tests/module_tests.cpp:654  d.settingOverrides[1] == std::make_pair(std::string(\"audio.music\"), std::string(\"50\")) && d.settingOverrides[2].second == \"Fullscreen\"",
     "async scenes: 6 background decodes, 1 live cells",
-    "2 module test(s) FAILED",
-    "test",
-    "+- run exe gfx_tests failure",
-    "error: process exited with code 1",
-    "failed command: ./.zig-cache/o/d43246decdec03871b8c0d2fbd01c1ea/gfx_tests",
-    "",
-    "test",
-    "+- run exe module_tests failure",
-    "error: process exited with code 1",
-    "failed command: ./.zig-cache/o/2c7285ee09d14b70326f71db9aec751b/module_tests",
-    "",
-    "Build Summary: 48/51 steps succeeded (2 failed)",
-    "test transitive failure",
-    "+- run exe module_tests failure",
-    "+- run exe gfx_tests failure",
-    ""
+    "all module tests passed"
    ],
    "timed_out": false
   },
@@ -2577,255 +2534,255 @@
    "group": "usage",
    "metrics": [
     "usage display: desktop",
-    "usage fox-anim-gl: exit 0 in 5.5 s, frames 540, p50 8.06 ms, p99 15.32 ms, cpu 1.07 ms, latency 8.21 ms, simd neon, peak RAM 117 MB",
-    "usage fox-anim-gl | counters: cpu 1.37 s, 6.82 mJ/frame, cpu 2.39 J, gpu 1.70 J, ane 0.00 J, combined 4.09 J",
-    "usage fox-anim-gl | system: Render.Submit: avg 8.010 max 8.916",
-    "usage fox-anim-gl | gfx: next drawable (VSync): avg 7.263 max 8.029",
-    "usage fox-anim-gl | gpu: whole frame (command buffer): avg 3.107 max 6.205",
-    "usage fox-anim-gl | gpu: 3D shadow map: avg 0.989 max 3.771",
-    "usage fox-anim-gl | render: execute (without waits): avg 0.719 max 1.157",
-    "usage fox-anim-gl | gpu: store:3D shadow 7: avg 0.711 max 1.585",
-    "usage fox-anim-gl | gpu: present to the window: avg 0.487 max 1.613",
-    "usage fox-anim-gl | gpu: draws from clear on (one pass): avg 0.417 max 0.514",
-    "usage fox-anim-gl | gfx: layout, record: avg 0.387 max 0.646",
-    "usage fox-anim-gl | gpu: 3D smaa 7.weights: avg 0.339 max 2.646",
-    "usage fox-anim-gfx: exit 0 in 5.3 s, frames 540, p50 8.05 ms, p99 15.60 ms, cpu 1.08 ms, latency 8.22 ms, simd neon, peak RAM 117 MB",
-    "usage fox-anim-gfx | counters: cpu 1.28 s, 4.53 mJ/frame, cpu 1.12 J, gpu 1.59 J, ane 0.00 J, combined 2.72 J",
-    "usage fox-anim-gfx | system: Render.Submit: avg 8.015 max 8.982",
-    "usage fox-anim-gfx | gfx: next drawable (VSync): avg 7.257 max 8.017",
-    "usage fox-anim-gfx | gpu: whole frame (command buffer): avg 3.110 max 5.199",
-    "usage fox-anim-gfx | gpu: 3D shadow map: avg 1.007 max 3.182",
-    "usage fox-anim-gfx | render: execute (without waits): avg 0.729 max 1.128",
-    "usage fox-anim-gfx | gpu: store:3D shadow 7: avg 0.704 max 0.802",
-    "usage fox-anim-gfx | gpu: present to the window: avg 0.485 max 0.501",
-    "usage fox-anim-gfx | gpu: draws from clear on (one pass): avg 0.418 max 0.433",
-    "usage fox-anim-gfx | gfx: layout, record: avg 0.392 max 0.631",
-    "usage fox-anim-gfx | gpu: 3D smaa 7.weights: avg 0.335 max 0.352",
-    "usage cesium-gfx: exit 0 in 5.3 s, frames 540, p50 8.06 ms, p99 14.41 ms, cpu 1.14 ms, latency 8.22 ms, simd neon, peak RAM 124 MB",
-    "usage cesium-gfx | counters: cpu 1.31 s, 4.51 mJ/frame, cpu 1.12 J, gpu 1.59 J, ane 0.00 J, combined 2.71 J",
-    "usage cesium-gfx | system: Render.Submit: avg 8.018 max 9.055",
-    "usage cesium-gfx | gfx: next drawable (VSync): avg 7.200 max 8.018",
-    "usage cesium-gfx | gpu: whole frame (command buffer): avg 3.154 max 5.115",
-    "usage cesium-gfx | gpu: 3D shadow map: avg 1.023 max 3.473",
-    "usage cesium-gfx | render: execute (without waits): avg 0.789 max 1.255",
-    "usage cesium-gfx | gpu: store:3D shadow 7: avg 0.709 max 1.368",
-    "usage cesium-gfx | gpu: present to the window: avg 0.485 max 0.596",
-    "usage cesium-gfx | gpu: draws from clear on (one pass): avg 0.418 max 0.530",
-    "usage cesium-gfx | gfx: layout, record: avg 0.392 max 0.686",
-    "usage cesium-gfx | gpu: 3D smaa 7.weights: avg 0.334 max 0.509",
-    "usage cesium-software: exit 0 in 1.8 s, frames 59, p50 25.04 ms, p99 105.80 ms, cpu 26.00 ms, latency 25.37 ms, simd neon, peak RAM 389 MB",
-    "usage cesium-software | counters: cpu 6.97 s, 511.45 mJ/frame, cpu 30.67 J, gpu 0.01 J, ane 0.00 J, combined 30.69 J",
-    "usage cesium-software | system: Render.Submit: avg 22.303 max 34.039",
-    "usage cesium-software | render: execute (without waits): avg 22.297 max 34.028",
-    "usage cesium-software | gfx: 3D lit: avg 6.294 max 7.544",
-    "usage cesium-software | gfx: shapes 0: avg 4.292 max 5.354",
-    "usage cesium-software | gfx: 3D smaa 7.weights: avg 2.984 max 3.739",
-    "usage cesium-software | gfx: 3D shadow map: avg 2.275 max 3.430",
-    "usage cesium-software | gfx: shapes 1: avg 1.618 max 1.686",
-    "usage cesium-software | gfx: gfx: renderer, not itemised: avg 1.415 max 4.988",
-    "usage cesium-software | gfx: 3D smaa 7: avg 1.139 max 1.488",
-    "usage cesium-software | gfx: present (convert + blit to the window): avg 1.108 max 1.343",
-    "usage helmet-gl: exit 0 in 5.4 s, frames 540, p50 8.60 ms, p99 13.11 ms, cpu 0.77 ms, latency 8.23 ms, simd neon, peak RAM 385 MB",
-    "usage helmet-gl | counters: cpu 1.16 s, 4.38 mJ/frame, cpu 1.60 J, gpu 1.03 J, ane 0.00 J, combined 2.63 J",
-    "usage helmet-gl | system: Render.Submit: avg 8.083 max 8.696",
-    "usage helmet-gl | gfx: next drawable (VSync): avg 7.566 max 8.028",
-    "usage helmet-gl | gpu: whole frame (command buffer): avg 1.422 max 5.142",
-    "usage helmet-gl | render: execute (without waits): avg 0.495 max 0.800",
-    "usage helmet-gl | gpu: present to the window: avg 0.458 max 0.470",
-    "usage helmet-gl | gpu: draws from clear on (one pass): avg 0.386 max 0.397",
-    "usage helmet-gl | gpu: 3D smaa 13.weights: avg 0.327 max 0.340",
-    "usage helmet-gl | gpu: 3D passes from 3D lit on (one pass): avg 0.275 max 0.364",
-    "usage helmet-gl | gfx: layout, record: avg 0.259 max 0.456",
-    "usage helmet-gl | gpu: 3D smaa 13: avg 0.148 max 0.159",
-    "usage helmet-gfx: exit 0 in 5.4 s, frames 540, p50 8.59 ms, p99 13.93 ms, cpu 0.77 ms, latency 8.21 ms, simd neon, peak RAM 385 MB",
-    "usage helmet-gfx | counters: cpu 1.15 s, 4.42 mJ/frame, cpu 1.64 J, gpu 1.01 J, ane 0.00 J, combined 2.65 J",
-    "usage helmet-gfx | system: Render.Submit: avg 8.065 max 8.692",
-    "usage helmet-gfx | gfx: next drawable (VSync): avg 7.544 max 8.015",
-    "usage helmet-gfx | gpu: whole frame (command buffer): avg 1.423 max 5.184",
-    "usage helmet-gfx | render: execute (without waits): avg 0.498 max 0.759",
-    "usage helmet-gfx | gpu: present to the window: avg 0.457 max 0.470",
-    "usage helmet-gfx | gpu: draws from clear on (one pass): avg 0.384 max 0.398",
-    "usage helmet-gfx | gpu: 3D smaa 13.weights: avg 0.328 max 0.338",
-    "usage helmet-gfx | gpu: 3D passes from 3D lit on (one pass): avg 0.275 max 0.389",
-    "usage helmet-gfx | gfx: layout, record: avg 0.260 max 0.430",
-    "usage helmet-gfx | gpu: 3D smaa 13: avg 0.149 max 0.162",
-    "usage sponza-gl: exit 0 in 3.4 s, frames 240, p50 8.14 ms, p99 14.69 ms, cpu 2.17 ms, latency 8.22 ms, simd neon, peak RAM 985 MB",
-    "usage sponza-gl | counters: cpu 1.61 s, 19.93 mJ/frame, cpu 5.33 J, gpu 0.65 J, ane 0.00 J, combined 5.98 J",
-    "usage sponza-gl | system: Render.Submit: avg 8.010 max 9.319",
-    "usage sponza-gl | gfx: next drawable (VSync): avg 6.171 max 7.972",
-    "usage sponza-gl | gpu: whole frame (command buffer): avg 1.959 max 6.197",
-    "usage sponza-gl | render: execute (without waits): avg 1.815 max 2.748",
-    "usage sponza-gl | gfx: layout, record: avg 1.127 max 1.719",
-    "usage sponza-gl | gpu: 3D passes from 3D lit on (one pass): avg 0.795 max 0.980",
-    "usage sponza-gl | gfx: 3D scene: record views (draws, shadows, programs): avg 0.481 max 0.631",
-    "usage sponza-gl | gpu: present to the window: avg 0.468 max 2.446",
-    "usage sponza-gl | gpu: draws from clear on (one pass): avg 0.392 max 1.943",
-    "usage sponza-gl | gpu: 3D smaa 233.weights: avg 0.327 max 0.335",
-    "usage sponza-gfx: exit 0 in 3.3 s, frames 240, p50 8.15 ms, p99 15.04 ms, cpu 2.21 ms, latency 8.22 ms, simd neon, peak RAM 985 MB",
-    "usage sponza-gfx | counters: cpu 1.58 s, 17.25 mJ/frame, cpu 4.53 J, gpu 0.64 J, ane 0.00 J, combined 5.17 J",
-    "usage sponza-gfx | system: Render.Submit: avg 8.004 max 9.143",
-    "usage sponza-gfx | gfx: next drawable (VSync): avg 6.145 max 7.985",
-    "usage sponza-gfx | gpu: whole frame (command buffer): avg 1.968 max 4.937",
-    "usage sponza-gfx | render: execute (without waits): avg 1.835 max 2.317",
-    "usage sponza-gfx | gfx: layout, record: avg 1.126 max 1.427",
-    "usage sponza-gfx | gpu: 3D passes from 3D lit on (one pass): avg 0.802 max 1.001",
-    "usage sponza-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.494 max 0.637",
-    "usage sponza-gfx | gpu: present to the window: avg 0.460 max 0.468",
-    "usage sponza-gfx | gpu: draws from clear on (one pass): avg 0.388 max 0.401",
-    "usage sponza-gfx | gpu: 3D smaa 233.weights: avg 0.329 max 0.336",
-    "usage sponza-gfx-small: exit 0 in 3.3 s, frames 240, p50 8.16 ms, p99 15.01 ms, cpu 2.14 ms, latency 8.22 ms, simd neon, peak RAM 984 MB",
-    "usage sponza-gfx-small | counters: cpu 1.54 s, 15.79 mJ/frame, cpu 4.57 J, gpu 0.16 J, ane 0.00 J, combined 4.74 J",
-    "usage sponza-gfx-small | system: Render.Submit: avg 8.019 max 9.197",
-    "usage sponza-gfx-small | gfx: next drawable (VSync): avg 6.209 max 7.997",
-    "usage sponza-gfx-small | render: execute (without waits): avg 1.788 max 2.782",
-    "usage sponza-gfx-small | gfx: layout, record: avg 1.134 max 2.099",
-    "usage sponza-gfx-small | gpu: whole frame (command buffer): avg 0.791 max 5.009",
-    "usage sponza-gfx-small | gpu: 3D passes from 3D lit on (one pass): avg 0.581 max 1.101",
-    "usage sponza-gfx-small | gfx: 3D scene: record views (draws, shadows, programs): avg 0.458 max 0.579",
-    "usage sponza-gfx-small | gpu: draws from clear on (one pass): avg 0.064 max 0.116",
-    "usage sponza-gfx-small | gpu: present to the window: avg 0.060 max 0.082",
-    "usage sponza-gfx-small | gfx: gfx: renderer, not itemised: avg 0.059 max 0.155",
-    "usage sponza-gl-small: exit 0 in 3.3 s, frames 240, p50 8.23 ms, p99 14.43 ms, cpu 2.06 ms, latency 8.24 ms, simd neon, peak RAM 985 MB",
-    "usage sponza-gl-small | counters: cpu 1.51 s, 16.08 mJ/frame, cpu 4.66 J, gpu 0.16 J, ane 0.00 J, combined 4.83 J",
-    "usage sponza-gl-small | system: Render.Submit: avg 8.052 max 9.279",
-    "usage sponza-gl-small | gfx: next drawable (VSync): avg 6.312 max 8.003",
-    "usage sponza-gl-small | render: execute (without waits): avg 1.719 max 2.365",
-    "usage sponza-gl-small | gfx: layout, record: avg 1.092 max 1.492",
-    "usage sponza-gl-small | gpu: whole frame (command buffer): avg 0.752 max 3.741",
-    "usage sponza-gl-small | gpu: 3D passes from 3D lit on (one pass): avg 0.562 max 0.718",
-    "usage sponza-gl-small | gfx: 3D scene: record views (draws, shadows, programs): avg 0.443 max 0.591",
-    "usage sponza-gl-small | gpu: draws from clear on (one pass): avg 0.062 max 0.070",
-    "usage sponza-gl-small | gpu: present to the window: avg 0.060 max 0.070",
-    "usage sponza-gl-small | gfx: gfx: renderer, not itemised: avg 0.056 max 0.098",
-    "usage morph-gfx: exit 0 in 2.8 s, frames 240, p50 8.62 ms, p99 13.78 ms, cpu 0.77 ms, latency 8.21 ms, simd neon, peak RAM 110 MB",
-    "usage morph-gfx | counters: cpu 0.63 s, 3.89 mJ/frame, cpu 0.66 J, gpu 0.51 J, ane 0.00 J, combined 1.17 J",
-    "usage morph-gfx | system: Render.Submit: avg 8.058 max 8.717",
-    "usage morph-gfx | gfx: next drawable (VSync): avg 7.538 max 8.040",
-    "usage morph-gfx | gpu: whole frame (command buffer): avg 1.350 max 4.635",
-    "usage morph-gfx | render: execute (without waits): avg 0.498 max 0.729",
-    "usage morph-gfx | gpu: present to the window: avg 0.460 max 0.479",
-    "usage morph-gfx | gpu: draws from clear on (one pass): avg 0.388 max 0.403",
-    "usage morph-gfx | gpu: 3D smaa 8.weights: avg 0.326 max 0.336",
-    "usage morph-gfx | gfx: layout, record: avg 0.257 max 0.410",
-    "usage morph-gfx | gpu: 3D passes from 3D lit on (one pass): avg 0.194 max 0.262",
-    "usage morph-gfx | gpu: 3D smaa 8: avg 0.151 max 0.160",
-    "usage utf8-name-gl: exit 0 in 1.3 s, frames 119, p50 8.48 ms, p99 15.98 ms, cpu 1.29 ms, latency 8.45 ms, simd neon, peak RAM 107 MB",
-    "usage utf8-name-gl | counters: cpu 0.39 s, 4.66 mJ/frame, cpu 0.31 J, gpu 0.25 J, ane 0.00 J, combined 0.56 J",
-    "usage utf8-name-gl | system: Render.Submit: avg 8.040 max 9.541",
-    "usage utf8-name-gl | gfx: next drawable (VSync): avg 7.570 max 9.412",
-    "usage utf8-name-gl | gpu: whole frame (command buffer): avg 1.320 max 5.780",
-    "usage utf8-name-gl | render: execute (without waits): avg 0.452 max 4.537",
-    "usage utf8-name-gl | gpu: present to the window: avg 0.449 max 0.469",
-    "usage utf8-name-gl | gpu: draws from clear on (one pass): avg 0.377 max 0.397",
-    "usage utf8-name-gl | gpu: 3D smaa 7.weights: avg 0.323 max 0.343",
-    "usage utf8-name-gl | gfx: layout, record: avg 0.250 max 4.084",
-    "usage utf8-name-gl | gpu: 3D passes from 3D lit on (one pass): avg 0.157 max 0.201",
-    "usage utf8-name-gl | gpu: 3D smaa 7: avg 0.147 max 0.158",
-    "usage vr-avatar-gfx: exit 0 in 3.0 s, frames 240, p50 8.44 ms, p99 14.54 ms, cpu 2.71 ms, latency 8.21 ms, simd neon, peak RAM 388 MB",
-    "usage vr-avatar-gfx | counters: cpu 1.45 s, 20.93 mJ/frame, cpu 2.90 J, gpu 3.39 J, ane 0.00 J, combined 6.28 J",
-    "usage vr-avatar-gfx | system: Render.Submit: avg 7.529 max 8.767",
-    "usage vr-avatar-gfx | gpu: whole frame (command buffer): avg 7.015 max 10.364",
-    "usage vr-avatar-gfx | gfx: next drawable (VSync): avg 5.637 max 6.888",
-    "usage vr-avatar-gfx | gpu: 3D smaa 21.weights: avg 2.603 max 3.088",
-    "usage vr-avatar-gfx | render: execute (without waits): avg 1.851 max 2.416",
-    "usage vr-avatar-gfx | gpu: 3D smaa 21: avg 1.420 max 2.309",
-    "usage vr-avatar-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.934 max 1.333",
-    "usage vr-avatar-gfx | gpu: 3D passes from 3D lit on (one pass): avg 0.857 max 0.964",
-    "usage vr-avatar-gfx | gpu: 3D smaa 21.edges: avg 0.835 max 1.000",
-    "usage vr-avatar-gfx | gfx: layout, record: avg 0.705 max 1.041",
+    "usage fox-anim-gl: exit 0 in 5.5 s, frames 540, p50 8.24 ms, p99 14.10 ms, cpu 1.39 ms, latency 8.20 ms, simd neon, peak RAM 117 MB",
+    "usage fox-anim-gl | counters: cpu 1.64 s, 7.97 mJ/frame, cpu 3.17 J, gpu 1.61 J, ane 0.00 J, combined 4.78 J",
+    "usage fox-anim-gl | system: Render.Submit: avg 7.914 max 9.181",
+    "usage fox-anim-gl | gfx: next drawable (VSync): avg 6.948 max 8.058",
+    "usage fox-anim-gl | gpu: whole frame (command buffer): avg 3.088 max 5.197",
+    "usage fox-anim-gl | gpu: 3D shadow map: avg 1.047 max 3.242",
+    "usage fox-anim-gl | render: execute (without waits): avg 0.928 max 1.495",
+    "usage fox-anim-gl | gpu: store:3D shadow 7: avg 0.662 max 0.773",
+    "usage fox-anim-gl | gfx: layout, record: avg 0.530 max 0.917",
+    "usage fox-anim-gl | gpu: present to the window: avg 0.482 max 0.494",
+    "usage fox-anim-gl | gpu: draws from clear on (one pass): avg 0.413 max 0.429",
+    "usage fox-anim-gl | gpu: 3D smaa 7.weights: avg 0.331 max 0.337",
+    "usage fox-anim-gfx: exit 0 in 5.3 s, frames 540, p50 8.27 ms, p99 15.42 ms, cpu 1.39 ms, latency 8.16 ms, simd neon, peak RAM 117 MB",
+    "usage fox-anim-gfx | counters: cpu 1.56 s, 5.69 mJ/frame, cpu 1.83 J, gpu 1.58 J, ane 0.00 J, combined 3.41 J",
+    "usage fox-anim-gfx | system: Render.Submit: avg 7.901 max 13.315",
+    "usage fox-anim-gfx | gfx: next drawable (VSync): avg 6.915 max 8.068",
+    "usage fox-anim-gfx | gpu: whole frame (command buffer): avg 3.138 max 5.345",
+    "usage fox-anim-gfx | gpu: 3D shadow map: avg 1.077 max 2.907",
+    "usage fox-anim-gfx | render: execute (without waits): avg 0.920 max 1.602",
+    "usage fox-anim-gfx | gpu: store:3D shadow 7: avg 0.678 max 1.050",
+    "usage fox-anim-gfx | gfx: layout, record: avg 0.523 max 0.989",
+    "usage fox-anim-gfx | gpu: present to the window: avg 0.483 max 0.499",
+    "usage fox-anim-gfx | gpu: draws from clear on (one pass): avg 0.414 max 0.430",
+    "usage fox-anim-gfx | gpu: 3D smaa 7.weights: avg 0.329 max 0.340",
+    "usage cesium-gfx: exit 0 in 5.3 s, frames 540, p50 8.24 ms, p99 14.21 ms, cpu 1.40 ms, latency 8.21 ms, simd neon, peak RAM 124 MB",
+    "usage cesium-gfx | counters: cpu 1.57 s, 5.42 mJ/frame, cpu 1.67 J, gpu 1.58 J, ane 0.00 J, combined 3.25 J",
+    "usage cesium-gfx | system: Render.Submit: avg 7.939 max 9.104",
+    "usage cesium-gfx | gfx: next drawable (VSync): avg 6.938 max 8.024",
+    "usage cesium-gfx | gpu: whole frame (command buffer): avg 3.201 max 5.201",
+    "usage cesium-gfx | gpu: 3D shadow map: avg 1.090 max 1.528",
+    "usage cesium-gfx | render: execute (without waits): avg 0.966 max 1.598",
+    "usage cesium-gfx | gpu: store:3D shadow 7: avg 0.685 max 0.819",
+    "usage cesium-gfx | gfx: layout, record: avg 0.507 max 0.971",
+    "usage cesium-gfx | gpu: present to the window: avg 0.484 max 0.523",
+    "usage cesium-gfx | gpu: draws from clear on (one pass): avg 0.415 max 0.458",
+    "usage cesium-gfx | gpu: 3D smaa 7.weights: avg 0.336 max 1.384",
+    "usage cesium-software: exit 0 in 1.8 s, frames 59, p50 24.86 ms, p99 104.31 ms, cpu 25.89 ms, latency 25.26 ms, simd neon, peak RAM 389 MB",
+    "usage cesium-software | counters: cpu 7.00 s, 528.23 mJ/frame, cpu 31.68 J, gpu 0.01 J, ane 0.00 J, combined 31.69 J",
+    "usage cesium-software | system: Render.Submit: avg 22.299 max 36.864",
+    "usage cesium-software | render: execute (without waits): avg 22.294 max 36.851",
+    "usage cesium-software | gfx: 3D lit: avg 6.276 max 7.926",
+    "usage cesium-software | gfx: shapes 0: avg 4.283 max 5.358",
+    "usage cesium-software | gfx: 3D smaa 7.weights: avg 2.988 max 4.123",
+    "usage cesium-software | gfx: 3D shadow map: avg 2.275 max 3.716",
+    "usage cesium-software | gfx: shapes 1: avg 1.605 max 1.664",
+    "usage cesium-software | gfx: gfx: renderer, not itemised: avg 1.382 max 3.961",
+    "usage cesium-software | gfx: present (convert + blit to the window): avg 1.136 max 1.396",
+    "usage cesium-software | gfx: 3D smaa 7: avg 1.135 max 1.535",
+    "usage helmet-gl: exit 0 in 5.5 s, frames 540, p50 8.57 ms, p99 14.22 ms, cpu 0.96 ms, latency 8.21 ms, simd neon, peak RAM 385 MB",
+    "usage helmet-gl | counters: cpu 1.35 s, 5.67 mJ/frame, cpu 2.36 J, gpu 1.04 J, ane 0.00 J, combined 3.40 J",
+    "usage helmet-gl | system: Render.Submit: avg 8.025 max 8.940",
+    "usage helmet-gl | gfx: next drawable (VSync): avg 7.381 max 8.075",
+    "usage helmet-gl | gpu: whole frame (command buffer): avg 1.470 max 5.352",
+    "usage helmet-gl | render: execute (without waits): avg 0.616 max 1.036",
+    "usage helmet-gl | gpu: present to the window: avg 0.459 max 1.634",
+    "usage helmet-gl | gpu: draws from clear on (one pass): avg 0.384 max 0.417",
+    "usage helmet-gl | gfx: layout, record: avg 0.339 max 0.605",
+    "usage helmet-gl | gpu: 3D smaa 13.weights: avg 0.331 max 0.353",
+    "usage helmet-gl | gpu: 3D passes from 3D lit on (one pass): avg 0.301 max 0.436",
+    "usage helmet-gl | gfx: 3D scene: record views (draws, shadows, programs): avg 0.164 max 0.257",
+    "usage helmet-gfx: exit 0 in 5.4 s, frames 540, p50 8.57 ms, p99 14.18 ms, cpu 0.97 ms, latency 8.19 ms, simd neon, peak RAM 385 MB",
+    "usage helmet-gfx | counters: cpu 1.32 s, 5.71 mJ/frame, cpu 2.41 J, gpu 1.02 J, ane 0.00 J, combined 3.43 J",
+    "usage helmet-gfx | system: Render.Submit: avg 8.003 max 9.029",
+    "usage helmet-gfx | gfx: next drawable (VSync): avg 7.352 max 8.048",
+    "usage helmet-gfx | gpu: whole frame (command buffer): avg 1.464 max 4.499",
+    "usage helmet-gfx | render: execute (without waits): avg 0.622 max 1.009",
+    "usage helmet-gfx | gpu: present to the window: avg 0.457 max 0.466",
+    "usage helmet-gfx | gpu: draws from clear on (one pass): avg 0.384 max 0.396",
+    "usage helmet-gfx | gfx: layout, record: avg 0.344 max 0.613",
+    "usage helmet-gfx | gpu: 3D smaa 13.weights: avg 0.328 max 0.343",
+    "usage helmet-gfx | gpu: 3D passes from 3D lit on (one pass): avg 0.301 max 0.388",
+    "usage helmet-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.165 max 0.255",
+    "usage sponza-gl: exit 0 in 3.4 s, frames 240, p50 8.34 ms, p99 14.68 ms, cpu 2.46 ms, latency 8.06 ms, simd neon, peak RAM 984 MB",
+    "usage sponza-gl | counters: cpu 1.77 s, 25.50 mJ/frame, cpu 6.91 J, gpu 0.74 J, ane 0.00 J, combined 7.65 J",
+    "usage sponza-gl | system: Render.Submit: avg 7.938 max 12.232",
+    "usage sponza-gl | gfx: next drawable (VSync): avg 5.741 max 6.932",
+    "usage sponza-gl | render: execute (without waits): avg 2.016 max 3.064",
+    "usage sponza-gl | gpu: whole frame (command buffer): avg 1.956 max 6.294",
+    "usage sponza-gl | gfx: layout, record: avg 1.251 max 1.880",
+    "usage sponza-gl | gpu: 3D passes from 3D lit on (one pass): avg 0.798 max 1.015",
+    "usage sponza-gl | gfx: 3D scene: record views (draws, shadows, programs): avg 0.507 max 0.712",
+    "usage sponza-gl | gpu: present to the window: avg 0.459 max 0.570",
+    "usage sponza-gl | gpu: draws from clear on (one pass): avg 0.384 max 0.488",
+    "usage sponza-gl | gpu: 3D smaa 233.weights: avg 0.327 max 0.444",
+    "usage sponza-gfx: exit 0 in 3.3 s, frames 240, p50 8.30 ms, p99 14.73 ms, cpu 2.39 ms, latency 8.19 ms, simd neon, peak RAM 984 MB",
+    "usage sponza-gfx | counters: cpu 1.67 s, 18.68 mJ/frame, cpu 4.96 J, gpu 0.65 J, ane 0.00 J, combined 5.60 J",
+    "usage sponza-gfx | system: Render.Submit: avg 7.958 max 12.212",
+    "usage sponza-gfx | gfx: next drawable (VSync): avg 5.942 max 7.989",
+    "usage sponza-gfx | gpu: whole frame (command buffer): avg 1.980 max 6.361",
+    "usage sponza-gfx | render: execute (without waits): avg 1.972 max 2.894",
+    "usage sponza-gfx | gfx: layout, record: avg 1.216 max 1.853",
+    "usage sponza-gfx | gpu: 3D passes from 3D lit on (one pass): avg 0.825 max 0.990",
+    "usage sponza-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.515 max 0.691",
+    "usage sponza-gfx | gpu: present to the window: avg 0.459 max 0.466",
+    "usage sponza-gfx | gpu: draws from clear on (one pass): avg 0.385 max 0.396",
+    "usage sponza-gfx | gpu: 3D smaa 233.weights: avg 0.327 max 0.337",
+    "usage sponza-gfx-small: exit 0 in 3.3 s, frames 240, p50 8.31 ms, p99 15.48 ms, cpu 2.44 ms, latency 7.96 ms, simd neon, peak RAM 985 MB",
+    "usage sponza-gfx-small | counters: cpu 1.69 s, 17.34 mJ/frame, cpu 5.03 J, gpu 0.17 J, ane 0.00 J, combined 5.20 J",
+    "usage sponza-gfx-small | system: Render.Submit: avg 7.966 max 12.280",
+    "usage sponza-gfx-small | gfx: next drawable (VSync): avg 5.652 max 6.890",
+    "usage sponza-gfx-small | render: execute (without waits): avg 2.023 max 2.484",
+    "usage sponza-gfx-small | gfx: layout, record: avg 1.282 max 1.581",
+    "usage sponza-gfx-small | gpu: whole frame (command buffer): avg 0.854 max 3.767",
+    "usage sponza-gfx-small | gpu: 3D passes from 3D lit on (one pass): avg 0.645 max 0.815",
+    "usage sponza-gfx-small | gfx: 3D scene: record views (draws, shadows, programs): avg 0.492 max 0.627",
+    "usage sponza-gfx-small | gfx: gfx: renderer, not itemised: avg 0.091 max 0.222",
+    "usage sponza-gfx-small | gpu: draws from clear on (one pass): avg 0.067 max 0.075",
+    "usage sponza-gfx-small | gpu: present to the window: avg 0.062 max 0.070",
+    "usage sponza-gl-small: exit 0 in 3.3 s, frames 240, p50 8.15 ms, p99 14.76 ms, cpu 2.23 ms, latency 8.24 ms, simd neon, peak RAM 984 MB",
+    "usage sponza-gl-small | counters: cpu 1.60 s, 16.40 mJ/frame, cpu 4.76 J, gpu 0.16 J, ane 0.00 J, combined 4.92 J",
+    "usage sponza-gl-small | system: Render.Submit: avg 8.031 max 9.196",
+    "usage sponza-gl-small | gfx: next drawable (VSync): avg 6.143 max 7.989",
+    "usage sponza-gl-small | render: execute (without waits): avg 1.864 max 2.456",
+    "usage sponza-gl-small | gfx: layout, record: avg 1.192 max 1.574",
+    "usage sponza-gl-small | gpu: whole frame (command buffer): avg 0.781 max 4.305",
+    "usage sponza-gl-small | gpu: 3D passes from 3D lit on (one pass): avg 0.575 max 0.745",
+    "usage sponza-gl-small | gfx: 3D scene: record views (draws, shadows, programs): avg 0.472 max 0.618",
+    "usage sponza-gl-small | gpu: draws from clear on (one pass): avg 0.067 max 0.078",
+    "usage sponza-gl-small | gfx: gfx: renderer, not itemised: avg 0.063 max 0.143",
+    "usage sponza-gl-small | gpu: present to the window: avg 0.061 max 0.070",
+    "usage morph-gfx: exit 0 in 2.8 s, frames 240, p50 8.25 ms, p99 15.14 ms, cpu 1.05 ms, latency 8.19 ms, simd neon, peak RAM 110 MB",
+    "usage morph-gfx | counters: cpu 0.74 s, 5.11 mJ/frame, cpu 1.02 J, gpu 0.51 J, ane 0.00 J, combined 1.53 J",
+    "usage morph-gfx | system: Render.Submit: avg 7.975 max 8.942",
+    "usage morph-gfx | gfx: next drawable (VSync): avg 7.291 max 8.046",
+    "usage morph-gfx | gpu: whole frame (command buffer): avg 1.395 max 4.995",
+    "usage morph-gfx | render: execute (without waits): avg 0.655 max 1.053",
+    "usage morph-gfx | gpu: present to the window: avg 0.459 max 0.496",
+    "usage morph-gfx | gpu: draws from clear on (one pass): avg 0.388 max 0.408",
+    "usage morph-gfx | gfx: layout, record: avg 0.361 max 0.622",
+    "usage morph-gfx | gpu: 3D smaa 8.weights: avg 0.327 max 0.338",
+    "usage morph-gfx | gpu: 3D passes from 3D lit on (one pass): avg 0.216 max 0.292",
+    "usage morph-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.174 max 0.250",
+    "usage utf8-name-gl: exit 0 in 1.3 s, frames 119, p50 8.51 ms, p99 16.13 ms, cpu 1.46 ms, latency 8.45 ms, simd neon, peak RAM 107 MB",
+    "usage utf8-name-gl | counters: cpu 0.43 s, 6.62 mJ/frame, cpu 0.55 J, gpu 0.25 J, ane 0.00 J, combined 0.79 J",
+    "usage utf8-name-gl | system: Render.Submit: avg 7.950 max 9.534",
+    "usage utf8-name-gl | gfx: next drawable (VSync): avg 7.397 max 9.404",
+    "usage utf8-name-gl | gpu: whole frame (command buffer): avg 1.358 max 5.857",
+    "usage utf8-name-gl | render: execute (without waits): avg 0.530 max 4.539",
+    "usage utf8-name-gl | gpu: present to the window: avg 0.448 max 0.471",
+    "usage utf8-name-gl | gpu: draws from clear on (one pass): avg 0.376 max 0.397",
+    "usage utf8-name-gl | gpu: 3D smaa 7.weights: avg 0.324 max 0.378",
+    "usage utf8-name-gl | gfx: layout, record: avg 0.300 max 4.075",
+    "usage utf8-name-gl | gpu: 3D passes from 3D lit on (one pass): avg 0.183 max 2.615",
+    "usage utf8-name-gl | gpu: 3D smaa 7: avg 0.148 max 0.367",
+    "usage vr-avatar-gfx: exit 0 in 3.0 s, frames 240, p50 8.34 ms, p99 15.15 ms, cpu 3.01 ms, latency 8.20 ms, simd neon, peak RAM 389 MB",
+    "usage vr-avatar-gfx | counters: cpu 1.57 s, 21.38 mJ/frame, cpu 3.06 J, gpu 3.36 J, ane 0.00 J, combined 6.41 J",
+    "usage vr-avatar-gfx | system: Render.Submit: avg 7.449 max 8.944",
+    "usage vr-avatar-gfx | gpu: whole frame (command buffer): avg 6.875 max 8.110",
+    "usage vr-avatar-gfx | gfx: next drawable (VSync): avg 5.342 max 6.910",
+    "usage vr-avatar-gfx | gpu: 3D smaa 21.weights: avg 2.577 max 3.111",
+    "usage vr-avatar-gfx | render: execute (without waits): avg 2.059 max 2.607",
+    "usage vr-avatar-gfx | gpu: 3D smaa 21: avg 1.388 max 1.631",
+    "usage vr-avatar-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 1.009 max 1.344",
+    "usage vr-avatar-gfx | gpu: 3D smaa 21.edges: avg 0.813 max 0.973",
+    "usage vr-avatar-gfx | gpu: 3D passes from 3D lit on (one pass): avg 0.811 max 0.969",
+    "usage vr-avatar-gfx | gfx: layout, record: avg 0.795 max 1.206",
     "usage ui-gl: exit 0 in 0.3 s, frames 240, p50 0.04 ms, p99 0.05 ms, cpu 0.04 ms, latency 0.04 ms, simd neon, peak RAM 108 MB",
     "usage ui-gl | counters: cpu 0.23 s",
-    "usage ui-gl | system: Render.Submit: avg 0.014 max 0.023",
+    "usage ui-gl | system: Render.Submit: avg 0.014 max 0.021",
     "usage ui-gl | render: execute (without waits): avg 0.012 max 0.015",
-    "usage ui-gl | gfx: frame content hash (skip unchanged frames): avg 0.009 max 0.011",
-    "usage ui-gl | system: Render.Begin: avg 0.002 max 0.006",
-    "usage ui-gl | gfx: 2D device: record frame (programs, textures): avg 0.001 max 0.003",
+    "usage ui-gl | gfx: frame content hash (skip unchanged frames): avg 0.009 max 0.010",
+    "usage ui-gl | system: Render.Begin: avg 0.002 max 0.019",
+    "usage ui-gl | gfx: 2D device: record frame (programs, textures): avg 0.001 max 0.002",
     "usage ui-gl | gfx: 2D device: expand sprites to vertices: avg 0.001 max 0.001",
-    "usage ui-gl | gfx: 2D device: other: avg 0.000 max 0.000",
+    "usage ui-gl | gfx: 2D device: other: avg 0.000 max 0.001",
     "usage ui-gl | gfx: gfx: renderer, not itemised: avg 0.000 max 0.001",
     "usage ui-gl | gfx: frame shape hash (plan cache key): avg 0.000 max 0.000",
     "usage ui-gl | system: Render.Sprites: avg 0.000 max 0.000",
-    "usage ui-gfx: exit 0 in 0.3 s, frames 240, p50 0.04 ms, p99 0.05 ms, cpu 0.04 ms, latency 0.04 ms, simd neon, peak RAM 108 MB",
+    "usage ui-gfx: exit 0 in 0.3 s, frames 240, p50 0.04 ms, p99 0.05 ms, cpu 0.04 ms, latency 0.04 ms, simd neon, peak RAM 107 MB",
     "usage ui-gfx | counters: cpu 0.21 s",
-    "usage ui-gfx | system: Render.Submit: avg 0.014 max 0.026",
-    "usage ui-gfx | render: execute (without waits): avg 0.012 max 0.024",
+    "usage ui-gfx | system: Render.Submit: avg 0.015 max 0.018",
+    "usage ui-gfx | render: execute (without waits): avg 0.013 max 0.016",
     "usage ui-gfx | gfx: frame content hash (skip unchanged frames): avg 0.009 max 0.011",
     "usage ui-gfx | system: Render.Begin: avg 0.002 max 0.002",
-    "usage ui-gfx | gfx: 2D device: record frame (programs, textures): avg 0.002 max 0.013",
+    "usage ui-gfx | gfx: 2D device: record frame (programs, textures): avg 0.002 max 0.002",
     "usage ui-gfx | gfx: 2D device: expand sprites to vertices: avg 0.001 max 0.001",
     "usage ui-gfx | gfx: 2D device: other: avg 0.000 max 0.000",
     "usage ui-gfx | gfx: gfx: renderer, not itemised: avg 0.000 max 0.000",
     "usage ui-gfx | gfx: frame shape hash (plan cache key): avg 0.000 max 0.000",
     "usage ui-gfx | system: Render.Sprites: avg 0.000 max 0.000",
-    "usage audio-lab: exit 0 in 3.9 s, frames 240, p50 8.38 ms, p99 14.81 ms, cpu 0.54 ms, latency 6.11 ms, simd neon, peak RAM 109 MB",
-    "usage audio-lab | counters: cpu 0.69 s, 8.70 mJ/frame, cpu 2.53 J, gpu 0.09 J, ane 0.00 J, combined 2.61 J",
-    "usage audio-lab | system: Render.Submit: avg 8.056 max 14.656",
-    "usage audio-lab | gfx: next drawable (VSync): avg 5.677 max 9.117",
-    "usage audio-lab | gpu: whole frame (command buffer): avg 0.264 max 0.272",
-    "usage audio-lab | render: execute (without waits): avg 0.244 max 0.420",
-    "usage audio-lab | gpu: present to the window: avg 0.225 max 0.231",
-    "usage audio-lab | gpu: draws from clear on (one pass): avg 0.160 max 0.168",
-    "usage audio-lab | gfx: layout, record: avg 0.154 max 0.248",
-    "usage audio-lab | system: Render.Begin: avg 0.023 max 0.050",
-    "usage audio-lab | gfx: frame content hash (skip unchanged frames): avg 0.021 max 0.090",
-    "usage audio-lab | gfx: commit: avg 0.020 max 0.034"
+    "usage audio-lab: exit 0 in 2.9 s, frames 240, p50 8.50 ms, p99 14.69 ms, cpu 0.63 ms, latency 8.19 ms, simd neon, peak RAM 107 MB",
+    "usage audio-lab | counters: cpu 0.59 s, 6.39 mJ/frame, cpu 1.83 J, gpu 0.09 J, ane 0.00 J, combined 1.92 J",
+    "usage audio-lab | system: Render.Submit: avg 7.994 max 9.273",
+    "usage audio-lab | gfx: next drawable (VSync): avg 7.672 max 9.019",
+    "usage audio-lab | render: execute (without waits): avg 0.292 max 0.451",
+    "usage audio-lab | gpu: whole frame (command buffer): avg 0.267 max 0.338",
+    "usage audio-lab | gpu: present to the window: avg 0.225 max 0.264",
+    "usage audio-lab | gfx: layout, record: avg 0.192 max 0.331",
+    "usage audio-lab | gpu: draws from clear on (one pass): avg 0.159 max 0.191",
+    "usage audio-lab | system: Render.Begin: avg 0.030 max 0.060",
+    "usage audio-lab | gfx: commit: avg 0.023 max 0.034",
+    "usage audio-lab | gfx: frame content hash (skip unchanged frames): avg 0.021 max 0.102"
    ],
    "runs": {
     "audio-lab": {
-     "child_sys_s": 0.26,
-     "child_user_s": 0.43,
+     "child_sys_s": 0.23,
+     "child_user_s": 0.36,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 2.611,
-      "cpu": 2.527,
-      "gpu": 0.085
+      "combined": 1.916,
+      "cpu": 1.831,
+      "gpu": 0.087
      },
-     "energy_total_j": 2.611,
+     "energy_total_j": 1.916,
      "frame_ms": {
-      "avg_ms": 8.3235,
-      "cpu_avg_ms": 0.5381,
-      "max_ms": 15.4897,
-      "p50_ms": 8.3846,
-      "p999_ms": 15.4897,
-      "p99_ms": 14.8116
+      "avg_ms": 8.3073,
+      "cpu_avg_ms": 0.6331,
+      "max_ms": 15.8434,
+      "p50_ms": 8.4972,
+      "p999_ms": 15.8434,
+      "p99_ms": 14.687
      },
      "frames": 300,
-     "j_per_frame": 0.008703,
+     "j_per_frame": 0.006387,
      "top_systems_ms": [
-      {
-       "avg": 365.0,
-       "max": 365.0,
-       "name": "draws from Lab.Draw"
-      },
       {
        "avg": 365.0,
        "max": 365.0,
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 108.4204,
-       "max": 108.5312,
+       "avg": 365.0,
+       "max": 365.0,
+       "name": "draws from Lab.Draw"
+      },
+      {
+       "avg": 107.1255,
+       "max": 107.25,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 8.1232,
-       "max": 14.7162,
-       "name": "phase: update + late update + render"
-      },
-      {
-       "avg": 8.0556,
-       "max": 14.6561,
-       "name": "system: Render.Submit"
-      },
-      {
-       "avg": 6.1132,
-       "max": 9.3725,
+       "avg": 8.191,
+       "max": 9.4091,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 5.677,
-       "max": 9.1171,
+       "avg": 8.0757,
+       "max": 9.339,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 7.9936,
+       "max": 9.2734,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 7.6717,
+       "max": 9.0193,
        "name": "gfx: next drawable (VSync)"
       },
       {
@@ -2834,98 +2791,98 @@
        "name": "world: entities"
       }
      ],
-     "wall_s": 3.876
+     "wall_s": 2.94
     },
     "cesium-gfx": {
-     "child_sys_s": 0.45,
-     "child_user_s": 0.86,
+     "child_sys_s": 0.53,
+     "child_user_s": 1.04,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 2.705,
-      "cpu": 1.119,
-      "gpu": 1.588
+      "combined": 3.25,
+      "cpu": 1.668,
+      "gpu": 1.58
      },
-     "energy_total_j": 2.705,
+     "energy_total_j": 3.25,
      "frame_ms": {
-      "avg_ms": 8.3384,
-      "cpu_avg_ms": 1.1354,
-      "max_ms": 16.3948,
-      "p50_ms": 8.0646,
-      "p999_ms": 16.3948,
-      "p99_ms": 14.4059
+      "avg_ms": 8.3415,
+      "cpu_avg_ms": 1.3993,
+      "max_ms": 16.5986,
+      "p50_ms": 8.2372,
+      "p999_ms": 16.5986,
+      "p99_ms": 14.215
      },
      "frames": 600,
-     "j_per_frame": 0.004508,
+     "j_per_frame": 0.005417,
      "top_systems_ms": [
       {
-       "avg": 279.6852,
+       "avg": 279.6926,
        "max": 280.0,
        "name": "draws from Viewer.Draw"
       },
       {
-       "avg": 279.6852,
+       "avg": 279.6926,
        "max": 280.0,
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 123.0231,
-       "max": 123.2969,
+       "avg": 122.9901,
+       "max": 123.2656,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 8.2196,
-       "max": 9.2551,
+       "avg": 8.2089,
+       "max": 9.3773,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.1141,
-       "max": 9.1625,
+       "avg": 8.0708,
+       "max": 9.2562,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0182,
-       "max": 9.0553,
+       "avg": 7.9391,
+       "max": 9.1042,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 7.2002,
-       "max": 8.018,
+       "avg": 6.938,
+       "max": 8.0238,
        "name": "gfx: next drawable (VSync)"
       },
       {
-       "avg": 3.1544,
-       "max": 5.1151,
+       "avg": 3.2009,
+       "max": 5.2013,
        "name": "gpu: whole frame (command buffer)"
       }
      ],
-     "wall_s": 5.319
+     "wall_s": 5.328
     },
     "cesium-software": {
-     "child_sys_s": 0.2,
-     "child_user_s": 6.77,
+     "child_sys_s": 0.21,
+     "child_user_s": 6.79,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 30.687,
-      "cpu": 30.674,
-      "gpu": 0.013
+      "combined": 31.694,
+      "cpu": 31.684,
+      "gpu": 0.01
      },
-     "energy_total_j": 30.687,
+     "energy_total_j": 31.694,
      "frame_ms": {
-      "avg_ms": 26.005,
-      "cpu_avg_ms": 26.0032,
-      "max_ms": 105.8011,
-      "p50_ms": 25.0423,
-      "p999_ms": 105.8011,
-      "p99_ms": 105.8011
+      "avg_ms": 25.8964,
+      "cpu_avg_ms": 25.8947,
+      "max_ms": 104.3149,
+      "p50_ms": 24.8617,
+      "p999_ms": 104.3149,
+      "p99_ms": 104.3149
      },
      "frames": 60,
-     "j_per_frame": 0.51145,
+     "j_per_frame": 0.528233,
      "top_systems_ms": [
       {
-       "avg": 242.0972,
-       "max": 381.5781,
+       "avg": 242.0193,
+       "max": 381.4844,
        "name": "memory: process (MB)"
       },
       {
@@ -2939,194 +2896,189 @@
        "name": "draws from Viewer.Draw"
       },
       {
-       "avg": 25.3674,
-       "max": 72.3887,
+       "avg": 25.2567,
+       "max": 70.6881,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 22.322,
-       "max": 34.1364,
+       "avg": 22.3195,
+       "max": 36.9664,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 22.3026,
-       "max": 34.0388,
+       "avg": 22.2993,
+       "max": 36.8636,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 22.2975,
-       "max": 34.0282,
+       "avg": 22.294,
+       "max": 36.8513,
        "name": "render: execute (without waits)"
       },
       {
-       "avg": 18.4392,
-       "max": 19.8893,
+       "avg": 18.6061,
+       "max": 19.949,
        "name": "CPU power (W)"
       }
      ],
-     "wall_s": 1.764
+     "wall_s": 1.757
     },
     "fox-anim-gfx": {
-     "child_sys_s": 0.46,
-     "child_user_s": 0.82,
+     "child_sys_s": 0.53,
+     "child_user_s": 1.03,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 2.717,
-      "cpu": 1.123,
-      "gpu": 1.595
+      "combined": 3.412,
+      "cpu": 1.832,
+      "gpu": 1.58
      },
-     "energy_total_j": 2.717,
+     "energy_total_j": 3.412,
      "frame_ms": {
-      "avg_ms": 8.3398,
-      "cpu_avg_ms": 1.08,
-      "max_ms": 16.1258,
-      "p50_ms": 8.0548,
-      "p999_ms": 16.1258,
-      "p99_ms": 15.5972
+      "avg_ms": 8.3355,
+      "cpu_avg_ms": 1.388,
+      "max_ms": 17.1648,
+      "p50_ms": 8.267,
+      "p999_ms": 17.1648,
+      "p99_ms": 15.418
      },
      "frames": 600,
-     "j_per_frame": 0.004528,
+     "j_per_frame": 0.005687,
      "top_systems_ms": [
       {
-       "avg": 278.1463,
+       "avg": 278.1481,
        "max": 279.0,
        "name": "draws from Viewer.Draw"
       },
       {
-       "avg": 278.1463,
+       "avg": 278.1481,
        "max": 279.0,
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 116.2314,
-       "max": 116.5156,
-       "name": "memory: process (MB)"
-      },
-      {
-       "avg": 8.2196,
-       "max": 9.259,
-       "name": "latency: input -> present (ms)"
-      },
-      {
-       "avg": 8.1122,
-       "max": 9.1059,
-       "name": "phase: update + late update + render"
-      },
-      {
-       "avg": 8.0154,
-       "max": 8.9823,
-       "name": "system: Render.Submit"
-      },
-      {
-       "avg": 7.2568,
-       "max": 8.0168,
-       "name": "gfx: next drawable (VSync)"
-      },
-      {
-       "avg": 3.1098,
-       "max": 5.1987,
-       "name": "gpu: whole frame (command buffer)"
-      }
-     ],
-     "wall_s": 5.312
-    },
-    "fox-anim-gl": {
-     "child_sys_s": 0.55,
-     "child_user_s": 0.82,
-     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
-     "energy_j": {
-      "ane": 0.0,
-      "combined": 4.093,
-      "cpu": 2.394,
-      "gpu": 1.699
-     },
-     "energy_total_j": 4.093,
-     "frame_ms": {
-      "avg_ms": 8.3357,
-      "cpu_avg_ms": 1.0702,
-      "max_ms": 16.1978,
-      "p50_ms": 8.0632,
-      "p999_ms": 16.1978,
-      "p99_ms": 15.3243
-     },
-     "frames": 600,
-     "j_per_frame": 0.006822,
-     "top_systems_ms": [
-      {
-       "avg": 278.1574,
-       "max": 279.0,
-       "name": "draws from Viewer.Draw"
-      },
-      {
-       "avg": 278.1574,
-       "max": 279.0,
-       "name": "render: instances (sprites, shapes, text quads)"
-      },
-      {
-       "avg": 116.294,
+       "avg": 116.2929,
        "max": 116.5781,
        "name": "memory: process (MB)"
       },
       {
-       "avg": 8.2136,
-       "max": 9.1712,
+       "avg": 8.161,
+       "max": 9.4552,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.1067,
-       "max": 9.0395,
+       "avg": 8.0426,
+       "max": 13.4816,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0098,
-       "max": 8.9165,
+       "avg": 7.9012,
+       "max": 13.3153,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 7.2625,
-       "max": 8.029,
+       "avg": 6.9146,
+       "max": 8.0675,
        "name": "gfx: next drawable (VSync)"
       },
       {
-       "avg": 3.1066,
-       "max": 6.2045,
+       "avg": 3.1378,
+       "max": 5.3454,
        "name": "gpu: whole frame (command buffer)"
       }
      ],
-     "wall_s": 5.512
+     "wall_s": 5.341
+    },
+    "fox-anim-gl": {
+     "child_sys_s": 0.61,
+     "child_user_s": 1.03,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 4.78,
+      "cpu": 3.167,
+      "gpu": 1.614
+     },
+     "energy_total_j": 4.78,
+     "frame_ms": {
+      "avg_ms": 8.3395,
+      "cpu_avg_ms": 1.3867,
+      "max_ms": 16.0508,
+      "p50_ms": 8.2393,
+      "p999_ms": 16.0508,
+      "p99_ms": 14.095
+     },
+     "frames": 600,
+     "j_per_frame": 0.007967,
+     "top_systems_ms": [
+      {
+       "avg": 278.1537,
+       "max": 279.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 278.1537,
+       "max": 279.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 116.0335,
+       "max": 116.3125,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 8.2042,
+       "max": 9.4737,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 8.0561,
+       "max": 9.3365,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 7.9141,
+       "max": 9.1807,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 6.9482,
+       "max": 8.0581,
+       "name": "gfx: next drawable (VSync)"
+      },
+      {
+       "avg": 3.0878,
+       "max": 5.1973,
+       "name": "gpu: whole frame (command buffer)"
+      }
+     ],
+     "wall_s": 5.476
     },
     "helmet-gfx": {
-     "child_sys_s": 0.44,
-     "child_user_s": 0.71,
+     "child_sys_s": 0.48,
+     "child_user_s": 0.84,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 2.652,
-      "cpu": 1.644,
-      "gpu": 1.01
+      "combined": 3.429,
+      "cpu": 2.412,
+      "gpu": 1.02
      },
-     "energy_total_j": 2.652,
+     "energy_total_j": 3.429,
      "frame_ms": {
-      "avg_ms": 8.3198,
-      "cpu_avg_ms": 0.7732,
-      "max_ms": 15.6809,
-      "p50_ms": 8.5871,
-      "p999_ms": 15.6809,
-      "p99_ms": 13.9292
+      "avg_ms": 8.3274,
+      "cpu_avg_ms": 0.9721,
+      "max_ms": 16.3835,
+      "p50_ms": 8.5703,
+      "p999_ms": 16.3835,
+      "p99_ms": 14.1759
      },
      "frames": 600,
-     "j_per_frame": 0.00442,
+     "j_per_frame": 0.005715,
      "top_systems_ms": [
       {
-       "avg": 304.2279,
-       "max": 304.4844,
+       "avg": 304.0873,
+       "max": 304.3594,
        "name": "memory: process (MB)"
-      },
-      {
-       "avg": 95.0,
-       "max": 95.0,
-       "name": "render: instances (sprites, shapes, text quads)"
       },
       {
        "avg": 95.0,
@@ -3134,58 +3086,63 @@
        "name": "draws from Viewer.Draw"
       },
       {
-       "avg": 8.2093,
-       "max": 8.9182,
+       "avg": 95.0,
+       "max": 95.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 8.1925,
+       "max": 9.3211,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.113,
-       "max": 8.7607,
+       "avg": 8.0707,
+       "max": 9.1303,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0654,
-       "max": 8.6924,
+       "avg": 8.0028,
+       "max": 9.0288,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 7.5441,
-       "max": 8.0151,
+       "avg": 7.3516,
+       "max": 8.0476,
        "name": "gfx: next drawable (VSync)"
       },
       {
        "avg": 2.0,
        "max": 2.0,
-       "name": "render: draw calls"
+       "name": "assets: loaded"
       }
      ],
-     "wall_s": 5.405
+     "wall_s": 5.406
     },
     "helmet-gl": {
-     "child_sys_s": 0.44,
-     "child_user_s": 0.72,
+     "child_sys_s": 0.51,
+     "child_user_s": 0.84,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 2.628,
-      "cpu": 1.6,
-      "gpu": 1.029
+      "combined": 3.404,
+      "cpu": 2.361,
+      "gpu": 1.044
      },
-     "energy_total_j": 2.628,
+     "energy_total_j": 3.404,
      "frame_ms": {
-      "avg_ms": 8.3367,
-      "cpu_avg_ms": 0.7676,
-      "max_ms": 15.7635,
-      "p50_ms": 8.5981,
-      "p999_ms": 15.7635,
-      "p99_ms": 13.1135
+      "avg_ms": 8.3398,
+      "cpu_avg_ms": 0.9551,
+      "max_ms": 16.1642,
+      "p50_ms": 8.57,
+      "p999_ms": 16.1642,
+      "p99_ms": 14.2154
      },
      "frames": 600,
-     "j_per_frame": 0.00438,
+     "j_per_frame": 0.005673,
      "top_systems_ms": [
       {
-       "avg": 304.0907,
-       "max": 304.375,
+       "avg": 304.1922,
+       "max": 304.4688,
        "name": "memory: process (MB)"
       },
       {
@@ -3199,23 +3156,23 @@
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 8.2272,
-       "max": 8.8874,
+       "avg": 8.2139,
+       "max": 9.213,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.1306,
-       "max": 8.755,
+       "avg": 8.092,
+       "max": 9.0317,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0827,
-       "max": 8.696,
+       "avg": 8.0253,
+       "max": 8.9395,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 7.5665,
-       "max": 8.0277,
+       "avg": 7.3809,
+       "max": 8.0749,
        "name": "gfx: next drawable (VSync)"
       },
       {
@@ -3224,39 +3181,34 @@
        "name": "assets: loaded"
       }
      ],
-     "wall_s": 5.427
+     "wall_s": 5.453
     },
     "morph-gfx": {
-     "child_sys_s": 0.23,
-     "child_user_s": 0.4,
+     "child_sys_s": 0.27,
+     "child_user_s": 0.47,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 1.167,
-      "cpu": 0.66,
-      "gpu": 0.507
+      "combined": 1.534,
+      "cpu": 1.021,
+      "gpu": 0.514
      },
-     "energy_total_j": 1.167,
+     "energy_total_j": 1.534,
      "frame_ms": {
-      "avg_ms": 8.308,
-      "cpu_avg_ms": 0.7671,
-      "max_ms": 15.556,
-      "p50_ms": 8.6217,
-      "p999_ms": 15.556,
-      "p99_ms": 13.7755
+      "avg_ms": 8.3404,
+      "cpu_avg_ms": 1.0452,
+      "max_ms": 16.0413,
+      "p50_ms": 8.2497,
+      "p999_ms": 16.0413,
+      "p99_ms": 15.1413
      },
      "frames": 300,
-     "j_per_frame": 0.00389,
+     "j_per_frame": 0.005113,
      "top_systems_ms": [
       {
-       "avg": 109.9924,
-       "max": 110.1094,
+       "avg": 109.7674,
+       "max": 109.9062,
        "name": "memory: process (MB)"
-      },
-      {
-       "avg": 92.0,
-       "max": 92.0,
-       "name": "render: instances (sprites, shapes, text quads)"
       },
       {
        "avg": 92.0,
@@ -3264,58 +3216,63 @@
        "name": "draws from Viewer.Draw"
       },
       {
-       "avg": 8.2062,
-       "max": 8.952,
+       "avg": 92.0,
+       "max": 92.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 8.1928,
+       "max": 9.2327,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.1061,
-       "max": 8.7904,
+       "avg": 8.0542,
+       "max": 9.0487,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0579,
-       "max": 8.7166,
+       "avg": 7.9753,
+       "max": 8.9419,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 7.5383,
-       "max": 8.0405,
+       "avg": 7.2908,
+       "max": 8.0459,
        "name": "gfx: next drawable (VSync)"
       },
       {
-       "avg": 2.0,
-       "max": 2.0,
-       "name": "render: draw calls"
+       "avg": 2.0405,
+       "max": 3.7428,
+       "name": "CPU power (W)"
       }
      ],
-     "wall_s": 2.806
+     "wall_s": 2.813
     },
     "sponza-gfx": {
-     "child_sys_s": 0.37,
-     "child_user_s": 1.21,
+     "child_sys_s": 0.39,
+     "child_user_s": 1.28,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 5.174,
-      "cpu": 4.532,
-      "gpu": 0.642
+      "combined": 5.604,
+      "cpu": 4.959,
+      "gpu": 0.646
      },
-     "energy_total_j": 5.174,
+     "energy_total_j": 5.604,
      "frame_ms": {
-      "avg_ms": 8.3613,
-      "cpu_avg_ms": 2.2136,
-      "max_ms": 15.9848,
-      "p50_ms": 8.152,
-      "p999_ms": 15.9848,
-      "p99_ms": 15.0391
+      "avg_ms": 8.3518,
+      "cpu_avg_ms": 2.3902,
+      "max_ms": 15.8577,
+      "p50_ms": 8.2997,
+      "p999_ms": 15.8577,
+      "p99_ms": 14.7274
      },
      "frames": 300,
-     "j_per_frame": 0.017247,
+     "j_per_frame": 0.01868,
      "top_systems_ms": [
       {
-       "avg": 433.5661,
-       "max": 433.8594,
+       "avg": 433.3238,
+       "max": 433.6094,
        "name": "memory: process (MB)"
       },
       {
@@ -3329,23 +3286,23 @@
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 8.2166,
-       "max": 9.2948,
+       "avg": 8.1916,
+       "max": 9.3036,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.1081,
-       "max": 9.2118,
+       "avg": 8.079,
+       "max": 12.4069,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0042,
-       "max": 9.1425,
+       "avg": 7.9582,
+       "max": 12.2122,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 6.1446,
-       "max": 7.9847,
+       "avg": 5.9417,
+       "max": 7.9888,
        "name": "gfx: next drawable (VSync)"
       },
       {
@@ -3354,39 +3311,34 @@
        "name": "assets: loaded"
       }
      ],
-     "wall_s": 3.33
+     "wall_s": 3.328
     },
     "sponza-gfx-small": {
-     "child_sys_s": 0.35,
-     "child_user_s": 1.19,
+     "child_sys_s": 0.38,
+     "child_user_s": 1.31,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 4.737,
-      "cpu": 4.573,
-      "gpu": 0.164
+      "combined": 5.201,
+      "cpu": 5.033,
+      "gpu": 0.168
      },
-     "energy_total_j": 4.737,
+     "energy_total_j": 5.201,
      "frame_ms": {
-      "avg_ms": 8.3556,
-      "cpu_avg_ms": 2.1444,
-      "max_ms": 16.672,
-      "p50_ms": 8.1637,
-      "p999_ms": 16.672,
-      "p99_ms": 15.0081
+      "avg_ms": 8.3594,
+      "cpu_avg_ms": 2.4417,
+      "max_ms": 15.5788,
+      "p50_ms": 8.3071,
+      "p999_ms": 15.5788,
+      "p99_ms": 15.4805
      },
      "frames": 300,
-     "j_per_frame": 0.01579,
+     "j_per_frame": 0.017337,
      "top_systems_ms": [
       {
-       "avg": 433.3707,
-       "max": 433.6562,
+       "avg": 433.6557,
+       "max": 433.9688,
        "name": "memory: process (MB)"
-      },
-      {
-       "avg": 99.0,
-       "max": 99.0,
-       "name": "render: instances (sprites, shapes, text quads)"
       },
       {
        "avg": 99.0,
@@ -3394,58 +3346,63 @@
        "name": "draws from Viewer.Draw"
       },
       {
-       "avg": 8.2158,
-       "max": 9.3209,
-       "name": "latency: input -> present (ms)"
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 8.1146,
-       "max": 9.258,
+       "avg": 8.0886,
+       "max": 12.4182,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0189,
-       "max": 9.1973,
+       "avg": 7.9661,
+       "max": 12.28,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 6.2086,
-       "max": 7.9972,
+       "avg": 7.9571,
+       "max": 9.4086,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 5.6516,
+       "max": 6.8903,
        "name": "gfx: next drawable (VSync)"
       },
       {
-       "avg": 2.0,
-       "max": 2.0,
-       "name": "assets: loaded"
+       "avg": 2.0234,
+       "max": 2.4837,
+       "name": "render: execute (without waits)"
       }
      ],
-     "wall_s": 3.319
+     "wall_s": 3.321
     },
     "sponza-gl": {
-     "child_sys_s": 0.39,
-     "child_user_s": 1.22,
+     "child_sys_s": 0.45,
+     "child_user_s": 1.32,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 5.979,
-      "cpu": 5.329,
-      "gpu": 0.65
+      "combined": 7.649,
+      "cpu": 6.908,
+      "gpu": 0.742
      },
-     "energy_total_j": 5.979,
+     "energy_total_j": 7.649,
      "frame_ms": {
-      "avg_ms": 8.3422,
-      "cpu_avg_ms": 2.1678,
-      "max_ms": 15.4185,
-      "p50_ms": 8.1385,
-      "p999_ms": 15.4185,
-      "p99_ms": 14.6927
+      "avg_ms": 8.3581,
+      "cpu_avg_ms": 2.4631,
+      "max_ms": 16.4398,
+      "p50_ms": 8.3449,
+      "p999_ms": 16.4398,
+      "p99_ms": 14.6831
      },
      "frames": 300,
-     "j_per_frame": 0.01993,
+     "j_per_frame": 0.025497,
      "top_systems_ms": [
       {
-       "avg": 433.816,
-       "max": 434.1094,
+       "avg": 433.2123,
+       "max": 433.5156,
        "name": "memory: process (MB)"
       },
       {
@@ -3459,58 +3416,58 @@
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 8.2159,
-       "max": 9.4572,
-       "name": "latency: input -> present (ms)"
-      },
-      {
-       "avg": 8.1106,
-       "max": 9.3883,
+       "avg": 8.071,
+       "max": 12.3803,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0101,
-       "max": 9.3189,
+       "avg": 8.06,
+       "max": 9.4403,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 7.9384,
+       "max": 12.2321,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 6.1711,
-       "max": 7.9724,
+       "avg": 5.7411,
+       "max": 6.9316,
        "name": "gfx: next drawable (VSync)"
       },
       {
-       "avg": 2.0,
-       "max": 2.0,
-       "name": "assets: loaded"
+       "avg": 2.4215,
+       "max": 4.4943,
+       "name": "CPU power (W)"
       }
      ],
-     "wall_s": 3.399
+     "wall_s": 3.436
     },
     "sponza-gl-small": {
-     "child_sys_s": 0.34,
-     "child_user_s": 1.17,
+     "child_sys_s": 0.37,
+     "child_user_s": 1.23,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 4.825,
-      "cpu": 4.664,
+      "combined": 4.92,
+      "cpu": 4.757,
       "gpu": 0.16
      },
-     "energy_total_j": 4.825,
+     "energy_total_j": 4.92,
      "frame_ms": {
-      "avg_ms": 8.3726,
-      "cpu_avg_ms": 2.0581,
-      "max_ms": 16.0192,
-      "p50_ms": 8.2308,
-      "p999_ms": 16.0192,
-      "p99_ms": 14.432
+      "avg_ms": 8.3753,
+      "cpu_avg_ms": 2.2294,
+      "max_ms": 15.3928,
+      "p50_ms": 8.1464,
+      "p999_ms": 15.3928,
+      "p99_ms": 14.7564
      },
      "frames": 300,
-     "j_per_frame": 0.016083,
+     "j_per_frame": 0.0164,
      "top_systems_ms": [
       {
-       "avg": 433.7593,
-       "max": 434.0781,
+       "avg": 433.3394,
+       "max": 433.6406,
        "name": "memory: process (MB)"
       },
       {
@@ -3524,23 +3481,23 @@
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 8.2399,
-       "max": 9.4244,
+       "avg": 8.2387,
+       "max": 9.3479,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.1443,
-       "max": 9.3429,
+       "avg": 8.1338,
+       "max": 9.2639,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0522,
-       "max": 9.2787,
+       "avg": 8.0314,
+       "max": 9.1961,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 6.3119,
-       "max": 8.003,
+       "avg": 6.1426,
+       "max": 7.989,
        "name": "gfx: next drawable (VSync)"
       },
       {
@@ -3549,7 +3506,7 @@
        "name": "assets: loaded"
       }
      ],
-     "wall_s": 3.296
+     "wall_s": 3.311
     },
     "ui-gfx": {
      "child_sys_s": 0.05,
@@ -3557,12 +3514,12 @@
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.0409,
-      "cpu_avg_ms": 0.0409,
-      "max_ms": 0.0556,
-      "p50_ms": 0.0408,
-      "p999_ms": 0.0556,
-      "p99_ms": 0.0498
+      "avg_ms": 0.0417,
+      "cpu_avg_ms": 0.0416,
+      "max_ms": 0.0519,
+      "p50_ms": 0.0415,
+      "p999_ms": 0.0519,
+      "p99_ms": 0.0474
      },
      "frames": 300,
      "top_systems_ms": [
@@ -3577,8 +3534,8 @@
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 107.4877,
-       "max": 107.5625,
+       "avg": 107.1771,
+       "max": 107.25,
        "name": "memory: process (MB)"
       },
       {
@@ -3592,22 +3549,22 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.0399,
-       "max": 0.0546,
+       "avg": 0.0406,
+       "max": 0.0508,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.0331,
-       "max": 0.0445,
+       "avg": 0.0337,
+       "max": 0.0396,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 0.0164,
-       "max": 0.0246,
+       "avg": 0.017,
+       "max": 0.0205,
        "name": "system: UI.Draw"
       }
      ],
-     "wall_s": 0.291
+     "wall_s": 0.296
     },
     "ui-gl": {
      "child_sys_s": 0.06,
@@ -3615,12 +3572,12 @@
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
      "frame_ms": {
-      "avg_ms": 0.0409,
-      "cpu_avg_ms": 0.0408,
-      "max_ms": 0.0715,
-      "p50_ms": 0.0405,
-      "p999_ms": 0.0715,
-      "p99_ms": 0.0538
+      "avg_ms": 0.0401,
+      "cpu_avg_ms": 0.04,
+      "max_ms": 0.0815,
+      "p50_ms": 0.0395,
+      "p999_ms": 0.0815,
+      "p99_ms": 0.0478
      },
      "frames": 300,
      "top_systems_ms": [
@@ -3635,8 +3592,8 @@
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 107.4311,
-       "max": 107.5,
+       "avg": 107.3628,
+       "max": 107.4062,
        "name": "memory: process (MB)"
       },
       {
@@ -3650,54 +3607,49 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 0.0398,
-       "max": 0.0698,
+       "avg": 0.0391,
+       "max": 0.0786,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 0.033,
-       "max": 0.0635,
+       "avg": 0.0323,
+       "max": 0.0733,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 0.0169,
-       "max": 0.0385,
+       "avg": 0.0162,
+       "max": 0.0313,
        "name": "system: UI.Draw"
       }
      ],
-     "wall_s": 0.323
+     "wall_s": 0.33
     },
     "utf8-name-gl": {
-     "child_sys_s": 0.13,
-     "child_user_s": 0.26,
+     "child_sys_s": 0.15,
+     "child_user_s": 0.28,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 0.559,
-      "cpu": 0.31,
-      "gpu": 0.25
+      "combined": 0.794,
+      "cpu": 0.546,
+      "gpu": 0.248
      },
-     "energy_total_j": 0.559,
+     "energy_total_j": 0.794,
      "frame_ms": {
-      "avg_ms": 8.8648,
-      "cpu_avg_ms": 1.2918,
-      "max_ms": 71.7216,
-      "p50_ms": 8.4808,
-      "p999_ms": 71.7216,
-      "p99_ms": 15.9755
+      "avg_ms": 8.8629,
+      "cpu_avg_ms": 1.4628,
+      "max_ms": 70.7721,
+      "p50_ms": 8.5149,
+      "p999_ms": 70.7721,
+      "p99_ms": 16.1294
      },
      "frames": 120,
-     "j_per_frame": 0.004658,
+     "j_per_frame": 0.006617,
      "top_systems_ms": [
       {
-       "avg": 105.6439,
+       "avg": 105.6754,
        "max": 107.125,
        "name": "memory: process (MB)"
-      },
-      {
-       "avg": 91.0,
-       "max": 91.0,
-       "name": "render: instances (sprites, shapes, text quads)"
       },
       {
        "avg": 91.0,
@@ -3705,54 +3657,59 @@
        "name": "draws from Viewer.Draw"
       },
       {
-       "avg": 8.4549,
-       "max": 39.2188,
+       "avg": 91.0,
+       "max": 91.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 8.4488,
+       "max": 38.6666,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.0831,
-       "max": 9.5557,
+       "avg": 8.0078,
+       "max": 9.5462,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 8.0404,
-       "max": 9.5408,
+       "avg": 7.9498,
+       "max": 9.5336,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 7.5704,
-       "max": 9.4125,
+       "avg": 7.397,
+       "max": 9.4041,
        "name": "gfx: next drawable (VSync)"
       },
       {
-       "avg": 3.2704,
-       "max": 3.297,
+       "avg": 3.5729,
+       "max": 3.6009,
        "name": "CPU power (W)"
       }
      ],
-     "wall_s": 1.316
+     "wall_s": 1.324
     },
     "vr-avatar-gfx": {
-     "child_sys_s": 0.3,
-     "child_user_s": 1.15,
+     "child_sys_s": 0.34,
+     "child_user_s": 1.23,
      "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
      "energy_j": {
       "ane": 0.0,
-      "combined": 6.279,
-      "cpu": 2.898,
-      "gpu": 3.386
+      "combined": 6.413,
+      "cpu": 3.057,
+      "gpu": 3.359
      },
-     "energy_total_j": 6.279,
+     "energy_total_j": 6.413,
      "frame_ms": {
-      "avg_ms": 8.3542,
-      "cpu_avg_ms": 2.7099,
-      "max_ms": 15.9668,
-      "p50_ms": 8.44,
-      "p999_ms": 15.9668,
-      "p99_ms": 14.5363
+      "avg_ms": 8.3572,
+      "cpu_avg_ms": 3.0079,
+      "max_ms": 16.4798,
+      "p50_ms": 8.3406,
+      "p999_ms": 16.4798,
+      "p99_ms": 15.1523
      },
      "frames": 300,
-     "j_per_frame": 0.02093,
+     "j_per_frame": 0.021377,
      "top_systems_ms": [
       {
        "avg": 467.0,
@@ -3765,8 +3722,8 @@
        "name": "render: instances (sprites, shapes, text quads)"
       },
       {
-       "avg": 365.798,
-       "max": 365.9219,
+       "avg": 366.21,
+       "max": 366.3438,
        "name": "memory: process (MB)"
       },
       {
@@ -3775,30 +3732,30 @@
        "name": "assets: loaded"
       },
       {
-       "avg": 8.2148,
-       "max": 9.3841,
+       "avg": 8.1989,
+       "max": 9.5062,
        "name": "latency: input -> present (ms)"
       },
       {
-       "avg": 8.0686,
-       "max": 9.293,
+       "avg": 8.0332,
+       "max": 9.3763,
        "name": "phase: update + late update + render"
       },
       {
-       "avg": 7.529,
-       "max": 8.7668,
+       "avg": 7.4495,
+       "max": 8.9439,
        "name": "system: Render.Submit"
       },
       {
-       "avg": 7.0147,
-       "max": 10.3642,
+       "avg": 6.8755,
+       "max": 8.1098,
        "name": "gpu: whole frame (command buffer)"
       }
      ],
-     "wall_s": 3.01
+     "wall_s": 3.026
     }
    },
-   "seconds": 53.9,
+   "seconds": 53.0,
    "tail": [],
    "timed_out": false
   },
@@ -3826,7 +3783,7 @@
   }
  },
  "machine": "m5-air",
- "ok": false,
+ "ok": true,
  "ranHeavy": false,
  "schema": 1,
  "sizes": {
@@ -3846,7 +3803,7 @@
   "bin/vr_lab": 6226824,
   "lib/libmacro_audio.a": 265944,
   "lib/libmacro_core.a": 2652736,
-  "lib/libmacro_gfx.a": 2102368,
+  "lib/libmacro_gfx.a": 2103040,
   "lib/libmacro_input.a": 152280,
   "lib/libmacro_media.a": 190040,
   "lib/libmacro_models.a": 100984,
@@ -3855,12 +3812,12 @@
   "lib/libmacro_physics3d.a": 94352,
   "lib/libmacro_platform.a": 177720,
   "lib/libmacro_render.a": 719024,
-  "lib/libmacro_runtime.a": 365664,
+  "lib/libmacro_runtime.a": 366040,
   "lib/libmacro_sim.dylib": 1453760,
   "lib/libmacro_spatial_audio.a": 34808,
   "lib/libmacro_ui.a": 563192,
   "lib/libmacro_vr.a": 108944
  },
- "started": "2026-12-21T19:33:48+00:00",
- "subject": "Stress app + stress/render-validate CI jobs, --screenshot-at; gfx kernel library (MatMul, PrefixScan) and Bloom, fixed and tested; render.bloom setting; research docs; notes backup"
+ "started": "2026-12-21T20:17:06+00:00",
+ "subject": "CI fixes: matrix-unit MatMul staging (tested on every backend), Vulkan memory model for cooperative-matrix SPIR-V, MACRO_SET-proof command-line test, stress PNG header, --screenshot-at waits for the file, render-validate base gl for the slow gallery"
 }
