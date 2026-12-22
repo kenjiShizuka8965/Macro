@@ -96,6 +96,17 @@ bool UiModule::Initialize(EngineContext& ctx) {
                     if (!n.l10n.empty()) { n.text = loc->Format(n.l10n); }
                 }
             }
+            if (moduleCtx.assets && !s.doc->FontFaces().empty() && !s.doc->HasFontResolver()) { // @font-face: load the faces on demand
+                Document* doc = s.doc.get();
+                AssetManager* assets = moduleCtx.assets;
+                doc->SetFontResolver([this, doc, assets](std::string_view family, int weight, bool italic) -> const Font* {
+                    const std::string url = doc->FontFaceUrl(family, weight, italic);
+                    if (url.empty()) { return nullptr; }
+                    auto [it, added] = m_fonts.try_emplace(url);
+                    if (added) { it->second = assets->Load<Font>(url); }
+                    return assets->Get(it->second);
+                });
+            }
             if (moduleCtx.assets) { // <img src>: load once per URI, fill in the texture when it is ready
                 Document& d = *s.doc;
                 for (std::size_t i = 0; i < d.Size(); ++i) {

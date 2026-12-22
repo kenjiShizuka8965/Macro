@@ -503,6 +503,10 @@ public:
     /// Fonts for font-family / font-weight / font-style: return null for "use the default font" (bold then drawn
     /// faux bold). Called while laying out and drawing.
     void SetFontResolver(std::function<const Font*(std::string_view family, int weight, bool italic)> resolver) { m_fontResolver = std::move(resolver); }
+    bool HasFontResolver() const noexcept { return static_cast<bool>(m_fontResolver); }
+    /// The @font-face src url for a font-family list ("Title, sans-serif"), weight and style: the closest face of the
+    /// first family that has one; "" when no @font-face names it.
+    std::string FontFaceUrl(std::string_view families, int weight, bool italic) const;
     /// Mouse wheel over `p`: scrolls the innermost scrollable box under it by `dy` px (positive = down). True if
     /// something scrolled.
     bool Scroll(Vec2 p, float dy);

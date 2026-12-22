@@ -1556,6 +1556,14 @@ ol { counter-reset: item; list-style: none } li { counter-increment: item } li::
         g.Layout({800, 600});
         CHECK(px(g[g.FindById("x")].style.width) == 3 && px(g[g.FindById("x")].style.height) == 4);
     }
+    { // @font-face lookup: closest weight / style of the first family that has a face, url relative to the page
+        Document g;
+        g.SetStyleSheetLoader([](const std::string&) { return std::optional<std::string>{}; }, "game://ui/page.html");
+        CHECK(LoadHtml(g, R"(<!DOCTYPE html><style>@font-face { font-family: "Title"; src: url(fonts/t.ttf) format("truetype") }
+@font-face { font-family: Title; font-weight: bold; src: url("game://f/tb.ttf") }</style><body></body>)").ok);
+        CHECK(g.FontFaceUrl("Missing, 'Title', sans-serif", 400, false) == "game://ui/fonts/t.ttf");
+        CHECK(g.FontFaceUrl("title", 700, false) == "game://f/tb.ttf" && g.FontFaceUrl("serif", 400, false).empty());
+    }
     // @media evaluation (viewport 800 x 600)
     CHECK(d.MediaMatches("screen and (min-width: 600px)") && !d.MediaMatches("(width < 500px)") && d.MediaMatches("(400px <= width <= 900px)"));
     CHECK(!d.MediaMatches("print") && d.MediaMatches("not print") && d.MediaMatches("screen, print") && d.MediaMatches("(orientation: landscape)"));

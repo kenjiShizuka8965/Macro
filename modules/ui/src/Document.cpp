@@ -2152,6 +2152,39 @@ bool SupportsCondition(std::string_view c) {
     return false;
 }
 
+std::string Document::FontFaceUrl(std::string_view families, int weight, bool italic) const {
+    auto lowerTrim = [](std::string_view t) {
+        t = Trim(t);
+        if (t.size() >= 2 && (t.front() == '"' || t.front() == '\'') && t.back() == t.front()) { t = t.substr(1, t.size() - 2); }
+        std::string o(t);
+        for (char& ch : o) { ch = char(std::tolower(static_cast<unsigned char>(ch))); }
+        return o;
+    };
+    for (std::string_view fam : SplitCommas(families)) {
+        const std::string want = lowerTrim(fam);
+        const FontFace* best = nullptr;
+        int bestScore = 1 << 30;
+        for (const FontFace& f : m_fontFaces) {
+            if (lowerTrim(f.family) != want) { continue; }
+            const int score = std::abs(f.weight - weight) + (f.italic != italic ? 1000 : 0);
+            if (score < bestScore) { bestScore = score, best = &f; }
+        }
+        if (!best) { continue; }
+        for (std::string_view src : SplitCommas(best->src)) { // the first url(...) (format() hints ignored)
+            src = Trim(src);
+            const std::size_t at = src.find("url(");
+            if (at == std::string_view::npos) { continue; }
+            const std::size_t close = src.find(')', at);
+            std::string_view u = Trim(src.substr(at + 4, close == std::string_view::npos ? std::string_view::npos : close - at - 4));
+            if (u.size() >= 2 && (u.front() == '"' || u.front() == '\'') && u.back() == u.front()) { u = u.substr(1, u.size() - 2); }
+            std::string full(u);
+            if (full.find("://") == std::string::npos && !m_baseUrl.empty()) { const std::size_t slash = m_baseUrl.find_last_of('/'); full = m_baseUrl.substr(0, slash + 1) + full; }
+            return full;
+        }
+    }
+    return {};
+}
+
 bool Document::ImportStyleSheet(std::string_view url) {
     if (!m_sheetLoader || url.empty() || m_importDepth > 8) { return false; }
     std::string full(url);

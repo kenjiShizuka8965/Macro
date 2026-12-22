@@ -83,6 +83,7 @@ private:
     std::string m_bindingNote;     ///< shown in #controls-note
     bool m_waitRelease = false;    ///< after a capture: ignore UI input until the keys / buttons are released
     std::unordered_map<std::string, AssetHandle<Texture>> m_images; ///< <img src> URIs loaded so far
+    std::unordered_map<std::string, AssetHandle<Font>> m_fonts;     ///< @font-face src URIs loaded so far
     AssetHandle<Font> m_defaultFont; ///< engine://fonts/NotoSans-Regular.ttf when present
     AssetManager* m_assets = nullptr;
     const Font* ScreenFont() const {
