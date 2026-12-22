@@ -219,11 +219,9 @@ void MatMulMatrix64(FrameBuilder& f, const std::string& name, std::uint32_t m, s
 /// Tests: the portable kernel even where the tiled one applies (A/B checks).
 bool g_forcePortableMatMul = false;
 bool g_forceTiled32 = false; ///< tests / A-B: the 32x32 shared-accumulator kernel where the 64x64 one applies
-bool g_skipHost = false;
-bool g_forceMatrix = false;
+bool g_skipHost = false;      ///< a forced variant: not the software backend's native SGEMM either
+bool g_forceMatrix = false;   ///< tests / A-B: the 16x16-per-group matrix-unit path for half inputs
 bool g_forceMatrix64 = false; ///< tests / A-B: the register-tile matrix kernel (MatMulTile carries)
-bool g_matrix64Auto = false;
-bool g_forceK16 = false;  ///< picked automatically once CI shows it beats tiled64 on matrix-unit GPUs ///< tests / A-B: the matrix-unit path for half inputs even where tiled64 applies
 
 /// The selection SelectKernels resolved for this process's device (set once at boot; MatMul reads it).
 KernelSelection g_selection;
@@ -287,10 +285,13 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
     }
     // The fp32 64x64 register-blocked kernel beats today's matrix-unit path wherever it applies (CI, 2048^3: M1 849 vs
     // 429 GFLOPS, M5 1813 vs 988): half inputs take it too until the matrix path keeps its tiles in registers.
-    if (half && m % 64 == 0 && n % 64 == 0 && k % 16 == 0 && (g_forceMatrix64 || (g_selection.matMul == KernelSelection::MatMulKind::MatrixUnits && g_matrix64Auto))) {
-        // K chunks of 32 on cooperative-matrix GPUs (Vulkan); 16 on Apple's simdgroup matrices (register pressure)
-        const bool apple = g_selection.device.find("Apple") != std::string::npos;
-        MatMulMatrix64(f, name + ".matrix64", m, n, k, buffers, half, add, k % 32 == 0 && !apple && !g_forceK16 ? 32 : 16);
+    // Register tiles on matrix units (CI, 2048^3 f16: 7900 XTX 28.3 vs 23.7 TFLOPS for tiled64, M5 1955 vs 1811 GFLOPS);
+    // not on the M1 / M2 (409 vs 851: their simdgroup matrices are no faster than the fp32 kernel's plain FMAs).
+    const bool oldApple = g_selection.device.find("Apple M1") != std::string::npos || g_selection.device.find("Apple M2") != std::string::npos;
+    const bool matrix64Auto = g_selection.matMul == KernelSelection::MatMulKind::MatrixUnits && !oldApple && !g_forceTiled32 && !g_forceMatrix;
+    if (half && m % 64 == 0 && n % 64 == 0 && k % 16 == 0 && (g_forceMatrix64 || matrix64Auto)) {
+        // K chunks of 16: 32 halved the 7900 XTX (28.3 -> 17.8 TFLOPS: 24 KB of workgroup memory per group, fewer resident)
+        MatMulMatrix64(f, name + ".matrix64", m, n, k, buffers, half, add, 16);
         return;
     }
     const bool tiled64 = m % 64 == 0 && n % 64 == 0 && k % 16 == 0 && !g_forceTiled32 && !g_forceMatrix;
