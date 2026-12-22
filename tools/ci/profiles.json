@@ -39,6 +39,7 @@
       "jobs": [
         "probe",
         "build",
+        "health",
         "test",
         "validate",
         "net",
@@ -57,31 +58,13 @@
         "cross",
         "netsim"
       ]
-    },
-    "low": {
-      "_comment": "Low-end hardware (10th-gen i5 laptop, integrated graphics, 8 GB RAM): does the engine run, how fast, on what most players have. Builds take long there, so it tests only full-run commits (every FULL_EVERY commits, like everyone's full runs; zig's cache keeps those builds incremental) with 4 parallel compile jobs so 8 GB is enough.",
-      "build_jobs": 4,
-      "jobs": [
-        "probe",
-        "build",
-        "test",
-        "validate",
-        "net",
-        "p2p",
-        "usage",
-        "tas",
-        "stress",
-        "ops"
-      ],
-      "full_only": true
     }
   },
   "machines": {
     "m5-air": "light",
     "macmini": "perf",
     "xtx-linux": "heavy",
-    "claude-vm": "light",
-    "thinkpad": "low"
+    "claude-vm": "light"
   },
   "default": "perf",
   "netsim": {

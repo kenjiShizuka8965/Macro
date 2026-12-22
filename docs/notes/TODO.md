@@ -969,7 +969,7 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] CI: periodic heavy runs on all machines for full comparison; glTF coverage verifications across hundreds of models; finish the last ~5 glTF features
 - [ ] GLM leftovers: ui_demo GL screenshot missing; render-validate gallery slow on software; clean render-validate rerun
 - [ ] Wide PrefixScan (decoupled look-back or more groups per block); GLM stage 2 (GTAO, POM, TAA, terrain); HW ray queries (TraceRay node)
-- [ ] Cache misses average ~30% in CI perf counters: investigate (which jobs, L1 vs LLC, data layout).
+- [ ] (AFTER the coursework, 4 Jan) Cache misses average ~30% in CI perf counters: investigate (which jobs, L1 vs LLC, data layout). Other pure optimisation work also waits until then.
 - [ ] User: create ~/.macro-ci/p2p-shared.key (openssl rand -hex 32), same file on every CI machine, to enable the p2p job.
 - [ ] Browser transports: confirm order SSE(Datastar-style) -> WebTransport -> WebRTC (browser P2P only).
 - [ ] Net perf next: Poly1305 is now the biggest crypto cost (0.58 ms/MB, scalar); Windows USO/URO (UDP_SEND_MSG_SIZE / UDP_RECV_MAX_COALESCED_SIZE), macOS batching; pacing + better congestion control for real links; ack-only packets still one sendto each.
@@ -997,3 +997,4 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] Projectile system (AuthoritativeSim.md): SoA ballistics + atmosphere field, swept segments vs BVH/heightfield on
       the job system, hitbox history + lag compensation, fire events + impacts replication, 7.5k-bullet benchmark;
       server tick loop with timestamped input buffers + socket wait; emulator scenario of 100 players firing.
+- [ ] Split candidates (codehealth): modules/ui/src/Document.cpp (4.8k code lines), tests/module_tests.cpp (3.7k), tests/gfx_tests.cpp (3.7k).

@@ -1010,3 +1010,10 @@
   / wind at ~700 M bullet-steps/s/core (7.5k bullets at 240 Hz = 0.3% of a core) - collision queries and lag
   compensation are the real costs. ClockSync.hpp (NTP-style, lowest-RTT samples, drift fit, slewed monotonic clock,
   robust input lead): test error mean 1.05 / max 1.44 ms (asymmetry floor 1 ms). docs/design/AuthoritativeSim.md.
+
+## 2026-12-22 23:10
+- User: ThinkPad is for end-user tests only, not CI (removed profile + README section). Cache-miss / pure optimisation
+  work deferred until after the coursework. Voice codec: vendor Opus, configurable, behind the multimedia interface.
+- tools/dev/codehealth.py + CI job `health` (xtx-linux, any non-docs change): code lines per area (ours 84k in 441
+  files; vendor 357k separately), largest files, >2000-line files, markers, build warnings, lint.py (fails on
+  problems), growth vs the previous result.

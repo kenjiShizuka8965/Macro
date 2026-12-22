@@ -869,6 +869,31 @@ def relay_test(args, home, repo, logs, app, relay_entry, lines, failures):
                 failures.append(f"p2p relay-only {args.machine} -> {m['name']}: went {m['route']} (relay-only must use the server)")
 
 
+def health_job(args, home, repo, logs):
+    """Code health (tools/dev/codehealth.py): code lines per area (vendor separately), largest files, markers,
+    compiler warnings from this run's build log, and the rule linter (a lint problem fails the job). Also the growth
+    since this machine's previous published result, so bloat shows up commit by commit."""
+    t0 = time.time()
+    code, out, secs, timed_out = run([sys.executable, str(repo / "tools" / "dev" / "codehealth.py"), "--json", str(logs / "health.json"),
+                                      "--build-log", str(logs / "build.log")], cwd=repo, timeout=300)
+    lines = [l for l in out.splitlines() if l.startswith("health ")]
+    failures = [] if code == 0 else [l for l in lines if "lint problems" in l] or [f"codehealth exited {code}"]
+    try: # growth against the previous published run of this machine
+        prev = json.loads(git(repo, "show", f"origin/{RESULTS_BRANCH}:results/{args.machine}/latest.json", check=False) or "{}")
+        old = {m.split(":")[0]: int(re.search(r": (\d+)", m).group(1)) for m in prev.get("jobs", {}).get("health", {}).get("metrics", [])
+               if m.startswith("health loc ") and re.search(r": (\d+)", m)}
+        new = {l.split(":")[0]: int(re.search(r": (\d+)", l).group(1)) for l in lines if l.startswith("health loc ") and re.search(r": (\d+)", l)}
+        if old.get("health loc total"):
+            d = new.get("health loc total", 0) - old["health loc total"]
+            lines.insert(1, f"health growth since {prev.get('commit', '?')[:12]}: {d:+d} code lines ({d / old['health loc total'] * 100:+.1f}%)")
+            for key in sorted(new, key=lambda k: -abs(new[k] - old.get(k, 0))):
+                if key != "health loc total" and abs(new[key] - old.get(key, 0)) >= 300:
+                    lines.insert(2, f"health growth {key[len('health loc '):]}: {new[key] - old.get(key, 0):+d} lines")
+    except (ValueError, AttributeError):
+        pass
+    return {"exit": 1 if failures else 0, "seconds": round(time.time() - t0, 1), "timed_out": timed_out, "failures": failures, "metrics": lines, "tail": out.splitlines()[-20:]}
+
+
 NETSIM_PUBLISH_MAX = 128 # traces of games up to this size go to the results branch (bigger ones stay on the machine)
 
 
@@ -1275,6 +1300,7 @@ def jobs_for(args, home, repo, zig):
                  f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'webdriver_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--json', {str(home / 'browsers.json')!r}]))"], 3600))
     jobs.insert(4, ("net", "correctness", None, 300))
     jobs.append(("netsim", "perf", None, 2700))
+    jobs.insert(1, ("health", "correctness", None, 300))
     jobs.insert(1, ("p2p", "correctness", None, 900)) # (right after the build: it runs on its own thread, alongside the rest)
     jobs.insert(4, ("validate", "correctness", None, 3600))
     profile, profile_jobs = load_profile(repo, args.machine)
@@ -1317,6 +1343,7 @@ JOB_PATHS = {
     "net": r"^(core/|modules/net/|apps/net_test/)",
     "p2p": r"^(core/|modules/net/|apps/tools/net_probe|tools/ci/ci_runner\.py)",
     "netsim": r"^(modules/net/|apps/tools/net_sim)",
+    "health": r"^(?!docs/)", # (any change outside docs: it is cheap)
 }
 FULL_ONLY = {"compile"} # (whole-engine compile timing: only in full runs)
 
@@ -1433,6 +1460,8 @@ def test_commit(args, home, repo, zig, sha):
             job = p2p_job(args, home, repo, logs)
         elif name == "netsim":
             job = netsim_job(args, home, repo, logs)
+        elif name == "health":
+            job = health_job(args, home, repo, logs)
         else:
             meter = counters.Measure(name, logs) if name not in ("build", "cross") else None
             code, out, secs, timed_out = run(meter.wrap(cmd) if meter else cmd, cwd=repo, timeout=timeout)

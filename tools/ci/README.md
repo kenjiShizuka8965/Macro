@@ -20,28 +20,6 @@ python3 tools/ci/ci_runner.py --machine xtx-linux        # or xtx-windows (py to
 - Stop it with Ctrl+C. To try one run without publishing anything, add `--once --no-push`.
 - Linux needs the usual build deps, plus `vulkaninfo` (vulkan-tools) for the GPU probe.
 
-### A low-end Linux laptop (Fedora KDE; e.g. a ThinkPad with a 10th-gen i5, Intel graphics, 8 GB)
-
-It runs the `low` profile (`profiles.json`): build, tests, usage/TAS, stress and per-op timings, i.e. how the engine
-does on the hardware most players have. Builds use 4 parallel jobs (`build_jobs`) so 8 GB of RAM is enough. Builds
-are slow there, so it tests only the commits where a full run is due (`full_only`: every 25 commits, the same commits
-the other machines run in full); zig's cache keeps those builds incremental, so after the first one they are shorter.
-
-```sh
-sudo dnf install git python3 vulkan-loader mesa-vulkan-drivers vulkan-tools xorg-x11-server-Xvfb
-# H.264 / AAC for the video tests: Fedora's own ffmpeg-free lacks them; RPM Fusion's libraries have them
-sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
-sudo dnf swap ffmpeg-free ffmpeg --allowerasing
-# zig 0.17.x is not packaged: unpack the official tarball and put it on PATH (or pass --zig /path/to/zig)
-python3 tools/ci/ci_runner.py --machine thinkpad
-```
-
-- Keep it on mains power and stop it sleeping (System Settings, Power Management: "When inactive: do nothing" on AC),
-  or runs stop half way. Battery-saver profiles also skew timings: use the balanced or performance power profile.
-- The first start asks for sudo once to make the CPU's performance counters and energy readings available
-  (`--no-sudo` to skip; then those numbers are missing).
-- `vulkaninfo --summary` should list the Intel GPU (Mesa ANV). If it shows only llvmpipe, the GPU tests run on the CPU.
-
 The runner clones from the same remote URL as the checkout you start it from. If you cloned with SSH (`git@github.com:...`),
 it uses your SSH key, so check `ssh -T git@github.com` works. Over HTTPS it needs a credential helper or token, or
 pass `--repo git@github.com:kenjiShizuka8965/Macro.git`. It never waits at a password prompt: a clone or push it
@@ -118,6 +96,13 @@ direct, through a player or through the server, with round trips and loss.
 models, fetched once. Each file comes out as ok, loaded with warnings, failed, or crashed, and the job builds a
 table of which extensions are ignored and which are required by models that then fail to load. Every model that
 loads is also drawn for 5 frames on gfx. Missing features count as data; only crashes fail the job.
+
+## Code health
+
+`health` (xtx-linux, on any change outside docs) runs `tools/dev/codehealth.py`. It reports code lines per area
+(vendor separately), the largest files, files over 2,000 lines, TODO/FIXME markers, compiler warnings in this run's
+build log, the rule linter `tools/dev/lint.py` (a lint problem fails the job), and growth since the machine's previous
+result (total and any area that moved 300+ lines). Run it locally with `python3 tools/dev/codehealth.py`.
 
 ## Read the results
 
