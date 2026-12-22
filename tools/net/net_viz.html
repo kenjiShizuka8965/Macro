@@ -293,7 +293,7 @@ function side() {
   const tr = state.current;
   if (!tr) return;
   const s = tr.summary;
-  let html = `<h2>${s.scenario}</h2><div class="muted" style="margin:-4px 0 10px">${s.size} players · ${MODE_LABEL[s.mode] || s.mode} · each sees ~${Math.round(s.interest)}</div>
+  let html = `<h2>${s.scenario}</h2><div class="muted" style="margin:-4px 0 10px">${s.size} players · ${MODE_LABEL[s.mode] || s.mode} · each sees ~${Math.round(s.interest)} · ${s.workload === "state" ? "game state 64 B at 20 Hz" : s.workload === "avatar" ? "avatar snapshots, 10/5/1 Hz by distance" : "game state 64 B at 20 Hz"}</div>
   <div class="tiles">
     <div class="tile"><b>${pct(s.delivered)}</b><span>state updates delivered</span></div>
     <div class="tile"><b>${f0(s.latency_p50_ms)} / ${f0(s.latency_p95_ms)} ms</b><span>latency p50 / p95</span></div>
