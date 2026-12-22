@@ -876,3 +876,9 @@
 - Style perf (08a26ea): RuleIndex buckets + Bloom filters + inline cache + restyle skip. 80 ms -> 6 ms full restyle.
 - Reftests (c032ba1, 5fe89ee, bd91549): tests/ui_ref, 31 pairs + a layout dump; fixed position: relative, % heights,
   flex row default, sibling combinators, grid-auto-rows, abs containing block / static position.
+
+## 2026-12-22 ~06:45
+- Tree builder (1c42a1b): reopened formatting elements, foster parenting. List markers. Selectors level 4 (ef6b206).
+- At-rules + shorthands (0a57210), text features (601bc83), counters / object-fit (9f415b3), background-clip etc,
+  multi-column (07532d8), @container (d781366), @import / <link> (f34a1d2). 47 reftests + unit tests; fuzz clean.
+- CI: Macs green through 601bc83 / bg-clip; xtx-linux silent since 04:26 (last result 96a613f, only the old gallery parity).

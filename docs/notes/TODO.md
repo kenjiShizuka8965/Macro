@@ -19,6 +19,21 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
 - [x] tests (22 Dec 05:45): tests/ui_ref/*.html vs *-ref.html (31 pairs, compared by painted boxes + text runs) and
         *.dump layout dumps (Document::DumpLayout; MACRO_UPDATE_DUMPS=1). Found + fixed: position: relative, % heights in
         flow, flex row default in standards mode, + / ~ combinators, grid-auto-rows, abs containing block + static position
+- [x] (22 Dec 05:55-06:45) selectors 4 (:is/:where/:has/:not list, of-type, nth-last, :empty, :root, form states,
+        :focus-within, :lang, attribute ^= $= *= ~= |= + i), + / ~ combinators; @media full (ranges, and/or/not, prefers-*,
+        orientation, aspect-ratio), @supports, @container (re-layout when a container moves), @import + <link> (sheet loader;
+        UiScreens::LoadFile wires the VFS), @font-face (Document::FontFaces - NOT yet used by the font resolver), @property;
+        logical properties, flex-flow, place-*, grid-template-areas / grid-area, grid-auto-flow column/dense, individual
+        transforms, all; counters / counters() / attr() / quotes; text-align-last, tab-size, line-clamp, text-wrap balance,
+        decoration thickness / underline offset, object-fit / -position, background-clip / -origin, list-style-position,
+        list markers (alpha / roman / start / value), scrollbar-width / -color, scroll-margin / -padding, clip: rect(),
+        multi-column (balanced), font-synthesis; tree builder: active formatting reopened, foster parenting; abs containing
+        block + static position, position: relative, % heights.
+        Still unsupported (reported when not at their initial value): image-rendering (needs a sampler per sprite),
+        border-image, background-blend-mode, background-attachment: fixed, box-decoration-break: clone, field-sizing:
+        content, font-feature-settings / -variant-numeric / -stretch, scroll-snap, shape-outside, text-emphasis, bidi
+        (unicode-bidi / mixed-direction text), anchor positioning, list-style-image url. Layout caching (unchanged frames
+        still lay out: ~5 ms at 7000 nodes).
 - [x] the coverage properties (22 Dec 04:55): filter blur / drop-shadow (offset copies), backdrop-filter (veil),
         clip-path circle / ellipse / polygon (+ hit test), mask-image gradients (strips), mix-blend-mode (Blend::Multiply on
         every backend, premultiplied source), resize (grip + drag), writing-mode (sideways layout, drawn turned), small-caps
