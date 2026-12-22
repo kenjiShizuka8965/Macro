@@ -4,10 +4,12 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
 - [x] 1. css-syntax-3 tokenizer + parser (CssSyntax.hpp; sheets, style attributes, @keyframes; !important ranked) (22 Dec 03:45)
 - [x] 2. property table (inherited?, copy) -> inheritance + inherit / initial / unset / revert (22 Dec 03:55). Left: value parsing still text (component values later)
 - [x] 3. cascade origins (UA sheet replaces TagDefaults) + @layer (22 Dec 03:58)
-- [ ] 4. normal flow: block formatting context (margin collapsing, later floats / clear), inline formatting context with
-        a line builder (shared line boxes across elements, baselines, vertical-align, white-space, text-align),
-        real display outer/inner types (block, inline, inline-block, flow-root, flex, grid, list-item, contents, none)
-- [ ] 5. intrinsic sizing: available space (definite / min-content / max-content), flex + grid use it
+- [x] 4. normal flow in standards mode (<!DOCTYPE html>; user chose the doctype switch 22 Dec 04:15; no doctype = flex
+        defaults as before): text nodes, HTML UA defaults, block formatting with margin collapsing, inline formatting with
+        line boxes, white-space, baselines, vertical-align, inline boxes as fragments, inline-block (22 Dec 05:00).
+        Left: floats + clear, auto margins (centering), justify, list markers outside / ::marker, bidi, overflow-wrap
+        inside a word, inline-block baseline = its last line, table layout (tables are blocks for now)
+- [~] 5. intrinsic sizing: min-/max-content + shrink-to-fit for flow containers done; flex + grid still use ContentSize
 - [ ] 6. HTML tokenizer + tree builder (implied end tags, li/p auto-close, raw text: style/script/textarea, char refs in attributes)
 - [ ] 7. Stylo-style speedups: shared style structs, style sharing cache, ancestor Bloom filter, class/state invalidation
 - [ ] tests: WPT reftest subset (css/CSS2 normal-flow, margin-padding-clear, linebox, css-flexbox, css-grid basics,

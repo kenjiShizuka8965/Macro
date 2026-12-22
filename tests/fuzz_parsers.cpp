@@ -52,7 +52,11 @@ int main(int argc, char** argv) {
         ".a:hover > b, #c .d { display: grid; grid-template-columns: repeat(3, 1fr) minmax(10px, 2fr); grid-column: 1 / -1; box-shadow: 0 1px 2px rgba(0,0,0,.5), 1px 1px red;"
         " background: linear-gradient(45deg, red 10%, blue) , url(x.png) no-repeat #fff; transition: opacity 1s ease-in, transform 2s; animation: k 1s steps(3) infinite alternate;"
         " filter: sepia(1) hue-rotate(30deg); transform: scale(1.1) translate(2px, 3px); font: italic bold 12px/1.5 \"A B\", serif; border-radius: 1px 2px / 3px; }</style>"
-        "<div class=\"a\" style=\"white-space: pre-wrap; text-overflow: ellipsis; overflow: hidden; letter-spacing: 1px\"><b>x</b><ul><li>a</li></ul><input value=\"v\"><img src=\"y\"></div>"};
+        "<div class=\"a\" style=\"white-space: pre-wrap; text-overflow: ellipsis; overflow: hidden; letter-spacing: 1px\"><b>x</b><ul><li>a</li></ul><input value=\"v\"><img src=\"y\"></div>",
+        "<!DOCTYPE html><style>@layer a, b; @layer b { p { margin: 1em 0 !important } } div { margin: -5px 0 } .x { display: inline-block; vertical-align: middle; width: 3em }"
+        " span { padding: 2px; border: 1px solid; vertical-align: super } pre { white-space: pre } h1 { font-size: revert; color: inherit; margin: unset }</style>"
+        "<body><p>a <b>b <i>c</i></b> d<br>e<span class=\"x\">f</span> g</p><div></div><div><div><p>q</p></div></div><pre>  x\n  y</pre>"
+        "<ul><li>z<textarea>\nt</textarea></li></ul><div style=\"display: flex\"> a <span>b</span> </div></body>"};
     const char alphabet[] = ":+-.0123456789abcxyzKeyPadAxis/ \n=_\xff\x80{}[],\"";
     auto pool = CreateJobSystem(0);
     gltf::Model animModel; // two bones and one clip for the animation graph parser
