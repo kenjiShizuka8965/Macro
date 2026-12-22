@@ -918,3 +918,5 @@
   selection: JOB_PATHS per job, run when its paths changed since the commit it last PASSED (state["passed"]); test
   picks core-test / gfx-test / module-test; build.zig only re-runs compile + correctness jobs; full run every 24 h per
   runner (FULL_HOURS; also first run, --full, --once, --jobs); compile timing only in full runs. Replaces HEAVY_JOBS.
+- 17:30: full CI run now every 25 commits of main history (FULL_EVERY, git rev-list --count; same count on every
+  runner, so full runs line up across machines) instead of every 24 h.

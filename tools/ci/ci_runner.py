@@ -1046,9 +1046,11 @@ def jobs_for(args, home, repo, zig):
 # What a commit touched decides what is worth running (most commits change one corner of the tree). Each job lists
 # the paths it depends on; it runs when one of them changed since the last commit on which that job PASSED (so a
 # failing job keeps running until it is fixed, and a job skipped for a while still sees everything that changed).
-# Every FULL_HOURS each runner does a full run of everything regardless, to keep the whole engine tracked.
+# Every FULL_EVERY commits of main history each runner does a full run of everything regardless, to keep the whole
+# engine tracked. Counted on the history (git rev-list --count), which every runner sees the same: all runners do
+# their full run at the first commit they test past each multiple, so the full runs line up across machines.
 DOCS_ONLY = re.compile(r"^(docs/|.*\.md$|THIRD_PARTY|LICENSE|\.github/)")
-FULL_HOURS = 24
+FULL_EVERY = 25
 _B = r"|^build\.zig" # (a build-script change re-runs the compile + correctness jobs; perf jobs wait for the full run)
 CODE = r"^(core|lib|modules|runtime|vendor|apps|examples|user|tests|assets)/" + _B
 TEST_STEPS = { # `zig build test` = all three (+ a short fuzz round); a partial run picks the steps that changed
@@ -1098,7 +1100,7 @@ def plan_jobs(repo, state, sha, names, full):
             plan[name] = None
             continue
         if name in FULL_ONLY:
-            plan[name] = f"full runs only (every {FULL_HOURS} h)"
+            plan[name] = f"full runs only (every {FULL_EVERY} commits)"
             continue
         if name == "build":
             continue # (decided below: whenever anything else runs)
@@ -1133,7 +1135,11 @@ def test_commit(args, home, repo, zig, sha):
     state_file = home / "state.json"
     state = json.loads(state_file.read_text()) if state_file.exists() else {}
     jobs = jobs_for(args, home, repo, zig)
-    full = bool(args.jobs) or getattr(args, "full", False) or getattr(args, "once", False) or time.time() - state.get("full_at", 0) > FULL_HOURS * 3600
+    count = int(git(repo, "rev-list", "--count", sha, check=False) or 0)
+    last_full = state.get("full_count")
+    full = (bool(args.jobs) or getattr(args, "full", False) or getattr(args, "once", False)
+            or last_full is None or count // FULL_EVERY > last_full // FULL_EVERY or count < last_full) # (count < last: history rewritten)
+    result["commitNumber"] = count
     plan, test_steps = plan_jobs(repo, state, sha, [j[0] for j in jobs], full)
     result["full"] = full
     if not full:
@@ -1227,7 +1233,7 @@ def test_commit(args, home, repo, zig, sha):
             passed.pop("p2p", None)
         ok = ok and job["exit"] == 0
         log(f"p2p: exit {job['exit']} in {job['seconds']:.0f} s (thread)")
-    state_file.write_text(json.dumps(state)) # (job passes: main() adds last / full_at)
+    state_file.write_text(json.dumps(state)) # (job passes: main() adds last / full_count)
     result["ok"] = ok
     result["finished"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     # keep the last --keep commits' logs
@@ -1405,7 +1411,7 @@ def main():
     ap.add_argument("--interval", type=int, default=120, help="seconds between checks in loop mode")
     ap.add_argument("--cache-limit-gb", type=float, default=30.0, help="a zig cache (the clone's or the global one) above this is deleted before a run")
     ap.add_argument("--keep", type=int, default=30, help="runs kept per machine (results branch and local logs)")
-    ap.add_argument("--full", action="store_true", help="run every job this machine's profile has, whatever changed (else: what changed, plus a full run every FULL_HOURS)")
+    ap.add_argument("--full", action="store_true", help="run every job this machine's profile has, whatever changed (else: what changed, plus a full run every FULL_EVERY commits)")
     ap.add_argument("--once", action="store_true", help="test the newest commit (even if tested before) and exit")
     ap.add_argument("--no-push", action="store_true", help="commit results locally only")
     ap.add_argument("--no-self-update", action="store_true", help="keep running this file (testing changes to the runner)")
@@ -1468,8 +1474,8 @@ def main():
                     (home / "logs" / sha[:12] / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
                 state = json.loads(state_file.read_text()) if state_file.exists() else {} # (test_commit updated "passed")
                 state["last"] = sha
-                if result.get("full"):
-                    state["full_at"] = time.time()
+                if result.get("full") and result.get("commitNumber"):
+                    state["full_count"] = result["commitNumber"]
                 state_file.write_text(json.dumps(state))
                 log(f"{sha[:12]}: {'OK' if result['ok'] else 'FAILED'}")
             if args.once:

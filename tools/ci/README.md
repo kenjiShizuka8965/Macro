@@ -77,8 +77,10 @@ everything that changed in between. `test` picks only the affected test programs
 `module-test`). A docs-only commit runs nothing. A `build.zig` change re-runs the compile and correctness jobs,
 but not the perf ones. Skipped jobs appear in the results with the reason and `lastPassed`.
 
-Every 24 hours (`FULL_HOURS`) each runner does a **full run** of everything in its profile, whatever changed, to
-keep the whole engine tracked. A machine's first run, `--full`, `--once` and `--jobs` are full runs too. The
+Every 25 commits of main history (`FULL_EVERY`) each runner does a **full run** of everything in its profile,
+whatever changed, to keep the whole engine tracked. Commits are counted with `git rev-list --count`, which every
+runner sees the same, so they all do their full run at the first commit they test past each multiple of 25 (usually
+the same commit), and full runs can be compared across machines. A machine's first run, `--full`, `--once` and `--jobs` are full runs too. The
 whole-engine compile timing (`compile`) runs only in full runs.
 
 `p2p` (machine to machine over IPv6 and IPv4; needs `~/.macro-ci/p2p-shared.key`, the same on every CI machine)
