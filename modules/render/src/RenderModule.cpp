@@ -217,7 +217,10 @@ bool RenderModule::Initialize(EngineContext& ctx) {
     m_overlay = m_autoSave = ctx.config && ctx.config->profileOverlay;
     m_debugDraw = ctx.debugDraw;
     ctx.events->Subscribe<KeyEvent>([this, log = ctx.log](const KeyEvent& e) {
-        if (e.key == Key::F12 && e.down && !e.repeat) { m_screenshotRequested = true; } // screenshots://
+        if (e.key == Key::F12 && e.down && !e.repeat) { // screenshots://
+            m_screenshotRequested = true;
+            if (log) { log->Info("Render", "Capture: request received (F12)"); } // (not "Screenshot": render_fixed.tas waits for that word)
+        }
         if (e.key == Key::LeftControl || e.key == Key::RightControl) { m_ctrl = e.down; }
         if (e.key == Key::LeftShift || e.key == Key::RightShift) { m_shift = e.down; }
         if (!e.down || e.repeat || !m_ctrl || !m_shift) { return; }
@@ -320,6 +323,7 @@ void RenderModule::SaveScreenshot(EngineContext& ctx) {
 }
 
 void RenderModule::Submit(EngineContext& ctx) {
+    if (m_screenshotRequested && ++m_requestSubmits == 2) { ctx.log->Info("Render", "Capture: Submit runs with the request pending"); } // (diagnosis)
     if (ctx.profiler && m_saveRequested) { m_saveRequested = false, SaveRecording(ctx, "saved with Ctrl+Shift+L", true); }
     SaveScreenshot(ctx); // one requested earlier and now read back
     if (ctx.subtitles && !ctx.subtitles->Visible().empty()) {
@@ -347,7 +351,7 @@ void RenderModule::Submit(EngineContext& ctx) {
         m_recorded.afterExecute.swap(m_hooks), m_hooks.clear();
         m_recorded.beforeExecute.swap(m_beforeHooks), m_beforeHooks.clear();
         if (m_screenshotRequested) {
-            m_screenshotRequested = false;
+            m_screenshotRequested = false, m_requestSubmits = 0;
             if (m_device->CanCapture()) {
                 m_shotWaitFrames = 1;
                 ctx.log->Info("Render", "Capture: frame recorded with a capture request"); // (not "Screenshot": render_fixed.tas waits for that word)

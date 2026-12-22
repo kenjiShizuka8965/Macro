@@ -82,6 +82,7 @@ private:
     std::atomic<bool> m_shotEncoded{false};
     bool m_shotEncoding = false;
     int m_shotWaitFrames = 0; ///< frames since a screenshot capture was requested (0: none pending)
+    int m_requestSubmits = 0; ///< Submit calls while a capture request waits (diagnosis)
 #if MACRO_HAS_STD_THREADS
     std::thread m_shotThread;
 #endif
