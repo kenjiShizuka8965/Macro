@@ -838,3 +838,11 @@
 - ui scene screenshot (macmini gl->Metal and gfx, xtx gfx): request received, frame recorded with capture, readback never delivered, ~17K fps after -> likely every gfx frame skipped; render_validate now keeps [gfx]/skipped lines to confirm.
 - Software lib.matmul via HostCompute on CI: M1 1340 GFLOPS (Accelerate/AMX), 5950X 570.
 - ~01:50 ui scene root cause: gfx Renderer skip-unchanged. The capture frame's ReadbackLater is delivered while executing a later frame; a static UI made every later frame "unchanged" -> skipped -> never polled (17K fps). Fix: FrameBuilder counts pending ReadbackLater callbacks; no skipping while any is due. Verify on next CI (macmini/xtx ui gfx PNG).
+
+## 2026-12-22 ~02:15
+- User: start the matrix-register path now; for Firefox, run the Python server + a separate JS script relaying console logs.
+- Firefox fs failures were a 404: apps/web/macro_web.js was never installed next to fs_web_tests.html -> build.zig installs it. webdriver_tests.py: RelayHandler injects /__relay.js into every served HTML page; it beacons console.*, uncaught errors, rejections, failed resource loads and title changes to POST /__log; lines are attached to each page's result; server prints 404s.
+- MatMulTile op (16x16 C tile as float4 per thread: thread l = row l>>2, cols 4(l&3)..; A 16xK, B Kx16 in shared). Portable forms everywhere; MatMulMatrix64 (64x64 per group = 16 tile carries; op_bench lib.matmul.mu64; test 128x192x48 exact).
+- Fast paths: AnalyseTileCarries (core) picks tile chains; SPIR-V coop matrices in Function vars, owner subgroup = chain % NumSubgroups, A/B -> halves once per shared epoch (TileBlocks), float4<->matrix via the 256-float stage (zero init = constant matrix); spirv-val clean. MSL: simdgroup_float8x8[4] per tile, owner = chain % 2, reads A/B floats from sh directly; can't compile MSL here (CI decides).
+- Vector Loop now makes every acc a LoopCarry (LoopStart acc stays 0) - otherwise acc 0 couldn't be a matrix.
+- Auto selection still tiled64 for half: switch g_matrix64Auto on once CI shows mu64 > matmul on XTX / M1 / M5.
