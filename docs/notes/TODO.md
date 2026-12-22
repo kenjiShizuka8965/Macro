@@ -1,6 +1,6 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
 ## GPU compute next (22 Dec 01:15)
-- Matrix units with register accumulators: a 16x16 C tile as float4 per thread (row l>>2, cols 4(l&3)..+3), a register MatMulAcc op; SPIR-V types such carries as coop matrices (owner subgroup = tile % NumSubgroups, vars per node), MSL as 2x2 simdgroup_float8x8. Can't run coop/Metal locally: every iteration is a CI round. Decide with the user after the tiled64 CI numbers.
+- Matrix units: MatMulTile done (XTX 28.3 TF, M5 1955 GF). Next: 128x128 tiles / 256 threads, halves staged directly, double buffering; M1 simdgroup path (409 GF) restructure or leave on tiled64.
 - f16 MatMul: use fp32 tiled64 when it beats the matrix path on the device (the XTX matrix path is 4.9-9.8 TFLOPS).
 - ui scene screenshot: fixed (skip-unchanged starved ReadbackLater) - confirm on CI.
 

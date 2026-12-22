@@ -848,3 +848,5 @@
 - Auto selection still tiled64 for half: switch g_matrix64Auto on once CI shows mu64 > matmul on XTX / M1 / M5.
 - ~03:00 CI: Firefox browsers job PASSES now (macro_web.js fix); ui scene screenshot fixed (render-validate only fails on gallery parity).
 - mu64 (MatMulTile fast paths): XTX 28.3 TFLOPS (46% of fp32 peak; tiled64 23.9) on the first try; operand caching across tiles changed nothing on XTX. M5: 1808 -> (cross-tile frag cache) 646 -> (per-tile frags) 1927 (> tiled64 1840). M1: 387-396 (tiled64 844) -> arrays of simdgroup matrices replaced by separate variables (pending). KC=32 on non-Apple (pending).
+- ~03:20 KC=32 on XTX: 17.8 TFLOPS (worse; occupancy) -> back to 16. M1 still 409 with unrolled simdgroup vars. Default for half inputs now MatMulMatrix64 on matrix-unit GPUs except Apple M1/M2 (tiled64 there).
+- XTX headroom (f16 peak ~123 TF, at 28): next = 128x128 tiles in 256-thread groups, stage halves directly (no f32 shared hop), double buffering; M1 simdgroup path needs one branch per simdgroup per chunk, or stays on tiled64.
