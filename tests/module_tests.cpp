@@ -1346,6 +1346,108 @@ static void TestCssStylePerf() {
     CHECK(d[d.FindById("n9")].children.size() >= 2);
 }
 
+/// Reftests (WPT style): tests/ui_ref/NAME.html must paint the same as NAME-ref.html (which gets the same picture
+/// a simpler way, usually with explicit sizes / absolute positions). "The same" = the same multiset of filled boxes
+/// and text runs (position, size, colour; 0.5 px). NAME.dump, when present, is the expected DumpLayout of NAME.html
+/// (MACRO_UPDATE_DUMPS=1 rewrites them).
+static void TestUiReftests() {
+    using namespace macro::ui;
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path(__FILE__).parent_path() / "ui_ref";
+    struct Paint final : IRenderer2D {
+        std::vector<std::string> ops;
+        Camera2D cam; CanvasScaler scaler;
+        static std::string Q(float v) { char b[24]; std::snprintf(b, sizeof b, "%.1f", double(std::round(v * 2.0f) * 0.5f)); return b; }
+        static std::string C(Color c) { char b[40]; std::snprintf(b, sizeof b, "%02x%02x%02x%02x", int(std::lround(c.r * 255)), int(std::lround(c.g * 255)), int(std::lround(c.b * 255)), int(std::lround(c.a * 255))); return b; }
+        static Vec2 Px(Vec2 p) { return {p.x * 800.0f, (1.0f - p.y) * 600.0f}; }
+        void Box(Vec2 c, Vec2 sz, Color col) {
+            if (col.a <= 0.002f) { return; }
+            const Vec2 p = Px(c);
+            ops.push_back("box " + Q(p.x - sz.x * 400) + "," + Q(p.y - sz.y * 300) + " " + Q(sz.x * 800) + "x" + Q(sz.y * 600) + " " + C(col));
+        }
+        void SetCamera(const Camera2D& cm) override { cam = cm; }
+        const Camera2D& GetCamera() const override { return cam; }
+        void SetReferenceResolution(ReferenceResolution) override {}
+        const CanvasScaler& Canvas() const override { return scaler; }
+        Vec2 ViewportPixels() const override { return {800, 600}; }
+        void SetClearColor(Color) override {}
+        void DrawSprite(const SpriteDraw&) override {}
+        void DrawRect(Vec2 c, Vec2 sz, float, Color col, std::int16_t, DrawSpace) override { Box(c, sz, col); }
+        void DrawCircle(Vec2, float, Color, std::int16_t, int, DrawSpace) override {}
+        void DrawLine(Vec2 a, Vec2 b, float, Color col, std::int16_t, DrawSpace) override { const Vec2 p = Px(a), q = Px(b); ops.push_back("line " + Q(p.x) + "," + Q(p.y) + " " + Q(q.x) + "," + Q(q.y) + " " + C(col)); }
+        void DrawPolygon(std::span<const Vec2> pts, Color col, std::int16_t, DrawSpace) override { ops.push_back("polygon " + std::to_string(pts.size()) + " " + C(col)); }
+        void DrawMesh(std::span<const Vertex2D>, std::span<const std::uint32_t>, TextureId, std::int16_t, DrawSpace) override {}
+        void DrawText(std::string_view t, Vec2 p, float h, Color col, std::int16_t, DrawSpace) override {
+            const Vec2 q = Px(p);
+            ops.push_back("text \"" + std::string(t) + "\" " + Q(q.x) + "," + Q(q.y) + " " + Q(h * 600) + " " + C(col));
+        }
+        float MeasureText(std::string_view t, float h, DrawSpace) const override { return 0.55f * h * float(t.size()) * 600.0f / 800.0f; }
+        void DrawText(const Font&, std::string_view t, Vec2 p, float h, Color col, std::int16_t l, DrawSpace sp) override { DrawText(t, p, h, col, l, sp); }
+        float MeasureText(const Font&, std::string_view t, float h, DrawSpace sp) const override { return MeasureText(t, h, sp); }
+        void DrawRoundedRect(Vec2 c, Vec2 sz, float, Color col, float border, std::int16_t, DrawSpace) override { if (border <= 0) { Box(c, sz, col); } else { ops.push_back("ring"); } }
+        void DrawRing(Vec2, float, float, Color, std::int16_t, DrawSpace) override {}
+        void DrawMaterial(const MaterialDraw&) override {}
+        ShaderId CreateMaterial(std::string_view) override { return {}; }
+        ShaderId CreateMaterial(MaterialFn) override { return {}; }
+        void DestroyMaterial(ShaderId) override {}
+        TextureId CreateTexture(const TextureDesc&, const void*) override { return {}; }
+        void DestroyTexture(TextureId) override {}
+        TextureId WhiteTexture() const override { return {}; }
+        RenderStats Stats() const override { return {}; }
+    };
+    auto read = [](const fs::path& p) { std::ifstream f(p, std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); };
+    auto render = [&](const fs::path& p, std::string* dump) {
+        Document d;
+        CHECK(LoadHtml(d, read(p)).ok);
+        d.Layout({800, 600});
+        if (dump) { *dump = d.DumpLayout(); }
+        Paint r;
+        d.Draw(r, {800, 600});
+        std::sort(r.ops.begin(), r.ops.end());
+        return r.ops;
+    };
+    const bool update = std::getenv("MACRO_UPDATE_DUMPS") != nullptr;
+    int tests = 0, passed = 0;
+    std::vector<fs::path> pages;
+    for (const auto& e : fs::directory_iterator(dir)) {
+        const std::string name = e.path().filename().string();
+        if (name.ends_with(".html") && !name.ends_with("-ref.html")) { pages.push_back(e.path()); }
+    }
+    std::sort(pages.begin(), pages.end());
+    for (const fs::path& page : pages) {
+        ++tests;
+        std::string dump, refDump;
+        const std::vector<std::string> got = render(page, &dump);
+        bool ok = true;
+        fs::path ref = page;
+        ref.replace_filename(page.stem().string() + "-ref.html");
+        if (fs::exists(ref)) {
+            const std::vector<std::string> want = render(ref, &refDump);
+            if (got != want) {
+                ok = false;
+                std::printf("reftest %s: paints differ from its -ref\n", page.filename().string().c_str());
+                std::vector<std::string> onlyGot, onlyWant;
+                std::set_difference(got.begin(), got.end(), want.begin(), want.end(), std::back_inserter(onlyGot));
+                std::set_difference(want.begin(), want.end(), got.begin(), got.end(), std::back_inserter(onlyWant));
+                for (std::size_t k = 0; k < std::min<std::size_t>(onlyGot.size(), 8); ++k) { std::printf("   test only: %s\n", onlyGot[k].c_str()); }
+                for (std::size_t k = 0; k < std::min<std::size_t>(onlyWant.size(), 8); ++k) { std::printf("   ref only:  %s\n", onlyWant[k].c_str()); }
+                std::printf("--- test layout\n%s--- ref layout\n%s", dump.c_str(), refDump.c_str());
+            }
+        }
+        fs::path dumpPath = page;
+        dumpPath.replace_extension(".dump");
+        if (update && !fs::exists(ref)) { std::ofstream(dumpPath, std::ios::binary) << dump; }
+        else if (fs::exists(dumpPath) && read(dumpPath) != dump) {
+            ok = false;
+            std::printf("layout dump %s differs:\n--- got\n%s--- expected\n%s", page.filename().string().c_str(), dump.c_str(), read(dumpPath).c_str());
+        }
+        passed += ok;
+        CHECK(ok);
+    }
+    std::printf("ui reftests: %d of %d pass\n", passed, tests);
+    CHECK(tests > 0);
+}
+
 static void TestCssNormalFlow() {
     using namespace macro::ui;
     auto near = [](float a, float b) { return std::fabs(a - b) < 0.6f; };
@@ -2993,6 +3095,7 @@ void TestNetReplication() {
 
 int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "css-perf") { TestCssStylePerf(); return g_failures == 0 ? 0 : 1; } // (profiling)
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "reftests") { TestUiReftests(); return g_failures == 0 ? 0 : 1; }
     g_failures += RunInterfaceTests();
     TestNetReplication();
     TestNetSession();
@@ -3021,6 +3124,7 @@ int main() {
     TestCssNormalFlow();
     TestCssEffects();
     TestCssStylePerf();
+    TestUiReftests();
     TestCssSelectors();
     TestCssColorsRotate();
     TestCssPseudoEntities();

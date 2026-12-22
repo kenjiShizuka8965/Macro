@@ -1,4 +1,5 @@
 #include <unordered_map>
+#include <functional>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -1143,7 +1144,7 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
             }
         }
     }
-    else if (property == "position") { st.position = value == "absolute" ? Position::Absolute : Position::Static; }
+    else if (property == "position") { st.position = value == "absolute" || value == "fixed" ? Position::Absolute : value == "relative" || value == "sticky" ? Position::Relative : Position::Static; }
     else if (property == "top") { ParseLength(value, st.top); }
     else if (property == "left") { ParseLength(value, st.left); }
     else if (property == "right") { ParseLength(value, st.right); }
@@ -2247,7 +2248,7 @@ void Document::ComputeStyles() {
         // Initial values; the inherited properties from the parent (the property table says which); then the cascade:
         // user-agent rules (tag defaults), author rules, the style attribute, !important in reverse origin order.
         Style st;
-        if (m_standards) { st.display = i == 0 ? Display::Block : Display::Inline, st.inlineLevel = i != 0; } // (CSS initial: inline)
+        if (m_standards) { st.display = i == 0 ? Display::Block : Display::Inline, st.inlineLevel = i != 0, st.direction = Direction::Row; } // (CSS initial: inline)
         const Style* parentStyle = n.parent != kNoNode ? &m_nodes[n.parent].style : nullptr;
         if (parentStyle) {
             for (const CssProperty& p : kProperties) { if (p.inherited) { p.copy(st, *parentStyle); } }
@@ -2986,6 +2987,29 @@ std::pair<float, float> Document::FloatBand(float top, float bottom, float x0, f
     return {l, r};
 }
 
+/// The height percentages of node id's height resolve against (normal flow): the parent's content height when it is
+/// definite (a length, a percentage of a definite height, the root / viewport), else -1 (the percentage acts as auto).
+float Document::HeightBase(NodeId id) const {
+    const NodeId p = m_nodes[id].parent;
+    if (p == kNoNode) { return m_viewport.y; }
+    const Node& pn = m_nodes[p];
+    const Style& ps = pn.style;
+    const float frame = ps.padding.Vertical() + ps.border.Vertical();
+    if (p == 0) { return std::max(0.0f, pn.box.max.y - pn.box.min.y - frame); }
+    const CssEnv env{ps.fontSize, m_rootFontSize, m_viewport};
+    if (ps.height.unit == Length::Unit::Percent) {
+        const float b = HeightBase(p);
+        return b < 0 ? -1.0f : std::max(0.0f, ps.height.Resolve(b, 0, env) - frame);
+    }
+    if (ps.height.IsAuto() || ps.height.unit == Length::Unit::Expr) { return -1.0f; }
+    return std::max(0.0f, ps.height.Resolve(0, 0, env) - frame);
+}
+
+bool Document::HeightAuto(NodeId id) const {
+    const Length& h = m_nodes[id].style.height;
+    return h.IsAuto() || (h.unit == Length::Unit::Percent && HeightBase(id) < 0);
+}
+
 Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& contentHeight, const TextMeasure& measure, bool sizeSelf, bool newContext) {
     Node& n0 = m_nodes[id];
     n0.lines.clear(), n0.fragments.clear(), n0.flowBaseline = -1;
@@ -3034,7 +3058,7 @@ Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& content
                 (void)LayoutFlow(c, false, ch, measure, true, true);
                 h = m_nodes[c].box.max.y - m_nodes[c].box.min.y;
             } else {
-                h = cs.height.IsAuto() ? ContentSize(c, w, measure).y : cs.height.Resolve(0, 0, env);
+                h = HeightAuto(c) ? ContentSize(c, w, measure).y : cs.height.Resolve(HeightBase(c), 0, env);
                 h = std::max(0.0f, Clamp(h, cs.minHeight, cs.maxHeight, 0, env));
             }
             const float mw = w + cs.margin.Horizontal(), mh = h + cs.margin.Vertical();
@@ -3092,8 +3116,8 @@ Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& content
             if (CollapsesBottom(c)) { strut = inner; }
             strut.Add(cs.margin.bottom);
         } else { // flex / grid / replaced: the height from its own algorithm
-            float h = cs.height.IsAuto() ? ContentSize(c, w, measure).y : cs.height.Resolve(0, 0, env);
-            h = std::max(0.0f, Clamp(h, cs.minHeight, cs.maxHeight, 0, env));
+            float h = HeightAuto(c) ? ContentSize(c, w, measure).y : cs.height.Resolve(HeightBase(c), 0, env);
+            h = std::max(0.0f, Clamp(h, cs.minHeight, cs.maxHeight, std::max(0.0f, HeightBase(c)), env));
             m_nodes[c].box = Rect::FromPosSize({left, borderTop}, {w, h});
             LayoutNode(c, measure);
             strut = {};
@@ -3111,8 +3135,8 @@ Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& content
     m_floats = outerFloats;
     Node& n = m_nodes[id];
     if (sizeSelf && id != 0) { // (a size given by a flex / grid parent, or the viewport for the root, stays)
-        float h = st.height.IsAuto() ? contentHeight + st.padding.Vertical() + st.border.Vertical() : st.height.Resolve(0, 0, penv);
-        h = std::max(0.0f, Clamp(h, st.minHeight, st.maxHeight, 0, penv));
+        float h = HeightAuto(id) ? contentHeight + st.padding.Vertical() + st.border.Vertical() : st.height.Resolve(HeightBase(id), 0, penv);
+        h = std::max(0.0f, Clamp(h, st.minHeight, st.maxHeight, std::max(0.0f, HeightBase(id)), penv));
         n.box.max.y = n.box.min.y + h;
     }
     LayoutAbsolute(id, measure);
@@ -3720,6 +3744,18 @@ void Document::Layout(Vec2 viewport, const TextMeasure& measure) {
     Node& root = m_nodes[0];
     root.box = Rect::FromPosSize({0, 0}, viewport);
     if (root.style.display != Display::None) { LayoutNode(0, measure); }
+    // position: relative: laid out where it would be, then moved with its subtree (left over right, top over bottom)
+    for (std::size_t i = 1; i < m_nodes.size(); ++i) {
+        const Node& n = m_nodes[i];
+        if (n.style.position != Position::Relative || n.parent == kNoNode) { continue; }
+        const Style& st = n.style;
+        const Node& pn = m_nodes[n.parent];
+        const CssEnv env{st.fontSize, m_rootFontSize, m_viewport};
+        const float cbw = std::max(0.0f, pn.box.max.x - pn.box.min.x - pn.style.padding.Horizontal() - pn.style.border.Horizontal()), cbh = HeightBase(NodeId(i));
+        const float dx = !st.left.IsAuto() ? st.left.Resolve(cbw, 0, env) : !st.right.IsAuto() ? -st.right.Resolve(cbw, 0, env) : 0.0f;
+        const float dy = !st.top.IsAuto() ? st.top.Resolve(cbh, 0, env) : !st.bottom.IsAuto() ? -st.bottom.Resolve(cbh, 0, env) : 0.0f;
+        if (dx != 0 || dy != 0) { Translate(NodeId(i), {dx, dy}); }
+    }
     // Fields scroll sideways to keep the caret in view.
     for (Node& n : m_nodes) {
         if (!n.edit || n.edit->multiline) { continue; }
@@ -3877,6 +3913,28 @@ NodeId Document::HitNode(NodeId id, Vec2 p) const {
 }
 
 NodeId Document::HitTest(Vec2 p) const { return HitNode(0, p); }
+
+std::string Document::DumpLayout() const {
+    std::string out;
+    auto num = [](float v) { char b[32]; std::snprintf(b, sizeof b, "%.1f", double(v)); std::string t = b; if (t.ends_with(".0")) { t.resize(t.size() - 2); } return t == "-0" ? std::string("0") : t; };
+    auto rect = [&](Rect r) { return num(r.min.x) + "," + num(r.min.y) + " " + num(r.max.x - r.min.x) + "x" + num(r.max.y - r.min.y); };
+    std::function<void(NodeId, int)> walk = [&](NodeId id, int depth) {
+        const Node& n = m_nodes[id];
+        if (n.style.display == Display::None || BlankText(n)) { return; }
+        out.append(std::size_t(depth) * 2, ' ');
+        if (n.tag == "#text") {
+            out += "#text";
+            for (const Node::Fragment& f : n.fragments) { out += " [" + rect(f.rect) + " \"" + f.text + "\"]"; }
+        } else {
+            out += n.tag + (n.id.empty() ? "" : "#" + n.id) + " " + rect(n.box);
+            if (n.vertical) { out += " vertical"; }
+        }
+        out += '\n';
+        for (NodeId c : n.children) { walk(c, depth + 1); }
+    };
+    if (!m_nodes.empty()) { walk(0, 0); }
+    return out;
+}
 
 std::string_view Document::CursorAt(Vec2 p) const {
     const NodeId id = HitTest(p);

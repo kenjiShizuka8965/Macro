@@ -71,7 +71,7 @@ inline constexpr NodeId kNoNode = 0xffffffffu;
 enum class Display : std::uint8_t { Flex, None, Grid, Block, Inline, InlineBlock, ListItem, FlowRoot, Table, TableRowGroup, TableRow, TableCell };
 enum class VerticalAlign : std::uint8_t { Baseline, Middle, Top, Bottom, TextTop, TextBottom, Sub, Super, Length }; ///< inline-level boxes in a line
 enum class Overflow : std::uint8_t { Visible, Hidden, Scroll }; ///< hidden/scroll clip the children; scroll adds the wheel
-enum class Position : std::uint8_t { Static, Absolute }; ///< absolute: out of the flex flow, placed by top/left/right/bottom
+enum class Position : std::uint8_t { Static, Absolute, Relative }; ///< absolute: out of the flow, placed by top/left/right/bottom; relative: laid out in the flow, then moved by them
 enum class Direction : std::uint8_t { Row, Column };
 enum class Justify : std::uint8_t { Start, Center, End, SpaceBetween, SpaceAround, SpaceEvenly };
 enum class Align : std::uint8_t { Auto, Stretch, Start, Center, End }; ///< Auto: align-self = the parent's align-items
@@ -451,6 +451,9 @@ public:
     void SetFocus(NodeId id);
     /// The deepest visible node under `p` (kNoNode outside every box).
     NodeId HitTest(Vec2 p) const;
+    /// The laid-out tree as text, one line per box: indent, tag(#id), border box "x,y wxh" (px, 0.1 precision), and
+    /// for text nodes their line fragments. For layout tests and debugging.
+    std::string DumpLayout() const;
     struct Paint; ///< (drawing) colour filter + opacity, inherited down the tree - Draw.cpp
     /// CSS cursor of the node under p (inherited; "" = default).
     std::string_view CursorAt(Vec2 p) const;
@@ -542,6 +545,8 @@ private:
     std::uint64_t m_rulesVersion = 0, m_styleInputs = 0; ///< restyle skipped while StyleInputs() is unchanged
     bool m_styleInputsValid = false;
     std::uint64_t StyleInputs() const;
+    float HeightBase(NodeId id) const;
+    bool HeightAuto(NodeId id) const;
     std::size_t FieldIndexAt(NodeId id, Vec2 p) const;
     void DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, const Paint& paint) const;
     mutable Vec2 m_xfXx{1, 0}, m_xfYy{0, 1}, m_xfOffset{}; ///< the transform being drawn: columns of the linear part + translation (px -> px)

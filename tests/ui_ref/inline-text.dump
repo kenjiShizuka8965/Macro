@@ -1,0 +1,28 @@
+root 0,0 800x600
+  body 0,0 800x362
+    p 0,0 200x72
+      #text [0,2 165x20 "The quick brown"] [0,26 198x20 "fox jumps over the"] [0,50 88x20 "lazy dog"]
+    p 0,82 200x72
+      #text [0,84 33x20 "The"] [61.5,84 55x20 "quick"] [145,84 55x20 "brown"] [0,108 33x20 "fox"] [44.7,108 55x20 "jumps"] [111.3,108 44x20 "over"] [167,108 33x20 "the"] [0,132 88x20 "lazy dog"]
+    p 0,164 200x24
+      #text [90,166 110x20 "short line"]
+    p 0,198 200x54
+      #text [0,206 66x20 "mixed "]
+      span 66,190 66x40
+        #text [66,190 66x40 "BIG"]
+      #text [132,206 66x20 " sizes"]
+      br 0,198 0x0
+      #text [0,230 143x20 "after a break"]
+    ul 0,262 800x48
+      li 40,262 760x24
+        #text [40,264 33x20 "one"]
+      li 40,286 760x24
+        #text [40,288 33x20 "two"]
+    table 0,310 41x52
+      tr 0,310 41x52
+        td 0,310 15x52
+          #text [2,326 11x20 "a"]
+        td 15,310 26x52
+          #text [17,314 22x20 "bb"]
+          br 17,312 0x0
+          #text [17,338 22x20 "cc"]
