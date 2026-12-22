@@ -3081,7 +3081,10 @@ Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& content
     };
     const std::vector<NodeId> children = m_nodes[id].children; // (copied: m_nodes is stable, but children reads stay simple)
     for (NodeId c : children) {
-        if (!InFlow(c)) { continue; }
+        if (!InFlow(c)) { // (an absolute box with auto offsets goes where it would have been: its static position)
+            if (m_nodes[c].style.position == Position::Absolute) { m_nodes[c].staticPos = {x, y + (run.empty() ? strut.Value() : 0.0f)}; }
+            continue;
+        }
         if (!BlockLevel(c)) { run.push_back(c); continue; }
         const bool inRun = m_nodes[c].style.floatSide != 0 && std::any_of(run.begin(), run.end(), [&](NodeId k) { return !BlankText(m_nodes[k]); });
         if (!inRun) { flushRun(); } // (a float among the text: placed at the line it is on - the text around it keeps flowing)
@@ -3469,9 +3472,22 @@ void Document::LayoutAbsolute(NodeId id, const TextMeasure& measure) {
     const Node& n = m_nodes[id];
     const Style st = n.style;
     std::vector<NodeId> absolute;
-    for (NodeId c : n.children) {
-        const Style& cs = m_nodes[c].style;
-        if (cs.display != Display::None && cs.position == Position::Absolute) { absolute.push_back(c); }
+    if (!m_standards) { // (no doctype: the parent is the containing block, as before)
+        for (NodeId c : n.children) {
+            const Style& cs = m_nodes[c].style;
+            if (cs.display != Display::None && cs.position == Position::Absolute) { absolute.push_back(c); }
+        }
+    } else if (id == 0 || st.position != Position::Static) { // standards mode: the nearest positioned ancestor (or the root) places them
+        std::vector<NodeId> stack(n.children.rbegin(), n.children.rend());
+        while (!stack.empty()) {
+            const NodeId c = stack.back();
+            stack.pop_back();
+            const Style& cs = m_nodes[c].style;
+            if (cs.display == Display::None) { continue; }
+            if (cs.position == Position::Absolute) { absolute.push_back(c); continue; }
+            if (cs.position == Position::Relative) { continue; } // (its own containing block)
+            for (auto it = m_nodes[c].children.rbegin(); it != m_nodes[c].children.rend(); ++it) { stack.push_back(*it); }
+        }
     }
     // Absolutely positioned children: relative to this node's padding box; left+right (or top+bottom) stretch,
     // otherwise width/height or the content size.
@@ -3483,17 +3499,19 @@ void Document::LayoutAbsolute(NodeId id, const TextMeasure& measure) {
         const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
         const Vec2 content = ContentSize(a, cs.width.IsAuto() ? padSize.x : cs.width.Resolve(padSize.x, padSize.x, env), measure);
         auto axis = [](const Length& lo, const Length& hi, const Length& size, float avail, float contentSize, float marginLo, float marginHi,
-                       const CssEnv& env, float& start, float& extent) {
+                       const CssEnv& env, float staticStart, float& start, float& extent) {
             const bool hasLo = !lo.IsAuto(), hasHi = !hi.IsAuto();
             extent = !size.IsAuto() ? size.Resolve(avail, contentSize, env)
                      : hasLo && hasHi ? avail - lo.Resolve(avail, 0, env) - hi.Resolve(avail, 0, env) - marginLo - marginHi
                                       : contentSize;
             extent = std::max(extent, 0.0f);
-            start = hasLo ? lo.Resolve(avail, 0, env) + marginLo : hasHi ? avail - hi.Resolve(avail, 0, env) - marginHi - extent : marginLo;
+            start = hasLo ? lo.Resolve(avail, 0, env) + marginLo : hasHi ? avail - hi.Resolve(avail, 0, env) - marginHi - extent
+                    : (staticStart > -1e8f ? staticStart : 0.0f) + marginLo;
         };
         float x = 0, y = 0, w = 0, h = 0;
-        axis(cs.left, cs.right, cs.width, padSize.x, content.x, cs.margin.left, cs.margin.right, env, x, w);
-        axis(cs.top, cs.bottom, cs.height, padSize.y, content.y, cs.margin.top, cs.margin.bottom, env, y, h);
+        const bool hasStatic = m_standards && c.staticPos.x > -1e8f;
+        axis(cs.left, cs.right, cs.width, padSize.x, content.x, cs.margin.left, cs.margin.right, env, hasStatic ? c.staticPos.x - pad.min.x : -1e9f, x, w);
+        axis(cs.top, cs.bottom, cs.height, padSize.y, content.y, cs.margin.top, cs.margin.bottom, env, hasStatic ? c.staticPos.y - pad.min.y : -1e9f, y, h);
         if (cs.aspectRatio > 0 && cs.height.IsAuto() && (cs.top.IsAuto() || cs.bottom.IsAuto())) { h = w / cs.aspectRatio; }
         w = Clamp(w, cs.minWidth, cs.maxWidth, padSize.x, env), h = Clamp(h, cs.minHeight, cs.maxHeight, padSize.y, env);
         c.box = Rect::FromPosSize({pad.min.x + x, pad.min.y + y}, {w, h});

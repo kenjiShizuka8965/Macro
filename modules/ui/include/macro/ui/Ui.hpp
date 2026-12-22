@@ -342,6 +342,7 @@ struct Node {
     struct Fragment { std::string text; Rect rect; };
     std::vector<Fragment> fragments;
     float flowBaseline = -1;
+    Vec2 staticPos{-1e9f, -1e9f}; ///< (standards mode) an absolute box's static position: where the flow would have put it
     Vec2 userSize{-1, -1};   ///< resize: the size the user dragged to (overrides width / height)
     bool vertical = false;   ///< laid out in a sideways box (writing-mode): drawn turned 90 degrees about its centre
     /// <input> / <textarea>: the editable text (caret, selection, undo) - the value is edit->Text(). Shared so
