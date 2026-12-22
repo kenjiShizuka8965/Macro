@@ -1,7 +1,21 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
 ## NOW (user 22 Dec 15:10): P2P networking layer (design first, from the base up), then zero-copy video
-- [ ] P2P: features + what we have + what Steamworks gives -> pick the layer our interface sits at, so our own and
-      Steam's implementations plug in under it. Design: MacroEngine/docs/design/Networking-P2P.md (decisions OPEN).
+- [x] P2P design decided (user 15:39; docs/design/Networking-P2P.md sections 6-7): common L2 interface, our own stack
+      first (ENet scrapped), invite/UPnP/IPv6/peer relay AND a self-hostable rendezvous + relay server, not Steam-only
+      (itch.io etc.), 1024 connections / 128 voice, general data (mod sharing, structs, files) through the same pipe.
+- [x] (22 Dec 16:20) PeerTransport v1 (798e7a5): handshake + cookies, AEAD, identities + pins, reliable / sequenced /
+      unreliable, 16 MB fragmented, lanes, loss detection (adaptive reordering) + PTO, NewReno, timeouts; datagram
+      layer (UDP dual-stack + simulated network); tests (sim: 3% loss / jitter / dups, lanes, limits, pin, timeout;
+      real UDP localhost) + fuzzing (handshake datagrams, authenticated frames). ENet removed; NetModule uses ours.
+- [ ] NEXT (networking, in order): allocation-free Poll (borrowed buffers), batching (recvmmsg / sendmmsg), pacing
+      + a better congestion controller for bulk (BBR-lite) and a LAN throughput test; serialisation helper for structs +
+      a file / blob transfer helper (progress, hash, resume) for mod sharing; LAN discovery beacon; invite codes / QR
+      (address candidates + host fingerprint + session key); UPnP / NAT-PMP / PCP; hole punching through the
+      rendezvous; relay through a peer; the rendezvous + relay server (in the dedicated-server binary); MTU probing;
+      voice transport (128 streams); RollbackSession direct mesh; then the Steam backend (ISteamNetworkingSockets +
+      lobbies) and WebRTC for the browser.
+- Research with fresh-context agents (user: "GLM" swarm wanted; not available here - use the deep-research skill /
+  subagents on a fresh context): VRChat-style procedural / interactive characters.
 - [ ] Zero-copy / hardware video decode (docs/research/HardwareVideo.md).
 - Added 22 Dec 15:10 (user):
   - [ ] Procedural animation: predictive walk cycle - extrapolate the walking path into the future, cast ray whiskers

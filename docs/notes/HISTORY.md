@@ -889,3 +889,6 @@
 
 ## 2026-12-22 ~15:00
 - Media gaps (dca28fa, transitions, 8a263b2 ScenePlayer/SceneModule, pause hold): see TODO. Next: P2P (user).
+
+## 2026-12-22 16:20
+- P2P decisions recorded; PeerTransport v1 (our encrypted UDP stack) replaces ENet; Monocypher vendored (798e7a5).
