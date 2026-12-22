@@ -7,11 +7,11 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
 - [x] 4. normal flow in standards mode (<!DOCTYPE html>; user chose the doctype switch 22 Dec 04:15; no doctype = flex
         defaults as before): text nodes, HTML UA defaults, block formatting with margin collapsing, inline formatting with
         line boxes, white-space, baselines, vertical-align, inline boxes as fragments, inline-block (22 Dec 04:17).
-        + floats, clear, BFC roots containing floats, margin: auto (22 Dec 04:30). Left: floats inside a line (now they
+        + floats, clear, BFC roots containing floats, margin: auto (22 Dec 04:25). Left: floats inside a line (now they
         start a new block), justify, list markers / ::marker, bidi, overflow-wrap inside a word, inline-block baseline = its
         last line, table layout (tables are blocks for now), auto margins in flex
 - [~] 5. intrinsic sizing: min-/max-content + shrink-to-fit for flow containers done; flex + grid still use ContentSize
-- [x] 6. tree builder recovery in standards mode (implied end tags, stray end tags, RCDATA textarea/title, '>' in quoted attributes) (22 Dec 04:40). Left: the full tokenizer state machine, adoption agency, foster parenting for tables
+- [x] 6. tree builder recovery in standards mode (implied end tags, stray end tags, RCDATA textarea/title, '>' in quoted attributes) (22 Dec 04:27). Left: the full tokenizer state machine, adoption agency, foster parenting for tables
 - [ ] 7. Stylo-style speedups: shared style structs, style sharing cache, ancestor Bloom filter, class/state invalidation
 - [ ] tests: WPT reftest subset (css/CSS2 normal-flow, margin-padding-clear, linebox, css-flexbox, css-grid basics,
         css-syntax, css-cascade) rendered test vs reference in our engine; layout-tree text dumps for our pages

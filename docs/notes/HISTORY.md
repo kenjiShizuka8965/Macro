@@ -862,6 +862,6 @@
 - Normal flow landed (Document.cpp "normal flow" section): Markup makes #text nodes + <br> elements in standards mode; Display gained Block/Inline/InlineBlock/ListItem/FlowRoot + Style::inlineLevel; kStandardsUserAgentCss (HTML rendering defaults); LayoutFlow (BFC, struts for margin collapsing incl. parent/child + empty blocks), LayoutInline (items -> greedy lines -> baseline metrics with kAscent 0.8 / kDescent 0.2, vertical-align, text-align, fragments), FlowIntrinsicWidth / InlineRunWidth (min/max-content), ContentSize = shrink-to-fit + layout for flow containers; LayoutAbsolute extracted; Draw draws text fragments and inline-box fragments; #text never matches selectors and is skipped by hit tests and in flex containers when blank. vertical-align is no longer an ignored property.
 - The one legacy module test that used <!doctype html> now has no doctype. TestCssNormalFlow; fuzz corpus has a standards page.
 
-## 2026-12-22 ~04:45
+## 2026-12-22 ~04:28
 - Floats + clear + margin:auto (c558708): float context per block formatting context (m_floats), FloatBand per line in LayoutInline (lines built incrementally, moved below floats when the first item doesn't fit), BFC roots contain floats; floats blockified. Coverage pages: 8 ignored properties left (resize, writing-mode, small-caps, backdrop-filter, clip-path circle, filter blur, mask-image, mix-blend-mode).
 - HTML tree builder recovery in standards mode (2cb412b). CI: Macs green through the normal-flow commit; xtx only gallery parity.
