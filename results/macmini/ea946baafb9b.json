@@ -1,0 +1,227 @@
+{
+ "commit": "ea946baafb9bacaa0724b32ba1c1fffbeb06d8a3d83ebb4ffc213bbaddf7b032",
+ "commitNumber": 345,
+ "finished": "2026-12-22T18:12:42+00:00",
+ "full": false,
+ "host": {
+  "cpu": "Apple M1",
+  "cpu_flags": [
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "neon"
+  ],
+  "cpus": 8,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M1"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.13.5",
+  "ram_gb": 8.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "browsers": {
+   "group": "correctness",
+   "lastPassed": "9c373f88e545b00add71d7ed385c179cec15ae59d213cc2ec37395c0d3ac5398",
+   "skipped": "nothing it depends on changed since 9c373f88e545"
+  },
+  "build": {
+   "exit": 0,
+   "failures": [],
+   "group": "build",
+   "metrics": [],
+   "seconds": 1.0,
+   "tail": [],
+   "timed_out": false
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": "2a4b3cb70eb7a82a4e857171f1e5d5d280afc18c03b95b26491256ac435bdba5",
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "group": "coverage",
+   "lastPassed": "2a4b3cb70eb7a82a4e857171f1e5d5d280afc18c03b95b26491256ac435bdba5",
+   "skipped": "nothing it depends on changed since 2a4b3cb70eb7"
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "9c373f88e545b00add71d7ed385c179cec15ae59d213cc2ec37395c0d3ac5398",
+   "skipped": "nothing it depends on changed since 9c373f88e545"
+  },
+  "netsim": {
+   "exit": 0,
+   "failures": [],
+   "group": "perf",
+   "machine_load": {
+    "busy": false,
+    "cpus": 8,
+    "load1": 0.76,
+    "others": []
+   },
+   "metrics": [
+    "netsim: shard 2/3, 40 scenarios in 262 s",
+    "netsim lan-001-p2p-direct: delivered 1.000, latency p50 -1 / p95 -1 ms, stretch -1.00, pairs 0 direct / 0 relayed / 0 unreachable, up p50 0 max 0 kbps, server 0, relay max 0, 0 ms CPU per simulated s",
+    "netsim lan-002-p2p: delivered 1.000, latency p50 5 / p95 5 ms, stretch 10.00, pairs 1 direct / 0 relayed / 0 unreachable, up p50 23 max 23 kbps, server 0, relay max 0, 0 ms CPU per simulated s",
+    "netsim lan-004-p2p: delivered 1.000, latency p50 5 / p95 5 ms, stretch 10.00, pairs 6 direct / 0 relayed / 0 unreachable, up p50 69 max 69 kbps, server 0, relay max 0, 1 ms CPU per simulated s",
+    "netsim lan-004-server: delivered 1.000, latency p50 10 / p95 10 ms, stretch 20.00, pairs 4 direct / 0 relayed / 0 unreachable, up p50 37 max 37 kbps, server 215, relay max 0, 2 ms CPU per simulated s",
+    "netsim lan-016-p2p-direct: delivered 1.000, latency p50 5 / p95 5 ms, stretch 10.00, pairs 120 direct / 0 relayed / 0 unreachable, up p50 339 max 339 kbps, server 0, relay max 0, 27 ms CPU per simulated s",
+    "netsim lan-032-p2p-direct: delivered 1.000, latency p50 5 / p95 5 ms, stretch 10.00, pairs 496 direct / 0 relayed / 0 unreachable, up p50 700 max 701 kbps, server 0, relay max 0, 112 ms CPU per simulated s",
+    "netsim lan-032-server: delivered 1.000, latency p50 10 / p95 10 ms, stretch 20.00, pairs 32 direct / 0 relayed / 0 unreachable, up p50 85 max 85 kbps, server 12836, relay max 0, 35 ms CPU per simulated s",
+    "netsim lan-064-p2p: delivered 1.000, latency p50 5 / p95 5 ms, stretch 10.00, pairs 1408 direct / 0 relayed / 0 unreachable, up p50 1032 max 1479 kbps, server 0, relay max 0, 332 ms CPU per simulated s",
+    "netsim lan-128-p2p: delivered 1.000, latency p50 5 / p95 5 ms, stretch 10.00, pairs 2816 direct / 0 relayed / 0 unreachable, up p50 1025 max 1566 kbps, server 0, relay max 0, 685 ms CPU per simulated s",
+    "netsim lan-256-server: delivered 1.000, latency p50 10 / p95 10 ms, stretch 20.00, pairs 256 direct / 0 relayed / 0 unreachable, up p50 85 max 85 kbps, server 140450, relay max 0, 306 ms CPU per simulated s",
+    "netsim lan-512-p2p: delivered 1.000, latency p50 5 / p95 5 ms, stretch 10.00, pairs 11264 direct / 0 relayed / 0 unreachable, up p50 1071 max 1375 kbps, server 0, relay max 0, 3434 ms CPU per simulated s",
+    "netsim broadband-002-p2p-direct: delivered 0.995, latency p50 40 / p95 45 ms, stretch 1.12, pairs 1 direct / 0 relayed / 0 unreachable, up p50 23 max 23 kbps, server 0, relay max 0, 0 ms CPU per simulated s",
+    "netsim broadband-002-server: delivered 0.995, latency p50 45 / p95 50 ms, stretch 1.26, pairs 2 direct / 0 relayed / 0 unreachable, up p50 23 max 23 kbps, server 45, relay max 0, 0 ms CPU per simulated s",
+    "netsim broadband-004-p2p-direct: delivered 0.499, latency p50 30 / p95 35 ms, stretch 1.25, pairs 3 direct / 0 relayed / 3 unreachable, up p50 70 max 80 kbps, server 0, relay max 0, 1 ms CPU per simulated s",
+    "netsim broadband-004-server: delivered 0.995, latency p50 40 / p95 45 ms, stretch 1.44, pairs 4 direct / 0 relayed / 0 unreachable, up p50 36 max 36 kbps, server 211, relay max 0, 2 ms CPU per simulated s",
+    "netsim broadband-008-p2p: delivered 0.996, latency p50 50 / p95 105 ms, stretch 1.24, pairs 22 direct / 6 relayed / 0 unreachable, up p50 191 max 341 kbps, server 0, relay max 99, 6 ms CPU per simulated s",
+    "netsim broadband-064-p2p: delivered 0.990, latency p50 45 / p95 195 ms, stretch 1.34, pairs 1164 direct / 244 relayed / 0 unreachable, up p50 1145 max 2913 kbps, server 0, relay max 1272, 308 ms CPU per simulated s",
+    "netsim broadband-064-server: delivered 0.998, latency p50 50 / p95 65 ms, stretch 1.38, pairs 64 direct / 0 relayed / 0 unreachable, up p50 80 max 86 kbps, server 35125, relay max 0, 74 ms CPU per simulated s",
+    "netsim broadband-128-p2p-direct: delivered 0.915, latency p50 35 / p95 65 ms, stretch 1.30, pairs 2601 direct / 0 relayed / 215 unreachable, up p50 950 max 1423 kbps, server 0, relay max 0, 631 ms CPU per simulated s",
+    "netsim broadband-128-server: delivered 0.998, latency p50 40 / p95 60 ms, stretch 1.45, pairs 128 direct / 0 relayed / 0 unreachable, up p50 82 max 86 kbps, server 70133, relay max 0, 150 ms CPU per simulated s",
+    "netsim broadband-256-p2p-direct: delivered 0.887, latency p50 40 / p95 75 ms, stretch 1.30, pairs 5065 direct / 0 relayed / 567 unreachable, up p50 981 max 1495 kbps, server 0, relay max 0, 1422 ms CPU per simulated s",
+    "netsim broadband-512-p2p: delivered 0.986, latency p50 40 / p95 80 ms, stretch 1.32, pairs 10602 direct / 653 relayed / 9 unreachable, up p50 1107 max 2931 kbps, server 0, relay max 1157, 3716 ms CPU per simulated s",
+    "netsim broadband-512-server: delivered 0.998, latency p50 40 / p95 60 ms, stretch 1.44, pairs 512 direct / 0 relayed / 0 unreachable, up p50 83 max 86 kbps, server 280870, relay max 0, 612 ms CPU per simulated s",
+    "netsim global-001-p2p: delivered 1.000, latency p50 -1 / p95 -1 ms, stretch -1.00, pairs 0 direct / 0 relayed / 0 unreachable, up p50 0 max 0 kbps, server 0, relay max 0, 0 ms CPU per simulated s",
+    "netsim global-001-server: delivered 1.000, latency p50 -1 / p95 -1 ms, stretch -1.00, pairs 1 direct / 0 relayed / 0 unreachable, up p50 16 max 16 kbps, server 7, relay max 0, 0 ms CPU per simulated s",
+    "netsim global-008-p2p-direct: delivered 0.998, latency p50 105 / p95 150 ms, stretch 1.16, pairs 28 direct / 0 relayed / 0 unreachable, up p50 158 max 158 kbps, server 0, relay max 0, 6 ms CPU per simulated s",
+    "netsim global-016-p2p: delivered 0.995, latency p50 120 / p95 205 ms, stretch 1.21, pairs 90 direct / 30 relayed / 0 unreachable, up p50 398 max 754 kbps, server 0, relay max 231, 25 ms CPU per simulated s",
+    "netsim global-032-p2p: delivered 0.996, latency p50 115 / p95 210 ms, stretch 1.21, pairs 365 direct / 131 relayed / 0 unreachable, up p50 793 max 2635 kbps, server 0, relay max 1137, 101 ms CPU per simulated s",
+    "netsim global-032-server: delivered 0.995, latency p50 165 / p95 290 ms, stretch 1.50, pairs 32 direct / 0 relayed / 0 unreachable, up p50 79 max 82 kbps, server 12807, relay max 0, 33 ms CPU per simulated s",
+    "netsim global-064-p2p-direct: delivered 0.600, latency p50 100 / p95 185 ms, stretch 1.19, pairs 852 direct / 0 relayed / 556 unreachable, up p50 829 max 1544 kbps, server 0, relay max 0, 209 ms CPU per simulated s",
+    "netsim global-512-p2p-direct: delivered 0.661, latency p50 100 / p95 195 ms, stretch 1.19, pairs 7494 direct / 0 relayed / 3770 unreachable, up p50 951 max 1519 kbps, server 0, relay max 0, 2738 ms CPU per simulated s",
+    "netsim hostile-001-p2p-direct: delivered 1.000, latency p50 -1 / p95 -1 ms, stretch -1.00, pairs 0 direct / 0 relayed / 0 unreachable, up p50 0 max 0 kbps, server 0, relay max 0, 0 ms CPU per simulated s",
+    "netsim hostile-002-p2p: delivered 0.000, latency p50 -1 / p95 -1 ms, stretch -1.00, pairs 0 direct / 0 relayed / 1 unreachable, up p50 35 max 35 kbps, server 0, relay max 0, 0 ms CPU per simulated s",
+    "netsim hostile-004-p2p: delivered 0.448, latency p50 170 / p95 195 ms, stretch 1.19, pairs 3 direct / 0 relayed / 3 unreachable, up p50 45 max 105 kbps, server 0, relay max 0, 1 ms CPU per simulated s",
+    "netsim hostile-008-server: delivered 0.954, latency p50 350 / p95 555 ms, stretch 1.24, pairs 8 direct / 0 relayed / 0 unreachable, up p50 47 max 48 kbps, server 866, relay max 0, 4 ms CPU per simulated s",
+    "netsim hostile-016-p2p-direct: delivered 0.282, latency p50 170 / p95 435 ms, stretch 1.25, pairs 36 direct / 0 relayed / 84 unreachable, up p50 261 max 511 kbps, server 0, relay max 0, 9 ms CPU per simulated s",
+    "netsim hostile-032-p2p-direct: delivered 0.475, latency p50 170 / p95 385 ms, stretch 1.37, pairs 253 direct / 0 relayed / 243 unreachable, up p50 559 max 873 kbps, server 0, relay max 0, 59 ms CPU per simulated s",
+    "netsim hostile-128-p2p: delivered 0.345, latency p50 240 / p95 835 ms, stretch 1.69, pairs 820 direct / 866 relayed / 1130 unreachable, up p50 908 max 6357 kbps, server 0, relay max 4069, 260 ms CPU per simulated s",
+    "netsim hostile-256-p2p: delivered 0.438, latency p50 355 / p95 845 ms, stretch 2.15, pairs 2045 direct / 2341 relayed / 1246 unreachable, up p50 928 max 5880 kbps, server 0, relay max 3649, 723 ms CPU per simulated s",
+    "netsim hostile-256-server: delivered 0.946, latency p50 240 / p95 530 ms, stretch 1.44, pairs 256 direct / 0 relayed / 0 unreachable, up p50 63 max 71 kbps, server 138269, relay max 0, 272 ms CPU per simulated s"
+   ],
+   "seconds": 262.1,
+   "tail": [
+    "{\"scenario\":\"global-512-p2p-direct\",\"profile\":\"global\",\"size\":512,\"mode\":\"p2p-direct\",\"interest\":44,\"pairs\":11264,\"direct\":7494,\"relayed\":0,\"unreachable\":3770,\"link_p50_ms\":625,\"link_p95_ms\":1005,\"expected\":4505600,\"delivered\":0.66086,\"late\":0,\"unroutable\":1508000,\"latency_p50_ms\":100,\"latency_p95_ms\":195,\"latency_p99_ms\":325,\"stretch_p50\":1.19476,\"stretch_p95\":1.5392,\"up_kbps_p50\":951.051,\"up_kbps_max\":1518.95,\"server_kbps\":0,\"relay_kbps_max\":0,\"control_kbps\":0.0439102,\"nat_drops\":345336,\"queue_drops\":11715,\"wall_s\":43.805,\"cpu_ms_per_sim_s\":2737.81}",
+    "{\"scenario\":\"hostile-001-p2p-direct\",\"profile\":\"hostile\",\"size\":1,\"mode\":\"p2p-direct\",\"interest\":0,\"pairs\":0,\"direct\":0,\"relayed\":0,\"unreachable\":0,\"link_p50_ms\":-1,\"link_p95_ms\":-1,\"expected\":0,\"delivered\":1,\"late\":0,\"unroutable\":0,\"latency_p50_ms\":-1,\"latency_p95_ms\":-1,\"latency_p99_ms\":-1,\"stretch_p50\":-1,\"stretch_p95\":-1,\"up_kbps_p50\":0,\"up_kbps_max\":0,\"server_kbps\":0,\"relay_kbps_max\":0,\"control_kbps\":0,\"nat_drops\":0,\"queue_drops\":0,\"wall_s\":0.000157875,\"cpu_ms_per_sim_s\":0.00986719}",
+    "{\"scenario\":\"hostile-002-p2p\",\"profile\":\"hostile\",\"size\":2,\"mode\":\"p2p\",\"interest\":1,\"pairs\":1,\"direct\":0,\"relayed\":0,\"unreachable\":1,\"link_p50_ms\":-1,\"link_p95_ms\":-1,\"expected\":400,\"delivered\":0,\"late\":0,\"unroutable\":400,\"latency_p50_ms\":-1,\"latency_p95_ms\":-1,\"latency_p99_ms\":-1,\"stretch_p50\":-1,\"stretch_p95\":-1,\"up_kbps_p50\":34.9091,\"up_kbps_max\":34.9091,\"server_kbps\":0,\"relay_kbps_max\":0,\"control_kbps\":0,\"nat_drops\":90,\"queue_drops\":0,\"wall_s\":0.000531667,\"cpu_ms_per_sim_s\":0.0332292}",
+    "{\"scenario\":\"hostile-004-p2p\",\"profile\":\"hostile\",\"size\":4,\"mode\":\"p2p\",\"interest\":3,\"pairs\":6,\"direct\":3,\"relayed\":0,\"unreachable\":3,\"link_p50_ms\":960,\"link_p95_ms\":1225,\"expected\":2400,\"delivered\":0.448333,\"late\":0,\"unroutable\":1200,\"latency_p50_ms\":170,\"latency_p95_ms\":195,\"latency_p99_ms\":200,\"stretch_p50\":1.1881,\"stretch_p95\":1.93818,\"up_kbps_p50\":44.8175,\"up_kbps_max\":104.727,\"server_kbps\":0,\"relay_kbps_max\":0,\"control_kbps\":0.05025,\"nat_drops\":273,\"queue_drops\":0,\"wall_s\":0.0120873,\"cpu_ms_per_sim_s\":0.755458}",
+    "{\"scenario\":\"hostile-008-server\",\"profile\":\"hostile\",\"size\":8,\"mode\":\"server\",\"interest\":7,\"pairs\":8,\"direct\":8,\"relayed\":0,\"unreachable\":0,\"link_p50_ms\":685,\"link_p95_ms\":1460,\"expected\":11200,\"delivered\":0.95375,\"late\":0,\"unroutable\":0,\"latency_p50_ms\":350,\"latency_p95_ms\":555,\"latency_p99_ms\":665,\"stretch_p50\":1.23684,\"stretch_p95\":2.2858,\"up_kbps_p50\":46.912,\"up_kbps_max\":48.448,\"server_kbps\":865.975,\"relay_kbps_max\":0,\"control_kbps\":0.00266667,\"nat_drops\":0,\"queue_drops\":0,\"wall_s\":0.0703803,\"cpu_ms_per_sim_s\":4.39877}",
+    "{\"scenario\":\"hostile-016-p2p-direct\",\"profile\":\"hostile\",\"size\":16,\"mode\":\"p2p-direct\",\"interest\":15,\"pairs\":120,\"direct\":36,\"relayed\":0,\"unreachable\":84,\"link_p50_ms\":970,\"link_p95_ms\":2160,\"expected\":48000,\"delivered\":0.281708,\"late\":0,\"unroutable\":33600,\"latency_p50_ms\":170,\"latency_p95_ms\":435,\"latency_p99_ms\":475,\"stretch_p50\":1.25289,\"stretch_p95\":1.6277,\"up_kbps_p50\":261.361,\"up_kbps_max\":510.819,\"server_kbps\":0,\"relay_kbps_max\":0,\"control_kbps\":0.00675,\"nat_drops\":7594,\"queue_drops\":0,\"wall_s\":0.151604,\"cpu_ms_per_sim_s\":9.47524}",
+    "{\"scenario\":\"hostile-032-p2p-direct\",\"profile\":\"hostile\",\"size\":32,\"mode\":\"p2p-direct\",\"interest\":31,\"pairs\":496,\"direct\":253,\"relayed\":0,\"unreachable\":243,\"link_p50_ms\":1040,\"link_p95_ms\":1695,\"expected\":198400,\"delivered\":0.474894,\"late\":0,\"unroutable\":97200,\"latency_p50_ms\":170,\"latency_p95_ms\":385,\"latency_p99_ms\":455,\"stretch_p50\":1.36507,\"stretch_p95\":3.36914,\"up_kbps_p50\":558.764,\"up_kbps_max\":872.815,\"server_kbps\":0,\"relay_kbps_max\":0,\"control_kbps\":0.0237188,\"nat_drops\":22123,\"queue_drops\":1352,\"wall_s\":0.950751,\"cpu_ms_per_sim_s\":59.422}",
+    "{\"scenario\":\"hostile-128-p2p\",\"profile\":\"hostile\",\"size\":128,\"mode\":\"p2p\",\"interest\":44,\"pairs\":2816,\"direct\":820,\"relayed\":866,\"unreachable\":1130,\"link_p50_ms\":985,\"link_p95_ms\":1665,\"expected\":1126400,\"delivered\":0.345474,\"late\":7006,\"unroutable\":423160,\"latency_p50_ms\":240,\"latency_p95_ms\":835,\"latency_p99_ms\":955,\"stretch_p50\":1.69346,\"stretch_p95\":5.98018,\"up_kbps_p50\":907.68,\"up_kbps_max\":6356.59,\"server_kbps\":0,\"relay_kbps_max\":4068.76,\"control_kbps\":2.64557,\"nat_drops\":180393,\"queue_drops\":33337,\"wall_s\":4.16602,\"cpu_ms_per_sim_s\":260.376}",
+    "{\"scenario\":\"hostile-256-p2p\",\"profile\":\"hostile\",\"size\":256,\"mode\":\"p2p\",\"interest\":44,\"pairs\":5632,\"direct\":2045,\"relayed\":2341,\"unreachable\":1246,\"link_p50_ms\":1080,\"link_p95_ms\":1810,\"expected\":2252800,\"delivered\":0.437686,\"late\":20904,\"unroutable\":501920,\"latency_p50_ms\":355,\"latency_p95_ms\":845,\"latency_p99_ms\":955,\"stretch_p50\":2.14649,\"stretch_p95\":7.23958,\"up_kbps_p50\":928.297,\"up_kbps_max\":5879.75,\"server_kbps\":0,\"relay_kbps_max\":3648.75,\"control_kbps\":3.36604,\"nat_drops\":324570,\"queue_drops\":131242,\"wall_s\":11.5711,\"cpu_ms_per_sim_s\":723.196}",
+    "{\"scenario\":\"hostile-256-server\",\"profile\":\"hostile\",\"size\":256,\"mode\":\"server\",\"interest\":44,\"pairs\":256,\"direct\":256,\"relayed\":0,\"unreachable\":0,\"link_p50_ms\":500,\"link_p95_ms\":1480,\"expected\":2252800,\"delivered\":0.946036,\"late\":22,\"unroutable\":0,\"latency_p50_ms\":240,\"latency_p95_ms\":530,\"latency_p99_ms\":650,\"stretch_p50\":1.44212,\"stretch_p95\":3.82666,\"up_kbps_p50\":63.424,\"up_kbps_max\":71.3135,\"server_kbps\":138269,\"relay_kbps_max\":0,\"control_kbps\":0.00298833,\"nat_drops\":0,\"queue_drops\":0,\"wall_s\":4.35257,\"cpu_ms_per_sim_s\":272.036}"
+   ],
+   "timed_out": false
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "2a4b3cb70eb7a82a4e857171f1e5d5d280afc18c03b95b26491256ac435bdba5",
+   "skipped": "nothing it depends on changed since 2a4b3cb70eb7"
+  },
+  "p2p": {
+   "exit": 1,
+   "failures": [
+    "p2p macmini -> xtx-linux: no address family connected with a confirmed transfer"
+   ],
+   "group": "correctness",
+   "metrics": [
+    "p2p: macmini listens as mcr:62020f9907b845668e122d74539abc28 (7 IPv6, 1 IPv4 candidates)",
+    "p2p macmini -> m5-air IPv6: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s: bad address",
+    "p2p macmini -> m5-air IPv6: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s: bad address",
+    "p2p macmini -> m5-air IPv6: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s: bad address",
+    "p2p macmini -> m5-air IPv6: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s: bad address",
+    "p2p macmini -> m5-air IPv4: connected, handshake 10.5 ms, rtt p50 3.85 / p95 6.11 ms, ping loss 0.5%, 8 MB ok at 350.1 Mbit/s",
+    "p2p macmini -> xtx-linux IPv6: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s: bad address",
+    "p2p macmini -> xtx-linux IPv6: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s: bad address",
+    "p2p macmini -> xtx-linux IPv4: connected, handshake 2.3 ms, rtt p50 0.86 / p95 1.63 ms, ping loss 0.5%, 8 MB ok at 548.0 Mbit/s",
+    "p2p macmini -> xtx-linux IPv4: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s: no answer from <addr>"
+   ],
+   "seconds": 36.4,
+   "tail": [],
+   "thread": true,
+   "timed_out": false
+  },
+  "raster": {
+   "group": "perf",
+   "lastPassed": "2a4b3cb70eb7a82a4e857171f1e5d5d280afc18c03b95b26491256ac435bdba5",
+   "skipped": "nothing it depends on changed since 2a4b3cb70eb7"
+  },
+  "render-validate": {
+   "group": "perf",
+   "lastPassed": "2a4b3cb70eb7a82a4e857171f1e5d5d280afc18c03b95b26491256ac435bdba5",
+   "skipped": "nothing it depends on changed since 2a4b3cb70eb7"
+  },
+  "stress": {
+   "group": "perf",
+   "lastPassed": "9c373f88e545b00add71d7ed385c179cec15ae59d213cc2ec37395c0d3ac5398",
+   "skipped": "nothing it depends on changed since 9c373f88e545"
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "9c373f88e545b00add71d7ed385c179cec15ae59d213cc2ec37395c0d3ac5398",
+   "skipped": "nothing it depends on changed since 9c373f88e545"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "9c373f88e545b00add71d7ed385c179cec15ae59d213cc2ec37395c0d3ac5398",
+   "skipped": "nothing it depends on changed since 9c373f88e545"
+  },
+  "usage": {
+   "group": "usage",
+   "lastPassed": "9c373f88e545b00add71d7ed385c179cec15ae59d213cc2ec37395c0d3ac5398",
+   "skipped": "nothing it depends on changed since 9c373f88e545"
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "9c373f88e545b00add71d7ed385c179cec15ae59d213cc2ec37395c0d3ac5398",
+   "skipped": "nothing it depends on changed since 9c373f88e545"
+  }
+ },
+ "machine": "macmini",
+ "ok": false,
+ "schema": 1,
+ "sizes": {
+  "bin/audio_lab": 4828696,
+  "bin/gfx_crt_demo": 1349040,
+  "bin/gfx_raster_bench": 1134048,
+  "bin/gltf_info": 848968,
+  "bin/input_lab": 5387880,
+  "bin/lab3d": 7373816,
+  "bin/libstars.dylib": 494288,
+  "bin/macro_host": 5802712,
+  "bin/media_info": 1903752,
+  "bin/model_viewer": 6892592,
+  "bin/net_probe": 748664,
+  "bin/net_sim": 862792,
+  "bin/net_test": 1097576,
+  "bin/op_bench": 1478968,
+  "bin/stress": 6800328,
+  "bin/ui_demo": 6859848,
+  "bin/vr_lab": 6876008,
+  "lib/libmacro_audio.a": 286296,
+  "lib/libmacro_core.a": 2770032,
+  "lib/libmacro_gfx.a": 2493448,
+  "lib/libmacro_input.a": 152288,
+  "lib/libmacro_media.a": 221248,
+  "lib/libmacro_models.a": 122080,
+  "lib/libmacro_net.a": 513088,
+  "lib/libmacro_physics.a": 97096,
+  "lib/libmacro_physics3d.a": 94432,
+  "lib/libmacro_platform.a": 177960,
+  "lib/libmacro_render.a": 722520,
+  "lib/libmacro_runtime.a": 368872,
+  "lib/libmacro_sim.dylib": 1471536,
+  "lib/libmacro_spatial_audio.a": 34808,
+  "lib/libmacro_ui.a": 1205624,
+  "lib/libmacro_vr.a": 109072
+ },
+ "started": "2026-12-22T18:08:19+00:00",
+ "subject": "CI netsim job (scenarios shared across runners, traces published on full runs), net_sim viewer (tools/net/net_viz.html: map/game views, links, relay routes, messages, node details, scenario comparison charts + table), design notes on the first emulation results"
+}
