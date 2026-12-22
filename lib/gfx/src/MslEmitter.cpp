@@ -141,6 +141,22 @@ std::string MatMulOp(const Node& n, std::string& s) {
     return "float4(0.0f)";
 }
 
+/// KernelContext::MatMulTile, portable: thread l adds row l / 4 of A times columns 4 (l % 4) .. + 3 of B to its float4.
+std::string TileOp(const Node& n, std::uint32_t id, std::string& s) {
+    if (g_shared.words == 0) { return V(n.a); }
+    if (g_shared.pending & 2u) { s += kBarrier, g_shared.pending = 0; }
+    g_shared.pending |= 1u;
+    const std::string t = "t" + std::to_string(id), A = std::to_string(std::bit_cast<std::uint32_t>(n.value[0])),
+                      B = std::to_string(std::bit_cast<std::uint32_t>(n.value[1])), K = std::to_string(n.dx);
+    s += "    float4 " + t + " = " + V(n.a) + ";\n";
+    s += "    { const uint ml = gid.x & 63u, mr = ml >> 2u, mc = (ml & 3u) * 4u;\n"
+         "      for (uint kk = 0u; kk < " + K + "u; kk++) {\n"
+         "        const uint b = " + B + "u + kk * 16u + mc;\n"
+         "        " + t + " += as_type<float4>(uint4(sh[b], sh[b + 1u], sh[b + 2u], sh[b + 3u])) * as_type<float>(sh[" + A + "u + mr * " + K + "u + kk]);\n"
+         "      } }\n";
+    return t;
+}
+
 /// Op::RayQuery: Metal ray tracing (MSL 2.3+). The handle's first word is the scene's slot in MetalBackend's
 /// acceleration-structure table (an argument buffer of gpuResourceIDs at buffer 3).
 std::string RayQueryOp(const Node& n, std::uint32_t id, std::string& s) {
@@ -387,6 +403,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::Then: e = V(n.a); break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = MemoryOp(n, i, inputs.size() - storage, storage, s); break;
             case Op::MatMulAcc: e = MatMulOp(n, s); break;
+            case Op::MatMulTile: e = TileOp(n, i, s); break;
             case Op::RayQuery: e = RayQueryOp(n, i, s); break;
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("float4(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("float4(0.0f)"); break;

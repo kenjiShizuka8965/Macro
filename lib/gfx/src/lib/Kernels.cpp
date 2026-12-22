@@ -173,11 +173,54 @@ void MatMulTiled64(FrameBuilder& f, const std::string& name, std::uint32_t m, st
     });
 }
 
+/// Matrix units, M and N multiples of 64, K of 16: a 64x64 tile of C per 64-thread group as 4x4 MatMulTile tiles
+/// (16x16 each) carried through the K loop, so matrix units keep them in their registers. Per K chunk of 16 the group
+/// stages A (64 x 16, row-major: tile row i's block at 256 i) and B as four 16x16 blocks (column block j at 1024 + 256 j).
+void MatMulMatrix64(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint32_t n, std::uint32_t k,
+                    std::span<const StorageBuffer> buffers, bool half, bool add) {
+    constexpr std::uint32_t T = 64, KC = 16, As = 0, Bs = 1024;
+    f.Compute(name, n / T * 64, m / T, {}, buffers, [&](KernelContext& kt) {
+        kt.Shared(2048);
+        const int sh = KernelContext::kShared;
+        const Expr x = kt.ThreadId().x(), t = IAnd(x, Bits(63u));
+        const Expr colBase = IMul(IShr(x, Bits(6u)), Bits(T)), rowBase = IMul(kt.ThreadId().y(), Bits(T));
+        const Expr myRow = IShr(t, Bits(2u)), myCol = IMul(IAnd(t, Bits(3u)), Bits(4u)); // this thread's float4 in a tile
+        auto cAt = [&](std::uint32_t i, std::uint32_t j) { return IAdd(IMul(IAdd(rowBase, IAdd(myRow, Bits(16 * i))), Bits(n)), IAdd(colBase, IAdd(myCol, Bits(16 * j)))); };
+        std::vector<Expr> init(16);
+        for (std::uint32_t i = 0; i < 4; ++i) {
+            for (std::uint32_t j = 0; j < 4; ++j) { init[i * 4 + j] = add ? kt.Load(2, cAt(i, j)) : Expr(0.0f); }
+        }
+        const std::vector<Expr> c = kt.Loop(int(k / KC), init, [&](Expr chunk, const std::vector<Expr>& acc) {
+            const Expr k0 = IMul(ToInt(chunk), Bits(KC));
+            for (std::uint32_t q = 0; q < 4; ++q) {
+                const Expr f4 = IAdd(t, Bits(64 * q));
+                const Expr ar = IShr(f4, Bits(2u)), ac = IMul(IAnd(f4, Bits(3u)), Bits(4u)); // A: 64 rows x 4 float4s
+                kt.Store(sh, IAdd(Bits(As), IAdd(IMul(ar, Bits(KC)), ac)), kt.Load(0, IAdd(IMul(IAdd(rowBase, ar), Bits(k)), IAdd(k0, ac))));
+                const Expr br = IShr(f4, Bits(4u)), bc = IMul(IAnd(f4, Bits(15u)), Bits(4u)); // B: 16 rows x 16 float4s
+                const Expr at = IAdd(Bits(Bs), IAdd(IMul(IShr(bc, Bits(4u)), Bits(256u)), IAdd(IMul(br, Bits(16u)), IAnd(bc, Bits(15u)))));
+                kt.Store(sh, at, kt.Load(1, IAdd(IMul(IAdd(k0, br), Bits(n)), IAdd(colBase, bc))));
+            }
+            std::vector<Expr> next(16);
+            for (std::uint32_t i = 0; i < 4; ++i) {
+                for (std::uint32_t j = 0; j < 4; ++j) { next[i * 4 + j] = kt.MatMulTile(acc[i * 4 + j], As + 256 * i, Bs + 256 * j, KC, half); }
+            }
+            return next;
+        });
+        Expr last;
+        for (std::uint32_t i = 0; i < 4; ++i) {
+            for (std::uint32_t j = 0; j < 4; ++j) { last = kt.Store(2, cAt(i, j), c[i * 4 + j]); }
+        }
+        return last;
+    });
+}
+
 /// Tests: the portable kernel even where the tiled one applies (A/B checks).
 bool g_forcePortableMatMul = false;
 bool g_forceTiled32 = false; ///< tests / A-B: the 32x32 shared-accumulator kernel where the 64x64 one applies
 bool g_skipHost = false;
-bool g_forceMatrix = false; ///< tests / A-B: the matrix-unit path for half inputs even where tiled64 applies
+bool g_forceMatrix = false;
+bool g_forceMatrix64 = false; ///< tests / A-B: the register-tile matrix kernel (MatMulTile carries)
+bool g_matrix64Auto = false;  ///< picked automatically once CI shows it beats tiled64 on matrix-unit GPUs ///< tests / A-B: the matrix-unit path for half inputs even where tiled64 applies
 
 /// The selection SelectKernels resolved for this process's device (set once at boot; MatMul reads it).
 KernelSelection g_selection;
@@ -187,7 +230,7 @@ KernelSelection g_selection;
 void OverrideSelectionForTests(const KernelSelection& s) { g_selection = s; }
 void ForceMatMulVariantForTests(MatMulVariant v) {
     g_forcePortableMatMul = v == MatMulVariant::Portable, g_forceTiled32 = v == MatMulVariant::Tiled32, g_skipHost = v != MatMulVariant::Auto;
-    g_forceMatrix = v == MatMulVariant::Matrix;
+    g_forceMatrix = v == MatMulVariant::Matrix, g_forceMatrix64 = v == MatMulVariant::Matrix64;
 }
 
 const KernelSelection& SelectKernels(Renderer& r) {
@@ -240,6 +283,10 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
     }
     // The fp32 64x64 register-blocked kernel beats today's matrix-unit path wherever it applies (CI, 2048^3: M1 849 vs
     // 429 GFLOPS, M5 1813 vs 988): half inputs take it too until the matrix path keeps its tiles in registers.
+    if (half && m % 64 == 0 && n % 64 == 0 && k % 16 == 0 && (g_forceMatrix64 || (g_selection.matMul == KernelSelection::MatMulKind::MatrixUnits && g_matrix64Auto))) {
+        MatMulMatrix64(f, name + ".matrix64", m, n, k, buffers, half, add);
+        return;
+    }
     const bool tiled64 = m % 64 == 0 && n % 64 == 0 && k % 16 == 0 && !g_forceTiled32 && !g_forceMatrix;
     const bool matrix = g_selection.matMul == KernelSelection::MatMulKind::MatrixUnits && half && k % 16 == 0 && n % 16 == 0 && !tiled64;
     if (!matrix && m % 64 == 0 && n % 64 == 0 && k % 16 == 0 && !g_forcePortableMatMul && !g_forceTiled32) { // fp32, registers

@@ -97,6 +97,22 @@ std::string MatMulOp(const Node& n, std::string& s) {
     return "vec4f(0.0)";
 }
 
+/// KernelContext::MatMulTile, portable: thread l adds row l / 4 of A times columns 4 (l % 4) .. + 3 of B to its float4.
+std::string TileOp(const Node& n, std::uint32_t id, std::string& s) {
+    if (g_shared.words == 0) { return V(n.a); }
+    if (g_shared.pending & 2u) { s += kBarrier, g_shared.pending = 0; }
+    g_shared.pending |= 1u;
+    const std::string t = "t" + std::to_string(id), A = std::to_string(std::bit_cast<std::uint32_t>(n.value[0])),
+                      B = std::to_string(std::bit_cast<std::uint32_t>(n.value[1])), K = std::to_string(n.dx);
+    s += "    var " + t + " = " + V(n.a) + ";\n";
+    s += "    { let ml = gid.x & 63u; let mr = ml >> 2u; let mc = (ml & 3u) * 4u;\n"
+         "      for (var kk = 0u; kk < " + K + "u; kk++) {\n"
+         "        let b = " + B + "u + kk * 16u + mc;\n"
+         "        " + t + " += vec4f(bitcast<f32>(sh[b]), bitcast<f32>(sh[b + 1u]), bitcast<f32>(sh[b + 2u]), bitcast<f32>(sh[b + 3u])) * bitcast<f32>(sh[" + A + "u + mr * " + K + "u + kk]);\n"
+         "      } }\n";
+    return t;
+}
+
 std::string MemoryOp(const Node& n, std::uint32_t id, std::size_t images, std::size_t storage, std::string& s) {
     if (n.input == std::uint8_t(KernelContext::kShared) && g_shared.words > 0) { // workgroup memory (+1 sink word)
         const bool load = n.op == Op::BufLoad, store = n.op == Op::BufStore;
@@ -356,6 +372,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::Then: e = V(n.a); break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = MemoryOp(n, i, inputs.size() - storage, storage, s); break;
             case Op::MatMulAcc: e = MatMulOp(n, s); break;
+            case Op::MatMulTile: e = TileOp(n, i, s); break;
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("vec4f(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("vec4f(0.0f)"); break;
             case Op::SampleNearest: {

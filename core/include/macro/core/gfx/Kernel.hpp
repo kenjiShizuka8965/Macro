@@ -80,6 +80,11 @@ enum class Op : std::uint8_t {
     LoopCarry,       ///< a = LoopStart, b = init: value = the carried value in this iteration (b in the first). Never shared.
     LoopCarryNext,   ///< a = LoopCarry, b = its next value; c = the previous memory op (a memory op, so the loop keeps it). Value 0
     LoopCarryResult, ///< a = LoopCarry, b = the loop's LoopEnd: the carried value after the loop
+    /// Workgroup op with a value (KernelContext::MatMulTile): a 16x16 tile of C spread over the group's 64 threads,
+    /// thread l holding C[l / 4][4 (l % 4) .. + 3] in a; value bits = (A, B word offsets in workgroup memory: A 16 x K
+    /// row-major, B K x 16), dx = K, dy = 1: A and B may be rounded to fp16; c = the previous memory op. Value: C + A B,
+    /// same layout. Carried by a loop, matrix units keep the tile in their registers (no round trip per K chunk).
+    MatMulTile,
     Count
 };
 
@@ -360,6 +365,11 @@ public:
     /// faces. Returns (t, primitive index in build order or -1, u, v); t = tMax on a miss. Only where the backend
     /// supports ray queries (HardwareRayQuery()): RtTrace falls back to a BVH walk elsewhere.
     Expr RayQueryHit(Expr handle, Expr origin, Expr direction, float tMin, float tMax, bool anyHit);
+    /// C + A B for a 16x16 tile of C held by the group's 64 threads (thread l: C[l / 4][4 (l % 4) .. + 3]); A (16 x k,
+    /// row-major) and B (k x 16) are in workgroup memory at word offsets a and b; k a multiple of 8 (16 for matrix
+    /// units). Carry the tile through a Loop (KernelContext::Loop with several accs) and GPUs with matrix units keep it
+    /// in their registers across iterations: see lib::MatMul for a 64x64 tile per group (16 of these).
+    Expr MatMulTile(Expr c, std::uint32_t a, std::uint32_t b, std::uint32_t k, bool halfInputs);
     /// Set by FrameBuilder: whether this frame's backend runs ray queries (RtTrace picks its lowering from it).
     bool HardwareRayQuery() const noexcept { return m_rayQuery; }
     void SetHardwareRayQuery(bool on) noexcept { m_rayQuery = on; }

@@ -27,7 +27,7 @@ enum : std::uint16_t {
     OpConstantComposite = 44, OpFunction = 54, OpFunctionEnd = 56, OpVariable = 59, OpLoad = 61, OpStore = 62,
     OpAccessChain = 65, OpDecorate = 71, OpMemberDecorate = 72, OpVectorShuffle = 79, OpCompositeConstruct = 80,
     OpCompositeExtract = 81, OpConvertFToS = 110, OpConvertSToF = 111, OpConvertUToF = 112, OpFConvert = 115, OpBitcast = 124,
-    OpFNegate = 127, OpIAdd = 128, OpFAdd = 129, OpFSub = 131, OpIMul = 132, OpFMul = 133, OpFDiv = 136,
+    OpVectorTimesScalar = 142, OpFNegate = 127, OpIAdd = 128, OpFAdd = 129, OpFSub = 131, OpIMul = 132, OpFMul = 133, OpFDiv = 136,
     OpDot = 148, OpLogicalAnd = 167, OpSelect = 169, OpULessThan = 176, OpFOrdLessThan = 184,
     OpFOrdGreaterThan = 186, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249, OpBranchConditional = 250,
     OpReturn = 253, OpKill = 252, OpFwidth = 209, OpUDiv = 134, OpUMod = 137, OpBitwiseAnd = 199, OpShiftRightLogical = 194, OpLogicalOr = 166, OpIEqual = 170,
@@ -751,6 +751,7 @@ private:
             case Op::LoopCarry: return m.Inst(OpLoad, tVec4, {m_accVar[NodeId(n)]});
             case Op::LoopCarryNext: Emit(m.code, OpStore, {m_accVar[n.a], m_values[n.b]}); return F4(0, 0, 0, 0);
             case Op::LoopCarryResult: return m.Inst(OpLoad, tVec4, {m_accVar[n.a]});
+            case Op::MatMulTile: return !m_shared ? m_values[n.a] : TileMatMulPortable(n);
             case Op::Then: return v(n.a);
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: return Memory(n);
             case Op::RayQuery: return RayQuery(n);
@@ -908,6 +909,31 @@ private:
             Emit(m.code, OpStore, {ptr(cAt), m.Inst(OpBitcast, tUint, {sum})});
         }
         return F4(0, 0, 0, 0);
+    }
+
+    /// KernelContext::MatMulTile, portable form: thread l adds row l / 4 of A times columns 4 (l % 4) .. + 3 of B to its
+    /// float4 of C (a read of workgroup memory: a barrier first after writes).
+    std::uint32_t TileMatMulPortable(const Node& n) {
+        Module& m = m_m;
+        if (m_sharedPending & 2) { Barrier(); }
+        m_sharedPending |= 1;
+        const std::uint32_t A = std::bit_cast<std::uint32_t>(n.value[0]), B = std::bit_cast<std::uint32_t>(n.value[1]);
+        const std::uint32_t K = std::uint32_t(n.dx), last = m_graph.sharedWords;
+        const std::uint32_t l = m.Inst(OpBitwiseAnd, tUint, {m_gx, U(63)});
+        const std::uint32_t row = m.Inst(OpShiftRightLogical, tUint, {l, U(2)}), c0 = m.Inst(OpIMul, tUint, {m.Inst(OpBitwiseAnd, tUint, {l, U(3)}), U(4)});
+        auto load = [&](std::uint32_t index) {
+            const std::uint32_t safe = m.Inst(OpSelect, tUint, {m.Inst(OpULessThan, tBool, {index, U(last)}), index, U(last)});
+            return AsFloat(m.Inst(OpLoad, tUint, {m.Inst(OpAccessChain, m_tPtrShared, {m_shared, safe})}));
+        };
+        const std::uint32_t aRow = m.Inst(OpIAdd, tUint, {U(A), m.Inst(OpIMul, tUint, {row, U(K)})}), bCol = m.Inst(OpIAdd, tUint, {U(B), c0});
+        std::uint32_t sum = m_values[n.a];
+        for (std::uint32_t kk = 0; kk < K; ++kk) {
+            const std::uint32_t x = load(m.Inst(OpIAdd, tUint, {aRow, U(kk)}));
+            std::uint32_t b[4];
+            for (std::uint32_t q = 0; q < 4; ++q) { b[q] = load(m.Inst(OpIAdd, tUint, {bCol, U(kk * 16 + q)})); }
+            sum = m.Inst(OpFAdd, tVec4, {sum, m.Inst(OpVectorTimesScalar, tVec4, {m.Inst(OpCompositeConstruct, tVec4, {b[0], b[1], b[2], b[3]}), x})});
+        }
+        return sum;
     }
 
     std::uint32_t Memory(const Node& n) {

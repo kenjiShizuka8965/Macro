@@ -36,6 +36,7 @@ bool IsPerPixelSource(Op op) {
            op == Op::Clip || // per pixel always: it accumulates into the kill register, reset per tile
            op == Op::LoopStart || op == Op::LoopIndex || op == Op::LoopEnd || // loops run in the per-pixel code (jumps)
            op == Op::LoopCarry || op == Op::LoopCarryNext || op == Op::LoopCarryResult ||
+           op == Op::MatMulTile || // per lane (its place in the tile) and reads workgroup memory
            op == Op::BufStore || op == Op::BufAtomic; // side effects: once per invocation
 }
 
@@ -65,6 +66,7 @@ void OperandNeeds(const Node& n, std::uint8_t need, std::uint8_t& a, std::uint8_
         case Op::Then: a = need, c = 1; break;
         case Op::PackHalf2: a = 3; break;   // a.xy
         case Op::MatMulAcc: c = 1; break;   // memory order only
+        case Op::MatMulTile: a = 0xf, c = 1; break;
         case Op::UnpackHalf2: a = 1; break; // a.x
         case Op::Combine: // component k of the result is component x of operand k
             a = (need & 1) ? 1 : 0, b = (need & 2) ? 1 : 0, c = (need & 4) ? 1 : 0, d = (need & 8) ? 1 : 0;
@@ -646,6 +648,21 @@ struct Runner {
             case Op::LoopStart: case Op::LoopIndex: case Op::LoopEnd: case Op::LoopCarry: case Op::LoopCarryNext: case Op::LoopCarryResult: break; // RunPixels
             case Op::Then: MACRO_ELEMENTWISE(a[i]); break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: Memory(n, o, a, b, regs + (n.d != kNone ? std::size_t(n.d) * kN : 0), x0, regs); break;
+            case Op::MatMulTile: { // the group = these 64 lanes: lane l holds C[l / 4][4 (l % 4) .. + 3]
+                const auto* sh = reinterpret_cast<const std::uint32_t*>(regs + sharedAt);
+                const std::uint32_t A = std::bit_cast<std::uint32_t>(n.value[0]), B = std::bit_cast<std::uint32_t>(n.value[1]), K = std::uint32_t(n.dx);
+                const auto at = [&](std::uint32_t w) { return sharedWords && w < sharedWords ? std::bit_cast<float>(sh[w]) : 0.0f; };
+                for (std::uint32_t l = 0; l < kLanes; ++l) {
+                    const std::uint32_t r = (l >> 2) & 15u, c0 = 4 * (l & 3u);
+                    float sum[4] = {a ? a[l] : 0.0f, a ? a[kLanes + l] : 0.0f, a ? a[2 * kLanes + l] : 0.0f, a ? a[3 * kLanes + l] : 0.0f};
+                    for (std::uint32_t kk = 0; kk < K; ++kk) {
+                        const float x = at(A + r * K + kk);
+                        for (std::uint32_t q = 0; q < 4; ++q) { sum[q] += x * at(B + kk * 16 + c0 + q); }
+                    }
+                    for (std::uint32_t q = 0; q < 4; ++q) { o[q * kLanes + l] = sum[q]; }
+                }
+                break;
+            }
             case Op::MatMulAcc: { // the group = these 64 lanes: one product for all of them, in this segment's shared words
                 if (!sharedWords) { break; }
                 auto* sh = reinterpret_cast<std::uint32_t*>(regs + sharedAt);

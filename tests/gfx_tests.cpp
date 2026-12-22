@@ -2306,6 +2306,41 @@ void TestKernelLibrary() {
                 std::printf("kernel lib: matmul (tiled %ux%ux%u) worst %.2e (add %.2e)\n", tm, tn, tk, w1, w2);
             }
         }
+        { // the register-tile matrix kernel (MatMulTile carried through the K loop; matrix units where the GPU has them)
+            constexpr std::uint32_t tm = 128, tn = 192, tk = 48;
+            std::vector<float> ta(tm * tk), tb(tk * tn), tc0(tm * tn), tref(tm * tn);
+            std::uint32_t seed = 7;
+            auto small = [&]() { seed = seed * 1664525u + 1013904223u; return float(int(seed >> 28) - 8) * 0.5f; }; // exact in fp16
+            for (float& v : ta) { v = small(); }
+            for (float& v : tb) { v = small(); }
+            for (float& v : tc0) { v = small(); }
+            for (std::uint32_t i = 0; i < tm; ++i) {
+                for (std::uint32_t j = 0; j < tn; ++j) {
+                    float sum = tc0[i * tn + j];
+                    for (std::uint32_t p = 0; p < tk; ++p) { sum += ta[i * tk + p] * tb[p * tn + j]; }
+                    tref[i * tn + j] = sum;
+                }
+            }
+            const std::vector<std::uint32_t> wta = words(ta), wtb = words(tb), wtc0 = words(tc0);
+            FrameBuilder& ft = r.BeginFrame();
+            const StorageBuffer mb[] = {ft.Storage("m64a", tm * tk, wta, 1), ft.Storage("m64b", tk * tn, wtb, 1), ft.Storage("m64c", tm * tn, wtc0, 1)};
+            lib::ForceMatMulVariantForTests(lib::MatMulVariant::Matrix64);
+            lib::MatMul(ft, "test.matmul.m64", tm, tn, tk, mb, true, true);
+            lib::ForceMatMulVariantForTests(lib::MatMulVariant::Auto);
+            const ReadbackId id = ft.Readback(ft.Kernel("dumpM64", {}, mb, {tn, tm, Format::RGBA32F}, [](KernelContext& kk) {
+                const Expr p = kk.Pixel();
+                return kk.LoadWord(2, ToInt((p.y() - 0.5f) * float(tn) + p.x() - 0.5f));
+            }));
+            r.EndFrame();
+            const ImageData* d = r.Read(id);
+            float w = INFINITY;
+            if (d && d->rgba.size() == tm * tn * 4) {
+                w = 0;
+                for (std::uint32_t i = 0; i < tm * tn; ++i) { const float e = std::abs(d->rgba[4 * i] - tref[i]); w = std::isfinite(e) ? std::max(w, e) : INFINITY; }
+            }
+            std::printf("kernel lib: matmul (matrix64 register tiles %ux%ux%u, add) worst %.2e\n", tm, tn, tk, w);
+            CHECK(w < 1e-3f);
+        }
 
         // Micro-bench (feeds Autotune where a caller repeats an op): portable MatMul 256^3 and the 1M-word
         // multi-block scan in one frame; the per-frame time (around EndFrame, the Autotune way) is printed.
