@@ -836,8 +836,172 @@ std::string SubstituteVars(std::string_view value, const Style& st, int depth = 
     return out;
 }
 
+/// The property table (CSS Cascade 4): each property Apply knows, whether it inherits, and how to copy its
+/// computed value between styles - what inheritance and the CSS-wide keywords (inherit / initial / unset / revert)
+/// need. Shorthands copy all their longhands. Sorted by name.
+struct CssProperty {
+    std::string_view name;
+    bool inherited;
+    void (*copy)(Style& d, const Style& s);
+};
+#define P(name, inherited, ...) CssProperty{name, inherited, [](Style& d, const Style& s) { __VA_ARGS__; }}
+const CssProperty kProperties[] = {
+    P("-webkit-user-select", false, d.userSelect = s.userSelect),
+    P("accent-color", true, d.accentColor = s.accentColor),
+    P("align-content", false, d.alignContent = s.alignContent, d.alignContentStretch = s.alignContentStretch),
+    P("align-items", false, d.alignItems = s.alignItems),
+    P("align-self", false, d.alignSelf = s.alignSelf),
+    P("animation", false, d.animationName = s.animationName, d.animationDuration = s.animationDuration, d.animationDelay = s.animationDelay, d.animationIterations = s.animationIterations, d.animationAlternate = s.animationAlternate, d.animationReverse = s.animationReverse, d.animationForwards = s.animationForwards, d.animationPaused = s.animationPaused, d.animationEasing = s.animationEasing),
+    P("animation-delay", false, d.animationDelay = s.animationDelay),
+    P("animation-direction", false, d.animationAlternate = s.animationAlternate, d.animationReverse = s.animationReverse),
+    P("animation-duration", false, d.animationDuration = s.animationDuration),
+    P("animation-fill-mode", false, d.animationForwards = s.animationForwards),
+    P("animation-iteration-count", false, d.animationIterations = s.animationIterations),
+    P("animation-name", false, d.animationName = s.animationName),
+    P("animation-play-state", false, d.animationPaused = s.animationPaused),
+    P("animation-timing-function", false, d.animationEasing = s.animationEasing),
+    P("aspect-ratio", false, d.aspectRatio = s.aspectRatio),
+    P("background", false, d.background = s.background, d.backgrounds = s.backgrounds, d.backgroundSize = s.backgroundSize, d.backgroundSizeX = s.backgroundSizeX, d.backgroundSizeY = s.backgroundSizeY, d.backgroundPosition = s.backgroundPosition, d.repeatX = s.repeatX, d.repeatY = s.repeatY),
+    P("background-color", false, d.background = s.background),
+    P("background-image", false, d.backgrounds = s.backgrounds),
+    P("background-position", false, d.backgroundPosition = s.backgroundPosition),
+    P("background-repeat", false, d.repeatX = s.repeatX, d.repeatY = s.repeatY),
+    P("background-size", false, d.backgroundSize = s.backgroundSize, d.backgroundSizeX = s.backgroundSizeX, d.backgroundSizeY = s.backgroundSizeY),
+    P("border", false, d.border = s.border, d.borderColor = s.borderColor, d.borderStyle = s.borderStyle),
+    P("border-bottom", false, d.border.bottom = s.border.bottom, d.borderColor[2] = s.borderColor[2]),
+    P("border-bottom-color", false, d.borderColor[2] = s.borderColor[2]),
+    P("border-bottom-left-radius", false, d.radius[3] = s.radius[3]),
+    P("border-bottom-right-radius", false, d.radius[2] = s.radius[2]),
+    P("border-bottom-width", false, d.border.bottom = s.border.bottom),
+    P("border-color", false, d.borderColor = s.borderColor),
+    P("border-left", false, d.border.left = s.border.left, d.borderColor[3] = s.borderColor[3]),
+    P("border-left-color", false, d.borderColor[3] = s.borderColor[3]),
+    P("border-left-width", false, d.border.left = s.border.left),
+    P("border-radius", false, d.radius = s.radius),
+    P("border-right", false, d.border.right = s.border.right, d.borderColor[1] = s.borderColor[1]),
+    P("border-right-color", false, d.borderColor[1] = s.borderColor[1]),
+    P("border-right-width", false, d.border.right = s.border.right),
+    P("border-style", false, d.borderStyle = s.borderStyle),
+    P("border-top", false, d.border.top = s.border.top, d.borderColor[0] = s.borderColor[0]),
+    P("border-top-color", false, d.borderColor[0] = s.borderColor[0]),
+    P("border-top-left-radius", false, d.radius[0] = s.radius[0]),
+    P("border-top-right-radius", false, d.radius[1] = s.radius[1]),
+    P("border-top-width", false, d.border.top = s.border.top),
+    P("border-width", false, d.border = s.border),
+    P("bottom", false, d.bottom = s.bottom),
+    P("box-shadow", false, d.boxShadows = s.boxShadows),
+    P("box-sizing", false, d.contentBox = s.contentBox),
+    P("caret-color", true, d.caretColor = s.caretColor),
+    P("clip-path", false, d.clipInset = s.clipInset, d.hasClip = s.hasClip),
+    P("color", true, d.color = s.color),
+    P("column-gap", false, d.columnGap = s.columnGap),
+    P("content", false, d.content = s.content),
+    P("cursor", true, d.cursor = s.cursor),
+    P("direction", true, d.rtl = s.rtl),
+    P("display", false, d.display = s.display),
+    P("filter", false, d.filter = s.filter, d.hasFilter = s.hasFilter),
+    P("flex", false, d.grow = s.grow, d.shrink = s.shrink, d.flexBasis = s.flexBasis),
+    P("flex-basis", false, d.flexBasis = s.flexBasis),
+    P("flex-direction", false, d.direction = s.direction, d.reverse = s.reverse),
+    P("flex-grow", false, d.grow = s.grow),
+    P("flex-shrink", false, d.shrink = s.shrink),
+    P("flex-wrap", false, d.wrap = s.wrap),
+    P("font", true, d.fontSize = s.fontSize, d.fontFamily = s.fontFamily, d.fontWeight = s.fontWeight, d.italic = s.italic, d.lineHeight = s.lineHeight, d.lineHeightPx = s.lineHeightPx),
+    P("font-family", true, d.fontFamily = s.fontFamily),
+    P("font-size", true, d.fontSize = s.fontSize),
+    P("font-style", true, d.italic = s.italic),
+    P("font-weight", true, d.fontWeight = s.fontWeight),
+    P("gap", false, d.rowGap = s.rowGap, d.columnGap = s.columnGap),
+    P("grid-column", false, d.gridColumnStart = s.gridColumnStart, d.gridColumnSpan = s.gridColumnSpan),
+    P("grid-gap", false, d.rowGap = s.rowGap, d.columnGap = s.columnGap),
+    P("grid-row", false, d.gridRowStart = s.gridRowStart, d.gridRowSpan = s.gridRowSpan),
+    P("grid-template-columns", false, d.gridColumns = s.gridColumns),
+    P("grid-template-rows", false, d.gridRows = s.gridRows),
+    P("height", false, d.height = s.height),
+    P("inset", false, d.top = s.top, d.right = s.right, d.bottom = s.bottom, d.left = s.left),
+    P("justify-content", false, d.justify = s.justify),
+    P("justify-items", false, d.justifyItems = s.justifyItems),
+    P("justify-self", false, d.justifySelf = s.justifySelf),
+    P("left", false, d.left = s.left),
+    P("letter-spacing", true, d.letterSpacing = s.letterSpacing),
+    P("line-height", true, d.lineHeight = s.lineHeight, d.lineHeightPx = s.lineHeightPx),
+    P("list-style", true, d.listStyle = s.listStyle),
+    P("list-style-type", true, d.listStyle = s.listStyle),
+    P("margin", false, d.margin = s.margin),
+    P("margin-bottom", false, d.margin.bottom = s.margin.bottom),
+    P("margin-left", false, d.margin.left = s.margin.left),
+    P("margin-right", false, d.margin.right = s.margin.right),
+    P("margin-top", false, d.margin.top = s.margin.top),
+    P("max-height", false, d.maxHeight = s.maxHeight),
+    P("max-width", false, d.maxWidth = s.maxWidth),
+    P("min-height", false, d.minHeight = s.minHeight),
+    P("min-width", false, d.minWidth = s.minWidth),
+    P("opacity", false, d.opacity = s.opacity),
+    P("order", false, d.order = s.order),
+    P("outline", false, d.outlineWidth = s.outlineWidth, d.outlineColor = s.outlineColor, d.outlineStyle = s.outlineStyle),
+    P("outline-color", false, d.outlineColor = s.outlineColor),
+    P("outline-offset", false, d.outlineOffset = s.outlineOffset),
+    P("outline-style", false, d.outlineStyle = s.outlineStyle),
+    P("outline-width", false, d.outlineWidth = s.outlineWidth),
+    P("overflow", false, d.overflow = s.overflow),
+    P("overflow-wrap", true, d.breakWords = s.breakWords),
+    P("overflow-x", false, d.overflow = s.overflow),
+    P("overflow-y", false, d.overflow = s.overflow),
+    P("padding", false, d.padding = s.padding),
+    P("padding-bottom", false, d.padding.bottom = s.padding.bottom),
+    P("padding-left", false, d.padding.left = s.padding.left),
+    P("padding-right", false, d.padding.right = s.padding.right),
+    P("padding-top", false, d.padding.top = s.padding.top),
+    P("place-items", false, d.alignItems = s.alignItems, d.justifyItems = s.justifyItems),
+    P("pointer-events", true, d.pointerEvents = s.pointerEvents),
+    P("position", false, d.position = s.position),
+    P("right", false, d.right = s.right),
+    P("row-gap", false, d.rowGap = s.rowGap),
+    P("text-align", true, d.textAlign = s.textAlign),
+    P("text-decoration", false, d.decoration = s.decoration, d.decorationColor = s.decorationColor),
+    P("text-decoration-color", false, d.decorationColor = s.decorationColor),
+    P("text-decoration-line", false, d.decoration = s.decoration),
+    P("text-indent", true, d.textIndent = s.textIndent),
+    P("text-overflow", false, d.ellipsis = s.ellipsis),
+    P("text-shadow", true, d.textShadows = s.textShadows),
+    P("text-transform", true, d.textTransform = s.textTransform),
+    P("top", false, d.top = s.top),
+    P("transform", false, d.translate = s.translate, d.scale = s.scale, d.rotate = s.rotate),
+    P("transform-origin", false, d.originX = s.originX, d.originY = s.originY),
+    P("transition", false, d.transitionDuration = s.transitionDuration, d.transitionDelay = s.transitionDelay, d.transitionMask = s.transitionMask, d.transitionEasing = s.transitionEasing),
+    P("transition-delay", false, d.transitionDelay = s.transitionDelay),
+    P("transition-duration", false, d.transitionDuration = s.transitionDuration),
+    P("transition-property", false, d.transitionMask = s.transitionMask),
+    P("transition-timing-function", false, d.transitionEasing = s.transitionEasing),
+    P("user-select", false, d.userSelect = s.userSelect),
+    P("visibility", true, d.visible = s.visible),
+    P("white-space", true, d.whiteSpace = s.whiteSpace),
+    P("width", false, d.width = s.width),
+    P("word-break", true, d.breakWords = s.breakWords),
+    P("word-spacing", true, d.wordSpacing = s.wordSpacing),
+    P("word-wrap", true, d.breakWords = s.breakWords),
+    P("z-index", false, d.zIndex = s.zIndex),
+};
+#undef P
+const CssProperty* FindProperty(std::string_view name) {
+    const auto it = std::lower_bound(std::begin(kProperties), std::end(kProperties), name, [](const CssProperty& p, std::string_view n) { return p.name < n; });
+    return it != std::end(kProperties) && it->name == name ? it : nullptr;
+}
+const Style& InitialStyle() { static const Style s; return s; }
+
 void Apply(Style& st, std::string_view property, std::string_view value, CssEnv& env) {
     property = Trim(property), value = Trim(value);
+    // CSS-wide keywords: the value comes from the parent (inherit), the initial style (initial), either by the property's
+    // inheritance (unset), or the user-agent rules (revert: the cascade without the author's declarations)
+    if (value == "inherit" || value == "initial" || value == "unset" || value == "revert" || value == "revert-layer") {
+        const CssProperty* p = FindProperty(property);
+        if (!p) { if (!property.starts_with("--")) { NoteUnsupported(property); } return; }
+        const bool inherit = value == "inherit" || (value == "unset" && p->inherited);
+        const Style* from = inherit ? (env.parent ? env.parent : &InitialStyle()) : (value == "initial" || value == "unset") ? &InitialStyle() : (env.ua ? env.ua : &InitialStyle());
+        p->copy(st, *from);
+        if (property == "font-size" || property == "font") { env.fontSize = st.fontSize; }
+        return;
+    }
     if (value.ends_with("!important")) { value = Trim(value.substr(0, value.size() - 10)); } // accepted, not ranked
     if (property.starts_with("--")) { // a custom property: stored raw for var() (and inherited by the children)
         auto own = std::make_shared<std::map<std::string, std::string, std::less<>>>();
@@ -1307,26 +1471,21 @@ int Specificity(std::string_view sel) {
 }
 
 /// Defaults per tag (the user-agent style sheet).
-Style TagDefaults(std::string_view tag) {
-    Style st;
-    if (tag == "h1") { st.fontSize = 72; }
-    else if (tag == "h2") { st.fontSize = 52; }
-    else if (tag == "h3") { st.fontSize = 40; }
-    else if (tag == "small") { st.fontSize = 24; }
-    else if (tag == "button") { st.padding = {12, 24, 12, 24}; st.textAlign = TextAlign::Center; }
-    else if (tag == "row" || tag == "span") { st.direction = Direction::Row; }
-    else if (tag == "ul" || tag == "ol") { st.padding.left = 48; }
-    else if (tag == "b" || tag == "strong") { st.fontWeight = 700; }
-    else if (tag == "i" || tag == "em") { st.italic = true; }
-    else if (tag == "u") { st.decoration = kUnderline; }
-    else if (tag == "input" || tag == "textarea") {
-        st.padding = {8, 12, 8, 12};
-        st.border = {2, 2, 2, 2};
-        st.background = Color{1, 1, 1, 0.08f};
-        st.borderColor.fill(Color{1, 1, 1, 0.35f});
-    }
-    return st;
-}
+/// The user-agent style sheet (CSS Cascade 4's first origin): the tag defaults, under every author rule.
+constexpr std::string_view kUserAgentCss = R"css(
+h1 { font-size: 72px }
+h2 { font-size: 52px }
+h3 { font-size: 40px }
+small { font-size: 24px }
+button { padding: 12px 24px; text-align: center }
+row, span { flex-direction: row }
+ul, ol { padding-left: 48px }
+ol { list-style-type: decimal }
+b, strong { font-weight: 700 }
+i, em { font-style: italic }
+u { text-decoration: underline }
+input, textarea { padding: 8px 12px; border: 2px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.08) }
+)css";
 
 } // namespace
 
@@ -1366,6 +1525,15 @@ NodeId Document::FindById(std::string_view id) const {
 
 // ------------------------------------------------------------------------------------------------- cascade
 
+const std::vector<Document::Rule>& Document::UserAgentRules() {
+    static const std::vector<Rule> rules = [] {
+        Document d;
+        d.AddStyleSheet(kUserAgentCss);
+        return d.m_rules;
+    }();
+    return rules;
+}
+
 void Document::AddStyleSheet(std::string_view cssText) {
     // CSS Syntax 3 (CssSyntax.hpp): rules, blocks, strings, comments and error recovery as in a browser. Selectors and
     // values are kept as canonical text for the matching and value code below.
@@ -1375,8 +1543,27 @@ void Document::AddStyleSheet(std::string_view cssText) {
         return out;
     };
     auto lower = [](std::string s) { for (char& c : s) { c = char(std::tolower(static_cast<unsigned char>(c))); } return s; };
-    std::function<void(const std::vector<css::Rule>&, const Rule&)> add = [&](const std::vector<css::Rule>& rules, const Rule& media) {
+    // @layer (CSS Cascade 5): a layer's place is where its name is first seen; nested names join with '.'.
+    auto layerIndex = [&](const std::string& name) {
+        for (std::size_t k = 0; k < m_layers.size(); ++k) { if (m_layers[k] == name) { return int(k); } }
+        m_layers.push_back(name);
+        return int(m_layers.size() - 1);
+    };
+    int anonymous = 0;
+    std::function<void(const std::vector<css::Rule>&, const Rule&, const std::string&)> add = [&](const std::vector<css::Rule>& rules, const Rule& media, const std::string& layer) {
+        auto qualified = [&](const std::string& name) { return layer.empty() ? name : layer + "." + name; };
         for (const css::Rule& r : rules) {
+            if (r.at && lower(r.name) == "layer") {
+                if (!r.hasBlock) { // "@layer a, b;" only fixes the order
+                    for (const auto& part : css::SplitCommas(r.prelude)) { if (!part.empty()) { layerIndex(qualified(css::Serialize(part))); } }
+                    continue;
+                }
+                const std::string name = qualified(r.prelude.empty() ? "\x01anonymous" + std::to_string(anonymous++) : css::Serialize(r.prelude));
+                Rule inLayer = media;
+                inLayer.layer = layerIndex(name);
+                add(css::ParseRuleList(r.block), inLayer, name);
+                continue;
+            }
             if (!r.hasBlock) { if (r.at) { NoteUnsupported("@" + lower(r.name)); } continue; }
             if (r.at) {
                 const std::string name = lower(r.name);
@@ -1415,7 +1602,7 @@ void Document::AddStyleSheet(std::string_view cssText) {
                         else if (feature == "max-height") { limits.maxHeight = limits.maxHeight < 0 ? v : std::min(limits.maxHeight, v); }
                         else { NoteUnsupported("@media (" + std::string(feature) + ")"); applies = false; }
                     }
-                    if (applies) { add(css::ParseRuleList(r.block), limits); }
+                    if (applies) { add(css::ParseRuleList(r.block), limits, layer); }
                 } else {
                     NoteUnsupported("@" + name);
                 }
@@ -1441,8 +1628,9 @@ void Document::AddStyleSheet(std::string_view cssText) {
             }
         }
     };
-    add(css::ParseStylesheet(cssText), Rule{});
-    std::stable_sort(m_rules.begin(), m_rules.end(), [](const Rule& a, const Rule& b) {
+    add(css::ParseStylesheet(cssText), Rule{}, std::string());
+    std::stable_sort(m_rules.begin(), m_rules.end(), [](const Rule& a, const Rule& b) { // normal declarations: later layers win, unlayered last
+        if (a.layer != b.layer) { return a.layer < b.layer; }
         return a.specificity != b.specificity ? a.specificity < b.specificity : a.order < b.order;
     });
 }
@@ -1724,25 +1912,22 @@ void Document::ComputeStyles() {
     // Tree order guarantees parents before children (Add appends), so inheritance is one pass.
     for (std::size_t i = 0; i < m_nodes.size(); ++i) {
         Node& n = m_nodes[i];
-        Style st = TagDefaults(n.tag);
-        if (n.parent != kNoNode) { // inherited properties
-            const Style& ps = m_nodes[n.parent].style;
-            st.color = ps.color;
-            st.textAlign = (n.tag == "button") ? st.textAlign : ps.textAlign;
-            if (n.tag != "h1" && n.tag != "h2" && n.tag != "h3" && n.tag != "small") { st.fontSize = ps.fontSize; }
-            st.lineHeight = ps.lineHeight, st.lineHeightPx = ps.lineHeightPx;
-            st.letterSpacing = ps.letterSpacing, st.wordSpacing = ps.wordSpacing, st.textIndent = ps.textIndent;
-            st.whiteSpace = ps.whiteSpace, st.textTransform = ps.textTransform, st.breakWords = ps.breakWords;
-            st.decoration |= ps.decoration, st.decorationColor = ps.decorationColor.a > 0 ? ps.decorationColor : st.decorationColor;
-            st.fontFamily = ps.fontFamily, st.listStyle = ps.listStyle, st.rtl = ps.rtl, st.visible = ps.visible, st.pointerEvents = ps.pointerEvents;
-            if (st.fontWeight == 400) { st.fontWeight = ps.fontWeight; }
-            st.italic = st.italic || ps.italic;
-            st.textShadows = ps.textShadows;
-            st.caretColor = ps.caretColor, st.accentColor = ps.accentColor, st.cursor = ps.cursor;
-            st.custom = ps.custom; // custom properties inherit (a node that declares one gets its own map in Apply)
-            if (n.tag == "ol") { st.listStyle = ListStyle::Decimal; }
-        } else if (n.tag == "ol") { st.listStyle = ListStyle::Decimal; }
-        CssEnv env{st.fontSize, m_rootFontSize, m_viewport.x > 0 ? m_viewport : Vec2{1920, 1080}};
+        // Initial values; the inherited properties from the parent (the property table says which); then the cascade:
+        // user-agent rules (tag defaults), author rules, the style attribute, !important in reverse origin order.
+        Style st;
+        const Style* parentStyle = n.parent != kNoNode ? &m_nodes[n.parent].style : nullptr;
+        if (parentStyle) {
+            for (const CssProperty& p : kProperties) { if (p.inherited) { p.copy(st, *parentStyle); } }
+            st.decoration |= parentStyle->decoration; // decorations propagate to descendants' text (not inheritance)
+            if (parentStyle->decorationColor.a > 0) { st.decorationColor = parentStyle->decorationColor; }
+            st.custom = parentStyle->custom;      // custom properties inherit (a node that declares one gets its own map in Apply)
+        }
+        CssEnv env{st.fontSize, m_rootFontSize, m_viewport.x > 0 ? m_viewport : Vec2{1920, 1080}, parentStyle, nullptr};
+        std::vector<const Rule*> uaMatched;
+        for (const Rule& r : UserAgentRules()) { if (Matches(NodeId(i), r.selector)) { uaMatched.push_back(&r); } }
+        for (const Rule* r : uaMatched) { ApplyDecls(st, r->declarations, env, false); }
+        const Style uaStyle = st; // (revert goes back to this)
+        env.ua = &uaStyle;
         if (n.pseudo != 0) { // a generated box: only its own ::before / ::after rules style it
             const std::string_view suffix = n.pseudo == 1 ? "::before" : "::after";
             bool any = false;
@@ -1768,8 +1953,11 @@ void Document::ComputeStyles() {
             const std::vector<ParsedDecl> inlineDecls = n.inlineStyle.empty() ? std::vector<ParsedDecl>{} : ParseDecls(n.inlineStyle);
             for (const Rule* r : matched) { ApplyDecls(st, r->declarations, env, false); }
             ApplyDecls(st, inlineDecls, env, false);
+            // !important: layer order reversed (an earlier layer's important declaration wins; unlayered ones lose to layered)
+            std::stable_sort(matched.begin(), matched.end(), [](const Rule* a, const Rule* b) { return a->layer > b->layer; });
             for (const Rule* r : matched) { ApplyDecls(st, r->declarations, env, true); }
             ApplyDecls(st, inlineDecls, env, true);
+            for (const Rule* r : uaMatched) { ApplyDecls(st, r->declarations, env, true); } // (user-agent !important: last)
         }
         // currentColor (alpha < 0 sentinel) -> the element's own colour, then transitions / animations see real values
         {

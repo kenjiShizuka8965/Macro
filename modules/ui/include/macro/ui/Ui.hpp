@@ -111,7 +111,13 @@ struct CalcToken {
 
 /// Context a length resolves against: the element's font size (em), the root's (rem) and the canvas (vw / vh /
 /// vmin / vmax, canvas px - the same space the CSS pixels refer to).
-struct CssEnv { float fontSize = 32, rootFontSize = 32; Vec2 viewport{1920, 1080}; };
+struct Style;
+struct CssEnv {
+    float fontSize = 32, rootFontSize = 32;
+    Vec2 viewport{1920, 1080};
+    const Style* parent = nullptr; ///< the parent's computed style (inherit / unset); null at the root
+    const Style* ua = nullptr;     ///< the style from the user-agent rules alone (revert)
+};
 
 struct Length {
     enum class Unit : std::uint8_t { Auto, Px, Percent, Em, Rem, Vw, Vh, Vmin, Vmax, Expr };
@@ -415,7 +421,10 @@ private:
         int specificity = 0;
         int order = 0;
         float minWidth = -1, maxWidth = -1, minHeight = -1, maxHeight = -1; ///< @media (min-width: ...) etc., px of the viewport
+        int layer = 1 << 30; ///< @layer: its place in the layer order (unlayered rules: above every layer)
     };
+    std::vector<std::string> m_layers; ///< @layer names in the order first seen (the cascade's layer order)
+    static const std::vector<Rule>& UserAgentRules(); ///< kUserAgentCss, parsed once (the tag defaults)
     struct GridSolution { std::vector<float> cols, rows; struct Place { int col, row, colSpan, rowSpan; }; std::vector<Place> places; };
     GridSolution SolveGrid(NodeId id, const std::vector<NodeId>& kids, float width, float height, const TextMeasure& measure);
     void LayoutGrid(NodeId id, const std::vector<NodeId>& kids, Rect content, float height, const TextMeasure& measure);

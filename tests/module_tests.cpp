@@ -1174,6 +1174,55 @@ root { align-items: start; }
     }
 }
 
+/// The property table and cascade origins: inherit / initial / unset / revert, inheritance driven by the table,
+/// user-agent rules (tag defaults) under author rules.
+static void TestCssCascade() {
+    using namespace macro::ui;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+    Document d;
+    const MarkupResult r = LoadHtml(d, R"css(<style>
+#p { color: #ff0000; padding-left: 7px; font-size: 20px; text-align: right }
+#inh { padding-left: inherit; }
+#init { color: initial; text-align: initial }
+#uns { color: unset; padding-left: unset }
+h1.small { font-size: 10px }
+h1.back { font-size: 10px; font-size: revert }
+button.plain { padding: revert; text-align: unset }
+</style>
+<div id="p"><div id="inh"></div><div id="init"></div><div id="uns"></div><div id="kid"></div>
+<h1 id="h" class="small"></h1><h1 id="hb" class="back"></h1><button id="b" class="plain">x</button></div>)css");
+    CHECK(r.ok);
+    d.Layout({1920, 1080});
+    auto st = [&](const char* id) -> const Style& { return d[d.FindById(id)].style; };
+    CHECK(st("kid").color.r > 0.9f && st("kid").color.g < 0.1f && near(st("kid").fontSize, 20)); // inherited by default (colour, font size)
+    CHECK(near(st("kid").padding.left, 0) && st("kid").textAlign == TextAlign::End);         // padding does not inherit; text-align does
+    CHECK(near(st("inh").padding.left, 7));                                                     // inherit forces it
+    CHECK(st("init").color.g > 0.9f && st("init").textAlign == TextAlign::Start);               // initial: white, start
+    CHECK(st("uns").color.r > 0.9f && st("uns").color.g < 0.1f && near(st("uns").padding.left, 0)); // unset: inherited -> inherit, else initial
+    CHECK(near(st("h").fontSize, 10) && near(st("hb").fontSize, 72));                           // author beats UA; revert -> the UA's 72px
+    CHECK(near(st("b").padding.left, 24) && st("b").textAlign == TextAlign::End);             // revert -> UA padding; unset -> inherited right
+    { // @layer (Cascade 5)
+        Document l;
+        CHECK(LoadHtml(l, R"css(<style>
+root { align-items: start; }
+@layer base, theme;
+@layer theme { #l1 { width: 30px; height: 2px } }
+@layer base { #l1 { width: 20px } #l2 { width: 5px !important; height: 2px } }
+#l2 { width: 6px !important }
+#l3 { width: 8px; height: 2px }
+@layer base { #l3 { width: 9px } }
+@layer { #l4 { width: 4px; height: 2px } }
+</style><div id="l1"></div><div id="l2"></div><div id="l3"></div><div id="l4"></div>)css").ok);
+        l.Layout({1920, 1080});
+        auto w = [&](const char* id) { const Rect b = l[l.FindById(id)].box; return b.max.x - b.min.x; };
+        CHECK(near(w("l1"), 30)); // theme comes after base (the @layer statement fixed the order)
+        CHECK(near(w("l2"), 5));  // important: the layered declaration beats the unlayered one
+        CHECK(near(w("l3"), 8));  // normal: unlayered beats any layer, whatever the source order
+        CHECK(near(w("l4"), 4));  // an anonymous layer
+    }
+    std::printf("css cascade: property table inheritance, inherit / initial / unset / revert, user-agent origin, @layer\n");
+}
+
 static void TestCssSelectors() {
     using namespace macro::ui;
     auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
@@ -2735,6 +2784,7 @@ int main() {
     TestCssGridMotion();
     TestCssVarsCalc();
     TestCssSyntax();
+    TestCssCascade();
     TestCssSelectors();
     TestCssColorsRotate();
     TestCssPseudoEntities();
