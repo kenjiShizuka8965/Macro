@@ -1,5 +1,20 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
-## NOW (user 22 Dec 03:26): matrix on the back burner; HTML/CSS correctness next
+## NOW (user 22 Dec 15:10): P2P networking layer (design first, from the base up), then zero-copy video
+- [ ] P2P: features + what we have + what Steamworks gives -> pick the layer our interface sits at, so our own and
+      Steam's implementations plug in under it. Design: MacroEngine/docs/design/Networking-P2P.md (decisions OPEN).
+- [ ] Zero-copy / hardware video decode (docs/research/HardwareVideo.md).
+- Added 22 Dec 15:10 (user):
+  - [ ] Procedural animation: predictive walk cycle - extrapolate the walking path into the future, cast ray whiskers
+        along it to read how the terrain changes ahead (steps, stairs, slopes, gaps) and plan foot placement / stride /
+        body height before reaching it, so characters walk up and down stairs properly (core/anim/Procedural.hpp).
+  - [ ] Research: the VRChat community and similar (ChilloutVR, Resonite, VRM / VSeeFace, Warudo, Unity avatar
+        tooling): mods, write-ups and tools for procedural / interactive characters (PhysBones, contacts, OSC, VRCFury,
+        gesture systems, eye/face tracking, full-body IK tricks) - what to learn and support.
+  - [ ] Ops / perf testing of Gaussian splats: sort + raster cost per million splats on gl / gfx (xtx, M1, M5, llvmpipe),
+        SH degree 0-3, in the CI perf report (no splat numbers exist yet).
+  - Ren'Py-like frontend: rest on the BACK BURNER (typewriter, auto-advance, scene save/load, the English-like script).
+
+## Earlier NOW (user 22 Dec 03:26): matrix on the back burner; HTML/CSS correctness next
 Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
 - [x] 1. css-syntax-3 tokenizer + parser (CssSyntax.hpp; sheets, style attributes, @keyframes; !important ranked) (22 Dec 03:45)
 - [x] 2. property table (inherited?, copy) -> inheritance + inherit / initial / unset / revert (22 Dec 03:55). Left: value parsing still text (component values later)

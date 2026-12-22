@@ -1,5 +1,6 @@
 #pragma once
-// Networking, layer 1: moving bytes between peers. DESIGNED INTERFACE - no backend is implemented yet.
+// Networking, layer 1: moving bytes between peers. Backends: Loopback, ENet (the rest below is declared only).
+// Being redesigned for P2P + Steam: docs/design/Networking-P2P.md.
 //
 // A transport only knows peers, channels and byte messages. It does not know about entities, the
 // game or who is in charge; that is Session (topology) and Replication (ECS state). Planned backends:
