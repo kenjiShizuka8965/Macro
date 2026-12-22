@@ -156,19 +156,4 @@ double VoiceReceiver::JitterMs(std::uint32_t speaker) const {
     return it == m_speakers.end() ? 0 : it->second.jitter;
 }
 
-void VoicePan2D::Process(std::span<const float> mono, float dx, float dy, std::vector<float>& stereo, float sampleRate) {
-    const float dist = std::sqrt(dx * dx + dy * dy);
-    const float pan = std::clamp(dx / panMetres, -maxPan, maxPan);
-    const float angle = (pan + 1.0f) * 0.78539816f;                               // equal power: cos / sin over 0..pi/2
-    const float gain = 1.0f / (1.0f + rolloff * dist * dist);
-    const float cutoff = std::max(1500.0f, 16000.0f / (1.0f + 0.5f * dist));      // 16 kHz close by, 1.5 kHz far away
-    const float a = 1.0f - std::exp(-2.0f * 3.14159265f * cutoff / sampleRate);
-    const float l = std::cos(angle) * gain, r = std::sin(angle) * gain;
-    stereo.reserve(stereo.size() + mono.size() * 2);
-    for (const float x : mono) {
-        filterState += a * (x - filterState);
-        stereo.push_back(filterState * l), stereo.push_back(filterState * r);
-    }
-}
-
 } // namespace macro

@@ -3,7 +3,7 @@
 // an invite code and announces on the LAN; joining takes an invite code, "host:port#mcr:..." (a macro_relay server
 // or a LAN host). Players link directly where they can and through the server where not. Messages: text
 // (reliable, kept until a route exists), map positions (unreliable, 10 Hz), Opus voice (core/audio/Voice.hpp), each
-// speaker placed in stereo by VoicePan2D from where they stand relative to us.
+// speaker placed in stereo by dsp::Panner2D from where they stand relative to us.
 //
 //   net::ChatRoom room(codecs);
 //   room.Host("alice", "lobby");               // or room.Join(inviteOrAddress, "bob", "lobby")
@@ -16,6 +16,7 @@
 #include <span>
 #include <string>
 #include <vector>
+#include "macro/core/audio/Dsp.hpp"
 #include "macro/core/audio/Voice.hpp"
 #include "macro/core/media/IMediaCodecs.hpp"
 #include "macro/net/Mesh.hpp"
@@ -73,7 +74,7 @@ public:
     macro::VoiceReceiver::Stats VoiceStats() const;
 
 private:
-    struct Peer { float x = 0, y = 0; macro::VoicePan2D pan; double lastVoiceMs = -1e9; std::vector<float> stereo; };
+    struct Peer { float x = 0, y = 0; macro::dsp::Panner2D pan; double lastVoiceMs = -1e9; std::vector<float> stereo; };
     void OnMessage(MeshNodeId from, std::span<const std::byte> bytes, double nowMs);
     void Broadcast(std::span<const std::byte> bytes, bool reliable);
     const macro::IMediaCodecs& m_codecs;

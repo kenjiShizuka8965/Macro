@@ -1,6 +1,6 @@
 // Plays live voices (voice chat speakers, one id each) through the audio module: each id gets its own ring buffer,
 // IAudioStreams stream and an entity with an AudioEmitter, made on its first samples. Feed it already-placed stereo
-// (VoicePan2D, net::ChatRoom::ReadAudio) or mono, every frame.
+// (dsp::Panner2D, net::ChatRoom::ReadAudio) or mono, every frame.
 //
 //   VoicePlayback voices(*streams, world, 2);
 //   for (auto s : room.Speakers()) { n = room.ReadAudio(s, buf); voices.Feed(s, {buf.data(), n}); }

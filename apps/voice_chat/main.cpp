@@ -1,6 +1,6 @@
 // voice_chat: a group voice + text chat, the networking demo. This file is only the window: the room is
 // net::ChatRoom (modules/net: hosting, invite codes, LAN discovery, direct / relayed links, text, positions, Opus
-// voice placed by VoicePan2D) and the voices play through VoicePlayback (modules/audio). Click the map (or use the
+// voice placed by dsp::Panner2D) and the voices play through VoicePlayback (modules/audio). Click the map (or use the
 // arrow keys) to move; voices pan and fade with where people stand. Headless test: MACRO_MODULE_TEST=chat.
 #include <chrono>
 #include <cmath>

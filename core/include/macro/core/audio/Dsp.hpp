@@ -191,6 +191,36 @@ float DopplerFactor(float listenerSpeedTowardsSource, float sourceSpeedTowardsLi
 /// Air absorption: a low-pass cutoff falling with distance (ISO 9613-1 trend: ~ -1 dB at 10 kHz per 10 m).
 inline float AirAbsorptionCutoff(float distance) { return std::clamp(20000.0f * std::exp(-distance / 120.0f), 1500.0f, 20000.0f); }
 
+/// Pan position for a source `sideways` metres to the listener's right (- = left): fully at `fullAt` metres, never
+/// beyond +-maxPan (some sound always reaches the far ear, as with real heads).
+inline float PanFromOffset(float sideways, float fullAt, float maxPan = 1.0f) {
+    return std::clamp(sideways / std::max(fullAt, 1e-4f), -maxPan, maxPan);
+}
+
+/// Places a mono source in stereo from its 2D offset to the listener (voice chat rooms, top-down games): the
+/// equal-power pan law, a distance model, and a one-pole low-pass that takes the highs off far sources. One per
+/// source (the filter keeps state between blocks).
+class Panner2D {
+public:
+    DistanceModel model = DistanceModel::Inverse;
+    float reference = 1.0f, maximum = 40.0f, rolloff = 1.0f; ///< DistanceGain's parameters (metres)
+    float fullPanAt = 4.0f, maxPan = 0.85f;                   ///< PanFromOffset's
+    /// Appends interleaved L, R for `mono` to `stereo`. dx: + = to the listener's right; dx, dy in metres.
+    void Process(std::span<const float> mono, float dx, float dy, std::vector<float>& stereo, float sampleRate = 48000.0f) {
+        const float dist = std::sqrt(dx * dx + dy * dy);
+        float l = 1, r = 1;
+        EqualPowerPan(PanFromOffset(dx, fullPanAt, maxPan), l, r);
+        const float gain = DistanceGain(model, dist, reference, maximum, rolloff);
+        m_filter.SetLowPass(sampleRate, std::max(1500.0f, 16000.0f / (1.0f + 0.5f * dist))); // muffled with distance
+        l *= gain, r *= gain;
+        stereo.reserve(stereo.size() + mono.size() * 2);
+        for (const float x : mono) { const float y = m_filter.Process(x); stereo.push_back(y * l), stereo.push_back(y * r); }
+    }
+
+private:
+    OnePole m_filter;
+};
+
 /// Binaural rendering of a mono source with a spherical head model - interaural time difference by Woodworth's
 /// formula and the head-shadow filter of Brown & Duda (1998, "A structural model for binaural sound synthesis") -
 /// no measured HRTF data needed. Gives left/right placement, front/back cues are weak (a SOFA/HRIR convolution

@@ -93,17 +93,4 @@ private:
     Stats m_stats;
 };
 
-/// Places a mono voice in stereo by where its speaker stands relative to the listener on a 2D plane (voice chat
-/// rooms, top-down games): equal-power panning by the sideways offset, a softened inverse-square distance gain
-/// (no blow-up close by), and a one-pole low-pass that takes the highs off far voices. One per speaker (it keeps
-/// the filter's state between calls).
-struct VoicePan2D {
-    float panMetres = 4.0f;  ///< sideways offset that pans fully (to maxPan)
-    float maxPan = 0.85f;    ///< some always reaches the far ear
-    float rolloff = 0.15f;   ///< gain = 1 / (1 + rolloff * d^2)
-    float filterState = 0.0f;
-    /// Appends interleaved L, R for `mono` (48 kHz) to `stereo`. dx: + = to the listener's right; metres.
-    void Process(std::span<const float> mono, float dx, float dy, std::vector<float>& stereo, float sampleRate = 48000.0f);
-};
-
 } // namespace macro

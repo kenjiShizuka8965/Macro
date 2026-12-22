@@ -1,5 +1,6 @@
 #include "miniaudio/ControllerHaptics.hpp"
 #include "macro/audio/AudioModule.hpp"
+#include "macro/core/audio/Dsp.hpp"
 #include "macro/core/Localisation.hpp"
 #include "macro/core/Subtitles.hpp"
 #include <cmath>
@@ -94,8 +95,8 @@ void Spatialise(const ListenerPose& listener, Vec2 source, float range, float& v
     if (!listener.valid) { pan = 0.0f; return; }
     const Vec2 d = source - listener.position;
     const float dist = d.Length();
-    volume *= Clamp01(1.0f - dist / std::max(range, 0.01f));
-    pan = std::clamp(d.x / std::max(range * 0.5f, 0.01f), -1.0f, 1.0f);
+    volume *= dsp::DistanceGain(dsp::DistanceModel::Linear, dist, 0.0f, std::max(range, 0.01f), 1.0f);
+    pan = dsp::PanFromOffset(d.x, range * 0.5f);
 }
 
 } // namespace
