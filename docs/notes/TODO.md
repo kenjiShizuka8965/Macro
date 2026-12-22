@@ -80,6 +80,11 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
         clip-path circle / ellipse / polygon (+ hit test), mask-image gradients (strips), mix-blend-mode (Blend::Multiply on
         every backend, premultiplied source), resize (grip + drag), writing-mode (sideways layout, drawn turned), small-caps
 
+## Voice chat demo (apps/voice_chat, 22 Dec)
+- [x] host/join/invite/LAN, text, positions, Opus voice, 2D DSP, window + selftest + TAS
+- [ ] per-person volume / mute, push-to-talk key, device pickers; web build (needs a browser transport)
+- [ ] two-machine test over the CI relay (macro_relay on xtx-linux) with real microphones
+
 ## Back burner (collected 22 Dec 03:30 so nothing lives only in chat)
 - Matrix units: MatMulTile done (XTX 28.3 TF, M5 1955 GF; default for f16 on matrix-unit GPUs, not M1/M2). Next: 128x128
   tiles / 256 threads, halves staged directly (no f32 shared hop), double buffering; M1 simdgroup path (409 GF) restructure.

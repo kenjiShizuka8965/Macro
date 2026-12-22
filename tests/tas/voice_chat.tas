@@ -1,0 +1,19 @@
+# voice_chat: Host a room from the window (an in-process rendezvous server on UDP), then send a text message.
+# ci: voice_chat
+@0 wait log "[Chat] ready" 30s
++5 key Tab tap                     # name
++5 key Tab tap                     # room
++5 key Tab tap                     # server
++5 key Tab tap                     # Join
++5 key Tab tap                     # Host
++5 key Enter tap
++0 wait log "[Chat] hosting lobby" 120
++0 wait log "[Chat] joined lobby" 300
++5 key Tab tap                     # Leave
++5 key Tab tap                     # Mute
++5 key Tab tap                     # the message field
++5 key H tap
++5 key I tap
++5 key Enter tap
++0 wait log "[Chat] player: hi" 60
++5 quit

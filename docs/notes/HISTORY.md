@@ -1023,3 +1023,14 @@
   (jitter buffers, FEC from the next packet, concealment, fade-out, bounded decoder pool that never takes a decoder
   from someone talking). Test: 4 talkers over 10% loss: 579 decoded, 62 FEC-recovered, 30 concealed; 128 decoders
   decoding 1 s = 117 ms (11.7% of a core), 21.7 kbit/s per speaker.
+
+## 2026-12-22 22:12 (clock checked; the two entries above were stamped ~1 h ahead)
+- apps/voice_chat: the group voice + text chat demo. ChatSession (no window/devices): Host = in-process
+  RendezvousServer on UDP 47810 (or any port) + invite code + LAN announce; Join = invite code / host:port#mcr / LAN.
+  Mesh messages: 'C' text (reliable, queued until a route exists), 'P' map position (10 Hz), 'V' Opus voice
+  (seq + timestamp header). 2D DSP per speaker: equal-power pan (dx/4 m, clamp 0.85), softened inverse-square
+  distance gain, one-pole low-pass 16 kHz -> 1.5 kHz with distance; stereo into IAudioStreams emitters.
+  Window: HTML page (Host/Join/Leave/Mute, invite, LAN list, map with click/arrow movement, member list with route
+  and talking state, chat log, mic meter). `voice_chat --selftest`: host + guest over real localhost UDP: text 1/1,
+  68k samples heard, direct route, left/right energy 245/3.4 (host on the guest's left). tests/tas/voice_chat.tas
+  passes under xvfb (host, type "hi", see it). Windows + macOS compile; lint 0; ours 85.3k lines.
