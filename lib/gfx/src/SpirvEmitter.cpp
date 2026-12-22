@@ -504,6 +504,21 @@ private:
         return id;
     }
     std::uint32_t X(std::uint32_t v, std::uint32_t k) { return m_m.Inst(OpCompositeExtract, tFloat, {v, k}); }
+    /// f32 -> f16 bits (as a uint), round to nearest even, IEEE inf / NaN (lib/Dtypes.cpp EncodeHalfExact in SPIR-V).
+    std::uint32_t HalfRne(std::uint32_t f) {
+        Module& m = m_m;
+        const std::uint32_t bits = m.Inst(OpBitcast, tUint, {f});
+        const std::uint32_t a = m.Inst(199 /* OpBitwiseAnd */, tUint, {bits, U(0x7FFFFFFFu)});
+        const std::uint32_t sign = m.Inst(199, tUint, {m.Inst(194 /* OpShiftRightLogical */, tUint, {bits, U(16)}), U(0x8000u)});
+        const std::uint32_t r = m.Inst(128 /* OpIAdd */, tUint, {m.Inst(128, tUint, {a, U(0xFFFu)}), m.Inst(199, tUint, {m.Inst(194, tUint, {a, U(13)}), U(1)})});
+        const std::uint32_t normal = m.Inst(194, tUint, {m.Inst(130 /* OpISub */, tUint, {r, U(0x38000000u)}), U(13)});
+        const std::uint32_t sub = m.Inst(109 /* OpConvertFToU */, tUint, {Ext(tFloat, 2 /* RoundEven */, {m.Inst(133 /* OpFMul */, tFloat, {Ext(tFloat, GlslFAbs, {f}), F(16777216.0f)})})});
+        auto below = [&](std::uint32_t x, std::uint32_t c) { return m.Inst(176 /* OpULessThan */, tBool, {x, U(c)}); };
+        std::uint32_t h = m.Inst(OpSelect, tUint, {below(a, 0x38800000u), sub, normal});
+        h = m.Inst(OpSelect, tUint, {below(a, 0x477FF000u), h, U(0x7C00u)});
+        h = m.Inst(OpSelect, tUint, {below(a, 0x7F800001u), h, U(0x7E00u)});
+        return m.Inst(197, tUint, {sign, h});
+    }
     /// Op::RayQuery: trace one ray with SPV_KHR_ray_query. Geometry is opaque (the Opaque flag), so one Proceed runs
     /// the whole traversal and commits the closest hit (or the first, with TerminateOnFirstHit).
     std::uint32_t RayQuery(const Node& n) {
@@ -729,9 +744,10 @@ private:
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: return Memory(n);
             case Op::RayQuery: return RayQuery(n);
             case Op::MatMulAcc: return !m_shared ? F4(0, 0, 0, 0) : m_coopK > 0 && n.dy == 1 && n.dx % 16 == 0 ? CoopMatMul(n) : SharedMatMul(n);
-            case Op::PackHalf2: {
-                const std::uint32_t v2 = m.Inst(OpCompositeConstruct, tVec2, {X(v(n.a), 0), X(v(n.a), 1)});
-                return m.Inst(OpCompositeConstruct, tVec4, {AsFloat(Ext(tUint, GlslPackHalf2x16, {v2})), F(0.0f), F(0.0f), F(0.0f)});
+            case Op::PackHalf2: { // round to nearest even on the bits: RADV lowers GLSL packHalf2x16 to round-towards-zero
+                const std::uint32_t lo = HalfRne(X(v(n.a), 0)), hi = HalfRne(X(v(n.a), 1));
+                const std::uint32_t word = m.Inst(197 /* OpBitwiseOr */, tUint, {lo, m.Inst(196 /* OpShiftLeftLogical */, tUint, {hi, U(16)})});
+                return m.Inst(OpCompositeConstruct, tVec4, {AsFloat(word), F(0.0f), F(0.0f), F(0.0f)});
             }
             case Op::UnpackHalf2: {
                 const std::uint32_t v2 = Ext(tVec2, GlslUnpackHalf2x16, {m.Inst(OpBitcast, tUint, {X(v(n.a), 0)})});
