@@ -5,6 +5,7 @@
 #include "macro/net/Serialize.hpp"
 #include "macro/net/Invite.hpp"
 #include "macro/net/Rendezvous.hpp"
+#include "macro/net/LanDiscovery.hpp"
 #include "macro/net/Replication.hpp"
 #include "macro/net/Session.hpp"
 #include "macro/net/NetModule.hpp"
@@ -3745,6 +3746,26 @@ void TestRendezvous() {
 #endif
 }
 
+/// LAN discovery on the loopback network (127.255.255.255 broadcast; every listener on the port hears it): a host
+/// announces, two listeners list it with a pinned target, and it drops off 5 s after it stops.
+void TestLanDiscovery() {
+#if !defined(__wasi__) && !defined(_WIN32)
+    using namespace macro::net;
+    LanDiscovery host(47791, "127.255.255.255"), a(47791, "127.255.255.255"), b(47791, "127.255.255.255");
+    if (!host.Ok() || !a.Ok() || !b.Ok()) { std::printf("lan discovery: no socket here (skipped)\n"); return; }
+    host.Announce({"mcr:61da4cd50ac59807ef7f1d0d0d456993", 47777, "Ada's race"});
+    for (double now = 0; now < 1500; now += 50) { host.Update(now), a.Update(now), b.Update(now); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+    const std::string target = a.Hosts().empty() ? "-" : a.Hosts()[0].Target();
+    const std::size_t seenA = a.Hosts().size(), seenB = b.Hosts().size();
+    host.Announce({"", 0, ""}); // (stops)
+    for (double now = 1500; now < 7500; now += 250) { host.Update(now), a.Update(now), b.Update(now); }
+    std::printf("lan discovery: listeners saw %zu and %zu hosts (%s, \"%s\"), after it stopped %zu\n", seenA, seenB, target.c_str(),
+                a.Hosts().empty() && seenA ? "gone" : (seenA ? a.Hosts()[0].name.c_str() : "-"), a.Hosts().size());
+    if (seenA == 0 && seenB == 0) { std::printf("lan discovery: broadcast does not reach this machine's loopback (skipped)\n"); return; }
+    CHECK(seenA == 1 && seenB == 1 && target.find(":47777#mcr:61da4cd50ac59807ef7f1d0d0d456993") != std::string::npos && a.Hosts().empty());
+#endif
+}
+
 /// NetSession client-server over the loopback network: join (Hello / Welcome / roster), inputs up (only your own
 /// player's), snapshots down into the client's mirror world.
 void TestNetSession() {
@@ -3868,6 +3889,7 @@ int main() {
     }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lan") { TestLanDiscovery(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "invite") { TestInvite(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); return g_failures == 0 ? 0 : 1; }
@@ -3882,6 +3904,7 @@ int main() {
     TestBlobs();
     TestInvite();
     TestRendezvous();
+    TestLanDiscovery();
     TestNetModule();
     TestRollbackSession();
     TestSpz();

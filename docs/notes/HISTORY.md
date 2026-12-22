@@ -999,3 +999,5 @@
   "ci" (answers pings, rejoins after a relay restart), each run joins as a probe and reports route kind / RTT / loss per
   member. RendezvousClient forgets the room on disconnect; net_probe --join rejoins every 3 s. Verified locally
   (incl. relay restart -> resident back ~10 s later).
+- 22:05: LAN discovery (LanDiscovery.hpp: IPv4 broadcast announcements on UDP 47790, shared port, pinned targets,
+  5 s expiry); test over loopback broadcast. CI: xtx-linux started macro_relay; the others join on this commit's run.
