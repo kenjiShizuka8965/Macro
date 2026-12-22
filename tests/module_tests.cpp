@@ -3,6 +3,7 @@
 #include "macro/net/Mesh.hpp"
 #include "macro/net/BlobTransfer.hpp"
 #include "macro/net/Serialize.hpp"
+#include "macro/net/Invite.hpp"
 #include "macro/net/Replication.hpp"
 #include "macro/net/Session.hpp"
 #include "macro/net/NetModule.hpp"
@@ -3649,6 +3650,37 @@ void TestBlobs() {
 #endif
 }
 
+/// Invite codes: round trip (IPv4 + IPv6), case / dash / O-0 / I-1 tolerance, typo caught, Targets() pinned.
+void TestInvite() {
+#if !defined(__wasi__)
+    using namespace macro::net;
+    Invite in;
+    CHECK(ParseIdentity("mcr:61da4cd50ac59807ef7f1d0d0d456993", in.fingerprint));
+    in.port = 47777;
+    NetAddress v6;
+    CHECK(NetAddress::Parse("[2001:db8::42]", v6));
+    in.addresses = {NetAddress::V4(192, 168, 1, 20, 0), v6};
+    const std::string code = EncodeInvite(in);
+    Invite back;
+    const bool ok = DecodeInvite(code, back);
+    std::string sloppy;
+    for (char c : code) { if (c != '-') { sloppy += char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); } }
+    for (char& c : sloppy) { if (c == '0') { c = 'o'; } else if (c == '1') { c = 'l'; } }
+    sloppy[0] = 'm', sloppy[1] = 'c', sloppy[2] = 'r', sloppy[3] = '1'; // (the prefix's own '1' stays a digit)
+    Invite back2;
+    const bool okSloppy = DecodeInvite(sloppy, back2);
+    std::string typo = code;
+    typo[typo.size() / 2] = typo[typo.size() / 2] == 'A' ? 'B' : 'A';
+    Invite back3;
+    const bool typoCaught = !DecodeInvite(typo, back3);
+    const auto targets = back.Targets();
+    std::printf("invite: %s (%zu chars) ok %d sloppy %d typo caught %d targets %s, %s\n", code.c_str(), code.size(), int(ok), int(okSloppy), int(typoCaught),
+                targets.empty() ? "-" : targets[0].c_str(), targets.size() > 1 ? targets[1].c_str() : "-");
+    CHECK(ok && okSloppy && typoCaught && back.port == 47777 && back.addresses.size() == 2 && back.fingerprint == in.fingerprint && back2.addresses == back.addresses);
+    CHECK(targets.size() == 2 && targets[0] == "192.168.1.20:47777#mcr:61da4cd50ac59807ef7f1d0d0d456993");
+#endif
+}
+
 /// NetSession client-server over the loopback network: join (Hello / Welcome / roster), inputs up (only your own
 /// player's), snapshots down into the client's mirror world.
 void TestNetSession() {
@@ -3772,6 +3804,7 @@ int main() {
     }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "invite") { TestInvite(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer") { TestPeerTransport(); return g_failures == 0 ? 0 : 1; }
@@ -3782,6 +3815,7 @@ int main() {
     TestPeerTransport();
     TestMesh();
     TestBlobs();
+    TestInvite();
     TestNetModule();
     TestRollbackSession();
     TestSpz();

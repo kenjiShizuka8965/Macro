@@ -980,3 +980,7 @@
   decline / cancel, 64 KB chunks within a 1 MB transport-queue window, BLAKE2b-256 check, resume with a read-back,
   progress, sink/source callbacks so big files stream). Test: 3 x 3 MB over 2% loss incl. resume, corrupt read-back
   (hash mismatch caught), decline.
+- 20:55: CI confirmed the source-address fix (all IPv6 addresses answer; ping loss 0%; p95 ~10 ms under bulk). Local()
+  skips virtual interfaces (Docker / VM bridges / veth / vEthernet). Invite codes (Invite.hpp: MCR1- Crockford base32
+  of fingerprint + port + addresses + checksum; typo-tolerant decode); net_probe prints one when listening and
+  --connect accepts one (manual WAN / Starlink test, design doc section 10).

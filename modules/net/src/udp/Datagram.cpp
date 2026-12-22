@@ -164,6 +164,17 @@ bool NetAddress::IsPrivate() const noexcept {
 }
 bool NetAddress::IsGlobalV6() const noexcept { return !IsV4() && (ip[0] & 0xe0) == 0x20; }
 
+namespace {
+// Interfaces nobody else can reach us through: containers, VM host bridges, virtual ethernet pairs. (VPNs such as
+// Tailscale / WireGuard are kept: other machines on the VPN can.) CI saw a Docker bridge address advertised and dialled.
+bool VirtualInterface(std::string_view name) {
+    for (std::string_view p : {"docker", "br-", "veth", "virbr", "vmnet", "vboxnet", "lxc", "lxd", "cni", "podman", "bridge", "vEthernet", "VirtualBox", "VMware", "Hyper-V"}) {
+        if (name.substr(0, p.size()) == p) { return true; }
+    }
+    return false;
+}
+}
+
 std::vector<NetAddress> NetAddress::Local() {
     std::vector<NetAddress> out;
     auto keep = [&](const NetAddress& a) {
@@ -182,6 +193,11 @@ std::vector<NetAddress> NetAddress::Local() {
     }
     for (auto* ad = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data()); ad; ad = ad->Next) {
         if (ad->OperStatus != IfOperStatusUp) { continue; }
+        if (ad->FriendlyName) { // (wide string: the ASCII prefix is enough to recognise virtual adapters)
+            std::string name;
+            for (const wchar_t* w = ad->FriendlyName; *w && name.size() < 32; ++w) { name += char(*w < 128 ? *w : '?'); }
+            if (VirtualInterface(name)) { continue; }
+        }
         for (auto* u = ad->FirstUnicastAddress; u; u = u->Next) {
             NetAddress a;
             const sockaddr* sa = u->Address.lpSockaddr;
@@ -195,7 +211,7 @@ std::vector<NetAddress> NetAddress::Local() {
     ifaddrs* list = nullptr;
     if (getifaddrs(&list) != 0) { return out; }
     for (ifaddrs* i = list; i; i = i->ifa_next) {
-        if (!i->ifa_addr || !(i->ifa_flags & IFF_UP)) { continue; }
+        if (!i->ifa_addr || !(i->ifa_flags & IFF_UP) || (i->ifa_name && VirtualInterface(i->ifa_name))) { continue; }
         NetAddress a;
         if (i->ifa_addr->sa_family == AF_INET) { std::memcpy(a.ip, kMapped, 12), std::memcpy(a.ip + 12, &reinterpret_cast<const sockaddr_in*>(i->ifa_addr)->sin_addr, 4); }
         else if (i->ifa_addr->sa_family == AF_INET6) { std::memcpy(a.ip, &reinterpret_cast<const sockaddr_in6*>(i->ifa_addr)->sin6_addr, 16); }

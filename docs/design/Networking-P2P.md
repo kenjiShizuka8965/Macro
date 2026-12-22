@@ -238,3 +238,16 @@ to (MeshOptions::alwaysLink), used only when no direct link or player relay is c
 Budgets cut hostile p2p from 57% to 47% (thin-uplink relays now refuse instead of overloading): on such networks the
 relay server is the answer, which is how the design is meant to fit together. The relay server's cost is modest
 (6 Mbit/s for 64 hostile players, 2-3 Mbit/s on broadband / global).
+
+## 10. Manual WAN test (e.g. through the Starlink Mini)
+
+On the machine behind the connection being tested: `net_probe --listen 47777 --seconds 3600` prints an invite code
+(MCR1-...: its key fingerprint, port and addresses). On another machine: `net_probe --connect MCR1-... --bulk 8
+--seconds 30` dials every address in it (pinned to that key) and reports handshake, RTT p50/p95, loss and an 8 MB
+transfer per address. Behind carrier-grade NAT (Starlink's IPv4) inbound IPv4 cannot work without a relay; IPv6 may,
+if the router lets unsolicited inbound UDP through to that port. Invite codes only carry the machine's own
+addresses so far; a public address learned via UPnP / PCP or a rendezvous comes next.
+
+CI p2p after the source-address fix (22 Dec 20:06, m5-air dialling): all 7 of macmini's IPv6 addresses and both of
+xtx-linux's answered (before: one each); ping loss 0.0%; RTT p95 during the 8 MB transfers ~10 ms (before 122-162 ms).
+Virtual interfaces (Docker, VM bridges, veth) are no longer advertised.

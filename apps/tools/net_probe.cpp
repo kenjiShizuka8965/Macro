@@ -1,7 +1,8 @@
 // net_probe: tests our UDP transport between real machines (the CI's machine-to-machine P2P job, or by hand).
 //
 //   net_probe --addresses                                   this machine's reachable addresses (JSON)
-//   net_probe --listen 0 --seconds 600 --info info.json      serve: answer pings, check bulk transfers
+//   net_probe --listen 0 --seconds 600 --info info.json      serve: answer pings, check bulk transfers (prints an invite code)
+//   net_probe --connect MCR1-...                             dial every address in an invite code (pinned to its key)
 //   net_probe --connect "[2001:db8::5]:40123#mcr:..." --bulk 8 --json out.json
 //                                                           connect (pinned to the host's identity), measure the
 //                                                           handshake, round trips (unreliable pings), loss and an
@@ -18,6 +19,7 @@
 #include <thread>
 #include <vector>
 #include "macro/net/PeerTransport.hpp"
+#include "macro/net/Invite.hpp"
 #include "monocypher.h"
 
 using namespace macro::net;
@@ -130,7 +132,10 @@ int main(int argc, char** argv) {
         else if (a == "--listen") { listenPort = std::atoi(next().c_str()); }
         else if (a == "--seconds") { seconds = std::atof(next().c_str()); }
         else if (a == "--bulk") { bulkMb = std::atof(next().c_str()); }
-        else if (a == "--connect") { const std::string list = next(); std::size_t at = 0; while (at <= list.size()) { const std::size_t c = list.find(',', at); const std::string one = list.substr(at, c == std::string::npos ? std::string::npos : c - at); if (!one.empty()) { targets.push_back(one); } if (c == std::string::npos) { break; } at = c + 1; } }
+        else if (a == "--connect") { const std::string list = next(); std::size_t at = 0; while (at <= list.size()) { const std::size_t c = list.find(',', at); const std::string one = list.substr(at, c == std::string::npos ? std::string::npos : c - at); if (!one.empty()) { // (an invite code expands to its pinned addresses)
+                Invite invite;
+                if (DecodeInvite(one, invite)) { for (const std::string& t : invite.Targets()) { targets.push_back(t); } } else { targets.push_back(one); }
+            } if (c == std::string::npos) { break; } at = c + 1; } }
         else if (a == "--info") { info = next(); }
         else if ((a == "--seal" || a == "--open") && i + 3 < argc) { return SealOrOpen(a == "--seal", argv[i + 1], argv[i + 2], argv[i + 3]); }
         else if (a == "--json") { json = next(); }
@@ -157,6 +162,13 @@ int main(int argc, char** argv) {
         std::ofstream(info) << out << "]}\n";
     }
     std::printf("net_probe: identity %s, port %u\n", t.LocalIdentity().c_str(), t.LocalPort());
+    if (listenPort >= 0) { // the invite: paste it into `net_probe --connect <code>` on another machine (WAN tests)
+        Invite invite;
+        ParseIdentity(t.LocalIdentity(), invite.fingerprint);
+        invite.port = t.LocalPort(), invite.addresses = NetAddress::Local();
+        std::printf("net_probe: invite %s\n", EncodeInvite(invite).c_str());
+    }
+    std::fflush(stdout);
     std::fflush(stdout);
     bulkMb = std::clamp(bulkMb, 0.0, 16.0); // (one message: the transport's limit)
     std::vector<std::byte> bulk(std::size_t(bulkMb * 1024 * 1024));
