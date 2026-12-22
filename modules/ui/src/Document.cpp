@@ -947,6 +947,13 @@ const CssProperty kProperties[] = {
     P("tab-size", true, d.tabSize = s.tabSize),
     P("line-clamp", false, d.lineClamp = s.lineClamp),
     P("object-fit", false, d.objectFit = s.objectFit),
+    P("font-synthesis", true, d.noSynthesis = s.noSynthesis),
+    P("clip", false, d.hasClipRect = s.hasClipRect, d.clipRect[0] = s.clipRect[0], d.clipRect[1] = s.clipRect[1], d.clipRect[2] = s.clipRect[2], d.clipRect[3] = s.clipRect[3]),
+    P("column-count", false, d.columnCount = s.columnCount),
+    P("column-width", false, d.columnWidth = s.columnWidth),
+    P("columns", false, d.columnCount = s.columnCount, d.columnWidth = s.columnWidth),
+    P("container-type", false, d.containerType = s.containerType),
+    P("container", false, d.containerType = s.containerType, d.containerName = s.containerName),
     P("background-clip", false, d.backgroundClip = s.backgroundClip),
     P("background-origin", false, d.backgroundOrigin = s.backgroundOrigin),
     P("list-style-position", true, d.listInside = s.listInside),
@@ -1047,7 +1054,7 @@ bool NoVisualEffect(std::string_view p) {
         "interpolate-size", "view-transition-name", "isolation", "color-scheme", "print-color-adjust", "-webkit-print-color-adjust",
         "forced-color-adjust", "hyphens", "-webkit-hyphens", "mask-type", "-webkit-font-smoothing", "-moz-osx-font-smoothing",
         "text-size-adjust", "-webkit-text-size-adjust", "-webkit-tap-highlight-color", "speak", "scroll-behavior", "content-visibility",
-        "container-name", "font-optical-sizing", "image-orientation"};
+        "font-optical-sizing", "image-orientation"};
     for (std::string_view n : kNames) { if (p == n) { return true; } }
     return false;
 }
@@ -1344,6 +1351,45 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
         if (!p.empty() && ParsePxEnv(p[0], f, env, st.fontSize)) { st.scrollPaddingTop = f; }
     }
     else if (property.starts_with("scroll-margin-") || property.starts_with("scroll-padding-")) {} // (the other sides: ScrollIntoView aligns the top)
+    else if (property == "font-synthesis") { st.noSynthesis = value.find("weight") == std::string_view::npos; } // (only faux bold is synthesised)
+    else if (property == "font-synthesis-weight") { st.noSynthesis = value == "none"; }
+    else if (property == "font-synthesis-style" || property == "font-synthesis-small-caps") {}
+    else if (property == "clip") { // (legacy, absolutely positioned boxes) rect(t, r, b, l) / rect(t r b l); auto = that edge of the box
+        st.hasClipRect = false;
+        if (value.starts_with("rect(") && value.back() == ')') {
+            std::string_view in = value.substr(5, value.size() - 6);
+            auto parts = in.find(',') != std::string_view::npos ? SplitCommas(in) : SplitSpaces(in);
+            if (parts.size() == 4) {
+                bool ok = true;
+                for (int k = 0; k < 4; ++k) {
+                    const std::string_view w = Trim(parts[std::size_t(k)]);
+                    if (w == "auto") { st.clipRect[k] = Length{}; } else { ok = ok && ParseLength(w, st.clipRect[k]); }
+                }
+                st.hasClipRect = ok;
+            }
+        }
+    }
+    else if (property == "column-count") { st.columnCount = value == "auto" ? 0 : ParseNumber(value, f) ? std::uint8_t(std::clamp(f, 0.0f, 32.0f)) : st.columnCount; }
+    else if (property == "column-width") { st.columnWidth = value == "auto" ? -1.0f : ParsePxEnv(value, f, env, st.fontSize) ? f : st.columnWidth; }
+    else if (property == "columns") {
+        st.columnCount = 0, st.columnWidth = -1;
+        for (std::string_view w : SplitSpaces(value)) {
+            if (w == "auto") { continue; }
+            if (ParsePxEnv(w, f, env, st.fontSize) && !std::isdigit(static_cast<unsigned char>(w.back()))) { st.columnWidth = f; }
+            else if (ParseNumber(w, f)) { st.columnCount = std::uint8_t(std::clamp(f, 0.0f, 32.0f)); }
+        }
+    }
+    else if (property == "column-rule" || property == "column-rule-color" || property == "column-rule-width" || property == "column-rule-style" || property == "column-fill" || property == "column-span") {} // (rules between columns: not drawn)
+    else if (property == "container-type") { st.containerType = value == "inline-size" ? 1 : value == "size" ? 2 : 0; }
+    else if (property == "container-name") { st.containerName = value == "none" ? std::string() : std::string(value); }
+    else if (property == "container") { // name / type
+        const std::size_t slash = value.find('/');
+        st.containerName = std::string(Trim(value.substr(0, slash)));
+        if (st.containerName == "none") { st.containerName.clear(); }
+        const std::string_view type = slash == std::string_view::npos ? std::string_view{} : Trim(value.substr(slash + 1));
+        st.containerType = type == "inline-size" ? 1 : type == "size" ? 2 : 0;
+    }
+    else if (property == "background-attachment") { if (value.find("fixed") != std::string_view::npos) { NoteUnsupported("background-attachment: fixed"); } }
     else if (property == "object-fit") { st.objectFit = value == "contain" ? 1 : value == "cover" ? 2 : value == "none" ? 3 : value == "scale-down" ? 4 : 0; }
     else if (property == "object-position") {
         const auto p = SplitSpaces(value);
@@ -3679,7 +3725,93 @@ bool Document::HeightAuto(NodeId id) const {
     return h.IsAuto() || (h.unit == Length::Unit::Percent && HeightBase(id) < 0);
 }
 
+/// Multi-column layout (columns / column-count / column-width): the content is laid out at the column width, then its
+/// block children and line boxes are dealt into the columns in order, the column height balanced (the smallest that
+/// fits them into the column count). Inline boxes spanning a moved line keep their box (their text moves).
+Document::Strut Document::LayoutColumns(NodeId id, bool topAbsorbed, float& contentHeight, const TextMeasure& measure, bool sizeSelf, bool newContext) {
+    Node& n = m_nodes[id];
+    const Style& st = n.style;
+    const float frameX = st.border.Horizontal() + st.padding.Horizontal();
+    const float W = std::max(0.0f, n.box.max.x - n.box.min.x - frameX);
+    const float gap = st.columnGap > 0 ? st.columnGap : st.fontSize;
+    int count = st.columnCount > 0 ? st.columnCount : 1 << 20;
+    if (st.columnWidth > 0) { count = std::min(count, std::max(1, int((W + gap) / (st.columnWidth + gap)))); }
+    count = std::max(1, std::min(count, 32));
+    const float colW = std::max(0.0f, (W - gap * float(count - 1)) / float(count));
+    const Rect full = n.box;
+    n.box.max.x = n.box.min.x + colW + frameX;
+    m_multicolBusy = id;
+    float h = 0;
+    const Strut strut = LayoutFlow(id, topAbsorbed, h, measure, sizeSelf, newContext);
+    m_multicolBusy = kNoNode;
+    m_nodes[id].box.min.x = full.min.x, m_nodes[id].box.max.x = full.max.x;
+    contentHeight = h;
+    if (count == 1) { return strut; }
+    // units in order: block children (moved with their subtree) and line boxes (their text fragments)
+    struct Unit { float top, bottom; NodeId block; };
+    std::vector<Unit> units;
+    std::vector<std::pair<NodeId, std::size_t>> frags; // (#text node, fragment index) by line top
+    std::vector<float> fragTop;
+    const float top = m_nodes[id].box.min.y + st.border.top + st.padding.top;
+    std::vector<NodeId> stack(m_nodes[id].children.rbegin(), m_nodes[id].children.rend());
+    while (!stack.empty()) {
+        const NodeId k = stack.back();
+        stack.pop_back();
+        const Node& kn = m_nodes[k];
+        if (kn.style.display == Display::None || kn.style.position == Position::Absolute) { continue; }
+        if (kn.tag == "#text") {
+            for (std::size_t f = 0; f < kn.fragments.size(); ++f) {
+                const Rect r = kn.fragments[f].rect;
+                frags.push_back({k, f}), fragTop.push_back(r.min.y);
+                units.push_back({r.min.y, r.max.y + std::max(0.0f, (LineHeight(kn.style) - kn.style.fontSize) * 0.5f), kNoNode}); // (to the line box's bottom)
+            }
+            continue;
+        }
+        if (!kn.style.inlineLevel || kn.style.display == Display::InlineBlock) { units.push_back({kn.box.min.y, kn.box.max.y, k}); continue; } // (blocks, atomic inlines)
+        for (auto it = kn.children.rbegin(); it != kn.children.rend(); ++it) { stack.push_back(*it); }
+    }
+    std::stable_sort(units.begin(), units.end(), [](const Unit& a, const Unit& b) { return a.top < b.top; });
+    if (units.empty()) { return strut; }
+    auto deal = [&](float limit, std::vector<int>* colOf, std::vector<float>* colTops) { // greedy: a new column when the unit would pass the limit
+        int col = 0;
+        float colTop = top, tallest = 0;
+        bool empty = true; // (a column takes at least one unit)
+        if (colTops) { colTops->assign(1, top); }
+        for (std::size_t u = 0; u < units.size(); ++u) {
+            if (!empty && units[u].bottom - colTop > limit + 0.5f && units[u].top > colTop + 0.5f && col < count - 1) {
+                ++col, colTop = units[u].top - (units[0].top - top); // (the same leading above the first line of every column)
+                if (colTops) { colTops->push_back(colTop); }
+            }
+            empty = false;
+            tallest = std::max(tallest, units[u].bottom - colTop);
+            if (colOf) { colOf->push_back(col); }
+        }
+        return tallest;
+    };
+    float lo = h / float(count), hi = h;
+    for (int it = 0; it < 16; ++it) { const float mid = (lo + hi) * 0.5f; if (deal(mid, nullptr, nullptr) <= mid + 0.5f) { hi = mid; } else { lo = mid; } }
+    std::vector<int> colOf;
+    std::vector<float> colTops;
+    const float tallest = deal(hi, &colOf, &colTops);
+    for (std::size_t u = 0; u < units.size(); ++u) {
+        const int col = colOf[u];
+        if (col == 0) { continue; }
+        const Vec2 d{float(col) * (colW + gap), top - colTops[std::size_t(col)]};
+        if (units[u].block != kNoNode) { Translate(units[u].block, d); continue; }
+        for (std::size_t f = 0; f < frags.size(); ++f) { // (the fragments of this line)
+            if (std::fabs(fragTop[f] - units[u].top) < 0.01f) {
+                Rect& r = m_nodes[frags[f].first].fragments[frags[f].second].rect;
+                if (std::fabs(r.min.y - units[u].top) < 0.01f) { r.min += d, r.max += d; }
+            }
+        }
+    }
+    contentHeight = tallest;
+    if (sizeSelf && id != 0 && HeightAuto(id)) { m_nodes[id].box.max.y = m_nodes[id].box.min.y + tallest + st.padding.Vertical() + st.border.Vertical(); }
+    return strut;
+}
+
 Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& contentHeight, const TextMeasure& measure, bool sizeSelf, bool newContext) {
+    if (m_multicolBusy != id && m_standards && (m_nodes[id].style.columnCount > 1 || m_nodes[id].style.columnWidth > 0)) { return LayoutColumns(id, topAbsorbed, contentHeight, measure, sizeSelf, newContext); }
     Node& n0 = m_nodes[id];
     n0.lines.clear(), n0.fragments.clear(), n0.flowBaseline = -1;
     const Style st = n0.style;

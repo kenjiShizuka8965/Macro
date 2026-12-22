@@ -1,0 +1,4 @@
+root 0,0 800x600
+  body 0,0 800x24
+    p 0,0 320x24
+      #text [0,2 88x20 "aa bb cc"] [110,2 88x20 "dd ee ff"]

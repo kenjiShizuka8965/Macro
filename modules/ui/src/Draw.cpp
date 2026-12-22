@@ -494,6 +494,14 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
     // its parent's background.
     const auto boxLayer = std::int16_t(std::clamp(layer + 2 * depth + zBase, -32000, 32000)), textLayer = std::int16_t(boxLayer + 1);
     if (st.hasClip) { r.PushClip(c.Clip({n.box.min + Vec2{st.clipInset.left, st.clipInset.top}, n.box.max - Vec2{st.clipInset.right, st.clipInset.bottom}}), DrawSpace::Canvas); }
+    if (st.hasClipRect) { // clip: rect() - edges measured from the border box's top-left (auto: the box's own edge)
+        const CssEnv env{st.fontSize, m_rootFontSize, reference};
+        const float w = n.box.max.x - n.box.min.x, h = n.box.max.y - n.box.min.y;
+        const float t = st.clipRect[0].IsAuto() ? 0 : st.clipRect[0].Resolve(h, 0, env), rr = st.clipRect[1].IsAuto() ? w : st.clipRect[1].Resolve(w, w, env);
+        const float b = st.clipRect[2].IsAuto() ? h : st.clipRect[2].Resolve(h, h, env), l = st.clipRect[3].IsAuto() ? 0 : st.clipRect[3].Resolve(w, 0, env);
+        Rect cr{n.box.min + Vec2{l, t}, n.box.min + Vec2{std::max(l, rr), std::max(t, b)}};
+        r.PushClip(c.Clip(cr), DrawSpace::Canvas);
+    }
     std::vector<Vec2> shape; // clip-path circle / ellipse / polygon: the background filled in the shape, the rest clipped to its bounds
     if (st.clipShape != 0) {
         shape = ClipPolygon(st, n.box, CssEnv{st.fontSize, m_rootFontSize, reference});
@@ -623,6 +631,7 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
         }
     }
     if (!shape.empty()) { r.PopClip(); }
+    if (st.hasClipRect) { r.PopClip(); }
     if (st.hasClip) { r.PopClip(); }
     m_xfXx = savedXx, m_xfYy = savedYy, m_xfOffset = savedOffset;
     if (m_blend != savedBlend) { m_blend = savedBlend, r.SetBlendMode(m_blend == 1 ? BlendMode::Additive : m_blend == 2 ? BlendMode::Multiply : BlendMode::Alpha); }
@@ -633,7 +642,7 @@ void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont
     const Style& st = n.style;
     const Font* own = NodeFont(st);
     const Font* font = own ? own : defaultFont;
-    const bool fauxBold = st.fontWeight >= 600 && !own;
+    const bool fauxBold = st.fontWeight >= 600 && !own && !st.noSynthesis;
     const float bold = fauxBold ? std::max(1.0f, st.fontSize / 24) : 0.0f;
     const float left = n.box.min.x + st.border.left + st.padding.left, right = n.box.max.x - st.border.right - st.padding.right;
     const float lineHeight = LineHeight(st);

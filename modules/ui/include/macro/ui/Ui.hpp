@@ -267,6 +267,13 @@ struct Style {
     float scrollbarWidth = 4;       ///< scrollbar-width: auto 4 px, thin 2 px, none 0
     Color scrollbarThumb{1, 1, 1, 0.35f}, scrollbarTrack{0, 0, 0, 0}; ///< scrollbar-color
     float scrollMarginTop = 0, scrollPaddingTop = 0; ///< scroll-margin / scroll-padding (top: where ScrollIntoView stops)
+    bool noSynthesis = false;       ///< font-synthesis: none (no faux bold)
+    bool hasClipRect = false;       ///< clip: rect(top, right, bottom, left) - offsets from the border box's top-left
+    Length clipRect[4];
+    std::uint8_t columnCount = 0;   ///< columns / column-count (0 = one column)
+    float columnWidth = -1;         ///< column-width px (-1 auto)
+    std::uint8_t containerType = 0; ///< container-type: 1 inline-size, 2 size
+    std::string containerName;      ///< container-name
     std::uint8_t objectFit = 0;     ///< <img>: 0 fill, 1 contain, 2 cover, 3 none, 4 scale-down
     Vec2 objectPosition{0.5f, 0.5f}; ///< <img>: where the fitted image sits in its box (fractions)    ///< line-clamp: at most this many lines, the last ending in an ellipsis (0 none)
     bool textBalance = false;       ///< text-wrap: balance (lines of even length)
@@ -578,6 +585,8 @@ private:
     std::uint64_t StyleInputs() const;
     float HeightBase(NodeId id) const;
     void ResolveGeneratedContent();
+    NodeId m_multicolBusy = kNoNode;
+    Strut LayoutColumns(NodeId id, bool topAbsorbed, float& contentHeight, const TextMeasure& measure, bool sizeSelf, bool newContext);
     bool HeightAuto(NodeId id) const;
     std::size_t FieldIndexAt(NodeId id, Vec2 p) const;
     void DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, const Paint& paint) const;
