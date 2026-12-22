@@ -42,7 +42,10 @@ std::string LoopText(const std::vector<Node>& nodes, const LoopInfo& loops, cons
         const std::string before = g_shared.words > 0 && g_shared.pending ? kBarrier : ""; // (once, before the loop)
         if (g_shared.words > 0) { g_shared.pending = 0; }
         (void)barriers;
-        return before + "    float4 acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (int i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n" +
+        // Fixed loops of 8+ iterations without barriers: unrolled by 4 (Apple GPUs run scalar ALUs: the counter, compare and
+        // branch of every iteration otherwise cost close to the body - the M1 reached 31% of peak on op_bench alu.fma).
+        const bool unroll = end.d == kNone && !barriers && nodes[step.id].dx >= 8;
+        return before + "    float4 acc" + id + " = " + V(nodes[step.id].a) + ";\n" + (unroll ? "    #pragma clang loop unroll_count(4)\n" : "") + "    for (int i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n" +
                (barriers ? kBarrier : "");
     }
     const std::string keep = end.d == kNone ? std::string() : "    if (!(" + V(end.d) + ".x > 0" + std::string(".0f") + ")) { break; }\n"; // LoopWhile
