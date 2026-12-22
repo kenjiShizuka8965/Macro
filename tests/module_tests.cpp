@@ -1465,6 +1465,53 @@ static void TestUiReftests() {
     CHECK(tests > 0);
 }
 
+/// Selectors level 3 / 4: structural pseudo-classes (text nodes not counted), attribute operators, :is / :where /
+/// :not / :has, states, and :where's zero specificity.
+static void TestCssSelectors4() {
+    using namespace macro::ui;
+    Document d;
+    CHECK(LoadHtml(d, R"(<!DOCTYPE html><style>
+.s > * { width: 1px }
+.s > span:first-of-type { width: 2px }
+.s > span:last-of-type { width: 3px }
+.s > p:only-of-type { width: 4px }
+.s > b:empty { width: 5px }
+.s > :nth-of-type(2n + 1) { height: 7px }
+.s > :nth-last-child(1) { height: 9px }
+a[href$=".pdf"] { width: 6px }
+a[href^="https" i] { width: 8px }
+a[data-k~="two"] { width: 10px }
+a[lang|=en] { width: 11px }
+.s:has(> p) { width: 12px }
+.s:has(+ .after) { height: 13px }
+.s > :is(.x, .zz) { min-width: 14px }
+:where(.s) > .y { min-width: 15px }
+.s > .y { min-width: 16px }
+.s > :not(span, b, a) { max-width: 17px }
+input:disabled { width: 18px } input:required:placeholder-shown { height: 19px }
+.s:focus-within { min-height: 20px }
+:root { min-height: 21px }
+</style><body><div class="s" id="s"> <span id="s1"></span> <span id="s2" class="x"></span> <span id="s3"></span> <p id="p"></p>
+<b id="b1"></b><b id="b2">t</b><a id="a1" href="doc.pdf"></a><a id="a2" href="HTTPS://x"></a><a id="a3" data-k="one two"></a>
+<a id="a4" lang="en-GB" class="y"></a><input id="in" disabled required placeholder="hi"></div><div class="after"></div></body>)").ok);
+    d.Layout({800, 600});
+    auto st = [&](const char* id) -> const Style& { return d[d.FindById(id)].style; };
+    auto px = [](const Length& l) { return l.unit == Length::Unit::Px ? l.value : -1.0f; };
+    CHECK(px(st("s1").width) == 2 && px(st("s2").width) == 1 && px(st("s3").width) == 3);     // first / last of type (text skipped)
+    CHECK(px(st("p").width) == 4 && px(st("b1").width) == 5 && px(st("b2").width) == 1);      // only-of-type, :empty
+    CHECK(px(st("s1").height) == 7 && px(st("s2").height) < 0 && px(st("s3").height) == 7);   // nth-of-type(2n + 1)
+    CHECK(px(st("in").height) == 19);                                                          // (last child; placeholder-shown wins on order)
+    CHECK(px(st("a1").width) == 6 && px(st("a2").width) == 8 && px(st("a3").width) == 10 && px(st("a4").width) == 11);
+    CHECK(px(st("s").width) == 12 && px(st("s").height) == 13);                                // :has(> p), :has(+ .after)
+    CHECK(px(st("s2").minWidth) == 14 && px(st("a4").minWidth) == 16);                         // :is(); :where() loses to .s > .y
+    CHECK(px(st("p").maxWidth) == 17 && px(st("s1").maxWidth) < 0);                           // :not(list)
+    CHECK(px(st("in").width) == 18);
+    CHECK(px(d[0].style.minHeight) == 21 || px(d[d.FindById("s")].style.minHeight) < 0);
+    d.SetFocus(d.FindById("in"));
+    d.Layout({800, 600});
+    CHECK(px(st("s").minHeight) == 20);                                                        // :focus-within (restyled: focus changed)
+}
+
 static void TestCssNormalFlow() {
     using namespace macro::ui;
     auto near = [](float a, float b) { return std::fabs(a - b) < 0.6f; };
@@ -3159,6 +3206,7 @@ int main() {
     TestCssCascade();
     TestCssNormalFlow();
     TestCssEffects();
+    TestCssSelectors4();
     TestCssStylePerf();
     TestUiReftests();
     TestCssSelectors();

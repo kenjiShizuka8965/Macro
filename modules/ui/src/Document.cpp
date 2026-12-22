@@ -1588,19 +1588,22 @@ int Specificity(std::string_view sel) {
             if (i + 1 < sel.size() && sel[i + 1] == ':') { ++tags, i = SkipSelectorAtom(sel, i + 2); continue; } // pseudo-element
             const std::size_t nameEnd = SkipSelectorAtom(sel, i + 1);
             const std::string_view name = sel.substr(i + 1, nameEnd - i - 1);
-            if (name == "not" && nameEnd < sel.size() && sel[nameEnd] == '(') { // the most specific argument counts (CSS)
+            if ((name == "not" || name == "is" || name == "has" || name == "matches") && nameEnd < sel.size() && sel[nameEnd] == '(') { // the most specific argument counts (CSS)
                 const std::size_t close = MatchParenSel(sel, nameEnd);
                 int best = 0;
                 for (std::string_view arg : SplitCommas(close == std::string_view::npos ? std::string_view{} : sel.substr(nameEnd + 1, close - nameEnd - 1))) { best = std::max(best, Specificity(Trim(arg))); }
                 ids += best / 10000, classes += best / 100 % 100, tags += best % 100;
                 i = close == std::string_view::npos ? sel.size() : close + 1;
-            } else if (nameEnd < sel.size() && sel[nameEnd] == '(') { // :nth-child(an+b), :is(...): one class
+            } else if (name == "where" && nameEnd < sel.size() && sel[nameEnd] == '(') { // :where(): no specificity
+                const std::size_t close = MatchParenSel(sel, nameEnd);
+                i = close == std::string_view::npos ? sel.size() : close + 1;
+            } else if (nameEnd < sel.size() && sel[nameEnd] == '(') { // :nth-child(an+b): one class
                 const std::size_t close = MatchParenSel(sel, nameEnd);
                 ++classes;
                 i = close == std::string_view::npos ? sel.size() : close + 1;
             } else { ++classes, i = nameEnd; }
         }
-        else if (c == ' ' || c == '>') { start = true, ++i; continue; }
+        else if (c == ' ' || c == '>' || c == '+' || c == '~') { start = true, ++i; continue; }
         else { if (start && c != '*') { ++tags; } i = SkipSelectorAtom(sel, i + 1); }
         start = false;
     }
@@ -1940,14 +1943,46 @@ struct Document::RuleIndex {
     }
 };
 
+bool MatchSelector(const std::vector<Node>& nodes, NodeId id, std::string_view selector); // (below)
+
 namespace {
 
-/// [attr] (attribute present) and [attr=value], against the attributes as written by LoadHtml.
-bool HasAttribute(const Node& n, std::string_view attr, std::string_view value, bool exists) {
-    for (const auto& [name, have] : n.attributes) {
-        if (name != attr) { continue; }
-        if (exists || have == value) { return true; }
+/// [attr], [attr=v], [attr~=v] (a word), [attr|=v] (v or v-...), [attr^=v], [attr$=v], [attr*=v]; "v" i: ASCII case-insensitive.
+bool MatchAttribute(const Node& n, std::string_view expr) {
+    std::size_t eq = expr.find('=');
+    if (eq == std::string_view::npos) {
+        const std::string_view attr = Trim(expr);
+        if (attr == "id") { return !n.id.empty(); }
+        if (attr == "class") { return !n.classes.empty(); }
+        for (const auto& [name, have] : n.attributes) { if (name == attr) { return true; } }
+        return false;
     }
+    char op = '=';
+    std::size_t nameEnd = eq;
+    if (eq > 0 && std::string_view("~|^$*").find(expr[eq - 1]) != std::string_view::npos) { op = expr[eq - 1], nameEnd = eq - 1; }
+    const std::string_view attr = Trim(expr.substr(0, nameEnd));
+    std::string_view v = Trim(expr.substr(eq + 1));
+    bool ci = false;
+    if (v.size() >= 2 && std::string_view("iIsS").find(v.back()) != std::string_view::npos && (v[v.size() - 2] == ' ' || v[v.size() - 2] == '"' || v[v.size() - 2] == '\'')) {
+        ci = v.back() == 'i' || v.back() == 'I'; // (the flag after the value; normalisation may have dropped the space)
+        v = Trim(v.substr(0, v.size() - 1));
+    }
+    if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front()) { v = v.substr(1, v.size() - 2); }
+    auto lower = [&](std::string_view t) { std::string o(t); if (ci) { for (char& ch : o) { ch = char(std::tolower(static_cast<unsigned char>(ch))); } } return o; };
+    const std::string want = lower(v);
+    auto test = [&](std::string_view haveRaw) {
+        const std::string have = lower(haveRaw);
+        switch (op) {
+            case '~': { for (std::string_view w : SplitSpaces(have)) { if (w == want) { return true; } } return false; }
+            case '|': return have == want || (have.size() > want.size() && have.starts_with(want) && have[want.size()] == '-');
+            case '^': return !want.empty() && have.starts_with(want);
+            case '$': return !want.empty() && have.ends_with(want);
+            case '*': return !want.empty() && have.find(want) != std::string::npos;
+            default: return have == want;
+        }
+    };
+    for (const auto& [name, have] : n.attributes) { if (name == attr && test(have)) { return true; } }
+    if (attr == "id" && n.attributes.empty()) { return test(n.id); }
     return false;
 }
 
@@ -1955,24 +1990,34 @@ bool HasAttribute(const Node& n, std::string_view attr, std::string_view value, 
 /// the root is its own first and last child).
 bool MatchChild(const std::vector<Node>& nodes, NodeId self, std::string_view fn, std::string_view arg) {
     const NodeId parent = nodes[self].parent;
-    std::vector<NodeId> siblings;
+    const bool ofType = fn.ends_with("of-type"), fromEnd = fn.starts_with("last") || fn.starts_with("nth-last");
+    std::vector<NodeId> siblings; // element siblings (text and generated boxes excluded), of the same tag for *-of-type
     if (parent == kNoNode) { siblings.push_back(self); }
     else {
-        for (NodeId k : nodes[parent].children) { if (nodes[k].pseudo == 0) { siblings.push_back(k); } }
+        for (NodeId k : nodes[parent].children) {
+            if (nodes[k].pseudo != 0 || nodes[k].tag == "#text" || (ofType && nodes[k].tag != nodes[self].tag)) { continue; }
+            siblings.push_back(k);
+        }
     }
-    if (fn == "first-child") { return !siblings.empty() && siblings.front() == self; }
-    if (fn == "last-child") { return !siblings.empty() && siblings.back() == self; }
-    // nth-child: odd / even / b / an / an+b / an-b / -an+b
+    if (siblings.empty()) { return false; }
+    if (fn == "first-child" || fn == "first-of-type") { return siblings.front() == self; }
+    if (fn == "last-child" || fn == "last-of-type") { return siblings.back() == self; }
+    if (fn == "only-child" || fn == "only-of-type") { return siblings.size() == 1; }
+    // nth-*: odd / even / b / an / an+b / an-b / -an+b
     float a = 0, b = 0;
     arg = Trim(arg);
+    if (const std::size_t of = arg.find(" of "); of != std::string_view::npos) { arg = Trim(arg.substr(0, of)); } // ("of S": not filtered)
     if (arg == "odd") { a = 2, b = 1; }
     else if (arg == "even") { a = 2, b = 0; }
     else if (!arg.empty()) {
-        const std::size_t at = arg.find('n');
+        std::string compact; // (spaces inside an+b are allowed)
+        for (char ch : arg) { if (ch != ' ') { compact += ch; } }
+        const std::string_view t = compact;
+        const std::size_t at = t.find_first_of("nN");
         if (at == std::string_view::npos) {
-            if (!ParseNumber(arg, b)) { return false; }
+            if (!ParseNumber(t, b)) { return false; }
         } else {
-            std::string_view aPart = Trim(arg.substr(0, at)), bPart = Trim(arg.substr(at + 1));
+            std::string_view aPart = t.substr(0, at), bPart = t.substr(at + 1);
             if (aPart.empty() || aPart == "+") { a = 1; }
             else if (aPart == "-") { a = -1; }
             else if (!ParseNumber(aPart, a)) { return false; }
@@ -1983,11 +2028,101 @@ bool MatchChild(const std::vector<Node>& nodes, NodeId self, std::string_view fn
         }
     }
     std::size_t index = 0;
-    for (std::size_t k = 0; k < siblings.size(); ++k) { if (siblings[k] == self) { index = k + 1; break; } }
+    for (std::size_t k = 0; k < siblings.size(); ++k) { if (siblings[k] == self) { index = fromEnd ? siblings.size() - k : k + 1; break; } }
     if (index == 0) { return false; }
     if (a == 0) { return float(index) == b; }
     const float d = (float(index) - b) / a;
     return d >= 0 && std::fabs(d - std::round(d)) < 1e-4f;
+}
+
+bool HasAttr(const Node& n, std::string_view attr) {
+    for (const auto& [name, v] : n.attributes) { if (name == attr) { return true; } }
+    return false;
+}
+
+/// The state pseudo-classes and the structural / logical ones that need more than the node itself.
+bool MatchPseudo(const std::vector<Node>& nodes, NodeId self, std::string_view fn, std::string_view arg, bool& known) {
+    const Node& n = nodes[self];
+    known = true;
+    if (fn == "hover") { return n.hovered; }
+    if (fn == "focus" || fn == "focus-visible") { return n.focused; }
+    if (fn == "active") { return n.pressed; }
+    if (fn == "focus-within") {
+        std::vector<NodeId> stack{self};
+        while (!stack.empty()) {
+            const NodeId k = stack.back();
+            stack.pop_back();
+            if (nodes[k].focused) { return true; }
+            for (NodeId c : nodes[k].children) { stack.push_back(c); }
+        }
+        return false;
+    }
+    if (fn == "not") {
+        for (std::string_view one : SplitCommas(arg)) { if (MatchSelector(nodes, self, Trim(one))) { return false; } }
+        return true;
+    }
+    if (fn == "is" || fn == "where" || fn == "matches" || fn == "-webkit-any") {
+        for (std::string_view one : SplitCommas(arg)) { if (MatchSelector(nodes, self, Trim(one))) { return true; } }
+        return false;
+    }
+    if (fn == "has") { // relative selectors: "> x" a child, "+ x" / "~ x" a later sibling, else a descendant
+        for (std::string_view one : SplitCommas(arg)) {
+            one = Trim(one);
+            const char lead = one.empty() ? 0 : one.front();
+            const std::string_view rest = Trim(lead == '>' || lead == '+' || lead == '~' ? one.substr(1) : one);
+            if (lead == '+' || lead == '~') {
+                if (n.parent == kNoNode) { continue; }
+                const auto& sibs = nodes[n.parent].children;
+                bool after = false;
+                for (NodeId k : sibs) {
+                    if (k == self) { after = true; continue; }
+                    if (!after || nodes[k].tag == "#text" || nodes[k].pseudo != 0) { continue; }
+                    if (MatchSelector(nodes, k, rest)) { return true; }
+                    if (lead == '+') { break; }
+                }
+                continue;
+            }
+            std::vector<NodeId> stack(n.children.begin(), n.children.end());
+            while (!stack.empty()) {
+                const NodeId k = stack.back();
+                stack.pop_back();
+                if (nodes[k].tag == "#text" || nodes[k].pseudo != 0) { continue; }
+                if (MatchSelector(nodes, k, rest)) { return true; }
+                if (lead != '>') { for (NodeId c : nodes[k].children) { stack.push_back(c); } }
+            }
+        }
+        return false;
+    }
+    if (fn.find("child") != std::string_view::npos || fn.find("of-type") != std::string_view::npos) { return MatchChild(nodes, self, fn, arg); }
+    if (fn == "root") { return self == 0 || n.tag == "html"; }
+    if (fn == "empty") {
+        if (!n.text.empty() || n.edit) { return false; }
+        for (NodeId c : n.children) { if (nodes[c].pseudo == 0 && (nodes[c].tag != "#text" || !nodes[c].text.empty())) { return false; } }
+        return true;
+    }
+    if (fn == "checked") { return HasAttr(n, "checked") || HasAttr(n, "selected"); }
+    if (fn == "disabled") { return HasAttr(n, "disabled"); }
+    if (fn == "enabled") { return (n.focusable || n.edit || n.tag == "button" || n.tag == "input" || n.tag == "select" || n.tag == "textarea") && !HasAttr(n, "disabled"); }
+    if (fn == "required") { return HasAttr(n, "required"); }
+    if (fn == "optional") { return (n.edit || n.tag == "select") && !HasAttr(n, "required"); }
+    if (fn == "read-only") { return !n.edit || HasAttr(n, "readonly"); }
+    if (fn == "read-write") { return n.edit && !HasAttr(n, "readonly"); }
+    if (fn == "placeholder-shown") { return n.edit && !n.placeholder.empty() && n.edit->Text().empty(); }
+    if (fn == "link" || fn == "any-link") { return (n.tag == "a" || n.tag == "area") && HasAttr(n, "href"); }
+    if (fn == "visited" || fn == "target" || fn == "indeterminate" || fn == "invalid" || fn == "user-invalid") { return false; }
+    if (fn == "valid") { return n.edit != nullptr; }
+    if (fn == "defined" || fn == "scope") { return true; }
+    if (fn == "lang") {
+        const std::string_view want = Trim(arg);
+        for (NodeId k = self; k != kNoNode; k = nodes[k].parent) {
+            for (const auto& [name, v] : nodes[k].attributes) {
+                if (name == "lang") { return v == want || (v.size() > want.size() && std::string_view(v).starts_with(want) && v[want.size()] == '-'); }
+            }
+        }
+        return false;
+    }
+    known = false;
+    return false;
 }
 
 /// One compound selector ("button.primary:hover", "li:nth-child(2n+1)", "[action=start]:not(.off)") against one node.
@@ -2002,6 +2137,16 @@ bool MatchCompound(const std::vector<Node>& nodes, NodeId self, std::string_view
     while (i < c.size()) {
         const char kind = c[i];
         std::size_t next = c.find_first_of(".#:[", i + 1);
+        if (kind == '[') { // an attribute selector's value may contain . # : ("[href$='.pdf']"): skip to its ']'
+            char quote = 0;
+            std::size_t close = i + 1;
+            for (; close < c.size(); ++close) {
+                if (quote) { if (c[close] == quote) { quote = 0; } }
+                else if (c[close] == '"' || c[close] == '\'') { quote = c[close]; }
+                else if (c[close] == ']') { break; }
+            }
+            next = close < c.size() ? close + 1 : c.size();
+        }
         if (kind == ':') { // a functional pseudo-class's argument may contain . # [ (":not(.off)"): skip to its ')'
             const std::size_t paren = c.find('(', i);
             if (paren != std::string_view::npos && (next == std::string_view::npos || paren < next)) {
@@ -2019,23 +2164,15 @@ bool MatchCompound(const std::vector<Node>& nodes, NodeId self, std::string_view
             if (n.id != name) { return false; }
         } else if (kind == '[') {
             if (!name.empty() && name.back() == ']') { name.remove_suffix(1); }
-            const std::size_t eq = name.find('=');
-            if (!HasAttribute(n, Trim(name.substr(0, eq == std::string_view::npos ? name.size() : eq)),
-                              eq == std::string_view::npos ? std::string_view{} : Trim(name.substr(eq + 1)), eq == std::string_view::npos)) { return false; }
+            if (!MatchAttribute(n, name)) { return false; }
         } else if (kind == ':') { // a pseudo-class (or pseudo-element: never matches here, ComputeStyles handles those)
             const std::size_t paren = name.find('(');
             const std::string_view fn = Trim(paren == std::string_view::npos ? name : name.substr(0, paren));
             const std::string_view arg = paren == std::string_view::npos ? std::string_view{}
                                         : name.substr(paren + 1, name.size() - paren - (name.back() == ')' ? 2u : 1u));
-            if (fn == "hover" ? !n.hovered : fn == "focus" ? !n.focused : fn == "active" ? !n.pressed : false) { return false; }
-            if (fn != "hover" && fn != "focus" && fn != "active") {
-                if (fn == "not") {
-                    for (std::string_view one : SplitCommas(arg)) { if (MatchCompound(nodes, self, Trim(one))) { return false; } }
-                } else if (fn == "first-child" || fn == "last-child" || fn == "nth-child") {
-                    if (!MatchChild(nodes, self, fn, arg)) { return false; }
-                } else if (fn == "before" || fn == "after") { return false; }
-                else { return false; } // an unknown pseudo-class never matches (the rule stays, like a browser's)
-            }
+            if (name.starts_with(":")) { return false; } // (a pseudo-element: ComputeStyles handles ::before / ::after)
+            bool known = false;
+            if (!MatchPseudo(nodes, self, fn, arg, known)) { return false; } // (an unknown pseudo-class never matches, like a browser's)
         }
         i = next;
     }
@@ -2055,7 +2192,9 @@ std::size_t LastCombinator(std::string_view sel) {
     return std::string_view::npos;
 }
 
-bool Document::Matches(NodeId id, std::string_view selector) const {
+bool Document::Matches(NodeId id, std::string_view selector) const { return MatchSelector(m_nodes, id, selector); }
+
+bool MatchSelector(const std::vector<Node>& m_nodes, NodeId id, std::string_view selector) {
     if (m_nodes[id].tag == "#text") { return false; } // (text nodes: no rules, they inherit)
     // Split at combinators from the right: the last compound must match the node, earlier ones ancestors
     // (' ' any ancestor, '>' the parent) or earlier siblings ('+' the previous element, '~' any earlier one).
@@ -2073,14 +2212,14 @@ bool Document::Matches(NodeId id, std::string_view selector) const {
         for (auto it = self; it != sibs.begin();) {
             const NodeId s = *--it;
             if (m_nodes[s].tag == "#text" || m_nodes[s].pseudo != 0) { continue; }
-            if (Matches(s, before)) { return true; }
+            if (MatchSelector(m_nodes, s, before)) { return true; }
             if (combinator == '+') { return false; }
         }
         return false;
     }
     NodeId p = m_nodes[id].parent;
     while (p != kNoNode) {
-        if (Matches(p, before)) { return true; }
+        if (MatchSelector(m_nodes, p, before)) { return true; }
         if (combinator == '>') { return false; }
         p = m_nodes[p].parent;
     }
