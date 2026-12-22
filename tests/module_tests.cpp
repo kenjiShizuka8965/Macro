@@ -1282,6 +1282,27 @@ p { margin: 0; width: 400px } #p2 { width: 100px }
         CHECK(near(fb("c").min.x, 860) && near(fb("r").min.x, 1820));               // margin: 0 auto centres; margin-left: auto pushes right
         CHECK(near(fb("root2").max.y - fb("root2").min.y, 71));                    // a flow-root contains its floats
     }
+    { // justify, inline-block baseline = its last line, overflow-wrap inside a word, flex auto margins
+        Document j;
+        CHECK(LoadHtml(j, R"(<!DOCTYPE html><style>root { font-size: 20px } body { margin: 0 } p { margin: 0 }</style><body>
+<p id="j" style="width: 100px; text-align: justify">aa bb cc dd ee ff</p>
+<p id="ibp">x<span id="ib" style="display: inline-block">one<br>two</span>y</p>
+<p id="w" style="width: 50px; overflow-wrap: anywhere">aaaaaaaaaa</p>
+<div style="display: flex; width: 300px; height: 20px"><div id="push" style="margin-left: auto; width: 50px"></div></div>
+<div style="display: flex; width: 300px; height: 100px"><div id="mid" style="margin: auto; width: 50px; height: 10px"></div></div></body>)").ok);
+        j.Layout({1920, 1080});
+        const Node& jt = j[j[j.FindById("j")].children[0]];
+        CHECK(jt.fragments.size() >= 4 && jt.fragments[0].text == "aa" && near(jt.fragments[1].rect.min.x, 39) && near(jt.fragments[2].rect.min.x, 78)); // 12 px spread over 2 spaces
+        CHECK(jt.fragments.back().text == "dd ee ff" || jt.fragments.back().text == "ff");                                  // (the last line is not stretched)
+        const Node& ibp = j[j.FindById("ibp")];
+        const Rect ib = j[j.FindById("ib")].box;
+        CHECK(near(ib.max.y - ib.min.y, 48) && near(j[ibp.children[0]].fragments[0].rect.min.y + 16, ib.min.y + 42)); // x's baseline = the block's second line
+        const Node& wt = j[j[j.FindById("w")].children[0]];
+        CHECK(wt.fragments.size() == 3 && wt.fragments[0].text == "aaaa" && wt.fragments[2].text == "aa");
+        CHECK(near(j[j.FindById("push")].box.min.x, 250));                                                                  // margin-left: auto pushes right in a flex row
+        const Rect mid = j[j.FindById("mid")].box;
+        CHECK(near(mid.min.x, mid.min.x) && near(mid.max.x - mid.min.x, 50) && near(mid.min.y - j[j[j.FindById("mid")].parent].box.min.y, 45)); // margin: auto centres both ways
+    }
     { // the HTML tree builder's recovery (standards mode): implied end tags, stray end tags, RCDATA, '>' in attribute values
         Document h;
         const MarkupResult hr = LoadHtml(h, R"(<!DOCTYPE html><body><p id=a>one<p id=b>two<div id=d>x</div><ul><li id=l1>a<li id=l2>b</ul>

@@ -277,6 +277,7 @@ struct Style {
     std::uint8_t floatSide = 0;  ///< (standards mode) float: 1 left, 2 right
     std::uint8_t clearSide = 0;  ///< clear: bit 1 left, bit 2 right
     std::uint8_t marginAuto = 0; ///< margin: auto per side - bit 1 top, 2 right, 4 bottom, 8 left (block centring, flex free space)
+    bool textJustify = false;    ///< text-align: justify (normal flow: lines but the last stretch at their spaces; textAlign stays Start)
 };
 
 struct Node {
@@ -323,6 +324,7 @@ struct Node {
     /// each line (text empty), after Layout. Text nodes have tag "#text".
     struct Fragment { std::string text; Rect rect; };
     std::vector<Fragment> fragments;
+    float flowBaseline = -1; ///< normal flow: the last line's baseline below the border-box top (inline-block alignment), -1 = none
     /// <input> / <textarea>: the editable text (caret, selection, undo) - the value is edit->Text(). Shared so
     /// Node stays copyable; each field owns its own.
     std::shared_ptr<TextEdit> edit;

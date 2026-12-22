@@ -959,7 +959,7 @@ const CssProperty kProperties[] = {
     P("position", false, d.position = s.position),
     P("right", false, d.right = s.right),
     P("row-gap", false, d.rowGap = s.rowGap),
-    P("text-align", true, d.textAlign = s.textAlign),
+    P("text-align", true, d.textAlign = s.textAlign, d.textJustify = s.textJustify),
     P("text-decoration", false, d.decoration = s.decoration, d.decorationColor = s.decorationColor),
     P("text-decoration-color", false, d.decorationColor = s.decorationColor),
     P("text-decoration-line", false, d.decoration = s.decoration),
@@ -1411,7 +1411,10 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
             if (px > 0 && std::isfinite(px)) { st.fontSize = px; }
         }
     }
-    else if (property == "text-align") { st.textAlign = value == "center" ? TextAlign::Center : (value == "right" || value == "end") ? TextAlign::End : TextAlign::Start; }
+    else if (property == "text-align") {
+        st.textAlign = value == "center" ? TextAlign::Center : (value == "right" || value == "end") ? TextAlign::End : TextAlign::Start;
+        st.textJustify = value == "justify";
+    }
     else if (property == "content") { // ::before / ::after text; ComputeStyles moves it onto the generated box
         if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front()) { st.content = std::string(value.substr(1, value.size() - 2)); }
         else if (value == "none" || value == "normal") { st.content.clear(); }
@@ -2515,7 +2518,7 @@ std::pair<float, float> Document::FloatBand(float top, float bottom, float x0, f
 
 Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& contentHeight, const TextMeasure& measure, bool sizeSelf, bool newContext) {
     Node& n0 = m_nodes[id];
-    n0.lines.clear(), n0.fragments.clear();
+    n0.lines.clear(), n0.fragments.clear(), n0.flowBaseline = -1;
     const Style st = n0.style;
     // A new block formatting context (the root, flow-root, inline-block, overflow other than visible, a float, a flex /
     // grid item, anything measured on its own) keeps its floats inside and grows to contain them.
@@ -2547,7 +2550,8 @@ Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& content
     for (NodeId c : children) {
         if (!InFlow(c)) { continue; }
         if (!BlockLevel(c)) { run.push_back(c); continue; }
-        flushRun();
+        const bool inRun = m_nodes[c].style.floatSide != 0 && std::any_of(run.begin(), run.end(), [&](NodeId k) { return !BlankText(m_nodes[k]); });
+        if (!inRun) { flushRun(); } // (a float among the text: placed at the line it is on - the text around it keeps flowing)
         const Style cs = m_nodes[c].style;
         const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
         if (cs.floatSide != 0) { // a float: shrink-to-fit, at the current line, as far left / right as the other floats allow
@@ -2624,6 +2628,7 @@ Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& content
             strut = {};
             strut.Add(cs.margin.bottom);
         }
+        if (m_nodes[c].flowBaseline >= 0) { m_nodes[id].flowBaseline = m_nodes[c].box.min.y + m_nodes[c].flowBaseline - m_nodes[id].box.min.y; }
         y = m_nodes[c].box.max.y;
         first = false;
     }
@@ -2741,6 +2746,24 @@ float Document::LayoutInline(NodeId container, const std::vector<NodeId>& run, f
             const InlineItem& it = items[i];
             if (it.kind == InlineItem::Kind::Break) { return i + 1; }
             const bool solid = it.kind == InlineItem::Kind::Word || it.kind == InlineItem::Kind::Atomic;
+            if (it.kind == InlineItem::Kind::Word && it.wrap && used + it.width > avail + 0.01f && m_nodes[it.node].style.breakWords && it.text.size() > 1) {
+                // overflow-wrap: anywhere / break-word: a word wider than the space left splits where it stops fitting
+                const Style& ws = m_nodes[it.node].style;
+                std::size_t cut = 0, c = 0;
+                while (c < it.text.size()) {
+                    const std::size_t nextC = NextCodepoint(it.text, c);
+                    if (used + TextWidth(ws, std::string_view(it.text).substr(0, nextC), measure) > avail + 0.01f) { break; }
+                    cut = nextC, c = nextC;
+                }
+                if (cut == 0 && !hasContent) { cut = NextCodepoint(it.text, 0); } // (at least one character per line)
+                if (cut > 0 && cut < it.text.size()) {
+                    InlineItem rest = it;
+                    rest.text = it.text.substr(cut), rest.width = TextWidth(ws, rest.text, measure);
+                    items[i].text = it.text.substr(0, cut), items[i].width = TextWidth(ws, items[i].text, measure);
+                    items.insert(items.begin() + std::ptrdiff_t(i) + 1, rest);
+                    return i + 1;
+                }
+            }
             if (solid && hasContent && it.wrap && used + it.width > avail + 0.01f) {
                 std::size_t cut = i; // (open boxes just before the word move with it)
                 while (cut > begin && items[cut - 1].kind == InlineItem::Kind::Open) { --cut; }
@@ -2810,7 +2833,9 @@ float Document::LayoutInline(NodeId container, const std::vector<NodeId>& run, f
                 const Style& s = node.style;
                 const float h = node.box.max.y - node.box.min.y + s.margin.Vertical();
                 if (s.verticalAlign == VerticalAlign::Top || s.verticalAlign == VerticalAlign::Bottom) { below = std::max(below, h - above); continue; }
-                const float up = s.verticalAlign == VerticalAlign::Middle ? h * 0.5f + cst.fontSize * 0.25f : h;
+                // baseline: an inline-block's last line box (overflow visible), else the bottom margin edge
+                const bool lineBaseline = node.flowBaseline >= 0 && s.overflow == Overflow::Visible && s.verticalAlign == VerticalAlign::Baseline;
+                const float up = s.verticalAlign == VerticalAlign::Middle ? h * 0.5f + cst.fontSize * 0.25f : lineBaseline ? s.margin.top + node.flowBaseline : h;
                 above = std::max(above, up - shift), below = std::max(below, h - up + shift);
             } else {
                 const Style& s = node.style;
@@ -2819,6 +2844,14 @@ float Document::LayoutInline(NodeId container, const std::vector<NodeId>& run, f
             }
         }
         const float baseline = lineTop + above, lineHeight = above + below;
+        m_nodes[container].flowBaseline = baseline - m_nodes[container].box.min.y; // (the last line's wins)
+        // text-align: justify - every line but the last (and those ended by <br>) stretches at its spaces
+        float perSpace = 0;
+        if (cst.textJustify && le < items.size() && !(le > lb && items[le - 1].kind == InlineItem::Kind::Break)) {
+            int spaces = 0;
+            for (std::size_t i = lb; i < le; ++i) { spaces += !skip[i] && items[i].kind == InlineItem::Kind::Space; }
+            if (spaces > 0 && lineW > lineWidth) { perSpace = (lineW - lineWidth) / float(spaces), lineWidth = lineW; }
+        }
         TextAlign align = cst.textAlign;
         if (cst.rtl) { align = align == TextAlign::Start ? TextAlign::End : align == TextAlign::End ? TextAlign::Start : align; }
         float pen = lineX + (align == TextAlign::Center ? (lineW - lineWidth) * 0.5f : align == TextAlign::End ? lineW - lineWidth : 0.0f);
@@ -2851,7 +2884,8 @@ float Document::LayoutInline(NodeId container, const std::vector<NodeId>& run, f
             if (it.kind == InlineItem::Kind::Atomic) {
                 const Style& s = node.style;
                 const float w = node.box.max.x - node.box.min.x, h = node.box.max.y - node.box.min.y;
-                float boxTop = baseline + shift - h - s.margin.bottom; // (baseline: the bottom margin edge)
+                const bool lineBaseline = node.flowBaseline >= 0 && s.overflow == Overflow::Visible && s.verticalAlign == VerticalAlign::Baseline;
+                float boxTop = lineBaseline ? baseline + shift - node.flowBaseline : baseline + shift - h - s.margin.bottom; // (baseline: its last line, or the bottom margin edge)
                 if (s.verticalAlign == VerticalAlign::Top) { boxTop = lineTop + s.margin.top; }
                 else if (s.verticalAlign == VerticalAlign::Bottom) { boxTop = lineTop + lineHeight - s.margin.bottom - h; }
                 else if (s.verticalAlign == VerticalAlign::Middle) { boxTop = baseline - cst.fontSize * 0.25f - (h + s.margin.Vertical()) * 0.5f + s.margin.top; }
@@ -2863,6 +2897,7 @@ float Document::LayoutInline(NodeId container, const std::vector<NodeId>& run, f
             // text: join with the previous fragment of the same node on this line
             const Style& s = node.style;
             const float top = baseline + shift - s.fontSize * kAscent;
+            if (perSpace > 0 && it.kind == InlineItem::Kind::Space) { pen += it.width + perSpace; continue; } // (justified: words drawn apart)
             if (!node.fragments.empty() && std::fabs(node.fragments.back().rect.min.y - top) < 0.01f && std::fabs(node.fragments.back().rect.max.x - pen) < 0.01f) {
                 node.fragments.back().text += it.text, node.fragments.back().rect.max.x += it.width;
             } else {
@@ -3047,7 +3082,8 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
             Item& it = items[k];
             const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
             const Length& crossLen = row ? cs.height : cs.width;
-            const Align align = cs.alignSelf == Align::Auto ? (st.alignItems == Align::Auto ? Align::Stretch : st.alignItems) : cs.alignSelf;
+            Align align = cs.alignSelf == Align::Auto ? (st.alignItems == Align::Auto ? Align::Stretch : st.alignItems) : cs.alignSelf;
+            if (cs.marginAuto & (row ? 5 : 10)) { align = Align::Center; } // (a cross-axis auto margin: no stretching)
             const float avail = std::max(0.0f, crossSize - it.marginCross0 - it.marginCross1);
             if (!crossLen.IsAuto()) { it.cross = crossLen.Resolve(crossSize, avail, env); }
             else if (cs.aspectRatio > 0 && row) { it.cross = it.size / cs.aspectRatio; } // (a column item's width is known first)
@@ -3064,7 +3100,12 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
         const float leftover = mainSize - total;
         float pos = 0, between = mainGap;
         const float count = float(kids.size());
-        switch (justify) {
+        // auto margins on the main axis take the free space first (CSS Flexbox 8.1); then justify-content has none left
+        const std::uint8_t startBit = row ? 8 : 1, endBit = row ? 2 : 4;
+        int autos = 0;
+        for (NodeId k : kids) { const std::uint8_t a = m_nodes[k].style.marginAuto; autos += (a & startBit) ? 1 : 0, autos += (a & endBit) ? 1 : 0; }
+        const float perAuto = autos > 0 && leftover > 0 ? leftover / float(autos) : 0.0f;
+        if (perAuto > 0) {} else switch (justify) {
             case Justify::Start: break;
             case Justify::Center: pos = leftover * 0.5f; break;
             case Justify::End: pos = leftover; break;
@@ -3076,15 +3117,18 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
         for (std::size_t k = 0; k < kids.size(); ++k) {
             Node& c = m_nodes[kids[k]];
             const Item& it = items[k];
-            const Align align = c.style.alignSelf == Align::Auto ? (st.alignItems == Align::Auto ? Align::Stretch : st.alignItems) : c.style.alignSelf;
+            Align align = c.style.alignSelf == Align::Auto ? (st.alignItems == Align::Auto ? Align::Stretch : st.alignItems) : c.style.alignSelf;
+            const std::uint8_t crossStart = row ? 1 : 8, crossEnd = row ? 4 : 2, ma = c.style.marginAuto;
+            if ((ma & crossStart) && (ma & crossEnd)) { align = Align::Center; } else if (ma & crossStart) { align = Align::End; } else if (ma & crossEnd) { align = Align::Start; } // (auto margins win over align-self)
             const float avail = std::max(0.0f, crossSize - it.marginCross0 - it.marginCross1);
             float crossPos = it.marginCross0;
             if (align == Align::Center) { crossPos += (avail - it.cross) * 0.5f; }
             else if (align == Align::End) { crossPos += avail - it.cross; }
+            if (ma & startBit) { pos += perAuto; }
             const float mainPos = pos + it.marginMain0;
             if (row) { c.box = Rect::FromPosSize({origin.x + mainPos, origin.y + crossPos}, {it.size, it.cross}); }
             else { c.box = Rect::FromPosSize({origin.x + crossPos, origin.y + mainPos}, {it.cross, it.size}); }
-            pos += it.size + it.marginMain + between;
+            pos += it.size + it.marginMain + between + ((ma & endBit) ? perAuto : 0.0f);
             LayoutNode(kids[k], measure);
         }
     };
