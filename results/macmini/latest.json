@@ -1,7 +1,7 @@
 {
- "changed": 2,
- "commit": "3fe41e7ec64be18a0804b65a44578f6eaf3393966e0429496ca009e598cc2546",
- "finished": "2026-12-22T03:19:22+00:00",
+ "changed": 1,
+ "commit": "320b53d340d295b0d0eaee19217b63546b66862121951eb215237f7c10ed1685",
+ "finished": "2026-12-22T03:29:31+00:00",
  "host": {
   "cpu": "Apple M1",
   "cpu_flags": [
@@ -26,6 +26,6 @@
  "ok": true,
  "schema": 1,
  "skipped": "docs only",
- "started": "2026-12-22T03:19:21+00:00",
- "subject": "Notes"
+ "started": "2026-12-22T03:29:31+00:00",
+ "subject": "Notes: TODO now holds the HTML/CSS plan and every back-burner item (matrix, CPU/SIMD, dtypes, parity, voice, P2P, Steam, mods, controllers)"
 }
