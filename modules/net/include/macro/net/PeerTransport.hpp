@@ -46,6 +46,9 @@ public:
     std::uint16_t LocalPort() const;
     /// Sends what is queued now (Poll does it too).
     void Flush();
+    /// Hole punching: one tiny datagram to an address we expect a connection from, so our NAT lets its Hello in
+    /// (the other side's handshake does the rest). Ignored by whoever receives it.
+    void Punch(const std::string& address);
     /// Fuzzing: decrypted frames from a connected peer, straight into the frame parser (a hostile but authenticated peer).
     void FuzzFrames(std::span<const std::byte> plain);
 

@@ -920,3 +920,18 @@
   runner (FULL_HOURS; also first run, --full, --once, --jobs); compile timing only in full runs. Replaces HEAVY_JOBS.
 - 17:30: full CI run now every 25 commits of main history (FULL_EVERY, git rev-list --count; same count on every
   runner, so full runs line up across machines) instead of every 24 h.
+
+## 2026-12-22 18:10
+- SimulatedNetwork: per-node links (lat/lon great-circle distance, last mile, jitter, loss, up/down bandwidth + queue,
+  NAT open/cone/symmetric with filtering), per-pair route detours, O(1) ports, heap inboxes; downlink applied in
+  arrival order (send-order modelling dropped near senders' packets behind far ones - found via hostile profile).
+- MeshNode (modules/net Mesh.hpp/.cpp): links by interest, lower id dials / higher punches (PeerTransport::Punch),
+  adverts of relayable links filtered by the neighbour's interest, one-hop relay choice with hysteresis + load
+  penalty, forwarding only from the source (no loops). Test: two symmetric NATs talk via an open node.
+- apps/tools/net_sim: 4 profiles x 10 sizes x 3 modes (p2p / p2p-direct / server), sharding, JSON + traces.
+  Findings (64 players): global p2p 98.4% delivered with relays vs 60% direct-only, server 99.5%; p2p fan-out
+  saturates thin uplinks (~1 Mbit/s per player at 44 peers x 20 Hz); hostile: ~35% of pairs unreachable without a
+  relay server (TURN-like fallback needed); relay load concentrates on open-NAT nodes (one at 3.6 Mbit/s).
+- Congestion control: loss backs off (x0.7) only with a queue in the RTT (srtt > minRtt + max(10, minRtt/2)) or
+  >10% loss in a round; no growth while queueing; persistent "queue" = route change -> re-baseline. Lossy test
+  link 1.2 -> 4.7 Mbit/s; global server delivery 95.4% -> 98.7% (before the downlink fix).

@@ -1,5 +1,6 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
 #include "macro/net/PeerTransport.hpp"
+#include "macro/net/Mesh.hpp"
 #include "macro/net/Replication.hpp"
 #include "macro/net/Session.hpp"
 #include "macro/net/NetModule.hpp"
@@ -3443,6 +3444,51 @@ void BenchPeerTransport() {
 #endif
 }
 
+/// MeshNode over the simulated network: two players behind symmetric NATs cannot link directly; their traffic goes
+/// through a third (open NAT) that both are linked to.
+void TestMesh() {
+#if !defined(__wasi__)
+    using namespace macro::net;
+    SimulatedNetwork net(7);
+    TransportDesc desc;
+    desc.channels = {{Delivery::Reliable}, {Delivery::Unreliable}};
+    std::vector<std::unique_ptr<PeerTransport>> t;
+    std::vector<std::unique_ptr<MeshNode>> m;
+    std::vector<MeshEntry> dir;
+    const SimulatedNetwork::NodeLink::Nat nat[3] = {SimulatedNetwork::NodeLink::Nat::Symmetric, SimulatedNetwork::NodeLink::Nat::Symmetric, SimulatedNetwork::NodeLink::Nat::Open};
+    for (int i = 0; i < 3; ++i) {
+        t.push_back(std::make_unique<PeerTransport>(net.CreateSocket()));
+        t.back()->Listen(0, desc);
+        SimulatedNetwork::NodeLink link;
+        link.accessMs = 10, link.nat = nat[i], link.latDeg = float(i);
+        net.SetLink(t.back()->LocalPort(), link);
+        dir.push_back({MeshNodeId(i), "127.0.0.1:" + std::to_string(t.back()->LocalPort())});
+    }
+    for (int i = 0; i < 3; ++i) {
+        MeshOptions o;
+        PeerTransport* tp = t[std::size_t(i)].get();
+        o.punch = [tp](const std::string& a) { tp->Punch(a); };
+        m.push_back(std::make_unique<MeshNode>(*t[std::size_t(i)], MeshNodeId(i), o));
+        m.back()->SetDirectory(dir);
+        m.back()->SetInterest({0, 1, 2});
+    }
+    const std::byte hi[3] = {std::byte('h'), std::byte('i'), std::byte('!')};
+    int got = 0, via = -1;
+    for (double now = 0; now < 8000; now += 5) {
+        net.Advance(5);
+        for (auto& n : m) { n->Update(now); }
+        if (now > 4000) { m[0]->Send(1, hi, false); }
+        for (MeshMessage& msg : m[1]->Received()) { if (msg.from == 0 && msg.bytes.size() == 3) { ++got, via = msg.via; } }
+        m[1]->Received().clear();
+        for (auto& x : t) { x->Flush(); }
+    }
+    const MeshRoute r = m[0]->Route(1);
+    std::printf("mesh: 0-1 linked %d, route %d via %d (rtt %.1f ms), delivered %d via %d\n", int(m[0]->Linked(1)), int(r.kind), int(r.via), r.rttMs, got, via);
+    CHECK(!m[0]->Linked(1) && r.kind == MeshRoute::Kind::Relay && r.via == 2);
+    CHECK(got > 500 && via == 2);
+#endif
+}
+
 /// NetSession client-server over the loopback network: join (Hello / Welcome / roster), inputs up (only your own
 /// player's), snapshots down into the client's mirror world.
 void TestNetSession() {
@@ -3565,12 +3611,14 @@ int main() {
         return 0;
     }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer") { TestPeerTransport(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "reftests") { TestUiReftests(); return g_failures == 0 ? 0 : 1; }
     g_failures += RunInterfaceTests();
     TestNetReplication();
     TestNetSession();
     TestPeerTransport();
+    TestMesh();
     TestNetModule();
     TestRollbackSession();
     TestSpz();

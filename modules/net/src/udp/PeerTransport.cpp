@@ -42,7 +42,7 @@ void SecureRandom(void* out, std::size_t n) {
 #endif
 }
 
-enum : std::uint8_t { kHello = 1, kChallenge = 2, kWelcome = 3, kRefused = 4, kData = 0x10 };
+enum : std::uint8_t { kHello = 1, kChallenge = 2, kWelcome = 3, kRefused = 4, kPunch = 5, kData = 0x10 };
 enum : std::uint8_t { kFrameAck = 1, kFrameMessage = 2, kFramePing = 3, kFrameClose = 4 };
 enum : std::uint8_t { kFlagReliable = 1, kFlagSequenced = 2, kFlagFragment = 4 };
 constexpr std::uint8_t kMagic[4] = {'M', 'C', 'R', '1'};
@@ -131,6 +131,11 @@ struct PeerTransport::Connection {
     double srtt = 0, rttvar = 0, lastRecv = 0, lastSend = 0, ptoAt = 0;
     int ptoCount = 0;
     double cwnd = 0, ssthresh = 1e18, bytesInFlight = 0;
+    // congestion signals (real-time traffic: random loss on 4G / satellite / Wi-Fi is not congestion; a queue is)
+    double minRtt = 0, minRttAt = 0;     ///< lowest round trip over the last 10 s: the path without queues
+    double queueingSince = -1;           ///< a "queue" that never drains is a longer route: re-baseline
+    std::uint32_t roundSent = 0, roundLost = 0; ///< packets since the last congestion decision
+    bool Queueing() const { return minRtt > 0 && srtt > minRtt + std::max(10.0, minRtt * 0.5); }
     double lossEwma = 0;
     std::uint64_t bytesSent = 0, bytesReceived = 0;
     std::string closeReason;
@@ -277,6 +282,14 @@ bool PeerTransport::Send(PeerId peer, std::uint8_t channel, std::span<const std:
     return true;
 }
 
+void PeerTransport::Punch(const std::string& address) {
+    if (!EnsureSocket(0)) { return; }
+    NetAddress addr;
+    if (!NetAddress::Parse(address.substr(0, address.find('#')), addr) || addr.port == 0) { return; }
+    const std::byte punch[1] = {std::byte(kPunch)};
+    m_socket->SendTo(addr, punch);
+}
+
 void PeerTransport::Broadcast(std::uint8_t channel, std::span<const std::byte> bytes) {
     for (auto& [id, c] : m_byPeer) { if (c->state == Connection::State::Connected) { Send(PeerId{id}, channel, bytes); } }
 }
@@ -386,7 +399,7 @@ void PeerTransport::SendPackets(Connection& c, double now) {
         c.lastSend = now, c.bytesSent += m_packet.size();
         if (sp.elicits) {
             sp.bytes = std::uint32_t(m_packet.size());
-            c.bytesInFlight += sp.bytes;
+            c.bytesInFlight += sp.bytes, ++c.roundSent;
             if (c.inFlight.empty()) { c.ptoAt = now + c.Pto(); }
             c.inFlight.push_back(std::move(sp));
         }
@@ -610,8 +623,8 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
                     mit->second.fragAcked[fr.fragment] = 1;
                     if (++mit->second.acked == mit->second.fragments) { ch.reliable.erase(mit); }
                 }
-                // congestion: grow (slow start below ssthresh, else ~one packet per window)
-                if (pit->pn > c.recoveryPn) { c.cwnd += c.cwnd < c.ssthresh ? pit->bytes : double(m_options.mtu) * pit->bytes / c.cwnd; }
+                // congestion: grow (slow start below ssthresh, else ~one packet per window) - not while a queue builds
+                if (pit->pn > c.recoveryPn && !c.Queueing()) { c.cwnd += c.cwnd < c.ssthresh ? pit->bytes : double(m_options.mtu) * pit->bytes / c.cwnd; }
                 c.lossEwma *= 0.95; // (per packet: an ack pulls the loss estimate down, a loss pushes it up)
                 pit = c.inFlight.erase(pit);
             }
@@ -619,6 +632,10 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
                 const double sample = std::max(0.05, now - sentAt - std::min(delay, 50.0));
                 if (c.srtt == 0) { c.srtt = sample, c.rttvar = sample / 2; }
                 else { c.rttvar = 0.75 * c.rttvar + 0.25 * std::fabs(c.srtt - sample), c.srtt = 0.875 * c.srtt + 0.125 * sample; }
+                if (c.minRtt == 0 || sample < c.minRtt || now - c.minRttAt > 10000) { c.minRtt = sample, c.minRttAt = now; }
+                if (!c.Queueing()) { c.queueingSince = -1; }
+                else if (c.queueingSince < 0) { c.queueingSince = now; }
+                else if (now - c.queueingSince > std::max(2000.0, 8 * c.srtt)) { c.minRtt = sample, c.minRttAt = now, c.queueingSince = -1; } // (the route changed)
             }
             c.largestAcked = std::max(c.largestAcked, largest);
             c.ptoCount = 0;
@@ -633,14 +650,20 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
                     c.bytesInFlight -= pit->bytes;
                     for (const auto& fr : pit->reliable) { c.channels[fr.channel].pending.push_front({fr.seq, fr.fragment}); }
                     if (pit->pn > c.recoveryPn) { lost = true; }
+                    ++c.roundLost;
                     pit = c.inFlight.erase(pit);
                     c.lossEwma = c.lossEwma * 0.95 + 0.05;
                 } else {
                     ++pit;
                 }
             }
-            if (lost) { // halve, once per round trip
-                c.ssthresh = std::max(c.cwnd / 2, double(m_options.mtu) * 2), c.cwnd = c.ssthresh, c.recoveryPn = c.nextPn;
+            // losses, once per round trip: back off (x0.7) only when they look like congestion - a queue building in
+            // the round trip, or more than 10% of the round lost. Scattered random loss (radio, satellite) is ignored:
+            // loss-based halving would throttle a 4G player's game state far below what the link carries.
+            if (lost) {
+                const double rate = double(c.roundLost) / double(std::max<std::uint32_t>(1, c.roundSent));
+                if (c.Queueing() || rate > 0.1) { c.ssthresh = std::max(c.cwnd * 0.7, double(m_options.mtu) * 2), c.cwnd = c.ssthresh; }
+                c.recoveryPn = c.nextPn, c.roundSent = 0, c.roundLost = 0;
             }
             c.bytesInFlight = std::max(0.0, c.bytesInFlight);
         } else if (f == kFrameMessage && at + 8 <= plain.size()) {

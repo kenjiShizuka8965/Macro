@@ -9,6 +9,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "macro/core/NonCopyable.hpp"
 
@@ -78,7 +80,32 @@ public:
         double loss = 0;         ///< 0..1
         double duplicate = 0;    ///< 0..1: delivered twice
         std::size_t mtu = 1400;  ///< larger datagrams are dropped (like a real path)
+        double detour = 0;       ///< per host pair, routes up to (1 + detour) x longer (a few pairs badly: why relays help)
     } conditions;
+    /// One simulated host's connection to the internet (by port: every simulated host is "127.0.0.1:<port>").
+    /// Path latency a->b = a.accessMs + b.accessMs + distance(a, b) * msPerKm (+ jitter); loss combines both ends.
+    struct NodeLink {
+        enum class Nat : std::uint8_t {
+            Open,     ///< public address / IPv6 / UPnP: anyone can reach it
+            Cone,     ///< accepts a sender it has sent to (hole punching works with Open and Cone)
+            Symmetric ///< a new mapping per destination: only Open peers reach it directly (CGNAT, mobile)
+        };
+        float latDeg = 0, lonDeg = 0; ///< where it is (great-circle distance adds latency)
+        float accessMs = 0;         ///< one way, the last mile
+        float jitterMs = 0;
+        float loss = 0;             ///< 0..1
+        float upKbps = 0, downKbps = 0; ///< 0: unlimited
+        float queueMs = 250;        ///< packets that would wait longer in a full link buffer are dropped
+        Nat nat = Nat::Open;
+    };
+    struct NodeStats { std::uint64_t sentBytes = 0, receivedBytes = 0, queueDrops = 0, natDrops = 0, lossDrops = 0; };
+    double msPerKm = 0.0075;        ///< one way: ~133 km per ms (light in fibre ~200 km/ms; routes are not straight). London-New York ~42 ms
+    void SetLink(std::uint16_t port, const NodeLink& link);
+    const NodeStats& Stats(std::uint16_t port) { return m_stats[port]; }
+    /// Could a and b exchange datagrams directly at all (NAT types)? (What hole punching can achieve.)
+    static bool DirectPossible(NodeLink::Nat a, NodeLink::Nat b);
+    static double DistanceKm(const NodeLink& a, const NodeLink& b); ///< great circle
+
     explicit SimulatedNetwork(std::uint64_t seed = 1);
     ~SimulatedNetwork();
     std::unique_ptr<IDatagramSocket> CreateSocket();
@@ -89,11 +116,15 @@ public:
 
 private:
     friend class SimSocket;
-    struct Packet { double at; std::uint64_t order; NetAddress from; std::vector<std::byte> bytes; };
+    struct Packet { double at; std::uint64_t order; NetAddress from; std::vector<std::byte> bytes; bool downlinked = false; };
     struct Port;
+    struct LinkState { NodeLink link; bool set = false; double upFreeAt = 0, downFreeAt = 0; std::unordered_set<std::uint16_t> sentTo; };
     double m_now = 0;
     std::uint64_t m_random, m_order = 0, m_delivered = 0, m_dropped = 0;
-    std::vector<Port*> m_ports;
+    std::unordered_map<std::uint16_t, Port*> m_ports;
+    std::uint16_t m_nextPort = 40000;
+    std::unordered_map<std::uint16_t, LinkState> m_links;
+    std::unordered_map<std::uint16_t, NodeStats> m_stats;
     double Random01();
 };
 

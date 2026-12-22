@@ -1,6 +1,7 @@
 #include "macro/net/Datagram.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -239,53 +240,118 @@ std::vector<NetAddress> NetAddress::Resolve(std::string_view host, std::uint16_t
 struct SimulatedNetwork::Port {
     SimulatedNetwork* net;
     std::uint16_t port = 0;
-    std::deque<Packet> inbox;
+    std::vector<Packet> inbox;                 // a min-heap on (at, order)
     std::vector<std::vector<std::byte>> held; // the last Receive's bytes
 };
 
+bool SimulatedNetwork::DirectPossible(NodeLink::Nat a, NodeLink::Nat b) {
+    using N = NodeLink::Nat;
+    if (a == N::Open || b == N::Open) { return true; }
+    return a == N::Cone && b == N::Cone; // (cone + symmetric and symmetric + symmetric need a relay)
+}
+
+double SimulatedNetwork::DistanceKm(const NodeLink& a, const NodeLink& b) {
+    constexpr double r = 6371, rad = 3.14159265358979323846 / 180;
+    const double dLat = (b.latDeg - a.latDeg) * rad, dLon = (b.lonDeg - a.lonDeg) * rad;
+    const double h = std::sin(dLat / 2) * std::sin(dLat / 2) + std::cos(a.latDeg * rad) * std::cos(b.latDeg * rad) * std::sin(dLon / 2) * std::sin(dLon / 2);
+    return 2 * r * std::asin(std::min(1.0, std::sqrt(h)));
+}
+
+void SimulatedNetwork::SetLink(std::uint16_t port, const NodeLink& link) {
+    LinkState& s = m_links[port];
+    s.link = link, s.set = true;
+}
+
 class SimSocket final : public IDatagramSocket {
+    static bool Later(const SimulatedNetwork::Packet& a, const SimulatedNetwork::Packet& b) { return a.at != b.at ? a.at > b.at : a.order > b.order; }
 public:
     explicit SimSocket(SimulatedNetwork& n) : m_net(n) { m_port.net = &n; }
-    ~SimSocket() override { std::erase(m_net.m_ports, &m_port); }
+    ~SimSocket() override { if (m_port.port) { m_net.m_ports.erase(m_port.port); } }
     bool Bind(std::uint16_t port) override {
-        if (port == 0) { port = 40000; while (Taken(port)) { ++port; } }
-        if (Taken(port)) { return false; }
+        if (port == 0) { port = m_net.m_nextPort; while (m_net.m_ports.count(port)) { ++port; } m_net.m_nextPort = std::uint16_t(port + 1); }
+        if (m_net.m_ports.count(port)) { return false; }
         m_port.port = port;
-        m_net.m_ports.push_back(&m_port);
+        m_net.m_ports[port] = &m_port;
         return true;
     }
     std::uint16_t LocalPort() const override { return m_port.port; }
     void SendTo(const NetAddress& to, std::span<const std::byte> bytes) override {
         auto& c = m_net.conditions;
+        const double now = m_net.m_now;
         if (bytes.size() > c.mtu || m_net.Random01() < c.loss) { ++m_net.m_dropped; return; }
-        SimulatedNetwork::Port* dest = nullptr;
-        for (auto* p : m_net.m_ports) { if (p->port == to.port) { dest = p; } } // (every simulated host is "127.0.0.1")
-        if (!dest) { ++m_net.m_dropped; return; }
+        const auto found = m_net.m_ports.find(to.port); // (every simulated host is "127.0.0.1")
+        if (found == m_net.m_ports.end()) { ++m_net.m_dropped; return; }
+        SimulatedNetwork::Port* dest = found->second;
+        auto& from = m_net.m_links[m_port.port];
+        auto& into = m_net.m_links[to.port];
+        auto& fromStats = m_net.m_stats[m_port.port];
+        auto& intoStats = m_net.m_stats[to.port];
+        fromStats.sentBytes += bytes.size();
+        from.sentTo.insert(to.port);
+        double at = now + c.latencyMs + c.jitterMs * m_net.Random01();
+        if (from.set || into.set) {
+            using Nat = SimulatedNetwork::NodeLink::Nat;
+            const auto& a = from.link;
+            const auto& b = into.link;
+            // NAT: some pairs can never talk directly; a filtering NAT drops senders it has not sent to itself
+            if (!SimulatedNetwork::DirectPossible(a.nat, b.nat) || (b.nat != Nat::Open && !into.sentTo.count(m_port.port))) {
+                ++intoStats.natDrops, ++m_net.m_dropped;
+                return;
+            }
+            const double bits = double(bytes.size() + 28) * 8; // (+ IP / UDP headers)
+            double depart = now;
+            if (a.upKbps > 0) { // the sender's uplink: serialised, with a bounded queue
+                depart = std::max(now, from.upFreeAt);
+                if (depart - now > a.queueMs) { ++fromStats.queueDrops, ++m_net.m_dropped; return; }
+                from.upFreeAt = depart + bits / a.upKbps;
+                depart = from.upFreeAt;
+            }
+            if (m_net.Random01() < 1 - (1 - a.loss) * (1 - b.loss)) { ++intoStats.lossDrops, ++m_net.m_dropped; return; }
+            double path = SimulatedNetwork::DistanceKm(a, b) * m_net.msPerKm;
+            if (c.detour > 0) { // a fixed detour per pair (hash of the two ports): most pairs near 1x, a few far worse
+                std::uint64_t h = (std::uint64_t(std::min(m_port.port, to.port)) << 16 | std::max(m_port.port, to.port)) * 0x9E3779B97F4A7C15ull;
+                h ^= h >> 29, h *= 0xBF58476D1CE4E5B9ull, h ^= h >> 32;
+                const double u = double(h >> 11) * (1.0 / 9007199254740992.0);
+                path *= 1 + c.detour * u * u * u;
+            }
+            at = depart + c.latencyMs + a.accessMs + b.accessMs + path + (a.jitterMs + b.jitterMs + c.jitterMs) * m_net.Random01();
+            // (the receiver's downlink is applied in Receive, in arrival order: senders far away arrive later)
+        }
+        intoStats.receivedBytes += bytes.size();
         const int copies = m_net.Random01() < c.duplicate ? 2 : 1;
         for (int k = 0; k < copies; ++k) {
-            const double at = m_net.m_now + c.latencyMs + c.jitterMs * m_net.Random01();
             dest->inbox.push_back({at, ++m_net.m_order, NetAddress::Loopback(m_port.port), std::vector<std::byte>(bytes.begin(), bytes.end())});
+            std::push_heap(dest->inbox.begin(), dest->inbox.end(), Later);
         }
     }
     std::size_t Receive(std::vector<Datagram>& out, std::size_t max) override {
         m_port.held.clear();
         auto& in = m_port.inbox;
-        std::stable_sort(in.begin(), in.end(), [](const auto& a, const auto& b) { return a.at != b.at ? a.at < b.at : a.order < b.order; });
         std::size_t n = 0;
+        m_port.held.reserve(std::min(max, in.size())); // (held never reallocates under the spans)
+        auto& link = m_net.m_links[m_port.port];
         while (!in.empty() && in.front().at <= m_net.m_now && n < max) {
-            m_port.held.push_back(std::move(in.front().bytes));
-            const NetAddress from = in.front().from;
-            in.pop_front();
+            std::pop_heap(in.begin(), in.end(), Later);
+            if (link.set && link.link.downKbps > 0 && !in.back().downlinked) { // reached our last mile: queue behind earlier arrivals
+                SimulatedNetwork::Packet& p = in.back();
+                const double start = std::max(p.at, link.downFreeAt);
+                if (start - p.at > link.link.queueMs) { ++m_net.m_stats[m_port.port].queueDrops, ++m_net.m_dropped, in.pop_back(); continue; }
+                link.downFreeAt = start + double(p.bytes.size() + 28) * 8 / link.link.downKbps;
+                p.at = link.downFreeAt, p.downlinked = true;
+                std::push_heap(in.begin(), in.end(), Later);
+                continue;
+            }
+            m_port.held.push_back(std::move(in.back().bytes));
+            const NetAddress from = in.back().from;
+            in.pop_back();
             out.push_back({from, m_port.held.back()});
             ++n, ++m_net.m_delivered;
         }
-        // (held never reallocates under the spans: reserve)
         return n;
     }
     double NowMs() const override { return m_net.m_now; }
 
 private:
-    bool Taken(std::uint16_t p) const { for (auto* q : m_net.m_ports) { if (q->port == p) { return true; } } return false; }
     SimulatedNetwork& m_net;
     SimulatedNetwork::Port m_port;
 };
