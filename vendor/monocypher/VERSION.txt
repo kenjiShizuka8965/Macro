@@ -1,0 +1,1 @@
+Monocypher 4.0.3 (https://github.com/LoupVaillant/Monocypher, tag 4.0.3), src/monocypher.{c,h} unmodified. BSD-2 / CC0 (LICENCE.md).

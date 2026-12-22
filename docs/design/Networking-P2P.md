@@ -1,6 +1,6 @@
 # Peer-to-peer networking: what we want, what we have, what Steam gives, and where our interface goes
 
-Status: proposal for discussion (22 Dec 2026). Decisions marked **OPEN** are the user's.
+Status: decided 22 Dec 2026 15:39 (section 6); building our own stack first.
 
 ## 1. What we want (features)
 
@@ -125,3 +125,40 @@ peer. ENet stays as the backend until ours passes the same tests.
 4. **Scale target**: 8-player rollback + 64 voice, or VRChat-like rooms with hundreds (interest management, relays as
    forwarding nodes).
 5. **Order**: L2 interface + Steam backend first (fast real-world P2P on Steam), or our own UDP backend first.
+
+## 6. Decisions (user, 22 Dec 15:39)
+
+1. **One common interface at L2** (message transport) for every backend. Our own P2P stack implements it on top of
+   its own lower layers (datagram sockets, hole punching, relays, encryption), which stay internal.
+2. **ENet goes**: our stack does client-server as well as P2P; ENet stays only until ours passes the same tests,
+   then it is removed.
+3. **Both**: invite codes + UPnP / NAT-PMP / PCP + IPv6 + relaying through peers, **and** a small self-hostable
+   rendezvous + relay server. Not Steam-only: games ship on itch.io and their own launchers, so everything Steam gives
+   must also work without it (Steam is one backend among others).
+4. **Limits**: up to **1024 connections** per transport and **128 voice** streams.
+5. **Our own first**, Steam backend after.
+6. The pipe carries **general data** too (server -> client mod sharing, structs, bytes, files): large reliable messages
+   with progress on a low-priority lane, plus a serialisation helper for structs.
+
+## 7. Our stack (v1 protocol)
+
+- **L1 datagrams** (`IDatagramSocket`): a real UDP socket (IPv6 dual-stack, non-blocking, batched receive) or a
+  simulated network (deterministic clock, latency / jitter / loss / duplication / reordering) for tests.
+- **Handshake** (keys: X25519 + BLAKE2b, AEAD: XChaCha20-Poly1305 - Monocypher, vendored):
+  1. `Hello` (client): ephemeral + static public keys, padded to 1200 bytes (no amplification), cookie if it has one.
+  2. `Challenge` (server, stateless): a cookie = keyed BLAKE2b of the client's address + key + time bucket, so a
+     spoofed address cannot make the server keep state.
+  3. `Welcome` (server): its ephemeral + static keys and an AEAD-sealed confirmation; both sides derive the two
+     direction keys from ee / es / se Diffie-Hellman results. A peer's identity is its static key's fingerprint
+     (`mcr:...`); an invite code can pin the host's fingerprint (no man in the middle).
+- **Data packets**: connection id + 64-bit packet number (the AEAD nonce; replay window), encrypted frames: `Ack`
+  (largest + 64-packet bitmap), `Message` (lane, flags, sequence, fragment index / count, bytes), `Ping` / `Pong`,
+  `Close` (reason).
+- **Reliability**: acked packets free their frames; loss by packet threshold (3) or time (9/8 RTT) and a probe
+  timeout re-queue reliable frames; ordered delivery per lane; fragments up to 16 MB messages.
+- **Lanes**: each channel has a delivery mode, a priority and a weight: strict priority, weighted fair share inside a
+  priority (input / voice never wait behind a mod download).
+- **Congestion control**: NewReno-style window (slow start, halve on loss), keepalive pings, 10 s timeout.
+- **Later phases**: LAN discovery beacon, invite codes / QR, UPnP / NAT-PMP / PCP, hole punching through the
+  rendezvous, relaying through a peer, the rendezvous + relay server, MTU probing, WebRTC in the browser, the Steam
+  backend.

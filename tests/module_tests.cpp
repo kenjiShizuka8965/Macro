@@ -1,4 +1,5 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
+#include "macro/net/PeerTransport.hpp"
 #include "macro/net/Replication.hpp"
 #include "macro/net/Session.hpp"
 #include "macro/net/NetModule.hpp"
@@ -3279,42 +3280,123 @@ void TestRollbackSession() {
     }
 }
 
-void TestEnetTransport() {
+/// Our own transport over the simulated network: handshake, reliable / unreliable / sequenced delivery, a 1 MB message
+/// through loss, jitter and duplication (intact, in order), lanes (a high-priority message overtakes a bulk transfer),
+/// a pinned identity, the connection limit, disconnects and timeouts; then a real UDP round trip on localhost.
+void TestPeerTransport() {
 #if !defined(__wasm__)
     using namespace macro::net;
-    EnetTransport server, client;
-    const std::uint16_t port = std::uint16_t(41000 + (std::chrono::steady_clock::now().time_since_epoch().count() / 1000) % 20000);
-    CHECK(server.Listen(port, TransportDesc{}));
-    const PeerId toServer = client.Connect("127.0.0.1:" + std::to_string(port), TransportDesc{});
+    SimulatedNetwork net(7);
+    TransportDesc desc;
+    desc.channels = {{Delivery::Reliable, 0, 1}, {Delivery::UnreliableSequenced, 0, 1}, {Delivery::Reliable, 2, 1}, {Delivery::Unreliable, 0, 1}};
+    desc.maxPeers = 2, desc.maxMessageBytes = 4u << 20;
+    PeerTransport server(net.CreateSocket()), client(net.CreateSocket());
+    CHECK(server.Listen(27015, desc));
+    std::vector<NetEvent> se, ce;
+    auto step = [&](int frames, double ms = 5) {
+        for (int i = 0; i < frames; ++i) { net.Advance(ms); server.Poll(se), client.Poll(ce); }
+    };
+    auto count = [](const std::vector<NetEvent>& v, NetEvent::Type t) { return std::count_if(v.begin(), v.end(), [&](const NetEvent& e) { return e.type == t; }); };
+    const PeerId toServer = client.Connect("127.0.0.1:27015#" + server.LocalIdentity(), desc);
     CHECK(toServer.IsValid());
-    std::vector<NetEvent> sv, cl;
-    PeerId toClient{};
-    bool clientConnected = false, gotReliable = false, gotUnreliable = false, gotReply = false, left = false;
-    const std::byte hello[] = {std::byte{'h'}, std::byte{'i'}}, snap[] = {std::byte{7}}, reply[] = {std::byte{9}};
-    for (int i = 0; i < 400 && !(gotReply && gotReliable && gotUnreliable); ++i) {
-        sv.clear(), cl.clear();
-        server.Poll(sv), client.Poll(cl);
-        for (const NetEvent& e : sv) {
-            if (e.type == NetEvent::Type::Connected) { toClient = e.peer; }
-            if (e.type == NetEvent::Type::Message && e.channel == 0 && e.payload.size() == 2) { gotReliable = true, server.Send(toClient, 0, reply); }
-            if (e.type == NetEvent::Type::Message && e.channel == 1 && e.payload.size() == 1) { gotUnreliable = true; }
+    step(20);
+    CHECK(count(ce, NetEvent::Type::Connected) == 1 && count(se, NetEvent::Type::Connected) == 1);
+    const PeerId toClient = se.empty() ? PeerId{} : se.front().peer;
+    CHECK(client.PeerIdentity(toServer) == server.LocalIdentity() && server.PeerIdentity(toClient) == client.LocalIdentity());
+    se.clear(), ce.clear();
+    // a bad link: 3% loss, 30 ms each way + 10 ms jitter, 2% duplicates
+    net.conditions.latencyMs = 30, net.conditions.jitterMs = 10, net.conditions.loss = 0.03, net.conditions.duplicate = 0.02;
+    std::vector<std::byte> big(1u << 20);
+    for (std::size_t i = 0; i < big.size(); ++i) { big[i] = std::byte((i * 2654435761u) >> 13); }
+    for (std::uint8_t k = 0; k < 20; ++k) { const std::byte b[] = {std::byte{k}}; client.Send(toServer, 0, b); } // ordered
+    CHECK(client.Send(toServer, 0, big));
+    const std::byte last[] = {std::byte{99}};
+    client.Send(toServer, 0, last);
+    for (std::uint8_t k = 0; k < 30; ++k) { const std::byte b[] = {std::byte{k}}; client.Send(toServer, 1, b), step(1); } // sequenced
+    step(2000); // 10 s
+    std::vector<int> order;
+    bool bigOk = false;
+    int sequenced = 0, lastSeq = -1;
+    bool sequencedMonotonic = true;
+    for (const NetEvent& e : se) {
+        if (e.type != NetEvent::Type::Message) { continue; }
+        if (e.channel == 0) {
+            if (e.payload.size() == big.size()) { bigOk = e.payload == big; order.push_back(1000); }
+            else { order.push_back(int(e.payload[0])); }
         }
-        for (const NetEvent& e : cl) {
-            if (e.type == NetEvent::Type::Connected && !clientConnected) { clientConnected = true, client.Send(toServer, 0, hello), client.Send(toServer, 1, snap); }
-            if (e.type == NetEvent::Type::Message && e.payload.size() == 1 && e.payload[0] == std::byte{9}) { gotReply = true; }
+        if (e.channel == 1) { ++sequenced; sequencedMonotonic = sequencedMonotonic && int(e.payload[0]) > lastSeq; lastSeq = int(e.payload[0]); }
+    }
+    std::vector<int> want;
+    for (int k = 0; k < 20; ++k) { want.push_back(k); }
+    want.push_back(1000), want.push_back(99);
+    const TransportStats st = client.Stats(toServer);
+    std::printf("peer transport: reliable %zu/%zu in order %d, 1 MB intact %d, sequenced %d/30 monotonic %d, rtt %.1f ms, loss %.2f, rate %.0f kbit/s, sim dropped %llu\n",
+                order.size(), want.size(), int(order == want), int(bigOk), sequenced, int(sequencedMonotonic), st.roundTripMs, st.packetLoss, st.sendRateKbps,
+                (unsigned long long)net.Dropped());
+    CHECK(order == want && bigOk && sequencedMonotonic && sequenced > 10 && sequenced <= 30 && st.encrypted && st.roundTripMs > 50);
+    se.clear(), ce.clear();
+    // lanes: a 2 MB bulk transfer on the low-priority channel 2, then a small message on channel 0 overtakes it
+    net.conditions.loss = 0, net.conditions.duplicate = 0, net.conditions.jitterMs = 0;
+    std::vector<std::byte> bulk(2u << 20, std::byte{1});
+    client.Send(toServer, 2, bulk);
+    step(10);
+    const std::byte urgent[] = {std::byte{42}};
+    client.Send(toServer, 0, urgent);
+    int urgentAt = -1, bulkAt = -1;
+    for (int f = 0; f < 4000 && bulkAt < 0; ++f) {
+        se.clear();
+        step(1);
+        for (const NetEvent& e : se) {
+            if (e.type == NetEvent::Type::Message && e.channel == 0) { urgentAt = f; }
+            if (e.type == NetEvent::Type::Message && e.channel == 2) { bulkAt = f; }
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    const float rtt = client.Stats(toServer).roundTripMs;
-    client.Disconnect(toServer);
-    for (int i = 0; i < 200 && !left; ++i) {
-        sv.clear(), cl.clear();
-        server.Poll(sv), client.Poll(cl);
-        for (const NetEvent& e : sv) { left = left || e.type == NetEvent::Type::Disconnected; }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    std::printf("peer transport lanes: urgent after %d frames, bulk after %d frames\n", urgentAt, bulkAt);
+    CHECK(urgentAt >= 0 && bulkAt >= 0 && urgentAt < bulkAt && urgentAt < 40);
+    // the limit (maxPeers 2): a second client fits, a third is refused
+    PeerTransport second(net.CreateSocket()), third(net.CreateSocket());
+    std::vector<NetEvent> e2, e3;
+    const PeerId toServer2 = second.Connect("127.0.0.1:27015", desc);
+    for (int i = 0; i < 40; ++i) { net.Advance(5); server.Poll(se), client.Poll(ce), second.Poll(e2); }
+    third.Connect("127.0.0.1:27015", desc);
+    for (int i = 0; i < 40; ++i) { net.Advance(5); server.Poll(se), client.Poll(ce), second.Poll(e2), third.Poll(e3); }
+    const bool refused = count(e3, NetEvent::Type::Disconnected) == 1 && !e3.empty() && e3.back().reason.find("full") != std::string::npos;
+    CHECK(count(e2, NetEvent::Type::Connected) == 1 && refused);
+    // disconnect: the server hears why
+    se.clear();
+    second.Disconnect(toServer2);
+    for (int i = 0; i < 20; ++i) { net.Advance(5); server.Poll(se), client.Poll(ce), second.Poll(e2); }
+    bool closed = false;
+    for (const NetEvent& e : se) { closed = closed || (e.type == NetEvent::Type::Disconnected && e.reason.find("closed by peer") != std::string::npos); }
+    // pinned identity: a client that expects another host is refused
+    PeerTransport wrong(net.CreateSocket());
+    const PeerId w = wrong.Connect("127.0.0.1:27015#mcr:00000000000000000000000000000000", desc);
+    std::vector<NetEvent> we;
+    for (int i = 0; i < 40; ++i) { net.Advance(5); server.Poll(se), client.Poll(ce), wrong.Poll(we); }
+    const bool pinRefused = w.IsValid() && count(we, NetEvent::Type::Connected) == 0 && !we.empty() && we.back().reason.find("is not") != std::string::npos;
+    // a dead link times out
+    net.conditions.loss = 1.0;
+    ce.clear();
+    for (int i = 0; i < 2400; ++i) { net.Advance(5); server.Poll(se), client.Poll(ce); }
+    bool timedOut = false;
+    for (const NetEvent& e : ce) { timedOut = timedOut || (e.type == NetEvent::Type::Disconnected && e.reason == "timed out"); }
+    CHECK(closed && pinRefused && timedOut);
+    // a real UDP socket on localhost
+    PeerTransport realServer, realClient;
+    const std::uint16_t port = std::uint16_t(42000 + (std::chrono::steady_clock::now().time_since_epoch().count() / 1000) % 20000);
+    CHECK(realServer.Listen(port, desc));
+    const PeerId rs = realClient.Connect("127.0.0.1:" + std::to_string(port), desc);
+    std::vector<NetEvent> rse, rce;
+    bool got = false, connected = false;
+    for (int i = 0; i < 400 && !got; ++i) {
+        rse.clear(), rce.clear();
+        realServer.Poll(rse), realClient.Poll(rce);
+        for (const NetEvent& e : rce) { if (e.type == NetEvent::Type::Connected) { connected = true; realClient.Send(rs, 0, big); } }
+        for (const NetEvent& e : rse) { got = got || (e.type == NetEvent::Type::Message && e.payload == big); }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    std::printf("enet: connected %d, reliable %d, unreliable %d, reply %d, left %d, rtt %.1f ms\n", clientConnected, gotReliable, gotUnreliable, gotReply, left, rtt);
-    CHECK(clientConnected && gotReliable && gotUnreliable && gotReply && left);
+    std::printf("peer transport udp: connected %d, 1 MB over localhost %d, rtt %.2f ms\n", int(connected), int(got), realClient.Stats(rs).roundTripMs);
+    CHECK(connected && got);
 #endif
 }
 
@@ -3439,11 +3521,12 @@ int main() {
         for (const std::string& u : macro::ui::TakeUnsupportedCss()) { std::printf("unsupported: %s\n", u.c_str()); }
         return 0;
     }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer") { TestPeerTransport(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "reftests") { TestUiReftests(); return g_failures == 0 ? 0 : 1; }
     g_failures += RunInterfaceTests();
     TestNetReplication();
     TestNetSession();
-    TestEnetTransport();
+    TestPeerTransport();
     TestNetModule();
     TestRollbackSession();
     TestSpz();

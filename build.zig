@@ -314,13 +314,13 @@ pub fn build(b: *std.Build) void {
         engineModule(ctx, core, "input", &.{ "InputModule.cpp", "minigamepad/MinigamepadBackend.cpp" }, "vendor/minigamepad");
     if (!web and !macos) _ = addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
 
-    // Networking: transports (loopback today), ECS replication. Plain libraries until the net module wires a session.
-    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "enet/EnetTransport.cpp" }, null);
-    if (!ctx.target.result.cpu.arch.isWasm()) { // ENet (MIT): UDP transport on desktop
-        net.root_module.addIncludePath(b.path("vendor/enet/include"));
-        const enet_os = if (ctx.target.result.os.tag == .windows) "win32.c" else "unix.c";
-        net.root_module.addCSourceFiles(.{ .root = b.path("vendor/enet"), .files = &.{ "callbacks.c", "compress.c", "host.c", "list.c", "packet.c", "peer.c", "protocol.c", enet_os }, .flags = &.{ "-std=c11", "-Wno-everything", "-DHAS_SOCKLEN_T=1", "-DHAS_POLL=1", "-DHAS_GETADDRINFO=1", "-DHAS_GETNAMEINFO=1", "-DHAS_INET_PTON=1", "-DHAS_INET_NTOP=1", "-DHAS_FCNTL=1", "-DHAS_MSGHDR_FLAGS=1", "-D_GNU_SOURCE" } });
-        if (ctx.target.result.os.tag == .windows) { net.root_module.linkSystemLibrary("ws2_32", .{}); net.root_module.linkSystemLibrary("winmm", .{}); }
+    // Networking: transports (loopback, our UDP stack), sessions, ECS replication.
+    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "udp/Datagram.cpp", "udp/PeerTransport.cpp" }, null);
+    if (!ctx.target.result.cpu.arch.isWasm()) { // our UDP transport (udp/): sockets + crypto
+        if (ctx.target.result.os.tag == .windows) { net.root_module.linkSystemLibrary("ws2_32", .{}); net.root_module.linkSystemLibrary("advapi32", .{}); }
+        // Monocypher (BSD-2 / CC0): X25519, BLAKE2b, XChaCha20-Poly1305 for our transport (udp/PeerTransport.cpp)
+        net.root_module.addIncludePath(b.path("vendor/monocypher"));
+        net.root_module.addCSourceFiles(.{ .root = b.path("vendor/monocypher"), .files = &.{"monocypher.c"}, .flags = &.{ "-std=c99", "-O3" } });
     }
 
     // UI: retained tree + flexbox layout + CSS/HTML subsets, drawn through IRenderer2D.
@@ -420,7 +420,7 @@ pub fn build(b: *std.Build) void {
     for ([_][2][]const u8{
         .{ "vendor/basisu/LICENSE", "basisu-LICENSE.txt" },      .{ "vendor/basisu/NOTICE", "basisu-NOTICE.txt" },
         .{ "vendor/basisu/zstd/LICENSE", "zstd-LICENSE.txt" },   .{ "vendor/box2d/LICENSE", "box2d-LICENSE.txt" },        .{ "vendor/box3d/LICENSE", "box3d-LICENSE.txt" },
-        .{ "vendor/draco/LICENSE", "draco-LICENSE.txt" },        .{ "vendor/enet/LICENSE", "enet-LICENSE.txt" },
+        .{ "vendor/draco/LICENSE", "draco-LICENSE.txt" },        .{ "vendor/monocypher/LICENCE.md", "monocypher-LICENCE.txt" },
         .{ "vendor/meshoptimizer/LICENSE.md", "meshoptimizer-LICENSE.txt" }, .{ "vendor/miniaudio/LICENSE", "miniaudio-LICENSE.txt" },
         .{ "vendor/minigamepad/LICENSE", "minigamepad-LICENSE.txt" }, .{ "vendor/openxr/LICENSE", "openxr-LICENSE.txt" },
         .{ "vendor/rgfw/LICENSE", "rgfw-LICENSE.txt" },          .{ "vendor/smaa/LICENSE.txt", "smaa-LICENSE.txt" },
@@ -547,11 +547,13 @@ pub fn build(b: *std.Build) void {
     // source with libc++ bounds checks and UBSan traps: any out-of-range access aborts.
     const fuzz = b.addExecutable(.{ .name = "fuzz_parsers", .root_module = newModule(ctx) });
     const fuzz_flags = [_][]const u8{ "-std=c++20", "-g", "-Wno-macro-redefined", "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG", "-fsanitize=undefined", "-fsanitize-trap=undefined" };
-    fuzz.root_module.addCSourceFiles(.{ .root = b.path("."), .files = &.{ "tests/fuzz_parsers.cpp", "core/src/ThreadBudget.cpp", "core/src/JobSystem.cpp", "core/src/Uri.cpp", "core/src/Format.cpp", "core/src/PlatformEvents.cpp", "core/src/input/Bindings.cpp", "runtime/src/CommandLine.cpp", "core/src/Json.cpp", "core/src/Gguf.cpp", "core/src/Gltf.cpp", "core/src/GltfDraco.cpp", "core/src/Profiler.cpp", "core/src/render/Splats.cpp", "core/src/anim/Pose.cpp", "core/src/anim/AnimGraph.cpp", "core/src/anim/AnimGraphFile.cpp", "core/src/audio/Hrtf.cpp", "core/src/audio/Dsp.cpp", "core/src/simd/Fft.cpp", "core/src/Localisation.cpp", "core/src/FileSystem.cpp", "core/src/DirectoryMount.cpp", "core/src/Cpu.cpp", "core/src/Utf8Path.cpp", "vendor/meshoptimizer/vertexcodec.cpp", "vendor/meshoptimizer/indexcodec.cpp", "vendor/meshoptimizer/vertexfilter.cpp", "core/src/Dialogue.cpp", "core/src/TextEdit.cpp", "core/src/Settings.cpp", "core/src/Events.cpp", "modules/ui/src/CssSyntax.cpp", "modules/ui/src/Document.cpp", "modules/ui/src/Draw.cpp", "modules/ui/src/Markup.cpp", "modules/ui/src/Media.cpp", "modules/media/src/Tiff.cpp", "modules/media/src/Mp4Demux.cpp", "modules/media/src/Ktx2.cpp", "modules/net/src/loopback/LoopbackTransport.cpp", "modules/net/src/NetSession.cpp", "modules/net/src/RollbackSession.cpp" }, .flags = &fuzz_flags });
+    fuzz.root_module.addCSourceFiles(.{ .root = b.path("."), .files = &.{ "tests/fuzz_parsers.cpp", "core/src/ThreadBudget.cpp", "core/src/JobSystem.cpp", "core/src/Uri.cpp", "core/src/Format.cpp", "core/src/PlatformEvents.cpp", "core/src/input/Bindings.cpp", "runtime/src/CommandLine.cpp", "core/src/Json.cpp", "core/src/Gguf.cpp", "core/src/Gltf.cpp", "core/src/GltfDraco.cpp", "core/src/Profiler.cpp", "core/src/render/Splats.cpp", "core/src/anim/Pose.cpp", "core/src/anim/AnimGraph.cpp", "core/src/anim/AnimGraphFile.cpp", "core/src/audio/Hrtf.cpp", "core/src/audio/Dsp.cpp", "core/src/simd/Fft.cpp", "core/src/Localisation.cpp", "core/src/FileSystem.cpp", "core/src/DirectoryMount.cpp", "core/src/Cpu.cpp", "core/src/Utf8Path.cpp", "vendor/meshoptimizer/vertexcodec.cpp", "vendor/meshoptimizer/indexcodec.cpp", "vendor/meshoptimizer/vertexfilter.cpp", "core/src/Dialogue.cpp", "core/src/TextEdit.cpp", "core/src/Settings.cpp", "core/src/Events.cpp", "modules/ui/src/CssSyntax.cpp", "modules/ui/src/Document.cpp", "modules/ui/src/Draw.cpp", "modules/ui/src/Markup.cpp", "modules/ui/src/Media.cpp", "modules/media/src/Tiff.cpp", "modules/media/src/Mp4Demux.cpp", "modules/media/src/Ktx2.cpp", "modules/net/src/loopback/LoopbackTransport.cpp", "modules/net/src/udp/Datagram.cpp", "modules/net/src/udp/PeerTransport.cpp", "modules/net/src/NetSession.cpp", "modules/net/src/RollbackSession.cpp" }, .flags = &fuzz_flags });
     fuzz.root_module.addIncludePath(b.path("vendor/basisu/transcoder"));
     fuzz.root_module.linkLibrary(basis_lib);
     fuzz.root_module.linkLibrary(stb_media);
     fuzz.root_module.addIncludePath(b.path("vendor/meshoptimizer"));
+    fuzz.root_module.addIncludePath(b.path("vendor/monocypher"));
+    fuzz.root_module.addCSourceFiles(.{ .root = b.path("vendor/monocypher"), .files = &.{"monocypher.c"}, .flags = &.{"-std=c99"} });
     for ([_][]const u8{ "vendor/draco/src", "vendor/draco/gen" }) |dir| fuzz.root_module.addIncludePath(b.path(dir));
     fuzz.root_module.addCSourceFiles(.{ .root = b.path("vendor/draco/src/draco"), .files = &draco_sources, .flags = &.{ "-std=c++17", "-Wno-everything" } });
     for ([_][]const u8{ "core/include", "modules/input/include", "runtime/include", "modules/platform/include", "modules/ui/include", "modules/net/include", "modules/media/src" }) |dir| fuzz.root_module.addIncludePath(b.path(dir));

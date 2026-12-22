@@ -1,6 +1,7 @@
 // The net module: an ENet transport, the World's replicator and a NetSession, started from the engine config
 // (--server / --connect). Polls every frame; games find ISession and IReplicator in the services. A headless host
 // with --server is the dedicated server (no window, renderer or audio: net + physics + files + game logic).
+#include "macro/net/PeerTransport.hpp"
 #include "macro/net/NetModule.hpp"
 #include <algorithm>
 
@@ -20,7 +21,7 @@ bool NetModule::Initialize(EngineContext& ctx) {
         if (ctx.log) { ctx.log->Error("Net", "no UDP transport in the browser (WebSocket / WebRTC transports: not yet)"); }
         return true;
 #else
-        m_transport = std::make_unique<EnetTransport>();
+        m_transport = std::make_unique<PeerTransport>(); // (our own UDP stack: encrypted, client-server and P2P)
 #endif
     }
     if (!ctx.world) { return false; }

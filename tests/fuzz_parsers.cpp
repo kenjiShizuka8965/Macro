@@ -18,6 +18,7 @@
 #include "macro/core/Dialogue.hpp"
 #include "macro/ui/Markup.hpp"
 #include "macro/ui/Ui.hpp"
+#include "macro/net/PeerTransport.hpp"
 #include "macro/net/INetTransport.hpp"
 #include "macro/net/Rollback.hpp"
 #include "macro/net/Session.hpp"
@@ -201,5 +202,36 @@ int main(int argc, char** argv) {
         rawT.Disconnect(toHost), rawT2.Disconnect(toCs);
         for (int i = 0; i < 4; ++i) { network.Advance(1), host.Poll(), csHost.Poll(), rawT.Poll(sink), rawT2.Poll(sink); }
     }
+#if !defined(__wasm__)
+    { // our UDP transport: hostile datagrams at the handshake, and hostile frames from an authenticated peer
+        net::SimulatedNetwork sim(3);
+        net::PeerTransport server(sim.CreateSocket()), framed(sim.CreateSocket());
+        net::TransportDesc tdesc;
+        tdesc.channels = {{net::Delivery::Reliable}, {net::Delivery::UnreliableSequenced}, {net::Delivery::Unreliable}};
+        tdesc.maxMessageBytes = 1u << 20;
+        server.Listen(27100, tdesc), framed.Listen(27101, tdesc);
+        auto attacker = sim.CreateSocket();
+        attacker->Bind(0);
+        Bytes hello{std::byte{1}, std::byte{'M'}, std::byte{'C'}, std::byte{'R'}, std::byte{'1'}, std::byte{1}};
+        hello.resize(1200, std::byte{7});
+        Bytes data{std::byte{0x10}};
+        data.resize(80, std::byte{3});
+        Bytes frames{std::byte{2}, std::byte{0}, std::byte{5}, std::byte{1}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{4}, std::byte{0},
+                     std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{9}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{'a'}, std::byte{'b'},
+                     std::byte{'c'}, std::byte{'d'}, std::byte{1}};
+        frames.resize(frames.size() + 18, std::byte{0});
+        frames.push_back(std::byte{3}), frames.push_back(std::byte{4}), frames.push_back(std::byte{2}), frames.push_back(std::byte{'x'}), frames.push_back(std::byte{'y'});
+        std::vector<net::NetEvent> sink;
+        const Bytes seeds[] = {hello, data, Bytes{std::byte{2}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}}, Bytes{std::byte{3}}};
+        for (int m = 0; m < netRounds * 4; ++m) {
+            const Bytes msg = mutate(seeds[rng() % std::size(seeds)]);
+            attacker->SendTo(net::NetAddress::Loopback(27100), msg);
+            framed.FuzzFrames(mutate(frames));
+            sim.Advance(1);
+            sink.clear(), server.Poll(sink), framed.Poll(sink);
+            ++messages;
+        }
+    }
+#endif
     std::printf("fuzz%s: %ld text inputs, %ld binary files, %ld network messages, no crash\n", shortRun ? " (short)" : "", iterations, binary, messages);
 }

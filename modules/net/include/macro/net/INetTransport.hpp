@@ -1,11 +1,11 @@
 #pragma once
-// Networking, layer 1: moving bytes between peers. Backends: Loopback, ENet (the rest below is declared only).
+// Networking, layer 1: moving bytes between peers. Backends: Loopback, PeerTransport (the rest below is declared only).
 // Being redesigned for P2P + Steam: docs/design/Networking-P2P.md.
 //
 // A transport only knows peers, channels and byte messages. It does not know about entities, the
 // game or who is in charge; that is Session (topology) and Replication (ECS state). Planned backends:
 //   LoopbackTransport  - in-process pairs; tests and several local instances in one process
-//   ENetTransport      - UDP with reliable/unreliable channels (desktop)
+//   PeerTransport      - our own encrypted UDP stack (PeerTransport.hpp; client-server and P2P, desktop)
 //   WebSocketTransport - browser <-> server (centralised)
 //   WebRtcTransport    - browser <-> browser data channels (peer-to-peer, via the page's JavaScript)
 // Like every backend, the third-party library stays inside its .cpp file (NFR-02).
@@ -27,18 +27,23 @@ struct PeerId {
 /// How a channel delivers. Each channel is ordered independently, so a lost snapshot never delays a
 /// chat message or a lap event.
 enum class Delivery : std::uint8_t {
-    Reliable,           ///< arrives, in order (events, joins, RPCs)
-    UnreliableSequenced ///< may be lost; older packets are dropped (snapshots, input streams)
+    Reliable,            ///< arrives, in order (events, joins, RPCs, files)
+    UnreliableSequenced, ///< may be lost; older packets are dropped (snapshots, input streams)
+    Unreliable           ///< may be lost, may arrive out of order (voice: its jitter buffer reorders)
 };
 
+/// A channel is also a lane: lower `priority` numbers go first; inside one priority, channels share the bandwidth by
+/// `weight` (so input and voice never wait behind a mod download on the same connection).
 struct ChannelDesc {
     Delivery delivery = Delivery::Reliable;
+    std::uint8_t priority = 0;
+    std::uint16_t weight = 1;
 };
 
 struct TransportDesc {
     std::vector<ChannelDesc> channels{{Delivery::Reliable}, {Delivery::UnreliableSequenced}};
-    std::uint32_t maxPeers = 8;
-    std::uint32_t maxMessageBytes = 64 * 1024; ///< larger messages are refused, not fragmented silently
+    std::uint32_t maxPeers = 8;                ///< connections (our UDP stack: up to 1024)
+    std::uint32_t maxMessageBytes = 64 * 1024; ///< larger messages are refused, not truncated (our stack: up to 16 MB, fragmented)
 };
 
 struct NetEvent {
@@ -46,12 +51,17 @@ struct NetEvent {
     PeerId peer{};
     std::uint8_t channel = 0;
     std::vector<std::byte> payload; ///< Message only
+    std::string reason;             ///< Disconnected: why ("timed out", "closed by peer: ...", "refused: full")
 };
 
 struct TransportStats {
     float roundTripMs = 0.0f;
     float packetLoss = 0.0f; ///< 0..1
     std::uint64_t bytesSent = 0, bytesReceived = 0;
+    float jitterMs = 0.0f;
+    float sendRateKbps = 0.0f;   ///< what congestion control allows now (0: unknown)
+    std::uint32_t queuedBytes = 0; ///< waiting to be sent (reliable backlog)
+    bool encrypted = false, relayed = false;
 };
 
 class INetTransport : public NonCopyable {
@@ -69,6 +79,10 @@ public:
     /// frame by the net module, so events are handled at a defined point of the frame.
     virtual void Poll(std::vector<NetEvent>& out) = 0;
     virtual TransportStats Stats(PeerId peer) const = 0;
+    /// Who a connected peer is: a stable identity when the backend has one ("mcr:<key fingerprint>", "steam:<id>"),
+    /// else its address. And who we are.
+    virtual std::string PeerIdentity(PeerId peer) const { (void)peer; return {}; }
+    virtual std::string LocalIdentity() const { return {}; }
 };
 
 // ---- Planned backends (declared for the design; not implemented yet) ------------------------------
@@ -109,21 +123,6 @@ public:
 private:
     LoopbackNetwork* m_network;
     LoopbackNetwork::Endpoint* m_self;
-};
-/// UDP through ENet (reliable + unreliable-sequenced channels); desktop.
-class EnetTransport final : public INetTransport {
-public:
-    EnetTransport() = default;
-    ~EnetTransport() override;
-    bool Listen(std::uint16_t port, const TransportDesc& desc) override;
-    PeerId Connect(const std::string& address, const TransportDesc& desc) override;
-    void Disconnect(PeerId peer) override;
-    bool Send(PeerId peer, std::uint8_t channel, std::span<const std::byte> bytes) override;
-    void Broadcast(std::uint8_t channel, std::span<const std::byte> bytes) override;
-    void Poll(std::vector<NetEvent>& out) override;
-    TransportStats Stats(PeerId peer) const override;
-private:
-    void* m_host = nullptr; ///< ENetHost*, kept opaque (NFR-02)
 };
 /// Browser <-> server (centralised); the page's WebSocket through imported JavaScript functions.
 class WebSocketTransport final : public INetTransport {
