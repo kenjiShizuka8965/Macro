@@ -1,28 +1,24 @@
-// voice_chat: a group voice + text chat, the networking demo. Host a room (an in-process rendezvous / relay server;
-// others paste the invite code or find it on the LAN), or join a macro_relay server. Players link to each other
-// directly when they can (UDP hole punching) and through the server when they cannot. Voice is Opus through the
-// media module; each voice is placed by where its speaker stands on the 2D room map (click to move; arrows too).
-//
-//   voice_chat                          the window (Host / Join)
-//   voice_chat --selftest               headless: a host and a guest on this machine exchange text and voice
+// voice_chat: a group voice + text chat, the networking demo. This file is only the window: the room is
+// net::ChatRoom (modules/net: hosting, invite codes, LAN discovery, direct / relayed links, text, positions, Opus
+// voice placed by VoicePan2D) and the voices play through VoicePlayback (modules/audio). Click the map (or use the
+// arrow keys) to move; voices pan and fade with where people stand. Headless test: MACRO_MODULE_TEST=chat.
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <map>
 #include <string>
-#include "ChatSession.hpp"
 #include "macro/audio/AudioComponents.hpp"
 #include "macro/audio/AudioModule.hpp"
+#include "macro/audio/VoicePlayback.hpp"
 #include "macro/core/Events.hpp"
 #include "macro/core/Log.hpp"
 #include "macro/core/Utf8Path.hpp"
 #include "macro/core/audio/IAudioInput.hpp"
-#include "macro/core/audio/RingBuffer.hpp"
 #include "macro/core/input/IInput.hpp"
 #include "macro/core/render/IRenderer2D.hpp"
 #include "macro/input/InputModule.hpp"
 #include "macro/media/MediaModule.hpp"
-#include "macro/net/LanDiscovery.hpp"
+#include "macro/net/ChatRoom.hpp"
 #include "macro/platform/PlatformModule.hpp"
 #include "macro/render/RenderModule.hpp"
 #include "macro/runtime/CommandLine.hpp"
@@ -99,7 +95,8 @@ public:
         m_codecs = ctx.services->Get<IMediaCodecs>();
         m_world = ctx.world, m_log = ctx.log;
         if (!m_screens || !m_codecs) { ctx.log->Error("Chat", "needs the UI and media modules"); return false; }
-        m_session = std::make_unique<chat::ChatSession>(*m_codecs);
+        m_session = std::make_unique<net::ChatRoom>(*m_codecs);
+        if (m_streams && m_world) { m_voices = std::make_unique<VoicePlayback>(*m_streams, *m_world, 2); }
         m_doc = &m_screens->Open("chat");
         ui::LoadHtml(*m_doc, kPage);
         const ui::NodeId map = m_doc->FindById("map"), members = m_doc->FindById("members");
@@ -121,7 +118,7 @@ public:
         ctx.scheduler->Add("VoiceChat", Phase::Update, [this](World&, const FrameTime&) { Tick(); });
         return true;
     }
-    void Shutdown(EngineContext&) override { m_session.reset(); }
+    void Shutdown(EngineContext&) override { m_voices.reset(), m_session.reset(); }
 
 private:
     std::string Field(const char* id) const {
@@ -144,10 +141,9 @@ private:
             m_session->Leave();
             const bool ok = action == "host" ? m_session->Host(name, room) : m_session->Join(Field("server"), name, room);
             Log(ok ? (action == "host" ? "hosting " + room : "joining " + room) : "could not open a UDP port", true);
-            m_doc->FindById("invite") != ui::kNoNode ? void((*m_doc)[m_doc->FindById("invite")].text = m_session->Hosting() ? "invite: " + m_session->Invite() : "") : void();
-            m_lan.Announce(m_session->Hosting() ? net::LanDiscovery::Announcement{m_session->HostIdentity(), m_session->HostPort(), room + " (" + name + ")"} : net::LanDiscovery::Announcement{});
+            (*m_doc)[m_doc->FindById("invite")].text = m_session->Hosting() ? "invite: " + m_session->Invite() : "";
         } else if (action == "leave") {
-            m_session->Leave(), m_lan.Announce({});
+            m_session->Leave();
             Log("left", true);
         } else if (action == "mute") {
             m_session->muted = !m_session->muted;
@@ -185,27 +181,17 @@ private:
         m_session->SetPosition(x, y);
         m_session->Update(now, mic);
         Play();
-        for (const chat::ChatEvent& e : m_session->TakeEvents()) { Log(e.type == chat::ChatEvent::Type::Text ? e.who + ": " + e.text : e.text, e.type != chat::ChatEvent::Type::Text); }
-        if (now >= m_nextUi) { Refresh(level); m_nextUi = now + 100; }
-        m_lan.Update(now);
-    }
-    /// Each speaker's stereo (already panned and attenuated by ChatSession) into its own stream and emitter.
-    void Play() {
-        if (!m_streams || !m_world) { return; }
-        std::vector<float> buf(8192);
-        for (net::MeshNodeId s : m_session->Speakers()) {
-            Voice& v = m_voices[s];
-            if (!v.ring) {
-                v.ring = std::make_shared<AudioRingBuffer>(48000 * 2);
-                v.stream = m_streams->Create(v.ring, 2, 48000);
-                v.entity = m_world->Create();
-                AudioEmitter e;
-                e.stream = v.stream, e.playing = true;
-                m_world->Add<AudioEmitter>(v.entity, e);
-            }
-            const std::size_t n = m_session->ReadAudio(s, buf);
-            v.ring->Write(std::span<const float>(buf.data(), n));
+        for (const net::ChatEvent& e : m_session->TakeEvents()) {
+            if (e.type == net::ChatEvent::Type::Left && m_voices) { m_voices->Remove(e.from); }
+            Log(e.type == net::ChatEvent::Type::Text ? e.who + ": " + e.text : e.text, e.type != net::ChatEvent::Type::Text);
         }
+        if (now >= m_nextUi) { Refresh(level); m_nextUi = now + 100; }
+    }
+    /// Each speaker's stereo (already placed by the room) into its own stream.
+    void Play() {
+        if (!m_voices) { return; }
+        std::vector<float> buf(8192);
+        for (net::MeshNodeId s : m_session->Speakers()) { m_voices->Feed(s, std::span<const float>(buf.data(), m_session->ReadAudio(s, buf))); }
     }
     void SetSlot(std::size_t i, const std::string& label, float x, float y, bool talking, bool me) {
         auto [dot, text] = m_dots[i];
@@ -221,7 +207,7 @@ private:
         const auto members = m_session->Members();
         for (std::size_t i = 0; i < std::size_t(kSlots); ++i) {
             if (i < members.size()) {
-                const chat::Member& m = members[i];
+                const net::ChatMember& m = members[i];
                 SetSlot(i, m.name, m.x, m.y, m.talking, false);
                 (*m_doc)[m_rows[i]].inlineStyle = "display: block";
                 (*m_doc)[m_rows[i]].text = (m.talking ? "(talking) " : "") + m.name + " - " + m.route;
@@ -234,13 +220,15 @@ private:
         else { (*m_doc)[m_dots[kSlots].first].inlineStyle = "display: none"; }
         // LAN games (Join fills the server field)
         std::string lan;
-        for (const net::LanHost& g : m_lan.Hosts()) { lan += (lan.empty() ? "on this network: " : ", ") + g.name; }
+        for (const net::LanHost& g : m_session->LanHosts()) { lan += (lan.empty() ? "on this network: " : ", ") + g.name; }
         (*m_doc)[m_doc->FindById("lan")].text = lan;
-        if (!m_lan.Hosts().empty() && Field("server").empty() && !m_session->Hosting()) { m_doc->SetValue("server", m_lan.Hosts().front().Target()); m_fields["server"] = m_lan.Hosts().front().Target(); }
+        if (!m_session->LanHosts().empty() && Field("server").empty() && !m_session->Hosting()) {
+            const std::string target = m_session->LanHosts().front().Target();
+            m_doc->SetValue("server", target), m_fields["server"] = target;
+        }
         m_doc->InvalidateStyles();
     }
 
-    struct Voice { std::shared_ptr<AudioRingBuffer> ring; std::uint32_t stream = 0; Entity entity{}; };
     ui::UiScreens* m_screens = nullptr;
     ui::Document* m_doc = nullptr;
     IAudioStreams* m_streams = nullptr;
@@ -250,72 +238,23 @@ private:
     IMediaCodecs* m_codecs = nullptr;
     World* m_world = nullptr;
     Logger* m_log = nullptr;
-    std::unique_ptr<chat::ChatSession> m_session;
-    net::LanDiscovery m_lan;
+    std::unique_ptr<net::ChatRoom> m_session;
+    std::unique_ptr<VoicePlayback> m_voices;
     std::map<std::string, std::string> m_fields;
     std::vector<std::pair<ui::NodeId, ui::NodeId>> m_dots;
     std::vector<ui::NodeId> m_rows, m_logLines;
-    std::map<net::MeshNodeId, Voice> m_voices;
     double m_nextUi = 0;
 };
-
-/// Headless: a host and a guest (real UDP on this machine) exchange text, positions and a second of voice.
-int SelfTest() {
-    auto codecs = CreateDefaultMediaCodecs();
-    chat::ChatSession host(*codecs), guest(*codecs);
-    if (!host.Host("host", "test", 0)) { std::puts("selftest: cannot host"); return 1; }
-    std::printf("invite: %s\n", host.Invite().c_str());
-    guest.Join(host.Invite(), "guest", "test");
-    host.SetPosition(100, 300), guest.SetPosition(500, 300); // the guest stands 4 m to the host's right
-    std::vector<float> tone(960), silence(960, 0.0f);
-    bool texted = false;
-    int heardText = 0, frames = 0;
-    std::size_t audio = 0;
-    float left = 0, right = 0;
-    const double start = NowMs();
-    std::uint32_t phase = 0;
-    while (NowMs() - start < 6000) {
-        const double now = NowMs();
-        const bool joined = host.Joined() && guest.Joined() && !host.Members().empty() && !guest.Members().empty();
-        for (float& s : tone) { s = 0.3f * std::sin(float(phase++) * 2 * 3.14159265f * 220 / 48000); }
-        host.Update(now, joined ? std::span<const float>(tone) : std::span<const float>(silence));
-        guest.Update(now, silence);
-        if (joined && !texted) { host.SendText("hello from the host"), texted = true; }
-        for (const auto& e : guest.TakeEvents()) { if (e.type == chat::ChatEvent::Type::Text && e.text == "hello from the host") { ++heardText; } }
-        host.TakeEvents();
-        std::vector<float> buf(8192);
-        for (auto s : guest.Speakers()) {
-            const std::size_t n = guest.ReadAudio(s, buf);
-            for (std::size_t i = 0; i + 1 < n; i += 2) { left += buf[i] * buf[i], right += buf[i + 1] * buf[i + 1]; }
-            audio += n / 2;
-        }
-        if (joined && ++frames > 75 && audio > 48000) { break; }
-        // 20 ms a step: the voice frame size, so the mic keeps real time
-        while (NowMs() - now < 20) {}
-    }
-    const auto members = guest.Members();
-    const auto stats = guest.VoiceStats();
-    std::printf("joined: host %d guest %d, guest sees %zu member(s)%s\n", host.Joined(), guest.Joined(), members.size(),
-                members.empty() ? "" : (", route " + members[0].route + ", host at " + std::to_string(int(members[0].x)) + "," + std::to_string(int(members[0].y))).c_str());
-    std::printf("text heard: %d, voice samples heard: %zu (decoded %llu, concealed %llu), energy left %.1f right %.1f\n", heardText, audio,
-                (unsigned long long)stats.decoded, (unsigned long long)stats.concealed, double(left), double(right));
-    // the host is to the guest's left: its voice is louder in the left ear
-    const bool ok = host.Joined() && guest.Joined() && heardText == 1 && audio > 24000 && left > right * 2 && !members.empty() && int(members[0].x) == 100;
-    std::puts(ok ? "selftest: ok" : "selftest: FAILED");
-    return ok ? 0 : 1;
-}
 
 } // namespace
 
 int main(int argc, char** argv) {
     Utf8Args utf8Args(argc, argv);
     argc = utf8Args.Count(), argv = utf8Args.Argv();
-    for (int i = 1; i < argc; ++i) { if (std::string_view(argv[i]) == "--selftest") { return SelfTest(); } }
     EngineConfig config;
     config.appName = "Voice chat";
     CommandLine cli("voice_chat", "Group voice and text chat over the engine's peer-to-peer networking (Host, or Join with an invite code).");
-    cli.Example("", "the window: Host a room and share the invite, or paste one and Join")
-        .Example("--selftest", "headless check: host + guest on this machine exchange text and voice");
+    cli.Example("", "the window: Host a room and share the invite, or paste one and Join");
     if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
     Engine engine(config);
     engine.AddModule(std::make_unique<PlatformModule>(CreateDefaultWindow()));

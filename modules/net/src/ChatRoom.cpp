@@ -1,4 +1,4 @@
-#include "ChatSession.hpp"
+#include "macro/net/ChatRoom.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -6,17 +6,15 @@
 #include "macro/net/Invite.hpp"
 #include "macro/net/Serialize.hpp"
 
-namespace chat {
-using namespace macro;
-using namespace macro::net;
+namespace macro::net {
 
-ChatSession::ChatSession(const IMediaCodecs& codecs) : m_codecs(codecs) {
+ChatRoom::ChatRoom(const IMediaCodecs& codecs) : m_codecs(codecs) {
     m_desc.sampleRate = 48000, m_desc.channels = 1, m_desc.frameMs = 20, m_desc.bitrate = 24000, m_desc.expectedLossPercent = 5;
 }
 
-ChatSession::~ChatSession() { Leave(); }
+ChatRoom::~ChatRoom() { Leave(); }
 
-bool ChatSession::Host(const std::string& name, const std::string& room, std::uint16_t port) {
+bool ChatRoom::Host(const std::string& name, const std::string& room, std::uint16_t port, bool announceOnLan) {
     m_serverT = std::make_unique<PeerTransport>();
     if (!m_serverT->Listen(port, RendezvousDesc()) && !m_serverT->Listen(0, RendezvousDesc())) { m_serverT.reset(); return false; }
     m_serverMesh = std::make_unique<MeshNode>(*m_serverT, 0);
@@ -26,10 +24,11 @@ bool ChatSession::Host(const std::string& name, const std::string& room, std::ui
     invite.port = m_serverT->LocalPort(), invite.addresses = NetAddress::Local();
     if (invite.addresses.empty()) { invite.addresses.push_back(NetAddress::V4(127, 0, 0, 1, 0)); }
     m_invite = EncodeInvite(invite);
+    if (announceOnLan) { m_lan.Announce({m_serverT->LocalIdentity(), m_serverT->LocalPort(), room + " (" + name + ")"}); }
     return Join("127.0.0.1:" + std::to_string(m_serverT->LocalPort()) + "#" + m_serverT->LocalIdentity(), name, room);
 }
 
-bool ChatSession::Join(const std::string& target, const std::string& name, const std::string& room) {
+bool ChatRoom::Join(const std::string& target, const std::string& name, const std::string& room) {
     m_name = name, m_room = room, m_target = target;
     if (net::Invite invite; DecodeInvite(target, invite) && !invite.Targets().empty()) { m_target = invite.Targets()[0]; }
     m_t = std::make_unique<PeerTransport>();
@@ -39,9 +38,9 @@ bool ChatSession::Join(const std::string& target, const std::string& name, const
     o.punch = [t](const std::string& a) { t->Punch(a); };
     m_mesh = std::make_unique<MeshNode>(*m_t, 0xffff, o);
     m_rv = std::make_unique<RendezvousClient>(*m_t, *m_mesh);
-    m_rv->onJoined = [this](const RendezvousMember& m) { m_events.push_back({ChatEvent::Type::System, m.name, m.name + " joined"}); };
+    m_rv->onJoined = [this](const RendezvousMember& m) { m_events.push_back({ChatEvent::Type::Joined, m.id, m.name, m.name + " joined"}); };
     m_rv->onLeft = [this](const RendezvousMember& m) {
-        m_events.push_back({ChatEvent::Type::System, m.name, m.name + " left"});
+        m_events.push_back({ChatEvent::Type::Left, m.id, m.name, m.name + " left"});
         m_peers.erase(m.id);
         if (m_rx) { m_rx->Forget(m.id); }
     };
@@ -53,38 +52,39 @@ bool ChatSession::Join(const std::string& target, const std::string& name, const
     return m_tx->Ok();
 }
 
-void ChatSession::Leave() {
+void ChatRoom::Leave() {
     if (m_rv) { m_rv->Leave(); }
     if (m_t) { m_t->Flush(); }
     m_rv.reset(), m_mesh.reset(), m_t.reset(), m_tx.reset(), m_rx.reset();
     m_server.reset(), m_serverMesh.reset(), m_serverT.reset();
+    m_lan.Announce({});
     m_peers.clear(), m_pending.clear();
 }
 
-bool ChatSession::Joined() const { return m_rv && m_rv->Joined(); }
+bool ChatRoom::Joined() const { return m_rv && m_rv->Joined(); }
 
-std::string ChatSession::Status() const {
+std::string ChatRoom::Status() const {
     if (!m_rv) { return "not connected"; }
     if (m_rv->Joined()) { return "in " + m_room + " as " + m_name + " (" + std::to_string(m_rv->Members().size()) + " others)"; }
     return "connecting to " + m_target.substr(0, m_target.find('#')) + "...";
 }
 
-void ChatSession::Broadcast(std::span<const std::byte> bytes, bool reliable) {
+void ChatRoom::Broadcast(std::span<const std::byte> bytes, bool reliable) {
     if (!Joined()) { return; }
     for (const auto& [id, m] : m_rv->Members()) {
         if (!m_mesh->Send(id, bytes, reliable) && reliable) { m_pending.push_back({id, {bytes.begin(), bytes.end()}}); } // no route yet: retried
     }
 }
 
-void ChatSession::SendText(const std::string& text) {
+void ChatRoom::SendText(const std::string& text) {
     if (text.empty()) { return; }
     BitWriter w;
     w.Bits('C', 8), w.String(text);
     Broadcast(w.Bytes(), true);
-    m_events.push_back({ChatEvent::Type::Text, m_name, text});
+    m_events.push_back({ChatEvent::Type::Text, 0, m_name, text});
 }
 
-void ChatSession::OnMessage(MeshNodeId from, std::span<const std::byte> bytes, double nowMs) {
+void ChatRoom::OnMessage(MeshNodeId from, std::span<const std::byte> bytes, double nowMs) {
     if (bytes.empty() || !m_rv) { return; }
     BitReader r(bytes);
     const char type = char(r.Bits(8));
@@ -92,7 +92,7 @@ void ChatSession::OnMessage(MeshNodeId from, std::span<const std::byte> bytes, d
     const std::string who = member == m_rv->Members().end() ? "?" : member->second.name;
     if (type == 'C') {
         const std::string text = r.String(2000);
-        if (r.Ok()) { m_events.push_back({ChatEvent::Type::Text, who, text}); }
+        if (r.Ok()) { m_events.push_back({ChatEvent::Type::Text, from, who, text}); }
     } else if (type == 'P') {
         Peer& p = m_peers[from];
         p.x = r.F32(), p.y = r.F32();
@@ -105,13 +105,14 @@ void ChatSession::OnMessage(MeshNodeId from, std::span<const std::byte> bytes, d
     }
 }
 
-void ChatSession::Update(double nowMs, std::span<const float> mic) {
+void ChatRoom::Update(double nowMs, std::span<const float> mic) {
     m_now = nowMs;
+    m_lan.Update(nowMs);
     if (m_server) { m_serverMesh->Update(nowMs), m_server->Update(), m_serverT->Flush(); }
     if (!m_mesh) { return; }
     m_mesh->Update(nowMs);
     m_rv->Update();
-    if (Joined() && !m_wasJoined) { m_events.push_back({ChatEvent::Type::System, m_name, "joined " + m_room}); }
+    if (Joined() && !m_wasJoined) { m_events.push_back({ChatEvent::Type::System, 0, m_name, "joined " + m_room}); }
     m_wasJoined = Joined();
     std::erase_if(m_pending, [&](const auto& p) { return !m_rv->Members().contains(p.first) || m_mesh->Send(p.first, p.second, true); });
     for (MeshMessage& m : m_mesh->Received()) { OnMessage(m.from, m.bytes, nowMs); }
@@ -142,23 +143,12 @@ void ChatSession::Update(double nowMs, std::span<const float> mic) {
     for (MeshNodeId s : m_rx->Speakers()) {
         Peer& p = m_peers[s];
         const std::size_t n = m_rx->Read(s, mono);
-        const float dx = (p.x - m_x) / 100, dy = (p.y - m_y) / 100; // metres
-        const float dist = std::sqrt(dx * dx + dy * dy);
-        const float pan = std::clamp(dx / 4.0f, -0.85f, 0.85f);            // mostly to one side 4 m off-centre (some reaches the far ear)
-        const float angle = (pan + 1) * 0.785398f;                          // equal-power: cos / sin of 0..pi/2
-        const float gain = 1.0f / (1.0f + 0.15f * dist * dist);             // softened inverse square (no blow-up close by)
-        const float cutoff = std::max(1500.0f, 16000.0f / (1.0f + 0.5f * dist)); // far voices lose their highs
-        const float a = 1.0f - std::exp(-2.0f * 3.14159265f * cutoff / 48000.0f);
-        const float l = std::cos(angle) * gain, r = std::sin(angle) * gain;
-        for (std::size_t i = 0; i < n; ++i) {
-            p.lowpass[0] += a * (mono[i] - p.lowpass[0]);
-            p.stereo.push_back(p.lowpass[0] * l), p.stereo.push_back(p.lowpass[0] * r);
-        }
+        p.pan.Process(std::span<const float>(mono.data(), n), (p.x - m_x) / 100, (p.y - m_y) / 100, p.stereo); // 100 px = 1 m
         if (p.stereo.size() > 48000 * 2) { p.stereo.erase(p.stereo.begin(), p.stereo.begin() + std::ptrdiff_t(p.stereo.size() - 48000 * 2)); }
     }
 }
 
-std::size_t ChatSession::ReadAudio(MeshNodeId speaker, std::span<float> out) {
+std::size_t ChatRoom::ReadAudio(MeshNodeId speaker, std::span<float> out) {
     const auto it = m_peers.find(speaker);
     if (it == m_peers.end()) { return 0; }
     const std::size_t n = std::min(out.size(), it->second.stereo.size()) & ~std::size_t(1);
@@ -167,17 +157,17 @@ std::size_t ChatSession::ReadAudio(MeshNodeId speaker, std::span<float> out) {
     return n;
 }
 
-std::vector<MeshNodeId> ChatSession::Speakers() const {
+std::vector<MeshNodeId> ChatRoom::Speakers() const {
     std::vector<MeshNodeId> out;
     for (const auto& [id, p] : m_peers) { if (!p.stereo.empty()) { out.push_back(id); } }
     return out;
 }
 
-std::vector<Member> ChatSession::Members() const {
-    std::vector<Member> out;
+std::vector<ChatMember> ChatRoom::Members() const {
+    std::vector<ChatMember> out;
     if (!m_rv) { return out; }
     for (const auto& [id, m] : m_rv->Members()) {
-        Member x;
+        ChatMember x;
         x.id = id, x.name = m.name;
         if (const auto p = m_peers.find(id); p != m_peers.end()) { x.x = p->second.x, x.y = p->second.y, x.talking = m_now - p->second.lastVoiceMs < 300; }
         const MeshRoute r = m_mesh->Route(id);
@@ -187,6 +177,6 @@ std::vector<Member> ChatSession::Members() const {
     return out;
 }
 
-VoiceReceiver::Stats ChatSession::VoiceStats() const { return m_rx ? m_rx->GetStats() : VoiceReceiver::Stats{}; }
+VoiceReceiver::Stats ChatRoom::VoiceStats() const { return m_rx ? m_rx->GetStats() : VoiceReceiver::Stats{}; }
 
-} // namespace chat
+} // namespace macro::net

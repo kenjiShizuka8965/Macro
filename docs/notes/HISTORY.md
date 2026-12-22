@@ -1034,3 +1034,17 @@
   and talking state, chat log, mic meter). `voice_chat --selftest`: host + guest over real localhost UDP: text 1/1,
   68k samples heard, direct route, left/right energy 245/3.4 (host on the guest's left). tests/tas/voice_chat.tas
   passes under xvfb (host, type "hi", see it). Windows + macOS compile; lint 0; ours 85.3k lines.
+
+## 2026-12-22 22:45
+- User: app structure should be engine code. Moved: net::ChatRoom (modules/net/ChatRoom.hpp/.cpp: host / invite /
+  LAN announce + discovery, direct/relayed links, text queued until routed, positions, Opus voice, ChatEvent
+  Text/Joined/Left/System with sender id), VoicePan2D (core/audio/Voice.hpp: equal-power pan, softened inverse
+  square, distance low-pass), VoicePlayback (modules/audio: per-speaker ring + stream + emitter entity, volume,
+  Remove). apps/voice_chat is now only the HTML window (~250 lines). Test moved to module tests
+  (MACRO_MODULE_TEST=chat; same numbers). TAS, Windows, wasm, macOS files, lint 0.
+- RT question: CI 7900 XTX = 6.2 G rays/s closest-hit / 7.4 G any-hit with hardware ray query (1024^2 coherent
+  primary rays, 20k tris, 0.17 ms: probably launch-bound); compute walk 0.21 / 0.42 G (30x slower: binary stackless
+  miss-link BVH, no nearest-first). raytrac.ing's 19.6 G is a WebGL2 path tracer (no RT cores possible): not
+  comparable. RT in the renderer = hybrid (sun shadows + foveated glossy reflections), raster stays primary.
+  mJ/op for 0.17 ms ops implies ~500 W: energy attribution suspect. No scene depth texture exposed downstream.
+  Brief: docs/research/briefs/2026-12-22-glm-perf-audit.md.

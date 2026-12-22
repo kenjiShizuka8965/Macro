@@ -4,6 +4,7 @@
 #include "macro/net/BlobTransfer.hpp"
 #include "macro/net/Serialize.hpp"
 #include "macro/net/Invite.hpp"
+#include "macro/net/ChatRoom.hpp"
 #include "macro/net/Rendezvous.hpp"
 #include "macro/net/LanDiscovery.hpp"
 #include "macro/net/ClockSync.hpp"
@@ -3809,6 +3810,60 @@ void TestClockSync() {
 /// Voice: Opus through IMediaCodecs; four speakers with syllable-like speech over a lossy, jittery link into one
 /// receiver (jitter buffers, FEC recovery, concealment, voice-activity gating), the decoder pool lending / reusing
 /// decoders when there are more talkers than decoders, and the cost of 128 decoders at once.
+/// net::ChatRoom: a host and a guest (real UDP on this machine) exchange text, positions and voice; the host's voice
+/// arrives panned to the guest's left.
+void TestChatRoom() {
+#if !defined(__wasi__)
+    using namespace macro;
+    const auto NowMs = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    auto codecs = CreateDefaultMediaCodecs();
+    net::ChatRoom host(*codecs), guest(*codecs);
+    const auto names = codecs->VoiceCodecs();
+    if (std::find(names.begin(), names.end(), "opus") == names.end()) { std::printf("chat: no opus in this build (skipped)\n"); return; }
+    CHECK(host.Host("host", "test", 0, false));
+    guest.Join(host.Invite(), "guest", "test");
+    host.SetPosition(100, 300), guest.SetPosition(500, 300); // the guest stands 4 m to the host's right
+    std::vector<float> tone(960), silence(960, 0.0f);
+    bool texted = false;
+    int heardText = 0, frames = 0;
+    std::size_t audio = 0;
+    float left = 0, right = 0;
+    const double start = NowMs();
+    std::uint32_t phase = 0;
+    while (NowMs() - start < 6000) {
+        const double now = NowMs();
+        const bool joined = host.Joined() && guest.Joined() && !host.Members().empty() && !guest.Members().empty();
+        for (float& s : tone) { s = 0.3f * std::sin(float(phase++) * 2 * 3.14159265f * 220 / 48000); }
+        host.Update(now, joined ? std::span<const float>(tone) : std::span<const float>(silence));
+        guest.Update(now, silence);
+        if (joined && !texted) { host.SendText("hello from the host"), texted = true; }
+        for (const auto& e : guest.TakeEvents()) { if (e.type == net::ChatEvent::Type::Text && e.text == "hello from the host") { ++heardText; } }
+        host.TakeEvents();
+        std::vector<float> buf(8192);
+        for (auto s : guest.Speakers()) {
+            const std::size_t n = guest.ReadAudio(s, buf);
+            for (std::size_t i = 0; i + 1 < n; i += 2) { left += buf[i] * buf[i], right += buf[i + 1] * buf[i + 1]; }
+            audio += n / 2;
+        }
+        if (joined && ++frames > 75 && audio > 48000) { break; }
+        // 20 ms a step: the voice frame size, so the mic keeps real time
+        while (NowMs() - now < 20) {}
+    }
+    const auto members = guest.Members();
+    const auto stats = guest.VoiceStats();
+    std::printf("chat: joined: host %d guest %d, guest sees %zu member(s)%s\n", host.Joined(), guest.Joined(), members.size(),
+                members.empty() ? "" : (", route " + members[0].route + ", host at " + std::to_string(int(members[0].x)) + "," + std::to_string(int(members[0].y))).c_str());
+    std::printf("chat: text heard: %d, voice samples heard: %zu (decoded %llu, concealed %llu), energy left %.1f right %.1f\n", heardText, audio,
+                (unsigned long long)stats.decoded, (unsigned long long)stats.concealed, double(left), double(right));
+    // the host is to the guest's left: its voice is louder in the left ear
+    CHECK(host.Joined() && guest.Joined());
+    CHECK(heardText == 1);
+    CHECK(audio > 24000);
+    CHECK(left > right * 2);
+    CHECK(!members.empty() && int(members[0].x) == 100);
+#endif
+}
+
 void TestVoice() {
 #if !defined(__wasi__)
     auto codecs = macro::CreateDefaultMediaCodecs();
@@ -4020,6 +4075,7 @@ int main() {
     }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "chat") { TestChatRoom(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lan") { TestLanDiscovery(); return g_failures == 0 ? 0 : 1; }
@@ -4040,6 +4096,7 @@ int main() {
     TestLanDiscovery();
     TestClockSync();
     TestVoice();
+    TestChatRoom();
     TestNetModule();
     TestRollbackSession();
     TestSpz();

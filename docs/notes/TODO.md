@@ -84,6 +84,12 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
 - [ ] render-validate on xtx-linux: gallery gfx vs gl differs (mean 14.6/255, 24% of pixels >8) - identical numbers
       for 12+ runs, so a standing gallery-scene mismatch, not a regression; re-runs every cycle because it failed.
 
+## Renderer follow-ups (22 Dec, waiting on the GLM perf audit)
+- [ ] scene depth as a readable output (depth texture per 3D view: SSAO, DoF, soft particles, outlines, exports)
+- [ ] RT benchmark ops: more rays, incoherent directions, 1M-triangle scene; compute walker (wide BVH, short stack
+      in workgroup memory, nearest-first); BVH refit quality 28 -> rebuild policy
+- [ ] energy per op: attribution looks wrong for sub-ms ops (implied ~500 W)
+
 ## Voice chat demo (apps/voice_chat, 22 Dec)
 - [x] host/join/invite/LAN, text, positions, Opus voice, 2D DSP, window + selftest + TAS
 - [ ] per-person volume / mute, push-to-talk key, device pickers; web build (needs a browser transport)
