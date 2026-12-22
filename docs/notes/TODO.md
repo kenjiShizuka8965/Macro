@@ -80,6 +80,10 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
         clip-path circle / ellipse / polygon (+ hit test), mask-image gradients (strips), mix-blend-mode (Blend::Multiply on
         every backend, premultiplied source), resize (grip + drag), writing-mode (sideways layout, drawn turned), small-caps
 
+## CI red (22 Dec)
+- [ ] render-validate on xtx-linux: gallery gfx vs gl differs (mean 14.6/255, 24% of pixels >8) - identical numbers
+      for 12+ runs, so a standing gallery-scene mismatch, not a regression; re-runs every cycle because it failed.
+
 ## Voice chat demo (apps/voice_chat, 22 Dec)
 - [x] host/join/invite/LAN, text, positions, Opus voice, 2D DSP, window + selftest + TAS
 - [ ] per-person volume / mute, push-to-talk key, device pickers; web build (needs a browser transport)
