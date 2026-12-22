@@ -1,3 +1,6 @@
+#if defined(__APPLE__)
+#define __APPLE_USE_RFC_3542 1 // (IPV6_RECVPKTINFO / IPV6_PKTINFO)
+#endif
 #include "macro/net/Datagram.hpp"
 #include <algorithm>
 #include <chrono>
@@ -422,6 +425,12 @@ public:
         int on = 1; // receive coalescing (the kernel hands over runs of same-size datagrams from one sender at once)
         setsockopt(m_socket, IPPROTO_UDP, UDP_GRO, &on, sizeof on);
 #endif
+#if !defined(_WIN32)
+        if (!m_v4) { // which of our addresses each datagram was sent to (so answers go out from that address)
+            int yes = 1;
+            m_pktinfo = setsockopt(m_socket, IPPROTO_IPV6, IPV6_RECVPKTINFO, &yes, sizeof yes) == 0;
+        }
+#endif
         sockaddr_storage local{};
         socklen_t len = sizeof local;
         getsockname(m_socket, reinterpret_cast<sockaddr*>(&local), &len);
@@ -430,18 +439,22 @@ public:
     }
     std::uint16_t LocalPort() const override { return m_port; }
 #if defined(__linux__)
-    void SendBatch(const NetAddress& to, std::span<const std::byte> bytes, std::size_t segment) override {
+    void SendBatch(const NetAddress& to, std::span<const std::byte> bytes, std::size_t segment) override { SendBatchFrom(NetAddress{}, to, bytes, segment); }
+    void SendBatchFrom(const NetAddress& local, const NetAddress& to, std::span<const std::byte> bytes, std::size_t segment) override {
         if (m_socket == kNoSocket || segment == 0) { return; }
-        if (!m_gso || bytes.size() <= segment) { IDatagramSocket::SendBatch(to, bytes, segment); return; }
+        if (!m_gso || bytes.size() <= segment) {
+            for (std::size_t at = 0; at < bytes.size(); at += segment) { SendFrom(local, to, bytes.subspan(at, std::min(segment, bytes.size() - at))); }
+            return;
+        }
         sockaddr_storage addr{};
         socklen_t addrLen = 0;
         if (!ToSockaddr(to, addr, addrLen)) { return; }
         const std::size_t perCall = std::max<std::size_t>(1, std::min<std::size_t>(64, 65000 / segment)) * segment;
         for (std::size_t at = 0; at < bytes.size(); at += perCall) {
             const std::size_t len = std::min(perCall, bytes.size() - at);
-            if (len <= segment) { SendTo(to, bytes.subspan(at, len)); continue; }
+            if (len <= segment) { SendFrom(local, to, bytes.subspan(at, len)); continue; }
             iovec iov{const_cast<std::byte*>(bytes.data() + at), len};
-            alignas(cmsghdr) char control[CMSG_SPACE(sizeof(std::uint16_t))] = {};
+            alignas(cmsghdr) char control[kControlBytes] = {};
             msghdr m{};
             m.msg_name = &addr, m.msg_namelen = addrLen, m.msg_iov = &iov, m.msg_iovlen = 1;
             m.msg_control = control, m.msg_controllen = sizeof control;
@@ -449,12 +462,32 @@ public:
             c->cmsg_level = IPPROTO_UDP, c->cmsg_type = UDP_SEGMENT, c->cmsg_len = CMSG_LEN(sizeof(std::uint16_t));
             const std::uint16_t seg = std::uint16_t(segment);
             std::memcpy(CMSG_DATA(c), &seg, sizeof seg);
+            std::size_t used = CMSG_SPACE(sizeof(std::uint16_t));
+            if (cmsghdr* pk = CMSG_NXTHDR(&m, c); pk && AddSource(pk, local)) { used += CMSG_SPACE(sizeof(in6_pktinfo)); }
+            m.msg_controllen = used;
             if (sendmsg(m_socket, &m, 0) < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
                 m_gso = false; // (no GSO here: old kernel, or a path that cannot do it) - the plain way from now on
-                IDatagramSocket::SendBatch(to, bytes.subspan(at), segment);
+                for (std::size_t k = at; k < bytes.size(); k += segment) { SendFrom(local, to, bytes.subspan(k, std::min(segment, bytes.size() - k))); }
                 return;
             }
         }
+    }
+#endif
+#if !defined(_WIN32)
+    void SendFrom(const NetAddress& local, const NetAddress& to, std::span<const std::byte> bytes) override {
+        if (m_socket == kNoSocket) { return; }
+        if (!m_pktinfo || !UsableSource(local)) { SendTo(to, bytes); return; }
+        sockaddr_storage addr{};
+        socklen_t addrLen = 0;
+        if (!ToSockaddr(to, addr, addrLen)) { return; }
+        iovec iov{const_cast<std::byte*>(bytes.data()), bytes.size()};
+        alignas(cmsghdr) char control[kControlBytes] = {};
+        msghdr m{};
+        m.msg_name = &addr, m.msg_namelen = addrLen, m.msg_iov = &iov, m.msg_iovlen = 1;
+        m.msg_control = control, m.msg_controllen = sizeof control;
+        AddSource(CMSG_FIRSTHDR(&m), local);
+        m.msg_controllen = CMSG_SPACE(sizeof(in6_pktinfo));
+        if (sendmsg(m_socket, &m, 0) < 0 && errno != EAGAIN && errno != EWOULDBLOCK) { SendTo(to, bytes); }
     }
 #endif
     void SendTo(const NetAddress& to, std::span<const std::byte> bytes) override {
@@ -480,7 +513,7 @@ public:
         mmsghdr msgs[kGroMessages];
         iovec iovs[kGroMessages];
         sockaddr_storage froms[kGroMessages];
-        alignas(cmsghdr) char controls[kGroMessages][CMSG_SPACE(sizeof(int))];
+        alignas(cmsghdr) char controls[kGroMessages][kControlBytes];
         for (int i = 0; i < kGroMessages; ++i) {
             iovs[i] = {m_arena.data() + std::size_t(i) * 65536, 65536};
             msgs[i] = {};
@@ -492,12 +525,14 @@ public:
         for (int i = 0; i < got; ++i) {
             const NetAddress a = FromSockaddr(froms[i]);
             std::size_t segment = msgs[i].msg_len;
+            NetAddress local{};
             for (cmsghdr* c = CMSG_FIRSTHDR(&msgs[i].msg_hdr); c; c = CMSG_NXTHDR(&msgs[i].msg_hdr, c)) {
                 if (c->cmsg_level == IPPROTO_UDP && c->cmsg_type == UDP_GRO) { int s = 0; std::memcpy(&s, CMSG_DATA(c), sizeof s); if (s > 0) { segment = std::size_t(s); } }
+                LocalFrom(c, local);
             }
             const std::byte* base = m_arena.data() + std::size_t(i) * 65536;
             for (std::size_t at = 0; at < msgs[i].msg_len; at += segment) {
-                out.push_back({a, std::span<const std::byte>(base + at, std::min<std::size_t>(segment, msgs[i].msg_len - at))}), ++n;
+                out.push_back({a, std::span<const std::byte>(base + at, std::min<std::size_t>(segment, msgs[i].msg_len - at)), local}), ++n;
             }
         }
         return got == kGroMessages ? std::max<std::size_t>(n, max) : n; // (a full batch reports "there may be more")
@@ -511,7 +546,17 @@ public:
             sockaddr_storage from{};
             socklen_t len = sizeof from;
             char* dst = reinterpret_cast<char*>(m_arena.data() + used);
+            NetAddress local{};
+#if defined(_WIN32)
             const auto got = recvfrom(m_socket, dst, 2048, 0, reinterpret_cast<sockaddr*>(&from), &len);
+#else
+            iovec iov{dst, 2048};
+            alignas(cmsghdr) char control[kControlBytes];
+            msghdr m{};
+            m.msg_name = &from, m.msg_namelen = len, m.msg_iov = &iov, m.msg_iovlen = 1, m.msg_control = control, m.msg_controllen = sizeof control;
+            const auto got = recvmsg(m_socket, &m, 0);
+            if (got > 0) { for (cmsghdr* c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) { LocalFrom(c, local); } }
+#endif
             if (got <= 0) { break; } // (would block / error: nothing more now)
             NetAddress a;
             if (from.ss_family == AF_INET6) {
@@ -521,7 +566,7 @@ public:
                 const auto* s = reinterpret_cast<const sockaddr_in*>(&from);
                 std::memcpy(a.ip, kMapped, 12), std::memcpy(a.ip + 12, &s->sin_addr, 4), a.port = ntohs(s->sin_port);
             }
-            out.push_back({a, std::span<const std::byte>(m_arena.data() + used, std::size_t(got))});
+            out.push_back({a, std::span<const std::byte>(m_arena.data() + used, std::size_t(got)), local});
             used += std::size_t(got), ++n;
         }
         return n;
@@ -533,6 +578,32 @@ public:
 
 private:
     static constexpr int kGroMessages = 16;
+#if !defined(_WIN32)
+    static constexpr std::size_t kControlBytes = CMSG_SPACE(sizeof(int)) + CMSG_SPACE(sizeof(in6_pktinfo)) + 64;
+    // the destination address of a received datagram (IPv6 socket: IPv4 arrives as ::ffff:a.b.c.d)
+    static void LocalFrom(cmsghdr* c, NetAddress& local) {
+        if (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_PKTINFO) {
+            in6_pktinfo info;
+            std::memcpy(&info, CMSG_DATA(c), sizeof info);
+            std::memcpy(local.ip, &info.ipi6_addr, 16);
+        }
+    }
+    // IPv6 sources only (an IPv4 source on a dual-stack socket is left to the OS), never link-local (needs a scope)
+    static bool UsableSource(const NetAddress& a) {
+        bool zero = true;
+        for (std::uint8_t b : a.ip) { zero = zero && b == 0; }
+        return !zero && !a.IsV4() && !(a.ip[0] == 0xfe && (a.ip[1] & 0xc0) == 0x80);
+    }
+    static bool AddSource(cmsghdr* c, const NetAddress& local) {
+        if (!c || !UsableSource(local)) { return false; }
+        c->cmsg_level = IPPROTO_IPV6, c->cmsg_type = IPV6_PKTINFO, c->cmsg_len = CMSG_LEN(sizeof(in6_pktinfo));
+        in6_pktinfo info{};
+        std::memcpy(&info.ipi6_addr, local.ip, 16);
+        std::memcpy(CMSG_DATA(c), &info, sizeof info);
+        return true;
+    }
+    bool m_pktinfo = false;
+#endif
     bool ToSockaddr(const NetAddress& to, sockaddr_storage& out, socklen_t& len) const {
         if (m_v4) {
             if (!to.IsV4()) { return false; }

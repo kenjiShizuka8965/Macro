@@ -46,6 +46,7 @@ struct NetAddressHash {
 struct Datagram {
     NetAddress from;
     std::span<const std::byte> bytes;
+    NetAddress local{}; ///< the address of ours it was sent to (all zero: unknown). Answer from it: see SendFrom.
 };
 
 class IDatagramSocket : public NonCopyable {
@@ -56,6 +57,11 @@ public:
     virtual std::uint16_t LocalPort() const = 0;
     /// Queues / sends one datagram (fire and forget: UDP).
     virtual void SendTo(const NetAddress& to, std::span<const std::byte> bytes) = 0;
+    /// Send from one of our own addresses (the one a peer contacted us on). A machine with several addresses (IPv6
+    /// privacy addresses, several networks) otherwise answers from whichever the OS prefers, and the peer - or its
+    /// NAT / firewall - drops an answer from an address it never sent to. All-zero `local`: the OS chooses.
+    virtual void SendFrom(const NetAddress& local, const NetAddress& to, std::span<const std::byte> bytes) { (void)local; SendTo(to, bytes); }
+    virtual void SendBatchFrom(const NetAddress& local, const NetAddress& to, std::span<const std::byte> bytes, std::size_t segment) { (void)local; SendBatch(to, bytes, segment); }
     /// Several datagrams to one address in one go: `bytes` is back-to-back datagrams of `segment` bytes each, the
     /// last one possibly shorter. Linux hands the whole run to the kernel at once (UDP GSO: one system call, the
     /// kernel / network card splits it); elsewhere it is a loop of SendTo.

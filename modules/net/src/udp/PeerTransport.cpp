@@ -82,6 +82,7 @@ struct PeerTransport::Connection {
     enum class State : std::uint8_t { Connecting, Accepting, Connected, Closed } state = State::Connecting;
     PeerId peer;
     NetAddress addr;
+    NetAddress localAddr{}; ///< server side: our address the client contacted (answers go out from it)
     bool client = false;
     std::uint32_t localId = 0, remoteId = 0;
     std::array<std::uint8_t, 32> ephSecret{}, ephPublic{}, remoteStatic{}, sendKey{}, recvKey{};
@@ -134,8 +135,13 @@ struct PeerTransport::Connection {
     // congestion signals (real-time traffic: random loss on 4G / satellite / Wi-Fi is not congestion; a queue is)
     double minRtt = 0, minRttAt = 0;     ///< lowest round trip over the last 10 s: the path without queues
     double queueingSince = -1;           ///< a "queue" that never drains is a longer route: re-baseline
+    // per round trip: the lowest RTT seen in it. Above the baseline by more than max(5 ms, baseline / 4) = a standing
+    // queue in some router (jitter alone does not raise a round's minimum): exit slow start, shrink x0.85, no growth
+    std::uint64_t roundEndPn = 0;
+    double roundMinRtt = 1e18, roundStart = 0, roundAcked = 0; ///< (+ bytes acknowledged in the round: the delivery rate)
+    bool standing = false;
     std::uint32_t roundSent = 0, roundLost = 0; ///< packets since the last congestion decision
-    bool Queueing() const { return minRtt > 0 && srtt > minRtt + std::max(10.0, minRtt * 0.5); }
+    bool Queueing() const { return standing || (minRtt > 0 && srtt > minRtt + std::max(10.0, minRtt * 0.5)); }
     double lossEwma = 0;
     std::uint64_t bytesSent = 0, bytesReceived = 0;
     std::string closeReason;
@@ -250,7 +256,7 @@ void PeerTransport::Close(Connection& c, std::string reason, bool tellPeer) {
             std::uint8_t nonce[24];
             Nonce(nonce, c.nextPn++, c.client ? 0 : 1);
             detail::AeadLock(U8(m_packet.data() + at), U8(m_packet.data() + at + plain.size()), c.sendKey.data(), nonce, U8(m_packet.data()), at, U8(plain.data()), plain.size());
-            m_socket->SendTo(c.addr, m_packet);
+            m_socket->SendFrom(c.localAddr, c.addr, m_packet);
         }
     }
     const bool wasConnected = c.state == Connection::State::Connected || c.client;
@@ -315,7 +321,8 @@ void PeerTransport::SendPackets(Connection& c, double now) {
         const std::size_t room = mtu - kDataHeader - kMac;
         bool full = false;
         // messages, lanes by priority then weight; congestion window limits ack-eliciting data
-        auto canSend = [&] { return c.bytesInFlight + double(plain.size()) + double(mtu) <= c.cwnd; };
+        // (the top-priority lanes may go 4 packets past the window: realtime traffic never waits behind bulk in flight)
+        auto canSend = [&](std::uint8_t priority) { return c.bytesInFlight + double(plain.size()) + double(mtu) <= c.cwnd + (priority == 0 ? 4.0 * double(mtu) : 0.0); };
         for (std::size_t oi = 0; oi < order.size() && !full;) {
             // one priority group: fair queuing by weight inside it (the channel that has been served least per weight
             // goes next; a channel that was idle starts level with the others, so it cannot bank credit)
@@ -363,7 +370,7 @@ void PeerTransport::SendPackets(Connection& c, double now) {
                 const std::size_t offset = std::size_t(fragment) * fragSize;
                 const std::size_t len = std::min(fragSize, m->data->size() - std::min(offset, m->data->size()));
                 const std::size_t need = 1 + 1 + 1 + 4 + 2 + ((m->flags & kFlagFragment) ? 8 : 0) + len;
-                if (plain.size() + need > room || !canSend()) { full = true; break; }
+                if (plain.size() + need > room || !canSend(m_desc.channels[chi].priority)) { full = true; break; }
                 plain.push_back(std::byte(kFrameMessage)), plain.push_back(std::byte(chi)), plain.push_back(std::byte(m->flags));
                 Put32(plain, m->seq), Put16(plain, std::uint16_t(len));
                 if (m->flags & kFlagFragment) { Put32(plain, std::uint32_t(offset)), Put32(plain, std::uint32_t(m->data->size())); }
@@ -390,11 +397,11 @@ void PeerTransport::SendPackets(Connection& c, double now) {
         detail::AeadLock(U8(m_packet.data() + at), U8(m_packet.data() + at + plain.size()), c.sendKey.data(), nonce, U8(m_packet.data()), at, U8(plain.data()), plain.size());
         // batch: a run of equal-size packets goes out in one call (the last may be shorter); a bigger one starts anew
         if (!m_batch.empty() && (m_packet.size() > m_batchSegment || m_batch.size() + m_packet.size() > 63 * 1024)) {
-            m_socket->SendBatch(c.addr, m_batch, m_batchSegment), m_batch.clear();
+            m_socket->SendBatchFrom(c.localAddr, c.addr, m_batch, m_batchSegment), m_batch.clear();
         }
         if (m_batch.empty()) { m_batchSegment = m_packet.size(); }
         m_batch.insert(m_batch.end(), m_packet.begin(), m_packet.end());
-        if (m_packet.size() < m_batchSegment) { m_socket->SendBatch(c.addr, m_batch, m_batchSegment), m_batch.clear(); }
+        if (m_packet.size() < m_batchSegment) { m_socket->SendBatchFrom(c.localAddr, c.addr, m_batch, m_batchSegment), m_batch.clear(); }
         ++c.nextPn;
         c.lastSend = now, c.bytesSent += m_packet.size();
         if (sp.elicits) {
@@ -405,7 +412,7 @@ void PeerTransport::SendPackets(Connection& c, double now) {
         }
         if (!full) { break; } // (everything that could go went)
     }
-    if (!m_batch.empty()) { m_socket->SendBatch(c.addr, m_batch, m_batchSegment), m_batch.clear(); }
+    if (!m_batch.empty()) { m_socket->SendBatchFrom(c.localAddr, c.addr, m_batch, m_batchSegment), m_batch.clear(); }
 }
 
 // ------------------------------------------------------------------------------------------------- receiving
@@ -422,7 +429,7 @@ void PeerTransport::Handshake(const Datagram& d, std::uint8_t type) {
         // already answered (a repeated Hello): the same Welcome again
         for (auto& [id, c] : m_byPeer) {
             if (!c->client && c->addr == d.from && c->remoteId == clientId && c->state != Connection::State::Closed) {
-                if (!c->welcome.empty()) { m_socket->SendTo(d.from, c->welcome); }
+                if (!c->welcome.empty()) { m_socket->SendFrom(d.local, d.from, c->welcome); }
                 return;
             }
         }
@@ -441,7 +448,7 @@ void PeerTransport::Handshake(const Datagram& d, std::uint8_t type) {
         if (crypto_verify16(got, want) != 0 && crypto_verify16(got, prev) != 0) {
             std::vector<std::byte> ch;
             ch.push_back(std::byte(kChallenge)), Put32(ch, clientId), PutBytes(ch, want, 16);
-            m_socket->SendTo(d.from, ch);
+            m_socket->SendFrom(d.local, d.from, ch);
             return;
         }
         std::size_t live = 0;
@@ -451,7 +458,7 @@ void PeerTransport::Handshake(const Datagram& d, std::uint8_t type) {
             r.push_back(std::byte(kRefused)), Put32(r, clientId);
             const char* why = "full";
             PutBytes(r, why, 4);
-            m_socket->SendTo(d.from, r);
+            m_socket->SendFrom(d.local, d.from, r);
             return;
         }
         auto c = std::make_unique<Connection>();
@@ -482,7 +489,8 @@ void PeerTransport::Handshake(const Datagram& d, std::uint8_t type) {
         Nonce(nonce, ~0ull, 1);
         const std::uint8_t word[4] = {'W', 'L', 'C', 'M'};
         detail::AeadLock(U8(w.data() + at), U8(w.data() + at + 4), c->sendKey.data(), nonce, U8(w.data()), at, word, 4);
-        m_socket->SendTo(d.from, w);
+        c->localAddr = d.local;
+        m_socket->SendFrom(d.local, d.from, w);
         c->channels.resize(m_desc.channels.size());
         c->cwnd = double(m_options.mtu) * 10;
         c->lastRecv = now, c->lastSend = now;
@@ -491,17 +499,21 @@ void PeerTransport::Handshake(const Datagram& d, std::uint8_t type) {
         return;
     }
     // client side: answers to our Hello
-    const auto it = m_pendingByAddress.find(d.from);
-    if (it == m_pendingByAddress.end() || n < 5) { return; }
-    Connection& c = *it->second;
-    if (c.state != Connection::State::Connecting || Get32(p + 1) != c.localId) { return; }
+    // (found by our connection id, not by address: a host with several addresses may answer from another one than
+    // we dialled; only the authenticated Welcome moves our connection to the address it came from)
+    if (n < 5) { return; }
+    const auto byId = m_byLocalId.find(Get32(p + 1));
+    if (byId == m_byLocalId.end()) { return; }
+    Connection& c = *byId->second;
+    if (!c.client || c.state != Connection::State::Connecting) { return; }
     if (type == kChallenge && n >= 21) {
         std::memcpy(c.cookie, p + 5, 16), c.haveCookie = true;
         c.helloAt = -1e9, c.helloTries = 0; // (resend now, with the cookie)
         return;
     }
     if (type == kRefused) {
-        m_pendingByAddress.erase(it);
+        if (d.from != c.addr) { return; } // (unauthenticated: only from where we dialled)
+        m_pendingByAddress.erase(c.addr);
         Close(c, "refused: " + std::string(reinterpret_cast<const char*>(p + 5), n - 5), false);
         return;
     }
@@ -525,7 +537,8 @@ void PeerTransport::Handshake(const Datagram& d, std::uint8_t type) {
         Nonce(nonce, ~0ull, 1);
         const std::size_t at = 1 + 4 + 4 + 32 + 32;
         if (detail::AeadUnlock(word, U8(p + at + 4), recv.data(), nonce, U8(p), at, U8(p + at), 4) != 0 || std::memcmp(word, "WLCM", 4) != 0) { return; }
-        m_pendingByAddress.erase(it);
+        m_pendingByAddress.erase(c.addr);
+        c.addr = d.from;
         if (!c.pin.empty() && Fingerprint(ss) != c.pin) { Close(c, "refused: the host is not " + c.pin, false); return; }
         c.remoteId = Get32(p + 5), c.remoteStatic = ss, c.sendKey = send, c.recvKey = recv;
         crypto_wipe(c.ephSecret.data(), 32);
@@ -615,7 +628,7 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
             for (auto pit = c.inFlight.begin(); pit != c.inFlight.end();) {
                 if (!acked(pit->pn)) { ++pit; continue; }
                 if (pit->pn == largest) { newest = true, sentAt = pit->time; }
-                c.bytesInFlight -= pit->bytes;
+                c.bytesInFlight -= pit->bytes, c.roundAcked += pit->bytes;
                 for (const auto& fr : pit->reliable) { // fragments acknowledged: a complete message is forgotten
                     auto& ch = c.channels[fr.channel];
                     const auto mit = ch.reliable.find(fr.seq);
@@ -624,7 +637,7 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
                     if (++mit->second.acked == mit->second.fragments) { ch.reliable.erase(mit); }
                 }
                 // congestion: grow (slow start below ssthresh, else ~one packet per window) - not while a queue builds
-                if (pit->pn > c.recoveryPn && !c.Queueing()) { c.cwnd += c.cwnd < c.ssthresh ? pit->bytes : double(m_options.mtu) * pit->bytes / c.cwnd; }
+                if (pit->pn > c.recoveryPn && !c.standing) { c.cwnd += c.cwnd < c.ssthresh ? pit->bytes : double(m_options.mtu) * pit->bytes / c.cwnd; }
                 c.lossEwma *= 0.95; // (per packet: an ack pulls the loss estimate down, a loss pushes it up)
                 pit = c.inFlight.erase(pit);
             }
@@ -633,9 +646,25 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
                 if (c.srtt == 0) { c.srtt = sample, c.rttvar = sample / 2; }
                 else { c.rttvar = 0.75 * c.rttvar + 0.25 * std::fabs(c.srtt - sample), c.srtt = 0.875 * c.srtt + 0.125 * sample; }
                 if (c.minRtt == 0 || sample < c.minRtt || now - c.minRttAt > 10000) { c.minRtt = sample, c.minRttAt = now; }
-                if (!c.Queueing()) { c.queueingSince = -1; }
-                else if (c.queueingSince < 0) { c.queueingSince = now; }
-                else if (now - c.queueingSince > std::max(2000.0, 8 * c.srtt)) { c.minRtt = sample, c.minRttAt = now, c.queueingSince = -1; } // (the route changed)
+                c.roundMinRtt = std::min(c.roundMinRtt, sample);
+            }
+            if (largest >= c.roundEndPn && c.roundMinRtt < 1e17) { // a round trip completed: was there a standing queue in it?
+                c.standing = c.roundMinRtt > c.minRtt + std::max(5.0, c.minRtt * 0.25);
+                if (c.standing) {
+                    // drain: to ~1.5x what the path delivered per baseline round trip (the queue goes in a round or
+                    // two), at least a 15% step; and out of slow start
+                    const double rate = c.roundAcked / std::max(1.0, now - c.roundStart); // bytes per ms, while the queue was full
+                    const double bdp = rate * c.minRtt * 1.5;
+                    c.cwnd = std::max(double(m_options.mtu) * 4, std::min(c.cwnd * 0.85, std::max(bdp, double(m_options.mtu) * 4)));
+                    c.ssthresh = std::min(c.ssthresh, c.cwnd);
+                    if (c.queueingSince < 0) { c.queueingSince = now; }
+                    else if (now - c.queueingSince > std::max(2000.0, 8 * c.srtt)) { // shrinking did not drain it: a longer route
+                        c.minRtt = c.roundMinRtt, c.minRttAt = now, c.queueingSince = -1, c.standing = false;
+                    }
+                } else {
+                    c.queueingSince = -1;
+                }
+                c.roundEndPn = c.nextPn, c.roundMinRtt = 1e18, c.roundStart = now, c.roundAcked = 0;
             }
             c.largestAcked = std::max(c.largestAcked, largest);
             c.ptoCount = 0;

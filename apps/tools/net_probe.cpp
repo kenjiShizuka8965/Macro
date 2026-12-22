@@ -207,7 +207,7 @@ int main(int argc, char** argv) {
             }
         }
         t.Flush(); // (answers go out now, not with the next poll: round trips measure the network, not this loop)
-        if (Now() - lastPing >= 50) { // 20 pings a second to every probed peer
+        if (Now() - lastPing >= 50 && Now() < end - 1000) { // 20 pings a second to every probed peer (none in the last second: each gets its answer)
             lastPing = Now();
             for (Probe& p : probes) {
                 if (p.connectedAt < 0 || p.closed || p.pingsSent >= 200) { continue; }
@@ -220,7 +220,7 @@ int main(int argc, char** argv) {
             t.Flush();
         }
         bool done = !probes.empty() && listenPort < 0;
-        for (const Probe& p : probes) { done = done && (p.closed || p.connectedAt < 0 ? !p.error.empty() : (p.pingsSent >= 200 && p.bulkDoneAt >= 0)); }
+        for (const Probe& p : probes) { done = done && (p.closed || p.connectedAt < 0 ? !p.error.empty() : (p.pingsSent >= 200 && p.bulkDoneAt >= 0 && (p.pongs >= p.pingsSent || Now() - lastPing > 1000))); } // (waits for the last answers)
         if (done) { break; }
         std::this_thread::sleep_for(std::chrono::microseconds(500));
     }

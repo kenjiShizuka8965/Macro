@@ -3489,6 +3489,61 @@ void TestMesh() {
 #endif
 }
 
+/// MACRO_MODULE_TEST=peer-bloat: a bulk transfer and pings on one connection over a bandwidth-limited simulated link
+/// with a deep buffer (home routers): how long do pings wait behind the bulk data (bufferbloat), and how fast does
+/// the transfer go. The congestion controller should keep the queue short without wasting the link.
+void BenchPeerBloat() {
+#if !defined(__wasi__)
+    using namespace macro::net;
+    for (const float mbps : {20.0f, 100.0f}) {
+        SimulatedNetwork net(3);
+        TransportDesc desc;
+        desc.channels = {{Delivery::Unreliable, 0, 1}, {Delivery::Reliable, 3, 1}};
+        desc.maxMessageBytes = 16u << 20;
+        PeerTransport server(net.CreateSocket()), client(net.CreateSocket());
+        server.Listen(7000, desc);
+        SimulatedNetwork::NodeLink link;
+        link.accessMs = 2, link.upKbps = mbps * 1000, link.downKbps = mbps * 1000, link.queueMs = 200;
+        net.SetLink(7000, link);
+        const PeerId to = client.Connect("127.0.0.1:7000", desc);
+        net.SetLink(client.LocalPort(), link);
+        std::vector<std::byte> bulk(8u << 20);
+        std::vector<NetEvent> se, ce;
+        std::vector<double> idle, busy;
+        bool connected = false, sent = false, done = false;
+        double sentAt = 0, doneAt = 0, lastPing = 0;
+        for (double now = 0; now < 30000 && !(done && now > doneAt + 500); now += 1) {
+            net.Advance(1);
+            se.clear(), ce.clear();
+            server.Poll(se), client.Poll(ce);
+            for (const NetEvent& e : se) {
+                if (e.type == NetEvent::Type::Message && e.channel == 0) { server.Send(e.peer, 0, e.payload); } // (echo)
+                if (e.type == NetEvent::Type::Message && e.channel == 1) { done = true, doneAt = now; }
+            }
+            for (const NetEvent& e : ce) {
+                if (e.type == NetEvent::Type::Connected) { connected = true; }
+                if (e.type == NetEvent::Type::Message && e.channel == 0) {
+                    double at = 0;
+                    std::memcpy(&at, e.payload.data(), 8);
+                    (sent && !done ? busy : idle).push_back(now - at);
+                }
+            }
+            if (connected && now - lastPing >= 20) {
+                std::vector<std::byte> ping(16);
+                std::memcpy(ping.data(), &now, 8);
+                client.Send(to, 0, ping), lastPing = now;
+            }
+            if (connected && !sent && now > 1000) { client.Send(to, 1, bulk), sent = true, sentAt = now; }
+            server.Flush(), client.Flush();
+        }
+        auto pct = [](std::vector<double> v, double q) { if (v.empty()) { return -1.0; } std::sort(v.begin(), v.end()); return v[std::min(v.size() - 1, std::size_t(q * double(v.size())))]; };
+        const double secs = (doneAt - sentAt) / 1000;
+        std::printf("peer bloat %3.0f Mbit/s link: idle rtt p50 %.1f ms; during 8 MB: rtt p50 %.1f / p95 %.1f / max %.1f ms (%zu pings); transfer %.2f s = %.1f Mbit/s (%.0f%% of the link)\n",
+                    mbps, pct(idle, 0.5), pct(busy, 0.5), pct(busy, 0.95), pct(busy, 1.0), busy.size(), secs, done ? 8 * 8.388608 / secs : -1, done ? 8 * 8.388608 / secs / mbps * 100 : -1);
+    }
+#endif
+}
+
 /// NetSession client-server over the loopback network: join (Hello / Welcome / roster), inputs up (only your own
 /// player's), snapshots down into the client's mirror world.
 void TestNetSession() {
@@ -3611,6 +3666,7 @@ int main() {
         return 0;
     }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer") { TestPeerTransport(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "reftests") { TestUiReftests(); return g_failures == 0 ? 0 : 1; }

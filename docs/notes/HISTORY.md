@@ -961,3 +961,17 @@
   near it) and alwaysLink (relay server). net_sim mode p2p-relayserver (hostile 64: 47% -> 90%; 655 -> 15 pairs with no
   route). Fixed a net_sim crash writing traces with a relay server (interest indexed by its id). Viewer: 4th mode
   (palette slot 4 validated dark + light), short line-end labels, left margin sized to tick labels.
+
+## 2026-12-22 20:25
+- CI p2p investigated in detail: (1) only ONE IPv6 address per machine ever answered - the listener answered from
+  the OS's preferred source address, not the (temporary/privacy) address it was dialled on, and the dialler (as a
+  NAT or firewall would) dropped it. Fixed: sockets report the local address each datagram arrived on
+  (IPV6_RECVPKTINFO, recvmmsg/recvmsg; macOS via __APPLE_USE_RFC_3542) and PeerTransport answers from it
+  (IDatagramSocket::SendFrom/SendBatchFrom, IPV6_PKTINFO, also combined with GSO); the dialler matches handshake
+  answers by connection id and moves to the answering address only on the authenticated Welcome. Windows: OS choice
+  for now. (Sandbox has no IPv6: proof comes from CI.) (2) "0.5% ping loss" everywhere = the last ping in flight
+  when net_probe stopped; now waits. (3) RTT p95 120-160 ms during the 8 MB transfer (bufferbloat).
+- MACRO_MODULE_TEST=peer-bloat (bulk + pings over a 20 / 100 Mbit/s simulated link, 200 ms buffer): ping p95 during
+  transfer was 149 ms on 20 Mbit/s. Fix: per-round minimum RTT vs baseline (standing queue: exit slow start, cut to
+  1.5x delivered rate x baseline RTT, no growth), realtime lanes may exceed cwnd by 4 packets. Now p50 16 / p95 18 ms
+  at 93% link use (20 Mbit/s); bench unchanged (~275 MB/s localhost).
