@@ -1049,7 +1049,7 @@
   mJ/op for 0.17 ms ops implies ~500 W: energy attribution suspect. No scene depth texture exposed downstream.
   Brief: docs/research/briefs/2026-12-22-glm-perf-audit.md.
 
-## 2026-12-22 23:40
+## 2026-12-22 23:32
 - GLM: perf audit + frame-path report (docs/research/reports/macro-perf-audit-2026-12-22*.md) and web-net/wasm
   report (2026-12-22-macro-web-net-wasm-review.md). New briefs: CPU cache misses, baking path tracer + selective
   RT, web networking + wasm size. User: family demo tonight on web -> chose "engine version, not tonight"; server
