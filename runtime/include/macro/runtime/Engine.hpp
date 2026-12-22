@@ -1,6 +1,7 @@
 #pragma once
 // The engine runtime: owns the core services, the module list and the main loop.
 // It depends only on core; concrete modules are injected by the host application (composition root).
+#include "macro/core/UiEmbeds.hpp"
 #include <memory>
 #include "macro/core/Localisation.hpp"
 #include "macro/core/Profiler.hpp"
@@ -89,6 +90,7 @@ private:
     FrameProfiler m_profiler;
     DebugDraw m_debugDraw;
     Subtitles m_subtitles;
+    EmbedRegistry m_embeds;
     EngineContext m_ctx;
     std::function<void()> m_pump;
     bool m_pumping = false;

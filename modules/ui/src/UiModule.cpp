@@ -78,7 +78,7 @@ bool UiModule::Initialize(EngineContext& ctx) {
     ctx.events->Subscribe<PasteEvent>([this](const PasteEvent& e) { if (m_pastes.size() < 8) { m_pastes.push_back(e.text); } }, ctx.owner);
     EngineContext moduleCtx = ctx;
     ctx.scheduler->Add("UI.Input", Phase::Update, [this, moduleCtx](World&, const FrameTime&) mutable { HandleInput(moduleCtx); }, ctx.owner, -1000);
-    ctx.scheduler->Add("UI.Draw", Phase::Render, [this, moduleCtx](World&, const FrameTime&) mutable {
+    ctx.scheduler->Add("UI.Draw", Phase::Render, [this, moduleCtx](World&, const FrameTime& frameTime) mutable {
         if (const auto unsupported = TakeUnsupportedCss(); !unsupported.empty() && moduleCtx.log) { // once per property per run
             std::string list;
             for (const std::string& p : unsupported) { list += (list.empty() ? "" : ", ") + p; }
@@ -89,6 +89,15 @@ bool UiModule::Initialize(EngineContext& ctx) {
         const TextMeasure measure = Document::MeasureWith(*r, m_screens.reference, ScreenFont());
         std::int16_t layer = 200;
         for (auto& s : m_screens.m_screens) {
+            { // media and the timeline: players from the engine's embed registry (video, audio, models, game views)
+                Document& d = *s.doc;
+                d.SetEmbeds(moduleCtx.embeds);
+                d.UpdateMedia(frameTime.deltaTime); // (scaled: a paused game pauses its scene)
+                for (const Document::TimelineEvent& e : d.TakeTimelineEvents()) {
+                    if (e.kind == "error" && moduleCtx.log) { moduleCtx.log->Warn("UI", "<{}> '{}': {}", d[e.node].tag, e.id, e.detail); }
+                    m_screens.m_timelineEvents.push_back({s.name, e});
+                }
+            }
             if (const Localisation* loc = moduleCtx.localisation) { // translated text, current language
                 Document& d = *s.doc;
                 for (std::size_t i = 0; i < d.Size(); ++i) {
@@ -116,7 +125,7 @@ bool UiModule::Initialize(EngineContext& ctx) {
                         if (added) { it->second = moduleCtx.assets->Load<Texture>(uri); }
                         return moduleCtx.assets->Get(it->second);
                     };
-                    if (!n.src.empty() && !n.image.IsValid()) {
+                    if (!n.src.empty() && !n.image.IsValid() && !n.media) { // (media elements: their player gives the texture)
                         if (const Texture* t = texture(n.src)) { n.image = t->id, n.imageSize = {float(t->width), float(t->height)}; }
                     }
                     for (const BackgroundLayer& layer : n.style.backgrounds) { // background-image: url(...) (one image per node)

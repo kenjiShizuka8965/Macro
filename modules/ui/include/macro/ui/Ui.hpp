@@ -51,10 +51,12 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "macro/core/Math.hpp"
 #include "macro/core/TextEdit.hpp"
 #include "macro/core/render/RenderIds.hpp"
+#include "macro/core/UiEmbeds.hpp"
 
 namespace macro {
 class IRenderer2D;
@@ -323,6 +325,22 @@ struct Style {
     std::uint8_t writing = 0;           ///< writing-mode: 1 vertical-rl, 2 vertical-lr (laid out sideways and drawn turned 90 degrees)      ///< font-variant: small-caps (lower-case letters drawn as capitals at 0.7 of the size; inherited)    ///< text-align: justify (normal flow: lines but the last stretch at their spaces; textAlign stays Start)
 };
 
+/// Timeline and playback state of an element that is timed (begin / end / dur attributes) or embedded (<video>,
+/// <audio>, <model>, <splat>, <canvas view>, any tag with a registered embed factory). Document::UpdateMedia drives it.
+struct MediaState {
+    std::unique_ptr<IEmbed> embed;  ///< the playing / rendering element (from the EmbedRegistry factory)
+    bool embedTried = false, ready = false;
+    std::string error;
+    // playback
+    bool playing = false, ended = false, loop = false, muted = false, autoplay = false, controls = false;
+    float volume = 1, rate = 1;
+    double time = 0, duration = -1, seekTo = -1;
+    // timeline (SMIL-style): begin / end / dur, fill="freeze" keeps the element after its end
+    bool timed = false, freeze = false, begun = false, active = true;
+    double beginAt = -1, endAt = -1, clickedAt = -1, endedAt = -1;
+    std::string beginSpec, endSpec, durSpec;
+};
+
 struct Node {
     std::string tag;   ///< "div", "button", "text", ...
     std::string id;
@@ -348,6 +366,7 @@ struct Node {
     std::string src;
     TextureId image{};
     Vec2 imageSize{};
+    std::shared_ptr<MediaState> media; ///< timed / embedded elements (UpdateMedia)
     std::string backgroundSrc;   ///< the url of the style's image layer that backgroundImage holds (UiModule)
     TextureId backgroundImage{};
     Vec2 backgroundImageSize{};
@@ -454,6 +473,36 @@ public:
     /// ComputeStyles skips the cascade while nothing it reads changed (rules, viewport, ids / classes / attributes /
     /// style attributes / states / tree shape): call this after changing something else it depends on.
     void InvalidateStyles() noexcept { m_styleInputsValid = false; }
+    // ---- media and the timeline (the scene orchestration a code-less frontend drives)
+    /// Where <video> / <audio> / <model> / <splat> / <canvas view="x"> (tag "view:x") get their players. UiModule
+    /// passes the engine's; tests pass their own.
+    void SetEmbeds(EmbedRegistry* embeds) noexcept { m_embeds = embeds; }
+    /// Advances the timeline by `dt` seconds: begins / ends timed elements (begin="2s", begin="intro.end+0.5s",
+    /// end=..., dur=..., fill="freeze"), updates the embedded players and their textures. Call once a frame before
+    /// Layout (UiModule does).
+    void UpdateMedia(float dt);
+    double TimelineTime() const noexcept { return m_timeline; }
+    /// Back to time 0: every timed element waits for its begin again.
+    void RestartTimeline();
+    /// Playback commands (node or element id). Begin / End start or stop an element on the timeline now (also
+    /// elements with begin="indefinite"); Play / Pause / Seek drive media.
+    bool Play(NodeId id);
+    bool Pause(NodeId id);
+    bool Seek(NodeId id, double seconds);
+    bool SetMediaVolume(NodeId id, float volume);
+    bool Begin(NodeId id);
+    bool End(NodeId id);
+    /// The same as text, for scripts: "play intro", "pause intro", "seek intro 12.5", "volume music 0.4",
+    /// "mute music", "unmute music", "loop music on", "begin alice", "end alice", "restart". False if not understood.
+    bool Command(std::string_view line);
+    struct TimelineEvent {
+        NodeId node = kNoNode;
+        std::string id;      ///< the element's id
+        std::string kind;    ///< "begin", "end", "ended" (media finished), "error"
+        double time = 0;     ///< timeline time it happened
+        std::string detail;  ///< error text
+    };
+    std::vector<TimelineEvent> TakeTimelineEvents() { return std::exchange(m_timelineEvents, {}); }
     /// Styles + flex layout of the tree into `viewport` (canvas px, e.g. 1920x1080).
     void Layout(Vec2 viewport, const TextMeasure& measure = {});
     /// Standards mode (LoadHtml turns it on for <!DOCTYPE html>): browser defaults - text in its own nodes in document
@@ -605,6 +654,14 @@ private:
     mutable Vec2 m_queryBox{-1, -1};
     mutable std::vector<std::pair<NodeId, Vec2>> m_containerSizes;
     NodeId m_multicolBusy = kNoNode;
+    EmbedRegistry* m_embeds = nullptr;
+    NodeId m_mediaPressed = kNoNode;
+    double m_timeline = 0;
+    std::size_t m_mediaScanned = 0;
+    std::vector<TimelineEvent> m_timelineEvents;
+    void ScanMedia();
+    bool ResolveTime(std::string_view spec, NodeId self, double& out) const;
+    void MediaPointer(NodeId id, Vec2 p, bool down, bool pressed, bool released, float wheel);
     Strut LayoutColumns(NodeId id, bool topAbsorbed, float& contentHeight, const TextMeasure& measure, bool sizeSelf, bool newContext);
     bool HeightAuto(NodeId id) const;
     std::size_t FieldIndexAt(NodeId id, Vec2 p) const;

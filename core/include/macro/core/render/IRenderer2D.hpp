@@ -99,6 +99,8 @@ public:
     /// Data or image texture owned by the caller (RGBA16F takes float[4] per texel).
     virtual TextureId CreateTexture(const TextureDesc& desc, const void* pixels) = 0;
     virtual void DestroyTexture(TextureId texture) = 0;
+    /// New pixels for a texture made by CreateTexture (same size and format): video frames, live images. Default: none.
+    virtual void UpdateTexture(TextureId texture, const TextureDesc& desc, const void* pixels) { (void)texture, (void)desc, (void)pixels; }
 
     /// White 1x1 texture (for untextured geometry).
     virtual TextureId WhiteTexture() const = 0;

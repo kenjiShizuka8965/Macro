@@ -1574,6 +1574,79 @@ ol { counter-reset: item; list-style: none } li { counter-increment: item } li::
     CHECK(d.MediaMatches("(prefers-color-scheme: dark)"));
 }
 
+/// Media elements and the timeline with a fake player: begin / end / dur / fill, syncbase times (x.end+1s), the
+/// media's own length ending it, commands, events, :playing / :ended, the texture drawn like an image.
+static void TestUiMedia() {
+    using namespace macro::ui;
+    struct FakeClip final : IEmbed {
+        double t = 0, length;
+        int* updates;
+        FakeClip(double len, int* u) : length(len), updates(u) {}
+        void Update(const EmbedRequest& r, EmbedFrame& f) override {
+            ++*updates;
+            if (r.seekTo >= 0) { t = r.seekTo; }
+            if (r.playing) { t += r.dt * r.rate; }
+            if (r.loop && t >= length) { t -= length; }
+            f.time = std::min(t, length), f.duration = length, f.ended = !r.loop && t >= length, f.ready = true;
+            f.texture = TextureId{42}, f.natural = {640, 360};
+        }
+    };
+    struct FakeFactory final : IEmbedFactory {
+        int updates = 0, created = 0;
+        std::unique_ptr<IEmbed> Create(const EmbedRequest& r) override {
+            if (r.src == "missing.mp4") { return nullptr; }
+            ++created;
+            return std::make_unique<FakeClip>(r.src == "short.mp4" ? 2.0 : 10.0, &updates);
+        }
+    } factory;
+    EmbedRegistry reg;
+    reg.Register("video", &factory);
+    reg.Register("audio", &factory);
+    Document d;
+    d.SetEmbeds(&reg);
+    CHECK(LoadHtml(d, R"(<!DOCTYPE html><style>body { margin: 0 } video { width: 320px } video:playing { opacity: 0.5 } video:ended { opacity: 0.25 }</style><body>
+<video id="intro" src="short.mp4" begin="0s" fill="freeze"></video>
+<img id="alice" begin="intro.end+1s" dur="3s">
+<audio id="rain" src="long.mp4" begin="alice.begin" loop></audio>
+<p id="note" begin="indefinite">hi</p>
+<video id="bad" src="missing.mp4"></video>
+<model id="ship" src="x.glb"></model>
+</body>)").ok);
+    auto step = [&](float dt, int n = 1) { for (int k = 0; k < n; ++k) { d.UpdateMedia(dt); d.Layout({800, 600}); } };
+    auto node = [&](const char* id) -> Node& { return d[d.FindById(id)]; };
+    step(0.0f);
+    CHECK(node("intro").media && node("intro").media->begun && node("intro").media->playing);
+    CHECK(node("intro").image.value == 42 && node("intro").box.max.y - node("intro").box.min.y > 179.0f && node("intro").box.max.y - node("intro").box.min.y < 181.0f); // 640 x 360 scaled to 320 wide
+    CHECK(std::fabs(node("intro").style.opacity - 0.5f) < 1e-4f);                         // :playing
+    CHECK(node("alice").style.display == Display::None && node("note").style.display == Display::None); // not begun yet
+    auto events = d.TakeTimelineEvents();
+    int errors = 0;
+    for (const auto& e : events) { errors += e.kind == "error"; }
+    CHECK(errors == 2);                                                                    // missing.mp4, no <model> player
+    step(0.1f, 21);                                                                        // 2.1 s: the intro has ended
+    CHECK(node("intro").media->ended && node("intro").style.display != Display::None);     // fill="freeze": still shown
+    CHECK(std::fabs(node("intro").style.opacity - 0.25f) < 1e-4f);                        // :ended
+    CHECK(node("alice").style.display == Display::None);
+    step(0.1f, 10);                                                                        // 3.1 s: alice began at 3.0 (intro.end 2.0 + 1)
+    CHECK(node("alice").media->begun && std::fabs(node("alice").media->beginAt - 3.0) < 0.11 && node("alice").style.display != Display::None);
+    CHECK(node("rain").media->begun && node("rain").media->playing);                       // begin="alice.begin"
+    step(0.1f, 31);                                                                        // 6.2 s: alice's dur (3 s) is over
+    CHECK(node("alice").media->endAt > 0 && node("alice").style.display == Display::None);
+    CHECK(node("rain").media->playing && !node("rain").media->ended);                       // looping
+    // commands
+    CHECK(d.Command("begin note") && (step(0.0f), node("note").style.display != Display::None));
+    CHECK(d.Command("pause rain") && !node("rain").media->playing);
+    CHECK(d.Command("seek rain 4") && (step(0.0f), std::fabs(node("rain").media->time - 4.0) < 1e-6));
+    CHECK(d.Command("volume rain 0.3") && std::fabs(node("rain").media->volume - 0.3f) < 1e-6f);
+    CHECK(d.Command("end note") && (step(0.0f), node("note").style.display == Display::None));
+    CHECK(!d.Command("explode rain") && !d.Command("play nobody"));
+    bool sawEnded = false, sawBegin = false;
+    for (const auto& e : d.TakeTimelineEvents()) { sawEnded = sawEnded || (e.kind == "ended" && e.id == "intro"); sawBegin = sawBegin || (e.kind == "begin" && e.id == "alice"); }
+    CHECK(sawEnded && sawBegin);
+    CHECK(d.Command("restart") && (step(0.0f), node("alice").style.display == Display::None && node("intro").media->begun));
+    CHECK(factory.created == 2);                                                           // players are made once and kept
+}
+
 static void TestCssNormalFlow() {
     using namespace macro::ui;
     auto near = [](float a, float b) { return std::fabs(a - b) < 0.6f; };
@@ -3277,6 +3350,7 @@ int main() {
     TestCssNormalFlow();
     TestCssEffects();
     TestCssSelectors4();
+    TestUiMedia();
     TestCssStylePerf();
     TestUiReftests();
     TestCssSelectors();

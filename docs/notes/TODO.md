@@ -22,7 +22,7 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
 - [x] (22 Dec 05:55-06:45) selectors 4 (:is/:where/:has/:not list, of-type, nth-last, :empty, :root, form states,
         :focus-within, :lang, attribute ^= $= *= ~= |= + i), + / ~ combinators; @media full (ranges, and/or/not, prefers-*,
         orientation, aspect-ratio), @supports, @container (re-layout when a container moves), @import + <link> (sheet loader;
-        UiScreens::LoadFile wires the VFS), @font-face (Document::FontFaces - NOT yet used by the font resolver), @property;
+        UiScreens::LoadFile wires the VFS), @font-face (UiModule loads the faces through a font resolver on demand), @property;
         logical properties, flex-flow, place-*, grid-template-areas / grid-area, grid-auto-flow column/dense, individual
         transforms, all; counters / counters() / attr() / quotes; text-align-last, tab-size, line-clamp, text-wrap balance,
         decoration thickness / underline offset, object-fit / -position, background-clip / -origin, list-style-position,

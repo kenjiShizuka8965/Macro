@@ -66,6 +66,7 @@ Engine::Engine(EngineConfig config) : m_config(std::move(config)) {
     m_ctx.profiler = &m_profiler;
     m_ctx.debugDraw = &m_debugDraw;
     m_ctx.subtitles = &m_subtitles;
+    m_ctx.embeds = &m_embeds;
     m_scheduler.SetProfiler(&m_profiler);
     m_pump = [this] {
         if (m_pumping || m_quit) { return; }
@@ -217,6 +218,7 @@ bool Engine::Initialize() {
             m_scheduler.RemoveOwner(owner);
             m_events.UnsubscribeOwner(owner);
             m_services.RevokeOwner(owner);
+            m_embeds.RemoveOwner(owner);
             Shutdown();
             return false;
         }
@@ -275,6 +277,7 @@ void Engine::Shutdown() {
         m_scheduler.RemoveOwner(m_moduleOwners[i]);
         m_events.UnsubscribeOwner(m_moduleOwners[i]);
         m_services.RevokeOwner(m_moduleOwners[i]);
+        m_embeds.RemoveOwner(m_moduleOwners[i]);
     }
     m_world.Clear();
     m_modules.clear();

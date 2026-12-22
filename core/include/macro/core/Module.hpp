@@ -118,6 +118,8 @@ struct EngineConfig {
 struct WorldResetEvent {};
 
 /// Everything a module or game may touch. All members are core types; no module types appear here.
+class EmbedRegistry;
+
 struct EngineContext {
     EngineConfig* config = nullptr;
     World* world = nullptr;
@@ -149,6 +151,8 @@ struct EngineContext {
     DebugDraw* debugDraw = nullptr;
     /// Subtitles and sound captions (Subtitles.hpp), drawn by the render module.
     Subtitles* subtitles = nullptr;
+    /// Tag -> factory for embedded UI content (UiEmbeds.hpp): <video>, <audio>, <model>, game views.
+    EmbedRegistry* embeds = nullptr;
     OwnerId owner = kEngineOwner; ///< identity to use when registering systems/handlers
 
     /// Same context with a different owner id (each module / game gets its own).

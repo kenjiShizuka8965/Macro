@@ -61,6 +61,7 @@ public:
         if (id.IsValid()) { m_textureBytes[id.value] = std::size_t(std::max(desc.width, 0)) * std::size_t(std::max(desc.height, 0)) * bpp; }
         return id;
     }
+    void UpdateTexture(TextureId texture, const TextureDesc& desc, const void* pixels) override { m_device.UpdateTexture(texture, desc, pixels); }
     void DestroyTexture(TextureId texture) override {
         m_textureBytes.erase(texture.value);
         m_device.DestroyTexture(texture);

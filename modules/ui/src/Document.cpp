@@ -1888,9 +1888,13 @@ b, strong { font-weight: 700 }
 i, em { font-style: italic }
 u { text-decoration: underline }
 input, textarea { padding: 8px 12px; border: 2px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.08) }
+audio { display: none }
+audio[controls] { display: flex; width: 300px; height: 32px }
+video { object-fit: contain }
 )css";
 /// Standards mode adds the HTML rendering defaults (WHATWG HTML 15.3, the parts a game UI uses) after the sheet above.
 constexpr std::string_view kStandardsUserAgentCss = R"css(
+video, canvas, model, splat, audio[controls] { display: inline-block }
 root, html, body, address, blockquote, center, dialog, div, figure, figcaption, footer, form, header, hr, legend, main, p,
 pre, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, dl, dd, dt, ol, ul, menu, details, summary, fieldset,
 caption { display: block }
@@ -2615,6 +2619,9 @@ bool MatchPseudo(const std::vector<Node>& nodes, NodeId self, std::string_view f
     if (fn == "read-write") { return n.edit && !HasAttr(n, "readonly"); }
     if (fn == "placeholder-shown") { return n.edit && !n.placeholder.empty() && n.edit->Text().empty(); }
     if (fn == "link" || fn == "any-link") { return (n.tag == "a" || n.tag == "area") && HasAttr(n, "href"); }
+    if (fn == "playing") { return n.media && n.media->playing; }
+    if (fn == "paused") { return n.media && !n.media->playing && n.media->embed != nullptr; }
+    if (fn == "ended") { return n.media && n.media->ended; }
     if (fn == "visited" || fn == "target" || fn == "indeterminate" || fn == "invalid" || fn == "user-invalid") { return false; }
     if (fn == "valid") { return n.edit != nullptr; }
     if (fn == "defined" || fn == "scope") { return true; }
@@ -2872,6 +2879,7 @@ std::uint64_t Document::StyleInputs() const {
         for (const std::string& c : n.classes) { str(c); }
         for (const auto& [k, v] : n.attributes) { str(k), str(v); }
         mix(std::uint64_t(n.parent) << 8 | std::uint64_t(n.hovered) | std::uint64_t(n.focused) << 1 | std::uint64_t(n.pressed) << 2 | std::uint64_t(n.pseudo) << 3);
+        if (n.media) { mix(0x100000000ull | std::uint64_t(n.media->active) | std::uint64_t(n.media->playing) << 1 | std::uint64_t(n.media->ended) << 2); }
         for (NodeId c : n.children) { mix(c); }
         std::uint32_t a, b;
         std::memcpy(&a, &n.userSize.x, 4), std::memcpy(&b, &n.userSize.y, 4);
@@ -3020,6 +3028,7 @@ void Document::ComputeStyles() {
             for (Length* l : {&st.width, &st.minWidth, &st.maxWidth}) { if (l->unit == Length::Unit::Px) { l->value += fx; } }
             for (Length* l : {&st.height, &st.minHeight, &st.maxHeight}) { if (l->unit == Length::Unit::Px) { l->value += fy; } }
         }
+        if (n.media && !n.media->active) { st.display = Display::None; } // (a timed element before its begin / after its end)
         if (st.backgroundClip == 3 && st.color.a < 0.5f) { // background-clip: text - the glyphs show the background: its colour (or the first gradient stop)
             Color b = st.background;
             if (b.a <= 0) { for (const BackgroundLayer& l : st.backgrounds) { if (!l.stops.empty()) { b = l.stops.front().first; break; } } }
@@ -3529,7 +3538,7 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
     if (n.edit) { // fields: about 20 characters wide, `rows` lines tall
         w = inner > 0 && st.width.IsAuto() ? std::min(inner, st.fontSize * 11.0f) : st.fontSize * 11.0f;
         h = float(n.rows) * LineHeight(st);
-    } else if (!n.src.empty() || n.image.IsValid()) { // images: natural size, aspect kept when one side is set
+    } else if (!n.src.empty() || n.image.IsValid() || (n.media && n.media->embedTried)) { // images: natural size, aspect kept when one side is set
         w = n.imageSize.x, h = n.imageSize.y;
         if (fixedW >= 0 && w > 0) {
             h *= inner / w, w = inner;
@@ -3614,6 +3623,7 @@ void Document::SwapAxes(NodeId id) { // physical <-> sideways: turning 90 degree
 
 bool Document::FlowContainer(NodeId c) const {
     if (!m_standards || m_nodes[c].tag == "#text" || Orthogonal(c)) { return false; }
+    if (!m_nodes[c].src.empty() || m_nodes[c].image.IsValid() || (m_nodes[c].media && m_nodes[c].media->embedTried)) { return false; } // (replaced elements: sized by their content)
     const Display d = m_nodes[c].style.display;
     return d == Display::Block || d == Display::ListItem || d == Display::FlowRoot || d == Display::InlineBlock || d == Display::TableCell;
 }
@@ -4845,6 +4855,7 @@ NodeId Document::ResizeGripAt(Vec2 p) const {
 }
 
 void Document::PointerDrag(Vec2 p) {
+    if (m_mediaPressed != kNoNode && m_mediaPressed < m_nodes.size()) { MediaPointer(m_mediaPressed, p, true, false, false, 0); }
     if (m_resizing != kNoNode) { // resize: the border box follows the pointer (min 16 px); width / height overridden
         Node& n = m_nodes[m_resizing];
         const Style& st = n.style;
@@ -4983,6 +4994,7 @@ std::string Document::PointerDown(Vec2 p) {
         return {};
     }
     NodeId id = HitTest(p);
+    if (id != kNoNode) { MediaPointer(id, p, true, true, false, 0); m_mediaPressed = id; }
     while (id != kNoNode && !m_nodes[id].focusable) { id = m_nodes[id].parent; }
     if (m_pressed != kNoNode) { m_nodes[m_pressed].pressed = false; }
     m_pressed = id;
@@ -4999,6 +5011,8 @@ std::string Document::PointerDown(Vec2 p) {
 
 std::string Document::PointerUp(Vec2 p) {
     if (m_resizing != kNoNode) { m_resizing = kNoNode; return {}; }
+    if (m_mediaPressed != kNoNode && m_mediaPressed < m_nodes.size()) { MediaPointer(m_mediaPressed, p, false, false, true, 0); } // (released over the element it was pressed on: the drag stays with it)
+    m_mediaPressed = kNoNode;
     const NodeId pressed = m_pressed;
     m_pressed = kNoNode;
     if (pressed == kNoNode) { return {}; }
