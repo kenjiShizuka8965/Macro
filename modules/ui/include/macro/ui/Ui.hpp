@@ -48,6 +48,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -440,6 +441,13 @@ public:
     void SetReducedMotion(bool reduce) noexcept { m_reducedMotion = reduce, m_styleInputsValid = false; }
     /// Whether a media query list ("screen and (min-width: 600px), print") matches the current viewport and settings.
     bool MediaMatches(std::string_view query) const;
+    /// Loads @import / <link rel="stylesheet"> sheets: (absolute url) -> text, or nullopt. Relative urls resolve against
+    /// the base (the document's own url). Without a loader they are reported unsupported.
+    void SetStyleSheetLoader(std::function<std::optional<std::string>(const std::string& url)> loader, std::string base = {}) {
+        m_sheetLoader = std::move(loader), m_baseUrl = std::move(base);
+    }
+    /// Adds the sheet at `url` (relative to the base) through the loader; false when it cannot be read.
+    bool ImportStyleSheet(std::string_view url);
     /// @font-face rules seen: family -> its src urls (the font resolver can load them).
     struct FontFace { std::string family, src; int weight = 400; bool italic = false; };
     const std::vector<FontFace>& FontFaces() const noexcept { return m_fontFaces; }
@@ -579,6 +587,9 @@ private:
     std::vector<std::array<std::uint64_t, 2>> m_bloom; ///< per node: the ids / classes / tags of its ancestors (a 128-bit Bloom filter)
     std::vector<std::pair<std::string, std::vector<Decl>>> m_inlineCache; ///< per node: the style attribute, parsed
     bool m_darkScheme = false, m_reducedMotion = false;
+    std::function<std::optional<std::string>(const std::string&)> m_sheetLoader;
+    std::string m_baseUrl;
+    int m_importDepth = 0;
     std::vector<FontFace> m_fontFaces;
     std::vector<std::pair<std::string, std::string>> m_propertyInitial; ///< @property --name initial-value
     std::uint64_t m_rulesVersion = 0, m_styleInputs = 0; ///< restyle skipped while StyleInputs() is unchanged

@@ -1545,6 +1545,17 @@ ol { counter-reset: item; list-style: none } li { counter-increment: item } li::
         CHECK(gen("r", 1) == "II" && gen("a", 2) == " [x.html]");
         CHECK(gen("q", 1) == "\xE2\x80\x9C" && gen("q2", 1) == "\xE2\x80\x98" && gen("q2", 2) == "\xE2\x80\x99" && gen("q", 2) == "\xE2\x80\x9D");
     }
+    { // @import and <link rel=stylesheet> through the sheet loader, relative to the document / the importing sheet
+        Document g;
+        g.SetStyleSheetLoader([](const std::string& url) -> std::optional<std::string> {
+            if (url == "game://ui/a.css") { return std::string("@import 'sub/b.css'; #x { width: 3px }"); }
+            if (url == "game://ui/sub/b.css") { return std::string("#x { height: 4px }"); }
+            return std::nullopt;
+        }, "game://ui/page.html");
+        CHECK(LoadHtml(g, R"(<!DOCTYPE html><link rel="stylesheet" href="a.css"><body><div id="x"></div></body>)").ok);
+        g.Layout({800, 600});
+        CHECK(px(g[g.FindById("x")].style.width) == 3 && px(g[g.FindById("x")].style.height) == 4);
+    }
     // @media evaluation (viewport 800 x 600)
     CHECK(d.MediaMatches("screen and (min-width: 600px)") && !d.MediaMatches("(width < 500px)") && d.MediaMatches("(400px <= width <= 900px)"));
     CHECK(!d.MediaMatches("print") && d.MediaMatches("not print") && d.MediaMatches("screen, print") && d.MediaMatches("(orientation: landscape)"));

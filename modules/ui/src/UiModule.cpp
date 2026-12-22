@@ -29,6 +29,7 @@ bool UiScreens::LoadFile(std::string name, const Uri& uri, int order) {
         return false;
     }
     Document& doc = Open(name, order);
+    doc.SetStyleSheetLoader([files = m_files](const std::string& url) { return files->ReadText(Uri(url)); }, uri.ToString()); // (@import, <link>)
     const MarkupResult r = LoadHtml(doc, *text);
     if (!r.ok && m_log) { m_log->Warn("UI", "{}: {}", uri.ToString(), r.error); }
     return r.ok;

@@ -493,6 +493,11 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
             i = close == std::string_view::npos ? html.size() : close + 1;
             continue;
         }
+        if (tag == "link") { // <link rel="stylesheet" href="x.css">: through the document's sheet loader
+            std::string rel, href;
+            for (const auto& [a, v] : doc[id].attributes) { if (a == "rel") { rel = v; } else if (a == "href") { href = v; } }
+            if (rel.find("stylesheet") != std::string::npos && !href.empty() && !doc.ImportStyleSheet(href)) { fail("cannot load stylesheet '" + href + "'"); }
+        }
         if (!selfClosing && !IsVoid(tag)) { open.push_back(id); }
     }
     if (open.size() > 1 && !doc.StandardsMode()) { fail("<" + doc[open.back()].tag + "> is never closed"); } // (standards: closed at the end, as browsers do)

@@ -2141,6 +2141,22 @@ bool SupportsCondition(std::string_view c) {
     return false;
 }
 
+bool Document::ImportStyleSheet(std::string_view url) {
+    if (!m_sheetLoader || url.empty() || m_importDepth > 8) { return false; }
+    std::string full(url);
+    if (full.find("://") == std::string::npos && !m_baseUrl.empty()) { // relative: next to the base
+        const std::size_t slash = m_baseUrl.find_last_of('/');
+        full = (slash == std::string::npos ? std::string() : m_baseUrl.substr(0, slash + 1)) + full;
+    }
+    const std::optional<std::string> text = m_sheetLoader(full);
+    if (!text) { return false; }
+    const std::string savedBase = m_baseUrl;
+    m_baseUrl = full, ++m_importDepth; // (imports inside resolve against the imported sheet)
+    AddStyleSheet(*text);
+    m_baseUrl = savedBase, --m_importDepth;
+    return true;
+}
+
 void Document::AddStyleSheet(std::string_view cssText) {
     // CSS Syntax 3 (CssSyntax.hpp): rules, blocks, strings, comments and error recovery as in a browser. Selectors and
     // values are kept as canonical text for the matching and value code below.
@@ -2169,6 +2185,16 @@ void Document::AddStyleSheet(std::string_view cssText) {
                 Rule inLayer = media;
                 inLayer.layer = layerIndex(name);
                 add(css::ParseRuleList(r.block), inLayer, name);
+                continue;
+            }
+            if (!r.hasBlock && r.at && lower(r.name) == "import") { // @import url("x.css") | "x.css" [media]
+                std::string pre = css::Serialize(r.prelude);
+                std::string_view v = Trim(pre);
+                if (v.starts_with("url(")) { const std::size_t close = v.find(')'); v = v.substr(4, close == std::string_view::npos ? std::string_view::npos : close - 4); }
+                else { const std::size_t sp = v.find(' ', v.find_first_of("\"'") == 0 ? v.find(v[0], 1) : 0); v = v.substr(0, sp); }
+                v = Trim(v);
+                if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front()) { v = v.substr(1, v.size() - 2); }
+                if (!ImportStyleSheet(v)) { NoteUnsupported("@import"); }
                 continue;
             }
             if (!r.hasBlock) { if (r.at && lower(r.name) != "charset" && lower(r.name) != "namespace") { NoteUnsupported("@" + lower(r.name)); } continue; }
