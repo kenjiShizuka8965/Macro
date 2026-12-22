@@ -846,3 +846,5 @@
 - Fast paths: AnalyseTileCarries (core) picks tile chains; SPIR-V coop matrices in Function vars, owner subgroup = chain % NumSubgroups, A/B -> halves once per shared epoch (TileBlocks), float4<->matrix via the 256-float stage (zero init = constant matrix); spirv-val clean. MSL: simdgroup_float8x8[4] per tile, owner = chain % 2, reads A/B floats from sh directly; can't compile MSL here (CI decides).
 - Vector Loop now makes every acc a LoopCarry (LoopStart acc stays 0) - otherwise acc 0 couldn't be a matrix.
 - Auto selection still tiled64 for half: switch g_matrix64Auto on once CI shows mu64 > matmul on XTX / M1 / M5.
+- ~03:00 CI: Firefox browsers job PASSES now (macro_web.js fix); ui scene screenshot fixed (render-validate only fails on gallery parity).
+- mu64 (MatMulTile fast paths): XTX 28.3 TFLOPS (46% of fp32 peak; tiled64 23.9) on the first try; operand caching across tiles changed nothing on XTX. M5: 1808 -> (cross-tile frag cache) 646 -> (per-tile frags) 1927 (> tiled64 1840). M1: 387-396 (tiled64 844) -> arrays of simdgroup matrices replaced by separate variables (pending). KC=32 on non-Apple (pending).
