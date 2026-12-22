@@ -1645,6 +1645,22 @@ static void TestUiMedia() {
     CHECK(sawEnded && sawBegin);
     CHECK(d.Command("restart") && (step(0.0f), node("alice").style.display == Display::None && node("intro").media->begun));
     CHECK(factory.created == 2);                                                           // players are made once and kept
+    { // enter / exit transitions: built-in fades, and :entering / :exiting for CSS-driven ones
+        Document t;
+        CHECK(LoadHtml(t, R"(<!DOCTYPE html><style>#b:exiting { color: red }</style><body>
+<p id="a" begin="0s" dur="1s" enter="0.5s" exit="0.5s">a</p><p id="b" begin="0s" dur="1s" exit="0.4s css">b</p></body>)").ok);
+        auto at = [&](float dt) { t.UpdateMedia(dt); t.Layout({800, 600}); };
+        auto n = [&](const char* id) -> Node& { return t[t.FindById(id)]; };
+        at(0.0f), at(0.25f);
+        CHECK(std::fabs(n("a").style.opacity - 0.5f) < 1e-3f && n("a").media->entering);   // half way in
+        at(0.5f);
+        CHECK(std::fabs(n("a").style.opacity - 1.0f) < 1e-3f && !n("a").media->entering);
+        at(0.5f);                                                                         // 1.25 s: ended at 1.0, leaving
+        CHECK(n("a").media->exiting && std::fabs(n("a").style.opacity - 0.5f) < 1e-3f && n("a").style.display != Display::None);
+        CHECK(n("b").media->exiting && std::fabs(n("b").style.opacity - 1.0f) < 1e-3f && n("b").style.color.r > 0.9f && n("b").style.color.g < 0.1f);
+        at(0.3f);                                                                         // 1.55 s: both gone
+        CHECK(n("a").style.display == Display::None && n("b").style.display == Display::None);
+    }
 }
 
 /// The <video> player's clock: frames decoded one ahead on the job system, late frames skipped, the end, looping,

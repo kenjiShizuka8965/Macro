@@ -87,6 +87,8 @@ void Document::ScanMedia() {
         m->active = !timed;
         m->loop = Flag(n, "loop"), m->muted = Flag(n, "muted"), m->autoplay = Flag(n, "autoplay"), m->controls = Flag(n, "controls");
         if (Flag(n, "fill", &v)) { m->freeze = v == "freeze"; }
+        if (Flag(n, "enter", &v)) { ParseClock(v.substr(0, v.find(' ')), m->enterDur), m->enterCss = v.find("css") != std::string::npos; }
+        if (Flag(n, "exit", &v)) { ParseClock(v.substr(0, v.find(' ')), m->exitDur), m->exitCss = v.find("css") != std::string::npos; }
         if (Flag(n, "volume", &v)) { m->volume = std::clamp(float(std::atof(v.c_str())), 0.0f, 1.0f); }
         if (Flag(n, "playbackrate", &v) || Flag(n, "rate", &v)) { m->rate = std::max(0.0f, float(std::atof(v.c_str()))); }
         m->playing = m->autoplay && !timed; // (timed media start playing at their begin)
@@ -162,10 +164,19 @@ void Document::UpdateMedia(float dt) {
                 }
                 if (m.endSpec.empty() && m.durSpec.empty() && m.embed && m.ended && !m.loop) { end = std::min(end, m.endedAt); } // (media: its own length)
                 if (now >= end) {
-                    m.endAt = end, m.active = m.freeze, m.playing = false;
+                    m.endAt = end, m.playing = false;
+                    if (!m.freeze && m.exitDur > 0) { m.exiting = true, m.exitStart = end; } // (leaves after its exit transition)
+                    else { m.active = m.freeze; }
                     event(i, "end", end);
                 }
             }
+            if (m.exiting && now >= m.exitStart + m.exitDur) { m.exiting = false, m.active = false; }
+            // the built-in fades
+            float fade = 1;
+            m.entering = m.begun && m.enterDur > 0 && now < m.beginAt + m.enterDur;
+            if (m.entering && !m.enterCss) { fade = float((now - m.beginAt) / m.enterDur); }
+            if (m.exiting && !m.exitCss) { fade = std::min(fade, float(1.0 - (now - m.exitStart) / m.exitDur)); }
+            m.fade = std::clamp(fade, 0.0f, 1.0f);
         }
         // ---- the player
         std::string tag;
@@ -210,7 +221,7 @@ void Document::RestartTimeline() {
     for (Node& n : m_nodes) {
         if (!n.media) { continue; }
         MediaState& m = *n.media;
-        if (m.timed) { m.begun = false, m.active = false, m.beginAt = m.endAt = -1, m.playing = false; }
+        if (m.timed) { m.begun = false, m.active = false, m.beginAt = m.endAt = -1, m.playing = false, m.exiting = false, m.fade = 1; }
         m.clickedAt = m.endedAt = -1, m.ended = false, m.seekTo = 0;
     }
 }
@@ -251,7 +262,7 @@ bool Document::Begin(NodeId id) {
         m_nodes[id].media->timed = true;
     }
     MediaState& m = *m_nodes[id].media;
-    m.timed = true, m.begun = true, m.beginAt = m_timeline, m.endAt = -1, m.active = true;
+    m.timed = true, m.begun = true, m.beginAt = m_timeline, m.endAt = -1, m.active = true, m.exiting = false;
     m.playing = true, m.ended = false, m.seekTo = 0;
     m_timelineEvents.push_back({id, m_nodes[id].id, "begin", m_timeline, {}});
     return true;
@@ -262,7 +273,8 @@ bool Document::End(NodeId id) {
     MediaState& m = *m_nodes[id].media;
     if (!m.timed) { m.timed = true, m.begun = true, m.beginAt = m_timeline; }
     if (m.endAt >= 0) { return true; }
-    m.endAt = m_timeline, m.active = m.freeze, m.playing = false;
+    m.endAt = m_timeline, m.playing = false;
+    if (!m.freeze && m.exitDur > 0) { m.exiting = true, m.exitStart = m_timeline; } else { m.active = m.freeze; }
     m_timelineEvents.push_back({id, m_nodes[id].id, "end", m_timeline, {}});
     return true;
 }

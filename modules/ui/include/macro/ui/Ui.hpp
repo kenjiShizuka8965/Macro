@@ -339,6 +339,11 @@ struct MediaState {
     bool timed = false, freeze = false, begun = false, active = true;
     double beginAt = -1, endAt = -1, clickedAt = -1, endedAt = -1;
     std::string beginSpec, endSpec, durSpec;
+    // transitions: enter="0.4s" fades in after the begin, exit="0.4s" keeps the element that long after its end, fading
+    // out ("0.4s css": no built-in fade, style :entering / :exiting instead)
+    double enterDur = 0, exitDur = 0, exitStart = -1;
+    bool enterCss = false, exitCss = false, exiting = false, entering = false;
+    float fade = 1;           ///< the built-in fade now (opacity multiplier)
 };
 
 struct Node {

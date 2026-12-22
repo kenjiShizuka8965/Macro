@@ -2622,6 +2622,8 @@ bool MatchPseudo(const std::vector<Node>& nodes, NodeId self, std::string_view f
     if (fn == "playing") { return n.media && n.media->playing; }
     if (fn == "paused") { return n.media && !n.media->playing && n.media->embed != nullptr; }
     if (fn == "ended") { return n.media && n.media->ended; }
+    if (fn == "exiting") { return n.media && n.media->exiting; }
+    if (fn == "entering") { return n.media && n.media->entering; }
     if (fn == "visited" || fn == "target" || fn == "indeterminate" || fn == "invalid" || fn == "user-invalid") { return false; }
     if (fn == "valid") { return n.edit != nullptr; }
     if (fn == "defined" || fn == "scope") { return true; }
@@ -2879,7 +2881,10 @@ std::uint64_t Document::StyleInputs() const {
         for (const std::string& c : n.classes) { str(c); }
         for (const auto& [k, v] : n.attributes) { str(k), str(v); }
         mix(std::uint64_t(n.parent) << 8 | std::uint64_t(n.hovered) | std::uint64_t(n.focused) << 1 | std::uint64_t(n.pressed) << 2 | std::uint64_t(n.pseudo) << 3);
-        if (n.media) { mix(0x100000000ull | std::uint64_t(n.media->active) | std::uint64_t(n.media->playing) << 1 | std::uint64_t(n.media->ended) << 2); }
+        if (n.media) {
+            mix(0x100000000ull | std::uint64_t(n.media->active) | std::uint64_t(n.media->playing) << 1 | std::uint64_t(n.media->ended) << 2 | std::uint64_t(n.media->exiting) << 3);
+            mix(std::uint64_t(n.media->fade * 1000.0f) | std::uint64_t(n.media->entering) << 20);
+        }
         for (NodeId c : n.children) { mix(c); }
         std::uint32_t a, b;
         std::memcpy(&a, &n.userSize.x, 4), std::memcpy(&b, &n.userSize.y, 4);
@@ -3029,6 +3034,7 @@ void Document::ComputeStyles() {
             for (Length* l : {&st.height, &st.minHeight, &st.maxHeight}) { if (l->unit == Length::Unit::Px) { l->value += fy; } }
         }
         if (n.media && !n.media->active) { st.display = Display::None; } // (a timed element before its begin / after its end)
+        if (n.media) { st.opacity *= n.media->fade; } // (enter / exit fades)
         if (st.backgroundClip == 3 && st.color.a < 0.5f) { // background-clip: text - the glyphs show the background: its colour (or the first gradient stop)
             Color b = st.background;
             if (b.a <= 0) { for (const BackgroundLayer& l : st.backgrounds) { if (!l.stops.empty()) { b = l.stops.front().first; break; } } }
