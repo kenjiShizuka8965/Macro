@@ -197,26 +197,24 @@ std::string MatMulOp(const Node& n, std::string& s) {
     return "float4(0.0f)";
 }
 
-/// KernelContext::MatMulTile held as simdgroup matrices: the owner simdgroup multiplies its 2x2 of 8x8 blocks. A and B
-/// fragments are loaded once per change of workgroup memory and reused by the same simdgroup's other tiles (a 64x64
-/// group tile: 24 loads for 64 multiply-adds per simdgroup instead of 128).
+/// KernelContext::MatMulTile held as simdgroup matrices: the owner simdgroup multiplies its 2x2 of 8x8 blocks, each A and
+/// B fragment loaded once for the tile (K = 16: 8 loads for 8 multiply-adds, not 16).
 std::string TileSimdgroup(const std::vector<Node>& nodes, const Node& n, std::uint32_t id, std::string& s) {
     if (g_shared.pending & 2u) { s += kBarrier, g_shared.pending = 0; }
     g_shared.pending |= 1u;
-    if (g_tile.fragEpoch != g_tile.epoch) { g_tile.frags.clear(), g_tile.fragEpoch = g_tile.epoch; }
+    g_tile.frags.clear(); // (fragments shared across a tile's 2x2 blocks only: sharing them across tiles spilled on the M5, 2.8x slower)
     const std::uint32_t A = std::bit_cast<std::uint32_t>(n.value[0]), B = std::bit_cast<std::uint32_t>(n.value[1]), K = std::uint32_t(n.dx);
-    const std::string mt = "mt" + std::to_string(id), owner = Owner(id), ep = std::to_string(g_tile.epoch);
+    const std::string mt = "mt" + std::to_string(id), owner = Owner(id);
     s += "    simdgroup_float8x8 " + mt + "[4];\n";
     const bool chained = TileMatrix(n.a);
     if (!chained) { s += ToMatrixText(nodes, n.a, mt, g_tile.t.owner[id]); }
     const std::string src = chained ? "mc" + std::to_string(n.a) : mt;
     std::string loads, body;
     auto frag = [&](bool isA, std::uint32_t off, std::uint32_t r, std::uint32_t c) { // r, c: the 8x8 block's origin
-        const std::string name = std::string(isA ? "fa" : "fb") + owner + "_" + std::to_string(off) + "_" + std::to_string(r) + "_" + std::to_string(c) + "_" + ep;
+        const std::string name = std::string(isA ? "fa" : "fb") + std::to_string(r) + "_" + std::to_string(c);
         if (g_tile.frags.insert(name).second) {
-            s += "    simdgroup_float8x8 " + name + ";\n";
             const std::uint32_t at = isA ? off + r * K + c : off + r * 16 + c;
-            loads += "        simdgroup_load(" + name + ", (threadgroup float*)&sh[" + std::to_string(at) + "u], " + std::to_string(isA ? K : 16u) + ");\n";
+            loads += "        simdgroup_float8x8 " + name + "; simdgroup_load(" + name + ", (threadgroup float*)&sh[" + std::to_string(at) + "u], " + std::to_string(isA ? K : 16u) + ");\n";
         }
         return name;
     };

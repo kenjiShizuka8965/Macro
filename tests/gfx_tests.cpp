@@ -2306,8 +2306,8 @@ void TestKernelLibrary() {
                 std::printf("kernel lib: matmul (tiled %ux%ux%u) worst %.2e (add %.2e)\n", tm, tn, tk, w1, w2);
             }
         }
-        { // the register-tile matrix kernel (MatMulTile carried through the K loop; matrix units where the GPU has them)
-            constexpr std::uint32_t tm = 128, tn = 192, tk = 48;
+        for (const std::uint32_t tk : {48u, 64u}) { // the register-tile matrix kernel (MatMulTile carries; K chunks of 16, then 32)
+            constexpr std::uint32_t tm = 128, tn = 192;
             std::vector<float> ta(tm * tk), tb(tk * tn), tc0(tm * tn), tref(tm * tn);
             std::uint32_t seed = 7;
             auto small = [&]() { seed = seed * 1664525u + 1013904223u; return float(int(seed >> 28) - 8) * 0.5f; }; // exact in fp16
@@ -2323,7 +2323,8 @@ void TestKernelLibrary() {
             }
             const std::vector<std::uint32_t> wta = words(ta), wtb = words(tb), wtc0 = words(tc0);
             FrameBuilder& ft = r.BeginFrame();
-            const StorageBuffer mb[] = {ft.Storage("m64a", tm * tk, wta, 1), ft.Storage("m64b", tk * tn, wtb, 1), ft.Storage("m64c", tm * tn, wtc0, 1)};
+            const std::string sfx = std::to_string(tk);
+            const StorageBuffer mb[] = {ft.Storage("m64a" + sfx, tm * tk, wta, 1), ft.Storage("m64b" + sfx, tk * tn, wtb, 1), ft.Storage("m64c" + sfx, tm * tn, wtc0, 1)};
             lib::ForceMatMulVariantForTests(lib::MatMulVariant::Matrix64);
             lib::MatMul(ft, "test.matmul.m64", tm, tn, tk, mb, true, true);
             lib::ForceMatMulVariantForTests(lib::MatMulVariant::Auto);

@@ -20,6 +20,7 @@ struct KernelSelection {
     bool matMulHalf = false; ///< fp16 inputs allowed (matrix units with fp16 rounding, fp32 sums)
     ScanKind scan = ScanKind::Portable;
     std::uint32_t subgroupSize = 0;
+    std::string device; ///< the GPU's name (variants tuned per vendor)
 };
 
 /// Resolves (and logs, once per device) the variants to use for this Renderer's backend.
