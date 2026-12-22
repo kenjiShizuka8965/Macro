@@ -408,6 +408,9 @@ public:
     /// Cascade: defaults per tag, then matching rules by specificity, then inline styles; inherited properties
     /// (color, font-size, text-align) flow down. Run after changing classes, state or rules (Layout does it).
     void ComputeStyles();
+    /// ComputeStyles skips the cascade while nothing it reads changed (rules, viewport, ids / classes / attributes /
+    /// style attributes / states / tree shape): call this after changing something else it depends on.
+    void InvalidateStyles() noexcept { m_styleInputsValid = false; }
     /// Styles + flex layout of the tree into `viewport` (canvas px, e.g. 1920x1080).
     void Layout(Vec2 viewport, const TextMeasure& measure = {});
     /// Standards mode (LoadHtml turns it on for <!DOCTYPE html>): browser defaults - text in its own nodes in document
@@ -532,6 +535,13 @@ private:
     bool Matches(NodeId id, std::string_view selector) const;
     std::vector<Node> m_nodes;
     std::vector<Rule> m_rules;
+    struct RuleIndex; ///< rules bucketed by their last compound's id / class / tag + ancestor Bloom hashes (Document.cpp)
+    std::shared_ptr<const RuleIndex> m_ruleIndex; ///< built on the first restyle after AddStyleSheet
+    std::vector<std::array<std::uint64_t, 2>> m_bloom; ///< per node: the ids / classes / tags of its ancestors (a 128-bit Bloom filter)
+    std::vector<std::pair<std::string, std::vector<Decl>>> m_inlineCache; ///< per node: the style attribute, parsed
+    std::uint64_t m_rulesVersion = 0, m_styleInputs = 0; ///< restyle skipped while StyleInputs() is unchanged
+    bool m_styleInputsValid = false;
+    std::uint64_t StyleInputs() const;
     std::size_t FieldIndexAt(NodeId id, Vec2 p) const;
     void DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, const Paint& paint) const;
     mutable Vec2 m_xfXx{1, 0}, m_xfYy{0, 1}, m_xfOffset{}; ///< the transform being drawn: columns of the linear part + translation (px -> px)

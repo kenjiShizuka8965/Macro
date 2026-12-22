@@ -1,3 +1,6 @@
+#include <unordered_map>
+#include <cstring>
+#include <optional>
 #include <string>
 #include <set>
 #include <span>
@@ -1799,7 +1802,122 @@ void Document::AddStyleSheet(std::string_view cssText) {
         if (a.layer != b.layer) { return a.layer < b.layer; }
         return a.specificity != b.specificity ? a.specificity < b.specificity : a.order < b.order;
     });
+    m_ruleIndex.reset();
+    ++m_rulesVersion;
 }
+
+// ------------------------------------------------------------------------------------------------- rule index
+// Restyling matched every rule against every element (a selector string walk each time). Rules are now bucketed by
+// the most selective simple selector of their last compound (id, else a class, else the tag, else "universal"), so an
+// element only tries the rules of its id, its classes, its tag and the universal ones; and a rule whose ancestor
+// compounds need an id / class / tag that no ancestor has (the ancestors' 128-bit Bloom filter says so) is skipped
+// before the string walk. Both are exact filters: a rule they keep still goes through Matches.
+
+namespace {
+std::uint64_t FeatureHash(char kind, std::string_view name) {
+    std::uint64_t h = 1469598103934665603ull ^ std::uint64_t(static_cast<unsigned char>(kind));
+    for (char c : name) { h = (h ^ std::uint64_t(static_cast<unsigned char>(c))) * 1099511628211ull; }
+    return h;
+}
+void BloomAdd(std::array<std::uint64_t, 2>& b, std::uint64_t h) { b[0] |= 1ull << (h & 63), b[1] |= 1ull << ((h >> 6) & 63); }
+bool BloomHas(const std::array<std::uint64_t, 2>& b, std::uint64_t h) { return (b[0] >> (h & 63) & 1) && (b[1] >> ((h >> 6) & 63) & 1); }
+/// The simple selectors of one compound that an element must have: '#' id, '.' classes, 't' tag (top level only:
+/// :not(...) / [...] arguments skipped).
+std::vector<std::pair<char, std::string_view>> CompoundFeatures(std::string_view c) {
+    std::vector<std::pair<char, std::string_view>> out;
+    const std::size_t first = c.find_first_of(".#:[");
+    if (const std::string_view tag = c.substr(0, first); !tag.empty() && tag != "*") { out.push_back({'t', tag}); }
+    for (std::size_t i = first; i != std::string_view::npos && i < c.size();) {
+        const char kind = c[i];
+        std::size_t next = i + 1;
+        if (kind == '(' || kind == '[') { // skip to the matching close
+            const char open = kind, close = kind == '(' ? ')' : ']';
+            int depth = 0;
+            for (; next <= c.size(); ++next) {
+                const char ch = c[next - 1];
+                depth += ch == open ? 1 : ch == close ? -1 : 0;
+                if (depth == 0) { break; }
+            }
+            i = std::min(c.size(), next);
+            continue;
+        }
+        std::size_t end = c.find_first_of(".#:[(", i + 1);
+        if (end == std::string_view::npos) { end = c.size(); }
+        if ((kind == '#' || kind == '.') && end > i + 1) { out.push_back({kind, c.substr(i + 1, end - i - 1)}); }
+        i = end;
+    }
+    return out;
+}
+} // namespace
+
+struct Document::RuleIndex {
+    struct Entry { std::array<std::uint64_t, 4> ancestors{}, self{}; int count = 0, selfCount = 0; };
+    std::unordered_map<std::string, std::vector<std::uint32_t>> ids, classes, tags;
+    std::vector<std::uint32_t> universal;
+    std::vector<Entry> entries; // per rule
+    std::vector<char> revert;   // per rule: a declaration uses revert / revert-layer (needs the user-agent style kept)
+    explicit RuleIndex(const std::vector<Rule>& rules) {
+        entries.resize(rules.size());
+        revert.resize(rules.size());
+        std::unordered_map<std::string_view, int> classUse; // (a compound with several classes is filed under its rarest one)
+        for (const Rule& r : rules) {
+            const std::size_t cut = r.selector.find_last_of(" >");
+            for (const auto& [kind, name] : CompoundFeatures(cut == std::string::npos ? std::string_view(r.selector) : std::string_view(r.selector).substr(cut + 1))) {
+                if (kind == '.') { ++classUse[name]; }
+            }
+        }
+        for (std::uint32_t k = 0; k < rules.size(); ++k) {
+            for (const Decl& dc : rules[k].declarations) { revert[k] = revert[k] || dc.value.starts_with("revert"); }
+            const std::string_view sel = rules[k].selector;
+            if (sel.ends_with("::before") || sel.ends_with("::after")) { continue; } // (generated boxes: their own pass)
+            const std::size_t cut = sel.find_last_of(" >");
+            const auto features = CompoundFeatures(cut == std::string_view::npos ? sel : sel.substr(cut + 1));
+            Entry& e = entries[k];
+            char kind = 0;
+            std::string_view name;
+            for (const auto& [fk, fn] : features) {
+                if (e.selfCount < 4) { e.self[std::size_t(e.selfCount++)] = FeatureHash(fk, fn); }
+                const int rank = fk == '#' ? 3 : fk == '.' ? 2 : 1;
+                const int have = kind == '#' ? 3 : kind == '.' ? 2 : kind == 't' ? 1 : 0;
+                if (rank > have || (fk == '.' && kind == '.' && classUse[fn] < classUse[name])) { kind = fk, name = fn; }
+            }
+            (kind == '#' ? ids[std::string(name)] : kind == '.' ? classes[std::string(name)] : kind == 't' ? tags[std::string(name)] : universal).push_back(k);
+            if (cut == std::string_view::npos) { continue; }
+            std::string_view rest = sel.substr(0, cut);
+            while (!rest.empty() && e.count < 4) { // every ancestor compound's key must be on some ancestor
+                const std::size_t c2 = rest.find_last_of(" >");
+                const std::string_view compound = c2 == std::string_view::npos ? rest : rest.substr(c2 + 1);
+                for (const auto& [k2, n2] : CompoundFeatures(compound)) { if (e.count < 4) { e.ancestors[std::size_t(e.count++)] = FeatureHash(k2, n2); } }
+                if (c2 == std::string_view::npos) { break; }
+                rest = rest.substr(0, c2);
+            }
+        }
+    }
+    /// The rules that may match node n (in rule order), given its ancestors' Bloom filter.
+    void Candidates(const Node& n, const std::array<std::uint64_t, 2>& bloom, std::vector<std::uint32_t>& out) const {
+        out.clear();
+        std::array<std::uint64_t, 2> own{}; // the element's own id / classes / tag
+        BloomAdd(own, FeatureHash('t', n.tag));
+        if (!n.id.empty()) { BloomAdd(own, FeatureHash('#', n.id)); }
+        for (const std::string& c : n.classes) { BloomAdd(own, FeatureHash('.', c)); }
+        auto add = [&](const std::vector<std::uint32_t>& v) { out.insert(out.end(), v.begin(), v.end()); };
+        auto find = [&](const std::unordered_map<std::string, std::vector<std::uint32_t>>& m, const std::string& key) {
+            if (const auto it = m.find(key); it != m.end()) { add(it->second); }
+        };
+        if (!n.id.empty()) { find(ids, n.id); }
+        for (const std::string& c : n.classes) { find(classes, c); }
+        find(tags, n.tag);
+        add(universal);
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+        out.erase(std::remove_if(out.begin(), out.end(), [&](std::uint32_t k) {
+            const Entry& e = entries[k];
+            for (int a = 0; a < e.count; ++a) { if (!BloomHas(bloom, e.ancestors[std::size_t(a)])) { return true; } }
+            for (int a = 0; a < e.selfCount; ++a) { if (!BloomHas(own, e.self[std::size_t(a)])) { return true; } }
+            return false;
+        }), out.end());
+    }
+};
 
 namespace {
 
@@ -2049,7 +2167,37 @@ bool Document::Animating() const {
     return false;
 }
 
+/// What the cascade reads, hashed: rules, viewport, mode, and per node its tag, id, classes, attributes, style
+/// attribute, state flags, place in the tree and resize. Equal hashes (and no running transition / animation): the
+/// styles of the last restyle still hold.
+std::uint64_t Document::StyleInputs() const {
+    std::uint64_t h = 1469598103934665603ull;
+    auto mix = [&](std::uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    auto str = [&](std::string_view t) { for (char c : t) { mix(static_cast<unsigned char>(c)); } mix(0xFF); };
+    mix(m_rulesVersion), mix(m_standards), mix(m_nodes.size());
+    float f[4] = {m_viewport.x, m_viewport.y, m_rootFontSize, 0};
+    for (float v : f) { std::uint32_t b; std::memcpy(&b, &v, 4); mix(b); }
+    for (const Node& n : m_nodes) {
+        str(n.tag), str(n.id), str(n.inlineStyle);
+        for (const std::string& c : n.classes) { str(c); }
+        for (const auto& [k, v] : n.attributes) { str(k), str(v); }
+        mix(std::uint64_t(n.parent) << 8 | std::uint64_t(n.hovered) | std::uint64_t(n.focused) << 1 | std::uint64_t(n.pressed) << 2 | std::uint64_t(n.pseudo) << 3);
+        for (NodeId c : n.children) { mix(c); }
+        std::uint32_t a, b;
+        std::memcpy(&a, &n.userSize.x, 4), std::memcpy(&b, &n.userSize.y, 4);
+        mix(std::uint64_t(a) << 32 | b);
+    }
+    return h;
+}
+
 void Document::ComputeStyles() {
+    { // nothing the cascade reads changed and nothing is animating: keep the styles
+        bool animating = false;
+        for (const Node& n : m_nodes) { if (n.anim && (n.anim->transitionStart >= 0 || !n.anim->name.empty())) { animating = true; break; } }
+        const std::uint64_t inputs = StyleInputs();
+        if (!animating && m_styleInputsValid && inputs == m_styleInputs) { return; }
+        m_styleInputs = inputs, m_styleInputsValid = !animating;
+    }
     // ::before / ::after: every element a content-bearing pseudo rule matches gets its generated box (created once;
     // boxes that no rule matches any more are hidden in the cascade below).
     {
@@ -2076,9 +2224,26 @@ void Document::ComputeStyles() {
             else { m_nodes[origin].children.push_back(id); }
         }
     }
+    if (!m_ruleIndex) { m_ruleIndex = std::make_shared<const RuleIndex>(m_rules); }
+    static const RuleIndex uaIndex(UserAgentRules(false)), uaStandardsIndex(UserAgentRules(true));
+    const RuleIndex& uaIdx = m_standards ? uaStandardsIndex : uaIndex;
+    const std::vector<Rule>& uaRules = UserAgentRules(m_standards);
+    m_bloom.assign(m_nodes.size(), {});
+    m_inlineCache.resize(m_nodes.size());
+    std::vector<std::uint32_t> candidates;
+    std::vector<NodeId> textStyleOf(m_nodes.size(), kNoNode); // per parent: a #text child styled already (text only inherits: siblings share it)
     // Tree order guarantees parents before children (Add appends), so inheritance is one pass.
     for (std::size_t i = 0; i < m_nodes.size(); ++i) {
         Node& n = m_nodes[i];
+        if (n.parent != kNoNode) { // the ancestors' ids / classes / tags: the parent's filter plus the parent itself
+            const Node& pn = m_nodes[n.parent];
+            auto& b = m_bloom[i];
+            b = m_bloom[n.parent];
+            BloomAdd(b, FeatureHash('t', pn.tag));
+            if (!pn.id.empty()) { BloomAdd(b, FeatureHash('#', pn.id)); }
+            for (const std::string& c : pn.classes) { BloomAdd(b, FeatureHash('.', c)); }
+        }
+        if (n.tag == "#text" && n.parent != kNoNode && textStyleOf[n.parent] != kNoNode) { n.style = m_nodes[textStyleOf[n.parent]].style; continue; }
         // Initial values; the inherited properties from the parent (the property table says which); then the cascade:
         // user-agent rules (tag defaults), author rules, the style attribute, !important in reverse origin order.
         Style st;
@@ -2092,11 +2257,12 @@ void Document::ComputeStyles() {
         }
         CssEnv env{st.fontSize, m_rootFontSize, m_viewport.x > 0 ? m_viewport : Vec2{1920, 1080}, parentStyle, nullptr};
         std::vector<const Rule*> uaMatched;
-        for (const Rule& r : UserAgentRules(m_standards)) { if (Matches(NodeId(i), r.selector)) { uaMatched.push_back(&r); } }
+        uaIdx.Candidates(n, m_bloom[i], candidates);
+        for (std::uint32_t k : candidates) { if (Matches(NodeId(i), uaRules[k].selector)) { uaMatched.push_back(&uaRules[k]); } }
         for (const Rule* r : uaMatched) { ApplyDecls(st, r->declarations, env, false); }
-        const Style uaStyle = st; // (revert goes back to this)
-        env.ua = &uaStyle;
-        if (n.pseudo != 0) { // a generated box: only its own ::before / ::after rules style it
+        std::optional<Style> uaStyle; // (revert goes back to this: copied only for the elements that use it)
+        if (n.pseudo != 0) {
+            uaStyle = st, env.ua = &*uaStyle; // a generated box: only its own ::before / ::after rules style it
             const std::string_view suffix = n.pseudo == 1 ? "::before" : "::after";
             bool any = false;
             for (const Rule& r : m_rules) {
@@ -2113,12 +2279,23 @@ void Document::ComputeStyles() {
             // The cascade (CSS Cascade 4, author origin): normal declarations by specificity then order, the style
             // attribute after them; then the !important ones the same way (an important declaration beats any normal one).
             std::vector<const Rule*> matched;
-            for (const Rule& r : m_rules) {
+            m_ruleIndex->Candidates(n, m_bloom[i], candidates);
+            bool revert = false;
+            for (std::uint32_t k : candidates) {
+                const Rule& r = m_rules[k];
+                if (m_ruleIndex->revert[k] && Matches(NodeId(i), r.selector)) { revert = true; }
                 if ((r.minWidth >= 0 && m_viewport.x < r.minWidth) || (r.maxWidth >= 0 && m_viewport.x > r.maxWidth) ||
                     (r.minHeight >= 0 && m_viewport.y < r.minHeight) || (r.maxHeight >= 0 && m_viewport.y > r.maxHeight)) { continue; } // @media
                 if (Matches(NodeId(i), r.selector)) { matched.push_back(&r); }
             }
-            const std::vector<ParsedDecl> inlineDecls = n.inlineStyle.empty() ? std::vector<ParsedDecl>{} : ParseDecls(n.inlineStyle);
+            auto& cached = m_inlineCache[i]; // (the style attribute: parsed again only when it changes)
+            if (cached.first != n.inlineStyle) {
+                cached.first = n.inlineStyle, cached.second.clear();
+                if (!n.inlineStyle.empty()) { for (ParsedDecl& p : ParseDecls(n.inlineStyle)) { cached.second.push_back({std::move(p.name), std::move(p.value), p.important}); } }
+            }
+            const std::vector<Decl>& inlineDecls = cached.second;
+            if (!revert) { for (const Decl& dc : inlineDecls) { revert = revert || dc.value.starts_with("revert"); } }
+            if (revert) { uaStyle = st, env.ua = &*uaStyle; }
             for (const Rule* r : matched) { ApplyDecls(st, r->declarations, env, false); }
             ApplyDecls(st, inlineDecls, env, false);
             // !important: layer order reversed (an earlier layer's important declaration wins; unlayered ones lose to layered)
@@ -2154,7 +2331,8 @@ void Document::ComputeStyles() {
         if (!m_standards) { st.inlineLevel = false; }
         if (i == 0) { m_rootFontSize = st.fontSize; } // rem resolves against the root (its own rem: the previous frame's)
         Animate(n, st);
-        n.style = st;
+        n.style = std::move(st);
+        if (n.tag == "#text" && n.parent != kNoNode) { textStyleOf[n.parent] = NodeId(i); }
     }
 }
 

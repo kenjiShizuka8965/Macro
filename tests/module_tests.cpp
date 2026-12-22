@@ -1312,6 +1312,40 @@ root { font-size: 20px } body { margin: 0 } div { margin: 0 }
     CHECK(rec.rects >= 9 + 9 + 12 && rec.clips >= 12); // blur + shadow copies of #blur; mask strips of #mask (half of 24 visible)
 }
 
+/// Style performance smoke test: a page of ~4000 elements and ~400 rules; prints the time of a restyle + layout.
+static void TestCssStylePerf() {
+    using namespace macro::ui;
+    std::string css = "body { margin: 0 } .row { display: flex } ";
+    for (int i = 0; i < 400; ++i) {
+        css += ".c" + std::to_string(i) + " { padding: " + std::to_string(i % 7) + "px } ";
+        if (i % 4 == 0) { css += ".list .item.c" + std::to_string(i) + ":hover { color: red } "; }
+        if (i % 9 == 0) { css += "#n" + std::to_string(i) + " > span { margin: 1px } "; }
+    }
+    std::string body;
+    for (int i = 0; i < 1000; ++i) {
+        body += "<div class=\"row list\" id=\"n" + std::to_string(i) + "\"><span class=\"item c" + std::to_string(i % 400) + "\">x</span><span class=\"c" +
+                std::to_string((i * 7) % 400) + "\">y</span><p>z</p></div>";
+    }
+    Document d;
+    CHECK(LoadHtml(d, "<!DOCTYPE html><style>" + css + "</style><body>" + body + "</body>").ok);
+    d.Layout({1280, 800});
+    d.Layout({1280, 800});
+    auto time = [&](auto&& f) {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int k = 0; k < 5; ++k) { f(k); }
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 5;
+    };
+    const double unchanged = time([&](int) { d.Layout({1280, 800}); });
+    const double restyle = time([&](int) { d.InvalidateStyles(); d.ComputeStyles(); });
+    Node& toggled = d[d.FindById("n5")];
+    const double hover = time([&](int k) { toggled.hovered = (k & 1) != 0; d.Layout({1280, 800}); });
+    std::printf("css style perf: %zu nodes, %d rules: unchanged frame %.2f ms, full restyle %.2f ms, hover change + layout %.2f ms\n", d.Size(), 400 + 100 + 45, unchanged, restyle, hover);
+    toggled.classes.push_back("c3");
+    d.Layout({1280, 800});
+    CHECK(d[d.FindById("n5")].style.padding.left == 3.0f); // (a class change restyles)
+    CHECK(d[d.FindById("n9")].children.size() >= 2);
+}
+
 static void TestCssNormalFlow() {
     using namespace macro::ui;
     auto near = [](float a, float b) { return std::fabs(a - b) < 0.6f; };
@@ -2958,6 +2992,7 @@ void TestNetReplication() {
 }
 
 int main() {
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "css-perf") { TestCssStylePerf(); return g_failures == 0 ? 0 : 1; } // (profiling)
     g_failures += RunInterfaceTests();
     TestNetReplication();
     TestNetSession();
@@ -2985,6 +3020,7 @@ int main() {
     TestCssCascade();
     TestCssNormalFlow();
     TestCssEffects();
+    TestCssStylePerf();
     TestCssSelectors();
     TestCssColorsRotate();
     TestCssPseudoEntities();
