@@ -1223,6 +1223,48 @@ root { align-items: start; }
     std::printf("css cascade: property table inheritance, inherit / initial / unset / revert, user-agent origin, @layer\n");
 }
 
+/// Standards mode (<!DOCTYPE html>): normal flow - block margins collapse (siblings, parent / first child, empty
+/// blocks), text from several elements shares line boxes, inline-block boxes sit on the baseline.
+static void TestCssNormalFlow() {
+    using namespace macro::ui;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 0.6f; };
+    Document d;
+    const MarkupResult r = LoadHtml(d, R"(<!DOCTYPE html><style>
+root { font-size: 20px } body { margin: 0 }
+.a { margin-bottom: 30px; height: 10px } .b { margin-top: 20px; height: 10px }
+.outer { margin-top: 15px } .inner { margin-top: 25px; height: 5px }
+.empty { margin: 12px 0 }
+p { margin: 0; width: 400px } #p2 { width: 100px }
+</style><body>
+<div class="a" id="a"></div><div class="b" id="b"></div>
+<div class="outer" id="outer"><div class="inner" id="inner"></div></div>
+<div class="empty"></div><div id="after" style="height: 5px"></div>
+<p id="p">aaaa <i id="it">bbbb</i> cccc dddd eeee</p>
+<p id="p2">aaaa bbbb cccc dddd eeee</p>
+<p id="p3">x<span id="ib" style="display: inline-block; width: 30px; height: 40px"></span>y</p>
+</body>)");
+    CHECK(r.ok && d.StandardsMode());
+    d.Layout({1920, 1080});
+    auto box = [&](const char* id) { return d[d.FindById(id)].box; };
+    CHECK(near(box("a").min.y, 0) && near(box("b").min.y - box("a").max.y, 30));          // siblings: max(30, 20)
+    CHECK(near(box("outer").min.y, box("inner").min.y) && near(box("inner").min.y - box("b").max.y, 25)); // through the parent: max(15, 25)
+    CHECK(near(box("after").min.y - box("outer").max.y, 12));                               // an empty block: its margins collapse through it
+    CHECK(near(box("a").max.x - box("a").min.x, 1920));                                     // auto width fills the line
+    const Node& p = d[d.FindById("p")];
+    const Node& italic = d[d.FindById("it")];
+    CHECK(p.children.size() == 3 && d[p.children[0]].tag == "#text" && d[p.children[0]].fragments.size() == 1);
+    CHECK(near(italic.box.min.x - p.box.min.x, 55) && near(p.box.max.y - p.box.min.y, 24));  // "aaaa " = 5 x 11 px; one 24 px line
+    CHECK(near(d[italic.children[0]].fragments[0].rect.min.y, d[p.children[0]].fragments[0].rect.min.y)); // the same baseline
+    const Node& p2 = d[d.FindById("p2")];
+    CHECK(near(p2.box.max.y - p2.box.min.y, 72) && d[p2.children[0]].fragments.size() == 3); // 3 lines of <= 100 px
+    CHECK(d[p2.children[0]].fragments[0].text == "aaaa bbbb" && d[p2.children[0]].fragments[2].text == "eeee");
+    const Rect ib = box("ib");
+    const Node& p3 = d[d.FindById("p3")];
+    CHECK(near(ib.max.x - ib.min.x, 30) && near(ib.max.y - ib.min.y, 40) && near(p3.box.max.y - p3.box.min.y, 46)); // line: 40 above + 6 below the baseline
+    CHECK(near(ib.max.y, d[p3.children[0]].fragments[0].rect.min.y + 16));                 // its bottom on the text's baseline (top + 0.8 em)
+    std::printf("css normal flow: margin collapsing (siblings, parent/child, empty), shared line boxes, wrapping, inline-block on the baseline\n");
+}
+
 static void TestCssSelectors() {
     using namespace macro::ui;
     auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
@@ -1945,7 +1987,7 @@ static void TestUi() {
     }
     {   // cascade: specificity, order, :hover / :focus, inline wins; markup; input
         Document d;
-        const MarkupResult r = LoadHtml(d, R"(<!doctype html>
+        const MarkupResult r = LoadHtml(d, R"(<!-- no doctype: engine defaults, text in its element -->
             <style>
               button { background: #000 } .menu button { background: #111 } #start { background: #222 }
               button:hover { color: #00ff00 } button:focus { border: 4px solid white }
@@ -2785,6 +2827,7 @@ int main() {
     TestCssVarsCalc();
     TestCssSyntax();
     TestCssCascade();
+    TestCssNormalFlow();
     TestCssSelectors();
     TestCssColorsRotate();
     TestCssPseudoEntities();

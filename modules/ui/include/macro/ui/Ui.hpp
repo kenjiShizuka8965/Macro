@@ -65,7 +65,11 @@ namespace macro::ui {
 using NodeId = std::uint32_t;
 inline constexpr NodeId kNoNode = 0xffffffffu;
 
-enum class Display : std::uint8_t { Flex, None, Grid }; ///< (block / inline-block: flex columns / rows)
+/// Flex / Grid: those containers. Block, ListItem, FlowRoot (block containers) and Inline, InlineBlock (inline-level)
+/// lay out in normal flow in standards-mode documents (<!DOCTYPE html>: Document::StandardsMode); elsewhere they act
+/// as flex columns, the engine's default for game UI. inline-flex / inline-grid: Flex / Grid with Style::inlineLevel.
+enum class Display : std::uint8_t { Flex, None, Grid, Block, Inline, InlineBlock, ListItem, FlowRoot };
+enum class VerticalAlign : std::uint8_t { Baseline, Middle, Top, Bottom, TextTop, TextBottom, Sub, Super, Length }; ///< inline-level boxes in a line
 enum class Overflow : std::uint8_t { Visible, Hidden, Scroll }; ///< hidden/scroll clip the children; scroll adds the wheel
 enum class Position : std::uint8_t { Static, Absolute }; ///< absolute: out of the flex flow, placed by top/left/right/bottom
 enum class Direction : std::uint8_t { Row, Column };
@@ -267,6 +271,9 @@ struct Style {
     bool ellipsis = false;    ///< text-overflow: ellipsis (lines cut with "..." when overflow is not visible)
     bool userSelect = true;   ///< user-select: none - fields ignore drag / double-click selection
     int zIndex = 0;           ///< drawn above (or below) siblings and their subtrees; any element, positioned or not
+    bool inlineLevel = false; ///< (standards mode) placed in a line: inline, inline-block, inline-flex, inline-grid
+    VerticalAlign verticalAlign = VerticalAlign::Baseline;
+    float verticalAlignPx = 0; ///< VerticalAlign::Length: raised by this many px
 };
 
 struct Node {
@@ -309,6 +316,10 @@ struct Node {
     Style style;   ///< computed by Document::ComputeStyles
     Rect box{};    ///< border box in canvas px, after Layout
     std::vector<std::string> lines; ///< wrapped text, after Layout
+    /// Normal flow (standards mode): a text node's pieces on each line it reaches, or an inline element's box on
+    /// each line (text empty), after Layout. Text nodes have tag "#text".
+    struct Fragment { std::string text; Rect rect; };
+    std::vector<Fragment> fragments;
     /// <input> / <textarea>: the editable text (caret, selection, undo) - the value is edit->Text(). Shared so
     /// Node stays copyable; each field owns its own.
     std::shared_ptr<TextEdit> edit;
@@ -360,6 +371,11 @@ public:
     void ComputeStyles();
     /// Styles + flex layout of the tree into `viewport` (canvas px, e.g. 1920x1080).
     void Layout(Vec2 viewport, const TextMeasure& measure = {});
+    /// Standards mode (LoadHtml turns it on for <!DOCTYPE html>): browser defaults - text in its own nodes in document
+    /// order, div / p block, span / b inline, normal flow with margin collapsing and line boxes. Off (the default):
+    /// every element is a flex container, as game UI built in code expects.
+    void SetStandardsMode(bool on) noexcept { m_standards = on; }
+    bool StandardsMode() const noexcept { return m_standards; }
 
     // ---- text fields
     /// A field node (input / textarea) with its editing state; `multiline` for textarea.
@@ -424,7 +440,7 @@ private:
         int layer = 1 << 30; ///< @layer: its place in the layer order (unlayered rules: above every layer)
     };
     std::vector<std::string> m_layers; ///< @layer names in the order first seen (the cascade's layer order)
-    static const std::vector<Rule>& UserAgentRules(); ///< kUserAgentCss, parsed once (the tag defaults)
+    static const std::vector<Rule>& UserAgentRules(bool standards); ///< kUserAgentCss (+ the HTML defaults in standards mode), parsed once
     struct GridSolution { std::vector<float> cols, rows; struct Place { int col, row, colSpan, rowSpan; }; std::vector<Place> places; };
     GridSolution SolveGrid(NodeId id, const std::vector<NodeId>& kids, float width, float height, const TextMeasure& measure);
     void LayoutGrid(NodeId id, const std::vector<NodeId>& kids, Rect content, float height, const TextMeasure& measure);
@@ -432,6 +448,21 @@ private:
     std::vector<std::pair<std::string, std::vector<std::pair<float, std::vector<Decl>>>>> m_keyframes; ///< @keyframes name -> (offset, declarations)
     Vec2 m_viewport{};
     void LayoutNode(NodeId id, const TextMeasure& measure);
+    // ---- normal flow (standards mode; Document.cpp "normal flow")
+    struct Strut { float pos = 0, neg = 0; void Add(float m) { if (m > 0) { pos = std::max(pos, m); } else { neg = std::min(neg, m); } } float Value() const { return pos + neg; } };
+    bool m_standards = false;
+    friend struct FlowAccess;
+    bool InFlow(NodeId c) const;
+    bool BlockLevel(NodeId c) const;
+    bool FlowContainer(NodeId c) const;
+    bool CollapsesTop(NodeId c) const;
+    bool CollapsesBottom(NodeId c) const;
+    Strut TopStrut(NodeId c) const;
+    Strut LayoutFlow(NodeId id, bool topAbsorbed, float& contentHeight, const TextMeasure& measure, bool sizeSelf = true);
+    void LayoutAbsolute(NodeId id, const TextMeasure& measure);
+    float LayoutInline(NodeId id, const std::vector<NodeId>& run, float x, float y, float width, const TextMeasure& measure);
+    float FlowIntrinsicWidth(NodeId id, bool maxContent, const TextMeasure& measure);
+    float InlineRunWidth(const std::vector<NodeId>& run, bool maxContent, const TextMeasure& measure);
     void Translate(NodeId id, Vec2 by);
     void DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, const Paint& paint, int depth, int zBase) const;
     void DrawLines(IRenderer2D& r, Vec2 reference, const Font* font, const Node& n, std::int16_t layer, const Paint& paint) const;

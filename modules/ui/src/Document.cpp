@@ -838,7 +838,7 @@ std::string SubstituteVars(std::string_view value, const Style& st, int depth = 
 
 /// The property table (CSS Cascade 4): each property Apply knows, whether it inherits, and how to copy its
 /// computed value between styles - what inheritance and the CSS-wide keywords (inherit / initial / unset / revert)
-/// need. Shorthands copy all their longhands. Sorted by name.
+/// need. Shorthands copy all their longhands.
 struct CssProperty {
     std::string_view name;
     bool inherited;
@@ -898,7 +898,7 @@ const CssProperty kProperties[] = {
     P("content", false, d.content = s.content),
     P("cursor", true, d.cursor = s.cursor),
     P("direction", true, d.rtl = s.rtl),
-    P("display", false, d.display = s.display),
+    P("display", false, d.display = s.display, d.inlineLevel = s.inlineLevel),
     P("filter", false, d.filter = s.filter, d.hasFilter = s.hasFilter),
     P("flex", false, d.grow = s.grow, d.shrink = s.shrink, d.flexBasis = s.flexBasis),
     P("flex-basis", false, d.flexBasis = s.flexBasis),
@@ -976,6 +976,7 @@ const CssProperty kProperties[] = {
     P("user-select", false, d.userSelect = s.userSelect),
     P("visibility", true, d.visible = s.visible),
     P("white-space", true, d.whiteSpace = s.whiteSpace),
+    P("vertical-align", false, d.verticalAlign = s.verticalAlign, d.verticalAlignPx = s.verticalAlignPx),
     P("width", false, d.width = s.width),
     P("word-break", true, d.breakWords = s.breakWords),
     P("word-spacing", true, d.wordSpacing = s.wordSpacing),
@@ -984,8 +985,8 @@ const CssProperty kProperties[] = {
 };
 #undef P
 const CssProperty* FindProperty(std::string_view name) {
-    const auto it = std::lower_bound(std::begin(kProperties), std::end(kProperties), name, [](const CssProperty& p, std::string_view n) { return p.name < n; });
-    return it != std::end(kProperties) && it->name == name ? it : nullptr;
+    for (const CssProperty& p : kProperties) { if (p.name == name) { return &p; } } // (only for the CSS-wide keywords: rare)
+    return nullptr;
 }
 const Style& InitialStyle() { static const Style s; return s; }
 
@@ -1124,7 +1125,29 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
     else if (property == "left") { ParseLength(value, st.left); }
     else if (property == "right") { ParseLength(value, st.right); }
     else if (property == "bottom") { ParseLength(value, st.bottom); }
-    else if (property == "display") { st.display = value == "none" ? Display::None : (value == "grid" || value == "inline-grid") ? Display::Grid : Display::Flex; }
+    else if (property == "display") { // outer + inner type (Display: in documents without a doctype, flow types act as flex)
+        static constexpr std::pair<std::string_view, std::pair<Display, bool>> kDisplays[] = {
+            {"none", {Display::None, false}}, {"flex", {Display::Flex, false}}, {"inline-flex", {Display::Flex, true}},
+            {"grid", {Display::Grid, false}}, {"inline-grid", {Display::Grid, true}}, {"block", {Display::Block, false}},
+            {"inline", {Display::Inline, true}}, {"inline-block", {Display::InlineBlock, true}}, {"list-item", {Display::ListItem, false}},
+            {"flow-root", {Display::FlowRoot, false}}, {"contents", {Display::Inline, true}}, {"table", {Display::Block, false}},
+            {"table-row", {Display::Block, false}}, {"table-cell", {Display::InlineBlock, true}}, {"inline-table", {Display::InlineBlock, true}},
+            {"run-in", {Display::Block, false}}, {"table-row-group", {Display::Block, false}}, {"table-caption", {Display::Block, false}},
+        };
+        for (const auto& [name, d] : kDisplays) {
+            if (value == name) { st.display = d.first, st.inlineLevel = d.second; break; }
+        }
+    }
+    else if (property == "vertical-align") {
+        static constexpr std::pair<std::string_view, VerticalAlign> kAligns[] = {
+            {"baseline", VerticalAlign::Baseline}, {"middle", VerticalAlign::Middle}, {"top", VerticalAlign::Top}, {"bottom", VerticalAlign::Bottom},
+            {"text-top", VerticalAlign::TextTop}, {"text-bottom", VerticalAlign::TextBottom}, {"sub", VerticalAlign::Sub}, {"super", VerticalAlign::Super},
+        };
+        bool known = false;
+        for (const auto& [name, a] : kAligns) { if (value == name) { st.verticalAlign = a, known = true; } }
+        Length l;
+        if (!known && ParseLength(value, l) && !l.IsAuto()) { st.verticalAlign = VerticalAlign::Length, st.verticalAlignPx = l.Resolve(st.lineHeightPx > 0 ? st.lineHeightPx : st.fontSize * (st.lineHeight > 0 ? st.lineHeight : 1.2f), 0, env); }
+    }
     else if (property == "grid-template-columns") { ParseTracks(value, st.gridColumns, env); }
     else if (property == "grid-template-rows") { ParseTracks(value, st.gridRows, env); }
     else if (property == "grid-column") { ParseGridLine(value, st.gridColumnStart, st.gridColumnSpan); }
@@ -1486,6 +1509,32 @@ i, em { font-style: italic }
 u { text-decoration: underline }
 input, textarea { padding: 8px 12px; border: 2px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.08) }
 )css";
+/// Standards mode adds the HTML rendering defaults (WHATWG HTML 15.3, the parts a game UI uses) after the sheet above.
+constexpr std::string_view kStandardsUserAgentCss = R"css(
+root, html, body, address, blockquote, center, dialog, div, figure, figcaption, footer, form, header, hr, legend, main, p,
+pre, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, dl, dd, dt, ol, ul, menu, details, summary, fieldset,
+table, tr, thead, tbody, tfoot, caption { display: block }
+li { display: list-item }
+head, script, style, title, meta, link, template, datalist { display: none }
+button, input, textarea, select, img, td, th, progress, meter { display: inline-block }
+body { margin: 8px }
+p, blockquote, figure, dl, ol, ul, menu, pre { margin-top: 1em; margin-bottom: 1em }
+blockquote, figure { margin-left: 40px; margin-right: 40px }
+dd { margin-left: 40px }
+h1 { font-size: 2em; margin-top: 0.67em; margin-bottom: 0.67em; font-weight: bold }
+h2 { font-size: 1.5em; margin-top: 0.83em; margin-bottom: 0.83em; font-weight: bold }
+h3 { font-size: 1.17em; margin-top: 1em; margin-bottom: 1em; font-weight: bold }
+h4 { margin-top: 1.33em; margin-bottom: 1.33em; font-weight: bold }
+h5 { font-size: 0.83em; margin-top: 1.67em; margin-bottom: 1.67em; font-weight: bold }
+h6 { font-size: 0.67em; margin-top: 2.33em; margin-bottom: 2.33em; font-weight: bold }
+small { font-size: 0.83em }
+th, b, strong { font-weight: bold }
+pre, code, kbd, samp { font-family: monospace }
+pre { white-space: pre }
+sub { vertical-align: sub; font-size: 0.83em }
+sup { vertical-align: super; font-size: 0.83em }
+hr { border: 1px solid rgba(128, 128, 128, 1); margin-top: 0.5em; margin-bottom: 0.5em }
+)css";
 
 } // namespace
 
@@ -1525,13 +1574,20 @@ NodeId Document::FindById(std::string_view id) const {
 
 // ------------------------------------------------------------------------------------------------- cascade
 
-const std::vector<Document::Rule>& Document::UserAgentRules() {
+const std::vector<Document::Rule>& Document::UserAgentRules(bool standards) {
     static const std::vector<Rule> rules = [] {
         Document d;
         d.AddStyleSheet(kUserAgentCss);
         return d.m_rules;
     }();
-    return rules;
+    static const std::vector<Rule> standardsRules = [] {
+        Document d;
+        d.AddStyleSheet(kUserAgentCss);
+        d.AddStyleSheet(kStandardsUserAgentCss);
+        for (std::size_t k = 0; k < d.m_rules.size(); ++k) { d.m_rules[k].layer = 0; } // (one origin: specificity, then order)
+        return d.m_rules;
+    }();
+    return standards ? standardsRules : rules;
 }
 
 void Document::AddStyleSheet(std::string_view cssText) {
@@ -1740,6 +1796,7 @@ bool MatchCompound(const std::vector<Node>& nodes, NodeId self, std::string_view
 } // namespace
 
 bool Document::Matches(NodeId id, std::string_view selector) const {
+    if (m_nodes[id].tag == "#text") { return false; } // (text nodes: no rules, they inherit)
     // Split at combinators from the right: the last compound must match the node, earlier ones ancestors
     // (' ' any ancestor, '>' the parent).
     std::size_t cut = selector.find_last_of(" >");
@@ -1915,6 +1972,7 @@ void Document::ComputeStyles() {
         // Initial values; the inherited properties from the parent (the property table says which); then the cascade:
         // user-agent rules (tag defaults), author rules, the style attribute, !important in reverse origin order.
         Style st;
+        if (m_standards) { st.display = i == 0 ? Display::Block : Display::Inline, st.inlineLevel = i != 0; } // (CSS initial: inline)
         const Style* parentStyle = n.parent != kNoNode ? &m_nodes[n.parent].style : nullptr;
         if (parentStyle) {
             for (const CssProperty& p : kProperties) { if (p.inherited) { p.copy(st, *parentStyle); } }
@@ -1924,7 +1982,7 @@ void Document::ComputeStyles() {
         }
         CssEnv env{st.fontSize, m_rootFontSize, m_viewport.x > 0 ? m_viewport : Vec2{1920, 1080}, parentStyle, nullptr};
         std::vector<const Rule*> uaMatched;
-        for (const Rule& r : UserAgentRules()) { if (Matches(NodeId(i), r.selector)) { uaMatched.push_back(&r); } }
+        for (const Rule& r : UserAgentRules(m_standards)) { if (Matches(NodeId(i), r.selector)) { uaMatched.push_back(&r); } }
         for (const Rule* r : uaMatched) { ApplyDecls(st, r->declarations, env, false); }
         const Style uaStyle = st; // (revert goes back to this)
         env.ua = &uaStyle;
@@ -1974,6 +2032,8 @@ void Document::ComputeStyles() {
             for (Length* l : {&st.width, &st.minWidth, &st.maxWidth}) { if (l->unit == Length::Unit::Px) { l->value += fx; } }
             for (Length* l : {&st.height, &st.minHeight, &st.maxHeight}) { if (l->unit == Length::Unit::Px) { l->value += fy; } }
         }
+        if (!m_standards && st.display != Display::None && st.display != Display::Grid) { st.display = Display::Flex; } // (no doctype: flex, as before)
+        if (!m_standards) { st.inlineLevel = false; }
         if (i == 0) { m_rootFontSize = st.fontSize; } // rem resolves against the root (its own rem: the previous frame's)
         Animate(n, st);
         n.style = st;
@@ -1983,6 +2043,14 @@ void Document::ComputeStyles() {
 // ------------------------------------------------------------------------------------------------- layout
 
 namespace {
+
+bool BlankText(const Node& n) {
+    if (n.tag != "#text") { return false; }
+    if (n.style.whiteSpace == WhiteSpace::Pre || n.style.whiteSpace == WhiteSpace::PreWrap) { return n.text.empty(); }
+    for (char c : n.text) { if (c != ' ' && c != '\n' && c != '\t' && c != '\r') { return false; } }
+    return true;
+}
+constexpr float kAscent = 0.8f, kDescent = 0.2f; ///< of the font size: the em box around the baseline (TextMeasure has no metrics)
 
 std::size_t NextCodepoint(std::string_view s, std::size_t i) {
     ++i;
@@ -2214,7 +2282,95 @@ void Document::LayoutGrid(NodeId id, const std::vector<NodeId>& kids, Rect conte
     }
 }
 
+float Document::InlineRunWidth(const std::vector<NodeId>& run, bool maxContent, const TextMeasure& measure) {
+    float line = 0, best = 0;
+    bool lastSpace = true;
+    std::function<void(NodeId)> walk = [&](NodeId k) {
+        const Node& node = m_nodes[k];
+        if (!InFlow(k)) { return; }
+        const Style& s = node.style;
+        if (node.tag == "#text") {
+            const bool collapse = s.whiteSpace == WhiteSpace::Normal || s.whiteSpace == WhiteSpace::NoWrap || s.whiteSpace == WhiteSpace::PreLine;
+            const bool newlines = !collapse || s.whiteSpace == WhiteSpace::PreLine;
+            const bool nowrap = s.whiteSpace == WhiteSpace::NoWrap || s.whiteSpace == WhiteSpace::Pre;
+            std::string word;
+            auto endWord = [&] {
+                if (word.empty()) { return; }
+                const float w = TextWidth(s, word, measure);
+                line += w;
+                if (!maxContent && !nowrap) { best = std::max(best, w), line = 0; }
+                word.clear(), lastSpace = false;
+            };
+            for (char c : node.text) {
+                if (c == '\n' && newlines) { endWord(), best = std::max(best, line), line = 0, lastSpace = true; continue; }
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                    endWord();
+                    if (!collapse || !lastSpace) { if (maxContent || nowrap) { line += TextWidth(s, " ", measure); } }
+                    lastSpace = true;
+                    continue;
+                }
+                word += c;
+            }
+            endWord();
+            return;
+        }
+        if (node.tag == "br") { best = std::max(best, line), line = 0, lastSpace = true; return; }
+        if (s.display == Display::Inline) {
+            line += s.margin.left + s.border.left + s.padding.left;
+            for (NodeId c : node.children) { walk(c); }
+            line += s.margin.right + s.border.right + s.padding.right;
+            return;
+        }
+        const float fixed = Fixed(s.width, CssEnv{s.fontSize, m_rootFontSize, m_viewport});
+        const float w = (fixed >= 0 ? fixed : FlowContainer(k) ? FlowIntrinsicWidth(k, maxContent, measure) : ContentSize(k, maxContent ? -1.0f : 0.0f, measure).x) + s.margin.Horizontal();
+        if (maxContent) { line += w; } else { best = std::max(best, w); }
+        lastSpace = false;
+    };
+    for (NodeId k : run) { walk(k); }
+    return std::max(best, line);
+}
+
+/// min-content (the widest unbreakable piece) or max-content (nothing wraps) width of a block container, border box.
+float Document::FlowIntrinsicWidth(NodeId id, bool maxContent, const TextMeasure& measure) {
+    const Node& n = m_nodes[id];
+    const Style& st = n.style;
+    const float frame = st.padding.Horizontal() + st.border.Horizontal();
+    const float fixed = Fixed(st.width, CssEnv{st.fontSize, m_rootFontSize, m_viewport});
+    if (fixed >= 0) { return fixed; }
+    float best = 0;
+    std::vector<NodeId> run;
+    auto flush = [&] { if (!run.empty()) { best = std::max(best, InlineRunWidth(run, maxContent, measure)), run.clear(); } };
+    for (NodeId c : n.children) {
+        if (!InFlow(c)) { continue; }
+        if (!BlockLevel(c)) { run.push_back(c); continue; }
+        flush();
+        const Style& cs = m_nodes[c].style;
+        const float cf = Fixed(cs.width, CssEnv{cs.fontSize, m_rootFontSize, m_viewport});
+        const float cw = cf >= 0 ? cf : FlowContainer(c) ? FlowIntrinsicWidth(c, maxContent, measure) : ContentSize(c, maxContent ? -1.0f : 0.0f, measure).x;
+        best = std::max(best, cw + cs.margin.Horizontal());
+    }
+    flush();
+    return best + frame;
+}
+
 Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& measure) {
+    if (FlowContainer(id)) { // standards mode: shrink-to-fit width (or the given one), then the height of the flow at it
+        Node& f = m_nodes[id];
+        const Style& fs = f.style;
+        const float fixed = Fixed(fs.width, CssEnv{fs.fontSize, m_rootFontSize, m_viewport});
+        float w = fixed;
+        if (w < 0) {
+            const float maxc = FlowIntrinsicWidth(id, true, measure);
+            w = availableWidth < 0 ? maxc : std::min(std::max(FlowIntrinsicWidth(id, false, measure), availableWidth), maxc);
+        }
+        const Rect saved = f.box;
+        f.box = Rect::FromPosSize(saved.min, {w, 0});
+        float ch = 0;
+        (void)LayoutFlow(id, false, ch, measure, true);
+        const Vec2 size{w, m_nodes[id].box.max.y - m_nodes[id].box.min.y};
+        m_nodes[id].box = saved;
+        return size;
+    }
     const Node& n = m_nodes[id];
     const Style& st = n.style;
     const float frame = st.padding.Horizontal() + st.border.Horizontal(), frameV = st.padding.Vertical() + st.border.Vertical();
@@ -2262,7 +2418,7 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
     int visible = 0;
     for (NodeId c : n.children) {
         const Style& cs = m_nodes[c].style;
-        if (cs.display == Display::None || cs.position == Position::Absolute) { continue; } // out of the flow
+        if (cs.display == Display::None || cs.position == Position::Absolute || BlankText(m_nodes[c])) { continue; } // out of the flow
         ++visible;
         Vec2 cz = ContentSize(c, st.direction == Direction::Column ? inner : -1.0f, measure);
         const CssEnv cenv{cs.fontSize, m_rootFontSize, m_viewport};
@@ -2277,31 +2433,379 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
     return {w + frame, h + frameV};
 }
 
-void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
-    Node& n = m_nodes[id];
-    const Style st = n.style;
-    const Rect content{{n.box.min.x + st.border.left + st.padding.left, n.box.min.y + st.border.top + st.padding.top},
-                       {n.box.max.x - st.border.right - st.padding.right, n.box.max.y - st.border.bottom - st.padding.bottom}};
-    const Vec2 inner{std::max(0.0f, content.max.x - content.min.x), std::max(0.0f, content.max.y - content.min.y)};
-    n.lines = n.text.empty() ? std::vector<std::string>{} : WrapText(st, n.text, inner.x, measure);
-    if (st.ellipsis && st.overflow != Overflow::Visible) { // cut lines that do not fit with "..."
-        for (std::string& line : n.lines) {
-            if (TextWidth(st, line, measure) <= inner.x + 0.01f) { continue; }
-            while (!line.empty() && TextWidth(st, line + "...", measure) > inner.x + 0.01f) {
-                std::size_t last = 0;
-                for (std::size_t c = 0; c < line.size(); c = NextCodepoint(line, c)) { last = c; }
-                line.erase(last);
+
+// ------------------------------------------------------------------------------------------------- normal flow
+// Standards-mode documents (<!DOCTYPE html>): block containers stack their block-level children (CSS 2 block
+// formatting: margins collapse between siblings, through empty blocks and with a first / last child), and lay out
+// runs of inline-level children in line boxes (inline formatting: text from several elements shares lines, baselines
+// align, vertical-align shifts, white-space decides collapsing and wrapping, text-align places each line).
+
+
+bool Document::InFlow(NodeId c) const {
+    const Style& s = m_nodes[c].style;
+    return s.display != Display::None && s.position != Position::Absolute;
+}
+bool Document::BlockLevel(NodeId c) const {
+    const Node& n = m_nodes[c];
+    return n.tag != "#text" && n.tag != "br" && !n.style.inlineLevel && n.style.display != Display::Inline;
+}
+bool Document::FlowContainer(NodeId c) const {
+    if (!m_standards || m_nodes[c].tag == "#text") { return false; }
+    const Display d = m_nodes[c].style.display;
+    return d == Display::Block || d == Display::ListItem || d == Display::FlowRoot || d == Display::InlineBlock;
+}
+bool Document::CollapsesTop(NodeId c) const { // its top margin can merge with its first child's
+    const Style& s = m_nodes[c].style;
+    return c != 0 && (s.display == Display::Block || s.display == Display::ListItem) && !s.inlineLevel && s.overflow == Overflow::Visible &&
+           s.border.top == 0 && s.padding.top == 0;
+}
+bool Document::CollapsesBottom(NodeId c) const {
+    const Style& s = m_nodes[c].style;
+    return c != 0 && (s.display == Display::Block || s.display == Display::ListItem) && !s.inlineLevel && s.overflow == Overflow::Visible &&
+           s.border.bottom == 0 && s.padding.bottom == 0 && s.height.IsAuto() && s.minHeight.IsAuto();
+}
+Document::Strut Document::TopStrut(NodeId c) const {
+    Strut s;
+    s.Add(m_nodes[c].style.margin.top);
+    if (FlowContainer(c) && CollapsesTop(c)) {
+        for (NodeId k : m_nodes[c].children) {
+            if (!InFlow(k) || BlankText(m_nodes[k])) { continue; }
+            if (BlockLevel(k)) {
+                const Strut inner = TopStrut(k);
+                s.pos = std::max(s.pos, inner.pos), s.neg = std::min(s.neg, inner.neg);
             }
-            line += "...";
+            break; // (the first in-flow child decides: inline content stops the collapsing)
         }
     }
-    const float textHeight = float(n.lines.size()) * LineHeight(st);
+    return s;
+}
 
-    std::vector<NodeId> kids, absolute;
+/// Lays out a block container's children inside its box (min, width set). `topAbsorbed`: its first block child's top
+/// margin already merged into this box's (the parent applied it). `contentHeight` out. With sizeSelf the box's height
+/// is set (auto: the content); returns the margin left below the last child when it collapses through the bottom.
+Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& contentHeight, const TextMeasure& measure, bool sizeSelf) {
+    Node& n0 = m_nodes[id];
+    n0.lines.clear(), n0.fragments.clear();
+    const Style st = n0.style;
+    const float x = n0.box.min.x + st.border.left + st.padding.left, top = n0.box.min.y + st.border.top + st.padding.top;
+    const float width = std::max(0.0f, n0.box.max.x - n0.box.min.x - st.border.Horizontal() - st.padding.Horizontal());
+    const CssEnv penv{st.fontSize, m_rootFontSize, m_viewport};
+    float y = top;
+    Strut strut;
+    bool first = true;
+    std::vector<NodeId> run;
+    auto flushRun = [&] {
+        bool content = false;
+        for (NodeId c : run) { content = content || !BlankText(m_nodes[c]); }
+        if (content) {
+            y += strut.Value(), strut = {};
+            y += LayoutInline(id, run, x, y, width, measure);
+            first = false;
+        } else {
+            for (NodeId c : run) { m_nodes[c].fragments.clear(), m_nodes[c].box = Rect::FromPosSize({x, y}, {0, 0}); }
+        }
+        run.clear();
+    };
+    const std::vector<NodeId> children = m_nodes[id].children; // (copied: m_nodes is stable, but children reads stay simple)
+    for (NodeId c : children) {
+        if (!InFlow(c)) { continue; }
+        if (!BlockLevel(c)) { run.push_back(c); continue; }
+        flushRun();
+        const Style cs = m_nodes[c].style;
+        const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
+        Strut topStrut = TopStrut(c);
+        if (first && topAbsorbed) { topStrut = {}; } // (merged into this box's own top margin by our parent)
+        strut.pos = std::max(strut.pos, topStrut.pos), strut.neg = std::min(strut.neg, topStrut.neg);
+        // width: auto fills the containing block minus the margins; lengths resolve against it
+        float w = cs.width.IsAuto() ? width - cs.margin.Horizontal() : cs.width.Resolve(width, width, env);
+        w = std::max(0.0f, Clamp(w, cs.minWidth, cs.maxWidth, width, env));
+        const float left = st.rtl && !cs.width.IsAuto() ? x + width - cs.margin.right - w : x + cs.margin.left;
+        const bool empty = FlowContainer(c) && cs.height.IsAuto() && cs.minHeight.IsAuto() && cs.border.Vertical() == 0 && cs.padding.Vertical() == 0 &&
+                           std::none_of(m_nodes[c].children.begin(), m_nodes[c].children.end(), [&](NodeId k) { return InFlow(k) && !BlankText(m_nodes[k]); });
+        if (empty) { // its margins collapse through it (CSS 2 8.3.1)
+            strut.Add(cs.margin.bottom);
+            m_nodes[c].box = Rect::FromPosSize({left, y + strut.Value()}, {w, 0});
+            float ch = 0;
+            (void)LayoutFlow(c, false, ch, measure);
+            m_nodes[c].box = Rect::FromPosSize({left, y + strut.Value()}, {w, 0});
+            continue;
+        }
+        const float borderTop = y + strut.Value();
+        m_nodes[c].box = Rect::FromPosSize({left, borderTop}, {w, 0});
+        if (FlowContainer(c)) {
+            float ch = 0;
+            const Strut inner = LayoutFlow(c, CollapsesTop(c), ch, measure); // (sets c's height)
+            strut = {};
+            if (CollapsesBottom(c)) { strut = inner; }
+            strut.Add(cs.margin.bottom);
+        } else { // flex / grid / replaced: the height from its own algorithm
+            float h = cs.height.IsAuto() ? ContentSize(c, w, measure).y : cs.height.Resolve(0, 0, env);
+            h = std::max(0.0f, Clamp(h, cs.minHeight, cs.maxHeight, 0, env));
+            m_nodes[c].box = Rect::FromPosSize({left, borderTop}, {w, h});
+            LayoutNode(c, measure);
+            strut = {};
+            strut.Add(cs.margin.bottom);
+        }
+        y = m_nodes[c].box.max.y;
+        first = false;
+    }
+    flushRun();
+    Strut trailing;
+    if (CollapsesBottom(id)) { trailing = strut; } else { y += strut.Value(); }
+    contentHeight = y - top;
+    Node& n = m_nodes[id];
+    if (sizeSelf && id != 0) { // (a size given by a flex / grid parent, or the viewport for the root, stays)
+        float h = st.height.IsAuto() ? contentHeight + st.padding.Vertical() + st.border.Vertical() : st.height.Resolve(0, 0, penv);
+        h = std::max(0.0f, Clamp(h, st.minHeight, st.maxHeight, 0, penv));
+        n.box.max.y = n.box.min.y + h;
+    }
+    LayoutAbsolute(id, measure);
+    if (st.overflow == Overflow::Scroll) {
+        const float bottom = top + contentHeight;
+        const float innerBottom = n.box.max.y - st.border.bottom - st.padding.bottom;
+        n.scrollMax = std::max(0.0f, bottom - innerBottom);
+        n.scrollY = std::clamp(n.scrollY, 0.0f, n.scrollMax);
+        if (n.scrollY > 0) { for (NodeId c : children) { Translate(c, {0, -n.scrollY}); } }
+    }
+    return trailing;
+}
+
+namespace {
+struct InlineItem {
+    enum class Kind : std::uint8_t { Word, Space, Atomic, Open, Close, Break } kind;
+    NodeId node;
+    std::string text;
+    float width = 0;
+    bool wrap = true; ///< a line may break before this item (white-space allows it)
+};
+} // namespace
+
+/// One run of inline-level children in line boxes: returns the height of the lines.
+float Document::LayoutInline(NodeId container, const std::vector<NodeId>& run, float x, float y, float width, const TextMeasure& measure) {
+    const Style& cst = m_nodes[container].style;
+    std::vector<InlineItem> items;
+    bool lastSpace = true; // (collapsible spaces at the start of the run go)
+    std::vector<NodeId> inlines; // inline elements of the run (their fragments)
+    std::function<void(NodeId)> walk = [&](NodeId k) {
+        Node& node = m_nodes[k];
+        node.fragments.clear(), node.lines.clear();
+        if (!InFlow(k)) { return; }
+        const Style& s = node.style;
+        if (node.tag == "#text") {
+            const bool collapse = s.whiteSpace == WhiteSpace::Normal || s.whiteSpace == WhiteSpace::NoWrap || s.whiteSpace == WhiteSpace::PreLine;
+            const bool newlines = s.whiteSpace != WhiteSpace::Normal && s.whiteSpace != WhiteSpace::NoWrap;
+            const bool wrap = s.whiteSpace != WhiteSpace::NoWrap && s.whiteSpace != WhiteSpace::Pre;
+            const std::string text = s.textTransform == TextTransform::None ? node.text : Transformed(node.text, s.textTransform);
+            std::size_t i = 0;
+            while (i < text.size()) {
+                const char c = text[i];
+                if (c == '\n' && newlines) { items.push_back({InlineItem::Kind::Break, k, {}, 0, true}), lastSpace = collapse, ++i; continue; }
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                    std::size_t j = i;
+                    while (j < text.size() && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r' || (text[j] == '\n' && !newlines))) { ++j; }
+                    if (collapse) {
+                        if (!lastSpace) { items.push_back({InlineItem::Kind::Space, k, " ", TextWidth(s, " ", measure), wrap}); }
+                    } else {
+                        std::string spaces;
+                        for (std::size_t q = i; q < j; ++q) { spaces += text[q] == '\t' ? "    " : " "; }
+                        items.push_back({InlineItem::Kind::Space, k, spaces, TextWidth(s, spaces, measure), wrap});
+                    }
+                    lastSpace = true, i = j;
+                    continue;
+                }
+                std::size_t j = i;
+                while (j < text.size() && text[j] != ' ' && text[j] != '\t' && text[j] != '\n' && text[j] != '\r') { ++j; }
+                const std::string word = text.substr(i, j - i);
+                items.push_back({InlineItem::Kind::Word, k, word, TextWidth(s, word, measure), wrap});
+                lastSpace = false, i = j;
+            }
+            return;
+        }
+        if (node.tag == "br") { items.push_back({InlineItem::Kind::Break, k, {}, 0, true}), lastSpace = true; return; }
+        if (s.display == Display::Inline) { // an inline box: its left side, its contents, its right side
+            inlines.push_back(k);
+            items.push_back({InlineItem::Kind::Open, k, {}, s.margin.left + s.border.left + s.padding.left, true});
+            for (NodeId c : node.children) { walk(c); }
+            items.push_back({InlineItem::Kind::Close, k, {}, s.margin.right + s.border.right + s.padding.right, false});
+            return;
+        }
+        // atomic inline (inline-block, inline-flex / grid, replaced): sized like a shrink-to-fit block
+        const CssEnv env{s.fontSize, m_rootFontSize, m_viewport};
+        const float avail = std::max(0.0f, width - s.margin.Horizontal());
+        float w = s.width.IsAuto() ? ContentSize(k, avail, measure).x : s.width.Resolve(width, width, env);
+        w = std::max(0.0f, Clamp(w, s.minWidth, s.maxWidth, width, env));
+        node.box = Rect::FromPosSize({0, 0}, {w, 0});
+        items.push_back({InlineItem::Kind::Atomic, k, {}, w + s.margin.Horizontal(), cst.whiteSpace != WhiteSpace::NoWrap && cst.whiteSpace != WhiteSpace::Pre});
+        lastSpace = false;
+    };
+    for (NodeId k : run) { walk(k); }
+    // atomic heights (their width is known now)
+    for (const InlineItem& it : items) {
+        if (it.kind != InlineItem::Kind::Atomic) { continue; }
+        Node& node = m_nodes[it.node];
+        const Style& s = node.style;
+        const CssEnv env{s.fontSize, m_rootFontSize, m_viewport};
+        const float w = node.box.max.x - node.box.min.x;
+        float h = 0;
+        if (!s.height.IsAuto()) { h = s.height.Resolve(0, 0, env); }
+        else if (FlowContainer(it.node)) { node.box = Rect::FromPosSize({0, 0}, {w, 0}); float ch = 0; (void)LayoutFlow(it.node, false, ch, measure); h = node.box.max.y - node.box.min.y; }
+        else { h = ContentSize(it.node, w, measure).y; }
+        h = std::max(0.0f, Clamp(h, s.minHeight, s.maxHeight, 0, env));
+        node.box = Rect::FromPosSize({0, 0}, {w, h});
+    }
+    // lines: greedy, breaking before a word / atomic that would overflow (where white-space allows)
+    std::vector<std::pair<std::size_t, std::size_t>> lines; // [begin, end) items
+    {
+        std::size_t begin = 0;
+        float used = 0;
+        bool hasContent = false;
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            const InlineItem& it = items[i];
+            if (it.kind == InlineItem::Kind::Break) { lines.push_back({begin, i + 1}), begin = i + 1, used = 0, hasContent = false; continue; }
+            const bool solid = it.kind == InlineItem::Kind::Word || it.kind == InlineItem::Kind::Atomic;
+            if (solid && hasContent && it.wrap && used + it.width > width + 0.01f) {
+                std::size_t cut = i; // (open boxes just before the word move with it)
+                while (cut > begin && items[cut - 1].kind == InlineItem::Kind::Open) { --cut; }
+                lines.push_back({begin, cut}), begin = cut, used = 0, hasContent = false;
+                for (std::size_t q = cut; q < i; ++q) { used += items[q].width; }
+            }
+            used += it.width;
+            hasContent = hasContent || solid;
+        }
+        if (begin < items.size() || lines.empty()) { lines.push_back({begin, items.size()}); }
+    }
+    // place each line: widths without the spaces at its ends, the baseline from the tallest parts, then the fragments
+    auto shiftOf = [&](NodeId k) { // baseline shift from vertical-align on the inline ancestors up to the container (down = +)
+        float shift = 0;
+        for (NodeId a = m_nodes[k].parent; a != kNoNode && a != container; a = m_nodes[a].parent) {
+            const Style& as = m_nodes[a].style;
+            const float pfs = m_nodes[a].parent != kNoNode ? m_nodes[m_nodes[a].parent].style.fontSize : as.fontSize;
+            if (as.verticalAlign == VerticalAlign::Sub) { shift += pfs * 0.2f; }
+            else if (as.verticalAlign == VerticalAlign::Super) { shift -= pfs * 0.35f; }
+            else if (as.verticalAlign == VerticalAlign::Length) { shift -= as.verticalAlignPx; }
+        }
+        return shift;
+    };
+    std::vector<std::pair<NodeId, float>> openAt; // inline boxes open at the pen: where their piece on this line starts
+    float lineTop = y;
+    for (const auto& [b, e] : lines) {
+        std::size_t lb = b, le = e;
+        auto collapsibleSpace = [&](std::size_t i) { return items[i].kind == InlineItem::Kind::Space && m_nodes[items[i].node].style.whiteSpace != WhiteSpace::Pre &&
+                                                         m_nodes[items[i].node].style.whiteSpace != WhiteSpace::PreWrap; };
+        std::vector<bool> skip(items.size(), false);
+        for (std::size_t i = lb; i < le && (collapsibleSpace(i) || items[i].kind == InlineItem::Kind::Open); ++i) { if (collapsibleSpace(i)) { skip[i] = true; } }
+        for (std::size_t i = le; i > lb; --i) {
+            const std::size_t q = i - 1;
+            if (items[q].kind == InlineItem::Kind::Close || items[q].kind == InlineItem::Kind::Break) { continue; }
+            if (collapsibleSpace(q)) { skip[q] = true; continue; }
+            break;
+        }
+        float lineWidth = 0;
+        for (std::size_t i = lb; i < le; ++i) { if (!skip[i]) { lineWidth += items[i].width; } }
+        // vertical metrics: the container's strut, then every part (text: em box + half-leading; atomic: margin box)
+        const float sfs = cst.fontSize, slh = LineHeight(cst);
+        float above = sfs * kAscent + (slh - sfs) * 0.5f, below = sfs * kDescent + (slh - sfs) * 0.5f;
+        for (std::size_t i = lb; i < le; ++i) {
+            const InlineItem& it = items[i];
+            if (skip[i] || it.kind == InlineItem::Kind::Break || it.kind == InlineItem::Kind::Close) { continue; }
+            const Node& node = m_nodes[it.node];
+            const float shift = shiftOf(it.node);
+            if (it.kind == InlineItem::Kind::Atomic) {
+                const Style& s = node.style;
+                const float h = node.box.max.y - node.box.min.y + s.margin.Vertical();
+                if (s.verticalAlign == VerticalAlign::Top || s.verticalAlign == VerticalAlign::Bottom) { below = std::max(below, h - above); continue; }
+                const float up = s.verticalAlign == VerticalAlign::Middle ? h * 0.5f + cst.fontSize * 0.25f : h;
+                above = std::max(above, up - shift), below = std::max(below, h - up + shift);
+            } else {
+                const Style& s = node.style;
+                const float lh = LineHeight(s), fs = s.fontSize;
+                above = std::max(above, fs * kAscent + (lh - fs) * 0.5f - shift), below = std::max(below, fs * kDescent + (lh - fs) * 0.5f + shift);
+            }
+        }
+        const float baseline = lineTop + above, lineHeight = above + below;
+        TextAlign align = cst.textAlign;
+        if (cst.rtl) { align = align == TextAlign::Start ? TextAlign::End : align == TextAlign::End ? TextAlign::Start : align; }
+        float pen = x + (align == TextAlign::Center ? (width - lineWidth) * 0.5f : align == TextAlign::End ? width - lineWidth : 0.0f);
+        for (auto& o : openAt) { o.second = pen; } // (boxes continued from the line above start at this line's edge)
+        for (std::size_t i = lb; i < le; ++i) {
+            const InlineItem& it = items[i];
+            if (it.kind == InlineItem::Kind::Open) {
+                const Style& s = m_nodes[it.node].style;
+                openAt.push_back({it.node, pen + s.margin.left});
+                pen += it.width;
+                continue;
+            }
+            if (it.kind == InlineItem::Kind::Close) {
+                const Style& s = m_nodes[it.node].style;
+                pen += it.width - s.margin.right;
+                for (std::size_t q = openAt.size(); q > 0; --q) {
+                    if (openAt[q - 1].first != it.node) { continue; }
+                    const float fs = s.fontSize, sh = shiftOf(it.node) + 0.0f;
+                    const Rect r{{openAt[q - 1].second, baseline + sh - fs * kAscent - s.padding.top - s.border.top}, {pen, baseline + sh + fs * kDescent + s.padding.bottom + s.border.bottom}};
+                    m_nodes[it.node].fragments.push_back({{}, r});
+                    openAt.erase(openAt.begin() + std::ptrdiff_t(q - 1));
+                    break;
+                }
+                pen += s.margin.right;
+                continue;
+            }
+            if (skip[i] || it.kind == InlineItem::Kind::Break) { continue; }
+            Node& node = m_nodes[it.node];
+            const float shift = shiftOf(it.node);
+            if (it.kind == InlineItem::Kind::Atomic) {
+                const Style& s = node.style;
+                const float w = node.box.max.x - node.box.min.x, h = node.box.max.y - node.box.min.y;
+                float boxTop = baseline + shift - h - s.margin.bottom; // (baseline: the bottom margin edge)
+                if (s.verticalAlign == VerticalAlign::Top) { boxTop = lineTop + s.margin.top; }
+                else if (s.verticalAlign == VerticalAlign::Bottom) { boxTop = lineTop + lineHeight - s.margin.bottom - h; }
+                else if (s.verticalAlign == VerticalAlign::Middle) { boxTop = baseline - cst.fontSize * 0.25f - (h + s.margin.Vertical()) * 0.5f + s.margin.top; }
+                node.box = Rect::FromPosSize({pen + s.margin.left, boxTop}, {w, h});
+                if (FlowContainer(it.node)) { float ch = 0; (void)LayoutFlow(it.node, false, ch, measure); } else { LayoutNode(it.node, measure); }
+                pen += it.width;
+                continue;
+            }
+            // text: join with the previous fragment of the same node on this line
+            const Style& s = node.style;
+            const float top = baseline + shift - s.fontSize * kAscent;
+            if (!node.fragments.empty() && std::fabs(node.fragments.back().rect.min.y - top) < 0.01f && std::fabs(node.fragments.back().rect.max.x - pen) < 0.01f) {
+                node.fragments.back().text += it.text, node.fragments.back().rect.max.x += it.width;
+            } else {
+                node.fragments.push_back({it.text, Rect::FromPosSize({pen, top}, {it.width, s.fontSize})});
+            }
+            pen += it.width;
+        }
+        for (const auto& [k, startX] : openAt) { // boxes continuing on the next line: this line's piece
+            const Style& s = m_nodes[k].style;
+            const float sh = shiftOf(k);
+            m_nodes[k].fragments.push_back({{}, Rect{{startX, baseline + sh - s.fontSize * kAscent - s.padding.top - s.border.top}, {pen, baseline + sh + s.fontSize * kDescent + s.padding.bottom + s.border.bottom}}});
+        }
+        lineTop += lineHeight;
+    }
+    // text nodes and inline elements: their box = the union of their fragments (hit tests, scrolling)
+    std::function<void(NodeId)> unite = [&](NodeId k) {
+        Node& node = m_nodes[k];
+        if (node.tag == "#text" || (node.style.display == Display::Inline && node.style.inlineLevel)) {
+            Rect u{{1e9f, 1e9f}, {-1e9f, -1e9f}};
+            for (const auto& f : node.fragments) { u.min.x = std::min(u.min.x, f.rect.min.x), u.min.y = std::min(u.min.y, f.rect.min.y), u.max.x = std::max(u.max.x, f.rect.max.x), u.max.y = std::max(u.max.y, f.rect.max.y); }
+            for (NodeId c : node.children) {
+                unite(c);
+                const Rect& cb = m_nodes[c].box;
+                if (cb.max.x > cb.min.x) { u.min.x = std::min(u.min.x, cb.min.x), u.min.y = std::min(u.min.y, cb.min.y), u.max.x = std::max(u.max.x, cb.max.x), u.max.y = std::max(u.max.y, cb.max.y); }
+            }
+            node.box = u.max.x >= u.min.x ? u : Rect::FromPosSize({x, y}, {0, 0});
+        }
+    };
+    for (NodeId k : run) { unite(k); }
+    return lineTop - y;
+}
+
+void Document::LayoutAbsolute(NodeId id, const TextMeasure& measure) {
+    const Node& n = m_nodes[id];
+    const Style st = n.style;
+    std::vector<NodeId> absolute;
     for (NodeId c : n.children) {
         const Style& cs = m_nodes[c].style;
-        if (cs.display == Display::None) { continue; }
-        (cs.position == Position::Absolute ? absolute : kids).push_back(c);
+        if (cs.display != Display::None && cs.position == Position::Absolute) { absolute.push_back(c); }
     }
     // Absolutely positioned children: relative to this node's padding box; left+right (or top+bottom) stretch,
     // otherwise width/height or the content size.
@@ -2329,6 +2833,36 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
         c.box = Rect::FromPosSize({pad.min.x + x, pad.min.y + y}, {w, h});
         LayoutNode(a, measure);
     }
+}
+
+void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
+    if (FlowContainer(id)) { float ch = 0; (void)LayoutFlow(id, false, ch, measure, false); return; } // (standards mode: normal flow)
+    Node& n = m_nodes[id];
+    const Style st = n.style;
+    const Rect content{{n.box.min.x + st.border.left + st.padding.left, n.box.min.y + st.border.top + st.padding.top},
+                       {n.box.max.x - st.border.right - st.padding.right, n.box.max.y - st.border.bottom - st.padding.bottom}};
+    const Vec2 inner{std::max(0.0f, content.max.x - content.min.x), std::max(0.0f, content.max.y - content.min.y)};
+    n.lines = n.text.empty() ? std::vector<std::string>{} : WrapText(st, n.text, inner.x, measure);
+    if (st.ellipsis && st.overflow != Overflow::Visible) { // cut lines that do not fit with "..."
+        for (std::string& line : n.lines) {
+            if (TextWidth(st, line, measure) <= inner.x + 0.01f) { continue; }
+            while (!line.empty() && TextWidth(st, line + "...", measure) > inner.x + 0.01f) {
+                std::size_t last = 0;
+                for (std::size_t c = 0; c < line.size(); c = NextCodepoint(line, c)) { last = c; }
+                line.erase(last);
+            }
+            line += "...";
+        }
+    }
+    const float textHeight = float(n.lines.size()) * LineHeight(st);
+
+    std::vector<NodeId> kids;
+    for (NodeId c : n.children) {
+        const Style& cs = m_nodes[c].style;
+        if (cs.display == Display::None || cs.position == Position::Absolute || BlankText(m_nodes[c])) { continue; } // (whitespace-only text: no flex item)
+        kids.push_back(c);
+    }
+    LayoutAbsolute(id, measure);
     if (kids.empty()) { return; }
     const bool row = st.direction == Direction::Row;
     std::stable_sort(kids.begin(), kids.end(), [&](NodeId a, NodeId b) { return m_nodes[a].style.order < m_nodes[b].style.order; });
@@ -2670,6 +3204,7 @@ NodeId Document::HitNode(NodeId id, Vec2 p) const {
     std::vector<NodeId> order(n.children.rbegin(), n.children.rend());
     std::stable_sort(order.begin(), order.end(), [&](NodeId a, NodeId b) { return m_nodes[a].style.zIndex > m_nodes[b].style.zIndex; });
     for (NodeId c : order) {
+        if (m_nodes[c].tag == "#text") { continue; } // (text belongs to its element: hits go there)
         if (const NodeId hit = HitNode(c, p); hit != kNoNode) { return hit; }
     }
     return inside && n.style.visible && n.style.pointerEvents ? id : kNoNode; // (hidden / pointer-events: none: see through)

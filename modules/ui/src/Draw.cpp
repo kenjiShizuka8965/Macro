@@ -342,7 +342,24 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
     if (!st.visible) { // visibility: hidden - only the children that are visible again
         for (NodeId child : n.children) { DrawNode(r, reference, layer, font, child, paint, depth + 1, zBase); }
     } else {
-        DrawBox(r, reference, n, boxLayer, paint);
+        if (n.tag == "#text") { // normal flow: its pieces, each a one-line text box
+            for (const Node::Fragment& f : n.fragments) {
+                Node piece;
+                piece.style = st;
+                piece.style.textAlign = TextAlign::Start, piece.style.textIndent = 0, piece.style.lineHeightPx = st.fontSize, piece.style.lineHeight = 0;
+                piece.style.padding = {}, piece.style.border = {};
+                piece.box = f.rect, piece.lines = {f.text};
+                DrawLines(r, reference, font, piece, textLayer, paint);
+            }
+        } else if (m_standards && st.display == Display::Inline && !n.fragments.empty()) { // an inline box: its piece on each line
+            for (const Node::Fragment& f : n.fragments) {
+                Node piece;
+                piece.style = st, piece.box = f.rect;
+                DrawBox(r, reference, piece, boxLayer, paint);
+            }
+        } else {
+            DrawBox(r, reference, n, boxLayer, paint);
+        }
         if (n.image.IsValid()) { // the content box (inside border and padding)
             const Rect inner{{n.box.min.x + st.border.left + st.padding.left, n.box.min.y + st.border.top + st.padding.top},
                              {n.box.max.x - st.border.right - st.padding.right, n.box.max.y - st.border.bottom - st.padding.bottom}};

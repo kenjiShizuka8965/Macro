@@ -238,8 +238,16 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
         const std::size_t lt = html.find('<', i);
         const std::size_t textEnd = lt == std::string_view::npos ? html.size() : lt;
         if (textEnd > i) {
-            Node& cur = doc[open.back()];
-            if (open.back() != 0 || parent != 0) { AppendText(cur.text, html.substr(i, textEnd - i)); }
+            if (doc.StandardsMode()) { // text nodes in document order (whitespace kept: the layout collapses it per white-space)
+                const std::string text = Decode(html.substr(i, textEnd - i));
+                const NodeId at = open.back();
+                const auto& kids = doc[at].children;
+                if (!kids.empty() && doc[kids.back()].tag == "#text") { doc[kids.back()].text += text; }
+                else { doc.Add(at, "#text", text); }
+            } else {
+                Node& cur = doc[open.back()];
+                if (open.back() != 0 || parent != 0) { AppendText(cur.text, html.substr(i, textEnd - i)); }
+            }
             countLines(i, textEnd);
         }
         if (lt == std::string_view::npos) { break; }
@@ -253,6 +261,7 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
         }
         if (html.compare(i, 2, "<!") == 0 || html.compare(i, 2, "<?") == 0) { // doctype, processing instructions
             const std::size_t end = html.find('>', i);
+            if (Lower(html.substr(i, std::min<std::size_t>(14, html.size() - i))) == "<!doctype html") { doc.SetStandardsMode(true); } // (browser defaults)
             i = end == std::string_view::npos ? html.size() : end + 1;
             continue;
         }
@@ -266,7 +275,7 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
             if (open.size() <= 1) { fail("</" + name + "> without an open element"); continue; }
             const std::string& expected = doc[open.back()].tag;
             if (expected != name) { fail("</" + name + "> closes <" + expected + ">"); }
-            TrimEnd(doc[open.back()].text);
+            if (!doc.StandardsMode()) { TrimEnd(doc[open.back()].text); }
             open.pop_back();
             continue;
         }
@@ -284,6 +293,7 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
             i = end == std::string_view::npos ? html.size() : end + 8;
             continue;
         }
+        if (tag == "br" && doc.StandardsMode()) { doc.Add(open.back(), "br"); continue; } // (a forced line break in its line box)
         if (tag == "br") {
             std::string& t = doc[open.back()].text;
             TrimEnd(t);
@@ -352,6 +362,11 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
     if (open.size() > 1) { fail("<" + doc[open.back()].tag + "> is never closed"); }
     for (std::size_t n = 0; n < doc.Size(); ++n) {
         Node& node = doc[NodeId(n)];
+        if (node.tag == "#text") { continue; }
+        if (doc.StandardsMode() && node.edit) { // <textarea>text</textarea>: its text node becomes the value
+            for (NodeId k : node.children) { if (doc[k].tag == "#text") { node.text += doc[k].text, doc[k].text.clear(); } }
+            while (!node.text.empty() && (node.text.front() == '\n' || node.text.front() == '\r')) { node.text.erase(0, 1); } // (a leading newline is dropped, as in HTML)
+        }
         TrimEnd(node.text);
         if (node.edit && !node.text.empty()) { node.edit->SetText(std::move(node.text)), node.text.clear(); } // <textarea>text</textarea>
     }
