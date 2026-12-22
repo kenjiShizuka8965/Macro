@@ -28,6 +28,11 @@ struct NetAddress {
     static bool Parse(std::string_view text, NetAddress& out);
     /// A host name or numeric address -> addresses (blocking DNS; call off the main thread for remote names).
     static std::vector<NetAddress> Resolve(std::string_view host, std::uint16_t port);
+    /// This machine's addresses others might reach it at: IPv4 (private and public) and IPv6 global / unique-local
+    /// ones; loopback and link-local left out. Port 0. (What an invite code / LAN beacon advertises.)
+    static std::vector<NetAddress> Local();
+    bool IsPrivate() const noexcept; ///< 10/8, 172.16/12, 192.168/16, 100.64/10 (CGNAT), fc00::/7
+    bool IsGlobalV6() const noexcept; ///< 2000::/3
 };
 
 struct NetAddressHash {

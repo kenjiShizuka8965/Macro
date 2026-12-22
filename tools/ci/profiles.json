@@ -8,6 +8,7 @@
         "test",
         "validate",
         "net",
+        "p2p",
         "usage",
         "tas",
         "ops"
@@ -20,6 +21,7 @@
         "test",
         "validate",
         "net",
+        "p2p",
         "browsers",
         "raster",
         "usage",
@@ -38,6 +40,7 @@
         "test",
         "validate",
         "net",
+        "p2p",
         "browsers",
         "fuzz",
         "web",

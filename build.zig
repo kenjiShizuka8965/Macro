@@ -317,7 +317,7 @@ pub fn build(b: *std.Build) void {
     // Networking: transports (loopback, our UDP stack), sessions, ECS replication.
     const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "udp/Datagram.cpp", "udp/PeerTransport.cpp" }, null);
     if (!ctx.target.result.cpu.arch.isWasm()) { // our UDP transport (udp/): sockets + crypto
-        if (ctx.target.result.os.tag == .windows) { net.root_module.linkSystemLibrary("ws2_32", .{}); net.root_module.linkSystemLibrary("advapi32", .{}); }
+        if (ctx.target.result.os.tag == .windows) { net.root_module.linkSystemLibrary("ws2_32", .{}); net.root_module.linkSystemLibrary("advapi32", .{}); net.root_module.linkSystemLibrary("iphlpapi", .{}); }
         // Monocypher (BSD-2 / CC0): X25519, BLAKE2b, XChaCha20-Poly1305 for our transport (udp/PeerTransport.cpp)
         net.root_module.addIncludePath(b.path("vendor/monocypher"));
         net.root_module.addCSourceFiles(.{ .root = b.path("vendor/monocypher"), .files = &.{"monocypher.c"}, .flags = &.{ "-std=c99", "-O3" } });
@@ -644,6 +644,13 @@ pub fn build(b: *std.Build) void {
     linkPlatformLibraries(ctx, gltf_info.root_module);
     b.installArtifact(gltf_info);
     if (!web) { // media coverage (CI): files through the engine's own image and audio decoders
+        const net_probe = b.addExecutable(.{ .name = "net_probe", .root_module = newModule(ctx) });
+        net_probe.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"net_probe.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, net_probe.root_module);
+        net_probe.root_module.addIncludePath(b.path("vendor/monocypher"));
+        for ([_]*std.Build.Step.Compile{ net, core }) |lib| net_probe.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, net_probe.root_module);
+        b.installArtifact(net_probe);
         const media_info = b.addExecutable(.{ .name = "media_info", .root_module = newModule(ctx) });
         media_info.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"media_info.cpp"}, .flags = &cpp_flags });
         addAllPublicIncludes(b, media_info.root_module);

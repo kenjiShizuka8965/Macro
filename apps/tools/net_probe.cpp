@@ -1,0 +1,250 @@
+// net_probe: tests our UDP transport between real machines (the CI's machine-to-machine P2P job, or by hand).
+//
+//   net_probe --addresses                                   this machine's reachable addresses (JSON)
+//   net_probe --listen 0 --seconds 600 --info info.json      serve: answer pings, check bulk transfers
+//   net_probe --connect "[2001:db8::5]:40123#mcr:..." --bulk 8 --json out.json
+//                                                           connect (pinned to the host's identity), measure the
+//                                                           handshake, round trips (unreliable pings), loss and an
+//                                                           N MB reliable transfer on a low-priority lane
+// Both --listen and --connect in one process is a P2P peer (every machine listens and dials the others).
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+#include "macro/net/PeerTransport.hpp"
+#include "monocypher.h"
+
+using namespace macro::net;
+
+namespace {
+
+double Now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+std::uint64_t Fnv(std::span<const std::byte> b) {
+    std::uint64_t h = 1469598103934665603ull;
+    for (std::byte x : b) { h = (h ^ std::uint64_t(x)) * 1099511628211ull; }
+    return h;
+}
+
+std::string Json(const std::string& s) {
+    std::string o = "\"";
+    for (char c : s) { if (c == '"' || c == '\\') { o += '\\'; } o += c; }
+    return o + "\"";
+}
+
+TransportDesc Desc() {
+    TransportDesc d;
+    d.channels = {{Delivery::Reliable, 0, 1}, {Delivery::Unreliable, 0, 1}, {Delivery::Reliable, 3, 1}}; // control, pings, bulk
+    d.maxPeers = 64, d.maxMessageBytes = 16u << 20;
+    return d;
+}
+
+PeerTransportOptions Options(const std::string& keyFile) {
+    PeerTransportOptions o;
+    if (keyFile.empty()) { return o; }
+    std::ifstream in(keyFile, std::ios::binary);
+    if (in.read(reinterpret_cast<char*>(o.secretKey.data()), 32)) { return o; }
+    std::random_device rd; // (a new identity, kept for next time)
+    for (auto& b : o.secretKey) { b = std::uint8_t(rd()); }
+    std::ofstream(keyFile, std::ios::binary).write(reinterpret_cast<const char*>(o.secretKey.data()), 32);
+    return o;
+}
+
+struct Probe {
+    std::string address;
+    PeerId peer{};
+    double started = 0, connectedAt = -1, bulkSentAt = -1, bulkDoneAt = -1;
+    int pingsSent = 0, pongs = 0;
+    std::vector<double> rtts;
+    bool bulkOk = false, closed = false;
+    std::string error;
+};
+
+} // namespace
+
+// --seal / --open: the CI rendezvous goes through a PUBLIC branch, so machine addresses are sealed there
+// (XChaCha20-Poly1305) with a 32-byte key that only the CI machines hold (64 hex characters in a file, never in git).
+// File layout, as hex: nonce (24) | tag (16) | ciphertext.
+static bool ReadHexKey(const std::string& file, std::uint8_t key[32]) {
+    std::ifstream in(file);
+    std::string hex;
+    in >> hex;
+    if (hex.size() != 64) { return false; }
+    for (int i = 0; i < 32; ++i) { key[i] = std::uint8_t(std::strtoul(hex.substr(i * 2, 2).c_str(), nullptr, 16)); }
+    return true;
+}
+
+static std::string ToHex(const std::uint8_t* p, std::size_t n) {
+    static const char* d = "0123456789abcdef";
+    std::string s;
+    for (std::size_t i = 0; i < n; ++i) { s += d[p[i] >> 4], s += d[p[i] & 15]; }
+    return s;
+}
+
+static int SealOrOpen(bool seal, const std::string& keyFile, const std::string& inFile, const std::string& outFile) {
+    std::uint8_t key[32];
+    if (!ReadHexKey(keyFile, key)) { std::fprintf(stderr, "net_probe: %s: expected 64 hex characters\n", keyFile.c_str()); return 2; }
+    std::ifstream in(inFile, std::ios::binary);
+    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string out;
+    if (seal) {
+        std::uint8_t nonce[24], tag[16];
+        std::random_device rd;
+        for (std::uint8_t& b : nonce) { b = std::uint8_t(rd()); }
+        std::vector<std::uint8_t> cipher(data.size());
+        crypto_aead_lock(cipher.data(), tag, key, nonce, nullptr, 0, reinterpret_cast<const std::uint8_t*>(data.data()), data.size());
+        out = ToHex(nonce, 24) + ToHex(tag, 16) + ToHex(cipher.data(), cipher.size()) + "\n";
+    } else {
+        while (!data.empty() && (data.back() == '\n' || data.back() == '\r')) { data.pop_back(); }
+        if (data.size() < 80 || data.size() % 2) { std::fprintf(stderr, "net_probe: %s: not sealed\n", inFile.c_str()); return 1; }
+        std::vector<std::uint8_t> raw(data.size() / 2);
+        for (std::size_t i = 0; i < raw.size(); ++i) { raw[i] = std::uint8_t(std::strtoul(data.substr(i * 2, 2).c_str(), nullptr, 16)); }
+        std::vector<std::uint8_t> plain(raw.size() - 40);
+        if (crypto_aead_unlock(plain.data(), raw.data() + 24, key, raw.data(), nullptr, 0, raw.data() + 40, plain.size()) != 0) {
+            std::fprintf(stderr, "net_probe: %s: wrong key or tampered\n", inFile.c_str());
+            return 1;
+        }
+        out.assign(plain.begin(), plain.end());
+    }
+    crypto_wipe(key, 32);
+    std::ofstream(outFile, std::ios::binary) << out;
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    int listenPort = -1;
+    double seconds = 20, bulkMb = 8;
+    std::vector<std::string> targets;
+    std::string info, json, keyFile;
+    bool addresses = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
+        if (a == "--addresses") { addresses = true; }
+        else if (a == "--listen") { listenPort = std::atoi(next().c_str()); }
+        else if (a == "--seconds") { seconds = std::atof(next().c_str()); }
+        else if (a == "--bulk") { bulkMb = std::atof(next().c_str()); }
+        else if (a == "--connect") { const std::string list = next(); std::size_t at = 0; while (at <= list.size()) { const std::size_t c = list.find(',', at); const std::string one = list.substr(at, c == std::string::npos ? std::string::npos : c - at); if (!one.empty()) { targets.push_back(one); } if (c == std::string::npos) { break; } at = c + 1; } }
+        else if (a == "--info") { info = next(); }
+        else if ((a == "--seal" || a == "--open") && i + 3 < argc) { return SealOrOpen(a == "--seal", argv[i + 1], argv[i + 2], argv[i + 3]); }
+        else if (a == "--json") { json = next(); }
+        else if (a == "--key") { keyFile = next(); }
+        else if (a == "-h" || a == "--help") {
+            std::printf("usage: net_probe [--addresses] [--listen PORT] [--connect ADDR[#mcr:ID],...] [--seconds S] [--bulk MB] [--info FILE] [--json FILE] [--key FILE] | --seal|--open KEYFILE IN OUT\n");
+            return 0;
+        }
+    }
+    if (addresses) {
+        std::string out = "{\"addresses\":[";
+        bool first = true;
+        for (const NetAddress& n : NetAddress::Local()) { std::string s = n.ToString(); s = s.substr(0, s.rfind(':')); out += (first ? "" : ",") + Json(s), first = false; }
+        std::printf("%s]}\n", out.c_str());
+        return 0;
+    }
+    PeerTransport t(nullptr, Options(keyFile));
+    const TransportDesc desc = Desc();
+    if (listenPort >= 0 && !t.Listen(std::uint16_t(listenPort), desc)) { std::fprintf(stderr, "net_probe: cannot listen on %d\n", listenPort); return 1; }
+    if (!info.empty()) {
+        std::string out = "{\"identity\":" + Json(t.LocalIdentity()) + ",\"port\":" + std::to_string(t.LocalPort()) + ",\"addresses\":[";
+        bool first = true;
+        for (const NetAddress& n : NetAddress::Local()) { std::string s = n.ToString(); s = s.substr(0, s.rfind(':')); out += (first ? "" : ",") + Json(s), first = false; }
+        std::ofstream(info) << out << "]}\n";
+    }
+    std::printf("net_probe: identity %s, port %u\n", t.LocalIdentity().c_str(), t.LocalPort());
+    std::fflush(stdout);
+    bulkMb = std::clamp(bulkMb, 0.0, 16.0); // (one message: the transport's limit)
+    std::vector<std::byte> bulk(std::size_t(bulkMb * 1024 * 1024));
+    for (std::size_t i = 0; i < bulk.size(); ++i) { bulk[i] = std::byte((i * 2654435761u) >> 11); }
+    const std::uint64_t bulkHash = Fnv(bulk);
+    std::vector<Probe> probes;
+    for (const std::string& target : targets) {
+        Probe p;
+        p.address = target, p.started = Now(), p.peer = t.Connect(target, desc);
+        if (!p.peer.IsValid()) { p.error = "bad address"; }
+        probes.push_back(p);
+    }
+    std::vector<NetEvent> events;
+    const double end = Now() + seconds * 1000;
+    double lastPing = 0;
+    auto probeOf = [&](PeerId id) -> Probe* { for (Probe& p : probes) { if (p.peer == id) { return &p; } } return nullptr; };
+    while (Now() < end) {
+        events.clear();
+        t.Poll(events);
+        for (const NetEvent& e : events) {
+            Probe* p = probeOf(e.peer);
+            if (e.type == NetEvent::Type::Connected && p) {
+                p->connectedAt = Now();
+                if (!bulk.empty()) { t.Send(p->peer, 2, bulk), p->bulkSentAt = Now(); }
+            } else if (e.type == NetEvent::Type::Disconnected) {
+                if (p) { p->closed = true; if (p->connectedAt < 0) { p->error = e.reason; } }
+                else { std::printf("net_probe: %s left: %s\n", t.PeerIdentity(e.peer).c_str(), e.reason.c_str()); }
+            } else if (e.type == NetEvent::Type::Message) {
+                if (e.channel == 1 && !e.payload.empty() && e.payload[0] == std::byte{'P'}) { // a ping: back as a pong
+                    std::vector<std::byte> pong = e.payload;
+                    pong[0] = std::byte{'Q'};
+                    t.Send(e.peer, 1, pong);
+                } else if (e.channel == 1 && p && e.payload.size() == 9 && e.payload[0] == std::byte{'Q'}) {
+                    double sent;
+                    std::memcpy(&sent, e.payload.data() + 1, 8);
+                    p->rtts.push_back(Now() - sent), ++p->pongs;
+                } else if (e.channel == 2) { // a bulk transfer: its size and hash back on the control channel
+                    std::vector<std::byte> r(17);
+                    r[0] = std::byte{'R'};
+                    const std::uint64_t n = e.payload.size(), h = Fnv(e.payload);
+                    std::memcpy(r.data() + 1, &n, 8), std::memcpy(r.data() + 9, &h, 8);
+                    t.Send(e.peer, 0, r);
+                } else if (e.channel == 0 && p && e.payload.size() == 17 && e.payload[0] == std::byte{'R'}) {
+                    std::uint64_t n, h;
+                    std::memcpy(&n, e.payload.data() + 1, 8), std::memcpy(&h, e.payload.data() + 9, 8);
+                    p->bulkOk = n == bulk.size() && h == bulkHash, p->bulkDoneAt = Now();
+                }
+            }
+        }
+        t.Flush(); // (answers go out now, not with the next poll: round trips measure the network, not this loop)
+        if (Now() - lastPing >= 50) { // 20 pings a second to every probed peer
+            lastPing = Now();
+            for (Probe& p : probes) {
+                if (p.connectedAt < 0 || p.closed || p.pingsSent >= 200) { continue; }
+                std::vector<std::byte> ping(9);
+                ping[0] = std::byte{'P'};
+                const double now = Now();
+                std::memcpy(ping.data() + 1, &now, 8);
+                t.Send(p.peer, 1, ping), ++p.pingsSent;
+            }
+            t.Flush();
+        }
+        bool done = !probes.empty() && listenPort < 0;
+        for (const Probe& p : probes) { done = done && (p.closed || p.connectedAt < 0 ? !p.error.empty() : (p.pingsSent >= 200 && p.bulkDoneAt >= 0)); }
+        if (done) { break; }
+        std::this_thread::sleep_for(std::chrono::microseconds(500));
+    }
+    std::string out = "{\"identity\":" + Json(t.LocalIdentity()) + ",\"probes\":[";
+    for (std::size_t i = 0; i < probes.size(); ++i) {
+        Probe& p = probes[i];
+        std::sort(p.rtts.begin(), p.rtts.end());
+        auto pct = [&](double q) { return p.rtts.empty() ? -1.0 : p.rtts[std::min(p.rtts.size() - 1, std::size_t(q * double(p.rtts.size())))]; };
+        const double mbps = p.bulkDoneAt > 0 ? double(bulk.size()) * 8 / ((p.bulkDoneAt - p.bulkSentAt) * 1000) : -1;
+        const double loss = p.pingsSent ? 1.0 - double(p.pongs) / p.pingsSent : -1;
+        char buf[512];
+        std::snprintf(buf, sizeof buf,
+                      "{\"address\":%s,\"connected\":%s,\"handshake_ms\":%.1f,\"rtt_p50_ms\":%.2f,\"rtt_p95_ms\":%.2f,\"ping_loss\":%.3f,"
+                      "\"bulk_mb\":%.1f,\"bulk_ok\":%s,\"bulk_mbps\":%.1f,\"error\":%s}",
+                      Json(p.address).c_str(), p.connectedAt >= 0 ? "true" : "false", p.connectedAt >= 0 ? p.connectedAt - p.started : -1.0, pct(0.5), pct(0.95),
+                      loss, bulkMb, p.bulkOk ? "true" : "false", mbps, Json(p.error).c_str());
+        out += (i ? "," : "") + std::string(buf);
+        std::printf("net_probe: %s: %s, handshake %.1f ms, rtt p50 %.2f / p95 %.2f ms, ping loss %.1f%%, %.0f MB %s at %.1f Mbit/s%s%s\n", p.address.c_str(),
+                    p.connectedAt >= 0 ? "connected" : "NOT connected", p.connectedAt >= 0 ? p.connectedAt - p.started : -1.0, pct(0.5), pct(0.95), loss * 100, bulkMb,
+                    p.bulkOk ? "ok" : "NOT confirmed", mbps, p.error.empty() ? "" : ": ", p.error.c_str());
+    }
+    out += "]}\n";
+    if (!json.empty()) { std::ofstream(json) << out; }
+    bool ok = true;
+    for (const Probe& p : probes) { ok = ok && p.connectedAt >= 0 && p.bulkOk; }
+    return ok ? 0 : 2;
+}

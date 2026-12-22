@@ -892,3 +892,11 @@
 
 ## 2026-12-22 16:06
 - P2P decisions recorded; PeerTransport v1 (our encrypted UDP stack) replaces ENet; Monocypher vendored (798e7a5).
+
+## 2026-12-22 16:42
+- CI: runner asks for sudo once (tty) to set perf_event_paranoid=1 + make RAPL readable, offers to persist; `--no-sudo`.
+- CI `p2p` job + apps/tools/net_probe (listen/connect, handshake, RTT p50/p95, loss, 8 MB bulk; localhost 16 MB at ~440 Mbit/s, rtt 0.6 ms).
+  Rendezvous via the PUBLIC ci-results branch, so entries are sealed (net_probe --seal/--open, XChaCha20-Poly1305,
+  ~/.macro-ci/p2p-shared.key on every CI machine; missing -> skipped). Auto mode blocked the first unsealed version.
+- NetAddress::Local / IsPrivate / IsGlobalV6. GLM brief docs/research/briefs/2026-12-22-glm-procedural-characters.md.
+- Design doc section 8: voice cap = 128 active streams per listener; browser plan SSE (Datastar) / WebTransport / WebRTC.

@@ -969,3 +969,6 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] CI: periodic heavy runs on all machines for full comparison; glTF coverage verifications across hundreds of models; finish the last ~5 glTF features
 - [ ] GLM leftovers: ui_demo GL screenshot missing; render-validate gallery slow on software; clean render-validate rerun
 - [ ] Wide PrefixScan (decoupled look-back or more groups per block); GLM stage 2 (GTAO, POM, TAA, terrain); HW ray queries (TraceRay node)
+- [ ] Cache misses average ~30% in CI perf counters: investigate (which jobs, L1 vs LLC, data layout).
+- [ ] User: create ~/.macro-ci/p2p-shared.key (openssl rand -hex 32), same file on every CI machine, to enable the p2p job.
+- [ ] Browser transports: confirm order SSE(Datastar-style) -> WebTransport -> WebRTC (browser P2P only).

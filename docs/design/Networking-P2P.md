@@ -162,3 +162,21 @@ peer. ENet stays as the backend until ours passes the same tests.
 - **Later phases**: LAN discovery beacon, invite codes / QR, UPnP / NAT-PMP / PCP, hole punching through the
   rendezvous, relaying through a peer, the rendezvous + relay server, MTU probing, WebRTC in the browser, the Steam
   backend.
+
+## 8. Clarifications (22 Dec)
+
+- **Voice limit = per listener, active streams**: a client receives and decodes at most 128 voice streams at once
+  (nearest / loudest, chosen by interest management). A server or relay may carry far more in total; a proximity
+  game with groups of ~15 where nobody hears more than ~45 people fits easily.
+- **Browsers** cannot open raw UDP. By capability:
+  - *SSE + HTTP POST* (Datastar's way: a long-lived response streams events down, the client posts up): passes every
+    proxy / CDN and is simple, but TCP only - reliable + ordered, no unreliable delivery (one lost packet stalls
+    everything behind it), client-server only. Good for UI, turn-based games, lobbies, chat, mod downloads.
+  - *WebSocket*: the same TCP limits on one bidirectional connection.
+  - *WebTransport* (HTTP/3 / QUIC): client-server with unreliable datagrams and many streams; the server needs
+    HTTP/3 + TLS (a certificate). Best fit for real-time browser clients of our server.
+  - *WebRTC data channels*: the only browser-to-browser P2P (ICE / DTLS / SCTP).
+  Plan (OPEN for the user): SSE/HTTP first, WebTransport for real-time browser clients, WebRTC only for browser P2P.
+- **CI machine-to-machine tests**: `p2p` job (tools/ci/ci_runner.py + apps/tools/net_probe). Each runner posts its
+  addresses to the results branch **sealed** with ~/.macro-ci/p2p-shared.key (the repo is public: addresses never
+  go out in the clear; no key -> job skipped) and dials the others over IPv6 and IPv4. WAN later via Starlink.

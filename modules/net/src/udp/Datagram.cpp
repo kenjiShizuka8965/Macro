@@ -9,7 +9,9 @@
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "iphlpapi.lib")
 using SocketHandle = SOCKET;
 static constexpr SocketHandle kNoSocket = INVALID_SOCKET;
 #elif !defined(__wasi__) && !defined(__EMSCRIPTEN__)
@@ -18,6 +20,8 @@ static constexpr SocketHandle kNoSocket = INVALID_SOCKET;
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <unistd.h>
 using SocketHandle = int;
 static constexpr SocketHandle kNoSocket = -1;
@@ -135,6 +139,58 @@ bool NetAddress::Parse(std::string_view text, NetAddress& out) {
     else { return false; }
     out = a;
     return true;
+}
+
+bool NetAddress::IsPrivate() const noexcept {
+    if (IsV4()) {
+        const std::uint8_t a = ip[12], b = ip[13];
+        return a == 10 || (a == 172 && (b & 0xf0) == 16) || (a == 192 && b == 168) || (a == 100 && (b & 0xc0) == 64);
+    }
+    return (ip[0] & 0xfe) == 0xfc;
+}
+bool NetAddress::IsGlobalV6() const noexcept { return !IsV4() && (ip[0] & 0xe0) == 0x20; }
+
+std::vector<NetAddress> NetAddress::Local() {
+    std::vector<NetAddress> out;
+    auto keep = [&](const NetAddress& a) {
+        if (a.IsV4()) { if (a.ip[12] == 127 || (a.ip[12] == 169 && a.ip[13] == 254) || a.IsAny()) { return; } }
+        else if (!(a.IsGlobalV6() || a.IsPrivate())) { return; } // (::1, fe80:: link-local, multicast...)
+        if (std::find(out.begin(), out.end(), a) == out.end()) { out.push_back(a); }
+    };
+#if defined(_WIN32)
+    ULONG size = 32 * 1024;
+    std::vector<std::byte> buf(size);
+    if (GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, nullptr,
+                             reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data()), &size) == ERROR_BUFFER_OVERFLOW) {
+        buf.resize(size);
+        if (GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, nullptr,
+                                 reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data()), &size) != NO_ERROR) { return out; }
+    }
+    for (auto* ad = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data()); ad; ad = ad->Next) {
+        if (ad->OperStatus != IfOperStatusUp) { continue; }
+        for (auto* u = ad->FirstUnicastAddress; u; u = u->Next) {
+            NetAddress a;
+            const sockaddr* sa = u->Address.lpSockaddr;
+            if (sa->sa_family == AF_INET) { std::memcpy(a.ip, kMapped, 12), std::memcpy(a.ip + 12, &reinterpret_cast<const sockaddr_in*>(sa)->sin_addr, 4); }
+            else if (sa->sa_family == AF_INET6) { std::memcpy(a.ip, &reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr, 16); }
+            else { continue; }
+            keep(a);
+        }
+    }
+#elif defined(MACRO_HAS_SOCKETS)
+    ifaddrs* list = nullptr;
+    if (getifaddrs(&list) != 0) { return out; }
+    for (ifaddrs* i = list; i; i = i->ifa_next) {
+        if (!i->ifa_addr || !(i->ifa_flags & IFF_UP)) { continue; }
+        NetAddress a;
+        if (i->ifa_addr->sa_family == AF_INET) { std::memcpy(a.ip, kMapped, 12), std::memcpy(a.ip + 12, &reinterpret_cast<const sockaddr_in*>(i->ifa_addr)->sin_addr, 4); }
+        else if (i->ifa_addr->sa_family == AF_INET6) { std::memcpy(a.ip, &reinterpret_cast<const sockaddr_in6*>(i->ifa_addr)->sin6_addr, 16); }
+        else { continue; }
+        keep(a);
+    }
+    freeifaddrs(list);
+#endif
+    return out;
 }
 
 std::size_t NetAddressHash::operator()(const NetAddress& a) const noexcept {

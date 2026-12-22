@@ -47,6 +47,7 @@ zig 0.17.x on PATH (or --zig), Python 3.9+. Trust: it builds and runs whatever i
 developer would after `git pull` - run it only for repos you control.
 """
 import argparse
+import glob
 import datetime
 import json
 import os
@@ -600,6 +601,112 @@ def validate_job(home, repo, logs, zig):
             "tools": {k: bool(v) for k, v in tools.items()}}
 
 
+P2P_WAIT = 300   # seconds a machine waits for the others to show up (they test the same commit at about the same time)
+P2P_FRESH = 1200 # an entry older than this is a machine that has moved on
+
+
+def p2p_job(args, home, repo, logs):
+    """Machine to machine over our UDP transport (apps/tools/net_probe): each runner listens, posts its addresses +
+    identity to the results branch (p2p/<machine>.json), then dials every other machine that posted recently, over
+    IPv6 and IPv4 separately: handshake, round trips, loss, an 8 MB transfer on a low-priority lane. The listener keeps
+    answering for 15 minutes so machines that arrive later can still dial this one.
+    The results branch is PUBLIC, so the entries are sealed (net_probe --seal) with ~/.macro-ci/p2p-shared.key, 64 hex
+    characters that only the CI machines hold (make one with `openssl rand -hex 32` and copy it to each machine).
+    Without that file the job is skipped: machine addresses never go out in the clear."""
+    t0, lines, failures = time.time(), [], []
+    exe = ".exe" if platform.system() == "Windows" else ""
+    app = repo / "zig-out" / "bin" / ("net_probe" + exe)
+    if not app.exists():
+        return {"exit": 1, "seconds": 0, "timed_out": False, "failures": ["no net_probe binary"], "metrics": [], "tail": []}
+    shared = home / "p2p-shared.key"
+    if not shared.exists():
+        return {"exit": 0, "seconds": 0, "timed_out": False, "failures": [], "tail": [],
+                "metrics": [f"p2p: skipped - no {shared} (64 hex characters, the same on every CI machine: openssl rand -hex 32)"]}
+    info = logs / "p2p-info.json"
+    info.unlink(missing_ok=True)
+    listener_log = open(logs / "p2p-listener.log", "w")
+    subprocess.Popen([str(app), "--listen", "0", "--seconds", "900", "--info", str(info), "--key", str(home / "p2p.key")],
+                     cwd=repo, stdout=listener_log, stderr=subprocess.STDOUT, start_new_session=True)
+    for _ in range(50):
+        if info.exists() and info.stat().st_size > 0:
+            break
+        time.sleep(0.1)
+    try:
+        me = json.loads(info.read_text())
+    except (OSError, ValueError):
+        return {"exit": 1, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": ["net_probe listener did not start"], "metrics": [], "tail": []}
+    sha = git(repo, "rev-parse", "HEAD", check=False) or ""
+    entry = dict(me, machine=args.machine, commit=sha, time=time.time())
+    v6, v4 = sum(":" in a for a in me["addresses"]), sum(":" not in a for a in me["addresses"])
+    lines.append(f"p2p: {args.machine} listens as {me['identity']} ({v6} IPv6, {v4} IPv4 candidates)")
+    if args.no_push:
+        return {"exit": 0, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": [], "metrics": lines + ["p2p: --no-push: nobody can find this machine"], "tail": []}
+    wt = results_worktree(home, repo)
+    ident = ["-c", f"user.name=Macro CI ({args.machine})", "-c", "user.email=ci@localhost"]
+    (wt / "p2p").mkdir(exist_ok=True)
+    plain = logs / "p2p-entry.json"
+    plain.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    if run([str(app), "--seal", str(shared), str(plain), str(wt / "p2p" / f"{args.machine}.sealed")], cwd=repo, timeout=30)[0] != 0:
+        return {"exit": 1, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": ["p2p: could not seal the address entry"], "metrics": lines, "tail": []}
+    plain.unlink(missing_ok=True)
+    git(wt, "add", "-A")
+    git(wt, *ident, "commit", "-q", "-m", f"ci {args.machine}: p2p address", check=False)
+    for attempt in range(5):
+        if git(wt, "push", "-q", "origin", f"HEAD:{RESULTS_BRANCH}", check=False, timeout=120) is not None:
+            break
+        git(wt, "fetch", "-q", "origin", RESULTS_BRANCH, check=False)
+        git(wt, *ident, "rebase", "-q", f"origin/{RESULTS_BRANCH}", check=False)
+        time.sleep(2 + attempt * 3)
+    tried, deadline = {}, time.time() + P2P_WAIT
+    while time.time() < deadline:
+        git(wt, "fetch", "-q", "origin", RESULTS_BRANCH, check=False, timeout=120)
+        names = (git(wt, "ls-tree", "--name-only", f"origin/{RESULTS_BRANCH}", "p2p/", check=False) or "").split()
+        fresh = {}
+        for name in names:
+            if not name.endswith(".sealed"):
+                continue
+            sealed, opened = logs / "p2p-peer.sealed", logs / "p2p-peer.json"
+            sealed.write_text(git(wt, "show", f"origin/{RESULTS_BRANCH}:{name}", check=False) or "", encoding="utf-8")
+            if run([str(app), "--open", str(shared), str(sealed), str(opened)], cwd=repo, timeout=30)[0] != 0:
+                continue # (another key, or damaged: not one of ours)
+            try:
+                peer = json.loads(opened.read_text())
+            except (OSError, ValueError):
+                continue
+            finally:
+                opened.unlink(missing_ok=True)
+            if peer.get("machine") and peer["machine"] != args.machine and time.time() - peer.get("time", 0) < P2P_FRESH:
+                fresh[peer["machine"]] = peer
+        for machine, peer in fresh.items():
+            if machine in tried:
+                continue
+            families = {"IPv6": [a for a in peer.get("addresses", []) if ":" in a], "IPv4": [a for a in peer.get("addresses", []) if ":" not in a]}
+            results = []
+            for family, addrs in families.items():
+                if not addrs:
+                    continue
+                targets = ",".join((f"[{a}]" if ":" in a else a) + f":{peer['port']}#{peer['identity']}" for a in addrs)
+                out_json = logs / f"p2p-{machine}-{family}.json"
+                code, out, _, _ = run([str(app), "--connect", targets, "--bulk", "8", "--seconds", "25", "--json", str(out_json), "--key", str(home / "p2p.key")],
+                                      cwd=repo, timeout=60)
+                (logs / f"p2p-{machine}-{family}.log").write_text(out, encoding="utf-8")
+                for l in out.splitlines():
+                    if l.startswith("net_probe: ") and "identity" not in l:
+                        metrics = l.split(": ", 2)[-1] if l.count(": ") >= 2 else l
+                        metrics = re.sub(r"\[[0-9a-fA-F:.]+\](:\d+)?|\b\d{1,3}(\.\d{1,3}){3}(:\d+)?", "<addr>", metrics)
+                        lines.append(f"p2p {args.machine} -> {machine} {family}: {metrics}") # (the address part dropped: results are public)
+                results.append(code == 0)
+            tried[machine] = any(results)
+            if not tried[machine]:
+                failures.append(f"p2p {args.machine} -> {machine}: no address family connected with a confirmed transfer")
+        if tried and time.time() - t0 > 120 and all(m in tried for m in fresh):
+            break # (everyone who is here has been dialled; late arrivals dial us - the listener stays up)
+        time.sleep(15)
+    if not tried:
+        lines.append(f"p2p: no other machine posted within {P2P_WAIT} s (nothing to dial)")
+    return {"exit": 1 if failures else 0, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures, "metrics": lines, "tail": []}
+
+
 def net_job(home, repo, logs):
     """Two real processes over UDP on this machine: a headless net_test server and two clients; each client must see
     every replicated mover and follow it (apps/net_test)."""
@@ -913,6 +1020,7 @@ def jobs_for(args, home, repo, zig):
                  "import subprocess, sys, os; "
                  f"r = subprocess.call([{zig!r}, 'build', '-Dtarget=wasm32-wasi', '-Doptimize=fast', '--prefix', {str(home / 'web')!r}], cwd={str(repo)!r}); "
                  f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'webdriver_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--json', {str(home / 'browsers.json')!r}]))"], 3600))
+    jobs.insert(4, ("p2p", "correctness", None, 900))
     jobs.insert(4, ("net", "correctness", None, 300))
     jobs.insert(4, ("validate", "correctness", None, 3600))
     profile, profile_jobs = load_profile(repo, args.machine)
@@ -991,6 +1099,8 @@ def test_commit(args, home, repo, zig, sha):
             job = validate_job(home, repo, logs, zig)
         elif name == "net":
             job = net_job(home, repo, logs)
+        elif name == "p2p":
+            job = p2p_job(args, home, repo, logs)
         else:
             meter = counters.Measure(name, logs) if name not in ("build", "cross") else None
             code, out, secs, timed_out = run(meter.wrap(cmd) if meter else cmd, cwd=repo, timeout=timeout)
@@ -1146,6 +1256,45 @@ def restart_if_updated(repo):
 
 
 
+def ensure_perf_access(allow_sudo=True):
+    """Linux: hardware counters (perf_event_paranoid <= 1) and RAPL energy (readable energy_uj) make the perf numbers
+    comparable run to run. When they are off and the runner was started from a terminal, ask for sudo once (the
+    password prompt is sudo's own) and optionally make it permanent (sysctl.d + a udev rule). Unattended: a warning
+    with the command to run."""
+    if platform.system() != "Linux":
+        return
+    try:
+        paranoid = int(open("/proc/sys/kernel/perf_event_paranoid").read())
+    except (OSError, ValueError):
+        paranoid = 0
+    rapl = glob.glob("/sys/class/powercap/intel-rapl:*/energy_uj") + glob.glob("/sys/class/powercap/intel-rapl:*/*/energy_uj")
+    unreadable = [f for f in rapl if not os.access(f, os.R_OK)]
+    if paranoid <= 1 and not unreadable:
+        log("perf counters + RAPL energy: available")
+        return
+    cmd = "sysctl -qw kernel.perf_event_paranoid=1"
+    if unreadable:
+        cmd += "; chmod a+r " + " ".join(unreadable)
+    why = (f"perf_event_paranoid is {paranoid} (counters need <= 1)" if paranoid > 1 else "") + \
+          ("; " if paranoid > 1 and unreadable else "") + (f"{len(unreadable)} RAPL energy files are root-only" if unreadable else "")
+    if not allow_sudo or not sys.stdin.isatty():
+        log(f"WARNING: {why}: perf numbers will be missing or noisy. Fix: sudo sh -c '{cmd}'")
+        return
+    print(f"[ci] {why}.\n[ci] Enabling them needs root once (sudo will ask for your password): {cmd}", flush=True)
+    if subprocess.call(["sudo", "sh", "-c", cmd]) != 0:
+        log("WARNING: sudo failed: perf numbers will be missing or noisy")
+        return
+    try:
+        answer = input("[ci] Keep this after reboots (writes /etc/sysctl.d/60-macro-ci.conf and a udev rule)? [y/N] ").strip().lower()
+    except EOFError:
+        answer = ""
+    if answer in ("y", "yes"):
+        persist = ("echo 'kernel.perf_event_paranoid = 1' > /etc/sysctl.d/60-macro-ci.conf; "
+                   "echo 'ACTION==\"add\", SUBSYSTEM==\"powercap\", RUN+=\"/bin/chmod a+r /sys%p/energy_uj\"' > /etc/udev/rules.d/60-macro-ci-rapl.rules")
+        subprocess.call(["sudo", "sh", "-c", persist])
+    log("perf counters + RAPL energy: enabled")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--machine", required=True, help="a short name for this machine (results/<machine>/), e.g. m5-air, xtx-linux")
@@ -1160,6 +1309,7 @@ def main():
     ap.add_argument("--once", action="store_true", help="test the newest commit (even if tested before) and exit")
     ap.add_argument("--no-push", action="store_true", help="commit results locally only")
     ap.add_argument("--no-self-update", action="store_true", help="keep running this file (testing changes to the runner)")
+    ap.add_argument("--no-sudo", action="store_true", help="never ask for sudo (Linux perf counters / RAPL stay as they are)")
     args = ap.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", args.machine):
         sys.exit("--machine: letters, digits, . _ - only")
@@ -1181,6 +1331,7 @@ def main():
     # next to the machine): MACRO_SET applies settings like --set (tools: runtime/src/CommandLine.cpp).
     os.environ["MACRO_SET"] = os.environ.get("MACRO_CI_SET", "audio.master=5")
     signal.signal(signal.SIGINT, lambda *_: (lock.unlink(missing_ok=True), sys.exit(130)))
+    ensure_perf_access(not args.no_sudo)
 
     repo = home / "repo"
     url = args.repo or os.environ.get("MACRO_CI_REPO") or default_repo()
