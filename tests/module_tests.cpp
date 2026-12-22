@@ -35,6 +35,7 @@
 #include "macro/physics3d/CharacterController3D.hpp"
 #include "macro/ui/Markup.hpp"
 #include "macro/ui/Ui.hpp"
+#include "macro/ui/CssSyntax.hpp"
 #include "macro/core/render/Font.hpp"
 #include "macro/render/FontBaker.hpp"
 #include "macro/render/Renderer3D.hpp"
@@ -1108,6 +1109,71 @@ root { align-items: start; }
 }
 
 /// Selectors: :not(), :nth-child(an+b), :first-child / :last-child, attribute selectors, specificity ties by order.
+/// CSS Syntax 3 (CssSyntax.hpp): tokens as a browser makes them, and style sheets that the old string splitting got wrong.
+static void TestCssSyntax() {
+    using namespace macro::ui;
+    using css::TokenType;
+    { // tokens
+        const auto t = css::Tokenize("\\31 23 \"a\\\"b\" url(  x.png ) url(\"y\") 1.5e3px -10% #fff #1a --> /* c */ @media");
+        std::vector<TokenType> types;
+        for (const css::Token& k : t) { if (k.type != TokenType::Whitespace) { types.push_back(k.type); } }
+        const std::vector<TokenType> want = {TokenType::Ident, TokenType::String, TokenType::Url, TokenType::Function, TokenType::String, TokenType::RightParen,
+                                             TokenType::Dimension, TokenType::Percentage, TokenType::Hash, TokenType::Hash, TokenType::CDC, TokenType::AtKeyword};
+        CHECK(types == want);
+        CHECK(t[0].value == "123");                           // \31 + space = '1', then "23"
+        CHECK(t[2].value == "a\"b");                         // escaped quote
+        CHECK(t[4].value == "x.png");                         // unquoted url, spaces trimmed
+        std::size_t dim = 0;
+        for (std::size_t i = 0; i < t.size(); ++i) { if (t[i].type == TokenType::Dimension) { dim = i; } }
+        CHECK(t[dim].number == 1500 && t[dim].value == "px" && !t[dim].integer);
+        CHECK(t[dim + 2].number == -10);                       // the percentage
+        CHECK(t[dim + 4].hashId && !t[dim + 6].hashId);        // #fff is an id-type hash, #1a is not
+    }
+    { // parser: blocks, recovery, important
+        const auto rules = css::ParseStylesheet("<!-- a { b: c } --> @import url(x.css); x { y: \"}\"; bad decl; z : 1 !IMPORTANT } @media (min-width: 10px) { q { r: s } } open { w: 7px");
+        CHECK(rules.size() == 5);
+        CHECK(!rules[0].at && css::Serialize(rules[0].prelude) == "a");
+        CHECK(rules[1].at && rules[1].name == "import" && !rules[1].hasBlock);
+        const auto decls = css::ParseDeclarationList(rules[2].block);
+        CHECK(decls.size() == 2 && decls[0].name == "y" && css::Serialize(decls[0].value) == "\"}\"" && decls[1].name == "z" && decls[1].important &&
+              css::Serialize(decls[1].value) == "1");
+        CHECK(rules[3].at && css::ParseRuleList(rules[3].block).size() == 1);
+        CHECK(!rules[4].at && rules[4].hasBlock && css::ParseDeclarationList(rules[4].block).size() == 1); // unclosed at EOF: kept
+        CHECK(css::Serialize(css::ParseDeclarationList("a: rgb( 1 ,2 , 3 )   /* x */ solid")[0].value) == "rgb(1, 2, 3) solid");
+    }
+    { // the same through a document
+        auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+        Document d;
+        const MarkupResult r = LoadHtml(d, R"css(<style>
+root { align-items: start; }
+.a { content: "}"; width: 10px; height: 4px }
+.b { color: red; width 99px; height: 5px; width: 12px }
+#i { width: 30px; height: 4px }
+.c { width: 20px !important }
+/* comment { width: 1px } */
+.d { WIDTH: 11px; Height: 4px }
+@media (min-width: 100px) { .e { width: 9px; height: 4px } }
+@media (max-width: 100px) { .e { width: 1px } }
+.u { width: 50px; height: 4px } .u { width: 3px; width: 6px garbage; }
+.last { width: 7px; height: 4px
+</style>
+<div class="a" id="a"></div><div class="b" id="b"></div><div id="i" class="c"></div><div class="d" id="d"></div>
+<div class="e" id="e"></div><div class="u" id="u"></div><div class="last" id="last" style="height: 2px !important; height: 9px"></div>)css");
+        CHECK(r.ok);
+        d.Layout({1920, 1080});
+        auto w = [&](const char* id) { const Rect b = d[d.FindById(id)].box; return b.max.x - b.min.x; };
+        auto h = [&](const char* id) { const Rect b = d[d.FindById(id)].box; return b.max.y - b.min.y; };
+        CHECK(near(w("a"), 10));                   // a '}' inside a string does not end the rule
+        CHECK(near(w("b"), 12) && near(h("b"), 5)); // a bad declaration is skipped up to its ';'
+        CHECK(near(w("i"), 20));                   // !important beats a more specific rule
+        CHECK(near(w("d"), 11) && near(h("d"), 4)); // property names are case-insensitive
+        CHECK(near(w("e"), 9));                    // @media
+        CHECK(near(w("u"), 3));                    // an invalid value leaves the previous one ("6px garbage")
+        CHECK(near(w("last"), 7) && near(h("last"), 2)); // an unclosed rule at the end applies; inline !important wins
+        std::printf("css syntax: tokens, recovery, !important, case, @media, unclosed rules - as browsers do\n");
+    }
+}
+
 static void TestCssSelectors() {
     using namespace macro::ui;
     auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
@@ -2668,6 +2734,7 @@ int main() {
     TestCssVisual();
     TestCssGridMotion();
     TestCssVarsCalc();
+    TestCssSyntax();
     TestCssSelectors();
     TestCssColorsRotate();
     TestCssPseudoEntities();

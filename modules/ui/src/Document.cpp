@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cstdlib>
 #include "macro/ui/Ui.hpp"
+#include "macro/ui/CssSyntax.hpp"
 
 namespace macro::ui {
 
@@ -1220,34 +1221,38 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
     else { NoteUnsupported(property); }
 }
 
-/// One declaration block. A font-size declaration in the block is applied first and updates `env`, so the lengths
-/// in em below it resolve against the element's own size (CSS); a font-size in em resolves against the parent.
-void ApplyDeclarations(Style& st, std::string_view block, CssEnv& env) {
-    std::string_view scan = block, hoist;
-    bool hasFontSize = false;
-    while (!scan.empty()) { // find a font-size declaration to hoist before the others
-        const std::size_t semi = scan.find(';');
-        const std::string_view decl = scan.substr(0, semi);
-        const std::size_t colon = decl.find(':');
-        if (colon != std::string_view::npos && Trim(decl.substr(0, colon)) == "font-size") { hoist = decl.substr(colon + 1), hasFontSize = true; }
-        if (semi == std::string_view::npos || hasFontSize) { break; }
-        scan.remove_prefix(semi + 1);
-    }
-    if (hasFontSize) {
-        Apply(st, "font-size", hoist, env);
+/// One declaration block, parsed (CssSyntax). A font-size declaration in the block is applied first and updates
+/// `env`, so the lengths in em below it resolve against the element's own size (CSS); a font-size in em resolves
+/// against the parent. `important`: apply only the !important declarations (the cascade's second pass), else only
+/// the normal ones.
+template <class D>
+void ApplyDecls(Style& st, const std::vector<D>& decls, CssEnv& env, bool important) {
+    const D* fontSize = nullptr;
+    for (const D& d : decls) { if (d.important == important && d.name == "font-size") { fontSize = &d; } }
+    if (fontSize) {
+        Apply(st, "font-size", fontSize->value, env);
         env.fontSize = st.fontSize;
     }
-    while (!block.empty()) {
-        const std::size_t semi = block.find(';');
-        const std::string_view decl = block.substr(0, semi);
-        const std::size_t colon = decl.find(':');
-        if (colon != std::string_view::npos && !(hasFontSize && Trim(decl.substr(0, colon)) == "font-size")) {
-            Apply(st, decl.substr(0, colon), decl.substr(colon + 1), env);
-        }
-        if (semi == std::string_view::npos) { break; }
-        block.remove_prefix(semi + 1);
+    for (const D& d : decls) {
+        if (d.important == important && d.name != "font-size") { Apply(st, d.name, d.value, env); }
     }
 }
+
+struct ParsedDecl { std::string name, value; bool important = false; };
+/// Declarations as CSS text (a style attribute): tokenised and parsed as a browser does; names lower-cased
+/// (custom properties keep their case), values in canonical text.
+std::vector<ParsedDecl> ToParsed(std::vector<css::Declaration> decls) {
+    std::vector<ParsedDecl> out;
+    for (css::Declaration& d : decls) {
+        ParsedDecl p;
+        p.name = std::move(d.name);
+        if (!p.name.starts_with("--")) { for (char& c : p.name) { c = char(std::tolower(static_cast<unsigned char>(c))); } }
+        p.value = css::Serialize(d.value), p.important = d.important;
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+std::vector<ParsedDecl> ParseDecls(std::string_view text) { return ToParsed(css::ParseDeclarationList(text)); }
 
 /// Atoms of a compound selector run until one of these (names, :not(...), [attr=value] contents skipped by callers).
 bool IsSelectorBreak(char c) {
@@ -1361,55 +1366,40 @@ NodeId Document::FindById(std::string_view id) const {
 
 // ------------------------------------------------------------------------------------------------- cascade
 
-void Document::AddStyleSheet(std::string_view css) {
-    // strip comments
-    std::string text;
-    for (std::size_t i = 0; i < css.size(); ++i) {
-        if (css[i] == '/' && i + 1 < css.size() && css[i + 1] == '*') {
-            const std::size_t end = css.find("*/", i + 2);
-            if (end == std::string_view::npos) { break; }
-            i = end + 1;
-            continue;
-        }
-        text += css[i];
-    }
-    // The block that starts at `open` ('{'), with nested braces: returns the index of its '}' (npos if unclosed).
-    auto matching = [](std::string_view t, std::size_t open) {
-        int depth = 0;
-        for (std::size_t i = open; i < t.size(); ++i) {
-            depth += t[i] == '{' ? 1 : t[i] == '}' ? -1 : 0;
-            if (depth == 0) { return i; }
-        }
-        return std::string_view::npos;
+void Document::AddStyleSheet(std::string_view cssText) {
+    // CSS Syntax 3 (CssSyntax.hpp): rules, blocks, strings, comments and error recovery as in a browser. Selectors and
+    // values are kept as canonical text for the matching and value code below.
+    auto toDecls = [](const std::vector<css::ComponentValue>& block) {
+        std::vector<Decl> out;
+        for (ParsedDecl& d : ToParsed(css::ParseDeclarationList(block))) { out.push_back({std::move(d.name), std::move(d.value), d.important}); }
+        return out;
     };
-    std::function<void(std::string_view, const Rule&)> parse = [&](std::string_view rest, const Rule& media) {
-        while (true) {
-            const std::size_t open = rest.find('{');
-            if (open == std::string_view::npos) { break; }
-            const std::string_view head = Trim(rest.substr(0, open));
-            if (head.starts_with("@")) {
-                const std::size_t close = matching(rest, open);
-                if (close == std::string_view::npos) { break; }
-                const std::string_view inner = rest.substr(open + 1, close - open - 1);
-                if (head.starts_with("@keyframes ") || head.starts_with("@-webkit-keyframes ")) {
-                    std::vector<std::pair<float, std::string>> frames;
-                    std::string_view k = inner;
-                    while (true) {
-                        const std::size_t o = k.find('{'), c = k.find('}');
-                        if (o == std::string_view::npos || c == std::string_view::npos || c < o) { break; }
-                        for (std::string_view sel : SplitCommas(k.substr(0, o))) {
+    auto lower = [](std::string s) { for (char& c : s) { c = char(std::tolower(static_cast<unsigned char>(c))); } return s; };
+    std::function<void(const std::vector<css::Rule>&, const Rule&)> add = [&](const std::vector<css::Rule>& rules, const Rule& media) {
+        for (const css::Rule& r : rules) {
+            if (!r.hasBlock) { if (r.at) { NoteUnsupported("@" + lower(r.name)); } continue; }
+            if (r.at) {
+                const std::string name = lower(r.name);
+                if (name == "keyframes" || name == "-webkit-keyframes") {
+                    std::vector<std::pair<float, std::vector<Decl>>> frames;
+                    for (const css::Rule& k : css::ParseRuleList(r.block)) {
+                        if (k.at) { continue; }
+                        const std::vector<Decl> decls = toDecls(k.block);
+                        for (const auto& part : css::SplitCommas(k.prelude)) {
+                            const std::string sel = lower(css::Serialize(part));
                             float pct = 0;
                             if (sel == "from") { pct = 0; } else if (sel == "to") { pct = 100; }
-                            else if (!sel.ends_with("%") || !ParseNumber(sel.substr(0, sel.size() - 1), pct)) { continue; }
-                            frames.push_back({std::clamp(pct / 100, 0.0f, 1.0f), std::string(k.substr(o + 1, c - o - 1))});
+                            else if (!sel.ends_with("%") || !ParseNumber(std::string_view(sel).substr(0, sel.size() - 1), pct)) { continue; }
+                            frames.push_back({std::clamp(pct / 100, 0.0f, 1.0f), decls});
                         }
-                        k.remove_prefix(c + 1);
                     }
                     std::stable_sort(frames.begin(), frames.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
-                    const std::string name(Trim(head.substr(head.find(' '))));
-                    std::erase_if(m_keyframes, [&](const auto& kf) { return kf.first == name; });
-                    m_keyframes.push_back({name, std::move(frames)});
-                } else if (head.starts_with("@media")) { // screen / all + (min|max)-(width|height): px; other media types never apply
+                    const std::string kfName = css::Serialize(r.prelude);
+                    std::erase_if(m_keyframes, [&](const auto& kf) { return kf.first == kfName; });
+                    m_keyframes.push_back({kfName, std::move(frames)});
+                } else if (name == "media") { // screen / all + (min|max)-(width|height): px; other media types never apply
+                    const std::string headText = lower(css::Serialize(r.prelude));
+                    const std::string_view head = headText;
                     Rule limits = media;
                     bool applies = head.find("print") == std::string_view::npos && head.find("speech") == std::string_view::npos;
                     for (std::size_t at = head.find('('); applies && at != std::string_view::npos; at = head.find('(', at + 1)) {
@@ -1425,23 +1415,17 @@ void Document::AddStyleSheet(std::string_view css) {
                         else if (feature == "max-height") { limits.maxHeight = limits.maxHeight < 0 ? v : std::min(limits.maxHeight, v); }
                         else { NoteUnsupported("@media (" + std::string(feature) + ")"); applies = false; }
                     }
-                    if (applies) { parse(inner, limits); }
+                    if (applies) { add(css::ParseRuleList(r.block), limits); }
                 } else {
-                    NoteUnsupported(std::string(head.substr(0, head.find(' '))));
+                    NoteUnsupported("@" + name);
                 }
-                rest.remove_prefix(close + 1);
                 continue;
             }
-            const std::size_t close = rest.find('}', open);
-            if (close == std::string_view::npos) { break; }
-            const std::string_view selectors = rest.substr(0, open), block = rest.substr(open + 1, close - open - 1);
-            std::string_view list = selectors;
-            while (!list.empty()) {
-                const std::size_t comma = list.find(',');
-                std::string sel(Trim(list.substr(0, comma)));
+            const std::vector<Decl> decls = toDecls(r.block);
+            for (const auto& part : css::SplitCommas(r.prelude)) {
                 // normalise "a > b" -> "a>b" and runs of spaces -> one
                 std::string norm;
-                for (char c : sel) {
+                for (char c : css::Serialize(part)) {
                     if (std::isspace(static_cast<unsigned char>(c))) {
                         if (!norm.empty() && norm.back() != ' ' && norm.back() != '>') { norm += ' '; }
                     } else if (c == '>') {
@@ -1450,18 +1434,14 @@ void Document::AddStyleSheet(std::string_view css) {
                         norm += c;
                     }
                 }
-                if (!norm.empty()) {
-                    Rule rule = media;
-                    rule.selector = norm, rule.declarations = std::string(block), rule.specificity = Specificity(norm), rule.order = static_cast<int>(m_rules.size());
-                    m_rules.push_back(std::move(rule));
-                }
-                if (comma == std::string_view::npos) { break; }
-                list.remove_prefix(comma + 1);
+                if (norm.empty()) { continue; }
+                Rule rule = media;
+                rule.selector = norm, rule.declarations = decls, rule.specificity = Specificity(norm), rule.order = static_cast<int>(m_rules.size());
+                m_rules.push_back(std::move(rule));
             }
-            rest.remove_prefix(close + 1);
         }
     };
-    parse(text, Rule{});
+    add(css::ParseStylesheet(cssText), Rule{});
     std::stable_sort(m_rules.begin(), m_rules.end(), [](const Rule& a, const Rule& b) {
         return a.specificity != b.specificity ? a.specificity < b.specificity : a.order < b.order;
     });
@@ -1630,14 +1610,10 @@ PaintProps Mix(const PaintProps& a, const PaintProps& b, float f, std::uint32_t 
     if (mask & kPaintTransform) { o.translate = a.translate + (b.translate - a.translate) * f, o.scale = a.scale + (b.scale - a.scale) * f, o.rotate = a.rotate + (b.rotate - a.rotate) * f; }
     return o;
 }
-std::uint32_t DeclaredMask(std::string_view block) { // the PaintBits a declaration block sets
+template <class D>
+std::uint32_t DeclaredMask(const std::vector<D>& decls) { // the PaintBits a declaration block sets
     std::uint32_t m = 0;
-    while (!block.empty()) {
-        const std::size_t semi = block.find(';'), colon = block.find(':');
-        if (colon != std::string_view::npos && colon < semi) { m |= PaintMask(Trim(block.substr(0, colon))); }
-        if (semi == std::string_view::npos) { break; }
-        block.remove_prefix(semi + 1);
-    }
+    for (const D& d : decls) { m |= PaintMask(d.name); }
     return m;
 }
 } // namespace
@@ -1680,8 +1656,8 @@ void Document::Animate(Node& n, Style& st) {
                 if (finished && st.animationIterations == std::floor(st.animationIterations)) { f = 1; }
                 if (st.animationReverse != (st.animationAlternate && (k & 1))) { f = 1 - f; }
                 // keyframes, with the computed values as the implicit 0 % / 100 %
-                std::vector<std::pair<float, const std::string*>> frames;
-                const std::string empty;
+                std::vector<std::pair<float, const std::vector<Decl>*>> frames;
+                const std::vector<Decl> empty;
                 if (kf->second.front().first > 0) { frames.push_back({0.0f, &empty}); }
                 for (const auto& [at, decl] : kf->second) { frames.push_back({at, &decl}); }
                 if (kf->second.back().first < 1) { frames.push_back({1.0f, &empty}); }
@@ -1692,7 +1668,7 @@ void Document::Animate(Node& n, Style& st) {
                 Style s0 = st, s1 = st;
                 {
                     CssEnv kfEnv{st.fontSize, m_rootFontSize, m_viewport.x > 0 ? m_viewport : Vec2{1920, 1080}};
-                    ApplyDeclarations(s0, *d0, kfEnv), ApplyDeclarations(s1, *d1, kfEnv);
+                    ApplyDecls(s0, *d0, kfEnv, false), ApplyDecls(s1, *d1, kfEnv, false);
                     for (Style* s : {&s0, &s1}) { // keyframe values may use currentColor: resolve against the element's
                         auto fix = [&](Color& c) { if (c.a < 0) { c = st.color; } };
                         fix(s->background), fix(s->outlineColor);
@@ -1772,18 +1748,28 @@ void Document::ComputeStyles() {
             bool any = false;
             for (const Rule& r : m_rules) {
                 if (!r.selector.ends_with(suffix) || !Matches(NodeId(n.parent), r.selector.substr(0, r.selector.size() - suffix.size()))) { continue; }
-                ApplyDeclarations(st, r.declarations, env); // (content lands in st.content; later rules win)
+                ApplyDecls(st, r.declarations, env, false); // (content lands in st.content; later rules win)
                 any = true;
+            }
+            for (const Rule& r : m_rules) { // !important declarations win over normal ones, whatever the specificity
+                if (r.selector.ends_with(suffix) && Matches(NodeId(n.parent), r.selector.substr(0, r.selector.size() - suffix.size()))) { ApplyDecls(st, r.declarations, env, true); }
             }
             if (!any || st.content.empty()) { st.display = Display::None; } // no rule, or content: none -> no box
             n.text = st.content;
         } else {
+            // The cascade (CSS Cascade 4, author origin): normal declarations by specificity then order, the style
+            // attribute after them; then the !important ones the same way (an important declaration beats any normal one).
+            std::vector<const Rule*> matched;
             for (const Rule& r : m_rules) {
                 if ((r.minWidth >= 0 && m_viewport.x < r.minWidth) || (r.maxWidth >= 0 && m_viewport.x > r.maxWidth) ||
                     (r.minHeight >= 0 && m_viewport.y < r.minHeight) || (r.maxHeight >= 0 && m_viewport.y > r.maxHeight)) { continue; } // @media
-                if (Matches(NodeId(i), r.selector)) { ApplyDeclarations(st, r.declarations, env); }
+                if (Matches(NodeId(i), r.selector)) { matched.push_back(&r); }
             }
-            ApplyDeclarations(st, n.inlineStyle, env);
+            const std::vector<ParsedDecl> inlineDecls = n.inlineStyle.empty() ? std::vector<ParsedDecl>{} : ParseDecls(n.inlineStyle);
+            for (const Rule* r : matched) { ApplyDecls(st, r->declarations, env, false); }
+            ApplyDecls(st, inlineDecls, env, false);
+            for (const Rule* r : matched) { ApplyDecls(st, r->declarations, env, true); }
+            ApplyDecls(st, inlineDecls, env, true);
         }
         // currentColor (alpha < 0 sentinel) -> the element's own colour, then transitions / animations see real values
         {

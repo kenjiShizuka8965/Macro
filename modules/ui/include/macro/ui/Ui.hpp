@@ -405,9 +405,13 @@ public:
     static TextMeasure MeasureWith(const IRenderer2D& renderer, Vec2 reference, const Font* font = nullptr);
 
 private:
+    struct Decl { ///< one declaration, parsed once (CssSyntax): name lower-cased (custom properties as written), value canonical text
+        std::string name, value;
+        bool important = false;
+    };
     struct Rule {
         std::string selector; ///< one complex selector ("menu .item:hover", "a>b")
-        std::string declarations;
+        std::vector<Decl> declarations;
         int specificity = 0;
         int order = 0;
         float minWidth = -1, maxWidth = -1, minHeight = -1, maxHeight = -1; ///< @media (min-width: ...) etc., px of the viewport
@@ -416,7 +420,7 @@ private:
     GridSolution SolveGrid(NodeId id, const std::vector<NodeId>& kids, float width, float height, const TextMeasure& measure);
     void LayoutGrid(NodeId id, const std::vector<NodeId>& kids, Rect content, float height, const TextMeasure& measure);
     void Animate(Node& n, Style& st);
-    std::vector<std::pair<std::string, std::vector<std::pair<float, std::string>>>> m_keyframes; ///< @keyframes name -> (offset, declarations)
+    std::vector<std::pair<std::string, std::vector<std::pair<float, std::vector<Decl>>>>> m_keyframes; ///< @keyframes name -> (offset, declarations)
     Vec2 m_viewport{};
     void LayoutNode(NodeId id, const TextMeasure& measure);
     void Translate(NodeId id, Vec2 by);
