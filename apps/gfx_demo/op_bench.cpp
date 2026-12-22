@@ -21,6 +21,7 @@
 #include "macro/core/Cpu.hpp"
 #include "macro/core/JobSystem.hpp"
 #include "macro/core/simd/Gemm.hpp"
+#include "macro/core/simd/Convert.hpp"
 #include <thread>
 #include "macro/gfx/Frame.hpp"
 #include "macro/gfx/effects/Bloom.hpp"
@@ -365,11 +366,17 @@ std::vector<CpuOp> MakeCpuOps(IJobSystem* jobs) {
          [jobs] { Sgemm(1024, 1024, 1024, a.data(), 1024, b.data(), 1024, c.data(), 1024, false, jobs); }},
         {"cpu.sgemm.1t", "GFLOPS", 2.0 * 512 * 512 * 512 / 1e9, "512^3 fp32 SGEMM on one thread",
          [] { Sgemm(512, 512, 512, a.data(), 512, b.data(), 512, c.data(), 512, false, nullptr); }},
+        {"cpu.f32tof16", "GB/s", 1024.0 * 1024 * 6 / 1e9, "1M floats to f16 (bytes read + written), one thread",
+         [] { static std::vector<std::uint16_t> h(1024 * 1024); F32ToF16(a.data(), h.data(), h.size()); }},
+        {"cpu.f16tof32", "GB/s", 1024.0 * 1024 * 6 / 1e9, "1M f16 to floats, one thread",
+         [] { static std::vector<std::uint16_t> h(1024 * 1024, 0x3C00); F16ToF32(h.data(), c.data(), h.size()); }},
+        {"cpu.dot.i8", "Gops/s", 4.0 * 1024 * 1024 / 1e9, "int8 dot product of 4 MB (multiply-adds), one thread",
+         [] { static std::vector<std::int8_t> x(4 << 20, 3), y(4 << 20, -2); static volatile std::int32_t sink; sink = DotI8(x.data(), y.data(), x.size()); }},
     };
 }
 
 Result RunCpuOp(const CpuOp& op, int reps, double seconds) {
-    Result res{op.name, "cpu", std::string(SgemmKernelName()) + "; " + CpuFeatureSummary(), op.unit, op.what};
+    Result res{op.name, "cpu", std::string(SgemmKernelName()) + "; " + ConvertKernelNames() + "; " + CpuFeatureSummary(), op.unit, op.what};
     std::vector<double> ms;
     const auto start = std::chrono::steady_clock::now();
     for (int i = 0;; ++i) {

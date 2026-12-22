@@ -10,6 +10,7 @@
 #include "macro/core/simd/VecMath.hpp"
 #include "macro/core/simd/Fft.hpp"
 #include "macro/core/simd/Gemm.hpp"
+#include "macro/core/simd/Convert.hpp"
 #include "macro/core/audio/Hrtf.hpp"
 #include "macro/core/audio/Acoustics.hpp"
 #include "macro/core/audio/Vbap.hpp"
@@ -2032,6 +2033,49 @@ static void TestFileSystemStorage() {
     std::printf("file system storage: %d checks\n", checks);
 }
 
+static void TestConvert() { // every f16 code both ways, floats (ties, overflow, denormals) to f16 / bf16, int8 dots
+    std::vector<std::uint16_t> codes(65536);
+    for (std::uint32_t i = 0; i < 65536; ++i) { codes[i] = std::uint16_t(i); }
+    std::vector<float> f(65536);
+    F16ToF32(codes.data(), f.data(), f.size());
+    std::vector<std::uint16_t> back(65536);
+    F32ToF16(f.data(), back.data(), f.size());
+    int bad = 0;
+    for (std::uint32_t i = 0; i < 65536; ++i) {
+        const bool nan = (i & 0x7C00u) == 0x7C00u && (i & 0x3FFu);
+        if (nan ? !(std::isnan(f[i]) && (back[i] & 0x7C00u) == 0x7C00u && (back[i] & 0x3FFu)) : back[i] != i) { ++bad; }
+    }
+    // floats between codes: the reference rounding (ties to even) from double maths
+    std::uint32_t seed = 3;
+    std::vector<float> probe;
+    for (int i = 0; i < 20000; ++i) { seed = seed * 1664525u + 1013904223u; probe.push_back(std::ldexp(float(seed >> 8) / 16777216.0f * 2.0f - 1.0f, int(seed % 40) - 26)); }
+    for (float v : {65504.0f, 65519.0f, 65520.0f, 1e6f, -1e6f, 5.96e-8f, 2.98e-8f, 2.99e-8f, 0.0f, -0.0f, 1.00048828125f, 1.000732421875f}) { probe.push_back(v); }
+    std::vector<std::uint16_t> h(probe.size()), bf(probe.size());
+    F32ToF16(probe.data(), h.data(), probe.size());
+    F32ToBF16(probe.data(), bf.data(), probe.size());
+    for (std::size_t i = 0; i < probe.size(); ++i) {
+        // reference: the nearest f16 code by value (ties to the even code), via the code table
+        const double v = probe[i];
+        std::uint16_t best = 0;
+        double bestErr = 1e300;
+        const std::uint16_t s = std::signbit(probe[i]) ? 0x8000u : 0u;
+        for (std::uint32_t c = 0; c < 0x7C01u; ++c) { // magnitudes 0 .. inf
+            const double cv = c == 0x7C00u ? (std::fabs(v) >= 65520.0 ? std::fabs(v) : 1e300) : double(f[c]);
+            const double err = std::fabs(cv - std::fabs(v));
+            if (err < bestErr || (err == bestErr && (c & 1u) == 0)) { bestErr = err, best = std::uint16_t(c); }
+        }
+        if (h[i] != (best | s)) { ++bad; }
+        const std::uint32_t u = std::bit_cast<std::uint32_t>(probe[i]);
+        if (bf[i] != std::uint16_t((u + 0x7FFFu + ((u >> 16) & 1u)) >> 16)) { ++bad; }
+    }
+    std::vector<std::int8_t> a(1000), b(1000);
+    std::int32_t want = 0;
+    for (int i = 0; i < 1000; ++i) { seed = seed * 1664525u + 1013904223u; a[i] = std::int8_t(seed >> 24), b[i] = std::int8_t(seed >> 16), want += a[i] * b[i]; }
+    if (DotI8(a.data(), b.data(), 1000) != want || DotI8(a.data(), b.data(), 7) != [&] { std::int32_t w = 0; for (int i = 0; i < 7; ++i) { w += a[i] * b[i]; } return w; }()) { ++bad; }
+    CHECK(bad == 0);
+    std::printf("convert (%s): all f16 codes, %zu floats to f16 / bf16, int8 dots: %d wrong\n", ConvertKernelNames(), probe.size(), bad);
+}
+
 static void TestSgemm() { // the CPU SGEMM kernel this machine picked, against a double-precision reference (odd sizes: edges)
     std::uint32_t seed = 5;
     auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(int(seed >> 24) - 128) / 64.0f; };
@@ -2058,6 +2102,7 @@ static void TestSgemm() { // the CPU SGEMM kernel this machine picked, against a
 
 int main() {
     TestSgemm();
+    TestConvert();
     TestGazeTracker();
     TestGazeTest();
     TestAimStabilizer();
