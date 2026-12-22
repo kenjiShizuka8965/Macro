@@ -3178,6 +3178,14 @@ void TestNetReplication() {
 
 int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "css-perf") { TestCssStylePerf(); return g_failures == 0 ? 0 : 1; } // (profiling)
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only).starts_with("unsupported:")) { // (lists what a page uses that the engine ignores)
+        std::ifstream f(std::string(only + 12), std::ios::binary);
+        macro::ui::Document d;
+        (void)macro::ui::LoadHtml(d, std::string(std::istreambuf_iterator<char>(f), {}));
+        d.Layout({800, 600});
+        for (const std::string& u : macro::ui::TakeUnsupportedCss()) { std::printf("unsupported: %s\n", u.c_str()); }
+        return 0;
+    }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "reftests") { TestUiReftests(); return g_failures == 0 ? 0 : 1; }
     g_failures += RunInterfaceTests();
     TestNetReplication();

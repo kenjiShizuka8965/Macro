@@ -228,7 +228,10 @@ struct Style {
     Length originX = Length::Percent(50), originY = Length::Percent(50);
     // ---- grid (display: grid)
     std::vector<Track> gridColumns, gridRows; ///< grid-template-columns / -rows (repeat(n, ...) expanded)
-    std::vector<Track> gridAutoColumns, gridAutoRows; ///< grid-auto-columns / -rows: the implicit tracks' sizes (repeated)
+    std::vector<Track> gridAutoColumns, gridAutoRows;
+    std::vector<std::string> gridAreas;  ///< grid-template-areas: one string per row (cells separated by spaces)
+    std::string gridArea;                ///< grid-area: <name> (placed by the container's grid-template-areas)
+    bool gridColumnFlow = false, gridDense = false; ///< grid-auto-flow: column / dense ///< grid-auto-columns / -rows: the implicit tracks' sizes (repeated)
     int gridColumnStart = 0, gridColumnSpan = 1, gridRowStart = 0, gridRowSpan = 1; ///< start 0 = auto-placed; < 0 counts from the end line
     Align justifyItems = Align::Stretch, justifySelf = Align::Auto;
     // ---- transitions / animations (of PaintProps)
@@ -410,6 +413,14 @@ public:
     /// Cascade: defaults per tag, then matching rules by specificity, then inline styles; inherited properties
     /// (color, font-size, text-align) flow down. Run after changing classes, state or rules (Layout does it).
     void ComputeStyles();
+    /// @media prefers-color-scheme ("light" by default) and prefers-reduced-motion.
+    void SetColorScheme(bool dark) noexcept { m_darkScheme = dark, m_styleInputsValid = false; }
+    void SetReducedMotion(bool reduce) noexcept { m_reducedMotion = reduce, m_styleInputsValid = false; }
+    /// Whether a media query list ("screen and (min-width: 600px), print") matches the current viewport and settings.
+    bool MediaMatches(std::string_view query) const;
+    /// @font-face rules seen: family -> its src urls (the font resolver can load them).
+    struct FontFace { std::string family, src; int weight = 400; bool italic = false; };
+    const std::vector<FontFace>& FontFaces() const noexcept { return m_fontFaces; }
     /// ComputeStyles skips the cascade while nothing it reads changed (rules, viewport, ids / classes / attributes /
     /// style attributes / states / tree shape): call this after changing something else it depends on.
     void InvalidateStyles() noexcept { m_styleInputsValid = false; }
@@ -483,7 +494,7 @@ private:
         std::vector<Decl> declarations;
         int specificity = 0;
         int order = 0;
-        float minWidth = -1, maxWidth = -1, minHeight = -1, maxHeight = -1; ///< @media (min-width: ...) etc., px of the viewport
+        std::vector<std::string> media; ///< @media query lists around the rule (all must match; lower-cased text)
         int layer = 1 << 30; ///< @layer: its place in the layer order (unlayered rules: above every layer)
     };
     std::vector<std::string> m_layers; ///< @layer names in the order first seen (the cascade's layer order)
@@ -544,6 +555,9 @@ private:
     std::shared_ptr<const RuleIndex> m_ruleIndex; ///< built on the first restyle after AddStyleSheet
     std::vector<std::array<std::uint64_t, 2>> m_bloom; ///< per node: the ids / classes / tags of its ancestors (a 128-bit Bloom filter)
     std::vector<std::pair<std::string, std::vector<Decl>>> m_inlineCache; ///< per node: the style attribute, parsed
+    bool m_darkScheme = false, m_reducedMotion = false;
+    std::vector<FontFace> m_fontFaces;
+    std::vector<std::pair<std::string, std::string>> m_propertyInitial; ///< @property --name initial-value
     std::uint64_t m_rulesVersion = 0, m_styleInputs = 0; ///< restyle skipped while StyleInputs() is unchanged
     bool m_styleInputsValid = false;
     std::uint64_t StyleInputs() const;

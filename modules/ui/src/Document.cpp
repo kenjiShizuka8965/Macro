@@ -935,6 +935,12 @@ const CssProperty kProperties[] = {
     P("grid-template-columns", false, d.gridColumns = s.gridColumns),
     P("grid-template-rows", false, d.gridRows = s.gridRows),
     P("grid-auto-rows", false, d.gridAutoRows = s.gridAutoRows),
+    P("grid-template-areas", false, d.gridAreas = s.gridAreas),
+    P("grid-area", false, d.gridArea = s.gridArea, d.gridRowStart = s.gridRowStart, d.gridRowSpan = s.gridRowSpan, d.gridColumnStart = s.gridColumnStart, d.gridColumnSpan = s.gridColumnSpan),
+    P("grid-auto-flow", false, d.gridColumnFlow = s.gridColumnFlow, d.gridDense = s.gridDense),
+    P("rotate", false, d.rotate = s.rotate),
+    P("scale", false, d.scale = s.scale),
+    P("translate", false, d.translate = s.translate),
     P("grid-auto-columns", false, d.gridAutoColumns = s.gridAutoColumns),
     P("height", false, d.height = s.height),
     P("inset", false, d.top = s.top, d.right = s.right, d.bottom = s.bottom, d.left = s.left),
@@ -1012,8 +1018,105 @@ const CssProperty* FindProperty(std::string_view name) {
 }
 const Style& InitialStyle() { static const Style s; return s; }
 
+/// Properties that change nothing a 2D screen renderer draws: print / fragmentation, 3D-only, and hints.
+bool NoVisualEffect(std::string_view p) {
+    static constexpr std::string_view kNames[] = {
+        "backface-visibility", "transform-style", "perspective", "perspective-origin", "contain", "will-change", "text-rendering",
+        "font-kerning", "orphans", "widows", "break-inside", "break-before", "break-after", "page-break-inside", "page-break-before",
+        "page-break-after", "hanging-punctuation", "overscroll-behavior", "overscroll-behavior-x", "overscroll-behavior-y", "touch-action",
+        "interpolate-size", "view-transition-name", "isolation", "color-scheme", "print-color-adjust", "-webkit-print-color-adjust",
+        "forced-color-adjust", "hyphens", "-webkit-hyphens", "mask-type", "-webkit-font-smoothing", "-moz-osx-font-smoothing",
+        "text-size-adjust", "-webkit-text-size-adjust", "-webkit-tap-highlight-color", "speak", "scroll-behavior", "content-visibility",
+        "container-name", "font-optical-sizing", "image-orientation"};
+    for (std::string_view n : kNames) { if (p == n) { return true; } }
+    return false;
+}
+
+void Apply(Style& st, std::string_view property, std::string_view value, CssEnv& env);
+
+/// Logical properties and shorthands that are other properties: rewritten (horizontal writing; inline-start = left,
+/// or right when direction: rtl). Returns true when handled.
+bool ApplyAlias(Style& st, std::string_view property, std::string_view value, CssEnv& env) {
+    const char* start = st.rtl ? "right" : "left";
+    const char* end = st.rtl ? "left" : "right";
+    struct Map { std::string_view from; const char* to; };
+    static const Map kSimple[] = {{"block-size", "height"}, {"inline-size", "width"}, {"min-block-size", "min-height"}, {"max-block-size", "max-height"},
+                                  {"min-inline-size", "min-width"}, {"max-inline-size", "max-width"}, {"margin-block-start", "margin-top"},
+                                  {"margin-block-end", "margin-bottom"}, {"padding-block-start", "padding-top"}, {"padding-block-end", "padding-bottom"},
+                                  {"inset-block-start", "top"}, {"inset-block-end", "bottom"}, {"border-block-start", "border-top"},
+                                  {"border-block-end", "border-bottom"}, {"-webkit-line-clamp", "line-clamp"}, {"word-wrap", "overflow-wrap"},
+                                  {"grid-row-gap", "row-gap"}, {"grid-column-gap", "column-gap"}, {"grid-gap", "gap"}};
+    for (const Map& m : kSimple) { if (property == m.from) { Apply(st, m.to, value, env); return true; } }
+    auto side = [&](std::string_view prefix, const char* which) { return std::string(prefix) + which; };
+    if (property == "margin-inline-start" || property == "padding-inline-start" || property == "border-inline-start") { Apply(st, side(property.substr(0, property.find('-') + 1), start), value, env); return true; }
+    if (property == "margin-inline-end" || property == "padding-inline-end" || property == "border-inline-end") { Apply(st, side(property.substr(0, property.find('-') + 1), end), value, env); return true; }
+    if (property == "inset-inline-start") { Apply(st, start, value, env); return true; }
+    if (property == "inset-inline-end") { Apply(st, end, value, env); return true; }
+    const auto parts = SplitSpaces(value);
+    auto two = [&](const std::string& a, const std::string& b, bool) { // "x [y]": a gets x, b gets y (or x)
+        if (parts.empty()) { return; }
+        Apply(st, a, parts[0], env);
+        Apply(st, b, parts.size() > 1 ? parts[1] : parts[0], env);
+    };
+    if (property == "margin-block" || property == "padding-block") { const std::string p(property.substr(0, property.find('-') + 1)); two(p + "top", p + "bottom", false); return true; }
+    if (property == "margin-inline" || property == "padding-inline") { const std::string p(property.substr(0, property.find('-') + 1)); two(p + start, p + end, false); return true; }
+    if (property == "inset-block") { two("top", "bottom", false); return true; }
+    if (property == "inset-inline") { two(start, end, false); return true; }
+    if (property == "border-block" || property == "border-inline") { // (the same border on both sides)
+        const bool block = property == "border-block";
+        Apply(st, block ? "border-top" : "border-left", value, env), Apply(st, block ? "border-bottom" : "border-right", value, env);
+        return true;
+    }
+    if (property == "place-content") { two("align-content", "justify-content", false); return true; }
+    if (property == "place-self") { two("align-self", "justify-self", false); return true; }
+    if (property == "flex-flow") {
+        for (std::string_view w : parts) { Apply(st, w.find("wrap") != std::string_view::npos ? "flex-wrap" : "flex-direction", w, env); }
+        return true;
+    }
+    if (property == "grid-area") { // row-start / column-start / row-end / column-end
+        std::vector<std::string> lines;
+        std::size_t at = 0;
+        const std::string v(value);
+        while (true) { const std::size_t slash = v.find('/', at); lines.emplace_back(Trim(std::string_view(v).substr(at, slash == std::string::npos ? std::string::npos : slash - at))); if (slash == std::string::npos) { break; } at = slash + 1; }
+        if (lines.size() == 1 && !lines[0].empty() && !std::isdigit(static_cast<unsigned char>(lines[0][0])) && lines[0] != "auto" && !lines[0].starts_with("span")) { st.gridArea = lines[0]; return true; }
+        Apply(st, "grid-row", lines[0] + (lines.size() > 2 ? " / " + lines[2] : ""), env);
+        if (lines.size() > 1) { Apply(st, "grid-column", lines[1] + (lines.size() > 3 ? " / " + lines[3] : ""), env); }
+        return true;
+    }
+    if (property == "rotate") { // individual transform properties (on top of transform)
+        float a = 0;
+        if (value == "none") { return true; }
+        const std::string_view angle = parts.empty() ? value : parts.back();
+        if (ParseAngle(angle, a)) { st.rotate += a; }
+        return true;
+    }
+    if (property == "scale") {
+        float a = 1, b = 1;
+        if (value == "none" || parts.empty()) { return true; }
+        auto num = [](std::string_view t, float& o) { if (t.ends_with("%")) { const bool ok = ParseNumber(t.substr(0, t.size() - 1), o); o /= 100; return ok; } return ParseNumber(t, o); };
+        if (num(parts[0], a)) { b = parts.size() > 1 && num(parts[1], b) ? b : a; st.scale.x *= a, st.scale.y *= b; }
+        return true;
+    }
+    if (property == "translate") {
+        float a = 0, b = 0;
+        if (value == "none" || parts.empty()) { return true; }
+        if (ParsePxEnv(parts[0], a, env)) { st.translate.x += a; if (parts.size() > 1 && ParsePxEnv(parts[1], b, env)) { st.translate.y += b; } }
+        return true;
+    }
+    return false;
+}
+
 void Apply(Style& st, std::string_view property, std::string_view value, CssEnv& env) {
     property = Trim(property), value = Trim(value);
+    if (NoVisualEffect(property)) { return; }
+    if (value != "inherit" && value != "initial" && value != "unset" && value != "revert" && value != "revert-layer" && value.find("var(") == std::string_view::npos &&
+        ApplyAlias(st, property, value, env)) { return; }
+    if (property == "all") { // every property but direction / unicode-bidi / custom ones
+        if (value == "inherit" || value == "initial" || value == "unset" || value == "revert" || value == "revert-layer") {
+            for (const CssProperty& p : kProperties) { if (p.name != "direction") { Apply(st, p.name, value, env); } }
+        }
+        return;
+    }
     // CSS-wide keywords: the value comes from the parent (inherit), the initial style (initial), either by the property's
     // inheritance (unset), or the user-agent rules (revert: the cascade without the author's declarations)
     if (value == "inherit" || value == "initial" || value == "unset" || value == "revert" || value == "revert-layer") {
@@ -1193,6 +1296,16 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
     else if (property == "grid-template-columns") { ParseTracks(value, st.gridColumns, env); }
     else if (property == "grid-template-rows") { ParseTracks(value, st.gridRows, env); }
     else if (property == "grid-auto-rows") { ParseTracks(value, st.gridAutoRows, env); }
+    else if (property == "grid-auto-flow") { st.gridColumnFlow = value.find("column") != std::string_view::npos, st.gridDense = value.find("dense") != std::string_view::npos; }
+    else if (property == "grid-template-areas") { // "a a" "b c": quoted rows
+        st.gridAreas.clear();
+        for (std::size_t at = 0; (at = value.find_first_of("\"'", at)) != std::string_view::npos;) {
+            const std::size_t close = value.find(value[at], at + 1);
+            if (close == std::string_view::npos) { break; }
+            st.gridAreas.emplace_back(value.substr(at + 1, close - at - 1));
+            at = close + 1;
+        }
+    }
     else if (property == "grid-auto-columns") { ParseTracks(value, st.gridAutoColumns, env); }
     else if (property == "grid-column") { ParseGridLine(value, st.gridColumnStart, st.gridColumnSpan); }
     else if (property == "grid-row") { ParseGridLine(value, st.gridRowStart, st.gridRowSpan); }
@@ -1718,6 +1831,150 @@ const std::vector<Document::Rule>& Document::UserAgentRules(bool standards) {
     return standards ? standardsRules : rules;
 }
 
+namespace {
+/// "16/9" or "1.5" -> ratio
+bool ParseRatio(std::string_view t, float& out) {
+    const std::size_t slash = t.find('/');
+    float a = 0, b = 1;
+    if (!ParseNumber(Trim(t.substr(0, slash)), a)) { return false; }
+    if (slash != std::string_view::npos && (!ParseNumber(Trim(t.substr(slash + 1)), b) || b == 0)) { return false; }
+    out = a / b;
+    return true;
+}
+} // namespace
+
+bool Document::MediaMatches(std::string_view query) const {
+    const Vec2 vp = m_viewport.x > 0 ? m_viewport : Vec2{1920, 1080};
+    // one media feature "(name: value)" / "(name)" / range "(width >= 600px)" / "(400px < width < 800px)"
+    auto feature = [&](std::string_view f) -> bool {
+        f = Trim(f);
+        auto value = [&](std::string_view name, float& out) -> bool { // the viewport's value for a range feature
+            if (name == "width" || name == "device-width") { out = vp.x; return true; }
+            if (name == "height" || name == "device-height") { out = vp.y; return true; }
+            if (name == "aspect-ratio" || name == "device-aspect-ratio") { out = vp.x / std::max(1.0f, vp.y); return true; }
+            if (name == "resolution") { out = 1; return true; }
+            if (name == "color") { out = 8; return true; }
+            if (name == "monochrome" || name == "grid") { out = 0; return true; }
+            return false;
+        };
+        auto number = [&](std::string_view name, std::string_view t, float& out) -> bool {
+            t = Trim(t);
+            if (name.find("aspect-ratio") != std::string_view::npos) { return ParseRatio(t, out); }
+            if (name == "resolution") { if (t.ends_with("dppx") || t.ends_with("x")) { return ParseNumber(t.substr(0, t.find_first_of("dx")), out); } if (t.ends_with("dpi")) { const bool ok = ParseNumber(t.substr(0, t.size() - 3), out); out /= 96; return ok; } return false; }
+            if (name == "color" || name == "monochrome" || name == "grid") { return ParseNumber(t, out); }
+            if (t.ends_with("em")) { const bool ok = ParseNumber(t.substr(0, t.size() - (t.ends_with("rem") ? 3 : 2)), out); out *= 16; return ok; }
+            return ParsePx(t, out);
+        };
+        if (const std::size_t op = f.find_first_of("<>="); op != std::string_view::npos && f.find(':') == std::string_view::npos) { // level 4 ranges
+            std::vector<std::string_view> parts; std::vector<std::string_view> ops;
+            std::size_t at = 0;
+            while (at < f.size()) {
+                const std::size_t o = f.find_first_of("<>=", at);
+                parts.push_back(Trim(f.substr(at, o == std::string_view::npos ? std::string_view::npos : o - at)));
+                if (o == std::string_view::npos) { break; }
+                std::size_t e = o + 1;
+                if (e < f.size() && f[e] == '=') { ++e; }
+                ops.push_back(f.substr(o, e - o));
+                at = e;
+            }
+            if (parts.size() < 2 || ops.size() != parts.size() - 1) { return false; }
+            for (std::size_t k = 0; k < ops.size(); ++k) {
+                float a, b, v;
+                const bool leftIsName = value(parts[k], v), rightIsName = value(parts[k + 1], v);
+                const std::string_view name = leftIsName ? parts[k] : parts[k + 1];
+                if (!value(name, v)) { NoteUnsupported("@media (" + std::string(f) + ")"); return false; }
+                if (leftIsName) { a = v; if (!number(name, parts[k + 1], b)) { return false; } }
+                else if (rightIsName) { b = v; if (!number(name, parts[k], a)) { return false; } }
+                else { return false; }
+                const std::string_view o = ops[k];
+                const bool ok = o == "<" ? a < b : o == "<=" ? a <= b : o == ">" ? a > b : o == ">=" ? a >= b : std::fabs(a - b) < 1e-3f;
+                if (!ok) { return false; }
+            }
+            return true;
+        }
+        const std::size_t colon = f.find(':');
+        const std::string_view name = Trim(f.substr(0, colon));
+        const std::string_view val = colon == std::string_view::npos ? std::string_view{} : Trim(f.substr(colon + 1));
+        if (name == "orientation") { return val == (vp.y >= vp.x ? "portrait" : "landscape"); }
+        if (name == "prefers-color-scheme") { return val.empty() || val == (m_darkScheme ? "dark" : "light"); }
+        if (name == "prefers-reduced-motion") { return val.empty() ? m_reducedMotion : val == (m_reducedMotion ? "reduce" : "no-preference"); }
+        if (name == "prefers-contrast" || name == "forced-colors" || name == "prefers-reduced-transparency" || name == "prefers-reduced-data" || name == "inverted-colors") {
+            return val == "no-preference" || val == "none";
+        }
+        if (name == "hover" || name == "any-hover") { return val.empty() || val == "hover"; }
+        if (name == "pointer" || name == "any-pointer") { return val.empty() || val == "fine"; }
+        if (name == "scripting") { return val == "enabled"; }
+        if (name == "update") { return val.empty() || val == "fast"; }
+        if (name == "display-mode") { return val == "browser" || val == "standalone"; }
+        if (name == "dynamic-range" || name == "video-dynamic-range") { return val == "standard"; }
+        if (name == "color-gamut") { return val == "srgb"; }
+        const bool isMin = name.starts_with("min-"), isMax = name.starts_with("max-");
+        const std::string_view base = isMin || isMax ? name.substr(4) : name;
+        float have = 0, want = 0;
+        if (!value(base, have)) { NoteUnsupported("@media (" + std::string(name) + ")"); return false; }
+        if (val.empty()) { return have != 0; }
+        if (!number(base, val, want)) { NoteUnsupported("@media (" + std::string(f) + ")"); return false; }
+        return isMin ? have >= want - 1e-3f : isMax ? have <= want + 1e-3f : std::fabs(have - want) < 1e-3f;
+    };
+    // a condition: features joined by "and" / "or", "not (...)", nested parentheses
+    std::function<bool(std::string_view)> condition = [&](std::string_view c) -> bool {
+        c = Trim(c);
+        if (c.starts_with("not ") || c.starts_with("not(")) { return !condition(c.substr(3)); }
+        // split at top-level " and " / " or "
+        int depth = 0;
+        for (std::size_t k = 0; k < c.size(); ++k) {
+            depth += c[k] == '(' ? 1 : c[k] == ')' ? -1 : 0;
+            if (depth == 0 && c.compare(k, 5, " and ") == 0) { return condition(c.substr(0, k)) && condition(c.substr(k + 5)); }
+            if (depth == 0 && c.compare(k, 4, " or ") == 0) { return condition(c.substr(0, k)) || condition(c.substr(k + 4)); }
+        }
+        if (c.size() >= 2 && c.front() == '(' && c.back() == ')') {
+            const std::string_view inner = c.substr(1, c.size() - 2);
+            const std::string_view t = Trim(inner);
+            if (t.starts_with("(") || t.starts_with("not ") || t.find(" and ") != std::string_view::npos || t.find(" or ") != std::string_view::npos) { return condition(inner); }
+            return feature(inner);
+        }
+        return false;
+    };
+    for (std::string_view one : SplitCommas(query)) { // a list: any query matches
+        one = Trim(one);
+        bool negate = false;
+        if (one.starts_with("only ")) { one = Trim(one.substr(5)); }
+        if (one.starts_with("not ")) { negate = true, one = Trim(one.substr(4)); }
+        bool ok = true;
+        if (!one.empty() && one.front() != '(') { // a media type, then "and" conditions
+            const std::size_t sp = one.find(' ');
+            const std::string_view type = one.substr(0, sp);
+            ok = type == "all" || type == "screen";
+            one = sp == std::string_view::npos ? std::string_view{} : Trim(one.substr(sp));
+            if (one.starts_with("and ")) { one = Trim(one.substr(4)); }
+        }
+        if (ok && !one.empty()) { ok = condition(one); }
+        if (ok != negate) { return true; }
+    }
+    return false;
+}
+
+/// @supports: (property: value) is supported when the property is known; not / and / or; selector(...) is.
+bool SupportsCondition(std::string_view c) {
+    c = Trim(c);
+    if (c.starts_with("not ") || c.starts_with("not(")) { return !SupportsCondition(c.substr(3)); }
+    int depth = 0;
+    for (std::size_t k = 0; k < c.size(); ++k) {
+        depth += c[k] == '(' ? 1 : c[k] == ')' ? -1 : 0;
+        if (depth == 0 && c.compare(k, 5, " and ") == 0) { return SupportsCondition(c.substr(0, k)) && SupportsCondition(c.substr(k + 5)); }
+        if (depth == 0 && c.compare(k, 4, " or ") == 0) { return SupportsCondition(c.substr(0, k)) || SupportsCondition(c.substr(k + 4)); }
+    }
+    if (c.starts_with("selector(")) { return true; }
+    if (c.size() >= 2 && c.front() == '(' && c.back() == ')') {
+        const std::string_view inner = Trim(c.substr(1, c.size() - 2));
+        const std::size_t colon = inner.find(':');
+        if (colon == std::string_view::npos || inner.front() == '(' || inner.starts_with("not")) { return SupportsCondition(inner); }
+        const std::string_view prop = Trim(inner.substr(0, colon));
+        return prop.starts_with("--") || FindProperty(prop) != nullptr;
+    }
+    return false;
+}
+
 void Document::AddStyleSheet(std::string_view cssText) {
     // CSS Syntax 3 (CssSyntax.hpp): rules, blocks, strings, comments and error recovery as in a browser. Selectors and
     // values are kept as canonical text for the matching and value code below.
@@ -1748,7 +2005,7 @@ void Document::AddStyleSheet(std::string_view cssText) {
                 add(css::ParseRuleList(r.block), inLayer, name);
                 continue;
             }
-            if (!r.hasBlock) { if (r.at) { NoteUnsupported("@" + lower(r.name)); } continue; }
+            if (!r.hasBlock) { if (r.at && lower(r.name) != "charset" && lower(r.name) != "namespace") { NoteUnsupported("@" + lower(r.name)); } continue; }
             if (r.at) {
                 const std::string name = lower(r.name);
                 if (name == "keyframes" || name == "-webkit-keyframes") {
@@ -1768,25 +2025,28 @@ void Document::AddStyleSheet(std::string_view cssText) {
                     const std::string kfName = css::Serialize(r.prelude);
                     std::erase_if(m_keyframes, [&](const auto& kf) { return kf.first == kfName; });
                     m_keyframes.push_back({kfName, std::move(frames)});
-                } else if (name == "media") { // screen / all + (min|max)-(width|height): px; other media types never apply
-                    const std::string headText = lower(css::Serialize(r.prelude));
-                    const std::string_view head = headText;
-                    Rule limits = media;
-                    bool applies = head.find("print") == std::string_view::npos && head.find("speech") == std::string_view::npos;
-                    for (std::size_t at = head.find('('); applies && at != std::string_view::npos; at = head.find('(', at + 1)) {
-                        const std::size_t end = head.find(')', at);
-                        const std::string_view cond = head.substr(at + 1, end == std::string_view::npos ? std::string_view::npos : end - at - 1);
-                        const std::size_t colon = cond.find(':');
-                        float v = 0;
-                        if (colon == std::string_view::npos || !ParsePx(Trim(cond.substr(colon + 1)), v)) { NoteUnsupported("@media (" + std::string(cond) + ")"); applies = false; break; }
-                        const std::string_view feature = Trim(cond.substr(0, colon));
-                        if (feature == "min-width") { limits.minWidth = std::max(limits.minWidth, v); }
-                        else if (feature == "max-width") { limits.maxWidth = limits.maxWidth < 0 ? v : std::min(limits.maxWidth, v); }
-                        else if (feature == "min-height") { limits.minHeight = std::max(limits.minHeight, v); }
-                        else if (feature == "max-height") { limits.maxHeight = limits.maxHeight < 0 ? v : std::min(limits.maxHeight, v); }
-                        else { NoteUnsupported("@media (" + std::string(feature) + ")"); applies = false; }
+                } else if (name == "media") { // evaluated at restyle time (the viewport changes): kept on the rules
+                    Rule inner = media;
+                    inner.media.push_back(lower(css::Serialize(r.prelude)));
+                    (void)MediaMatches(inner.media.back()); // (reports unknown features once)
+                    add(css::ParseRuleList(r.block), inner, layer);
+                } else if (name == "supports") {
+                    if (SupportsCondition(lower(css::Serialize(r.prelude)))) { add(css::ParseRuleList(r.block), media, layer); }
+                } else if (name == "page") { // (print only)
+                } else if (name == "font-face") {
+                    FontFace face;
+                    for (const Decl& dc : toDecls(r.block)) {
+                        std::string v = dc.value;
+                        if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front()) { v = v.substr(1, v.size() - 2); }
+                        if (dc.name == "font-family") { face.family = v; }
+                        else if (dc.name == "src") { face.src = v; }
+                        else if (dc.name == "font-weight") { face.weight = v == "bold" ? 700 : std::max(1, std::atoi(v.c_str())); }
+                        else if (dc.name == "font-style") { face.italic = v == "italic" || v == "oblique"; }
                     }
-                    if (applies) { add(css::ParseRuleList(r.block), limits, layer); }
+                    if (!face.family.empty()) { m_fontFaces.push_back(std::move(face)); }
+                } else if (name == "property") {
+                    const std::string prop(Trim(css::Serialize(r.prelude)));
+                    for (const Decl& dc : toDecls(r.block)) { if (dc.name == "initial-value") { m_propertyInitial.push_back({prop, dc.value}); } }
                 } else {
                     NoteUnsupported("@" + name);
                 }
@@ -2415,6 +2675,10 @@ void Document::ComputeStyles() {
     m_bloom.assign(m_nodes.size(), {});
     m_inlineCache.resize(m_nodes.size());
     std::vector<std::uint32_t> candidates;
+    std::vector<char> mediaOk(m_rules.size(), 1); // @media: evaluated once per restyle
+    for (std::size_t k = 0; k < m_rules.size(); ++k) {
+        for (const std::string& q : m_rules[k].media) { if (!MediaMatches(q)) { mediaOk[k] = 0; break; } }
+    }
     std::vector<NodeId> textStyleOf(m_nodes.size(), kNoNode); // per parent: a #text child styled already (text only inherits: siblings share it)
     // Tree order guarantees parents before children (Add appends), so inheritance is one pass.
     for (std::size_t i = 0; i < m_nodes.size(); ++i) {
@@ -2438,6 +2702,10 @@ void Document::ComputeStyles() {
             st.decoration |= parentStyle->decoration; // decorations propagate to descendants' text (not inheritance)
             if (parentStyle->decorationColor.a > 0) { st.decorationColor = parentStyle->decorationColor; }
             st.custom = parentStyle->custom;      // custom properties inherit (a node that declares one gets its own map in Apply)
+        } else if (!m_propertyInitial.empty()) { // @property initial values: the root's custom properties
+            auto seeded = std::make_shared<std::map<std::string, std::string, std::less<>>>();
+            for (const auto& [name, value] : m_propertyInitial) { (*seeded)[name] = value; }
+            st.custom = std::move(seeded);
         }
         CssEnv env{st.fontSize, m_rootFontSize, m_viewport.x > 0 ? m_viewport : Vec2{1920, 1080}, parentStyle, nullptr};
         std::vector<const Rule*> uaMatched;
@@ -2468,8 +2736,7 @@ void Document::ComputeStyles() {
             for (std::uint32_t k : candidates) {
                 const Rule& r = m_rules[k];
                 if (m_ruleIndex->revert[k] && Matches(NodeId(i), r.selector)) { revert = true; }
-                if ((r.minWidth >= 0 && m_viewport.x < r.minWidth) || (r.maxWidth >= 0 && m_viewport.x > r.maxWidth) ||
-                    (r.minHeight >= 0 && m_viewport.y < r.minHeight) || (r.maxHeight >= 0 && m_viewport.y > r.maxHeight)) { continue; } // @media
+                if (!mediaOk[k]) { continue; } // @media
                 if (Matches(NodeId(i), r.selector)) { matched.push_back(&r); }
             }
             auto& cached = m_inlineCache[i]; // (the style attribute: parsed again only when it changes)
@@ -2636,32 +2903,58 @@ std::vector<std::string> Document::WrapText(const Style& st, std::string_view te
 Document::GridSolution Document::SolveGrid(NodeId id, const std::vector<NodeId>& kids, float width, float height, const TextMeasure& measure) {
     const Style& st = m_nodes[id].style;
     GridSolution out;
-    int nCols = std::max<int>(1, int(st.gridColumns.size()));
+    // grid-template-areas: each named area is the bounding box of its cells
+    const int areaRows = int(st.gridAreas.size());
+    int areaCols = 0;
+    std::vector<std::vector<std::string_view>> areaCells;
+    for (const std::string& row : st.gridAreas) { areaCells.push_back(SplitSpaces(row)); areaCols = std::max(areaCols, int(areaCells.back().size())); }
+    auto areaOf = [&](const std::string& name, int& col, int& colSpan, int& row, int& rowSpan) {
+        int c0 = 1 << 20, c1 = -1, r0 = 1 << 20, r1 = -1;
+        for (int r = 0; r < areaRows; ++r) {
+            for (int c = 0; c < int(areaCells[std::size_t(r)].size()); ++c) {
+                if (areaCells[std::size_t(r)][std::size_t(c)] == name) { c0 = std::min(c0, c), c1 = std::max(c1, c), r0 = std::min(r0, r), r1 = std::max(r1, r); }
+            }
+        }
+        if (c1 < 0) { return false; }
+        col = c0, colSpan = c1 - c0 + 1, row = r0, rowSpan = r1 - r0 + 1;
+        return true;
+    };
+    int nCols = std::max({1, int(st.gridColumns.size()), areaCols});
     for (NodeId k : kids) { // explicit positions beyond the template add (auto) columns
         const Style& cs = m_nodes[k].style;
         if (cs.gridColumnStart > 0 && cs.gridColumnSpan > 0) { nCols = std::max(nCols, std::min(cs.gridColumnStart - 1 + cs.gridColumnSpan, 64)); }
     }
-    // placement: items with both lines first, then the rest row by row (CSS "sparse" auto-placement)
+    // grid-auto-flow: column fills the explicit rows column by column: placed on the transposed grid ("lanes" across)
+    const bool columnFlow = st.gridColumnFlow;
+    const int nRowsFixed = std::max({1, int(st.gridRows.size()), areaRows});
+    const int nLanes = columnFlow ? nRowsFixed : nCols;
+    // placement: items with both lines first, then the rest line by line (CSS "sparse" auto-placement; dense restarts)
     std::vector<std::vector<char>> used;
     auto taken = [&](int r, int c) { return r < int(used.size()) && used[std::size_t(r)][std::size_t(c)]; };
     auto fits = [&](int r, int c, int rs, int cs) {
-        if (c < 0 || c + cs > nCols) { return false; }
+        if (c < 0 || c + cs > nLanes) { return false; }
         for (int y = r; y < r + rs; ++y) { for (int x = c; x < c + cs; ++x) { if (taken(y, x)) { return false; } } }
         return true;
     };
     auto mark = [&](const GridSolution::Place& p) {
-        while (int(used.size()) < p.row + p.rowSpan) { used.emplace_back(std::size_t(nCols), char(0)); }
-        for (int y = p.row; y < p.row + p.rowSpan; ++y) { for (int x = p.col; x < p.col + p.colSpan; ++x) { used[std::size_t(y)][std::size_t(x)] = 1; } }
+        while (int(used.size()) < p.row + p.rowSpan) { used.emplace_back(std::size_t(nLanes), char(0)); }
+        for (int y = p.row; y < p.row + p.rowSpan; ++y) { for (int x = p.col; x < std::min(nLanes, p.col + p.colSpan); ++x) { used[std::size_t(y)][std::size_t(x)] = 1; } }
     };
     out.places.resize(kids.size());
     std::vector<bool> placed(kids.size(), false);
-    auto spans = [&](const Style& cs, int& col, int& colSpan, int& row, int& rowSpan) {
-        col = cs.gridColumnStart > 0 ? cs.gridColumnStart - 1 : cs.gridColumnStart < 0 ? std::max(0, nCols + cs.gridColumnStart) : -1;
-        colSpan = cs.gridColumnSpan > 0 ? cs.gridColumnSpan : std::max(1, nCols + 2 + cs.gridColumnSpan - (col + 1)); // "a / -1": to the last line
-        colSpan = std::clamp(colSpan, 1, nCols);
-        if (col >= 0) { col = std::min(col, nCols - colSpan); }
-        row = cs.gridRowStart > 0 ? cs.gridRowStart - 1 : -1;
-        rowSpan = std::clamp(cs.gridRowSpan > 0 ? cs.gridRowSpan : 1, 1, 64);
+    auto spans = [&](const Style& cs, int& col, int& colSpan, int& row, int& rowSpan) { // (in lanes / lines)
+        int c, cSpan, r, rSpan;
+        if (!cs.gridArea.empty() && areaOf(cs.gridArea, c, cSpan, r, rSpan)) {}
+        else {
+            c = cs.gridColumnStart > 0 ? cs.gridColumnStart - 1 : cs.gridColumnStart < 0 ? std::max(0, nCols + cs.gridColumnStart) : -1;
+            cSpan = cs.gridColumnSpan > 0 ? cs.gridColumnSpan : std::max(1, nCols + 2 + cs.gridColumnSpan - (c + 1)); // "a / -1": to the last line
+            cSpan = std::clamp(cSpan, 1, nCols);
+            if (c >= 0) { c = std::min(c, nCols - cSpan); }
+            r = cs.gridRowStart > 0 ? cs.gridRowStart - 1 : -1;
+            rSpan = std::clamp(cs.gridRowSpan > 0 ? cs.gridRowSpan : 1, 1, 64);
+        }
+        if (columnFlow) { col = r, colSpan = std::min(rSpan, nLanes), row = c, rowSpan = cSpan; }
+        else { col = c, colSpan = cSpan, row = r, rowSpan = rSpan; }
     };
     for (std::size_t i = 0; i < kids.size(); ++i) {
         int col, colSpan, row, rowSpan;
@@ -2677,18 +2970,24 @@ Document::GridSolution Document::SolveGrid(NodeId id, const std::vector<NodeId>&
         if (col >= 0) { p.col = col; for (p.row = 0; !fits(p.row, col, rowSpan, colSpan); ++p.row) {} }
         else if (row >= 0) {
             p.row = row;
-            for (p.col = 0; p.col + colSpan <= nCols && !fits(row, p.col, rowSpan, colSpan); ++p.col) {}
-            if (p.col + colSpan > nCols) { p.col = 0; } // (no room: overlap)
+            for (p.col = 0; p.col + colSpan <= nLanes && !fits(row, p.col, rowSpan, colSpan); ++p.col) {}
+            if (p.col + colSpan > nLanes) { p.col = 0; } // (no room: overlap)
         } else {
+            if (st.gridDense) { curRow = 0, curCol = 0; } // dense: the first hole that fits
             while (!fits(curRow, curCol, rowSpan, colSpan)) {
-                if (++curCol + colSpan > nCols) { curCol = 0, ++curRow; }
+                if (++curCol + colSpan > nLanes) { curCol = 0, ++curRow; }
             }
             p.row = curRow, p.col = curCol;
             curCol += colSpan;
         }
         out.places[i] = p, mark(p);
     }
-    const int nRows = std::max<int>(int(used.size()), int(st.gridRows.size()));
+    int nRows = std::max<int>(int(used.size()), std::max(int(st.gridRows.size()), areaRows));
+    if (columnFlow) { // back from lanes / lines to columns / rows
+        nCols = std::max({1, int(st.gridColumns.size()), int(used.size()), areaCols});
+        for (GridSolution::Place& p : out.places) { std::swap(p.col, p.row), std::swap(p.colSpan, p.rowSpan); }
+        nRows = nRowsFixed;
+    }
     // track sizes: px, % of the box, auto = the largest single-span item, fr = shares of what is left
     auto sizeTracks = [&](const std::vector<Track>& explicitTracks, const std::vector<Track>& implicitTracks, int n, float avail, float gap, auto&& content) {
         std::vector<Track> tracks = explicitTracks; // implicit tracks: grid-auto-rows / -columns, repeated
