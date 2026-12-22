@@ -33,6 +33,47 @@ std::string V(std::uint32_t id) { return "v" + std::to_string(id); }
 struct SharedState { std::uint32_t words = 0, pending = 0; const KernelGraph* graph = nullptr; } g_shared;
 constexpr const char* kBarrier = "    threadgroup_barrier(mem_flags::mem_threadgroup);\n";
 
+/// MatMulTile on simdgroup matrices (Apple GPUs: two 32-wide simdgroups per group of 64): a tile chain carried by a loop
+/// is four simdgroup_float8x8 (a 2x2 of 8x8) owned by simdgroup owner % 2, kept in registers across iterations; A and B
+/// are read straight from workgroup memory as floats. float4 <-> matrix conversions go through `mst` (256 floats).
+struct TileState {
+    bool on = false;
+    bool stageRead = false; ///< mst was read since the last barrier
+    TileCarries t;
+    std::vector<bool> live, needFloat;
+} g_tile;
+bool TileMatrix(std::uint32_t i) { return g_tile.on && i != kNone && i < g_tile.t.matrix.size() && g_tile.t.matrix[i]; }
+std::string Owner(std::uint32_t i) { return std::to_string(g_tile.t.owner[i] % 2u); }
+std::string StageBarrier() {
+    if (!g_tile.stageRead) { return ""; }
+    g_tile.stageRead = false;
+    return kBarrier;
+}
+/// The group's float4s (thread l: row l / 4, columns 4 (l % 4) ..) into matrix array `var` of the owner simdgroup.
+std::string ToMatrixText(const std::vector<Node>& nodes, std::uint32_t value, const std::string& var, std::uint32_t owner) {
+    const Node& v = nodes[value];
+    if (v.op == Op::Const && v.value == std::array<float, 4>{0, 0, 0, 0}) {
+        return "    for (uint q = 0u; q < 4u; q++) { " + var + "[q] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f); }\n";
+    }
+    std::string s = StageBarrier();
+    s += "    { const uint ml = gid.x & 63u, at = (ml >> 2u) * 16u + (ml & 3u) * 4u; mst[at] = " + V(value) + ".x; mst[at + 1u] = " + V(value) + ".y; mst[at + 2u] = " +
+         V(value) + ".z; mst[at + 3u] = " + V(value) + ".w; }\n";
+    s += kBarrier;
+    s += "    if (sg == " + std::to_string(owner % 2u) + "u) { for (uint q = 0u; q < 4u; q++) { simdgroup_load(" + var + "[q], &mst[(q >> 1u) * 128u + (q & 1u) * 8u], 16); } }\n";
+    g_tile.stageRead = true;
+    return s;
+}
+/// The owner's matrix array back to this thread's float4: statements into s, the expression returned.
+std::string FromMatrixText(const std::string& var, std::uint32_t owner, std::uint32_t id, std::string& s) {
+    s += StageBarrier();
+    s += "    if (sg == " + std::to_string(owner % 2u) + "u) { for (uint q = 0u; q < 4u; q++) { simdgroup_store(" + var + "[q], &mst[(q >> 1u) * 128u + (q & 1u) * 8u], 16); } }\n";
+    s += kBarrier;
+    const std::string f = "fm" + std::to_string(id);
+    s += "    const uint " + f + "a = ((gid.x & 63u) >> 2u) * 16u + (gid.x & 3u) * 4u;\n";
+    g_tile.stageRead = true;
+    return "float4(mst[" + f + "a], mst[" + f + "a + 1u], mst[" + f + "a + 2u], mst[" + f + "a + 3u])";
+}
+
 /// The text around a loop body (KernelContext::Loop): "acc<S>" carries the value, "i<S>" counts.
 std::string LoopText(const std::vector<Node>& nodes, const LoopInfo& loops, const EmitStep& step) {
     const std::string id = std::to_string(step.id);
@@ -46,13 +87,23 @@ std::string LoopText(const std::vector<Node>& nodes, const LoopInfo& loops, cons
         // branch of every iteration otherwise cost close to the body - the M1 reached 31% of peak on op_bench alu.fma).
         const bool unroll = end.d == kNone && !barriers && nodes[step.id].dx >= 8;
         std::string carries; // (KernelContext::Loop with several accs: the others, set in the first iteration)
-        for (std::uint32_t c = step.id + 1; c < nodes.size(); ++c) { if (nodes[c].op == Op::LoopCarry && nodes[c].a == step.id) { carries += "    float4 carry" + std::to_string(c) + " = float4(0.0f);\n"; } }
+        for (std::uint32_t c = step.id + 1; c < nodes.size(); ++c) {
+            if (nodes[c].op != Op::LoopCarry || nodes[c].a != step.id) { continue; }
+            if (TileMatrix(c)) { // a matrix tile chain: four 8x8 simdgroup matrices, set before the loop
+                carries += "    simdgroup_float8x8 mc" + std::to_string(c) + "[4];\n";
+                if (g_tile.live[c]) { carries += ToMatrixText(nodes, nodes[c].b, "mc" + std::to_string(c), g_tile.t.owner[c]); }
+                continue;
+            }
+            carries += "    float4 carry" + std::to_string(c) + " = float4(0.0f);\n";
+        }
+        carries += StageBarrier(); // (once here, rather than at the end of every iteration)
         return before + carries + "    float4 acc" + id + " = " + V(nodes[step.id].a) + ";\n" + (unroll ? "    #pragma clang loop unroll_count(4)\n" : "") + "    for (int i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n" +
                (barriers ? kBarrier : "");
     }
     const std::string keep = end.d == kNone ? std::string() : "    if (!(" + V(end.d) + ".x > 0" + std::string(".0f") + ")) { break; }\n"; // LoopWhile
-    const std::string sync = barriers && g_shared.pending ? kBarrier : "";
+    std::string sync = barriers && g_shared.pending ? kBarrier : "";
     if (barriers) { g_shared.pending = 0; }
+    sync += StageBarrier(); // (the next iteration may write mst)
     return sync + "    acc" + id + " = " + V(end.b) + ";\n" + keep + "    }\n";
 }
 
@@ -139,6 +190,28 @@ std::string MatMulOp(const Node& n, std::string& s) {
          "        simdgroup_store(acc, (threadgroup float*)&sh[" + C + "u + tr * 16u + tc], 16);\n"
          "      } }\n";
     return "float4(0.0f)";
+}
+
+/// KernelContext::MatMulTile held as simdgroup matrices: the owner simdgroup multiplies its 2x2 of 8x8 blocks.
+std::string TileSimdgroup(const std::vector<Node>& nodes, const Node& n, std::uint32_t id, std::string& s) {
+    if (g_shared.pending & 2u) { s += kBarrier, g_shared.pending = 0; }
+    g_shared.pending |= 1u;
+    const std::string mt = "mt" + std::to_string(id), A = std::to_string(std::bit_cast<std::uint32_t>(n.value[0])),
+                      B = std::to_string(std::bit_cast<std::uint32_t>(n.value[1])), K = std::to_string(n.dx);
+    s += "    simdgroup_float8x8 " + mt + "[4];\n";
+    const bool chained = TileMatrix(n.a);
+    if (!chained) { s += ToMatrixText(nodes, n.a, mt, g_tile.t.owner[id]); }
+    const std::string src = chained ? "mc" + std::to_string(n.a) : mt;
+    s += "    if (sg == " + Owner(id) + "u) { for (uint q = 0u; q < 4u; q++) {\n"
+         "        const uint tr = (q >> 1u) * 8u, tc = (q & 1u) * 8u; simdgroup_float8x8 acc = " + src + "[q];\n"
+         "        for (uint kk = 0u; kk < " + K + "u; kk += 8u) {\n"
+         "            simdgroup_float8x8 ma, mb;\n"
+         "            simdgroup_load(ma, (threadgroup float*)&sh[" + A + "u + tr * " + K + "u + kk], " + K + ");\n"
+         "            simdgroup_load(mb, (threadgroup float*)&sh[" + B + "u + kk * 16u + tc], 16);\n"
+         "            simdgroup_multiply_accumulate(acc, ma, mb, acc);\n"
+         "        }\n"
+         "        " + mt + "[q] = acc; } }\n";
+    return g_tile.needFloat[id] ? FromMatrixText(mt, g_tile.t.owner[id], id, s) : "float4(0.0f)";
 }
 
 /// KernelContext::MatMulTile, portable: thread l adds row l / 4 of A times columns 4 (l % 4) .. + 3 of B to its float4.
@@ -243,6 +316,7 @@ std::string MemoryOp(const Node& n, std::uint32_t id, std::size_t images, std::s
 std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Format output, bool fragment, std::uint32_t varyings,
                  const KernelGraph* vertexProgram = nullptr, bool mesh = false, std::size_t storage = 0, bool compute = false, std::uint32_t native = 0) {
     auto isNative = [&](std::uint32_t i) { return i < 32 && ((native >> i) & 1u) != 0; };
+    g_tile = {}; // (set below for kernels with MatMulTile chains; LoopText reads it)
     const auto& nodes = graph.Nodes();
     std::vector<bool> live(nodes.size(), false);
     live[graph.root] = true;
@@ -273,6 +347,24 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
         s += "    const uint outOff = P(0u); const uint outW = P(1u); const uint outH = P(2u);\n";
         s += "    if (gid.x >= outW || gid.y >= outH) { return; }\n";
         if (g_shared.words > 0) { s += "    threadgroup uint sh[" + std::to_string(g_shared.words + 1) + "];\n"; }
+        if (g_shared.words > 0) { // MatMulTile chains held as simdgroup matrices
+            g_tile.t = AnalyseTileCarries(graph, 8, false);
+            for (std::uint32_t i = 0; i < nodes.size(); ++i) { g_tile.on = g_tile.on || (g_tile.t.matrix[i] && live[i]); }
+            if (g_tile.on) {
+                g_tile.live = live;
+                g_tile.needFloat.assign(nodes.size(), false);
+                for (std::uint32_t u = 0; u < nodes.size(); ++u) {
+                    if (!live[u]) { continue; }
+                    const Node& un = nodes[u];
+                    for (std::uint32_t o : {un.a, un.b, un.c, un.d, un.base}) {
+                        if (o == kNone || !g_tile.t.matrix[o] || nodes[o].op != Op::MatMulTile) { continue; }
+                        const bool chain = (un.op == Op::MatMulTile && g_tile.t.matrix[u] && un.a == o) || (un.op == Op::LoopCarryNext && un.b == o && g_tile.t.matrix[un.a]);
+                        if (!chain) { g_tile.needFloat[o] = true; }
+                    }
+                }
+                s += "    threadgroup float mst[256];\n    const uint sg = (gid.x & 63u) >> 5u;\n";
+            }
+        }
         s += "    const int px = int(gid.x); const int py = int(gid.y);\n";
     } else {
         // Vertex stage: vertex `i` at P(0) + i * P(3) words: x, y, then the varyings. Metal's clip y points up:
@@ -397,13 +489,22 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "float4(float(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
-            case Op::LoopCarry: e = "(i" + std::to_string(n.a) + " == 0 ? " + V(n.b) + " : carry" + std::to_string(i) + ")"; break;
-            case Op::LoopCarryNext: s += "    carry" + std::to_string(n.a) + " = " + V(n.b) + ";\n"; e = "float4(0.0f)"; break;
-            case Op::LoopCarryResult: e = "carry" + std::to_string(n.a); break;
+            case Op::LoopCarry:
+                e = TileMatrix(i) ? "float4(0.0f)" : "(i" + std::to_string(n.a) + " == 0 ? " + V(n.b) + " : carry" + std::to_string(i) + ")";
+                break;
+            case Op::LoopCarryNext:
+                if (TileMatrix(n.a)) {
+                    s += "    if (sg == " + Owner(n.a) + "u) { for (uint q = 0u; q < 4u; q++) { mc" + std::to_string(n.a) + "[q] = mt" + std::to_string(n.b) + "[q]; } }\n";
+                } else {
+                    s += "    carry" + std::to_string(n.a) + " = " + V(n.b) + ";\n";
+                }
+                e = "float4(0.0f)";
+                break;
+            case Op::LoopCarryResult: e = TileMatrix(n.a) ? FromMatrixText("mc" + std::to_string(n.a), g_tile.t.owner[n.a], i, s) : "carry" + std::to_string(n.a); break;
             case Op::Then: e = V(n.a); break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = MemoryOp(n, i, inputs.size() - storage, storage, s); break;
             case Op::MatMulAcc: e = MatMulOp(n, s); break;
-            case Op::MatMulTile: e = TileOp(n, i, s); break;
+            case Op::MatMulTile: e = TileMatrix(i) ? TileSimdgroup(nodes, n, i, s) : TileOp(n, i, s); break;
             case Op::RayQuery: e = RayQueryOp(n, i, s); break;
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("float4(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("float4(0.0f)"); break;

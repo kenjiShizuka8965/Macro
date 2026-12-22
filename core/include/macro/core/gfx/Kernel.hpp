@@ -280,6 +280,15 @@ struct EmitStep {
     enum Kind : std::uint8_t { Node, Open, Close } kind = Node;
     std::uint32_t id = 0; ///< the node, or the LoopStart for Open / Close
 };
+/// MatMulTile chains for backends with matrix units: `matrix[i]` = node i (a MatMulTile, or a LoopCarry whose next value
+/// is a MatMulTile of the same chain and which only MatMulTiles read) can be held as a matrix owned by one subgroup,
+/// `owner[i]` (tile chains numbered 0, 1, 2 ...; the subgroup is owner % subgroups). `eligibleK`: K must be a multiple;
+/// `halfOnly`: only tiles that allow fp16 inputs.
+struct TileCarries {
+    std::vector<bool> matrix;
+    std::vector<std::uint32_t> owner;
+};
+TileCarries AnalyseTileCarries(const KernelGraph& graph, std::uint32_t eligibleK, bool halfOnly);
 std::vector<EmitStep> EmissionOrder(const KernelGraph& graph, const std::vector<bool>& live, const LoopInfo& loops);
 
 /// Handed to a kernel function while it is recorded.
@@ -332,11 +341,16 @@ public:
     template <typename F>
     std::vector<Expr> Loop(int count, const std::vector<Expr>& init, F&& body) {
         if (count <= 0 || init.empty()) { return init; }
-        const std::uint32_t start = BeginLoop(count, init[0]);
+        // (every acc is a LoopCarry - the LoopStart's own acc stays 0 - so each can be held as a matrix tile)
+        const std::uint32_t start = BeginLoop(count, Expr(0.0f));
         std::vector<Expr> acc{Expr(&m_graph, start)};
-        for (std::size_t k = 1; k < init.size(); ++k) { acc.push_back(LoopCarryOf(start, init[k])); }
-        const std::vector<Expr> next = body(Expr(&m_graph, LoopIndexOf(start)), static_cast<const std::vector<Expr>&>(acc));
-        return EndLoopCarries(start, acc, next);
+        for (const Expr& e : init) { acc.push_back(LoopCarryOf(start, e)); }
+        const std::vector<Expr> carries(acc.begin() + 1, acc.end());
+        std::vector<Expr> next = body(Expr(&m_graph, LoopIndexOf(start)), carries);
+        next.insert(next.begin(), acc[0]);
+        std::vector<Expr> out = EndLoopCarries(start, acc, next);
+        out.erase(out.begin());
+        return out;
     }
     template <typename F>
     Expr LoopWhile(int maxCount, Expr init, F&& body) {

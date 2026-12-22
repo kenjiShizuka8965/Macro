@@ -2583,6 +2583,39 @@ void TestRayQuerySpirv() {
     std::printf("ray query SPIR-V: %zu words\n", spv.words.size());
 }
 
+/// MatMulTile on matrix units: the SPIR-V the 7900 XTX gets (cooperative matrices carried through the loop), emitted
+/// here without such a GPU; MACRO_GFX_DUMP_SPIRV=dir writes it for spirv-val (--target-env vulkan1.3).
+void TestMatMulTileSpirv() {
+    KernelGraph g;
+    std::vector<std::array<float, 4>> uniforms;
+    KernelContext k(g, uniforms);
+    k.Shared(2048);
+    const Expr t = IAnd(k.ThreadId().x(), Bits(63u));
+    std::vector<Expr> init(4, Expr(0.0f));
+    init[3] = k.Load(0, IMul(t, Bits(4u))); // (one tile starts from memory: the float4 -> matrix path)
+    const std::vector<Expr> c = k.Loop(8, init, [&](Expr i, const std::vector<Expr>& acc) {
+        k.Store(KernelContext::kShared, IMul(t, Bits(4u)), k.Load(0, IAdd(IMul(t, Bits(4u)), IMul(ToInt(i), Bits(256u)))));
+        std::vector<Expr> next(4);
+        for (std::uint32_t j = 0; j < 4; ++j) { next[j] = k.MatMulTile(acc[j], 256 * (j & 1), 512 + 256 * (j >> 1), 16, true); }
+        return next;
+    });
+    const Expr sideways = k.MatMulTile(c[0], 0, 512, 16, true); // (a tile read as a float4 right away: matrix -> float4)
+    Expr last;
+    for (std::uint32_t j = 0; j < 4; ++j) { last = k.Store(0, IAdd(IMul(t, Bits(4u)), Bits(4096 + 256 * j)), c[j]); }
+    last = k.Store(0, IAdd(IMul(t, Bits(4u)), Bits(8192)), sideways);
+    g.root = last.id;
+    SetCooperativeMatrixF16(true);
+    const Format fmts[] = {Format::RGBA32F}; // (the storage buffer's slot)
+    const KernelSpirv spv = EmitKernelSpirv(g, fmts, Format::RGBA32F, 1, true);
+    SetCooperativeMatrixF16(false);
+    CHECK(spv.words.size() > 100);
+    if (const char* dir = std::getenv("MACRO_GFX_DUMP_SPIRV")) {
+        std::ofstream out(std::string(dir) + "/matmultile_test.spv", std::ios::binary);
+        out.write(reinterpret_cast<const char*>(spv.words.data()), std::streamsize(spv.words.size() * 4));
+    }
+    std::printf("MatMulTile cooperative-matrix SPIR-V: %zu words\n", spv.words.size());
+}
+
 /// Bloom (effects/Bloom.cpp): numeric checks, no golden images - a below-threshold image passes through
 /// untouched, a bright dot bleeds into its neighbourhood, far corners stay dark, and the dot's own value is
 /// kept (bloom adds light, never replaces it).
@@ -3938,6 +3971,7 @@ int main() {
     run("TestDenseTiled", &TestDenseTiled);
     run("TestKernelLibrary", &TestKernelLibrary);
     run("TestLoopCarries", &TestLoopCarries);
+    run("TestMatMulTileSpirv", &TestMatMulTileSpirv);
     run("TestBloom", &TestBloom);
     run("TestRayQuerySpirv", &TestRayQuerySpirv);
     run("TestDtypes", &TestDtypes);

@@ -614,6 +614,41 @@ LoopInfo AnalyseLoops(const KernelGraph& graph) {
     return info;
 }
 
+TileCarries AnalyseTileCarries(const KernelGraph& graph, std::uint32_t eligibleK, bool halfOnly) {
+    const auto& nodes = graph.Nodes();
+    const std::uint32_t count = std::uint32_t(nodes.size());
+    TileCarries t;
+    t.matrix.assign(count, false), t.owner.assign(count, kNone);
+    auto eligible = [&](std::uint32_t i) {
+        return i != kNone && nodes[i].op == Op::MatMulTile && nodes[i].dx % std::int16_t(eligibleK) == 0 && (!halfOnly || nodes[i].dy == 1);
+    };
+    std::vector<std::uint32_t> nextOf(count, kNone);
+    for (std::uint32_t i = 0; i < count; ++i) { if (nodes[i].op == Op::LoopCarryNext && nodes[i].a != kNone) { nextOf[nodes[i].a] = i; } }
+    for (std::uint32_t i = 0; i < count; ++i) { t.matrix[i] = eligible(i); }
+    for (std::uint32_t c = 0; c < count; ++c) { // a carry: its next value is a tile, and only tiles (as their C) read it
+        if (nodes[c].op != Op::LoopCarry || nextOf[c] == kNone || !eligible(nodes[nextOf[c]].b)) { continue; }
+        bool ok = true;
+        for (std::uint32_t u = 0; u < count && ok; ++u) {
+            const Node& un = nodes[u];
+            for (std::uint32_t o : {un.a, un.b, un.c, un.d, un.base}) {
+                if (o == c) { ok = ok && ((un.op == Op::LoopCarryNext && un.a == c) || (un.op == Op::LoopCarryResult && un.a == c) || (eligible(u) && un.a == c && un.b != c)); }
+            }
+        }
+        t.matrix[c] = ok;
+    }
+    std::uint32_t next = 0;
+    for (std::uint32_t i = 0; i < count; ++i) { if (nodes[i].op == Op::LoopCarry && t.matrix[i]) { t.owner[i] = next++; } }
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (!eligible(i)) { continue; }
+        const std::uint32_t a = nodes[i].a;
+        t.owner[i] = a != kNone && t.matrix[a] && t.owner[a] != kNone ? t.owner[a] : next++;
+    }
+    for (std::uint32_t c = 0; c < count; ++c) { // the next value must be the same chain's (else: a plain float4 carry)
+        if (nodes[c].op == Op::LoopCarry && t.matrix[c] && t.owner[nodes[nextOf[c]].b] != t.owner[c]) { t.matrix[c] = false; }
+    }
+    return t;
+}
+
 std::vector<EmitStep> EmissionOrder(const KernelGraph& graph, const std::vector<bool>& live, const LoopInfo& loops) {
     const auto& nodes = graph.Nodes();
     std::vector<EmitStep> steps;

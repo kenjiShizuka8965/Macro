@@ -134,6 +134,7 @@ public:
         if (g_matrixF16 && m_graph.sharedWords > 0 && !m_vertex && !m_fragment) { // MatMulAcc on matrix units (half inputs, K % 16 == 0)
             for (const Node& n : m_graph.Nodes()) {
                 if (n.op == Op::MatMulAcc && n.dy == 1 && n.dx % 16 == 0) { m_coopK = std::max<std::uint32_t>(m_coopK, std::uint32_t(n.dx)); }
+                if (n.op == Op::MatMulTile && n.dy == 1 && n.dx % 16 == 0) { m_coopK = std::max<std::uint32_t>(m_coopK, 16u), m_tileCoop = true; }
             }
         }
         if (m_coopK > 0) {
@@ -209,6 +210,12 @@ public:
                 Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {ScInput, tUint}), m_subgroupId, ScInput});
                 Emit(m.annotations, OpDecorate, {m_subgroupId, DecBuiltIn, 40 /* SubgroupId */});
                 interface.push_back(m_subgroupId);
+                if (m_tileCoop) { // MatMulTile: tile t belongs to subgroup t % NumSubgroups (32- or 64-wide: either works)
+                    m_numSubgroups = m.Id();
+                    Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {ScInput, tUint}), m_numSubgroups, ScInput});
+                    Emit(m.annotations, OpDecorate, {m_numSubgroups, DecBuiltIn, 38 /* NumSubgroups */});
+                    interface.push_back(m_numSubgroups);
+                }
             }
         } else {
             const std::uint32_t tPtrInVec4 = m.Global(OpTypePointer, {ScInput, tVec4});
@@ -251,6 +258,20 @@ public:
             Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {kScWorkgroup, m.Global(OpTypeArray, {tFloat, U(256)})}), m_floatStage, kScWorkgroup});
             auto matrix = [&](std::uint32_t component, std::uint32_t use) { return m.Global(4456 /* OpTypeCooperativeMatrixKHR */, {component, U(3), U(16), U(16), U(use)}); };
             m_tMatA = matrix(m_tHalf, 0), m_tMatB = matrix(m_tHalf, 1), m_tMatC = matrix(tFloat, 2);
+            if (m_tileCoop) { // MatMulTile's A and B blocks as halves: every distinct block of the kernel has its place
+                std::uint32_t halves = 0;
+                for (const Node& n : m_graph.Nodes()) {
+                    if (n.op != Op::MatMulTile || n.dy != 1 || n.dx % 16 != 0) { continue; }
+                    for (std::uint32_t side = 0; side < 2; ++side) {
+                        const std::uint32_t off = std::bit_cast<std::uint32_t>(n.value[side]), words = 16u * std::uint32_t(n.dx);
+                        bool seen = false;
+                        for (const TileBlock& b : m_tileBlocks) { seen = seen || (b.offset == off && b.words == words); }
+                        if (!seen) { m_tileBlocks.push_back({off, words, halves}), halves += words; }
+                    }
+                }
+                m_tileHalf = m.Id();
+                Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {kScWorkgroup, m.Global(OpTypeArray, {m_tHalf, U(std::max(halves, 1u))})}), m_tileHalf, kScWorkgroup});
+            }
         }
         const std::uint32_t tRoot = m.Id();
         Emit(m.globals, OpTypeStruct, {tRoot, tUint});
@@ -327,6 +348,8 @@ public:
                 Emit(m.code, OpVariable, {tPtrFnUint, m_counterVar[i], ScFunction});
             }
         }
+
+        if (m_tileCoop) { TileAnalysis(); }
 
         if (m_rayQuery) { // one ray query object, reinitialised by every trace
             m_tRayQuery = m.Global(4472 /* OpTypeRayQueryKHR */, {});
@@ -405,6 +428,19 @@ public:
             }
         }
         m_values.assign(nodes.size(), 0);
+        if (m_tileCoop) { // a matrix-held tile read as a float4 by anything but its own chain: converted where it is made
+            m_needFloat.assign(nodes.size(), false);
+            for (std::uint32_t u = 0; u < nodes.size(); ++u) {
+                if (!live[u]) { continue; }
+                const Node& un = nodes[u];
+                for (std::uint32_t o : {un.a, un.b, un.c, un.d, un.base}) {
+                    if (o == kNone || !m_inM[o]) { continue; }
+                    const bool chain = (un.op == Op::MatMulTile && m_inM[u] && un.a == o) || (un.op == Op::LoopCarryNext && un.b == o && m_inM[un.a]) ||
+                                       (un.op == Op::LoopCarryNext && un.a == o) || (un.op == Op::LoopCarryResult && un.a == o);
+                    if (!chain && nodes[o].op == Op::MatMulTile) { m_needFloat[o] = true; }
+                }
+            }
+        }
         // Loops: acc = init; counter = 0; header: loop merge; if counter < count { body; acc = next; continue:
         // counter++; back to header } merge: result = acc.
         struct Blocks { std::uint32_t header, cont, merge; };
@@ -417,9 +453,14 @@ public:
                 b.header = m.Id(), b.cont = m.Id(), b.merge = m.Id();
                 const std::uint32_t check = m.Id(), body = m.Id();
                 if (m_shared && m_sharedPending) { Barrier(); } // (before the loop, once - not inside it every iteration)
+                m_tileConverted = false;
+                if (m_stageRead) { Barrier(), m_stageRead = false; }
                 Emit(m.code, OpStore, {m_accVar[s], m_values[start.a]});
                 for (std::uint32_t c = s + 1; c < nodes.size(); ++c) { // the other carried values start as their inits
-                    if (nodes[c].op == Op::LoopCarry && nodes[c].a == s && live[c]) { Emit(m.code, OpStore, {m_accVar[c], m_values[nodes[c].b]}); }
+                    if (nodes[c].op == Op::LoopCarry && nodes[c].a == s && live[c]) {
+                        if (m_tileCoop && m_inM[c]) { ToMatrix(nodes[c].b, m_matVar[c], m_tileOwner[c]); }
+                        else { Emit(m.code, OpStore, {m_accVar[c], m_values[nodes[c].b]}); }
+                    }
                 }
                 Emit(m.code, OpStore, {m_counterVar[s], U(0)});
                 Emit(m.code, OpBranch, {b.header});
@@ -435,6 +476,8 @@ public:
                 const Blocks& b = blocks[s];
                 const Node& end = nodes[m_loops.end[s]];
                 if (m_shared && end.d == kNone && m_sharedPending && LoopWritesShared(m_graph, m_loops, s)) { Barrier(); }
+                m_tileConverted = false;
+                if (m_stageRead) { Barrier(), m_stageRead = false; } // (the next iteration may write the staging area)
                 Emit(m.code, OpStore, {m_accVar[s], m_values[end.b]});
                 if (end.d != kNone) { // LoopWhile: break to the merge block where keep-going <= 0
                     const std::uint32_t keep = m.Inst(OpFOrdGreaterThan, tBool, {X(m_values[end.d], 0), F(0.0f)});
@@ -748,10 +791,22 @@ private:
             case Op::LoopStart: return m.Inst(OpLoad, tVec4, {m_accVar[NodeId(n)]});
             case Op::LoopIndex: return Splat(m.Inst(OpConvertUToF, tFloat, {m.Inst(OpLoad, tUint, {m_counterVar[n.a]})}));
             case Op::LoopEnd: return m.Inst(OpLoad, tVec4, {m_accVar[n.a]});
-            case Op::LoopCarry: return m.Inst(OpLoad, tVec4, {m_accVar[NodeId(n)]});
-            case Op::LoopCarryNext: Emit(m.code, OpStore, {m_accVar[n.a], m_values[n.b]}); return F4(0, 0, 0, 0);
-            case Op::LoopCarryResult: return m.Inst(OpLoad, tVec4, {m_accVar[n.a]});
-            case Op::MatMulTile: return !m_shared ? m_values[n.a] : TileMatMulPortable(n);
+            case Op::LoopCarry:
+                if (m_tileCoop && m_inM[NodeId(n)]) { return F4(0, 0, 0, 0); } // (held as a matrix: only its chain reads it)
+                return m.Inst(OpLoad, tVec4, {m_accVar[NodeId(n)]});
+            case Op::LoopCarryNext:
+                if (m_tileCoop && m_inM[n.a]) { // the owner subgroup's matrix moves on
+                    OwnerBranch(m_tileOwner[n.a], [&] { Emit(m.code, OpStore, {m_matVar[n.a], m.Inst(OpLoad, m_tMatC, {m_matVar[n.b]})}); });
+                    return F4(0, 0, 0, 0);
+                }
+                Emit(m.code, OpStore, {m_accVar[n.a], m_values[n.b]});
+                return F4(0, 0, 0, 0);
+            case Op::LoopCarryResult:
+                if (m_tileCoop && m_inM[n.a]) { return FromMatrix(m_matVar[n.a], m_tileOwner[n.a]); }
+                return m.Inst(OpLoad, tVec4, {m_accVar[n.a]});
+            case Op::MatMulTile:
+                if (!m_shared) { return m_values[n.a]; }
+                return m_tileCoop && m_inM[NodeId(n)] ? TileCoop(n) : TileMatMulPortable(n);
             case Op::Then: return v(n.a);
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: return Memory(n);
             case Op::RayQuery: return RayQuery(n);
@@ -797,6 +852,7 @@ private:
         const bool load = n.op == Op::BufLoad, store = n.op == Op::BufStore;
         if ((load && (m_sharedPending & 2)) || (!load && (m_sharedPending & 1))) { Barrier(); }
         m_sharedPending |= load ? 1 : store ? 2 : 3;
+        if (!load) { m_tileConverted = false; } // (MatMulTile's half copies of A and B are stale)
         const std::uint32_t words = U(m_graph.sharedWords), idx = m.Inst(OpBitcast, tUint, {X(m_values[n.a], 0)});
         auto address = [&](std::uint32_t k) {
             const std::uint32_t at = k == 0 ? idx : m.Inst(OpIAdd, tUint, {idx, U(k)});
@@ -911,6 +967,123 @@ private:
         return F4(0, 0, 0, 0);
     }
 
+    // ---- MatMulTile on matrix units (VK_KHR_cooperative_matrix 16x16x16, f16 x f16 + f32)
+    // A tile carried through a loop (LoopCarry -> MatMulTile -> LoopCarryNext) lives in a Function variable of the
+    // accumulator matrix type, owned by one subgroup (tile index % NumSubgroups): it never goes through memory inside
+    // the loop. A and B blocks are copied as halves once per change of workgroup memory (all threads, then a barrier).
+    // A float4 <-> matrix conversion (an init, a result after the loop, any other reader) goes through the 256-float
+    // staging area.
+    struct TileBlock { std::uint32_t offset, words, half; };
+    void TileAnalysis() {
+        Module& m = m_m;
+        TileCarries t = AnalyseTileCarries(m_graph, 16, true);
+        m_inM = std::move(t.matrix), m_tileOwner = std::move(t.owner);
+        m_matVar.assign(m_graph.Nodes().size(), 0);
+        const std::uint32_t tPtr = m.Global(OpTypePointer, {ScFunction, m_tMatC});
+        for (std::uint32_t i = 0; i < m_matVar.size(); ++i) {
+            if (!m_inM[i]) { continue; }
+            m_matVar[i] = m.Id();
+            Emit(m.code, OpVariable, {tPtr, m_matVar[i], ScFunction});
+        }
+    }
+    /// if (SubgroupId == owner % NumSubgroups) { body }
+    template <typename F>
+    void OwnerBranch(std::uint32_t owner, F&& body) {
+        Module& m = m_m;
+        const std::uint32_t sg = m.Inst(OpLoad, tUint, {m_subgroupId}), groups = m.Inst(OpLoad, tUint, {m_numSubgroups});
+        const std::uint32_t mine = m.Inst(OpIEqual, tBool, {sg, m.Inst(OpUMod, tUint, {U(owner), groups})});
+        const std::uint32_t inside = m.Id(), merge = m.Id();
+        Emit(m.code, OpSelectionMerge, {merge, 0});
+        Emit(m.code, OpBranchConditional, {mine, inside, merge});
+        Emit(m.code, OpLabel, {inside});
+        body();
+        Emit(m.code, OpBranch, {merge});
+        Emit(m.code, OpLabel, {merge});
+    }
+    std::uint32_t FloatStage(std::uint32_t index) { return m_m.Inst(OpAccessChain, m_tPtrFloatW, {m_floatStage, index}); }
+    /// This thread's float4 of a tile, by its place (row l / 4, columns 4 (l % 4) ..), into the owner's matrix.
+    void ToMatrix(std::uint32_t valueNode, std::uint32_t var, std::uint32_t owner) {
+        Module& m = m_m;
+        const Node& v = m_graph.Nodes()[valueNode];
+        if (v.op == Op::Const && v.value == std::array<float, 4>{0, 0, 0, 0}) { // zeros: a constant matrix, no staging
+            Emit(m.code, OpStore, {var, m.Global(OpConstantComposite, {m_tMatC, F(0.0f)}, true)});
+            return;
+        }
+        if (m_stageRead) { Barrier(), m_stageRead = false; }
+        const std::uint32_t l = m.Inst(OpBitwiseAnd, tUint, {m_gx, U(63)});
+        const std::uint32_t at = m.Inst(OpIAdd, tUint, {m.Inst(OpIMul, tUint, {m.Inst(OpShiftRightLogical, tUint, {l, U(2)}), U(16)}), m.Inst(OpIMul, tUint, {m.Inst(OpBitwiseAnd, tUint, {l, U(3)}), U(4)})});
+        for (std::uint32_t q = 0; q < 4; ++q) { Emit(m.code, OpStore, {FloatStage(m.Inst(OpIAdd, tUint, {at, U(q)})), X(m_values[valueNode], q)}); }
+        Barrier();
+        OwnerBranch(owner, [&] { Emit(m.code, OpStore, {var, m.Inst(4457 /* OpCooperativeMatrixLoadKHR */, m_tMatC, {FloatStage(U(0)), U(0), U(16)})}); });
+        m_stageRead = true;
+    }
+    /// The owner's matrix back to a float4 per thread (same places).
+    std::uint32_t FromMatrix(std::uint32_t var, std::uint32_t owner) {
+        Module& m = m_m;
+        if (m_stageRead) { Barrier(), m_stageRead = false; }
+        OwnerBranch(owner, [&] { Emit(m.code, 4458 /* OpCooperativeMatrixStoreKHR */, {FloatStage(U(0)), m.Inst(OpLoad, m_tMatC, {var}), U(0), U(16)}); });
+        Barrier();
+        const std::uint32_t l = m.Inst(OpBitwiseAnd, tUint, {m_gx, U(63)});
+        const std::uint32_t at = m.Inst(OpIAdd, tUint, {m.Inst(OpIMul, tUint, {m.Inst(OpShiftRightLogical, tUint, {l, U(2)}), U(16)}), m.Inst(OpIMul, tUint, {m.Inst(OpBitwiseAnd, tUint, {l, U(3)}), U(4)})});
+        std::uint32_t c[4];
+        for (std::uint32_t q = 0; q < 4; ++q) { c[q] = m.Inst(OpLoad, tFloat, {FloatStage(m.Inst(OpIAdd, tUint, {at, U(q)}))}); }
+        m_stageRead = true;
+        return m.Inst(OpCompositeConstruct, tVec4, {c[0], c[1], c[2], c[3]});
+    }
+    /// Every A / B block as halves (all threads; barriers around), once per change of workgroup memory.
+    void TileBlocks() {
+        Module& m = m_m;
+        if (m_tileConverted) { return; }
+        if (m_sharedPending & 2) { Barrier(); }
+        m_sharedPending |= 1;
+        const std::uint32_t l = m.Inst(OpBitwiseAnd, tUint, {m_gx, U(63)}), last = m_graph.sharedWords;
+        for (const TileBlock& b : m_tileBlocks) {
+            for (std::uint32_t j = 0; j < (b.words + 63) / 64; ++j) {
+                const std::uint32_t i = m.Inst(OpIAdd, tUint, {l, U(64 * j)});
+                const std::uint32_t src = m.Inst(OpIAdd, tUint, {i, U(b.offset)});
+                const std::uint32_t safe = m.Inst(OpSelect, tUint, {m.Inst(OpULessThan, tBool, {src, U(last)}), src, U(last)});
+                const std::uint32_t value = AsFloat(m.Inst(OpLoad, tUint, {m.Inst(OpAccessChain, m_tPtrShared, {m_shared, safe})}));
+                if (64 * (j + 1) > b.words) { // (a block whose size is not a multiple of 64 words: the last threads skip)
+                    const std::uint32_t dst = m.Inst(OpSelect, tUint, {m.Inst(OpULessThan, tBool, {i, U(b.words)}), m.Inst(OpIAdd, tUint, {i, U(b.half)}), U(b.half)});
+                    const std::uint32_t keep = m.Inst(OpULessThan, tBool, {i, U(b.words)});
+                    const std::uint32_t inside = m.Id(), merge = m.Id();
+                    Emit(m.code, OpSelectionMerge, {merge, 0});
+                    Emit(m.code, OpBranchConditional, {keep, inside, merge});
+                    Emit(m.code, OpLabel, {inside});
+                    Emit(m.code, OpStore, {m.Inst(OpAccessChain, m_tPtrHalfW, {m_tileHalf, dst}), m.Inst(OpFConvert, m_tHalf, {value})});
+                    Emit(m.code, OpBranch, {merge});
+                    Emit(m.code, OpLabel, {merge});
+                } else {
+                    Emit(m.code, OpStore, {m.Inst(OpAccessChain, m_tPtrHalfW, {m_tileHalf, m.Inst(OpIAdd, tUint, {i, U(b.half)})}), m.Inst(OpFConvert, m_tHalf, {value})});
+                }
+            }
+        }
+        Barrier();
+        m_tileConverted = true;
+    }
+    std::uint32_t HalfOf(std::uint32_t offset, std::uint32_t words) const {
+        for (const TileBlock& b : m_tileBlocks) { if (b.offset == offset && b.words == words) { return b.half; } }
+        return 0;
+    }
+    std::uint32_t TileCoop(const Node& n) {
+        Module& m = m_m;
+        const std::uint32_t id = NodeId(n), owner = m_tileOwner[id], K = std::uint32_t(n.dx);
+        TileBlocks();
+        const bool chained = n.a != kNone && m_inM[n.a];
+        if (!chained) { ToMatrix(n.a, m_matVar[id], owner); } // (C starts as this node's own matrix)
+        const std::uint32_t aHalf = HalfOf(std::bit_cast<std::uint32_t>(n.value[0]), 16 * K), bHalf = HalfOf(std::bit_cast<std::uint32_t>(n.value[1]), 16 * K);
+        OwnerBranch(owner, [&] {
+            std::uint32_t c = m.Inst(OpLoad, m_tMatC, {chained ? m_matVar[n.a] : m_matVar[id]});
+            for (std::uint32_t kk = 0; kk < K; kk += 16) {
+                const std::uint32_t a = m.Inst(4457, m_tMatA, {m.Inst(OpAccessChain, m_tPtrHalfW, {m_tileHalf, U(aHalf + kk)}), U(0), U(K)});
+                const std::uint32_t b = m.Inst(4457, m_tMatB, {m.Inst(OpAccessChain, m_tPtrHalfW, {m_tileHalf, U(bHalf + kk * 16)}), U(0), U(16)});
+                c = m.Inst(4459 /* OpCooperativeMatrixMulAddKHR */, m_tMatC, {a, b, c});
+            }
+            Emit(m.code, OpStore, {m_matVar[id], c});
+        });
+        return m_needFloat[id] ? FromMatrix(m_matVar[id], owner) : F4(0, 0, 0, 0);
+    }
+
     /// KernelContext::MatMulTile, portable form: thread l adds row l / 4 of A times columns 4 (l % 4) .. + 3 of B to its
     /// float4 of C (a read of workgroup memory: a barrier first after writes).
     std::uint32_t TileMatMulPortable(const Node& n) {
@@ -1023,6 +1196,11 @@ private:
     std::uint32_t m_gid = 0, m_heap = 0, m_tPtrWord = 0, m_root = 0, m_gx = 0, m_gy = 0;
     bool m_rayQuery = false;
     std::uint32_t m_tRayQuery = 0, m_tAccel = 0, m_rayQueryVar = 0;
+    bool m_tileCoop = false, m_tileConverted = false, m_stageRead = false;
+    std::uint32_t m_numSubgroups = 0, m_tileHalf = 0;
+    std::vector<TileBlock> m_tileBlocks;
+    std::vector<bool> m_inM, m_needFloat;
+    std::vector<std::uint32_t> m_tileOwner, m_matVar;
     std::uint32_t m_coopK = 0, m_subgroupId = 0, m_tHalf = 0, m_tPtrHalfW = 0, m_tPtrFloatW = 0, m_halfStage = 0, m_floatStage = 0, m_tMatA = 0, m_tMatB = 0, m_tMatC = 0;
     std::uint32_t m_shared = 0, m_tPtrShared = 0, m_sharedPending = 0; ///< workgroup memory; 1 = read, 2 = written since the last barrier
     static constexpr std::uint32_t kScWorkgroup = 4;
