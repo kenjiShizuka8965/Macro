@@ -10,6 +10,10 @@
 #include <algorithm>
 #include "macro/core/Format.hpp"
 #include "macro/core/SpinLock.hpp" // (wasm has no std::mutex)
+#include "macro/core/simd/Convert.hpp"
+#include "macro/core/simd/Gemm.hpp"
+#include "macro/core/JobSystem.hpp"
+#include <vector>
 #include <string>
 #include <unordered_map>
 
@@ -160,6 +164,22 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
         LogPrintf(LogLevel::Error, "[gfx.lib] %s: matmul k and n must be multiples of 4 (k=%u, n=%u)", name.c_str(), k, n);
         return;
     }
+    if (f.HostComputeAvailable() && !g_forcePortableMatMul) { // the software backend: native SIMD SGEMM (core/simd/Gemm)
+        f.HostCompute(name + ".sgemm", buffers.first(3), [m, n, k, add, half](std::span<const HostBuffer> b, IJobSystem* jobs) {
+            if (b.size() < 3 || b[0].count < m * k || b[1].count < k * n || b[2].count < m * n) { return; }
+            if (!half) {
+                macro::Sgemm(int(m), int(n), int(k), b[0].Floats(), int(k), b[1].Floats(), int(n), b[2].Floats(), int(n), add, jobs);
+                return;
+            }
+            // fp16 inputs (the matrix-unit contract): round A and B through fp16 first, fp32 accumulation
+            std::vector<std::uint16_t> h(std::max(m * k, k * n));
+            std::vector<float> a(m * k), bb(k * n);
+            macro::F32ToF16(b[0].Floats(), h.data(), m * k), macro::F16ToF32(h.data(), a.data(), m * k);
+            macro::F32ToF16(b[1].Floats(), h.data(), k * n), macro::F16ToF32(h.data(), bb.data(), k * n);
+            macro::Sgemm(int(m), int(n), int(k), a.data(), int(k), bb.data(), int(n), b[2].Floats(), int(n), add, jobs);
+        });
+        return;
+    }
     const bool matrix = g_selection.matMul == KernelSelection::MatMulKind::MatrixUnits && half && k % 16 == 0 && n % 16 == 0;
     if (!matrix && m % 32 == 0 && n % 32 == 0 && k % 32 == 0 && !g_forcePortableMatMul) { // fp32 (matrix units take fp16 only)
         MatMulTiled(f, name + ".tiled", m, n, k, buffers, add);
@@ -203,6 +223,32 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
 
 void PrefixScan(FrameBuilder& f, const std::string& name, std::uint32_t words,
                 std::span<const StorageBuffer> buffers, bool inPlace) {
+    if (f.HostComputeAvailable() && words > 0 && buffers.size() >= 2) { // the software backend: a native two-pass scan
+        f.HostCompute(name + ".host", buffers.first(2), [words](std::span<const HostBuffer> b, IJobSystem* jobs) {
+            if (b.size() < 2 || b[0].count < words || b[1].count < words) { return; }
+            const float* in = b[0].Floats();
+            float* out = b[1].Floats();
+            const std::uint32_t chunk = 1u << 16, chunks = (words + chunk - 1) / chunk;
+            std::vector<float> sums(chunks, 0.0f);
+            auto local = [&](std::uint32_t c0, std::uint32_t c1, std::uint32_t) { // each chunk scanned on its own
+                for (std::uint32_t c = c0; c < c1; ++c) {
+                    float run = 0.0f;
+                    for (std::uint32_t i = c * chunk, e = std::min(words, (c + 1) * chunk); i < e; ++i) { run += in[i], out[i] = run; }
+                    sums[c] = run;
+                }
+            };
+            auto offset = [&](std::uint32_t c0, std::uint32_t c1, std::uint32_t) { // then shifted by the chunks before
+                for (std::uint32_t c = std::max(c0, 1u); c < c1; ++c) {
+                    const float add = sums[c - 1];
+                    for (std::uint32_t i = c * chunk, e = std::min(words, (c + 1) * chunk); i < e; ++i) { out[i] += add; }
+                }
+            };
+            if (jobs && chunks > 1) { jobs->ParallelFor(chunks, 1, local); } else { local(0, chunks, 0); }
+            for (std::uint32_t c = 1; c < chunks; ++c) { sums[c] += sums[c - 1]; }
+            if (jobs && chunks > 1) { jobs->ParallelFor(chunks, 1, offset); } else { offset(0, chunks, 0); }
+        });
+        return;
+    }
     const std::uint32_t groups = (words + kScanGroupWords - 1) / kScanGroupWords;
     if (words == 0 || buffers.size() < (groups > 1 ? 3u : 2u)) {
         LogPrintf(LogLevel::Error, "[gfx.lib] %s: prefix-scan needs words > 0 and %u buffers (words=%u buffers=%u)",

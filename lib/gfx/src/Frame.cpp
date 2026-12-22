@@ -123,6 +123,19 @@ void FrameBuilder::Compute(std::string_view name, std::uint32_t threadsX, std::u
     Push(std::move(n));
 }
 
+void FrameBuilder::HostCompute(std::string_view name, std::span<const StorageBuffer> buffers, std::function<void(std::span<const HostBuffer>, IJobSystem*)> fn) {
+    if (!m_hostCompute) { return; }
+    FrameNode n;
+    n.kind = NodeKind::Compute;
+    n.name = name;
+    n.desc = {64, 1, Format::RGBA32F}; // (no grid: the CPU code runs once)
+    for (const StorageBuffer& b : buffers) { n.storage.push_back(b.node); }
+    KernelContext k(n.kernel, m_uniforms);
+    n.kernel.root = k.Const(0, 0, 0, 0).id;
+    n.host = std::move(fn);
+    Push(std::move(n));
+}
+
 Image FrameBuilder::Raster(std::string_view name, ImageDesc target, std::span<const Vertex> triangles, Image texture, Blend blend,
                            std::array<float, 4> clear, Sampler sampler) {
     FrameNode n;

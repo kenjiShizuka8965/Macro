@@ -45,6 +45,7 @@ public:
         return it != m_textures.end() && it->second.loaded && it->second.version == version;
     }
     bool SupportsStorage() const override { return true; }
+    bool SupportsHostCompute() const override { return true; }
     void PlansEvicted() override { m_programs.clear(); }
 
     // Presenting: the platform gives us a function that copies RGBA8 pixels into the window (NativeWindow::blitRgba8).
@@ -173,7 +174,11 @@ public:
                         StorageEntry& b = m_storage[plan.storageOf[s.inputs[j]]];
                         views.push_back({b.words.data(), std::uint32_t(b.words.size())});
                     }
-                    if (s.kind == StepKind::Compute) {
+                    if (s.kind == StepKind::Compute && node.host) { // HostCompute: native CPU code over the buffers
+                        std::vector<HostBuffer> host;
+                        for (const StorageView& v : views) { host.push_back({v.words, v.count}); }
+                        node.host(host, &m_jobs);
+                    } else if (s.kind == StepKind::Compute) {
                         Buffer grid; // only its size: a compute step writes no image
                         grid.desc = s.desc;
                         RunKernel(Program(s), ins, grid, frame.Uniforms(), m_jobs, m_scratch, views, true);

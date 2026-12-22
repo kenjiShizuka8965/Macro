@@ -87,6 +87,13 @@ enum class NodeKind : std::uint8_t { Upload, Texture, Kernel, Raster, HistoryLoa
 
 /// A storage buffer (FrameBuilder::Storage): 32-bit words on the GPU, kept between frames, read and written in place
 /// by kernels and compute steps (KernelContext::Load / Store / Atomic).
+/// A storage buffer's words as CPU code sees them (FrameBuilder::HostCompute).
+struct HostBuffer {
+    std::uint32_t* words = nullptr;
+    std::uint32_t count = 0;
+    float* Floats() const noexcept { return reinterpret_cast<float*>(words); } // (the words are fp32 bit patterns)
+};
+
 struct StorageBuffer {
     std::uint32_t node = kNone;
     std::uint32_t words = 0;
@@ -202,6 +209,8 @@ struct FrameNode {
     Sampler sampler{};
     std::string history;                 ///< HistoryLoad / HistoryStore / Texture / Storage: name of the persistent image / buffer
     std::vector<std::uint32_t> storage;  ///< Kernel / Compute: the Storage nodes of its buffers (KernelContext buffer i)
+    /// Compute made by HostCompute (software backend only): plain CPU code over the buffers, instead of the kernel.
+    std::function<void(std::span<const struct HostBuffer>, IJobSystem*)> host;
     std::uint32_t words = 0;             ///< Storage: size in words
     std::uint32_t uniformBase = 0;       ///< the graph's Uniform(i) reads the frame's uniform uniformBase + i (MeshPass::uniforms)
     std::span<const std::uint32_t> storageData; ///< Storage: contents sent when `version` changes (empty: zeros)
@@ -243,6 +252,13 @@ public:
     /// `version` is new), for backends with GpuCapabilities::rayQuery. Kernels read its address from the returned
     /// 4-word buffer (KernelContext::RayQueryHit(Load(buffer, 0), ...)); lib/RayTracing.hpp wraps all of this.
     StorageBuffer AccelerationStructure(std::string_view name, std::span<const float> vertices, std::uint64_t version);
+    /// Plain CPU code as a compute step, for backends that run on the CPU (HostComputeAvailable(): the software
+    /// backend): `fn` gets the buffers' words and the renderer's job system when the step runs, in frame order. The
+    /// kernel library uses it to hand the software backend's work to native SIMD code (lib::MatMul -> core Sgemm)
+    /// instead of interpreting a kernel. Elsewhere it records nothing; callers check HostComputeAvailable() first.
+    void HostCompute(std::string_view name, std::span<const StorageBuffer> buffers, std::function<void(std::span<const HostBuffer>, IJobSystem*)> fn);
+    bool HostComputeAvailable() const noexcept { return m_hostCompute; }
+    void SetHostComputeAvailable(bool on) noexcept { m_hostCompute = on; }
     /// Whether this frame's backend runs ray queries (set by the Renderer from its capabilities).
     bool HardwareRayQuery() const noexcept { return m_rayQuery; }
     void SetHardwareRayQuery(bool on) noexcept { m_rayQuery = on; }
@@ -312,6 +328,7 @@ public:
 private:
     std::array<int, 4> m_scissor{0, 0, 0, 0};
     bool m_rayQuery = false;
+    bool m_hostCompute = false;
     std::uint32_t Push(FrameNode node);
     std::vector<FrameNode> m_nodes;
     std::vector<std::array<float, 4>> m_uniforms;

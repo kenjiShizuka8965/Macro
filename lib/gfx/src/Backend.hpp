@@ -44,6 +44,8 @@ public:
     virtual bool SupportsStorage() const { return false; }
     /// Runs Op::RayQuery and builds FrameBuilder::AccelerationStructure nodes (else RtTrace walks a BVH in compute).
     virtual bool SupportsRayQuery() const { return false; }
+    /// Runs FrameBuilder::HostCompute steps (CPU backends).
+    virtual bool SupportsHostCompute() const { return false; }
     /// Filled once at creation (Renderer::Capabilities).
     virtual GpuCapabilities Capabilities() const { GpuCapabilities c; c.device = Name(); return c; }
     /// The texture `name` at `version` is held by the backend (its pixels need not be given again).

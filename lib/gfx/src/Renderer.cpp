@@ -111,6 +111,7 @@ bool Renderer::SaveProgramCache() {
 
 FrameBuilder& Renderer::BeginFrame() {
     m->frame.Reset();
+    m->frame.SetHostComputeAvailable(m->backend->SupportsHostCompute() && !std::getenv("MACRO_GFX_NO_HOST_COMPUTE")); // (A/B: interpreted kernels)
     m->frame.SetHardwareRayQuery(m->backend->SupportsRayQuery() && !std::getenv("MACRO_GFX_NO_RAY_QUERY")); // (A/B: the BVH walk)
     return m->frame;
 }
