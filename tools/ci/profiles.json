@@ -11,7 +11,8 @@
         "p2p",
         "usage",
         "tas",
-        "ops"
+        "ops",
+        "netsim"
       ]
     },
     "perf": {
@@ -30,7 +31,8 @@
         "tas",
         "stress",
         "ops",
-        "render-validate"
+        "render-validate",
+        "netsim"
       ]
     },
     "heavy": {
@@ -52,7 +54,8 @@
         "stress",
         "ops",
         "render-validate",
-        "cross"
+        "cross",
+        "netsim"
       ]
     }
   },
@@ -62,5 +65,13 @@
     "xtx-linux": "heavy",
     "claude-vm": "light"
   },
-  "default": "perf"
+  "default": "perf",
+  "netsim": {
+    "_comment": "Machines that share the many-peer emulation (apps/tools/net_sim): each runs its share of the scenarios (balanced by cost). Order matters: a machine's position is its shard.",
+    "machines": [
+      "xtx-linux",
+      "macmini",
+      "m5-air"
+    ]
+  }
 }

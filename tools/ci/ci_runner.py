@@ -720,6 +720,78 @@ def p2p_job(args, home, repo, logs):
     return {"exit": 1 if failures else 0, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures, "metrics": lines, "tail": []}
 
 
+NETSIM_PUBLISH_MAX = 128 # traces of games up to this size go to the results branch (bigger ones stay on the machine)
+
+
+def netsim_job(args, home, repo, logs):
+    """Many-peer emulation (apps/tools/net_sim): 4 network profiles x 1..512 peers x p2p / p2p-direct / server, all
+    in one process over the simulated network. The scenarios are split across the machines listed in
+    profiles.json "netsim" (balanced by cost), so each runs a third and CPU load from one long run never skews
+    another machine's numbers. Findings (a hostile network delivering little) are data, not failures; a crash, or
+    a perfect network (LAN) not delivering everything, fails the job."""
+    t0 = time.time()
+    exe = ".exe" if platform.system() == "Windows" else ""
+    app = repo / "zig-out" / "bin" / ("net_sim" + exe)
+    try:
+        machines = json.loads((repo / "tools" / "ci" / "profiles.json").read_text()).get("netsim", {}).get("machines", [])
+    except (OSError, ValueError):
+        machines = []
+    if args.machine not in machines:
+        return {"exit": 0, "seconds": 0, "timed_out": False, "failures": [], "tail": [],
+                "metrics": [f"netsim: {args.machine} is not in profiles.json netsim.machines ({', '.join(machines) or 'none'}): nothing to run"]}
+    shard = machines.index(args.machine)
+    out_dir = logs / "netsim"
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir(parents=True)
+    summary = out_dir / "summary.json"
+    code, out, secs, timed_out = run([str(app), "--shard", f"{shard}/{len(machines)}", "--json", str(summary), "--trace", str(out_dir)], cwd=repo, timeout=2700)
+    (logs / "netsim.log").write_text(out, encoding="utf-8")
+    lines, failures = [], []
+    try:
+        rows = json.loads(summary.read_text())
+    except (OSError, ValueError):
+        rows = []
+        failures.append(f"netsim: no results (exit {code})")
+    for r in rows:
+        lines.append(f"netsim {r['scenario']}: delivered {r['delivered']:.3f}, latency p50 {r['latency_p50_ms']:.0f} / p95 {r['latency_p95_ms']:.0f} ms, "
+                     f"stretch {r['stretch_p50']:.2f}, pairs {r['direct']} direct / {r['relayed']} relayed / {r['unreachable']} unreachable, "
+                     f"up p50 {r['up_kbps_p50']:.0f} max {r['up_kbps_max']:.0f} kbps, server {r['server_kbps']:.0f}, relay max {r['relay_kbps_max']:.0f}, "
+                     f"{r['cpu_ms_per_sim_s']:.0f} ms CPU per simulated s")
+        if r["profile"] == "lan" and r["size"] > 1 and r["delivered"] < 0.99:
+            failures.append(f"netsim {r['scenario']}: a perfect network delivered only {r['delivered']:.3f}")
+    if code != 0 and not failures:
+        failures.append(f"netsim exited {code}" + (" (timeout)" if timed_out else ""))
+    lines.insert(0, f"netsim: shard {shard + 1}/{len(machines)}, {len(rows)} scenarios in {secs:.0f} s")
+    return {"exit": 1 if failures else 0, "seconds": round(time.time() - t0, 1), "timed_out": timed_out, "failures": failures,
+            "metrics": lines, "tail": out.splitlines()[-10:]}
+
+
+def publish_netsim(home, folder, result):
+    """net_sim's per-scenario summary always (small); its traces (for tools/net/net_viz.html) on full runs only, for
+    games up to NETSIM_PUBLISH_MAX players, gzipped: results/<machine>/netsim/."""
+    src = home / "logs" / result["commit"][:12] / "netsim" # (a local path: never put into the published result)
+    if "netsim" not in result.get("jobs", {}) or not (src / "summary.json").exists():
+        return
+    import gzip
+    dest = folder / "netsim"
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src / "summary.json", dest / "summary.json")
+    if not result.get("full"):
+        return
+    for old in dest.glob("*.json.gz"):
+        old.unlink()
+    for trace in sorted(src.glob("*.json")):
+        if trace.name == "summary.json":
+            continue
+        try:
+            size = int(trace.stem.split("-")[1])
+        except (IndexError, ValueError):
+            continue
+        if size <= NETSIM_PUBLISH_MAX:
+            with open(trace, "rb") as f, gzip.open(dest / (trace.name + ".gz"), "wb", compresslevel=9) as g:
+                shutil.copyfileobj(f, g)
+
+
 def net_job(home, repo, logs):
     """Two real processes over UDP on this machine: a headless net_test server and two clients; each client must see
     every replicated mover and follow it (apps/net_test)."""
@@ -1034,6 +1106,7 @@ def jobs_for(args, home, repo, zig):
                  f"r = subprocess.call([{zig!r}, 'build', '-Dtarget=wasm32-wasi', '-Doptimize=fast', '--prefix', {str(home / 'web')!r}], cwd={str(repo)!r}); "
                  f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'webdriver_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--json', {str(home / 'browsers.json')!r}]))"], 3600))
     jobs.insert(4, ("net", "correctness", None, 300))
+    jobs.append(("netsim", "perf", None, 2700))
     jobs.insert(1, ("p2p", "correctness", None, 900)) # (right after the build: it runs on its own thread, alongside the rest)
     jobs.insert(4, ("validate", "correctness", None, 3600))
     profile, profile_jobs = load_profile(repo, args.machine)
@@ -1075,6 +1148,7 @@ JOB_PATHS = {
     "validate": r"^(core/|lib/gfx/|vendor/vulkan/|tests/gfx_tests)" + _B,
     "net": r"^(core/|modules/net/|apps/net_test/)",
     "p2p": r"^(core/|modules/net/|apps/tools/net_probe|tools/ci/ci_runner\.py)",
+    "netsim": r"^(modules/net/|apps/tools/net_sim)",
 }
 FULL_ONLY = {"compile"} # (whole-engine compile timing: only in full runs)
 
@@ -1189,6 +1263,8 @@ def test_commit(args, home, repo, zig, sha):
             job = net_job(home, repo, logs)
         elif name == "p2p":
             job = p2p_job(args, home, repo, logs)
+        elif name == "netsim":
+            job = netsim_job(args, home, repo, logs)
         else:
             meter = counters.Measure(name, logs) if name not in ("build", "cross") else None
             code, out, secs, timed_out = run(meter.wrap(cmd) if meter else cmd, cwd=repo, timeout=timeout)
@@ -1309,6 +1385,7 @@ def publish(args, home, repo, result):
     (folder / f"{result['commit'][:12]}.json").write_text(text + "\n", encoding="utf-8")
     (folder / "latest.json").write_text(text + "\n", encoding="utf-8")
     publish_gallery(home, folder, result)
+    publish_netsim(home, folder, result)
     runs = sorted((p for p in folder.glob("*.json") if p.name != "latest.json"), key=lambda p: p.stat().st_mtime)
     for old in runs[:-args.keep]:
         old.unlink()

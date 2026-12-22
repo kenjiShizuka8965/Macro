@@ -180,3 +180,34 @@ peer. ENet stays as the backend until ours passes the same tests.
 - **CI machine-to-machine tests**: `p2p` job (tools/ci/ci_runner.py + apps/tools/net_probe). Each runner posts its
   addresses to the results branch **sealed** with ~/.macro-ci/p2p-shared.key (the repo is public: addresses never
   go out in the clear; no key -> job skipped) and dials the others over IPv6 and IPv4. WAN later via Starlink.
+
+## 9. Many-peer emulation (22 Dec)
+
+`apps/tools/net_sim` runs many peers in one process over `SimulatedNetwork`: the real PeerTransport + MeshNode on
+every node, a simulated wire with a last mile per node (latency, jitter, loss, up/down bandwidth with a queue), NAT
+type (open / cone / symmetric: cone+symmetric and symmetric+symmetric cannot link directly), great-circle distance
+and per-pair route detours. Scenarios: 4 profiles (lan, broadband in Europe, global on five continents with fibre /
+cable / DSL / 4G / satellite, hostile) x 1..512 players x 3 modes (p2p with relays, p2p direct only, dedicated
+server with interest filtering). Workload: 64-byte state, 20 Hz, to every player in view (~45 in big games).
+CI job `netsim` shares the 120 scenarios across the machines in `profiles.json` "netsim" (balanced by cost);
+traces up to 128 players go to the results branch on full runs. Viewer: `tools/net/net_viz.html`.
+
+First results (one seed):
+
+| profile, players | p2p + relays | p2p direct | server |
+|---|---|---|---|
+| global, 64 | 98.4% delivered, p50 120 ms | 60% | 99.5%, p50 135 ms |
+| global, 512 | 97.6%, p50 120 ms | ~63% | >99% |
+| broadband, 64 | ~93% (uplinks saturate) | 80% | 99.7% |
+| hostile, 64 | 34% (a third of pairs have no route) | 30% | 94% |
+
+What it says:
+- Relays turn most NAT-blocked pairs into working routes (+35-40 points of delivery on mixed networks), at a
+  stretch of ~1.3x the ideal path.
+- Full p2p fan-out costs each player ~1 Mbit/s upload at 44 peers x 20 Hz: thin uplinks (DSL, 4G) saturate and
+  bufferbloat adds hundreds of ms. Big rooms want a server (or players with good uplinks fanning out for others).
+- Relay load concentrates on a few open-NAT, high-uplink players (one relays 441 routes, 3.6 Mbit/s): relays need a
+  budget per node and spreading.
+- Strict-NAT-heavy networks need a relay that is not a player: the self-hostable rendezvous + relay server.
+- Congestion control must not treat random radio / satellite loss as congestion (fixed: back off only on queueing
+  or heavy loss).

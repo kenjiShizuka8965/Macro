@@ -935,3 +935,8 @@
 - Congestion control: loss backs off (x0.7) only with a queue in the RTT (srtt > minRtt + max(10, minRtt/2)) or
   >10% loss in a round; no growth while queueing; persistent "queue" = route change -> re-baseline. Lossy test
   link 1.2 -> 4.7 Mbit/s; global server delivery 95.4% -> 98.7% (before the downlink fix).
+- 18:10: CI `netsim` job (shards from profiles.json "netsim": xtx-linux, macmini, m5-air; traces <= 128 players to
+  results/<machine>/netsim/ on full runs, gzipped; summary.json always). tools/net/net_viz.html viewer: world / game
+  view, NAT shapes, uplink-load fill, links, relay routes, unreachable pairs, animated messages, node details,
+  comparison small multiples (delivered / p95 / busiest upload x profile, modes coloured) + table. Checked in
+  headless Chrome (dark + light): no script errors, no label overlaps, selection works.

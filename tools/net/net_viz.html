@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Macro net_sim viewer</title>
+<!--
+  Viewer for apps/tools/net_sim traces (many simulated peers: where they are, how they link, where relays carry
+  traffic, how messages flow) and for comparing scenarios (delivery, latency, upload as games grow).
+  Load: drop trace files (*.json, *.json.gz) and/or a net_sim summary.json on the page; or ?src=<url> (a trace,
+  a summary or a manifest.json {"traces": [...], "summaries": [...]}); or a data/manifest.json next to this page.
+  CI publishes traces on full runs to the ci-results branch: results/<machine>/netsim/.
+-->
+<style>
+:root {
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+  --border: rgba(11,11,11,0.10); --s1: #257de0; --s2: #f47230; --s3: #00b894; --critical: #dc3c3d;
+  --seq: #cce3fd,#9dc8f7,#6aabf1,#338ced,#2370cd,#1757ac,#0e3d7e; --link: 25,25,25;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747;
+    --border: rgba(255,255,255,0.10); --s1: #338ced; --s2: #e76624; --s3: #00a888; --critical: #dc3c3d;
+    --seq: #0e3d7e,#1757ac,#2370cd,#338ced,#6aabf1,#9dc8f7,#cce3fd; --link: 239,239,239;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+header h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: 600; }
+select, button, input[type=range] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+button { cursor: pointer; }
+button[aria-pressed=true] { border-color: var(--ink2); font-weight: 600; }
+label.toggle { display: inline-flex; gap: 4px; align-items: center; color: var(--ink2); }
+.muted { color: var(--ink2); }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; padding: 12px 16px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+#stage { position: relative; height: 62vh; min-height: 420px; overflow: hidden; }
+#map { width: 100%; height: 100%; display: block; cursor: crosshair; }
+#legend { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 14px; flex-wrap: wrap; align-items: center; color: var(--ink2); font-size: 12px; pointer-events: none; }
+#legend .ramp { width: 90px; height: 8px; border-radius: 4px; display: inline-block; vertical-align: middle; }
+#tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.25); display: none; max-width: 300px; z-index: 5; }
+#side { padding: 12px 14px; overflow: auto; max-height: calc(62vh + 0px); min-height: 420px; }
+#side h2 { font-size: 13px; margin: 0 0 8px; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.tile { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; }
+.tile b { display: block; font-size: 17px; font-weight: 600; }
+.tile span { color: var(--ink2); font-size: 11px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; }
+th, td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--ink2); font-weight: 500; }
+#timebar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--border); }
+#timebar input { flex: 1; }
+#compare { grid-column: 1 / -1; padding: 12px 14px; }
+#charts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.chart h3 { font-size: 12px; font-weight: 600; margin: 0 0 2px; }
+.chart svg { width: 100%; height: 170px; display: block; overflow: visible; }
+#drop { position: fixed; inset: 0; background: rgba(0,0,0,.45); color: #fff; display: none; align-items: center; justify-content: center; font-size: 20px; z-index: 9; }
+#empty { padding: 40px; text-align: center; color: var(--ink2); }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } #charts { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>net_sim viewer</h1>
+  <select id="scenario" aria-label="Scenario"></select>
+  <span role="group" aria-label="View">
+    <button id="vWorld" aria-pressed="true">World</button>
+    <button id="vGame" aria-pressed="false">Game space</button>
+  </span>
+  <label class="toggle"><input type="checkbox" id="lLinks" checked> links</label>
+  <label class="toggle"><input type="checkbox" id="lRelays" checked> relay routes</label>
+  <label class="toggle"><input type="checkbox" id="lNone"> unreachable</label>
+  <label class="toggle"><input type="checkbox" id="lFlights" checked> messages</label>
+  <span style="flex:1"></span>
+  <label class="toggle">open files <input type="file" id="files" multiple accept=".json,.gz"></label>
+</header>
+<main>
+  <div class="card">
+    <div id="stage"><canvas id="map"></canvas><div id="legend"></div><div id="empty">Drop net_sim traces (<code>*.json</code> / <code>*.json.gz</code>) and a <code>summary.json</code> here, or open files above.</div></div>
+    <div id="timebar"><button id="play">Pause</button><span class="muted">speed</span>
+      <select id="speed"><option value="0.05">1/20×</option><option value="0.1" selected>1/10×</option><option value="0.25">1/4×</option><option value="1">1×</option></select>
+      <input type="range" id="time" min="0" max="10000" value="0" aria-label="Time"><span id="clock" class="muted">0.00 s</span></div>
+  </div>
+  <div class="card" id="side"></div>
+  <div class="card" id="compare">
+    <h2 style="font-size:13px;margin:0 0 4px">Scenarios compared <span class="muted" id="cmpNote"></span>
+      <button id="tableBtn" style="float:right">Table</button></h2>
+    <div id="cmpLegend" class="muted" style="margin-bottom:6px"></div>
+    <div id="charts"></div>
+    <div id="table" style="display:none;overflow:auto;max-height:420px"></div>
+  </div>
+</main>
+<div id="tip"></div>
+<div id="drop">Drop to load</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const MODES = ["p2p", "p2p-direct", "server"], MODE_VAR = ["--s1", "--s2", "--s3"];
+const MODE_LABEL = { "p2p": "p2p + relays", "p2p-direct": "p2p direct only", "server": "dedicated server" };
+const PROFILES = ["lan", "broadband", "global", "hostile"];
+const SIZES = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512];
+const state = { traces: new Map(), summaries: new Map(), current: null, view: "world", t: 0, playing: true, selected: -1, hover: -1, last: 0 };
+
+// ------------------------------------------------------------------------------------------------ loading
+async function readBytes(blobOrResponse, name) {
+  const buf = await blobOrResponse.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  if (name.endsWith(".gz") || (bytes[0] === 0x1f && bytes[1] === 0x8b)) {
+    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return await new Response(stream).text();
+  }
+  return new TextDecoder().decode(bytes);
+}
+function addParsed(name, data) {
+  if (Array.isArray(data)) { for (const r of data) if (r && r.scenario) state.summaries.set(r.scenario, r); return; }
+  if (data && data.nodes && data.summary) { state.traces.set(data.summary.scenario, data); state.summaries.set(data.summary.scenario, data.summary); return; }
+  if (data && (data.traces || data.summaries)) return data; // a manifest
+}
+async function loadUrl(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + ": " + r.status);
+  const data = JSON.parse(await readBytes(r, url));
+  const manifest = addParsed(url, data);
+  if (manifest) {
+    const base = url.slice(0, url.lastIndexOf("/") + 1);
+    await Promise.all([...(manifest.summaries || []), ...(manifest.traces || [])].map((f) => loadUrl(base + f).catch((e) => console.warn(e))));
+  }
+}
+async function loadFiles(files) {
+  for (const f of files) {
+    try { addParsed(f.name, JSON.parse(await readBytes(f, f.name))); } catch (e) { console.warn(f.name, e); }
+  }
+  refresh();
+}
+function refresh() {
+  const sel = $("scenario"), keep = sel.value;
+  const names = [...state.traces.keys()].sort((a, b) => order(a) - order(b));
+  sel.innerHTML = names.map((n) => `<option value="${n}">${n}</option>`).join("");
+  if (names.length) { sel.value = names.includes(keep) ? keep : (names.find((n) => n.startsWith("global-064-p2p")) || names[0]); choose(sel.value); }
+  $("empty").style.display = names.length ? "none" : "block";
+  drawCharts();
+}
+function order(name) {
+  const [p, n, ...m] = name.split("-");
+  return PROFILES.indexOf(p) * 1e6 + Number(n) * 10 + MODES.indexOf(m.join("-"));
+}
+
+// ------------------------------------------------------------------------------------------------ one scenario
+const canvas = $("map"), ctx = canvas.getContext("2d");
+let proj = null;
+function choose(name) {
+  const tr = state.traces.get(name);
+  if (!tr) return;
+  state.current = tr, state.selected = -1, state.t = 0;
+  tr.byId = new Map(tr.nodes.map((n) => [n.id, n]));
+  tr.linksOf = new Map();
+  for (const l of tr.links) { for (const k of [l.a, l.b]) { if (!tr.linksOf.has(k)) tr.linksOf.set(k, []); tr.linksOf.get(k).push(l); } }
+  $("time").max = String(tr.measureMs || 10000);
+  layout();
+  side();
+}
+function layout() {
+  const tr = state.current;
+  if (!tr) return;
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr, canvas.height = h * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const pts = tr.nodes.map((n) => state.view === "world" ? [n.lon, n.lat] : [n.gx, -n.gy]);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const kx = state.view === "world" ? Math.cos(((y0 + y1) / 2) * Math.PI / 180) : 1; // (equirectangular, true at mid-latitude)
+  const spanX = Math.max((x1 - x0) * kx, 1e-4), spanY = Math.max(y1 - y0, 1e-4);
+  const s = Math.min((w - 80) / spanX, (h - 80) / spanY);
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  proj = { s, kx, cx, cy, w, h, x0, x1, y0, y1 };
+  for (const n of tr.nodes) {
+    const [x, y] = state.view === "world" ? [n.lon, n.lat] : [n.gx, -n.gy];
+    n.px = w / 2 + (x - cx) * kx * s, n.py = h / 2 - (y - cy) * s * (state.view === "world" ? 1 : -1);
+  }
+}
+const seq = () => css("--seq").split(",").map((c) => c.trim());
+function loadColour(n) {
+  const r = seq(), u = Math.max(0, Math.min(1, n.upKbps > 0 ? n.sentKbps / n.upKbps : 0));
+  return r[Math.min(r.length - 1, Math.floor(u * r.length))];
+}
+function shape(n, x, y, r) {
+  ctx.beginPath();
+  if (n.server) { ctx.arc(x, y, r * 2, 0, Math.PI * 2); }
+  else if (n.nat === "open") { ctx.arc(x, y, r, 0, Math.PI * 2); }
+  else if (n.nat === "cone") { ctx.rect(x - r * 0.9, y - r * 0.9, r * 1.8, r * 1.8); }
+  else { ctx.moveTo(x, y - r * 1.15); ctx.lineTo(x + r * 1.05, y + r * 0.75); ctx.lineTo(x - r * 1.05, y + r * 0.75); ctx.closePath(); }
+}
+function draw() {
+  const tr = state.current;
+  if (!tr || !proj) return;
+  const { w, h } = proj, ink = css("--ink"), ink2 = css("--ink2"), link = css("--link"), surface = css("--surface");
+  ctx.clearRect(0, 0, w, h);
+  // graticule (world view, when the map is wide enough to need one)
+  if (state.view === "world" && proj.x1 - proj.x0 > 20) {
+    ctx.strokeStyle = css("--grid"), ctx.lineWidth = 1;
+    for (let lon = -180; lon <= 180; lon += 30) { const x = w / 2 + (lon - proj.cx) * proj.kx * proj.s; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+    for (let lat = -60; lat <= 75; lat += 30) { const y = h / 2 - (lat - proj.cy) * proj.s; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+  }
+  // region labels (world view)
+  if (state.view === "world") {
+    const regions = new Map();
+    for (const n of tr.nodes) { if (n.server) continue; const r = regions.get(n.region) || { x: 0, y: 0, k: 0 }; r.x += n.px, r.y += n.py, r.k++; regions.set(n.region, r); }
+    ctx.fillStyle = ink2, ctx.font = "12px system-ui, sans-serif", ctx.textAlign = "center";
+    for (const [name, r] of regions) ctx.fillText(name, r.x / r.k, r.y / r.k - 18);
+  }
+  const sel = state.selected, focus = sel >= 0;
+  const touches = (a, b) => !focus || a === sel || b === sel;
+  // direct links
+  if ($("lLinks").checked) {
+    const base = tr.links.length > 3000 ? 0.05 : tr.links.length > 800 ? 0.09 : 0.16;
+    ctx.lineWidth = 1;
+    for (const l of tr.links) {
+      const a = tr.byId.get(l.a), b = tr.byId.get(l.b);
+      const on = touches(l.a, l.b);
+      ctx.strokeStyle = `rgba(${link},${focus ? (on ? 0.55 : 0.03) : base})`;
+      ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke();
+    }
+  }
+  // relay routes (dashed, bent through the relay) and pairs with no route
+  if ($("lRelays").checked || $("lNone").checked) {
+    ctx.setLineDash([4, 4]);
+    for (const [s, v, d] of tr.routes) {
+      const on = touches(s, d) || v === sel;
+      if (v < 0) {
+        if (!$("lNone").checked || (focus && !on)) continue;
+        const a = tr.byId.get(s), b = tr.byId.get(d);
+        ctx.strokeStyle = css("--critical"), ctx.globalAlpha = focus ? 0.8 : 0.35, ctx.lineWidth = 1;
+        ctx.setLineDash([1, 3]); ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke(); ctx.setLineDash([4, 4]);
+        continue;
+      }
+      if (!$("lRelays").checked || (focus && !on)) continue;
+      const a = tr.byId.get(s), r = tr.byId.get(v), b = tr.byId.get(d);
+      ctx.strokeStyle = ink, ctx.globalAlpha = focus ? 0.75 : 0.22, ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.quadraticCurveTo(2 * r.px - (a.px + b.px) / 2, 2 * r.py - (a.py + b.py) / 2, b.px, b.py); ctx.stroke();
+    }
+    ctx.setLineDash([]), ctx.globalAlpha = 1;
+  }
+  // messages in flight (sampled), straight or through their relay / the server
+  if ($("lFlights").checked) {
+    ctx.fillStyle = ink;
+    for (const [t0, t1, s, v, d] of tr.flights) {
+      if (state.t < t0 || state.t > t1) continue;
+      if (focus && s !== sel && d !== sel && v !== sel) continue;
+      const u = (state.t - t0) / Math.max(1e-3, t1 - t0);
+      const a = tr.byId.get(s), b = tr.byId.get(d), m = tr.byId.get(v);
+      let x, y;
+      if (v === s || v === d || !m) { x = a.px + (b.px - a.px) * u, y = a.py + (b.py - a.py) * u; }
+      else {
+        const l1 = Math.hypot(m.px - a.px, m.py - a.py), l2 = Math.hypot(b.px - m.px, b.py - m.py), k = (l1 + l2) * u;
+        if (k <= l1) { x = a.px + (m.px - a.px) * (k / Math.max(l1, 1e-6)), y = a.py + (m.py - a.py) * (k / Math.max(l1, 1e-6)); }
+        else { const q = (k - l1) / Math.max(l2, 1e-6); x = m.px + (b.px - m.px) * q, y = m.py + (b.py - m.py) * q; }
+      }
+      ctx.globalAlpha = 0.85; ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  // nodes: shape = NAT, fill = share of the uplink used; a 2px surface ring keeps overlaps apart
+  const r = tr.nodes.length > 200 ? 4 : 5;
+  for (const n of tr.nodes) {
+    const dim = focus && n.id !== sel && !(tr.linksOf.get(sel) || []).some((l) => l.a === n.id || l.b === n.id);
+    ctx.globalAlpha = dim ? 0.25 : 1;
+    shape(n, n.px, n.py, r);
+    ctx.fillStyle = n.server ? surface : loadColour(n); ctx.fill();
+    ctx.lineWidth = n.server ? 2.5 : 2; ctx.strokeStyle = n.server ? ink : surface; ctx.stroke();
+    if (n.id === sel || n.id === state.hover) { shape(n, n.px, n.py, r + 3); ctx.lineWidth = 1.5; ctx.strokeStyle = ink; ctx.stroke(); }
+  }
+  ctx.globalAlpha = 1;
+  const server = tr.nodes.find((n) => n.server);
+  if (server) { ctx.fillStyle = ink, ctx.font = "600 12px system-ui, sans-serif", ctx.textAlign = "left"; ctx.fillText("server", server.px + 14, server.py + 4); }
+  legend();
+}
+function legend() {
+  const r = seq();
+  $("legend").innerHTML =
+    `<span>shape = NAT: ● open &nbsp;■ cone &nbsp;▲ symmetric</span>` +
+    `<span>uplink used 0% <i class="ramp" style="background:linear-gradient(90deg,${r.join(",")})"></i> 100%</span>` +
+    `<span>— direct link &nbsp; ┄ relay route${$("lNone").checked ? ' &nbsp;<span style="color:var(--critical)">⋯ no route</span>' : ""} &nbsp; • message</span>`;
+}
+
+// ------------------------------------------------------------------------------------------------ side panel
+const f0 = (v) => v < 0 ? "–" : Math.round(v).toLocaleString();
+const pct = (v) => v < 0 ? "–" : (v * 100).toFixed(1) + "%";
+const kbps = (v) => v < 0 ? "–" : v >= 1000 ? (v / 1000).toFixed(1) + " Mbit/s" : Math.round(v) + " kbit/s";
+function side() {
+  const tr = state.current;
+  if (!tr) return;
+  const s = tr.summary;
+  let html = `<h2>${s.scenario}</h2><div class="muted" style="margin:-4px 0 10px">${s.size} players · ${MODE_LABEL[s.mode] || s.mode} · each sees ~${Math.round(s.interest)}</div>
+  <div class="tiles">
+    <div class="tile"><b>${pct(s.delivered)}</b><span>state updates delivered</span></div>
+    <div class="tile"><b>${f0(s.latency_p50_ms)} / ${f0(s.latency_p95_ms)} ms</b><span>latency p50 / p95</span></div>
+    <div class="tile"><b>${s.stretch_p50 < 0 ? "–" : s.stretch_p50.toFixed(2) + "×"}</b><span>vs the ideal path (p50)</span></div>
+    <div class="tile"><b>${s.direct} / ${s.relayed} / ${s.unreachable}</b><span>pairs direct / relayed / no route</span></div>
+    <div class="tile"><b>${kbps(s.up_kbps_p50)}</b><span>player upload p50 (max ${kbps(s.up_kbps_max)})</span></div>
+    <div class="tile"><b>${s.mode === "server" ? kbps(s.server_kbps) : kbps(s.relay_kbps_max)}</b><span>${s.mode === "server" ? "server upload" : "busiest relay"}</span></div>
+  </div>`;
+  const n = tr.byId.get(state.selected);
+  if (n) {
+    const links = (tr.linksOf.get(n.id) || []).map((l) => ({ other: l.a === n.id ? l.b : l.a, rtt: l.rtt, loss: l.loss })).sort((a, b) => a.rtt - b.rtt);
+    const via = tr.routes.filter((r) => r[0] === n.id && r[1] >= 0), relaysFor = tr.routes.filter((r) => r[1] === n.id).length;
+    const none = tr.routes.filter((r) => (r[0] === n.id || r[2] === n.id) && r[1] < 0).length;
+    html += `<h2>${n.server ? "Server" : "Player " + n.id}</h2>
+    <table><tr><td>where</td><td>${n.region}</td></tr><tr><td>connection</td><td>${n.access} · NAT ${n.nat}</td></tr>
+    <tr><td>last mile</td><td>${n.accessMs.toFixed(1)} ms</td></tr><tr><td>uplink</td><td>${kbps(n.sentKbps)} of ${kbps(n.upKbps)} (${pct(n.upKbps > 0 ? n.sentKbps / n.upKbps : 0)})</td></tr>
+    <tr><td>relaying for others</td><td>${kbps(n.forwardKbps)} · ${relaysFor} routes</td></tr><tr><td>talks to</td><td>${n.interest} players</td></tr>
+    <tr><td>direct links</td><td>${links.length}</td></tr><tr><td>through relays</td><td>${via.length}</td></tr>
+    <tr><td>no route</td><td>${none ? `<span style="color:var(--critical)">✕ ${none}</span>` : "0"}</td></tr></table>
+    <h2 style="margin-top:12px">Links by round trip</h2>
+    <table><tr><th>to</th><th>rtt ms</th><th>loss</th></tr>${links.slice(0, 60).map((l) => `<tr><td>${tr.byId.get(l.other)?.server ? "server" : "player " + l.other} <span class="muted">${tr.byId.get(l.other)?.region || ""}</span></td><td>${l.rtt.toFixed(1)}</td><td>${pct(l.loss)}</td></tr>`).join("")}</table>`;
+  } else {
+    html += `<p class="muted">Click a node for its links, relays and load. Hover for a summary.</p>`;
+    const tl = tr.timeline || [];
+    if (tl.length) html += `<h2>Over the measured 10 s</h2><table><tr><th>t</th><th>delivered</th><th>p95 ms</th></tr>${tl.filter((_, i) => i % 2 === 0).map(([t, d, p]) => `<tr><td>${(t / 1000).toFixed(0)} s</td><td>${pct(d)}</td><td>${f0(p)}</td></tr>`).join("")}</table>`;
+  }
+  $("side").innerHTML = html;
+}
+
+// ------------------------------------------------------------------------------------------------ interaction
+function nodeAt(x, y) {
+  const tr = state.current;
+  if (!tr) return -1;
+  let best = -1, bd = 12 * 12;
+  for (const n of tr.nodes) { const d = (n.px - x) ** 2 + (n.py - y) ** 2; if (d < bd) bd = d, best = n.id; }
+  return best;
+}
+canvas.addEventListener("mousemove", (e) => {
+  const rect = canvas.getBoundingClientRect(), id = nodeAt(e.clientX - rect.left, e.clientY - rect.top);
+  state.hover = id;
+  const tip = $("tip"), n = state.current?.byId.get(id);
+  if (!n) { tip.style.display = "none"; return; }
+  tip.innerHTML = `<b>${n.server ? "server" : "player " + n.id}</b> · ${n.region}<br>${n.access}, NAT ${n.nat}, last mile ${n.accessMs.toFixed(1)} ms<br>uplink ${kbps(n.sentKbps)} of ${kbps(n.upKbps)}${n.forwardKbps > 1 ? `<br>relaying ${kbps(n.forwardKbps)}` : ""}<br>${(state.current.linksOf.get(id) || []).length} direct links`;
+  tip.style.display = "block", tip.style.left = Math.min(e.clientX + 14, innerWidth - 310) + "px", tip.style.top = e.clientY + 14 + "px";
+});
+canvas.addEventListener("mouseleave", () => { state.hover = -1; $("tip").style.display = "none"; });
+canvas.addEventListener("click", (e) => {
+  const rect = canvas.getBoundingClientRect(), id = nodeAt(e.clientX - rect.left, e.clientY - rect.top);
+  state.selected = id === state.selected ? -1 : id;
+  side();
+});
+$("scenario").addEventListener("change", (e) => choose(e.target.value));
+for (const [id, view] of [["vWorld", "world"], ["vGame", "game"]]) {
+  $(id).addEventListener("click", () => { state.view = view; $("vWorld").setAttribute("aria-pressed", view === "world"); $("vGame").setAttribute("aria-pressed", view === "game"); layout(); });
+}
+for (const id of ["lLinks", "lRelays", "lNone", "lFlights"]) $(id).addEventListener("change", () => draw());
+$("play").addEventListener("click", () => { state.playing = !state.playing; $("play").textContent = state.playing ? "Pause" : "Play"; });
+$("time").addEventListener("input", (e) => { state.t = Number(e.target.value); });
+$("files").addEventListener("change", (e) => loadFiles(e.target.files));
+addEventListener("dragover", (e) => { e.preventDefault(); $("drop").style.display = "flex"; });
+addEventListener("dragleave", (e) => { if (e.target === $("drop")) $("drop").style.display = "none"; });
+addEventListener("drop", (e) => { e.preventDefault(); $("drop").style.display = "none"; loadFiles(e.dataTransfer.files); });
+addEventListener("resize", () => { layout(); drawCharts(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { drawCharts(); });
+function frame(ts) {
+  const dt = state.last ? ts - state.last : 0;
+  state.last = ts;
+  const tr = state.current;
+  if (tr && state.playing) {
+    const max = tr.measureMs || 10000;
+    state.t = (state.t + dt * Number($("speed").value)) % max;
+    $("time").value = String(Math.round(state.t));
+  }
+  $("clock").textContent = (state.t / 1000).toFixed(2) + " s";
+  draw();
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------------------------------------------ comparison charts
+const METRICS = [
+  { key: "delivered", title: "Delivered", fmt: pct, max: 1, min: 0 },
+  { key: "latency_p95_ms", title: "Latency p95 (ms)", fmt: f0, min: 0 },
+  { key: "up_kbps_max", title: "Busiest player upload", fmt: kbps, min: 0 },
+];
+function drawCharts() {
+  const rows = [...state.summaries.values()];
+  const charts = $("charts");
+  if (!rows.length) { charts.innerHTML = '<p class="muted">Load net_sim results to compare scenarios.</p>'; $("cmpLegend").innerHTML = ""; return; }
+  $("cmpNote").textContent = `· ${rows.length} scenarios loaded · x: players (log scale)`;
+  $("cmpLegend").innerHTML = MODES.map((m, i) => `<span style="margin-right:14px"><svg width="22" height="10"><line x1="1" y1="5" x2="21" y2="5" stroke="${css(MODE_VAR[i])}" stroke-width="2"/><circle cx="11" cy="5" r="3.5" fill="${css(MODE_VAR[i])}" stroke="${css("--surface")}" stroke-width="1.5"/></svg> ${MODE_LABEL[m]}</span>`).join("");
+  const profiles = PROFILES.filter((p) => rows.some((r) => r.profile === p));
+  charts.style.gridTemplateColumns = `repeat(${Math.max(1, profiles.length)}, minmax(0, 1fr))`;
+  let html = "";
+  for (const metric of METRICS) for (const p of profiles) html += `<div class="chart"><h3>${metric.title} <span class="muted">· ${p}</span></h3><svg data-metric="${metric.key}" data-profile="${p}"></svg></div>`;
+  charts.innerHTML = html;
+  for (const svg of charts.querySelectorAll("svg")) chart(svg, rows, METRICS.find((m) => m.key === svg.dataset.metric), svg.dataset.profile);
+  table(rows);
+}
+function chart(svg, rows, metric, profile) {
+  const W = svg.clientWidth || 260, H = 170, L = 44, R = 10, T = 8, B = 22;
+  const data = MODES.map((m) => rows.filter((r) => r.profile === profile && r.mode === m && r[metric.key] >= 0).sort((a, b) => a.size - b.size));
+  const sizes = SIZES.filter((s) => rows.some((r) => r.profile === profile && r.size === s));
+  if (!sizes.length) return;
+  const vals = data.flat().map((r) => r[metric.key]);
+  let lo = metric.min ?? Math.min(...vals), hi = metric.max ?? Math.max(...vals, 1e-9);
+  if (metric.key === "delivered") lo = Math.min(lo, Math.floor(Math.min(...vals, 1) * 10) / 10);
+  hi = hi === lo ? lo + 1 : hi;
+  const xi = (s) => L + (sizes.length === 1 ? 0.5 : sizes.indexOf(s) / (sizes.length - 1)) * (W - L - R);
+  const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const ink2 = css("--ink2"), grid = css("--grid"), axis = css("--axis"), surface = css("--surface");
+  let g = "";
+  for (let k = 0; k <= 3; k++) { const v = lo + (hi - lo) * k / 3, yy = y(v); g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="${k ? grid : axis}"/><text x="${L - 6}" y="${yy + 4}" text-anchor="end" fill="${ink2}" font-size="10">${metric.fmt(v)}</text>`; }
+  for (const s of sizes) g += `<text x="${xi(s)}" y="${H - 6}" text-anchor="middle" fill="${ink2}" font-size="10">${s}</text>`;
+  const ends = [];
+  data.forEach((series, i) => {
+    if (!series.length) return;
+    const c = css(MODE_VAR[i]);
+    g += `<polyline fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" points="${series.map((r) => `${xi(r.size)},${y(r[metric.key])}`).join(" ")}"/>`;
+    for (const r of series) g += `<circle cx="${xi(r.size)}" cy="${y(r[metric.key])}" r="4" fill="${c}" stroke="${surface}" stroke-width="2"/>`;
+    const last = series[series.length - 1];
+    ends.push({ y: y(last[metric.key]), x: xi(last.size), label: MODES[i] });
+  });
+  // direct labels at the line ends, nudged apart
+  ends.sort((a, b) => a.y - b.y);
+  for (let k = 1; k < ends.length; k++) ends[k].y = Math.max(ends[k].y, ends[k - 1].y + 13);
+  for (const e of ends) g += `<text x="${Math.min(e.x + 6, W - 2)}" y="${e.y + 3}" fill="${ink2}" font-size="10" text-anchor="${e.x + 50 > W ? "end" : "start"}" dx="${e.x + 50 > W ? -10 : 0}">${e.label}</text>`;
+  g += `<line class="cross" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="${axis}" visibility="hidden"/>`;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = g;
+  // hover: a crosshair column with every mode's value at that size; click loads that scenario's trace
+  const pick = (ev) => {
+    const rect = svg.getBoundingClientRect(), x = (ev.clientX - rect.left) * (W / rect.width);
+    let best = sizes[0];
+    for (const s of sizes) if (Math.abs(xi(s) - x) < Math.abs(xi(best) - x)) best = s;
+    return best;
+  };
+  svg.onmousemove = (ev) => {
+    const s = pick(ev), cross = svg.querySelector(".cross");
+    cross.setAttribute("x1", xi(s)), cross.setAttribute("x2", xi(s)), cross.setAttribute("visibility", "visible");
+    const lines = MODES.map((m, i) => { const r = rows.find((q) => q.profile === profile && q.size === s && q.mode === m); return r ? `<span style="color:${css(MODE_VAR[i])}">●</span> ${MODE_LABEL[m]}: <b>${metric.fmt(r[metric.key])}</b>` : ""; }).filter(Boolean);
+    const tip = $("tip");
+    tip.innerHTML = `<b>${profile}, ${s} players</b><br>${lines.join("<br>")}<br><span class="muted">click to open its trace</span>`;
+    tip.style.display = "block", tip.style.left = Math.min(ev.clientX + 14, innerWidth - 310) + "px", tip.style.top = ev.clientY + 14 + "px";
+  };
+  svg.onmouseleave = () => { svg.querySelector(".cross")?.setAttribute("visibility", "hidden"); $("tip").style.display = "none"; };
+  svg.onclick = (ev) => {
+    const s = pick(ev), name = MODES.map((m) => `${profile}-${String(s).padStart(3, "0")}-${m}`).find((n) => state.traces.has(n));
+    if (name) { $("scenario").value = name; choose(name); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  };
+}
+function table(rows) {
+  rows = rows.slice().sort((a, b) => order(a.scenario) - order(b.scenario));
+  $("table").innerHTML = `<table><tr><th>scenario</th><th>delivered</th><th>p50 ms</th><th>p95 ms</th><th>stretch</th><th>direct</th><th>relayed</th><th>no route</th><th>upload p50</th><th>upload max</th><th>server</th><th>relay max</th><th>CPU ms / sim s</th></tr>` +
+    rows.map((r) => `<tr><td>${r.scenario}</td><td>${pct(r.delivered)}</td><td>${f0(r.latency_p50_ms)}</td><td>${f0(r.latency_p95_ms)}</td><td>${r.stretch_p50 < 0 ? "–" : r.stretch_p50.toFixed(2)}</td><td>${r.direct}</td><td>${r.relayed}</td><td>${r.unreachable}</td><td>${kbps(r.up_kbps_p50)}</td><td>${kbps(r.up_kbps_max)}</td><td>${r.server_kbps ? kbps(r.server_kbps) : "–"}</td><td>${r.relay_kbps_max ? kbps(r.relay_kbps_max) : "–"}</td><td>${f0(r.cpu_ms_per_sim_s)}</td></tr>`).join("") + "</table>";
+}
+$("tableBtn").addEventListener("click", () => {
+  const show = $("table").style.display === "none";
+  $("table").style.display = show ? "block" : "none", $("charts").style.display = show ? "none" : "grid";
+  $("tableBtn").textContent = show ? "Charts" : "Table";
+});
+
+// ------------------------------------------------------------------------------------------------ start
+(async () => {
+  const src = new URLSearchParams(location.search).get("src");
+  try { await loadUrl(src || "data/manifest.json"); } catch (e) { if (src) console.warn(e); }
+  refresh();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
