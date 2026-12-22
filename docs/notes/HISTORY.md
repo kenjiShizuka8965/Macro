@@ -830,3 +830,10 @@
 - Kernel language: Loop(count, std::vector<Expr> init, body(i, accs) -> next accs). IR: LoopCarry (a=LoopStart, b=init; never shared), LoopCarryNext (a=carry, b=next; a memory op so LoopEnd.c keeps it live), LoopCarryResult (a=carry, b=LoopEnd; AnalyseLoops places it after the loop). Backends: SPIR-V (Function var per carry, stored at Open), MSL/WGSL/Slang (carryN declared before the for; value = i==0 ? init : carryN; next = statement), software (hidden state register per carry, never reused; LoopCarry copies init at counter 0; LoopCarryNext respects LoopWhile done lanes), vertex evaluator. TestLoopCarries passes software + llvmpipe.
 - lib::MatMul fp32 MatMulTiled64: 64x64 C per 64-thread group, 8x8 per thread in 16 carries, K chunks of 16 staged (A transposed). llvmpipe 13.9 -> 29.2 GFLOPS (2.1x). op_bench lib.matmul.t32 = A/B of the old kernel; lib::ForceMatMulVariantForTests.
 - Next (matrix units): represent a 16x16 C tile as float4 per thread (row l>>2, cols 4(l&3)..+3) and add a register MatMulAcc whose carries the SPIR-V emitter types as coop matrices (owner subgroup = tile % NumSubgroups); MSL simdgroup 8x8 likewise. Wait for CI tiled64 numbers first.
+
+## 2026-12-22 ~01:21
+- CI tiled64 (fp32, 2048^3): XTX 14.1 -> 23.7 TFLOPS (39% of peak; energy/op 531 -> 292 mJ), M1 486 -> 849 GFLOPS (33%), M5 1323 -> 1813. Half inputs now take tiled64 too (matrix path 2x slower everywhere); op_bench lib.matmul.mu keeps the matrix path measured, lib.matmul.t32 the old kernel.
+- Matrix K chunk 64 was a regression (XTX 2x slower, M1 +60%): back to 16.
+- alu.fma bench folded by Metal fast maths after the unroll pragma (M1 120% of peak): body now acc * acc.wxyz + c.
+- ui scene screenshot (macmini gl->Metal and gfx, xtx gfx): request received, frame recorded with capture, readback never delivered, ~17K fps after -> likely every gfx frame skipped; render_validate now keeps [gfx]/skipped lines to confirm.
+- Software lib.matmul via HostCompute on CI: M1 1340 GFLOPS (Accelerate/AMX), 5950X 570.
