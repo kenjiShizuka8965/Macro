@@ -912,3 +912,9 @@
     with vector extensions (MSVC: Monocypher scalar). Lock 2.48 -> 1.30 ms/MB.
   - Linux UDP GSO (SendBatch, UDP_SEGMENT) + recvmmsg with UDP_GRO; other OSes loop.
   - no allocation per packet in send/receive (reused buffers, lane order sorted once per SendPackets).
+
+## 2026-12-22 17:25
+- CI runner: p2p runs on its own thread (started after the build, joined before publishing). Per-job change
+  selection: JOB_PATHS per job, run when its paths changed since the commit it last PASSED (state["passed"]); test
+  picks core-test / gfx-test / module-test; build.zig only re-runs compile + correctness jobs; full run every 24 h per
+  runner (FULL_HOURS; also first run, --full, --once, --jobs); compile timing only in full runs. Replaces HEAVY_JOBS.

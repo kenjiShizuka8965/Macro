@@ -68,6 +68,23 @@ change what a machine runs, edit the file and push; the runners follow on their 
 
 Machines not listed get `default`. `--jobs a,b` on the command line overrides the profile.
 
+## What each run tests
+
+Most commits touch one corner of the tree, so a run tests only what changed. Each job lists the paths it depends on
+(`JOB_PATHS` in `ci_runner.py`). It runs when one of those changed since the last commit on which that job
+**passed**, so a failing job keeps running until it is fixed, and a job skipped for many commits still sees
+everything that changed in between. `test` picks only the affected test programs (`core-test`, `gfx-test`,
+`module-test`). A docs-only commit runs nothing. A `build.zig` change re-runs the compile and correctness jobs,
+but not the perf ones. Skipped jobs appear in the results with the reason and `lastPassed`.
+
+Every 24 hours (`FULL_HOURS`) each runner does a **full run** of everything in its profile, whatever changed, to
+keep the whole engine tracked. A machine's first run, `--full`, `--once` and `--jobs` are full runs too. The
+whole-engine compile timing (`compile`) runs only in full runs.
+
+`p2p` (machine to machine over IPv6 and IPv4; needs `~/.macro-ci/p2p-shared.key`, the same on every CI machine)
+runs on its own thread, started right after the build, so waiting on other machines never holds up the other jobs.
+Its result is collected before the run is published.
+
 `coverage` (heavy) runs every Khronos sample model, in every variant, through the loader. That's about 2 GB of
 models, fetched once. Each file comes out as ok, loaded with warnings, failed, or crashed, and the job builds a
 table of which extensions are ignored and which are required by models that then fail to load. Every model that

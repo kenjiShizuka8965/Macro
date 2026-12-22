@@ -56,6 +56,7 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import counters  # hardware counters + energy per run (tools/ci/counters.py)
@@ -1032,8 +1033,8 @@ def jobs_for(args, home, repo, zig):
                  "import subprocess, sys, os; "
                  f"r = subprocess.call([{zig!r}, 'build', '-Dtarget=wasm32-wasi', '-Doptimize=fast', '--prefix', {str(home / 'web')!r}], cwd={str(repo)!r}); "
                  f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'webdriver_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--json', {str(home / 'browsers.json')!r}]))"], 3600))
-    jobs.insert(4, ("p2p", "correctness", None, 900))
     jobs.insert(4, ("net", "correctness", None, 300))
+    jobs.insert(1, ("p2p", "correctness", None, 900)) # (right after the build: it runs on its own thread, alongside the rest)
     jobs.insert(4, ("validate", "correctness", None, 3600))
     profile, profile_jobs = load_profile(repo, args.machine)
     wanted = set(args.jobs.split(",")) if args.jobs else (set(profile_jobs) if profile_jobs else None)
@@ -1042,20 +1043,80 @@ def jobs_for(args, home, repo, zig):
     return [j for j in jobs if wanted is None or j[0] in wanted]
 
 
-# What a commit touched decides what is worth running (most commits change one corner of the tree):
+# What a commit touched decides what is worth running (most commits change one corner of the tree). Each job lists
+# the paths it depends on; it runs when one of them changed since the last commit on which that job PASSED (so a
+# failing job keeps running until it is fixed, and a job skipped for a while still sees everything that changed).
+# Every FULL_HOURS each runner does a full run of everything regardless, to keep the whole engine tracked.
 DOCS_ONLY = re.compile(r"^(docs/|.*\.md$|THIRD_PARTY|LICENSE|\.github/)")
-ENGINE = re.compile(r"^(core/|lib/|modules/|runtime/|vendor/|build\.zig|tools/ci/)")
-HEAVY_JOBS = {"compile", "coverage", "fuzz"} # hours together: at most every HEAVY_HOURS unless the engine changed
-HEAVY_HOURS = 12
+FULL_HOURS = 24
+_B = r"|^build\.zig" # (a build-script change re-runs the compile + correctness jobs; perf jobs wait for the full run)
+CODE = r"^(core|lib|modules|runtime|vendor|apps|examples|user|tests|assets)/" + _B
+TEST_STEPS = { # `zig build test` = all three (+ a short fuzz round); a partial run picks the steps that changed
+    "core-test": r"^(core/|vendor/meshoptimizer/|tests/core_tests)" + _B,
+    "gfx-test": r"^(core/|lib/gfx/|vendor/vulkan/|tests/gfx_tests)" + _B,
+    "module-test": r"^(core|lib|modules|runtime|vendor|assets)/|^tests/(module_tests|interface_tests|data/|models/|ui/|ui_ref/)" + _B,
+}
+WEB = r"^(core|lib|modules|runtime|vendor|apps/web|tools/web)/|^tests/(gfx_web|fs_web)" + _B
+APPS = r"^(core|lib|modules|runtime|vendor|apps|assets)/|^tests/(ui|tas|ui_ref)/"
+GFX = r"^(core/|lib/gfx/|vendor/vulkan/|apps/gfx_demo/)"
+JOB_PATHS = {
+    "build": CODE,
+    "test": "|".join(TEST_STEPS.values()),
+    "fuzz": r"^(core/|modules/(ui|media|net)/|vendor/meshoptimizer/|tests/fuzz_parsers)" + _B,
+    "web": WEB, "browsers": WEB,
+    "raster": GFX, "ops": GFX,
+    "usage": APPS, "tas": APPS,
+    "stress": r"^(core|lib|modules|runtime|apps/stress|tests/stress)/",
+    "cross": CODE,
+    "coverage": r"^(modules/(ui|media)/|tests/ui/)",
+    "render-validate": r"^(core/|lib/gfx/|modules/(render|models|ui)/|vendor/vulkan/|apps/(lab3d|model_viewer|ui_demo)/)",
+    "validate": r"^(core/|lib/gfx/|vendor/vulkan/|tests/gfx_tests)" + _B,
+    "net": r"^(core/|modules/net/|apps/net_test/)",
+    "p2p": r"^(core/|modules/net/|apps/tools/net_probe|tools/ci/ci_runner\.py)",
+}
+FULL_ONLY = {"compile"} # (whole-engine compile timing: only in full runs)
 
 
-def changed_files(repo, home, sha):
-    """Paths changed since the commit this machine tested last (or since the parent); None: unknown (run all)."""
-    state_file = home / "state.json"
-    last = json.loads(state_file.read_text()).get("last") if state_file.exists() else None
-    base = last if last and git(repo, "cat-file", "-e", last + "^{commit}", check=False) is not None else f"{sha}^"
+def changed_files(repo, base, sha):
+    """Paths changed between two commits; None: unknown (treat as everything)."""
+    if not base or git(repo, "cat-file", "-e", base + "^{commit}", check=False) is None:
+        return None
     out = git(repo, "diff", "--name-only", base, sha, check=False)
     return None if out is None else [l for l in out.splitlines() if l.strip()]
+
+
+def plan_jobs(repo, state, sha, names, full):
+    """{job: None (run) or reason it is skipped}, plus the test steps to run. Reads state["passed"][job] = commit."""
+    plan, passed, cache = {}, state.get("passed", {}), {}
+    def changes(base):
+        if base not in cache:
+            cache[base] = changed_files(repo, base, sha)
+        return cache[base]
+    test_steps = None
+    for name in names:
+        if full:
+            plan[name] = None
+            continue
+        if name in FULL_ONLY:
+            plan[name] = f"full runs only (every {FULL_HOURS} h)"
+            continue
+        if name == "build":
+            continue # (decided below: whenever anything else runs)
+        base = passed.get(name)
+        files = changes(base)
+        pattern = re.compile(JOB_PATHS.get(name, CODE))
+        if files is None:
+            plan[name] = None
+        elif base == sha:
+            plan[name] = "passed on this commit"
+        else:
+            hits = [f for f in files if pattern.search(f)]
+            plan[name] = None if hits else f"nothing it depends on changed since {base[:12]}"
+        if name == "test" and plan[name] is None and files is not None:
+            test_steps = [step for step, rx in TEST_STEPS.items() if any(re.search(rx, f) for f in files)] or None
+    if "build" in names:
+        plan["build"] = None if any(v is None for k, v in plan.items() if k != "build") else "nothing to test"
+    return plan, test_steps
 
 
 def test_commit(args, home, repo, zig, sha):
@@ -1069,28 +1130,37 @@ def test_commit(args, home, repo, zig, sha):
         log("probe")
         result["host"] = probe(zig)
     ok = True
-    changed = None if args.jobs else changed_files(repo, home, sha)
     state_file = home / "state.json"
     state = json.loads(state_file.read_text()) if state_file.exists() else {}
-    heavy_due = time.time() - state.get("heavy_at", 0) > HEAVY_HOURS * 3600
-    engine_changed = changed is None or any(ENGINE.match(f) for f in changed)
-    if changed is not None:
-        result["changed"] = len(changed)
-    if changed is not None and changed and all(DOCS_ONLY.match(f) for f in changed):
-        log("docs only: nothing to run")
-        result["skipped"] = "docs only"
-        result["ok"] = True
-        result["finished"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
-        return result
-    ran_heavy = False
-    for name, group, cmd, timeout in jobs_for(args, home, repo, zig):
+    jobs = jobs_for(args, home, repo, zig)
+    full = bool(args.jobs) or getattr(args, "full", False) or getattr(args, "once", False) or time.time() - state.get("full_at", 0) > FULL_HOURS * 3600
+    plan, test_steps = plan_jobs(repo, state, sha, [j[0] for j in jobs], full)
+    result["full"] = full
+    if not full:
+        log(f"partial run: {', '.join(n for n, why in plan.items() if why is None) or 'nothing'}"
+            + (f" (tests: {', '.join(test_steps)})" if test_steps else ""))
+    passed = state.setdefault("passed", {})
+    p2p_thread = None
+    for name, group, cmd, timeout in jobs:
+        if plan.get(name) is not None:
+            result["jobs"][name] = {"group": group, "skipped": plan[name], "lastPassed": passed.get(name)}
+            continue
         if name != "build" and result["jobs"].get("build", {}).get("exit", 0) != 0:
             result["jobs"][name] = {"group": group, "skipped": "build failed"}
             continue
-        if name in HEAVY_JOBS and not args.jobs and not heavy_due and not engine_changed:
-            result["jobs"][name] = {"group": group, "skipped": f"no engine change, ran within {HEAVY_HOURS} h"}
+        if name == "p2p": # waits on other machines' timing, not on this one: its own thread, alongside the other jobs
+            holder = {}
+            def run_p2p(holder=holder):
+                try:
+                    holder["job"] = p2p_job(args, home, repo, logs)
+                except Exception as e: # (a thread's exception would otherwise vanish)
+                    holder["job"] = {"exit": 1, "seconds": 0, "timed_out": False, "failures": [f"p2p crashed: {e}"], "metrics": [], "tail": []}
+            p2p_thread = (threading.Thread(target=run_p2p, name="p2p", daemon=True), holder, group, time.time())
+            p2p_thread[0].start()
+            log("p2p: started on its own thread")
             continue
-        ran_heavy = ran_heavy or name in HEAVY_JOBS
+        if name == "test" and test_steps and not full:
+            cmd = [zig, "build", *test_steps, "-Doptimize=fast"]
         log(f"{name} ({group})")
         load_before = machine_load() if group in ("perf", "usage") else None
         if name == "usage":
@@ -1136,12 +1206,29 @@ def test_commit(args, home, repo, zig, sha):
             if load_before.get("busy"):
                 job.setdefault("metrics", []).append(f"{name}: machine busy during the run ({', '.join(load_before.get('others', [])) or 'load ' + str(load_before.get('load1'))}): numbers muddied")
         result["jobs"][name] = job
+        if job["exit"] == 0:
+            passed[name] = sha
+        else:
+            passed.pop(name, None)
         if name == "build" and job["exit"] == 0:
             result["sizes"] = binary_sizes(repo)
         ok = ok and job["exit"] == 0
         log(f"{name}: exit {job['exit']} in {job['seconds']:.0f} s" + (" (TIMEOUT)" if job.get("timed_out") else ""))
+    if p2p_thread is not None:
+        thread, holder, group, started = p2p_thread
+        thread.join(timeout=max(1, P2P_BUDGET + 240 - (time.time() - started)))
+        job = holder.get("job") or {"exit": 1, "seconds": round(time.time() - started, 1), "timed_out": True,
+                                    "failures": ["p2p did not finish in time (thread left running)"], "metrics": [], "tail": []}
+        job["group"], job["thread"] = group, True
+        result["jobs"]["p2p"] = job
+        if job["exit"] == 0:
+            passed["p2p"] = sha
+        else:
+            passed.pop("p2p", None)
+        ok = ok and job["exit"] == 0
+        log(f"p2p: exit {job['exit']} in {job['seconds']:.0f} s (thread)")
+    state_file.write_text(json.dumps(state)) # (job passes: main() adds last / full_at)
     result["ok"] = ok
-    result["ranHeavy"] = ran_heavy
     result["finished"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     # keep the last --keep commits' logs
     all_logs = sorted((p for p in (home / "logs").iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
@@ -1318,6 +1405,7 @@ def main():
     ap.add_argument("--interval", type=int, default=120, help="seconds between checks in loop mode")
     ap.add_argument("--cache-limit-gb", type=float, default=30.0, help="a zig cache (the clone's or the global one) above this is deleted before a run")
     ap.add_argument("--keep", type=int, default=30, help="runs kept per machine (results branch and local logs)")
+    ap.add_argument("--full", action="store_true", help="run every job this machine's profile has, whatever changed (else: what changed, plus a full run every FULL_HOURS)")
     ap.add_argument("--once", action="store_true", help="test the newest commit (even if tested before) and exit")
     ap.add_argument("--no-push", action="store_true", help="commit results locally only")
     ap.add_argument("--no-self-update", action="store_true", help="keep running this file (testing changes to the runner)")
@@ -1378,9 +1466,10 @@ def main():
                 except Exception as e: # never let publishing stop the runner: keep the result locally, retry next commit
                     log(f"could not publish the results: {e}")
                     (home / "logs" / sha[:12] / "result.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+                state = json.loads(state_file.read_text()) if state_file.exists() else {} # (test_commit updated "passed")
                 state["last"] = sha
-                if result.get("ranHeavy"):
-                    state["heavy_at"] = time.time()
+                if result.get("full"):
+                    state["full_at"] = time.time()
                 state_file.write_text(json.dumps(state))
                 log(f"{sha[:12]}: {'OK' if result['ok'] else 'FAILED'}")
             if args.once:
