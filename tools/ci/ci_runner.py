@@ -210,6 +210,9 @@ USAGE = [
     ("vr-avatar-gfx", "vr_lab", ["--vr-sim", "--avatar", "{m}/CesiumMan/glTF-Binary/CesiumMan.glb", "--renderer", "gfx"], 300),
     ("ui-gl", "ui_demo", ["--renderer", "gl"], 300),
     ("ui-gfx", "ui_demo", ["--renderer", "gfx"], 300),
+    # media + timeline page: a <model> rendered into a view target, timed text (players log "[UI] <tag> ..." on failure)
+    ("ui-media-gl", "ui_demo", ["--page", "tests/ui/media.html", "--renderer", "gl"], 400),
+    ("ui-media-gfx", "ui_demo", ["--page", "tests/ui/media.html", "--renderer", "gfx"], 400),
     ("audio-lab", "audio_lab", [], 300),
 ]
 # Runs one command and reports its peak RAM (POSIX: the wrapper is the app's only parent, so RUSAGE_CHILDREN is it).
@@ -338,6 +341,7 @@ def usage_job(home, repo, logs):
         m = re.search(r"\[ci-rss-kb\] (\d+)", out)
         rss = f", peak RAM {int(m.group(1)) / 1024:.0f} MB" if m else ""
         errors = [l.strip() for l in out.splitlines() if "[ERROR]" in l or FAIL.search(l)][:8]
+        errors += [l.strip() for l in out.splitlines() if "[UI] <" in l][:4] # (a UI media player that could not start)
         skipped = sum(1 for l in out.splitlines() if "frame needs" in l or "frame skipped" in l)
         if skipped: # the renderer refused frames (heap too small, invalid frame): the run drew nothing real
             errors.insert(0, f"{skipped} frames not drawn (e.g. {next(l.strip() for l in out.splitlines() if 'frame needs' in l or 'frame skipped' in l)})")
