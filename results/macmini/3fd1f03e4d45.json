@@ -1,0 +1,107 @@
+{
+ "commit": "3fd1f03e4d45595a4f9d267b7de378a9ce8fc154a48f61061d0f4c0e4f579270",
+ "commitNumber": 362,
+ "finished": "2026-12-22T22:28:08+00:00",
+ "full": false,
+ "host": {
+  "cpu": "Apple M1",
+  "cpu_flags": [
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "neon"
+  ],
+  "cpus": 8,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M1"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.13.5",
+  "ram_gb": 8.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "browsers": {
+   "group": "correctness",
+   "lastPassed": "98adf9fc0b314b1317302618a1f0fc4fe4fc392185f7948842ca825b3763921d",
+   "skipped": "nothing it depends on changed since 98adf9fc0b31"
+  },
+  "build": {
+   "group": "build",
+   "lastPassed": "98adf9fc0b314b1317302618a1f0fc4fe4fc392185f7948842ca825b3763921d",
+   "skipped": "nothing to test"
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": "418f5a8fba153541842833464581ecfd6c0182442ff16b0d8ea1e10ea48c6188",
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "group": "coverage",
+   "lastPassed": "f622f54790486a90d3404f08956ffec4393a18020632f68a03f6cad1eaed4a93",
+   "skipped": "nothing it depends on changed since f622f5479048"
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "f622f54790486a90d3404f08956ffec4393a18020632f68a03f6cad1eaed4a93",
+   "skipped": "nothing it depends on changed since f622f5479048"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "412a2cdf87e94e179db92852b1d719c02c6305331259ef320a887043abe43a7c",
+   "skipped": "nothing it depends on changed since 412a2cdf87e9"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "f622f54790486a90d3404f08956ffec4393a18020632f68a03f6cad1eaed4a93",
+   "skipped": "nothing it depends on changed since f622f5479048"
+  },
+  "p2p": {
+   "group": "correctness",
+   "lastPassed": "f622f54790486a90d3404f08956ffec4393a18020632f68a03f6cad1eaed4a93",
+   "skipped": "nothing it depends on changed since f622f5479048"
+  },
+  "raster": {
+   "group": "perf",
+   "lastPassed": "f622f54790486a90d3404f08956ffec4393a18020632f68a03f6cad1eaed4a93",
+   "skipped": "nothing it depends on changed since f622f5479048"
+  },
+  "render-validate": {
+   "group": "perf",
+   "lastPassed": "f622f54790486a90d3404f08956ffec4393a18020632f68a03f6cad1eaed4a93",
+   "skipped": "nothing it depends on changed since f622f5479048"
+  },
+  "stress": {
+   "group": "perf",
+   "lastPassed": "f622f54790486a90d3404f08956ffec4393a18020632f68a03f6cad1eaed4a93",
+   "skipped": "nothing it depends on changed since f622f5479048"
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "98adf9fc0b314b1317302618a1f0fc4fe4fc392185f7948842ca825b3763921d",
+   "skipped": "nothing it depends on changed since 98adf9fc0b31"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "98adf9fc0b314b1317302618a1f0fc4fe4fc392185f7948842ca825b3763921d",
+   "skipped": "nothing it depends on changed since 98adf9fc0b31"
+  },
+  "usage": {
+   "group": "usage",
+   "lastPassed": "98adf9fc0b314b1317302618a1f0fc4fe4fc392185f7948842ca825b3763921d",
+   "skipped": "nothing it depends on changed since 98adf9fc0b31"
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "98adf9fc0b314b1317302618a1f0fc4fe4fc392185f7948842ca825b3763921d",
+   "skipped": "nothing it depends on changed since 98adf9fc0b31"
+  }
+ },
+ "machine": "macmini",
+ "ok": true,
+ "schema": 1,
+ "started": "2026-12-22T22:28:08+00:00",
+ "subject": "GLM brief: CI perf audit vs hardware (RT, roofline, energy, frame path, scene depth)"
+}
