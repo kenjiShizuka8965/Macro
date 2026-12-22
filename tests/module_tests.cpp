@@ -1,6 +1,8 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
 #include "macro/net/PeerTransport.hpp"
 #include "macro/net/Mesh.hpp"
+#include "macro/net/BlobTransfer.hpp"
+#include "macro/net/Serialize.hpp"
 #include "macro/net/Replication.hpp"
 #include "macro/net/Session.hpp"
 #include "macro/net/NetModule.hpp"
@@ -3544,6 +3546,109 @@ void BenchPeerBloat() {
 #endif
 }
 
+/// Serialize.hpp round trips (bits, varints, quantised floats, smallest-three quaternions, strings, reading past the
+/// end) and BlobTransfer over the simulated network with loss: into memory, a resume into a sink, a corrupt
+/// read-back caught by the hash, a declined offer.
+void TestBlobs() {
+#if !defined(__wasi__)
+    using namespace macro::net;
+    {
+        BitWriter w;
+        w.Bits(5, 3), w.VarUint(300), w.VarInt(-70000), w.Float(13.37f, 0, 40, 12), w.String("mods/cars.pak"), w.Bool(true);
+        float worst = 0;
+        std::uint64_t rng = 9;
+        std::vector<std::array<float, 4>> qs;
+        for (int i = 0; i < 200; ++i) {
+            std::array<float, 4> q{};
+            float len = 0;
+            for (float& c : q) { rng = rng * 6364136223846793005ull + 1442695040888963407ull; c = float(std::int64_t(rng >> 11) % 2001 - 1000) / 1000.0f, len += c * c; }
+            len = std::sqrt(std::max(len, 1e-6f));
+            for (float& c : q) { c /= len; }
+            qs.push_back(q), w.Quat(q.data());
+        }
+        BitReader r(w.Bytes());
+        const auto a = r.Bits(3);
+        const auto b = r.VarUint();
+        const auto c = r.VarInt();
+        const float f = r.Float(0, 40, 12);
+        const std::string name = r.String();
+        const bool flag = r.Bool();
+        for (const auto& q : qs) {
+            float back[4];
+            r.Quat(back);
+            const float dot = std::fabs(q[0] * back[0] + q[1] * back[1] + q[2] * back[2] + q[3] * back[3]);
+            worst = std::max(worst, 2 * std::acos(std::min(1.0f, dot)) * 57.29578f);
+        }
+        const bool ok = r.Ok();
+        r.Bits(64);
+        std::printf("serialize: %zu bits for 200 quats + fields (%.1f bits/quat), worst quat error %.3f deg, past-end detected %d\n",
+                    w.BitCount(), double(w.BitCount()) / 200, worst, int(!r.Ok()));
+        CHECK(a == 5 && b == 300 && c == -70000 && std::fabs(f - 13.37f) < 0.01f && name == "mods/cars.pak" && flag && ok && worst < 0.5f && !r.Ok());
+    }
+    SimulatedNetwork net(11);
+    net.conditions.latencyMs = 20, net.conditions.loss = 0.02;
+    TransportDesc desc;
+    desc.channels = {{Delivery::Reliable}, {Delivery::Reliable, 3, 1}};
+    desc.maxMessageBytes = 1u << 20;
+    PeerTransport server(net.CreateSocket()), client(net.CreateSocket());
+    server.Listen(7100, desc);
+    const PeerId toServer = client.Connect("127.0.0.1:7100", desc);
+    BlobTransfer up(client, 1), down(server, 1);
+    auto data = std::make_shared<std::vector<std::byte>>(3u << 20);
+    for (std::size_t i = 0; i < data->size(); ++i) { (*data)[i] = std::byte((i * 131) ^ (i >> 9)); }
+    std::vector<std::byte> file(data->size()); // the "disk" of the resume case
+    std::vector<NetEvent> se, ce;
+    PeerId fromClient{};
+    int completed = 0, failed = 0, declined = 0, progress = 0, sent = 0;
+    std::string failure;
+    bool connected = false;
+    std::uint64_t memId = 0, resumeId = 0, corruptId = 0, declineId = 0;
+    for (double now = 0; now < 60000 && completed + failed + declined < 4; now += 2) {
+        net.Advance(2);
+        se.clear(), ce.clear();
+        server.Poll(se), client.Poll(ce);
+        for (const NetEvent& e : ce) {
+            if (e.type == NetEvent::Type::Connected && !connected) {
+                connected = true;
+                memId = up.Offer(toServer, "mods/cars.pak", data);
+                resumeId = up.Offer(toServer, "mods/track.pak", data);
+                corruptId = up.Offer(toServer, "mods/bad.pak", data);
+                declineId = up.Offer(toServer, "mods/huge.pak", data);
+            }
+            up.OnMessage(e);
+        }
+        for (const NetEvent& e : se) { if (e.type == NetEvent::Type::Connected) { fromClient = e.peer; } down.OnMessage(e); }
+        up.Update(), down.Update();
+        for (BlobEvent& e : down.TakeEvents()) {
+            if (e.type == BlobEvent::Type::Offered) {
+                if (e.info.id == memId) { down.Accept(e.peer, e.info.id); }
+                else if (e.info.id == resumeId) { // a third already on "disk" (an earlier, interrupted download)
+                    const std::uint64_t have = data->size() / 3;
+                    std::memcpy(file.data(), data->data(), have);
+                    down.Accept(e.peer, e.info.id, [&](std::uint64_t off, std::span<const std::byte> b) { std::memcpy(file.data() + off, b.data(), b.size()); return true; },
+                                have, [&](std::uint64_t off, std::span<std::byte> out) { const std::size_t n = std::min<std::size_t>(out.size(), file.size() - off); std::memcpy(out.data(), file.data() + off, n); return n; });
+                } else if (e.info.id == corruptId) { // a sink whose read-back differs (a bad disk): the hash must catch it
+                    down.Accept(e.peer, e.info.id, [](std::uint64_t, std::span<const std::byte>) { return true; }, 0,
+                                [](std::uint64_t, std::span<std::byte> out) { std::fill(out.begin(), out.end(), std::byte{7}); return out.size(); });
+                } else { down.Decline(e.peer, e.info.id, "too big for this client"); }
+            }
+            if (e.type == BlobEvent::Type::Progress) { ++progress; }
+            if (e.type == BlobEvent::Type::Completed) { ++completed; CHECK(e.info.id == resumeId || e.data == *data); }
+            if (e.type == BlobEvent::Type::Failed) { ++failed, failure = e.error; CHECK(e.info.id == corruptId); }
+        }
+        for (BlobEvent& e : up.TakeEvents()) {
+            if (e.type == BlobEvent::Type::Sent) { ++sent; }
+            if (e.type == BlobEvent::Type::Failed && e.info.id == declineId) { ++declined; }
+        }
+        server.Flush(), client.Flush();
+    }
+    std::printf("blobs: 3 x 3 MB over a 2%% lossy link: %d completed (memory + resume), %d failed (%s), %d declined, %d sent, %d progress events, resumed file intact %d\n",
+                completed, failed, failure.c_str(), declined, sent, progress, int(file == *data));
+    CHECK(completed == 2 && failed == 1 && failure == "hash mismatch" && declined == 1 && file == *data && progress >= 20);
+    (void)fromClient;
+#endif
+}
+
 /// NetSession client-server over the loopback network: join (Hello / Welcome / roster), inputs up (only your own
 /// player's), snapshots down into the client's mirror world.
 void TestNetSession() {
@@ -3667,6 +3772,7 @@ int main() {
     }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer") { TestPeerTransport(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "reftests") { TestUiReftests(); return g_failures == 0 ? 0 : 1; }
@@ -3675,6 +3781,7 @@ int main() {
     TestNetSession();
     TestPeerTransport();
     TestMesh();
+    TestBlobs();
     TestNetModule();
     TestRollbackSession();
     TestSpz();

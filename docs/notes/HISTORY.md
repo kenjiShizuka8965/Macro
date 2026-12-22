@@ -975,3 +975,8 @@
   transfer was 149 ms on 20 Mbit/s. Fix: per-round minimum RTT vs baseline (standing queue: exit slow start, cut to
   1.5x delivered rate x baseline RTT, no growth), realtime lanes may exceed cwnd by 4 packets. Now p50 16 / p95 18 ms
   at 93% link use (20 Mbit/s); bench unchanged (~275 MB/s localhost).
+- 20:40: Serialize.hpp (bit writer/reader: bits, varints, zig-zag, quantised floats, strings, smallest-three quats
+  29 bits / worst 0.35 deg, raw bytes; replaces Replication.hpp's byte writer) + BlobTransfer (offer / accept /
+  decline / cancel, 64 KB chunks within a 1 MB transport-queue window, BLAKE2b-256 check, resume with a read-back,
+  progress, sink/source callbacks so big files stream). Test: 3 x 3 MB over 2% loss incl. resume, corrupt read-back
+  (hash mismatch caught), decline.

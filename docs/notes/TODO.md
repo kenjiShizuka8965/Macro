@@ -989,3 +989,5 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] Check CI p2p after the fixes; if a Mac never answers inbound, allow net_probe in the macOS firewall.
 - [ ] CI p2p oddity: m5-air -> xtx-linux IPv4 showed 45.5% ping loss with the 8 MB transfer fine (pings share the
       process with a second, dead candidate? or xtx busy building) - look at the next runs.
+- [ ] Net next: LAN discovery beacon + invite codes; UPnP / NAT-PMP / PCP; rendezvous + relay server binary (the
+      p2p-relayserver mode, for real); MTU probing; voice transport; Windows source-address (WSARecvMsg/IN6_PKTINFO).

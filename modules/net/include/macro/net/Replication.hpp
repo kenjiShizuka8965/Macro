@@ -20,6 +20,7 @@
 #include "macro/core/Ecs.hpp"
 #include "macro/core/Hash.hpp"
 #include "macro/core/NonCopyable.hpp"
+#include "macro/net/Serialize.hpp"
 #include "macro/net/INetTransport.hpp"
 
 namespace macro::net {
@@ -37,31 +38,8 @@ struct Replicated {
     std::uint8_t priority = 1;       ///< higher = sent more often when bandwidth is short
 };
 
-/// Byte writer/reader used by serialisers (little-endian, bounds-checked: malformed packets are
-/// rejected, never read past their end - NFR-16).
-class BitWriter {
-public:
-    void Write(const void* data, std::size_t size) {
-        const auto* p = static_cast<const std::byte*>(data);
-        m_bytes.insert(m_bytes.end(), p, p + size);
-    }
-    std::span<const std::byte> Bytes() const noexcept { return m_bytes; }
-private:
-    std::vector<std::byte> m_bytes;
-};
-class BitReader {
-public:
-    explicit BitReader(std::span<const std::byte> bytes) noexcept : m_bytes(bytes) {}
-    bool Read(void* out, std::size_t size) noexcept {
-        if (size > m_bytes.size() - m_offset) { return false; }
-        std::copy_n(m_bytes.data() + m_offset, size, static_cast<std::byte*>(out));
-        m_offset += size;
-        return true;
-    }
-private:
-    std::span<const std::byte> m_bytes;
-    std::size_t m_offset = 0;
-};
+// BitWriter / BitReader (bounds-checked: malformed packets are rejected, never read past their end - NFR-16): see
+// macro/net/Serialize.hpp.
 
 /// How one component type travels.
 struct ComponentCodec {
