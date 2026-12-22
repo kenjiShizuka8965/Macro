@@ -9,6 +9,7 @@
 //
 // Everything through IMediaCodecs, the engine's one media service: images (the system's decoders, then stb_image),
 // audio (miniaudio's decoders: WAV, FLAC, MP3 - what the audio module plays). Video: none yet (TODO: hardware decode). Exit code 0 unless a file cannot be read.
+#include <cmath>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -79,6 +80,19 @@ int main(int argc, char** argv) {
             }
             std::printf("%s: video %s %dx%d, %d frames, %.2f s, %s%s, first frame mean green %.0f\n", path.c_str(), video->Codec().c_str(), frame.width, frame.height, frames,
                         double(video->DurationUs()) / 1e6, video->Decoder().c_str(), ordered ? "" : ", TIMESTAMPS OUT OF ORDER", luma);
+            if (auto sound = codecs->OpenAudio(file, &error)) { // the soundtrack (what <video> plays through <audio>)
+                std::vector<float> block(4096 * std::size_t(std::max(1, sound->Channels())));
+                std::uint64_t got = 0;
+                double peak = 0;
+                while (std::size_t n = sound->Read(block.data(), 4096)) {
+                    for (std::size_t i = 0; i < n * std::size_t(sound->Channels()); ++i) { peak = std::max(peak, double(std::fabs(block[i]))); }
+                    got += n;
+                }
+                std::printf("%s: soundtrack %d Hz x %d, %.2f s decoded (header %.2f s), peak %.2f\n", path.c_str(), sound->SampleRate(), sound->Channels(),
+                            double(got) / sound->SampleRate(), double(sound->Frames()) / sound->SampleRate(), peak);
+            } else {
+                std::printf("%s: no playable soundtrack (%s)\n", path.c_str(), error.c_str());
+            }
             continue;
         }
         if (OneOf(ext, {"wav", "flac", "mp3", "ogg", "opus", "m4a", "aac", "aiff", "aif", "wma"})) {

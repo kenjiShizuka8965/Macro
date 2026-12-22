@@ -22,7 +22,12 @@ public:
     VirtualFileSystem* m_files = nullptr;
     ServiceRegistry* m_services = nullptr;
     EmbedRegistry* m_embeds = nullptr;
+    IJobSystem* m_jobs = nullptr; ///< decodes ahead on a worker (null: on the caller)
 };
+
+/// The <video> player itself, from an open stream (tests; other front ends). `sound`: the soundtrack's player (its
+/// clock leads when it reports one), `jobs`: where the next frame decodes (null: on the caller).
+std::unique_ptr<IEmbed> CreateVideoEmbed(std::unique_ptr<IVideoStream> stream, std::unique_ptr<IEmbed> sound, ServiceRegistry* services, IJobSystem* jobs);
 
 class MediaModule final : public IModule {
 public:

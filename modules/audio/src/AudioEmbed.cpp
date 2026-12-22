@@ -44,6 +44,7 @@ public:
         out.time = out.duration > 0 ? std::fmod(frames / m_rate, out.duration + 1e-9) : frames / m_rate;
         out.ended = m_eof && buffered == 0 && !req.loop;
         out.ready = true;
+        out.clock = m_voice.IsValid() && buffered > 0; // (the device is consuming: a clock video can follow)
         if (out.ended) { StopVoice(); }
     }
 

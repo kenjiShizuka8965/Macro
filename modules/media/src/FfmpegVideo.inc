@@ -175,3 +175,131 @@ private:
     std::vector<std::int64_t> m_pending;
     std::string m_error;
 };
+
+// The AAC soundtrack of an MP4 through the same system FFmpeg (our demuxer's audio track, FFmpeg's native "aac"
+// decoder), as interleaved float frames for IAudioStream.
+class FfmpegAudioStream final : public IAudioStream {
+public:
+    static std::unique_ptr<IAudioStream> Open(const Ffmpeg& ff, std::shared_ptr<const ByteBuffer> file, std::string* error) {
+        auto fail = [&](std::string why) -> std::unique_ptr<IAudioStream> {
+            if (error) { *error = std::move(why); }
+            return nullptr;
+        };
+        if (!ff.Ready()) { return fail("no usable system FFmpeg (libavcodec 58-62)"); }
+        auto s = std::unique_ptr<FfmpegAudioStream>(new FfmpegAudioStream(ff, std::move(file)));
+        std::string why;
+        if (!DemuxMp4(*s->m_file, s->m_track, why, true)) { return fail(why); }
+        if (s->m_track.channels <= 0 || s->m_track.sampleRate <= 0 || s->m_track.timescale == 0) { return fail("MP4 audio track without a rate"); }
+        const void* codec = ff.findDecoder("aac");
+        if (!codec) { return fail("FFmpeg has no aac decoder"); }
+        s->m_ctx = ff.allocContext(codec);
+        void* par = ff.allocParams();
+        if (!s->m_ctx || !par) { return fail("FFmpeg: out of memory"); }
+        auto* head = static_cast<AvParamsHead*>(par);
+        head->codecType = 1 /* AVMEDIA_TYPE_AUDIO */, head->codecId = 0;
+        if (!s->m_track.config.empty()) {
+            head->extradata = static_cast<std::uint8_t*>(ff.malloc(s->m_track.config.size() + 64));
+            if (head->extradata) { std::memcpy(head->extradata, s->m_track.config.data(), s->m_track.config.size()), head->extradataSize = int(s->m_track.config.size()); }
+        }
+        const bool ok = ff.paramsToContext(s->m_ctx, par) >= 0 && ff.open(s->m_ctx, codec, nullptr) >= 0;
+        ff.freeParams(&par);
+        if (!ok) { return fail("FFmpeg could not open the aac decoder"); }
+        s->m_packet = ff.packetAlloc(), s->m_frame = ff.frameAlloc();
+        if (!s->m_packet || !s->m_frame) { return fail("FFmpeg: out of memory"); }
+        return s;
+    }
+    ~FfmpegAudioStream() override {
+        if (m_frame) { m_ff.frameFree(&m_frame); }
+        if (m_packet) { m_ff.packetFree(&m_packet); }
+        if (m_ctx) { m_ff.freeContext(&m_ctx); }
+    }
+    int SampleRate() const override { return m_track.sampleRate; }
+    int Channels() const override { return m_track.channels; }
+    std::uint64_t Frames() const override { return std::uint64_t(m_track.duration) * std::uint64_t(m_track.sampleRate) / m_track.timescale; }
+
+    std::size_t Read(float* out, std::size_t frames) override {
+        const std::size_t ch = std::size_t(m_track.channels);
+        std::size_t done = 0;
+        while (done < frames) {
+            if (m_at >= m_buf.size()) {
+                m_buf.clear(), m_at = 0;
+                if (!Decode()) { break; }
+                continue;
+            }
+            const std::size_t n = std::min((m_buf.size() - m_at) / ch, frames - done);
+            std::memcpy(out + done * ch, m_buf.data() + m_at, n * ch * sizeof(float));
+            m_at += n * ch, done += n;
+        }
+        return done;
+    }
+
+    bool Seek(std::uint64_t frame) override {
+        const std::int64_t t = std::int64_t(frame * m_track.timescale / std::uint64_t(m_track.sampleRate));
+        std::size_t key = 0;
+        for (std::size_t i = 0; i < m_track.samples.size(); ++i) { if (m_track.samples[i].dts <= t) { key = i; } }
+        m_ff.flush(m_ctx);
+        m_next = key, m_drained = false, m_buf.clear(), m_at = 0;
+        const std::int64_t from = m_track.samples.empty() ? 0 : m_track.samples[key].dts;
+        m_skip = std::size_t((t - from) * m_track.sampleRate / std::int64_t(m_track.timescale)); // (into the packet)
+        return true;
+    }
+
+private:
+    FfmpegAudioStream(const Ffmpeg& ff, std::shared_ptr<const ByteBuffer> file) : m_ff(ff), m_file(std::move(file)) {}
+
+    bool Decode() { // the next decoded frame into m_buf (interleaved floats); false at the end
+        for (int guard = 0; guard < 4096; ++guard) {
+            const int got = m_ff.receiveFrame(m_ctx, m_frame);
+            if (got >= 0) { if (Convert()) { return true; } continue; }
+            if (got != -11) { return false; }
+            if (m_next < m_track.samples.size()) {
+                const Mp4Sample& smp = m_track.samples[m_next++];
+                if (m_ff.newPacket(m_packet, int(smp.size)) < 0) { return false; }
+                auto* pkt = static_cast<AvPacketHead*>(m_packet);
+                std::memcpy(pkt->data, m_file->data() + smp.offset, smp.size);
+                pkt->pts = smp.pts, pkt->dts = smp.dts, pkt->flags = 1;
+                const int sent = m_ff.sendPacket(m_ctx, m_packet);
+                m_ff.packetUnref(m_packet);
+                if (sent < 0 && sent != -11) { return false; }
+            } else if (!m_drained) {
+                m_ff.sendPacket(m_ctx, nullptr), m_drained = true;
+            } else {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    bool Convert() { // FLTP / FLT / S16 / S16P -> interleaved float, the seek's leftover skipped
+        const auto* fr = static_cast<const AvFrameHead*>(m_frame);
+        const int n = fr->samples, ch = m_track.channels;
+        if (n <= 0 || ch <= 0 || ch > 8) { return false; }
+        m_buf.resize(std::size_t(n) * std::size_t(ch));
+        for (int i = 0; i < n; ++i) {
+            for (int c = 0; c < ch; ++c) {
+                float v = 0;
+                switch (fr->format) {
+                    case 8: v = reinterpret_cast<const float*>(fr->data[c])[i]; break;                                // FLTP
+                    case 3: v = reinterpret_cast<const float*>(fr->data[0])[i * ch + c]; break;                       // FLT
+                    case 6: v = float(reinterpret_cast<const std::int16_t*>(fr->data[c])[i]) / 32768.0f; break;       // S16P
+                    case 1: v = float(reinterpret_cast<const std::int16_t*>(fr->data[0])[i * ch + c]) / 32768.0f; break; // S16
+                    default: return false;
+                }
+                m_buf[std::size_t(i) * std::size_t(ch) + std::size_t(c)] = v;
+            }
+        }
+        const std::size_t drop = std::min(m_skip, std::size_t(n));
+        m_at = drop * std::size_t(ch), m_skip -= drop;
+        return m_at < m_buf.size();
+    }
+
+    const Ffmpeg& m_ff;
+    std::shared_ptr<const ByteBuffer> m_file;
+    Mp4Track m_track;
+    void* m_ctx = nullptr;
+    void* m_packet = nullptr;
+    void* m_frame = nullptr;
+    std::size_t m_next = 0, m_at = 0, m_skip = 0;
+    bool m_drained = false;
+    std::vector<float> m_buf;
+};

@@ -401,7 +401,7 @@ std::unique_ptr<IMediaCodecs> CreateDefaultMediaCodecs() {
 bool MediaModule::Initialize(EngineContext& ctx) {
     ctx.services->Provide<IMediaCodecs>(m_codecs.get(), ctx.owner);
     if (ctx.embeds) { // <video> in UI documents
-        m_video.m_codecs = m_codecs.get(), m_video.m_files = ctx.files, m_video.m_services = ctx.services, m_video.m_embeds = ctx.embeds;
+        m_video.m_codecs = m_codecs.get(), m_video.m_files = ctx.files, m_video.m_services = ctx.services, m_video.m_embeds = ctx.embeds, m_video.m_jobs = ctx.jobs;
         ctx.embeds->Register("video", &m_video, ctx.owner);
     }
     return true;

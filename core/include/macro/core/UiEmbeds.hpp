@@ -48,6 +48,7 @@ struct EmbedFrame {
     double duration = -1;     ///< media: length; -1 unknown / not media
     bool ended = false;       ///< media: reached the end (not looping)
     bool ready = false;       ///< loaded enough to show / play
+    bool clock = false;       ///< media: `time` follows a real output clock (an audio device): others may sync to it
     std::string error;        ///< why it cannot play (shown in the log once)
 };
 

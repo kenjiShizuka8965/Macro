@@ -33,7 +33,7 @@ template <typename Fn> void Boxes(const Reader& r, std::size_t begin, std::size_
 
 } // namespace
 
-bool DemuxMp4(std::span<const std::byte> file, Mp4Track& out, std::string& error) {
+bool DemuxMp4(std::span<const std::byte> file, Mp4Track& out, std::string& error, bool audio) {
     const Reader r{reinterpret_cast<const std::uint8_t*>(file.data()), file.size()};
     if (file.size() < 16 || std::memcmp(file.data() + 4, "ftyp", 4) != 0) { error = "not an MP4 / MOV file"; return false; }
     bool found = false;
@@ -58,8 +58,46 @@ bool DemuxMp4(std::span<const std::byte> file, Mp4Track& out, std::string& error
                         const bool v1 = r.b[p] == 1;
                         track.timescale = r.U32(p + (v1 ? 20 : 12));
                         track.duration = v1 ? std::int64_t(r.U64(p + 24)) : r.U32(p + 16);
-                    } else if (b == "hdlr") { video = q - p >= 12 && std::memcmp(r.b + p + 8, "vide", 4) == 0; }
-                    else if (b == "stsd" && q - p >= 16) {
+                    } else if (b == "hdlr") { video = q - p >= 12 && std::memcmp(r.b + p + 8, audio ? "soun" : "vide", 4) == 0; }
+                    else if (b == "stsd" && audio && q - p >= 16) { // AudioSampleEntry: channels, rate, then esds
+                        const std::size_t entry = p + 8;
+                        const std::uint32_t entrySize = r.U32(entry);
+                        if (entrySize < 36 || entry + entrySize > q || std::memcmp(r.b + entry + 4, "mp4a", 4) != 0) { return; }
+                        const std::uint16_t version = r.U16(entry + 16); // (QuickTime sound entries v1 / v2 are longer)
+                        track.channels = r.U16(entry + 24), track.sampleRate = int(r.U32(entry + 32) >> 16);
+                        const std::size_t kids = entry + 36 + (version == 1 ? 16 : version == 2 ? 36 : 0);
+                        Boxes(r, kids, entry + entrySize, [&](const std::string& c, std::size_t cp, std::size_t cq) {
+                            if (c != "esds") { return; }
+                            // descriptors: 0x03 ES (ES_ID, flags [+ dependsOn / url / OCR]) > 0x04 DecoderConfig (objectType,
+                            // streamType, buffer, bitrates) > 0x05 DecoderSpecificInfo = the AudioSpecificConfig
+                            std::size_t at = cp + 4;
+                            auto descriptor = [&](std::uint8_t& tag, std::size_t& len) {
+                                if (at >= cq) { return false; }
+                                tag = r.b[at++], len = 0;
+                                for (int k = 0; k < 4 && at < cq; ++k) { const std::uint8_t v = r.b[at++]; len = (len << 7) | (v & 0x7f); if (!(v & 0x80)) { break; } }
+                                return true;
+                            };
+                            std::uint8_t tag = 0;
+                            std::size_t len = 0;
+                            while (descriptor(tag, len)) {
+                                if (tag == 0x03) {
+                                    if (at + 3 > cq) { return; }
+                                    const std::uint8_t flags = r.b[at + 2];
+                                    at += 3 + ((flags & 0x80) ? 2 : 0);
+                                    if ((flags & 0x40) && at < cq) { at += 1 + r.b[at]; }
+                                    if (flags & 0x20) { at += 2; }
+                                } else if (tag == 0x04) {
+                                    if (at + 13 > cq) { return; }
+                                    if (r.b[at] == 0x40 || r.b[at] == 0x67 || r.b[at] == 0x66 || r.b[at] == 0x68) { track.codec = "aac"; } // (MPEG-4 / MPEG-2 AAC)
+                                    at += 13;
+                                } else if (tag == 0x05) {
+                                    if (at + len <= cq) { track.config.assign(r.b + at, r.b + at + len); }
+                                    return;
+                                } else { at += len; }
+                            }
+                        });
+                    }
+                    else if (b == "stsd" && !audio && q - p >= 16) {
                         const std::size_t entry = p + 8; // version/flags + count, then the first entry box
                         const std::uint32_t entrySize = r.U32(entry);
                         char fmt[5] = {};
@@ -131,7 +169,7 @@ bool DemuxMp4(std::span<const std::byte> file, Mp4Track& out, std::string& error
             out = std::move(track), found = true;
         });
     });
-    if (!found && error.empty()) { error = "no H.264 / HEVC / AV1 / VP9 video track"; }
+    if (!found && error.empty()) { error = audio ? "no AAC audio track" : "no H.264 / HEVC / AV1 / VP9 video track"; }
     return found;
 }
 

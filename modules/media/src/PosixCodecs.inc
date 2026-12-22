@@ -189,7 +189,12 @@ public:
         if (m_jxl.handle) { f.push_back("jxl"); }
         return f;
     }
-    std::vector<std::string> AudioFormats() const override { return m_opus.handle ? std::vector<std::string>{"ogg", "opus"} : std::vector<std::string>{}; }
+    std::vector<std::string> AudioFormats() const override {
+        std::vector<std::string> f;
+        if (m_opus.handle) { f.push_back("ogg"), f.push_back("opus"); }
+        if (m_ffmpeg.Ready()) { f.push_back("m4a"); } // (MP4 / M4A AAC through FFmpeg)
+        return f;
+    }
 
     std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
         const std::string format = SniffImageFormat(file);
@@ -201,10 +206,25 @@ public:
     }
     ByteBuffer EncodeImage(const ImageRgba8&, std::string_view) const override { return {}; }
     std::optional<AudioPcm> DecodeAudio(std::span<const std::byte> file, std::string* error, double maxSeconds) const override {
+        if (file.size() >= 8 && std::memcmp(file.data() + 4, "ftyp", 4) == 0) { // MP4 / M4A: the AAC stream, read whole
+            auto s = FfmpegAudioStream::Open(m_ffmpeg, std::make_shared<const ByteBuffer>(file.begin(), file.end()), error);
+            if (!s) { return std::nullopt; }
+            AudioPcm pcm;
+            pcm.sampleRate = s->SampleRate(), pcm.channels = s->Channels();
+            const std::size_t limit = std::size_t(maxSeconds * pcm.sampleRate) * std::size_t(pcm.channels);
+            std::vector<float> block(4096 * std::size_t(pcm.channels));
+            while (std::size_t n = s->Read(block.data(), 4096)) {
+                pcm.samples.insert(pcm.samples.end(), block.begin(), block.begin() + std::ptrdiff_t(n * std::size_t(pcm.channels)));
+                if (pcm.samples.size() > limit) { if (error) { *error = "longer than allowed"; } return std::nullopt; }
+            }
+            if (pcm.samples.empty()) { if (error) { *error = "no audio decoded"; } return std::nullopt; }
+            return pcm;
+        }
         return Opus(file, error, maxSeconds);
     }
     std::unique_ptr<IAudioStream> OpenAudio(std::shared_ptr<const ByteBuffer> file, std::string* error) const override {
         if (!file) { return nullptr; }
+        if (file->size() >= 8 && std::memcmp(file->data() + 4, "ftyp", 4) == 0) { return FfmpegAudioStream::Open(m_ffmpeg, std::move(file), error); } // (MP4 / M4A: AAC)
         auto pcm = Opus(*file, error, 3600.0);
         return pcm ? std::make_unique<PcmStream>(std::move(*pcm)) : nullptr;
     }

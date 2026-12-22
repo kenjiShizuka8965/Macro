@@ -1647,6 +1647,51 @@ static void TestUiMedia() {
     CHECK(factory.created == 2);                                                           // players are made once and kept
 }
 
+/// The <video> player's clock: frames decoded one ahead on the job system, late frames skipped, the end, looping,
+/// seeking, and the soundtrack's clock taking over when it has one.
+static void TestVideoEmbedClock() {
+    struct Stream final : IVideoStream {
+        int next = 0, decoded = 0; std::int64_t sought = -1;
+        int Width() const override { return 4; }
+        int Height() const override { return 2; }
+        std::int64_t DurationUs() const override { return 1000000; }
+        std::string Codec() const override { return "fake"; }
+        std::string Decoder() const override { return "test"; }
+        bool Next(VideoFrame& f) override {
+            if (next >= 30) { return false; }
+            f.width = 4, f.height = 2, f.rgba.assign(32, std::uint8_t(next)), f.ptsUs = std::int64_t(next) * 1000000 / 30;
+            ++next, ++decoded;
+            return true;
+        }
+        bool Seek(std::int64_t us) override { sought = us, next = int(us * 30 / 1000000); return true; }
+    };
+    struct Sound final : IEmbed {
+        double t = -1;
+        void Update(const EmbedRequest&, EmbedFrame& f) override { if (t >= 0) { f.time = t, f.clock = true; } }
+    };
+    InlineJobSystem jobs;
+    auto stream = std::make_unique<Stream>();
+    Stream* s = stream.get();
+    auto soundOwned = std::make_unique<Sound>();
+    Sound* sound = soundOwned.get();
+    auto v = CreateVideoEmbed(std::move(stream), std::move(soundOwned), nullptr, &jobs);
+    EmbedRequest r;
+    r.tag = "video", r.playing = true, r.dt = 1.0f / 60;
+    EmbedFrame f;
+    for (int k = 0; k < 30; ++k) { f = {}; v->Update(r, f); }                       // 0.5 s
+    CHECK(std::fabs(f.time - 0.5) < 1e-3 && s->decoded >= 15 && s->decoded <= 17);    // up to frame 15, one ahead
+    r.dt = 0.4f; f = {}; v->Update(r, f);                                              // 0.9 s: frames skipped, still decoded in order
+    CHECK(s->decoded >= 27 && s->decoded <= 29 && !f.ended);
+    r.dt = 0.2f; f = {}; v->Update(r, f);
+    CHECK(f.ended && std::fabs(f.duration - 1.0) < 1e-9);                             // past the end, no loop
+    r.dt = 0, r.seekTo = 0.25; f = {}; v->Update(r, f);
+    CHECK(s->sought == 250000 && !f.ended && std::fabs(f.time - 0.25) < 1e-9);
+    r.seekTo = -1, r.loop = true, r.dt = 0.9f; f = {}; v->Update(r, f);              // 1.15 s looping: back to 0.15
+    CHECK(!f.ended && std::fabs(f.time - 0.15) < 1e-3);
+    sound->t = 0.6; r.dt = 1.0f / 60; f = {}; v->Update(r, f);                         // the soundtrack's device clock leads
+    CHECK(std::fabs(f.time - 0.6) < 1e-9);
+}
+
 static void TestCssNormalFlow() {
     using namespace macro::ui;
     auto near = [](float a, float b) { return std::fabs(a - b) < 0.6f; };
@@ -3351,6 +3396,7 @@ int main() {
     TestCssEffects();
     TestCssSelectors4();
     TestUiMedia();
+    TestVideoEmbedClock();
     TestCssStylePerf();
     TestUiReftests();
     TestCssSelectors();
