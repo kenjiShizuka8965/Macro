@@ -14,13 +14,13 @@
 <style>
 :root {
   --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
-  --border: rgba(11,11,11,0.10); --s1: #257de0; --s2: #f47230; --s3: #00b894; --critical: #dc3c3d;
+  --border: rgba(11,11,11,0.10); --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --critical: #dc3c3d;
   --seq: #cce3fd,#9dc8f7,#6aabf1,#338ced,#2370cd,#1757ac,#0e3d7e; --link: 25,25,25;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747;
-    --border: rgba(255,255,255,0.10); --s1: #338ced; --s2: #e76624; --s3: #00a888; --critical: #dc3c3d;
+    --border: rgba(255,255,255,0.10); --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --critical: #dc3c3d;
     --seq: #0e3d7e,#1757ac,#2370cd,#338ced,#6aabf1,#9dc8f7,#cce3fd; --link: 239,239,239;
   }
 }
@@ -98,8 +98,9 @@ th { color: var(--ink2); font-weight: 500; }
 "use strict";
 const $ = (id) => document.getElementById(id);
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const MODES = ["p2p", "p2p-direct", "server"], MODE_VAR = ["--s1", "--s2", "--s3"];
-const MODE_LABEL = { "p2p": "p2p + relays", "p2p-direct": "p2p direct only", "server": "dedicated server" };
+const MODES = ["p2p", "p2p-direct", "server", "p2p-relayserver"], MODE_VAR = ["--s1", "--s2", "--s3", "--s4"];
+const MODE_SHORT = { "p2p": "p2p", "p2p-direct": "direct", "server": "server", "p2p-relayserver": "+relay srv" };
+const MODE_LABEL = { "p2p": "p2p + relays", "p2p-direct": "p2p direct only", "server": "dedicated server", "p2p-relayserver": "p2p + relays + relay server" };
 const PROFILES = ["lan", "broadband", "global", "hostile"];
 const SIZES = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512];
 const state = { traces: new Map(), summaries: new Map(), current: null, view: "world", t: 0, playing: true, selected: -1, hover: -1, last: 0 };
@@ -300,7 +301,7 @@ function side() {
     <div class="tile"><b>${s.stretch_p50 < 0 ? "–" : s.stretch_p50.toFixed(2) + "×"}</b><span>vs the ideal path (p50)</span></div>
     <div class="tile"><b>${s.direct} / ${s.relayed} / ${s.unreachable}</b><span>pairs direct / relayed / no route</span></div>
     <div class="tile"><b>${kbps(s.up_kbps_p50)}</b><span>player upload p50 (max ${kbps(s.up_kbps_max)})</span></div>
-    <div class="tile"><b>${s.mode === "server" ? kbps(s.server_kbps) : kbps(s.relay_kbps_max)}</b><span>${s.mode === "server" ? "server upload" : "busiest relay"}</span></div>
+    <div class="tile"><b>${s.mode === "server" ? kbps(s.server_kbps) : kbps(s.relay_kbps_max)}</b><span>${s.mode === "server" ? "server upload" : "busiest player relay"}${s.mode === "p2p-relayserver" ? ` (relay server ${kbps(s.server_kbps)})` : ""}</span></div>
   </div>`;
   const n = tr.byId.get(state.selected);
   if (n) {
@@ -393,7 +394,7 @@ function drawCharts() {
   table(rows);
 }
 function chart(svg, rows, metric, profile) {
-  const W = svg.clientWidth || 260, H = 170, L = 44, R = 10, T = 8, B = 22;
+  const W = svg.clientWidth || 260, H = 170, R = 10, T = 8, B = 22;
   const data = MODES.map((m) => rows.filter((r) => r.profile === profile && r.mode === m && r[metric.key] >= 0).sort((a, b) => a.size - b.size));
   const sizes = SIZES.filter((s) => rows.some((r) => r.profile === profile && r.size === s));
   if (!sizes.length) return;
@@ -401,6 +402,7 @@ function chart(svg, rows, metric, profile) {
   let lo = metric.min ?? Math.min(...vals), hi = metric.max ?? Math.max(...vals, 1e-9);
   if (metric.key === "delivered") lo = Math.min(lo, Math.floor(Math.min(...vals, 1) * 10) / 10);
   hi = hi === lo ? lo + 1 : hi;
+  const L = 10 + Math.max(...[0, 1, 2, 3].map((k) => String(metric.fmt(lo + (hi - lo) * k / 3)).length)) * 5.6; // (room for the widest tick label)
   const xi = (s) => L + (sizes.length === 1 ? 0.5 : sizes.indexOf(s) / (sizes.length - 1)) * (W - L - R);
   const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const ink2 = css("--ink2"), grid = css("--grid"), axis = css("--axis"), surface = css("--surface");
@@ -414,7 +416,7 @@ function chart(svg, rows, metric, profile) {
     g += `<polyline fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" points="${series.map((r) => `${xi(r.size)},${y(r[metric.key])}`).join(" ")}"/>`;
     for (const r of series) g += `<circle cx="${xi(r.size)}" cy="${y(r[metric.key])}" r="4" fill="${c}" stroke="${surface}" stroke-width="2"/>`;
     const last = series[series.length - 1];
-    ends.push({ y: y(last[metric.key]), x: xi(last.size), label: MODES[i] });
+    ends.push({ y: y(last[metric.key]), x: xi(last.size), label: MODE_SHORT[MODES[i]] });
   });
   // direct labels at the line ends, nudged apart
   ends.sort((a, b) => a.y - b.y);

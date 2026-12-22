@@ -23,6 +23,12 @@ void MeshNode::SetInterest(std::vector<MeshNodeId> nodes) {
     m_interest = std::move(nodes);
 }
 
+std::vector<MeshNodeId> MeshNode::Wanted() const { // interest + nodes always linked (relay servers)
+    std::vector<MeshNodeId> out = m_interest;
+    for (MeshNodeId a : m_options.alwaysLink) { if (a != m_self && std::find(out.begin(), out.end(), a) == out.end()) { out.push_back(a); } }
+    return out;
+}
+
 bool MeshNode::Interested(MeshNodeId viewer, MeshNodeId target) const {
     return m_options.interested ? m_options.interested(viewer, target) : true;
 }
@@ -77,7 +83,7 @@ void MeshNode::Update(double nowMs) {
         }
     }
     // links we want and lack: the lower id dials, the higher id punches a hole for its Hello
-    for (MeshNodeId d : m_interest) {
+    for (MeshNodeId d : Wanted()) {
         if (m_links.count(d)) { continue; }
         const auto addr = m_directory.find(d);
         if (addr == m_directory.end()) { continue; }
@@ -126,14 +132,14 @@ void MeshNode::OnMessage(PeerId peer, std::uint8_t channel, std::span<const std:
     const auto known = m_nodeOfPeer.find(peer.value);
     if (known == m_nodeOfPeer.end()) { return; } // (before its hello: nothing else is accepted)
     const MeshNodeId neighbour = known->second;
-    if (type == 'A' && bytes.size() >= 5) {
-        const std::size_t n = Get16(bytes.data() + 3);
-        if (bytes.size() < 5 + n * 3) { return; }
+    if (type == 'A' && bytes.size() >= 7) {
+        const std::size_t n = Get16(bytes.data() + 5);
+        if (bytes.size() < 7 + n * 3) { return; }
         auto& offers = m_offers[neighbour];
         offers.clear();
-        m_neighbourLoad[neighbour] = float(Get16(bytes.data() + 1));
+        m_neighbourLoad[neighbour] = {float(Get16(bytes.data() + 1)), float(Get16(bytes.data() + 3))};
         for (std::size_t i = 0; i < n; ++i) {
-            const std::byte* e = bytes.data() + 5 + i * 3;
+            const std::byte* e = bytes.data() + 7 + i * 3;
             offers[Get16(e)] = {float(std::uint8_t(e[2])) * 2, m_now};
         }
     } else if (type == 'D' && bytes.size() >= 5) {
@@ -168,10 +174,13 @@ void MeshNode::Advertise() {
     m_forwardKbps = float(double(m_forwardWindowBytes) * 8 / window);
     m_forwardWindowBytes = 0, m_forwardWindowStart = m_now;
     if (!m_options.relay) { return; }
-    const auto links = Links();
+    // over budget: offer nothing (routes move to other relays); traffic already on us is still forwarded
+    const bool full = m_options.relayBudgetKbps > 0 && m_forwardKbps >= m_options.relayBudgetKbps;
+    const auto links = full ? std::vector<std::pair<MeshNodeId, float>>{} : Links();
     for (const auto& [neighbour, peer] : m_links) {
         std::vector<std::byte> a{std::byte('A')};
         Put16(a, std::uint16_t(std::min(65535.0f, m_forwardKbps)));
+        Put16(a, std::uint16_t(std::min(65535.0f, m_options.relayBudgetKbps)));
         const std::size_t countAt = a.size();
         Put16(a, 0);
         std::uint16_t n = 0;
@@ -197,8 +206,14 @@ void MeshNode::ChooseRoutes() {
                 if (o == offers.end() || m_now - o->second.at > 3 * m_options.advertMs || !m_links.count(neighbour)) { continue; }
                 const float hop = LinkRttMs(neighbour);
                 if (hop <= 0) { continue; }
-                const auto load = m_neighbourLoad.find(neighbour);
-                const float cost = hop + o->second.rttMs + 1 + (load == m_neighbourLoad.end() ? 0 : load->second / 100 * m_options.loadPenaltyMsPer100Kbps);
+                // load: a mild penalty per kbps, and a steep one as the relay nears its budget (load spreads out)
+                float penalty = 0;
+                if (const auto load = m_neighbourLoad.find(neighbour); load != m_neighbourLoad.end()) {
+                    const auto [kbps, budget] = load->second;
+                    penalty = kbps / 100 * m_options.loadPenaltyMsPer100Kbps;
+                    if (budget > 0) { const float u = std::min(2.0f, kbps / budget); penalty += 200 * u * u * u * u; }
+                }
+                const float cost = hop + o->second.rttMs + 1 + penalty;
                 if (cost < bestRelay) { bestRelay = cost, via = neighbour; }
             }
             // a relay when there is no direct link, or when it is clearly closer; switching relays needs a 10% gain

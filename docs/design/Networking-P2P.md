@@ -224,3 +224,17 @@ failed to parse); a family failed if any of its addresses did not answer (VPN / 
 restarted the listener on a new port while older entries still pointed at the old one. Now: bare addresses, a
 family works if any address confirms the transfer, and a fixed listener port (47777, MACRO_CI_P2P_PORT) with the
 machine's fixed key keeps address + identity across restarts.
+
+Relay budgets + relay server (22 Dec, late): players offer relaying up to 30% of their uplink (over budget: no
+offers; near budget: steep cost), and a 4th mode `p2p-relayserver` adds a datacentre relay every player stays linked
+to (MeshOptions::alwaysLink), used only when no direct link or player relay is cheaper. Avatar workload, 64 players:
+
+| profile | p2p (budgets) | p2p + relay server | server |
+|---|---|---|---|
+| broadband | 99.7%, p50 45 ms | 99.8%, p50 45 ms | 99.6% |
+| global | 99.4%, p50 120 ms | 99.5%, p50 110 ms | 99.5%, p50 135 ms |
+| hostile | 47% (655 pairs no route) | 90% (15 no route), relay server 6.2 Mbit/s | 95% |
+
+Budgets cut hostile p2p from 57% to 47% (thin-uplink relays now refuse instead of overloading): on such networks the
+relay server is the answer, which is how the design is meant to fit together. The relay server's cost is modest
+(6 Mbit/s for 64 hostile players, 2-3 Mbit/s on broadband / global).

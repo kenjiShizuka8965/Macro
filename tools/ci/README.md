@@ -23,7 +23,9 @@ python3 tools/ci/ci_runner.py --machine xtx-linux        # or xtx-windows (py to
 ### A low-end Linux laptop (Fedora KDE; e.g. a ThinkPad with a 10th-gen i5, Intel graphics, 8 GB)
 
 It runs the `low` profile (`profiles.json`): build, tests, usage/TAS, stress and per-op timings, i.e. how the engine
-does on the hardware most players have. Builds use 4 parallel jobs (`build_jobs`) so 8 GB of RAM is enough.
+does on the hardware most players have. Builds use 4 parallel jobs (`build_jobs`) so 8 GB of RAM is enough. Builds
+are slow there, so it tests only the commits where a full run is due (`full_only`: every 25 commits, the same commits
+the other machines run in full); zig's cache keeps those builds incremental, so after the first one they are shorter.
 
 ```sh
 sudo dnf install git python3 vulkan-loader mesa-vulkan-drivers vulkan-tools xorg-x11-server-Xvfb

@@ -1112,6 +1112,23 @@ def load_profile(repo, machine):
         return None, None
 
 
+def full_runs_only(repo, machine, sha, state):
+    """A profile with "full_only" (slow machines: builds take long) tests only the commits where a full run is due
+    (every FULL_EVERY commits of history, like everyone's full runs); returns why it skips this commit, or None."""
+    try:
+        cfg = json.loads(git(repo, "show", f"{sha}:tools/ci/profiles.json", check=False) or "{}")
+        profile = cfg.get("profiles", {}).get(cfg.get("machines", {}).get(machine, cfg.get("default")), {})
+    except ValueError:
+        return None
+    if not profile.get("full_only"):
+        return None
+    count = int(git(repo, "rev-list", "--count", sha, check=False) or 0)
+    last = state.get("full_count")
+    if last is None or count // FULL_EVERY > last // FULL_EVERY or count < last:
+        return None
+    return f"full runs only: next at commit {(count // FULL_EVERY + 1) * FULL_EVERY} (this is {count})"
+
+
 def web_available():
     if not (shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")):
         return False
@@ -1581,7 +1598,11 @@ def main():
         while True:
             git(repo, "fetch", "-q", "--prune", "origin", check=False, timeout=600)
             sha = git(repo, "rev-parse", f"origin/{args.branch}", check=False)
-            if sha and (args.once or state.get("last") != sha):
+            if sha and not args.once and state.get("last") != sha and (why := full_runs_only(repo, args.machine, sha, state)):
+                log(f"{sha[:12]}: {why}")
+                state["last"] = sha # (seen: wait for the next commit)
+                state_file.write_text(json.dumps(state))
+            elif sha and (args.once or state.get("last") != sha):
                 log(f"testing {sha[:12]}")
                 git(repo, "checkout", "-q", "--detach", "--force", sha)
                 git(repo, "clean", "-q", "-fdx", "-e", ".zig-cache", "-e", "zig-out", check=False)

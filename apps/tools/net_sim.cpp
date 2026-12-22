@@ -12,6 +12,9 @@
 //   p2p         direct links + one-hop relays through neighbours (MeshNode)
 //   p2p-direct  direct links only (what relays add)
 //   server      everyone talks to a dedicated server in a datacentre, which forwards by interest
+//   p2p-relayserver  p2p + relays, plus a relay server in a datacentre that every player stays linked to: the
+//               route of last resort when no direct link or player relay works (the self-hostable relay)
+// Player relays offer at most 30% of their uplink (MeshOptions::relayBudgetKbps).
 // Workload (--workload): who a player sends to is everyone it is interested in (everyone up to 45 players; in bigger
 // games groups of ~15 on a map, each seeing the ~45 nearest).
 //   avatar (default)  social VR avatar snapshots (IK targets + parameters, ~124 bytes) at distance tiers: 10 Hz to
@@ -78,7 +81,7 @@ const std::vector<Profile>& Profiles() {
     return p;
 }
 const std::vector<int> kSizes = {1, 2, 4, 8, 16, 32, 64, 128, 256, 512};
-const std::vector<std::string> kModes = {"p2p", "p2p-direct", "server"};
+const std::vector<std::string> kModes = {"p2p", "p2p-direct", "server", "p2p-relayserver"};
 
 struct Scenario { std::string profile, mode; int size = 0; double cost = 0; int shard = 0; std::string Name() const; };
 std::string Scenario::Name() const { char b[96]; std::snprintf(b, sizeof b, "%s-%03d-%s", profile.c_str(), size, mode.c_str()); return b; }
@@ -89,7 +92,7 @@ std::vector<Scenario> AllScenarios(int shards) {
         for (int n : kSizes) {
             for (const std::string& m : kModes) {
                 Scenario s{p.name, m, n};
-                s.cost = double(n) * std::min(n, 45) * (m == "server" ? 1.3 : 1.0) + n * 4.0; // (messages ~ n x interest)
+                s.cost = double(n) * std::min(n, 45) * (m == "server" ? 1.3 : m == "p2p-relayserver" ? 1.1 : 1.0) + n * 4.0; // (messages ~ n x interest)
                 all.push_back(s);
             }
         }
@@ -136,7 +139,8 @@ std::string Run(const Scenario& sc, const Options& opt) {
     const auto wall0 = std::chrono::steady_clock::now();
     const Profile* prof = nullptr;
     for (const Profile& p : Profiles()) { if (sc.profile == p.name) { prof = &p; } }
-    const bool server = sc.mode == "server", relay = sc.mode == "p2p";
+    const bool server = sc.mode == "server", relayServer = sc.mode == "p2p-relayserver";
+    const bool relay = sc.mode == "p2p" || relayServer, extraNode = server || relayServer;
     const int n = sc.size;
     // the same placement for every mode of a profile + size (so modes compare like for like)
     std::mt19937_64 rng(std::hash<std::string>{}(sc.profile) ^ (std::uint64_t(n) * 0x9E3779B97F4A7C15ull) ^ opt.seed);
@@ -150,7 +154,7 @@ std::string Run(const Scenario& sc, const Options& opt) {
     };
     SimulatedNetwork net(opt.seed);
     net.conditions.mtu = 1500, net.conditions.detour = prof->detour;
-    std::vector<Node> nodes(std::size_t(n + (server ? 1 : 0)));
+    std::vector<Node> nodes(std::size_t(n + (extraNode ? 1 : 0)));
     std::vector<int> regionCount(prof->regions.size(), 0);
     for (int i = 0; i < n; ++i) {
         Node& d = nodes[std::size_t(i)];
@@ -170,7 +174,7 @@ std::string Run(const Scenario& sc, const Options& opt) {
         const int group = i / 15, side = std::max(1, int(std::ceil(std::sqrt(double(n) / 15))));
         d.gx = float((group % side) * 100 + uni(-25, 25)), d.gy = float((group / side) * 100 + uni(-25, 25));
     }
-    if (server) { // a datacentre in the busiest region
+    if (extraNode) { // a datacentre in the busiest region (the server, or the relay server)
         Node& s = nodes.back();
         const Region& r = prof->regions[std::size_t(std::max_element(regionCount.begin(), regionCount.end()) - regionCount.begin())];
         s.id = n, s.server = true, s.region = r.name, s.access = "datacentre";
@@ -227,15 +231,18 @@ std::string Run(const Scenario& sc, const Options& opt) {
     for (Node& d : nodes) {
         MeshOptions mo;
         mo.relay = relay;
+        mo.relayBudgetKbps = relay && !d.server ? d.link.upKbps * 0.3f : 0;
+        if (relayServer && !d.server) { mo.alwaysLink = {MeshNodeId(n)}; }
         PeerTransport* t = d.transport.get();
         mo.punch = [t](const std::string& a) { t->Punch(a); };
-        if (!server) { mo.interested = [&sees](MeshNodeId viewer, MeshNodeId target) { return sees[viewer][target] != 0; }; }
+        if (!server) { // (the relay server needs no offers, and is never offered: everyone links to it directly)
+            mo.interested = [&sees, n](MeshNodeId viewer, MeshNodeId target) { return viewer < n && target < n && sees[viewer][target] != 0; };
+        }
         d.mesh = std::make_unique<MeshNode>(*d.transport, MeshNodeId(d.id), mo);
         d.mesh->SetDirectory(directory);
-        if (server) {
-            if (d.server) { std::vector<MeshNodeId> all; for (int i = 0; i < n; ++i) { all.push_back(MeshNodeId(i)); } d.mesh->SetInterest(all); }
-            else { d.mesh->SetInterest({MeshNodeId(n)}); }
-        } else {
+        if (extraNode && d.server) { std::vector<MeshNodeId> all; for (int i = 0; i < n; ++i) { all.push_back(MeshNodeId(i)); } d.mesh->SetInterest(all); }
+        else if (server) { d.mesh->SetInterest({MeshNodeId(n)}); }
+        else {
             d.mesh->SetInterest(interest[std::size_t(d.id)]);
         }
     }
@@ -293,7 +300,7 @@ std::string Run(const Scenario& sc, const Options& opt) {
                 std::uint16_t origin = 0;
                 double sentAt = 0;
                 std::memcpy(&origin, m.bytes.data(), 2), std::memcpy(&sentAt, m.bytes.data() + 8, 8);
-                if (d.server) { // forward by interest (and by each receiver's distance tier)
+                if (d.server && server) { // forward by interest (and by each receiver's distance tier)
                     std::uint32_t s = 0;
                     std::memcpy(&s, m.bytes.data() + 2, 4);
                     for (MeshNodeId t : interest[origin]) { if (due(t, origin, s)) { d.mesh->Send(t, m.bytes, false); } }
@@ -339,7 +346,7 @@ std::string Run(const Scenario& sc, const Options& opt) {
     for (Node& d : nodes) {
         const double kbps = double(net.Stats(d.port).sentBytes - d.sentAtWarm) * 8 / (opt.measureMs + drain);
         if (d.server) { serverKbps = kbps; } else { upKbps.push_back(kbps); }
-        maxForwardKbps = std::max(maxForwardKbps, double(d.mesh->Stats().forwardedBytes) * 8 / (end + drain));
+        if (!d.server) { maxForwardKbps = std::max(maxForwardKbps, double(d.mesh->Stats().forwardedBytes) * 8 / (end + drain)); } // (players only; the relay server is server_kbps)
         controlKbps += double(d.mesh->Stats().controlBytes) * 8 / (end + drain);
     }
     controlKbps /= std::max<std::size_t>(1, nodes.size());
@@ -398,6 +405,7 @@ std::string Run(const Scenario& sc, const Options& opt) {
         first = true;
         if (!server) {
             for (const Node& d : nodes) {
+                if (d.server) { continue; } // (the relay server has no interest set of its own)
                 for (MeshNodeId b : interest[std::size_t(d.id)]) {
                     const MeshRoute r = d.mesh->Route(b);
                     if (r.kind == MeshRoute::Kind::Relay) { t << (first ? "" : ",") << "[" << d.id << "," << r.via << "," << b << "," << Num(r.rttMs) << "]", first = false; }

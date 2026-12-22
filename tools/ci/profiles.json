@@ -59,7 +59,7 @@
       ]
     },
     "low": {
-      "_comment": "Low-end hardware (10th-gen i5 laptop, integrated graphics, 8 GB RAM): does the engine run, how fast, on what most players have. Builds limited to 4 parallel jobs so 8 GB is enough.",
+      "_comment": "Low-end hardware (10th-gen i5 laptop, integrated graphics, 8 GB RAM): does the engine run, how fast, on what most players have. Builds take long there, so it tests only full-run commits (every FULL_EVERY commits, like everyone's full runs; zig's cache keeps those builds incremental) with 4 parallel compile jobs so 8 GB is enough.",
       "build_jobs": 4,
       "jobs": [
         "probe",
@@ -72,7 +72,8 @@
         "tas",
         "stress",
         "ops"
-      ]
+      ],
+      "full_only": true
     }
   },
   "machines": {

@@ -954,3 +954,10 @@
 - 18:40: after the fixes CI p2p works on IPv6 and IPv4 between all pairs except one transitional race (xtx-linux
   dialled macmini's pre-fixed-port entry as macmini replaced it): IPv6 370-526 Mbit/s, rtt 1.0-4.7 ms. Added one
   retry per peer after 10 s with a re-read entry. Viewer artifact refreshed with avatar-workload samples.
+
+## 2026-12-22 19:55
+- ThinkPad (`low` profile) tests only full-run commits (`full_only`, every 25 commits): slow builds, warm zig cache.
+- Mesh: relay budget (MeshOptions::relayBudgetKbps; adverts carry load + budget; no offers over budget; steep cost
+  near it) and alwaysLink (relay server). net_sim mode p2p-relayserver (hostile 64: 47% -> 90%; 655 -> 15 pairs with no
+  route). Fixed a net_sim crash writing traces with a relay server (interest indexed by its id). Viewer: 4th mode
+  (palette slot 4 validated dark + light), short line-end labels, left margin sized to tick labels.

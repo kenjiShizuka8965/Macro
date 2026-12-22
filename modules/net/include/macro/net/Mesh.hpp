@@ -19,7 +19,7 @@
 //
 // Wire (inside the transport's encrypted messages; channel 0 reliable, channel 1 unreliable):
 //   'H' u16 node                                   hello: who this link is
-//   'A' u16 forwardKbps, u16 n, n x (u16 node, u8 rtt/2 ms)   advert: links I can relay to
+//   'A' u16 forwardKbps, u16 budgetKbps (0: unlimited), u16 n, n x (u16 node, u8 rtt/2 ms)   advert: links I can relay to
 //   'D' u16 src, u16 dst, payload                  data (to dst; through a relay when dst is not this link's node)
 #pragma once
 #include <cstdint>
@@ -48,6 +48,8 @@ struct MeshOptions {
     int maxDials = 3;             ///< ...this many times, then the pair lives on a relay
     float relayGain = 0.75f;      ///< a relay replaces a working direct link only below this fraction of its rtt
     float loadPenaltyMsPer100Kbps = 5; ///< busy relays look further away
+    float relayBudgetKbps = 0;    ///< how much of our uplink we give to relaying others (0: unlimited); over it we stop offering
+    std::vector<MeshNodeId> alwaysLink; ///< nodes we keep a link to whatever our interest (a relay server: the fallback route)
     std::function<void(const std::string&)> punch; ///< e.g. PeerTransport::Punch (no-op if unset)
     /// Optional: does `viewer` need `target`? (Adverts carry only links the neighbour needs; unset: all links.)
     std::function<bool(MeshNodeId viewer, MeshNodeId target)> interested;
@@ -102,6 +104,7 @@ private:
     void Advertise();
     void ChooseRoutes();
     bool Interested(MeshNodeId viewer, MeshNodeId target) const;
+    std::vector<MeshNodeId> Wanted() const;
 
     INetTransport& m_transport;
     MeshNodeId m_self;
@@ -117,7 +120,7 @@ private:
     std::unordered_map<std::uint32_t, MeshNodeId> m_nodeOfPeer;   ///< PeerId.value -> node (after the hello)
     std::unordered_map<std::uint32_t, MeshNodeId> m_dialing;      ///< our dials not yet connected
     std::unordered_map<MeshNodeId, std::unordered_map<MeshNodeId, Offer>> m_offers; ///< neighbour -> (node -> offer)
-    std::unordered_map<MeshNodeId, float> m_neighbourLoad;        ///< neighbour -> forwarded kbps it reported
+    std::unordered_map<MeshNodeId, std::pair<float, float>> m_neighbourLoad; ///< neighbour -> (forwarded kbps, budget kbps; 0 unlimited)
     std::unordered_map<MeshNodeId, MeshRoute> m_routes;
     std::vector<MeshMessage> m_received;
     std::vector<NetEvent> m_events;
