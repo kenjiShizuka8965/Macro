@@ -1389,6 +1389,17 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
         const std::string_view type = slash == std::string_view::npos ? std::string_view{} : Trim(value.substr(slash + 1));
         st.containerType = type == "inline-size" ? 1 : type == "size" ? 2 : 0;
     }
+    else if (property == "background-blend-mode" || property == "box-decoration-break" || property == "-webkit-box-decoration-break" || property == "field-sizing" ||
+             property == "font-feature-settings" || property == "font-variant-numeric" || property == "font-stretch" || property == "font-width" || property == "image-rendering" ||
+             property == "scroll-snap-type" || property == "scroll-snap-align" || property == "shape-outside" || property == "text-emphasis" || property == "text-emphasis-style" ||
+             property == "unicode-bidi" || property == "anchor-name" || property == "position-anchor" || property == "border-image" || property == "border-image-source" ||
+             property == "font-variant-ligatures" || property == "font-variant-east-asian") {
+        // known but not drawn: their initial values are what the engine does anyway, other values are reported
+        static constexpr std::string_view kDefault[] = {"normal", "none", "auto", "slice", "fixed", "isolate", "100%", "initial"};
+        bool initial = false;
+        for (std::string_view d : kDefault) { initial = initial || value == d; }
+        if (!initial) { NoteUnsupported(std::string(property) + ": " + std::string(value.substr(0, 24))); }
+    }
     else if (property == "background-attachment") { if (value.find("fixed") != std::string_view::npos) { NoteUnsupported("background-attachment: fixed"); } }
     else if (property == "object-fit") { st.objectFit = value == "contain" ? 1 : value == "cover" ? 2 : value == "none" ? 3 : value == "scale-down" ? 4 : 0; }
     else if (property == "object-position") {
