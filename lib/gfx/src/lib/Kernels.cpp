@@ -252,9 +252,9 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
     // Matrix units: per 64-thread group one 16x16 tile of C, inputs in chunks of 16 (the units' K) -
     // the DenseMatrixImpl staging (lib/Nn.cpp) with arbitrary a/b/c instead of a layer's fixed layout.
     const std::uint32_t rowTiles = (m + 15) / 16, outTiles = n / 16;
-    // K chunk: 64 where K allows (4 matrix multiply-adds per staging round: a quarter of the barriers and C round trips
-    // of 16), else 32 / 16. Shared: A 16 x kc + B kc x 16 + C 256 words (2304 at 64).
-    const std::uint32_t kc = k % 64 == 0 ? 64 : k % 32 == 0 ? 32 : 16, A = 0, B = kc * 16, C = 2 * kc * 16;
+    // K chunk 16 (one matrix multiply-add per staging round). 64 was tried: half the speed on the 7900 XTX and 60%
+    // slower on the M1 (9x the shared memory per group: fewer groups resident).
+    const std::uint32_t kc = 16, A = 0, B = kc * 16, C = 2 * kc * 16;
     // 2D grid (one dispatch side is capped near 512K threads): x = output tile x 64 threads, y = row tile
     f.Compute(name + ".matrix", outTiles * 64, rowTiles, {}, buffers, [&](KernelContext& kt) {
         kt.Shared(C + 256);

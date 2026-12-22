@@ -105,7 +105,9 @@ std::vector<BenchOp> MakeOps(Data& d) {
                        f.Compute("op.alu.fma", 1024, kAluThreads / 1024, {}, out, [](KernelContext& k) { // 2D: one side is capped
                            const Expr id = ToFloat(k.ThreadIndex());
                            const Expr v = k.Loop(int(kAluIters), Combine(id, id + 1.0f, id + 2.0f, id + 3.0f) * 1e-6f,
-                                                 [](Expr, Expr acc) { return acc * 0.99991f + 0.37f; });
+                                                 // (acc * acc.wxyz + c: no fast-maths compiler can fold an unrolled chain of these, as Metal
+                                                 // did with acc * k + c - the M1 then "ran" at 120% of its peak)
+                                                 [](Expr, Expr acc) { return acc * acc.Swz(3, 0, 1, 2) + 0.37f; });
                            return k.StoreWord(0, IAnd(k.ThreadIndex(), Bits(65535u)), v.x() + v.y() + v.z() + v.w());
                        });
                    }});
