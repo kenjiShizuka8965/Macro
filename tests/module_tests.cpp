@@ -1303,6 +1303,19 @@ p { margin: 0; width: 400px } #p2 { width: 100px }
         const Rect mid = j[j.FindById("mid")].box;
         CHECK(near(mid.min.x, mid.min.x) && near(mid.max.x - mid.min.x, 50) && near(mid.min.y - j[j[j.FindById("mid")].parent].box.min.y, 45)); // margin: auto centres both ways
     }
+    { // tables: auto layout, spanning cells, border-spacing, rows as tall as their tallest cell, vertical-align in cells
+        Document t;
+        CHECK(LoadHtml(t, R"(<!DOCTYPE html><style>root { font-size: 20px } body { margin: 0 } table { border-spacing: 4px } td, th { padding: 0 }</style><body>
+<table id="t"><thead><tr id="r0"><th>aa</th><th>b</th></tr></thead><tbody><tr id="r1"><td id="c1">aaaa</td><td id="c2" style="height: 40px">c</td></tr>
+<tr><td colspan="2" id="wide">xxxxxxxxxxxxxxxx</td></tr></tbody></table><p id="after" style="margin: 0">z</p></body>)").ok);
+        t.Layout({1920, 1080});
+        auto tb = [&](const char* id) { return t[t.FindById(id)].box; };
+        CHECK(near(tb("t").max.x - tb("t").min.x, 184));                       // shrink-to-fit: 176 px spanning text + spacing
+        CHECK(near(tb("c1").min.x, 4) && near(tb("c2").min.x, 110));            // columns 102 + 70 (the span's lack shared evenly)
+        CHECK(near(tb("r1").max.y - tb("r1").min.y, 40) && near(tb("c1").max.y - tb("c1").min.y, 40)); // cells stretched to the row
+        CHECK(near(t[t[t.FindById("c1")].children[0]].fragments[0].rect.min.y - tb("c1").min.y, 10)); // middle: (40 - 24) / 2 + 2
+        CHECK(near(tb("wide").max.x - tb("wide").min.x, 176) && near(tb("after").min.y, tb("t").max.y)); // the span; the flow continues below
+    }
     { // the HTML tree builder's recovery (standards mode): implied end tags, stray end tags, RCDATA, '>' in attribute values
         Document h;
         const MarkupResult hr = LoadHtml(h, R"(<!DOCTYPE html><body><p id=a>one<p id=b>two<div id=d>x</div><ul><li id=l1>a<li id=l2>b</ul>

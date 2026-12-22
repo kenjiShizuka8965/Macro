@@ -68,7 +68,7 @@ inline constexpr NodeId kNoNode = 0xffffffffu;
 /// Flex / Grid: those containers. Block, ListItem, FlowRoot (block containers) and Inline, InlineBlock (inline-level)
 /// lay out in normal flow in standards-mode documents (<!DOCTYPE html>: Document::StandardsMode); elsewhere they act
 /// as flex columns, the engine's default for game UI. inline-flex / inline-grid: Flex / Grid with Style::inlineLevel.
-enum class Display : std::uint8_t { Flex, None, Grid, Block, Inline, InlineBlock, ListItem, FlowRoot };
+enum class Display : std::uint8_t { Flex, None, Grid, Block, Inline, InlineBlock, ListItem, FlowRoot, Table, TableRowGroup, TableRow, TableCell };
 enum class VerticalAlign : std::uint8_t { Baseline, Middle, Top, Bottom, TextTop, TextBottom, Sub, Super, Length }; ///< inline-level boxes in a line
 enum class Overflow : std::uint8_t { Visible, Hidden, Scroll }; ///< hidden/scroll clip the children; scroll adds the wheel
 enum class Position : std::uint8_t { Static, Absolute }; ///< absolute: out of the flex flow, placed by top/left/right/bottom
@@ -277,6 +277,7 @@ struct Style {
     std::uint8_t floatSide = 0;  ///< (standards mode) float: 1 left, 2 right
     std::uint8_t clearSide = 0;  ///< clear: bit 1 left, bit 2 right
     std::uint8_t marginAuto = 0; ///< margin: auto per side - bit 1 top, 2 right, 4 bottom, 8 left (block centring, flex free space)
+    float borderSpacingX = 0, borderSpacingY = 0; ///< tables: border-spacing (separated borders; border-collapse acts as 0 spacing)
     bool textJustify = false;    ///< text-align: justify (normal flow: lines but the last stretch at their spaces; textAlign stays Start)
 };
 
@@ -467,6 +468,11 @@ private:
     Strut TopStrut(NodeId c) const;
     Strut LayoutFlow(NodeId id, bool topAbsorbed, float& contentHeight, const TextMeasure& measure, bool sizeSelf = true, bool newContext = false);
     void LayoutAbsolute(NodeId id, const TextMeasure& measure);
+    struct TableGrid; ///< (Document.cpp: rows, cells and their columns)
+    void BuildTable(NodeId id, TableGrid& g) const;
+    std::vector<float> TableColumns(NodeId id, const TableGrid& g, float available, bool fixedWidth, float& tableWidth, const TextMeasure& measure);
+    float LayoutTable(NodeId id, float width, const TextMeasure& measure); ///< lays out at this border-box width, returns the height
+    float TableIntrinsicWidth(NodeId id, bool maxContent, const TextMeasure& measure);
     float LayoutInline(NodeId id, const std::vector<NodeId>& run, float x, float y, float width, const TextMeasure& measure);
     float FlowIntrinsicWidth(NodeId id, bool maxContent, const TextMeasure& measure);
     float InlineRunWidth(const std::vector<NodeId>& run, bool maxContent, const TextMeasure& measure);

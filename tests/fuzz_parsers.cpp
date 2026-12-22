@@ -56,7 +56,9 @@ int main(int argc, char** argv) {
         "<!DOCTYPE html><style>@layer a, b; @layer b { p { margin: 1em 0 !important } } div { margin: -5px 0 } .x { display: inline-block; vertical-align: middle; width: 3em }"
         " span { padding: 2px; border: 1px solid; vertical-align: super } pre { white-space: pre } h1 { font-size: revert; color: inherit; margin: unset }</style>"
         "<body><p>a <b>b <i>c</i></b> d<br>e<span class=\"x\">f</span> g</p><div></div><div><div><p>q</p></div></div><pre>  x\n  y</pre>"
-        "<ul><li>z<textarea>\nt</textarea></li></ul><div style=\"display: flex\"> a <span>b</span> </div></body>"};
+        "<ul><li>z<textarea>\nt</textarea></li></ul><div style=\"display: flex\"> a <span>b</span> </div>"
+        "<table style=\"border-spacing: 3px 1px\"><caption>c</caption><tr><td colspan=3>a<td>b<tr><th>x</th><td style=\"vertical-align: bottom; height: 9px\">y</table>"
+        "<p style=\"text-align: justify; width: 3em; overflow-wrap: anywhere\">aaaaaaa bb <img style=\"float: right; width: 5px\"> cc</p></body>"};
     const char alphabet[] = ":+-.0123456789abcxyzKeyPadAxis/ \n=_\xff\x80{}[],\"";
     auto pool = CreateJobSystem(0);
     gltf::Model animModel; // two bones and one clip for the animation graph parser

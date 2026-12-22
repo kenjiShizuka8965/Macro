@@ -934,6 +934,7 @@ const CssProperty kProperties[] = {
     P("margin-top", false, d.margin.top = s.margin.top, d.marginAuto = std::uint8_t((d.marginAuto & ~1) | (s.marginAuto & 1))),
     P("float", false, d.floatSide = s.floatSide),
     P("clear", false, d.clearSide = s.clearSide),
+    P("border-spacing", true, d.borderSpacingX = s.borderSpacingX, d.borderSpacingY = s.borderSpacingY),
     P("max-height", false, d.maxHeight = s.maxHeight),
     P("max-width", false, d.maxWidth = s.maxWidth),
     P("min-height", false, d.minHeight = s.minHeight),
@@ -1132,14 +1133,24 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
             {"none", {Display::None, false}}, {"flex", {Display::Flex, false}}, {"inline-flex", {Display::Flex, true}},
             {"grid", {Display::Grid, false}}, {"inline-grid", {Display::Grid, true}}, {"block", {Display::Block, false}},
             {"inline", {Display::Inline, true}}, {"inline-block", {Display::InlineBlock, true}}, {"list-item", {Display::ListItem, false}},
-            {"flow-root", {Display::FlowRoot, false}}, {"contents", {Display::Inline, true}}, {"table", {Display::Block, false}},
-            {"table-row", {Display::Block, false}}, {"table-cell", {Display::InlineBlock, true}}, {"inline-table", {Display::InlineBlock, true}},
-            {"run-in", {Display::Block, false}}, {"table-row-group", {Display::Block, false}}, {"table-caption", {Display::Block, false}},
+            {"flow-root", {Display::FlowRoot, false}}, {"contents", {Display::Inline, true}}, {"table", {Display::Table, false}},
+            {"table-row", {Display::TableRow, false}}, {"table-cell", {Display::TableCell, false}}, {"inline-table", {Display::Table, true}},
+            {"run-in", {Display::Block, false}}, {"table-row-group", {Display::TableRowGroup, false}}, {"table-header-group", {Display::TableRowGroup, false}},
+            {"table-footer-group", {Display::TableRowGroup, false}}, {"table-caption", {Display::Block, false}}, {"table-column", {Display::None, false}},
+            {"table-column-group", {Display::None, false}},
         };
         for (const auto& [name, d] : kDisplays) {
             if (value == name) { st.display = d.first, st.inlineLevel = d.second; break; }
         }
     }
+    else if (property == "border-spacing") {
+        const auto parts = SplitSpaces(value);
+        float a = 0, b = 0;
+        if (parts.size() == 1 && ParsePxEnv(parts[0], a, env)) { st.borderSpacingX = st.borderSpacingY = std::max(0.0f, a); }
+        else if (parts.size() == 2 && ParsePxEnv(parts[0], a, env) && ParsePxEnv(parts[1], b, env)) { st.borderSpacingX = std::max(0.0f, a), st.borderSpacingY = std::max(0.0f, b); }
+    }
+    else if (property == "border-collapse") { if (value == "collapse") { st.borderSpacingX = st.borderSpacingY = 0; } }
+    else if (property == "table-layout" || property == "caption-side" || property == "empty-cells") {} // (auto layout; captions on top; cells always drawn)
     else if (property == "float") { st.floatSide = value == "left" || value == "inline-start" ? 1 : value == "right" || value == "inline-end" ? 2 : 0; }
     else if (property == "clear") { st.clearSide = value == "left" || value == "inline-start" ? 1 : value == "right" || value == "inline-end" ? 2 : value == "both" ? 3 : 0; }
     else if (property == "vertical-align") {
@@ -1529,10 +1540,17 @@ input, textarea { padding: 8px 12px; border: 2px solid rgba(255, 255, 255, 0.35)
 constexpr std::string_view kStandardsUserAgentCss = R"css(
 root, html, body, address, blockquote, center, dialog, div, figure, figcaption, footer, form, header, hr, legend, main, p,
 pre, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, dl, dd, dt, ol, ul, menu, details, summary, fieldset,
-table, tr, thead, tbody, tfoot, caption { display: block }
+caption { display: block }
+table { display: table; border-spacing: 2px }
+thead, tbody, tfoot { display: table-row-group }
+tr { display: table-row }
+td, th { display: table-cell; padding: 1px; vertical-align: middle }
+th { font-weight: bold; text-align: center }
+caption { text-align: center }
+col, colgroup { display: none }
 li { display: list-item }
 head, script, style, title, meta, link, template, datalist { display: none }
-button, input, textarea, select, img, td, th, progress, meter { display: inline-block }
+button, input, textarea, select, img, progress, meter { display: inline-block }
 body { margin: 8px }
 p, blockquote, figure, dl, ol, ul, menu, pre { margin-top: 1em; margin-bottom: 1em }
 blockquote, figure { margin-left: 40px; margin-right: 40px }
@@ -2376,6 +2394,19 @@ float Document::FlowIntrinsicWidth(NodeId id, bool maxContent, const TextMeasure
 }
 
 Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& measure) {
+    if (m_standards && m_nodes[id].style.display == Display::Table) { // shrink-to-fit between its min- and max-content widths
+        const Style& ts = m_nodes[id].style;
+        float w = Fixed(ts.width, CssEnv{ts.fontSize, m_rootFontSize, m_viewport});
+        if (w < 0) {
+            const float maxc = TableIntrinsicWidth(id, true, measure);
+            w = availableWidth < 0 ? maxc : std::min(std::max(TableIntrinsicWidth(id, false, measure), availableWidth), maxc);
+        }
+        const Rect saved = m_nodes[id].box;
+        m_nodes[id].box = Rect::FromPosSize(saved.min, {w, 0});
+        const float h = LayoutTable(id, w, measure);
+        m_nodes[id].box = saved;
+        return {w, h};
+    }
     if (FlowContainer(id)) { // standards mode: shrink-to-fit width (or the given one), then the height of the flow at it
         Node& f = m_nodes[id];
         const Style& fs = f.style;
@@ -2474,7 +2505,161 @@ bool Document::BlockLevel(NodeId c) const {
 bool Document::FlowContainer(NodeId c) const {
     if (!m_standards || m_nodes[c].tag == "#text") { return false; }
     const Display d = m_nodes[c].style.display;
-    return d == Display::Block || d == Display::ListItem || d == Display::FlowRoot || d == Display::InlineBlock;
+    return d == Display::Block || d == Display::ListItem || d == Display::FlowRoot || d == Display::InlineBlock || d == Display::TableCell;
+}
+
+// ------------------------------------------------------------------------------------------------- tables
+// CSS 2 17.5 automatic table layout, separated borders: columns get their cells' min-content / max-content widths
+// (spanning cells spread the rest evenly), the table is shrink-to-fit (or its width), extra space goes to the columns
+// in proportion to their max-content widths; rows are as tall as their tallest cell, cells are stretched to the row
+// and their content placed by vertical-align. Row groups: thead first, tfoot last. Captions above the rows.
+
+struct Document::TableGrid {
+    struct Cell { NodeId node; int row, col, span; };
+    std::vector<NodeId> rows, captions;
+    std::vector<Cell> cells;
+    int cols = 0;
+};
+
+void Document::BuildTable(NodeId id, TableGrid& g) const {
+    std::vector<NodeId> head, body, foot;
+    for (NodeId c : m_nodes[id].children) {
+        const Node& k = m_nodes[c];
+        if (k.style.display == Display::None || k.tag == "#text") { continue; }
+        if (k.tag == "caption") { g.captions.push_back(c); continue; }
+        if (k.style.display == Display::TableRowGroup) {
+            auto& into = k.tag == "thead" ? head : k.tag == "tfoot" ? foot : body;
+            for (NodeId r : k.children) { if (m_nodes[r].style.display == Display::TableRow) { into.push_back(r); } }
+        } else if (k.style.display == Display::TableRow) {
+            body.push_back(c);
+        }
+    }
+    for (auto* part : {&head, &body, &foot}) { g.rows.insert(g.rows.end(), part->begin(), part->end()); }
+    for (std::size_t r = 0; r < g.rows.size(); ++r) {
+        int col = 0;
+        for (NodeId c : m_nodes[g.rows[r]].children) {
+            const Node& cell = m_nodes[c];
+            if (cell.style.display == Display::None || cell.tag == "#text") { continue; }
+            int span = 1;
+            for (const auto& [name, value] : cell.attributes) { if (name == "colspan") { span = std::clamp(std::atoi(value.c_str()), 1, 64); } }
+            g.cells.push_back({c, int(r), col, span});
+            col += span;
+        }
+        g.cols = std::max(g.cols, col);
+    }
+}
+
+std::vector<float> Document::TableColumns(NodeId id, const TableGrid& g, float available, bool fixedWidth, float& tableWidth, const TextMeasure& measure) {
+    const Style& st = m_nodes[id].style;
+    const float sx = st.borderSpacingX, frame = st.padding.Horizontal() + st.border.Horizontal();
+    const int n = std::max(g.cols, 1);
+    std::vector<float> mn(std::size_t(n), 0.0f), mx(std::size_t(n), 0.0f);
+    auto cellWidths = [&](NodeId c, float& lo, float& hi) {
+        const Style& cs = m_nodes[c].style;
+        lo = FlowIntrinsicWidth(c, false, measure), hi = std::max(lo, FlowIntrinsicWidth(c, true, measure));
+        const float fixed = Fixed(cs.width, CssEnv{cs.fontSize, m_rootFontSize, m_viewport});
+        if (fixed >= 0) { lo = std::max(lo, fixed), hi = std::max(lo, fixed); }
+    };
+    for (const auto& cell : g.cells) {
+        if (cell.span != 1) { continue; }
+        float lo, hi;
+        cellWidths(cell.node, lo, hi);
+        mn[std::size_t(cell.col)] = std::max(mn[std::size_t(cell.col)], lo), mx[std::size_t(cell.col)] = std::max(mx[std::size_t(cell.col)], hi);
+    }
+    for (const auto& cell : g.cells) { // spanning cells: what their columns lack, shared evenly
+        if (cell.span == 1) { continue; }
+        float lo, hi, haveLo = sx * float(cell.span - 1), haveHi = haveLo;
+        cellWidths(cell.node, lo, hi);
+        const int end = std::min(cell.col + cell.span, n);
+        for (int k = cell.col; k < end; ++k) { haveLo += mn[std::size_t(k)], haveHi += mx[std::size_t(k)]; }
+        for (int k = cell.col; k < end; ++k) {
+            if (lo > haveLo) { mn[std::size_t(k)] += (lo - haveLo) / float(end - cell.col); }
+            if (hi > haveHi) { mx[std::size_t(k)] += (hi - haveHi) / float(end - cell.col); }
+            mx[std::size_t(k)] = std::max(mx[std::size_t(k)], mn[std::size_t(k)]);
+        }
+    }
+    float sumMin = sx * float(n + 1), sumMax = sumMin;
+    for (int k = 0; k < n; ++k) { sumMin += mn[std::size_t(k)], sumMax += mx[std::size_t(k)]; }
+    for (NodeId cap : g.captions) { sumMin = std::max(sumMin, FlowIntrinsicWidth(cap, false, measure)); }
+    const float content = fixedWidth ? std::max(available, sumMin) : std::max(sumMin, std::min(sumMax, available < 0 ? sumMax : available));
+    tableWidth = content + frame;
+    const float space = content - sx * float(n + 1), minCols = sumMin - sx * float(n + 1), maxCols = sumMax - sx * float(n + 1);
+    std::vector<float> w(static_cast<std::size_t>(n));
+    for (int k = 0; k < n; ++k) {
+        const std::size_t i = std::size_t(k);
+        if (space >= maxCols) { w[i] = mx[i] + (space - maxCols) * (maxCols > 0 ? mx[i] / maxCols : 1.0f / float(n)); }
+        else if (maxCols > minCols) { w[i] = mn[i] + (mx[i] - mn[i]) * std::max(0.0f, (space - minCols) / (maxCols - minCols)); }
+        else { w[i] = mn[i]; }
+    }
+    return w;
+}
+
+float Document::TableIntrinsicWidth(NodeId id, bool maxContent, const TextMeasure& measure) {
+    TableGrid g;
+    BuildTable(id, g);
+    float width = 0;
+    (void)TableColumns(id, g, maxContent ? -1.0f : 0.0f, false, width, measure);
+    return width;
+}
+
+float Document::LayoutTable(NodeId id, float width, const TextMeasure& measure) {
+    TableGrid g;
+    BuildTable(id, g);
+    Node& t = m_nodes[id];
+    t.lines.clear(), t.fragments.clear();
+    const Style st = t.style;
+    const float frame = st.padding.Horizontal() + st.border.Horizontal();
+    float tableWidth = 0;
+    const std::vector<float> cols = TableColumns(id, g, std::max(0.0f, width - frame), true, tableWidth, measure);
+    const float x0 = t.box.min.x + st.border.left + st.padding.left, y0 = t.box.min.y + st.border.top + st.padding.top;
+    const float contentW = std::max(0.0f, width - frame), sx = st.borderSpacingX, sy = st.borderSpacingY;
+    float y = y0;
+    for (NodeId cap : g.captions) {
+        m_nodes[cap].box = Rect::FromPosSize({x0, y}, {contentW, 0});
+        float ch = 0;
+        (void)LayoutFlow(cap, false, ch, measure, true, true);
+        y = m_nodes[cap].box.max.y;
+    }
+    y += sy;
+    std::vector<float> colX(cols.size() + 1, x0 + sx);
+    for (std::size_t k = 0; k < cols.size(); ++k) { colX[k + 1] = colX[k] + cols[k] + sx; }
+    for (std::size_t r = 0; r < g.rows.size(); ++r) {
+        const Style& rs = m_nodes[g.rows[r]].style;
+        float rowH = Fixed(rs.height, CssEnv{rs.fontSize, m_rootFontSize, m_viewport});
+        rowH = std::max(rowH, 0.0f);
+        std::vector<std::pair<NodeId, float>> placed; // cell, its content height
+        for (const auto& cell : g.cells) {
+            if (cell.row != int(r)) { continue; }
+            const std::size_t c0 = std::size_t(std::min(cell.col, int(cols.size()))), c1 = std::size_t(std::min(cell.col + cell.span, int(cols.size())));
+            const float cw = std::max(0.0f, colX[c1] - colX[c0] - sx);
+            m_nodes[cell.node].box = Rect::FromPosSize({colX[c0], y}, {cw, 0});
+            float ch = 0;
+            (void)LayoutFlow(cell.node, false, ch, measure, true, true);
+            const float h = m_nodes[cell.node].box.max.y - m_nodes[cell.node].box.min.y;
+            rowH = std::max(rowH, h);
+            placed.push_back({cell.node, h});
+        }
+        for (const auto& [c, h] : placed) { // stretched to the row; the content placed by vertical-align
+            Node& cell = m_nodes[c];
+            cell.box.max.y = y + rowH;
+            const VerticalAlign va = cell.style.verticalAlign;
+            const float off = va == VerticalAlign::Middle ? (rowH - h) * 0.5f : va == VerticalAlign::Bottom ? rowH - h : 0.0f;
+            if (off > 0.01f) { for (NodeId k : cell.children) { Translate(k, {0, off}); } }
+        }
+        m_nodes[g.rows[r]].box = Rect::FromPosSize({x0 + sx, y}, {std::max(0.0f, contentW - 2 * sx), rowH});
+        y += rowH + sy;
+    }
+    for (NodeId c : t.children) { // row groups: the union of their rows
+        Node& k = m_nodes[c];
+        if (k.style.display != Display::TableRowGroup) { continue; }
+        Rect u{{1e9f, 1e9f}, {-1e9f, -1e9f}};
+        for (NodeId r : k.children) { const Rect& b = m_nodes[r].box; u.min.x = std::min(u.min.x, b.min.x), u.min.y = std::min(u.min.y, b.min.y), u.max.x = std::max(u.max.x, b.max.x), u.max.y = std::max(u.max.y, b.max.y); }
+        k.box = u.max.x >= u.min.x ? u : Rect::FromPosSize({x0, y0}, {0, 0});
+    }
+    const CssEnv env{st.fontSize, m_rootFontSize, m_viewport};
+    float h = y - y0 + st.padding.Vertical() + st.border.Vertical();
+    if (!st.height.IsAuto()) { h = std::max(h, st.height.Resolve(0, 0, env)); }
+    return h;
 }
 bool Document::CollapsesTop(NodeId c) const { // its top margin can merge with its first child's
     const Style& s = m_nodes[c].style;
@@ -2592,6 +2777,7 @@ Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& content
         strut.pos = std::max(strut.pos, topStrut.pos), strut.neg = std::min(strut.neg, topStrut.neg);
         // width: auto fills the containing block minus the margins; lengths resolve against it
         float w = cs.width.IsAuto() ? width - cs.margin.Horizontal() : cs.width.Resolve(width, width, env);
+        if (cs.display == Display::Table && cs.width.IsAuto()) { w = ContentSize(c, std::max(0.0f, width - cs.margin.Horizontal()), measure).x; } // (tables: shrink-to-fit)
         w = std::max(0.0f, Clamp(w, cs.minWidth, cs.maxWidth, width, env));
         float left = st.rtl && !cs.width.IsAuto() ? x + width - cs.margin.right - w : x + cs.margin.left;
         if (!cs.width.IsAuto() && (cs.marginAuto & 10)) { // margin: auto centres (both) or pushes (one side)
@@ -2969,6 +3155,11 @@ void Document::LayoutAbsolute(NodeId id, const TextMeasure& measure) {
 
 void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
     if (FlowContainer(id)) { float ch = 0; (void)LayoutFlow(id, false, ch, measure, false); return; } // (standards mode: normal flow)
+    if (m_standards && m_nodes[id].style.display == Display::Table) { // (the box is given: columns fill its width)
+        (void)LayoutTable(id, m_nodes[id].box.max.x - m_nodes[id].box.min.x, measure);
+        LayoutAbsolute(id, measure);
+        return;
+    }
     Node& n = m_nodes[id];
     const Style st = n.style;
     const Rect content{{n.box.min.x + st.border.left + st.padding.left, n.box.min.y + st.border.top + st.padding.top},
@@ -3217,6 +3408,7 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
 void Document::Translate(NodeId id, Vec2 by) {
     Node& n = m_nodes[id];
     n.box.min = n.box.min + by, n.box.max = n.box.max + by;
+    for (Node::Fragment& f : n.fragments) { f.rect.min = f.rect.min + by, f.rect.max = f.rect.max + by; }
     for (NodeId c : n.children) { Translate(c, by); }
 }
 
