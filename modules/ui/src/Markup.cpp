@@ -219,7 +219,37 @@ void TrimEnd(std::string& s) {
     while (!s.empty() && s.back() == ' ') { s.pop_back(); }
 }
 
-bool IsVoid(std::string_view tag) { return tag == "br" || tag == "img" || tag == "input" || tag == "hr" || tag == "meta" || tag == "link"; }
+bool IsVoid(std::string_view tag) {
+    for (std::string_view v : {"br", "img", "input", "hr", "meta", "link", "area", "base", "col", "embed", "source", "track", "wbr", "param"}) { if (tag == v) { return true; } }
+    return false;
+}
+
+// ---- the HTML tree builder's recovery rules (WHATWG HTML 13.2.6, the "in body" subset), standards mode only
+bool In(std::string_view tag, std::initializer_list<std::string_view> set) {
+    for (std::string_view t : set) { if (tag == t) { return true; } }
+    return false;
+}
+/// Elements whose start tag closes an open <p> (in button scope).
+bool ClosesP(std::string_view tag) {
+    return In(tag, {"address", "article", "aside", "blockquote", "center", "details", "dialog", "dir", "div", "dl", "fieldset", "figcaption", "figure",
+                    "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "main", "menu", "nav", "ol", "p", "pre", "section",
+                    "summary", "table", "ul", "li", "dd", "dt", "listing", "search"});
+}
+/// Scope boundaries: an element of `target` is in scope when found before one of these (from the current node up).
+bool ScopeBoundary(std::string_view tag, bool buttonScope, bool listScope) {
+    if (In(tag, {"applet", "caption", "html", "table", "td", "th", "marquee", "object", "template", "root"})) { return true; }
+    if (buttonScope && tag == "button") { return true; }
+    if (listScope && (tag == "ol" || tag == "ul")) { return true; }
+    return false;
+}
+/// "Special" elements stop the search for an open <li> / <dd> / <dt> (address, div and p excepted).
+bool Special(std::string_view tag) {
+    return !In(tag, {"address", "div", "p"}) &&
+           In(tag, {"address", "applet", "area", "article", "aside", "base", "blockquote", "body", "br", "button", "caption", "center", "col", "dd", "details",
+                    "dialog", "dir", "div", "dl", "dt", "embed", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
+                    "head", "header", "hgroup", "hr", "html", "img", "input", "li", "link", "main", "menu", "meta", "nav", "ol", "p", "pre", "section",
+                    "select", "summary", "table", "tbody", "td", "textarea", "tfoot", "th", "thead", "tr", "ul"});
+}
 
 } // namespace
 
@@ -265,13 +295,27 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
             i = end == std::string_view::npos ? html.size() : end + 1;
             continue;
         }
-        const std::size_t gt = html.find('>', i);
-        if (gt == std::string_view::npos) { fail("unclosed tag"); break; }
+        std::size_t gt = i + 1; // the tag's '>' (not one inside a quoted attribute value)
+        for (char quote = 0; gt < html.size(); ++gt) {
+            const char c = html[gt];
+            if (quote) { if (c == quote) { quote = 0; } }
+            else if (c == '"' || c == '\'') { if (gt > i + 1 && (html[gt - 1] == '=' || IsSpace(html[gt - 1]))) { quote = c; } }
+            else if (c == '>') { break; }
+        }
+        if (gt >= html.size()) { fail("unclosed tag"); break; }
         std::string_view tagText = html.substr(i + 1, gt - i - 1);
         countLines(i, gt);
         i = gt + 1;
         if (!tagText.empty() && tagText.front() == '/') { // closing tag
             const std::string name = Lower(std::string_view(tagText.substr(1)).substr(0, tagText.substr(1).find_first_of(" \t\r\n")));
+            if (doc.StandardsMode()) { // close it and whatever is open inside it; an end tag with nothing to close is ignored
+                if (name == "br") { doc.Add(open.back(), "br"); continue; }
+                for (std::size_t k2 = open.size(); k2 > 1; --k2) {
+                    if (doc[open[k2 - 1]].tag == name) { open.resize(k2 - 1); break; }
+                    if (Special(doc[open[k2 - 1]].tag) && name != "p" && !In(name, {"li", "dd", "dt", "td", "th", "tr", "option"})) { break; } // (a special element in between: stray)
+                }
+                continue;
+            }
             if (open.size() <= 1) { fail("</" + name + "> without an open element"); continue; }
             const std::string& expected = doc[open.back()].tag;
             if (expected != name) { fail("</" + name + "> closes <" + expected + ">"); }
@@ -281,10 +325,39 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
         }
         bool selfClosing = !tagText.empty() && tagText.back() == '/';
         if (selfClosing) { tagText.remove_suffix(1); }
+        if (doc.StandardsMode()) { selfClosing = false; } // (HTML: "/>" means nothing on an HTML element; void ones never open)
         std::size_t k = 0;
         while (k < tagText.size() && !IsSpace(tagText[k])) { ++k; }
         const std::string tag = Lower(tagText.substr(0, k));
         if (tag.empty()) { fail("empty tag"); continue; }
+        if (doc.StandardsMode()) { // implied end tags (HTML "in body" insertion mode)
+            auto inScope = [&](std::string_view target, bool button, bool list) -> std::size_t { // index + 1 in `open`, 0 = not in scope
+                for (std::size_t k2 = open.size(); k2 > 1; --k2) {
+                    const std::string& t = doc[open[k2 - 1]].tag;
+                    if (t == target) { return k2; }
+                    if (ScopeBoundary(t, button, list)) { return 0; }
+                }
+                return 0;
+            };
+            if (ClosesP(tag)) { if (const std::size_t at = inScope("p", true, false)) { open.resize(at - 1); } }
+            if (In(tag, {"h1", "h2", "h3", "h4", "h5", "h6"}) && In(doc[open.back()].tag, {"h1", "h2", "h3", "h4", "h5", "h6"})) { open.pop_back(); }
+            if (tag == "li" || tag == "dd" || tag == "dt") { // an open item of the same kind closes (special elements stop the search)
+                for (std::size_t k2 = open.size(); k2 > 1; --k2) {
+                    const std::string& t = doc[open[k2 - 1]].tag;
+                    if (t == tag || (tag != "li" && (t == "dd" || t == "dt"))) { open.resize(k2 - 1); break; }
+                    if (Special(t)) { break; }
+                }
+            }
+            if (tag == "option" && doc[open.back()].tag == "option") { open.pop_back(); }
+            if (tag == "td" || tag == "th" || tag == "tr") {
+                for (std::size_t k2 = open.size(); k2 > 1; --k2) {
+                    const std::string& t = doc[open[k2 - 1]].tag;
+                    if (t == "table") { break; }
+                    if (t == "td" || t == "th" || (tag == "tr" && t == "tr")) { open.resize(k2 - 1); break; }
+                }
+            }
+            if (tag == "a") { if (const std::size_t at = inScope("a", false, false)) { open.resize(at - 1); } } // (nested links: the outer one ends)
+        }
         if (tag == "style") {
             const std::size_t end = html.find("</style>", i);
             const std::size_t stop = end == std::string_view::npos ? html.size() : end;
@@ -357,9 +430,20 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
             }
             else if (node.edit && name == "rows") { node.rows = std::clamp(std::atoi(value.c_str()), 1, 100); }
         }
+        if (doc.StandardsMode() && (tag == "textarea" || tag == "title") && !selfClosing) { // RCDATA: text up to the end tag, no markup inside
+            const std::string endTag = "</" + tag;
+            std::size_t end = i;
+            while ((end = html.find('<', end)) != std::string_view::npos && Lower(html.substr(end, endTag.size())) != endTag) { ++end; }
+            const std::size_t stop = end == std::string_view::npos ? html.size() : end;
+            if (stop > i) { doc.Add(id, "#text", Decode(html.substr(i, stop - i))); }
+            countLines(i, stop);
+            const std::size_t close = stop < html.size() ? html.find('>', stop) : std::string_view::npos;
+            i = close == std::string_view::npos ? html.size() : close + 1;
+            continue;
+        }
         if (!selfClosing && !IsVoid(tag)) { open.push_back(id); }
     }
-    if (open.size() > 1) { fail("<" + doc[open.back()].tag + "> is never closed"); }
+    if (open.size() > 1 && !doc.StandardsMode()) { fail("<" + doc[open.back()].tag + "> is never closed"); } // (standards: closed at the end, as browsers do)
     for (std::size_t n = 0; n < doc.Size(); ++n) {
         Node& node = doc[NodeId(n)];
         if (node.tag == "#text") { continue; }

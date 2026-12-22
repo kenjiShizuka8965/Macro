@@ -1282,7 +1282,22 @@ p { margin: 0; width: 400px } #p2 { width: 100px }
         CHECK(near(fb("c").min.x, 860) && near(fb("r").min.x, 1820));               // margin: 0 auto centres; margin-left: auto pushes right
         CHECK(near(fb("root2").max.y - fb("root2").min.y, 71));                    // a flow-root contains its floats
     }
-    std::printf("css normal flow: margin collapsing (siblings, parent/child, empty), shared line boxes, wrapping, inline-block on the baseline, floats, clear, auto margins\n");
+    { // the HTML tree builder's recovery (standards mode): implied end tags, stray end tags, RCDATA, '>' in attribute values
+        Document h;
+        const MarkupResult hr = LoadHtml(h, R"(<!DOCTYPE html><body><p id=a>one<p id=b>two<div id=d>x</div><ul><li id=l1>a<li id=l2>b</ul>
+<p id=c>t</b>u</p><textarea id=ta><b>raw</b> &amp;</textarea><div title="a>b" id=q></div><h1 id=h1><h2 id=h2>x</h2><div id=open><span>unclosed)");
+        CHECK(hr.ok);
+        const NodeId a = h.FindById("a"), b = h.FindById("b"), dv = h.FindById("d");
+        CHECK(h[a].parent == h[b].parent && h[b].parent == h[dv].parent);            // <p> closed by the next <p> and by <div>
+        CHECK(h[h.FindById("l1")].parent == h[h.FindById("l2")].parent);             // <li> closed by the next <li>
+        const Node& c = h[h.FindById("c")];
+        CHECK(c.children.size() == 1 && h[c.children[0]].text == "tu");               // a stray </b> is ignored
+        CHECK(h.Value("ta") == "<b>raw</b> &");                                        // textarea: raw text, references decoded
+        CHECK(h[h.FindById("q")].attributes.size() == 2 && h[h.FindById("q")].attributes[0].second == "a>b"); // '>' inside quotes
+        CHECK(h[h.FindById("h1")].parent == h[h.FindById("h2")].parent);              // a heading closes an open heading
+        CHECK(h.FindById("open") != kNoNode);                                         // unclosed elements end with the document
+    }
+    std::printf("css normal flow: margin collapsing (siblings, parent/child, empty), shared line boxes, wrapping, inline-block on the baseline, floats, clear, auto margins; HTML tree builder recovery\n");
 }
 
 static void TestCssSelectors() {
