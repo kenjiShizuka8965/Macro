@@ -487,6 +487,9 @@ public:
     /// Layout (UiModule does).
     void UpdateMedia(float dt);
     double TimelineTime() const noexcept { return m_timeline; }
+    /// The game is paused: players hold (sound stops too) without changing what is "playing". UiModule sets it when
+    /// the game clock stands still.
+    void SetMediaPaused(bool paused) noexcept { m_mediaPaused = paused; }
     /// Back to time 0: every timed element waits for its begin again.
     void RestartTimeline();
     /// Playback commands (node or element id). Begin / End start or stop an element on the timeline now (also
@@ -660,6 +663,7 @@ private:
     mutable std::vector<std::pair<NodeId, Vec2>> m_containerSizes;
     NodeId m_multicolBusy = kNoNode;
     EmbedRegistry* m_embeds = nullptr;
+    bool m_mediaPaused = false;
     NodeId m_mediaPressed = kNoNode;
     double m_timeline = 0;
     std::size_t m_mediaScanned = 0;

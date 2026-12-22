@@ -188,7 +188,7 @@ void Document::UpdateMedia(float dt) {
         req.tag = tag, req.src = n.src, req.attributes = &n.attributes;
         req.size = {std::max(0.0f, b.max.x - b.min.x - st.padding.Horizontal() - st.border.Horizontal()),
                     std::max(0.0f, b.max.y - b.min.y - st.padding.Vertical() - st.border.Vertical())};
-        req.dt = dt, req.active = m.active, req.playing = m.playing && m.active, req.loop = m.loop, req.muted = m.muted;
+        req.dt = dt, req.active = m.active, req.playing = m.playing && m.active && !m_mediaPaused, req.loop = m.loop, req.muted = m.muted;
         req.volume = m.volume, req.rate = m.rate, req.seekTo = m.seekTo;
         if (!m.embed && !m.embedTried) {
             m.embedTried = true;

@@ -92,7 +92,8 @@ bool UiModule::Initialize(EngineContext& ctx) {
             { // media and the timeline: players from the engine's embed registry (video, audio, models, game views)
                 Document& d = *s.doc;
                 d.SetEmbeds(moduleCtx.embeds);
-                d.UpdateMedia(frameTime.deltaTime); // (scaled: a paused game pauses its scene)
+                d.SetMediaPaused(frameTime.deltaTime <= 0.0f && frameTime.unscaledDeltaTime > 0.0f);
+                d.UpdateMedia(frameTime.deltaTime); // (scaled: a paused game pauses its scene, sound included)
                 for (const Document::TimelineEvent& e : d.TakeTimelineEvents()) {
                     if (e.kind == "error" && moduleCtx.log) { moduleCtx.log->Warn("UI", "<{}> '{}': {}", d[e.node].tag, e.id, e.detail); }
                     moduleCtx.events->Publish(UiTimelineEvent{s.name, &e});
