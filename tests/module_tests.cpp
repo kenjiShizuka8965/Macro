@@ -6,6 +6,7 @@
 #include "macro/net/Invite.hpp"
 #include "macro/net/Rendezvous.hpp"
 #include "macro/net/LanDiscovery.hpp"
+#include "macro/net/ClockSync.hpp"
 #include "macro/net/Replication.hpp"
 #include "macro/net/Session.hpp"
 #include "macro/net/NetModule.hpp"
@@ -3766,6 +3767,44 @@ void TestLanDiscovery() {
 #endif
 }
 
+/// ClockSync: a client clock 12 s off and 60 ppm fast, a link of 20 ms each way + 2 ms route asymmetry + jittery
+/// queueing (exponential, mean 4 ms, with 300 ms stalls now and then). Measures how far the client's view of server
+/// time is off over two minutes, and that it never runs backwards.
+void TestClockSync() {
+    using namespace macro::net;
+    std::uint64_t rng = 77;
+    auto uni = [&]() { rng = rng * 6364136223846793005ull + 1442695040888963407ull; return double(rng >> 11) * (1.0 / 9007199254740992.0); };
+    auto queue = [&]() { return -4.0 * std::log(std::max(1e-9, uni())) + (uni() < 0.01 ? 300 : 0); };
+    ClockClient client;
+    struct InFlight { double arriveTrue; std::vector<std::byte> bytes; bool toServer; };
+    std::vector<InFlight> wire;
+    auto localOf = [](double t) { return t * (1 + 60e-6) + 12000; };
+    double worst = 0, sum = 0, lastServerTime = -1e18;
+    int n = 0;
+    bool backwards = false, wasSynced = false;
+    std::vector<double> errs;
+    for (double t = 0; t < 120000; t += 1) {
+        const double local = localOf(t);
+        if (auto req = client.Request(local)) { wire.push_back({t + 22 + queue(), *req, true}); } // (up: 20 + 2 asymmetry)
+        for (std::size_t i = 0; i < wire.size();) {
+            if (wire[i].arriveTrue <= t) {
+                if (wire[i].toServer) { std::vector<std::byte> reply; ClockServer::Answer(wire[i].bytes, t, reply); wire.push_back({t + 20 + queue(), reply, false}); }
+                else { client.OnReply(wire[i].bytes, local); }
+                wire.erase(wire.begin() + std::ptrdiff_t(i));
+            } else { ++i; }
+        }
+        const double st = client.ServerTime(local);
+        if (wasSynced) { backwards = backwards || st < lastServerTime; } // (the first sync steps it; after that, never back)
+        wasSynced = client.Synced();
+        lastServerTime = st;
+        if (t > 60000) { const double e = std::fabs(st - t); worst = std::max(worst, e), sum += e, ++n, errs.push_back(e); }
+    }
+    std::sort(errs.begin(), errs.end());
+    std::printf("clock sync: error over the 2nd minute mean %.2f / p95 %.2f / max %.2f ms (route asymmetry alone: 1 ms), drift %.0f ppm (true 60), rtt %.1f ms, input lead %.1f ms, backwards %d\n",
+                sum / n, errs[errs.size() * 95 / 100], worst, client.DriftPpm(), client.RoundTripMs(), client.InputLeadMs(), int(backwards));
+    CHECK(client.Synced() && worst < 3.0 && !backwards && std::fabs(client.DriftPpm() - 60) < 25 && client.InputLeadMs() < 40);
+}
+
 /// NetSession client-server over the loopback network: join (Hello / Welcome / roster), inputs up (only your own
 /// player's), snapshots down into the client's mirror world.
 void TestNetSession() {
@@ -3889,6 +3928,7 @@ int main() {
     }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lan") { TestLanDiscovery(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "invite") { TestInvite(); return g_failures == 0 ? 0 : 1; }
@@ -3905,6 +3945,7 @@ int main() {
     TestInvite();
     TestRendezvous();
     TestLanDiscovery();
+    TestClockSync();
     TestNetModule();
     TestRollbackSession();
     TestSpz();

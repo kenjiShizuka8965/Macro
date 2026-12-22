@@ -994,3 +994,6 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] CI: run macro_relay on one runner (address in its sealed p2p entry) and have the others `net_probe --join` it
       (rendezvous + relay across real machines; later the Starlink machine joins too).
 - [ ] macro_relay / servers: wait on the socket instead of a 1 ms sleep loop (idle power); room limits / auth tokens.
+- [ ] Projectile system (AuthoritativeSim.md): SoA ballistics + atmosphere field, swept segments vs BVH/heightfield on
+      the job system, hitbox history + lag compensation, fire events + impacts replication, 7.5k-bullet benchmark;
+      server tick loop with timestamped input buffers + socket wait; emulator scenario of 100 players firing.

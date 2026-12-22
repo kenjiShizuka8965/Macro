@@ -1006,3 +1006,7 @@
   on SIGTERM (instant notice), MeshOptions::direct=false (relay-only: no player links, hides addresses; CI runs a second
   relay-only probe that must go through the server), MeshOptions::hello (the rendezvous server does not say hello:
   a relay-only client would have dropped the server connection).
+- 22:55: Design question (mil-sim 100 players x 25 r/s): measured SoA ballistics with drag / density from p,T,humidity
+  / wind at ~700 M bullet-steps/s/core (7.5k bullets at 240 Hz = 0.3% of a core) - collision queries and lag
+  compensation are the real costs. ClockSync.hpp (NTP-style, lowest-RTT samples, drift fit, slewed monotonic clock,
+  robust input lead): test error mean 1.05 / max 1.44 ms (asymmetry floor 1 ms). docs/design/AuthoritativeSim.md.
