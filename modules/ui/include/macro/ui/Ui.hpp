@@ -516,6 +516,7 @@ private:
         std::vector<Decl> declarations;
         int specificity = 0;
         int order = 0;
+        std::vector<std::pair<std::string, std::string>> containers; ///< @container (name, condition) around the rule
         std::vector<std::string> media; ///< @media query lists around the rule (all must match; lower-cased text)
         int layer = 1 << 30; ///< @layer: its place in the layer order (unlayered rules: above every layer)
     };
@@ -585,6 +586,9 @@ private:
     std::uint64_t StyleInputs() const;
     float HeightBase(NodeId id) const;
     void ResolveGeneratedContent();
+    bool ContainerMatches(NodeId id, const Rule& r) const;
+    mutable Vec2 m_queryBox{-1, -1};
+    mutable std::vector<std::pair<NodeId, Vec2>> m_containerSizes;
     NodeId m_multicolBusy = kNoNode;
     Strut LayoutColumns(NodeId id, bool topAbsorbed, float& contentHeight, const TextMeasure& measure, bool sizeSelf, bool newContext);
     bool HeightAuto(NodeId id) const;

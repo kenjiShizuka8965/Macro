@@ -1982,13 +1982,40 @@ bool ParseRatio(std::string_view t, float& out) {
 }
 } // namespace
 
+/// @container: each condition against the nearest ancestor container (container-type, and container-name when the
+/// rule names one), using its content box from the last layout (Layout restyles again when a container's size moved).
+bool Document::ContainerMatches(NodeId id, const Rule& r) const {
+    for (const auto& [name, cond] : r.containers) {
+        NodeId c = m_nodes[id].parent;
+        for (; c != kNoNode; c = m_nodes[c].parent) {
+            const Style& cs = m_nodes[c].style;
+            if (cs.containerType == 0) { continue; }
+            if (name.empty()) { break; }
+            bool named = false;
+            for (std::string_view w : SplitSpaces(cs.containerName)) { named = named || w == name; }
+            if (named) { break; }
+        }
+        if (c == kNoNode) { return false; }
+        const Node& cn = m_nodes[c];
+        const Vec2 size{std::max(0.0f, cn.box.max.x - cn.box.min.x - cn.style.padding.Horizontal() - cn.style.border.Horizontal()),
+                        cn.style.containerType == 2 ? std::max(0.0f, cn.box.max.y - cn.box.min.y - cn.style.padding.Vertical() - cn.style.border.Vertical()) : 0.0f};
+        m_containerSizes.push_back({c, size});
+        m_queryBox = size;
+        const bool ok = cond.empty() || MediaMatches(cond);
+        m_queryBox = {-1, -1};
+        if (!ok) { return false; }
+    }
+    return true;
+}
+
 bool Document::MediaMatches(std::string_view query) const {
-    const Vec2 vp = m_viewport.x > 0 ? m_viewport : Vec2{1920, 1080};
+    const Vec2 vp = m_queryBox.x >= 0 ? m_queryBox : m_viewport.x > 0 ? m_viewport : Vec2{1920, 1080}; // (a container's box for @container)
     // one media feature "(name: value)" / "(name)" / range "(width >= 600px)" / "(400px < width < 800px)"
     auto feature = [&](std::string_view f) -> bool {
         f = Trim(f);
         auto value = [&](std::string_view name, float& out) -> bool { // the viewport's value for a range feature
-            if (name == "width" || name == "device-width") { out = vp.x; return true; }
+            if (name == "width" || name == "device-width" || name == "inline-size") { out = vp.x; return true; }
+            if (name == "block-size") { out = vp.y; return true; }
             if (name == "height" || name == "device-height") { out = vp.y; return true; }
             if (name == "aspect-ratio" || name == "device-aspect-ratio") { out = vp.x / std::max(1.0f, vp.y); return true; }
             if (name == "resolution") { out = 1; return true; }
@@ -2168,6 +2195,16 @@ void Document::AddStyleSheet(std::string_view cssText) {
                     Rule inner = media;
                     inner.media.push_back(lower(css::Serialize(r.prelude)));
                     (void)MediaMatches(inner.media.back()); // (reports unknown features once)
+                    add(css::ParseRuleList(r.block), inner, layer);
+                } else if (name == "container") { // "@container [name] (condition)": checked against the nearest container at restyle
+                    const std::string head = lower(css::Serialize(r.prelude));
+                    std::string_view h = Trim(head), cname;
+                    if (!h.empty() && h.front() != '(' && !h.starts_with("not ") && !h.starts_with("style(")) {
+                        const std::size_t sp = h.find_first_of(" (");
+                        cname = h.substr(0, sp), h = sp == std::string_view::npos ? std::string_view{} : Trim(h.substr(sp));
+                    }
+                    Rule inner = media;
+                    inner.containers.push_back({std::string(cname), std::string(h)});
                     add(css::ParseRuleList(r.block), inner, layer);
                 } else if (name == "supports") {
                     if (SupportsCondition(lower(css::Serialize(r.prelude)))) { add(css::ParseRuleList(r.block), media, layer); }
@@ -2808,6 +2845,7 @@ void Document::ComputeStyles() {
         }
     }
     if (!m_ruleIndex) { m_ruleIndex = std::make_shared<const RuleIndex>(m_rules); }
+    m_containerSizes.clear();
     static const RuleIndex uaIndex(UserAgentRules(false)), uaStandardsIndex(UserAgentRules(true));
     const RuleIndex& uaIdx = m_standards ? uaStandardsIndex : uaIndex;
     const std::vector<Rule>& uaRules = UserAgentRules(m_standards);
@@ -2876,6 +2914,7 @@ void Document::ComputeStyles() {
                 const Rule& r = m_rules[k];
                 if (m_ruleIndex->revert[k] && Matches(NodeId(i), r.selector)) { revert = true; }
                 if (!mediaOk[k]) { continue; } // @media
+                if (!r.containers.empty() && !ContainerMatches(NodeId(i), r)) { continue; } // @container
                 if (Matches(NodeId(i), r.selector)) { matched.push_back(&r); }
             }
             auto& cached = m_inlineCache[i]; // (the style attribute: parsed again only when it changes)
@@ -4615,6 +4654,21 @@ void Document::Layout(Vec2 viewport, const TextMeasure& measure) {
     Node& root = m_nodes[0];
     root.box = Rect::FromPosSize({0, 0}, viewport);
     if (root.style.display != Display::None) { LayoutNode(0, measure); }
+    if (!m_containerSizes.empty()) { // @container queries read last layout's sizes: once more if one changed
+        bool moved = false;
+        for (const auto& [c, size] : m_containerSizes) {
+            const Node& cn = m_nodes[c];
+            const float w = std::max(0.0f, cn.box.max.x - cn.box.min.x - cn.style.padding.Horizontal() - cn.style.border.Horizontal());
+            const float h = cn.style.containerType == 2 ? std::max(0.0f, cn.box.max.y - cn.box.min.y - cn.style.padding.Vertical() - cn.style.border.Vertical()) : 0.0f;
+            moved = moved || std::fabs(w - size.x) > 0.01f || std::fabs(h - size.y) > 0.01f;
+        }
+        if (moved) {
+            InvalidateStyles();
+            ComputeStyles();
+            m_nodes[0].box = Rect::FromPosSize({0, 0}, viewport);
+            if (m_nodes[0].style.display != Display::None) { LayoutNode(0, measure); }
+        }
+    }
     // position: relative: laid out where it would be, then moved with its subtree (left over right, top over bottom)
     for (std::size_t i = 1; i < m_nodes.size(); ++i) {
         const Node& n = m_nodes[i];

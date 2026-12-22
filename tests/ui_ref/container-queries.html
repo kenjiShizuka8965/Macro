@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<style>body { margin: 0 } div { box-sizing: border-box } .c { container-type: inline-size } .w { width: 300px } .n { width: 600px } .item { height: 10px; background: red }
+@container (min-width: 400px) { .item { background: blue; height: 20px } }
+@container card (width < 200px) { .item { background: green } }
+.card { container: card / inline-size; width: 150px }</style>
+<body>
+<div class="c w"><div class="item"></div></div><div class="c n"><div class="item"></div></div><div class="card"><div class="item"></div></div>
+</body>
