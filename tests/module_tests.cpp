@@ -1274,6 +1274,7 @@ root { font-size: 20px } body { margin: 0 } div { margin: 0 }
     // drawing: blend modes switch and restore, the circle is a polygon, blur / shadow / mask draw several copies
     struct Rec final : IRenderer2D {
         int rects = 0, polygons = 0, clips = 0, lines = 0;
+        std::vector<SpriteDraw> sprites;
         std::vector<BlendMode> blends;
         Camera2D cam; CanvasScaler scaler;
         void SetCamera(const Camera2D& cm) override { cam = cm; }
@@ -1282,7 +1283,7 @@ root { font-size: 20px } body { margin: 0 } div { margin: 0 }
         const CanvasScaler& Canvas() const override { return scaler; }
         Vec2 ViewportPixels() const override { return {1000, 1000}; }
         void SetClearColor(Color) override {}
-        void DrawSprite(const SpriteDraw&) override {}
+        void DrawSprite(const SpriteDraw& sp) override { sprites.push_back(sp); }
         void DrawRect(Vec2, Vec2, float, Color, std::int16_t, DrawSpace) override { ++rects; }
         void DrawCircle(Vec2, float, Color, std::int16_t, int, DrawSpace) override {}
         void DrawLine(Vec2, Vec2, float, Color, std::int16_t, DrawSpace) override { ++lines; }
@@ -1310,6 +1311,22 @@ root { font-size: 20px } body { margin: 0 } div { margin: 0 }
     CHECK(rec.blends.size() == 2 && rec.blends[0] == BlendMode::Multiply && rec.blends[1] == BlendMode::Alpha);
     CHECK(rec.polygons >= 1 && rec.lines >= 2);      // the circle; the resize grips
     CHECK(rec.rects >= 9 + 9 + 12 && rec.clips >= 12); // blur + shadow copies of #blur; mask strips of #mask (half of 24 visible)
+    { // object-fit / object-position on a 200 x 100 image in a 100 x 100 box
+        Document im;
+        CHECK(LoadHtml(im, R"(<!DOCTYPE html><style>body { margin: 0 } img { display: block; width: 100px; height: 100px }</style><body>
+<img id="contain" style="object-fit: contain"><img id="cover" style="object-fit: cover; object-position: left"></body>)").ok);
+        for (const char* id : {"contain", "cover"}) { im[im.FindById(id)].image = TextureId{7}, im[im.FindById(id)].imageSize = {200, 100}; }
+        im.Layout({1000, 1000});
+        Rec ri;
+        im.Draw(ri, {1000, 1000});
+        CHECK(ri.sprites.size() == 2);
+        if (ri.sprites.size() == 2) {
+            const SpriteDraw& a = ri.sprites[0];
+            CHECK(std::fabs(a.size.x - 0.1f) < 1e-4f && std::fabs(a.size.y - 0.05f) < 1e-4f && std::fabs(a.transform.position.y - (1.0f - 0.05f)) < 1e-4f); // 100 x 50, centred
+            const SpriteDraw& b = ri.sprites[1];
+            CHECK(std::fabs(b.size.x - 0.1f) < 1e-4f && std::fabs(b.uv.min.x) < 1e-4f && std::fabs(b.uv.max.x - 0.5f) < 1e-4f); // the left half
+        }
+    }
 }
 
 /// Style performance smoke test: a page of ~4000 elements and ~400 rules; prints the time of a restyle + layout.
@@ -1510,6 +1527,24 @@ input:disabled { width: 18px } input:required:placeholder-shown { height: 19px }
     d.SetFocus(d.FindById("in"));
     d.Layout({800, 600});
     CHECK(px(st("s").minHeight) == 20);                                                        // :focus-within (restyled: focus changed)
+    { // counters, counters(), attr(), quotes in generated content
+        Document g;
+        CHECK(LoadHtml(g, R"(<!DOCTYPE html><style>
+body { counter-reset: sec } h2 { counter-increment: sec } h2::before { content: counter(sec) ". " }
+ol { counter-reset: item; list-style: none } li { counter-increment: item } li::before { content: counters(item, ".") " " }
+.r::before { content: counter(sec, upper-roman) } a::after { content: " [" attr(href) "]" } q::before { content: open-quote } q::after { content: close-quote }
+</style><body><h2 id="h1">A</h2><h2 id="h2">B</h2><ol><li id="l1">x<ol><li id="l11">y</li><li id="l12">z</li></ol></li><li id="l2">w</li></ol>
+<p class="r" id="r"></p><a id="a" href="x.html">link</a><q id="q">hi <q id="q2">there</q></q></body>)").ok);
+        g.Layout({800, 600});
+        auto gen = [&](const char* id, int kind) -> std::string {
+            for (NodeId k : g[g.FindById(id)].children) { if (g[k].pseudo == kind) { return g[k].text; } }
+            return "?";
+        };
+        CHECK(gen("h1", 1) == "1. " && gen("h2", 1) == "2. ");
+        CHECK(gen("l1", 1) == "1 " && gen("l11", 1) == "1.1 " && gen("l12", 1) == "1.2 " && gen("l2", 1) == "2 ");
+        CHECK(gen("r", 1) == "II" && gen("a", 2) == " [x.html]");
+        CHECK(gen("q", 1) == "\xE2\x80\x9C" && gen("q2", 1) == "\xE2\x80\x98" && gen("q2", 2) == "\xE2\x80\x99" && gen("q", 2) == "\xE2\x80\x9D");
+    }
     // @media evaluation (viewport 800 x 600)
     CHECK(d.MediaMatches("screen and (min-width: 600px)") && !d.MediaMatches("(width < 500px)") && d.MediaMatches("(400px <= width <= 900px)"));
     CHECK(!d.MediaMatches("print") && d.MediaMatches("not print") && d.MediaMatches("screen, print") && d.MediaMatches("(orientation: landscape)"));

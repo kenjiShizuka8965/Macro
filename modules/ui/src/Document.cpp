@@ -910,7 +910,11 @@ const CssProperty kProperties[] = {
     P("writing-mode", true, d.writing = s.writing),
     P("color", true, d.color = s.color),
     P("column-gap", false, d.columnGap = s.columnGap),
-    P("content", false, d.content = s.content),
+    P("content", false, d.content = s.content, d.contentRaw = s.contentRaw),
+    P("counter-reset", false, d.counterReset = s.counterReset),
+    P("counter-increment", false, d.counterIncrement = s.counterIncrement),
+    P("counter-set", false, d.counterSet = s.counterSet),
+    P("quotes", true, d.quotes = s.quotes),
     P("cursor", true, d.cursor = s.cursor),
     P("direction", true, d.rtl = s.rtl),
     P("display", false, d.display = s.display, d.inlineLevel = s.inlineLevel),
@@ -942,6 +946,8 @@ const CssProperty kProperties[] = {
     P("text-align-last", true, d.textAlignLast = s.textAlignLast),
     P("tab-size", true, d.tabSize = s.tabSize),
     P("line-clamp", false, d.lineClamp = s.lineClamp),
+    P("object-fit", false, d.objectFit = s.objectFit),
+    P("object-position", false, d.objectPosition = s.objectPosition),
     P("text-wrap", true, d.textBalance = s.textBalance),
     P("grid-auto-flow", false, d.gridColumnFlow = s.gridColumnFlow, d.gridDense = s.gridDense),
     P("rotate", false, d.rotate = s.rotate),
@@ -1306,6 +1312,24 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
     else if (property == "text-underline-offset") { st.underlineOffset = value == "auto" ? -1.0f : ParsePxEnv(value, f, env, st.fontSize) ? f : st.underlineOffset; }
     else if (property == "text-align-last") { st.textAlignLast = value == "start" || value == "left" ? 1 : value == "center" ? 2 : value == "end" || value == "right" ? 3 : value == "justify" ? 4 : 0; }
     else if (property == "tab-size" || property == "-moz-tab-size") { if (ParseNumber(value, f)) { st.tabSize = std::uint8_t(std::clamp(f, 0.0f, 32.0f)); } }
+    else if (property == "object-fit") { st.objectFit = value == "contain" ? 1 : value == "cover" ? 2 : value == "none" ? 3 : value == "scale-down" ? 4 : 0; }
+    else if (property == "object-position") {
+        const auto p = SplitSpaces(value);
+        auto frac = [&](std::string_view w, bool vertical, float& out) {
+            if (w == "center") { out = 0.5f; return true; }
+            if (w == (vertical ? "top" : "left")) { out = 0; return true; }
+            if (w == (vertical ? "bottom" : "right")) { out = 1; return true; }
+            if (w.ends_with("%") && ParseNumber(w.substr(0, w.size() - 1), out)) { out /= 100; return true; }
+            return false;
+        };
+        Vec2 pos{0.5f, 0.5f};
+        if (!p.empty()) {
+            const bool swap = p[0] == "top" || p[0] == "bottom";
+            if (!frac(p[0], swap, swap ? pos.y : pos.x)) { /* keep */ }
+            if (p.size() > 1) { (void)frac(p[1], !swap, swap ? pos.x : pos.y); }
+        }
+        st.objectPosition = pos;
+    }
     else if (property == "line-clamp") { st.lineClamp = value == "none" ? 0 : ParseNumber(value, f) ? std::uint16_t(std::clamp(f, 0.0f, 1000.0f)) : st.lineClamp; }
     else if (property == "text-wrap" || property == "text-wrap-style") { st.textBalance = value.find("balance") != std::string_view::npos; if (value.find("nowrap") != std::string_view::npos) { st.whiteSpace = WhiteSpace::NoWrap; } }
     else if (property == "text-wrap-mode") { if (value == "nowrap") { st.whiteSpace = WhiteSpace::NoWrap; } }
@@ -1640,9 +1664,33 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
         st.textJustify = value == "justify";
     }
     else if (property == "content") { // ::before / ::after text; ComputeStyles moves it onto the generated box
-        if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front()) { st.content = std::string(value.substr(1, value.size() - 2)); }
+        st.contentRaw.clear();
+        if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front() && value.find(value.front(), 1) == value.size() - 1) { st.content = std::string(value.substr(1, value.size() - 2)); }
         else if (value == "none" || value == "normal") { st.content.clear(); }
-        else { NoteUnsupported("content: " + std::string(value.substr(0, value.find('(')))); }
+        else { st.content.clear(), st.contentRaw = std::string(value); } // (strings, counter(), counters(), attr(), quotes: in document order)
+    }
+    else if (property == "counter-reset" || property == "counter-increment" || property == "counter-set") {
+        auto& list = property == "counter-reset" ? st.counterReset : property == "counter-increment" ? st.counterIncrement : st.counterSet;
+        list.clear();
+        if (value != "none") {
+            const auto p = SplitSpaces(value);
+            for (std::size_t k = 0; k < p.size(); ++k) {
+                int n = property == "counter-increment" ? 1 : 0;
+                if (k + 1 < p.size() && ParseNumber(p[k + 1], f)) { n = int(f); list.push_back({std::string(p[k]), n}); ++k; }
+                else { list.push_back({std::string(p[k]), n}); }
+            }
+        }
+    }
+    else if (property == "quotes") {
+        st.quotes.clear();
+        if (value != "auto" && value != "none") {
+            for (std::size_t at = 0; (at = value.find_first_of("\"'", at)) != std::string_view::npos;) {
+                const std::size_t close = value.find(value[at], at + 1);
+                if (close == std::string_view::npos) { break; }
+                st.quotes.emplace_back(value.substr(at + 1, close - at - 1));
+                at = close + 1;
+            }
+        } else if (value == "none") { st.quotes = {"", ""}; }
     }
     else if (property == "opacity") { if (ParseNumber(value, f)) { st.opacity = std::clamp(f, 0.0f, 1.0f); } }
     else { NoteUnsupported(property); }
@@ -2738,7 +2786,7 @@ void Document::ComputeStyles() {
             for (const Rule& r : m_rules) { // !important declarations win over normal ones, whatever the specificity
                 if (r.selector.ends_with(suffix) && Matches(NodeId(n.parent), r.selector.substr(0, r.selector.size() - suffix.size()))) { ApplyDecls(st, r.declarations, env, true); }
             }
-            if (!any || st.content.empty()) { st.display = Display::None; } // no rule, or content: none -> no box
+            if (!any || (st.content.empty() && st.contentRaw.empty())) { st.display = Display::None; } // no rule, or content: none -> no box
             n.text = st.content;
         } else {
             // The cascade (CSS Cascade 4, author origin): normal declarations by specificity then order, the style
@@ -2798,6 +2846,92 @@ void Document::ComputeStyles() {
         n.style = std::move(st);
         if (n.tag == "#text" && n.parent != kNoNode) { textStyleOf[n.parent] = NodeId(i); }
     }
+    ResolveGeneratedContent();
+}
+
+/// CSS counters and the content of ::before / ::after with counter() / counters() / attr() / quotes, in document
+/// order: counter-reset opens a counter on the element (its scope: the element, its later siblings and their
+/// descendants), counter-increment / counter-set change the innermost one (implicitly reset at the root if none).
+void Document::ResolveGeneratedContent() {
+    bool any = false;
+    for (const Node& n : m_nodes) { if (!n.style.contentRaw.empty() || !n.style.counterReset.empty() || !n.style.counterIncrement.empty()) { any = true; break; } }
+    if (!any || m_nodes.empty()) { return; }
+    std::map<std::string, std::vector<int>, std::less<>> counters;
+    int quoteDepth = 0;
+    auto format = [](int v, std::string_view style) {
+        std::string out;
+        if ((style == "lower-alpha" || style == "lower-latin" || style == "upper-alpha" || style == "upper-latin") && v > 0) {
+            for (int k = v; k > 0; k = (k - 1) / 26) { out.insert(out.begin(), char((style.starts_with("lower") ? 'a' : 'A') + (k - 1) % 26)); }
+        } else if ((style == "lower-roman" || style == "upper-roman") && v > 0 && v < 4000) {
+            static constexpr std::pair<int, const char*> kRoman[] = {{1000, "m"}, {900, "cm"}, {500, "d"}, {400, "cd"}, {100, "c"}, {90, "xc"}, {50, "l"}, {40, "xl"}, {10, "x"}, {9, "ix"}, {5, "v"}, {4, "iv"}, {1, "i"}};
+            for (int k = v; k > 0;) { for (const auto& [n, t] : kRoman) { if (k >= n) { out += t, k -= n; break; } } }
+            if (style == "upper-roman") { for (char& ch : out) { ch = char(ch - 'a' + 'A'); } }
+        } else if (style == "decimal-leading-zero" && v >= 0 && v < 10) { out = "0" + std::to_string(v); }
+        else if (style == "none") {}
+        else { out = std::to_string(v); }
+        return out;
+    };
+    std::function<void(NodeId)> visit = [&](NodeId id) {
+        Node& n = m_nodes[id];
+        if (n.style.display == Display::None && n.pseudo == 0) { return; }
+        for (const auto& [name, v] : n.style.counterReset) { counters[name].push_back(v); } // (closed when the parent's subtree ends, below)
+        for (const auto& [name, v] : n.style.counterSet) { auto& c = counters[name]; if (c.empty()) { c.push_back(0); } c.back() = v; }
+        for (const auto& [name, v] : n.style.counterIncrement) { auto& c = counters[name]; if (c.empty()) { c.push_back(0); } c.back() += v; }
+        if (n.pseudo != 0 && !n.style.contentRaw.empty()) {
+            const std::string_view raw = n.style.contentRaw;
+            const std::vector<std::string>& q = n.style.quotes;
+            static const std::vector<std::string> kQuotes = {"\xE2\x80\x9C", "\xE2\x80\x9D", "\xE2\x80\x98", "\xE2\x80\x99"};
+            const std::vector<std::string>& quotes = q.size() >= 2 ? q : kQuotes;
+            std::string text;
+            for (std::size_t i = 0; i < raw.size();) {
+                const char c = raw[i];
+                if (c == ' ') { ++i; continue; }
+                if (c == '"' || c == '\'') {
+                    const std::size_t close = raw.find(c, i + 1);
+                    text += raw.substr(i + 1, close == std::string_view::npos ? std::string_view::npos : close - i - 1);
+                    i = close == std::string_view::npos ? raw.size() : close + 1;
+                    continue;
+                }
+                std::size_t end = raw.find_first_of(" (", i);
+                const std::string_view word = raw.substr(i, end == std::string_view::npos ? std::string_view::npos : end - i);
+                std::string_view args;
+                if (end != std::string_view::npos && raw[end] == '(') {
+                    const std::size_t close = raw.find(')', end);
+                    args = raw.substr(end + 1, close == std::string_view::npos ? std::string_view::npos : close - end - 1);
+                    end = close == std::string_view::npos ? raw.size() : close + 1;
+                }
+                i = end == std::string_view::npos ? raw.size() : end;
+                const auto a = SplitCommas(args);
+                if (word == "open-quote") { const std::size_t k = std::min<std::size_t>(std::size_t(quoteDepth), quotes.size() / 2 - 1) * 2; text += quotes[k]; ++quoteDepth; }
+                else if (word == "close-quote") { quoteDepth = std::max(0, quoteDepth - 1); const std::size_t k = std::min<std::size_t>(std::size_t(quoteDepth), quotes.size() / 2 - 1) * 2 + 1; text += quotes[k]; }
+                else if (word == "no-open-quote") { ++quoteDepth; }
+                else if (word == "no-close-quote") { quoteDepth = std::max(0, quoteDepth - 1); }
+                else if (word == "attr" && !a.empty() && n.parent != kNoNode) {
+                    const std::string_view name = Trim(a[0]);
+                    const Node& origin = m_nodes[n.parent];
+                    if (name == "id") { text += origin.id; }
+                    else { for (const auto& [k, v] : origin.attributes) { if (k == name) { text += v; break; } } }
+                } else if (word == "counter" && !a.empty()) {
+                    const auto it = counters.find(Trim(a[0]));
+                    text += format(it == counters.end() || it->second.empty() ? 0 : it->second.back(), a.size() > 1 ? Trim(a[1]) : "decimal");
+                } else if (word == "counters" && !a.empty()) {
+                    const auto it = counters.find(Trim(a[0]));
+                    std::string sep = a.size() > 1 ? std::string(Trim(a[1])) : ".";
+                    if (sep.size() >= 2 && (sep.front() == '"' || sep.front() == '\'')) { sep = sep.substr(1, sep.size() - 2); }
+                    const std::string_view style = a.size() > 2 ? Trim(a[2]) : "decimal";
+                    if (it == counters.end() || it->second.empty()) { text += format(0, style); }
+                    else { for (std::size_t k = 0; k < it->second.size(); ++k) { text += (k ? sep : "") + format(it->second[k], style); } }
+                }
+            }
+            n.text = text;
+            n.style.content = text.empty() ? std::string("\x01") : text; // (non-empty: the box exists)
+            if (text.empty()) { n.text.clear(); }
+        }
+        for (NodeId c : n.children) { visit(c); }
+        // the scope of counters reset by this element's children ends with this element
+        for (NodeId c : n.children) { for (const auto& [name, v] : m_nodes[c].style.counterReset) { auto& s = counters[name]; if (!s.empty()) { s.pop_back(); } } }
+    };
+    visit(0);
 }
 
 // ------------------------------------------------------------------------------------------------- layout

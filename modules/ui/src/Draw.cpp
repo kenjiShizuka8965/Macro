@@ -524,8 +524,22 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
             if (inner.max.x > inner.min.x && inner.max.y > inner.min.y) {
                 SpriteDraw s;
                 s.texture = n.image;
-                s.transform.position = c.Point({(inner.min.x + inner.max.x) * 0.5f, (inner.min.y + inner.max.y) * 0.5f});
-                s.size = c.Size(inner.max - inner.min);
+                // object-fit / object-position: the image's rect in the box, then cropped to the box (uv)
+                Rect dest = inner;
+                const Vec2 box = inner.max - inner.min, nat = n.imageSize;
+                if (st.objectFit != 0 && nat.x > 0 && nat.y > 0) {
+                    const float contain = std::min(box.x / nat.x, box.y / nat.y), cover = std::max(box.x / nat.x, box.y / nat.y);
+                    const float k = st.objectFit == 1 ? contain : st.objectFit == 2 ? cover : st.objectFit == 3 ? 1.0f : std::min(1.0f, contain);
+                    const Vec2 size{nat.x * k, nat.y * k};
+                    dest.min = {inner.min.x + (box.x - size.x) * st.objectPosition.x, inner.min.y + (box.y - size.y) * st.objectPosition.y};
+                    dest.max = dest.min + size;
+                }
+                Rect shown{{std::max(dest.min.x, inner.min.x), std::max(dest.min.y, inner.min.y)}, {std::min(dest.max.x, inner.max.x), std::min(dest.max.y, inner.max.y)}};
+                if (shown.max.x <= shown.min.x || shown.max.y <= shown.min.y) { shown = inner; }
+                const Vec2 ds = dest.max - dest.min;
+                s.uv = {{(shown.min.x - dest.min.x) / ds.x, (shown.min.y - dest.min.y) / ds.y}, {(shown.max.x - dest.min.x) / ds.x, (shown.max.y - dest.min.y) / ds.y}};
+                s.transform.position = c.Point({(shown.min.x + shown.max.x) * 0.5f, (shown.min.y + shown.max.y) * 0.5f});
+                s.size = c.Size(shown.max - shown.min);
                 s.transform.rotation = c.Angle();
                 s.tint = paint(Color::White());
                 s.layer = textLayer, s.space = DrawSpace::Canvas;

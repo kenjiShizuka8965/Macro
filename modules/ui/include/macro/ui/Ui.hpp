@@ -261,7 +261,9 @@ struct Style {
     float decorationThickness = -1, underlineOffset = -1; ///< text-decoration-thickness / text-underline-offset px (-1 auto)
     std::uint8_t textAlignLast = 0; ///< 0 auto, 1 start, 2 center, 3 end, 4 justify
     std::uint8_t tabSize = 8;       ///< tab-size (spaces)
-    std::uint16_t lineClamp = 0;    ///< line-clamp: at most this many lines, the last ending in an ellipsis (0 none)
+    std::uint16_t lineClamp = 0;
+    std::uint8_t objectFit = 0;     ///< <img>: 0 fill, 1 contain, 2 cover, 3 none, 4 scale-down
+    Vec2 objectPosition{0.5f, 0.5f}; ///< <img>: where the fitted image sits in its box (fractions)    ///< line-clamp: at most this many lines, the last ending in an ellipsis (0 none)
     bool textBalance = false;       ///< text-wrap: balance (lines of even length)
     std::string fontFamily;   ///< first family of font-family / font (Document::SetFontResolver picks the Font)
     int fontWeight = 400;     ///< 600+ without a bold font from the resolver: drawn faux bold
@@ -273,6 +275,9 @@ struct Style {
     Color caretColor{0, 0, 0, 0}, accentColor{0, 0, 0, 0}; ///< a = 0: text colour / default blue (selection)
     std::string cursor;       ///< CSS cursor name ("pointer", "text", ...): Document::CursorAt
     std::string content;      ///< ::before / ::after: the text from content: "..." ("" = no generated box)
+    std::string contentRaw;   ///< content with counter() / counters() / attr() / quotes: resolved in document order (ComputeStyles)
+    std::vector<std::pair<std::string, int>> counterReset, counterIncrement, counterSet; ///< CSS counters
+    std::vector<std::string> quotes; ///< quotes: open / close pairs (empty = the defaults)
     /// Custom properties declared on the element, "--name" -> value, shared with the children that inherit them
     /// (copy on write: a node that declares one gets its own map). Read by var().
     std::shared_ptr<const std::map<std::string, std::string, std::less<>>> custom;
@@ -567,6 +572,7 @@ private:
     bool m_styleInputsValid = false;
     std::uint64_t StyleInputs() const;
     float HeightBase(NodeId id) const;
+    void ResolveGeneratedContent();
     bool HeightAuto(NodeId id) const;
     std::size_t FieldIndexAt(NodeId id, Vec2 p) const;
     void DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, const Paint& paint) const;
