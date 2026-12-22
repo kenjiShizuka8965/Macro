@@ -1510,6 +1510,14 @@ input:disabled { width: 18px } input:required:placeholder-shown { height: 19px }
     d.SetFocus(d.FindById("in"));
     d.Layout({800, 600});
     CHECK(px(st("s").minHeight) == 20);                                                        // :focus-within (restyled: focus changed)
+    // @media evaluation (viewport 800 x 600)
+    CHECK(d.MediaMatches("screen and (min-width: 600px)") && !d.MediaMatches("(width < 500px)") && d.MediaMatches("(400px <= width <= 900px)"));
+    CHECK(!d.MediaMatches("print") && d.MediaMatches("not print") && d.MediaMatches("screen, print") && d.MediaMatches("(orientation: landscape)"));
+    CHECK(d.MediaMatches("(min-aspect-ratio: 4/3)") && !d.MediaMatches("(min-aspect-ratio: 16/9)") && d.MediaMatches("(hover: hover) and (pointer: fine)"));
+    CHECK(d.MediaMatches("(max-width: 50em)") && !d.MediaMatches("(max-width: 40em)") && d.MediaMatches("not ((width < 100px) or (height < 100px))"));
+    CHECK(!d.MediaMatches("(prefers-color-scheme: dark)"));
+    d.SetColorScheme(true);
+    CHECK(d.MediaMatches("(prefers-color-scheme: dark)"));
 }
 
 static void TestCssNormalFlow() {

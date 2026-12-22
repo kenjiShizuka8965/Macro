@@ -1,0 +1,10 @@
+root 0,0 800x600
+  body 0,0 800x222
+    p 0,0 200x72
+      #text [0,2 33x20 "The"] [61.5,2 55x20 "quick"] [145,2 55x20 "brown"] [0,26 33x20 "fox"] [44.7,26 55x20 "jumps"] [111.3,26 44x20 "over"] [167,26 33x20 "the"] [56,50 88x20 "lazy dog"]
+    p 0,82 200x48
+      #text [0,84 165x20 "The quick brown"] [0,108 187x20 "fox jumps over…"]
+    p 0,140 200x48
+      #text [0,142 165x20 "The quick brown"] [0,166 154x20 "fox jumps over"]
+    pre 0,198 800x24
+      #text [0,200 44x20 "a  b"]

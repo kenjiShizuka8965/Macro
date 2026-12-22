@@ -258,6 +258,11 @@ struct Style {
     bool breakWords = false;  ///< overflow-wrap: anywhere / break-word, word-break: break-all
     std::uint8_t decoration = 0; ///< Decoration bits (propagated to the text of descendants)
     Color decorationColor{0, 0, 0, 0}; ///< a = 0: the text colour
+    float decorationThickness = -1, underlineOffset = -1; ///< text-decoration-thickness / text-underline-offset px (-1 auto)
+    std::uint8_t textAlignLast = 0; ///< 0 auto, 1 start, 2 center, 3 end, 4 justify
+    std::uint8_t tabSize = 8;       ///< tab-size (spaces)
+    std::uint16_t lineClamp = 0;    ///< line-clamp: at most this many lines, the last ending in an ellipsis (0 none)
+    bool textBalance = false;       ///< text-wrap: balance (lines of even length)
     std::string fontFamily;   ///< first family of font-family / font (Document::SetFontResolver picks the Font)
     int fontWeight = 400;     ///< 600+ without a bold font from the resolver: drawn faux bold
     bool italic = false;

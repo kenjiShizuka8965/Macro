@@ -937,6 +937,12 @@ const CssProperty kProperties[] = {
     P("grid-auto-rows", false, d.gridAutoRows = s.gridAutoRows),
     P("grid-template-areas", false, d.gridAreas = s.gridAreas),
     P("grid-area", false, d.gridArea = s.gridArea, d.gridRowStart = s.gridRowStart, d.gridRowSpan = s.gridRowSpan, d.gridColumnStart = s.gridColumnStart, d.gridColumnSpan = s.gridColumnSpan),
+    P("text-decoration-thickness", false, d.decorationThickness = s.decorationThickness),
+    P("text-underline-offset", true, d.underlineOffset = s.underlineOffset),
+    P("text-align-last", true, d.textAlignLast = s.textAlignLast),
+    P("tab-size", true, d.tabSize = s.tabSize),
+    P("line-clamp", false, d.lineClamp = s.lineClamp),
+    P("text-wrap", true, d.textBalance = s.textBalance),
     P("grid-auto-flow", false, d.gridColumnFlow = s.gridColumnFlow, d.gridDense = s.gridDense),
     P("rotate", false, d.rotate = s.rotate),
     P("scale", false, d.scale = s.scale),
@@ -1296,6 +1302,13 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
     else if (property == "grid-template-columns") { ParseTracks(value, st.gridColumns, env); }
     else if (property == "grid-template-rows") { ParseTracks(value, st.gridRows, env); }
     else if (property == "grid-auto-rows") { ParseTracks(value, st.gridAutoRows, env); }
+    else if (property == "text-decoration-thickness") { st.decorationThickness = value == "auto" || value == "from-font" ? -1.0f : ParsePxEnv(value, f, env, st.fontSize) ? f : st.decorationThickness; }
+    else if (property == "text-underline-offset") { st.underlineOffset = value == "auto" ? -1.0f : ParsePxEnv(value, f, env, st.fontSize) ? f : st.underlineOffset; }
+    else if (property == "text-align-last") { st.textAlignLast = value == "start" || value == "left" ? 1 : value == "center" ? 2 : value == "end" || value == "right" ? 3 : value == "justify" ? 4 : 0; }
+    else if (property == "tab-size" || property == "-moz-tab-size") { if (ParseNumber(value, f)) { st.tabSize = std::uint8_t(std::clamp(f, 0.0f, 32.0f)); } }
+    else if (property == "line-clamp") { st.lineClamp = value == "none" ? 0 : ParseNumber(value, f) ? std::uint16_t(std::clamp(f, 0.0f, 1000.0f)) : st.lineClamp; }
+    else if (property == "text-wrap" || property == "text-wrap-style") { st.textBalance = value.find("balance") != std::string_view::npos; if (value.find("nowrap") != std::string_view::npos) { st.whiteSpace = WhiteSpace::NoWrap; } }
+    else if (property == "text-wrap-mode") { if (value == "nowrap") { st.whiteSpace = WhiteSpace::NoWrap; } }
     else if (property == "grid-auto-flow") { st.gridColumnFlow = value.find("column") != std::string_view::npos, st.gridDense = value.find("dense") != std::string_view::npos; }
     else if (property == "grid-template-areas") { // "a a" "b c": quoted rows
         st.gridAreas.clear();
@@ -3517,7 +3530,19 @@ Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& content
         for (NodeId c : run) { content = content || !BlankText(m_nodes[c]); }
         if (content) {
             y += strut.Value(), strut = {};
-            y += LayoutInline(id, run, x, y, width, measure);
+            float used = width;
+            if (st.textBalance && width > 0) { // text-wrap: balance - the narrowest width that keeps the line count
+                const float h0 = LayoutInline(id, run, x, y, width, measure);
+                if (h0 > LineHeight(st) * 1.5f) {
+                    float lo = width * 0.3f, hi = width;
+                    for (int it = 0; it < 10; ++it) {
+                        const float mid = (lo + hi) * 0.5f;
+                        if (LayoutInline(id, run, x, y, mid, measure) <= h0 + 0.5f) { hi = mid; } else { lo = mid; }
+                    }
+                    used = std::ceil(hi);
+                }
+            }
+            y += LayoutInline(id, run, x, y, used, measure);
             first = false;
         } else {
             for (NodeId c : run) { m_nodes[c].fragments.clear(), m_nodes[c].box = Rect::FromPosSize({x, y}, {0, 0}); }
@@ -3618,6 +3643,44 @@ Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& content
     Strut trailing;
     if (CollapsesBottom(id) && !bfcRoot) { trailing = strut; } else { y += strut.Value(); }
     contentHeight = y - top;
+    if (st.lineClamp > 0) { // line-clamp: the lines after the n-th go, the n-th ends in an ellipsis
+        std::vector<NodeId> texts;
+        std::vector<NodeId> stack(m_nodes[id].children.rbegin(), m_nodes[id].children.rend());
+        while (!stack.empty()) {
+            const NodeId k = stack.back();
+            stack.pop_back();
+            if (m_nodes[k].tag == "#text") { texts.push_back(k); continue; }
+            for (auto it = m_nodes[k].children.rbegin(); it != m_nodes[k].children.rend(); ++it) { stack.push_back(*it); }
+        }
+        std::vector<float> tops;
+        for (NodeId k : texts) { for (const Node::Fragment& f : m_nodes[k].fragments) { tops.push_back(std::round(f.rect.min.y * 2) * 0.5f); } }
+        std::sort(tops.begin(), tops.end());
+        tops.erase(std::unique(tops.begin(), tops.end(), [](float a, float b) { return std::fabs(a - b) < 1.0f; }), tops.end());
+        if (tops.size() > st.lineClamp) {
+            const float cut = tops[st.lineClamp] - 0.5f, lastTop = tops[st.lineClamp - 1];
+            Node::Fragment* lastFrag = nullptr;
+            NodeId lastNode = kNoNode;
+            for (NodeId k : texts) {
+                auto& fr = m_nodes[k].fragments;
+                fr.erase(std::remove_if(fr.begin(), fr.end(), [&](const Node::Fragment& f) { return f.rect.min.y >= cut; }), fr.end());
+                for (Node::Fragment& f : fr) { if (std::fabs(f.rect.min.y - lastTop) < 1.0f && (!lastFrag || f.rect.max.x >= lastFrag->rect.max.x)) { lastFrag = &f, lastNode = k; } }
+            }
+            if (lastFrag) {
+                const Style& ts = m_nodes[lastNode].style;
+                const float limit = x + width;
+                std::string t = lastFrag->text;
+                while (!t.empty() && lastFrag->rect.min.x + TextWidth(ts, t + "\xE2\x80\xA6", measure) > limit + 0.01f) {
+                    std::size_t lastCp = 0;
+                    for (std::size_t c = 0; c < t.size(); c = NextCodepoint(t, c)) { lastCp = c; }
+                    t.erase(lastCp);
+                }
+                while (!t.empty() && t.back() == ' ') { t.pop_back(); }
+                lastFrag->text = t + "\xE2\x80\xA6";
+                lastFrag->rect.max.x = lastFrag->rect.min.x + TextWidth(ts, lastFrag->text, measure);
+            }
+            contentHeight = std::max(0.0f, tops[st.lineClamp] - tops[0]); // (the first n line boxes: line tops differ by the leading only)
+        }
+    }
     if (bfcRoot) { for (const FloatBox& f : ownFloats) { contentHeight = std::max(contentHeight, f.rect.max.y - top); } } // (contains its floats)
     m_floats = outerFloats;
     Node& n = m_nodes[id];
@@ -3674,7 +3737,7 @@ float Document::LayoutInline(NodeId container, const std::vector<NodeId>& run, f
                         if (!lastSpace) { items.push_back({InlineItem::Kind::Space, k, " ", TextWidth(s, " ", measure), wrap}); }
                     } else {
                         std::string spaces;
-                        for (std::size_t q = i; q < j; ++q) { spaces += text[q] == '\t' ? "    " : " "; }
+                        for (std::size_t q = i; q < j; ++q) { if (text[q] == '\t') { spaces.append(s.tabSize, ' '); } else { spaces += ' '; } }
                         items.push_back({InlineItem::Kind::Space, k, spaces, TextWidth(s, spaces, measure), wrap});
                     }
                     lastSpace = true, i = j;
@@ -3829,12 +3892,14 @@ float Document::LayoutInline(NodeId container, const std::vector<NodeId>& run, f
         m_nodes[container].flowBaseline = baseline - m_nodes[container].box.min.y; // (the last line's wins)
         // text-align: justify - every line but the last (and those ended by <br>) stretches at its spaces
         float perSpace = 0;
-        if (cst.textJustify && le < items.size() && !(le > lb && items[le - 1].kind == InlineItem::Kind::Break)) {
+        const bool lastLine = le >= items.size() || (le > lb && items[le - 1].kind == InlineItem::Kind::Break);
+        if ((lastLine ? cst.textAlignLast == 4 : cst.textJustify) && !(le > lb && items[le - 1].kind == InlineItem::Kind::Break && cst.textAlignLast != 4)) {
             int spaces = 0;
             for (std::size_t i = lb; i < le; ++i) { spaces += !skip[i] && items[i].kind == InlineItem::Kind::Space; }
             if (spaces > 0 && lineW > lineWidth) { perSpace = (lineW - lineWidth) / float(spaces), lineWidth = lineW; }
         }
         TextAlign align = cst.textAlign;
+        if (lastLine && cst.textAlignLast >= 1 && cst.textAlignLast <= 3) { align = cst.textAlignLast == 1 ? TextAlign::Start : cst.textAlignLast == 2 ? TextAlign::Center : TextAlign::End; }
         if (cst.rtl) { align = align == TextAlign::Start ? TextAlign::End : align == TextAlign::End ? TextAlign::Start : align; }
         float pen = lineX + (align == TextAlign::Center ? (lineW - lineWidth) * 0.5f : align == TextAlign::End ? lineW - lineWidth : 0.0f);
         for (auto& o : openAt) { o.second = pen; } // (boxes continued from the line above start at this line's edge)

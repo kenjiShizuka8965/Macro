@@ -668,9 +668,11 @@ void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont
         }
         if (st.decoration) { // underline / overline / line-through as thin bars
             const Color dc = st.decorationColor.a > 0 ? paint(st.decorationColor) : color;
-            const float t = std::max(1.0f, st.fontSize / 16);
+            const float t = st.decorationThickness > 0 ? st.decorationThickness : std::max(1.0f, st.fontSize / 16);
             for (auto [bit, at] : {std::pair{kUnderline, 0.9f}, std::pair{kOverline, 0.04f}, std::pair{kLineThrough, 0.55f}}) {
-                if (st.decoration & bit) { r.DrawRect(c.Point({x + w * 0.5f, top + st.fontSize * at}), c.Size({w, t}), c.Angle(), dc, layer, DrawSpace::Canvas); }
+                float yy = top + st.fontSize * at;
+                if (bit == kUnderline && st.underlineOffset >= 0) { yy = top + st.fontSize * 0.8f + st.underlineOffset + t * 0.5f; } // (below the baseline)
+                if (st.decoration & bit) { r.DrawRect(c.Point({x + w * 0.5f, yy}), c.Size({w, t}), c.Angle(), dc, layer, DrawSpace::Canvas); }
             }
         }
         y += lineHeight;
