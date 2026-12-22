@@ -3,7 +3,7 @@
 - [x] P2P design decided (user 15:39; docs/design/Networking-P2P.md sections 6-7): common L2 interface, our own stack
       first (ENet scrapped), invite/UPnP/IPv6/peer relay AND a self-hostable rendezvous + relay server, not Steam-only
       (itch.io etc.), 1024 connections / 128 voice, general data (mod sharing, structs, files) through the same pipe.
-- [x] (22 Dec 16:20) PeerTransport v1 (798e7a5): handshake + cookies, AEAD, identities + pins, reliable / sequenced /
+- [x] (22 Dec 16:06) PeerTransport v1 (798e7a5): handshake + cookies, AEAD, identities + pins, reliable / sequenced /
       unreliable, 16 MB fragmented, lanes, loss detection (adaptive reordering) + PTO, NewReno, timeouts; datagram
       layer (UDP dual-stack + simulated network); tests (sim: 3% loss / jitter / dups, lanes, limits, pin, timeout;
       real UDP localhost) + fuzzing (handshake datagrams, authenticated frames). ENet removed; NetModule uses ours.
