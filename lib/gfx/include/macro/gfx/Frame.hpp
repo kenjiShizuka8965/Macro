@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <atomic>
 #include <memory>
 #include <span>
 #include <string>
@@ -311,6 +312,9 @@ public:
     /// GPU has finished this one - at once on the software backend), or when the renderer is destroyed. For
     /// screenshots, photo mode and GPU -> CPU data that can wait (picking, simulation results).
     void ReadbackLater(Image image, std::function<void(ImageData&&)> done);
+    /// ReadbackLater callbacks recorded (in any frame) and not yet called: the renderer does not skip unchanged frames
+    /// while one is due (backends deliver them while executing later frames - a static screen left a screenshot waiting).
+    int PendingLaterReadbacks() const noexcept { return m_pendingLater->load(std::memory_order_acquire); }
     void Present(Image image);
     /// Copies `image` into an image owned by someone else (an OpenXR swapchain image) at the end of the frame's GPU
     /// work, converting the format (and encoding sRGB when the target is sRGB). Vulkan only; other backends drop it.
@@ -329,6 +333,7 @@ private:
     std::array<int, 4> m_scissor{0, 0, 0, 0};
     bool m_rayQuery = false;
     bool m_hostCompute = false;
+    std::shared_ptr<std::atomic<int>> m_pendingLater = std::make_shared<std::atomic<int>>(0);
     std::uint32_t Push(FrameNode node);
     std::vector<FrameNode> m_nodes;
     std::vector<std::array<float, 4>> m_uniforms;

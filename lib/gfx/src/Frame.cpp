@@ -353,7 +353,11 @@ void FrameBuilder::ReadbackLater(Image image, std::function<void(ImageData&&)> d
     n.kind = NodeKind::Readback;
     n.name = "readback later";
     n.inputs = {image.node};
-    n.done = done ? std::move(done) : [](ImageData&&) {};
+    m_pendingLater->fetch_add(1, std::memory_order_acq_rel);
+    n.done = [done = std::move(done), pending = m_pendingLater](ImageData&& image) {
+        if (done) { done(std::move(image)); }
+        pending->fetch_sub(1, std::memory_order_acq_rel);
+    };
     Push(std::move(n));
 }
 

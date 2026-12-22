@@ -209,7 +209,8 @@ FrameStats Renderer::EndFrame() {
     // Skipping unchanged frames needs a hash of all their data (vertices, pixels, uniforms): measured at ~2 ms per
     // frame for a 2D game on an M5, wasted while every frame changes. So it backs off: after 8 changed frames in a
     // row only every 8th frame is checked (a static screen is still caught within 8 frames).
-    const bool canSkip = m->options.skipUnchanged && !plan.readsHistory && m->output.havePresented && plan.readbacks == 0 && plan.laterReadbacks == 0;
+    const bool canSkip = m->options.skipUnchanged && !plan.readsHistory && m->output.havePresented && plan.readbacks == 0 && plan.laterReadbacks == 0 &&
+                         m->frame.PendingLaterReadbacks() == 0; // (a skipped frame delivers nothing: a static UI's screenshot never arrived)
     // Only two consecutive checked frames can be compared (unchecked ones were drawn without a hash), so the periodic
     // check looks at two frames in a row.
     const std::uint32_t phase = m->checkCountdown++ & 7;

@@ -237,6 +237,23 @@ void TestReplayAndSkip() {
     CHECK(!b.skipped && c.skipped);
     CHECK(MaxDiff(first, second) > 1e-3f); // the replayed plan used the new uniform
     CHECK(MaxDiff(Run(CompileOptions{.debug = 0}, nullptr, 12, 9, 2.0f), second) < 1e-6f);
+    // A screenshot (ReadbackLater) of a static screen: the identical frames after it must still run until the GPU
+    // hands the pixels over (skipped frames deliver nothing - ui_demo's capture waited forever on Metal and RADV).
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer g(nullptr, CompileOptions{.debug = 0}, backend);
+        if (backend == kGpu && g.BackendName() == "software") { continue; }
+        bool delivered = false;
+        int frames = 0, skipped = 0;
+        for (; frames < 40 && !delivered; ++frames) {
+            FrameBuilder& f = g.BeginFrame();
+            const Image img = f.Kernel("static", {}, Desc(8, 8), [](KernelContext&) { return Expr(0.25f); });
+            if (frames == 3) { f.ReadbackLater(img, [&](ImageData&& d) { delivered = d.rgba.size() == 8 * 8 * 4 && d.rgba[0] == 0.25f; }); }
+            f.Present(img);
+            skipped += g.EndFrame().skipped ? 1 : 0;
+        }
+        std::printf("skip unchanged (%s): screenshot of a static screen delivered %s after %d frames (%d skipped)\n", g.BackendName().c_str(), delivered ? "yes" : "NO", frames, skipped);
+        CHECK(delivered);
+    }
 }
 
 void TestHistory() {
