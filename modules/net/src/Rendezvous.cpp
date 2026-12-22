@@ -29,7 +29,7 @@ TransportDesc RendezvousDesc(std::uint32_t maxPeers) {
 // ------------------------------------------------------------------------------------------------- server
 RendezvousServer::RendezvousServer(INetTransport& transport, MeshNode& mesh) : m_transport(transport), m_mesh(mesh) {
     MeshOptions& o = m_mesh.Options();
-    o.relay = true, o.relayBudgetKbps = 0;
+    o.relay = true, o.relayBudgetKbps = 0, o.hello = false;
     o.interested = [this](MeshNodeId viewer, MeshNodeId target) { return SameRoom(viewer, target); };
 }
 

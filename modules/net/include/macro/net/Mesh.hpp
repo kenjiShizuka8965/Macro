@@ -43,6 +43,9 @@ struct MeshEntry {
 
 struct MeshOptions {
     bool relay = true;            ///< route around missing / bad links through neighbours
+    bool hello = true;            ///< introduce ourselves on new connections (a rendezvous server does not: it adopts them)
+    bool direct = true;           ///< false: no direct links to other players at all - everything through relays
+                                  ///< (a rendezvous server). Hides our address from other players; also a test mode.
     double advertMs = 2000;       ///< how often neighbours hear which links this node can relay to
     double routeMs = 1000;        ///< how often routes are re-chosen
     double punchMs = 500;         ///< hole-punch interval while a link is missing

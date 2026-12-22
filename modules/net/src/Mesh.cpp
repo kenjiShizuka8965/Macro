@@ -108,7 +108,7 @@ void MeshNode::Update(double nowMs) {
     }
     // links we want and lack: the lower id dials, the higher id punches a hole for its Hello
     for (MeshNodeId d : Wanted()) {
-        if (m_links.count(d)) { continue; }
+        if (m_links.count(d) || !m_options.direct) { continue; }
         const auto addr = m_directory.find(d);
         if (addr == m_directory.end()) { continue; }
         Want& w = m_want[d];
@@ -146,7 +146,7 @@ void MeshNode::OnConnected(PeerId peer) {
             if (it->second == node) { m_transport.Disconnect(PeerId{it->first}), it = m_dialing.erase(it); } else { ++it; }
         }
     }
-    if (m_self == 0xffff) { return; } // (no id yet: a rendezvous connection, adopted once we have one)
+    if (m_self == 0xffff || !m_options.hello) { return; } // (no id yet / a rendezvous server: such connections are adopted)
     std::vector<std::byte> hello{std::byte('H')};
     Put16(hello, m_self);
     SendControl(peer, kReliable, hello);
@@ -158,6 +158,7 @@ void MeshNode::OnMessage(PeerId peer, std::uint8_t channel, std::span<const std:
     if (type == 'H' && bytes.size() >= 3) {
         const MeshNodeId node = Get16(bytes.data() + 1);
         if (node == 0xffff) { return; }
+        if (!m_options.direct) { m_transport.Disconnect(peer); return; } // (relays only: no player-to-player links)
         m_nodeOfPeer[peer.value] = node;
         if (!m_links.count(node)) { m_links[node] = peer, m_linkedAt[node] = m_now; }
         return;

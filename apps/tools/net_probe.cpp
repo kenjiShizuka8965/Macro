@@ -10,6 +10,7 @@
 // Both --listen and --connect in one process is a P2P peer (every machine listens and dials the others).
 #include <algorithm>
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -125,11 +126,16 @@ static int SealOrOpen(bool seal, const std::string& keyFile, const std::string& 
 
 // --join SERVER --room NAME: join a room on a macro_relay server, ping every member through the mesh (direct, through
 // a player, or through the server) and report each route's kind, round trip and loss.
-static int RunJoin(const std::string& server, const std::string& room, const std::string& name, double seconds, const std::string& keyFile, const std::string& json) {
+static volatile std::sig_atomic_t g_stop = 0;
+
+static int RunJoin(const std::string& server, const std::string& room, const std::string& name, double seconds, const std::string& keyFile, const std::string& json, bool relayOnly) {
+    std::signal(SIGTERM, [](int) { g_stop = 1; }); // (stopped: leave the room cleanly, so the others hear at once)
+    std::signal(SIGINT, [](int) { g_stop = 1; });
     PeerTransport t(nullptr, Options(keyFile));
     if (!t.Listen(0, RendezvousDesc())) { std::fprintf(stderr, "net_probe: cannot open a socket\n"); return 1; }
     MeshOptions o;
     o.punch = [&t](const std::string& a) { t.Punch(a); };
+    o.direct = !relayOnly;
     MeshNode mesh(t, 0xffff, o);
     RendezvousClient rv(t, mesh);
     std::vector<std::string> candidates;
@@ -142,7 +148,7 @@ static int RunJoin(const std::string& server, const std::string& room, const std
     const double start = Now(), end = start + seconds * 1000;
     double lastPing = 0, lastJoin = 0;
     std::uint32_t seq = 0;
-    while (Now() < end) {
+    while (Now() < end && !g_stop) {
         const double now = Now() - start;
         mesh.Update(now);
         rv.Update();
@@ -174,6 +180,7 @@ static int RunJoin(const std::string& server, const std::string& room, const std
         t.Flush();
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+    if (g_stop) { rv.Leave(); t.Flush(); std::this_thread::sleep_for(std::chrono::milliseconds(50)); t.Flush(); }
     std::printf("net_probe: joined %s as node %u (the server sees us at %s), %zu other members\n", rv.Joined() ? room.c_str() : "nothing", rv.Self(), rv.PublicAddress().c_str(), rv.Members().size());
     std::string out = "{\"joined\":" + std::string(rv.Joined() ? "true" : "false") + ",\"members\":[";
     bool allOk = rv.Joined(), first = true;
@@ -199,6 +206,7 @@ int main(int argc, char** argv) {
     double seconds = 20, bulkMb = 8;
     std::vector<std::string> targets;
     std::string info, json, keyFile, joinServer, room = "probe", name;
+    bool relayOnly = false;
     bool addresses = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -218,12 +226,13 @@ int main(int argc, char** argv) {
         else if (a == "--join") { joinServer = next(); }
         else if (a == "--room") { room = next(); }
         else if (a == "--name") { name = next(); }
+        else if (a == "--relay-only") { relayOnly = true; }
         else if (a == "-h" || a == "--help") {
-            std::printf("usage: net_probe [--addresses] [--listen PORT] [--connect ADDR[#mcr:ID],...] [--seconds S] [--bulk MB] [--info FILE] [--json FILE] [--key FILE] | --join SERVER [--room NAME] [--name ME] | --seal|--open KEYFILE IN OUT\n");
+            std::printf("usage: net_probe [--addresses] [--listen PORT] [--connect ADDR[#mcr:ID],...] [--seconds S] [--bulk MB] [--info FILE] [--json FILE] [--key FILE] | --join SERVER [--room NAME] [--name ME] [--relay-only] | --seal|--open KEYFILE IN OUT\n");
             return 0;
         }
     }
-    if (!joinServer.empty()) { return RunJoin(joinServer, room, name, seconds, keyFile, json); }
+    if (!joinServer.empty()) { return RunJoin(joinServer, room, name, seconds, keyFile, json, relayOnly); }
     if (addresses) {
         std::string out = "{\"addresses\":[";
         bool first = true;

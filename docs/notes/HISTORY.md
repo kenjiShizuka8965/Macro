@@ -1001,3 +1001,8 @@
   (incl. relay restart -> resident back ~10 s later).
 - 22:05: LAN discovery (LanDiscovery.hpp: IPv4 broadcast announcements on UDP 47790, shared port, pinned targets,
   5 s expiry); test over loopback broadcast. CI: xtx-linux started macro_relay; the others join on this commit's run.
+- 22:30: CI rendezvous across machines works: every runner found the other two residents, all direct, 0% loss
+  (2 ms wired, 5-7 ms to m5-air); one 20% loss = a stale resident being replaced. Now: net_probe --join leaves cleanly
+  on SIGTERM (instant notice), MeshOptions::direct=false (relay-only: no player links, hides addresses; CI runs a second
+  relay-only probe that must go through the server), MeshOptions::hello (the rendezvous server does not say hello:
+  a relay-only client would have dropped the server connection).

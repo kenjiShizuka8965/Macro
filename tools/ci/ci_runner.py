@@ -845,24 +845,28 @@ def relay_test(args, home, repo, logs, app, relay_entry, lines, failures):
     restart_background(home, "p2p-resident", [str(app), "--join", target, "--room", "ci", "--name", args.machine, "--seconds", str(P2P_LISTEN),
                                               "--key", str(home / "p2p-resident.key")], repo, home / "p2p-resident.log")
     time.sleep(3) # (the resident joins first: it is one of the members the probe should find)
-    out_json = logs / "p2p-relay.json"
-    code, out, _, _ = run([str(app), "--join", target, "--room", "ci", "--name", f"{args.machine}-probe", "--seconds", "30", "--json", str(out_json),
-                           "--key", str(home / "p2p-probe.key")], cwd=repo, timeout=90)
-    (logs / "p2p-relay.log").write_text(out, encoding="utf-8")
-    try:
-        result = json.loads(out_json.read_text())
-    except (OSError, ValueError):
-        failures.append(f"p2p relay: the probe produced no result (exit {code})")
-        return
-    if not result.get("joined"):
-        failures.append("p2p relay: could not join the relay")
-        return
-    residents = [m for m in result.get("members", []) if not m.get("name", "").endswith("-probe")]
-    lines.append(f"p2p relay: joined room ci with {len(residents)} resident members")
-    for m in residents:
-        lines.append(f"p2p relay {args.machine} -> {m['name']}: {m['route']}, rtt p50 {m['rtt_p50_ms']:.1f} / p95 {m['rtt_p95_ms']:.1f} ms, loss {m['loss'] * 100:.1f}%")
-        if m["loss"] >= 0.5:
-            failures.append(f"p2p relay {args.machine} -> {m['name']}: {m['route']}, {m['loss'] * 100:.0f}% loss")
+    # twice: as a normal member (direct links where possible), then relay-only (every message through the server)
+    for mode, extra in (("", []), ("relay-only", ["--relay-only"])):
+        out_json = logs / f"p2p-relay{'-' + mode if mode else ''}.json"
+        code, out, _, _ = run([str(app), "--join", target, "--room", "ci", "--name", f"{args.machine}-probe{'-' + mode if mode else ''}", "--seconds", "30", "--json", str(out_json),
+                               "--key", str(home / "p2p-probe.key"), *extra], cwd=repo, timeout=90)
+        (logs / f"p2p-relay{'-' + mode if mode else ''}.log").write_text(out, encoding="utf-8")
+        try:
+            result = json.loads(out_json.read_text())
+        except (OSError, ValueError):
+            failures.append(f"p2p relay{' ' + mode if mode else ''}: the probe produced no result (exit {code})")
+            continue
+        if not result.get("joined"):
+            failures.append(f"p2p relay{' ' + mode if mode else ''}: could not join the relay")
+            continue
+        residents = [m for m in result.get("members", []) if "-probe" not in m.get("name", "")]
+        lines.append(f"p2p relay{' ' + mode if mode else ''}: joined room ci with {len(residents)} resident members")
+        for m in residents:
+            lines.append(f"p2p relay{' ' + mode if mode else ''} {args.machine} -> {m['name']}: {m['route']}, rtt p50 {m['rtt_p50_ms']:.1f} / p95 {m['rtt_p95_ms']:.1f} ms, loss {m['loss'] * 100:.1f}%")
+            if m["loss"] >= 0.5:
+                failures.append(f"p2p relay{' ' + mode if mode else ''} {args.machine} -> {m['name']}: {m['route']}, {m['loss'] * 100:.0f}% loss")
+            if mode and m["route"] != "through the server":
+                failures.append(f"p2p relay-only {args.machine} -> {m['name']}: went {m['route']} (relay-only must use the server)")
 
 
 NETSIM_PUBLISH_MAX = 128 # traces of games up to this size go to the results branch (bigger ones stay on the machine)
