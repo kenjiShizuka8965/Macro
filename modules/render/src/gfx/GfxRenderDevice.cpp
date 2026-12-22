@@ -345,7 +345,7 @@ public:
             const TextureEntry* t0 = Find(cmd.texture0);
             const TextureEntry* t1 = Find(cmd.texture1);
             std::vector<Image> textures = {Use(f, cmd.texture0, t0)};
-            const gfx::Blend blend = cmd.blend == BlendMode::Opaque ? gfx::Blend::Opaque : cmd.blend == BlendMode::Additive ? gfx::Blend::Additive : gfx::Blend::Alpha;
+            const gfx::Blend blend = cmd.blend == BlendMode::Opaque ? gfx::Blend::Opaque : cmd.blend == BlendMode::Additive ? gfx::Blend::Additive : cmd.blend == BlendMode::Multiply ? gfx::Blend::Multiply : gfx::Blend::Alpha;
             const bool linear0 = t0 && t0->desc.filter == TextureFilter::Linear, repeat0 = t0 && t0->desc.wrap == TextureWrap::Repeat;
             if (cmd.shader.IsValid()) {
                 auto material = m_materials.find(cmd.shader.value);

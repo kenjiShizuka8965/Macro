@@ -150,6 +150,8 @@ void Setup() {
          }, 4.0f / 255.0f, 0.03f},
         {"raster rgba16f additive", [](FrameBuilder& f, int) { return f.Raster("tris", {64, 48, Format::RGBA16F}, g_tris, {}, Blend::Additive, {0, 0, 0, 1}); },
          2e-3f, 0.03f},
+        {"raster rgba8 multiply", [](FrameBuilder& f, int) { return f.Raster("tris", {64, 48, Format::RGBA8}, g_tris, {}, Blend::Multiply, {0.9f, 0.8f, 0.7f, 1}); },
+         4.0f / 255.0f, 0.03f},
         {"raster rgba32f alpha (float32 blending or 16f fallback)", [](FrameBuilder& f, int) {
              return f.Raster("tris", {64, 48, Format::RGBA32F}, g_tris, {}, Blend::Alpha, {0, 0, 0, 1});
          }, 2e-3f, 0.03f},

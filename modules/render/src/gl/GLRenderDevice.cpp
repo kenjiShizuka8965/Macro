@@ -377,6 +377,7 @@ public:
                     case BlendMode::Opaque: Disable(BLEND); break;
                     case BlendMode::Alpha: Enable(BLEND); BlendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA); break;
                     case BlendMode::Additive: Enable(BLEND); BlendFunc(SRC_ALPHA, ONE); break;
+                    case BlendMode::Multiply: Enable(BLEND); BlendFunc(DST_COLOR, ONE_MINUS_SRC_ALPHA); break;
                 }
                 boundBlend = static_cast<int>(cmd.blend);
             }

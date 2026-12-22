@@ -642,9 +642,13 @@ bool ParseBackgroundLayer(std::string_view s, BackgroundLayer& layer) {
     return ParseGradientStops(parts, layer.stops);
 }
 /// filter: a colour matrix from brightness / contrast / grayscale / invert / opacity / saturate / sepia / hue-rotate.
-bool ParseFilter(std::string_view value, std::array<float, 20>& m, bool& any) {
+bool ParseShadows(std::string_view value, std::vector<Shadow>& out, bool box, const CssEnv& env);
+/// filter / backdrop-filter: the colour functions as one matrix; blur() and drop-shadow() into `blur` / `drops`.
+bool ParseFilter(std::string_view value, std::array<float, 20>& m, bool& any, float* blur = nullptr, std::vector<Shadow>* drops = nullptr, const CssEnv* env = nullptr) {
     m = {1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0};
     any = false;
+    if (blur) { *blur = 0; }
+    if (drops) { drops->clear(); }
     if (value == "none") { return true; }
     auto mul = [&](const std::array<float, 20>& f) { // m = f * m
         std::array<float, 20> o{};
@@ -661,8 +665,10 @@ bool ParseFilter(std::string_view value, std::array<float, 20>& m, bool& any) {
         const std::size_t open = fn.find('(');
         if (open == std::string_view::npos || fn.back() != ')') { return false; }
         const std::string_view name = fn.substr(0, open), arg = Trim(fn.substr(open + 1, fn.size() - open - 2));
+        if (name == "blur" && blur && env) { float px = 0; if (!ParsePxEnv(arg, px, *env)) { return false; } *blur = std::max(0.0f, px); continue; }
+        if (name == "drop-shadow" && drops && env) { std::vector<Shadow> one; if (!ParseShadows(arg, one, false, *env)) { return false; } drops->insert(drops->end(), one.begin(), one.end()); continue; }
         if (name != "brightness" && name != "contrast" && name != "opacity" && name != "invert" && name != "grayscale" && name != "saturate" &&
-            name != "sepia" && name != "hue-rotate") { NoteUnsupported("filter: " + std::string(name)); return false; } // blur, drop-shadow: offscreen passes
+            name != "sepia" && name != "hue-rotate") { NoteUnsupported("filter: " + std::string(name)); return false; }
         float v = 1;
         if (name == "hue-rotate") { if (!ParseAngle(arg, v)) { return false; } }
         else if (arg.ends_with("%")) { if (!ParseNumber(arg.substr(0, arg.size() - 1), v)) { return false; } v /= 100; }
@@ -892,14 +898,19 @@ const CssProperty kProperties[] = {
     P("box-shadow", false, d.boxShadows = s.boxShadows),
     P("box-sizing", false, d.contentBox = s.contentBox),
     P("caret-color", true, d.caretColor = s.caretColor),
-    P("clip-path", false, d.clipInset = s.clipInset, d.hasClip = s.hasClip),
+    P("clip-path", false, d.clipInset = s.clipInset, d.hasClip = s.hasClip, d.clipShape = s.clipShape, d.clipCx = s.clipCx, d.clipCy = s.clipCy, d.clipRx = s.clipRx, d.clipRy = s.clipRy, d.clipPoints = s.clipPoints),
+    P("backdrop-filter", false, d.backdropBlur = s.backdropBlur, d.backdropMatrix = s.backdropMatrix, d.hasBackdrop = s.hasBackdrop),
+    P("mask-image", false, d.mask = s.mask, d.hasMask = s.hasMask),
+    P("mix-blend-mode", false, d.mixBlend = s.mixBlend),
+    P("resize", false, d.resize = s.resize),
+    P("writing-mode", true, d.writing = s.writing),
     P("color", true, d.color = s.color),
     P("column-gap", false, d.columnGap = s.columnGap),
     P("content", false, d.content = s.content),
     P("cursor", true, d.cursor = s.cursor),
     P("direction", true, d.rtl = s.rtl),
     P("display", false, d.display = s.display, d.inlineLevel = s.inlineLevel),
-    P("filter", false, d.filter = s.filter, d.hasFilter = s.hasFilter),
+    P("filter", false, d.filter = s.filter, d.hasFilter = s.hasFilter, d.filterBlur = s.filterBlur, d.dropShadows = s.dropShadows),
     P("flex", false, d.grow = s.grow, d.shrink = s.shrink, d.flexBasis = s.flexBasis),
     P("flex-basis", false, d.flexBasis = s.flexBasis),
     P("flex-direction", false, d.direction = s.direction, d.reverse = s.reverse),
@@ -911,6 +922,8 @@ const CssProperty kProperties[] = {
     P("font-size", true, d.fontSize = s.fontSize),
     P("font-style", true, d.italic = s.italic),
     P("font-weight", true, d.fontWeight = s.fontWeight),
+    P("font-variant", true, d.smallCaps = s.smallCaps),
+    P("font-variant-caps", true, d.smallCaps = s.smallCaps),
     P("gap", false, d.rowGap = s.rowGap, d.columnGap = s.columnGap),
     P("grid-column", false, d.gridColumnStart = s.gridColumnStart, d.gridColumnSpan = s.gridColumnSpan),
     P("grid-gap", false, d.rowGap = s.rowGap, d.columnGap = s.columnGap),
@@ -1104,14 +1117,18 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
     else if (property == "font-family") { st.fontFamily = FirstFamily(value); }
     else if (property == "font-weight") { ParseWeight(value, st.fontWeight); }
     else if (property == "font-style") { st.italic = value == "italic" || value.starts_with("oblique"); }
-    else if (property == "font-variant") { if (value != "normal") { NoteUnsupported("font-variant: " + std::string(value)); } }
+    else if (property == "font-variant" || property == "font-variant-caps") {
+        if (value == "small-caps" || value == "all-small-caps") { st.smallCaps = true; }
+        else if (value == "normal") { st.smallCaps = false; }
+        else { NoteUnsupported("font-variant: " + std::string(value)); }
+    }
     else if (property == "font") { // [style] [variant] [weight] size[/line-height] family
         const auto parts = SplitSpaces(value);
         for (std::size_t i = 0; i < parts.size(); ++i) {
             const std::string_view p = parts[i];
             if (p == "italic" || p == "oblique") { st.italic = true; continue; }
             if (p == "normal") { continue; }
-            if (p == "small-caps") { NoteUnsupported("font-variant: small-caps"); continue; }
+            if (p == "small-caps") { st.smallCaps = true; continue; }
             if (ParseWeight(p, st.fontWeight)) { continue; }
             const std::size_t slash = p.find('/');
             if (ParsePxEnv(p.substr(0, slash), f, env) && f > 0) {
@@ -1381,11 +1398,69 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
         st.repeatX = value == "repeat" || value == "repeat-x" || value == "round" || value == "space";
         st.repeatY = value == "repeat" || value == "repeat-y" || value == "round" || value == "space";
     }
-    else if (property == "filter") { ParseFilter(value, st.filter, st.hasFilter); }
+    else if (property == "filter") { ParseFilter(value, st.filter, st.hasFilter, &st.filterBlur, &st.dropShadows, &env); }
+    else if (property == "backdrop-filter" || property == "-webkit-backdrop-filter") {
+        std::vector<Shadow> ignored;
+        st.hasBackdrop = ParseFilter(value, st.backdropMatrix, st.hasBackdrop, &st.backdropBlur, &ignored, &env) && value != "none";
+    }
     else if (property == "clip-path") {
-        if (value == "none") { st.hasClip = false; }
+        st.hasClip = false, st.clipShape = 0, st.clipPoints.clear();
+        auto at = [&](std::string_view rest) { // "... at x y"
+            const std::size_t a = rest.find(" at ");
+            if (a == std::string_view::npos && !rest.starts_with("at ")) { return rest; }
+            const auto pos = SplitSpaces(rest.substr(rest.starts_with("at ") ? 3 : a + 4));
+            auto frac = [](std::string_view w, Length& l) {
+                if (w == "left" || w == "top") { l = Length::Percent(0); } else if (w == "right" || w == "bottom") { l = Length::Percent(100); }
+                else if (w == "center") { l = Length::Percent(50); } else { (void)ParseLength(w, l); }
+            };
+            if (!pos.empty()) { frac(pos[0], st.clipCx); }
+            if (pos.size() > 1) { frac(pos[1], st.clipCy); } else { st.clipCy = Length::Percent(50); }
+            return rest.starts_with("at ") ? std::string_view{} : rest.substr(0, a);
+        };
+        if (value == "none") {}
         else if (const std::string_view a = Args(value, "inset"); !a.empty() && ParseEdges(Trim(a.substr(0, a.find(" round"))), st.clipInset, env)) { st.hasClip = true; }
+        else if (std::string_view c = Args(value, "circle"); !c.empty() || value == "circle()") {
+            st.clipCx = st.clipCy = Length::Percent(50), st.clipRx = {};
+            c = Trim(at(c));
+            if (!c.empty() && c != "closest-side") { if (c == "farthest-side") { st.clipRx = Length::Percent(-1); } else { (void)ParseLength(c, st.clipRx); } }
+            st.clipRy = st.clipRx, st.clipShape = 1;
+        }
+        else if (std::string_view e = Args(value, "ellipse"); !e.empty() || value == "ellipse()") {
+            st.clipCx = st.clipCy = Length::Percent(50), st.clipRx = st.clipRy = {};
+            const auto r = SplitSpaces(Trim(at(e)));
+            if (r.size() >= 1) { (void)ParseLength(r[0], st.clipRx); }
+            if (r.size() >= 2) { (void)ParseLength(r[1], st.clipRy); }
+            st.clipShape = 2;
+        }
+        else if (std::string_view g = Args(value, "polygon"); !g.empty()) {
+            for (std::string_view pt : SplitCommas(g)) {
+                const auto xy = SplitSpaces(pt);
+                if (xy.size() != 2) { continue; } // ("nonzero" / "evenodd" fill rules: ignored)
+                Length x, y;
+                if (ParseLength(xy[0], x) && ParseLength(xy[1], y)) { st.clipPoints.push_back({x, y}); }
+            }
+            st.clipShape = st.clipPoints.size() >= 3 ? 3 : 0;
+        }
         else { NoteUnsupported("clip-path: " + std::string(value.substr(0, value.find('(')))); }
+    }
+    else if (property == "mask-image" || property == "-webkit-mask-image" || property == "mask") {
+        st.hasMask = false;
+        BackgroundLayer layer;
+        if (value == "none") {}
+        else if (ParseBackgroundLayer(value, layer) && layer.kind != BackgroundLayer::Kind::Image) { st.mask = std::move(layer), st.hasMask = true; }
+        else { NoteUnsupported(std::string(property) + ": " + std::string(value.substr(0, value.find('(')))); }
+    }
+    else if (property == "mix-blend-mode") {
+        if (value == "normal") { st.mixBlend = 0; }
+        else if (value == "screen" || value == "lighten" || value == "plus-lighter" || value == "color-dodge" || value == "plus") { st.mixBlend = 1; }
+        else if (value == "multiply" || value == "darken" || value == "color-burn") { st.mixBlend = 2; }
+        else { NoteUnsupported("mix-blend-mode: " + std::string(value)); }
+    }
+    else if (property == "resize") {
+        st.resize = value == "both" ? 1 : (value == "horizontal" || value == "inline") ? 2 : (value == "vertical" || value == "block") ? 3 : 0;
+    }
+    else if (property == "writing-mode") {
+        st.writing = (value == "vertical-rl" || value == "sideways-rl" || value == "tb-rl" || value == "tb") ? 1 : (value == "vertical-lr" || value == "sideways-lr") ? 2 : 0;
     }
     else if (property == "transform") {
         st.translate = {}, st.scale = {1, 1}, st.rotate = 0;
@@ -1551,6 +1626,7 @@ col, colgroup { display: none }
 li { display: list-item }
 head, script, style, title, meta, link, template, datalist { display: none }
 button, input, textarea, select, img, progress, meter { display: inline-block }
+textarea { resize: both }
 body { margin: 8px }
 p, blockquote, figure, dl, ol, ul, menu, pre { margin-top: 1em; margin-bottom: 1em }
 blockquote, figure { margin-left: 40px; margin-right: 40px }
@@ -2061,6 +2137,8 @@ void Document::ComputeStyles() {
             for (Shadow& s : st.boxShadows) { fix(s.color); }
             for (Shadow& s : st.textShadows) { fix(s.color); }
         }
+        if (n.userSize.x >= 0 && st.resize != 0 && st.resize != 3) { st.width = Length::Px(n.userSize.x); } // (resize: what the user dragged to)
+        if (n.userSize.y >= 0 && st.resize != 0 && st.resize != 2) { st.height = Length::Px(n.userSize.y); }
         if (st.contentBox) { // px sizes are of the content box: grow them by the frame
             const float fx = st.padding.Horizontal() + st.border.Horizontal(), fy = st.padding.Vertical() + st.border.Vertical();
             for (Length* l : {&st.width, &st.minWidth, &st.maxWidth}) { if (l->unit == Length::Unit::Px) { l->value += fx; } }
@@ -2178,7 +2256,9 @@ float Fixed(const Length& l, const CssEnv& env) {
 
 float Document::TextWidth(const Style& st, std::string_view text, const TextMeasure& measure) const {
     const Font* font = NodeFont(st);
-    float w = measure.Width(text, st.fontSize, font);
+    float w = 0;
+    if (st.smallCaps) { SmallCapsRuns(text, [&](std::string_view run, bool small) { w += measure.Width(run, st.fontSize * (small ? kSmallCaps : 1.0f), font); }); }
+    else { w = measure.Width(text, st.fontSize, font); }
     if (st.letterSpacing != 0 || st.wordSpacing != 0) {
         for (std::size_t i = 0; i < text.size(); i = NextCodepoint(text, i)) { w += st.letterSpacing + (text[i] == ' ' ? st.wordSpacing : 0.0f); }
     }
@@ -2394,6 +2474,17 @@ float Document::FlowIntrinsicWidth(NodeId id, bool maxContent, const TextMeasure
 }
 
 Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& measure) {
+    if (Orthogonal(id)) { // the sideways box: its inline size is the physical height (when given), its content's height our width
+        const NodeId saved = m_orthoBusy;
+        m_orthoBusy = id;
+        SwapAxes(id);
+        const Style& s = m_nodes[id].style;
+        const float inlineSize = s.width.unit == Length::Unit::Px ? s.width.value : -1.0f;
+        const Vec2 z = ContentSize(id, inlineSize, measure);
+        m_orthoBusy = saved;
+        SwapAxes(id);
+        return {z.y, z.x};
+    }
     if (m_standards && m_nodes[id].style.display == Display::Table) { // shrink-to-fit between its min- and max-content widths
         const Style& ts = m_nodes[id].style;
         float w = Fixed(ts.width, CssEnv{ts.fontSize, m_rootFontSize, m_viewport});
@@ -2502,8 +2593,24 @@ bool Document::BlockLevel(NodeId c) const {
     const Node& n = m_nodes[c];
     return n.tag != "#text" && n.tag != "br" && !n.style.inlineLevel && n.style.display != Display::Inline;
 }
+/// writing-mode: an element whose writing mode differs from its parent's. It is laid out horizontally in a sideways box
+/// (its own axes swapped: width <-> height, edges turned with it) and drawn turned 90 degrees about its centre; to its
+/// parent it is an atomic box (like a flex container) with the swapped size.
+bool Document::Orthogonal(NodeId id) const {
+    const Node& n = m_nodes[id];
+    return id != m_orthoBusy && n.style.writing != 0 && n.parent != kNoNode && m_nodes[n.parent].style.writing != n.style.writing && n.tag != "#text";
+}
+
+void Document::SwapAxes(NodeId id) { // physical <-> sideways: turning 90 degrees clockwise puts the virtual top on the physical right
+    Style& s = m_nodes[id].style;
+    std::swap(s.width, s.height), std::swap(s.minWidth, s.minHeight), std::swap(s.maxWidth, s.maxHeight);
+    auto turn = [](Edges& e, bool forward) { e = forward ? Edges{e.right, e.bottom, e.left, e.top} : Edges{e.left, e.top, e.right, e.bottom}; };
+    const bool forward = m_orthoBusy == id; // (forward when entering the sideways box)
+    turn(s.padding, forward), turn(s.border, forward);
+}
+
 bool Document::FlowContainer(NodeId c) const {
-    if (!m_standards || m_nodes[c].tag == "#text") { return false; }
+    if (!m_standards || m_nodes[c].tag == "#text" || Orthogonal(c)) { return false; }
     const Display d = m_nodes[c].style.display;
     return d == Display::Block || d == Display::ListItem || d == Display::FlowRoot || d == Display::InlineBlock || d == Display::TableCell;
 }
@@ -2777,7 +2884,7 @@ Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& content
         strut.pos = std::max(strut.pos, topStrut.pos), strut.neg = std::min(strut.neg, topStrut.neg);
         // width: auto fills the containing block minus the margins; lengths resolve against it
         float w = cs.width.IsAuto() ? width - cs.margin.Horizontal() : cs.width.Resolve(width, width, env);
-        if (cs.display == Display::Table && cs.width.IsAuto()) { w = ContentSize(c, std::max(0.0f, width - cs.margin.Horizontal()), measure).x; } // (tables: shrink-to-fit)
+        if ((cs.display == Display::Table || Orthogonal(c)) && cs.width.IsAuto()) { w = ContentSize(c, std::max(0.0f, width - cs.margin.Horizontal()), measure).x; } // (tables: shrink-to-fit)
         w = std::max(0.0f, Clamp(w, cs.minWidth, cs.maxWidth, width, env));
         float left = st.rtl && !cs.width.IsAuto() ? x + width - cs.margin.right - w : x + cs.margin.left;
         if (!cs.width.IsAuto() && (cs.marginAuto & 10)) { // margin: auto centres (both) or pushes (one side)
@@ -3154,6 +3261,22 @@ void Document::LayoutAbsolute(NodeId id, const TextMeasure& measure) {
 }
 
 void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
+    if (Orthogonal(id)) { // lay out in the sideways box (same centre, axes swapped), keep the physical box
+        Node& n = m_nodes[id];
+        const Rect physical = n.box;
+        const Vec2 ctr{(physical.min.x + physical.max.x) * 0.5f, (physical.min.y + physical.max.y) * 0.5f};
+        const Vec2 half{(physical.max.y - physical.min.y) * 0.5f, (physical.max.x - physical.min.x) * 0.5f};
+        const NodeId saved = m_orthoBusy;
+        m_orthoBusy = id;
+        SwapAxes(id);
+        n.box = {{ctr.x - half.x, ctr.y - half.y}, {ctr.x + half.x, ctr.y + half.y}};
+        LayoutNode(id, measure);
+        m_orthoBusy = saved;
+        SwapAxes(id);
+        m_nodes[id].box = physical, m_nodes[id].vertical = true;
+        return;
+    }
+    m_nodes[id].vertical = false;
     if (FlowContainer(id)) { float ch = 0; (void)LayoutFlow(id, false, ch, measure, false); return; } // (standards mode: normal flow)
     if (m_standards && m_nodes[id].style.display == Display::Table) { // (the box is given: columns fill its width)
         (void)LayoutTable(id, m_nodes[id].box.max.x - m_nodes[id].box.min.x, measure);
@@ -3503,7 +3626,26 @@ std::size_t Document::FieldIndexAt(NodeId id, Vec2 p) const {
     return best;
 }
 
+NodeId Document::ResizeGripAt(Vec2 p) const {
+    for (NodeId id = HitTest(p); id != kNoNode; id = m_nodes[id].parent) {
+        const Node& n = m_nodes[id];
+        if (n.style.resize == 0 || (n.style.overflow == Overflow::Visible && !n.edit)) { continue; }
+        if (p.x >= n.box.max.x - 14 && p.y >= n.box.max.y - 14 && p.x < n.box.max.x && p.y < n.box.max.y) { return id; }
+    }
+    return kNoNode;
+}
+
 void Document::PointerDrag(Vec2 p) {
+    if (m_resizing != kNoNode) { // resize: the border box follows the pointer (min 16 px); width / height overridden
+        Node& n = m_nodes[m_resizing];
+        const Style& st = n.style;
+        const float extraX = st.contentBox ? st.padding.Horizontal() + st.border.Horizontal() : 0.0f;
+        const float extraY = st.contentBox ? st.padding.Vertical() + st.border.Vertical() : 0.0f;
+        const Vec2 size{std::max(16.0f, m_resizeSize.x + p.x - m_resizeFrom.x), std::max(16.0f, m_resizeSize.y + p.y - m_resizeFrom.y)};
+        if (st.resize != 3) { n.userSize.x = size.x - extraX; }
+        if (st.resize != 2) { n.userSize.y = size.y - extraY; }
+        return;
+    }
     if (m_pressed == kNoNode || !m_nodes[m_pressed].edit || !m_nodes[m_pressed].style.userSelect) { return; }
     m_nodes[m_pressed].edit->SetCaret(FieldIndexAt(m_pressed, p), true);
     CaretMoved();
@@ -3529,6 +3671,19 @@ NodeId Document::HitNode(NodeId id, Vec2 p) const {
         if (ts.scale.x == 0 || ts.scale.y == 0) { return kNoNode; }
         p = {o.x + (p.x - o.x - ts.translate.x) / ts.scale.x, o.y + (p.y - o.y - ts.translate.y) / ts.scale.y};
     }
+    if (n.vertical) { // into the sideways box the children were laid out in (drawn turned 90 degrees clockwise)
+        const Vec2 ctr{(n.box.min.x + n.box.max.x) * 0.5f, (n.box.min.y + n.box.max.y) * 0.5f};
+        const bool in = p.x >= n.box.min.x && p.x < n.box.max.x && p.y >= n.box.min.y && p.y < n.box.max.y;
+        if (!in) { return kNoNode; }
+        p = {ctr.x + (p.y - ctr.y), ctr.y - (p.x - ctr.x)};
+        std::vector<NodeId> order(n.children.rbegin(), n.children.rend());
+        for (NodeId c : order) {
+            if (m_nodes[c].tag == "#text") { continue; }
+            if (const NodeId hit = HitNode(c, p); hit != kNoNode) { return hit; }
+        }
+        return n.style.visible && n.style.pointerEvents ? id : kNoNode;
+    }
+    if (ts.clipShape != 0 && !InsideClipShape(id, p)) { return kNoNode; } // (clip-path: children outside the shape too)
     if (ts.hasClip && !(p.x >= n.box.min.x + ts.clipInset.left && p.x < n.box.max.x - ts.clipInset.right &&
                         p.y >= n.box.min.y + ts.clipInset.top && p.y < n.box.max.y - ts.clipInset.bottom)) { return kNoNode; }
     const bool inside = p.x >= n.box.min.x && p.x < n.box.max.x && p.y >= n.box.min.y && p.y < n.box.max.y;
@@ -3591,6 +3746,11 @@ std::string Document::PointerMove(Vec2 p) {
 
 std::string Document::PointerDown(Vec2 p) {
     PointerMove(p);
+    if (const NodeId grip = ResizeGripAt(p); grip != kNoNode) {
+        m_resizing = grip, m_resizeFrom = p;
+        m_resizeSize = {m_nodes[grip].box.max.x - m_nodes[grip].box.min.x, m_nodes[grip].box.max.y - m_nodes[grip].box.min.y};
+        return {};
+    }
     NodeId id = HitTest(p);
     while (id != kNoNode && !m_nodes[id].focusable) { id = m_nodes[id].parent; }
     if (m_pressed != kNoNode) { m_nodes[m_pressed].pressed = false; }
@@ -3607,6 +3767,7 @@ std::string Document::PointerDown(Vec2 p) {
 }
 
 std::string Document::PointerUp(Vec2 p) {
+    if (m_resizing != kNoNode) { m_resizing = kNoNode; return {}; }
     const NodeId pressed = m_pressed;
     m_pressed = kNoNode;
     if (pressed == kNoNode) { return {}; }

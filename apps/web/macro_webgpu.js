@@ -170,7 +170,8 @@ const MacroWebGpu = (() => {
           p = device.createComputePipeline({ layout, compute: { module, entryPoint: "main" } });
         } else {
           const blendState = blend === 1 ? { color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" } }
-                           : blend === 2 ? { color: { srcFactor: "src-alpha", dstFactor: "one" }, alpha: { srcFactor: "src-alpha", dstFactor: "one" } } : undefined;
+                           : blend === 2 ? { color: { srcFactor: "src-alpha", dstFactor: "one" }, alpha: { srcFactor: "src-alpha", dstFactor: "one" } }
+                           : blend === 3 ? { color: { srcFactor: "dst", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" } } : undefined;
           const targetFormat = kind === 3 ? canvasFormat : TARGET_FORMATS[format];
           p = device.createRenderPipeline({
             layout: device.createPipelineLayout({ bindGroupLayouts: [layoutRO] }),

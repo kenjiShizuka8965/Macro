@@ -278,7 +278,22 @@ struct Style {
     std::uint8_t clearSide = 0;  ///< clear: bit 1 left, bit 2 right
     std::uint8_t marginAuto = 0; ///< margin: auto per side - bit 1 top, 2 right, 4 bottom, 8 left (block centring, flex free space)
     float borderSpacingX = 0, borderSpacingY = 0; ///< tables: border-spacing (separated borders; border-collapse acts as 0 spacing)
-    bool textJustify = false;    ///< text-align: justify (normal flow: lines but the last stretch at their spaces; textAlign stays Start)
+    bool textJustify = false;
+    bool smallCaps = false;
+    // ---- effects (Draw): what the 2D renderer can do in one pass - see Document::Draw for the approximations
+    float filterBlur = 0;               ///< filter: blur(px): the subtree drawn 9 times, offset, averaged
+    std::vector<Shadow> dropShadows;    ///< filter: drop-shadow(...): the subtree in the shadow colour, offset (and blurred)
+    float backdropBlur = 0;             ///< backdrop-filter: blur(px): a frosted veil (the backdrop is not sampled)
+    std::array<float, 20> backdropMatrix{1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0};
+    bool hasBackdrop = false;
+    std::uint8_t clipShape = 0;         ///< clip-path: 1 circle, 2 ellipse, 3 polygon (inset: hasClip / clipInset)
+    Length clipCx = Length::Percent(50), clipCy = Length::Percent(50), clipRx, clipRy; ///< auto radius: closest side
+    std::vector<std::pair<Length, Length>> clipPoints;
+    BackgroundLayer mask;               ///< mask-image: a gradient (its alpha), drawn in strips across the subtree
+    bool hasMask = false;
+    std::uint8_t mixBlend = 0;          ///< mix-blend-mode: 1 additive (screen / lighten / plus-lighter), 2 multiply (darken / color-burn)
+    std::uint8_t resize = 0;            ///< resize: 1 both, 2 horizontal, 3 vertical (with overflow other than visible: a grip)
+    std::uint8_t writing = 0;           ///< writing-mode: 1 vertical-rl, 2 vertical-lr (laid out sideways and drawn turned 90 degrees)      ///< font-variant: small-caps (lower-case letters drawn as capitals at 0.7 of the size; inherited)    ///< text-align: justify (normal flow: lines but the last stretch at their spaces; textAlign stays Start)
 };
 
 struct Node {
@@ -325,7 +340,9 @@ struct Node {
     /// each line (text empty), after Layout. Text nodes have tag "#text".
     struct Fragment { std::string text; Rect rect; };
     std::vector<Fragment> fragments;
-    float flowBaseline = -1; ///< normal flow: the last line's baseline below the border-box top (inline-block alignment), -1 = none
+    float flowBaseline = -1;
+    Vec2 userSize{-1, -1};   ///< resize: the size the user dragged to (overrides width / height)
+    bool vertical = false;   ///< laid out in a sideways box (writing-mode): drawn turned 90 degrees about its centre
     /// <input> / <textarea>: the editable text (caret, selection, undo) - the value is edit->Text(). Shared so
     /// Node stays copyable; each field owns its own.
     std::shared_ptr<TextEdit> edit;
@@ -358,6 +375,22 @@ struct TextMeasure {
         return width ? width(text, fontSize) : 0.55f * fontSize * float(text.size());
     }
 };
+
+/// font-variant: small-caps: runs of `text`, lower-case ASCII letters upper-cased with small = true (drawn at
+/// kSmallCaps of the size), everything else as written.
+inline constexpr float kSmallCaps = 0.7f;
+template <typename F>
+void SmallCapsRuns(std::string_view text, F&& fn) {
+    std::string run;
+    bool small = false;
+    for (char c : text) {
+        const bool lower = c >= 'a' && c <= 'z';
+        if (!run.empty() && lower != small) { fn(std::string_view(run), small), run.clear(); }
+        small = lower;
+        run += lower ? char(c - 32) : c;
+    }
+    if (!run.empty()) { fn(std::string_view(run), small); }
+}
 
 class Document {
 public:
@@ -457,6 +490,13 @@ private:
     // ---- normal flow (standards mode; Document.cpp "normal flow")
     struct Strut { float pos = 0, neg = 0; void Add(float m) { if (m > 0) { pos = std::max(pos, m); } else { neg = std::min(neg, m); } } float Value() const { return pos + neg; } };
     bool m_standards = false;
+    mutable NodeId m_skipEffects = kNoNode; ///< drawing a copy of this node's subtree (blur / shadow / mask strips)
+    mutable std::uint8_t m_blend = 0;       ///< the mix-blend-mode being drawn
+    NodeId m_resizing = kNoNode;            ///< the element whose resize grip is being dragged
+    Vec2 m_resizeFrom{}, m_resizeSize{};
+    NodeId m_orthoBusy = kNoNode; ///< writing-mode: the orthogonal root being laid out in its sideways box
+    bool Orthogonal(NodeId id) const;
+    void SwapAxes(NodeId id);
     struct FloatBox { Rect rect; bool left; }; ///< a float's margin box in its block formatting context
     std::vector<FloatBox>* m_floats = nullptr; ///< the floats of the block formatting context being laid out
     std::pair<float, float> FloatBand(float top, float bottom, float x0, float x1) const; ///< the line space beside the floats
@@ -478,6 +518,9 @@ private:
     float InlineRunWidth(const std::vector<NodeId>& run, bool maxContent, const TextMeasure& measure);
     void Translate(NodeId id, Vec2 by);
     void DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, const Paint& paint, int depth, int zBase) const;
+    void DrawEffects(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, const Paint& paint, int depth, int zBase) const;
+    bool InsideClipShape(NodeId id, Vec2 p) const;
+    NodeId ResizeGripAt(Vec2 p) const;
     void DrawLines(IRenderer2D& r, Vec2 reference, const Font* font, const Node& n, std::int16_t layer, const Paint& paint) const;
     void DrawBox(IRenderer2D& r, Vec2 reference, const Node& n, std::int16_t layer, const Paint& paint) const;
     const Font* NodeFont(const Style& st) const { return m_fontResolver && (!st.fontFamily.empty() || st.fontWeight != 400 || st.italic) ? m_fontResolver(st.fontFamily, st.fontWeight, st.italic) : nullptr; }

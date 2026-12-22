@@ -76,6 +76,9 @@ public:
     /// Scrolling lists, panels, minimaps. A clip splits batches, so keep their number small per frame.
     virtual void PushClip(Rect rect, DrawSpace space = DrawSpace::Canvas) { (void)rect, (void)space; }
     virtual void PopClip() {}
+    /// Blending of the draws that follow (sprites, shapes, text; materials keep theirs): Alpha by default. UI
+    /// mix-blend-mode uses Additive / Multiply around an element's subtree. Renderers without it ignore the call.
+    virtual void SetBlendMode(BlendMode mode) { (void)mode; }
     /// Rectangle with round corners (`radius` in the units of `space`'s y axis, so corners stay circular on the
     /// canvas); `border` > 0 draws only an outline that wide (same units). Anti-aliased distance field.
     virtual void DrawRoundedRect(Vec2 center, Vec2 size, float radius, Color color, float border = 0.0f, std::int16_t layer = 0,

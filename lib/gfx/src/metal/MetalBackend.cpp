@@ -392,7 +392,7 @@ private:
                     // RGBA32F render targets are drawn in RGBA16F when blending (as on WebGPU: not every GPU blends 32-bit floats).
                     std::uint32_t targetFormat = FormatCode(s.desc.format);
                     if (targetFormat == 3 && node.blend != Blend::Opaque) { targetFormat = 2; }
-                    const int blend = node.blend == Blend::Opaque ? 0 : node.blend == Blend::Alpha ? 1 : 2;
+                    const int blend = node.blend == Blend::Opaque ? 0 : node.blend == Blend::Alpha ? 1 : node.blend == Blend::Multiply ? 3 : 2;
                     id pipeline = node.program ? ProgramPipeline(s, plan, node, targetFormat, blend, NativeInputMask(layout, s, s.inputs.size() - (node.hasBase ? 1 : 0))) : FixedRaster(targetFormat, blend);
                     if (node.mesh) { // own render pass with a depth attachment; one draw per mesh (record = instance id)
                         // Consecutive passes of one view (same target, same depth) share ONE render pass: no reload of
@@ -833,9 +833,9 @@ private:
         Send<void, NSUInteger>(attachment, "setPixelFormat:", pixelFormat);
         if (depth) { Send<void, NSUInteger>(desc, "setDepthAttachmentPixelFormat:", kDepth32Float); }
         if (blend != 0) {
-            const NSUInteger dst = blend == 1 ? kBlendOneMinusSrcAlpha : kBlendOne;
+            const NSUInteger dst = blend == 1 || blend == 3 ? kBlendOneMinusSrcAlpha : kBlendOne;
             Send<void, bool>(attachment, "setBlendingEnabled:", true);
-            Send<void, NSUInteger>(attachment, "setSourceRGBBlendFactor:", kBlendSrcAlpha);
+            Send<void, NSUInteger>(attachment, "setSourceRGBBlendFactor:", blend == 3 ? NSUInteger(6) /* MTLBlendFactorDestinationColor */ : NSUInteger(kBlendSrcAlpha));
             Send<void, NSUInteger>(attachment, "setDestinationRGBBlendFactor:", dst);
             Send<void, NSUInteger>(attachment, "setSourceAlphaBlendFactor:", kBlendSrcAlpha);
             Send<void, NSUInteger>(attachment, "setDestinationAlphaBlendFactor:", dst);

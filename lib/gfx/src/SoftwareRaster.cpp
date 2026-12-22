@@ -80,6 +80,7 @@ MACRO_FORCE_INLINE void SpanBody(const Prim& p, int y, int xa, int xb, const Buf
             float v;
             if constexpr (B == Blend::Opaque) { v = c[k]; }
             else if constexpr (B == Blend::Additive) { v = d[k] + c[k] * c[3]; }
+            else if constexpr (B == Blend::Multiply) { v = k < 3 ? c[k] * d[k] + d[k] * (1.0f - c[3]) : c[3] * c[3] + d[3] * (1.0f - c[3]); } // (premultiplied source rgb)
             else { v = c[k] * c[3] + d[k] * (1.0f - c[3]); }
             d[k] = RoundTo<F>(v);
         }
@@ -116,6 +117,7 @@ SpanFn PickBlend(Blend b, bool smooth, bool tex, bool linear) {
     switch (b) {
         case Blend::Opaque: return PickSmooth<F, Blend::Opaque>(smooth, tex, linear);
         case Blend::Additive: return PickSmooth<F, Blend::Additive>(smooth, tex, linear);
+        case Blend::Multiply: return PickSmooth<F, Blend::Multiply>(smooth, tex, linear);
         case Blend::Alpha: break;
     }
     return PickSmooth<F, Blend::Alpha>(smooth, tex, linear);

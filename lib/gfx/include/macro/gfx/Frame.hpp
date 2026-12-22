@@ -48,7 +48,7 @@ struct Vertex {
     float r, g, b, a;
 };
 
-enum class Blend : std::uint8_t { Opaque, Alpha, Additive };
+enum class Blend : std::uint8_t { Opaque, Alpha, Additive, Multiply }; ///< Multiply: rgb = src * dst + dst * (1 - src.a) with src rgb PREMULTIPLIED by its alpha (= CSS multiply over), alpha as Alpha
 
 /// Texture filtering for Raster. Like OpenGL's min/mag filters (and raylib's rlsw), the choice is made once per
 /// triangle from its UV derivatives: magnified (a texel covers more than a pixel) uses `mag`, minified uses `min`.

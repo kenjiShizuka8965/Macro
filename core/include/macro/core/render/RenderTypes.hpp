@@ -20,7 +20,7 @@ class IRenderDevice;
 enum class PixelFormat : std::uint8_t { RGBA8, R8, RGBA16F };
 enum class TextureFilter : std::uint8_t { Nearest, Linear };
 enum class TextureWrap : std::uint8_t { Clamp, Repeat };
-enum class BlendMode : std::uint8_t { Opaque, Alpha, Additive };
+enum class BlendMode : std::uint8_t { Opaque, Alpha, Additive, Multiply }; ///< Multiply: colours premultiplied by alpha (see gfx Blend::Multiply)
 
 struct TextureDesc {
     int width = 0;

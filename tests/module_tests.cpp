@@ -1225,6 +1225,93 @@ root { align-items: start; }
 
 /// Standards mode (<!DOCTYPE html>): normal flow - block margins collapse (siblings, parent / first child, empty
 /// blocks), text from several elements shares line boxes, inline-block boxes sit on the baseline.
+/// The effects that used to be reported unsupported: parsed, drawn (approximately) and hit-tested / laid out.
+static void TestCssEffects() {
+    using namespace macro::ui;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 0.6f; };
+    (void)TakeUnsupportedCss();
+    Document d;
+    const MarkupResult r = LoadHtml(d, R"(<!DOCTYPE html><style>
+root { font-size: 20px } body { margin: 0 } div { margin: 0 }
+#blur { width: 50px; height: 50px; background: red; filter: blur(2px) drop-shadow(2px 3px 4px rgba(0, 0, 0, 0.5)) }
+#back { width: 50px; height: 50px; backdrop-filter: blur(4px) }
+#blend { width: 50px; height: 50px; background: blue; mix-blend-mode: multiply }
+#circ { width: 100px; height: 100px; background: green; clip-path: circle(50%) }
+#poly { width: 100px; height: 100px; clip-path: polygon(0 0, 100% 0, 0 100%) }
+#mask { width: 100px; height: 100px; background: red; mask-image: linear-gradient(to bottom, black, transparent) }
+#res { width: 100px; height: 60px; overflow: auto; resize: both }
+#vert { writing-mode: vertical-rl; font-size: 20px; line-height: 24px }
+#caps { font-variant: small-caps }
+</style><body>
+<div id="blur"></div><div id="back"></div><div id="blend"></div><div id="circ"></div><div id="poly"></div>
+<div id="mask"></div><div id="res"></div><div id="vert">abcd</div><p id="caps">Hello</p><textarea id="ta"></textarea>
+</body>)");
+    CHECK(r.ok && d.StandardsMode());
+    const std::vector<std::string> unsupported = TakeUnsupportedCss();
+    for (const std::string& u : unsupported) { std::printf("  unsupported: %s\n", u.c_str()); }
+    CHECK(unsupported.empty());
+    d.Layout({1000, 1000});
+    auto node = [&](const char* id) -> const Node& { return d[d.FindById(id)]; };
+    CHECK(near(node("blur").style.filterBlur, 2) && node("blur").style.dropShadows.size() == 1 && near(node("blur").style.dropShadows[0].y, 3));
+    CHECK(node("back").style.hasBackdrop && near(node("back").style.backdropBlur, 4));
+    CHECK(node("blend").style.mixBlend == 2 && node("circ").style.clipShape == 1 && node("poly").style.clipShape == 3 && node("poly").style.clipPoints.size() == 3);
+    CHECK(node("mask").style.hasMask && node("res").style.resize == 1 && node("vert").style.writing == 1 && node("caps").style.smallCaps);
+    CHECK(node("ta").style.resize == 1); // (the standards user-agent sheet)
+    // writing-mode: the box is the sideways layout's size swapped: one 24 px line of 4 x 11 px
+    const Node& v = node("vert");
+    CHECK(v.vertical && near(v.box.max.x - v.box.min.x, 24) && near(v.box.max.y - v.box.min.y, 44));
+    // clip-path: the circle's corner is not part of it; the polygon keeps its top-left half
+    const Rect c = node("circ").box, pb = node("poly").box;
+    CHECK(d.HitTest({c.min.x + 50, c.min.y + 50}) == d.FindById("circ") && d.HitTest({c.min.x + 3, c.min.y + 3}) != d.FindById("circ"));
+    CHECK(d.HitTest({pb.min.x + 10, pb.min.y + 10}) == d.FindById("poly") && d.HitTest({pb.max.x - 10, pb.max.y - 10}) != d.FindById("poly"));
+    // resize: dragging the grip grows the box
+    const Rect rb = node("res").box;
+    d.PointerDown({rb.max.x - 3, rb.max.y - 3});
+    d.PointerDrag({rb.max.x + 47, rb.max.y + 17});
+    d.PointerUp({rb.max.x + 47, rb.max.y + 17});
+    d.Layout({1000, 1000});
+    CHECK(near(node("res").box.max.x - node("res").box.min.x, 150) && near(node("res").box.max.y - node("res").box.min.y, 80));
+    // drawing: blend modes switch and restore, the circle is a polygon, blur / shadow / mask draw several copies
+    struct Rec final : IRenderer2D {
+        int rects = 0, polygons = 0, clips = 0, lines = 0;
+        std::vector<BlendMode> blends;
+        Camera2D cam; CanvasScaler scaler;
+        void SetCamera(const Camera2D& cm) override { cam = cm; }
+        const Camera2D& GetCamera() const override { return cam; }
+        void SetReferenceResolution(ReferenceResolution) override {}
+        const CanvasScaler& Canvas() const override { return scaler; }
+        Vec2 ViewportPixels() const override { return {1000, 1000}; }
+        void SetClearColor(Color) override {}
+        void DrawSprite(const SpriteDraw&) override {}
+        void DrawRect(Vec2, Vec2, float, Color, std::int16_t, DrawSpace) override { ++rects; }
+        void DrawCircle(Vec2, float, Color, std::int16_t, int, DrawSpace) override {}
+        void DrawLine(Vec2, Vec2, float, Color, std::int16_t, DrawSpace) override { ++lines; }
+        void DrawPolygon(std::span<const Vec2>, Color, std::int16_t, DrawSpace) override { ++polygons; }
+        void DrawMesh(std::span<const Vertex2D>, std::span<const std::uint32_t>, TextureId, std::int16_t, DrawSpace) override {}
+        void DrawText(std::string_view, Vec2, float, Color, std::int16_t, DrawSpace) override {}
+        float MeasureText(std::string_view t, float h, DrawSpace) const override { return 0.5f * h * float(t.size()); }
+        void DrawText(const Font&, std::string_view t, Vec2 p, float h, Color col, std::int16_t l, DrawSpace sp) override { DrawText(t, p, h, col, l, sp); }
+        float MeasureText(const Font&, std::string_view t, float h, DrawSpace sp) const override { return MeasureText(t, h, sp); }
+        void PushClip(Rect, DrawSpace) override { ++clips; }
+        void PopClip() override {}
+        void SetBlendMode(BlendMode m) override { blends.push_back(m); }
+        void DrawRoundedRect(Vec2, Vec2, float, Color, float, std::int16_t, DrawSpace) override { ++rects; }
+        void DrawRing(Vec2, float, float, Color, std::int16_t, DrawSpace) override {}
+        void DrawMaterial(const MaterialDraw&) override {}
+        ShaderId CreateMaterial(std::string_view) override { return {}; }
+        ShaderId CreateMaterial(MaterialFn) override { return {}; }
+        void DestroyMaterial(ShaderId) override {}
+        TextureId CreateTexture(const TextureDesc&, const void*) override { return {}; }
+        void DestroyTexture(TextureId) override {}
+        TextureId WhiteTexture() const override { return {}; }
+        RenderStats Stats() const override { return {}; }
+    } rec;
+    d.Draw(rec, {1000, 1000});
+    CHECK(rec.blends.size() == 2 && rec.blends[0] == BlendMode::Multiply && rec.blends[1] == BlendMode::Alpha);
+    CHECK(rec.polygons >= 1 && rec.lines >= 2);      // the circle; the resize grips
+    CHECK(rec.rects >= 9 + 9 + 12 && rec.clips >= 12); // blur + shadow copies of #blur; mask strips of #mask (half of 24 visible)
+}
+
 static void TestCssNormalFlow() {
     using namespace macro::ui;
     auto near = [](float a, float b) { return std::fabs(a - b) < 0.6f; };
@@ -2897,6 +2984,7 @@ int main() {
     TestCssSyntax();
     TestCssCascade();
     TestCssNormalFlow();
+    TestCssEffects();
     TestCssSelectors();
     TestCssColorsRotate();
     TestCssPseudoEntities();

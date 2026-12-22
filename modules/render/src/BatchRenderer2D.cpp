@@ -89,7 +89,7 @@ void BatchRenderer2D::PushInstance(const Instance2D& instance, DrawSpace space, 
                                    ShaderId shader, TextureId texture1) {
     const TextureId tex = texture.IsValid() ? texture : m_white;
     m_items.push_back(Item{Key(space, layer, shader, tex), static_cast<std::uint32_t>(m_items.size()),
-                           static_cast<std::uint32_t>(m_instances.size()), false, BlendMode::Alpha, shader, tex, texture1, space,
+                           static_cast<std::uint32_t>(m_instances.size()), false, m_blend, shader, tex, texture1, space,
                            m_clipStack.empty() ? std::uint16_t(0) : m_clipStack.back()});
     m_instances.push_back(instance);
     CountSource();
@@ -197,7 +197,7 @@ void BatchRenderer2D::DrawPolygon(std::span<const Vec2> points, Color color, std
     const auto first = static_cast<std::uint32_t>(m_meshIndices.size());
     for (std::uint32_t i = 1; i + 1 < points.size(); ++i) { m_meshIndices.insert(m_meshIndices.end(), {base, base + i, base + i + 1}); }
     m_items.push_back(Item{Key(space, layer, {}, m_white), static_cast<std::uint32_t>(m_items.size()), static_cast<std::uint32_t>(m_meshes.size()),
-                           true, BlendMode::Alpha, {}, m_white, {}, space, m_clipStack.empty() ? std::uint16_t(0) : m_clipStack.back()});
+                           true, m_blend, {}, m_white, {}, space, m_clipStack.empty() ? std::uint16_t(0) : m_clipStack.back()});
     m_meshes.push_back({first, static_cast<std::uint32_t>(m_meshIndices.size()) - first});
 }
 
@@ -215,7 +215,7 @@ void BatchRenderer2D::DrawMesh(std::span<const Vertex2D> vertices, std::span<con
     for (const std::uint32_t i : indices) { m_meshIndices.push_back(base + i); }
     const TextureId tex = texture.IsValid() ? texture : m_white;
     m_items.push_back(Item{Key(space, layer, {}, tex), static_cast<std::uint32_t>(m_items.size()), static_cast<std::uint32_t>(m_meshes.size()),
-                           true, BlendMode::Alpha, {}, tex, {}, space, m_clipStack.empty() ? std::uint16_t(0) : m_clipStack.back()});
+                           true, m_blend, {}, tex, {}, space, m_clipStack.empty() ? std::uint16_t(0) : m_clipStack.back()});
     m_meshes.push_back({first, static_cast<std::uint32_t>(indices.size())});
     CountSource();
 }

@@ -1039,6 +1039,7 @@ VkPipeline VulkanBackend::GraphicsPipeline(VkShaderModule vs, VkShaderModule fs,
         attachment.blendEnable = VK_TRUE;
         attachment.srcColorBlendFactor = attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
         attachment.dstColorBlendFactor = attachment.dstAlphaBlendFactor = blend == Blend::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        if (blend == Blend::Multiply) { attachment.srcColorBlendFactor = VK_BLEND_FACTOR_DST_COLOR; } // (dst * src + dst * (1 - a), src premultiplied)
         attachment.colorBlendOp = attachment.alphaBlendOp = VK_BLEND_OP_ADD;
     }
     VkPipelineColorBlendStateCreateInfo blendState{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};

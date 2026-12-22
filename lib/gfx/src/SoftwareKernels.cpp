@@ -785,6 +785,7 @@ void BlendStore(const float* c, Blend blend, float* d) {
         float v;
         if (blend == Blend::Opaque) { v = c[k]; }
         else if (blend == Blend::Additive) { v = d[k] + c[k] * c[3]; }
+        else if (blend == Blend::Multiply) { v = k < 3 ? c[k] * d[k] + d[k] * (1.0f - c[3]) : c[3] * c[3] + d[3] * (1.0f - c[3]); } // (premultiplied source rgb)
         else { v = c[k] * c[3] + d[k] * (1.0f - c[3]); }
         d[k] = RoundTo<F>(v);
     }

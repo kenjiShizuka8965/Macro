@@ -612,6 +612,9 @@ void TestBackendsAgree() {
         {"raster rgba16f additive", [&](FrameBuilder& f, int) {
              f.Present(f.Raster("tris", Desc(64, 48, Format::RGBA16F), tris, {}, Blend::Additive, {0, 0, 0, 1}));
          }, 2e-3f, 0.03f},
+        {"raster rgba8 multiply", [&](FrameBuilder& f, int) {
+             f.Present(f.Raster("tris", Desc(64, 48, Format::RGBA8), tris, {}, Blend::Multiply, {0.9f, 0.8f, 0.7f, 1}));
+         }, 4.0f / 255.0f, 0.03f},
         {"kernel chain 2: rgba32f, pow/sin/dot3, uniforms per frame", [](FrameBuilder& f, int frame) {
              const ImageDesc d{37, 29, Format::RGBA32F};
              Image in = f.Upload("source", d, Pattern(37, 29));

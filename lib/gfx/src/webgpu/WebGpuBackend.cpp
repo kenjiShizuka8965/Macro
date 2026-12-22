@@ -166,7 +166,7 @@ public:
                     // rgba32float cannot blend without the float32-blendable feature: draw in rgba16float then.
                     std::uint32_t targetFormat = FormatCode(s.desc.format);
                     if (targetFormat == 3 && node.blend != Blend::Opaque && !m_float32Blend) { targetFormat = 2; }
-                    const int blend = node.blend == Blend::Opaque ? 0 : node.blend == Blend::Alpha ? 1 : 2;
+                    const int blend = node.blend == Blend::Opaque ? 0 : node.blend == Blend::Alpha ? 1 : node.blend == Blend::Multiply ? 3 : 2;
                     const int pipeline = node.program ? ProgramPipeline(s, plan, node, targetFormat, blend) : RasterPipeline(targetFormat, blend);
                     std::uint32_t load = 0, loadRoot = 0;
                     if (node.mesh) { // own render pass with a depth attachment; one draw per mesh (record = instance index)

@@ -38,6 +38,7 @@ public:
     void DrawRect(Vec2 center, Vec2 size, float rotation, Color color, std::int16_t layer, DrawSpace space) override;
     void DrawCircle(Vec2 center, float radius, Color color, std::int16_t layer, int segments, DrawSpace space) override;
     void PushClip(Rect rect, DrawSpace space) override;
+    void SetBlendMode(BlendMode mode) override { m_blend = mode; }
     void PopClip() override;
     void DrawRoundedRect(Vec2 center, Vec2 size, float radius, Color color, float border, std::int16_t layer, DrawSpace space) override;
     void DrawRing(Vec2 center, float radius, float width, Color color, std::int16_t layer, DrawSpace space) override;
@@ -92,6 +93,7 @@ private:
     void PushInstance(const Instance2D& instance, DrawSpace space, std::int16_t layer, TextureId texture,
                       ShaderId shader = {}, TextureId texture1 = {});
     static std::uint64_t Key(DrawSpace space, std::int16_t layer, ShaderId shader, TextureId texture);
+    BlendMode m_blend = BlendMode::Alpha; ///< SetBlendMode: for the draws that follow
     std::vector<std::array<int, 4>> m_clips{{0, 0, 0, 0}}; ///< this frame's clip rectangles (framebuffer pixels); 0 = none
     std::vector<std::uint16_t> m_clipStack;
 

@@ -74,6 +74,7 @@ std::array<float, 4> GrowRadii(std::array<float, 4> r, float by) { for (float& x
 struct Document::Paint {
     std::array<float, 20> m{1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0};
     bool filter = false;
+    bool premultiply = false; ///< (mix-blend-mode: multiply: the renderer's Multiply blend takes premultiplied colours)
     float opacity = 1;
     Color operator()(Color c) const {
         if (filter) {
@@ -83,6 +84,7 @@ struct Document::Paint {
             c = {o[0], o[1], o[2], o[3]};
         }
         c.a *= opacity;
+        if (premultiply) { c.r *= c.a, c.g *= c.a, c.b *= c.a; }
         return c;
     }
 };
@@ -302,11 +304,148 @@ void Document::Draw(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Fo
     DrawNode(r, reference, layer, font, 0, Paint{}, 0, 0);
 }
 
-void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, const Paint& parentPaint, int depth, int zBase) const {
+namespace {
+/// The alpha of a gradient (mask-image) at t (0..1 along it).
+float GradientAlpha(const BackgroundLayer& g, float t) {
+    if (g.stops.empty()) { return 1.0f; }
+    if (t <= g.stops.front().second) { return g.stops.front().first.a; }
+    for (std::size_t i = 1; i < g.stops.size(); ++i) {
+        if (t <= g.stops[i].second) {
+            const float span = std::max(1e-6f, g.stops[i].second - g.stops[i - 1].second);
+            const float f = (t - g.stops[i - 1].second) / span;
+            return g.stops[i - 1].first.a + (g.stops[i].first.a - g.stops[i - 1].first.a) * f;
+        }
+    }
+    return g.stops.back().first.a;
+}
+/// clip-path circle / ellipse / polygon as points in px (circles: 48).
+std::vector<Vec2> ClipPolygon(const Style& st, Rect box, const CssEnv& env) {
+    const float w = box.max.x - box.min.x, h = box.max.y - box.min.y;
+    std::vector<Vec2> pts;
+    if (st.clipShape == 3) {
+        for (const auto& [x, y] : st.clipPoints) { pts.push_back({box.min.x + x.Resolve(w, 0, env), box.min.y + y.Resolve(h, 0, env)}); }
+        return pts;
+    }
+    const float cx = st.clipCx.Resolve(w, w * 0.5f, env), cy = st.clipCy.Resolve(h, h * 0.5f, env);
+    const float closeX = std::min(cx, w - cx), closeY = std::min(cy, h - cy), farX = std::max(cx, w - cx), farY = std::max(cy, h - cy);
+    auto radius = [&](const Length& l, float base, float close, float far) {
+        if (l.IsAuto()) { return close; }
+        if (l.unit == Length::Unit::Percent && l.value < 0) { return far; } // (farthest-side)
+        return l.Resolve(base, close, env);
+    };
+    float rx, ry;
+    if (st.clipShape == 1) { rx = ry = radius(st.clipRx, std::sqrt((w * w + h * h) * 0.5f), std::min(closeX, closeY), std::max(farX, farY)); }
+    else { rx = radius(st.clipRx, w, closeX, farX), ry = radius(st.clipRy, h, closeY, farY); }
+    for (int k = 0; k < 48; ++k) {
+        const float a = float(k) / 48.0f * 6.2831853f;
+        pts.push_back({box.min.x + cx + std::cos(a) * rx, box.min.y + cy + std::sin(a) * ry});
+    }
+    return pts;
+}
+} // namespace
+
+bool Document::InsideClipShape(NodeId id, Vec2 p) const {
+    const Node& n = m_nodes[id];
+    if (n.style.clipShape == 0) { return true; }
+    const std::vector<Vec2> pts = ClipPolygon(n.style, n.box, CssEnv{n.style.fontSize, m_rootFontSize, m_viewport});
+    bool in = false; // (even-odd crossing test)
+    for (std::size_t i = 0, j = pts.size() - 1; i < pts.size(); j = i++) {
+        if ((pts[i].y > p.y) != (pts[j].y > p.y) && p.x < (pts[j].x - pts[i].x) * (p.y - pts[i].y) / (pts[j].y - pts[i].y) + pts[i].x) { in = !in; }
+    }
+    return in;
+}
+
+/// filter: blur / drop-shadow and mask-image: the subtree drawn several times (DrawNode with this node's effects off):
+/// blur = 9 offset copies averaged (copy k at 1 / (k + 1) of the opacity: a running average), drop-shadow = the
+/// copies in the shadow colour first, mask = the subtree in strips across the gradient, each at the mask's alpha there.
+/// The 2D renderer has no offscreen layers: these are approximations that cost a few draws, not real filters.
+void Document::DrawEffects(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, const Paint& parentPaint, int depth, int zBase) const {
     const Node& n = m_nodes[id];
     const Style& st = n.style;
-    if (st.display == Display::None) { return; }
+    const NodeId saved = m_skipEffects;
+    m_skipEffects = id;
+    auto copy = [&](Vec2 d, const Paint& p) {
+        const Vec2 o = m_xfOffset;
+        m_xfOffset = {o.x + m_xfXx.x * d.x + m_xfYy.x * d.y, o.y + m_xfXx.y * d.x + m_xfYy.y * d.y};
+        DrawNode(r, reference, layer, font, id, p, depth, zBase);
+        m_xfOffset = o;
+    };
+    auto taps = [](float b) {
+        std::vector<Vec2> t{{0, 0}};
+        if (b > 0.5f) {
+            const float a = b * 0.5f, d = b * 0.35f;
+            for (Vec2 v : {Vec2{a, 0}, Vec2{-a, 0}, Vec2{0, a}, Vec2{0, -a}, Vec2{d, d}, Vec2{-d, d}, Vec2{d, -d}, Vec2{-d, -d}}) { t.push_back(v); }
+        }
+        return t;
+    };
+    for (auto it = st.dropShadows.rbegin(); it != st.dropShadows.rend(); ++it) {
+        Paint sp = parentPaint;
+        sp.filter = true;
+        sp.m = {0, 0, 0, 0, it->color.r, 0, 0, 0, 0, it->color.g, 0, 0, 0, 0, it->color.b, 0, 0, 0, it->color.a, 0};
+        const auto t = taps(it->blur);
+        for (std::size_t k = 0; k < t.size(); ++k) {
+            Paint p = sp;
+            p.opacity *= 1.0f / float(k + 1);
+            copy({it->x + t[k].x, it->y + t[k].y}, p);
+        }
+    }
+    if (st.hasMask) { // strips along the gradient's axis (the nearest of the four: clips are axis-aligned)
+        const ToCanvas c{reference, m_xfXx, m_xfYy, m_xfOffset};
+        float a = std::fmod(st.mask.angle, 360.0f);
+        if (a < 0) { a += 360; }
+        const int axis = int(std::lround(a / 90.0f)) % 4; // 0 to top, 1 to right, 2 to bottom, 3 to left
+        constexpr int kStrips = 24;
+        for (int k = 0; k < kStrips; ++k) {
+            const float t0 = float(k) / kStrips, t1 = float(k + 1) / kStrips;
+            const float alpha = st.mask.kind == BackgroundLayer::Kind::Linear ? GradientAlpha(st.mask, (t0 + t1) * 0.5f) : GradientAlpha(st.mask, 0.0f);
+            if (alpha < 0.01f) { continue; }
+            Rect strip = n.box;
+            const float w = n.box.max.x - n.box.min.x, h = n.box.max.y - n.box.min.y;
+            if (axis == 2) { strip.min.y = n.box.min.y + h * t0, strip.max.y = n.box.min.y + h * t1; }
+            else if (axis == 0) { strip.max.y = n.box.max.y - h * t0, strip.min.y = n.box.max.y - h * t1; }
+            else if (axis == 1) { strip.min.x = n.box.min.x + w * t0, strip.max.x = n.box.min.x + w * t1; }
+            else { strip.max.x = n.box.max.x - w * t0, strip.min.x = n.box.max.x - w * t1; }
+            r.PushClip(c.Clip(strip), DrawSpace::Canvas);
+            Paint p = parentPaint;
+            p.opacity *= alpha;
+            copy({0, 0}, p);
+            r.PopClip();
+        }
+    } else {
+        const auto t = taps(st.filterBlur);
+        for (std::size_t k = 0; k < t.size(); ++k) {
+            Paint p = parentPaint;
+            p.opacity *= 1.0f / float(k + 1);
+            copy(t[k], p);
+        }
+    }
+    m_skipEffects = saved;
+}
+
+void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font, NodeId id, const Paint& parentPaint, int depth, int zBase) const {
+    const Node& n0 = m_nodes[id];
+    if (n0.style.display == Display::None) { return; }
+    if (id != m_skipEffects && (n0.style.filterBlur > 0.5f || !n0.style.dropShadows.empty() || n0.style.hasMask)) {
+        DrawEffects(r, reference, layer, font, id, parentPaint, depth, zBase);
+        return;
+    }
+    // writing-mode: the node was laid out in a sideways box with the same centre: drawn turned 90 degrees
+    Node sideways;
+    if (n0.vertical) {
+        sideways = n0;
+        const Vec2 ctr{(n0.box.min.x + n0.box.max.x) * 0.5f, (n0.box.min.y + n0.box.max.y) * 0.5f};
+        const Vec2 half{(n0.box.max.y - n0.box.min.y) * 0.5f, (n0.box.max.x - n0.box.min.x) * 0.5f};
+        sideways.box = {{ctr.x - half.x, ctr.y - half.y}, {ctr.x + half.x, ctr.y + half.y}};
+    }
+    const Node& n = n0.vertical ? sideways : n0;
+    const Style& st = n.style;
+    const std::uint8_t savedBlend = m_blend;
+    if (st.mixBlend != m_blend && (st.mixBlend != 0 || m_blend != 0)) { // mix-blend-mode for this subtree
+        m_blend = st.mixBlend;
+        r.SetBlendMode(m_blend == 1 ? BlendMode::Additive : m_blend == 2 ? BlendMode::Multiply : BlendMode::Alpha);
+    }
     Paint paint = parentPaint;
+    paint.premultiply = m_blend == 2;
     paint.opacity *= st.opacity;
     if (st.hasFilter) { // this filter first, then the ancestors': combined = parent * own
         std::array<float, 20> o{};
@@ -321,11 +460,12 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
     }
     // transform: px -> px about the origin; composes with the ancestors' affine (screen = Lp * (L * local + d) + Tp)
     const Vec2 savedXx = m_xfXx, savedYy = m_xfYy, savedOffset = m_xfOffset;
-    if (st.translate.x != 0 || st.translate.y != 0 || st.scale.x != 1 || st.scale.y != 1 || st.rotate != 0) {
+    const float rotateDeg = st.rotate + (n0.vertical ? 90.0f : 0.0f);
+    if (st.translate.x != 0 || st.translate.y != 0 || st.scale.x != 1 || st.scale.y != 1 || rotateDeg != 0) {
         const CssEnv env{st.fontSize, m_rootFontSize, reference};
         const Vec2 o{n.box.min.x + st.originX.Resolve(n.box.max.x - n.box.min.x, 0, env), n.box.min.y + st.originY.Resolve(n.box.max.y - n.box.min.y, 0, env)};
         // local affine: rotate * scale with the translation folded in: local' = L * p + d, d = o + t - L * o
-        const float rad = st.rotate / 57.29578f, cosr = std::cos(rad), sinr = std::sin(rad);
+        const float rad = rotateDeg / 57.29578f, cosr = std::cos(rad), sinr = std::sin(rad);
         const Vec2 lx{st.scale.x * cosr, st.scale.x * sinr}, ly{-st.scale.y * sinr, st.scale.y * cosr};
         const Vec2 d{st.translate.x + o.x - (lx.x * o.x + ly.x * o.y), st.translate.y + o.y - (lx.y * o.x + ly.y * o.y)};
         const Vec2 newXx{savedXx.x * lx.x + savedYy.x * lx.y, savedXx.y * lx.x + savedYy.y * lx.y};
@@ -339,6 +479,13 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
     // its parent's background.
     const auto boxLayer = std::int16_t(std::clamp(layer + 2 * depth + zBase, -32000, 32000)), textLayer = std::int16_t(boxLayer + 1);
     if (st.hasClip) { r.PushClip(c.Clip({n.box.min + Vec2{st.clipInset.left, st.clipInset.top}, n.box.max - Vec2{st.clipInset.right, st.clipInset.bottom}}), DrawSpace::Canvas); }
+    std::vector<Vec2> shape; // clip-path circle / ellipse / polygon: the background filled in the shape, the rest clipped to its bounds
+    if (st.clipShape != 0) {
+        shape = ClipPolygon(st, n.box, CssEnv{st.fontSize, m_rootFontSize, reference});
+        Rect bounds{{1e9f, 1e9f}, {-1e9f, -1e9f}};
+        for (Vec2 p : shape) { bounds.min.x = std::min(bounds.min.x, p.x), bounds.min.y = std::min(bounds.min.y, p.y), bounds.max.x = std::max(bounds.max.x, p.x), bounds.max.y = std::max(bounds.max.y, p.y); }
+        r.PushClip(c.Clip(bounds), DrawSpace::Canvas);
+    }
     if (!st.visible) { // visibility: hidden - only the children that are visible again
         for (NodeId child : n.children) { DrawNode(r, reference, layer, font, child, paint, depth + 1, zBase); }
     } else {
@@ -357,7 +504,16 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
                 piece.style = st, piece.box = f.rect;
                 DrawBox(r, reference, piece, boxLayer, paint);
             }
+        } else if (!shape.empty() && st.backgrounds.empty() && st.boxShadows.empty()) {
+            std::vector<Vec2> canvas;
+            for (Vec2 p : shape) { canvas.push_back(c.Point(p)); }
+            if (st.background.a > 0) { r.DrawPolygon(canvas, paint(st.background), boxLayer, DrawSpace::Canvas); }
         } else {
+            if (st.hasBackdrop && st.backdropBlur > 0) { // backdrop-filter: a frosted veil (the backdrop itself is not sampled)
+                Node veil;
+                veil.style.background = Color{1, 1, 1, 0.14f}, veil.style.radius = st.radius, veil.box = n.box;
+                DrawBox(r, reference, veil, std::int16_t(boxLayer), paint);
+            }
             DrawBox(r, reference, n, boxLayer, paint);
         }
         if (n.image.IsValid()) { // the content box (inside border and padding)
@@ -405,6 +561,11 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
         }
         for (NodeId child : n.children) { DrawNode(r, reference, layer, font, child, paint, depth + 1, zBase); }
         if (clip) { r.PopClip(); }
+        if (st.resize != 0 && (st.overflow != Overflow::Visible || n.edit)) { // resize grip: two short diagonals in the corner
+            const Vec2 corner{n.box.max.x - st.border.right - 2, n.box.max.y - st.border.bottom - 2};
+            const Color gc = paint(Color{st.color.r, st.color.g, st.color.b, 0.5f});
+            for (float d : {6.0f, 11.0f}) { r.DrawLine(c.Point({corner.x - d, corner.y}), c.Point({corner.x, corner.y - d}), c.Y(1.5f), gc, std::int16_t(textLayer + 2), DrawSpace::Canvas); }
+        }
         if (st.overflow == Overflow::Scroll && n.scrollMax > 0) { // thin scroll bar on the right edge
             const float trackTop = n.box.min.y + st.border.top + 4, trackBottom = n.box.max.y - st.border.bottom - 4;
             const float track = std::max(trackBottom - trackTop, 1.0f), visible = n.box.max.y - n.box.min.y;
@@ -414,8 +575,10 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
             Fill(r, c, {{x1 - 6, y0}, {x1, y0 + thumb}}, paint(Color{1, 1, 1, 0.35f}), std::int16_t(textLayer + 2));
         }
     }
+    if (!shape.empty()) { r.PopClip(); }
     if (st.hasClip) { r.PopClip(); }
     m_xfXx = savedXx, m_xfYy = savedYy, m_xfOffset = savedOffset;
+    if (m_blend != savedBlend) { m_blend = savedBlend, r.SetBlendMode(m_blend == 1 ? BlendMode::Additive : m_blend == 2 ? BlendMode::Multiply : BlendMode::Alpha); }
 }
 
 void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont, const Node& n, std::int16_t layer, const Paint& paint) const {
@@ -429,7 +592,13 @@ void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont
     const float lineHeight = LineHeight(st);
     const float h = c.Y(st.fontSize); // the renderer's text height is in canvas units of y
     const Color color = paint(st.color);
-    const auto measure = [&](std::string_view s) { return (font ? r.MeasureText(*font, s, h) : r.MeasureText(s, h)) * reference.x / std::hypot(c.xx.x, c.xx.y); };
+    const auto measureOne = [&](std::string_view s, float height) { return (font ? r.MeasureText(*font, s, height) : r.MeasureText(s, height)) * reference.x / std::hypot(c.xx.x, c.xx.y); };
+    const auto measure = [&](std::string_view s) {
+        if (!st.smallCaps) { return measureOne(s, h); }
+        float w = 0;
+        SmallCapsRuns(s, [&](std::string_view run, bool small) { w += measureOne(run, small ? h * kSmallCaps : h); });
+        return w;
+    };
     const auto put = [&](std::string_view s, float x, float y) {
         // text-shadow: copies behind (blur: a few spread copies at lower alpha - no real blur pass)
         for (auto it = st.textShadows.rbegin(); it != st.textShadows.rend(); ++it) {
@@ -443,6 +612,16 @@ void Document::DrawLines(IRenderer2D& r, Vec2 reference, const Font* defaultFont
             }
         }
         for (int pass = 0; pass < (fauxBold ? 2 : 1); ++pass) {
+            if (st.smallCaps) { // capitals for the lower-case letters, smaller, on the same baseline
+                float pen = x + float(pass) * bold;
+                SmallCapsRuns(s, [&](std::string_view run, bool small) {
+                    const float scale = small ? kSmallCaps : 1.0f, hh = h * scale;
+                    const Vec2 at = c.Point({pen, y + st.fontSize * (1.0f - scale) * 0.8f});
+                    if (font) { r.DrawText(*font, run, at, hh, color, layer); } else { r.DrawText(run, at, hh, color, layer); }
+                    pen += (font ? r.MeasureText(*font, run, hh) : r.MeasureText(run, hh)) * reference.x / std::hypot(c.xx.x, c.xx.y);
+                });
+                continue;
+            }
             const Vec2 at = c.Point({x + float(pass) * bold, y});
             if (font) { r.DrawText(*font, s, at, h, color, layer); } else { r.DrawText(s, at, h, color, layer); }
         }
