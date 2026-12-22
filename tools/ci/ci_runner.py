@@ -718,28 +718,43 @@ def p2p_job(args, home, repo, logs):
         if time.time() > deadline:
             lines.append(f"p2p: dialling budget ({P2P_BUDGET} s) used up; {machine} not dialled")
             continue
-        addrs_all = [a.strip("[]") for a in peer.get("addresses", [])] # (older entries carried IPv6 in brackets)
-        families = {"IPv6": [a for a in addrs_all if ":" in a], "IPv4": [a for a in addrs_all if ":" not in a]}
-        results = []
-        for family, addrs in families.items():
-            if not addrs:
-                continue
-            targets = ",".join((f"[{a}]" if ":" in a else a) + f":{peer['port']}#{peer['identity']}" for a in addrs)
-            out_json = logs / f"p2p-{machine}-{family}.json"
-            code, out, _, _ = run([str(app), "--connect", targets, "--bulk", "8", "--seconds", "25", "--json", str(out_json), "--key", str(home / "p2p.key")],
-                                  cwd=repo, timeout=60)
-            (logs / f"p2p-{machine}-{family}.log").write_text(out, encoding="utf-8")
-            try: # a family works when any of its addresses connected and confirmed the transfer (others may be VPN / container ones)
-                probes = json.loads(out_json.read_text()).get("probes", [])
-            except (OSError, ValueError):
-                probes = []
-            code = 0 if any(p.get("bulk_ok") for p in probes) else 1
-            for l in out.splitlines():
-                if l.startswith("net_probe: ") and "identity" not in l:
-                    metrics = l.split(": ", 2)[-1] if l.count(": ") >= 2 else l
-                    metrics = re.sub(r"\[[0-9a-fA-F:.]+\](:\d+)?|\b\d{1,3}(\.\d{1,3}){3}(:\d+)?", "<addr>", metrics)
-                    lines.append(f"p2p {args.machine} -> {machine} {family}: {metrics}") # (the address part dropped: results are public)
-            results.append(code == 0)
+        for attempt in range(2): # (a second try after 10 s with a re-read entry: the peer may have just restarted its listener)
+            if attempt:
+                time.sleep(10)
+                git(wt, "fetch", "-q", "origin", RESULTS_BRANCH, check=False, timeout=120)
+                sealed, opened = logs / "p2p-peer.sealed", logs / "p2p-peer.json"
+                sealed.write_text(git(wt, "show", f"origin/{RESULTS_BRANCH}:p2p/{machine}.sealed", check=False) or "", encoding="utf-8")
+                if run([str(app), "--open", str(shared), str(sealed), str(opened)], cwd=repo, timeout=30)[0] == 0:
+                    try:
+                        peer = json.loads(opened.read_text())
+                    except (OSError, ValueError):
+                        pass
+                    opened.unlink(missing_ok=True)
+                lines.append(f"p2p {args.machine} -> {machine}: retrying")
+            addrs_all = [a.strip("[]") for a in peer.get("addresses", [])] # (older entries carried IPv6 in brackets)
+            families = {"IPv6": [a for a in addrs_all if ":" in a], "IPv4": [a for a in addrs_all if ":" not in a]}
+            results = []
+            for family, addrs in families.items():
+                if not addrs:
+                    continue
+                targets = ",".join((f"[{a}]" if ":" in a else a) + f":{peer['port']}#{peer['identity']}" for a in addrs)
+                out_json = logs / f"p2p-{machine}-{family}.json"
+                code, out, _, _ = run([str(app), "--connect", targets, "--bulk", "8", "--seconds", "25", "--json", str(out_json), "--key", str(home / "p2p.key")],
+                                      cwd=repo, timeout=60)
+                (logs / f"p2p-{machine}-{family}.log").write_text(out, encoding="utf-8")
+                try: # a family works when any of its addresses connected and confirmed the transfer (others may be VPN / container ones)
+                    probes = json.loads(out_json.read_text()).get("probes", [])
+                except (OSError, ValueError):
+                    probes = []
+                code = 0 if any(p.get("bulk_ok") for p in probes) else 1
+                for l in out.splitlines():
+                    if l.startswith("net_probe: ") and "identity" not in l:
+                        metrics = l.split(": ", 2)[-1] if l.count(": ") >= 2 else l
+                        metrics = re.sub(r"\[[0-9a-fA-F:.]+\](:\d+)?|\b\d{1,3}(\.\d{1,3}){3}(:\d+)?", "<addr>", metrics)
+                        lines.append(f"p2p {args.machine} -> {machine} {family}: {metrics}") # (the address part dropped: results are public)
+                results.append(code == 0)
+            if any(results):
+                break
         tried[machine] = any(results)
         if not tried[machine]:
             failures.append(f"p2p {args.machine} -> {machine}: no address family connected with a confirmed transfer")

@@ -951,3 +951,6 @@
 - Low-end runner: profiles.json "low" (thinkpad: build, test, validate, net, p2p, usage, tas, stress, ops) with
   build_jobs 4 (-j4 on every zig build for 8 GB RAM); README Fedora KDE setup (RPM Fusion ffmpeg for H.264/AAC).
 - net_sim default workload "avatar" (report D tiers); "state" kept.
+- 18:40: after the fixes CI p2p works on IPv6 and IPv4 between all pairs except one transitional race (xtx-linux
+  dialled macmini's pre-fixed-port entry as macmini replaced it): IPv6 370-526 Mbit/s, rtt 1.0-4.7 ms. Added one
+  retry per peer after 10 s with a re-read entry. Viewer artifact refreshed with avatar-workload samples.

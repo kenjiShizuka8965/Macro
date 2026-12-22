@@ -987,3 +987,5 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] ThinkPad runner: add to netsim machines once it reports (an unlisted shard is never run; a listed offline
       machine leaves its shard unrun).
 - [ ] Check CI p2p after the fixes; if a Mac never answers inbound, allow net_probe in the macOS firewall.
+- [ ] CI p2p oddity: m5-air -> xtx-linux IPv4 showed 45.5% ping loss with the 8 MB transfer fine (pings share the
+      process with a second, dead candidate? or xtx busy building) - look at the next runs.
