@@ -1,0 +1,162 @@
+{
+ "commit": "d4bde9c73598f0af7db79ff2c64276b6bb90af6c089abb9ef18b673aadfc3539",
+ "commitNumber": 348,
+ "finished": "2026-12-22T18:34:31+00:00",
+ "full": false,
+ "host": {
+  "cpu": "Apple M1",
+  "cpu_flags": [
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "neon"
+  ],
+  "cpus": 8,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M1"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.13.5",
+  "ram_gb": 8.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "browsers": {
+   "group": "correctness",
+   "lastPassed": "9c373f88e545b00add71d7ed385c179cec15ae59d213cc2ec37395c0d3ac5398",
+   "skipped": "nothing it depends on changed since 9c373f88e545"
+  },
+  "build": {
+   "exit": 0,
+   "failures": [],
+   "group": "build",
+   "metrics": [],
+   "seconds": 0.9,
+   "tail": [],
+   "timed_out": false
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": "2a4b3cb70eb7a82a4e857171f1e5d5d280afc18c03b95b26491256ac435bdba5",
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "group": "coverage",
+   "lastPassed": "2a4b3cb70eb7a82a4e857171f1e5d5d280afc18c03b95b26491256ac435bdba5",
+   "skipped": "nothing it depends on changed since 2a4b3cb70eb7"
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "9c373f88e545b00add71d7ed385c179cec15ae59d213cc2ec37395c0d3ac5398",
+   "skipped": "nothing it depends on changed since 9c373f88e545"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "cb39a524968ef61a206484005cd2d39b613bc3d7db1bb42f77652baf310dc85c",
+   "skipped": "nothing it depends on changed since cb39a524968e"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "2a4b3cb70eb7a82a4e857171f1e5d5d280afc18c03b95b26491256ac435bdba5",
+   "skipped": "nothing it depends on changed since 2a4b3cb70eb7"
+  },
+  "p2p": {
+   "exit": 0,
+   "failures": [],
+   "group": "correctness",
+   "metrics": [
+    "p2p: macmini listens as mcr:62020f9907b845668e122d74539abc28 (7 IPv6, 1 IPv4 candidates)",
+    "p2p macmini -> m5-air IPv6: connected, handshake 51.9 ms, rtt p50 4.92 / p95 10.62 ms, ping loss 0.5%, 8 MB ok at 76.0 Mbit/s",
+    "p2p macmini -> m5-air IPv6: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s: no answer from <addr>",
+    "p2p macmini -> m5-air IPv6: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s: no answer from <addr>",
+    "p2p macmini -> m5-air IPv6: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s: no answer from <addr>",
+    "p2p macmini -> m5-air IPv4: connected, handshake 14.0 ms, rtt p50 4.92 / p95 10.34 ms, ping loss 0.5%, 8 MB ok at 75.7 Mbit/s",
+    "p2p macmini -> xtx-linux IPv6: connected, handshake 3.4 ms, rtt p50 1.02 / p95 1.71 ms, ping loss 0.5%, 8 MB ok at 507.6 Mbit/s",
+    "p2p macmini -> xtx-linux IPv6: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s: no answer from <addr>",
+    "p2p macmini -> xtx-linux IPv4: connected, handshake 3.4 ms, rtt p50 1.04 / p95 1.81 ms, ping loss 0.5%, 8 MB ok at 509.0 Mbit/s",
+    "p2p macmini -> xtx-linux IPv4: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s: no answer from <addr>"
+   ],
+   "seconds": 44.2,
+   "tail": [],
+   "thread": true,
+   "timed_out": false
+  },
+  "raster": {
+   "group": "perf",
+   "lastPassed": "2a4b3cb70eb7a82a4e857171f1e5d5d280afc18c03b95b26491256ac435bdba5",
+   "skipped": "nothing it depends on changed since 2a4b3cb70eb7"
+  },
+  "render-validate": {
+   "group": "perf",
+   "lastPassed": "2a4b3cb70eb7a82a4e857171f1e5d5d280afc18c03b95b26491256ac435bdba5",
+   "skipped": "nothing it depends on changed since 2a4b3cb70eb7"
+  },
+  "stress": {
+   "group": "perf",
+   "lastPassed": "9c373f88e545b00add71d7ed385c179cec15ae59d213cc2ec37395c0d3ac5398",
+   "skipped": "nothing it depends on changed since 9c373f88e545"
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "cb39a524968ef61a206484005cd2d39b613bc3d7db1bb42f77652baf310dc85c",
+   "skipped": "nothing it depends on changed since cb39a524968e"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "9c373f88e545b00add71d7ed385c179cec15ae59d213cc2ec37395c0d3ac5398",
+   "skipped": "nothing it depends on changed since 9c373f88e545"
+  },
+  "usage": {
+   "group": "usage",
+   "lastPassed": "cb39a524968ef61a206484005cd2d39b613bc3d7db1bb42f77652baf310dc85c",
+   "skipped": "nothing it depends on changed since cb39a524968e"
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "9c373f88e545b00add71d7ed385c179cec15ae59d213cc2ec37395c0d3ac5398",
+   "skipped": "nothing it depends on changed since 9c373f88e545"
+  }
+ },
+ "machine": "macmini",
+ "ok": true,
+ "schema": 1,
+ "sizes": {
+  "bin/audio_lab": 4828696,
+  "bin/gfx_crt_demo": 1349040,
+  "bin/gfx_raster_bench": 1134048,
+  "bin/gltf_info": 848968,
+  "bin/input_lab": 5387880,
+  "bin/lab3d": 7373816,
+  "bin/libstars.dylib": 494288,
+  "bin/macro_host": 5802712,
+  "bin/media_info": 1903752,
+  "bin/model_viewer": 6892592,
+  "bin/net_probe": 748664,
+  "bin/net_sim": 864008,
+  "bin/net_test": 1097576,
+  "bin/op_bench": 1478968,
+  "bin/stress": 6800328,
+  "bin/ui_demo": 6859848,
+  "bin/vr_lab": 6876008,
+  "lib/libmacro_audio.a": 286296,
+  "lib/libmacro_core.a": 2770032,
+  "lib/libmacro_gfx.a": 2493448,
+  "lib/libmacro_input.a": 152288,
+  "lib/libmacro_media.a": 221248,
+  "lib/libmacro_models.a": 122080,
+  "lib/libmacro_net.a": 513088,
+  "lib/libmacro_physics.a": 97096,
+  "lib/libmacro_physics3d.a": 94432,
+  "lib/libmacro_platform.a": 177960,
+  "lib/libmacro_render.a": 722520,
+  "lib/libmacro_runtime.a": 368872,
+  "lib/libmacro_sim.dylib": 1471536,
+  "lib/libmacro_spatial_audio.a": 34808,
+  "lib/libmacro_ui.a": 1205624,
+  "lib/libmacro_vr.a": 109072
+ },
+ "started": "2026-12-22T18:33:45+00:00",
+ "subject": "CI p2p: one retry per peer after 10 s with a re-read entry (a peer restarting its listener mid-dial)"
+}
