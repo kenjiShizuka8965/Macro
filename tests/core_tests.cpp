@@ -10,6 +10,7 @@
 #include "macro/core/simd/VecMath.hpp"
 #include "macro/core/simd/Fft.hpp"
 #include "macro/core/simd/Gemm.hpp"
+#include "macro/core/Gguf.hpp"
 #include "macro/core/simd/Convert.hpp"
 #include "macro/core/audio/Hrtf.hpp"
 #include "macro/core/audio/Acoustics.hpp"
@@ -2076,6 +2077,38 @@ static void TestConvert() { // every f16 code both ways, floats (ties, overflow,
     std::printf("convert (%s): all f16 codes, %zu floats to f16 / bf16, int8 dots: %d wrong\n", ConvertKernelNames(), probe.size(), bad);
 }
 
+static void TestGguf() { // write a small model file, read it back; truncations and garbage fail cleanly
+    std::vector<std::uint8_t> q8(34 * 4), f16(2 * 64);
+    for (std::size_t i = 0; i < q8.size(); ++i) { q8[i] = std::uint8_t(i * 7); }
+    for (std::size_t i = 0; i < f16.size(); ++i) { f16[i] = std::uint8_t(i); }
+    const GgufWriteTensor tensors[] = {{"blk.0.attn_q.weight", {32, 4}, GgmlType::Q8_0, q8}, {"output_norm.weight", {64}, GgmlType::F16, f16}};
+    const std::vector<std::pair<std::string, GgufValue>> meta = {
+        {"general.architecture", std::string("llama")}, {"llama.context_length", std::uint64_t(4096)},
+        {"tokenizer.ggml.tokens", GgufArray{std::string("<s>"), std::string("</s>"), std::string("hi")}}, {"general.flag", true},
+        {"llama.rope.freq_base", 10000.0}};
+    for (std::uint32_t alignment : {32u, 64u}) {
+        const std::vector<std::uint8_t> file = WriteGguf(meta, tensors, alignment);
+        GgufFile f;
+        std::string err;
+        CHECK(ParseGguf(file, f, &err));
+        CHECK(f.version == 3 && f.alignment == alignment && f.String("general.architecture") == "llama" && f.Unsigned("llama.context_length") == 4096);
+        const GgufValue* toks = f.Value("tokenizer.ggml.tokens");
+        CHECK(toks && std::holds_alternative<GgufArray>(*toks) && std::get<GgufArray>(*toks).size() == 3);
+        const GgufTensor* t = f.Find("blk.0.attn_q.weight");
+        CHECK(t && t->type == GgmlType::Q8_0 && t->Elements() == 128 && t->data.size() == q8.size() && std::memcmp(t->data.data(), q8.data(), q8.size()) == 0);
+        const GgufTensor* n = f.Find("output_norm.weight");
+        CHECK(n && n->data.size() == f16.size() && std::memcmp(n->data.data(), f16.data(), f16.size()) == 0 &&
+              (reinterpret_cast<std::uintptr_t>(n->data.data()) - reinterpret_cast<std::uintptr_t>(file.data())) % alignment == 0);
+        int failedCleanly = 0;
+        for (std::size_t cut = 0; cut < file.size(); cut += 7) { // every truncation fails without reading past the end
+            GgufFile g;
+            failedCleanly += ParseGguf(std::span<const std::uint8_t>(file.data(), cut), g, &err) ? 0 : 1;
+        }
+        CHECK(failedCleanly == int((file.size() + 6) / 7));
+    }
+    std::printf("gguf: v3 write + read, metadata arrays, q8_0 / f16 tensors, alignment 32 / 64, truncations rejected\n");
+}
+
 static void TestSgemm() { // the CPU SGEMM kernel this machine picked, against a double-precision reference (odd sizes: edges)
     std::uint32_t seed = 5;
     auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(int(seed >> 24) - 128) / 64.0f; };
@@ -2103,6 +2136,7 @@ static void TestSgemm() { // the CPU SGEMM kernel this machine picked, against a
 int main() {
     TestSgemm();
     TestConvert();
+    TestGguf();
     TestGazeTracker();
     TestGazeTest();
     TestAimStabilizer();

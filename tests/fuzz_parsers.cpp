@@ -22,6 +22,7 @@
 #include "macro/net/Rollback.hpp"
 #include "macro/net/Session.hpp"
 #include "Ktx2.hpp"
+#include "macro/core/Gguf.hpp"
 #include "Mp4Demux.hpp"
 #include "Tiff.hpp"
 #include "../tests/data/tiff_samples.inc"
@@ -122,6 +123,19 @@ int main(int argc, char** argv) {
         return b;
     };
     long binary = 0;
+    { // GGUF: mutations of a small model file (core/Gguf.cpp must reject, never read past the end)
+        std::vector<std::uint8_t> q8(34 * 2, 5);
+        const GgufWriteTensor t[] = {{"w", {32, 2}, GgmlType::Q8_0, q8}};
+        const std::vector<std::uint8_t> model = WriteGguf({{"general.architecture", std::string("llama")}, {"a", GgufArray{std::uint64_t(1), std::uint64_t(2)}}}, t);
+        const Bytes gguf(reinterpret_cast<const std::byte*>(model.data()), reinterpret_cast<const std::byte*>(model.data()) + model.size());
+        for (int round = 0; round < binaryRounds / 4; ++round) {
+            const Bytes b = mutate(gguf);
+            GgufFile f;
+            std::string err;
+            (void)ParseGguf(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(b.data()), b.size()), f, &err);
+            ++binary;
+        }
+    }
     for (int round = 0; round < binaryRounds; ++round) {
         const std::size_t which = rng() % std::size(files);
         const Bytes b = mutate(files[which]);
