@@ -816,3 +816,11 @@
 - 64438dd software backend FMA fusion (Op::Fma, software-only: a per-pixel Mul with one Add reader in the same loop): alu 20.5 -> 24.4 GFLOPS, matmul +13%.
 - 5a07c4d core/simd/Convert: F32ToF16/F16ToF32 (F16C, NEON FCVTN), F32ToBF16, DotI8 (AVX2/AVX-512 auto-vectorised, NEON SDOT with target("dotprod")); TestConvert exact on scalar/avx2/avx512 paths; op_bench cpu.f32tof16 (24 GB/s), f16tof32, dot.i8 (bandwidth bound).
 - 290f348 SPIR-V PackHalf2 = RNE bit maths (HalfRne), valid SPIR-V.
+
+## 2026-12-22 ~00:37
+- d60a265 FrameBuilder::HostCompute: CPU backends run native steps; software lib::MatMul -> core Sgemm (7 -> 137 GFLOPS), PrefixScan threaded two-pass (13 -> 0.9 ms / 1M words). MACRO_GFX_NO_HOST_COMPUTE = A/B.
+- b2b99a1 MSL: unroll_count(4) pragma on fixed loops >= 8 iterations without barriers (M1 alu.fma was 31% of peak). Unverified on CI yet.
+- ad4a7b6 core/Gguf: GGUF v2/v3 reader + writer (metadata incl. arrays, tensor table, every ggml block size incl. IQ*/TQ*/MXFP4/NVFP4), bounds-checked; core test (round trip, alignment 32/64, every truncation rejected) + fuzz.
+- CI at b58a2e5: macmini `test` failed (undefined _cblas_sgemm: core_tests didn't link Accelerate) -> Accelerate now linked on macro_core itself. macmini render-validate: ui scene gl AND gfx miss the PNG (no WARN lines at all) -> Engine error now says how many frames ran since the request, RenderModule logs "Capture: frame recorded..." and waits warn every 30 frames.
+- XTX: tiled fp32 matmul 7.9 -> 14.2 TFLOPS (23% peak). lib.matmul.f16 (cooperative matrix) only 9.8 TFLOPS: one 16x16 C tile per group, first subgroup only, C round trip via shared per chunk. Step 1: K chunks 16 -> 64. Real fix (TODO): a whole-tile GEMM op (64x64 C per group, each subgroup 2x2 coop tiles, K loop inside the emitter, f16 inputs in memory).
+- Local container note: under xvfb every app runs ~1 frame/s with idle CPU (environment), so render-validate can't be reproduced here.
