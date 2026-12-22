@@ -850,3 +850,9 @@
 - mu64 (MatMulTile fast paths): XTX 28.3 TFLOPS (46% of fp32 peak; tiled64 23.9) on the first try; operand caching across tiles changed nothing on XTX. M5: 1808 -> (cross-tile frag cache) 646 -> (per-tile frags) 1927 (> tiled64 1840). M1: 387-396 (tiled64 844) -> arrays of simdgroup matrices replaced by separate variables (pending). KC=32 on non-Apple (pending).
 - ~03:20 KC=32 on XTX: 17.8 TFLOPS (worse; occupancy) -> back to 16. M1 still 409 with unrolled simdgroup vars. Default for half inputs now MatMulMatrix64 on matrix-unit GPUs except Apple M1/M2 (tiled64 there).
 - XTX headroom (f16 peak ~123 TF, at 28): next = 128x128 tiles in 256-thread groups, stage halves directly (no f32 shared hop), double buffering; M1 simdgroup path needs one branch per simdgroup per chunk, or stays on tiled64.
+
+## 2026-12-22 ~03:58
+- User: matrix on the back burner, back to the TODO (HTML/CSS); put every chat-only item into TODO.md -> done (Back burner section: voice, P2P, Steam, mods, controllers, CPU/SIMD, dtypes, parity, heap).
+- CSS step 1: modules/ui CssSyntax (css-syntax-3 tokenizer + parser, Serialize to canonical text); AddStyleSheet / style attributes / @keyframes go through it; declarations pre-parsed per rule; !important ranked (normal, inline, important, inline important). TestCssSyntax.
+- Steps 2+3: property table (135 entries: inherited flag + copy fn) drives inheritance and inherit/initial/unset/revert/revert-layer (CssEnv gained parent / ua); TagDefaults -> kUserAgentCss (UA origin, UA !important last); @layer with order statements, nesting, anonymous layers. TestCssCascade. Same 11 unsupported properties on the coverage pages as before.
+- CI earlier: XTX mu64 28.3 TF etc. (see above); Firefox + ui screenshot green.

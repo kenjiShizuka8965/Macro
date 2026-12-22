@@ -1,9 +1,9 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
 ## NOW (user 22 Dec 03:26): matrix on the back burner; HTML/CSS correctness next
 Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
-- [ ] 1. css-syntax-3 tokenizer + parser (component values, error recovery) replacing the string splitting in Document.cpp
-- [ ] 2. property table (inherited?, initial, parser) -> initial / inherit / unset / revert, specified -> computed -> used
-- [ ] 3. cascade origins + @layer; a user-agent stylesheet instead of TagDefaults()
+- [x] 1. css-syntax-3 tokenizer + parser (CssSyntax.hpp; sheets, style attributes, @keyframes; !important ranked) (22 Dec 03:45)
+- [x] 2. property table (inherited?, copy) -> inheritance + inherit / initial / unset / revert (22 Dec 03:55). Left: value parsing still text (component values later)
+- [x] 3. cascade origins (UA sheet replaces TagDefaults) + @layer (22 Dec 03:58)
 - [ ] 4. normal flow: block formatting context (margin collapsing, later floats / clear), inline formatting context with
         a line builder (shared line boxes across elements, baselines, vertical-align, white-space, text-align),
         real display outer/inner types (block, inline, inline-block, flow-root, flex, grid, list-item, contents, none)
