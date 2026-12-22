@@ -34,6 +34,16 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
         content, font-feature-settings / -variant-numeric / -stretch, scroll-snap, shape-outside, text-emphasis, bidi
         (unicode-bidi / mixed-direction text), anchor positioning, list-style-image url. Layout caching (unchanged frames
         still lay out: ~5 ms at 7000 nodes).
+- [x] (22 Dec 14:05) media + timeline for the Ren'Py-like frontend: EmbedRegistry in EngineContext (core/UiEmbeds.hpp);
+        <video> (media module), <audio> (audio module, bus=music|sfx|ui|voice), <model>/<splat> (models module, orbit
+        camera, glTF animation = media time), <canvas view="x"> / embed="tag" for game views; begin/end/dur/fill with
+        syncbase (x.begin / x.end / x.click +- offsets); Document::Command("play|pause|stop|seek|volume|mute|loop|begin|
+        end|restart"), TakeTimelineEvents (UiScreens collects them per screen); :playing/:paused/:ended.
+        Verified: unit test (fake player), ui_demo + xvfb GL screenshots (model, splat, H.264 video frames).
+  - [ ] NEXT: wire the dialogue runtime's commands to Document::Command + "wait <id>" on timeline events (needs the
+        script-language decision, still OPEN); transitions on end (fill + fade out); video decode off the main thread +
+        zero-copy; A/V clock lock; check MP4 AAC through OpenAudio (soundtrack silent otherwise); CI page job for
+        tests/ui/media.html; gfx (Vulkan) path for <model> views untested, splats unsupported on gfx.
 - [x] the coverage properties (22 Dec 04:55): filter blur / drop-shadow (offset copies), backdrop-filter (veil),
         clip-path circle / ellipse / polygon (+ hit test), mask-image gradients (strips), mix-blend-mode (Blend::Multiply on
         every backend, premultiplied source), resize (grip + drag), writing-mode (sideways layout, drawn turned), small-caps

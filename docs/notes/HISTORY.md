@@ -882,3 +882,7 @@
 - At-rules + shorthands (0a57210), text features (601bc83), counters / object-fit (9f415b3), background-clip etc,
   multi-column (07532d8), @container (d781366), @import / <link> (f34a1d2). 47 reftests + unit tests; fuzz clean.
 - CI: Macs green through 601bc83 / bg-clip; xtx-linux silent since 04:26 (last result 96a613f, only the old gallery parity).
+
+## 2026-12-22 14:10
+- Media + timeline (33a5d9c, 03dc167): embed registry, video / audio / model / splat players, SMIL-style timing and
+  commands for the scene frontend. GL screenshots under xvfb show the model, a splat ball and testsrc video frames.
