@@ -1017,3 +1017,9 @@
 - tools/dev/codehealth.py + CI job `health` (xtx-linux, any non-docs change): code lines per area (ours 84k in 441
   files; vendor 357k separately), largest files, >2000-line files, markers, build warnings, lint.py (fails on
   problems), growth vs the previous result.
+- 23:50: Opus 1.5.2 vendored (vendor/opus: 136 portable float C files, 38.6k lines; -Dopus=false leaves it out;
+  licence installed). IMediaCodecs voice interface (VoiceCodecDesc, IVoiceEncoder/IVoiceDecoder, CreateVoice*), Opus
+  layer in the media module. core/audio/Voice.hpp: VoiceSender (frames, VAD with 300 ms hang-over) + VoiceReceiver
+  (jitter buffers, FEC from the next packet, concealment, fade-out, bounded decoder pool that never takes a decoder
+  from someone talking). Test: 4 talkers over 10% loss: 579 decoded, 62 FEC-recovered, 30 concealed; 128 decoders
+  decoding 1 s = 117 ms (11.7% of a core), 21.7 kbit/s per speaker.

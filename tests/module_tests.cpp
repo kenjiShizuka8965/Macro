@@ -7,6 +7,7 @@
 #include "macro/net/Rendezvous.hpp"
 #include "macro/net/LanDiscovery.hpp"
 #include "macro/net/ClockSync.hpp"
+#include "macro/core/audio/Voice.hpp"
 #include "macro/net/Replication.hpp"
 #include "macro/net/Session.hpp"
 #include "macro/net/NetModule.hpp"
@@ -3805,6 +3806,97 @@ void TestClockSync() {
     CHECK(client.Synced() && worst < 3.0 && !backwards && std::fabs(client.DriftPpm() - 60) < 25 && client.InputLeadMs() < 40);
 }
 
+/// Voice: Opus through IMediaCodecs; four speakers with syllable-like speech over a lossy, jittery link into one
+/// receiver (jitter buffers, FEC recovery, concealment, voice-activity gating), the decoder pool lending / reusing
+/// decoders when there are more talkers than decoders, and the cost of 128 decoders at once.
+void TestVoice() {
+#if !defined(__wasi__)
+    auto codecs = macro::CreateDefaultMediaCodecs();
+    const auto names = codecs->VoiceCodecs();
+    if (std::find(names.begin(), names.end(), "opus") == names.end()) { std::printf("voice: no opus in this build (skipped)\n"); return; }
+    macro::VoiceCodecDesc desc; // 48 kHz mono, 20 ms, 24 kbit/s, FEC for 5% loss
+    desc.dtx = false;
+    std::uint64_t rng = 3;
+    auto uni = [&]() { rng = rng * 6364136223846793005ull + 1442695040888963407ull; return double(rng >> 11) * (1.0 / 9007199254740992.0); };
+    // speech-like: a 120-220 Hz voice with harmonics, in 250 ms syllables separated by 150 ms gaps
+    auto speech = [](int speaker, int i) {
+        const double t = i / 48000.0, f0 = 120 + 25 * speaker + 20 * std::sin(t * 3);
+        const double env = std::fmod(t + speaker * 0.07, 0.4) < 0.25 ? 1.0 : 0.0;
+        double v = 0;
+        for (int h = 1; h <= 8; ++h) { v += std::sin(2 * 3.14159265 * f0 * h * t) / h; }
+        return float(0.2 * env * v);
+    };
+    struct Wire { double at; std::uint32_t speaker; macro::VoicePacket p; };
+    auto run = [&](int decoders, int speakers, const char* label) {
+        macro::VoiceReceiver rx(*codecs, desc, decoders, 500);
+        std::vector<std::unique_ptr<macro::VoiceSender>> tx;
+        for (int k = 0; k < speakers; ++k) { tx.push_back(std::make_unique<macro::VoiceSender>(*codecs, desc)); }
+        std::vector<Wire> wire;
+        std::vector<double> inEnergy(std::size_t(speakers), 0), outEnergy(std::size_t(speakers), 0);
+        std::uint64_t sent = 0, lost = 0;
+        std::vector<float> buf(960), out(48000);
+        for (int ms = 0; ms < 4000; ms += 20) { // 4 s of talk, mic delivered every 20 ms
+            const double now = ms;
+            for (int k = 0; k < speakers; ++k) {
+                for (int i = 0; i < 960; ++i) { buf[std::size_t(i)] = ms < 3000 ? speech(k, ms * 48 + i) : 0.0f, inEnergy[std::size_t(k)] += double(buf[std::size_t(i)]) * buf[std::size_t(i)]; }
+                tx[std::size_t(k)]->Push(buf);
+                while (auto p = tx[std::size_t(k)]->Next()) {
+                    ++sent;
+                    if (uni() < 0.10) { ++lost; continue; }
+                    wire.push_back({now + 30 + (-8.0 * std::log(std::max(1e-9, uni()))), std::uint32_t(k), std::move(*p)});
+                }
+            }
+            for (int sub = 0; sub < 20; ++sub) { // the receiver runs every millisecond
+                const double t = now + sub;
+                for (std::size_t i = 0; i < wire.size();) {
+                    if (wire[i].at <= t) { rx.OnPacket(wire[i].speaker, wire[i].p.seq, wire[i].p.timestamp, wire[i].p.bytes, t); wire.erase(wire.begin() + std::ptrdiff_t(i)); }
+                    else { ++i; }
+                }
+                rx.Update(t);
+                for (std::uint32_t sp : rx.Speakers()) {
+                    const std::size_t n = rx.Read(sp, out);
+                    for (std::size_t i = 0; i < n; ++i) { outEnergy[sp] += double(out[i]) * out[i]; }
+                }
+            }
+        }
+        const auto& st = rx.GetStats();
+        double ratio = 0;
+        for (int k = 0; k < speakers; ++k) { ratio += outEnergy[std::size_t(k)] / std::max(1e-9, inEnergy[std::size_t(k)]) / speakers; }
+        std::printf("voice %s: %d speakers, %llu packets sent (%llu lost on the wire), decoded %llu, FEC-recovered %llu, concealed %llu, late %llu; decoders %d (reused %llu times, %llu packets unheard); energy out/in %.2f\n",
+                    label, speakers, (unsigned long long)sent, (unsigned long long)lost, (unsigned long long)st.decoded, (unsigned long long)st.recovered,
+                    (unsigned long long)st.concealed, (unsigned long long)st.late, st.decodersTotal, (unsigned long long)st.stolen, (unsigned long long)st.unheard, ratio);
+        return std::make_tuple(sent, st, ratio);
+    };
+    const auto [sent, st, ratio] = run(128, 4, "4 talkers");
+    CHECK(sent > 400 && sent < 4 * 200 && st.decoded > sent * 8 / 10 && st.recovered > 0 && ratio > 0.5 && ratio < 1.5); // (after the speech: silence not sent)
+    const auto [sent2, st2, ratio2] = run(2, 4, "4 talkers, 2 decoders");
+    CHECK(st2.decodersTotal == 2 && st2.unheard > 0 && ratio2 > 0.25 && st2.stolen < 20); // (two heard well, two not heard: no thrashing)
+    (void)sent2;
+    // cost: 128 decoders, one second of audio each (50 frames of 20 ms)
+    auto enc = codecs->CreateVoiceEncoder("opus", desc);
+    std::vector<std::vector<std::byte>> packets;
+    std::vector<float> frame(960);
+    std::vector<std::byte> pk(1500);
+    const auto e0 = std::chrono::steady_clock::now();
+    for (int f = 0; f < 50; ++f) {
+        for (int i = 0; i < 960; ++i) { frame[std::size_t(i)] = speech(0, f * 960 + i); }
+        const int n = enc->Encode(frame.data(), pk);
+        packets.emplace_back(pk.begin(), pk.begin() + std::max(0, n));
+    }
+    const double encMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - e0).count();
+    std::vector<std::unique_ptr<macro::IVoiceDecoder>> decs;
+    for (int k = 0; k < 128; ++k) { decs.push_back(codecs->CreateVoiceDecoder("opus", desc)); }
+    std::vector<float> pcm(960 * 6);
+    const auto d0 = std::chrono::steady_clock::now();
+    for (int f = 0; f < 50; ++f) { for (auto& d : decs) { d->Decode(packets[std::size_t(f)], pcm.data(), 960 * 6); } }
+    const double decMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - d0).count();
+    std::size_t bytes = 0;
+    for (const auto& p : packets) { bytes += p.size(); }
+    std::printf("voice cost: encoding 1 s of speech %.2f ms (one core); decoding 1 s for 128 speakers at once %.1f ms = %.1f%% of one core; %.1f kbit/s per speaker\n",
+                encMs, decMs, decMs / 10, double(bytes) * 8 / 1000);
+#endif
+}
+
 /// NetSession client-server over the loopback network: join (Hello / Welcome / roster), inputs up (only your own
 /// player's), snapshots down into the client's mirror world.
 void TestNetSession() {
@@ -3928,6 +4020,7 @@ int main() {
     }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lan") { TestLanDiscovery(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); return g_failures == 0 ? 0 : 1; }
@@ -3946,6 +4039,7 @@ int main() {
     TestRendezvous();
     TestLanDiscovery();
     TestClockSync();
+    TestVoice();
     TestNetModule();
     TestRollbackSession();
     TestSpz();

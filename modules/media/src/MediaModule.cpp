@@ -328,6 +328,20 @@ public:
         return {};
     }
 
+    std::vector<std::string> VoiceCodecs() const override {
+        std::vector<std::string> all;
+        for (const auto& l : m_layers) { for (const std::string& x : l->VoiceCodecs()) { if (std::find(all.begin(), all.end(), x) == all.end()) { all.push_back(x); } } }
+        return all;
+    }
+    std::unique_ptr<IVoiceEncoder> CreateVoiceEncoder(std::string_view codec, const VoiceCodecDesc& desc) const override {
+        for (const auto& l : m_layers) { if (auto e = l->CreateVoiceEncoder(codec, desc)) { return e; } }
+        return nullptr;
+    }
+    std::unique_ptr<IVoiceDecoder> CreateVoiceDecoder(std::string_view codec, const VoiceCodecDesc& desc) const override {
+        for (const auto& l : m_layers) { if (auto d = l->CreateVoiceDecoder(codec, desc)) { return d; } }
+        return nullptr;
+    }
+
     std::vector<std::string> AudioFormats() const override {
         std::vector<std::string> all;
         for (const auto& l : m_layers) {
@@ -395,6 +409,9 @@ std::unique_ptr<IMediaCodecs> CreateDefaultMediaCodecs() {
     if (auto libraries = CreateLibraryCodecs()) { layers.push_back(std::move(libraries)); }
     layers.push_back(std::make_unique<StbMediaCodecs>());
     layers.push_back(std::make_unique<MiniaudioCodecs>());
+#if defined(MACRO_HAS_OPUS)
+    layers.push_back(CreateOpusCodecs());
+#endif
     return std::make_unique<LayeredMediaCodecs>(std::move(layers));
 }
 

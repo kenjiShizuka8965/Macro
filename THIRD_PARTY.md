@@ -77,3 +77,7 @@ time; none are shipped.
     multi-byte text are walked.
 - Basis Universal (`vendor/basisu/transcoder/basisu_transcoder_internal.h`): includes `<cfloat>`, with an `FLT_MIN`
   fallback for libc++ builds without transitive includes.
+
+## Opus 1.5.2 (vendor/opus)
+
+Voice codec (media module, build option `-Dopus`, default on). BSD-3-Clause, Copyright Xiph.Org Foundation, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla, Amazon. Full text: vendor/opus/COPYING. Portable float C sources only (no SIMD, no DNN).

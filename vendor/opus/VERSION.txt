@@ -1,0 +1,1 @@
+Opus 1.5.2 (https://github.com/xiph/opus, tag v1.5.2): float build, portable C only (no arch-specific SIMD, no DNN/DRED/OSCE). BSD-3-Clause (COPYING).

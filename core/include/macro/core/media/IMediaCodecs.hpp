@@ -70,6 +70,40 @@ public:
     virtual std::string Error() const { return {}; }
 };
 
+/// Real-time voice (and low-latency music) codecs work on packets, not files: voice chat, radios, streamed music.
+/// Each stream needs its own encoder / decoder - they keep state between packets (prediction, loss concealment) -
+/// so a game keeps one decoder per active remote speaker (core/audio/VoicePool.hpp manages a bounded set).
+struct VoiceCodecDesc {
+    int sampleRate = 48000;    ///< 8000, 12000, 16000, 24000 or 48000 (Opus)
+    int channels = 1;
+    int frameMs = 20;          ///< 10, 20, 40 or 60 (Opus also 2.5 / 5): smaller = less latency, more overhead
+    int bitrate = 24000;       ///< bits per second (Opus voice: 12k-32k is typical)
+    bool music = false;        ///< tuned for music rather than speech
+    bool dtx = false;          ///< silence: tiny packets (or none) while nobody talks
+    int expectedLossPercent = 5; ///< adds in-band recovery data for the previous frame (FEC) when > 0
+};
+
+class IVoiceEncoder {
+public:
+    virtual ~IVoiceEncoder() = default;
+    /// One frame (desc.sampleRate * frameMs / 1000 samples per channel, interleaved) -> a packet; returns its size
+    /// (0: nothing worth sending, e.g. silence with dtx; < 0: error).
+    virtual int Encode(const float* pcm, std::span<std::byte> out) = 0;
+    virtual void SetBitrate(int bitsPerSecond) = 0;
+    virtual void SetExpectedLoss(int percent) = 0;
+    virtual int FrameSamples() const = 0;
+};
+
+class IVoiceDecoder {
+public:
+    virtual ~IVoiceDecoder() = default;
+    /// A packet -> samples per channel written to `pcm` (interleaved; room for `maxFrames`). An empty packet means
+    /// it was lost: the decoder conceals the gap. With `fromNext`, `packet` is the packet *after* the lost one and the
+    /// lost frame is rebuilt from its recovery data (FEC) when the encoder put some in.
+    virtual int Decode(std::span<const std::byte> packet, float* pcm, int maxFrames, bool fromNext = false) = 0;
+    virtual void Reset() = 0; ///< forget the stream (a decoder reused for another speaker)
+};
+
 class IMediaCodecs {
 public:
     virtual ~IMediaCodecs() = default;
@@ -103,6 +137,10 @@ public:
         if (error) { *error = "this media backend cannot stream audio"; }
         return nullptr;
     }
+    /// Voice / real-time codecs available ("opus"). Default: none.
+    virtual std::vector<std::string> VoiceCodecs() const { return {}; }
+    virtual std::unique_ptr<IVoiceEncoder> CreateVoiceEncoder(std::string_view codec, const VoiceCodecDesc& desc) const { (void)codec, (void)desc; return nullptr; }
+    virtual std::unique_ptr<IVoiceDecoder> CreateVoiceDecoder(std::string_view codec, const VoiceCodecDesc& desc) const { (void)codec, (void)desc; return nullptr; }
     /// The first video track of a file (MP4 / MOV; WebM later). The stream keeps `file` alive. Default: unsupported.
     virtual std::unique_ptr<IVideoStream> OpenVideo(std::shared_ptr<const ByteBuffer> file, std::string* error = nullptr) const {
         (void)file;
