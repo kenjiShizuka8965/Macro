@@ -355,6 +355,7 @@ pub fn build(b: *std.Build) void {
         fs_tests.root_module.linkLibrary(core);
         b.getInstallStep().dependOn(&b.addInstallArtifact(fs_tests, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
         b.installFile("tools/web/fs_web_tests.html", "web/fs_web_tests.html");
+        b.installFile("apps/web/macro_web.js", "web/macro_web.js"); // (the fs page uses its storage mirror: a 404 failed every browser run)
         return; // the Web host (apps/web) is linked by the game's build together with the game code
     }
 

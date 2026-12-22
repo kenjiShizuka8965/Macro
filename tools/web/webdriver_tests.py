@@ -12,6 +12,11 @@ Browsers and the driver each needs on PATH (each found one runs; missing ones ar
 Pages: gfx_web_tests.html (WebGPU backend vs software: SKIPPED where the browser has no WebGPU), fs_web_tests.html
 (save:// storage through IndexedDB) and the same with ?noidb=1 (the localStorage fallback).
 Exit code 0 when every page that ran PASSED or was SKIPPED in every browser found.
+
+Console relay: the test server adds /__relay.js to the head of every HTML page it serves. It forwards console output,
+uncaught errors, rejected promises and resources that fail to load (a 404 script) to the server (POST /__log), so a
+page that fails before writing its own log still says why - and nothing depends on the driver's own log support
+(geckodriver has none).
 """
 import argparse, functools, http.server, json, os, platform, shutil, socket, socketserver, subprocess, sys, tempfile, threading, time, urllib.request
 
@@ -77,6 +82,71 @@ def browsers(headed):
     return out
 
 
+RELAY_JS = r"""(() => {
+  const page = location.pathname; // (one key across the fs page's self-reloads)
+  const send = (kind, text) => { try { navigator.sendBeacon('/__log', JSON.stringify({page, kind, text: String(text).slice(0, 2000)})); } catch (e) {} };
+  for (const k of ['log', 'info', 'warn', 'error']) {
+    const orig = console[k].bind(console);
+    console[k] = (...a) => { send(k, a.map(x => { try { return typeof x === 'string' ? x : x instanceof Error ? x.stack || x.message : JSON.stringify(x); } catch (e) { return String(x); } }).join(' ')); orig(...a); };
+  }
+  addEventListener('error', e => {
+    const t = e.target;
+    if (t && t !== window && (t.src || t.href)) send('load-error', `failed to load ${t.tagName.toLowerCase()} ${t.src || t.href}`);
+    else send('uncaught', `${e.message} (${e.filename}:${e.lineno})${e.error && e.error.stack ? '\n' + e.error.stack : ''}`);
+  }, true);
+  addEventListener('unhandledrejection', e => send('rejection', e.reason && e.reason.stack ? e.reason.stack : e.reason));
+  let last = '';
+  setInterval(() => { if (document.title !== last) { last = document.title; send('title', last); } }, 250);
+})();"""
+
+
+class RelayHandler(http.server.SimpleHTTPRequestHandler):
+    """Static files + the console relay (lines kept per page in `relay`)."""
+    relay = {}
+    lock = threading.Lock()
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".wasm": "application/wasm", ".js": "text/javascript"}
+
+    def log_message(self, fmt, *a):
+        text = fmt % a
+        if " 404" in text or "File not found" in text:  # missing files say why a page broke; the rest is noise
+            print(f"server: {text}", flush=True)
+
+    def do_POST(self):
+        if self.path != "/__log":
+            self.send_error(404); return
+        try:
+            msg = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            with RelayHandler.lock:
+                RelayHandler.relay.setdefault(msg.get("page", "?"), []).append(f"[{msg.get('kind')}] {msg.get('text')}")
+        except Exception:
+            pass
+        self.send_response(204); self.end_headers()
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/__relay.js":
+            body = RELAY_JS.encode()
+            self.send_response(200); self.send_header("Content-Type", "text/javascript"); self.send_header("Content-Length", str(len(body))); self.end_headers()
+            self.wfile.write(body); return
+        if path.endswith(".html"):
+            file = os.path.join(self.directory, path.lstrip("/"))
+            if os.path.isfile(file):
+                with open(file, "rb") as f:
+                    html = f.read()
+                tag = b'<script src="/__relay.js"></script>'
+                i = html.lower().find(b"<head>")
+                html = html[:i + 6] + tag + html[i + 6:] if i >= 0 else tag + html
+                self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(html)))
+                self.send_header("Cache-Control", "no-store"); self.end_headers()
+                self.wfile.write(html); return
+        super().do_GET()
+
+    @staticmethod
+    def take(page):
+        with RelayHandler.lock:
+            return RelayHandler.relay.pop(page, [])
+
+
 class Driver:
     """The smallest W3C WebDriver client: a session, navigate, execute a script."""
 
@@ -117,6 +187,7 @@ class Driver:
 
 
 def run_page(driver, base, page, timeout):
+    RelayHandler.take("/" + page.split("?")[0])
     driver.go(f"{base}/{page}")
     end, title = time.time() + timeout, ""
     while time.time() < end:
@@ -131,6 +202,10 @@ def run_page(driver, base, page, timeout):
         log = driver.js("const l = document.getElementById('log'); return l ? l.textContent : ''") or ""
     except Exception:
         log = ""
+    time.sleep(0.3)  # (the last beacons)
+    relayed = RelayHandler.take("/" + page.split("?")[0])
+    if relayed:
+        log = log.rstrip() + ("\n" if log.strip() else "") + "-- console (relayed) --\n" + "\n".join(relayed)
     return (title if title in ("PASSED", "FAILED", "SKIPPED") else "TIMEOUT"), log
 
 
@@ -142,9 +217,7 @@ def main():
     ap.add_argument("--json", default=None, help="write the results here")
     ap.add_argument("--headed", action="store_true", help="real windows and the real GPU (default: headless; Chrome on SwiftShader)")
     args = ap.parse_args()
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=args.folder)
-    handler.log_message = lambda *a: None
-    handler.extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".wasm": "application/wasm", ".js": "text/javascript"}
+    handler = functools.partial(RelayHandler, directory=args.folder)
     server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
