@@ -177,6 +177,7 @@ void MatMulTiled64(FrameBuilder& f, const std::string& name, std::uint32_t m, st
 bool g_forcePortableMatMul = false;
 bool g_forceTiled32 = false; ///< tests / A-B: the 32x32 shared-accumulator kernel where the 64x64 one applies
 bool g_skipHost = false;
+bool g_forceMatrix = false; ///< tests / A-B: the matrix-unit path for half inputs even where tiled64 applies
 
 /// The selection SelectKernels resolved for this process's device (set once at boot; MatMul reads it).
 KernelSelection g_selection;
@@ -186,6 +187,7 @@ KernelSelection g_selection;
 void OverrideSelectionForTests(const KernelSelection& s) { g_selection = s; }
 void ForceMatMulVariantForTests(MatMulVariant v) {
     g_forcePortableMatMul = v == MatMulVariant::Portable, g_forceTiled32 = v == MatMulVariant::Tiled32, g_skipHost = v != MatMulVariant::Auto;
+    g_forceMatrix = v == MatMulVariant::Matrix;
 }
 
 const KernelSelection& SelectKernels(Renderer& r) {
@@ -236,7 +238,10 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
         });
         return;
     }
-    const bool matrix = g_selection.matMul == KernelSelection::MatMulKind::MatrixUnits && half && k % 16 == 0 && n % 16 == 0;
+    // The fp32 64x64 register-blocked kernel beats today's matrix-unit path wherever it applies (CI, 2048^3: M1 849 vs
+    // 429 GFLOPS, M5 1813 vs 988): half inputs take it too until the matrix path keeps its tiles in registers.
+    const bool tiled64 = m % 64 == 0 && n % 64 == 0 && k % 16 == 0 && !g_forceTiled32 && !g_forceMatrix;
+    const bool matrix = g_selection.matMul == KernelSelection::MatMulKind::MatrixUnits && half && k % 16 == 0 && n % 16 == 0 && !tiled64;
     if (!matrix && m % 64 == 0 && n % 64 == 0 && k % 16 == 0 && !g_forcePortableMatMul && !g_forceTiled32) { // fp32, registers
         MatMulTiled64(f, name + ".tiled64", m, n, k, buffers, add);
         return;
