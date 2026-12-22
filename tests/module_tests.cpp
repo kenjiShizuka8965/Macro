@@ -1560,6 +1560,25 @@ p { margin: 0; width: 400px } #p2 { width: 100px }
         CHECK(h[h.FindById("h1")].parent == h[h.FindById("h2")].parent);              // a heading closes an open heading
         CHECK(h.FindById("open") != kNoNode);                                         // unclosed elements end with the document
     }
+    { // misnested formatting elements: reopened (a simplified adoption agency / active formatting list)
+        Document h;
+        CHECK(LoadHtml(h, R"(<!DOCTYPE html><body><div id=m><b>1<i class=k>2</b>3</i></div><div id=r><p><b>x<p id=p2>y</div><table><tr><td id=t>z</td></tr></table>)").ok);
+        const Node& m = h[h.FindById("m")];
+        CHECK(m.children.size() == 2 && h[m.children[0]].tag == "b" && h[m.children[1]].tag == "i"); // b(1, i(2)), i(3)
+        CHECK(h[m.children[1]].classes.size() == 1 && h[m.children[1]].classes[0] == "k");
+        CHECK(h[h[m.children[1]].children[0]].text == "3");
+        const Node& p2 = h[h.FindById("p2")];
+        CHECK(p2.children.size() == 1 && h[p2.children[0]].tag == "b" && h[h[p2.children[0]].children[0]].text == "y"); // y stays bold
+        const Node& t = h[h.FindById("t")];
+        CHECK(t.children.size() == 1 && h[t.children[0]].tag == "#text");          // formatting does not leak into the table
+    }
+    { // foster parenting: text / elements directly in a table go before it
+        Document h;
+        CHECK(LoadHtml(h, R"(<!DOCTYPE html><body><div id=w><table id=tb>junk<span id=s>x</span><tr><td>c</td></tr></table></div>)").ok);
+        const Node& w = h[h.FindById("w")];
+        CHECK(w.children.size() == 3 && h[w.children[0]].tag == "#text" && h[w.children[0]].text == "junk" && w.children[1] == h.FindById("s") && w.children[2] == h.FindById("tb"));
+        CHECK(h[h.FindById("s")].parent == h.FindById("w"));
+    }
     std::printf("css normal flow: margin collapsing (siblings, parent/child, empty), shared line boxes, wrapping, inline-block on the baseline, floats, clear, auto margins; HTML tree builder recovery\n");
 }
 

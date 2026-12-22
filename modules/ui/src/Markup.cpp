@@ -229,6 +229,10 @@ bool In(std::string_view tag, std::initializer_list<std::string_view> set) {
     for (std::string_view t : set) { if (tag == t) { return true; } }
     return false;
 }
+/// Formatting elements: closed early by a block end, they are reopened before the next text / inline element.
+bool Formatting(std::string_view tag) {
+    return In(tag, {"a", "b", "big", "code", "em", "font", "i", "nobr", "s", "small", "strike", "strong", "tt", "u"});
+}
 /// Elements whose start tag closes an open <p> (in button scope).
 bool ClosesP(std::string_view tag) {
     return In(tag, {"address", "article", "aside", "blockquote", "center", "details", "dialog", "dir", "div", "dl", "fieldset", "figcaption", "figure",
@@ -256,6 +260,46 @@ bool Special(std::string_view tag) {
 MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
     MarkupResult result;
     std::vector<NodeId> open{parent};
+    // (standards mode) the HTML "list of active formatting elements", simplified: formatting elements that an end tag
+    // or an implied end closed although their own end tag has not come yet; reopened (cloned) before the next text or
+    // inline element, so "<p><b>x<p>y" keeps y bold and "<b>1<i>2</b>3</i>" puts 3 in a new <i>.
+    std::vector<NodeId> pending;
+    auto popTo = [&](std::size_t size, NodeId closing) {
+        std::vector<NodeId> closed;
+        for (std::size_t k2 = size; k2 < open.size(); ++k2) {
+            if (open[k2] != closing && Formatting(doc[open[k2]].tag) && doc.StandardsMode()) { closed.push_back(open[k2]); }
+        }
+        open.resize(size);
+        if (closing != kNoNode) { pending.erase(std::remove(pending.begin(), pending.end(), closing), pending.end()); }
+        for (NodeId c : closed) { if (pending.size() < 12) { pending.push_back(c); } }
+    };
+    // foster parenting: text or a non-table element met directly in a table (not in a cell) goes just before the table
+    auto inTableContext = [&] { return doc.StandardsMode() && In(doc[open.back()].tag, {"table", "tbody", "thead", "tfoot", "tr"}); };
+    auto fosterParent = [&](NodeId node) {
+        NodeId table = kNoNode;
+        for (std::size_t k2 = open.size(); k2-- > 0;) { if (doc[open[k2]].tag == "table") { table = open[k2]; break; } }
+        if (table == kNoNode || doc[table].parent == kNoNode) { return; }
+        const NodeId from = doc[node].parent, to = doc[table].parent;
+        auto& old = doc[from].children;
+        old.erase(std::remove(old.begin(), old.end(), node), old.end());
+        auto& kids = doc[to].children;
+        kids.insert(std::find(kids.begin(), kids.end(), table), node);
+        doc[node].parent = to;
+    };
+    auto reconstruct = [&] {
+        for (NodeId f : pending) {
+            const Node& src = doc[f];
+            const std::string tag = src.tag;
+            const auto attributes = src.attributes;
+            const std::string id = src.id, style = src.inlineStyle;
+            const auto classes = src.classes;
+            const NodeId clone = doc.Add(open.back(), tag);
+            Node& c = doc[clone];
+            c.attributes = attributes, c.id = id, c.classes = classes, c.inlineStyle = style;
+            open.push_back(clone);
+        }
+        pending.clear();
+    };
     std::size_t i = 0;
     int line = 1;
     auto fail = [&](std::string message) {
@@ -270,9 +314,11 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
         if (textEnd > i) {
             if (doc.StandardsMode()) { // text nodes in document order (whitespace kept: the layout collapses it per white-space)
                 const std::string text = Decode(html.substr(i, textEnd - i));
+                if (!pending.empty() && text.find_first_not_of(" \t\r\n") != std::string::npos) { reconstruct(); }
                 const NodeId at = open.back();
                 const auto& kids = doc[at].children;
-                if (!kids.empty() && doc[kids.back()].tag == "#text") { doc[kids.back()].text += text; }
+                if (inTableContext() && text.find_first_not_of(" \t\r\n") != std::string::npos) { fosterParent(doc.Add(at, "#text", text)); }
+                else if (!kids.empty() && doc[kids.back()].tag == "#text") { doc[kids.back()].text += text; }
                 else { doc.Add(at, "#text", text); }
             } else {
                 Node& cur = doc[open.back()];
@@ -310,10 +356,12 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
             const std::string name = Lower(std::string_view(tagText.substr(1)).substr(0, tagText.substr(1).find_first_of(" \t\r\n")));
             if (doc.StandardsMode()) { // close it and whatever is open inside it; an end tag with nothing to close is ignored
                 if (name == "br") { doc.Add(open.back(), "br"); continue; }
+                bool found = false;
                 for (std::size_t k2 = open.size(); k2 > 1; --k2) {
-                    if (doc[open[k2 - 1]].tag == name) { open.resize(k2 - 1); break; }
+                    if (doc[open[k2 - 1]].tag == name) { popTo(k2 - 1, open[k2 - 1]), found = true; break; }
                     if (Special(doc[open[k2 - 1]].tag) && name != "p" && !In(name, {"li", "dd", "dt", "td", "th", "tr", "option"})) { break; } // (a special element in between: stray)
                 }
+                if (!found) { pending.erase(std::remove_if(pending.begin(), pending.end(), [&](NodeId f) { return doc[f].tag == name; }), pending.end()); }
                 continue;
             }
             if (open.size() <= 1) { fail("</" + name + "> without an open element"); continue; }
@@ -339,12 +387,12 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
                 }
                 return 0;
             };
-            if (ClosesP(tag)) { if (const std::size_t at = inScope("p", true, false)) { open.resize(at - 1); } }
+            if (ClosesP(tag)) { if (const std::size_t at = inScope("p", true, false)) { popTo(at - 1, kNoNode); } }
             if (In(tag, {"h1", "h2", "h3", "h4", "h5", "h6"}) && In(doc[open.back()].tag, {"h1", "h2", "h3", "h4", "h5", "h6"})) { open.pop_back(); }
             if (tag == "li" || tag == "dd" || tag == "dt") { // an open item of the same kind closes (special elements stop the search)
                 for (std::size_t k2 = open.size(); k2 > 1; --k2) {
                     const std::string& t = doc[open[k2 - 1]].tag;
-                    if (t == tag || (tag != "li" && (t == "dd" || t == "dt"))) { open.resize(k2 - 1); break; }
+                    if (t == tag || (tag != "li" && (t == "dd" || t == "dt"))) { popTo(k2 - 1, kNoNode); break; }
                     if (Special(t)) { break; }
                 }
             }
@@ -353,10 +401,12 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
                 for (std::size_t k2 = open.size(); k2 > 1; --k2) {
                     const std::string& t = doc[open[k2 - 1]].tag;
                     if (t == "table") { break; }
-                    if (t == "td" || t == "th" || (tag == "tr" && t == "tr")) { open.resize(k2 - 1); break; }
+                    if (t == "td" || t == "th" || (tag == "tr" && t == "tr")) { popTo(k2 - 1, kNoNode); break; }
                 }
             }
-            if (tag == "a") { if (const std::size_t at = inScope("a", false, false)) { open.resize(at - 1); } } // (nested links: the outer one ends)
+            if (tag == "a") { if (const std::size_t at = inScope("a", false, false)) { popTo(at - 1, open[at - 1]); } } // (nested links: the outer one ends)
+            if (In(tag, {"table", "td", "th", "tr", "caption"})) { pending.clear(); } // (formatting does not leak into tables)
+            else if (!ClosesP(tag) && !pending.empty() && tag != "style" && tag != "script") { reconstruct(); }
         }
         if (tag == "style") {
             const std::size_t end = html.find("</style>", i);
@@ -378,7 +428,9 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
             i = end == std::string_view::npos ? html.size() : end + 9;
             continue;
         }
+        const bool foster = inTableContext() && !In(tag, {"caption", "colgroup", "col", "tbody", "thead", "tfoot", "tr", "td", "th", "style", "script", "template", "form", "table"});
         const NodeId id = doc.Add(open.back(), tag);
+        if (foster) { fosterParent(id); }
         // attributes: name="value" | name='value' | name=value | name
         while (k < tagText.size()) {
             while (k < tagText.size() && IsSpace(tagText[k])) { ++k; }
