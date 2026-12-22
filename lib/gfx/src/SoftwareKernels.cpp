@@ -35,6 +35,7 @@ bool IsPerPixelSource(Op op) {
     return op == Op::Pixel || op == Op::Sample || op == Op::SampleUV || op == Op::ClampCoord || op == Op::Varying || op == Op::SampleNearest || op == Op::Fwidth ||
            op == Op::Clip || // per pixel always: it accumulates into the kill register, reset per tile
            op == Op::LoopStart || op == Op::LoopIndex || op == Op::LoopEnd || // loops run in the per-pixel code (jumps)
+           op == Op::LoopCarry || op == Op::LoopCarryNext || op == Op::LoopCarryResult ||
            op == Op::BufStore || op == Op::BufAtomic; // side effects: once per invocation
 }
 
@@ -55,6 +56,9 @@ void OperandNeeds(const Node& n, std::uint8_t need, std::uint8_t& a, std::uint8_
         case Op::LoopStart: a = 0xf, c = 1; break; // init (whole: the acc register is copied); b is the enclosing loop, not data; c orders memory
         case Op::LoopIndex: break;              // reads the loop's counter, not a register
         case Op::LoopEnd: a = b = 0xf, c = 1, d = 1; break;
+        case Op::LoopCarry: b = 0xf; break;                 // init (whole: the state register is copied); a is the loop, not data
+        case Op::LoopCarryNext: a = b = 0xf, c = 1; break;  // the carry (its state is set up there), its next value; c orders memory
+        case Op::LoopCarryResult: a = 0xf, b = 1; break;    // the carry's state; b: the loop (it must run)
         case Op::BufLoad: a = 1, c = 1; break;  // the index; c: an earlier store (runs first)
         case Op::BufStore: a = 1, b = n.dx == 1 ? 1 : 0xf, c = 1; break;
         case Op::BufAtomic: a = b = d = 1, c = 1; break;
@@ -178,7 +182,7 @@ KernelProgram CompileKernel(const KernelGraph& graph) {
         const std::uint32_t extra[2] = {mul != kNone ? nodes[mul].a : kNone, mul != kNone ? nodes[mul].b : kNone};
         for (std::uint32_t o : {n.a, n.b, n.c, n.d, n.base, extra[0], extra[1]}) {
             if (o == mul && mul != kNone) { continue; }
-            if (o == kNone || (n.op == Op::LoopStart && o == n.b) || n.op == Op::LoopIndex) { continue; } // not data
+            if (o == kNone || (n.op == Op::LoopStart && o == n.b) || n.op == Op::LoopIndex || (n.op == Op::LoopCarry && o == n.a)) { continue; } // not data
             lastUse[o] = std::max(lastUse[o], pos[i]);
             for (std::uint32_t l = loops.inner[i]; l != kNone && !encloses(l, loops.inner[o]); l = nodes[l].b) {
                 lastUse[o] = std::max(lastUse[o], pos[loops.end[l]]);
@@ -208,6 +212,10 @@ KernelProgram CompileKernel(const KernelGraph& graph) {
         }
     }
     std::vector<std::uint32_t> startAt(count, 0); // LoopStart node -> its instruction in perPixel
+    std::vector<std::uint32_t> state(count, kNone); // LoopCarry node -> its state register (never reused: set by LoopCarryNext)
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (nodes[i].op == Op::LoopCarry) { state[i] = p.slots++; }
+    }
     for (std::uint32_t at = 0; at < order.size(); ++at) {
         const std::uint32_t i = order[at];
         const Node& n = nodes[i];
@@ -233,6 +241,12 @@ KernelProgram CompileKernel(const KernelGraph& graph) {
             in.a = kNone, in.input = loops.number[n.a];
         } else if (n.op == Op::LoopEnd) {
             in.input = loops.number[n.a], in.dx = nodes[n.a].dx, in.uniform = startAt[n.a] + 1; // jump target: the body's first instruction
+        } else if (n.op == Op::LoopCarry) {
+            in.a = s(n.b), in.b = kNone, in.c = state[i], in.input = loops.number[n.a];
+        } else if (n.op == Op::LoopCarryNext) {
+            in.a = state[n.a], in.b = s(n.b), in.c = kNone;
+        } else if (n.op == Op::LoopCarryResult) {
+            in.a = state[n.a], in.b = kNone;
         }
         (invariant[i] ? p.invariant : perRow[i] ? p.perRow : p.perPixel).push_back(in);
         for (std::uint32_t o : dies[at]) { // after allocating dst: no aliasing
@@ -363,6 +377,21 @@ struct Runner {
                     counter[in.input] = 0, std::memcpy(dst, regs + std::size_t(in.a) * kN, kN * sizeof(float));
                     done[in.input] = 0, open[depth++] = in.input;
                     break;
+                case Op::LoopCarry: // the first iteration starts the state at init; every iteration reads it
+                    if (counter[in.input] == 0) { std::memcpy(regs + std::size_t(in.c) * kN, regs + std::size_t(in.a) * kN, kN * sizeof(float)); }
+                    std::memcpy(dst, regs + std::size_t(in.c) * kN, kN * sizeof(float));
+                    break;
+                case Op::LoopCarryNext: { // state = next, in the lanes still running (LoopWhile)
+                    float* st = regs + std::size_t(in.a) * kN;
+                    const float* next = regs + std::size_t(in.b) * kN;
+                    if (laneOff == 0) { std::memcpy(st, next, kN * sizeof(float)); break; }
+                    for (std::uint32_t l = 0; l < kLanes; ++l) {
+                        if (laneOff & (1ull << l)) { continue; }
+                        for (std::uint32_t c = 0; c < 4; ++c) { st[c * kLanes + l] = next[c * kLanes + l]; }
+                    }
+                    break;
+                }
+                case Op::LoopCarryResult: std::memcpy(dst, regs + std::size_t(in.a) * kN, kN * sizeof(float)); break;
                 case Op::LoopIndex: // only the components read (usually one)
                     for (std::uint32_t c = 0; c < 4; ++c) {
                         if (in.mask & (1u << c)) { std::fill_n(dst + c * kLanes, kLanes, float(counter[in.input])); }
@@ -614,7 +643,7 @@ struct Runner {
                 break;
             }
             case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break; // vertex programs only (EvaluateVertex)
-            case Op::LoopStart: case Op::LoopIndex: case Op::LoopEnd: break; // RunPixels
+            case Op::LoopStart: case Op::LoopIndex: case Op::LoopEnd: case Op::LoopCarry: case Op::LoopCarryNext: case Op::LoopCarryResult: break; // RunPixels
             case Op::Then: MACRO_ELEMENTWISE(a[i]); break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: Memory(n, o, a, b, regs + (n.d != kNone ? std::size_t(n.d) * kN : 0), x0, regs); break;
             case Op::MatMulAcc: { // the group = these 64 lanes: one product for all of them, in this segment's shared words

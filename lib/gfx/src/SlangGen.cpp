@@ -23,7 +23,9 @@ std::string V(std::uint32_t id) { return "v" + std::to_string(id); }
 std::string LoopText(const std::vector<Node>& nodes, const LoopInfo& loops, const EmitStep& step) {
     const std::string id = std::to_string(step.id);
     if (step.kind == EmitStep::Open) {
-        return "    float4 acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (int i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n";
+        std::string carries;
+        for (std::uint32_t c = step.id + 1; c < nodes.size(); ++c) { if (nodes[c].op == Op::LoopCarry && nodes[c].a == step.id) { carries += "    float4 carry" + std::to_string(c) + " = float4(0.0f);\n"; } }
+        return carries + "    float4 acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (int i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n";
     }
     const Node& end = nodes[loops.end[step.id]];
     const std::string keep = end.d == kNone ? std::string() : "    if (!(" + V(end.d) + ".x > 0" + std::string(".0f") + ")) { break; }\n"; // LoopWhile
@@ -116,6 +118,9 @@ std::string GenerateSlang(const Step& step, const std::vector<ImageDesc>& inputD
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "float4(float(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
+            case Op::LoopCarry: e = "(i" + std::to_string(n.a) + " == 0 ? " + V(n.b) + " : carry" + std::to_string(i) + ")"; break;
+            case Op::LoopCarryNext: s += "    carry" + std::to_string(n.a) + " = " + V(n.b) + ";\n"; e = "float4(0.0)"; break;
+            case Op::LoopCarryResult: e = "carry" + std::to_string(n.a); break;
             case Op::Then: e = V(n.a); break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: case Op::MatMulAcc: e = "float4(0.0)"; break; // (storage: Vulkan / software so far; Renderer skips such frames elsewhere)
             case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break;

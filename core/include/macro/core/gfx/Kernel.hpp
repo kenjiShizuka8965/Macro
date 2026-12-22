@@ -76,6 +76,10 @@ enum class Op : std::uint8_t {
     /// a * b + c per component. Not made by KernelContext: the software backend fuses a Mul into its single Add user
     /// (half the register traffic of the two instructions); other backends' compilers fuse on their own.
     Fma,
+    // More values carried by a loop (KernelContext::Loop with several accs; the first is the LoopStart's own acc).
+    LoopCarry,       ///< a = LoopStart, b = init: value = the carried value in this iteration (b in the first). Never shared.
+    LoopCarryNext,   ///< a = LoopCarry, b = its next value; c = the previous memory op (a memory op, so the loop keeps it). Value 0
+    LoopCarryResult, ///< a = LoopCarry, b = the loop's LoopEnd: the carried value after the loop
     Count
 };
 
@@ -316,6 +320,19 @@ public:
     /// acc = next, the loop ends where keepGoing.x <= 0, or after maxCount iterations. Stores and atomics in the body
     /// happen only in iterations that run. Example, walk a linked list in a storage buffer:
     ///   k.LoopWhile(256, start, [&](Expr i, Expr node) { Expr next = k.LoadWord(0, node); return std::pair{next, next}; })
+    /// A loop carrying several float4s (register blocks: a 4x4 matmul tile is four accs, kept in registers across
+    /// iterations rather than in memory): `body(i, accs)` returns the next accs, same count. Returns the final accs.
+    ///   auto [lo, hi] = ... k.Loop(64, {Expr(0.0f), Expr(0.0f)}, [&](Expr i, const std::vector<Expr>& acc) {
+    ///       return std::vector<Expr>{acc[0] + a(i) * b(i), acc[1] + a(i) * c(i)}; });
+    template <typename F>
+    std::vector<Expr> Loop(int count, const std::vector<Expr>& init, F&& body) {
+        if (count <= 0 || init.empty()) { return init; }
+        const std::uint32_t start = BeginLoop(count, init[0]);
+        std::vector<Expr> acc{Expr(&m_graph, start)};
+        for (std::size_t k = 1; k < init.size(); ++k) { acc.push_back(LoopCarryOf(start, init[k])); }
+        const std::vector<Expr> next = body(Expr(&m_graph, LoopIndexOf(start)), static_cast<const std::vector<Expr>&>(acc));
+        return EndLoopCarries(start, acc, next);
+    }
     template <typename F>
     Expr LoopWhile(int maxCount, Expr init, F&& body) {
         if (maxCount <= 0) { return init; }
@@ -367,6 +384,8 @@ private:
     std::vector<std::uint32_t> m_loopMemory; ///< per open loop: the memory op before it
     Expr EndLoop(std::uint32_t start, Expr next);
     Expr EndLoop(std::uint32_t start, Expr next, Expr keepGoing);
+    Expr LoopCarryOf(std::uint32_t start, Expr init);
+    std::vector<Expr> EndLoopCarries(std::uint32_t start, const std::vector<Expr>& acc, const std::vector<Expr>& next);
 public:
 
 private:

@@ -316,6 +316,11 @@ public:
         if (m_loops.loops) {
             const std::uint32_t tPtrFnVec4 = m.Global(OpTypePointer, {ScFunction, tVec4}), tPtrFnUint = m.Global(OpTypePointer, {ScFunction, tUint});
             for (std::uint32_t i = 0; i < m_graph.Nodes().size(); ++i) {
+                if (m_graph.Nodes()[i].op == Op::LoopCarry) { // more carried values: one variable each
+                    m_accVar[i] = m.Id();
+                    Emit(m.code, OpVariable, {tPtrFnVec4, m_accVar[i], ScFunction});
+                    continue;
+                }
                 if (m_graph.Nodes()[i].op != Op::LoopStart) { continue; }
                 m_accVar[i] = m.Id(), m_counterVar[i] = m.Id();
                 Emit(m.code, OpVariable, {tPtrFnVec4, m_accVar[i], ScFunction});
@@ -413,6 +418,9 @@ public:
                 const std::uint32_t check = m.Id(), body = m.Id();
                 if (m_shared && m_sharedPending) { Barrier(); } // (before the loop, once - not inside it every iteration)
                 Emit(m.code, OpStore, {m_accVar[s], m_values[start.a]});
+                for (std::uint32_t c = s + 1; c < nodes.size(); ++c) { // the other carried values start as their inits
+                    if (nodes[c].op == Op::LoopCarry && nodes[c].a == s && live[c]) { Emit(m.code, OpStore, {m_accVar[c], m_values[nodes[c].b]}); }
+                }
                 Emit(m.code, OpStore, {m_counterVar[s], U(0)});
                 Emit(m.code, OpBranch, {b.header});
                 Emit(m.code, OpLabel, {b.header});
@@ -740,6 +748,9 @@ private:
             case Op::LoopStart: return m.Inst(OpLoad, tVec4, {m_accVar[NodeId(n)]});
             case Op::LoopIndex: return Splat(m.Inst(OpConvertUToF, tFloat, {m.Inst(OpLoad, tUint, {m_counterVar[n.a]})}));
             case Op::LoopEnd: return m.Inst(OpLoad, tVec4, {m_accVar[n.a]});
+            case Op::LoopCarry: return m.Inst(OpLoad, tVec4, {m_accVar[NodeId(n)]});
+            case Op::LoopCarryNext: Emit(m.code, OpStore, {m_accVar[n.a], m_values[n.b]}); return F4(0, 0, 0, 0);
+            case Op::LoopCarryResult: return m.Inst(OpLoad, tVec4, {m_accVar[n.a]});
             case Op::Then: return v(n.a);
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: return Memory(n);
             case Op::RayQuery: return RayQuery(n);

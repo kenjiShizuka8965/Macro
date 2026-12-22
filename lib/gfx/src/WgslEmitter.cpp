@@ -39,7 +39,9 @@ std::string LoopText(const std::vector<Node>& nodes, const LoopInfo& loops, cons
         const std::string before = g_shared.words > 0 && g_shared.pending ? kBarrier : ""; // (once, before the loop)
         if (g_shared.words > 0) { g_shared.pending = 0; }
         (void)barriers;
-        return before + "    var acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (var i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n" +
+        std::string carries; // (KernelContext::Loop with several accs: the others, set in the first iteration)
+        for (std::uint32_t c = step.id + 1; c < nodes.size(); ++c) { if (nodes[c].op == Op::LoopCarry && nodes[c].a == step.id) { carries += "    var carry" + std::to_string(c) + ": vec4f;\n"; } }
+        return before + carries + "    var acc" + id + " = " + V(nodes[step.id].a) + ";\n    for (var i" + id + " = 0; i" + id + " < " + std::to_string(nodes[step.id].dx) + "; i" + id + "++) {\n" +
                (barriers ? kBarrier : "");
     }
     const std::string keep = end.d == kNone ? std::string() : "    if (!(" + V(end.d) + ".x > 0" + std::string(".0") + ")) { break; }\n"; // LoopWhile
@@ -348,6 +350,9 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "vec4f(f32(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
+            case Op::LoopCarry: e = "select(carry" + std::to_string(i) + ", " + V(n.b) + ", i" + std::to_string(n.a) + " == 0)"; break;
+            case Op::LoopCarryNext: s += "    carry" + std::to_string(n.a) + " = " + V(n.b) + ";\n"; e = "vec4f(0.0)"; break;
+            case Op::LoopCarryResult: e = "carry" + std::to_string(n.a); break;
             case Op::Then: e = V(n.a); break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = MemoryOp(n, i, inputs.size() - storage, storage, s); break;
             case Op::MatMulAcc: e = MatMulOp(n, s); break;
@@ -470,6 +475,9 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
             case Op::LoopStart: e = "acc" + std::to_string(i); break;
             case Op::LoopIndex: e = "vec4f(f32(i" + std::to_string(n.a) + "))"; break;
             case Op::LoopEnd: e = "acc" + std::to_string(n.a); break;
+            case Op::LoopCarry: e = "select(carry" + std::to_string(i) + ", " + V(n.b) + ", i" + std::to_string(n.a) + " == 0)"; break;
+            case Op::LoopCarryNext: s += "    carry" + std::to_string(n.a) + " = " + V(n.b) + ";\n"; e = "vec4f(0.0)"; break;
+            case Op::LoopCarryResult: e = "carry" + std::to_string(n.a); break;
             case Op::Then: e = V(n.a); break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = MemoryOp(n, i, inputs - storage, storage, s); break; // (loads only: Renderer)
             default: e = "vec4f(0.0f)"; break; // pixels, textures, varyings, uniforms: not available to vertex programs

@@ -166,6 +166,14 @@ std::vector<BenchOp> MakeOps(Data& d) {
                        const StorageBuffer bufs[] = {f.Storage("op.mm.a", mm * mm, a, 1), f.Storage("op.mm.b", mm * mm, b, 1), f.Storage("op.mm.c", mm * mm, {}, 1)};
                        lib::MatMul(f, "op.lib.matmul", mm, mm, mm, bufs);
                    }});
+    ops.push_back({"lib.matmul.t32", "GFLOPS", 2.0 * mm * mm * mm / 1e9, "A/B: the same fp32 MatMul on the 32x32 kernel (accumulators in shared memory, not the 64x64 register-blocked one)",
+                   [&d, mm](FrameBuilder& f) {
+                       const std::span<const std::uint32_t> a(d.big.data(), mm * mm), b(d.big.data() + mm * mm, mm * mm);
+                       const StorageBuffer bufs[] = {f.Storage("op.mm.a", mm * mm, a, 1), f.Storage("op.mm.b", mm * mm, b, 1), f.Storage("op.mm.c", mm * mm, {}, 1)};
+                       lib::ForceMatMulVariantForTests(lib::MatMulVariant::Tiled32);
+                       lib::MatMul(f, "op.lib.matmul.t32", mm, mm, mm, bufs);
+                       lib::ForceMatMulVariantForTests(lib::MatMulVariant::Auto);
+                   }});
     ops.push_back({"lib.matmul.f16", "GFLOPS", 2.0 * mm * mm * mm / 1e9, "the same MatMul with fp16 inputs, fp32 accumulation (matrix units where the GPU has them)",
                    [&d, mm](FrameBuilder& f) {
                        const std::span<const std::uint32_t> a(d.big.data(), mm * mm), b(d.big.data() + mm * mm, mm * mm);

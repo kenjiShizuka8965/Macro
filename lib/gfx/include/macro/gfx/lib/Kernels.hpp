@@ -27,6 +27,11 @@ const KernelSelection& SelectKernels(Renderer& r);
 /// Tests: run the next ops with this selection (e.g. matrix units on a device without them - MatMulAcc has a
 /// portable fallback everywhere, so the matrix-unit path is checked on every backend).
 void OverrideSelectionForTests(const KernelSelection& s);
+/// Tests / A-B benchmarks: force one fp32 MatMul kernel where it applies (Auto: the normal choice, including the
+/// software backend's native SGEMM; the others skip it). Tiled32 keeps its 4x4 accumulators in shared memory, Tiled64
+/// an 8x8 block in registers (loop carries).
+enum class MatMulVariant : std::uint8_t { Auto, Portable, Tiled32, Tiled64 };
+void ForceMatMulVariantForTests(MatMulVariant v);
 
 /// c[r][c] = a[r][k] * b[k][c] (+ c when `add`). Shapes: m x k times k x n, k and n multiples of 4
 /// (of 16 for the matrix-units path, else it runs portable). Buffers: 0 = a (m*k words, row-major),

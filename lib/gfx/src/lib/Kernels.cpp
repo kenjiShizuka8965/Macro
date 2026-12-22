@@ -122,8 +122,61 @@ void MatMulTiled(FrameBuilder& f, const std::string& name, std::uint32_t m, std:
     });
 }
 
+/// fp32, M and N multiples of 64, K of 16: a 64x64 tile of C per 64-thread group, an 8x8 block per thread kept in
+/// registers for the whole K loop (16 float4s carried by the loop: KernelContext::Loop with several accs). Per K chunk
+/// of 16 the group stages A (transposed, 64 x 16) and B (16 x 64) in shared memory; each thread then reads 4 float4s
+/// per k for 64 multiply-adds. Rows tr*4 .. +3 and 32 + tr*4 .. +3 (columns likewise): neighbouring threads read
+/// neighbouring float4s.
+void MatMulTiled64(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint32_t n, std::uint32_t k,
+                   std::span<const StorageBuffer> buffers, bool add) {
+    constexpr std::uint32_t T = 64, KC = 16, As = 0, Bs = KC * T;
+    f.Compute(name, n / T * 64, m / T, {}, buffers, [&](KernelContext& kt) {
+        kt.Shared(2 * KC * T);
+        const int sh = KernelContext::kShared;
+        const Expr x = kt.ThreadId().x(), t = IAnd(x, Bits(63u));
+        const Expr colTile = IShr(x, Bits(6u)), rowTile = kt.ThreadId().y();
+        const Expr tr4 = IMul(IShr(t, Bits(3u)), Bits(4u)), tc4 = IMul(IAnd(t, Bits(7u)), Bits(4u));
+        const Expr rowBase = IMul(rowTile, Bits(T)), colBase = IMul(colTile, Bits(T));
+        auto cRow = [&](std::uint32_t i) { return IAdd(rowBase, IAdd(tr4, Bits(i < 4 ? i : 32 + i - 4))); };  // block row i (0..7)
+        auto cCol = [&](std::uint32_t h) { return IAdd(colBase, IAdd(tc4, Bits(h ? 32u : 0u))); };              // float4 column h (0..1)
+        std::vector<Expr> init(16);
+        for (std::uint32_t i = 0; i < 8; ++i) {
+            for (std::uint32_t h = 0; h < 2; ++h) { init[i * 2 + h] = add ? kt.Load(2, IAdd(IMul(cRow(i), Bits(n)), cCol(h))) : Expr(0.0f); }
+        }
+        // staging: thread t loads A row t (16 words = 4 float4s, stored transposed) and B rows t/4 .. (64 words per row:
+        // thread t takes float4s t, t + 64, t + 128, t + 192 of the 256 in the chunk)
+        const Expr aRow = IMul(IAdd(rowBase, t), Bits(k));
+        const std::vector<Expr> c = kt.Loop(int(k / KC), init, [&](Expr chunk, const std::vector<Expr>& acc) {
+            const Expr k0 = IMul(ToInt(chunk), Bits(KC));
+            for (std::uint32_t q = 0; q < 4; ++q) {
+                const Expr av = kt.Load(0, IAdd(aRow, IAdd(k0, Bits(4 * q))));
+                for (std::uint32_t e = 0; e < 4; ++e) {
+                    kt.StoreWord(sh, IAdd(Bits(As + (4 * q + e) * T), t), e == 0 ? av.x() : e == 1 ? av.y() : e == 2 ? av.z() : av.w());
+                }
+                const Expr f4 = IAdd(t, Bits(64 * q)), br = IShr(f4, Bits(4u)), bc = IMul(IAnd(f4, Bits(15u)), Bits(4u));
+                kt.Store(sh, IAdd(Bits(Bs), IAdd(IMul(br, Bits(T)), bc)), kt.Load(1, IAdd(IMul(IAdd(k0, br), Bits(n)), IAdd(colBase, bc))));
+            }
+            std::vector<Expr> next = acc;
+            for (std::uint32_t kk = 0; kk < KC; ++kk) {
+                const Expr a0 = kt.Load(sh, IAdd(Bits(As + kk * T), tr4)), a1 = kt.Load(sh, IAdd(Bits(As + kk * T + 32), tr4));
+                const Expr b0 = kt.Load(sh, IAdd(Bits(Bs + kk * T), tc4)), b1 = kt.Load(sh, IAdd(Bits(Bs + kk * T + 32), tc4));
+                const Expr a[8] = {a0.x(), a0.y(), a0.z(), a0.w(), a1.x(), a1.y(), a1.z(), a1.w()};
+                for (std::uint32_t i = 0; i < 8; ++i) { next[i * 2] = next[i * 2] + b0 * a[i], next[i * 2 + 1] = next[i * 2 + 1] + b1 * a[i]; }
+            }
+            return next;
+        });
+        Expr last;
+        for (std::uint32_t i = 0; i < 8; ++i) {
+            for (std::uint32_t h = 0; h < 2; ++h) { last = kt.Store(2, IAdd(IMul(cRow(i), Bits(n)), cCol(h)), c[i * 2 + h]); }
+        }
+        return last;
+    });
+}
+
 /// Tests: the portable kernel even where the tiled one applies (A/B checks).
 bool g_forcePortableMatMul = false;
+bool g_forceTiled32 = false; ///< tests / A-B: the 32x32 shared-accumulator kernel where the 64x64 one applies
+bool g_skipHost = false;
 
 /// The selection SelectKernels resolved for this process's device (set once at boot; MatMul reads it).
 KernelSelection g_selection;
@@ -131,6 +184,9 @@ KernelSelection g_selection;
 } // namespace
 
 void OverrideSelectionForTests(const KernelSelection& s) { g_selection = s; }
+void ForceMatMulVariantForTests(MatMulVariant v) {
+    g_forcePortableMatMul = v == MatMulVariant::Portable, g_forceTiled32 = v == MatMulVariant::Tiled32, g_skipHost = v != MatMulVariant::Auto;
+}
 
 const KernelSelection& SelectKernels(Renderer& r) {
     static SpinLock mutex;
@@ -164,7 +220,7 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
         LogPrintf(LogLevel::Error, "[gfx.lib] %s: matmul k and n must be multiples of 4 (k=%u, n=%u)", name.c_str(), k, n);
         return;
     }
-    if (f.HostComputeAvailable() && !g_forcePortableMatMul) { // the software backend: native SIMD SGEMM (core/simd/Gemm)
+    if (f.HostComputeAvailable() && !g_forcePortableMatMul && !g_skipHost) { // the software backend: native SIMD SGEMM (core/simd/Gemm)
         f.HostCompute(name + ".sgemm", buffers.first(3), [m, n, k, add, half](std::span<const HostBuffer> b, IJobSystem* jobs) {
             if (b.size() < 3 || b[0].count < m * k || b[1].count < k * n || b[2].count < m * n) { return; }
             if (!half) {
@@ -181,6 +237,10 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
         return;
     }
     const bool matrix = g_selection.matMul == KernelSelection::MatMulKind::MatrixUnits && half && k % 16 == 0 && n % 16 == 0;
+    if (!matrix && m % 64 == 0 && n % 64 == 0 && k % 16 == 0 && !g_forcePortableMatMul && !g_forceTiled32) { // fp32, registers
+        MatMulTiled64(f, name + ".tiled64", m, n, k, buffers, add);
+        return;
+    }
     if (!matrix && m % 32 == 0 && n % 32 == 0 && k % 32 == 0 && !g_forcePortableMatMul) { // fp32 (matrix units take fp16 only)
         MatMulTiled(f, name + ".tiled", m, n, k, buffers, add);
         return;

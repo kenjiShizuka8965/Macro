@@ -2249,8 +2249,7 @@ void TestKernelLibrary() {
         }
 
         // The tiled fp32 kernel (m, n, k multiples of 32): 96x64x64, plain and accumulating
-        {
-            constexpr std::uint32_t tm = 96, tn = 64, tk = 64;
+        for (const auto [tm, tn, tk] : {std::array<std::uint32_t, 3>{96, 64, 64}, std::array<std::uint32_t, 3>{128, 192, 48}}) { // the 32x32 kernel; the 64x64 register one
             std::vector<float> ta(tm * tk), tb(tk * tn), tc0(tm * tn, 0.5f), tref(tm * tn), trefAdd(tm * tn);
             for (float& x : ta) { x = rnd(); }
             for (float& x : tb) { x = rnd(); }
@@ -2263,14 +2262,15 @@ void TestKernelLibrary() {
             }
             const std::vector<std::uint32_t> wta = words(ta), wtb = words(tb), wtc0 = words(tc0);
             FrameBuilder& ft = r.BeginFrame();
-            const StorageBuffer tb3[] = {ft.Storage("ta", tm * tk, wta, 1), ft.Storage("tb", tk * tn, wtb, 1), ft.Storage("tc", tm * tn, {}, 1)};
-            const StorageBuffer tb3Add[] = {tb3[0], tb3[1], ft.Storage("tcadd", tm * tn, wtc0, 1)};
+            const std::string sfx = std::to_string(tm); // (a storage buffer of the same name and version keeps its words)
+            const StorageBuffer tb3[] = {ft.Storage("ta" + sfx, tm * tk, wta, 1), ft.Storage("tb" + sfx, tk * tn, wtb, 1), ft.Storage("tc" + sfx, tm * tn, {}, 1)};
+            const StorageBuffer tb3Add[] = {tb3[0], tb3[1], ft.Storage("tcadd" + sfx, tm * tn, wtc0, 1)};
             lib::MatMul(ft, "test.matmul.tiled", tm, tn, tk, tb3);
             lib::MatMul(ft, "test.matmul.tiled.add", tm, tn, tk, tb3Add, false, true);
-            auto dumpOf = [&](const char* nm, std::span<const StorageBuffer> b) {
-                return ft.Kernel(nm, {}, b, {tn, tm, Format::RGBA32F}, [](KernelContext& kk) {
+            auto dumpOf = [&, tn_ = tn](const char* nm, std::span<const StorageBuffer> b) {
+                return ft.Kernel(nm, {}, b, {tn, tm, Format::RGBA32F}, [tn_](KernelContext& kk) {
                     const Expr p = kk.Pixel();
-                    return kk.LoadWord(2, ToInt((p.y() - 0.5f) * float(tn) + p.x() - 0.5f));
+                    return kk.LoadWord(2, ToInt((p.y() - 0.5f) * float(tn_) + p.x() - 0.5f));
                 });
             };
             const ReadbackId it1 = ft.Readback(dumpOf("dumpTiled", tb3)), it2 = ft.Readback(dumpOf("dumpTiledAdd", tb3Add));
@@ -2286,7 +2286,7 @@ void TestKernelLibrary() {
                     w1 = std::isfinite(e1) ? std::max(w1, e1) : INFINITY, w2 = std::isfinite(e2) ? std::max(w2, e2) : INFINITY;
                 }
                 CHECK(w1 < 1e-3f && w2 < 1e-3f);
-                std::printf("kernel lib: matmul (tiled 96x64x64) worst %.2e (add %.2e)\n", w1, w2);
+                std::printf("kernel lib: matmul (tiled %ux%ux%u) worst %.2e (add %.2e)\n", tm, tn, tk, w1, w2);
             }
         }
 
@@ -2952,6 +2952,72 @@ void TestLoopWhile() {
         }
         std::printf("loop while (%s): %d of %u words wrong, nested values %s\n", r.BackendName().c_str(), wrong, T * 40, valuesOk ? "ok" : "WRONG");
         CHECK(wrong == 0 && valuesOk);
+    }
+}
+
+void TestLoopCarries() { // KernelContext::Loop with several accs: swaps, a carry used only inside, nesting, stores in the body
+    constexpr std::uint32_t W = 32;
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+        if (backend == kGpu && r.BackendName() == "software") { continue; }
+        FrameBuilder& f = r.BeginFrame();
+        const Image out = f.Kernel("carries", {}, {W, 1, Format::RGBA32F}, [](KernelContext& k) {
+            const Expr x = Floor(k.Pixel().x());
+            // a, b = b, a + b (each next reads the other's value from the start of the iteration)
+            const std::vector<Expr> fib = k.Loop(10, {x, Expr(1.0f)}, [&](Expr, const std::vector<Expr>& v) { return std::vector<Expr>{v[1], v[0] + v[1]}; });
+            // carry 1 counts, carry 2 is used only inside (its final value is never read), the main acc sums them
+            const std::vector<Expr> mix = k.Loop(6, {Expr(0.0f), Expr(1.0f), x}, [&](Expr i, const std::vector<Expr>& v) {
+                return std::vector<Expr>{v[0] + v[1] * v[2], v[1] + 1.0f, v[2] - i};
+            });
+            // nested: an outer fixed loop whose body runs a two-carry loop and folds both results into the outer acc
+            const Expr nested = k.Loop(3, 0.0f, [&](Expr j, Expr acc) {
+                const std::vector<Expr> in = k.Loop(4, {j, Expr(0.0f)}, [&](Expr i, const std::vector<Expr>& v) { return std::vector<Expr>{v[0] * 2.0f, v[1] + v[0] + i}; });
+                return acc + in[0] + in[1] * 0.5f;
+            });
+            return Combine(fib[0], fib[1], mix[0], nested + x);
+        });
+        f.Readback(out);
+        constexpr std::uint32_t T = 64; // compute: four carries (a 2x2 register block) and a store of carry 3 every iteration
+        const StorageBuffer bufs[] = {f.Storage("carry.store", T * 9)};
+        f.Compute("carry.compute", T, 1, {}, bufs, [](KernelContext& k) {
+            const Expr t = ToFloat(k.ThreadIndex());
+            const std::vector<Expr> acc = k.Loop(8, {Expr(0.0f), Expr(0.0f), Expr(0.0f), Expr(0.0f)}, [&](Expr i, const std::vector<Expr>& v) {
+                k.StoreWord(0, IAdd(IMul(k.ThreadIndex(), Bits(9)), ToInt(i)), ToInt(v[3]));
+                return std::vector<Expr>{v[0] + i, v[1] + i * t, v[2] + t, v[3] + 1.0f + i};
+            });
+            k.StoreWord(0, IAdd(IMul(k.ThreadIndex(), Bits(9)), Bits(8)), ToInt(acc[0] + acc[1] + acc[2]));
+            return acc[0];
+        });
+        const FrameStats st = r.EndFrame();
+        const ImageData* img = r.Read({0});
+        int wrong = st.skipped ? 1 : 0;
+        for (std::uint32_t xi = 0; img && img->rgba.size() == W * 4 && xi < W; ++xi) {
+            const float x = float(xi);
+            float a = x, b = 1;
+            for (int i = 0; i < 10; ++i) { const float n = a + b; a = b, b = n; }
+            float m0 = 0, m1 = 1, m2 = x;
+            for (int i = 0; i < 6; ++i) { const float n0 = m0 + m1 * m2, n1 = m1 + 1, n2 = m2 - float(i); m0 = n0, m1 = n1, m2 = n2; }
+            float nest = 0;
+            for (int j = 0; j < 3; ++j) { float u = float(j), w = 0; for (int i = 0; i < 4; ++i) { const float nu = u * 2, nw = w + u + float(i); u = nu, w = nw; } nest += u + w * 0.5f; }
+            const float* g = &img->rgba[xi * 4];
+            const bool ok = g[0] == a && g[1] == b && g[2] == m0 && g[3] == nest + x;
+            if (!ok && wrong < 3) { std::printf("loop carries: x %u got %g %g %g %g want %g %g %g %g\n", xi, g[0], g[1], g[2], g[3], a, b, m0, nest + x); }
+            wrong += !ok;
+        }
+        if (!img || img->rgba.size() != W * 4) { ++wrong; }
+        const std::vector<std::uint32_t> words = DumpStorage(r, "carry.store", T * 9);
+        int wrongStore = 0;
+        for (std::uint32_t t = 0; t < T; ++t) {
+            float v3 = 0, s0 = 0, s1 = 0, s2 = 0;
+            for (std::uint32_t i = 0; i < 8; ++i) {
+                wrongStore += words.size() != T * 9 || words[t * 9 + i] != std::uint32_t(std::int32_t(v3));
+                v3 += 1.0f + float(i), s0 += float(i), s1 += float(i) * float(t), s2 += float(t);
+            }
+            wrongStore += words.size() != T * 9 || words[t * 9 + 8] != std::uint32_t(std::int32_t(s0 + s1 + s2));
+        }
+        std::printf("loop carries (%s): %d of %u pixels wrong (swap, inside-only carry, nested), %d of %u stored words wrong (4 carries + stores)\n",
+                    r.BackendName().c_str(), wrong, W, wrongStore, T * 9);
+        CHECK(wrong == 0 && wrongStore == 0);
     }
 }
 
@@ -3819,6 +3885,7 @@ int main() {
     run("TestAutotune", &TestAutotune);
     run("TestDenseTiled", &TestDenseTiled);
     run("TestKernelLibrary", &TestKernelLibrary);
+    run("TestLoopCarries", &TestLoopCarries);
     run("TestBloom", &TestBloom);
     run("TestRayQuerySpirv", &TestRayQuerySpirv);
     run("TestDtypes", &TestDtypes);

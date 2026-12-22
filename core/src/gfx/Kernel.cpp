@@ -11,7 +11,7 @@ constexpr const char* kOpNames[] = {"const", "uniform", "pixel", "sample", "samp
                                     "less", "select", "mix", "dot3", "dot4", "swizzle", "combine", "atan2", "fwidth", "varying",
                                     "sampleNearest", "instance", "corner", "attribute", "clip", "iadd", "isub", "imul", "iand",
                                     "ior", "ixor", "ishl", "ishr", "idiv", "imod", "toInt", "toFloat", "packHalf2", "unpackHalf2", "matMulAcc", "loopStart", "loopIndex", "loopEnd",
-                                    "bufLoad", "bufStore", "bufAtomic", "then", "instanceId", "rayQuery", "fma"};
+                                    "bufLoad", "bufStore", "bufAtomic", "then", "instanceId", "rayQuery", "fma", "loopCarry", "loopCarryNext", "loopCarryResult"};
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<std::size_t>(Op::Count));
 
 std::uint64_t Mix64(std::uint64_t h, std::uint64_t v) {
@@ -445,7 +445,7 @@ std::uint32_t KernelGraph::Simplify(Node& n) {
 std::uint32_t KernelGraph::Add(const Node& in) {
     if (m_index.v.empty() && !m_nodes.empty()) { RebuildIndex(); } // a copy: its table was not copied
     Node n = in;
-    const bool shared = n.op != Op::LoopStart; // every loop is its own (copies of a graph get their own loops too)
+    const bool shared = n.op != Op::LoopStart && n.op != Op::LoopCarry && n.op != Op::LoopCarryNext; // every loop (and carry) is its own (copies of a graph get their own loops too)
     if (n.op != Op::Const && shared) {
         if (const std::uint32_t same = Simplify(n); same != kNone) { return same; }
     }
@@ -584,6 +584,15 @@ LoopInfo AnalyseLoops(const KernelGraph& graph) {
                          (n.c == kNone || innerOf(n.c) == s || encloses(innerOf(n.c), nodes[s].b));
             if (ok) { info.end[s] = i, info.inner[i] = nodes[s].b; }
             continue;
+        }
+        if (n.op == Op::LoopCarryResult) { // after the loop: where its LoopEnd is
+            const bool ok = n.a != kNone && n.a < i && nodes[n.a].op == Op::LoopCarry && n.b != kNone && n.b < i && nodes[n.b].op == Op::LoopEnd && nodes[n.b].a == nodes[n.a].a;
+            info.valid = info.valid && ok;
+            info.inner[i] = ok ? info.inner[n.b] : kNone;
+            continue;
+        }
+        if ((n.op == Op::LoopCarry && (n.a == kNone || nodes[n.a].op != Op::LoopStart)) || (n.op == Op::LoopCarryNext && (n.a == kNone || nodes[n.a].op != Op::LoopCarry))) {
+            info.valid = false;
         }
         std::uint32_t deepest = kNone;
         for (std::uint32_t o : {n.a, n.b, n.c, n.d, n.base}) {
@@ -925,6 +934,7 @@ void EvaluateVertices(const KernelGraph& graph, const float* instance, const flo
             if (st.kind == EmitStep::Node) { order.push_back(st.id); }
         }
         std::vector<std::uint32_t> counter(info.loops, 0), startAt(info.loops, 0);
+        std::vector<std::array<float, 4>> carried(nodes.size());
         for (std::uint32_t i : order) {
             const Node& n = nodes[i];
             const auto dep = [&](std::uint32_t o) { return o != kNone && perCorner[o]; };
@@ -940,6 +950,13 @@ void EvaluateVertices(const KernelGraph& graph, const float* instance, const flo
                     v[i] = v[n.a], counter[info.number[i]] = 0, startAt[info.number[i]] = std::uint32_t(at);
                 } else if (n.op == Op::LoopIndex) {
                     v[i].fill(float(counter[info.number[n.a]]));
+                } else if (n.op == Op::LoopCarry) { // the state lives in carried[i] (LoopCarryNext writes it, not v[i])
+                    v[i] = counter[info.number[n.a]] == 0 ? v[n.b] : carried[i];
+                    if (counter[info.number[n.a]] == 0) { carried[i] = v[n.b]; }
+                } else if (n.op == Op::LoopCarryNext) {
+                    carried[n.a] = v[n.b];
+                } else if (n.op == Op::LoopCarryResult) {
+                    v[i] = carried[n.a];
                 } else if (n.op == Op::LoopEnd) {
                     const std::uint32_t k = info.number[n.a];
                     if (++counter[k] < std::uint32_t(nodes[n.a].dx)) {
@@ -1035,6 +1052,33 @@ Expr KernelContext::EndLoop(std::uint32_t start, Expr next, Expr keepGoing) {
     const std::uint32_t end = m_graph.Add(n);
     m_graph.memory = n.c == kNone ? before : end;
     return {&m_graph, end};
+}
+
+Expr KernelContext::LoopCarryOf(std::uint32_t start, Expr init) {
+    Node n;
+    n.op = Op::LoopCarry;
+    n.a = start;
+    n.b = Materialise(&m_graph, init);
+    return {&m_graph, m_graph.Add(n)};
+}
+
+std::vector<Expr> KernelContext::EndLoopCarries(std::uint32_t start, const std::vector<Expr>& acc, const std::vector<Expr>& next) {
+    std::vector<Expr> out(acc.size());
+    for (std::size_t k = 1; k < acc.size(); ++k) { // (before the LoopEnd: it keeps them through the memory chain)
+        Node n;
+        n.op = Op::LoopCarryNext;
+        n.a = acc[k].id;
+        n.b = Materialise(&m_graph, k < next.size() ? next[k] : acc[k]);
+        Memory(n, true);
+    }
+    out[0] = EndLoop(start, next.empty() ? acc[0] : next[0]);
+    for (std::size_t k = 1; k < acc.size(); ++k) {
+        Node n;
+        n.op = Op::LoopCarryResult;
+        n.a = acc[k].id, n.b = out[0].id;
+        out[k] = {&m_graph, m_graph.Add(n)};
+    }
+    return out;
 }
 
 Expr KernelContext::Memory(Node n, bool effect) {
