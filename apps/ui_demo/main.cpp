@@ -21,6 +21,7 @@
 #include "macro/runtime/Engine.hpp"
 #include "macro/ui/Markup.hpp"
 #include "macro/ui/UiModule.hpp"
+#include "macro/ui/SceneModule.hpp"
 
 using namespace macro;
 
@@ -163,11 +164,13 @@ int main(int argc, char** argv) {
     argc = utf8Args.Count(), argv = utf8Args.Argv();
     EngineConfig config;
     config.appName = "UI demo";
-    std::string page;
+    std::string page, scene;
     CommandLine cli("ui_demo", "The UI module's demo and test page: HTML / CSS screens, focus, text fields, settings and key bindings.");
     cli.Option("--page", "FILE.html", "show this page instead of the built-in demo (tests/ui/*.html)", page)
         .Example("", "the demo page: Tab moves focus, Enter activates")
         .Example("--page tests/ui/coverage/interaction.html", "one of the CSS / interaction test pages")
+        .Option("--scene", "FILE.yarn", "play this dialogue script on the --page stage (a code-less scene: ScenePlayer.hpp)", scene)
+        .Example("--page tests/ui/scene.html --scene tests/ui/scene.yarn", "the scene demo: click or Enter to advance")
         .Example("--terminal", "the same UI drawn in this terminal (software renderer)");
     if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
     Engine engine(config);
@@ -180,7 +183,14 @@ int main(int argc, char** argv) {
     engine.AddModule(std::make_unique<AudioModule>(CreateDefaultAudioDevice())); // <audio>, <video>'s sound
     engine.AddModule(std::make_unique<ModelsModule>()); // <model>, <splat>
     engine.AddModule(std::make_unique<ui::UiModule>());
-    engine.AddModule(std::make_unique<DemoModule>(page));
+    if (!scene.empty() && !page.empty()) { // the stage and the script through their own mounts (their relative urls resolve there)
+        const std::filesystem::path pagePath = macro::PathFromUtf8(page), scriptPath = macro::PathFromUtf8(scene);
+        engine.Context().files->Mount("stage", std::make_unique<DirectoryMount>(macro::Utf8FromPath(pagePath.parent_path().empty() ? "." : pagePath.parent_path())));
+        engine.Context().files->Mount("script", std::make_unique<DirectoryMount>(macro::Utf8FromPath(scriptPath.parent_path().empty() ? "." : scriptPath.parent_path())));
+        engine.AddModule(std::make_unique<ui::SceneModule>(ui::SceneConfig{"stage://" + macro::Utf8FromPath(pagePath.filename()), {"script://" + macro::Utf8FromPath(scriptPath.filename())}}));
+    } else {
+        engine.AddModule(std::make_unique<DemoModule>(page));
+    }
     if (!engine.Initialize()) { return 1; }
     engine.Run();
     return engine.ExitCode(); // (a failed TAS script: 1)

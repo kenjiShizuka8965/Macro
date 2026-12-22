@@ -1,0 +1,22 @@
+title: Start
+---
+<<scene bg-night>>
+<<show title>>
+<<wait 1.5>>
+<<hide title>>
+<<show ship at left>>
+Ada: That is the controller we found on the beach.
+Ada: It still hums, {$name}... can you hear it?
+<<show ship spin at right>>
+-> Pick it up
+    <<set $took to true>>
+    Ada: Careful - it is warm.
+-> Leave it
+    Ada: Probably wise.
+<<scene bg-day>>
+<<wait 1>>
+Morning came quietly.
+<<if $took>>
+    Ada: You kept it all night?
+<<endif>>
+===

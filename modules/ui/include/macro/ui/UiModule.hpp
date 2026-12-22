@@ -33,6 +33,13 @@ struct UiActionEvent {
     std::string_view action; ///< the node's action, or "back" (a field's action - or "submit" - on Enter)
 };
 
+/// A timed / media element of a screen began, ended, finished playing or failed (Document::TimelineEvent): scene
+/// scripts wait on these ("wait intro" = until intro's "end" / "ended").
+struct UiTimelineEvent {
+    std::string_view screen;
+    const Document::TimelineEvent* event = nullptr;
+};
+
 /// A field (<input>, <textarea>) changed: typing, deleting, cutting, pasting, undo.
 struct UiTextChangedEvent {
     std::string_view screen;
@@ -53,14 +60,8 @@ public:
     /// Font for every screen (null = the debug font).
     const Font* font = nullptr;
 
-    /// Timeline events of every screen since the last call ("begin" / "end" / "ended" / "error"): a scene script
-    /// waits on these ("wait intro" = until intro's "ended").
-    struct ScreenTimelineEvent { std::string screen; Document::TimelineEvent event; };
-    std::vector<ScreenTimelineEvent> TakeTimelineEvents() { return std::exchange(m_timelineEvents, {}); }
-
 private:
     friend class UiModule;
-    std::vector<ScreenTimelineEvent> m_timelineEvents;
     struct Screen {
         std::string name;
         int order = 0;

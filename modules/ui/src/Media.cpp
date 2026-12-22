@@ -269,7 +269,9 @@ bool Document::Begin(NodeId id) {
 }
 
 bool Document::End(NodeId id) {
-    if (id >= m_nodes.size() || !m_nodes[id].media) { return false; }
+    if (m_mediaScanned != m_nodes.size()) { ScanMedia(); }
+    if (id >= m_nodes.size()) { return false; }
+    if (!m_nodes[id].media) { m_nodes[id].media = std::make_shared<MediaState>(); } // (any element: hidden from now)
     MediaState& m = *m_nodes[id].media;
     if (!m.timed) { m.timed = true, m.begun = true, m.beginAt = m_timeline; }
     if (m.endAt >= 0) { return true; }

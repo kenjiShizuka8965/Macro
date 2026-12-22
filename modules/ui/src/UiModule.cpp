@@ -95,7 +95,7 @@ bool UiModule::Initialize(EngineContext& ctx) {
                 d.UpdateMedia(frameTime.deltaTime); // (scaled: a paused game pauses its scene)
                 for (const Document::TimelineEvent& e : d.TakeTimelineEvents()) {
                     if (e.kind == "error" && moduleCtx.log) { moduleCtx.log->Warn("UI", "<{}> '{}': {}", d[e.node].tag, e.id, e.detail); }
-                    m_screens.m_timelineEvents.push_back({s.name, e});
+                    moduleCtx.events->Publish(UiTimelineEvent{s.name, &e});
                 }
             }
             if (const Localisation* loc = moduleCtx.localisation) { // translated text, current language

@@ -34,6 +34,7 @@
 #include "../modules/render/src/gfx/GfxScene3D.hpp"
 #include "macro/physics3d/CharacterController3D.hpp"
 #include "macro/ui/Markup.hpp"
+#include "macro/ui/ScenePlayer.hpp"
 #include "macro/ui/Ui.hpp"
 #include "macro/ui/CssSyntax.hpp"
 #include "macro/core/render/Font.hpp"
@@ -1706,6 +1707,62 @@ static void TestVideoEmbedClock() {
     CHECK(!f.ended && std::fabs(f.time - 0.15) < 1e-3);
     sound->t = 0.6; r.dt = 1.0f / 60; f = {}; v->Update(r, f);                         // the soundtrack's device clock leads
     CHECK(std::fabs(f.time - 0.6) < 1e-9);
+}
+
+/// A scene without code: a Yarn script played on an HTML stage (say box, choices, show / hide / scene / wait / play).
+static void TestScenePlayer() {
+    using namespace macro::ui;
+    Document d;
+    CHECK(LoadHtml(d, R"(<!DOCTYPE html><body>
+<img id="bg" begin="indefinite"><img id="park" begin="indefinite">
+<img id="alice" src="alice.png" data-happy="alice-happy.png" begin="indefinite" exit="0.3s">
+<p id="note" begin="indefinite" dur="2s">a note</p>
+<div id="say"><b id="say-name"></b><p id="say-text"></p></div><div id="choices"></div></body>)").ok);
+    DialogueRunner runner;
+    CHECK(runner.Load(R"(title: Start
+---
+<<scene bg>>
+<<show alice happy at left>>
+Alice: Hello!
+<<show alice sad>>
+<<show note>>
+<<wait note>>
+It is late.
+<<wait 1.5>>
+-> Stay
+    <<hide alice>>
+-> Leave
+    <<scene park>>
+<<launch rockets>>
+===)", "test.yarn"));
+    ScenePlayer p(runner, d);
+    std::vector<std::string> custom;
+    p.onCommand = [&](const DialogueEvent& e) { custom.push_back(e.command); return e.command == "launch"; };
+    CHECK(p.Start("Start"));
+    auto frame = [&](float dt) { d.UpdateMedia(dt); for (const auto& e : d.TakeTimelineEvents()) { p.Notify(e); } p.Update(dt); d.UpdateMedia(0); d.Layout({800, 600}); };
+    auto shown = [&](const char* id) { const Node& n = d[d.FindById(id)]; return n.style.display != Display::None; };
+    auto text = [&](const char* id) { for (NodeId c : d[d.FindById(id)].children) { if (d[c].tag == "#text") { return d[c].text; } } return std::string(); };
+    auto has = [&](const char* id, const char* cls) { const auto& c = d[d.FindById(id)].classes; return std::find(c.begin(), c.end(), cls) != c.end(); };
+    frame(0);
+    CHECK(p.Waiting() == "line" && shown("bg") && shown("alice") && shown("say") && text("say-name") == "Alice" && text("say-text") == "Hello!");
+    CHECK(d[d.FindById("alice")].src == "alice-happy.png" && has("alice", "left") && !shown("choices"));   // data-happy swap, position class
+    CHECK(p.HandleAction("advance"));
+    frame(0);
+    CHECK(has("alice", "sad") && p.Waiting() == "element" && shown("note"));                              // no data-sad: expression class
+    frame(1.0f);
+    CHECK(p.Waiting() == "element");
+    frame(1.1f);                                                                                           // the note's 2 s are over
+    CHECK(p.Waiting() == "line" && text("say-text") == "It is late." && !shown("say-name"));               // narration: no name plate
+    p.HandleAction("advance"), frame(0);
+    CHECK(p.Waiting() == "seconds");
+    frame(1.6f);
+    CHECK(p.Waiting() == "options" && shown("choices") && !shown("say") && text("choice-0") == "Stay" && text("choice-1") == "Leave");
+    CHECK(d[d.FindById("choice-1")].action == "choose:1");
+    p.HandleAction("choose:1"), frame(0);                                                                  // Leave: scene park
+    CHECK(!shown("choices") && shown("park") && !shown("bg"));
+    frame(0.4f);
+    CHECK(!shown("alice"));                                                                                // scene ended it (after its exit)
+    CHECK(!p.Running() && custom.size() == 1 && custom[0] == "launch" && p.Unhandled().empty());
 }
 
 static void TestCssNormalFlow() {
@@ -3413,6 +3470,7 @@ int main() {
     TestCssSelectors4();
     TestUiMedia();
     TestVideoEmbedClock();
+    TestScenePlayer();
     TestCssStylePerf();
     TestUiReftests();
     TestCssSelectors();

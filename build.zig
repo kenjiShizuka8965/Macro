@@ -324,7 +324,7 @@ pub fn build(b: *std.Build) void {
     }
 
     // UI: retained tree + flexbox layout + CSS/HTML subsets, drawn through IRenderer2D.
-    const ui = engineModule(ctx, core, "ui", &.{ "CssSyntax.cpp", "Document.cpp", "Draw.cpp", "Markup.cpp", "Media.cpp", "UiModule.cpp", "PauseMenu.cpp" }, null);
+    const ui = engineModule(ctx, core, "ui", &.{ "CssSyntax.cpp", "Document.cpp", "Draw.cpp", "Markup.cpp", "Media.cpp", "ScenePlayer.cpp", "SceneModule.cpp", "UiModule.cpp", "PauseMenu.cpp" }, null);
 
     if (web) {
         // WebGPU backend tests for the browser: zig build -Dtarget=wasm32-wasi -> zig-out/web/gfx_web_tests.html

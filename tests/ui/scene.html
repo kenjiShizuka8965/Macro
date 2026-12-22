@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!-- The scene demo's stage: ui_demo --page tests/ui/scene.html --scene tests/ui/scene.yarn (click or Enter to advance). -->
+<style>
+body { margin: 0; height: 100%; background: #10131c; color: #eef; font-size: 30px; position: relative }
+#bg-night, #bg-day { position: absolute; left: 0; top: 0; right: 0; bottom: 0 }
+#bg-night { background: linear-gradient(to bottom, #0b1030, #283060) }
+#bg-day { background: linear-gradient(to bottom, #7ab8ff, #e0f0ff) }
+#ship { position: absolute; top: 80px; width: 560px; height: 380px }
+#ship.left { left: 80px } #ship.right { right: 80px }
+#ship.spin { border: 3px solid #ffd060 }
+#title { position: absolute; top: 40%; width: 100%; text-align: center; font-size: 64px }
+#say { position: absolute; left: 60px; right: 60px; bottom: 40px; min-height: 150px; padding: 20px 28px;
+       background: rgba(10, 12, 24, 0.85); border-radius: 18px; border: 2px solid rgba(255, 255, 255, 0.2) }
+#say:focus { border-color: #ffd060 }
+#say-name { display: block; color: #ffd060; margin-bottom: 8px }
+#say-text { margin: 0 }
+#choices { position: absolute; left: 30%; right: 30%; top: 30%; display: flex; flex-direction: column; gap: 16px }
+.choice { padding: 16px; background: #283060; border-radius: 12px; text-align: center }
+.choice:focus { background: #4050a0 }
+</style>
+<body>
+<div id="bg-night" begin="indefinite" enter="0.8s" exit="0.8s"></div>
+<div id="bg-day" begin="indefinite" enter="0.8s" exit="0.8s"></div>
+<p id="title" begin="indefinite" enter="0.5s" exit="0.5s">Chapter One</p>
+<model id="ship" src="engine://vr/controllers/valve-index/left.glb" begin="indefinite" enter="0.4s" exit="0.4s" camera-orbit="40deg 15deg"></model>
+<div id="say"><b id="say-name"></b><p id="say-text"></p></div>
+<div id="choices"></div>
+</body>

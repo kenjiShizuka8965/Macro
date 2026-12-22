@@ -213,6 +213,7 @@ USAGE = [
     # media + timeline page: a <model> rendered into a view target, timed text (players log "[UI] <tag> ..." on failure)
     ("ui-media-gl", "ui_demo", ["--page", "tests/ui/media.html", "--renderer", "gl"], 400),
     ("ui-media-gfx", "ui_demo", ["--page", "tests/ui/media.html", "--renderer", "gfx"], 400),
+    ("ui-scene-gfx", "ui_demo", ["--page", "tests/ui/scene.html", "--scene", "tests/ui/scene.yarn", "--renderer", "gfx"], 300),
     ("audio-lab", "audio_lab", [], 300),
 ]
 # Runs one command and reports its peak RAM (POSIX: the wrapper is the app's only parent, so RUSAGE_CHILDREN is it).
