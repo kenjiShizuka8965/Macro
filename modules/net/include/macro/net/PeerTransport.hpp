@@ -42,6 +42,7 @@ public:
     void Poll(std::vector<NetEvent>& out) override;
     TransportStats Stats(PeerId peer) const override;
     std::string PeerIdentity(PeerId peer) const override;
+    std::string PeerAddress(PeerId peer) const override;
     std::string LocalIdentity() const override;
     std::uint16_t LocalPort() const;
     /// Sends what is queued now (Poll does it too).

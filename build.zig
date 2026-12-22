@@ -315,7 +315,7 @@ pub fn build(b: *std.Build) void {
     if (!web and !macos) _ = addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
 
     // Networking: transports (loopback, our UDP stack), sessions, ECS replication.
-    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "BlobTransfer.cpp", "Invite.cpp", "udp/Datagram.cpp", "udp/PeerTransport.cpp", "udp/Aead.cpp" }, null);
+    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "BlobTransfer.cpp", "Invite.cpp", "Rendezvous.cpp", "udp/Datagram.cpp", "udp/PeerTransport.cpp", "udp/Aead.cpp" }, null);
     if (!ctx.target.result.cpu.arch.isWasm()) { // our UDP transport (udp/): sockets + crypto
         if (ctx.target.result.os.tag == .windows) { net.root_module.linkSystemLibrary("ws2_32", .{}); net.root_module.linkSystemLibrary("advapi32", .{}); net.root_module.linkSystemLibrary("iphlpapi", .{}); }
         // Monocypher (BSD-2 / CC0): X25519, BLAKE2b, XChaCha20-Poly1305 for our transport (udp/PeerTransport.cpp)
@@ -644,6 +644,12 @@ pub fn build(b: *std.Build) void {
     linkPlatformLibraries(ctx, gltf_info.root_module);
     b.installArtifact(gltf_info);
     if (!web) { // media coverage (CI): files through the engine's own image and audio decoders
+        const macro_relay = b.addExecutable(.{ .name = "macro_relay", .root_module = newModule(ctx) });
+        macro_relay.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"macro_relay.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, macro_relay.root_module);
+        for ([_]*std.Build.Step.Compile{ net, core }) |lib| macro_relay.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, macro_relay.root_module);
+        b.installArtifact(macro_relay);
         const net_sim = b.addExecutable(.{ .name = "net_sim", .root_module = newModule(ctx) });
         net_sim.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"net_sim.cpp"}, .flags = &cpp_flags });
         addAllPublicIncludes(b, net_sim.root_module);

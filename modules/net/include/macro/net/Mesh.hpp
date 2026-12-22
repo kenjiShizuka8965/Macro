@@ -36,7 +36,9 @@ using MeshNodeId = std::uint16_t;
 
 struct MeshEntry {
     MeshNodeId id = 0;
-    std::string address; ///< what INetTransport::Connect takes
+    std::string address;                 ///< what INetTransport::Connect takes
+    std::vector<std::string> candidates; ///< several ways to reach it (local addresses, the public one a rendezvous saw):
+                                         ///< all dialled at once, the first to connect wins. Empty: just `address`.
 };
 
 struct MeshOptions {
@@ -79,7 +81,15 @@ class MeshNode {
 public:
     MeshNode(INetTransport& transport, MeshNodeId self, MeshOptions options = {});
     MeshNodeId Self() const { return m_self; }
+    MeshOptions& Options() { return m_options; } ///< (e.g. a rendezvous server sets relaying and its interest filter)
+    void SetSelf(MeshNodeId self) { m_self = self; } ///< (assigned later, e.g. by a rendezvous; 0xffff = not yet: no hellos)
     void SetDirectory(std::vector<MeshEntry> entries);
+    void AddEntry(MeshEntry entry);      ///< (a player joined)
+    void RemoveEntry(MeshNodeId id);     ///< (a player left: its link is closed)
+    /// Use an existing transport connection as the link to `node` (e.g. the one to a rendezvous / relay server).
+    void Adopt(PeerId peer, MeshNodeId node);
+    /// Transport events that are not the mesh's (other channels; every Connected / Disconnected too), for the app.
+    std::vector<NetEvent>& OtherEvents() { return m_other; }
     void SetInterest(std::vector<MeshNodeId> nodes);
     void Update(double nowMs);
     /// Queue a message to `to` (direct or through a relay); false when there is no route yet.
@@ -112,7 +122,7 @@ private:
     double m_now = 0, m_nextAdvert = 0, m_nextRoutes = 0, m_forwardWindowStart = 0;
     std::uint64_t m_forwardWindowBytes = 0;
     float m_forwardKbps = 0;
-    std::unordered_map<MeshNodeId, std::string> m_directory;
+    std::unordered_map<MeshNodeId, std::vector<std::string>> m_directory; ///< node -> candidate addresses
     std::vector<MeshNodeId> m_interest;
     std::unordered_map<MeshNodeId, Want> m_want;
     std::unordered_map<MeshNodeId, PeerId> m_links;               ///< direct links by node
@@ -123,7 +133,7 @@ private:
     std::unordered_map<MeshNodeId, std::pair<float, float>> m_neighbourLoad; ///< neighbour -> (forwarded kbps, budget kbps; 0 unlimited)
     std::unordered_map<MeshNodeId, MeshRoute> m_routes;
     std::vector<MeshMessage> m_received;
-    std::vector<NetEvent> m_events;
+    std::vector<NetEvent> m_events, m_other;
     std::vector<std::byte> m_scratch;
     MeshStats m_stats;
 };

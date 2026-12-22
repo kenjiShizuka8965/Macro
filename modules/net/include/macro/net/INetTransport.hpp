@@ -82,6 +82,9 @@ public:
     /// Who a connected peer is: a stable identity when the backend has one ("mcr:<key fingerprint>", "steam:<id>"),
     /// else its address. And who we are.
     virtual std::string PeerIdentity(PeerId peer) const { (void)peer; return {}; }
+    /// The address a connected peer's packets come from, as we see it ("ip:port"; behind a NAT: its public mapping).
+    /// Empty when the backend has no such thing (Steam relays).
+    virtual std::string PeerAddress(PeerId peer) const { (void)peer; return {}; }
     virtual std::string LocalIdentity() const { return {}; }
 };
 

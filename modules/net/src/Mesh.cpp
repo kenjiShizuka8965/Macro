@@ -15,7 +15,23 @@ MeshNode::MeshNode(INetTransport& transport, MeshNodeId self, MeshOptions option
 
 void MeshNode::SetDirectory(std::vector<MeshEntry> entries) {
     m_directory.clear();
-    for (MeshEntry& e : entries) { m_directory[e.id] = std::move(e.address); }
+    for (MeshEntry& e : entries) { AddEntry(std::move(e)); }
+}
+
+void MeshNode::AddEntry(MeshEntry e) {
+    if (e.candidates.empty()) { e.candidates.push_back(std::move(e.address)); }
+    m_directory[e.id] = std::move(e.candidates);
+    m_want.erase(e.id); // (new addresses: dial afresh)
+}
+
+void MeshNode::RemoveEntry(MeshNodeId id) {
+    m_directory.erase(id), m_want.erase(id), m_routes.erase(id);
+    if (const auto l = m_links.find(id); l != m_links.end()) { m_transport.Disconnect(l->second); }
+}
+
+void MeshNode::Adopt(PeerId peer, MeshNodeId node) {
+    m_nodeOfPeer[peer.value] = node;
+    m_links[node] = peer, m_linkedAt[node] = m_now;
 }
 
 void MeshNode::SetInterest(std::vector<MeshNodeId> nodes) {
@@ -65,21 +81,29 @@ void MeshNode::Update(double nowMs) {
     m_events.clear();
     m_transport.Poll(m_events);
     for (NetEvent& e : m_events) {
+        if (e.type != NetEvent::Type::Message) { m_other.push_back(e); } // (the app sees connects / disconnects too)
         if (e.type == NetEvent::Type::Connected) {
             OnConnected(e.peer);
         } else if (e.type == NetEvent::Type::Disconnected) {
             if (const auto d = m_dialing.find(e.peer.value); d != m_dialing.end()) { // a dial that never connected
-                ++m_stats.dialFailures;
-                if (m_want[d->second].dials >= m_options.maxDials) { m_want[d->second].failed = true; }
+                const MeshNodeId node = d->second;
                 m_dialing.erase(d);
+                bool others = false; // (other candidates of the same node still trying?)
+                for (const auto& [p, n] : m_dialing) { others = others || n == node; }
+                if (!others && !m_links.count(node)) {
+                    ++m_stats.dialFailures;
+                    if (m_want[node].dials >= m_options.maxDials) { m_want[node].failed = true; }
+                }
             }
             if (const auto n = m_nodeOfPeer.find(e.peer.value); n != m_nodeOfPeer.end()) {
                 if (const auto l = m_links.find(n->second); l != m_links.end() && l->second == e.peer) { m_links.erase(l), m_linkedAt.erase(n->second); }
                 m_offers.erase(n->second), m_neighbourLoad.erase(n->second);
                 m_nodeOfPeer.erase(n);
             }
-        } else {
+        } else if (e.channel <= kUnreliable) {
             OnMessage(e.peer, e.channel, e.payload);
+        } else {
+            m_other.push_back(std::move(e));
         }
     }
     // links we want and lack: the lower id dials, the higher id punches a hole for its Hello
@@ -92,15 +116,17 @@ void MeshNode::Update(double nowMs) {
             bool dialing = false;
             for (const auto& [peer, node] : m_dialing) { dialing = dialing || node == d; }
             if (!dialing && !w.failed && w.dials < m_options.maxDials && m_now >= w.nextDial) {
-                const PeerId peer = m_transport.Connect(addr->second, {});
-                if (peer.IsValid()) { m_dialing[peer.value] = d; }
+                for (const std::string& a : addr->second) { // (every candidate at once: the first to connect wins)
+                    const PeerId peer = m_transport.Connect(a, {});
+                    if (peer.IsValid()) { m_dialing[peer.value] = d; }
+                }
                 ++w.dials, ++m_stats.dials;
                 w.nextDial = m_now + m_options.retryMs;
             }
         } else if (m_options.punch) {
             if (w.punchUntil == 0) { w.punchUntil = m_now + m_options.retryMs * m_options.maxDials; }
             if (m_now >= w.nextPunch && m_now < w.punchUntil) {
-                m_options.punch(addr->second);
+                for (const std::string& a : addr->second) { m_options.punch(a); }
                 w.nextPunch = m_now + m_options.punchMs;
             }
         }
@@ -111,10 +137,16 @@ void MeshNode::Update(double nowMs) {
 
 void MeshNode::OnConnected(PeerId peer) {
     if (const auto d = m_dialing.find(peer.value); d != m_dialing.end()) { // ours: we know who it is
-        m_nodeOfPeer[peer.value] = d->second;
-        if (!m_links.count(d->second)) { m_links[d->second] = peer, m_linkedAt[d->second] = m_now; }
+        const MeshNodeId node = d->second;
         m_dialing.erase(d);
+        if (m_links.count(node)) { m_transport.Disconnect(peer); return; } // (another candidate won)
+        m_nodeOfPeer[peer.value] = node;
+        m_links[node] = peer, m_linkedAt[node] = m_now;
+        for (auto it = m_dialing.begin(); it != m_dialing.end();) { // the other candidates' dials are not needed now
+            if (it->second == node) { m_transport.Disconnect(PeerId{it->first}), it = m_dialing.erase(it); } else { ++it; }
+        }
     }
+    if (m_self == 0xffff) { return; } // (no id yet: a rendezvous connection, adopted once we have one)
     std::vector<std::byte> hello{std::byte('H')};
     Put16(hello, m_self);
     SendControl(peer, kReliable, hello);
@@ -125,6 +157,7 @@ void MeshNode::OnMessage(PeerId peer, std::uint8_t channel, std::span<const std:
     const char type = char(bytes[0]);
     if (type == 'H' && bytes.size() >= 3) {
         const MeshNodeId node = Get16(bytes.data() + 1);
+        if (node == 0xffff) { return; }
         m_nodeOfPeer[peer.value] = node;
         if (!m_links.count(node)) { m_links[node] = peer, m_linkedAt[node] = m_now; }
         return;

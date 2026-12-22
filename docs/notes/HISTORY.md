@@ -984,3 +984,13 @@
   skips virtual interfaces (Docker / VM bridges / veth / vEthernet). Invite codes (Invite.hpp: MCR1- Crockford base32
   of fingerprint + port + addresses + checksum; typo-tolerant decode); net_probe prints one when listening and
   --connect accepts one (manual WAN / Starlink test, design doc section 10).
+
+## 2026-12-22 21:20
+- Rendezvous + relay server: Rendezvous.hpp/.cpp (rooms; Welcome with members + their candidates incl. the public
+  address the server sees; join/leave notices; the server's MeshNode is node 0, adopts each member's connection and
+  relays within rooms) + apps/tools/macro_relay (stable key file, prints pinned join addresses, stats).
+  MeshNode: several candidates per node dialled at once (first wins, others closed), AddEntry/RemoveEntry, Adopt,
+  OtherEvents, Options(), SetSelf (no hello until assigned). INetTransport::PeerAddress.
+  Test (sim): 2 symmetric + 2 cone players: cone pair direct via punching, symmetric pair via the server (199/199),
+  leave announced to all. Real UDP: net_probe --join SERVER --room R (routes, RTT, loss per member): two clients
+  linked directly through macro_relay, rooms isolated.

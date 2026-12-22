@@ -991,3 +991,6 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
       process with a second, dead candidate? or xtx busy building) - look at the next runs.
 - [ ] Net next: LAN discovery beacon + invite codes; UPnP / NAT-PMP / PCP; rendezvous + relay server binary (the
       p2p-relayserver mode, for real); MTU probing; voice transport; Windows source-address (WSARecvMsg/IN6_PKTINFO).
+- [ ] CI: run macro_relay on one runner (address in its sealed p2p entry) and have the others `net_probe --join` it
+      (rendezvous + relay across real machines; later the Starlink machine joins too).
+- [ ] macro_relay / servers: wait on the socket instead of a 1 ms sleep loop (idle power); room limits / auth tokens.

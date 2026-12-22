@@ -184,6 +184,11 @@ bool PeerTransport::EnsureSocket(std::uint16_t port) {
 
 std::uint16_t PeerTransport::LocalPort() const { return m_socket ? m_socket->LocalPort() : 0; }
 std::string PeerTransport::LocalIdentity() const { return Fingerprint(m_public); }
+std::string PeerTransport::PeerAddress(PeerId peer) const {
+    const Connection* c = Find(peer);
+    return c ? c->addr.ToString() : std::string{};
+}
+
 std::string PeerTransport::PeerIdentity(PeerId peer) const {
     const Connection* c = Find(peer);
     return c && c->state == Connection::State::Connected ? Fingerprint(c->remoteStatic) : std::string();

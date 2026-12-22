@@ -4,6 +4,7 @@
 #include "macro/net/BlobTransfer.hpp"
 #include "macro/net/Serialize.hpp"
 #include "macro/net/Invite.hpp"
+#include "macro/net/Rendezvous.hpp"
 #include "macro/net/Replication.hpp"
 #include "macro/net/Session.hpp"
 #include "macro/net/NetModule.hpp"
@@ -3681,6 +3682,69 @@ void TestInvite() {
 #endif
 }
 
+/// Rendezvous + relay over the simulated network: a server (open NAT) and four players - two behind symmetric NATs
+/// (no direct link possible between them or to cone NATs), two behind cone NATs. Everyone learns the room from the
+/// server; the cone pair hole-punches a direct link; the symmetric pair's traffic goes through the server (node 0);
+/// a player leaving is announced.
+void TestRendezvous() {
+#if !defined(__wasi__)
+    using namespace macro::net;
+    using Nat = SimulatedNetwork::NodeLink::Nat;
+    SimulatedNetwork net(5);
+    auto linkOf = [](Nat nat, float lat) { SimulatedNetwork::NodeLink l; l.accessMs = 8, l.nat = nat, l.latDeg = lat; return l; };
+    PeerTransport serverT(net.CreateSocket());
+    serverT.Listen(47800, RendezvousDesc());
+    net.SetLink(47800, linkOf(Nat::Open, 50));
+    MeshNode serverMesh(serverT, 0);
+    RendezvousServer server(serverT, serverMesh);
+    struct Player { std::unique_ptr<PeerTransport> t; std::unique_ptr<MeshNode> mesh; std::unique_ptr<RendezvousClient> rv; std::string name; };
+    std::vector<Player> players;
+    const Nat nats[4] = {Nat::Symmetric, Nat::Symmetric, Nat::Cone, Nat::Cone};
+    const char* names[4] = {"A", "B", "C", "D"};
+    int lefts = 0;
+    for (int i = 0; i < 4; ++i) {
+        Player p;
+        p.name = names[i];
+        p.t = std::make_unique<PeerTransport>(net.CreateSocket());
+        p.t->Listen(0, RendezvousDesc());
+        net.SetLink(p.t->LocalPort(), linkOf(nats[i], 51.0f + float(i)));
+        MeshOptions o;
+        PeerTransport* tp = p.t.get();
+        o.punch = [tp](const std::string& a) { tp->Punch(a); };
+        p.mesh = std::make_unique<MeshNode>(*p.t, 0xffff, o);
+        p.rv = std::make_unique<RendezvousClient>(*p.t, *p.mesh);
+        p.rv->onLeft = [&lefts](const RendezvousMember&) { ++lefts; };
+        p.rv->Join("127.0.0.1:47800#" + serverT.LocalIdentity(), "room-42", p.name, {"127.0.0.1:" + std::to_string(p.t->LocalPort())});
+        players.push_back(std::move(p));
+    }
+    const std::byte msg[4] = {std::byte('p'), std::byte('i'), std::byte('n'), std::byte('g')};
+    int abGot = -1, cdGot = -1, abVia = -1, cdVia = -1;
+    for (double now = 0; now < 12000; now += 5) {
+        net.Advance(5);
+        serverMesh.Update(now), server.Update();
+        for (Player& p : players) { p.mesh->Update(now), p.rv->Update(); }
+        if (now > 8000 && now < 9000) {
+            players[0].mesh->Send(players[1].rv->Self(), msg, false);
+            players[2].mesh->Send(players[3].rv->Self(), msg, false);
+        }
+        for (MeshMessage& m : players[1].mesh->Received()) { if (m.from == players[0].rv->Self()) { ++abGot, abVia = m.via; } }
+        for (MeshMessage& m : players[3].mesh->Received()) { if (m.from == players[2].rv->Self()) { ++cdGot, cdVia = m.via; } }
+        for (Player& p : players) { p.mesh->Received().clear(); }
+        if (now >= 10000 && players[1].rv && players[1].rv->Joined()) { players[1].rv->Leave(); } // (B quits)
+        serverT.Flush();
+        for (Player& p : players) { p.t->Flush(); }
+    }
+    const MeshRoute cd = players[2].mesh->Route(players[3].rv->Self());
+    std::printf("rendezvous: rooms %zu, members %zu after B left; A sees %zu members; C-D %s (got %d via %d); A-B through %d (got %d); leaves seen %d; C's public %s\n",
+                server.Rooms(), server.Members(), players[0].rv->Members().size(), cd.kind == MeshRoute::Kind::Direct ? "direct" : "not direct", cdGot + 1, cdVia, abVia, abGot + 1, lefts,
+                players[2].rv->PublicAddress().c_str());
+    CHECK(players[0].rv->Joined() && players[2].rv->Joined());
+    CHECK(cd.kind == MeshRoute::Kind::Direct && cdGot > 100 && cdVia == int(players[2].rv->Self()));
+    CHECK(abGot > 100 && abVia == 0);
+    CHECK(lefts == 3 && server.Members() == 3); // (A, C and D were each told B left)
+#endif
+}
+
 /// NetSession client-server over the loopback network: join (Hello / Welcome / roster), inputs up (only your own
 /// player's), snapshots down into the client's mirror world.
 void TestNetSession() {
@@ -3804,6 +3868,7 @@ int main() {
     }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "invite") { TestInvite(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
@@ -3816,6 +3881,7 @@ int main() {
     TestMesh();
     TestBlobs();
     TestInvite();
+    TestRendezvous();
     TestNetModule();
     TestRollbackSession();
     TestSpz();
