@@ -994,3 +994,8 @@
   Test (sim): 2 symmetric + 2 cone players: cone pair direct via punching, symmetric pair via the server (199/199),
   leave announced to all. Real UDP: net_probe --join SERVER --room R (routes, RTT, loss per member): two clients
   linked directly through macro_relay, rooms isolated.
+- 21:45: CI p2p job also tests rendezvous + relay across machines: xtx-linux (profiles.json p2p_relay) keeps
+  macro_relay up on UDP 47800 (restarted only when the binary changes), every machine keeps a resident member in room
+  "ci" (answers pings, rejoins after a relay restart), each run joins as a probe and reports route kind / RTT / loss per
+  member. RendezvousClient forgets the room on disconnect; net_probe --join rejoins every 3 s. Verified locally
+  (incl. relay restart -> resident back ~10 s later).

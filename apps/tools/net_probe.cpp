@@ -125,7 +125,7 @@ static int SealOrOpen(bool seal, const std::string& keyFile, const std::string& 
 
 // --join SERVER --room NAME: join a room on a macro_relay server, ping every member through the mesh (direct, through
 // a player, or through the server) and report each route's kind, round trip and loss.
-static int RunJoin(const std::string& server, const std::string& room, double seconds, const std::string& keyFile, const std::string& json) {
+static int RunJoin(const std::string& server, const std::string& room, const std::string& name, double seconds, const std::string& keyFile, const std::string& json) {
     PeerTransport t(nullptr, Options(keyFile));
     if (!t.Listen(0, RendezvousDesc())) { std::fprintf(stderr, "net_probe: cannot open a socket\n"); return 1; }
     MeshOptions o;
@@ -136,16 +136,20 @@ static int RunJoin(const std::string& server, const std::string& room, double se
     for (NetAddress a : NetAddress::Local()) { a.port = t.LocalPort(); candidates.push_back(a.ToString()); }
     std::string target = server;
     if (Invite invite; DecodeInvite(server, invite) && !invite.Targets().empty()) { target = invite.Targets()[0]; }
-    rv.Join(target, room, t.LocalIdentity().substr(0, 12), candidates);
+    rv.Join(target, room, name.empty() ? t.LocalIdentity().substr(0, 12) : name, candidates);
     struct Stat { std::uint32_t sent = 0, got = 0; std::vector<double> rtts; };
     std::map<MeshNodeId, Stat> stats;
     const double start = Now(), end = start + seconds * 1000;
-    double lastPing = 0;
+    double lastPing = 0, lastJoin = 0;
     std::uint32_t seq = 0;
     while (Now() < end) {
         const double now = Now() - start;
         mesh.Update(now);
         rv.Update();
+        if (!rv.Joined() && !rv.Connecting() && now - lastJoin > 3000) { // (the server restarted or the network dropped: rejoin)
+            lastJoin = now;
+            rv.Join(target, room, name.empty() ? t.LocalIdentity().substr(0, 12) : name, candidates);
+        }
         for (MeshMessage& m : mesh.Received()) {
             if (m.bytes.size() < 13) { continue; }
             if (char(m.bytes[0]) == 'P') { m.bytes[0] = std::byte{'Q'}; mesh.Send(m.from, m.bytes, false); }
@@ -181,7 +185,7 @@ static int RunJoin(const std::string& server, const std::string& room, double se
         const char* kind = r.kind == MeshRoute::Kind::Direct ? "direct" : r.kind == MeshRoute::Kind::Relay ? (r.via == 0 ? "through the server" : "through a player") : "no route";
         const double loss = st.sent ? 1.0 - double(st.got) / st.sent : 1.0;
         std::printf("net_probe: member %u (%s): %s, rtt p50 %.1f / p95 %.1f ms, loss %.1f%% (%u pings)\n", id, member.name.c_str(), kind, p50, p95, loss * 100, st.sent);
-        out += std::string(first ? "" : ",") + "{\"id\":" + std::to_string(id) + ",\"route\":" + Json(kind) + ",\"rtt_p50_ms\":" + std::to_string(p50) + ",\"rtt_p95_ms\":" + std::to_string(p95) + ",\"loss\":" + std::to_string(loss) + "}";
+        out += std::string(first ? "" : ",") + "{\"id\":" + std::to_string(id) + ",\"name\":" + Json(member.name) + ",\"route\":" + Json(kind) + ",\"rtt_p50_ms\":" + std::to_string(p50) + ",\"rtt_p95_ms\":" + std::to_string(p95) + ",\"loss\":" + std::to_string(loss) + "}";
         first = false;
         allOk = allOk && st.sent > 0 && loss < 0.5;
     }
@@ -194,7 +198,7 @@ int main(int argc, char** argv) {
     int listenPort = -1;
     double seconds = 20, bulkMb = 8;
     std::vector<std::string> targets;
-    std::string info, json, keyFile, joinServer, room = "probe";
+    std::string info, json, keyFile, joinServer, room = "probe", name;
     bool addresses = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -213,12 +217,13 @@ int main(int argc, char** argv) {
         else if (a == "--key") { keyFile = next(); }
         else if (a == "--join") { joinServer = next(); }
         else if (a == "--room") { room = next(); }
+        else if (a == "--name") { name = next(); }
         else if (a == "-h" || a == "--help") {
-            std::printf("usage: net_probe [--addresses] [--listen PORT] [--connect ADDR[#mcr:ID],...] [--seconds S] [--bulk MB] [--info FILE] [--json FILE] [--key FILE] | --join SERVER [--room NAME] | --seal|--open KEYFILE IN OUT\n");
+            std::printf("usage: net_probe [--addresses] [--listen PORT] [--connect ADDR[#mcr:ID],...] [--seconds S] [--bulk MB] [--info FILE] [--json FILE] [--key FILE] | --join SERVER [--room NAME] [--name ME] | --seal|--open KEYFILE IN OUT\n");
             return 0;
         }
     }
-    if (!joinServer.empty()) { return RunJoin(joinServer, room, seconds, keyFile, json); }
+    if (!joinServer.empty()) { return RunJoin(joinServer, room, name, seconds, keyFile, json); }
     if (addresses) {
         std::string out = "{\"addresses\":[";
         bool first = true;

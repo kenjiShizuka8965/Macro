@@ -91,5 +91,6 @@
       "macmini",
       "m5-air"
     ]
-  }
+  },
+  "p2p_relay": "xtx-linux"
 }

@@ -673,6 +673,14 @@ def p2p_job(args, home, repo, logs):
         return {"exit": 1, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": ["net_probe listener did not start"], "metrics": [], "tail": []}
     sha = git(repo, "rev-parse", "HEAD", check=False) or ""
     entry = dict(me, machine=args.machine, commit=sha, time=time.time(), until=time.time() + P2P_LISTEN)
+    relay_host = relay_host_of(repo)
+    if relay_host == args.machine: # this machine keeps the rendezvous + relay server running for the others
+        relay = ensure_relay(home, repo)
+        if relay:
+            entry["relay"] = relay
+            lines.append(f"p2p relay: {args.machine} runs macro_relay on UDP {relay['port']} as {relay['identity']}")
+        else:
+            failures.append("p2p relay: macro_relay did not start")
     v6, v4 = sum(":" in a for a in me["addresses"]), sum(":" not in a for a in me["addresses"])
     lines.append(f"p2p: {args.machine} listens as {me['identity']} ({v6} IPv6, {v4} IPv4 candidates)")
     if args.no_push:
@@ -760,7 +768,101 @@ def p2p_job(args, home, repo, logs):
             failures.append(f"p2p {args.machine} -> {machine}: no address family connected with a confirmed transfer")
     if not tried:
         lines.append("p2p: no other machine is listening right now (nothing to dial; later arrivals dial this one)")
+    relay_test(args, home, repo, logs, app, entry if relay_host == args.machine else fresh.get(relay_host), lines, failures)
     return {"exit": 1 if failures else 0, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures, "metrics": lines, "tail": []}
+
+
+P2P_RELAY_PORT = 47800
+
+
+def relay_host_of(repo):
+    try:
+        return json.loads((repo / "tools" / "ci" / "profiles.json").read_text()).get("p2p_relay")
+    except (OSError, ValueError):
+        return None
+
+
+def restart_background(home, name, cmd, cwd, log_path):
+    """One long-lived helper process per name (pid file in home): the previous one is stopped first."""
+    pid_file = home / f"{name}.pid"
+    try:
+        old = int(pid_file.read_text())
+        if platform.system() == "Windows":
+            subprocess.run(["taskkill", "/F", "/PID", str(old)], capture_output=True)
+        else:
+            os.kill(old, signal.SIGTERM)
+        time.sleep(0.5)
+    except (OSError, ValueError):
+        pass
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=open(log_path, "w"), stderr=subprocess.STDOUT, start_new_session=True)
+    pid_file.write_text(str(p.pid))
+    return p
+
+
+def ensure_relay(home, repo):
+    """macro_relay kept running (members stay joined across runs; clients rejoin on their own after a restart): it is
+    restarted only when its binary changed or it died. Fixed port + key file = the same address and identity."""
+    exe = ".exe" if platform.system() == "Windows" else ""
+    binary = repo / "zig-out" / "bin" / ("macro_relay" + exe)
+    if not binary.exists():
+        return None
+    stamp, log_path = home / "relay.binary", home / "relay.log"
+    alive = False
+    if platform.system() != "Windows": # (Windows: os.kill(pid, 0) would stop it - restarted each run there instead)
+        try:
+            os.kill(int((home / "macro-relay.pid").read_text()), 0)
+            alive = True
+        except (OSError, ValueError):
+            alive = False
+    current = f"{binary.stat().st_mtime_ns}"
+    if not alive or not stamp.exists() or stamp.read_text() != current:
+        restart_background(home, "macro-relay", [str(binary), "--port", str(P2P_RELAY_PORT), "--key", str(home / "relay.key"), "--stats", "600"], repo, log_path)
+        stamp.write_text(current)
+        time.sleep(1)
+    for _ in range(30):
+        m = re.search(r"listening on UDP (\d+) as (mcr:[0-9a-f]+)", log_path.read_text(errors="replace") if log_path.exists() else "")
+        if m:
+            return {"port": int(m.group(1)), "identity": m.group(2)}
+        time.sleep(0.2)
+    return None
+
+
+def relay_test(args, home, repo, logs, app, relay_entry, lines, failures):
+    """Rendezvous + relay across the machines: each keeps a resident member in room "ci" (answers pings, rejoins if
+    the relay restarts) and briefly joins as a probe that pings every member, reporting how each pair ended up
+    connected (direct / through a player / through the server), round trips and loss."""
+    if not relay_entry or "relay" not in relay_entry:
+        lines.append("p2p relay: no relay entry yet (its host has not run this job recently)")
+        return
+    relay = relay_entry["relay"]
+    addrs = [a.strip("[]") for a in relay_entry.get("addresses", [])]
+    addrs = sorted(addrs, key=lambda a: ":" in a) # (IPv4 first: every machine here has one)
+    if not addrs:
+        lines.append("p2p relay: its host advertised no address")
+        return
+    a = addrs[0]
+    target = (f"[{a}]" if ":" in a else a) + f":{relay['port']}#{relay['identity']}"
+    restart_background(home, "p2p-resident", [str(app), "--join", target, "--room", "ci", "--name", args.machine, "--seconds", str(P2P_LISTEN),
+                                              "--key", str(home / "p2p-resident.key")], repo, home / "p2p-resident.log")
+    time.sleep(3) # (the resident joins first: it is one of the members the probe should find)
+    out_json = logs / "p2p-relay.json"
+    code, out, _, _ = run([str(app), "--join", target, "--room", "ci", "--name", f"{args.machine}-probe", "--seconds", "30", "--json", str(out_json),
+                           "--key", str(home / "p2p-probe.key")], cwd=repo, timeout=90)
+    (logs / "p2p-relay.log").write_text(out, encoding="utf-8")
+    try:
+        result = json.loads(out_json.read_text())
+    except (OSError, ValueError):
+        failures.append(f"p2p relay: the probe produced no result (exit {code})")
+        return
+    if not result.get("joined"):
+        failures.append("p2p relay: could not join the relay")
+        return
+    residents = [m for m in result.get("members", []) if not m.get("name", "").endswith("-probe")]
+    lines.append(f"p2p relay: joined room ci with {len(residents)} resident members")
+    for m in residents:
+        lines.append(f"p2p relay {args.machine} -> {m['name']}: {m['route']}, rtt p50 {m['rtt_p50_ms']:.1f} / p95 {m['rtt_p95_ms']:.1f} ms, loss {m['loss'] * 100:.1f}%")
+        if m["loss"] >= 0.5:
+            failures.append(f"p2p relay {args.machine} -> {m['name']}: {m['route']}, {m['loss'] * 100:.0f}% loss")
 
 
 NETSIM_PUBLISH_MAX = 128 # traces of games up to this size go to the results branch (bigger ones stay on the machine)

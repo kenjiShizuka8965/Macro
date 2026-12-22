@@ -109,6 +109,11 @@ whole-engine compile timing (`compile`) runs only in full runs.
 runs on its own thread, started right after the build, so waiting on other machines never holds up the other jobs.
 Its result is collected before the run is published.
 
+It also tests the rendezvous + relay server across the machines. The machine named in `profiles.json` `p2p_relay`
+(xtx-linux) keeps `macro_relay` running on UDP 47800, restarting it only when its binary changes. Every machine keeps
+a resident member in room `ci`, and each run joins briefly to ping every member. It reports whether each pair ended up
+direct, through a player or through the server, with round trips and loss.
+
 `coverage` (heavy) runs every Khronos sample model, in every variant, through the loader. That's about 2 GB of
 models, fetched once. Each file comes out as ok, loaded with warnings, failed, or crashed, and the job builds a
 table of which extensions are ignored and which are required by models that then fail to load. Every model that

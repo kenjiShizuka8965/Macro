@@ -122,8 +122,11 @@ void RendezvousClient::Update() {
             w.Bits('J', 8), w.String(m_room), w.String(m_name), w.VarUint(m_candidates.size());
             for (const std::string& c : m_candidates) { w.String(c); }
             m_transport.Send(m_server, RendezvousServer::kChannel, w.Bytes());
-        } else if (e.type == NetEvent::Type::Disconnected) {
-            m_joined = false;
+        } else if (e.type == NetEvent::Type::Disconnected) { // the server went (restart, network): forget the room
+            m_joined = false, m_server = {};
+            for (const auto& [id, member] : m_members) { m_mesh.RemoveEntry(id); }
+            m_members.clear();
+            m_mesh.SetInterest({});
         } else if (e.type == NetEvent::Type::Message && e.channel == RendezvousServer::kChannel && !e.payload.empty()) {
             BitReader r(e.payload);
             const char type = char(r.Bits(8));

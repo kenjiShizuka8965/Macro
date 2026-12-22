@@ -61,6 +61,7 @@ public:
     void Join(const std::string& server, std::string room, std::string name, std::vector<std::string> candidates = {});
     void Update(); ///< handles mesh.OtherEvents() (call after mesh.Update)
     void Leave();  ///< disconnects from the server (the others are told at once)
+    bool Connecting() const { return m_server.IsValid() && !m_joined; } ///< (false and not Joined: lost - call Join again)
     bool Joined() const { return m_joined; }
     MeshNodeId Self() const { return m_self; }
     const std::string& PublicAddress() const { return m_public; } ///< how the server sees us
