@@ -1,4 +1,5 @@
 #pragma once
+#include "macro/core/UiEmbeds.hpp"
 #include <memory>
 #include <unordered_map>
 
@@ -12,6 +13,16 @@ namespace macro {
 
 /// Owns the audio device, registers SoundClip/MusicClip loaders, publishes IAudioDevice,
 /// handles audio events and updates AudioEmitters every frame.
+/// Serves <audio> in UI documents (AudioEmbed.cpp) and the soundtrack of <video>: streams through the IMediaCodecs
+/// service into a live voice on `m_device`.
+class AudioEmbedFactory final : public IEmbedFactory {
+public:
+    std::unique_ptr<IEmbed> Create(const EmbedRequest& request) override;
+    IAudioDevice* m_device = nullptr;
+    VirtualFileSystem* m_files = nullptr;
+    ServiceRegistry* m_services = nullptr;
+};
+
 class AudioModule final : public IModule {
 public:
     explicit AudioModule(std::unique_ptr<IAudioDevice> device);
@@ -44,6 +55,7 @@ private:
         std::uint32_t m_next = 0;
     };
     Streams m_streams;
+    AudioEmbedFactory m_embedFactory;
     std::vector<std::uint32_t> m_emitterVoices; ///< emitter voices last frame (to stop those whose entity vanished)
     float m_deviceScan = 0;                      ///< seconds until the next microphone list refresh
     void RefreshMicrophones(EngineContext& ctx);

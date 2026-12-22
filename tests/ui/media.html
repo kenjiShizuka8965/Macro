@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<!-- Media + timeline test page: ui_demo --page tests/ui/media.html (a 3D model, timed text, a scene sequence). -->
+<style>
+body { margin: 0; background: #1c2030; color: white; font-size: 28px; padding: 40px }
+model { width: 640px; height: 420px; background: #2c3248; border-radius: 16px }
+p { margin: 12px 0 }
+.title { animation: fade 0.6s }
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+</style>
+<body>
+<p class="title" id="t1" begin="0.5s" end="t2.begin">First line (0.5 s)</p>
+<p class="title" id="t2" begin="t1.begin+2s" dur="2s" fill="freeze">Second line (2 s later, frozen)</p>
+<model id="ship" src="engine://vr/controllers/valve-index/left.glb" camera-orbit="40deg 20deg" auto-rotate begin="t2.begin"></model>
+<p class="title" begin="ship.begin+1s">Drag the model to orbit, wheel to zoom</p>
+</body>

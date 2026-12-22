@@ -5,6 +5,7 @@
 //   engine.AddModule(std::make_unique<RenderModule>());
 //   engine.AddModule(std::make_unique<ModelsModule>());
 //   auto ship = ctx.assets->Load<Model3D>("game://models/ship.glb");
+#include "macro/core/UiEmbeds.hpp"
 #include <memory>
 
 #include "macro/core/Module.hpp"
@@ -21,6 +22,16 @@ struct ModelLoadOptions {
     std::uint32_t lodMinTriangles = 2000;
 };
 
+/// Serves <model> (glTF) and <splat> (.ply / .splat / .spz) in UI documents (ModelEmbed.cpp): rendered into a view
+/// target the element's size through the IRenderer3D service.
+class ViewEmbedFactory final : public IEmbedFactory {
+public:
+    std::unique_ptr<IEmbed> Create(const EmbedRequest& request) override;
+    ServiceRegistry* m_services = nullptr;
+    AssetManager* m_assets = nullptr;
+    VirtualFileSystem* m_files = nullptr;
+};
+
 class ModelsModule final : public IModule {
 public:
     explicit ModelsModule(ModelLoadOptions options = {}) : m_options(options) {}
@@ -30,6 +41,7 @@ public:
 
 private:
     ModelLoadOptions m_options;
+    ViewEmbedFactory m_views;
 };
 
 /// Uploads a parsed glTF model through `renderer`, decoding its images with `codecs` (null: no textures). The

@@ -12,7 +12,9 @@
 #include "macro/core/Events.hpp"
 #include "macro/core/Log.hpp"
 #include "macro/input/InputModule.hpp"
+#include "macro/audio/AudioModule.hpp"
 #include "macro/media/MediaModule.hpp"
+#include "macro/models/ModelsModule.hpp"
 #include "macro/platform/PlatformModule.hpp"
 #include "macro/render/RenderModule.hpp"
 #include "macro/runtime/CommandLine.hpp"
@@ -175,6 +177,8 @@ int main(int argc, char** argv) {
     engine.AddModule(std::make_unique<InputModule>(CreateDefaultGamepadBackend()));
     engine.AddModule(std::make_unique<MediaModule>()); // decodes <img> images
     engine.AddModule(std::make_unique<RenderModule>());
+    engine.AddModule(std::make_unique<AudioModule>(CreateDefaultAudioDevice())); // <audio>, <video>'s sound
+    engine.AddModule(std::make_unique<ModelsModule>()); // <model>, <splat>
     engine.AddModule(std::make_unique<ui::UiModule>());
     engine.AddModule(std::make_unique<DemoModule>(page));
     if (!engine.Initialize()) { return 1; }

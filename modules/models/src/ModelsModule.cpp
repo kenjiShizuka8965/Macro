@@ -150,6 +150,11 @@ bool ModelsModule::Initialize(EngineContext& ctx) {
         return false;
     }
     ctx.assets->RegisterLoader(std::make_unique<ModelLoader>(*renderer, *ctx.services, ctx.files, ctx.log, m_options));
+    if (ctx.embeds) { // <model> / <splat> in UI documents
+        m_views.m_services = ctx.services, m_views.m_assets = ctx.assets, m_views.m_files = ctx.files;
+        ctx.embeds->Register("model", &m_views, ctx.owner);
+        ctx.embeds->Register("splat", &m_views, ctx.owner);
+    }
     return true;
 }
 

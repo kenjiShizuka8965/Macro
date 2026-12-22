@@ -241,7 +241,7 @@ pub fn build(b: *std.Build) void {
     render.root_module.addIncludePath(b.path("lib/gfx/include")); // materials are gfx op graphs; GfxRenderDevice
 
 
-    const audio = engineModule(ctx, core, "audio", &.{ "AudioModule.cpp", "miniaudio/MiniaudioDevice.cpp", "miniaudio/AudioInput.cpp", "miniaudio/ControllerHaptics.cpp" }, "vendor/miniaudio");
+    const audio = engineModule(ctx, core, "audio", &.{ "AudioModule.cpp", "AudioEmbed.cpp", "miniaudio/MiniaudioDevice.cpp", "miniaudio/AudioInput.cpp", "miniaudio/ControllerHaptics.cpp" }, "vendor/miniaudio");
     const miniaudio = addVendorC(ctx, audio, "modules/audio/src/miniaudio", &.{"miniaudio_impl.c"}, "vendor/miniaudio");
     if (web) { // the same configuration for miniaudio itself and for our code that includes its header
         for ([_][]const u8{ "MA_NO_DEVICE_IO", "MA_NO_THREADING", "MA_NO_RUNTIME_LINKING", "MA_NO_ENCODING" }) |m| {
@@ -253,9 +253,9 @@ pub fn build(b: *std.Build) void {
     const physics = engineModule(ctx, core, "physics", &.{ "PhysicsModule.cpp", "box2d/Box2DPhysicsWorld.cpp" }, "vendor/box2d/include");
     _ = addVendorC(ctx, physics, "vendor/box2d/src", &box2d_sources, "vendor/box2d/include");
     // glTF models (Model3D assets) through the IRenderer3D service: only 3D games / scenes link it.
-    const models = engineModule(ctx, core, "models", &.{"ModelsModule.cpp"}, null);
+    const models = engineModule(ctx, core, "models", &.{ "ModelsModule.cpp", "ModelEmbed.cpp" }, null);
     // Media codecs (IMediaCodecs: image decode / encode) - the one place codec libraries live.
-    const media = engineModule(ctx, core, "media", &.{ "MediaModule.cpp", "PlatformCodecs.cpp" }, "vendor/stb");
+    const media = engineModule(ctx, core, "media", &.{ "MediaModule.cpp", "PlatformCodecs.cpp", "VideoEmbed.cpp" }, "vendor/stb");
     // Audio decoding (IMediaCodecs::DecodeAudio) uses miniaudio's decoders: the audio module's build of the library.
     media.root_module.addIncludePath(b.path("vendor/miniaudio"));
     media.root_module.linkLibrary(miniaudio);
@@ -527,7 +527,7 @@ pub fn build(b: *std.Build) void {
         const ui_demo = b.addExecutable(.{ .name = "ui_demo", .root_module = newModule(ctx) });
         ui_demo.root_module.addCSourceFiles(.{ .root = b.path("apps/ui_demo"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
         addAllPublicIncludes(b, ui_demo.root_module);
-        for ([_]*std.Build.Step.Compile{ runtime, platform, ui, input, media, render, gfx, core }) |lib| ui_demo.root_module.linkLibrary(lib);
+        for ([_]*std.Build.Step.Compile{ runtime, platform, ui, input, media, render, models, audio, gfx, core }) |lib| ui_demo.root_module.linkLibrary(lib);
         linkPlatformLibraries(ctx, ui_demo.root_module);
         b.installArtifact(ui_demo);
     }

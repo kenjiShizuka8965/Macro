@@ -115,6 +115,10 @@ bool AudioModule::Initialize(EngineContext& ctx) {
     m_mixer = std::make_unique<AudioDeviceVoiceMixer>(*m_device);
     ctx.services->Provide<IVoiceMixer>(m_mixer.get(), ctx.owner);
     ctx.services->Provide<IAudioStreams>(&m_streams, ctx.owner);
+    if (ctx.embeds) { // <audio> in UI documents (and <video>'s soundtrack)
+        m_embedFactory.m_device = m_device.get(), m_embedFactory.m_files = ctx.files, m_embedFactory.m_services = ctx.services;
+        ctx.embeds->Register("audio", &m_embedFactory, ctx.owner);
+    }
     m_input = std::make_unique<SelectedAudioInput>(CreateDefaultAudioInput());
     ctx.services->Provide<IAudioInput>(m_input.get(), ctx.owner);
     if (!m_nullDevice) { // (a run without sound hardware has no controller audio either)
