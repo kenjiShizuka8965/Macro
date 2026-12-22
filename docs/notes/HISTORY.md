@@ -886,3 +886,6 @@
 ## 2026-12-22 14:10
 - Media + timeline (33a5d9c, 03dc167): embed registry, video / audio / model / splat players, SMIL-style timing and
   commands for the scene frontend. GL screenshots under xvfb show the model, a splat ball and testsrc video frames.
+
+## 2026-12-22 ~15:00
+- Media gaps (dca28fa, transitions, 8a263b2 ScenePlayer/SceneModule, pause hold): see TODO. Next: P2P (user).

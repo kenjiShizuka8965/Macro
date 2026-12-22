@@ -40,10 +40,13 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
         syncbase (x.begin / x.end / x.click +- offsets); Document::Command("play|pause|stop|seek|volume|mute|loop|begin|
         end|restart"), TakeTimelineEvents (UiScreens collects them per screen); :playing/:paused/:ended.
         Verified: unit test (fake player), ui_demo + xvfb GL screenshots (model, splat, H.264 video frames).
-  - [ ] NEXT: wire the dialogue runtime's commands to Document::Command + "wait <id>" on timeline events (needs the
-        script-language decision, still OPEN); transitions on end (fill + fade out); video decode off the main thread +
-        zero-copy; A/V clock lock; check MP4 AAC through OpenAudio (soundtrack silent otherwise); CI page job for
-        tests/ui/media.html; gfx (Vulkan) path for <model> views untested, splats unsupported on gfx.
+  - [x] (22 Dec 15:00) gaps closed: ScenePlayer + SceneModule (Yarn on an HTML stage, ui_demo --scene, tests/ui/scene.*),
+        enter= / exit= fades + :entering / :exiting, next video frame decoded on a job worker, lip sync to the audio
+        device clock, MP4 AAC soundtrack (Linux: demuxer + FFmpeg aac), paused game holds players, CI runs ui-media-gl/
+        -gfx + ui-scene-gfx, <model> + <splat> verified on gfx (llvmpipe) too.
+  - [ ] Left: zero-copy / hardware video decode (docs/research/HardwareVideo.md); the English-like script language is
+        still OPEN (Yarn is what runs today); typewriter text, auto-advance, save/load of scene state (runner variables
+        + timeline) for the VN.
 - [x] the coverage properties (22 Dec 04:55): filter blur / drop-shadow (offset copies), backdrop-filter (veil),
         clip-path circle / ellipse / polygon (+ hit test), mask-image gradients (strips), mix-blend-mode (Blend::Multiply on
         every backend, premultiplied source), resize (grip + drag), writing-mode (sideways layout, drawn turned), small-caps
