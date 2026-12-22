@@ -228,6 +228,7 @@ struct Style {
     Length originX = Length::Percent(50), originY = Length::Percent(50);
     // ---- grid (display: grid)
     std::vector<Track> gridColumns, gridRows; ///< grid-template-columns / -rows (repeat(n, ...) expanded)
+    std::vector<Track> gridAutoColumns, gridAutoRows; ///< grid-auto-columns / -rows: the implicit tracks' sizes (repeated)
     int gridColumnStart = 0, gridColumnSpan = 1, gridRowStart = 0, gridRowSpan = 1; ///< start 0 = auto-placed; < 0 counts from the end line
     Align justifyItems = Align::Stretch, justifySelf = Align::Auto;
     // ---- transitions / animations (of PaintProps)

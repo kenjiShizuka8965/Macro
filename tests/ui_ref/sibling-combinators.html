@@ -1,0 +1,5 @@
+<!DOCTYPE html>
+<style>body { margin: 0 } div { box-sizing: border-box } .s > div { height: 10px; background: red } .s > .m ~ div { background: blue } .s > div:nth-child( 2n + 1 ) { width: 100px } .s > p + div { height: 10px } .s > p + div.g { background: green } p { margin: 0; height: 5px }</style>
+<body>
+<div class="s"><div></div><div class="m"></div><div></div><p></p><div></div></div>
+</body>

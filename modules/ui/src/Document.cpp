@@ -934,6 +934,8 @@ const CssProperty kProperties[] = {
     P("grid-row", false, d.gridRowStart = s.gridRowStart, d.gridRowSpan = s.gridRowSpan),
     P("grid-template-columns", false, d.gridColumns = s.gridColumns),
     P("grid-template-rows", false, d.gridRows = s.gridRows),
+    P("grid-auto-rows", false, d.gridAutoRows = s.gridAutoRows),
+    P("grid-auto-columns", false, d.gridAutoColumns = s.gridAutoColumns),
     P("height", false, d.height = s.height),
     P("inset", false, d.top = s.top, d.right = s.right, d.bottom = s.bottom, d.left = s.left),
     P("justify-content", false, d.justify = s.justify),
@@ -1186,6 +1188,8 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
     }
     else if (property == "grid-template-columns") { ParseTracks(value, st.gridColumns, env); }
     else if (property == "grid-template-rows") { ParseTracks(value, st.gridRows, env); }
+    else if (property == "grid-auto-rows") { ParseTracks(value, st.gridAutoRows, env); }
+    else if (property == "grid-auto-columns") { ParseTracks(value, st.gridAutoColumns, env); }
     else if (property == "grid-column") { ParseGridLine(value, st.gridColumnStart, st.gridColumnSpan); }
     else if (property == "grid-row") { ParseGridLine(value, st.gridRowStart, st.gridRowSpan); }
     else if (property == "justify-items") { ParseAlign(value == "normal" ? std::string_view("stretch") : value, st.justifyItems); }
@@ -1781,12 +1785,15 @@ void Document::AddStyleSheet(std::string_view cssText) {
             const std::vector<Decl> decls = toDecls(r.block);
             for (const auto& part : css::SplitCommas(r.prelude)) {
                 // normalise "a > b" -> "a>b" and runs of spaces -> one
-                std::string norm;
+                std::string norm; // combinators ' ' '>' '+' '~' without spaces around them (inside ( ) / [ ]: spaces dropped)
+                int depth = 0;
                 for (char c : css::Serialize(part)) {
+                    depth += (c == '(' || c == '[') ? 1 : (c == ')' || c == ']') ? -1 : 0;
+                    const bool combinator = depth == 0 && (c == '>' || c == '+' || c == '~');
                     if (std::isspace(static_cast<unsigned char>(c))) {
-                        if (!norm.empty() && norm.back() != ' ' && norm.back() != '>') { norm += ' '; }
-                    } else if (c == '>') {
-                        if (!norm.empty() && norm.back() == ' ') { norm.back() = '>'; } else { norm += '>'; }
+                        if (depth == 0 && !norm.empty() && norm.back() != ' ' && norm.back() != '>' && norm.back() != '+' && norm.back() != '~') { norm += ' '; }
+                    } else if (combinator) {
+                        if (!norm.empty() && norm.back() == ' ') { norm.back() = c; } else { norm += c; }
                     } else {
                         norm += c;
                     }
@@ -1851,6 +1858,8 @@ std::vector<std::pair<char, std::string_view>> CompoundFeatures(std::string_view
 }
 } // namespace
 
+std::size_t LastCombinator(std::string_view sel); // (below: Matches)
+
 struct Document::RuleIndex {
     struct Entry { std::array<std::uint64_t, 4> ancestors{}, self{}; int count = 0, selfCount = 0; };
     std::unordered_map<std::string, std::vector<std::uint32_t>> ids, classes, tags;
@@ -1862,7 +1871,7 @@ struct Document::RuleIndex {
         revert.resize(rules.size());
         std::unordered_map<std::string_view, int> classUse; // (a compound with several classes is filed under its rarest one)
         for (const Rule& r : rules) {
-            const std::size_t cut = r.selector.find_last_of(" >");
+            const std::size_t cut = LastCombinator(r.selector);
             for (const auto& [kind, name] : CompoundFeatures(cut == std::string::npos ? std::string_view(r.selector) : std::string_view(r.selector).substr(cut + 1))) {
                 if (kind == '.') { ++classUse[name]; }
             }
@@ -1871,7 +1880,7 @@ struct Document::RuleIndex {
             for (const Decl& dc : rules[k].declarations) { revert[k] = revert[k] || dc.value.starts_with("revert"); }
             const std::string_view sel = rules[k].selector;
             if (sel.ends_with("::before") || sel.ends_with("::after")) { continue; } // (generated boxes: their own pass)
-            const std::size_t cut = sel.find_last_of(" >");
+            const std::size_t cut = LastCombinator(sel);
             const auto features = CompoundFeatures(cut == std::string_view::npos ? sel : sel.substr(cut + 1));
             Entry& e = entries[k];
             char kind = 0;
@@ -1885,11 +1894,15 @@ struct Document::RuleIndex {
             (kind == '#' ? ids[std::string(name)] : kind == '.' ? classes[std::string(name)] : kind == 't' ? tags[std::string(name)] : universal).push_back(k);
             if (cut == std::string_view::npos) { continue; }
             std::string_view rest = sel.substr(0, cut);
-            while (!rest.empty() && e.count < 4) { // every ancestor compound's key must be on some ancestor
-                const std::size_t c2 = rest.find_last_of(" >");
+            char right = sel[cut]; // the combinator to the right of `rest`'s last compound
+            while (!rest.empty() && e.count < 4) { // the ancestor compounds' simple selectors must be on some ancestor
+                const std::size_t c2 = LastCombinator(rest);
                 const std::string_view compound = c2 == std::string_view::npos ? rest : rest.substr(c2 + 1);
-                for (const auto& [k2, n2] : CompoundFeatures(compound)) { if (e.count < 4) { e.ancestors[std::size_t(e.count++)] = FeatureHash(k2, n2); } }
+                if (right == ' ' || right == '>') { // (a compound left of '+' / '~' is a sibling, not an ancestor)
+                    for (const auto& [k2, n2] : CompoundFeatures(compound)) { if (e.count < 4) { e.ancestors[std::size_t(e.count++)] = FeatureHash(k2, n2); } }
+                }
                 if (c2 == std::string_view::npos) { break; }
+                right = rest[c2];
                 rest = rest.substr(0, c2);
             }
         }
@@ -2024,16 +2037,40 @@ bool MatchCompound(const std::vector<Node>& nodes, NodeId self, std::string_view
 
 } // namespace
 
+/// The last combinator (' ', '>', '+', '~') outside ( ) and [ ], or npos.
+std::size_t LastCombinator(std::string_view sel) {
+    int depth = 0;
+    for (std::size_t i = sel.size(); i-- > 0;) {
+        const char c = sel[i];
+        depth += (c == ')' || c == ']') ? 1 : (c == '(' || c == '[') ? -1 : 0;
+        if (depth == 0 && (c == ' ' || c == '>' || c == '+' || c == '~')) { return i; }
+    }
+    return std::string_view::npos;
+}
+
 bool Document::Matches(NodeId id, std::string_view selector) const {
     if (m_nodes[id].tag == "#text") { return false; } // (text nodes: no rules, they inherit)
     // Split at combinators from the right: the last compound must match the node, earlier ones ancestors
-    // (' ' any ancestor, '>' the parent).
-    std::size_t cut = selector.find_last_of(" >");
+    // (' ' any ancestor, '>' the parent) or earlier siblings ('+' the previous element, '~' any earlier one).
+    std::size_t cut = LastCombinator(selector);
     const std::string_view last = cut == std::string_view::npos ? selector : selector.substr(cut + 1);
     if (!MatchCompound(m_nodes, id, last)) { return false; }
     if (cut == std::string_view::npos) { return true; }
     const char combinator = selector[cut];
     const std::string_view before = selector.substr(0, cut);
+    if (combinator == '+' || combinator == '~') {
+        const NodeId parent = m_nodes[id].parent;
+        if (parent == kNoNode) { return false; }
+        const auto& sibs = m_nodes[parent].children;
+        const auto self = std::find(sibs.begin(), sibs.end(), id);
+        for (auto it = self; it != sibs.begin();) {
+            const NodeId s = *--it;
+            if (m_nodes[s].tag == "#text" || m_nodes[s].pseudo != 0) { continue; }
+            if (Matches(s, before)) { return true; }
+            if (combinator == '+') { return false; }
+        }
+        return false;
+    }
     NodeId p = m_nodes[id].parent;
     while (p != kNoNode) {
         if (Matches(p, before)) { return true; }
@@ -2507,7 +2544,9 @@ Document::GridSolution Document::SolveGrid(NodeId id, const std::vector<NodeId>&
     }
     const int nRows = std::max<int>(int(used.size()), int(st.gridRows.size()));
     // track sizes: px, % of the box, auto = the largest single-span item, fr = shares of what is left
-    auto sizeTracks = [&](const std::vector<Track>& tracks, int n, float avail, float gap, auto&& content) {
+    auto sizeTracks = [&](const std::vector<Track>& explicitTracks, const std::vector<Track>& implicitTracks, int n, float avail, float gap, auto&& content) {
+        std::vector<Track> tracks = explicitTracks; // implicit tracks: grid-auto-rows / -columns, repeated
+        for (int i = int(tracks.size()); i < n && !implicitTracks.empty(); ++i) { tracks.push_back(implicitTracks[std::size_t(i - int(explicitTracks.size())) % implicitTracks.size()]); }
         std::vector<float> size(std::size_t(n), 0.0f);
         float fixed = gap * float(std::max(0, n - 1)), fr = 0;
         for (int i = 0; i < n; ++i) {
@@ -2528,7 +2567,7 @@ Document::GridSolution Document::SolveGrid(NodeId id, const std::vector<NodeId>&
         }
         return size;
     };
-    out.cols = sizeTracks(st.gridColumns, nCols, width, st.columnGap, [&](int c) {
+    out.cols = sizeTracks(st.gridColumns, st.gridAutoColumns, nCols, width, st.columnGap, [&](int c) {
         float w = 0;
         for (std::size_t i = 0; i < kids.size(); ++i) {
             if (out.places[i].col != c || out.places[i].colSpan != 1) { continue; }
@@ -2538,7 +2577,7 @@ Document::GridSolution Document::SolveGrid(NodeId id, const std::vector<NodeId>&
         }
         return w;
     });
-    out.rows = sizeTracks(st.gridRows, nRows, height, st.rowGap, [&](int r) {
+    out.rows = sizeTracks(st.gridRows, st.gridAutoRows, nRows, height, st.rowGap, [&](int r) {
         float h = 0;
         for (std::size_t i = 0; i < kids.size(); ++i) {
             const auto& p = out.places[i];
