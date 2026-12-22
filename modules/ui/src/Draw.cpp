@@ -244,11 +244,23 @@ void Document::DrawBox(IRenderer2D& r, Vec2 reference, const Node& n, std::int16
         const Rect sb = Grow(Rect{box.min + Vec2{it->x, it->y}, box.max + Vec2{it->x, it->y}}, it->spread);
         SoftShape(r, c, sb, GrowRadii(st.radius, it->spread), it->blur, paint(it->color), layer);
     }
-    FillRounded(r, c, box, st.radius, paint(st.background), 0, layer);
-    for (auto it = st.backgrounds.rbegin(); it != st.backgrounds.rend(); ++it) { // first layer on top
-        if (it->kind != BackgroundLayer::Kind::Image) { Gradient(r, c, box, st.radius, *it, paint, layer); continue; }
+    // background-clip: the painting area (border / padding / content box); background-origin: where images are placed
+    auto areaOf = [&](int which) {
+        Rect a = box;
+        if (which >= 1) { a.min += Vec2{st.border.left, st.border.top}, a.max -= Vec2{st.border.right, st.border.bottom}; }
+        if (which >= 2) { a.min += Vec2{st.padding.left, st.padding.top}, a.max -= Vec2{st.padding.right, st.padding.bottom}; }
+        return a;
+    };
+    const Rect paintArea = areaOf(st.backgroundClip == 3 ? 0 : st.backgroundClip);
+    std::array<float, 4> paintRadius = st.radius;
+    if (st.backgroundClip == 1 || st.backgroundClip == 2) { for (float& rr : paintRadius) { rr = std::max(0.0f, rr - std::max(st.border.left, st.border.top)); } }
+    if (st.backgroundClip != 3) { FillRounded(r, c, paintArea, paintRadius, paint(st.background), 0, layer); } // (clip: text - the text draws in the background colour instead)
+    const bool clipped = st.backgroundClip == 1 || st.backgroundClip == 2;
+    if (clipped && !st.backgrounds.empty()) { r.PushClip(c.Clip(paintArea), DrawSpace::Canvas); }
+    for (auto it = st.backgrounds.rbegin(); it != st.backgrounds.rend() && st.backgroundClip != 3; ++it) { // first layer on top
+        if (it->kind != BackgroundLayer::Kind::Image) { Gradient(r, c, st.backgroundOrigin == 1 && !clipped ? box : areaOf(st.backgroundOrigin), clipped ? paintRadius : st.radius, *it, paint, layer); continue; }
         if (!n.backgroundImage.IsValid() || it->url != n.backgroundSrc) { continue; }
-        const Rect pad{{box.min.x + st.border.left, box.min.y + st.border.top}, {box.max.x - st.border.right, box.max.y - st.border.bottom}};
+        const Rect pad = areaOf(st.backgroundOrigin);
         const Vec2 area = pad.max - pad.min, natural = n.backgroundImageSize;
         if (area.x <= 0 || area.y <= 0 || natural.x <= 0 || natural.y <= 0) { continue; }
         Vec2 size = natural;
@@ -280,6 +292,7 @@ void Document::DrawBox(IRenderer2D& r, Vec2 reference, const Node& n, std::int16
         }
         r.PopClip();
     }
+    if (clipped && !st.backgrounds.empty()) { r.PopClip(); }
     // border
     const Edges& w = st.border;
     if (w.top > 0 || w.right > 0 || w.bottom > 0 || w.left > 0) {
@@ -550,7 +563,8 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
         if (!n.lines.empty()) { DrawLines(r, reference, font, n, textLayer, paint); }
         if (n.tag == "li" && st.listStyle != ListStyle::None && n.parent != kNoNode) { // list marker left of the content
             const float fs = st.fontSize, lh = LineHeight(st);
-            const float right = n.box.min.x + st.border.left + st.padding.left - fs * 0.35f, cy = n.box.min.y + st.border.top + st.padding.top + lh * 0.5f;
+            const float markerW = st.listStyle >= ListStyle::Decimal ? fs * 1.6f : fs * 0.9f; // (inside: the marker starts the content; its room is the text-indent ComputeStyles added)
+            const float right = n.box.min.x + st.border.left + st.padding.left + (st.listInside ? markerW - fs * 0.35f : -fs * 0.35f), cy = n.box.min.y + st.border.top + st.padding.top + lh * 0.5f;
             const Color mc = paint(st.color);
             if (st.listStyle >= ListStyle::Decimal) { // counted markers: <ol start>, <li value> reset the count
                 auto attr = [&](NodeId k, std::string_view name) -> int {
@@ -598,13 +612,14 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
             const Color gc = paint(Color{st.color.r, st.color.g, st.color.b, 0.5f});
             for (float d : {6.0f, 11.0f}) { r.DrawLine(c.Point({corner.x - d, corner.y}), c.Point({corner.x, corner.y - d}), c.Y(1.5f), gc, std::int16_t(textLayer + 2), DrawSpace::Canvas); }
         }
-        if (st.overflow == Overflow::Scroll && n.scrollMax > 0) { // thin scroll bar on the right edge
+        if (st.overflow == Overflow::Scroll && n.scrollMax > 0 && st.scrollbarWidth > 0) { // thin scroll bar on the right edge (scrollbar-width / -color)
             const float trackTop = n.box.min.y + st.border.top + 4, trackBottom = n.box.max.y - st.border.bottom - 4;
             const float track = std::max(trackBottom - trackTop, 1.0f), visible = n.box.max.y - n.box.min.y;
             const float thumb = std::max(track * visible / (visible + n.scrollMax), 24.0f);
             const float y0 = trackTop + (track - thumb) * (n.scrollY / n.scrollMax);
-            const float x1 = n.box.max.x - st.border.right - 4;
-            Fill(r, c, {{x1 - 6, y0}, {x1, y0 + thumb}}, paint(Color{1, 1, 1, 0.35f}), std::int16_t(textLayer + 2));
+            const float x1 = n.box.max.x - st.border.right - 4, bw = st.scrollbarWidth * 1.5f;
+            if (st.scrollbarTrack.a > 0) { Fill(r, c, {{x1 - bw, trackTop}, {x1, trackBottom}}, paint(st.scrollbarTrack), std::int16_t(textLayer + 2)); }
+            Fill(r, c, {{x1 - bw, y0}, {x1, y0 + thumb}}, paint(st.scrollbarThumb), std::int16_t(textLayer + 2));
         }
     }
     if (!shape.empty()) { r.PopClip(); }

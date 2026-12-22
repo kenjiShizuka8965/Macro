@@ -262,6 +262,11 @@ struct Style {
     std::uint8_t textAlignLast = 0; ///< 0 auto, 1 start, 2 center, 3 end, 4 justify
     std::uint8_t tabSize = 8;       ///< tab-size (spaces)
     std::uint16_t lineClamp = 0;
+    std::uint8_t backgroundClip = 0, backgroundOrigin = 1; ///< 0 border-box, 1 padding-box, 2 content-box (3 clip: text)
+    bool listInside = false;        ///< list-style-position: inside
+    float scrollbarWidth = 4;       ///< scrollbar-width: auto 4 px, thin 2 px, none 0
+    Color scrollbarThumb{1, 1, 1, 0.35f}, scrollbarTrack{0, 0, 0, 0}; ///< scrollbar-color
+    float scrollMarginTop = 0, scrollPaddingTop = 0; ///< scroll-margin / scroll-padding (top: where ScrollIntoView stops)
     std::uint8_t objectFit = 0;     ///< <img>: 0 fill, 1 contain, 2 cover, 3 none, 4 scale-down
     Vec2 objectPosition{0.5f, 0.5f}; ///< <img>: where the fitted image sits in its box (fractions)    ///< line-clamp: at most this many lines, the last ending in an ellipsis (0 none)
     bool textBalance = false;       ///< text-wrap: balance (lines of even length)

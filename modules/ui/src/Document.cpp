@@ -947,6 +947,14 @@ const CssProperty kProperties[] = {
     P("tab-size", true, d.tabSize = s.tabSize),
     P("line-clamp", false, d.lineClamp = s.lineClamp),
     P("object-fit", false, d.objectFit = s.objectFit),
+    P("background-clip", false, d.backgroundClip = s.backgroundClip),
+    P("background-origin", false, d.backgroundOrigin = s.backgroundOrigin),
+    P("list-style-position", true, d.listInside = s.listInside),
+    P("list-style-image", true, (void)d, (void)s),
+    P("scrollbar-width", false, d.scrollbarWidth = s.scrollbarWidth),
+    P("scrollbar-color", true, d.scrollbarThumb = s.scrollbarThumb, d.scrollbarTrack = s.scrollbarTrack),
+    P("scroll-margin", false, d.scrollMarginTop = s.scrollMarginTop),
+    P("scroll-padding", false, d.scrollPaddingTop = s.scrollPaddingTop),
     P("object-position", false, d.objectPosition = s.objectPosition),
     P("text-wrap", true, d.textBalance = s.textBalance),
     P("grid-auto-flow", false, d.gridColumnFlow = s.gridColumnFlow, d.gridDense = s.gridDense),
@@ -1237,6 +1245,8 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
             else if (part == "upper-alpha" || part == "upper-latin") { st.listStyle = ListStyle::UpperAlpha; }
             else if (part == "lower-roman") { st.listStyle = ListStyle::LowerRoman; }
             else if (part == "upper-roman") { st.listStyle = ListStyle::UpperRoman; }
+            else if (part == "inside") { st.listInside = true; }
+            else if (part == "outside") { st.listInside = false; }
         }
     }
     else if (property == "font-family") { st.fontFamily = FirstFamily(value); }
@@ -1312,6 +1322,28 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
     else if (property == "text-underline-offset") { st.underlineOffset = value == "auto" ? -1.0f : ParsePxEnv(value, f, env, st.fontSize) ? f : st.underlineOffset; }
     else if (property == "text-align-last") { st.textAlignLast = value == "start" || value == "left" ? 1 : value == "center" ? 2 : value == "end" || value == "right" ? 3 : value == "justify" ? 4 : 0; }
     else if (property == "tab-size" || property == "-moz-tab-size") { if (ParseNumber(value, f)) { st.tabSize = std::uint8_t(std::clamp(f, 0.0f, 32.0f)); } }
+    else if (property == "background-clip" || property == "-webkit-background-clip" || property == "background-origin") {
+        const auto first = SplitCommas(value).empty() ? value : Trim(SplitCommas(value)[0]);
+        const std::uint8_t v = first == "padding-box" ? 1 : first == "content-box" ? 2 : first == "text" ? 3 : 0;
+        if (property == "background-origin") { st.backgroundOrigin = std::min<std::uint8_t>(v, 2); } else { st.backgroundClip = v; }
+    }
+    else if (property == "list-style-position") { st.listInside = value == "inside"; }
+    else if (property == "list-style-image") { if (value != "none") { NoteUnsupported("list-style-image: url"); } }
+    else if (property == "scrollbar-width") { st.scrollbarWidth = value == "none" ? 0.0f : value == "thin" ? 2.0f : 4.0f; }
+    else if (property == "scrollbar-color") {
+        const auto p = SplitSpaces(value);
+        if (p.size() == 2) { ParseColor(p[0], st.scrollbarThumb), ParseColor(p[1], st.scrollbarTrack); }
+        else if (value == "auto") { st.scrollbarThumb = {1, 1, 1, 0.35f}, st.scrollbarTrack = {}; }
+    }
+    else if (property == "scroll-margin" || property == "scroll-margin-top" || property == "scroll-margin-block-start" || property == "scroll-margin-block") {
+        const auto p = SplitSpaces(value);
+        if (!p.empty() && ParsePxEnv(p[0], f, env, st.fontSize)) { st.scrollMarginTop = f; }
+    }
+    else if (property == "scroll-padding" || property == "scroll-padding-top" || property == "scroll-padding-block-start" || property == "scroll-padding-block") {
+        const auto p = SplitSpaces(value);
+        if (!p.empty() && ParsePxEnv(p[0], f, env, st.fontSize)) { st.scrollPaddingTop = f; }
+    }
+    else if (property.starts_with("scroll-margin-") || property.starts_with("scroll-padding-")) {} // (the other sides: ScrollIntoView aligns the top)
     else if (property == "object-fit") { st.objectFit = value == "contain" ? 1 : value == "cover" ? 2 : value == "none" ? 3 : value == "scale-down" ? 4 : 0; }
     else if (property == "object-position") {
         const auto p = SplitSpaces(value);
@@ -2833,6 +2865,12 @@ void Document::ComputeStyles() {
             for (Length* l : {&st.width, &st.minWidth, &st.maxWidth}) { if (l->unit == Length::Unit::Px) { l->value += fx; } }
             for (Length* l : {&st.height, &st.minHeight, &st.maxHeight}) { if (l->unit == Length::Unit::Px) { l->value += fy; } }
         }
+        if (st.backgroundClip == 3 && st.color.a < 0.5f) { // background-clip: text - the glyphs show the background: its colour (or the first gradient stop)
+            Color b = st.background;
+            if (b.a <= 0) { for (const BackgroundLayer& l : st.backgrounds) { if (!l.stops.empty()) { b = l.stops.front().first; break; } } }
+            if (b.a > 0) { st.color = b; }
+        }
+        if (st.listInside && st.display == Display::ListItem && st.listStyle != ListStyle::None) { st.textIndent += st.listStyle >= ListStyle::Decimal ? st.fontSize * 1.6f : st.fontSize * 0.9f; } // (room for the marker)
         if (m_standards && st.floatSide != 0) { // floats are block-level (CSS 2 9.7 blockification); absolute ones do not float
             if (st.position == Position::Absolute) { st.floatSide = 0; }
             else if (st.display == Display::Inline || st.display == Display::InlineBlock) { st.display = Display::Block, st.inlineLevel = false; }
@@ -4663,9 +4701,9 @@ void Document::ScrollIntoView(NodeId id) {
     for (NodeId p = m_nodes[id].parent; p != kNoNode; p = m_nodes[p].parent) {
         Node& s = m_nodes[p];
         if (s.style.overflow != Overflow::Scroll) { continue; }
-        const float top = s.box.min.y + s.style.border.top + s.style.padding.top, bottom = s.box.max.y - s.style.border.bottom - s.style.padding.bottom;
+        const float top = s.box.min.y + s.style.border.top + s.style.padding.top + s.style.scrollPaddingTop, bottom = s.box.max.y - s.style.border.bottom - s.style.padding.bottom;
         float delta = 0;
-        if (target.min.y < top) { delta = target.min.y - top; }
+        if (target.min.y - m_nodes[id].style.scrollMarginTop < top) { delta = target.min.y - m_nodes[id].style.scrollMarginTop - top; } // (scroll-margin / scroll-padding: room above)
         else if (target.max.y > bottom) { delta = std::min(target.max.y - bottom, target.min.y - top); }
         if (delta != 0) {
             s.scrollY = std::clamp(s.scrollY + delta, 0.0f, s.scrollMax);
