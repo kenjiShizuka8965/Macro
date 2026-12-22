@@ -529,13 +529,17 @@ bool Engine::RunFrame(double now) {
         // --frames does not end the run before then (a fast uncapped run reaches its frame limit first).
         std::remove(m_config.screenshotFile.c_str());
         m_screenshotQuitAt = now + 10.0;
+        m_screenshotFrame = static_cast<long long>(m_time.frame);
         m_logger.Info("Engine", "--screenshot-at: frame {} -> {}", m_config.screenshotAtFrame, m_config.screenshotFile);
     }
     if (m_screenshotQuitAt >= 0.0) {
         bool written = false;
         if (std::FILE* f = OpenFileUtf8(m_config.screenshotFile, "rb")) { written = true, std::fclose(f); }
         if (written || now >= m_screenshotQuitAt) {
-            if (!written) { m_logger.Error("Engine", "--screenshot-at: no screenshot was saved within 10 s"), m_exitCode = 1; }
+            if (!written) { // (frames since the request: 0-1 = the loop stalled; many = the capture was never taken or never saved)
+                m_logger.Error("Engine", "--screenshot-at: no screenshot was saved within 10 s ({} frames ran since the request)", static_cast<long long>(m_time.frame) - m_screenshotFrame);
+                m_exitCode = 1;
+            }
             m_quit = true;
             return false;
         }

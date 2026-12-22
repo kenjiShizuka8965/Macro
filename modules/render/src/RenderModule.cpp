@@ -251,7 +251,7 @@ void RenderModule::SaveScreenshot(EngineContext& ctx) {
             shot = std::move(m_shot);
         }
         if (!shot) {
-            if (m_shotWaitFrames > 0 && ++m_shotWaitFrames % 120 == 0) { // (diagnosis: a capture that never arrives)
+            if (m_shotWaitFrames > 0 && ++m_shotWaitFrames % 30 == 0) { // (diagnosis: a capture that never arrives)
                 ctx.log->Warn("Render", "Capture: still waiting for the captured frame after {} frames", m_shotWaitFrames); // (not "Screenshot": render_fixed.tas waits for that word)
             }
             return;
@@ -350,6 +350,7 @@ void RenderModule::Submit(EngineContext& ctx) {
             m_screenshotRequested = false;
             if (m_device->CanCapture()) {
                 m_shotWaitFrames = 1;
+                ctx.log->Info("Render", "Capture: frame recorded with a capture request"); // (not "Screenshot": render_fixed.tas waits for that word)
                 m_recorded.capture = [this](gfx::ImageData&& image) {
                     LockGuard lock(m_shotMutex);
                     m_shot = std::make_unique<gfx::ImageData>(std::move(image));

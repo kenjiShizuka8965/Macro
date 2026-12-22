@@ -181,6 +181,7 @@ pub fn build(b: *std.Build) void {
 
     // ---------------------------------------------------------------- core (no dependencies)
     const core = staticLib(ctx, "macro_core");
+    if (ctx.target.result.os.tag == .macos) core.root_module.linkFramework("Accelerate", .{}); // core/simd/Gemm (cblas_sgemm): every executable that links core
     core.root_module.addIncludePath(b.path("core/include"));
     core.root_module.addCSourceFiles(.{
         .root = b.path("core/src"),

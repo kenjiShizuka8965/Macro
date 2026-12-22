@@ -257,7 +257,7 @@ def main():
             code, out, secs, timed_out = run(prefix + cmd, cwd=repo, timeout=args.timeout)
             errors = [l.strip() for l in out.splitlines() if "[ERROR]" in l][:3]
             if not png.exists(): # (why: the run's warnings and its last lines)
-                errors += [l.strip() for l in out.splitlines() if "[WARN]" in l and "Audio" not in l][:4]
+                errors += [l.strip() for l in out.splitlines() if ("[WARN]" in l and "Audio" not in l) or "Capture:" in l][:6]
                 errors += ["last line: " + l.strip() for l in out.splitlines()[-2:]]
             fell_back = "using the software backend" in out or "falling back to gl" in out.lower() or "fallback to OpenGL" in out
             took = png.exists() and png.stat().st_size > 0
