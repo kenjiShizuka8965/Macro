@@ -1,8 +1,44 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
-## GPU compute next (22 Dec 01:15)
-- Matrix units: MatMulTile done (XTX 28.3 TF, M5 1955 GF). Next: 128x128 tiles / 256 threads, halves staged directly, double buffering; M1 simdgroup path (409 GF) restructure or leave on tiled64.
-- f16 MatMul: use fp32 tiled64 when it beats the matrix path on the device (the XTX matrix path is 4.9-9.8 TFLOPS).
-- ui scene screenshot: fixed (skip-unchanged starved ReadbackLater) - confirm on CI.
+## NOW (user 22 Dec 03:26): matrix on the back burner; HTML/CSS correctness next
+Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
+- [ ] 1. css-syntax-3 tokenizer + parser (component values, error recovery) replacing the string splitting in Document.cpp
+- [ ] 2. property table (inherited?, initial, parser) -> initial / inherit / unset / revert, specified -> computed -> used
+- [ ] 3. cascade origins + @layer; a user-agent stylesheet instead of TagDefaults()
+- [ ] 4. normal flow: block formatting context (margin collapsing, later floats / clear), inline formatting context with
+        a line builder (shared line boxes across elements, baselines, vertical-align, white-space, text-align),
+        real display outer/inner types (block, inline, inline-block, flow-root, flex, grid, list-item, contents, none)
+- [ ] 5. intrinsic sizing: available space (definite / min-content / max-content), flex + grid use it
+- [ ] 6. HTML tokenizer + tree builder (implied end tags, li/p auto-close, raw text: style/script/textarea, char refs in attributes)
+- [ ] 7. Stylo-style speedups: shared style structs, style sharing cache, ancestor Bloom filter, class/state invalidation
+- [ ] tests: WPT reftest subset (css/CSS2 normal-flow, margin-padding-clear, linebox, css-flexbox, css-grid basics,
+        css-syntax, css-cascade) rendered test vs reference in our engine; layout-tree text dumps for our pages
+
+## Back burner (collected 22 Dec 03:30 so nothing lives only in chat)
+- Matrix units: MatMulTile done (XTX 28.3 TF, M5 1955 GF; default for f16 on matrix-unit GPUs, not M1/M2). Next: 128x128
+  tiles / 256 threads, halves staged directly (no f32 shared hop), double buffering; M1 simdgroup path (409 GF) restructure.
+- CPU / SIMD: SME2 on the M5; VNNI / i8mm kernels for GGUF quant blocks; register tiling or a JIT for the software
+  renderer (its interpreter is memory-bound: AVX-512 gave nothing); multi-accumulator loops are done (Loop with vectors).
+- Dtypes: Q2_K, Q3_K, Q5_K and the IQ codebooks on the GPU (the GGUF reader in core/Gguf knows every block size);
+  native 8/16-bit storage lowering; typed IR values with real integer compares; image formats (R8, RG16F,
+  R11G11B10F, BC/ASTC); matmul in bf16 / int8 / quant blocks; a GGUF -> GPU loader using core/Gguf + lib Dtypes.
+- Renderer parity: render-validate gallery gfx vs gl mean 14.6/255 on xtx-linux (only failing CI job left).
+- Multi-binding heap for devices with a 128 MB storage-range limit (llvmpipe skips big frames).
+- Online / voice / Steam / mods (plan: MacroEngine/docs/research/online-steam-modding-plan.md; user's design asks):
+  - [ ] Voice: Opus (vendored libopus), voice channel over NetModule, push-to-talk / push-to-mute / always-on / off,
+        voice activity detection, per-person volume + mute, log-scale (dB) gain sliders with a limiter, 64 players
+        (decode only the loudest / nearest N), call mode (non-spatial, like a phone call) vs in-world mode (a
+        SpatialEmitter: HRTF, proximity, occlusion), 2D games: HRTF placement on screen position
+  - [ ] Networking: LAN discovery + invite codes, cross-machine NetModule, RollbackSession driven by NetModule (P2P),
+        delta snapshots, P2P mesh routing with a link-cost map (relay through the best peer when a direct link is bad)
+  - [ ] steam module: -Dsteamworks_sdk=PATH (SDK at /home/claude/work/sdk/sdk, NEVER committed), flat API, app 480 for
+        testing; identity / friends / avatars, stats / achievements, Steam Networking Sockets transport, lobbies + invites,
+        overlay, Steam Input gamepad backend, Workshop (UGC) behind IModSource
+  - [ ] Mods: mod.json + asset mods via mods://, signed content-addressed distribution (hash per file, publisher keys),
+        wasm logic runtime + capability API, `macro mod` CLI (new / build / run / pack / validate / publish), mod
+        manager UI (local + Workshop)
+  - [ ] Controllers (ask user): vendor SDL3's gamepad + HIDAPI drivers for DS4 / DualSense / Xbox / Steam Controller
+        (gyro, touchpad, lightbar, adaptive triggers); Steam Input when running under Steam
+- CI: xtx-win runner stale since 19 Dec (ui_focus TAS failing there).
 
 ## Next goal: coverage (19 Dec)
 - [ ] GLM: feature coverage tests (brief 2026-12-19) -> review the patch
