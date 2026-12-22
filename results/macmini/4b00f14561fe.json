@@ -1,0 +1,31 @@
+{
+ "changed": 2,
+ "commit": "4b00f14561fe699d94a9f86a120ba428f1f002cf7f072475bbc90f501d6bee21",
+ "finished": "2026-12-22T14:19:52+00:00",
+ "host": {
+  "cpu": "Apple M1",
+  "cpu_flags": [
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "neon"
+  ],
+  "cpus": 8,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M1"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.13.5",
+  "ram_gb": 8.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {},
+ "machine": "macmini",
+ "ok": true,
+ "schema": 1,
+ "skipped": "docs only",
+ "started": "2026-12-22T14:19:52+00:00",
+ "subject": "Notes"
+}
