@@ -12,8 +12,11 @@
 //   p2p         direct links + one-hop relays through neighbours (MeshNode)
 //   p2p-direct  direct links only (what relays add)
 //   server      everyone talks to a dedicated server in a datacentre, which forwards by interest
-// Workload: each player sends its state (64 bytes) 20 times a second to every player it is interested in (everyone
-// up to 45 players; in bigger games groups of ~15 on a map, each seeing the ~45 nearest).
+// Workload (--workload): who a player sends to is everyone it is interested in (everyone up to 45 players; in bigger
+// games groups of ~15 on a map, each seeing the ~45 nearest).
+//   avatar (default)  social VR avatar snapshots (IK targets + parameters, ~124 bytes) at distance tiers: 10 Hz to
+//                     the 5 nearest, 5 Hz to the next 15, 1 Hz to the rest (docs/research/reports/...-D-networking-characters.md)
+//   state             a fast game: 64 bytes, 20 Hz, to everyone in view
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -127,7 +130,7 @@ const char* NatName(Nat n) { return n == Nat::Open ? "open" : n == Nat::Cone ? "
 
 std::string Num(double v) { char b[32]; std::snprintf(b, sizeof b, "%.6g", std::isfinite(v) ? v : -1.0); return b; }
 
-struct Options { double warmMs = 5000, measureMs = 10000, tickMs = 5; std::uint64_t seed = 1; std::string traceDir; bool verbose = false; };
+struct Options { double warmMs = 5000, measureMs = 10000, tickMs = 5; std::uint64_t seed = 1; std::string traceDir, workload = "avatar"; bool verbose = false; };
 
 std::string Run(const Scenario& sc, const Options& opt) {
     const auto wall0 = std::chrono::steady_clock::now();
@@ -195,6 +198,20 @@ std::string Run(const Scenario& sc, const Options& opt) {
         }
         interestSum += double(interest[std::size_t(a)].size());
     }
+    // send tiers: tier[viewer][target] (0 every send, 1 every 2nd, 2 every 10th) by how near the target is to the viewer
+    const bool avatar = opt.workload == "avatar";
+    std::vector<std::vector<std::uint8_t>> tier(std::size_t(n), std::vector<std::uint8_t>(std::size_t(n), 0));
+    if (avatar) {
+        for (int a = 0; a < n; ++a) {
+            auto byDistance = interest[std::size_t(a)];
+            std::sort(byDistance.begin(), byDistance.end(), [&](MeshNodeId x, MeshNodeId y) { return d2(a, x) < d2(a, y); });
+            for (std::size_t r = 0; r < byDistance.size(); ++r) { tier[std::size_t(a)][byDistance[r]] = std::uint8_t(r < 5 ? 0 : r < 20 ? 1 : 2); }
+        }
+    }
+    const std::uint32_t tierEvery[3] = {1, 2, 10};
+    auto due = [&](int viewer, int target, std::uint32_t sendSeq) { return sendSeq % tierEvery[tier[std::size_t(viewer)][std::size_t(target)]] == 0; };
+    const std::size_t payloadBytes = avatar ? 124 : 64;
+    const double sendPeriodMs = avatar ? 100 : 50;
     // transports + mesh nodes
     TransportDesc desc;
     desc.channels = {{Delivery::Reliable}, {Delivery::Unreliable}};
@@ -244,8 +261,8 @@ std::string Run(const Scenario& sc, const Options& opt) {
     }
     std::uint64_t flightCounter = 0;
     std::vector<std::uint32_t> seq(nodes.size(), 0);
-    std::vector<std::byte> payload(64);
-    const int periodTicks = int(50 / opt.tickMs);
+    std::vector<std::byte> payload(payloadBytes);
+    const int periodTicks = int(sendPeriodMs / opt.tickMs);
     int tick = 0;
     for (double now = 0; now <= end + drain; now += opt.tickMs, ++tick) {
         net.Advance(now - net.Now());
@@ -259,14 +276,16 @@ std::string Run(const Scenario& sc, const Options& opt) {
                 const std::uint16_t origin = std::uint16_t(d.id);
                 std::memcpy(payload.data(), &origin, 2), std::memcpy(payload.data() + 2, &s, 4), std::memcpy(payload.data() + 8, &now, 8);
                 const auto& targets = interest[std::size_t(d.id)];
+                std::size_t wanted = 0;
+                for (MeshNodeId t : targets) { wanted += due(t, d.id, s); }
                 if (measuring) {
-                    expected += targets.size();
-                    if (const int b = int((now - opt.warmMs) / 500); b < bins) { binExpected[std::size_t(b)] += targets.size(); }
+                    expected += wanted;
+                    if (const int b = int((now - opt.warmMs) / 500); b < bins) { binExpected[std::size_t(b)] += wanted; }
                 }
                 if (server) {
-                    if (!d.mesh->Send(MeshNodeId(n), payload, false) && measuring) { unroutable += targets.size(); }
+                    if (wanted && !d.mesh->Send(MeshNodeId(n), payload, false) && measuring) { unroutable += wanted; }
                 } else {
-                    for (MeshNodeId t : targets) { if (!d.mesh->Send(t, payload, false) && measuring) { ++unroutable; } }
+                    for (MeshNodeId t : targets) { if (due(t, d.id, s) && !d.mesh->Send(t, payload, false) && measuring) { ++unroutable; } }
                 }
             }
             for (MeshMessage& m : d.mesh->Received()) {
@@ -274,8 +293,10 @@ std::string Run(const Scenario& sc, const Options& opt) {
                 std::uint16_t origin = 0;
                 double sentAt = 0;
                 std::memcpy(&origin, m.bytes.data(), 2), std::memcpy(&sentAt, m.bytes.data() + 8, 8);
-                if (d.server) { // forward by interest
-                    for (MeshNodeId t : interest[origin]) { d.mesh->Send(t, m.bytes, false); }
+                if (d.server) { // forward by interest (and by each receiver's distance tier)
+                    std::uint32_t s = 0;
+                    std::memcpy(&s, m.bytes.data() + 2, 4);
+                    for (MeshNodeId t : interest[origin]) { if (due(t, origin, s)) { d.mesh->Send(t, m.bytes, false); } }
                     continue;
                 }
                 if (sentAt < opt.warmMs || sentAt >= end) { continue; }
@@ -328,6 +349,8 @@ std::string Run(const Scenario& sc, const Options& opt) {
     std::vector<double> lat = latency, str = stretch, lt = linkTimes;
     std::ostringstream j;
     j << "{\"scenario\":\"" << sc.Name() << "\",\"profile\":\"" << sc.profile << "\",\"size\":" << n << ",\"mode\":\"" << sc.mode << "\""
+      << ",\"workload\":\"" << opt.workload << "\"";
+    j << ""
       << ",\"interest\":" << Num(interestSum / std::max(1, n)) << ",\"pairs\":" << pairs << ",\"direct\":" << direct << ",\"relayed\":" << relayed
       << ",\"unreachable\":" << none << ",\"link_p50_ms\":" << Num(Percentile(lt, 0.5)) << ",\"link_p95_ms\":" << Num(Percentile(lt, 0.95))
       << ",\"expected\":" << expected << ",\"delivered\":" << Num(deliveredRatio) << ",\"late\":" << late << ",\"unroutable\":" << unroutable
@@ -425,9 +448,10 @@ int main(int argc, char** argv) {
         else if (a == "--seed") { opt.seed = std::uint64_t(std::atoll(next().c_str())); }
         else if (a == "--list") { list = true; }
         else if (a == "--verbose") { opt.verbose = true; }
+        else if (a == "--workload") { opt.workload = next(); if (opt.workload != "avatar" && opt.workload != "state") { std::fprintf(stderr, "net_sim: --workload avatar|state\n"); return 2; } }
         else {
             std::printf("usage: net_sim [--list] [--profile lan,broadband,global,hostile|all] [--sizes 1,2,...] [--modes p2p,p2p-direct,server]\n"
-                        "               [--shard I/N] [--json FILE] [--trace DIR] [--seconds MEASURE] [--seed S]\n");
+                        "               [--shard I/N] [--json FILE] [--trace DIR] [--seconds MEASURE] [--seed S] [--workload avatar|state]\n");
             return 2;
         }
     }

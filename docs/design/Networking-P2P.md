@@ -211,3 +211,16 @@ What it says:
 - Strict-NAT-heavy networks need a relay that is not a player: the self-hostable rendezvous + relay server.
 - Congestion control must not treat random radio / satellite loss as congestion (fixed: back off only on queueing
   or heavy loss).
+
+Update (22 Dec, evening): the default workload is now **avatar** (report D: ~124-byte IK-target snapshots at
+distance tiers 10 / 5 / 1 Hz for the 5 / next 15 / rest of the ~45 in view); the earlier numbers above are the
+`--workload state` game (64 B at 20 Hz to all). With avatars, 64 players: broadband p2p 99.7% delivered (p50 45 ms,
+player upload p50 ~320 kbit/s including ~62 B/packet of IP+UDP+crypto+mesh headers), global p2p 99.4% with relays vs
+61% direct-only, hostile p2p 57% vs server 95%. Header overhead is now half the payload: batching several
+recipients' snapshots is not possible point-to-point, so a fan-out (relay / server) path halves upload as well.
+
+CI p2p job fixes (22 Dec): IPv6 addresses were published with brackets and dialled as "[[...]]" (every IPv6 probe
+failed to parse); a family failed if any of its addresses did not answer (VPN / container interfaces); each run
+restarted the listener on a new port while older entries still pointed at the old one. Now: bare addresses, a
+family works if any address confirms the transfer, and a fixed listener port (47777, MACRO_CI_P2P_PORT) with the
+machine's fixed key keeps address + identity across restarts.

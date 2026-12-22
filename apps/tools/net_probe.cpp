@@ -143,7 +143,7 @@ int main(int argc, char** argv) {
     if (addresses) {
         std::string out = "{\"addresses\":[";
         bool first = true;
-        for (const NetAddress& n : NetAddress::Local()) { std::string s = n.ToString(); s = s.substr(0, s.rfind(':')); out += (first ? "" : ",") + Json(s), first = false; }
+        for (const NetAddress& n : NetAddress::Local()) { std::string s = n.ToString(); s = s.substr(0, s.rfind(':')); if (s.size() > 2 && s.front() == '[') { s = s.substr(1, s.size() - 2); } out += (first ? "" : ",") + Json(s), first = false; }
         std::printf("%s]}\n", out.c_str());
         return 0;
     }
@@ -153,7 +153,7 @@ int main(int argc, char** argv) {
     if (!info.empty()) {
         std::string out = "{\"identity\":" + Json(t.LocalIdentity()) + ",\"port\":" + std::to_string(t.LocalPort()) + ",\"addresses\":[";
         bool first = true;
-        for (const NetAddress& n : NetAddress::Local()) { std::string s = n.ToString(); s = s.substr(0, s.rfind(':')); out += (first ? "" : ",") + Json(s), first = false; }
+        for (const NetAddress& n : NetAddress::Local()) { std::string s = n.ToString(); s = s.substr(0, s.rfind(':')); if (s.size() > 2 && s.front() == '[') { s = s.substr(1, s.size() - 2); } out += (first ? "" : ",") + Json(s), first = false; }
         std::ofstream(info) << out << "]}\n";
     }
     std::printf("net_probe: identity %s, port %u\n", t.LocalIdentity().c_str(), t.LocalPort());

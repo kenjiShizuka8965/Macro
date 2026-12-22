@@ -940,3 +940,14 @@
   view, NAT shapes, uplink-load fill, links, relay routes, unreachable pairs, animated messages, node details,
   comparison small multiples (delivered / p95 / busiest upload x profile, modes coloured) + table. Checked in
   headless Chrome (dark + light): no script errors, no label overlaps, selection works.
+
+## 2026-12-22 18:45
+- GLM reports A-E (procedural characters brief) saved to docs/research/reports/ (+ README index of all reports).
+- CI p2p diagnosis: every IPv6 dial failed ("bad address": net_probe printed IPv6 as "[...]" and the job wrapped
+  it again); a family failed when one of several addresses (VPN/docker) did not answer; listener restarts moved
+  ports under still-live entries. Fixed: bare addresses, any-address-succeeds, fixed port 47777 + fixed key.
+  IPv4 LAN worked where entries were current: macmini->xtx-linux 548 Mbit/s rtt 0.9 ms, m5-air->xtx-linux 493 Mbit/s,
+  macmini->m5-air 350 Mbit/s.
+- Low-end runner: profiles.json "low" (thinkpad: build, test, validate, net, p2p, usage, tas, stress, ops) with
+  build_jobs 4 (-j4 on every zig build for 8 GB RAM); README Fedora KDE setup (RPM Fusion ffmpeg for H.264/AAC).
+- net_sim default workload "avatar" (report D tiers); "state" kept.

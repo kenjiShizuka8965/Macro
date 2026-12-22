@@ -977,3 +977,13 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
       relay server fallback (hostile: a third of pairs unroutable); a fan-out helper (players with good uplinks or the
       host forward for thin-uplink players); reliable events + voice in the workload; churn (joins/leaves, moving interest).
 - [ ] net_sim cost superlinear (256 -> 512 p2p: 27 s -> 124 s): profile.
+- [ ] Characters (report E ranking): 1 predictive walk cycle (Holden exact spring trajectory, whiskers at footfall
+      phases, footholds on tread centres, stride warping) 2 inertialization transitions + foot lock 3 avatar IK-target
+      snapshots (smallest-three quats, root-relative positions, distance tiers 10/5/1 Hz) 4 parameter system (256-bit
+      budget) + OSC bus 5 contacts (tag senders/receivers) 6 face/viseme/eye (Unified Expressions names, 15 visemes)
+      7 PhysBone-grade spring bones (limits, grab/pose) 8 tracking-type fallbacks 9 world interaction (grips, doors,
+      rails) 10 two-avatar kit (bumps, hand-holding, hugs). Probe additions: batched rays with normals + no-hit,
+      sphere casts, overlaps with relative velocity, interactable hinge queries, avatar collider registry.
+- [ ] ThinkPad runner: add to netsim machines once it reports (an unlisted shard is never run; a listed offline
+      machine leaves its shard unrun).
+- [ ] Check CI p2p after the fixes; if a Mac never answers inbound, allow net_probe in the macOS firewall.

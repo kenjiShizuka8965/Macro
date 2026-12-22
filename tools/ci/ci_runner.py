@@ -88,9 +88,24 @@ def log(msg):
     print(f"[ci {datetime.datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
+ZIG_BUILD_JOBS = 0 # >0: every `zig build` gets -jN (profiles.json "build_jobs": machines with little RAM)
+
+
+def with_build_jobs(cmd):
+    """`zig build ...` (also when wrapped, e.g. by a counter tool) with -jN inserted after `build`."""
+    if ZIG_BUILD_JOBS <= 0:
+        return cmd
+    cmd = list(cmd)
+    for i in range(len(cmd) - 1):
+        if Path(str(cmd[i])).name.startswith("zig") and cmd[i + 1] == "build" and not any(str(a).startswith("-j") for a in cmd):
+            return cmd[:i + 2] + [f"-j{ZIG_BUILD_JOBS}"] + cmd[i + 2:]
+    return cmd
+
+
 def run(cmd, cwd=None, timeout=None, env=None, check=False):
     """Runs a command (a list: no shell), returns (exit code, combined output, seconds, timed out)."""
     t0 = time.time()
+    cmd = with_build_jobs(cmd)
     try:
         p = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
         out = p.stdout.decode("utf-8", "replace")
@@ -602,6 +617,7 @@ def validate_job(home, repo, logs, zig):
             "tools": {k: bool(v) for k, v in tools.items()}}
 
 
+P2P_PORT = int(os.environ.get("MACRO_CI_P2P_PORT", "47777")) # fixed: a restarted listener keeps its address (+ its key: identity)
 P2P_LISTEN = 1800 # seconds each runner's listener keeps answering (machines that arrive later dial it)
 P2P_MARGIN = 90   # dial only listeners with at least this long left (a dial takes up to ~60 s)
 P2P_BUDGET = 300  # hard cap on the job's dialling, however many entries there are
@@ -638,13 +654,19 @@ def p2p_job(args, home, repo, logs):
             os.kill(old, signal.SIGTERM)
     except (OSError, ValueError):
         pass
-    listener = subprocess.Popen([str(app), "--listen", "0", "--seconds", str(P2P_LISTEN), "--info", str(info), "--key", str(home / "p2p.key")],
-                                cwd=repo, stdout=listener_log, stderr=subprocess.STDOUT, start_new_session=True)
-    pid_file.write_text(str(listener.pid))
-    for _ in range(50):
+    for port in (P2P_PORT, P2P_PORT, P2P_PORT, 0): # (the old listener may take a moment to let go of the port; last resort: any)
+        listener = subprocess.Popen([str(app), "--listen", str(port), "--seconds", str(P2P_LISTEN), "--info", str(info), "--key", str(home / "p2p.key")],
+                                    cwd=repo, stdout=listener_log, stderr=subprocess.STDOUT, start_new_session=True)
+        for _ in range(30):
+            if (info.exists() and info.stat().st_size > 0) or listener.poll() is not None:
+                break
+            time.sleep(0.1)
         if info.exists() and info.stat().st_size > 0:
             break
-        time.sleep(0.1)
+        if listener.poll() is None:
+            listener.kill()
+        time.sleep(1)
+    pid_file.write_text(str(listener.pid))
     try:
         me = json.loads(info.read_text())
     except (OSError, ValueError):
@@ -696,7 +718,8 @@ def p2p_job(args, home, repo, logs):
         if time.time() > deadline:
             lines.append(f"p2p: dialling budget ({P2P_BUDGET} s) used up; {machine} not dialled")
             continue
-        families = {"IPv6": [a for a in peer.get("addresses", []) if ":" in a], "IPv4": [a for a in peer.get("addresses", []) if ":" not in a]}
+        addrs_all = [a.strip("[]") for a in peer.get("addresses", [])] # (older entries carried IPv6 in brackets)
+        families = {"IPv6": [a for a in addrs_all if ":" in a], "IPv4": [a for a in addrs_all if ":" not in a]}
         results = []
         for family, addrs in families.items():
             if not addrs:
@@ -706,6 +729,11 @@ def p2p_job(args, home, repo, logs):
             code, out, _, _ = run([str(app), "--connect", targets, "--bulk", "8", "--seconds", "25", "--json", str(out_json), "--key", str(home / "p2p.key")],
                                   cwd=repo, timeout=60)
             (logs / f"p2p-{machine}-{family}.log").write_text(out, encoding="utf-8")
+            try: # a family works when any of its addresses connected and confirmed the transfer (others may be VPN / container ones)
+                probes = json.loads(out_json.read_text()).get("probes", [])
+            except (OSError, ValueError):
+                probes = []
+            code = 0 if any(p.get("bulk_ok") for p in probes) else 1
             for l in out.splitlines():
                 if l.startswith("net_probe: ") and "identity" not in l:
                     metrics = l.split(": ", 2)[-1] if l.count(": ") >= 2 else l
@@ -1062,6 +1090,8 @@ def load_profile(repo, machine):
     try:
         cfg = json.loads((repo / "tools" / "ci" / "profiles.json").read_text(encoding="utf-8"))
         name = cfg.get("machines", {}).get(machine, cfg.get("default"))
+        global ZIG_BUILD_JOBS
+        ZIG_BUILD_JOBS = int(cfg["profiles"][name].get("build_jobs", 0))
         return name, cfg["profiles"][name]["jobs"]
     except (OSError, ValueError, KeyError, TypeError):
         return None, None
