@@ -192,7 +192,9 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
     // Matrix units: per 64-thread group one 16x16 tile of C, inputs in chunks of 16 (the units' K) -
     // the DenseMatrixImpl staging (lib/Nn.cpp) with arbitrary a/b/c instead of a layer's fixed layout.
     const std::uint32_t rowTiles = (m + 15) / 16, outTiles = n / 16;
-    constexpr std::uint32_t kc = 16, A = 0, B = kc * 16, C = 2 * kc * 16;
+    // K chunk: 64 where K allows (4 matrix multiply-adds per staging round: a quarter of the barriers and C round trips
+    // of 16), else 32 / 16. Shared: A 16 x kc + B kc x 16 + C 256 words (2304 at 64).
+    const std::uint32_t kc = k % 64 == 0 ? 64 : k % 32 == 0 ? 32 : 16, A = 0, B = kc * 16, C = 2 * kc * 16;
     // 2D grid (one dispatch side is capped near 512K threads): x = output tile x 64 threads, y = row tile
     f.Compute(name + ".matrix", outTiles * 64, rowTiles, {}, buffers, [&](KernelContext& kt) {
         kt.Shared(C + 256);
@@ -204,13 +206,15 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
         const Expr cAt = IAdd(Bits(C), IAdd(IMul(r, Bits(16u)), q4));
         const Expr rowOk = Less(ToFloat(row), Expr(float(m)));
         kt.Store(sh, cAt, add ? kt.Load(2, Select(rowOk, IAdd(IMul(row, Bits(n)), o), Bits(0xFFFFFFF0u))) : Expr(0.0f));
+        const std::uint32_t perRow = kc / 4; // float4s per A row
         for (std::uint32_t c = 0; c < k / kc; ++c) {
-            { // stage A (16 rows x kc) and B (kc x 16): 256 words each = one float4 per thread (64 threads)
-                const Expr ar = IShr(l, Bits(2u)), ac = IMul(IAnd(l, Bits(3u)), Bits(4u)); // kc / 4 = 4 float4 per row
+            for (std::uint32_t j = 0; j < kc / 16; ++j) { // stage A (16 rows x kc) and B (kc x 16): kc / 16 float4s per thread each
+                const Expr i = IAdd(l, Bits(64u * j));
+                const Expr ar = IDiv(i, Bits(perRow)), ac = IMul(IMod(i, Bits(perRow)), Bits(4u));
                 const Expr inRow = IAdd(IMul(rowTile, Bits(16u)), ar);
                 kt.Store(sh, IAdd(Bits(A), IAdd(IMul(ar, Bits(kc)), ac)),
                          kt.Load(0, Select(Less(ToFloat(inRow), Expr(float(m))), IAdd(IMul(inRow, Bits(k)), IAdd(Bits(c * kc), ac)), Bits(0xFFFFFFF0u))));
-                const Expr bk = IShr(l, Bits(2u)), bn = IMul(IAnd(l, Bits(3u)), Bits(4u));
+                const Expr bk = IShr(i, Bits(2u)), bn = IMul(IAnd(i, Bits(3u)), Bits(4u));
                 kt.Store(sh, IAdd(Bits(B), IAdd(IMul(bk, Bits(16u)), bn)),
                          kt.Load(1, IAdd(IMul(IAdd(Bits(c * kc), bk), Bits(n)), IAdd(IMul(outTile, Bits(16u)), bn))));
             }

@@ -2152,7 +2152,7 @@ void TestKernelLibrary() {
         lib::SelectKernels(r); // logs once per device: "[gfx.lib] device software: matmul portable, ..."
 
         // MatMul: c = a * b (and the add variant c += a * b from 0.25), against a CPU reference.
-        constexpr std::uint32_t m = 64, n = 48, k = 32;
+        constexpr std::uint32_t m = 64, n = 48, k = 64; // (k = 64: the matrix path's 64-wide K chunks)
         std::vector<float> a(m * k), b(k * n), c0(m * n, 0.25f), ref(m * n), refAdd(m * n);
         for (float& x : a) { x = rnd(); }
         for (float& x : b) { x = rnd(); }
