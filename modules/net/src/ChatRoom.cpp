@@ -2,8 +2,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#if defined(MACRO_CHAT_UDP)
 #include "macro/net/Datagram.hpp"
 #include "macro/net/Invite.hpp"
+#endif
 #include "macro/net/Serialize.hpp"
 
 namespace macro::net {
@@ -14,28 +16,62 @@ ChatRoom::ChatRoom(const IMediaCodecs& codecs) : m_codecs(codecs) {
 
 ChatRoom::~ChatRoom() { Leave(); }
 
-bool ChatRoom::Host(const std::string& name, const std::string& room, std::uint16_t port, bool announceOnLan) {
-    m_serverT = std::make_unique<PeerTransport>();
-    if (!m_serverT->Listen(port, RendezvousDesc()) && !m_serverT->Listen(0, RendezvousDesc())) { m_serverT.reset(); return false; }
+bool ChatRoom::Host(const std::string& name, const std::string& room, std::uint16_t port, bool announceOnLan, int webPort) {
+#if defined(MACRO_CHAT_UDP)
+    Leave();
+    m_serverUdp = std::make_unique<PeerTransport>();
+    if (!m_serverUdp->Listen(port, RendezvousDesc()) && !m_serverUdp->Listen(0, RendezvousDesc())) { m_serverUdp.reset(); return false; }
+    std::vector<INetTransport*> parts{m_serverUdp.get()};
+    if (webPort >= 0) {
+        m_serverWs = std::make_unique<WebSocketTransport>();
+        if (m_serverWs->Listen(std::uint16_t(webPort), RendezvousDesc()) || m_serverWs->Listen(0, RendezvousDesc())) { parts.push_back(m_serverWs.get()); }
+        else { m_serverWs.reset(); }
+    }
+    m_serverT = std::make_unique<MultiTransport>(parts);
     m_serverMesh = std::make_unique<MeshNode>(*m_serverT, 0);
     m_server = std::make_unique<RendezvousServer>(*m_serverT, *m_serverMesh);
     net::Invite invite;
-    ParseIdentity(m_serverT->LocalIdentity(), invite.fingerprint);
-    invite.port = m_serverT->LocalPort(), invite.addresses = NetAddress::Local();
+    ParseIdentity(m_serverUdp->LocalIdentity(), invite.fingerprint);
+    invite.port = m_serverUdp->LocalPort(), invite.addresses = NetAddress::Local();
     if (invite.addresses.empty()) { invite.addresses.push_back(NetAddress::V4(127, 0, 0, 1, 0)); }
     m_invite = EncodeInvite(invite);
-    if (announceOnLan) { m_lan.Announce({m_serverT->LocalIdentity(), m_serverT->LocalPort(), room + " (" + name + ")"}); }
-    return Join("127.0.0.1:" + std::to_string(m_serverT->LocalPort()) + "#" + m_serverT->LocalIdentity(), name, room);
+    if (announceOnLan) { m_lan.Announce({m_serverUdp->LocalIdentity(), m_serverUdp->LocalPort(), room + " (" + name + ")"}); }
+    return Join("127.0.0.1:" + std::to_string(m_serverUdp->LocalPort()) + "#" + m_serverUdp->LocalIdentity(), name, room);
+#else
+    (void)name, (void)room, (void)port, (void)announceOnLan, (void)webPort;
+    return false;
+#endif
+}
+
+std::uint16_t ChatRoom::HostWebPort() const {
+#if defined(MACRO_CHAT_UDP)
+    return m_serverWs ? m_serverWs->LocalPort() : 0;
+#else
+    return 0;
+#endif
 }
 
 bool ChatRoom::Join(const std::string& target, const std::string& name, const std::string& room) {
     m_name = name, m_room = room, m_target = target;
-    if (net::Invite invite; DecodeInvite(target, invite) && !invite.Targets().empty()) { m_target = invite.Targets()[0]; }
-    m_t = std::make_unique<PeerTransport>();
-    if (!m_t->Listen(0, RendezvousDesc())) { return false; }
+    const bool web = target.rfind("ws://", 0) == 0 || target.rfind("wss://", 0) == 0 || target.rfind('/', 0) == 0;
     MeshOptions o;
-    PeerTransport* t = m_t.get();
-    o.punch = [t](const std::string& a) { t->Punch(a); };
+    std::vector<std::string> candidates;
+#if defined(MACRO_CHAT_UDP)
+    m_udp = nullptr;
+    if (!web) {
+        if (net::Invite invite; DecodeInvite(target, invite) && !invite.Targets().empty()) { m_target = invite.Targets()[0]; }
+        auto udp = std::make_unique<PeerTransport>();
+        if (!udp->Listen(0, RendezvousDesc())) { return false; }
+        m_udp = udp.get();
+        o.punch = [t = m_udp](const std::string& a) { t->Punch(a); };
+        for (NetAddress a : NetAddress::Local()) { a.port = m_udp->LocalPort(); candidates.push_back(a.ToString()); }
+        m_t = std::move(udp);
+    }
+#endif
+    if (web || !m_t) {
+        m_t = std::make_unique<WebSocketTransport>();
+        o.direct = false; // everything through the server
+    }
     m_mesh = std::make_unique<MeshNode>(*m_t, 0xffff, o);
     m_rv = std::make_unique<RendezvousClient>(*m_t, *m_mesh);
     m_rv->onJoined = [this](const RendezvousMember& m) { m_events.push_back({ChatEvent::Type::Joined, m.id, m.name, m.name + " joined"}); };
@@ -44,8 +80,6 @@ bool ChatRoom::Join(const std::string& target, const std::string& name, const st
         m_peers.erase(m.id);
         if (m_rx) { m_rx->Forget(m.id); }
     };
-    std::vector<std::string> candidates;
-    for (NetAddress a : NetAddress::Local()) { a.port = m_t->LocalPort(); candidates.push_back(a.ToString()); }
     m_rv->Join(m_target, room, name, candidates);
     m_tx = std::make_unique<VoiceSender>(m_codecs, m_desc);
     m_rx = std::make_unique<VoiceReceiver>(m_codecs, m_desc, 32, 2000);
@@ -54,10 +88,13 @@ bool ChatRoom::Join(const std::string& target, const std::string& name, const st
 
 void ChatRoom::Leave() {
     if (m_rv) { m_rv->Leave(); }
-    if (m_t) { m_t->Flush(); }
+    if (m_t) { std::vector<NetEvent> ignored; m_t->Poll(ignored); } // (sends the leave)
     m_rv.reset(), m_mesh.reset(), m_t.reset(), m_tx.reset(), m_rx.reset();
     m_server.reset(), m_serverMesh.reset(), m_serverT.reset();
+#if defined(MACRO_CHAT_UDP)
+    m_serverWs.reset(), m_serverUdp.reset(), m_udp = nullptr;
     m_lan.Announce({});
+#endif
     m_peers.clear(), m_pending.clear();
 }
 
@@ -107,12 +144,17 @@ void ChatRoom::OnMessage(MeshNodeId from, std::span<const std::byte> bytes, doub
 
 void ChatRoom::Update(double nowMs, std::span<const float> mic) {
     m_now = nowMs;
+#if defined(MACRO_CHAT_UDP)
     m_lan.Update(nowMs);
-    if (m_server) { m_serverMesh->Update(nowMs), m_server->Update(), m_serverT->Flush(); }
+    if (m_server) { m_serverMesh->Update(nowMs), m_server->Update(), m_serverUdp->Flush(); }
+#endif
     if (!m_mesh) { return; }
     m_mesh->Update(nowMs);
     m_rv->Update();
-    if (Joined() && !m_wasJoined) { m_events.push_back({ChatEvent::Type::System, 0, m_name, "joined " + m_room}); }
+    if (Joined() && !m_wasJoined) {
+        m_events.push_back({ChatEvent::Type::System, 0, m_name, "joined " + m_room});
+        for (const auto& [id, m] : m_rv->Members()) { m_events.push_back({ChatEvent::Type::Joined, id, m.name, m.name + " is here"}); }
+    }
     m_wasJoined = Joined();
     std::erase_if(m_pending, [&](const auto& p) { return !m_rv->Members().contains(p.first) || m_mesh->Send(p.first, p.second, true); });
     for (MeshMessage& m : m_mesh->Received()) { OnMessage(m.from, m.bytes, nowMs); }

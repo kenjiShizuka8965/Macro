@@ -251,3 +251,21 @@ addresses so far; a public address learned via UPnP / PCP or a rendezvous comes 
 CI p2p after the source-address fix (22 Dec 20:06, m5-air dialling): all 7 of macmini's IPv6 addresses and both of
 xtx-linux's answered (before: one each); ping loss 0.0%; RTT p95 during the 8 MB transfers ~10 ms (before 122-162 ms).
 Virtual interfaces (Docker, VM bridges, veth) are no longer advertised.
+
+## 11. Browsers (22 Dec 2026)
+
+Pages cannot send UDP, so browsers join over WebSocket and everything they send goes through the server:
+
+- `WebSocketTransport` (macro/net/WebSocketTransport.hpp): the page's WebSocket in the browser; a small native
+  ws:// server and client elsewhere. One message per transport message: `[channel][payload]`; channel bytes
+  0xFF / 0xFE are its own RTT pings (the mesh picks relays by link RTT).
+- `MultiTransport` puts the UDP and WebSocket transports under one rendezvous server, so browsers and desktop
+  players share rooms: `macro_relay --ws-port 47811`, or a desktop host's `ChatRoom::Host(..., webPort)`.
+- A browser's mesh runs with `direct = false`; the server does not hand out a keyless peer's address, so desktop
+  peers route to browsers through the server straight away.
+- https is required for the microphone: `tools/web/serve_https.py zig-out/web --backend 127.0.0.1:47811` serves the
+  page and forwards `/ws` (self-signed certificate on a home network: one warning per device).
+- CI: `tools/web/chat_web_test.py` (two headless Chrome processes with a fake microphone, through macro_relay).
+
+Next (GLM report 2026-12-22-macro-web-net-wasm-review.md): browser voice through WebRTC media (the browser's Opus
+and echo cancellation), WebTransport datagrams for game state, wss fallback kept for older Safari.

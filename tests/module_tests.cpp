@@ -3820,7 +3820,7 @@ void TestChatRoom() {
     net::ChatRoom host(*codecs), guest(*codecs);
     const auto names = codecs->VoiceCodecs();
     if (std::find(names.begin(), names.end(), "opus") == names.end()) { std::printf("chat: no opus in this build (skipped)\n"); return; }
-    CHECK(host.Host("host", "test", 0, false));
+    CHECK(host.Host("host", "test", 0, false, 0));
     guest.Join(host.Invite(), "guest", "test");
     host.SetPosition(100, 300), guest.SetPosition(500, 300); // the guest stands 4 m to the host's right
     std::vector<float> tone(960), silence(960, 0.0f);
@@ -3861,6 +3861,44 @@ void TestChatRoom() {
     CHECK(audio > 24000);
     CHECK(left > right * 2);
     CHECK(!members.empty() && int(members[0].x) == 100);
+
+    // A browser's way in: the host's ws:// port (relay-only through the host's server), in the same room as a UDP
+    // guest. Text both ways and the host's voice must reach it.
+    {
+        net::ChatRoom web(*codecs);
+        CHECK(host.HostWebPort() != 0);
+        web.Join("ws://127.0.0.1:" + std::to_string(host.HostWebPort()) + "/", "browser", "test");
+        web.SetPosition(100, 300);
+        int webHeard = 0, guestHeardWeb = 0;
+        std::size_t webAudio = 0;
+        bool sentHost = false, sentWeb = false;
+        const double t0 = NowMs();
+        while (NowMs() - t0 < 6000) {
+            const double now = NowMs();
+            const bool all = web.Joined() && web.Members().size() == 2 && guest.Members().size() == 2;
+            for (float& v : tone) { v = 0.3f * std::sin(float(phase++) * 2 * 3.14159265f * 220 / 48000); }
+            host.Update(now, all ? std::span<const float>(tone) : std::span<const float>(silence));
+            guest.Update(now, silence), web.Update(now, silence);
+            if (all && !sentHost) { host.SendText("to everyone"), sentHost = true; }
+            if (all && !sentWeb) { web.SendText("from the browser"), sentWeb = true; }
+            for (const auto& e : web.TakeEvents()) { if (e.type == net::ChatEvent::Type::Text && e.text == "to everyone") { ++webHeard; } }
+            for (const auto& e : guest.TakeEvents()) { if (e.type == net::ChatEvent::Type::Text && e.text == "from the browser") { ++guestHeardWeb; } }
+            host.TakeEvents();
+            std::vector<float> buf(8192);
+            for (auto sp : web.Speakers()) { webAudio += web.ReadAudio(sp, buf) / 2; }
+            for (auto sp : guest.Speakers()) { guest.ReadAudio(sp, buf); }
+            if (webHeard && guestHeardWeb && webAudio > 24000) { break; }
+            while (NowMs() - now < 20) {}
+        }
+        std::string routes;
+        for (const auto& m : guest.Members()) { routes += " " + m.name + ":" + m.route; }
+        std::printf("chat web: browser joined %d, heard host text %d, guest heard browser %d, browser voice samples %zu; guest's routes%s\n",
+                    web.Joined(), webHeard, guestHeardWeb, webAudio, routes.c_str());
+        CHECK(web.Joined());
+        CHECK(webHeard == 1);
+        CHECK(guestHeardWeb == 1);
+        CHECK(webAudio > 24000);
+    }
 #endif
 }
 

@@ -92,7 +92,11 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
 
 ## Voice chat demo (apps/voice_chat, 22 Dec)
 - [x] host/join/invite/LAN, text, positions, Opus voice, 2D DSP, window + selftest + TAS
-- [ ] per-person volume / mute, push-to-talk key, device pickers; web build (needs a browser transport)
+- [x] web build over WebSocket (macro_relay --ws-port / Host's ws port + tools/web/serve_https.py), CI chat_web_test
+- [ ] background tabs: keep ticking the engine (timer) when the page is hidden, or voice stops
+- [ ] browser voice through WebRTC media (browser Opus + echo cancellation; GLM report), then WebTransport datagrams
+- [ ] wasm size: twiggy, wasm-opt -Oz --strip-debug, brotli precompressed in serve_https.py
+- [ ] per-person volume / mute UI (VoicePlayback::SetVolume exists), push-to-talk key, device pickers
 - [ ] two-machine test over the CI relay (macro_relay on xtx-linux) with real microphones
 
 ## Back burner (collected 22 Dec 03:30 so nothing lives only in chat)

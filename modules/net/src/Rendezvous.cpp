@@ -1,6 +1,5 @@
 #include "macro/net/Rendezvous.hpp"
 #include <algorithm>
-#include "macro/net/Datagram.hpp"
 #include "macro/net/Serialize.hpp"
 
 namespace macro::net {
@@ -68,7 +67,9 @@ void RendezvousServer::Update() {
         for (std::uint64_t i = 0; i < n && i < 16; ++i) { m.info.candidates.push_back(r.String(128)); }
         if (!r.Ok() || m.room.empty()) { continue; }
         // what the server sees is the public address (a NAT's mapping): offered after the member's own ones
-        const std::string seen = m_transport.PeerAddress(e.peer);
+        // The address we see it at is a candidate too - unless it has no key (a browser over WebSocket: nobody can
+        // dial it, so others go through us from the start instead of punching at a TCP port).
+        const std::string seen = m_transport.PeerIdentity(e.peer).empty() ? std::string() : m_transport.PeerAddress(e.peer);
         if (!seen.empty() && std::find(m.info.candidates.begin(), m.info.candidates.end(), seen) == m.info.candidates.end()) { m.info.candidates.push_back(seen); }
         m.info.id = m_nextId++, m.info.identity = m_transport.PeerIdentity(e.peer);
         auto& list = m_rooms[m.room];

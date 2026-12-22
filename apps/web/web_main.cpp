@@ -26,6 +26,9 @@ extern "C" MACRO_WASM_IMPORT(storage_put) void macro_web_storage_put(const char*
 extern "C" MACRO_WASM_IMPORT(download) void macro_web_download(const char* name, int nameLength, const void* data, int size);
 
 extern "C" const macro::GameModuleApi* MacroGetGameApi(); // provided by the statically linked game
+/// Optional, also from the game: adds its own engine modules (the UI, a networking app's module) after the standard
+/// ones. Weak: games without it link as before.
+extern "C" __attribute__((weak)) void MacroWebAddModules(macro::Engine& engine);
 
 namespace {
 std::unique_ptr<macro::Engine> g_engine;
@@ -112,6 +115,8 @@ MACRO_WASM_EXPORT(macro_web_init) int macro_web_init(int width, int height, doub
     engine.Context().config->windowWidth = width > 0 ? width : 1280;
     engine.Context().config->windowHeight = height > 0 ? height : 720;
     engine.Context().config->renderer = webgpu ? "gfx" : "gl";
+    // (as --renderer does: Initialize derives the renderer from the settings, which would put back their default)
+    engine.Context().config->settingOverrides.emplace_back("render.renderer", webgpu ? "gfx" : "OpenGL");
     engine.Context().config->seed = seed >= 1.0 && seed < 1.8e19 ? static_cast<std::uint64_t>(seed) : 1u;
     engine.AddModule(std::make_unique<macro::PlatformModule>(macro::CreateDefaultWindow()));
     engine.AddModule(std::make_unique<macro::InputModule>(macro::CreateDefaultGamepadBackend()));
@@ -119,6 +124,7 @@ MACRO_WASM_EXPORT(macro_web_init) int macro_web_init(int width, int height, doub
     engine.AddModule(std::make_unique<macro::AudioModule>(macro::CreateDefaultAudioDevice()));
     engine.AddModule(std::make_unique<macro::MediaModule>());
     engine.AddModule(std::make_unique<macro::RenderModule>());
+    if (MacroWebAddModules) { MacroWebAddModules(engine); }
     engine.Game().SetStaticApi(MacroGetGameApi());
     return engine.Initialize() ? 1 : 0;
 }

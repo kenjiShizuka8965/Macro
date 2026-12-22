@@ -1290,7 +1290,9 @@ def jobs_for(args, home, repo, zig):
     jobs.insert(3, ("web", "correctness", [sys.executable, "-c",
                  "import subprocess, sys; "
                  f"r = subprocess.call([{zig!r}, 'build', '-Dtarget=wasm32-wasi', '-Doptimize=fast', '--prefix', {str(home / 'web')!r}], cwd={str(repo)!r}); "
-                 + (f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}]))"
+                 + (f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}]); "
+                    # the voice chat in two real Chrome instances through macro_relay's WebSocket port (fake microphone)
+                    f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'chat_web_test.py')!r}, {str(home / 'web' / 'web')!r}, {str(repo / 'zig-out' / 'bin' / 'macro_relay')!r}]))"
                     if browser else "print('web: built; no Chrome / chromium (or python websocket) here: browser tests not run'); sys.exit(r)")], 3600))
     # Every browser installed here (Chrome, Edge, Firefox and Gecko forks like LibreWolf, Safari) through WebDriver.
     # (builds the web output first: cached when the web job already built this commit)
@@ -1325,7 +1327,7 @@ TEST_STEPS = { # `zig build test` = all three (+ a short fuzz round); a partial 
     "gfx-test": r"^(core/|lib/gfx/|vendor/vulkan/|tests/gfx_tests)" + _B,
     "module-test": r"^(core|lib|modules|runtime|vendor|assets)/|^tests/(module_tests|interface_tests|data/|models/|ui/|ui_ref/)" + _B,
 }
-WEB = r"^(core|lib|modules|runtime|vendor|apps/web|tools/web)/|^tests/(gfx_web|fs_web)" + _B
+WEB = r"^(core|lib|modules|runtime|vendor|apps/web|apps/voice_chat|tools/web)/|^apps/tools/macro_relay|^tests/(gfx_web|fs_web)" + _B
 APPS = r"^(core|lib|modules|runtime|vendor|apps|assets)/|^tests/(ui|tas|ui_ref)/"
 GFX = r"^(core/|lib/gfx/|vendor/vulkan/|apps/gfx_demo/)"
 JOB_PATHS = {

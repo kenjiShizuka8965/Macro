@@ -35,6 +35,7 @@ const MacroWeb = (() => {
   KEY_CODES.set("IntlYen", KEY_CODES.get("IntlRo")); // (JIS: either is the engine's IntlExtra)
 
   let instance = null, memory = null, gl = null, canvas = null, exports = null;
+  const sockets = []; // net::WebSocketTransport (ws_open)
   let resolutionScale = 1; // start({ scale }): render resolution relative to the device's pixels
   const u8 = () => new Uint8Array(memory.buffer);
   const i32 = () => new Int32Array(memory.buffer);
@@ -393,6 +394,41 @@ onmessage = (e) => {
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
     },
+    // net::WebSocketTransport: the page's WebSockets by handle; messages wait in a queue until the engine polls.
+    // A relative url ("/ws") is taken against the page (wss on an https page).
+    ws_open(urlPtr, urlLen) {
+      let url = text(urlPtr, urlLen);
+      if (!/^wss?:\/\//.test(url)) url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + (url.startsWith("/") ? url : "/" + url);
+      const s = { ws: null, queue: [], state: 0 };
+      try {
+        s.ws = new WebSocket(url);
+        s.ws.binaryType = "arraybuffer";
+        s.ws.onopen = () => { s.state = 1; };
+        s.ws.onclose = () => { s.state = 2; };
+        s.ws.onerror = () => { s.state = 2; };
+        s.ws.onmessage = (e) => { if (e.data instanceof ArrayBuffer) s.queue.push(new Uint8Array(e.data)); };
+      } catch (e) { console.warn("MacroEngine web: WebSocket", url, e.message); s.state = 2; }
+      sockets.push(s);
+      return sockets.length; // handle = index + 1
+    },
+    ws_state(h) { const s = sockets[h - 1]; return s ? s.state : 2; },
+    ws_send(h, ptr, len) {
+      const s = sockets[h - 1];
+      if (!s || s.state !== 1) return 0;
+      s.ws.send(u8().slice(ptr, ptr + len));
+      return 1;
+    },
+    ws_buffered(h) { const s = sockets[h - 1]; return s && s.ws ? s.ws.bufferedAmount : 0; },
+    ws_peek(h) { const s = sockets[h - 1]; return s && s.queue.length ? s.queue[0].length : -1; },
+    ws_recv(h, ptr, cap) {
+      const s = sockets[h - 1];
+      if (!s || !s.queue.length) return -1;
+      const m = s.queue.shift();
+      if (m.length > cap) return -2;
+      u8().set(m, ptr);
+      return m.length;
+    },
+    ws_close(h) { const s = sockets[h - 1]; if (s) { s.state = 2; s.queue = []; try { s.ws && s.ws.close(); } catch (e) {} } },
     // IFileDialogs::Open: a hidden <input type=file>; answers with macro_web_picked_file/_done.
     file_open(request, acceptPtr, acceptLen, multiple) {
       const input = Object.assign(document.createElement("input"), { type: "file", multiple: !!multiple,

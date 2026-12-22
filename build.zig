@@ -466,7 +466,7 @@ pub fn build(b: *std.Build) void {
     if (!web and !macos) _ = addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
 
     // Networking: transports (loopback, our UDP stack), sessions, ECS replication.
-    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "BlobTransfer.cpp", "Invite.cpp", "Rendezvous.cpp", "ChatRoom.cpp", "udp/Datagram.cpp", "udp/PeerTransport.cpp", "udp/Aead.cpp", "udp/LanDiscovery.cpp" }, null);
+    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "Rendezvous.cpp", "ChatRoom.cpp", "WebSocketTransport.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "BlobTransfer.cpp", "Invite.cpp", "Rendezvous.cpp", "ChatRoom.cpp", "WebSocketTransport.cpp", "udp/Datagram.cpp", "udp/PeerTransport.cpp", "udp/Aead.cpp", "udp/LanDiscovery.cpp" }, null);
     if (!ctx.target.result.cpu.arch.isWasm()) { // our UDP transport (udp/): sockets + crypto
         if (ctx.target.result.os.tag == .windows) { net.root_module.linkSystemLibrary("ws2_32", .{}); net.root_module.linkSystemLibrary("advapi32", .{}); net.root_module.linkSystemLibrary("iphlpapi", .{}); }
         // Monocypher (BSD-2 / CC0): X25519, BLAKE2b, XChaCha20-Poly1305 for our transport (udp/PeerTransport.cpp)
@@ -507,6 +507,18 @@ pub fn build(b: *std.Build) void {
         b.getInstallStep().dependOn(&b.addInstallArtifact(fs_tests, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
         b.installFile("tools/web/fs_web_tests.html", "web/fs_web_tests.html");
         b.installFile("apps/web/macro_web.js", "web/macro_web.js"); // (the fs page uses its storage mirror: a 404 failed every browser run)
+        // The voice / text chat in the browser (apps/voice_chat): zig-out/web/voice_chat.html, joins over WebSocket.
+        const chat_web = b.addExecutable(.{ .name = "voice_chat", .root_module = newModule(ctx) });
+        chat_web.wasi_exec_model = .reactor;
+        chat_web.entry = .disabled;
+        chat_web.rdynamic = true;
+        chat_web.initial_memory = 64 * 1024 * 1024;
+        chat_web.max_memory = 512 * 1024 * 1024;
+        chat_web.root_module.addCSourceFiles(.{ .root = b.path("apps"), .files = &.{ "web/web_main.cpp", "voice_chat/main.cpp" }, .flags = ctx.cpp });
+        addAllPublicIncludes(b, chat_web.root_module);
+        for ([_]*std.Build.Step.Compile{ runtime, platform, input, physics, audio, media, render, ui, net, gfx, core }) |lib| chat_web.root_module.linkLibrary(lib);
+        b.getInstallStep().dependOn(&b.addInstallArtifact(chat_web, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
+        b.installFile("apps/voice_chat/voice_chat.html", "web/voice_chat.html");
         return; // the Web host (apps/web) is linked by the game's build together with the game code
     }
 

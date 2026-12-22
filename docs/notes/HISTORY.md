@@ -1048,3 +1048,30 @@
   comparable. RT in the renderer = hybrid (sun shadows + foveated glossy reflections), raster stays primary.
   mJ/op for 0.17 ms ops implies ~500 W: energy attribution suspect. No scene depth texture exposed downstream.
   Brief: docs/research/briefs/2026-12-22-glm-perf-audit.md.
+
+## 2026-12-22 23:40
+- GLM: perf audit + frame-path report (docs/research/reports/macro-perf-audit-2026-12-22*.md) and web-net/wasm
+  report (2026-12-22-macro-web-net-wasm-review.md). New briefs: CPU cache misses, baking path tracer + selective
+  RT, web networking + wasm size. User: family demo tonight on web -> chose "engine version, not tonight"; server
+  on xtx-linux for same-house devices.
+- Audio split: dsp::PanFromOffset + dsp::Panner2D in core/audio/Dsp.hpp (on EqualPowerPan / DistanceGain /
+  OnePole); AudioModule's spatialiser and ChatRoom use them (VoicePan2D removed).
+- Browser networking (engine path):
+  - macro/net/WebSocketTransport.hpp: one class, browser backend (macro_web.js ws_* imports) + native backend
+    (non-blocking TCP server and client, RFC 6455 handshake with our SHA-1/base64, framing, ping/pong).
+    Messages = [channel][payload]; transport-level RTT pings on channel bytes 0xFF/0xFE (the mesh needs a link
+    RTT to choose a relay - without it browsers never got routes). IPv4 fallback when no IPv6.
+  - MultiTransport: UDP + WebSocket as one (peer ids tagged with the part index).
+  - Mesh, Rendezvous, ChatRoom now build for wasm. ChatRoom: Join("ws://..." | "wss://..." | "/ws") = relay-only;
+    Host(..., webPort=47811) also serves ws://; "X is here" events for members already present. Rendezvous no
+    longer offers a keyless (browser) peer's address as a candidate.
+  - macro_relay --ws-port. voice_chat builds for the web (zig-out/web/voice_chat.html + .wasm, 5.3 MB): web_main
+    gets a weak MacroWebAddModules hook; mic starts on Join (user gesture). Fixed web_main: Initialize re-derived
+    the renderer from settings (gl) and broke WebGPU pages - now a setting override like --renderer.
+  - tools/web/serve_https.py (stdlib): https + /ws -> ws:// forward with X-Forwarded-For, self-signed cert via
+    openssl in ~/.macro-web-cert.
+  - tools/web/chat_web_test.py: macro_relay + serve_https --plain + two headless Chrome processes (fake mic):
+    PASS on WebGPU and WebGL2 (join, see each other, text, relay forwarded ~800 voice messages). In the CI web job.
+  - Module test: host + UDP guest + ws guest: text both ways, ws voice 25.9k samples, UDP guest routes the
+    browser "through the server".
+- Known: a background browser tab gets no rAF, so its chat stops (mitigation: a timer-driven tick when hidden).

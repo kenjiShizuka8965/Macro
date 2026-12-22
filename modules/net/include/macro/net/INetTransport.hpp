@@ -127,19 +127,7 @@ private:
     LoopbackNetwork* m_network;
     LoopbackNetwork::Endpoint* m_self;
 };
-/// Browser <-> server (centralised); the page's WebSocket through imported JavaScript functions.
-class WebSocketTransport final : public INetTransport {
-public:
-    bool Listen(std::uint16_t port, const TransportDesc& desc) override; ///< always false in a browser
-    PeerId Connect(const std::string& address, const TransportDesc& desc) override;
-    void Disconnect(PeerId peer) override;
-    bool Send(PeerId peer, std::uint8_t channel, std::span<const std::byte> bytes) override;
-    void Broadcast(std::uint8_t channel, std::span<const std::byte> bytes) override;
-    void Poll(std::vector<NetEvent>& out) override;
-    TransportStats Stats(PeerId peer) const override;
-private:
-    int m_socket = -1; ///< handle owned by the page
-};
+// WebSocketTransport (browser <-> server, and its native server side): macro/net/WebSocketTransport.hpp
 /// Browser <-> browser (peer-to-peer): WebRTC data channels, ordered/reliable and unordered/unreliable.
 class WebRtcTransport final : public INetTransport {
 public:

@@ -20,7 +20,11 @@
 #include "macro/core/audio/Voice.hpp"
 #include "macro/core/media/IMediaCodecs.hpp"
 #include "macro/net/Mesh.hpp"
+#include "macro/net/WebSocketTransport.hpp"
+#if !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+#define MACRO_CHAT_UDP 1 // hosting, UDP links, LAN discovery (not in a browser: it joins over WebSocket, relayed)
 #include "macro/net/PeerTransport.hpp"
+#endif
 #include "macro/net/LanDiscovery.hpp"
 #include "macro/net/Rendezvous.hpp"
 
@@ -46,8 +50,12 @@ public:
     ~ChatRoom();
     /// Hosts: a rendezvous server on UDP `port` in this process (0: any), joined by ourselves. Returns false if the
     /// port cannot be opened. Invite() is then the code others paste.
-    bool Host(const std::string& name, const std::string& room, std::uint16_t port = 47810, bool announceOnLan = true);
-    /// Joins a server: "host:port#mcr:..." (macro_relay, a LAN game) or an invite code (MCR1-...).
+    /// Browsers can join too: the host also serves ws:// on `webPort` (0: any; -1: none), for a TLS front such as
+    /// tools/web/serve_https.py. Native only (false in a browser).
+    bool Host(const std::string& name, const std::string& room, std::uint16_t port = 47810, bool announceOnLan = true, int webPort = 47811);
+    /// Joins a server: "host:port#mcr:..." (macro_relay, a LAN game), an invite code (MCR1-...), or a WebSocket
+    /// address ("ws://host:port/", in a browser also "wss://..." or "/ws" on the page's own server): over WebSocket
+    /// everything goes through the server (browsers cannot link to players directly).
     bool Join(const std::string& target, const std::string& name, const std::string& room);
     void Leave();
     /// Once a frame: networking, voice in and out. `mic`: mono 48 kHz samples captured since the last call.
@@ -59,13 +67,16 @@ public:
     std::vector<MeshNodeId> Speakers() const;
     std::vector<ChatMember> Members() const;
     /// Rooms announced on this network (LanHost::Target() is what Join takes); updated by Update.
+#if defined(MACRO_CHAT_UDP)
     const std::vector<LanHost>& LanHosts() const { return m_lan.Hosts(); }
+#else
+    const std::vector<LanHost>& LanHosts() const { static const std::vector<LanHost> none; return none; }
+#endif
     std::vector<ChatEvent> TakeEvents() { return std::exchange(m_events, {}); }
     bool Joined() const;
     bool Hosting() const { return m_server != nullptr; }
     std::string Invite() const { return m_invite; }
-    std::string HostIdentity() const { return m_serverT ? m_serverT->LocalIdentity() : std::string(); }
-    std::uint16_t HostPort() const { return m_serverT ? m_serverT->LocalPort() : 0; }
+    std::uint16_t HostWebPort() const; ///< the ws:// port browsers reach (0: none)
     std::string Status() const;
     float x() const { return m_x; }
     float y() const { return m_y; }
@@ -80,17 +91,22 @@ private:
     const macro::IMediaCodecs& m_codecs;
     macro::VoiceCodecDesc m_desc;
     // our server (when hosting)
-    std::unique_ptr<PeerTransport> m_serverT;
+#if defined(MACRO_CHAT_UDP)
+    std::unique_ptr<PeerTransport> m_serverUdp;
+    std::unique_ptr<WebSocketTransport> m_serverWs;
+    PeerTransport* m_udp = nullptr; ///< m_t when it is UDP (hole punching, flushing)
+    LanDiscovery m_lan;
+#endif
+    std::unique_ptr<INetTransport> m_serverT; ///< the server's (UDP + WebSocket)
     std::unique_ptr<MeshNode> m_serverMesh;
     std::unique_ptr<RendezvousServer> m_server;
     // our client
-    std::unique_ptr<PeerTransport> m_t;
+    std::unique_ptr<INetTransport> m_t;
     std::unique_ptr<MeshNode> m_mesh;
     std::unique_ptr<RendezvousClient> m_rv;
     std::unique_ptr<macro::VoiceSender> m_tx;
     std::unique_ptr<macro::VoiceReceiver> m_rx;
     std::map<MeshNodeId, Peer> m_peers;
-    LanDiscovery m_lan;
     std::vector<ChatEvent> m_events;
     std::vector<std::pair<MeshNodeId, std::vector<std::byte>>> m_pending; ///< reliable messages waiting for a route
     std::string m_name, m_room, m_target, m_invite;

@@ -2,6 +2,10 @@
 // net::ChatRoom (modules/net: hosting, invite codes, LAN discovery, direct / relayed links, text, positions, Opus
 // voice placed by dsp::Panner2D) and the voices play through VoicePlayback (modules/audio). Click the map (or use the
 // arrow keys) to move; voices pan and fade with where people stand. Headless test: MACRO_MODULE_TEST=chat.
+//
+// In a browser (zig build -Dtarget=wasm32-wasi: zig-out/web/voice_chat.html) it joins over WebSocket - by default
+// "/ws" on the page's own server, which tools/web/serve_https.py forwards to a host's ws:// port. Hosting needs the
+// desktop app (or macro_relay).
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -11,6 +15,7 @@
 #include "macro/audio/AudioModule.hpp"
 #include "macro/audio/VoicePlayback.hpp"
 #include "macro/core/Events.hpp"
+#include "macro/core/GameModule.hpp"
 #include "macro/core/Log.hpp"
 #include "macro/core/Utf8Path.hpp"
 #include "macro/core/audio/IAudioInput.hpp"
@@ -61,7 +66,7 @@ button:focus, button:hover { background: #4c6ef5; }
 <div class="bar">
   <input id="name" value="player">
   <input id="room" value="lobby">
-  <input id="server" placeholder="invite code or host:port#mcr:...">
+  <input id="server" placeholder="invite code, host:port#mcr:... or ws://...">
   <button action="join">Join</button>
   <button action="host">Host</button>
   <button action="leave">Leave</button>
@@ -107,11 +112,9 @@ public:
             m_dots.push_back({dot, m_doc->Add(dot, "div")});
             if (i < kSlots) { const ui::NodeId row = m_doc->Add(members, "div"); (*m_doc)[row].classes = {"member"}; m_rows.push_back(row); }
         }
-        if (m_mic) {
-            AudioInputConfig c;
-            c.sampleRate = 48000, c.channels = 1;
-            if (m_mic->Open(c)) { m_mic->Start(); } else { m_mic = nullptr; }
-        }
+#if defined(__wasi__)
+        m_doc->SetValue("server", "/ws"), m_fields["server"] = "/ws"; // the page's own server (serve_https.py)
+#endif
         ctx.events->Subscribe<ui::UiActionEvent>([this](const ui::UiActionEvent& e) { OnAction(std::string(e.action)); }, ctx.owner);
         ctx.events->Subscribe<ui::UiTextChangedEvent>([this](const ui::UiTextChangedEvent& e) { m_fields[std::string(e.id)] = std::string(e.value); }, ctx.owner);
         ctx.log->Info("Chat", "ready (microphone: {})", m_mic ? "on" : "none");
@@ -138,9 +141,16 @@ private:
     void OnAction(const std::string& action) {
         const std::string name = Field("name").empty() ? "player" : Field("name"), room = Field("room").empty() ? "lobby" : Field("room");
         if (action == "host" || action == "join") {
+            StartMicrophone(); // (on a click: browsers ask for the microphone only after a user gesture)
             m_session->Leave();
             const bool ok = action == "host" ? m_session->Host(name, room) : m_session->Join(Field("server"), name, room);
-            Log(ok ? (action == "host" ? "hosting " + room : "joining " + room) : "could not open a UDP port", true);
+#if defined(__wasi__)
+            const char* failed = action == "host" ? "hosting needs the desktop app - Join a host instead" : "could not join";
+#else
+            const char* failed = "could not open a UDP port";
+#endif
+            Log(ok ? (action == "host" ? "hosting " + room : "joining " + room) : failed, true);
+            if (ok && m_session->Hosting() && m_session->HostWebPort()) { Log("browsers: ws port " + std::to_string(m_session->HostWebPort()) + " (serve it with tools/web/serve_https.py)", true); }
             (*m_doc)[m_doc->FindById("invite")].text = m_session->Hosting() ? "invite: " + m_session->Invite() : "";
         } else if (action == "leave") {
             m_session->Leave();
@@ -153,6 +163,13 @@ private:
             m_doc->SetValue("say", ""), m_fields["say"].clear();
         }
     }
+    void StartMicrophone() {
+        if (!m_mic || m_micStarted) { return; }
+        AudioInputConfig c;
+        c.sampleRate = 48000, c.channels = 1;
+        m_micStarted = m_mic->Open(c) && m_mic->Start();
+        m_log->Info("Chat", "microphone: {}", m_micStarted ? "starting" : "unavailable");
+    }
     Vec2 Pointer() const { // window -> canvas px (as UiModule does)
         const Vec2 window = m_input->WindowSize(), viewport = m_r2->ViewportPixels();
         if (window.x <= 0 || window.y <= 0) { return {-1, -1}; }
@@ -164,7 +181,7 @@ private:
         const double now = NowMs();
         // microphone in, network, voices out
         std::vector<float> mic;
-        if (m_mic) { mic.resize(m_mic->Available()); mic.resize(m_mic->Read(mic)); }
+        if (m_mic && m_micStarted) { mic.resize(m_mic->Available()); mic.resize(m_mic->Read(mic)); }
         float level = 0;
         for (float s : mic) { level = std::max(level, std::abs(s)); }
         float x = m_session->x(), y = m_session->y();
@@ -244,10 +261,22 @@ private:
     std::vector<std::pair<ui::NodeId, ui::NodeId>> m_dots;
     std::vector<ui::NodeId> m_rows, m_logLines;
     double m_nextUi = 0;
+    bool m_micStarted = false;
 };
 
 } // namespace
 
+#if defined(__wasi__)
+// The browser build: apps/web/web_main.cpp is the host; it asks for the game API and our extra modules.
+namespace {
+const GameModuleApi kChatApi{kGameAbiVersion, "voice_chat", 0, [](EngineContext*, bool) { return true; }, nullptr, nullptr};
+}
+MACRO_GAME_ENTRY(kChatApi)
+extern "C" void MacroWebAddModules(Engine& engine) {
+    engine.AddModule(std::make_unique<ui::UiModule>());
+    engine.AddModule(std::make_unique<ChatModule>());
+}
+#else
 int main(int argc, char** argv) {
     Utf8Args utf8Args(argc, argv);
     argc = utf8Args.Count(), argv = utf8Args.Argv();
@@ -268,3 +297,4 @@ int main(int argc, char** argv) {
     engine.Run();
     return engine.ExitCode();
 }
+#endif
