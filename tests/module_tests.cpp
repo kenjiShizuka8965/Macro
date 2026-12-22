@@ -1450,6 +1450,17 @@ static void TestUiReftests() {
         CHECK(has("iii.") && has("iv.") && has("x.") && has("B.") && has("C.") && has("7."));
         CHECK(!has("v."));
     }
+    { // the coverage pages use nothing the engine reports unsupported
+        (void)TakeUnsupportedCss();
+        for (const char* page : {"interaction.html", "interaction2.html", "layout.html", "text.html", "visual.html"}) {
+            Document d;
+            CHECK(LoadHtml(d, read(dir.parent_path() / "ui" / "coverage" / page)).ok);
+            d.Layout({800, 600});
+        }
+        const std::vector<std::string> unsupported = TakeUnsupportedCss();
+        for (const std::string& u : unsupported) { std::printf("  coverage pages: unsupported %s\n", u.c_str()); }
+        CHECK(unsupported.empty());
+    }
     std::printf("ui reftests: %d of %d pass\n", passed, tests);
     CHECK(tests > 0);
 }
