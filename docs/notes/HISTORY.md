@@ -865,3 +865,14 @@
 ## 2026-12-22 ~04:28
 - Floats + clear + margin:auto (c558708): float context per block formatting context (m_floats), FloatBand per line in LayoutInline (lines built incrementally, moved below floats when the first item doesn't fit), BFC roots contain floats; floats blockified. Coverage pages: 8 ignored properties left (resize, writing-mode, small-caps, backdrop-filter, clip-path circle, filter blur, mask-image, mix-blend-mode).
 - HTML tree builder recovery in standards mode (2cb412b). CI: Macs green through the normal-flow commit; xtx only gallery parity.
+
+## 2026-12-22 ~05:50 (user asleep: "finish all of the HTML/CSS stuff with full coverage")
+- Justify / inline-block baseline / overflow-wrap / flex auto margins (3f644b9); tables, CSS 2 automatic layout (2e19a89).
+- Effects (8505fb5): filter blur + drop-shadow as offset copies, backdrop-filter veil, clip-path circle/ellipse/polygon
+  (polygon fill + hit test), mask-image linear gradients as clipped strips, mix-blend-mode multiply via new
+  Blend::Multiply on software / Vulkan / Metal / WebGPU / GL (premultiplied source: rgb = s*d + d*(1-a); gfx parity scene
+  "raster rgba8 multiply"), resize grip + drag (userSize), writing-mode as a sideways layout drawn turned 90 degrees,
+  small-caps. Macs green on it.
+- Style perf (08a26ea): RuleIndex buckets + Bloom filters + inline cache + restyle skip. 80 ms -> 6 ms full restyle.
+- Reftests (c032ba1, 5fe89ee, bd91549): tests/ui_ref, 31 pairs + a layout dump; fixed position: relative, % heights,
+  flex row default, sibling combinators, grid-auto-rows, abs containing block / static position.

@@ -12,9 +12,16 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
         last line, table layout (tables are blocks for now), auto margins in flex
 - [~] 5. intrinsic sizing: min-/max-content + shrink-to-fit for flow containers done; flex + grid still use ContentSize
 - [x] 6. tree builder recovery in standards mode (implied end tags, stray end tags, RCDATA textarea/title, '>' in quoted attributes) (22 Dec 04:27). Left: the full tokenizer state machine, adoption agency, foster parenting for tables
-- [ ] 7. Stylo-style speedups: shared style structs, style sharing cache, ancestor Bloom filter, class/state invalidation
-- [ ] tests: WPT reftest subset (css/CSS2 normal-flow, margin-padding-clear, linebox, css-flexbox, css-grid basics,
-        css-syntax, css-cascade) rendered test vs reference in our engine; layout-tree text dumps for our pages
+- [x] 7. speedups (22 Dec 05:20): rules bucketed by id / rarest class / tag, ancestor + self Bloom filters, cached style
+        attributes, shared #text styles, restyle skipped while its inputs hash is unchanged (InvalidateStyles() to force).
+        7000 nodes / 545 rules: 80 -> 6 ms full restyle. Left: layout caching (layout is now ~5 ms of an unchanged frame),
+        shared style structs (Style copies), typed declaration values instead of text parsed per apply
+- [x] tests (22 Dec 05:45): tests/ui_ref/*.html vs *-ref.html (31 pairs, compared by painted boxes + text runs) and
+        *.dump layout dumps (Document::DumpLayout; MACRO_UPDATE_DUMPS=1). Found + fixed: position: relative, % heights in
+        flow, flex row default in standards mode, + / ~ combinators, grid-auto-rows, abs containing block + static position
+- [x] the coverage properties (22 Dec 04:55): filter blur / drop-shadow (offset copies), backdrop-filter (veil),
+        clip-path circle / ellipse / polygon (+ hit test), mask-image gradients (strips), mix-blend-mode (Blend::Multiply on
+        every backend, premultiplied source), resize (grip + drag), writing-mode (sideways layout, drawn turned), small-caps
 
 ## Back burner (collected 22 Dec 03:30 so nothing lives only in chat)
 - Matrix units: MatMulTile done (XTX 28.3 TF, M5 1955 GF; default for f16 on matrix-unit GPUs, not M1/M2). Next: 128x128
@@ -45,7 +52,7 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
 
 ## Next goal: coverage (19 Dec)
 - [ ] GLM: feature coverage tests (brief 2026-12-19) -> review the patch
-- [ ] CSS: the 11 ignored properties in tests/ui/coverage (resize, float/clear, vertical-align, small-caps, writing-mode, backdrop-filter, clip-path circle, filter blur, mask-image, mix-blend-mode)
+- [x] CSS: the 11 ignored properties in tests/ui/coverage (22 Dec 04:55, see NOW)
 - [ ] Web fonts: rasterise missing glyphs with the browser's canvas (no system font files on the web)
 - [ ] macOS dead keys / IME (Option+e e = é) via NSTextInputClient (log: "error messaging the mach port for IMKCFRunLoopWakeUpReliable"); some Option characters gibberish / blank on macOS
 - [ ] Emoji: colour glyphs (sbix / COLR / CBDT) need a bitmap glyph path; stb_truetype draws outlines only
