@@ -72,6 +72,10 @@ private:
     std::vector<NetEvent> m_events;
     std::vector<Datagram> m_datagrams;
     std::vector<std::byte> m_packet;
+    std::vector<std::byte> m_sendPlain, m_recvPlain; ///< (reused: no allocation per packet)
+    std::vector<std::size_t> m_order;
+    std::vector<std::byte> m_batch;  ///< encrypted packets for one address, back to back (sent in one call: GSO)
+    std::size_t m_batchSegment = 0;
     std::uint64_t m_random;
     std::uint32_t Random32();
 };

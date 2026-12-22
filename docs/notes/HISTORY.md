@@ -900,3 +900,15 @@
   ~/.macro-ci/p2p-shared.key on every CI machine; missing -> skipped). Auto mode blocked the first unsealed version.
 - NetAddress::Local / IsPrivate / IsGlobalV6. GLM brief docs/research/briefs/2026-12-22-glm-procedural-characters.md.
 - Design doc section 8: voice cap = 128 active streams per listener; browser plan SSE (Datastar) / WebTransport / WebRTC.
+
+## 2026-12-22 17:06
+- CI p2p job: no more waiting for other machines (whichever of a pair arrives second dials the first); entries carry
+  `until` (listener lifetime 30 min, dial only with >90 s left); 300 s dialling budget; previous listener killed (pid file).
+- PeerTransport perf (MACRO_MODULE_TEST=peer-bench, 64 MB over localhost UDP, one thread both ends):
+  140 MB/s, 7.1 ms CPU/MB -> 264 MB/s (2.1 Gbit/s), 3.8 ms CPU/MB. System calls 126k -> 5.5k.
+  - ack every 16 ack-eliciting packets (a busy Poll took in thousands before acking: 95% spurious "loss" + resends);
+    loss EWMA now decays per acked packet (was stuck near 1).
+  - Aead.cpp: XChaCha20-Poly1305 identical to Monocypher's crypto_aead_lock (self-test), ChaCha20 8 blocks at a time
+    with vector extensions (MSVC: Monocypher scalar). Lock 2.48 -> 1.30 ms/MB.
+  - Linux UDP GSO (SendBatch, UDP_SEGMENT) + recvmmsg with UDP_GRO; other OSes loop.
+  - no allocation per packet in send/receive (reused buffers, lane order sorted once per SendPackets).

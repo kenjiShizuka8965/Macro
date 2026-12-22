@@ -972,3 +972,4 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] Cache misses average ~30% in CI perf counters: investigate (which jobs, L1 vs LLC, data layout).
 - [ ] User: create ~/.macro-ci/p2p-shared.key (openssl rand -hex 32), same file on every CI machine, to enable the p2p job.
 - [ ] Browser transports: confirm order SSE(Datastar-style) -> WebTransport -> WebRTC (browser P2P only).
+- [ ] Net perf next: Poly1305 is now the biggest crypto cost (0.58 ms/MB, scalar); Windows USO/URO (UDP_SEND_MSG_SIZE / UDP_RECV_MAX_COALESCED_SIZE), macOS batching; pacing + better congestion control for real links; ack-only packets still one sendto each.

@@ -23,6 +23,16 @@ static constexpr SocketHandle kNoSocket = INVALID_SOCKET;
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <unistd.h>
+#include <cerrno>
+#if defined(__linux__)
+#include <netinet/udp.h>
+#ifndef UDP_SEGMENT
+#define UDP_SEGMENT 103
+#endif
+#ifndef UDP_GRO
+#define UDP_GRO 104
+#endif
+#endif
 using SocketHandle = int;
 static constexpr SocketHandle kNoSocket = -1;
 #define MACRO_HAS_SOCKETS 1
@@ -298,7 +308,11 @@ public:
         WSADATA w;
         WSAStartup(MAKEWORD(2, 2), &w);
 #endif
+#if defined(__linux__)
+        m_arena.resize(kGroMessages * 65536); // (GRO: one read can hold up to 64 KB of coalesced datagrams)
+#else
         m_arena.resize(256 * 2048);
+#endif
     }
     ~UdpSocket() override {
         if (m_socket != kNoSocket) {
@@ -338,6 +352,10 @@ public:
 #else
         fcntl(m_socket, F_SETFL, fcntl(m_socket, F_GETFL, 0) | O_NONBLOCK);
 #endif
+#if defined(__linux__)
+        int on = 1; // receive coalescing (the kernel hands over runs of same-size datagrams from one sender at once)
+        setsockopt(m_socket, IPPROTO_UDP, UDP_GRO, &on, sizeof on);
+#endif
         sockaddr_storage local{};
         socklen_t len = sizeof local;
         getsockname(m_socket, reinterpret_cast<sockaddr*>(&local), &len);
@@ -345,6 +363,34 @@ public:
         return true;
     }
     std::uint16_t LocalPort() const override { return m_port; }
+#if defined(__linux__)
+    void SendBatch(const NetAddress& to, std::span<const std::byte> bytes, std::size_t segment) override {
+        if (m_socket == kNoSocket || segment == 0) { return; }
+        if (!m_gso || bytes.size() <= segment) { IDatagramSocket::SendBatch(to, bytes, segment); return; }
+        sockaddr_storage addr{};
+        socklen_t addrLen = 0;
+        if (!ToSockaddr(to, addr, addrLen)) { return; }
+        const std::size_t perCall = std::max<std::size_t>(1, std::min<std::size_t>(64, 65000 / segment)) * segment;
+        for (std::size_t at = 0; at < bytes.size(); at += perCall) {
+            const std::size_t len = std::min(perCall, bytes.size() - at);
+            if (len <= segment) { SendTo(to, bytes.subspan(at, len)); continue; }
+            iovec iov{const_cast<std::byte*>(bytes.data() + at), len};
+            alignas(cmsghdr) char control[CMSG_SPACE(sizeof(std::uint16_t))] = {};
+            msghdr m{};
+            m.msg_name = &addr, m.msg_namelen = addrLen, m.msg_iov = &iov, m.msg_iovlen = 1;
+            m.msg_control = control, m.msg_controllen = sizeof control;
+            cmsghdr* c = CMSG_FIRSTHDR(&m);
+            c->cmsg_level = IPPROTO_UDP, c->cmsg_type = UDP_SEGMENT, c->cmsg_len = CMSG_LEN(sizeof(std::uint16_t));
+            const std::uint16_t seg = std::uint16_t(segment);
+            std::memcpy(CMSG_DATA(c), &seg, sizeof seg);
+            if (sendmsg(m_socket, &m, 0) < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+                m_gso = false; // (no GSO here: old kernel, or a path that cannot do it) - the plain way from now on
+                IDatagramSocket::SendBatch(to, bytes.subspan(at), segment);
+                return;
+            }
+        }
+    }
+#endif
     void SendTo(const NetAddress& to, std::span<const std::byte> bytes) override {
         if (m_socket == kNoSocket) { return; }
         if (m_v4) {
@@ -360,6 +406,37 @@ public:
             sendto(m_socket, reinterpret_cast<const char*>(bytes.data()), int(bytes.size()), 0, reinterpret_cast<sockaddr*>(&a), sizeof a);
         }
     }
+#if defined(__linux__)
+    // recvmmsg: up to 16 reads per system call, each possibly a GRO run of same-size datagrams (split here)
+    std::size_t Receive(std::vector<Datagram>& out, std::size_t max) override {
+        if (m_socket == kNoSocket) { return 0; }
+        std::size_t n = 0;
+        mmsghdr msgs[kGroMessages];
+        iovec iovs[kGroMessages];
+        sockaddr_storage froms[kGroMessages];
+        alignas(cmsghdr) char controls[kGroMessages][CMSG_SPACE(sizeof(int))];
+        for (int i = 0; i < kGroMessages; ++i) {
+            iovs[i] = {m_arena.data() + std::size_t(i) * 65536, 65536};
+            msgs[i] = {};
+            msgs[i].msg_hdr.msg_name = &froms[i], msgs[i].msg_hdr.msg_namelen = sizeof froms[i];
+            msgs[i].msg_hdr.msg_iov = &iovs[i], msgs[i].msg_hdr.msg_iovlen = 1;
+            msgs[i].msg_hdr.msg_control = controls[i], msgs[i].msg_hdr.msg_controllen = sizeof controls[i];
+        }
+        const int got = recvmmsg(m_socket, msgs, kGroMessages, MSG_DONTWAIT, nullptr);
+        for (int i = 0; i < got; ++i) {
+            const NetAddress a = FromSockaddr(froms[i]);
+            std::size_t segment = msgs[i].msg_len;
+            for (cmsghdr* c = CMSG_FIRSTHDR(&msgs[i].msg_hdr); c; c = CMSG_NXTHDR(&msgs[i].msg_hdr, c)) {
+                if (c->cmsg_level == IPPROTO_UDP && c->cmsg_type == UDP_GRO) { int s = 0; std::memcpy(&s, CMSG_DATA(c), sizeof s); if (s > 0) { segment = std::size_t(s); } }
+            }
+            const std::byte* base = m_arena.data() + std::size_t(i) * 65536;
+            for (std::size_t at = 0; at < msgs[i].msg_len; at += segment) {
+                out.push_back({a, std::span<const std::byte>(base + at, std::min<std::size_t>(segment, msgs[i].msg_len - at))}), ++n;
+            }
+        }
+        return got == kGroMessages ? std::max<std::size_t>(n, max) : n; // (a full batch reports "there may be more")
+    }
+#else
     std::size_t Receive(std::vector<Datagram>& out, std::size_t max) override {
         if (m_socket == kNoSocket) { return 0; }
         std::size_t n = 0, used = 0;
@@ -383,11 +460,36 @@ public:
         }
         return n;
     }
+#endif
     double NowMs() const override {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 
 private:
+    static constexpr int kGroMessages = 16;
+    bool ToSockaddr(const NetAddress& to, sockaddr_storage& out, socklen_t& len) const {
+        if (m_v4) {
+            if (!to.IsV4()) { return false; }
+            auto* a = reinterpret_cast<sockaddr_in*>(&out);
+            a->sin_family = AF_INET, a->sin_port = htons(to.port), std::memcpy(&a->sin_addr, to.ip + 12, 4), len = sizeof(sockaddr_in);
+        } else {
+            auto* a = reinterpret_cast<sockaddr_in6*>(&out);
+            a->sin6_family = AF_INET6, a->sin6_port = htons(to.port), std::memcpy(&a->sin6_addr, to.ip, 16), len = sizeof(sockaddr_in6);
+        }
+        return true;
+    }
+    static NetAddress FromSockaddr(const sockaddr_storage& from) {
+        NetAddress a;
+        if (from.ss_family == AF_INET6) {
+            const auto* s = reinterpret_cast<const sockaddr_in6*>(&from);
+            std::memcpy(a.ip, &s->sin6_addr, 16), a.port = ntohs(s->sin6_port);
+        } else {
+            const auto* s = reinterpret_cast<const sockaddr_in*>(&from);
+            std::memcpy(a.ip, kMapped, 12), std::memcpy(a.ip + 12, &s->sin_addr, 4), a.port = ntohs(s->sin_port);
+        }
+        return a;
+    }
+    bool m_gso = true;
     void Close() {
 #if defined(_WIN32)
         closesocket(m_socket);

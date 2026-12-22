@@ -3,6 +3,7 @@
 // socket, or a simulated network for deterministic tests (latency, jitter, loss, duplication, reordering). Steam and
 // WebRTC backends do not use this layer; they bring their own.
 #include <cstddef>
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -53,6 +54,12 @@ public:
     virtual std::uint16_t LocalPort() const = 0;
     /// Queues / sends one datagram (fire and forget: UDP).
     virtual void SendTo(const NetAddress& to, std::span<const std::byte> bytes) = 0;
+    /// Several datagrams to one address in one go: `bytes` is back-to-back datagrams of `segment` bytes each, the
+    /// last one possibly shorter. Linux hands the whole run to the kernel at once (UDP GSO: one system call, the
+    /// kernel / network card splits it); elsewhere it is a loop of SendTo.
+    virtual void SendBatch(const NetAddress& to, std::span<const std::byte> bytes, std::size_t segment) {
+        for (std::size_t at = 0; at < bytes.size(); at += segment) { SendTo(to, bytes.subspan(at, std::min(segment, bytes.size() - at))); }
+    }
     /// Everything that arrived (up to `max`), without blocking. The spans stay valid until the next call.
     virtual std::size_t Receive(std::vector<Datagram>& out, std::size_t max = 256) = 0;
     /// Monotonic milliseconds (the simulated network's own clock for tests).

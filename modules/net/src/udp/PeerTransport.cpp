@@ -11,6 +11,7 @@
 extern "C" {
 #include "monocypher.h"
 }
+#include "Aead.hpp"
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -124,6 +125,7 @@ struct PeerTransport::Connection {
     std::uint64_t largestRecv = 0, recvMask = 0;
     double largestRecvAt = 0;
     bool ackPending = false;
+    std::uint32_t unacked = 0;             ///< ack-eliciting packets received since our last ack (16 -> ack at once)
     std::size_t reassembly = 0;
     // timing / congestion
     double srtt = 0, rttvar = 0, lastRecv = 0, lastSend = 0, ptoAt = 0;
@@ -242,7 +244,7 @@ void PeerTransport::Close(Connection& c, std::string reason, bool tellPeer) {
             m_packet.resize(at + plain.size() + kMac);
             std::uint8_t nonce[24];
             Nonce(nonce, c.nextPn++, c.client ? 0 : 1);
-            crypto_aead_lock(U8(m_packet.data() + at), U8(m_packet.data() + at + plain.size()), c.sendKey.data(), nonce, U8(m_packet.data()), at, U8(plain.data()), plain.size());
+            detail::AeadLock(U8(m_packet.data() + at), U8(m_packet.data() + at + plain.size()), c.sendKey.data(), nonce, U8(m_packet.data()), at, U8(plain.data()), plain.size());
             m_socket->SendTo(c.addr, m_packet);
         }
     }
@@ -281,8 +283,13 @@ void PeerTransport::Broadcast(std::uint8_t channel, std::span<const std::byte> b
 
 void PeerTransport::SendPackets(Connection& c, double now) {
     const std::size_t mtu = m_options.mtu, fragSize = mtu - kDataHeader - kMac - 40; // (room for an ack + the message header)
-    std::vector<std::byte> plain;
+    std::vector<std::byte>& plain = m_sendPlain;
     plain.reserve(mtu);
+    // lanes in priority order (stable: equal priorities keep their channel order)
+    std::vector<std::size_t>& order = m_order;
+    order.resize(c.channels.size());
+    for (std::size_t i = 0; i < order.size(); ++i) { order[i] = i; }
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return m_desc.channels[a].priority < m_desc.channels[b].priority; });
     for (int packets = 0; packets < 512; ++packets) {
         plain.clear();
         Connection::SentPacket sp{c.nextPn, now, 0, false, {}};
@@ -290,15 +297,12 @@ void PeerTransport::SendPackets(Connection& c, double now) {
             plain.push_back(std::byte(kFrameAck));
             Put64(plain, c.largestRecv), Put64(plain, c.recvMask);
             Put16(plain, std::uint16_t(std::min(65535.0, (now - c.largestRecvAt) * 10)));
-            c.ackPending = false;
+            c.ackPending = false, c.unacked = 0;
         }
         const std::size_t room = mtu - kDataHeader - kMac;
         bool full = false;
         // messages, lanes by priority then weight; congestion window limits ack-eliciting data
         auto canSend = [&] { return c.bytesInFlight + double(plain.size()) + double(mtu) <= c.cwnd; };
-        std::vector<std::size_t> order(c.channels.size());
-        for (std::size_t i = 0; i < order.size(); ++i) { order[i] = i; }
-        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return m_desc.channels[a].priority < m_desc.channels[b].priority; });
         for (std::size_t oi = 0; oi < order.size() && !full;) {
             // one priority group: fair queuing by weight inside it (the channel that has been served least per weight
             // goes next; a channel that was idle starts level with the others, so it cannot bank credit)
@@ -370,8 +374,14 @@ void PeerTransport::SendPackets(Connection& c, double now) {
         m_packet.resize(at + plain.size() + kMac);
         std::uint8_t nonce[24];
         Nonce(nonce, c.nextPn, c.client ? 0 : 1);
-        crypto_aead_lock(U8(m_packet.data() + at), U8(m_packet.data() + at + plain.size()), c.sendKey.data(), nonce, U8(m_packet.data()), at, U8(plain.data()), plain.size());
-        m_socket->SendTo(c.addr, m_packet);
+        detail::AeadLock(U8(m_packet.data() + at), U8(m_packet.data() + at + plain.size()), c.sendKey.data(), nonce, U8(m_packet.data()), at, U8(plain.data()), plain.size());
+        // batch: a run of equal-size packets goes out in one call (the last may be shorter); a bigger one starts anew
+        if (!m_batch.empty() && (m_packet.size() > m_batchSegment || m_batch.size() + m_packet.size() > 63 * 1024)) {
+            m_socket->SendBatch(c.addr, m_batch, m_batchSegment), m_batch.clear();
+        }
+        if (m_batch.empty()) { m_batchSegment = m_packet.size(); }
+        m_batch.insert(m_batch.end(), m_packet.begin(), m_packet.end());
+        if (m_packet.size() < m_batchSegment) { m_socket->SendBatch(c.addr, m_batch, m_batchSegment), m_batch.clear(); }
         ++c.nextPn;
         c.lastSend = now, c.bytesSent += m_packet.size();
         if (sp.elicits) {
@@ -382,6 +392,7 @@ void PeerTransport::SendPackets(Connection& c, double now) {
         }
         if (!full) { break; } // (everything that could go went)
     }
+    if (!m_batch.empty()) { m_socket->SendBatch(c.addr, m_batch, m_batchSegment), m_batch.clear(); }
 }
 
 // ------------------------------------------------------------------------------------------------- receiving
@@ -457,7 +468,7 @@ void PeerTransport::Handshake(const Datagram& d, std::uint8_t type) {
         std::uint8_t nonce[24];
         Nonce(nonce, ~0ull, 1);
         const std::uint8_t word[4] = {'W', 'L', 'C', 'M'};
-        crypto_aead_lock(U8(w.data() + at), U8(w.data() + at + 4), c->sendKey.data(), nonce, U8(w.data()), at, word, 4);
+        detail::AeadLock(U8(w.data() + at), U8(w.data() + at + 4), c->sendKey.data(), nonce, U8(w.data()), at, word, 4);
         m_socket->SendTo(d.from, w);
         c->channels.resize(m_desc.channels.size());
         c->cwnd = double(m_options.mtu) * 10;
@@ -500,7 +511,7 @@ void PeerTransport::Handshake(const Datagram& d, std::uint8_t type) {
         std::uint8_t nonce[24], word[4];
         Nonce(nonce, ~0ull, 1);
         const std::size_t at = 1 + 4 + 4 + 32 + 32;
-        if (crypto_aead_unlock(word, U8(p + at + 4), recv.data(), nonce, U8(p), at, U8(p + at), 4) != 0 || std::memcmp(word, "WLCM", 4) != 0) { return; }
+        if (detail::AeadUnlock(word, U8(p + at + 4), recv.data(), nonce, U8(p), at, U8(p + at), 4) != 0 || std::memcmp(word, "WLCM", 4) != 0) { return; }
         m_pendingByAddress.erase(it);
         if (!c.pin.empty() && Fingerprint(ss) != c.pin) { Close(c, "refused: the host is not " + c.pin, false); return; }
         c.remoteId = Get32(p + 5), c.remoteStatic = ss, c.sendKey = send, c.recvKey = recv;
@@ -529,10 +540,11 @@ void PeerTransport::Receive(const Datagram& d) {
         const std::uint64_t bit = c.largestRecv - pn;
         if (bit == 0 || (bit <= 64 && (c.recvMask >> (bit - 1)) & 1)) { return; }
     }
-    std::vector<std::byte> plain(n - kDataHeader - kMac);
+    std::vector<std::byte>& plain = m_recvPlain;
+    plain.resize(n - kDataHeader - kMac);
     std::uint8_t nonce[24];
     Nonce(nonce, pn, c.client ? 1 : 0);
-    if (crypto_aead_unlock(U8(plain.data()), U8(p + n - kMac), c.recvKey.data(), nonce, U8(p), kDataHeader, U8(p + kDataHeader), plain.size()) != 0) { return; }
+    if (detail::AeadUnlock(U8(plain.data()), U8(p + n - kMac), c.recvKey.data(), nonce, U8(p), kDataHeader, U8(p + kDataHeader), plain.size()) != 0) { return; }
     const double now = m_socket->NowMs();
     if (pn > c.largestRecv) {
         const std::uint64_t shift = pn - c.largestRecv;
@@ -549,6 +561,9 @@ void PeerTransport::Receive(const Datagram& d) {
         m_events.push_back({NetEvent::Type::Connected, c.peer, 0, {}, {}});
     }
     HandleFrames(c, plain, now);
+    // ack frequency: one ack covers 64 packets, and a busy Poll can take in thousands before it flushes - so after
+    // 16 ack-eliciting packets the ack goes out at once (with any data that fits), or the sender would think them lost
+    if (c.ackPending && ++c.unacked >= 16 && c.state == Connection::State::Connected) { SendPackets(c, now); }
 }
 
 void PeerTransport::FuzzFrames(std::span<const std::byte> plain) {
@@ -597,10 +612,11 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
                 }
                 // congestion: grow (slow start below ssthresh, else ~one packet per window)
                 if (pit->pn > c.recoveryPn) { c.cwnd += c.cwnd < c.ssthresh ? pit->bytes : double(m_options.mtu) * pit->bytes / c.cwnd; }
+                c.lossEwma *= 0.95; // (per packet: an ack pulls the loss estimate down, a loss pushes it up)
                 pit = c.inFlight.erase(pit);
             }
             if (newest && largest > c.largestAcked) {
-                const double sample = std::max(1.0, now - sentAt - std::min(delay, 50.0));
+                const double sample = std::max(0.05, now - sentAt - std::min(delay, 50.0));
                 if (c.srtt == 0) { c.srtt = sample, c.rttvar = sample / 2; }
                 else { c.rttvar = 0.75 * c.rttvar + 0.25 * std::fabs(c.srtt - sample), c.srtt = 0.875 * c.srtt + 0.125 * sample; }
             }
@@ -620,7 +636,6 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
                     pit = c.inFlight.erase(pit);
                     c.lossEwma = c.lossEwma * 0.95 + 0.05;
                 } else {
-                    if (pit->pn <= c.largestAcked) { c.lossEwma *= 0.95; }
                     ++pit;
                 }
             }

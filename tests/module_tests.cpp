@@ -8,6 +8,7 @@
 #include "macro/core/audio/Acoustics.hpp"
 #include "macro/core/ThreadBudget.hpp"
 #include <chrono>
+#include <ctime>
 #include <thread>
 #include <filesystem>
 #include <cstdlib>
@@ -3283,7 +3284,11 @@ void TestRollbackSession() {
 /// Our own transport over the simulated network: handshake, reliable / unreliable / sequenced delivery, a 1 MB message
 /// through loss, jitter and duplication (intact, in order), lanes (a high-priority message overtakes a bulk transfer),
 /// a pinned identity, the connection limit, disconnects and timeouts; then a real UDP round trip on localhost.
+namespace macro::net::detail { bool AeadSelfTest(); }
 void TestPeerTransport() {
+#if !defined(__wasi__)
+    CHECK(macro::net::detail::AeadSelfTest()); // (the vector ChaCha20 path == Monocypher's, so all builds interoperate)
+#endif
 #if !defined(__wasm__)
     using namespace macro::net;
     SimulatedNetwork net(7);
@@ -3397,6 +3402,44 @@ void TestPeerTransport() {
     }
     std::printf("peer transport udp: connected %d, 1 MB over localhost %d, rtt %.2f ms\n", int(connected), int(got), realClient.Stats(rs).roundTripMs);
     CHECK(connected && got);
+#endif
+}
+
+/// MACRO_MODULE_TEST=peer-bench: bulk throughput over real UDP on localhost, one thread polling both ends without
+/// sleeping: 64 MB as 1 MB reliable messages. Reports MB/s and CPU time per MB (the number to push down: perf/watt).
+void BenchPeerTransport() {
+#if !defined(__wasi__)
+    using namespace macro::net;
+    TransportDesc desc;
+    desc.channels = {{Delivery::Reliable}};
+    desc.maxMessageBytes = 1u << 20;
+    PeerTransport server, client;
+    const std::uint16_t port = std::uint16_t(42000 + (std::chrono::steady_clock::now().time_since_epoch().count() / 1000) % 20000);
+    if (!server.Listen(port, desc)) { std::printf("peer bench: listen failed\n"); return; }
+    const PeerId to = client.Connect("127.0.0.1:" + std::to_string(port), desc);
+    std::vector<std::byte> mb(1 << 20);
+    for (std::size_t i = 0; i < mb.size(); ++i) { mb[i] = std::byte(i * 31); }
+    std::vector<NetEvent> se, ce;
+    int queued = 0, received = 0;
+    const int total = 64;
+    auto t0 = std::chrono::steady_clock::now();
+    const std::clock_t c0 = std::clock();
+    bool started = false;
+    while (received < total && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(60)) {
+        se.clear(), ce.clear();
+        client.Poll(ce), server.Poll(se);
+        for (const NetEvent& e : ce) { if (e.type == NetEvent::Type::Connected) { started = true, t0 = std::chrono::steady_clock::now(); } }
+        while (started && queued < total && queued - received < 8) { // (8 MB in the queue)
+            if (!client.Send(to, 0, mb)) { std::printf("peer bench: send refused\n"); return; }
+            ++queued;
+        }
+        for (const NetEvent& e : se) { received += e.type == NetEvent::Type::Message && e.payload.size() == mb.size(); }
+    }
+    const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double cpu = double(std::clock() - c0) / CLOCKS_PER_SEC;
+    const TransportStats st = client.Stats(to);
+    std::printf("peer bench: %d/%d MB in %.2f s = %.0f MB/s (%.0f Mbit/s), cpu %.2f ms per MB (both ends), rtt %.2f ms, loss %.2f%%\n",
+                received, total, wall, received / wall, received * 8 / wall, cpu * 1000 / std::max(1, received), st.roundTripMs, st.packetLoss * 100);
 #endif
 }
 
@@ -3521,6 +3564,7 @@ int main() {
         for (const std::string& u : macro::ui::TakeUnsupportedCss()) { std::printf("unsupported: %s\n", u.c_str()); }
         return 0;
     }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer") { TestPeerTransport(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "reftests") { TestUiReftests(); return g_failures == 0 ? 0 : 1; }
     g_failures += RunInterfaceTests();

@@ -601,8 +601,11 @@ def validate_job(home, repo, logs, zig):
             "tools": {k: bool(v) for k, v in tools.items()}}
 
 
-P2P_WAIT = 300   # seconds a machine waits for the others to show up (they test the same commit at about the same time)
-P2P_FRESH = 1200 # an entry older than this is a machine that has moved on
+P2P_LISTEN = 1800 # seconds each runner's listener keeps answering (machines that arrive later dial it)
+P2P_MARGIN = 90   # dial only listeners with at least this long left (a dial takes up to ~60 s)
+P2P_BUDGET = 300  # hard cap on the job's dialling, however many entries there are
+# No waiting for the others: whichever machine of a pair arrives second dials the first (its listener is still up),
+# so runners that are out of step never stall on each other; a machine alone just reports "nothing to dial".
 
 
 def p2p_job(args, home, repo, logs):
@@ -625,8 +628,18 @@ def p2p_job(args, home, repo, logs):
     info = logs / "p2p-info.json"
     info.unlink(missing_ok=True)
     listener_log = open(logs / "p2p-listener.log", "w")
-    subprocess.Popen([str(app), "--listen", "0", "--seconds", "900", "--info", str(info), "--key", str(home / "p2p.key")],
-                     cwd=repo, stdout=listener_log, stderr=subprocess.STDOUT, start_new_session=True)
+    pid_file = home / "p2p-listener.pid"
+    try: # (one listener per machine: the previous run's is replaced, so they never pile up)
+        old = int(pid_file.read_text())
+        if platform.system() == "Windows":
+            subprocess.run(["taskkill", "/F", "/PID", str(old)], capture_output=True)
+        else:
+            os.kill(old, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    listener = subprocess.Popen([str(app), "--listen", "0", "--seconds", str(P2P_LISTEN), "--info", str(info), "--key", str(home / "p2p.key")],
+                                cwd=repo, stdout=listener_log, stderr=subprocess.STDOUT, start_new_session=True)
+    pid_file.write_text(str(listener.pid))
     for _ in range(50):
         if info.exists() and info.stat().st_size > 0:
             break
@@ -636,7 +649,7 @@ def p2p_job(args, home, repo, logs):
     except (OSError, ValueError):
         return {"exit": 1, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": ["net_probe listener did not start"], "metrics": [], "tail": []}
     sha = git(repo, "rev-parse", "HEAD", check=False) or ""
-    entry = dict(me, machine=args.machine, commit=sha, time=time.time())
+    entry = dict(me, machine=args.machine, commit=sha, time=time.time(), until=time.time() + P2P_LISTEN)
     v6, v4 = sum(":" in a for a in me["addresses"]), sum(":" not in a for a in me["addresses"])
     lines.append(f"p2p: {args.machine} listens as {me['identity']} ({v6} IPv6, {v4} IPv4 candidates)")
     if args.no_push:
@@ -657,53 +670,52 @@ def p2p_job(args, home, repo, logs):
         git(wt, "fetch", "-q", "origin", RESULTS_BRANCH, check=False)
         git(wt, *ident, "rebase", "-q", f"origin/{RESULTS_BRANCH}", check=False)
         time.sleep(2 + attempt * 3)
-    tried, deadline = {}, time.time() + P2P_WAIT
-    while time.time() < deadline:
-        git(wt, "fetch", "-q", "origin", RESULTS_BRANCH, check=False, timeout=120)
-        names = (git(wt, "ls-tree", "--name-only", f"origin/{RESULTS_BRANCH}", "p2p/", check=False) or "").split()
-        fresh = {}
-        for name in names:
-            if not name.endswith(".sealed"):
+    tried, deadline = {}, time.time() + P2P_BUDGET
+    git(wt, "fetch", "-q", "origin", RESULTS_BRANCH, check=False, timeout=120)
+    names = (git(wt, "ls-tree", "--name-only", f"origin/{RESULTS_BRANCH}", "p2p/", check=False) or "").split()
+    fresh = {}
+    for name in names:
+        if not name.endswith(".sealed"):
+            continue
+        sealed, opened = logs / "p2p-peer.sealed", logs / "p2p-peer.json"
+        sealed.write_text(git(wt, "show", f"origin/{RESULTS_BRANCH}:{name}", check=False) or "", encoding="utf-8")
+        if run([str(app), "--open", str(shared), str(sealed), str(opened)], cwd=repo, timeout=30)[0] != 0:
+            continue # (another key, or damaged: not one of ours)
+        try:
+            peer = json.loads(opened.read_text())
+        except (OSError, ValueError):
+            continue
+        finally:
+            opened.unlink(missing_ok=True)
+        if peer.get("machine") and peer["machine"] != args.machine and peer.get("until", 0) - time.time() > P2P_MARGIN:
+            fresh[peer["machine"]] = peer
+    for machine, peer in fresh.items():
+        if machine in tried:
+            continue
+        if time.time() > deadline:
+            lines.append(f"p2p: dialling budget ({P2P_BUDGET} s) used up; {machine} not dialled")
+            continue
+        families = {"IPv6": [a for a in peer.get("addresses", []) if ":" in a], "IPv4": [a for a in peer.get("addresses", []) if ":" not in a]}
+        results = []
+        for family, addrs in families.items():
+            if not addrs:
                 continue
-            sealed, opened = logs / "p2p-peer.sealed", logs / "p2p-peer.json"
-            sealed.write_text(git(wt, "show", f"origin/{RESULTS_BRANCH}:{name}", check=False) or "", encoding="utf-8")
-            if run([str(app), "--open", str(shared), str(sealed), str(opened)], cwd=repo, timeout=30)[0] != 0:
-                continue # (another key, or damaged: not one of ours)
-            try:
-                peer = json.loads(opened.read_text())
-            except (OSError, ValueError):
-                continue
-            finally:
-                opened.unlink(missing_ok=True)
-            if peer.get("machine") and peer["machine"] != args.machine and time.time() - peer.get("time", 0) < P2P_FRESH:
-                fresh[peer["machine"]] = peer
-        for machine, peer in fresh.items():
-            if machine in tried:
-                continue
-            families = {"IPv6": [a for a in peer.get("addresses", []) if ":" in a], "IPv4": [a for a in peer.get("addresses", []) if ":" not in a]}
-            results = []
-            for family, addrs in families.items():
-                if not addrs:
-                    continue
-                targets = ",".join((f"[{a}]" if ":" in a else a) + f":{peer['port']}#{peer['identity']}" for a in addrs)
-                out_json = logs / f"p2p-{machine}-{family}.json"
-                code, out, _, _ = run([str(app), "--connect", targets, "--bulk", "8", "--seconds", "25", "--json", str(out_json), "--key", str(home / "p2p.key")],
-                                      cwd=repo, timeout=60)
-                (logs / f"p2p-{machine}-{family}.log").write_text(out, encoding="utf-8")
-                for l in out.splitlines():
-                    if l.startswith("net_probe: ") and "identity" not in l:
-                        metrics = l.split(": ", 2)[-1] if l.count(": ") >= 2 else l
-                        metrics = re.sub(r"\[[0-9a-fA-F:.]+\](:\d+)?|\b\d{1,3}(\.\d{1,3}){3}(:\d+)?", "<addr>", metrics)
-                        lines.append(f"p2p {args.machine} -> {machine} {family}: {metrics}") # (the address part dropped: results are public)
-                results.append(code == 0)
-            tried[machine] = any(results)
-            if not tried[machine]:
-                failures.append(f"p2p {args.machine} -> {machine}: no address family connected with a confirmed transfer")
-        if tried and time.time() - t0 > 120 and all(m in tried for m in fresh):
-            break # (everyone who is here has been dialled; late arrivals dial us - the listener stays up)
-        time.sleep(15)
+            targets = ",".join((f"[{a}]" if ":" in a else a) + f":{peer['port']}#{peer['identity']}" for a in addrs)
+            out_json = logs / f"p2p-{machine}-{family}.json"
+            code, out, _, _ = run([str(app), "--connect", targets, "--bulk", "8", "--seconds", "25", "--json", str(out_json), "--key", str(home / "p2p.key")],
+                                  cwd=repo, timeout=60)
+            (logs / f"p2p-{machine}-{family}.log").write_text(out, encoding="utf-8")
+            for l in out.splitlines():
+                if l.startswith("net_probe: ") and "identity" not in l:
+                    metrics = l.split(": ", 2)[-1] if l.count(": ") >= 2 else l
+                    metrics = re.sub(r"\[[0-9a-fA-F:.]+\](:\d+)?|\b\d{1,3}(\.\d{1,3}){3}(:\d+)?", "<addr>", metrics)
+                    lines.append(f"p2p {args.machine} -> {machine} {family}: {metrics}") # (the address part dropped: results are public)
+            results.append(code == 0)
+        tried[machine] = any(results)
+        if not tried[machine]:
+            failures.append(f"p2p {args.machine} -> {machine}: no address family connected with a confirmed transfer")
     if not tried:
-        lines.append(f"p2p: no other machine posted within {P2P_WAIT} s (nothing to dial)")
+        lines.append("p2p: no other machine is listening right now (nothing to dial; later arrivals dial this one)")
     return {"exit": 1 if failures else 0, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures, "metrics": lines, "tail": []}
 
 
