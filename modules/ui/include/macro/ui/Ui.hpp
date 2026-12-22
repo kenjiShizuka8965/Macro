@@ -78,7 +78,7 @@ enum class Align : std::uint8_t { Auto, Stretch, Start, Center, End }; ///< Auto
 enum class TextAlign : std::uint8_t { Start, Center, End };
 enum class WhiteSpace : std::uint8_t { Normal, NoWrap, Pre, PreWrap, PreLine }; ///< (newlines always break, in every mode)
 enum class TextTransform : std::uint8_t { None, Upper, Lower, Capitalize };     ///< (ASCII letters)
-enum class ListStyle : std::uint8_t { None, Disc, Circle, Square, Decimal };    ///< <li> markers
+enum class ListStyle : std::uint8_t { None, Disc, Circle, Square, Decimal, LowerAlpha, UpperAlpha, LowerRoman, UpperRoman }; ///< <li> markers
 enum class BorderStyle : std::uint8_t { Solid, Dashed, Dotted, Double };
 struct Shadow { float x = 0, y = 0, blur = 0, spread = 0; Color color{0, 0, 0, 0.5f}; }; ///< box-shadow / text-shadow
 /// One background-image layer: a gradient (stops at 0..1 along it) or an image (url, loaded by UiModule).

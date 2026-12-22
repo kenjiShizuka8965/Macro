@@ -1411,7 +1411,7 @@ static void TestUiReftests() {
     std::vector<fs::path> pages;
     for (const auto& e : fs::directory_iterator(dir)) {
         const std::string name = e.path().filename().string();
-        if (name.ends_with(".html") && !name.ends_with("-ref.html")) { pages.push_back(e.path()); }
+        if (name.ends_with(".html") && !name.ends_with("-ref.html") && name != "list-markers.html") { pages.push_back(e.path()); }
     }
     std::sort(pages.begin(), pages.end());
     for (const fs::path& page : pages) {
@@ -1443,6 +1443,12 @@ static void TestUiReftests() {
         }
         passed += ok;
         CHECK(ok);
+    }
+    { // list markers: counted styles, <ol start>, <li value>, nested bullets
+        const std::vector<std::string> ops = render(dir / "list-markers.html", nullptr);
+        auto has = [&](std::string_view t) { return std::any_of(ops.begin(), ops.end(), [&](const std::string& o) { return o.starts_with("text \"" + std::string(t) + "\""); }); };
+        CHECK(has("iii.") && has("iv.") && has("x.") && has("B.") && has("C.") && has("7."));
+        CHECK(!has("v."));
     }
     std::printf("ui reftests: %d of %d pass\n", passed, tests);
     CHECK(tests > 0);

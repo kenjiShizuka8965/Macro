@@ -1117,7 +1117,11 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
             else if (part == "disc") { st.listStyle = ListStyle::Disc; }
             else if (part == "circle") { st.listStyle = ListStyle::Circle; }
             else if (part == "square") { st.listStyle = ListStyle::Square; }
-            else if (part == "decimal") { st.listStyle = ListStyle::Decimal; }
+            else if (part == "decimal" || part == "decimal-leading-zero") { st.listStyle = ListStyle::Decimal; }
+            else if (part == "lower-alpha" || part == "lower-latin") { st.listStyle = ListStyle::LowerAlpha; }
+            else if (part == "upper-alpha" || part == "upper-latin") { st.listStyle = ListStyle::UpperAlpha; }
+            else if (part == "lower-roman") { st.listStyle = ListStyle::LowerRoman; }
+            else if (part == "upper-roman") { st.listStyle = ListStyle::UpperRoman; }
         }
     }
     else if (property == "font-family") { st.fontFamily = FirstFamily(value); }
@@ -1632,6 +1636,9 @@ th { font-weight: bold; text-align: center }
 caption { text-align: center }
 col, colgroup { display: none }
 li { display: list-item }
+ul, ol, menu { padding-left: 40px }
+ul ul, ol ul, menu ul { list-style-type: circle }
+ul ul ul, ul ol ul, ol ul ul, ol ol ul { list-style-type: square }
 head, script, style, title, meta, link, template, datalist { display: none }
 button, input, textarea, select, img, progress, meter { display: inline-block }
 textarea { resize: both }

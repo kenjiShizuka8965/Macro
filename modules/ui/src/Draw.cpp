@@ -1,3 +1,5 @@
+#include <climits>
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include "macro/core/render/IRenderer2D.hpp"
@@ -536,13 +538,29 @@ void Document::DrawNode(IRenderer2D& r, Vec2 reference, std::int16_t layer, cons
             const float fs = st.fontSize, lh = LineHeight(st);
             const float right = n.box.min.x + st.border.left + st.padding.left - fs * 0.35f, cy = n.box.min.y + st.border.top + st.padding.top + lh * 0.5f;
             const Color mc = paint(st.color);
-            if (st.listStyle == ListStyle::Decimal) {
-                int index = 1;
+            if (st.listStyle >= ListStyle::Decimal) { // counted markers: <ol start>, <li value> reset the count
+                auto attr = [&](NodeId k, std::string_view name) -> int {
+                    for (const auto& [a, v] : m_nodes[k].attributes) { if (a == name) { return std::atoi(v.c_str()); } }
+                    return INT32_MIN;
+                };
+                const int start = attr(n.parent, "start");
+                int index = start != INT32_MIN ? start : 1;
                 for (NodeId s : m_nodes[n.parent].children) {
+                    if (m_nodes[s].tag != "li" || m_nodes[s].style.display == Display::None) { continue; }
+                    if (const int v = attr(s, "value"); v != INT32_MIN) { index = v; }
                     if (s == id) { break; }
-                    index += m_nodes[s].tag == "li" && m_nodes[s].style.display != Display::None;
+                    ++index;
                 }
-                const std::string label = std::to_string(index) + ".";
+                std::string label;
+                if (st.listStyle == ListStyle::LowerAlpha || st.listStyle == ListStyle::UpperAlpha) {
+                    for (int k = index; k > 0; k = (k - 1) / 26) { label.insert(label.begin(), char((st.listStyle == ListStyle::LowerAlpha ? 'a' : 'A') + (k - 1) % 26)); }
+                } else if ((st.listStyle == ListStyle::LowerRoman || st.listStyle == ListStyle::UpperRoman) && index > 0 && index < 4000) {
+                    static constexpr std::pair<int, const char*> kRoman[] = {{1000, "m"}, {900, "cm"}, {500, "d"}, {400, "cd"}, {100, "c"}, {90, "xc"}, {50, "l"}, {40, "xl"}, {10, "x"}, {9, "ix"}, {5, "v"}, {4, "iv"}, {1, "i"}};
+                    for (int k = index; k > 0;) { for (const auto& [v, t] : kRoman) { if (k >= v) { label += t, k -= v; break; } } }
+                    if (st.listStyle == ListStyle::UpperRoman) { for (char& ch : label) { ch = char(ch - 'a' + 'A'); } }
+                }
+                if (label.empty()) { label = std::to_string(index); }
+                label += ".";
                 const float h = c.Y(fs);
                 const float w = (font ? r.MeasureText(*font, label, h) : r.MeasureText(label, h)) * reference.x / std::hypot(m_xfXx.x, m_xfXx.y);
                 const Vec2 at = c.Point({right - w, cy - fs * 0.5f});
