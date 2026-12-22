@@ -7,6 +7,8 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <set>
+#include <string>
 #include "HeapLayout.hpp"
 
 namespace macro::gfx {
@@ -38,6 +40,8 @@ constexpr const char* kBarrier = "    threadgroup_barrier(mem_flags::mem_threadg
 /// are read straight from workgroup memory as floats. float4 <-> matrix conversions go through `mst` (256 floats).
 struct TileState {
     bool on = false;
+    std::uint32_t epoch = 0, fragEpoch = ~0u; ///< epoch: bumped when workgroup memory may change (fragments reload)
+    std::set<std::string> frags;            ///< A / B fragments declared and loaded in this epoch
     bool stageRead = false; ///< mst was read since the last barrier
     TileCarries t;
     std::vector<bool> live, needFloat;
@@ -79,6 +83,7 @@ std::string LoopText(const std::vector<Node>& nodes, const LoopInfo& loops, cons
     const std::string id = std::to_string(step.id);
     const Node& end = nodes[loops.end[step.id]];
     const bool barriers = g_shared.words > 0 && end.d == kNone && g_shared.graph && LoopWritesShared(*g_shared.graph, loops, step.id); // (fixed loops only: every thread runs every iteration)
+    ++g_tile.epoch; // (a loop's first and later iterations: fragments of the code before are out of scope or stale)
     if (step.kind == EmitStep::Open) {
         const std::string before = g_shared.words > 0 && g_shared.pending ? kBarrier : ""; // (once, before the loop)
         if (g_shared.words > 0) { g_shared.pending = 0; }
@@ -192,25 +197,39 @@ std::string MatMulOp(const Node& n, std::string& s) {
     return "float4(0.0f)";
 }
 
-/// KernelContext::MatMulTile held as simdgroup matrices: the owner simdgroup multiplies its 2x2 of 8x8 blocks.
+/// KernelContext::MatMulTile held as simdgroup matrices: the owner simdgroup multiplies its 2x2 of 8x8 blocks. A and B
+/// fragments are loaded once per change of workgroup memory and reused by the same simdgroup's other tiles (a 64x64
+/// group tile: 24 loads for 64 multiply-adds per simdgroup instead of 128).
 std::string TileSimdgroup(const std::vector<Node>& nodes, const Node& n, std::uint32_t id, std::string& s) {
     if (g_shared.pending & 2u) { s += kBarrier, g_shared.pending = 0; }
     g_shared.pending |= 1u;
-    const std::string mt = "mt" + std::to_string(id), A = std::to_string(std::bit_cast<std::uint32_t>(n.value[0])),
-                      B = std::to_string(std::bit_cast<std::uint32_t>(n.value[1])), K = std::to_string(n.dx);
+    if (g_tile.fragEpoch != g_tile.epoch) { g_tile.frags.clear(), g_tile.fragEpoch = g_tile.epoch; }
+    const std::uint32_t A = std::bit_cast<std::uint32_t>(n.value[0]), B = std::bit_cast<std::uint32_t>(n.value[1]), K = std::uint32_t(n.dx);
+    const std::string mt = "mt" + std::to_string(id), owner = Owner(id), ep = std::to_string(g_tile.epoch);
     s += "    simdgroup_float8x8 " + mt + "[4];\n";
     const bool chained = TileMatrix(n.a);
     if (!chained) { s += ToMatrixText(nodes, n.a, mt, g_tile.t.owner[id]); }
     const std::string src = chained ? "mc" + std::to_string(n.a) : mt;
-    s += "    if (sg == " + Owner(id) + "u) { for (uint q = 0u; q < 4u; q++) {\n"
-         "        const uint tr = (q >> 1u) * 8u, tc = (q & 1u) * 8u; simdgroup_float8x8 acc = " + src + "[q];\n"
-         "        for (uint kk = 0u; kk < " + K + "u; kk += 8u) {\n"
-         "            simdgroup_float8x8 ma, mb;\n"
-         "            simdgroup_load(ma, (threadgroup float*)&sh[" + A + "u + tr * " + K + "u + kk], " + K + ");\n"
-         "            simdgroup_load(mb, (threadgroup float*)&sh[" + B + "u + kk * 16u + tc], 16);\n"
-         "            simdgroup_multiply_accumulate(acc, ma, mb, acc);\n"
-         "        }\n"
-         "        " + mt + "[q] = acc; } }\n";
+    std::string loads, body;
+    auto frag = [&](bool isA, std::uint32_t off, std::uint32_t r, std::uint32_t c) { // r, c: the 8x8 block's origin
+        const std::string name = std::string(isA ? "fa" : "fb") + owner + "_" + std::to_string(off) + "_" + std::to_string(r) + "_" + std::to_string(c) + "_" + ep;
+        if (g_tile.frags.insert(name).second) {
+            s += "    simdgroup_float8x8 " + name + ";\n";
+            const std::uint32_t at = isA ? off + r * K + c : off + r * 16 + c;
+            loads += "        simdgroup_load(" + name + ", (threadgroup float*)&sh[" + std::to_string(at) + "u], " + std::to_string(isA ? K : 16u) + ");\n";
+        }
+        return name;
+    };
+    for (std::uint32_t q = 0; q < 4; ++q) {
+        const std::uint32_t tr = (q >> 1) * 8, tc = (q & 1) * 8;
+        body += "        { simdgroup_float8x8 acc = " + src + "[" + std::to_string(q) + "];\n";
+        for (std::uint32_t kk = 0; kk < K; kk += 8) {
+            const std::string fa = frag(true, A, tr, kk), fb = frag(false, B, kk, tc);
+            body += "          simdgroup_multiply_accumulate(acc, " + fa + ", " + fb + ", acc);\n";
+        }
+        body += "          " + mt + "[" + std::to_string(q) + "] = acc; }\n";
+    }
+    s += "    if (sg == " + owner + "u) {\n" + loads + body + "    }\n";
     return g_tile.needFloat[id] ? FromMatrixText(mt, g_tile.t.owner[id], id, s) : "float4(0.0f)";
 }
 
@@ -249,6 +268,7 @@ std::string MemoryOp(const Node& n, std::uint32_t id, std::size_t images, std::s
         const bool load = n.op == Op::BufLoad, store = n.op == Op::BufStore;
         if ((load && (g_shared.pending & 2)) || (!load && (g_shared.pending & 1))) { s += kBarrier, g_shared.pending = 0; }
         g_shared.pending |= load ? 1u : store ? 2u : 3u;
+        if (!load) { ++g_tile.epoch; } // (MatMulTile fragments are stale)
         const std::string t = "m" + std::to_string(id), w = std::to_string(g_shared.words);
         s += "    const uint " + t + "i = as_type<uint>(" + V(n.a) + ".x);\n";
         const auto at = [&](std::uint32_t c) {

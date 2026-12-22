@@ -985,13 +985,44 @@ private:
             m_matVar[i] = m.Id();
             Emit(m.code, OpVariable, {tPtr, m_matVar[i], ScFunction});
         }
+        // A / B operand matrices, loaded once per workgroup-memory change and reused by every tile that reads the
+        // same block (a 64x64 group tile: 4 + 4 loads for 16 multiply-adds instead of 32)
+        const std::uint32_t tPtrA = m.Global(OpTypePointer, {ScFunction, m_tMatA}), tPtrB = m.Global(OpTypePointer, {ScFunction, m_tMatB});
+        for (const TileBlock& b : m_tileBlocks) {
+            for (std::uint32_t sub = 0; sub < b.words / 256; ++sub) {
+                for (std::uint32_t role = 0; role < 2; ++role) {
+                    const std::uint32_t v = m.Id();
+                    Emit(m.code, OpVariable, {role ? tPtrB : tPtrA, v, ScFunction});
+                    m_frags.push_back({b.half, sub, role, v});
+                }
+            }
+        }
+        m_fragValid.assign(m_frags.size(), false);
+    }
+    struct Frag { std::uint32_t half, sub, role, var; };
+    /// The A (role 0) or B (role 1) operand at half offset `at` of a block: from its cache variable, loaded first.
+    std::uint32_t Operand(std::uint32_t blockHalf, std::uint32_t sub, std::uint32_t role, std::uint32_t at, std::uint32_t stride) {
+        Module& m = m_m;
+        for (std::size_t i = 0; i < m_frags.size(); ++i) {
+            const Frag& f = m_frags[i];
+            if (f.half != blockHalf || f.sub != sub || f.role != role) { continue; }
+            if (!m_fragValid[i]) {
+                Emit(m.code, OpStore, {f.var, m.Inst(4457, role ? m_tMatB : m_tMatA, {m.Inst(OpAccessChain, m_tPtrHalfW, {m_tileHalf, U(at)}), U(0), U(stride)})});
+                m_fragValid[i] = true;
+            }
+            return m.Inst(OpLoad, role ? m_tMatB : m_tMatA, {f.var});
+        }
+        return m.Inst(4457, role ? m_tMatB : m_tMatA, {m.Inst(OpAccessChain, m_tPtrHalfW, {m_tileHalf, U(at)}), U(0), U(stride)});
     }
     /// if (SubgroupId == owner % NumSubgroups) { body }
     template <typename F>
     void OwnerBranch(std::uint32_t owner, F&& body) {
         Module& m = m_m;
-        const std::uint32_t sg = m.Inst(OpLoad, tUint, {m_subgroupId}), groups = m.Inst(OpLoad, tUint, {m_numSubgroups});
-        const std::uint32_t mine = m.Inst(OpIEqual, tBool, {sg, m.Inst(OpUMod, tUint, {U(owner), groups})});
+        // Every tile is subgroup 0's: correct for any subgroup size, and the A / B operands it loaded stay valid for the
+        // next tile (with 32-wide subgroups the second one idles here; other groups keep the matrix units busy).
+        (void)owner;
+        const std::uint32_t sg = m.Inst(OpLoad, tUint, {m_subgroupId});
+        const std::uint32_t mine = m.Inst(OpIEqual, tBool, {sg, U(0)});
         const std::uint32_t inside = m.Id(), merge = m.Id();
         Emit(m.code, OpSelectionMerge, {merge, 0});
         Emit(m.code, OpBranchConditional, {mine, inside, merge});
@@ -1060,6 +1091,7 @@ private:
         }
         Barrier();
         m_tileConverted = true;
+        m_fragValid.assign(m_frags.size(), false); // (new halves: the operand matrices load again)
     }
     std::uint32_t HalfOf(std::uint32_t offset, std::uint32_t words) const {
         for (const TileBlock& b : m_tileBlocks) { if (b.offset == offset && b.words == words) { return b.half; } }
@@ -1075,8 +1107,7 @@ private:
         OwnerBranch(owner, [&] {
             std::uint32_t c = m.Inst(OpLoad, m_tMatC, {chained ? m_matVar[n.a] : m_matVar[id]});
             for (std::uint32_t kk = 0; kk < K; kk += 16) {
-                const std::uint32_t a = m.Inst(4457, m_tMatA, {m.Inst(OpAccessChain, m_tPtrHalfW, {m_tileHalf, U(aHalf + kk)}), U(0), U(K)});
-                const std::uint32_t b = m.Inst(4457, m_tMatB, {m.Inst(OpAccessChain, m_tPtrHalfW, {m_tileHalf, U(bHalf + kk * 16)}), U(0), U(16)});
+                const std::uint32_t a = Operand(aHalf, kk / 16, 0, aHalf + kk, K), b = Operand(bHalf, kk / 16, 1, bHalf + kk * 16, 16);
                 c = m.Inst(4459 /* OpCooperativeMatrixMulAddKHR */, m_tMatC, {a, b, c});
             }
             Emit(m.code, OpStore, {m_matVar[id], c});
@@ -1199,6 +1230,8 @@ private:
     bool m_tileCoop = false, m_tileConverted = false, m_stageRead = false;
     std::uint32_t m_numSubgroups = 0, m_tileHalf = 0;
     std::vector<TileBlock> m_tileBlocks;
+    std::vector<Frag> m_frags;
+    std::vector<bool> m_fragValid;
     std::vector<bool> m_inM, m_needFloat;
     std::vector<std::uint32_t> m_tileOwner, m_matVar;
     std::uint32_t m_coopK = 0, m_subgroupId = 0, m_tHalf = 0, m_tPtrHalfW = 0, m_tPtrFloatW = 0, m_halfStage = 0, m_floatStage = 0, m_tMatA = 0, m_tMatB = 0, m_tMatC = 0;
