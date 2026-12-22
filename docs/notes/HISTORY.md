@@ -810,3 +810,9 @@
 - 6e72676: AVX-512 copies of software kernels + rasteriser: no gain here - the software backend is interpreter/memory bound (each instruction streams 64-lane registers through L1: alu.fma 20 GFLOPS on 2 cores), not SIMD-width bound. Real fixes: superinstructions (Mul+Add -> FMA), register tiling (several instructions per lane chunk), or a JIT.
 - CPU SGEMM core/simd/Gemm (BLIS-style packing, micro-kernels AVX-512 8x32 / AVX2 6x16 / NEON 8x12 / SSE 4x8; AVX-512 vs AVX2 chosen by timing - here AVX2 won 99 vs 77 GFLOPS 1 thread; Accelerate cblas_sgemm on Apple (AMX/SME); threaded via IJobSystem): 84-99 GFLOPS single thread, 160-180 on 2 cores here. TestSgemm in core tests. op_bench backend "cpu" (cpu.sgemm, cpu.sgemm.1t) + CI ops job runs them.
 - Machines: xtx-linux = Ryzen 9 5950X (AVX2, no AVX-512); M1 (dotprod, fp16); M5 (bf16, i8mm, SME2!).
+
+## 2026-12-22 ~00:35
+- User: the latest M5 result is muddied (ffmpeg transcoding). -> CI records machine_load per perf/usage job (load1, busiest other processes >=30% CPU, busy flag); worst.py weighs busy runs 0.3x and has --ignore MACHINE.
+- 64438dd software backend FMA fusion (Op::Fma, software-only: a per-pixel Mul with one Add reader in the same loop): alu 20.5 -> 24.4 GFLOPS, matmul +13%.
+- 5a07c4d core/simd/Convert: F32ToF16/F16ToF32 (F16C, NEON FCVTN), F32ToBF16, DotI8 (AVX2/AVX-512 auto-vectorised, NEON SDOT with target("dotprod")); TestConvert exact on scalar/avx2/avx512 paths; op_bench cpu.f32tof16 (24 GB/s), f16tof32, dot.i8 (bandwidth bound).
+- 290f348 SPIR-V PackHalf2 = RNE bit maths (HalfRne), valid SPIR-V.
