@@ -274,6 +274,9 @@ struct Style {
     bool inlineLevel = false; ///< (standards mode) placed in a line: inline, inline-block, inline-flex, inline-grid
     VerticalAlign verticalAlign = VerticalAlign::Baseline;
     float verticalAlignPx = 0; ///< VerticalAlign::Length: raised by this many px
+    std::uint8_t floatSide = 0;  ///< (standards mode) float: 1 left, 2 right
+    std::uint8_t clearSide = 0;  ///< clear: bit 1 left, bit 2 right
+    std::uint8_t marginAuto = 0; ///< margin: auto per side - bit 1 top, 2 right, 4 bottom, 8 left (block centring, flex free space)
 };
 
 struct Node {
@@ -451,14 +454,16 @@ private:
     // ---- normal flow (standards mode; Document.cpp "normal flow")
     struct Strut { float pos = 0, neg = 0; void Add(float m) { if (m > 0) { pos = std::max(pos, m); } else { neg = std::min(neg, m); } } float Value() const { return pos + neg; } };
     bool m_standards = false;
-    friend struct FlowAccess;
+    struct FloatBox { Rect rect; bool left; }; ///< a float's margin box in its block formatting context
+    std::vector<FloatBox>* m_floats = nullptr; ///< the floats of the block formatting context being laid out
+    std::pair<float, float> FloatBand(float top, float bottom, float x0, float x1) const; ///< the line space beside the floats
     bool InFlow(NodeId c) const;
     bool BlockLevel(NodeId c) const;
     bool FlowContainer(NodeId c) const;
     bool CollapsesTop(NodeId c) const;
     bool CollapsesBottom(NodeId c) const;
     Strut TopStrut(NodeId c) const;
-    Strut LayoutFlow(NodeId id, bool topAbsorbed, float& contentHeight, const TextMeasure& measure, bool sizeSelf = true);
+    Strut LayoutFlow(NodeId id, bool topAbsorbed, float& contentHeight, const TextMeasure& measure, bool sizeSelf = true, bool newContext = false);
     void LayoutAbsolute(NodeId id, const TextMeasure& measure);
     float LayoutInline(NodeId id, const std::vector<NodeId>& run, float x, float y, float width, const TextMeasure& measure);
     float FlowIntrinsicWidth(NodeId id, bool maxContent, const TextMeasure& measure);

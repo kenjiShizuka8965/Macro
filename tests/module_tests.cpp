@@ -1262,7 +1262,27 @@ p { margin: 0; width: 400px } #p2 { width: 100px }
     const Node& p3 = d[d.FindById("p3")];
     CHECK(near(ib.max.x - ib.min.x, 30) && near(ib.max.y - ib.min.y, 40) && near(p3.box.max.y - p3.box.min.y, 46)); // line: 40 above + 6 below the baseline
     CHECK(near(ib.max.y, d[p3.children[0]].fragments[0].rect.min.y + 16));                 // its bottom on the text's baseline (top + 0.8 em)
-    std::printf("css normal flow: margin collapsing (siblings, parent/child, empty), shared line boxes, wrapping, inline-block on the baseline\n");
+    { // floats, clear, auto margins
+        Document f;
+        CHECK(LoadHtml(f, R"(<!DOCTYPE html><style>root { font-size: 20px } body { margin: 0 }
+#box { width: 400px } .fl { float: left; width: 100px; height: 50px } .fr { float: right; width: 80px; height: 30px }
+.cl { clear: both; height: 10px } #c { width: 200px; margin: 0 auto; height: 5px } #r { width: 100px; margin-left: auto; height: 5px }
+#root2 { display: flow-root; width: 300px } #root2 .f { float: left; width: 10px; height: 70px }
+</style><body><div id="box"><div class="fl" id="fl"></div><div class="fr" id="fr"></div>
+<p id="t" style="margin: 0">aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn</p><div class="cl" id="cl"></div></div>
+<div id="c"></div><div id="r"></div><div id="root2"><div class="f"></div><div id="cl2" style="clear: left; height: 1px"></div></div></body>)").ok);
+        f.Layout({1920, 1080});
+        auto fb = [&](const char* id) { return f[f.FindById(id)].box; };
+        CHECK(near(fb("fl").min.x, 0) && near(fb("fl").min.y, 0) && near(fb("fr").min.x, 320) && near(fb("fr").min.y, 0));
+        const Node& text = f[f[f.FindById("t")].children[0]];
+        CHECK(text.fragments.size() == 4 && near(text.fragments[0].rect.min.x, 100) && near(text.fragments[3].rect.min.x, 0)); // beside the floats, then below
+        CHECK(text.fragments[0].text == "aaaa bbbb cccc dddd");                     // 220 px between the floats
+        CHECK(text.fragments[2].text == "iiii jjjj kkkk llll mmmm");                // line 3 (y 48..72) still beside the left float, past the right one
+        CHECK(near(fb("cl").min.y, 96) && near(fb("cl2").min.y - fb("root2").min.y, 70));              // clear: below the floats (or the text, if lower)
+        CHECK(near(fb("c").min.x, 860) && near(fb("r").min.x, 1820));               // margin: 0 auto centres; margin-left: auto pushes right
+        CHECK(near(fb("root2").max.y - fb("root2").min.y, 71));                    // a flow-root contains its floats
+    }
+    std::printf("css normal flow: margin collapsing (siblings, parent/child, empty), shared line boxes, wrapping, inline-block on the baseline, floats, clear, auto margins\n");
 }
 
 static void TestCssSelectors() {
