@@ -2,7 +2,7 @@
 ## GPU compute next (22 Dec 01:15)
 - Matrix units with register accumulators: a 16x16 C tile as float4 per thread (row l>>2, cols 4(l&3)..+3), a register MatMulAcc op; SPIR-V types such carries as coop matrices (owner subgroup = tile % NumSubgroups, vars per node), MSL as 2x2 simdgroup_float8x8. Can't run coop/Metal locally: every iteration is a CI round. Decide with the user after the tiled64 CI numbers.
 - f16 MatMul: use fp32 tiled64 when it beats the matrix path on the device (the XTX matrix path is 4.9-9.8 TFLOPS).
-- ui scene screenshot missing (macmini gl+gfx, xtx gfx): 172K frames after the request, no "Capture" line; diagnostics in 3rd round (request received / Submit pending).
+- ui scene screenshot: fixed (skip-unchanged starved ReadbackLater) - confirm on CI.
 
 ## Next goal: coverage (19 Dec)
 - [ ] GLM: feature coverage tests (brief 2026-12-19) -> review the patch

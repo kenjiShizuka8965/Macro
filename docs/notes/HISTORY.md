@@ -837,3 +837,4 @@
 - alu.fma bench folded by Metal fast maths after the unroll pragma (M1 120% of peak): body now acc * acc.wxyz + c.
 - ui scene screenshot (macmini gl->Metal and gfx, xtx gfx): request received, frame recorded with capture, readback never delivered, ~17K fps after -> likely every gfx frame skipped; render_validate now keeps [gfx]/skipped lines to confirm.
 - Software lib.matmul via HostCompute on CI: M1 1340 GFLOPS (Accelerate/AMX), 5950X 570.
+- ~01:50 ui scene root cause: gfx Renderer skip-unchanged. The capture frame's ReadbackLater is delivered while executing a later frame; a static UI made every later frame "unchanged" -> skipped -> never polled (17K fps). Fix: FrameBuilder counts pending ReadbackLater callbacks; no skipping while any is due. Verify on next CI (macmini/xtx ui gfx PNG).
