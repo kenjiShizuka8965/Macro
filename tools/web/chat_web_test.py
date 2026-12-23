@@ -9,6 +9,21 @@ Needs Chrome and `pip install websocket-client`. Prints `chat-web:` metric lines
 """
 import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
+
+def find_chrome():
+    """Chrome or Chromium (Ubuntu's package calls it chromium-browser)."""
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"):
+        if shutil.which(name):
+            return shutil.which(name)
+    return "google-chrome"
+
+
+def profile_dir():
+    """A fresh browser profile under the home folder: Snap's Chromium cannot read /tmp."""
+    base = os.path.join(os.path.expanduser("~"), ".cache", "macro-browser-profiles")
+    os.makedirs(base, exist_ok=True)
+    return tempfile.mkdtemp(dir=base)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -84,11 +99,11 @@ class Tab:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("web"), ap.add_argument("relay")
-    ap.add_argument("--chrome", default=shutil.which("google-chrome") or shutil.which("chromium") or "google-chrome")
+    ap.add_argument("--chrome", default=find_chrome())
     ap.add_argument("--seconds", type=float, default=90)
     args = ap.parse_args()
     udp, wsp, http = free_port(socket.SOCK_DGRAM), free_port(), free_port()
-    procs, profile = [], tempfile.mkdtemp()
+    procs, profile = [], profile_dir()
     relay_log = tempfile.TemporaryFile(mode="w+")
     ok = False
     try:
@@ -151,6 +166,11 @@ def main():
     finally:
         for p in procs:
             p.terminate()
+        for p in procs: # (Chrome writes its profile while exiting: wait before removing it)
+            try:
+                p.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                p.kill()
         shutil.rmtree(profile, ignore_errors=True)
     print("chat-web: " + ("PASS" if ok else "FAIL"), flush=True)
     return 0 if ok else 1

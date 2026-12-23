@@ -7,6 +7,22 @@ the canvas. Prints the page's console.
 Chrome draws WebGPU on SwiftShader (CPU) here. Needs `pip install websocket-client`.
 """
 import argparse, base64, functools, http.server, json, shutil, socketserver, subprocess, sys, tempfile, threading, time, urllib.request
+import os
+
+
+def find_chrome():
+    """Chrome or Chromium (Ubuntu's package calls it chromium-browser)."""
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"):
+        if shutil.which(name):
+            return shutil.which(name)
+    return "google-chrome"
+
+
+def profile_dir():
+    """A fresh browser profile under the home folder: Snap's Chromium cannot read /tmp."""
+    base = os.path.join(os.path.expanduser("~"), ".cache", "macro-browser-profiles")
+    os.makedirs(base, exist_ok=True)
+    return tempfile.mkdtemp(dir=base)
 
 CAPTURE = """(async () => {
   const c = document.querySelector('canvas');
@@ -27,7 +43,7 @@ def main():
     ap.add_argument("--seconds", type=float, default=25)
     ap.add_argument("--eval", help="JavaScript expression to evaluate (awaited) at the end and print")
     ap.add_argument("--overlay", action="store_true", help="press Ctrl+Shift+O (frame-time overlay) before the capture")
-    ap.add_argument("--chrome", default=shutil.which("google-chrome") or shutil.which("chromium") or "google-chrome")
+    ap.add_argument("--chrome", default=find_chrome())
     args = ap.parse_args()
     import websocket
 
@@ -36,7 +52,7 @@ def main():
     server = socketserver.TCPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/index.html?{args.query}"
-    port, profile = 9341, tempfile.mkdtemp()
+    port, profile = 9341, profile_dir()
     chrome = subprocess.Popen([args.chrome, "--headless=new", f"--remote-debugging-port={port}", f"--user-data-dir={profile}", "--no-sandbox",
                                "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan",
                                "--use-angle=swiftshader", "--window-size=960,540", "--autoplay-policy=no-user-gesture-required", "about:blank"],

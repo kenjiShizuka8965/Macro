@@ -1284,7 +1284,7 @@ def full_runs_only(repo, machine, sha, state):
 
 
 def web_available():
-    if not (shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chrome")):
+    if not any(shutil.which(n) for n in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome")):
         return False
     code, _, _, _ = run([sys.executable, "-c", "import websocket"], timeout=30)
     return code == 0

@@ -10,12 +10,27 @@ Exit code 0 when the page reports PASSED.
 """
 import argparse, base64, functools, http.server, json, os, shutil, socketserver, subprocess, sys, tempfile, threading, time, urllib.request
 
+
+def find_chrome():
+    """Chrome or Chromium (Ubuntu's package calls it chromium-browser)."""
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"):
+        if shutil.which(name):
+            return shutil.which(name)
+    return "google-chrome"
+
+
+def profile_dir():
+    """A fresh browser profile under the home folder: Snap's Chromium cannot read /tmp."""
+    base = os.path.join(os.path.expanduser("~"), ".cache", "macro-browser-profiles")
+    os.makedirs(base, exist_ok=True)
+    return tempfile.mkdtemp(dir=base)
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("folder", nargs="?", default="zig-out/web")
     ap.add_argument("--screenshot", default=None)
     ap.add_argument("--timeout", type=float, default=180)
-    ap.add_argument("--chrome", default=shutil.which("google-chrome") or shutil.which("chromium") or "google-chrome")
+    ap.add_argument("--chrome", default=find_chrome())
     ap.add_argument("--fs", action="store_true", help="run fs_web_tests.html instead (save:// storage: write, reload, verify)")
     ap.add_argument("--fs-noidb", action="store_true", help="--fs with ?noidb=1: the localStorage fallback path")
     args = ap.parse_args()
@@ -28,7 +43,7 @@ def main():
     url = f"http://127.0.0.1:{server.server_address[1]}/{'fs_web_tests' if args.fs or args.fs_noidb else 'gfx_web_tests'}.html" + ("?noidb=1" if args.fs_noidb else "")
 
     port = 9340
-    profile = tempfile.mkdtemp()
+    profile = profile_dir()
     gpu = () if args.fs else ("--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader")
     chrome = subprocess.Popen([args.chrome, "--headless=new", f"--remote-debugging-port={port}", f"--user-data-dir={profile}", "--no-sandbox",
                                *gpu, "--window-size=800,700", "about:blank"],
