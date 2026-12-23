@@ -699,7 +699,8 @@ void RunKernel(const KernelProgram& p, const std::vector<const Buffer*>& inputs,
     run.storage = storage;
     run.sharedAt = std::size_t(std::max(p.slots, 1u)) * kN, run.sharedWords = compute ? p.sharedWords : 0u;
     const Format format = out.desc.format;
-    jobs.ParallelFor(out.desc.height, 8, [&](std::uint32_t y0, std::uint32_t y1, std::uint32_t worker) {
+    jobs.ParallelFor(out.desc.height, 8, [&, shared = run](std::uint32_t y0, std::uint32_t y1, std::uint32_t worker) {
+        Runner run = shared; // each worker its own: RunPixels keeps per-call loop state (laneOff) in it
         std::vector<float>& regs = scratch[worker % scratch.size()];
         regs.resize(std::size_t(std::max(p.slots, 1u)) * kN + run.sharedWords);
         for (const auto& in : p.invariant) { run.Eval(in, regs.data(), 0, 0); }
