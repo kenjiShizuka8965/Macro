@@ -1167,3 +1167,11 @@
   ("F" of Flexbox, a "t", "E") in both renderers - SDF coverage used fwidth(distance), which cancels when a stem sits
   between two pixel centres. Now the width comes from the uv derivative (BatchRenderer2D passes alpha-per-uv in
   params.x; GL + gfx shape programs): stems stay. (gfx text looks a touch bolder than GL: linear blending.)
+- 06:10 UI vs Chrome (headless google-chrome screenshots of the coverage pages next to ui_demo's): font-size in em / %
+  resolved against the element's own already-set size, so a user-agent "h1 { font-size: 2em }" plus an author one
+  compounded (h1 at 4em); now the parent's size (font-size and the font shorthand). Found why TAS scripts "fail or hang
+  locally": ui_settings_kinds had saved display.maxFps = 1 into config:// (user/config in the repo, ~/.config/ui-demo),
+  so later runs ticked at 1 fps; TAS runs now get a fresh in-memory config:// (defaults in, nothing saved). Removed the
+  polluted files (TAS-written, not the user's). ui_bind_rebind / ui_nav_scroll / ui_settings_kinds / ui_pause_lab3d
+  still fail on their own logic (left ci-off, in TODO). Incident: a screenshot move picked the newest file across
+  ~/Pictures and briefly took CRT Demo/crt_beam_average.png; put back unchanged.

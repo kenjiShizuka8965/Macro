@@ -1273,7 +1273,9 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
             if (p == "small-caps") { st.smallCaps = true; continue; }
             if (ParseWeight(p, st.fontWeight)) { continue; }
             const std::size_t slash = p.find('/');
-            if (ParsePxEnv(p.substr(0, slash), f, env) && f > 0) {
+            CssEnv parentEnv = env;
+            if (env.parent) { parentEnv.fontSize = env.parent->fontSize; } // (em / % sizes: the parent's, as font-size)
+            if (ParsePxEnv(p.substr(0, slash), f, parentEnv, parentEnv.fontSize) && f > 0) {
                 st.fontSize = f;
                 if (slash != std::string_view::npos) { Apply(st, "line-height", p.substr(slash + 1), env); }
                 const std::size_t rest = value.find(p) + p.size();
@@ -1744,7 +1746,10 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
     else if (property == "font-size") { // em / % here are the parent's size (CSS): env.fontSize still holds the inherited one
         Length l;
         if (ParseLength(value, l) && !l.IsAuto()) {
-            const float px = l.unit == Length::Unit::Percent ? st.fontSize * l.value * 0.01f : l.Resolve(-1, -1, CssEnv{st.fontSize, env.rootFontSize, env.viewport});
+            // (the parent's size, not this element's current one: a user-agent "h1 { font-size: 2em }" followed by an
+            // author "h1 { font-size: 2em }" is 2em of the parent, not 4em)
+            const float base = env.parent ? env.parent->fontSize : st.fontSize;
+            const float px = l.unit == Length::Unit::Percent ? base * l.value * 0.01f : l.Resolve(-1, -1, CssEnv{base, env.rootFontSize, env.viewport});
             if (px > 0 && std::isfinite(px)) { st.fontSize = px; }
         }
     }

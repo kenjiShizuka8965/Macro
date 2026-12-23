@@ -132,6 +132,9 @@ bool Engine::Initialize() {
     const UserFolders folders = ResolveUserFolders(m_config.organization, m_config.appName,
                                                    portable ? m_config.gameDirectory + "/user" : std::string{});
     MountUserFolders(m_files, folders);
+    if (!m_config.tasScript.empty()) { // a TAS run starts from the defaults and leaves the player's settings / bindings alone
+        m_files.Unmount("config"), m_files.Mount("config", std::make_unique<MemoryMount>()); // (a saved 1 fps cap made scripts time out)
+    }
     if (const std::string saves = m_files.NativePath(Uri("save://")); !saves.empty()) { // the Web keeps them in browser storage
         m_logger.Info("Engine", "User files{}: saves '{}', config '{}', logs '{}'", portable ? " (portable)" : "", LinkPath(saves),
                       LinkPath(m_files.NativePath(Uri("config://"))), LinkPath(m_files.NativePath(Uri("logs://"))));
