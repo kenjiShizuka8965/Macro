@@ -9,6 +9,14 @@ Finish more engine work before Turbo Racers. Order:
 5. Zero-copy / hardware video decode (docs/research/HardwareVideo.md).
 6. Compute BVH4 + ordered descent + register short stack; selective RT (benefit map, blue-noise subset,
    compacted list, accumulation); then the bake tracer starting with 1-ray AO.
+7. (user 23 Dec 19:02, "the order looks good") Renderer gaps, docs/research/rendering-features.md "Update 23 Dec":
+   0 scene-referred HDR (linear RGBA16F, tone map as a post pass after fog / transparents / bloom - today ACES runs
+   per fragment), then motion vectors -> TAA -> GTAO -> CSM -> spot/point shadows -> clustered lights -> auto
+   exposure / LUT -> atmosphere -> GPU culling; SSR, DoF, motion blur after TAA. HDR display output (scRGB / HDR10)
+   once the tone map is a pass.
+8. Immediate-mode UI library (Dear ImGui-like) on the 2D renderer: debug panels, tools, the editor's base.
+Future (user): a game editor, simpler than Unity, closer to Godot (scene tree, inspector, asset browser, play mode).
+GLM brief 23 Dec: docs/research/briefs/2026-12-23-glm-gfx-optimisation.md (gfx performance per watt).
 Later: WebRTC voice, Steam backend (outside libraries / accounts). Fixed dates: Visual Studio check with the user
 (T3) before the game; Turbo Racers by 1 Jan at the latest; notes + final CI 3 Jan.
 
