@@ -44,7 +44,17 @@ private:
         bool skinned = false;
         gfx::Topology topology = gfx::Topology::Triangles;
         std::uint64_t version = 1;
+        /// Skinned meshes, skinned on the GPU: the vertices plus joints (4) and weights (4) - kSkinVertexFloats each,
+        /// uploaded once; per frame only the view's joint matrices change. maxJoint: the highest joint index used.
+        std::vector<float> skinVertices;
+        std::uint32_t maxJoint = 0;
     };
+    /// Can this draw skin on the GPU (plain draw of a skinned triangle mesh whose joints are all in the draw's range)?
+    bool GpuSkinned(const Mesh& mesh, const Draw3D& draw, const View3D& view) const;
+    static void BuildSkinVertices(Mesh& m);
+public:
+    static inline bool forceCpuSkinning = false; ///< tests: skin every mesh on the CPU (to compare with the GPU path)
+private:
     std::span<const float> Vertices(const Mesh& mesh, const Draw3D& draw, const View3D& view);
     std::unordered_map<std::uint32_t, Mesh> m_meshes;
     struct ParticleEmitter { gfx::ParticleState state; std::uint64_t frame = ~0ull; };

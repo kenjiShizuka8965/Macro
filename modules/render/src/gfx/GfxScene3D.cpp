@@ -28,6 +28,8 @@ namespace {
 
 // Mesh vertex in the gfx buffers: position 3, normal 3, tangent 4, uv 2, colour 4 (linear).
 constexpr std::uint32_t kVertexFloats = 16;
+// GPU-skinned meshes: the vertex, then joints 4 (as floats) and weights 4 (0..1)
+constexpr std::uint32_t kSkinVertexFloats = 24;
 // Draw record: model 16, view-projection 16, shadow view-projection 16, base colour 4 (linear), material 4
 // (metallic, roughness, normal scale, occlusion strength), emissive 4 (rgb, unlit), extra 4 (alpha cutoff).
 constexpr std::uint32_t kRecordFloats = 80; ///< 64..79: PBR extension values (ExtendedLit passes only read them)
@@ -75,18 +77,37 @@ std::pair<Expr, Expr> VatVertex(KernelContext& k) {
     return {Combine(p.x(), p.y(), p.z(), 1.0f), Combine(p.w(), n.x(), n.y(), 0.0f)};
 }
 
+/// GPU skinning: the joint-weighted sum of the view's joint matrices (storage buffer 0: 16 floats per joint, column
+/// major, relative to the mesh like CPU skinning's), record float 79 = the draw's first joint. Returns the skinned
+/// position (w = 1), normal and tangent (w = 0) in mesh space.
+struct Skinned3 { Expr pos, normal, tangent; };
+Skinned3 SkinVertex(KernelContext& k) {
+    const Expr first = gfx::ToInt(k.Instance(79));
+    Expr c0 = k.Const(0, 0, 0, 0), c1 = c0, c2 = c0, c3 = c0;
+    for (int j = 0; j < 4; ++j) {
+        const Expr w = k.Attribute(int(kVertexFloats) + 4 + j);
+        const Expr at = gfx::IMul(gfx::IAdd(first, gfx::ToInt(k.Attribute(int(kVertexFloats) + j))), gfx::Bits(16));
+        c0 = c0 + k.Load(0, at) * w, c1 = c1 + k.Load(0, gfx::IAdd(at, gfx::Bits(4))) * w;
+        c2 = c2 + k.Load(0, gfx::IAdd(at, gfx::Bits(8))) * w, c3 = c3 + k.Load(0, gfx::IAdd(at, gfx::Bits(12))) * w;
+    }
+    auto mul = [&](Expr v) { return c0 * v.x() + c1 * v.y() + c2 * v.z() + c3 * v.w(); };
+    return {mul(Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f)), mul(Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f)),
+            mul(Combine(k.Attribute(6), k.Attribute(7), k.Attribute(8), 0.0f))};
+}
+
 /// The lit pass's vertex program (built once per variant). The view's image is drawn as a texture whose row 0 is the
 /// top, so y is flipped here (and the winding with it: the passes cull the other side).
-gfx::KernelGraph BuildLitVertex(bool extended, bool instanced, bool vat = false, bool hull = false) {
+gfx::KernelGraph BuildLitVertex(bool extended, bool instanced, bool vat = false, bool hull = false, bool skin = false) {
     return gfx::BuildVertexProgram([=](KernelContext& k) {
         const auto animated = vat ? VatVertex(k) : std::pair<Expr, Expr>{};
-        Expr pos = vat ? animated.first : Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
+        const Skinned3 skinned = skin ? SkinVertex(k) : Skinned3{};
+        Expr pos = vat ? animated.first : skin ? skinned.pos : Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
         if (hull) { pos = pos + Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f) * k.Instance(76); } // toon outline: pushed out along the normal
         const Expr world = ModelMul(k, instanced, pos);
         Expr clip = MulMat(k, 16, world);
         clip = Combine(clip.x(), -clip.y(), clip.z(), clip.w());
-        const Expr normal = ModelMul(k, instanced, vat ? animated.second : Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f));
-        const Expr tangent = ModelMul(k, instanced, Combine(k.Attribute(6), k.Attribute(7), k.Attribute(8), 0.0f));
+        const Expr normal = ModelMul(k, instanced, vat ? animated.second : skin ? skinned.normal : Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f));
+        const Expr tangent = ModelMul(k, instanced, skin ? skinned.tangent : Combine(k.Attribute(6), k.Attribute(7), k.Attribute(8), 0.0f));
         const Expr shadow = MulMat(k, 32, world + Normalize3(normal) * k.Instance(63)); // normal offset: no acne on curved surfaces
         std::vector<Expr> v = {world, normal, Combine(tangent.x(), tangent.y(), tangent.z(), k.Attribute(9)), Combine(k.Attribute(10), k.Attribute(11), 0.0f, 0.0f),
                                Attr4(k, 12), shadow, Inst4(k, 48), Inst4(k, 52), Inst4(k, 56), Inst4(k, 60)};
@@ -94,7 +115,11 @@ gfx::KernelGraph BuildLitVertex(bool extended, bool instanced, bool vat = false,
         return gfx::VertexOutput{clip, v};
     }, extended ? kVaryingsExtended : kVaryings);
 }
-const gfx::KernelGraph& LitVertex(bool extended = false, bool instanced = false, bool vat = false, bool hull = false) {
+const gfx::KernelGraph& LitVertex(bool extended = false, bool instanced = false, bool vat = false, bool hull = false, bool skin = false) {
+    if (skin) {
+        static const gfx::KernelGraph s[2] = {BuildLitVertex(false, false, false, false, true), BuildLitVertex(true, false, false, false, true)};
+        return s[extended ? 1 : 0];
+    }
     static const gfx::KernelGraph g[8] = {BuildLitVertex(false, false), BuildLitVertex(true, false), BuildLitVertex(false, true), BuildLitVertex(true, true),
                                           BuildLitVertex(false, true, true), BuildLitVertex(true, true, true), BuildLitVertex(false, false, false, true),
                                           BuildLitVertex(false, true, false, true)};
@@ -103,7 +128,12 @@ const gfx::KernelGraph& LitVertex(bool extended = false, bool instanced = false,
 }
 
 /// Shadow map pass: light-space clip position; the fragment program stores its depth.
-const gfx::KernelGraph& ShadowVertex(bool instanced = false, bool vat = false) {
+const gfx::KernelGraph& ShadowVertex(bool instanced = false, bool vat = false, bool skin = false) {
+    static const gfx::KernelGraph skinBuilt = gfx::BuildVertexProgram([](KernelContext& k) {
+        const Expr clip = MulMat(k, 32, ModelMul(k, false, SkinVertex(k).pos)); // (normal / tangent unused: removed as dead code)
+        return gfx::VertexOutput{clip, {clip}};
+    }, 1);
+    if (skin) { return skinBuilt; }
     static const gfx::KernelGraph vatBuilt = gfx::BuildVertexProgram([](KernelContext& k) {
         const Expr world = ModelMul(k, true, VatVertex(k).first);
         const Expr clip = MulMat(k, 32, world);
@@ -149,8 +179,9 @@ struct PassKey {
     bool instanced = false; ///< DrawInstanced: model matrices from the view's instance buffer
     std::uint64_t vat = 0;  ///< DrawVat: the clip's id (its own buffer)
     bool toon = false, hull = false; ///< toon ramp shading; toon outline (inverted hull: back faces drawn, pushed out)
+    bool skin = false; ///< GPU skinning (kSkinVertexFloats vertices, the view's joint matrices in buffer 0)
     bool operator==(const PassKey& o) const noexcept {
-        if (vat != o.vat || toon != o.toon || hull != o.hull) { return false; }
+        if (vat != o.vat || toon != o.toon || hull != o.hull || skin != o.skin) { return false; }
         for (int i = 0; i < 5; ++i) {
             if (!(textures[i] == o.textures[i])) { return false; }
         }
@@ -470,6 +501,7 @@ void GfxScene3D::CreateMesh(std::uint32_t id, const MeshData& data) {
         if (ok) { m.indices.insert(m.indices.end(), data.indices.begin() + std::ptrdiff_t(t), data.indices.begin() + std::ptrdiff_t(t + per)); }
     }
     if (m.skinned) { m.source = data.vertices; }
+    BuildSkinVertices(m);
     auto& slot = m_meshes[id];
     m.version = slot.version + 1;
     slot = std::move(m);
@@ -483,10 +515,29 @@ void GfxScene3D::UpdateVertices(std::uint32_t id, std::span<const Vertex3D> vert
     m.vertices.clear();
     for (const Vertex3D& v : vertices) { PushVertex(m.vertices, v); }
     if (m.skinned) { m.source.assign(vertices.begin(), vertices.end()); }
+    BuildSkinVertices(m);
     ++m.version; // re-uploaded by the backend
 }
 
 void GfxScene3D::DestroyMesh(std::uint32_t id) { m_meshes.erase(id); }
+
+void GfxScene3D::BuildSkinVertices(Mesh& m) {
+    m.skinVertices.clear(), m.maxJoint = 0;
+    if (!m.skinned || m.topology != gfx::Topology::Triangles || m.source.size() * kVertexFloats != m.vertices.size()) { return; }
+    m.skinVertices.reserve(m.source.size() * kSkinVertexFloats);
+    for (std::size_t i = 0; i < m.source.size(); ++i) {
+        const Vertex3D& v = m.source[i];
+        m.skinVertices.insert(m.skinVertices.end(), m.vertices.begin() + std::ptrdiff_t(i * kVertexFloats), m.vertices.begin() + std::ptrdiff_t((i + 1) * kVertexFloats));
+        for (int j = 0; j < 4; ++j) { m.skinVertices.push_back(v.weights[j] ? float(v.joints[j]) : 0.0f); }
+        for (int j = 0; j < 4; ++j) { m.skinVertices.push_back(float(v.weights[j]) * (1.0f / 255.0f)); }
+        for (int j = 0; j < 4; ++j) { if (v.weights[j]) { m.maxJoint = std::max<std::uint32_t>(m.maxJoint, v.joints[j]); } }
+    }
+}
+
+bool GfxScene3D::GpuSkinned(const Mesh& mesh, const Draw3D& draw, const View3D& view) const {
+    return !forceCpuSkinning && !mesh.skinVertices.empty() && draw.jointCount > mesh.maxJoint && std::size_t(draw.firstJoint) + draw.jointCount <= view.joints.size() &&
+           draw.instanceCount == 0 && !draw.vat && !draw.material.toon.hull && draw.firstJoint < (1u << 24); // (record float 79: exact up to 2^24)
+}
 
 std::span<const float> GfxScene3D::Vertices(const Mesh& mesh, const Draw3D& draw, const View3D& view) {
     if (!mesh.skinned || draw.jointCount == 0 || std::size_t(draw.firstJoint) + draw.jointCount > view.joints.size()) { return mesh.vertices; }
@@ -593,10 +644,22 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                                                   std::span(reinterpret_cast<const std::uint32_t*>(c.data.data()), c.data.size()), c.id);
         return std::vector<gfx::StorageBuffer>{instanceBuffer, frameBuffer, clip};
     };
+    // GPU skinning: the view's joint matrices (16 floats each), uploaded each frame - instead of every skinned vertex
+    auto gpuSkin = [&](const Draw3D& d) {
+        const auto it = m_meshes.find(d.mesh.value);
+        return it != m_meshes.end() && GpuSkinned(it->second, d, view);
+    };
+    gfx::StorageBuffer jointBuffer{};
+    if (!view.joints.empty() && (std::any_of(view.draws.begin(), view.draws.end(), gpuSkin) || std::any_of(view.shadowCasters.begin(), view.shadowCasters.end(), gpuSkin))) {
+        jointBuffer = f.Storage("3D joints " + std::to_string(view.target.value), std::uint32_t(view.joints.size() * 16),
+                                std::span(reinterpret_cast<const std::uint32_t*>(view.joints.data()->Data()), view.joints.size() * 16), m_frame);
+    }
+    const gfx::StorageBuffer jointBuffers[] = {jointBuffer};
     // Pushes a draw: plain, or its instanced copies in chunks of 65535 (record float 62 = the chunk's first instance).
-    auto pushDraw = [&](std::vector<gfx::MeshDraw>& out, const Draw3D& d, const Mesh& mesh, std::span<const float> v, bool perFrame) {
+    auto pushDraw = [&](std::vector<gfx::MeshDraw>& out, const Draw3D& d, const Mesh& mesh, std::span<const float> v, bool perFrame, bool skin = false) {
         const auto& r = records.back();
-        gfx::MeshDraw md{d.mesh.value, perFrame ? m_frame : mesh.version, v, 0, 0, std::span<const float>(r.data(), r.size()), std::span<const std::uint32_t>(mesh.indices)};
+        const std::uint64_t meshKey = d.mesh.value | (skin ? 1ull << 40 : 0); // (the skinned layout is another buffer than the plain one)
+        gfx::MeshDraw md{meshKey, perFrame ? m_frame : mesh.version, v, 0, 0, std::span<const float>(r.data(), r.size()), std::span<const std::uint32_t>(mesh.indices)};
         if (d.instanceCount == 0) { out.push_back(md); return; }
         for (std::uint32_t first = 0; first < d.instanceCount; first += 65535) {
             if (first > 0) {
@@ -614,7 +677,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         // The shadow map only changes when a caster, a caster's mesh or the light does: hash what the shadow pass reads
         // (mesh, its version, world matrix, light view-projection - not the camera) and reuse last frame's map when it
         // is the same (static scenes: no shadow pass at all; it was ~1/3 of Sponza's GPU frame on an M1).
-        std::vector<gfx::MeshDraw> draws, instancedDraws;
+        std::vector<gfx::MeshDraw> draws, instancedDraws, skinDraws;
         std::map<const VatClip*, std::vector<gfx::MeshDraw>> vatDraws;
         std::uint64_t key = 0xcbf29ce484222325ull ^ std::uint64_t(shadowSize);
         auto mix = [&](std::uint64_t v) { key = (key ^ v) * 0x100000001b3ull; };
@@ -624,6 +687,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             if (it == m_meshes.end() || it->second.topology != gfx::Topology::Triangles) { continue; } // (lines / points cast none)
             records.push_back(record(d));
             const auto& r = records.back();
+            if (GpuSkinned(it->second, d, view)) { // (joints move every frame: never a cached map)
+                records.back()[79] = float(d.firstJoint);
+                pushDraw(skinDraws, d, it->second, it->second.skinVertices, false, true), dynamic = true;
+                continue;
+            }
             const std::span<const float> v = Vertices(it->second, d, view);
             const bool perFrame = v.data() != it->second.vertices.data();
             dynamic = dynamic || perFrame; // skinned / morphing: changes every frame
@@ -654,6 +722,12 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             if (!instancedDraws.empty()) {
                 p.vertex = &ShadowVertex(true), p.draws = instancedDraws, p.buffers = instanceBuffers, p.base = shadowMap, p.clearDepth = false;
                 shadowMap = f.RasterMeshes("3D shadow map (instanced)", shadowDesc, p);
+            }
+            if (!skinDraws.empty()) { // GPU-skinned casters
+                p.vertexFloats = kSkinVertexFloats, p.vertex = &ShadowVertex(false, false, true), p.draws = skinDraws, p.buffers = jointBuffers;
+                p.base = shadowMap, p.clearDepth = false;
+                shadowMap = f.RasterMeshes("3D shadow map (skinned)", shadowDesc, p);
+                p.vertexFloats = kVertexFloats;
             }
             for (auto& [clip, list] : vatDraws) { // vertex-animated crowds
                 const std::vector<gfx::StorageBuffer> b = vatBuffers(*clip);
@@ -797,17 +871,21 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     const std::vector<Draw3D>& drawList = anyHull ? withHulls : view.draws;
     const std::string depthName = "3D depth " + std::to_string(view.target.value);
     while (i < drawList.size()) {
-        PassKey key = KeyOf(drawList[i].material, topologyOf(drawList[i]));
-        key.instanced = drawList[i].instanceCount > 0, key.vat = drawList[i].vat ? drawList[i].vat->id : 0;
+        auto keyAt = [&](std::size_t n) {
+            PassKey kk = KeyOf(drawList[n].material, topologyOf(drawList[n]));
+            kk.instanced = drawList[n].instanceCount > 0, kk.vat = drawList[n].vat ? drawList[n].vat->id : 0, kk.skin = gpuSkin(drawList[n]);
+            return kk;
+        };
+        const PassKey key = keyAt(i);
         const VatClip* vatClip = drawList[i].vat;
         std::vector<gfx::MeshDraw> draws;
         std::size_t j = i;
-        auto keyAt = [&](std::size_t n) { PassKey kk = KeyOf(drawList[n].material, topologyOf(drawList[n])); kk.instanced = drawList[n].instanceCount > 0, kk.vat = drawList[n].vat ? drawList[n].vat->id : 0; return kk; };
         for (; j < drawList.size() && keyAt(j) == key; ++j) {
             const Draw3D& d = drawList[j];
             const auto it = m_meshes.find(d.mesh.value);
             if (it == m_meshes.end()) { continue; }
             records.push_back(record(d));
+            if (key.skin) { records.back()[79] = float(d.firstJoint), pushDraw(draws, d, it->second, it->second.skinVertices, false, true); continue; }
             const std::span<const float> v = Vertices(it->second, d, view);
             const bool perFrame = v.data() != it->second.vertices.data();
             pushDraw(draws, d, it->second, v, perFrame);
@@ -820,10 +898,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         const int shadowSlot = shadowMap.IsValid() ? int(textures.size()) : -1;
         if (shadowMap.IsValid()) { textures.push_back(shadowMap); }
         gfx::MeshPass p;
-        p.vertexFloats = kVertexFloats, p.instanceFloats = kRecordFloats;
-        p.vertex = &LitVertex(key.extended || key.toon, key.instanced, vatClip != nullptr, key.hull), p.varyings = key.extended || key.toon ? kVaryingsExtended : kVaryings;
+        p.vertexFloats = key.skin ? kSkinVertexFloats : kVertexFloats, p.instanceFloats = kRecordFloats;
+        p.vertex = &LitVertex(key.extended || key.toon, key.instanced, vatClip != nullptr, key.hull, key.skin), p.varyings = key.extended || key.toon ? kVaryingsExtended : kVaryings;
         std::vector<gfx::StorageBuffer> passBuffers;
-        if (vatClip) { passBuffers = vatBuffers(*vatClip); }
+        if (key.skin) { passBuffers.push_back(jointBuffer); } // (buffer 0: SkinVertex)
+        else if (vatClip) { passBuffers = vatBuffers(*vatClip); }
         else if (key.instanced) { passBuffers.assign(std::begin(instanceBuffers), std::end(instanceBuffers)); }
         const int fogBuffer = view.fog.enabled ? int(passBuffers.size()) : -1;
         if (view.fog.enabled) { passBuffers.push_back(froxels); }

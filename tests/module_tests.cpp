@@ -2220,6 +2220,67 @@ static void TestRayTracedScene() {
 }
 
 
+/// GPU skinning (joint matrices in a storage buffer, skinned in the vertex program) draws what CPU skinning drew: a
+/// box whose top half follows a rotated, lifted joint (vertices in between blend both), casting a shadow.
+static void TestGpuSkinning(gfx::Backend backend = gfx::Backend::Software) {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakePlane({10, 10}));
+    MeshData box = MakeBox({1, 1, 1});
+    box.skinned = true;
+    for (Vertex3D& v : box.vertices) {
+        const float t = std::clamp(v.position.y + 0.5f, 0.0f, 1.0f); // 0 at the bottom, 1 at the top
+        v.joints[0] = 0, v.joints[1] = 1;
+        v.weights[0] = std::uint8_t(std::lround((1 - t) * 255)), v.weights[1] = std::uint8_t(255 - v.weights[0]);
+    }
+    scene.CreateMesh(2, box);
+    bool rest = false;
+    auto render = [&](bool cpu) {
+        gfx3d::GfxScene3D::forceCpuSkinning = cpu;
+        View3D v;
+        v.width = 96, v.height = 72;
+        v.cameraPosition = {0, 2.5f, 4};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0.5f, 0}), v.projection = Mat4::Perspective(0.9f, 96.0f / 72.0f, 0.1f, 100.0f);
+        v.lights.push_back(Light3D::Sun({0.6f, -1.0f, 0.4f}, Color::White(), 3.0f, true));
+        v.antiAlias = View3D::AntiAlias::None;
+        v.hasShadows = true;
+        v.joints = {Mat4::Identity(), rest ? Mat4::Identity() : Mat4::Translation({0.2f, 0.4f, 0}) * Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, 0.7f))};
+        Draw3D floor;
+        floor.mesh = MeshId{1}, floor.world = Mat4::Identity(), floor.material.baseColor = Color{0.8f, 0.8f, 0.8f, 1};
+        Draw3D body;
+        body.mesh = MeshId{2}, body.world = Mat4::Translation({0, 0.5f, 0}), body.firstJoint = 0, body.jointCount = 2;
+        body.material.baseColor = Color{0.9f, 0.3f, 0.1f, 1};
+        v.draws = {body, floor}, v.shadowCasters = {body};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        std::vector<float> px;
+        if (const gfx::ImageData* d = r.Read(id)) { px = d->rgba; }
+        return px;
+    };
+    const std::vector<float> cpu = render(true), gpu = render(false);
+    const bool gpuPasses = r.LastPlanText().find("(skinned)") != std::string::npos; // (the skinned shadow pass ran)
+    const std::vector<float> still = render(false);
+    rest = true;
+    const std::vector<float> unposed = render(false);
+    gfx3d::GfxScene3D::forceCpuSkinning = false;
+    double worst = 0, sum = 0;
+    std::size_t differ = 0;
+    for (std::size_t i = 0; i < cpu.size() && i < gpu.size(); ++i) {
+        const double e = std::fabs(double(cpu[i]) - double(gpu[i]));
+        worst = std::max(worst, e), sum += cpu[i], differ += e > 0.02 ? 1 : 0;
+    }
+    std::printf("gpu skinning (%s): %zu of %zu values differ from CPU skinning by > 0.02 (worst %.3f), image sum %.1f, second frame same %d, gpu passes %d, pose moves it %d\n",
+                r.BackendName().c_str(), differ, cpu.size(), worst, sum, int(gpu == still), int(gpuPasses), int(unposed != gpu));
+    CHECK(!cpu.empty() && cpu.size() == gpu.size() && sum > 100);
+    CHECK(differ <= cpu.size() / 500); // (edge pixels may round differently)
+    CHECK(gpu == still);
+    CHECK(gpuPasses && unposed != gpu);
+}
+
 /// Shadows are solid blobs, not mesh lines (play-test bug): a sphere over a floor, shadow map and RT shadows. Counts the
 /// floor pixels the shadow darkens and how many of those are interior (all 4 neighbours darkened too).
 static void TestShadowShape() {
@@ -4113,6 +4174,7 @@ int main() {
     }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "chat") { TestChatRoom(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }
@@ -4173,6 +4235,8 @@ int main() {
     TestToonShading();
     TestVrStationMeshes();
     TestShadowShape();
+    TestGpuSkinning();
+    TestGpuSkinning(gfx::Backend::Vulkan); // (the emitted SPIR-V: llvmpipe without a GPU)
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();
