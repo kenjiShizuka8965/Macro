@@ -575,6 +575,9 @@ def ops_job(home, repo, logs, machine):
         j = domain_j(idle.get("energy_j", {}), gpu)
         if j is not None and idle.get("wall_s"):
             idle_w[gpu] = j / idle["wall_s"]
+    import glob as _glob
+    lines.append("ops GPU telemetry: power " + (", ".join(counters._gpu_power_files()) or "none readable") + "; clocks " +
+                 (", ".join(_glob.glob("/sys/class/drm/card*/device/pp_dpm_mclk")) or "no pp_dpm_mclk"))
     if idle_w:
         lines.append("ops idle power: " + ", ".join(f"{'GPU' if g else 'CPU package'} {w:.1f} W" for g, w in idle_w.items()))
     for backend, ops in (("software", gfx_ops), ("gpu", gfx_ops), ("cpu", cpu_ops)):

@@ -1059,3 +1059,29 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
       the job system, hitbox history + lag compensation, fire events + impacts replication, 7.5k-bullet benchmark;
       server tick loop with timestamped input buffers + socket wait; emulator scenario of 100 players firing.
 - [ ] Split candidates (codehealth): modules/ui/src/Document.cpp (4.8k code lines), tests/module_tests.cpp (3.7k), tests/gfx_tests.cpp (3.7k).
+
+## GLM report F (23 Dec, docs/research/reports/2026-12-23-F-gfx-performance-per-watt.md) - gfx perf per watt
+- [~] F1 Linux GPU watts + clocks per op: counters.py now prefers power1_input (gpu0 read 0 J), CI prints the telemetry
+      files it found; next: gpu_metrics blob, an A/B run with profile_peak (median 526 vs min 712 GB/s = DPM ramping).
+- [ ] F2 matrix path: pack f16 staging (PackHalf2 -> word stores), double-buffer the K loop (one barrier per chunk);
+      fp32: double-buffered staging. (t128 lost on occupancy: check VGPRs with RADV_DEBUG=shaderstats first.)
+- [ ] F3 depth export: MRT second output from the lit pass instead of re-running opaque draws; it breaks the lit
+      chain (heap copy-out/in per material group); depthFull can stay RGBA16F-sized.
+- [ ] F4 raster chain lives in one native image until present / readback; driver copies for pure buffer copies.
+- [ ] F5 per-draw constants (16 of 40 varying floats) read from the record in the fragment stage, not interpolated.
+- [ ] F6 subgroup ops (OpGroupNonUniform*, simd_sum) for scans / reductions; LDS path stays for WGSL.
+- [ ] F7 uniforms as one uvec4 load; checked vec4 stores via a uvec4 sink; extend range analysis to drop checks.
+- [ ] F8 float4 Instance / Attribute loads (LoadWord4 where Aligned4) in vertex programs (forest, VAT, skinning).
+- [ ] F9 copy kernel: 8-16 float4 per thread, one stream, workgroup-strided; mem.copy.driver op (vkCmdCopyBuffer2).
+- [ ] F10 software backend: tile the graph through L2, swizzled textures; JIT later.
+
+## Future (user 23 Dec 19:46)
+- [ ] Post-processing: colour grading (3D LUT) right after the tone map pass; vignette / grain / chromatic
+      aberration as small kernels; auto exposure (plan 7).
+- [ ] Impostors (octahedral) for far LODs - not implemented yet (LOD list above).
+- [ ] Retained-mode UI renderer: a cross-platform app toolkit on the engine (it is nearly an OS already); the
+      HTML/CSS renderer folds into it (mostly static documents), the DOM driven from user C++ code instead of JS,
+      scrolling everywhere.
+- [ ] Text renderer, full: shaping (kerning / ligature state machine, HarfBuzz-like), UTF-8 everywhere, colour emoji,
+      bidi, hinting / pixel-grid fitting, subpixel positioning; an SVG renderer.
+- [ ] Immediate-mode UI (plan 8) and the Godot-like editor.

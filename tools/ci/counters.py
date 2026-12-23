@@ -153,10 +153,13 @@ def _gpu_power_files():
                 continue
         except OSError:
             continue
-        for f in ("power1_average", "power1_input"):
+        for f in ("power1_input", "power1_average"): # (RDNA3 on newer kernels: power1_average missing or unreadable)
             p = os.path.join(hw, f)
-            if os.path.exists(p):
-                files.append(p); break
+            try:
+                if int(open(p).read()) > 0:
+                    files.append(p); break
+            except (OSError, ValueError):
+                continue
     return files
 
 
