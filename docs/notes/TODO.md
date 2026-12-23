@@ -84,12 +84,19 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
 - [ ] render-validate on xtx-linux: gallery gfx vs gl differs (mean 14.6/255, 24% of pixels >8) - identical numbers
       for 12+ runs, so a standing gallery-scene mismatch, not a regression; re-runs every cycle because it failed.
 
+## CI follow-ups (23 Dec)
+- [ ] xtx-linux has no Chrome / python websocket-client: the web job builds but skips browser tests (incl.
+      chat_web_test). Install google-chrome + `pip install websocket-client` there (user's machine).
+- [ ] p2p relay-only -> m5-air: intermittent 100% loss through the server (direct always fine) since ~22:45 22 Dec;
+      suspect the laptop resident's server link going stale (sleep / Wi-Fi power save). Investigate: resident
+      keepalive / server-side link timeout logs.
+
 ## Optimisation queue (GLM reports 22 Dec; done items in HISTORY 23 Dec 01:17)
 - [ ] frame recording: spans instead of copying vertex/instance data into FrameNodes (Frame.cpp:164) - cache #4
 - [ ] UI Node hot/cold split (SoA for layout/draw) - cache #5; cached wrapped lines
 - [ ] interpreter: superinstructions + 2-4 segment batching; vectorised dense BufLoad in Memory()
-- [ ] job system: per-worker queues, exact wakes, padded Range atomics
-- [ ] mesh-path scratch reuse in SoftwareKernels RasteriseMeshes
+- [x] job system: exact wakes, padded cursor (per-worker queues still open)
+- [x] mesh-path: no per-triangle fan, reserve screen (94 -> 80 ms on 65k tris); bins/ends per frame still allocate
 - [ ] narrower Vulkan barriers per step kind + CI step-gap metric (frame-path F-1); uploads MB/frame metric (F-2)
 - [ ] programs-built-this-frame / device-waits CI gates (F-3, F-8); LRU for m_litPrograms
 - [ ] compute BVH: BVH4 + ordered descent + register short stack (7-12x expected); compacted RT pixel list

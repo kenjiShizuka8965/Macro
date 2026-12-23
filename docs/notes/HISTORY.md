@@ -1100,3 +1100,7 @@
 - op_bench: mem.copy4, rt.trace.x16, rt.trace.diffuse, rt.shadow.diffuse, rt.trace.1M (CPU Vulkan devices small).
 - CI ops energy: per-domain idle baseline; mJ/op above idle in the op's own domain + watts above idle.
 - Not done / moot: BVH refit (callers already rebuild at quality > 2); fp8 single stores (no engine callers).
+- 02:05: job system exact wakes + padded cursor; software mesh raster without per-triangle fan vectors (65k-tri
+  sphere 94 -> 80 ms, MACRO_MODULE_TEST=raster-perf). CI (09ac7d9): Zen counters live (e.g. fox-anim-gfx L2d MPKI
+  2.96), ops idle power xtx GPU 11.7 W / CPU package 40.3 W; xtx web job has no Chrome (browser tests skipped);
+  p2p relay-only to m5-air intermittent.
