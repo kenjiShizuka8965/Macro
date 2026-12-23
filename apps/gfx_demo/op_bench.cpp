@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "macro/core/render/Splats.hpp"
 #include "macro/core/Cpu.hpp"
 #include "macro/core/JobSystem.hpp"
 #include "macro/core/simd/Gemm.hpp"
@@ -466,6 +467,19 @@ std::vector<CpuOp> MakeCpuOps(IJobSystem* jobs) {
          [] { static std::vector<std::uint16_t> h(1024 * 1024); F32ToF16(a.data(), h.data(), h.size()); }},
         {"cpu.f16tof32", "GB/s", 1024.0 * 1024 * 6 / 1e9, "1M f16 to floats, one thread",
          [] { static std::vector<std::uint16_t> h(1024 * 1024, 0x3C00); F16ToF32(h.data(), c.data(), h.size()); }},
+        {"cpu.splat.sort", "Msplats/s", 1.048576, "Gaussian splats: 1M centres depth-sorted back to front with view culling (16-bit counting sort, one thread)",
+         [] {
+             static const std::vector<Vec3> pos = [] {
+                 std::vector<Vec3> p(1 << 20);
+                 std::uint32_t s = 99;
+                 auto rnd = [&] { s = s * 1664525u + 1013904223u; return float(s >> 8) / 16777216.0f; };
+                 for (Vec3& v : p) { v = {rnd() * 10 - 5, rnd() * 3, rnd() * 10 - 5}; }
+                 return p;
+             }();
+             static std::vector<std::uint32_t> order;
+             static const Mat4 view = Mat4::LookAt({0, 2, 8}, {0, 1, 0}), proj = Mat4::Perspective(0.9f, 16.0f / 9.0f, 0.1f, 100.0f);
+             SortSplatsBackToFront(pos, view, proj, order);
+         }},
         {"cpu.dot.i8", "Gops/s", 4.0 * 1024 * 1024 / 1e9, "int8 dot product of 4 MB (multiply-adds), one thread",
          [] { static std::vector<std::int8_t> x(4 << 20, 3), y(4 << 20, -2); static volatile std::int32_t sink; sink = DotI8(x.data(), y.data(), x.size()); }},
     };

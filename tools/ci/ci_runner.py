@@ -218,6 +218,11 @@ USAGE = [
     ("helmet-gl", "model_viewer", ["{m}/DamagedHelmet/glTF-Binary/DamagedHelmet.glb", "--renderer", "gl"], 600),
     ("helmet-gfx", "model_viewer", ["{m}/DamagedHelmet/glTF-Binary/DamagedHelmet.glb", "--renderer", "gfx"], 600),
     ("sponza-gl", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gl"], 300),
+    # Gaussian splats ({s} = generated clouds, tools/ci/make_splats.py): sort + projection + raster per frame
+    ("splats-1m-gl", "model_viewer", ["{s}/splats-1m-sh0.ply", "--renderer", "gl"], 200),
+    ("splats-1m-gfx", "model_viewer", ["{s}/splats-1m-sh0.ply", "--renderer", "gfx"], 200),
+    ("splats-250k-sh3-gl", "model_viewer", ["{s}/splats-250k-sh3.ply", "--renderer", "gl"], 200),
+    ("splats-250k-sh3-gfx", "model_viewer", ["{s}/splats-250k-sh3.ply", "--renderer", "gfx"], 200),
     ("sponza-gfx", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx"], 300),
     # gfx vs GL at a small size (fill vs per-vertex cost)
     ("sponza-gfx-small", "model_viewer", ["{m}/Sponza/glTF/Sponza.gltf", "--renderer", "gfx", "--size", "320x180"], 300),
@@ -323,9 +328,20 @@ def pick_display(repo):
     return None
 
 
+def ensure_splats(home, repo):
+    """The synthetic splat clouds for the usage runs (made once: deterministic, ~10 s for the 1M one)."""
+    folder = home / "splats"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, count, degree in (("splats-1m-sh0.ply", 1_000_000, 0), ("splats-250k-sh3.ply", 250_000, 3)):
+        if not (folder / name).exists():
+            run([sys.executable, str(repo / "tools" / "ci" / "make_splats.py"), str(folder / name), str(count), str(degree)], timeout=600)
+    return folder
+
+
 def usage_job(home, repo, logs):
     exe = ".exe" if platform.system() == "Windows" else ""
     models = ensure_assets(home)
+    splats = ensure_splats(home, repo)
     lines, failures, worst = [], [], 0
     t0 = time.time()
     display = pick_display(repo)
@@ -341,8 +357,8 @@ def usage_job(home, repo, logs):
             lines.append(f"usage {name}: skipped (no models)")
             continue
         extra_env = dict(a[4:].split("=", 1) for a in args if a.startswith("env:"))
-        argv = [a.replace("{m}", str(models)) for a in args if not a.startswith("env:")]
-        if any(a.endswith((".glb", ".gltf")) and not os.path.exists(a) for a in argv):
+        argv = [a.replace("{m}", str(models)).replace("{s}", str(splats)) for a in args if not a.startswith("env:")]
+        if any(a.endswith((".glb", ".gltf", ".ply")) and not os.path.exists(a) for a in argv):
             lines.append(f"usage {name}: skipped (model missing)")
             continue
         report = logs / f"usage-{name}.json"
