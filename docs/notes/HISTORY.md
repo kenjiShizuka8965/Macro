@@ -1247,3 +1247,11 @@
   shadow at all (instanced / VAT draws are not in the BVH) - also visible in m5-air's CI gallery; hybrid keeps
   their map shadows. llvmpipe timing is not meaningful here (its shadow-map raster of the 1M-triangle forest costs
   more than the rays); check on xtx. Gallery TAS takes a hybrid and an every-pixel screenshot.
+- 19:05 user: xtx CI shows mem.* at ~50% of peak bandwidth (tex.sample fine), and lib.matmul low. Cause found in the
+  SPIR-V: every float4 heap access was 4 scalar 32-bit loads/stores (the heap is one uint array; the driver cannot
+  merge them because the offsets come from the parameter block, alignment unknown). Slang does the same for
+  ByteAddressBuffer.Load4 (checked with slangc -O3: 4 OpLoad %uint) - only structured float4 buffers get vector
+  loads. Fix: an aliased uvec4 view of the heap (same binding, ArrayStride 16); float4 buffer loads, unchecked
+  stores, RGBA32F texel reads and image stores go through it when the word index is provably a multiple of 4
+  (Aligned4: constants, i*4, sums of aligned, shifts >= 2; heap offsets are Align4 already). gfx tests pass,
+  929 dumped SPIR-V modules pass spirv-val. llvmpipe can't show the gain (CPU); xtx CI will. MSL / WGSL still scalar.

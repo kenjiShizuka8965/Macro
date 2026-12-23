@@ -243,6 +243,22 @@ public:
         m_tPtrWord = m.Global(OpTypePointer, {ScStorageBuffer, tUint});
         m_heap = m.Id();
         Emit(m.globals, OpVariable, {tPtrHeap, m_heap, ScStorageBuffer});
+        // The same heap seen as uvec4s (aliased binding): float4 accesses at word offsets known to be multiples of 4
+        // become one 128-bit load / store instead of four 32-bit ones - half the memory instructions' throughput
+        // otherwise (xtx: copies at ~50% of peak bandwidth).
+        const std::uint32_t tWords4 = m.Id();
+        Emit(m.globals, OpTypeRuntimeArray, {tWords4, tUvec4});
+        const std::uint32_t tHeap4 = m.Id();
+        Emit(m.globals, OpTypeStruct, {tHeap4, tWords4});
+        m_tPtrWord4 = m.Global(OpTypePointer, {ScStorageBuffer, tUvec4});
+        m_heap4 = m.Id();
+        Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {ScStorageBuffer, tHeap4}), m_heap4, ScStorageBuffer});
+        Emit(m.annotations, OpDecorate, {tWords4, DecArrayStride, 16});
+        Emit(m.annotations, OpMemberDecorate, {tHeap4, 0, DecOffset, 0});
+        if (m_fragment || m_vertex) { Emit(m.annotations, OpMemberDecorate, {tHeap4, 0, DecNonWritable}); }
+        Emit(m.annotations, OpDecorate, {tHeap4, DecBlock});
+        Emit(m.annotations, OpDecorate, {m_heap4, DecDescriptorSet, 0});
+        Emit(m.annotations, OpDecorate, {m_heap4, DecBinding, 0});
         if (m_graph.sharedWords > 0 && !m_vertex && !m_fragment) { // workgroup memory (+1 word: the sink out-of-range accesses use)
             const std::uint32_t tShared = m.Global(OpTypeArray, {tUint, U(m_graph.sharedWords + 1)});
             m_tPtrShared = m.Global(OpTypePointer, {kScWorkgroup, tUint});
@@ -601,6 +617,35 @@ private:
     void StoreWord(std::uint32_t index, std::uint32_t value) {
         Emit(m_m.code, OpStore, {m_m.Inst(OpAccessChain, m_tPtrWord, {m_heap, U(0), index}), value});
     }
+    /// heap[index .. index + 3] as one uvec4 (index a multiple of 4).
+    std::uint32_t LoadWord4(std::uint32_t index) {
+        const std::uint32_t q = m_m.Inst(OpShiftRightLogical, tUint, {index, U(2)});
+        return m_m.Inst(OpLoad, tUvec4, {m_m.Inst(OpAccessChain, m_tPtrWord4, {m_heap4, U(0), q})});
+    }
+    void StoreWord4(std::uint32_t index, std::uint32_t value) {
+        const std::uint32_t q = m_m.Inst(OpShiftRightLogical, tUint, {index, U(2)});
+        Emit(m_m.code, OpStore, {m_m.Inst(OpAccessChain, m_tPtrWord4, {m_heap4, U(0), q}), value});
+    }
+    /// Lane `lane` of node `id` (integer bits) is provably a multiple of 4 (word indices built as i * 4 + c).
+    bool Aligned4(std::uint32_t id, int lane = 0, int depth = 0) const {
+        if (id == kNone || depth > 24) { return false; }
+        const Node& n = m_graph.Nodes()[id];
+        auto constBits = [&](std::uint32_t c, int l, std::uint32_t& out) {
+            if (c == kNone || m_graph.Nodes()[c].op != Op::Const) { return false; }
+            out = std::bit_cast<std::uint32_t>(m_graph.Nodes()[c].value[std::size_t(l)]);
+            return true;
+        };
+        std::uint32_t k = 0;
+        switch (n.op) {
+            case Op::Const: return (std::bit_cast<std::uint32_t>(n.value[std::size_t(lane)]) & 3u) == 0;
+            case Op::Swizzle: return Aligned4(n.a, n.swz[std::size_t(lane)], depth + 1);
+            case Op::IMul: return Aligned4(n.a, lane, depth + 1) || Aligned4(n.b, lane, depth + 1);
+            case Op::IAdd: case Op::ISub: return Aligned4(n.a, lane, depth + 1) && Aligned4(n.b, lane, depth + 1);
+            case Op::IShl: return (constBits(n.b, lane, k) && (k & 31u) >= 2) || Aligned4(n.a, lane, depth + 1);
+            case Op::IAnd: return (constBits(n.b, lane, k) && (k & 3u) == 0) || Aligned4(n.a, lane, depth + 1) || Aligned4(n.b, lane, depth + 1);
+            default: return false;
+        }
+    }
     std::uint32_t Param(std::uint32_t k) { return LoadWord(m_m.Inst(OpIAdd, tUint, {m_root, U(k)})); }
     std::uint32_t AsInt(std::uint32_t u) { return m_m.Inst(OpBitcast, tInt, {u}); }
     std::uint32_t AsFloat(std::uint32_t u) { return m_m.Inst(OpBitcast, tFloat, {u}); }
@@ -639,9 +684,7 @@ private:
             const std::uint32_t hi = Ext(tVec2, GlslUnpackHalf2x16, {LoadWord(m.Inst(OpIAdd, tUint, {first, U(1)}))});
             return m.Inst(OpVectorShuffle, tVec4, {lo, hi, 0, 1, 2, 3});
         }
-        std::uint32_t c[4];
-        for (std::uint32_t k = 0; k < 4; ++k) { c[k] = AsFloat(LoadWord(m.Inst(OpIAdd, tUint, {first, U(k)}))); }
-        return m.Inst(OpCompositeConstruct, tVec4, {c[0], c[1], c[2], c[3]});
+        return m.Inst(OpBitcast, tVec4, {LoadWord4(first)}); // (4 words a pixel, offsets multiples of 4: one 128-bit load)
     }
 
     std::uint32_t Clamp(std::uint32_t v, std::uint32_t sizeMinusOne) { return Ext(tInt, GlslSClamp, {v, I(0), sizeMinusOne}); }
@@ -1154,6 +1197,27 @@ private:
         auto address = [&](std::uint32_t k, std::uint32_t ok) {
             return m.Inst(OpSelect, tUint, {ok, m.Inst(OpIAdd, tUint, {offset, k == 0 ? idx : m.Inst(OpIAdd, tUint, {idx, U(k)})}), U(0)});
         };
+        if ((n.op == Op::BufLoad || n.op == Op::BufStore) && n.dx == 4 && Aligned4(n.a)) {
+            // One 128-bit access (heap offsets are multiples of 4 words, the index is too). In range when the first
+            // word is: a buffer's allocation is padded to whole uvec4s, so the rest of the vector is its own; loads
+            // zero the words past its end as the scalar form does.
+            const std::uint32_t at = m.Inst(OpSelect, tUint, {inside, m.Inst(OpIAdd, tUint, {offset, idx}), U(0)});
+            if (n.op == Op::BufLoad) {
+                std::uint32_t v = m.Inst(OpBitcast, tVec4, {LoadWord4(at)});
+                if (checked) {
+                    std::uint32_t c[4];
+                    for (std::uint32_t k = 0; k < 4; ++k) { c[k] = m.Inst(OpSelect, tFloat, {inRange(k), m.Inst(OpCompositeExtract, tFloat, {v, k}), F(0.0f)}); }
+                    v = m.Inst(OpCompositeConstruct, tVec4, {c[0], c[1], c[2], c[3]});
+                }
+                return v;
+            }
+            if (!checked) {
+                StoreWord4(at, m.Inst(OpBitcast, tUvec4, {m_values[n.b]}));
+                return F4(0, 0, 0, 0);
+            }
+            // (checked stores: whole vectors only where all 4 words are inside; the scalar form below otherwise -
+            // out-of-range stores are dropped, the sink word 0 must not see a vector)
+        }
         if (n.op == Op::BufLoad) {
             std::uint32_t c[4];
             for (std::uint32_t k = 0; k < (n.dx == 1 ? 1u : 4u); ++k) {
@@ -1197,8 +1261,8 @@ private:
         } else if (m_output == Format::RGBA16F) {
             StoreWord(first, Ext(tUint, GlslPackHalf2x16, {m.Inst(OpVectorShuffle, tVec2, {value, value, 0, 1})}));
             StoreWord(m.Inst(OpIAdd, tUint, {first, U(1)}), Ext(tUint, GlslPackHalf2x16, {m.Inst(OpVectorShuffle, tVec2, {value, value, 2, 3})}));
-        } else {
-            for (std::uint32_t k = 0; k < 4; ++k) { StoreWord(m.Inst(OpIAdd, tUint, {first, U(k)}), m.Inst(OpBitcast, tUint, {X(value, k)})); }
+        } else { // (image offsets are multiples of 4 words: one 128-bit store)
+            StoreWord4(first, m.Inst(OpBitcast, tUvec4, {value}));
         }
     }
 
@@ -1224,6 +1288,7 @@ private:
     std::vector<std::uint32_t> m_accVar, m_counterVar; ///< per LoopStart node: Function variables
     std::uint32_t NodeId(const Node& n) const { return std::uint32_t(&n - m_graph.Nodes().data()); }
     std::uint32_t tVoid = 0, tBool = 0, tUint = 0, tInt = 0, tFloat = 0, tVec2 = 0, tVec3 = 0, tVec4 = 0, tBvec4 = 0, tUvec3 = 0, tIvec2 = 0, tUvec4 = 0, tIvec4 = 0;
+    std::uint32_t m_heap4 = 0, m_tPtrWord4 = 0;
     std::uint32_t m_gid = 0, m_heap = 0, m_tPtrWord = 0, m_root = 0, m_gx = 0, m_gy = 0;
     bool m_rayQuery = false;
     std::uint32_t m_tRayQuery = 0, m_tAccel = 0, m_rayQueryVar = 0;

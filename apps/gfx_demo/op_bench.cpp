@@ -562,7 +562,7 @@ int main(int argc, char** argv) {
     std::vector<Result> results;
     for (Backend b : backends) {
         g_raySide = b == Backend::Software ? 256 : 1024;
-        g_small = b == Backend::Software;
+        g_small = b == Backend::Software || std::getenv("OP_BENCH_SMALL"); // (small sizes on a GPU: CPU emulations with small heaps)
         if (b != Backend::Software) { Renderer probe(nullptr, CompileOptions{}, b); g_cpuDevice = probe.Capabilities().cpu; }
         ops = MakeOps(data); // (work sizes that depend on the backend)
         for (const BenchOp& op : ops) {
