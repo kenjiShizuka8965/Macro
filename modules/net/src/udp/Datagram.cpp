@@ -13,6 +13,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mswsock.h>
 #include <iphlpapi.h>
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "iphlpapi.lib")
@@ -452,6 +453,14 @@ public:
 #elif defined(_WIN32)
         { DWORD on = 1; setsockopt(m_socket, IPPROTO_IP, IP_DONTFRAGMENT, reinterpret_cast<const char*>(&on), sizeof on); }
 #endif
+#if defined(_WIN32)
+        if (!m_v4) { // which of our addresses each datagram was sent to (WSARecvMsg + IN6_PKTINFO; replies via WSASendMsg)
+            DWORD yes = 1, bytes = 0;
+            GUID id = WSAID_WSARECVMSG;
+            m_pktinfo = setsockopt(m_socket, IPPROTO_IPV6, IPV6_PKTINFO, reinterpret_cast<const char*>(&yes), sizeof yes) == 0 &&
+                        WSAIoctl(m_socket, SIO_GET_EXTENSION_FUNCTION_POINTER, &id, sizeof id, &m_recvMsg, sizeof m_recvMsg, &bytes, nullptr, nullptr) == 0 && m_recvMsg;
+        }
+#endif
 #if !defined(_WIN32)
         if (!m_v4) { // which of our addresses each datagram was sent to (so answers go out from that address)
             int yes = 1;
@@ -518,6 +527,27 @@ public:
         if (sendmsg(m_socket, &m, 0) < 0 && errno != EAGAIN && errno != EWOULDBLOCK) { SendTo(to, bytes); }
     }
 #endif
+#if defined(_WIN32)
+    void SendFrom(const NetAddress& local, const NetAddress& to, std::span<const std::byte> bytes) override {
+        if (m_socket == kNoSocket) { return; }
+        if (!m_pktinfo || !UsableSource(local)) { SendTo(to, bytes); return; }
+        sockaddr_storage addr{};
+        socklen_t addrLen = 0;
+        if (!ToSockaddr(to, addr, addrLen)) { return; }
+        WSABUF buf{ULONG(bytes.size()), reinterpret_cast<CHAR*>(const_cast<std::byte*>(bytes.data()))};
+        char control[WSA_CMSG_SPACE(sizeof(IN6_PKTINFO))] = {};
+        WSAMSG m{};
+        m.name = reinterpret_cast<sockaddr*>(&addr), m.namelen = addrLen, m.lpBuffers = &buf, m.dwBufferCount = 1;
+        m.Control.buf = control, m.Control.len = sizeof control;
+        WSACMSGHDR* c = WSA_CMSG_FIRSTHDR(&m);
+        c->cmsg_level = IPPROTO_IPV6, c->cmsg_type = IPV6_PKTINFO, c->cmsg_len = WSA_CMSG_LEN(sizeof(IN6_PKTINFO));
+        IN6_PKTINFO info{};
+        std::memcpy(&info.ipi6_addr, local.ip, 16);
+        std::memcpy(WSA_CMSG_DATA(c), &info, sizeof info);
+        DWORD sent = 0;
+        if (WSASendMsg(m_socket, &m, 0, &sent, nullptr, nullptr) != 0 && WSAGetLastError() != WSAEWOULDBLOCK) { SendTo(to, bytes); }
+    }
+#endif
     void SendTo(const NetAddress& to, std::span<const std::byte> bytes) override {
         if (m_socket == kNoSocket) { return; }
         if (m_v4) {
@@ -576,7 +606,27 @@ public:
             char* dst = reinterpret_cast<char*>(m_arena.data() + used);
             NetAddress local{};
 #if defined(_WIN32)
-            const auto got = recvfrom(m_socket, dst, 2048, 0, reinterpret_cast<sockaddr*>(&from), &len);
+            long long got = -1;
+            if (m_pktinfo) { // WSARecvMsg: also which of our addresses it was sent to
+                WSABUF buf{2048, dst};
+                char control[WSA_CMSG_SPACE(sizeof(IN6_PKTINFO)) + 64];
+                WSAMSG m{};
+                m.name = reinterpret_cast<sockaddr*>(&from), m.namelen = len, m.lpBuffers = &buf, m.dwBufferCount = 1;
+                m.Control.buf = control, m.Control.len = sizeof control;
+                DWORD n = 0;
+                if (m_recvMsg(m_socket, &m, &n, nullptr, nullptr) == 0) {
+                    got = (long long)n;
+                    for (WSACMSGHDR* c = WSA_CMSG_FIRSTHDR(&m); c; c = WSA_CMSG_NXTHDR(&m, c)) {
+                        if (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_PKTINFO) {
+                            IN6_PKTINFO info;
+                            std::memcpy(&info, WSA_CMSG_DATA(c), sizeof info);
+                            std::memcpy(local.ip, &info.ipi6_addr, 16);
+                        }
+                    }
+                }
+            } else {
+                got = recvfrom(m_socket, dst, 2048, 0, reinterpret_cast<sockaddr*>(&from), &len);
+            }
 #else
             iovec iov{dst, 2048};
             alignas(cmsghdr) char control[kControlBytes];
@@ -631,6 +681,14 @@ private:
         return true;
     }
     bool m_pktinfo = false;
+#else
+    static bool UsableSource(const NetAddress& a) { // (as above: IPv6, not link-local)
+        bool zero = true;
+        for (std::uint8_t b : a.ip) { zero = zero && b == 0; }
+        return !zero && !a.IsV4() && !(a.ip[0] == 0xfe && (a.ip[1] & 0xc0) == 0x80);
+    }
+    bool m_pktinfo = false;
+    LPFN_WSARECVMSG m_recvMsg = nullptr;
 #endif
     bool ToSockaddr(const NetAddress& to, sockaddr_storage& out, socklen_t& len) const {
         if (m_v4) {
