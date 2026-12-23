@@ -1,7 +1,9 @@
 # The pause menu (modules/ui PauseMenuModule, lab3d): Escape opens it, Enter on Resume closes it, Escape
 # again, Tab to Quit and Enter quits the app (the run ends there, exit 0).
-# ci-off (fails or hangs locally, 19 Dec; fix next): lab3d --scene 1 --renderer software --portable
-@0 wait log "[Pause] open" 60s
+# ci: lab3d --scene 1 --renderer software --portable
+@0 wait log "Main loop starting" 60s
++30 key Escape tap                 # open the menu
++0 wait log "[Pause] open" 60
 +20 key Enter tap                  # Resume is focused first
 +0 wait log "[Pause] resume" 60
 +20 key Escape tap                 # open it again

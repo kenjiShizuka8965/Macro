@@ -36,6 +36,9 @@ struct SettingInfo {
     double defaultValue = 0, min = 0, max = 1, step = 1;
     std::vector<std::string> choices; ///< Choice: display names (also the saved names)
     std::string unit;                 ///< Number: "%", "fps", ...
+    /// Number: the values the arrow keys / gamepad step through instead of `step` (ascending), for scales where
+    /// even steps are wrong - a frame-rate cap goes 0 (off) -> 30 -> 60 -> ..., not 0 -> 1 fps.
+    std::vector<double> stops;
 };
 
 /// Published when a setting's effective value changes (Set, or a definition picking up a saved value).

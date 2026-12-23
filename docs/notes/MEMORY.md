@@ -313,3 +313,8 @@ cd /home/claude/work/MacroEngine && python3 tools/build_doc.py --game ../TurboRa
 - NOTES BACKUP (user 21 Dec): run `python3 /home/claude/work/scrub_notes.py /tmp/staged.diff` after `git add -A; git diff --cached > /tmp/staged.diff` - it copies MEMORY/HISTORY/TODO/TESTING/PLAN.md into MacroEngine/docs/notes/ scrubbed (patterns read from the gitignored design doc) and prints PII hits in the staged diff (must be 0; rerun the add after the copy). Repo is PUBLIC.
 - STEAMWORKS SDK 1.65: /home/claude/work/sdk/sdk (outside git, never commit). Plan: MacroEngine/docs/research/online-steam-modding-plan.md.
 - gfx_tests filter: MACRO_GFX_TEST=TestA,TestB zig build gfx-test. Storage() keeps a span of its data until EndFrame (keep vectors alive). Sample(i,dx,dy) = integer texel at the OUTPUT pixel coordinate: use SampleUV for other-size images. Less() compares floats: compare int indices via ToFloat.
+
+- Zig cache can miss header struct-layout changes (SettingInfo, 23 Dec): odd crashes after editing a core struct ->
+  rm -rf .zig-cache and rebuild (~8 min). TAS runs now use an in-memory config:// (Engine.cpp).
+- Screenshots: apps save to ~/Pictures/<App>/ (or user/screenshots with --portable); never move "newest file in
+  ~/Pictures/*" - read the path from the "Screenshot ... saved to" log line.

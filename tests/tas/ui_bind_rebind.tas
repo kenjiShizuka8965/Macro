@@ -1,6 +1,6 @@
 # Input rebinding on ui_demo's Controls screen: capture a new key for Demo.Jump (K), a capture that
 # repeats the action's own other binding is refused, per-action and global reset put the defaults back.
-# ci-off (fails or hangs locally, 19 Dec; fix next): ui_demo
+# ci: ui_demo
 @0 wait log "[UI demo] Loaded" 30s
 +5 key Tab tap                     # the input
 +5 key Tab tap                     # Play
@@ -10,10 +10,10 @@
 +0 wait log "[UI demo] action 'controls' from screen 'demo'" 60
 +5 key Enter tap                   # the first binding slot of Demo.Jump: capture starts
 +10 key K tap                      # a free key: it binds
-+0 wait log "[UI] bound 'Demo.Jump' slot 0 = Key:K" 60
++0 wait log "[UI] bound 'Demo.Jump' slot 0 = K" 60
 +5 key Tab tap                     # Jump's second slot
 +5 key Enter tap
-+10 key J tap                      # J is already Jump's other binding: refused, the slot keeps its binding
++10 key K tap                      # K is now Jump's other binding: refused, the slot keeps its binding
 +0 wait log "is already set here" 60
 +5 key Tab tap                     # Jump's Reset button
 +5 key Enter tap

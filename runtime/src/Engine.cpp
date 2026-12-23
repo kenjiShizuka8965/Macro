@@ -330,7 +330,8 @@ void Engine::DefineEngineSettings() {
     m_settings.Define({.key = "display.vsync", .label = "V-Sync", .category = "Display", .help = "Wait for the display: no tearing, a little more latency",
                        .kind = SettingKind::Toggle, .apply = SettingApply::Restart, .defaultValue = defaults.vsync ? 1.0 : 0.0});
     m_settings.Define({.key = "display.maxFps", .label = "Frame rate limit", .category = "Display", .help = "0 = unlimited; a limit saves power",
-                       .kind = SettingKind::Number, .defaultValue = double(defaults.maxFps), .min = 0, .max = 480, .step = 1, .unit = "fps"});
+                       .kind = SettingKind::Number, .defaultValue = double(defaults.maxFps), .min = 0, .max = 480, .step = 1, .unit = "fps",
+                       .stops = {0, 30, 60, 72, 90, 120, 144, 165, 240, 360, 480}});
     // (only the renderers compiled in: build.zig -Dgraphics)
 #if MACRO_GRAPHICS_OPENGL
     const char* renderers[] = {"gl", "gfx", "software"};
@@ -346,7 +347,7 @@ void Engine::DefineEngineSettings() {
     }
     m_settings.Define({.key = "display.backgroundFps", .label = "Frame rate in the background", .category = "Display",
                        .help = "Limit while the window is not focused (saves power); 0 = no extra limit", .kind = SettingKind::Number,
-                       .defaultValue = 15, .min = 0, .max = 240, .step = 1, .unit = "fps"});
+                       .defaultValue = 15, .min = 0, .max = 240, .step = 1, .unit = "fps", .stops = {0, 5, 10, 15, 20, 30, 60}});
     m_settings.Define({.key = "render.renderer", .label = "Renderer", .category = "Graphics",
                        .help = "OpenGL (compatible), gfx (Vulkan / Metal), Software (CPU only)", .kind = SettingKind::Choice,
                        .apply = SettingApply::Restart, .defaultValue = rendererDefault, .choices = rendererNames});
@@ -515,7 +516,7 @@ bool Engine::RunFrame(double now) {
                 m_logger.Warn("Engine", "TAS: click needs a renderer (no display?), skipped");
             }
         }
-        for (const Vec2& notch : tas.scrolls) { m_events.Publish(MouseWheelEvent{notch * 60.0f}); } // one notch = 60 px, like the platform's wheel
+        for (const Vec2& notch : tas.scrolls) { m_events.Publish(MouseWheelEvent{notch}); } // in notches, as the platforms report the wheel (the UI scrolls 60 px a notch)
         if (tas.screenshot) { m_events.Publish(KeyEvent{Key::F12, true, false}), m_events.Publish(KeyEvent{Key::F12, false, false}), m_tasQuitAt = -2.0; }
         if (tas.quit && m_tasQuitAt == -1.0) { m_tasQuitAt = now + 0.05; }
         if (tas.quit && m_tasQuitAt == -2.0) { m_tasQuitAt = now + 2.0; } // a screenshot is still being read back and saved

@@ -1175,3 +1175,12 @@
   polluted files (TAS-written, not the user's). ui_bind_rebind / ui_nav_scroll / ui_settings_kinds / ui_pause_lab3d
   still fail on their own logic (left ci-off, in TODO). Incident: a screenshot move picked the newest file across
   ~/Pictures and briefly took CRT Demo/crt_beam_average.png; put back unchanged.
+- 06:45 the four ci-off TAS scripts pass again and are back in CI: TAS scroll sent 60x the wheel (platforms report
+  notches; the UI multiplies by 60); ui_nav_scroll clicked the "Two" button (layout moved: now into the list);
+  ui_bind_rebind expected "Key:K" (now "K") and re-bound J after J had been replaced (now K: a real duplicate);
+  ui_settings_kinds: row 1 is focused when the screen opens, renderer row moved (dropped), saves happen per change;
+  ui_pause_lab3d never pressed Escape first. UX: number settings can have stops - the frame-rate cap steps
+  0 (off) -> 30 -> 60 -> 72 ..., background 0 -> 5 -> 10 -> 15 ... (a right arrow on "unlimited" gave 1 fps).
+  Note: the zig cache missed a struct layout change in core/Settings.hpp (SettingInfo grew a vector): the old
+  objects freed a double as a pointer at startup. Cleared .zig-cache (8 min rebuild). After layout changes in core
+  headers, rebuild clean if anything crashes oddly.

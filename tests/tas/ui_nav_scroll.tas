@@ -1,8 +1,8 @@
 # Wheel scrolling of the long #list on the coverage page: the TAS scroll command notches the mouse wheel
 # over the list (the pointer is parked there by a click on an item), and the UI logs each scroll it made.
-# ci-off (fails or hangs locally, 19 Dec; fix next): ui_demo --page tests/ui/coverage/interaction2.html
+# ci: ui_demo --page tests/ui/coverage/interaction2.html
 @0 wait log "[UI demo] Loaded" 30s
-+5 click 960 480                   # into the list (an item: not interactive, the pointer just sits there)
++5 click 960 600                   # into the list (an item: not interactive, the pointer just sits there)
 +10 scroll 0 -2                    # two notches down: the list scrolls by 120 px
 +0 wait log "[UI] scrolled by 120" 60
 +10 scroll 0 2                     # and back up

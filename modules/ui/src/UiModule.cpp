@@ -389,6 +389,12 @@ void UiModule::StepSetting(const std::string& key, int direction, bool wrap) {
         case SettingKind::Number: {
             const double step = info->step > 0 ? info->step : (info->max - info->min) / 20.0;
             double next = v + direction * step;
+            if (!info->stops.empty()) { // the next stop in that direction (values between stops land on the nearest one past them)
+                next = direction > 0 ? info->stops.back() : info->stops.front();
+                if (direction > 0) { for (double s : info->stops) { if (s > v + 1e-9) { next = s; break; } } }
+                else { for (auto it = info->stops.rbegin(); it != info->stops.rend(); ++it) { if (*it < v - 1e-9) { next = *it; break; } } }
+                if (wrap && direction > 0 && v >= info->stops.back() - 1e-9) { next = info->stops.front(); }
+            }
             if (wrap && next > info->max + 1e-9) { next = info->min; }
             m_settings->Set(key, next);
             break;
