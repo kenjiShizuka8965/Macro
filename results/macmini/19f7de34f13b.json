@@ -1,0 +1,180 @@
+{
+ "commit": "19f7de34f13b05d301f492f1d8320b0513db484a42ddada4a4330ffa3692bb81",
+ "commitNumber": 420,
+ "finished": "2026-12-23T19:50:44+00:00",
+ "full": false,
+ "host": {
+  "cpu": "Apple M1",
+  "cpu_flags": [
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "neon"
+  ],
+  "cpus": 8,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M1"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.13.5",
+  "ram_gb": 8.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "browsers": {
+   "group": "correctness",
+   "lastPassed": "26b73bfb94a63a65d551b14bd1356e5dcc9724adf58fcd04cc016f590a7d1b4b",
+   "skipped": "nothing it depends on changed since 26b73bfb94a6"
+  },
+  "build": {
+   "exit": 0,
+   "failures": [],
+   "group": "build",
+   "metrics": [],
+   "seconds": 1.1,
+   "tail": [],
+   "timed_out": false
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": "1a452b4c883cbe4c83fbafe56814712f92451a174c62a8418f6987de718176e5",
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "group": "coverage",
+   "lastPassed": "28ebf9b1978ff64674a1cb5614ba0846c6546eb465569d22d7f9d26f37557070",
+   "skipped": "nothing it depends on changed since 28ebf9b1978f"
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "1a452b4c883cbe4c83fbafe56814712f92451a174c62a8418f6987de718176e5",
+   "skipped": "nothing it depends on changed since 1a452b4c883c"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "p2p": {
+   "exit": 1,
+   "failures": [
+    "p2p relay relay-only macmini -> macmini: through the server, 100% loss"
+   ],
+   "group": "correctness",
+   "metrics": [
+    "p2p: macmini listens as mcr:62020f9907b845668e122d74539abc28 (2 IPv6, 1 IPv4 candidates)",
+    "p2p: router port mapping none (no PCP / NAT-PMP / UPnP answer)",
+    "p2p macmini -> m5-air IPv6: connected, handshake 17.3 ms, rtt p50 8.08 / p95 60.99 ms, ping loss 0.0%, 8 MB ok at 13.7 Mbit/s, mtu 1452",
+    "p2p macmini -> m5-air IPv6: connected, handshake 10.6 ms, rtt p50 8.17 / p95 62.15 ms, ping loss 0.0%, 8 MB ok at 17.2 Mbit/s, mtu 1452",
+    "p2p macmini -> m5-air IPv6: connected, handshake 14.9 ms, rtt p50 7.79 / p95 60.99 ms, ping loss 0.0%, 8 MB ok at 239.4 Mbit/s, mtu 1452",
+    "p2p macmini -> m5-air IPv6: connected, handshake 13.0 ms, rtt p50 7.79 / p95 60.99 ms, ping loss 0.0%, 8 MB ok at 22.6 Mbit/s, mtu 1452",
+    "p2p macmini -> m5-air IPv6: connected, handshake 17.4 ms, rtt p50 7.79 / p95 60.99 ms, ping loss 0.0%, 8 MB ok at 25.5 Mbit/s, mtu 1452",
+    "p2p macmini -> m5-air IPv4: connected, handshake 12.4 ms, rtt p50 4.88 / p95 57.21 ms, ping loss 0.0%, 8 MB ok at 69.9 Mbit/s, mtu 1452",
+    "p2p macmini -> xtx-linux IPv6: connected, handshake 850.1 ms, rtt p50 1.27 / p95 4.09 ms, ping loss 0.0%, 8 MB ok at 77.8 Mbit/s, mtu 1452",
+    "p2p macmini -> xtx-linux IPv6: connected, handshake 846.2 ms, rtt p50 1.26 / p95 4.08 ms, ping loss 0.0%, 8 MB ok at 83.3 Mbit/s, mtu 1452",
+    "p2p macmini -> xtx-linux IPv4: connected, handshake 4.0 ms, rtt p50 1.01 / p95 1.82 ms, ping loss 0.0%, 8 MB ok at 276.3 Mbit/s, mtu 1452",
+    "p2p relay: joined room ci with 3 resident members",
+    "p2p relay macmini -> m5-air: direct, rtt p50 5.3 / p95 7.9 ms, loss 0.0%",
+    "p2p relay macmini -> xtx-linux: direct, rtt p50 1.8 / p95 2.0 ms, loss 0.0%",
+    "p2p relay macmini -> macmini: direct, rtt p50 1.8 / p95 3.7 ms, loss 0.0%",
+    "p2p relay relay-only: joined room ci with 3 resident members",
+    "p2p relay relay-only macmini -> m5-air: through the server, rtt p50 6.1 / p95 7.9 ms, loss 0.0%",
+    "p2p relay relay-only macmini -> xtx-linux: through the server, rtt p50 1.6 / p95 1.8 ms, loss 0.0%",
+    "p2p relay relay-only macmini -> macmini: through the server, rtt p50 -1.0 / p95 -1.0 ms, loss 100.0%",
+    "p2p relay-only probe log: net_probe: joined ci as node 5 (the server sees us at <addr>), 4 other members",
+    "p2p relay-only probe log: net_probe: member 1 (m5-air): through the server, rtt p50 6.1 / p95 7.9 ms, loss 0.0% (268 pings)",
+    "p2p relay-only probe log: net_probe: member 2 (xtx-linux): through the server, rtt p50 1.6 / p95 1.8 ms, loss 0.0% (268 pings)",
+    "p2p relay-only probe log: net_probe: member 3 (macmini): through the server, rtt p50 -1.0 / p95 -1.0 ms, loss 100.0% (268 pings)",
+    "p2p relay-only probe log: net_probe: member 6 (xtx-linux-probe-relay-only): through the server, rtt p50 1.6 / p95 1.8 ms, loss 3.4% (267 pings)"
+   ],
+   "seconds": 121.6,
+   "tail": [],
+   "thread": true,
+   "timed_out": false
+  },
+  "raster": {
+   "group": "perf",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "render-validate": {
+   "group": "perf",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "stress": {
+   "group": "perf",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "usage": {
+   "group": "usage",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  }
+ },
+ "machine": "macmini",
+ "ok": false,
+ "schema": 1,
+ "sizes": {
+  "bin/audio_lab": 4890232,
+  "bin/gfx_crt_demo": 1366416,
+  "bin/gfx_raster_bench": 1134864,
+  "bin/gltf_info": 848968,
+  "bin/input_lab": 5838696,
+  "bin/lab3d": 7830152,
+  "bin/libstars.dylib": 494032,
+  "bin/macro_host": 6254696,
+  "bin/macro_relay": 862264,
+  "bin/media_info": 2276696,
+  "bin/model_viewer": 7344912,
+  "bin/net_probe": 895976,
+  "bin/net_sim": 884936,
+  "bin/net_test": 1099720,
+  "bin/op_bench": 1547288,
+  "bin/stress": 7250648,
+  "bin/ui_demo": 7310584,
+  "bin/voice_chat": 6933240,
+  "bin/vr_lab": 7327432,
+  "lib/libmacro_audio.a": 283144,
+  "lib/libmacro_core.a": 2893232,
+  "lib/libmacro_gfx.a": 2550072,
+  "lib/libmacro_input.a": 152424,
+  "lib/libmacro_media.a": 254728,
+  "lib/libmacro_models.a": 122096,
+  "lib/libmacro_net.a": 958384,
+  "lib/libmacro_physics.a": 97032,
+  "lib/libmacro_physics3d.a": 94360,
+  "lib/libmacro_platform.a": 177960,
+  "lib/libmacro_render.a": 769216,
+  "lib/libmacro_runtime.a": 370592,
+  "lib/libmacro_sim.dylib": 1471280,
+  "lib/libmacro_spatial_audio.a": 34760,
+  "lib/libmacro_ui.a": 1210344,
+  "lib/libmacro_vr.a": 109072
+ },
+ "started": "2026-12-23T19:48:41+00:00",
+ "subject": "GLM report F (gfx perf per watt) saved + TODO; CI: amdgpu power1_input first, print GPU telemetry sources; future UI / text items"
+}
