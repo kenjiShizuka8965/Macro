@@ -526,6 +526,32 @@ private:
             sparks.maxParticles = 20000, sparks.spawnPerSecond = 5000.0f, sparks.velocity = {0, 6, 0}, sparks.spread = 2.0f;
             sparks.groundY = 0.0f, sparks.lifetimeMin = 1.5f, sparks.lifetimeMax = 3.0f, sparks.sizeStart = 0.05f, sparks.sizeEnd = 0.01f;
             m_r3->DrawParticles(1, sparks, Mat4::Translation({8, 0.2f, -2}), m_dt);
+            // Decals on the ground (boxes turned so their z points up: projected down): a wet patch (roughness only
+            // darkened), a row of painted target rings, and a sign on the back wall.
+            if (!m_decalTexture.IsValid()) {
+                std::vector<std::uint8_t> px(64 * 64 * 4);
+                for (int y = 0; y < 64; ++y) {
+                    for (int x = 0; x < 64; ++x) {
+                        const float dx = (float(x) + 0.5f) / 32.0f - 1.0f, dy = (float(y) + 0.5f) / 32.0f - 1.0f, r = std::sqrt(dx * dx + dy * dy);
+                        const bool ring = (r > 0.75f && r < 0.95f) || (r > 0.35f && r < 0.5f) || r < 0.12f;
+                        std::uint8_t* o = &px[std::size_t(y * 64 + x) * 4];
+                        o[0] = 230, o[1] = x < 32 ? 60 : 200, o[2] = 40, o[3] = ring ? 255 : 0;
+                    }
+                }
+                TextureDesc desc;
+                desc.width = 64, desc.height = 64, desc.filter = TextureFilter::Linear;
+                m_decalTexture = m_r3->CreateTexture(desc, px.data());
+            }
+            const Quat down = Quat::AxisAngle({1, 0, 0}, -1.5707963f);
+            Decal3D wet;
+            wet.world = Mat4::Trs({1.5f, 0, 1.0f}, down, {5.0f, 3.0f, 1.0f}), wet.tint = Color{0.18f, 0.2f, 0.24f, 0.6f}, wet.roughness = 0.08f;
+            m_r3->DrawDecal(wet);
+            for (int i = 0; i < 3; ++i) {
+                Decal3D ring;
+                ring.world = Mat4::Trs({-4.0f + float(i) * 2.2f, 0, 2.5f}, down * Quat::AxisAngle({0, 0, 1}, float(i) * 0.7f), {1.6f, 1.6f, 1.0f});
+                ring.texture = m_decalTexture;
+                m_r3->DrawDecal(ring);
+            }
         }
         m_r3->AddLight(Light3D::Point({8, 1.0f, -2}, Color::FromHex(0xFFB347FF), 8.0f, 8.0f));
     }
@@ -592,6 +618,7 @@ private:
     bool m_centreKnown = false;
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
     RayTracingSettings m_rt;
+    TextureId m_decalTexture{};
     std::vector<VatPart> m_vat;
     std::vector<MeshId> m_vatMeshes;
     std::vector<Mat4> m_forest, m_crowns, m_crowd;

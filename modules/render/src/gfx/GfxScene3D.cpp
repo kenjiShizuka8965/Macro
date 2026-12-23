@@ -245,9 +245,13 @@ std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const 
 /// Ray tracing in the lit pass: buffers base (BVH nodes), base + 1 (triangles), base + 2 (per triangle: base colour, three vertex normals;
 /// barycentric-interpolated); uniforms: view-projection rows 0-3, (max roughness, fovea, fovea centre x, y).
 struct RtUse { int base = -1; bool shadows = false, reflections = false; const std::vector<std::array<float, 4>>* uniforms = nullptr; };
+/// Decals in the lit pass: `slot[i]` = decal i's texture input (-1: tint only); uniforms, 6 per decal: world -> box
+/// rows 0-2, (unused, angle fade, roughness, 0), tint (linear, alpha), projection direction (world, unit).
+struct DecalUse { std::vector<int> slot; const std::vector<std::array<float, 4>>* uniforms = nullptr; };
+constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6;
 
 Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
-                 int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}) {
+                 int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -255,6 +259,8 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     if (fogBuffer >= 0 && fogUniforms) { for (int i = 0; i < 6; ++i) { fogU[std::size_t(i)] = k.Uniform((*fogUniforms)[std::size_t(i)]); } }
     std::array<Expr, 5> rtU{};
     if (rt.base >= 0 && rt.uniforms) { for (int i = 0; i < 5; ++i) { rtU[std::size_t(i)] = k.Uniform((*rt.uniforms)[std::size_t(i)]); } }
+    std::vector<Expr> decalU; // (after the ray tracing's: the order LitUniformValues + fog + rt + decals)
+    if (decals.uniforms) { for (std::size_t i = 0; i < decals.slot.size() * kDecalUniforms; ++i) { decalU.push_back(k.Uniform((*decals.uniforms)[i])); } }
     const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
     const Expr world = k.Varying(0), tangentIn = k.Varying(2), uv = k.Varying(3), vcolour = k.Varying(4), shadowClip = k.Varying(5);
     const Expr baseFactor = k.Varying(6), material = k.Varying(7), emissiveIn = k.Varying(8), extra = k.Varying(9);
@@ -262,12 +268,34 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     auto tex = [&](int i) { return k.SampleUV(slot[std::size_t(i)], wrapped); };
     Expr base = baseFactor * vcolour;
     if (slot[0] >= 0) { base = base * tex(0); }
+    // Decals: the world position in each decal's box; inside it, the picture replaces the base colour by its alpha,
+    // faded on surfaces turned from the projection and towards the box's z ends.
+    Expr decalCover = Expr(0.0f), decalRough = Expr(0.0f);
+    if (!decals.slot.empty()) {
+        const Expr w1 = Combine(world.x(), world.y(), world.z(), 1.0f), geo = Normalize3(k.Varying(1));
+        for (std::size_t i = 0; i < decals.slot.size(); ++i) {
+            const Expr* u = &decalU[i * kDecalUniforms];
+            const Expr p = Combine(Dot4(u[0], w1), Dot4(u[1], w1), Dot4(u[2], w1), 0.0f);
+            const Expr inside = Less(Abs(p.x()), Expr(0.5f)) * Less(Abs(p.y()), Expr(0.5f)) * Less(Abs(p.z()), Expr(0.5f));
+            const Expr z2 = p.z() * p.z() * 4.0f, ends = Saturate(1.0f - z2 * z2);
+            const Expr feather = Saturate((0.5f - Max(Abs(p.x()), Abs(p.y()))) * 20.0f); // (a soft 5% rim: tint-only decals)
+            const Expr facing = Dot3(geo, -u[5]); // (the surface faces back along the projection)
+            const Expr angle = Saturate((facing - u[3].y()) / Max(1.0f - u[3].y(), Expr(1e-3f)));
+            Expr picture = u[4];
+            if (decals.slot[i] >= 0) { picture = picture * k.SampleUV(decals.slot[i], Combine(p.x() + 0.5f, 0.5f - p.y(), 0.0f, 0.0f)); }
+            const Expr a = Saturate(picture.w() * inside * ends * angle * feather);
+            base = Combine(Mix(base.x(), picture.x(), a), Mix(base.y(), picture.y(), a), Mix(base.z(), picture.z(), a), base.w());
+            const Expr ra = a * (1.0f - Less(u[3].z(), Expr(0.0f))); // roughness only where the decal sets one
+            decalRough = Mix(decalRough, u[3].z(), ra), decalCover = Max(decalCover, ra);
+        }
+    }
     const Expr unlitColour = Combine(base.x(), base.y(), base.z(), 1.0f);
     Expr metallic = material.x(), roughness = material.y();
     if (slot[1] >= 0) {
         const Expr mr = tex(1);
         roughness = roughness * mr.y(), metallic = metallic * mr.z();
     }
+    if (!decals.slot.empty()) { roughness = Mix(roughness, decalRough, decalCover); }
     roughness = Clamp(roughness, Expr(0.045f), Expr(1.0f));
     Expr n = Normalize3(k.Varying(1));
     if (slot[2] >= 0) {
@@ -871,6 +899,29 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         litUniforms.insert(litUniforms.end(), fu.begin(), fu.end());
     }
     litUniforms.insert(litUniforms.end(), rtUniforms.begin(), rtUniforms.end()); // (after the fog's: LitFragment's order)
+    // Decals: up to 16, up to 4 distinct textures (one more texture input each for the opaque passes).
+    std::vector<std::array<float, 4>> decalUniforms;
+    std::vector<int> decalTexture; // per decal: index into decalTextures, -1 none
+    std::vector<TextureId> decalTextures;
+    for (const Decal3D& dc : view.decals) {
+        if (decalTexture.size() >= kMaxDecals) { break; }
+        int t = -1;
+        if (dc.texture.IsValid()) {
+            const auto it = std::find_if(decalTextures.begin(), decalTextures.end(), [&](TextureId x) { return x.value == dc.texture.value; });
+            if (it != decalTextures.end()) { t = int(it - decalTextures.begin()); }
+            else if (decalTextures.size() < kMaxDecalTextures) { t = int(decalTextures.size()), decalTextures.push_back(dc.texture); }
+            else { continue; }
+        }
+        const Mat4 inv = dc.world.Inverse();
+        for (int r = 0; r < 3; ++r) { decalUniforms.push_back({inv.m[0][r], inv.m[1][r], inv.m[2][r], inv.m[3][r]}); }
+        decalUniforms.push_back({0.0f, std::clamp(dc.angleFade, -1.0f, 0.999f), dc.roughness, 0.0f});
+        decalUniforms.push_back({SrgbToLinear(dc.tint.r), SrgbToLinear(dc.tint.g), SrgbToLinear(dc.tint.b), dc.tint.a});
+        const Vec3 z{dc.world.m[2][0], dc.world.m[2][1], dc.world.m[2][2]};
+        const float len = std::sqrt(z.x * z.x + z.y * z.y + z.z * z.z);
+        decalUniforms.push_back({len > 0 ? -z.x / len : 0.0f, len > 0 ? -z.y / len : 0.0f, len > 0 ? -z.z / len : -1.0f, 0.0f}); // (projected along -z: onto what is behind the box's front)
+        decalTexture.push_back(t);
+    }
+    litUniforms.insert(litUniforms.end(), decalUniforms.begin(), decalUniforms.end());
     // 3. Lit passes: runs of draws with the same textures and pipeline state (draws are already in order: opaque
     //    front to back, then blended back to front).
     Image colour{};
@@ -919,6 +970,13 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         }
         const int shadowSlot = shadowMap.IsValid() ? int(textures.size()) : -1;
         if (shadowMap.IsValid()) { textures.push_back(shadowMap); }
+        DecalUse passDecals;
+        if (!key.blend && !key.hull && !decalTexture.empty()) { // (opaque and masked surfaces only)
+            const int first = int(textures.size());
+            for (TextureId t : decalTextures) { textures.push_back(texture(t)); }
+            for (int t : decalTexture) { passDecals.slot.push_back(t < 0 ? -1 : first + t); }
+            passDecals.uniforms = &decalUniforms;
+        }
         gfx::MeshPass p;
         p.vertexFloats = key.skin ? kSkinVertexFloats : kVertexFloats, p.instanceFloats = kRecordFloats;
         p.vertex = &LitVertex(key.extended || key.toon, key.instanced, vatClip != nullptr, key.hull, key.skin), p.varyings = key.extended || key.toon ? kVaryingsExtended : kVaryings;
@@ -936,17 +994,20 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon) + (fogBuffer >= 0 ? "F" + std::to_string(fogBuffer) : "") +
                                        (passRt.base >= 0 ? "R" + std::to_string(passRt.base) + (passRt.shadows ? "s" : "") + (passRt.reflections ? "r" : "") +
                                                                (f.HardwareRayQuery() ? "q" : "") : "");
-        auto program = m_litPrograms.find(programKey);
+        std::string decalKey = passDecals.slot.empty() ? std::string() : "D";
+        for (int sl : passDecals.slot) { decalKey += char('a' + sl + 1); }
+        const std::string fullKey = programKey + decalKey;
+        auto program = m_litPrograms.find(fullKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
             auto g = std::make_unique<gfx::KernelGraph>();
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
             k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
-            program = m_litPrograms.emplace(programKey, std::move(g)).first;
+            program = m_litPrograms.emplace(fullKey, std::move(g)).first;
         }
         p.fragment = program->second.get();
         p.uniforms = litUniforms;

@@ -1255,3 +1255,8 @@
   stores, RGBA32F texel reads and image stores go through it when the word index is provably a multiple of 4
   (Aligned4: constants, i*4, sums of aligned, shifts >= 2; heap offsets are Align4 already). gfx tests pass,
   929 dumped SPIR-V modules pass spirv-val. llvmpipe can't show the gain (CPU); xtx CI will. MSL / WGSL still scalar.
+- 19:50 decals (user request): Decal3D (box -> world, texture, tint, angle fade, optional roughness) via
+  IRenderer3D::DrawDecal; gfx forward lit passes test up to 16 decals per pixel (4 textures), opaque / masked only,
+  soft 5% rim + z-end fade + angle fade. GL ignores them (as fog / RT). lab3d scene 2: a wet patch and three ring
+  decals (not in --parity). TestDecals (software + Vulkan): face centre turns red, off-centre and a decal from
+  behind change nothing. View3D layout changed: cache epoch bumped.

@@ -145,6 +145,20 @@ struct RayTracingSettings {
     int rebuildFrames = 10;             ///< a changed scene rebuilds the BVH at most this often (moving objects lag)
 };
 
+/// A projected decal (gfx renderer): a picture pressed onto whatever opaque surface lies inside a box - bullet
+/// holes, posters, puddles, graffiti, footprints, blood, signage. `world` maps the unit box [-0.5, 0.5]^3 into the
+/// world; the picture spans the box's x (left to right) and y (bottom to top) and is projected along its z, so z is
+/// how deep it reaches. Surfaces turned away from the projection fade out (`angleFade`: the cosine where the fade
+/// starts; 1 = only head-on), and so do the box's near and far z ends. The colour replaces the base colour by the
+/// picture's alpha * tint alpha; `roughness` >= 0 replaces the surface's too (wet patches, stickers).
+struct Decal3D {
+    Mat4 world{};
+    TextureId texture{};          ///< RGBA (sRGB colour); none: the tint alone
+    Color tint = Color{1, 1, 1, 1};
+    float angleFade = 0.3f;
+    float roughness = -1.0f;
+};
+
 /// One mesh draw after culling (device-facing).
 struct Draw3D {
     MeshId mesh{};
@@ -200,6 +214,8 @@ struct View3D {
     };
     std::vector<SoftBody> softBodies; ///< IRenderer3D::DrawSoftBody (gfx renderer)
     std::vector<Mat4> instances;      ///< world matrices of instanced draws (Draw3D::firstInstance)
+    /// Decals (IRenderer3D::DrawDecal; gfx renderer): the first 16 shade the opaque passes, using up to 4 textures.
+    std::vector<Decal3D> decals;
     struct Fluid { std::uint64_t id; FluidSettings settings; std::vector<Vec3> start; float dt; Color colour; };
     std::vector<std::uint64_t> simulationResets; ///< IRenderer3D::ResetSimulation ids (first view of the frame)
     std::vector<Fluid> fluids;        ///< IRenderer3D::DrawFluid (gfx renderer)

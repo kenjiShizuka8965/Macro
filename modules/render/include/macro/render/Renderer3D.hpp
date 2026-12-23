@@ -36,6 +36,7 @@ public:
     void DrawInstanced(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) override;
     void DrawVat(MeshId mesh, const Material3D& material, const VatClip& clip, std::span<const Mat4> worlds, std::span<const float> times = {}) override;
     void DrawParticles(std::uint64_t id, const ParticleSettings& settings, const Mat4& emitter, float dt) override;
+    void DrawDecal(const Decal3D& decal) override { m_view.decals.push_back(decal); }
     void DrawSoftBody(std::uint64_t id, const XpbdBody& body, const XpbdSettings& settings, std::span<const std::pair<std::uint32_t, Vec3>> pins,
                       std::span<const XpbdCollider> colliders, float dt, Color colour) override;
     void AddLight(const Light3D& light) override;

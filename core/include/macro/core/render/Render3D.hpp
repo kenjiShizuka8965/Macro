@@ -109,6 +109,9 @@ public:
     virtual void SetFog(const FogSettings& fog) { (void)fog; }
     /// Compute ray-traced shadows / reflections (RayTracingSettings); renderers without it ignore it.
     virtual void SetRayTracing(const RayTracingSettings& rt) { (void)rt; }
+    /// A decal on the opaque surfaces inside its box (Decal3D; at most 16 a view, 4 distinct textures). Renderers
+    /// without decals draw nothing.
+    virtual void DrawDecal(const Decal3D& decal) { (void)decal; }
     /// GPU particles in this view: emitter `id` (any number, kept between frames: its particles live on) at `emitter`,
     /// stepped by `dt` once per frame however many views draw it. Renderers without GPU particles draw nothing.
     virtual void DrawParticles(std::uint64_t id, const ParticleSettings& settings, const Mat4& emitter, float dt) { (void)id, (void)settings, (void)emitter, (void)dt; }
