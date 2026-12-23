@@ -2,7 +2,9 @@
 // or linked; missing = no video). Our own MP4 demuxer feeds packets, so only a handful of FFmpeg functions and the
 // leading fields of AVPacket / AVCodecParameters / AVFrame are used - fields that have kept their place across
 // libavcodec 58-62 (FFmpeg 4-8); other majors are refused (Firefox's FFmpegLibWrapper does the same per major).
-// Software decode to RGBA for now; the hwaccel + zero-copy path is docs/research/HardwareVideo.md section 4.
+// Hardware decoders FFmpeg exposes by name (NVDEC, Quick Sync, V4L2) are tried first; 8-bit 4:2:0 frames go out as
+// NV12 (colour made on the GPU), the rest through swscale to RGBA. The hwaccel + zero-copy path (frames staying in
+// GPU memory) is docs/research/HardwareVideo.md section 4.
 // Included by PlatformCodecs.cpp inside PosixCodecs (needs Lib, Mp4Demux).
 
 struct AvPacketHead { void* buf; std::int64_t pts, dts; std::uint8_t* data; int size, streamIndex, flags; };
@@ -66,24 +68,21 @@ public:
         auto s = std::unique_ptr<FfmpegVideoStream>(new FfmpegVideoStream(ff, std::move(file)));
         std::string why;
         if (!DemuxMp4(*s->m_file, s->m_track, why)) { return fail(why); }
-        // By name (AVCodecID values move between majors): dav1d first for AV1, then FFmpeg's own (needs hwaccel)
+        // By name (AVCodecID values move between majors). Hardware decoders that need no device set up from us come
+        // first - NVDEC (_cuvid), Intel Quick Sync (_qsv), V4L2 memory-to-memory (ARM boards) - all hand back NV12
+        // in system memory, which the NV12 path uploads as it is. One that will not open (no such GPU, no driver)
+        // falls through to the software decoders: dav1d first for AV1, then FFmpeg's own.
+        // MACRO_VIDEO_SOFTWARE=1 skips the hardware ones.
         const std::string& c = s->m_track.codec;
-        const void* codec = c == "av1" ? ff.findDecoder("libdav1d") : ff.findDecoder(c.c_str());
-        if (!codec && c == "av1") { codec = ff.findDecoder("libaom-av1"); }
-        if (!codec && c == "av1") { codec = ff.findDecoder("av1"); }
-        if (!codec) { return fail("FFmpeg has no " + s->m_track.codec + " decoder"); }
-        s->m_ctx = ff.allocContext(codec);
-        void* par = ff.allocParams();
-        if (!s->m_ctx || !par) { return fail("FFmpeg: out of memory"); }
-        auto* head = static_cast<AvParamsHead*>(par);
-        head->codecType = 0 /* AVMEDIA_TYPE_VIDEO */, head->codecId = 0; // (NONE: avcodec_open2 takes the codec's)
-        if (!s->m_track.config.empty()) {
-            head->extradata = static_cast<std::uint8_t*>(ff.malloc(s->m_track.config.size() + 64)); // (+ AV_INPUT_BUFFER_PADDING_SIZE)
-            if (head->extradata) { std::memcpy(head->extradata, s->m_track.config.data(), s->m_track.config.size()), head->extradataSize = int(s->m_track.config.size()); }
+        std::vector<std::pair<std::string, bool>> names; // (decoder, hardware)
+        const char* soft = std::getenv("MACRO_VIDEO_SOFTWARE");
+        if (!(soft && *soft == '1')) {
+            for (const char* suffix : {"_cuvid", "_qsv", "_v4l2m2m"}) { names.emplace_back(c + suffix, true); }
         }
-        const bool ok = ff.paramsToContext(s->m_ctx, par) >= 0 && ff.open(s->m_ctx, codec, nullptr) >= 0;
-        ff.freeParams(&par);
-        if (!ok) { return fail("FFmpeg could not open the " + s->m_track.codec + " decoder"); }
+        if (c == "av1") { names.emplace_back("libdav1d", false), names.emplace_back("libaom-av1", false); }
+        names.emplace_back(c, false);
+        s->m_candidates = std::move(names);
+        if (!s->OpenFrom(0)) { return fail("FFmpeg could not open a " + c + " decoder" + (s->m_tried.empty() ? "" : " (tried " + s->m_tried + ")")); }
         s->m_packet = ff.packetAlloc(), s->m_frame = ff.frameAlloc();
         if (!s->m_packet || !s->m_frame) { return fail("FFmpeg: out of memory"); }
         return s;
@@ -98,14 +97,17 @@ public:
     int Height() const override { return m_track.height; }
     std::int64_t DurationUs() const override { return m_track.timescale ? m_track.duration * 1000000 / m_track.timescale : 0; }
     std::string Codec() const override { return m_track.codec; }
-    std::string Decoder() const override { return "ffmpeg (system, software)"; }
+    std::string Decoder() const override { return "ffmpeg " + m_decoderName + (m_hardware ? " (system, hardware)" : " (system, software)"); }
     std::string Error() const override { return m_error; }
 
     bool Next(VideoFrame& out) override {
         for (int guard = 0; guard < 4096; ++guard) {
             const int got = m_ff.receiveFrame(m_ctx, m_frame);
-            if (got >= 0) { return Convert(out); }
-            if (got != -11 /* AVERROR(EAGAIN) */) { return false; } // end of stream or an error
+            if (got >= 0) { ++m_frames; return Convert(out); }
+            if (got != -11 /* AVERROR(EAGAIN) */) { // end of stream or an error
+                if (got != kAvEof && Fallback()) { continue; }
+                return false;
+            }
             if (m_next < m_track.samples.size()) {
                 const Mp4Sample& smp = m_track.samples[m_next++];
                 if (m_ff.newPacket(m_packet, int(smp.size)) < 0) { m_error = "FFmpeg: out of memory"; return false; }
@@ -115,7 +117,11 @@ public:
                 m_pending.push_back(smp.pts);
                 const int sent = m_ff.sendPacket(m_ctx, m_packet);
                 m_ff.packetUnref(m_packet);
-                if (sent < 0 && sent != -11) { m_error = "FFmpeg: corrupt video packet"; return false; }
+                if (sent < 0 && sent != -11) {
+                    if (Fallback()) { continue; }
+                    m_error = "FFmpeg: corrupt video packet";
+                    return false;
+                }
             } else if (!m_drained) {
                 m_ff.sendPacket(m_ctx, nullptr), m_drained = true; // flush: the reordered frames still inside
             } else {
@@ -138,6 +144,49 @@ public:
 
 private:
     FfmpegVideoStream(const Ffmpeg& ff, std::shared_ptr<const ByteBuffer> file) : m_ff(ff), m_file(std::move(file)) {}
+
+    static constexpr int kAvEof = -541478725; // AVERROR_EOF
+
+    /// Opens the first candidate decoder from `start` on that opens.
+    bool OpenFrom(std::size_t start) {
+        for (std::size_t i = start; i < m_candidates.size(); ++i) {
+            const void* codec = m_ff.findDecoder(m_candidates[i].first.c_str());
+            if (!codec) { continue; }
+            if (OpenCodec(codec)) { m_candidate = i, m_decoderName = m_candidates[i].first, m_hardware = m_candidates[i].second; return true; }
+            m_tried += (m_tried.empty() ? "" : ", ") + m_candidates[i].first;
+        }
+        return false;
+    }
+
+    /// A hardware decoder that opened but fails before its first frame (the wrapper is there, the GPU or driver is
+    /// not): the next candidate takes over from the first packet.
+    bool Fallback() {
+        if (!m_hardware || m_frames > 0) { return false; }
+        m_tried += (m_tried.empty() ? "" : ", ") + m_decoderName;
+        m_ff.freeContext(&m_ctx), m_ctx = nullptr;
+        if (!OpenFrom(m_candidate + 1)) { m_error = "FFmpeg: no decoder worked (tried " + m_tried + ")"; return false; }
+        m_next = 0, m_drained = false, m_pending.clear();
+        return true;
+    }
+
+    /// A context for this decoder with the track's parameters, opened; false (and no context) when it will not open.
+    bool OpenCodec(const void* codec) {
+        m_ctx = m_ff.allocContext(codec);
+        void* par = m_ff.allocParams();
+        bool ok = m_ctx && par;
+        if (ok) {
+            auto* head = static_cast<AvParamsHead*>(par);
+            head->codecType = 0 /* AVMEDIA_TYPE_VIDEO */, head->codecId = 0; // (NONE: avcodec_open2 takes the codec's)
+            if (!m_track.config.empty()) {
+                head->extradata = static_cast<std::uint8_t*>(m_ff.malloc(m_track.config.size() + 64)); // (+ AV_INPUT_BUFFER_PADDING_SIZE)
+                if (head->extradata) { std::memcpy(head->extradata, m_track.config.data(), m_track.config.size()), head->extradataSize = int(m_track.config.size()); }
+            }
+            ok = m_ff.paramsToContext(m_ctx, par) >= 0 && m_ff.open(m_ctx, codec, nullptr) >= 0;
+        }
+        if (par) { m_ff.freeParams(&par); }
+        if (!ok && m_ctx) { m_ff.freeContext(&m_ctx), m_ctx = nullptr; }
+        return ok;
+    }
 
     bool Convert(VideoFrame& out) {
         const auto* fr = static_cast<const AvFrameHead*>(m_frame);
@@ -193,6 +242,11 @@ private:
     void* m_packet = nullptr;
     void* m_frame = nullptr;
     void* m_sws = nullptr;
+    std::vector<std::pair<std::string, bool>> m_candidates; ///< (decoder name, hardware), in the order tried
+    std::size_t m_candidate = 0;
+    std::string m_decoderName, m_tried;
+    bool m_hardware = false;
+    std::uint64_t m_frames = 0; ///< decoded so far (a hardware decoder only falls back before its first)
     std::size_t m_next = 0;
     bool m_drained = false;
     std::vector<std::int64_t> m_pending;

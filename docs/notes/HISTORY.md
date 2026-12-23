@@ -1229,3 +1229,7 @@
   (lib/gfx effects/Video.{hpp,cpp}: PackNv12Carrier, Nv12ToLinear kernel with bilinear left-sited chroma, BT.709/601,
   limited/full range, sRGB decode). GL device converts on the CPU (fallback). TestNv12 (gfx): software and Vulkan
   match the CPU reference to 2.4e-4. Cache epoch bumped (struct layout).
+- 17:45 hardware decoders by name: FFmpeg's NVDEC (_cuvid), Quick Sync (_qsv) and V4L2 m2m wrappers are tried before
+  the software decoders (they need no device set up from us and hand back NV12 in system memory). One that opens
+  but fails before its first frame (no GPU / driver: seen here, cuvid opens without a GPU) falls through to the next
+  candidate from the first packet. MACRO_VIDEO_SOFTWARE=1 skips them; media_info names the decoder used.
