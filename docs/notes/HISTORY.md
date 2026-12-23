@@ -1284,3 +1284,11 @@
   TFLOPS vs Tiled64 24.1: worse (fewer waves resident at 196 VGPRs outweighs the LDS saving) - Tiled64 stays the
   default. No gpu_clocks in the results yet (the runner may not have reloaded). The web job has failed on xtx since
   7ebee25: run_gfx_web_tests.py used fixed port 9340 and 20 s; now a free port, 60 s, and the browser's stderr.
+- 20:05 TAA (plan 7, motion vectors folded in as depth reprojection): View3D::AntiAlias::Taa. Halton(2,3) 8-phase
+  sub-pixel jitter on the projection for every pass; the depth export runs whenever TAA is on; the resolve kernel
+  rebuilds each pixel's world position from linear depth + the unjittered projection, reprojects with last frame's
+  view-projection, clamps the bilinear history to the 3x3 neighbourhood box and blends 0.9. Camera motion only
+  (moving objects lean on the clamp; per-object motion vectors need F3's MRT). First version reconstructed with the
+  jittered projection: history drifted half a pixel per frame and edges blurred outwards - fixed. TestTaa (software
+  + Vulkan): soft edges 0 -> 186 px, flat pixels unchanged, after a pan error 0.0000. lab3d / viewer key 1 cycles
+  SMAA -> TAA -> FXAA -> off; gallery takes a TAA shot.

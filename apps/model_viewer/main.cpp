@@ -192,8 +192,8 @@ private:
                 if (ctx.log) { ctx.log->Info("Viewer", "fog: {}", m_fog ? "on" : "off"); }
             }
             if (m_input->WasKeyPressed(Key::A)) { // anti-aliasing (gfx): SMAA -> FXAA -> off
-                m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
-                if (ctx.log) { ctx.log->Info("Viewer", "anti-aliasing: {}", m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off"); }
+                m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Taa : m_aa == View3D::AntiAlias::Taa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
+                if (ctx.log) { ctx.log->Info("Viewer", "anti-aliasing: {}", m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Taa ? "TAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off"); }
             }
             if (model && m_input->WasKeyPressed(Key::V) && !model->data.variants.empty()) { // KHR_materials_variants
                 m_variant = m_variant + 1 >= int(model->data.variants.size()) ? -1 : m_variant + 1;

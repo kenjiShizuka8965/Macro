@@ -647,6 +647,21 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     m_depth = {};
     const gfx::ImageDesc depthDesc{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), view.depthFull ? gfx::Format::RGBA32F : gfx::Format::RGBA16F};
     const std::array<float, 4> depthRow = {view.view.m[0][2], view.view.m[1][2], view.view.m[2][2], view.view.m[3][2]};
+    // Temporal anti-aliasing: this frame's sub-pixel jitter (Halton 2, 3; 8 phases) moves the projection; everything
+    // below draws with viewProj (jittered), the resolve at the end reprojects with the unjittered matrices.
+    const bool perspective = std::fabs(view.projection.m[2][3] + 1.0f) < 1e-3f && std::fabs(view.projection.m[3][3]) < 1e-3f;
+    const bool taa = view.antiAlias == View3D::AntiAlias::Taa && perspective;
+    TaaState* taaState = taa ? &m_taa[view.target.value] : nullptr;
+    Mat4 projection = view.projection;
+    std::array<float, 2> jitter{0, 0};
+    if (taa) {
+        auto halton = [](std::uint32_t i, std::uint32_t b) { float f = 1, r = 0; for (++i; i > 0; i /= b) { f /= float(b), r += f * float(i % b); } return r; };
+        const std::uint32_t phase = taaState->frames % 8;
+        jitter = {(halton(phase, 2) - 0.5f) * 2.0f / float(std::max(view.width, 1)), (halton(phase, 3) - 0.5f) * 2.0f / float(std::max(view.height, 1))}; // (NDC units)
+        projection.m[2][0] -= jitter[0], projection.m[2][1] -= jitter[1]; // ndc += jitter (w = -z_view)
+    }
+    const Mat4 viewProj = projection * view.view;
+    const bool wantDepth = view.depthTarget.IsValid() || taa;
     const std::string exportDepthName = "3D export depth " + std::to_string(view.target.value);
     const gfx::ImageDesc target{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), gfx::Format::RGBA16F};
     auto topologyOf = [&](const Draw3D& d) {
@@ -657,7 +672,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     // Draw records (shared by the shadow and lit passes).
     auto record = [&](const Draw3D& d) {
         std::array<float, kRecordFloats> r{};
-        const Mat4 vp = view.projection * view.view;
+        const Mat4& vp = viewProj;
         std::copy(d.world.Data(), d.world.Data() + 16, r.begin());
         std::copy(vp.Data(), vp.Data() + 16, r.begin() + 16);
         std::copy(view.shadowViewProjection.Data(), view.shadowViewProjection.Data() + 16, r.begin() + 32);
@@ -892,7 +907,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         if (m_rt.scene.nodeCount > 0) {
             rtBuffers = gfx::RtUpload(f, "3D rt " + std::to_string(view.target.value), m_rt.scene, m_rt.version);
             rtInfo = f.Storage("3D rt info " + std::to_string(view.target.value), std::uint32_t(m_rt.info.size()), m_rt.info, m_rt.version);
-            const Mat4 vp = view.projection * view.view;
+            const Mat4 vp = viewProj;
             for (int r = 0; r < 4; ++r) { rtUniforms.push_back({vp.m[0][r], vp.m[1][r], vp.m[2][r], vp.m[3][r]}); }
             rtUniforms.push_back({std::max(rts.maxRoughness, 0.01f), std::max(rts.fovea, 0.0f), rts.foveaX, rts.foveaY});
             rtUse.shadows = rts.shadows, rtUse.reflections = rts.reflections, rtUse.uniforms = &rtUniforms;
@@ -902,7 +917,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     std::vector<std::array<float, 4>> fogUniforms;
     if (view.fog.enabled) {
         gfx::FroxelView fv;
-        fv.viewProjection = view.projection * view.view, fv.camera = view.cameraPosition;
+        fv.viewProjection = viewProj, fv.camera = view.cameraPosition;
         fv.sky = {L.sky[0], L.sky[1], L.sky[2]};
         for (std::size_t li = 0; li < L.pos.size(); ++li) {
             if (L.pos[li][3] >= 0.5f) { continue; } // directional only
@@ -1047,7 +1062,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         p.topology = key.topology;
         colour = f.RasterMeshes("3D lit", target, p);
         ++m_passes;
-        if (view.depthTarget.IsValid() && !key.blend && !draws.empty()) { // the same draws once more, storing linear depth
+        if (wantDepth && !key.blend && !draws.empty()) { // the same draws once more, storing linear depth
             gfx::MeshPass d = p;
             d.fragment = &DepthExportFragment(), d.uniforms = std::span(&depthRow, 1), d.textures = {}, d.blend = gfx::Blend::Opaque;
             d.base = m_depth, d.clear = {kNoDepth, kNoDepth, kNoDepth, 1.0f}, d.depth = exportDepthName, d.clearDepth = !m_depth.IsValid(), d.depthWrite = true;
@@ -1056,7 +1071,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         }
         i = j;
     }
-    if (view.depthTarget.IsValid() && !m_depth.IsValid()) { // nothing opaque: all "no geometry"
+    if (wantDepth && !m_depth.IsValid()) { // nothing opaque: all "no geometry"
         m_depth = f.Raster("3D depth export (empty)", depthDesc, {}, 0, {}, [](KernelContext&) { return Expr(kNoDepth); }, gfx::Blend::Opaque, {}, {kNoDepth, kNoDepth, kNoDepth, 1.0f});
     }
     if (!colour.IsValid()) { // nothing drawn: the clear colour
@@ -1089,7 +1104,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                                               : f.Storage(settings.name + ".particles", std::uint32_t(sb.body->positions.size()) * 12u);
         }
         st.frame = m_frameCount;
-        colour = DrawSoftBodyMesh(f, st, *sb.body, buffer, colour, depthName, view.projection * view.view, sb.colour, sb.id);
+        colour = DrawSoftBodyMesh(f, st, *sb.body, buffer, colour, depthName, viewProj, sb.colour, sb.id);
     }
     // GPU liquids (PBF; stepped once per frame), drawn as alpha-blended soft sprites.
     for (const View3D::Fluid& fl : view.fluids) {
@@ -1104,7 +1119,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         look.sizeStart = look.sizeEnd = settings.radius * 0.45f, look.additive = false;
         look.colourStart = look.colourEnd = {SrgbToLinear(fl.colour.r), SrgbToLinear(fl.colour.g), SrgbToLinear(fl.colour.b), fl.colour.a};
         const Mat4& v = view.view;
-        colour = gfx::DrawParticles(f, buffer, look, colour, depthName, view.projection * view.view, {v.m[0][0], v.m[1][0], v.m[2][0]}, {v.m[0][1], v.m[1][1], v.m[2][1]}, true);
+        colour = gfx::DrawParticles(f, buffer, look, colour, depthName, viewProj, {v.m[0][0], v.m[1][0], v.m[2][0]}, {v.m[0][1], v.m[1][1], v.m[2][1]}, true);
     }
     // GPU particles (stepped once per frame, drawn in every view), depth tested against the view, not written.
     for (const View3D::Particles& pd : view.particles) {
@@ -1115,7 +1130,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         em.frame = m_frameCount;
         const Mat4& v = view.view;
         const Vec3 right{v.m[0][0], v.m[1][0], v.m[2][0]}, up{v.m[0][1], v.m[1][1], v.m[2][1]};
-        colour = gfx::DrawParticles(f, buffer, pd.settings, colour, depthName, view.projection * view.view, right, up, true);
+        colour = gfx::DrawParticles(f, buffer, pd.settings, colour, depthName, viewProj, right, up, true);
     }
     // Post anti-aliasing on the lit view (SMAA by default).
     if (view.bloom) {
@@ -1131,7 +1146,50 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             return Combine(m.x(), m.y(), m.z(), c.w());
         });
     }
-    if (view.antiAlias == View3D::AntiAlias::Smaa) {
+    if (taa) { // temporal resolve: reproject last frame's result through this frame's depth, clamp, blend
+        const std::uint32_t W = std::uint32_t(std::max(view.width, 1)), H = std::uint32_t(std::max(view.height, 1));
+        const gfx::ImageDesc d{W, H, gfx::Format::RGBA16F};
+        const std::string historyName = "3D taa " + std::to_string(view.target.value);
+        const gfx::Image history = f.History(historyName, d);
+        const bool valid = taaState->frames > 0 && taaState->width == W && taaState->height == H;
+        const Mat4 inverseView = view.view.Inverse(), prev = valid ? taaState->previousViewProjection : view.projection * view.view;
+        std::array<std::array<float, 4>, 9> u{};
+        for (int r = 0; r < 3; ++r) { u[std::size_t(r)] = {inverseView.m[0][r], inverseView.m[1][r], inverseView.m[2][r], inverseView.m[3][r]}; }
+        for (int r = 0; r < 4; ++r) { u[std::size_t(3 + r)] = {prev.m[0][r], prev.m[1][r], prev.m[2][r], prev.m[3][r]}; }
+        // (the unjittered projection: a still camera reprojects each pixel onto itself - with the jittered one the
+        // history would be resampled half a pixel off every frame and the image would blur outwards)
+        u[7] = {view.projection.m[0][0], view.projection.m[1][1], view.projection.m[2][0], view.projection.m[2][1]};
+        u[8] = {valid ? 0.9f : 0.0f, float(W), float(H), 0.0f};
+        const gfx::Image depthImage = m_depth;
+        colour = f.Kernel("3D taa resolve " + std::to_string(view.target.value), {colour, history, depthImage}, d, [u](KernelContext& k) {
+            std::array<Expr, 9> U;
+            for (std::size_t i = 0; i < 9; ++i) { U[i] = k.Uniform(u[i]); }
+            const Expr p = k.Pixel(); // (x + 0.5, y + 0.5): row 0 is the top (the lit vertex flips y)
+            const Expr ndcX = p.x() / U[8].y() * 2.0f - 1.0f, ndcY = 1.0f - p.y() / U[8].z() * 2.0f;
+            const Expr depth = Min(k.Sample(2).x(), Expr(10000.0f)); // (no geometry: far away - camera rotation still reprojects)
+            const Expr view = Combine((ndcX + U[7].z()) * depth / U[7].x(), (ndcY + U[7].w()) * depth / U[7].y(), -depth, 1.0f);
+            const Expr world = Combine(Dot4(U[0], view), Dot4(U[1], view), Dot4(U[2], view), 1.0f);
+            const Expr clip = Combine(Dot4(U[3], world), Dot4(U[4], world), Dot4(U[5], world), Dot4(U[6], world));
+            const Expr w = Max(clip.w(), Expr(1e-5f));
+            const Expr uvPrev = Combine((clip.x() / w) * 0.5f + 0.5f, 0.5f - (clip.y() / w) * 0.5f, 0.0f, 0.0f);
+            const Expr onScreen = Less(Expr(0.0f), uvPrev.x()) * Less(uvPrev.x(), Expr(1.0f)) * Less(Expr(0.0f), uvPrev.y()) * Less(uvPrev.y(), Expr(1.0f)) * Less(Expr(0.0f), clip.w());
+            // The neighbourhood's colour box (3x3): history outside it is a different surface now (no ghosts).
+            const Expr c = k.Sample(0);
+            Expr lo = c, hi = c;
+            for (int y = -1; y <= 1; ++y) {
+                for (int x = -1; x <= 1; ++x) {
+                    if (x == 0 && y == 0) { continue; }
+                    const Expr n = k.Sample(0, x, y);
+                    lo = Min(lo, n), hi = Max(hi, n);
+                }
+            }
+            const Expr h = Clamp(k.SampleUV(1, uvPrev), lo, hi);
+            const Expr weight = U[8].x() * onScreen;
+            return Mix(c, h, weight);
+        });
+        f.StoreHistory(historyName, colour);
+        taaState->previousViewProjection = view.projection * view.view, taaState->width = W, taaState->height = H, ++taaState->frames;
+    } else if (view.antiAlias == View3D::AntiAlias::Smaa || (view.antiAlias == View3D::AntiAlias::Taa && !perspective)) {
         colour = gfx::Smaa(f, colour, {.name = "3D smaa " + std::to_string(view.target.value)});
     } else if (view.antiAlias == View3D::AntiAlias::Fxaa) {
         colour = gfx::Fxaa(f, colour, {.name = "3D fxaa " + std::to_string(view.target.value)});

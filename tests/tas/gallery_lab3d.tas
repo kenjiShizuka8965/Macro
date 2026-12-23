@@ -1,4 +1,4 @@
-# Gallery (CI screenshots): the 3D lab's scenes, then shadow map, RT shadows (hybrid, then a ray every pixel), RT reflections and toon shading on.
+# Gallery (CI screenshots): the 3D lab's scenes, then shadow map, RT shadows (hybrid, then a ray every pixel), RT reflections and toon shading on, then TAA.
 # ci: lab3d --scene 1 --renderer gfx
 # ci: lab3d --scene 2 --renderer gfx
 # ci: lab3d --scene 3 --renderer gfx
@@ -18,4 +18,9 @@
 +20 key Y tap
 +20 key I tap
 +60 screenshot
++20 key 1 tap
++60 screenshot
++5 key 1 tap
++5 key 1 tap
++5 key 1 tap
 +30 quit

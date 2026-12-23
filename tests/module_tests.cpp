@@ -2343,6 +2343,69 @@ static void TestDecals(gfx::Backend backend = gfx::Backend::Software) {
     CHECK(std::fabs(red[3] - plain[3]) < 1e-3f && std::fabs(red[4] - plain[4]) < 1e-3f);
 }
 
+/// Temporal anti-aliasing: a still box over 16 jittered frames gets soft edges (pixels between box and background)
+/// while flat areas keep their colour; then the camera pans and the first TAA frame matches a plain render of the new
+/// pose (reprojection through the depth, no ghost of the old position).
+static void TestTaa(gfx::Backend backend = gfx::Backend::Software) {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakeBox({1, 1, 1}));
+    auto render = [&](View3D::AntiAlias aa, float camX, TextureId target) {
+        View3D v;
+        v.width = 64, v.height = 48, v.target = target;
+        v.cameraPosition = {camX, 0.3f, 4};
+        v.view = Mat4::LookAt(v.cameraPosition, {camX, 0, 0}), v.projection = Mat4::Perspective(0.9f, 64.0f / 48.0f, 0.1f, 100.0f);
+        v.lights.push_back(Light3D::Sun({0.3f, -1.0f, -0.4f}, Color::White(), 3.0f, false));
+        v.clear[0] = v.clear[1] = v.clear[2] = 0.0f;
+        v.antiAlias = aa;
+        Draw3D d;
+        d.mesh = MeshId{1}, d.world = Mat4::Trs({0, 0, 0}, Quat::AxisAngle({0, 1, 0}, 0.5f), {1, 1, 1});
+        v.draws = {d};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        std::vector<float> lum(64 * 48);
+        if (const gfx::ImageData* c = r.Read(id)) {
+            for (std::size_t i = 0; i < lum.size() && i * 4 + 2 < c->rgba.size(); ++i) { lum[i] = c->rgba[i * 4] + c->rgba[i * 4 + 1] + c->rgba[i * 4 + 2]; }
+        }
+        return lum;
+    };
+    const std::vector<float> plain = render(View3D::AntiAlias::None, 0.0f, TextureId{20});
+    std::vector<float> taa;
+    for (int i = 0; i < 16; ++i) { taa = render(View3D::AntiAlias::Taa, 0.0f, TextureId{21}); }
+    float lit = 0;
+    for (float x : plain) { lit = std::max(lit, x); }
+    int softPlain = 0, softTaa = 0, flatDiff = 0;
+    for (std::size_t i = 0; i < plain.size(); ++i) {
+        softPlain += plain[i] > 0.05f * lit && plain[i] < 0.5f * lit && plain[i] < 0.9f * plain[std::min(i + 1, plain.size() - 1)];
+        softTaa += taa[i] > 0.02f * lit && taa[i] < 0.9f * lit;
+        const int x = int(i % 64), y = int(i / 64);
+        bool edge = x == 0 || y == 0 || x == 63 || y == 47; // (flat: no neighbour differs - face boundaries are edges too)
+        for (int dy = -1; dy <= 1 && !edge; ++dy) { for (int dx = -1; dx <= 1; ++dx) { edge = edge || std::fabs(plain[std::size_t((y + dy) * 64 + x + dx)] - plain[i]) > 0.1f * lit; } }
+        flatDiff += !edge && std::fabs(taa[i] - plain[i]) > 0.05f * lit;
+    }
+    // Pan: 8 frames at x = 0, then one at x = 0.3, against a plain render at x = 0.3 (edges excepted).
+    for (int i = 0; i < 8; ++i) { render(View3D::AntiAlias::Taa, 0.0f, TextureId{22}); }
+    const std::vector<float> moved = render(View3D::AntiAlias::Taa, 0.3f, TextureId{22}), truth = render(View3D::AntiAlias::None, 0.3f, TextureId{23});
+    double err = 0;
+    int counted = 0;
+    for (int y = 1; y < 47; ++y) {
+        for (int x = 1; x < 63; ++x) {
+            const std::size_t i = std::size_t(y * 64 + x);
+            bool edge = false; // (skip pixels next to a box edge: AA changes them on purpose)
+            for (int dy = -1; dy <= 1; ++dy) { for (int dx = -1; dx <= 1; ++dx) { edge = edge || std::fabs(truth[std::size_t((y + dy) * 64 + x + dx)] - truth[i]) > 0.1f * lit; } }
+            if (!edge) { err += std::fabs(moved[i] - truth[i]), ++counted; }
+        }
+    }
+    const double meanErr = counted ? err / counted / lit : 1.0;
+    std::printf("taa (%s): soft edge pixels %d -> %d, flat pixels changed %d, after a pan mean error %.4f (of the lit level)\n",
+                backend == gfx::Backend::Software ? "software" : "vulkan", softPlain, softTaa, flatDiff, meanErr);
+    CHECK(softTaa > softPlain + 10 && flatDiff < 10 && meanErr < 0.02);
+}
+
 /// GPU skinning (joint matrices in a storage buffer, skinned in the vertex program) draws what CPU skinning drew: a
 /// box whose top half follows a rotated, lifted joint (vertices in between blend both), casting a shadow.
 static void TestGpuSkinning(gfx::Backend backend = gfx::Backend::Software) {
@@ -4613,6 +4676,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "taa") { TestTaa(); TestTaa(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "decals") { TestDecals(); TestDecals(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "depth") { TestDepthExport(); TestDepthExport(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -4686,6 +4750,8 @@ int main() {
     TestDepthExport(gfx::Backend::Vulkan);
     TestDecals();
     TestDecals(gfx::Backend::Vulkan);
+    TestTaa();
+    TestTaa(gfx::Backend::Vulkan);
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

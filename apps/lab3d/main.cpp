@@ -356,7 +356,7 @@ private:
                 }
                 m_bloom = ctx.settings && ctx.settings->Get("render.bloom") != 0.0;
                 if (m_input->WasKeyPressed(Key::Num1)) {
-                    m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
+                    m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Taa : m_aa == View3D::AntiAlias::Taa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
                 }
             }
             if (m_scene == 3 && m_spatial) {
@@ -580,7 +580,7 @@ private:
             if (m_springsReady) { text(Format("spring bones: {} in chains, {} colliders", m_springs.BoneCount(), m_springs.ColliderCount()), 0.135f); }
         } else if (m_scene == 2) {
             text(Format("H fog {}   1 anti-aliasing {}   K shadows {}   (crowd: 400 VAT instances; forest: 1800 instanced)", m_fog ? "on" : "off",
-                        m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off", m_shadows ? "on" : "off"), 0.065f);
+                        m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Taa ? "TAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off", m_shadows ? "on" : "off"), 0.065f);
             text(Format("ray tracing (gfx): T shadows {}{}   Y reflections {}   U fovea {}   (BVH: nearest {}k triangles)", m_rt.shadows ? "on" : "off", m_rt.shadows ? (m_rt.hybridShadows ? " (O: hybrid)" : " (O: every pixel)") : "",
                         m_rt.reflections ? "on" : "off", m_rt.fovea == 0.0f ? "whole view" : Format("{:.2f}", m_rt.fovea), m_rt.maxTriangles / 1000), 0.1f);
         } else {

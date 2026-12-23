@@ -84,6 +84,8 @@ private:
         bool valid = false;
     };
     std::unordered_map<std::uint32_t, ShadowCache> m_shadowCache; ///< per view target: what its stored shadow map shows
+    struct TaaState { Mat4 previousViewProjection{}; std::uint32_t frames = 0, width = 0, height = 0; };
+    std::unordered_map<std::uint32_t, TaaState> m_taa; ///< per view target: temporal anti-aliasing history
     std::uint32_t m_passes = 0;
 };
 

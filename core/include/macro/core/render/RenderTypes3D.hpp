@@ -189,7 +189,11 @@ struct View3D {
     std::vector<Light3D> lights;  ///< first directional light with shadows gets the shadow map; up to 8 lights shade
     ShadowSettings shadows{};
     /// Post anti-aliasing of the view (gfx renderer): SMAA by default, FXAA for low-end devices, None for pixel art.
-    enum class AntiAlias : std::uint8_t { None, Smaa, Fxaa };
+    /// Taa: temporal - the projection is jittered by a sub-pixel offset each frame and the image accumulates over
+    /// frames (reprojected through the scene depth by the camera's motion, history clamped to each pixel's
+    /// neighbourhood); smooths edges, shimmering and ray-traced noise. Costs the depth export pass (scene depth).
+    /// Perspective cameras only (orthographic views fall back to SMAA).
+    enum class AntiAlias : std::uint8_t { None, Smaa, Fxaa, Taa };
     AntiAlias antiAlias = AntiAlias::Smaa;
     /// Bloom post effect (gfx renderer; off by default): bright pixels bleed light (effects/Bloom.cpp).
     bool bloom = false;
