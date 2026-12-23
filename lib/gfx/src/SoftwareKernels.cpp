@@ -988,8 +988,13 @@ void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::v
     std::vector<std::array<float, 4>> outs;
     VertexScratch vs;
     for (const StorageView& b : storage) { vs.buffers.emplace_back(b.words, b.count); }
-    std::vector<float> poly, tmp;
+    std::vector<float> poly, tmp, fan;
     static constexpr float kNear[4] = {0, 0, 1, 0}, kFar[4] = {0, 0, -1, 1}; // z >= 0, z <= w
+    { // (one allocation for the screen vertices: each listed vertex once per copy, the usual case)
+        std::size_t listed = 0;
+        for (const MeshDraw& d : node.draws) { listed += std::size_t(d.vertexCount) * std::max<std::uint32_t>(d.instances, 1); }
+        screen.reserve(std::min<std::size_t>(listed, std::size_t(1) << 22) * std::size_t(stride));
+    }
     for (std::size_t di = 0; di < node.draws.size(); ++di) {
         const MeshDraw& d = node.draws[di];
         if (d.vertexCount == 0) { continue; }
@@ -1100,14 +1105,22 @@ void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::v
                 screen.push_back(invW);
                 for (int k = 0; k < 4 * V; ++k) { screen.push_back(v[4 + k] * invW); }
             }
-            // Fan into triangles and cull by winding (counter-clockwise = front, y up).
-            std::vector<float> fan;
+            // Fan into triangles and cull by winding (counter-clockwise = front, y up). An unclipped triangle (nearly
+            // all of them) is already in place: it only goes if culled (no copy, no allocation per triangle).
+            auto culled = [&](const float* q0, const float* q1, const float* q2) {
+                const float area = (q1[0] - q0[0]) * (q2[1] - q0[1]) - (q2[0] - q0[0]) * (q1[1] - q0[1]);
+                return (node.cull == Cull::Back && area <= 0) || (node.cull == Cull::Front && area >= 0) || area == 0;
+            };
+            if (count == 3) {
+                if (culled(&screen[first], &screen[first + std::size_t(stride)], &screen[first + 2 * std::size_t(stride)])) { screen.resize(first); }
+                continue;
+            }
+            fan.clear();
             const float* p0 = &screen[first];
             for (std::size_t c = 1; c + 1 < count; ++c) {
                 const float* p1 = &screen[first + c * std::size_t(stride)];
                 const float* p2 = &screen[first + (c + 1) * std::size_t(stride)];
-                const float area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
-                if ((node.cull == Cull::Back && area <= 0) || (node.cull == Cull::Front && area >= 0) || area == 0) { continue; }
+                if (culled(p0, p1, p2)) { continue; }
                 fan.insert(fan.end(), p0, p0 + stride);
                 fan.insert(fan.end(), p1, p1 + stride);
                 fan.insert(fan.end(), p2, p2 + stride);

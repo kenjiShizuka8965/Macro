@@ -2220,6 +2220,34 @@ static void TestRayTracedScene() {
 }
 
 
+/// Software mesh rasteriser speed (MACRO_MODULE_TEST=raster-perf): a 65k-triangle sphere, lit, 640x360, 20 frames.
+static void BenchSoftwareMeshes() {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakeSphere(1.0f, 256, 128));
+    std::vector<double> ms;
+    for (int frame = 0; frame < 22; ++frame) {
+        View3D v;
+        v.width = 640, v.height = 360;
+        v.cameraPosition = {0, 0, 3};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}), v.projection = Mat4::Perspective(0.9f, 640.0f / 360.0f, 0.1f, 100.0f);
+        v.lights.push_back(Light3D::Sun({0.3f, -1.0f, -0.4f}, Color::White(), 3.0f, false));
+        v.antiAlias = View3D::AntiAlias::None;
+        Draw3D d;
+        d.mesh = MeshId{1}, d.world = Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, 0.05f * float(frame)));
+        v.draws = {d};
+        const auto t0 = std::chrono::steady_clock::now();
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        if (frame >= 2) { ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); }
+    }
+    std::sort(ms.begin(), ms.end());
+    std::printf("raster perf: 65k-triangle sphere, software 640x360: median %.2f ms, min %.2f ms\n", ms[ms.size() / 2], ms.front());
+}
+
 /// GPU skinning (joint matrices in a storage buffer, skinned in the vertex program) draws what CPU skinning drew: a
 /// box whose top half follows a rotated, lifted joint (vertices in between blend both), casting a shadow.
 static void TestGpuSkinning(gfx::Backend backend = gfx::Backend::Software) {
@@ -4174,6 +4202,7 @@ int main() {
     }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "chat") { TestChatRoom(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
