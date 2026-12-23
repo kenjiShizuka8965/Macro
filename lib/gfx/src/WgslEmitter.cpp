@@ -15,7 +15,8 @@ namespace {
 std::string Num(float v) { // an f32 literal; WGSL has no inf/nan literals
     if (!std::isfinite(v)) {
         char buf[48];
-        std::snprintf(buf, sizeof(buf), "bitcast<f32>(0x%08xu)", std::bit_cast<std::uint32_t>(v));
+        // (through a uniform: Tint evaluates bitcast<f32>(constant) at compile time and rejects a NaN / inf result)
+        std::snprintf(buf, sizeof(buf), "bitcast<f32>(0x%08xu | (root.w & 0u))", std::bit_cast<std::uint32_t>(v));
         return buf;
     }
     char buf[32];
@@ -64,6 +65,15 @@ bool NeedsBits(const std::array<float, 4>& v) {
     return false;
 }
 std::string UintConst(const std::array<float, 4>& v) { return "vec4u(" + Hex(v[0]) + ", " + Hex(v[1]) + ", " + Hex(v[2]) + ", " + Hex(v[3]) + ")"; }
+/// A bit-pattern constant as vec4f: a NaN / inf pattern goes through the root uniform (Tint folds a constant
+/// bitcast<vec4f> and refuses non-finite results: "value -nan cannot be represented as 'f32'" - a 0xfffffff0 index
+/// sentinel broke a kernel in Chrome 14x).
+std::string BitsConst(const std::array<float, 4>& v) {
+    for (float x : v) {
+        if (!std::isfinite(x)) { return "bitcast<vec4f>(" + UintConst(v) + " | vec4u(root.w & 0u))"; }
+    }
+    return "bitcast<vec4f>(" + UintConst(v) + ")";
+}
 /// An operand of an integer op as unsigned bits (constants as uint literals: denormal float literals may be flushed).
 std::string UintOf(const std::vector<Node>& nodes, std::uint32_t id) {
     return nodes[id].op == Op::Const ? UintConst(nodes[id].value) : "bitcast<vec4u>(" + V(id) + ")";
@@ -297,7 +307,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
         const Node& n = nodes[i];
         std::string e;
         switch (n.op) {
-            case Op::Const: e = NeedsBits(n.value) ? "bitcast<vec4f>(" + UintConst(n.value) + ")" : "vec4f(" + Num(n.value[0]) + ", " + Num(n.value[1]) + ", " + Num(n.value[2]) + ", " + Num(n.value[3]) + ")"; break;
+            case Op::Const: e = NeedsBits(n.value) ? BitsConst(n.value) : "vec4f(" + Num(n.value[0]) + ", " + Num(n.value[1]) + ", " + Num(n.value[2]) + ", " + Num(n.value[3]) + ")"; break;
             case Op::Uniform: {
                 std::uint32_t slot = 0;
                 while (slot < table.size() && table[slot] != n.uniform) { ++slot; }
@@ -456,7 +466,7 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
         const Node& n = nodes[i];
         std::string e;
         switch (n.op) {
-            case Op::Const: e = NeedsBits(n.value) ? "bitcast<vec4f>(" + UintConst(n.value) + ")" : "vec4f(" + Num(n.value[0]) + ", " + Num(n.value[1]) + ", " + Num(n.value[2]) + ", " + Num(n.value[3]) + ")"; break;
+            case Op::Const: e = NeedsBits(n.value) ? BitsConst(n.value) : "vec4f(" + Num(n.value[0]) + ", " + Num(n.value[1]) + ", " + Num(n.value[2]) + ", " + Num(n.value[3]) + ")"; break;
             case Op::Instance: e = "vec4f(F(rec + " + std::to_string(n.input) + "u))"; break;
             case Op::Corner: e = "vec4f(cx, cy, 0.0f, 0.0f)"; break;
             case Op::Attribute: e = "vec4f(F(att + " + std::to_string(n.input) + "u))"; break;

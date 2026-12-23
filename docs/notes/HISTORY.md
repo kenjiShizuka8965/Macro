@@ -1186,3 +1186,13 @@
   headers, rebuild clean if anything crashes oddly.
 - 07:05 settings screen: 0 showed as "0 fps" / "0" for "unlimited" / "every core": SettingInfo::zeroText
   (Frame rate limit "Unlimited", background "No extra limit", CPU threads "Every core"). Clean rebuild (layout change).
+- 07:45 voice chat page, engine vs Chrome (same HTML): fields in a flex row collapsed to their padding with no text
+  (standards mode sized <input> as a flow of children; fields are now replaced-like: `rows` lines of their own text);
+  "not connected" drawn twice (markup text child + the game's status.text: own text now replaces text children,
+  textContent-style); the body background stopped at the body's bottom (the canvas now takes the html / body
+  background, CSS 2 14.2); 1px borders vanished at 720p (straight borders at least one device pixel). On the web
+  (Chrome 14x, swiftshader) a kernel failed to compile: "value -nan cannot be represented as 'f32'" - Tint folds
+  bitcast<vec4f>(constant) and refuses NaN / inf; such constants now go through the root uniform (WgslEmitter).
+  Still open: the voice chat page in headless Chrome + swiftshader loses its WebGPU device right after start
+  ("Device was destroyed", no JS destroy call) - WebGL draws it; gfx_web_tests (no canvas presenting) pass. The web
+  build shows the stb debug font (no font asset preloaded) and the phone layout is the desktop page scaled down.

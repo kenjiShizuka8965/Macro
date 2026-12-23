@@ -682,6 +682,7 @@ private:
     bool HeightAuto(NodeId id) const;
     std::size_t FieldIndexAt(NodeId id, Vec2 p) const;
     void DrawField(IRenderer2D& r, Vec2 reference, const Font* font, NodeId id, std::int16_t layer, const Paint& paint) const;
+    Color m_canvasBackground{0, 0, 0, 0}; ///< standards mode: the html / body background, painted over the whole canvas
     mutable Vec2 m_xfXx{1, 0}, m_xfYy{0, 1}, m_xfOffset{}; ///< the transform being drawn: columns of the linear part + translation (px -> px)
     float m_rootFontSize = 32; ///< rem resolves against the root's computed font size (updated by ComputeStyles)
     NodeId m_focused = kNoNode, m_pressed = kNoNode, m_clicked = kNoNode;

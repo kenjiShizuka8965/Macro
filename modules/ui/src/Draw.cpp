@@ -114,8 +114,17 @@ void FillRounded(IRenderer2D& r, const ToCanvas& c, Rect b, std::array<float, 4>
 
 /// Straight border sides (any widths and colours; dashed / dotted / double).
 void StraightBorder(IRenderer2D& r, const ToCanvas& c, Rect x, Edges w, const std::array<Color, 4>& col, BorderStyle style, std::int16_t layer) {
+    // At least one device pixel thick (browsers snap borders the same way): a 1px border of a 1080p canvas drawn at
+    // 720p is 0.67 px, and a plain quad that thin covers no pixel centre on some rows - box edges went missing.
+    const Vec2 viewport = r.ViewportPixels();
+    const float minThick = viewport.y > 0 && c.reference.y > 0 ? c.reference.y / viewport.y : 0.0f;
     auto side = [&](Rect bar, Color colour, bool horizontal, float thick) {
         if (thick <= 0 || colour.a <= 0) { return; }
+        if (thick < minThick) {
+            const float grow = (minThick - thick) * 0.5f;
+            if (horizontal) { bar.min.y -= grow, bar.max.y += grow; } else { bar.min.x -= grow, bar.max.x += grow; }
+            thick = minThick;
+        }
         if (style == BorderStyle::Solid) { Fill(r, c, bar, colour, layer); return; }
         if (style == BorderStyle::Double) {
             const float t = std::max(1.0f, thick / 3);
@@ -316,6 +325,11 @@ void Document::DrawBox(IRenderer2D& r, Vec2 reference, const Node& n, std::int16
 
 void Document::Draw(IRenderer2D& r, Vec2 reference, std::int16_t layer, const Font* font) const {
     m_xfXx = {1, 0}, m_xfYy = {0, 1}, m_xfOffset = {};
+    if (m_canvasBackground.a > 0.0f) { // (html / body background: the whole canvas, CSS 2 14.2)
+        SpriteDraw bg;
+        bg.space = DrawSpace::Canvas, bg.transform.position = {0.5f, 0.5f}, bg.size = {1.0f, 1.0f}, bg.tint = m_canvasBackground, bg.layer = layer;
+        r.DrawSprite(bg);
+    }
     DrawNode(r, reference, layer, font, 0, Paint{}, 0, 0);
 }
 

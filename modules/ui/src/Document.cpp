@@ -3653,6 +3653,7 @@ void Document::SwapAxes(NodeId id) { // physical <-> sideways: turning 90 degree
 bool Document::FlowContainer(NodeId c) const {
     if (!m_standards || m_nodes[c].tag == "#text" || Orthogonal(c)) { return false; }
     if (!m_nodes[c].src.empty() || m_nodes[c].image.IsValid() || (m_nodes[c].media && m_nodes[c].media->embedTried)) { return false; } // (replaced elements: sized by their content)
+    if (m_nodes[c].edit) { return false; } // (fields: `rows` lines of their own text, not a flow of children - in a flex row they collapsed to their padding)
     const Display d = m_nodes[c].style.display;
     return d == Display::Block || d == Display::ListItem || d == Display::FlowRoot || d == Display::InlineBlock || d == Display::TableCell;
 }
@@ -4758,7 +4759,29 @@ void Document::Translate(NodeId id, Vec2 by) {
 
 void Document::Layout(Vec2 viewport, const TextMeasure& measure) {
     m_viewport = viewport;
+    if (m_standards) { // an element's own text set by the game replaces its text children (textContent): the markup's
+                       // "<span id=status>not connected</span>" plus status.text = "..." drew both
+        for (Node& n : m_nodes) {
+            if (n.text.empty() || n.tag == "#text" || n.edit) { continue; }
+            for (NodeId k : n.children) { if (m_nodes[k].tag == "#text" && !m_nodes[k].text.empty()) { m_nodes[k].text.clear(); } }
+        }
+    }
     ComputeStyles();
+    m_canvasBackground = Color{0, 0, 0, 0};
+    if (m_standards && m_nodes[0].tag != "html") { // the canvas takes the html (else body) background (CSS 2 14.2): a body
+                                                   // shorter than the window no longer leaves a band of the clear colour
+        auto childTag = [&](NodeId parent, std::string_view tag) -> int {
+            for (NodeId k : m_nodes[parent].children) { if (m_nodes[k].tag == tag) { return int(k); } }
+            return -1;
+        };
+        const int html = childTag(0, "html");
+        const int body = html >= 0 ? childTag(NodeId(html), "body") : -1;
+        if (html >= 0 && m_nodes[0].style.background.a <= 0.0f) {
+            const Color& hb = m_nodes[std::size_t(html)].style.background;
+            const Color canvas = hb.a > 0.0f ? hb : body >= 0 ? m_nodes[std::size_t(body)].style.background : Color{0, 0, 0, 0};
+            if (canvas.a > 0.0f) { m_canvasBackground = canvas; }
+        }
+    }
     m_measure = measure;
     // A static page keeps last frame's boxes (a restyle always lays out again: no need to hash then)
     if (m_layoutValid && m_layoutGeneration == m_styleGeneration && LayoutInputs(viewport, measure) == m_layoutInputs) { return; }
