@@ -1229,11 +1229,11 @@
   (lib/gfx effects/Video.{hpp,cpp}: PackNv12Carrier, Nv12ToLinear kernel with bilinear left-sited chroma, BT.709/601,
   limited/full range, sRGB decode). GL device converts on the CPU (fallback). TestNv12 (gfx): software and Vulkan
   match the CPU reference to 2.4e-4. Cache epoch bumped (struct layout).
-- 17:45 hardware decoders by name: FFmpeg's NVDEC (_cuvid), Quick Sync (_qsv) and V4L2 m2m wrappers are tried before
+- 17:25 hardware decoders by name: FFmpeg's NVDEC (_cuvid), Quick Sync (_qsv) and V4L2 m2m wrappers are tried before
   the software decoders (they need no device set up from us and hand back NV12 in system memory). One that opens
   but fails before its first frame (no GPU / driver: seen here, cuvid opens without a GPU) falls through to the next
   candidate from the first packet. MACRO_VIDEO_SOFTWARE=1 skips them; media_info names the decoder used.
-- 18:40 sprint item 6 part 1, BVH4: RtScene is now a 4-wide tree (binned-SAH binary build collapsed by opening the
+- 17:50 sprint item 6 part 1, BVH4: RtScene is now a 4-wide tree (binned-SAH binary build collapsed by opening the
   largest inner child; 28-word nodes, child boxes as lanes, refs as exact floats: <= 4M triangles). RtTrace walks
   it nearest-child-first with a 16-entry stack in 4 float4 registers (new: LoopWhile carrying several float4s);
   overflow drops the bottom entry and restarts from the root with the best t (correct; TestRayStackOverflow forces
@@ -1241,13 +1241,13 @@
   rt.trace 1419 -> 575 ms, rt.shadow 650 -> 480, rt.trace.diffuse 153 -> 83, rt.shadow.diffuse 105 -> 68;
   rt.trace.1M now fits llvmpipe's 128 MB heap. A 12-entry stack was slower than BVH2 on incoherent rays
   (restarts); 24 entries no better than 16.
-- 19:15 selective RT, first form: hybrid ray-traced sun shadows (RayTracingSettings::hybridShadows, default on;
+- 18:14 selective RT, first form: hybrid ray-traced sun shadows (RayTracingSettings::hybridShadows, default on;
   lab3d key O toggles). The shadow map still renders; a pixel traces only where the map is unsure (3x3 PCF saw both
   lit and shadowed texels, or outside the map). Found while checking: in every-pixel mode the VAT crowd casts no
   shadow at all (instanced / VAT draws are not in the BVH) - also visible in m5-air's CI gallery; hybrid keeps
   their map shadows. llvmpipe timing is not meaningful here (its shadow-map raster of the 1M-triangle forest costs
   more than the rays); check on xtx. Gallery TAS takes a hybrid and an every-pixel screenshot.
-- 19:05 user: xtx CI shows mem.* at ~50% of peak bandwidth (tex.sample fine), and lib.matmul low. Cause found in the
+- 18:38 user: xtx CI shows mem.* at ~50% of peak bandwidth (tex.sample fine), and lib.matmul low. Cause found in the
   SPIR-V: every float4 heap access was 4 scalar 32-bit loads/stores (the heap is one uint array; the driver cannot
   merge them because the offsets come from the parameter block, alignment unknown). Slang does the same for
   ByteAddressBuffer.Load4 (checked with slangc -O3: 4 OpLoad %uint) - only structured float4 buffers get vector
@@ -1255,12 +1255,12 @@
   stores, RGBA32F texel reads and image stores go through it when the word index is provably a multiple of 4
   (Aligned4: constants, i*4, sums of aligned, shifts >= 2; heap offsets are Align4 already). gfx tests pass,
   929 dumped SPIR-V modules pass spirv-val. llvmpipe can't show the gain (CPU); xtx CI will. MSL / WGSL still scalar.
-- 19:50 decals (user request): Decal3D (box -> world, texture, tint, angle fade, optional roughness) via
+- 18:48 decals (user request): Decal3D (box -> world, texture, tint, angle fade, optional roughness) via
   IRenderer3D::DrawDecal; gfx forward lit passes test up to 16 decals per pixel (4 textures), opaque / masked only,
   soft 5% rim + z-end fade + angle fade. GL ignores them (as fog / RT). lab3d scene 2: a wet patch and three ring
   decals (not in --parity). TestDecals (software + Vulkan): face centre turns red, off-centre and a decal from
   behind change nothing. View3D layout changed: cache epoch bumped.
-- 20:30 bandwidth follow-up: xtx CI at 504600e shows no change from the 128-bit accesses (RADV already merged the
+- 18:54 bandwidth follow-up: xtx CI at 504600e shows no change from the 128-bit accesses (RADV already merged the
   words). Dumped the real RDNA3 ISA here with RADV's null winsys (RADV_FORCE_FAMILY=navi31 + a 60-line Vulkan
   program creating the pipeline, /tmp/isa/isa.c; RADV_DEBUG=shaders): the copy is buffer_load_b128 +
   buffer_store_b128, params as uniform loads - the code is fine. Two suspects left: (1) 8x8 groups for Compute
@@ -1268,7 +1268,7 @@
   texture now use 64x1 groups (LinearGroups; Kernel image steps keep 8x8); (2) the memory clock not ramping for
   sub-ms kernels: ci_runner now samples amdgpu pp_dpm_mclk / sclk during each GPU op and prints them.
   shared.reduce / lib.scan (already 64x1) also sit at ~580 GB/s, so (2) is the likelier one.
-- 21:00 matmul: RDNA3 ISA (RADV null winsys) of the fp32 Tiled64 kernel: 16 FMAs per ds_load_b128, no spills,
+- 18:57 matmul: RDNA3 ISA (RADV null winsys) of the fp32 Tiled64 kernel: 16 FMAs per ds_load_b128, no spills,
   119 VGPRs - with the 7900 XTX's LDS at 128 B/clk/CU it is LDS-bound near 50% of the FMA peak (CI: 40%).
   New A/B: MatMulTiled128 (128x64 per group, 16x8 per thread, 32 float4 accumulators): 21 FMAs per LDS read,
   196 VGPRs, no spills; exact in the kernel-library test on software + Vulkan; op lib.matmul.t128 for CI to decide
