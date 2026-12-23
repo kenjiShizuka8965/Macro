@@ -1150,3 +1150,6 @@
   Proximity into Params; self / others filters; bounding-sphere cull; StandardContacts from a rig) and anim/AvatarState
   (TrackingType 1/3/4/6, AFK with a 1 s headset-off debounce or stillness, Seated / Grounded / InStation, root-local
   velocity, AngularY, Upright). TestContacts, TestAvatarState.
+- 04:55 report E item 7 (part): SpringBones per-bone limit cones (maxAngle), per-chain overrides by name, chains with
+  state (angle 0..1, grabbed), Grab / Release (chain points at the target), optional ISpringBoneWorld sphere casts.
+  Test: 30-degree cone holds at 30.0 deg under full gravity; grabbed tip reaches the hand.

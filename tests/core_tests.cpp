@@ -664,6 +664,25 @@ void TestSpringBones() {
                 c.x, c.y, c.z, l1, l2, (c - q).Length());
     CHECK(springs.BoneCount() == 2 && springs.ColliderCount() == 2);
     CHECK(std::fabs(l1 - 0.2f) < 1e-3f && std::fabs(l2 - 0.2f) < 1e-3f && c.y < -0.1f && (c - q).Length() > 0.05f);
+    // a limit cone: the skirt (animated pointing along +x) may swing at most 30 degrees from it, so gravity cannot
+    // pull it down; the chain reports its swing
+    const int chain = springs.FindChain("skirt");
+    springs.settings.maxAngle = 0.5236f, springs.settings.stiffness = 0, springs.settings.gravity = 9.81f;
+    springs.Reset();
+    auto animate = [&] { m.nodes[1].rotation = m.nodes[2].rotation = Quat{}; gltf::UpdateWorld(m); }; // (the clip's pose, every step)
+    for (int i = 0; i < 300; ++i) { animate(), springs.Update(m, 1.0f / 60); }
+    const float swing = std::atan2(-(pos(2) - pos(1)).y, (pos(2) - pos(1)).x); // (the first bone; each bone's cone is about its own animated direction)
+    const float angleParam = springs.Chain(0).angle;
+    // grabbed: the chain points at the hand; released, it swings back within the cone
+    springs.Grab(chain, {0.0f, 0.4f, 0.0f});
+    for (int i = 0; i < 30; ++i) { animate(), springs.Update(m, 1.0f / 60); }
+    const Vec3 held = pos(3);
+    const bool grabbed = springs.Chain(std::size_t(chain)).grabbed;
+    springs.Release(chain);
+    for (int i = 0; i < 120; ++i) { animate(), springs.Update(m, 1.0f / 60); }
+    std::printf("spring bones: %zu chain(s); 30 degree cone: swing %.1f degrees (angle param %.3f); grabbed tip (%.2f, %.2f) towards (0, 0.4); released angle %.3f\n",
+                springs.ChainCount(), swing * 57.2958f, angleParam, held.x, held.y, springs.Chain(std::size_t(chain)).angle);
+    CHECK(chain == 0 && swing < 30.5f / 57.2958f && swing > 20.0f / 57.2958f && grabbed && held.y > 0.3f && std::fabs(held.x) < 0.05f && angleParam > 0.15f && angleParam <= 0.17f && springs.Chain(0).angle <= 0.17f);
 }
 
 void TestBvh() {
