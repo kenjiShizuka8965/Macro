@@ -848,6 +848,13 @@ pub fn build(b: *std.Build) void {
         for ([_]*std.Build.Step.Compile{ media, audio, core }) |lib| media_info.root_module.linkLibrary(lib);
         linkPlatformLibraries(ctx, media_info.root_module);
         b.installArtifact(media_info);
+        // subsystem_stress: subsystems on doubling loads until a step passes the budget; heap counts, peak RSS, leak check
+        const subsystem_stress = b.addExecutable(.{ .name = "subsystem_stress", .root_module = newModule(ctx) });
+        subsystem_stress.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"subsystem_stress.cpp"}, .flags = &cpp_flags });
+        subsystem_stress.root_module.addIncludePath(b.path("core/include"));
+        subsystem_stress.root_module.linkLibrary(core);
+        linkPlatformLibraries(ctx, subsystem_stress.root_module);
+        b.installArtifact(subsystem_stress);
     }
     const demo_run = b.addRunArtifact(gfx_demo);
     demo_run.addPassthruArgs();

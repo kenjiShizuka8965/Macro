@@ -13,6 +13,7 @@
 // publishes (even into this same queue) cannot be re-entered on its own events; those events stay queued for the
 // next update. Not thread-safe: publish and drain on one thread (the engine's main one) or guard outside.
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace macro {
@@ -24,8 +25,8 @@ public:
     void Publish(T event) { m_newest.push_back(std::move(event)); }
     /// Ages the buffers: call once per update, before the readers. Events from two updates ago are dropped.
     void Update() {
-        m_older = std::move(m_newest);
-        m_newest.clear();
+        std::swap(m_older, m_newest); // (the dropped buffer becomes the new one: its capacity is kept - no
+        m_newest.clear();             //  allocation per update once the busiest frame's size is reached)
     }
     /// Calls `handler` for every readable event, oldest first. Events published inside a handler are not delivered
     /// within this Drain call (a later Drain, or the next update, sees them). Returns the number delivered.

@@ -1387,6 +1387,11 @@ def jobs_for(args, home, repo, zig):
         ("coverage", "coverage", None, 7200),
         ("tas", "usage", None, 3600),
         ("stress", "perf", None, 1800),
+        # Every core subsystem on a doubling load until a step passes 0.5 s: time per item, heap allocations, peak RSS,
+        # and a leak check (live heap after a second pass) - exit 1 on a leak.
+        ("subsystem-stress", "perf", [str(repo / "zig-out" / "bin" / ("subsystem_stress.exe" if os.name == "nt" else "subsystem_stress")), "--budget", "0.5"], 1200),
+        # ASan + UBSan + LeakSanitizer build of the core and gfx tests (system g++; skips where it has no libasan).
+        ("sanitize", "correctness", [sys.executable, str(repo / "tools" / "ci" / "sanitize.py")], 7200),
         ("ops", "perf", None, 1800),
         ("render-validate", "perf", None, 3600),
     ]

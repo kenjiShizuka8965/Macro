@@ -94,11 +94,11 @@ void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n, bool fus
             return k.Store(6, IAdd(IMul(v, Bits(kWidth)), o4), Silu(acc));
         });
         const StorageBuffer d[] = {n.weights, n.scratch, n.hidden};
-        Dense(f, name + ".encode 2", V, d, 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.enc2W, kL.enc2B, Activation::None}, false);
+        Dense(f, name + ".encode 2", V, std::span<const StorageBuffer>(d), 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.enc2W, kL.enc2B, Activation::None}, false);
     }
     // 3. Graph block: h += proj(mean over neighbours of LN1(h)); h += MLP(LN2(h)).
     const StorageBuffer hn[] = {n.weights, n.hidden, n.norm};
-    LayerNorm(f, name + ".norm 1", V, kWidth, hn, kL.n1W, kL.n1B);
+    LayerNorm(f, name + ".norm 1", V, kWidth, std::span<const StorageBuffer>(hn), kL.n1W, kL.n1B);
     {
         const StorageBuffer b[] = {n.norm, n.topology, n.scratch};
         f.Compute(name + ".neighbours", V, kWidth / 4, {}, b, [&](KernelContext& k) {
@@ -186,16 +186,16 @@ void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n, bool fus
         });
     } else { // (the separate passes: NedoSettings::fusedTail off, for comparison)
         const StorageBuffer proj[] = {n.weights, n.scratch, n.hidden};
-        Dense(f, name + ".projection", V, proj, 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.projW, kL.projB, Activation::None}, true);
-        LayerNorm(f, name + ".norm 2", V, kWidth, hn, kL.n2W, kL.n2B);
+        Dense(f, name + ".projection", V, std::span<const StorageBuffer>(proj), 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.projW, kL.projB, Activation::None}, true);
+        LayerNorm(f, name + ".norm 2", V, kWidth, std::span<const StorageBuffer>(hn), kL.n2W, kL.n2B);
         const StorageBuffer up[] = {n.weights, n.norm, n.wide}, down[] = {n.weights, n.wide, n.hidden};
-        Dense(f, name + ".mlp up", V, up, 0, kWidth, 0, 4 * kWidth, Linear{kWidth, 4 * kWidth, kL.mlp0W, kL.mlp0B, Activation::Gelu}, false);
-        Dense(f, name + ".mlp down", V, down, 0, 4 * kWidth, 0, kWidth, Linear{4 * kWidth, kWidth, kL.mlp2W, kL.mlp2B, Activation::None}, true);
-        LayerNorm(f, name + ".output norm", V, kWidth, hn, kL.outW, kL.outB);
+        Dense(f, name + ".mlp up", V, std::span<const StorageBuffer>(up), 0, kWidth, 0, 4 * kWidth, Linear{kWidth, 4 * kWidth, kL.mlp0W, kL.mlp0B, Activation::Gelu}, false);
+        Dense(f, name + ".mlp down", V, std::span<const StorageBuffer>(down), 0, 4 * kWidth, 0, kWidth, Linear{4 * kWidth, kWidth, kL.mlp2W, kL.mlp2B, Activation::None}, true);
+        LayerNorm(f, name + ".output norm", V, kWidth, std::span<const StorageBuffer>(hn), kL.outW, kL.outB);
         // 4. Direction head: tanh(W2 silu(W1 o)).
         const StorageBuffer d1[] = {n.weights, n.norm, n.scratch}, d2[] = {n.weights, n.scratch, n.direction};
-        Dense(f, name + ".direction 1", V, d1, 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.dir0W, kL.dir0B, Activation::Silu}, false);
-        Dense(f, name + ".direction 2", V, d2, 0, kWidth, 0, 4, Linear{kWidth, 4, kL.dir2W, kL.dir2B, Activation::Tanh}, false);
+        Dense(f, name + ".direction 1", V, std::span<const StorageBuffer>(d1), 0, kWidth, 0, kWidth, Linear{kWidth, kWidth, kL.dir0W, kL.dir0B, Activation::Silu}, false);
+        Dense(f, name + ".direction 2", V, std::span<const StorageBuffer>(d2), 0, kWidth, 0, 4, Linear{kWidth, 4, kL.dir2W, kL.dir2B, Activation::Tanh}, false);
     }
     // 5. Scale head on the mean over vertices of the output-normed hidden state: log scale += 2 tanh(x / 2) - 1.
     {
@@ -216,7 +216,7 @@ void RunNetwork(FrameBuilder& f, const std::string& name, const Net& n, bool fus
             return k.Store(1, IAdd(Bits(kPooled), o4), sum / float(V));
         });
         const StorageBuffer s1[] = {n.weights, n.scalars, n.scalars};
-        Dense(f, name + ".scale 1", 1, s1, kPooled, 0, kScaleHidden, 0, Linear{kWidth, kWidth, kL.sc0W, kL.sc0B, Activation::Silu}, false);
+        Dense(f, name + ".scale 1", 1, std::span<const StorageBuffer>(s1), kPooled, 0, kScaleHidden, 0, Linear{kWidth, kWidth, kL.sc0W, kL.sc0B, Activation::Silu}, false);
         const StorageBuffer s2[] = {n.weights, n.scalars};
         f.Compute(name + ".scale 2", 1, 1, {}, s2, [&](KernelContext& k) {
             const Expr acc = k.Loop(int(kWidth / 4), k.Load(0, Bits(kL.sc2B)), [&](Expr i, Expr sum) {

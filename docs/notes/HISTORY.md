@@ -1324,3 +1324,18 @@
   outside it (no per-tile viewport needed); the lit pass picks a point light's face by the major axis and does 3x3
   PCF. Redrawn every frame (no cache yet). TestLocalShadows (software + Vulkan, spot and point): behind the box
   2.03 -> 0.001, the open plane unchanged. lab3d: the audio room's main light and the gallery's spark light cast them.
+- 21:55 user: SoA / memory efficiency / static memory, subsystem stress tests with CPU + memory stats and leak
+  checks, and "are we doing UB/ASAN testing?" (answer: UBSan only in the fuzz target; no ASan - zig ships no ASan
+  runtime). Added:
+  - tools/ci/sanitize.py: rebuilds core + gfx tests with the system g++ -fsanitize=address,undefined (LSan on),
+    source lists read from build.zig, cached objects in build/sanitize; CI job "sanitize" (skips without libasan).
+    core_tests: clean (0 reports). gfx_tests: very slow under ASan (software backend; > 30 min here), left running.
+    GCC found a portability bug: Nedo.cpp passed const arrays where std::span is taken through an overload GCC
+    would not convert implicitly - wrapped explicitly.
+  - apps/tools/subsystem_stress.cpp (binary subsystem_stress; "stress" is the existing scenario app): ECS, jobs,
+    events, JSON, BVH on doubling loads until a step passes the budget; ns/item, heap allocations / bytes / peak
+    live (its own operator new), peak RSS; each subsystem runs twice and a leak is what the second pass adds.
+    No leaks. CI job "subsystem-stress". Findings fixed now: EventQueue reallocated its buffer every Update (45k
+    allocations per 4M events -> 23; 1.2 -> 0.7 ns/event: swap instead of move); Json nodes were 104 bytes each
+    (a string + two vectors in every node) -> 56 (numbers / bools share a double, children boxed only for arrays /
+    objects): 262k-object parse peak live 234 -> 168 MB. Noted: a single Run + Wait job costs ~1.5 us (thread wake).

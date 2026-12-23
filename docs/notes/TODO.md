@@ -1085,3 +1085,12 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] Text renderer, full: shaping (kerning / ligature state machine, HarfBuzz-like), UTF-8 everywhere, colour emoji,
       bidi, hinting / pixel-grid fitting, subpixel positioning; an SVG renderer.
 - [ ] Immediate-mode UI (plan 8) and the Godot-like editor.
+
+## Memory / SoA / testing (user 23 Dec 21:13)
+- [x] ASan + UBSan + LSan run (tools/ci/sanitize.py, CI "sanitize"); core clean. [ ] gfx tests under ASan finish time /
+      subset; [ ] module tests under ASan (Vulkan / GL loaders: suppressions).
+- [x] subsystem_stress (ladder to the limit, heap counts, RSS, leak check). [ ] add: audio mixer voices, UI documents,
+      physics bodies, asset loads, net loopback, renderer draw counts (software backend).
+- [ ] Static / arena memory: frame arenas for per-frame vectors in GfxScene3D::Record (records, draws, uniforms
+      re-allocated every frame), Json parse into an arena, job system Run+Wait latency (~1.5 us: spin before sleep).
+- [ ] SoA audit of hot loops (particles CPU paths, anim poses, physics bodies) - most GPU data is SoA already.

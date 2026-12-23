@@ -19,7 +19,12 @@ public:
     enum class Type : std::uint8_t { Null, Bool, Number, String, Array, Object };
     using Member = std::pair<std::string, Json>;
 
-    Json() = default;
+    Json() noexcept;
+    Json(const Json& other);
+    Json& operator=(const Json& other);
+    Json(Json&&) noexcept;
+    Json& operator=(Json&&) noexcept;
+    ~Json();
     /// Parses a whole document. On a syntax error returns null and sets `error` ("line 3, column 7: ...").
     static Json Parse(std::string_view text, std::string* error = nullptr);
 
@@ -31,7 +36,7 @@ public:
     bool IsArray() const noexcept { return m_type == Type::Array; }
     bool IsObject() const noexcept { return m_type == Type::Object; }
 
-    bool Bool(bool fallback = false) const noexcept { return m_type == Type::Bool ? m_bool : fallback; }
+    bool Bool(bool fallback = false) const noexcept { return m_type == Type::Bool ? m_number != 0.0 : fallback; }
     double Number(double fallback = 0.0) const noexcept { return m_type == Type::Number ? m_number : fallback; }
     /// The number truncated to int, clamped to int's range (no undefined conversions on hostile files).
     int Int(int fallback = 0) const noexcept {
@@ -64,18 +69,20 @@ public:
 
     static Json MakeNumber(double v) { Json j; j.m_type = Type::Number, j.m_number = v; return j; }
     static Json MakeString(std::string v) { Json j; j.m_type = Type::String, j.m_string = std::move(v); return j; }
-    static Json MakeBool(bool v) { Json j; j.m_type = Type::Bool, j.m_bool = v; return j; }
-    static Json MakeArray(std::vector<Json> items = {}) { Json j; j.m_type = Type::Array, j.m_items = std::move(items); return j; }
-    static Json MakeObject(std::vector<Member> members = {}) { Json j; j.m_type = Type::Object, j.m_members = std::move(members); return j; }
+    static Json MakeBool(bool v) { Json j; j.m_type = Type::Bool, j.m_number = v ? 1.0 : 0.0; return j; }
+    static Json MakeArray(std::vector<Json> items = {});
+    static Json MakeObject(std::vector<Member> members = {});
 
 private:
     friend class JsonParser;
+    // 56 bytes a node (was 104: every node carried a string and two vectors): numbers and bools share m_number;
+    // arrays and objects keep their elements in one box, allocated only for them.
+    struct Children;
     Type m_type = Type::Null;
-    bool m_bool = false;
     double m_number = 0.0;
     std::string m_string;
-    std::vector<Json> m_items;
-    std::vector<Member> m_members;
+    std::unique_ptr<Children> m_children;
+    Children& Box();
 };
 
 } // namespace macro

@@ -7,6 +7,11 @@
 
 namespace macro {
 
+struct Json::Children {
+    std::vector<Json> items;
+    std::vector<Member> members;
+};
+
 namespace {
 const Json& NullJson() {
     static const Json null;
@@ -167,8 +172,8 @@ private:
         if (m_pos < m_text.size() && m_text[m_pos] == ']') { ++m_pos; return true; }
         while (true) {
             SkipSpace();
-            out.m_items.emplace_back();
-            if (!Value(out.m_items.back(), depth + 1)) { return false; }
+            out.Box().items.emplace_back();
+            if (!Value(out.Box().items.back(), depth + 1)) { return false; }
             SkipSpace();
             if (m_pos >= m_text.size()) { return Fail("unterminated array"); }
             const char c = m_text[m_pos++];
@@ -184,13 +189,13 @@ private:
         while (true) {
             SkipSpace();
             if (m_pos >= m_text.size() || m_text[m_pos] != '"') { return Fail("expected a key"); }
-            out.m_members.emplace_back();
-            if (!String(out.m_members.back().first)) { return false; }
+            out.Box().members.emplace_back();
+            if (!String(out.Box().members.back().first)) { return false; }
             SkipSpace();
             if (m_pos >= m_text.size() || m_text[m_pos] != ':') { return Fail("expected ':'"); }
             ++m_pos;
             SkipSpace();
-            if (!Value(out.m_members.back().second, depth + 1)) { return false; }
+            if (!Value(out.Box().members.back().second, depth + 1)) { return false; }
             SkipSpace();
             if (m_pos >= m_text.size()) { return Fail("unterminated object"); }
             const char c = m_text[m_pos++];
@@ -218,15 +223,15 @@ Json Json::Parse(std::string_view text, std::string* error) {
 
 const std::string& Json::String() const noexcept { return m_type == Type::String ? m_string : EmptyString(); }
 
-std::size_t Json::Size() const noexcept { return m_type == Type::Array ? m_items.size() : m_type == Type::Object ? m_members.size() : 0; }
+std::size_t Json::Size() const noexcept { return !m_children ? 0 : m_type == Type::Array ? m_children->items.size() : m_type == Type::Object ? m_children->members.size() : 0; }
 
 const Json& Json::operator[](std::size_t index) const noexcept {
-    return m_type == Type::Array && index < m_items.size() ? m_items[index] : NullJson();
+    return m_type == Type::Array && m_children && index < m_children->items.size() ? m_children->items[index] : NullJson();
 }
 
 const Json& Json::operator[](std::string_view key) const noexcept {
     if (m_type == Type::Object) {
-        for (const Member& m : m_members) {
+        for (const Member& m : Members()) {
             if (m.first == key) { return m.second; }
         }
     }
@@ -235,14 +240,40 @@ const Json& Json::operator[](std::string_view key) const noexcept {
 
 bool Json::Has(std::string_view key) const noexcept {
     if (m_type != Type::Object) { return false; }
-    for (const Member& m : m_members) {
+    for (const Member& m : Members()) {
         if (m.first == key) { return true; }
     }
     return false;
 }
 
-const std::vector<Json>& Json::Items() const noexcept { return m_type == Type::Array ? m_items : EmptyItems(); }
-const std::vector<Json::Member>& Json::Members() const noexcept { return m_type == Type::Object ? m_members : EmptyMembers(); }
+const std::vector<Json>& Json::Items() const noexcept { return m_type == Type::Array && m_children ? m_children->items : EmptyItems(); }
+const std::vector<Json::Member>& Json::Members() const noexcept { return m_type == Type::Object && m_children ? m_children->members : EmptyMembers(); }
+
+Json::Children& Json::Box() {
+    if (!m_children) { m_children = std::make_unique<Children>(); }
+    return *m_children;
+}
+Json::Json(const Json& o) : m_type(o.m_type), m_number(o.m_number), m_string(o.m_string), m_children(o.m_children ? std::make_unique<Children>(*o.m_children) : nullptr) {}
+Json& Json::operator=(const Json& o) {
+    if (this != &o) { Json copy(o); *this = std::move(copy); }
+    return *this;
+}
+Json::Json() noexcept = default;
+Json::~Json() = default;
+Json::Json(Json&&) noexcept = default;
+Json& Json::operator=(Json&&) noexcept = default;
+Json Json::MakeArray(std::vector<Json> items) {
+    Json j;
+    j.m_type = Type::Array;
+    if (!items.empty()) { j.Box().items = std::move(items); }
+    return j;
+}
+Json Json::MakeObject(std::vector<Member> members) {
+    Json j;
+    j.m_type = Type::Object;
+    if (!members.empty()) { j.Box().members = std::move(members); }
+    return j;
+}
 
 namespace {
 void DumpString(std::string& out, std::string_view s) {
