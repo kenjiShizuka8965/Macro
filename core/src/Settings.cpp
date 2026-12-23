@@ -216,7 +216,9 @@ std::string Settings::Describe(std::string_view key) const {
     switch (e->info.kind) {
         case SettingKind::Toggle: return e->value != 0.0 ? "On" : "Off";
         case SettingKind::Choice: return std::string(GetChoice(key));
-        case SettingKind::Number: return e->info.unit.empty() ? Number(e->value) : Number(e->value) + " " + e->info.unit;
+        case SettingKind::Number:
+            if (e->value == 0.0 && !e->info.zeroText.empty()) { return e->info.zeroText; }
+            return e->info.unit.empty() ? Number(e->value) : Number(e->value) + " " + e->info.unit;
     }
     return {};
 }

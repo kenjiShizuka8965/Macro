@@ -39,6 +39,7 @@ struct SettingInfo {
     /// Number: the values the arrow keys / gamepad step through instead of `step` (ascending), for scales where
     /// even steps are wrong - a frame-rate cap goes 0 (off) -> 30 -> 60 -> ..., not 0 -> 1 fps.
     std::vector<double> stops;
+    std::string zeroText; ///< Number: shown instead of "0 unit" when 0 means something else ("Unlimited", "Auto")
 };
 
 /// Published when a setting's effective value changes (Set, or a definition picking up a saved value).

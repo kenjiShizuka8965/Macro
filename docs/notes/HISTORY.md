@@ -1184,3 +1184,5 @@
   Note: the zig cache missed a struct layout change in core/Settings.hpp (SettingInfo grew a vector): the old
   objects freed a double as a pointer at startup. Cleared .zig-cache (8 min rebuild). After layout changes in core
   headers, rebuild clean if anything crashes oddly.
+- 07:05 settings screen: 0 showed as "0 fps" / "0" for "unlimited" / "every core": SettingInfo::zeroText
+  (Frame rate limit "Unlimited", background "No extra limit", CPU threads "Every core"). Clean rebuild (layout change).

@@ -331,7 +331,7 @@ void Engine::DefineEngineSettings() {
                        .kind = SettingKind::Toggle, .apply = SettingApply::Restart, .defaultValue = defaults.vsync ? 1.0 : 0.0});
     m_settings.Define({.key = "display.maxFps", .label = "Frame rate limit", .category = "Display", .help = "0 = unlimited; a limit saves power",
                        .kind = SettingKind::Number, .defaultValue = double(defaults.maxFps), .min = 0, .max = 480, .step = 1, .unit = "fps",
-                       .stops = {0, 30, 60, 72, 90, 120, 144, 165, 240, 360, 480}});
+                       .stops = {0, 30, 60, 72, 90, 120, 144, 165, 240, 360, 480}, .zeroText = "Unlimited"});
     // (only the renderers compiled in: build.zig -Dgraphics)
 #if MACRO_GRAPHICS_OPENGL
     const char* renderers[] = {"gl", "gfx", "software"};
@@ -347,13 +347,13 @@ void Engine::DefineEngineSettings() {
     }
     m_settings.Define({.key = "display.backgroundFps", .label = "Frame rate in the background", .category = "Display",
                        .help = "Limit while the window is not focused (saves power); 0 = no extra limit", .kind = SettingKind::Number,
-                       .defaultValue = 15, .min = 0, .max = 240, .step = 1, .unit = "fps", .stops = {0, 5, 10, 15, 20, 30, 60}});
+                       .defaultValue = 15, .min = 0, .max = 240, .step = 1, .unit = "fps", .stops = {0, 5, 10, 15, 20, 30, 60}, .zeroText = "No extra limit"});
     m_settings.Define({.key = "render.renderer", .label = "Renderer", .category = "Graphics",
                        .help = "OpenGL (compatible), gfx (Vulkan / Metal), Software (CPU only)", .kind = SettingKind::Choice,
                        .apply = SettingApply::Restart, .defaultValue = rendererDefault, .choices = rendererNames});
     m_settings.Define({.key = "performance.threads", .label = "CPU threads", .category = "Performance",
                        .help = "Threads in the job pool, main thread included; 0 = every core", .kind = SettingKind::Number,
-                       .apply = SettingApply::Restart, .defaultValue = 0, .min = 0, .max = 64, .step = 1});
+                       .apply = SettingApply::Restart, .defaultValue = 0, .min = 0, .max = 64, .step = 1, .zeroText = "Every core"});
 
     m_settings.Define({.key = "display.lowLatency", .label = "Low latency", .category = "Display",
                        .help = "Draw on the main thread (no render thread): less input lag, lower frame rate on slow machines",
