@@ -1268,3 +1268,8 @@
   texture now use 64x1 groups (LinearGroups; Kernel image steps keep 8x8); (2) the memory clock not ramping for
   sub-ms kernels: ci_runner now samples amdgpu pp_dpm_mclk / sclk during each GPU op and prints them.
   shared.reduce / lib.scan (already 64x1) also sit at ~580 GB/s, so (2) is the likelier one.
+- 21:00 matmul: RDNA3 ISA (RADV null winsys) of the fp32 Tiled64 kernel: 16 FMAs per ds_load_b128, no spills,
+  119 VGPRs - with the 7900 XTX's LDS at 128 B/clk/CU it is LDS-bound near 50% of the FMA peak (CI: 40%).
+  New A/B: MatMulTiled128 (128x64 per group, 16x8 per thread, 32 float4 accumulators): 21 FMAs per LDS read,
+  196 VGPRs, no spills; exact in the kernel-library test on software + Vulkan; op lib.matmul.t128 for CI to decide
+  the default. Next if it wins: B broadcast without LDS, or wave64 via subgroup size control.
