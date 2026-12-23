@@ -26,6 +26,7 @@
 #include "macro/net/PeerTransport.hpp"
 #endif
 #include "macro/net/LanDiscovery.hpp"
+#include "macro/net/PortMapping.hpp"
 #include "macro/net/Rendezvous.hpp"
 
 namespace macro::net {
@@ -81,6 +82,7 @@ public:
     float x() const { return m_x; }
     float y() const { return m_y; }
     bool muted = false;
+    bool mapPort = true; ///< Host asks the router (PCP / NAT-PMP / UPnP) to forward its UDP port; the public address joins the invite
     std::string roomKey; ///< set before Host / Join: the room's key (the first member's key becomes the room's; empty: open)
     bool talking = false; ///< our own voice activity (for the UI)
     macro::VoiceReceiver::Stats VoiceStats() const;
@@ -94,6 +96,8 @@ private:
     // our server (when hosting)
 #if defined(MACRO_CHAT_UDP)
     std::unique_ptr<PeerTransport> m_serverUdp;
+    std::unique_ptr<PortMapper> m_portMap;
+    bool m_portMapReported = false;
     std::unique_ptr<WebSocketTransport> m_serverWs;
     PeerTransport* m_udp = nullptr; ///< m_t when it is UDP (hole punching, flushing)
     LanDiscovery m_lan;

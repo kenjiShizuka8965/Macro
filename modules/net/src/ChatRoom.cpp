@@ -35,6 +35,7 @@ bool ChatRoom::Host(const std::string& name, const std::string& room, std::uint1
     invite.port = m_serverUdp->LocalPort(), invite.addresses = NetAddress::Local();
     if (invite.addresses.empty()) { invite.addresses.push_back(NetAddress::V4(127, 0, 0, 1, 0)); }
     m_invite = EncodeInvite(invite);
+    if (mapPort) { m_portMap = std::make_unique<PortMapper>(), m_portMap->Start(m_serverUdp->LocalPort()), m_portMapReported = false; }
     if (announceOnLan) { m_lan.Announce({m_serverUdp->LocalIdentity(), m_serverUdp->LocalPort(), room + " (" + name + ")"}); }
     return Join("127.0.0.1:" + std::to_string(m_serverUdp->LocalPort()) + "#" + m_serverUdp->LocalIdentity(), name, room);
 #else
@@ -93,6 +94,7 @@ void ChatRoom::Leave() {
     m_rv.reset(), m_mesh.reset(), m_t.reset(), m_tx.reset(), m_rx.reset();
     m_server.reset(), m_serverMesh.reset(), m_serverT.reset();
 #if defined(MACRO_CHAT_UDP)
+    m_portMap.reset(); // (removes the router's mapping)
     m_serverWs.reset(), m_serverUdp.reset(), m_udp = nullptr;
     m_lan.Announce({});
 #endif
@@ -149,6 +151,17 @@ void ChatRoom::Update(double nowMs, std::span<const float> mic) {
 #if defined(MACRO_CHAT_UDP)
     m_lan.Update(nowMs);
     if (m_server) { m_serverMesh->Update(nowMs), m_server->Update(), m_serverUdp->Flush(); }
+    if (m_portMap && !m_portMapReported && m_portMap->State() != PortMapper::Status::Trying) {
+        m_portMapReported = true;
+        if (m_portMap->State() == PortMapper::Status::Mapped) {
+            const NetAddress ext = m_portMap->External();
+            std::string note = "the router forwards " + ext.ToString() + " to this room (" + m_portMap->Protocol() + ")";
+            if (net::Invite invite; ext.port == m_serverUdp->LocalPort() && DecodeInvite(m_invite, invite)) { // (an invite carries one port)
+                invite.addresses.insert(invite.addresses.begin(), ext), m_invite = EncodeInvite(invite), note += "; the invite now includes it";
+            } else { note += "; join from outside with " + ext.ToString() + "#" + m_serverUdp->LocalIdentity(); }
+            m_events.push_back({ChatEvent::Type::System, 0, m_name, note});
+        }
+    }
 #endif
     if (!m_mesh) { return; }
     m_mesh->Update(nowMs);

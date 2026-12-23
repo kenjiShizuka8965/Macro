@@ -19,6 +19,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "macro/net/PortMapping.hpp"
 #include "macro/net/PeerTransport.hpp"
 #include "macro/net/Invite.hpp"
 #include "macro/net/Mesh.hpp"
@@ -208,12 +209,13 @@ int main(int argc, char** argv) {
     std::vector<std::string> targets;
     std::string info, json, keyFile, joinServer, room = "probe", name;
     bool relayOnly = false;
-    bool addresses = false;
+    bool addresses = false, mapPort = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string(); };
         if (a == "--addresses") { addresses = true; }
         else if (a == "--listen") { listenPort = std::atoi(next().c_str()); }
+        else if (a == "--map") { mapPort = true; }
         else if (a == "--seconds") { seconds = std::atof(next().c_str()); }
         else if (a == "--bulk") { bulkMb = std::atof(next().c_str()); }
         else if (a == "--connect") { const std::string list = next(); std::size_t at = 0; while (at <= list.size()) { const std::size_t c = list.find(',', at); const std::string one = list.substr(at, c == std::string::npos ? std::string::npos : c - at); if (!one.empty()) { // (an invite code expands to its pinned addresses)
@@ -229,7 +231,7 @@ int main(int argc, char** argv) {
         else if (a == "--name") { name = next(); }
         else if (a == "--relay-only") { relayOnly = true; }
         else if (a == "-h" || a == "--help") {
-            std::printf("usage: net_probe [--addresses] [--listen PORT] [--connect ADDR[#mcr:ID],...] [--seconds S] [--bulk MB] [--info FILE] [--json FILE] [--key FILE] | --join SERVER [--room NAME] [--name ME] [--relay-only] | --seal|--open KEYFILE IN OUT\n");
+            std::printf("usage: net_probe [--addresses] [--listen PORT [--map]] [--connect ADDR[#mcr:ID],...] [--seconds S] [--bulk MB] [--info FILE] [--json FILE] [--key FILE] | --join SERVER [--room NAME] [--name ME] [--relay-only] | --seal|--open KEYFILE IN OUT\n");
             return 0;
         }
     }
@@ -244,10 +246,20 @@ int main(int argc, char** argv) {
     PeerTransport t(nullptr, Options(keyFile));
     const TransportDesc desc = Desc();
     if (listenPort >= 0 && !t.Listen(std::uint16_t(listenPort), desc)) { std::fprintf(stderr, "net_probe: cannot listen on %d\n", listenPort); return 1; }
+    PortMapper portMap; // --map: the router forwards the listen port (PCP / NAT-PMP / UPnP); its public address goes first
+    NetAddress mapped{};
+    if (mapPort && listenPort >= 0) {
+        portMap.Start(t.LocalPort());
+        while (portMap.State() == PortMapper::Status::Trying) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+        if (portMap.State() == PortMapper::Status::Mapped) { mapped = portMap.External(), std::printf("net_probe: mapped %s via %s\n", mapped.ToString().c_str(), portMap.Protocol().c_str()); }
+        else { std::printf("net_probe: no port mapping: %s\n", portMap.Error().c_str()); }
+    }
     if (!info.empty()) {
-        std::string out = "{\"identity\":" + Json(t.LocalIdentity()) + ",\"port\":" + std::to_string(t.LocalPort()) + ",\"addresses\":[";
+        std::string out = "{\"identity\":" + Json(t.LocalIdentity()) + ",\"port\":" + std::to_string(t.LocalPort()) + (mapped.port ? ",\"mapped\":" + Json(mapped.ToString()) + ",\"mapProtocol\":" + Json(portMap.Protocol()) : std::string()) + ",\"addresses\":[";
         bool first = true;
-        for (const NetAddress& n : NetAddress::Local()) { std::string s = n.ToString(); s = s.substr(0, s.rfind(':')); if (s.size() > 2 && s.front() == '[') { s = s.substr(1, s.size() - 2); } out += (first ? "" : ",") + Json(s), first = false; }
+        std::vector<NetAddress> local = NetAddress::Local();
+        if (mapped.port == t.LocalPort()) { local.insert(local.begin(), mapped); } // (same port: dialers just try it first)
+        for (const NetAddress& n : local) { std::string s = n.ToString(); s = s.substr(0, s.rfind(':')); if (s.size() > 2 && s.front() == '[') { s = s.substr(1, s.size() - 2); } out += (first ? "" : ",") + Json(s), first = false; }
         std::ofstream(info) << out << "]}\n";
     }
     std::printf("net_probe: identity %s, port %u\n", t.LocalIdentity().c_str(), t.LocalPort());

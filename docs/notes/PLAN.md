@@ -1,8 +1,8 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
 # Engine sprint to the game (user 23 Dec 02:03; promo: 2x usage until 3 Jan, ~50% of this week's quota used)
 Finish more engine work before Turbo Racers. Order:
-1. Splat perf in CI: sort + raster per million splats, gl / gfx, SH degree 0-3 (xtx, M1, M5, llvmpipe).
-2. Networking leftovers (no outside services): UPnP / NAT-PMP / PCP, MTU probing, relay sleeps on the socket,
+1. [done] Splat perf in CI: sort + raster per million splats, gl / gfx, SH degree 0-3 (xtx, M1, M5, llvmpipe).
+2. [done] Networking leftovers (no outside services): UPnP / NAT-PMP / PCP, MTU probing, relay sleeps on the socket,
    Windows source-address replies (WSARecvMsg + IN6_PKTINFO), background browser tabs keep ticking, room limits.
 3. Scene depth as a readable output (export pass: linear depth, RGBA16F default; GLM perf audit section 5).
 4. Predictive walk cycle (GLM report B), then the procedural-character items of report E.

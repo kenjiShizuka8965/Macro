@@ -5,6 +5,14 @@
 #include "macro/net/Serialize.hpp"
 #include "macro/net/Invite.hpp"
 #include "macro/net/ChatRoom.hpp"
+#if !defined(_WIN32) && !defined(__wasi__)
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+#include "macro/net/PortMapping.hpp"
 #include "macro/net/Rendezvous.hpp"
 #include "macro/net/LanDiscovery.hpp"
 #include "macro/net/ClockSync.hpp"
@@ -3838,6 +3846,141 @@ void TestRendezvous() {
 #endif
 }
 
+/// Port mapping against fake routers on localhost: a PCP gateway, a NAT-PMP-only one (PCP must fall back), and a
+/// UPnP IGD (device description + SOAP over HTTP). Each maps, reports the external address, and removes the mapping
+/// on Stop.
+void TestPortMapping() {
+#if !defined(_WIN32) && !defined(__wasi__)
+    using namespace macro::net;
+    auto udpServer = [](std::uint16_t& port) {
+        const int s = socket(AF_INET, SOCK_DGRAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET, a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a);
+        socklen_t len = sizeof a;
+        getsockname(s, reinterpret_cast<sockaddr*>(&a), &len);
+        port = ntohs(a.sin_port);
+        return s;
+    };
+    // fake gateway: answers PCP (if pcp) or NAT-PMP; counts deletions (lifetime 0)
+    auto gateway = [](int s, bool pcp, std::atomic<bool>& stop, std::atomic<int>& deletes) {
+        while (!stop) {
+            pollfd p{s, POLLIN, 0};
+            if (poll(&p, 1, 50) <= 0) { continue; }
+            std::uint8_t q[1100];
+            sockaddr_in from{};
+            socklen_t len = sizeof from;
+            const auto n = recvfrom(s, q, sizeof q, 0, reinterpret_cast<sockaddr*>(&from), &len);
+            std::vector<std::uint8_t> r;
+            if (n >= 60 && q[0] == 2) {
+                if (!pcp) { r = {0, std::uint8_t(128 + q[1]), 0, 1, 0, 0, 0, 0}; } // NAT-PMP box: "unsupported version"
+                else {
+                    r.assign(60, 0);
+                    r[0] = 2, r[1] = 0x81, std::memcpy(&r[4], &q[4], 4);
+                    std::memcpy(&r[24], &q[24], 12), r[36] = 17, std::memcpy(&r[40], &q[40], 2);
+                    r[42] = 0x9c, r[43] = 0x40;                                        // external port 40000
+                    r[54] = 0xff, r[55] = 0xff, r[56] = 203, r[57] = 0, r[58] = 113, r[59] = 7;
+                    if (!q[4] && !q[5] && !q[6] && !q[7]) { ++deletes; }
+                }
+            } else if (n == 2 && q[0] == 0 && q[1] == 0) {
+                r = {0, 128, 0, 0, 0, 0, 0, 1, 198, 51, 100, 9};
+            } else if (n == 12 && q[0] == 0 && q[1] == 1) {
+                r = {0, 129, 0, 0, 0, 0, 0, 1, q[4], q[5], 0x9c, 0x41, q[8], q[9], q[10], q[11]}; // external port 40001
+                if (!q[8] && !q[9] && !q[10] && !q[11]) { ++deletes; }
+            }
+            if (!r.empty()) { sendto(s, r.data(), r.size(), 0, reinterpret_cast<sockaddr*>(&from), len); }
+        }
+    };
+    auto run = [&](bool pcp, const char* want, const char* ip, std::uint16_t extPort) {
+        std::uint16_t port = 0;
+        const int s = udpServer(port);
+        std::atomic<bool> stop{false};
+        std::atomic<int> deletes{0};
+        std::thread t(gateway, s, pcp, std::ref(stop), std::ref(deletes));
+        PortMapper map;
+        PortMapperOptions o;
+        o.gateway = "127.0.0.1", o.gatewayPort = port, o.upnp = false, o.timeoutMs = 1500;
+        map.Start(47830, o);
+        for (int i = 0; i < 300 && map.State() == PortMapper::Status::Trying; ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+        const NetAddress ext = map.External();
+        const std::string proto = map.Protocol();
+        map.Stop();
+        stop = true, t.join(), close(s);
+        std::printf("port mapping (%s gateway): %s, external %s, removed on stop %d\n", pcp ? "PCP" : "NAT-PMP", proto.c_str(), ext.ToString().c_str(), deletes.load());
+        NetAddress expected;
+        NetAddress::Parse(std::string(ip) + ":" + std::to_string(extPort), expected);
+        CHECK(proto == want && ext == expected && deletes.load() == 1);
+    };
+    run(true, "pcp", "203.0.113.7", 40000);
+    run(false, "nat-pmp", "198.51.100.9", 40001);
+    // UPnP IGD: an HTTP server with the device description and the WANIPConnection control URL
+    const int ls = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET, a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bind(ls, reinterpret_cast<sockaddr*>(&a), sizeof a);
+    listen(ls, 8);
+    socklen_t alen = sizeof a;
+    getsockname(ls, reinterpret_cast<sockaddr*>(&a), &alen);
+    const std::uint16_t hport = ntohs(a.sin_port);
+    std::atomic<bool> stop{false};
+    std::atomic<int> adds{0}, deletes{0};
+    std::thread http([&] {
+        while (!stop) {
+            pollfd p{ls, POLLIN, 0};
+            if (poll(&p, 1, 50) <= 0) { continue; }
+            const int c = accept(ls, nullptr, nullptr);
+            std::string req;
+            char buf[4096];
+            for (int k = 0; k < 50; ++k) {
+                pollfd q{c, POLLIN, 0};
+                if (poll(&q, 1, 20) <= 0) { if (req.find("\r\n\r\n") != std::string::npos && (req.find("Content-Length: 0") != std::string::npos || req.find("</s:Envelope>") != std::string::npos)) { break; } continue; }
+                const auto n = recv(c, buf, sizeof buf, 0);
+                if (n <= 0) { break; }
+                req.append(buf, std::size_t(n));
+            }
+            std::string body;
+            if (req.rfind("GET /desc.xml", 0) == 0) {
+                body = "<root><device><serviceList><service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>"
+                       "<controlURL>/ctl/IPConn</controlURL></service></serviceList></device></root>";
+            } else if (req.find("#AddPortMapping") != std::string::npos) { ++adds, body = "<s:Envelope><s:Body><u:AddPortMappingResponse/></s:Body></s:Envelope>"; }
+            else if (req.find("#GetExternalIPAddress") != std::string::npos) { body = "<s:Envelope><s:Body><NewExternalIPAddress>192.0.2.44</NewExternalIPAddress></s:Body></s:Envelope>"; }
+            else if (req.find("#DeletePortMapping") != std::string::npos) { ++deletes, body = "<ok/>"; }
+            const std::string resp = (body.empty() ? std::string("HTTP/1.1 404 Not Found\r\n") : std::string("HTTP/1.1 200 OK\r\n")) + "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+            send(c, resp.data(), resp.size(), 0);
+            close(c);
+        }
+    });
+    PortMapper map;
+    PortMapperOptions o;
+    o.pcp = false, o.natPmp = false, o.upnpDescription = "http://127.0.0.1:" + std::to_string(hport) + "/desc.xml", o.timeoutMs = 1500;
+    map.Start(47831, o);
+    for (int i = 0; i < 300 && map.State() == PortMapper::Status::Trying; ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+    const NetAddress ext = map.External();
+    const std::string proto = map.Protocol();
+    map.Stop();
+    stop = true, http.join(), close(ls);
+    std::printf("port mapping (UPnP IGD): %s, external %s, AddPortMapping %d, removed on stop %d\n", proto.c_str(), ext.ToString().c_str(), adds.load(), deletes.load());
+    NetAddress expected;
+    NetAddress::Parse("192.0.2.44:47831", expected);
+    CHECK(proto == "upnp" && ext == expected && adds.load() == 1 && deletes.load() == 1);
+    { // a gateway that never answers: Stop while still trying returns at once, not after the timeouts
+        std::uint16_t port = 0;
+        const int s = udpServer(port);
+        PortMapper silent;
+        PortMapperOptions q;
+        q.gateway = "127.0.0.1", q.gatewayPort = port, q.upnp = false, q.timeoutMs = 2500;
+        silent.Start(47832, q);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const auto t0 = std::chrono::steady_clock::now();
+        silent.Stop();
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        close(s);
+        std::printf("port mapping: Stop during a silent gateway took %.0f ms\n", ms);
+        CHECK(ms < 300);
+    }
+#endif
+}
+
 /// Path MTU probing: on a simulated path that carries 1400-byte datagrams, both ends settle at 1400 (1280 and 1400
 /// get through, 1452 does not), with no packet loss counted against congestion; a 300 KB reliable message sent while
 /// the size changes arrives whole.
@@ -4279,6 +4422,7 @@ int main() {
     }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "chat") { TestChatRoom(); return g_failures == 0 ? 0 : 1; }
@@ -4301,6 +4445,7 @@ int main() {
     TestRendezvous();
     TestRendezvousLimits();
     TestMtuProbing();
+    TestPortMapping();
     TestLanDiscovery();
     TestClockSync();
     TestVoice();

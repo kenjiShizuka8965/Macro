@@ -19,6 +19,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include "macro/net/PortMapping.hpp"
 #include "macro/net/Datagram.hpp"
 #include "macro/net/Mesh.hpp"
 #include "macro/net/PeerTransport.hpp"
@@ -30,6 +31,7 @@ using namespace macro::net;
 int main(int argc, char** argv) {
     int port = 47800, statsSeconds = 60, wsPort = -1, maxPerRoom = 128;
     std::string keyFile;
+    bool mapPort = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
@@ -38,7 +40,8 @@ int main(int argc, char** argv) {
         else if (a == "--stats") { statsSeconds = std::atoi(next().c_str()); }
         else if (a == "--ws-port") { wsPort = std::atoi(next().c_str()); }
         else if (a == "--max-per-room") { maxPerRoom = std::max(1, std::atoi(next().c_str())); }
-        else { std::printf("usage: macro_relay [--port 47800] [--key FILE] [--stats SECONDS] [--ws-port PORT] [--max-per-room N]\n"); return 2; }
+        else if (a == "--map") { mapPort = true; }
+        else { std::printf("usage: macro_relay [--port 47800] [--key FILE] [--stats SECONDS] [--ws-port PORT] [--max-per-room N] [--map]\n"); return 2; }
     }
     PeerTransportOptions options;
     if (!keyFile.empty()) { // (a stable identity: clients pin it)
@@ -64,6 +67,9 @@ int main(int argc, char** argv) {
     server.limits.maxPerRoom = std::size_t(maxPerRoom);
     std::printf("macro_relay: listening on UDP %u as %s\n", transport.LocalPort(), transport.LocalIdentity().c_str());
     for (NetAddress a : NetAddress::Local()) { a.port = transport.LocalPort(); std::printf("  clients join with %s#%s\n", a.ToString().c_str(), transport.LocalIdentity().c_str()); }
+    PortMapper portMap; // --map: ask the router (PCP / NAT-PMP / UPnP) to forward the UDP port; removed on exit
+    bool portMapReported = !mapPort;
+    if (mapPort) { portMap.Start(transport.LocalPort()); }
     std::fflush(stdout);
     const auto start = std::chrono::steady_clock::now();
     auto lastStats = start;
@@ -73,6 +79,12 @@ int main(int argc, char** argv) {
         mesh.Update(now);
         server.Update();
         transport.Flush();
+        if (!portMapReported && portMap.State() != PortMapper::Status::Trying) {
+            portMapReported = true;
+            if (portMap.State() == PortMapper::Status::Mapped) { std::printf("macro_relay: the router forwards %s (%s): clients outside join with %s#%s\n", portMap.External().ToString().c_str(), portMap.Protocol().c_str(), portMap.External().ToString().c_str(), transport.LocalIdentity().c_str()); }
+            else { std::printf("macro_relay: no port mapping: %s\n", portMap.Error().c_str()); }
+            std::fflush(stdout);
+        }
         if (statsSeconds > 0 && std::chrono::steady_clock::now() - lastStats > std::chrono::seconds(statsSeconds)) {
             lastStats = std::chrono::steady_clock::now();
             const MeshStats& st = mesh.Stats();

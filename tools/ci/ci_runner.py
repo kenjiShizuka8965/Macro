@@ -694,9 +694,9 @@ def p2p_job(args, home, repo, logs):
     except (OSError, ValueError):
         pass
     for port in (P2P_PORT, P2P_PORT, P2P_PORT, 0): # (the old listener may take a moment to let go of the port; last resort: any)
-        listener = subprocess.Popen([str(app), "--listen", str(port), "--seconds", str(P2P_LISTEN), "--info", str(info), "--key", str(home / "p2p.key")],
+        listener = subprocess.Popen([str(app), "--listen", str(port), "--seconds", str(P2P_LISTEN), "--info", str(info), "--key", str(home / "p2p.key"), "--map"],
                                     cwd=repo, stdout=listener_log, stderr=subprocess.STDOUT, start_new_session=True)
-        for _ in range(30):
+        for _ in range(150): # (--map may spend a few seconds asking the router first)
             if (info.exists() and info.stat().st_size > 0) or listener.poll() is not None:
                 break
             time.sleep(0.1)
@@ -722,6 +722,7 @@ def p2p_job(args, home, repo, logs):
             failures.append("p2p relay: macro_relay did not start")
     v6, v4 = sum(":" in a for a in me["addresses"]), sum(":" not in a for a in me["addresses"])
     lines.append(f"p2p: {args.machine} listens as {me['identity']} ({v6} IPv6, {v4} IPv4 candidates)")
+    lines.append(f"p2p: router port mapping {me.get('mapProtocol') or 'none (no PCP / NAT-PMP / UPnP answer)'}") # (the protocol only: the address stays sealed)
     if args.no_push:
         return {"exit": 0, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": [], "metrics": lines + ["p2p: --no-push: nobody can find this machine"], "tail": []}
     wt = results_worktree(home, repo)

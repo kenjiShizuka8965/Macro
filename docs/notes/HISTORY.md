@@ -1104,3 +1104,20 @@
   sphere 94 -> 80 ms, MACRO_MODULE_TEST=raster-perf). CI (09ac7d9): Zen counters live (e.g. fox-anim-gfx L2d MPKI
   2.96), ops idle power xtx GPU 11.7 W / CPU package 40.3 W; xtx web job has no Chrome (browser tests skipped);
   p2p relay-only to m5-air intermittent.
+
+## 2026-12-23 02:45 (engine sprint items 1-2 done)
+- Splat perf in CI: tools/ci/make_splats.py (deterministic .ply, cached), USAGE splats-1m-gl/gfx + splats-250k-sh3-gl/gfx;
+  op_bench cpu.splat.sort (1M culled counting sort 22.7 ms here).
+- Relay sleeps on its sockets: Datagram::WaitHandle, INetTransport::WaitHandles, WaitReadable (poll / WSAPoll); idle
+  relay 3 CPU ticks in 6 s, relay rtt 1.2 ms.
+- Browser: macro_web.js runInBackground (Worker 20 ms ticker while hidden; voice_chat opts in); chat_web_test
+  --same-browser (A hidden tab) runs in CI too; Chromium detected (google-chrome-stable / chromium / chromium-browser).
+- Rendezvous limits (maxPerRoom 128, maxRooms 4096, 'R' refusals with reasons), room keys, id reuse; ChatRoom
+  roomKey + "refused" status; voice_chat key field; macro_relay --max-per-room. TestRendezvousLimits.
+- MTU probing (DPLPMTUD-like, kFramePad, per-message frag size, black-hole fallback, DF socket options);
+  TestMtuProbing; net_probe prints the mtu (loopback 1452).
+- Windows UDP source address: WSARecvMsg / WSASendMsg + IN6_PKTINFO (compiled only, not run on Windows).
+- Port mapping: PortMapper (PCP -> NAT-PMP -> UPnP IGD, renews at half lease, removes on stop, Stop never waits on
+  router timeouts). TestPortMapping (MACRO_MODULE_TEST=portmap) with fake PCP / NAT-PMP / IGD servers. ChatRoom
+  Host maps by default (mapPort; public address joins the invite when the port matches, else a system line),
+  macro_relay --map, net_probe --listen --map (CI p2p uses it; metric shows the protocol only, address stays sealed).
