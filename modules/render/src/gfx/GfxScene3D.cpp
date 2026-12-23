@@ -349,11 +349,14 @@ struct LocalShadowUse { int slot = -1; };
 /// Clustered lights in the lit pass: buffers base (lights), base + 1 (clusters); uniforms (grid x, y, slices per log
 /// depth, log near) and the view matrix's third row (view depth). base -1 = none.
 struct ClusterUse { int base = -1; std::array<float, 4> params{}, depthRow{}; };
+/// Aerial perspective in the lit pass: the sky table's texture input (-1 = none); uniforms (towards the sun xyz,
+/// distance scale), (sun direction on the ground plane x, z), (extinction per metre rgb).
+struct AtmosphereUse { int slot = -1; std::array<std::array<float, 4>, 3> uniforms{}; };
 constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6;
 
 Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
                  int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {},
-                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}) {
+                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -363,7 +366,9 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     if (rt.base >= 0 && rt.uniforms) { for (int i = 0; i < 5; ++i) { rtU[std::size_t(i)] = k.Uniform((*rt.uniforms)[std::size_t(i)]); } }
     const Expr uInvExposure = k.Uniform(tone.inverseExposure); // (after the ray tracing's, before the decals')
     const Expr uCluster = cluster.base >= 0 ? k.Uniform(cluster.params) : Expr(0.0f), uDepthRow = cluster.base >= 0 ? k.Uniform(cluster.depthRow) : Expr(0.0f);
-    std::vector<Expr> decalU; // (the order LitUniformValues + fog + rt + 1 / exposure + decals)
+    std::array<Expr, 3> atmosphereU{};
+    if (atmosphere.slot >= 0) { for (int i = 0; i < 3; ++i) { atmosphereU[std::size_t(i)] = k.Uniform(atmosphere.uniforms[std::size_t(i)]); } }
+    std::vector<Expr> decalU; // (the order LitUniformValues + fog + rt + 1 / exposure + clusters + atmosphere + decals)
     if (decals.uniforms) { for (std::size_t i = 0; i < decals.slot.size() * kDecalUniforms; ++i) { decalU.push_back(k.Uniform((*decals.uniforms)[i])); } }
     const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
     const Expr world = k.Varying(0), tangentIn = k.Varying(2), uv = k.Varying(3), vcolour = k.Varying(4), shadowClip = k.Varying(5);
@@ -651,6 +656,15 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     colour = colour + emissive;
     if (extended) { colour = colour * Mix(Expr(1.0f), Combine(x3.x(), x3.y(), x3.z(), Expr(1.0f)), transmission); } // volume tint (thick glass)
     if (fogBuffer >= 0) { colour = gfx::ApplyFroxels(k, fogBuffer, colour, world, uCamera, fogU); } // the fog between it and the camera
+    if (atmosphere.slot >= 0) { // aerial perspective: the air in front dims it and scatters the sky's colour in
+        const Expr toward = Combine(world.x(), world.y(), world.z(), 0.0f) - Combine(uCamera.x(), uCamera.y(), uCamera.z(), 0.0f);
+        const Expr dist = Sqrt(Max(Dot3(toward, toward), Expr(1e-8f)));
+        const Expr metres = dist * atmosphereU[0].w();
+        const Expr t = Combine(Exp(atmosphereU[2].x() * -1.0f * metres), Exp(atmosphereU[2].y() * -1.0f * metres), Exp(atmosphereU[2].z() * -1.0f * metres), 0.0f);
+        const Expr unit = toward / dist; // (below the horizon: the horizon's sky - what the air scatters in, not the ground's)
+        const Expr sky = SkyRadiance(k, atmosphere.slot, Combine(unit.x(), Max(unit.y(), Expr(0.0025f)), unit.z(), 0.0f), atmosphereU[1]); // (0.0025: the table's first row above the horizon)
+        colour = Combine(colour.x() * t.x() + sky.x() * (1.0f - t.x()), colour.y() * t.y() + sky.y() * (1.0f - t.y()), colour.z() * t.z() + sky.z() * (1.0f - t.z()), colour.w());
+    }
     const Expr mapped = Max(colour, Expr(0.0f)); // scene-referred: the tone map is a pass after everything is added
     // Transmission: what is behind shows through the transmitting share (blended pass; not refracted or tinted yet).
     const Expr alpha = extended ? base.w() * (1.0f - transmission * (1.0f - (f0.x() + (1.0f - f0.x()) * Pow(1.0f - nv, Expr(5.0f))))) : base.w();
@@ -1241,6 +1255,42 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         }
         L.local.push_back({0.25f, 1.0f / float(4 * localTile), 0.0f, 0.0f});
     }
+    // Atmosphere: the sky table (CPU, from the first directional light), the sun dimmed by the air, the ambient
+    // colours from the sky; used by the sky background below and the lit passes' aerial perspective.
+    Image skyLut{};
+    AtmosphereUse atmosphereUse;
+    std::array<std::array<float, 4>, 3> skyUniforms{};
+    std::array<float, 4> sunDisk{};
+    if (view.atmosphere.enabled && perspective) {
+        const auto sun = std::find_if(view.lights.begin(), view.lights.end(), [](const Light3D& l) { return l.type == Light3D::Type::Directional; });
+        const Light3D fallback = Light3D::Sun({0.3f, -1.0f, 0.2f}, Color::White(), 3.0f);
+        const Light3D& l = sun != view.lights.end() ? *sun : fallback;
+        const auto c = linear(l.color, l.intensity);
+        AtmosphereBake& bake = m_atmospheres[view.target.value];
+        BakeAtmosphere(view.atmosphere, l.direction, {c[0], c[1], c[2]}, view.atmosphere.altitude + view.cameraPosition.y, bake);
+        skyLut = f.Texture("3D sky " + std::to_string(view.target.value), gfx::ImageDesc{AtmosphereBake::kWidth, AtmosphereBake::kHeight, gfx::Format::RGBA16F}, bake.skyView, bake.version);
+        if (sun != view.lights.end()) {
+            const int at = uniformIndex[std::size_t(sun - view.lights.begin())];
+            if (at >= 0) { for (int k = 0; k < 3; ++k) { L.colour[std::size_t(at)][std::size_t(k)] *= bake.sunTransmittance[std::size_t(k)]; } }
+        }
+        if (view.atmosphere.ambient) {
+            L.sky = {bake.ambientSky[0], bake.ambientSky[1], bake.ambientSky[2], 0};
+            L.ground = {bake.ambientGround[0], bake.ambientGround[1], bake.ambientGround[2], 0};
+        }
+        const Vec3 towards = (l.direction * -1.0f).Normalized();
+        const float flat = std::sqrt(towards.x * towards.x + towards.z * towards.z);
+        const std::array<float, 4> horizontal = flat > 1e-5f ? std::array<float, 4>{towards.x / flat, towards.z / flat, 0, 0} : std::array<float, 4>{1, 0, 0, 0};
+        atmosphereUse.uniforms = {std::array<float, 4>{towards.x, towards.y, towards.z, std::max(view.atmosphere.aerialScale, 0.0f)}, horizontal,
+                                  std::array<float, 4>{bake.extinction[0], bake.extinction[1], bake.extinction[2], 0}};
+        // the sun's disk: its illuminance spread over the (enlarged) disk's solid angle, dimmed by the air
+        const float radius = 0.00465f * std::max(view.atmosphere.sunDiskScale, 0.1f), cosR = std::cos(radius);
+        const float perSolidAngle = 3.14159265f / (2.0f * 3.14159265f * (1.0f - cosR));
+        sunDisk = {c[0] * bake.sunTransmittance[0] * perSolidAngle, c[1] * bake.sunTransmittance[1] * perSolidAngle, c[2] * bake.sunTransmittance[2] * perSolidAngle, cosR};
+        const Mat4& vm = view.view;
+        const float tanX = 1.0f / view.projection.m[0][0], tanY = 1.0f / view.projection.m[1][1];
+        skyUniforms = {std::array<float, 4>{vm.m[0][0] * tanX, vm.m[1][0] * tanX, vm.m[2][0] * tanX, 0}, std::array<float, 4>{vm.m[0][1] * tanY, vm.m[1][1] * tanY, vm.m[2][1] * tanY, 0},
+                       std::array<float, 4>{-vm.m[0][2], -vm.m[1][2], -vm.m[2][2], 0}};
+    }
     std::vector<std::array<float, 4>> litUniforms = LitUniformValues(L);
     // Clustered lights: a 16 x 9 x 24 grid over the view (slices logarithmic in depth); each cluster lists the lights
     // whose spheres reach it (CPU: conservative screen boxes + depth ranges; at most 64 a cluster). Buffers: lights
@@ -1410,6 +1460,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     toneUse.aces = aces, toneUse.inverseExposure = {1.0f / exposure, 0, 0, 0};
     litUniforms.push_back(toneUse.inverseExposure);
     if (clusterBuffer.IsValid()) { litUniforms.push_back(clusterParams), litUniforms.push_back(clusterRange); } // (LitFragment: after 1 / exposure)
+    if (skyLut.IsValid()) { litUniforms.insert(litUniforms.end(), atmosphereUse.uniforms.begin(), atmosphereUse.uniforms.end()); } // (then the atmosphere's)
     // Decals: up to 16, up to 4 distinct textures (one more texture input each for the opaque passes).
     std::vector<std::array<float, 4>> decalUniforms;
     std::vector<int> decalTexture; // per decal: index into decalTextures, -1 none
@@ -1567,6 +1618,22 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     // 3. Lit passes: runs of draws with the same textures and pipeline state (draws are already in order: opaque
     //    front to back, then blended back to front).
     Image colour{};
+    bool depthCleared = false;
+    if (skyLut.IsValid()) { // the sky instead of the clear colour
+        const std::array<std::array<float, 4>, 3> basis = skyUniforms;
+        const std::array<float, 4> towards = atmosphereUse.uniforms[0], horizontal = atmosphereUse.uniforms[1], disk = sunDisk;
+        colour = f.Kernel("3D sky " + std::to_string(view.target.value), {skyLut}, target, [basis, towards, horizontal, disk](KernelContext& k) {
+            const Expr px = k.Pixel();
+            const Expr right = k.Uniform(basis[0]), up = k.Uniform(basis[1]), forward = k.Uniform(basis[2]);
+            const Expr sun = k.Uniform(towards), flat = k.Uniform(horizontal), sunColour = k.Uniform(disk);
+            const Expr sx = px.x() / px.z() * 2.0f - 1.0f, sy = 1.0f - px.y() / px.w() * 2.0f; // (pixel rows run down)
+            const Expr dir = Normalize3(forward + right * sx + up * sy);
+            const Expr sky = SkyRadiance(k, 0, dir, flat);
+            const Expr c = Dot3(dir, sun);
+            const Expr inDisk = Saturate((c - sunColour.w()) / ((1.0f - sunColour.w()) * 0.25f)); // (a soft rim)
+            return Combine(sky.x() + sunColour.x() * inDisk, sky.y() + sunColour.y() * inDisk, sky.z() + sunColour.z() * inDisk, 1.0f);
+        });
+    }
     std::size_t i = 0;
     // Toon outlines: each outlined draw gets a copy right after it (opaque, so before any blended draw).
     std::vector<Draw3D> withHulls;
@@ -1614,6 +1681,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         if (shadowMap.IsValid()) { textures.push_back(shadowMap); }
         LocalShadowUse passLocal;
         if (localAtlas.IsValid() && !key.hull) { passLocal.slot = int(textures.size()), textures.push_back(localAtlas); }
+        AtmosphereUse passAtmosphere = atmosphereUse;
+        if (skyLut.IsValid()) { passAtmosphere.slot = int(textures.size()), textures.push_back(skyLut); }
         AoUse passAo;
         if (aoImage.IsValid() && !key.blend && !key.hull) { passAo.slot = int(textures.size()), textures.push_back(aoImage); }
         DecalUse passDecals;
@@ -1647,7 +1716,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                                                                (f.HardwareRayQuery() ? "q" : "") : "");
         std::string decalKey = passDecals.slot.empty() ? std::string() : "D";
         for (int sl : passDecals.slot) { decalKey += char('a' + sl + 1); }
-        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "") + (passLocal.slot >= 0 ? "L" + std::to_string(passLocal.slot) : "") + (passCluster.base >= 0 ? "K" + std::to_string(passCluster.base) : "");
+        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "") + (passLocal.slot >= 0 ? "L" + std::to_string(passLocal.slot) : "") + (passCluster.base >= 0 ? "K" + std::to_string(passCluster.base) : "") + (passAtmosphere.slot >= 0 ? "S" + std::to_string(passAtmosphere.slot) : "");
         auto program = m_litPrograms.find(fullKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
@@ -1655,7 +1724,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
             k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(fullKey, std::move(g)).first;
@@ -1667,7 +1736,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         p.base = colour;
         p.clear = clearScene;
         p.depth = depthName;
-        p.clearDepth = !colour.IsValid();
+        p.clearDepth = !depthCleared;
+        depthCleared = true;
         p.depthWrite = !key.blend;
         p.cull = key.hull ? gfx::Cull::Back : key.doubleSided ? gfx::Cull::None : gfx::Cull::Front; // y is flipped: front faces wind clockwise
         p.topology = key.topology;

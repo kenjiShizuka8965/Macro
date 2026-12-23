@@ -1356,3 +1356,11 @@
     SetColorGrading; lab3d scene 2 keys X / Z. Test TestExposureAndGrading (16x brighter light: manual 6x brighter on
     screen, auto 1.3x; neutral grade 0.0005; saturation 0 grey; inverting table exact). Windows build: subsystem_stress
     no longer uses std::aligned_alloc (missing on Windows) - its own aligned malloc.
+- 2026-12-23 23:40 Atmosphere (gfx renderer, View3D::atmosphere; lab3d scene 2 key C). Earth-like Rayleigh + Mie +
+    ozone (Hillaire 2020 constants), single scattering + a ground bounce, baked on the CPU (Atmosphere.cpp): a static
+    128x32 transmittance table, then a 64x32 sky-view table (azimuth from the sun x elevation, squared towards the
+    horizon) rebaked only when the sun's height / settings change. Sky pass replaces the clear colour (plus a sun disk);
+    the lit passes add aerial perspective (extinction at ground x distance x aerialScale, in-scatter = the horizon sky);
+    the first directional light is dimmed by the air (yellow noon, red dusk); ambient sky / ground colours from the
+    sky's hemispheres. Test TestAtmosphere (blue zenith, brighter horizon, red dusk horizon r/b 9.5, haze towards the
+    horizon colour). Known: no multiple scattering, so dusk skies are darker than real ones.

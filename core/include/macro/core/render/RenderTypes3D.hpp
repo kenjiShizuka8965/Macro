@@ -232,6 +232,18 @@ struct View3D {
         float lift[3] = {0, 0, 0}, gamma[3] = {1, 1, 1}, gain[3] = {1, 1, 1};
         TextureId lut{};
     } grading;
+    /// Physically based sky and aerial perspective (gfx renderer; off by default; perspective views): Earth-like
+    /// Rayleigh + Mie scattering and ozone, single scattering plus a ground bounce, lit by the
+    /// first directional light (its colour x intensity is the sun's illuminance). Replaces the clear colour with the
+    /// sky (and a sun disk `sunDiskScale` times the size of the real one), adds aerial perspective to surfaces (haze
+    /// towards the horizon colour; distances scaled by `aerialScale`, as game worlds are small) and, with `ambient`,
+    /// sets the ambient sky / ground colours from the sky. `altitude`: metres above sea level of the world's y = 0.
+    /// The sun light itself is dimmed by the air between it and the viewer (yellow at noon, red at sunset). The sky
+    /// table is baked on the CPU, only when the sun's height or these settings change.
+    struct Atmosphere {
+        bool enabled = false, ambient = true;
+        float aerialScale = 1.0f, sunDiskScale = 2.0f, altitude = 0.0f, rayleigh = 1.0f, mie = 1.0f;
+    } atmosphere;
     /// Screen-space ambient occlusion (gfx renderer; off by default): creases and contact areas lose ambient (sky)
     /// light. From the scene depth (a pre-pass when this is on) at half resolution, 8 samples within `radius` metres,
     /// a depth-aware blur; noise rotates per frame so TAA averages it. Only the ambient term darkens.

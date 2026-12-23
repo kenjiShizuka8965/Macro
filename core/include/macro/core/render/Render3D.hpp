@@ -108,6 +108,7 @@ public:
     /// Auto exposure and colour grading for the following frames (gfx renderer; View3D::autoExposure / grading).
     virtual void SetAutoExposure(const View3D::AutoExposure& autoExposure) { (void)autoExposure; }
     virtual void SetColorGrading(const View3D::ColorGrading& grading) { (void)grading; }
+    virtual void SetAtmosphere(const View3D::Atmosphere& atmosphere) { (void)atmosphere; }
     /// This view's linear depth (metres along the view axis) into `target` too, a render target of the view's size
     /// (View3D::depthTarget: RGBA16F, or RGBA32F with `full`); renderers without it ignore it.
     virtual void SetDepthOutput(TextureId target, bool full = false) { (void)target, (void)full; }

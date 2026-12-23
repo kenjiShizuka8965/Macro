@@ -1094,3 +1094,13 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] Static / arena memory: frame arenas for per-frame vectors in GfxScene3D::Record (records, draws, uniforms
       re-allocated every frame), Json parse into an arena, job system Run+Wait latency (~1.5 us: spin before sleep).
 - [ ] SoA audit of hot loops (particles CPU paths, anim poses, physics bodies) - most GPU data is SoA already.
+
+## Night sky / celestial simulation (user idea, 23 Dec; after the plan-7 renderer items)
+- Sun and moon positions from date, time, latitude, longitude (low-precision ephemeris formulas, ~0.01 deg) driving
+  the atmosphere's sun; moon as a lit sphere with phases and earthshine, its own (dim, bluish) light at night.
+- Stars from a public-domain catalogue (Yale Bright Star Catalogue, ~9k stars to mag 6.5): positions by sidereal time,
+  colour from B-V temperature, brightness from magnitude, twinkle near the horizon, atmosphere extinction; Milky Way
+  band; planets from orbital elements.
+- Eclipses fall out of the geometry: sun disk occlusion by the moon (solar), earth's shadow on the moon (lunar, the red
+  tint from the atmosphere's transmittance); sky dimming during totality.
+- Multiple scattering in the sky table (Hillaire's 32x32 LUT) first - night and twilight need it.

@@ -2551,6 +2551,64 @@ static void TestLocalShadows(gfx::Backend backend = gfx::Backend::Software) {
     }
 }
 
+/// The atmosphere: a blue sky overhead with a brighter horizon under a high sun; a red-orange horizon towards a low
+/// sun; far ground hazed towards the sky colour (aerial perspective); the sun light yellowed / reddened by the air.
+static void TestAtmosphere(gfx::Backend backend = gfx::Backend::Software) {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakePlane({4000, 4000}));
+    constexpr int W = 96, H = 64;
+    auto render = [&](std::uint32_t target, Vec3 sunDir, float aerial) {
+        View3D v;
+        v.width = W, v.height = H, v.target = TextureId{target};
+        v.cameraPosition = {0, 2, 0};
+        const Vec3 look{-sunDir.x, 0.0f, -sunDir.z};
+        v.view = Mat4::LookAt(v.cameraPosition, v.cameraPosition + look.Normalized() + Vec3{0, 0.25f, 0}), v.projection = Mat4::Perspective(1.4f, float(W) / H, 0.1f, 5000.0f);
+        v.antiAlias = View3D::AntiAlias::None;
+        v.toneMap = View3D::ToneMap::None, v.exposure = 0.25f;
+        v.lights.push_back(Light3D::Sun(sunDir, Color::White(), 4.0f));
+        v.atmosphere.enabled = true, v.atmosphere.aerialScale = aerial;
+        Draw3D plane;
+        plane.mesh = MeshId{1}, plane.world = Mat4::Identity(), plane.material.baseColor = Color{0.5f, 0.5f, 0.5f, 1};
+        v.draws = {plane};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        std::vector<float> px;
+        if (const gfx::ImageData* c = r.Read(id)) { px = c->rgba; }
+        if (const char* dump = std::getenv("MACRO_DUMP_ATMOSPHERE"); dump && !px.empty()) {
+            const std::string name = std::string(dump) + "/sky" + std::to_string(target) + (backend == gfx::Backend::Software ? "s" : "v") + ".ppm";
+            if (std::FILE* o = std::fopen(name.c_str(), "wb")) {
+                std::fprintf(o, "P6 %d %d 255\n", W, H);
+                for (std::size_t i = 0; i + 3 < px.size(); i += 4) { for (int c = 0; c < 3; ++c) { std::fputc(int(std::clamp(std::pow(px[i + c], 1.0f / 2.2f), 0.0f, 1.0f) * 255.0f), o); } }
+                std::fclose(o);
+            }
+        }
+        return px;
+    };
+    auto at = [&](const std::vector<float>& px, int x, int y, int c) { return px.empty() ? 0.0f : px[(std::size_t(y) * W + std::size_t(x)) * 4 + std::size_t(c)]; };
+    // (the camera looks away from the sun's travel, i.e. towards the sun's side of the sky)
+    const std::vector<float> noon = render(80, Vec3{0.2f, -1.0f, 0.1f}.Normalized(), 1.0f), dusk = render(81, Vec3{0.0f, -0.04f, 1.0f}.Normalized(), 1.0f);
+    const std::vector<float> hazy = render(82, Vec3{0.2f, -1.0f, 0.1f}.Normalized(), 200.0f);
+    const float zenithB = at(noon, W / 2, 1, 2), zenithR = at(noon, W / 2, 1, 0);
+    const int horizonRow = H * 6 / 10, farGround = H * 2 / 3; // (just above / below the horizon: the camera pitches up a little)
+    const float horizonLum = at(noon, W / 2, horizonRow, 0) + at(noon, W / 2, horizonRow, 1) + at(noon, W / 2, horizonRow, 2);
+    const float duskR = at(dusk, W / 2, horizonRow, 0), duskB = at(dusk, W / 2, horizonRow, 2);
+    auto towardsSky = [&](const std::vector<float>& px) { // distance of the far ground's colour from the horizon sky's
+        float d = 0;
+        for (int c = 0; c < 3; ++c) { d += std::fabs(at(px, W / 2, farGround, c) - at(noon, W / 2, horizonRow, c)); }
+        return d;
+    };
+    const float groundNear = towardsSky(noon), groundHazy = towardsSky(hazy);
+    std::printf("atmosphere (%s): noon zenith b/r %.2f (b %.3f), horizon luminance %.3f vs zenith %.3f; dusk horizon r/b %.2f; far ground from the horizon sky %.3f -> hazy %.3f\n",
+                backend == gfx::Backend::Software ? "software" : "vulkan", zenithB / std::max(zenithR, 1e-4f), zenithB, horizonLum,
+                at(noon, W / 2, 1, 0) + at(noon, W / 2, 1, 1) + zenithB, duskR / std::max(duskB, 1e-4f), groundNear, groundHazy);
+    CHECK(zenithB > zenithR * 1.5f && horizonLum > at(noon, W / 2, 1, 0) + at(noon, W / 2, 1, 1) + zenithB && duskR > duskB * 2.0f && groundHazy < groundNear * 0.7f);
+}
+
 /// Auto exposure brings a dim and a bright version of one scene to about the same brightness (manual exposure leaves
 /// them 16x apart through ACES); grading: neutral controls change nothing, saturation 0 greys, a supplied inverting
 /// table inverts.
@@ -4938,6 +4996,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "localshadows") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -5026,6 +5085,8 @@ int main() {
     TestClusteredLights(gfx::Backend::Vulkan);
     TestExposureAndGrading();
     TestExposureAndGrading(gfx::Backend::Vulkan);
+    TestAtmosphere();
+    TestAtmosphere(gfx::Backend::Vulkan);
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

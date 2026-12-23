@@ -32,6 +32,7 @@ public:
     void SetToneMap(View3D::ToneMap toneMap, float exposure) override { m_view.toneMap = toneMap, m_view.exposure = exposure; }
     void SetAutoExposure(const View3D::AutoExposure& autoExposure) override { m_view.autoExposure = autoExposure; }
     void SetColorGrading(const View3D::ColorGrading& grading) override { m_view.grading = grading; }
+    void SetAtmosphere(const View3D::Atmosphere& atmosphere) override { m_view.atmosphere = atmosphere; }
     void SetDepthOutput(TextureId target, bool full = false) override { m_view.depthTarget = target, m_view.depthFull = full; }
     void SetFog(const FogSettings& fog) override;
     void SetRayTracing(const RayTracingSettings& rt) override { m_view.rayTracing = rt; }
