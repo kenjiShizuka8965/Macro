@@ -1127,3 +1127,10 @@
   texture like the colour. TestDepthExport (MACRO_MODULE_TEST=depth) software + Vulkan: centre 4.5000 m, corner
   65504, colour unchanged, instanced too. Not covered yet: masked cut-outs (solid), soft bodies / particles; cost
   not yet timed in CI (op_bench follow-up).
+- 03:40 sprint item 4 (report B part): core anim/Locomotion.{hpp,cpp}: exact critical springs (Holden), CharacterSpring
+  Update / Predict (1 s ahead matches 60 steps to 2e-7 m), FootstepPlanner (whisker RaycastBatch per footfall, treads
+  from height runs + bisected edges, foot kept clear of nose and riser, flat / slope / stairs up / down / gap, landing
+  look-back for edges outside the whiskers, StrideScale), Inertializer (offset decay). IAnimationProbe: RaycastBatch,
+  SphereCast (5-ray default), ProbeHit::feature. FootPlacement::plan: hips lower for a planned step down (0.2 -> 0.051
+  12 cm before the edge) and swing feet lift for planned footholds. TestLocomotion (core tests): all treads clear, 6/6
+  ramp = slope, gap marked, 4.5 us / 122 rays per 6-footfall plan.

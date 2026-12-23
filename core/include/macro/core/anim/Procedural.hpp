@@ -19,6 +19,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -29,14 +30,23 @@ namespace macro::anim {
 struct ProbeHit {
     Vec3 point, normal;
     float distance = 0;
+    std::uint32_t feature = 0; ///< optional: the game's id of what was hit (collider / surface), 0 = unknown
 };
+struct ProbeRay { Vec3 origin, direction; float maxDistance = 0; };
 
 /// The world as procedural animation sees it (implemented by the game over its physics / level).
 class IAnimationProbe {
 public:
     virtual ~IAnimationProbe() = default;
-    /// Nearest hit along origin + t * direction (direction normalised), 0 <= t <= maxDistance.
+    /// Nearest hit along origin + t * direction (direction normalised), 0 <= t <= maxDistance; nullopt = nothing
+    /// within maxDistance (a gap, not "the floor").
     virtual std::optional<ProbeHit> Raycast(Vec3 origin, Vec3 direction, float maxDistance) const = 0;
+    /// Many rays in one call (footstep whiskers): override to batch them in the physics engine. out.size() = rays.size().
+    virtual void RaycastBatch(std::span<const ProbeRay> rays, std::span<std::optional<ProbeHit>> out) const {
+        for (std::size_t i = 0; i < rays.size() && i < out.size(); ++i) { out[i] = Raycast(rays[i].origin, rays[i].direction, rays[i].maxDistance); }
+    }
+    /// A swept sphere (a foot's width on a stair edge). The default approximates it with five parallel rays.
+    virtual std::optional<ProbeHit> SphereCast(Vec3 origin, Vec3 direction, float radius, float maxDistance) const;
 };
 
 /// Humanoid bones by role, found from common naming schemes (Mixamo, VRM / Unity humanoid, Unreal, Blender rigify,
@@ -89,6 +99,8 @@ private:
     Mat4 m_world, m_inverse;
 };
 
+class FootstepPlanner; // Locomotion.hpp
+
 // ---- behaviours ----------------------------------------------------------------------------------------------------
 
 class FootPlacement {
@@ -107,6 +119,10 @@ public:
     void Update(PoseEditor& pose, const HumanoidRig& rig, const IAnimationProbe& probe, Vec3 up, float dt);
     float PelvisOffset() const { return m_pelvis; }
     float lockWeight = 1.0f; ///< 0 = off (jumping, swimming, ragdoll)
+    /// Predictive feet (Locomotion.hpp): a swinging foot lifts for its planned foothold, and the hips start down
+    /// for a planned step down `planLead` seconds before it lands. Re-plan each frame (or each footfall); null = off.
+    const FootstepPlanner* plan = nullptr;
+    float planLead = 0.3f;
 
 private:
     float m_pelvis = 0, m_pelvisVelocity = 0;

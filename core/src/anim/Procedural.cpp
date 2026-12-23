@@ -1,4 +1,5 @@
 #include "macro/core/anim/Procedural.hpp"
+#include "macro/core/anim/Locomotion.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -179,6 +180,17 @@ void PoseEditor::Aim(int bone, int child, Vec3 direction, float weight) {
 
 // ---- FootPlacement ---------------------------------------------------------------------------------------------
 
+std::optional<ProbeHit> IAnimationProbe::SphereCast(Vec3 origin, Vec3 direction, float radius, float maxDistance) const {
+    const Vec3 side = std::fabs(direction.y) < 0.9f ? Cross(direction, {0, 1, 0}).Normalized() : Cross(direction, {1, 0, 0}).Normalized();
+    const Vec3 other = Cross(direction, side);
+    const Vec3 offsets[5] = {{0, 0, 0}, side * radius, side * -radius, other * radius, other * -radius};
+    std::optional<ProbeHit> best;
+    for (const Vec3& o : offsets) {
+        if (auto h = Raycast(origin + o, direction, maxDistance); h && (!best || h->distance < best->distance)) { best = h; }
+    }
+    return best;
+}
+
 void FootPlacement::Update(PoseEditor& pose, const HumanoidRig& rig, const IAnimationProbe& probe, Vec3 up, float dt) {
     const float maxStep = settings.maxStep * scale;
     if (!rig.HasLegs() || rig.hips < 0 || lockWeight <= 0) { return; }
@@ -209,8 +221,19 @@ void FootPlacement::Update(PoseEditor& pose, const HumanoidRig& rig, const IAnim
         m_lastFoot[i] = foot;
     }
     m_hasLastFoot = true;
-    // Hips follow the lower foot (a leg can bend to reach up a step, not stretch down one).
-    Spring(m_pelvis, m_pelvisVelocity, std::min(ground[0], ground[1]) * lockWeight, 1.0f / settings.pelvisSpeed, dt);
+    // Hips follow the lower foot (a leg can bend to reach up a step, not stretch down one) - with a plan, also a
+    // foothold about to be stepped down onto, so the body is already lowering when the foot lands.
+    float support = std::min(ground[0], ground[1]);
+    if (plan) {
+        for (const Foothold& f : plan->Footholds()) {
+            if (!f.valid || f.time > planLead) { continue; }
+            const float h = std::clamp(Dot(f.point, up) - rootH, -maxStep, maxStep);
+            support = std::min(support, h);
+            const std::size_t i = std::size_t(f.side & 1);
+            if (lift[i] > 0.03f * scale) { footTarget[i] = std::max(footTarget[i], h); } // (swinging towards it: clear a step up early)
+        }
+    }
+    Spring(m_pelvis, m_pelvisVelocity, support * lockWeight, 1.0f / settings.pelvisSpeed, dt);
     pose.TranslateWorld(rig.hips, up * m_pelvis);
     for (int s = 0; s < 2; ++s) {
         const std::size_t i = std::size_t(s);

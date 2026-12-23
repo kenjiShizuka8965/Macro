@@ -27,6 +27,7 @@
 #include "macro/core/StateMachine.hpp"
 #include "macro/core/anim/BodyIk.hpp"
 #include "macro/core/anim/Procedural.hpp"
+#include "macro/core/anim/Locomotion.hpp"
 #include "macro/core/anim/Retarget.hpp"
 #include "macro/core/audio/Dsp.hpp"
 #include "macro/core/render/Splats.hpp"
@@ -1100,6 +1101,120 @@ void TestRetarget() {
     CHECK(rawDrift[0] > drift[0] * 2);
 }
 
+/// Predictive locomotion (Locomotion.hpp): the exact character spring, footstep planning on stairs / slopes / gaps,
+/// inertialization, and FootPlacement lowering the hips for a planned step down.
+void TestLocomotion() {
+    using namespace anim;
+    {   // the spring predicts exactly what stepping it frame by frame gives, and reaches the desired velocity
+        CharacterSpring a;
+        a.velocity = {0, 0, 0};
+        const Vec3 want{1.4f, 0, -0.5f};
+        std::array<TrajectorySample, 10> path{};
+        a.Predict(want, 1.0f, 0.1f, path);
+        CharacterSpring b = a;
+        for (int i = 0; i < 60; ++i) { b.Update(want, 1.0f, 1.0f / 60); }
+        const float err = (b.position - path[9].position).Length(), verr = (b.velocity - path[9].velocity).Length();
+        std::printf("locomotion: spring 1 s ahead: position error %.2e m, velocity error %.2e, speed %.3f of %.3f, yaw %.3f\n", err, verr, path[9].velocity.Length(), want.Length(), path[9].yaw);
+        CHECK(err < 1e-4f && verr < 1e-4f && std::fabs(path[9].velocity.Length() - want.Length()) < 0.05f && std::fabs(b.yaw - path[9].yaw) < 1e-4f && std::fabs(path[9].yaw - 1.0f) < 0.02f);
+    }
+    // Analytic worlds: stairs (riser 0.18, tread 0.30) from x = 0 up 6 steps, a ramp, a gap.
+    struct World final : IAnimationProbe {
+        int kind = 0; // 0 stairs, 1 ramp, 2 gap
+        mutable int calls = 0;
+        float H(float x, bool& hit) const {
+            hit = true;
+            if (kind == 0) { return x < 0 ? 0.0f : std::min(std::floor(x / 0.30f) + 1.0f, 6.0f) * 0.18f; }
+            if (kind == 1) { return x < 0 ? 0.0f : 0.15f * x; }
+            hit = x < 0.5f || x > 1.5f;
+            return 0.0f;
+        }
+        std::optional<ProbeHit> Raycast(Vec3 o, Vec3 d, float max) const override {
+            ++calls;
+            if (d.y > -0.5f) { return std::nullopt; }
+            bool hit = false;
+            const float h = H(o.x, hit), t = o.y - h;
+            if (!hit || t < 0 || t > max) { return std::nullopt; }
+            const Vec3 n = kind == 1 && o.x >= 0 ? Vec3{-0.15f, 1, 0}.Normalized() : Vec3{0, 1, 0};
+            return ProbeHit{{o.x, h, o.z}, n, t};
+        }
+    } world;
+    auto plan = [&](int kind, float x, float vx, float ground, FootstepPlanner& p) {
+        world.kind = kind;
+        CharacterSpring c;
+        c.position = {x, 0, 0}, c.velocity = {vx, 0, 0};
+        std::array<TrajectorySample, 32> path{};
+        c.Predict({vx, 0, 0}, vx > 0 ? -1.5708f : 1.5708f, 0.1f, path);
+        p.settings.footfalls = 6;
+        p.Plan(path, {0, 1, 0}, world, 0, 0.1f, ground);
+    };
+    {   // up the stairs: every foothold on a tread, clear of nose and riser, one riser up each
+        FootstepPlanner p;
+        plan(0, -0.5f, 1.2f, 0.0f, p);
+        int up = 0, clear = 0, stairs = 0, rises = 0;
+        float last = 0;
+        for (const Foothold& f : p.Footholds()) {
+            const bool rose = f.point.y > last + 0.05f;
+            last = f.point.y;
+            if (f.point.x < 0) { continue; }
+            rises += rose, up += rose && f.kind == Terrain::StairUp, up -= !rose && f.kind == Terrain::StairUp;
+            const float local = std::fmod(f.point.x, 0.30f);
+            if (f.point.x < 1.5f) { ++stairs, clear += local > 0.12f && local < 0.18f; } // (0.09 half contact + 0.04 margin)
+            std::printf("  up:   x %.3f (on tread at %.3f) h %.2f %s riser %.2f\n", f.point.x, local, f.point.y, TerrainName(f.kind), f.riser);
+        }
+        std::printf("locomotion: stairs up: %d of %d rising footholds 'stairs up', %d of %d on a flight clear of nose and riser; stride scale %.2f, %u rays\n", up, rises, clear, stairs, p.StrideScale(), p.Rays());
+        CHECK(rises >= 4 && up == rises && clear == stairs && stairs >= 3);
+    }
+    {   // down the same stairs
+        FootstepPlanner p;
+        plan(0, 2.6f, -1.2f, 6 * 0.18f, p);
+        int down = 0, stairs = 0;
+        for (const Foothold& f : p.Footholds()) { if (f.point.x < 1.5f && f.point.x > 0) { ++stairs, down += f.kind == Terrain::StairDown; } }
+        std::printf("locomotion: stairs down: %d of %d footholds 'stairs down'\n", down, stairs);
+        CHECK(stairs >= 3 && down == stairs);
+    }
+    {   // a ramp is a slope, not stairs
+        FootstepPlanner p;
+        plan(1, 0.2f, 1.2f, 0.03f, p);
+        int slope = 0, stair = 0;
+        for (const Foothold& f : p.Footholds()) { slope += f.kind == Terrain::Slope, stair += f.kind == Terrain::StairUp; }
+        std::printf("locomotion: ramp: %d slope, %d stairs\n", slope, stair);
+        CHECK(slope == 6 && stair == 0);
+    }
+    {   // a gap: no foothold inside it, the footfalls there are marked
+        FootstepPlanner p;
+        plan(2, -0.5f, 1.2f, 0.0f, p);
+        int gaps = 0, inside = 0;
+        for (const Foothold& f : p.Footholds()) { gaps += f.kind == Terrain::Gap, inside += f.valid && f.point.x > 0.5f && f.point.x < 1.5f; }
+        std::printf("locomotion: gap 0.5..1.5 m: %d footfalls marked gap, %d footholds inside it\n", gaps, inside);
+        CHECK(gaps >= 1 && inside == 0);
+    }
+    {   // cost
+        FootstepPlanner p;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 1000; ++i) { plan(0, -0.5f + 0.001f * float(i), 1.2f, 0.0f, p); }
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 1000.0;
+        std::printf("locomotion: plan of 6 footfalls on stairs: %.1f us, %u rays\n", us, p.Rays());
+        CHECK(us < 200.0);
+    }
+    {   // inertialization: the offset decays smoothly to nothing
+        Inertializer in;
+        in.halflife = 0.1f;
+        const Vec3 fromT[1] = {{1, 0, 0}}, toT[1] = {{0, 0, 0}};
+        const Quat fromR[1] = {Quat::AxisAngle({0, 1, 0}, 1.5708f)}, toR[1] = {Quat{}};
+        in.Transition(fromT, fromR, toT, toR);
+        float last = 2, worstRise = 0, at01 = 0;
+        for (int f = 0; f < 60; ++f) {
+            Vec3 t[1] = {{0, 0, 0}};
+            Quat r[1] = {Quat{}};
+            in.Apply(t, r, 1.0f / 60);
+            worstRise = std::max(worstRise, t[0].x - last), last = t[0].x;
+            if (f == 5) { at01 = t[0].x; }
+        }
+        std::printf("locomotion: inertialize: offset 1 -> %.3f after 0.1 s -> %.5f after 1 s, never rises (%.1e)\n", at01, last, worstRise);
+        CHECK(at01 > 0.3f && at01 < 0.8f && last < 1e-3f && worstRise <= 0.0f);
+    }
+}
+
 /// Procedural animation and the animation graph on the test humanoid.
 void TestAnimation() {
     using namespace anim;
@@ -1159,6 +1274,29 @@ void TestAnimation() {
         }
         std::printf("anim: right ankle just before the step: %.3f with look-ahead, %.3f without (rest 0.10)\n", early, earlyOff);
         CHECK(early > 0.2f && earlyOff < 0.11f);
+    }
+    {   // planned step down: walking -x off the 0.2 m step, the hips start down before the feet leave it
+        float withPlan = 0, without = 0;
+        for (int pass = 0; pass < 2; ++pass) {
+            gltf::Model m = model;
+            FootPlacement f;
+            FootstepPlanner planner;
+            if (pass == 0) { f.plan = &planner; }
+            for (int frame = 0; frame < 30; ++frame) {
+                const float x = 0.6f - frame / 60.0f;
+                CharacterSpring c;
+                c.position = {x, 0, 0}, c.velocity = {-1, 0, 0};
+                std::array<TrajectorySample, 10> path{};
+                c.Predict({-1, 0, 0}, 1.5708f, 0.1f, path);
+                planner.Plan(path, {0, 1, 0}, level, 0, 0.25f, 0.2f); // (the next foot lands in 0.25 s, 25 cm ahead)
+                ApplyToModel(skeleton.rest, m);
+                PoseEditor pose(m, Mat4::Translation({x, 0, 0}));
+                f.Update(pose, rig, level, {0, 1, 0}, 1.0f / 60);
+                if (frame == 29) { (pass == 0 ? withPlan : without) = f.PelvisOffset(); } // root at x = 0.12: both feet still up
+            }
+        }
+        std::printf("anim: hips 12 cm before a 0.2 m step down: %.3f with the plan, %.3f without (both feet on the step: 0.2)\n", withPlan, without);
+        CHECK(without > 0.17f && withPlan < without - 0.05f);
     }
     {   // hand on the wall while walking along it
         gltf::Model m = model;
@@ -2152,6 +2290,7 @@ int main() {
     TestMorphTargets();
     TestFramePacer();
     TestAnimation();
+    TestLocomotion();
     TestBodyIk();
     TestRetarget();
     TestDynamicChoices();
