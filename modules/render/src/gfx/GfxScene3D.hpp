@@ -85,6 +85,16 @@ private:
     };
     std::unordered_map<std::uint32_t, ShadowCache> m_shadowCache; ///< per view target: what its stored shadow map shows
     struct TaaState { Mat4 previousViewProjection{}; std::uint32_t frames = 0, width = 0, height = 0; };
+    /// Last frame's motion inputs per view target: draw world matrices (by mesh + its occurrence in the draw order),
+    /// view-projection, instance matrices, joints, VAT instance frames.
+    struct MotionState {
+        std::unordered_map<std::uint64_t, Mat4> worlds;
+        Mat4 viewProjection{};
+        std::vector<Mat4> instances, joints;
+        std::vector<float> instanceFrames;
+        std::uint32_t frames = 0;
+    };
+    std::unordered_map<std::uint32_t, MotionState> m_motion;
     std::unordered_map<std::uint32_t, TaaState> m_taa; ///< per view target: temporal anti-aliasing history
     std::uint32_t m_passes = 0;
 };

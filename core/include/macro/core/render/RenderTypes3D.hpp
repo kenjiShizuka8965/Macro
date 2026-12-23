@@ -206,8 +206,11 @@ struct View3D {
     float exposure = 1.0f;
     /// Scene depth as an output (gfx renderer): linear eye-space depth in metres (distance along the view axis) of the
     /// opaque draws, into this render target too - for SSAO, DOF, soft particles, fog, AI vision or depth-map export.
-    /// RGBA16F (depth in r, g, b; half precision: fine to ~100 m) or RGBA32F with depthFull. No geometry: 65504.
-    /// Costs one more depth-only raster of the opaque draws (masked cut-outs count as solid).
+    /// RGBA16F (half precision: fine to ~100 m) or RGBA32F with depthFull: r = depth (no geometry: 65504), g, b =
+    /// screen motion to last frame's position in uv units (x right, y down; objects, skinning, VAT and the camera -
+    /// a draw's last-frame matrix is the one drawn with the same mesh at the same place in the order), a = the depth
+    /// it had last frame (TAA's disocclusion test).
+    /// Costs one more raster of the opaque draws after the lit passes (masked cut-outs count as solid). TAA uses it.
     TextureId depthTarget{};
     bool depthFull = false;
     FogSettings fog;              ///< volumetric height fog (gfx renderer; off by default)

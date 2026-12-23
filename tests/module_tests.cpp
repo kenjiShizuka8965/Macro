@@ -2404,6 +2404,45 @@ static void TestTaa(gfx::Backend backend = gfx::Backend::Software) {
     std::printf("taa (%s): soft edge pixels %d -> %d, flat pixels changed %d, after a pan mean error %.4f (of the lit level)\n",
                 backend == gfx::Backend::Software ? "software" : "vulkan", softPlain, softTaa, flatDiff, meanErr);
     CHECK(softTaa > softPlain + 10 && flatDiff < 10 && meanErr < 0.02);
+    // Object motion: the box moves 0.3 m right between two frames (camera still); the motion buffer's centre pixel
+    // points 0.3 m left in uv (0.3 * P00 / 3.5 m / 2 at the front face), and TAA on the moved frame shows no ghost.
+    auto moving = [&](float boxX, View3D::AntiAlias aa, TextureId target, float* motion) {
+        View3D v;
+        v.width = 64, v.height = 48, v.target = target, v.depthTarget = TextureId{target.value + 100};
+        v.cameraPosition = {0, 0.3f, 4};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}), v.projection = Mat4::Perspective(0.9f, 64.0f / 48.0f, 0.1f, 100.0f);
+        v.lights.push_back(Light3D::Sun({0.3f, -1.0f, -0.4f}, Color::White(), 3.0f, false));
+        v.clear[0] = v.clear[1] = v.clear[2] = 0.0f;
+        v.antiAlias = aa;
+        Draw3D d;
+        d.mesh = MeshId{1}, d.world = Mat4::Trs({boxX, 0, 0}, Quat::AxisAngle({0, 1, 0}, 0.5f), {1, 1, 1});
+        v.draws = {d};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img), mid = f.Readback(scene.Depth());
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        std::vector<float> lum(64 * 48);
+        if (const gfx::ImageData* c = r.Read(id)) {
+            for (std::size_t i = 0; i < lum.size() && i * 4 + 2 < c->rgba.size(); ++i) { lum[i] = c->rgba[i * 4] + c->rgba[i * 4 + 1] + c->rgba[i * 4 + 2]; }
+        }
+        if (const gfx::ImageData* m = r.Read(mid); m && motion) { const std::size_t at = (std::size_t(24) * 64 + 34) * 4; motion[0] = m->rgba[at], motion[1] = m->rgba[at + 1], motion[2] = m->rgba[at + 2]; }
+        return lum;
+    };
+    float mv[3] = {0, 0, 0};
+    moving(0.0f, View3D::AntiAlias::None, TextureId{30}, nullptr);
+    moving(0.3f, View3D::AntiAlias::None, TextureId{30}, mv);
+    const float want = -0.3f * (1.0f / (std::tan(0.45f) * 64.0f / 48.0f)) / 3.5f * 0.5f;
+    for (int i = 0; i < 8; ++i) { moving(0.0f, View3D::AntiAlias::Taa, TextureId{31}, nullptr); }
+    const std::vector<float> ghost = moving(0.3f, View3D::AntiAlias::Taa, TextureId{31}, nullptr), still = moving(0.3f, View3D::AntiAlias::None, TextureId{32}, nullptr);
+    int ghostPixels = 0; // (old box position, now background: must stay dark)
+    for (int y = 0; y < 48; ++y) {
+        for (int x = 0; x < 64; ++x) { const std::size_t i = std::size_t(y * 64 + x); ghostPixels += still[i] < 0.02f * lit && ghost[i] > 0.1f * lit; }
+    }
+    std::printf("motion (%s): depth %.3f, centre motion %.4f %.4f (want ~%.4f, 0), TAA ghost pixels after the move %d\n",
+                backend == gfx::Backend::Software ? "software" : "vulkan", mv[0], mv[1], mv[2], want, ghostPixels);
+    CHECK(std::fabs(mv[1] - want) < 0.01f && std::fabs(mv[2]) < 0.01f && ghostPixels < 8); // (no depth test: 26 - a trail where the box was; what remains is the new edge's own anti-aliased rim)
 }
 
 /// GPU skinning (joint matrices in a storage buffer, skinned in the vertex program) draws what CPU skinning drew: a

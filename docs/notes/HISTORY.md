@@ -1292,3 +1292,12 @@
   jittered projection: history drifted half a pixel per frame and edges blurred outwards - fixed. TestTaa (software
   + Vulkan): soft edges 0 -> 186 px, flat pixels unchanged, after a pan error 0.0000. lab3d / viewer key 1 cycles
   SMAA -> TAA -> FXAA -> off; gallery takes a TAA shot.
+- 20:20 motion vector buffer (user: "make a proper motion vector buffer"): the scene depth target is now depth +
+  motion - r depth, g b uv motion to last frame's position, a last frame's depth. One raster per vertex shape
+  (plain / instanced / GPU-skinned / VAT) after the lit passes (no longer one depth pass after every lit group: the
+  lit chain stays unbroken, GLM F3 half done). Last-frame inputs per view (MotionState): each draw's world matrix
+  keyed by mesh + occurrence, view-projection, instance matrices, joints, VAT instance frames (used when the counts
+  match). TAA uses it for surfaces (the camera reprojection stays for empty pixels) and rejects history whose
+  last-frame depth lies outside the 3x3 neighbourhood's range (disocclusion). Test: a box moved 0.3 m reads
+  -0.0691 uv at its centre (want -0.069 at 3.37 m); TAA trail where it was 26 px -> 5 (its new edge's AA rim);
+  edges stay soft (186 px).

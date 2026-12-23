@@ -66,20 +66,20 @@ Expr Inst4(KernelContext& k, int first) { return Combine(k.Instance(first), k.In
 
 /// The model matrix times v: the draw record's (floats 0-15), or for instanced draws (DrawInstanced) the instance's
 /// from the view's instance buffer (storage buffer 0; record float 62 = the draw's first instance).
-Expr ModelMul(KernelContext& k, bool instanced, Expr v) {
+Expr ModelMul(KernelContext& k, bool instanced, Expr v, int buffer = 0) {
     if (!instanced) { return MulMat(k, 0, v); }
     const Expr at = gfx::IMul(gfx::ToInt(k.Instance(62) + k.InstanceIndex()), gfx::Bits(16));
-    auto col = [&](int c) { return k.Load(0, gfx::IAdd(at, gfx::Bits(std::uint32_t(c * 4)))); };
+    auto col = [&](int c) { return k.Load(buffer, gfx::IAdd(at, gfx::Bits(std::uint32_t(c * 4)))); };
     return col(0) * v.x() + col(1) * v.y() + col(2) * v.z() + col(3) * v.w();
 }
 
 /// VAT crowds (DrawVat; always instanced): this vertex's position (w = 1) and normal at the instance's frame -
 /// buffer 1 = per-instance frame offsets, buffer 2 = the clip (8 floats per vertex per frame), record 79 = vertex
 /// count + frame count * 65536, position.x = the vertex's index. Frames blend linearly and loop.
-std::pair<Expr, Expr> VatVertex(KernelContext& k) {
+std::pair<Expr, Expr> VatVertex(KernelContext& k, int framesBuffer = 1) {
     const Expr packed = k.Instance(79);
     const Expr frames = gfx::Floor(packed / 65536.0f), verts = packed - frames * 65536.0f;
-    Expr f = k.LoadWord(1, gfx::ToInt(k.Instance(62) + k.InstanceIndex())).x();
+    Expr f = k.LoadWord(framesBuffer, gfx::ToInt(k.Instance(62) + k.InstanceIndex())).x();
     f = f - gfx::Floor(f / frames) * frames;
     const Expr f0 = gfx::Floor(f), w = f - f0;
     const Expr f1 = gfx::Select(gfx::Less(f0 + 1.0f, frames), f0 + 1.0f, Expr(0.0f));
@@ -93,14 +93,14 @@ std::pair<Expr, Expr> VatVertex(KernelContext& k) {
 /// major, relative to the mesh like CPU skinning's), record float 79 = the draw's first joint. Returns the skinned
 /// position (w = 1), normal and tangent (w = 0) in mesh space.
 struct Skinned3 { Expr pos, normal, tangent; };
-Skinned3 SkinVertex(KernelContext& k) {
+Skinned3 SkinVertex(KernelContext& k, int jointBuffer = 0) {
     const Expr first = gfx::ToInt(k.Instance(79));
     Expr c0 = k.Const(0, 0, 0, 0), c1 = c0, c2 = c0, c3 = c0;
     for (int j = 0; j < 4; ++j) {
         const Expr w = k.Attribute(int(kVertexFloats) + 4 + j);
         const Expr at = gfx::IMul(gfx::IAdd(first, gfx::ToInt(k.Attribute(int(kVertexFloats) + j))), gfx::Bits(16));
-        c0 = c0 + k.Load(0, at) * w, c1 = c1 + k.Load(0, gfx::IAdd(at, gfx::Bits(4))) * w;
-        c2 = c2 + k.Load(0, gfx::IAdd(at, gfx::Bits(8))) * w, c3 = c3 + k.Load(0, gfx::IAdd(at, gfx::Bits(12))) * w;
+        c0 = c0 + k.Load(jointBuffer, at) * w, c1 = c1 + k.Load(jointBuffer, gfx::IAdd(at, gfx::Bits(4))) * w;
+        c2 = c2 + k.Load(jointBuffer, gfx::IAdd(at, gfx::Bits(8))) * w, c3 = c3 + k.Load(jointBuffer, gfx::IAdd(at, gfx::Bits(12))) * w;
     }
     auto mul = [&](Expr v) { return c0 * v.x() + c1 * v.y() + c2 * v.z() + c3 * v.w(); };
     return {mul(Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f)), mul(Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f)),
@@ -194,6 +194,46 @@ const gfx::KernelGraph& DepthExportFragment() {
     return g;
 }
 constexpr float kNoDepth = 65504.0f; ///< (the largest half float: no geometry)
+
+/// Depth + motion pass (scene depth and TAA): record 0-15 = the jittered clip matrix this pass rasterises with,
+/// 16-31 = this frame's unjittered one, 32-47 = last frame's (plain draws: premultiplied by the draw's world
+/// matrix this / last frame; instanced: view-projections only, the instance matrices come from buffers), 62 / 79 as
+/// in the lit records. Buffers - instanced: 0 instances, 1 last frame's instances; skinned: 0 joints, 1 last
+/// frame's joints; VAT: 0 instances, 1 frames, 2 clip, 3 last frame's instances, 4 last frame's frames.
+/// Varyings: this frame's clip, last frame's clip, the world position (linear depth for any projection).
+const gfx::KernelGraph& MotionVertex(bool instanced, bool vat, bool skin) {
+    auto build = [](bool inst, bool v, bool sk) {
+        return gfx::BuildVertexProgram([=](KernelContext& k) {
+            const Expr rest = Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
+            Expr now = rest, before = rest;
+            if (v) { now = VatVertex(k, 1).first, before = VatVertex(k, 4).first; }
+            if (sk) { now = SkinVertex(k, 0).pos, before = SkinVertex(k, 1).pos; }
+            if (inst) { now = ModelMul(k, true, now, 0), before = ModelMul(k, true, before, v ? 3 : 1); }
+            Expr clip = MulMat(k, 0, now);
+            clip = Combine(clip.x(), -clip.y(), clip.z(), clip.w()); // (row 0 at the top, as the lit vertex)
+            const Expr world = inst ? now : MulMat(k, 48, now); // (plain: the world matrix at 48-63 for the depth)
+            return gfx::VertexOutput{clip, {MulMat(k, 16, now), MulMat(k, 32, before), world}};
+        }, 3);
+    };
+    static const gfx::KernelGraph g[4] = {build(false, false, false), build(true, false, false), build(false, false, true), build(true, true, false)};
+    return g[vat ? 3 : skin ? 2 : instanced ? 1 : 0];
+}
+/// (linear depth, screen motion this frame -> last frame in uv units (x right, y down), last frame's depth there).
+const gfx::KernelGraph& MotionFragment() {
+    static const gfx::KernelGraph g = [] {
+        gfx::KernelGraph out;
+        std::vector<std::array<float, 4>> scratch;
+        KernelContext k(out, scratch);
+        const Expr row = k.Uniform({0, 0, 0, 0});
+        const Expr now = k.Varying(0), before = k.Varying(1), w = k.Varying(2);
+        const Expr z = -(row.x() * w.x() + row.y() * w.y() + row.z() * w.z() + row.w());
+        auto uv = [](Expr c) { const Expr iw = 1.0f / Max(Abs(c.w()), Expr(1e-6f)) * Select(c.w(), Expr(1.0f), Expr(-1.0f)); return Combine(c.x() * iw * 0.5f + 0.5f, 0.5f - c.y() * iw * 0.5f, 0.0f, 0.0f); };
+        const Expr m = uv(before) - uv(now);
+        out.root = Combine(z, m.x(), m.y(), before.w()).id; // (w: perspective clip w = linear depth)
+        return out;
+    }();
+    return g;
+}
 
 Expr ShadowDepth(Expr texel) { return gfx::Dot3(texel, gfx::Combine(1.0f, 1.0f / 255.0f, 1.0f / 65025.0f, 0.0f)); }
 
@@ -1062,17 +1102,88 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         p.topology = key.topology;
         colour = f.RasterMeshes("3D lit", target, p);
         ++m_passes;
-        if (wantDepth && !key.blend && !draws.empty()) { // the same draws once more, storing linear depth
-            gfx::MeshPass d = p;
-            d.fragment = &DepthExportFragment(), d.uniforms = std::span(&depthRow, 1), d.textures = {}, d.blend = gfx::Blend::Opaque;
-            d.base = m_depth, d.clear = {kNoDepth, kNoDepth, kNoDepth, 1.0f}, d.depth = exportDepthName, d.clearDepth = !m_depth.IsValid(), d.depthWrite = true;
-            m_depth = f.RasterMeshes("3D depth export", depthDesc, d);
-            ++m_passes;
-        }
         i = j;
     }
+    // 3b. Scene depth and motion: one pass per vertex shape over the opaque draws (after the lit passes, so their chain
+    //     is not broken - it was one depth pass after every lit group). Each draw's last-frame world matrix is the
+    //     one drawn with the same mesh at the same place in the order last frame.
+    if (wantDepth) {
+        MotionState& ms = m_motion[view.target.value];
+        const Mat4 vpNow = view.projection * view.view, vpBefore = ms.frames > 0 ? ms.viewProjection : vpNow;
+        std::unordered_map<std::uint64_t, Mat4> worlds;
+        std::unordered_map<std::uint32_t, std::uint32_t> occurrence;
+        auto previousOf = [&](const std::vector<Mat4>& before, const std::vector<Mat4>& now) { return before.size() == now.size() ? before : now; };
+        const std::uint32_t tv = view.target.value;
+        auto upload = [&](const char* what, const std::vector<Mat4>& m) {
+            return m.empty() ? gfx::StorageBuffer{} : f.Storage(std::string(what) + std::to_string(tv), std::uint32_t(m.size() * 16),
+                                                                std::span(reinterpret_cast<const std::uint32_t*>(m.data()->Data()), m.size() * 16), m_frame);
+        };
+        const std::vector<Mat4> instancesBefore = previousOf(ms.instances, view.instances), jointsBefore = previousOf(ms.joints, view.joints);
+        const std::vector<float> framesBefore = ms.instanceFrames.size() == view.instanceFrames.size() ? ms.instanceFrames : view.instanceFrames;
+        const gfx::StorageBuffer prevInstances = upload("3D instances before ", instancesBefore), prevJoints = jointBuffer.IsValid() ? upload("3D joints before ", jointsBefore) : gfx::StorageBuffer{};
+        gfx::StorageBuffer prevFrames{};
+        if (!framesBefore.empty()) {
+            prevFrames = f.Storage("3D instance frames before " + std::to_string(tv), std::uint32_t(framesBefore.size()),
+                                   std::span(reinterpret_cast<const std::uint32_t*>(framesBefore.data()), framesBefore.size()), m_frame);
+        }
+        std::vector<std::array<float, kRecordFloats>> motionRecords;
+        motionRecords.reserve(view.draws.size() + chunks);
+        std::vector<gfx::MeshDraw> plain, instanced, skinned;
+        std::map<const VatClip*, std::vector<gfx::MeshDraw>> vatLists;
+        for (const Draw3D& d : view.draws) {
+            const auto it = m_meshes.find(d.mesh.value);
+            if (it == m_meshes.end() || it->second.topology != gfx::Topology::Triangles || d.material.alpha == Material3D::Alpha::Blend) { continue; }
+            const std::uint64_t key = std::uint64_t(d.mesh.value) << 24 | occurrence[d.mesh.value]++;
+            const auto prev = ms.worlds.find(key);
+            const Mat4 worldBefore = prev != ms.worlds.end() ? prev->second : d.world;
+            worlds[key] = d.world;
+            std::array<float, kRecordFloats> r = record(d);
+            const bool inst = d.instanceCount > 0, skin = gpuSkin(d);
+            const Mat4 a = inst ? viewProj : viewProj * d.world, b = inst ? vpNow : vpNow * d.world, c = inst ? vpBefore : vpBefore * worldBefore;
+            std::copy(a.Data(), a.Data() + 16, r.begin()), std::copy(b.Data(), b.Data() + 16, r.begin() + 16), std::copy(c.Data(), c.Data() + 16, r.begin() + 32);
+            std::copy(d.world.Data(), d.world.Data() + 16, r.begin() + 48);
+            r[62] = float(d.firstInstance);
+            if (skin) { r[79] = float(d.firstJoint); }
+            motionRecords.push_back(r);
+            const auto& rr = motionRecords.back();
+            const std::uint64_t meshKey = d.mesh.value | (skin ? 1ull << 40 : 0);
+            const std::span<const float> v = skin ? std::span<const float>(it->second.skinVertices) : Vertices(it->second, d, view);
+            const bool perFrame = !skin && v.data() != it->second.vertices.data();
+            gfx::MeshDraw md{meshKey, perFrame ? m_frame : it->second.version, v, 0, 0, std::span<const float>(rr.data(), rr.size()), std::span<const std::uint32_t>(it->second.indices)};
+            std::vector<gfx::MeshDraw>& list = d.vat ? vatLists[d.vat] : skin ? skinned : inst ? instanced : plain;
+            if (!inst) { list.push_back(md); continue; }
+            for (std::uint32_t first = 0; first < d.instanceCount; first += 65535) {
+                if (first > 0) {
+                    motionRecords.push_back(motionRecords.back()), motionRecords.back()[62] = float(d.firstInstance + first);
+                    md.record = std::span<const float>(motionRecords.back().data(), motionRecords.back().size());
+                }
+                md.instances = std::min<std::uint32_t>(65535u, d.instanceCount - first);
+                list.push_back(md);
+            }
+        }
+        gfx::MeshPass p;
+        p.vertexFloats = kVertexFloats, p.instanceFloats = kRecordFloats, p.varyings = 3;
+        p.fragment = &MotionFragment(), p.uniforms = std::span(&depthRow, 1), p.blend = gfx::Blend::Opaque;
+        p.clear = {kNoDepth, 0.0f, 0.0f, kNoDepth}, p.depth = exportDepthName, p.depthWrite = true, p.cull = gfx::Cull::None;
+        auto run = [&](const std::vector<gfx::MeshDraw>& list, const gfx::KernelGraph& vertex, std::vector<gfx::StorageBuffer> buffers, std::uint32_t floats) {
+            if (list.empty()) { return; }
+            p.vertex = &vertex, p.draws = list, p.buffers = buffers, p.vertexFloats = floats;
+            p.base = m_depth, p.clearDepth = !m_depth.IsValid();
+            m_depth = f.RasterMeshes("3D depth + motion", depthDesc, p);
+            ++m_passes;
+        };
+        run(plain, MotionVertex(false, false, false), {}, kVertexFloats);
+        run(instanced, MotionVertex(true, false, false), {instanceBuffer, prevInstances}, kVertexFloats);
+        run(skinned, MotionVertex(false, false, true), {jointBuffer, prevJoints}, kSkinVertexFloats);
+        for (auto& [clip, list] : vatLists) {
+            std::vector<gfx::StorageBuffer> b = vatBuffers(*clip);
+            b.push_back(prevInstances), b.push_back(prevFrames);
+            run(list, MotionVertex(true, true, false), b, kVertexFloats);
+        }
+        ms.worlds = std::move(worlds), ms.viewProjection = vpNow, ms.instances = view.instances, ms.joints = view.joints, ms.instanceFrames = view.instanceFrames, ++ms.frames;
+    }
     if (wantDepth && !m_depth.IsValid()) { // nothing opaque: all "no geometry"
-        m_depth = f.Raster("3D depth export (empty)", depthDesc, {}, 0, {}, [](KernelContext&) { return Expr(kNoDepth); }, gfx::Blend::Opaque, {}, {kNoDepth, kNoDepth, kNoDepth, 1.0f});
+        m_depth = f.Raster("3D depth export (empty)", depthDesc, {}, 0, {}, [](KernelContext&) { return Combine(Expr(kNoDepth), Expr(0.0f), Expr(0.0f), Expr(kNoDepth)); }, gfx::Blend::Opaque, {}, {kNoDepth, 0.0f, 0.0f, kNoDepth});
     }
     if (!colour.IsValid()) { // nothing drawn: the clear colour
         gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &LitVertex(), .varyings = kVaryings,
@@ -1151,6 +1262,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         const gfx::ImageDesc d{W, H, gfx::Format::RGBA16F};
         const std::string historyName = "3D taa " + std::to_string(view.target.value);
         const gfx::Image history = f.History(historyName, d);
+        const std::string depthHistoryName = "3D taa depth " + std::to_string(view.target.value);
+        const gfx::Image depthHistory = f.History(depthHistoryName, depthDesc); // (last frame's depth + motion buffer)
         const bool valid = taaState->frames > 0 && taaState->width == W && taaState->height == H;
         const Mat4 inverseView = view.view.Inverse(), prev = valid ? taaState->previousViewProjection : view.projection * view.view;
         std::array<std::array<float, 4>, 9> u{};
@@ -1161,7 +1274,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         u[7] = {view.projection.m[0][0], view.projection.m[1][1], view.projection.m[2][0], view.projection.m[2][1]};
         u[8] = {valid ? 0.9f : 0.0f, float(W), float(H), 0.0f};
         const gfx::Image depthImage = m_depth;
-        colour = f.Kernel("3D taa resolve " + std::to_string(view.target.value), {colour, history, depthImage}, d, [u](KernelContext& k) {
+        colour = f.Kernel("3D taa resolve " + std::to_string(view.target.value), {colour, history, depthImage, depthHistory}, d, [u](KernelContext& k) {
             std::array<Expr, 9> U;
             for (std::size_t i = 0; i < 9; ++i) { U[i] = k.Uniform(u[i]); }
             const Expr p = k.Pixel(); // (x + 0.5, y + 0.5): row 0 is the top (the lit vertex flips y)
@@ -1171,7 +1284,12 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             const Expr world = Combine(Dot4(U[0], view), Dot4(U[1], view), Dot4(U[2], view), 1.0f);
             const Expr clip = Combine(Dot4(U[3], world), Dot4(U[4], world), Dot4(U[5], world), Dot4(U[6], world));
             const Expr w = Max(clip.w(), Expr(1e-5f));
-            const Expr uvPrev = Combine((clip.x() / w) * 0.5f + 0.5f, 0.5f - (clip.y() / w) * 0.5f, 0.0f, 0.0f);
+            const Expr uvCamera = Combine((clip.x() / w) * 0.5f + 0.5f, 0.5f - (clip.y() / w) * 0.5f, 0.0f, 0.0f);
+            // Surfaces: their own motion (objects, skinning, VAT and the camera); no geometry: the camera's alone.
+            const Expr dm = k.Sample(2);
+            const Expr uvHere = Combine(p.x() / U[8].y(), p.y() / U[8].z(), 0.0f, 0.0f);
+            const Expr surface = Less(dm.x(), Expr(60000.0f));
+            const Expr uvPrev = Select(surface, uvHere + Combine(dm.y(), dm.z(), 0.0f, 0.0f), uvCamera);
             const Expr onScreen = Less(Expr(0.0f), uvPrev.x()) * Less(uvPrev.x(), Expr(1.0f)) * Less(Expr(0.0f), uvPrev.y()) * Less(uvPrev.y(), Expr(1.0f)) * Less(Expr(0.0f), clip.w());
             // The neighbourhood's colour box (3x3): history outside it is a different surface now (no ghosts).
             const Expr c = k.Sample(0);
@@ -1184,10 +1302,25 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                 }
             }
             const Expr h = Clamp(k.SampleUV(1, uvPrev), lo, hi);
-            const Expr weight = U[8].x() * onScreen;
+            // Disocclusion: what was at uvPrev last frame must be this surface (its depth then, w of the motion
+            // buffer; no geometry: no geometry) - else the history is something now hidden or gone (no ghost trail).
+            // Against the 3x3 neighbourhood's range: a silhouette pixel jitters between the surface and what is
+            // behind it, and either is a fair history there.
+            Expr dLo = Expr(1e9f), dHi = Expr(0.0f);
+            for (int y = -1; y <= 1; ++y) {
+                for (int x = -1; x <= 1; ++x) {
+                    const Expr n = k.Sample(2, x, y);
+                    const Expr e = Select(Less(n.x(), Expr(60000.0f)), n.w(), Expr(kNoDepth));
+                    dLo = Min(dLo, e), dHi = Max(dHi, e);
+                }
+            }
+            const Expr stored = k.SampleNearest(3, uvPrev).x();
+            const Expr same = Less(dLo * 0.95f - 0.05f, stored) * Less(stored, dHi * 1.05f + 0.05f);
+            const Expr weight = U[8].x() * onScreen * same;
             return Mix(c, h, weight);
         });
         f.StoreHistory(historyName, colour);
+        f.StoreHistory(depthHistoryName, depthImage);
         taaState->previousViewProjection = view.projection * view.view, taaState->width = W, taaState->height = H, ++taaState->frames;
     } else if (view.antiAlias == View3D::AntiAlias::Smaa || (view.antiAlias == View3D::AntiAlias::Taa && !perspective)) {
         colour = gfx::Smaa(f, colour, {.name = "3D smaa " + std::to_string(view.target.value)});
