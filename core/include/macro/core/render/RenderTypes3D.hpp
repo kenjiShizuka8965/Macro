@@ -193,6 +193,13 @@ struct View3D {
     AntiAlias antiAlias = AntiAlias::Smaa;
     /// Bloom post effect (gfx renderer; off by default): bright pixels bleed light (effects/Bloom.cpp).
     bool bloom = false;
+    /// Tone mapping (gfx renderer): the view is shaded in scene-referred linear light (RGBA16F, values above 1 kept),
+    /// transparents, fog, particles and bloom are added in that space, then one pass maps it to the display with
+    /// `exposure` (a multiplier) - before anti-aliasing. Unlit materials and the clear colour are pre-inverted so they
+    /// still come out as given with ACES. None: clamp only (the old SDR look for unlit-heavy scenes).
+    enum class ToneMap : std::uint8_t { Aces, None };
+    ToneMap toneMap = ToneMap::Aces;
+    float exposure = 1.0f;
     /// Scene depth as an output (gfx renderer): linear eye-space depth in metres (distance along the view axis) of the
     /// opaque draws, into this render target too - for SSAO, DOF, soft particles, fog, AI vision or depth-map export.
     /// RGBA16F (depth in r, g, b; half precision: fine to ~100 m) or RGBA32F with depthFull. No geometry: 65504.

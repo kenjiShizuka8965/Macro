@@ -1273,3 +1273,9 @@
   New A/B: MatMulTiled128 (128x64 per group, 16x8 per thread, 32 float4 accumulators): 21 FMAs per LDS read,
   196 VGPRs, no spills; exact in the kernel-library test on software + Vulkan; op lib.matmul.t128 for CI to decide
   the default. Next if it wins: B broadcast without LDS, or wave64 via subgroup size control.
+- 19:20 scene-referred HDR (plan 7.0): LitFragment no longer tone maps per fragment; lit / transparent / fog /
+  particles / bloom add up in linear RGBA16F, then one "3D tone map" kernel (View3D::toneMap Aces | None,
+  exposure) runs before SMAA / FXAA. Unlit materials and the clear colour are pre-inverted through ACES (AcesInverse)
+  so they still show as given; bloom threshold moved to scene units (1.77 = ACES^-1(0.9)). Opaque output unchanged
+  (scene 1: mean diff 0.03/255), render-validate passes, module tests pass. Splats still composite after AA.
+  Answered the user: rendering was SDR (display-referred after per-pixel ACES) into an 8-bit sRGB swapchain.

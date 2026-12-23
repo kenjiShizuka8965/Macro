@@ -36,6 +36,18 @@ constexpr std::uint32_t kRecordFloats = 80; ///< 64..79: PBR extension values (E
 constexpr std::uint32_t kVaryings = 10, kVaryingsExtended = 14;
 
 float SrgbToLinear(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+/// ACES fitted (Narkowicz 2015) and its inverse: the scene value that maps to display value y (y < ~0.99).
+Expr AcesFitted(Expr x) { x = Max(x, Expr(0.0f)); return Saturate((x * (x * 2.51f + 0.03f)) / (x * (x * 2.43f + 0.59f) + 0.14f)); }
+Expr AcesInverse(Expr y) {
+    y = Clamp(y, Expr(0.0f), Expr(0.985f));
+    const Expr a = y * 2.43f - 2.51f, b = y * 0.59f - 0.03f, c = y * 0.14f;
+    return (-b - Sqrt(Max(b * b - a * c * 4.0f, Expr(0.0f)))) / (a * 2.0f);
+}
+float AcesInverse(float y) {
+    y = std::clamp(y, 0.0f, 0.985f);
+    const float a = 2.43f * y - 2.51f, b = 0.59f * y - 0.03f, c = 0.14f * y;
+    return (-b - std::sqrt(std::max(b * b - 4.0f * a * c, 0.0f))) / (2.0f * a);
+}
 
 void PushVertex(std::vector<float>& out, const Vertex3D& v) {
     const float c[4] = {SrgbToLinear(float(v.color & 255u) / 255.0f), SrgbToLinear(float((v.color >> 8) & 255u) / 255.0f),
@@ -248,10 +260,13 @@ struct RtUse { int base = -1; bool shadows = false, reflections = false; const s
 /// Decals in the lit pass: `slot[i]` = decal i's texture input (-1: tint only); uniforms, 6 per decal: world -> box
 /// rows 0-2, (unused, angle fade, roughness, 0), tint (linear, alpha), projection direction (world, unit).
 struct DecalUse { std::vector<int> slot; const std::vector<std::array<float, 4>>* uniforms = nullptr; };
+/// Tone mapping as the lit pass needs it: unlit colours are pre-inverted (uniform: 1 / exposure).
+struct ToneUse { bool aces = true; std::array<float, 4> inverseExposure{1, 1, 1, 1}; };
 constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6;
 
 Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
-                 int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {}) {
+                 int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {},
+                 const ToneUse& tone = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -259,7 +274,8 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     if (fogBuffer >= 0 && fogUniforms) { for (int i = 0; i < 6; ++i) { fogU[std::size_t(i)] = k.Uniform((*fogUniforms)[std::size_t(i)]); } }
     std::array<Expr, 5> rtU{};
     if (rt.base >= 0 && rt.uniforms) { for (int i = 0; i < 5; ++i) { rtU[std::size_t(i)] = k.Uniform((*rt.uniforms)[std::size_t(i)]); } }
-    std::vector<Expr> decalU; // (after the ray tracing's: the order LitUniformValues + fog + rt + decals)
+    const Expr uInvExposure = k.Uniform(tone.inverseExposure); // (after the ray tracing's, before the decals')
+    std::vector<Expr> decalU; // (the order LitUniformValues + fog + rt + 1 / exposure + decals)
     if (decals.uniforms) { for (std::size_t i = 0; i < decals.slot.size() * kDecalUniforms; ++i) { decalU.push_back(k.Uniform((*decals.uniforms)[i])); } }
     const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
     const Expr world = k.Varying(0), tangentIn = k.Varying(2), uv = k.Varying(3), vcolour = k.Varying(4), shadowClip = k.Varying(5);
@@ -289,7 +305,9 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
             decalRough = Mix(decalRough, u[3].z(), ra), decalCover = Max(decalCover, ra);
         }
     }
-    const Expr unlitColour = Combine(base.x(), base.y(), base.z(), 1.0f);
+    // Unlit: the colour as given on screen, so pre-inverted through the tone map that follows the passes.
+    const Expr unlitColour = tone.aces ? Combine(AcesInverse(base.x()), AcesInverse(base.y()), AcesInverse(base.z()), 1.0f) * Combine(uInvExposure.x(), uInvExposure.x(), uInvExposure.x(), 1.0f)
+                                       : Combine(base.x(), base.y(), base.z(), 1.0f);
     Expr metallic = material.x(), roughness = material.y();
     if (slot[1] >= 0) {
         const Expr mr = tex(1);
@@ -454,8 +472,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     colour = colour + emissive;
     if (extended) { colour = colour * Mix(Expr(1.0f), Combine(x3.x(), x3.y(), x3.z(), Expr(1.0f)), transmission); } // volume tint (thick glass)
     if (fogBuffer >= 0) { colour = gfx::ApplyFroxels(k, fogBuffer, colour, world, uCamera, fogU); } // the fog between it and the camera
-    const Expr x = Max(colour, Expr(0.0f)); // ACES fitted (Narkowicz 2015)
-    const Expr mapped = Saturate((x * (x * 2.51f + 0.03f)) / (x * (x * 2.43f + 0.59f) + 0.14f));
+    const Expr mapped = Max(colour, Expr(0.0f)); // scene-referred: the tone map is a pass after everything is added
     // Transmission: what is behind shows through the transmitting share (blended pass; not refracted or tinted yet).
     const Expr alpha = extended ? base.w() * (1.0f - transmission * (1.0f - (f0.x() + (1.0f - f0.x()) * Pow(1.0f - nv, Expr(5.0f))))) : base.w();
     const Expr lit = Combine(mapped.x(), mapped.y(), mapped.z(), alpha);
@@ -899,6 +916,14 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         litUniforms.insert(litUniforms.end(), fu.begin(), fu.end());
     }
     litUniforms.insert(litUniforms.end(), rtUniforms.begin(), rtUniforms.end()); // (after the fog's: LitFragment's order)
+    // Tone mapping (a pass after the lit passes): the clear colour and unlit materials are pre-inverted.
+    const bool aces = view.toneMap == View3D::ToneMap::Aces;
+    const float exposure = std::max(view.exposure, 1e-4f);
+    auto toScene = [&](float srgb) { const float l = SrgbToLinear(srgb); return aces ? AcesInverse(l) / exposure : l; };
+    const std::array<float, 4> clearScene{toScene(view.clear[0]), toScene(view.clear[1]), toScene(view.clear[2]), view.clear[3]};
+    ToneUse toneUse;
+    toneUse.aces = aces, toneUse.inverseExposure = {1.0f / exposure, 0, 0, 0};
+    litUniforms.push_back(toneUse.inverseExposure);
     // Decals: up to 16, up to 4 distinct textures (one more texture input each for the opaque passes).
     std::vector<std::array<float, 4>> decalUniforms;
     std::vector<int> decalTexture; // per decal: index into decalTextures, -1 none
@@ -996,7 +1021,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                                                                (f.HardwareRayQuery() ? "q" : "") : "");
         std::string decalKey = passDecals.slot.empty() ? std::string() : "D";
         for (int sl : passDecals.slot) { decalKey += char('a' + sl + 1); }
-        const std::string fullKey = programKey + decalKey;
+        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N");
         auto program = m_litPrograms.find(fullKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
@@ -1004,7 +1029,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
             k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(fullKey, std::move(g)).first;
@@ -1014,7 +1039,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         p.textures = textures, p.draws = draws;
         p.blend = key.blend ? gfx::Blend::Alpha : gfx::Blend::Opaque;
         p.base = colour;
-        p.clear = {SrgbToLinear(view.clear[0]), SrgbToLinear(view.clear[1]), SrgbToLinear(view.clear[2]), view.clear[3]};
+        p.clear = clearScene;
         p.depth = depthName;
         p.clearDepth = !colour.IsValid();
         p.depthWrite = !key.blend;
@@ -1036,7 +1061,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     }
     if (!colour.IsValid()) { // nothing drawn: the clear colour
         gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &LitVertex(), .varyings = kVaryings,
-                        .fragment = &ShadowFragment(), .clear = {SrgbToLinear(view.clear[0]), SrgbToLinear(view.clear[1]), SrgbToLinear(view.clear[2]), view.clear[3]}};
+                        .fragment = &ShadowFragment(), .clear = clearScene};
         colour = f.RasterMeshes("3D clear", target, p);
     }
     for (std::uint64_t id : view.simulationResets) { m_softBodies.erase(id), m_fluids.erase(id), m_particles.erase(id), ++m_simGeneration[id]; }
@@ -1094,7 +1119,17 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     }
     // Post anti-aliasing on the lit view (SMAA by default).
     if (view.bloom) {
-        colour = gfx::Bloom(f, colour, {.name = "3D bloom " + std::to_string(view.target.value)});
+        // (scene-referred now: the threshold is the scene value ACES maps to 0.9, the knee widened to match)
+        colour = gfx::Bloom(f, colour, {.name = "3D bloom " + std::to_string(view.target.value), .threshold = 1.77f / exposure, .softKnee = 1.0f / exposure});
+    }
+    { // the tone map: scene-referred linear -> display (before anti-aliasing: SMAA / FXAA see what is shown)
+        const gfx::ImageDesc d{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), gfx::Format::RGBA16F};
+        colour = f.Kernel("3D tone map " + std::to_string(view.target.value), {colour}, d, [aces, exposure](KernelContext& k) {
+            const Expr c = k.Sample(0);
+            const Expr x = Combine(c.x(), c.y(), c.z(), 0.0f) * exposure;
+            const Expr m = aces ? AcesFitted(x) : Saturate(x);
+            return Combine(m.x(), m.y(), m.z(), c.w());
+        });
     }
     if (view.antiAlias == View3D::AntiAlias::Smaa) {
         colour = gfx::Smaa(f, colour, {.name = "3D smaa " + std::to_string(view.target.value)});
