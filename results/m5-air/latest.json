@@ -1,7 +1,7 @@
 {
- "commit": "d7f50542693bba5f8ba858a82fdd0fbfe928590ec101a5c170fa19f176d54176",
- "commitNumber": 379,
- "finished": "2026-12-23T01:59:30+00:00",
+ "commit": "c35026c21c702657486bd71bffe8b6a7e428ed88cc7a27bc1ed919f3bf44b233",
+ "commitNumber": 380,
+ "finished": "2026-12-23T02:05:43+00:00",
  "full": false,
  "host": {
   "cpu": "Apple M5",
@@ -33,13 +33,9 @@
  },
  "jobs": {
   "build": {
-   "exit": 0,
-   "failures": [],
    "group": "build",
-   "metrics": [],
-   "seconds": 0.6,
-   "tail": [],
-   "timed_out": false
+   "lastPassed": "d7f50542693bba5f8ba858a82fdd0fbfe928590ec101a5c170fa19f176d54176",
+   "skipped": "nothing to test"
   },
   "net": {
    "group": "correctness",
@@ -57,36 +53,9 @@
    "skipped": "nothing it depends on changed since 0388585ae202"
   },
   "p2p": {
-   "exit": 0,
-   "failures": [],
    "group": "correctness",
-   "metrics": [
-    "p2p: m5-air listens as mcr:0d9c1d034408898f318950863c4f48fb (5 IPv6, 1 IPv4 candidates)",
-    "p2p m5-air -> macmini IPv6: connected, handshake 28.3 ms, rtt p50 9.42 / p95 15.92 ms, ping loss 0.0%, 8 MB ok at 18.0 Mbit/s",
-    "p2p m5-air -> macmini IPv6: connected, handshake 15.9 ms, rtt p50 9.44 / p95 16.78 ms, ping loss 0.0%, 8 MB ok at 14.1 Mbit/s",
-    "p2p m5-air -> macmini IPv6: connected, handshake 25.4 ms, rtt p50 9.40 / p95 15.92 ms, ping loss 0.0%, 8 MB ok at 12.5 Mbit/s",
-    "p2p m5-air -> macmini IPv6: connected, handshake 25.8 ms, rtt p50 9.40 / p95 15.91 ms, ping loss 0.0%, 8 MB ok at 13.5 Mbit/s",
-    "p2p m5-air -> macmini IPv6: connected, handshake 23.6 ms, rtt p50 9.40 / p95 15.91 ms, ping loss 0.0%, 8 MB ok at 17.2 Mbit/s",
-    "p2p m5-air -> macmini IPv6: connected, handshake 18.4 ms, rtt p50 9.43 / p95 15.92 ms, ping loss 0.0%, 8 MB ok at 132.5 Mbit/s",
-    "p2p m5-air -> macmini IPv6: connected, handshake 23.0 ms, rtt p50 9.36 / p95 16.78 ms, ping loss 0.0%, 8 MB ok at 15.8 Mbit/s",
-    "p2p m5-air -> macmini IPv6: connected, handshake 20.3 ms, rtt p50 8.24 / p95 15.20 ms, ping loss 0.0%, 8 MB ok at 239.2 Mbit/s",
-    "p2p m5-air -> macmini IPv4: connected, handshake 15.2 ms, rtt p50 5.38 / p95 8.65 ms, ping loss 0.0%, 8 MB ok at 130.8 Mbit/s",
-    "p2p m5-air -> xtx-linux IPv6: connected, handshake 11.8 ms, rtt p50 5.76 / p95 7.77 ms, ping loss 0.0%, 8 MB ok at 320.6 Mbit/s",
-    "p2p m5-air -> xtx-linux IPv6: connected, handshake 9.3 ms, rtt p50 3.63 / p95 7.30 ms, ping loss 0.0%, 8 MB ok at 93.7 Mbit/s",
-    "p2p m5-air -> xtx-linux IPv4: connected, handshake 8.8 ms, rtt p50 3.63 / p95 6.76 ms, ping loss 0.0%, 8 MB ok at 165.2 Mbit/s",
-    "p2p relay: joined room ci with 3 resident members",
-    "p2p relay m5-air -> m5-air: direct, rtt p50 1.9 / p95 3.3 ms, loss 0.0%",
-    "p2p relay m5-air -> macmini: direct, rtt p50 7.2 / p95 9.3 ms, loss 0.0%",
-    "p2p relay m5-air -> xtx-linux: direct, rtt p50 6.0 / p95 8.3 ms, loss 0.0%",
-    "p2p relay relay-only: joined room ci with 3 resident members",
-    "p2p relay relay-only m5-air -> m5-air: through the server, rtt p50 10.4 / p95 12.9 ms, loss 0.0%",
-    "p2p relay relay-only m5-air -> macmini: through the server, rtt p50 7.7 / p95 9.4 ms, loss 0.7%",
-    "p2p relay relay-only m5-air -> xtx-linux: through the server, rtt p50 6.4 / p95 7.8 ms, loss 2.2%"
-   ],
-   "seconds": 112.5,
-   "tail": [],
-   "thread": true,
-   "timed_out": false
+   "lastPassed": "d7f50542693bba5f8ba858a82fdd0fbfe928590ec101a5c170fa19f176d54176",
+   "skipped": "nothing it depends on changed since d7f50542693b"
   },
   "tas": {
    "group": "usage",
@@ -112,43 +81,6 @@
  "machine": "m5-air",
  "ok": true,
  "schema": 1,
- "sizes": {
-  "bin/audio_lab": 4814984,
-  "bin/gfx_crt_demo": 1350000,
-  "bin/gfx_raster_bench": 1118448,
-  "bin/gltf_info": 832552,
-  "bin/input_lab": 5745032,
-  "bin/lab3d": 7714776,
-  "bin/libstars.dylib": 477664,
-  "bin/macro_host": 6160360,
-  "bin/macro_relay": 819832,
-  "bin/media_info": 2241784,
-  "bin/model_viewer": 7234256,
-  "bin/net_probe": 838952,
-  "bin/net_sim": 884232,
-  "bin/net_test": 1097784,
-  "bin/op_bench": 1506296,
-  "bin/stress": 7141032,
-  "bin/ui_demo": 7200840,
-  "bin/voice_chat": 6781688,
-  "bin/vr_lab": 7217688,
-  "lib/libmacro_audio.a": 282336,
-  "lib/libmacro_core.a": 2802040,
-  "lib/libmacro_gfx.a": 2493144,
-  "lib/libmacro_input.a": 152296,
-  "lib/libmacro_media.a": 240216,
-  "lib/libmacro_models.a": 121920,
-  "lib/libmacro_net.a": 809584,
-  "lib/libmacro_physics.a": 96952,
-  "lib/libmacro_physics3d.a": 94288,
-  "lib/libmacro_platform.a": 177720,
-  "lib/libmacro_render.a": 736048,
-  "lib/libmacro_runtime.a": 368672,
-  "lib/libmacro_sim.dylib": 1454896,
-  "lib/libmacro_spatial_audio.a": 34760,
-  "lib/libmacro_ui.a": 1205024,
-  "lib/libmacro_vr.a": 108944
- },
- "started": "2026-12-23T01:57:36+00:00",
- "subject": "Browser tests: find Chromium (chromium-browser too), profiles under the home folder (Snap Chromium cannot read /tmp), wait for the browsers before removing them"
+ "started": "2026-12-23T02:05:42+00:00",
+ "subject": "notes: engine sprint order (23 Dec)"
 }
