@@ -1,0 +1,341 @@
+{
+ "commit": "6c4cf360a5eeb1880cd4229c8895159ee78b631bbba07f3d0316264062fa3329",
+ "commitNumber": 417,
+ "finished": "2026-12-23T19:12:55+00:00",
+ "full": false,
+ "host": {
+  "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+  "cpu_flags": [
+   "avx",
+   "avx2",
+   "f16c",
+   "fma",
+   "sse4_2"
+  ],
+  "cpus": 32,
+  "git": "git version 2.53.0",
+  "gpus": [
+   "Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M] (rev c8)"
+  ],
+  "machine": "x86_64",
+  "os": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+  "python": "3.12.1",
+  "ram_gb": 30.3,
+  "vulkan_extensions": [
+   "VK_EXT_buffer_device_address",
+   "VK_EXT_descriptor_buffer",
+   "VK_EXT_external_memory_acquire_unmodified",
+   "VK_EXT_external_memory_dma_buf",
+   "VK_EXT_external_memory_host",
+   "VK_EXT_mesh_shader",
+   "VK_EXT_shader_atomic_float",
+   "VK_EXT_shader_atomic_float2",
+   "VK_EXT_shader_subgroup_ballot",
+   "VK_EXT_shader_subgroup_vote",
+   "VK_EXT_subgroup_size_control",
+   "VK_EXT_surface_maintenance1",
+   "VK_EXT_swapchain_maintenance1",
+   "VK_KHR_16bit_storage",
+   "VK_KHR_8bit_storage",
+   "VK_KHR_acceleration_structure",
+   "VK_KHR_buffer_device_address",
+   "VK_KHR_cooperative_matrix",
+   "VK_KHR_external_memory",
+   "VK_KHR_external_memory_capabilities",
+   "VK_KHR_external_memory_fd",
+   "VK_KHR_maintenance1",
+   "VK_KHR_maintenance10",
+   "VK_KHR_maintenance11",
+   "VK_KHR_maintenance2",
+   "VK_KHR_maintenance3",
+   "VK_KHR_maintenance4",
+   "VK_KHR_maintenance5",
+   "VK_KHR_maintenance6",
+   "VK_KHR_maintenance7",
+   "VK_KHR_maintenance8",
+   "VK_KHR_maintenance9",
+   "VK_KHR_ray_query",
+   "VK_KHR_ray_tracing_maintenance1",
+   "VK_KHR_ray_tracing_pipeline",
+   "VK_KHR_ray_tracing_position_fetch",
+   "VK_KHR_shader_atomic_int64",
+   "VK_KHR_shader_float16_int8",
+   "VK_KHR_shader_integer_dot_product",
+   "VK_KHR_shader_subgroup_extended_types",
+   "VK_KHR_shader_subgroup_rotate",
+   "VK_KHR_shader_subgroup_uniform_control_flow",
+   "VK_KHR_surface_maintenance1",
+   "VK_KHR_swapchain_maintenance1",
+   "VK_KHR_timeline_semaphore",
+   "VK_KHR_video_decode_av1",
+   "VK_KHR_video_decode_h264",
+   "VK_KHR_video_decode_h265",
+   "VK_KHR_video_decode_queue",
+   "VK_KHR_video_decode_vp9",
+   "VK_KHR_video_encode_av1",
+   "VK_KHR_video_encode_h264",
+   "VK_KHR_video_encode_h265",
+   "VK_KHR_video_encode_intra_refresh",
+   "VK_KHR_video_encode_quantization_map",
+   "VK_KHR_video_encode_queue",
+   "VK_KHR_video_maintenance1",
+   "VK_KHR_video_maintenance2",
+   "VK_KHR_video_queue",
+   "VK_NV_cooperative_matrix2"
+  ],
+  "vulkan_summary": [
+   "apiVersion         = 1.4.354",
+   "deviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU",
+   "deviceName         = AMD Radeon RX 7900 XTX (RADV NAVI31)",
+   "driverName         = radv",
+   "driverInfo         = Mesa 26.2.4-1ubuntu1~26.04.1",
+   "apiVersion         = 1.4.354",
+   "deviceType         = PHYSICAL_DEVICE_TYPE_CPU",
+   "deviceName         = llvmpipe (LLVM 22.1.2, 256 bits)",
+   "driverName         = llvmpipe",
+   "driverInfo         = Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)"
+  ],
+  "zig": "0.17.0"
+ },
+ "jobs": {
+  "browsers": {
+   "group": "correctness",
+   "lastPassed": "7a2eb4ef4c1d5c4c176238f6e6c3b36120158e8a301bc148483c45b2467aad23",
+   "skipped": "nothing it depends on changed since 7a2eb4ef4c1d"
+  },
+  "build": {
+   "exit": 0,
+   "failures": [],
+   "group": "build",
+   "metrics": [],
+   "seconds": 0.1,
+   "tail": [],
+   "timed_out": false
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": "daa6e398fd49bb6f9f8479b31d8982d8faf6a206191828e7f4a44b132cbb9497",
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "group": "coverage",
+   "lastPassed": "28ebf9b1978ff64674a1cb5614ba0846c6546eb465569d22d7f9d26f37557070",
+   "skipped": "nothing it depends on changed since 28ebf9b1978f"
+  },
+  "cross": {
+   "group": "correctness",
+   "lastPassed": "7a2eb4ef4c1d5c4c176238f6e6c3b36120158e8a301bc148483c45b2467aad23",
+   "skipped": "nothing it depends on changed since 7a2eb4ef4c1d"
+  },
+  "fuzz": {
+   "group": "correctness",
+   "lastPassed": "1b45a001ae8fbf04c64355b19ca1b1486f0faf48eb7298e1d56feaeb75dd4af9",
+   "skipped": "nothing it depends on changed since 1b45a001ae8f"
+  },
+  "health": {
+   "group": "correctness",
+   "lastPassed": "7a2eb4ef4c1d5c4c176238f6e6c3b36120158e8a301bc148483c45b2467aad23",
+   "skipped": "nothing it depends on changed since 7a2eb4ef4c1d"
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "1b45a001ae8fbf04c64355b19ca1b1486f0faf48eb7298e1d56feaeb75dd4af9",
+   "skipped": "nothing it depends on changed since 1b45a001ae8f"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "daa6e398fd49bb6f9f8479b31d8982d8faf6a206191828e7f4a44b132cbb9497",
+   "skipped": "nothing it depends on changed since daa6e398fd49"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "7a2eb4ef4c1d5c4c176238f6e6c3b36120158e8a301bc148483c45b2467aad23",
+   "skipped": "nothing it depends on changed since 7a2eb4ef4c1d"
+  },
+  "p2p": {
+   "exit": 1,
+   "failures": [
+    "p2p relay relay-only xtx-linux -> macmini: through the server, 100% loss",
+    "p2p relay relay-only xtx-linux -> m5-air: through the server, 100% loss"
+   ],
+   "group": "correctness",
+   "metrics": [
+    "p2p relay: xtx-linux runs macro_relay on UDP 47800 as mcr:b999b6f409d7b524b86921b92a0f8c85",
+    "p2p: xtx-linux listens as mcr:e0cbde2019b3c443581c500e0e39ca5e (2 IPv6, 1 IPv4 candidates)",
+    "p2p: router port mapping none (no PCP / NAT-PMP / UPnP answer)",
+    "p2p xtx-linux -> m5-air IPv6: connected, handshake 27.5 ms, rtt p50 5.04 / p95 9.79 ms, ping loss 0.0%, 8 MB ok at 20.8 Mbit/s, mtu 1452",
+    "p2p xtx-linux -> m5-air IPv6: connected, handshake 23.7 ms, rtt p50 5.04 / p95 9.80 ms, ping loss 0.0%, 8 MB ok at 24.7 Mbit/s, mtu 1452",
+    "p2p xtx-linux -> m5-air IPv6: connected, handshake 11.7 ms, rtt p50 5.43 / p95 9.80 ms, ping loss 0.0%, 8 MB ok at 81.8 Mbit/s, mtu 1452",
+    "p2p xtx-linux -> m5-air IPv6: connected, handshake 19.3 ms, rtt p50 5.04 / p95 9.80 ms, ping loss 0.0%, 8 MB ok at 35.2 Mbit/s, mtu 1452",
+    "p2p xtx-linux -> m5-air IPv6: connected, handshake 15.9 ms, rtt p50 5.04 / p95 9.80 ms, ping loss 0.0%, 8 MB ok at 203.7 Mbit/s, mtu 1452",
+    "p2p xtx-linux -> m5-air IPv4: connected, handshake 14.2 ms, rtt p50 4.45 / p95 5.57 ms, ping loss 0.0%, 8 MB ok at 160.4 Mbit/s, mtu 1452",
+    "p2p xtx-linux -> macmini IPv6: connected, handshake 13.8 ms, rtt p50 1.14 / p95 1.70 ms, ping loss 0.0%, 8 MB ok at 193.4 Mbit/s, mtu 1452",
+    "p2p xtx-linux -> macmini IPv6: connected, handshake 8.7 ms, rtt p50 1.14 / p95 1.70 ms, ping loss 0.0%, 8 MB ok at 415.8 Mbit/s, mtu 1452",
+    "p2p xtx-linux -> macmini IPv4: connected, handshake 5.2 ms, rtt p50 1.13 / p95 1.69 ms, ping loss 0.0%, 8 MB ok at 384.1 Mbit/s, mtu 1452",
+    "p2p relay: joined room ci with 3 resident members",
+    "p2p relay xtx-linux -> macmini: direct, rtt p50 2.1 / p95 2.2 ms, loss 0.0%",
+    "p2p relay xtx-linux -> xtx-linux: direct, rtt p50 1.1 / p95 1.1 ms, loss 0.0%",
+    "p2p relay xtx-linux -> m5-air: direct, rtt p50 5.3 / p95 7.4 ms, loss 0.0%",
+    "p2p relay relay-only: joined room ci with 3 resident members",
+    "p2p relay relay-only xtx-linux -> macmini: through the server, rtt p50 -1.0 / p95 -1.0 ms, loss 100.0%",
+    "p2p relay relay-only xtx-linux -> xtx-linux: through the server, rtt p50 1.1 / p95 2.1 ms, loss 0.0%",
+    "p2p relay relay-only xtx-linux -> m5-air: through the server, rtt p50 -1.0 / p95 -1.0 ms, loss 100.0%",
+    "p2p relay-only probe log: net_probe: joined ci as node 5 (the server sees us at <addr>), 3 other members",
+    "p2p relay-only probe log: net_probe: member 1 (macmini): through the server, rtt p50 -1.0 / p95 -1.0 ms, loss 100.0% (269 pings)",
+    "p2p relay-only probe log: net_probe: member 2 (xtx-linux): through the server, rtt p50 1.1 / p95 2.1 ms, loss 0.0% (269 pings)",
+    "p2p relay-only probe log: net_probe: member 3 (m5-air): through the server, rtt p50 -1.0 / p95 -1.0 ms, loss 100.0% (269 pings)",
+    "p2p relay log (if this machine hosts it): macro_relay: 1 rooms, 3 members, relayed 16515 messages (0.3 MB)",
+    "p2p relay log (if this machine hosts it): macro_relay: 1 rooms, 3 members, relayed 16515 messages (0.3 MB)",
+    "p2p relay log (if this machine hosts it): macro_relay: 1 rooms, 4 members, relayed 16559 messages (0.3 MB)"
+   ],
+   "seconds": 116.1,
+   "tail": [],
+   "thread": true,
+   "timed_out": false
+  },
+  "raster": {
+   "group": "perf",
+   "lastPassed": "7a2eb4ef4c1d5c4c176238f6e6c3b36120158e8a301bc148483c45b2467aad23",
+   "skipped": "nothing it depends on changed since 7a2eb4ef4c1d"
+  },
+  "render-validate": {
+   "group": "perf",
+   "lastPassed": "7a2eb4ef4c1d5c4c176238f6e6c3b36120158e8a301bc148483c45b2467aad23",
+   "skipped": "nothing it depends on changed since 7a2eb4ef4c1d"
+  },
+  "stress": {
+   "group": "perf",
+   "lastPassed": "7a2eb4ef4c1d5c4c176238f6e6c3b36120158e8a301bc148483c45b2467aad23",
+   "skipped": "nothing it depends on changed since 7a2eb4ef4c1d"
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "7a2eb4ef4c1d5c4c176238f6e6c3b36120158e8a301bc148483c45b2467aad23",
+   "skipped": "nothing it depends on changed since 7a2eb4ef4c1d"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "7a2eb4ef4c1d5c4c176238f6e6c3b36120158e8a301bc148483c45b2467aad23",
+   "skipped": "nothing it depends on changed since 7a2eb4ef4c1d"
+  },
+  "usage": {
+   "group": "usage",
+   "lastPassed": "7a2eb4ef4c1d5c4c176238f6e6c3b36120158e8a301bc148483c45b2467aad23",
+   "skipped": "nothing it depends on changed since 7a2eb4ef4c1d"
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "7a2eb4ef4c1d5c4c176238f6e6c3b36120158e8a301bc148483c45b2467aad23",
+   "skipped": "nothing it depends on changed since 7a2eb4ef4c1d"
+  },
+  "web": {
+   "exit": 1,
+   "failures": [],
+   "group": "correctness",
+   "metrics": [
+    "Traceback (most recent call last):",
+    "  File \"/home/etli/.macro-ci/repo/tools/web/run_gfx_web_tests.py\", line 111, in <module>",
+    "    sys.exit(main())",
+    "             ^^^^^^",
+    "  File \"/home/etli/.macro-ci/repo/tools/web/run_gfx_web_tests.py\", line 57, in main",
+    "    ws = websocket.create_connection([t for t in tabs if t[\"type\"] == \"page\"][0][\"webSocketDebuggerUrl\"], max_size=None)",
+    "                                                 ^^^^",
+    "UnboundLocalError: cannot access local variable 'tabs' where it is not associated with a value",
+    "web counters: 1.264 G instr, IPC 1.18, branch miss 5.19%, l2 mixed 17.57%, L1d miss 5.80%, L2d miss 18.48%, L2d MPKI 5.17, DRAM fills/ki 0.77, dTLB2 MPKI 0.27, cpu 6.27 s, package-0 863.84 J, core-0 3.29 J, gpu0 0.00 J"
+   ],
+   "runs": {
+    "web": {
+     "L1_dcache_load_misses": 30126018.0,
+     "L1_dcache_loads": 519451380.0,
+     "branch_miss_pct": 5.193,
+     "branch_misses": 16325524.0,
+     "branches": 314402657.0,
+     "cache_miss_pct": 17.566,
+     "cache_misses": 14866457.0,
+     "cache_references": 84630317.0,
+     "child_sys_s": 4.07,
+     "child_user_s": 2.2,
+     "context_switches": 1070.0,
+     "cpu_migrations": 153.0,
+     "cycles": 1068683140.0,
+     "dram_fills_pki": 0.771,
+     "energy_j": {
+      "core-0": 3.288,
+      "gpu0": 0.0,
+      "package-0": 863.84
+     },
+     "energy_total_j": 863.84,
+     "instructions": 1264365859.0,
+     "ipc": 1.183,
+     "l1_data_cache_fills_from_memory": 974800.0,
+     "l1_dtlb_misses": 4246810.0,
+     "l1d_miss_pct": 5.8,
+     "l2_cache_accesses_from_dc_misses": 35377408.0,
+     "l2_cache_misses_from_dc_misses": 6536916.0,
+     "l2_cache_misses_from_ic_miss": 11877649.0,
+     "l2_dc_miss_pct": 18.478,
+     "l2_dc_mpki": 5.17,
+     "l2_dtlb_misses": 337963.0,
+     "l2_dtlb_mpki": 0.267,
+     "page_faults": 41570.0,
+     "task_clock": 388.66,
+     "wall_s": 20.698
+    }
+   },
+   "seconds": 20.7,
+   "tail": [
+    "Traceback (most recent call last):",
+    "  File \"/home/etli/.macro-ci/repo/tools/web/run_gfx_web_tests.py\", line 111, in <module>",
+    "    sys.exit(main())",
+    "             ^^^^^^",
+    "  File \"/home/etli/.macro-ci/repo/tools/web/run_gfx_web_tests.py\", line 57, in main",
+    "    ws = websocket.create_connection([t for t in tabs if t[\"type\"] == \"page\"][0][\"webSocketDebuggerUrl\"], max_size=None)",
+    "                                                 ^^^^",
+    "UnboundLocalError: cannot access local variable 'tabs' where it is not associated with a value"
+   ],
+   "timed_out": false
+  }
+ },
+ "machine": "xtx-linux",
+ "ok": false,
+ "schema": 1,
+ "sizes": {
+  "bin/audio_lab": 5146240,
+  "bin/gfx_crt_demo": 1373776,
+  "bin/gfx_raster_bench": 1160248,
+  "bin/gltf_info": 885168,
+  "bin/input_lab": 6352656,
+  "bin/lab3d": 9027000,
+  "bin/libstars.so": 438752,
+  "bin/macro_host": 7083464,
+  "bin/macro_relay": 791672,
+  "bin/media_info": 2893040,
+  "bin/model_viewer": 8181400,
+  "bin/net_probe": 812456,
+  "bin/net_sim": 763144,
+  "bin/net_test": 1233176,
+  "bin/op_bench": 1500032,
+  "bin/stress": 8716136,
+  "bin/ui_demo": 7855888,
+  "bin/voice_chat": 7488848,
+  "bin/vr_lab": 8192296,
+  "lib/libmacro_audio.a": 414000,
+  "lib/libmacro_core.a": 4289286,
+  "lib/libmacro_gfx.a": 3704930,
+  "lib/libmacro_input.a": 192334,
+  "lib/libmacro_media.a": 336822,
+  "lib/libmacro_models.a": 183852,
+  "lib/libmacro_net.a": 1381410,
+  "lib/libmacro_physics.a": 138542,
+  "lib/libmacro_physics3d.a": 135796,
+  "lib/libmacro_platform.a": 274532,
+  "lib/libmacro_render.a": 1410618,
+  "lib/libmacro_runtime.a": 514716,
+  "lib/libmacro_sim.so": 1710016,
+  "lib/libmacro_spatial_audio.a": 50882,
+  "lib/libmacro_ui.a": 1675718,
+  "lib/libmacro_vr.a": 155444
+ },
+ "started": "2026-12-23T19:10:59+00:00",
+ "subject": "GLM brief: gfx performance-per-watt review; plan: renderer gap order, HDR first, immediate-mode UI, editor later"
+}
