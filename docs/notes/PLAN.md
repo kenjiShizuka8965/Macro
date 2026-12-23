@@ -4,7 +4,7 @@ Finish more engine work before Turbo Racers. Order:
 1. [done] Splat perf in CI: sort + raster per million splats, gl / gfx, SH degree 0-3 (xtx, M1, M5, llvmpipe).
 2. [done] Networking leftovers (no outside services): UPnP / NAT-PMP / PCP, MTU probing, relay sleeps on the socket,
    Windows source-address replies (WSARecvMsg + IN6_PKTINFO), background browser tabs keep ticking, room limits.
-3. Scene depth as a readable output (export pass: linear depth, RGBA16F default; GLM perf audit section 5).
+3. [done] Scene depth as a readable output (export pass: linear depth, RGBA16F default; GLM perf audit section 5).
 4. Predictive walk cycle (GLM report B), then the procedural-character items of report E.
 5. Zero-copy / hardware video decode (docs/research/HardwareVideo.md).
 6. Compute BVH4 + ordered descent + register short stack; selective RT (benefit map, blue-noise subset,

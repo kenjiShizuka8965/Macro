@@ -1121,3 +1121,9 @@
   router timeouts). TestPortMapping (MACRO_MODULE_TEST=portmap) with fake PCP / NAT-PMP / IGD servers. ChatRoom
   Host maps by default (mapPort; public address joins the invite when the port matches, else a system line),
   macro_relay --map, net_probe --listen --map (CI p2p uses it; metric shows the protocol only, address stays sealed).
+- 03:05 sprint item 3: scene depth export. View3D::depthTarget / depthFull, IRenderer3D::SetDepthOutput: linear
+  eye depth (metres; no geometry = 65504) of the opaque draws via a second raster of each opaque lit group with a
+  depth fragment (view row 2 . world), RGBA16F default / RGBA32F; GfxScene3D::Depth(); the device maps it to the
+  texture like the colour. TestDepthExport (MACRO_MODULE_TEST=depth) software + Vulkan: centre 4.5000 m, corner
+  65504, colour unchanged, instanced too. Not covered yet: masked cut-outs (solid), soft bodies / particles; cost
+  not yet timed in CI (op_bench follow-up).

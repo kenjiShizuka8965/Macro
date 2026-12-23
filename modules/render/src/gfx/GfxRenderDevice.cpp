@@ -310,6 +310,7 @@ public:
         m_viewImages.clear();
         for (const View3D& view : frame.views3D) {
             m_viewImages[view.target.value] = m_scene.Record(f, view, [&](TextureId t) { return Use(f, t, Find(t)); });
+            if (view.depthTarget.IsValid()) { m_viewImages[view.depthTarget.value] = m_scene.Depth(); } // (stands in for the texture like the colour)
             if (!view.splats.empty()) { m_viewImages[view.target.value] = DrawSplats(f, view, m_viewImages[view.target.value]); }
         }
         for (const auto& [view, target] : m_exports) { // VR: the eyes into the headset's images, in this frame's GPU work

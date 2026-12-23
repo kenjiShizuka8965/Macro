@@ -2256,6 +2256,49 @@ static void BenchSoftwareMeshes() {
     std::printf("raster perf: 65k-triangle sphere, software 640x360: median %.2f ms, min %.2f ms\n", ms[ms.size() / 2], ms.front());
 }
 
+/// Scene depth export (View3D::depthTarget): a unit box 5 m in front of the camera - its front face reads 4.5 m of
+/// linear depth at the centre, the corners read "no geometry" (65504), the colour image is unchanged; RGBA16F and
+/// RGBA32F; instanced draws too.
+static void TestDepthExport(gfx::Backend backend = gfx::Backend::Software) {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakeBox({1, 1, 1}));
+    auto render = [&](bool depth, bool full, bool instanced) {
+        View3D v;
+        v.width = 64, v.height = 48;
+        v.target = TextureId{7};
+        v.cameraPosition = {0, 0, 5};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}), v.projection = Mat4::Perspective(0.9f, 64.0f / 48.0f, 0.1f, 100.0f);
+        v.lights.push_back(Light3D::Sun({0.3f, -1.0f, -0.4f}, Color::White(), 3.0f, false));
+        v.antiAlias = View3D::AntiAlias::None;
+        if (depth) { v.depthTarget = TextureId{8}, v.depthFull = full; }
+        Draw3D d;
+        d.mesh = MeshId{1}, d.world = Mat4::Identity();
+        if (instanced) { v.instances = {Mat4::Translation({0, 0, 0})}, d.firstInstance = 0, d.instanceCount = 1; }
+        v.draws = {d};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId colourId = f.Readback(img);
+        const gfx::Image dimg = scene.Depth();
+        gfx::ReadbackId depthId{};
+        if (dimg.IsValid()) { depthId = f.Readback(dimg); }
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        std::array<double, 3> out{-1, -1, 0}; // centre depth, corner depth, colour sum
+        if (const gfx::ImageData* c = r.Read(colourId)) { for (float x : c->rgba) { out[2] += x; } }
+        if (dimg.IsValid()) {
+            if (const gfx::ImageData* d = r.Read(depthId)) { out[0] = d->rgba[(std::size_t(24) * 64 + 32) * 4], out[1] = d->rgba[0]; }
+        }
+        return out;
+    };
+    const auto plain = render(false, false, false), half = render(true, false, false), full = render(true, true, false), inst = render(true, false, true);
+    std::printf("depth export (%s): centre %.4f / %.5f m (half / full; want 4.5), instanced %.4f, corner %.0f, colour %.1f -> %.1f\n",
+                backend == gfx::Backend::Software ? "software" : "vulkan", half[0], full[0], inst[0], half[1], plain[2], half[2]);
+    CHECK(std::fabs(half[0] - 4.5) < 0.01 && std::fabs(full[0] - 4.5) < 1e-3 && std::fabs(inst[0] - 4.5) < 0.01);
+    CHECK(half[1] == 65504.0 && full[1] == 65504.0 && std::fabs(half[2] - plain[2]) < 1e-3 * std::max(1.0, plain[2]));
+}
+
 /// GPU skinning (joint matrices in a storage buffer, skinned in the vertex program) draws what CPU skinning drew: a
 /// box whose top half follows a rotated, lifted joint (vertices in between blend both), casting a shadow.
 static void TestGpuSkinning(gfx::Backend backend = gfx::Backend::Software) {
@@ -4424,6 +4467,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "depth") { TestDepthExport(); TestDepthExport(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "chat") { TestChatRoom(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
@@ -4490,6 +4534,8 @@ int main() {
     TestShadowShape();
     TestGpuSkinning();
     TestGpuSkinning(gfx::Backend::Vulkan); // (the emitted SPIR-V: llvmpipe without a GPU)
+    TestDepthExport();
+    TestDepthExport(gfx::Backend::Vulkan);
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

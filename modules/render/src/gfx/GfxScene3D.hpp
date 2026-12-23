@@ -35,6 +35,8 @@ public:
     /// Call after EndFrame: per-frame vertex arrays (skinned meshes) may be reused.
     void EndFrame() { m_frameVertices.clear(), m_skinned.clear(), ++m_frameCount; }
     std::uint32_t Passes() const noexcept { return m_passes; }
+    /// The last Record's linear depth image (View3D::depthTarget set), else invalid.
+    gfx::Image Depth() const noexcept { return m_depth; }
 
 private:
     struct Mesh {
@@ -65,6 +67,7 @@ private:
     gfx::Image DrawSoftBodyMesh(gfx::FrameBuilder& f, SoftBodyState& st, const XpbdBody& body, gfx::StorageBuffer particles, gfx::Image target,
                                 const std::string& depth, const Mat4& viewProjection, Color colour, std::uint64_t id);
     std::uint8_t m_layerKind = 0;
+    gfx::Image m_depth;
     std::unordered_map<std::uint64_t, std::uint32_t> m_simGeneration; ///< bumped by ResetSimulation: new storage names
     std::unordered_map<std::uint64_t, ParticleEmitter> m_particles; ///< DrawParticles emitters by id
     std::vector<std::vector<float>> m_frameVertices; ///< alive until EndFrame

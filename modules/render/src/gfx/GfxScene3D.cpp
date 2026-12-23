@@ -167,6 +167,22 @@ const gfx::KernelGraph& ShadowFragment() {
     }, 0);
     return g;
 }
+/// Depth export (View3D::depthTarget): linear eye-space depth from the lit vertex's world position (varying 0) and
+/// the view matrix's third row (uniform 0): -(row . world), metres in front of the camera.
+const gfx::KernelGraph& DepthExportFragment() {
+    static const gfx::KernelGraph g = [] {
+        gfx::KernelGraph out;
+        std::vector<std::array<float, 4>> scratch;
+        KernelContext k(out, scratch);
+        const Expr row = k.Uniform({0, 0, 0, 0}), w = k.Varying(0);
+        const Expr z = -(row.x() * w.x() + row.y() * w.y() + row.z() * w.z() + row.w());
+        out.root = Combine(z, z, z, 1.0f).id;
+        return out;
+    }();
+    return g;
+}
+constexpr float kNoDepth = 65504.0f; ///< (the largest half float: no geometry)
+
 Expr ShadowDepth(Expr texel) { return gfx::Dot3(texel, gfx::Combine(1.0f, 1.0f / 255.0f, 1.0f / 65025.0f, 0.0f)); }
 
 /// Which material textures a pass binds, and its pipeline state: draws in a row with the same key share a pass.
@@ -581,6 +597,10 @@ std::span<const float> GfxScene3D::Vertices(const Mesh& mesh, const Draw3D& draw
 Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture) {
     ++m_frame;
     m_passes = 0;
+    m_depth = {};
+    const gfx::ImageDesc depthDesc{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), view.depthFull ? gfx::Format::RGBA32F : gfx::Format::RGBA16F};
+    const std::array<float, 4> depthRow = {view.view.m[0][2], view.view.m[1][2], view.view.m[2][2], view.view.m[3][2]};
+    const std::string exportDepthName = "3D export depth " + std::to_string(view.target.value);
     const gfx::ImageDesc target{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), gfx::Format::RGBA16F};
     auto topologyOf = [&](const Draw3D& d) {
         const auto it = m_meshes.find(d.mesh.value);
@@ -939,7 +959,17 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         p.topology = key.topology;
         colour = f.RasterMeshes("3D lit", target, p);
         ++m_passes;
+        if (view.depthTarget.IsValid() && !key.blend && !draws.empty()) { // the same draws once more, storing linear depth
+            gfx::MeshPass d = p;
+            d.fragment = &DepthExportFragment(), d.uniforms = std::span(&depthRow, 1), d.textures = {}, d.blend = gfx::Blend::Opaque;
+            d.base = m_depth, d.clear = {kNoDepth, kNoDepth, kNoDepth, 1.0f}, d.depth = exportDepthName, d.clearDepth = !m_depth.IsValid(), d.depthWrite = true;
+            m_depth = f.RasterMeshes("3D depth export", depthDesc, d);
+            ++m_passes;
+        }
         i = j;
+    }
+    if (view.depthTarget.IsValid() && !m_depth.IsValid()) { // nothing opaque: all "no geometry"
+        m_depth = f.Raster("3D depth export (empty)", depthDesc, {}, 0, {}, [](KernelContext&) { return Expr(kNoDepth); }, gfx::Blend::Opaque, {}, {kNoDepth, kNoDepth, kNoDepth, 1.0f});
     }
     if (!colour.IsValid()) { // nothing drawn: the clear colour
         gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &LitVertex(), .varyings = kVaryings,

@@ -175,6 +175,12 @@ struct View3D {
     AntiAlias antiAlias = AntiAlias::Smaa;
     /// Bloom post effect (gfx renderer; off by default): bright pixels bleed light (effects/Bloom.cpp).
     bool bloom = false;
+    /// Scene depth as an output (gfx renderer): linear eye-space depth in metres (distance along the view axis) of the
+    /// opaque draws, into this render target too - for SSAO, DOF, soft particles, fog, AI vision or depth-map export.
+    /// RGBA16F (depth in r, g, b; half precision: fine to ~100 m) or RGBA32F with depthFull. No geometry: 65504.
+    /// Costs one more depth-only raster of the opaque draws (masked cut-outs count as solid).
+    TextureId depthTarget{};
+    bool depthFull = false;
     FogSettings fog;              ///< volumetric height fog (gfx renderer; off by default)
     RayTracingSettings rayTracing; ///< compute ray-traced shadows / reflections (gfx renderer; off by default)
     struct Particles { std::uint64_t id; ParticleSettings settings; Mat4 emitter; float dt; };
