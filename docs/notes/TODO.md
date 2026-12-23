@@ -84,6 +84,19 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
 - [ ] render-validate on xtx-linux: gallery gfx vs gl differs (mean 14.6/255, 24% of pixels >8) - identical numbers
       for 12+ runs, so a standing gallery-scene mismatch, not a regression; re-runs every cycle because it failed.
 
+## Optimisation queue (GLM reports 22 Dec; done items in HISTORY 23 Dec 01:17)
+- [ ] frame recording: spans instead of copying vertex/instance data into FrameNodes (Frame.cpp:164) - cache #4
+- [ ] UI Node hot/cold split (SoA for layout/draw) - cache #5; cached wrapped lines
+- [ ] interpreter: superinstructions + 2-4 segment batching; vectorised dense BufLoad in Memory()
+- [ ] job system: per-worker queues, exact wakes, padded Range atomics
+- [ ] mesh-path scratch reuse in SoftwareKernels RasteriseMeshes
+- [ ] narrower Vulkan barriers per step kind + CI step-gap metric (frame-path F-1); uploads MB/frame metric (F-2)
+- [ ] programs-built-this-frame / device-waits CI gates (F-3, F-8); LRU for m_litPrograms
+- [ ] compute BVH: BVH4 + ordered descent + register short stack (7-12x expected); compacted RT pixel list
+- [ ] skinned meshes in the RT BVH rebuild every frame (CPU): refit / exclude by default?
+- [ ] matmul: bigger shared memory where the device allows (KC32 / double buffering) - measure occupancy
+- [ ] scene depth export pass (GLM perf audit section 5)
+
 ## Renderer follow-ups (22 Dec, waiting on the GLM perf audit)
 - [ ] scene depth as a readable output (depth texture per 3D view: SSAO, DoF, soft particles, outlines, exports)
 - [ ] RT benchmark ops: more rays, incoherent directions, 1M-triangle scene; compute walker (wide BVH, short stack

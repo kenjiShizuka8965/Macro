@@ -1075,3 +1075,28 @@
   - Module test: host + UDP guest + ws guest: text both ways, ws voice 25.9k samples, UDP guest routes the
     browser "through the server".
 - Known: a background browser tab gets no rAF, so its chat stops (mitigation: a timer-driven tick when hidden).
+
+## 2026-12-23 01:17
+- GLM reports saved: path tracer + selective RT, CPU cache misses (docs/research/reports/). User: "We have time, you
+  can work on some of the optimisations now".
+- Software kernels: one Runner per ParallelFor worker (laneOff was shared by all workers: data race).
+- UI: Layout skipped while LayoutInputs() (style generation, text, fields + caret, scroll, image sizes, media, viewport,
+  a text-measure probe) is unchanged since the last layout (hash taken after layout); InvalidateLayout(); no Style
+  copies in layout. css-perf 7k nodes: unchanged frame 3.4 -> 0.35 ms; hover/restyle frames about the same.
+  All ui_* TAS pass (the 3 ci-off ones were failing before).
+- Software backend history: stores copy into kept m_pending buffers and commit by swap; a history stored and loaded
+  once per frame is read in place.
+- ECS: Each looks pools up once (EachIn, index_sequence), inline one-probe ComponentPool::Get/Has. stress entities
+  50k: Each pass 0.77 -> 0.11 ms. (Stale zig cache for EcsReplicator.o after the header change: touched.)
+- CI counters: AMD Zen L2-dc accesses/misses, L2 misses from icache, DRAM fills, dTLB (probed for perf; raw configs
+  in the syscall fallback); L2d miss %, L2d MPKI, DRAM fills/ki, dTLB2 MPKI; old ratio printed as "l2 mixed" on Zen.
+- Audio: no per-frame unordered_map, two emitter passes instead of three.
+- GPU skinning (gfx): skinned triangle meshes keep a 24-float layout (vertex + joints + weights) uploaded once; the
+  lit and shadow vertex programs blend the view's joint matrices from a storage buffer (record 79 = first joint).
+  CPU path stays for instanced / VAT / outline hulls / RT BVH. Test vs CPU skinning: identical on software and on
+  Vulkan (lavapipe); the skinned passes ran; the pose moves the mesh.
+- Vulkan RT: a new ray scene version retires old BLAS/TLAS + buffers with the frame slot (no vkDeviceWaitIdle);
+  gfx test TestRayRebuild (rebuild every frame, frames in flight; software + lavapipe ray queries) passes.
+- op_bench: mem.copy4, rt.trace.x16, rt.trace.diffuse, rt.shadow.diffuse, rt.trace.1M (CPU Vulkan devices small).
+- CI ops energy: per-domain idle baseline; mJ/op above idle in the op's own domain + watts above idle.
+- Not done / moot: BVH refit (callers already rebuild at quality > 2); fp8 single stores (no engine callers).
