@@ -2894,6 +2894,53 @@ void TestRayTracing() {
     }
 }
 
+/// Deep overlap: 2048 stacked full-size quads, so every wide node along a ray has 4 hit children and the 12-entry
+/// register stack overflows (its bottom entries dropped, the walk restarting from the root with the best t so far).
+/// Closest and any hits must still match brute force.
+void TestRayStackOverflow() {
+    std::vector<Vec3> pos;
+    for (int i = 0; i < 2048; ++i) {
+        const float z = -1.0f - float(i) * 0.01f;
+        const Vec3 a{-2, -2, z}, b{2, -2, z}, c{2, 2, z}, e{-2, 2, z};
+        pos.insert(pos.end(), {a, b, c, a, c, e});
+    }
+    const RtScene scene = RtScene::Build(pos);
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        FrameBuilder& f = r.BeginFrame();
+        const RtBuffers rt = RtUpload(f, "rt", scene, 1);
+        const StorageBuffer list[] = {rt.nodes, rt.triangles};
+        const Image hits = f.Kernel("trace", {}, list, {16, 16, Format::RGBA32F}, [](KernelContext& k) {
+            const Expr p = k.Pixel();
+            const Expr dir = Combine((p.x() / 16.0f - 0.5f) * 0.8f, (p.y() / 16.0f - 0.5f) * 0.8f, Expr(-1.0f), Expr(0.0f));
+            const Expr n = dir / Sqrt(Dot3(dir, dir));
+            const Expr o = Combine(Expr(0.0f), Expr(0.0f), Expr(0.0f), Expr(0.0f));
+            const Expr closest = RtTrace(k, 0, 1, o, n, 100.0f), any = RtTrace(k, 0, 1, o, n, 100.0f, true);
+            return Combine(closest.x(), closest.y(), any.y(), Expr(0.0f));
+        });
+        const ReadbackId id = f.Readback(hits);
+        f.Present(hits);
+        r.EndFrame();
+        const ImageData* d = r.Read(id);
+        int closestOk = 0, anyOk = 0;
+        if (d && d->rgba.size() == 16 * 16 * 4) {
+            for (int y = 0; y < 16; ++y) {
+                for (int x = 0; x < 16; ++x) {
+                    const float* g = &d->rgba[(std::size_t(y) * 16 + std::size_t(x)) * 4];
+                    Vec3 dir{((x + 0.5f) / 16.0f - 0.5f) * 0.8f, ((y + 0.5f) / 16.0f - 0.5f) * 0.8f, -1.0f};
+                    dir = dir.Normalized();
+                    const float t = 1.0f / -dir.z; // the first quad (z = -1): triangle 0 or 1
+                    closestOk += std::fabs(g[0] - t) < 1e-3f && (int(g[1]) == 0 || int(g[1]) == 1);
+                    anyOk += g[2] >= 0;
+                }
+            }
+        }
+        std::printf("ray stack overflow (%s, %s): %u nodes, depth %u; closest %d / 256, any hit %d / 256\n", r.BackendName().c_str(),
+                    r.BeginFrame().HardwareRayQuery() ? "hardware ray queries" : "BVH walk", scene.nodeCount, scene.depth, closestOk, anyOk);
+        CHECK(closestOk == 256 && anyOk == 256);
+    }
+}
+
 /// A ray scene that changes every frame (a new version each time: rebuilt acceleration structures while earlier
 /// frames may still be in flight - the old ones retire with the frame instead of a device-wide wait). One big
 /// triangle moves away by 1 per frame; the centre ray must see each frame's own distance.
@@ -4037,6 +4084,7 @@ int main() {
     run("TestXpbd", &TestXpbd);
     run("TestRayTracing", &TestRayTracing);
     run("TestRayRebuild", &TestRayRebuild);
+    run("TestRayStackOverflow", &TestRayStackOverflow);
     run("TestIntegerDivision", &TestIntegerDivision);
     run("TestHalfPacking", &TestHalfPacking);
     run("TestWorkgroupMemory", &TestWorkgroupMemory);

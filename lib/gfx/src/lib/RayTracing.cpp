@@ -1,5 +1,5 @@
-// Compute ray tracing (RayTracing.hpp): binned-SAH BVH build, depth-first flattening with miss links, and the
-// stackless traversal kernel (Möller-Trumbore triangle tests, 4 per leaf unrolled).
+// Compute ray tracing (RayTracing.hpp): binned-SAH BVH build collapsed to a 4-wide tree, and the traversal kernel:
+// ordered descent with a 12-entry stack held in registers (Möller-Trumbore triangle tests, 4 per leaf unrolled).
 #include "macro/gfx/lib/Math.hpp"
 #include "macro/gfx/lib/RayTracing.hpp"
 
@@ -90,42 +90,72 @@ RtScene RtScene::Build(std::span<const Vec3> positions, std::span<const std::uin
         return id;
     };
     if (triCount) { build(0, std::uint32_t(triCount), 0); }
-    // Depth-first flattening: an inner node's first child follows it; miss = the node after its subtree.
-    std::vector<std::uint32_t> order;
-    std::vector<std::uint32_t> miss;
-    std::function<void(int)> flatten = [&](int n) {
-        const std::uint32_t at = std::uint32_t(order.size());
-        order.push_back(std::uint32_t(n)), miss.push_back(0);
-        if (nodes[std::size_t(n)].left >= 0) { flatten(nodes[std::size_t(n)].left), flatten(nodes[std::size_t(n)].right); }
-        miss[at] = std::uint32_t(order.size());
-    };
-    if (!nodes.empty()) { flatten(0); }
+    // Collapse to a 4-wide tree: each inner node takes up to 4 children, opening its largest inner child until
+    // there are 4 (or only leaves). Nodes are written breadth-first (a node's index is known when its parent is).
     auto bits = [](float f) { return std::bit_cast<std::uint32_t>(f); };
-    out.nodes.reserve(order.size() * 8);
-    for (std::size_t i = 0; i < order.size(); ++i) {
-        const BuildNode& n = nodes[order[i]];
-        std::uint32_t info = 0;
-        if (n.left < 0) { // leaf: its triangles go to the triangle list now
-            info = std::uint32_t(out.triangles.size() / 12) << 3 | n.count;
-            for (std::uint32_t t = n.first; t < n.first + n.count; ++t) {
-                const std::size_t src = tris[t].index;
-                const Vec3 v0 = vertex(src, 0), e1 = vertex(src, 1) - v0, e2 = vertex(src, 2) - v0;
-                out.triangles.insert(out.triangles.end(), {bits(v0.x), bits(v0.y), bits(v0.z), std::uint32_t(src), bits(e1.x), bits(e1.y), bits(e1.z), 0u,
-                                                           bits(e2.x), bits(e2.y), bits(e2.z), 0u});
-                const Vec3 v1 = vertex(src, 1), v2 = vertex(src, 2); // (hardware acceleration structures: plain vertices, same order)
-                out.vertices.insert(out.vertices.end(), {v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z});
-            }
+    auto leafRef = [&](const BuildNode& n) {
+        const std::uint32_t first = std::uint32_t(out.triangles.size() / 12);
+        for (std::uint32_t t = n.first; t < n.first + n.count; ++t) {
+            const std::size_t src = tris[t].index;
+            const Vec3 v0 = vertex(src, 0), e1 = vertex(src, 1) - v0, e2 = vertex(src, 2) - v0;
+            out.triangles.insert(out.triangles.end(), {bits(v0.x), bits(v0.y), bits(v0.z), std::uint32_t(src), bits(e1.x), bits(e1.y), bits(e1.z), 0u,
+                                                       bits(e2.x), bits(e2.y), bits(e2.z), 0u});
+            const Vec3 v1 = vertex(src, 1), v2 = vertex(src, 2); // (hardware acceleration structures: plain vertices, same order)
+            out.vertices.insert(out.vertices.end(), {v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z});
         }
-        out.nodes.insert(out.nodes.end(), {bits(n.box.min.x), bits(n.box.min.y), bits(n.box.min.z), miss[i], bits(n.box.max.x), bits(n.box.max.y), bits(n.box.max.z), info});
+        return -1.0f - float(first * 4 + (std::max(n.count, 1u) - 1)); // (count 0: an empty scene's leaf, never hit)
+    };
+    std::vector<int> queue; // build nodes whose wide node is written at queue index
+    if (!nodes.empty()) { queue.push_back(0); }
+    out.nodes.reserve(nodes.size() * 14);
+    for (std::size_t q = 0; q < queue.size(); ++q) {
+        std::vector<int> kids;
+        const BuildNode& root = nodes[std::size_t(queue[q])];
+        if (root.left < 0) { kids.push_back(queue[q]); } // (a leaf at the root: one leaf child)
+        else { kids = {root.left, root.right}; }
+        while (kids.size() < 4) {
+            int open = -1;
+            float best = -1.0f;
+            for (std::size_t i = 0; i < kids.size(); ++i) {
+                const BuildNode& n = nodes[std::size_t(kids[i])];
+                if (n.left >= 0 && Area(n.box) > best) { best = Area(n.box), open = int(i); }
+            }
+            if (open < 0) { break; }
+            const BuildNode& n = nodes[std::size_t(kids[std::size_t(open)])];
+            kids[std::size_t(open)] = n.left, kids.push_back(n.right);
+        }
+        std::array<std::uint32_t, 28> w{};
+        for (int c = 0; c < 4; ++c) {
+            Aabb box;
+            float ref = 0.0f;
+            if (c < int(kids.size())) {
+                const BuildNode& n = nodes[std::size_t(kids[std::size_t(c)])];
+                box = n.box;
+                if (n.left < 0) { ref = leafRef(n); }
+                else { ref = float(queue.size()), queue.push_back(kids[std::size_t(c)]); }
+            }
+            const bool empty = c >= int(kids.size()) || box.Empty();
+            const Vec3 lo = empty ? Vec3{1e30f, 1e30f, 1e30f} : box.min, hi = empty ? Vec3{-1e30f, -1e30f, -1e30f} : box.max;
+            w[std::size_t(c)] = bits(lo.x), w[std::size_t(4 + c)] = bits(lo.y), w[std::size_t(8 + c)] = bits(lo.z);
+            w[std::size_t(12 + c)] = bits(hi.x), w[std::size_t(16 + c)] = bits(hi.y), w[std::size_t(20 + c)] = bits(hi.z);
+            w[std::size_t(24 + c)] = bits(empty ? -1.0f : ref);
+        }
+        out.nodes.insert(out.nodes.end(), w.begin(), w.end());
     }
-    out.nodeCount = std::uint32_t(order.size()), out.triangleCount = std::uint32_t(triCount), out.depth = maxDepth;
+    out.nodeCount = std::uint32_t(queue.size()), out.triangleCount = std::uint32_t(triCount), out.depth = maxDepth;
     return out;
 }
 
 RtBuffers RtUpload(FrameBuilder& f, std::string_view name, const RtScene& scene, std::uint64_t version) {
     static const std::uint32_t kEmpty[12] = {};
     static const float kEmptyTriangle[9] = {}; // (a degenerate triangle: nothing is ever hit)
-    const std::span<const std::uint32_t> nodes = scene.nodes.empty() ? std::span<const std::uint32_t>(kEmpty, 8) : std::span<const std::uint32_t>(scene.nodes);
+    static const std::array<std::uint32_t, 28> kEmptyNode = [] { // four empty slots: nothing is ever hit
+        std::array<std::uint32_t, 28> w{};
+        for (int i = 0; i < 12; ++i) { w[std::size_t(i)] = std::bit_cast<std::uint32_t>(1e30f), w[std::size_t(12 + i)] = std::bit_cast<std::uint32_t>(-1e30f); }
+        for (int i = 24; i < 28; ++i) { w[std::size_t(i)] = std::bit_cast<std::uint32_t>(-1.0f); }
+        return w;
+    }();
+    const std::span<const std::uint32_t> nodes = scene.nodes.empty() ? std::span<const std::uint32_t>(kEmptyNode) : std::span<const std::uint32_t>(scene.nodes);
     const std::span<const std::uint32_t> tris = scene.triangles.empty() ? std::span<const std::uint32_t>(kEmpty, 12) : std::span<const std::uint32_t>(scene.triangles);
     if (f.HardwareRayQuery()) { // "nodes" = the acceleration structure's address; the triangles give original indices
         const std::span<const float> v = scene.vertices.empty() ? std::span<const float>(kEmptyTriangle, 9) : std::span<const float>(scene.vertices);
@@ -136,6 +166,11 @@ RtBuffers RtUpload(FrameBuilder& f, std::string_view name, const RtScene& scene,
             f.Storage(std::string(name) + ".triangles", std::uint32_t(tris.size()), tris, version)};
 }
 
+#ifndef MACRO_RT_STACK_REGS
+#define MACRO_RT_STACK_REGS 4
+#endif
+constexpr int kRtStackRegs = MACRO_RT_STACK_REGS;
+
 Expr RtTrace(KernelContext& k, int nodes, int triangles, Expr origin, Expr direction, float tMax, bool anyHit, int maxSteps) {
     if (k.HardwareRayQuery()) { // ray query against RtUpload's acceleration structure (same results as the walk below)
         const Expr hit = k.RayQueryHit(k.Load(nodes, Bits(0u)), origin, direction, 1e-5f, tMax, anyHit);
@@ -145,51 +180,107 @@ Expr RtTrace(KernelContext& k, int nodes, int triangles, Expr origin, Expr direc
     }
     const Expr o = Combine(origin.x(), origin.y(), origin.z(), Expr(0.0f)), d = Combine(direction.x(), direction.y(), direction.z(), Expr(0.0f));
     auto safeInv = [](Expr c) { return 1.0f / Select(Less(Abs(c), Expr(1e-20f)), Expr(1e-20f), c); };
-    const Expr inv = Combine(safeInv(d.x()), safeInv(d.y()), safeInv(d.z()), Expr(0.0f));
+    const Expr ix = safeInv(d.x()), iy = safeInv(d.y()), iz = safeInv(d.z());
     auto xyz = [](Expr v) { return Combine(v.x(), v.y(), v.z(), Expr(0.0f)); };
-    // acc = (node, best t, best triangle, unused). The walk ends when node runs past the tree (miss of the root).
-    const Expr result = k.LoopWhile(std::clamp(maxSteps, 1, 4096), Combine(Expr(0.0f), Expr(tMax), Expr(-1.0f), Expr(0.0f)), [&](Expr, Expr acc) {
-        const Expr at = IMul(ToInt(acc.x()), Bits(8));
-        const Expr lo = k.Load(nodes, at), hi = k.Load(nodes, IAdd(at, Bits(4)));
-        const Expr t0 = (xyz(lo) - o) * inv, t1 = (xyz(hi) - o) * inv;
-        const Expr tn = Min(t0, t1), tf = Max(t0, t1);
-        const Expr tEnter = Max(Max(Max(tn.x(), tn.y()), tn.z()), Expr(0.0f)), tExit = Min(Min(Min(tf.x(), tf.y()), tf.z()), acc.y());
-        const Expr hitBox = 1.0f - Less(tExit, tEnter);
-        const Expr info = hi.w();
-        const Expr count = ToFloat(IAnd(info, Bits(7))), first = IShr(info, Bits(3));
-        Expr best = acc.y(), tri = acc.z();
-        for (int i = 0; i < 4; ++i) { // the leaf's triangles (count 0 for inner nodes: none tested)
-            const Expr active = hitBox * Less(Expr(float(i)), count);
+    // State: (current ref, best t, best triangle slot, stack depth + 16 if entries were lost) and a 12-entry stack in
+    // three float4s, top = s[0].x. Refs: >= 0 a wide node, < 0 a leaf (-1 - (first * 4 + count - 1)). Each step
+    // either tests a wide node's 4 boxes (the nearest hit child next, the other hits pushed far-first) or a leaf's
+    // triangles, then pops. A push past 12 drops the bottom entry; the walk then restarts at the root once the stack
+    // runs dry (with the best t found so far: correct, only slower - needs many hit siblings at every level).
+    constexpr float kNone = -1e9f;
+    constexpr int kRegs = kRtStackRegs;                         // float4s of stack
+    constexpr float kCap = float(kRegs * 4), kLost = 64.0f;      // entries; the "entries were lost" flag
+    std::vector<Expr> init(std::size_t(kRegs) + 1, Expr(kNone));
+    init[0] = Combine(Expr(0.0f), Expr(tMax), Expr(-1.0f), Expr(0.0f));
+    const std::vector<Expr> result = k.LoopWhile(std::clamp(maxSteps, 1, 4096), init, [&](Expr, const std::vector<Expr>& acc) {
+        const Expr st = acc[0];
+        std::vector<Expr> sk(acc.begin() + 1, acc.end());
+        const Expr ref = st.x();
+        const Expr isLeaf = Less(ref, Expr(0.0f));
+        Expr best = st.y(), tri = st.z();
+        // ---- a leaf: up to 4 triangles (inactive when this is a wide node)
+        const Expr code = Max(-1.0f - ref, Expr(0.0f));
+        const Expr firstF = Floor(code * 0.25f);
+        const Expr count = (code - firstF * 4.0f + 1.0f) * isLeaf;
+        const Expr first = ToInt(firstF);
+        for (int i = 0; i < 4; ++i) {
+            const Expr active = Less(Expr(float(i)), count);
             const Expr ta = IMul(IAdd(first, Bits(std::uint32_t(i))), Bits(12));
             const Expr v0 = k.Load(triangles, ta), e1 = k.Load(triangles, IAdd(ta, Bits(4))), e2 = k.Load(triangles, IAdd(ta, Bits(8)));
             const Expr p = Cross3(d, xyz(e2));
             const Expr det = Dot3(xyz(e1), p);
             const Expr invDet = 1.0f / Select(Less(Abs(det), Expr(1e-12f)), Expr(1e-12f), det);
-            const Expr s = o - xyz(v0);
-            const Expr u = Dot3(s, p) * invDet;
-            const Expr q = Cross3(s, xyz(e1));
+            const Expr sv = o - xyz(v0);
+            const Expr u = Dot3(sv, p) * invDet;
+            const Expr q = Cross3(sv, xyz(e1));
             const Expr v = Dot3(d, q) * invDet;
             const Expr t = Dot3(xyz(e2), q) * invDet;
             const Expr ok = active * Less(Expr(1e-12f), Abs(det)) * (1.0f - Less(u, Expr(0.0f))) * (1.0f - Less(v, Expr(0.0f))) * (1.0f - Less(Expr(1.0f), u + v)) *
                             Less(Expr(1e-5f), t) * Less(t, best);
-            best = Select(ok, t, best), tri = Select(ok, ToFloat(first) + float(i), tri); // the slot (leaf order)
+            best = Select(ok, t, best), tri = Select(ok, firstF + float(i), tri); // the slot (leaf order)
         }
-        const Expr leaf = Less(Expr(0.5f), count);
-        const Expr next = Select(hitBox * (1.0f - leaf), acc.x() + 1.0f, ToFloat(lo.w())); // descend into the first child, else skip
-        Expr keepGoing = Less(next, ToFloat(k.Load(nodes, Bits(0)).w())); // past the root's miss (= the node count): done
+        // ---- a wide node: its 4 child boxes at once (lanes = children)
+        const Expr at = IMul(ToInt(Max(ref, Expr(0.0f))), Bits(28));
+        auto row = [&](std::uint32_t r) { return k.Load(nodes, IAdd(at, Bits(r * 4))); };
+        const Expr tx0 = (row(0) - o.x()) * ix, ty0 = (row(1) - o.y()) * iy, tz0 = (row(2) - o.z()) * iz;
+        const Expr tx1 = (row(3) - o.x()) * ix, ty1 = (row(4) - o.y()) * iy, tz1 = (row(5) - o.z()) * iz;
+        const Expr refs = row(6);
+        const Expr tEnter = Max(Max(Min(tx0, tx1), Min(ty0, ty1)), Max(Min(tz0, tz1), Expr(0.0f)));
+        const Expr tExit = Min(Min(Max(tx0, tx1), Max(ty0, ty1)), Min(Max(tz0, tz1), best));
+        const Expr hit = (1.0f - Less(tExit, tEnter)) * (1.0f - isLeaf);
+        // Sort the 4 (distance, ref) pairs, misses last (5 compare-swaps).
+        std::array<Expr, 4> dist = {Select(hit.x(), tEnter.x(), Expr(1e30f)), Select(hit.y(), tEnter.y(), Expr(1e30f)), Select(hit.z(), tEnter.z(), Expr(1e30f)),
+                                    Select(hit.w(), tEnter.w(), Expr(1e30f))};
+        std::array<Expr, 4> child = {refs.x(), refs.y(), refs.z(), refs.w()};
+        auto swap = [&](int a, int b) {
+            const Expr c = Less(dist[std::size_t(b)], dist[std::size_t(a)]);
+            const Expr da = Select(c, dist[std::size_t(b)], dist[std::size_t(a)]), db = Select(c, dist[std::size_t(a)], dist[std::size_t(b)]);
+            const Expr ra = Select(c, child[std::size_t(b)], child[std::size_t(a)]), rb = Select(c, child[std::size_t(a)], child[std::size_t(b)]);
+            dist[std::size_t(a)] = da, dist[std::size_t(b)] = db, child[std::size_t(a)] = ra, child[std::size_t(b)] = rb;
+        };
+        swap(0, 1), swap(2, 3), swap(0, 2), swap(1, 3), swap(1, 2);
+        Expr depth = st.w();
+        // Push the farther hits (3, 2, 1: the nearest of them ends on top).
+        for (int i = 3; i >= 1; --i) {
+            const Expr push = Less(dist[std::size_t(i)], Expr(1e29f));
+            const Expr n = depth - Floor(depth * (1.0f / kLost)) * kLost; // entries held
+            const Expr lost = Less(Expr(kCap - 0.5f), n) * push;          // full: the bottom one goes
+            for (int r = kRegs - 1; r >= 0; --r) {
+                const Expr in = r == 0 ? child[std::size_t(i)] : sk[std::size_t(r - 1)].w();
+                sk[std::size_t(r)] = Select(push, Combine(in, sk[std::size_t(r)].x(), sk[std::size_t(r)].y(), sk[std::size_t(r)].z()), sk[std::size_t(r)]);
+            }
+            depth = depth + push - lost + Select(lost * (1.0f - Less(Expr(kLost - 0.5f), depth)), Expr(kLost), Expr(0.0f)); // (lost flag set once)
+        }
+        // Next: the nearest hit child, else pop, else (stack empty) restart if entries were lost, else done.
+        const Expr descend = Less(dist[0], Expr(1e29f));
+        const Expr n = depth - Floor(depth * (1.0f / kLost)) * kLost;
+        const Expr lostFlag = Less(Expr(kLost - 0.5f), depth);
+        const Expr canPop = Less(Expr(0.5f), n);
+        const Expr pop = (1.0f - descend) * canPop;
+        const Expr restart = (1.0f - descend) * (1.0f - canPop) * lostFlag;
+        const Expr next = Select(descend, child[0], Select(pop, sk[0].x(), Expr(0.0f)));
+        for (int r = 0; r < kRegs; ++r) {
+            const Expr in = r + 1 < kRegs ? sk[std::size_t(r + 1)].x() : Expr(kNone);
+            sk[std::size_t(r)] = Select(pop, Combine(sk[std::size_t(r)].y(), sk[std::size_t(r)].z(), sk[std::size_t(r)].w(), in), sk[std::size_t(r)]);
+        }
+        depth = depth - pop - restart * kLost;
+        Expr keepGoing = Max(Max(descend, pop), restart);
         if (anyHit) { keepGoing = keepGoing * Less(tri, Expr(0.0f)); }
-        return std::pair{Combine(next, best, tri, Expr(0.0f)), keepGoing - 0.5f};
+        std::vector<Expr> out{Combine(next, best, tri, depth)};
+        out.insert(out.end(), sk.begin(), sk.end());
+        return std::pair{out, keepGoing - 0.5f};
     });
+    const Expr resultState = result[0];
     // The best hit's barycentrics and original index (its triangle loaded once more).
-    const Expr found = 1.0f - Less(result.z(), Expr(0.0f));
-    const Expr ta = IMul(ToInt(Max(result.z(), Expr(0.0f))), Bits(12));
+    const Expr found = 1.0f - Less(resultState.z(), Expr(0.0f));
+    const Expr ta = IMul(ToInt(Max(resultState.z(), Expr(0.0f))), Bits(12));
     const Expr v0 = k.Load(triangles, ta), e1 = k.Load(triangles, IAdd(ta, Bits(4))), e2 = k.Load(triangles, IAdd(ta, Bits(8)));
     const Expr p = Cross3(d, xyz(e2));
     const Expr det = Dot3(xyz(e1), p);
     const Expr invDet = 1.0f / Select(Less(Abs(det), Expr(1e-12f)), Expr(1e-12f), det);
     const Expr sv = o - xyz(v0);
     const Expr u = Dot3(sv, p) * invDet, v = Dot3(d, Cross3(sv, xyz(e1))) * invDet;
-    return Combine(result.y(), Select(found, ToFloat(v0.w()), Expr(-1.0f)), Select(found, u, Expr(0.0f)), Select(found, v, Expr(0.0f)));
+    return Combine(resultState.y(), Select(found, ToFloat(v0.w()), Expr(-1.0f)), Select(found, u, Expr(0.0f)), Select(found, v, Expr(0.0f)));
 }
 
 } // namespace macro::gfx

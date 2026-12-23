@@ -1,7 +1,7 @@
 #pragma once
 // Compute ray tracing without RT cores: a triangle BVH built on the CPU (binned SAH, leaves of up to 4 triangles)
-// and flattened depth-first with "miss" links, so a kernel walks it stacklessly - the whole traversal state fits in
-// one float4 (node, best t, best triangle), a LoopWhile. Uses: ray-traced shadows / AO, picking, lightmap baking.
+// collapsed to a 4-wide tree, walked by a kernel in nearest-child-first order with a short stack held in registers
+// (a LoopWhile carrying four float4s). Uses: ray-traced shadows / AO, picking, lightmap baking.
 #include <cstdint>
 #include <span>
 #include <string>
@@ -14,8 +14,10 @@ namespace macro::gfx {
 
 /// The flattened tree and triangles, ready to upload (RtUpload).
 struct RtScene {
-    /// 8 words per node: min xyz + miss index (the node after this subtree); max xyz + (first triangle << 3 | count),
-    /// count 0 = inner node (its first child is the next node).
+    /// 28 words per 4-wide node, child boxes as rows of 4 lanes: min x, min y, min z, max x, max y, max z, then the
+    /// children's refs as floats (>= 0 a node index, < 0 a leaf: -1 - (first triangle * 4 + count - 1), -1 with an
+    /// empty box for an unused slot). Node 0 is the root. At most 4M triangles (refs are exact
+    /// floats).
     std::vector<std::uint32_t> nodes;
     /// 12 words per triangle, in leaf order: v0 xyz + original index; edge1 xyz, 0; edge2 xyz, 0.
     std::vector<std::uint32_t> triangles;

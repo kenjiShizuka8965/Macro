@@ -352,6 +352,20 @@ public:
         out.erase(out.begin());
         return out;
     }
+    /// LoopWhile carrying several float4s: `body(i, accs)` returns {next accs (same count), keep going}.
+    template <typename F>
+    std::vector<Expr> LoopWhile(int maxCount, const std::vector<Expr>& init, F&& body) {
+        if (maxCount <= 0 || init.empty()) { return init; }
+        const std::uint32_t start = BeginLoop(maxCount, Expr(0.0f));
+        std::vector<Expr> acc{Expr(&m_graph, start)};
+        for (const Expr& e : init) { acc.push_back(LoopCarryOf(start, e)); }
+        const std::vector<Expr> carries(acc.begin() + 1, acc.end());
+        auto [next, keepGoing] = body(Expr(&m_graph, LoopIndexOf(start)), carries);
+        next.insert(next.begin(), acc[0]);
+        std::vector<Expr> out = EndLoopCarries(start, acc, next, keepGoing);
+        out.erase(out.begin());
+        return out;
+    }
     template <typename F>
     Expr LoopWhile(int maxCount, Expr init, F&& body) {
         if (maxCount <= 0) { return init; }
@@ -409,7 +423,7 @@ private:
     Expr EndLoop(std::uint32_t start, Expr next);
     Expr EndLoop(std::uint32_t start, Expr next, Expr keepGoing);
     Expr LoopCarryOf(std::uint32_t start, Expr init);
-    std::vector<Expr> EndLoopCarries(std::uint32_t start, const std::vector<Expr>& acc, const std::vector<Expr>& next);
+    std::vector<Expr> EndLoopCarries(std::uint32_t start, const std::vector<Expr>& acc, const std::vector<Expr>& next, Expr keepGoing = Expr());
 public:
 
 private:

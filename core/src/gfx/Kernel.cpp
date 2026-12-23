@@ -1097,7 +1097,7 @@ Expr KernelContext::LoopCarryOf(std::uint32_t start, Expr init) {
     return {&m_graph, m_graph.Add(n)};
 }
 
-std::vector<Expr> KernelContext::EndLoopCarries(std::uint32_t start, const std::vector<Expr>& acc, const std::vector<Expr>& next) {
+std::vector<Expr> KernelContext::EndLoopCarries(std::uint32_t start, const std::vector<Expr>& acc, const std::vector<Expr>& next, Expr keepGoing) {
     std::vector<Expr> out(acc.size());
     for (std::size_t k = 1; k < acc.size(); ++k) { // (before the LoopEnd: it keeps them through the memory chain)
         Node n;
@@ -1106,7 +1106,7 @@ std::vector<Expr> KernelContext::EndLoopCarries(std::uint32_t start, const std::
         n.b = Materialise(&m_graph, k < next.size() ? next[k] : acc[k]);
         Memory(n, true);
     }
-    out[0] = EndLoop(start, next.empty() ? acc[0] : next[0]);
+    out[0] = keepGoing.graph ? EndLoop(start, next.empty() ? acc[0] : next[0], keepGoing) : EndLoop(start, next.empty() ? acc[0] : next[0]);
     for (std::size_t k = 1; k < acc.size(); ++k) {
         Node n;
         n.op = Op::LoopCarryResult;

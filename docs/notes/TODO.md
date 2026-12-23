@@ -6,7 +6,7 @@
   5 contacts, 6 lip sync, 7 spring bones (cones, grab), 8 state params, 9-10 first pieces (lean, bump, hand hold -
   not wired into ProceduralRig yet: Procedural.hpp <-> Social.hpp would cycle; hips move the feet unless footLock).
   Left: grip selection, hugs.
-- [ ] 5 zero-copy video  - [ ] 6 compute BVH4 + selective RT + AO bake
+- [~] 5 zero-copy video (NV12 + named hw decoders done)  - [~] 6 compute BVH4 (done) + selective RT + AO bake
 - Follow-ups from the 23 Dec visual pass (HISTORY 05:20-09:35):
   - CI: confirm after the cache epoch (m5-air at bacc970: TAS -6 and fox exit 250 gone), xtx catching up (render-
     validate --parity, splat "loaded" line, web job with the new UI); p2p relay-only 100% loss on xtx (diagnostics

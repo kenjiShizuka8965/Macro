@@ -1233,3 +1233,11 @@
   the software decoders (they need no device set up from us and hand back NV12 in system memory). One that opens
   but fails before its first frame (no GPU / driver: seen here, cuvid opens without a GPU) falls through to the next
   candidate from the first packet. MACRO_VIDEO_SOFTWARE=1 skips them; media_info names the decoder used.
+- 18:40 sprint item 6 part 1, BVH4: RtScene is now a 4-wide tree (binned-SAH binary build collapsed by opening the
+  largest inner child; 28-word nodes, child boxes as lanes, refs as exact floats: <= 4M triangles). RtTrace walks
+  it nearest-child-first with a 16-entry stack in 4 float4 registers (new: LoopWhile carrying several float4s);
+  overflow drops the bottom entry and restarts from the root with the best t (correct; TestRayStackOverflow forces
+  it with 2048 stacked quads). llvmpipe, compute walk (MACRO_GFX_NO_RAY_QUERY=1), min times, BVH2 -> BVH4:
+  rt.trace 1419 -> 575 ms, rt.shadow 650 -> 480, rt.trace.diffuse 153 -> 83, rt.shadow.diffuse 105 -> 68;
+  rt.trace.1M now fits llvmpipe's 128 MB heap. A 12-entry stack was slower than BVH2 on incoherent rays
+  (restarts); 24 entries no better than 16.
