@@ -166,3 +166,30 @@ across its per-frame displacement × shutter).
 Each patch: the feature on every backend (or a stated, logged fallback), a setting with the right restart/live
 flag, a `lab3d --scene gallery` toggle + log line a TAS script can switch and check, gfx tests with numeric
 checks, one line in `docs/Features.md`.
+
+
+## Update 23 Dec 2026 — re-audit after bloom, depth export, fog, RT, decals
+
+Since 21 Dec: bloom, scene-depth export, froxel fog, 4-wide BVH compute RT with hybrid shadows, and projected
+decals (gfx forward, 16 per view) are in. Grepped again for the rest; still **missing**, compared with Godot 4
+Forward+ and Bevy 0.16 (both ship SSAO, TAA, SSR, DoF, motion blur, auto exposure, colour grading, cascaded and
+omni/spot shadows, atmosphere, decals, GPU-driven culling):
+
+| Gap | Why it matters here | Cost |
+|---|---|---|
+| Point / spot light shadows | only the sun casts; interiors (audio room) have none | cube / single maps per light, atlas |
+| Cascaded shadow maps | one map: blurry near or short range far | 2-4 renders of the casters |
+| More than 8 lights (clustered / tiled) | 8-light cap per view; froxel grid from fog could carry light lists | one compute pass |
+| GTAO / SSAO | the depth export exists now; RT AO bake is planned for static scenes | 1-2 half-res kernels |
+| TAA (+ jitter) | SMAA has no temporal stability; needed for VR / foveation and to denoise RT | motion vectors + history |
+| Motion vectors | prerequisite for TAA, motion blur, reprojection | a second render target |
+| Auto exposure + tonemap choice + LUT grading | fixed exposure; AgX / PBR-neutral exist in lib only | luminance reduce + 3D LUT |
+| Sky / atmosphere | hemisphere ambient only | a sky-view LUT (Hillaire 2020) |
+| SSR | RT reflections exist; SSR is the cheap tier | 1 ray-march kernel |
+| DoF, motion blur | cinematic / cut-scenes | 1-2 kernels each |
+| GPU-driven culling (frustum + Hi-Z occlusion) | 1M-triangle forest is all drawn | compute + indirect draws |
+| POM / terrain | in the 21 Dec plan (sections 3, 9) | see above |
+| Instanced / VAT draws in the BVH | RT shadows lose the crowd today | BVH refit per frame |
+
+Suggested order (per watt first): motion vectors -> TAA -> GTAO -> CSM -> spot/point shadows -> clustered
+lights -> auto exposure / LUT -> atmosphere -> GPU culling; SSR, DoF and motion blur after TAA.

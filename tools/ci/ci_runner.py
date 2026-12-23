@@ -505,6 +505,39 @@ def machine_load():
     return info
 
 
+def gpu_clock_sampler():
+    """While a GPU op runs: the highest memory / shader clock levels the amdgpu driver reports as active
+    (pp_dpm_mclk / pp_dpm_sclk, the line marked '*'), sampled every 20 ms - is the memory clock up when bandwidth
+    looks low? Returns (start, stop) where stop() gives {"mclk_mhz": .., "sclk_mhz": ..} or {} without amdgpu."""
+    import glob
+    import re as _re
+    import threading
+    files = {k: sorted(glob.glob(f"/sys/class/drm/card*/device/pp_dpm_{k}")) for k in ("mclk", "sclk")}
+    if not files["mclk"]:
+        return (lambda: None), (lambda: {})
+    best, stop_flag = {}, threading.Event()
+
+    def poll():
+        while not stop_flag.is_set():
+            for k, paths in files.items():
+                try:
+                    for line in open(paths[0], encoding="utf-8"):
+                        if "*" in line:
+                            m = _re.search(r"(\d+)\s*Mhz", line, _re.I)
+                            if m:
+                                best[k + "_mhz"] = max(best.get(k + "_mhz", 0), int(m.group(1)))
+                except OSError:
+                    pass
+            stop_flag.wait(0.02)
+    thread = threading.Thread(target=poll, daemon=True)
+
+    def stop():
+        stop_flag.set()
+        thread.join(1.0)
+        return dict(best)
+    return thread.start, stop
+
+
 def ops_job(home, repo, logs, machine):
     """Per-op perf "unit tests" (apps/gfx_demo/op_bench.cpp): every gfx op on its own, on the software backend and the
     GPU, one process per op so counters.Measure gives its energy (joules per op = process energy / iterations).
@@ -551,7 +584,10 @@ def ops_job(home, repo, logs, machine):
             report.unlink(missing_ok=True)
             meter = counters.Measure(f"ops-{key}", logs)
             cmd = [str(bench), "--backend", backend, "--op", op, "--seconds", "2", "--json", str(report)]
+            clock_start, clock_stop = gpu_clock_sampler() if backend == "gpu" else ((lambda: None), (lambda: {}))
+            clock_start()
             code, out, secs, timed_out = run(meter.wrap(cmd), cwd=repo, timeout=600)
+            clocks = clock_stop()
             stats = meter.finish()
             (logs / f"ops-{key}.log").write_text(out, encoding="utf-8")
             try:
@@ -580,12 +616,15 @@ def ops_job(home, repo, logs, machine):
                 rec["watts_above_idle"] = round(above / stats["wall_s"], 2)
                 rec["energy_domain"] = "gpu" if gpu_op else "cpu"
             rec["counters"] = stats # wall / CPU time, cycles, cache and branch misses, energy (whatever this machine allows)
+            if clocks:
+                rec["gpu_clocks"] = clocks # (highest active amdgpu levels seen while it ran)
             runs[key] = rec
             thr = f", {r['throughput']:.2f} {r['unit']}" if r["throughput"] else ""
             if r.get("peak_share"):
                 thr += f" ({r['peak_share'] * 100:.0f}% of peak)"
             jpo = f", {rec['j_per_op'] * 1000:.3f} mJ/op ({rec['energy_domain'].upper()} above idle, {rec['watts_above_idle']:.1f} W)" if "j_per_op" in rec else ""
-            line = f"op {op} ({backend}): {r['median_ms']:.3f} ms{thr}{jpo}"
+            clk = f" [mclk {clocks.get('mclk_mhz', '?')} / sclk {clocks.get('sclk_mhz', '?')} MHz]" if clocks else ""
+            line = f"op {op} ({backend}): {r['median_ms']:.3f} ms{thr}{jpo}{clk}"
             prev = previous.get(key)
             if prev and prev.get("median_ms") and prev.get("device") == r["device"] and prev.get("what", r["what"]) == r["what"]:
                 change = r["median_ms"] / prev["median_ms"] - 1.0

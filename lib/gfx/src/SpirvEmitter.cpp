@@ -336,7 +336,10 @@ public:
         } else if (m_fragment) {
             Emit(m.executionModes, OpExecutionMode, {main, ModeOriginUpperLeft});
         } else {
-            if (m_graph.sharedWords > 0) { // (shared memory: groups of 64 threads along x, as the software backend's lanes)
+            // Shared memory: groups of 64 threads along x, as the software backend's lanes. Compute steps reading no
+            // native (tiled) texture too: a wave then covers 64 consecutive threads - one contiguous run of a linear
+            // buffer or image row - instead of 8 short runs 8 rows apart (DRAM pages, xtx bandwidth).
+            if (LinearGroups(m_graph.sharedWords, m_compute, m_native)) {
                 Emit(m.executionModes, OpExecutionMode, {main, ModeLocalSize, 64, 1, 1});
             } else {
                 Emit(m.executionModes, OpExecutionMode, {main, ModeLocalSize, kKernelGroupSize, kKernelGroupSize, 1});

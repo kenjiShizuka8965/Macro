@@ -29,6 +29,8 @@ void SetCooperativeMatrixF16(bool on) noexcept;
 bool CooperativeMatrixF16() noexcept;
 
 inline constexpr std::uint32_t kKernelGroupSize = 8; // 8x8 threads per group
+/// 64 x 1 groups instead of 8 x 8 (the emitter's local size and the backend's dispatch must agree).
+inline bool LinearGroups(std::uint32_t sharedWords, bool compute, std::uint32_t nativeMask) { return sharedWords > 0 || (compute && nativeMask == 0); }
 
 inline std::uint32_t WordsPerPixel(Format f) { return f == Format::RGBA8 || f == Format::SRGBA8 ? 1u : f == Format::RGBA16F ? 2u : 4u; }
 

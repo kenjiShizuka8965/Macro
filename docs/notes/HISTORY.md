@@ -1260,3 +1260,11 @@
   soft 5% rim + z-end fade + angle fade. GL ignores them (as fog / RT). lab3d scene 2: a wet patch and three ring
   decals (not in --parity). TestDecals (software + Vulkan): face centre turns red, off-centre and a decal from
   behind change nothing. View3D layout changed: cache epoch bumped.
+- 20:30 bandwidth follow-up: xtx CI at 504600e shows no change from the 128-bit accesses (RADV already merged the
+  words). Dumped the real RDNA3 ISA here with RADV's null winsys (RADV_FORCE_FAMILY=navi31 + a 60-line Vulkan
+  program creating the pipeline, /tmp/isa/isa.c; RADV_DEBUG=shaders): the copy is buffer_load_b128 +
+  buffer_store_b128, params as uniform loads - the code is fine. Two suspects left: (1) 8x8 groups for Compute
+  steps: each wave reads 8 runs of 128 B, 8 rows (4 MB) apart, not 1 KB contiguous - Compute steps with no native
+  texture now use 64x1 groups (LinearGroups; Kernel image steps keep 8x8); (2) the memory clock not ramping for
+  sub-ms kernels: ci_runner now samples amdgpu pp_dpm_mclk / sclk during each GPU op and prints them.
+  shared.reduce / lib.scan (already 64x1) also sit at ~580 GB/s, so (2) is the likelier one.
