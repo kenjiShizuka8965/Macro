@@ -45,6 +45,7 @@ constexpr Backend kGpu = Backend::Vulkan;
 int g_raySide = 1024;
 /// Smaller work sizes on the software backend (the CPU is ~100x slower than a GPU at these).
 bool g_small = false;
+bool g_cpuDevice = false; ///< the GPU backend runs on a CPU device (llvmpipe): the 16M-ray ops would trip its frame timeout
 
 /// Published peaks for devices CI runs on (FP32 TFLOPS, memory GB/s): results are also shown as a share of these.
 struct Peak { const char* match; double tflops, gbps; };
@@ -94,6 +95,22 @@ struct Data { // inputs kept alive for the whole run (Storage / Texture keep spa
         }
         return RtScene::Build(pos);
     }();
+    /// 1M small triangles in the same volume (built on first use: only rt.trace.1M's process pays for it)
+    const RtScene& RtBig() {
+        if (!rtBig) {
+            std::vector<Vec3> pos;
+            pos.reserve(3'000'000);
+            std::uint32_t s = 777;
+            auto rnd = [&] { s = s * 1664525u + 1013904223u; return float(s >> 8) / 16777216.0f; };
+            for (int t = 0; t < 1'000'000; ++t) {
+                const Vec3 c{rnd() * 8 - 4, rnd() * 8 - 4, rnd() * 8 - 12};
+                for (int v = 0; v < 3; ++v) { pos.push_back(c + Vec3{rnd() - 0.5f, rnd() - 0.5f, rnd() - 0.5f} * 0.08f); }
+            }
+            rtBig = std::make_unique<RtScene>(RtScene::Build(pos));
+        }
+        return *rtBig;
+    }
+    std::unique_ptr<RtScene> rtBig;
 };
 
 std::vector<BenchOp> MakeOps(Data& d) {
@@ -120,6 +137,19 @@ std::vector<BenchOp> MakeOps(Data& d) {
                        f.Compute("op.mem.copy", 1024, n / 4 / 1024, {}, bufs, [](KernelContext& k) {
                            const Expr i = IMul(k.ThreadIndex(), Bits(4u));
                            return k.Store(1, i, k.Load(0, i));
+                       });
+                   }});
+    ops.push_back({"mem.copy4", "GB/s", double(copyWords) * 8 / 1e9, "the same copy, 4 independent float4 per thread (loads in flight together)",
+                   [&d, copyWords](FrameBuilder& f) {
+                       const std::uint32_t n = copyWords, quarter = n / 4; // thread t copies float4 t of each quarter
+                       const std::span<const std::uint32_t> in(d.big.data(), n);
+                       const StorageBuffer bufs[] = {f.Storage("op.copy.in", n, in, 1), f.Storage("op.copy.out", n, {}, 1)};
+                       f.Compute("op.mem.copy4", 1024, n / 16 / 1024, {}, bufs, [quarter](KernelContext& k) {
+                           Expr at[4], v[4];
+                           for (std::uint32_t q = 0; q < 4; ++q) { at[q] = IAdd(IMul(k.ThreadIndex(), Bits(4u)), Bits(q * quarter)), v[q] = k.Load(0, at[q]); }
+                           Expr last;
+                           for (std::uint32_t q = 0; q < 4; ++q) { last = k.Store(1, at[q], v[q]); }
+                           return last;
                        });
                    }});
     ops.push_back({"tex.sample", "GB/s", 2048.0 * 2048 * 16 / 1e9, "2048x2048 RGBA32F bilinear samples (one per texel)",
@@ -230,6 +260,46 @@ std::vector<BenchOp> MakeOps(Data& d) {
                            return k.StoreWord(2, k.ThreadIndex(), hit.y());
                        });
                    }});
+    // Ray tracing as the renderer meets it (GLM audit 2026-12-22): many rays per launch (launch overhead out of the
+    // number), incoherent directions (shadow / AO / bounce rays), and a scene too big for the caches.
+    const int bundle = g_small || g_cpuDevice ? 64 : 1024; // threads per side; 16 rays each
+    auto rtOp = [&d, bundle](const char* name, const RtScene* (*scene)(Data&), bool diffuse, bool anyHit) {
+        return [&d, bundle, name, scene, diffuse, anyHit](FrameBuilder& f) {
+            const RtBuffers rt = RtUpload(f, std::string("op.") + name, *scene(d), 1);
+            const StorageBuffer bufs[] = {rt.nodes, rt.triangles, f.Storage(std::string("op.") + name + ".out", std::uint32_t(bundle * bundle), {}, 1)};
+            f.Compute(std::string("op.") + name, std::uint32_t(bundle), std::uint32_t(bundle), {}, bufs, [bundle, diffuse, anyHit](KernelContext& k) {
+                const Expr id = k.ThreadId();
+                const float side = float(bundle);
+                const Expr sum = k.Loop(16, Expr(0.0f), [&](Expr j, Expr acc) {
+                    Expr dir, origin;
+                    if (diffuse) { // from the middle of the field, a direction per (thread, ray) from an integer hash
+                        Expr h = IXor(IMul(IAdd(IMul(k.ThreadIndex(), Bits(16u)), ToInt(j)), Bits(0x9E3779B1u)), Bits(0x85EBCA6Bu));
+                        h = IXor(h, IShr(h, Bits(15u)));
+                        h = IMul(h, Bits(0x2C1B3C6Du));
+                        const Expr u = ToFloat(IAnd(h, Bits(0xFFFFu))) / 65536.0f, w = ToFloat(IAnd(IShr(h, Bits(16u)), Bits(0xFFFFu))) / 65536.0f;
+                        const Expr z = u * 2.0f - 1.0f, r = Sqrt(Max(Expr(1.0f) - z * z, Expr(0.0f))), phi = w * 6.2831853f;
+                        dir = Combine(r * Cos(phi), r * Sin(phi), z, Expr(0.0f)), origin = Combine(Expr(0.0f), Expr(0.0f), Expr(-8.0f), Expr(0.0f));
+                    } else { // a camera's rays, 4x4 sub-pixel offsets
+                        const Expr sx = (ToFloat(id.x()) + (j - Floor(j / 4.0f) * 4.0f + 0.5f) / 4.0f) / side, sy = (ToFloat(id.y()) + (Floor(j / 4.0f) + 0.5f) / 4.0f) / side;
+                        const Expr dv = Combine((sx - 0.5f) * 1.2f, (sy - 0.5f) * 1.2f, Expr(-1.0f), Expr(0.0f));
+                        dir = dv / Sqrt(Dot3(dv, dv)), origin = Combine(Expr(0.0f), Expr(0.0f), Expr(0.0f), Expr(0.0f));
+                    }
+                    const Expr hit = RtTrace(k, 0, 1, origin, dir, 100.0f, anyHit);
+                    return acc + (anyHit ? hit.y() : hit.x());
+                });
+                return k.StoreWord(2, k.ThreadIndex(), sum);
+            });
+        };
+    };
+    const double rays16 = double(bundle) * bundle * 16 / 1e6;
+    ops.push_back({"rt.trace.x16", "Mrays/s", rays16, "16 camera rays per thread (16M GPU / 64k software) into the 20k-triangle BVH",
+                   rtOp("rt.trace.x16", [](Data& dd) -> const RtScene* { return &dd.rt; }, false, false)});
+    ops.push_back({"rt.trace.diffuse", "Mrays/s", rays16, "16 random-direction rays per thread from inside the 20k-triangle field (incoherent)",
+                   rtOp("rt.trace.diffuse", [](Data& dd) -> const RtScene* { return &dd.rt; }, true, false)});
+    ops.push_back({"rt.shadow.diffuse", "Mrays/s", rays16, "the incoherent rays as any-hit (AO / shadow-like)",
+                   rtOp("rt.shadow.diffuse", [](Data& dd) -> const RtScene* { return &dd.rt; }, true, true)});
+    ops.push_back({"rt.trace.1M", "Mrays/s", rays16, "16 camera rays per thread into a 1M-triangle BVH (beyond the caches)",
+                   rtOp("rt.trace.1M", [](Data& dd) -> const RtScene* { return &dd.RtBig(); }, false, false)});
     // Storage dtypes (lib/Dtypes.cpp): typed loads decoded to f32 (GB/s of the stored type), one typed store, and
     // GGUF dequantisation (GB/s of the quantised bytes read)
     const std::uint32_t dtElems = g_small ? 1u << 22 : 1u << 25;
@@ -479,6 +549,7 @@ int main(int argc, char** argv) {
     for (Backend b : backends) {
         g_raySide = b == Backend::Software ? 256 : 1024;
         g_small = b == Backend::Software;
+        if (b != Backend::Software) { Renderer probe(nullptr, CompileOptions{}, b); g_cpuDevice = probe.Capabilities().cpu; }
         ops = MakeOps(data); // (work sizes that depend on the backend)
         for (const BenchOp& op : ops) {
             if (!opArg.empty() && ("," + opArg + ",").find(std::string(",") + op.name + ",") == std::string::npos) { continue; }
