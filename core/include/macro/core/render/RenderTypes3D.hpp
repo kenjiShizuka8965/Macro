@@ -76,7 +76,9 @@ struct Light3D {
     float intensity = 1.0f;               ///< multiplies colour (directional: lux-like; point: at 1 m)
     float range = 10.0f;                  ///< point / spot: fades to zero here
     float innerCone = 0.3f, outerCone = 0.5f; ///< spot: half-angles in radians
-    bool shadows = false;                 ///< directional only for now (one shadow map per view)
+    /// Casts shadows. Directional: the sun map (the first such light). Spot / point (gfx renderer): a tile of the
+    /// local shadow atlas (spot: one perspective map; point: six cube faces) - up to 16 tiles a view, in light order.
+    bool shadows = false;
 
     static Light3D Sun(Vec3 direction, Color color, float intensity, bool shadows = true) {
         Light3D l;
@@ -119,6 +121,7 @@ struct ShadowSettings {
     /// (practical split, mostly logarithmic) - sharp shadows near the camera and still out to `distance`, for the
     /// memory of one map. 1 = one map over the whole distance.
     int cascades = 1;
+    int localResolution = 512; ///< spot / point light shadow tiles (a 4 x 4 atlas of them)
 };
 
 /// Vertex animation (crowds): a skinned clip baked to positions + normals per frame per vertex (8 floats: px py pz nx,
@@ -247,6 +250,11 @@ struct View3D {
     /// normal offset (metres, ~1.5 of its texels). shadowViewProjection still covers the whole distance (GL, culling).
     struct ShadowCascade { Mat4 viewProjection{}; float depthBias = 0.0f, normalBias = 0.0f; };
     std::vector<ShadowCascade> shadowCascades;
+    /// Spot / point light shadows (front end; gfx renderer): atlas tiles in order, a point light's six faces together
+    /// (+x, -x, +y, -y, +z, -z). `light` indexes `lights` (one of the first 8: the ones that shade).
+    struct LocalShadow { Mat4 viewProjection{}; float depthBias = 0.0f, normalBias = 0.0f; std::uint8_t light = 0, face = 0; };
+    std::vector<LocalShadow> localShadows;
+    std::vector<Draw3D> localShadowCasters; ///< casters within the shadowed local lights' ranges
     bool hasShadows = false;
     std::vector<Draw3D> draws;    ///< opaque + masked first (front to back), then blended (back to front)
     std::vector<Draw3D> shadowCasters;

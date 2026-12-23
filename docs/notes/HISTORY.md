@@ -1316,3 +1316,11 @@
   with that cascade's normal offset and bias; fog samples the last cascade through a quadrant-aimed matrix.
   lab3d (not --parity) and the model viewer use 4. Screens: capsule / fox shadow edges sharp where the single map
   was stair-stepped. Module tests, render-validate, viewer TAS on both renderers pass.
+- 21:10 spot / point light shadows (plan 7): Light3D::shadows now means something for spot (one perspective tile,
+  cone + margin) and point lights (six 90-degree cube faces), up to 16 tiles in a 4 x 4 atlas (localResolution 512
+  per tile). Front end: tile matrices, depth bias (2 cm at a third of the range in perspective depth), normal offset
+  (1.5 texels there), and casters within the lights' ranges. gfx: all tiles raster into one atlas sharing one depth
+  buffer - the vertex program moves each tile's clip position into its quadrant and LocalShadowFragment discards
+  outside it (no per-tile viewport needed); the lit pass picks a point light's face by the major axis and does 3x3
+  PCF. Redrawn every frame (no cache yet). TestLocalShadows (software + Vulkan, spot and point): behind the box
+  2.03 -> 0.001, the open plane unchanged. lab3d: the audio room's main light and the gallery's spark light cast them.

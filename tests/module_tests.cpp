@@ -2489,6 +2489,68 @@ static void TestAmbientOcclusion(gfx::Backend backend = gfx::Backend::Software) 
     CHECK(on[most] < off[most] * 0.92f && mx > 30 && mx < 66 && my > 20 && std::fabs(farOn - farOff) < farOff * 0.02f);
 }
 
+/// Spot and point light shadows: a light up and to the side of a box casts the box's shadow onto the plane on the
+/// far side (spot: one tile; point: the cube face looking down), and the plane outside the shadow keeps its light.
+static void TestLocalShadows(gfx::Backend backend = gfx::Backend::Software) {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakePlane({20, 20}));
+    scene.CreateMesh(2, MakeBox({1, 1, 1}));
+    const Vec3 lightPos{2, 4, 0};
+    auto render = [&](Light3D::Type type, bool shadows) {
+        View3D v;
+        v.width = 96, v.height = 96, v.target = TextureId{50};
+        v.cameraPosition = {0, 8, 0.01f};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}), v.projection = Mat4::Perspective(0.9f, 1.0f, 0.1f, 100.0f);
+        v.antiAlias = View3D::AntiAlias::None;
+        v.ambientSky = v.ambientGround = Color{0.02f, 0.02f, 0.02f, 1};
+        Light3D l = type == Light3D::Type::Point ? Light3D::Point(lightPos, Color::White(), 20.0f, 15.0f) : Light3D::Point(lightPos, Color::White(), 20.0f, 15.0f);
+        l.type = type, l.direction = Vec3{-0.4f, -1.0f, 0.0f}.Normalized(), l.innerCone = 0.7f, l.outerCone = 0.9f, l.shadows = shadows;
+        v.lights = {l};
+        Draw3D plane, box;
+        plane.mesh = MeshId{1}, plane.world = Mat4::Identity();
+        box.mesh = MeshId{2}, box.world = Mat4::Translation({0, 0.5f, 0});
+        v.draws = {box, plane};
+        if (shadows) { // (what the Renderer3D front end makes)
+            v.localShadowCasters = v.draws;
+            const int faces = type == Light3D::Type::Point ? 6 : 1;
+            const float fov = faces == 6 ? 1.5707963f : 2.0f * l.outerCone + 0.1f;
+            const Vec3 dirs[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+            const Vec3 ups[6] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
+            for (int f = 0; f < faces; ++f) {
+                View3D::LocalShadow ls;
+                const Vec3 dir = faces == 6 ? dirs[f] : l.direction;
+                ls.viewProjection = Mat4::Perspective(fov, 1.0f, 0.075f, 15.0f) * Mat4::LookAt(lightPos, lightPos + dir, faces == 6 ? ups[f] : Vec3{0, 0, 1});
+                ls.depthBias = 0.0005f, ls.normalBias = 0.03f, ls.face = std::uint8_t(f);
+                v.localShadows.push_back(ls);
+            }
+        }
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        std::vector<float> lum(96 * 96);
+        if (const gfx::ImageData* c = r.Read(id)) {
+            for (std::size_t i = 0; i < lum.size() && i * 4 + 2 < c->rgba.size(); ++i) { lum[i] = c->rgba[i * 4] + c->rgba[i * 4 + 1] + c->rgba[i * 4 + 2]; }
+        }
+        const Mat4 vp = v.projection * v.view;
+        auto pixel = [&](Vec3 w) {
+            const Vec4 c = vp * Vec4{w.x, w.y, w.z, 1.0f};
+            const int px = int((c.x / c.w * 0.5f + 0.5f) * 96.0f), py = int((0.5f - c.y / c.w * 0.5f) * 96.0f);
+            return lum[std::size_t(std::clamp(py, 0, 95) * 96 + std::clamp(px, 0, 95))];
+        };
+        return std::array<float, 2>{pixel({-0.95f, 0, 0}), pixel({2.5f, 0, 0})}; // (in the box's shadow, out in the light)
+    };
+    for (Light3D::Type type : {Light3D::Type::Spot, Light3D::Type::Point}) {
+        const auto lit = render(type, false), shadowed = render(type, true);
+        std::printf("local shadows (%s, %s): behind the box %.3f -> %.3f, in the open %.3f -> %.3f\n", backend == gfx::Backend::Software ? "software" : "vulkan",
+                    type == Light3D::Type::Point ? "point" : "spot", lit[0], shadowed[0], lit[1], shadowed[1]);
+        CHECK(lit[0] > 0.2f && shadowed[0] < lit[0] * 0.3f && std::fabs(shadowed[1] - lit[1]) < lit[1] * 0.05f);
+    }
+}
+
 /// GPU skinning (joint matrices in a storage buffer, skinned in the vertex program) draws what CPU skinning drew: a
 /// box whose top half follows a rotated, lifted joint (vertices in between blend both), casting a shadow.
 static void TestGpuSkinning(gfx::Backend backend = gfx::Backend::Software) {
@@ -4759,6 +4821,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "localshadows") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "ao") { TestAmbientOcclusion(); TestAmbientOcclusion(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "taa") { TestTaa(); TestTaa(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "decals") { TestDecals(); TestDecals(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -4838,6 +4901,8 @@ int main() {
     TestTaa(gfx::Backend::Vulkan);
     TestAmbientOcclusion();
     TestAmbientOcclusion(gfx::Backend::Vulkan);
+    TestLocalShadows();
+    TestLocalShadows(gfx::Backend::Vulkan);
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

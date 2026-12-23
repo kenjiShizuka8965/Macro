@@ -269,6 +269,45 @@ void Renderer3D::EndView() {
         }
         m_stats.shadowCasters += std::uint32_t(m_view.shadowCasters.size());
     }
+    // Spot / point light shadows: perspective tiles (spot: its cone; point: six 90-degree cube faces), up to 16.
+    if (m_view.shadows.localResolution > 0 && m_device.Supports3D()) {
+        std::vector<std::pair<Vec3, float>> spheres;
+        for (std::size_t li = 0; li < m_view.lights.size() && li < 8; ++li) {
+            const Light3D& l = m_view.lights[li];
+            if (!l.shadows || l.type == Light3D::Type::Directional) { continue; }
+            const int faces = l.type == Light3D::Type::Point ? 6 : 1;
+            if (m_view.localShadows.size() + std::size_t(faces) > 16) { break; }
+            const float nearZ = std::max(0.05f, l.range * 0.005f), farZ = std::max(l.range, nearZ * 2.0f);
+            const float fov = l.type == Light3D::Type::Point ? 1.5707963f : std::min(2.0f * l.outerCone + 0.1f, 2.9f);
+            // Bias: the depth step of ~2 cm at a third of the range, and a normal offset of 1.5 texels there.
+            const float d = farZ * 0.33f;
+            const float depthBias = 0.02f * farZ * nearZ / ((farZ - nearZ) * d * d);
+            const float texel = 2.0f * d * std::tan(fov * 0.5f) / float(m_view.shadows.localResolution);
+            const Mat4 proj = Mat4::Perspective(fov, 1.0f, nearZ, farZ);
+            static const Vec3 kDirs[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+            static const Vec3 kUps[6] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
+            for (int f = 0; f < faces; ++f) {
+                const Vec3 dir = faces == 6 ? kDirs[f] : l.direction.Normalized();
+                const Vec3 up = faces == 6 ? kUps[f] : (std::fabs(dir.y) > 0.99f ? Vec3{0, 0, 1} : Vec3{0, 1, 0});
+                View3D::LocalShadow ls;
+                ls.viewProjection = proj * Mat4::LookAt(l.position, l.position + dir, up);
+                ls.depthBias = depthBias, ls.normalBias = std::max(m_view.shadows.normalBias, texel * 1.5f);
+                ls.light = std::uint8_t(li), ls.face = std::uint8_t(f);
+                m_view.localShadows.push_back(ls);
+            }
+            spheres.push_back({l.position, farZ});
+        }
+        if (!spheres.empty()) {
+            for (const Candidate& c : m_candidates) {
+                if (!c.draw.material.castsShadows || c.draw.material.alpha == Material3D::Alpha::Blend) { continue; }
+                const Vec3 centre = (c.bounds.min + c.bounds.max) * 0.5f, half = (c.bounds.max - c.bounds.min) * 0.5f;
+                const float r = half.Length();
+                for (const auto& [p, range] : spheres) {
+                    if ((centre - p).Length() < range + r) { m_view.localShadowCasters.push_back(c.draw); break; }
+                }
+            }
+        }
+    }
     // Opaque and masked: front to back (early depth rejection); blended: back to front.
     std::vector<const Candidate*> opaque, blended;
     for (const Candidate& c : m_candidates) {

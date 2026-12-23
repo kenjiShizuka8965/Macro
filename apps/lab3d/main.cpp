@@ -556,11 +556,15 @@ private:
                 m_r3->DrawDecal(ring);
             }
         }
-        m_r3->AddLight(Light3D::Point({8, 1.0f, -2}, Color::FromHex(0xFFB347FF), 8.0f, 8.0f));
+        Light3D sparkLight = Light3D::Point({8, 1.0f, -2}, Color::FromHex(0xFFB347FF), 8.0f, 8.0f);
+        sparkLight.shadows = !g_parity; // (gfx: the crowd near the sparks casts point-light shadows)
+        m_r3->AddLight(sparkLight);
     }
 
     void DrawAudioRoom() {
-        m_r3->AddLight(Light3D::Point({0, 3.5f, -5}, Color::FromHex(0xFFE8C8FF), 25.0f, 20.0f));
+        Light3D main = Light3D::Point({0, 3.5f, -5}, Color::FromHex(0xFFE8C8FF), 25.0f, 20.0f);
+        main.shadows = true; // (gfx: six cube-face tiles of the local shadow atlas)
+        m_r3->AddLight(main);
         m_r3->AddLight(Light3D::Point({0, 2.6f, 5}, Color::FromHex(0xC8D8FFFF), 8.0f, 8.0f));
         m_r3->AddLight(Light3D::Point({0, 2.6f, 12}, Color::FromHex(0xFFD0E0FF), 10.0f, 8.0f));
         for (const Wall& w : m_walls) { DrawBoxAt(w.centre, w.size, w.material); }

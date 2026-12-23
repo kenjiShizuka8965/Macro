@@ -179,6 +179,33 @@ const gfx::KernelGraph& ShadowFragment() {
     }, 0);
     return g;
 }
+/// Spot / point light shadow tiles: the shadow vertex's clip position moved into its atlas tile (record 56 = tile
+/// scale, 57-58 = tile centre in clip units), the unmoved one as varying 0; the fragment drops what falls outside the
+/// tile (no viewport per tile: one shared atlas image and depth buffer).
+const gfx::KernelGraph& LocalShadowVertex(bool instanced, bool vat, bool skin) {
+    auto build = [](bool inst, bool v, bool sk) {
+        return gfx::BuildVertexProgram([=](KernelContext& k) {
+            const Expr pos = v ? VatVertex(k).first : sk ? SkinVertex(k).pos : Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
+            const Expr clip = MulMat(k, 32, ModelMul(k, inst, pos));
+            const Expr placed = Combine(clip.x() * k.Instance(56) + k.Instance(57) * clip.w(), clip.y() * k.Instance(56) + k.Instance(58) * clip.w(), clip.z(), clip.w());
+            return gfx::VertexOutput{placed, {clip}};
+        }, 1);
+    };
+    static const gfx::KernelGraph g[4] = {build(false, false, false), build(true, false, false), build(false, false, true), build(true, true, false)};
+    return g[vat ? 3 : skin ? 2 : instanced ? 1 : 0];
+}
+const gfx::KernelGraph& LocalShadowFragment() {
+    static const gfx::KernelGraph g = gfx::BuildProgram([](KernelContext& k) {
+        const Expr c = k.Varying(0);
+        const Expr a0 = Saturate(c.z() / c.w()) * 255.0f;
+        const Expr r = Floor(a0), a1 = (a0 - r) * 255.0f;
+        const Expr gg = Floor(a1), a2 = (a1 - gg) * 255.0f;
+        const Expr b = Min(Floor(a2 + 0.5f), Expr(255.0f));
+        const Expr inside = Min(1.0f - Abs(c.x() / c.w()), 1.0f - Abs(c.y() / c.w()));
+        return ClipIfNegative(Min(inside, c.w()), Combine(r * (1.0f / 255.0f), gg * (1.0f / 255.0f), b * (1.0f / 255.0f), 1.0f));
+    }, 0);
+    return g;
+}
 /// Depth export (View3D::depthTarget): linear eye-space depth from the lit vertex's world position (varying 0) and
 /// the view matrix's third row (uniform 0): -(row . world), metres in front of the camera.
 const gfx::KernelGraph& DepthExportFragment() {
@@ -274,6 +301,10 @@ struct LightUniforms {
     /// Shadow cascades (after the lights): per cascade its light view-projection rows 0-3, then (depth bias, normal
     /// offset, atlas quadrant x, y in uv). Empty: one map (record 32-47 / the shadowClip varying).
     std::vector<std::array<float, 4>> cascades;
+    /// Spot / point shadows (after the cascades): per light, its tile count in `localTiles` (0, 1 or 6); per tile the
+    /// light view-projection rows 0-3, then (depth bias, normal offset, tile origin u, v); plus one row (tile scale).
+    std::vector<int> localTiles;
+    std::vector<std::array<float, 4>> local;
 };
 
 /// The lit programs' uniform values, in the order LitFragment creates its Uniform nodes: camera, shadow, ground, sky,
@@ -282,6 +313,7 @@ std::vector<std::array<float, 4>> LitUniformValues(const LightUniforms& L) {
     std::vector<std::array<float, 4>> u{L.camera, L.shadow, L.ground, L.sky};
     for (std::size_t i = 0; i < L.pos.size(); ++i) { u.insert(u.end(), {L.pos[i], L.dir[i], L.colour[i], L.cone[i]}); }
     u.insert(u.end(), L.cascades.begin(), L.cascades.end());
+    u.insert(u.end(), L.local.begin(), L.local.end());
     return u;
 }
 
@@ -295,6 +327,7 @@ std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const 
     key += mask ? 'M' : '-';
     for (std::size_t i = 0; i < L.pos.size(); ++i) { key += char('0' + int(L.pos[i][3])), key += L.colour[i][3] > 0.5f ? 'S' : '-'; }
     if (!L.cascades.empty()) { key += "C" + std::to_string(L.cascades.size() / 5); }
+    for (int t : L.localTiles) { key += char('a' + t); }
     return key;
 }
 
@@ -309,11 +342,13 @@ struct DecalUse { std::vector<int> slot; const std::vector<std::array<float, 4>>
 struct ToneUse { bool aces = true; std::array<float, 4> inverseExposure{1, 1, 1, 1}; };
 /// Screen-space AO in the lit pass: texture input `slot` (half-resolution, x = ambient visibility), -1 = none.
 struct AoUse { int slot = -1; };
+/// Spot / point light shadows in the lit pass: the local shadow atlas's texture input, -1 = none.
+struct LocalShadowUse { int slot = -1; };
 constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6;
 
 Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
                  int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {},
-                 const ToneUse& tone = {}, const AoUse& ao = {}) {
+                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -453,6 +488,41 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
             if (L.pos[i][3] > 1.5f) { // spot: smoothstep between the cone angles
                 const Expr t = Saturate((Dot3(-l, ld) - cone.y()) / Max(cone.x() - cone.y(), Expr(1e-4f)));
                 attenuation = attenuation * t * t * (3.0f - 2.0f * t);
+            }
+            const int tiles = i < L.localTiles.size() ? L.localTiles[i] : 0;
+            if (tiles > 0 && localShadow.slot >= 0) { // its shadow tile (point: the cube face the point lies on), 3x3 PCF
+                std::size_t first = 4 + 4 * L.pos.size() + L.cascades.size();
+                for (std::size_t j = 0; j < i; ++j) { first += std::size_t(L.localTiles[j]) * 5; }
+                std::size_t totalTiles = 0;
+                for (int t : L.localTiles) { totalTiles += std::size_t(t); }
+                const Expr scale = U[4 + 4 * L.pos.size() + L.cascades.size() + totalTiles * 5]; // (tile scale, atlas texel)
+                std::array<Expr, 5> m;
+                for (int r = 0; r < 5; ++r) { m[std::size_t(r)] = U[first + std::size_t(r)]; }
+                if (tiles == 6) {
+                    const Expr v = world - lp;
+                    const Expr ax = Abs(v.x()), ay = Abs(v.y()), az = Abs(v.z());
+                    const Expr isX = Less(ay, ax + 1e-6f) * Less(az, ax + 1e-6f), isY = (1.0f - isX) * Less(az, ay + 1e-6f);
+                    const Expr face = Select(isX - 0.5f, Select(v.x(), Expr(0.0f), Expr(1.0f)),
+                                             Select(isY - 0.5f, Select(v.y(), Expr(2.0f), Expr(3.0f)), Select(v.z(), Expr(4.0f), Expr(5.0f))));
+                    for (int r = 0; r < 5; ++r) {
+                        Expr row = U[first + 25 + std::size_t(r)];
+                        for (int fIdx = 4; fIdx >= 0; --fIdx) { row = Select(Less(Abs(face - float(fIdx)), Expr(0.5f)) - 0.5f, U[first + std::size_t(fIdx * 5 + r)], row); }
+                        m[std::size_t(r)] = row;
+                    }
+                }
+                const Expr wp = Combine(world.x(), world.y(), world.z(), 1.0f) + Normalize3(k.Varying(1)) * m[4].y();
+                const Expr clip = Combine(Dot4(m[0], wp), Dot4(m[1], wp), Dot4(m[2], wp), Dot4(m[3], wp));
+                const Expr pc = clip / Max(clip.w(), Expr(1e-6f));
+                const Expr suv = Combine(pc.x() * 0.5f + 0.5f, pc.y() * 0.5f + 0.5f, 0.0f, 0.0f) * scale.x() + Combine(m[4].z(), m[4].w(), 0.0f, 0.0f);
+                Expr litTaps = Expr(0.0f);
+                for (int y = -1; y <= 1; ++y) {
+                    for (int x = -1; x <= 1; ++x) {
+                        const Expr stored = ShadowDepth(k.SampleNearest(localShadow.slot, suv + Combine(scale.y() * float(x), scale.y() * float(y), 0.0f, 0.0f)));
+                        litTaps = litTaps + Select(stored - (pc.z() - m[4].x()), Expr(1.0f), Expr(0.0f));
+                    }
+                }
+                const Expr inside = Less(Expr(0.0f), clip.w()) * Less(pc.z(), Expr(1.0f));
+                attenuation = attenuation * Mix(Expr(1.0f), litTaps / 9.0f, inside);
             }
         }
         if (toon) { // ramp on half-Lambert (the cast shadow pulls it into shade, never to black) + the warm terminator band
@@ -918,6 +988,67 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             atlasTexel = {1.0f / float(2 * cs), 0.0f};
         }
     }
+    // 1b. Spot / point light shadows: every tile drawn into one atlas (4 x 4 tiles), sharing one depth buffer; each
+    //     tile's passes keep their fragments inside it (LocalShadowFragment). Redrawn every frame (lights move).
+    Image localAtlas{};
+    const std::uint32_t localTile = std::uint32_t(std::clamp(view.shadows.localResolution, 128, 1024));
+    std::vector<std::array<float, kRecordFloats>> localRecords;
+    if (!view.localShadows.empty() && !view.localShadowCasters.empty()) {
+        std::size_t localChunks = 0;
+        for (const Draw3D& d : view.localShadowCasters) { localChunks += d.instanceCount > 65535 ? (d.instanceCount - 1) / 65535 + 1 : 1; }
+        localRecords.reserve(view.localShadows.size() * localChunks);
+        const gfx::ImageDesc atlasDesc{4 * localTile, 4 * localTile, gfx::Format::RGBA8};
+        const std::string depthName = "3D local shadow depth " + std::to_string(view.target.value);
+        for (std::size_t t = 0; t < view.localShadows.size(); ++t) {
+            const View3D::LocalShadow& ls = view.localShadows[t];
+            const float col = float(t % 4), row = float(t / 4);
+            std::vector<gfx::MeshDraw> plainDraws, instancedDraws, skinDraws;
+            std::map<const VatClip*, std::vector<gfx::MeshDraw>> vatLists;
+            shadowVP = &ls.viewProjection;
+            for (const Draw3D& d : view.localShadowCasters) {
+                const auto it = m_meshes.find(d.mesh.value);
+                if (it == m_meshes.end() || it->second.topology != gfx::Topology::Triangles) { continue; }
+                std::array<float, kRecordFloats> r = record(d);
+                r[56] = 0.25f, r[57] = -1.0f + (2.0f * col + 1.0f) / 4.0f, r[58] = -1.0f + (2.0f * row + 1.0f) / 4.0f;
+                const bool skin = gpuSkin(d);
+                if (skin) { r[79] = float(d.firstJoint); }
+                localRecords.push_back(r);
+                const auto& rr = localRecords.back();
+                const std::span<const float> v = skin ? std::span<const float>(it->second.skinVertices) : Vertices(it->second, d, view);
+                const bool perFrame = !skin && v.data() != it->second.vertices.data();
+                gfx::MeshDraw md{d.mesh.value | (skin ? 1ull << 40 : 0), perFrame ? m_frame : it->second.version, v, 0, 0, std::span<const float>(rr.data(), rr.size()),
+                                 std::span<const std::uint32_t>(it->second.indices)};
+                std::vector<gfx::MeshDraw>& list = d.vat ? vatLists[d.vat] : skin ? skinDraws : d.instanceCount > 0 ? instancedDraws : plainDraws;
+                if (d.instanceCount == 0) { list.push_back(md); continue; }
+                for (std::uint32_t first = 0; first < d.instanceCount; first += 65535) {
+                    if (first > 0) {
+                        localRecords.push_back(localRecords.back()), localRecords.back()[62] = float(d.firstInstance + first);
+                        md.record = std::span<const float>(localRecords.back().data(), localRecords.back().size());
+                    }
+                    md.instances = std::min<std::uint32_t>(65535u, d.instanceCount - first);
+                    list.push_back(md);
+                }
+            }
+            shadowVP = &view.shadowViewProjection;
+            gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .varyings = 1, .fragment = &LocalShadowFragment(), .clear = {1, 1, 1, 1},
+                            .cull = gfx::Cull::None};
+            p.depth = depthName;
+            auto run = [&](const std::vector<gfx::MeshDraw>& list, const gfx::KernelGraph& vertex, std::span<const gfx::StorageBuffer> buffers, std::uint32_t floats) {
+                if (list.empty()) { return; }
+                p.vertex = &vertex, p.draws = list, p.buffers = buffers, p.vertexFloats = floats;
+                p.base = localAtlas, p.clearDepth = !localAtlas.IsValid();
+                localAtlas = f.RasterMeshes("3D local shadows", atlasDesc, p);
+            };
+            run(plainDraws, LocalShadowVertex(false, false, false), {}, kVertexFloats);
+            run(instancedDraws, LocalShadowVertex(true, false, false), instanceBuffers, kVertexFloats);
+            run(skinDraws, LocalShadowVertex(false, false, true), jointBuffers, kSkinVertexFloats);
+            for (auto& [clip, list] : vatLists) {
+                const std::vector<gfx::StorageBuffer> b = vatBuffers(*clip);
+                run(list, LocalShadowVertex(true, true, false), b, kVertexFloats);
+            }
+        }
+        ++m_passes;
+    }
     // 2. Light uniforms for the lit passes.
     auto linear = [](Color c, float k) { return std::array<float, 4>{SrgbToLinear(c.r) * k, SrgbToLinear(c.g) * k, SrgbToLinear(c.b) * k, 0.0f}; };
     LightUniforms L;
@@ -944,6 +1075,17 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         sunAssigned |= casts;
         L.colour.push_back(c);
         L.cone.push_back({std::cos(l.innerCone), std::cos(l.outerCone), 0, 0});
+    }
+    if (localAtlas.IsValid()) { // tiles per shaded light, in light order (the front end made them in that order)
+        L.localTiles.assign(L.pos.size(), 0);
+        for (std::size_t t = 0; t < view.localShadows.size(); ++t) {
+            const View3D::LocalShadow& ls = view.localShadows[t];
+            if (ls.light >= L.pos.size()) { continue; }
+            ++L.localTiles[ls.light];
+            for (int r = 0; r < 4; ++r) { L.local.push_back({ls.viewProjection.m[0][r], ls.viewProjection.m[1][r], ls.viewProjection.m[2][r], ls.viewProjection.m[3][r]}); }
+            L.local.push_back({ls.depthBias, ls.normalBias, float(t % 4) * 0.25f, float(t / 4) * 0.25f});
+        }
+        L.local.push_back({0.25f, 1.0f / float(4 * localTile), 0.0f, 0.0f});
     }
     std::vector<std::array<float, 4>> litUniforms = LitUniformValues(L);
     // Volumetric fog: the froxel grid for this view, read by every lit pass (sun = the shadow-casting directional light)
@@ -1259,6 +1401,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         }
         const int shadowSlot = shadowMap.IsValid() ? int(textures.size()) : -1;
         if (shadowMap.IsValid()) { textures.push_back(shadowMap); }
+        LocalShadowUse passLocal;
+        if (localAtlas.IsValid() && !key.hull) { passLocal.slot = int(textures.size()), textures.push_back(localAtlas); }
         AoUse passAo;
         if (aoImage.IsValid() && !key.blend && !key.hull) { passAo.slot = int(textures.size()), textures.push_back(aoImage); }
         DecalUse passDecals;
@@ -1287,7 +1431,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                                                                (f.HardwareRayQuery() ? "q" : "") : "");
         std::string decalKey = passDecals.slot.empty() ? std::string() : "D";
         for (int sl : passDecals.slot) { decalKey += char('a' + sl + 1); }
-        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "");
+        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "") + (passLocal.slot >= 0 ? "L" + std::to_string(passLocal.slot) : "");
         auto program = m_litPrograms.find(fullKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
@@ -1295,7 +1439,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
             k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(fullKey, std::move(g)).first;
