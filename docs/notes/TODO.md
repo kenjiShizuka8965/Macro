@@ -5,7 +5,7 @@
   later); 5 contacts, 8 state params, 7 spring bones (cones, grab), 6 lip sync done; 9 world interaction, 10 two-avatar kit
   left; web voice chat on swiftshader: presenting WebGPU canvases fails locally (shared image), see HISTORY 08:40;
   check CI's web job on xtx after these changes; check CI after the cache epoch (mac exit 250 / -6 gone?),
-  xtx render-validate gallery gfx vs gl, splat usage runs not loading the .ply; layout: div::before x overlaps the text of a fixed-height flex item (interaction2 #list); layout: vertical-rl block placed at the right edge (coverage text page); then visual checks (user 03:39: may view images - stitched frames - procedural animation + UI/HTML/CSS)
+  xtx render-validate gallery gfx vs gl,layout: div::before x overlaps the text of a fixed-height flex item (interaction2 #list); layout: vertical-rl block placed at the right edge (coverage text page); then visual checks (user 03:39: may view images - stitched frames - procedural animation + UI/HTML/CSS)
 - [ ] 5 zero-copy video  - [ ] 6 compute BVH4 + selective RT + AO bake
 
 ## NOW (user 22 Dec 15:10): P2P networking layer (design first, from the base up), then zero-copy video

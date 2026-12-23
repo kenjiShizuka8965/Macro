@@ -1210,3 +1210,5 @@
   seen here after the SettingInfo layout change. ci_runner: tools/ci/cache_epoch.txt (bump after a struct layout
   change in a widely included header) clears the repo's .zig-cache once per new value; bumped now. xtx at 878419b:
   render-validate gallery gfx vs gl over the limit, splat usage runs "model not loaded", p2p relay-only loss (known).
+- 09:05 xtx usage splat runs "model not loaded": model_viewer logged "N splats" without "loaded" for .ply files; now
+  "[Viewer] loaded FILE: N splats ...". Synthetic CI splats render (looked at one).

@@ -88,7 +88,7 @@ public:
             if (!m_splats.IsValid()) { ctx.log->Warn("Viewer", "this renderer cannot draw Gaussian splats yet: try --renderer gl"); }
             // Bounds after the orientation fix, from the core (2..98%) so far background splats don't shrink the view.
             m_splatBounds = cloud->coreBounds;
-            ctx.log->Info("Viewer", "{} splats, spherical harmonics degree {}  (U: flip up axis)", cloud->Count(), cloud->shDegree);
+            ctx.log->Info("Viewer", "loaded {}: {} splats, spherical harmonics degree {}  (U: flip up axis)", m_file, cloud->Count(), cloud->shDegree); // ("loaded": CI usage runs wait for it)
         } else {
             LoadModel(ctx);
         }
