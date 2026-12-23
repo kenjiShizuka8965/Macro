@@ -1,4 +1,17 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
+# Engine sprint to the game (user 23 Dec 02:03; promo: 2x usage until 3 Jan, ~50% of this week's quota used)
+Finish more engine work before Turbo Racers. Order:
+1. Splat perf in CI: sort + raster per million splats, gl / gfx, SH degree 0-3 (xtx, M1, M5, llvmpipe).
+2. Networking leftovers (no outside services): UPnP / NAT-PMP / PCP, MTU probing, relay sleeps on the socket,
+   Windows source-address replies (WSARecvMsg + IN6_PKTINFO), background browser tabs keep ticking, room limits.
+3. Scene depth as a readable output (export pass: linear depth, RGBA16F default; GLM perf audit section 5).
+4. Predictive walk cycle (GLM report B), then the procedural-character items of report E.
+5. Zero-copy / hardware video decode (docs/research/HardwareVideo.md).
+6. Compute BVH4 + ordered descent + register short stack; selective RT (benefit map, blue-noise subset,
+   compacted list, accumulation); then the bake tracer starting with 1-ray AO.
+Later: WebRTC voice, Steam backend (outside libraries / accounts). Fixed dates: Visual Studio check with the user
+(T3) before the game; Turbo Racers by 1 Jan at the latest; notes + final CI 3 Jan.
+
 # Sprint plan (15 Dec 2026) - token budget: ~49% of this week + next week
 
 ## Working rules (token efficiency)
