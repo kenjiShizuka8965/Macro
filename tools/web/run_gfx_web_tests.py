@@ -42,18 +42,31 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/{'fs_web_tests' if args.fs or args.fs_noidb else 'gfx_web_tests'}.html" + ("?noidb=1" if args.fs_noidb else "")
 
-    port = 9340
+    import socket
+    with socket.socket() as probe: # a free port (a fixed one clashed with another job's browser on a CI machine)
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
     profile = profile_dir()
     gpu = () if args.fs else ("--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader")
     chrome = subprocess.Popen([args.chrome, "--headless=new", f"--remote-debugging-port={port}", f"--user-data-dir={profile}", "--no-sandbox",
                                *gpu, "--window-size=800,700", "about:blank"],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                              stdout=subprocess.DEVNULL, stderr=open(os.path.join(profile, "browser-stderr.txt"), "wb")) # (a file: a pipe could fill and stall it)
     result = "TIMEOUT"
     try:
-        for _ in range(100):
+        tabs = None
+        for _ in range(300): # (60 s: a loaded CI machine starts the browser slowly)
             try:
                 tabs = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json")); break
-            except Exception: time.sleep(0.2)
+            except Exception:
+                if chrome.poll() is not None: break
+                time.sleep(0.2)
+        if tabs is None:
+            try:
+                err = open(os.path.join(profile, "browser-stderr.txt"), "rb").read()
+            except OSError:
+                err = b""
+            print(f"the browser did not open its debugging port {port} (exit {chrome.poll()}): {err.decode(errors='replace')[-800:]}")
+            return 1
         ws = websocket.create_connection([t for t in tabs if t["type"] == "page"][0]["webSocketDebuggerUrl"], max_size=None)
         ids = [0]
         def send(method, params=None):

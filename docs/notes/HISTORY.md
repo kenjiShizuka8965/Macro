@@ -1279,3 +1279,8 @@
   so they still show as given; bloom threshold moved to scene units (1.77 = ACES^-1(0.9)). Opaque output unchanged
   (scene 1: mean diff 0.03/255), render-validate passes, module tests pass. Splats still composite after AA.
   Answered the user: rendering was SDR (display-referred after per-pixel ACES) into an 8-bit sRGB swapchain.
+- 19:50 xtx CI (53b086c): 64x1 compute groups: mem.copy 497 -> 531 GB/s (+7%), mem.copy4 417 -> 349 (its
+  quarter-strided pattern prefers 8x8), shared.reduce / lib.scan unchanged (already 64x1). lib.matmul.t128 20.5
+  TFLOPS vs Tiled64 24.1: worse (fewer waves resident at 196 VGPRs outweighs the LDS saving) - Tiled64 stays the
+  default. No gpu_clocks in the results yet (the runner may not have reloaded). The web job has failed on xtx since
+  7ebee25: run_gfx_web_tests.py used fixed port 9340 and 20 s; now a free port, 60 s, and the browser's stderr.
