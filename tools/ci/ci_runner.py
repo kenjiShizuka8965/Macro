@@ -291,6 +291,16 @@ def trim_caches(home, repo, limit_gb):
         if size > limit_gb * 1e9:
             log(f"{cache} is {size / 1e9:.1f} GB (limit {limit_gb} GB): deleting it")
             shutil.rmtree(cache, ignore_errors=True)
+    # Cache epoch: zig's cache can keep objects compiled against an old struct layout after a header change (seen 23
+    # Dec: SettingInfo grew a vector and the stale objects freed a double as a pointer - exit -6 / 250 everywhere).
+    # tools/ci/cache_epoch.txt is bumped by hand after such a change; a new value clears the repo's .zig-cache once.
+    epoch_file, seen_file = repo / "tools" / "ci" / "cache_epoch.txt", home / "cache_epoch_seen.txt"
+    epoch = epoch_file.read_text().strip() if epoch_file.exists() else ""
+    seen = seen_file.read_text().strip() if seen_file.exists() else ""
+    if epoch and epoch != seen:
+        log(f"cache epoch {seen or '-'} -> {epoch}: clearing {repo / '.zig-cache'}")
+        shutil.rmtree(repo / ".zig-cache", ignore_errors=True)
+        seen_file.write_text(epoch + "\n")
     assets = home / "assets"
     if (assets / ".git").exists() and dir_bytes(assets / ".git") > 4e9:
         log("compacting the glTF sample clone's git objects")

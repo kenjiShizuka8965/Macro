@@ -1206,3 +1206,7 @@
   Local limitation (not fixed): headless Chrome + swiftshader here cannot create WebGPU swap-chain images
   (SharedImageBackingFactory ... WebgpuSwapChainTexture) so presenting pages lose the device; chat_web_test passes
   with CHAT_RENDERER=webgl here; CI's xtx runs real Chrome + GPU.
+- 08:55 CI at 1a452b4: macmini / m5-air usage runs exit 250, m5-air TAS exit -6 - matches the stale zig cache crash
+  seen here after the SettingInfo layout change. ci_runner: tools/ci/cache_epoch.txt (bump after a struct layout
+  change in a widely included header) clears the repo's .zig-cache once per new value; bumped now. xtx at 878419b:
+  render-validate gallery gfx vs gl over the limit, splat usage runs "model not loaded", p2p relay-only loss (known).
