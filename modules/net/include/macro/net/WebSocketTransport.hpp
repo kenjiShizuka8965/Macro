@@ -27,6 +27,7 @@ public:
     void Poll(std::vector<NetEvent>& out) override;
     TransportStats Stats(PeerId peer) const override;
     std::string PeerAddress(PeerId peer) const override;
+    void WaitHandles(std::vector<std::intptr_t>& out) const override;
     std::uint16_t LocalPort() const;
 
 private:
@@ -51,6 +52,7 @@ public:
     std::string PeerIdentity(PeerId peer) const override;
     std::string PeerAddress(PeerId peer) const override;
     std::string LocalIdentity() const override { return m_parts.empty() ? std::string() : m_parts[0]->LocalIdentity(); }
+    void WaitHandles(std::vector<std::intptr_t>& out) const override { for (const INetTransport* t : m_parts) { t->WaitHandles(out); } }
 
 private:
     static constexpr int kShift = 28;

@@ -454,6 +454,7 @@ public:
         return true;
     }
     std::uint16_t LocalPort() const override { return m_port; }
+    std::intptr_t WaitHandle() const override { return m_socket == kNoSocket ? -1 : std::intptr_t(m_socket); }
 #if defined(__linux__)
     void SendBatch(const NetAddress& to, std::span<const std::byte> bytes, std::size_t segment) override { SendBatchFrom(NetAddress{}, to, bytes, segment); }
     void SendBatchFrom(const NetAddress& local, const NetAddress& to, std::span<const std::byte> bytes, std::size_t segment) override {

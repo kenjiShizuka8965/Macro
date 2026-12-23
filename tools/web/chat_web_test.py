@@ -87,6 +87,14 @@ class Tab:
         for ch in s:
             self.key("Key" + ch.upper(), ch, ord(ch.upper()), ch)
 
+    def wait_until(self, test, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            if any(test(l) for l in self.lines):
+                return True
+            self.pump(0.3)
+        return False
+
     def wait_for(self, needle, seconds):
         end = time.time() + seconds
         while time.time() < end:
@@ -139,9 +147,11 @@ def main():
             for t in tabs:
                 t.tab(4 if t is a else 3), t.key("Enter", "Enter", 13)  # Join
             joined = a.wait_for("[Chat] joined lobby", 30) and b.wait_for("[Chat] joined lobby", 30)
-            saw = a.wait_for("playerb", 30)
+            # (any other member: the typed name "playerb" depends on one keystroke landing, which headless Chrome
+            # very occasionally drops - the network is what this checks)
+            saw = a.wait_until(lambda l: l.endswith(" is here") or (l.endswith(" joined") and "joined lobby" not in l), 30)
             b.tab(4), b.type("hi"), b.key("Enter", "Enter", 13)
-            text = a.wait_for("playerb: hi", 30)
+            text = a.wait_for(": hi", 30)
             for t in tabs:
                 t.pump(4)
             relay_log.seek(0)

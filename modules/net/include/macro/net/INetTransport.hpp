@@ -86,7 +86,14 @@ public:
     /// Empty when the backend has no such thing (Steam relays).
     virtual std::string PeerAddress(PeerId peer) const { (void)peer; return {}; }
     virtual std::string LocalIdentity() const { return {}; }
+    /// OS sockets whose readiness means Poll has work (WaitReadable): servers sleep on them instead of spinning.
+    virtual void WaitHandles(std::vector<std::intptr_t>& out) const { (void)out; }
 };
+
+/// Sleeps until one of `handles` has data or `timeoutMs` passes (true: something arrived). Without handles (or in a
+/// browser) it just sleeps. Servers call it between Polls; keep the timeout at or under the transports' timer
+/// granularity (a few ms) so retransmissions and keepalives stay on time.
+bool WaitReadable(std::span<const std::intptr_t> handles, int timeoutMs);
 
 // ---- Planned backends (declared for the design; not implemented yet) ------------------------------
 /// The medium loopback transports share: addresses are port numbers, time is simulated (Advance) so tests are

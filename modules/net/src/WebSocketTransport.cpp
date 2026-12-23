@@ -6,6 +6,7 @@
 #include <deque>
 #include <map>
 #include <random>
+#include <thread>
 
 #if defined(__wasi__) || defined(__EMSCRIPTEN__)
 #define MACRO_WS_BROWSER 1
@@ -162,6 +163,8 @@ TransportStats WebSocketTransport::Stats(PeerId peer) const {
     return it == m->conns.end() ? TransportStats{} : it->second.stats;
 }
 std::string WebSocketTransport::PeerAddress(PeerId) const { return {}; }
+void WebSocketTransport::WaitHandles(std::vector<std::intptr_t>&) const {}
+bool WaitReadable(std::span<const std::intptr_t>, int) { return false; } // (a page never blocks)
 
 #else
 // ---------------------------------------------------------------------------------------------- native
@@ -527,6 +530,24 @@ TransportStats WebSocketTransport::Stats(PeerId peer) const {
 std::string WebSocketTransport::PeerAddress(PeerId peer) const {
     const auto it = m->conns.find(peer.value);
     return it == m->conns.end() ? std::string() : it->second.address;
+}
+void WebSocketTransport::WaitHandles(std::vector<std::intptr_t>& out) const {
+    if (m->listener != kNoSocket) { out.push_back(std::intptr_t(m->listener)); }
+    for (const auto& [id, c] : m->conns) { if (c.socket != kNoSocket) { out.push_back(std::intptr_t(c.socket)); } }
+}
+
+bool WaitReadable(std::span<const std::intptr_t> handles, int timeoutMs) {
+    if (handles.empty()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::max(timeoutMs, 0)));
+        return false;
+    }
+    std::vector<pollfd> fds(handles.size());
+    for (std::size_t i = 0; i < handles.size(); ++i) { fds[i].fd = SocketHandle(handles[i]), fds[i].events = POLLIN; }
+#if defined(_WIN32)
+    return WSAPoll(fds.data(), ULONG(fds.size()), timeoutMs) > 0;
+#else
+    return poll(fds.data(), nfds_t(fds.size()), timeoutMs) > 0;
+#endif
 }
 #endif
 

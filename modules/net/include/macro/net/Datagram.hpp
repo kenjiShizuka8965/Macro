@@ -72,6 +72,8 @@ public:
     virtual std::size_t Receive(std::vector<Datagram>& out, std::size_t max = 256) = 0;
     /// Monotonic milliseconds (the simulated network's own clock for tests).
     virtual double NowMs() const = 0;
+    /// The OS socket to wait on (WaitReadable), or -1 (simulated sockets: nothing to wait for).
+    virtual std::intptr_t WaitHandle() const { return -1; }
 };
 
 /// The operating system's UDP socket (IPv6 dual-stack where available, else IPv4). Not on the web.

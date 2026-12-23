@@ -44,6 +44,9 @@ public:
     std::string PeerIdentity(PeerId peer) const override;
     std::string PeerAddress(PeerId peer) const override;
     std::string LocalIdentity() const override;
+    void WaitHandles(std::vector<std::intptr_t>& out) const override {
+        if (const std::intptr_t h = m_socket ? m_socket->WaitHandle() : -1; h != -1) { out.push_back(h); }
+    }
     std::uint16_t LocalPort() const;
     /// Sends what is queued now (Poll does it too).
     void Flush();

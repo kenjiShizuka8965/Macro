@@ -62,6 +62,7 @@ int main(int argc, char** argv) {
     std::fflush(stdout);
     const auto start = std::chrono::steady_clock::now();
     auto lastStats = start;
+    std::vector<std::intptr_t> waitHandles;
     for (;;) {
         const double now = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         mesh.Update(now);
@@ -74,6 +75,10 @@ int main(int argc, char** argv) {
                         (unsigned long long)st.forwarded, double(st.forwardedBytes) / 1e6);
             std::fflush(stdout);
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1)); // (TODO: wait on the socket instead - idle servers should sleep)
+        // Sleep until a packet arrives (at most 5 ms: retransmission and keepalive timers run in Poll): an idle relay
+        // uses no CPU instead of waking 1000 times a second.
+        waitHandles.clear();
+        all.WaitHandles(waitHandles);
+        WaitReadable(waitHandles, 5);
     }
 }
