@@ -30,6 +30,7 @@
 #include "macro/core/anim/Locomotion.hpp"
 #include "macro/core/anim/Contacts.hpp"
 #include "macro/core/anim/AvatarState.hpp"
+#include "macro/core/anim/Social.hpp"
 #include "macro/core/audio/Viseme.hpp"
 #include "macro/core/anim/Retarget.hpp"
 #include "macro/core/audio/Dsp.hpp"
@@ -1367,6 +1368,76 @@ void TestVisemes() {
     CHECK(right == int(cases.size()) && lips.VrmWeight("aa") < 0.05f);
 }
 
+/// Leaning on a wall behind (after standing still, not while walking), a push that tips the upper body and recovers,
+/// and two characters holding hands (both hands reach the shared grip).
+void TestSocial() {
+    using namespace anim;
+    gltf::Model model = TestHumanoid();
+    const Skeleton skeleton = Skeleton::FromModel(model);
+    const HumanoidRig rig = HumanoidRig::Detect(skeleton);
+    struct WallBehind final : IAnimationProbe { // the character faces -z; a wall at z = +0.35 behind it
+        std::optional<ProbeHit> Raycast(Vec3 o, Vec3 d, float max) const override {
+            if (d.z <= 1e-4f) { return std::nullopt; }
+            const float t = (0.35f - o.z) / d.z;
+            if (t < 0 || t > max) { return std::nullopt; }
+            return ProbeHit{o + d * t, {0, 0, -1}, t};
+        }
+    } wall;
+    auto chestZ = [&](bool moving, int frames) {
+        gltf::Model m = model;
+        LeanOnWall lean;
+        float z = 0;
+        for (int f = 0; f < frames; ++f) {
+            ApplyToModel(skeleton.rest, m);
+            PoseEditor pose(m, Mat4::Identity());
+            lean.Update(pose, rig, wall, {0, 0, -1}, {0, 1, 0}, moving, 1.0f / 60);
+            z = pose.Position(rig.chest >= 0 ? rig.chest : rig.spine).z;
+        }
+        return std::pair<float, float>{z, lean.Weight()};
+    };
+    gltf::Model rest = model;
+    ApplyToModel(skeleton.rest, rest);
+    const float z0 = PoseEditor(rest, Mat4::Identity()).Position(rig.chest >= 0 ? rig.chest : rig.spine).z;
+    const auto [zStill, wStill] = chestZ(false, 180);
+    const auto [zEarly, wEarly] = chestZ(false, 30);
+    const auto [zWalk, wWalk] = chestZ(true, 180);
+    std::printf("social: lean - chest z %.3f -> %.3f after 3 s still (wall 0.35, back 0.12 thick), %.3f after 0.5 s, %.3f walking; weight %.2f\n", z0, zStill, zEarly, zWalk, wStill);
+    CHECK(wStill == 1.0f && std::fabs(zStill - (0.35f - 0.12f)) < 0.03f && std::fabs(zEarly - z0) < 1e-4f && std::fabs(zWalk - z0) < 1e-4f);
+    { // a push from the front-right at 1.5 m/s
+        gltf::Model m = model;
+        BumpReaction bump;
+        float peak = 0, at1s = 0;
+        for (int f = 0; f < 90; ++f) {
+            ApplyToModel(skeleton.rest, m);
+            PoseEditor pose(m, Mat4::Identity());
+            if (f == 0) { bump.Bump(pose, rig, {0.2f, 1.3f, -0.3f}, {0, 0, 1.5f}); }
+            bump.Update(pose, rig, 1.0f / 60);
+            peak = std::max(peak, bump.Angle());
+            if (f == 59) { at1s = bump.Angle(); }
+        }
+        std::printf("social: bump - upper body turns %.3f rad at most (want ~%.3f), %.4f after 1 s\n", peak, std::min(0.35f * 1.5f, 0.6f), at1s);
+        CHECK(peak > 0.4f && peak < 0.6f && at1s < 0.02f);
+    }
+    { // two characters side by side 0.7 m apart: left one's right hand holds right one's left hand
+        gltf::Model ma = model, mb = model;
+        ApplyToModel(skeleton.rest, ma), ApplyToModel(skeleton.rest, mb);
+        Reach ra, rb;
+        float gap = 1;
+        bool reachable = false;
+        for (int f = 0; f < 40; ++f) {
+            ApplyToModel(skeleton.rest, ma), ApplyToModel(skeleton.rest, mb);
+            PoseEditor a(ma, Mat4::Translation({-0.35f, 0, 0})), b(mb, Mat4::Translation({0.35f, 0, 0}));
+            const HandHoldGrip g = HandHold(a, rig, 1, b, rig, 0);
+            reachable = g.reachable;
+            ra.goal[1] = {g.point, g.normalA, true}, rb.goal[0] = {g.point, g.normalB, true};
+            ra.Update(a, rig, {0, 1, 0}, 1.0f / 60), rb.Update(b, rig, {0, 1, 0}, 1.0f / 60);
+            gap = (a.Position(rig.hand[1]) - b.Position(rig.hand[0])).Length();
+        }
+        std::printf("social: hand hold - hands %.3f m apart (palms 2 x 4 cm off the grip), reachable %d\n", gap, reachable);
+        CHECK(reachable && gap < 0.1f);
+    }
+}
+
 /// Procedural animation and the animation graph on the test humanoid.
 void TestAnimation() {
     using namespace anim;
@@ -2501,6 +2572,7 @@ int main() {
     TestContacts();
     TestAvatarState();
     TestVisemes();
+    TestSocial();
     TestBodyIk();
     TestRetarget();
     TestDynamicChoices();

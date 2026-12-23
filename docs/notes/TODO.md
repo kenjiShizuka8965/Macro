@@ -2,8 +2,8 @@
 ## NOW (user 23 Dec 02:03): the engine sprint order in PLAN.md (top section)
 - [x] 1 splat perf in CI  - [x] 2 networking leftovers  - [x] 3 scene depth  - [~] 4 walk cycle done (spring, planner + cache, plan in FootPlacement, foot lock + steer, inertialized
   transitions); report E: 3-4 wire + params + OSC done (game-side hookup to BodyIk / ChatRoom
-  later); 5 contacts, 8 state params, 7 spring bones (cones, grab), 6 lip sync done; 9 world interaction, 10 two-avatar kit
-  left; web voice chat on swiftshader: presenting WebGPU canvases fails locally (shared image), see HISTORY 08:40;
+  later); 5 contacts, 8 state params, 7 spring bones (cones, grab), 6 lip sync done; 9 / 10: lean, bump, hand hold done (not yet wired into ProceduralRig; feet move with a leaning hip unless
+  footLock); grips, hugs left; web voice chat on swiftshader: presenting WebGPU canvases fails locally (shared image), see HISTORY 08:40;
   check CI's web job on xtx after these changes; check CI after the cache epoch (mac exit 250 / -6 gone?),
   xtx render-validate gallery gfx vs gl,layout: div::before x overlaps the text of a fixed-height flex item (interaction2 #list); layout: vertical-rl block placed at the right edge (coverage text page); then visual checks (user 03:39: may view images - stitched frames - procedural animation + UI/HTML/CSS)
 - [ ] 5 zero-copy video  - [ ] 6 compute BVH4 + selective RT + AO bake

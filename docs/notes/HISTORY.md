@@ -1217,3 +1217,7 @@
 - 09:35 p2p relay-only 100% loss on xtx (every resident, itself included) does not reproduce here (fresh relay,
   loopback + LAN address, id reuse, same probe key twice). CI now adds the probe's net_probe lines and the relay's
   last stats lines (addresses scrubbed) when relay-only loses, and the relay prints stats every 60 s.
+- 09:50 report E items 9-10 (first pieces): anim/Social.{hpp,cpp}: LeanOnWall (after 1.2 s still, the back settles
+  onto a wall behind / beside: chest at wall - back thickness, 0.230 for 0.23 wanted; none while walking),
+  BumpReaction (a push tips the upper body by a critically damped kick: peak 0.525 rad for 1.5 m/s, gone after 1 s),
+  HandHold (the grip point two characters' hands share; Reach gets both hands there). TestSocial.
