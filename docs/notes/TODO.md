@@ -34,6 +34,8 @@
 - Research with fresh-context agents (user: "GLM" swarm wanted; not available here - use the deep-research skill /
   subagents on a fresh context): VRChat-style procedural / interactive characters.
 - [ ] Zero-copy / hardware video decode (docs/research/HardwareVideo.md).
+  - [ ] RT: instanced / VAT draws into the BVH (every-pixel RT shadows lose the crowd); time hybrid vs every-pixel
+        on a real GPU (xtx); benefit-map selection for reflections (blue-noise subset + accumulation)
   - [x] NV12 frames end to end (FFmpeg -> carrier texture -> gfx kernel), GL CPU fallback
   - [ ] VUI colour matrix / range from the bitstream; GL GPU conversion; FFmpeg Vulkan hwaccel on our VkDevice;
         VideoToolbox CVPixelBuffer -> Metal; WebCodecs importExternalTexture

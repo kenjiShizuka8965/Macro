@@ -134,6 +134,10 @@ struct VatClip {
 /// are traced only where they show: below maxRoughness, and - with fovea > 0 - near the centre of the view.
 struct RayTracingSettings {
     bool shadows = false, reflections = false;
+    /// Shadows: the shadow map still renders and rays go only where it is unsure - its filter saw both lit and
+    /// shadowed texels (edges, penumbrae), or the point is outside its area. Exact edges for a fraction of the
+    /// rays; casters thinner than a shadow-map texel can be missed away from edges. false: a ray for every pixel.
+    bool hybridShadows = true;
     float maxRoughness = 0.4f;          ///< reflection rays fade out towards this roughness
     float fovea = 0.0f;                 ///< 0: everywhere; else the radius (fraction of the half screen) traced, fading out
     float foveaX = 0.0f, foveaY = 0.0f; ///< the fovea's centre in normalised device coordinates (eye tracking: the gaze)

@@ -1241,3 +1241,9 @@
   rt.trace 1419 -> 575 ms, rt.shadow 650 -> 480, rt.trace.diffuse 153 -> 83, rt.shadow.diffuse 105 -> 68;
   rt.trace.1M now fits llvmpipe's 128 MB heap. A 12-entry stack was slower than BVH2 on incoherent rays
   (restarts); 24 entries no better than 16.
+- 19:15 selective RT, first form: hybrid ray-traced sun shadows (RayTracingSettings::hybridShadows, default on;
+  lab3d key O toggles). The shadow map still renders; a pixel traces only where the map is unsure (3x3 PCF saw both
+  lit and shadowed texels, or outside the map). Found while checking: in every-pixel mode the VAT crowd casts no
+  shadow at all (instanced / VAT draws are not in the BVH) - also visible in m5-air's CI gallery; hybrid keeps
+  their map shadows. llvmpipe timing is not meaningful here (its shadow-map raster of the 1M-triangle forest costs
+  more than the rays); check on xtx. Gallery TAS takes a hybrid and an every-pixel screenshot.

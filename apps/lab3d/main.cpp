@@ -345,6 +345,7 @@ private:
                 if (m_input->WasKeyPressed(Key::H)) { m_fog = !m_fog; }
                 if (m_input->WasKeyPressed(Key::K)) { m_shadows = !m_shadows; }
                 if (m_input->WasKeyPressed(Key::T)) { m_rt.shadows = !m_rt.shadows; }
+                if (m_input->WasKeyPressed(Key::O)) { m_rt.hybridShadows = !m_rt.hybridShadows; }
                 if (m_input->WasKeyPressed(Key::Y)) { m_rt.reflections = !m_rt.reflections; }
                 if (m_input->WasKeyPressed(Key::U)) { m_rt.fovea = m_rt.fovea == 0.0f ? 0.5f : m_rt.fovea == 0.5f ? 0.25f : 0.0f; }
                 if (m_input->WasKeyPressed(Key::A) && m_input->IsKeyDown(Key::LeftControl)) {}
@@ -554,7 +555,7 @@ private:
         } else if (m_scene == 2) {
             text(Format("H fog {}   1 anti-aliasing {}   K shadows {}   (crowd: 400 VAT instances; forest: 1800 instanced)", m_fog ? "on" : "off",
                         m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off", m_shadows ? "on" : "off"), 0.065f);
-            text(Format("ray tracing (gfx): T shadows {}   Y reflections {}   U fovea {}   (BVH: nearest {}k triangles)", m_rt.shadows ? "on" : "off",
+            text(Format("ray tracing (gfx): T shadows {}{}   Y reflections {}   U fovea {}   (BVH: nearest {}k triangles)", m_rt.shadows ? "on" : "off", m_rt.shadows ? (m_rt.hybridShadows ? " (O: hybrid)" : " (O: every pixel)") : "",
                         m_rt.reflections ? "on" : "off", m_rt.fovea == 0.0f ? "whole view" : Format("{:.2f}", m_rt.fovea), m_rt.maxTriangles / 1000), 0.1f);
         } else {
             text(Format("G ray-traced acoustics {}   B binaural {}   (headphones)", m_acousticsOn ? "ON" : "off", m_binaural ? "on" : "off"), 0.065f);

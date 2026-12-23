@@ -301,7 +301,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     const Expr a = roughness * roughness, a2 = a * a;
     const Expr kk = (roughness + 1.0f) * (roughness + 1.0f) / 8.0f;
     // Sun shadow: 3x3 PCF on the depth stored by the shadow pass.
-    Expr shadow = Expr(1.0f);
+    Expr shadow = Expr(1.0f), mapUnsure = Expr(1.0f); // (unsure: rays decide - no map, an edge, or outside it)
     if (shadowSlot >= 0) {
         const Expr p = shadowClip / shadowClip.w();
         const Expr suv = Combine(p.x() * 0.5f + 0.5f, p.y() * 0.5f + 0.5f, 0.0f, 0.0f);
@@ -315,6 +315,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         }
         const Expr inside = Less(Abs(p.x()), Expr(1.0f)) * Less(Abs(p.y()), Expr(1.0f)) * Less(p.z(), Expr(1.0f));
         shadow = Mix(Expr(1.0f), lit / 9.0f, inside);
+        mapUnsure = Max(1.0f - inside, Less(Expr(0.5f), lit) * Less(lit, Expr(8.5f)));
     }
     Expr colour = Expr(0.0f);
     for (std::size_t i = 0; i < L.pos.size(); ++i) {
@@ -325,9 +326,10 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
             attenuation = L.colour[i][3] > 0.5f ? shadow : Expr(1.0f);
             if (rt.base >= 0 && rt.shadows && L.colour[i][3] > 0.5f) { // a ray to the sun instead of the shadow map
                 const Expr facing = Dot3(n, l);
-                const Expr origin = Select(facing, world + n * 0.01f + l * 0.01f, gfx::Combine(1e9f, 1e9f, 1e9f, 0.0f)); // (facing away: no ray)
+                const Expr wanted = Less(Expr(0.0f), facing) * mapUnsure; // (facing away, or the map is sure: no ray)
+                const Expr origin = Select(wanted - 0.5f, world + n * 0.01f + l * 0.01f, gfx::Combine(1e9f, 1e9f, 1e9f, 0.0f));
                 const Expr hit = gfx::RtTrace(k, rt.base, rt.base + 1, origin, l, 1000.0f, true, 1024);
-                attenuation = Select(hit.y() + 0.5f, Expr(0.0f), Expr(1.0f));
+                attenuation = Select(wanted - 0.5f, Select(hit.y() + 0.5f, Expr(0.0f), Expr(1.0f)), Select(facing, shadow, Expr(1.0f)));
             }
         } else {
             const Expr d = lp - world;
@@ -693,7 +695,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     // 1. Shadow map: depth of the casters seen from the sun.
     Image shadowMap{};
     const int shadowSize = std::clamp(view.shadows.resolution, 256, 2048);
-    if (view.hasShadows && !view.shadowCasters.empty() && !view.rayTracing.shadows) { // (ray-traced shadows need no map)
+    if (view.hasShadows && !view.shadowCasters.empty() && (!view.rayTracing.shadows || view.rayTracing.hybridShadows)) { // (all-ray shadows need no map)
         // The shadow map only changes when a caster, a caster's mesh or the light does: hash what the shadow pass reads
         // (mesh, its version, world matrix, light view-projection - not the camera) and reuse last frame's map when it
         // is the same (static scenes: no shadow pass at all; it was ~1/3 of Sponza's GPU frame on an M1).
