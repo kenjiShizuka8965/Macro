@@ -1,4 +1,3 @@
-<!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
 # Engine sprint to the game (user 23 Dec 02:03; promo: 2x usage until 3 Jan, ~50% of this week's quota used)
 Finish more engine work before Turbo Racers. Order:
 1. [done] Splat perf in CI: sort + raster per million splats, gl / gfx, SH degree 0-3 (xtx, M1, M5, llvmpipe).
@@ -12,7 +11,7 @@ Finish more engine work before Turbo Racers. Order:
 7. (user 23 Dec 19:02, "the order looks good") Renderer gaps, docs/research/rendering-features.md "Update 23 Dec":
    0 scene-referred HDR (linear RGBA16F, tone map as a post pass after fog / transparents / bloom - today ACES runs
    per fragment), then motion vectors -> TAA -> GTAO -> CSM -> spot/point shadows -> clustered lights [done] -> auto
-   exposure / LUT -> atmosphere -> GPU culling; SSR, DoF, motion blur after TAA. HDR display output (scRGB / HDR10)
+   exposure / LUT [done] -> atmosphere -> GPU culling; SSR, DoF, motion blur after TAA. HDR display output (scRGB / HDR10)
    once the tone map is a pass.
 8. Immediate-mode UI library (Dear ImGui-like) on the 2D renderer: debug panels, tools, the editor's base.
 Future (user): a game editor, simpler than Unity, closer to Godot (scene tree, inspector, asset browser, play mode).

@@ -1,8 +1,6 @@
-#include <bit>
-#include <string_view>
-#include <cstdlib>
 #include "GfxScene3D.hpp"
 
+#include "macro/gfx/lib/Colour.hpp"
 #include "macro/gfx/lib/Math.hpp"
 #include "macro/gfx/effects/Antialias.hpp"
 #include "macro/gfx/effects/Bloom.hpp"
@@ -13,7 +11,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdlib>
 #include <map>
+#include <string_view>
 #include <cmath>
 
 namespace macro::gfx3d {
@@ -36,6 +37,7 @@ constexpr std::uint32_t kRecordFloats = 80; ///< 64..79: PBR extension values (E
 constexpr std::uint32_t kVaryings = 10, kVaryingsExtended = 14;
 
 float SrgbToLinear(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+float LinearToSrgb(float v) { return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f; }
 /// ACES fitted (Narkowicz 2015) and its inverse: the scene value that maps to display value y (y < ~0.99).
 Expr AcesFitted(Expr x) { x = Max(x, Expr(0.0f)); return Saturate((x * (x * 2.51f + 0.03f)) / (x * (x * 2.43f + 0.59f) + 0.14f)); }
 Expr AcesInverse(Expr y) {
@@ -817,6 +819,106 @@ std::span<const float> GfxScene3D::Vertices(const Mesh& mesh, const Draw3D& draw
     m_skinned.push_back({&mesh, joints, slot});
     return out;
 }
+
+namespace {
+
+/// Auto exposure: this frame's correction (1x1, RGBA32F: x = log2 of the factor on top of View3D::exposure, y = 1 once
+/// adapted) from last frame's log-average luminance; this frame's average is reduced for the next one. Histories: the
+/// correction and the average.
+Image AutoExposure(gfx::FrameBuilder& f, const View3D& view, Image scene, const std::string& tag) {
+    const View3D::AutoExposure& a = view.autoExposure;
+    const gfx::ImageDesc one{1, 1, gfx::Format::RGBA32F};
+    const std::string avgName = "3D exposure average " + tag, stateName = "3D exposure " + tag;
+    const Image lastAverage = f.History(avgName, one), lastState = f.History(stateName, one);
+    const float lo = std::log2(std::max(a.minScale, 1e-4f)), hi = std::log2(std::max(a.maxScale, a.minScale));
+    const float offset = std::log2(std::max(a.key, 1e-4f)) - std::log2(std::max(view.exposure, 1e-4f));
+    const float dt = std::max(a.dt, 0.0f), up = 1.0f - std::exp(-dt * std::max(a.speedUp, 0.0f)), down = 1.0f - std::exp(-dt * std::max(a.speedDown, 0.0f));
+    const Image state = f.Kernel("3D exposure adapt", {lastAverage, lastState}, one, [lo, hi, offset, up, down](KernelContext& k) {
+        const Expr u = k.Uniform({lo, hi, offset, 0}), rate = k.Uniform({up, down, 0, 0});
+        const Expr avg = k.SampleUV(0, gfx::Combine(0.5f, 0.5f, 0.0f, 0.0f)), prev = k.SampleUV(1, gfx::Combine(0.5f, 0.5f, 0.0f, 0.0f));
+        const Expr target = Clamp(u.z() - avg.x(), u.x(), u.y());
+        const Expr moved = prev.x() + (target - prev.x()) * Select(target - prev.x(), rate.x(), rate.y());
+        const Expr adapted = Select(prev.y() - 0.5f, moved, target);             // (the first measured frame: at once)
+        const Expr next = Select(avg.y() - 0.5f, adapted, prev.x() * prev.y()); // (no average yet: as before)
+        return Combine(next, Max(avg.y(), prev.y()), 0.0f, 1.0f);
+    });
+    f.StoreHistory(stateName, state);
+    // This frame's average: log2 luminance at a quarter resolution (4 bilinear taps = a 4x4 block), then 4x4 blocks
+    // averaged down to one value.
+    Image level = scene;
+    bool first = true;
+    while (first || level.desc.width > 1 || level.desc.height > 1) {
+        const std::uint32_t w = std::max(1u, (level.desc.width + 3) / 4), h = std::max(1u, (level.desc.height + 3) / 4);
+        const float iw = 1.0f / float(level.desc.width), ih = 1.0f / float(level.desc.height);
+        const gfx::ImageDesc out{w, h, gfx::Format::RGBA32F};
+        const bool fromScene = first;
+        level = f.Kernel(std::string(fromScene ? "3D exposure luminance" : "3D exposure reduce"), {level}, out, [iw, ih, fromScene](KernelContext& k) {
+            const Expr px = k.Pixel(), inv = k.Uniform({iw, ih, 0, 0});
+            Expr sum = Expr(0.0f), weight = Expr(0.0f);
+            for (int t = 0; t < 4; ++t) {
+                const float ox = (t & 1) ? 1.0f : -1.0f, oy = (t & 2) ? 1.0f : -1.0f; // (2x2 texel corners of the 4x4 block)
+                const Expr uv = Combine((px.x() * 4.0f - 2.0f + ox + 1.0f) * inv.x(), (px.y() * 4.0f - 2.0f + oy + 1.0f) * inv.y(), 0.0f, 0.0f);
+                const Expr inside = Less(uv.x(), Expr(1.0f)) * Less(uv.y(), Expr(1.0f)); // (blocks past the edge: skipped)
+                const Expr v = k.SampleUV(0, uv);
+                const Expr value = fromScene ? Clamp(Log(Max(Luma(v), Expr(1e-5f))) * 1.442695f, Expr(-16.0f), Expr(16.0f)) : v.x();
+                const Expr wgt = fromScene ? inside : inside * v.y();
+                sum = sum + value * wgt, weight = weight + wgt;
+            }
+            return Combine(sum / Max(weight, Expr(1e-6f)), Min(weight, Expr(1.0f)), 0.0f, 1.0f);
+        });
+        first = false;
+    }
+    f.StoreHistory(avgName, level);
+    return state;
+}
+
+/// The 32^3 lookup table baked from the grading controls (strip layout, RGBA16F, sRGB in and out); re-uploaded when
+/// the controls change.
+Image GradingLut(gfx::FrameBuilder& f, const View3D::ColorGrading& g, const std::string& tag, std::pair<std::uint64_t, std::vector<float>>& cache) {
+    constexpr int N = 32;
+    const float params[] = {g.temperature, g.tint, g.contrast, g.saturation, g.lift[0], g.lift[1], g.lift[2], g.gamma[0], g.gamma[1], g.gamma[2], g.gain[0], g.gain[1], g.gain[2]};
+    std::uint64_t version = 1469598103934665603ull;
+    for (float p : params) { version = (version ^ std::bit_cast<std::uint32_t>(p)) * 1099511628211ull; }
+    std::vector<float>& rgba = cache.second;
+    if (cache.first == version && !rgba.empty()) { return f.Texture("3D grading lut " + tag, gfx::ImageDesc{N * N, N, gfx::Format::RGBA16F}, rgba, version); }
+    cache.first = version, rgba.assign(std::size_t(N) * N * N * 4, 0.0f);
+    const float balance[3] = {1.0f + 0.1f * g.temperature, 1.0f - 0.1f * g.tint, 1.0f - 0.1f * g.temperature};
+    for (int b = 0; b < N; ++b) {
+        for (int gy = 0; gy < N; ++gy) {
+            for (int r = 0; r < N; ++r) {
+                float c[3] = {float(r) / (N - 1), float(gy) / (N - 1), float(b) / (N - 1)};
+                for (int i = 0; i < 3; ++i) {
+                    float v = SrgbToLinear(c[i]) * balance[i];
+                    v = g.gain[i] * (v + g.lift[i] * (1.0f - v));
+                    c[i] = std::pow(std::max(v, 0.0f), 1.0f / std::max(g.gamma[i], 1e-3f));
+                }
+                const float luma = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+                float* o = rgba.data() + (std::size_t(gy) * N * N + std::size_t(b) * N + std::size_t(r)) * 4;
+                for (int i = 0; i < 3; ++i) {
+                    const float lin = luma + (c[i] - luma) * g.saturation;
+                    const float srgb = (LinearToSrgb(std::clamp(lin, 0.0f, 1.0f)) - 0.5f) * g.contrast + 0.5f;
+                    o[i] = std::clamp(srgb, 0.0f, 1.0f);
+                }
+                o[3] = 1.0f;
+            }
+        }
+    }
+    return f.Texture("3D grading lut " + tag, gfx::ImageDesc{N * N, N, gfx::Format::RGBA16F}, rgba, version);
+}
+
+/// A display-linear colour through a strip lookup table (sRGB in and out), mixed with the input by `strength`.
+Expr ApplyLut(KernelContext& k, int slot, int n, Expr linear, Expr strength) {
+    const Expr s = SrgbEncode(linear);
+    const float N = float(n);
+    const Expr blue = s.z() * (N - 1.0f), slice = Floor(blue), t = blue - slice;
+    const Expr x = (s.x() * (N - 1.0f) + 0.5f) / (N * N), y = (s.y() * (N - 1.0f) + 0.5f) / N;
+    const Expr a = k.SampleUV(slot, Combine(x + slice / N, y, 0.0f, 0.0f));
+    const Expr b = k.SampleUV(slot, Combine(x + Min(slice + 1.0f, Expr(N - 1.0f)) / N, y, 0.0f, 0.0f));
+    const Expr graded = SrgbDecode(Combine(Mix(a.x(), b.x(), t), Mix(a.y(), b.y(), t), Mix(a.z(), b.z(), t), 0.0f));
+    return Combine(Mix(linear.x(), graded.x(), strength), Mix(linear.y(), graded.y(), strength), Mix(linear.z(), graded.z(), strength), 0.0f);
+}
+
+} // namespace
 
 Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture) {
     ++m_frame;
@@ -1637,11 +1739,29 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         colour = gfx::Bloom(f, colour, {.name = "3D bloom " + std::to_string(view.target.value), .threshold = 1.77f / exposure, .softKnee = 1.0f / exposure});
     }
     { // the tone map: scene-referred linear -> display (before anti-aliasing: SMAA / FXAA see what is shown)
-        const gfx::ImageDesc d{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), gfx::Format::RGBA16F};
-        colour = f.Kernel("3D tone map " + std::to_string(view.target.value), {colour}, d, [aces, exposure](KernelContext& k) {
+        const std::uint32_t W = std::uint32_t(std::max(view.width, 1)), H = std::uint32_t(std::max(view.height, 1));
+        const gfx::ImageDesc d{W, H, gfx::Format::RGBA16F};
+        const std::string tag = std::to_string(view.target.value);
+        std::vector<Image> inputs{colour};
+        int exposureSlot = -1, lutSlot = -1, lutSize = 0;
+        if (view.autoExposure.enabled) {
+            exposureSlot = int(inputs.size()), inputs.push_back(AutoExposure(f, view, colour, tag));
+        }
+        if (view.grading.enabled) {
+            Image lut = view.grading.lut.IsValid() ? texture(view.grading.lut) : GradingLut(f, view.grading, tag, m_gradingLuts[view.target.value]);
+            if (lut.IsValid() && lut.desc.height > 1 && lut.desc.width == lut.desc.height * lut.desc.height) {
+                lutSlot = int(inputs.size()), lutSize = int(lut.desc.height), inputs.push_back(lut);
+            }
+        }
+        const float strength = std::clamp(view.grading.strength, 0.0f, 1.0f);
+        colour = f.Kernel("3D tone map " + tag + (exposureSlot >= 0 ? "E" : "") + (lutSlot >= 0 ? "G" + std::to_string(lutSize) : ""), inputs, d,
+                          [aces, exposure, exposureSlot, lutSlot, lutSize, strength](KernelContext& k) {
             const Expr c = k.Sample(0);
-            const Expr x = Combine(c.x(), c.y(), c.z(), 0.0f) * exposure;
-            const Expr m = aces ? AcesFitted(x) : Saturate(x);
+            Expr e = Expr(exposure);
+            if (exposureSlot >= 0) { e = e * Exp(k.SampleUV(exposureSlot, gfx::Combine(0.5f, 0.5f, 0.0f, 0.0f)).x() * 0.6931472f); } // (log2 of the correction)
+            const Expr x = Combine(c.x(), c.y(), c.z(), 0.0f) * e;
+            Expr m = aces ? AcesFitted(x) : Saturate(x);
+            if (lutSlot >= 0) m = ApplyLut(k, lutSlot, lutSize, Saturate(m), k.Uniform({strength, 0, 0, 0}).x());
             return Combine(m.x(), m.y(), m.z(), c.w());
         });
     }

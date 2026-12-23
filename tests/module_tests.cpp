@@ -2551,6 +2551,78 @@ static void TestLocalShadows(gfx::Backend backend = gfx::Backend::Software) {
     }
 }
 
+/// Auto exposure brings a dim and a bright version of one scene to about the same brightness (manual exposure leaves
+/// them 16x apart through ACES); grading: neutral controls change nothing, saturation 0 greys, a supplied inverting
+/// table inverts.
+static void TestExposureAndGrading(gfx::Backend backend = gfx::Backend::Software) {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakePlane({40, 40}));
+    scene.CreateMesh(2, MakeBox({1, 1, 1}));
+    constexpr int W = 64, H = 48;
+    std::vector<float> invert(32 * 32 * 32 * 4);
+    for (int g = 0; g < 32; ++g) {
+        for (int b = 0; b < 32; ++b) {
+            for (int rr = 0; rr < 32; ++rr) {
+                float* o = invert.data() + (std::size_t(g) * 1024 + std::size_t(b) * 32 + std::size_t(rr)) * 4;
+                o[0] = 1.0f - float(rr) / 31.0f, o[1] = 1.0f - float(g) / 31.0f, o[2] = 1.0f - float(b) / 31.0f, o[3] = 1.0f;
+            }
+        }
+    }
+    auto render = [&](std::uint32_t target, float intensity, bool autoExposure, int frames, const View3D::ColorGrading& grading) {
+        std::vector<float> rgb;
+        for (int frame = 0; frame < frames; ++frame) {
+            View3D v;
+            v.width = W, v.height = H, v.target = TextureId{target};
+            v.cameraPosition = {0, 3, 5};
+            v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}), v.projection = Mat4::Perspective(0.9f, float(W) / H, 0.1f, 100.0f);
+            v.antiAlias = View3D::AntiAlias::None;
+            v.clear[0] = v.clear[1] = v.clear[2] = 0.2f;
+            v.lights.push_back(Light3D::Sun({0.4f, -1.0f, 0.3f}, Color::White(), intensity));
+            v.autoExposure.enabled = autoExposure, v.autoExposure.dt = 10.0f; // (adapts at once)
+            v.grading = grading;
+            Draw3D plane, box;
+            plane.mesh = MeshId{1}, plane.world = Mat4::Identity(), plane.material.baseColor = Color{0.6f, 0.5f, 0.4f, 1};
+            box.mesh = MeshId{2}, box.world = Mat4::Translation({0, 0.5f, 0}), box.material.baseColor = Color{0.2f, 0.4f, 0.9f, 1};
+            v.draws = {plane, box};
+            gfx::FrameBuilder& f = r.BeginFrame();
+            const gfx::Image img = scene.Record(f, v, [&](TextureId t) {
+                return t.value == 99 ? f.Texture("invert lut", gfx::ImageDesc{1024, 32, gfx::Format::RGBA16F}, invert) : gfx::Image{};
+            });
+            const gfx::ReadbackId id = f.Readback(img);
+            f.Present(img);
+            r.EndFrame();
+            scene.EndFrame();
+            rgb.clear();
+            if (const gfx::ImageData* c = r.Read(id)) { rgb = c->rgba; }
+        }
+        return rgb;
+    };
+    auto mean = [](const std::vector<float>& px) { double s = 0; for (std::size_t i = 0; i + 3 < px.size(); i += 4) { s += px[i] + px[i + 1] + px[i + 2]; } return float(s / std::max<std::size_t>(px.size() / 4, 1) / 3); };
+    const View3D::ColorGrading none{};
+    const float dimManual = mean(render(70, 0.3f, false, 1, none)), brightManual = mean(render(71, 4.8f, false, 1, none));
+    const float dimAuto = mean(render(72, 0.3f, true, 3, none)), brightAuto = mean(render(73, 4.8f, true, 3, none));
+    std::printf("exposure (%s): manual dim %.3f / bright %.3f, auto dim %.3f / bright %.3f\n", backend == gfx::Backend::Software ? "software" : "vulkan", dimManual, brightManual, dimAuto, brightAuto);
+    CHECK(brightManual > dimManual * 2.0f && std::fabs(brightAuto - dimAuto) < 0.25f * std::max(brightAuto, dimAuto));
+    View3D::ColorGrading neutral{};
+    neutral.enabled = true;
+    View3D::ColorGrading grey = neutral, inverted = neutral;
+    grey.saturation = 0.0f, inverted.lut = TextureId{99};
+    const std::vector<float> plain = render(74, 1.0f, false, 1, none), graded = render(75, 1.0f, false, 1, neutral);
+    const std::vector<float> greyed = render(76, 1.0f, false, 1, grey), inv = render(77, 1.0f, false, 1, inverted);
+    auto SrgbEncode = [](float v) { v = std::clamp(v, 0.0f, 1.0f); return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f; };
+    float neutralWorst = 0, chroma = 0, invertWorst = 0;
+    for (std::size_t i = 0; i + 3 < plain.size() && i + 3 < graded.size() && i + 3 < greyed.size() && i + 3 < inv.size(); i += 4) {
+        for (int c = 0; c < 3; ++c) {
+            neutralWorst = std::max(neutralWorst, std::fabs(plain[i + c] - graded[i + c]));
+            invertWorst = std::max(invertWorst, std::fabs(SrgbEncode(plain[i + c]) + SrgbEncode(inv[i + c]) - 1.0f));
+        }
+        chroma = std::max({chroma, std::fabs(greyed[i] - greyed[i + 1]), std::fabs(greyed[i + 1] - greyed[i + 2])});
+    }
+    std::printf("grading (%s): neutral worst %.4f, saturation 0 worst chroma %.4f, inverting table worst %.4f (sRGB)\n", backend == gfx::Backend::Software ? "software" : "vulkan", neutralWorst, chroma, invertWorst);
+    CHECK(!plain.empty() && neutralWorst < 0.01f && chroma < 0.01f && invertWorst < 0.02f);
+}
+
 /// Clustered lights: 8 point / spot lights over a plane shade through the unrolled per-light path; add a ninth far
 /// away (out of everyone's range) and all of them go through the cluster grid instead - the image must match. Then
 /// 200 lights render (beyond the old limit of 8) and light the plane more than 8 of them did.
@@ -4866,6 +4938,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "localshadows") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "ao") { TestAmbientOcclusion(); TestAmbientOcclusion(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -4951,6 +5024,8 @@ int main() {
     TestLocalShadows(gfx::Backend::Vulkan);
     TestClusteredLights();
     TestClusteredLights(gfx::Backend::Vulkan);
+    TestExposureAndGrading();
+    TestExposureAndGrading(gfx::Backend::Vulkan);
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

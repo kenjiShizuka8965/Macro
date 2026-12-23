@@ -347,6 +347,8 @@ private:
                 if (m_input->WasKeyPressed(Key::T)) { m_rt.shadows = !m_rt.shadows; }
                 if (m_input->WasKeyPressed(Key::P)) { m_ao = !m_ao, m_log->Info("Lab3D", "ambient occlusion {}", m_ao ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::O)) { m_rt.hybridShadows = !m_rt.hybridShadows; }
+                if (m_input->WasKeyPressed(Key::X)) { m_autoExposure = !m_autoExposure, m_log->Info("Lab3D", "auto exposure {}", m_autoExposure ? "on" : "off"); }
+                if (m_input->WasKeyPressed(Key::Z)) { m_grading = !m_grading, m_log->Info("Lab3D", "colour grading {}", m_grading ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::Y)) { m_rt.reflections = !m_rt.reflections; }
                 if (m_input->WasKeyPressed(Key::U)) { m_rt.fovea = m_rt.fovea == 0.0f ? 0.5f : m_rt.fovea == 0.5f ? 0.25f : 0.0f; }
                 if (m_input->WasKeyPressed(Key::A) && m_input->IsKeyDown(Key::LeftControl)) {}
@@ -400,6 +402,10 @@ private:
         m_r3->SetAntiAlias(m_aa);
         m_r3->SetBloom(m_bloom);
         m_r3->SetAmbientOcclusion({.enabled = m_ao});
+        m_r3->SetAutoExposure({.enabled = m_autoExposure, .dt = std::min(m_dt, 0.1f)});
+        View3D::ColorGrading grade; // (a warm, punchy look)
+        grade.enabled = m_grading, grade.temperature = 0.6f, grade.contrast = 1.12f, grade.saturation = 1.15f, grade.lift[2] = 0.02f;
+        m_r3->SetColorGrading(grade);
         if (m_scene == 1) { DrawPhysics(); }
         else if (m_scene == 2) { DrawGallery(); }
         else { DrawAudioRoom(); }
@@ -586,7 +592,7 @@ private:
                         m_character->Grounded() ? "GROUNDED" : "airborne", m_character->GroundNormal().y), 0.1f);
             if (m_springsReady) { text(Format("spring bones: {} in chains, {} colliders", m_springs.BoneCount(), m_springs.ColliderCount()), 0.135f); }
         } else if (m_scene == 2) {
-            text(Format("H fog {}   P AO {}   1 anti-aliasing {}   K shadows {}   (crowd: 400 VAT instances; forest: 1800 instanced)", m_fog ? "on" : "off", m_ao ? "on" : "off",
+            text(Format("H fog {}   P AO {}   X exposure   Z grade   1 anti-aliasing {}   K shadows {}   (crowd: 400 VAT instances; forest: 1800 instanced)", m_fog ? "on" : "off", m_ao ? "on" : "off",
                         m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Taa ? "TAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off", m_shadows ? "on" : "off"), 0.065f);
             text(Format("ray tracing (gfx): T shadows {}{}   Y reflections {}   U fovea {}   (BVH: nearest {}k triangles)", m_rt.shadows ? "on" : "off", m_rt.shadows ? (m_rt.hybridShadows ? " (O: hybrid)" : " (O: every pixel)") : "",
                         m_rt.reflections ? "on" : "off", m_rt.fovea == 0.0f ? "whole view" : Format("{:.2f}", m_rt.fovea), m_rt.maxTriangles / 1000), 0.1f);
@@ -604,6 +610,8 @@ private:
     Logger* m_log = nullptr;
     bool m_bloom = false; ///< render.bloom (key G in the gallery)
     bool m_ao = false;    ///< screen-space ambient occlusion (key P)
+    bool m_autoExposure = false; ///< auto exposure (key X)
+    bool m_grading = false;      ///< colour grading (key Z)
     int m_scene = 1;
     std::string m_characterFile;
     TextureId m_target{};

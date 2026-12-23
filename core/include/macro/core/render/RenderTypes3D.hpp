@@ -211,6 +211,27 @@ struct View3D {
     enum class ToneMap : std::uint8_t { Aces, None };
     ToneMap toneMap = ToneMap::Aces;
     float exposure = 1.0f;
+    /// Auto exposure (gfx renderer; off by default), like an eye or a camera adapting: the scene's log-average
+    /// luminance (last frame's, reduced on the GPU to one value) sets a correction on top of `exposure` so the average
+    /// lands on `key` (mid-grey). The correction stays within [minScale, maxScale] and moves towards its target at
+    /// `speedUp` / `speedDown` (per second; brightening / darkening) over `dt` seconds a frame. At the key the
+    /// correction is 1, so unlit materials and the clear colour (pre-inverted with `exposure`) still come out as given;
+    /// elsewhere they adapt with the scene. The bloom threshold follows `exposure` only.
+    struct AutoExposure {
+        bool enabled = false;
+        float key = 0.18f, minScale = 1.0f / 16.0f, maxScale = 16.0f, speedUp = 3.0f, speedDown = 1.0f, dt = 1.0f / 60.0f;
+    } autoExposure;
+    /// Colour grading (gfx renderer; off by default), after the tone map in display space through a 3D lookup table:
+    /// `lut` when set (a strip texture N*N wide, N high: N slices of blue side by side, red across, green down; sRGB in
+    /// and out - the common game-engine layout), else one baked from the controls here: white balance (temperature:
+    /// + warmer; tint: + magenta), lift / gamma / gain per channel, contrast (around mid-grey, in sRGB) and saturation.
+    /// `strength` blends between the ungraded (0) and graded (1) result.
+    struct ColorGrading {
+        bool enabled = false;
+        float temperature = 0.0f, tint = 0.0f, contrast = 1.0f, saturation = 1.0f, strength = 1.0f;
+        float lift[3] = {0, 0, 0}, gamma[3] = {1, 1, 1}, gain[3] = {1, 1, 1};
+        TextureId lut{};
+    } grading;
     /// Screen-space ambient occlusion (gfx renderer; off by default): creases and contact areas lose ambient (sky)
     /// light. From the scene depth (a pre-pass when this is on) at half resolution, 8 samples within `radius` metres,
     /// a depth-aware blur; noise rotates per frame so TAA averages it. Only the ambient term darkens.

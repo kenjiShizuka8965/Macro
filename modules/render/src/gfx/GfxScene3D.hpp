@@ -5,6 +5,7 @@
 // ambient, up to 8 lights, 3x3 PCF sun shadows, ACES. Skinning runs on the CPU here (joint matrices exceed what a
 // draw record holds).
 #include <string>
+#include <map>
 #include <memory>
 #include <cstdint>
 #include <functional>
@@ -76,6 +77,9 @@ private:
     /// Storage-buffer data made during Record (f.Storage reads it when the frame runs, after Record returns): alive
     /// until EndFrame. (A deque-like list of vectors: their data never moves.)
     std::vector<std::unique_ptr<std::vector<std::uint32_t>>> m_frameWords;
+    /// Colour grading tables baked from View3D::ColorGrading, per render target: (controls hash, RGBA texels) - kept
+    /// (texture data must outlive the frame; rebaked only when the controls change).
+    std::map<std::uint32_t, std::pair<std::uint64_t, std::vector<float>>> m_gradingLuts;
     template <typename T>
     std::span<const std::uint32_t> KeepWords(const std::vector<T>& v) {
         auto& w = m_frameWords.emplace_back(std::make_unique<std::vector<std::uint32_t>>(v.size() * sizeof(T) / 4));

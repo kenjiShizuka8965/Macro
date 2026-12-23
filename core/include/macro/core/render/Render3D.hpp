@@ -105,6 +105,9 @@ public:
     /// Screen-space ambient occlusion (View3D::AmbientOcclusion) and the tone map / exposure (gfx renderer).
     virtual void SetAmbientOcclusion(const View3D::AmbientOcclusion& ao) { (void)ao; }
     virtual void SetToneMap(View3D::ToneMap toneMap, float exposure = 1.0f) { (void)toneMap, (void)exposure; }
+    /// Auto exposure and colour grading for the following frames (gfx renderer; View3D::autoExposure / grading).
+    virtual void SetAutoExposure(const View3D::AutoExposure& autoExposure) { (void)autoExposure; }
+    virtual void SetColorGrading(const View3D::ColorGrading& grading) { (void)grading; }
     /// This view's linear depth (metres along the view axis) into `target` too, a render target of the view's size
     /// (View3D::depthTarget: RGBA16F, or RGBA32F with `full`); renderers without it ignore it.
     virtual void SetDepthOutput(TextureId target, bool full = false) { (void)target, (void)full; }

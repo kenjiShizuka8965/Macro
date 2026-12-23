@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -36,23 +37,23 @@ namespace {
 std::atomic<std::uint64_t> g_allocs{0}, g_frees{0}, g_bytes{0};
 std::atomic<std::int64_t> g_live{0}, g_peak{0};
 
+// (portable over-aligned blocks: malloc'd with room to align; the size and the malloc'd pointer sit just in front)
 void* Allocate(std::size_t n, std::size_t align) {
-    const std::size_t header = std::max<std::size_t>(align, 16); // (the size sits in front of the block)
-    void* raw = align > 16 ? std::aligned_alloc(header, ((header + n + header - 1) / header) * header) : std::malloc(header + n);
+    const std::size_t a = std::max<std::size_t>(align, 16);
+    void* raw = std::malloc(n + a + 16);
     if (!raw) { throw std::bad_alloc(); }
-    *static_cast<std::size_t*>(raw) = n;
+    const std::uintptr_t user = (reinterpret_cast<std::uintptr_t>(raw) + 16 + a - 1) & ~std::uintptr_t(a - 1);
+    reinterpret_cast<std::size_t*>(user)[-2] = n, reinterpret_cast<void**>(user)[-1] = raw;
     g_allocs.fetch_add(1, std::memory_order_relaxed), g_bytes.fetch_add(n, std::memory_order_relaxed);
     const std::int64_t live = g_live.fetch_add(std::int64_t(n), std::memory_order_relaxed) + std::int64_t(n);
     std::int64_t peak = g_peak.load(std::memory_order_relaxed);
     while (live > peak && !g_peak.compare_exchange_weak(peak, live, std::memory_order_relaxed)) {}
-    return static_cast<char*>(raw) + header;
+    return reinterpret_cast<void*>(user);
 }
-void Free(void* p, std::size_t align) {
+void Free(void* p, std::size_t) {
     if (!p) { return; }
-    const std::size_t header = std::max<std::size_t>(align, 16);
-    void* raw = static_cast<char*>(p) - header;
-    g_frees.fetch_add(1, std::memory_order_relaxed), g_live.fetch_sub(std::int64_t(*static_cast<std::size_t*>(raw)), std::memory_order_relaxed);
-    std::free(raw);
+    g_frees.fetch_add(1, std::memory_order_relaxed), g_live.fetch_sub(std::int64_t(static_cast<std::size_t*>(p)[-2]), std::memory_order_relaxed);
+    std::free(static_cast<void**>(p)[-1]);
 }
 
 double PeakRssMb() {

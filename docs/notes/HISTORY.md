@@ -1346,3 +1346,13 @@
     (GfxScene3D::KeepWords) - the motion pass's previous instances / VAT frames were dangling locals (a real bug);
     (2) the software raster's storage loads only ran the first row of a 2D lane block when the block reached the
     image's right edge (Memory used W - x0 lanes) -> rows below read stale registers. Test TestClusteredLights.
+- 2026-12-23 23:16 Auto exposure + colour grading (gfx renderer). View3D::autoExposure: last frame's log-average
+    luminance (log2 luma at 1/4 res, then 4x4 blocks down to 1x1, RGBA32F) sets a correction on top of `exposure`
+    towards `key`, clamped, adapting at speedUp/speedDown per second (1x1 history; first measured frame at once); the
+    tone map pass multiplies by it. At the key the correction is 1, so unlit / clear stay exact there; bloom threshold
+    follows `exposure` only. View3D::grading: a 3D LUT (strip N*N x N, sRGB in/out) applied after the tone map; a user
+    `lut` texture or a 32^3 table baked on the CPU from white balance, lift/gamma/gain, contrast, saturation (cached per
+    target, rebaked only on change - texture data must outlive the frame). IRenderer3D::SetAutoExposure /
+    SetColorGrading; lab3d scene 2 keys X / Z. Test TestExposureAndGrading (16x brighter light: manual 6x brighter on
+    screen, auto 1.3x; neutral grade 0.0005; saturation 0 grey; inverting table exact). Windows build: subsystem_stress
+    no longer uses std::aligned_alloc (missing on Windows) - its own aligned malloc.
