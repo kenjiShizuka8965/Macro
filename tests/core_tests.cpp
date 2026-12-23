@@ -28,6 +28,8 @@
 #include "macro/core/anim/BodyIk.hpp"
 #include "macro/core/anim/Procedural.hpp"
 #include "macro/core/anim/Locomotion.hpp"
+#include "macro/core/anim/Contacts.hpp"
+#include "macro/core/anim/AvatarState.hpp"
 #include "macro/core/anim/Retarget.hpp"
 #include "macro/core/audio/Dsp.hpp"
 #include "macro/core/render/Splats.hpp"
@@ -1228,6 +1230,86 @@ void TestLocomotion() {
     }
 }
 
+/// Contacts: another avatar's hand touches this one's head - OnEnter fires once, Constant holds, Proximity grows as
+/// the hand goes deeper; the avatar's own hand is ignored unless allowed; capsule distance; cost for 2 x 2 avatars.
+void TestContacts() {
+    using namespace anim;
+    CHECK(std::fabs(SegmentDistance({0, 0, 0}, {1, 0, 0}, {0.5f, 1, -1}, {0.5f, 1, 1}) - 1.0f) < 1e-5f &&
+          std::fabs(SegmentDistance({0, 0, 0}, {1, 0, 0}, {2, 0, 0}, {3, 0, 0}) - 1.0f) < 1e-5f);
+    ContactSystem c;
+    ContactReceiver head;
+    head.shape = {{0, 1.6f, 0}, {0, 1.6f, 0}, 0.12f}, head.tags = {"Hand"}, head.owner = 1, head.param = "Boop", head.mode = ContactReceiver::Mode::OnEnter;
+    c.AddReceiver(head);
+    head.param = "Touched", head.mode = ContactReceiver::Mode::Constant;
+    c.AddReceiver(head);
+    head.param = "Near", head.mode = ContactReceiver::Mode::Proximity, head.shape.radius = 0.3f;
+    c.AddReceiver(head);
+    ContactSender own; // avatar 1's own hand, right on its head: ignored
+    own.shape = {{0, 1.6f, 0.05f}, {0, 1.6f, 0.05f}, 0.05f}, own.tags = {"Hand", "HandL"}, own.owner = 1;
+    c.AddSender(own);
+    ContactSender other;
+    other.shape = {{0, 1.6f, 1.0f}, {0, 1.6f, 1.0f}, 0.05f}, other.tags = {"Hand", "HandR"}, other.owner = 2, other.velocity = {0, 0, -1};
+    const int hand = c.AddSender(other);
+    Params p1, p2;
+    auto lookup = [&](std::uint32_t o) { return o == 1 ? &p1 : o == 2 ? &p2 : nullptr; };
+    int boops = 0;
+    float nearAt20 = 0, nearAt5 = 0;
+    bool touchedAt5 = false, touchedFar = true;
+    for (int f = 0; f <= 50; ++f) { // the hand comes in from 1 m to 0 at 2 cm per frame
+        c.Sender(hand).shape.a = c.Sender(hand).shape.b = {0, 1.6f, 1.0f - 0.02f * f};
+        c.Update(lookup);
+        if (p1.Trigger("Boop")) { ++boops, p1.ConsumeTrigger("Boop"); }
+        const float z = 1.0f - 0.02f * f;
+        if (std::fabs(z - 0.20f) < 1e-3f) { nearAt20 = p1.Float("Near"); }
+        if (std::fabs(z - 0.06f) < 1e-3f) { nearAt5 = p1.Float("Near"), touchedAt5 = p1.Bool("Touched"); }
+        if (std::fabs(z - 0.5f) < 1e-3f) { touchedFar = p1.Bool("Touched"); }
+    }
+    std::printf("contacts: boops %d (once), touched far %d / at 6 cm %d, proximity at 20 cm %.2f, at 6 cm %.2f, pairs tested %u\n", boops, touchedFar, touchedAt5, nearAt20, nearAt5, c.PairsTested());
+    CHECK(boops == 1 && !touchedFar && touchedAt5 && nearAt20 > 0.45f && nearAt20 < 0.55f && nearAt5 > 0.95f && c.States()[0].relativeVelocity.z == -1.0f);
+    c.Receiver(1).allowSelf = true;
+    c.Sender(hand).enabled = false;
+    c.Update(lookup);
+    CHECK(p1.Bool("Touched")); // (its own hand counts now)
+    c.RemoveOwner(2);
+    CHECK(c.States().size() == 3);
+    // the standard set from the test humanoid
+    gltf::Model model = TestHumanoid();
+    const HumanoidRig rig = HumanoidRig::Detect(anim::Skeleton::FromModel(model));
+    PoseEditor pose(model, Mat4::Identity());
+    ContactSystem s;
+    const auto ids = StandardContacts(s, pose, rig, 7);
+    CHECK(ids.size() == 6 && s.Sender(ids[2]).tags[1] == "HandL");
+}
+
+/// Built-in avatar parameters: tracking type from what is tracked, AFK after the headset is off for afkDelay (not
+/// for a quick adjustment), root-local velocity, turn rate, upright.
+void TestAvatarState() {
+    using namespace anim;
+    AvatarState st;
+    Params p;
+    AvatarStateInput in;
+    in.headPosition = {0, 1.6f, 0}, in.handsTracked = {true, true}, in.dt = 0.1f;
+    st.Update(in, p);
+    const float t3 = p.Float("TrackingType");
+    in.hipTracked = true, in.feetTracked = {true, true};
+    st.Update(in, p);
+    const float t6 = p.Float("TrackingType");
+    in.hmdPresent = false;
+    for (int i = 0; i < 5; ++i) { st.Update(in, p); } // 0.5 s off: adjusting
+    const bool afkShort = p.Bool("AFK");
+    for (int i = 0; i < 6; ++i) { st.Update(in, p); } // 1.1 s
+    const bool afkLong = p.Bool("AFK");
+    in.hmdPresent = true;
+    in.yaw = 1.5707963f, in.velocity = {-1.2f, 0, 0}; // facing -x (turned left), walking forward
+    st.Update(in, p);
+    in.yaw += 0.05f, in.headPosition.y = 0.8f;
+    st.Update(in, p);
+    std::printf("avatar state: tracking %.0f / %.0f, AFK after 0.5 s off %d, after 1.1 s %d, forward %.2f right %.2f m/s, turn %.2f rad/s, upright %.2f\n",
+                t3, t6, afkShort, afkLong, p.Float("VelocityZ"), p.Float("VelocityX"), p.Float("AngularY"), p.Float("Upright"));
+    CHECK(t3 == 3 && t6 == 6 && !afkShort && afkLong && !p.Bool("AFK") && std::fabs(p.Float("VelocityZ") - 1.2f) < 0.01f && std::fabs(p.Float("VelocityX")) < 0.06f);
+    CHECK(std::fabs(p.Float("AngularY") - 0.5f) < 1e-3f && std::fabs(p.Float("Upright") - 0.5f) < 1e-3f);
+}
+
 /// Procedural animation and the animation graph on the test humanoid.
 void TestAnimation() {
     using namespace anim;
@@ -2344,6 +2426,8 @@ int main() {
     TestFramePacer();
     TestAnimation();
     TestLocomotion();
+    TestContacts();
+    TestAvatarState();
     TestBodyIk();
     TestRetarget();
     TestDynamicChoices();

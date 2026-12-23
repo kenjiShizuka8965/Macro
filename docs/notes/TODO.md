@@ -2,7 +2,7 @@
 ## NOW (user 23 Dec 02:03): the engine sprint order in PLAN.md (top section)
 - [x] 1 splat perf in CI  - [x] 2 networking leftovers  - [x] 3 scene depth  - [~] 4 walk cycle done (spring, planner + cache, plan in FootPlacement, foot lock + steer, inertialized
   transitions); report E: 3-4 wire + params + OSC done (game-side hookup to BodyIk / ChatRoom
-  later); 5 contacts, 8 tracking fallbacks, 7 spring bones, 6 visemes, 9, 10 next
+  later); 5 contacts + 8 built-in state params done; 7 spring bones, 6 visemes, 9, 10 next
 - [ ] 5 zero-copy video  - [ ] 6 compute BVH4 + selective RT + AO bake
 
 ## NOW (user 22 Dec 15:10): P2P networking layer (design first, from the base up), then zero-copy video

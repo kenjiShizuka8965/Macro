@@ -1146,3 +1146,7 @@
   backwards), AvatarSendInterval tiers, OSC encode / decode with bundles, OscBus over UDP (/avatar/parameters/<Name>,
   publish on change). TestAvatarSync (MACRO_MODULE_TEST=avatar); OSC + snapshots in the fuzzer (no crash).
   anim/Inertialize.cpp split out (the fuzzer builds AnimGraph alone).
+- 04:40 report E items 5 + 8: anim/Contacts (sphere / capsule senders + receivers with tags; Constant / OnEnter /
+  Proximity into Params; self / others filters; bounding-sphere cull; StandardContacts from a rig) and anim/AvatarState
+  (TrackingType 1/3/4/6, AFK with a 1 s headset-off debounce or stillness, Seated / Grounded / InStation, root-local
+  velocity, AngularY, Upright). TestContacts, TestAvatarState.
