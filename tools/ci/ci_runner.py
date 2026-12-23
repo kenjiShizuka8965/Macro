@@ -866,7 +866,7 @@ def ensure_relay(home, repo):
             alive = False
     current = f"{binary.stat().st_mtime_ns}"
     if not alive or not stamp.exists() or stamp.read_text() != current:
-        restart_background(home, "macro-relay", [str(binary), "--port", str(P2P_RELAY_PORT), "--key", str(home / "relay.key"), "--stats", "600"], repo, log_path)
+        restart_background(home, "macro-relay", [str(binary), "--port", str(P2P_RELAY_PORT), "--key", str(home / "relay.key"), "--stats", "60"], repo, log_path)
         stamp.write_text(current)
         time.sleep(1)
     for _ in range(30):
@@ -875,6 +875,12 @@ def ensure_relay(home, repo):
             return {"port": int(m.group(1)), "identity": m.group(2)}
         time.sleep(0.2)
     return None
+
+
+def scrub(text):
+    """Addresses out of a line bound for the public results branch (IPv4 / IPv6, ports kept off too)."""
+    text = re.sub(r"\[?[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,7}\]?(:\d+)?", "<addr>", text)
+    return re.sub(r"\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b", "<addr>", text)
 
 
 def relay_test(args, home, repo, logs, app, relay_entry, lines, failures):
@@ -917,6 +923,13 @@ def relay_test(args, home, repo, logs, app, relay_entry, lines, failures):
                 failures.append(f"p2p relay{' ' + mode if mode else ''} {args.machine} -> {m['name']}: {m['route']}, {m['loss'] * 100:.0f}% loss")
             if mode and m["route"] != "through the server":
                 failures.append(f"p2p relay-only {args.machine} -> {m['name']}: went {m['route']} (relay-only must use the server)")
+        if mode and any(m["loss"] >= 0.5 for m in residents): # diagnosis (no addresses: the lines are scrubbed)
+            for l in [x for x in out.splitlines() if x.startswith("net_probe")][-6:]:
+                lines.append(f"p2p relay-only probe log: {scrub(l)}")
+            relay_log = home / "relay.log"
+            if relay_log.exists():
+                for l in relay_log.read_text(errors="replace").splitlines()[-3:]:
+                    lines.append(f"p2p relay log (if this machine hosts it): {scrub(l)}")
 
 
 def health_job(args, home, repo, logs):

@@ -1214,3 +1214,6 @@
   "[Viewer] loaded FILE: N splats ...". Synthetic CI splats render (looked at one).
 - 09:20 render-validate gallery gfx vs gl failed because OpenGL has no VAT crowd / GPU particles (by design): lab3d
   --parity draws only what every renderer has; render_validate uses it for gallery: mean diff 14.6 -> 1.83 (PASS).
+- 09:35 p2p relay-only 100% loss on xtx (every resident, itself included) does not reproduce here (fresh relay,
+  loopback + LAN address, id reuse, same probe key twice). CI now adds the probe's net_probe lines and the relay's
+  last stats lines (addresses scrubbed) when relay-only loses, and the relay prints stats every 60 s.
