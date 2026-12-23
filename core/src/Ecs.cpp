@@ -6,9 +6,6 @@ namespace macro {
 ComponentPool::ComponentPool(TypeId type, std::string name, std::size_t elementSize, std::size_t alignment)
     : m_type(type), m_name(std::move(name)), m_elementSize(std::max<std::size_t>(elementSize, 1)), m_alignment(alignment) {}
 
-bool ComponentPool::Has(std::uint32_t entityIndex) const noexcept {
-    return entityIndex < m_sparse.size() && m_sparse[entityIndex] != kEmpty;
-}
 
 void ComponentPool::Reserve(std::size_t count) {
     if (count <= m_capacity) { return; }
@@ -30,13 +27,6 @@ void* ComponentPool::Emplace(std::uint32_t entityIndex) {
     return slot;
 }
 
-void* ComponentPool::Get(std::uint32_t entityIndex) noexcept {
-    return Has(entityIndex) ? DataAt(m_sparse[entityIndex]) : nullptr;
-}
-
-const void* ComponentPool::Get(std::uint32_t entityIndex) const noexcept {
-    return Has(entityIndex) ? m_data.get() + m_sparse[entityIndex] * m_elementSize : nullptr;
-}
 
 bool ComponentPool::Remove(std::uint32_t entityIndex) noexcept {
     if (!Has(entityIndex)) { return false; }

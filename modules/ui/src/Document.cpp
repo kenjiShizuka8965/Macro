@@ -2893,13 +2893,31 @@ std::uint64_t Document::StyleInputs() const {
     return h;
 }
 
+/// What Layout reads beyond the computed styles (those count through m_styleGeneration).
+std::uint64_t Document::LayoutInputs(Vec2 viewport, const TextMeasure& measure) const {
+    std::uint64_t h = 1469598103934665603ull;
+    auto mix = [&](std::uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    auto num = [&](float v) { std::uint32_t b; std::memcpy(&b, &v, 4); mix(b); };
+    auto str = [&](std::string_view t) { mix(std::hash<std::string_view>{}(t)); };
+    mix(m_styleGeneration), mix(m_nodes.size()), num(viewport.x), num(viewport.y), num(measure.lineHeight);
+    mix(std::uint64_t(bool(measure.width)) | std::uint64_t(bool(measure.fontWidth)) << 1);
+    if (measure.width) { num(measure.width("Mg0 ", 16.0f)); } // (a font that loaded or changed measures differently)
+    for (const Node& n : m_nodes) {
+        str(n.text), str(n.src);
+        num(n.scrollX), num(n.scrollY), num(n.imageSize.x), num(n.imageSize.y), mix(n.image.value);
+        if (n.edit) { str(n.edit->Text()), mix(n.edit->Caret()); }
+        if (n.media) { mix(std::uint64_t(n.media->embedTried) | std::uint64_t(n.media->ready) << 1); }
+    }
+    return h;
+}
+
 void Document::ComputeStyles() {
     { // nothing the cascade reads changed and nothing is animating: keep the styles
         bool animating = false;
         for (const Node& n : m_nodes) { if (n.anim && (n.anim->transitionStart >= 0 || !n.anim->name.empty())) { animating = true; break; } }
         const std::uint64_t inputs = StyleInputs();
         if (!animating && m_styleInputsValid && inputs == m_styleInputs) { return; }
-        m_styleInputs = inputs, m_styleInputsValid = !animating;
+        m_styleInputs = inputs, m_styleInputsValid = !animating, ++m_styleGeneration;
     }
     // ::before / ::after: every element a content-bearing pseudo rule matches gets its generated box (created once;
     // boxes that no rule matches any more are hidden in the cascade below).
@@ -3393,7 +3411,7 @@ Document::GridSolution Document::SolveGrid(NodeId id, const std::vector<NodeId>&
 }
 
 void Document::LayoutGrid(NodeId id, const std::vector<NodeId>& kids, Rect content, float height, const TextMeasure& measure) {
-    const Style st = m_nodes[id].style;
+    const Style& st = m_nodes[id].style;
     const GridSolution g = SolveGrid(id, kids, content.max.x - content.min.x, height, measure);
     std::vector<float> xs{content.min.x}, ys{content.min.y};
     for (float c : g.cols) { xs.push_back(xs.back() + c + st.columnGap); }
@@ -3733,7 +3751,7 @@ float Document::LayoutTable(NodeId id, float width, const TextMeasure& measure) 
     BuildTable(id, g);
     Node& t = m_nodes[id];
     t.lines.clear(), t.fragments.clear();
-    const Style st = t.style;
+    const Style& st = t.style;
     const float frame = st.padding.Horizontal() + st.border.Horizontal();
     float tableWidth = 0;
     const std::vector<float> cols = TableColumns(id, g, std::max(0.0f, width - frame), true, tableWidth, measure);
@@ -3939,7 +3957,7 @@ Document::Strut Document::LayoutFlow(NodeId id, bool topAbsorbed, float& content
     if (m_multicolBusy != id && m_standards && (m_nodes[id].style.columnCount > 1 || m_nodes[id].style.columnWidth > 0)) { return LayoutColumns(id, topAbsorbed, contentHeight, measure, sizeSelf, newContext); }
     Node& n0 = m_nodes[id];
     n0.lines.clear(), n0.fragments.clear(), n0.flowBaseline = -1;
-    const Style st = n0.style;
+    const Style& st = n0.style;
     // A new block formatting context (the root, flow-root, inline-block, overflow other than visible, a float, a flex /
     // grid item, anything measured on its own) keeps its floats inside and grows to contain them.
     const bool bfcRoot = newContext || !sizeSelf || id == 0 || st.display == Display::FlowRoot || st.display == Display::InlineBlock ||
@@ -4409,7 +4427,7 @@ float Document::LayoutInline(NodeId container, const std::vector<NodeId>& run, f
 
 void Document::LayoutAbsolute(NodeId id, const TextMeasure& measure) {
     const Node& n = m_nodes[id];
-    const Style st = n.style;
+    const Style& st = n.style;
     std::vector<NodeId> absolute;
     if (!m_standards) { // (no doctype: the parent is the containing block, as before)
         for (NodeId c : n.children) {
@@ -4482,7 +4500,7 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
         return;
     }
     Node& n = m_nodes[id];
-    const Style st = n.style;
+    const Style& st = n.style;
     const Rect content{{n.box.min.x + st.border.left + st.padding.left, n.box.min.y + st.border.top + st.padding.top},
                        {n.box.max.x - st.border.right - st.padding.right, n.box.max.y - st.border.bottom - st.padding.bottom}};
     const Vec2 inner{std::max(0.0f, content.max.x - content.min.x), std::max(0.0f, content.max.y - content.min.y)};
@@ -4737,6 +4755,13 @@ void Document::Layout(Vec2 viewport, const TextMeasure& measure) {
     m_viewport = viewport;
     ComputeStyles();
     m_measure = measure;
+    // A static page keeps last frame's boxes (a restyle always lays out again: no need to hash then)
+    if (m_layoutValid && m_layoutGeneration == m_styleGeneration && LayoutInputs(viewport, measure) == m_layoutInputs) { return; }
+    LayoutAll(viewport, measure);
+    m_layoutInputs = LayoutInputs(viewport, measure), m_layoutValid = true, m_layoutGeneration = m_styleGeneration; // (after: layout's own clamping counts)
+}
+
+void Document::LayoutAll(Vec2 viewport, const TextMeasure& measure) {
     Node& root = m_nodes[0];
     root.box = Rect::FromPosSize({0, 0}, viewport);
     if (root.style.display != Display::None) { LayoutNode(0, measure); }

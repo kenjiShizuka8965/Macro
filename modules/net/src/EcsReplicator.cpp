@@ -1,4 +1,4 @@
-// EcsReplicator (Replication.hpp): full-state snapshots of Replicated entities' registered components, and inputs.
+// EcsReplicator (Replication.hpp): full-state snapshots of Replicated entities' registered components (World::Pool), and inputs.
 #include <algorithm>
 #include <cstring>
 

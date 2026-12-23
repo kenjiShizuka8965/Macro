@@ -79,7 +79,13 @@ public:
         // History stores copy the image *now* (its buffer may be reused by a later step of this frame - aliasing only
         // keeps a buffer alive until its last reader) and commit at the end (a load later in this frame must still
         // see the previous frame's image).
-        std::vector<std::pair<std::string, Buffer>> stores;
+        // Stores go into m_pending (its allocation is kept: commit swaps it with the old image, which becomes next
+        // frame's pending). A history that this frame stores and loads once is read in place: the old image is dead
+        // after the frame (the store replaces it), so even an aliased slot writing over it later does no harm.
+        std::vector<std::string> stored;
+        std::map<std::string, int, std::less<>> loads;
+        for (const Step& s : plan.steps) { if (s.kind == StepKind::HistoryLoad) { ++loads[s.history]; } }
+        for (const Step& s : plan.steps) { if (s.kind == StepKind::HistoryStore) { loads[s.history] += 100; } }
         m_scratch.resize(m_jobs.WorkerCount() + 1);
         for (const Step& s : plan.steps) {
             const FrameNode& node = frame.Nodes()[s.node];
@@ -116,8 +122,12 @@ public:
                         m_slots[s.output] = &stored;
                         break;
                     }
-                    Buffer& b = (*m_slots[s.output]);
                     auto it = m_history.find(s.history);
+                    if (it != m_history.end() && it->second.desc == s.desc && loads[s.history] == 101) { // stored this frame, loaded once
+                        m_slots[s.output] = &it->second;
+                        break;
+                    }
+                    Buffer& b = (*m_slots[s.output]);
                     if (it != m_history.end() && it->second.desc == s.desc) {
                         b = it->second;
                     } else {
@@ -125,7 +135,14 @@ public:
                     }
                     break;
                 }
-                case StepKind::HistoryStore: stores.emplace_back(s.history, (*m_slots[s.inputs[0]])); break;
+                case StepKind::HistoryStore: {
+                    const Buffer& src = *m_slots[s.inputs[0]];
+                    Buffer& p = m_pending[s.history];
+                    p.desc = src.desc;
+                    p.px.assign(src.px.begin(), src.px.end()); // (no allocation once the size is known)
+                    if (std::find(stored.begin(), stored.end(), s.history) == stored.end()) { stored.push_back(s.history); } // (twice: the last wins)
+                    break;
+                }
                 case StepKind::Raster:
                     if (node.program) {
                         std::vector<const Buffer*> textures;
@@ -210,7 +227,7 @@ public:
                     break;
             }
         }
-        for (auto& [name, image] : stores) { m_history[name] = std::move(image); }
+        for (const std::string& name : stored) { std::swap(m_history[name], m_pending[name]); }
     }
 
 private:
@@ -258,6 +275,7 @@ private:
     std::vector<std::uint8_t> m_present; ///< the window image (RGBA8, top row first)
     std::vector<Buffer> m_buffers;
     std::map<std::string, Buffer> m_history;
+    std::map<std::string, Buffer, std::less<>> m_pending; ///< this frame's history stores (allocations kept between frames)
     struct TextureEntry {
         Buffer image;
         std::uint64_t version = 0;

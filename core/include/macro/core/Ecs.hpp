@@ -17,6 +17,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "macro/core/Hash.hpp"
 
@@ -51,11 +52,16 @@ public:
     std::size_t Alignment() const noexcept { return m_alignment; }
     std::size_t Size() const noexcept { return m_dense.size(); }
 
-    bool Has(std::uint32_t entityIndex) const noexcept;
+    bool Has(std::uint32_t entityIndex) const noexcept { return entityIndex < m_sparse.size() && m_sparse[entityIndex] != kEmpty; }
     /// Returns storage for the entity's component (existing or newly appended, zero-initialised).
     void* Emplace(std::uint32_t entityIndex);
-    void* Get(std::uint32_t entityIndex) noexcept;
-    const void* Get(std::uint32_t entityIndex) const noexcept;
+    /// The component's bytes, or null (one probe of the sparse array; inline: Each calls it per entity).
+    void* Get(std::uint32_t entityIndex) noexcept {
+        if (entityIndex >= m_sparse.size()) { return nullptr; }
+        const std::uint32_t dense = m_sparse[entityIndex];
+        return dense == kEmpty ? nullptr : m_data.get() + std::size_t(dense) * m_elementSize;
+    }
+    const void* Get(std::uint32_t entityIndex) const noexcept { return const_cast<ComponentPool*>(this)->Get(entityIndex); }
     bool Remove(std::uint32_t entityIndex) noexcept;
     void Clear() noexcept;
 
@@ -133,13 +139,7 @@ public:
         ComponentPool* pools[] = {&Pool<First>(), &Pool<Rest>()...};
         ComponentPool* driver = pools[0];
         for (ComponentPool* p : pools) { if (p->Size() < driver->Size()) { driver = p; } }
-        for (std::size_t i = driver->Size(); i-- > 0;) {
-            if (i >= driver->Size()) { continue; }
-            const std::uint32_t idx = driver->EntityAt(i);
-            if (!(pools[0]->Has(idx) && (Pool<Rest>().Has(idx) && ...))) { continue; }
-            const Entity e{idx, m_generations[idx]};
-            fn(e, *static_cast<First*>(pools[0]->Get(idx)), *static_cast<Rest*>(Pool<Rest>().Get(idx))...);
-        }
+        EachIn<First, Rest...>(fn, pools, *driver, std::index_sequence_for<Rest...>{});
     }
 
     // ---- resources (world-global singletons, same rules as components) --------------------
@@ -149,6 +149,20 @@ public:
     T* GetResource() noexcept { return Get<T>(ResourceEntity()); }
 
     // ---- reflection / tooling -------------------------------------------------------------
+    /// Each's loop: the pools are looked up once (not per entity) and each component is found with one probe.
+    template <Component First, Component... Rest, typename Fn, std::size_t... K>
+    void EachIn(Fn& fn, ComponentPool* const* pools, ComponentPool& driver, std::index_sequence<K...>) {
+        for (std::size_t i = driver.Size(); i-- > 0;) {
+            if (i >= driver.Size()) { continue; } // (fn removed entities)
+            const std::uint32_t idx = driver.EntityAt(i);
+            void* first = pools[0]->Get(idx);
+            if (!first) { continue; }
+            [[maybe_unused]] void* rest[sizeof...(Rest) + 1] = {pools[1 + K]->Get(idx)..., nullptr};
+            if ((... || (rest[K] == nullptr))) { continue; }
+            fn(Entity{idx, m_generations[idx]}, *static_cast<First*>(first), *static_cast<Rest*>(rest[K])...);
+        }
+    }
+
     template <Component T>
     ComponentPool& Pool() {
         constexpr TypeId id = TypeIdOf<T>();

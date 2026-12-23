@@ -477,7 +477,10 @@ public:
     const std::vector<FontFace>& FontFaces() const noexcept { return m_fontFaces; }
     /// ComputeStyles skips the cascade while nothing it reads changed (rules, viewport, ids / classes / attributes /
     /// style attributes / states / tree shape): call this after changing something else it depends on.
-    void InvalidateStyles() noexcept { m_styleInputsValid = false; }
+    void InvalidateStyles() noexcept { m_styleInputsValid = false, m_layoutValid = false; }
+    /// Layout is skipped while nothing it reads changed (styles, text, fields, scroll, image sizes, viewport, the text
+    /// measure); call this after changing something else it depends on (e.g. a font finished loading).
+    void InvalidateLayout() noexcept { m_layoutValid = false; }
     // ---- media and the timeline (the scene orchestration a code-less frontend drives)
     /// Where <video> / <audio> / <model> / <splat> / <canvas view="x"> (tag "view:x") get their players. UiModule
     /// passes the engine's; tests pass their own.
@@ -656,6 +659,10 @@ private:
     std::uint64_t m_rulesVersion = 0, m_styleInputs = 0; ///< restyle skipped while StyleInputs() is unchanged
     bool m_styleInputsValid = false;
     std::uint64_t StyleInputs() const;
+    std::uint64_t m_styleGeneration = 0, m_layoutGeneration = ~0ull, m_layoutInputs = 0; ///< restyles so far; LayoutInputs() after the last layout
+    bool m_layoutValid = false;
+    std::uint64_t LayoutInputs(Vec2 viewport, const TextMeasure& measure) const;
+    void LayoutAll(Vec2 viewport, const TextMeasure& measure);
     float HeightBase(NodeId id) const;
     void ResolveGeneratedContent();
     bool ContainerMatches(NodeId id, const Rule& r) const;
