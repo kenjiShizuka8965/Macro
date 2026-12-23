@@ -148,7 +148,9 @@ Expr ShapeProgram(KernelContext& k, bool linear, bool repeat) {
     Expr alpha = c.w() * Select(shape - 0.5f, coverage, Expr(1.0f));
     // SDF glyph (shape 3): the texel's alpha is a distance field, 0.5 = the outline; the colour is the tint alone.
     Expr sdf = texel.w();
-    Expr glyph = colour.w() * Saturate((sdf - 0.5f) / Max(Fwidth(sdf), Expr(1e-6f)) + 0.5f);
+    // alpha per screen pixel from the uv derivative (params.x = alpha per uv): stable for stems thinner than a pixel
+    Expr sdfWidth = Select(params.x(), params.x() * (Fwidth(uv.x()) + Fwidth(uv.y())) * 0.5f, Fwidth(sdf));
+    Expr glyph = colour.w() * Saturate((sdf - 0.5f) / Max(sdfWidth, Expr(1e-6f)) + 0.5f);
     Expr isGlyph = Select(shape - 3.5f, Expr(-1.0f), shape - 2.5f);
     return Combine(Select(isGlyph, colour.x(), c.x()).x(), Select(isGlyph, colour.y(), c.y()).x(), Select(isGlyph, colour.z(), c.z()).x(),
                    Select(isGlyph, glyph, alpha).x());

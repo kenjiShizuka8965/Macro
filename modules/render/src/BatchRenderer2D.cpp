@@ -258,7 +258,13 @@ void BatchRenderer2D::DrawText(const Font& font, std::string_view text, Vec2 pos
             in.halfSize = {std::abs(b.x - a.x) * 0.5f, std::abs(b.y - a.y) * 0.5f};
             in.color = c;
             in.uv[0] = g->u0; in.uv[1] = g->v0; in.uv[2] = g->u1; in.uv[3] = g->v1;
-            if (font.sdf) { in.shape = static_cast<float>(Shape::SdfGlyph); }
+            if (font.sdf) {
+                in.shape = static_cast<float>(Shape::SdfGlyph);
+                // alpha per atlas uv: the shader turns it into alpha per screen pixel from the uv's screen derivative, so
+                // small text keeps thin stems (fwidth of the distance itself cancels out when a stem sits between two
+                // pixel centres, and the stem vanished)
+                in.params[0] = (128.0f / 255.0f) / std::max(font.sdfSpread, 1.0f) * float(font.atlasWidth);
+            }
             PushInstance(in, space, layer, font.texture);
         }
         pen += g->advance;

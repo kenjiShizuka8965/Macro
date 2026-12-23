@@ -91,7 +91,8 @@ constexpr const char* kShapeMaterial = R"(
 vec4 Material() {
     if (vShape > 2.5 && vShape < 3.5) {                    // SDF glyph: distance in alpha, 0.5 = the outline
         float a = texture(uTexture0, vUv).a;
-        return vec4(vColor.rgb, vColor.a * clamp((a - 0.5) / max(fwidth(a), 1e-6) + 0.5, 0.0, 1.0));
+        float w = vParams.x > 0.0 ? vParams.x * 0.5 * (fwidth(vUv.x) + fwidth(vUv.y)) : fwidth(a); // alpha per screen pixel
+        return vec4(vColor.rgb, vColor.a * clamp((a - 0.5) / max(w, 1e-6) + 0.5, 0.0, 1.0));
     }
     vec4 c = texture(uTexture0, vUv) * vColor;
     if (vShape > 0.5) {

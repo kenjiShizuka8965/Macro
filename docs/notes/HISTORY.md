@@ -1163,3 +1163,7 @@
   open to the side; hands on the raised knee and the ankle - tested numerically); the viewer's --anim help line ran off
   the window (split in two). Seen, not engine bugs: bell sleeves of RaddollV3 pass through the door while the hand
   holds the handle (asset); CesiumMan's narrow walk crosses its legs (clip).
+- 05:45 visual check of the UI: at the default window on a 1280x720 screen (1033x581) small text lost whole stems
+  ("F" of Flexbox, a "t", "E") in both renderers - SDF coverage used fwidth(distance), which cancels when a stem sits
+  between two pixel centres. Now the width comes from the uv derivative (BatchRenderer2D passes alpha-per-uv in
+  params.x; GL + gfx shape programs): stems stay. (gfx text looks a touch bolder than GL: linear blending.)
