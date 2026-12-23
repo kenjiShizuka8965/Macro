@@ -109,6 +109,8 @@ def main():
     ap.add_argument("web"), ap.add_argument("relay")
     ap.add_argument("--chrome", default=find_chrome())
     ap.add_argument("--seconds", type=float, default=90)
+    ap.add_argument("--same-browser", action="store_true", help="both pages as tabs of one Chrome: A sits in the background "
+                    "(checks runInBackground: a hidden tab gets no animation frames)")
     args = ap.parse_args()
     udp, wsp, http = free_port(socket.SOCK_DGRAM), free_port(), free_port()
     procs, profile = [], profile_dir()
@@ -121,8 +123,17 @@ def main():
         # one Chrome per page: a background tab gets no animation frames, so its engine would stand still
         url = f"http://127.0.0.1:{http}/voice_chat.html" + (f"?renderer={os.environ['CHAT_RENDERER']}" if os.environ.get("CHAT_RENDERER") else "")
         tabs = []
+        shared = None
         for name in ("A", "B"):
+            if args.same_browser and shared:
+                req = urllib.request.Request(f"http://127.0.0.1:{shared}/json/new?about:blank", method="PUT")
+                t = Tab(json.load(urllib.request.urlopen(req))["webSocketDebuggerUrl"], name)
+                t.call("Runtime.enable"), t.call("Page.enable"), t.call("Page.navigate", {"url": url})
+                t.call("Page.bringToFront")
+                tabs.append(t)
+                continue
             dbg, prof = free_port(), tempfile.mkdtemp(dir=profile)
+            shared = dbg
             procs.append(subprocess.Popen([args.chrome, "--headless=new", f"--remote-debugging-port={dbg}", f"--user-data-dir={prof}", "--no-sandbox",
                                            "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required",
                                            "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--use-angle=swiftshader", "--window-size=1280,720", "about:blank"],
@@ -145,7 +156,13 @@ def main():
         if ready:
             b.tab(1), b.type("b")      # name "player" -> "playerb"
             for t in tabs:
+                if args.same_browser:
+                    t.call("Page.bringToFront")
                 t.tab(4 if t is a else 3), t.key("Enter", "Enter", 13)  # Join
+            if args.same_browser: # from here on A is a background tab
+                b.call("Page.bringToFront")
+                hidden = a.call("Runtime.evaluate", {"expression": "document.hidden", "returnByValue": True})["result"].get("result", {}).get("value")
+                print(f"chat-web: tab A hidden {hidden}", flush=True)
             joined = a.wait_for("[Chat] joined lobby", 30) and b.wait_for("[Chat] joined lobby", 30)
             # (any other member: the typed name "playerb" depends on one keystroke landing, which headless Chrome
             # very occasionally drops - the network is what this checks)

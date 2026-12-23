@@ -602,7 +602,7 @@ onmessage = (e) => {
   // renderer: "auto" (WebGPU when the browser has it, else WebGL2), "webgpu", "webgl". A canvas keeps the first kind
   // of context it is asked for, so the choice is made here, before the engine starts.
   async function start({ canvas: c, wasm, wasmThreads = null, threads = -1, assets = "assets/", seed = 0, channels = {}, scale = 1,
-                         initialPages = 1024, maximumPages = 8192, app = document.title || "MacroEngine", renderer = "auto" }) {
+                         initialPages = 1024, maximumPages = 8192, app = document.title || "MacroEngine", renderer = "auto", runInBackground = false }) {
     canvas = c;
     resolutionScale = Math.min(1, Math.max(0.25, Number(scale) || 1));
     const threaded = !!wasmThreads && threads !== 0 && self.crossOriginIsolated === true;
@@ -651,13 +651,29 @@ onmessage = (e) => {
       if (audioCtx && audioCtx.state === "running") return;
       while (frames > 0) { const n = Math.min(frames, 4096); exports.macro_web_audio_render(n); frames -= n; }
     };
-    const frame = (timestamp) => {
+    let quit = false;
+    const step = (timestamp) => {
       drainSilently();
       pollGamepads();
-      if (exports.macro_web_frame(timestamp)) requestAnimationFrame(frame);
-      else console.log("MacroEngine: quit requested");
+      if (!exports.macro_web_frame(timestamp)) { quit = true; console.log("MacroEngine: quit requested"); }
     };
+    const frame = (timestamp) => { step(timestamp); if (!quit) requestAnimationFrame(frame); };
     requestAnimationFrame(frame);
+    // runInBackground: a hidden tab gets no animation frames, so a voice chat or a networked game would stop. While
+    // hidden, a Worker's timer (throttled far less than the page's) drives frames at 50 Hz; animation frames take over
+    // again when the page is visible. Off by default: most games should pause and save power in the background.
+    if (runInBackground) {
+      let ticker = null;
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden && !ticker && !quit) {
+          const url = URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 20);"], { type: "text/javascript" }));
+          ticker = new Worker(url);
+          ticker.onmessage = () => { if (document.hidden && !quit) step(performance.now()); };
+        } else if (!document.hidden && ticker) {
+          ticker.terminate(), ticker = null;
+        }
+      });
+    }
   }
 
   // storage / restoreStorage: exposed for the file system storage tests (tools/web/fs_web_tests.html); the

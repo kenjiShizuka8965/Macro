@@ -1331,7 +1331,9 @@ def jobs_for(args, home, repo, zig):
                  f"r = subprocess.call([{zig!r}, 'build', '-Dtarget=wasm32-wasi', '-Doptimize=fast', '--prefix', {str(home / 'web')!r}], cwd={str(repo)!r}); "
                  + (f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}]); "
                     # the voice chat in two real Chrome instances through macro_relay's WebSocket port (fake microphone)
-                    f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'chat_web_test.py')!r}, {str(home / 'web' / 'web')!r}, {str(repo / 'zig-out' / 'bin' / 'macro_relay')!r}]))"
+                    f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'chat_web_test.py')!r}, {str(home / 'web' / 'web')!r}, {str(repo / 'zig-out' / 'bin' / 'macro_relay')!r}]); "
+                    # (again with one page in a background tab: runInBackground keeps it ticking)
+                    f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'chat_web_test.py')!r}, {str(home / 'web' / 'web')!r}, {str(repo / 'zig-out' / 'bin' / 'macro_relay')!r}, '--same-browser']))"
                     if browser else "print('web: built; no Chrome / chromium (or python websocket) here: browser tests not run'); sys.exit(r)")], 3600))
     # Every browser installed here (Chrome, Edge, Firefox and Gecko forks like LibreWolf, Safari) through WebDriver.
     # (builds the web output first: cached when the web job already built this commit)

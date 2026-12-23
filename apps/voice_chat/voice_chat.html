@@ -21,7 +21,7 @@
   const q = new URLSearchParams(location.search);
   const status = document.getElementById("status");
   if (!window.isSecureContext) status.textContent = "This page is not https: the browser will not allow the microphone.";
-  MacroWeb.start({ canvas: document.getElementById("app"), wasm: "voice_chat.wasm", app: "Voice chat", renderer: q.get("renderer") || "auto" })
+  MacroWeb.start({ canvas: document.getElementById("app"), wasm: "voice_chat.wasm", app: "Voice chat", runInBackground: true, renderer: q.get("renderer") || "auto" })
     .then(() => { if (window.isSecureContext) { status.textContent = "Type your name, then Join"; setTimeout(() => status.remove(), 8000); } })
     .catch((e) => { status.textContent = "Error: " + e.message; console.error(e); });
 </script>
