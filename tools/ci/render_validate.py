@@ -26,7 +26,7 @@ from pathlib import Path
 
 # The representative scenes: {m} is the glTF samples folder (the CI runner's ensure_assets fetches it).
 SCENES = {
-    "gallery": ["lab3d", "--scene", "gallery"],
+    "gallery": ["lab3d", "--scene", "gallery", "--parity"], # (--parity: no VAT crowd / GPU particles - gfx only)
     "physics": ["lab3d", "--scene", "physics"],
     "ui": ["ui_demo", "--page", "tests/ui/coverage/interaction.html"],
     "helmet": ["model_viewer", "{m}/DamagedHelmet/glTF-Binary/DamagedHelmet.glb"],

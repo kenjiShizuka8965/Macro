@@ -1212,3 +1212,5 @@
   render-validate gallery gfx vs gl over the limit, splat usage runs "model not loaded", p2p relay-only loss (known).
 - 09:05 xtx usage splat runs "model not loaded": model_viewer logged "N splats" without "loaded" for .ply files; now
   "[Viewer] loaded FILE: N splats ...". Synthetic CI splats render (looked at one).
+- 09:20 render-validate gallery gfx vs gl failed because OpenGL has no VAT crowd / GPU particles (by design): lab3d
+  --parity draws only what every renderer has; render_validate uses it for gallery: mean diff 14.6 -> 1.83 (PASS).

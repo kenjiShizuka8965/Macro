@@ -92,6 +92,8 @@ std::vector<float> MakeChime() {
     return s;
 }
 
+bool g_parity = false; ///< --parity: draw only what every renderer supports (render_validate compares them)
+
 /// A tube "figure" (8 x 8 vertices, three stacked bones) swaying left and right: the VAT crowd's source animation.
 gltf::Model SwayingFigure() {
     gltf::Model m;
@@ -517,11 +519,13 @@ private:
         m_r3->DrawInstanced(m_sphere, Mat(0x2F6B2FFF, 0.0f, 0.8f), m_crowns);
         std::vector<float> times(m_crowdTimes);
         for (float& t : times) { t += m_time; }
-        for (std::size_t i = 0; i < m_vat.size(); ++i) { m_r3->DrawVat(m_vatMeshes[i], Mat(0x6A8FD8FF, 0.0f, 0.5f), m_vat[i].clip, m_crowd, times); }
-        ParticleSettings sparks;
-        sparks.maxParticles = 20000, sparks.spawnPerSecond = 5000.0f, sparks.velocity = {0, 6, 0}, sparks.spread = 2.0f;
-        sparks.groundY = 0.0f, sparks.lifetimeMin = 1.5f, sparks.lifetimeMax = 3.0f, sparks.sizeStart = 0.05f, sparks.sizeEnd = 0.01f;
-        m_r3->DrawParticles(1, sparks, Mat4::Translation({8, 0.2f, -2}), m_dt);
+        if (!g_parity) { // (gfx-only features: the OpenGL renderer has no VAT crowds or GPU particles)
+            for (std::size_t i = 0; i < m_vat.size(); ++i) { m_r3->DrawVat(m_vatMeshes[i], Mat(0x6A8FD8FF, 0.0f, 0.5f), m_vat[i].clip, m_crowd, times); }
+            ParticleSettings sparks;
+            sparks.maxParticles = 20000, sparks.spawnPerSecond = 5000.0f, sparks.velocity = {0, 6, 0}, sparks.spread = 2.0f;
+            sparks.groundY = 0.0f, sparks.lifetimeMin = 1.5f, sparks.lifetimeMax = 3.0f, sparks.sizeStart = 0.05f, sparks.sizeEnd = 0.01f;
+            m_r3->DrawParticles(1, sparks, Mat4::Translation({8, 0.2f, -2}), m_dt);
+        }
         m_r3->AddLight(Light3D::Point({8, 1.0f, -2}, Color::FromHex(0xFFB347FF), 8.0f, 8.0f));
     }
 
@@ -616,6 +620,7 @@ int main(int argc, char** argv) {
                              "In the window: F1 / F2 / F3 switch scenes; the keys of each scene are listed on screen.");
     cli.Choice("--scene", {"physics", "gallery", "audio"}, "the scene to start in (default physics; F1-F3 at run time)", scene)
         .Option("--character", "FILE.glb", "a skinned glTF character to drop into the scene", character)
+        .Flag("--parity", "only what every renderer draws (no VAT crowd / GPU particles): for renderer comparisons", g_parity)
         .Choice("--cloth", {"xpbd", "nedo", "both"}, "start the gallery's cloth on: xpbd (solver), nedo (neural), both (default: off; key B)", cloth)
         .Example("--scene gallery", "the PBR gallery")
         .Example("--scene gallery --character model.glb --renderer gfx", "a character in the gallery on Vulkan / Metal")
