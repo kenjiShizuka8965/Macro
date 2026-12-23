@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "macro/core/anim/Inertialize.hpp"
 #include "macro/core/anim/Pose.hpp"
 
 namespace macro::anim {
@@ -147,12 +148,15 @@ public:
         int to = 0;
         std::vector<Condition> conditions; ///< all must hold (empty + exitTime = "when the clip ends")
         float exitTime = -1.0f;    ///< >= 0: only after the source state's normalized time passes it
-        float duration = 0.25f;    ///< cross-fade seconds
+        float duration = 0.25f;    ///< cross-fade seconds (inertialized: the offset's half-life is duration / 3)
+        /// Inertialized (Bollo, GDC 2018): switch to the new state at once and decay the pose offset to zero - one
+        /// state evaluated, not two, and it may interrupt a running transition. Cross-fade when false.
+        bool inertialize = false;
     };
     struct State { std::string name; NodePtr node; float speed = 1.0f; };
 
     int AddState(std::string name, NodePtr node, float speed = 1.0f);
-    void AddTransition(Transition t) { m_transitions.push_back(std::move(t)); }
+    void AddTransition(Transition t) { m_anyInertialize |= t.inertialize, m_transitions.push_back(std::move(t)); }
     void Update(Context& ctx, float dt) override;
     void Evaluate(Context& ctx, Pose& out) override;
     float Duration() const override;
@@ -171,6 +175,14 @@ private:
     int m_current = 0, m_previous = -1;
     float m_fade = 0, m_fadeDuration = 0;
     Pose m_from;
+    // inertialized transitions: what was shown the last two frames, the pending switch, the decaying offset
+    Pose m_shown, m_shownBefore;
+    float m_dt = 0, m_pendingHalflife = 0;
+    bool m_pendingInertialize = false;
+    Inertializer m_inertia;
+    bool m_anyInertialize = false; ///< (only then the shown pose is kept every frame)
+public:
+    bool Inertializing() const { return m_inertia.Active(); }
 };
 
 /// The base node, then layers on top: override (replace by weight within a mask) or additive (adds the layer's

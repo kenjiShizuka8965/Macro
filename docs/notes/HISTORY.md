@@ -1134,3 +1134,8 @@
   SphereCast (5-ray default), ProbeHit::feature. FootPlacement::plan: hips lower for a planned step down (0.2 -> 0.051
   12 cm before the edge) and swing feet lift for planned footholds. TestLocomotion (core tests): all treads clear, 6/6
   ramp = slope, gap marked, 4.5 us / 122 rays per 6-footfall plan.
+- 03:55 item 4 follow-ups: anim/Inertialize.hpp (springs + Inertializer, Pose overloads); StateMachine transitions
+  can be inertialized (Transition::inertialize / JSON "inertialize": true; switch at once, one state evaluated, may
+  interrupt; half-life = duration / 3): a 0.6 rad pop becomes <= 0.069 rad/frame. FootstepPlanner caches footholds by
+  probe spot (2.7 rays per frame walking vs 133 fresh). FootPlacement: footLock (planted = within 2 cm of the lowest
+  recent lift; slide 0.11 m -> 0.8 mm) and swinging feet steered onto planned footholds (planSteer).

@@ -149,7 +149,9 @@ bool StateMachine::Holds(Context& ctx, const Transition& t) const {
 
 void StateMachine::Update(Context& ctx, float dt) {
     if (m_states.empty()) { return; }
-    // A transition may start only when no cross-fade is running (simple, predictable; interrupts: TODO).
+    m_dt = dt;
+    // A transition may start when no cross-fade is running (an inertialized one may also interrupt: it only ever
+    // evaluates one state, and the offset from what was shown absorbs the switch).
     if (m_previous < 0) {
         for (const Transition& t : m_transitions) {
             if ((t.from != m_current && t.from != -1) || t.to == m_current || !Holds(ctx, t)) { continue; }
@@ -158,6 +160,7 @@ void StateMachine::Update(Context& ctx, float dt) {
             }
             m_previous = m_current, m_current = t.to, m_fade = 0, m_fadeDuration = std::max(t.duration, 0.0f);
             m_states[std::size_t(m_current)].node->Reset();
+            if (t.inertialize && m_fadeDuration > 0) { m_previous = -1, m_pendingInertialize = true, m_pendingHalflife = m_fadeDuration / 3.0f; }
             if (m_fadeDuration == 0) { m_previous = -1; }
             break;
         }
@@ -182,6 +185,15 @@ void StateMachine::Evaluate(Context& ctx, Pose& out) {
     } else {
         m_states[std::size_t(m_current)].node->Evaluate(ctx, out);
     }
+    if (!m_anyInertialize) { return; }
+    if (m_pendingInertialize && !m_shown.empty()) {
+        m_inertia.halflife = std::max(m_pendingHalflife, 1e-3f);
+        m_inertia.Transition(m_shown, out, m_shownBefore.size() == m_shown.size() ? &m_shownBefore : nullptr, m_dt);
+    }
+    m_pendingInertialize = false;
+    if (m_inertia.Active()) { m_inertia.Apply(out, m_dt); }
+    m_shownBefore.swap(m_shown);
+    m_shown = out; // (copy kept for the next switch: the pose as shown, offsets included)
 }
 
 float StateMachine::Duration() const { return m_states.empty() ? 0.0f : m_states[std::size_t(m_current)].node->Duration(); }

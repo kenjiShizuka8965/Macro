@@ -53,6 +53,9 @@ Quat QuatExp(Vec3 v) {
 
 } // namespace
 
+Vec3 QuatToScaledAxis(Quat q) { return QuatLog(q); }
+Quat ScaledAxisToQuat(Vec3 v) { return QuatExp(v); }
+
 float HalflifeToDamping(float halflife) { return kLn2x4 / std::max(halflife, 1e-5f); }
 
 void SpringDamperExact(float& x, float& v, float goal, float halflife, float dt) {
@@ -128,6 +131,8 @@ void FootstepPlanner::Plan(std::span<const TrajectorySample> path, Vec3 up, cons
     const int samples = std::max(3, int(std::lround(2.0f * range / spacing)) + 1);
     m_footholds.clear();
     m_rays = 0;
+    std::vector<Cached> next;
+    next.reserve(std::size_t(std::max(s.footfalls, 0)));
     float ref = ground; // the support height the next foot leaves from
     float plannedSpan = 0, nominalSpan = 0;
     float firstPlanned = 0, firstNominal = 0;
@@ -142,6 +147,27 @@ void FootstepPlanner::Plan(std::span<const TrajectorySample> path, Vec3 up, cons
         const Vec3 right = Cross(fwd, up).Normalized();
         const int side = (nextSide + k) & 1;
         const Vec3 nominal = Flat(at.position, up) + right * ((side == 1 ? 1.0f : -1.0f) * s.hipHalfWidth * scale);
+        // Cached: the same footfall planned last time from (nearly) the same spot and support height - steady walking
+        // probes about one new footfall per step instead of all of them every frame.
+        const float tol = s.reuseDistance * scale;
+        const Cached* hit = nullptr;
+        for (const Cached& c : m_cache) {
+            if (c.foothold.side == side && (c.nominal - nominal).Length() < tol && std::fabs(c.ref - ref) < 0.25f * tol) { hit = &c; break; }
+        }
+        if (hit) {
+            Foothold f = hit->foothold;
+            f.time = t;
+            next.push_back({f, hit->nominal, hit->ref}); // (the spot it was probed from: drift past tol re-probes)
+            if (f.valid) {
+                ref = Dot(f.point, up);
+                const float plannedAlong = Dot(Flat(f.point, up), fwd), nominalAlong = Dot(nominal, fwd);
+                if (!haveFirst) { firstPlanned = plannedAlong, firstNominal = nominalAlong, firstFwd = fwd, haveFirst = true; }
+                else if (Dot(fwd, firstFwd) > 0.7f) { plannedSpan = plannedAlong - firstPlanned, nominalSpan = nominalAlong - firstNominal; }
+            }
+            m_footholds.push_back(f);
+            continue;
+        }
+        const float refBefore = ref;
         // Whiskers: down-casts along the path around the footfall, from a step above the support height.
         m_whiskers.clear();
         for (int j = 0; j < samples; ++j) {
@@ -236,7 +262,9 @@ void FootstepPlanner::Plan(std::span<const TrajectorySample> path, Vec3 up, cons
             else if (Dot(fwd, firstFwd) > 0.7f) { plannedSpan = plannedAlong - firstPlanned, nominalSpan = nominalAlong - firstNominal; }
         }
         m_footholds.push_back(f);
+        next.push_back({f, nominal, refBefore});
     }
+    m_cache.swap(next);
     m_strideScale = nominalSpan > 1e-3f ? std::clamp(plannedSpan / nominalSpan, 0.5f, 1.5f) : 1.0f;
 }
 
@@ -270,6 +298,34 @@ void Inertializer::Apply(std::span<Vec3> translation, std::span<Quat> rotation, 
         DecaySpringExact(m_offR[i], m_velR[i], halflife, dt);
         rotation[i] = (QuatExp(m_offR[i]) * rotation[i]).Normalized();
         largest = std::max(largest, m_offR[i].Length());
+    }
+    if (largest < 1e-5f) { m_active = false; }
+}
+
+void Inertializer::Transition(const Pose& from, const Pose& to, const Pose* fromPrevious, float dt) {
+    const std::size_t n = std::min(from.size(), to.size());
+    const bool vel = fromPrevious && fromPrevious->size() >= n && dt > 0;
+    m_offT.assign(n, {}), m_velT.assign(n, {}), m_offR.assign(n, {}), m_velR.assign(n, {});
+    for (std::size_t i = 0; i < n; ++i) {
+        m_offT[i] = from[i].translation - to[i].translation;
+        m_offR[i] = QuatLog(from[i].rotation * to[i].rotation.Conjugate());
+        if (vel) {
+            m_velT[i] = (from[i].translation - (*fromPrevious)[i].translation) * (1.0f / dt);
+            m_velR[i] = QuatLog(from[i].rotation * (*fromPrevious)[i].rotation.Conjugate()) * (1.0f / dt);
+        }
+    }
+    m_active = true;
+}
+
+void Inertializer::Apply(Pose& pose, float dt) {
+    if (!m_active) { return; }
+    float largest = 0;
+    for (std::size_t i = 0; i < m_offT.size() && i < pose.size(); ++i) {
+        DecaySpringExact(m_offT[i], m_velT[i], halflife, dt);
+        DecaySpringExact(m_offR[i], m_velR[i], halflife, dt);
+        pose[i].translation = pose[i].translation + m_offT[i];
+        pose[i].rotation = (QuatExp(m_offR[i]) * pose[i].rotation).Normalized();
+        largest = std::max({largest, m_offT[i].Length(), m_offR[i].Length(), m_velT[i].Length() * 0.05f, m_velR[i].Length() * 0.05f});
     }
     if (largest < 1e-5f) { m_active = false; }
 }

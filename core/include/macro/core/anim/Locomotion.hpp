@@ -7,7 +7,7 @@
 //   FootstepPlanner   where the next footfalls land on that path: whisker down-casts per footfall, snapped onto stair
 //                     treads (clear of the nose and the next riser), classified (flat / slope / stairs up / stairs
 //                     down / gap), with a suggested stride scale so the clip's steps land on the treads
-//   Inertializer      transitions without cross-fades: the pose offset at the switch decays to zero (spring decay)
+//   (Inertializer and the exact springs: Inertialize.hpp)
 //
 // FootPlacement (Procedural.hpp) reads a plan: a swinging foot lifts for its planned foothold and the hips lower for
 // a step down before the stance foot leaves the upper tread. The world is read only through IAnimationProbe; the
@@ -17,16 +17,10 @@
 #include <span>
 #include <vector>
 
+#include "macro/core/anim/Inertialize.hpp"
 #include "macro/core/anim/Procedural.hpp"
 
 namespace macro::anim {
-
-/// Spring damping from a half-life (time to cover half the distance): 4 ln 2 / halflife.
-float HalflifeToDamping(float halflife);
-/// Exact critically damped spring: x, v move towards `goal` (at rest there) over dt, framerate independent.
-void SpringDamperExact(float& x, float& v, float goal, float halflife, float dt);
-/// Exact decay of an offset (and its velocity) to zero: what inertialization runs every frame.
-void DecaySpringExact(Vec3& x, Vec3& v, float halflife, float dt);
 
 struct TrajectorySample {
     float time = 0;     ///< seconds from now
@@ -72,6 +66,7 @@ public:
         float probeSpacing = 0.05f;///< whisker spacing along the path around each footfall
         float probeRange = 0.35f;  ///< whiskers reach this far either side of the footfall
         int footfalls = 4;         ///< planned ahead
+        float reuseDistance = 0.02f; ///< a footfall within this of last plan's (same foot, same support) keeps its foothold
     };
     Settings settings;
     float scale = 1.0f; ///< body size (BodyMetrics::scale): lengths in settings are for an adult
@@ -85,33 +80,17 @@ public:
     /// Playback speed for the walk clip so its steps land on the planned footholds (1 = as authored; clamp in the
     /// animation graph). Uses the planned step lengths against speed * stepPeriod.
     float StrideScale() const { return m_strideScale; }
-    /// Down-casts the last Plan used (cost / LOD bookkeeping).
+    /// Down-casts the last Plan used (cost / LOD bookkeeping; reused footfalls cost none).
     std::uint32_t Rays() const { return m_rays; }
 
 private:
     std::vector<Foothold> m_footholds;
+    struct Cached { Foothold foothold; Vec3 nominal; float ref = 0; };
+    std::vector<Cached> m_cache;
     std::vector<ProbeRay> m_whiskers;
     std::vector<std::optional<ProbeHit>> m_hits;
     float m_strideScale = 1.0f;
     std::uint32_t m_rays = 0;
-};
-
-/// Inertialized transitions for a bone set: call Transition(from, to) at the switch with the outgoing pose (and its
-/// velocity, if known) and the incoming one, then Apply every frame after the incoming pose is evaluated - the
-/// offset decays to zero with one half-life for every bone. One pose is evaluated per frame, never two.
-class Inertializer {
-public:
-    float halflife = 0.1f;
-    /// Offsets = from - to, per bone (translation + rotation as a scaled axis); velocities in units per second.
-    void Transition(std::span<const Vec3> fromT, std::span<const Quat> fromR, std::span<const Vec3> toT, std::span<const Quat> toR,
-                    std::span<const Vec3> fromTVel = {}, std::span<const Vec3> fromRVel = {});
-    /// Decays the offsets by dt and adds them to the pose (local bone transforms).
-    void Apply(std::span<Vec3> translation, std::span<Quat> rotation, float dt);
-    bool Active() const { return m_active; }
-
-private:
-    std::vector<Vec3> m_offT, m_velT, m_offR, m_velR;
-    bool m_active = false;
 };
 
 } // namespace macro::anim

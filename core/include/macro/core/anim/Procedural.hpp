@@ -123,12 +123,21 @@ public:
     /// for a planned step down `planLead` seconds before it lands. Re-plan each frame (or each footfall); null = off.
     const FootstepPlanner* plan = nullptr;
     float planLead = 0.3f;
+    /// A swinging foot is steered (horizontally, up to this far) onto its planned foothold over the last planLead.
+    float planSteer = 0.15f;
+    /// Foot locking: a planted foot (clip lift under 2 cm) stays where it landed until it lifts again or would
+    /// stretch more than lockRelease from where the clip has it; the lock blends out over lockHalflife. No sliding.
+    bool footLock = false;
+    float lockRelease = 0.25f, lockHalflife = 0.06f;
 
 private:
     float m_pelvis = 0, m_pelvisVelocity = 0;
     std::array<float, 2> m_footOffset{0, 0};
     std::array<Vec3, 2> m_lastFoot{};
     bool m_hasLastFoot = false;
+    std::array<bool, 2> m_locked{false, false};
+    std::array<float, 2> m_ankleLift{1e9f, 1e9f}; ///< the clip's lowest lift lately (ankle height): planted = near it
+    std::array<Vec3, 2> m_lockPoint{}, m_shift{}, m_shiftVelocity{};
 };
 
 class HandOnWall {

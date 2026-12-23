@@ -241,7 +241,35 @@ void FootPlacement::Update(PoseEditor& pose, const HumanoidRig& rig, const IAnim
         const Vec3 hip = pose.Position(rig.upperLeg[i]), knee = pose.Position(rig.lowerLeg[i]), foot = pose.Position(rig.foot[i]);
         const Vec3 bend = (knee - (hip + foot) * 0.5f);
         const Vec3 pole = knee + (bend.Length() > 1e-4f ? bend.Normalized() : Vec3{0, 0, -1}) * 0.5f; // keep the knee's way of bending
-        pose.TwoBoneIk(rig.upperLeg[i], rig.lowerLeg[i], rig.foot[i], foot + up * m_footOffset[i], pole, 1.0f);
+        // Horizontal: locked where it landed, or steered onto its planned foothold; the offset eases in and out.
+        Vec3 shift{};
+        m_ankleLift[i] = std::min(m_ankleLift[i] + 0.05f * scale * dt, lift[i]); // (drifts up slowly: a new clip / rig)
+        const bool planted = lift[i] - m_ankleLift[i] < 0.02f * scale;
+        if (footLock && planted) {
+            if (!m_locked[i]) { m_locked[i] = true, m_lockPoint[i] = foot + m_shift[i]; }
+            shift = OnPlane(m_lockPoint[i] - foot, up);
+            if (shift.Length() > lockRelease * scale) { m_locked[i] = false, shift = {}; } // (stretched too far: let go)
+        } else {
+            m_locked[i] = false;
+            if (plan && !planted) {
+                for (const Foothold& f : plan->Footholds()) {
+                    if (f.side != s || !f.valid) { continue; }
+                    if (f.time < planLead) {
+                        shift = OnPlane(f.point - foot, up) * (1.0f - std::max(f.time, 0.0f) / planLead);
+                        const float len = shift.Length(), cap = planSteer * scale;
+                        if (len > cap) { shift = shift * (cap / len); }
+                    }
+                    break;
+                }
+            }
+        }
+        if (m_locked[i]) { m_shift[i] = shift, m_shiftVelocity[i] = {}; } // (exact while locked)
+        else { // ease towards the steer (or back to the clip) without a pop
+            Vec3 off = m_shift[i] - shift;
+            DecaySpringExact(off, m_shiftVelocity[i], lockHalflife, dt);
+            m_shift[i] = shift + off;
+        }
+        pose.TwoBoneIk(rig.upperLeg[i], rig.lowerLeg[i], rig.foot[i], foot + up * m_footOffset[i] + m_shift[i] * lockWeight, pole, 1.0f);
         // Planted feet follow the slope (a lifted foot in mid-swing keeps the clip's angle).
         if (hits[i]) {
             const float planted = 1.0f - std::clamp(lift[i] / 0.15f, 0.0f, 1.0f);

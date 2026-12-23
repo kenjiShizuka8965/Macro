@@ -1190,10 +1190,23 @@ void TestLocomotion() {
     }
     {   // cost
         FootstepPlanner p;
+        plan(0, -0.5f, 1.2f, 0.0f, p);
+        const std::uint32_t fresh = p.Rays();
+        std::uint64_t rays = 0;
         const auto t0 = std::chrono::steady_clock::now();
-        for (int i = 0; i < 1000; ++i) { plan(0, -0.5f + 0.001f * float(i), 1.2f, 0.0f, p); }
+        for (int i = 0; i < 1000; ++i) { // walking 1.2 m/s at 60 fps: the footfalls stay put in the world as time passes
+            const float time = float(i % 120) / 60.0f, x = -0.5f + 1.2f * time;
+            CharacterSpring c;
+            c.position = {x, 0, 0}, c.velocity = {1.2f, 0, 0};
+            std::array<TrajectorySample, 32> path{};
+            c.Predict({1.2f, 0, 0}, -1.5708f, 0.1f, path);
+            const int step = int(time / 0.5f);
+            p.Plan(path, {0, 1, 0}, world, step & 1, 0.5f - std::fmod(time, 0.5f), 0.18f * float(std::max(0, std::min(6, int(std::floor(x / 0.3f)) + 1))) * (x >= 0));
+            rays += p.Rays();
+        }
         const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 1000.0;
-        std::printf("locomotion: plan of 6 footfalls on stairs: %.1f us, %u rays\n", us, p.Rays());
+        std::printf("locomotion: plan of 6 footfalls on stairs: %.1f us, %u rays fresh, %.1f rays per frame walking (footfalls reused)\n", us, fresh, double(rays) / 1000.0);
+        CHECK(double(rays) / 1000.0 < fresh * 0.25);
         CHECK(us < 200.0);
     }
     {   // inertialization: the offset decays smoothly to nothing
@@ -1297,6 +1310,25 @@ void TestAnimation() {
         }
         std::printf("anim: hips 12 cm before a 0.2 m step down: %.3f with the plan, %.3f without (both feet on the step: 0.2)\n", withPlan, without);
         CHECK(without > 0.17f && withPlan < without - 0.05f);
+    }
+    {   // foot locking: the clip's planted feet slide with the root (a mismatched walk speed); locked, they stay put
+        float slideLocked = 0, slideFree = 0;
+        for (int pass = 0; pass < 2; ++pass) {
+            gltf::Model m = model;
+            FootPlacement f;
+            f.footLock = pass == 0;
+            float start = 0;
+            for (int frame = 0; frame < 12; ++frame) { // 1 cm per frame: 11 cm in all, under lockRelease
+                ApplyToModel(skeleton.rest, m);
+                PoseEditor pose(m, Mat4::Translation({-0.8f - 0.01f * frame, 0, 0}));
+                f.Update(pose, rig, level, {0, 1, 0}, 1.0f / 60);
+                const float x = pose.Position(rig.foot[0]).x;
+                if (frame == 0) { start = x; }
+                (pass == 0 ? slideLocked : slideFree) = std::fabs(x - start);
+            }
+        }
+        std::printf("anim: foot lock: planted foot slid %.4f m locked, %.3f m free\n", slideLocked, slideFree);
+        CHECK(slideLocked < 0.003f && slideFree > 0.1f);
     }
     {   // hand on the wall while walking along it
         gltf::Model m = model;
@@ -1424,6 +1456,27 @@ void TestAnimation() {
         std::printf("anim: state after the wave: %s\n", std::string(machine->CurrentName()).c_str());
         CHECK(machine->CurrentName() == "Move");
 
+        {   // inertialized transition: switches at once (one state evaluated), the hips never jump, the offset decays
+            auto sm = std::make_shared<StateMachine>();
+            const int idle = sm->AddState("Idle", Clip(m, "Walk")), wv = sm->AddState("Wave", Clip(m, "Wave"));
+            StateMachine::Transition tr{idle, wv, {{"wave", StateMachine::Condition::Op::Trigger}}, -1.0f, 0.3f};
+            tr.inertialize = true;
+            sm->AddTransition(tr);
+            Animator an(skeleton, sm);
+            for (int i = 0; i < 36; ++i) { an.Update(1.0f / 60); } // hips at 0.6 rad; the wave starts at 0: a 0.6 rad pop uninertialized
+            auto hipsAngle = [&] { const Quat q = an.pose[std::size_t(rig.hips)].rotation; return 2.0f * std::atan2(q.y, q.w); };
+            float before = hipsAngle(), worstJump = 0;
+            an.params.SetTrigger("wave");
+            int frames = 0;
+            for (; frames < 120; ++frames) {
+                an.Update(1.0f / 60);
+                const float a = hipsAngle();
+                worstJump = std::max(worstJump, std::fabs(a - before)), before = a;
+                if (frames > 0 && !sm->Inertializing()) { break; }
+            }
+            std::printf("anim: inertialized switch: state %s at once, largest hips step %.3f rad/frame, settled after %d frames\n", std::string(sm->CurrentName()).c_str(), worstJump, frames);
+            CHECK(sm->CurrentName() == "Wave" && !sm->InTransition() && worstJump < 0.12f && frames < 100);
+        }
         // The same graph as a JSON file, plus a layer, root motion and parameter defaults.
         const char* json = R"({
           "root": "main", "rootMotion": "Hips", "params": {"speed": 2, "waving": false},

@@ -155,7 +155,7 @@ struct Builder {
                 if (!ParseCondition(w.String(""), c, at)) { return nullptr; }
                 tr.conditions.push_back(std::move(c));
             }
-            tr.exitTime = t["exitTime"].Float(-1.0f), tr.duration = t["duration"].Float(0.25f);
+            tr.exitTime = t["exitTime"].Float(-1.0f), tr.duration = t["duration"].Float(0.25f), tr.inertialize = t["inertialize"].Bool(false);
             if (tr.conditions.empty() && tr.exitTime < 0) { return Fail(at, "a transition needs \"when\" or \"exitTime\""), nullptr; }
             machine->AddTransition(std::move(tr));
         }
