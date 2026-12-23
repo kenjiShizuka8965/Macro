@@ -69,6 +69,7 @@ struct Probe {
     int pingsSent = 0, pongs = 0;
     std::vector<double> rtts;
     bool bulkOk = false, closed = false;
+    std::size_t mtu = 0; ///< the probed datagram size at the end
     std::string error;
 };
 
@@ -328,19 +329,20 @@ int main(int argc, char** argv) {
     for (std::size_t i = 0; i < probes.size(); ++i) {
         Probe& p = probes[i];
         std::sort(p.rtts.begin(), p.rtts.end());
+        p.mtu = p.closed ? p.mtu : t.PathMtu(p.peer);
         auto pct = [&](double q) { return p.rtts.empty() ? -1.0 : p.rtts[std::min(p.rtts.size() - 1, std::size_t(q * double(p.rtts.size())))]; };
         const double mbps = p.bulkDoneAt > 0 ? double(bulk.size()) * 8 / ((p.bulkDoneAt - p.bulkSentAt) * 1000) : -1;
         const double loss = p.pingsSent ? 1.0 - double(p.pongs) / p.pingsSent : -1;
         char buf[512];
         std::snprintf(buf, sizeof buf,
                       "{\"address\":%s,\"connected\":%s,\"handshake_ms\":%.1f,\"rtt_p50_ms\":%.2f,\"rtt_p95_ms\":%.2f,\"ping_loss\":%.3f,"
-                      "\"bulk_mb\":%.1f,\"bulk_ok\":%s,\"bulk_mbps\":%.1f,\"error\":%s}",
+                      "\"bulk_mb\":%.1f,\"bulk_ok\":%s,\"bulk_mbps\":%.1f,\"mtu\":%zu,\"error\":%s}",
                       Json(p.address).c_str(), p.connectedAt >= 0 ? "true" : "false", p.connectedAt >= 0 ? p.connectedAt - p.started : -1.0, pct(0.5), pct(0.95),
-                      loss, bulkMb, p.bulkOk ? "true" : "false", mbps, Json(p.error).c_str());
+                      loss, bulkMb, p.bulkOk ? "true" : "false", mbps, p.mtu, Json(p.error).c_str());
         out += (i ? "," : "") + std::string(buf);
-        std::printf("net_probe: %s: %s, handshake %.1f ms, rtt p50 %.2f / p95 %.2f ms, ping loss %.1f%%, %.0f MB %s at %.1f Mbit/s%s%s\n", p.address.c_str(),
+        std::printf("net_probe: %s: %s, handshake %.1f ms, rtt p50 %.2f / p95 %.2f ms, ping loss %.1f%%, %.0f MB %s at %.1f Mbit/s, mtu %zu%s%s\n", p.address.c_str(),
                     p.connectedAt >= 0 ? "connected" : "NOT connected", p.connectedAt >= 0 ? p.connectedAt - p.started : -1.0, pct(0.5), pct(0.95), loss * 100, bulkMb,
-                    p.bulkOk ? "ok" : "NOT confirmed", mbps, p.error.empty() ? "" : ": ", p.error.c_str());
+                    p.bulkOk ? "ok" : "NOT confirmed", mbps, p.mtu, p.error.empty() ? "" : ": ", p.error.c_str());
     }
     out += "]}\n";
     if (!json.empty()) { std::ofstream(json) << out; }

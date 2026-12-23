@@ -26,7 +26,11 @@ namespace macro::net {
 struct PeerTransportOptions {
     double timeoutMs = 10000;     ///< no packet from a peer for this long: disconnected
     double keepaliveMs = 1000;    ///< idle: a ping this often (keeps NAT mappings open too)
-    std::size_t mtu = 1200;       ///< datagram size (safe on every IPv6 path; probing later)
+    std::size_t mtu = 1200;       ///< starting datagram size (safe on every IPv6 path)
+    /// Path MTU probing (RFC 8899 style): padded probes at 1280 / 1400 / maxMtu; an acknowledged one raises the
+    /// connection's datagram size (bigger fragments, fewer packets). Probes never count as congestion.
+    bool mtuProbing = true;
+    std::size_t maxMtu = 1452;    ///< 1500 Ethernet - 40 IPv6 - 8 UDP
     std::array<std::uint8_t, 32> secretKey{}; ///< static X25519 key (identity); zero: a fresh random one
 };
 
@@ -44,6 +48,7 @@ public:
     std::string PeerIdentity(PeerId peer) const override;
     std::string PeerAddress(PeerId peer) const override;
     std::string LocalIdentity() const override;
+    std::size_t PathMtu(PeerId peer) const; ///< a connection's datagram size now (after probing; 0: unknown peer)
     void WaitHandles(std::vector<std::intptr_t>& out) const override {
         if (const std::intptr_t h = m_socket ? m_socket->WaitHandle() : -1; h != -1) { out.push_back(h); }
     }
@@ -62,6 +67,7 @@ private:
     void Handshake(const Datagram& d, std::uint8_t type);
     void HandleFrames(Connection& c, std::span<const std::byte> plain, double now);
     void Service(Connection& c, double now);
+    void SendMtuProbe(Connection& c, double now);
     void SendPackets(Connection& c, double now);
     void Close(Connection& c, std::string reason, bool tellPeer);
     bool EnsureSocket(std::uint16_t port);

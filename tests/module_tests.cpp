@@ -3838,6 +3838,39 @@ void TestRendezvous() {
 #endif
 }
 
+/// Path MTU probing: on a simulated path that carries 1400-byte datagrams, both ends settle at 1400 (1280 and 1400
+/// get through, 1452 does not), with no packet loss counted against congestion; a 300 KB reliable message sent while
+/// the size changes arrives whole.
+void TestMtuProbing() {
+#if !defined(__wasi__)
+    using namespace macro::net;
+    SimulatedNetwork net(3);
+    net.conditions.mtu = 1400;
+    PeerTransport a(net.CreateSocket()), b(net.CreateSocket());
+    TransportDesc desc;
+    desc.maxMessageBytes = 1 << 20; // (the default 64 KB would refuse the 300 KB message)
+    a.Listen(47820, desc);
+    const PeerId toA = b.Connect("127.0.0.1:47820", desc);
+    PeerId toB{};
+    std::vector<NetEvent> ev;
+    std::vector<std::byte> big(300000);
+    for (std::size_t i = 0; i < big.size(); ++i) { big[i] = std::byte(i * 31 % 251); }
+    bool sent = false, got = false;
+    for (double now = 0; now < 8000; now += 5) {
+        net.Advance(5);
+        ev.clear(), a.Poll(ev);
+        for (const NetEvent& e : ev) {
+            if (e.type == NetEvent::Type::Connected) { toB = e.peer; }
+            if (e.type == NetEvent::Type::Message && e.payload == big) { got = true; }
+        }
+        ev.clear(), b.Poll(ev);
+        if (!sent && now > 1100 && toA.IsValid()) { b.Send(toA, 0, big), sent = true; } // (during probing)
+    }
+    std::printf("mtu probing: path 1400 -> sizes %zu / %zu, 300 KB message during probing %s\n", a.PathMtu(toB), b.PathMtu(toA), got ? "arrived" : "LOST");
+    CHECK(a.PathMtu(toB) == 1400 && b.PathMtu(toA) == 1400 && got);
+#endif
+}
+
 /// Rendezvous limits: a room of 2 refuses the third ("room full"), a room's key is set by its first member (a wrong
 /// key is refused), and a member's id is reused after it leaves.
 void TestRendezvousLimits() {
@@ -4252,7 +4285,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lan") { TestLanDiscovery(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); TestRendezvousLimits(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); TestRendezvousLimits(); TestMtuProbing(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "invite") { TestInvite(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
@@ -4267,6 +4300,7 @@ int main() {
     TestInvite();
     TestRendezvous();
     TestRendezvousLimits();
+    TestMtuProbing();
     TestLanDiscovery();
     TestClockSync();
     TestVoice();

@@ -441,6 +441,17 @@ public:
         int on = 1; // receive coalescing (the kernel hands over runs of same-size datagrams from one sender at once)
         setsockopt(m_socket, IPPROTO_UDP, UDP_GRO, &on, sizeof on);
 #endif
+        // Don't fragment: MTU probes (PeerTransport) must fail when too big, not arrive in IPv4 fragments. Linux's
+        // "probe" mode sets DF without the kernel's own path MTU cache refusing our sends.
+#if defined(__linux__)
+        { int mode = IP_PMTUDISC_PROBE; setsockopt(m_socket, IPPROTO_IP, IP_MTU_DISCOVER, &mode, sizeof mode); }
+        if (!m_v4) { int mode = IPV6_PMTUDISC_PROBE; setsockopt(m_socket, IPPROTO_IPV6, IPV6_MTU_DISCOVER, &mode, sizeof mode); }
+#elif defined(__APPLE__)
+        { int on = 1; setsockopt(m_socket, IPPROTO_IP, IP_DONTFRAG, &on, sizeof on); }
+        if (!m_v4) { int on = 1; setsockopt(m_socket, IPPROTO_IPV6, IPV6_DONTFRAG, &on, sizeof on); }
+#elif defined(_WIN32)
+        { DWORD on = 1; setsockopt(m_socket, IPPROTO_IP, IP_DONTFRAGMENT, reinterpret_cast<const char*>(&on), sizeof on); }
+#endif
 #if !defined(_WIN32)
         if (!m_v4) { // which of our addresses each datagram was sent to (so answers go out from that address)
             int yes = 1;

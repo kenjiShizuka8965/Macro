@@ -43,7 +43,7 @@ void SecureRandom(void* out, std::size_t n) {
 }
 
 enum : std::uint8_t { kHello = 1, kChallenge = 2, kWelcome = 3, kRefused = 4, kPunch = 5, kData = 0x10 };
-enum : std::uint8_t { kFrameAck = 1, kFrameMessage = 2, kFramePing = 3, kFrameClose = 4 };
+enum : std::uint8_t { kFrameAck = 1, kFrameMessage = 2, kFramePing = 3, kFrameClose = 4, kFramePad = 5 }; // (pad: the rest of the packet is filler)
 enum : std::uint8_t { kFlagReliable = 1, kFlagSequenced = 2, kFlagFragment = 4 };
 constexpr std::uint8_t kMagic[4] = {'M', 'C', 'R', '1'};
 constexpr std::size_t kDataHeader = 1 + 4 + 8, kMac = 16;
@@ -98,6 +98,7 @@ struct PeerTransport::Connection {
         std::uint32_t seq = 0;
         std::uint8_t flags = 0;
         std::uint32_t fragments = 1, acked = 0;
+        std::uint32_t fragSize = 0; ///< bytes per fragment, fixed when queued (the path MTU may grow while it is sent)
         std::vector<std::uint8_t> fragAcked;
         double queuedAt = 0;
     };
@@ -131,6 +132,12 @@ struct PeerTransport::Connection {
     // timing / congestion
     double srtt = 0, rttvar = 0, lastRecv = 0, lastSend = 0, ptoAt = 0;
     int ptoCount = 0;
+    // path MTU probing: the datagram size now, and the probe in flight (its packet number; ~0 = none)
+    std::size_t mtu = 0, probeSize = 0;
+    std::uint64_t probePn = ~0ull;
+    double probeAt = 0, probeSent = 0;
+    int probeMisses = 0;
+    bool probeDone = false;
     double cwnd = 0, ssthresh = 1e18, bytesInFlight = 0;
     // congestion signals (real-time traffic: random loss on 4G / satellite / Wi-Fi is not congestion; a queue is)
     double minRtt = 0, minRttAt = 0;     ///< lowest round trip over the last 10 s: the path without queues
@@ -279,7 +286,9 @@ bool PeerTransport::Send(PeerId peer, std::uint8_t channel, std::span<const std:
     m.data = std::make_shared<const std::vector<std::byte>>(bytes.begin(), bytes.end());
     m.seq = ch.nextSeq++;
     m.flags = std::uint8_t((d == Delivery::Reliable ? kFlagReliable : 0) | (d == Delivery::UnreliableSequenced ? kFlagSequenced : 0));
-    const std::size_t frag = m_options.mtu - kDataHeader - kMac - 40;
+    if (c->mtu == 0) { c->mtu = m_options.mtu; }
+    const std::size_t frag = c->mtu - kDataHeader - kMac - 40;
+    m.fragSize = std::uint32_t(frag);
     m.fragments = std::max<std::uint32_t>(1, std::uint32_t((bytes.size() + frag - 1) / frag));
     if (m.fragments > 1) { m.flags |= kFlagFragment; }
     m.queuedAt = m_socket->NowMs();
@@ -306,7 +315,8 @@ void PeerTransport::Broadcast(std::uint8_t channel, std::span<const std::byte> b
 }
 
 void PeerTransport::SendPackets(Connection& c, double now) {
-    const std::size_t mtu = m_options.mtu, fragSize = mtu - kDataHeader - kMac - 40; // (room for an ack + the message header)
+    if (c.mtu == 0) { c.mtu = m_options.mtu; }
+    const std::size_t mtu = c.mtu; // (this connection's datagram size: grows when a probe gets through)
     std::vector<std::byte>& plain = m_sendPlain;
     plain.reserve(mtu);
     // lanes in priority order (stable: equal priorities keep their channel order)
@@ -372,6 +382,7 @@ void PeerTransport::SendPackets(Connection& c, double now) {
                 } else {
                     m = &ch.unreliable.front(), fragment = std::uint32_t(ch.unreliableFrag);
                 }
+                const std::size_t fragSize = m->fragSize ? m->fragSize : mtu - kDataHeader - kMac - 40;
                 const std::size_t offset = std::size_t(fragment) * fragSize;
                 const std::size_t len = std::min(fragSize, m->data->size() - std::min(offset, m->data->size()));
                 const std::size_t need = 1 + 1 + 1 + 4 + 2 + ((m->flags & kFlagFragment) ? 8 : 0) + len;
@@ -418,6 +429,7 @@ void PeerTransport::SendPackets(Connection& c, double now) {
         if (!full) { break; } // (everything that could go went)
     }
     if (!m_batch.empty()) { m_socket->SendBatchFrom(c.localAddr, c.addr, m_batch, m_batchSegment), m_batch.clear(); }
+    SendMtuProbe(c, now);
 }
 
 // ------------------------------------------------------------------------------------------------- receiving
@@ -615,6 +627,36 @@ void PeerTransport::FuzzFrames(std::span<const std::byte> plain) {
     m_events.clear();
 }
 
+void PeerTransport::SendMtuProbe(Connection& c, double now) {
+    if (!m_options.mtuProbing || c.probeDone || c.state != Connection::State::Connected || c.probePn != ~0ull) { return; }
+    if (c.probeAt == 0) { c.probeAt = now + 1000; return; } // (not during the first second)
+    if (now < c.probeAt) { return; }
+    std::size_t next = 0;
+    for (const std::size_t size : {std::size_t(1280), std::size_t(1400), std::min<std::size_t>(m_options.maxMtu, 1452)}) {
+        if (size > c.mtu && size <= m_options.maxMtu) { next = size; break; }
+    }
+    if (next == 0) { c.probeDone = true; return; }
+    // [header][ping, pad...][mac] = next bytes. Outside congestion control: a lost probe means "too big", not "congested".
+    std::vector<std::byte>& plain = m_sendPlain;
+    plain.assign(next - kDataHeader - kMac, std::byte(0));
+    plain[0] = std::byte(kFramePing), plain[1] = std::byte(kFramePad);
+    m_packet.clear();
+    m_packet.push_back(std::byte(kData)), Put32(m_packet, c.remoteId), Put64(m_packet, c.nextPn);
+    const std::size_t at = m_packet.size();
+    m_packet.resize(at + plain.size() + kMac);
+    std::uint8_t nonce[24];
+    Nonce(nonce, c.nextPn, c.client ? 0 : 1);
+    detail::AeadLock(U8(m_packet.data() + at), U8(m_packet.data() + at + plain.size()), c.sendKey.data(), nonce, U8(m_packet.data()), at, U8(plain.data()), plain.size());
+    m_socket->SendFrom(c.localAddr, c.addr, m_packet);
+    c.probePn = c.nextPn++, c.probeSize = next, c.probeSent = now;
+    c.bytesSent += m_packet.size();
+}
+
+std::size_t PeerTransport::PathMtu(PeerId peer) const {
+    const auto it = m_byPeer.find(peer.value);
+    return it == m_byPeer.end() ? 0 : (it->second->mtu ? it->second->mtu : m_options.mtu);
+}
+
 void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain, double now) {
     std::size_t at = 0;
     while (at < plain.size()) {
@@ -627,6 +669,9 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
             for (auto dit = c.declaredLost.begin(); dit != c.declaredLost.end();) { // spurious losses: reordering, not loss
                 if (acked(*dit)) { c.reorder = std::min<std::uint64_t>(c.reorder * 2, 64), c.reorderTime = std::min(c.reorderTime * 1.5, 4.0); dit = c.declaredLost.erase(dit); }
                 else { ++dit; }
+            }
+            if (c.probePn != ~0ull && acked(c.probePn)) { // the path carries the probe's size
+                c.mtu = c.probeSize, c.probePn = ~0ull, c.probeMisses = 0, c.probeAt = now + 50;
             }
             bool newest = false;
             double sentAt = 0;
@@ -756,6 +801,8 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
             }
         } else if (f == kFramePing) {
             c.ackPending = true;
+        } else if (f == kFramePad) {
+            break; // (filler to the end: an MTU probe)
         } else if (f == kFrameClose && at < plain.size()) {
             const std::size_t len = std::min<std::size_t>(std::uint8_t(plain[at]), plain.size() - at - 1);
             Close(c, "closed by peer: " + std::string(reinterpret_cast<const char*>(plain.data() + at + 1), len), false);
@@ -798,6 +845,12 @@ void PeerTransport::Service(Connection& c, double now) {
         c.bytesInFlight = std::max(0.0, c.bytesInFlight);
         ++c.ptoCount;
         c.ptoAt = -1; // (SendPackets adds a ping)
+        // black hole: two probe timeouts in a row at a probed size - the path may have shrunk: back to the safe size
+        if (c.ptoCount >= 2 && c.mtu > m_options.mtu) { c.mtu = m_options.mtu, c.probeDone = false, c.probeMisses = 0, c.probeAt = now + 30000; }
+    }
+    if (c.probePn != ~0ull && now - c.probeSent > std::max(3.0 * c.srtt, 300.0)) { // a probe lost: too big (or bad luck)
+        c.probePn = ~0ull, c.probeAt = now + 200;
+        if (++c.probeMisses >= 3) { c.probeDone = true; }
     }
     // stale unreliable reassemblies
     for (auto& ch : c.channels) {
