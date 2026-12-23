@@ -204,6 +204,10 @@ struct View3D {
     enum class ToneMap : std::uint8_t { Aces, None };
     ToneMap toneMap = ToneMap::Aces;
     float exposure = 1.0f;
+    /// Screen-space ambient occlusion (gfx renderer; off by default): creases and contact areas lose ambient (sky)
+    /// light. From the scene depth (a pre-pass when this is on) at half resolution, 8 samples within `radius` metres,
+    /// a depth-aware blur; noise rotates per frame so TAA averages it. Only the ambient term darkens.
+    struct AmbientOcclusion { bool enabled = false; float radius = 0.5f, intensity = 1.0f; } ambientOcclusion;
     /// Scene depth as an output (gfx renderer): linear eye-space depth in metres (distance along the view axis) of the
     /// opaque draws, into this render target too - for SSAO, DOF, soft particles, fog, AI vision or depth-map export.
     /// RGBA16F (half precision: fine to ~100 m) or RGBA32F with depthFull: r = depth (no geometry: 65504), g, b =

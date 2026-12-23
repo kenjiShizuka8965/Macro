@@ -102,6 +102,9 @@ public:
     /// Anti-aliasing of the following views (renderers without post AA ignore it).
     virtual void SetAntiAlias(View3D::AntiAlias mode) { (void)mode; }
     virtual void SetBloom(bool on) { (void)on; }
+    /// Screen-space ambient occlusion (View3D::AmbientOcclusion) and the tone map / exposure (gfx renderer).
+    virtual void SetAmbientOcclusion(const View3D::AmbientOcclusion& ao) { (void)ao; }
+    virtual void SetToneMap(View3D::ToneMap toneMap, float exposure = 1.0f) { (void)toneMap, (void)exposure; }
     /// This view's linear depth (metres along the view axis) into `target` too, a render target of the view's size
     /// (View3D::depthTarget: RGBA16F, or RGBA32F with `full`); renderers without it ignore it.
     virtual void SetDepthOutput(TextureId target, bool full = false) { (void)target, (void)full; }

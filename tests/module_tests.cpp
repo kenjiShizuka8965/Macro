@@ -2445,6 +2445,50 @@ static void TestTaa(gfx::Backend backend = gfx::Backend::Software) {
     CHECK(std::fabs(mv[1] - want) < 0.01f && std::fabs(mv[2]) < 0.01f && ghostPixels < 8); // (no depth test: 26 - a trail where the box was; what remains is the new edge's own anti-aliased rim)
 }
 
+/// Screen-space ambient occlusion: a box standing on a plane darkens the plane next to its base (ambient only), while
+/// the open plane far from it stays as it was.
+static void TestAmbientOcclusion(gfx::Backend backend = gfx::Backend::Software) {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakePlane({20, 20}));
+    scene.CreateMesh(2, MakeBox({1, 1, 1}));
+    auto render = [&](bool ao) {
+        View3D v;
+        v.width = 96, v.height = 64, v.target = TextureId{40};
+        v.cameraPosition = {0, 2.0f, 4.0f};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0.3f, 0}), v.projection = Mat4::Perspective(0.9f, 96.0f / 64.0f, 0.1f, 100.0f);
+        v.antiAlias = View3D::AntiAlias::None;
+        v.ambientSky = Color{0.8f, 0.8f, 0.8f, 1}, v.ambientGround = Color{0.8f, 0.8f, 0.8f, 1}; // (ambient light only: what AO darkens)
+        v.ambientOcclusion.enabled = ao;
+        Draw3D plane, box;
+        plane.mesh = MeshId{1}, plane.world = Mat4::Identity();
+        box.mesh = MeshId{2}, box.world = Mat4::Translation({0, 0.5f, 0});
+        v.draws = {box, plane};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        std::vector<float> lum(96 * 64);
+        if (const gfx::ImageData* c = r.Read(id)) {
+            for (std::size_t i = 0; i < lum.size() && i * 4 + 2 < c->rgba.size(); ++i) { lum[i] = c->rgba[i * 4] + c->rgba[i * 4 + 1] + c->rgba[i * 4 + 2]; }
+        }
+        return lum;
+    };
+    const std::vector<float> off = render(false), on = render(true);
+    // Where it darkens most must be by the box (rows around its base, columns within its width), and the open plane
+    // far to the side must not change.
+    std::size_t most = 0;
+    for (std::size_t i = 0; i < on.size(); ++i) { if (off[i] - on[i] > off[most] - on[most]) { most = i; } }
+    const int mx = int(most % 96), my = int(most / 96);
+    auto at = [](const std::vector<float>& l, int x, int y) { return l[std::size_t(y * 96 + x)]; };
+    const float farOff = at(off, 3, 62), farOn = at(on, 3, 62);
+    std::printf("ambient occlusion (%s): darkest change at (%d, %d): %.3f -> %.3f; open plane %.3f -> %.3f\n", backend == gfx::Backend::Software ? "software" : "vulkan",
+                mx, my, off[most], on[most], farOff, farOn);
+    CHECK(on[most] < off[most] * 0.92f && mx > 30 && mx < 66 && my > 20 && std::fabs(farOn - farOff) < farOff * 0.02f);
+}
+
 /// GPU skinning (joint matrices in a storage buffer, skinned in the vertex program) draws what CPU skinning drew: a
 /// box whose top half follows a rotated, lifted joint (vertices in between blend both), casting a shadow.
 static void TestGpuSkinning(gfx::Backend backend = gfx::Backend::Software) {
@@ -4715,6 +4759,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "ao") { TestAmbientOcclusion(); TestAmbientOcclusion(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "taa") { TestTaa(); TestTaa(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "decals") { TestDecals(); TestDecals(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "depth") { TestDepthExport(); TestDepthExport(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -4791,6 +4836,8 @@ int main() {
     TestDecals(gfx::Backend::Vulkan);
     TestTaa();
     TestTaa(gfx::Backend::Vulkan);
+    TestAmbientOcclusion();
+    TestAmbientOcclusion(gfx::Backend::Vulkan);
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

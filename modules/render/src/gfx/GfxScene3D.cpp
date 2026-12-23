@@ -302,11 +302,13 @@ struct RtUse { int base = -1; bool shadows = false, reflections = false; const s
 struct DecalUse { std::vector<int> slot; const std::vector<std::array<float, 4>>* uniforms = nullptr; };
 /// Tone mapping as the lit pass needs it: unlit colours are pre-inverted (uniform: 1 / exposure).
 struct ToneUse { bool aces = true; std::array<float, 4> inverseExposure{1, 1, 1, 1}; };
+/// Screen-space AO in the lit pass: texture input `slot` (half-resolution, x = ambient visibility), -1 = none.
+struct AoUse { int slot = -1; };
 constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6;
 
 Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
                  int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {},
-                 const ToneUse& tone = {}) {
+                 const ToneUse& tone = {}, const AoUse& ao = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -474,6 +476,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     const Expr envSpecular = f0 * (a004 * -1.04f + rrz) + (a004 * 1.04f + rrw);
     Expr occlusion = Expr(1.0f);
     if (slot[3] >= 0) { occlusion = 1.0f + material.w() * (tex(3).x() - 1.0f); }
+    if (ao.slot >= 0) { const Expr px = k.Pixel(); occlusion = occlusion * k.SampleUV(ao.slot, Combine(px.x() / px.z(), px.y() / px.w(), 0.0f, 0.0f)).x(); }
     Expr specularAmbient = ambient;
     if (rt.base >= 0 && rt.reflections && !toon) { // a reflection ray where it shows: glossy, and inside the fovea
         Expr weight = Saturate(Expr(1.0f) - roughness / rtU[4].x());
@@ -701,7 +704,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         projection.m[2][0] -= jitter[0], projection.m[2][1] -= jitter[1]; // ndc += jitter (w = -z_view)
     }
     const Mat4 viewProj = projection * view.view;
-    const bool wantDepth = view.depthTarget.IsValid() || taa;
+    const bool aoOn = view.ambientOcclusion.enabled && perspective && view.ambientOcclusion.intensity > 0.0f;
+    const bool wantDepth = view.depthTarget.IsValid() || taa || aoOn;
     const std::string exportDepthName = "3D export depth " + std::to_string(view.target.value);
     const gfx::ImageDesc target{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), gfx::Format::RGBA16F};
     auto topologyOf = [&](const Draw3D& d) {
@@ -1002,110 +1006,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         decalTexture.push_back(t);
     }
     litUniforms.insert(litUniforms.end(), decalUniforms.begin(), decalUniforms.end());
-    // 3. Lit passes: runs of draws with the same textures and pipeline state (draws are already in order: opaque
-    //    front to back, then blended back to front).
-    Image colour{};
-    std::size_t i = 0;
-    // Toon outlines: each outlined draw gets a copy right after it (opaque, so before any blended draw).
-    std::vector<Draw3D> withHulls;
-    const bool anyHull = std::any_of(view.draws.begin(), view.draws.end(), [](const Draw3D& d) { return d.material.toon.enabled && d.material.toon.outlineWidth > 0 && !d.vat; });
-    if (anyHull) {
-        withHulls.reserve(view.draws.size() * 2);
-        for (const Draw3D& d : view.draws) {
-            withHulls.push_back(d);
-            if (!d.material.toon.enabled || d.material.toon.outlineWidth <= 0 || d.vat) { continue; }
-            Draw3D h = d;
-            h.material = Material3D{};
-            h.material.baseColor = d.material.toon.outlineColor, h.material.unlit = true, h.material.castsShadows = false;
-            h.material.toon.hull = true, h.material.toon.outlineWidth = d.material.toon.outlineWidth;
-            withHulls.push_back(h);
-        }
-    }
-    const std::vector<Draw3D>& drawList = anyHull ? withHulls : view.draws;
-    const std::string depthName = "3D depth " + std::to_string(view.target.value);
-    while (i < drawList.size()) {
-        auto keyAt = [&](std::size_t n) {
-            PassKey kk = KeyOf(drawList[n].material, topologyOf(drawList[n]));
-            kk.instanced = drawList[n].instanceCount > 0, kk.vat = drawList[n].vat ? drawList[n].vat->id : 0, kk.skin = gpuSkin(drawList[n]);
-            return kk;
-        };
-        const PassKey key = keyAt(i);
-        const VatClip* vatClip = drawList[i].vat;
-        std::vector<gfx::MeshDraw> draws;
-        std::size_t j = i;
-        for (; j < drawList.size() && keyAt(j) == key; ++j) {
-            const Draw3D& d = drawList[j];
-            const auto it = m_meshes.find(d.mesh.value);
-            if (it == m_meshes.end()) { continue; }
-            records.push_back(record(d));
-            if (key.skin) { records.back()[79] = float(d.firstJoint), pushDraw(draws, d, it->second, it->second.skinVertices, false, true); continue; }
-            const std::span<const float> v = Vertices(it->second, d, view);
-            const bool perFrame = v.data() != it->second.vertices.data();
-            pushDraw(draws, d, it->second, v, perFrame);
-        }
-        std::vector<Image> textures;
-        std::array<int, 5> slot{-1, -1, -1, -1, -1};
-        for (int t = 0; t < 5; ++t) {
-            if (key.textures[t].IsValid()) { slot[std::size_t(t)] = int(textures.size()), textures.push_back(texture(key.textures[t])); }
-        }
-        const int shadowSlot = shadowMap.IsValid() ? int(textures.size()) : -1;
-        if (shadowMap.IsValid()) { textures.push_back(shadowMap); }
-        DecalUse passDecals;
-        if (!key.blend && !key.hull && !decalTexture.empty()) { // (opaque and masked surfaces only)
-            const int first = int(textures.size());
-            for (TextureId t : decalTextures) { textures.push_back(texture(t)); }
-            for (int t : decalTexture) { passDecals.slot.push_back(t < 0 ? -1 : first + t); }
-            passDecals.uniforms = &decalUniforms;
-        }
-        gfx::MeshPass p;
-        p.vertexFloats = key.skin ? kSkinVertexFloats : kVertexFloats, p.instanceFloats = kRecordFloats;
-        p.vertex = &LitVertex(key.extended || key.toon, key.instanced, vatClip != nullptr, key.hull, key.skin), p.varyings = key.extended || key.toon ? kVaryingsExtended : kVaryings;
-        std::vector<gfx::StorageBuffer> passBuffers;
-        if (key.skin) { passBuffers.push_back(jointBuffer); } // (buffer 0: SkinVertex)
-        else if (vatClip) { passBuffers = vatBuffers(*vatClip); }
-        else if (key.instanced) { passBuffers.assign(std::begin(instanceBuffers), std::end(instanceBuffers)); }
-        const int fogBuffer = view.fog.enabled ? int(passBuffers.size()) : -1;
-        if (view.fog.enabled) { passBuffers.push_back(froxels); }
-        RtUse passRt = rtUse;
-        if (rtUse.uniforms) { passRt.base = int(passBuffers.size()), passBuffers.push_back(rtBuffers.nodes), passBuffers.push_back(rtBuffers.triangles), passBuffers.push_back(rtInfo); }
-        p.buffers = passBuffers;
-        // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
-        // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
-        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon) + (fogBuffer >= 0 ? "F" + std::to_string(fogBuffer) : "") +
-                                       (passRt.base >= 0 ? "R" + std::to_string(passRt.base) + (passRt.shadows ? "s" : "") + (passRt.reflections ? "r" : "") +
-                                                               (f.HardwareRayQuery() ? "q" : "") : "");
-        std::string decalKey = passDecals.slot.empty() ? std::string() : "D";
-        for (int sl : passDecals.slot) { decalKey += char('a' + sl + 1); }
-        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N");
-        auto program = m_litPrograms.find(fullKey);
-        if (program == m_litPrograms.end()) {
-            if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
-            auto g = std::make_unique<gfx::KernelGraph>();
-            std::vector<std::array<float, 4>> scratch;
-            KernelContext k(*g, scratch);
-            k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse);
-            if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
-            g->root = root.id;
-            program = m_litPrograms.emplace(fullKey, std::move(g)).first;
-        }
-        p.fragment = program->second.get();
-        p.uniforms = litUniforms;
-        p.textures = textures, p.draws = draws;
-        p.blend = key.blend ? gfx::Blend::Alpha : gfx::Blend::Opaque;
-        p.base = colour;
-        p.clear = clearScene;
-        p.depth = depthName;
-        p.clearDepth = !colour.IsValid();
-        p.depthWrite = !key.blend;
-        p.cull = key.hull ? gfx::Cull::Back : key.doubleSided ? gfx::Cull::None : gfx::Cull::Front; // y is flipped: front faces wind clockwise
-        p.topology = key.topology;
-        colour = f.RasterMeshes("3D lit", target, p);
-        ++m_passes;
-        i = j;
-    }
-    // 3b. Scene depth and motion: one pass per vertex shape over the opaque draws (after the lit passes, so their chain
-    //     is not broken - it was one depth pass after every lit group). Each draw's last-frame world matrix is the
+    // 2b. Scene depth and motion, before the lit passes (a pre-pass: ambient occlusion reads it; and the lit chain is
+    //     not broken - it was one depth pass after every lit group). Each draw's last-frame world matrix is the
     //     one drawn with the same mesh at the same place in the order last frame.
     if (wantDepth) {
         MotionState& ms = m_motion[view.target.value];
@@ -1184,6 +1086,162 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     }
     if (wantDepth && !m_depth.IsValid()) { // nothing opaque: all "no geometry"
         m_depth = f.Raster("3D depth export (empty)", depthDesc, {}, 0, {}, [](KernelContext&) { return Combine(Expr(kNoDepth), Expr(0.0f), Expr(0.0f), Expr(kNoDepth)); }, gfx::Blend::Opaque, {}, {kNoDepth, 0.0f, 0.0f, kNoDepth});
+    }
+    // 2c. Ambient occlusion from the depth (half resolution): visibility in x, depth in y for the depth-aware blur.
+    Image aoImage{};
+    if (aoOn && m_depth.IsValid()) {
+        const std::uint32_t W = std::uint32_t(std::max(view.width, 1)), H = std::uint32_t(std::max(view.height, 1));
+        const gfx::ImageDesc half{(W + 1) / 2, (H + 1) / 2, gfx::Format::RGBA16F};
+        const float radius = std::max(view.ambientOcclusion.radius, 0.01f), intensity = view.ambientOcclusion.intensity;
+        const std::array<float, 4> proj{projection.m[0][0], projection.m[1][1], projection.m[2][0], projection.m[2][1]};
+        const std::array<float, 4> frame{float(m_frame % 64) * 0.618034f, 1.0f / float(W), 1.0f / float(H), 0.0f};
+        const Image raw = f.Kernel("3D ao " + std::to_string(view.target.value), {m_depth}, half, [=](KernelContext& k) {
+            const Expr P = k.Uniform(proj), F = k.Uniform(frame);
+            const Expr px = k.Pixel();
+            const Expr uv = Combine(px.x() / px.z(), px.y() / px.w(), 0.0f, 0.0f);
+            auto position = [&](Expr at) { // view-space position of the surface at uv
+                const Expr d = Min(k.SampleNearest(0, at).x(), Expr(1e4f));
+                const Expr nx = at.x() * 2.0f - 1.0f, ny = 1.0f - at.y() * 2.0f;
+                return Combine((nx + P.z()) * d / P.x(), (ny + P.w()) * d / P.y(), -d, 0.0f);
+            };
+            const Expr here = position(uv);
+            const Expr d = -here.z();
+            auto pick = [](Expr a, Expr b) { return Select(Less(Abs(a.z()), Abs(b.z())), a, b); }; // (the side on the same surface)
+            const Expr ox = Combine(F.y(), 0.0f, 0.0f, 0.0f), oy = Combine(0.0f, F.z(), 0.0f, 0.0f);
+            const Expr dx = pick(position(uv + ox) - here, here - position(uv - ox)), dy = pick(position(uv + oy) - here, here - position(uv - oy));
+            Expr n = Normalize3(Cross3(dy, dx));
+            n = n * Select(Dot3(n, -here), Expr(1.0f), Expr(-1.0f)); // (facing the camera)
+            const Expr noise = Fract(Fract(px.x() * 0.06711056f + px.y() * 0.00583715f) * 52.9829189f + F.x());
+            const Expr ruv = Min(Expr(radius) / Max(d, Expr(0.1f)) * 0.5f, Expr(0.1f));
+            Expr sum = Expr(0.0f);
+            constexpr int kSamples = 8;
+            for (int i = 0; i < kSamples; ++i) {
+                const Expr a = (noise + float(i)) * 2.3999632f; // (golden angle spiral)
+                const float rf = std::sqrt((float(i) + 0.5f) / float(kSamples));
+                const Expr off = Combine(Cos(a) * P.x(), Sin(a) * P.y(), 0.0f, 0.0f) * (ruv * rf);
+                const Expr v = position(uv + Combine(off.x(), -off.y(), 0.0f, 0.0f)) - here;
+                const Expr vv = Dot3(v, v);
+                sum = sum + Max(Dot3(v, n) - d * 0.01f, Expr(0.0f)) / (vv + 0.01f) * Saturate(1.0f - vv / (radius * radius));
+            }
+            const Expr visibility = Select(Less(d, Expr(9999.0f)), Saturate(1.0f - sum * (2.0f * intensity / float(kSamples))), Expr(1.0f));
+            return Combine(visibility, d, 0.0f, 1.0f);
+        });
+        aoImage = f.Kernel("3D ao blur " + std::to_string(view.target.value), {raw}, half, [](KernelContext& k) {
+            const Expr c = k.Sample(0);
+            Expr sum = Expr(0.0f), weight = Expr(0.0f);
+            for (int y = -1; y <= 1; ++y) {
+                for (int x = -1; x <= 1; ++x) {
+                    const Expr s = k.Sample(0, x, y);
+                    const Expr w = Less(Abs(s.y() - c.y()), c.y() * 0.05f + 0.02f); // (same surface only)
+                    sum = sum + s.x() * w, weight = weight + w;
+                }
+            }
+            return Combine(sum / Max(weight, Expr(1.0f)), c.y(), 0.0f, 1.0f);
+        });
+    }
+    // 3. Lit passes: runs of draws with the same textures and pipeline state (draws are already in order: opaque
+    //    front to back, then blended back to front).
+    Image colour{};
+    std::size_t i = 0;
+    // Toon outlines: each outlined draw gets a copy right after it (opaque, so before any blended draw).
+    std::vector<Draw3D> withHulls;
+    const bool anyHull = std::any_of(view.draws.begin(), view.draws.end(), [](const Draw3D& d) { return d.material.toon.enabled && d.material.toon.outlineWidth > 0 && !d.vat; });
+    if (anyHull) {
+        withHulls.reserve(view.draws.size() * 2);
+        for (const Draw3D& d : view.draws) {
+            withHulls.push_back(d);
+            if (!d.material.toon.enabled || d.material.toon.outlineWidth <= 0 || d.vat) { continue; }
+            Draw3D h = d;
+            h.material = Material3D{};
+            h.material.baseColor = d.material.toon.outlineColor, h.material.unlit = true, h.material.castsShadows = false;
+            h.material.toon.hull = true, h.material.toon.outlineWidth = d.material.toon.outlineWidth;
+            withHulls.push_back(h);
+        }
+    }
+    const std::vector<Draw3D>& drawList = anyHull ? withHulls : view.draws;
+    const std::string depthName = "3D depth " + std::to_string(view.target.value);
+    while (i < drawList.size()) {
+        auto keyAt = [&](std::size_t n) {
+            PassKey kk = KeyOf(drawList[n].material, topologyOf(drawList[n]));
+            kk.instanced = drawList[n].instanceCount > 0, kk.vat = drawList[n].vat ? drawList[n].vat->id : 0, kk.skin = gpuSkin(drawList[n]);
+            return kk;
+        };
+        const PassKey key = keyAt(i);
+        const VatClip* vatClip = drawList[i].vat;
+        std::vector<gfx::MeshDraw> draws;
+        std::size_t j = i;
+        for (; j < drawList.size() && keyAt(j) == key; ++j) {
+            const Draw3D& d = drawList[j];
+            const auto it = m_meshes.find(d.mesh.value);
+            if (it == m_meshes.end()) { continue; }
+            records.push_back(record(d));
+            if (key.skin) { records.back()[79] = float(d.firstJoint), pushDraw(draws, d, it->second, it->second.skinVertices, false, true); continue; }
+            const std::span<const float> v = Vertices(it->second, d, view);
+            const bool perFrame = v.data() != it->second.vertices.data();
+            pushDraw(draws, d, it->second, v, perFrame);
+        }
+        std::vector<Image> textures;
+        std::array<int, 5> slot{-1, -1, -1, -1, -1};
+        for (int t = 0; t < 5; ++t) {
+            if (key.textures[t].IsValid()) { slot[std::size_t(t)] = int(textures.size()), textures.push_back(texture(key.textures[t])); }
+        }
+        const int shadowSlot = shadowMap.IsValid() ? int(textures.size()) : -1;
+        if (shadowMap.IsValid()) { textures.push_back(shadowMap); }
+        AoUse passAo;
+        if (aoImage.IsValid() && !key.blend && !key.hull) { passAo.slot = int(textures.size()), textures.push_back(aoImage); }
+        DecalUse passDecals;
+        if (!key.blend && !key.hull && !decalTexture.empty()) { // (opaque and masked surfaces only)
+            const int first = int(textures.size());
+            for (TextureId t : decalTextures) { textures.push_back(texture(t)); }
+            for (int t : decalTexture) { passDecals.slot.push_back(t < 0 ? -1 : first + t); }
+            passDecals.uniforms = &decalUniforms;
+        }
+        gfx::MeshPass p;
+        p.vertexFloats = key.skin ? kSkinVertexFloats : kVertexFloats, p.instanceFloats = kRecordFloats;
+        p.vertex = &LitVertex(key.extended || key.toon, key.instanced, vatClip != nullptr, key.hull, key.skin), p.varyings = key.extended || key.toon ? kVaryingsExtended : kVaryings;
+        std::vector<gfx::StorageBuffer> passBuffers;
+        if (key.skin) { passBuffers.push_back(jointBuffer); } // (buffer 0: SkinVertex)
+        else if (vatClip) { passBuffers = vatBuffers(*vatClip); }
+        else if (key.instanced) { passBuffers.assign(std::begin(instanceBuffers), std::end(instanceBuffers)); }
+        const int fogBuffer = view.fog.enabled ? int(passBuffers.size()) : -1;
+        if (view.fog.enabled) { passBuffers.push_back(froxels); }
+        RtUse passRt = rtUse;
+        if (rtUse.uniforms) { passRt.base = int(passBuffers.size()), passBuffers.push_back(rtBuffers.nodes), passBuffers.push_back(rtBuffers.triangles), passBuffers.push_back(rtInfo); }
+        p.buffers = passBuffers;
+        // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
+        // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
+        const std::string programKey = LitProgramKey(slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon) + (fogBuffer >= 0 ? "F" + std::to_string(fogBuffer) : "") +
+                                       (passRt.base >= 0 ? "R" + std::to_string(passRt.base) + (passRt.shadows ? "s" : "") + (passRt.reflections ? "r" : "") +
+                                                               (f.HardwareRayQuery() ? "q" : "") : "");
+        std::string decalKey = passDecals.slot.empty() ? std::string() : "D";
+        for (int sl : passDecals.slot) { decalKey += char('a' + sl + 1); }
+        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "");
+        auto program = m_litPrograms.find(fullKey);
+        if (program == m_litPrograms.end()) {
+            if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
+            auto g = std::make_unique<gfx::KernelGraph>();
+            std::vector<std::array<float, 4>> scratch;
+            KernelContext k(*g, scratch);
+            k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo);
+            if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
+            g->root = root.id;
+            program = m_litPrograms.emplace(fullKey, std::move(g)).first;
+        }
+        p.fragment = program->second.get();
+        p.uniforms = litUniforms;
+        p.textures = textures, p.draws = draws;
+        p.blend = key.blend ? gfx::Blend::Alpha : gfx::Blend::Opaque;
+        p.base = colour;
+        p.clear = clearScene;
+        p.depth = depthName;
+        p.clearDepth = !colour.IsValid();
+        p.depthWrite = !key.blend;
+        p.cull = key.hull ? gfx::Cull::Back : key.doubleSided ? gfx::Cull::None : gfx::Cull::Front; // y is flipped: front faces wind clockwise
+        p.topology = key.topology;
+        colour = f.RasterMeshes("3D lit", target, p);
+        ++m_passes;
+        i = j;
     }
     if (!colour.IsValid()) { // nothing drawn: the clear colour
         gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &LitVertex(), .varyings = kVaryings,

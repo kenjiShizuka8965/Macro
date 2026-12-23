@@ -1301,3 +1301,10 @@
   last-frame depth lies outside the 3x3 neighbourhood's range (disocclusion). Test: a box moved 0.3 m reads
   -0.0691 uv at its centre (want -0.069 at 3.37 m); TAA trail where it was 26 px -> 5 (its new edge's AA rim);
   edges stay soft (186 px).
+- 20:40 depth pre-pass + SSAO (plan 7: GTAO step, SAO-style first): the depth + motion pass now runs before the lit
+  passes. View3D::ambientOcclusion {enabled, radius 0.5 m, intensity} / IRenderer3D::SetAmbientOcclusion (+
+  SetToneMap): half-resolution kernel - view positions from depth, normal from the nearer-side depth differences,
+  8 golden-spiral samples, falloff at the radius, per-pixel noise rotated each frame (TAA averages it) - then a 3x3
+  depth-aware blur; the lit pass multiplies only the ambient term (occlusion) by it. lab3d scene 2 key P.
+  TestAmbientOcclusion: plane at a box's base 2.05 -> 1.79 (after ACES), open plane unchanged. True GTAO (horizon
+  slices) can replace the kernel body later; the plumbing stays.
