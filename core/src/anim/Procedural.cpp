@@ -180,6 +180,23 @@ void PoseEditor::Aim(int bone, int child, Vec3 direction, float weight) {
 
 // ---- FootPlacement ---------------------------------------------------------------------------------------------
 
+void RelaxBindPose(PoseEditor& pose, const HumanoidRig& rig, Vec3 forward, Vec3 up, float armDown, float elbow) {
+    if (!rig.HasArms()) { return; }
+    for (int s = 0; s < 2; ++s) {
+        const std::size_t i = std::size_t(s);
+        const Vec3 shoulder = pose.Position(rig.upperArm[i]), elbowAt = pose.Position(rig.lowerArm[i]);
+        const Vec3 arm = (elbowAt - shoulder).Normalized();
+        if (Dot(arm, up) < -0.5f) { continue; } // (hanging already)
+        Vec3 out = OnPlane(arm, up);
+        if (out.Length() < 1e-3f) { continue; }
+        out = out.Normalized();
+        const Vec3 upper = (out * std::cos(armDown) - up * std::sin(armDown) + forward * 0.08f).Normalized();
+        pose.Aim(rig.upperArm[i], rig.lowerArm[i], upper, 1.0f);
+        const Vec3 fore = (upper + forward * std::tan(elbow) + up * 0.05f).Normalized();
+        pose.Aim(rig.lowerArm[i], rig.hand[i], fore, 1.0f);
+    }
+}
+
 std::optional<ProbeHit> IAnimationProbe::SphereCast(Vec3 origin, Vec3 direction, float radius, float maxDistance) const {
     const Vec3 side = std::fabs(direction.y) < 0.9f ? Cross(direction, {0, 1, 0}).Normalized() : Cross(direction, {1, 0, 0}).Normalized();
     const Vec3 other = Cross(direction, side);
@@ -348,13 +365,13 @@ void Sit::Update(PoseEditor& pose, const HumanoidRig& rig, Vec3 up, float dt) {
         target = target + up * (floorH + ankle - Dot(target, up));
         pose.TwoBoneIk(rig.upperLeg[i], rig.lowerLeg[i], rig.foot[i], target, hip + (forward * 1.0f + up * 0.6f) * scale, w);
     }
-    if (m_cross > 0) { // the top leg's ankle rests over the other knee
-        const std::size_t top = cross == Cross::RightOverLeft ? 1 : 0, other = 1 - top;
+    const std::size_t top = cross == Cross::RightOverLeft ? 1 : 0, other = 1 - top;
+    if (m_cross > 0) { // figure-four: the top leg's ankle rests on the other knee, its knee falls open to the side
         const Vec3 otherKnee = pose.Position(rig.lowerLeg[other]);
-        const Vec3 towards = (pose.Position(rig.upperLeg[other]) - pose.Position(rig.upperLeg[top]));
-        const Vec3 target = otherKnee + (up * 0.1f + forward * 0.12f + OnPlane(towards, up).Normalized() * 0.08f) * scale;
+        const Vec3 towards = OnPlane(pose.Position(rig.upperLeg[other]) - pose.Position(rig.upperLeg[top]), up).Normalized();
+        const Vec3 target = otherKnee + (up * 0.09f + towards * 0.03f) * scale;
         const Vec3 hip = pose.Position(rig.upperLeg[top]);
-        pose.TwoBoneIk(rig.upperLeg[top], rig.lowerLeg[top], rig.foot[top], target, hip + (forward * 0.8f + up * 0.6f) * scale, Smooth(m_cross) * w);
+        pose.TwoBoneIk(rig.upperLeg[top], rig.lowerLeg[top], rig.foot[top], target, hip + (towards * -0.7f + forward * 0.5f + up * 0.35f) * scale, Smooth(m_cross) * w);
     }
     if (hands == Hands::Free || !rig.HasArms()) { return; }
     for (int s = 0; s < 2; ++s) {
@@ -362,7 +379,13 @@ void Sit::Update(PoseEditor& pose, const HumanoidRig& rig, Vec3 up, float dt) {
         const Vec3 side = s == 1 ? right : right * -1.0f;
         Vec3 target;
         if (hands == Hands::Armrests) { target = seat.armrest[i] + up * (0.04f * scale); }
-        else if (hands == Hands::Knees) { target = pose.Position(rig.lowerLeg[i]) + (up * 0.07f - forward * 0.06f) * scale; }
+        else if (hands == Hands::Knees) {
+            target = pose.Position(rig.lowerLeg[i]) + (up * 0.07f - forward * 0.06f) * scale;
+            if (m_cross > 0) { // legs crossed: one hand on the raised knee, the other on the ankle across the lap
+                const Vec3 crossed = i == top ? pose.Position(rig.lowerLeg[top]) + up * (0.06f * scale) : pose.Position(rig.foot[top]) + up * (0.07f * scale);
+                target = target + (crossed - target) * Smooth(m_cross);
+            }
+        }
         else { target = (pose.Position(rig.upperLeg[0]) + pose.Position(rig.upperLeg[1])) * 0.5f + (forward * 0.15f + up * 0.12f + side * 0.05f) * scale; }
         const Vec3 elbow = pose.Position(rig.lowerArm[i]);
         pose.TwoBoneIk(rig.upperArm[i], rig.lowerArm[i], rig.hand[i], target, elbow + (side * 0.2f - up * 0.3f - forward * 0.1f) * scale, w);

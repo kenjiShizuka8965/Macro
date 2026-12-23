@@ -1482,6 +1482,17 @@ void TestAnimation() {
         std::printf("anim: hand on wall: weight %.2f, right hand x %.3f (wall 0.55, wrist 7 cm off)\n", hands.Weight(1), x);
         CHECK(hands.Weight(1) == 1.0f && hands.Weight(0) == 0.0f && std::fabs(x - 0.48f) < 0.03f);
     }
+    {   // a T-posed model with no clips stands relaxed: arms down, elbows a little bent, run twice = no change
+        gltf::Model m = model;
+        ApplyToModel(skeleton.rest, m);
+        PoseEditor pose(m, world);
+        const float shoulderY = pose.Position(rig.upperArm[1]).y, handBefore = pose.Position(rig.hand[1]).y;
+        RelaxBindPose(pose, rig, {0, 0, -1});
+        const Vec3 hand = pose.Position(rig.hand[1]);
+        RelaxBindPose(pose, rig, {0, 0, -1});
+        std::printf("anim: relaxed bind pose: right hand %.2f m below the shoulder (was %.2f), %.3f m moved by a second call\n", shoulderY - hand.y, shoulderY - handBefore, (pose.Position(rig.hand[1]) - hand).Length());
+        CHECK(shoulderY - hand.y > 0.35f && (pose.Position(rig.hand[1]) - hand).Length() < 1e-3f);
+    }
     {   // sitting on a 0.45 m chair, hands on knees, then crossing the legs
         gltf::Model m = model;
         Sit sit;
@@ -1504,8 +1515,12 @@ void TestAnimation() {
             sit.Update(p2, rig, {0, 1, 0}, 1.0f / 60);
         }
         PoseEditor p3(m, world);
-        const Vec3 top = p3.Position(rig.foot[0]), otherKnee = p3.Position(rig.lowerLeg[1]);
-        CHECK(top.y > otherKnee.y && (top - otherKnee).Length() < 0.3f);
+        const Vec3 top = p3.Position(rig.foot[0]), otherKnee = p3.Position(rig.lowerLeg[1]), topKnee = p3.Position(rig.lowerLeg[0]);
+        const Vec3 handL = p3.Position(rig.hand[0]), handR = p3.Position(rig.hand[1]);
+        const float out = (topKnee.x - p3.Position(rig.upperLeg[0]).x) * (p3.Position(rig.upperLeg[0]).x < p3.Position(rig.upperLeg[1]).x ? -1.0f : 1.0f);
+        std::printf("anim: legs crossed: ankle %.2f m from the other knee (%.2f above), top knee opens %.2f m outward, hands %.2f / %.2f m from knee / ankle\n",
+                    (top - otherKnee).Length(), top.y - otherKnee.y, out, (handL - topKnee).Length(), (handR - top).Length());
+        CHECK(top.y > otherKnee.y && (top - otherKnee).Length() < 0.15f && out > 0.05f && (handL - topKnee).Length() < 0.15f && (handR - top).Length() < 0.15f);
     }
     {   // gaze: a target 60 degrees to the right - eyes first (a saccade), head follows, eyes recentre
         CHECK(std::fabs(Gaze::SaccadeSeconds(10.0f * 3.14159265f / 180.0f) - 0.043f) < 0.001f);

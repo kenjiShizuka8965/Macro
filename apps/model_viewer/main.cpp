@@ -335,14 +335,15 @@ private:
         const Stats3D s = m_r3->LastStats();
         if (m_animDemo) {
             auto on = [](bool b) { return b ? "on" : "off"; };
-            m_r2->DrawText(Format("--anim  [Up/Down] speed {:.1f} m/s  [K] step {}  [L] wall {}  [G] look at camera {}  [J] sit {}  [C] cross legs {}  [P] procedural {}  [O] door {}",
-                                  m_animSpeed, on(m_step), on(m_wall), on(m_lookAtCamera), on(m_sitting), on(m_crossLegs), on(m_procedural), on(m_doorDemo)),
+            m_r2->DrawText(Format("--anim  [Up/Down] speed {:.1f} m/s  [K] step {}  [L] wall {}  [G] look at camera {}", m_animSpeed, on(m_step), on(m_wall), on(m_lookAtCamera)),
                            {0.01f, 0.07f}, 0.022f, Color{0.7f, 1, 0.8f, 1}, 30000, DrawSpace::Canvas);
+            m_r2->DrawText(Format("[J] sit {}  [C] cross legs {}  [P] procedural {}  [O] door {}", on(m_sitting), on(m_crossLegs), on(m_procedural), on(m_doorDemo)),
+                           {0.01f, 0.105f}, 0.022f, Color{0.7f, 1, 0.8f, 1}, 30000, DrawSpace::Canvas);
             if (m_proc) {
                 const anim::HumanoidRig& r = m_proc->rig;
                 m_r2->DrawText(Format("rig: hips {} legs {} arms {} head {} eyes {}   blink {:.1f}  eye yaw {:.2f} head yaw {:.2f}", r.hips >= 0, r.HasLegs(), r.HasArms(),
                                       r.head >= 0, r.eye[0] >= 0, m_proc->gaze.Blink(), m_proc->gaze.EyeYaw(), m_proc->gaze.HeadYaw()),
-                               {0.01f, 0.11f}, 0.02f, Color::White().WithAlpha(0.7f), 30000, DrawSpace::Canvas);
+                               {0.01f, 0.14f}, 0.02f, Color::White().WithAlpha(0.7f), 30000, DrawSpace::Canvas);
             }
         }
         m_r2->DrawText(Format("{} draws ({} lod), {} culled, {} triangles, {} splats   drag: orbit  wheel: zoom  N: animation  S: shadows  Space: pause", s.drawn, s.lodDraws, s.culled, s.triangles, s.splats),
@@ -500,6 +501,11 @@ private:
         m_animator->params.SetFloat("speed", m_sitting ? 0.0f : m_animSpeed);
         m_animator->Update(m_paused || m_sitting ? 0.0f : dt); // seated: hold the pose (one-clip models would keep walking)
         anim::ApplyToModel(m_animator->pose, model.data);
+        if (model.data.animations.empty() && m_proc) { // no clips: stand relaxed instead of in the T-pose
+            gltf::UpdateWorld(model.data);
+            anim::PoseEditor relax(model.data, m_animWorld);
+            anim::RelaxBindPose(relax, m_proc->rig, {0, 0, 1});
+        }
         if (!m_procedural) { return; }
         anim::ProceduralRig& p = *m_proc;
         const Vec3 forward{0, 0, 1}; // glTF characters face +z

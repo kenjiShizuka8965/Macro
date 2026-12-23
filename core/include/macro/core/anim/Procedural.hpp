@@ -101,6 +101,11 @@ private:
 
 class FootstepPlanner; // Locomotion.hpp
 
+/// A model with no clips stands in its bind pose, often a T-pose (arms out through walls and doorways). This lowers
+/// arms that are near horizontal to `armDown` radians below it, elbows bent `elbow` radians forward: a relaxed
+/// stand. Arms already hanging are left alone. Call after the pose is reset, before the behaviours.
+void RelaxBindPose(PoseEditor& pose, const HumanoidRig& rig, Vec3 forward, Vec3 up = {0, 1, 0}, float armDown = 1.25f, float elbow = 0.3f);
+
 // ---- behaviours ----------------------------------------------------------------------------------------------------
 
 class FootPlacement {

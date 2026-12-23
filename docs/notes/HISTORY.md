@@ -1156,3 +1156,10 @@
 - 05:05 report E item 6 (lip sync): core audio/Viseme (VisemeAnalyzer: ~21 ms frames, envelope formants F1 / F2,
   soft vowel match aa / E / ih / oh / ou, hiss -> SS, gate -> sil, attack / release, VRM aa/ih/ou/ee/oh names).
   TestVisemes: 7 of 7 synthetic cases right.
+- 05:20 visual check of procedural animation (user 03:39: images allowed; stitched contact sheets of model_viewer
+  --anim screenshots, RaddollV3 + CesiumMan, front / side views). Found + fixed: clip-less avatars stood in T-pose with
+  an arm through the demo wall (new anim::RelaxBindPose, used by the viewer when a model has no clips); crossed legs
+  were a forward-sticking leg with one arm reaching out sideways (now a figure-four: ankle on the other knee, knee
+  open to the side; hands on the raised knee and the ankle - tested numerically); the viewer's --anim help line ran off
+  the window (split in two). Seen, not engine bugs: bell sleeves of RaddollV3 pass through the door while the hand
+  holds the handle (asset); CesiumMan's narrow walk crosses its legs (clip).
