@@ -1,7 +1,7 @@
 {
- "commit": "d7f50542693bba5f8ba858a82fdd0fbfe928590ec101a5c170fa19f176d54176",
- "commitNumber": 379,
- "finished": "2026-12-23T01:59:36+00:00",
+ "commit": "c35026c21c702657486bd71bffe8b6a7e428ed88cc7a27bc1ed919f3bf44b233",
+ "commitNumber": 380,
+ "finished": "2026-12-23T02:05:48+00:00",
  "full": false,
  "host": {
   "cpu": "Apple M1",
@@ -24,50 +24,14 @@
  },
  "jobs": {
   "browsers": {
-   "exit": 0,
-   "failures": [],
    "group": "correctness",
-   "metrics": [
-    "chrome: not run (no Chrome / Chromium)",
-    "edge: not run (no Edge)",
-    "firefox: not run (no Firefox)",
-    "safari: not run (Safari > Settings > Developer > Allow remote automation is off)",
-    "web browsers: all passed",
-    "browsers counters: cpu 2.04 s, cpu 5.85 J, gpu 0.00 J, ane 0.00 J, combined 5.85 J"
-   ],
-   "runs": {
-    "browsers": {
-     "child_sys_s": 0.6,
-     "child_user_s": 1.44,
-     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
-     "energy_j": {
-      "ane": 0.0,
-      "combined": 5.852,
-      "cpu": 5.85,
-      "gpu": 0.002
-     },
-     "energy_total_j": 5.852,
-     "wall_s": 1.124
-    }
-   },
-   "seconds": 1.1,
-   "tail": [
-    "chrome: not run (no Chrome / Chromium)",
-    "edge: not run (no Edge)",
-    "firefox: not run (no Firefox)",
-    "safari: not run (Safari > Settings > Developer > Allow remote automation is off)",
-    "web browsers: all passed"
-   ],
-   "timed_out": false
+   "lastPassed": "d7f50542693bba5f8ba858a82fdd0fbfe928590ec101a5c170fa19f176d54176",
+   "skipped": "nothing it depends on changed since d7f50542693b"
   },
   "build": {
-   "exit": 0,
-   "failures": [],
    "group": "build",
-   "metrics": [],
-   "seconds": 1.0,
-   "tail": [],
-   "timed_out": false
+   "lastPassed": "d7f50542693bba5f8ba858a82fdd0fbfe928590ec101a5c170fa19f176d54176",
+   "skipped": "nothing to test"
   },
   "compile": {
    "group": "perf",
@@ -95,33 +59,9 @@
    "skipped": "nothing it depends on changed since 7b919e3f4a82"
   },
   "p2p": {
-   "exit": 0,
-   "failures": [],
    "group": "correctness",
-   "metrics": [
-    "p2p: macmini listens as mcr:62020f9907b845668e122d74539abc28 (8 IPv6, 1 IPv4 candidates)",
-    "p2p macmini -> m5-air IPv6: connected, handshake 14.8 ms, rtt p50 14.81 / p95 29.38 ms, ping loss 96.5%, 8 MB NOT confirmed at -1.0 Mbit/s",
-    "p2p macmini -> m5-air IPv6: connected, handshake 9.0 ms, rtt p50 14.81 / p95 29.38 ms, ping loss 96.5%, 8 MB NOT confirmed at -1.0 Mbit/s",
-    "p2p macmini -> m5-air IPv6: connected, handshake 11.7 ms, rtt p50 14.81 / p95 29.38 ms, ping loss 96.5%, 8 MB NOT confirmed at -1.0 Mbit/s",
-    "p2p macmini -> m5-air IPv6: connected, handshake 12.2 ms, rtt p50 14.81 / p95 30.16 ms, ping loss 96.5%, 8 MB NOT confirmed at -1.0 Mbit/s",
-    "p2p macmini -> m5-air IPv6: connected, handshake 14.9 ms, rtt p50 14.81 / p95 29.38 ms, ping loss 96.5%, 8 MB NOT confirmed at -1.0 Mbit/s",
-    "p2p macmini -> m5-air IPv4: connected, handshake 13.9 ms, rtt p50 4.95 / p95 8.98 ms, ping loss 0.0%, 8 MB ok at 71.6 Mbit/s",
-    "p2p macmini -> xtx-linux IPv6: connected, handshake 5.5 ms, rtt p50 1.27 / p95 3.17 ms, ping loss 0.0%, 8 MB ok at 132.7 Mbit/s",
-    "p2p macmini -> xtx-linux IPv6: connected, handshake 2.3 ms, rtt p50 1.25 / p95 3.17 ms, ping loss 0.0%, 8 MB ok at 177.0 Mbit/s",
-    "p2p macmini -> xtx-linux IPv4: connected, handshake 3.2 ms, rtt p50 1.01 / p95 1.83 ms, ping loss 0.0%, 8 MB ok at 264.4 Mbit/s",
-    "p2p relay: joined room ci with 3 resident members",
-    "p2p relay macmini -> m5-air: direct, rtt p50 6.8 / p95 8.9 ms, loss 0.0%",
-    "p2p relay macmini -> macmini: direct, rtt p50 2.1 / p95 3.3 ms, loss 0.0%",
-    "p2p relay macmini -> xtx-linux: direct, rtt p50 2.1 / p95 2.3 ms, loss 0.0%",
-    "p2p relay relay-only: joined room ci with 3 resident members",
-    "p2p relay relay-only macmini -> m5-air: through the server, rtt p50 6.7 / p95 9.4 ms, loss 0.0%",
-    "p2p relay relay-only macmini -> macmini: through the server, rtt p50 3.2 / p95 4.9 ms, loss 0.0%",
-    "p2p relay relay-only macmini -> xtx-linux: through the server, rtt p50 3.2 / p95 3.3 ms, loss 1.5%"
-   ],
-   "seconds": 127.4,
-   "tail": [],
-   "thread": true,
-   "timed_out": false
+   "lastPassed": "d7f50542693bba5f8ba858a82fdd0fbfe928590ec101a5c170fa19f176d54176",
+   "skipped": "nothing it depends on changed since d7f50542693b"
   },
   "raster": {
    "group": "perf",
@@ -162,43 +102,6 @@
  "machine": "macmini",
  "ok": true,
  "schema": 1,
- "sizes": {
-  "bin/audio_lab": 4831416,
-  "bin/gfx_crt_demo": 1366416,
-  "bin/gfx_raster_bench": 1134864,
-  "bin/gltf_info": 848968,
-  "bin/input_lab": 5777864,
-  "bin/lab3d": 7764024,
-  "bin/libstars.dylib": 494080,
-  "bin/macro_host": 6193208,
-  "bin/macro_relay": 819832,
-  "bin/media_info": 2274616,
-  "bin/model_viewer": 7283504,
-  "bin/net_probe": 838952,
-  "bin/net_sim": 884232,
-  "bin/net_test": 1097784,
-  "bin/op_bench": 1506296,
-  "bin/stress": 7190280,
-  "bin/ui_demo": 7250088,
-  "bin/voice_chat": 6814520,
-  "bin/vr_lab": 7266936,
-  "lib/libmacro_audio.a": 282944,
-  "lib/libmacro_core.a": 2808216,
-  "lib/libmacro_gfx.a": 2498904,
-  "lib/libmacro_input.a": 152288,
-  "lib/libmacro_media.a": 240496,
-  "lib/libmacro_models.a": 122080,
-  "lib/libmacro_net.a": 810920,
-  "lib/libmacro_physics.a": 97032,
-  "lib/libmacro_physics3d.a": 94360,
-  "lib/libmacro_platform.a": 177960,
-  "lib/libmacro_render.a": 736936,
-  "lib/libmacro_runtime.a": 368872,
-  "lib/libmacro_sim.dylib": 1471312,
-  "lib/libmacro_spatial_audio.a": 34760,
-  "lib/libmacro_ui.a": 1206760,
-  "lib/libmacro_vr.a": 109072
- },
- "started": "2026-12-23T01:57:27+00:00",
- "subject": "Browser tests: find Chromium (chromium-browser too), profiles under the home folder (Snap Chromium cannot read /tmp), wait for the browsers before removing them"
+ "started": "2026-12-23T02:05:48+00:00",
+ "subject": "notes: engine sprint order (23 Dec)"
 }
