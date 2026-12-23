@@ -395,6 +395,7 @@ private:
         m_r3->SetAmbient(Color::FromHex(0x9FB4CCFF), Color::FromHex(0x3A332CFF));
         ShadowSettings sh;
         sh.distance = 40.0f;
+        sh.cascades = g_parity ? 1 : 4; // (gfx; the renderer comparison keeps one map like GL)
         m_r3->SetShadows(sh);
         m_r3->SetAntiAlias(m_aa);
         m_r3->SetBloom(m_bloom);

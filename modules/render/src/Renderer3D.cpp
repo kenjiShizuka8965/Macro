@@ -206,37 +206,60 @@ void Renderer3D::EndView() {
         if (l.type == Light3D::Type::Directional && l.shadows) { sun = &l; break; }
     }
     if (sun && m_view.shadows.resolution > 0 && m_device.Supports3D()) {
-        // Frustum corners from the matrices (works for XR's asymmetric eyes too); far corners pulled in to
-        // shadows.distance along each edge.
+        // Frustum corners from the matrices (works for XR's asymmetric eyes too); a slice of the view between `from`
+        // and `to` metres along each edge gets an orthographic box around its bounding sphere, snapped to whole
+        // shadow texels so the edges don't shimmer as the camera moves.
         const Mat4 inv = (m_view.projection * m_view.view).Inverse();
-        Vec3 corners[8];
-        Vec3 center{};
+        Vec3 nearCorner[4], farCorner[4];
         for (int i = 0; i < 4; ++i) {
             const float x = i & 1 ? 1.0f : -1.0f, y = i & 2 ? 1.0f : -1.0f;
             const Vec4 n = inv * Vec4{x, y, 0, 1}, f = inv * Vec4{x, y, 1, 1};
-            const Vec3 nearPoint = n.Xyz() / n.w, farPoint = f.Xyz() / f.w;
-            const float length = (farPoint - nearPoint).Length();
-            corners[i] = nearPoint;
-            corners[i + 4] = length > m_view.shadows.distance ? nearPoint + (farPoint - nearPoint) * (m_view.shadows.distance / length) : farPoint;
+            nearCorner[i] = n.Xyz() / n.w, farCorner[i] = f.Xyz() / f.w;
         }
-        for (const Vec3& c : corners) { center += c * 0.125f; }
-        float radius = 0;
-        for (const Vec3& c : corners) { radius = std::max(radius, (c - center).Length()); }
-        radius = std::ceil(radius * 16.0f) / 16.0f; // stable size while the camera turns
         const Vec3 dir = sun->direction.Normalized();
         const Vec3 up = std::fabs(dir.y) > 0.99f ? Vec3{0, 0, 1} : Vec3{0, 1, 0};
-        Mat4 lightView = Mat4::LookAt(center - dir * radius, center, up);
-        // Snap the centre to the texel grid in light space.
-        const float texel = 2.0f * radius / float(m_view.shadows.resolution);
-        const Vec3 origin = lightView.TransformPoint({0, 0, 0});
-        const Vec3 snapped{std::round(origin.x / texel) * texel, std::round(origin.y / texel) * texel, origin.z};
-        lightView = Mat4::Translation(snapped - origin) * lightView;
-        // Depth range: from far behind the box (casters above the view) to its far side.
-        const float pullBack = radius + 100.0f;
-        const Mat4 lightProj = Mat4::Orthographic(-radius, radius, -radius, radius, -pullBack, 2.0f * radius);
-        m_view.shadowViewProjection = lightProj * lightView;
-        // Bias in metres -> depth units (the depth range is ~100 m: a fixed depth bias would lift shadows off the ground).
-        m_view.shadowDepthBias = std::max(m_view.shadows.bias, texel * 1.5f) / (pullBack + 2.0f * radius);
+        auto fit = [&](float from, float to, int resolution, float& depthBias, float& texelOut) {
+            Vec3 corners[8], center{};
+            for (int i = 0; i < 4; ++i) {
+                const Vec3 edge = farCorner[i] - nearCorner[i];
+                const float length = edge.Length();
+                corners[i] = nearCorner[i] + edge * (std::min(from, length) / std::max(length, 1e-6f));
+                corners[i + 4] = nearCorner[i] + edge * (std::min(to, length) / std::max(length, 1e-6f));
+            }
+            for (const Vec3& c : corners) { center += c * 0.125f; }
+            float radius = 0;
+            for (const Vec3& c : corners) { radius = std::max(radius, (c - center).Length()); }
+            radius = std::ceil(radius * 16.0f) / 16.0f; // stable size while the camera turns
+            Mat4 lightView = Mat4::LookAt(center - dir * radius, center, up);
+            const float texel = 2.0f * radius / float(resolution); // snap the centre to the texel grid in light space
+            const Vec3 origin = lightView.TransformPoint({0, 0, 0});
+            const Vec3 snapped{std::round(origin.x / texel) * texel, std::round(origin.y / texel) * texel, origin.z};
+            lightView = Mat4::Translation(snapped - origin) * lightView;
+            // Depth range: from far behind the box (casters above the view) to its far side.
+            const float pullBack = radius + 100.0f;
+            const Mat4 lightProj = Mat4::Orthographic(-radius, radius, -radius, radius, -pullBack, 2.0f * radius);
+            // Bias in metres -> depth units (the depth range is ~100 m: a fixed depth bias would lift shadows off the ground).
+            depthBias = std::max(m_view.shadows.bias, texel * 1.5f) / (pullBack + 2.0f * radius);
+            texelOut = texel;
+            return lightProj * lightView;
+        };
+        float texel = 0;
+        m_view.shadowViewProjection = fit(0.0f, m_view.shadows.distance, m_view.shadows.resolution, m_view.shadowDepthBias, texel);
+        const int cascades = std::clamp(m_view.shadows.cascades, 1, 4);
+        if (cascades > 1) {
+            const float nearDist = 0.1f, farDist = std::max(m_view.shadows.distance, 1.0f);
+            float from = 0.0f;
+            for (int c = 0; c < cascades; ++c) {
+                const float t = float(c + 1) / float(cascades); // practical split: 75% logarithmic, 25% uniform
+                const float to = c + 1 == cascades ? farDist : 0.75f * nearDist * std::pow(farDist / nearDist, t) + 0.25f * farDist * t;
+                View3D::ShadowCascade sc;
+                float cascadeTexel = 0;
+                sc.viewProjection = fit(from, to * 1.05f, std::max(m_view.shadows.resolution / 2, 64), sc.depthBias, cascadeTexel); // (5% overlap)
+                sc.normalBias = std::max(m_view.shadows.normalBias, cascadeTexel * 1.5f);
+                m_view.shadowCascades.push_back(sc);
+                from = to;
+            }
+        }
         m_view.hasShadows = true;
         const Frustum lightFrustum = Frustum::FromMatrix(m_view.shadowViewProjection);
         for (const Candidate& c : m_candidates) {

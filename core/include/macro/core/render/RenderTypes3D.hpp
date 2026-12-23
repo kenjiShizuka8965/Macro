@@ -115,6 +115,10 @@ struct ShadowSettings {
     float bias = 0.02f;      ///< depth bias in metres, at least ~1.5 shadow texels (raise if surfaces shadow themselves - "acne";
                              ///< too high and shadows detach from their casters' feet)
     float normalBias = 0.02f; ///< metres the shadow lookup moves along the surface normal (GL and gfx)
+    /// Cascaded shadow maps (gfx renderer; GL keeps one map): 2-4 maps of resolution / 2 each, split along the view
+    /// (practical split, mostly logarithmic) - sharp shadows near the camera and still out to `distance`, for the
+    /// memory of one map. 1 = one map over the whole distance.
+    int cascades = 1;
 };
 
 /// Vertex animation (crowds): a skinned clip baked to positions + normals per frame per vertex (8 floats: px py pz nx,
@@ -239,6 +243,10 @@ struct View3D {
     std::vector<Fluid> fluids;        ///< IRenderer3D::DrawFluid (gfx renderer)
     Mat4 shadowViewProjection{};  ///< filled by the front end when a light casts shadows
     float shadowDepthBias = 0.0f; ///< shadows.bias in shadow-map depth units (front end)
+    /// Cascades (shadows.cascades > 1; front end): each one's light view-projection, depth bias (depth units) and
+    /// normal offset (metres, ~1.5 of its texels). shadowViewProjection still covers the whole distance (GL, culling).
+    struct ShadowCascade { Mat4 viewProjection{}; float depthBias = 0.0f, normalBias = 0.0f; };
+    std::vector<ShadowCascade> shadowCascades;
     bool hasShadows = false;
     std::vector<Draw3D> draws;    ///< opaque + masked first (front to back), then blended (back to front)
     std::vector<Draw3D> shadowCasters;

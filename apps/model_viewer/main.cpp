@@ -234,6 +234,7 @@ private:
             m_r3->SetAmbient(Color::FromHex(0x8FA3B8FF), Color::FromHex(0x3A332CFF));
             ShadowSettings shadows;
             shadows.distance = shadowDistance;
+            shadows.cascades = 4; // (gfx: sharp near the camera, still out to the distance)
             m_r3->SetShadows(shadows);
             m_r3->SetAntiAlias(m_aa);
             if (m_fog) { // scaled to the model: thick near the ground, thin above

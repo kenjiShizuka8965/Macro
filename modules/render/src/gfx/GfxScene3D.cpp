@@ -271,6 +271,9 @@ PassKey KeyOf(const Material3D& m, gfx::Topology topology = gfx::Topology::Trian
 struct LightUniforms {
     std::vector<std::array<float, 4>> pos, dir, colour, cone;
     std::array<float, 4> camera{}, sky{}, ground{}, shadow{};
+    /// Shadow cascades (after the lights): per cascade its light view-projection rows 0-3, then (depth bias, normal
+    /// offset, atlas quadrant x, y in uv). Empty: one map (record 32-47 / the shadowClip varying).
+    std::vector<std::array<float, 4>> cascades;
 };
 
 /// The lit programs' uniform values, in the order LitFragment creates its Uniform nodes: camera, shadow, ground, sky,
@@ -278,6 +281,7 @@ struct LightUniforms {
 std::vector<std::array<float, 4>> LitUniformValues(const LightUniforms& L) {
     std::vector<std::array<float, 4>> u{L.camera, L.shadow, L.ground, L.sky};
     for (std::size_t i = 0; i < L.pos.size(); ++i) { u.insert(u.end(), {L.pos[i], L.dir[i], L.colour[i], L.cone[i]}); }
+    u.insert(u.end(), L.cascades.begin(), L.cascades.end());
     return u;
 }
 
@@ -290,6 +294,7 @@ std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const 
     key += blend ? 'B' : 'O';
     key += mask ? 'M' : '-';
     for (std::size_t i = 0; i < L.pos.size(); ++i) { key += char('0' + int(L.pos[i][3])), key += L.colour[i][3] > 0.5f ? 'S' : '-'; }
+    if (!L.cascades.empty()) { key += "C" + std::to_string(L.cascades.size() / 5); }
     return key;
 }
 
@@ -391,9 +396,28 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     // Sun shadow: 3x3 PCF on the depth stored by the shadow pass.
     Expr shadow = Expr(1.0f), mapUnsure = Expr(1.0f); // (unsure: rays decide - no map, an edge, or outside it)
     if (shadowSlot >= 0) {
-        const Expr p = shadowClip / shadowClip.w();
-        const Expr suv = Combine(p.x() * 0.5f + 0.5f, p.y() * 0.5f + 0.5f, 0.0f, 0.0f);
-        const Expr texel = uShadow.y(), bias = uShadow.z();
+        Expr p = shadowClip / shadowClip.w();
+        Expr tile = Expr(0.0f), cascadeBias = uShadow.z();
+        float tileScale = 1.0f;
+        const std::size_t cascades = L.cascades.size() / 5;
+        if (cascades > 0) { // the first cascade that holds this point (nearest first: the sharpest one that covers it)
+            const std::size_t base = 4 + 4 * L.pos.size();
+            const Expr gn0 = Normalize3(k.Varying(1));
+            for (std::size_t c = cascades; c-- > 0;) {
+                const Expr* m = &U[base + c * 5];
+                const Expr wp = Combine(world.x(), world.y(), world.z(), 1.0f) + gn0 * m[4].y();
+                const Expr clip = Combine(Dot4(m[0], wp), Dot4(m[1], wp), Dot4(m[2], wp), Dot4(m[3], wp));
+                const Expr pc = clip / clip.w();
+                const Expr holds = Less(Abs(pc.x()), Expr(0.97f)) * Less(Abs(pc.y()), Expr(0.97f)) * Less(pc.z(), Expr(1.0f));
+                const bool last = c + 1 == cascades;
+                p = last ? pc : Select(holds - 0.5f, pc, p);
+                tile = last ? Combine(m[4].z(), m[4].w(), 0.0f, 0.0f) : Select(holds - 0.5f, Combine(m[4].z(), m[4].w(), 0.0f, 0.0f), tile);
+                cascadeBias = last ? m[4].x() : Select(holds - 0.5f, m[4].x(), cascadeBias);
+            }
+            tileScale = 0.5f;
+        }
+        const Expr suv = Combine(p.x() * 0.5f + 0.5f, p.y() * 0.5f + 0.5f, 0.0f, 0.0f) * tileScale + tile;
+        const Expr texel = uShadow.y(), bias = cascadeBias;
         Expr lit = Expr(0.0f);
         for (int y = -1; y <= 1; ++y) {
             for (int x = -1; x <= 1; ++x) {
@@ -713,13 +737,14 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         return it == m_meshes.end() ? gfx::Topology::Triangles : it->second.topology;
     };
     auto unlitDraw = [&](const Draw3D& d) { return topologyOf(d) != gfx::Topology::Triangles; };
+    const Mat4* shadowVP = &view.shadowViewProjection; // (the cascade being drawn, while the shadow passes run)
     // Draw records (shared by the shadow and lit passes).
     auto record = [&](const Draw3D& d) {
         std::array<float, kRecordFloats> r{};
         const Mat4& vp = viewProj;
         std::copy(d.world.Data(), d.world.Data() + 16, r.begin());
         std::copy(vp.Data(), vp.Data() + 16, r.begin() + 16);
-        std::copy(view.shadowViewProjection.Data(), view.shadowViewProjection.Data() + 16, r.begin() + 32);
+        std::copy(shadowVP->Data(), shadowVP->Data() + 16, r.begin() + 32);
         const Material3D& m = d.material;
         r[48] = SrgbToLinear(m.baseColor.r), r[49] = SrgbToLinear(m.baseColor.g), r[50] = SrgbToLinear(m.baseColor.b), r[51] = m.baseColor.a;
         r[52] = m.metallic, r[53] = m.roughness, r[54] = m.normalScale, r[55] = m.occlusionStrength;
@@ -751,7 +776,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     std::size_t chunks = 0; // instanced draws of more than 65535 copies take one record per 65535
     for (const Draw3D& d : view.draws) { chunks += d.instanceCount > 65535 ? (d.instanceCount - 1) / 65535 : 0; }
     for (const Draw3D& d : view.shadowCasters) { chunks += d.instanceCount > 65535 ? (d.instanceCount - 1) / 65535 : 0; }
-    records.reserve(2 * (view.draws.size() + chunks) + view.shadowCasters.size()); // x2: toon outlines add a copy per draw (spans into records must not move)
+    const int cascadeCount = view.shadowCascades.size() > 1 ? int(std::min<std::size_t>(view.shadowCascades.size(), 4)) : 1;
+    records.reserve(2 * (view.draws.size() + chunks) + std::size_t(cascadeCount) * (view.shadowCasters.size() + chunks)); // x2: toon outlines add a copy per draw; one set per shadow cascade (spans into records must not move)
     // Instanced draws' world matrices (DrawInstanced), uploaded once per view; vertex programs read them by instance.
     gfx::StorageBuffer instanceBuffer{};
     if (!view.instances.empty()) {
@@ -799,13 +825,16 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     // 1. Shadow map: depth of the casters seen from the sun.
     Image shadowMap{};
     const int shadowSize = std::clamp(view.shadows.resolution, 256, 2048);
-    if (view.hasShadows && !view.shadowCasters.empty() && (!view.rayTracing.shadows || view.rayTracing.hybridShadows)) { // (all-ray shadows need no map)
+    // One map per cascade (or the one map); each cached on its own.
+    auto renderShadowMap = [&](const Mat4& lightViewProjection, int mapSize, const std::string& shadowName, ShadowCache& cache) -> Image {
+        Image shadowMap{};
+        shadowVP = &lightViewProjection;
         // The shadow map only changes when a caster, a caster's mesh or the light does: hash what the shadow pass reads
         // (mesh, its version, world matrix, light view-projection - not the camera) and reuse last frame's map when it
         // is the same (static scenes: no shadow pass at all; it was ~1/3 of Sponza's GPU frame on an M1).
         std::vector<gfx::MeshDraw> draws, instancedDraws, skinDraws;
         std::map<const VatClip*, std::vector<gfx::MeshDraw>> vatDraws;
-        std::uint64_t key = 0xcbf29ce484222325ull ^ std::uint64_t(shadowSize);
+        std::uint64_t key = 0xcbf29ce484222325ull ^ std::uint64_t(mapSize);
         auto mix = [&](std::uint64_t v) { key = (key ^ v) * 0x100000001b3ull; };
         bool dynamic = false;
         for (const Draw3D& d : view.shadowCasters) {
@@ -832,9 +861,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             if (d.vat) { pushDraw(vatDraws[d.vat], d, it->second, v, perFrame), dynamic = true; continue; } // (animated: redrawn every frame)
             pushDraw(d.instanceCount > 0 ? instancedDraws : draws, d, it->second, v, perFrame);
         }
-        const std::string shadowName = "3D shadow " + std::to_string(view.target.value);
-        const gfx::ImageDesc shadowDesc{std::uint32_t(shadowSize), std::uint32_t(shadowSize), gfx::Format::RGBA8};
-        ShadowCache& cache = m_shadowCache[view.target.value];
+        const gfx::ImageDesc shadowDesc{std::uint32_t(mapSize), std::uint32_t(mapSize), gfx::Format::RGBA8};
         const bool reuse = !dynamic && cache.valid && cache.key == key && m_frame - cache.frame < 256; // (refreshed now and then: cheap safety)
         if (reuse) {
             shadowMap = f.History(shadowName, shadowDesc);
@@ -864,6 +891,32 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             cache = {key, m_frame, !dynamic};
             ++m_passes;
         }
+        shadowVP = &view.shadowViewProjection;
+        return shadowMap;
+    };
+    std::array<float, 2> atlasTexel{0, 0}; // (cascades: one texel of the 2x2 atlas)
+    if (view.hasShadows && !view.shadowCasters.empty() && (!view.rayTracing.shadows || view.rayTracing.hybridShadows)) { // (all-ray shadows need no map)
+        const std::string base = "3D shadow " + std::to_string(view.target.value);
+        if (cascadeCount == 1) {
+            shadowMap = renderShadowMap(view.shadowViewProjection, shadowSize, base, m_shadowCache[std::uint64_t(view.target.value) << 3]);
+        } else { // each cascade at half the size, then one 2x2 atlas (the lit pass picks a quadrant: one lookup path)
+            const int cascadeSize = std::max(shadowSize / 2, 128);
+            Image maps[4];
+            for (int c = 0; c < cascadeCount; ++c) {
+                maps[c] = renderShadowMap(view.shadowCascades[std::size_t(c)].viewProjection, cascadeSize, base + " cascade " + std::to_string(c),
+                                          m_shadowCache[(std::uint64_t(view.target.value) << 3) | std::uint64_t(c + 1)]);
+            }
+            for (int c = cascadeCount; c < 4; ++c) { maps[c] = maps[0]; }
+            const std::uint32_t cs = std::uint32_t(cascadeSize);
+            shadowMap = f.Kernel(base + " atlas", {maps[0], maps[1], maps[2], maps[3]}, {2 * cs, 2 * cs, gfx::Format::RGBA8}, [cs](KernelContext& k) {
+                const Expr p = k.Pixel() - 0.5f;
+                const Expr right = Less(Expr(float(cs) - 0.5f), p.x()), lower = Less(Expr(float(cs) - 0.5f), p.y());
+                const Expr local = Combine(p.x() - right * float(cs), p.y() - lower * float(cs), 0.0f, 0.0f);
+                const Expr a = k.Texel(0, local), b = k.Texel(1, local), c = k.Texel(2, local), d = k.Texel(3, local);
+                return Select(lower - 0.5f, Select(right - 0.5f, d, c), Select(right - 0.5f, b, a));
+            });
+            atlasTexel = {1.0f / float(2 * cs), 0.0f};
+        }
     }
     // 2. Light uniforms for the lit passes.
     auto linear = [](Color c, float k) { return std::array<float, 4>{SrgbToLinear(c.r) * k, SrgbToLinear(c.g) * k, SrgbToLinear(c.b) * k, 0.0f}; };
@@ -871,6 +924,14 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     L.camera = {view.cameraPosition.x, view.cameraPosition.y, view.cameraPosition.z, 0};
     L.sky = linear(view.ambientSky, 1.0f), L.ground = linear(view.ambientGround, 1.0f);
     L.shadow = {shadowMap.IsValid() ? 1.0f : 0.0f, 1.0f / float(shadowSize), view.shadowDepthBias, 0}; // (plus the normal offset in the lit vertex)
+    if (shadowMap.IsValid() && cascadeCount > 1) {
+        L.shadow[1] = atlasTexel[0];
+        for (int c = 0; c < cascadeCount; ++c) {
+            const View3D::ShadowCascade& sc = view.shadowCascades[std::size_t(c)];
+            for (int r = 0; r < 4; ++r) { L.cascades.push_back({sc.viewProjection.m[0][r], sc.viewProjection.m[1][r], sc.viewProjection.m[2][r], sc.viewProjection.m[3][r]}); }
+            L.cascades.push_back({sc.depthBias, sc.normalBias, (c & 1) ? 0.5f : 0.0f, (c & 2) ? 0.5f : 0.0f});
+        }
+    }
     bool sunAssigned = false;
     for (const Light3D& l : view.lights) {
         if (L.pos.size() == 8) { break; }
@@ -968,7 +1029,18 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             fv.toSun = {-L.dir[li][0], -L.dir[li][1], -L.dir[li][2]}, fv.sun = {L.colour[li][0], L.colour[li][1], L.colour[li][2]};
             if (L.colour[li][3] > 0.5f) { break; } // the sun (casts the shadow) wins
         }
-        if (shadowMap.IsValid()) { fv.shadowMap = shadowMap, fv.shadowViewProjection = view.shadowViewProjection, fv.shadowBias = view.shadowDepthBias * 2.0f; }
+        if (shadowMap.IsValid() && cascadeCount == 1) { fv.shadowMap = shadowMap, fv.shadowViewProjection = view.shadowViewProjection, fv.shadowBias = view.shadowDepthBias * 2.0f; }
+        if (shadowMap.IsValid() && cascadeCount > 1) { // the fog reaches far: the last cascade, its matrix aimed at its atlas quadrant
+            const int c = cascadeCount - 1;
+            const View3D::ShadowCascade& sc = view.shadowCascades[std::size_t(c)];
+            Mat4 m = sc.viewProjection;
+            const float ox = (c & 1) ? 0.5f : 0.0f, oy = (c & 2) ? 0.5f : 0.0f;
+            for (int col = 0; col < 4; ++col) {
+                m.m[col][0] = 0.5f * m.m[col][0] + (2.0f * ox - 0.5f) * m.m[col][3];
+                m.m[col][1] = 0.5f * m.m[col][1] + (2.0f * oy - 0.5f) * m.m[col][3];
+            }
+            fv.shadowMap = shadowMap, fv.shadowViewProjection = m, fv.shadowBias = sc.depthBias * 2.0f;
+        }
         froxels = gfx::BuildFroxels(f, "3D fog " + std::to_string(view.target.value), view.fog, fv);
         const auto fu = gfx::FroxelUniforms(view.fog, fv.viewProjection);
         fogUniforms.assign(fu.begin(), fu.end());

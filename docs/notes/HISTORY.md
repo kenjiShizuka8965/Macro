@@ -1308,3 +1308,11 @@
   depth-aware blur; the lit pass multiplies only the ambient term (occlusion) by it. lab3d scene 2 key P.
   TestAmbientOcclusion: plane at a box's base 2.05 -> 1.79 (after ACES), open plane unchanged. True GTAO (horizon
   slices) can replace the kernel body later; the plumbing stays.
+- 20:50 cascaded shadow maps (plan 7): ShadowSettings::cascades (1-4, default 1 so GL / gfx still match);
+  the front end fits each cascade (practical split, 75% log, 5% overlap) with the same texel-snapped sphere fit
+  as the single map (now one `fit` lambda), shadowViewProjection still covers the whole distance (GL, caster
+  culling). gfx renders each cascade at resolution / 2 (own cache entry: a still camera re-renders none), packs a
+  2x2 RGBA8 atlas, and the lit fragment takes the nearest cascade that holds the point (3% margin for the PCF taps),
+  with that cascade's normal offset and bias; fog samples the last cascade through a quadrant-aimed matrix.
+  lab3d (not --parity) and the model viewer use 4. Screens: capsule / fox shadow edges sharp where the single map
+  was stair-stepped. Module tests, render-validate, viewer TAS on both renderers pass.
