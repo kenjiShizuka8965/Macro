@@ -102,6 +102,7 @@ struct FrameSlot { // what one frame in flight owns
     std::uint32_t queryCount = 0, queriesUsed = 0;
     std::vector<std::string> timedNames;
     std::vector<GpuBuffer> retired; // buffers this frame's commands still use: freed when it finishes
+    std::vector<VkAccelerationStructureKHR> retiredAccel; // acceleration structures replaced in this frame (same rule)
     std::chrono::steady_clock::time_point submitted{};
     struct Later { std::function<void(ImageData&&)> done; VkDeviceSize offset; ImageDesc desc; };
     std::vector<Later> later; // ReadbackLater results in this slot's readback buffer, delivered by Finish
@@ -720,6 +721,7 @@ void VulkanBackend::Destroy() {
         DestroyBuffer(m_heap);
         for (FrameSlot& slot : m_slots) {
             for (GpuBuffer& b : slot.retired) { DestroyBuffer(b); }
+            for (VkAccelerationStructureKHR a : slot.retiredAccel) { m_api.vkDestroyAccelerationStructureKHR(m_device, a, nullptr); }
             DestroyBuffer(slot.upload), DestroyBuffer(slot.readback);
             if (slot.queries) { m_api.vkDestroyQueryPool(m_device, slot.queries, nullptr); }
             m_api.vkDestroySemaphore(m_device, slot.acquired, nullptr);
@@ -1132,7 +1134,15 @@ bool VulkanBackend::PrepareRayScene(const std::string& key, const FrameNode& nod
         (*node.accelHandle)[2] = r.triangles, (*node.accelHandle)[3] = 0;
     };
     if (r.tlas && r.version == node.version) { writeHandle(); return true; }
-    if (r.tlas) { m_api.vkDeviceWaitIdle(m_device), DestroyRayScene(r); } // a new version: rare (static scenes); wait, then rebuild
+    if (r.tlas) { // a new version: the old structures may still be read by frames in flight - they retire with this frame's
+        // slot (freed once it finishes: on one in-order queue every earlier frame is done by then), no device-wide wait
+        FrameSlot& slot = m_slots[(m_frameNumber + kFramesInFlight - 1) % kFramesInFlight]; // (the frame being recorded)
+        slot.retiredAccel.push_back(r.tlas), slot.retiredAccel.push_back(r.blas);
+        for (GpuBuffer* b : {&r.vertices, &r.instance, &r.blasMemory, &r.tlasMemory, &r.scratch}) {
+            if (b->buffer) { slot.retired.push_back(*b); }
+        }
+        r = {};
+    }
     const std::uint32_t triangles = std::uint32_t(node.accelVertices.size() / 9);
     if (triangles == 0) { return false; }
     const VkBufferUsageFlags input = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
@@ -1733,6 +1743,8 @@ void VulkanBackend::Finish(FrameSlot& slot) {
     }
     for (GpuBuffer& b : slot.retired) { DestroyBuffer(b); }
     slot.retired.clear();
+    for (VkAccelerationStructureKHR a : slot.retiredAccel) { m_api.vkDestroyAccelerationStructureKHR(m_device, a, nullptr); }
+    slot.retiredAccel.clear();
     std::vector<FrameSlot::Later> later = std::move(slot.later); // callbacks may record nothing here, but stay safe
     slot.later.clear();
     for (FrameSlot::Later& l : later) {
@@ -1751,6 +1763,8 @@ void VulkanBackend::AbandonSubmit(FrameSlot& slot, bool acquired) {
     FinishAll();
     for (GpuBuffer& b : slot.retired) { DestroyBuffer(b); }
     slot.retired.clear();
+    for (VkAccelerationStructureKHR a : slot.retiredAccel) { m_api.vkDestroyAccelerationStructureKHR(m_device, a, nullptr); }
+    slot.retiredAccel.clear();
     slot.queriesUsed = 0, slot.timedNames.clear();
     std::vector<FrameSlot::Later> later = std::move(slot.later);
     slot.later.clear();

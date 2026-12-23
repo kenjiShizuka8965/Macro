@@ -2893,6 +2893,36 @@ void TestRayTracing() {
     }
 }
 
+/// A ray scene that changes every frame (a new version each time: rebuilt acceleration structures while earlier
+/// frames may still be in flight - the old ones retire with the frame instead of a device-wide wait). One big
+/// triangle moves away by 1 per frame; the centre ray must see each frame's own distance.
+void TestRayRebuild() {
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{}, backend);
+        int right = 0, read = 0;
+        for (int frame = 0; frame < 8; ++frame) {
+            const float z = -2.0f - float(frame);
+            const std::vector<Vec3> tri = {{-5, -5, z}, {5, -5, z}, {0, 5, z}};
+            const RtScene scene = RtScene::Build(tri);
+            FrameBuilder& f = r.BeginFrame();
+            const RtBuffers rt = RtUpload(f, "rt moving", scene, std::uint64_t(frame + 1));
+            const StorageBuffer list[] = {rt.nodes, rt.triangles};
+            const Image hit = f.Kernel("trace", {}, list, {4, 4, Format::RGBA32F}, [](KernelContext& k) {
+                return RtTrace(k, 0, 1, Combine(Expr(0.0f), Expr(0.0f), Expr(0.0f), Expr(0.0f)), Combine(Expr(0.0f), Expr(0.0f), Expr(-1.0f), Expr(0.0f)), 100.0f);
+            });
+            const bool check = frame % 2 == 1; // (frames between run on without waiting)
+            const ReadbackId id = check ? f.Readback(hit) : ReadbackId{};
+            f.Present(hit);
+            r.EndFrame();
+            if (!check) { continue; }
+            ++read;
+            if (const ImageData* d = r.Read(id); d && !d->rgba.empty() && std::fabs(d->rgba[0] + z) < 1e-3f) { ++right; }
+        }
+        std::printf("ray rebuild (%s): %d / %d frames saw their own scene version\n", r.BackendName().c_str(), right, read);
+        CHECK(right == read && read == 4);
+    }
+}
+
 /// Liquid (PBF): a dam break - a block of 800 particles in the left half of a box collapses, spreads and settles (2 s),
 /// with its density (measured on the CPU) held at the rest density.
 void TestFluid() {
@@ -3967,6 +3997,7 @@ int main() {
     run("BenchBoundsChecks", &BenchBoundsChecks);
     run("TestXpbd", &TestXpbd);
     run("TestRayTracing", &TestRayTracing);
+    run("TestRayRebuild", &TestRayRebuild);
     run("TestIntegerDivision", &TestIntegerDivision);
     run("TestHalfPacking", &TestHalfPacking);
     run("TestWorkgroupMemory", &TestWorkgroupMemory);
