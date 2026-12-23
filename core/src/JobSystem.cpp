@@ -59,7 +59,9 @@ public:
             std::lock_guard lock(m_mutex);
             for (std::uint32_t i = 0; i < helpers; ++i) { m_queue.push_back(Item{&range, nullptr, nullptr, nullptr}); }
         }
-        if (helpers == 1) { m_wake.notify_one(); } else { m_wake.notify_all(); }
+        // Exactly as many wakes as helper items: notify_all woke every worker (31 on a 5950X) for a 3-chunk job, the
+        // rest only to find the queue empty and sleep again (wake-ups cost latency and power).
+        for (std::uint32_t i = 0; i < helpers; ++i) { m_wake.notify_one(); }
         Drain(range, 0); // the caller works too; afterwards every chunk has been claimed
         {
             // Helpers that never started still point at `range` (on this stack frame): remove them
@@ -111,7 +113,11 @@ private:
     struct Range {
         RangeFn fn;
         std::uint32_t count, grain;
+        // The chunk cursor every worker bumps gets its own cache line; the completion counters share another (they
+        // are touched once per chunk too, but not in the claim's critical path).
+        char padBefore[64]; // (explicit padding, not alignas: MSVC's C4324 "padded due to alignment")
         std::atomic<std::uint32_t> next{0};
+        char padAfter[64];
         std::atomic<std::uint32_t> remaining{0};
         std::atomic<std::uint32_t> users{0};
         Range(RangeFn f, std::uint32_t c, std::uint32_t g) : fn(f), count(c), grain(g) {}
