@@ -3601,6 +3601,9 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
         return {w + frame, h + frameV};
     }
     int visible = 0;
+    const bool wrapRows = st.direction == Direction::Row && st.wrap && inner > 0;
+    float lineW = 0, lineH = 0, wrappedH = 0, widest = 0; // flex-wrap rows: lines break where the next item would overflow
+    int lines = 0, onLine = 0;
     for (NodeId c : n.children) {
         const Style& cs = m_nodes[c].style;
         if (cs.display == Display::None || cs.position == Position::Absolute || BlankText(m_nodes[c])) { continue; } // out of the flow
@@ -3610,11 +3613,20 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
         const float cw = Fixed(cs.width, cenv), chh = Fixed(cs.height, cenv);
         cz.x = cw >= 0 ? cw : cz.x;
         cz.y = chh >= 0 ? chh : cz.y;
+        if (wrapRows && !cs.flexBasis.IsAuto()) { // (lines break on the flex basis, as the layout does)
+            const float b = cs.flexBasis.Resolve(inner, -1, cenv);
+            if (b >= 0) { cz.x = b; }
+        }
         cz.x += cs.margin.Horizontal(), cz.y += cs.margin.Vertical();
         if (st.direction == Direction::Row) { w += cz.x, h = std::max(h, cz.y); }
         else { w = std::max(w, cz.x), h += cz.y; }
+        if (wrapRows) {
+            if (onLine > 0 && lineW + st.columnGap + cz.x > inner + 0.01f) { wrappedH += lineH + st.rowGap, widest = std::max(widest, lineW), lineW = 0, lineH = 0, onLine = 0, ++lines; }
+            lineW += (onLine > 0 ? st.columnGap : 0.0f) + cz.x, lineH = std::max(lineH, cz.y), ++onLine;
+        }
     }
     if (visible > 1) { (st.direction == Direction::Row ? w : h) += (st.direction == Direction::Row ? st.columnGap : st.rowGap) * float(visible - 1); }
+    if (wrapRows && lines > 0) { w = std::max(widest, lineW), h = wrappedH + lineH; } // (more than one line: their heights stack)
     return {w + frame, h + frameV};
 }
 
@@ -4698,13 +4710,29 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
             lines.back().push_back(k);
         }
         std::vector<float> crosses;
+        auto baseOf = [&](NodeId k) { // (as the line breaking above, margins excluded)
+            const Style& cs = m_nodes[k].style;
+            const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
+            float b = !cs.flexBasis.IsAuto() ? cs.flexBasis.Resolve(mainSize, -1, env) : -1;
+            if (b < 0 && !(row ? cs.width : cs.height).IsAuto()) { b = (row ? cs.width : cs.height).Resolve(mainSize, -1, env); }
+            if (b < 0) { const Vec2 c = ContentSize(k, row ? -1.0f : crossTotal, measure); b = row ? c.x : c.y; }
+            return b;
+        };
         for (const auto& line : lines) {
             float lineCross = 0;
+            float lineUsed = mainGap * float(line.size() - 1), lineGrow = 0;
+            for (NodeId k : line) { lineUsed += baseOf(k) + (row ? m_nodes[k].style.margin.Horizontal() : m_nodes[k].style.margin.Vertical()), lineGrow += m_nodes[k].style.grow; }
             for (NodeId k : line) {
                 const Style& cs = m_nodes[k].style;
                 const CssEnv env{cs.fontSize, m_rootFontSize, m_viewport};
                 const Length& crossLen = row ? cs.height : cs.width;
                 float size = !crossLen.IsAuto() ? crossLen.Resolve(crossTotal, 0, env) : -1;
+                if (size < 0 && row && cs.aspectRatio > 0) { // aspect-ratio: the height follows the width it grows to on this line
+                    float main = baseOf(k);
+                    if (lineGrow > 0 && mainSize > lineUsed) { main += (mainSize - lineUsed) * cs.grow / lineGrow; }
+                    main = Clamp(main, cs.minWidth, cs.maxWidth, mainSize, env);
+                    size = main / cs.aspectRatio;
+                }
                 if (size < 0) {
                     const Vec2 c = ContentSize(k, row ? -1.0f : crossTotal, measure);
                     size = row ? c.y : c.x;

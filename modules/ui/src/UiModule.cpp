@@ -77,7 +77,7 @@ bool UiModule::Initialize(EngineContext& ctx) {
     }, ctx.owner);
     ctx.events->Subscribe<PasteEvent>([this](const PasteEvent& e) { if (m_pastes.size() < 8) { m_pastes.push_back(e.text); } }, ctx.owner);
     EngineContext moduleCtx = ctx;
-    ctx.scheduler->Add("UI.Input", Phase::Update, [this, moduleCtx](World&, const FrameTime&) mutable { HandleInput(moduleCtx); }, ctx.owner, -1000);
+    ctx.scheduler->Add("UI.Input", Phase::Update, [this, moduleCtx](World&, const FrameTime&) mutable { SyncReference(moduleCtx), HandleInput(moduleCtx); }, ctx.owner, -1000);
     ctx.scheduler->Add("UI.Draw", Phase::Render, [this, moduleCtx](World&, const FrameTime& frameTime) mutable {
         if (const auto unsupported = TakeUnsupportedCss(); !unsupported.empty() && moduleCtx.log) { // once per property per run
             std::string list;
@@ -86,6 +86,7 @@ bool UiModule::Initialize(EngineContext& ctx) {
         }
         IRenderer2D* r = moduleCtx.services->Get<IRenderer2D>();
         if (!r) { return; }
+        SyncReference(moduleCtx);
         const TextMeasure measure = Document::MeasureWith(*r, m_screens.reference, ScreenFont());
         std::int16_t layer = 200;
         for (auto& s : m_screens.m_screens) {
@@ -336,6 +337,21 @@ void UiModule::ActivateBinding(IInput& input, Document& doc, NodeId node) {
     }
     m_capturing = b;
     input.BeginCapture();
+}
+
+void UiModule::SyncReference(EngineContext& ctx) {
+    if (!m_screens.matchWindow) { return; }
+    IRenderer2D* r = ctx.services->Get<IRenderer2D>();
+    IInput* input = ctx.services->Get<IInput>();
+    if (!r || !input) { return; }
+    const Vec2 window = input->WindowSize();
+    if (window.x <= 0 || window.y <= 0) { return; }
+    const float scale = std::max(m_screens.uiScale, 0.1f);
+    const Vec2 ref{std::max(window.x / scale, 160.0f), std::max(window.y / scale, 120.0f)};
+    if (ref.x != m_screens.reference.x || ref.y != m_screens.reference.y) {
+        m_screens.reference = ref;
+        r->SetReferenceResolution({ref.x, ref.y});
+    }
 }
 
 void UiModule::UpdateCapture(IInput& input, const Localisation* loc) {

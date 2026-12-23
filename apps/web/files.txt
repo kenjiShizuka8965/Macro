@@ -1,0 +1,2 @@
+# Files the web pages preload into the engine (macro_web.js preloadAssets): engine/... -> engine://
+engine/fonts/NotoSans-Regular.ttf

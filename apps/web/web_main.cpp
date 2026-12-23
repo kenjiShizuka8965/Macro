@@ -33,6 +33,7 @@ extern "C" __attribute__((weak)) void MacroWebAddModules(macro::Engine& engine);
 namespace {
 std::unique_ptr<macro::Engine> g_engine;
 macro::MemoryMount* g_gameFiles = nullptr;
+macro::MemoryMount* g_engineFiles = nullptr; ///< engine:// (fonts, controller models): preloaded files under "engine/"
 std::map<std::string, macro::MemoryMount*, std::less<>> g_persistent; ///< save://, config://, ... by scheme
 macro::EngineConfig g_config;
 
@@ -47,7 +48,9 @@ void EnsureEngine() {
     g_gameFiles = files.get();
     macro::VirtualFileSystem& vfs = *g_engine->Context().files;
     vfs.Mount("game", std::move(files));
-    vfs.Mount("engine", std::make_unique<macro::MemoryMount>());
+    auto engineFiles = std::make_unique<macro::MemoryMount>();
+    g_engineFiles = engineFiles.get();
+    vfs.Mount("engine", std::move(engineFiles));
     vfs.Mount("bin", std::make_unique<macro::MemoryMount>());
     // Internal per-user files: memory mirrors persisted to IndexedDB by the page (localStorage as a fallback).
     // Reads stay synchronous; each write or removal is also queued to the browser's storage.
@@ -82,7 +85,9 @@ MACRO_WASM_EXPORT(macro_web_add_file) void macro_web_add_file(const char* path, 
     EnsureEngine();
     // Same normalisation as every URI: no "..", no drive letters.
     if (const auto normalized = macro::Uri::NormalizePath(std::string_view(path, static_cast<std::size_t>(pathLength)))) {
-        g_gameFiles->Write(*normalized, data, static_cast<std::size_t>(size));
+        // "engine/..." -> engine:// (the engine's own assets, e.g. the UI font); everything else is the game's
+        if (normalized->starts_with("engine/") && g_engineFiles) { g_engineFiles->Write(normalized->substr(7), data, static_cast<std::size_t>(size)); }
+        else { g_gameFiles->Write(*normalized, data, static_cast<std::size_t>(size)); }
     }
 }
 

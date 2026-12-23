@@ -191,9 +191,12 @@ const MacroWebGpu = (() => {
         const old = heap;
         heap = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST | GPUBufferUsage.INDEX }); // (indexed meshes: the heap is the index buffer)
         heapBytes = bytes;
-        if (old && keepBytes > 0) {
+        // (never more than the old heap holds or the new one takes: asking past either end failed the copy, the frame
+        // after it and - on swiftshader - the device)
+        const keep = old ? Math.min(keepBytes, old.size, bytes) & ~3 : 0;
+        if (old && keep > 0) {
           const e = device.createCommandEncoder();
-          e.copyBufferToBuffer(old, 0, heap, 0, keepBytes);
+          e.copyBufferToBuffer(old, 0, heap, 0, keep);
           device.queue.submit([e.finish()]);
         }
         if (old) device.queue.onSubmittedWorkDone().then(() => old.destroy());

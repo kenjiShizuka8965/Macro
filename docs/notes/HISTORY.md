@@ -1196,3 +1196,13 @@
   Still open: the voice chat page in headless Chrome + swiftshader loses its WebGPU device right after start
   ("Device was destroyed", no JS destroy call) - WebGL draws it; gfx_web_tests (no canvas presenting) pass. The web
   build shows the stb debug font (no font asset preloaded) and the phone layout is the desktop page scaled down.
+- 08:40 web + phone layout of the voice chat: engine:// on the web now takes preloaded files under assets/engine/
+  (the UI font ships in web/assets; the page drew in the stb pixel font); UiScreens::matchWindow (CSS px follow the
+  window instead of a letterboxed 1920x1080 canvas; voice chat turns it on) + responsive voice chat CSS (bar wraps,
+  map keeps the room's 9:7 coordinates scaled to its size, side column below on phones, @media for small screens).
+  Engine layout fixes found on the way: flex-wrap rows measured as one line (the next block overlapped the wrapped
+  rows); aspect-ratio items in wrapped rows got no height. WebGPU backend: a heap grow copied the new layout's
+  persistent size out of the smaller old heap (validation error, frame lost) - clamped in C++ and JS.
+  Local limitation (not fixed): headless Chrome + swiftshader here cannot create WebGPU swap-chain images
+  (SharedImageBackingFactory ... WebgpuSwapChainTexture) so presenting pages lose the device; chat_web_test passes
+  with CHAT_RENDERER=webgl here; CI's xtx runs real Chrome + GPU.

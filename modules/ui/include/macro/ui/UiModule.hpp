@@ -57,6 +57,11 @@ public:
     Document* Find(std::string_view name);
     /// Canvas size the CSS px refer to (default 1920x1080, the renderer's reference resolution).
     Vec2 reference{1920, 1080};
+    /// Web-page sizing: the CSS px follow the window (one px = `uiScale` window units, i.e. CSS / point pixels)
+    /// instead of a fixed 1920x1080 canvas letterboxed into it - for apps that are mostly a page (chat, tools,
+    /// launchers) and whose CSS flows to the width, phones included. Sets the renderer's reference resolution.
+    bool matchWindow = false;
+    float uiScale = 1.0f;
     /// Font for every screen (null = the debug font).
     const Font* font = nullptr;
 
@@ -85,6 +90,7 @@ private:
     void StepSetting(const std::string& key, int direction, bool wrap);
     /// Rebinding: activate a node's `binding` (start listening, or reset); finish a capture when the input has one.
     void ActivateBinding(IInput& input, Document& doc, NodeId node);
+    void SyncReference(EngineContext& ctx); ///< UiScreens::matchWindow: the CSS px follow the window
     void UpdateCapture(IInput& input, const Localisation* loc);
     std::string m_capturing;       ///< "Action#slot" being listened for ("" = none)
     std::string m_bindingNote;     ///< shown in #controls-note

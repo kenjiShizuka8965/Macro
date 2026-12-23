@@ -519,6 +519,11 @@ pub fn build(b: *std.Build) void {
         for ([_]*std.Build.Step.Compile{ runtime, platform, input, physics, audio, media, render, ui, net, gfx, core }) |lib| chat_web.root_module.linkLibrary(lib);
         b.getInstallStep().dependOn(&b.addInstallArtifact(chat_web, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
         b.installFile("apps/voice_chat/voice_chat.html", "web/voice_chat.html");
+        // The UI font for the web pages (engine:// on the web = preloaded files under assets/engine/; without it the
+        // chat drew in the pixel debug font). assets/files.txt lists what the page fetches.
+        b.installFile("assets/fonts/NotoSans-Regular.ttf", "web/assets/engine/fonts/NotoSans-Regular.ttf");
+        b.installFile("assets/fonts/OFL-NotoSans.txt", "web/assets/engine/fonts/OFL-NotoSans.txt");
+        b.installFile("apps/web/files.txt", "web/assets/files.txt");
         return; // the Web host (apps/web) is linked by the game's build together with the game code
     }
 

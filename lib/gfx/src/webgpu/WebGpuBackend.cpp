@@ -98,7 +98,9 @@ public:
                 return;
             }
             const std::uint64_t size = std::min<std::uint64_t>(m_maxHeapBytes, std::max<std::uint64_t>(layout.heapBytes + layout.heapBytes / 2, 1u << 20));
-            wgpu_heap(std::uint32_t(size & ~std::uint64_t(3)), m_heapBytes == 0 ? 0u : m_heap.persistentEnd * 4u);
+            // (keep what the old heap holds: the new layout's persistent end can lie past its end)
+            const std::uint64_t keep = std::min<std::uint64_t>(std::uint64_t(m_heap.persistentEnd) * 4u, m_heapBytes);
+            wgpu_heap(std::uint32_t(size & ~std::uint64_t(3)), m_heapBytes == 0 ? 0u : std::uint32_t(keep & ~std::uint64_t(3)));
             m_heapBytes = size & ~std::uint64_t(3);
         }
 

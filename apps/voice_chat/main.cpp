@@ -39,29 +39,30 @@ double NowMs() { return std::chrono::duration<double, std::milli>(std::chrono::s
 
 constexpr const char* kPage = R"HTML(<!DOCTYPE html>
 <html><head><style>
-body { margin: 0; background: #14161c; color: #e6e8ee; font-size: 22px; }
-.bar { display: flex; gap: 12px; padding: 16px 24px; background: #1d2029; align-items: center; }
-.bar input { width: 260px; }
-input { background: #262a36; color: #e6e8ee; border: 1px solid #3a4050; padding: 8px 10px; }
-button { background: #3b5bdb; color: #fff; border: none; padding: 9px 18px; }
+body { margin: 0; background: #14161c; color: #e6e8ee; font-size: 16px; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; background: #1d2029; align-items: center; }
+.bar input { flex: 1 1 130px; min-width: 110px; max-width: 260px; }
+input { background: #262a36; color: #e6e8ee; border: 1px solid #3a4050; padding: 6px 8px; }
+button { background: #3b5bdb; color: #fff; border: none; padding: 7px 14px; }
 button:focus, button:hover { background: #4c6ef5; }
 #status { color: #9aa3b5; margin-left: auto; }
-#invite { color: #8ce99a; padding: 6px 24px; font-size: 18px; }
-.main { display: flex; gap: 20px; padding: 20px 24px; }
-#map { position: relative; width: 900px; height: 700px; background: #1b1e27; border: 1px solid #2e3340; }
-.dot { position: absolute; width: 120px; height: 56px; text-align: center; font-size: 18px; color: #cfd5e3; display: none; }
-.dot .disc { width: 28px; height: 28px; margin: 0 auto; border-radius: 14px; background: #5c677d; }
+#invite { color: #8ce99a; padding: 4px 14px; font-size: 14px; }
+.main { display: flex; flex-wrap: wrap; gap: 14px; padding: 14px; }
+#map { position: relative; flex: 3 1 340px; max-width: 900px; aspect-ratio: 9 / 7; background: #1b1e27; border: 1px solid #2e3340; }
+.dot { position: absolute; width: 120px; height: 56px; text-align: center; font-size: 14px; color: #cfd5e3; display: none; }
+.dot .disc { width: 24px; height: 24px; margin: 0 auto; border-radius: 12px; background: #5c677d; }
 .dot.me .disc { background: #3b5bdb; }
 .dot.talking .disc { background: #51cf66; }
-.side { display: flex; flex-direction: column; width: 860px; gap: 12px; }
-#members { background: #1b1e27; border: 1px solid #2e3340; padding: 10px 14px; height: 200px; font-size: 18px; }
+.side { display: flex; flex-direction: column; flex: 2 1 280px; gap: 10px; }
+#members { background: #1b1e27; border: 1px solid #2e3340; padding: 8px 12px; height: 140px; font-size: 14px; }
 .member { display: none; }
-#log { background: #1b1e27; border: 1px solid #2e3340; padding: 10px 14px; height: 380px; overflow: hidden; font-size: 18px; }
+#log { background: #1b1e27; border: 1px solid #2e3340; padding: 8px 12px; height: 260px; overflow: hidden; font-size: 14px; }
 .sys { color: #8a93a6; }
-.row { display: flex; gap: 10px; }
-#say { width: 660px; }
-#meter { height: 8px; width: 0px; background: #51cf66; }
-.lan { color: #9aa3b5; font-size: 18px; padding: 0 24px; }
+.row { display: flex; gap: 8px; }
+#say { flex: 1; }
+#meter { height: 6px; width: 0px; background: #51cf66; }
+.lan { color: #9aa3b5; font-size: 14px; padding: 0 14px; }
+@media (max-width: 600px) { .main { padding: 10px; gap: 10px; } #members { height: 80px; } #log { height: 150px; } } /* phones: all of it fits */
 </style></head><body>
 <div class="bar">
   <input id="name" value="player">
@@ -88,12 +89,14 @@ button:focus, button:hover { background: #4c6ef5; }
 </body></html>)HTML";
 
 constexpr int kSlots = 32; // members shown (the map and the list)
+constexpr float kRoomW = 900.0f, kRoomH = 700.0f; // the room's coordinates (shared by every peer; the map scales them to its size)
 
 class ChatModule final : public IModule {
 public:
     std::string_view Name() const override { return "Voice chat"; }
     bool Initialize(EngineContext& ctx) override {
         m_screens = ctx.services->Get<ui::UiScreens>();
+        if (m_screens) { m_screens->matchWindow = true; } // a page: CSS px follow the window (phones get the narrow layout)
         m_streams = ctx.services->Get<IAudioStreams>();
         m_mic = ctx.services->Get<IAudioInput>();
         m_input = ctx.services->Get<IInput>();
@@ -190,12 +193,13 @@ private:
         if (m_input) {
             const Rect box = (*m_doc)[m_doc->FindById("map")].box;
             const Vec2 p = Pointer();
-            if (m_input->IsMouseDown(MouseButton::Left) && p.x >= box.min.x && p.y >= box.min.y && p.x < box.max.x && p.y < box.max.y) { x = p.x - box.min.x, y = p.y - box.min.y; }
+            const float sx = kRoomW / std::max(box.max.x - box.min.x, 1.0f), sy = kRoomH / std::max(box.max.y - box.min.y, 1.0f); // map px -> room
+            if (m_input->IsMouseDown(MouseButton::Left) && p.x >= box.min.x && p.y >= box.min.y && p.x < box.max.x && p.y < box.max.y) { x = (p.x - box.min.x) * sx, y = (p.y - box.min.y) * sy; }
             if (!m_doc->FocusedEdit()) {
                 x += 6.0f * float(m_input->IsKeyDown(Key::Right) - m_input->IsKeyDown(Key::Left));
                 y += 6.0f * float(m_input->IsKeyDown(Key::Down) - m_input->IsKeyDown(Key::Up));
             }
-            x = std::clamp(x, 0.0f, std::max(box.max.x - box.min.x, 1.0f)), y = std::clamp(y, 0.0f, std::max(box.max.y - box.min.y, 1.0f));
+            x = std::clamp(x, 0.0f, kRoomW), y = std::clamp(y, 0.0f, kRoomH);
         }
         m_session->SetPosition(x, y);
         m_session->Update(now, mic);
@@ -214,7 +218,9 @@ private:
     }
     void SetSlot(std::size_t i, const std::string& label, float x, float y, bool talking, bool me) {
         auto [dot, text] = m_dots[i];
-        (*m_doc)[dot].inlineStyle = "display: block; left: " + std::to_string(int(x) - 60) + "px; top: " + std::to_string(int(y) - 14) + "px";
+        const Rect box = (*m_doc)[m_doc->FindById("map")].box; // room -> map px
+        x *= (box.max.x - box.min.x) / kRoomW, y *= (box.max.y - box.min.y) / kRoomH;
+        (*m_doc)[dot].inlineStyle = "display: block; left: " + std::to_string(int(x) - 60) + "px; top: " + std::to_string(int(y) - 12) + "px";
         (*m_doc)[dot].classes = {"dot"};
         if (me) { (*m_doc)[dot].classes.push_back("me"); }
         if (talking) { (*m_doc)[dot].classes.push_back("talking"); }
