@@ -30,6 +30,7 @@
 #include "macro/core/anim/Locomotion.hpp"
 #include "macro/core/anim/Contacts.hpp"
 #include "macro/core/anim/AvatarState.hpp"
+#include "macro/core/audio/Viseme.hpp"
 #include "macro/core/anim/Retarget.hpp"
 #include "macro/core/audio/Dsp.hpp"
 #include "macro/core/render/Splats.hpp"
@@ -1329,6 +1330,43 @@ void TestAvatarState() {
     CHECK(std::fabs(p.Float("AngularY") - 0.5f) < 1e-3f && std::fabs(p.Float("Upright") - 0.5f) < 1e-3f);
 }
 
+/// Lip sync: synthetic vowels (a 120 Hz voice through two formant resonances), a hiss and silence - the analyser picks
+/// the right mouth shape for each.
+void TestVisemes() {
+    using audio::Viseme;
+    constexpr int rate = 48000;
+    audio::VisemeAnalyzer lips(rate);
+    auto vowel = [&](float f1, float f2, float seconds) { // harmonics of 120 Hz weighted by resonances at f1, f2
+        std::vector<float> out(std::size_t(seconds * rate));
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            float v = 0;
+            for (int h = 1; h * 120 < 5000; ++h) {
+                const float f = 120.0f * h;
+                auto res = [&](float fc, float bw) { const float x = (f - fc) / bw; return 1.0f / (1.0f + x * x); };
+                v += (res(f1, 80) + 0.7f * res(f2, 110)) * std::sin(6.2831853f * f * float(i) / rate) / std::sqrt(float(h));
+            }
+            out[i] = 0.05f * v;
+        }
+        return out;
+    };
+    struct Case { const char* name; Viseme want; std::vector<float> audio; };
+    std::uint32_t seed = 7;
+    std::vector<float> hiss(rate / 2), quiet(rate / 2, 0.0f);
+    for (std::size_t i = 1; i < hiss.size(); ++i) { seed = seed * 1664525u + 1013904223u; const float w = float(seed >> 8) / float(1u << 23) - 1.0f; hiss[i] = 0.1f * (w - 0.95f * (hiss[i - 1] / 0.1f)); } // (high-passed noise)
+    std::vector<Case> cases = {{"a", Viseme::aa, vowel(750, 1200, 0.5f)}, {"e", Viseme::E, vowel(550, 1850, 0.5f)}, {"i", Viseme::ih, vowel(300, 2250, 0.5f)},
+                               {"o", Viseme::oh, vowel(520, 880, 0.5f)}, {"u", Viseme::ou, vowel(320, 820, 0.5f)}, {"s", Viseme::SS, hiss}, {"silence", Viseme::Sil, quiet}};
+    int right = 0;
+    for (const Case& c : cases) {
+        lips.Push(c.audio);
+        Viseme best = Viseme::Sil;
+        for (int v = 0; v < int(Viseme::kCount); ++v) { if (lips.Weight(Viseme(v)) > lips.Weight(best)) { best = Viseme(v); } }
+        std::printf("  viseme %-7s -> %-3s (%.2f), F1 %.0f F2 %.0f, volume %.2f\n", c.name, audio::VisemeName(best), lips.Weight(best), lips.F1(), lips.F2(), lips.Volume());
+        right += best == c.want;
+    }
+    std::printf("visemes: %d of %zu right\n", right, cases.size());
+    CHECK(right == int(cases.size()) && lips.VrmWeight("aa") < 0.05f);
+}
+
 /// Procedural animation and the animation graph on the test humanoid.
 void TestAnimation() {
     using namespace anim;
@@ -2447,6 +2485,7 @@ int main() {
     TestLocomotion();
     TestContacts();
     TestAvatarState();
+    TestVisemes();
     TestBodyIk();
     TestRetarget();
     TestDynamicChoices();

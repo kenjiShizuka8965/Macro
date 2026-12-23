@@ -1153,3 +1153,6 @@
 - 04:55 report E item 7 (part): SpringBones per-bone limit cones (maxAngle), per-chain overrides by name, chains with
   state (angle 0..1, grabbed), Grab / Release (chain points at the target), optional ISpringBoneWorld sphere casts.
   Test: 30-degree cone holds at 30.0 deg under full gravity; grabbed tip reaches the hand.
+- 05:05 report E item 6 (lip sync): core audio/Viseme (VisemeAnalyzer: ~21 ms frames, envelope formants F1 / F2,
+  soft vowel match aa / E / ih / oh / ou, hiss -> SS, gate -> sil, attack / release, VRM aa/ih/ou/ee/oh names).
+  TestVisemes: 7 of 7 synthetic cases right.
