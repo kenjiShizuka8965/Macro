@@ -1,12 +1,20 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
 ## NOW (user 23 Dec 02:03): the engine sprint order in PLAN.md (top section)
-- [x] 1 splat perf in CI  - [x] 2 networking leftovers  - [x] 3 scene depth  - [~] 4 walk cycle done (spring, planner + cache, plan in FootPlacement, foot lock + steer, inertialized
-  transitions); report E: 3-4 wire + params + OSC done (game-side hookup to BodyIk / ChatRoom
-  later); 5 contacts, 8 state params, 7 spring bones (cones, grab), 6 lip sync done; 9 / 10: lean, bump, hand hold done (not yet wired into ProceduralRig; feet move with a leaning hip unless
-  footLock); grips, hugs left; web voice chat on swiftshader: presenting WebGPU canvases fails locally (shared image), see HISTORY 08:40;
-  check CI's web job on xtx after these changes; check CI after the cache epoch (mac exit 250 / -6 gone?),
-  xtx render-validate gallery gfx vs gl,layout: div::before x overlaps the text of a fixed-height flex item (interaction2 #list); layout: vertical-rl block placed at the right edge (coverage text page); then visual checks (user 03:39: may view images - stitched frames - procedural animation + UI/HTML/CSS)
+- [x] 1 splat perf in CI  - [x] 2 networking leftovers  - [x] 3 scene depth  - [x] 4 walk cycle (spring, planner + cache,
+  plan in FootPlacement, foot lock + steer, inertialized transitions)
+- [~] report E: done 3-4 (avatar params / snapshots / jitter buffer / OSC - game-side hookup to BodyIk + ChatRoom later),
+  5 contacts, 6 lip sync, 7 spring bones (cones, grab), 8 state params, 9-10 first pieces (lean, bump, hand hold -
+  not wired into ProceduralRig yet: Procedural.hpp <-> Social.hpp would cycle; hips move the feet unless footLock).
+  Left: grip selection, hugs.
 - [ ] 5 zero-copy video  - [ ] 6 compute BVH4 + selective RT + AO bake
+- Follow-ups from the 23 Dec visual pass (HISTORY 05:20-09:35):
+  - CI: confirm after the cache epoch (m5-air at bacc970: TAS -6 and fox exit 250 gone), xtx catching up (render-
+    validate --parity, splat "loaded" line, web job with the new UI); p2p relay-only 100% loss on xtx (diagnostics
+    now printed; not reproducible here)
+  - web voice chat on swiftshader: presenting WebGPU canvases fails here (shared image), WebGL fine
+  - layout: div::before "x" overlaps the text of a fixed-height flex item (interaction2 #list); vertical-rl block
+    placed at the right edge (coverage text page); quirks-mode absolute boxes use the parent (by design, noted)
+  - viewer HUD stats line runs off narrow windows; gfx text slightly bolder than GL (linear blending)
 
 ## NOW (user 22 Dec 15:10): P2P networking layer (design first, from the base up), then zero-copy video
 - [x] P2P design decided (user 15:39; docs/design/Networking-P2P.md sections 6-7): common L2 interface, our own stack
