@@ -24,6 +24,7 @@
 #include "macro/gfx/lib/Sdf.hpp"
 #include "macro/gfx/lib/Quat.hpp"
 #include "macro/gfx/effects/Fog.hpp"
+#include "macro/gfx/effects/Video.hpp"
 #include "macro/gfx/sim/Nedo.hpp"
 #include "macro/gfx/sim/Particles.hpp"
 #include "macro/gfx/lib/RayTracing.hpp"
@@ -3140,6 +3141,44 @@ void TestLoopCarries() { // KernelContext::Loop with several accs: swaps, a carr
     }
 }
 
+/// NV12 video frames made into colour by a kernel from the packed carrier (odd sizes: padded words, a half chroma
+/// pair at the edge), both matrices and ranges, against the CPU reference.
+void TestNv12() {
+    for (const auto& [W, H] : {std::pair<std::uint32_t, std::uint32_t>{37, 21}, {64, 16}}) {
+        const std::uint32_t pairs = (W + 1) / 2, crows = (H + 1) / 2;
+        std::vector<std::uint8_t> nv12(std::size_t(W) * H + std::size_t(pairs) * crows * 2);
+        for (std::size_t i = 0; i < nv12.size(); ++i) { nv12[i] = std::uint8_t((i * 2654435761u) >> 13); } // varied bytes
+        std::vector<std::uint32_t> carrier;
+        PackNv12Carrier(nv12, W, H, carrier);
+        for (const Nv12Colour colour : {Nv12Colour{true, false}, Nv12Colour{false, true}}) {
+            for (Backend backend : {Backend::Software, kGpu}) {
+                Renderer r(nullptr, CompileOptions{}, backend);
+                if (backend == kGpu && r.BackendName() == "software") { continue; }
+                FrameBuilder& f = r.BeginFrame();
+                const Image c = f.Texture("carrier", {Nv12CarrierWidth(W), Nv12CarrierHeight(H), Format::RGBA8}, std::span<const std::uint32_t>(carrier), 1);
+                f.Readback(Nv12ToLinear(f, "rgb", c, W, H, colour));
+                const FrameStats st = r.EndFrame();
+                const ImageData* got = r.Read({0});
+                float worst = 1e9f;
+                if (got && got->rgba.size() == std::size_t(W) * H * 4 && !st.skipped) {
+                    worst = 0;
+                    for (std::uint32_t y = 0; y < H; ++y) {
+                        for (std::uint32_t x = 0; x < W; ++x) {
+                            float ref[3];
+                            Nv12PixelReference(nv12, W, H, x, y, colour, ref);
+                            const float* g = &got->rgba[(std::size_t(y) * W + x) * 4];
+                            for (int k = 0; k < 3; ++k) { worst = std::max(worst, std::fabs(g[k] - ref[k])); }
+                            worst = std::max(worst, std::fabs(g[3] - 1.0f));
+                        }
+                    }
+                }
+                std::printf("nv12 %ux%u (%s, %s %s): max diff %.2g\n", W, H, r.BackendName().c_str(), colour.bt709 ? "709" : "601", colour.fullRange ? "full" : "limited", worst);
+                CHECK(worst < 2e-3f); // (RGBA16F output)
+            }
+        }
+    }
+}
+
 void TestLoops() {
     constexpr std::uint32_t W = 40, H = 24;
     const std::vector<float> src = Pattern(W, H);
@@ -4017,6 +4056,7 @@ int main() {
     run("TestRelease", &TestRelease);
     run("TestStorage", &TestStorage);
     run("TestLoops", &TestLoops);
+    run("TestNv12", &TestNv12);
     run("TestIntOps", &TestIntOps);
     run("TestSrgbTextures", &TestSrgbTextures);
     run("TestPackPixels", &TestPackPixels);

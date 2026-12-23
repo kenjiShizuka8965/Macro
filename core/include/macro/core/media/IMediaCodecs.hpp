@@ -14,6 +14,8 @@
 #include <string_view>
 #include <vector>
 
+#include "macro/core/render/RenderTypes.hpp"
+
 #include "macro/core/FileSystem.hpp" // ByteBuffer
 
 namespace macro {
@@ -51,7 +53,9 @@ public:
 struct VideoFrame {
     int width = 0, height = 0;
     std::int64_t ptsUs = 0;           ///< presentation time
-    std::vector<std::uint8_t> rgba;
+    PixelFormat format = PixelFormat::RGBA8; ///< RGBA8, or NV12 as decoded (8-bit 4:2:0: no CPU colour conversion)
+    bool bt709 = true, fullRange = false;    ///< NV12 colour (matrix, levels)
+    std::vector<std::uint8_t> pixels; ///< RGBA8 rows, or NV12 (RenderTypes.hpp: luma plane then Cb Cr pairs)
 };
 
 /// A video track decoded as it is read, frames in presentation order. Not thread-safe: one reader at a time.

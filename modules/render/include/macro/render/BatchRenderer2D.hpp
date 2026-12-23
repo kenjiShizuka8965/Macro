@@ -58,7 +58,10 @@ public:
     TextureId CreateTexture(const TextureDesc& desc, const void* pixels) override {
         const TextureId id = m_device.CreateTexture(desc, pixels);
         const std::size_t bpp = desc.format == PixelFormat::R8 ? 1 : desc.format == PixelFormat::RGBA16F ? 8 : 4;
-        if (id.IsValid()) { m_textureBytes[id.value] = std::size_t(std::max(desc.width, 0)) * std::size_t(std::max(desc.height, 0)) * bpp; }
+        if (id.IsValid()) {
+            m_textureBytes[id.value] = desc.format == PixelFormat::NV12 ? Nv12Bytes(std::max(desc.width, 0), std::max(desc.height, 0))
+                                                                        : std::size_t(std::max(desc.width, 0)) * std::size_t(std::max(desc.height, 0)) * bpp;
+        }
         return id;
     }
     void UpdateTexture(TextureId texture, const TextureDesc& desc, const void* pixels) override { m_device.UpdateTexture(texture, desc, pixels); }

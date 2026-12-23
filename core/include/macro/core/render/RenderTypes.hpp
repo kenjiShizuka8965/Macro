@@ -17,7 +17,10 @@ class IRenderDevice;
 
 /// RGBA8 / R8: one byte per channel. RGBA16F: half-float texture, uploaded from float[4] per texel
 /// (distance fields and other data textures that need precision and linear filtering).
-enum class PixelFormat : std::uint8_t { RGBA8, R8, RGBA16F };
+/// NV12: video as decoded - a full-size luma plane (one byte a pixel) then a half-size plane of interleaved Cb Cr
+/// pairs ((w+1)/2 x (h+1)/2 pairs). The renderer converts it to colour on the GPU (gfx) - 1.5 bytes a pixel cross
+/// to the GPU instead of 4, and the CPU skips the colour conversion.
+enum class PixelFormat : std::uint8_t { RGBA8, R8, RGBA16F, NV12 };
 enum class TextureFilter : std::uint8_t { Nearest, Linear };
 enum class TextureWrap : std::uint8_t { Clamp, Repeat };
 enum class BlendMode : std::uint8_t { Opaque, Alpha, Additive, Multiply }; ///< Multiply: colours premultiplied by alpha (see gfx Blend::Multiply)
@@ -31,7 +34,12 @@ struct TextureDesc {
     bool renderTarget = false; ///< 3D views render into it (it gets its own depth buffer); RGBA8 only
     bool srgb = true;          ///< RGBA8 colour (sRGB-encoded); false = data in RGBA8 (normal maps, metal-roughness)
     bool mipmaps = false;      ///< generate a mip chain (3D textures seen at a distance)
+    bool videoBt709 = true;    ///< NV12: BT.709 colour (HD); false = BT.601 (SD)
+    bool videoFullRange = false; ///< NV12: 0-255 levels (JPEG-style); false = studio 16-235
 };
+
+/// Bytes of an NV12 picture of this size (the layout above).
+inline std::size_t Nv12Bytes(int w, int h) { return std::size_t(w) * std::size_t(h) + std::size_t((w + 1) / 2) * std::size_t((h + 1) / 2) * 2; }
 
 /// The single vertex format of the 2D pipeline.
 struct Vertex2D {

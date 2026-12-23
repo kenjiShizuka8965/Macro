@@ -34,6 +34,9 @@
 - Research with fresh-context agents (user: "GLM" swarm wanted; not available here - use the deep-research skill /
   subagents on a fresh context): VRChat-style procedural / interactive characters.
 - [ ] Zero-copy / hardware video decode (docs/research/HardwareVideo.md).
+  - [x] NV12 frames end to end (FFmpeg -> carrier texture -> gfx kernel), GL CPU fallback
+  - [ ] VUI colour matrix / range from the bitstream; GL GPU conversion; FFmpeg Vulkan hwaccel on our VkDevice;
+        VideoToolbox CVPixelBuffer -> Metal; WebCodecs importExternalTexture
 - Added 22 Dec 15:10 (user):
   - [ ] Procedural animation: predictive walk cycle - extrapolate the walking path into the future, cast ray whiskers
         along it to read how the terrain changes ahead (steps, stairs, slopes, gaps) and plan foot placement / stride /

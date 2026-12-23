@@ -142,17 +142,40 @@ private:
     bool Convert(VideoFrame& out) {
         const auto* fr = static_cast<const AvFrameHead*>(m_frame);
         if (fr->width <= 0 || fr->height <= 0 || fr->width > 16384 || fr->height > 16384) { m_error = "bad frame size"; return false; }
+        out.width = fr->width, out.height = fr->height;
+        // 8-bit 4:2:0 (nearly every H.264 / HEVC / AV1 / VP9 file) goes out as NV12: the planes copied, no colour
+        // conversion on the CPU (the renderer does it on the GPU) and 1.5 bytes a pixel instead of 4.
+        if (fr->format == 0 /* YUV420P */ || fr->format == 12 /* YUVJ420P */ || fr->format == 23 /* NV12 */) {
+            const int w = fr->width, h = fr->height, cw = (w + 1) / 2, ch = (h + 1) / 2;
+            out.format = PixelFormat::NV12, out.bt709 = h >= 720, out.fullRange = fr->format == 12;
+            out.pixels.resize(Nv12Bytes(w, h));
+            std::uint8_t* y = out.pixels.data();
+            for (int r = 0; r < h; ++r) { std::memcpy(y + std::size_t(r) * w, fr->data[0] + std::size_t(r) * fr->linesize[0], std::size_t(w)); }
+            std::uint8_t* uv = y + std::size_t(w) * h;
+            for (int r = 0; r < ch; ++r) {
+                std::uint8_t* row = uv + std::size_t(r) * cw * 2;
+                if (fr->format == 23) { std::memcpy(row, fr->data[1] + std::size_t(r) * fr->linesize[1], std::size_t(cw) * 2); continue; }
+                const std::uint8_t* u = fr->data[1] + std::size_t(r) * fr->linesize[1];
+                const std::uint8_t* v = fr->data[2] + std::size_t(r) * fr->linesize[2];
+                for (int c = 0; c < cw; ++c) { row[2 * c] = u[c], row[2 * c + 1] = v[c]; }
+            }
+            return FinishFrame(out);
+        }
+        out.format = PixelFormat::RGBA8;
         m_sws = m_ff.swsGet(m_sws, fr->width, fr->height, fr->format, fr->width, fr->height, 26 /* AV_PIX_FMT_RGBA */, 2 /* SWS_BILINEAR */, nullptr, nullptr, nullptr);
         if (!m_sws) { m_error = "swscale cannot convert this pixel format"; return false; }
         if (m_ff.swsCoefficients && m_ff.swsColour) { // BT.709 for HD, BT.601 for SD (the VUI isn't read yet); limited range in
             const int* c = m_ff.swsCoefficients(fr->height >= 720 ? 1 /* SWS_CS_ITU709 */ : 5 /* SWS_CS_ITU601 */);
             m_ff.swsColour(m_sws, c, 0, c, 1, 0, 1 << 16, 1 << 16);
         }
-        out.width = fr->width, out.height = fr->height;
-        out.rgba.resize(std::size_t(fr->width) * std::size_t(fr->height) * 4);
-        std::uint8_t* dst[4] = {out.rgba.data(), nullptr, nullptr, nullptr};
+        out.pixels.resize(std::size_t(fr->width) * std::size_t(fr->height) * 4);
+        std::uint8_t* dst[4] = {out.pixels.data(), nullptr, nullptr, nullptr};
         const int stride[4] = {fr->width * 4, 0, 0, 0};
         m_ff.swsScale(m_sws, fr->data, fr->linesize, 0, fr->height, dst, stride);
+        return FinishFrame(out);
+    }
+
+    bool FinishFrame(VideoFrame& out) {
         // Frames come out in presentation order: the smallest presentation time still pending is this one's.
         std::int64_t pts = 0;
         if (!m_pending.empty()) {

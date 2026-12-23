@@ -475,7 +475,8 @@ private:
     }
     static std::vector<std::uint8_t> CopyPixels(const TextureDesc& desc, const void* pixels) {
         if (!pixels || desc.width <= 0 || desc.height <= 0) { return {}; }
-        const std::size_t bytes = static_cast<std::size_t>(desc.width) * static_cast<std::size_t>(desc.height) * BytesPerTexel(desc.format);
+        const std::size_t bytes = desc.format == PixelFormat::NV12 ? Nv12Bytes(desc.width, desc.height)
+                                                                   : static_cast<std::size_t>(desc.width) * static_cast<std::size_t>(desc.height) * BytesPerTexel(desc.format);
         const auto* p = static_cast<const std::uint8_t*>(pixels);
         return std::vector<std::uint8_t>(p, p + bytes);
     }
@@ -541,6 +542,24 @@ private:
         }
     }
 
+    /// NV12 to sRGB-encoded RGBA8 (nearest chroma; the fallback path).
+    static void Nv12ToRgba8(const std::uint8_t* src, const TextureDesc& d, std::uint8_t* out) {
+        const int w = d.width, h = d.height, pairs = (w + 1) / 2;
+        const float ys = d.videoFullRange ? 1.0f : 255.0f / 219.0f, yo = d.videoFullRange ? 0.0f : 16.0f, cs = d.videoFullRange ? 1.0f : 255.0f / 224.0f;
+        const float rCr = d.videoBt709 ? 1.5748f : 1.402f, gCb = d.videoBt709 ? -0.187324f : -0.344136f, gCr = d.videoBt709 ? -0.468124f : -0.714136f,
+                    bCb = d.videoBt709 ? 1.8556f : 1.772f;
+        const std::uint8_t* uv = src + std::size_t(w) * h;
+        auto byte = [](float v) { return std::uint8_t(std::clamp(v, 0.0f, 255.0f) + 0.5f); };
+        for (int y = 0; y < h; ++y) {
+            const std::uint8_t* c = uv + std::size_t(y / 2) * pairs * 2;
+            for (int x = 0; x < w; ++x) {
+                const float Y = (float(src[std::size_t(y) * w + x]) - yo) * ys, cb = (float(c[(x / 2) * 2]) - 128.0f) * cs, cr = (float(c[(x / 2) * 2 + 1]) - 128.0f) * cs;
+                std::uint8_t* o = out + (std::size_t(y) * w + x) * 4;
+                o[0] = byte(Y + cr * rCr), o[1] = byte(Y + cb * gCb + cr * gCr), o[2] = byte(Y + cb * bCb), o[3] = 255;
+            }
+        }
+    }
+
     void Upload(GLuint id, const TextureDesc& desc, const void* pixels) {
         BindTexture(TEXTURE_2D, id);
         PixelStorei(UNPACK_ALIGNMENT, 1);
@@ -554,6 +573,12 @@ private:
             case PixelFormat::RGBA8:
                 TexImage2D(TEXTURE_2D, 0, static_cast<GLint>(RGBA8), desc.width, desc.height, 0, RGBA, UNSIGNED_BYTE, pixels);
                 break;
+            case PixelFormat::NV12: { // GL is the fallback device: the colour is made on the CPU here (gfx does it on the GPU)
+                std::vector<std::uint8_t> rgba(std::size_t(desc.width) * std::size_t(desc.height) * 4);
+                if (pixels) { Nv12ToRgba8(static_cast<const std::uint8_t*>(pixels), desc, rgba.data()); }
+                TexImage2D(TEXTURE_2D, 0, static_cast<GLint>(RGBA8), desc.width, desc.height, 0, RGBA, UNSIGNED_BYTE, rgba.data());
+                break;
+            }
         }
         const GLint filter = desc.filter == TextureFilter::Linear ? static_cast<GLint>(LINEAR) : static_cast<GLint>(NEAREST);
         const GLint wrap = desc.wrap == TextureWrap::Repeat ? static_cast<GLint>(REPEAT) : static_cast<GLint>(CLAMP_TO_EDGE);

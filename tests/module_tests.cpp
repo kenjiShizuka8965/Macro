@@ -1696,7 +1696,7 @@ static void TestVideoEmbedClock() {
         std::string Decoder() const override { return "test"; }
         bool Next(VideoFrame& f) override {
             if (next >= 30) { return false; }
-            f.width = 4, f.height = 2, f.rgba.assign(32, std::uint8_t(next)), f.ptsUs = std::int64_t(next) * 1000000 / 30;
+            f.width = 4, f.height = 2, f.pixels.assign(32, std::uint8_t(next)), f.ptsUs = std::int64_t(next) * 1000000 / 30;
             ++next, ++decoded;
             return true;
         }

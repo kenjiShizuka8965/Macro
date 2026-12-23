@@ -71,15 +71,19 @@ int main(int argc, char** argv) {
             double luma = 0;
             while (frames < 100000 && video->Next(frame)) {
                 ordered = ordered && frame.ptsUs > last, last = frame.ptsUs;
-                if (frames == 0) { for (std::size_t i = 0; i < frame.rgba.size(); i += 4) { luma += frame.rgba[i + 1]; } luma /= double(frame.rgba.size() / 4); }
+                if (frames == 0) { // (green of RGBA, or the luma plane of NV12)
+                    if (frame.format == macro::PixelFormat::NV12) { const std::size_t n = std::size_t(frame.width) * frame.height; for (std::size_t i = 0; i < n; ++i) { luma += frame.pixels[i]; } luma /= double(n); }
+                    else { for (std::size_t i = 0; i < frame.pixels.size(); i += 4) { luma += frame.pixels[i + 1]; } luma /= double(frame.pixels.size() / 4); }
+                }
                 ++frames;
             }
             if (frames == 0) {
                 std::printf("%s: FAILED: %s video, no frame decoded (%s)\n", path.c_str(), video->Codec().c_str(), video->Error().c_str());
                 continue;
             }
-            std::printf("%s: video %s %dx%d, %d frames, %.2f s, %s%s, first frame mean green %.0f\n", path.c_str(), video->Codec().c_str(), frame.width, frame.height, frames,
-                        double(video->DurationUs()) / 1e6, video->Decoder().c_str(), ordered ? "" : ", TIMESTAMPS OUT OF ORDER", luma);
+            std::printf("%s: video %s %dx%d, %d frames, %.2f s, %s%s, %s, first frame mean %s %.0f\n", path.c_str(), video->Codec().c_str(), frame.width, frame.height, frames,
+                        double(video->DurationUs()) / 1e6, video->Decoder().c_str(), ordered ? "" : ", TIMESTAMPS OUT OF ORDER",
+                        frame.format == macro::PixelFormat::NV12 ? "NV12 out" : "RGBA out", frame.format == macro::PixelFormat::NV12 ? "luma" : "green", luma);
             if (auto sound = codecs->OpenAudio(file, &error)) { // the soundtrack (what <video> plays through <audio>)
                 std::vector<float> block(4096 * std::size_t(std::max(1, sound->Channels())));
                 std::uint64_t got = 0;

@@ -26,6 +26,7 @@
 #include "macro/core/NativeWindow.hpp"
 #include "macro/core/SpinLock.hpp"
 #include "macro/gfx/Frame.hpp"
+#include "macro/gfx/effects/Video.hpp"
 #include "macro/core/render/IRenderDevice.hpp"
 #include "GfxScene3D.hpp"
 #include "macro/gfx/lib/Autotune.hpp"
@@ -435,7 +436,10 @@ private:
         t.desc = desc;
         const std::size_t n = std::size_t(std::max(desc.width, 0)) * std::size_t(std::max(desc.height, 0));
         t.words.clear(), t.bytes.clear(), t.floats.clear(), t.staging.clear(), t.stagedVersion = 0, t.released = false;
-        if (desc.format == PixelFormat::RGBA8) {
+        if (desc.format == PixelFormat::NV12) { // the planes copied into an RGBA8 carrier; colour made on the GPU (Use)
+            if (pixels) { gfx::PackNv12Carrier({static_cast<const std::uint8_t*>(pixels), Nv12Bytes(desc.width, desc.height)}, std::uint32_t(desc.width), std::uint32_t(desc.height), t.words); }
+            else { t.words.assign(std::size_t(gfx::Nv12CarrierWidth(std::uint32_t(desc.width))) * gfx::Nv12CarrierHeight(std::uint32_t(desc.height)), 0u); }
+        } else if (desc.format == PixelFormat::RGBA8) {
             t.words.assign(n, 0u);
             if (pixels) { std::memcpy(t.words.data(), pixels, n * 4); }
         } else if (desc.format == PixelFormat::R8) {
@@ -469,6 +473,14 @@ private:
         // 8-bit textures stay 8-bit on the GPU (one heap word per pixel, half of RGBA16F): data (normal /
         // metal-roughness / occlusion maps) as RGBA8, colour as SRGBA8 (decoded to linear when sampled - no banding).
         // Everything here is sampled by programs, which is what SRGBA8 requires.
+        if (t->desc.format == PixelFormat::NV12) { // video: the carrier stays packed on the GPU, a kernel makes the colour
+            const std::uint32_t w = std::uint32_t(t->desc.width), h = std::uint32_t(t->desc.height);
+            const Image carrier = f.Texture("t" + std::to_string(id.value), {gfx::Nv12CarrierWidth(w), gfx::Nv12CarrierHeight(h), gfx::Format::RGBA8},
+                                            std::span<const std::uint32_t>(t->words), t->version, gfx::TextureMode::Exact);
+            const Image colour = gfx::Nv12ToLinear(f, "t" + std::to_string(id.value) + "rgb", carrier, w, h, {t->desc.videoBt709, t->desc.videoFullRange});
+            m_viewImages[id.value] = colour; // (once a frame)
+            return colour;
+        }
         const bool rgba8 = t->desc.format == PixelFormat::RGBA8;
         const gfx::Format format = !rgba8 ? gfx::Format::RGBA16F : t->desc.srgb ? gfx::Format::SRGBA8 : gfx::Format::RGBA8;
         const gfx::ImageDesc d{std::uint32_t(t->desc.width), std::uint32_t(t->desc.height), format};

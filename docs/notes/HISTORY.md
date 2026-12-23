@@ -1221,3 +1221,11 @@
   onto a wall behind / beside: chest at wall - back thickness, 0.230 for 0.23 wanted; none while walking),
   BumpReaction (a push tips the upper body by a critically damped kick: peak 0.525 rad for 1.5 m/s, gone after 1 s),
   HandHold (the grip point two characters' hands share; Reach gets both hands there). TestSocial.
+
+## 23 Dec 2026 (evening)
+- 17:00 sprint item 5 step 1, NV12 frame path: PixelFormat::NV12 (+ TextureDesc videoBt709 / videoFullRange,
+  Nv12Bytes), VideoFrame gets format / bt709 / fullRange and `pixels` (was `rgba`). FFmpeg 8-bit 4:2:0 (YUV420P,
+  YUVJ420P, NV12) skips sws_scale: planes copied as NV12. gfx device: NV12 packed into an RGBA8 carrier texture
+  (lib/gfx effects/Video.{hpp,cpp}: PackNv12Carrier, Nv12ToLinear kernel with bilinear left-sited chroma, BT.709/601,
+  limited/full range, sRGB decode). GL device converts on the CPU (fallback). TestNv12 (gfx): software and Vulkan
+  match the CPU reference to 2.4e-4. Cache epoch bumped (struct layout).

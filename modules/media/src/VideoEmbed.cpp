@@ -65,14 +65,15 @@ public:
             StartDecode();
         }
         IRenderer2D* r = m_services ? m_services->Get<IRenderer2D>() : nullptr;
-        if (fresh && r && !m_shown.rgba.empty()) {
+        if (fresh && r && !m_shown.pixels.empty()) {
             TextureDesc desc;
             desc.width = m_shown.width, desc.height = m_shown.height, desc.filter = TextureFilter::Linear;
-            if (!m_texture.IsValid() || desc.width != m_texW || desc.height != m_texH) {
+            desc.format = m_shown.format, desc.videoBt709 = m_shown.bt709, desc.videoFullRange = m_shown.fullRange;
+            if (!m_texture.IsValid() || desc.width != m_texW || desc.height != m_texH || desc.format != m_texFormat) {
                 if (m_texture.IsValid()) { r->DestroyTexture(m_texture); }
-                m_texture = r->CreateTexture(desc, m_shown.rgba.data()), m_texW = desc.width, m_texH = desc.height;
+                m_texture = r->CreateTexture(desc, m_shown.pixels.data()), m_texW = desc.width, m_texH = desc.height, m_texFormat = desc.format;
             } else {
-                r->UpdateTexture(m_texture, desc, m_shown.rgba.data());
+                r->UpdateTexture(m_texture, desc, m_shown.pixels.data());
             }
         }
         out.texture = m_texture, out.natural = {float(m_stream->Width()), float(m_stream->Height())};
@@ -108,6 +109,7 @@ private:
     double m_time = 0, m_shownPts = -1, m_soundSeek = -1;
     TextureId m_texture{};
     int m_texW = 0, m_texH = 0;
+    PixelFormat m_texFormat = PixelFormat::RGBA8;
 };
 
 } // namespace
