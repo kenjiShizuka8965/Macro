@@ -158,7 +158,7 @@ def main():
             for t in tabs:
                 if args.same_browser:
                     t.call("Page.bringToFront")
-                t.tab(4 if t is a else 3), t.key("Enter", "Enter", 13)  # Join
+                t.tab(5 if t is a else 4), t.key("Enter", "Enter", 13)  # Join (name, room, key, server, Join)
             if args.same_browser: # from here on A is a background tab
                 b.call("Page.bringToFront")
                 hidden = a.call("Runtime.evaluate", {"expression": "document.hidden", "returnByValue": True})["result"].get("result", {}).get("value")

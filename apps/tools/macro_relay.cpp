@@ -2,13 +2,16 @@
 // the server introduces them to each other (with the public addresses it sees, for hole punching) and relays for the
 // pairs that cannot link directly. Any machine with a public address (or a forwarded UDP port) can run it.
 //
-//   macro_relay [--port 47800] [--key relay.key] [--stats 60] [--ws-port 47811]
+//   macro_relay [--port 47800] [--key relay.key] [--stats 60] [--ws-port 47811] [--max-per-room 128]
+//
+// Rooms take a key from their first member (later joins must give the same one) and refuse joins past the limit.
 //
 // --ws-port also takes browsers over WebSocket (ws://; put tools/web/serve_https.py in front for https/wss), in the
 // same rooms as UDP players: they go through the server (browsers cannot link directly).
 //
 // Prints its address for clients: "<ip>:<port>#mcr:<fingerprint>" per local address (the fingerprint pins the
 // server: a client that dials it cannot be answered by anyone else). Keep the key file to keep the identity.
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -25,7 +28,7 @@
 using namespace macro::net;
 
 int main(int argc, char** argv) {
-    int port = 47800, statsSeconds = 60, wsPort = -1;
+    int port = 47800, statsSeconds = 60, wsPort = -1, maxPerRoom = 128;
     std::string keyFile;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -34,7 +37,8 @@ int main(int argc, char** argv) {
         else if (a == "--key") { keyFile = next(); }
         else if (a == "--stats") { statsSeconds = std::atoi(next().c_str()); }
         else if (a == "--ws-port") { wsPort = std::atoi(next().c_str()); }
-        else { std::printf("usage: macro_relay [--port 47800] [--key FILE] [--stats SECONDS] [--ws-port PORT]\n"); return 2; }
+        else if (a == "--max-per-room") { maxPerRoom = std::max(1, std::atoi(next().c_str())); }
+        else { std::printf("usage: macro_relay [--port 47800] [--key FILE] [--stats SECONDS] [--ws-port PORT] [--max-per-room N]\n"); return 2; }
     }
     PeerTransportOptions options;
     if (!keyFile.empty()) { // (a stable identity: clients pin it)
@@ -57,6 +61,7 @@ int main(int argc, char** argv) {
     MultiTransport all(parts);
     MeshNode mesh(all, 0);
     RendezvousServer server(all, mesh);
+    server.limits.maxPerRoom = std::size_t(maxPerRoom);
     std::printf("macro_relay: listening on UDP %u as %s\n", transport.LocalPort(), transport.LocalIdentity().c_str());
     for (NetAddress a : NetAddress::Local()) { a.port = transport.LocalPort(); std::printf("  clients join with %s#%s\n", a.ToString().c_str(), transport.LocalIdentity().c_str()); }
     std::fflush(stdout);

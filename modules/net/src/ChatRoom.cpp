@@ -80,7 +80,8 @@ bool ChatRoom::Join(const std::string& target, const std::string& name, const st
         m_peers.erase(m.id);
         if (m_rx) { m_rx->Forget(m.id); }
     };
-    m_rv->Join(m_target, room, name, candidates);
+    m_rv->onRefused = [this](const std::string& why) { m_events.push_back({ChatEvent::Type::System, 0, m_name, "the server refused the join: " + why}); };
+    m_rv->Join(m_target, room, name, candidates, roomKey);
     m_tx = std::make_unique<VoiceSender>(m_codecs, m_desc);
     m_rx = std::make_unique<VoiceReceiver>(m_codecs, m_desc, 32, 2000);
     return m_tx->Ok();
@@ -103,6 +104,7 @@ bool ChatRoom::Joined() const { return m_rv && m_rv->Joined(); }
 std::string ChatRoom::Status() const {
     if (!m_rv) { return "not connected"; }
     if (m_rv->Joined()) { return "in " + m_room + " as " + m_name + " (" + std::to_string(m_rv->Members().size()) + " others)"; }
+    if (!m_rv->Refused().empty()) { return "refused: " + m_rv->Refused(); }
     return "connecting to " + m_target.substr(0, m_target.find('#')) + "...";
 }
 

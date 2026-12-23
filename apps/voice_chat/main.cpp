@@ -66,6 +66,7 @@ button:focus, button:hover { background: #4c6ef5; }
 <div class="bar">
   <input id="name" value="player">
   <input id="room" value="lobby">
+  <input id="key" placeholder="room key (optional)">
   <input id="server" placeholder="invite code, host:port#mcr:... or ws://...">
   <button action="join">Join</button>
   <button action="host">Host</button>
@@ -143,6 +144,7 @@ private:
         if (action == "host" || action == "join") {
             StartMicrophone(); // (on a click: browsers ask for the microphone only after a user gesture)
             m_session->Leave();
+            m_session->roomKey = Field("key");
             const bool ok = action == "host" ? m_session->Host(name, room) : m_session->Join(Field("server"), name, room);
 #if defined(__wasi__)
             const char* failed = action == "host" ? "hosting needs the desktop app - Join a host instead" : "could not join";

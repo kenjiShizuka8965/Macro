@@ -3838,6 +3838,50 @@ void TestRendezvous() {
 #endif
 }
 
+/// Rendezvous limits: a room of 2 refuses the third ("room full"), a room's key is set by its first member (a wrong
+/// key is refused), and a member's id is reused after it leaves.
+void TestRendezvousLimits() {
+#if !defined(__wasi__)
+    using namespace macro::net;
+    SimulatedNetwork net(9);
+    PeerTransport serverT(net.CreateSocket());
+    serverT.Listen(47810, RendezvousDesc());
+    MeshNode serverMesh(serverT, 0);
+    RendezvousServer server(serverT, serverMesh);
+    server.limits.maxPerRoom = 2;
+    struct Client { std::unique_ptr<PeerTransport> t; std::unique_ptr<MeshNode> mesh; std::unique_ptr<RendezvousClient> rv; };
+    std::vector<Client> cs;
+    auto join = [&](const char* room, const char* key) {
+        Client c;
+        c.t = std::make_unique<PeerTransport>(net.CreateSocket());
+        c.t->Listen(0, RendezvousDesc());
+        c.mesh = std::make_unique<MeshNode>(*c.t, 0xffff);
+        c.rv = std::make_unique<RendezvousClient>(*c.t, *c.mesh);
+        c.rv->Join("127.0.0.1:47810#" + serverT.LocalIdentity(), room, "x", {}, key);
+        cs.push_back(std::move(c));
+    };
+    double now = 0;
+    auto run = [&](double ms) {
+        for (double end = now + ms; now < end; now += 5) {
+            net.Advance(5);
+            serverMesh.Update(now), server.Update(), serverT.Flush();
+            for (Client& c : cs) { if (c.rv) { c.mesh->Update(now), c.rv->Update(), c.t->Flush(); } }
+        }
+    };
+    join("a", "k"), run(500), join("a", "k"), run(500), join("a", "k"), run(500); // 0, 1 in; 2: full
+    join("b", "x"), run(500), join("b", "y"), run(500);                           // 3 opens b; 4: wrong key
+    const MeshNodeId firstId = cs[1].rv->Self();
+    cs[1].rv->Leave(), run(500);
+    join("a", "k"), run(500);                                                     // 5 takes the free place (and id)
+    std::printf("rendezvous limits: full '%s', key '%s', joined %d %d %d %d, reused id %d (was %d)\n", cs[2].rv->Refused().c_str(), cs[4].rv->Refused().c_str(),
+                int(cs[0].rv->Joined()), int(cs[3].rv->Joined()), int(cs[2].rv->Joined()), int(cs[5].rv->Joined()), int(cs[5].rv->Self()), int(firstId));
+    CHECK(cs[0].rv->Joined() && cs[3].rv->Joined() && cs[5].rv->Joined());
+    CHECK(!cs[2].rv->Joined() && cs[2].rv->Refused() == "room full");
+    CHECK(!cs[4].rv->Joined() && cs[4].rv->Refused() == "wrong room key");
+    CHECK(cs[5].rv->Self() == firstId);
+#endif
+}
+
 /// LAN discovery on the loopback network (127.255.255.255 broadcast; every listener on the port hears it): a host
 /// announces, two listeners list it with a pinned target, and it drops off 5 s after it stops.
 void TestLanDiscovery() {
@@ -4208,7 +4252,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lan") { TestLanDiscovery(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); TestRendezvousLimits(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "invite") { TestInvite(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
@@ -4222,6 +4266,7 @@ int main() {
     TestBlobs();
     TestInvite();
     TestRendezvous();
+    TestRendezvousLimits();
     TestLanDiscovery();
     TestClockSync();
     TestVoice();

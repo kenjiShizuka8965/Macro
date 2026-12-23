@@ -3,6 +3,7 @@
 @0 wait log "[Chat] ready" 30s
 +5 key Tab tap                     # name
 +5 key Tab tap                     # room
++5 key Tab tap                     # room key
 +5 key Tab tap                     # server
 +5 key Tab tap                     # Join
 +5 key Tab tap                     # Host

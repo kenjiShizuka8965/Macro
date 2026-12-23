@@ -39,15 +39,20 @@ public:
     RendezvousServer(INetTransport& transport, MeshNode& mesh);
     void Update(); ///< handles mesh.OtherEvents() (call after mesh.Update)
     bool SameRoom(MeshNodeId a, MeshNodeId b) const;
+    /// Limits: joins past them are refused with a reason ('R'): a full room, too many rooms, a wrong room key.
+    struct Limits { std::size_t maxPerRoom = 128, maxRooms = 4096; } limits;
     std::size_t Rooms() const { return m_rooms.size(); }
     std::size_t Members() const { return m_members.size(); }
 
 private:
     struct Member { PeerId peer; std::string room; RendezvousMember info; };
     void Send(PeerId peer, std::span<const std::byte> bytes);
+    void Refuse(PeerId peer, const std::string& why);
     INetTransport& m_transport;
     MeshNode& m_mesh;
     MeshNodeId m_nextId = 1;
+    std::vector<MeshNodeId> m_freeIds;       ///< ids of members who left (reused: a long-running server never runs out)
+    std::map<std::string, std::string> m_keys; ///< room -> its key (set by whoever opened the room; empty: open)
     std::map<MeshNodeId, Member> m_members;
     std::map<std::uint32_t, MeshNodeId> m_byPeer;
     std::map<std::string, std::vector<MeshNodeId>> m_rooms;
@@ -58,7 +63,8 @@ public:
     RendezvousClient(INetTransport& transport, MeshNode& mesh);
     /// Connects to the server (address "host:port[#mcr:...]") and joins `room`. `candidates`: our own addresses
     /// ("ip:port", e.g. NetAddress::Local() at the transport's port); the server adds the public one it sees.
-    void Join(const std::string& server, std::string room, std::string name, std::vector<std::string> candidates = {});
+    /// `key`: the room's key - the first member's key becomes the room's, later joins must match it (empty: open).
+    void Join(const std::string& server, std::string room, std::string name, std::vector<std::string> candidates = {}, std::string key = {});
     void Update(); ///< handles mesh.OtherEvents() (call after mesh.Update)
     void Leave();  ///< disconnects from the server (the others are told at once)
     bool Connecting() const { return m_server.IsValid() && !m_joined; } ///< (false and not Joined: lost - call Join again)
@@ -67,13 +73,15 @@ public:
     const std::string& PublicAddress() const { return m_public; } ///< how the server sees us
     const std::map<MeshNodeId, RendezvousMember>& Members() const { return m_members; }
     std::function<void(const RendezvousMember&)> onJoined, onLeft; ///< other members coming and going
+    std::function<void(const std::string& why)> onRefused; ///< the server turned the join down ("room full", "wrong room key")
+    const std::string& Refused() const { return m_refused; } ///< the last refusal's reason (empty: none)
 
 private:
     void Track(const RendezvousMember& m);
     INetTransport& m_transport;
     MeshNode& m_mesh;
     PeerId m_server{};
-    std::string m_room, m_name;
+    std::string m_room, m_name, m_key, m_refused;
     std::vector<std::string> m_candidates;
     bool m_joined = false;
     MeshNodeId m_self = 0xffff;

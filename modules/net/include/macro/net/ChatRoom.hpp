@@ -81,6 +81,7 @@ public:
     float x() const { return m_x; }
     float y() const { return m_y; }
     bool muted = false;
+    std::string roomKey; ///< set before Host / Join: the room's key (the first member's key becomes the room's; empty: open)
     bool talking = false; ///< our own voice activity (for the UI)
     macro::VoiceReceiver::Stats VoiceStats() const;
 
