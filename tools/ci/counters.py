@@ -24,6 +24,42 @@ EVENTS = ["task-clock", "cycles", "instructions", "branches", "branch-misses", "
           "L1-dcache-loads", "L1-dcache-load-misses", "LLC-load-misses", "context-switches", "cpu-migrations", "page-faults"]
 _perf_ok = None
 
+# AMD Zen (family 17h / 19h): the generic cache-references / cache-misses are a mixed L2 ratio there (all L2 requests
+# vs L2 misses from L1 misses only; GLM report 2026-12-22-glm-cpu-cache.md) and LLC events do not exist. These are
+# AMD's recommended pairs instead: (perf name, raw config = umask << 8 | event).
+ZEN_EVENTS = [("l2_cache_accesses_from_dc_misses", 0xE860), ("l2_cache_misses_from_dc_misses", 0x0864),
+              ("l2_cache_misses_from_ic_miss", 0x0164), ("l1_data_cache_fills_from_memory", 0x4844),
+              ("l1_dtlb_misses", 0xFF45), ("l2_dtlb_misses", 0xF045)]
+
+
+def amd_zen():
+    """True on AMD family 17h / 19h (Zen 1-4) under Linux."""
+    try:
+        text = open("/proc/cpuinfo").read()
+    except OSError:
+        return False
+    m = re.search(r"^cpu family\s*:\s*(\d+)", text, re.M)
+    return "AuthenticAMD" in text and m is not None and int(m.group(1)) in (0x17, 0x19)
+
+
+_events = None
+
+
+def perf_events():
+    """EVENTS plus the Zen events perf accepts here (each probed once: one unknown event fails the whole perf stat)."""
+    global _events
+    if _events is None:
+        _events = list(EVENTS)
+        if amd_zen():
+            for name, _ in ZEN_EVENTS:
+                try:
+                    r = subprocess.run(["perf", "stat", "-x", ";", "-e", name, "--", "true"], capture_output=True, timeout=30)
+                    if r.returncode == 0 and b"not supported" not in r.stderr and b"<not counted>" not in r.stderr:
+                        _events.append(name)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+    return _events
+
 
 def perf_available():
     """perf is installed and may count this user's processes (cached)."""
@@ -67,7 +103,8 @@ class KernelCounters:
             return
         if _libc is None:
             _libc = ctypes.CDLL(None, use_errno=True)
-        for name, typ, config in _EVENTS:
+        events = _EVENTS + ([(n.replace("_", "-"), 4, c) for n, c in ZEN_EVENTS] if amd_zen() else []) # (4 = PERF_TYPE_RAW)
+        for name, typ, config in events:
             # perf_event_attr (PERF_ATTR_SIZE_VER5 = 112 bytes): type, size, config, sample_period, sample_type,
             # read_format, flags (disabled | inherit | exclude_kernel | exclude_hv), then zeros.
             flags = (1 << 0) | (1 << 1) | (1 << 5) | (1 << 6)
@@ -177,7 +214,7 @@ class Measure:
 
     def wrap(self, cmd):
         if perf_available():
-            return ["perf", "stat", "-x", ";", "-o", self.perf_file, "-e", ",".join(EVENTS), "--", *cmd]
+            return ["perf", "stat", "-x", ";", "-o", self.perf_file, "-e", ",".join(perf_events()), "--", *cmd]
         if self.kernel:
             self.kernel.enable()
         return cmd
@@ -210,9 +247,16 @@ class Measure:
         if stats.get("cycles") and stats.get("instructions"):
             stats["ipc"] = round(stats["instructions"] / stats["cycles"], 3)
         for a, b, key in (("branch_misses", "branches", "branch_miss_pct"), ("cache_misses", "cache_references", "cache_miss_pct"),
-                          ("L1_dcache_load_misses", "L1_dcache_loads", "l1d_miss_pct")):
+                          ("L1_dcache_load_misses", "L1_dcache_loads", "l1d_miss_pct"),
+                          ("l2_cache_misses_from_dc_misses", "l2_cache_accesses_from_dc_misses", "l2_dc_miss_pct")):
             if stats.get(b):
                 stats[key] = round(100.0 * stats.get(a, 0) / stats[b], 3)
+        if stats.get("instructions"): # per kilo-instruction: comparable across jobs of different lengths
+            ki = stats["instructions"] / 1000.0
+            for a, key in (("l2_cache_misses_from_dc_misses", "l2_dc_mpki"), ("l1_data_cache_fills_from_memory", "dram_fills_pki"),
+                           ("l2_dtlb_misses", "l2_dtlb_mpki")):
+                if a in stats:
+                    stats[key] = round(stats[a] / ki, 3)
         energy = {}
         for (path, name, e0, top), (_, _, e1, _) in zip(self.rapl0, _rapl_domains()):
             energy[name] = round(((e1 - e0) % top if e1 < e0 else e1 - e0) / 1e6, 3)
@@ -269,9 +313,16 @@ def summary(stats):
         parts.append(f"{stats['instructions'] / 1e9:.3f} G instr")
     if "ipc" in stats:
         parts.append(f"IPC {stats['ipc']:.2f}")
-    for key, label in (("branch_miss_pct", "branch miss"), ("cache_miss_pct", "cache miss"), ("l1d_miss_pct", "L1d miss")):
+    # (on AMD Zen "cache miss" is a mixed L2 ratio, kept one more release for comparison as "l2 mixed": read
+    # "L2d miss" / "L2d MPKI" / "DRAM fills/ki" there)
+    zen = "l2_dc_miss_pct" in stats
+    for key, label in (("branch_miss_pct", "branch miss"), ("cache_miss_pct", "l2 mixed" if zen else "cache miss"), ("l1d_miss_pct", "L1d miss"),
+                       ("l2_dc_miss_pct", "L2d miss")):
         if key in stats:
             parts.append(f"{label} {stats[key]:.2f}%")
+    for key, label in (("l2_dc_mpki", "L2d MPKI"), ("dram_fills_pki", "DRAM fills/ki"), ("l2_dtlb_mpki", "dTLB2 MPKI")):
+        if key in stats:
+            parts.append(f"{label} {stats[key]:.2f}")
     if "LLC_load_misses" in stats:
         parts.append(f"LLC miss {stats['LLC_load_misses'] / 1e6:.2f} M")
     parts.append(f"cpu {stats['child_user_s'] + stats['child_sys_s']:.2f} s")

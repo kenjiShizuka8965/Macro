@@ -3,6 +3,7 @@
 #include "macro/core/audio/Dsp.hpp"
 #include "macro/core/Localisation.hpp"
 #include "macro/core/Subtitles.hpp"
+#include <algorithm>
 #include <cmath>
 #include "macro/audio/AudioComponents.hpp"
 #include "macro/audio/NullAudioDevice.hpp"
@@ -257,10 +258,12 @@ void AudioModule::UpdateEmitters(EngineContext& ctx, World& world, const FrameTi
         if (const AudioEnvironment* env = world.GetResource<AudioEnvironment>()) { m_device->SetEnvironmentReverb(env->reverb, env->amount); }
     }
     // Voices whose emitter entity was destroyed while playing must stop too (else loops and streams play forever).
-    std::unordered_map<std::uint32_t, bool> seen;
-    world.Each<AudioEmitter>([&](Entity, AudioEmitter& em) { if (em.voice.IsValid()) { seen[em.voice.value] = true; } });
+    // (reused sorted vectors, no per-frame allocation: the voices emitters hold now vs last frame's)
+    m_heldVoices.clear();
+    world.Each<AudioEmitter>([&](Entity, AudioEmitter& em) { if (em.voice.IsValid()) { m_heldVoices.push_back(em.voice.value); } });
+    std::sort(m_heldVoices.begin(), m_heldVoices.end());
     for (std::uint32_t v : m_emitterVoices) {
-        if (!seen.contains(v)) { m_device->Stop(VoiceHandle{v}), m_mixer->Forget(v); }
+        if (!std::binary_search(m_heldVoices.begin(), m_heldVoices.end(), v)) { m_device->Stop(VoiceHandle{v}), m_mixer->Forget(v); }
     }
     m_emitterVoices.clear();
     world.Each<AudioEmitter>([&](Entity e, AudioEmitter& em) {
@@ -301,8 +304,8 @@ void AudioModule::UpdateEmitters(EngineContext& ctx, World& world, const FrameTi
                 }
             }
         }
+        if (em.voice.IsValid()) { m_emitterVoices.push_back(em.voice.value); } // (next frame's check)
     });
-    world.Each<AudioEmitter>([&](Entity, AudioEmitter& em) { if (em.voice.IsValid()) { m_emitterVoices.push_back(em.voice.value); } });
     m_device->Update(time.deltaTime);
 }
 

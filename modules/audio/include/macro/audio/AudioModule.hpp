@@ -57,6 +57,7 @@ private:
     Streams m_streams;
     AudioEmbedFactory m_embedFactory;
     std::vector<std::uint32_t> m_emitterVoices; ///< emitter voices last frame (to stop those whose entity vanished)
+    std::vector<std::uint32_t> m_heldVoices;    ///< scratch: the voices emitters hold this frame (sorted)
     float m_deviceScan = 0;                      ///< seconds until the next microphone list refresh
     void RefreshMicrophones(EngineContext& ctx);
     static void SelectOutputChoice(IAudioDevice& device, std::string_view choice);
