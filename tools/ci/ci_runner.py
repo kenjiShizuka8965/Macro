@@ -502,6 +502,22 @@ def ops_job(home, repo, logs, machine):
     except (ValueError, KeyError, AttributeError):
         previous = {}
     lines, failures, runs, worst = [], [], {}, 0
+    # Energy per op (GLM audit 2026-12-22, section 3): each domain's idle power is measured once, then an op's energy is
+    # what its own domain drew above idle - the GPU board for GPU ops, the CPU package for software / CPU ops - over
+    # its iterations. (Before: whole process, CPU + GPU, idle included: impossible-looking watts.)
+    def domain_j(energy, gpu):
+        keys = [k for k in energy if (k.startswith("gpu") if gpu else (k.startswith("package") or k == "cpu"))]
+        return sum(energy[k] for k in keys) if keys else None
+    idle_w = {}
+    meter = counters.Measure("ops-idle", logs)
+    run(meter.wrap([sys.executable, "-c", "import time; time.sleep(3)"]), cwd=repo, timeout=60)
+    idle = meter.finish()
+    for gpu in (True, False):
+        j = domain_j(idle.get("energy_j", {}), gpu)
+        if j is not None and idle.get("wall_s"):
+            idle_w[gpu] = j / idle["wall_s"]
+    if idle_w:
+        lines.append("ops idle power: " + ", ".join(f"{'GPU' if g else 'CPU package'} {w:.1f} W" for g, w in idle_w.items()))
     for backend, ops in (("software", gfx_ops), ("gpu", gfx_ops), ("cpu", cpu_ops)):
         for op in ops:
             key = f"{op}-{backend}"
@@ -529,13 +545,20 @@ def ops_job(home, repo, logs, machine):
                 rec["steps"] = r["steps"] # multi-step ops: [name, ms] per step (where the time goes)
             energy = stats.get("energy_total_j")
             if energy and r["iterations"]:
-                rec["j_per_op"] = round(energy / r["iterations"], 6)
+                rec["j_per_op_process"] = round(energy / r["iterations"], 6) # (the old figure: whole process, idle included)
+            gpu_op = backend == "gpu"
+            own = domain_j(stats.get("energy_j", {}), gpu_op)
+            if own is not None and r["iterations"] and stats.get("wall_s") and gpu_op in idle_w:
+                above = max(0.0, own - idle_w[gpu_op] * stats["wall_s"])
+                rec["j_per_op"] = round(above / r["iterations"], 6)
+                rec["watts_above_idle"] = round(above / stats["wall_s"], 2)
+                rec["energy_domain"] = "gpu" if gpu_op else "cpu"
             rec["counters"] = stats # wall / CPU time, cycles, cache and branch misses, energy (whatever this machine allows)
             runs[key] = rec
             thr = f", {r['throughput']:.2f} {r['unit']}" if r["throughput"] else ""
             if r.get("peak_share"):
                 thr += f" ({r['peak_share'] * 100:.0f}% of peak)"
-            jpo = f", {rec['j_per_op'] * 1000:.3f} mJ/op" if "j_per_op" in rec else ""
+            jpo = f", {rec['j_per_op'] * 1000:.3f} mJ/op ({rec['energy_domain'].upper()} above idle, {rec['watts_above_idle']:.1f} W)" if "j_per_op" in rec else ""
             line = f"op {op} ({backend}): {r['median_ms']:.3f} ms{thr}{jpo}"
             prev = previous.get(key)
             if prev and prev.get("median_ms") and prev.get("device") == r["device"] and prev.get("what", r["what"]) == r["what"]:
