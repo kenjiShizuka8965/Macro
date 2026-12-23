@@ -319,7 +319,7 @@ streamed music, mip chains, frame-time p95-style graphs (check). Next candidates
 p95/p99 + worst-frame stats and a fixed benchmark scene (CI regression gate); CPU trace capture (thread waits);
 frame arenas for per-frame vectors (gfx m_frameVertices etc.); dirty flags for transforms (gltf UpdateWorld every
 frame); animation visibility culling / update-rate LOD; GPU skinning in gfx (vertex kernel) instead of CPU; dynamic
-resolution; depth prepass/front-to-back; clustered lights; shader/pipeline warmup; LTO + PGO builds; startup
+resolution; depth prepass/front-to-back; clustered lights (done 23 Dec: CPU grid; GPU culling of the grid later); shader/pipeline warmup; LTO + PGO builds; startup
 audit (gamepad DB 18 M instr, PNG decode 92 M -> lazy / cooked formats).
 LATENCY (user 14 Dec 11:39, important): input -> light and input -> sound must be short (CS2 gun sounds ~100 ms is
 the example of bad). Ignore the earlier latency impressions (Bluetooth AirPods). Plan: (a) budget + measure every

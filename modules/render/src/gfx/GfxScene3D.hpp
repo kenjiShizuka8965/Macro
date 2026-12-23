@@ -10,6 +10,8 @@
 #include <functional>
 #include <unordered_map>
 #include <vector>
+#include <span>
+#include <cstring>
 
 #include "macro/core/render/RenderTypes.hpp"
 #include "macro/gfx/Frame.hpp"
@@ -33,7 +35,7 @@ public:
     /// pipeline can draw it as one). `texture` maps material textures to frame images.
     gfx::Image Record(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture);
     /// Call after EndFrame: per-frame vertex arrays (skinned meshes) may be reused.
-    void EndFrame() { m_frameVertices.clear(), m_skinned.clear(), ++m_frameCount; }
+    void EndFrame() { m_frameVertices.clear(), m_frameWords.clear(), m_skinned.clear(), ++m_frameCount; }
     std::uint32_t Passes() const noexcept { return m_passes; }
     /// The last Record's linear depth image (View3D::depthTarget set), else invalid.
     gfx::Image Depth() const noexcept { return m_depth; }
@@ -71,6 +73,15 @@ private:
     std::unordered_map<std::uint64_t, std::uint32_t> m_simGeneration; ///< bumped by ResetSimulation: new storage names
     std::unordered_map<std::uint64_t, ParticleEmitter> m_particles; ///< DrawParticles emitters by id
     std::vector<std::vector<float>> m_frameVertices; ///< alive until EndFrame
+    /// Storage-buffer data made during Record (f.Storage reads it when the frame runs, after Record returns): alive
+    /// until EndFrame. (A deque-like list of vectors: their data never moves.)
+    std::vector<std::unique_ptr<std::vector<std::uint32_t>>> m_frameWords;
+    template <typename T>
+    std::span<const std::uint32_t> KeepWords(const std::vector<T>& v) {
+        auto& w = m_frameWords.emplace_back(std::make_unique<std::vector<std::uint32_t>>(v.size() * sizeof(T) / 4));
+        if (!v.empty()) { std::memcpy(w->data(), v.data(), v.size() * sizeof(T)); }
+        return std::span<const std::uint32_t>(*w);
+    }
     struct Skinned { const Mesh* mesh; const Mat4* joints; std::size_t slot; };
     std::vector<Skinned> m_skinned;                  ///< this frame's skinned meshes (shadow + lit pass share one)
     std::vector<Vec3> m_skinPos, m_skinNrm, m_skinTan; ///< scratch: skinned source vertices

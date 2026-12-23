@@ -344,11 +344,14 @@ struct ToneUse { bool aces = true; std::array<float, 4> inverseExposure{1, 1, 1,
 struct AoUse { int slot = -1; };
 /// Spot / point light shadows in the lit pass: the local shadow atlas's texture input, -1 = none.
 struct LocalShadowUse { int slot = -1; };
+/// Clustered lights in the lit pass: buffers base (lights), base + 1 (clusters); uniforms (grid x, y, slices per log
+/// depth, log near) and the view matrix's third row (view depth). base -1 = none.
+struct ClusterUse { int base = -1; std::array<float, 4> params{}, depthRow{}; };
 constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6;
 
 Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
                  int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {},
-                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}) {
+                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -357,6 +360,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     std::array<Expr, 5> rtU{};
     if (rt.base >= 0 && rt.uniforms) { for (int i = 0; i < 5; ++i) { rtU[std::size_t(i)] = k.Uniform((*rt.uniforms)[std::size_t(i)]); } }
     const Expr uInvExposure = k.Uniform(tone.inverseExposure); // (after the ray tracing's, before the decals')
+    const Expr uCluster = cluster.base >= 0 ? k.Uniform(cluster.params) : Expr(0.0f), uDepthRow = cluster.base >= 0 ? k.Uniform(cluster.depthRow) : Expr(0.0f);
     std::vector<Expr> decalU; // (the order LitUniformValues + fog + rt + 1 / exposure + decals)
     if (decals.uniforms) { for (std::size_t i = 0; i < decals.slot.size() * kDecalUniforms; ++i) { decalU.push_back(k.Uniform((*decals.uniforms)[i])); } }
     const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
@@ -561,6 +565,42 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         }
         const Expr diffuse = (1.0f - fresnel) * albedo / 3.14159265f;
         colour = colour + (diffuse + specular) * lc * nl * attenuation * 3.14159265f;
+    }
+    // Clustered lights (beyond the 8 unrolled ones): this pixel's cluster's list, GGX + Lambert, no shadows.
+    if (cluster.base >= 0) {
+        const Expr px = k.Pixel();
+        const Expr viewDepth = Max(-(Dot3(uDepthRow, world) + uDepthRow.w()), Expr(1e-3f));
+        // (uniform: grid cells per pixel)
+        const Expr cx = Min(Floor(px.x() * uCluster.x()), Expr(15.0f)), cy = Min(Floor(px.y() * uCluster.y()), Expr(8.0f));
+        const Expr cz = Clamp(Floor((Log(viewDepth) - uCluster.w()) * uCluster.z()), Expr(0.0f), Expr(23.0f));
+        const Expr cell = gfx::ToInt((cz * 9.0f + cy) * 16.0f + cx);
+        const Expr head = k.LoadWord(cluster.base + 1, gfx::IMul(cell, gfx::Bits(2u)));
+        const Expr first = head.x(), count = gfx::ToFloat(k.LoadWord(cluster.base + 1, gfx::IAdd(gfx::IMul(cell, gfx::Bits(2u)), gfx::Bits(1u))).x());
+        const Expr sum = k.LoopWhile(64, Expr(0.0f), [&](Expr i, Expr acc) {
+            const Expr live = Less(i, count);
+            const Expr index = k.LoadWord(cluster.base + 1, gfx::IAdd(first, gfx::ToInt(i))).x();
+            const Expr at = gfx::IMul(index, gfx::Bits(16u));
+            const Expr lp = k.Load(cluster.base, at), ld = k.Load(cluster.base, gfx::IAdd(at, gfx::Bits(4u)));
+            const Expr lc = k.Load(cluster.base, gfx::IAdd(at, gfx::Bits(8u))), cone = k.Load(cluster.base, gfx::IAdd(at, gfx::Bits(12u)));
+            const Expr d = Combine(lp.x(), lp.y(), lp.z(), 0.0f) - Combine(world.x(), world.y(), world.z(), 0.0f);
+            const Expr dist = Sqrt(Max(Dot3(d, d), Expr(1e-8f)));
+            const Expr l = d / dist;
+            const Expr r = dist / Max(lp.w(), Expr(1e-4f));
+            const Expr window = Saturate(1.0f - r * r * r * r);
+            Expr attenuation = window * window / (dist * dist + 1.0f);
+            const Expr t = Saturate((Dot3(-l, ld) - cone.y()) / Max(cone.x() - cone.y(), Expr(1e-4f)));
+            attenuation = attenuation * Select(ld.w() - 1.5f, t * t * (3.0f - 2.0f * t), Expr(1.0f)); // (spots: the cone)
+            const Expr nl = Max(Dot3(n, l), Expr(0.0f));
+            const Expr h = Normalize3(l + v);
+            const Expr nh = Max(Dot3(n, h), Expr(0.0f)), vh = Max(Dot3(v, h), Expr(0.0f));
+            const Expr denom = nh * nh * (a2 - 1.0f) + 1.0f;
+            const Expr fresnel = f0 + (f90 - f0) * Pow(1.0f - vh, Expr(5.0f));
+            const Expr specular = a2 / (3.14159265f * denom * denom) / ((nl * (1.0f - kk) + kk) * (nv * (1.0f - kk) + kk) * 4.0f) * fresnel;
+            const Expr diffuse = (1.0f - fresnel) * albedo / 3.14159265f; // (as the unrolled lights)
+            const Expr contribution = (diffuse + specular) * Combine(lc.x(), lc.y(), lc.z(), 0.0f) * nl * attenuation * 3.14159265f;
+            return std::pair{acc + contribution * live, Less(i + 1.0f, count) - 0.5f};
+        });
+        colour = colour + Combine(sum.x(), sum.y(), sum.z(), 0.0f);
     }
     // Ambient (hemisphere) with the analytic environment BRDF (Karis 2014).
     const Expr ambient = Mix(uGround, uSky, n.y() * 0.5f + 0.5f);
@@ -1064,8 +1104,19 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         }
     }
     bool sunAssigned = false;
-    for (const Light3D& l : view.lights) {
-        if (L.pos.size() == 8) { break; }
+    // Up to 8 lights shade through uniforms (unrolled per light). With more, those 8 are the directional and the
+    // shadow-casting ones (in order) and every other spot / point light goes to the clustered path below.
+    const bool clustered = view.lights.size() > 8 && perspective;
+    std::vector<int> uniformIndex(view.lights.size(), -1); // view light -> L index
+    std::vector<const Light3D*> clusterLights;
+    for (std::size_t li = 0; li < view.lights.size(); ++li) {
+        const Light3D& l = view.lights[li];
+        const bool keep = !clustered || l.type == Light3D::Type::Directional || l.shadows;
+        if (!keep || L.pos.size() == 8) {
+            if (clustered && l.type != Light3D::Type::Directional && clusterLights.size() < 1024) { clusterLights.push_back(&l); }
+            continue;
+        }
+        uniformIndex[li] = int(L.pos.size());
         const Vec3 d = l.direction.Normalized();
         L.pos.push_back({l.position.x, l.position.y, l.position.z, float(int(l.type))});
         L.dir.push_back({d.x, d.y, d.z, l.range});
@@ -1080,14 +1131,73 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         L.localTiles.assign(L.pos.size(), 0);
         for (std::size_t t = 0; t < view.localShadows.size(); ++t) {
             const View3D::LocalShadow& ls = view.localShadows[t];
-            if (ls.light >= L.pos.size()) { continue; }
-            ++L.localTiles[ls.light];
+            const int at = ls.light < uniformIndex.size() ? uniformIndex[ls.light] : -1;
+            if (at < 0) { continue; }
+            ++L.localTiles[std::size_t(at)];
             for (int r = 0; r < 4; ++r) { L.local.push_back({ls.viewProjection.m[0][r], ls.viewProjection.m[1][r], ls.viewProjection.m[2][r], ls.viewProjection.m[3][r]}); }
             L.local.push_back({ls.depthBias, ls.normalBias, float(t % 4) * 0.25f, float(t / 4) * 0.25f});
         }
         L.local.push_back({0.25f, 1.0f / float(4 * localTile), 0.0f, 0.0f});
     }
     std::vector<std::array<float, 4>> litUniforms = LitUniformValues(L);
+    // Clustered lights: a 16 x 9 x 24 grid over the view (slices logarithmic in depth); each cluster lists the lights
+    // whose spheres reach it (CPU: conservative screen boxes + depth ranges; at most 64 a cluster). Buffers: lights
+    // (16 floats each: position + range, direction + type, colour, cos inner / outer), clusters (offset, count per
+    // cluster, then the index lists).
+    constexpr int kCx = 16, kCy = 9, kCz = 24, kPerCluster = 64;
+    gfx::StorageBuffer clusterLightBuffer{}, clusterBuffer{};
+    std::array<float, 4> clusterParams{}, clusterRange{};
+    if (!clusterLights.empty()) {
+        const float nearZ = view.projection.m[3][2] / view.projection.m[2][2];
+        const float farZ = std::min(view.projection.m[3][2] / (view.projection.m[2][2] + 1.0f), 1000.0f);
+        const float logRange = std::log(farZ / nearZ);
+        std::vector<float> lights;
+        lights.reserve(clusterLights.size() * 16);
+        std::vector<std::vector<std::uint32_t>> cells(std::size_t(kCx * kCy * kCz));
+        const Mat4 vp = view.projection * view.view;
+        for (std::size_t i = 0; i < clusterLights.size(); ++i) {
+            const Light3D& l = *clusterLights[i];
+            const Vec3 d = l.direction.Normalized();
+            const auto c = linear(l.color, l.intensity);
+            lights.insert(lights.end(), {l.position.x, l.position.y, l.position.z, l.range, d.x, d.y, d.z, float(int(l.type)), c[0], c[1], c[2], 0.0f,
+                                         std::cos(l.innerCone), std::cos(l.outerCone), 0.0f, 0.0f});
+            const Vec3 centre = view.view.TransformPoint(l.position);
+            const float r = l.range, zLo = std::max(-centre.z - r, nearZ), zHi = std::min(-centre.z + r, farZ);
+            if (zHi < nearZ || zLo > farZ) { continue; }
+            int x0 = 0, x1 = kCx - 1, y0 = 0, y1 = kCy - 1;
+            if (-centre.z - r > nearZ) { // in front of the camera: its box's screen bounds
+                float nx0 = 1e9f, nx1 = -1e9f, ny0 = 1e9f, ny1 = -1e9f;
+                for (int k = 0; k < 8; ++k) {
+                    const Vec3 corner = l.position + Vec3{k & 1 ? r : -r, k & 2 ? r : -r, k & 4 ? r : -r};
+                    const Vec4 cc = vp * Vec4{corner.x, corner.y, corner.z, 1.0f};
+                    const float w = std::max(cc.w, 1e-4f);
+                    nx0 = std::min(nx0, cc.x / w), nx1 = std::max(nx1, cc.x / w), ny0 = std::min(ny0, cc.y / w), ny1 = std::max(ny1, cc.y / w);
+                }
+                if (nx1 < -1.0f || nx0 > 1.0f || ny1 < -1.0f || ny0 > 1.0f) { continue; }
+                x0 = std::clamp(int((nx0 * 0.5f + 0.5f) * kCx), 0, kCx - 1), x1 = std::clamp(int((nx1 * 0.5f + 0.5f) * kCx), 0, kCx - 1);
+                y0 = std::clamp(int((0.5f - ny1 * 0.5f) * kCy), 0, kCy - 1), y1 = std::clamp(int((0.5f - ny0 * 0.5f) * kCy), 0, kCy - 1); // (row 0 at the top)
+            }
+            const int z0 = std::clamp(int(std::log(zLo / nearZ) / logRange * kCz), 0, kCz - 1), z1 = std::clamp(int(std::log(zHi / nearZ) / logRange * kCz), 0, kCz - 1);
+            for (int z = z0; z <= z1; ++z) {
+                for (int y = y0; y <= y1; ++y) {
+                    for (int x = x0; x <= x1; ++x) {
+                        auto& cell = cells[std::size_t((z * kCy + y) * kCx + x)];
+                        if (cell.size() < kPerCluster) { cell.push_back(std::uint32_t(i)); }
+                    }
+                }
+            }
+        }
+        std::vector<std::uint32_t> words(cells.size() * 2);
+        for (std::size_t ci = 0; ci < cells.size(); ++ci) {
+            words[ci * 2] = std::uint32_t(words.size()), words[ci * 2 + 1] = std::uint32_t(cells[ci].size());
+            words.insert(words.end(), cells[ci].begin(), cells[ci].end());
+        }
+        // (the data must outlive Record: f.Storage reads it when the frame runs)
+        clusterLightBuffer = f.Storage("3D cluster lights " + std::to_string(view.target.value), std::uint32_t(lights.size()), KeepWords(lights), m_frame);
+        clusterBuffer = f.Storage("3D clusters " + std::to_string(view.target.value), std::uint32_t(words.size()), KeepWords(words), m_frame);
+        clusterParams = {float(kCx) / float(std::max(view.width, 1)), float(kCy) / float(std::max(view.height, 1)), float(kCz) / logRange, std::log(nearZ)};
+        clusterRange = depthRow;
+    }
     // Volumetric fog: the froxel grid for this view, read by every lit pass (sun = the shadow-casting directional light)
     // Ray tracing: the view's triangles in a BVH (rebuilt when the scene changes, at most every rebuildFrames frames)
     RtUse rtUse;
@@ -1197,6 +1307,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     ToneUse toneUse;
     toneUse.aces = aces, toneUse.inverseExposure = {1.0f / exposure, 0, 0, 0};
     litUniforms.push_back(toneUse.inverseExposure);
+    if (clusterBuffer.IsValid()) { litUniforms.push_back(clusterParams), litUniforms.push_back(clusterRange); } // (LitFragment: after 1 / exposure)
     // Decals: up to 16, up to 4 distinct textures (one more texture input each for the opaque passes).
     std::vector<std::array<float, 4>> decalUniforms;
     std::vector<int> decalTexture; // per decal: index into decalTextures, -1 none
@@ -1231,16 +1342,14 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         auto previousOf = [&](const std::vector<Mat4>& before, const std::vector<Mat4>& now) { return before.size() == now.size() ? before : now; };
         const std::uint32_t tv = view.target.value;
         auto upload = [&](const char* what, const std::vector<Mat4>& m) {
-            return m.empty() ? gfx::StorageBuffer{} : f.Storage(std::string(what) + std::to_string(tv), std::uint32_t(m.size() * 16),
-                                                                std::span(reinterpret_cast<const std::uint32_t*>(m.data()->Data()), m.size() * 16), m_frame);
+            return m.empty() ? gfx::StorageBuffer{} : f.Storage(std::string(what) + std::to_string(tv), std::uint32_t(m.size() * 16), KeepWords(m), m_frame);
         };
         const std::vector<Mat4> instancesBefore = previousOf(ms.instances, view.instances), jointsBefore = previousOf(ms.joints, view.joints);
         const std::vector<float> framesBefore = ms.instanceFrames.size() == view.instanceFrames.size() ? ms.instanceFrames : view.instanceFrames;
         const gfx::StorageBuffer prevInstances = upload("3D instances before ", instancesBefore), prevJoints = jointBuffer.IsValid() ? upload("3D joints before ", jointsBefore) : gfx::StorageBuffer{};
         gfx::StorageBuffer prevFrames{};
         if (!framesBefore.empty()) {
-            prevFrames = f.Storage("3D instance frames before " + std::to_string(tv), std::uint32_t(framesBefore.size()),
-                                   std::span(reinterpret_cast<const std::uint32_t*>(framesBefore.data()), framesBefore.size()), m_frame);
+            prevFrames = f.Storage("3D instance frames before " + std::to_string(tv), std::uint32_t(framesBefore.size()), KeepWords(framesBefore), m_frame);
         }
         std::vector<std::array<float, kRecordFloats>> motionRecords;
         motionRecords.reserve(view.draws.size() + chunks);
@@ -1423,6 +1532,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         if (view.fog.enabled) { passBuffers.push_back(froxels); }
         RtUse passRt = rtUse;
         if (rtUse.uniforms) { passRt.base = int(passBuffers.size()), passBuffers.push_back(rtBuffers.nodes), passBuffers.push_back(rtBuffers.triangles), passBuffers.push_back(rtInfo); }
+        ClusterUse passCluster;
+        if (clusterBuffer.IsValid()) {
+            passCluster.base = int(passBuffers.size()), passCluster.params = clusterParams, passCluster.depthRow = clusterRange;
+            passBuffers.push_back(clusterLightBuffer), passBuffers.push_back(clusterBuffer);
+        }
         p.buffers = passBuffers;
         // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
         // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
@@ -1431,7 +1545,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                                                                (f.HardwareRayQuery() ? "q" : "") : "");
         std::string decalKey = passDecals.slot.empty() ? std::string() : "D";
         for (int sl : passDecals.slot) { decalKey += char('a' + sl + 1); }
-        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "") + (passLocal.slot >= 0 ? "L" + std::to_string(passLocal.slot) : "");
+        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "") + (passLocal.slot >= 0 ? "L" + std::to_string(passLocal.slot) : "") + (passCluster.base >= 0 ? "K" + std::to_string(passCluster.base) : "");
         auto program = m_litPrograms.find(fullKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
@@ -1439,7 +1553,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
             k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(fullKey, std::move(g)).first;

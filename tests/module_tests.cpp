@@ -2551,6 +2551,51 @@ static void TestLocalShadows(gfx::Backend backend = gfx::Backend::Software) {
     }
 }
 
+/// Clustered lights: 8 point / spot lights over a plane shade through the unrolled per-light path; add a ninth far
+/// away (out of everyone's range) and all of them go through the cluster grid instead - the image must match. Then
+/// 200 lights render (beyond the old limit of 8) and light the plane more than 8 of them did.
+static void TestClusteredLights(gfx::Backend backend = gfx::Backend::Software) {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakePlane({40, 40}));
+    auto render = [&](int lights) {
+        View3D v;
+        v.width = 96, v.height = 64, v.target = TextureId{60};
+        v.cameraPosition = {0, 6, 8};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}), v.projection = Mat4::Perspective(0.9f, 96.0f / 64.0f, 0.1f, 100.0f);
+        v.antiAlias = View3D::AntiAlias::None;
+        v.ambientSky = v.ambientGround = Color{0.0f, 0.0f, 0.0f, 1};
+        std::uint32_t seed = 5;
+        auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / 16777216.0f; };
+        for (int i = 0; i < lights; ++i) {
+            Light3D l = Light3D::Point({rnd() * 16 - 8, 0.5f + rnd(), rnd() * 12 - 8}, Color{0.3f + rnd() * 0.7f, 0.3f + rnd() * 0.7f, 0.3f + rnd() * 0.7f, 1}, 2.0f, 3.0f);
+            if (i % 3 == 2) { l.type = Light3D::Type::Spot, l.direction = Vec3{0.2f, -1.0f, 0.1f}.Normalized(), l.innerCone = 0.4f, l.outerCone = 0.7f; }
+            if (lights == 9 && i == 8) { l.position = {500, 500, 500}; } // (out of every pixel's reach)
+            v.lights.push_back(l);
+        }
+        Draw3D plane;
+        plane.mesh = MeshId{1}, plane.world = Mat4::Identity();
+        v.draws = {plane};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        std::vector<float> lum(96 * 64);
+        if (const gfx::ImageData* c = r.Read(id)) {
+            for (std::size_t i = 0; i < lum.size() && i * 4 + 2 < c->rgba.size(); ++i) { lum[i] = c->rgba[i * 4] + c->rgba[i * 4 + 1] + c->rgba[i * 4 + 2]; }
+        }
+        return lum;
+    };
+    const std::vector<float> unrolled = render(8), clustered = render(9), many = render(200);
+    float worst = 0, sum8 = 0, sumMany = 0;
+    for (std::size_t i = 0; i < unrolled.size(); ++i) { worst = std::max(worst, std::fabs(unrolled[i] - clustered[i])), sum8 += unrolled[i], sumMany += many[i]; }
+    std::printf("clustered lights (%s): 8 unrolled vs 9 clustered worst difference %.4f (mean level %.3f); 200 lights light %.1fx as much\n",
+                backend == gfx::Backend::Software ? "software" : "vulkan", worst, sum8 / float(unrolled.size()), sumMany / std::max(sum8, 1e-6f));
+    CHECK(sum8 > 0.05f * float(unrolled.size()) && worst < 0.02f && sumMany > sum8 * 2.0f);
+}
+
 /// GPU skinning (joint matrices in a storage buffer, skinned in the vertex program) draws what CPU skinning drew: a
 /// box whose top half follows a rotated, lifted joint (vertices in between blend both), casting a shadow.
 static void TestGpuSkinning(gfx::Backend backend = gfx::Backend::Software) {
@@ -4821,6 +4866,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "localshadows") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "ao") { TestAmbientOcclusion(); TestAmbientOcclusion(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "taa") { TestTaa(); TestTaa(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -4903,6 +4949,8 @@ int main() {
     TestAmbientOcclusion(gfx::Backend::Vulkan);
     TestLocalShadows();
     TestLocalShadows(gfx::Backend::Vulkan);
+    TestClusteredLights();
+    TestClusteredLights(gfx::Backend::Vulkan);
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

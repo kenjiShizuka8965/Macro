@@ -1339,3 +1339,10 @@
     allocations per 4M events -> 23; 1.2 -> 0.7 ns/event: swap instead of move); Json nodes were 104 bytes each
     (a string + two vectors in every node) -> 56 (numbers / bools share a double, children boxed only for arrays /
     objects): 262k-object parse peak live 234 -> 168 MB. Noted: a single Run + Wait job costs ~1.5 us (thread wake).
+- 2026-12-23 22:50 Clustered lights: more than 8 lights (perspective views) -> directional + shadow-casting lights stay
+    unrolled, other spot/point lights (up to 1024) go to a 16x9x24 log-depth grid built on the CPU (64 per cell); the
+    lit fragment loops (LoopWhile) over its cell's list, GGX + Lambert, no shadows. 8 unrolled vs the same 8 clustered:
+    identical on software and Vulkan; 200 lights render. Fixed on the way: (1) f.Storage data must outlive the frame
+    (GfxScene3D::KeepWords) - the motion pass's previous instances / VAT frames were dangling locals (a real bug);
+    (2) the software raster's storage loads only ran the first row of a 2D lane block when the block reached the
+    image's right edge (Memory used W - x0 lanes) -> rows below read stale registers. Test TestClusteredLights.

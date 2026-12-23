@@ -11,7 +11,7 @@ Finish more engine work before Turbo Racers. Order:
    compacted list, accumulation); then the bake tracer starting with 1-ray AO.
 7. (user 23 Dec 19:02, "the order looks good") Renderer gaps, docs/research/rendering-features.md "Update 23 Dec":
    0 scene-referred HDR (linear RGBA16F, tone map as a post pass after fog / transparents / bloom - today ACES runs
-   per fragment), then motion vectors -> TAA -> GTAO -> CSM -> spot/point shadows -> clustered lights -> auto
+   per fragment), then motion vectors -> TAA -> GTAO -> CSM -> spot/point shadows -> clustered lights [done] -> auto
    exposure / LUT -> atmosphere -> GPU culling; SSR, DoF, motion blur after TAA. HDR display output (scRGB / HDR10)
    once the tone map is a pass.
 8. Immediate-mode UI library (Dear ImGui-like) on the 2D renderer: debug panels, tools, the editor's base.

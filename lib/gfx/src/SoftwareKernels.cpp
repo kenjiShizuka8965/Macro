@@ -308,7 +308,9 @@ struct Runner {
     /// other workers touch the same words, and plain accesses would be a data race in C++.
     mutable std::uint64_t laneOff = 0; ///< lanes whose LoopWhile has ended (their stores and atomics are skipped)
     void Memory(const KernelProgram::Instr& n, float* o, const float* a, const float* b, const float* d, int x0, float* regs) const {
-        const int lanes = std::min<int>(int(kLanes), W - x0);
+        // (a raster block is C columns x R rows of lanes (laneX/laneY): every lane is a pixel, lanes off the image skipped
+        // for effects; a compute row is x0.. x0 + kLanes)
+        const int lanes = laneX ? int(kLanes) : std::min<int>(int(kLanes), W - x0);
         // (workgroup memory: this segment's 64 lanes are the group; instructions run for all lanes in order, so a
         // barrier holds by construction)
         const StorageView sv = n.input == std::uint8_t(KernelContext::kShared) && sharedWords
@@ -316,7 +318,7 @@ struct Runner {
                                    : n.input < storage.size() ? storage[n.input] : StorageView{};
         const auto word = [&](std::uint32_t i) { return std::atomic_ref<std::uint32_t>(sv.words[i]); };
         for (int l = 0; l < lanes; ++l) {
-            if (n.op != Op::BufLoad && (laneOff >> l) & 1u) { continue; } // a lane whose LoopWhile ended: no effects
+            if (n.op != Op::BufLoad && (((laneOff >> l) & 1u) || (laneX && laneX[l] >= W))) { continue; } // ended LoopWhile lane / off the image: no effects
             const std::uint32_t idx = std::bit_cast<std::uint32_t>(a[l]);
             const auto inRange = [&](std::uint32_t k) { return idx < sv.count && sv.count - idx > k; };
             if (n.op == Op::BufLoad) {
