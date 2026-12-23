@@ -13,6 +13,7 @@
 #include <unistd.h>
 #endif
 #include "macro/net/PortMapping.hpp"
+#include "macro/net/AvatarSync.hpp"
 #include "macro/net/Rendezvous.hpp"
 #include "macro/net/LanDiscovery.hpp"
 #include "macro/net/ClockSync.hpp"
@@ -3889,6 +3890,107 @@ void TestRendezvous() {
 #endif
 }
 
+/// Avatar sync (AvatarSync.hpp): parameters within the 256-bit budget, snapshot round trip precision and size, the
+/// jitter buffer over a lossy jittery link (smooth, no jumps), OSC encode / decode and the OSC bus over UDP.
+void TestAvatarSync() {
+    using namespace macro::net;
+    AvatarParameters params;
+    std::string error;
+    CHECK(params.Add("Smile", AvatarParam::Type::Float) && params.Add("Gesture", AvatarParam::Type::Int) && params.Add("Seated", AvatarParam::Type::Bool) &&
+          params.Add("Volume", AvatarParam::Type::Float, false) && !params.Add("Smile", AvatarParam::Type::Bool, true, false, 0, &error));
+    for (int i = 0; params.SyncedBits() + 8 <= AvatarParameters::kSyncBudgetBits; ++i) { params.Add("Fill" + std::to_string(i), AvatarParam::Type::Int, true, false, float(i)); }
+    std::string over;
+    const bool overOk = params.Add("OneTooMany", AvatarParam::Type::Int, true, false, 0, &over);
+    std::printf("avatar params: %d synced bits; past the budget: %s\n", params.SyncedBits(), over.c_str());
+    CHECK(!overOk && params.SyncedBits() <= 256 && params.Add("LocalOnly", AvatarParam::Type::Float, false));
+    params.Set("Smile", 0.5f), params.Set("Gesture", 3), params.Set("Seated", 1);
+    // snapshot round trip
+    const Vec3 origin{100, 0, -50};
+    AvatarSnapshot s;
+    s.tick = 65530, s.trackingType = 6, s.rootPosition = {123.4567f, 1.25f, -310.987f}, s.velocity = {1.3f, 0, -0.4f};
+    s.rootRotation = Quat::AxisAngle({0, 1, 0}, 0.7f);
+    for (int k = 0; k < AvatarSnapshot::kTargets; ++k) { s.targets[std::size_t(k)] = {{0.1f * k - 0.2f, 1.6f - 0.3f * k, 0.05f * k}, Quat::AxisAngle(Vec3{0.3f, 1, 0.2f}.Normalized(), 0.4f * k), true}; }
+    s.hasParameters = true;
+    BitWriter w;
+    WriteSnapshot(w, s, &params, origin);
+    AvatarParameters remote = params;
+    remote.Set("Smile", 0), remote.Set("Gesture", 0), remote.Set("Seated", 0);
+    AvatarSnapshot back;
+    BitReader r(w.Bytes());
+    const bool ok = ReadSnapshot(r, back, &remote, origin);
+    float posErr = (back.rootPosition - s.rootPosition).Length(), tErr = 0, rotErr = 0;
+    for (int k = 0; k < AvatarSnapshot::kTargets; ++k) {
+        tErr = std::max(tErr, (back.targets[std::size_t(k)].position - s.targets[std::size_t(k)].position).Length());
+        const Quat d = back.targets[std::size_t(k)].rotation * s.targets[std::size_t(k)].rotation.Conjugate();
+        rotErr = std::max(rotErr, 2.0f * std::acos(std::min(1.0f, std::fabs(d.w))));
+    }
+    std::printf("avatar snapshot: %zu bytes (6 targets + %d parameter bits), root error %.2f mm, target error %.2f mm, rotation error %.3f deg, params %.3f / %.0f / %.0f\n",
+                w.Bytes().size(), params.SyncedBits(), posErr * 1000, tErr * 1000, rotErr * 57.2958f, remote.Get("Smile"), remote.Get("Gesture"), remote.Get("Seated"));
+    CHECK(ok && back.tick == 65530 && back.trackingType == 6 && posErr < 0.002f && tErr < 0.0015f && rotErr < 0.0062f); // (smallest three at 29 bits: <= 0.35 deg)
+    CHECK(std::fabs(remote.Get("Smile") - 0.5f) < 0.005f && remote.Get("Gesture") == 3 && remote.Get("Seated") == 1 && w.Bytes().size() < 110);
+    // jitter buffer: 10 Hz snapshots of an avatar walking 1.2 m/s, 0-80 ms jitter, 20% lost; shown at 90 fps
+    AvatarSnapshotBuffer buffer;
+    std::uint32_t rng = 12345;
+    auto rand01 = [&] { rng = rng * 1664525u + 1013904223u; return float(rng >> 8) / float(1u << 24); };
+    struct InFlight { double at; AvatarSnapshot s; };
+    std::vector<InFlight> flight;
+    float worstStep = 0, worstErr = 0;
+    double lastX = -1e9;
+    int shown = 0, backwards = 0;
+    for (int frame = 0; frame < 900; ++frame) { // 10 s
+        const double now = frame / 90.0;
+        if (frame % 9 == 0) {
+            AvatarSnapshot a;
+            a.tick = std::uint16_t(65000 + frame * 60 / 90); // (wraps during the run)
+            a.rootPosition = {1.2f * float(now), 0, 0}, a.velocity = {1.2f, 0, 0};
+            if (rand01() > 0.2f) { flight.push_back({now + 0.03 + 0.08 * rand01(), a}); }
+        }
+        for (std::size_t i = 0; i < flight.size();) {
+            if (flight[i].at <= now) { buffer.Push(flight[i].s, now), flight.erase(flight.begin() + std::ptrdiff_t(i)); } else { ++i; }
+        }
+        AvatarSnapshot o;
+        if (now > 1.0 && buffer.Sample(now, o)) {
+            if (lastX > -1e8) { worstStep = std::max(worstStep, float(o.rootPosition.x - lastX)); backwards += o.rootPosition.x < lastX - 1e-4; }
+            lastX = o.rootPosition.x, ++shown;
+            worstErr = std::max(worstErr, std::fabs(o.rootPosition.x - 1.2f * float(now - 0.03 - 0.3)));
+        }
+    }
+    std::printf("avatar buffer: %d frames shown, largest step %.1f mm (steady 13.3), backwards %d, off the true path (300 ms + 30 ms behind) by at most %.0f mm\n",
+                shown, worstStep * 1000, backwards, worstErr * 1000);
+    CHECK(shown > 700 && worstStep < 0.0175f && backwards == 0 && worstErr < 0.12f);
+    CHECK(AvatarSendInterval(3) == 0.1f && AvatarSendInterval(15) == 0.2f && AvatarSendInterval(60) == 1.0f);
+    // OSC
+    OscMessage m{"/avatar/parameters/Smile", {0.25f, std::int32_t(-7), std::string("hi"), true}};
+    const auto packet = EncodeOsc(m);
+    std::vector<OscMessage> decoded;
+    std::vector<std::byte> bundle;
+    for (char c : std::string("#bundle")) { bundle.push_back(std::byte(c)); }
+    bundle.push_back(std::byte{0});
+    bundle.insert(bundle.end(), 8, std::byte{0});
+    for (int k = 0; k < 2; ++k) { const std::uint32_t n = std::uint32_t(packet.size()); for (int b = 3; b >= 0; --b) { bundle.push_back(std::byte((n >> (b * 8)) & 0xff)); } bundle.insert(bundle.end(), packet.begin(), packet.end()); }
+    const bool okBundle = DecodeOsc(bundle, decoded);
+    std::vector<OscMessage> junk;
+    const bool junkRejected = !DecodeOsc(std::span(bundle).subspan(0, bundle.size() - 3), junk);
+    CHECK(okBundle && decoded.size() == 2 && decoded[1].address == m.address && std::get<float>(decoded[1].args[0]) == 0.25f &&
+          std::get<std::int32_t>(decoded[1].args[1]) == -7 && std::get<std::string>(decoded[1].args[2]) == "hi" && std::get<bool>(decoded[1].args[3]) && junkRejected);
+#if !defined(__wasi__)
+    OscBus a, b;
+    const bool opened = b.Open(0, "127.0.0.1:9") && a.Open(0, "127.0.0.1:" + std::to_string(b.LocalPort()));
+    AvatarParameters there;
+    there.Add("Smile", AvatarParam::Type::Float), there.Add("Gesture", AvatarParam::Type::Int), there.Add("Seated", AvatarParam::Type::Bool);
+    a.Publish(params);
+    int messages = 0;
+    b.onMessage = [&](const OscMessage&) { ++messages; };
+    for (int i = 0; i < 100 && messages < int(params.All().size()); ++i) { b.Poll(&there); std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+    a.Publish(params); // (nothing changed: nothing sent)
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const int before = messages;
+    b.Poll(&there);
+    std::printf("osc bus: %d messages over UDP, Smile %.2f Gesture %.0f Seated %.0f, unchanged republish sent %d\n", messages, there.Get("Smile"), there.Get("Gesture"), there.Get("Seated"), messages - before);
+    CHECK(opened && there.Get("Smile") == 0.5f && there.Get("Gesture") == 3 && there.Get("Seated") == 1 && messages == before);
+#endif
+}
+
 /// Port mapping against fake routers on localhost: a PCP gateway, a NAT-PMP-only one (PCP must fall back), and a
 /// UPnP IGD (device description + SOAP over HTTP). Each maps, reports the external address, and removes the mapping
 /// on Stop.
@@ -4466,6 +4568,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "depth") { TestDepthExport(); TestDepthExport(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -4490,6 +4593,7 @@ int main() {
     TestRendezvousLimits();
     TestMtuProbing();
     TestPortMapping();
+    TestAvatarSync();
     TestLanDiscovery();
     TestClockSync();
     TestVoice();

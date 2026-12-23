@@ -19,6 +19,7 @@
 #include "macro/ui/Markup.hpp"
 #include "macro/ui/Ui.hpp"
 #include "macro/net/PeerTransport.hpp"
+#include "macro/net/AvatarSync.hpp"
 #include "macro/net/INetTransport.hpp"
 #include "macro/net/Rollback.hpp"
 #include "macro/net/Session.hpp"
@@ -151,6 +152,28 @@ int main(int argc, char** argv) {
         else if (which < 5) { if (round % 8 == 0) { (void)DecodeKtx2(b, &err); } } // (transcoding is slower)
         else { Mp4Track track; (void)DemuxMp4(b, track, err); }
         ++binary;
+    }
+    { // avatar sync: OSC packets (messages + nested bundles) and snapshots with a parameter block
+        net::OscMessage m{"/avatar/parameters/Smile", {0.5f, std::int32_t(3), std::string("x"), true}};
+        const std::vector<std::byte> osc = net::EncodeOsc(m);
+        Bytes oscSeed(osc.size());
+        std::memcpy(oscSeed.data(), osc.data(), osc.size());
+        net::AvatarParameters params;
+        params.Add("a", net::AvatarParam::Type::Float), params.Add("b", net::AvatarParam::Type::Int), params.Add("c", net::AvatarParam::Type::Bool);
+        net::AvatarSnapshot snap;
+        for (auto& t : snap.targets) { t.tracked = true; }
+        snap.hasParameters = true;
+        net::BitWriter w;
+        net::WriteSnapshot(w, snap, &params, {});
+        Bytes snapSeed(w.Bytes().size());
+        std::memcpy(snapSeed.data(), w.Bytes().data(), snapSeed.size());
+        for (int round = 0; round < binaryRounds; ++round) {
+            const Bytes b = mutate(round & 1 ? oscSeed : snapSeed);
+            const std::span<const std::byte> bytes(reinterpret_cast<const std::byte*>(b.data()), b.size());
+            if (round & 1) { std::vector<net::OscMessage> out; (void)net::DecodeOsc(bytes, out); }
+            else { net::BitReader r(bytes); net::AvatarSnapshot s; (void)net::ReadSnapshot(r, s, &params, {}); }
+            ++binary;
+        }
     }
     // network: a raw client sends mutated messages to a rollback host and a client-server host
     struct NoGame final : net::IRollbackGame {

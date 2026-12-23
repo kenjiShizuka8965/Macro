@@ -1139,3 +1139,10 @@
   interrupt; half-life = duration / 3): a 0.6 rad pop becomes <= 0.069 rad/frame. FootstepPlanner caches footholds by
   probe spot (2.7 rays per frame walking vs 133 fresh). FootPlacement: footLock (planted = within 2 cm of the lowest
   recent lift; slide 0.11 m -> 0.8 mm) and swinging feet steered onto planned footholds (planSteer).
+- 04:20 report E items 3-4 (wire + parameters): modules/net AvatarSync.{hpp,cpp} + udp/Osc.cpp: AvatarParameters
+  (bool / int / float, synced within 256 bits, saved flag, version), AvatarSnapshot (root 2 mm, smallest-three, velocity,
+  6 targets ~1 mm / <=0.35 deg, parameter block; 98 bytes with a 249-bit block), AvatarSnapshotBuffer (jitter buffer,
+  offset eased at <=10%: over 0-80 ms jitter + 20% loss the largest frame step is 14.7 mm vs 13.3 steady, never
+  backwards), AvatarSendInterval tiers, OSC encode / decode with bundles, OscBus over UDP (/avatar/parameters/<Name>,
+  publish on change). TestAvatarSync (MACRO_MODULE_TEST=avatar); OSC + snapshots in the fuzzer (no crash).
+  anim/Inertialize.cpp split out (the fuzzer builds AnimGraph alone).
