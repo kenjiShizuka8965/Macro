@@ -1,7 +1,7 @@
 {
- "commit": "26b73bfb94a63a65d551b14bd1356e5dcc9724adf58fcd04cc016f590a7d1b4b",
- "commitNumber": 419,
- "finished": "2026-12-23T19:47:39+00:00",
+ "commit": "19f7de34f13b05d301f492f1d8320b0513db484a42ddada4a4330ffa3692bb81",
+ "commitNumber": 420,
+ "finished": "2026-12-23T19:51:53+00:00",
  "full": false,
  "host": {
   "cpu": "Apple M5",
@@ -57,35 +57,28 @@
    "skipped": "nothing it depends on changed since 53b086c2eb7b"
   },
   "p2p": {
-   "exit": 1,
-   "failures": [
-    "p2p relay relay-only m5-air -> m5-air: through the server, 100% loss"
-   ],
+   "exit": 0,
+   "failures": [],
    "group": "correctness",
    "metrics": [
     "p2p: m5-air listens as mcr:0d9c1d034408898f318950863c4f48fb (5 IPv6, 1 IPv4 candidates)",
     "p2p: router port mapping none (no PCP / NAT-PMP / UPnP answer)",
-    "p2p m5-air -> macmini IPv6: connected, handshake 18.0 ms, rtt p50 6.64 / p95 53.86 ms, ping loss 0.0%, 8 MB ok at 68.1 Mbit/s, mtu 1452",
-    "p2p m5-air -> macmini IPv6: connected, handshake 17.3 ms, rtt p50 5.13 / p95 53.86 ms, ping loss 0.0%, 8 MB ok at 90.3 Mbit/s, mtu 1452",
-    "p2p m5-air -> macmini IPv4: connected, handshake 14.7 ms, rtt p50 5.94 / p95 55.65 ms, ping loss 0.0%, 8 MB ok at 51.3 Mbit/s, mtu 1452",
-    "p2p m5-air -> xtx-linux IPv6: connected, handshake 67.7 ms, rtt p50 6.08 / p95 53.35 ms, ping loss 0.0%, 8 MB ok at 56.1 Mbit/s, mtu 1452",
-    "p2p m5-air -> xtx-linux IPv6: connected, handshake 64.4 ms, rtt p50 4.36 / p95 53.35 ms, ping loss 0.0%, 8 MB ok at 101.7 Mbit/s, mtu 1452",
-    "p2p m5-air -> xtx-linux IPv4: connected, handshake 9.5 ms, rtt p50 3.65 / p95 48.96 ms, ping loss 0.0%, 8 MB ok at 88.1 Mbit/s, mtu 1452",
+    "p2p m5-air -> macmini IPv6: connected, handshake 17.3 ms, rtt p50 6.23 / p95 9.43 ms, ping loss 0.0%, 8 MB ok at 72.8 Mbit/s, mtu 1452",
+    "p2p m5-air -> macmini IPv6: connected, handshake 14.9 ms, rtt p50 4.22 / p95 9.54 ms, ping loss 0.0%, 8 MB ok at 110.5 Mbit/s, mtu 1452",
+    "p2p m5-air -> macmini IPv4: connected, handshake 14.7 ms, rtt p50 4.11 / p95 7.32 ms, ping loss 0.0%, 8 MB ok at 175.3 Mbit/s, mtu 1452",
+    "p2p m5-air -> xtx-linux IPv6: connected, handshake 8.5 ms, rtt p50 5.65 / p95 8.07 ms, ping loss 0.0%, 8 MB ok at 77.8 Mbit/s, mtu 1452",
+    "p2p m5-air -> xtx-linux IPv6: connected, handshake 11.8 ms, rtt p50 3.61 / p95 8.06 ms, ping loss 0.0%, 8 MB ok at 141.3 Mbit/s, mtu 1452",
+    "p2p m5-air -> xtx-linux IPv4: connected, handshake 8.9 ms, rtt p50 3.45 / p95 5.89 ms, ping loss 0.0%, 8 MB ok at 191.6 Mbit/s, mtu 1452",
     "p2p relay: joined room ci with 3 resident members",
-    "p2p relay m5-air -> m5-air: direct, rtt p50 1.7 / p95 3.1 ms, loss 0.0%",
-    "p2p relay m5-air -> xtx-linux: direct, rtt p50 6.3 / p95 52.9 ms, loss 0.0%",
-    "p2p relay m5-air -> macmini: direct, rtt p50 6.9 / p95 54.4 ms, loss 0.0%",
+    "p2p relay m5-air -> m5-air: direct, rtt p50 1.7 / p95 3.0 ms, loss 0.0%",
+    "p2p relay m5-air -> xtx-linux: direct, rtt p50 6.6 / p95 8.2 ms, loss 0.0%",
+    "p2p relay m5-air -> macmini: direct, rtt p50 6.0 / p95 8.3 ms, loss 0.0%",
     "p2p relay relay-only: joined room ci with 3 resident members",
-    "p2p relay relay-only m5-air -> m5-air: through the server, rtt p50 -1.0 / p95 -1.0 ms, loss 100.0%",
-    "p2p relay relay-only m5-air -> xtx-linux: through the server, rtt p50 5.4 / p95 59.0 ms, loss 0.0%",
-    "p2p relay relay-only m5-air -> macmini: through the server, rtt p50 6.8 / p95 64.9 ms, loss 0.4%",
-    "p2p relay-only probe log: net_probe: joined ci as node 6 (the server sees us at <addr>), 4 other members",
-    "p2p relay-only probe log: net_probe: member 1 (m5-air): through the server, rtt p50 -1.0 / p95 -1.0 ms, loss 100.0% (269 pings)",
-    "p2p relay-only probe log: net_probe: member 2 (xtx-linux): through the server, rtt p50 5.4 / p95 59.0 ms, loss 0.0% (269 pings)",
-    "p2p relay-only probe log: net_probe: member 3 (macmini): through the server, rtt p50 6.8 / p95 64.9 ms, loss 0.4% (269 pings)",
-    "p2p relay-only probe log: net_probe: member 5 (xtx-linux-probe-relay-only): through the server, rtt p50 5.4 / p95 63.5 ms, loss 2.6% (266 pings)"
+    "p2p relay relay-only m5-air -> m5-air: through the server, rtt p50 9.1 / p95 11.4 ms, loss 3.6%",
+    "p2p relay relay-only m5-air -> xtx-linux: through the server, rtt p50 5.2 / p95 6.6 ms, loss 0.0%",
+    "p2p relay relay-only m5-air -> macmini: through the server, rtt p50 6.4 / p95 9.1 ms, loss 0.0%"
    ],
-   "seconds": 121.2,
+   "seconds": 120.7,
    "tail": [],
    "thread": true,
    "timed_out": false
@@ -112,7 +105,7 @@
   }
  },
  "machine": "m5-air",
- "ok": false,
+ "ok": true,
  "schema": 1,
  "sizes": {
   "bin/audio_lab": 4873816,
@@ -151,6 +144,6 @@
   "lib/libmacro_ui.a": 1208616,
   "lib/libmacro_vr.a": 108944
  },
- "started": "2026-12-23T19:45:37+00:00",
- "subject": "gfx web tests: free debugging port, 60 s browser start, browser stderr on failure (xtx web job failures)"
+ "started": "2026-12-23T19:49:51+00:00",
+ "subject": "GLM report F (gfx perf per watt) saved + TODO; CI: amdgpu power1_input first, print GPU telemetry sources; future UI / text items"
 }

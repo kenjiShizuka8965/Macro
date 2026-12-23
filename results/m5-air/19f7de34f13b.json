@@ -1,0 +1,149 @@
+{
+ "commit": "19f7de34f13b05d301f492f1d8320b0513db484a42ddada4a4330ffa3692bb81",
+ "commitNumber": 420,
+ "finished": "2026-12-23T19:51:53+00:00",
+ "full": false,
+ "host": {
+  "cpu": "Apple M5",
+  "cpu_flags": [
+   "arm.FEAT_BF16",
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "arm.FEAT_I8MM",
+   "arm.FEAT_SME",
+   "arm.FEAT_SME2",
+   "arm.FEAT_SME2p1",
+   "arm.FEAT_SME_B16B16",
+   "arm.FEAT_SME_F16F16",
+   "arm.FEAT_SME_F64F64",
+   "arm.FEAT_SME_I16I64",
+   "neon"
+  ],
+  "cpus": 10,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M5"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.2.1-arm64-arm-64bit",
+  "python": "3.11.8",
+  "ram_gb": 16.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "build": {
+   "exit": 0,
+   "failures": [],
+   "group": "build",
+   "metrics": [],
+   "seconds": 0.7,
+   "tail": [],
+   "timed_out": false
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "1a452b4c883cbe4c83fbafe56814712f92451a174c62a8418f6987de718176e5",
+   "skipped": "nothing it depends on changed since 1a452b4c883c"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "p2p": {
+   "exit": 0,
+   "failures": [],
+   "group": "correctness",
+   "metrics": [
+    "p2p: m5-air listens as mcr:0d9c1d034408898f318950863c4f48fb (5 IPv6, 1 IPv4 candidates)",
+    "p2p: router port mapping none (no PCP / NAT-PMP / UPnP answer)",
+    "p2p m5-air -> macmini IPv6: connected, handshake 17.3 ms, rtt p50 6.23 / p95 9.43 ms, ping loss 0.0%, 8 MB ok at 72.8 Mbit/s, mtu 1452",
+    "p2p m5-air -> macmini IPv6: connected, handshake 14.9 ms, rtt p50 4.22 / p95 9.54 ms, ping loss 0.0%, 8 MB ok at 110.5 Mbit/s, mtu 1452",
+    "p2p m5-air -> macmini IPv4: connected, handshake 14.7 ms, rtt p50 4.11 / p95 7.32 ms, ping loss 0.0%, 8 MB ok at 175.3 Mbit/s, mtu 1452",
+    "p2p m5-air -> xtx-linux IPv6: connected, handshake 8.5 ms, rtt p50 5.65 / p95 8.07 ms, ping loss 0.0%, 8 MB ok at 77.8 Mbit/s, mtu 1452",
+    "p2p m5-air -> xtx-linux IPv6: connected, handshake 11.8 ms, rtt p50 3.61 / p95 8.06 ms, ping loss 0.0%, 8 MB ok at 141.3 Mbit/s, mtu 1452",
+    "p2p m5-air -> xtx-linux IPv4: connected, handshake 8.9 ms, rtt p50 3.45 / p95 5.89 ms, ping loss 0.0%, 8 MB ok at 191.6 Mbit/s, mtu 1452",
+    "p2p relay: joined room ci with 3 resident members",
+    "p2p relay m5-air -> m5-air: direct, rtt p50 1.7 / p95 3.0 ms, loss 0.0%",
+    "p2p relay m5-air -> xtx-linux: direct, rtt p50 6.6 / p95 8.2 ms, loss 0.0%",
+    "p2p relay m5-air -> macmini: direct, rtt p50 6.0 / p95 8.3 ms, loss 0.0%",
+    "p2p relay relay-only: joined room ci with 3 resident members",
+    "p2p relay relay-only m5-air -> m5-air: through the server, rtt p50 9.1 / p95 11.4 ms, loss 3.6%",
+    "p2p relay relay-only m5-air -> xtx-linux: through the server, rtt p50 5.2 / p95 6.6 ms, loss 0.0%",
+    "p2p relay relay-only m5-air -> macmini: through the server, rtt p50 6.4 / p95 9.1 ms, loss 0.0%"
+   ],
+   "seconds": 120.7,
+   "tail": [],
+   "thread": true,
+   "timed_out": false
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "usage": {
+   "group": "usage",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "53b086c2eb7b4f79e8507115095b75e559d8f2d90f8a996b948d312ed3366a94",
+   "skipped": "nothing it depends on changed since 53b086c2eb7b"
+  }
+ },
+ "machine": "m5-air",
+ "ok": true,
+ "schema": 1,
+ "sizes": {
+  "bin/audio_lab": 4873816,
+  "bin/gfx_crt_demo": 1350000,
+  "bin/gfx_raster_bench": 1118448,
+  "bin/gltf_info": 832552,
+  "bin/input_lab": 5789448,
+  "bin/lab3d": 7780904,
+  "bin/libstars.dylib": 477616,
+  "bin/macro_host": 6221864,
+  "bin/macro_relay": 862264,
+  "bin/media_info": 2260280,
+  "bin/model_viewer": 7312080,
+  "bin/net_probe": 895976,
+  "bin/net_sim": 884936,
+  "bin/net_test": 1099720,
+  "bin/op_bench": 1530872,
+  "bin/stress": 7201400,
+  "bin/ui_demo": 7261336,
+  "bin/voice_chat": 6900408,
+  "bin/vr_lab": 7278184,
+  "lib/libmacro_audio.a": 282536,
+  "lib/libmacro_core.a": 2886936,
+  "lib/libmacro_gfx.a": 2543456,
+  "lib/libmacro_input.a": 152432,
+  "lib/libmacro_media.a": 254416,
+  "lib/libmacro_models.a": 121936,
+  "lib/libmacro_net.a": 957032,
+  "lib/libmacro_physics.a": 96952,
+  "lib/libmacro_physics3d.a": 94288,
+  "lib/libmacro_platform.a": 177720,
+  "lib/libmacro_render.a": 768808,
+  "lib/libmacro_runtime.a": 370392,
+  "lib/libmacro_sim.dylib": 1454864,
+  "lib/libmacro_spatial_audio.a": 34760,
+  "lib/libmacro_ui.a": 1208616,
+  "lib/libmacro_vr.a": 108944
+ },
+ "started": "2026-12-23T19:49:51+00:00",
+ "subject": "GLM report F (gfx perf per watt) saved + TODO; CI: amdgpu power1_input first, print GPU telemetry sources; future UI / text items"
+}
