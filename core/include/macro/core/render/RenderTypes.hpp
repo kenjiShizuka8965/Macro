@@ -76,11 +76,14 @@ struct Instance2D {
 static_assert(sizeof(Instance2D) == 64, "Instance2D is a GPU layout");
 
 /// One GPU draw: plain data, so a frame's commands can be recorded on one thread and executed on another.
+/// Split screen: world viewports beyond the main camera (IRenderer2D::SetViewports).
+inline constexpr int kMaxViewports2D = 4;
+
 struct DrawCommand {
     enum class Kind : std::uint8_t { Instances, Mesh };
     Kind kind = Kind::Instances;
     BlendMode blend = BlendMode::Alpha;
-    std::uint8_t view = 0;          ///< index into RenderFrame::views (0 world, 1 canvas)
+    std::uint8_t view = 0;          ///< index into RenderFrame::views (0 world, 1 canvas, 2 + i world viewport i)
     ShaderId shader{};              ///< 0 = built-in shape shader / mesh shader
     TextureId texture0{}, texture1{};
     std::uint32_t first = 0;        ///< first instance, or first index (Mesh)
@@ -95,8 +98,8 @@ struct RenderFrame {
     Vec2 framebufferSize{1, 1};
     double inputSeconds = 0.0; ///< FrameTime::inputSeconds of the frame that recorded this (latency measurement)
     float clear[4] = {0.12f, 0.12f, 0.12f, 1.0f};
-    Mat3 views[2]{};                ///< world and canvas view-projection matrices
-    Vec2 aspect[2]{{1, 1}, {1, 1}}; ///< x scale that makes canvas shapes round (per view)
+    Mat3 views[2 + kMaxViewports2D]{};  ///< world, canvas, then the split-screen viewports' view-projection matrices
+    Vec2 aspect[2 + kMaxViewports2D]{{1, 1}, {1, 1}, {1, 1}, {1, 1}, {1, 1}, {1, 1}}; ///< x scale that makes canvas shapes round (per view)
     float time = 0.0f;
     std::vector<Instance2D> instances;
     std::vector<Vertex2D> meshVertices;

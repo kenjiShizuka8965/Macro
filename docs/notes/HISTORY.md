@@ -1460,44 +1460,49 @@
 - TestKernelLibrary checks sum + scan on devices with subgroupSize > 0 (llvmpipe: 8 lanes, 0 wrong).
 - op_bench A/B shared.reduce.sg (subgroup first, one shared word per subgroup); llvmpipe skips the big frame, so CI measures.
 
-## 2026-12-24 03:40 — F9 storage copies
+## 2026-12-24 ~03:30 — F9 storage copies
 - FrameBuilder::CopyStorage(src, dst, words, driverCopy): driver copy on Vulkan / Metal, memcpy on software (28 GB/s vs 9 for the kernel copy), kernel elsewhere. FrameNode::copyWords (cache epoch bumped).
 - TestStorage checks both paths with a 3-word tail; op_bench mem.copy8 / mem.copy.driver for CI.
 
-## 2026-12-24 03:58 — F5 flat varyings
+## 2026-12-24 ~03:38 — F5 flat varyings
 - KernelGraph::flatFrom (hashed): varyings from that index are Flat (SPIR-V decoration 14, MSL [[flat]], WGSL @interpolate(flat)); the lit vertex program marks its record-material varyings 6.. flat. prepass / culling / post pass on software + Vulkan, no validation messages. Cache epoch bumped.
 - MSL switch: explicit Fma / TensorMatMul cases (macOS -Wswitch warning).
 
-## 2026-12-24 04:10 — subgroup prefix scan + CI fixes
+## 2026-12-24 ~03:45 — subgroup prefix scan + CI fixes
 - CI (3692991, xtx): shared.reduce.sg 667 GB/s vs 576 for the shared-memory tree. GroupScan64 now scans per subgroup + one shared pass (TestKernelLibrary exact on llvmpipe, 8 lanes).
 - m5-air (2b7f1e0): fp16 matmul through packed tensor ops 4178 GFLOPS (was 2338) although the run was throttled.
 - Web tests: Snap Chromium profile dir moved to ~/snap/chromium/common (xtx failed on ~/.cache).
 
-## 2026-12-24 04:30 — F2 register double buffering (A/B)
+## 2026-12-24 ~03:50 — F2 register double buffering (A/B)
 - MatMulMatrix64(prefetch): the next K chunk's global loads are issued before this chunk's MatMulTiles and carried in the loop (MatMulVariant::Matrix64Prefetch, op_bench lib.matmul.mu64p). Exact in TestKernelLibrary (software + llvmpipe). Bug on the way: the loop index is already a float (ToFloat on it gave garbage).
 
-## 2026-12-24 04:55 — HDR display output (plan item 3)
+## 2026-12-24 ~03:58 — HDR display output (plan item 3)
 - gfx: DisplayEncoding {Sdr, ExtendedLinear, Hdr10}, Renderer::RequestHdr / Display, FrameBuilder::EncodeForDisplay; TestDisplayEncoding (software + llvmpipe, PQ within 0.04%).
 - Vulkan: scRGB first, then HDR10 swapchains (with VK_EXT_hdr_metadata); Metal: EDR CAMetalLayer. Logs the SDR fallback (xvfb: no HDR formats).
 - Render: 3D tone map peaks at the display headroom; render device encodes before Present; MACRO_HDR=1 to try.
 - F4 / F10 deferred (TODO).
-- 05:20 batch final check (F6 / F9 / F5 / F2 / subgroup scan / HDR): gfx + module suites, web build + WebGPU tests, render_validate (gallery gl vs gfx), Windows build - all pass.
+- ~04:04 batch final check (F6 / F9 / F5 / F2 / subgroup scan / HDR): gfx + module suites, web build + WebGPU tests, render_validate (gallery gl vs gfx), Windows build - all pass.
 
-## 2026-12-24 05:50 — plan item 4 (Item 6): RT crowds, selective reflections, AO bake
+## 2026-12-24 ~04:12 — plan item 4 (Item 6): RT crowds, selective reflections, AO bake
 - VAT instances in the BVH at their current frame (TestRayTracedScene: VAT box casts the same shadow as the plain box).
 - reflectionRate: probability = rate x benefit, interleaved gradient noise moved per frame, 1/p weighting; 16-frame mean within 12% of every-pixel.
 - gfx::BakeAo + BakeVertexAo: TestBakeAo (open 1.000 / enclosed 0.000 / wall foot 0.492 on software + llvmpipe), TestBakeVertexAo.
 - MANUAL_TESTS.md started (user asleep; xtx-linux off until ~10:00).
 
-## 2026-12-24 06:40 — plan item 5 (video) parts doable here
+## 2026-12-24 ~04:22 — plan item 5 (video) parts doable here
 - VUI colour from FFmpeg (TestVideoVuiColour: SD-tagged 720p -> BT.601, 709-tagged 16x16 -> BT.709).
 - GL NV12 conversion on the GPU: same bars as gfx (max diff 30 at chroma edges, bars exact). Fixed on the way: the shader sources must not repeat the #version header.
 - Vulkan hwaccel / VideoToolbox / WebCodecs left (need xtx / a Mac / a browser).
 
-## 2026-12-24 07:20 — plan item 6 (procedural characters)
+## 2026-12-24 ~04:32 — plan item 6 (procedural characters)
 - IPoseLayer + ProceduralRig::layers (BeforeFeet / AfterFeet): LeanOnWall and BumpReaction are layers now; HoldHands sets both rigs' Reach goals.
 - Hug (arms round the partner's back, one high one low, lean in, head aside) and SelectGrip (reach, line of sight, palm-first, own side, hysteresis). TestSocial covers all; model_viewer: lean layer + T shove (checked on CesiumMan).
 
-## 2026-12-24 08:20 — plan item 7 (immediate-mode UI)
+## 2026-12-24 04:43 — plan item 7 (immediate-mode UI)
 - core/ui/Imui.{hpp,cpp}: Dear ImGui-like windows + widgets, draw list, Render via IRenderer2D (canvas space, debug font measure). TestImui (clicks, checkbox, slider drag, typing, window drag, raise).
 - lab3d F4 panel drives the scene-2 switches; checked in screenshots (layout, clipping, a TAS click turns the sky on).
+
+(Note 04:43: the times of the entries since 03:22 were corrected - they had been guessed instead of read from the clock; '~' = approximate.)
+
+## 2026-12-24 04:54 — plan item 8 (split screen), engine side
+- 2D viewports (views 2..5, scissors, mouse-to-viewport), per-player action maps, lab3d 2-player split (checked in a screenshot). Tests: TestSplitScreen2D, TestPlayerActions. Cache epoch bumped (RenderFrame views). Multi-window and the Turbo Racers 2P mode left (game parked).

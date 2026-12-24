@@ -60,6 +60,7 @@
 #include "macro/ui/CssSyntax.hpp"
 #include "macro/core/render/Font.hpp"
 #include "macro/render/BakeAo.hpp"
+#include "macro/render/BatchRenderer2D.hpp"
 #include "macro/render/FontBaker.hpp"
 #include "macro/render/Renderer3D.hpp"
 #include "macro/core/render/Scene3D.hpp"
@@ -2278,6 +2279,51 @@ static void TestBakeVertexAo() {
     std::printf("vertex ao: %zu vertices baked, at the box's foot %.2f, far away %.2f, box colour kept %s\n", baked, foot, far,
                 box.vertices[0].color == 0xFFFFFFFFu ? "yes" : "no");
     CHECK(baked == floor.vertices.size() && foot < 0.75f && far > 0.97f && box.vertices[0].color == 0xFFFFFFFFu);
+}
+
+/// Split screen in the 2D renderer: two world viewports (left / right halves), draws routed to their views with the
+/// halves as scissors, each camera mapped into its half, and mouse-to-viewport picking.
+static void TestSplitScreen2D() {
+    struct NullDevice final : IRenderDevice {
+        std::uint32_t next = 1;
+        bool Initialize(IGraphicsContext&) override { return true; }
+        void Shutdown() override {}
+        GraphicsApi Api() const override { return {}; }
+        TextureId CreateTexture(const TextureDesc&, const void*) override { return TextureId{next++}; }
+        void UpdateTexture(TextureId, const TextureDesc&, const void*) override {}
+        void DestroyTexture(TextureId) override {}
+        ShaderId CreateShader(const ShaderDesc&) override { return ShaderId{next++}; }
+        void DestroyShader(ShaderId) override {}
+        void Execute(const RenderFrame&) override {}
+        RenderStats LastStats() const override { return {}; }
+    } device;
+    BatchRenderer2D r(device);
+    RenderFrame out;
+    r.BeginFrame({1280, 720});
+    Camera2D a, b;
+    a.center = {0, 0}, b.center = {100, 0};
+    const IRenderer2D::Viewport halves[] = {{{{0, 0}, {0.5f, 1}}, a}, {{{0.5f, 0}, {1, 1}}, b}};
+    r.SetViewports(halves);
+    r.SetViewport(0), r.DrawRect({0, 0}, {1, 1}, 0, Color::White(), 0, DrawSpace::World);
+    r.SetViewport(1), r.DrawRect({100, 0}, {1, 1}, 0, Color::White(), 0, DrawSpace::World);
+    r.SetViewport(-1), r.DrawRect({0, 0}, {1, 1}, 0, Color::White(), 0, DrawSpace::Canvas);
+    r.EndFrame(out);
+    int left = -1, right = -1, canvas = -1;
+    for (std::size_t i = 0; i < out.commands.size(); ++i) {
+        const DrawCommand& c = out.commands[i];
+        if (c.view == 2) { left = int(i); }
+        if (c.view == 3) { right = int(i); }
+        if (c.view == 1) { canvas = int(i); }
+    }
+    const Vec2 ndcA = out.views[2].TransformPoint({0, 0}), ndcB = out.views[3].TransformPoint({100, 0});
+    const bool scissors = left >= 0 && right >= 0 && out.commands[std::size_t(left)].scissor == std::array<int, 4>{0, 0, 640, 720} &&
+                          out.commands[std::size_t(right)].scissor == std::array<int, 4>{640, 0, 1280, 720};
+    const int at = r.ViewportAt({900, 300});
+    const Vec2 world = r.ViewportToWorld(at, {960, 360}); // the right half's centre -> camera b's centre
+    std::printf("split 2D: views %d / %d / canvas %d, centres at ndc (%.2f, %.2f) and (%.2f, %.2f), scissors %s, pixel 900 -> viewport %d, its centre -> world (%.1f, %.1f)\n",
+                left >= 0 ? 2 : -1, right >= 0 ? 3 : -1, canvas >= 0 ? 1 : -1, ndcA.x, ndcA.y, ndcB.x, ndcB.y, scissors ? "ok" : "wrong", at, world.x, world.y);
+    CHECK(left >= 0 && right >= 0 && canvas >= 0 && scissors && std::fabs(ndcA.x + 0.5f) < 1e-4f && std::fabs(ndcB.x - 0.5f) < 1e-4f && std::fabs(ndcA.y) < 1e-4f);
+    CHECK(at == 1 && std::fabs(world.x - 100.0f) < 1e-3f && std::fabs(world.y) < 1e-3f);
 }
 
 /// Software mesh rasteriser speed (MACRO_MODULE_TEST=raster-perf): a 65k-triangle sphere, lit, 640x360, 20 frames.
@@ -5397,6 +5443,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "split") { TestSplitScreen2D(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "video") { TestVideoVuiColour(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rt") { TestRayTracedScene(); TestVatBake(); TestBakeVertexAo(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "localshadows") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -5438,6 +5485,7 @@ int main() {
     TestAudioDsp();
     TestMusicStream();
     TestVideoVuiColour();
+    TestSplitScreen2D();
     TestSpatialAudio();
     TestVr();
     TestScene3D();

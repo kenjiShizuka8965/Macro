@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "macro/core/Hash.hpp"
 #include "macro/core/input/InputTypes.hpp"
@@ -83,6 +84,20 @@ constexpr bool HasDevice(CaptureDevices set, CaptureDevices device) noexcept {
 ///   DescribeBinding -> what the player reads: "W", "Ctrl+S", "A / D", "Mouse Right", "Pad South", "Pad Left Stick X -"
 ///   BindingToText / BindingFromText -> a stable, parseable form: "key:W", "keys:A,D", "mouse:Right",
 ///   "pad:South", "axis:LeftX*-1@0.15" (scale after *, deadzone after @), "wheel", "yoke:X"
+/// Local multiplayer (split screen): which devices a player drives with.
+struct PlayerDevices {
+    int gamepad = -1;        ///< this player's gamepad index (-1: none)
+    bool keyboard = false;   ///< keyboard (and mouse) bindings apply to this player
+    /// Keyboard bindings moved to other keys (two players on one keyboard): pairs (from, to); keys not listed stay.
+    std::vector<std::pair<Key, Key>> keyRemap;
+};
+/// WASD -> arrow keys (and Space -> Right Ctrl, Left Shift -> Right Shift): the second keyboard player's keys.
+std::vector<std::pair<Key, Key>> ArrowKeysForWasd();
+/// The base action for player `player` (0-based): named "p1.<name>", "p2.<name>"...; gamepad bindings pinned to the
+/// player's gamepad (dropped without one), keyboard / mouse bindings kept only for a keyboard player (remapped).
+ActionDesc PlayerAction(const ActionDesc& base, int player, const PlayerDevices& devices);
+std::string PlayerActionName(int player, std::string_view action); ///< "p<player + 1>.<action>"
+
 std::string DescribeBinding(const InputBinding& binding);
 std::string BindingToText(const InputBinding& binding);
 std::optional<InputBinding> BindingFromText(std::string_view text);

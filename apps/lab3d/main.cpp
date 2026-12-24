@@ -370,6 +370,7 @@ private:
                     m_log->Info("Lab3D", "bloom {}", on ? "on" : "off");
                 }
                 m_bloom = ctx.settings && ctx.settings->Get("render.bloom") != 0.0;
+                if (m_input->WasKeyPressed(Key::Num2)) { m_split = !m_split, m_log->Info("Lab3D", "split screen {}", m_split ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::Num1)) {
                     m_aa = m_aa == View3D::AntiAlias::Smaa ? View3D::AntiAlias::Taa : m_aa == View3D::AntiAlias::Taa ? View3D::AntiAlias::Fxaa : m_aa == View3D::AntiAlias::Fxaa ? View3D::AntiAlias::None : View3D::AntiAlias::Smaa;
                 }
@@ -427,22 +428,9 @@ private:
         m_ui.EndFrame();
     }
 
-    void Draw() {
-        const Vec2 window = m_input ? m_input->WindowSize() : Vec2{1280, 720};
-        const int w = std::max(int(window.x), 64), h = std::max(int(window.y), 64);
-        if (!m_target.IsValid() || w != m_tw || h != m_th) {
-            if (m_target.IsValid()) { m_r3->DestroyViewTarget(m_target); }
-            m_target = m_r3->CreateViewTarget(w, h), m_tw = w, m_th = h;
-        }
-        Vec3 eye = m_eye, look{-std::sin(m_yaw) * std::cos(m_pitch), std::sin(m_pitch), -std::cos(m_yaw) * std::cos(m_pitch)};
-        if (m_scene == 1) { // third person behind the character
-            const Vec3 feet = m_character->Feet() + Vec3{0, 1.2f, 0};
-            eye = feet - look * 5.0f;
-            look = feet - eye;
-        }
-        Camera3D camera = Camera3D::LookAt(eye, eye + look, 1.0f);
-        camera.zNear = 0.05f, camera.zFar = 300.0f;
-        m_r3->BeginView(m_target, camera, Color::FromHex(m_scene == 3 ? 0x101114FF : 0x8DB4D8FF));
+    /// One 3D view of the current scene into `target` (split screen: once per player).
+    void RenderView(TextureId target, const Camera3D& camera) {
+        m_r3->BeginView(target, camera, Color::FromHex(m_scene == 3 ? 0x101114FF : 0x8DB4D8FF));
         m_r3->SetAmbient(Color::FromHex(0x9FB4CCFF), Color::FromHex(0x3A332CFF));
         ShadowSettings sh;
         sh.distance = 40.0f;
@@ -467,9 +455,44 @@ private:
         else if (m_scene == 2) { DrawGallery(); }
         else { DrawAudioRoom(); }
         m_r3->EndView();
+    }
+
+    void Draw() {
+        const Vec2 window = m_input ? m_input->WindowSize() : Vec2{1280, 720};
+        const bool split = m_split && m_scene == 2; // (key 2 in the gallery: two players, two cameras)
+        const int w = std::max(int(window.x) / (split ? 2 : 1), 64), h = std::max(int(window.y), 64);
+        if (!m_target.IsValid() || w != m_tw || h != m_th) {
+            if (m_target.IsValid()) { m_r3->DestroyViewTarget(m_target); }
+            if (m_target2.IsValid()) { m_r3->DestroyViewTarget(m_target2), m_target2 = {}; }
+            m_target = m_r3->CreateViewTarget(w, h), m_tw = w, m_th = h;
+        }
+        if (split && !m_target2.IsValid()) { m_target2 = m_r3->CreateViewTarget(w, h); }
+        Vec3 eye = m_eye, look{-std::sin(m_yaw) * std::cos(m_pitch), std::sin(m_pitch), -std::cos(m_yaw) * std::cos(m_pitch)};
+        if (m_scene == 1) { // third person behind the character
+            const Vec3 feet = m_character->Feet() + Vec3{0, 1.2f, 0};
+            eye = feet - look * 5.0f;
+            look = feet - eye;
+        }
+        Camera3D camera = Camera3D::LookAt(eye, eye + look, float(w) / float(h) > 1.2f ? 1.0f : 1.2f);
+        camera.zNear = 0.05f, camera.zFar = 300.0f;
+        m_simDt = m_dt;
+        RenderView(m_target, camera);
         SpriteDraw s;
-        s.texture = m_target, s.space = DrawSpace::Canvas, s.transform.position = {0.5f, 0.5f}, s.size = {1, 1}, s.layer = -30000;
+        s.texture = m_target, s.space = DrawSpace::Canvas, s.transform.position = {split ? 0.25f : 0.5f, 0.5f}, s.size = {split ? 0.5f : 1.0f, 1}, s.layer = -30000;
         m_r2->DrawSprite(s);
+        if (split) { // player 2: a camera circling the gallery (its own culling, shadows and post effects)
+            const float a = float(m_time) * 0.15f;
+            const Vec3 eye2{std::sin(a) * 14.0f, 4.0f, -4.0f + std::cos(a) * 14.0f};
+            Camera3D camera2 = Camera3D::LookAt(eye2, {0, 1.0f, -4.0f}, 1.2f);
+            camera2.zNear = 0.05f, camera2.zFar = 300.0f;
+            m_simDt = 0.0f; // (simulations step once a frame: in the first view)
+            RenderView(m_target2, camera2);
+            s.texture = m_target2, s.transform.position = {0.75f, 0.5f};
+            m_r2->DrawSprite(s);
+            m_r2->DrawRect({0.5f, 0.5f}, {0.003f, 1.0f}, 0.0f, Color{0, 0, 0, 1}, -29000, DrawSpace::Canvas); // the divider
+            m_r2->DrawText("P1", {0.01f, 0.97f}, 0.03f, Color{1, 0.9f, 0.3f, 1}, 30000, DrawSpace::Canvas); // per-player HUD
+            m_r2->DrawText("P2", {0.51f, 0.97f}, 0.03f, Color{0.4f, 0.8f, 1, 1}, 30000, DrawSpace::Canvas);
+        }
         Hud();
     }
 
@@ -600,7 +623,7 @@ private:
             ParticleSettings sparks;
             sparks.maxParticles = 20000, sparks.spawnPerSecond = 5000.0f, sparks.velocity = {0, 6, 0}, sparks.spread = 2.0f;
             sparks.groundY = 0.0f, sparks.lifetimeMin = 1.5f, sparks.lifetimeMax = 3.0f, sparks.sizeStart = 0.05f, sparks.sizeEnd = 0.01f;
-            m_r3->DrawParticles(1, sparks, Mat4::Translation({8, 0.2f, -2}), m_dt);
+            m_r3->DrawParticles(1, sparks, Mat4::Translation({8, 0.2f, -2}), m_simDt);
             // Decals on the ground (boxes turned so their z points up: projected down): a wet patch (roughness only
             // darkened), a row of painted target rings, and a sign on the back wall.
             if (!m_decalTexture.IsValid()) {
@@ -684,7 +707,9 @@ private:
     bool m_ssr = false, m_dof = false, m_motionBlur = false; ///< screen-space reflections (V), depth of field (L), motion blur (M)
     int m_scene = 1;
     std::string m_characterFile;
-    TextureId m_target{};
+    TextureId m_target{}, m_target2{}; ///< the view(s): two in split screen
+    bool m_split = false;               ///< key 2 in the gallery
+    float m_simDt = 0;                  ///< simulation step for this view (0 in the second split-screen view)
     int m_tw = 0, m_th = 0;
     MeshId m_box{}, m_sphere{}, m_plane{};
     std::unique_ptr<IPhysicsWorld3D> m_world;

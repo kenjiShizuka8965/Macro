@@ -87,6 +87,41 @@ bool ParseModifiers(std::string_view& name, std::uint8_t& mods) {
     }
 }
 
+std::vector<std::pair<Key, Key>> ArrowKeysForWasd() {
+    return {{Key::W, Key::Up}, {Key::A, Key::Left}, {Key::S, Key::Down}, {Key::D, Key::Right}, {Key::Space, Key::RightControl}, {Key::LeftShift, Key::RightShift},
+            {Key::E, Key::Enter}, {Key::Q, Key::RightAlt}};
+}
+
+std::string PlayerActionName(int player, std::string_view action) { return "p" + std::to_string(player + 1) + "." + std::string(action); }
+
+ActionDesc PlayerAction(const ActionDesc& base, int player, const PlayerDevices& devices) {
+    ActionDesc a = base;
+    a.name = PlayerActionName(player, base.name);
+    a.bindings.clear();
+    auto remap = [&](Key k) {
+        for (const auto& [from, to] : devices.keyRemap) { if (from == k) { return to; } }
+        return k;
+    };
+    for (InputBinding b : base.bindings) {
+        switch (b.source) {
+            case InputBinding::Source::GamepadButton: case InputBinding::Source::GamepadAxis:
+                if (devices.gamepad < 0) { continue; }
+                b.gamepadIndex = devices.gamepad;
+                break;
+            case InputBinding::Source::Key: case InputBinding::Source::KeyAxis:
+                if (!devices.keyboard) { continue; }
+                b.key = remap(b.key), b.negativeKey = remap(b.negativeKey);
+                break;
+            case InputBinding::Source::MouseButton: case InputBinding::Source::MouseWheelY: case InputBinding::Source::MouseJoystickX: case InputBinding::Source::MouseJoystickY:
+                if (!devices.keyboard || !devices.keyRemap.empty()) { continue; } // (the mouse goes with the first keyboard player)
+                break;
+            default: break; // tilt: the device's own player
+        }
+        a.bindings.push_back(b);
+    }
+    return a;
+}
+
 std::string DescribeBinding(const InputBinding& b) {
     using S = InputBinding::Source;
     switch (b.source) {

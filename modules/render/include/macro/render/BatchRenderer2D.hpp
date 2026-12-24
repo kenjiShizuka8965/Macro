@@ -28,6 +28,10 @@ public:
     void EndFrame(RenderFrame& out);
 
     void SetCamera(const Camera2D& camera) override { m_camera = camera; }
+    void SetViewports(std::span<const Viewport> viewports) override;
+    void SetViewport(int index) override { m_currentViewport = index < int(m_viewports.size()) ? index : -1; }
+    int ViewportAt(Vec2 pixel) const override;
+    Vec2 ViewportToWorld(int viewport, Vec2 pixel) const override;
     const Camera2D& GetCamera() const override { return m_camera; }
     void SetReferenceResolution(ReferenceResolution ref) override;
     const CanvasScaler& Canvas() const override { return m_canvas; }
@@ -91,6 +95,7 @@ private:
         TextureId texture0, texture1;
         DrawSpace space;
         std::uint16_t clip = 0; ///< index into m_clips (0 = none)
+        std::int8_t viewport = -1; ///< world draws: the split-screen viewport (-1 = the main camera)
     };
     struct MeshRange { std::uint32_t firstIndex, count; };
 
@@ -129,6 +134,11 @@ private:
 
 private:
     Camera2D m_camera{};
+    std::vector<Viewport> m_viewports;     ///< split screen (SetViewports)
+    int m_currentViewport = -1;
+    int m_viewportClipFor = -2, m_viewportClipStack = -1; ///< (cache: the m_clips entry made for this viewport + clip)
+    std::uint16_t m_viewportClip = 0;
+    std::uint16_t ClipFor(DrawSpace space);   ///< the clip of a new draw: the clip stack's, cut to the viewport
     CanvasScaler m_canvas{};
     ReferenceResolution m_reference{1920, 1080};
     Vec2 m_viewport{1280, 720};

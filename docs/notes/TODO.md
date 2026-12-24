@@ -1157,3 +1157,11 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
       WantMouse / WantKeyboard; Render through IRenderer2D; TestImui; lab3d F4 panel.
 - [ ] Docking / tabs, tables, drag-floats, colour picker, plots (frame times), keyboard navigation, font assets (not just the debug font), DPI scale.
 - [ ] Profiler panel on imui (frame time plot + the GPU step list) as the first real tool.
+
+## Item 8 split screen / multi-window (24 Dec)
+- [x] 2D: IRenderer2D::SetViewports / SetViewport / ViewportAt / ViewportToWorld (up to 4; views 2+i, scissored), TestSplitScreen2D.
+- [x] Input: PlayerAction / PlayerDevices / ArrowKeysForWasd (p1.* / p2.* action maps, per-player gamepads), TestPlayerActions.
+- [x] 3D: a view per player (own culling / shadows / post); lab3d key 2 demo with per-player HUD.
+- [ ] Turbo Racers 2P mode (the game is parked until the user unparks it; engine side is ready).
+- [ ] Multi-window: platform window list, a swapchain per window (gfx Renderer per window or AttachWindow(id)), window-tagged input.
+- fixed on the way: BatchRenderer2D crashed on a draw outside any system before the first labelled one (source counter index).

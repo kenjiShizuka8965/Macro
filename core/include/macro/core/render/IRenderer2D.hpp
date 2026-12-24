@@ -45,6 +45,16 @@ public:
     virtual ~IRenderer2D() = default;
 
     virtual void SetCamera(const Camera2D& camera) = 0;
+    /// Split screen: world viewports, each its own camera shown in `area` (fractions of the window, origin bottom-left:
+    /// the left half is {{0, 0}, {0.5, 1}}); up to kMaxViewports2D. World draws go to the viewport chosen with
+    /// SetViewport (-1 = the main camera over the whole window, the default); canvas draws are not affected (a HUD
+    /// per player: canvas draws placed inside the player's area). An empty span ends split screen.
+    struct Viewport { Rect area{{0, 0}, {1, 1}}; Camera2D camera{}; };
+    virtual void SetViewports(std::span<const Viewport> viewports) { (void)viewports; }
+    virtual void SetViewport(int index) { (void)index; }
+    /// Which viewport a window pixel (origin bottom-left) falls in (-1: none / no split), and the world point under it.
+    virtual int ViewportAt(Vec2 pixel) const { (void)pixel; return -1; }
+    virtual Vec2 ViewportToWorld(int viewport, Vec2 pixel) const { (void)viewport; return GetCamera().ScreenToWorld(pixel, ViewportPixels()); }
     virtual const Camera2D& GetCamera() const = 0;
     virtual void SetReferenceResolution(ReferenceResolution ref) = 0;
     virtual const CanvasScaler& Canvas() const = 0;

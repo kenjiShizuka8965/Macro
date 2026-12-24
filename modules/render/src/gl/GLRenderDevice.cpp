@@ -369,7 +369,7 @@ public:
                 if (program->time >= 0) { Uniform1f(program->time, frame.time); }
             }
             if (cmd.view != boundView) {
-                const std::uint8_t v = cmd.view < 2 ? cmd.view : 0;
+                const std::uint8_t v = cmd.view < 2 + kMaxViewports2D ? cmd.view : 0;
                 UniformMatrix3fv(program->viewProjection, 1, 0, &frame.views[v].m[0][0]);
                 if (program->aspect >= 0) { Uniform2f(program->aspect, frame.aspect[v].x, frame.aspect[v].y); }
                 boundView = cmd.view;

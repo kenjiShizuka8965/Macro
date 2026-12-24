@@ -49,3 +49,9 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
   with the wheel, type in Notes -> note and press "log it".
 - Expect: everything responds under the mouse at any window size / DPI; WASD / camera keys do nothing while typing.
 - Report: anything that clicks in the wrong place, feels laggy, text overlapping, or looks off at your DPI.
+
+### M8. Split screen (lab3d)
+- `lab3d --scene 2 --renderer gfx`, press 2: left half = your camera (WASD / mouse), right half = a second camera
+  circling the gallery; P1 / P2 labels, a divider. Try with SSR / DoF / AO / sky on (F4 panel) - both halves.
+- Report: frame rate with split on vs off on the 7900 XTX, anything that differs between the halves that should
+  not (shadows popping, post effects only in one half), particles running at double speed.

@@ -72,6 +72,7 @@
 #include "macro/core/Units.hpp"
 #include "macro/core/Profiler.hpp"
 #include "macro/core/ui/Imui.hpp"
+#include "macro/core/input/ActionMap.hpp"
 #include <thread>
 
 using namespace macro;
@@ -1506,6 +1507,27 @@ void TestSocial() {
     }
 }
 
+/// Local multiplayer actions: one base map turned into each player's (keyboard WASD / arrows, own gamepads).
+void TestPlayerActions() {
+    ActionDesc steer;
+    steer.name = "steer", steer.type = ActionType::Axis;
+    steer.bindings = {InputBinding::FromKeyAxis(Key::A, Key::D)};
+    InputBinding pad;
+    pad.source = InputBinding::Source::GamepadAxis, pad.gamepadAxis = GamepadAxis::LeftX;
+    steer.bindings.push_back(pad);
+    InputBinding mouse;
+    mouse.source = InputBinding::Source::MouseJoystickX;
+    steer.bindings.push_back(mouse);
+    const ActionDesc p1 = PlayerAction(steer, 0, {0, true, {}});
+    const ActionDesc p2 = PlayerAction(steer, 1, {1, true, ArrowKeysForWasd()});
+    const ActionDesc p3 = PlayerAction(steer, 2, {2, false, {}});
+    std::printf("player actions: %s %zu bindings, %s %zu (keys %d/%d, pad %d), %s %zu\n", p1.name.c_str(), p1.bindings.size(), p2.name.c_str(), p2.bindings.size(),
+                int(p2.bindings[0].negativeKey), int(p2.bindings[0].key), p2.bindings[1].gamepadIndex, p3.name.c_str(), p3.bindings.size());
+    CHECK(p1.name == "p1.steer" && p1.bindings.size() == 3 && p1.bindings[1].gamepadIndex == 0);
+    CHECK(p2.bindings.size() == 2 && p2.bindings[0].negativeKey == Key::Left && p2.bindings[0].key == Key::Right && p2.bindings[1].gamepadIndex == 1);
+    CHECK(p3.bindings.size() == 1 && p3.bindings[0].source == InputBinding::Source::GamepadAxis && p3.bindings[0].gamepadIndex == 2);
+}
+
 /// Immediate-mode UI: clicks, a checkbox, a slider drag, typing into a text field, dragging a window by its title,
 /// raising a window by clicking it, and the draw list it hands to a renderer.
 void TestImui() {
@@ -2696,6 +2718,7 @@ int main() {
     TestVisemes();
     TestSocial();
     TestImui();
+    TestPlayerActions();
     TestBodyIk();
     TestRetarget();
     TestDynamicChoices();

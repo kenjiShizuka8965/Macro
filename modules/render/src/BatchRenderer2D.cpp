@@ -90,7 +90,8 @@ void BatchRenderer2D::PushInstance(const Instance2D& instance, DrawSpace space, 
     const TextureId tex = texture.IsValid() ? texture : m_white;
     m_items.push_back(Item{Key(space, layer, shader, tex), static_cast<std::uint32_t>(m_items.size()),
                            static_cast<std::uint32_t>(m_instances.size()), false, m_blend, shader, tex, texture1, space,
-                           m_clipStack.empty() ? std::uint16_t(0) : m_clipStack.back()});
+                           ClipFor(space)});
+    m_items.back().viewport = space == DrawSpace::World ? std::int8_t(m_currentViewport) : std::int8_t(-1);
     m_instances.push_back(instance);
     CountSource();
 }
@@ -99,7 +100,7 @@ void BatchRenderer2D::CountSource() {
     // Which system asked for this draw (pipeline introspection, shown in the profiler). The label's storage is stable
     // while its system runs, so a pointer compare finds the common case of many draws in a row from one system.
     const std::string_view label = m_sourceOverride.empty() ? CurrentSystemLabel() : m_sourceOverride;
-    if (label.data() != m_lastSourceLabel) {
+    if (label.data() != m_lastSourceLabel || m_lastSource >= m_sources.size()) { // (first draw outside any system: both null)
         m_lastSourceLabel = label.data();
         const std::string_view name = label.empty() ? std::string_view("(outside systems)") : label.substr(label.rfind(": ") == std::string_view::npos ? 0 : label.rfind(": ") + 2);
         m_lastSource = m_sources.size();
@@ -197,7 +198,8 @@ void BatchRenderer2D::DrawPolygon(std::span<const Vec2> points, Color color, std
     const auto first = static_cast<std::uint32_t>(m_meshIndices.size());
     for (std::uint32_t i = 1; i + 1 < points.size(); ++i) { m_meshIndices.insert(m_meshIndices.end(), {base, base + i, base + i + 1}); }
     m_items.push_back(Item{Key(space, layer, {}, m_white), static_cast<std::uint32_t>(m_items.size()), static_cast<std::uint32_t>(m_meshes.size()),
-                           true, m_blend, {}, m_white, {}, space, m_clipStack.empty() ? std::uint16_t(0) : m_clipStack.back()});
+                           true, m_blend, {}, m_white, {}, space, ClipFor(space)});
+    m_items.back().viewport = space == DrawSpace::World ? std::int8_t(m_currentViewport) : std::int8_t(-1);
     m_meshes.push_back({first, static_cast<std::uint32_t>(m_meshIndices.size()) - first});
 }
 
@@ -215,7 +217,8 @@ void BatchRenderer2D::DrawMesh(std::span<const Vertex2D> vertices, std::span<con
     for (const std::uint32_t i : indices) { m_meshIndices.push_back(base + i); }
     const TextureId tex = texture.IsValid() ? texture : m_white;
     m_items.push_back(Item{Key(space, layer, {}, tex), static_cast<std::uint32_t>(m_items.size()), static_cast<std::uint32_t>(m_meshes.size()),
-                           true, m_blend, {}, tex, {}, space, m_clipStack.empty() ? std::uint16_t(0) : m_clipStack.back()});
+                           true, m_blend, {}, tex, {}, space, ClipFor(space)});
+    m_items.back().viewport = space == DrawSpace::World ? std::int8_t(m_currentViewport) : std::int8_t(-1);
     m_meshes.push_back({first, static_cast<std::uint32_t>(indices.size())});
     CountSource();
 }
@@ -329,10 +332,20 @@ void BatchRenderer2D::EndFrame(RenderFrame& out) {
     out.views[1] = Mat3::Ortho(m_canvas.VisibleCanvas());
     out.aspect[0] = {1.0f, 1.0f};
     out.aspect[1] = IsoScale(DrawSpace::Canvas, m_reference);
+    for (std::size_t v = 0; v < m_viewports.size(); ++v) { // each camera into its area of the window (NDC sub-rectangle)
+        const Viewport& vp = m_viewports[v];
+        const Vec2 pixels{std::max((vp.area.max.x - vp.area.min.x) * m_viewport.x, 1.0f), std::max((vp.area.max.y - vp.area.min.y) * m_viewport.y, 1.0f)};
+        const Vec2 a = vp.area.min * 2.0f - Vec2{1, 1}, b = vp.area.max * 2.0f - Vec2{1, 1}; // the area in NDC
+        const Vec2 scale = (b - a) * 0.5f, centre = (a + b) * 0.5f;
+        // x -> x * scale + centre as an Ortho: Ortho(R) maps R to [-1, 1], so R = [(-1 - c) / s, (1 - c) / s]
+        const Mat3 place = Mat3::Ortho(Rect{{(-1.0f - centre.x) / scale.x, (-1.0f - centre.y) / scale.y}, {(1.0f - centre.x) / scale.x, (1.0f - centre.y) / scale.y}});
+        out.views[2 + v] = place * vp.camera.ViewProjection(pixels);
+        out.aspect[2 + v] = {1.0f, 1.0f};
+    }
     out.time = m_time;
 
     std::sort(m_items.begin(), m_items.end(), [](const Item& a, const Item& b) {
-        return a.key != b.key ? a.key < b.key : a.clip != b.clip ? a.clip < b.clip : a.sequence < b.sequence;
+        return a.key != b.key ? a.key < b.key : a.viewport != b.viewport ? a.viewport < b.viewport : a.clip != b.clip ? a.clip < b.clip : a.sequence < b.sequence;
     });
 
     // Lay instances out in draw order and merge runs with identical GPU state into one command.
@@ -340,7 +353,7 @@ void BatchRenderer2D::EndFrame(RenderFrame& out) {
     out.meshVertices.swap(m_meshVertices); // mesh data is already final; take it without copying
     out.meshIndices.swap(m_meshIndices);
     for (const Item& item : m_items) {
-        const std::uint8_t view = item.space == DrawSpace::World ? 0 : 1;
+        const std::uint8_t view = item.space == DrawSpace::World ? (item.viewport >= 0 ? std::uint8_t(2 + item.viewport) : 0) : 1;
         if (item.mesh) {
             const MeshRange& range = m_meshes[item.index];
             out.commands.push_back(DrawCommand{DrawCommand::Kind::Mesh, item.blend, view, {}, item.texture0, {}, range.firstIndex, range.count, m_clips[item.clip]});
@@ -373,6 +386,47 @@ void BatchRenderer2D::EndFrame(RenderFrame& out) {
     m_meshIndices.clear();
     m_clips.resize(1);
     m_clipStack.clear();
+    m_viewportClipFor = -2;
+}
+
+void BatchRenderer2D::SetViewports(std::span<const Viewport> viewports) {
+    m_viewports.assign(viewports.begin(), viewports.begin() + std::min<std::size_t>(viewports.size(), kMaxViewports2D));
+    m_currentViewport = -1, m_viewportClipFor = -2;
+}
+
+std::uint16_t BatchRenderer2D::ClipFor(DrawSpace space) {
+    const std::uint16_t stack = m_clipStack.empty() ? std::uint16_t(0) : m_clipStack.back();
+    if (space != DrawSpace::World || m_currentViewport < 0) { return stack; }
+    if (m_viewportClipFor == m_currentViewport && m_viewportClipStack == int(stack)) { return m_viewportClip; }
+    const Rect area = m_viewports[std::size_t(m_currentViewport)].area;
+    std::array<int, 4> px{int(std::floor(area.min.x * m_viewport.x)), int(std::floor(area.min.y * m_viewport.y)), int(std::ceil(area.max.x * m_viewport.x)),
+                          int(std::ceil(area.max.y * m_viewport.y))};
+    if (stack) {
+        const auto& o = m_clips[stack];
+        px = {std::max(px[0], o[0]), std::max(px[1], o[1]), std::min(px[2], o[2]), std::min(px[3], o[3])};
+        if (px[2] <= px[0] || px[3] <= px[1]) { px = {-2, -2, -1, -1}; }
+    }
+    m_clips.push_back(px);
+    m_viewportClipFor = m_currentViewport, m_viewportClipStack = int(stack);
+    m_viewportClip = static_cast<std::uint16_t>(std::min<std::size_t>(m_clips.size() - 1, 0xFFFF));
+    return m_viewportClip;
+}
+
+int BatchRenderer2D::ViewportAt(Vec2 pixel) const {
+    for (int v = int(m_viewports.size()) - 1; v >= 0; --v) {
+        const Rect a = m_viewports[std::size_t(v)].area;
+        const Vec2 f{pixel.x / std::max(m_viewport.x, 1.0f), pixel.y / std::max(m_viewport.y, 1.0f)};
+        if (f.x >= a.min.x && f.x < a.max.x && f.y >= a.min.y && f.y < a.max.y) { return v; }
+    }
+    return -1;
+}
+
+Vec2 BatchRenderer2D::ViewportToWorld(int viewport, Vec2 pixel) const {
+    if (viewport < 0 || viewport >= int(m_viewports.size())) { return m_camera.ScreenToWorld(pixel, m_viewport); }
+    const Viewport& vp = m_viewports[std::size_t(viewport)];
+    const Vec2 origin{vp.area.min.x * m_viewport.x, vp.area.min.y * m_viewport.y};
+    const Vec2 size{std::max((vp.area.max.x - vp.area.min.x) * m_viewport.x, 1.0f), std::max((vp.area.max.y - vp.area.min.y) * m_viewport.y, 1.0f)};
+    return vp.camera.ScreenToWorld(pixel - origin, size);
 }
 
 void BatchRenderer2D::PushClip(Rect rect, DrawSpace space) {
