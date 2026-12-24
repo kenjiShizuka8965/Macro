@@ -26,6 +26,28 @@ struct ImageRgba8 {
     std::vector<std::uint8_t> rgba;
 };
 
+/// An animated image (GIF, APNG, animated WebP): every frame already composited onto the whole canvas (disposal and
+/// blending done), so a player only swaps whole frames.
+struct ImageAnimation {
+    int width = 0, height = 0;
+    struct Frame {
+        std::vector<std::uint8_t> rgba; ///< width * height * 4
+        int durationMs = 100;
+    };
+    std::vector<Frame> frames;
+    int loops = 0; ///< times to play, 0 = forever
+    int TotalMs() const { int t = 0; for (const Frame& f : frames) { t += f.durationMs; } return t; }
+    /// The frame shown `ms` after the start (looping as `loops` says; the last frame stays once they are done).
+    std::size_t FrameAt(double ms) const {
+        const int total = TotalMs();
+        if (frames.size() < 2 || total <= 0) { return 0; }
+        if (loops > 0 && ms >= double(total) * loops) { return frames.size() - 1; }
+        double t = ms - double(total) * double(static_cast<long long>(ms / total));
+        for (std::size_t i = 0; i < frames.size(); ++i) { if (t < frames[i].durationMs) { return i; } t -= frames[i].durationMs; }
+        return frames.size() - 1;
+    }
+};
+
 /// Decoded audio: float samples, interleaved by channel, at the file's own rate.
 struct AudioPcm {
     int sampleRate = 0, channels = 0;
@@ -115,6 +137,17 @@ public:
     virtual std::vector<std::string> ImageFormats() const = 0;
     /// Any supported image file -> RGBA8. nullopt (and `error`) for corrupt, unsupported or oversized (> 16384 px) files.
     virtual std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error = nullptr) const = 0;
+    /// An animated image -> its frames (a still image gives one frame). nullopt (and `error`) when the file cannot be
+    /// read or the frames would take more than `maxBytes` of memory. Default: the still image as one frame.
+    virtual std::optional<ImageAnimation> DecodeAnimation(std::span<const std::byte> file, std::string* error = nullptr, std::size_t maxBytes = 256u << 20) const {
+        (void)maxBytes;
+        auto still = DecodeImage(file, error);
+        if (!still) { return std::nullopt; }
+        ImageAnimation a;
+        a.width = still->width, a.height = still->height;
+        a.frames.push_back({std::move(still->rgba), 0});
+        return a;
+    }
     /// RGBA8 -> a file in `format` ("png"). Empty on failure.
     virtual ByteBuffer EncodeImage(const ImageRgba8& image, std::string_view format) const = 0;
     /// Unpacks `data` stored as `container`: "gzip", "zlib" or "deflate" (raw). nullopt (and `error`) when corrupt,

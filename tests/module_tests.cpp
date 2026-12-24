@@ -5813,6 +5813,35 @@ void TestAcousticModemOverVoice() {
     std::printf("acoustic modem through Opus narrowband: %s\n", note.c_str());
 }
 
+/// Animated images through the codecs (DecodeAnimation): APNG composited by the spec's rules (a hand-made file:
+/// blend over, dispose background / previous, sub-rectangles, delays, loop count), GIF frames + delays, a still image
+/// as one frame, the memory cap, FrameAt timing.
+void TestAnimatedImages() {
+    auto codecs = macro::CreateDefaultMediaCodecs();
+    auto read = [](const char* path) { std::ifstream f(path, std::ios::binary); std::string s((std::istreambuf_iterator<char>(f)), {}); return std::vector<std::byte>(reinterpret_cast<const std::byte*>(s.data()), reinterpret_cast<const std::byte*>(s.data()) + s.size()); };
+    const auto rules = read("tests/data/anim/rules.png");
+    std::string err;
+    const auto a = codecs->DecodeAnimation(rules, &err);
+    CHECK(a && a->width == 8 && a->height == 8 && a->frames.size() == 4 && a->loops == 2);
+    if (a && a->frames.size() == 4) {
+        auto px = [&](std::size_t f, int x, int y) { const std::uint8_t* p = &a->frames[f].rgba[std::size_t(y * 8 + x) * 4]; return std::array<int, 4>{p[0], p[1], p[2], p[3]}; };
+        CHECK((px(0, 0, 0) == std::array<int, 4>{0, 0, 255, 128}));                    // source
+        CHECK((px(1, 5, 5) == std::array<int, 4>{0, 0, 255, 192}));                    // over: 128 + 128 * 127 / 255
+        CHECK((px(2, 3, 3) == std::array<int, 4>{255, 0, 0, 255} && px(2, 0, 0)[3] == 0)); // after dispose-background
+        CHECK((px(3, 0, 0) == std::array<int, 4>{0, 255, 0, 255} && px(3, 3, 3)[3] == 0)); // dispose-previous took the red away
+        CHECK(a->frames[0].durationMs == 100 && a->frames[1].durationMs == 50 && a->frames[2].durationMs == 30 && a->frames[3].durationMs == 40);
+        CHECK(a->FrameAt(0) == 0 && a->FrameAt(120) == 1 && a->FrameAt(160) == 2 && a->FrameAt(225) == 0 && a->FrameAt(10000) == 3); // (2 loops of 220 ms, then the last frame)
+    }
+    const auto gif = codecs->DecodeAnimation(read("tests/data/anim/dot.gif"), &err);
+    CHECK(gif && gif->frames.size() == 6 && gif->width == 24 && gif->frames[2].durationMs == 70 && gif->loops == 0);
+    const auto apng = codecs->DecodeAnimation(read("tests/data/anim/dot.png"), &err);
+    CHECK(apng && apng->frames.size() == 6 && apng->frames[5].durationMs == 100);
+    CHECK(!codecs->DecodeAnimation(read("tests/data/anim/dot.gif"), &err, 1000)); // (the memory cap)
+    const auto still = codecs->DecodeAnimation(read("tests/data/tls/README.txt"), &err);
+    CHECK(!still);
+    std::printf("animated images: APNG rules ok, GIF %zu frames, APNG %zu frames\n", gif ? gif->frames.size() : 0, apng ? apng->frames.size() : 0);
+}
+
 void TestVoice() {
 #if !defined(__wasi__)
     auto codecs = macro::CreateDefaultMediaCodecs();
@@ -6022,6 +6051,7 @@ int main() {
         for (const std::string& u : macro::ui::TakeUnsupportedCss()) { std::printf("unsupported: %s\n", u.c_str()); }
         return 0;
     }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "anim") { TestAnimatedImages(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "http") { TestHttpClient(); TestWebSocketTransport(); TestAcousticModemOverVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
@@ -6062,6 +6092,7 @@ int main() {
     TestNetSession();
     TestPeerTransport();
     TestHttpClient();
+    TestAnimatedImages();
     TestAcousticModemOverVoice();
     TestWebSocketTransport();
     TestMesh();

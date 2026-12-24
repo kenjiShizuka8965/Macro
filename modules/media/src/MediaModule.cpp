@@ -15,6 +15,7 @@
 #include "stb_image_write.h"
 #define QOI_NO_STDIO
 #include "Ktx2.hpp"
+#include "Animation.hpp"
 #include "macro/core/Svg.hpp"
 #include "Tiff.hpp"
 #include "qoi.h"           // declarations only: built in stb_media_impl.c
@@ -81,6 +82,12 @@ public:
         out.rgba.assign(pixels, pixels + std::size_t(w) * std::size_t(h) * 4);
         stbi_image_free(pixels);
         return out;
+    }
+
+    std::optional<ImageAnimation> DecodeAnimation(std::span<const std::byte> file, std::string* error, std::size_t maxBytes) const override {
+        if (file.size() >= 4 && std::memcmp(file.data(), "GIF8", 4) == 0) { return media::DecodeGifAnimation(file, error, maxBytes); }
+        if (media::IsApng(file)) { return media::DecodeApng(file, error, maxBytes); }
+        return IMediaCodecs::DecodeAnimation(file, error, maxBytes); // (a still image: one frame)
     }
 
     ByteBuffer EncodeImage(const ImageRgba8& image, std::string_view format) const override {
@@ -337,6 +344,19 @@ public:
             const auto& f = m_formats[i];
             if (!format.empty() && std::find(f.begin(), f.end(), format) == f.end()) { continue; }
             if (auto image = m_layers[i]->DecodeImage(file, &last)) { return image; }
+        }
+        if (error) { *error = last; }
+        return std::nullopt;
+    }
+
+    std::optional<ImageAnimation> DecodeAnimation(std::span<const std::byte> file, std::string* error, std::size_t maxBytes) const override {
+        const std::string format = SniffImageFormat(file);
+        std::string last = format.empty() ? "unknown image format" : "no decoder for ." + format + " on this system";
+        for (std::size_t k = 0; k < m_layers.size(); ++k) { // (the same order as DecodeImage)
+            const std::size_t i = format.empty() ? m_layers.size() - 1 - k : k;
+            const auto& f = m_formats[i];
+            if (!format.empty() && std::find(f.begin(), f.end(), format) == f.end()) { continue; }
+            if (auto a = m_layers[i]->DecodeAnimation(file, &last, maxBytes)) { return a; }
         }
         if (error) { *error = last; }
         return std::nullopt;
