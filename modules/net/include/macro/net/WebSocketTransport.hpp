@@ -32,6 +32,10 @@ public:
     void WaitHandles(std::vector<std::intptr_t>& out) const override;
     std::uint16_t LocalPort() const;
     std::string extraCaPem; ///< wss://: also trust these PEM certificates (a private server, tests)
+    /// Plain RFC 6455 messages, for servers that are not ours (chat services, APIs): no channel byte, no keepalive of
+    /// our own; received messages come on channel 0 (text) or 1 (binary), Send's channel 0 sends text, else binary.
+    /// Native builds; set before Listen / Connect.
+    bool raw = false;
 
 private:
     struct Impl;

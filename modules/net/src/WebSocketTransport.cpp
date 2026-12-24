@@ -258,6 +258,7 @@ struct WebSocketTransport::Impl {
         std::string in, out;        ///< bytes received but not parsed; bytes not yet sent
         std::string host, path, key, address, reason;
         std::vector<std::byte> fragments; ///< a fragmented message so far
+        std::uint8_t firstOpcode = 0;     ///< raw mode: text (1) or binary (2), from the message's first frame
         double lastPing = -1e9;
         TransportStats stats;
         std::unique_ptr<dns::Lookup> lookup; ///< a client still looking its server's name up (no socket yet)
@@ -270,6 +271,7 @@ struct WebSocketTransport::Impl {
     std::map<std::uint32_t, Conn> conns;
     std::uint32_t nextId = 1;
     std::uint32_t maxMessage = 64 * 1024;
+    bool raw = false; ///< plain RFC 6455 messages (WebSocketTransport::raw)
     std::mt19937 rng{std::random_device{}()};
 
     void Frame(Conn& c, std::uint8_t opcode, const std::byte* data, std::size_t size, std::uint8_t channelPrefix, bool prefixed) {
@@ -317,8 +319,16 @@ struct WebSocketTransport::Impl {
             if (opcode == 9) { Frame(c, 10, payload.data(), payload.size(), 0, false); continue; } // ping -> pong
             if (opcode == 10) { continue; }
             if (opcode == 1 || opcode == 2 || opcode == 0) {
+                if (opcode != 0) { c.firstOpcode = opcode; }
                 c.fragments.insert(c.fragments.end(), payload.begin(), payload.end());
                 if (!fin) { continue; }
+                if (raw) { // plain messages: channel 0 = text, 1 = binary
+                    NetEvent e{NetEvent::Type::Message, PeerId{id}, std::uint8_t(c.firstOpcode == 2 ? 1 : 0)};
+                    e.payload = rx.Copy(c.fragments);
+                    out.push_back(std::move(e));
+                    c.fragments.clear();
+                    continue;
+                }
                 if (!c.fragments.empty() && HandlePing(std::uint8_t(c.fragments[0]), std::span<const std::byte>(c.fragments).subspan(1), c.stats,
                                                        [&](std::uint8_t ch, std::span<const std::byte> b) { Frame(c, 2, b.data(), b.size(), ch, true); })) {
                     c.fragments.clear();
@@ -343,7 +353,7 @@ WebSocketTransport::~WebSocketTransport() {
 }
 
 bool WebSocketTransport::Listen(std::uint16_t port, const TransportDesc& desc) {
-    m->maxMessage = desc.maxMessageBytes;
+    m->maxMessage = desc.maxMessageBytes, m->raw = raw;
     // Dual-stack IPv6 (IPv4 too); IPv4 alone where the machine has no IPv6.
     SocketHandle s = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
     int off = 0, on = 1;
@@ -377,7 +387,7 @@ bool WebSocketTransport::Listen(std::uint16_t port, const TransportDesc& desc) {
 std::uint16_t WebSocketTransport::LocalPort() const { return m->port; }
 
 PeerId WebSocketTransport::Connect(const std::string& address, const TransportDesc& desc) {
-    m->maxMessage = desc.maxMessageBytes;
+    m->maxMessage = desc.maxMessageBytes, m->raw = raw;
     std::string rest = address;
     bool secure = false, schemed = false;
     if (rest.rfind("ws://", 0) == 0) { rest = rest.substr(5), schemed = true; }
@@ -436,6 +446,7 @@ void WebSocketTransport::Disconnect(PeerId peer) {
 bool WebSocketTransport::Send(PeerId peer, std::uint8_t channel, std::span<const std::byte> bytes) {
     const auto it = m->conns.find(peer.value);
     if (it == m->conns.end() || it->second.state != Impl::State::Open || bytes.size() > m->maxMessage) { return false; }
+    if (raw) { m->Frame(it->second, channel == 0 ? 1 : 2, bytes.data(), bytes.size(), 0, false); return true; } // (text / binary frame)
     m->Frame(it->second, 2, bytes.data(), bytes.size(), channel, true);
     return true;
 }
@@ -551,7 +562,7 @@ void WebSocketTransport::Poll(std::vector<NetEvent>& out) {
         }
         if (c.state == Impl::State::Open) {
             m->Parse(id, c, out);
-            if (const double now = NowMs(); now - c.lastPing > 1000) {
+            if (const double now = NowMs(); !m->raw && now - c.lastPing > 1000) {
                 m->Frame(c, 2, reinterpret_cast<const std::byte*>(&now), sizeof now, kPing, true);
                 c.lastPing = now;
             }

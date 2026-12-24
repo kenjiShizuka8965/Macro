@@ -4482,6 +4482,34 @@ void TestWebSocketTransport() {
         CHECK(serverSawClose);
         return gotHello && gotBig && gotReply;
     };
+    { // raw mode (servers that are not ours): plain text / binary messages both ways, no channel byte
+        WebSocketTransport rawServer, rawClient;
+        rawServer.raw = rawClient.raw = true;
+        CHECK(rawServer.Listen(0, desc));
+        const PeerId to = rawClient.Connect("ws://127.0.0.1:" + std::to_string(rawServer.LocalPort()), desc);
+        std::vector<NetEvent> se, ce;
+        std::string gotText;
+        bool gotBinary = false, sent = false;
+        for (int i = 0; i < 2000 && !(gotText.size() && gotBinary); ++i) {
+            se.clear(), ce.clear();
+            rawServer.Poll(se), rawClient.Poll(ce);
+            for (const NetEvent& e : ce) {
+                if (e.type == NetEvent::Type::Connected && !sent) {
+                    const std::string t = "PRIVMSG #chan :hi Kappa";
+                    rawClient.Send(to, 0, std::as_bytes(std::span(t)));
+                    const std::byte b[] = {std::byte{1}, std::byte{2}};
+                    rawClient.Send(to, 1, b), sent = true;
+                }
+            }
+            for (const NetEvent& e : se) {
+                if (e.type != NetEvent::Type::Message) { continue; }
+                if (e.channel == 0) { gotText.assign(reinterpret_cast<const char*>(e.payload.data()), e.payload.size()); }
+                if (e.channel == 1 && e.payload.size() == 2) { gotBinary = true; }
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        CHECK(gotText == "PRIVMSG #chan :hi Kappa" && gotBinary);
+    }
     WebSocketTransport plain;
     const bool wsOk = session("ws://localhost:" + std::to_string(port) + "/room", plain, [] {}); // (by name: the resolver thread)
     std::string wssNote = "no TLS server here";
