@@ -534,6 +534,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::MatMulAcc: e = MatMulOp(n, s); break;
             case Op::MatMulTile: e = TileMatrix(i) ? TileSimdgroup(nodes, n, i, s) : TileOp(n, i, s); break;
             case Op::RayQuery: e = RayQueryOp(n, i, s); break;
+            case Op::Fma: case Op::TensorMatMul: break; // (software-only fused op; a tensor kernel is emitted whole)
             case Op::SubgroupAdd: // simd_sum / simd_prefix_inclusive_sum (Apple: 32-lane simdgroups)
                 e = n.dx == 1 ? "as_type<float4>(" + std::string(n.dy == 1 ? "simd_prefix_inclusive_sum" : "simd_sum") + "(as_type<uint4>(" + V(n.a) + ")))"
                               : std::string(n.dy == 1 ? "simd_prefix_inclusive_sum" : "simd_sum") + "(" + V(n.a) + ")";
@@ -596,7 +597,7 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
     }
     std::string s;
     s += "\nstruct VOut {\n    float4 position [[position, invariant]];\n"; // (invariant: pre-pass and lit pass positions agree to the bit)
-    for (std::uint32_t i = 0; i < varyings; ++i) { s += "    float4 v" + std::to_string(i) + ";\n"; }
+    for (std::uint32_t i = 0; i < varyings; ++i) { s += "    float4 v" + std::to_string(i) + (i >= g.flatFrom ? " [[flat]];\n" : ";\n"); }
     if (mesh) { // instance_id includes the draw's baseInstance (= the draw number), vertex_id its vertexStart
         s += "};\n\nvertex VOut vs(const device uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]], uint vertexId [[vertex_id]], "
              "uint instanceId [[instance_id]]) {\n";
@@ -720,7 +721,7 @@ std::string EmitRasterMsl(const KernelGraph& program, std::span<const Format> te
     std::string s = Emit(program, textures, Format::RGBA32F, true, varyings, vertexProgram, mesh, storage, false, native);
     if (points && mesh) { // Topology::Points: the vertex stage returns VOut plus [[point_size]] (the fragment's VOut matches by name)
         std::string p = "struct VOutP {\n    float4 position [[position]];\n    float ps [[point_size]];\n";
-        for (std::uint32_t i = 0; i < varyings; ++i) { p += "    float4 v" + std::to_string(i) + ";\n"; }
+        for (std::uint32_t i = 0; i < varyings; ++i) { p += "    float4 v" + std::to_string(i) + (vertexProgram && i >= vertexProgram->flatFrom ? " [[flat]];\n" : ";\n"); }
         p += "};\n\n";
         const std::size_t at = s.find("vertex VOut vs(");
         if (at != std::string::npos) { s.replace(at, 15, p + "vertex VOutP vs("); }

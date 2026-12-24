@@ -203,6 +203,7 @@ public:
                 const std::uint32_t v = m.Id();
                 Emit(m.globals, OpVariable, {tPtrOutVec4, v, ScOutput});
                 Emit(m.annotations, OpDecorate, {v, DecLocation, i});
+                if (i >= m_flatFrom) { Emit(m.annotations, OpDecorate, {v, 14u /* Flat */}); }
                 m_varyingVars.push_back(v), interface.push_back(v);
             }
         } else if (!m_fragment) {
@@ -233,6 +234,7 @@ public:
                 const std::uint32_t v = m.Id();
                 Emit(m.globals, OpVariable, {tPtrInVec4, v, ScInput});
                 Emit(m.annotations, OpDecorate, {v, DecLocation, i});
+                if (i >= m_flatFrom) { Emit(m.annotations, OpDecorate, {v, 14u /* Flat */}); }
                 m_varyingVars.push_back(v), interface.push_back(v);
             }
             m_colourOut = m.Id();
@@ -1287,6 +1289,7 @@ private:
     std::span<const Format> m_inputs;
     Format m_output;
 public:
+    std::uint32_t m_flatFrom = ~0u; ///< varyings from here on are Flat (both stages: KernelGraph::flatFrom)
     bool m_points = false;       ///< vertex stage of a Topology::Points pass (writes PointSize)
     std::uint32_t m_storage = 0; ///< the last m_storage inputs are storage buffers
     bool m_compute = false;      ///< no image output
@@ -1400,11 +1403,12 @@ RasterSpirv EmitRasterSpirv(const KernelGraph& program, std::span<const Format> 
                             const KernelGraph* vertexProgram, bool mesh, std::uint32_t native, std::uint32_t storage, bool points) {
     KernelEmitter fe(program, textureFormats, Format::RGBA32F, true, varyings);
     fe.m_native = native, fe.m_storage = storage;
+    if (vertexProgram) { fe.m_flatFrom = vertexProgram->flatFrom; }
     KernelSpirv fragment = fe.Run();
     std::vector<std::uint32_t> vertex;
     if (vertexProgram) {
         KernelEmitter ve = KernelEmitter::Vertex(*vertexProgram, varyings, mesh, textureFormats, storage);
-        ve.m_points = points;
+        ve.m_points = points, ve.m_flatFrom = vertexProgram->flatFrom;
         vertex = ve.Run().words;
     } else {
         vertex = RasterVertex(varyings);

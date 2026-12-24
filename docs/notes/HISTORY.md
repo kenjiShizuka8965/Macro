@@ -1463,3 +1463,7 @@
 ## 2026-12-24 03:40 — F9 storage copies
 - FrameBuilder::CopyStorage(src, dst, words, driverCopy): driver copy on Vulkan / Metal, memcpy on software (28 GB/s vs 9 for the kernel copy), kernel elsewhere. FrameNode::copyWords (cache epoch bumped).
 - TestStorage checks both paths with a 3-word tail; op_bench mem.copy8 / mem.copy.driver for CI.
+
+## 2026-12-24 03:58 — F5 flat varyings
+- KernelGraph::flatFrom (hashed): varyings from that index are Flat (SPIR-V decoration 14, MSL [[flat]], WGSL @interpolate(flat)); the lit vertex program marks its record-material varyings 6.. flat. prepass / culling / post pass on software + Vulkan, no validation messages. Cache epoch bumped.
+- MSL switch: explicit Fma / TensorMatMul cases (macOS -Wswitch warning).

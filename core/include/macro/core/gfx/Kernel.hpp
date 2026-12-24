@@ -137,6 +137,9 @@ public:
     std::uint32_t memory = kNone;         ///< recording only: the last memory op (BufStore / BufAtomic / a LoopStart or LoopEnd carrying them)
     /// Vertex programs: the results, [position (.xy in target pixels), varying 0, varying 1, ...]; `root` unused.
     std::vector<std::uint32_t> outputs;
+    /// Vertex programs: varyings from this index on are flat (one value per triangle, no interpolation): per-draw
+    /// constants (material factors) every vertex of a draw gives the same value. ~0 = all interpolated.
+    std::uint32_t flatFrom = ~0u;
     /// Structural hash: ops, wiring, constants and offsets; not uniform *values*.
     std::uint64_t Hash() const;
     /// Number of arithmetic/sample nodes (a rough cost used by the fusion rules).

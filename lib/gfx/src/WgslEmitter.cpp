@@ -442,7 +442,9 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
     }
     std::string s;
     s += "\nstruct VOut {\n    @invariant @builtin(position) position : vec4f,\n";
-    for (std::uint32_t i = 0; i < varyings; ++i) { s += "    @location(" + std::to_string(i) + ") v" + std::to_string(i) + " : vec4f,\n"; }
+    for (std::uint32_t i = 0; i < varyings; ++i) {
+        s += "    @location(" + std::to_string(i) + ")" + (i >= g.flatFrom ? " @interpolate(flat)" : "") + " v" + std::to_string(i) + " : vec4f,\n";
+    }
     if (mesh) {
         s += "};\n\n@vertex fn vs(@builtin(vertex_index) vertex : u32, @builtin(instance_index) inst : u32) -> VOut {\n";
         s += "    let rec = P(0u) + (inst >> 16u) * (P(3u) & 0xffffu); let iid = f32(inst & 0xffffu); // draw << 16 | copy\n";

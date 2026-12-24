@@ -112,7 +112,7 @@ Skinned3 SkinVertex(KernelContext& k, int jointBuffer = 0) {
 /// The lit pass's vertex program (built once per variant). The view's image is drawn as a texture whose row 0 is the
 /// top, so y is flipped here (and the winding with it: the passes cull the other side).
 gfx::KernelGraph BuildLitVertex(bool extended, bool instanced, bool vat = false, bool hull = false, bool skin = false) {
-    return gfx::BuildVertexProgram([=](KernelContext& k) {
+    gfx::KernelGraph g = gfx::BuildVertexProgram([=](KernelContext& k) {
         const auto animated = vat ? VatVertex(k) : std::pair<Expr, Expr>{};
         const Skinned3 skinned = skin ? SkinVertex(k) : Skinned3{};
         Expr pos = vat ? animated.first : skin ? skinned.pos : Combine(k.Attribute(0), k.Attribute(1), k.Attribute(2), 1.0f);
@@ -128,6 +128,8 @@ gfx::KernelGraph BuildLitVertex(bool extended, bool instanced, bool vat = false,
         if (extended) { v.insert(v.end(), {Inst4(k, 64), Inst4(k, 68), Inst4(k, 72), Inst4(k, 76)}); } // the PBR extension values
         return gfx::VertexOutput{clip, v};
     }, extended ? kVaryingsExtended : kVaryings);
+    g.flatFrom = 6; // varyings 6.. are the draw record's material values: flat, not interpolated (report F5)
+    return g;
 }
 const gfx::KernelGraph& LitVertex(bool extended = false, bool instanced = false, bool vat = false, bool hull = false, bool skin = false) {
     if (skin) {

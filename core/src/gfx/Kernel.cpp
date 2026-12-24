@@ -510,6 +510,7 @@ void KernelGraph::SetInRange(std::uint32_t node, bool inRange) {
 std::uint64_t KernelGraph::Hash() const {
     std::uint64_t h = Mix64(0x84222325cbf29ce4ull, (std::uint64_t(root) << 8) | inputCount | (std::uint64_t(sharedWords) << 40));
     for (std::uint32_t o : outputs) { h = Mix64(h, 0x6f7574ull ^ (std::uint64_t(o) << 24)); }
+    if (flatFrom != ~0u) { h = Mix64(h, 0x666c6174ull ^ (std::uint64_t(flatFrom) << 32)); }
     // The nodes' part, cached: nodes only change through Add (which clears it). Prebuilt graphs (materials) are
     // hashed every frame by FrameShape - thousands of nodes per pass.
     if (m_nodesHashed != m_nodes.size()) {
