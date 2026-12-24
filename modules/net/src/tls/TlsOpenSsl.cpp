@@ -220,7 +220,7 @@ std::string Library() { Api& api = OpenSsl(); return api.ok ? api.version : std:
 
 } // namespace macro::net::tls
 
-#else
+#elif !defined(__APPLE__) // (Apple: TlsApple.cpp)
 namespace macro::net::tls {
 std::unique_ptr<Session> Create(const Options&, std::string& error) {
     error = "TLS is not available on this platform yet (planned: SChannel on Windows, Secure Transport on macOS, fetch in browsers)";

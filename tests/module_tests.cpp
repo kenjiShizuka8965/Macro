@@ -4519,7 +4519,9 @@ void TestHttpClient() {
     close(listener);
     // https: a local TLS server (the same OS library, server side) with the test certificate for 127.0.0.1
     std::string httpsNote = "no TLS library";
-    if (!HttpClient::TlsLibrary().empty()) {
+    const bool tlsServer = [] { std::string e; macro::net::tls::Options o; o.server = true; return !HttpClient::TlsLibrary().empty() && (macro::net::tls::Create(o, e) != nullptr || e.find("certificate") != std::string::npos); }();
+    if (!HttpClient::TlsLibrary().empty() && !tlsServer) { httpsNote = HttpClient::TlsLibrary() + " (client only: no local https server test here)"; }
+    if (tlsServer) {
         auto readText = [](const char* path) { std::ifstream f(path, std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); };
         const std::string certPem = readText("tests/data/tls/test-localhost.pem"), keyPem = readText("tests/data/tls/test-localhost.key");
         const int tl = socket(AF_INET, SOCK_STREAM, 0);
