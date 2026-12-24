@@ -1599,3 +1599,8 @@
 - apps/editor (zig-out/bin/editor, --scene FILE): imui Hierarchy (tree by Parent; + / Dup / Del / Prefab), Inspector (every reflected component, widgets by field type, Add component / Remove, one undo step per drag), top-down scene view (grid, markers, names, parent links, facing, selection ring, X / Z / free move gizmo with snapping, children follow, pan / zoom / frame), Toolbar (New / Open / Save / Undo / Redo / Play / Pause / Step / Stop), Assets (prefabs: place a copy). Play-in-editor snapshots the scene (scene::Save) and restores it on Stop; demo components Spinner / Bobber / Marker.
 - Checked with TAS screenshots on gfx and gl (demo scene; Play turns the spinner, the moon orbits).
 - MANUAL_TESTS M14-M16 added.
+
+## 2026-12-24 13:21 - batch check after 15b / 16 work: all pass
+- `zig build test` (core, gfx, module, wasm, fuzz short): pass (fixed: the fuzz target needed text/LineBreak.cpp).
+- Web build + WebGPU tests: pass (fixed: WasmJit.cpp included sys/mman.h on wasi).
+- Windows cross build: 20 exes. render_validate gallery gl vs gfx: pass. Lint 0. macOS single-file compiles of the new files: clean (removed BatchRenderer2D's unused NextCodepoint).

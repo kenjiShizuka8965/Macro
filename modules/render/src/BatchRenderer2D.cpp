@@ -223,23 +223,6 @@ void BatchRenderer2D::DrawMesh(std::span<const Vertex2D> vertices, std::span<con
     CountSource();
 }
 
-namespace {
-/// Next code point of a UTF-8 string (invalid bytes come out as '?').
-std::uint32_t NextCodepoint(std::string_view text, std::size_t& i) {
-    const auto byte = [&](std::size_t k) { return static_cast<std::uint32_t>(static_cast<unsigned char>(text[k])); };
-    const std::uint32_t c = byte(i++);
-    if (c < 0x80) { return c; }
-    const int extra = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : -1;
-    if (extra < 0 || i + static_cast<std::size_t>(extra) > text.size()) { return '?'; }
-    std::uint32_t cp = c & (0x3Fu >> extra);
-    for (int k = 0; k < extra; ++k) {
-        const std::uint32_t b = byte(i++);
-        if ((b & 0xC0) != 0x80) { return '?'; }
-        cp = (cp << 6) | (b & 0x3F);
-    }
-    return cp;
-}
-} // namespace
 
 void BatchRenderer2D::DrawText(const Font& font, std::string_view text, Vec2 position, float height, Color color, std::int16_t layer, DrawSpace space) {
     if (font.isFallback || !font.texture.IsValid()) { DrawText(text, position, height, color, layer, space); return; }
