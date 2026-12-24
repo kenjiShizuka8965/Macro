@@ -1,0 +1,56 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>MacroEngine - mods in the browser engine</title></head>
+<body style="background:#222;color:#ddd;font:14px monospace">
+<pre id="log"></pre>
+<script src="macro_web.js"></script>
+<script>
+// Runs mods_web_tests.wasm (tests/mods_web_tests.cpp): mod modules in the page's own WebAssembly engine through
+// macro_web.js's bridge (MacroWeb.wasmBridge), as a web build of a game runs them.
+(async () => {
+  const log = (s) => { document.getElementById("log").textContent += s + "\n"; console.log(s); };
+  let instance = null;
+  const memory = () => instance.exports.memory;
+  const u8 = () => new Uint8Array(memory().buffer), dv = () => new DataView(memory().buffer);
+  let line = "";
+  const wasi = {
+    fd_write(fd, iovs, n, out) {
+      let written = 0;
+      for (let i = 0; i < n; i++) {
+        const p = dv().getUint32(iovs + i * 8, true), len = dv().getUint32(iovs + i * 8 + 4, true);
+        line += new TextDecoder().decode(u8().slice(p, p + len)); written += len;
+      }
+      let nl; while ((nl = line.indexOf("\n")) >= 0) { log(line.slice(0, nl)); line = line.slice(nl + 1); }
+      dv().setUint32(out, written, true); return 0;
+    },
+    clock_time_get(id, precision, out) { dv().setBigUint64(out, BigInt(Math.round(performance.now() * 1e6)), true); return 0; },
+    random_get(ptr, len) { crypto.getRandomValues(u8().subarray(ptr, ptr + len)); return 0; },
+    environ_sizes_get(c, s) { dv().setUint32(c, 0, true); dv().setUint32(s, 0, true); return 0; },
+    environ_get() { return 0; },
+    args_sizes_get(c, s) { dv().setUint32(c, 0, true); dv().setUint32(s, 0, true); return 0; },
+    args_get() { return 0; },
+    proc_exit(code) { throw new Error("exit " + code); },
+  };
+  const module = await WebAssembly.compileStreaming(fetch("mods_web_tests.wasm"));
+  const imports = { macro: MacroWeb.wasmBridge(memory, () => instance.exports), wasi_snapshot_preview1: {} };
+  for (const imp of WebAssembly.Module.imports(module)) {
+    if (imp.module === "wasi_snapshot_preview1") imports.wasi_snapshot_preview1[imp.name] = wasi[imp.name] || (() => 52);
+  }
+  instance = await WebAssembly.instantiate(module, imports);
+  if (instance.exports._initialize) instance.exports._initialize();
+  const put = async (url) => {
+    const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+    const p = instance.exports.macro_web_alloc(bytes.length);
+    u8().set(bytes, p);
+    return [p, bytes.length];
+  };
+  const [hp, hn] = await put("mods/hello.wasm"), [gp, gn] = await put("mods/greedy.wasm");
+  const t0 = performance.now();
+  const failures = instance.exports.run_tests(hp, hn, gp, gn);
+  log(`(${(performance.now() - t0).toFixed(1)} ms)`);
+  document.title = failures === 0 ? "PASSED" : "FAILED";
+  log("done: " + document.title);
+})().catch((e) => { console.error("harness error: " + e.stack); document.title = "FAILED"; });
+</script>
+</body>
+</html>

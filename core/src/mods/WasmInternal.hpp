@@ -110,6 +110,9 @@ public:
     std::vector<CompiledFunc> funcs;             ///< defined functions (index - numImportedFuncs)
     std::int64_t start = -1;
     std::shared_ptr<JitCode> jit;                ///< machine code, when compiled
+    std::vector<std::uint8_t> browserBytes;      ///< CompileOptions::browser: the binary for the page's engine
 };
+
+void BrowserDestroy(std::int32_t handle); ///< WasmBrowser.cpp
 
 } // namespace macro::wasm

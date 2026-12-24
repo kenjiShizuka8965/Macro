@@ -45,6 +45,11 @@ Without the engine (tools, tests) the same works by hand: `ModManager mods(cfg);
 - **Budgets come from the profile:** `fuelPerCall` (a deterministic instruction count), `millisecondsPerCall`
   (wall clock, for runaway loops) and `maxMemoryPages`. A mod that traps or overruns is stopped and reported, and
   the game carries on.
+- **Web builds** run mods in the browser's own WebAssembly engine (about 6x our interpreter on a countdown loop):
+  `CompileOptions::browser`, through macro_web.js's bridge. Fuel still works (the module is rewritten to count its
+  own instructions: `InstrumentFuel`); time deadlines, interrupts and memory page caps do not, and deterministic
+  profiles stay on our interpreter (browsers do not canonicalise NaNs). Host functions see the mod's memory as
+  copies written back when they return.
 - **Determinism:** `ModProfile::deterministic` (canonical NaNs). The core API offers only simulation time and a
   per-mod seeded random, so a mod can run inside rollback or replays. `Fingerprint()` goes into multiplayer and
   replay headers.
@@ -73,6 +78,5 @@ profile allows.
 ## Not done yet
 
 - **Mod menu UI:** games build their own on `IModSystem` (a ready-made HTML page would help).
-- **Web:** use the browser's own WebAssembly engine instead of our interpreter (faster).
 - **Spec suite:** names.wast's first module is skipped, because the dev-time assembler rejects it. The 3.0 test suite
   will be added for any proposals we adopt (tail calls, memory64).

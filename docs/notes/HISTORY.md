@@ -1639,3 +1639,8 @@
 ## 2026-12-24 14:47 - imui docking
 - imui: dock windows to the four screen edges (drag a title onto an edge target), tabs per edge, drag a tab out to float, splitter on the inner edge, FreeArea(), DockWindow(), SaveLayout / LoadLayout (text). Docked windows sit under floating ones. Core test covers tabs, free area, drag-to-dock, layout round trip.
 - Editor: starts docked (Toolbar top, Hierarchy + Assets tabs left, Inspector right); layout saved to <scene folder>/layout.txt on exit. TAS-checked: Inspector undocked and re-docked as a third tab on the left.
+
+## 2026-12-24 14:57 - web mods in the browser's WebAssembly engine
+- wasm::InstrumentFuel: rewrites a module to meter itself (exported i64 global __macro_fuel, charged at function entry and loop heads by the instructions per iteration; `unreachable` below zero). All 1240 valid spec modules still validate afterwards; LoopModule runs the same and stops when the fuel is spent.
+- CompileOptions::browser (web builds): Instantiate hands the (instrumented) bytes to the page via macro_web.js's bridge (wasm_create / wasm_call / wasm_mem_*), host functions come back through the exported macro_wasm_host; ModContext::Bytes uses copies written back after each host call. ModManager uses it unless the profile is deterministic, and falls back to our interpreter if it fails.
+- tests/mods_web_tests.cpp + tools/web/mods_web_tests.html (run_gfx_web_tests.py --mods, added to the CI web job): calls, results, fuel, traps, hello's log through the bridge, greedy stopped by fuel: PASSED in headless Chrome. Countdown: 1.34 ns/iteration in the page's engine vs 8.34 in our interpreter.

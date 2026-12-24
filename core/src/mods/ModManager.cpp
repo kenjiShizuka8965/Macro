@@ -346,6 +346,8 @@ std::vector<std::string> ModManager::Apply() {
         if (mod->rng == 0) { mod->rng = 1; }
         wasm::CompileOptions options;
         options.fuel = true, options.canonicalNaN = profile->deterministic;
+        // web builds: the page's engine (its JIT) unless the profile needs bit-exact floats; ours if that fails
+        options.browser = !profile->deterministic && wasm::BrowserEngineAvailable();
         std::string error;
         auto module = wasm::Decode(bytes, options, &error);
         if (!module) { fail("invalid wasm: " + error); continue; }
@@ -354,6 +356,11 @@ std::vector<std::string> ModManager::Apply() {
         wasm::Limits limits;
         limits.maxMemoryPages = profile->maxMemoryPages;
         mod->instance = wasm::Instance::Instantiate(module, imports, limits, &error);
+        if (!mod->instance && options.browser && error.rfind("browser engine:", 0) == 0) {
+            options.browser = false;
+            module = wasm::Decode(bytes, options, &error);
+            mod->instance = module ? wasm::Instance::Instantiate(module, imports, limits, &error) : nullptr;
+        }
         if (!mod->instance) {
             if (error.rfind("unknown import", 0) == 0) { error += " (not offered to profile \"" + profile->name + "\" or not granted)"; }
             fail(error);

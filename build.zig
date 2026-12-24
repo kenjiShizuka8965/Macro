@@ -325,7 +325,7 @@ pub fn build(b: *std.Build) void {
     core.root_module.addIncludePath(b.path("core/include"));
     core.root_module.addCSourceFiles(.{
         .root = b.path("core/src"),
-        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gguf.cpp", "Gltf.cpp", "GltfDraco.cpp", "Dialogue.cpp", "SpringBones.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/SoftBody.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "audio/Voice.cpp", "audio/Viseme.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "anim/Locomotion.cpp", "anim/Inertialize.cpp", "anim/Contacts.cpp", "anim/AvatarState.cpp", "anim/Social.cpp", "anim/BodyIk.cpp", "anim/Retarget.cpp", "Bvh.cpp", "Celestial.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "simd/Gemm.cpp", "simd/Convert.cpp", "vr/VrBody.cpp", "vr/ControllerAnimator.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "Svg.cpp", "ui/Imui.cpp", "Reflect.cpp", "SceneFile.cpp", "text/OpenType.cpp", "text/Shaping.cpp", "text/Msdf.cpp", "text/LineBreak.cpp", "text/Bidi.cpp", "mods/WasmDecode.cpp", "mods/WasmInstance.cpp", "mods/WasmJit.cpp", "mods/WasmJitX64.cpp", "mods/WasmJitArm64.cpp", "mods/ModApi.cpp", "mods/ModManager.cpp", "mods/ModsModule.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
+        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gguf.cpp", "Gltf.cpp", "GltfDraco.cpp", "Dialogue.cpp", "SpringBones.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/SoftBody.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "audio/Voice.cpp", "audio/Viseme.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "anim/Locomotion.cpp", "anim/Inertialize.cpp", "anim/Contacts.cpp", "anim/AvatarState.cpp", "anim/Social.cpp", "anim/BodyIk.cpp", "anim/Retarget.cpp", "Bvh.cpp", "Celestial.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "simd/Gemm.cpp", "simd/Convert.cpp", "vr/VrBody.cpp", "vr/ControllerAnimator.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "Svg.cpp", "ui/Imui.cpp", "Reflect.cpp", "SceneFile.cpp", "text/OpenType.cpp", "text/Shaping.cpp", "text/Msdf.cpp", "text/LineBreak.cpp", "text/Bidi.cpp", "mods/WasmDecode.cpp", "mods/WasmInstance.cpp", "mods/WasmJit.cpp", "mods/WasmJitX64.cpp", "mods/WasmJitArm64.cpp", "mods/WasmFuel.cpp", "mods/WasmBrowser.cpp", "mods/ModApi.cpp", "mods/ModManager.cpp", "mods/ModsModule.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
         .flags = ctx.cpp,
     });
     // meshoptimizer (MIT): glTF meshopt decoding now; simplification (LODs) later.
@@ -507,6 +507,20 @@ pub fn build(b: *std.Build) void {
         b.getInstallStep().dependOn(&b.addInstallArtifact(fs_tests, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
         b.installFile("tools/web/fs_web_tests.html", "web/fs_web_tests.html");
         b.installFile("apps/web/macro_web.js", "web/macro_web.js"); // (the fs page uses its storage mirror: a 404 failed every browser run)
+        // Mods in the browser's own WebAssembly engine: zig-out/web/mods_web_tests.html, run by run_gfx_web_tests.py --mods.
+        const mods_tests = b.addExecutable(.{ .name = "mods_web_tests", .root_module = newModule(ctx) });
+        mods_tests.wasi_exec_model = .reactor;
+        mods_tests.entry = .disabled;
+        mods_tests.rdynamic = true;
+        mods_tests.initial_memory = 32 * 1024 * 1024;
+        mods_tests.max_memory = 256 * 1024 * 1024;
+        mods_tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{"mods_web_tests.cpp"}, .flags = ctx.cpp });
+        mods_tests.root_module.addIncludePath(b.path("core/include"));
+        mods_tests.root_module.linkLibrary(core);
+        b.getInstallStep().dependOn(&b.addInstallArtifact(mods_tests, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
+        b.installFile("tools/web/mods_web_tests.html", "web/mods_web_tests.html");
+        b.installFile("tests/mods/hello.wasm", "web/mods/hello.wasm");
+        b.installFile("tests/mods/greedy.wasm", "web/mods/greedy.wasm");
         // The voice / text chat in the browser (apps/voice_chat): zig-out/web/voice_chat.html, joins over WebSocket.
         const chat_web = b.addExecutable(.{ .name = "voice_chat", .root_module = newModule(ctx) });
         chat_web.wasi_exec_model = .reactor;

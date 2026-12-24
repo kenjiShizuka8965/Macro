@@ -1480,6 +1480,9 @@ bool Decoder::Section(std::uint8_t id, Reader& s) {
 std::shared_ptr<Module> Decode(std::span<const std::uint8_t> bytes, const CompileOptions& options, std::string* error) {
     auto module = std::make_shared<Module>();
     module->options = options;
+#if defined(__wasm__)
+    if (options.browser) { module->browserBytes.assign(bytes.begin(), bytes.end()); }
+#endif
     Decoder d{*module, Reader{bytes.data(), bytes.data() + bytes.size(), error}, error, false, 0, 0, {}};
     Reader& r = d.r;
     if (bytes.size() < 4 || std::memcmp(bytes.data(), "\0asm", 4) != 0) { r.Fail("magic header not detected"); return nullptr; }

@@ -371,6 +371,105 @@ onmessage = (e) => {
   close();
 };`;
   let workerUrl = null;
+
+  // ---------------------------------------------------------------- browser WebAssembly engine for mods
+  // wasm::CompileOptions::browser: a mod module runs in the page's engine (its JIT). Slots are 64-bit values in the
+  // engine's memory; signatures are text ("iI:f": params, colon, results; i i32, I i64, f f32, d f64). Host functions
+  // call back into the engine's macro_wasm_host. A trap comes back as the engine's Trap code.
+  function wasmBridge(getMemory, getExports) {
+    const handles = [null];
+    const view = () => new DataView(getMemory().buffer);
+    const bytesOf = (p, n) => new Uint8Array(getMemory().buffer, p, n);
+    const str = (p, n) => new TextDecoder().decode(bytesOf(p, n).slice());
+    const HOST = {}; // thrown through the mod when a host function fails
+    const load = (dv, slots, i, t) => t === "i" ? dv.getInt32(slots + 8 * i, true) : t === "I" ? dv.getBigInt64(slots + 8 * i, true)
+                                    : t === "f" ? dv.getFloat32(slots + 8 * i, true) : dv.getFloat64(slots + 8 * i, true);
+    const store = (dv, slots, i, t, v) => {
+      if (t === "i") { dv.setInt32(slots + 8 * i, v | 0, true); dv.setInt32(slots + 8 * i + 4, 0, true); }
+      else if (t === "I") dv.setBigInt64(slots + 8 * i, BigInt.asIntN(64, BigInt(v)), true);
+      else if (t === "f") { dv.setFloat32(slots + 8 * i, v, true); dv.setInt32(slots + 8 * i + 4, 0, true); }
+      else dv.setFloat64(slots + 8 * i, v, true);
+    };
+    const trapOf = (e, h) => { // the engine's Trap codes (Wasm.hpp: None 0, Unreachable 1, ... HostError 13)
+      if (e === HOST) return h.hostTrap || 13;
+      if (h.fuel && h.fuel.value < 0n) return 11; // OutOfFuel
+      const m = String(e && e.message || e).toLowerCase();
+      if (e instanceof RangeError || m.includes("call stack")) return 10;
+      if (m.includes("unreachable")) return 1;
+      if (m.includes("out of bounds") && m.includes("memory")) return 2;
+      if (m.includes("by zero")) return 3;
+      if (m.includes("unrepresentable") || m.includes("invalid conversion")) return 5;
+      if (m.includes("overflow")) return 4;
+      if (m.includes("signature") || m.includes("type mismatch")) return 8;
+      if (m.includes("table index") || m.includes("table")) return 9;
+      if (m.includes("element")) return 6;
+      if (m.includes("null")) return 14;
+      if (m.includes("out of bounds")) return 2;
+      return 13; // HostError: something else went wrong
+    };
+    return {
+      wasm_available: () => 1,
+      wasm_create(bytesPtr, size, instance, sigsPtr, sigsLen, errorPtr, errorCap) {
+        try {
+          const module = new WebAssembly.Module(bytesOf(bytesPtr, size).slice());
+          const sigs = sigsLen ? str(sigsPtr, sigsLen).split(";") : [];
+          const h = { instance: null, memory: null, fuel: null, hostTrap: 0, slots: 0 };
+          const imports = {};
+          let k = 0;
+          for (const imp of WebAssembly.Module.imports(module)) {
+            if (imp.kind !== "function") throw new Error("function imports only");
+            const index = k, [params, results] = sigs[k++].split(":");
+            (imports[imp.module] ||= {})[imp.name] = (...args) => {
+              const ex = getExports(), slots = ex.macro_web_alloc(8 * Math.max(params.length, results.length, 1));
+              let dv = view();
+              for (let i = 0; i < params.length; i++) store(dv, slots, i, params[i], args[i]);
+              const t = ex.macro_wasm_host(instance, index, slots);
+              dv = view(); // (the engine's memory may have grown)
+              const out = [];
+              for (let i = 0; i < results.length; i++) out.push(load(dv, slots, i, results[i]));
+              ex.macro_web_free(slots);
+              if (t !== 0) { h.hostTrap = t; throw HOST; }
+              return results.length === 0 ? undefined : results.length === 1 ? out[0] : out;
+            };
+          }
+          h.instance = new WebAssembly.Instance(module, imports);
+          for (const v of Object.values(h.instance.exports)) {
+            if (v instanceof WebAssembly.Memory && !h.memory) h.memory = v;
+          }
+          h.fuel = h.instance.exports.__macro_fuel || null;
+          handles.push(h);
+          return handles.length - 1;
+        } catch (e) {
+          const msg = new TextEncoder().encode(String(e && e.message || e)).subarray(0, errorCap);
+          bytesOf(errorPtr, msg.length).set(msg);
+          return 0;
+        }
+      },
+      wasm_call(handle, namePtr, nameLen, slots, sigPtr, sigLen, fuelPtr) {
+        const h = handles[handle], [params, results] = str(sigPtr, sigLen).split(":");
+        const f = h.instance.exports[str(namePtr, nameLen)];
+        let dv = view();
+        const args = [];
+        for (let i = 0; i < params.length; i++) args.push(load(dv, slots, i, params[i]));
+        if (h.fuel && fuelPtr) h.fuel.value = dv.getBigInt64(fuelPtr, true);
+        h.hostTrap = 0;
+        let trap = 0, r;
+        try { r = f(...args); } catch (e) { trap = trapOf(e, h); }
+        dv = view();
+        if (h.fuel && fuelPtr) dv.setBigInt64(fuelPtr, h.fuel.value, true);
+        if (trap === 0) {
+          const out = results.length === 1 ? [r] : (r || []);
+          for (let i = 0; i < results.length; i++) store(dv, slots, i, results[i], out[i]);
+        }
+        return trap;
+      },
+      wasm_mem_size: (handle) => (handles[handle].memory ? handles[handle].memory.buffer.byteLength : 0),
+      wasm_mem_read(handle, address, size, dst) { bytesOf(dst, size).set(new Uint8Array(handles[handle].memory.buffer, address, size)); },
+      wasm_mem_write(handle, address, size, src) { new Uint8Array(handles[handle].memory.buffer, address, size).set(bytesOf(src, size)); },
+      wasm_destroy(handle) { handles[handle] = null; },
+    };
+  }
+
   const macroImports = {
     spawn_worker(index, stackTop, tls, shared) {
       workerUrl ??= URL.createObjectURL(new Blob([WORKER_SOURCE], { type: "text/javascript" }));
@@ -608,6 +707,7 @@ onmessage = (e) => {
     const threaded = !!wasmThreads && threads !== 0 && self.crossOriginIsolated === true;
     threadOption = threads;
     wasmModule = await WebAssembly.compileStreaming(fetch(threaded ? wasmThreads : wasm));
+    Object.assign(macroImports, wasmBridge(() => memory, () => exports)); // (mods in the page's engine)
     const imports = { wasi_snapshot_preview1: wasi, webgl, macro: macroImports };
     // Builds that link the gfx renderer import its WebGPU half (macro_webgpu.js, optional on the page): without
     // it, every call answers 0 and gfx falls back to its software backend.
@@ -679,5 +779,5 @@ onmessage = (e) => {
   // storage / restoreStorage: exposed for the file system storage tests (tools/web/fs_web_tests.html); the
   // engine start() uses them through the same objects.
   return { start, onLog: null, get exports() { return exports; }, get memory() { return memory; }, get workers() { return workers.length; },
-           get storage() { return storage; }, restoreStorage };
+           get storage() { return storage; }, restoreStorage, wasmBridge };
 })();

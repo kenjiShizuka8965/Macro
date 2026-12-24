@@ -52,7 +52,7 @@ std::int32_t MemoryInst::Grow(std::uint32_t pages, std::uint32_t cap) {
     return std::int32_t(old);
 }
 
-Instance::~Instance() = default;
+Instance::~Instance() { if (m_external > 0) { BrowserDestroy(m_external); } }
 
 std::int64_t Instance::NowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -124,6 +124,12 @@ std::unique_ptr<Instance> Instance::Instantiate(std::shared_ptr<Module> module, 
         f->typeId = m.typeIds[m.funcTypes[index]], f->type = m.info.types[m.funcTypes[index]];
         f->owner = inst.get(), f->index = index;
         inst->m_funcs.push_back(std::move(f));
+    }
+    if (!m.browserBytes.empty()) { // the page's engine runs it: nothing more to build here
+        if (m.numImportedTables || m.numImportedMemories || m.numImportedGlobals) { return fail("browser engine: function imports only"); }
+        std::string why;
+        if (!inst->BrowserCreate(&why)) { return fail("browser engine: " + why); }
+        return inst;
     }
     for (std::size_t i = m.numImportedTables; i < m.tables.size(); ++i) {
         const TableDesc& d = m.tables[i];
@@ -213,6 +219,19 @@ Trap Instance::Call(std::string_view exportName, std::span<const Value> args, st
 Trap Instance::Call(const FuncInst& func, std::span<const Value> args, std::vector<Value>* results) {
     if (args.size() != func.type.params.size()) { m_trapMessage = "wrong argument count"; return Trap::HostError; }
     Instance& runner = func.owner ? *func.owner : *this;
+    if (runner.m_external > 0) { // the page's engine
+        std::uint64_t slots[64] = {};
+        if (func.type.params.size() > 64 || func.type.results.size() > 64) { m_trapMessage = "too many values for the browser bridge"; return Trap::HostError; }
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            if (args[i].type != func.type.params[i]) { m_trapMessage = "wrong argument type"; return Trap::HostError; }
+            slots[i] = args[i].bits;
+        }
+        const Trap t = runner.BrowserCall(func, slots);
+        if (t == Trap::None && results) {
+            for (std::size_t i = 0; i < func.type.results.size(); ++i) { results->push_back({func.type.results[i], slots[i]}); }
+        }
+        return t;
+    }
     std::uint64_t* slots = runner.m_reentry ? runner.m_reentry : runner.m_stack.data();
     const std::size_t need = std::max(func.type.params.size(), func.type.results.size());
     if (slots + need > runner.m_stack.data() + runner.m_stack.size()) { return Trap::CallStackExhausted; }

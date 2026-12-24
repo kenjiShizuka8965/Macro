@@ -59,7 +59,14 @@ struct CompileOptions {
     bool fuel = false;          ///< emit fuel checks (needed for fuel budgets and interrupts)
     bool canonicalNaN = false;  ///< determinism: every float arithmetic result with a NaN becomes the canonical NaN
     bool jit = true;            ///< compile to machine code where the CPU has a backend (x86-64); else interpret
+    /// Web builds: run in the page's own WebAssembly engine (its JIT) instead of our interpreter. Function imports
+    /// only; fuel works (InstrumentFuel), deadlines / interrupts and memory page caps do not; floats are not
+    /// canonicalised (don't combine with canonicalNaN). Ignored on native builds. Instantiate fails if the page has
+    /// no bridge (macro_web.js), so callers can fall back.
+    bool browser = false;
 };
+/// True on a web build whose page offers the browser engine bridge.
+bool BrowserEngineAvailable();
 /// True when this build / CPU can compile wasm to machine code.
 bool JitSupported();
 
@@ -75,6 +82,11 @@ struct GlobalInst;
 
 /// Host function: arguments in slots[0..params), results written to slots[0..results). Return Trap::None or a trap.
 using HostFn = std::function<Trap(Instance& caller, std::uint64_t* slots)>;
+
+/// A copy of `bytes` that meters itself (for engines we cannot meter: the browser's): adds and exports a mutable i64
+/// global "__macro_fuel"; each function entry and loop head subtracts its instruction count and runs `unreachable`
+/// below zero. Empty (with *error) if the module cannot be read.
+std::vector<std::uint8_t> InstrumentFuel(std::span<const std::uint8_t> bytes, std::string* error = nullptr);
 
 /// Decodes, validates and compiles. Null on error (message in *error).
 std::shared_ptr<Module> Decode(std::span<const std::uint8_t> bytes, const CompileOptions& options = {}, std::string* error = nullptr);
@@ -164,6 +176,12 @@ public:
     const std::string& TrapMessage() const { return m_trapMessage; }
     void SetTrapMessage(std::string message) { m_trapMessage = std::move(message); }
     void* userData = nullptr;        ///< for host functions (the mod, its permissions...)
+    /// Running in the browser's engine (CompileOptions::browser): Memory() is null; host functions reach the
+    /// instance's memory through ExternalBytes (a copy, written back when the host function returns).
+    bool IsExternal() const { return m_external > 0; }
+    std::span<std::uint8_t> ExternalBytes(std::uint32_t address, std::uint32_t size);
+    /// (web bridge) runs import `index` for the page; slots as for HostFn.
+    Trap RunHostForBrowser(std::uint32_t index, std::uint64_t* slots);
 
 private:
     friend struct Interpreter;
@@ -171,6 +189,9 @@ private:
     friend class Imports;
     Instance() = default;
     Trap Run(const FuncInst& func, std::uint64_t* slots);
+    bool BrowserCreate(std::string* error);
+    Trap BrowserCall(const FuncInst& func, std::uint64_t* slots);
+    void FlushExternal();
 
     std::shared_ptr<Module> m_module;
     Limits m_limits;
@@ -188,6 +209,8 @@ private:
     std::int64_t m_deadlineNs = 0;
     std::uint32_t m_clockCountdown = 256;
     std::string m_trapMessage;
+    std::int32_t m_external = 0;    ///< browser engine handle (0 = ours)
+    std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> m_externalCopies; ///< ExternalBytes during a host call
 };
 
 } // namespace macro::wasm

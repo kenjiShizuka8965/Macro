@@ -451,6 +451,41 @@ void TestVersions() {
     CHECK(!VersionSatisfies("1.0.0", "1.0.1"));
 }
 
+/// InstrumentFuel: the metered copy still validates (every spec module), behaves the same with enough fuel, and an
+/// endless loop stops with `unreachable` once the exported counter is spent.
+void TestInstrumentFuel(const std::map<std::string, std::string>& pack) {
+    std::printf("fuel instrumentation\n");
+    int modules = 0, bad = 0;
+    for (const auto& [name, data] : pack) {
+        if (name.size() < 5 || name.compare(name.size() - 5, 5, ".wasm") != 0) { continue; }
+        const std::span<const std::uint8_t> bytes(reinterpret_cast<const std::uint8_t*>(data.data()), data.size());
+        CompileOptions plain;
+        plain.jit = false;
+        if (!Decode(bytes, plain)) { continue; } // (invalid on purpose: assert_invalid modules)
+        ++modules;
+        std::string err;
+        const std::vector<std::uint8_t> metered = InstrumentFuel(bytes, &err);
+        if (metered.empty() || !Decode(metered, plain, &err)) { if (++bad <= 3) { std::printf("  %s: %s\n", name.c_str(), err.c_str()); } }
+    }
+    std::printf("  %d spec modules instrumented, %d failed to validate afterwards\n", modules, bad);
+    CHECK(modules > 100 && bad == 0);
+    const std::vector<std::uint8_t> loop = LoopModule();
+    const std::vector<std::uint8_t> metered = InstrumentFuel(loop);
+    auto mod = Decode(metered, {});
+    auto inst = mod ? Instance::Instantiate(mod, {}) : nullptr;
+    CHECK(inst != nullptr);
+    if (!inst) { return; }
+    auto fuel = inst->ExportedGlobal("__macro_fuel");
+    CHECK(fuel && fuel->type == ValType::I64 && fuel->mutable_);
+    std::vector<Value> r;
+    fuel->bits = 100000;
+    CHECK(inst->Call("loop", std::vector<Value>{Value::I32(10)}, &r) == Trap::None && r.size() == 1 && r[0].i32() == 0);
+    const std::int64_t used = 100000 - std::int64_t(fuel->bits);
+    CHECK(used > 10 && used < 400);
+    fuel->bits = 1000;
+    CHECK(inst->Call("loop", std::vector<Value>{Value::I32(100000)}, &r) == Trap::Unreachable && std::int64_t(fuel->bits) < 0);
+}
+
 void TestModManager() {
     std::printf("mod manager\n");
     using namespace macro::mods;
@@ -639,6 +674,7 @@ int main(int argc, char** argv) {
         TestModHeader();
         TestVersions();
         TestModManager();
+        TestInstrumentFuel(pack);
         TestPerformance(false);
         if (JitSupported()) { TestPerformance(true); }
     }

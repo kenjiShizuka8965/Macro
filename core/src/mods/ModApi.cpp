@@ -22,6 +22,11 @@ bool ValidUtf8(std::string_view s) {
 } // namespace
 
 std::span<std::uint8_t> ModContext::Bytes(std::uint32_t address, std::uint32_t size) {
+    if (instance.IsExternal()) { // the browser's engine: a copy, written back when this host function returns
+        const std::span<std::uint8_t> copy = instance.ExternalBytes(address, size);
+        if (copy.data() == nullptr && size > 0) { Fail("pointer out of range"); }
+        return copy;
+    }
     wasm::MemoryInst* mem = instance.Memory();
     if (!mem || std::uint64_t(address) + size > mem->bytes.size()) {
         Fail("pointer out of range");
