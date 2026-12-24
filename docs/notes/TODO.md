@@ -47,11 +47,11 @@
       device pickers
 
 ## D. wasm
-- [ ] libmacro_wasm behind a core IScriptRuntime interface (ModManager can host another runtime, e.g. C#)
-- [ ] Security: decoder + instantiate + call fuzz target in fuzz_parsers (harness in /tmp/wf/fuzz.cpp, recreate if
-      gone); speculation masking of memory indices in the JITs; browser memory cap; host API review
+- [x] libmacro_wasm (lib/wasm) + modules/mods; IModSystem in core is the seam for another runtime
+- [x] Security: fuzz target, Spectre v1 masking (JITs + interpreter), browser caps (CapResources), host API review
 - [ ] Interpreter superinstructions + segment batching; vectorised dense BufLoad
 - [ ] Disk cache of compiled code (true AoT); deterministic code paths without fast-math (ReleaseFast = -Ofast)
+- [ ] Optional: CompileOptions switch for the speculation mask (trusted mods), PeerTransport-style lazy compile
 
 ## E. Media codecs
 - [ ] Animated GIF / WebP / APNG (own decoders), AVIF; UI image element that animates; audio format gaps

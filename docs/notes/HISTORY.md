@@ -1752,3 +1752,15 @@
   when a name has both); HttpClient and the native WebSocket client use it, so neither blocks a frame on DNS.
   Lint R11 allows Resolver.cpp's thread. Tests connect by name (localhost).
 - Tried Poly1305 radix 2^44: AEAD 0.78 vs 0.80 ms/MB on the sandbox Xeon -> reverted (not worth the code).
+
+## 24 Dec 19:58
+- D (wasm): fuzz target in fuzz_parsers (mutated spec modules, decode/instantiate/call, interpreter + JIT; short run
+  in every zig build test; MACRO_FUZZ_SAVE_WASM keeps the input). First run "crashed": UBSan's -fsanitize=function
+  reads a word before indirect-call targets, unmapped before the page-aligned JIT entry -> JitRun exempt. Full
+  fuzz: 8949 modules, 21881 calls, no crash.
+- Spectre v1: JITs mask the address after the bounds compare (x64 cmova, arm64 csel); interpreter + call_indirect
+  + table.get/set use IndexNoSpec. Memory-load benchmark added (JIT 0.95 -> 1.06 ns/load here).
+- Browser engine: CapResources writes our page / table caps into the module (spec: 1233 capped + valid, 7 refused).
+- Host API reviewed (Bytes range checks, UTF-8, no raw pointers, no high-res clock); docs/design/Mods.md "Security".
+- Library split: lib/wasm (macro_wasm) + modules/mods (macro_mods); core keeps IModSystem + ModFiles.
+- qemu-user-static installed in the sandbox: tools/dev/wasm_test_arm64.sh runs the AArch64 JIT (spec suite passes).
