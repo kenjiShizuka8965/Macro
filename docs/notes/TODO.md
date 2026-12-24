@@ -1063,7 +1063,7 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 ## GLM report F (23 Dec, docs/research/reports/2026-12-23-F-gfx-performance-per-watt.md) - gfx perf per watt
 - [~] F1 Linux GPU watts + clocks per op: counters.py now prefers power1_input (gpu0 read 0 J), CI prints the telemetry
       files it found; next: gpu_metrics blob, an A/B run with profile_peak (median 526 vs min 712 GB/s = DPM ramping).
-- [ ] F2 matrix path: pack f16 staging (PackHalf2 -> word stores), double-buffer the K loop (one barrier per chunk);
+- [~] F2 matrix path: Matrix64Prefetch A/B (next K chunk carried in registers; op_bench lib.matmul.mu64p) - read CI; f16 staging packing still open.
       fp32: double-buffered staging. (t128 lost on occupancy: check VGPRs with RADV_DEBUG=shaderstats first.)
 - [ ] F3 depth export: MRT second output from the lit pass instead of re-running opaque draws; it breaks the lit
       chain (heap copy-out/in per material group); depthFull can stay RGBA16F-sized.

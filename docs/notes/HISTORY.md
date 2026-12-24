@@ -1472,3 +1472,6 @@
 - CI (3692991, xtx): shared.reduce.sg 667 GB/s vs 576 for the shared-memory tree. GroupScan64 now scans per subgroup + one shared pass (TestKernelLibrary exact on llvmpipe, 8 lanes).
 - m5-air (2b7f1e0): fp16 matmul through packed tensor ops 4178 GFLOPS (was 2338) although the run was throttled.
 - Web tests: Snap Chromium profile dir moved to ~/snap/chromium/common (xtx failed on ~/.cache).
+
+## 2026-12-24 04:30 — F2 register double buffering (A/B)
+- MatMulMatrix64(prefetch): the next K chunk's global loads are issued before this chunk's MatMulTiles and carried in the loop (MatMulVariant::Matrix64Prefetch, op_bench lib.matmul.mu64p). Exact in TestKernelLibrary (software + llvmpipe). Bug on the way: the loop index is already a float (ToFloat on it gave garbage).
