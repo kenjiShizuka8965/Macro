@@ -15,14 +15,6 @@ std::uint64_t Fnv(std::string_view s, std::uint64_t h) {
 }
 Color Mix(Color a, Color b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t}; }
 bool Inside(Rect r, Vec2 p) { return p.x >= r.min.x && p.x < r.max.x && p.y >= r.min.y && p.y < r.max.y; }
-std::string Utf8(char32_t c) {
-    std::string s;
-    if (c < 0x80) { s += char(c); }
-    else if (c < 0x800) { s += char(0xC0 | (c >> 6)), s += char(0x80 | (c & 0x3F)); }
-    else if (c < 0x10000) { s += char(0xE0 | (c >> 12)), s += char(0x80 | ((c >> 6) & 0x3F)), s += char(0x80 | (c & 0x3F)); }
-    else { s += char(0xF0 | (c >> 18)), s += char(0x80 | ((c >> 12) & 0x3F)), s += char(0x80 | ((c >> 6) & 0x3F)), s += char(0x80 | (c & 0x3F)); }
-    return s;
-}
 } // namespace
 
 Input InputFrom(const IInput& input, std::span<const char32_t> typed, float dt) {

@@ -271,6 +271,18 @@ template <typename F> F WasmMax(F a, F b) {
     return a > b ? a : b;
 }
 template <typename F> F WasmNearest(F a) { return std::nearbyint(a); }
+/// Rounding with wasm's NaN rule: a NaN comes out quiet. (Clang's roundss quiets a signalling NaN; GCC's and MSVC's
+/// libm floor / ceil / trunc / nearbyint can hand it back unchanged.)
+template <typename F, typename Fn> F Rounded(F a, Fn fn) { // (NaN tested on the bits: fast-math builds assume no NaNs)
+    if constexpr (sizeof(F) == 4) {
+        const std::uint32_t u = std::bit_cast<std::uint32_t>(a);
+        if ((u & 0x7f800000u) == 0x7f800000u && (u & 0x007fffffu)) { return std::bit_cast<F>(u | 0x00400000u); }
+    } else {
+        const std::uint64_t u = std::bit_cast<std::uint64_t>(a);
+        if ((u & 0x7ff0000000000000ull) == 0x7ff0000000000000ull && (u & 0x000fffffffffffffull)) { return std::bit_cast<F>(u | 0x0008000000000000ull); }
+    }
+    return fn(a);
+}
 
 // float -> int with range check: returns false when NaN (invalid) or out of range (overflow)
 template <typename I, typename F> Trap TruncChecked(F x, I& out, F lo, F hi, bool loInclusive) {
@@ -660,10 +672,10 @@ Trap Interpreter::Execute(Instance* root, Instance* inst, std::uint32_t entryFun
 
     UN(F32Abs, U32(2) & 0x7fffffffu)
     UN(F32Neg, U32(2) ^ 0x80000000u)
-    UN(F32Ceil, BitsF32(std::ceil(F32(2))))
-    UN(F32Floor, BitsF32(std::floor(F32(2))))
-    UN(F32Trunc, BitsF32(std::trunc(F32(2))))
-    UN(F32Nearest, BitsF32(WasmNearest(F32(2))))
+    UN(F32Ceil, BitsF32(Rounded(F32(2), [](auto v) { return std::ceil(v); })))
+    UN(F32Floor, BitsF32(Rounded(F32(2), [](auto v) { return std::floor(v); })))
+    UN(F32Trunc, BitsF32(Rounded(F32(2), [](auto v) { return std::trunc(v); })))
+    UN(F32Nearest, BitsF32(Rounded(F32(2), [](auto v) { return WasmNearest(v); })))
     UN(F32Sqrt, BitsF32(std::sqrt(F32(2))))
     BIN(F32Add, BitsF32(F32(2) + F32(3)))
     BIN(F32Sub, BitsF32(F32(2) - F32(3)))
@@ -674,10 +686,10 @@ Trap Interpreter::Execute(Instance* root, Instance* inst, std::uint32_t entryFun
     BIN(F32Copysign, (U32(2) & 0x7fffffffu) | (U32(3) & 0x80000000u))
     UN(F64Abs, S(2) & 0x7fffffffffffffffull)
     UN(F64Neg, S(2) ^ 0x8000000000000000ull)
-    UN(F64Ceil, BitsF64(std::ceil(F64(2))))
-    UN(F64Floor, BitsF64(std::floor(F64(2))))
-    UN(F64Trunc, BitsF64(std::trunc(F64(2))))
-    UN(F64Nearest, BitsF64(WasmNearest(F64(2))))
+    UN(F64Ceil, BitsF64(Rounded(F64(2), [](auto v) { return std::ceil(v); })))
+    UN(F64Floor, BitsF64(Rounded(F64(2), [](auto v) { return std::floor(v); })))
+    UN(F64Trunc, BitsF64(Rounded(F64(2), [](auto v) { return std::trunc(v); })))
+    UN(F64Nearest, BitsF64(Rounded(F64(2), [](auto v) { return WasmNearest(v); })))
     UN(F64Sqrt, BitsF64(std::sqrt(F64(2))))
     BIN(F64Add, BitsF64(F64(2) + F64(3)))
     BIN(F64Sub, BitsF64(F64(2) - F64(3)))

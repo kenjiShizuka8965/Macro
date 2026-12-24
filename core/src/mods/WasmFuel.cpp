@@ -172,7 +172,7 @@ std::vector<std::uint8_t> InstrumentFuel(std::span<const std::uint8_t> bytes, st
     }
     const std::uint32_t fuel = globals;
     const std::uint8_t order[] = {1, 2, 3, 4, 5, 13, 6, 7, 8, 9, 12, 10, 11}; // section order (0: custom, anywhere)
-    auto rank = [&](std::uint8_t id) { for (std::uint8_t k = 0; k < sizeof order; ++k) { if (order[k] == id) { return int(k); } } return -1; };
+    auto rank = [&](std::uint8_t id) { for (std::size_t k = 0; k < sizeof order; ++k) { if (order[k] == id) { return int(k); } } return -1; };
     auto hasSection = [&](std::uint8_t id) { for (const Section& s : sections) { if (s.id == id) { return true; } } return false; };
     std::vector<std::uint8_t> out(bytes.begin(), bytes.begin() + 8), body;
     auto putSection = [&](std::uint8_t id, const std::vector<std::uint8_t>& b) { out.push_back(id), PutU(out, b.size()), out.insert(out.end(), b.begin(), b.end()); };
