@@ -274,6 +274,15 @@ struct View3D {
     struct Atmosphere {
         bool enabled = false, ambient = true;
         float aerialScale = 1.0f, sunDiskScale = 2.0f, altitude = 0.0f, rayleigh = 1.0f, mie = 1.0f;
+        /// Night sky (with SetNightSky from macro/core/Celestial.hpp): the bright-star catalogue turned by sidereal time
+        /// (`equatorialToWorld`, row-major), reddened / dimmed by the air towards the horizon and faded in as the sun
+        /// sets; the moon's disk lit by the sun from the side (phases follow), reddened in Earth's shadow
+        /// (`moonInUmbra`), drawn over the sun (eclipses). Brightness: artistic (`starBrightness` 1: visible with
+        /// auto exposure at night).
+        bool nightSky = false;
+        Vec3 moonDirection{0, -1, 0};
+        float moonAngularRadius = 0.0045f, moonInUmbra = 0.0f, moonScale = 1.0f, starBrightness = 1.0f;
+        float equatorialToWorld[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     } atmosphere;
     /// Screen-space ambient occlusion (gfx renderer; off by default): creases and contact areas lose ambient (sky)
     /// light. From the scene depth (a pre-pass when this is on) at half resolution, 8 samples within `radius` metres,

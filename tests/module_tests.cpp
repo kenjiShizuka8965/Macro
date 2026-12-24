@@ -17,6 +17,7 @@
 #include "macro/net/Rendezvous.hpp"
 #include "macro/net/LanDiscovery.hpp"
 #include "macro/net/ClockSync.hpp"
+#include "macro/core/Celestial.hpp"
 #include "macro/core/audio/Voice.hpp"
 #include "macro/net/Replication.hpp"
 #include "macro/net/Session.hpp"
@@ -2783,6 +2784,80 @@ static void TestGpuCulling(gfx::Backend backend = gfx::Backend::Software) {
     CHECK(!all.empty() && worst < 0.002f && gone > 0.2f && kept < 0.002f);
 }
 
+/// Sun / moon ephemerides against real events: London's midsummer noon sun (~62 deg), the total solar eclipse of
+/// 12 Aug 2026 from Bilbao (~18:27 UTC: sun almost covered; an hour earlier: not), the total lunar eclipse of
+/// 3 Mar 2026 (~11:33 UTC: moon in the umbra; a week later: not), and a full / new moon's illumination.
+static void TestCelestial() {
+    const CelestialState noon = Celestial({.year = 2026, .month = 6, .day = 21, .hoursUtc = 12.0, .latitude = 51.5, .longitude = -0.13});
+    const CelestialState eclipse = Celestial({.year = 2026, .month = 8, .day = 12, .hoursUtc = 18.45, .latitude = 43.26, .longitude = -2.93});
+    const CelestialState before = Celestial({.year = 2026, .month = 8, .day = 12, .hoursUtc = 17.2, .latitude = 43.26, .longitude = -2.93});
+    const CelestialState lunar = Celestial({.year = 2026, .month = 3, .day = 3, .hoursUtc = 11.55, .latitude = 21.3, .longitude = -157.8});
+    const CelestialState later = Celestial({.year = 2026, .month = 3, .day = 10, .hoursUtc = 11.55, .latitude = 21.3, .longitude = -157.8});
+    std::printf("celestial: London midsummer noon sun %.1f deg; Bilbao 12 Aug 18:27 sun visible %.2f (17:12: %.2f, sun at %.1f deg); "
+                "3 Mar lunar eclipse umbra %.2f, moon lit %.2f (10 Mar: umbra %.2f)\n",
+                noon.sunAltitude, eclipse.sunVisible, before.sunVisible, eclipse.sunAltitude, lunar.moonInUmbra, lunar.moonIllumination, later.moonInUmbra);
+    CHECK(std::fabs(noon.sunAltitude - 62.0f) < 1.0f && noon.sunDirection.y > 0.85f);
+    CHECK(eclipse.sunVisible < 0.2f && before.sunVisible > 0.95f && eclipse.sunAltitude > 0.0f);
+    CHECK(lunar.moonInUmbra > 0.5f && lunar.moonIllumination > 0.95f && later.moonInUmbra == 0.0f);
+}
+
+/// The night sky: stars at night (point-like bright pixels over a dark sky) that vanish by day, and the moon - the
+/// total lunar eclipse of 3 Mar 2026 seen from Hawaii (a copper disk) against the same moon a day later (bright, grey).
+static void TestNightSky(gfx::Backend backend = gfx::Backend::Software) {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+    gfx3d::GfxScene3D scene;
+    constexpr int W = 128, H = 96;
+    auto render = [&](std::uint32_t target, const CelestialTime& when, bool lookAtMoon, float exposure = 4000.0f) {
+        const CelestialState sky = Celestial(when);
+        View3D v;
+        v.width = W, v.height = H, v.target = TextureId{target};
+        v.cameraPosition = {0, 2, 0};
+        const Vec3 look = lookAtMoon ? sky.moonDirection : Vec3{0.0f, 0.8f, -0.6f}.Normalized();
+        v.view = Mat4::LookAt(v.cameraPosition, v.cameraPosition + look, std::fabs(look.y) > 0.99f ? Vec3{0, 0, 1} : Vec3{0, 1, 0});
+        v.projection = Mat4::Perspective(lookAtMoon ? 0.04f : 1.2f, float(W) / H, 0.1f, 1000.0f);
+        v.antiAlias = View3D::AntiAlias::None, v.toneMap = View3D::ToneMap::None, v.exposure = lookAtMoon ? 4.0f : exposure;
+        v.lights.push_back(Light3D::Sun(sky.sunDirection * -1.0f, Color::White(), 3.0f));
+        v.atmosphere.enabled = true, v.atmosphere.ambient = false;
+        SetNightSky(v.atmosphere, sky);
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        std::vector<float> px;
+        if (const gfx::ImageData* c = r.Read(id)) { px = c->rgba; }
+        if (const char* dump = std::getenv("MACRO_DUMP_ATMOSPHERE"); dump && !px.empty() && backend == gfx::Backend::Software) {
+            if (std::FILE* o = std::fopen((std::string(dump) + "/night" + std::to_string(target) + ".ppm").c_str(), "wb")) {
+                std::fprintf(o, "P6 %d %d 255\n", W, H);
+                for (std::size_t i = 0; i + 3 < px.size(); i += 4) { for (int c = 0; c < 3; ++c) { std::fputc(int(std::clamp(std::pow(px[i + c], 1.0f / 2.2f), 0.0f, 1.0f) * 255.0f), o); } }
+                std::fclose(o);
+            }
+        }
+        return px;
+    };
+    auto lum = [](const std::vector<float>& px, std::size_t i) { return px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]; };
+    auto starStats = [&](const std::vector<float>& px) { // (brightest pixel, median)
+        std::vector<float> l;
+        for (std::size_t i = 0; i * 4 + 3 < px.size(); ++i) { l.push_back(lum(px, i)); }
+        if (l.empty()) { return std::pair{0.0f, 0.0f}; }
+        std::sort(l.begin(), l.end());
+        return std::pair{l.back(), l[l.size() / 2]};
+    };
+    const CelestialTime nightWhen{.year = 2026, .month = 1, .day = 15, .hoursUtc = 22.0, .latitude = 51.5, .longitude = 0.0};
+    const CelestialTime dayWhen{.year = 2026, .month = 1, .day = 15, .hoursUtc = 12.0, .latitude = 51.5, .longitude = 0.0};
+    const auto [nightMax, nightMedian] = starStats(render(130, nightWhen, false));
+    const auto [dayMax, dayMedian] = starStats(render(131, dayWhen, false, 1.0f));
+    const std::vector<float> eclipsed = render(132, {.year = 2026, .month = 3, .day = 3, .hoursUtc = 11.55, .latitude = 21.3, .longitude = -157.8}, true);
+    const std::vector<float> full = render(133, {.year = 2026, .month = 3, .day = 4, .hoursUtc = 12.3, .latitude = 21.3, .longitude = -157.8}, true);
+    const std::size_t centre = std::size_t(H / 2) * W + W / 2;
+    const float er = eclipsed.empty() ? 0 : eclipsed[centre * 4], eb = eclipsed.empty() ? 0 : eclipsed[centre * 4 + 2], fl = full.empty() ? 0 : lum(full, centre);
+    std::printf("night sky (%s): night brightest %.3f vs median %.4f (stars); noon brightest / median %.2f; eclipsed moon r/b %.1f, %.4f vs full moon %.4f\n",
+                backend == gfx::Backend::Software ? "software" : "vulkan", nightMax, nightMedian, dayMax / std::max(dayMedian, 1e-6f), er / std::max(eb, 1e-6f),
+                eclipsed.empty() ? 0.0f : lum(eclipsed, centre), fl);
+    CHECK(nightMax > nightMedian * 10.0f && dayMax < dayMedian * 3.0f && er > eb * 2.0f && fl > lum(eclipsed, centre) * 10.0f);
+}
+
 /// The atmosphere: a blue sky overhead with a brighter horizon under a high sun; a red-orange horizon towards a low
 /// sun; far ground hazed towards the sky colour (aerial perspective); the sun light yellowed / reddened by the air.
 static void TestAtmosphere(gfx::Backend backend = gfx::Backend::Software) {
@@ -2838,7 +2913,7 @@ static void TestAtmosphere(gfx::Backend backend = gfx::Backend::Software) {
     std::printf("atmosphere (%s): noon zenith b/r %.2f (b %.3f), horizon luminance %.3f vs zenith %.3f; dusk horizon r/b %.2f; far ground from the horizon sky %.3f -> hazy %.3f\n",
                 backend == gfx::Backend::Software ? "software" : "vulkan", zenithB / std::max(zenithR, 1e-4f), zenithB, horizonLum,
                 at(noon, W / 2, 1, 0) + at(noon, W / 2, 1, 1) + zenithB, duskR / std::max(duskB, 1e-4f), groundNear, groundHazy);
-    CHECK(zenithB > zenithR * 1.5f && horizonLum > at(noon, W / 2, 1, 0) + at(noon, W / 2, 1, 1) + zenithB && duskR > duskB * 2.0f && groundHazy < groundNear * 0.7f);
+    CHECK(zenithB > zenithR * 1.5f && horizonLum > at(noon, W / 2, 1, 0) + at(noon, W / 2, 1, 1) + zenithB && duskR > duskB * 2.0f && groundHazy < groundNear * 0.75f);
 }
 
 /// Auto exposure brings a dim and a bright version of one scene to about the same brightness (manual exposure leaves
@@ -5243,6 +5318,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -5332,6 +5408,9 @@ int main() {
     TestClusteredLights(gfx::Backend::Vulkan);
     TestExposureAndGrading();
     TestExposureAndGrading(gfx::Backend::Vulkan);
+    TestCelestial();
+    TestNightSky();
+    TestNightSky(gfx::Backend::Vulkan);
     TestAtmosphere();
     TestAtmosphere(gfx::Backend::Vulkan);
     TestGpuCulling();

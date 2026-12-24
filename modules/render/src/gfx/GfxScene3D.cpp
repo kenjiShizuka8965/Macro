@@ -1508,6 +1508,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     AtmosphereUse atmosphereUse;
     std::array<std::array<float, 4>, 3> skyUniforms{};
     std::array<float, 4> sunDisk{};
+    Image starMap{};
+    std::array<std::array<float, 4>, 6> nightUniforms{}; // equatorial rows 0-2 (columns of world -> equatorial), (stars x night, zenith depth rgb), (moon dir, cos radius), (moon radiance rgb, umbra)
     if (view.atmosphere.enabled && perspective) {
         const auto sun = std::find_if(view.lights.begin(), view.lights.end(), [](const Light3D& l) { return l.type == Light3D::Type::Directional; });
         const Light3D fallback = Light3D::Sun({0.3f, -1.0f, 0.2f}, Color::White(), 3.0f);
@@ -1533,6 +1535,22 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         const float radius = 0.00465f * std::max(view.atmosphere.sunDiskScale, 0.1f), cosR = std::cos(radius);
         const float perSolidAngle = 3.14159265f / (2.0f * 3.14159265f * (1.0f - cosR));
         sunDisk = {c[0] * bake.sunTransmittance[0] * perSolidAngle, c[1] * bake.sunTransmittance[1] * perSolidAngle, c[2] * bake.sunTransmittance[2] * perSolidAngle, cosR};
+        if (view.atmosphere.nightSky) {
+            int sw = 0, sh = 0;
+            const std::vector<float>& stars = StarMap(sw, sh);
+            starMap = f.Texture("3D stars", gfx::ImageDesc{std::uint32_t(sw), std::uint32_t(sh), gfx::Format::RGBA16F}, stars, 1);
+            const float* m = view.atmosphere.equatorialToWorld;
+            for (int j = 0; j < 3; ++j) { nightUniforms[std::size_t(j)] = {m[j], m[3 + j], m[6 + j], 0}; } // (R^T rows: world -> equatorial)
+            const float sunAltitude = std::asin(std::clamp(towards.y, -1.0f, 1.0f)) * 57.29578f;
+            const float night = std::clamp((2.0f - sunAltitude) / 14.0f, 0.0f, 1.0f); // (stars fade in from 2 deg above the horizon to 12 below)
+            nightUniforms[3] = {night * std::max(view.atmosphere.starBrightness, 0.0f), bake.zenithOpticalDepth[0], bake.zenithOpticalDepth[1], bake.zenithOpticalDepth[2]};
+            const Vec3 md = view.atmosphere.moonDirection.Normalized();
+            const float mr = view.atmosphere.moonAngularRadius * std::max(view.atmosphere.moonScale, 0.1f);
+            nightUniforms[4] = {md.x, md.y, md.z, std::cos(mr)};
+            const float u = std::clamp(view.atmosphere.moonInUmbra, 0.0f, 1.0f), albedo = 0.12f;
+            const float tint[3] = {1.0f - u * (1.0f - 0.03f), 1.0f - u * (1.0f - 0.008f), 1.0f - u * (1.0f - 0.003f)}; // (in the umbra: dim copper, sunlight bent through Earth's air)
+            nightUniforms[5] = {c[0] * albedo * tint[0], c[1] * albedo * tint[1], c[2] * albedo * tint[2], std::sin(mr)};
+        }
         const Mat4& vm = view.view;
         const float tanX = 1.0f / view.projection.m[0][0], tanY = 1.0f / view.projection.m[1][1];
         skyUniforms = {std::array<float, 4>{vm.m[0][0] * tanX, vm.m[1][0] * tanX, vm.m[2][0] * tanX, 0}, std::array<float, 4>{vm.m[0][1] * tanY, vm.m[1][1] * tanY, vm.m[2][1] * tanY, 0},
@@ -1977,7 +1995,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     if (skyLut.IsValid()) { // the sky instead of the clear colour
         const std::array<std::array<float, 4>, 3> basis = skyUniforms;
         const std::array<float, 4> towards = atmosphereUse.uniforms[0], horizontal = atmosphereUse.uniforms[1], disk = sunDisk;
-        colour = f.Kernel("3D sky " + std::to_string(view.target.value), {skyLut}, target, [basis, towards, horizontal, disk](KernelContext& k) {
+        const bool night = starMap.IsValid();
+        const std::array<std::array<float, 4>, 6> nu = nightUniforms;
+        std::vector<Image> skyInputs{skyLut};
+        if (night) { skyInputs.push_back(starMap); }
+        colour = f.Kernel("3D sky " + std::to_string(view.target.value) + (night ? "N" : ""), skyInputs, target, [basis, towards, horizontal, disk, night, nu](KernelContext& k) {
             const Expr px = k.Pixel();
             const Expr right = k.Uniform(basis[0]), up = k.Uniform(basis[1]), forward = k.Uniform(basis[2]);
             const Expr sun = k.Uniform(towards), flat = k.Uniform(horizontal), sunColour = k.Uniform(disk);
@@ -1986,7 +2008,25 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             const Expr sky = SkyRadiance(k, 0, dir, flat);
             const Expr c = Dot3(dir, sun);
             const Expr inDisk = Saturate((c - sunColour.w()) / ((1.0f - sunColour.w()) * 0.25f)); // (a soft rim)
-            return Combine(sky.x() + sunColour.x() * inDisk, sky.y() + sunColour.y() * inDisk, sky.z() + sunColour.z() * inDisk, 1.0f);
+            Expr out = Combine(sky.x() + sunColour.x() * inDisk, sky.y() + sunColour.y() * inDisk, sky.z() + sunColour.z() * inDisk, 0.0f);
+            if (night) { // stars + the moon, through the air above (thicker towards the horizon)
+                const Expr e0 = k.Uniform(nu[0]), e1 = k.Uniform(nu[1]), e2 = k.Uniform(nu[2]), sp = k.Uniform(nu[3]), moon = k.Uniform(nu[4]), moonC = k.Uniform(nu[5]);
+                const Expr airMass = 1.0f / Max(dir.y(), Expr(0.03f));
+                const Expr air = Combine(Exp(sp.y() * -1.0f * airMass), Exp(sp.z() * -1.0f * airMass), Exp(sp.w() * -1.0f * airMass), 0.0f) * Saturate(dir.y() * 50.0f + 0.5f); // (below the horizon: the ground)
+                const Expr eq = Combine(Dot3(e0, dir), Dot3(e1, dir), Dot3(e2, dir), 0.0f);
+                const Expr ra = Atan2(eq.z(), eq.x()) * (1.0f / 6.2831853f), dec = Atan2(eq.y(), Sqrt(Max(eq.x() * eq.x() + eq.z() * eq.z(), Expr(1e-12f))));
+                const Expr star = k.SampleUV(1, Combine(Fract(ra), 0.5f - dec * (1.0f / 3.14159265f), 0.0f, 0.0f));
+                // the moon: a sphere seen as a disk, lit from the sun's side (phases, earthshine); drawn over the sun
+                const Expr cm = Dot3(dir, moon);
+                const Expr onMoon = Saturate((cm - moon.w()) / ((1.0f - moon.w()) * 0.1f));
+                const Expr t = (dir - moon * cm) / Max(moonC.w(), Expr(1e-6f)); // (position on the disk, |t| <= 1)
+                const Expr normal = t - moon * Sqrt(Max(1.0f - Dot3(t, t), Expr(0.0f)));
+                const Expr lit = Max(Dot3(normal, sun), Expr(0.0f)) + 0.002f; // (+ earthshine)
+                const Expr moonLight = Combine(moonC.x(), moonC.y(), moonC.z(), 0.0f) * lit;
+                const Expr behindMoon = out * (1.0f - onMoon); // (the sun and sky behind the disk are hidden)
+                out = behindMoon + (star * sp.x() * (1.0f - onMoon) + moonLight * onMoon) * air + sky * onMoon;
+            }
+            return Combine(out.x(), out.y(), out.z(), 1.0f);
         });
     }
     std::size_t i = 0;

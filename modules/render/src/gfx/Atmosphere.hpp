@@ -20,13 +20,20 @@ struct AtmosphereBake {
     std::array<float, 3> sunTransmittance{1, 1, 1}; ///< from the viewer's altitude towards the sun
     std::array<float, 3> ambientSky{}, ambientGround{}; ///< cosine-weighted mean radiance of the upper / lower hemisphere
     std::array<float, 3> extinction{};              ///< per metre at the ground (aerial perspective)
+    std::array<float, 3> zenithOpticalDepth{};      ///< straight up from the viewer (stars: dimmed by exp(-depth / cos zenith))
     std::vector<float> transmittance;               ///< the transmittance table (altitude x cos zenith), built for these scattering scales:
     float transmittanceScales[2] = {-1, -1};
+    std::vector<float> multiScattering;             ///< Hillaire's multiple-scattering table (altitude x cos sun zenith), same scales
 };
 
 /// Bakes (if anything changed) for a sun travelling along `sunDirection` (a directional light's direction) with
 /// illuminance `sunColour` (linear), seen from `altitudeMetres`. Returns true if it baked.
 bool BakeAtmosphere(const View3D::Atmosphere& settings, Vec3 sunDirection, std::array<float, 3> sunColour, float altitudeMetres, AtmosphereBake& out);
+
+/// The bright-star catalogue as an equirectangular map in equatorial coordinates (u = right ascension 0..360 deg,
+/// v = declination +90 at the top .. -90), RGBA radiance for starBrightness 1 (colour from each star's temperature).
+/// Built once (static, ~2.7 ms).
+const std::vector<float>& StarMap(int& width, int& height);
 
 /// The sky's radiance towards world direction `dir` (unit) from the sky-view table (input `slot`). `sunHorizontal`:
 /// the direction towards the sun projected on the ground plane, normalised, in .x / .y (world x / z).

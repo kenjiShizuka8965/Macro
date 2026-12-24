@@ -1439,3 +1439,13 @@
     Left open (bug, TODO): with the auto pre-pass the 3600-box culling test still loses the far-horizon row on the
     SOFTWARE backend whenever the push is > 0 and occlusion culling is on (no push: Vulkan loses pixels instead) -
     so the auto pre-pass is parked behind GfxScene3D::forcePrePassForTests. zig now symlinked into /usr/local/bin.
+- 2026-12-24 04:00 Sky: multiple scattering (Hillaire 2020: 32x32 table of second-order light over 64 directions +
+    ground bounce, all orders as L2 / (1 - f)) - brighter, bluer noon sky, lit twilight. Night sky: core/Celestial
+    (sun Meeus ch.25, moon ch.47 larger terms + topocentric parallax, sidereal time, eclipse geometry; checks against
+    real events: London midsummer noon 61.9 deg, the 12 Aug 2026 total eclipse from Bilbao covers 98% at 18:27 UTC,
+    the 3 Mar 2026 lunar eclipse puts the moon in the umbra). Renderer: View3D::Atmosphere night fields +
+    SetNightSky(); the Yale Bright Star Catalogue (8404 stars to mag 6.5, public domain; JSON conversion MIT by
+    Bretton Wade, credited in BrightStars.inc) baked once into a 2048x1024 equatorial map (blackbody colours), turned
+    by sidereal time, dimmed / reddened by the air mass, faded in below +2 deg sun; the moon as a lit sphere (phases,
+    earthshine), copper in the umbra, drawn over the sun (solar eclipses). lab3d scene 2 + C: the 12 Aug 2026
+    Bilbao sky, , / . step half hours (starts at totality). Tests TestCelestial, TestNightSky.

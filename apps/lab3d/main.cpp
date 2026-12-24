@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "macro/core/Celestial.hpp"
 #include "macro/audio/AudioComponents.hpp"
 #include "macro/audio/AudioModule.hpp"
 #include "macro/core/Assets.hpp"
@@ -351,6 +352,8 @@ private:
                 if (m_input->WasKeyPressed(Key::V)) { m_ssr = !m_ssr, m_log->Info("Lab3D", "screen-space reflections {}", m_ssr ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::L)) { m_dof = !m_dof, m_log->Info("Lab3D", "depth of field {}", m_dof ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::M)) { m_motionBlur = !m_motionBlur, m_log->Info("Lab3D", "motion blur {}", m_motionBlur ? "on" : "off"); }
+                if (m_input->WasKeyPressed(Key::Period)) { m_hour = std::fmod(m_hour + 0.5, 24.0), m_log->Info("Lab3D", "sky time {:.1f} UTC", m_hour); }
+                if (m_input->WasKeyPressed(Key::Comma)) { m_hour = std::fmod(m_hour + 23.5, 24.0), m_log->Info("Lab3D", "sky time {:.1f} UTC", m_hour); }
                 if (m_input->WasKeyPressed(Key::C)) { m_atmosphere = !m_atmosphere, m_log->Info("Lab3D", "atmosphere {}", m_atmosphere ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::Z)) { m_grading = !m_grading, m_log->Info("Lab3D", "colour grading {}", m_grading ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::Y)) { m_rt.reflections = !m_rt.reflections; }
@@ -410,7 +413,7 @@ private:
         View3D::ColorGrading grade; // (a warm, punchy look)
         grade.enabled = m_grading, grade.temperature = 0.6f, grade.contrast = 1.12f, grade.saturation = 1.15f, grade.lift[2] = 0.02f;
         m_r3->SetColorGrading(grade);
-        m_r3->SetAtmosphere({.enabled = m_atmosphere, .aerialScale = 20.0f});
+        if (!m_atmosphere || m_scene != 2) { m_r3->SetAtmosphere({.enabled = m_atmosphere, .aerialScale = 20.0f}); }
         View3D::DepthOfField dof;
         dof.enabled = m_dof, dof.focusDistance = 8.0f, dof.fStop = 2.0f;
         View3D::ScreenSpaceReflections ssr;
@@ -503,7 +506,16 @@ private:
     }
 
     void DrawGallery() {
-        m_r3->AddLight(Light3D::Sun({-0.4f, -0.8f, -0.45f}, Color::FromHex(0xFFF1DDFF), 3.0f, m_shadows));
+        if (m_atmosphere) { // the sky of 12 Aug 2026 over Bilbao (a total solar eclipse at ~18:27 UTC): , and . step the hour
+            const CelestialState sky = Celestial({.year = 2026, .month = 8, .day = 12, .hoursUtc = m_hour, .latitude = 43.26, .longitude = -2.93});
+            const float up = std::clamp(sky.sunAltitude / 2.0f + 0.5f, 0.0f, 1.0f); // (fades out through sunset)
+            m_r3->AddLight(Light3D::Sun(sky.sunDirection * -1.0f, Color::FromHex(0xFFFFFFFF), 3.0f * sky.sunVisible * up, m_shadows && up > 0.0f));
+            View3D::Atmosphere a{.enabled = true, .aerialScale = 20.0f};
+            SetNightSky(a, sky);
+            m_r3->SetAtmosphere(a);
+        } else {
+            m_r3->AddLight(Light3D::Sun({-0.4f, -0.8f, -0.45f}, Color::FromHex(0xFFF1DDFF), 3.0f, m_shadows));
+        }
         m_r3->SetRayTracing(m_rt);
         Material3D mirror = Mat(0xE0E4E8FF, 1.0f, 0.03f); // a mirror wall behind the spheres (reflections: Y)
         DrawBoxAt({0, 2.5f, -7}, {14, 5, 0.2f}, mirror);
@@ -625,6 +637,7 @@ private:
     bool m_autoExposure = false; ///< auto exposure (key X)
     bool m_grading = false;      ///< colour grading (key Z)
     bool m_atmosphere = false;   ///< physically based sky + aerial perspective (key C)
+    double m_hour = 18.45;       ///< the sky's UTC hour on 12 Aug 2026 over Bilbao (keys , and .)
     bool m_ssr = false, m_dof = false, m_motionBlur = false; ///< screen-space reflections (V), depth of field (L), motion blur (M)
     int m_scene = 1;
     std::string m_characterFile;
