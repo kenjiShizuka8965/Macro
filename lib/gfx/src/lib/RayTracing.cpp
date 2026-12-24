@@ -283,4 +283,52 @@ Expr RtTrace(KernelContext& k, int nodes, int triangles, Expr origin, Expr direc
     return Combine(resultState.y(), Select(found, ToFloat(v0.w()), Expr(-1.0f)), Select(found, u, Expr(0.0f)), Select(found, v, Expr(0.0f)));
 }
 
+std::vector<float> BakeAo(Renderer& renderer, const RtScene& scene, std::span<const Vec3> points, std::span<const Vec3> normals, std::uint32_t rays, float radius) {
+    const std::uint32_t n = std::uint32_t(std::min(points.size(), normals.size()));
+    std::vector<float> ao(n, 1.0f);
+    if (n == 0 || scene.triangleCount == 0 || rays == 0) { return ao; }
+    std::vector<std::uint32_t> in(std::size_t(n) * 8);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        const Vec3 nn = normals[i].Length() > 1e-8f ? normals[i].Normalized() : Vec3{0, 1, 0};
+        const float w[8] = {points[i].x, points[i].y, points[i].z, 0.0f, nn.x, nn.y, nn.z, 0.0f};
+        for (int k = 0; k < 8; ++k) { in[std::size_t(i) * 8 + std::size_t(k)] = std::bit_cast<std::uint32_t>(w[k]); }
+    }
+    static std::uint64_t bakes = 0;
+    const std::string tag = "bake.ao." + std::to_string(++bakes); // (a new scene each call)
+    constexpr std::uint32_t kRow = 1024;
+    const std::uint32_t rows = (n + kRow - 1) / kRow;
+    FrameBuilder& f = renderer.BeginFrame();
+    const RtBuffers bvh = RtUpload(f, tag, scene, 1);
+    const StorageBuffer bufs[] = {bvh.nodes, bvh.triangles, f.Storage(tag + ".points", n * 8, in, 1), f.Storage(tag + ".ao", rows * kRow)};
+    const float invRays = 1.0f / float(rays);
+    f.Compute("bake ao", n, 1, {}, bufs, [n, rays, radius, invRays](KernelContext& k) {
+        const Expr i = k.ThreadIndex();
+        const Expr at = Select(Less(ToFloat(i), Expr(float(n) - 0.5f)), IMul(i, Bits(8u)), Bits(0xFFFFFFF0u));
+        const Expr p = k.Load(2, at), nn = k.Load(2, IAdd(at, Bits(4u)));
+        const Expr helper = Select(Less(Abs(nn.y()), Expr(0.99f)), Combine(0.0f, 1.0f, 0.0f, 0.0f), Combine(1.0f, 0.0f, 0.0f, 0.0f));
+        const Expr t = Normalize3(Combine(helper.y() * nn.z() - helper.z() * nn.y(), helper.z() * nn.x() - helper.x() * nn.z(), helper.x() * nn.y() - helper.y() * nn.x(), 0.0f));
+        const Expr b = Combine(nn.y() * t.z() - nn.z() * t.y(), nn.z() * t.x() - nn.x() * t.z(), nn.x() * t.y() - nn.y() * t.x(), 0.0f);
+        const Expr seed = ToFloat(i);
+        const Expr h1 = Fract(Sin(seed * 12.9898f) * 43758.5453f), h2 = Fract(Sin(seed * 78.233f) * 43758.5453f); // (per-point shift)
+        const Expr origin = p + nn * 1e-3f;
+        const Expr open = k.Loop(int(rays), Expr(0.0f), [&](Expr r, Expr acc) {
+            const Expr u = Fract(r * 0.7548776662f + h1 + 0.5f), v = Fract(r * 0.5698402910f + h2 + 0.5f); // R2
+            const Expr radial = Sqrt(u), phi = v * 6.2831853f;
+            const Expr dir = t * (radial * Cos(phi)) + b * (radial * Sin(phi)) + nn * Sqrt(Max(1.0f - u, Expr(0.0f)));
+            const Expr hit = RtTrace(k, 0, 1, origin, dir, radius, true);
+            return acc + Select(hit.y() + 0.5f, Expr(0.0f), Expr(1.0f)); // (hit.y >= 0: a triangle)
+        });
+        return k.StoreWord(3, Select(Less(ToFloat(i), Expr(float(n) - 0.5f)), i, Bits(0xFFFFFFF0u)), open.x() * invRays);
+    });
+    const ReadbackId id = f.Readback(f.Kernel("bake ao read", {}, std::span<const StorageBuffer>(bufs + 3, 1), {kRow, rows, Format::RGBA32F}, [](KernelContext& k) {
+        const Expr px = k.Pixel();
+        return k.LoadWord(0, ToInt((px.y() - 0.5f) * float(kRow) + px.x() - 0.5f));
+    }));
+    renderer.EndFrame();
+    if (const ImageData* d = renderer.Read(id)) {
+        for (std::uint32_t i = 0; i < n && std::size_t(i) * 4 < d->rgba.size(); ++i) { ao[i] = d->rgba[std::size_t(i) * 4]; }
+    }
+    return ao;
+}
+
 } // namespace macro::gfx

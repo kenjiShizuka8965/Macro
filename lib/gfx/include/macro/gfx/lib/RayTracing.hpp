@@ -43,4 +43,11 @@ RtBuffers RtUpload(FrameBuilder& f, std::string_view name, const RtScene& scene,
 /// `anyHit` stops at the first hit (shadow rays). At most `maxSteps` nodes are visited.
 Expr RtTrace(KernelContext& k, int nodes, int triangles, Expr origin, Expr direction, float tMax, bool anyHit = false, int maxSteps = 2048);
 
+/// Bake tracer, first product: ambient occlusion at surface points (vertices, lightmap texels, probe positions).
+/// Each point sends `rays` cosine-weighted rays over the hemisphere of its normal (a per-point rotated R2
+/// sequence, so neighbours do not share a pattern); returns per point the fraction that reach `radius` unblocked
+/// (1 = open sky, 0 = enclosed). One compute step on the renderer's backend (GPU or software), waited for.
+std::vector<float> BakeAo(Renderer& renderer, const RtScene& scene, std::span<const Vec3> points, std::span<const Vec3> normals,
+                          std::uint32_t rays = 64, float radius = 2.0f);
+
 } // namespace macro::gfx

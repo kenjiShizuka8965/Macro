@@ -59,6 +59,7 @@
 #include "macro/ui/Ui.hpp"
 #include "macro/ui/CssSyntax.hpp"
 #include "macro/core/render/Font.hpp"
+#include "macro/render/BakeAo.hpp"
 #include "macro/render/FontBaker.hpp"
 #include "macro/render/Renderer3D.hpp"
 #include "macro/core/render/Scene3D.hpp"
@@ -2255,6 +2256,29 @@ static void TestRayTracedScene() {
     CHECK(shadowed[0] < plain[0] * 0.99 && reflected[1] > mirror[1] + 5.0);
 }
 
+
+/// Baked vertex AO: a grid floor (21 x 21 vertices) with a box on it - floor vertices at the box's foot get darker
+/// than far ones; the box (occluder only) keeps its colours.
+static void TestBakeVertexAo() {
+    MeshData floor;
+    for (int z = 0; z <= 20; ++z) {
+        for (int x = 0; x <= 20; ++x) { Vertex3D v; v.position = {float(x) * 0.5f - 5.0f, 0, float(z) * 0.5f - 5.0f}; floor.vertices.push_back(v); }
+    }
+    for (std::uint32_t z = 0; z < 20; ++z) {
+        for (std::uint32_t x = 0; x < 20; ++x) {
+            const std::uint32_t i = z * 21 + x;
+            floor.indices.insert(floor.indices.end(), {i, i + 21, i + 1, i + 1, i + 21, i + 22});
+        }
+    }
+    MeshData box = MakeBox({2, 2, 2});
+    const AoBakeMesh items[] = {{&floor, Mat4::Identity(), true}, {&box, Mat4::Translation({0, 1, 0}), false}};
+    const std::size_t baked = BakeVertexAo(items, {128, 2.0f, 1.0f});
+    auto grey = [&](int x, int z) { return float(floor.vertices[std::size_t(z * 21 + x)].color & 255u) / 255.0f; };
+    const float foot = grey(13, 10), far = grey(0, 0); // (x = 1.5: half a metre from the box; a corner 5 m away)
+    std::printf("vertex ao: %zu vertices baked, at the box's foot %.2f, far away %.2f, box colour kept %s\n", baked, foot, far,
+                box.vertices[0].color == 0xFFFFFFFFu ? "yes" : "no");
+    CHECK(baked == floor.vertices.size() && foot < 0.75f && far > 0.97f && box.vertices[0].color == 0xFFFFFFFFu);
+}
 
 /// Software mesh rasteriser speed (MACRO_MODULE_TEST=raster-perf): a 65k-triangle sphere, lit, 640x360, 20 frames.
 static void BenchSoftwareMeshes() {
@@ -5348,7 +5372,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rt") { TestRayTracedScene(); TestVatBake(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rt") { TestRayTracedScene(); TestVatBake(); TestBakeVertexAo(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "localshadows") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "ao") { TestAmbientOcclusion(); TestAmbientOcclusion(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "taa") { TestTaa(); TestTaa(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -5416,6 +5440,7 @@ int main() {
     TestCharacterController3D();
     TestVatBake();
     TestRayTracedScene();
+    TestBakeVertexAo();
     TestToonShading();
     TestVrStationMeshes();
     TestShadowShape();

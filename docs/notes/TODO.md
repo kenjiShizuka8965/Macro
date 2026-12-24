@@ -1134,3 +1134,12 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] Settings UI toggle + reading Windows' SDR white level (DXGI_OUTPUT_DESC1 / DisplayConfig) instead of a fixed 200 nits.
 - [ ] Metal: refresh headroom when the window changes screen / brightness (NSWindowDidChangeScreenNotification).
 - [ ] F4 (raster chain in one native image) and F10 (software tiling / JIT): deferred after the game - large, and the CI numbers do not point at them yet.
+
+## Item 6 (24 Dec night)
+- [x] VAT crowds in the RT BVH (current whole frame per instance; hash rebuilds as frames advance).
+- [x] Selective reflections: RayTracingSettings::reflectionRate (benefit x rate, moving IGN noise, 1/p weights; TAA averages).
+- [x] Bake tracer: gfx::BakeAo (cosine R2 rays, GPU or software), BakeVertexAo (render module) into vertex colours.
+- [ ] AO bake: a vertex exactly on an occluder's face (floor under a wall) reads too open (0.8 vs ~0.5): rays start on the
+      wall's plane. Offset the origin a little along the ray too, or ignore hits at t < epsilon * radius.
+- [ ] AO into ambient only (a vertex AO channel instead of colour), lightmap texels, probes (then GI bake).
+- [ ] Selective RT: compacted pixel list (deferred trace pass) once the lit pass writes a G-buffer; time hybrid vs every pixel on xtx.

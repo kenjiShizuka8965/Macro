@@ -376,7 +376,7 @@ pub fn build(b: *std.Build) void {
     // The render module: one device per graphics API family (GL; gfx = Vulkan / Metal / WebGPU / software), each drawing
     // 2D and 3D. The GL device is compiled only with -Dgraphics containing opengl.
     const render_gl: []const []const u8 = if (ctx.graphics.opengl) &.{ "gl/GLLoader.cpp", "gl/GLRenderDevice.cpp", "gl/GLScene3D.cpp", "gl/GLSplats.cpp", "gl/GlslMaterial.cpp" } else &.{};
-    const render = engineModule(ctx, core, "render", std.mem.concat(b.allocator, []const u8, &.{ &.{ "BatchRenderer2D.cpp", "Font.cpp", "RenderModule.cpp", "RenderDevices.cpp", "Renderer3D.cpp", "gfx/GfxRenderDevice.cpp", "gfx/GfxScene3D.cpp", "gfx/Atmosphere.cpp" }, render_gl }) catch @panic("oom"), "vendor/stb");
+    const render = engineModule(ctx, core, "render", std.mem.concat(b.allocator, []const u8, &.{ &.{ "BatchRenderer2D.cpp", "Font.cpp", "RenderModule.cpp", "RenderDevices.cpp", "Renderer3D.cpp", "gfx/GfxRenderDevice.cpp", "gfx/GfxScene3D.cpp", "gfx/Atmosphere.cpp", "gfx/BakeAo.cpp" }, render_gl }) catch @panic("oom"), "vendor/stb");
     _ = addVendorC(ctx, render, "modules/render/src", &.{"stb_impl.c"}, "vendor/stb");
     render.root_module.addIncludePath(b.path("lib/gfx/include")); // materials are gfx op graphs; GfxRenderDevice
 

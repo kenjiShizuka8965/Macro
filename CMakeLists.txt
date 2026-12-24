@@ -229,6 +229,7 @@ add_library(macro_render STATIC
     modules/render/src/gfx/GfxRenderDevice.cpp
     modules/render/src/gfx/GfxScene3D.cpp
     modules/render/src/gfx/Atmosphere.cpp
+    modules/render/src/gfx/BakeAo.cpp
     modules/render/src/stb_impl.c)
 target_link_libraries(macro_render PUBLIC macro_core)
 

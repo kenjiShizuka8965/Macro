@@ -1504,6 +1504,36 @@ std::vector<std::uint32_t> DumpStorage(Renderer& r, std::string_view name, std::
     return out;
 }
 
+/// Bake tracer: AO at three points - open ground (1), inside a closed box (0), on the ground at a wall's foot
+/// (about half the hemisphere blocked: a tall, wide wall within the radius).
+void TestBakeAo() {
+    std::vector<Vec3> pos;
+    auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) { pos.insert(pos.end(), {a, b, c, a, c, d}); };
+    quad({-50, 0, -50}, {50, 0, -50}, {50, 0, 50}, {-50, 0, 50});                 // ground
+    quad({20, 0, -50}, {20, 0, 50}, {20, 50, 50}, {20, 50, -50});                   // a wall at x = 20
+    const float b0 = -40, b1 = -38;                                                 // a closed box around (-39, 1, -39)
+    for (int axis = 0; axis < 3; ++axis) {
+        for (float side : {b0, b1}) {
+            Vec3 c[4];
+            for (int i = 0; i < 4; ++i) {
+                const float u = (i == 1 || i == 2) ? b1 : b0, v = (i >= 2) ? b1 : b0;
+                c[i] = axis == 0 ? Vec3{side, u - b0, v} : axis == 1 ? Vec3{u, side - b0, v} : Vec3{u, v - b0, side};
+            }
+            quad(c[0], c[1], c[2], c[3]);
+        }
+    }
+    const RtScene scene = RtScene::Build(pos);
+    const std::vector<Vec3> points = {{0, 0, 0}, {-39, 1, -39}, {19.999f, 0, 0}};
+    const std::vector<Vec3> normals = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+        if (backend == kGpu && r.BackendName() == "software") { continue; }
+        const std::vector<float> ao = BakeAo(r, scene, points, normals, 256, 4.0f);
+        std::printf("bake ao (%s): open %.3f, enclosed %.3f, wall foot %.3f\n", r.BackendName().c_str(), ao[0], ao[1], ao[2]);
+        CHECK(ao.size() == 3 && ao[0] > 0.99f && ao[1] < 0.01f && ao[2] > 0.35f && ao[2] < 0.65f);
+    }
+}
+
 /// HDR output: EncodeForDisplay against the formulas (scRGB scale; Rec.709 -> 2020 + PQ for HDR10).
 void TestDisplayEncoding() {
     auto pq = [](float nits) {
@@ -4183,6 +4213,7 @@ int main() {
     run("TestRelease", &TestRelease);
     run("TestStorage", &TestStorage);
     run("TestDisplayEncoding", &TestDisplayEncoding);
+    run("TestBakeAo", &TestBakeAo);
     run("TestLoops", &TestLoops);
     run("TestNv12", &TestNv12);
     run("TestIntOps", &TestIntOps);

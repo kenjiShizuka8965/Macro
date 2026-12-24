@@ -1482,3 +1482,9 @@
 - Render: 3D tone map peaks at the display headroom; render device encodes before Present; MACRO_HDR=1 to try.
 - F4 / F10 deferred (TODO).
 - 05:20 batch final check (F6 / F9 / F5 / F2 / subgroup scan / HDR): gfx + module suites, web build + WebGPU tests, render_validate (gallery gl vs gfx), Windows build - all pass.
+
+## 2026-12-24 05:50 — plan item 4 (Item 6): RT crowds, selective reflections, AO bake
+- VAT instances in the BVH at their current frame (TestRayTracedScene: VAT box casts the same shadow as the plain box).
+- reflectionRate: probability = rate x benefit, interleaved gradient noise moved per frame, 1/p weighting; 16-frame mean within 12% of every-pixel.
+- gfx::BakeAo + BakeVertexAo: TestBakeAo (open 1.000 / enclosed 0.000 / wall foot 0.492 on software + llvmpipe), TestBakeVertexAo.
+- MANUAL_TESTS.md started (user asleep; xtx-linux off until ~10:00).
