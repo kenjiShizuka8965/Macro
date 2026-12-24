@@ -265,8 +265,8 @@ void Renderer3D::DrawInstanced(MeshId mesh, const Material3D& material, std::spa
     if (info->second.impostor >= 0 && m_impostors[std::size_t(info->second.impostor)].baked) {
         // far copies: impostor quads, one instanced draw per view (each view is its own texture); near ones: the mesh
         const Impostor& imp = m_impostors[std::size_t(info->second.impostor)];
-        thread_local std::vector<Mat4> nearCopies;
-        thread_local std::vector<std::vector<Mat4>> farCopies;
+        std::vector<Mat4>& nearCopies = m_impostorNear;          // (members, reused: no allocation per frame; not
+        std::vector<std::vector<Mat4>>& farCopies = m_impostorFar; //  thread_local - the web build has no TLS destructors)
         nearCopies.clear(), farCopies.resize(imp.views.size());
         for (auto& f : farCopies) { f.clear(); }
         for (const Mat4& w : worlds) {

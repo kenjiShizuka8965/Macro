@@ -88,6 +88,8 @@ private:
     };
     bool m_bakedThisFrame = false; ///< (TakeViews = a frame boundary)
     std::vector<Impostor> m_impostors;
+    std::vector<Mat4> m_impostorNear;              ///< DrawInstanced scratch: near copies
+    std::vector<std::vector<Mat4>> m_impostorFar;  ///< DrawInstanced scratch: far copies by view
     MeshId m_impostorQuad{};
     void BakeImpostors(); ///< pending bakes (BeginView runs them first)
     void DrawInstancedNear(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds); ///< DrawInstanced without impostors

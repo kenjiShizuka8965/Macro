@@ -1520,3 +1520,10 @@
 
 ## 2026-12-24 06:08 — plan item 14 (impostors v1)
 - SetImpostor: ring-of-views bake in Renderer3D (re-rendered on 3 frames: a target made mid-frame may not draw at once), far copies as facing quads; gfx device lets 3D views sample targets of earlier views / kept targets (View3D::keepTarget). Cache epoch bumped. Debugging on the way: the device's 3D texture lookup did not know render targets (black quads).
+
+## 2026-12-24 06:29 — path tracer lobes, kerning, JSON, final check
+- Path tracer glossy / metal lobe (metallic + roughness ride in the BVH info), screenshot: mirror wall, metal spheres.
+- Font pair kerning (kern / GPOS) in DrawText / MeasureText; UI reftests 47/47.
+- JSON parse: scratch stacks -> 9 to 5 allocations per object.
+- Impostors checked on the GL renderer too (forest visible, 76k triangles).
+- Final check: module + gfx + core suites, render_validate, Windows build pass; the web build caught thread_local vectors in Renderer3D (no TLS destructors on wasm) - now members; web build + WebGPU tests pass.
