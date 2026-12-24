@@ -16,6 +16,8 @@ Rules checked:
       std::ifstream / std::ofstream (Windows' narrow APIs cannot open non-ASCII paths).
   R11 threads come from the job system; a dedicated std::thread needs an entry in ALLOWED_THREADS with its reason.
   R12 UTF-8 is decoded by macro/core/Utf8.hpp, not by hand.
+  R14 a module never keeps a pointer to the EngineContext it is given: Initialize's context is a temporary (keep a copy
+      or the members it needs).
   R13 no function body copied into another file (the same 4+ statements twice: move it to one shared place).
 """
 import os, re, sys
@@ -105,12 +107,15 @@ PRINT = re.compile(r"std::(cout|cerr|clog)\b|(?<![\w:])(?:std::)?(printf|puts)\s
 FOPEN = re.compile(r"(?<![\w:])(?:std::)?fopen\s*\(|std::[io]?fstream\b")
 THREAD = re.compile(r"std::thread\b")
 UTF8 = re.compile(r"0x[eE]0u?\)\s*==\s*0x[cC]0")
-for base in ("core", "runtime", "modules", "lib"):
+CTXPTR = re.compile(r"EngineContext\s*\*\s*m_\w+|\bm_\w+\s*=\s*&ctx\b")
+for base in ("core", "runtime", "modules", "lib", "apps"):
     for f in files(base, (".hpp", ".cpp", ".mm", ".inl", ".inc")):
         r = rel(f)
         text = strip_comments(open(f, errors="replace").read())
         lines = text.split("\n")
         for i, line in enumerate(lines, 1):
+            if CTXPTR.search(line): problems.append(f"R14 {r}:{i}: keeps a pointer to a module's EngineContext (a temporary: keep a copy)")
+            if base == "apps": continue
             if r not in ALLOWED_PRINT and PRINT.search(line): problems.append(f"R9 {r}:{i}: prints to the console (use the logger)")
             if r not in ALLOWED_FOPEN and FOPEN.search(line): problems.append(f"R10 {r}:{i}: opens a file without the UTF-8 path helpers")
             if r not in ALLOWED_THREADS and THREAD.search(line): problems.append(f"R11 {r}:{i}: std::thread outside the job system (add to ALLOWED_THREADS with a reason)")

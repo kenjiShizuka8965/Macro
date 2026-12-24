@@ -13,6 +13,7 @@
 // Mod folders when the config names none: <game folder>/mods and user://mods. Problems (bad manifests, missing
 // dependencies, traps, budget overruns) go to the log; a broken mod never stops the game.
 #include <memory>
+#include <optional>
 #include "macro/core/Module.hpp"
 #include "macro/mods/ModManager.hpp"
 
@@ -35,7 +36,7 @@ private:
     void Layer();
     ModManagerConfig m_config;
     std::unique_ptr<ModManager> m_manager;
-    EngineContext* m_ctx = nullptr;
+    std::optional<EngineContext> m_ctx; ///< (a copy: Initialize's context is a temporary)
     std::unique_ptr<IMount> m_game; ///< game:// as it was before mods
     std::size_t m_reported = 0;     ///< runtime problems already logged
 };

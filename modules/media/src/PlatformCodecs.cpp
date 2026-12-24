@@ -49,6 +49,8 @@ unsigned char CFNumberGetValue(CFNumberRef, CFIndex, void*);
 extern const CFStringRef kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime;
 extern const CFStringRef kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime;
 extern const CFStringRef kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime;
+extern const CFStringRef kCGImagePropertyWebPLoopCount, kCGImagePropertyGIFLoopCount, kCGImagePropertyAPNGLoopCount;
+CFDictionaryRef CGImageSourceCopyProperties(CGImageSourceRef, CFDictionaryRef);
 // AudioToolbox: AudioFile with read callbacks (the file in memory), wrapped by ExtAudioFile for decoding to float.
 typedef int OSStatus;
 typedef struct OpaqueAudioFileID* AudioFileID;
@@ -197,6 +199,20 @@ public:
                     CFRelease(props);
                 }
                 a.frames.push_back({std::move(frame->rgba), std::max(10, int(delay * 1000.0 + 0.5))});
+            }
+            if (CFDictionaryRef props = CGImageSourceCopyProperties(source, nullptr)) { // the loop count (file-level properties)
+                const CFStringRef dicts[3] = {kCGImagePropertyWebPDictionary, kCGImagePropertyGIFDictionary, kCGImagePropertyPNGDictionary};
+                const CFStringRef loops[3] = {kCGImagePropertyWebPLoopCount, kCGImagePropertyGIFLoopCount, kCGImagePropertyAPNGLoopCount};
+                for (int k = 0; k < 3; ++k) {
+                    const auto dict = static_cast<CFDictionaryRef>(CFDictionaryGetValue(props, dicts[k]));
+                    if (const auto n = dict ? static_cast<CFNumberRef>(CFDictionaryGetValue(dict, loops[k])) : nullptr) {
+                        int value = 0;
+                        CFNumberGetValue(n, 9 /* kCFNumberIntType */, &value);
+                        a.loops = value;
+                        break;
+                    }
+                }
+                CFRelease(props);
             }
             if (!a.frames.empty()) { out = std::move(a); }
         }

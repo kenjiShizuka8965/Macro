@@ -3616,7 +3616,7 @@ Vec2 Document::ContentSize(NodeId id, float availableWidth, const TextMeasure& m
             const float ih = std::max(0.0f, fixedH - frameV);
             w *= ih / h, h = ih;
         }
-    } else if (!n.text.empty()) {
+    } else if (!n.text.empty() && !TextInChild(n)) {
         const auto lines = WrapText(st, n.text, inner, measure);
         for (std::size_t i = 0; i < lines.size(); ++i) { w = std::max(w, TextWidth(st, lines[i], measure) + (i == 0 ? st.textIndent : 0.0f)); }
         h = float(lines.size()) * LineHeight(st);
@@ -3703,16 +3703,17 @@ void Document::SwapAxes(NodeId id) { // physical <-> sideways: turning 90 degree
     turn(s.padding, forward), turn(s.border, forward);
 }
 
+/// (standards mode) The element's own text lives in its text child (see Layout): it is laid out and drawn there.
+bool Document::TextInChild(const Node& n) const {
+    if (!m_standards || n.tag == "#text" || n.edit || n.pseudo != 0) { return false; }
+    for (NodeId k : n.children) { if (m_nodes[k].tag == "#text" && !m_nodes[k].text.empty()) { return true; } }
+    return false;
+}
+
 bool Document::FlowContainer(NodeId c) const {
     if (!m_standards || m_nodes[c].tag == "#text" || Orthogonal(c)) { return false; }
     if (!m_nodes[c].src.empty() || m_nodes[c].image.IsValid() || (m_nodes[c].media && m_nodes[c].media->embedTried)) { return false; } // (replaced elements: sized by their content)
     if (m_nodes[c].edit) { return false; } // (fields: `rows` lines of their own text, not a flow of children - in a flex row they collapsed to their padding)
-    if (!m_nodes[c].text.empty()) { // text the game set (textContent) on an element with no element children: its own lines,
-                                    // as in a flex row (a block flow only lays out children: the text vanished)
-        bool elementChild = false;
-        for (NodeId k : m_nodes[c].children) { elementChild |= m_nodes[k].tag != "#text"; }
-        if (!elementChild) { return false; }
-    }
     const Display d = m_nodes[c].style.display;
     return d == Display::Block || d == Display::ListItem || d == Display::FlowRoot || d == Display::InlineBlock || d == Display::TableCell;
 }
@@ -4571,7 +4572,7 @@ void Document::LayoutNode(NodeId id, const TextMeasure& measure) {
     const Rect content{{n.box.min.x + st.border.left + st.padding.left, n.box.min.y + st.border.top + st.padding.top},
                        {n.box.max.x - st.border.right - st.padding.right, n.box.max.y - st.border.bottom - st.padding.bottom}};
     const Vec2 inner{std::max(0.0f, content.max.x - content.min.x), std::max(0.0f, content.max.y - content.min.y)};
-    n.lines = n.text.empty() ? std::vector<std::string>{} : WrapText(st, n.text, inner.x, measure);
+    n.lines = n.text.empty() || TextInChild(n) ? std::vector<std::string>{} : WrapText(st, n.text, inner.x, measure);
     if (st.ellipsis && st.overflow != Overflow::Visible) { // cut lines that do not fit with "..."
         for (std::string& line : n.lines) {
             if (TextWidth(st, line, measure) <= inner.x + 0.01f) { continue; }
@@ -4838,10 +4839,23 @@ void Document::Layout(Vec2 viewport, const TextMeasure& measure) {
     m_viewport = viewport;
     if (m_standards) { // an element's own text set by the game replaces its text children (textContent): the markup's
                        // "<span id=status>not connected</span>" plus status.text = "..." drew both
-        for (Node& n : m_nodes) {
-            if (n.text.empty() || n.tag == "#text" || n.edit) { continue; }
-            for (NodeId k : n.children) { if (m_nodes[k].tag == "#text" && !m_nodes[k].text.empty()) { m_nodes[k].text.clear(); } }
+        // The text goes into one text child (made once if there is none), so an inline element's text flows with
+        // the line like markup text does (a <span> the game filled in a block of text was laid out empty).
+        std::vector<NodeId> needText;
+        for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+            Node& n = m_nodes[i];
+            if (n.text.empty() || n.tag == "#text" || n.edit || n.pseudo != 0) { continue; }
+            bool placed = false;
+            for (NodeId k : n.children) {
+                Node& c = m_nodes[k];
+                if (c.tag != "#text") { continue; }
+                if (!placed) { if (c.text != n.text) { c.text = n.text; } placed = true; }
+                else if (!c.text.empty()) { c.text.clear(); }
+            }
+            if (!placed) { needText.push_back(NodeId(i)); }
         }
+        for (NodeId id : needText) { const std::string text = m_nodes[id].text; Add(id, "#text", text); }
+        if (!needText.empty()) { InvalidateStyles(); }
     }
     ComputeStyles();
     m_canvasBackground = Color{0, 0, 0, 0};

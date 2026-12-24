@@ -1,0 +1,7 @@
+@badge-info=;color=#FF4500;display-name=Ada;emotes= :ada!ada@ada.tmi.twitch.tv PRIVMSG #demo :hello chat catJam
+@color=#1E90FF;display-name=Bo :bo!bo@bo.tmi.twitch.tv PRIVMSG #demo :pepeD pepeD pepeD
+@color=;display-name=Cy :cy!cy@cy.tmi.twitch.tv PRIVMSG #demo :this engine draws animated emotes in its own UI OkayChamp
+@color=#9ACD32;display-name=Dee :dee!dee@dee.tmi.twitch.tv PRIVMSG #demo :blink blink
+:tmi.twitch.tv NOTICE #demo :This room is now in slow mode.
+@color=#DAA520;display-name=Eve :eve!eve@eve.tmi.twitch.tv PRIVMSG #demo :catJam pepeD OkayChamp blink and some text after them
+@color=#FF69B4;display-name=Finn :finn!finn@finn.tmi.twitch.tv PRIVMSG #demo :unicode works too: héllo 世界 catJam

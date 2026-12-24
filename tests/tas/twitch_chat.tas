@@ -1,0 +1,6 @@
+# twitch_chat: the recorded demo chat with local animated emotes (no network) - every line arrives, emotes animate.
+# ci: twitch_chat --offline tests/data/twitch
+@0 wait log "[Chat] Ada: hello chat catJam" 30s
++0 wait log "[Chat] Finn: unicode works too" 600
++10 screenshot
++5 quit

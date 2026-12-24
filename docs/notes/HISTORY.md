@@ -1771,3 +1771,11 @@
   libwebpdemux (Linux / Homebrew) and ImageIO (macOS: WebP / HEICS / AVIF sequences). UI <img> plays them (texture
   updated per frame, scaled time). Windows WIC animation and the browser path not done.
 - Gotcha: zig did not rebuild PlatformCodecs.cpp after PosixCodecs.inc changed - touch the .cpp.
+
+## 2026-12-24 21:01
+- voice_chat SIGSEGV seen on the Macs at 4fea666 no longer reproduces locally after a clean rebuild (stale .zig-cache objects were the likely cause of the local crash); CI must confirm.
+- Apple ImageIO animation decode now reads the loop count (WebP / GIF / APNG file properties): fixes the mac WebP animation test.
+- twitch_chat demo app (apps/twitch_chat): Twitch IRC over wss, 7TV / BTTV / FFZ emotes, animated emotes in the retained UI, emote cache, `--offline DIR` replay; TAS tests/tas/twitch_chat.tas (runs in CI).
+- Bug found by it: modules kept `EngineContext*` to Initialize's temporary context (twitch_chat and ModsModule: dangling). Both now keep a copy; new lint rule R14 forbids it.
+- UI: standards-mode own text on block elements goes into a materialised #text child (replaces the FlowContainer exception).
+- cache epoch bumped (NetPayload / animation API / ModsModule layout).

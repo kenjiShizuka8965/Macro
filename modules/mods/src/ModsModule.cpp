@@ -27,7 +27,7 @@ private:
 } // namespace
 
 bool ModsModule::Initialize(EngineContext& ctx) {
-    m_ctx = &ctx;
+    m_ctx = ctx; // a copy: the context the engine passes lives only for this call
     if (m_config.modFolders.empty()) {
         if (const std::string game = ctx.files->NativePath(Uri("game://mods")); !game.empty()) { m_config.modFolders.push_back(game); }
         if (const std::string user = ctx.files->NativePath(Uri("user://mods")); !user.empty()) { m_config.modFolders.push_back(user); }

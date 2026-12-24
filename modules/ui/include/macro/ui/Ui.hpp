@@ -621,6 +621,7 @@ private:
     std::pair<float, float> FloatBand(float top, float bottom, float x0, float x1) const; ///< the line space beside the floats
     bool InFlow(NodeId c) const;
     bool BlockLevel(NodeId c) const;
+    bool TextInChild(const Node& n) const;
     bool FlowContainer(NodeId c) const;
     bool CollapsesTop(NodeId c) const;
     bool CollapsesBottom(NodeId c) const;

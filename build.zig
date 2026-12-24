@@ -733,6 +733,16 @@ pub fn build(b: *std.Build) void {
         linkPlatformLibraries(ctx, voice_chat.root_module);
         b.installArtifact(voice_chat);
     }
+    // ---------------------------------------------------------------- twitch_chat (demo app: chat + 7TV / BTTV / FFZ emotes)
+    if (!web) {
+        const twitch_chat = b.addExecutable(.{ .name = "twitch_chat", .root_module = newModule(ctx) });
+        twitch_chat.root_module.addCSourceFiles(.{ .root = b.path("apps/twitch_chat"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, twitch_chat.root_module);
+        twitch_chat.root_module.addIncludePath(b.path("modules/net/include"));
+        for ([_]*std.Build.Step.Compile{ runtime, platform, ui, input, media, render, models, audio, gfx, net, core }) |lib| twitch_chat.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, twitch_chat.root_module);
+        b.installArtifact(twitch_chat);
+    }
     // ---------------------------------------------------------------- ui_demo (HTML/CSS screens)
     if (!web) {
         const ui_demo = b.addExecutable(.{ .name = "ui_demo", .root_module = newModule(ctx) });
