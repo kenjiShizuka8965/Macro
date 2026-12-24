@@ -100,6 +100,12 @@ std::optional<TasScript> ParseTas(std::string_view text, std::string* error) {
             c.kind = TasCommand::Kind::Click;
             c.x = std::strtof(w[2].c_str(), nullptr), c.y = std::strtof(w[3].c_str(), nullptr);
             if (c.x < 0.0f || c.y < 0.0f) { return fail("click coordinates are canvas/CSS pixels (>= 0)"); }
+        } else if (cmd == "mouse") {
+            if (w.size() != 5 || (w[4] != "down" && w[4] != "up" && w[4] != "move")) { return fail("mouse X Y down|up|move (canvas/CSS pixels)"); }
+            c.kind = TasCommand::Kind::Mouse;
+            c.x = std::strtof(w[2].c_str(), nullptr), c.y = std::strtof(w[3].c_str(), nullptr);
+            c.keyState = w[4] == "down" ? 1 : w[4] == "up" ? 0 : -1;
+            if (c.x < 0.0f || c.y < 0.0f) { return fail("mouse coordinates are canvas/CSS pixels (>= 0)"); }
         } else if (cmd == "scroll") {
             if (w.size() != 4) { return fail("scroll DX DY (mouse wheel, notches; a scrollable UI list scrolls 60 px a notch)"); }
             c.kind = TasCommand::Kind::Scroll;
@@ -175,7 +181,8 @@ TasPlayer::Frame TasPlayer::Step(double nowSeconds) {
                     for (std::size_t i = 0; i < c.name.size();) { f.text.push_back(DecodeUtf8(c.name, i)); }
                 }
                 break;
-            case TasCommand::Kind::Click: f.clicks.push_back({c.x, c.y}); break;
+            case TasCommand::Kind::Click: f.clicks.push_back({{c.x, c.y}, 2}); break;
+            case TasCommand::Kind::Mouse: f.clicks.push_back({{c.x, c.y}, int(c.keyState)}); break;
             case TasCommand::Kind::Scroll: f.scrolls.push_back({c.x, c.y}); break;
             case TasCommand::Kind::Focus: f.focus = c.keyState; break;
             case TasCommand::Kind::ExpectNoLog:

@@ -127,6 +127,12 @@ public:
         return pool ? static_cast<T*>(pool->Get(e.index)) : nullptr;
     }
     template <Component T>
+    const T* Get(Entity e) const noexcept {
+        if (!IsAlive(e)) { return nullptr; }
+        const ComponentPool* pool = FindPool(TypeIdOf<T>());
+        return pool ? static_cast<const T*>(pool->Get(e.index)) : nullptr;
+    }
+    template <Component T>
     bool Has(Entity e) const noexcept {
         const ComponentPool* pool = FindPool(TypeIdOf<T>());
         return IsAlive(e) && pool && pool->Has(e.index);

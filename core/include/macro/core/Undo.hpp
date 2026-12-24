@@ -26,6 +26,7 @@ public:
 
     /// Records an edit that has already been applied.
     void Push(Command c) {
+        ++m_version;
         m_redo.clear();
         if (c.mergeKey && !m_undo.empty() && m_undo.back().mergeKey == c.mergeKey) {
             m_undo.back().redo = std::move(c.redo); // keep the oldest undo: the gesture undoes as a whole
@@ -38,6 +39,7 @@ public:
     void Seal() { if (!m_undo.empty()) { m_undo.back().mergeKey = 0; } }
     bool Undo() {
         if (m_undo.empty()) { return false; }
+        ++m_version;
         Command c = std::move(m_undo.back());
         m_undo.pop_back();
         if (c.undo) { c.undo(); }
@@ -47,6 +49,7 @@ public:
     }
     bool Redo() {
         if (m_redo.empty()) { return false; }
+        ++m_version;
         Command c = std::move(m_redo.back());
         m_redo.pop_back();
         if (c.redo) { c.redo(); }
@@ -57,10 +60,13 @@ public:
     bool CanRedo() const { return !m_redo.empty(); }
     const std::string& UndoLabel() const { static const std::string none; return m_undo.empty() ? none : m_undo.back().label; }
     const std::string& RedoLabel() const { static const std::string none; return m_redo.empty() ? none : m_redo.back().label; }
-    void Clear() { m_undo.clear(), m_redo.clear(); }
+    void Clear() { m_undo.clear(), m_redo.clear(), ++m_version; }
+    /// Changes with every push / undo / redo / clear: views derived from the edited data can tell they are stale.
+    std::uint64_t Version() const { return m_version; }
 
 private:
     std::vector<Command> m_undo, m_redo;
+    std::uint64_t m_version = 0;
     std::size_t m_limit;
 };
 

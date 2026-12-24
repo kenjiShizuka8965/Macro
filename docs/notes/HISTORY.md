@@ -1612,3 +1612,11 @@
 
 ## 2026-12-24 13:36 - GPOS cursive attachment
 - Shaping: lookup type 3 (entry/exit anchors, RightToLeft flag, chained y offsets) placed as HarfBuzz does; 'curs' on by default. Noto Nastaliq Urdu + Noto Naskh Arabic vs uharfbuzz: 20/20 identical (fonts fetched to /tmp only, not committed). Arabic 130/130 and Latin 440/442 unchanged.
+
+## 2026-12-24 13:53 - editor: rotate / scale gizmos, linked prefabs with overrides; TAS drags; Parent was never saved
+- Editor: W / E / R tools (radio buttons in the toolbar). Rotate = a ring about +Y (15 deg snap), children orbit the pivot; scale along the entity's own X / Z or uniform, children keep their place in the parent's frame. One snapshot undo per drag.
+- SceneFile: prefab instances stay linked: PrefabInstance / PrefabMember components; Save writes {"prefab", "ids", "overrides" (changed fields only), "removed", "deleted"}; Load re-reads the prefab, so prefab edits reach instances. Instantiate / Overrides / Unpack. Options::readPrefab supplies prefab text; nesting depth 8. Core test covers changed field, added Parent to an outside entity, removed component, prefab rename propagating, no-reader fallback, unpack.
+- Editor prefab panel: override list, Revert, Apply (writes the instance as the prefab, reloads), Unpack, Select root. "Prefab" turns the selection into the first instance. Placing moves the whole subtree to the view centre.
+- BUG FIX (pre-existing): MACRO_REFLECT's registration variable was `inline`, so in static-lib links the linker dropped it: Parent / Transform / Transform2D were never registered in the editor and Parent links were lost on save. Now `static`.
+- TAS: `mouse X Y down|up|move` for drags (Frame::clicks carries the state). UndoStack::Version(); World::Get const overload.
+- Known limit: Transform3D positions are world space, so children of an instance always show a position override.

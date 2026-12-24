@@ -17,6 +17,7 @@
 //   +0 wait log "Race over" 600 script time stops until such a line appears; a failure after 600 ticks
 //   +0 wait log "loaded" 20s    ... or after 20 s of real time (loading: frames can be very short with no vsync)
 //   +0 click 960 540            a left click at canvas/CSS pixels (the 1920x1080 reference, top-left origin)
+//   +0 mouse 960 540 down       the left button pressed there (also `up`, or `move` alone: drags take several lines)
 //   +0 scroll 0 -2              mouse wheel: dx, dy in notches (a scrollable UI list scrolls one notch = 60 px)
 //   +0 text "abc" / text U+F703 characters as text input only (no key presses), as a platform delivers them
 //   +0 focus off / focus on     the window loses / gains focus (alt-tab)
@@ -38,7 +39,7 @@
 namespace macro {
 
 struct TasCommand {
-    enum class Kind : std::uint8_t { Hold, Release, Tap, Key, Text, Focus, Click, Scroll, ExpectLog, ExpectNoLog, WaitLog, Screenshot, Quit };
+    enum class Kind : std::uint8_t { Hold, Release, Tap, Key, Text, Focus, Click, Mouse, Scroll, ExpectLog, ExpectNoLog, WaitLog, Screenshot, Quit };
     Kind kind = Kind::Quit;
     std::uint64_t tick = 0;   ///< absolute (relative lines are resolved when parsed)
     std::string name;         ///< action, key name or log text
@@ -65,7 +66,8 @@ public:
     struct Frame {
         std::vector<std::pair<std::string, float>> actions; ///< override these actions this frame
         std::vector<std::pair<std::string, int>> keys;      ///< key name, 1 down / 0 up / 2 tap
-        std::vector<Vec2> clicks;                           ///< left clicks in canvas/CSS pixels (top-left origin)
+        struct Pointer { Vec2 at; int state; };             ///< canvas/CSS pixels (top-left origin); 2 click, 1 down, 0 up, -1 move
+        std::vector<Pointer> clicks;                        ///< left button / pointer events in script order
         std::vector<Vec2> scrolls;                          ///< mouse wheel deltas in notches (one notch = 60 px)
         std::vector<char32_t> text;                         ///< typed characters (text input events, no key presses)
         int focus = -1;                                     ///< 0 / 1: the window loses / gains focus this frame

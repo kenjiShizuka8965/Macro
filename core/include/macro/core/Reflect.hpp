@@ -161,7 +161,7 @@ template <typename T> TypeInfo MakeType(std::string_view name, std::vector<Field
         return info;                                                                                                \
     }                                                                                                               \
     namespace macro::reflect::detail {                                                                              \
-    [[maybe_unused]] inline const ::macro::reflect::TypeInfo* MACRO_REFLECT_CAT(kRegistered, __COUNTER__) = ::macro::reflect::NestedInfo<T>(); \
+    [[maybe_unused]] static const ::macro::reflect::TypeInfo* MACRO_REFLECT_CAT(kRegistered, __COUNTER__) = ::macro::reflect::NestedInfo<T>(); /* (static, not inline: an unreferenced inline variable can be dropped with its initialiser) */ \
     }
 
 /// The TypeInfo of a reflected type (registers it on first use). Needs MACRO_REFLECT(T) in the same translation

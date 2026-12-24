@@ -64,7 +64,14 @@ bool WriteFile(const fs::path& p, const std::string& text) {
 
 class Editor final : public IModule {
 public:
-    explicit Editor(std::string scenePath) : m_scenePath(std::move(scenePath)) {}
+    explicit Editor(std::string scenePath) : m_scenePath(std::move(scenePath)) {
+        m_opts.readPrefab = [this](std::string_view path) -> std::optional<std::string> { // relative to the scene's folder
+            std::error_code ec;
+            const fs::path p = Folder() / fs::path(std::string(path));
+            if (!fs::is_regular_file(p, ec)) { return std::nullopt; }
+            return ReadFile(p);
+        };
+    }
     std::string_view Name() const override { return "Editor"; }
 
     bool Initialize(EngineContext& ctx) override {
@@ -80,6 +87,9 @@ public:
         m_input->DefineAction({.name = "Editor.Save", .type = ActionType::Button, .bindings = {B::FromCombo(KeyMod::Command, Key::S)}});
         m_input->DefineAction({.name = "Editor.Delete", .type = ActionType::Button, .bindings = {B::FromKey(Key::Delete)}});
         m_input->DefineAction({.name = "Editor.Frame", .type = ActionType::Button, .bindings = {B::FromKey(Key::F)}});
+        m_input->DefineAction({.name = "Editor.Move", .type = ActionType::Button, .bindings = {B::FromKey(Key::W)}});
+        m_input->DefineAction({.name = "Editor.Rotate", .type = ActionType::Button, .bindings = {B::FromKey(Key::E)}});
+        m_input->DefineAction({.name = "Editor.Scale", .type = ActionType::Button, .bindings = {B::FromKey(Key::R)}});
         // types used by the inspector must be registered before the first frame
         (void)MACRO_TYPEINFO(Spinner), (void)MACRO_TYPEINFO(Bobber), (void)MACRO_TYPEINFO(Marker);
         if (fs::exists(m_scenePath)) { Open(); } else { NewScene(); }
@@ -119,21 +129,21 @@ private:
         w.Clear();
         scene::LoadResult r;
         std::string err;
-        if (!scene::Load(w, text, &r, &err)) { m_status = "open failed: " + err; NewScene(); return; }
+        if (!scene::Load(w, text, &r, &err, &m_opts)) { m_status = "open failed: " + err; NewScene(); return; }
         m_undo.Clear();
         m_selected = r.created.empty() ? kNullEntity : r.created[0];
         m_status = Format("opened {} ({} entities{})", m_scenePath, r.created.size(), r.warnings.empty() ? std::string() : ", " + r.warnings[0]);
     }
     void Save() {
         if (m_playing) { m_status = "stop playing before saving"; return; }
-        m_status = WriteFile(m_scenePath, scene::Save(*m_world)) ? "saved " + m_scenePath : "could not write " + m_scenePath;
+        m_status = WriteFile(m_scenePath, scene::Save(*m_world, nullptr, &m_opts)) ? "saved " + m_scenePath : "could not write " + m_scenePath;
     }
     fs::path Folder() const { return fs::path(m_scenePath).parent_path(); }
 
     // ---- play -----------------------------------------------------------------------------------------------
     void StartPlay() {
         if (m_playing) { m_paused = false; return; }
-        m_snapshot = scene::Save(*m_world);
+        m_snapshot = scene::Save(*m_world, nullptr, &m_opts);
         m_playing = true, m_paused = false, m_time = 0;
         m_status = "playing (Stop restores the scene)";
     }
@@ -144,7 +154,7 @@ private:
             const std::string selectedName = NameOf(m_selected);
             m_world->Clear();
             scene::LoadResult r;
-            scene::Load(*m_world, m_snapshot, &r);
+            scene::Load(*m_world, m_snapshot, &r, nullptr, &m_opts);
             m_selected = kNullEntity;
             for (Entity e : r.created) { if (NameOf(e) == selectedName) { m_selected = e; break; } }
             m_status = "stopped: scene restored";
@@ -194,32 +204,32 @@ private:
     /// Structural edits (create / delete / duplicate) are undone by restoring a whole-scene snapshot: simple, and
     /// scenes edited by hand are small.
     void PushSnapshotUndo(const std::string& label, const std::string& before) {
-        const std::string after = scene::Save(*m_world);
+        const std::string after = scene::Save(*m_world, nullptr, &m_opts);
         m_undo.Push({label, [this, before] { RestoreText(before); }, [this, after] { RestoreText(after); }});
     }
     void RestoreText(const std::string& text) {
         const std::string selectedName = NameOf(m_selected);
         m_world->Clear();
         scene::LoadResult r;
-        scene::Load(*m_world, text, &r);
+        scene::Load(*m_world, text, &r, nullptr, &m_opts);
         m_selected = kNullEntity;
         for (Entity e : r.created) { if (NameOf(e) == selectedName) { m_selected = e; } }
     }
     void Delete(Entity e) {
         if (!m_world->IsAlive(e)) { return; }
-        const std::string before = scene::Save(*m_world);
+        const std::string before = scene::Save(*m_world, nullptr, &m_opts);
         for (Entity x : scene::Subtree(*m_world, e)) { m_world->Destroy(x); }
         m_selected = kNullEntity;
         PushSnapshotUndo("Delete", before);
     }
     void Duplicate(Entity e) {
         if (!m_world->IsAlive(e)) { return; }
-        const std::string before = scene::Save(*m_world);
+        const std::string before = scene::Save(*m_world, nullptr, &m_opts);
         const std::vector<Entity> tree = scene::Subtree(*m_world, e);
         const Parent* parent = m_world->Get<Parent>(e);
         const Entity keepParent = parent ? parent->entity : kNullEntity;
         scene::LoadResult r;
-        scene::Load(*m_world, scene::Save(*m_world, &tree), &r);
+        scene::Load(*m_world, scene::Save(*m_world, &tree, &m_opts), &r, nullptr, &m_opts);
         if (!r.created.empty()) {
             m_selected = r.created[0];
             if (keepParent.IsValid()) { m_world->Add(m_selected, Parent{keepParent}); } // (outside the copied set)
@@ -228,25 +238,106 @@ private:
         }
         PushSnapshotUndo("Duplicate", before);
     }
+    /// Writes the subtree of `root` as a prefab file: plain entities, the root at the origin with no parent.
+    bool WritePrefab(Entity root, const fs::path& file) {
+        World copy;
+        scene::LoadResult r;
+        const std::vector<Entity> tree = scene::Subtree(*m_world, root);
+        scene::Load(copy, scene::Save(*m_world, &tree), &r); // (no reader: instances inside are written out plainly)
+        if (!r.created.empty()) { // positions are world space: everything shifts with the root
+            copy.Remove<Parent>(r.created[0]);
+            const Transform3D* rt = copy.Get<Transform3D>(r.created[0]);
+            const Vec3 origin = rt ? rt->position : Vec3{};
+            for (Entity k : r.created) { if (Transform3D* ct = copy.Get<Transform3D>(k)) { ct->position = ct->position - origin; } }
+        }
+        std::error_code ec;
+        fs::create_directories(file.parent_path(), ec);
+        return WriteFile(file, scene::Save(copy));
+    }
     void SavePrefab(Entity e) {
+        if (!m_world->IsAlive(e)) { return; }
+        const std::string rel = "prefabs/" + NameOf(e) + ".json";
+        const std::string before = scene::Save(*m_world, nullptr, &m_opts);
+        if (!WritePrefab(e, Folder() / rel)) { m_status = "could not write " + (Folder() / rel).string(); return; }
+        // the selection becomes the prefab's first instance (subtree order = file order)
         const std::vector<Entity> tree = scene::Subtree(*m_world, e);
-        const fs::path p = Folder() / "prefabs" / (NameOf(e) + ".json");
-        m_status = WriteFile(p, scene::Save(*m_world, &tree)) ? "prefab saved: " + p.string() : "could not write " + p.string();
+        for (std::size_t k = 0; k < tree.size(); ++k) {
+            m_world->Remove<scene::PrefabInstance>(tree[k]);
+            m_world->Add(tree[k], scene::PrefabMember{e, std::uint32_t(k)});
+        }
+        scene::PrefabInstance inst;
+        std::memcpy(inst.path.data(), rel.data(), std::min(rel.size(), inst.path.size() - 1));
+        m_world->Add(e, inst);
+        PushSnapshotUndo("Make prefab", before);
+        m_status = "prefab saved: " + rel;
     }
     void PlacePrefab(const fs::path& p) {
-        const std::string before = scene::Save(*m_world);
-        scene::LoadResult r;
+        const std::string before = scene::Save(*m_world, nullptr, &m_opts);
         std::string err;
-        if (!scene::Load(*m_world, ReadFile(p), &r, &err)) { m_status = "prefab: " + err; return; }
-        if (!r.created.empty()) {
-            m_selected = r.created[0];
-            if (Transform3D* t = m_world->Get<Transform3D>(m_selected)) { t->position.x = m_camera.center.x, t->position.z = -m_camera.center.y; }
+        const Entity root = scene::Instantiate(*m_world, "prefabs/" + p.filename().string(), m_opts, &err);
+        if (!root.IsValid()) { m_status = "prefab: " + err; return; }
+        m_selected = root;
+        if (const Transform3D* t = m_world->Get<Transform3D>(root)) { // the whole prefab moves to the view's centre
+            const Vec3 delta = Vec3{m_camera.center.x, t->position.y, -m_camera.center.y} - t->position;
+            for (Entity k : scene::Subtree(*m_world, root)) { if (Transform3D* kt = m_world->Get<Transform3D>(k)) { kt->position = kt->position + delta; } }
         }
         PushSnapshotUndo("Place prefab", before);
-        m_status = "placed " + p.filename().string();
+        m_status = "placed " + p.filename().string() + " (linked: edits to the prefab reach it)";
     }
-
-    // ---- update ---------------------------------------------------------------------------------------------
+    /// The prefab section of the inspector: which prefab, what this instance overrides, revert / apply / unpack.
+    void PrefabPanel() {
+        const scene::PrefabMember* member = m_world->Get<scene::PrefabMember>(m_selected);
+        if (!member || !m_world->IsAlive(member->root)) { return; }
+        const Entity root = member->root;
+        const scene::PrefabInstance* inst = m_world->Get<scene::PrefabInstance>(root);
+        if (!inst) { return; }
+        const std::string path(inst->View());
+        if (m_overridesFor != root || m_overridesAt != m_undo.Version()) { // recomputed after each edit
+            m_overrides = scene::Overrides(*m_world, root, m_opts);
+            m_overridesFor = root, m_overridesAt = m_undo.Version();
+        }
+        if (!m_ui.CollapsingHeader("Prefab: " + path)) { return; }
+        if (root != m_selected && m_ui.Button("Select root")) { m_selected = root; return; }
+        m_ui.TextColored(m_ui.style.textDim, m_overrides.empty() ? "no overrides" : Format("{} override(s):", m_overrides.size()));
+        for (std::size_t i = 0; i < m_overrides.size() && i < 8; ++i) { m_ui.TextColored(m_ui.style.textDim, "  " + m_overrides[i]); }
+        if (m_ui.Button("Revert")) { // a fresh instance in the same place, under the same parent
+            const std::string before = scene::Save(*m_world, nullptr, &m_opts);
+            const Transform3D* t = m_world->Get<Transform3D>(root);
+            const Transform3D keep = t ? *t : Transform3D{};
+            const Parent* parent = m_world->Get<Parent>(root);
+            const Entity keepParent = parent ? parent->entity : kNullEntity;
+            for (Entity x : scene::Subtree(*m_world, root)) { m_world->Destroy(x); }
+            const Entity fresh = scene::Instantiate(*m_world, path, m_opts);
+            if (fresh.IsValid()) {
+                if (Transform3D* nt = m_world->Get<Transform3D>(fresh)) { nt->position = keep.position, nt->rotation = keep.rotation; }
+                if (keepParent.IsValid()) { m_world->Add(fresh, Parent{keepParent}); }
+            }
+            m_selected = fresh;
+            PushSnapshotUndo("Revert to prefab", before);
+            m_status = "reverted to " + path;
+            return;
+        }
+        m_ui.SameLine();
+        if (m_ui.Button("Apply")) { // this instance becomes the prefab; every instance picks the change up
+            const std::string before = scene::Save(*m_world, nullptr, &m_opts);
+            const fs::path file = Folder() / path;
+            if (WritePrefab(root, file)) {
+                RestoreText(scene::Save(*m_world, nullptr, &m_opts)); // reload: instances now differ from the new prefab only by their overrides
+                PushSnapshotUndo("Apply to prefab", before);
+                m_status = "applied to " + path;
+            } else {
+                m_status = "could not write " + file.string();
+            }
+            return;
+        }
+        m_ui.SameLine();
+        if (m_ui.Button("Unpack")) {
+            const std::string before = scene::Save(*m_world, nullptr, &m_opts);
+            scene::Unpack(*m_world, root);
+            PushSnapshotUndo("Unpack prefab", before);
+            m_status = "unpacked";
+        }
+    }
     void Update(float dt) {
         m_dt = dt;
         if (m_playing && !m_paused) { Simulate(dt); }
@@ -259,6 +350,9 @@ private:
             if (m_input->Action("Editor.Redo").pressed && m_undo.Redo()) { m_status = "redo"; }
             if (m_input->Action("Editor.Save").pressed) { Save(); }
             if (m_input->Action("Editor.Delete").pressed) { Delete(m_selected); }
+            if (m_input->Action("Editor.Move").pressed) { m_tool = Tool::Move; }
+            if (m_input->Action("Editor.Rotate").pressed) { m_tool = Tool::Rotate; }
+            if (m_input->Action("Editor.Scale").pressed) { m_tool = Tool::Scale; }
             if (m_input->Action("Editor.Frame").pressed) {
                 if (const Transform3D* t = m_world->Get<Transform3D>(m_selected)) { m_camera.center = {t->position.x, -t->position.z}; }
             }
@@ -273,8 +367,8 @@ private:
 
     void Toolbar() {
         const Vec2 view = m_input->WindowSize();
-        if (!m_ui.Begin("Toolbar", {286, 8}, {std::max(view.x - 620.0f, 420.0f), 96})) { m_ui.End(); return; }
-        if (m_ui.Button("New")) { const std::string before = scene::Save(*m_world); NewScene(); PushSnapshotUndo("New scene", before); }
+        if (!m_ui.Begin("Toolbar", {286, 8}, {std::max(view.x - 620.0f, 420.0f), 124})) { m_ui.End(); return; }
+        if (m_ui.Button("New")) { const std::string before = scene::Save(*m_world, nullptr, &m_opts); NewScene(); PushSnapshotUndo("New scene", before); }
         m_ui.SameLine();
         if (m_ui.Button("Open")) { Open(); }
         m_ui.SameLine();
@@ -294,6 +388,13 @@ private:
         }
         m_ui.SameLine();
         m_ui.Checkbox("Snap", &m_snap);
+        int tool = int(m_tool);
+        m_ui.RadioButton("Move (W)", &tool, 0);
+        m_ui.SameLine();
+        m_ui.RadioButton("Rotate (E)", &tool, 1);
+        m_ui.SameLine();
+        m_ui.RadioButton("Scale (R)", &tool, 2);
+        m_tool = Tool(tool);
         m_ui.TextColored(m_ui.style.textDim, Format("{}  |  {} entities  |  {:.0f} fps", m_status, m_world->AliveCount(), m_dt > 0 ? 1.0f / m_dt : 0.0f));
         m_ui.End();
     }
@@ -316,7 +417,7 @@ private:
         const Vec2 view = m_input->WindowSize();
         if (!m_ui.Begin("Hierarchy", {8, 8}, {270, std::max(view.y * 0.6f, 240.0f)})) { m_ui.End(); return; }
         if (m_ui.Button("+")) {
-            const std::string before = scene::Save(*m_world);
+            const std::string before = scene::Save(*m_world, nullptr, &m_opts);
             m_selected = Spawn("Entity", {m_camera.center.x, 0, -m_camera.center.y});
             PushSnapshotUndo("Add entity", before);
         }
@@ -392,6 +493,8 @@ private:
         if (!m_ui.Begin("Inspector", {view.x - 326, 8}, {318, std::max(view.y - 16, 300.0f)})) { m_ui.End(); return; }
         if (!m_world->IsAlive(m_selected)) { m_ui.TextColored(m_ui.style.textDim, "select an entity"); m_ui.End(); return; }
         m_ui.Text(Format("{}  (#{})", NameOf(m_selected), m_selected.index));
+        PrefabPanel();
+        if (!m_world->IsAlive(m_selected)) { m_ui.End(); return; }
         std::vector<std::string_view> addable;
         std::vector<const reflect::TypeInfo*> addTypes;
         for (const auto& tp : reflect::Registry::Get().All()) {
@@ -417,7 +520,7 @@ private:
                 if (!active && m_wasEditing) { m_undo.Seal(); }
                 m_wasEditing = active;
                 if (m_ui.Button("Remove")) {
-                    const std::string snap = scene::Save(*m_world);
+                    const std::string snap = scene::Save(*m_world, nullptr, &m_opts);
                     if (ComponentPool* pool2 = m_world->FindPool(t.id)) { pool2->Remove(m_selected.index); }
                     PushSnapshotUndo("Remove " + std::string(t.name), snap);
                 }
@@ -428,7 +531,7 @@ private:
             m_ui.Separator();
             if (m_ui.Combo("Add component", &m_addIndex, addable)) {
                 if (m_addIndex >= 0 && std::size_t(m_addIndex) < addTypes.size()) {
-                    const std::string snap = scene::Save(*m_world);
+                    const std::string snap = scene::Save(*m_world, nullptr, &m_opts);
                     const reflect::TypeInfo& t = *addTypes[std::size_t(m_addIndex)];
                     std::memcpy(t.emplace(*m_world, m_selected), t.defaults, t.size);
                     PushSnapshotUndo("Add " + std::string(t.name), snap);
@@ -464,6 +567,15 @@ private:
         return m_camera.ScreenToWorld({m.x * px.x / std::max(win.x, 1.0f), m.y * px.y / std::max(win.y, 1.0f)}, px);
     }
     static Vec2 Top(const Transform3D& t) { return {t.position.x, -t.position.z}; } // top view: +X right, -Z up
+    /// The gizmo's X and Z handle directions in the top view: world axes to move, the entity's own to scale.
+    void HandleAxes(const Transform3D& t, Vec2& ux, Vec2& uz) const {
+        ux = {1, 0}, uz = {0, 1};
+        if (m_tool != Tool::Scale) { return; }
+        const Vec3 x = t.rotation.Rotate(Vec3{1, 0, 0}), z = t.rotation.Rotate(Vec3{0, 0, -1});
+        const Vec2 tx{x.x, -x.z}, tz{z.x, -z.z};
+        if (tx.Length() > 1e-3f) { ux = tx * (1.0f / tx.Length()); }
+        if (tz.Length() > 1e-3f) { uz = tz * (1.0f / tz.Length()); }
+    }
     float PixelSize() const { return m_camera.VisibleExtent(m_r2->ViewportPixels()).y / std::max(m_r2->ViewportPixels().y, 1.0f); }
 
     void SceneInput() {
@@ -485,12 +597,24 @@ private:
             if (sel) { // gizmo first
                 const Vec2 o = Top(*sel);
                 const float len = 60 * px, grab = 9 * px;
-                if (std::abs(mw.x - o.x) < grab && std::abs(mw.y - o.y) < grab) { m_drag = DragMode::Free; }
-                else if (mw.x > o.x && mw.x < o.x + len + grab && std::abs(mw.y - o.y) < grab) { m_drag = DragMode::X; }
-                else if (mw.y > o.y && mw.y < o.y + len + grab && std::abs(mw.x - o.x) < grab) { m_drag = DragMode::Z; }
+                if (m_tool == Tool::Rotate) {
+                    if (std::abs((mw - o).Length() - len) < grab) { m_drag = DragMode::Free; }
+                } else {
+                    Vec2 ux, uz;
+                    HandleAxes(*sel, ux, uz);
+                    const Vec2 rel = mw - o;
+                    auto onAxis = [&](Vec2 u) { const float a = rel.Dot(u); return a > 0 && a < len + grab && std::abs(rel.Dot({-u.y, u.x})) < grab; };
+                    if (std::abs(rel.x) < grab && std::abs(rel.y) < grab) { m_drag = DragMode::Free; }
+                    else if (onAxis(ux)) { m_drag = DragMode::X; }
+                    else if (onAxis(uz)) { m_drag = DragMode::Z; }
+                }
                 if (m_drag != DragMode::None) {
                     m_dragFrom = mw, m_dragStartPos = sel->position;
-                    m_dragBefore.assign(reinterpret_cast<std::uint8_t*>(sel), reinterpret_cast<std::uint8_t*>(sel) + sizeof(Transform3D));
+                    m_dragStart.clear(); // the subtree's transforms when the drag began (children follow their parent)
+                    for (Entity k : scene::Subtree(*m_world, m_selected)) {
+                        if (const Transform3D* kt = m_world->Get<Transform3D>(k)) { m_dragStart.push_back({k, *kt}); }
+                    }
+                    m_dragSnapshot = scene::Save(*m_world, nullptr, &m_opts);
                 }
             }
             if (m_drag == DragMode::None) { // pick the nearest marker under the pointer
@@ -507,24 +631,60 @@ private:
         }
         if (m_drag != DragMode::None && sel) {
             if (!m_input->IsMouseDown(MouseButton::Left)) {
-                std::vector<std::uint8_t> after(reinterpret_cast<std::uint8_t*>(sel), reinterpret_cast<std::uint8_t*>(sel) + sizeof(Transform3D));
-                if (after != m_dragBefore) {
-                    m_undo.Push(reflect::EditCommand(*m_world, m_selected, *reflect::Registry::Get().Find(TypeIdOf<Transform3D>()), m_dragBefore, after));
-                    m_status = "moved " + NameOf(m_selected);
+                bool changed = false;
+                for (const auto& [k, before] : m_dragStart) {
+                    const Transform3D* kt = m_world->Get<Transform3D>(k);
+                    changed |= kt && std::memcmp(kt, &before, sizeof(Transform3D)) != 0;
+                }
+                if (changed) { // one undo step for the whole subtree (a snapshot: children moved too)
+                    const char* verb = m_tool == Tool::Move ? "Move" : m_tool == Tool::Rotate ? "Rotate" : "Scale";
+                    PushSnapshotUndo(std::string(verb) + " " + NameOf(m_selected), m_dragSnapshot);
+                    m_status = std::string(verb) + " " + NameOf(m_selected);
                 }
                 m_drag = DragMode::None;
                 return;
             }
-            const Vec2 d = mw - m_dragFrom;
-            Vec3 p = m_dragStartPos;
-            if (m_drag != DragMode::Z) { p.x += d.x; }
-            if (m_drag != DragMode::X) { p.z -= d.y; }
-            if (m_snap) { p.x = std::round(p.x * 2) / 2, p.z = std::round(p.z * 2) / 2; }
-            const Vec3 delta = p - sel->position;
-            sel->position = p;
-            for (Entity k : scene::Subtree(*m_world, m_selected)) { // children move with their parent
-                if (k == m_selected) { continue; }
-                if (Transform3D* kt = m_world->Get<Transform3D>(k)) { kt->position = kt->position + delta; }
+            const Vec2 o = Top(m_dragStart.front().second);
+            const Vec3 pivot = m_dragStart.front().second.position;
+            if (m_tool == Tool::Move) {
+                const Vec2 d = mw - m_dragFrom;
+                Vec3 p = m_dragStartPos;
+                if (m_drag != DragMode::Z) { p.x += d.x; }
+                if (m_drag != DragMode::X) { p.z -= d.y; }
+                if (m_snap) { p.x = std::round(p.x * 2) / 2, p.z = std::round(p.z * 2) / 2; }
+                const Vec3 delta = p - m_dragStartPos;
+                for (const auto& [k, before] : m_dragStart) {
+                    if (Transform3D* kt = m_world->Get<Transform3D>(k)) { kt->position = before.position + delta; }
+                }
+            } else if (m_tool == Tool::Rotate) { // about +Y: the top view looks down it, so the angle turns counter-clockwise
+                const Vec2 a0 = m_dragFrom - o, a1 = mw - o;
+                float angle = std::atan2(a1.y, a1.x) - std::atan2(a0.y, a0.x);
+                if (m_snap) { const float step = 15.0f * 3.14159265f / 180.0f; angle = std::round(angle / step) * step; }
+                const Quat q = Quat::AxisAngle({0, 1, 0}, angle);
+                for (const auto& [k, before] : m_dragStart) {
+                    if (Transform3D* kt = m_world->Get<Transform3D>(k)) {
+                        kt->position = pivot + q.Rotate(before.position - pivot);
+                        kt->rotation = q * before.rotation;
+                    }
+                }
+            } else { // scale: along X / Z, or uniformly from the centre square
+                const float len = 60 * px;
+                const Vec2 d = mw - m_dragFrom;
+                Vec2 ux, uz;
+                HandleAxes(m_dragStart.front().second, ux, uz);
+                const float along = m_drag == DragMode::X ? d.Dot(ux) : m_drag == DragMode::Z ? d.Dot(uz) : (d.x + d.y) * 0.5f;
+                float f = std::max(0.01f, 1.0f + along / len);
+                if (m_snap) { f = std::max(0.1f, std::round(f * 10) / 10); }
+                const Vec3 axes = m_drag == DragMode::X ? Vec3{f, 1, 1} : m_drag == DragMode::Z ? Vec3{1, 1, f} : Vec3{f, f, f};
+                for (const auto& [k, before] : m_dragStart) {
+                    if (Transform3D* kt = m_world->Get<Transform3D>(k)) {
+                        kt->scale = {before.scale.x * axes.x, before.scale.y * axes.y, before.scale.z * axes.z};
+                        // children keep their place relative to the parent, scaled along the parent's own axes
+                        const Quat frame = m_dragStart.front().second.rotation;
+                        const Vec3 off = frame.Conjugate().Rotate(before.position - pivot);
+                        kt->position = pivot + frame.Rotate(Vec3{off.x * axes.x, off.y * axes.y, off.z * axes.z});
+                    }
+                }
             }
         }
     }
@@ -565,16 +725,31 @@ private:
             const Vec2 o = Top(*t);
             const float len = 60 * px;
             const bool x = m_drag == DragMode::X, z = m_drag == DragMode::Z, free = m_drag == DragMode::Free;
-            m_r2->DrawLine(o, o + Vec2{len, 0}, px * (x ? 4 : 3), Color{0.95f, 0.3f, 0.3f, 1}, 10);
-            m_r2->DrawCircle(o + Vec2{len, 0}, 5 * px, Color{0.95f, 0.3f, 0.3f, 1}, 10);
-            m_r2->DrawLine(o, o + Vec2{0, len}, px * (z ? 4 : 3), Color{0.3f, 0.5f, 1.0f, 1}, 10);
-            m_r2->DrawCircle(o + Vec2{0, len}, 5 * px, Color{0.3f, 0.5f, 1.0f, 1}, 10);
-            m_r2->DrawRect(o, Vec2{12, 12} * px, 0, free ? Color{1, 1, 1, 1} : Color{1, 1, 1, 0.6f}, 11);
+            const Color red{0.95f, 0.3f, 0.3f, 1}, blue{0.3f, 0.5f, 1.0f, 1};
+            if (m_tool == Tool::Rotate) {
+                m_r2->DrawRing(o, len, px * (free ? 4 : 3), Color{0.4f, 0.95f, 0.4f, 1}, 10);
+                const Vec3 f = t->rotation.Rotate(Vec3{0, 0, -1});
+                m_r2->DrawLine(o, o + Vec2{f.x, -f.z} * len, px * 2, Color{0.4f, 0.95f, 0.4f, 0.8f}, 10);
+            } else {
+                Vec2 ux, uz;
+                HandleAxes(*t, ux, uz);
+                m_r2->DrawLine(o, o + ux * len, px * (x ? 4 : 3), red, 10);
+                m_r2->DrawLine(o, o + uz * len, px * (z ? 4 : 3), blue, 10);
+                if (m_tool == Tool::Move) {
+                    m_r2->DrawCircle(o + ux * len, 5 * px, red, 10);
+                    m_r2->DrawCircle(o + uz * len, 5 * px, blue, 10);
+                } else {
+                    m_r2->DrawRect(o + ux * len, Vec2{10, 10} * px, std::atan2(ux.y, ux.x), red, 10);
+                    m_r2->DrawRect(o + uz * len, Vec2{10, 10} * px, std::atan2(ux.y, ux.x), blue, 10);
+                }
+                m_r2->DrawRect(o, Vec2{12, 12} * px, 0, free ? Color{1, 1, 1, 1} : Color{1, 1, 1, 0.6f}, 11);
+            }
         }
         imui::Render(m_ui, *m_r2);
     }
 
     enum class DragMode { None, X, Z, Free };
+    enum class Tool { Move, Rotate, Scale };
     EngineContext m_ctx{};
     World* m_world = nullptr;
     IInput* m_input = nullptr;
@@ -592,7 +767,13 @@ private:
     DragMode m_drag = DragMode::None;
     Vec2 m_dragFrom{}, m_panFrom{};
     Vec3 m_dragStartPos{};
-    std::vector<std::uint8_t> m_dragBefore;
+    std::vector<std::pair<Entity, Transform3D>> m_dragStart;
+    std::string m_dragSnapshot;
+    Tool m_tool = Tool::Move;
+    scene::Options m_opts;
+    std::vector<std::string> m_overrides;
+    Entity m_overridesFor{};
+    std::uint64_t m_overridesAt = ~0ull;
 };
 
 } // namespace
@@ -603,8 +784,8 @@ int main(int argc, char** argv) {
     EngineConfig config;
     config.appName = "Macro editor";
     std::string scenePath = "user/editor/scene.json";
-    CommandLine cli("editor", "The Macro scene editor: hierarchy, inspector (reflected components), top-down scene view with a move\n"
-                              "gizmo, undo / redo, prefabs and play-in-editor.");
+    CommandLine cli("editor", "The Macro scene editor: hierarchy, inspector (reflected components), top-down scene view with move /\n"
+                              "rotate / scale gizmos (W / E / R), undo / redo, prefabs and play-in-editor.");
     cli.Option("--scene", "FILE", "scene file to open / save (default user/editor/scene.json)", scenePath);
     cli.Example("", "open the default scene (a demo scene the first time)").Example("--scene levels/one.json", "edit another file");
     if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }

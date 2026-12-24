@@ -230,6 +230,15 @@ static void TestTas() {
         CHECK(t && t->commands[0].x == 320.5f && t->commands[0].y == 180.0f);
         CHECK(!ParseTas("@1 click 10\n", &error) && error.find("line 1") == 0);
         CHECK(!ParseTas("@1 click -3 0\n", &error) && error.find("line 1") == 0);
+        auto drag = ParseTas("@1 mouse 10 20 down\n+1 mouse 30 20 move\n+1 mouse 30 20 up\n", &error); // drags
+        CHECK(drag && drag->commands.size() == 3 && drag->commands[0].kind == TasCommand::Kind::Mouse && drag->commands[1].keyState == -1);
+        if (drag) {
+            TasPlayer pl(*drag);
+            const auto f1 = pl.Step(), f2 = pl.Step();
+            CHECK(f2.clicks.size() == 1 && f2.clicks[0].state == 1 && f2.clicks[0].at.x == 10.0f);
+            (void)f1;
+        }
+        CHECK(!ParseTas("@1 mouse 1 2 sideways\n", &error));
     }
     std::printf("tas: parse + playback ok (%zu failure as expected)\n", p.Failures().size());
 }
@@ -2810,6 +2819,44 @@ static void TestReflectScene() {
     undo.Seal();
     CHECK(hb->stats.level == 6 && undo.Undo() && w.Get<Hero>(b)->stats.level == 3 && !undo.CanUndo());
     CHECK(undo.Redo() && w.Get<Hero>(b)->stats.level == 6);
+    { // prefab instances: saved as path + overrides; later prefab edits reach them
+        std::string prefabText = text; // Root + Child (Hero targets Root)
+        scene::Options opts;
+        opts.readPrefab = [&](std::string_view path) -> std::optional<std::string> { if (path == "p.json") { return prefabText; } return std::nullopt; };
+        World s;
+        const Entity anchor = s.Create();
+        s.Add(anchor, Name::From("Anchor"));
+        scene::LoadResult made;
+        const Entity inst = scene::Instantiate(s, "p.json", opts, nullptr, &made);
+        CHECK(inst.IsValid() && made.created.size() == 2 && s.Get<scene::PrefabInstance>(inst)->View() == "p.json");
+        CHECK(scene::Overrides(s, inst, opts).empty());
+        s.Get<Transform3D>(inst)->position.x = 7;                 // a changed field
+        s.Add(inst, Parent{anchor});                              // an added component pointing outside
+        s.Remove<Hero>(made.created[1]);                          // a removed component
+        const std::vector<std::string> ov = scene::Overrides(s, inst, opts);
+        CHECK(ov.size() == 3);
+        const std::string saved = scene::Save(s, nullptr, &opts);
+        CHECK(saved.find("\"prefab\":\"p.json\"") != std::string::npos && saved.find("\"level\"") == std::string::npos); // no full copy
+        prefabText = std::string(text).replace(text.find("\"Root\""), 6, "\"Base\""); // the prefab changes
+        World s2;
+        scene::LoadResult back;
+        CHECK(scene::Load(s2, saved, &back, nullptr, &opts) && back.created.size() == 3);
+        Entity root2 = kNullEntity, anchor2 = kNullEntity, child2 = kNullEntity;
+        for (Entity e : back.created) {
+            const Name* n = s2.Get<Name>(e);
+            if (n && n->View() == "Base") { root2 = e; } else if (n && n->View() == "Anchor") { anchor2 = e; } else if (n) { child2 = e; }
+        }
+        CHECK(root2.IsValid() && anchor2.IsValid() && child2.IsValid());                 // the rename reached the instance
+        CHECK(s2.Get<Transform3D>(root2)->position.x == 7 && s2.Get<Parent>(root2)->entity == anchor2);
+        CHECK(!s2.Has<Hero>(child2) && s2.Get<Parent>(child2)->entity == root2);
+        CHECK(s2.Get<scene::PrefabMember>(child2)->root == root2);
+        // without a reader the instance is saved as plain entities
+        CHECK(scene::Save(s2).find("\"prefab\"") == std::string::npos);
+        scene::Unpack(s2, root2);
+        CHECK(!s2.Has<scene::PrefabInstance>(root2) && !s2.Has<scene::PrefabMember>(child2));
+        std::string why;
+        CHECK(!scene::Instantiate(s2, "missing.json", opts, &why).IsValid() && !why.empty());
+    }
 }
 
 static void TestLineBreak() {

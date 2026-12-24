@@ -505,12 +505,12 @@ bool Engine::RunFrame(double now) {
                     const Vec2 window = input->WindowSize(), viewport = r->ViewportPixels();
                     if (window.x > 0 && window.y > 0 && viewport.x > 0 && viewport.y > 0) { toWindow = {window.x / viewport.x, window.y / viewport.y}; }
                 }
-                for (const Vec2& css : tas.clicks) {
-                    const Vec2 px = r->Canvas().ToPixels({css.x / ref.width, 1.0f - css.y / ref.height});
+                for (const TasPlayer::Frame::Pointer& p : tas.clicks) {
+                    const Vec2 px = r->Canvas().ToPixels({p.at.x / ref.width, 1.0f - p.at.y / ref.height});
                     const Vec2 windowPx{px.x * toWindow.x, px.y * toWindow.y};
                     m_events.Publish(MouseMoveEvent{windowPx, {}});
-                    m_events.Publish(MouseButtonEvent{MouseButton::Left, true, windowPx});
-                    m_events.Publish(MouseButtonEvent{MouseButton::Left, false, windowPx});
+                    if (p.state == 2 || p.state == 1) { m_events.Publish(MouseButtonEvent{MouseButton::Left, true, windowPx}); }
+                    if (p.state == 2 || p.state == 0) { m_events.Publish(MouseButtonEvent{MouseButton::Left, false, windowPx}); }
                 }
             } else {
                 m_logger.Warn("Engine", "TAS: click needs a renderer (no display?), skipped");
