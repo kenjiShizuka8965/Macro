@@ -1511,3 +1511,9 @@
 - Net: IDatagramSocket::SendMany (sendmmsg), PeerTransport::Flush batches all connections; peer / blobs / rendezvous / mesh tests pass. TODO net list brought in line with the code.
 - Memory: pooled GfxScene3D records + KeepWords; imui stress ladder; module tests under ASan + LSan via CMake + GCC (CMake source lists synced): clean except a miniaudio capture-context leak, fixed.
 - Path tracer v1 in GfxScene3D (TestPathTracer: noise 0.026 -> 0.015 over 32 frames, restart on camera move); lab3d panel toggle, screenshot checked (soft sky light, bounce colour).
+
+## 2026-12-24 06:27 — SVG, lens effects, batch final check
+- core/Svg (parser + AA rasteriser) + media .svg decoding (UI <img> checked in a screenshot); TestSvg.
+- View3D::Lens (vignette / chromatic / grain / sharpen) + SetLens + TestLensEffects; lab3d sliders.
+- gfx tests under ASan + LSan: pass, no errors, no direct leaks (driver-only indirect ones).
+- Batch final check (since 04:04): core + gfx + module suites, web build + WebGPU tests, render_validate gallery gl vs gfx, Windows build, lint 0, macOS Metal compile - all pass.
