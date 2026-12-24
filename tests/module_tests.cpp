@@ -3,6 +3,7 @@
 #include "macro/net/Mesh.hpp"
 #include "macro/net/BlobTransfer.hpp"
 #include "macro/net/ModSigning.hpp"
+#include "macro/ui/Widgets.hpp"
 #include "macro/core/mods/ModManager.hpp"
 #include "macro/net/Serialize.hpp"
 #include "macro/net/Invite.hpp"
@@ -4669,6 +4670,83 @@ void BenchPeerBloat() {
 /// Serialize.hpp round trips (bits, varints, quantised floats, smallest-three quaternions, strings, reading past the
 /// end) and BlobTransfer over the simulated network with loss: into memory, a resume into a sink, a corrupt
 /// read-back caught by the hash, a declined offer.
+void TestWidgets() {
+    std::printf("ui widgets\n");
+    ui::Document doc;
+    ui::Widgets w(doc);
+    doc.AddStyleSheet(ui::Widgets::kDefaultCss);
+    int clicks = 0, score = 7, difficulty = 1;
+    bool subtitles = false;
+    float volume = 0.5f;
+    std::string name = "Ada";
+    std::vector<std::string> items = {"sword", "shield"};
+    std::size_t itemCount = items.size();
+    auto col = w.Root().Column();
+    col.Style("width: 600px");
+    ui::Element label = col.Label([&] { return "Score: " + std::to_string(score); });
+    ui::Element button = col.Button("Start", [&] { ++clicks; });
+    ui::Element check = col.Checkbox("Subtitles", &subtitles);
+    ui::Element slider = col.Slider("Volume", &volume, 0.0f, 1.0f, 0.1f);
+    ui::Element select = col.Select({"Easy", "Normal", "Hard"}, &difficulty);
+    ui::Element field = col.TextField(&name, "Your name");
+    ui::Element list = col.List(&itemCount, [&](ui::Element row, std::size_t i) {
+        row.Label(items[i]);
+        row.Button("drop", [&, i] { items.erase(items.begin() + std::ptrdiff_t(i)); itemCount = items.size(); });
+    });
+    ui::Element hidden = col.Label("secret");
+    hidden.BindVisible([&] { return score > 10; });
+    auto layout = [&] { doc.Layout({1920, 1080}); };
+    auto click = [&](ui::Element e) {
+        layout();
+        const Rect b = e.Get().box;
+        const Vec2 c{(b.min.x + b.max.x) * 0.5f, (b.min.y + b.max.y) * 0.5f};
+        doc.PointerDown(c);
+        const std::string action = doc.PointerUp(c);
+        w.Handle(action);
+        w.Sync();
+    };
+    layout();
+    CHECK(label.Get().text == "Score: 7" && select.Get().text == "Normal" && check.Get().text == "[ ] Subtitles");
+    click(button);
+    CHECK(clicks == 1);
+    click(check);
+    CHECK(subtitles && check.Get().text == "[x] Subtitles");
+    click(select);
+    CHECK(difficulty == 2 && select.Get().text == "Hard");
+    // keyboard: step the focused select / slider
+    doc.SetFocus(slider.Id());
+    CHECK(w.Step(+1) && std::abs(volume - 0.6f) < 1e-5f);
+    // pointer drag on the slider: press near the right end
+    layout();
+    const Rect sb = slider.Get().box;
+    doc.PointerDown({sb.min.x + (sb.max.x - sb.min.x) * 0.9f, (sb.min.y + sb.max.y) * 0.5f});
+    w.Sync();
+    CHECK(std::abs(volume - 0.9f) < 1e-4f);
+    doc.PointerUp({sb.min.x + (sb.max.x - sb.min.x) * 0.9f, (sb.min.y + sb.max.y) * 0.5f});
+    // bound text follows the game
+    score = 12;
+    w.Sync();
+    layout();
+    CHECK(label.Get().text == "Score: 12");
+    CHECK(hidden.Get().style.display != ui::Display::None);
+    // fields: the game sets it, then the player edits it
+    name = "Grace";
+    w.Sync();
+    CHECK(field.Get().edit->Text() == "Grace");
+    field.Get().edit->SetText("Hopper");
+    w.Sync();
+    CHECK(name == "Hopper");
+    // lists rebuild when the count changes; their buttons work
+    layout();
+    CHECK(list.Get().children.size() == 2);
+    const ui::NodeId firstRow = list.Get().children[0];
+    ui::Element drop{&w, doc[firstRow].children[1]};
+    click(drop);
+    layout();
+    CHECK(items.size() == 1 && items[0] == "shield" && list.Get().children.size() == 1);
+    CHECK(doc[doc[list.Get().children[0]].children[0]].text == "shield");
+}
+
 void TestModSigning() {
     std::printf("mod signing\n");
     namespace fs = std::filesystem;
@@ -5602,6 +5680,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); TestModSigning(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer") { TestPeerTransport(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "widgets") { TestWidgets(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "reftests") { TestUiReftests(); return g_failures == 0 ? 0 : 1; }
     g_failures += RunInterfaceTests();
     TestNetReplication();
@@ -5610,6 +5689,7 @@ int main() {
     TestMesh();
     TestBlobs();
     TestModSigning();
+    TestWidgets();
     TestInvite();
     TestRendezvous();
     TestRendezvousLimits();

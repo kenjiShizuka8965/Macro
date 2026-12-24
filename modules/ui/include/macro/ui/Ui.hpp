@@ -450,6 +450,11 @@ public:
     NodeId Root() const noexcept { return 0; }
     /// A child at the end of `parent`'s children.
     NodeId Add(NodeId parent, std::string tag, std::string text = {});
+    /// Removes every child of `id` (and their subtrees). Their slots are reused by later Add() calls, so ids of
+    /// removed nodes must not be kept.
+    void ClearChildren(NodeId id);
+    /// Where the pointer was last seen (PointerMove / Down / Drag / Up), canvas px.
+    Vec2 PointerPosition() const noexcept { return m_pointerPos; }
     Node& operator[](NodeId id) { return m_nodes[id]; }
     const Node& operator[](NodeId id) const { return m_nodes[id]; }
     std::size_t Size() const noexcept { return m_nodes.size(); }
@@ -686,6 +691,8 @@ private:
     mutable Vec2 m_xfXx{1, 0}, m_xfYy{0, 1}, m_xfOffset{}; ///< the transform being drawn: columns of the linear part + translation (px -> px)
     float m_rootFontSize = 32; ///< rem resolves against the root's computed font size (updated by ComputeStyles)
     NodeId m_focused = kNoNode, m_pressed = kNoNode, m_clicked = kNoNode;
+    Vec2 m_pointerPos{};
+    std::vector<NodeId> m_freeNodes; ///< slots of removed nodes (ClearChildren)
     TextMeasure m_measure;
     std::function<const Font*(std::string_view, int, bool)> m_fontResolver;
     double m_time = 0, m_caretTime = 0;

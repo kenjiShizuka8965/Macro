@@ -1948,6 +1948,26 @@ Document::Document() {
     m_nodes.push_back(std::move(root));
 }
 
+void Document::ClearChildren(NodeId id) {
+    if (id >= m_nodes.size()) { return; }
+    std::vector<NodeId> stack = std::move(m_nodes[id].children);
+    m_nodes[id].children.clear();
+    while (!stack.empty()) {
+        const NodeId c = stack.back();
+        stack.pop_back();
+        Node& n = m_nodes[c];
+        for (NodeId k : n.children) { stack.push_back(k); }
+        if (m_focused == c) { m_focused = kNoNode; }
+        if (m_pressed == c) { m_pressed = kNoNode; }
+        if (m_clicked == c) { m_clicked = kNoNode; }
+        n = Node{};
+        n.tag = "#removed";
+        n.style.display = Display::None;
+        m_freeNodes.push_back(c);
+    }
+    m_styleInputsValid = false, m_layoutValid = false;
+}
+
 NodeId Document::Add(NodeId parent, std::string tag, std::string text) {
     Node n;
     n.tag = std::move(tag);
@@ -1959,9 +1979,11 @@ NodeId Document::Add(NodeId parent, std::string tag, std::string text) {
         n.edit->multiline = n.tag == "textarea";
         if (n.edit->multiline) { n.rows = 3; }
     }
-    const NodeId id = static_cast<NodeId>(m_nodes.size());
-    m_nodes.push_back(std::move(n));
+    NodeId id;
+    if (!m_freeNodes.empty()) { id = m_freeNodes.back(); m_freeNodes.pop_back(); m_nodes[id] = std::move(n); }
+    else { id = static_cast<NodeId>(m_nodes.size()); m_nodes.push_back(std::move(n)); }
     m_nodes[parent].children.push_back(id);
+    m_styleInputsValid = false, m_layoutValid = false;
     return id;
 }
 
@@ -4942,6 +4964,7 @@ NodeId Document::ResizeGripAt(Vec2 p) const {
 }
 
 void Document::PointerDrag(Vec2 p) {
+    m_pointerPos = p;
     if (m_mediaPressed != kNoNode && m_mediaPressed < m_nodes.size()) { MediaPointer(m_mediaPressed, p, true, false, false, 0); }
     if (m_resizing != kNoNode) { // resize: the border box follows the pointer (min 16 px); width / height overridden
         Node& n = m_nodes[m_resizing];
@@ -5067,6 +5090,7 @@ void Document::ScrollIntoView(NodeId id) {
 }
 
 std::string Document::PointerMove(Vec2 p) {
+    m_pointerPos = p;
     const NodeId hit = HitTest(p);
     for (Node& n : m_nodes) { n.hovered = false; }
     for (NodeId id = hit; id != kNoNode; id = m_nodes[id].parent) { m_nodes[id].hovered = true; }
@@ -5097,6 +5121,7 @@ std::string Document::PointerDown(Vec2 p) {
 }
 
 std::string Document::PointerUp(Vec2 p) {
+    m_pointerPos = p;
     if (m_resizing != kNoNode) { m_resizing = kNoNode; return {}; }
     if (m_mediaPressed != kNoNode && m_mediaPressed < m_nodes.size()) { MediaPointer(m_mediaPressed, p, false, false, true, 0); } // (released over the element it was pressed on: the drag stays with it)
     m_mediaPressed = kNoNode;

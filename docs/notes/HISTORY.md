@@ -1561,3 +1561,9 @@
 - core/src/mods/WasmJit.cpp (executable memory incl. Apple MAP_JIT + pthread_jit_write_protect_np + icache flush, helpers, JitRun), WasmJitX64.cpp, WasmJitArm64.cpp (x19 frame, x20/x21 memory, x22 context; never x18; native fmin/fmax/frint*, NEON popcount, ucvtf).
 - Tested as an aarch64-linux-musl binary under qemu-user (qemu-user-static .deb unpacked to /tmp/qemu; tools/dev/wasm_test_arm64.sh): all 134655 spec assertions pass (one bug found: F64Sqrt fell outside the "double" op range). macOS-specific JIT memory paths untested until the Mac CI runners run wasm-test.
 - qemu timings (emulated, only relative): fib(27) interp 60 ms -> jit 10 ms.
+
+## 2026-12-24 12:19 - 16 #1: C++ widget API over the HTML/CSS document
+- modules/ui/Widgets.hpp/.cpp: Element handles (Add / Class / Style / Attr / Text / OnClick / BindText / BindClass / BindVisible) and ready-made Label, Button, Row, Column, TextField (two-way), Checkbox, Slider (keys + pointer drag), Select (cycles), List (rebuilds rows when a count changes; drops the old rows' bindings / callbacks). Widgets::Handle(action), Step(dir), Sync(); kDefaultCss ("mw-" classes).
+- Document: ClearChildren (slots reused by Add), PointerPosition; Add now invalidates styles / layout.
+- module test "widgets".
+- docs/design/Mods.md written (how games / modders use 15b).

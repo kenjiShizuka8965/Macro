@@ -429,6 +429,7 @@ add_library(macro_ui STATIC
     modules/ui/src/SceneModule.cpp
     modules/ui/src/ScenePlayer.cpp
     modules/ui/src/Document.cpp
+    modules/ui/src/Widgets.cpp
     modules/ui/src/Draw.cpp
     modules/ui/src/Markup.cpp
     modules/ui/src/UiModule.cpp
