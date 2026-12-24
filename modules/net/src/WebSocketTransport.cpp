@@ -1,4 +1,5 @@
 #include "macro/net/WebSocketTransport.hpp"
+#include "Resolver.hpp"
 #include "tls/Tls.hpp"
 #include <algorithm>
 #include <array>
@@ -259,6 +260,7 @@ struct WebSocketTransport::Impl {
         std::vector<std::byte> fragments; ///< a fragmented message so far
         double lastPing = -1e9;
         TransportStats stats;
+        std::unique_ptr<dns::Lookup> lookup; ///< a client still looking its server's name up (no socket yet)
         std::unique_ptr<tls::Session> tls; ///< wss://: TLS over the socket (`in` / `out` stay plaintext)
         bool tlsReady = false;
         std::string cipherOut;             ///< wss://: encrypted bytes not yet sent
@@ -399,19 +401,11 @@ PeerId WebSocketTransport::Connect(const std::string& address, const TransportDe
         session = tls::Create(o, error);
         if (!session) { return PeerId{}; }
     }
-    addrinfo hints{}, *res = nullptr;
-    hints.ai_socktype = SOCK_STREAM, hints.ai_family = AF_UNSPEC;
-    if (getaddrinfo(host.c_str(), hostPort.substr(colon + 1).c_str(), &hints, &res) != 0 || !res) { return PeerId{}; }
-    SocketHandle s = socket(res->ai_family, SOCK_STREAM, IPPROTO_TCP);
-    if (s == kNoSocket) { freeaddrinfo(res); return PeerId{}; }
-    NonBlocking(s);
-    const int r = connect(s, res->ai_addr, socklen_t(res->ai_addrlen));
-    freeaddrinfo(res);
-    if (r != 0 && !WouldBlock(LastError())) { CloseSocket(s); return PeerId{}; }
-    int on = 1;
-    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
-    Impl::Conn c;
-    c.socket = s, c.client = true, c.host = hostPort, c.path = path, c.address = hostPort, c.tls = std::move(session);
+    const int portNumber = std::atoi(hostPort.substr(colon + 1).c_str());
+    if (portNumber <= 0 || portNumber > 65535) { return PeerId{}; }
+    Impl::Conn c; // (the socket comes once the name is looked up, off the frame: Poll -> Dial)
+    c.lookup = std::make_unique<dns::Lookup>(host, std::uint16_t(portNumber));
+    c.client = true, c.host = hostPort, c.path = path, c.address = hostPort, c.tls = std::move(session);
     if (c.tls) { // (the default port is left out of Host, as browsers do)
         if (hostPort.size() > 4 && hostPort.compare(hostPort.size() - 4, 4, ":443") == 0) { c.host = hostPort.substr(0, hostPort.size() - 4); }
     } else if (hostPort.size() > 3 && hostPort.compare(hostPort.size() - 3, 3, ":80") == 0) { c.host = hostPort.substr(0, hostPort.size() - 3); }
@@ -435,7 +429,7 @@ void WebSocketTransport::Disconnect(PeerId peer) {
         const std::string& wire = c.tls ? c.cipherOut : c.out;
         send(c.socket, wire.data(), int(wire.size()), 0); // best effort
     }
-    CloseSocket(it->second.socket);
+    if (it->second.socket != kNoSocket) { CloseSocket(it->second.socket); }
     m->conns.erase(it);
 }
 
@@ -476,11 +470,26 @@ void WebSocketTransport::Poll(std::vector<NetEvent>& out) {
             m->conns[m->nextId++] = std::move(c);
         }
     }
+    // clients whose server name was being looked up: dial once it is known
+    for (auto& [id, c] : m->conns) {
+        if (!c.lookup) { continue; }
+        const dns::Result found = c.lookup->Poll();
+        if (!found.done) { continue; }
+        c.lookup.reset();
+        SocketHandle s = found.ok ? socket(found.family, SOCK_STREAM, IPPROTO_TCP) : kNoSocket;
+        if (s == kNoSocket) { m->Close(c, "could not connect to " + c.address + (found.ok ? "" : " (" + found.error + ")")); continue; }
+        NonBlocking(s);
+        const int r = connect(s, reinterpret_cast<const sockaddr*>(found.address), socklen_t(found.length));
+        if (r != 0 && !WouldBlock(LastError())) { CloseSocket(s); m->Close(c, "could not connect to " + c.address); continue; }
+        int on = 1;
+        setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
+        c.socket = s;
+    }
     // connections still dialling: writable = connected
     std::vector<pollfd> fds;
     std::vector<std::uint32_t> ids;
     for (auto& [id, c] : m->conns) {
-        if (c.state != Impl::State::Connecting) { continue; }
+        if (c.state != Impl::State::Connecting || c.socket == kNoSocket) { continue; }
         pollfd p{};
         p.fd = c.socket, p.events = POLLOUT;
         fds.push_back(p), ids.push_back(id);
@@ -565,7 +574,7 @@ void WebSocketTransport::Poll(std::vector<NetEvent>& out) {
         c.stats.queuedBytes = std::uint32_t(c.out.size() + c.cipherOut.size());
         if (c.state == Impl::State::Closed) {
             if (c.client || c.announced) { out.push_back({NetEvent::Type::Disconnected, PeerId{id}, 0, {}, c.reason}); }
-            CloseSocket(c.socket);
+            if (c.socket != kNoSocket) { CloseSocket(c.socket); }
             it = m->conns.erase(it);
             continue;
         }

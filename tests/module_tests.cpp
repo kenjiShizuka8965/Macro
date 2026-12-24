@@ -4483,7 +4483,7 @@ void TestWebSocketTransport() {
         return gotHello && gotBig && gotReply;
     };
     WebSocketTransport plain;
-    const bool wsOk = session("ws://127.0.0.1:" + std::to_string(port) + "/room", plain, [] {});
+    const bool wsOk = session("ws://localhost:" + std::to_string(port) + "/room", plain, [] {}); // (by name: the resolver thread)
     std::string wssNote = "no TLS server here";
     if (tls::ServerSupported()) {
         auto readText = [](const char* path) { std::ifstream f(path, std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); };
