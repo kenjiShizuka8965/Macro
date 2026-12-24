@@ -1399,3 +1399,8 @@
     instanced casters culled per instance per tile on the GPU. TestLocalShadows checks an instanced caster with copies
     out of reach: culled == unculled == plain. (Working style from now: targeted tests while working; full suite,
     Windows build and render_validate once at the end - user request.)
+- 2026-12-24 01:40 Clustered light grid built on the GPU from 256 lights (GfxScene3D::kGpuClusterLights; test hook
+    forceGpuClusters): one compute thread per cluster, exact sphere vs cluster view-space box over every light (loop),
+    fixed 65-slot lists (the spare slot takes misses: no atomics), same header layout the lit pass reads. Identical to
+    the CPU grid where no cluster is full; with 200 overlapping lights it is brighter (the CPU's conservative boxes
+    fill 64-slot lists with lights that miss, dropping real ones).

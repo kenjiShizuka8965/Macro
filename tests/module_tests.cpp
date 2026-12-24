@@ -2905,6 +2905,18 @@ static void TestClusteredLights(gfx::Backend backend = gfx::Backend::Software) {
         return lum;
     };
     const std::vector<float> unrolled = render(8), clustered = render(9), many = render(200);
+    // GPU-built grid: the same picture where no cluster is full (40 lights); with 200 the CPU's conservative boxes
+    // fill some clusters' 64 slots with lights that miss them (dropping real ones), the GPU's exact test does not.
+    const std::vector<float> cpu40 = render(40);
+    gfx3d::GfxScene3D::forceGpuClusters = true;
+    const std::vector<float> gpu40 = render(40), gpuMany = render(200);
+    gfx3d::GfxScene3D::forceGpuClusters = false;
+    float gpuWorst = 0, sumCpu = 0, sumGpu = 0;
+    for (std::size_t i = 0; i < cpu40.size() && i < gpu40.size(); ++i) { gpuWorst = std::max(gpuWorst, std::fabs(cpu40[i] - gpu40[i])); }
+    for (std::size_t i = 0; i < many.size() && i < gpuMany.size(); ++i) { sumCpu += many[i], sumGpu += gpuMany[i]; }
+    std::printf("clustered lights (%s): GPU-built grid vs CPU-built, 40 lights worst difference %.4f; 200 lights total %.0f vs %.0f\n",
+                backend == gfx::Backend::Software ? "software" : "vulkan", gpuWorst, sumGpu, sumCpu);
+    CHECK(gpu40.size() == cpu40.size() && gpuWorst < 0.01f && sumGpu >= sumCpu * 0.999f);
     float worst = 0, sum8 = 0, sumMany = 0;
     for (std::size_t i = 0; i < unrolled.size(); ++i) { worst = std::max(worst, std::fabs(unrolled[i] - clustered[i])), sum8 += unrolled[i], sumMany += many[i]; }
     std::printf("clustered lights (%s): 8 unrolled vs 9 clustered worst difference %.4f (mean level %.3f); 200 lights light %.1fx as much\n",

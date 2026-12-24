@@ -1537,12 +1537,16 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         lights.reserve(clusterLights.size() * 16);
         std::vector<std::vector<std::uint32_t>> cells(std::size_t(kCx * kCy * kCz));
         const Mat4 vp = view.projection * view.view;
+        // Many lights: the grid is built on the GPU (one thread per cluster, an exact sphere / cluster-box test over
+        // every light, fixed 64-light lists) - the CPU build is per light x covered clusters, slow past a few hundred.
+        const bool gpuBuild = clusterLights.size() >= kGpuClusterLights || forceGpuClusters;
         for (std::size_t i = 0; i < clusterLights.size(); ++i) {
             const Light3D& l = *clusterLights[i];
             const Vec3 d = l.direction.Normalized();
             const auto c = linear(l.color, l.intensity);
             lights.insert(lights.end(), {l.position.x, l.position.y, l.position.z, l.range, d.x, d.y, d.z, float(int(l.type)), c[0], c[1], c[2], 0.0f,
                                          std::cos(l.innerCone), std::cos(l.outerCone), 0.0f, 0.0f});
+            if (gpuBuild) { continue; }
             const Vec3 centre = view.view.TransformPoint(l.position);
             const float r = l.range, zLo = std::max(-centre.z - r, nearZ), zHi = std::min(-centre.z + r, farZ);
             if (zHi < nearZ || zLo > farZ) { continue; }
@@ -1569,14 +1573,51 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                 }
             }
         }
-        std::vector<std::uint32_t> words(cells.size() * 2);
-        for (std::size_t ci = 0; ci < cells.size(); ++ci) {
-            words[ci * 2] = std::uint32_t(words.size()), words[ci * 2 + 1] = std::uint32_t(cells[ci].size());
-            words.insert(words.end(), cells[ci].begin(), cells[ci].end());
-        }
         // (the data must outlive Record: f.Storage reads it when the frame runs)
         clusterLightBuffer = f.Storage("3D cluster lights " + std::to_string(view.target.value), std::uint32_t(lights.size()), KeepWords(lights), m_frame);
-        clusterBuffer = f.Storage("3D clusters " + std::to_string(view.target.value), std::uint32_t(words.size()), KeepWords(words), m_frame);
+        if (gpuBuild) {
+            constexpr std::uint32_t cellsCount = kCx * kCy * kCz, slots = kPerCluster + 1; // (+1: where misses write)
+            clusterBuffer = f.Storage("3D clusters gpu " + std::to_string(view.target.value), cellsCount * (2 + slots));
+            const gfx::StorageBuffer buffers[] = {clusterLightBuffer, clusterBuffer};
+            const Mat4& vm = view.view;
+            const std::array<std::array<float, 4>, 3> rows{std::array<float, 4>{vm.m[0][0], vm.m[1][0], vm.m[2][0], vm.m[3][0]}, std::array<float, 4>{vm.m[0][1], vm.m[1][1], vm.m[2][1], vm.m[3][1]},
+                                                       std::array<float, 4>{vm.m[0][2], vm.m[1][2], vm.m[2][2], vm.m[3][2]}};
+            const std::array<float, 4> lens{1.0f / view.projection.m[0][0], 1.0f / view.projection.m[1][1], nearZ, logRange / float(kCz)};
+            const std::array<float, 4> counts{float(clusterLights.size()), 0, 0, 0};
+            f.Compute("3D cluster build", kCx * kCy, kCz, {}, buffers, [rows, lens, counts](KernelContext& k) {
+                const Expr id = k.ThreadId(); // (x: cell x + 16 y, y: slice)
+                const Expr cx = gfx::ToFloat(gfx::IMod(id.x(), gfx::Bits(std::uint32_t(kCx)))), cy = Floor(gfx::ToFloat(id.x()) * (1.0f / kCx)), cz = gfx::ToFloat(id.y());
+                const Expr L = k.Uniform(lens), n = k.Uniform(counts).x();
+                const Expr r0 = k.Uniform(rows[0]), r1 = k.Uniform(rows[1]), r2 = k.Uniform(rows[2]);
+                // the cluster's view-space box: x / y spans at its far depth (the wider end), depth between its slices
+                const Expr d0 = L.z() * Exp(cz * L.w()), d1 = L.z() * Exp((cz + 1.0f) * L.w());
+                const Expr nx0 = cx * (2.0f / kCx) - 1.0f, nx1 = (cx + 1.0f) * (2.0f / kCx) - 1.0f;
+                const Expr ny0 = 1.0f - (cy + 1.0f) * (2.0f / kCy), ny1 = 1.0f - cy * (2.0f / kCy); // (row 0 at the top)
+                const Expr bx0 = Min(nx0 * L.x() * d0, nx0 * L.x() * d1), bx1 = Max(nx1 * L.x() * d0, nx1 * L.x() * d1);
+                const Expr by0 = Min(ny0 * L.y() * d0, ny0 * L.y() * d1), by1 = Max(ny1 * L.y() * d0, ny1 * L.y() * d1);
+                const Expr cell = gfx::ToInt(cz * float(kCx * kCy) + cy * float(kCx) + cx);
+                const Expr list = gfx::IAdd(gfx::Bits(cellsCount * 2), gfx::IMul(cell, gfx::Bits(slots)));
+                const Expr found = k.LoopWhile(1024, Expr(0.0f), [&](Expr i, Expr count) {
+                    const Expr lp = k.Load(0, gfx::IMul(gfx::ToInt(i), gfx::Bits(16u)));
+                    const Expr hp = Combine(lp.x(), lp.y(), lp.z(), Expr(1.0f));
+                    const Expr vx = Dot4(r0, hp), vy = Dot4(r1, hp), vz = -Dot4(r2, hp); // (vz: depth in front)
+                    const Expr ex = Max(Max(bx0 - vx, vx - bx1), Expr(0.0f)), ey = Max(Max(by0 - vy, vy - by1), Expr(0.0f)), ez = Max(Max(d0 - vz, vz - d1), Expr(0.0f));
+                    const Expr hit = Less(ex * ex + ey * ey + ez * ez, lp.w() * lp.w()) * Less(i, n) * Less(count, Expr(float(kPerCluster)));
+                    const Expr at = gfx::IAdd(list, gfx::ToInt(Select(hit - 0.5f, count, Expr(float(kPerCluster))))); // (misses: the spare slot)
+                    k.StoreWord(1, at, gfx::ToInt(i));
+                    return std::pair{count + hit, Less(i + 1.0f, n) - 0.5f};
+                });
+                k.StoreWord(1, gfx::IMul(cell, gfx::Bits(2u)), list);
+                return k.StoreWord(1, gfx::IAdd(gfx::IMul(cell, gfx::Bits(2u)), gfx::Bits(1u)), gfx::ToInt(found));
+            });
+        } else {
+            std::vector<std::uint32_t> words(cells.size() * 2);
+            for (std::size_t ci = 0; ci < cells.size(); ++ci) {
+                words[ci * 2] = std::uint32_t(words.size()), words[ci * 2 + 1] = std::uint32_t(cells[ci].size());
+                words.insert(words.end(), cells[ci].begin(), cells[ci].end());
+            }
+            clusterBuffer = f.Storage("3D clusters " + std::to_string(view.target.value), std::uint32_t(words.size()), KeepWords(words), m_frame);
+        }
         clusterParams = {float(kCx) / float(std::max(view.width, 1)), float(kCy) / float(std::max(view.height, 1)), float(kCz) / logRange, std::log(nearZ)};
         clusterRange = depthRow;
     }
