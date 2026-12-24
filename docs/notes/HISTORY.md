@@ -1481,3 +1481,4 @@
 - Vulkan: scRGB first, then HDR10 swapchains (with VK_EXT_hdr_metadata); Metal: EDR CAMetalLayer. Logs the SDR fallback (xvfb: no HDR formats).
 - Render: 3D tone map peaks at the display headroom; render device encodes before Present; MACRO_HDR=1 to try.
 - F4 / F10 deferred (TODO).
+- 05:20 batch final check (F6 / F9 / F5 / F2 / subgroup scan / HDR): gfx + module suites, web build + WebGPU tests, render_validate (gallery gl vs gfx), Windows build - all pass.
