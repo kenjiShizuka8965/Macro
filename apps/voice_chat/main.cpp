@@ -6,6 +6,7 @@
 // In a browser (zig build -Dtarget=wasm32-wasi: zig-out/web/voice_chat.html) it joins over WebSocket - by default
 // "/ws" on the page's own server, which tools/web/serve_https.py forwards to a host's ws:// port. Hosting needs the
 // desktop app (or macro_relay).
+#include <deque>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -30,6 +31,7 @@
 #include "macro/runtime/Engine.hpp"
 #include "macro/ui/Markup.hpp"
 #include "macro/ui/UiModule.hpp"
+#include "macro/core/audio/AcousticModem.hpp"
 
 using namespace macro;
 
@@ -74,6 +76,8 @@ button:focus, button:hover { background: #4c6ef5; }
   <button action="host">Host</button>
   <button action="leave">Leave</button>
   <button id="mute" action="mute">Mute</button>
+  <button action="play-invite" title="play the invite as modem sound (for a phone call)">Invite sound</button>
+  <button action="hear-invite" title="read an invite sound from the last 12 s of the microphone">Hear invite</button>
   <span id="status">not connected</span>
 </div>
 <div id="invite"></div>
@@ -166,6 +170,21 @@ private:
             if (ok && m_session->Hosting() && m_session->HostWebPort()) { Log("browsers: ws port " + std::to_string(m_session->HostWebPort()) + " (serve it with tools/web/serve_https.py)", true); }
             (*m_doc)[m_doc->FindById("invite")].text = m_session->Hosting() ? "invite: " + m_session->Invite() : "";
             ShowInviteQr(m_session->Hosting() ? m_session->Invite() : "");
+        } else if (action == "play-invite") { // the invite as sound: a phone call, a voice message, a speaker by a mic
+            const std::string invite = m_session->Hosting() ? m_session->Invite() : Field("server");
+            if (invite.empty()) { Log("no invite to play (Host first, or paste one)", true); return; }
+            const std::vector<float> mono = audio::ModemEncode({reinterpret_cast<const std::uint8_t*>(invite.data()), invite.size()}, 48000);
+            m_modemOut.clear();
+            for (float v : mono) { m_modemOut.push_back(v), m_modemOut.push_back(v); } // (the voices are stereo)
+            m_modemAt = 0;
+            Log("playing the invite as sound (" + std::to_string(int(audio::ModemDurationSeconds(invite.size()) + 0.5)) + " s)", true);
+        } else if (action == "hear-invite") {
+            const std::vector<float> heard(m_heard.begin(), m_heard.end());
+            const auto got = audio::ModemDecode(heard, 48000);
+            if (!got) { Log(m_micStarted ? "no invite sound in the last 12 s" : "no microphone", true); return; }
+            const std::string invite(got->begin(), got->end());
+            m_doc->SetValue("server", invite), m_fields["server"] = invite;
+            Log("heard an invite: " + invite + " (press Join)", true);
         } else if (action == "leave") {
             m_session->Leave();
             Log("left", true);
@@ -197,6 +216,12 @@ private:
         // microphone in, network, voices out
         std::vector<float> mic;
         if (m_mic && m_micStarted) { mic.resize(m_mic->Available()); mic.resize(m_mic->Read(mic)); }
+        for (float v : mic) { m_heard.push_back(v); } // (the last 12 s, for "Hear invite")
+        while (m_heard.size() > 48000 * 12) { m_heard.pop_front(); }
+        if (m_voices && m_modemAt < m_modemOut.size()) { // "Invite sound": fed as a voice of its own, as fast as it plays
+            m_modemAt += m_voices->Feed(kModemVoice, std::span(m_modemOut).subspan(m_modemAt));
+            if (m_modemAt >= m_modemOut.size()) { m_modemOut.clear(), m_modemAt = 0; }
+        }
         float level = 0;
         for (float s : mic) { level = std::max(level, std::abs(s)); }
         float x = m_session->x(), y = m_session->y();
@@ -280,6 +305,10 @@ private:
     std::vector<ui::NodeId> m_rows, m_logLines;
     double m_nextUi = 0;
     bool m_micStarted = false;
+    static constexpr std::uint32_t kModemVoice = 0xFFFFFFF0u; ///< VoicePlayback id of the invite sound
+    std::vector<float> m_modemOut;                            ///< invite sound still to play (stereo)
+    std::size_t m_modemAt = 0;
+    std::deque<float> m_heard;                                ///< the microphone's last 12 s
 };
 
 } // namespace
