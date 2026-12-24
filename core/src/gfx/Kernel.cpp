@@ -1129,9 +1129,9 @@ void KernelContext::MatMulAcc(std::uint32_t a, std::uint32_t b, std::uint32_t c,
     n.value = {std::bit_cast<float>(a), std::bit_cast<float>(b), std::bit_cast<float>(c), 0.0f};
     Memory(n, true);
 }
-Expr KernelContext::TensorMatMul(int a, int b, int c, std::uint32_t m, std::uint32_t n, std::uint32_t k, bool add, bool relaxed) {
+Expr KernelContext::TensorMatMul(int a, int b, int c, std::uint32_t m, std::uint32_t n, std::uint32_t k, bool add, bool relaxed, bool halfInputs) {
     Node node;
-    node.op = Op::TensorMatMul, node.dy = std::int16_t((add ? 1 : 0) | (relaxed ? 2 : 0));
+    node.op = Op::TensorMatMul, node.dy = std::int16_t((add ? 1 : 0) | (relaxed ? 2 : 0) | (halfInputs ? 4 : 0));
     node.value = {std::bit_cast<float>(m), std::bit_cast<float>(n), std::bit_cast<float>(k), std::bit_cast<float>(std::uint32_t(a & 255) | std::uint32_t(b & 255) << 8 | std::uint32_t(c & 255) << 16)};
     return Memory(node, true);
 }

@@ -87,7 +87,8 @@ enum class Op : std::uint8_t {
     MatMulTile,
     /// Whole-dispatch matrix multiply on Metal 4 tensor ops (KernelContext::TensorMatMul; backends with
     /// GpuCapabilities::tensorOps only): value bits = (m, n, k, buffers a | b << 8 | c << 16), dy bit 0: C += A B
-    /// (else C = A B), bit 1: relaxed precision (the fp16 input contract). c = the previous memory op.
+    /// (else C = A B), bit 1: relaxed precision (the fp16 input contract), bit 2: A and B hold packed fp16 (2 per word).
+    /// c = the previous memory op.
     TensorMatMul,
     Count
 };
@@ -406,7 +407,7 @@ public:
     /// accelerators): C (m x n) = / += A (m x k) B (k x n), row-major fp32 in storage buffers a, b, c. Only on backends
     /// with GpuCapabilities::tensorOps; the step must be threadsX = n / 32 * 64, threadsY = m / 64 with Shared(1)
     /// (groups of 64 threads = 2 simdgroups, a 64 x 32 tile of C each). lib::MatMul picks it.
-    Expr TensorMatMul(int a, int b, int c, std::uint32_t m, std::uint32_t n, std::uint32_t k, bool add, bool relaxed);
+    Expr TensorMatMul(int a, int b, int c, std::uint32_t m, std::uint32_t n, std::uint32_t k, bool add, bool relaxed, bool halfInputs = false);
     /// Set by FrameBuilder: whether this frame's backend runs ray queries (RtTrace picks its lowering from it).
     bool HardwareRayQuery() const noexcept { return m_rayQuery; }
     void SetHardwareRayQuery(bool on) noexcept { m_rayQuery = on; }

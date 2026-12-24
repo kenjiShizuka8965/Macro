@@ -677,7 +677,7 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
 
 } // namespace
 
-std::string TensorMatMulMsl(std::uint32_t m, std::uint32_t n, std::uint32_t k, std::uint32_t a, std::uint32_t b, std::uint32_t c, bool add, bool relaxed) {
+std::string TensorMatMulMsl(std::uint32_t m, std::uint32_t n, std::uint32_t k, std::uint32_t a, std::uint32_t b, std::uint32_t c, bool add, bool relaxed, bool halfInputs) {
     // One threadgroup of 64 threads (2 simdgroups) per 64 x 32 tile of C; the tensor op runs the whole K (MPP picks the
     // inner tiling and uses the neural accelerators where the GPU has them). Row-major fp32 tensors over the heap: a
     // tensor's x extent is its row length. a, b, c: the parameter-block slots of the three storage buffers.
@@ -685,8 +685,9 @@ std::string TensorMatMulMsl(std::uint32_t m, std::uint32_t n, std::uint32_t k, s
     std::string s = "#include <metal_stdlib>\n#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>\nusing namespace metal;\nusing namespace mpp::tensor_ops;\n";
     s += "#define P(k) heap[root.x + (k)]\n"; // (not P(x): the parameter would replace root.x)
     s += "kernel void kmain(device uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]], uint2 tg [[threadgroup_position_in_grid]]) {\n";
-    s += "    device float* A = (device float*)(heap + P(" + u(4 + 4 * a) + "u));\n";
-    s += "    device float* B = (device float*)(heap + P(" + u(4 + 4 * b) + "u));\n";
+    const std::string in = halfInputs ? "half" : "float"; // (fp16 inputs: what the M5's neural accelerators take)
+    s += "    device " + in + "* A = (device " + in + "*)(heap + P(" + u(4 + 4 * a) + "u));\n";
+    s += "    device " + in + "* B = (device " + in + "*)(heap + P(" + u(4 + 4 * b) + "u));\n";
     s += "    device float* C = (device float*)(heap + P(" + u(4 + 4 * c) + "u));\n";
     s += "    auto mA = tensor(A, dextents<int, 2>{" + u(k) + ", " + u(m) + "}, array<int, 2>{1, " + u(k) + "});\n";
     s += "    auto mB = tensor(B, dextents<int, 2>{" + u(n) + ", " + u(k) + "}, array<int, 2>{1, " + u(n) + "});\n";
@@ -703,7 +704,8 @@ std::string EmitKernelMsl(const KernelGraph& graph, std::span<const Format> inpu
         if (node.op != Op::TensorMatMul || !compute) { continue; }
         const std::uint32_t buffers = std::bit_cast<std::uint32_t>(node.value[3]), images = std::uint32_t(inputs.size() - storage);
         return TensorMatMulMsl(std::bit_cast<std::uint32_t>(node.value[0]), std::bit_cast<std::uint32_t>(node.value[1]), std::bit_cast<std::uint32_t>(node.value[2]),
-                               images + (buffers & 255u), images + ((buffers >> 8) & 255u), images + ((buffers >> 16) & 255u), (node.dy & 1) != 0, (node.dy & 2) != 0);
+                               images + (buffers & 255u), images + ((buffers >> 8) & 255u), images + ((buffers >> 16) & 255u), (node.dy & 1) != 0, (node.dy & 2) != 0,
+                               (node.dy & 4) != 0);
     }
     g_shared = {compute ? graph.sharedWords : 0u, 0u, &graph};
     return Emit(graph, inputs, output, false, 0, nullptr, false, storage, compute, native);

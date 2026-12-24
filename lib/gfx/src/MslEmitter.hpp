@@ -18,7 +18,7 @@ inline constexpr std::uint32_t kRaySceneSlots = 16;
 /// `native`: bit i = input i is a native texture (argument buffer at buffer 2: MetalBackend).
 /// The MSL of a Metal 4 tensor-op matrix multiply (KernelContext::TensorMatMul): the backend's probe compiles one at
 /// start to decide GpuCapabilities::tensorOps. a, b, c: parameter-block input slots of the three buffers.
-std::string TensorMatMulMsl(std::uint32_t m, std::uint32_t n, std::uint32_t k, std::uint32_t a, std::uint32_t b, std::uint32_t c, bool add, bool relaxed);
+std::string TensorMatMulMsl(std::uint32_t m, std::uint32_t n, std::uint32_t k, std::uint32_t a, std::uint32_t b, std::uint32_t c, bool add, bool relaxed, bool halfInputs = false);
 std::string EmitKernelMsl(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat, std::size_t storage = 0, bool compute = false,
                           std::uint32_t native = 0);
 /// A raster program (vertex pulling from the heap + the graph as the fragment stage). Parameter block as for WGSL.

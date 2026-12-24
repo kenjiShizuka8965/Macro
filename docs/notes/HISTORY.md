@@ -1449,3 +1449,8 @@
     by sidereal time, dimmed / reddened by the air mass, faded in below +2 deg sun; the moon as a lit sphere (phases,
     earthshine), copper in the umbra, drawn over the sun (solar eclipses). lab3d scene 2 + C: the 12 Aug 2026
     Bilbao sky, , / . step half hours (starts at totality). Tests TestCelestial, TestNightSky.
+- 2026-12-24 04:20 Tensor ops verified on CI m5-air (after the P() fix): lib.matmul.tensor32 2833 GFLOPS vs 1814 for
+    the fp32 tiled64 default (101 vs 189 mJ/op), fp16-contract (relaxed fp32 inputs) 2338 GFLOPS at 46 mJ/op. Now:
+    every MatMul that fits (m % 64, n % 32, k % 32) uses tensor ops where available; the fp16 contract first packs A
+    and B to fp16 (one compute pass each) and multiplies half tensors with fp32 accumulation (the accelerators take
+    16-bit inputs) - CI decides whether that beats relaxed fp32.

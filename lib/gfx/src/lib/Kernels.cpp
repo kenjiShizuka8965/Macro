@@ -279,7 +279,7 @@ bool g_skipHost = false;      ///< a forced variant: not the software backend's 
 bool g_forceMatrix = false;   ///< tests / A-B: the 16x16-per-group matrix-unit path for half inputs
 bool g_forceMatrix64 = false; ///< tests / A-B: the register-tile matrix kernel (MatMulTile carries)
 bool g_forceTiled128 = false; ///< A/B: the 128x64 fp32 kernel
-bool g_forceTensor = false;   ///< A/B: fp32 MatMul on tensor ops too (fp16-contract ones take them by default)
+bool g_forceTensor = false;   ///< (tensor ops are the default where available; kept for the variant API)
 
 /// The selection SelectKernels resolved for this process's device (set once at boot; MatMul reads it).
 KernelSelection g_selection;
@@ -343,13 +343,29 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
         });
         return;
     }
-    // Metal 4 tensor ops (the M5's neural accelerators): the fp16 contract maps to their relaxed precision; fp32 only
-    // as an A/B until CI shows it wins (the accelerators take 16-bit inputs).
-    if (g_selection.tensorOps && m % 64 == 0 && n % 32 == 0 && k % 32 == 0 && (half ? !(g_forcePortableMatMul || g_forceTiled32 || g_forceMatrix || g_forceMatrix64 || g_forceTiled128) : g_forceTensor)) {
-        const std::uint32_t buffersAt = 0;
-        f.Compute(name + ".tensor", n / 32 * 64, m / 64, {}, buffers.first(3), [m, n, k, half, add, buffersAt](KernelContext& kt) {
+    // Metal 4 tensor ops (CI M5, 2048^3: fp32 2833 vs 1814 GFLOPS for tiled64 and half the energy): every MatMul that
+    // fits goes there. The fp16 contract converts A and B to packed fp16 first (one pass each) - the neural
+    // accelerators take 16-bit inputs - then multiplies with fp32 accumulation.
+    const bool tensorVariantOk = !(g_forcePortableMatMul || g_forceTiled32 || g_forceMatrix || g_forceMatrix64 || g_forceTiled128);
+    if (g_selection.tensorOps && m % 64 == 0 && n % 32 == 0 && k % 32 == 0 && tensorVariantOk) {
+        std::vector<StorageBuffer> bufs(buffers.begin(), buffers.begin() + 3);
+        if (half) {
+            const StorageBuffer a16 = f.Storage(name + ".a16", m * k / 2), b16 = f.Storage(name + ".b16", k * n / 2);
+            auto toHalf = [&](const std::string& what, StorageBuffer src, StorageBuffer dst, std::uint32_t words) {
+                const StorageBuffer io[] = {src, dst};
+                f.Compute(what, 1024, words / 1024, {}, io, [](KernelContext& kt) { // (words: a multiple of 1024 - m % 64, k % 32, n % 32)
+                    const Expr i = kt.ThreadIndex();
+                    const Expr at = gfx::IMul(i, gfx::Bits(2u));
+                    const Expr x = kt.LoadWord(0, at).x(), y = kt.LoadWord(0, gfx::IAdd(at, gfx::Bits(1u))).x();
+                    return kt.StoreWord(1, i, PackHalf2(Combine(x, y, 0.0f, 0.0f)));
+                });
+            };
+            toHalf(name + ".a.f16", buffers[0], a16, m * k / 2), toHalf(name + ".b.f16", buffers[1], b16, k * n / 2);
+            bufs = {a16, b16, buffers[2]};
+        }
+        f.Compute(name + (half ? ".tensor16" : ".tensor"), n / 32 * 64, m / 64, {}, bufs, [m, n, k, half, add](KernelContext& kt) {
             kt.Shared(1); // (groups of 64 threads: 2 simdgroups per 64 x 32 tile)
-            return kt.TensorMatMul(int(buffersAt), int(buffersAt + 1), int(buffersAt + 2), m, n, k, add, half);
+            return kt.TensorMatMul(0, 1, 2, m, n, k, add, false, half);
         });
         return;
     }
