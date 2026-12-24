@@ -1393,3 +1393,9 @@
     (3) Shadow casters: instanced casters culled against each cascade's light frustum (CullInstances shared lambda).
     Tests: TestOcclusionCulling (behind a wall identical; wall removed: 1 lag frame, then exact), TestGpuCulling now
     with shadows. Not done: local (spot / point) shadow tiles, two-phase occlusion (no lag), GPU cluster build.
+- 2026-12-24 01:25 Occlusion culling now uses this frame's depth pre-pass (it draws every opaque instance before the
+    lit passes): no disocclusion lag, no history (OcclusionHistory removed); test hook occlusionDepthScale proves the
+    test decides. Local (spot / point) shadow tiles: plain casters outside a tile's frustum skipped on the CPU,
+    instanced casters culled per instance per tile on the GPU. TestLocalShadows checks an instanced caster with copies
+    out of reach: culled == unculled == plain. (Working style from now: targeted tests while working; full suite,
+    Windows build and render_validate once at the end - user request.)

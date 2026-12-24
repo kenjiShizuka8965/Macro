@@ -62,7 +62,8 @@ private:
     static void BuildSkinVertices(Mesh& m);
 public:
     static inline bool forceCpuSkinning = false;
-    static inline float cullRadiusScale = 1.0f; ///< tests: scales the GPU culling spheres (negative: cull every instance) ///< tests: skin every mesh on the CPU (to compare with the GPU path)
+    static inline float cullRadiusScale = 1.0f;
+    static inline float occlusionDepthScale = 1.0f; ///< tests: scales the occlusion depth pyramid (small: everything behind any surface counts as hidden) ///< tests: scales the GPU culling spheres (negative: cull every instance) ///< tests: skin every mesh on the CPU (to compare with the GPU path)
 private:
     std::span<const float> Vertices(const Mesh& mesh, const Draw3D& draw, const View3D& view);
     std::unordered_map<std::uint32_t, Mesh> m_meshes;
@@ -85,9 +86,7 @@ private:
     /// (texture data must outlive the frame; rebaked only when the controls change).
     std::map<std::uint32_t, std::pair<std::uint64_t, std::vector<float>>> m_gradingLuts;
     std::map<std::uint32_t, AtmosphereBake> m_atmospheres;
-    /// Occlusion culling: the view-projection and size the stored depth history ("3D hiz depth") was drawn with.
-    struct OcclusionHistory { Mat4 viewProjection{}; std::uint32_t width = 0, height = 0; bool valid = false; };
-    std::map<std::uint32_t, OcclusionHistory> m_occlusion; ///< per render target (View3D::atmosphere; texture data outlives the frame)
+ ///< per render target (View3D::atmosphere; texture data outlives the frame)
     template <typename T>
     std::span<const std::uint32_t> KeepWords(const std::vector<T>& v) {
         auto& w = m_frameWords.emplace_back(std::make_unique<std::vector<std::uint32_t>>(v.size() * sizeof(T) / 4));

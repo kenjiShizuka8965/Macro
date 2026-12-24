@@ -2497,9 +2497,10 @@ static void TestLocalShadows(gfx::Backend backend = gfx::Backend::Software) {
     scene.CreateMesh(1, MakePlane({20, 20}));
     scene.CreateMesh(2, MakeBox({1, 1, 1}));
     const Vec3 lightPos{2, 4, 0};
-    auto render = [&](Light3D::Type type, bool shadows) {
+    auto render = [&](Light3D::Type type, bool shadows, bool instanced = false, bool cull = true) {
         View3D v;
         v.width = 96, v.height = 96, v.target = TextureId{50};
+        v.gpuCulling = cull;
         v.cameraPosition = {0, 8, 0.01f};
         v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}), v.projection = Mat4::Perspective(0.9f, 1.0f, 0.1f, 100.0f);
         v.antiAlias = View3D::AntiAlias::None;
@@ -2510,6 +2511,11 @@ static void TestLocalShadows(gfx::Backend backend = gfx::Backend::Software) {
         Draw3D plane, box;
         plane.mesh = MeshId{1}, plane.world = Mat4::Identity();
         box.mesh = MeshId{2}, box.world = Mat4::Translation({0, 0.5f, 0});
+        if (instanced) { // the same box as instance 0, plus copies far outside the light's reach (culled per tile)
+            box.world = Mat4::Identity(), box.firstInstance = 0, box.instanceCount = 40;
+            v.instances.push_back(Mat4::Translation({0, 0.5f, 0}));
+            for (int i = 1; i < 40; ++i) { v.instances.push_back(Mat4::Translation({40.0f + float(i), 0.5f, 40.0f})); }
+        }
         v.draws = {box, plane};
         if (shadows) { // (what the Renderer3D front end makes)
             v.localShadowCasters = v.draws;
@@ -2548,6 +2554,10 @@ static void TestLocalShadows(gfx::Backend backend = gfx::Backend::Software) {
         std::printf("local shadows (%s, %s): behind the box %.3f -> %.3f, in the open %.3f -> %.3f\n", backend == gfx::Backend::Software ? "software" : "vulkan",
                     type == Light3D::Type::Point ? "point" : "spot", lit[0], shadowed[0], lit[1], shadowed[1]);
         CHECK(lit[0] > 0.2f && shadowed[0] < lit[0] * 0.3f && std::fabs(shadowed[1] - lit[1]) < lit[1] * 0.05f);
+        const auto culled = render(type, true, true, true), unculled = render(type, true, true, false);
+        std::printf("local shadows (%s, %s, instanced caster): culled %.3f / %.3f, unculled %.3f / %.3f\n", backend == gfx::Backend::Software ? "software" : "vulkan",
+                    type == Light3D::Type::Point ? "point" : "spot", culled[0], culled[1], unculled[0], unculled[1]);
+        CHECK(std::fabs(culled[0] - shadowed[0]) < 0.01f && std::fabs(culled[0] - unculled[0]) < 0.001f && std::fabs(culled[1] - unculled[1]) < 0.001f);
     }
 }
 
@@ -2623,9 +2633,9 @@ static void TestPostEffects(gfx::Backend backend = gfx::Backend::Software) {
     CHECK(red(b) > red(a) * 1.15f && sharpness(c) < sharpness(a) * 0.8f && sharpness(d) > sharpness(a) * 0.95f && stillWorst < 0.01f && sharpness(h, H / 3, H * 2 / 3) < sharpness(g, H / 3, H * 2 / 3) * 0.8f);
 }
 
-/// Occlusion culling: instances hidden behind a wall (last frame's depth) are culled - shown by removing the wall:
-/// for one frame they stay culled (the known one-frame lag of last-frame occlusion), the next frame they are back;
-/// with the wall in place the image matches unculled drawing.
+/// Occlusion culling (against this frame's depth pre-pass): instances behind a wall draw the same as unculled; with
+/// the wall gone they are exact at once (no lag); with the pyramid's depths shrunk (a test hook: everything behind any
+/// surface counts as hidden) the instances vanish - the occlusion test is what decides.
 static void TestOcclusionCulling(gfx::Backend backend = gfx::Backend::Software) {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
     gfx3d::GfxScene3D scene;
@@ -2665,14 +2675,14 @@ static void TestOcclusionCulling(gfx::Backend backend = gfx::Backend::Software) 
         for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) { d = std::max(d, std::fabs(a[i] - b[i])); }
         return a.empty() || b.empty() ? 99.0f : d;
     };
-    // reference: no culling, wall then no wall
-    frame(110, false, true);
     const std::vector<float> refWall = frame(110, false, true), refOpen = frame(110, false, false);
-    frame(111, true, true);
-    const std::vector<float> wallCulled = frame(111, true, true), lagFrame = frame(111, true, false), recovered = frame(111, true, false);
-    std::printf("occlusion culling (%s): behind the wall %.4f; wall removed: first frame differs by %.3f (lag), next %.4f\n",
-                backend == gfx::Backend::Software ? "software" : "vulkan", diff(refWall, wallCulled), diff(refOpen, lagFrame), diff(refOpen, recovered));
-    CHECK(diff(refWall, wallCulled) < 0.002f && diff(refOpen, lagFrame) > 0.2f && diff(refOpen, recovered) < 0.002f);
+    const std::vector<float> wallCulled = frame(111, true, true), openCulled = frame(111, true, false);
+    gfx3d::GfxScene3D::occlusionDepthScale = 0.001f;
+    const std::vector<float> hiddenAll = frame(111, true, false);
+    gfx3d::GfxScene3D::occlusionDepthScale = 1.0f;
+    std::printf("occlusion culling (%s): behind the wall %.4f; wall removed %.4f; everything counted hidden changes up to %.3f\n",
+                backend == gfx::Backend::Software ? "software" : "vulkan", diff(refWall, wallCulled), diff(refOpen, openCulled), diff(refOpen, hiddenAll));
+    CHECK(diff(refWall, wallCulled) < 0.002f && diff(refOpen, openCulled) < 0.002f && diff(refOpen, hiddenAll) > 0.2f);
 }
 
 /// GPU culling: a field of instanced boxes, most outside the view, draws the same with and without per-instance
@@ -5173,7 +5183,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }

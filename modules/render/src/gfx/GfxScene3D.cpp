@@ -1360,11 +1360,22 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             const View3D::LocalShadow& ls = view.localShadows[t];
             const float col = float(t % 4), row = float(t / 4);
             std::vector<gfx::MeshDraw> plainDraws, instancedDraws, skinDraws;
+            std::vector<std::pair<const Draw3D*, const Mesh*>> instancedCasters; // (parallel to instancedDraws when each is one chunk)
             std::map<const VatClip*, std::vector<gfx::MeshDraw>> vatLists;
             shadowVP = &ls.viewProjection;
+            const Frustum tileFrustum = Frustum::FromMatrix(ls.viewProjection);
             for (const Draw3D& d : view.localShadowCasters) {
                 const auto it = m_meshes.find(d.mesh.value);
                 if (it == m_meshes.end() || it->second.topology != gfx::Topology::Triangles) { continue; }
+                if (d.instanceCount == 0 && !d.vat && !it->second.skinned) { // plain casters outside this tile's frustum: skipped (CPU)
+                    const std::array<float, 4>& b = it->second.bounds;
+                    const Vec3 c = d.world.TransformPoint({b[0], b[1], b[2]});
+                    const float scale = std::max({Vec3{d.world.m[0][0], d.world.m[0][1], d.world.m[0][2]}.Length(), Vec3{d.world.m[1][0], d.world.m[1][1], d.world.m[1][2]}.Length(),
+                                                  Vec3{d.world.m[2][0], d.world.m[2][1], d.world.m[2][2]}.Length()});
+                    bool outside = false;
+                    for (const Vec4& pl : tileFrustum.planes) { outside = outside || pl.x * c.x + pl.y * c.y + pl.z * c.z + pl.w < -b[3] * scale; }
+                    if (outside) { continue; }
+                }
                 std::array<float, kRecordFloats> r = record(d);
                 r[56] = 0.25f, r[57] = -1.0f + (2.0f * col + 1.0f) / 4.0f, r[58] = -1.0f + (2.0f * row + 1.0f) / 4.0f;
                 const bool skin = gpuSkin(d);
@@ -1377,6 +1388,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                                  std::span<const std::uint32_t>(it->second.indices)};
                 std::vector<gfx::MeshDraw>& list = d.vat ? vatLists[d.vat] : skin ? skinDraws : d.instanceCount > 0 ? instancedDraws : plainDraws;
                 if (d.instanceCount == 0) { list.push_back(md); continue; }
+                if (!d.vat) { instancedCasters.push_back({&d, &it->second}); }
                 for (std::uint32_t first = 0; first < d.instanceCount; first += 65535) {
                     if (first > 0) {
                         localRecords.push_back(localRecords.back()), localRecords.back()[62] = float(d.firstInstance + first);
@@ -1397,7 +1409,24 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                 localAtlas = f.RasterMeshes("3D local shadows", atlasDesc, p);
             };
             run(plainDraws, LocalShadowVertex(false, false, false), {}, kVertexFloats);
-            run(instancedDraws, LocalShadowVertex(true, false, false), instanceBuffers, kVertexFloats);
+            // instanced casters: culled per instance on the GPU against this tile's frustum (each caster one chunk)
+            if (!instancedDraws.empty() && view.gpuCulling && instanceBuffer.IsValid() && instancedCasters.size() == instancedDraws.size() &&
+                std::all_of(instancedCasters.begin(), instancedCasters.end(), [](const auto& c) { return c.first->instanceCount <= 65535; })) {
+                const std::uint32_t n = std::uint32_t(instancedCasters.size());
+                const std::string tag = depthName + " tile " + std::to_string(t);
+                const gfx::StorageBuffer out = f.Storage(tag + " culled", std::uint32_t(view.instances.size() * 16 + 16));
+                const gfx::StorageBuffer counts = f.Storage(tag + " counts", n, KeepWords(std::vector<std::uint32_t>(n, 0u)), m_frame);
+                for (std::uint32_t k = 0; k < n; ++k) {
+                    CullInstances(*instancedCasters[k].first, *instancedCasters[k].second, tileFrustum, out, counts, k, nullptr, Mat4{}, atlasDesc);
+                    instancedDraws[k].countWord = k;
+                }
+                const gfx::StorageBuffer culledBuffers[] = {out, counts};
+                p.countBuffer = 1;
+                run(instancedDraws, LocalShadowVertex(true, false, false), culledBuffers, kVertexFloats);
+                p.countBuffer = -1;
+            } else {
+                run(instancedDraws, LocalShadowVertex(true, false, false), instanceBuffers, kVertexFloats);
+            }
             run(skinDraws, LocalShadowVertex(false, false, true), jointBuffers, kSkinVertexFloats);
             for (auto& [clip, list] : vatLists) {
                 const std::vector<gfx::StorageBuffer> b = vatBuffers(*clip);
@@ -1771,38 +1800,32 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     if (wantDepth && !m_depth.IsValid()) { // nothing opaque: all "no geometry"
         m_depth = f.Raster("3D depth export (empty)", depthDesc, {}, 0, {}, [](KernelContext&) { return Combine(Expr(kNoDepth), Expr(0.0f), Expr(0.0f), Expr(kNoDepth)); }, gfx::Blend::Opaque, {}, {kNoDepth, 0.0f, 0.0f, kNoDepth});
     }
-    // 2b'. Occlusion culling's depth pyramid: last frame's scene depth (kept when this view has the depth pre-pass and
-    //      GPU culling), max-reduced to 1/8 .. 1/256 resolution - six levels the culling step picks from by size.
+    // 2b'. Occlusion culling's depth pyramid: this frame's scene depth (the pre-pass draws every opaque instance before
+    //      the lit passes, so the lit passes cull against the finished depth: no lag), max-reduced to 1/8 .. 1/256 -
+    //      six levels the culling step picks from by size.
     std::array<Image, 6> hiz{};
     bool hizValid = false;
-    Mat4 hizViewProjection{};
-    {
-        OcclusionHistory& oh = m_occlusion[view.target.value];
-        const std::string name = "3D hiz depth " + std::to_string(view.target.value);
-        const bool keep = view.gpuCulling && wantDepth && perspective && m_depth.IsValid();
-        if (keep && oh.valid && oh.width == depthDesc.width && oh.height == depthDesc.height && !view.instances.empty()) {
-            Image level = f.History(name, depthDesc);
-            for (int l = 0; l < 7; ++l) { // 1/4 (4x4 max), then halves; levels 1..6 kept (1/8 .. 1/256)
-                const int n = l == 0 ? 4 : 2;
-                const std::uint32_t w = std::max(1u, (level.desc.width + n - 1) / n), h = std::max(1u, (level.desc.height + n - 1) / n);
-                const float iw = 1.0f / float(level.desc.width), ih = 1.0f / float(level.desc.height);
-                level = f.Kernel("3D hiz " + std::to_string(n), {level}, gfx::ImageDesc{w, h, gfx::Format::RGBA16F}, [n, iw, ih](KernelContext& k) {
-                    const Expr px = k.Pixel(), inv = k.Uniform({iw, ih, 0, 0});
-                    Expr m = Expr(0.0f);
-                    for (int y = 0; y < n; ++y) {
-                        for (int x = 0; x < n; ++x) {
-                            const Expr uv = Combine((px.x() * float(n) - float(n) * 0.5f + float(x) + 0.5f) * inv.x(), (px.y() * float(n) - float(n) * 0.5f + float(y) + 0.5f) * inv.y(), 0.0f, 0.0f);
-                            m = Max(m, k.SampleNearest(0, uv).x());
-                        }
+    const Mat4 hizViewProjection = viewProj;
+    if (view.gpuCulling && wantDepth && perspective && m_depth.IsValid() && !view.instances.empty()) {
+        Image level = m_depth;
+        for (int l = 0; l < 7; ++l) { // 1/4 (4x4 max), then halves; levels 1..6 kept (1/8 .. 1/256)
+            const int n = l == 0 ? 4 : 2;
+            const std::uint32_t w = std::max(1u, (level.desc.width + n - 1) / n), h = std::max(1u, (level.desc.height + n - 1) / n);
+            const float iw = 1.0f / float(level.desc.width), ih = 1.0f / float(level.desc.height);
+            level = f.Kernel("3D hiz " + std::to_string(n), {level}, gfx::ImageDesc{w, h, gfx::Format::RGBA16F}, [n, iw, ih](KernelContext& k) {
+                const Expr px = k.Pixel(), inv = k.Uniform({iw, ih, 0, 0});
+                Expr m = Expr(0.0f);
+                for (int y = 0; y < n; ++y) {
+                    for (int x = 0; x < n; ++x) {
+                        const Expr uv = Combine((px.x() * float(n) - float(n) * 0.5f + float(x) + 0.5f) * inv.x(), (px.y() * float(n) - float(n) * 0.5f + float(y) + 0.5f) * inv.y(), 0.0f, 0.0f);
+                        m = Max(m, k.SampleNearest(0, uv).x());
                     }
-                    return Combine(m, 0.0f, 0.0f, 1.0f);
-                });
-                if (l >= 1) { hiz[std::size_t(l - 1)] = level; }
-            }
-            hizValid = true, hizViewProjection = oh.viewProjection;
+                }
+                return Combine(m * occlusionDepthScale, 0.0f, 0.0f, 1.0f);
+            });
+            if (l >= 1) { hiz[std::size_t(l - 1)] = level; }
         }
-        if (keep) { f.StoreHistory(name, m_depth), oh = {viewProj, depthDesc.width, depthDesc.height, true}; }
-        else { oh.valid = false; }
+        hizValid = true;
     }
     // 2c. Ambient occlusion from the depth (half resolution): visibility in x, depth in y for the depth-aware blur.
     Image aoImage{};
