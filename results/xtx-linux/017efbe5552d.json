@@ -1,0 +1,298 @@
+{
+ "commit": "017efbe5552d8a3c57fa5f06a1c954462a8be7f4fae40eb4a99b169ab6199003",
+ "commitNumber": 438,
+ "finished": "2026-12-24T02:18:22+00:00",
+ "full": false,
+ "host": {
+  "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+  "cpu_flags": [
+   "avx",
+   "avx2",
+   "f16c",
+   "fma",
+   "sse4_2"
+  ],
+  "cpus": 32,
+  "git": "git version 2.53.0",
+  "gpus": [
+   "Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M] (rev c8)"
+  ],
+  "machine": "x86_64",
+  "os": "Linux-7.0.0-56-generic-x86_64-with-glibc2.43",
+  "python": "3.12.1",
+  "ram_gb": 30.3,
+  "vulkan_extensions": [
+   "VK_EXT_buffer_device_address",
+   "VK_EXT_descriptor_buffer",
+   "VK_EXT_external_memory_acquire_unmodified",
+   "VK_EXT_external_memory_dma_buf",
+   "VK_EXT_external_memory_host",
+   "VK_EXT_mesh_shader",
+   "VK_EXT_shader_atomic_float",
+   "VK_EXT_shader_atomic_float2",
+   "VK_EXT_shader_subgroup_ballot",
+   "VK_EXT_shader_subgroup_vote",
+   "VK_EXT_subgroup_size_control",
+   "VK_EXT_surface_maintenance1",
+   "VK_EXT_swapchain_maintenance1",
+   "VK_KHR_16bit_storage",
+   "VK_KHR_8bit_storage",
+   "VK_KHR_acceleration_structure",
+   "VK_KHR_buffer_device_address",
+   "VK_KHR_cooperative_matrix",
+   "VK_KHR_external_memory",
+   "VK_KHR_external_memory_capabilities",
+   "VK_KHR_external_memory_fd",
+   "VK_KHR_maintenance1",
+   "VK_KHR_maintenance10",
+   "VK_KHR_maintenance11",
+   "VK_KHR_maintenance2",
+   "VK_KHR_maintenance3",
+   "VK_KHR_maintenance4",
+   "VK_KHR_maintenance5",
+   "VK_KHR_maintenance6",
+   "VK_KHR_maintenance7",
+   "VK_KHR_maintenance8",
+   "VK_KHR_maintenance9",
+   "VK_KHR_ray_query",
+   "VK_KHR_ray_tracing_maintenance1",
+   "VK_KHR_ray_tracing_pipeline",
+   "VK_KHR_ray_tracing_position_fetch",
+   "VK_KHR_shader_atomic_int64",
+   "VK_KHR_shader_float16_int8",
+   "VK_KHR_shader_integer_dot_product",
+   "VK_KHR_shader_subgroup_extended_types",
+   "VK_KHR_shader_subgroup_rotate",
+   "VK_KHR_shader_subgroup_uniform_control_flow",
+   "VK_KHR_surface_maintenance1",
+   "VK_KHR_swapchain_maintenance1",
+   "VK_KHR_timeline_semaphore",
+   "VK_KHR_video_decode_av1",
+   "VK_KHR_video_decode_h264",
+   "VK_KHR_video_decode_h265",
+   "VK_KHR_video_decode_queue",
+   "VK_KHR_video_decode_vp9",
+   "VK_KHR_video_encode_av1",
+   "VK_KHR_video_encode_h264",
+   "VK_KHR_video_encode_h265",
+   "VK_KHR_video_encode_intra_refresh",
+   "VK_KHR_video_encode_quantization_map",
+   "VK_KHR_video_encode_queue",
+   "VK_KHR_video_maintenance1",
+   "VK_KHR_video_maintenance2",
+   "VK_KHR_video_queue",
+   "VK_NV_cooperative_matrix2"
+  ],
+  "vulkan_summary": [
+   "apiVersion         = 1.4.354",
+   "deviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU",
+   "deviceName         = AMD Radeon RX 7900 XTX (RADV NAVI31)",
+   "driverName         = radv",
+   "driverInfo         = Mesa 26.2.4-1ubuntu1~26.04.1",
+   "apiVersion         = 1.4.354",
+   "deviceType         = PHYSICAL_DEVICE_TYPE_CPU",
+   "deviceName         = llvmpipe (LLVM 22.1.2, 256 bits)",
+   "driverName         = llvmpipe",
+   "driverInfo         = Mesa 26.2.4-1ubuntu1~26.04.1 (LLVM 22.1.2)"
+  ],
+  "zig": "0.17.0"
+ },
+ "jobs": {
+  "browsers": {
+   "group": "correctness",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "build": {
+   "exit": 0,
+   "failures": [],
+   "group": "build",
+   "metrics": [],
+   "seconds": 0.1,
+   "tail": [],
+   "timed_out": false
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": "9f251bd03a62adb3e3e49ede9638d64ffc4a20992c5498b8dccd2e3ccb48c183",
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "group": "coverage",
+   "lastPassed": "9f251bd03a62adb3e3e49ede9638d64ffc4a20992c5498b8dccd2e3ccb48c183",
+   "skipped": "nothing it depends on changed since 9f251bd03a62"
+  },
+  "cross": {
+   "group": "correctness",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "fuzz": {
+   "group": "correctness",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "health": {
+   "group": "correctness",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "9f251bd03a62adb3e3e49ede9638d64ffc4a20992c5498b8dccd2e3ccb48c183",
+   "skipped": "nothing it depends on changed since 9f251bd03a62"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "p2p": {
+   "group": "correctness",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "raster": {
+   "group": "perf",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "render-validate": {
+   "group": "perf",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "stress": {
+   "group": "perf",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "usage": {
+   "group": "usage",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "461d2ce3586701522f6c3fe1e66240826e711bd0d058999ec5322688a93ecaed",
+   "skipped": "nothing it depends on changed since 461d2ce35867"
+  },
+  "web": {
+   "exit": 1,
+   "failures": [],
+   "group": "correctness",
+   "metrics": [
+    "the browser did not open its debugging port 34547 (exit 21): [862698:862698:1224/021822.094445:ERROR:chrome/browser/process_singleton_posix.cc:349] Failed to create /home/etli/.cache/macro-browser-profiles/tmphxk37bcx/SingletonLock: Permission denied (13)",
+    "[862698:862698:1224/021822.094537:ERROR:chrome/app/chrome_main_delegate.cc:634] Failed to create a ProcessSingleton for your profile directory. This means that running multiple instances would start multiple browser processes rather than opening a new window in the existing process. Aborting now to avoid profile corruption.",
+    "[862774:862774:0100/000000.116444:ERROR:content/zygote/zygote_linux.cc:662] write: Broken pipe (32)",
+    "[862775:862775:0100/000000.116836:ERROR:content/zygote/zygote_linux.cc:662] write: Broken pipe (32)",
+    "web counters: 1.204 G instr, IPC 1.29, branch miss 5.64%, l2 mixed 17.35%, L1d miss 5.61%, L2d miss 14.61%, L2d MPKI 3.62, DRAM fills/ki 1.00, dTLB2 MPKI 0.20, cpu 0.52 s, package-0 42.83 J, core-0 1.05 J"
+   ],
+   "runs": {
+    "web": {
+     "L1_dcache_load_misses": 30804554.0,
+     "L1_dcache_loads": 548756833.0,
+     "branch_miss_pct": 5.643,
+     "branch_misses": 16390226.0,
+     "branches": 290446761.0,
+     "cache_miss_pct": 17.354,
+     "cache_misses": 13974981.0,
+     "cache_references": 80530789.0,
+     "child_sys_s": 0.32,
+     "child_user_s": 0.2,
+     "context_switches": 1031.0,
+     "cpu_migrations": 173.0,
+     "cycles": 935991348.0,
+     "dram_fills_pki": 1.001,
+     "energy_j": {
+      "core-0": 1.047,
+      "package-0": 42.828
+     },
+     "energy_total_j": 42.828,
+     "instructions": 1203809561.0,
+     "ipc": 1.286,
+     "l1_data_cache_fills_from_memory": 1205501.0,
+     "l1_dtlb_misses": 3943975.0,
+     "l1d_miss_pct": 5.614,
+     "l2_cache_accesses_from_dc_misses": 29813884.0,
+     "l2_cache_misses_from_dc_misses": 4356722.0,
+     "l2_cache_misses_from_ic_miss": 7466203.0,
+     "l2_dc_miss_pct": 14.613,
+     "l2_dc_mpki": 3.619,
+     "l2_dtlb_misses": 244747.0,
+     "l2_dtlb_mpki": 0.203,
+     "page_faults": 41462.0,
+     "task_clock": 370.77,
+     "wall_s": 0.674
+    }
+   },
+   "seconds": 0.7,
+   "tail": [
+    "the browser did not open its debugging port 34547 (exit 21): [862698:862698:1224/021822.094445:ERROR:chrome/browser/process_singleton_posix.cc:349] Failed to create /home/etli/.cache/macro-browser-profiles/tmphxk37bcx/SingletonLock: Permission denied (13)",
+    "[862698:862698:1224/021822.094537:ERROR:chrome/app/chrome_main_delegate.cc:634] Failed to create a ProcessSingleton for your profile directory. This means that running multiple instances would start multiple browser processes rather than opening a new window in the existing process. Aborting now to avoid profile corruption.",
+    "[862774:862774:0100/000000.116444:ERROR:content/zygote/zygote_linux.cc:662] write: Broken pipe (32)",
+    "[862775:862775:0100/000000.116836:ERROR:content/zygote/zygote_linux.cc:662] write: Broken pipe (32)",
+    ""
+   ],
+   "timed_out": false
+  }
+ },
+ "machine": "xtx-linux",
+ "ok": false,
+ "schema": 1,
+ "sizes": {
+  "bin/audio_lab": 5377888,
+  "bin/gfx_crt_demo": 1378032,
+  "bin/gfx_raster_bench": 1164488,
+  "bin/gltf_info": 885440,
+  "bin/input_lab": 6584088,
+  "bin/lab3d": 9260304,
+  "bin/libstars.so": 438752,
+  "bin/macro_host": 7315024,
+  "bin/macro_relay": 791672,
+  "bin/media_info": 2893040,
+  "bin/model_viewer": 8413104,
+  "bin/net_probe": 812456,
+  "bin/net_sim": 763144,
+  "bin/net_test": 1233176,
+  "bin/op_bench": 1507472,
+  "bin/stress": 8947840,
+  "bin/subsystem_stress": 425368,
+  "bin/ui_demo": 8087592,
+  "bin/voice_chat": 7720344,
+  "bin/vr_lab": 8424016,
+  "lib/libmacro_audio.a": 414000,
+  "lib/libmacro_core.a": 4275018,
+  "lib/libmacro_gfx.a": 3729258,
+  "lib/libmacro_input.a": 192334,
+  "lib/libmacro_media.a": 336822,
+  "lib/libmacro_models.a": 183852,
+  "lib/libmacro_net.a": 1381410,
+  "lib/libmacro_physics.a": 138542,
+  "lib/libmacro_physics3d.a": 135796,
+  "lib/libmacro_platform.a": 274532,
+  "lib/libmacro_render.a": 1847078,
+  "lib/libmacro_runtime.a": 514716,
+  "lib/libmacro_sim.so": 1710016,
+  "lib/libmacro_spatial_audio.a": 50882,
+  "lib/libmacro_ui.a": 1675718,
+  "lib/libmacro_vr.a": 155444
+ },
+ "started": "2026-12-24T02:18:21+00:00",
+ "subject": "Plan: engine order (24 Dec)"
+}
