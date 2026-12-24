@@ -45,6 +45,8 @@ struct Ffmpeg {
     int (*swsColour)(void*, const int*, int, const int*, int, int, int, int) =
         swscale.Get<int (*)(void*, const int*, int, const int*, int, int, int, int)>("sws_setColorspaceDetails");
     void (*logLevel)(int) = avutil.Get<void (*)(int)>("av_log_set_level");
+    /// AVOptions by name: the decoder's VUI colour ("colorspace", "color_range") without depending on struct layouts.
+    int (*optGetInt)(void*, const char*, int, std::int64_t*) = avutil.Get<int (*)(void*, const char*, int, std::int64_t*)>("av_opt_get_int");
     Ffmpeg() { if (logLevel) { logLevel(16 /* AV_LOG_ERROR: no banners on stderr */); } }
     bool Ready() const {
         if (!version || !findDecoder || !allocContext || !freeContext || !allocParams || !freeParams || !paramsToContext || !open || !sendPacket ||
@@ -196,7 +198,12 @@ private:
         // conversion on the CPU (the renderer does it on the GPU) and 1.5 bytes a pixel instead of 4.
         if (fr->format == 0 /* YUV420P */ || fr->format == 12 /* YUVJ420P */ || fr->format == 23 /* NV12 */) {
             const int w = fr->width, h = fr->height, cw = (w + 1) / 2, ch = (h + 1) / 2;
-            out.format = PixelFormat::NV12, out.bt709 = h >= 720, out.fullRange = fr->format == 12;
+            out.format = PixelFormat::NV12, out.bt709 = h >= 720, out.fullRange = fr->format == 12; // (guesses where the stream says nothing)
+            std::int64_t space = 2, range = 0; // AVCOL_SPC_UNSPECIFIED, AVCOL_RANGE_UNSPECIFIED
+            if (m_ff.optGetInt && m_ctx) { m_ff.optGetInt(m_ctx, "colorspace", 0, &space), m_ff.optGetInt(m_ctx, "color_range", 0, &range); }
+            if (space == 1 || space == 9 || space == 10) { out.bt709 = true; }  // BT.709 (BT.2020 approximated by it: 8-bit 2020 is rare)
+            if (space == 5 || space == 6 || space == 7) { out.bt709 = false; } // BT.470BG / SMPTE 170M / 240M: the SD matrix
+            if (range == 1 || range == 2) { out.fullRange = range == 2; }     // MPEG (16-235) / JPEG (0-255)
             out.pixels.resize(Nv12Bytes(w, h));
             std::uint8_t* y = out.pixels.data();
             for (int r = 0; r < h; ++r) { std::memcpy(y + std::size_t(r) * w, fr->data[0] + std::size_t(r) * fr->linesize[0], std::size_t(w)); }

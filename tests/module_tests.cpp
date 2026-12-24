@@ -3883,6 +3883,31 @@ void TestSpatialAudio() {
     (void)ahead, (void)farLeft;
 }
 
+#include "../tests/data/mp4_vui.inc"
+/// Video colour from the stream's VUI (FFmpeg on Linux, the platform decoder elsewhere): an SD-matrix 720p clip and a
+/// BT.709 16x16 clip - the flags follow the tags, not the frame size. Skipped where no decoder is available.
+void TestVideoVuiColour() {
+    const auto codecs = CreateDefaultMediaCodecs();
+    auto decode = [&](const unsigned char* data, std::size_t size, VideoFrame& frame, std::string& decoder) {
+        auto file = std::make_shared<ByteBuffer>(size);
+        std::memcpy(file->data(), data, size);
+        std::string error;
+        auto stream = codecs->OpenVideo(file, &error);
+        if (!stream) { return false; }
+        decoder = stream->Decoder();
+        return stream->Next(frame);
+    };
+    VideoFrame sd, hd;
+    std::string decoder;
+    if (!decode(kMp4Vui601At720, sizeof kMp4Vui601At720, sd, decoder) || !decode(kMp4Vui709At16, sizeof kMp4Vui709At16, hd, decoder)) {
+        std::printf("video vui: no H.264 decoder here, skipped\n");
+        return;
+    }
+    std::printf("video vui (%s): 720p SD-tagged bt709 %d full %d; 16x16 709-tagged bt709 %d full %d\n", decoder.c_str(), sd.bt709, sd.fullRange, hd.bt709, hd.fullRange);
+    if (sd.format != PixelFormat::NV12 || hd.format != PixelFormat::NV12) { return; } // (an RGBA path converted already)
+    CHECK(!sd.bt709 && !sd.fullRange && hd.bt709 && !hd.fullRange);
+}
+
 /// Music through the media service: IMediaCodecs::OpenAudio streams (read, seek), played by the offline device.
 void TestMusicStream() {
     const auto codecs = CreateDefaultMediaCodecs();
@@ -5372,6 +5397,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "video") { TestVideoVuiColour(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rt") { TestRayTracedScene(); TestVatBake(); TestBakeVertexAo(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "localshadows") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "ao") { TestAmbientOcclusion(); TestAmbientOcclusion(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -5411,6 +5437,7 @@ int main() {
     TestAudioInput();
     TestAudioDsp();
     TestMusicStream();
+    TestVideoVuiColour();
     TestSpatialAudio();
     TestVr();
     TestScene3D();
