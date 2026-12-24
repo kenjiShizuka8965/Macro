@@ -174,7 +174,7 @@ Plan (docs/research/dtypes-and-html-css.md, Part 2), in order:
 - [x] CSS: the 11 ignored properties in tests/ui/coverage (22 Dec 04:55, see NOW)
 - [ ] Web fonts: rasterise missing glyphs with the browser's canvas (no system font files on the web)
 - [ ] macOS dead keys / IME (Option+e e = é) via NSTextInputClient (log: "error messaging the mach port for IMKCFRunLoopWakeUpReliable"); some Option characters gibberish / blank on macOS
-- [ ] Emoji: colour glyphs (sbix / COLR / CBDT) need a bitmap glyph path; stb_truetype draws outlines only
+- [x] Emoji: colour glyphs (sbix / COLR v0 / CBDT) - done 24 Dec
 - [ ] UI right-click context menu on text fields (Cut / Copy / Paste / Select all)
 - [ ] VR perf: main thread ~12-17 ms "render: execute" + ~5 ms waiting for a desktop swapchain image (GPU-bound?); get a profiler recording (Ctrl+Shift+L) from a headset run
 - [ ] VR: why the app runs at ~53 fps (new frame log); GL foveation; avatar load stall
@@ -1199,5 +1199,17 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] GCC (or MSVC) build job in CI; gcov line-coverage job.
 - [ ] Tests where coverage is low: input bindings, OpenType / shaping goldens per script, imui.
 - [ ] wasm runtime / deterministic code without fast-math (zig ReleaseFast = -Ofast).
-- [ ] Split Document.cpp and the big test files; one shared UTF-8 decoder (7 copies).
+- [ ] Split Document.cpp and the big test files. (UTF-8 decoder: done 24 Dec, core/Utf8.hpp)
 - [ ] m5-air benchmarks: compare energy or median-of-N after cool-down (timings swing 30-60%).
+
+## User 24 Dec 15:59 (proposed into PLAN.md)
+- [ ] wasm as its own library (lib/wasm -> libmacro_wasm) behind a core IScriptRuntime interface, so ModManager can host
+      another runtime (C#/Mono, Lua) the same way.
+- [ ] wasm security pass: decoder + instantiate + call fuzz target in fuzz_parsers (a quick ASan/UBSan run of 6M mutated
+      spec modules found nothing, 24 Dec); Spectre-style index masking on memory access (JIT + interpreter); browser
+      path memory cap (memory.grow is unbounded there); host API review (every function in AddCoreApi).
+- [ ] Invite QR code: encoder (byte mode, ECC M, versions 1-10) + draw in the UI; scan via camera later (no camera API yet).
+- [ ] Invite by sound: an acoustic modem (FSK / robust OFDM, 300-3400 Hz for phone calls, FEC + checksum): WAV export,
+      play through the speaker, decode from the microphone.
+- [ ] Documentation pass: guide chapters for everything since 21 Dec (text, mods, editor, scenes/prefabs, docking,
+      web mods), a reference index of every public header, doc comments checked by a lint rule.
