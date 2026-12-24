@@ -1,5 +1,6 @@
 // UAX #14 line breaking (Unicode 15.1 rules LB1-LB31). Classes come from UnicodeLineBreak.inc (generated).
 #include "macro/core/text/LineBreak.hpp"
+#include "macro/core/Utf8.hpp"
 #include <cstdint>
 
 namespace macro::text {
@@ -48,17 +49,10 @@ void FindLineBreaks(std::string_view text, std::vector<LineBreak>& out) {
     std::vector<std::size_t> start;  // its byte offset
     std::vector<std::uint32_t> cps;
     for (std::size_t i = 0; i < text.size();) {
-        const unsigned char c = static_cast<unsigned char>(text[i]);
-        std::uint32_t cp = 0xfffd;
-        std::size_t n = 1;
-        if (c < 0x80) { cp = c; }
-        else if ((c & 0xe0) == 0xc0 && i + 1 < text.size()) { cp = (c & 31u) << 6 | (text[i + 1] & 63u), n = 2; }
-        else if ((c & 0xf0) == 0xe0 && i + 2 < text.size()) { cp = (c & 15u) << 12 | (text[i + 1] & 63u) << 6 | (text[i + 2] & 63u), n = 3; }
-        else if ((c & 0xf8) == 0xf0 && i + 3 < text.size()) { cp = (c & 7u) << 18 | (text[i + 1] & 63u) << 12 | (text[i + 2] & 63u) << 6 | (text[i + 3] & 63u), n = 4; }
-        raw.push_back(ClassOf(cp));
         start.push_back(i);
+        const std::uint32_t cp = std::uint32_t(DecodeUtf8(text, i));
+        raw.push_back(ClassOf(cp));
         cps.push_back(cp);
-        i += n;
     }
     const std::size_t n = raw.size();
     if (n == 0) { return; }

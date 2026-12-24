@@ -110,22 +110,7 @@ Camera3D Camera3D::LookAt(Vec3 eye, Vec3 target, float fovY) {
     // Rotation whose -Z points at the target: the inverse of the LookAt view matrix's rotation part.
     const Mat4 view = Mat4::LookAt(eye, target);
     const Vec3 x{view.m[0][0], view.m[1][0], view.m[2][0]}, y{view.m[0][1], view.m[1][1], view.m[2][1]}, z{view.m[0][2], view.m[1][2], view.m[2][2]};
-    const float trace = x.x + y.y + z.z;
-    Quat q;
-    if (trace > 0) {
-        const float s = std::sqrt(trace + 1.0f) * 2;
-        q = {(y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s, 0.25f * s};
-    } else if (x.x > y.y && x.x > z.z) {
-        const float s = std::sqrt(1.0f + x.x - y.y - z.z) * 2;
-        q = {0.25f * s, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s};
-    } else if (y.y > z.z) {
-        const float s = std::sqrt(1.0f + y.y - x.x - z.z) * 2;
-        q = {(y.x + x.y) / s, 0.25f * s, (z.y + y.z) / s, (z.x - x.z) / s};
-    } else {
-        const float s = std::sqrt(1.0f + z.z - x.x - y.y) * 2;
-        q = {(z.x + x.z) / s, (z.y + y.z) / s, 0.25f * s, (x.y - y.x) / s};
-    }
-    c.rotation = q.Normalized();
+    c.rotation = QuatFromBasis(x, y, z);
     return c;
 }
 

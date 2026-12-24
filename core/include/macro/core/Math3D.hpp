@@ -179,6 +179,31 @@ struct Mat4 {
     constexpr bool operator==(const Mat4&) const noexcept = default;
 };
 
+/// Rotation from an orthonormal basis: the columns of a rotation matrix (where X, Y and Z end up). Shepperd's method.
+inline Quat QuatFromBasis(Vec3 x, Vec3 y, Vec3 z) noexcept {
+    const float trace = x.x + y.y + z.z;
+    Quat q;
+    if (trace > 0) {
+        const float s = std::sqrt(trace + 1.0f) * 2;
+        q = {(y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s, 0.25f * s};
+    } else if (x.x > y.y && x.x > z.z) {
+        const float s = std::sqrt(1.0f + x.x - y.y - z.z) * 2;
+        q = {0.25f * s, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s};
+    } else if (y.y > z.z) {
+        const float s = std::sqrt(1.0f + y.y - x.x - z.z) * 2;
+        q = {(y.x + x.y) / s, 0.25f * s, (z.y + y.z) / s, (z.x - x.z) / s};
+    } else {
+        const float s = std::sqrt(1.0f + z.z - x.x - y.y) * 2;
+        q = {(z.x + x.z) / s, (z.y + y.z) / s, 0.25f * s, (x.y - y.x) / s};
+    }
+    return q.Normalized();
+}
+/// The rotation of a transform (its columns normalised: scale removed).
+inline Quat RotationOf(const Mat4& m) noexcept {
+    const Vec3 x{m.m[0][0], m.m[0][1], m.m[0][2]}, y{m.m[1][0], m.m[1][1], m.m[1][2]}, z{m.m[2][0], m.m[2][1], m.m[2][2]};
+    return QuatFromBasis(x.Normalized(), y.Normalized(), z.Normalized());
+}
+
 inline Mat4 Mat4::Inverse() const noexcept {
     const float* a = &m[0][0];
     float inv[16];

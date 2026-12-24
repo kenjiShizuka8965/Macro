@@ -1,5 +1,6 @@
 // TAS scripts (Tas.hpp): parsing and frame-by-frame playback.
 #include "macro/core/Tas.hpp"
+#include "macro/core/Utf8.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -8,16 +9,6 @@
 namespace macro {
 
 namespace {
-/// One code point from UTF-8 at s[i] (advancing i); malformed bytes come out as themselves.
-char32_t DecodeUtf8(const std::string& s, std::size_t& i) {
-    const unsigned char b = static_cast<unsigned char>(s[i]);
-    const int n = b < 0x80 ? 0 : (b >> 5) == 6 ? 1 : (b >> 4) == 14 ? 2 : (b >> 3) == 30 ? 3 : -1;
-    if (n <= 0 || i + std::size_t(n) >= s.size()) { ++i; return b; }
-    char32_t c = b & (0x3F >> n);
-    for (int k = 1; k <= n; ++k) { c = (c << 6) | (static_cast<unsigned char>(s[i + std::size_t(k)]) & 0x3F); }
-    i += std::size_t(n) + 1;
-    return c;
-}
 } // namespace
 
 

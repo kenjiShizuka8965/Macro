@@ -1,5 +1,6 @@
 #include "macro/net/ModSigning.hpp"
-#include <fstream>
+#include <cstdio>
+#include "macro/core/Utf8Path.hpp"
 #include <vector>
 #include "macro/core/Json.hpp"
 #include "macro/core/mods/ModManager.hpp"
@@ -44,23 +45,30 @@ bool SignModFolder(const std::string& folder, std::string_view secretHex, std::s
     std::uint8_t secret[64];
     if (!Unhex(secretHex, secret, 64)) { return fail("bad secret key"); }
     const std::string path = folder + "/mod.json";
-    std::ifstream in(path, std::ios::binary);
-    if (!in) { return fail("no mod.json"); }
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    in.close();
+    std::string text;
+    {
+        std::FILE* in = OpenFileUtf8(path, "rb"); // (UTF-8 paths: Windows' narrow fopen / ifstream would not open non-ASCII ones)
+        if (!in) { return fail("no mod.json"); }
+        char buf[4096];
+        for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, in)) > 0;) { text.append(buf, n); }
+        std::fclose(in);
+    }
+    auto writeText = [&](const std::string& t) {
+        if (std::FILE* out = OpenFileUtf8(path, "wb")) { std::fwrite(t.data(), 1, t.size(), out), std::fclose(out); }
+    };
     const Json manifest = Json::Parse(text);
     if (!manifest.IsObject()) { return fail("mod.json is not an object"); }
     // the author key is part of what is signed: write it first
     std::vector<Json::Member> members;
     for (const Json::Member& m : manifest.Members()) { if (m.first != "signature" && m.first != "authorKey") { members.push_back(m); } }
     members.emplace_back("authorKey", Json::MakeString(Hex(secret + 32, 32)));
-    std::ofstream(path, std::ios::binary) << Json::MakeObject(members).Dump();
+    writeText(Json::MakeObject(members).Dump());
     const std::vector<std::uint8_t> message = mods::ModManager::SignedMessage(folder);
     std::uint8_t signature[64];
     crypto_eddsa_sign(signature, secret, message.data(), message.size());
     crypto_wipe(secret, sizeof secret);
     members.emplace_back("signature", Json::MakeString(Hex(signature, 64)));
-    std::ofstream(path, std::ios::binary) << Json::MakeObject(members).Dump();
+    writeText(Json::MakeObject(members).Dump());
     return true;
 }
 

@@ -1,4 +1,32 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
+# Next plan (user 24 Dec 15:42) - this order; targeted tests while working, one full check at the end
+1. Networking
+   a. Allocation-free receive: NetEvent payloads as views into pooled buffers (a per-transport arena recycled each
+      Poll), no std::vector / std::string per message; Mesh / Session / Replication read the views; a test that counts
+      allocations across 10k messages (target 0 after warm-up)
+   b. HTTP client (core interface IHttp: fetch-style GET / POST, headers, streaming body, timeouts, cancel), HTTP/1.1
+      with keep-alive, chunked, gzip (IMediaCodecs::Decompress); redirects
+   c. TLS through the OS: Windows SChannel, macOS Network.framework (or SecureTransport), Linux OpenSSL 3 loaded at
+      run time (dlopen; absent -> https unavailable, reported); certificate checks on by default. Web: fetch()
+   d. wss:// for WebSocketTransport on the same TLS layer
+   e. Relay-only loss to Mac residents (CI): resident keepalive / rejoin, server counters
+2. Media codecs
+   a. Animated images: GIF all frames + timing; WebP (lossless + lossy, animated) in our own decoder so Linux and the
+      web have it; APNG
+   b. AVIF: still + animated (AV1 intra via dav1d or the OS; decide after measuring size); JPEG XL later
+   c. An IAnimatedImage interface + a UI <img> that plays animations (shared frame cache, decode on the job system)
+   d. Audio: Vorbis / FLAC / MP3 status check and gaps
+3. Demo app: Twitch chat viewer (apps/chat_viewer): IRC over wss, 7TV / BTTV / FFZ emote sets over https,
+   animated emotes inline in the retained UI, badges, colours, emoji; web build first, then native
+4. glTF: KHR_texture_basisu (KTX2 path exists), EXT_texture_avif, KHR_materials_pbrSpecularGlossiness (legacy files),
+   KHR_xmp_json_ld (metadata), draft KHR_gaussian_splatting / KHR_physics_rigid_bodies / KHR_interactivity when
+   ratified; Khronos sample-asset coverage report in CI
+5. USD and other formats: USDA (text) reader -> Model3D (meshes, xforms, UsdPreviewSurface, skinning later), USDC
+   (crate binary) and USDZ (zip) next; OBJ+MTL, FBX (binary, geometry + skin), PLY meshes, STL
+6. Steamworks: modules/steam implementing IOnlineService, SDK loaded at run time (never committed), achievements,
+   stats, rich presence, overlay, lobbies / P2P over Steam networking as an INetTransport, Workshop for mods
+   (ModManager install source)
+
 # Engine plan (user 24 Dec 02:17) - this order; each item: targeted tests while working, one full check at the end
 1. Renderer follow-ups
    a. Lit pass depth output (MRT, report F3): occlusion culling for views without a depth pre-pass (last frame's depth)

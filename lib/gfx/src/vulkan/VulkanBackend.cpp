@@ -18,6 +18,7 @@
 //     image and blits that to the swapchain image (scaled to fit, flipped to top-down, sRGB-encoded by the blit).
 // Debugging: MACRO_VK_VALIDATION=1 enables Khronos' validation layer; MACRO_VK_DEVICE=<text> picks a device by name.
 #include "macro/core/Log.hpp"
+#include "macro/core/Utf8Path.hpp"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -47,7 +48,7 @@ void DumpSpirv(const std::uint32_t* words, std::size_t bytes, const char* kind) 
     if (!dir || !*dir) { return; }
     static std::atomic<int> counter{0};
     const std::string path = std::string(dir) + "/" + kind + std::to_string(counter++) + ".spv";
-    if (std::FILE* file = std::fopen(path.c_str(), "wb")) { std::fwrite(words, 1, bytes, file), std::fclose(file); }
+    if (std::FILE* file = macro::OpenFileUtf8(path, "wb")) { std::fwrite(words, 1, bytes, file), std::fclose(file); }
 }
 } // namespace
 
@@ -967,7 +968,7 @@ const ComputePipeline& VulkanBackend::Kernel(const Step& s, const Plan& plan, st
     if (const char* dir = std::getenv("MACRO_GFX_DUMP_SPIRV")) { // (debugging: spirv-val / spirv-dis the kernels)
         static int counter = 0;
         const std::string path = std::string(dir) + "/kernel" + std::to_string(counter++) + ".spv";
-        if (std::FILE* file = std::fopen(path.c_str(), "wb")) { std::fwrite(spirv.words.data(), 4, spirv.words.size(), file), std::fclose(file); }
+        if (std::FILE* file = macro::OpenFileUtf8(path, "wb")) { std::fwrite(spirv.words.data(), 4, spirv.words.size(), file), std::fclose(file); }
     }
     VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     moduleInfo.codeSize = spirv.words.size() * 4;

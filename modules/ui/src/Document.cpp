@@ -7,6 +7,7 @@
 #include <span>
 #include <vector>
 #include "macro/core/SpinLock.hpp"
+#include "macro/core/Strings.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -22,11 +23,6 @@ namespace macro::ui {
 
 namespace {
 
-std::string_view Trim(std::string_view s) {
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) { s.remove_prefix(1); }
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) { s.remove_suffix(1); }
-    return s;
-}
 
 std::vector<std::string_view> SplitSpaces(std::string_view s) {
     std::vector<std::string_view> out;
@@ -46,7 +42,7 @@ std::vector<std::string_view> SplitSpaces(std::string_view s) {
 }
 
 bool ParseNumber(std::string_view s, float& out) {
-    s = Trim(s);
+    s = TrimAscii(s);
     if (s.empty()) { return false; }
     const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), out);
     return ec == std::errc() && end == s.data() + s.size() && std::isfinite(out);
@@ -57,7 +53,7 @@ std::vector<std::string_view> SplitCommas(std::string_view s); // (defined below
 bool ParseAngle(std::string_view s, float& deg);               // (defined below)
 
 bool ParseLength(std::string_view s, Length& out) {
-    s = Trim(s);
+    s = TrimAscii(s);
     if (s == "auto") { out = {}; return true; }
     if (const std::size_t open = s.find('('); open != std::string_view::npos && !s.empty() && s.back() == ')') {
         if (ParseCalc(s, out)) { return true; } // calc() / min() / max() / clamp()
@@ -194,7 +190,7 @@ struct CalcParser {
 bool ParseCalc(std::string_view s, Length& out) {
     const std::size_t open = s.find('(');
     if (open == std::string_view::npos || open == 0 || s.back() != ')') { return false; }
-    const std::string_view name = Trim(s.substr(0, open));
+    const std::string_view name = TrimAscii(s.substr(0, open));
     CalcParser p;
     p.s = s, p.i = open + 1;
     const bool ok = name == "calc" ? p.Sum() && p.Take(')') && p.AtEnd() : (name == "min" || name == "max" || name == "clamp") && p.Call(name) && p.AtEnd();
@@ -397,7 +393,7 @@ constexpr NamedColor kNamedColors[] = {
 };
 
 bool ParseColor(std::string_view s, Color& out) {
-    s = Trim(s);
+    s = TrimAscii(s);
     for (const NamedColor& n : kNamedColors) {
         if (s == n.name) {
             out = {float((n.rgba >> 24) & 255) / 255.0f, float((n.rgba >> 16) & 255) / 255.0f, float((n.rgba >> 8) & 255) / 255.0f, float(n.rgba & 255) / 255.0f};
@@ -431,8 +427,8 @@ bool ParseColor(std::string_view s, Color& out) {
         std::string_view alphaPart;
         const std::size_t slash = inner.find('/');
         if (slash != std::string_view::npos) {
-            alphaPart = Trim(inner.substr(slash + 1));
-            inner = Trim(inner.substr(0, slash));
+            alphaPart = TrimAscii(inner.substr(slash + 1));
+            inner = TrimAscii(inner.substr(0, slash));
         }
         const std::vector<std::string_view> parts = inner.find(',') != std::string_view::npos ? SplitCommas(inner) : SplitSpaces(inner);
         if (parts.size() < 3 || parts.size() > 4) { return false; }
@@ -446,7 +442,7 @@ bool ParseColor(std::string_view s, Color& out) {
             if (alphaPercent) { a /= 100.0f; }
         }
         for (int i = 0; i < 3; ++i) {
-            std::string_view p = Trim(parts[i]);
+            std::string_view p = TrimAscii(parts[i]);
             if (hsl) {
                 if (i == 0) { // hue: a number (deg) or an angle
                     if (!ParseNumber(p, c[0]) && !ParseAngle(p, c[0])) { return false; }
@@ -517,7 +513,7 @@ std::vector<std::string_view> SplitCommas(std::string_view s) { // top level onl
     int depth = 0;
     std::size_t start = 0;
     for (std::size_t i = 0; i <= s.size(); ++i) {
-        if (i == s.size() || (s[i] == ',' && depth == 0)) { out.push_back(Trim(s.substr(start, i - start))), start = i + 1; }
+        if (i == s.size() || (s[i] == ',' && depth == 0)) { out.push_back(TrimAscii(s.substr(start, i - start))), start = i + 1; }
         else { depth += s[i] == '(' ? 1 : s[i] == ')' ? -1 : 0; }
     }
     return out;
@@ -599,7 +595,7 @@ bool ParseGradientStops(std::span<const std::string_view> parts, std::vector<std
 }
 bool ParseBackgroundLayer(std::string_view s, BackgroundLayer& layer) {
     if (std::string_view a = Args(s, "url"); !a.empty()) {
-        a = Trim(a);
+        a = TrimAscii(a);
         if (a.size() >= 2 && (a.front() == '"' || a.front() == '\'') && a.back() == a.front()) { a = a.substr(1, a.size() - 2); }
         layer.kind = BackgroundLayer::Kind::Image, layer.url = std::string(a);
         return true;
@@ -669,7 +665,7 @@ bool ParseFilter(std::string_view value, std::array<float, 20>& m, bool& any, fl
     for (std::string_view fn : SplitSpaces(value)) {
         const std::size_t open = fn.find('(');
         if (open == std::string_view::npos || fn.back() != ')') { return false; }
-        const std::string_view name = fn.substr(0, open), arg = Trim(fn.substr(open + 1, fn.size() - open - 2));
+        const std::string_view name = fn.substr(0, open), arg = TrimAscii(fn.substr(open + 1, fn.size() - open - 2));
         if (name == "blur" && blur && env) { float px = 0; if (!ParsePxEnv(arg, px, *env)) { return false; } *blur = std::max(0.0f, px); continue; }
         if (name == "drop-shadow" && drops && env) { std::vector<Shadow> one; if (!ParseShadows(arg, one, false, *env)) { return false; } drops->insert(drops->end(), one.begin(), one.end()); continue; }
         if (name != "brightness" && name != "contrast" && name != "opacity" && name != "invert" && name != "grayscale" && name != "saturate" &&
@@ -750,7 +746,7 @@ bool ParseTracks(std::string_view value, std::vector<Track>& out, const CssEnv& 
             const std::size_t comma = a.find(',');
             float n = 0;
             std::vector<Track> inner;
-            if (comma == std::string_view::npos || !ParseNumber(Trim(a.substr(0, comma)), n) || n < 1 || n > 64 || !ParseTracks(Trim(a.substr(comma + 1)), inner, env)) { return false; } // (auto-fill / auto-fit: no)
+            if (comma == std::string_view::npos || !ParseNumber(TrimAscii(a.substr(0, comma)), n) || n < 1 || n > 64 || !ParseTracks(TrimAscii(a.substr(comma + 1)), inner, env)) { return false; } // (auto-fill / auto-fit: no)
             for (int i = 0; i < int(n); ++i) { out.insert(out.end(), inner.begin(), inner.end()); }
             continue;
         }
@@ -779,13 +775,13 @@ bool ParseTracks(std::string_view value, std::vector<Track>& out, const CssEnv& 
 /// grid-column / grid-row: "2", "span 2", "1 / 3", "1 / span 2", "1 / -1", "auto".
 bool ParseGridLine(std::string_view value, int& start, int& span) {
     const std::size_t slash = value.find('/');
-    const std::string_view a = Trim(value.substr(0, slash)), b = slash == std::string_view::npos ? std::string_view() : Trim(value.substr(slash + 1));
+    const std::string_view a = TrimAscii(value.substr(0, slash)), b = slash == std::string_view::npos ? std::string_view() : TrimAscii(value.substr(slash + 1));
     float n = 0;
     start = 0, span = 1;
-    if (a.starts_with("span ")) { if (!ParseNumber(Trim(a.substr(5)), n) || n < 1) { return false; } span = int(n); return b.empty(); }
+    if (a.starts_with("span ")) { if (!ParseNumber(TrimAscii(a.substr(5)), n) || n < 1) { return false; } span = int(n); return b.empty(); }
     if (a != "auto") { if (!ParseNumber(a, n) || n == 0) { return false; } start = int(n); }
     if (b.empty()) { return true; }
-    if (b.starts_with("span ")) { if (!ParseNumber(Trim(b.substr(5)), n) || n < 1) { return false; } span = int(n); return true; }
+    if (b.starts_with("span ")) { if (!ParseNumber(TrimAscii(b.substr(5)), n) || n < 1) { return false; } span = int(n); return true; }
     if (!ParseNumber(b, n) || n == 0) { return false; }
     const int end = int(n);
     if (start > 0 && end > start) { span = end - start; }
@@ -794,7 +790,7 @@ bool ParseGridLine(std::string_view value, int& start, int& span) {
 }
 
 std::string FirstFamily(std::string_view list) {
-    std::string_view f = Trim(list.substr(0, list.find(',')));
+    std::string_view f = TrimAscii(list.substr(0, list.find(',')));
     if (f.size() >= 2 && (f.front() == '"' || f.front() == '\'') && f.back() == f.front()) { f = f.substr(1, f.size() - 2); }
     return std::string(f);
 }
@@ -832,14 +828,14 @@ std::string SubstituteVars(std::string_view value, const Style& st, int depth = 
         if (end == std::string_view::npos) { return {}; }
         const std::string_view inner = value.substr(at + 4, end - at - 4);
         const std::size_t comma = inner.find(','); // (a fallback with commas: everything after the first one)
-        const std::string_view name = Trim(comma == std::string_view::npos ? inner : inner.substr(0, comma));
+        const std::string_view name = TrimAscii(comma == std::string_view::npos ? inner : inner.substr(0, comma));
         std::string resolved;
         if (st.custom && name.starts_with("--")) {
             if (const auto it = st.custom->find(name); it != st.custom->end()) { resolved = it->second; }
         }
         if (resolved.empty()) {
             if (comma == std::string_view::npos) { return {}; } // unresolved, no fallback
-            resolved = SubstituteVars(Trim(inner.substr(comma + 1)), st, depth + 1);
+            resolved = SubstituteVars(TrimAscii(inner.substr(comma + 1)), st, depth + 1);
         }
         out += resolved;
         i = end + 1;
@@ -1105,7 +1101,7 @@ bool ApplyAlias(Style& st, std::string_view property, std::string_view value, Cs
         std::vector<std::string> lines;
         std::size_t at = 0;
         const std::string v(value);
-        while (true) { const std::size_t slash = v.find('/', at); lines.emplace_back(Trim(std::string_view(v).substr(at, slash == std::string::npos ? std::string::npos : slash - at))); if (slash == std::string::npos) { break; } at = slash + 1; }
+        while (true) { const std::size_t slash = v.find('/', at); lines.emplace_back(TrimAscii(std::string_view(v).substr(at, slash == std::string::npos ? std::string::npos : slash - at))); if (slash == std::string::npos) { break; } at = slash + 1; }
         if (lines.size() == 1 && !lines[0].empty() && !std::isdigit(static_cast<unsigned char>(lines[0][0])) && lines[0] != "auto" && !lines[0].starts_with("span")) { st.gridArea = lines[0]; return true; }
         Apply(st, "grid-row", lines[0] + (lines.size() > 2 ? " / " + lines[2] : ""), env);
         if (lines.size() > 1) { Apply(st, "grid-column", lines[1] + (lines.size() > 3 ? " / " + lines[3] : ""), env); }
@@ -1135,7 +1131,7 @@ bool ApplyAlias(Style& st, std::string_view property, std::string_view value, Cs
 }
 
 void Apply(Style& st, std::string_view property, std::string_view value, CssEnv& env) {
-    property = Trim(property), value = Trim(value);
+    property = TrimAscii(property), value = TrimAscii(value);
     if (NoVisualEffect(property)) { return; }
     if (value != "inherit" && value != "initial" && value != "unset" && value != "revert" && value != "revert-layer" && value.find("var(") == std::string_view::npos &&
         ApplyAlias(st, property, value, env)) { return; }
@@ -1156,7 +1152,7 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
         if (property == "font-size" || property == "font") { env.fontSize = st.fontSize; }
         return;
     }
-    if (value.ends_with("!important")) { value = Trim(value.substr(0, value.size() - 10)); } // accepted, not ranked
+    if (value.ends_with("!important")) { value = TrimAscii(value.substr(0, value.size() - 10)); } // accepted, not ranked
     if (property.starts_with("--")) { // a custom property: stored raw for var() (and inherited by the children)
         auto own = std::make_shared<std::map<std::string, std::string, std::less<>>>();
         if (st.custom) { *own = *st.custom; }
@@ -1333,7 +1329,7 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
     else if (property == "text-align-last") { st.textAlignLast = value == "start" || value == "left" ? 1 : value == "center" ? 2 : value == "end" || value == "right" ? 3 : value == "justify" ? 4 : 0; }
     else if (property == "tab-size" || property == "-moz-tab-size") { if (ParseNumber(value, f)) { st.tabSize = std::uint8_t(std::clamp(f, 0.0f, 32.0f)); } }
     else if (property == "background-clip" || property == "-webkit-background-clip" || property == "background-origin") {
-        const auto first = SplitCommas(value).empty() ? value : Trim(SplitCommas(value)[0]);
+        const auto first = SplitCommas(value).empty() ? value : TrimAscii(SplitCommas(value)[0]);
         const std::uint8_t v = first == "padding-box" ? 1 : first == "content-box" ? 2 : first == "text" ? 3 : 0;
         if (property == "background-origin") { st.backgroundOrigin = std::min<std::uint8_t>(v, 2); } else { st.backgroundClip = v; }
     }
@@ -1365,7 +1361,7 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
             if (parts.size() == 4) {
                 bool ok = true;
                 for (int k = 0; k < 4; ++k) {
-                    const std::string_view w = Trim(parts[std::size_t(k)]);
+                    const std::string_view w = TrimAscii(parts[std::size_t(k)]);
                     if (w == "auto") { st.clipRect[k] = Length{}; } else { ok = ok && ParseLength(w, st.clipRect[k]); }
                 }
                 st.hasClipRect = ok;
@@ -1387,9 +1383,9 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
     else if (property == "container-name") { st.containerName = value == "none" ? std::string() : std::string(value); }
     else if (property == "container") { // name / type
         const std::size_t slash = value.find('/');
-        st.containerName = std::string(Trim(value.substr(0, slash)));
+        st.containerName = std::string(TrimAscii(value.substr(0, slash)));
         if (st.containerName == "none") { st.containerName.clear(); }
-        const std::string_view type = slash == std::string_view::npos ? std::string_view{} : Trim(value.substr(slash + 1));
+        const std::string_view type = slash == std::string_view::npos ? std::string_view{} : TrimAscii(value.substr(slash + 1));
         st.containerType = type == "inline-size" ? 1 : type == "size" ? 2 : 0;
     }
     else if (property == "background-blend-mode" || property == "box-decoration-break" || property == "-webkit-box-decoration-break" || property == "field-sizing" ||
@@ -1599,7 +1595,7 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
     else if (property == "border-left-color") { ParseColor(value, st.borderColor[3]); }
     else if (property == "border-radius") { // 1-4 radii (tl tr br bl); "a / b" elliptical: the first set
         Edges e;
-        if (ParseEdges(Trim(value.substr(0, value.find('/'))), e, env)) { st.radius = {e.top, e.right, e.bottom, e.left}; }
+        if (ParseEdges(TrimAscii(value.substr(0, value.find('/'))), e, env)) { st.radius = {e.top, e.right, e.bottom, e.left}; }
     }
     else if (property == "border-top-left-radius") { ParsePxEnv(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[0], env); }
     else if (property == "border-top-right-radius") { ParsePxEnv(SplitSpaces(value).empty() ? value : SplitSpaces(value)[0], st.radius[1], env); }
@@ -1672,16 +1668,16 @@ void Apply(Style& st, std::string_view property, std::string_view value, CssEnv&
             return rest.starts_with("at ") ? std::string_view{} : rest.substr(0, a);
         };
         if (value == "none") {}
-        else if (const std::string_view a = Args(value, "inset"); !a.empty() && ParseEdges(Trim(a.substr(0, a.find(" round"))), st.clipInset, env)) { st.hasClip = true; }
+        else if (const std::string_view a = Args(value, "inset"); !a.empty() && ParseEdges(TrimAscii(a.substr(0, a.find(" round"))), st.clipInset, env)) { st.hasClip = true; }
         else if (std::string_view c = Args(value, "circle"); !c.empty() || value == "circle()") {
             st.clipCx = st.clipCy = Length::Percent(50), st.clipRx = {};
-            c = Trim(at(c));
+            c = TrimAscii(at(c));
             if (!c.empty() && c != "closest-side") { if (c == "farthest-side") { st.clipRx = Length::Percent(-1); } else { (void)ParseLength(c, st.clipRx); } }
             st.clipRy = st.clipRx, st.clipShape = 1;
         }
         else if (std::string_view e = Args(value, "ellipse"); !e.empty() || value == "ellipse()") {
             st.clipCx = st.clipCy = Length::Percent(50), st.clipRx = st.clipRy = {};
-            const auto r = SplitSpaces(Trim(at(e)));
+            const auto r = SplitSpaces(TrimAscii(at(e)));
             if (r.size() >= 1) { (void)ParseLength(r[0], st.clipRx); }
             if (r.size() >= 2) { (void)ParseLength(r[1], st.clipRy); }
             st.clipShape = 2;
@@ -1860,7 +1856,7 @@ int Specificity(std::string_view sel) {
             if ((name == "not" || name == "is" || name == "has" || name == "matches") && nameEnd < sel.size() && sel[nameEnd] == '(') { // the most specific argument counts (CSS)
                 const std::size_t close = MatchParenSel(sel, nameEnd);
                 int best = 0;
-                for (std::string_view arg : SplitCommas(close == std::string_view::npos ? std::string_view{} : sel.substr(nameEnd + 1, close - nameEnd - 1))) { best = std::max(best, Specificity(Trim(arg))); }
+                for (std::string_view arg : SplitCommas(close == std::string_view::npos ? std::string_view{} : sel.substr(nameEnd + 1, close - nameEnd - 1))) { best = std::max(best, Specificity(TrimAscii(arg))); }
                 ids += best / 10000, classes += best / 100 % 100, tags += best % 100;
                 i = close == std::string_view::npos ? sel.size() : close + 1;
             } else if (name == "where" && nameEnd < sel.size() && sel[nameEnd] == '(') { // :where(): no specificity
@@ -2018,8 +2014,8 @@ namespace {
 bool ParseRatio(std::string_view t, float& out) {
     const std::size_t slash = t.find('/');
     float a = 0, b = 1;
-    if (!ParseNumber(Trim(t.substr(0, slash)), a)) { return false; }
-    if (slash != std::string_view::npos && (!ParseNumber(Trim(t.substr(slash + 1)), b) || b == 0)) { return false; }
+    if (!ParseNumber(TrimAscii(t.substr(0, slash)), a)) { return false; }
+    if (slash != std::string_view::npos && (!ParseNumber(TrimAscii(t.substr(slash + 1)), b) || b == 0)) { return false; }
     out = a / b;
     return true;
 }
@@ -2055,7 +2051,7 @@ bool Document::MediaMatches(std::string_view query) const {
     const Vec2 vp = m_queryBox.x >= 0 ? m_queryBox : m_viewport.x > 0 ? m_viewport : Vec2{1920, 1080}; // (a container's box for @container)
     // one media feature "(name: value)" / "(name)" / range "(width >= 600px)" / "(400px < width < 800px)"
     auto feature = [&](std::string_view f) -> bool {
-        f = Trim(f);
+        f = TrimAscii(f);
         auto value = [&](std::string_view name, float& out) -> bool { // the viewport's value for a range feature
             if (name == "width" || name == "device-width" || name == "inline-size") { out = vp.x; return true; }
             if (name == "block-size") { out = vp.y; return true; }
@@ -2067,7 +2063,7 @@ bool Document::MediaMatches(std::string_view query) const {
             return false;
         };
         auto number = [&](std::string_view name, std::string_view t, float& out) -> bool {
-            t = Trim(t);
+            t = TrimAscii(t);
             if (name.find("aspect-ratio") != std::string_view::npos) { return ParseRatio(t, out); }
             if (name == "resolution") { if (t.ends_with("dppx") || t.ends_with("x")) { return ParseNumber(t.substr(0, t.find_first_of("dx")), out); } if (t.ends_with("dpi")) { const bool ok = ParseNumber(t.substr(0, t.size() - 3), out); out /= 96; return ok; } return false; }
             if (name == "color" || name == "monochrome" || name == "grid") { return ParseNumber(t, out); }
@@ -2079,7 +2075,7 @@ bool Document::MediaMatches(std::string_view query) const {
             std::size_t at = 0;
             while (at < f.size()) {
                 const std::size_t o = f.find_first_of("<>=", at);
-                parts.push_back(Trim(f.substr(at, o == std::string_view::npos ? std::string_view::npos : o - at)));
+                parts.push_back(TrimAscii(f.substr(at, o == std::string_view::npos ? std::string_view::npos : o - at)));
                 if (o == std::string_view::npos) { break; }
                 std::size_t e = o + 1;
                 if (e < f.size() && f[e] == '=') { ++e; }
@@ -2102,8 +2098,8 @@ bool Document::MediaMatches(std::string_view query) const {
             return true;
         }
         const std::size_t colon = f.find(':');
-        const std::string_view name = Trim(f.substr(0, colon));
-        const std::string_view val = colon == std::string_view::npos ? std::string_view{} : Trim(f.substr(colon + 1));
+        const std::string_view name = TrimAscii(f.substr(0, colon));
+        const std::string_view val = colon == std::string_view::npos ? std::string_view{} : TrimAscii(f.substr(colon + 1));
         if (name == "orientation") { return val == (vp.y >= vp.x ? "portrait" : "landscape"); }
         if (name == "prefers-color-scheme") { return val.empty() || val == (m_darkScheme ? "dark" : "light"); }
         if (name == "prefers-reduced-motion") { return val.empty() ? m_reducedMotion : val == (m_reducedMotion ? "reduce" : "no-preference"); }
@@ -2127,7 +2123,7 @@ bool Document::MediaMatches(std::string_view query) const {
     };
     // a condition: features joined by "and" / "or", "not (...)", nested parentheses
     std::function<bool(std::string_view)> condition = [&](std::string_view c) -> bool {
-        c = Trim(c);
+        c = TrimAscii(c);
         if (c.starts_with("not ") || c.starts_with("not(")) { return !condition(c.substr(3)); }
         // split at top-level " and " / " or "
         int depth = 0;
@@ -2138,24 +2134,24 @@ bool Document::MediaMatches(std::string_view query) const {
         }
         if (c.size() >= 2 && c.front() == '(' && c.back() == ')') {
             const std::string_view inner = c.substr(1, c.size() - 2);
-            const std::string_view t = Trim(inner);
+            const std::string_view t = TrimAscii(inner);
             if (t.starts_with("(") || t.starts_with("not ") || t.find(" and ") != std::string_view::npos || t.find(" or ") != std::string_view::npos) { return condition(inner); }
             return feature(inner);
         }
         return false;
     };
     for (std::string_view one : SplitCommas(query)) { // a list: any query matches
-        one = Trim(one);
+        one = TrimAscii(one);
         bool negate = false;
-        if (one.starts_with("only ")) { one = Trim(one.substr(5)); }
-        if (one.starts_with("not ")) { negate = true, one = Trim(one.substr(4)); }
+        if (one.starts_with("only ")) { one = TrimAscii(one.substr(5)); }
+        if (one.starts_with("not ")) { negate = true, one = TrimAscii(one.substr(4)); }
         bool ok = true;
         if (!one.empty() && one.front() != '(') { // a media type, then "and" conditions
             const std::size_t sp = one.find(' ');
             const std::string_view type = one.substr(0, sp);
             ok = type == "all" || type == "screen";
-            one = sp == std::string_view::npos ? std::string_view{} : Trim(one.substr(sp));
-            if (one.starts_with("and ")) { one = Trim(one.substr(4)); }
+            one = sp == std::string_view::npos ? std::string_view{} : TrimAscii(one.substr(sp));
+            if (one.starts_with("and ")) { one = TrimAscii(one.substr(4)); }
         }
         if (ok && !one.empty()) { ok = condition(one); }
         if (ok != negate) { return true; }
@@ -2165,7 +2161,7 @@ bool Document::MediaMatches(std::string_view query) const {
 
 /// @supports: (property: value) is supported when the property is known; not / and / or; selector(...) is.
 bool SupportsCondition(std::string_view c) {
-    c = Trim(c);
+    c = TrimAscii(c);
     if (c.starts_with("not ") || c.starts_with("not(")) { return !SupportsCondition(c.substr(3)); }
     int depth = 0;
     for (std::size_t k = 0; k < c.size(); ++k) {
@@ -2175,10 +2171,10 @@ bool SupportsCondition(std::string_view c) {
     }
     if (c.starts_with("selector(")) { return true; }
     if (c.size() >= 2 && c.front() == '(' && c.back() == ')') {
-        const std::string_view inner = Trim(c.substr(1, c.size() - 2));
+        const std::string_view inner = TrimAscii(c.substr(1, c.size() - 2));
         const std::size_t colon = inner.find(':');
         if (colon == std::string_view::npos || inner.front() == '(' || inner.starts_with("not")) { return SupportsCondition(inner); }
-        const std::string_view prop = Trim(inner.substr(0, colon));
+        const std::string_view prop = TrimAscii(inner.substr(0, colon));
         return prop.starts_with("--") || FindProperty(prop) != nullptr;
     }
     return false;
@@ -2186,7 +2182,7 @@ bool SupportsCondition(std::string_view c) {
 
 std::string Document::FontFaceUrl(std::string_view families, int weight, bool italic) const {
     auto lowerTrim = [](std::string_view t) {
-        t = Trim(t);
+        t = TrimAscii(t);
         if (t.size() >= 2 && (t.front() == '"' || t.front() == '\'') && t.back() == t.front()) { t = t.substr(1, t.size() - 2); }
         std::string o(t);
         for (char& ch : o) { ch = char(std::tolower(static_cast<unsigned char>(ch))); }
@@ -2203,11 +2199,11 @@ std::string Document::FontFaceUrl(std::string_view families, int weight, bool it
         }
         if (!best) { continue; }
         for (std::string_view src : SplitCommas(best->src)) { // the first url(...) (format() hints ignored)
-            src = Trim(src);
+            src = TrimAscii(src);
             const std::size_t at = src.find("url(");
             if (at == std::string_view::npos) { continue; }
             const std::size_t close = src.find(')', at);
-            std::string_view u = Trim(src.substr(at + 4, close == std::string_view::npos ? std::string_view::npos : close - at - 4));
+            std::string_view u = TrimAscii(src.substr(at + 4, close == std::string_view::npos ? std::string_view::npos : close - at - 4));
             if (u.size() >= 2 && (u.front() == '"' || u.front() == '\'') && u.back() == u.front()) { u = u.substr(1, u.size() - 2); }
             std::string full(u);
             if (full.find("://") == std::string::npos && !m_baseUrl.empty()) { const std::size_t slash = m_baseUrl.find_last_of('/'); full = m_baseUrl.substr(0, slash + 1) + full; }
@@ -2265,10 +2261,10 @@ void Document::AddStyleSheet(std::string_view cssText) {
             }
             if (!r.hasBlock && r.at && lower(r.name) == "import") { // @import url("x.css") | "x.css" [media]
                 std::string pre = css::Serialize(r.prelude);
-                std::string_view v = Trim(pre);
+                std::string_view v = TrimAscii(pre);
                 if (v.starts_with("url(")) { const std::size_t close = v.find(')'); v = v.substr(4, close == std::string_view::npos ? std::string_view::npos : close - 4); }
                 else { const std::size_t sp = v.find(' ', v.find_first_of("\"'") == 0 ? v.find(v[0], 1) : 0); v = v.substr(0, sp); }
-                v = Trim(v);
+                v = TrimAscii(v);
                 if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front()) { v = v.substr(1, v.size() - 2); }
                 if (!ImportStyleSheet(v)) { NoteUnsupported("@import"); }
                 continue;
@@ -2300,10 +2296,10 @@ void Document::AddStyleSheet(std::string_view cssText) {
                     add(css::ParseRuleList(r.block), inner, layer);
                 } else if (name == "container") { // "@container [name] (condition)": checked against the nearest container at restyle
                     const std::string head = lower(css::Serialize(r.prelude));
-                    std::string_view h = Trim(head), cname;
+                    std::string_view h = TrimAscii(head), cname;
                     if (!h.empty() && h.front() != '(' && !h.starts_with("not ") && !h.starts_with("style(")) {
                         const std::size_t sp = h.find_first_of(" (");
-                        cname = h.substr(0, sp), h = sp == std::string_view::npos ? std::string_view{} : Trim(h.substr(sp));
+                        cname = h.substr(0, sp), h = sp == std::string_view::npos ? std::string_view{} : TrimAscii(h.substr(sp));
                     }
                     Rule inner = media;
                     inner.containers.push_back({std::string(cname), std::string(h)});
@@ -2323,7 +2319,7 @@ void Document::AddStyleSheet(std::string_view cssText) {
                     }
                     if (!face.family.empty()) { m_fontFaces.push_back(std::move(face)); }
                 } else if (name == "property") {
-                    const std::string prop(Trim(css::Serialize(r.prelude)));
+                    const std::string prop(TrimAscii(css::Serialize(r.prelude)));
                     for (const Decl& dc : toDecls(r.block)) { if (dc.name == "initial-value") { m_propertyInitial.push_back({prop, dc.value}); } }
                 } else {
                     NoteUnsupported("@" + name);
@@ -2489,7 +2485,7 @@ namespace {
 bool MatchAttribute(const Node& n, std::string_view expr) {
     std::size_t eq = expr.find('=');
     if (eq == std::string_view::npos) {
-        const std::string_view attr = Trim(expr);
+        const std::string_view attr = TrimAscii(expr);
         if (attr == "id") { return !n.id.empty(); }
         if (attr == "class") { return !n.classes.empty(); }
         for (const auto& [name, have] : n.attributes) { if (name == attr) { return true; } }
@@ -2498,12 +2494,12 @@ bool MatchAttribute(const Node& n, std::string_view expr) {
     char op = '=';
     std::size_t nameEnd = eq;
     if (eq > 0 && std::string_view("~|^$*").find(expr[eq - 1]) != std::string_view::npos) { op = expr[eq - 1], nameEnd = eq - 1; }
-    const std::string_view attr = Trim(expr.substr(0, nameEnd));
-    std::string_view v = Trim(expr.substr(eq + 1));
+    const std::string_view attr = TrimAscii(expr.substr(0, nameEnd));
+    std::string_view v = TrimAscii(expr.substr(eq + 1));
     bool ci = false;
     if (v.size() >= 2 && std::string_view("iIsS").find(v.back()) != std::string_view::npos && (v[v.size() - 2] == ' ' || v[v.size() - 2] == '"' || v[v.size() - 2] == '\'')) {
         ci = v.back() == 'i' || v.back() == 'I'; // (the flag after the value; normalisation may have dropped the space)
-        v = Trim(v.substr(0, v.size() - 1));
+        v = TrimAscii(v.substr(0, v.size() - 1));
     }
     if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front()) { v = v.substr(1, v.size() - 2); }
     auto lower = [&](std::string_view t) { std::string o(t); if (ci) { for (char& ch : o) { ch = char(std::tolower(static_cast<unsigned char>(ch))); } } return o; };
@@ -2543,8 +2539,8 @@ bool MatchChild(const std::vector<Node>& nodes, NodeId self, std::string_view fn
     if (fn == "only-child" || fn == "only-of-type") { return siblings.size() == 1; }
     // nth-*: odd / even / b / an / an+b / an-b / -an+b
     float a = 0, b = 0;
-    arg = Trim(arg);
-    if (const std::size_t of = arg.find(" of "); of != std::string_view::npos) { arg = Trim(arg.substr(0, of)); } // ("of S": not filtered)
+    arg = TrimAscii(arg);
+    if (const std::size_t of = arg.find(" of "); of != std::string_view::npos) { arg = TrimAscii(arg.substr(0, of)); } // ("of S": not filtered)
     if (arg == "odd") { a = 2, b = 1; }
     else if (arg == "even") { a = 2, b = 0; }
     else if (!arg.empty()) {
@@ -2596,18 +2592,18 @@ bool MatchPseudo(const std::vector<Node>& nodes, NodeId self, std::string_view f
         return false;
     }
     if (fn == "not") {
-        for (std::string_view one : SplitCommas(arg)) { if (MatchSelector(nodes, self, Trim(one))) { return false; } }
+        for (std::string_view one : SplitCommas(arg)) { if (MatchSelector(nodes, self, TrimAscii(one))) { return false; } }
         return true;
     }
     if (fn == "is" || fn == "where" || fn == "matches" || fn == "-webkit-any") {
-        for (std::string_view one : SplitCommas(arg)) { if (MatchSelector(nodes, self, Trim(one))) { return true; } }
+        for (std::string_view one : SplitCommas(arg)) { if (MatchSelector(nodes, self, TrimAscii(one))) { return true; } }
         return false;
     }
     if (fn == "has") { // relative selectors: "> x" a child, "+ x" / "~ x" a later sibling, else a descendant
         for (std::string_view one : SplitCommas(arg)) {
-            one = Trim(one);
+            one = TrimAscii(one);
             const char lead = one.empty() ? 0 : one.front();
-            const std::string_view rest = Trim(lead == '>' || lead == '+' || lead == '~' ? one.substr(1) : one);
+            const std::string_view rest = TrimAscii(lead == '>' || lead == '+' || lead == '~' ? one.substr(1) : one);
             if (lead == '+' || lead == '~') {
                 if (n.parent == kNoNode) { continue; }
                 const auto& sibs = nodes[n.parent].children;
@@ -2656,7 +2652,7 @@ bool MatchPseudo(const std::vector<Node>& nodes, NodeId self, std::string_view f
     if (fn == "valid") { return n.edit != nullptr; }
     if (fn == "defined" || fn == "scope") { return true; }
     if (fn == "lang") {
-        const std::string_view want = Trim(arg);
+        const std::string_view want = TrimAscii(arg);
         for (NodeId k = self; k != kNoNode; k = nodes[k].parent) {
             for (const auto& [name, v] : nodes[k].attributes) {
                 if (name == "lang") { return v == want || (v.size() > want.size() && std::string_view(v).starts_with(want) && v[want.size()] == '-'); }
@@ -2710,7 +2706,7 @@ bool MatchCompound(const std::vector<Node>& nodes, NodeId self, std::string_view
             if (!MatchAttribute(n, name)) { return false; }
         } else if (kind == ':') { // a pseudo-class (or pseudo-element: never matches here, ComputeStyles handles those)
             const std::size_t paren = name.find('(');
-            const std::string_view fn = Trim(paren == std::string_view::npos ? name : name.substr(0, paren));
+            const std::string_view fn = TrimAscii(paren == std::string_view::npos ? name : name.substr(0, paren));
             const std::string_view arg = paren == std::string_view::npos ? std::string_view{}
                                         : name.substr(paren + 1, name.size() - paren - (name.back() == ')' ? 2u : 1u));
             if (name.starts_with(":")) { return false; } // (a pseudo-element: ComputeStyles handles ::before / ::after)
@@ -3161,18 +3157,18 @@ void Document::ResolveGeneratedContent() {
                 else if (word == "no-open-quote") { ++quoteDepth; }
                 else if (word == "no-close-quote") { quoteDepth = std::max(0, quoteDepth - 1); }
                 else if (word == "attr" && !a.empty() && n.parent != kNoNode) {
-                    const std::string_view name = Trim(a[0]);
+                    const std::string_view name = TrimAscii(a[0]);
                     const Node& origin = m_nodes[n.parent];
                     if (name == "id") { text += origin.id; }
                     else { for (const auto& [k, v] : origin.attributes) { if (k == name) { text += v; break; } } }
                 } else if (word == "counter" && !a.empty()) {
-                    const auto it = counters.find(Trim(a[0]));
-                    text += format(it == counters.end() || it->second.empty() ? 0 : it->second.back(), a.size() > 1 ? Trim(a[1]) : "decimal");
+                    const auto it = counters.find(TrimAscii(a[0]));
+                    text += format(it == counters.end() || it->second.empty() ? 0 : it->second.back(), a.size() > 1 ? TrimAscii(a[1]) : "decimal");
                 } else if (word == "counters" && !a.empty()) {
-                    const auto it = counters.find(Trim(a[0]));
-                    std::string sep = a.size() > 1 ? std::string(Trim(a[1])) : ".";
+                    const auto it = counters.find(TrimAscii(a[0]));
+                    std::string sep = a.size() > 1 ? std::string(TrimAscii(a[1])) : ".";
                     if (sep.size() >= 2 && (sep.front() == '"' || sep.front() == '\'')) { sep = sep.substr(1, sep.size() - 2); }
-                    const std::string_view style = a.size() > 2 ? Trim(a[2]) : "decimal";
+                    const std::string_view style = a.size() > 2 ? TrimAscii(a[2]) : "decimal";
                     if (it == counters.end() || it->second.empty()) { text += format(0, style); }
                     else { for (std::size_t k = 0; k < it->second.size(); ++k) { text += (k ? sep : "") + format(it->second[k], style); } }
                 }

@@ -11,26 +11,6 @@ namespace macro::anim {
 
 namespace {
 
-Quat RotationOf(const Mat4& m) {
-    Vec3 c0{m.m[0][0], m.m[0][1], m.m[0][2]}, c1{m.m[1][0], m.m[1][1], m.m[1][2]}, c2{m.m[2][0], m.m[2][1], m.m[2][2]};
-    c0 = c0.Normalized(), c1 = c1.Normalized(), c2 = c2.Normalized();
-    const float tr = c0.x + c1.y + c2.z;
-    Quat q;
-    if (tr > 0) {
-        const float s = std::sqrt(tr + 1.0f) * 2;
-        q = {(c1.z - c2.y) / s, (c2.x - c0.z) / s, (c0.y - c1.x) / s, 0.25f * s};
-    } else if (c0.x > c1.y && c0.x > c2.z) {
-        const float s = std::sqrt(1.0f + c0.x - c1.y - c2.z) * 2;
-        q = {0.25f * s, (c1.x + c0.y) / s, (c2.x + c0.z) / s, (c1.z - c2.y) / s};
-    } else if (c1.y > c2.z) {
-        const float s = std::sqrt(1.0f + c1.y - c0.x - c2.z) * 2;
-        q = {(c1.x + c0.y) / s, 0.25f * s, (c2.y + c1.z) / s, (c2.x - c0.z) / s};
-    } else {
-        const float s = std::sqrt(1.0f + c2.z - c0.x - c1.y) * 2;
-        q = {(c2.x + c0.z) / s, (c2.y + c1.z) / s, 0.25f * s, (c0.y - c1.x) / s};
-    }
-    return q.Normalized();
-}
 Vec3 PositionOf(const Mat4& m) { return {m.m[3][0], m.m[3][1], m.m[3][2]}; }
 
 /// A bone name without rig prefixes and separators, lower case: "mixamorig:LeftHandIndex1" -> "lefthandindex1".

@@ -1,8 +1,10 @@
 #include "macro/gfx/lib/Autotune.hpp"
+#include "macro/core/Utf8Path.hpp"
+#include <cstdio>
+#include <cstdlib>
 #include <algorithm>
 #include <chrono>
 #if !defined(__wasm__)
-#include <fstream>
 #endif
 #include <sstream>
 
@@ -16,16 +18,20 @@ bool ReadCache(const std::string& file, const std::string& key, std::size_t& cho
     (void)file, (void)key, (void)choice;
     return false; // (no files in the browser build: always timed)
 #else
-    std::ifstream in(file);
-    std::string line;
-    while (std::getline(in, line)) { // "<key>|<backend name>\t<index>"
+    std::FILE* in = macro::OpenFileUtf8(file, "rb"); // (UTF-8 paths, also on Windows)
+    if (!in) { return false; }
+    char buf[1024];
+    bool found = false;
+    while (!found && std::fgets(buf, sizeof buf, in)) { // "<key>|<backend name>\t<index>"
+        std::string line(buf);
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) { line.pop_back(); }
         const std::size_t tab = line.rfind('\t');
         if (tab != std::string::npos && line.compare(0, tab, key) == 0 && tab == key.size()) {
-            choice = std::size_t(std::stoul(line.substr(tab + 1)));
-            return true;
+            choice = std::size_t(std::strtoul(line.c_str() + tab + 1, nullptr, 10)), found = true;
         }
     }
-    return false;
+    std::fclose(in);
+    return found;
 #endif
 }
 
@@ -56,7 +62,9 @@ std::size_t Autotune(Renderer& renderer, const std::string& key, std::span<const
     choice = std::size_t(std::min_element(best.begin(), best.end()) - best.begin());
     if (times) { *times = best; }
 #if !defined(__wasm__)
-    if (!cacheFile.empty()) { std::ofstream(cacheFile, std::ios::app) << full << '\t' << choice << '\n'; }
+    if (!cacheFile.empty()) {
+        if (std::FILE* out = macro::OpenFileUtf8(cacheFile, "ab")) { std::fprintf(out, "%s\t%zu\n", full.c_str(), choice), std::fclose(out); }
+    }
 #endif
     return choice;
 }

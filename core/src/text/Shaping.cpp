@@ -4,6 +4,7 @@
 // classes and lookup flags, the old 'kern' table, Arabic-style joining forms, cursive attachment. Not yet: Indic
 // reordering, reverse chaining, variable fonts.
 #include <algorithm>
+#include "macro/core/Utf8.hpp"
 #include "OpenTypeInternal.hpp"
 #include "macro/core/text/Bidi.hpp"
 
@@ -561,13 +562,7 @@ struct Shaper {
 
 std::uint32_t GuessScript(std::string_view text) {
     for (std::size_t i = 0; i < text.size();) {
-        const unsigned char c = static_cast<unsigned char>(text[i]);
-        std::uint32_t cp = c;
-        int n = 1;
-        if (c >= 0xf0 && i + 3 < text.size()) { cp = (c & 7u) << 18 | (text[i + 1] & 63u) << 12 | (text[i + 2] & 63u) << 6 | (text[i + 3] & 63u); n = 4; }
-        else if (c >= 0xe0 && i + 2 < text.size()) { cp = (c & 15u) << 12 | (text[i + 1] & 63u) << 6 | (text[i + 2] & 63u); n = 3; }
-        else if (c >= 0xc0 && i + 1 < text.size()) { cp = (c & 31u) << 6 | (text[i + 1] & 63u); n = 2; }
-        i += std::size_t(n);
+        const std::uint32_t cp = std::uint32_t(DecodeUtf8(text, i));
         if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') || (cp >= 0xc0 && cp < 0x250)) { return Tag("latn"); }
         if (cp >= 0x370 && cp < 0x400) { return Tag("grek"); }
         if (cp >= 0x400 && cp < 0x530) { return Tag("cyrl"); }
@@ -631,16 +626,8 @@ void Shape(const FontFace& face, std::string_view utf8, std::vector<ShapedGlyph>
     struct Char { std::uint32_t cp, cluster; };
     std::vector<Char> chars;
     for (std::size_t i = 0; i < utf8.size();) {
-        const unsigned char c = static_cast<unsigned char>(utf8[i]);
-        std::uint32_t cp = 0xfffd;
-        std::size_t n = 1;
-        auto cont = [&](std::size_t k) { return i + k < utf8.size() && (static_cast<unsigned char>(utf8[i + k]) & 0xc0) == 0x80; };
-        if (c < 0x80) { cp = c; }
-        else if ((c & 0xe0) == 0xc0 && cont(1)) { cp = (c & 31u) << 6 | (utf8[i + 1] & 63u); n = 2; }
-        else if ((c & 0xf0) == 0xe0 && cont(1) && cont(2)) { cp = (c & 15u) << 12 | (utf8[i + 1] & 63u) << 6 | (utf8[i + 2] & 63u); n = 3; }
-        else if ((c & 0xf8) == 0xf0 && cont(1) && cont(2) && cont(3)) { cp = (c & 7u) << 18 | (utf8[i + 1] & 63u) << 12 | (utf8[i + 2] & 63u) << 6 | (utf8[i + 3] & 63u); n = 4; }
-        chars.push_back({cp, std::uint32_t(i)});
-        i += n;
+        const std::uint32_t at = std::uint32_t(i);
+        chars.push_back({std::uint32_t(DecodeUtf8(utf8, i)), at});
     }
     // normalisation as HarfBuzz does it: decompose what the font lacks, compose what it has (é rather than e + ´)
     for (std::size_t i = 0; i < chars.size(); ++i) {

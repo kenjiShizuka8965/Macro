@@ -1,5 +1,6 @@
 // UAX #9 (the Unicode Bidirectional Algorithm), rules P2-P3, X1-X10, W1-W7, N0-N2, I1-I2, L1-L2.
 #include "macro/core/text/Bidi.hpp"
+#include "macro/core/Utf8.hpp"
 #include <algorithm>
 
 namespace macro::text {
@@ -21,15 +22,8 @@ struct Decoded { std::vector<std::uint32_t> cps; std::vector<std::size_t> at; };
 void Decode(std::string_view text, Decoded& d) {
     d.cps.clear(), d.at.clear();
     for (std::size_t i = 0; i < text.size();) {
-        const unsigned char c = static_cast<unsigned char>(text[i]);
-        std::uint32_t cp = 0xfffd;
-        std::size_t n = 1;
-        if (c < 0x80) { cp = c; }
-        else if ((c & 0xe0) == 0xc0 && i + 1 < text.size()) { cp = (c & 31u) << 6 | (text[i + 1] & 63u), n = 2; }
-        else if ((c & 0xf0) == 0xe0 && i + 2 < text.size()) { cp = (c & 15u) << 12 | (text[i + 1] & 63u) << 6 | (text[i + 2] & 63u), n = 3; }
-        else if ((c & 0xf8) == 0xf0 && i + 3 < text.size()) { cp = (c & 7u) << 18 | (text[i + 1] & 63u) << 12 | (text[i + 2] & 63u) << 6 | (text[i + 3] & 63u), n = 4; }
-        d.cps.push_back(cp), d.at.push_back(i);
-        i += n;
+        d.at.push_back(i);
+        d.cps.push_back(std::uint32_t(DecodeUtf8(text, i)));
     }
 }
 
@@ -306,16 +300,9 @@ std::uint32_t BidiMirror(std::uint32_t cp) {
 std::uint8_t JoiningType(std::uint32_t cp) { return RangeLookup(kJoiningRanges, cp); }
 
 bool HasRightToLeft(std::string_view text) {
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        const unsigned char c = static_cast<unsigned char>(text[i]);
-        if (c < 0x80) { continue; }
-        // decode just enough: any R / AL / AN / explicit control
-        std::uint32_t cp = 0;
-        if ((c & 0xe0) == 0xc0 && i + 1 < text.size()) { cp = (c & 31u) << 6 | (text[i + 1] & 63u); }
-        else if ((c & 0xf0) == 0xe0 && i + 2 < text.size()) { cp = (c & 15u) << 12 | (text[i + 1] & 63u) << 6 | (text[i + 2] & 63u); }
-        else if ((c & 0xf8) == 0xf0 && i + 3 < text.size()) { cp = (c & 7u) << 18 | (text[i + 1] & 63u) << 12 | (text[i + 2] & 63u) << 6 | (text[i + 3] & 63u); }
-        else { continue; }
-        const std::uint8_t k = ClassOf(cp);
+    for (std::size_t i = 0; i < text.size();) {
+        if (static_cast<unsigned char>(text[i]) < 0x80) { ++i; continue; } // (ASCII has no right-to-left or controls)
+        const std::uint8_t k = ClassOf(std::uint32_t(DecodeUtf8(text, i)));
         if (k == BC_R || k == BC_AL || k == BC_AN || (k >= BC_LRE && k <= BC_PDI)) { return true; }
     }
     return false;

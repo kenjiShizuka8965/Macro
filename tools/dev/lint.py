@@ -11,6 +11,12 @@ Rules checked:
   R6  backends live in src/ only (no *Backend*/Box2D*/Rgfw*/GL* classes declared in include/).
   R7  C++20: no C++23-only library calls (std::print, std::expected, std::ranges::to, std::flat_map) outside tests/tools.
   R8  no include cycles among core headers.
+  R9  engine code reports through the logger (Log.hpp), never std::cout / std::cerr / printf to stdout or stderr.
+  R10 files open through the UTF-8 path helpers (Utf8Path.hpp: OpenFileUtf8, PathFromUtf8) or the VFS, not std::fopen /
+      std::ifstream / std::ofstream (Windows' narrow APIs cannot open non-ASCII paths).
+  R11 threads come from the job system; a dedicated std::thread needs an entry in ALLOWED_THREADS with its reason.
+  R12 UTF-8 is decoded by macro/core/Utf8.hpp, not by hand.
+  R13 no function body copied into another file (the same 4+ statements twice: move it to one shared place).
 """
 import os, re, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -19,6 +25,18 @@ ALLOWED_MODULE_DEPS = {
     "ui": {"render": "draws through IRenderer2D", "input": "reads IInput"},
     "render": {"gfx": "gfx is the GPU library the render module's gfx backend (Vulkan/Metal/WebGPU/software) runs on"},
 }
+# R9-R13: where the exceptions are, and why
+ALLOWED_PRINT = {"core/src/Log.cpp": "the logger's own console / file sinks", "runtime/src/CommandLine.cpp": "--help and usage errors before the engine (and its logger) exists"}
+ALLOWED_FOPEN = {"core/src/Utf8Path.cpp": "the helper itself", "core/src/DirectoryMount.cpp": "the VFS's native folders (wide API on Windows)",
+                 "core/src/ThreadBudget.cpp": "/proc/cpuinfo (Linux only)", "core/src/Profiler.cpp": "/proc/self/statm (Linux only)",
+                 "runtime/src/PowerSampler.cpp": "/sys power counters (Linux only)", "runtime/src/UserFolders.cpp": "XDG user-dirs (Linux only)",
+                 "modules/net/src/udp/PortMapping.cpp": "/proc/net/route (Linux only)"}
+ALLOWED_THREADS = {"core/src/JobSystem.cpp": "the job system's workers", "core/include/macro/core/JobSystem.hpp": "(comment)",
+                   "core/src/ThreadBudget.cpp": "hardware_concurrency only", "core/src/Assets.cpp": "the asset loader's background thread (blocking file reads)",
+                   "modules/render/src/RenderModule.cpp": "the optional render thread and the screenshot PNG encoder",
+                   "modules/render/include/macro/render/RenderModule.hpp": "(their members)",
+                   "modules/net/src/udp/PortMapping.cpp": "router discovery blocks for seconds", "modules/vr/src/openxr/OpenXrVr.cpp": "the 500 Hz gaze sampler"}
+ALLOWED_UTF8 = {"core/include/macro/core/Utf8.hpp": "the decoder", "core/src/mods/WasmDecode.cpp": "the wasm spec's strict name validation"}
 VENDOR_PREFIXES = ("box2d/", "box3d/", "RGFW", "miniaudio", "vulkan/", "GL/", "stb_", "minigamepad", "XDL", "webgpu", "slang")
 INC = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]', re.M)
 problems = []
@@ -78,6 +96,42 @@ def visit(n, stack):
     state[n] = 2
 for n in graph:
     if not state.get(n): visit(n, [n])
+
+def strip_comments(text):
+    text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    return re.sub(r"//[^\n]*", "", text)
+PRINT = re.compile(r"std::(cout|cerr|clog)\b|(?<![\w:])(?:std::)?(printf|puts)\s*\(|fprintf\s*\(\s*(stderr|stdout)")
+FOPEN = re.compile(r"(?<![\w:])(?:std::)?fopen\s*\(|std::[io]?fstream\b")
+THREAD = re.compile(r"std::thread\b")
+UTF8 = re.compile(r"0x[eE]0u?\)\s*==\s*0x[cC]0")
+for base in ("core", "runtime", "modules", "lib"):
+    for f in files(base, (".hpp", ".cpp", ".mm", ".inl", ".inc")):
+        r = rel(f)
+        text = strip_comments(open(f, errors="replace").read())
+        lines = text.split("\n")
+        for i, line in enumerate(lines, 1):
+            if r not in ALLOWED_PRINT and PRINT.search(line): problems.append(f"R9 {r}:{i}: prints to the console (use the logger)")
+            if r not in ALLOWED_FOPEN and FOPEN.search(line): problems.append(f"R10 {r}:{i}: opens a file without the UTF-8 path helpers")
+            if r not in ALLOWED_THREADS and THREAD.search(line): problems.append(f"R11 {r}:{i}: std::thread outside the job system (add to ALLOWED_THREADS with a reason)")
+            if r not in ALLOWED_UTF8 and UTF8.search(line): problems.append(f"R12 {r}:{i}: hand-written UTF-8 decoding (use macro/core/Utf8.hpp)")
+# R13 the same function body in two files
+import hashlib
+SIG = re.compile(r"\b([A-Za-z_]\w*)\s*\(([^;{}()]*(?:\([^()]*\)[^;{}()]*)*)\)\s*(?:const\s*)?(?:noexcept\s*)?(?:->\s*[\w:<>]+\s*)?\{")
+bodies = {}
+for base in ("core", "runtime", "modules", "lib", "apps"):
+    for f in files(base, (".hpp", ".cpp", ".mm", ".inl")):
+        text = strip_comments(open(f, errors="replace").read())
+        for m in SIG.finditer(text):
+            if m.group(1) in ("if", "for", "while", "switch", "catch", "return", "sizeof"): continue
+            i, depth = m.end(), 1
+            while i < len(text) and depth:
+                depth += (text[i] == "{") - (text[i] == "}"); i += 1
+            body = re.sub(r"\s+", " ", text[m.end():i - 1]).strip()
+            if body.count(";") < 4 or len(body) < 160: continue
+            bodies.setdefault(hashlib.md5(body.encode()).hexdigest(), []).append((rel(f), m.group(1)))
+for hits in bodies.values():
+    if len({h[0] for h in hits}) > 1:
+        problems.append("R13 same function body in " + ", ".join(f"{h[0]} ({h[1]})" for h in hits))
 
 known = set()
 kp = os.path.join(ROOT, "tools/dev/lint_known.txt")

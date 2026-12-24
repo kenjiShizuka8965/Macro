@@ -14,7 +14,6 @@ float Smooth(float t) { t = std::clamp(t, 0.0f, 1.0f); return t * t * (3 - 2 * t
 float Wrap(float a) { while (a > kPi) { a -= 2 * kPi; } while (a < -kPi) { a += 2 * kPi; } return a; }
 float YawOf(Vec3 forward) { return std::atan2(-forward.x, -forward.z); } // 0 = facing -z (y up)
 float AngleOf(Quat q) { return 2.0f * std::acos(std::clamp(std::fabs(q.w), 0.0f, 1.0f)); }
-Vec3 Lerp(Vec3 a, Vec3 b, float t) { return a + (b - a) * t; }
 Vec3 ClosestOnSegment(Vec3 a, Vec3 b, Vec3 p) {
     const Vec3 ab = b - a;
     const float l2 = Dot(ab, ab);

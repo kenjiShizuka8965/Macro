@@ -6,6 +6,8 @@
 // then the system's fonts (CJK, Hangul, Indic, Arabic, symbols - see SystemFallbacks). Fallback files are read once
 // per process and shared by every font.
 #include "macro/core/render/Font.hpp"
+#include "macro/core/Utf8.hpp"
+#include "macro/core/Utf8Path.hpp"
 #include "macro/render/FontBaker.hpp"
 #include <algorithm>
 #include <array>
@@ -90,7 +92,7 @@ std::shared_ptr<const std::vector<unsigned char>> ReadFile(const std::string& pa
     (void)path;
     return nullptr;
 #else
-    std::FILE* f = std::fopen(path.c_str(), "rb");
+    std::FILE* f = OpenFileUtf8(path, "rb"); // (UTF-8 paths, also on Windows)
     if (!f) { return nullptr; }
     std::vector<unsigned char> bytes;
     if (std::fseek(f, 0, SEEK_END) == 0) {
@@ -366,14 +368,7 @@ public:
             faceRuns.clear();
             for (std::size_t i = from; i < to;) {
                 const std::size_t at = i;
-                const unsigned char c = static_cast<unsigned char>(text[i]);
-                std::uint32_t cp = 0xfffd;
-                std::size_t n = 1;
-                if (c < 0x80) { cp = c; }
-                else if ((c & 0xe0) == 0xc0 && i + 1 < to) { cp = (c & 31u) << 6 | (text[i + 1] & 63u), n = 2; }
-                else if ((c & 0xf0) == 0xe0 && i + 2 < to) { cp = (c & 15u) << 12 | (text[i + 1] & 63u) << 6 | (text[i + 2] & 63u), n = 3; }
-                else if ((c & 0xf8) == 0xf0 && i + 3 < to) { cp = (c & 7u) << 18 | (text[i + 1] & 63u) << 12 | (text[i + 2] & 63u) << 6 | (text[i + 3] & 63u), n = 4; }
-                i += n;
+                const std::uint32_t cp = std::uint32_t(DecodeUtf8(text.substr(0, to), i));
                 const bool combining = (cp >= 0x300 && cp < 0x370) || (cp >= 0x1ab0 && cp < 0x1b00) || (cp >= 0x20d0 && cp < 0x2100) ||
                                        (cp >= 0xfe20 && cp < 0xfe30) || (cp >= 0x590 && text::JoiningType(cp) == 5); // 5 = transparent
                 const Face* face = m_face.font->GlyphIndex(cp) != 0 || cp < 0x20 ? &m_face : Fallbacks::Get().Find(cp);

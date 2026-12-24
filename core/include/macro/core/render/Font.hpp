@@ -11,6 +11,7 @@
 // into the same atlas; a character no font has draws as '?'. A missing or broken file gives a fallback Font
 // (isFallback, no texture) that IRenderer2D draws with the built-in debug font, so text never disappears.
 #include <array>
+#include "macro/core/Utf8.hpp"
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -104,14 +105,7 @@ inline float Font::Layout(std::string_view text, std::vector<FontPlacedGlyph>& o
     if (source && source->Shape(text, const_cast<Font&>(*this), out, advance)) { return advance; }
     std::uint32_t previous = 0;
     for (std::size_t i = 0; i < text.size();) { // UTF-8, invalid bytes as U+FFFD
-        const unsigned char c = static_cast<unsigned char>(text[i]);
-        std::uint32_t cp = 0xfffd;
-        std::size_t n = 1;
-        if (c < 0x80) { cp = c; }
-        else if ((c & 0xe0) == 0xc0 && i + 1 < text.size()) { cp = (c & 31u) << 6 | (text[i + 1] & 63u), n = 2; }
-        else if ((c & 0xf0) == 0xe0 && i + 2 < text.size()) { cp = (c & 15u) << 12 | (text[i + 1] & 63u) << 6 | (text[i + 2] & 63u), n = 3; }
-        else if ((c & 0xf8) == 0xf0 && i + 3 < text.size()) { cp = (c & 7u) << 18 | (text[i + 1] & 63u) << 12 | (text[i + 2] & 63u) << 6 | (text[i + 3] & 63u), n = 4; }
-        i += n;
+        const std::uint32_t cp = std::uint32_t(DecodeUtf8(text, i));
         advance += Kerning(previous, cp), previous = cp;
         const Glyph* g = Find(cp);
         if (!g) { g = Find('?'); }

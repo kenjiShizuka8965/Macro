@@ -1,4 +1,5 @@
 #include "macro/core/mods/ModApi.hpp"
+#include "macro/core/Utf8.hpp"
 #include <algorithm>
 #include "macro/core/Hash.hpp"
 #include "macro/core/Log.hpp"
@@ -7,18 +8,6 @@
 namespace macro::mods {
 
 namespace {
-bool ValidUtf8(std::string_view s) {
-    std::size_t i = 0;
-    while (i < s.size()) {
-        const unsigned char c = static_cast<unsigned char>(s[i]);
-        if (c < 0x80) { ++i; continue; }
-        int n = (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : (c & 0xf8) == 0xf0 ? 3 : -1;
-        if (n < 0 || i + std::size_t(n) >= s.size()) { return false; }
-        for (int k = 1; k <= n; ++k) { if ((static_cast<unsigned char>(s[i + std::size_t(k)]) & 0xc0) != 0x80) { return false; } }
-        i += std::size_t(n) + 1;
-    }
-    return true;
-}
 } // namespace
 
 std::span<std::uint8_t> ModContext::Bytes(std::uint32_t address, std::uint32_t size) {

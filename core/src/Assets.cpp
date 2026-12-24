@@ -1,4 +1,5 @@
 #include "macro/core/Assets.hpp"
+#include "macro/core/Strings.hpp"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -16,11 +17,6 @@
 namespace macro {
 
 namespace {
-std::string Lower(std::string_view s) {
-    std::string out(s);
-    std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return out;
-}
 } // namespace
 
 // Background loading: one loader thread reads files (and runs IAssetLoader::Decode); PumpAsync finishes on the main
@@ -197,7 +193,7 @@ IAssetLoader* AssetManager::FindLoader(TypeId type) const noexcept {
 }
 
 IAssetLoader* AssetManager::FindLoaderByExtension(std::string_view ext) const noexcept {
-    const std::string lower = Lower(ext);
+    const std::string lower = AsciiLower(ext);
     for (const auto& [type, loader] : m_loaders) {
         for (const auto& e : loader->Extensions()) { if (e == lower) { return loader.get(); } }
     }

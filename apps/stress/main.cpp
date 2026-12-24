@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "macro/core/Assets.hpp"
+#include "macro/core/audio/Wav.hpp"
 #include "macro/core/Components.hpp"
 #include "macro/core/Ecs.hpp"
 #include "macro/core/FileSystem.hpp"
@@ -69,20 +70,7 @@ namespace {
 
 constexpr int kRate = 48000;
 
-/// 16-bit mono WAV in memory (the same trick as apps/audio_lab).
-std::vector<std::byte> Wav(const std::vector<float>& samples) {
-    std::vector<std::byte> out(44 + samples.size() * 2);
-    auto put = [&](std::size_t at, const void* p, std::size_t n) { std::memcpy(out.data() + at, p, n); };
-    const std::uint32_t dataBytes = std::uint32_t(samples.size() * 2), riff = 36 + dataBytes, fmtSize = 16, rate = kRate, byteRate = kRate * 2;
-    const std::uint16_t pcm = 1, channels = 1, align = 2, bits = 16;
-    put(0, "RIFF", 4), put(4, &riff, 4), put(8, "WAVEfmt ", 8), put(16, &fmtSize, 4), put(20, &pcm, 2), put(22, &channels, 2), put(24, &rate, 4);
-    put(28, &byteRate, 4), put(32, &align, 2), put(34, &bits, 2), put(36, "data", 4), put(40, &dataBytes, 4);
-    for (std::size_t i = 0; i < samples.size(); ++i) {
-        const auto s = std::int16_t(std::clamp(samples[i], -1.0f, 1.0f) * 32767.0f);
-        put(44 + i * 2, &s, 2);
-    }
-    return out;
-}
+std::vector<std::byte> Wav(const std::vector<float>& samples) { return audio::EncodeWav16(samples, kRate); } // 16-bit mono, in memory
 
 std::vector<float> MakeBlip() {
     std::vector<float> s(kRate / 4);

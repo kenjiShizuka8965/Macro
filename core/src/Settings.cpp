@@ -1,4 +1,5 @@
 #include "macro/core/Settings.hpp"
+#include "macro/core/Strings.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -10,11 +11,6 @@ namespace macro {
 
 namespace {
 
-std::string_view Trim(std::string_view s) {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) { s.remove_prefix(1); }
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) { s.remove_suffix(1); }
-    return s;
-}
 
 bool SameText(std::string_view a, std::string_view b) {
     if (a.size() != b.size()) { return false; }
@@ -60,7 +56,7 @@ double Settings::Normalise(const SettingInfo& info, double value) const noexcept
 }
 
 std::optional<double> Settings::Parse(const SettingInfo& info, std::string_view text) const {
-    text = Trim(text);
+    text = TrimAscii(text);
     if (info.kind == SettingKind::Choice) {
         for (std::size_t i = 0; i < info.choices.size(); ++i) {
             if (SameText(text, info.choices[i])) { return double(i); }
@@ -257,13 +253,13 @@ void Settings::Load(std::string_view text) {
     while (pos < text.size()) {
         std::size_t end = text.find('\n', pos);
         if (end == std::string_view::npos) { end = text.size(); }
-        const std::string_view line = Trim(text.substr(pos, end - pos));
+        const std::string_view line = TrimAscii(text.substr(pos, end - pos));
         pos = end + 1;
         if (line.empty() || line.front() == '#') { continue; }
         const std::size_t eq = line.find('=');
         if (eq == std::string_view::npos) { continue; }
-        const std::string key(Trim(line.substr(0, eq)));
-        const std::string value(Trim(line.substr(eq + 1)));
+        const std::string key(TrimAscii(line.substr(0, eq)));
+        const std::string value(TrimAscii(line.substr(eq + 1)));
         if (key.empty()) { continue; }
         std::erase_if(m_loaded, [&](const Pending& p) { return p.key == key; });
         m_loaded.push_back({key, value});

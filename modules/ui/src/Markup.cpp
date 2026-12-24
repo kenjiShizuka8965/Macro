@@ -1,4 +1,5 @@
 #include "macro/ui/Markup.hpp"
+#include "macro/core/Strings.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -13,11 +14,6 @@ namespace {
 
 bool IsSpace(char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }
 
-std::string Lower(std::string_view s) {
-    std::string out(s);
-    for (char& c : out) { c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
-    return out;
-}
 
 void AppendUtf8(std::string& out, unsigned cp) {
     if (cp < 0x80) { out += char(cp); }
@@ -337,7 +333,7 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
         }
         if (html.compare(i, 2, "<!") == 0 || html.compare(i, 2, "<?") == 0) { // doctype, processing instructions
             const std::size_t end = html.find('>', i);
-            if (Lower(html.substr(i, std::min<std::size_t>(14, html.size() - i))) == "<!doctype html") { doc.SetStandardsMode(true); } // (browser defaults)
+            if (AsciiLower(html.substr(i, std::min<std::size_t>(14, html.size() - i))) == "<!doctype html") { doc.SetStandardsMode(true); } // (browser defaults)
             i = end == std::string_view::npos ? html.size() : end + 1;
             continue;
         }
@@ -353,7 +349,7 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
         countLines(i, gt);
         i = gt + 1;
         if (!tagText.empty() && tagText.front() == '/') { // closing tag
-            const std::string name = Lower(std::string_view(tagText.substr(1)).substr(0, tagText.substr(1).find_first_of(" \t\r\n")));
+            const std::string name = AsciiLower(std::string_view(tagText.substr(1)).substr(0, tagText.substr(1).find_first_of(" \t\r\n")));
             if (doc.StandardsMode()) { // close it and whatever is open inside it; an end tag with nothing to close is ignored
                 if (name == "br") { doc.Add(open.back(), "br"); continue; }
                 bool found = false;
@@ -376,7 +372,7 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
         if (doc.StandardsMode()) { selfClosing = false; } // (HTML: "/>" means nothing on an HTML element; void ones never open)
         std::size_t k = 0;
         while (k < tagText.size() && !IsSpace(tagText[k])) { ++k; }
-        const std::string tag = Lower(tagText.substr(0, k));
+        const std::string tag = AsciiLower(tagText.substr(0, k));
         if (tag.empty()) { fail("empty tag"); continue; }
         if (doc.StandardsMode()) { // implied end tags (HTML "in body" insertion mode)
             auto inScope = [&](std::string_view target, bool button, bool list) -> std::size_t { // index + 1 in `open`, 0 = not in scope
@@ -436,7 +432,7 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
             while (k < tagText.size() && IsSpace(tagText[k])) { ++k; }
             std::size_t n0 = k;
             while (k < tagText.size() && !IsSpace(tagText[k]) && tagText[k] != '=') { ++k; }
-            const std::string name = Lower(tagText.substr(n0, k - n0));
+            const std::string name = AsciiLower(tagText.substr(n0, k - n0));
             std::string value;
             while (k < tagText.size() && IsSpace(tagText[k])) { ++k; }
             if (k < tagText.size() && tagText[k] == '=') {
@@ -485,7 +481,7 @@ MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
         if (doc.StandardsMode() && (tag == "textarea" || tag == "title") && !selfClosing) { // RCDATA: text up to the end tag, no markup inside
             const std::string endTag = "</" + tag;
             std::size_t end = i;
-            while ((end = html.find('<', end)) != std::string_view::npos && Lower(html.substr(end, endTag.size())) != endTag) { ++end; }
+            while ((end = html.find('<', end)) != std::string_view::npos && AsciiLower(html.substr(end, endTag.size())) != endTag) { ++end; }
             const std::size_t stop = end == std::string_view::npos ? html.size() : end;
             if (stop > i) { doc.Add(id, "#text", Decode(html.substr(i, stop - i))); }
             countLines(i, stop);

@@ -10,19 +10,15 @@
 // TakeTimelineEvents ("begin", "end", "ended").
 #include <cstdlib>
 #include "macro/ui/Ui.hpp"
+#include "macro/core/Strings.hpp"
 
 namespace macro::ui {
 namespace {
 
-std::string_view Trim(std::string_view s) {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\n' || s.front() == '\r')) { s.remove_prefix(1); }
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\n' || s.back() == '\r')) { s.remove_suffix(1); }
-    return s;
-}
 
 /// "2s", "1.5", "500ms", "1min", "0:01:30" -> seconds.
 bool ParseClock(std::string_view t, double& out) {
-    t = Trim(t);
+    t = TrimAscii(t);
     if (t.empty()) { return false; }
     double scale = 1;
     if (t.ends_with("ms")) { scale = 0.001, t.remove_suffix(2); }
@@ -104,7 +100,7 @@ bool Document::ResolveTime(std::string_view spec, NodeId self, double& out) cons
     std::size_t at = 0;
     while (at <= spec.size()) { // a ';' list: the earliest resolved value
         const std::size_t semi = spec.find(';', at);
-        std::string_view one = Trim(spec.substr(at, semi == std::string_view::npos ? std::string_view::npos : semi - at));
+        std::string_view one = TrimAscii(spec.substr(at, semi == std::string_view::npos ? std::string_view::npos : semi - at));
         at = semi == std::string_view::npos ? spec.size() + 1 : semi + 1;
         if (one.empty() || one == "indefinite") { continue; }
         double t = 0;
@@ -115,7 +111,7 @@ bool Document::ResolveTime(std::string_view spec, NodeId self, double& out) cons
         if (sign != std::string_view::npos) {
             if (!ParseClock(one.substr(sign + 1), offset)) { continue; }
             if (one[sign] == '-') { offset = -offset; }
-            one = Trim(one.substr(0, sign));
+            one = TrimAscii(one.substr(0, sign));
         }
         const std::size_t dot = one.rfind('.');
         const std::string_view targetId = dot == std::string_view::npos ? std::string_view{} : one.substr(0, dot);

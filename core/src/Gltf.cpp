@@ -568,23 +568,7 @@ struct Loader {
                 n.scale = {cols[0].Length(), cols[1].Length(), cols[2].Length()};
                 if (Dot(Cross(cols[0], cols[1]), cols[2]) < 0) { n.scale.x = -n.scale.x; } // mirrored
                 const Vec3 x = cols[0] / (n.scale.x == 0 ? 1 : n.scale.x), y = cols[1] / (n.scale.y == 0 ? 1 : n.scale.y), z = cols[2] / (n.scale.z == 0 ? 1 : n.scale.z);
-                // Rotation matrix -> quaternion (Shepperd).
-                const float trace = x.x + y.y + z.z;
-                Quat q;
-                if (trace > 0) {
-                    const float s = std::sqrt(trace + 1.0f) * 2;
-                    q = {(y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s, 0.25f * s};
-                } else if (x.x > y.y && x.x > z.z) {
-                    const float s = std::sqrt(1.0f + x.x - y.y - z.z) * 2;
-                    q = {0.25f * s, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s};
-                } else if (y.y > z.z) {
-                    const float s = std::sqrt(1.0f + y.y - x.x - z.z) * 2;
-                    q = {(y.x + x.y) / s, 0.25f * s, (z.y + y.z) / s, (z.x - x.z) / s};
-                } else {
-                    const float s = std::sqrt(1.0f + z.z - x.x - y.y) * 2;
-                    q = {(z.x + x.z) / s, (z.y + y.z) / s, 0.25f * s, (x.y - y.x) / s};
-                }
-                n.rotation = q.Normalized();
+                n.rotation = QuatFromBasis(x, y, z);
             } else {
                 if (const Json& t = jn["translation"]; t.Size() == 3) { n.translation = {t[0].Float(), t[1].Float(), t[2].Float()}; }
                 if (const Json& r = jn["rotation"]; r.Size() == 4) { n.rotation = Quat{r[0].Float(), r[1].Float(), r[2].Float(), r[3].Float()}.Normalized(); }

@@ -1,4 +1,5 @@
 #include "macro/core/mods/ModManager.hpp"
+#include "macro/core/Utf8Path.hpp"
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
@@ -97,7 +98,7 @@ bool VersionSatisfies(std::string_view version, std::string_view range) {
 namespace {
 // C stdio rather than <fstream> (not in every libc++ build, e.g. the web one)
 bool ReadFile(const fs::path& path, std::vector<std::uint8_t>& out) {
-    std::FILE* f = std::fopen(path.string().c_str(), "rb");
+    std::FILE* f = OpenFileUtf8(Utf8FromPath(path), "rb");
     if (!f) { return false; }
     out.clear();
     std::uint8_t buf[65536];
@@ -106,7 +107,7 @@ bool ReadFile(const fs::path& path, std::vector<std::uint8_t>& out) {
     return true;
 }
 [[maybe_unused]] bool WriteFile(const fs::path& path, std::string_view bytes) {
-    std::FILE* f = std::fopen(path.string().c_str(), "wb");
+    std::FILE* f = OpenFileUtf8(Utf8FromPath(path), "wb");
     if (!f) { return false; }
     const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
     return std::fclose(f) == 0 && ok;
@@ -127,7 +128,7 @@ std::vector<std::string> SortedFiles(const fs::path& root) {
         dirs.pop_back();
         std::error_code ec;
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-            const std::string name = prefix + it->path().filename().string();
+            const std::string name = prefix + Utf8FromPath(it->path().filename());
             if (it->is_directory(ec)) { dirs.push_back({it->path(), name + "/"}); }
             else if (it->is_regular_file(ec)) { files.push_back(name); }
         }
@@ -176,7 +177,7 @@ void ModManager::Scan() {
         (void)folder;
 #else
         std::error_code ec;
-        for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        for (fs::directory_iterator it(PathFromUtf8(folder), ec), end; !ec && it != end; it.increment(ec)) {
             if (it->is_directory(ec)) { dirs.push_back(it->path()); }
         }
 #endif
@@ -185,7 +186,7 @@ void ModManager::Scan() {
             std::vector<std::uint8_t> bytes;
             if (!ReadFile(dir / "mod.json", bytes)) { continue; }
             ModInfo info;
-            info.folder = dir.string();
+            info.folder = Utf8FromPath(dir);
             std::string error;
             const Json j = Json::Parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), &error);
             ModManifest& m = info.manifest;
@@ -203,7 +204,7 @@ void ModManager::Scan() {
             m.profile = std::string(j["profile"].String(""));
             m.authorKey = std::string(j["authorKey"].String(""));
             m.signature = std::string(j["signature"].String(""));
-            if (m.id.empty()) { m.id = dir.filename().string(); info.problems.push_back("mod.json has no \"id\""); }
+            if (m.id.empty()) { m.id = Utf8FromPath(dir.filename()); info.problems.push_back("mod.json has no \"id\""); }
             // keep the player's choice across rescans
             for (const ModInfo& old : m_mods) { if (old.manifest.id == m.id) { info.enabled = old.enabled; } }
             found.push_back(std::move(info));
@@ -334,7 +335,7 @@ std::vector<std::string> ModManager::Apply() {
         auto fail = [&](const std::string& why) { problems.push_back(id + ": " + why); };
         if (!SafeRelativePath(mf.entryScript)) { fail("bad entry path"); continue; }
         std::vector<std::uint8_t> bytes;
-        if (!ReadFile(fs::path(info.folder) / mf.entryScript, bytes)) { fail("cannot read " + mf.entryScript); continue; }
+        if (!ReadFile(PathFromUtf8(info.folder) / mf.entryScript, bytes)) { fail("cannot read " + mf.entryScript); continue; }
         const ModProfile* profile = nullptr;
         for (const ModProfile& p : m_config.profiles) { if (p.name == mf.profile) { profile = &p; } }
         auto mod = std::make_unique<LoadedMod>();
@@ -430,7 +431,7 @@ std::uint64_t ModManager::Fingerprint() const {
             if (m.manifest.id != id) { continue; }
             text += id + "@" + m.manifest.version + ";";
             std::vector<std::uint8_t> code;
-            if (!m.manifest.entryScript.empty() && ReadFile(fs::path(m.folder) / m.manifest.entryScript, code)) {
+            if (!m.manifest.entryScript.empty() && ReadFile(PathFromUtf8(m.folder) / m.manifest.entryScript, code)) {
                 text += std::to_string(Fnv1a64(std::string_view(reinterpret_cast<const char*>(code.data()), code.size()))) + ";";
             }
         }
@@ -440,9 +441,9 @@ std::uint64_t ModManager::Fingerprint() const {
 
 std::vector<std::uint8_t> ModManager::SignedMessage(const std::string& folder) {
     std::vector<std::uint8_t> out;
-    for (const std::string& rel : SortedFiles(folder)) {
+    for (const std::string& rel : SortedFiles(PathFromUtf8(folder))) {
         std::vector<std::uint8_t> bytes;
-        if (!ReadFile(fs::path(folder) / rel, bytes)) { continue; }
+        if (!ReadFile(PathFromUtf8(folder) / rel, bytes)) { continue; }
         if (rel == "mod.json") {
             const std::string m = UnsignedManifest(bytes);
             bytes.assign(m.begin(), m.end());
@@ -461,11 +462,11 @@ constexpr std::uint64_t kMaxPackFiles = 20000, kMaxPackBytes = 1ull << 30;
 
 bool ModManager::Pack(const std::string& folder, std::vector<std::uint8_t>& out, std::string* error) {
     out.assign(kPackMagic.begin(), kPackMagic.end());
-    const std::vector<std::string> files = SortedFiles(folder);
+    const std::vector<std::string> files = SortedFiles(PathFromUtf8(folder));
     if (std::find(files.begin(), files.end(), "mod.json") == files.end()) { if (error) { *error = "no mod.json"; } return false; }
     for (const std::string& rel : files) {
         std::vector<std::uint8_t> bytes;
-        if (!ReadFile(fs::path(folder) / rel, bytes)) { if (error) { *error = "cannot read " + rel; } return false; }
+        if (!ReadFile(PathFromUtf8(folder) / rel, bytes)) { if (error) { *error = "cannot read " + rel; } return false; }
         const std::string header = rel + "\n" + std::to_string(bytes.size()) + "\n";
         out.insert(out.end(), header.begin(), header.end());
         out.insert(out.end(), bytes.begin(), bytes.end());
@@ -511,10 +512,10 @@ bool ModManager::Install(std::span<const std::uint8_t> packed, const std::string
     return fail("installing mods needs a native file system");
 #else
     std::error_code ec;
-    const fs::path target = fs::path(modsFolder) / modId, staging = fs::path(modsFolder) / ("." + modId + ".installing");
+    const fs::path target = PathFromUtf8(modsFolder) / modId, staging = PathFromUtf8(modsFolder) / ("." + modId + ".installing");
     fs::remove_all(staging, ec);
     for (const Entry& e : entries) {
-        const fs::path out = staging / fs::path(e.path);
+        const fs::path out = staging / PathFromUtf8(e.path);
         fs::create_directories(out.parent_path(), ec);
         if (!WriteFile(out, e.bytes)) { fs::remove_all(staging, ec); return fail("cannot write " + e.path); }
     }

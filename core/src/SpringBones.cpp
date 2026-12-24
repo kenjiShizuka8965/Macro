@@ -1,4 +1,5 @@
 #include "macro/core/SpringBones.hpp"
+#include "macro/core/Strings.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -7,10 +8,6 @@
 namespace macro {
 
 namespace {
-std::string Lower(std::string s) {
-    for (char& c : s) { c = char(std::tolower(static_cast<unsigned char>(c))); }
-    return s;
-}
 Vec3 Origin(const Mat4& m) { return {m.m[3][0], m.m[3][1], m.m[3][2]}; }
 float Len(Vec3 v) { return std::sqrt(Dot(v, v)); }
 /// Shortest rotation taking unit a to unit b.
@@ -34,9 +31,9 @@ Vec3 ClosestOnSegment(Vec3 p, Vec3 a, Vec3 b) {
 void SpringBones::Setup(const gltf::Model& model, std::vector<std::string> patterns, const SpringBoneSettings& s) {
     settings = s;
     m_bones.clear(), m_colliders.clear(), m_chains.clear(), m_started = false;
-    for (std::string& p : patterns) { p = Lower(p); }
+    for (std::string& p : patterns) { p = AsciiLower(p); }
     auto matches = [&](int n) {
-        const std::string name = Lower(model.nodes[std::size_t(n)].name);
+        const std::string name = AsciiLower(model.nodes[std::size_t(n)].name);
         return std::any_of(patterns.begin(), patterns.end(), [&](const std::string& p) { return name.find(p) != std::string::npos; });
     };
     auto firstChild = [&](int n) { const auto& c = model.nodes[std::size_t(n)].children; return c.empty() ? -1 : c[0]; };
@@ -57,9 +54,9 @@ void SpringBones::Setup(const gltf::Model& model, std::vector<std::string> patte
                 auto parentBone = std::find_if(m_bones.begin(), m_bones.end(), [&](const Bone& x) { return x.node == parent; });
                 if (parentBone == m_bones.end()) {
                     b.chain = int(m_chains.size());
-                    const std::string lower = Lower(node.name);
+                    const std::string lower = AsciiLower(node.name);
                     for (std::size_t o = 0; o < overrides.size(); ++o) {
-                        if (!overrides[o].pattern.empty() && lower.find(Lower(overrides[o].pattern)) != std::string::npos) { b.override = int(o); break; }
+                        if (!overrides[o].pattern.empty() && lower.find(AsciiLower(overrides[o].pattern)) != std::string::npos) { b.override = int(o); break; }
                     }
                     m_chains.push_back({{node.name, 0, false}, int(m_bones.size()), int(m_bones.size()), {}});
                 } else {
@@ -69,7 +66,7 @@ void SpringBones::Setup(const gltf::Model& model, std::vector<std::string> patte
                 m_bones.push_back(b);
             }
         }
-        const std::string name = Lower(node.name);
+        const std::string name = AsciiLower(node.name);
         if (child >= 0 && !matches(n)) {
             for (const char* key : {"upperleg", "lowerleg", "upper_leg", "lower_leg", "thigh", "calf", "shin", "knee", "hips", "spine", "chest", "upperarm", "upper_arm", "lowerarm"}) {
                 if (name.find(key) != std::string::npos && name.find("twist") == std::string::npos) {
@@ -174,9 +171,9 @@ void SpringBones::Update(gltf::Model& model, float dt, const Mat4& world) {
 }
 
 int SpringBones::FindChain(std::string_view name) const {
-    const std::string want = Lower(std::string(name));
+    const std::string want = AsciiLower(std::string(name));
     for (std::size_t i = 0; i < m_chains.size(); ++i) {
-        if (Lower(m_chains[i].state.name).find(want) != std::string::npos) { return int(i); }
+        if (AsciiLower(m_chains[i].state.name).find(want) != std::string::npos) { return int(i); }
     }
     return -1;
 }

@@ -1,6 +1,7 @@
 // Dialogue runtime (Dialogue.hpp): scripts are parsed once into statement trees per node; the runner walks them with
 // a stack of (block, position) frames, so options, ifs and jumps cost nothing at run time.
 #include "macro/core/Dialogue.hpp"
+#include "macro/core/Strings.hpp"
 
 #include <cctype>
 #include <cmath>
@@ -183,12 +184,7 @@ struct Node {
     Block body;
 };
 
-std::string Trim(std::string_view s) {
-    std::size_t a = 0, b = s.size();
-    while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) { ++a; }
-    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) { --b; }
-    return std::string(s.substr(a, b - a));
-}
+std::string Trim(std::string_view s) { return std::string(TrimAscii(s)); }
 
 } // namespace
 
