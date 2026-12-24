@@ -28,7 +28,9 @@
 - [x] Allocation-free receive (NetPayload views, subsystem_stress net = 0 allocations). [ ] Mesh m_received copies
 - [x] HTTP client (HttpClient: keep-alive, chunked, redirects, timeouts, cancel, streaming, decompressor hook).
       [ ] async DNS; browser fetch backend; wire IMediaCodecs::Decompress in the engine's default HttpClient
-- [ ] TLS through the OS: SChannel / Network.framework / OpenSSL 3 loaded at run time; then wss://
+- [x] TLS through the OS (OpenSSL 3 dlopen / Secure Transport / SChannel) + https + wss:// client.
+      [ ] SChannel never run (xtx-win off): check the http test there; macOS: Network.framework instead of the
+      deprecated Secure Transport (TLS 1.3); TLS server sessions only on OpenSSL; online check (real CAs) in CI
 - [ ] p2p relay-only loss towards Mac residents (intermittent, CI): resident keepalive / rejoin on silence, per-member
       server counters; also the xtx relay-only 74-100% loss - check the relay host
 - [ ] CI p2p oddity: m5-air -> xtx-linux IPv4 45% ping loss while the 8 MB transfer is fine

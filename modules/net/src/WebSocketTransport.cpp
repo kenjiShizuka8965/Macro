@@ -1,4 +1,5 @@
 #include "macro/net/WebSocketTransport.hpp"
+#include "tls/Tls.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -258,6 +259,9 @@ struct WebSocketTransport::Impl {
         std::vector<std::byte> fragments; ///< a fragmented message so far
         double lastPing = -1e9;
         TransportStats stats;
+        std::unique_ptr<tls::Session> tls; ///< wss://: TLS over the socket (`in` / `out` stay plaintext)
+        bool tlsReady = false;
+        std::string cipherOut;             ///< wss://: encrypted bytes not yet sent
     };
     SocketHandle listener = kNoSocket;
     std::uint16_t port = 0;
@@ -373,14 +377,28 @@ std::uint16_t WebSocketTransport::LocalPort() const { return m->port; }
 PeerId WebSocketTransport::Connect(const std::string& address, const TransportDesc& desc) {
     m->maxMessage = desc.maxMessageBytes;
     std::string rest = address;
-    if (rest.rfind("ws://", 0) == 0) { rest = rest.substr(5); }
-    else if (rest.rfind("wss://", 0) == 0) { return PeerId{}; } // (native TLS: not built in; use a ws:// address)
+    bool secure = false, schemed = false;
+    if (rest.rfind("ws://", 0) == 0) { rest = rest.substr(5), schemed = true; }
+    else if (rest.rfind("wss://", 0) == 0) { rest = rest.substr(6), secure = true, schemed = true; }
     const std::size_t slash = rest.find('/');
-    const std::string hostPort = rest.substr(0, slash), path = slash == std::string::npos ? "/" : rest.substr(slash);
-    const std::size_t colon = hostPort.rfind(':');
-    if (colon == std::string::npos) { return PeerId{}; }
+    std::string hostPort = rest.substr(0, slash);
+    const std::string path = slash == std::string::npos ? "/" : rest.substr(slash);
+    std::size_t colon = hostPort.rfind(':');
+    if (colon != std::string::npos && hostPort.find(']', colon) != std::string::npos) { colon = std::string::npos; } // ("[::1]" alone)
+    if (colon == std::string::npos) {
+        if (!schemed) { return PeerId{}; }
+        colon = hostPort.size(), hostPort += secure ? ":443" : ":80";
+    }
     std::string host = hostPort.substr(0, colon);
     if (host.size() > 1 && host.front() == '[') { host = host.substr(1, host.size() - 2); }
+    std::unique_ptr<tls::Session> session;
+    if (secure) {
+        std::string error;
+        tls::Options o;
+        o.host = host, o.extraCaPem = extraCaPem;
+        session = tls::Create(o, error);
+        if (!session) { return PeerId{}; }
+    }
     addrinfo hints{}, *res = nullptr;
     hints.ai_socktype = SOCK_STREAM, hints.ai_family = AF_UNSPEC;
     if (getaddrinfo(host.c_str(), hostPort.substr(colon + 1).c_str(), &hints, &res) != 0 || !res) { return PeerId{}; }
@@ -393,11 +411,14 @@ PeerId WebSocketTransport::Connect(const std::string& address, const TransportDe
     int on = 1;
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
     Impl::Conn c;
-    c.socket = s, c.client = true, c.host = hostPort, c.path = path, c.address = hostPort;
+    c.socket = s, c.client = true, c.host = hostPort, c.path = path, c.address = hostPort, c.tls = std::move(session);
+    if (c.tls) { // (the default port is left out of Host, as browsers do)
+        if (hostPort.size() > 4 && hostPort.compare(hostPort.size() - 4, 4, ":443") == 0) { c.host = hostPort.substr(0, hostPort.size() - 4); }
+    } else if (hostPort.size() > 3 && hostPort.compare(hostPort.size() - 3, 3, ":80") == 0) { c.host = hostPort.substr(0, hostPort.size() - 3); }
     std::uint8_t nonce[16];
     for (auto& b : nonce) { b = std::uint8_t(m->rng()); }
     c.key = Base64(nonce, 16);
-    c.out = "GET " + path + " HTTP/1.1\r\nHost: " + hostPort + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + c.key +
+    c.out = "GET " + path + " HTTP/1.1\r\nHost: " + c.host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + c.key +
             "\r\nSec-WebSocket-Version: 13\r\n\r\n";
     const std::uint32_t id = m->nextId++;
     m->conns[id] = std::move(c);
@@ -409,7 +430,10 @@ void WebSocketTransport::Disconnect(PeerId peer) {
     if (it == m->conns.end()) { return; }
     if (it->second.state == Impl::State::Open) {
         m->Frame(it->second, 8, nullptr, 0, 0, false);
-        send(it->second.socket, it->second.out.data(), int(it->second.out.size()), 0); // best effort
+        Impl::Conn& c = it->second;
+        if (c.tls && c.tlsReady && c.tls->Write(std::as_bytes(std::span(c.out)))) { c.out.clear(), c.tls->TakeCipher(c.cipherOut); }
+        const std::string& wire = c.tls ? c.cipherOut : c.out;
+        send(c.socket, wire.data(), int(wire.size()), 0); // best effort
     }
     CloseSocket(it->second.socket);
     m->conns.erase(it);
@@ -475,13 +499,26 @@ void WebSocketTransport::Poll(std::vector<NetEvent>& out) {
         if (c.state == Impl::State::Handshake || c.state == Impl::State::Open) {
             for (;;) { // read what arrived
                 const auto n = recv(c.socket, buf, int(sizeof buf), 0);
-                if (n > 0) { c.in.append(buf, std::size_t(n)); continue; }
+                if (n > 0) {
+                    if (c.tls) { c.tls->PutCipher({reinterpret_cast<const std::byte*>(buf), std::size_t(n)}); }
+                    else { c.in.append(buf, std::size_t(n)); }
+                    continue;
+                }
                 if (n == 0) { m->Close(c, "closed by peer"); }
                 else if (!WouldBlock(LastError())) { m->Close(c, "connection lost"); }
                 break;
             }
+            if (c.tls && c.state != Impl::State::Closed) { // wss://: handshake first, then decrypt into `in`
+                if (!c.tlsReady) {
+                    const tls::Session::Progress p = c.tls->Handshake();
+                    if (p == tls::Session::Progress::Failed) { m->Close(c, "TLS: " + c.tls->Error()); }
+                    c.tlsReady = p == tls::Session::Progress::Done;
+                }
+                if (c.tlsReady && !c.tls->Read(c.in)) { m->Close(c, "closed by peer"); }
+                c.tls->TakeCipher(c.cipherOut);
+            }
         }
-        if (c.state == Impl::State::Handshake) {
+        if (c.state == Impl::State::Handshake && (!c.tls || c.tlsReady)) {
             const std::size_t end = c.in.find("\r\n\r\n");
             if (end != std::string::npos) {
                 const std::string head = c.in.substr(0, end + 2);
@@ -511,13 +548,21 @@ void WebSocketTransport::Poll(std::vector<NetEvent>& out) {
             }
         }
         // write what is queued
-        while (!c.out.empty() && c.state != Impl::State::Connecting) {
-            const auto n = send(c.socket, c.out.data(), int(std::min<std::size_t>(c.out.size(), 1 << 20)), 0);
-            if (n > 0) { c.out.erase(0, std::size_t(n)); continue; }
-            if (!WouldBlock(LastError())) { m->Close(c, "connection lost"); c.out.clear(); }
+        if (c.tls && c.state != Impl::State::Connecting) { // wss://: encrypt what is queued, send the ciphertext
+            if (c.tlsReady && !c.out.empty()) {
+                if (!c.tls->Write(std::as_bytes(std::span(c.out)))) { m->Close(c, "TLS: " + c.tls->Error()); }
+                c.out.clear();
+            }
+            c.tls->TakeCipher(c.cipherOut);
+        }
+        std::string& wire = c.tls ? c.cipherOut : c.out;
+        while (!wire.empty() && c.state != Impl::State::Connecting) {
+            const auto n = send(c.socket, wire.data(), int(std::min<std::size_t>(wire.size(), 1 << 20)), 0);
+            if (n > 0) { wire.erase(0, std::size_t(n)); continue; }
+            if (!WouldBlock(LastError())) { m->Close(c, "connection lost"); wire.clear(); }
             break;
         }
-        c.stats.queuedBytes = std::uint32_t(c.out.size());
+        c.stats.queuedBytes = std::uint32_t(c.out.size() + c.cipherOut.size());
         if (c.state == Impl::State::Closed) {
             if (c.client || c.announced) { out.push_back({NetEvent::Type::Disconnected, PeerId{id}, 0, {}, c.reason}); }
             CloseSocket(c.socket);

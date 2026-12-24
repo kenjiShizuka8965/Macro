@@ -5,8 +5,9 @@
 //
 // Each WebSocket binary message carries one transport message: [channel byte][payload]. TCP delivers everything in
 // order, so every channel is reliable here (voice's jitter buffer copes; a lost Wi-Fi packet stalls the stream
-// briefly instead of dropping a frame). No encryption of its own: serve wss:// through a TLS front (the page must
-// be https for the microphone anyway; tools/web/serve_https.py).
+// briefly instead of dropping a frame). Natively Connect also dials wss:// through the operating system's TLS
+// (net/src/tls: OpenSSL / SChannel / Secure Transport); Listen serves plain ws:// - put a TLS front before it
+// (the page must be https for the microphone anyway; tools/web/serve_https.py).
 #pragma once
 #include <memory>
 #include "macro/net/INetTransport.hpp"
@@ -19,7 +20,8 @@ public:
     ~WebSocketTransport() override;
     /// ws:// on TCP `port` (0: any; LocalPort() says which). Always false in a browser.
     bool Listen(std::uint16_t port, const TransportDesc& desc) override;
-    /// "ws://host:port/path", "host:port" (path "/"); in a browser also "wss://..." and a path relative to the page.
+    /// "ws://host[:port]/path", "wss://host[:port]/path" (TLS, checked against the system's trust store + extraCaPem),
+    /// "host:port" (path "/"); in a browser also a path relative to the page.
     PeerId Connect(const std::string& address, const TransportDesc& desc) override;
     void Disconnect(PeerId peer) override;
     bool Send(PeerId peer, std::uint8_t channel, std::span<const std::byte> bytes) override;
@@ -29,6 +31,7 @@ public:
     std::string PeerAddress(PeerId peer) const override;
     void WaitHandles(std::vector<std::intptr_t>& out) const override;
     std::uint16_t LocalPort() const;
+    std::string extraCaPem; ///< wss://: also trust these PEM certificates (a private server, tests)
 
 private:
     struct Impl;

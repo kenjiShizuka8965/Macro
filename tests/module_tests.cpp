@@ -1,6 +1,7 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
 #include "macro/net/PeerTransport.hpp"
 #include "macro/net/HttpClient.hpp"
+#include "macro/net/WebSocketTransport.hpp"
 #include "../modules/net/src/tls/Tls.hpp"
 #include "macro/net/Mesh.hpp"
 #include "macro/net/BlobTransfer.hpp"
@@ -4434,6 +4435,121 @@ void TestRollbackSession() {
 /// through loss, jitter and duplication (intact, in order), lanes (a high-priority message overtakes a bulk transfer),
 /// a pinned identity, the connection limit, disconnects and timeouts; then a real UDP round trip on localhost.
 namespace macro::net::detail { bool AeadSelfTest(); }
+/// Native WebSocket transport: ws:// both ways (connect, messages each way, a 200 KB message, disconnect), then
+/// wss:// through a local TLS front (the OS library's server side) forwarding to the same ws:// listener.
+void TestWebSocketTransport() {
+#if !defined(_WIN32) && !defined(__wasi__)
+    using namespace macro::net;
+    TransportDesc desc;
+    desc.maxMessageBytes = 1u << 20;
+    WebSocketTransport server;
+    CHECK(server.Listen(0, desc));
+    const std::uint16_t port = server.LocalPort();
+    std::vector<std::byte> big(200000);
+    for (std::size_t i = 0; i < big.size(); ++i) { big[i] = std::byte(i * 7); }
+    auto session = [&](const std::string& address, WebSocketTransport& client, const std::function<void()>& pump) {
+        const PeerId to = client.Connect(address, desc);
+        CHECK(to.IsValid());
+        std::vector<NetEvent> se, ce;
+        PeerId fromClient{};
+        bool clientUp = false, gotHello = false, gotBig = false, gotReply = false;
+        for (int i = 0; i < 4000 && !(gotHello && gotBig && gotReply); ++i) {
+            pump();
+            se.clear(), ce.clear();
+            server.Poll(se), client.Poll(ce);
+            for (const NetEvent& e : ce) {
+                if (e.type == NetEvent::Type::Connected) { clientUp = true; const std::byte hi[] = {std::byte('h'), std::byte('i')}; client.Send(to, 1, hi), client.Send(to, 0, big); }
+                if (e.type == NetEvent::Type::Message && e.payload.size() == 5) { gotReply = true; }
+            }
+            for (const NetEvent& e : se) {
+                if (e.type == NetEvent::Type::Connected) { fromClient = e.peer; }
+                if (e.type == NetEvent::Type::Message && e.channel == 1 && e.payload.size() == 2) { gotHello = true; const std::byte r[] = {std::byte('r'), std::byte('e'), std::byte('p'), std::byte('l'), std::byte('y')}; server.Send(e.peer, 0, r); }
+                if (e.type == NetEvent::Type::Message && e.channel == 0 && e.payload == big) { gotBig = true; }
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        CHECK(clientUp && fromClient.IsValid() && gotHello && gotBig && gotReply);
+        client.Disconnect(to);
+        bool serverSawClose = false;
+        for (int i = 0; i < 400 && !serverSawClose; ++i) {
+            pump();
+            se.clear(), server.Poll(se);
+            ce.clear(), client.Poll(ce);
+            for (const NetEvent& e : se) { serverSawClose |= e.type == NetEvent::Type::Disconnected && e.peer == fromClient; }
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        CHECK(serverSawClose);
+        return gotHello && gotBig && gotReply;
+    };
+    WebSocketTransport plain;
+    const bool wsOk = session("ws://127.0.0.1:" + std::to_string(port) + "/room", plain, [] {});
+    std::string wssNote = "no TLS server here";
+    if (tls::ServerSupported()) {
+        auto readText = [](const char* path) { std::ifstream f(path, std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); };
+        const std::string certPem = readText("tests/data/tls/test-localhost.pem"), keyPem = readText("tests/data/tls/test-localhost.key");
+        const int front = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET, a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        CHECK(bind(front, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 && listen(front, 4) == 0);
+        socklen_t alen = sizeof a;
+        getsockname(front, reinterpret_cast<sockaddr*>(&a), &alen);
+        fcntl(front, F_SETFL, O_NONBLOCK);
+        struct Pipe { int down = -1, up = -1; std::unique_ptr<tls::Session> s; bool ready = false; std::string plain; };
+        std::vector<Pipe> pipes;
+        auto pump = [&] { // the TLS front: decrypt from the client to the ws:// listener and encrypt the way back
+            for (int fd; (fd = accept(front, nullptr, nullptr)) >= 0;) {
+                fcntl(fd, F_SETFL, O_NONBLOCK);
+                Pipe p;
+                p.down = fd;
+                tls::Options o;
+                o.server = true, o.certPem = certPem, o.keyPem = keyPem;
+                std::string err;
+                p.s = tls::Create(o, err);
+                p.up = socket(AF_INET, SOCK_STREAM, 0);
+                sockaddr_in u{};
+                u.sin_family = AF_INET, u.sin_addr.s_addr = htonl(INADDR_LOOPBACK), u.sin_port = htons(port);
+                connect(p.up, reinterpret_cast<sockaddr*>(&u), sizeof u);
+                fcntl(p.up, F_SETFL, O_NONBLOCK);
+                pipes.push_back(std::move(p));
+            }
+            for (Pipe& p : pipes) {
+                char b[16384];
+                ssize_t n = 0;
+                while ((n = recv(p.down, b, sizeof b, 0)) > 0) { p.s->PutCipher({reinterpret_cast<const std::byte*>(b), std::size_t(n)}); }
+                if (n == 0 && p.up >= 0) { shutdown(p.up, SHUT_WR); } // (the client went: pass the close on)
+                if (!p.ready) { p.ready = p.s->Handshake() == tls::Session::Progress::Done; }
+                if (p.ready) {
+                    p.plain.clear(), p.s->Read(p.plain);
+                    for (std::size_t at = 0; at < p.plain.size();) { const ssize_t n = send(p.up, p.plain.data() + at, p.plain.size() - at, MSG_NOSIGNAL); if (n <= 0 && errno != EAGAIN) { break; } if (n <= 0) { std::this_thread::yield(); continue; } at += std::size_t(n); }
+                    for (ssize_t n; (n = recv(p.up, b, sizeof b, 0)) > 0;) { p.s->Write({reinterpret_cast<const std::byte*>(b), std::size_t(n)}); }
+                }
+                std::string out;
+                p.s->TakeCipher(out);
+                for (std::size_t at = 0; at < out.size();) { const ssize_t n = send(p.down, out.data() + at, out.size() - at, MSG_NOSIGNAL); if (n <= 0 && errno != EAGAIN) { break; } if (n <= 0) { std::this_thread::yield(); continue; } at += std::size_t(n); }
+            }
+        };
+        WebSocketTransport secure;
+        secure.extraCaPem = certPem;
+        const bool wssOk = session("wss://127.0.0.1:" + std::to_string(ntohs(a.sin_port)) + "/room", secure, pump);
+        WebSocketTransport untrusting; // (a self-signed front without extraCaPem: the connection must fail)
+        const PeerId bad = untrusting.Connect("wss://127.0.0.1:" + std::to_string(ntohs(a.sin_port)) + "/", desc);
+        std::string why;
+        for (int i = 0; i < 2000 && why.empty(); ++i) {
+            pump();
+            std::vector<NetEvent> ev;
+            untrusting.Poll(ev);
+            for (const NetEvent& e : ev) { if (e.type == NetEvent::Type::Disconnected && e.peer == bad) { why = e.reason.empty() ? "?" : e.reason; } }
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        CHECK(why.find("TLS") != std::string::npos);
+        wssNote = std::string(wssOk ? "wss ok" : "wss FAILED") + ", untrusted front refused (" + why + ")";
+        for (Pipe& p : pipes) { close(p.down), close(p.up); }
+        close(front);
+    }
+    std::printf("websocket: ws %s, 200 KB message, close seen; %s\n", wsOk ? "ok" : "FAILED", wssNote.c_str());
+#endif
+}
+
 /// HTTP client against a tiny server polled in the same loop: fixed length, chunked, redirect, keep-alive reuse,
 /// close-delimited bodies, Content-Encoding through the decompressor hook, 404, a refused connection, URL parsing.
 void TestHttpClient() {
@@ -5866,7 +5982,7 @@ int main() {
         for (const std::string& u : macro::ui::TakeUnsupportedCss()) { std::printf("unsupported: %s\n", u.c_str()); }
         return 0;
     }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "http") { TestHttpClient(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "http") { TestHttpClient(); TestWebSocketTransport(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
@@ -5906,6 +6022,7 @@ int main() {
     TestNetSession();
     TestPeerTransport();
     TestHttpClient();
+    TestWebSocketTransport();
     TestMesh();
     TestBlobs();
     TestModSigning();

@@ -1722,3 +1722,16 @@
   build returns an error (fetch backend later). DNS is blocking getaddrinfo (as the WS client) - TODO async.
   TestHttpClient (MACRO_MODULE_TEST=http) runs a tiny in-loop server: 7 requests on one host used 3 connections.
 - Checks: module tests all pass, fuzz-short, lint 0, web + Windows builds, mac single-file compiles.
+
+## 24 Dec 18:42
+- C3 TLS through the OS (modules/net/src/tls): Session interface over memory (PutCipher / TakeCipher / Write /
+  Read); OpenSSL 3 dlopen'd on Linux (client + server, system store + extraCaPem, SNI + SSL_set1_host); Secure
+  Transport on macOS (client, TLS 1.2, own trust check at server-auth with the SSL host policy; API declared by
+  hand so it compiles in cross builds); SChannel on Windows (client; auto validation, or chain + SSL policy with
+  extra anchors) - compile-checked only (xtx off). HttpClient: https; WebSocketTransport: wss:// client.
+- Bugs found by CI / tests: macOS + Windows refuse send() while a non-blocking connect is in progress (all HTTP
+  requests failed on the M5) -> wait for writability + SO_ERROR; SO_NOSIGPIPE on Apple; an empty PEM crashed
+  OpenSSL (null memory BIO). macmini green on 157cc51 incl. "Secure Transport (client only)".
+- Tests: TestHttpClient (+ local https server, untrusted cert refused), new TestWebSocketTransport (ws both ways,
+  200 KB message, close; wss through a local TLS front, untrusted front refused). MACRO_MODULE_TEST=http runs both.
+- Lesson: run the targeted test BEFORE safe_commit (21bddd1 went out with a crash, fixed in 6b12879).
