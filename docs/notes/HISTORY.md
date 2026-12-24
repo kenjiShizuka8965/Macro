@@ -1404,3 +1404,11 @@
     fixed 65-slot lists (the spare slot takes misses: no atomics), same header layout the lit pass reads. Identical to
     the CPU grid where no cluster is full; with 200 overlapping lights it is brighter (the CPU's conservative boxes
     fill 64-slot lists with lights that miss, dropping real ones).
+- 2026-12-24 01:24 Indirect draws on Metal and WebGPU too (GPU-counted mesh passes): Metal - per-slot shared args
+    buffer sized before recording, a blit copies each count in before the render encoder, then
+    draw(Indexed)Primitives:indirectBuffer:; WebGPU - a 5th word per draw (the count's heap word), JS writes the args
+    through the queue, copyBufferToBuffer before beginRenderPass, draw(Indexed)Indirect - only with the
+    "indirect-first-instance" feature (our instance index carries draw << 16), else plain draws. Metal compiles
+    (aarch64-macos); CI macmini runs it. Web build was broken by the atmosphere's std::mutex (no threads library in
+    wasm) and then thread_local (needs __cxa_thread_atexit): the transmittance table now lives in AtmosphereBake.
+    Final check: module + gfx suites, web gfx tests, lint, render_validate, Windows build - all pass.

@@ -187,8 +187,12 @@ public:
                                                              std::uint32_t(m_pack), root(layout.slotOffset[s.output], s.desc.width, s.desc.height, FormatCode(s.desc.format)),
                                                              load, loadRoot, it->second, loadDepth ? 1u : 0u, (continues ? 1u : 0u) | (chainsOn ? 2u : 0u),
                                                              std::uint32_t(node.draws.size())});
+                        // per draw: first vertex, count, first index word (~0: not indexed), copies, the GPU count's heap word (~0: none)
+                        const bool counted = node.countBuffer >= 0 && s.storage > std::uint32_t(node.countBuffer);
+                        const std::uint32_t countSlot = counted ? s.inputs[s.inputs.size() - (node.hasBase ? 1 : 0) - s.storage + std::uint32_t(node.countBuffer)] : 0;
                         for (std::size_t d = 0; d < node.draws.size(); ++d) {
-                            m_commands.insert(m_commands.end(), {layout.meshFirst[i][d], node.draws[d].vertexCount, layout.meshIndex[i][d], node.draws[d].instances});
+                            m_commands.insert(m_commands.end(), {layout.meshFirst[i][d], node.draws[d].vertexCount, layout.meshIndex[i][d], node.draws[d].instances,
+                                                                 counted ? layout.slotOffset[countSlot] + node.draws[d].countWord : ~0u});
                         }
                         break;
                     }

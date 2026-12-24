@@ -1107,5 +1107,7 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 
 ## GPU culling follow-ups (24 Dec)
 - [done 24 Dec] Vulkan indirect draws; Hi-Z occlusion culling (last frame's depth); shadow cascade culling.
-- Next: two-phase occlusion (re-test the culled against this frame's depth: no disocclusion lag); local shadow tile
-  culling; cluster light grid build on the GPU; Metal / WebGPU indirect draws.
+- [done 24 Dec] occlusion against this frame's depth pre-pass (no lag); local shadow tile culling; GPU cluster
+  build (>= 256 lights); Metal / WebGPU indirect draws.
+- Later: cull the depth pre-pass itself (frustum; needs the motion pass's previous-instance indexing kept); use the
+  pre-pass depth as the lit passes' depth (equal test: no overdraw shading); occlusion without a pre-pass.

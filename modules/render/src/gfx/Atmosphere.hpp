@@ -20,6 +20,8 @@ struct AtmosphereBake {
     std::array<float, 3> sunTransmittance{1, 1, 1}; ///< from the viewer's altitude towards the sun
     std::array<float, 3> ambientSky{}, ambientGround{}; ///< cosine-weighted mean radiance of the upper / lower hemisphere
     std::array<float, 3> extinction{};              ///< per metre at the ground (aerial perspective)
+    std::vector<float> transmittance;               ///< the transmittance table (altitude x cos zenith), built for these scattering scales:
+    float transmittanceScales[2] = {-1, -1};
 };
 
 /// Bakes (if anything changed) for a sun travelling along `sunDirection` (a directional light's direction) with

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <mutex>
 
 namespace macro::gfx3d {
 
@@ -36,10 +35,9 @@ float DistanceToGround(float r, float mu) { // -1: misses
 /// ground; 0 where the ray meets the ground. Built once per scattering scale pair.
 struct Transmittance {
     static constexpr int kMu = 128, kH = 32;
-    float rs = -1, ms = -1;
-    std::vector<float> t;
-    void Build(float rayleigh, float mie) {
-        rs = rayleigh, ms = mie, t.assign(std::size_t(kMu) * kH * 3, 0.0f);
+    std::vector<float>& t; // (the bake's: kept with it between bakes)
+    void Build(float rs, float ms) {
+        t.assign(std::size_t(kMu) * kH * 3, 0.0f);
         for (int j = 0; j < kH; ++j) {
             const float a = float(j) / (kH - 1), h = a * a * (kRt - kRg), r = kRg + h;
             for (int i = 0; i < kMu; ++i) {
@@ -69,13 +67,6 @@ struct Transmittance {
     }
 };
 
-const Transmittance& TransmittanceFor(float rayleigh, float mie) {
-    static std::mutex lock;
-    static Transmittance table;
-    std::scoped_lock guard(lock);
-    if (table.rs != rayleigh || table.ms != mie) { table.Build(rayleigh, mie); }
-    return table;
-}
 
 } // namespace
 
@@ -87,7 +78,10 @@ bool BakeAtmosphere(const View3D::Atmosphere& settings, Vec3 sunDirection, std::
     for (float v : inputs) { version = (version ^ std::bit_cast<std::uint32_t>(v)) * 1099511628211ull; }
     if (version == out.version && !out.skyView.empty()) { return false; } // (the table is relative to the sun's azimuth: only its height matters)
     out.version = version;
-    const Transmittance& T = TransmittanceFor(rs, ms);
+    Transmittance T{out.transmittance};
+    if (out.transmittanceScales[0] != rs || out.transmittanceScales[1] != ms || out.transmittance.empty()) {
+        T.Build(rs, ms), out.transmittanceScales[0] = rs, out.transmittanceScales[1] = ms;
+    }
     const float r0 = kRg + std::max(altitudeMetres * 0.001f, 0.001f);
     const float sinS = std::clamp(towards.y, -1.0f, 1.0f), cosS = std::sqrt(std::max(0.0f, 1.0f - sinS * sinS));
     constexpr int W = AtmosphereBake::kWidth, H = AtmosphereBake::kHeight, kSteps = 32;

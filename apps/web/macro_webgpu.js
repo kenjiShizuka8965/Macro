@@ -29,6 +29,7 @@ const MacroWebGpu = (() => {
   let heapGroupRW = null, heapGroupRO = null;
   // GPU timestamps per pass ("timestamp-query", where the browser offers it): [frame, [cmdOffset, ms]...] of the newest
   // frame the GPU finished; the engine takes them with wgpu.timings().
+  let indirectFirstInstance = false, indirect = null, indirectBytes = 0, indirectUsed = 0; // GPU-counted mesh draws' arguments
   let timestamps = false, querySet = null, resolveBuffer = null, readPool = [], readsInFlight = 0, frameNo = 0, latestTimings = null;
   const kQueries = 512;
   let captureNext = null; // resolve function: the next presented frame is copied out (tests, web screenshots)
@@ -41,8 +42,10 @@ const MacroWebGpu = (() => {
     if (!adapter) { console.log("MacroEngine WebGPU: no adapter"); return false; }
     float32Blend = adapter.features.has("float32-blendable");
     timestamps = adapter.features.has("timestamp-query");
+    indirectFirstInstance = adapter.features.has("indirect-first-instance"); // (indirect draws keep our instance = draw << 16 base)
     device = await adapter.requestDevice({
-      requiredFeatures: [...(float32Blend ? ["float32-blendable"] : []), ...(timestamps ? ["timestamp-query"] : [])],
+      requiredFeatures: [...(float32Blend ? ["float32-blendable"] : []), ...(timestamps ? ["timestamp-query"] : []),
+                         ...(indirectFirstInstance ? ["indirect-first-instance"] : [])],
       requiredLimits: {
         maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
         maxBufferSize: adapter.limits.maxBufferSize,
@@ -203,6 +206,7 @@ const MacroWebGpu = (() => {
         if (roots) bindGroups();
       },
       frame(stagedPtr, stagedBytes, frameBaseBytes, rootsPtr, rootCount, cmdPtr, cmdCount) {
+        indirectUsed = 0;
         // Frame data and roots go in through the queue (ordered before this frame's commands, after earlier frames').
         if (stagedBytes > 0) device.queue.writeBuffer(heap, frameBaseBytes, getMemory().buffer, stagedPtr, stagedBytes);
         const needRoots = Math.max(1, rootCount) * 256;
@@ -310,6 +314,34 @@ const MacroWebGpu = (() => {
               // Chained mesh passes (flags bit 0 = continue the open pass, bit 1 = the next continues this one) share one
               // render pass: no pack into the heap, no reload of colour and depth between them.
               const continues = (flags & 1) && rasterPass;
+              // GPU-counted draws (5th word: the count's heap word) draw indirectly: arguments written through the queue,
+              // the instance count copied in from the heap before the render pass (not inside an open one).
+              const indirectAt = new Array(drawCount).fill(-1);
+              if (!continues && indirectFirstInstance) {
+                const args = [];
+                for (let d = 0; d < drawCount; d++) {
+                  const at = i + 15 + d * 5, first = cmd[at], count = cmd[at + 1], index = cmd[at + 2], copies = cmd[at + 3], countWord = cmd[at + 4];
+                  if (countWord === 0xffffffff || count === 0 || copies === 0) continue;
+                  indirectAt[d] = args.length * 4; // (relative to this pass's arguments)
+                  if (index !== 0xffffffff) args.push(count, 0, index, first, d << 16); else args.push(count, 0, first, d << 16, 0);
+                }
+                if (args.length) {
+                  const bytes = args.length * 4;
+                  if (!indirect || indirectUsed + bytes > indirectBytes) { // (a new buffer: the draws already recorded keep the old one)
+                    indirectBytes = Math.max(indirectBytes * 2, 4096, bytes * 2);
+                    indirect = device.createBuffer({ size: indirectBytes, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST });
+                    indirectUsed = 0;
+                  }
+                  device.queue.writeBuffer(indirect, indirectUsed, new Uint32Array(args));
+                  for (let d = 0; d < drawCount; d++) {
+                    if (indirectAt[d] < 0) continue;
+                    indirectAt[d] += indirectUsed;
+                    encoder.copyBufferToBuffer(heap, cmd[i + 15 + d * 5 + 4] * 4, indirect, indirectAt[d] + 4, 4);
+                  }
+                  indirectUsed += bytes;
+                }
+              }
+              const drawBuffer = indirect;
               const rp = continues ? rasterPass : encoder.beginRenderPass({
                 colorAttachments: [{ view: t.view, loadOp: "clear", storeOp: "store", clearValue: { r: c[0], g: c[1], b: c[2], a: c[3] } }],
                 depthStencilAttachment: { view: depth.view, depthLoadOp: loadDepth ? "load" : "clear", depthStoreOp: "store", depthClearValue: 1 },
@@ -323,17 +355,19 @@ const MacroWebGpu = (() => {
               rp.setBindGroup(0, heapGroupRO, [root * 256]);
               let indexBound = false;
               for (let d = 0; d < drawCount; d++) {
-                const first = cmd[i + 15 + d * 4], count = cmd[i + 16 + d * 4], index = cmd[i + 17 + d * 4], copies = cmd[i + 18 + d * 4];
+                const first = cmd[i + 15 + d * 5], count = cmd[i + 16 + d * 5], index = cmd[i + 17 + d * 5], copies = cmd[i + 18 + d * 5];
                 if (count === 0 || copies === 0) continue;
                 // instance index = draw << 16 | copy (the shader splits it: record, InstanceIndex)
                 if (index !== 0xffffffff) { // indexed: index words in the heap, `first` the base vertex
                   if (!indexBound) { rp.setIndexBuffer(heap, "uint32"); indexBound = true; }
+                  if (indirectAt[d] >= 0) { rp.drawIndexedIndirect(drawBuffer, indirectAt[d]); continue; }
                   rp.drawIndexed(count, copies, index, first, d << 16);
                 } else {
+                  if (indirectAt[d] >= 0) { rp.drawIndirect(drawBuffer, indirectAt[d]); continue; }
                   rp.draw(count, copies, first, d << 16);
                 }
               }
-              const next = i + 15 + drawCount * 4;
+              const next = i + 15 + drawCount * 5;
               if (flags & 2) { rasterPass = rp; i = next; break; } // the next MESH continues in this pass
               rasterPass = null;
               rp.end();

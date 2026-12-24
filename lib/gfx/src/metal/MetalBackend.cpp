@@ -95,7 +95,7 @@ class MetalBackend final : public IBackend {
 public:
     ~MetalBackend() override {
         FinishAll(); // pending ReadbackLater callbacks still get their pixels
-        for (auto& slot : m_slots) { Release(slot.upload), Release(slot.readback), Release(slot.samples); }
+        for (auto& slot : m_slots) { Release(slot.upload), Release(slot.readback), Release(slot.samples), Release(slot.indirect); }
         for (auto& [key, t] : m_targets) { Release(t); }
         for (auto* table : {&m_kernels, &m_programs}) {
             for (auto& [key, p] : *table) { Release(p); }
@@ -215,6 +215,8 @@ private:
         id commands = nullptr; // retained while in flight
         id upload = nullptr, readback = nullptr;
         NSUInteger uploadBytes = 0, readbackBytes = 0;
+        id indirect = nullptr;     // draw arguments of GPU-counted mesh passes (written here, instance counts copied in)
+        NSUInteger indirectBytes = 0;
         std::vector<Later> later;
         std::vector<std::pair<std::string, id>> profiled; ///< MACRO_GPU_PROFILE: committed per-step command buffers
         // GPU timestamps at the start and end of every pass (counter sample buffer), resolved when the frame is done.
@@ -260,6 +262,17 @@ private:
         }
         if (!Ensure(slot.readback, slot.readbackBytes, std::max<NSUInteger>(NSUInteger(layout.readBytes), 16), kResourceShared)) {
             LogPrintf(LogLevel::Warning, "[metal] cannot allocate %llu bytes of readback buffer: frame skipped\n", (unsigned long long)layout.readBytes);
+            AbandonHeapFrame(m_heapState, layout);
+            return;
+        }
+        // GPU-counted mesh passes (MeshPass::countBuffer) draw indirectly: room for every draw's arguments (5 words).
+        NSUInteger indirectNeed = 16, indirectUsed = 0;
+        for (const Step& s : plan.steps) {
+            const FrameNode& node = nodes[s.node];
+            if (s.kind == StepKind::Raster && node.mesh && node.countBuffer >= 0) { indirectNeed += NSUInteger(node.draws.size()) * 20; }
+        }
+        if (!Ensure(slot.indirect, slot.indirectBytes, indirectNeed, kResourceShared)) {
+            LogPrintf(LogLevel::Warning, "[metal] cannot allocate the indirect argument buffer: frame skipped\n");
             AbandonHeapFrame(m_heapState, layout);
             return;
         }
@@ -403,6 +416,27 @@ private:
                         const std::string depthKey = node.depthName + "," + std::to_string(s.desc.width) + "," + std::to_string(s.desc.height);
                         const bool loadDepth = !node.clearDepth && !node.depthName.empty() && m_depthInitialised.contains(depthKey);
                         if (!node.depthName.empty() && DepthTarget(depthKey, s.desc.width, s.desc.height)) { m_depthInitialised.insert(depthKey); } // (exists: checked before recording)
+                        // Counted pass starting its own render pass: each draw's instance count copied into its arguments
+                        // (a blit before the pass; a pass that continues an open one keeps the plain draw).
+                        std::vector<NSUInteger> indirectAt;
+                        if (node.countBuffer >= 0 && !continues && s.storage > std::uint32_t(node.countBuffer)) {
+                            const std::uint32_t countSlot = s.inputs[s.inputs.size() - (node.hasBase ? 1 : 0) - s.storage + std::uint32_t(node.countBuffer)];
+                            auto* base = static_cast<std::uint8_t*>(Send<void*>(slot.indirect, "contents"));
+                            id be = nullptr;
+                            indirectAt.assign(node.draws.size(), ~NSUInteger(0));
+                            for (std::size_t d = 0; d < node.draws.size(); ++d) {
+                                const MeshDraw& md = node.draws[d];
+                                if (md.vertexCount == 0 || md.instances == 0 || indirectUsed + 20 > slot.indirectBytes) { continue; }
+                                auto* w = reinterpret_cast<std::uint32_t*>(base + indirectUsed);
+                                if (layout.meshIndex[i][d] != ~0u) { w[0] = md.vertexCount, w[1] = 0, w[2] = 0, w[3] = layout.meshFirst[i][d], w[4] = std::uint32_t(d) << 16; } // (indexCount, instanceCount, indexStart, baseVertex, baseInstance)
+                                else { w[0] = md.vertexCount, w[1] = 0, w[2] = layout.meshFirst[i][d], w[3] = std::uint32_t(d) << 16; } // (vertexCount, instanceCount, vertexStart, baseInstance)
+                                if (!be) { be = blit(); }
+                                Send<void, id, NSUInteger, id, NSUInteger, NSUInteger>(be, "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", m_heap,
+                                                                                    NSUInteger(layout.slotOffset[countSlot] + md.countWord) * 4, slot.indirect, indirectUsed + 4, 4);
+                                indirectAt[d] = indirectUsed, indirectUsed += 20;
+                            }
+                            if (be) { Send<void>(be, "endEncoding"); }
+                        }
                         id e = continues ? openPass : nullptr;
                         if (!e) {
                             id pass = SendClass("MTLRenderPassDescriptor", "renderPassDescriptor");
@@ -437,6 +471,16 @@ private:
                             for (std::size_t d = 0; d < node.draws.size(); ++d) {
                                 const NSUInteger count = node.draws[d].vertexCount;
                                 if (count == 0 || node.draws[d].instances == 0) { continue; }
+                                const bool indirect = d < indirectAt.size() && indirectAt[d] != ~NSUInteger(0);
+                                if (indirect && layout.meshIndex[i][d] != ~0u) {
+                                    Send<void, NSUInteger, NSUInteger, id, NSUInteger, id, NSUInteger>(e, "drawIndexedPrimitives:indexType:indexBuffer:indexBufferOffset:indirectBuffer:indirectBufferOffset:",
+                                                                                                prim, 1, m_heap, NSUInteger(layout.meshIndex[i][d]) * 4, slot.indirect, indirectAt[d]);
+                                    continue;
+                                }
+                                if (indirect) {
+                                    Send<void, NSUInteger, id, NSUInteger>(e, "drawPrimitives:indirectBuffer:indirectBufferOffset:", prim, slot.indirect, indirectAt[d]);
+                                    continue;
+                                }
                                 if (layout.meshIndex[i][d] != ~0u) { // indexed: the heap is the index buffer (MTLIndexTypeUInt32 = 1)
                                     Send<void, NSUInteger, NSUInteger, NSUInteger, id, NSUInteger, NSUInteger, long, NSUInteger>(
                                         e, "drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:baseVertex:baseInstance:", prim, count, 1,
