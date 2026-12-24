@@ -40,6 +40,14 @@ CGContextRef CGBitmapContextCreate(void*, std::size_t, std::size_t, std::size_t,
 void CGContextDrawImage(CGContextRef, CGRect, CGImageRef);
 void CGContextRelease(CGContextRef);
 void CGImageRelease(CGImageRef);
+typedef const struct __CFNumber* CFNumberRef;
+std::size_t CGImageSourceGetCount(CGImageSourceRef);
+CFDictionaryRef CGImageSourceCopyPropertiesAtIndex(CGImageSourceRef, std::size_t, CFDictionaryRef);
+const void* CFDictionaryGetValue(CFDictionaryRef, const void*);
+unsigned char CFNumberGetValue(CFNumberRef, CFIndex, void*);
+extern const CFStringRef kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime;
+extern const CFStringRef kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime;
+extern const CFStringRef kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime;
 // AudioToolbox: AudioFile with read callbacks (the file in memory), wrapped by ExtAudioFile for decoding to float.
 typedef int OSStatus;
 typedef struct OpaqueAudioFileID* AudioFileID;
@@ -119,40 +127,81 @@ class AppleImageCodecs final : public IMediaCodecs {
 public:
     std::vector<std::string> ImageFormats() const override { return {"webp", "heic", "heif", "avif", "jxl", "tiff", "tif", "jp2", "exr"}; }
 
+    /// One CGImage -> RGBA8 in sRGB. CoreGraphics draws into premultiplied buffers only: un-premultiplied here (pixels
+    /// with alpha 0 keep no colour - fine for what is drawn, unlike the exact built-in decoders).
+    static std::optional<ImageRgba8> ToRgba(CGImageRef image) {
+        const std::size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+        if (w == 0 || h == 0 || w > 16384 || h > 16384) { return std::nullopt; }
+        ImageRgba8 img;
+        img.width = int(w), img.height = int(h);
+        img.rgba.assign(w * h * 4, 0);
+        CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        constexpr std::uint32_t kPremultipliedLast = 1, kByteOrder32Big = 4u << 12;
+        CGContextRef ctx = CGBitmapContextCreate(img.rgba.data(), w, h, 8, w * 4, srgb, kPremultipliedLast | kByteOrder32Big);
+        std::optional<ImageRgba8> out;
+        if (ctx) {
+            CGContextDrawImage(ctx, CGRect{{0, 0}, {double(w), double(h)}}, image);
+            CGContextRelease(ctx);
+            for (std::size_t i = 0; i < img.rgba.size(); i += 4) {
+                const unsigned a = img.rgba[i + 3];
+                if (a == 0 || a == 255) { continue; }
+                for (int c = 0; c < 3; ++c) { img.rgba[i + std::size_t(c)] = std::uint8_t(std::min(255u, (img.rgba[i + std::size_t(c)] * 255u + a / 2) / a)); }
+            }
+            out = std::move(img);
+        }
+        if (srgb) { CGColorSpaceRelease(srgb); }
+        return out;
+    }
+
     std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
         if (file.empty()) { return Fail(error, "empty"); }
         CFDataRef data = CFDataCreateWithBytesNoCopy(nullptr, reinterpret_cast<const unsigned char*>(file.data()), CFIndex(file.size()), kCFAllocatorNull);
         CGImageSourceRef source = data ? CGImageSourceCreateWithData(data, nullptr) : nullptr;
         CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, nullptr) : nullptr;
         std::optional<ImageRgba8> out;
-        if (image) {
-            const std::size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
-            if (w > 0 && h > 0 && w <= 16384 && h <= 16384) {
-                ImageRgba8 img;
-                img.width = int(w), img.height = int(h);
-                img.rgba.assign(w * h * 4, 0);
-                // RGBA8 in sRGB. CoreGraphics draws into premultiplied buffers only: un-premultiplied below (pixels with
-                // alpha 0 keep no colour - fine for what is drawn, unlike the exact built-in decoders).
-                CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-                constexpr std::uint32_t kPremultipliedLast = 1, kByteOrder32Big = 4u << 12;
-                CGContextRef ctx = CGBitmapContextCreate(img.rgba.data(), w, h, 8, w * 4, srgb, kPremultipliedLast | kByteOrder32Big);
-                if (ctx) {
-                    CGContextDrawImage(ctx, CGRect{{0, 0}, {double(w), double(h)}}, image);
-                    CGContextRelease(ctx);
-                    for (std::size_t i = 0; i < img.rgba.size(); i += 4) {
-                        const unsigned a = img.rgba[i + 3];
-                        if (a == 0 || a == 255) { continue; }
-                        for (int c = 0; c < 3; ++c) { img.rgba[i + std::size_t(c)] = std::uint8_t(std::min(255u, (img.rgba[i + std::size_t(c)] * 255u + a / 2) / a)); }
-                    }
-                    out = std::move(img);
-                }
-                if (srgb) { CGColorSpaceRelease(srgb); }
-            }
-            CGImageRelease(image);
-        }
+        if (image) { out = ToRgba(image); CGImageRelease(image); }
         if (source) { CFRelease(source); }
         if (data) { CFRelease(data); }
         if (!out) { return Fail(error, "ImageIO cannot decode it"); }
+        return out;
+    }
+
+    /// Animated WebP (and HEICS / AVIF sequences ImageIO reads): one composited image per index, the delay from the
+    /// frame's WebP / HEICS properties.
+    std::optional<ImageAnimation> DecodeAnimation(std::span<const std::byte> file, std::string* error, std::size_t maxBytes) const override {
+        if (file.empty()) { Fail(error, "empty"); return std::nullopt; }
+        CFDataRef data = CFDataCreateWithBytesNoCopy(nullptr, reinterpret_cast<const unsigned char*>(file.data()), CFIndex(file.size()), kCFAllocatorNull);
+        CGImageSourceRef source = data ? CGImageSourceCreateWithData(data, nullptr) : nullptr;
+        const std::size_t count = source ? CGImageSourceGetCount(source) : 0;
+        std::optional<ImageAnimation> out;
+        if (count > 0) {
+            ImageAnimation a;
+            for (std::size_t i = 0; i < count; ++i) {
+                CGImageRef image = CGImageSourceCreateImageAtIndex(source, i, nullptr);
+                std::optional<ImageRgba8> frame = image ? ToRgba(image) : std::nullopt;
+                if (image) { CGImageRelease(image); }
+                if (!frame || (i > 0 && (frame->width != a.width || frame->height != a.height))) { a.frames.clear(); break; }
+                a.width = frame->width, a.height = frame->height;
+                if (std::size_t(a.width) * std::size_t(a.height) * 4 * count > maxBytes) { a.frames.clear(); break; }
+                double delay = 0.1;
+                if (CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(source, i, nullptr)) {
+                    for (CFStringRef dictKey : {kCGImagePropertyWebPDictionary, kCGImagePropertyGIFDictionary, kCGImagePropertyPNGDictionary}) {
+                        const auto dict = static_cast<CFDictionaryRef>(CFDictionaryGetValue(props, dictKey));
+                        if (!dict) { continue; }
+                        const CFStringRef unclamped = dictKey == kCGImagePropertyWebPDictionary ? kCGImagePropertyWebPUnclampedDelayTime
+                                                    : dictKey == kCGImagePropertyGIFDictionary ? kCGImagePropertyGIFUnclampedDelayTime : kCGImagePropertyAPNGUnclampedDelayTime;
+                        if (const auto n = static_cast<CFNumberRef>(CFDictionaryGetValue(dict, unclamped))) { CFNumberGetValue(n, 13 /* kCFNumberDoubleType */, &delay); }
+                        break;
+                    }
+                    CFRelease(props);
+                }
+                a.frames.push_back({std::move(frame->rgba), std::max(10, int(delay * 1000.0 + 0.5))});
+            }
+            if (!a.frames.empty()) { out = std::move(a); }
+        }
+        if (source) { CFRelease(source); }
+        if (data) { CFRelease(data); }
+        if (!out) { Fail(error, "ImageIO cannot decode it (or it is too large)"); }
         return out;
     }
 
