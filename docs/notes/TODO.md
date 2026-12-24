@@ -1174,3 +1174,7 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] Json into an arena; Run+Wait latency (it already spins 64 times then yields: the wake-up dominates); more stress subsystems (audio voices, physics bodies, net loopback).
 - [x] Path tracer v1 (RayTracingSettings::pathTrace): diffuse bounces + sun NEE + sky, progressive accumulation, restart on change; TestPathTracer; lab3d panel toggle.
 - [ ] Path tracer: specular / metal / emissive materials, textures (base colour maps), skip the raster lighting passes while it runs, a denoiser, CPU-side reference export (EXR).
+
+## Item 13 SVG (24 Dec)
+- [x] core/Svg: parser (shapes, paths incl. arcs, transforms, styles, gradients) + signed-area AA rasteriser, stroke union; TestSvg; media DecodeImage reads .svg (2x intrinsic) so UI <img> / textures take SVG.
+- [ ] GPU path rendering (tessellate fills / strokes into 2D meshes) for animated vectors; dashes, miter joins, clip paths, <use>, text; UI: rasterise at the element's device size (not 2x intrinsic).

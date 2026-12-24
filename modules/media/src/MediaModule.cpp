@@ -3,6 +3,8 @@
 #include "macro/core/Services.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +15,7 @@
 #include "stb_image_write.h"
 #define QOI_NO_STDIO
 #include "Ktx2.hpp"
+#include "macro/core/Svg.hpp"
 #include "Tiff.hpp"
 #include "qoi.h"           // declarations only: built in stb_media_impl.c
 #define STB_VORBIS_HEADER_ONLY
@@ -27,7 +30,7 @@ namespace {
 /// JPEG (quality 90), BMP and TGA.
 class StbMediaCodecs final : public IMediaCodecs {
 public:
-    std::vector<std::string> ImageFormats() const override { return {"png", "jpg", "jpeg", "bmp", "tga", "gif", "psd", "hdr", "pic", "pnm", "ppm", "pgm", "qoi", "ktx2", "tiff", "tif"}; }
+    std::vector<std::string> ImageFormats() const override { return {"png", "jpg", "jpeg", "bmp", "tga", "gif", "psd", "hdr", "pic", "pnm", "ppm", "pgm", "qoi", "ktx2", "tiff", "tif", "svg"}; }
 
     std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
         auto fail = [&](const char* why) -> std::optional<ImageRgba8> {
@@ -37,6 +40,24 @@ public:
         if (file.empty() || file.size() > std::size_t(INT32_MAX)) { return fail("empty or too large"); }
         if (file.size() >= 12 && std::memcmp(file.data(), "\xABKTX 20", 7) == 0) { return DecodeKtx2(file, error); } // KTX2 / Basis (Ktx2.cpp)
         if (file.size() >= 8 && (std::memcmp(file.data(), "II*", 3) == 0 || std::memcmp(file.data(), "MM\0*", 4) == 0)) { return DecodeTiff(file, error); } // (Tiff.cpp)
+        { // SVG (core/Svg): text with an <svg> element - rasterised at twice its intrinsic size (crisp on high-DPI screens)
+            std::size_t i = 0;
+            if (file.size() >= 3 && std::memcmp(file.data(), "\xEF\xBB\xBF", 3) == 0) { i = 3; } // (UTF-8 byte order mark)
+            while (i < file.size() && std::isspace(int(file[i]))) { ++i; }
+            const std::string_view head(reinterpret_cast<const char*>(file.data()) + i, std::min<std::size_t>(file.size() - i, 4096));
+            if (head.rfind("<?xml", 0) == 0 || head.rfind("<svg", 0) == 0 || head.rfind("<!--", 0) == 0) {
+                const std::string_view text(reinterpret_cast<const char*>(file.data()), file.size());
+                if (text.find("<svg") != std::string_view::npos) {
+                    const SvgImage svg = ParseSvg(text);
+                    if (!svg.error.empty()) { return fail("not an SVG image"); }
+                    const float scale = std::min(2.0f, 2048.0f / std::max({svg.width, svg.height, 1.0f}));
+                    ImageRgba8 out;
+                    out.width = std::max(1, int(std::lround(svg.width * scale))), out.height = std::max(1, int(std::lround(svg.height * scale)));
+                    out.rgba = RasterizeSvg(svg, out.width, out.height);
+                    return out;
+                }
+            }
+        }
         if (file.size() >= 4 && std::memcmp(file.data(), "qoif", 4) == 0) { // QOI (qoi.h)
             qoi_desc d{};
             void* px = qoi_decode(file.data(), int(file.size()), &d, 4);

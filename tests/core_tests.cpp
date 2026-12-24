@@ -72,6 +72,7 @@
 #include "macro/core/Units.hpp"
 #include "macro/core/Profiler.hpp"
 #include "macro/core/ui/Imui.hpp"
+#include "macro/core/Svg.hpp"
 #include "macro/core/input/ActionMap.hpp"
 #include <thread>
 
@@ -1507,6 +1508,36 @@ void TestSocial() {
     }
 }
 
+/// SVG: parse + rasterise a test card (rect, rounded rect, circle with stroke, an even-odd ring, a linear gradient,
+/// a path with curves and an arc, a transformed group) and check pixels where the shapes are.
+void TestSvg() {
+    const char* text = R"svg(<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient></defs>
+  <rect x="0" y="0" width="50" height="50" fill="red"/>
+  <circle cx="75" cy="25" r="15" fill="blue" stroke="#00ff00" stroke-width="6"/>
+  <path fill-rule="evenodd" fill="black" d="M10 60 h30 v30 h-30 z M18 68 h14 v14 h-14 z"/>
+  <rect x="55" y="55" width="40" height="10" fill="url(#g)"/>
+  <g transform="translate(55 70) scale(0.5)"><path d="M0 0 C 20 -20, 60 -20, 80 0 A 20 20 0 0 1 40 30 Q 20 40 0 0 Z" style="fill:orange;stroke:none"/></g>
+</svg>)svg";
+    const SvgImage svg = ParseSvg(text);
+    const std::vector<std::uint8_t> px = RasterizeSvg(svg, 100, 100);
+    auto at = [&](int x, int y) { const std::uint8_t* p = &px[std::size_t((y * 100 + x) * 4)]; return std::array<int, 4>{p[0], p[1], p[2], p[3]}; };
+    const auto red = at(25, 25), blue = at(75, 25), ring = at(75, 10 + 1), hole = at(25, 75), solid = at(13, 75), gradL = at(57, 60), gradR = at(93, 60), orange = at(70, 72), empty = at(99, 99);
+    std::printf("svg: %zu shapes; red (%d %d %d %d) blue (%d %d %d) stroke (%d %d %d) hole alpha %d solid alpha %d gradient %d -> %d orange (%d %d %d) empty alpha %d\n",
+                svg.shapes.size(), red[0], red[1], red[2], red[3], blue[0], blue[1], blue[2], ring[0], ring[1], ring[2], hole[3], solid[3], gradL[0], gradR[0], orange[0], orange[1], orange[2], empty[3]);
+    if (std::getenv("MACRO_SVG_DUMP")) { // (a PPM to look at)
+        if (std::FILE* f = std::fopen(std::getenv("MACRO_SVG_DUMP"), "wb")) {
+            std::fprintf(f, "P6 100 100 255\n");
+            for (std::size_t i = 0; i < 100 * 100; ++i) { const int a = px[i * 4 + 3]; for (int c = 0; c < 3; ++c) { std::fputc(px[i * 4 + std::size_t(c)] * a / 255 + 255 - a, f); } }
+            std::fclose(f);
+        }
+    }
+    CHECK(svg.error.empty() && svg.shapes.size() == 5);
+    CHECK(red[0] == 255 && red[1] == 0 && red[3] == 255 && blue[2] == 255 && blue[0] == 0 && ring[1] > 200 && ring[2] < 60);
+    CHECK(hole[3] == 0 && solid[3] == 255 && gradL[0] < 40 && gradR[0] > 215 && orange[0] > 240 && orange[1] > 140 && orange[1] < 190 && empty[3] == 0);
+}
+
 /// Local multiplayer actions: one base map turned into each player's (keyboard WASD / arrows, own gamepads).
 void TestPlayerActions() {
     ActionDesc steer;
@@ -2718,6 +2749,7 @@ int main() {
     TestVisemes();
     TestSocial();
     TestImui();
+    TestSvg();
     TestPlayerActions();
     TestBodyIk();
     TestRetarget();

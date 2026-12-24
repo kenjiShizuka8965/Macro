@@ -102,6 +102,7 @@ add_library(macro_core STATIC
     core/src/Bvh.cpp
     core/src/Celestial.cpp
     core/src/ui/Imui.cpp
+    core/src/Svg.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp
     core/src/simd/Fft.cpp

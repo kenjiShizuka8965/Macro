@@ -61,3 +61,8 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
   restarts it. Bounces slider 1..6.
 - Report: frame time per sample on the 7900 XTX at 1080p, fireflies, anything black / NaN, how it compares with the
   raster image (it is diffuse-only for now: no specular / metals).
+
+### M10. SVG images in the UI
+- Put an .svg next to a page and use `<img src="stage://icon.svg">` (ui_demo --page). Try icons from an icon set you
+  like (Material / Lucide / Feather exports).
+- Report: icons that render wrong or not at all (send the file), blurry ones at large sizes.
