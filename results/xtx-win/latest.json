@@ -1,7 +1,7 @@
 {
- "commit": "c6e47bbdc452484552540b17c6a1b266dd97aa114b6e7c00fcb3e6e3fb1e531f",
- "commitNumber": 542,
- "finished": "2026-12-24T22:53:55+00:00",
+ "commit": "452dd135e82b6fb095f61e0ba4ba0c3e6f81086706547f9ea892cff2137c27a4",
+ "commitNumber": 543,
+ "finished": "2026-12-24T22:58:17+00:00",
  "full": false,
  "host": {
   "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
@@ -89,23 +89,23 @@
   "build": {
    "exit": 1,
    "failures": [
-    "error: failed updating file from .zig-cache\\o\\878bfe810835ac3283376ee2721ceeed\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
+    "error: failed updating file from .zig-cache\\o\\02368bdaefec72e1ef35310d432027f9\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
     "error: the following build command exited with code 1:"
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 17.9,
+   "seconds": 12.5,
    "tail": [
     "install",
     "+- install net_probe failure",
-    "error: failed updating file from .zig-cache\\o\\878bfe810835ac3283376ee2721ceeed\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
+    "error: failed updating file from .zig-cache\\o\\02368bdaefec72e1ef35310d432027f9\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
     "",
     "Build Summary: 123/125 steps succeeded (1 failed)",
     "install transitive failure",
     "+- install net_probe failure",
     "",
     "error: the following build command exited with code 1:",
-    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0xe9b589e6 -Doptimize=fast"
+    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0xfe2a39c6 -Doptimize=fast"
    ],
    "timed_out": false
   },
@@ -168,6 +168,6 @@
  "machine": "xtx-win",
  "ok": false,
  "schema": 1,
- "started": "2026-12-24T22:53:34+00:00",
- "subject": "USDC binary crate reader (LZ4, compressed arrays, time samples) sharing the USDA conversion; crate + FBX binary fuzzing"
+ "started": "2026-12-24T22:58:02+00:00",
+ "subject": "USD: time samples and transform animation, implicit shapes, lights and cameras"
 }

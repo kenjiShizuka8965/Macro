@@ -1,0 +1,173 @@
+{
+ "commit": "452dd135e82b6fb095f61e0ba4ba0c3e6f81086706547f9ea892cff2137c27a4",
+ "commitNumber": 543,
+ "finished": "2026-12-24T22:58:17+00:00",
+ "full": false,
+ "host": {
+  "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+  "cpu_flags": [],
+  "cpus": 32,
+  "git": "git version 2.56.1.windows.2",
+  "gpus": [
+   "AMD Radeon RX 7900 XTX"
+  ],
+  "machine": "AMD64",
+  "os": "Windows-11-10.0.26200-SP0",
+  "python": "3.15.2",
+  "ram_gb": 31.9,
+  "vulkan_extensions": [
+   "VK_EXT_cooperative_matrix_maintenance1",
+   "VK_EXT_descriptor_buffer",
+   "VK_EXT_external_memory_host",
+   "VK_EXT_mesh_shader",
+   "VK_EXT_ray_tracing_invocation_reorder",
+   "VK_EXT_shader_atomic_float",
+   "VK_EXT_shader_atomic_float2",
+   "VK_EXT_shader_subgroup_ballot",
+   "VK_EXT_shader_subgroup_vote",
+   "VK_EXT_subgroup_size_control",
+   "VK_KHR_16bit_storage",
+   "VK_KHR_8bit_storage",
+   "VK_KHR_acceleration_structure",
+   "VK_KHR_buffer_device_address",
+   "VK_KHR_cooperative_matrix",
+   "VK_KHR_external_memory",
+   "VK_KHR_external_memory_capabilities",
+   "VK_KHR_external_memory_win32",
+   "VK_KHR_maintenance1",
+   "VK_KHR_maintenance10",
+   "VK_KHR_maintenance11",
+   "VK_KHR_maintenance2",
+   "VK_KHR_maintenance3",
+   "VK_KHR_maintenance4",
+   "VK_KHR_maintenance5",
+   "VK_KHR_maintenance6",
+   "VK_KHR_maintenance7",
+   "VK_KHR_maintenance8",
+   "VK_KHR_maintenance9",
+   "VK_KHR_ray_query",
+   "VK_KHR_ray_tracing_maintenance1",
+   "VK_KHR_ray_tracing_pipeline",
+   "VK_KHR_ray_tracing_position_fetch",
+   "VK_KHR_shader_atomic_int64",
+   "VK_KHR_shader_float16_int8",
+   "VK_KHR_shader_integer_dot_product",
+   "VK_KHR_shader_subgroup_extended_types",
+   "VK_KHR_shader_subgroup_rotate",
+   "VK_KHR_shader_subgroup_uniform_control_flow",
+   "VK_KHR_surface_maintenance1",
+   "VK_KHR_swapchain_maintenance1",
+   "VK_KHR_timeline_semaphore",
+   "VK_KHR_video_decode_av1",
+   "VK_KHR_video_decode_h264",
+   "VK_KHR_video_decode_h265",
+   "VK_KHR_video_decode_queue",
+   "VK_KHR_video_decode_vp9",
+   "VK_KHR_video_encode_av1",
+   "VK_KHR_video_encode_h264",
+   "VK_KHR_video_encode_h265",
+   "VK_KHR_video_encode_intra_refresh",
+   "VK_KHR_video_encode_quantization_map",
+   "VK_KHR_video_encode_queue",
+   "VK_KHR_video_maintenance1",
+   "VK_KHR_video_queue"
+  ],
+  "vulkan_summary": [
+   "apiVersion         = 1.4.359",
+   "deviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU",
+   "deviceName         = AMD Radeon RX 7900 XTX",
+   "driverName         = AMD proprietary driver",
+   "driverInfo         = 26.11.2 (LLPC)"
+  ],
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "browsers": {
+   "group": "correctness",
+   "skipped": "build failed"
+  },
+  "build": {
+   "exit": 1,
+   "failures": [
+    "error: failed updating file from .zig-cache\\o\\02368bdaefec72e1ef35310d432027f9\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
+    "error: the following build command exited with code 1:"
+   ],
+   "group": "build",
+   "metrics": [],
+   "seconds": 12.5,
+   "tail": [
+    "install",
+    "+- install net_probe failure",
+    "error: failed updating file from .zig-cache\\o\\02368bdaefec72e1ef35310d432027f9\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
+    "",
+    "Build Summary: 123/125 steps succeeded (1 failed)",
+    "install transitive failure",
+    "+- install net_probe failure",
+    "",
+    "error: the following build command exited with code 1:",
+    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0xfe2a39c6 -Doptimize=fast"
+   ],
+   "timed_out": false
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": null,
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "group": "coverage",
+   "lastPassed": "e75f72d6627236ae8954f194751dd884fac59524568bc276f8cce7a052329967",
+   "skipped": "nothing it depends on changed since e75f72d66272"
+  },
+  "net": {
+   "group": "correctness",
+   "skipped": "build failed"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "4fea666aa122635538086d4527f1fa34dc6477d0034a473c4550b9ce283360f3",
+   "skipped": "nothing it depends on changed since 4fea666aa122"
+  },
+  "ops": {
+   "group": "perf",
+   "skipped": "build failed"
+  },
+  "p2p": {
+   "group": "correctness",
+   "skipped": "build failed"
+  },
+  "raster": {
+   "group": "perf",
+   "skipped": "build failed"
+  },
+  "render-validate": {
+   "group": "perf",
+   "skipped": "build failed"
+  },
+  "stress": {
+   "group": "perf",
+   "skipped": "build failed"
+  },
+  "tas": {
+   "group": "usage",
+   "skipped": "build failed"
+  },
+  "test": {
+   "group": "correctness",
+   "skipped": "build failed"
+  },
+  "usage": {
+   "group": "usage",
+   "skipped": "build failed"
+  },
+  "validate": {
+   "group": "correctness",
+   "skipped": "build failed"
+  }
+ },
+ "machine": "xtx-win",
+ "ok": false,
+ "schema": 1,
+ "started": "2026-12-24T22:58:02+00:00",
+ "subject": "USD: time samples and transform animation, implicit shapes, lights and cameras"
+}
