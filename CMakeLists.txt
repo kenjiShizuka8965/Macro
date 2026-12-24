@@ -105,6 +105,8 @@ add_library(macro_core STATIC
     core/src/Svg.cpp
     core/src/mods/WasmDecode.cpp
     core/src/mods/WasmInstance.cpp
+    core/src/mods/ModApi.cpp
+    core/src/mods/ModManager.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp
     core/src/simd/Fft.cpp
@@ -443,6 +445,7 @@ add_library(macro_net STATIC
     modules/net/src/udp/LanDiscovery.cpp
     modules/net/src/udp/Osc.cpp
     modules/net/src/udp/PeerTransport.cpp
+    modules/net/src/ModSigning.cpp
     modules/net/src/udp/PortMapping.cpp
     modules/net/src/loopback/LoopbackTransport.cpp
     modules/net/src/EcsReplicator.cpp

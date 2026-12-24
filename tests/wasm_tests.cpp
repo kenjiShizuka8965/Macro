@@ -12,6 +12,9 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <filesystem>
+#include <fstream>
+#include "macro/core/mods/ModManager.hpp"
 #include "macro/core/mods/Wasm.hpp"
 
 using namespace macro::wasm;
@@ -394,6 +397,172 @@ void TestPerformance() {
     std::printf("  fib(27) %.1f ms (%.1f M calls/s), countdown loop %.2f ns/iteration\n", fibMs, 0.317811 * 1000.0 / fibMs, loopMs * 1e6 / 1e8);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Mods: host API, profiles, ModManager
+
+std::string ReadText(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+void WriteText(const std::string& path, const std::string& text) {
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+void TestModHeader() {
+    std::printf("mod C header\n");
+    using namespace macro::mods;
+    ModApi api;
+    AddCoreApi(api);
+    const std::string header = api.CHeader();
+    if (std::getenv("MACRO_WRITE_MOD_HEADER")) { WriteText("sdk/mods/include/macro_mod.h", header); }
+    // the shipped header must match the API (regenerate: MACRO_WRITE_MOD_HEADER=1 zig build wasm-test)
+    CHECK(ReadText("sdk/mods/include/macro_mod.h") == header);
+    CHECK(header.find("MACRO_IMPORT(\"log\") void macro_log(const char* text, int32_t length);") != std::string::npos);
+    CHECK(header.find("double macro_time(void);") != std::string::npos);
+    // a profile's header leaves out what it may not use
+    api.Add("give_gold", "gameplay", "Gives the player gold.", {"amount"}, [](ModContext&, std::int32_t) {});
+    ModProfile cosmetic{"cosmetic", {"cosmetic"}};
+    CHECK(api.CHeader(&cosmetic).find("give_gold") == std::string::npos);
+    CHECK(api.CHeader().find("give_gold") != std::string::npos);
+}
+
+void TestVersions() {
+    std::printf("versions\n");
+    using macro::mods::VersionSatisfies;
+    CHECK(VersionSatisfies("1.2.3", "^1.0"));
+    CHECK(!VersionSatisfies("2.0.0", "^1.0"));
+    CHECK(VersionSatisfies("0.3.4", "^0.3"));
+    CHECK(!VersionSatisfies("0.4.0", "^0.3"));
+    CHECK(VersionSatisfies("1.4.9", "~1.4"));
+    CHECK(!VersionSatisfies("1.5.0", "~1.4"));
+    CHECK(VersionSatisfies("1.5.0", ">=1.0 <2"));
+    CHECK(!VersionSatisfies("2.0.0", ">=1.0 <2"));
+    CHECK(VersionSatisfies("1.2.7", "1.2"));
+    CHECK(VersionSatisfies("1.2.7", "1.x"));
+    CHECK(VersionSatisfies("3.0.0", "^1 || ^3"));
+    CHECK(VersionSatisfies("9.9.9", "*"));
+    CHECK(!VersionSatisfies("1.0.0", "1.0.1"));
+}
+
+void TestModManager() {
+    std::printf("mod manager\n");
+    using namespace macro::mods;
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "macro_mod_test";
+    fs::remove_all(root);
+    const fs::path mods = root / "mods";
+    auto writeMod = [&](const std::string& folder, const std::string& manifest, const std::string& wasmFrom = "") {
+        WriteText((mods / folder / "mod.json").string(), manifest);
+        if (!wasmFrom.empty()) { fs::copy_file(wasmFrom, mods / folder / "mod.wasm", fs::copy_options::overwrite_existing); }
+    };
+    writeMod("hello", ReadText("sdk/mods/example/mod.json"), "tests/mods/hello.wasm");
+    writeMod("greedy", R"({"id":"greedy","version":"1.0.0","profile":"cosmetic","entry":"mod.wasm"})", "tests/mods/greedy.wasm");
+    writeMod("cheater", R"({"id":"cheater","version":"1.0.0","profile":"cosmetic","entry":"mod.wasm"})", "tests/mods/cheater.wasm");
+    writeMod("tree-lib", R"({"id":"tree-lib","version":"2.1.0"})");
+    writeMod("forest", R"({"id":"forest","version":"1.0.0","dependencies":["tree-lib@^2"]})");
+    writeMod("old-forest", R"({"id":"old-forest","version":"1.0.0","dependencies":["tree-lib@^1"]})");
+    writeMod("future", R"({"id":"future","version":"1.0.0","game":"^2"})");
+    WriteText((mods / "tree-lib" / "trees.txt").string(), "lib");
+    WriteText((mods / "forest" / "trees.txt").string(), "forest");
+
+    ModApi api;
+    AddCoreApi(api);
+    int gold = 0;
+    api.Add("give_gold", "gameplay", "Gives the player gold.", {"amount"}, [&](ModContext&, std::int32_t amount) { gold += amount; });
+    ModManagerConfig cfg;
+    cfg.modFolders = {mods.string()};
+    cfg.gameVersion = "1.3.0";
+    cfg.api = &api;
+    ModProfile cosmetic{"cosmetic", {"cosmetic"}};
+    cosmetic.fuelPerCall = 2'000'000, cosmetic.millisecondsPerCall = 50;
+    cfg.profiles = {cosmetic, ModProfile{"gameplay", {"cosmetic", "gameplay"}}};
+    ModManager mm(cfg);
+    mm.Scan();
+    CHECK(mm.Mods().size() == 7);
+    for (const char* id : {"hello", "greedy", "cheater", "forest", "old-forest", "tree-lib", "future"}) { mm.SetEnabled(id, true); }
+    mm.SetLoadOrder({"forest", "hello"}); // forest first by choice, but its dependency must come before it
+    const std::vector<std::string> problems = mm.Apply();
+    auto has = [&](const std::string& needle) {
+        for (const std::string& p : problems) { if (p.find(needle) != std::string::npos) { return true; } }
+        return false;
+    };
+    CHECK(has("old-forest: needs \"tree-lib\" ^1 (installed: 2.1.0)"));
+    CHECK(has("future: made for game version ^2"));
+    CHECK(has("cheater: unknown import macro.give_gold") && has("not offered to profile \"cosmetic\""));
+    CHECK(gold == 0);
+    const std::vector<std::string> order = mm.LoadOrder();
+    auto pos = [&](const std::string& id) { return std::find(order.begin(), order.end(), id) - order.begin(); };
+    CHECK(pos("tree-lib") < pos("forest") && pos("forest") < pos("hello"));
+    CHECK(std::find(order.begin(), order.end(), "old-forest") == order.end());
+    // content: the later mod's file wins
+    auto content = mm.ContentMount(std::make_unique<macro::MemoryMount>());
+    const auto trees = content->Read("trees.txt");
+    CHECK(trees && std::string(reinterpret_cast<const char*>(trees->data()), trees->size()) == "forest");
+    // behaviour: hello runs; greedy hits its budget on the first update and is stopped; the game carries on
+    CHECK(mm.Running().size() == 2);
+    for (int i = 0; i < 10; ++i) { mm.Update(0.5f); }
+    CHECK(mm.Running().size() == 1 && mm.Running()[0]->id == "hello");
+    CHECK(!mm.RuntimeProblems().empty() && mm.RuntimeProblems()[0].find("greedy: used its whole instruction budget") != std::string::npos);
+    LoadedMod& hello = *mm.Running()[0];
+    CHECK(!hello.log.empty() && hello.log[0] == "hello from a wasm mod");
+    std::vector<Value> r;
+    CHECK(hello.instance->Call("frames", {}, &r) == Trap::None && r.size() == 1 && r[0].i32() == 10);
+    r.clear();
+    CHECK(hello.instance->Call("seconds", {}, &r) == Trap::None && r.size() == 1 && r[0].f64() == 5.0);
+    // the seeded random is reproducible: a second manager with the same seed gives the same sequence
+    r.clear();
+    hello.instance->Call("last_random", {}, &r);
+    const std::uint32_t firstRun = std::uint32_t(r[0].i32());
+    const std::uint64_t fingerprint = mm.Fingerprint();
+    mm.Shutdown();
+    CHECK(hello.log.size() >= 0); // (hello was destroyed by Shutdown; just make sure nothing crashed)
+    ModManager again(cfg);
+    again.Scan();
+    again.SetEnabled("hello", true);
+    again.Apply();
+    for (int i = 0; i < 10; ++i) { again.Update(0.5f); }
+    r.clear();
+    again.Running()[0]->instance->Call("last_random", {}, &r);
+    CHECK(std::uint32_t(r[0].i32()) == firstRun);
+    CHECK(again.Fingerprint() != fingerprint); // a different set of mods
+    // time budget: greedy with unlimited fuel is stopped by the clock
+    ModManagerConfig timed = cfg;
+    timed.profiles[0].fuelPerCall = 0, timed.profiles[0].millisecondsPerCall = 20;
+    ModManager clock(timed);
+    clock.Scan();
+    clock.SetEnabled("greedy", true);
+    clock.Apply();
+    const auto t0 = std::chrono::steady_clock::now();
+    clock.Update(0.016f);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(clock.Running().empty() && ms < 200);
+    CHECK(!clock.RuntimeProblems().empty() && clock.RuntimeProblems()[0].find("time budget") != std::string::npos);
+    // a gameplay mod may call give_gold
+    ModManagerConfig gp = cfg;
+    WriteText((mods / "cheater" / "mod.json").string(), R"({"id":"cheater","version":"1.0.0","profile":"gameplay","entry":"mod.wasm"})");
+    ModManager gameplay(gp);
+    gameplay.Scan();
+    gameplay.SetEnabled("cheater", true);
+    CHECK(gameplay.Apply().empty() && gold == 1000000);
+
+    // packing / installing
+    std::vector<std::uint8_t> pack;
+    CHECK(ModManager::Pack((mods / "hello").string(), pack));
+    std::string id, error;
+    const fs::path other = root / "installed";
+    fs::create_directories(other);
+    CHECK(ModManager::Install(pack, other.string(), &id, &error) && id == "hello");
+    CHECK(ReadText((other / "hello" / "mod.wasm").string()) == ReadText("tests/mods/hello.wasm"));
+    CHECK(ModManager::SignedMessage((other / "hello").string()) == ModManager::SignedMessage((mods / "hello").string()));
+    std::string evil = "MACROMOD1\nmod.json\n10\n{\"id\":\"x\"}../escape.txt\n1\nX";
+    CHECK(!ModManager::Install(std::span(reinterpret_cast<const std::uint8_t*>(evil.data()), evil.size()), other.string(), &id, &error));
+    CHECK(error.find("unsafe path") != std::string::npos && !fs::exists(root / "escape.txt"));
+    std::string truncated = "MACROMOD1\nmod.json\n999\n{}";
+    CHECK(!ModManager::Install(std::span(reinterpret_cast<const std::uint8_t*>(truncated.data()), truncated.size()), other.string(), &id, &error));
+    fs::remove_all(root);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -420,6 +589,9 @@ int main(int argc, char** argv) {
         TestBudgets();
         TestHostCalls();
         TestDeterminism();
+        TestModHeader();
+        TestVersions();
+        TestModManager();
         TestPerformance();
     }
     std::printf(g_failures ? "wasm tests: %d FAILED\n" : "wasm tests: all passed\n", g_failures);

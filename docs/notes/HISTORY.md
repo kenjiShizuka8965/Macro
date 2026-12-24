@@ -1536,10 +1536,17 @@
 - 15b C: mod manager yes.
 - 16: #1 yes (toolkit = HTML/CSS module + C++ widget API), #2 yes + "OpenFont" (read as OpenType: CFF + GSUB/GPOS; asked to confirm), #3 imui editor yes; scene manager: proposed reflection + JSON scenes + prefabs, asked. #4: finish them now (using the 2x quota period).
 
-## 2026-12-24 11:55 - 15b: wasm runtime v1 (decoder, validator, register IR, interpreter)
+## 2026-12-24 11:43 - 15b: wasm runtime v1 (decoder, validator, register IR, interpreter)
 - core/include/macro/core/mods/Wasm.hpp + core/src/mods/{WasmInternal.hpp, WasmDecode.cpp, WasmInstance.cpp}.
 - WebAssembly 2.0 minus SIMD (MVP, multi-value, sign-ext, sat-trunc, bulk memory, reference types). No WASI.
 - Compiler resolves the operand stack to frame slots; local.get / consts folded into operands; local.set retargets the producer; i32 compare + br_if/if fused; zero-copy calls (callee frame overlays caller's args).
 - Interpreter: computed goto (switch on MSVC); fuel ops (function entry + loop heads, static cost) + interrupt flag; canonicalNaN option (determinism); call depth / stack / memory page / table caps.
 - Spec suite: tools/dev/wast_convert.py (wasmtime's wat2wasm at dev time) -> tests/data/wasm_spec_2.0.pack (from WebAssembly/spec tag wg-2.0, SIMD files left out). tests/wasm_tests.cpp, `zig build wasm-test` (also in `zig build test`). 26931 assertions x 3 passes (plain, fuel, fuel+canonical NaN): all pass. names.wast's first module is skipped (wasmtime rejects its confusable unicode).
 - Interp speed (this box): fib(27) 8 ms (~39M calls/s), countdown loop 2.35 ns/iteration.
+
+## 2026-12-24 11:56 - 15b: mod host API, profiles, ModManager, signing, SDK
+- core/mods/ModApi.hpp: typed host functions (`api.Add(name, capability, doc, params, lambda)`; wasm signature + C prototype from the C++ types), ModContext (bounds-checked memory access, Fail), ModProfile (capabilities, optional caps the player grants, fuel/time/memory budgets, deterministic). Functions outside the profile are not importable -> link error at load. CHeader() per profile. AddCoreApi: log, time (sim), frame, random (seeded per mod), mod_id.
+- Wasm: Instance::SetDeadline (wall-clock budget checked at fuel points every 256; no thread).
+- core/mods/ModManager: Scan mod.json, semver ranges, deps (depth-first placement in player order), conflicts, game version, profiles, signatures; problems never fatal; ContentMount overlay; Update/Broadcast/Shutdown with budgets (trap -> mod stopped + reported); Fingerprint; Pack/Install (safe paths, staging folder).
+- net/ModSigning: EdDSA (Monocypher) sign/verify over ModManager::SignedMessage.
+- sdk/mods: generated macro_mod.h (test checks it matches; MACRO_WRITE_MOD_HEADER=1 regenerates) + example mod built by zig build for wasm32 -> zig-out/mods/. tests/mods/*.c (+ committed .wasm) for greedy / cheater cases.

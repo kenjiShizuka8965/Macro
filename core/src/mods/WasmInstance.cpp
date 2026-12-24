@@ -1,6 +1,7 @@
 // WebAssembly instances: linking, initialisation and the register-IR interpreter.
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -51,6 +52,10 @@ std::int32_t MemoryInst::Grow(std::uint32_t pages, std::uint32_t cap) {
 }
 
 Instance::~Instance() = default;
+
+std::int64_t Instance::NowNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 namespace {
 std::uint64_t EvalConst(const ConstExpr& e, const std::vector<std::shared_ptr<GlobalInst>>& globals,
@@ -340,6 +345,10 @@ Trap Interpreter::Execute(Instance* root, Instance* inst, std::uint32_t entryFun
         root->m_fuel -= std::int64_t(pc[1]);
         if (root->m_fuel < 0) { TRAP(Trap::OutOfFuel); }
         if (root->m_interrupt.load(std::memory_order_relaxed)) { TRAP(Trap::Interrupted); }
+        if (root->m_deadlineNs && --root->m_clockCountdown == 0) {
+            root->m_clockCountdown = 256;
+            if (Instance::NowNs() > root->m_deadlineNs) { TRAP(Trap::Interrupted); }
+        }
         pc += 2; NEXT();
     }
     OP(Copy) { S(1) = S(2); pc += 3; NEXT(); }

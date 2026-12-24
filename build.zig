@@ -325,7 +325,7 @@ pub fn build(b: *std.Build) void {
     core.root_module.addIncludePath(b.path("core/include"));
     core.root_module.addCSourceFiles(.{
         .root = b.path("core/src"),
-        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gguf.cpp", "Gltf.cpp", "GltfDraco.cpp", "Dialogue.cpp", "SpringBones.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/SoftBody.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "audio/Voice.cpp", "audio/Viseme.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "anim/Locomotion.cpp", "anim/Inertialize.cpp", "anim/Contacts.cpp", "anim/AvatarState.cpp", "anim/Social.cpp", "anim/BodyIk.cpp", "anim/Retarget.cpp", "Bvh.cpp", "Celestial.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "simd/Gemm.cpp", "simd/Convert.cpp", "vr/VrBody.cpp", "vr/ControllerAnimator.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "Svg.cpp", "ui/Imui.cpp", "mods/WasmDecode.cpp", "mods/WasmInstance.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
+        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gguf.cpp", "Gltf.cpp", "GltfDraco.cpp", "Dialogue.cpp", "SpringBones.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/SoftBody.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "audio/Voice.cpp", "audio/Viseme.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "anim/Locomotion.cpp", "anim/Inertialize.cpp", "anim/Contacts.cpp", "anim/AvatarState.cpp", "anim/Social.cpp", "anim/BodyIk.cpp", "anim/Retarget.cpp", "Bvh.cpp", "Celestial.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "simd/Gemm.cpp", "simd/Convert.cpp", "vr/VrBody.cpp", "vr/ControllerAnimator.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "Svg.cpp", "ui/Imui.cpp", "mods/WasmDecode.cpp", "mods/WasmInstance.cpp", "mods/ModApi.cpp", "mods/ModManager.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
         .flags = ctx.cpp,
     });
     // meshoptimizer (MIT): glTF meshopt decoding now; simplification (LODs) later.
@@ -466,7 +466,7 @@ pub fn build(b: *std.Build) void {
     if (!web and !macos) _ = addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
 
     // Networking: transports (loopback, our UDP stack), sessions, ECS replication.
-    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "Rendezvous.cpp", "ChatRoom.cpp", "WebSocketTransport.cpp", "AvatarSync.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "BlobTransfer.cpp", "Invite.cpp", "Rendezvous.cpp", "ChatRoom.cpp", "WebSocketTransport.cpp", "udp/Datagram.cpp", "udp/PeerTransport.cpp", "udp/Aead.cpp", "udp/LanDiscovery.cpp", "udp/PortMapping.cpp", "AvatarSync.cpp", "udp/Osc.cpp" }, null);
+    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "Rendezvous.cpp", "ChatRoom.cpp", "WebSocketTransport.cpp", "AvatarSync.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "BlobTransfer.cpp", "Invite.cpp", "Rendezvous.cpp", "ChatRoom.cpp", "WebSocketTransport.cpp", "udp/Datagram.cpp", "udp/PeerTransport.cpp", "udp/Aead.cpp", "udp/LanDiscovery.cpp", "udp/PortMapping.cpp", "AvatarSync.cpp", "udp/Osc.cpp", "ModSigning.cpp" }, null);
     if (!ctx.target.result.cpu.arch.isWasm()) { // our UDP transport (udp/): sockets + crypto
         if (ctx.target.result.os.tag == .windows) { net.root_module.linkSystemLibrary("ws2_32", .{}); net.root_module.linkSystemLibrary("advapi32", .{}); net.root_module.linkSystemLibrary("iphlpapi", .{}); }
         // Monocypher (BSD-2 / CC0): X25519, BLAKE2b, XChaCha20-Poly1305 for our transport (udp/PeerTransport.cpp)
@@ -748,6 +748,24 @@ pub fn build(b: *std.Build) void {
         run_tas.setCwd(b.path("."));
         run_tas.step.dependOn(b.getInstallStep()); // the runner needs the apps in zig-out/bin
         tas.dependOn(&run_tas.step);
+    }
+
+    // ---------------------------------------------------------------- mod SDK
+    // zig-out/mods: the C header mods include and an example mod, built here for wasm32 (so the SDK always compiles).
+    b.installFile("sdk/mods/include/macro_mod.h", "mods/include/macro_mod.h");
+    b.installFile("sdk/mods/example/mod.c", "mods/example/mod.c");
+    b.installFile("sdk/mods/example/mod.json", "mods/example/mod.json");
+    {
+        const mod_module = b.createModule(.{
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+            .optimize = .ReleaseSmall,
+        });
+        mod_module.addCSourceFiles(.{ .root = b.path("sdk/mods/example"), .files = &.{"mod.c"}, .flags = &.{"-std=c11"} });
+        mod_module.addIncludePath(b.path("sdk/mods/include"));
+        const example_mod = b.addExecutable(.{ .name = "mod", .root_module = mod_module });
+        example_mod.entry = .disabled;
+        const install_mod = b.addInstallFileWithDir(example_mod.getEmittedBin(), .prefix, "mods/example/mod.wasm");
+        b.getInstallStep().dependOn(&install_mod.step);
     }
 
     // ---------------------------------------------------------------- tests

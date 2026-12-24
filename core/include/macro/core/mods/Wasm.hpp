@@ -151,6 +151,10 @@ public:
     // Budgets. Fuel only counts when the module was compiled with CompileOptions::fuel.
     void SetFuel(std::int64_t fuel) { m_fuel = fuel; }
     std::int64_t Fuel() const { return m_fuel; }
+    /// Wall-clock budget: calls trap with Interrupted after `deadlineNs` (steady_clock ns; 0 = none). Checked at
+    /// fuel points every 256 of them (needs CompileOptions::fuel), so the overshoot is tiny and no thread is needed.
+    void SetDeadline(std::int64_t deadlineNs) { m_deadlineNs = deadlineNs, m_clockCountdown = 256; }
+    static std::int64_t NowNs();
     void Interrupt() { m_interrupt.store(true, std::memory_order_relaxed); }
     void ClearInterrupt() { m_interrupt.store(false, std::memory_order_relaxed); }
     /// Message for the last trap / host error.
@@ -176,6 +180,8 @@ private:
     std::vector<std::uint64_t> m_stack;  ///< value stack (frames of slots)
     std::int64_t m_fuel = INT64_MAX;
     std::atomic<bool> m_interrupt{false};
+    std::int64_t m_deadlineNs = 0;
+    std::uint32_t m_clockCountdown = 256;
     std::string m_trapMessage;
 };
 

@@ -16,7 +16,9 @@ struct ModManifest {
     std::vector<std::string> dependencies;   ///< "id@range"
     std::vector<std::string> conflicts;
     std::vector<std::string> permissions;    ///< "files:read", "net", "native"... (granted by the player)
-    std::string entryScript;                 ///< optional behaviour (scripting runtime), relative to the mod folder
+    std::string entryScript;                 ///< optional behaviour: a .wasm module, relative to the mod folder
+    std::string profile;                     ///< the game's mod profile it targets ("cosmetic", "gameplay"...)
+    std::string authorKey, signature;        ///< optional Ed25519 public key / signature over the mod's files (hex)
 };
 
 struct ModInfo {
@@ -25,6 +27,7 @@ struct ModInfo {
     bool enabled = false;
     std::uint64_t ugcId = 0;                 ///< store item, 0 = local folder
     std::vector<std::string> problems;       ///< missing dependency, version mismatch, conflict...
+    enum class Signature : std::uint8_t { Unsigned, Valid, Invalid, Unchecked } signature = Signature::Unchecked;
 };
 
 class IModSystem {

@@ -2,6 +2,8 @@
 #include "macro/net/PeerTransport.hpp"
 #include "macro/net/Mesh.hpp"
 #include "macro/net/BlobTransfer.hpp"
+#include "macro/net/ModSigning.hpp"
+#include "macro/core/mods/ModManager.hpp"
 #include "macro/net/Serialize.hpp"
 #include "macro/net/Invite.hpp"
 #include "macro/net/ChatRoom.hpp"
@@ -4667,6 +4669,38 @@ void BenchPeerBloat() {
 /// Serialize.hpp round trips (bits, varints, quantised floats, smallest-three quaternions, strings, reading past the
 /// end) and BlobTransfer over the simulated network with loss: into memory, a resume into a sink, a corrupt
 /// read-back caught by the hash, a declined offer.
+void TestModSigning() {
+    std::printf("mod signing\n");
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "macro_modsign_test";
+    fs::remove_all(root);
+    fs::create_directories(root / "mods" / "signed");
+    std::ofstream(root / "mods" / "signed" / "mod.json") << R"({"id":"signed","version":"1.0.0"})";
+    std::ofstream(root / "mods" / "signed" / "data.txt") << "original";
+    std::array<std::uint8_t, 32> seed{};
+    for (std::size_t i = 0; i < seed.size(); ++i) { seed[i] = std::uint8_t(i * 7 + 1); }
+    const net::ModSigningKeys keys = net::GenerateModSigningKeys(seed);
+    CHECK(keys.publicHex.size() == 64 && keys.secretHex.size() == 128);
+    CHECK(net::SignModFolder((root / "mods" / "signed").string(), keys.secretHex));
+    mods::ModManagerConfig cfg;
+    cfg.modFolders = {(root / "mods").string()};
+    cfg.verifySignature = net::VerifyModSignature;
+    {
+        mods::ModManager mm(cfg);
+        mm.Scan();
+        CHECK(mm.Mods().size() == 1 && mm.Mods()[0].signature == ModInfo::Signature::Valid && mm.Mods()[0].manifest.authorKey == keys.publicHex);
+    }
+    std::ofstream(root / "mods" / "signed" / "data.txt") << "tampered";
+    {
+        mods::ModManager mm(cfg);
+        mm.Scan();
+        CHECK(mm.Mods().size() == 1 && mm.Mods()[0].signature == ModInfo::Signature::Invalid);
+        mm.SetEnabled("signed", true);
+        CHECK(!mm.Apply().empty() && mm.LoadOrder().empty());
+    }
+    fs::remove_all(root);
+}
+
 void TestBlobs() {
 #if !defined(__wasi__)
     using namespace macro::net;
@@ -5565,7 +5599,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lan") { TestLanDiscovery(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); TestRendezvousLimits(); TestMtuProbing(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "invite") { TestInvite(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); TestModSigning(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer") { TestPeerTransport(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "reftests") { TestUiReftests(); return g_failures == 0 ? 0 : 1; }
@@ -5575,6 +5609,7 @@ int main() {
     TestPeerTransport();
     TestMesh();
     TestBlobs();
+    TestModSigning();
     TestInvite();
     TestRendezvous();
     TestRendezvousLimits();

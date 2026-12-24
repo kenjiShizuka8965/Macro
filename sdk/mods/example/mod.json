@@ -1,0 +1,8 @@
+{
+  "id": "hello",
+  "name": "Hello mod",
+  "version": "1.0.0",
+  "game": "^1.0",
+  "profile": "cosmetic",
+  "entry": "mod.wasm"
+}
