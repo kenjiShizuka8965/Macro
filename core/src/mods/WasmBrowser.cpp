@@ -50,6 +50,7 @@ bool Instance::BrowserCreate(std::string* error) {
         sigs += (i ? ";" : "") + s;
     }
     std::vector<std::uint8_t> bytes = m.options.fuel ? InstrumentFuel(m.browserBytes, error) : m.browserBytes;
+    if (!bytes.empty()) { bytes = CapResources(bytes, m_limits.maxMemoryPages, m_limits.maxTableSize, error); } // (the page's engine keeps to our caps)
     if (bytes.empty()) { return false; }
     char message[256] = {};
     m_external = macro_wasm_create(bytes.data(), int(bytes.size()), this, sigs.data(), int(sigs.size()), message, int(sizeof message) - 1);

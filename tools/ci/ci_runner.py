@@ -199,7 +199,7 @@ def probe(zig):
 
 # Summary lines kept whatever the cap (the wasm runtime's spec totals and speed came last in `zig build test` and fell
 # off the 400-line window, so its numbers never reached the reports).
-PINNED = re.compile(r"^(spec \(passes|performance|\s*fib\(|wasm tests:|all \w+ tests passed|mod manager|fuel instrumentation|dtypes \(|layout dump|\s*FAIL|\s*\d+ spec modules instrumented)")
+PINNED = re.compile(r"^(spec \(passes|performance|\s*fib\(|wasm tests:|all \w+ tests passed|mod manager|fuel instrumentation|dtypes \(|layout dump|\s*FAIL|\s*\d+ spec modules instrumented|\s*resource caps)")
 
 
 def metrics_from(text):

@@ -87,6 +87,9 @@ using HostFn = std::function<Trap(Instance& caller, std::uint64_t* slots)>;
 /// global "__macro_fuel"; each function entry and loop head subtracts its instruction count and runs `unreachable`
 /// below zero. Empty (with *error) if the module cannot be read.
 std::vector<std::uint8_t> InstrumentFuel(std::span<const std::uint8_t> bytes, std::string* error = nullptr);
+/// The same module with every defined memory's / table's maximum lowered to at most these (an engine we do not
+/// control - the browser's - then enforces our Limits); empty with `error` when a minimum is already above them.
+std::vector<std::uint8_t> CapResources(std::span<const std::uint8_t> bytes, std::uint32_t maxMemoryPages, std::uint32_t maxTableSize, std::string* error = nullptr);
 
 /// Decodes, validates and compiles. Null on error (message in *error).
 std::shared_ptr<Module> Decode(std::span<const std::uint8_t> bytes, const CompileOptions& options = {}, std::string* error = nullptr);

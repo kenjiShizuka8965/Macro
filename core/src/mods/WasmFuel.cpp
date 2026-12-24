@@ -220,4 +220,40 @@ std::vector<std::uint8_t> InstrumentFuel(std::span<const std::uint8_t> bytes, st
     return out;
 }
 
+std::vector<std::uint8_t> CapResources(std::span<const std::uint8_t> bytes, std::uint32_t maxMemoryPages, std::uint32_t maxTableSize, std::string* error) {
+    auto fail = [&](const char* why) { if (error) { *error = why; } return std::vector<std::uint8_t>{}; };
+    if (bytes.size() < 8 || std::memcmp(bytes.data(), "\0asm\x01\0\0\0", 8) != 0) { return fail("not a wasm 1 binary"); }
+    std::vector<std::uint8_t> out(bytes.begin(), bytes.begin() + 8), body;
+    // limits {flags, min[, max]} -> the same with a maximum of at most `cap`; false when even the minimum is above it
+    auto limits = [&](Cursor& r, std::uint32_t cap) {
+        const std::uint8_t flags = r.Byte();
+        const std::uint64_t min = r.U();
+        std::uint64_t max = (flags & 1) ? r.U() : cap;
+        if (r.bad || min > cap) { return false; }
+        max = std::min<std::uint64_t>(max, cap);
+        body.push_back(std::uint8_t(flags | 1)), PutU(body, min), PutU(body, max);
+        return true;
+    };
+    Cursor c{bytes, 8};
+    while (!c.Done() && !c.bad) {
+        const std::uint8_t id = c.Byte();
+        const std::uint64_t size = c.U();
+        if (c.bad || c.at + size > bytes.size()) { return fail("truncated section"); }
+        const std::span<const std::uint8_t> sec = bytes.subspan(c.at, std::size_t(size));
+        c.at += std::size_t(size);
+        if (id != 4 && id != 5) { out.push_back(id), PutU(out, sec.size()), out.insert(out.end(), sec.begin(), sec.end()); continue; }
+        Cursor r{sec};
+        body.clear();
+        const std::uint64_t n = r.U();
+        PutU(body, n);
+        for (std::uint64_t i = 0; i < n && !r.bad; ++i) {
+            if (id == 4) { body.push_back(r.Byte()); } // (the table's element type)
+            if (!limits(r, id == 4 ? maxTableSize : maxMemoryPages)) { return fail(id == 4 ? "table larger than this host allows" : "memory larger than this host allows"); }
+        }
+        if (r.bad) { return fail("truncated section"); }
+        out.push_back(id), PutU(out, body.size()), out.insert(out.end(), body.begin(), body.end());
+    }
+    return out;
+}
+
 } // namespace macro::wasm

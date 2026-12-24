@@ -490,6 +490,40 @@ void TestInstrumentFuel(const std::map<std::string, std::string>& pack) {
         if (metered.empty() || !Decode(metered, plain, &err)) { if (++bad <= 3) { std::printf("  %s: %s\n", name.c_str(), err.c_str()); } }
     }
     std::printf("  %d spec modules instrumented, %d failed to validate afterwards\n", modules, bad);
+    CHECK(bad == 0);
+    // CapResources (the browser engine's page / table caps): every spec module either still validates with its
+    // maximums lowered, or is refused because a minimum is above the cap; a capped memory cannot grow past it
+    int capped = 0, refused = 0, capBad = 0;
+    for (const auto& [name, data] : pack) {
+        if (name.size() < 5 || name.compare(name.size() - 5, 5, ".wasm") != 0) { continue; }
+        const std::span<const std::uint8_t> bytes(reinterpret_cast<const std::uint8_t*>(data.data()), data.size());
+        CompileOptions plain;
+        plain.jit = false;
+        if (!Decode(bytes, plain)) { continue; }
+        std::string err;
+        const std::vector<std::uint8_t> out = CapResources(bytes, 2, 100, &err);
+        if (out.empty()) { ++refused; continue; }
+        ++capped;
+        if (!Decode(out, plain, &err)) { if (++capBad <= 3) { std::printf("  capped %s: %s\n", name.c_str(), err.c_str()); } }
+    }
+    CHECK(capBad == 0 && capped > 1000);
+    { // (module (memory (export "m") 1) (func (export "grow") (param i32) (result i32) local.get 0 memory.grow))
+        Asm a;
+        a.Section(1, {1, 0x60, 1, 0x7f, 1, 0x7f});
+        a.Section(3, {1, 0});
+        a.Section(5, {1, 0x00, 1});
+        a.Section(7, {1, 4, 'g', 'r', 'o', 'w', 0, 0});
+        a.Section(10, {1, 6, 0, 0x20, 0, 0x40, 0, 0x0b});
+        const std::vector<std::uint8_t> out = CapResources(a.b, 3, 10);
+        CompileOptions plain;
+        auto inst = Instance::Instantiate(Decode(out, plain), {}, {}, nullptr);
+        std::vector<Value> r;
+        CHECK(inst && inst->Call("grow", std::vector<Value>{Value::I32(2)}, &r) == Trap::None && r.size() == 1 && r[0].i32() == 1); // 1 -> 3 pages: fine
+        r.clear();
+        CHECK(inst && inst->Call("grow", std::vector<Value>{Value::I32(1)}, &r) == Trap::None && r.size() == 1 && r[0].i32() == -1); // past the cap: refused
+        CHECK(CapResources(a.b, 0, 10).empty()); // (a minimum above the cap)
+    }
+    std::printf("  resource caps: %d spec modules capped and still valid (%d refused: minimum above the cap), %d invalid\n", capped, refused, capBad);
     CHECK(modules > 100 && bad == 0);
     const std::vector<std::uint8_t> loop = LoopModule();
     const std::vector<std::uint8_t> metered = InstrumentFuel(loop);
