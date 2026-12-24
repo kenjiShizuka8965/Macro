@@ -68,8 +68,9 @@
       iridescence, anisotropy, dispersion; native BC7/ASTC uploads; WebGPU native textures
 
 ## G2. Shapes and sky (user 21:57)
-- [ ] Procedural shape library (plane, box, sphere, ico/cube sphere, cylinder, cone, capsule, torus, disc, grid, rounded box, terrain heightfield, extrude / lathe)
-- [ ] Skybox manager (cubemap / equirect HDR / procedural / atmosphere; switching and blending; IBL from it)
+- [x] Procedural shape library (core/render/Shapes.hpp, 24 Dec)
+- [x] Skybox manager + image-based lighting (SkyManager, gfx renderer, 24 Dec)
+- [ ] IBL on the GL renderer (only ambient colours there now); EXR on Linux/Windows (tinyexr?)
 
 ## H. USD and others
 - [x] OBJ (+MTL) / PLY / STL importers (core MeshFormats, 2026-12-24)

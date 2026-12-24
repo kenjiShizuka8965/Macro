@@ -49,6 +49,8 @@
 #include "macro/core/Gltf.hpp"
 #include "macro/core/MeshFormats.hpp"
 #include "macro/core/Usd.hpp"
+#include "macro/core/render/Shapes.hpp"
+#include "macro/core/render/Environment.hpp"
 #include "macro/core/vr/ControllerAnimator.hpp"
 #include "macro/core/mods/IModSystem.hpp"        // (interfaces for later systems: compiled here so they stay valid)
 #include "macro/core/online/IOnlineService.hpp"
@@ -473,6 +475,94 @@ static void TestUsd() {
     CHECK(!usd::Load({reinterpret_cast<const std::byte*>("PXR-USDC\0\0"), 10}, "a.usd", {}, bad, &error) && error.find("crate") != std::string::npos);
     std::string broken = text.substr(0, text.size() / 2);
     CHECK(!usd::Load({reinterpret_cast<const std::byte*>(broken.data()), broken.size()}, "a.usda", {}, bad, &error));
+}
+
+static void TestShapes() {
+    // Every shape: indices in range, faces wound to agree with the vertex normals, outward normals (convex shapes),
+    // bounds as asked, unit-length normals.
+    auto check = [](const char* name, const MeshData& m, Vec3 halfExtent, bool convex) {
+        bool ok = !m.indices.empty() && m.indices.size() % 3 == 0, wound = true, outward = true, unit = true;
+        for (std::uint32_t i : m.indices) { ok &= i < m.vertices.size(); }
+        if (!ok) { std::printf("shape %s: bad indices\n", name); CHECK(false); return; }
+        int against = 0;
+        for (std::size_t i = 0; i < m.indices.size(); i += 3) {
+            const Vertex3D &a = m.vertices[m.indices[i]], &b = m.vertices[m.indices[i + 1]], &c = m.vertices[m.indices[i + 2]];
+            const Vec3 f = Cross(b.position - a.position, c.position - a.position);
+            if (f.LengthSquared() < 1e-14f) { continue; } // (degenerate pole / seam triangles)
+            if (Dot(f, a.normal + b.normal + c.normal) <= 0) { ++against; }
+        }
+        wound = against == 0;
+        for (const Vertex3D& v : m.vertices) {
+            unit &= std::fabs(v.normal.Length() - 1.0f) < 1e-3f;
+            if (convex) { outward &= Dot(v.normal, v.position) > -1e-4f; }
+        }
+        const bool bounds = std::fabs(m.bounds.max.x - halfExtent.x) < 1e-3f && std::fabs(m.bounds.max.y - halfExtent.y) < 1e-3f && std::fabs(m.bounds.max.z - halfExtent.z) < 1e-3f &&
+                            std::fabs(m.bounds.min.x + halfExtent.x) < 1e-3f;
+        if (!(wound && outward && unit && bounds)) {
+            std::printf("shape %s: wound %d (%d against), outward %d, unit %d, bounds %d (max %.3f %.3f %.3f)\n", name, wound, against, outward, unit, bounds, m.bounds.max.x, m.bounds.max.y, m.bounds.max.z);
+        }
+        CHECK(wound && outward && unit && bounds);
+    };
+    check("plane", shapes::Plane({2, 4}, 3, 5), {1, 0, 2}, false);
+    check("box", shapes::Box({2, 4, 6}, 3), {1, 2, 3}, true);
+    check("rounded box", shapes::RoundedBox({2, 4, 6}, 0.5f, 4), {1, 2, 3}, true);
+    check("rounded box (r = half)", shapes::RoundedBox({1, 1, 1}, 0.5f, 6), {0.5f, 0.5f, 0.5f}, true);
+    check("uv sphere", shapes::UvSphere(1, 16, 8), {1, 1, 1}, true);
+    check("ico sphere", shapes::IcoSphere(1, 3), {1, 1, 1}, false); // (icosahedron vertices: x max is not exactly 1)
+    check("cube sphere", shapes::CubeSphere(1, 8), {1, 1, 1}, true);
+    check("cylinder", shapes::Cylinder({.radiusTop = 0.5f, .radiusBottom = 1, .height = 2, .segments = 16, .heightSegments = 3}), {1, 1, 1}, true);
+    check("cone", shapes::Cone(1, 2, 16), {1, 1, 1}, true);
+    check("capsule", shapes::Capsule({.radius = 0.5f, .height = 3}), {0.5f, 1.5f, 0.5f}, true);
+    check("torus", shapes::Torus({.radius = 1, .tube = 0.25f}), {1.25f, 0.25f, 1.25f}, false);
+    check("disc", shapes::Disc(1, 16), {1, 0, 1}, false);
+    check("ring", shapes::Disc(1, 16, 0.5f), {1, 0, 1}, false);
+    const Vec2 lshape[] = {{0, 0}, {2, 0}, {2, -1}, {1, -1}, {1, -2}, {0, -2}}; // an L (concave), clockwise from above
+    const MeshData l = shapes::Extrude(lshape, 1);
+    CHECK(l.indices.size() == 6 * 6 + 2 * 4 * 3 && l.bounds.max.y == 1.0f);
+    check("extrude", shapes::Transformed(l, Mat4::Translation({-1, -0.5f, 1})), {1, 0.5f, 1}, false);
+    const float heights[] = {0, 1, 0, 1, 2, 1, 0, 1, 0};
+    check("heightfield", shapes::Heightfield(heights, 3, {2, 2}), {1, 2, 1}, false);
+    const MeshData inside = shapes::Inverted(shapes::Box({2, 2, 2}));
+    CHECK(Dot(inside.vertices[0].normal, inside.vertices[0].position) < 0);
+    const MeshData mirrored = shapes::Transformed(shapes::Box({2, 2, 2}), Mat4::Scale({-1, 1, 1}));
+    check("mirrored box", mirrored, {1, 1, 1}, true);
+    const MeshData merged = shapes::Merge({{shapes::Box({1, 1, 1}), Mat4::Translation({-2, 0, 0})}, {shapes::UvSphere(0.5f, 8, 4), Mat4::Translation({2, 0, 0})}});
+    CHECK(merged.vertices.size() == 24 + 9 * 5 && std::fabs(merged.bounds.max.x - 2.5f) < 1e-4f && std::fabs(merged.bounds.min.x + 2.5f) < 1e-4f);
+}
+
+static void TestEnvironment() {
+    // Direction <-> equirect uv round trip; the picture's middle faces -Z, the top row is up.
+    for (const Vec3 d : {Vec3{0, 0, -1}, Vec3{1, 0, 0}, Vec3{0.3f, 0.8f, 0.52f}, Vec3{-0.6f, -0.5f, 0.62f}}) {
+        const Vec3 n = d.Normalized(), back = EquirectDirection(EquirectUv(n));
+        CHECK((back - n).Length() < 1e-4f);
+    }
+    CHECK(std::fabs(EquirectUv({0, 0, -1}).x - 0.5f) < 1e-6f && EquirectUv({0, 1, 0}).y < 1e-6f);
+    // A uniform sky of radiance 2: irradiance / pi = 2 everywhere; every reflection level stays 2.
+    std::vector<float> flat(64 * 32 * 4);
+    for (std::size_t i = 0; i < flat.size(); ++i) { flat[i] = i % 4 == 3 ? 1.0f : 2.0f; }
+    const EnvironmentBake b = BakeEnvironment(flat, 64, 32);
+    CHECK(b.levels == 6 && b.atlasWidth == 256 && b.atlasHeight == 252 && b.atlas.size() == std::size_t(256 * 252 * 4));
+    bool levelsFlat = true;
+    for (int y = 0; y < b.atlasHeight; ++y) { // (only the texels inside each level: x < width of that level)
+        int top = 0, level = 0;
+        while (level < b.levels && y >= top + (256 >> level) / 2) { top += (256 >> level) / 2, ++level; }
+        for (int x = 0; x < (256 >> level); ++x) { levelsFlat &= std::fabs(b.atlas[std::size_t((y * 256 + x) * 4)] - 2.0f) < 1e-3f; }
+    }
+    CHECK(levelsFlat);
+    const auto sh = ProjectIrradiance(b);
+    for (const Vec3 n : {Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{1, 0, 0}, Vec3{0, 0, 1}}) { CHECK(std::fabs(EvaluateSh(sh, n).x - 2.0f) < 0.03f); }
+    // Bright above, dark below: the irradiance up is far higher than down; turning the sky leaves up / down alone.
+    const std::vector<float> grad = GradientSky(Color{1, 1, 1, 1}, Color{0.5f, 0.5f, 0.5f, 1}, Color{0, 0, 0, 1}, 64);
+    const EnvironmentBake g = BakeEnvironment(grad, 64, 32);
+    const auto gs = ProjectIrradiance(g), turned = ProjectIrradiance(g, 1.0f);
+    CHECK(EvaluateSh(gs, {0, 1, 0}).x > 4.0f * EvaluateSh(gs, {0, -1, 0}).x);
+    CHECK(std::fabs(EvaluateSh(gs, {0, 1, 0}).x - EvaluateSh(turned, {0, 1, 0}).x) < 1e-3f);
+    // Cubemap: each face's colour ends up in its direction.
+    std::array<std::vector<float>, 6> faces;
+    for (int f = 0; f < 6; ++f) { faces[std::size_t(f)].assign(8 * 8 * 4, float(f + 1)); }
+    const std::vector<float> eq = EquirectFromCubemap({faces[0], faces[1], faces[2], faces[3], faces[4], faces[5]}, 8, 64);
+    auto at = [&](Vec3 d) { const Vec2 uv = EquirectUv(d.Normalized()); return eq[std::size_t((std::min(int(uv.y * 32), 31) * 64 + std::min(int(uv.x * 64), 63)) * 4)]; };
+    CHECK(at({1, 0, 0}) == 1.0f && at({-1, 0, 0}) == 2.0f && at({0, 1, 0}) == 3.0f && at({0, -1, 0}) == 4.0f && at({0, 0, 1}) == 5.0f && at({0, 0, -1}) == 6.0f);
 }
 
 static void TestGltfMeshopt() {
@@ -3159,7 +3249,7 @@ static void TestOpenType() {
         CHECK(face != nullptr);
         if (!face) { continue; }
         std::vector<ShapedGlyph> run;
-        Shape(*face, g.text, run);
+        text::Shape(*face, g.text, run);
         bool same = run.size() == g.glyphs.size();
         for (std::size_t i = 0; same && i < run.size(); ++i) {
             same = int(run[i].glyph) == g.glyphs[i][0] && int(run[i].xAdvance) == g.glyphs[i][1] &&
@@ -3181,9 +3271,9 @@ static void TestOpenType() {
     // the right-to-left order flag reverses the output
     std::vector<ShapedGlyph> ltr, rtl;
     ShapeOptions o;
-    Shape(*face, "ab", ltr);
+    text::Shape(*face, "ab", ltr);
     o.rtl = true;
-    Shape(*face, "ab", rtl, o);
+    text::Shape(*face, "ab", rtl, o);
     CHECK(ltr.size() == 2 && rtl.size() == 2 && ltr[0].glyph == rtl[1].glyph);
     // hostile input: truncated / garbage fonts are refused, never read out of bounds
     std::vector<std::uint8_t> cut(noto.begin(), noto.begin() + 300);
@@ -3196,7 +3286,7 @@ static void TestOpenType() {
         for (int k = 0; k < 64; ++k) { seed = seed * 1664525u + 1013904223u; bad[seed % bad.size()] ^= std::uint8_t(seed >> 24); }
         if (auto f = FontFace::Load(bad)) {
             std::vector<ShapedGlyph> run;
-            Shape(*f, "office AV naive", run);
+            text::Shape(*f, "office AV naive", run);
             for (const ShapedGlyph& sg : run) { f->Outline(sg.glyph, path); }
         }
     }
@@ -3251,6 +3341,8 @@ int main() {
     TestGltfExtensions();
     TestMeshFormats();
     TestUsd();
+    TestShapes();
+    TestEnvironment();
     TestGltfMeshopt();
     TestDialogue();
     TestGltfDraco();

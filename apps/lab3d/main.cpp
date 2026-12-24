@@ -6,6 +6,8 @@
 //                         H fog, A anti-aliasing, K shadows
 //   F3  audio room        walk through a hall, a corridor and a small room with two sound sources; G ray-traced
 //                         acoustics (occlusion through walls + reverb from the room) on / off, B binaural
+//   F5  shapes and skies  every procedural shape (shapes::) in a row of materials under image-based skies
+//                         (SkyManager): N next sky (crossfade), R turn the sky, --sky FILE.hdr adds your own
 // Camera: right mouse drag (or arrows) to look, WASD to move, Shift faster. Space jumps (physics). R resets.
 #include <cctype>
 #include <algorithm>
@@ -38,6 +40,9 @@
 #include <iterator>
 #include "macro/core/render/Model3D.hpp"
 #include "macro/core/render/Render3D.hpp"
+#include "macro/core/render/Environment.hpp"
+#include "macro/core/render/Shapes.hpp"
+#include "macro/core/media/IMediaCodecs.hpp"
 #include "macro/input/InputModule.hpp"
 #include "macro/media/MediaModule.hpp"
 #include "macro/models/ModelsModule.hpp"
@@ -137,7 +142,7 @@ int g_startCloth = 0; // --cloth xpbd|nedo|both (bits 1, 2)
 
 class LabModule final : public IModule {
 public:
-    LabModule(int scene, std::string character) : m_scene(scene), m_characterFile(std::move(character)) {}
+    LabModule(int scene, std::string character, std::string skyFile = {}) : m_scene(scene), m_characterFile(std::move(character)), m_skyFile(std::move(skyFile)) {}
     std::string_view Name() const override { return "Lab3D"; }
 
     bool Initialize(EngineContext& ctx) override {
@@ -149,6 +154,7 @@ public:
         m_box = m_r3->CreateMesh(MakeBox({1, 1, 1}));
         m_sphere = m_r3->CreateMesh(MakeSphere(0.5f, 32, 16));
         m_plane = m_r3->CreateMesh(MakePlane({1, 1}, {1, 1}));
+        BuildShapesAndSkies(ctx);
         // physics world (stepped here at 60 Hz)
         m_world = CreateBox3DPhysicsWorld();
         m_world->Initialize({});
@@ -256,7 +262,7 @@ private:
     void SetScene(World& w, int scene) {
         m_scene = scene;
         m_yaw = 0, m_pitch = -0.15f;
-        if (scene == 3) { m_eye = {0, 1.7f, -5}; } else if (scene == 2) { m_eye = {0, 2.0f, 9}; }
+        if (scene == 3) { m_eye = {0, 1.7f, -5}; } else if (scene == 2) { m_eye = {0, 2.0f, 9}; } else if (scene == 4) { m_eye = {0, 2.2f, 9}, m_pitch = -0.12f; }
         // audio entities only in the audio room
         for (Entity e : m_audioEntities) { w.Destroy(e); }
         m_audioEntities.clear();
@@ -295,6 +301,13 @@ private:
         if (m_input->WasKeyPressed(Key::F1)) { SetScene(w, 1); }
         if (m_input->WasKeyPressed(Key::F2)) { SetScene(w, 2); }
         if (m_input->WasKeyPressed(Key::F3)) { SetScene(w, 3); }
+        if (m_input->WasKeyPressed(Key::F5)) { SetScene(w, 4); }
+        if (m_sky) {
+            if (m_scene == 4 && m_input->WasKeyPressed(Key::N)) { NextSky(); }
+            if (m_scene == 4 && m_input->WasKeyPressed(Key::R)) { m_skyTurning = !m_skyTurning; }
+            if (m_skyTurning) { m_sky->SetRotation(m_sky->Rotation() + dt * 0.3f); }
+            m_sky->Update(dt);
+        }
         // look: right mouse drag or arrows
         if (m_input->IsMouseDown(MouseButton::Right)) { const Vec2 d = m_input->MouseDelta(); m_yaw -= d.x * 0.005f, m_pitch -= d.y * 0.005f; }
         m_yaw += (float(m_input->IsKeyDown(Key::Left)) - float(m_input->IsKeyDown(Key::Right))) * dt * 1.8f;
@@ -450,6 +463,7 @@ private:
         m_r3->SetLens(m_lens);
         if (m_scene == 1) { DrawPhysics(); }
         else if (m_scene == 2) { DrawGallery(); }
+        else if (m_scene == 4) { DrawShapes(); }
         else { DrawAudioRoom(); }
         m_r3->EndView();
     }
@@ -675,6 +689,69 @@ private:
         m_r3->AddLight(sparkLight);
     }
 
+    /// Scene 4: the procedural shapes, and the skies they are lit by.
+    void BuildShapesAndSkies(EngineContext& ctx) {
+        const Vec2 star[] = {{0, 0.6f}, {0.15f, 0.2f}, {0.57f, 0.19f}, {0.24f, -0.07f}, {0.35f, -0.5f}, {0, -0.25f}, {-0.35f, -0.5f}, {-0.24f, -0.07f}, {-0.57f, 0.19f}, {-0.15f, 0.2f}};
+        const Vec2 vase[] = {{0.0f, -0.6f}, {0.3f, -0.6f}, {0.42f, -0.3f}, {0.35f, 0.1f}, {0.18f, 0.35f}, {0.22f, 0.6f}};
+        std::vector<float> hills(33 * 33);
+        for (int z = 0; z < 33; ++z) { for (int x = 0; x < 33; ++x) { hills[std::size_t(z * 33 + x)] = 0.12f * std::sin(float(x) * 0.5f) * std::cos(float(z) * 0.4f); } }
+        const MeshData list[] = {shapes::Box({1, 1, 1}, 2), shapes::RoundedBox({1, 1, 1}, 0.2f, 6), shapes::UvSphere(0.55f), shapes::IcoSphere(0.55f, 3),
+                                 shapes::CubeSphere(0.55f, 12), shapes::Cylinder({.radiusTop = 0.4f, .radiusBottom = 0.5f, .height = 1.1f}), shapes::Cone(0.5f, 1.1f),
+                                 shapes::Capsule({.radius = 0.35f, .height = 1.2f}), shapes::Torus({.radius = 0.42f, .tube = 0.16f}),
+                                 shapes::Transformed(shapes::Disc(0.55f, 48, 0.25f), Mat4::Rotation(Quat::AxisAngle({1, 0, 0}, 1.5707963f))),
+                                 shapes::Lathe(vase, 40), shapes::Transformed(shapes::Extrude(star, 0.25f), Mat4::Translation({0, -0.12f, 0}))};
+        for (const MeshData& m : list) { m_shapes.push_back(m_r3->CreateMesh(m)); }
+        m_terrain = m_r3->CreateMesh(shapes::Heightfield(hills, 33, {30, 12}, {6, 3}));
+        m_sky = std::make_unique<SkyManager>(*m_r3);
+        m_sky->AddGradient("day", Color::FromHex(0x3F6FB5FF), Color::FromHex(0xCFE3F2FF), Color::FromHex(0x55504AFF), Vec3{-0.4f, 0.55f, -0.7f});
+        m_sky->AddGradient("dusk", Color::FromHex(0x1C2140FF), Color::FromHex(0xF0915AFF), Color::FromHex(0x2A2320FF), Vec3{0.8f, 0.06f, -0.6f});
+        { // a studio: a dark room with three softboxes, as a six-face cubemap
+            const int n = 64;
+            std::array<std::vector<float>, 6> faces;
+            for (int f = 0; f < 6; ++f) {
+                faces[std::size_t(f)].assign(std::size_t(n * n * 4), 0.0f);
+                for (int y = 0; y < n; ++y) {
+                    for (int x = 0; x < n; ++x) {
+                        float* p = &faces[std::size_t(f)][std::size_t((y * n + x) * 4)];
+                        const bool box = (f == 0 || f == 1 || f == 2) && std::abs(x - n / 2) < n / 5 && std::abs(y - n / 2) < n / 4;
+                        const float v = box ? (f == 2 ? 6.0f : 3.0f) : 0.03f + 0.02f * float(y) / float(n);
+                        p[0] = v, p[1] = v * (f == 1 ? 0.85f : 1.0f), p[2] = v * (f == 0 ? 0.9f : 1.0f), p[3] = 1;
+                    }
+                }
+            }
+            m_sky->AddCubemap("studio", {faces[0], faces[1], faces[2], faces[3], faces[4], faces[5]}, n);
+        }
+        m_sky->AddAtmosphere("physical", {.enabled = true, .aerialScale = 20.0f});
+        if (!m_skyFile.empty()) {
+            std::string raw, error;
+            const IMediaCodecs* codecs = ctx.services->Get<IMediaCodecs>();
+            if (codecs && ReadFileUtf8(m_skyFile, raw) && m_sky->AddFile("file", std::as_bytes(std::span(raw)), *codecs, &error)) { m_skyNames.insert(m_skyNames.begin(), "file"); }
+            else if (m_log) { m_log->Error("Lab", "sky {}: {}", m_skyFile, error.empty() ? "cannot read it" : error); }
+        }
+        m_sky->Show(m_skyNames.front());
+    }
+    void NextSky() {
+        m_skyIndex = (m_skyIndex + 1) % m_skyNames.size();
+        m_sky->Show(m_skyNames[m_skyIndex], 1.5f);
+        if (m_log) { m_log->Info("Lab", "sky: {}", m_skyNames[m_skyIndex]); } // (TAS scripts wait on these)
+    }
+    void DrawShapes() {
+        const bool physical = m_sky->Current() == "physical";
+        m_sky->Apply();
+        const Vec3 sun = m_sky->Current() == "dusk" ? Vec3{-0.8f, -0.06f, 0.6f} : Vec3{0.4f, -0.55f, 0.7f};
+        m_r3->AddLight(Light3D::Sun(physical ? Vec3{-0.4f, -0.6f, -0.5f} : sun, Color::FromHex(0xFFF4E6FF), m_sky->Current() == "studio" ? 0.5f : 2.5f, m_shadows));
+        const std::uint32_t colours[] = {0xD9D9D9FF, 0xE0A040FF, 0xC0C8D0FF, 0x5090E0FF, 0x60C070FF, 0xE06050FF};
+        for (std::size_t i = 0; i < m_shapes.size(); ++i) {
+            const int column = int(i % 6), row = int(i / 6);
+            const float metal = (i % 3 == 1) ? 1.0f : 0.0f, rough = 0.15f + 0.3f * float(i % 4);
+            Material3D m = Mat(colours[i % 6], metal, rough);
+            m.doubleSided = true; // (the disc and the star's caps are seen from both sides as they turn)
+            m_r3->Draw(m_shapes[i], m, Mat4::Translation({float(column) * 1.6f - 4.0f, 0.75f + float(row) * 1.6f, float(row) * -1.2f}) *
+                                                                          Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, m_time * 0.4f + float(i))));
+        }
+        m_r3->Draw(m_terrain, Mat(0x6E7F5CFF, 0.0f, 0.9f), Mat4::Translation({0, -0.1f, -2}));
+    }
+
     void DrawAudioRoom() {
         Light3D main = Light3D::Point({0, 3.5f, -5}, Color::FromHex(0xFFE8C8FF), 25.0f, 20.0f);
         main.shadows = true; // (gfx: six cube-face tiles of the local shadow atlas)
@@ -693,7 +770,7 @@ private:
         auto text = [&](const std::string& s, float y, Color c = Color::White()) { m_r2->DrawText(s, {0.01f, y}, 0.024f, c, 30000, DrawSpace::Canvas); };
         const Stats3D st = m_r3->LastStats();
         if (m_panel) { imui::Render(m_ui, *m_r2); }
-        text(Format("F1 physics  F2 gallery  F3 audio room  F4 panel   |  scene {}   draws {}  tris {}", m_scene, st.drawn, st.triangles), 0.03f, Color{0.8f, 0.9f, 1, 1});
+        text(Format("F1 physics  F2 gallery  F3 audio room  F4 panel  F5 shapes & skies   |  scene {}   draws {}  tris {}", m_scene, st.drawn, st.triangles), 0.03f, Color{0.8f, 0.9f, 1, 1});
         if (m_scene == 1) {
             const Vec3 f = m_character->Feet(), v = m_character->Velocity();
             text("WASD move (Shift run)  Space jump (hold = higher)  RMB/arrows look  B cloth (XPBD)  N cloth (NeDO)  J liquid  R reset", 0.065f);
@@ -705,6 +782,8 @@ private:
                         m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Taa ? "TAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off", m_shadows ? "on" : "off"), 0.065f);
             text(Format("ray tracing (gfx): T shadows {}{}   Y reflections {}   U fovea {}   (BVH: nearest {}k triangles)", m_rt.shadows ? "on" : "off", m_rt.shadows ? (m_rt.hybridShadows ? " (O: hybrid)" : " (O: every pixel)") : "",
                         m_rt.reflections ? "on" : "off", m_rt.fovea == 0.0f ? "whole view" : Format("{:.2f}", m_rt.fovea), m_rt.maxTriangles / 1000), 0.1f);
+        } else if (m_scene == 4) {
+            text(Format("N next sky ({})   R turn the sky {}   K shadows {}   ({} procedural shapes + a heightfield)", m_sky->Current(), m_skyTurning ? "on" : "off", m_shadows ? "on" : "off", m_shapes.size()), 0.065f);
         } else {
             text(Format("G ray-traced acoustics {}   B binaural {}   (headphones)", m_acousticsOn ? "ON" : "off", m_binaural ? "on" : "off"), 0.065f);
             text(Format("room at you: enclosure {:.2f}  mean free path {:.1f} m  RT60 {:.2f} s", m_room.enclosure, m_room.meanFreePath, m_room.rt60), 0.1f);
@@ -731,6 +810,13 @@ private:
     float m_simDt = 0;                  ///< simulation step for this view (0 in the second split-screen view)
     int m_tw = 0, m_th = 0;
     MeshId m_box{}, m_sphere{}, m_plane{};
+    std::vector<MeshId> m_shapes; ///< scene 4
+    MeshId m_terrain{};
+    std::unique_ptr<SkyManager> m_sky;
+    std::vector<std::string> m_skyNames{"day", "dusk", "studio", "physical"};
+    std::size_t m_skyIndex = 0;
+    bool m_skyTurning = false;
+    std::string m_skyFile;
     std::unique_ptr<IPhysicsWorld3D> m_world;
     std::vector<Prop> m_props;
     std::vector<BodyId> m_crates; ///< the stack the cloth drapes over: one sphere collider each, followed every frame
@@ -780,10 +866,11 @@ int main(int argc, char** argv) {
     EngineConfig config;
     config.appName = "Lab3D";
     int scene = 0, cloth = -1;
-    std::string character;
+    std::string character, skyFile;
     CommandLine cli("lab3d", "3D test scenes: physics (Box3D), a lit gallery (PBR, shadows, ray-traced reflections, cloth) and spatial audio.\n"
                              "In the window: F1 / F2 / F3 switch scenes; the keys of each scene are listed on screen.");
-    cli.Choice("--scene", {"physics", "gallery", "audio"}, "the scene to start in (default physics; F1-F3 at run time)", scene)
+    cli.Choice("--scene", {"physics", "gallery", "audio", "shapes"}, "the scene to start in (default physics; F1-F3, F5 at run time)", scene)
+        .Option("--sky", "FILE", "an equirectangular sky picture (.hdr / .png / .jpg ...) for the shapes scene", skyFile)
         .Option("--character", "FILE.glb", "a skinned glTF character to drop into the scene", character)
         .Flag("--parity", "only what every renderer draws (no VAT crowd / GPU particles): for renderer comparisons", g_parity)
         .Choice("--cloth", {"xpbd", "nedo", "both"}, "start the gallery's cloth on: xpbd (solver), nedo (neural), both (default: off; key B)", cloth)
@@ -803,7 +890,7 @@ int main(int argc, char** argv) {
     engine.AddModule(std::make_unique<SpatialAudioModule>());
     engine.AddModule(std::make_unique<ui::UiModule>());
     engine.AddModule(std::make_unique<ui::PauseMenuModule>()); // Esc: Resume / Settings / Controls / Quit
-    engine.AddModule(std::make_unique<LabModule>(scene, std::move(character)));
+    engine.AddModule(std::make_unique<LabModule>(scene, std::move(character), std::move(skyFile)));
     if (!engine.Initialize()) { return 1; }
     engine.Run();
     return engine.ExitCode();

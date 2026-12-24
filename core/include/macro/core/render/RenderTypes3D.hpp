@@ -317,6 +317,20 @@ struct View3D {
         float moonAngularRadius = 0.0045f, moonInUmbra = 0.0f, moonScale = 1.0f, starBrightness = 1.0f;
         float equatorialToWorld[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     } atmosphere;
+    /// Image-based sky and lighting (gfx renderer; SkyManager in Environment.hpp fills it): an equirectangular
+    /// background drawn behind everything, diffuse light from its irradiance (9 spherical-harmonic coefficients,
+    /// RGB) and glossy reflections from a prefiltered copy (`levels` equirect levels of rising roughness stacked in
+    /// one RGBA16F texture: level 0 on top, width halving). `rotation` turns it about +Y (radians). While `blend` > 0
+    /// the next sky shows through by that amount (a crossfade; the irradiance given is already the mix). Wins over
+    /// the atmosphere's background when both are on.
+    struct Environment {
+        bool enabled = false;
+        TextureId background{}, reflections{}, nextBackground{}, nextReflections{};
+        int levels = 0;
+        float irradiance[9][3] = {};
+        float intensity = 1.0f, rotation = 0.0f, blend = 0.0f;
+        bool drawBackground = true, lighting = true;
+    } environment;
     /// Screen-space ambient occlusion (gfx renderer; off by default): creases and contact areas lose ambient (sky)
     /// light. From the scene depth (a pre-pass when this is on) at half resolution, 8 samples within `radius` metres,
     /// a depth-aware blur; noise rotates per frame so TAA averages it. Only the ambient term darkens.

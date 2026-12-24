@@ -33,6 +33,7 @@ public:
     void SetAutoExposure(const View3D::AutoExposure& autoExposure) override { m_view.autoExposure = autoExposure; }
     void SetColorGrading(const View3D::ColorGrading& grading) override { m_view.grading = grading; }
     void SetAtmosphere(const View3D::Atmosphere& atmosphere) override { m_view.atmosphere = atmosphere; }
+    void SetEnvironment(const View3D::Environment& environment) override { m_view.environment = environment; }
     void SetPostEffects(const View3D::ScreenSpaceReflections& reflections, const View3D::DepthOfField& depthOfField, const View3D::MotionBlur& motionBlur) override {
         m_view.reflections = reflections, m_view.depthOfField = depthOfField, m_view.motionBlur = motionBlur;
     }

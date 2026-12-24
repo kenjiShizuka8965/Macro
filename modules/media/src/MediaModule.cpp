@@ -84,6 +84,21 @@ public:
         return out;
     }
 
+    std::optional<ImageRgbaF> DecodeImageHdr(std::span<const std::byte> file, std::string* error) const override {
+        const auto* bytes = reinterpret_cast<const unsigned char*>(file.data());
+        if (file.size() > 0 && file.size() < 0x7fffffffu && stbi_is_hdr_from_memory(bytes, int(file.size()))) { // Radiance RGBE
+            int w = 0, h = 0, n = 0;
+            float* px = stbi_loadf_from_memory(bytes, int(file.size()), &w, &h, &n, 4);
+            if (!px) {
+                if (error) { *error = stbi_failure_reason(); }
+                return std::nullopt;
+            }
+            ImageRgbaF out{w, h, std::vector<float>(px, px + std::size_t(w) * std::size_t(h) * 4)};
+            stbi_image_free(px);
+            return out;
+        }
+        return IMediaCodecs::DecodeImageHdr(file, error);
+    }
     std::optional<ImageAnimation> DecodeAnimation(std::span<const std::byte> file, std::string* error, std::size_t maxBytes) const override {
         if (file.size() >= 4 && std::memcmp(file.data(), "GIF8", 4) == 0) { return media::DecodeGifAnimation(file, error, maxBytes); }
         if (media::IsApng(file)) { return media::DecodeApng(file, error, maxBytes); }
@@ -349,6 +364,14 @@ public:
         return std::nullopt;
     }
 
+    std::optional<ImageRgbaF> DecodeImageHdr(std::span<const std::byte> file, std::string* error) const override {
+        if (file.size() >= 2 && file[0] == std::byte('#') && file[1] == std::byte('?')) { // Radiance: the layer that reads it (stb)
+            for (const auto& l : m_layers) { if (auto image = l->DecodeImageHdr(file, nullptr)) { return image; } }
+            if (error) { *error = "cannot decode this Radiance .hdr file"; }
+            return std::nullopt;
+        }
+        return IMediaCodecs::DecodeImageHdr(file, error); // (DecodeImage through the layers, made linear)
+    }
     std::optional<ImageAnimation> DecodeAnimation(std::span<const std::byte> file, std::string* error, std::size_t maxBytes) const override {
         const std::string format = SniffImageFormat(file);
         std::string last = format.empty() ? "unknown image format" : "no decoder for ." + format + " on this system";

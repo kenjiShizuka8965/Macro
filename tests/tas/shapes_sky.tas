@@ -1,0 +1,20 @@
+# lab3d shapes & skies (F5 scene): every procedural shape under the image-based skies; N steps through them
+# (crossfades), each one screenshotted for the user's visual check.
+# ci: lab3d --scene shapes --renderer gfx
+seed 7
+@0 wait log "Main loop starting" 30s
++60 screenshot
++0 wait log "Screenshot" 10s
++1 key N tap
++0 wait log "[Lab] sky: dusk" 60
++200 screenshot
++0 wait log "Screenshot" 10s
++1 key N tap
++0 wait log "[Lab] sky: studio" 60
++200 screenshot
++0 wait log "Screenshot" 10s
++1 key N tap
++0 wait log "[Lab] sky: physical" 60
++30 screenshot
++0 wait log "Screenshot" 10s
++1 quit

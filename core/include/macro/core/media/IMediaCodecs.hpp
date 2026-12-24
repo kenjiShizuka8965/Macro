@@ -8,6 +8,7 @@
 //   ByteBuffer png = codecs->EncodeImage(image, "png");
 #include <cstdint>
 #include <memory>
+#include <cmath>
 #include <optional>
 #include <span>
 #include <string>
@@ -24,6 +25,12 @@ namespace macro {
 struct ImageRgba8 {
     int width = 0, height = 0;
     std::vector<std::uint8_t> rgba;
+};
+
+/// Linear RGBA float pixels (HDR), rows top to bottom.
+struct ImageRgbaF {
+    int width = 0, height = 0;
+    std::vector<float> rgba;
 };
 
 /// An animated image (GIF, APNG, animated WebP): every frame already composited onto the whole canvas (disposal and
@@ -139,6 +146,17 @@ public:
     virtual std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error = nullptr) const = 0;
     /// An animated image -> its frames (a still image gives one frame). nullopt (and `error`) when the file cannot be
     /// read or the frames would take more than `maxBytes` of memory. Default: the still image as one frame.
+    /// HDR decode to linear floats: Radiance .hdr (and whatever HDR formats the platform reads) keep their range;
+    /// other pictures are decoded as usual and made linear from sRGB.
+    virtual std::optional<ImageRgbaF> DecodeImageHdr(std::span<const std::byte> file, std::string* error = nullptr) const {
+        auto image = DecodeImage(file, error);
+        if (!image) { return std::nullopt; }
+        float table[256];
+        for (int i = 0; i < 256; ++i) { const float c = float(i) / 255.0f; table[i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
+        ImageRgbaF out{image->width, image->height, std::vector<float>(image->rgba.size())};
+        for (std::size_t i = 0; i < out.rgba.size(); ++i) { out.rgba[i] = i % 4 == 3 ? float(image->rgba[i]) / 255.0f : table[image->rgba[i]]; }
+        return out;
+    }
     virtual std::optional<ImageAnimation> DecodeAnimation(std::span<const std::byte> file, std::string* error = nullptr, std::size_t maxBytes = 256u << 20) const {
         (void)maxBytes;
         auto still = DecodeImage(file, error);

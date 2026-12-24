@@ -127,6 +127,8 @@ public:
     virtual void SetAutoExposure(const View3D::AutoExposure& autoExposure) { (void)autoExposure; }
     virtual void SetColorGrading(const View3D::ColorGrading& grading) { (void)grading; }
     virtual void SetAtmosphere(const View3D::Atmosphere& atmosphere) { (void)atmosphere; }
+    /// Image-based sky + lighting for this view (gfx renderer; others keep the ambient colours: SkyManager sets both).
+    virtual void SetEnvironment(const View3D::Environment& environment) { (void)environment; }
     /// Screen-space reflections, depth of field and motion blur (gfx renderer; View3D::reflections / depthOfField /
     /// motionBlur).
     virtual void SetPostEffects(const View3D::ScreenSpaceReflections& reflections, const View3D::DepthOfField& depthOfField, const View3D::MotionBlur& motionBlur) {

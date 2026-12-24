@@ -370,6 +370,36 @@ struct ClusterUse { int base = -1; std::array<float, 4> params{}, depthRow{}; };
 /// Aerial perspective in the lit pass: the sky table's texture input (-1 = none); uniforms (towards the sun xyz,
 /// distance scale), (sun direction on the ground plane x, z), (extinction per metre rgb).
 struct AtmosphereUse { int slot = -1; std::array<std::array<float, 4>, 3> uniforms{}; };
+/// Image-based lighting in the lit pass (View3D::Environment): the reflection atlas inputs (-1 = none; next = the sky
+/// fading in), uniforms: 9 irradiance coefficients, (cos, sin of the rotation, levels, intensity), (blend, 0, 0, 0).
+struct EnvironmentUse {
+    int atlasSlot = -1, nextSlot = -1;
+    std::array<std::array<float, 4>, 11> uniforms{};
+};
+constexpr float kEnvAtlasWidth = 256.0f; // (BakeEnvironment's level 0)
+
+/// The equirect uv of world direction `d` (unit) for a sky turned by (cos, sin) about +Y (Environment.hpp's mapping).
+Expr EnvironmentUv(Expr d, Expr c, Expr s) {
+    const Expr x = d.x() * c - d.z() * s, z = d.x() * s + d.z() * c;
+    const Expr u = Atan2(x, -z) * (1.0f / 6.2831853f) + 0.5f;
+    const Expr v = Atan2(Sqrt(Max(x * x + z * z, Expr(0.0f))), d.y()) * (1.0f / 3.14159265f);
+    return Combine(u, v, 0.0f, 0.0f);
+}
+
+/// Prefiltered radiance from a reflection atlas at uv and roughness: the two nearest levels, blended.
+Expr EnvironmentAtlas(KernelContext& k, int slot, Expr uv, Expr roughness, Expr levels) {
+    const Expr lod = Clamp(roughness, Expr(0.0f), Expr(1.0f)) * (levels - 1.0f);
+    const Expr i0 = Floor(lod), i1 = Min(i0 + 1.0f, levels - 1.0f), t = lod - i0;
+    const Expr total = 1.0f - Exp(levels * -0.6931472f); // 1 - 2^-levels: the atlas height in level-0 widths / 2
+    auto level = [&](Expr i) {
+        const Expr scale = Exp(i * -0.6931472f); // 2^-i
+        const Expr wpx = scale * kEnvAtlasWidth, hpx = wpx * 0.5f;
+        const Expr u = Clamp(uv.x(), 0.5f / wpx, 1.0f - 0.5f / wpx), v = Clamp(uv.y(), 0.5f / hpx, 1.0f - 0.5f / hpx);
+        const Expr top = (1.0f - scale) / total, height = scale * 0.5f / total;
+        return k.SampleUV(slot, Combine(u * scale, top + v * height, 0.0f, 0.0f));
+    };
+    return Mix(level(i0), level(i1), t);
+}
 /// Screen-space reflections in the lit pass: texture inputs (scene depth + motion, last frame's scene colour), -1 =
 /// none; uniforms: view-projection rows 0-3, (max distance, max roughness, thickness, steps).
 struct SsrUse { int depthSlot = -1, historySlot = -1, steps = 24; std::array<std::array<float, 4>, 5> uniforms{}; };
@@ -377,7 +407,7 @@ constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6
 
 Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
                  int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {},
-                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}, const SsrUse& ssr = {}) {
+                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}, const SsrUse& ssr = {}, const EnvironmentUse& env = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -391,7 +421,9 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
     if (atmosphere.slot >= 0) { for (int i = 0; i < 3; ++i) { atmosphereU[std::size_t(i)] = k.Uniform(atmosphere.uniforms[std::size_t(i)]); } }
     std::array<Expr, 5> ssrU{};
     if (ssr.depthSlot >= 0) { for (int i = 0; i < 5; ++i) { ssrU[std::size_t(i)] = k.Uniform(ssr.uniforms[std::size_t(i)]); } }
-    std::vector<Expr> decalU; // (the order LitUniformValues + fog + rt + 1 / exposure + clusters + atmosphere + reflections + decals)
+    std::array<Expr, 11> envU{};
+    if (env.atlasSlot >= 0) { for (int i = 0; i < 11; ++i) { envU[std::size_t(i)] = k.Uniform(env.uniforms[std::size_t(i)]); } }
+    std::vector<Expr> decalU; // (the order LitUniformValues + fog + rt + 1 / exposure + clusters + atmosphere + reflections + environment + decals)
     if (decals.uniforms) { for (std::size_t i = 0; i < decals.slot.size() * kDecalUniforms; ++i) { decalU.push_back(k.Uniform((*decals.uniforms)[i])); } }
     const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
     const Expr world = k.Varying(0), tangentIn = k.Varying(2), uv = k.Varying(3), vcolour = k.Varying(4), shadowClip = k.Varying(5);
@@ -651,8 +683,22 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
         });
         colour = colour + Combine(sum.x(), sum.y(), sum.z(), 0.0f);
     }
-    // Ambient (hemisphere) with the analytic environment BRDF (Karis 2014).
-    const Expr ambient = Mix(uGround, uSky, n.y() * 0.5f + 0.5f);
+    // Ambient (hemisphere, or the environment's irradiance) with the analytic environment BRDF (Karis 2014).
+    Expr ambient = Mix(uGround, uSky, n.y() * 0.5f + 0.5f);
+    const Expr reflectDir = n * (Dot3(n, v) * 2.0f) - v;
+    Expr skyReflection = ambient; // what a reflection ray that leaves the scene sees
+    if (env.atlasSlot >= 0) {
+        const Expr x = n.x(), y = n.y(), z = n.z();
+        const Expr basis[9] = {Expr(0.282095f), y * 0.488603f, z * 0.488603f, x * 0.488603f, x * y * 1.092548f, y * z * 1.092548f,
+                               (z * z * 3.0f - 1.0f) * 0.315392f, x * z * 1.092548f, (x * x - y * y) * 0.546274f};
+        Expr e = envU[0] * basis[0];
+        for (int i = 1; i < 9; ++i) { e = e + envU[std::size_t(i)] * basis[i]; }
+        ambient = Max(e, Expr(0.0f));
+        const Expr p = envU[9], uvR = EnvironmentUv(reflectDir, p.x(), p.y());
+        Expr r = EnvironmentAtlas(k, env.atlasSlot, uvR, roughness, p.z());
+        if (env.nextSlot >= 0) { r = Mix(r, EnvironmentAtlas(k, env.nextSlot, uvR, roughness, p.z()), envU[10].x()); }
+        skyReflection = r * p.w();
+    }
     const Expr rr = roughness * Expr(-1.0f) + 1.0f;
     const Expr rrz = roughness * -0.572f + 1.04f, rrw = roughness * 0.022f - 0.04f, rry = roughness * -0.0275f + 0.0425f;
     const Expr a004 = Min(rr * rr, Exp(nv * (-9.28f * 0.6931472f))) * rr + rry;
@@ -660,7 +706,7 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
     Expr occlusion = Expr(1.0f);
     if (slot[3] >= 0) { occlusion = 1.0f + material.w() * (tex(3).x() - 1.0f); }
     if (ao.slot >= 0) { const Expr px = k.Pixel(); occlusion = occlusion * k.SampleUV(ao.slot, Combine(px.x() / px.z(), px.y() / px.w(), 0.0f, 0.0f)).x(); }
-    Expr specularAmbient = ambient;
+    Expr specularAmbient = skyReflection;
     if (rt.base >= 0 && rt.reflections && !toon) { // a reflection ray where it shows: glossy, and inside the fovea
         Expr weight = Saturate(Expr(1.0f) - roughness / rtU[4].x());
         const Expr hp = Combine(world.x(), world.y(), world.z(), Expr(1.0f));
@@ -694,9 +740,9 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
             if (L.pos[i][3] < 0.5f) { sunLight = sunLight + U[6 + 4 * i] * Max(Dot3(hn, -U[5 + 4 * i]), Expr(0.0f)); }
         }
         const Expr surface = hitColour * (sunLight + Mix(uGround, uSky, hn.y() * 0.5f + 0.5f));
-        const Expr sky = Mix(uGround, uSky, Saturate(r.y() * 0.5f + 0.5f));
+        const Expr sky = env.atlasSlot >= 0 ? skyReflection : Mix(uGround, uSky, Saturate(r.y() * 0.5f + 0.5f));
         const Expr reflected = Select(hit.y() + 0.5f, surface, sky);
-        specularAmbient = ambient + (reflected - ambient) * weight; // (weight can pass 1: 1 / p for a selectively traced pixel)
+        specularAmbient = skyReflection + (reflected - skyReflection) * weight; // (weight can pass 1: 1 / p for a selectively traced pixel)
     } else if (ssr.depthSlot >= 0 && !toon) { // screen-space: march the reflection through the scene depth
         const Expr weight = Saturate(Expr(1.0f) - roughness / ssrU[4].y());
         const Expr r = n * (Dot3(n, v) * 2.0f) - v;
@@ -727,7 +773,7 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
         const Expr facing = Saturate((Expr(0.7f) - Dot3(r, v)) * 3.0f); // (rays back towards the camera: unreliable)
         const Expr far = Saturate((1.0f - hit.w() / ssrU[4].x()) * 4.0f);
         const Expr amount = weight * hit.z() * edge * facing * far;
-        specularAmbient = Mix(ambient, Combine(reflected.x(), reflected.y(), reflected.z(), 0.0f), amount);
+        specularAmbient = Mix(skyReflection, Combine(reflected.x(), reflected.y(), reflected.z(), 0.0f), amount);
     }
     Expr ambientTerm = (albedo * ambient + envSpecular * specularAmbient) * occlusion;
     if (extended) { ambientTerm = (ambientTerm * sheenScale + sheenColour * ambient * occlusion * 0.1f) * (1.0f - ccFresnelV) + ccFresnelV * ambient * occlusion; }
@@ -1841,6 +1887,20 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         ssrUse.uniforms[4] = {std::max(view.reflections.maxDistance, 0.1f), std::max(view.reflections.maxRoughness, 0.01f), std::max(view.reflections.thickness, 0.01f), float(ssrUse.steps)};
         litUniforms.insert(litUniforms.end(), ssrUse.uniforms.begin(), ssrUse.uniforms.end()); // (then the reflections')
     }
+    // Image-based lighting (View3D::Environment): irradiance + the prefiltered reflection atlas; the background below.
+    const View3D::Environment& envView = view.environment;
+    const bool envOn = envView.enabled && envView.reflections.IsValid() && envView.levels > 0;
+    EnvironmentUse envUse;
+    Image envAtlas{}, envNextAtlas{};
+    if (envOn && envView.lighting) {
+        envAtlas = texture(envView.reflections);
+        const bool fading = envView.blend > 0.0f && envView.nextReflections.IsValid();
+        if (fading) { envNextAtlas = texture(envView.nextReflections); }
+        for (int i = 0; i < 9; ++i) { envUse.uniforms[std::size_t(i)] = {envView.irradiance[i][0], envView.irradiance[i][1], envView.irradiance[i][2], 0}; }
+        envUse.uniforms[9] = {std::cos(envView.rotation), std::sin(envView.rotation), float(envView.levels), envView.intensity};
+        envUse.uniforms[10] = {fading ? std::clamp(envView.blend, 0.0f, 1.0f) : 0.0f, 0, 0, 0};
+        litUniforms.insert(litUniforms.end(), envUse.uniforms.begin(), envUse.uniforms.end()); // (after the reflections', before the decals')
+    }
     // Decals: up to 16, up to 4 distinct textures (one more texture input each for the opaque passes).
     std::vector<std::array<float, 4>> decalUniforms;
     std::vector<int> decalTexture; // per decal: index into decalTextures, -1 none
@@ -2059,7 +2119,27 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     bool depthCleared = false;
     const std::string ssrHistoryName = "3D ssr colour " + std::to_string(view.target.value);
     const Image ssrHistory = ssrOn && m_depth.IsValid() ? f.History(ssrHistoryName, target) : Image{}; // (last frame's scene, before post effects)
-    if (skyLut.IsValid()) { // the sky instead of the clear colour
+    if (envOn && envView.drawBackground && envView.background.IsValid() && view.projection.m[3][3] == 0.0f) { // the environment picture behind everything
+        const Mat4& vm = view.view;
+        const float tanX = 1.0f / view.projection.m[0][0], tanY = 1.0f / view.projection.m[1][1];
+        const std::array<std::array<float, 4>, 3> basis{std::array<float, 4>{vm.m[0][0] * tanX, vm.m[1][0] * tanX, vm.m[2][0] * tanX, 0},
+                                                        std::array<float, 4>{vm.m[0][1] * tanY, vm.m[1][1] * tanY, vm.m[2][1] * tanY, 0},
+                                                        std::array<float, 4>{-vm.m[0][2], -vm.m[1][2], -vm.m[2][2], 0}};
+        const bool fading = envView.blend > 0.0f && envView.nextBackground.IsValid();
+        const std::array<float, 4> params{std::cos(envView.rotation), std::sin(envView.rotation), fading ? std::clamp(envView.blend, 0.0f, 1.0f) : 0.0f, envView.intensity};
+        std::vector<Image> inputs{texture(envView.background)};
+        if (fading) { inputs.push_back(texture(envView.nextBackground)); }
+        colour = f.Kernel("3D environment " + std::to_string(view.target.value) + (fading ? "F" : ""), inputs, target, [basis, params, fading](KernelContext& k) {
+            const Expr px = k.Pixel();
+            const Expr right = k.Uniform(basis[0]), up = k.Uniform(basis[1]), forward = k.Uniform(basis[2]), p = k.Uniform(params);
+            const Expr sx = px.x() / px.z() * 2.0f - 1.0f, sy = 1.0f - px.y() / px.w() * 2.0f; // (pixel rows run down)
+            const Expr uv = EnvironmentUv(Normalize3(forward + right * sx + up * sy), p.x(), p.y());
+            Expr c = k.SampleUV(0, uv);
+            if (fading) { c = Mix(c, k.SampleUV(1, uv), p.z()); }
+            c = c * p.w();
+            return Combine(c.x(), c.y(), c.z(), 1.0f);
+        });
+    } else if (skyLut.IsValid()) { // the sky instead of the clear colour
         const std::array<std::array<float, 4>, 3> basis = skyUniforms;
         const std::array<float, 4> towards = atmosphereUse.uniforms[0], horizontal = atmosphereUse.uniforms[1], disk = sunDisk;
         const bool night = starMap.IsValid();
@@ -2182,6 +2262,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             passSsr = ssrUse, passSsr.depthSlot = int(textures.size()), textures.push_back(m_depth);
             passSsr.historySlot = int(textures.size()), textures.push_back(ssrHistory);
         }
+        EnvironmentUse passEnv;
+        if (envAtlas.IsValid()) {
+            passEnv = envUse, passEnv.atlasSlot = int(textures.size()), textures.push_back(envAtlas);
+            if (envNextAtlas.IsValid()) { passEnv.nextSlot = int(textures.size()), textures.push_back(envNextAtlas); }
+        }
         AoUse passAo;
         if (aoImage.IsValid() && !key.blend && !key.hull) { passAo.slot = int(textures.size()), textures.push_back(aoImage); }
         DecalUse passDecals;
@@ -2216,7 +2301,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                                                                (f.HardwareRayQuery() ? "q" : "") : "");
         std::string decalKey = passDecals.slot.empty() ? std::string() : "D";
         for (int sl : passDecals.slot) { decalKey += char('a' + sl + 1); }
-        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "") + (passLocal.slot >= 0 ? "L" + std::to_string(passLocal.slot) : "") + (passCluster.base >= 0 ? "K" + std::to_string(passCluster.base) : "") + (passAtmosphere.slot >= 0 ? "S" + std::to_string(passAtmosphere.slot) : "") + (passSsr.depthSlot >= 0 ? "W" + std::to_string(passSsr.depthSlot) + "." + std::to_string(passSsr.steps) : "");
+        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "") + (passLocal.slot >= 0 ? "L" + std::to_string(passLocal.slot) : "") + (passCluster.base >= 0 ? "K" + std::to_string(passCluster.base) : "") + (passAtmosphere.slot >= 0 ? "S" + std::to_string(passAtmosphere.slot) : "") + (passSsr.depthSlot >= 0 ? "W" + std::to_string(passSsr.depthSlot) + "." + std::to_string(passSsr.steps) : "") +
+                                    (passEnv.atlasSlot >= 0 ? "E" + std::to_string(passEnv.atlasSlot) + "." + std::to_string(passEnv.nextSlot) : "");
         auto program = m_litPrograms.find(fullKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
@@ -2224,7 +2310,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
             k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere, passSsr);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere, passSsr, passEnv);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(fullKey, std::move(g)).first;
