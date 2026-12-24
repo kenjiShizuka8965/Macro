@@ -321,3 +321,5 @@ cd /home/claude/work/MacroEngine && python3 tools/build_doc.py --game ../TurboRa
 - (24 Dec, user) Long checks only at the end of a batch: targeted tests while working (MACRO_MODULE_TEST=..., MACRO_GFX_TEST=...);
   full module/gfx suites, Windows cross-build, render_validate (web tests when gfx/render code changed) once as the final check.
   Don't wipe .zig-cache unless a build misbehaves.
+- COMMITS: always /home/claude/work/safe_commit.sh "msg" (24 Dec 02:20 a single scrub pass let the real name + ID
+  into a pushed commit; amended + force-pushed within ~2 min). Never commit after a scrub run that printed hits > 0.

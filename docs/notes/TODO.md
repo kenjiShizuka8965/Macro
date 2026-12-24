@@ -1111,3 +1111,10 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
   build (>= 256 lights); Metal / WebGPU indirect draws.
 - Later: cull the depth pre-pass itself (frustum; needs the motion pass's previous-instance indexing kept); use the
   pre-pass depth as the lit passes' depth (equal test: no overdraw shading); occlusion without a pre-pass.
+
+## Bug: shared pre-pass depth at the far horizon (24 Dec 03:25)
+- Repro: GfxScene3D::forcePrePassForTests = true, MACRO_MODULE_TEST=culling. Software: the ground / far boxes at the
+  horizon row (~92 m, far 100) come out as clear colour whenever the pre-pass depth push > 0 and occlusion culling is
+  on (MACRO_... NOOCC-style switch off -> fine; far = 1000 -> fine). Vulkan (llvmpipe) needs the push (>= 1e-5).
+  Suspects: software raster depth near / past the far plane (no far clip? clamp?) vs the pushed pre-pass; m_depth /
+  hiz rows at the horizon. When fixed: turn the 512-instance auto pre-pass on (occlusion + shared depth).

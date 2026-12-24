@@ -1432,3 +1432,10 @@
     web, lint, render_validate, Windows). Note: CI perf for f67ed61 was taken while the user ran ffmpeg on the machine.
 - 2026-12-24 02:30 Plan written (PLAN.md top: 16 items in the user's order). Tensor ops on CI m5-air: the probe failed
     only on "#define P(x) heap[root.x + (x)]" (x replaced root.x) - the MPP header and the rest compiled; fixed.
+- 2026-12-24 03:25 Renderer follow-up 1a (partial). Tried: GPU culling adds the depth pre-pass from 512 instances
+    (occlusion culling + shared depth for big instanced scenes). Found on the way: llvmpipe's depth for the same
+    position differs between the pre-pass and lit programs by up to ~1e-5 even with invariant positions -> holes; the
+    pre-pass now pushes its depth 1% of the remaining range farther (affine in clip space: linear, never past far).
+    Left open (bug, TODO): with the auto pre-pass the 3600-box culling test still loses the far-horizon row on the
+    SOFTWARE backend whenever the push is > 0 and occlusion culling is on (no push: Vulkan loses pixels instead) -
+    so the auto pre-pass is parked behind GfxScene3D::forcePrePassForTests. zig now symlinked into /usr/local/bin.

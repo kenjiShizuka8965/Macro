@@ -242,7 +242,11 @@ const gfx::KernelGraph& MotionVertex(bool instanced, bool vat, bool skin) {
             // depth-test against this pass's depth with less-or-equal, so the two must agree to the bit
             const Expr world = inst ? now : MulMat(k, 48, now); // (plain: the world matrix at 48-63)
             Expr clip = MulMat(k, 0, world);
-            clip = Combine(clip.x(), -clip.y(), clip.z(), clip.w()); // (row 0 at the top, as the lit vertex)
+            // (row 0 at the top, as the lit vertex) + a small push away: llvmpipe's depth for the same position differs
+            // between the two programs by up to ~1e-5 even with invariant positions (2e-6 left holes in the culling test)
+            // - pushed, the lit pass still passes its less-or-equal test. 1% of the remaining depth range is ~1% of the
+            // distance (0.5 m at 50 m): a hidden surface that close only costs shading.
+            clip = Combine(clip.x(), -clip.y(), clip.z() + (clip.w() - clip.z()) * 0.01f, clip.w()); // (z + 1% of the way to the far plane, in clip space: stays linear, never past far)
             return gfx::VertexOutput{clip, {MulMat(k, 16, now), MulMat(k, 32, before), world}};
         }, 3);
     };
@@ -1076,7 +1080,10 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     const bool ssrOn = view.reflections.enabled && perspective && !view.rayTracing.reflections;
     const bool dofOn = view.depthOfField.enabled && perspective && view.depthOfField.maxBlur > 0.0f;
     const bool blurOn = view.motionBlur.enabled && view.motionBlur.shutter > 0.0f && view.motionBlur.samples > 1;
-    const bool wantDepth = view.depthTarget.IsValid() || taa || aoOn || ssrOn || dofOn || blurOn;
+    // Many instances: the depth pre-pass pays for itself - occlusion culling of the lit passes against it, and the lit
+    // passes reuse its depth (each visible pixel shaded once) - so GPU culling turns it on from kOcclusionInstances.
+    const bool occlusionPrePass = view.gpuCulling && perspective && view.instances.size() >= kOcclusionInstances && forcePrePassForTests;
+    const bool wantDepth = view.depthTarget.IsValid() || taa || aoOn || ssrOn || dofOn || blurOn || occlusionPrePass;
     const std::string exportDepthName = "3D export depth " + std::to_string(view.target.value);
     const gfx::ImageDesc target{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), gfx::Format::RGBA16F};
     auto topologyOf = [&](const Draw3D& d) {
@@ -1185,9 +1192,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         std::vector<gfx::StorageBuffer> buffers{instanceBuffer, out, counts};
         if (withPrev) { buffers.push_back(prevSource), buffers.push_back(prevOut); }
         const std::uint32_t width = std::min<std::uint32_t>(d.instanceCount, 1024u), rows = (d.instanceCount + width - 1) / width;
-        std::array<std::array<float, 4>, 5> occ{};
+        std::array<std::array<float, 4>, 6> occ{};
         for (int r = 0; r < 4; ++r) { occ[std::size_t(r)] = {pyramidViewProjection.m[0][r], pyramidViewProjection.m[1][r], pyramidViewProjection.m[2][r], pyramidViewProjection.m[3][r]}; }
         occ[4] = {view.projection.m[0][0] * 0.5f, view.projection.m[1][1] * 0.5f, float(pyramidDesc.width), float(pyramidDesc.height)};
+        const float farZ = std::fabs(view.projection.m[2][2] + 1.0f) > 1e-6f ? view.projection.m[3][2] / (view.projection.m[2][2] + 1.0f) : 1e9f;
+        occ[5] = {farZ, 0, 0, 0};
         const bool occlusion = pyramid != nullptr;
         std::vector<Image> images;
         if (occlusion) { images.assign(pyramid->begin(), pyramid->end()); }
@@ -1225,7 +1234,9 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                     farthest = farthest + m * Less(Abs(level - float(l)), Expr(0.5f));
                 }
                 const Expr fits = Less(spanPx, Exp((level + 3.0f) * 0.6931472f) + 0.5f); // (bigger than a 1/256 texel: not tested)
-                const Expr hidden = inside01 * fits * Less(farthest * 1.01f + 0.05f, nearest);
+                // (spheres reaching the far plane: never - the depth there is clipped / pushed differently per pass)
+                const Expr beforeFar = Less(w + r, k.Uniform(occ[5]).x() * 0.98f);
+                const Expr hidden = inside01 * fits * beforeFar * Less(farthest * 1.01f + 0.05f, nearest);
                 inside = inside * (1.0f - hidden);
             }
             const Expr slot = k.Atomic(gfx::AtomicOp::Add, 2, gfx::ToInt(u.z()), gfx::ToInt(inside));

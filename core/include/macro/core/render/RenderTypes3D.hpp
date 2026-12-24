@@ -260,7 +260,8 @@ struct View3D {
     } motionBlur;
     /// GPU culling (gfx renderer; on by default): opaque instanced draws (up to 65535 instances each) are frustum
     /// culled per instance on the GPU - a compute step tests each instance's bounding sphere and packs the visible
-    /// ones; the lit pass draws only those (the CPU still culls whole draws).
+    /// ones; the lit pass draws only those (the CPU still culls whole draws). With a depth pre-pass (TAA, AO, SSR, DoF,
+    /// motion blur, depth output) they are also occlusion culled against it.
     bool gpuCulling = true;
     /// Physically based sky and aerial perspective (gfx renderer; off by default; perspective views): Earth-like
     /// Rayleigh + Mie scattering and ozone, single scattering plus a ground bounce, lit by the
