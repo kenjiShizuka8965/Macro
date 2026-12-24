@@ -5,6 +5,7 @@
 // attachment, reverse chaining, variable fonts.
 #include <algorithm>
 #include "OpenTypeInternal.hpp"
+#include "macro/core/text/Bidi.hpp"
 
 namespace macro::text {
 
@@ -53,6 +54,12 @@ void FontFace::Impl::ParseLayout() {
 
 namespace {
 
+// Per-glyph feature masks: global features apply everywhere, positional (Arabic joining) ones only to glyphs
+// with that form.
+constexpr std::uint32_t kGlobalMask = 1;
+enum JoinForm : std::uint32_t { kIsol = 2, kFina = 4, kMedi = 8, kInit = 16 };
+struct LookupRef { std::uint32_t index, mask; };
+
 struct Glyph {
     std::uint32_t id;
     std::uint32_t cluster;
@@ -62,6 +69,8 @@ struct Glyph {
     float anchorDx = 0, anchorDy = 0; ///< base anchor - mark anchor
     std::uint8_t ligComponents = 1;
     std::uint8_t unicodeMark = 0; ///< combining class + 1 of the character (0 = not a mark)
+    bool ignorable = false;       ///< default-ignorable character (ZWJ, bidi controls...): drawn as nothing
+    std::uint32_t mask = kGlobalMask; ///< features that apply to this glyph (bit per positional form, see JoinForm)
 };
 
 struct Shaper {
@@ -171,8 +180,9 @@ struct Shaper {
         return applied;
     }
 
-    void ApplyLookup(std::uint32_t lookup) {
+    void ApplyLookup(std::uint32_t lookup, std::uint32_t mask = ~0u) {
         for (std::size_t i = 0; i < buf.size(); ++i) {
+            if (!(buf[i].mask & mask)) { continue; }
             const std::size_t before = buf.size();
             if (ApplyLookupAt(lookup, i) && buf.size() > before) { i += buf.size() - before; } // past inserted glyphs
         }
@@ -458,8 +468,10 @@ struct Shaper {
     }
 
     // ---- features
-    std::vector<std::uint32_t> Lookups(Span table, std::uint32_t script, std::uint32_t lang, const std::vector<std::uint32_t>& features) const {
-        std::vector<std::uint32_t> out;
+    /// The lookups of the features in a stage, in lookup order, each with the glyph mask it applies to.
+    std::vector<LookupRef> Lookups(Span table, std::uint32_t script, std::uint32_t lang, const std::vector<std::uint32_t>& features,
+                                   std::uint32_t (*maskOf)(std::uint32_t tag) = nullptr) const {
+        std::vector<LookupRef> out;
         if (!table.size) { return out; }
         const std::uint32_t base = table.offset;
         const std::uint32_t scriptList = base + r.U16(base + 4), featureList = base + r.U16(base + 6);
@@ -487,22 +499,26 @@ struct Shaper {
             if (!force && std::find(features.begin(), features.end(), tag) == features.end()) { return; }
             const std::uint32_t feat = featureList + r.U16(featureList + 6 + 6 * fi);
             const std::uint16_t lc = r.U16(feat + 2);
-            for (std::uint32_t k = 0; k < lc; ++k) { out.push_back(r.U16(feat + 4 + 2 * k)); }
+            const std::uint32_t mask = force || !maskOf ? kGlobalMask : maskOf(tag);
+            for (std::uint32_t k = 0; k < lc; ++k) { out.push_back({r.U16(feat + 4 + 2 * k), mask}); }
         };
         if (required != 0xffff) { addFeature(required, true); }
         for (std::uint32_t k = 0; k < count; ++k) { addFeature(r.U16(langSys + 6 + 2 * k), false); }
-        std::sort(out.begin(), out.end());
-        out.erase(std::unique(out.begin(), out.end()), out.end());
-        return out;
+        std::sort(out.begin(), out.end(), [](const LookupRef& a, const LookupRef& b) { return a.index < b.index; });
+        std::vector<LookupRef> merged; // one entry per lookup; masks of features sharing it are combined
+        for (const LookupRef& l : out) {
+            if (!merged.empty() && merged.back().index == l.index) { merged.back().mask |= l.mask; } else { merged.push_back(l); }
+        }
+        return merged;
     }
 
-    void Run(Span table, bool positioning, const std::vector<std::uint32_t>& lookups) {
+    void Run(Span table, bool positioning, const std::vector<LookupRef>& lookups) {
         if (!table.size) { return; }
         gposMode = positioning;
         lookupList = table.offset + r.U16(table.offset + 8);
-        for (std::uint32_t idx : lookups) {
-            const std::uint32_t at = LookupAt(idx);
-            if (at) { ApplyLookup(at); }
+        for (const LookupRef& l : lookups) {
+            const std::uint32_t at = LookupAt(l.index);
+            if (at) { ApplyLookup(at, l.mask); }
         }
     }
 };
@@ -528,6 +544,46 @@ std::uint32_t GuessScript(std::string_view text) {
         if (cp >= 0x4e00 && cp < 0xa000) { return Tag("hani"); }
     }
     return 0;
+}
+
+bool DefaultIgnorable(std::uint32_t cp) {
+    return cp == 0xad || cp == 0x34f || cp == 0x61c || (cp >= 0x115f && cp <= 0x1160) || (cp >= 0x17b4 && cp <= 0x17b5) ||
+           (cp >= 0x180b && cp <= 0x180f) || (cp >= 0x200b && cp <= 0x200f) || (cp >= 0x202a && cp <= 0x202e) ||
+           (cp >= 0x2060 && cp <= 0x206f) || cp == 0x3164 || (cp >= 0xfe00 && cp <= 0xfe0f) || cp == 0xfeff || cp == 0xffa0 ||
+           (cp >= 0x1bca0 && cp <= 0x1bca3) || (cp >= 0x1d173 && cp <= 0x1d17a) || (cp >= 0xe0000 && cp <= 0xe0fff);
+}
+
+std::uint32_t ArabicMask(std::uint32_t tag) {
+    if (tag == Tag("isol")) { return kIsol; }
+    if (tag == Tag("fina")) { return kFina; }
+    if (tag == Tag("medi")) { return kMedi; }
+    if (tag == Tag("init")) { return kInit; }
+    return kGlobalMask;
+}
+
+/// Joining forms (Arabic, Syriac, N'Ko, Mongolian...): a character joins the one before it when it is right- or
+/// dual-joining (or join-causing) and that one is left- or dual-joining (or join-causing); transparent characters
+/// (most marks) are passed over.
+void JoiningMasks(const std::vector<std::uint32_t>& cps, std::vector<std::uint32_t>& masks) {
+    enum { U, R, L, D, C, T };
+    const std::size_t n = cps.size();
+    std::vector<std::uint8_t> jt(n);
+    for (std::size_t i = 0; i < n; ++i) { jt[i] = JoiningType(cps[i]); }
+    masks.assign(n, kGlobalMask);
+    auto joinsLeft = [](std::uint8_t t) { return t == L || t == D || t == C; };   // can join to the following character
+    auto joinsRight = [](std::uint8_t t) { return t == R || t == D || t == C; };  // can join to the preceding character
+    std::int64_t prev = -1;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (jt[i] == T) { continue; }
+        std::size_t next = i + 1;
+        while (next < n && jt[next] == T) { ++next; }
+        const bool before = prev >= 0 && joinsLeft(jt[std::size_t(prev)]) && joinsRight(jt[i]);
+        const bool after = next < n && joinsLeft(jt[i]) && joinsRight(jt[next]);
+        if (jt[i] == R || jt[i] == L || jt[i] == D) {
+            masks[i] |= before && after ? kMedi : before ? kFina : after ? kInit : kIsol;
+        }
+        prev = std::int64_t(i);
+    }
 }
 
 } // namespace
@@ -570,8 +626,26 @@ void Shape(const FontFace& face, std::string_view utf8, std::vector<ShapedGlyph>
             ++i;
         }
     }
-    for (const Char& c : chars) {
+    if (options.rtl) { // mirrored brackets and the like (U+0028 -> U+0029) where the font has the mirror
+        for (Char& c : chars) {
+            const std::uint32_t m = BidiMirror(c.cp);
+            if (m != c.cp && face.GlyphIndex(m)) { c.cp = m; }
+        }
+    }
+    const std::uint32_t script = options.script ? options.script : GuessScript(utf8);
+    const bool joining = script == Tag("arab") || script == Tag("syrc") || script == Tag("nko ") || script == Tag("mong");
+    std::vector<std::uint32_t> masks;
+    if (joining) {
+        std::vector<std::uint32_t> cps;
+        cps.reserve(chars.size());
+        for (const Char& c : chars) { cps.push_back(c.cp); }
+        JoiningMasks(cps, masks);
+    }
+    for (std::size_t ci = 0; ci < chars.size(); ++ci) {
+        const Char& c = chars[ci];
         Glyph g{};
+        if (joining) { g.mask = masks[ci]; }
+        g.ignorable = DefaultIgnorable(c.cp);
         g.id = face.GlyphIndex(c.cp);
         g.cluster = c.cluster;
         g.unicodeMark = std::uint8_t(std::min(MarkClass(c.cp), 255));
@@ -580,7 +654,6 @@ void Shape(const FontFace& face, std::string_view utf8, std::vector<ShapedGlyph>
     Shaper sh(face, buf);
     const FontFace::Impl& fi = face.Internal();
     for (Glyph& g : buf) { g.cls = fi.glyphClassDef ? sh.ClassFor(g.id) : (g.unicodeMark ? 3 : 1); } // no GDEF: classes from Unicode
-    const std::uint32_t script = options.script ? options.script : GuessScript(utf8);
     auto featureSet = [&](std::initializer_list<std::uint32_t> defaults) {
         std::vector<std::uint32_t> fs(defaults);
         for (const auto& [tag, on] : options.features) {
@@ -593,9 +666,37 @@ void Shape(const FontFace& face, std::string_view utf8, std::vector<ShapedGlyph>
     if (options.ligatures) { gsubFeatures.push_back(Tag("liga")); gsubFeatures.push_back(Tag("clig")); }
     for (const auto& [tag, on] : options.features) { if (!on) { gsubFeatures.erase(std::remove(gsubFeatures.begin(), gsubFeatures.end(), tag), gsubFeatures.end()); } }
     const FontFace::Impl& f = face.Internal();
-    sh.Run(f.gsub, false, sh.Lookups(f.gsub, script, options.language, gsubFeatures));
+    if (joining) { // HarfBuzz's Arabic stages: each positional feature fully before the next, then the rest
+        auto erased = [&](std::uint32_t tag) {
+            return std::find_if(options.features.begin(), options.features.end(), [&](const auto& p) { return p.first == tag && !p.second; }) != options.features.end();
+        };
+        const std::vector<std::uint32_t> first{Tag("stch"), Tag("ccmp"), Tag("locl")};
+        std::vector<std::uint32_t> stage;
+        for (std::uint32_t t : first) { if (!erased(t)) { stage.push_back(t); } }
+        sh.Run(f.gsub, false, sh.Lookups(f.gsub, script, options.language, stage));
+        for (std::uint32_t form : {Tag("isol"), Tag("fina"), Tag("fin2"), Tag("fin3"), Tag("medi"), Tag("med2"), Tag("init"), Tag("rlig")}) {
+            if (erased(form)) { continue; }
+            sh.Run(f.gsub, false, sh.Lookups(f.gsub, script, options.language, {form}, ArabicMask));
+        }
+        std::vector<std::uint32_t> rest;
+        for (std::uint32_t t : gsubFeatures) {
+            if (std::find(first.begin(), first.end(), t) == first.end() && t != Tag("rlig")) { rest.push_back(t); }
+        }
+        if (!erased(Tag("calt"))) { sh.Run(f.gsub, false, sh.Lookups(f.gsub, script, options.language, {Tag("calt")})); }
+        rest.erase(std::remove(rest.begin(), rest.end(), Tag("calt")), rest.end());
+        if (!erased(Tag("mset"))) { rest.push_back(Tag("mset")); }
+        sh.Run(f.gsub, false, sh.Lookups(f.gsub, script, options.language, rest));
+    } else {
+        sh.Run(f.gsub, false, sh.Lookups(f.gsub, script, options.language, gsubFeatures));
+    }
+    // default-ignorables that survived substitution become an invisible space (as HarfBuzz does), or go
+    const std::uint32_t space = face.GlyphIndex(' ');
+    for (std::size_t i = 0; i < buf.size();) {
+        if (!buf[i].ignorable) { ++i; continue; }
+        if (space) { buf[i].id = space, buf[i].cls = 1, ++i; } else { buf.erase(buf.begin() + std::ptrdiff_t(i)); }
+    }
     // advances, then positioning
-    for (Glyph& g : buf) { g.ax = face.Advance(g.id); }
+    for (Glyph& g : buf) { g.ax = g.ignorable ? 0.0f : face.Advance(g.id); }
     std::vector<std::uint32_t> gposFeatures = featureSet({Tag("mark"), Tag("mkmk"), Tag("dist"), Tag("abvm"), Tag("blwm")});
     bool kernFromGpos = false;
     if (options.kerning) {
@@ -605,7 +706,7 @@ void Shape(const FontFace& face, std::string_view utf8, std::vector<ShapedGlyph>
     for (const auto& [tag, on] : options.features) { if (!on) { gposFeatures.erase(std::remove(gposFeatures.begin(), gposFeatures.end(), tag), gposFeatures.end()); } }
     const bool gposMarks = !sh.Lookups(f.gpos, script, options.language, {Tag("mark")}).empty();
     sh.Run(f.gpos, true, sh.Lookups(f.gpos, script, options.language, gposFeatures));
-    for (Glyph& g : buf) { if (g.cls == 3) { g.ax = 0, g.ay = 0; } } // marks take no space (placed by GPOS anchors)
+    for (Glyph& g : buf) { if (g.cls == 3 || g.ignorable) { g.ax = 0, g.ay = 0; } } // marks take no space (placed by GPOS anchors)
     if (!gposMarks) { // no mark positioning in the font: centre marks over / under their base by combining class
         const float gap = float(face.unitsPerEm) / 16.0f;
         float above = 0, below = 0;

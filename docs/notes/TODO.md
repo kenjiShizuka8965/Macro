@@ -1084,8 +1084,9 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] Retained-mode UI renderer: a cross-platform app toolkit on the engine (it is nearly an OS already); the
       HTML/CSS renderer folds into it (mostly static documents), the DOM driven from user C++ code instead of JS,
       scrolling everywhere.
-- [ ] Text renderer, full: shaping (kerning / ligature state machine, HarfBuzz-like), UTF-8 everywhere, colour emoji,
-      bidi, hinting / pixel-grid fitting, subpixel positioning; an SVG renderer.
+- [~] Text renderer, full: DONE own OpenType parser + GSUB/GPOS shaper, MTSDF, UAX #14, UAX #9 bidi, Arabic joining,
+      mirroring. Left: GPOS cursive attachment, colour emoji (COLR/CBDT), hinting / pixel-grid fitting, subpixel
+      positioning, CSS direction / unicode-bidi in the HTML module; an SVG renderer.
 - [ ] Immediate-mode UI (plan 8) and the Godot-like editor.
 
 ## Memory / SoA / testing (user 23 Dec 21:13)

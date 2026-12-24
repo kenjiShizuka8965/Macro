@@ -77,6 +77,7 @@
 #include "macro/core/SceneFile.hpp"
 #include "macro/core/Undo.hpp"
 #include "macro/core/text/LineBreak.hpp"
+#include "macro/core/text/Bidi.hpp"
 #include "macro/core/text/OpenType.hpp"
 #include "macro/core/input/ActionMap.hpp"
 #include <thread>
@@ -2745,6 +2746,7 @@ static std::vector<std::uint8_t> ReadAll(const char* path) {
 
 namespace golden {
 #include "data/linebreak_golden.inc"
+#include "data/bidi_golden.inc"
 }
 
 namespace reflecttest {
@@ -2825,6 +2827,34 @@ static void TestLineBreak() {
     CHECK(breaks.size() == 2 && breaks[0].offset == 2 && breaks[0].mandatory && breaks[1].mandatory);
     macro::text::FindLineBreaks("", breaks);
     CHECK(breaks.empty());
+}
+
+static void TestBidi() {
+    std::printf("bidi\n");
+    using namespace macro::text;
+    std::vector<BidiRun> runs;
+    int bad = 0;
+    for (const auto& c : golden::kBidiCases) {
+        const std::string_view text(c.text);
+        std::vector<std::size_t> starts; // byte offset of each code point
+        for (std::size_t i = 0; i < text.size(); ++i) { if ((static_cast<unsigned char>(text[i]) & 0xc0) != 0x80) { starts.push_back(i); } }
+        const int para = BidiLine(text, c.base, runs);
+        std::vector<int> order;
+        for (const BidiRun& r : runs) {
+            const std::size_t before = order.size();
+            for (std::size_t k = 0; k < starts.size(); ++k) {
+                if (starts[k] < r.start || starts[k] >= r.end) { continue; }
+                if (std::find(c.removed.begin(), c.removed.end(), int(k)) == c.removed.end()) { order.push_back(int(k)); }
+            }
+            if (r.rtl()) { std::reverse(order.begin() + std::ptrdiff_t(before), order.end()); }
+        }
+        if ((para != c.para || order != c.order) && ++bad <= 3) { std::printf("  differs: case with %zu code points\n", starts.size()); }
+    }
+    CHECK(bad == 0);
+    CHECK(!HasRightToLeft("plain ascii") && HasRightToLeft("abc \xd7\x90"));
+    CHECK(BidiMirror('(') == ')' && BidiMirror('a') == 'a');
+    CHECK(JoiningType(0x0628) == 3 && JoiningType(0x0627) == 1 && JoiningType('a') == 0); // beh dual, alef right
+    CHECK(BidiLine("", 0, runs) == 0 && runs.empty());
 }
 
 static void TestOpenType() {
@@ -2909,6 +2939,7 @@ int main() {
     TestSvg();
     TestOpenType();
     TestLineBreak();
+    TestBidi();
     TestReflectScene();
     TestPlayerActions();
     TestBodyIk();

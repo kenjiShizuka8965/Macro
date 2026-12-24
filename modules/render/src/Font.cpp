@@ -19,6 +19,7 @@
 #include <unordered_map>
 #include "macro/core/text/Msdf.hpp"
 #include "macro/core/text/OpenType.hpp"
+#include "macro/core/text/Bidi.hpp"
 
 namespace macro {
 
@@ -230,43 +231,57 @@ public:
         out.clear();
         std::vector<CachedGlyph> keys;
         float pen = 0;
-        // runs of characters drawn from the same face (the font, else the fallback that has them); marks stay with
-        // the run before them so they can attach to their base
-        std::size_t runStart = 0;
-        const Face* runFace = nullptr;
+        // bidi runs in display order (UAX #9, paragraph direction from the first strong character); inside each, runs
+        // of characters drawn from the same face (the font, else the fallback that has them). Marks stay with the run
+        // before them so they can attach to their base.
         std::vector<text::ShapedGlyph> shaped;
-        auto flush = [&](std::size_t end) {
-            if (end <= runStart || !runFace) { return; }
-            text::Shape(*runFace->font, text.substr(runStart, end - runStart), shaped);
+        auto shapeRun = [&](std::size_t start, std::size_t end, const Face* face, bool rtl) {
+            if (end <= start || !face) { return; }
+            text::ShapeOptions options;
+            options.rtl = rtl;
+            text::Shape(*face->font, text.substr(start, end - start), shaped, options);
             for (const text::ShapedGlyph& sg : shaped) {
-                const Font::Glyph* g = sg.glyph ? GlyphById(*runFace, sg.glyph, font) : nullptr;
+                const Font::Glyph* g = sg.glyph ? GlyphById(*face, sg.glyph, font) : nullptr;
                 if (!g && sg.glyph == 0) { g = font.Find('?'); }
                 if (g) {
-                    const float x = pen + sg.xOffset * runFace->scale, y = -sg.yOffset * runFace->scale;
+                    const float x = pen + sg.xOffset * face->scale, y = -sg.yOffset * face->scale;
                     out.push_back({g, x, y});
-                    keys.push_back({sg.glyph == 0 ? kQuestion : (std::uint64_t(runFace->id) << 32 | sg.glyph), x, y});
+                    keys.push_back({sg.glyph == 0 ? kQuestion : (std::uint64_t(face->id) << 32 | sg.glyph), x, y});
                 }
-                pen += (g && sg.glyph == 0 ? g->advance : sg.xAdvance * runFace->scale);
+                pen += (g && sg.glyph == 0 ? g->advance : sg.xAdvance * face->scale);
             }
         };
-        for (std::size_t i = 0; i < text.size();) {
-            const std::size_t at = i;
-            const unsigned char c = static_cast<unsigned char>(text[i]);
-            std::uint32_t cp = 0xfffd;
-            std::size_t n = 1;
-            if (c < 0x80) { cp = c; }
-            else if ((c & 0xe0) == 0xc0 && i + 1 < text.size()) { cp = (c & 31u) << 6 | (text[i + 1] & 63u), n = 2; }
-            else if ((c & 0xf0) == 0xe0 && i + 2 < text.size()) { cp = (c & 15u) << 12 | (text[i + 1] & 63u) << 6 | (text[i + 2] & 63u), n = 3; }
-            else if ((c & 0xf8) == 0xf0 && i + 3 < text.size()) { cp = (c & 7u) << 18 | (text[i + 1] & 63u) << 12 | (text[i + 2] & 63u) << 6 | (text[i + 3] & 63u), n = 4; }
-            i += n;
-            const bool combining = (cp >= 0x300 && cp < 0x370) || (cp >= 0x1ab0 && cp < 0x1b00) || (cp >= 0x20d0 && cp < 0x2100) || (cp >= 0xfe20 && cp < 0xfe30);
-            const Face* face = m_face.font->GlyphIndex(cp) != 0 || cp < 0x20 ? &m_face : Fallbacks::Get().Find(cp);
-            if (!face) { face = &m_face; } // drawn as '?'
-            if (runFace && (face == runFace || combining)) { continue; }
-            flush(at);
-            runStart = at, runFace = face;
+        struct FaceRun { std::size_t start, end; const Face* face; };
+        std::vector<FaceRun> faceRuns;
+        auto shapeSpan = [&](std::size_t from, std::size_t to, bool rtl) {
+            faceRuns.clear();
+            for (std::size_t i = from; i < to;) {
+                const std::size_t at = i;
+                const unsigned char c = static_cast<unsigned char>(text[i]);
+                std::uint32_t cp = 0xfffd;
+                std::size_t n = 1;
+                if (c < 0x80) { cp = c; }
+                else if ((c & 0xe0) == 0xc0 && i + 1 < to) { cp = (c & 31u) << 6 | (text[i + 1] & 63u), n = 2; }
+                else if ((c & 0xf0) == 0xe0 && i + 2 < to) { cp = (c & 15u) << 12 | (text[i + 1] & 63u) << 6 | (text[i + 2] & 63u), n = 3; }
+                else if ((c & 0xf8) == 0xf0 && i + 3 < to) { cp = (c & 7u) << 18 | (text[i + 1] & 63u) << 12 | (text[i + 2] & 63u) << 6 | (text[i + 3] & 63u), n = 4; }
+                i += n;
+                const bool combining = (cp >= 0x300 && cp < 0x370) || (cp >= 0x1ab0 && cp < 0x1b00) || (cp >= 0x20d0 && cp < 0x2100) ||
+                                       (cp >= 0xfe20 && cp < 0xfe30) || (cp >= 0x590 && text::JoiningType(cp) == 5); // 5 = transparent
+                const Face* face = m_face.font->GlyphIndex(cp) != 0 || cp < 0x20 ? &m_face : Fallbacks::Get().Find(cp);
+                if (!face) { face = &m_face; } // drawn as '?'
+                if (!faceRuns.empty() && (face == faceRuns.back().face || combining)) { faceRuns.back().end = i; continue; }
+                faceRuns.push_back({at, i, face});
+            }
+            if (rtl) { std::reverse(faceRuns.begin(), faceRuns.end()); }
+            for (const FaceRun& r : faceRuns) { shapeRun(r.start, r.end, r.face, rtl); }
+        };
+        if (text::HasRightToLeft(text)) {
+            std::vector<text::BidiRun> runs;
+            text::BidiLine(text, -1, runs);
+            for (const text::BidiRun& r : runs) { shapeSpan(r.start, r.end, r.rtl()); }
+        } else {
+            shapeSpan(0, text.size(), false);
         }
-        flush(text.size());
         advance = pen;
         if (m_shaped.size() > 4096) { m_shaped.clear(); } // (a cache, not a record: start again when it grows)
         m_shaped.emplace(std::string(text), Shaped{std::move(keys), advance});

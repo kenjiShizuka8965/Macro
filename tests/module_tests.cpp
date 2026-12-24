@@ -409,6 +409,17 @@ static void TestFontBake() {
     const float av = archivo.Layout("AV", placed), aw = archivo.Layout("A", placed), vw = archivo.Layout("V", placed);
     std::printf("font: AV %.2f px vs A + V %.2f px (baked at %.0f px)\n", av, aw + vw, archivo.bakedHeight);
     CHECK(av < aw + vw - 1.0f);
+    { // bidi: a right-to-left override draws "iW" as "Wi" (works with any font that has Latin letters)
+        auto inks = [&](std::string_view t) { // ink widths of the visible glyphs, left to right
+            archivo.Layout(t, placed);
+            std::vector<std::pair<float, float>> v; // (x, width)
+            for (const FontPlacedGlyph& p : placed) { if (p.glyph->x1 > p.glyph->x0) { v.push_back({p.x, p.glyph->x1 - p.glyph->x0}); } }
+            std::sort(v.begin(), v.end());
+            return v;
+        };
+        const auto plain = inks("iW"), over = inks("\xe2\x80\xae" "iW" "\xe2\x80\xac");
+        CHECK(plain.size() == 2 && over.size() == 2 && plain[0].second < plain[1].second && over[0].second > over[1].second);
+    }
     const Font::Glyph* fromFallback = archivo.Find(0x03B2); // beta
     CHECK(fromFallback && fromFallback->x1 > fromFallback->x0);
     CHECK(archivo.Find(0x10FFFD) == nullptr && archivo.Find(0x10FFFD) == nullptr); // private use plane: nobody (asked twice: cached)

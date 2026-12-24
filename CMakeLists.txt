@@ -109,6 +109,7 @@ add_library(macro_core STATIC
     core/src/text/Shaping.cpp
     core/src/text/Msdf.cpp
     core/src/text/LineBreak.cpp
+    core/src/text/Bidi.cpp
     core/src/mods/WasmDecode.cpp
     core/src/mods/WasmInstance.cpp
     core/src/mods/WasmJit.cpp

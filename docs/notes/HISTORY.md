@@ -1604,3 +1604,8 @@
 - `zig build test` (core, gfx, module, wasm, fuzz short): pass (fixed: the fuzz target needed text/LineBreak.cpp).
 - Web build + WebGPU tests: pass (fixed: WasmJit.cpp included sys/mman.h on wasi).
 - Windows cross build: 20 exes. render_validate gallery gl vs gfx: pass. Lint 0. macOS single-file compiles of the new files: clean (removed BatchRenderer2D's unused NextCodepoint).
+
+## 2026-12-24 13:34 - 16 #2: bidi (UAX #9), Arabic joining, mirroring
+- core/text/Bidi.hpp/.cpp: full UBA (P2-P3, X1-X10, W1-W7, N0 brackets, N1-N2, I1-I2, L1-L2) from Unicode 18 ppucd tables (UnicodeBidi.inc). Unicode's BidiCharacterTest.txt: 91670/91670 identical; core_tests carries every 40th case (tests/data/bidi_golden.inc).
+- Shaping: per-glyph feature masks; Arabic/Syriac/N'Ko/Mongolian joining forms (isol/fina/medi/init) in HarfBuzz's stage order; mirrored characters in RTL runs; default-ignorables (ZWJ, bidi controls) become zero-width space. Arabic vs uharfbuzz: 130/130 on 10 fonts; Latin set unchanged (440/442).
+- Font (render): GlyphAtlas::Shape splits text into bidi runs in display order, then face runs (reversed inside RTL runs). Module test: RLO reverses "iW". ui_demo screenshot with Hebrew/Arabic looks right (joined Arabic, correct order).
