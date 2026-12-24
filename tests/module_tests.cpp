@@ -5839,7 +5839,18 @@ void TestAnimatedImages() {
     CHECK(!codecs->DecodeAnimation(read("tests/data/anim/dot.gif"), &err, 1000)); // (the memory cap)
     const auto still = codecs->DecodeAnimation(read("tests/data/tls/README.txt"), &err);
     CHECK(!still);
-    std::printf("animated images: APNG rules ok, GIF %zu frames, APNG %zu frames\n", gif ? gif->frames.size() : 0, apng ? apng->frames.size() : 0);
+    const auto webp = codecs->DecodeAnimation(read("tests/data/anim/dot.webp"), &err); // (animated where the system codec can: libwebpdemux)
+    const bool webpAnimated = webp && webp->frames.size() == 6;
+    if (webpAnimated) {
+        CHECK(webp->width == 24 && webp->loops == 3 && webp->frames[0].durationMs == 50 && webp->frames[5].durationMs == 100);
+        if (gif && gif->frames.size() == 6) { // the same pictures as the GIF (lossless)
+            int worst = 0;
+            for (std::size_t i = 0; i < webp->frames[3].rgba.size(); ++i) { if (gif->frames[3].rgba[i | 3] > 0) { worst = std::max(worst, std::abs(int(webp->frames[3].rgba[i]) - int(gif->frames[3].rgba[i]))); } }
+            CHECK(worst <= 1);
+        }
+    }
+    std::printf("animated images: APNG rules ok, GIF %zu frames, APNG %zu frames, WebP %s\n", gif ? gif->frames.size() : 0, apng ? apng->frames.size() : 0,
+                webpAnimated ? "6 frames" : webp ? "still only (no animated WebP decoder here)" : err.c_str());
 }
 
 void TestVoice() {

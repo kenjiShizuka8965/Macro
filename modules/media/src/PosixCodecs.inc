@@ -13,6 +13,7 @@ class PosixCodecs final : public IMediaCodecs {
         template <typename F> F Get(const char* name) const { return handle ? reinterpret_cast<F>(dlsym(handle, name)) : nullptr; }
     };
     Lib m_webp{"libwebp.so.7", "libwebp.so", "/opt/homebrew/lib/libwebp.dylib", "/usr/local/lib/libwebp.dylib"};
+    Lib m_webpDemux{"libwebpdemux.so.2", "libwebpdemux.so", "/opt/homebrew/lib/libwebpdemux.dylib", "/usr/local/lib/libwebpdemux.dylib"};
     Lib m_avif{"libavif.so.16", "libavif.so", "/opt/homebrew/lib/libavif.16.dylib", "/usr/local/lib/libavif.16.dylib"};
     Lib m_jxl{"libjxl.so.0.11", "libjxl.so.0.10", "libjxl.so.0.9", "libjxl.so.0.8", "libjxl.so.0.7", "libjxl.so", "/opt/homebrew/lib/libjxl.dylib"};
     Lib m_opus{"libopus.so.0", "libopus.so", "/opt/homebrew/lib/libopus.0.dylib", "/usr/local/lib/libopus.0.dylib"};
@@ -203,6 +204,45 @@ public:
         if (format == "avif") { return Avif(file, error); }
         if (format == "jxl") { return Jxl(file, error); }
         return Fail(error, "not a format the system libraries decode here");
+    }
+    /// Animated WebP: libwebpdemux's WebPAnimDecoder composites every frame onto the canvas (timestamps = frame ends).
+    std::optional<ImageAnimation> DecodeAnimation(std::span<const std::byte> file, std::string* error, std::size_t maxBytes) const override {
+        if (SniffImageFormat(file) != "webp") { return IMediaCodecs::DecodeAnimation(file, error, maxBytes); }
+        struct Data { const std::uint8_t* bytes; std::size_t size; };
+        struct Options { int colorMode; int useThreads; std::uint32_t pad[7]; };
+        struct Info { std::uint32_t width, height, loops, background, frames, pad[4]; };
+        constexpr int kAbi = 0x0107, kModeRgba = 1; // (WEBP_DEMUX_ABI_VERSION of libwebp 1.x; MODE_RGBA)
+        auto init = m_webpDemux.Get<int (*)(Options*, int)>("WebPAnimDecoderOptionsInitInternal");
+        auto create = m_webpDemux.Get<void* (*)(const Data*, const Options*, int)>("WebPAnimDecoderNewInternal");
+        auto info = m_webpDemux.Get<int (*)(const void*, Info*)>("WebPAnimDecoderGetInfo");
+        auto more = m_webpDemux.Get<int (*)(const void*)>("WebPAnimDecoderHasMoreFrames");
+        auto next = m_webpDemux.Get<int (*)(void*, std::uint8_t**, int*)>("WebPAnimDecoderGetNext");
+        auto destroy = m_webpDemux.Get<void (*)(void*)>("WebPAnimDecoderDelete");
+        if (!init || !create || !info || !more || !next || !destroy) { return IMediaCodecs::DecodeAnimation(file, error, maxBytes); } // (still image only)
+        Options o{};
+        if (!init(&o, kAbi)) { return Fail(error, "libwebpdemux: incompatible version"), std::nullopt; }
+        o.colorMode = kModeRgba;
+        const Data d{reinterpret_cast<const std::uint8_t*>(file.data()), file.size()};
+        void* dec = create(&d, &o, kAbi);
+        if (!dec) { return IMediaCodecs::DecodeAnimation(file, error, maxBytes); }
+        Info in{};
+        std::optional<ImageAnimation> out;
+        if (info(dec, &in) && SizeOk(int(in.width), int(in.height)) && std::size_t(in.width) * in.height * 4 * std::max<std::uint32_t>(in.frames, 1) <= maxBytes) {
+            ImageAnimation a;
+            a.width = int(in.width), a.height = int(in.height), a.loops = int(in.loops);
+            int last = 0;
+            while (more(dec)) {
+                std::uint8_t* px = nullptr;
+                int end = 0;
+                if (!next(dec, &px, &end) || !px) { break; }
+                a.frames.push_back({std::vector<std::uint8_t>(px, px + std::size_t(in.width) * in.height * 4), std::max(10, end - last)});
+                last = end;
+            }
+            if (!a.frames.empty()) { out = std::move(a); }
+        }
+        destroy(dec);
+        if (!out && error) { *error = "libwebpdemux cannot decode it (or it is too large)"; }
+        return out;
     }
     ByteBuffer EncodeImage(const ImageRgba8&, std::string_view) const override { return {}; }
     std::optional<AudioPcm> DecodeAudio(std::span<const std::byte> file, std::string* error, double maxSeconds) const override {
