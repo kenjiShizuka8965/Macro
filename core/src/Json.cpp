@@ -170,15 +170,25 @@ private:
         ++m_pos;
         SkipSpace();
         if (m_pos < m_text.size() && m_text[m_pos] == ']') { ++m_pos; return true; }
+        // elements gather on a scratch stack shared by every level, then move into an exactly sized vector (one
+        // allocation per array instead of a growing one)
+        const std::size_t base = m_items.size();
         while (true) {
             SkipSpace();
-            out.Box().items.emplace_back();
-            if (!Value(out.Box().items.back(), depth + 1)) { return false; }
+            Json v;
+            if (!Value(v, depth + 1)) { m_items.resize(base); return false; }
+            m_items.push_back(std::move(v));
             SkipSpace();
-            if (m_pos >= m_text.size()) { return Fail("unterminated array"); }
+            if (m_pos >= m_text.size()) { m_items.resize(base); return Fail("unterminated array"); }
             const char c = m_text[m_pos++];
-            if (c == ']') { return true; }
-            if (c != ',') { --m_pos; return Fail("expected ',' or ']'"); }
+            if (c == ']') {
+                auto& items = out.Box().items;
+                items.reserve(m_items.size() - base);
+                for (std::size_t i = base; i < m_items.size(); ++i) { items.push_back(std::move(m_items[i])); }
+                m_items.resize(base);
+                return true;
+            }
+            if (c != ',') { --m_pos; m_items.resize(base); return Fail("expected ',' or ']'"); }
         }
     }
     bool Object(Json& out, int depth) {
@@ -186,25 +196,36 @@ private:
         ++m_pos;
         SkipSpace();
         if (m_pos < m_text.size() && m_text[m_pos] == '}') { ++m_pos; return true; }
+        const std::size_t base = m_members.size();
+        auto fail = [&](const char* why) { m_members.resize(base); return Fail(why); };
         while (true) {
             SkipSpace();
-            if (m_pos >= m_text.size() || m_text[m_pos] != '"') { return Fail("expected a key"); }
-            out.Box().members.emplace_back();
-            if (!String(out.Box().members.back().first)) { return false; }
+            if (m_pos >= m_text.size() || m_text[m_pos] != '"') { return fail("expected a key"); }
+            Json::Member member;
+            if (!String(member.first)) { m_members.resize(base); return false; }
             SkipSpace();
-            if (m_pos >= m_text.size() || m_text[m_pos] != ':') { return Fail("expected ':'"); }
+            if (m_pos >= m_text.size() || m_text[m_pos] != ':') { return fail("expected ':'"); }
             ++m_pos;
             SkipSpace();
-            if (!Value(out.Box().members.back().second, depth + 1)) { return false; }
+            if (!Value(member.second, depth + 1)) { m_members.resize(base); return false; }
+            m_members.push_back(std::move(member));
             SkipSpace();
-            if (m_pos >= m_text.size()) { return Fail("unterminated object"); }
+            if (m_pos >= m_text.size()) { return fail("unterminated object"); }
             const char c = m_text[m_pos++];
-            if (c == '}') { return true; }
-            if (c != ',') { --m_pos; return Fail("expected ',' or '}'"); }
+            if (c == '}') {
+                auto& members = out.Box().members;
+                members.reserve(m_members.size() - base);
+                for (std::size_t i = base; i < m_members.size(); ++i) { members.push_back(std::move(m_members[i])); }
+                m_members.resize(base);
+                return true;
+            }
+            if (c != ',') { --m_pos; return fail("expected ',' or '}'"); }
         }
     }
 
     std::string_view m_text;
+    std::vector<Json> m_items;          ///< scratch: elements of the arrays being parsed (all levels, stacked)
+    std::vector<Json::Member> m_members; ///< scratch: members of the objects being parsed
     std::size_t m_pos = 0, m_errorPos = 0;
     std::string m_error;
 };

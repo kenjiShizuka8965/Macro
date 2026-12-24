@@ -1171,7 +1171,7 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [x] ASan + LSan over the module tests (CMake + GCC), clean but the miniaudio capture context leak (fixed); CMake lists synced.
 - [x] Pooled per-frame records / KeepWords in GfxScene3D (no per-frame allocation for them in a steady scene).
 - [x] subsystem_stress: imui ladder (~110 ns per widget per frame, ~35 allocations for 10 frames at any size).
-- [ ] Json into an arena; Run+Wait latency (it already spins 64 times then yields: the wake-up dominates); more stress subsystems (audio voices, physics bodies, net loopback).
+- [x] Json: scratch stacks + exactly sized vectors (24 Dec: 9 -> 5 allocations per object, -30% bytes). [ ] Run+Wait latency (it already spins 64 times then yields: the wake-up dominates); more stress subsystems (audio voices, physics bodies, net loopback).
 - [x] Path tracer v1 (RayTracingSettings::pathTrace): diffuse bounces + sun NEE + sky, progressive accumulation, restart on change; TestPathTracer; lab3d panel toggle.
 - [ ] Path tracer: specular / metal / emissive materials, textures (base colour maps), skip the raster lighting passes while it runs, a denoiser, CPU-side reference export (EXR).
 
