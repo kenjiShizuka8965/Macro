@@ -34,8 +34,9 @@
 - [ ] p2p relay-only loss towards Mac residents (intermittent, CI): resident keepalive / rejoin on silence, per-member
       server counters; also the xtx relay-only 74-100% loss - check the relay host
 - [ ] CI p2p oddity: m5-air -> xtx-linux IPv4 45% ping loss while the 8 MB transfer is fine
-- [ ] Invite QR code (byte mode, ECC M, versions 1-10) drawn in the UI; camera scan later (no camera API yet)
-- [ ] Invite by sound: acoustic modem (FSK / OFDM in 300-3400 Hz, FEC + checksum), WAV export + play + decode from mic
+- [x] Invite QR code (core QrCode, <img src="qr:...">, voice_chat). [ ] scan with a camera (no camera API yet)
+- [x] Invite by sound (audio::AcousticModem; voice_chat Invite sound / Hear invite). [ ] user: real phone-call
+      test; faster mode (32-FSK or OFDM) if 6-8 s feels long; WAV export button
 - [ ] Perf: Poly1305 vectorised (0.58 ms/MB now), Windows USO/URO + WSASendMsg batching, send pacing (token bucket)
 - [ ] Mesh: relay budget per node + spreading (one node relays 441 routes); net_sim superlinear cost (profile)
 - [ ] macro_relay: wait on the socket (no 1 ms sleep loop), room limits / passwords / auth tokens; run it on a CI

@@ -1735,3 +1735,14 @@
 - Tests: TestHttpClient (+ local https server, untrusted cert refused), new TestWebSocketTransport (ws both ways,
   200 KB message, close; wss through a local TLS front, untrusted front refused). MACRO_MODULE_TEST=http runs both.
 - Lesson: run the targeted test BEFORE safe_commit (21bddd1 went out with a crash, fixed in 6b12879).
+
+## 24 Dec 19:03
+- C: invite QR codes (core QrCode: byte mode, v1-40, L/M/Q/H, spec penalty; 578 random symbols identical to
+  python-qrcode; UI <img src="qr:TEXT">), invites by sound (core audio::AcousticModem: 16-FSK 600-2850 Hz,
+  25 baud / 100 bit/s, RS(16) body + RS(4) header + CRC-32, preamble correlation + fine timing, works from any
+  sample rate; 44-byte invite = 6.4 s; survives loud noise and Opus narrowband 8 kbit/s). voice_chat: QR of the
+  hosted invite, "Invite sound" (plays it as a voice), "Hear invite" (decodes the mic's last 12 s into the field).
+- UI bug found on the way (probably since standards mode / 1a452b4): text a game sets on a block element with no
+  element children was never laid out in <!DOCTYPE html> pages - voice_chat's invite line, chat log, LAN line and
+  name labels were blank. FlowContainer now treats such elements as leaves (own lines). Module tests, reftests,
+  UI TAS scripts pass.
