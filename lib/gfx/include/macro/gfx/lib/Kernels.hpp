@@ -32,7 +32,7 @@ void OverrideSelectionForTests(const KernelSelection& s);
 /// Tests / A-B benchmarks: force one fp32 MatMul kernel where it applies (Auto: the normal choice, including the
 /// software backend's native SGEMM; the others skip it). Tiled32 keeps its 4x4 accumulators in shared memory, Tiled64
 /// an 8x8 block in registers (loop carries).
-enum class MatMulVariant : std::uint8_t { Auto, Portable, Tiled32, Tiled64, Matrix, Matrix64, Tiled128, Tensor, Matrix64Prefetch }; ///< Matrix: the 16x16-per-group matrix path (half inputs); Matrix64: 64x64 per group, MatMulTile carries
+enum class MatMulVariant : std::uint8_t { Auto, Portable, Tiled32, Tiled64, Matrix, Matrix64, Tiled128, Tensor }; ///< Matrix: the 16x16-per-group matrix path (half inputs); Matrix64: 64x64 per group, MatMulTile carries
 void ForceMatMulVariantForTests(MatMulVariant v);
 
 /// c[r][c] = a[r][k] * b[k][c] (+ c when `add`). Shapes: m x k times k x n, k and n multiples of 4

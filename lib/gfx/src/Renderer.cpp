@@ -161,9 +161,10 @@ FrameStats Renderer::EndFrame() {
                 return stats;
             }
         }
-        // Storage buffers: up to 2^30 words (word indices stay 32-bit with room); compute grids: what every Vulkan
-        // device dispatches (65535 groups of 8 per dimension). Images: 16384.
-        const std::uint32_t limit = n.kind == NodeKind::Storage ? (1u << 30) : n.kind == NodeKind::Compute ? 65535u * 8u : kMaxImageSide;
+        // Storage buffers: up to 2^30 words (word indices stay 32-bit with room); compute grids: what every Vulkan /
+        // WebGPU device dispatches (65535 groups per dimension; compute steps run in groups of 64 along x, 1 along y).
+        // Images: 16384.
+        const std::uint32_t limit = n.kind == NodeKind::Storage ? (1u << 30) : n.kind == NodeKind::Compute ? 65535u * 64u : kMaxImageSide;
         // Images need both sides: a zero-size one divides by zero in every Present path (scale to fit the window).
         const bool image = n.kind == NodeKind::Upload || n.kind == NodeKind::Texture || n.kind == NodeKind::Kernel || n.kind == NodeKind::Raster;
         if (image && (n.desc.width == 0 || n.desc.height == 0)) {
@@ -171,7 +172,7 @@ FrameStats Renderer::EndFrame() {
             stats.skipped = true;
             return stats;
         }
-        if (n.desc.width > limit || n.desc.height > limit) {
+        if (n.desc.width > limit || n.desc.height > (n.kind == NodeKind::Compute ? 65535u : limit)) {
             LogPrintf(LogLevel::Warning, "[gfx] frame skipped: '%s' is %u x %u, more than %u\n", n.name.c_str(), n.desc.width, n.desc.height, limit);
             stats.skipped = true;
             return stats;

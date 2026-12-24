@@ -1064,7 +1064,7 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 ## GLM report F (23 Dec, docs/research/reports/2026-12-23-F-gfx-performance-per-watt.md) - gfx perf per watt
 - [~] F1 Linux GPU watts + clocks per op: counters.py now prefers power1_input (gpu0 read 0 J), CI prints the telemetry
       files it found; next: gpu_metrics blob, an A/B run with profile_peak (median 526 vs min 712 GB/s = DPM ramping).
-- [~] F2 matrix path: Matrix64Prefetch A/B (next K chunk carried in registers; op_bench lib.matmul.mu64p) - read CI; f16 staging packing still open.
+- [~] F2 matrix path: register prefetch A/B measured slower on xtx (18.5 vs 28.3 TFLOPS) - removed 24 Dec. f16 staging packing still open.
       fp32: double-buffered staging. (t128 lost on occupancy: check VGPRs with RADV_DEBUG=shaderstats first.)
 - [ ] F3 depth export: MRT second output from the lit pass instead of re-running opaque draws; it breaks the lit
       chain (heap copy-out/in per material group); depthFull can stay RGBA16F-sized.
@@ -1074,7 +1074,7 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - note: F7 / F8 low value (RADV already merges scalar loads).
 - [ ] F7 uniforms as one uvec4 load; checked vec4 stores via a uvec4 sink; extend range analysis to drop checks.
 - [ ] F8 float4 Instance / Attribute loads (LoadWord4 where Aligned4) in vertex programs (forest, VAT, skinning).
-- [x] F9 FrameBuilder::CopyStorage: vkCmdCopyBuffer / Metal blit / software memcpy (28 vs 9 GB/s here), WebGPU kernel (8 float4 per thread, workgroup-strided); op_bench mem.copy8 + mem.copy.driver - read CI.
+- [x] F9 FrameBuilder::CopyStorage: vkCmdCopyBuffer / Metal blit / software memcpy (28 vs 9 GB/s here), WebGPU kernel (8 float4 per thread, workgroup-strided); op_bench mem.copy8 + mem.copy.driver - were skipped on GPU (1-D grid limit 65535*8): compute steps now run in 64-wide groups on Vulkan / Metal / WebGPU and the limit is 65535*64 (24 Dec) - read CI.
 - [ ] F10 software backend: tile the graph through L2, swizzled textures; JIT later.
 
 ## Future (user 23 Dec 19:46)

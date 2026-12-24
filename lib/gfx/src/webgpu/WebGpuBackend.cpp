@@ -157,7 +157,7 @@ public:
                 }
                 case StepKind::Storage: break; // its data went with the frame's uploads
                 case StepKind::Kernel: case StepKind::Compute:
-                    if (s.kind == StepKind::Compute && s.kernel.sharedWords > 0) { // groups of 64 along x (KernelContext::Shared)
+                    if (s.kind == StepKind::Compute) { // groups of 64 along x (KernelContext::Shared, and linear buffers: the emitter matches)
                         m_commands.insert(m_commands.end(), {kDispatch, std::uint32_t(Kernel(s, plan)), root(layout.Root(i)), (s.desc.width + 63) / 64, s.desc.height});
                     } else {
                         m_commands.insert(m_commands.end(), {kDispatch, std::uint32_t(Kernel(s, plan)), root(layout.Root(i)), (s.desc.width + 7) / 8,

@@ -2417,7 +2417,7 @@ void TestKernelLibrary() {
                 std::printf("kernel lib: matmul (tiled %ux%ux%u) worst %.2e (add %.2e)\n", tm, tn, tk, w1, w2);
             }
         }
-        for (const int variant : {0, 1, 2, 3}) // the register-tile matrix kernel (half), the 128x64 fp32 one, Metal 4 tensor ops (half; elsewhere the usual kernel), register tiles with prefetch
+        for (const int variant : {0, 1, 2}) // the register-tile matrix kernel (half), the 128x64 fp32 one, Metal 4 tensor ops (half; elsewhere the usual kernel)
         for (const std::uint32_t tk : {48u, 64u}) { // (MatMulTile carries; K chunks of 16, then 32)
             const bool t128 = variant == 1;
             constexpr std::uint32_t tm = 128, tn = 192;
@@ -2436,9 +2436,9 @@ void TestKernelLibrary() {
             }
             const std::vector<std::uint32_t> wta = words(ta), wtb = words(tb), wtc0 = words(tc0);
             FrameBuilder& ft = r.BeginFrame();
-            const std::string sfx = std::to_string(tk) + (t128 ? "t" : variant == 2 ? "x" : variant == 3 ? "p" : "");
+            const std::string sfx = std::to_string(tk) + (t128 ? "t" : variant == 2 ? "x" : "");
             const StorageBuffer mb[] = {ft.Storage("m64a" + sfx, tm * tk, wta, 1), ft.Storage("m64b" + sfx, tk * tn, wtb, 1), ft.Storage("m64c" + sfx, tm * tn, wtc0, 1)};
-            lib::ForceMatMulVariantForTests(t128 ? lib::MatMulVariant::Tiled128 : variant == 2 ? lib::MatMulVariant::Tensor : variant == 3 ? lib::MatMulVariant::Matrix64Prefetch : lib::MatMulVariant::Matrix64);
+            lib::ForceMatMulVariantForTests(t128 ? lib::MatMulVariant::Tiled128 : variant == 2 ? lib::MatMulVariant::Tensor : lib::MatMulVariant::Matrix64);
             lib::MatMul(ft, t128 ? "test.matmul.t128" : variant == 2 ? "test.matmul.tensor" : "test.matmul.m64", tm, tn, tk, mb, !t128, true);
             lib::ForceMatMulVariantForTests(lib::MatMulVariant::Auto);
             const ReadbackId id = ft.Readback(ft.Kernel("dumpM64" + sfx, {}, mb, {tn, tm, Format::RGBA32F}, [](KernelContext& kk) {

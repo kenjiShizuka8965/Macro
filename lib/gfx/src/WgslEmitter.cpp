@@ -262,7 +262,9 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             s += "\nvar<workgroup> sh : array<u32, " + std::to_string(g_shared.words + 1) + ">;\n@compute @workgroup_size(64, 1)\nfn main(@builtin(global_invocation_id) gid : vec3<u32>) {\n";
             s += "    let outOff = P(0u); let outW = P(1u); let outH = P(2u);\n";
         } else {
-            s += "\n@compute @workgroup_size(8, 8)\nfn main(@builtin(global_invocation_id) gid : vec3<u32>) {\n";
+            // compute steps: groups of 64 along x (a wave covers one contiguous run of a buffer, as on Vulkan); image kernels 8 x 8
+            s += compute ? "\n@compute @workgroup_size(64, 1)\nfn main(@builtin(global_invocation_id) gid : vec3<u32>) {\n"
+                         : "\n@compute @workgroup_size(8, 8)\nfn main(@builtin(global_invocation_id) gid : vec3<u32>) {\n";
             s += "    let outOff = P(0u); let outW = P(1u); let outH = P(2u);\n";
             s += "    if (gid.x >= outW || gid.y >= outH) { return; }\n";
         }

@@ -275,14 +275,6 @@ std::vector<BenchOp> MakeOps(Data& d) {
                        lib::MatMul(f, "op.lib.matmul.mu64", mm, mm, mm, bufs, true);
                        lib::ForceMatMulVariantForTests(lib::MatMulVariant::Auto);
                    }});
-    ops.push_back({"lib.matmul.mu64p", "GFLOPS", 2.0 * mm * mm * mm / 1e9, "A/B: mu64 with the next K chunk's loads carried in registers (double buffering, report F2)",
-                   [&d, mm](FrameBuilder& f) {
-                       const std::span<const std::uint32_t> a(d.big.data(), mm * mm), b(d.big.data() + mm * mm, mm * mm);
-                       const StorageBuffer bufs[] = {f.Storage("op.mmh.a", mm * mm, a, 1), f.Storage("op.mmh.b", mm * mm, b, 1), f.Storage("op.mmh.c", mm * mm, {}, 1)};
-                       lib::ForceMatMulVariantForTests(lib::MatMulVariant::Matrix64Prefetch);
-                       lib::MatMul(f, "op.lib.matmul.mu64p", mm, mm, mm, bufs, true);
-                       lib::ForceMatMulVariantForTests(lib::MatMulVariant::Auto);
-                   }});
     ops.push_back({"lib.matmul.mu", "GFLOPS", 2.0 * mm * mm * mm / 1e9, "A/B: fp16 inputs on the matrix-unit path (16x16 tile per group, accumulators through shared memory)",
                    [&d, mm](FrameBuilder& f) {
                        const std::span<const std::uint32_t> a(d.big.data(), mm * mm), b(d.big.data() + mm * mm, mm * mm);

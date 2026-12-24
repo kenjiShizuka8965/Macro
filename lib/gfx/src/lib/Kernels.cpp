@@ -247,10 +247,10 @@ void MatMulTiled128(FrameBuilder& f, const std::string& name, std::uint32_t m, s
 /// (16x16 each) carried through the K loop, so matrix units keep them in their registers. Per K chunk of 16 the group
 /// stages A (64 x 16, row-major: tile row i's block at 256 i) and B as four 16x16 blocks (column block j at 1024 + 256 j).
 void MatMulMatrix64(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint32_t n, std::uint32_t k,
-                    std::span<const StorageBuffer> buffers, bool half, bool add, std::uint32_t KC, bool prefetch = false) {
+                    std::span<const StorageBuffer> buffers, bool half, bool add, std::uint32_t KC) {
     // KC: the K chunk staged per round (16 or 32; 32 = two multiply-adds per tile per round, half the barriers).
-    // prefetch: the next chunk's global loads are issued before this chunk's multiply-adds and carried in registers
-    // (double buffering through registers: memory latency hides behind the matrix units; report F2).
+    // (Carrying the next chunk's global loads in registers - double buffering - measured slower on the xtx: 18.5 vs
+    // 28.3 TFLOPS. Removed; the matrix units already overlap the loads of other groups.)
     const std::uint32_t T = 64, As = 0, Bs = 64 * KC;
     f.Compute(name, n / T * 64, m / T, {}, buffers, [&](KernelContext& kt) {
         kt.Shared(128 * KC);
@@ -282,25 +282,13 @@ void MatMulMatrix64(FrameBuilder& f, const std::string& name, std::uint32_t m, s
         for (std::uint32_t i = 0; i < 4; ++i) {
             for (std::uint32_t j = 0; j < 4; ++j) { init[i * 4 + j] = add ? kt.Load(2, cAt(i, j)) : Expr(0.0f); }
         }
-        if (prefetch) { // carried: 16 accumulators, then chunk 0's Q A float4s and Q B float4s
-            for (std::uint32_t q = 0; q < Q; ++q) { init.push_back(kt.Load(0, aGlobal(q, Bits(0u)))); }
-            for (std::uint32_t q = 0; q < Q; ++q) { init.push_back(kt.Load(1, bGlobal(q, Bits(0u)))); }
-        }
         const std::uint32_t chunks = k / KC;
         const std::vector<Expr> c = kt.Loop(int(chunks), init, [&](Expr chunk, const std::vector<Expr>& acc) {
             const Expr k0 = IMul(ToInt(chunk), Bits(KC));
             std::vector<Expr> next(16);
-            if (prefetch) {
-                for (std::uint32_t q = 0; q < Q; ++q) { kt.Store(sh, aShared(q), acc[16 + q]), kt.Store(sh, bShared(q), acc[16 + Q + q]); }
-                // the next chunk (past the last one: an out-of-range index, loads give 0)
-                const Expr more = Less(chunk, Expr(float(chunks) - 1.5f)), k1 = IAdd(k0, Bits(KC)); // (the loop index is a float)
-                for (std::uint32_t q = 0; q < Q; ++q) { next.push_back(kt.Load(0, Select(more, aGlobal(q, k1), Bits(kOob)))); }
-                for (std::uint32_t q = 0; q < Q; ++q) { next.push_back(kt.Load(1, Select(more, bGlobal(q, k1), Bits(kOob)))); }
-            } else {
-                for (std::uint32_t q = 0; q < Q; ++q) {
-                    kt.Store(sh, aShared(q), kt.Load(0, aGlobal(q, k0)));
-                    kt.Store(sh, bShared(q), kt.Load(1, bGlobal(q, k0)));
-                }
+            for (std::uint32_t q = 0; q < Q; ++q) {
+                kt.Store(sh, aShared(q), kt.Load(0, aGlobal(q, k0)));
+                kt.Store(sh, bShared(q), kt.Load(1, bGlobal(q, k0)));
             }
             for (std::uint32_t i = 0; i < 4; ++i) {
                 for (std::uint32_t j = 0; j < 4; ++j) { next[i * 4 + j] = kt.MatMulTile(acc[i * 4 + j], As + 16 * KC * i, Bs + 16 * KC * j, KC, half); }
@@ -322,7 +310,6 @@ bool g_skipHost = false;      ///< a forced variant: not the software backend's 
 bool g_forceMatrix = false;   ///< tests / A-B: the 16x16-per-group matrix-unit path for half inputs
 bool g_forceMatrix64 = false; ///< tests / A-B: the register-tile matrix kernel (MatMulTile carries)
 bool g_forceTiled128 = false; ///< A/B: the 128x64 fp32 kernel
-bool g_forceMatrix64Prefetch = false; ///< A/B: Matrix64 with the next chunk's loads carried in registers (F2)
 bool g_forceTensor = false;   ///< (tensor ops are the default where available; kept for the variant API)
 
 /// The selection SelectKernels resolved for this process's device (set once at boot; MatMul reads it).
@@ -334,8 +321,7 @@ void OverrideSelectionForTests(const KernelSelection& s) { g_selection = s; }
 void ForceMatMulVariantForTests(MatMulVariant v) {
     g_forcePortableMatMul = v == MatMulVariant::Portable, g_forceTiled32 = v == MatMulVariant::Tiled32, g_skipHost = v != MatMulVariant::Auto;
     g_forceMatrix = v == MatMulVariant::Matrix, g_forceMatrix64 = v == MatMulVariant::Matrix64, g_forceTiled128 = v == MatMulVariant::Tiled128;
-    g_forceTensor = v == MatMulVariant::Tensor, g_forceMatrix64Prefetch = v == MatMulVariant::Matrix64Prefetch;
-    g_forceMatrix64 = g_forceMatrix64 || g_forceMatrix64Prefetch;
+    g_forceTensor = v == MatMulVariant::Tensor;
 }
 
 const KernelSelection& SelectKernels(Renderer& r) {
@@ -422,7 +408,7 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
     const bool matrix64Auto = g_selection.matMul == KernelSelection::MatMulKind::MatrixUnits && !oldApple && !g_forceTiled32 && !g_forceMatrix;
     if (half && m % 64 == 0 && n % 64 == 0 && k % 16 == 0 && (g_forceMatrix64 || matrix64Auto)) {
         // K chunks of 16: 32 halved the 7900 XTX (28.3 -> 17.8 TFLOPS: 24 KB of workgroup memory per group, fewer resident)
-        MatMulMatrix64(f, name + (g_forceMatrix64Prefetch ? ".matrix64p" : ".matrix64"), m, n, k, buffers, half, add, 16, g_forceMatrix64Prefetch);
+        MatMulMatrix64(f, name + ".matrix64", m, n, k, buffers, half, add, 16);
         return;
     }
     if (g_forceTiled128 && !half && m % 128 == 0 && n % 64 == 0 && k % 16 == 0) { // (A/B for now: CI decides whether it becomes the default)

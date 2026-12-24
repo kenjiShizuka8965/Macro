@@ -1625,3 +1625,9 @@
 - core/mods/ModsModule: scans game://mods + user://mods, applies user://mods.json (enabled + order), takes game:// (new VirtualFileSystem::Take) and mounts the mods overlay over it, runs mods in Phase::Update and logs runtime problems, provides IModSystem; Reapply / SaveChoices; Shutdown restores game://. wasm_tests covers layering, re-apply, saved choices, restore (MACRO_WASM_TEST=api runs only the API tests).
 - apps/tools/mod_tool: keygen / sign / verify / pack / install / check. Tried by hand: tampered file detected, pack + install round trip.
 - docs/design/Mods.md updated.
+
+## 2026-12-24 14:27 - Metal subgroup test fix, 1-D compute groups, mu64p removed; batch check
+- CI (m5-air, macmini): "subgroup add (metal) 1024 of 1024 wrong" since 3692991. Cause: Metal dispatched 1-D compute in 8x8 groups, so a 32-lane simdgroup held 8 live threads (and 7 of 8 threads idled on every 1-D compute: a perf loss too). Metal now uses 64x1 groups when height is 1. Not verifiable here (no Metal): read the next mac CI run.
+- WebGPU compute steps now use 64x1 workgroups (as Vulkan's LinearGroups already did). Renderer's compute grid limit 65535*8 -> 65535*64 wide, 65535 high: op_bench mem.copy8 / mem.copy.driver were skipped on the xtx for that reason.
+- lib.matmul.mu64p (register prefetch) removed: 18.5 vs 28.3 TFLOPS on the xtx.
+- Batch check: zig build test pass; web build + WebGPU tests pass; Windows 21 exes; render_validate pass; lint 0; macOS single-file compiles clean (fixed a missing-field warning in mod_tool; WgslEmitter's -Wswitch warning is older).

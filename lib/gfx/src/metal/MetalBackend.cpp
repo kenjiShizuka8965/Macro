@@ -346,7 +346,8 @@ private:
                 Send<void, const id*, NSUInteger, NSUInteger>(e, "useResources:count:usage:", m_rayResident.data(), m_rayResident.size(), kResourceUsageRead);
             }
             if (texture) { Send<void, id, NSUInteger>(e, "setTexture:atIndex:", texture, 0); }
-            if (group64) { // (KernelContext::Shared: groups of 64 along x)
+            if (group64 || height == 1) { // (KernelContext::Shared: groups of 64 along x; 1-D work: 8x8 groups would leave 7 of 8 threads idle and split subgroups)
+                // (Metal takes up to 2^32-1 groups per dimension: no grid limit concerns here)
                 Send<void, MTLSize, MTLSize>(e, "dispatchThreadgroups:threadsPerThreadgroup:", MTLSize{(width + 63) / 64, height, 1}, MTLSize{64, 1, 1});
             } else {
                 Send<void, MTLSize, MTLSize>(e, "dispatchThreadgroups:threadsPerThreadgroup:", MTLSize{(width + 7) / 8, (height + 7) / 8, 1}, MTLSize{8, 8, 1});

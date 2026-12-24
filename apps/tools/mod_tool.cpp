@@ -106,7 +106,7 @@ int Check(const std::string& folder, const std::string& game) {
     mods::ModManager scan(cfg);
     scan.Scan();
     for (const ModInfo& m : scan.Mods()) {
-        if (!m.manifest.profile.empty()) { cfg.profiles.push_back(mods::ModProfile{m.manifest.profile, {}}); }
+        if (!m.manifest.profile.empty()) { mods::ModProfile p; p.name = m.manifest.profile; cfg.profiles.push_back(p); }
     }
     mods::ModManager mm(cfg);
     mm.Scan();
