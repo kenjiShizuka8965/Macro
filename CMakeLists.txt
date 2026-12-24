@@ -462,6 +462,7 @@ add_library(macro_net STATIC
     modules/net/src/HttpClient.cpp
     modules/net/src/tls/TlsOpenSsl.cpp
     modules/net/src/tls/TlsApple.cpp
+    modules/net/src/tls/TlsWindows.cpp
     modules/net/src/udp/Datagram.cpp
     modules/net/src/udp/PeerTransport.cpp
     modules/net/src/udp/Aead.cpp
@@ -478,7 +479,7 @@ target_sources(macro_net PRIVATE vendor/monocypher/monocypher.c)
 target_include_directories(macro_net PRIVATE vendor/monocypher)
 set_source_files_properties(vendor/monocypher/monocypher.c PROPERTIES COMPILE_OPTIONS "-std=c99;-O3")
 if(WIN32)
-  target_link_libraries(macro_net PUBLIC ws2_32 advapi32 iphlpapi winmm)
+  target_link_libraries(macro_net PUBLIC ws2_32 advapi32 iphlpapi winmm secur32 crypt32)
 endif()
 # OpenXR loader (vendor C++17, warnings off), as build.zig
 set_source_files_properties(vendor/openxr/src/loader/api_layer_interface.cpp vendor/openxr/src/loader/loader_core.cpp vendor/openxr/src/loader/loader_init_data.cpp vendor/openxr/src/loader/loader_instance.cpp vendor/openxr/src/loader/loader_logger.cpp vendor/openxr/src/loader/loader_logger_recorders.cpp vendor/openxr/src/loader/loader_properties.cpp vendor/openxr/src/loader/manifest_file.cpp vendor/openxr/src/loader/runtime_interface.cpp vendor/openxr/src/loader/xr_generated_loader.cpp vendor/openxr/src/common/filesystem_utils.cpp vendor/openxr/src/common/object_info.cpp vendor/openxr/src/jsoncpp/json_reader.cpp vendor/openxr/src/jsoncpp/json_value.cpp vendor/openxr/src/jsoncpp/json_writer.cpp PROPERTIES COMPILE_OPTIONS "-std=c++17;-w" COMPILE_DEFINITIONS

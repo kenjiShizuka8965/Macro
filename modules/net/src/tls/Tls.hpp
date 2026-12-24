@@ -36,6 +36,8 @@ struct Options {
 
 /// A new client (or server) session, or null with `error` set when this system has no usable TLS library.
 std::unique_ptr<Session> Create(const Options& options, std::string& error);
+/// Whether Create can make server sessions here (OpenSSL only, for now).
+bool ServerSupported();
 /// Which library Create uses here ("OpenSSL 3.0.13", ...), or empty when none was found.
 std::string Library();
 

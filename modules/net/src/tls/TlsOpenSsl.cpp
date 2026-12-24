@@ -218,15 +218,17 @@ std::unique_ptr<Session> Create(const Options& options, std::string& error) {
 }
 
 std::string Library() { Api& api = OpenSsl(); return api.ok ? api.version : std::string(); }
+bool ServerSupported() { return OpenSsl().ok; }
 
 } // namespace macro::net::tls
 
-#elif !defined(__APPLE__) // (Apple: TlsApple.cpp)
+#elif !defined(__APPLE__) && !defined(_WIN32) // (Apple: TlsApple.cpp, Windows: TlsWindows.cpp)
 namespace macro::net::tls {
 std::unique_ptr<Session> Create(const Options&, std::string& error) {
     error = "TLS is not available on this platform yet (planned: SChannel on Windows, Secure Transport on macOS, fetch in browsers)";
     return nullptr;
 }
 std::string Library() { return {}; }
+bool ServerSupported() { return false; }
 } // namespace macro::net::tls
 #endif

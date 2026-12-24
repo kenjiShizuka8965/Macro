@@ -202,6 +202,7 @@ std::unique_ptr<Session> Create(const Options& options, std::string& error) {
     return s;
 }
 std::string Library() { return "Secure Transport (TLS 1.2)"; }
+bool ServerSupported() { return false; }
 
 } // namespace macro::net::tls
 #endif

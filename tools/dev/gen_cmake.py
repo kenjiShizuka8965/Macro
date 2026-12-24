@@ -98,7 +98,7 @@ target_sources(macro_net PRIVATE vendor/monocypher/monocypher.c)
 target_include_directories(macro_net PRIVATE vendor/monocypher)
 set_source_files_properties(vendor/monocypher/monocypher.c PROPERTIES COMPILE_OPTIONS "-std=c99;-O3")
 if(WIN32)
-  target_link_libraries(macro_net PUBLIC ws2_32 advapi32 iphlpapi winmm)
+  target_link_libraries(macro_net PUBLIC ws2_32 advapi32 iphlpapi winmm secur32 crypt32)
 endif()
 # OpenXR loader (vendor C++17, warnings off), as build.zig
 set_source_files_properties(%s PROPERTIES COMPILE_OPTIONS "-std=c++17;-w" COMPILE_DEFINITIONS
