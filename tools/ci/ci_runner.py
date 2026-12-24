@@ -1433,11 +1433,12 @@ def jobs_for(args, home, repo, zig):
 DOCS_ONLY = re.compile(r"^(docs/|.*\.md$|THIRD_PARTY|LICENSE|\.github/)")
 FULL_EVERY = 25
 _B = r"|^build\.zig" # (a build-script change re-runs the compile + correctness jobs; perf jobs wait for the full run)
-CODE = r"^(core|lib|modules|runtime|vendor|apps|examples|user|tests|assets)/" + _B
-TEST_STEPS = { # `zig build test` = all three (+ a short fuzz round); a partial run picks the steps that changed
+CODE = r"^(core|lib|modules|runtime|vendor|apps|examples|user|tests|assets|sdk)/" + _B
+TEST_STEPS = { # `zig build test` = all of these (+ a short fuzz round); a partial run picks the steps that changed
     "core-test": r"^(core/|vendor/meshoptimizer/|tests/core_tests)" + _B,
     "gfx-test": r"^(core/|lib/gfx/|vendor/vulkan/|tests/gfx_tests)" + _B,
     "module-test": r"^(core|lib|modules|runtime|vendor|assets)/|^tests/(module_tests|interface_tests|data/|models/|ui/|ui_ref/)" + _B,
+    "wasm-test": r"^(core/|sdk/mods/|tests/(wasm_tests|mods/|data/wasm_spec))" + _B,
 }
 WEB = r"^(core|lib|modules|runtime|vendor|apps/web|apps/voice_chat|tools/web)/|^apps/tools/macro_relay|^tests/(gfx_web|fs_web)" + _B
 APPS = r"^(core|lib|modules|runtime|vendor|apps|assets)/|^tests/(ui|tas|ui_ref)/"
