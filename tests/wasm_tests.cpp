@@ -1,0 +1,427 @@
+// WebAssembly runtime tests: the official spec test suite (WebAssembly 2.0, no SIMD), converted by
+// tools/dev/wast_convert.py into tests/data/wasm_spec_2.0.pack, plus engine-specific checks (budgets, determinism,
+// host calls). Run from the repository root. MACRO_WASM_TEST=<substring> runs only matching spec files; -v prints
+// every failure.
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <chrono>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+#include "macro/core/mods/Wasm.hpp"
+
+using namespace macro::wasm;
+
+namespace {
+
+int g_failures = 0;
+bool g_verbose = false;
+CompileOptions g_specOptions; // the spec suite also runs with fuel checks, then determinism mode, compiled in
+
+#define CHECK(cond) do { if (!(cond)) { std::printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); ++g_failures; } } while (0)
+
+std::string Unhex(const std::string& h) {
+    if (h == "-") { return {}; }
+    std::string out;
+    for (std::size_t i = 0; i + 1 < h.size(); i += 2) { out.push_back(char(std::strtol(h.substr(i, 2).c_str(), nullptr, 16))); }
+    return out;
+}
+
+std::vector<std::string> Split(const std::string& line) {
+    std::vector<std::string> out;
+    std::istringstream in(line);
+    std::string w;
+    while (in >> w) { out.push_back(w); }
+    return out;
+}
+
+bool ParseValue(const std::string& text, Value& v) {
+    const std::size_t colon = text.find(':');
+    const std::string t = text.substr(0, colon), rest = text.substr(colon + 1);
+    if (t == "i32") { v = {ValType::I32, std::strtoull(rest.c_str(), nullptr, 10)}; return true; }
+    if (t == "i64") { v = {ValType::I64, std::strtoull(rest.c_str(), nullptr, 10)}; return true; }
+    if (t == "f32") { v = {ValType::F32, std::strtoull(rest.c_str(), nullptr, 10)}; return true; }
+    if (t == "f64") { v = {ValType::F64, std::strtoull(rest.c_str(), nullptr, 10)}; return true; }
+    if (t == "funcref") { v = {ValType::FuncRef, 0}; return rest == "null"; }
+    if (t == "externref") { v = {ValType::ExternRef, rest == "null" ? 0 : std::strtoull(rest.c_str(), nullptr, 10) + 1}; return true; }
+    return false;
+}
+
+bool Matches(const std::string& expect, const Value& got) {
+    if (expect.rfind("either{", 0) == 0) {
+        const std::string inner = expect.substr(7, expect.size() - 8);
+        std::size_t start = 0;
+        while (start <= inner.size()) {
+            const std::size_t bar = inner.find('|', start);
+            if (Matches(inner.substr(start, bar - start), got)) { return true; }
+            if (bar == std::string::npos) { break; }
+            start = bar + 1;
+        }
+        return false;
+    }
+    const std::size_t colon = expect.find(':');
+    const std::string t = expect.substr(0, colon), rest = expect.substr(colon + 1);
+    if (t == "f32" && rest == "nan:canonical") { return got.type == ValType::F32 && (got.bits & 0x7fffffffu) == 0x7fc00000u; }
+    if (t == "f32" && rest == "nan:arithmetic") { return got.type == ValType::F32 && (got.bits & 0x7fc00000u) == 0x7fc00000u; }
+    if (t == "f64" && rest == "nan:canonical") { return got.type == ValType::F64 && (got.bits & 0x7fffffffffffffffull) == 0x7ff8000000000000ull; }
+    if (t == "f64" && rest == "nan:arithmetic") { return got.type == ValType::F64 && (got.bits & 0x7ff8000000000000ull) == 0x7ff8000000000000ull; }
+    if (rest == "any") { return got.bits != 0; }
+    Value want;
+    if (!ParseValue(expect, want)) { return false; }
+    return want.type == got.type && want.bits == got.bits;
+}
+
+std::shared_ptr<FuncInst> HostNop(FuncType type) {
+    auto f = std::make_shared<FuncInst>();
+    f->typeId = InternType(type), f->type = std::move(type);
+    f->host = [](Instance&, std::uint64_t*) { return Trap::None; };
+    return f;
+}
+
+void AddSpectest(Imports& imports) {
+    using V = ValType;
+    imports.Add("spectest", "print", HostNop({}));
+    imports.Add("spectest", "print_i32", HostNop({{V::I32}, {}}));
+    imports.Add("spectest", "print_i64", HostNop({{V::I64}, {}}));
+    imports.Add("spectest", "print_f32", HostNop({{V::F32}, {}}));
+    imports.Add("spectest", "print_f64", HostNop({{V::F64}, {}}));
+    imports.Add("spectest", "print_i32_f32", HostNop({{V::I32, V::F32}, {}}));
+    imports.Add("spectest", "print_f64_f64", HostNop({{V::F64, V::F64}, {}}));
+    auto global = [&](const char* name, V type, std::uint64_t bits) {
+        auto g = std::make_shared<GlobalInst>();
+        g->type = type, g->bits = bits;
+        imports.Add("spectest", name, g);
+    };
+    global("global_i32", V::I32, 666);
+    global("global_i64", V::I64, 666);
+    global("global_f32", V::F32, Value::F32(666.6f).bits);
+    global("global_f64", V::F64, Value::F64(666.6).bits);
+    auto table = std::make_shared<TableInst>();
+    table->elements.assign(10, 0), table->max = 20, table->hasMax = true;
+    imports.Add("spectest", "table", table);
+    auto memory = std::make_shared<MemoryInst>();
+    memory->bytes.assign(65536, 0), memory->maxPages = 2, memory->hasMax = true;
+    imports.Add("spectest", "memory", memory);
+}
+
+struct SpecFile {
+    std::string name;
+    int passed = 0, failed = 0;
+};
+
+void RunSpec(const std::map<std::string, std::string>& pack, const std::string& txtName, SpecFile& result) {
+    std::istringstream lines(pack.at(txtName));
+    const std::string base = txtName.substr(0, txtName.size() - 4);
+    std::vector<std::unique_ptr<Instance>> keep;
+    std::map<std::string, Instance*> named;
+    Instance* current = nullptr;
+    Imports registry;
+    AddSpectest(registry);
+    std::string line;
+    int lineNo = 0;
+    bool skipping = false; // the current module was text-format only (not converted)
+    auto fail = [&](const std::string& what) {
+        ++result.failed;
+        if (g_verbose || result.failed <= 3) { std::printf("    %s:%d %s\n", base.c_str(), lineNo, what.c_str()); }
+    };
+    auto bytesOf = [&](const std::string& file) -> const std::string& { return pack.at(file); };
+    auto decode = [&](const std::string& file, std::string* err) {
+        const std::string& b = bytesOf(file);
+        return Decode({reinterpret_cast<const std::uint8_t*>(b.data()), b.size()}, g_specOptions, err);
+    };
+    auto target = [&](const std::string& id) -> Instance* {
+        if (id == "-") { return current; }
+        const auto it = named.find(id);
+        return it == named.end() ? nullptr : it->second;
+    };
+    // runs "<id> <field> <args...>" (from index i); returns trap and results
+    auto invoke = [&](const std::vector<std::string>& w, std::size_t i, std::size_t end, Trap& trap, std::vector<Value>& results) -> bool {
+        Instance* inst = target(w[i]);
+        if (!inst) { fail("no instance " + w[i]); return false; }
+        const std::string& field = w[i + 1];
+        if (field.rfind("get:", 0) == 0) {
+            const auto g = inst->ExportedGlobal(Unhex(field.substr(4)));
+            if (!g) { fail("no global"); return false; }
+            trap = Trap::None;
+            std::uint64_t bits = g->bits;
+            if (g->type == ValType::I32 || g->type == ValType::F32) { bits &= 0xffffffffu; }
+            results.push_back({g->type, bits});
+            return true;
+        }
+        std::vector<Value> args;
+        for (std::size_t k = i + 2; k < end; ++k) {
+            Value v;
+            if (!ParseValue(w[k], v)) { fail("bad arg " + w[k]); return false; }
+            args.push_back(v);
+        }
+        inst->SetFuel(INT64_MAX);
+        trap = inst->Call(Unhex(field), args, &results);
+        return true;
+    };
+    while (std::getline(lines, line)) {
+        ++lineNo;
+        const std::vector<std::string> w = Split(line);
+        if (w.empty()) { continue; }
+        const std::string& cmd = w[0];
+        if (cmd == "skip") { continue; }
+        if (cmd == "module" && w[2] == "SKIP") { current = nullptr, skipping = true; continue; }
+        if (skipping && (cmd == "return" || cmd == "action" || cmd == "trap" || cmd == "exhaust") && w[1] == "-") { continue; }
+        if (cmd == "module") {
+            skipping = false;
+            std::string err;
+            auto mod = decode(w[2], &err);
+            if (!mod) { fail("decode failed: " + err); current = nullptr; continue; }
+            auto inst = Instance::Instantiate(mod, registry, {}, &err);
+            if (!inst) { fail("instantiate failed: " + err); current = nullptr; continue; }
+            current = inst.get();
+            if (w[1] != "-") { named[w[1]] = current; }
+            keep.push_back(std::move(inst));
+            ++result.passed;
+        } else if (cmd == "register") {
+            Instance* inst = target(w[2]);
+            if (!inst) { fail("register: no instance"); continue; }
+            registry.AddInstance(Unhex(w[1]), *inst);
+        } else if (cmd == "return" || cmd == "action") {
+            std::size_t eq = w.size();
+            for (std::size_t k = 1; k < w.size(); ++k) { if (w[k] == "=") { eq = k; } }
+            Trap trap;
+            std::vector<Value> results;
+            if (!invoke(w, 1, eq, trap, results)) { continue; }
+            if (trap != Trap::None) { fail(line + " -> trap " + TrapName(trap)); continue; }
+            if (cmd == "action") { ++result.passed; continue; }
+            const std::size_t nexp = w.size() - std::min(w.size(), eq + 1);
+            bool ok = results.size() == nexp;
+            for (std::size_t k = 0; ok && k < nexp; ++k) { ok = Matches(w[eq + 1 + k], results[k]); }
+            if (ok) { ++result.passed; }
+            else {
+                std::string got;
+                for (const Value& v : results) { got += " " + std::to_string(int(v.type)) + ":" + std::to_string(v.bits); }
+                fail(line + " -> got" + got);
+            }
+        } else if (cmd == "trap" || cmd == "exhaust") {
+            std::size_t bang = w.size();
+            for (std::size_t k = 1; k < w.size(); ++k) { if (w[k] == "!") { bang = k; } }
+            Trap trap;
+            std::vector<Value> results;
+            if (!invoke(w, 1, bang, trap, results)) { continue; }
+            const std::string msg = bang + 1 < w.size() ? Unhex(w[bang + 1]) : "";
+            if (trap == Trap::None) { fail(line + " -> no trap (expected " + msg + ")"); continue; }
+            if (cmd == "exhaust" && trap != Trap::CallStackExhausted) { fail("expected exhaustion, got " + std::string(TrapName(trap))); continue; }
+            if (cmd == "trap" && msg.rfind(TrapName(trap), 0) != 0 && std::string(TrapName(trap)).rfind(msg, 0) != 0) {
+                fail("trap message: expected '" + msg + "' got '" + TrapName(trap) + "'");
+                continue;
+            }
+            ++result.passed;
+        } else if (cmd == "invalid" || cmd == "malformed") {
+            std::string err;
+            if (decode(w[1], &err)) { fail(cmd + " module accepted (" + Unhex(w[2]) + ")"); }
+            else { ++result.passed; }
+        } else if (cmd == "unlinkable" || cmd == "uninstantiable") {
+            std::string err;
+            auto mod = decode(w[1], &err);
+            if (!mod) { fail(cmd + " module did not decode: " + err); continue; }
+            auto inst = Instance::Instantiate(mod, registry, {}, &err);
+            if (inst) { fail(cmd + " module instantiated (" + Unhex(w[2]) + ")"); keep.push_back(std::move(inst)); }
+            else { ++result.passed; }
+        } else {
+            fail("unknown command " + cmd);
+        }
+    }
+}
+
+std::map<std::string, std::string> LoadPack(const char* path) {
+    std::map<std::string, std::string> out;
+    std::FILE* f = std::fopen(path, "rb");
+    if (!f) { return out; }
+    std::string data;
+    char buf[65536];
+    for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) { data.append(buf, n); }
+    std::fclose(f);
+    std::size_t p = 0;
+    while (p < data.size()) {
+        const std::size_t nl = data.find('\n', p);
+        const std::string header = data.substr(p, nl - p);
+        const std::size_t sp = header.rfind(' ');
+        const std::size_t size = std::strtoull(header.c_str() + sp + 1, nullptr, 10);
+        out[header.substr(0, sp)] = data.substr(nl + 1, size);
+        p = nl + 1 + size;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Engine-specific tests. Modules are hand-assembled bytes.
+
+struct Asm {
+    std::vector<std::uint8_t> b{0, 'a', 's', 'm', 1, 0, 0, 0};
+    static void Leb(std::vector<std::uint8_t>& o, std::uint64_t v) { do { std::uint8_t c = v & 0x7f; v >>= 7; if (v) { c |= 0x80; } o.push_back(c); } while (v); }
+    void Section(std::uint8_t id, const std::vector<std::uint8_t>& body) { b.push_back(id); Leb(b, body.size()); b.insert(b.end(), body.begin(), body.end()); }
+};
+
+// (module (func (export "loop") (param i32) (result i32) ... counts down) (func (export "fib") ...))
+std::vector<std::uint8_t> LoopModule() {
+    Asm a;
+    a.Section(1, {1, 0x60, 1, 0x7f, 1, 0x7f});                    // type 0: (i32) -> i32
+    a.Section(3, {2, 0, 0});                                       // two functions of type 0
+    a.Section(7, {2, 4, 'l', 'o', 'o', 'p', 0, 0, 3, 'f', 'i', 'b', 0, 1});
+    // loop: local.get 0; loop: local.get 0; i32.const 1; i32.sub; local.tee 0; br_if 0; end; local.get 0 (=0)
+    const std::vector<std::uint8_t> loop = {0, 0x03, 0x40, 0x20, 0, 0x41, 1, 0x6b, 0x22, 0, 0x0d, 0, 0x0b, 0x20, 0, 0x0b};
+    // fib(n) = n < 2 ? n : fib(n-1) + fib(n-2)
+    const std::vector<std::uint8_t> fib = {0, 0x20, 0, 0x41, 2, 0x48, 0x04, 0x7f, 0x20, 0, 0x05, 0x20, 0, 0x41, 1, 0x6b, 0x10, 1,
+                                           0x20, 0, 0x41, 2, 0x6b, 0x10, 1, 0x6a, 0x0b, 0x0b};
+    std::vector<std::uint8_t> code{2};
+    Asm::Leb(code, loop.size()); code.insert(code.end(), loop.begin(), loop.end());
+    Asm::Leb(code, fib.size()); code.insert(code.end(), fib.begin(), fib.end());
+    a.Section(10, code);
+    return a.b;
+}
+
+void TestBudgets() {
+    std::printf("budgets\n");
+    const std::vector<std::uint8_t> bytes = LoopModule();
+    CompileOptions opts;
+    opts.fuel = true;
+    std::string err;
+    auto mod = Decode(bytes, opts, &err);
+    CHECK(mod != nullptr);
+    if (!mod) { std::printf("  %s\n", err.c_str()); return; }
+    auto inst = Instance::Instantiate(mod, {}, {}, &err);
+    CHECK(inst != nullptr);
+    std::vector<Value> r;
+    inst->SetFuel(1000);
+    CHECK(inst->Call("loop", std::vector<Value>{Value::I32(10)}, &r) == Trap::None);
+    CHECK(r.size() == 1 && r[0].i32() == 0);
+    const std::int64_t used = 1000 - inst->Fuel();
+    CHECK(used > 10 && used < 200); // ~a few units per iteration
+    inst->SetFuel(1000);
+    CHECK(inst->Call("loop", std::vector<Value>{Value::I32(100000)}, &r) == Trap::OutOfFuel);
+    // deterministic: the same call costs the same fuel every time
+    inst->SetFuel(5000);
+    inst->Call("loop", std::vector<Value>{Value::I32(50)}, nullptr);
+    const std::int64_t a = inst->Fuel();
+    inst->SetFuel(5000);
+    inst->Call("loop", std::vector<Value>{Value::I32(50)}, nullptr);
+    CHECK(inst->Fuel() == a);
+    // interrupt (a time budget sets this from another thread)
+    inst->SetFuel(INT64_MAX);
+    inst->Interrupt();
+    CHECK(inst->Call("loop", std::vector<Value>{Value::I32(100)}, &r) == Trap::Interrupted);
+    inst->ClearInterrupt();
+    // recursion depth cap
+    Limits lim;
+    lim.maxCallDepth = 50;
+    auto shallow = Instance::Instantiate(mod, {}, lim, &err);
+    r.clear();
+    CHECK(shallow->Call("fib", std::vector<Value>{Value::I32(20)}, &r) == Trap::None && r.size() == 1 && r[0].i32() == 6765);
+    CHECK(shallow->Call("fib", std::vector<Value>{Value::I32(60)}, &r) == Trap::CallStackExhausted); // depth 60 > 50
+}
+
+void TestHostCalls() {
+    std::printf("host calls\n");
+    // (import "env" "add" (func (param i32 i32) (result i32))) (func (export "f") (param i32) (result i32) local.get 0 i32.const 5 call 0)
+    Asm a;
+    a.Section(1, {2, 0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 1, 0x7f, 1, 0x7f});
+    a.Section(2, {1, 3, 'e', 'n', 'v', 3, 'a', 'd', 'd', 0, 0});
+    a.Section(3, {1, 1});
+    a.Section(7, {1, 1, 'f', 0, 1});
+    const std::vector<std::uint8_t> body = {0, 0x20, 0, 0x41, 5, 0x10, 0, 0x0b};
+    std::vector<std::uint8_t> code{1};
+    Asm::Leb(code, body.size()); code.insert(code.end(), body.begin(), body.end());
+    a.Section(10, code);
+    std::string err;
+    auto mod = Decode(a.b, {}, &err);
+    CHECK(mod != nullptr);
+    Imports imports;
+    int calls = 0;
+    imports.AddFunction("env", "add", {{ValType::I32, ValType::I32}, {ValType::I32}}, [&](Instance&, std::uint64_t* s) {
+        ++calls;
+        s[0] = std::uint32_t(std::uint32_t(s[0]) + std::uint32_t(s[1]) * 10);
+        return Trap::None;
+    });
+    auto inst = Instance::Instantiate(mod, imports, {}, &err);
+    CHECK(inst != nullptr);
+    std::vector<Value> r;
+    CHECK(inst->Call("f", std::vector<Value>{Value::I32(7)}, &r) == Trap::None);
+    CHECK(calls == 1 && r.size() == 1 && r[0].i32() == 57);
+    // a host error stops the call
+    Imports bad;
+    bad.AddFunction("env", "add", {{ValType::I32, ValType::I32}, {ValType::I32}}, [](Instance& i, std::uint64_t*) {
+        i.SetTrapMessage("denied");
+        return Trap::HostError;
+    });
+    auto inst2 = Instance::Instantiate(mod, bad, {}, &err);
+    CHECK(inst2->Call("f", std::vector<Value>{Value::I32(7)}, &r) == Trap::HostError && inst2->TrapMessage() == "denied");
+    // missing import: link error, not a crash
+    CHECK(Instance::Instantiate(mod, {}, {}, &err) == nullptr && err.find("unknown import") != std::string::npos);
+}
+
+void TestDeterminism() {
+    std::printf("determinism\n");
+    // (func (export "nan") (result i32) f32.const 0 f32.const 0 f32.div i32.reinterpret_f32)
+    Asm a;
+    a.Section(1, {1, 0x60, 0, 1, 0x7f});
+    a.Section(3, {1, 0});
+    a.Section(7, {1, 3, 'n', 'a', 'n', 0, 0});
+    const std::vector<std::uint8_t> body = {0, 0x43, 0, 0, 0, 0, 0x43, 0, 0, 0, 0, 0x95, 0xbc, 0x0b};
+    std::vector<std::uint8_t> code{1};
+    Asm::Leb(code, body.size()); code.insert(code.end(), body.begin(), body.end());
+    a.Section(10, code);
+    CompileOptions det;
+    det.canonicalNaN = true;
+    auto inst = Instance::Instantiate(Decode(a.b, det, nullptr), {}, {}, nullptr);
+    std::vector<Value> r;
+    CHECK(inst && inst->Call("nan", {}, &r) == Trap::None && r.size() == 1);
+    CHECK(!r.empty() && std::uint32_t(r[0].i32()) == 0x7fc00000u); // x86 alone gives 0xffc00000 (the sign differs by CPU)
+}
+
+void TestPerformance() {
+    std::printf("performance\n");
+    auto mod = Decode(LoopModule(), {}, nullptr);
+    auto inst = Instance::Instantiate(mod, {}, {}, nullptr);
+    std::vector<Value> r;
+    const auto t0 = std::chrono::steady_clock::now();
+    inst->Call("fib", std::vector<Value>{Value::I32(27)}, &r);
+    const auto t1 = std::chrono::steady_clock::now();
+    inst->Call("loop", std::vector<Value>{Value::I32(100000000)}, nullptr);
+    const auto t2 = std::chrono::steady_clock::now();
+    const double fibMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    const double loopMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
+    CHECK(r.size() == 1 && r[0].i32() == 196418);
+    std::printf("  fib(27) %.1f ms (%.1f M calls/s), countdown loop %.2f ns/iteration\n", fibMs, 0.317811 * 1000.0 / fibMs, loopMs * 1e6 / 1e8);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) { if (std::strcmp(argv[i], "-v") == 0) { g_verbose = true; } }
+    const char* filter = std::getenv("MACRO_WASM_TEST");
+    const auto pack = LoadPack("tests/data/wasm_spec_2.0.pack");
+    if (pack.empty()) { std::printf("tests/data/wasm_spec_2.0.pack missing (run from the repository root)\n"); return 1; }
+    int passed = 0, failed = 0, filesFailed = 0;
+    for (int pass = 0; pass < 3; ++pass) {
+    g_specOptions.fuel = pass >= 1, g_specOptions.canonicalNaN = pass == 2;
+    for (const auto& [name, data] : pack) {
+        if (name.size() < 4 || name.compare(name.size() - 4, 4, ".txt") != 0) { continue; }
+        if (filter && name.find(filter) == std::string::npos) { continue; }
+        SpecFile f;
+        f.name = name;
+        RunSpec(pack, name, f);
+        passed += f.passed, failed += f.failed;
+        if (f.failed) { ++filesFailed; std::printf("  %-28s %5d passed %4d FAILED%s\n", name.c_str(), f.passed, f.failed, pass == 1 ? " (fuel)" : pass == 2 ? " (fuel + canonical NaN)" : ""); }
+    }
+    }
+    std::printf("spec (3 passes: plain, fuel, fuel + canonical NaN): %d passed, %d failed (%d files with failures)\n", passed, failed, filesFailed);
+    g_failures += failed;
+    if (!filter) {
+        TestBudgets();
+        TestHostCalls();
+        TestDeterminism();
+        TestPerformance();
+    }
+    std::printf(g_failures ? "wasm tests: %d FAILED\n" : "wasm tests: all passed\n", g_failures);
+    return g_failures ? 1 : 0;
+}

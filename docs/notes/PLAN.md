@@ -27,9 +27,9 @@
 13. SVG renderer (paths, fills / strokes, gradients; on the 2D renderer; feeds the UI + text work)
 14. Impostors (octahedral billboards baked from meshes; forests / crowds at distance)
 15. Post effects: vignette, film grain, chromatic aberration, lens dirt / flare, sharpen
-15b. (discuss with the user first) WASM runner for mods / scripts: AoT and / or JiT compilation of wasm, sandboxing +
+15b. DECIDED 24 Dec (own runtime: wasm -> IR -> interp + JIT; C ABI + game-chosen profiles; mod manager) - IN PROGRESS. WASM runner for mods / scripts: AoT and / or JiT compilation of wasm, sandboxing +
     host API, mod manager (install, load order, sharing over the P2P blob transfer)
-16. Retained-mode UI toolkit and everything around it: DOM driven from C++, the HTML/CSS renderer folded in, scrolling
+16. DECIDED 24 Dec (toolkit = HTML/CSS + C++ API; OpenType text; imui editor; scene format pending) - Retained-mode UI toolkit and everything around it: DOM driven from C++, the HTML/CSS renderer folded in, scrolling
     everywhere, full text renderer (shaping / kerning, UTF-8, emoji, bidi, hinting, subpixel), then the Godot-like
     editor (scene tree, inspector, asset browser, play mode)
 Fixed dates still stand: Visual Studio check with the user (T3) before the game, Turbo Racers by 1 Jan, notes + final CI 3 Jan.

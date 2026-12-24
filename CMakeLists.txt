@@ -103,6 +103,8 @@ add_library(macro_core STATIC
     core/src/Celestial.cpp
     core/src/ui/Imui.cpp
     core/src/Svg.cpp
+    core/src/mods/WasmDecode.cpp
+    core/src/mods/WasmInstance.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp
     core/src/simd/Fft.cpp

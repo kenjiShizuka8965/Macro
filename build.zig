@@ -325,7 +325,7 @@ pub fn build(b: *std.Build) void {
     core.root_module.addIncludePath(b.path("core/include"));
     core.root_module.addCSourceFiles(.{
         .root = b.path("core/src"),
-        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gguf.cpp", "Gltf.cpp", "GltfDraco.cpp", "Dialogue.cpp", "SpringBones.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/SoftBody.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "audio/Voice.cpp", "audio/Viseme.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "anim/Locomotion.cpp", "anim/Inertialize.cpp", "anim/Contacts.cpp", "anim/AvatarState.cpp", "anim/Social.cpp", "anim/BodyIk.cpp", "anim/Retarget.cpp", "Bvh.cpp", "Celestial.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "simd/Gemm.cpp", "simd/Convert.cpp", "vr/VrBody.cpp", "vr/ControllerAnimator.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "Svg.cpp", "ui/Imui.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
+        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gguf.cpp", "Gltf.cpp", "GltfDraco.cpp", "Dialogue.cpp", "SpringBones.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/SoftBody.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "audio/Voice.cpp", "audio/Viseme.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "anim/Locomotion.cpp", "anim/Inertialize.cpp", "anim/Contacts.cpp", "anim/AvatarState.cpp", "anim/Social.cpp", "anim/BodyIk.cpp", "anim/Retarget.cpp", "Bvh.cpp", "Celestial.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "simd/Gemm.cpp", "simd/Convert.cpp", "vr/VrBody.cpp", "vr/ControllerAnimator.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "Svg.cpp", "ui/Imui.cpp", "mods/WasmDecode.cpp", "mods/WasmInstance.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
         .flags = ctx.cpp,
     });
     // meshoptimizer (MIT): glTF meshopt decoding now; simplification (LODs) later.
@@ -760,6 +760,14 @@ pub fn build(b: *std.Build) void {
     core_test_step.dependOn(&run_tests.step);
     const test_step = b.step("test", "Run core unit tests and module integration tests (plus a short fuzz round)");
     test_step.dependOn(&run_tests.step);
+    const wasm_tests = b.addExecutable(.{ .name = "wasm_tests", .root_module = newModule(ctx) });
+    wasm_tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{"wasm_tests.cpp"}, .flags = &cpp_flags });
+    wasm_tests.root_module.linkLibrary(core);
+    const run_wasm_tests = b.addRunArtifact(wasm_tests);
+    run_wasm_tests.setCwd(b.path("."));
+    const wasm_test_step = b.step("wasm-test", "Run the WebAssembly runtime tests (spec suite + budgets; MACRO_WASM_TEST=filter)");
+    wasm_test_step.dependOn(&run_wasm_tests.step);
+    test_step.dependOn(&run_wasm_tests.step);
     test_step.dependOn(&run_fuzz_short.step);
 
     const module_tests = b.addExecutable(.{ .name = "module_tests", .root_module = newModule(ctx) });

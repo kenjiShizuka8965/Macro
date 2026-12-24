@@ -1,0 +1,182 @@
+#pragma once
+// WebAssembly runtime for mods and scripts (no WASI: a module only sees the host functions it is given).
+//
+//   Module   - Decode() reads and validates a .wasm binary (WebAssembly 2.0 without SIMD: MVP, multi-value,
+//              sign extension, saturating conversions, bulk memory, reference types) and compiles every function to
+//              a register IR: wasm's operand stack is resolved at compile time into fixed frame slots, local.get /
+//              constants are folded into operands, so most wasm instructions become one IR instruction.
+//   Instance - Instantiate() links the imports, builds memory / tables / globals, runs the start function.
+//              Call() runs an export in the interpreter; traps come back as a Trap code (never a C++ exception).
+//   Budgets  - fuel (deterministic: charged at function entry and loop heads, cost = static instruction count) and an
+//              interrupt flag another thread may set (time budgets); memory page and call depth caps per instance.
+//   Determinism - CompileOptions::canonicalNaN makes every float result's NaN the canonical one, so the same inputs
+//              give bit-identical results on every machine (for rollback netplay / replays).
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace macro::wasm {
+
+enum class ValType : std::uint8_t { I32 = 0x7f, I64 = 0x7e, F32 = 0x7d, F64 = 0x7c, V128 = 0x7b, FuncRef = 0x70, ExternRef = 0x6f };
+
+struct FuncType {
+    std::vector<ValType> params, results;
+    bool operator==(const FuncType&) const = default;
+};
+/// Process-wide id for a function type (structural): equal types get equal ids (call_indirect compares these).
+std::uint32_t InternType(const FuncType& type);
+
+enum class Trap : std::uint8_t {
+    None, Unreachable, MemoryOutOfBounds, DivideByZero, IntegerOverflow, InvalidConversion, UndefinedElement,
+    UninitializedElement, IndirectCallTypeMismatch, TableOutOfBounds, CallStackExhausted, OutOfFuel, Interrupted,
+    HostError, NullReference
+};
+const char* TrapName(Trap trap);
+
+enum class ExternKind : std::uint8_t { Func = 0, Table = 1, Memory = 2, Global = 3 };
+
+/// A value as the host sees it: 64 raw bits plus its type. Refs: 0 = null; funcref = FuncInst*; externref = value+1.
+struct Value {
+    ValType type = ValType::I32;
+    std::uint64_t bits = 0;
+    static Value I32(std::int32_t v) { return {ValType::I32, std::uint32_t(v)}; }
+    static Value I64(std::int64_t v) { return {ValType::I64, std::uint64_t(v)}; }
+    static Value F32(float v) { std::uint32_t b; std::memcpy(&b, &v, 4); return {ValType::F32, b}; }
+    static Value F64(double v) { std::uint64_t b; std::memcpy(&b, &v, 8); return {ValType::F64, b}; }
+    std::int32_t i32() const { return std::int32_t(std::uint32_t(bits)); }
+    std::int64_t i64() const { return std::int64_t(bits); }
+    float f32() const { const std::uint32_t b = std::uint32_t(bits); float v; std::memcpy(&v, &b, 4); return v; }
+    double f64() const { double v; std::memcpy(&v, &bits, 8); return v; }
+};
+
+struct CompileOptions {
+    bool fuel = false;          ///< emit fuel checks (needed for fuel budgets and interrupts)
+    bool canonicalNaN = false;  ///< determinism: every float arithmetic result with a NaN becomes the canonical NaN
+};
+
+struct ImportDesc { std::string module, name; ExternKind kind; std::uint32_t typeIndex = 0; };
+struct ExportDesc { std::string name; ExternKind kind; std::uint32_t index; };
+
+class Module;
+class Instance;
+struct FuncInst;
+struct MemoryInst;
+struct TableInst;
+struct GlobalInst;
+
+/// Host function: arguments in slots[0..params), results written to slots[0..results). Return Trap::None or a trap.
+using HostFn = std::function<Trap(Instance& caller, std::uint64_t* slots)>;
+
+/// Decodes, validates and compiles. Null on error (message in *error).
+std::shared_ptr<Module> Decode(std::span<const std::uint8_t> bytes, const CompileOptions& options = {}, std::string* error = nullptr);
+
+struct ModuleInfo {
+    std::vector<FuncType> types;
+    std::vector<ImportDesc> imports;
+    std::vector<ExportDesc> exports;
+};
+const ModuleInfo& Info(const Module& module);
+/// The type of an exported / imported function, by function index.
+const FuncType& FunctionType(const Module& module, std::uint32_t funcIndex);
+
+/// What instantiation links against: functions, memories, tables and globals, by "module" + "name".
+class Imports {
+public:
+    void AddFunction(std::string module, std::string name, FuncType type, HostFn fn);
+    void Add(std::string module, std::string name, std::shared_ptr<FuncInst> func);
+    void Add(std::string module, std::string name, std::shared_ptr<MemoryInst> memory);
+    void Add(std::string module, std::string name, std::shared_ptr<TableInst> table);
+    void Add(std::string module, std::string name, std::shared_ptr<GlobalInst> global);
+    /// Every export of `instance` under module name `as` (wasm-to-wasm linking).
+    void AddInstance(std::string as, const Instance& instance);
+    struct Entry { std::string module, name; ExternKind kind; std::shared_ptr<void> object; };
+    const Entry* Find(std::string_view module, std::string_view name) const;
+private:
+    std::vector<Entry> m_entries;
+};
+
+struct Limits { std::uint32_t maxMemoryPages = 16384; std::uint32_t maxTableSize = 1u << 20; std::uint32_t maxCallDepth = 4000; std::uint32_t stackSlots = 1u << 18; };
+
+struct MemoryInst {
+    std::vector<std::uint8_t> bytes;
+    std::uint32_t maxPages = 65536;
+    bool hasMax = false;
+    std::uint32_t Pages() const { return std::uint32_t(bytes.size() / 65536); }
+    /// Old page count, or -1 if over the limit.
+    std::int32_t Grow(std::uint32_t pages, std::uint32_t cap);
+};
+struct TableInst {
+    ValType type = ValType::FuncRef;
+    std::vector<std::uint64_t> elements;
+    std::uint32_t max = 0xffffffffu;
+    bool hasMax = false;
+};
+struct GlobalInst {
+    ValType type = ValType::I32;
+    bool mutable_ = false;
+    std::uint64_t bits = 0;
+};
+struct FuncInst {
+    std::uint32_t typeId = 0;        ///< InternType()
+    FuncType type;
+    Instance* owner = nullptr;       ///< wasm function: the instance that owns its code
+    std::uint32_t index = 0;         ///< function index within the owner's module
+    HostFn host;                     ///< host function when owner is null
+};
+
+class Instance {
+public:
+    /// Links and initialises; null on a link error or a trap during initialisation (message in *error).
+    static std::unique_ptr<Instance> Instantiate(std::shared_ptr<Module> module, const Imports& imports,
+                                                 const Limits& limits = {}, std::string* error = nullptr);
+    ~Instance();
+
+    /// Runs an exported function. Results are appended to *results (typed). Trap::None on success.
+    Trap Call(std::string_view exportName, std::span<const Value> args, std::vector<Value>* results = nullptr);
+    Trap Call(const FuncInst& func, std::span<const Value> args, std::vector<Value>* results = nullptr);
+    std::shared_ptr<FuncInst> ExportedFunction(std::string_view name) const;
+    std::shared_ptr<MemoryInst> ExportedMemory(std::string_view name) const;
+    std::shared_ptr<TableInst> ExportedTable(std::string_view name) const;
+    std::shared_ptr<GlobalInst> ExportedGlobal(std::string_view name) const;
+
+    MemoryInst* Memory() { return m_memories.empty() ? nullptr : m_memories[0].get(); }
+    const Module& GetModule() const { return *m_module; }
+
+    // Budgets. Fuel only counts when the module was compiled with CompileOptions::fuel.
+    void SetFuel(std::int64_t fuel) { m_fuel = fuel; }
+    std::int64_t Fuel() const { return m_fuel; }
+    void Interrupt() { m_interrupt.store(true, std::memory_order_relaxed); }
+    void ClearInterrupt() { m_interrupt.store(false, std::memory_order_relaxed); }
+    /// Message for the last trap / host error.
+    const std::string& TrapMessage() const { return m_trapMessage; }
+    void SetTrapMessage(std::string message) { m_trapMessage = std::move(message); }
+    void* userData = nullptr;        ///< for host functions (the mod, its permissions...)
+
+private:
+    friend struct Interpreter;
+    friend class Imports;
+    Instance() = default;
+    Trap Run(const FuncInst& func, std::uint64_t* slots);
+
+    std::shared_ptr<Module> m_module;
+    Limits m_limits;
+    std::vector<std::shared_ptr<FuncInst>> m_funcs;
+    std::vector<std::shared_ptr<TableInst>> m_tables;
+    std::vector<std::shared_ptr<MemoryInst>> m_memories;
+    std::vector<std::shared_ptr<GlobalInst>> m_globals;
+    std::vector<std::vector<std::uint64_t>> m_elemValues; ///< evaluated element segments (emptied by elem.drop)
+    std::vector<bool> m_droppedData;
+    std::uint64_t* m_reentry = nullptr;   ///< while a host function runs: where a nested Call() may put its frame
+    std::vector<std::uint64_t> m_stack;  ///< value stack (frames of slots)
+    std::int64_t m_fuel = INT64_MAX;
+    std::atomic<bool> m_interrupt{false};
+    std::string m_trapMessage;
+};
+
+} // namespace macro::wasm

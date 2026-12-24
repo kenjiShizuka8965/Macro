@@ -1527,3 +1527,19 @@
 - JSON parse: scratch stacks -> 9 to 5 allocations per object.
 - Impostors checked on the GL renderer too (forest visible, 76k triangles).
 - Final check: module + gfx + core suites, render_validate, Windows build pass; the web build caught thread_local vectors in Renderer3D (no TLS destructors on wasm) - now members; web build + WebGPU tests pass.
+
+## 2026-12-24 11:25 - user back; decisions on 15b / 16
+- xtx ran 2840573: all pass except web (chat-web hidden-tab test; pre-existing). shared.reduce.sg +13% (702 vs 622 GB/s); mu64p prefetch slower (18.5 vs 28.3 TFLOPS) -> drop; mem.copy8 / copy.driver skipped on GPU (find out).
+- HDR: the only HDR screen is the PSVR2.
+- 15b A: our own runtime (options 1 & 3): WASM ops -> our IR -> interpreter or machine code. No WASI. Look at other implementations for reference.
+- 15b B: C ABI with generated bindings shipped in zig-out with the engine. Game dev picks the ABI profile mods get (e.g. cosmetic only: a mod touches only its own assets / cosmetics). Fuel / time budgets customisable. Asked what determinism mode is (explained).
+- 15b C: mod manager yes.
+- 16: #1 yes (toolkit = HTML/CSS module + C++ widget API), #2 yes + "OpenFont" (read as OpenType: CFF + GSUB/GPOS; asked to confirm), #3 imui editor yes; scene manager: proposed reflection + JSON scenes + prefabs, asked. #4: finish them now (using the 2x quota period).
+
+## 2026-12-24 11:55 - 15b: wasm runtime v1 (decoder, validator, register IR, interpreter)
+- core/include/macro/core/mods/Wasm.hpp + core/src/mods/{WasmInternal.hpp, WasmDecode.cpp, WasmInstance.cpp}.
+- WebAssembly 2.0 minus SIMD (MVP, multi-value, sign-ext, sat-trunc, bulk memory, reference types). No WASI.
+- Compiler resolves the operand stack to frame slots; local.get / consts folded into operands; local.set retargets the producer; i32 compare + br_if/if fused; zero-copy calls (callee frame overlays caller's args).
+- Interpreter: computed goto (switch on MSVC); fuel ops (function entry + loop heads, static cost) + interrupt flag; canonicalNaN option (determinism); call depth / stack / memory page / table caps.
+- Spec suite: tools/dev/wast_convert.py (wasmtime's wat2wasm at dev time) -> tests/data/wasm_spec_2.0.pack (from WebAssembly/spec tag wg-2.0, SIMD files left out). tests/wasm_tests.cpp, `zig build wasm-test` (also in `zig build test`). 26931 assertions x 3 passes (plain, fuel, fuel+canonical NaN): all pass. names.wast's first module is skipped (wasmtime rejects its confusable unicode).
+- Interp speed (this box): fib(27) 8 ms (~39M calls/s), countdown loop 2.35 ns/iteration.
