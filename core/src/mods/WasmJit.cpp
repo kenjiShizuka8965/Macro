@@ -140,6 +140,11 @@ std::shared_ptr<JitCode> JitCompile(const Module& module, std::string* error) {
     return code;
 }
 
+#if defined(__clang__)
+// (UBSan's -fsanitize=function reads a signature word in front of every indirect call target: generated code has
+// none, and the word before a page-aligned entry is unmapped - the fuzz build crashed there, not in the JIT)
+__attribute__((no_sanitize("function")))
+#endif
 Trap JitRun(Instance& root, Instance& inst, std::uint32_t funcIndex, std::uint64_t* fp) {
     const Module& m = JitAccess::Mod(inst);
     JitContext ctx{};

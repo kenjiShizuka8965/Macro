@@ -25,6 +25,7 @@
 #include "macro/net/Session.hpp"
 #include "Ktx2.hpp"
 #include "macro/core/Gguf.hpp"
+#include "macro/core/mods/Wasm.hpp"
 #include "Mp4Demux.hpp"
 #include "Tiff.hpp"
 #include "../tests/data/tiff_samples.inc"
@@ -256,5 +257,69 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-    std::printf("fuzz%s: %ld text inputs, %ld binary files, %ld network messages, no crash\n", shortRun ? " (short)" : "", iterations, binary, messages);
+    // WebAssembly: mutated spec modules through decode -> validate -> instantiate -> call every export with random
+    // arguments, interpreter and JIT, under a fuel limit (a sandbox escape or memory error shows as a crash / UBSan trap)
+    long wasmCalls = 0, wasmDecoded = 0;
+    {
+        std::vector<std::string> mods;
+        if (std::FILE* f = std::fopen("tests/data/wasm_spec_2.0.pack", "rb")) {
+            std::string data;
+            char buf[65536];
+            for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) { data.append(buf, n); }
+            std::fclose(f);
+            for (std::size_t p = 0; p < data.size();) { // ("name size\n" + bytes)
+                const std::size_t nl = data.find('\n', p);
+                if (nl == std::string::npos) { break; }
+                const std::string head = data.substr(p, nl - p);
+                const std::size_t sp = head.rfind(' ');
+                const std::size_t size = std::strtoull(head.c_str() + sp + 1, nullptr, 10);
+                if (sp != std::string::npos && sp > 5 && head.compare(sp - 5, 5, ".wasm") == 0) { mods.push_back(data.substr(nl + 1, size)); }
+                p = nl + 1 + size;
+            }
+        }
+        const int wasmRounds = mods.empty() ? 0 : shortRun ? 4000 : 400000;
+        for (int r = 0; r < wasmRounds; ++r) {
+            std::string m = mods[rng() % mods.size()];
+            for (int k = 0, edits = 1 + int(rng() % 4); k < edits && m.size() > 8; ++k) {
+                const std::size_t at = 8 + rng() % (m.size() - 8);
+                switch (rng() % 4) {
+                    case 0: m[at] = char(rng()); break;
+                    case 1: m[at] = char(m[at] ^ (1 << (rng() % 8))); break;
+                    case 2: m.insert(m.begin() + std::ptrdiff_t(at), char(rng())); break;
+                    default: m.erase(m.begin() + std::ptrdiff_t(at)); break;
+                }
+            }
+            wasm::CompileOptions o;
+            o.fuel = true, o.jit = (r & 1) != 0, o.canonicalNaN = (r & 2) != 0;
+            if (const char* save = std::getenv("MACRO_FUZZ_SAVE_WASM")) { // (the input being tried, to reproduce a crash: name.wasm + its options)
+                if (std::FILE* f = std::fopen(save, "wb")) { std::fwrite(m.data(), 1, m.size(), f), std::fprintf(f, "%c%c", char(o.jit), char(o.canonicalNaN)), std::fclose(f); }
+            }
+            const bool trace = std::getenv("MACRO_FUZZ_SAVE_WASM") != nullptr;
+            if (trace) { std::fprintf(stderr, "wasm round %d: decode\n", r); }
+            auto mod = wasm::Decode(std::span(reinterpret_cast<const std::uint8_t*>(m.data()), m.size()), o);
+            if (!mod) { continue; }
+            ++wasmDecoded;
+            wasm::Imports imports;
+            wasm::Limits limits;
+            limits.maxMemoryPages = 64;
+            auto inst = wasm::Instance::Instantiate(mod, imports, limits);
+            if (!inst) { continue; }
+            for (const auto& e : wasm::Info(*mod).exports) {
+                if (e.kind != wasm::ExternKind::Func) { continue; }
+                std::vector<wasm::Value> args;
+                bool plain = true;
+                for (wasm::ValType v : wasm::FunctionType(*mod, e.index).params) {
+                    if (v == wasm::ValType::FuncRef || v == wasm::ValType::ExternRef) { plain = false; break; }
+                    args.push_back({v, std::uint64_t(rng()) | (std::uint64_t(rng()) << 32)});
+                }
+                if (!plain) { continue; }
+                inst->SetFuel(200000);
+                if (trace) { std::fprintf(stderr, "  call %s\n", e.name.c_str()); }
+                (void)inst->Call(e.name, args, nullptr);
+                ++wasmCalls;
+            }
+        }
+    }
+    std::printf("fuzz%s: %ld text inputs, %ld binary files, %ld network messages, %ld wasm modules (%ld calls), no crash\n", shortRun ? " (short)" : "",
+                iterations, binary, messages, wasmDecoded, wasmCalls);
 }
