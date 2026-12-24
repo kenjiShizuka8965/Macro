@@ -39,6 +39,20 @@ struct MeshLod {
     float screenHeight = 0.0f;
 };
 
+/// Impostors: far copies of a mesh drawn as one textured quad that turns to face the camera - forests and crowds at a
+/// distance for a few triangles each. The mesh is rendered from `angles` directions around its up axis (a ring of
+/// views, lit by `sun` + the ambient colours: the light is baked in) into textures of `size` pixels; beyond
+/// `distance` metres a draw shows the view nearest to the camera's direction. (Octahedral all-around views and
+/// relighting from baked normals: later.)
+struct ImpostorSettings {
+    int angles = 16, size = 128;
+    float distance = 60.0f;
+    Vec3 sunDirection{-0.4f, -1.0f, -0.3f};  ///< the direction the light travels
+    Color sun{1.0f, 0.96f, 0.88f, 1.0f};
+    float sunIntensity = 2.5f;
+    Color ambientSky{0.62f, 0.7f, 0.8f, 1.0f}, ambientGround{0.23f, 0.2f, 0.17f, 1.0f};
+};
+
 struct Stats3D {
     std::uint32_t submitted = 0, culled = 0, drawn = 0, shadowCasters = 0, triangles = 0;
     std::uint32_t lodDraws = 0; ///< draws that used a level of detail instead of the base mesh
@@ -73,6 +87,10 @@ public:
     /// Levels of detail for `mesh`, most detailed first (screenHeight decreasing); Draw(mesh) then picks one per
     /// view. Empty clears them. The levels stay owned by the caller (destroy them as any mesh).
     virtual void SetLods(MeshId mesh, std::span<const MeshLod> lods) = 0;
+    /// Bakes an impostor of `mesh` drawn with `material` (on the next BeginView: call it any time) and uses it for that
+    /// mesh's draws farther than settings.distance from then on (Draw and DrawInstanced). Renderers without view
+    /// targets ignore it.
+    virtual void SetImpostor(MeshId mesh, const Material3D& material, const ImpostorSettings& settings = {}) { (void)mesh, (void)material, (void)settings; }
     /// Gaussian splats (Splats.hpp): upload a cloud once, then place it in views like a mesh. Invalid id when the
     /// device cannot draw them (gfx: TODO).
     virtual SplatsId CreateSplats(const GaussianCloud& cloud) = 0;

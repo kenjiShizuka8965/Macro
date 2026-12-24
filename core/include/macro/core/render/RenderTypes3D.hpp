@@ -199,6 +199,9 @@ struct SplatDraw3D {
 
 struct View3D {
     TextureId target{};           ///< a texture made with TextureDesc::renderTarget
+    /// The image stays after the frame, for 3D materials to sample in later frames (impostor bakes). Every view's
+    /// target can be sampled by the 3D views after it in the same frame.
+    bool keepTarget = false;
     int width = 0, height = 0;    ///< the target's size
     float clear[4] = {0.1f, 0.12f, 0.15f, 1.0f};
     Mat4 view{}, projection{};    ///< depth 0..1

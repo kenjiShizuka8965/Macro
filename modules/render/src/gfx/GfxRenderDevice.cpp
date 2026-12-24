@@ -322,7 +322,16 @@ public:
         const auto t3d = std::chrono::steady_clock::now();
         m_viewImages.clear();
         for (const View3D& view : frame.views3D) {
-            m_viewImages[view.target.value] = m_scene.Record(f, view, [&](TextureId t) { return Use(f, t, Find(t)); });
+            m_viewImages[view.target.value] = m_scene.Record(f, view, [&](TextureId t) {
+                if (const auto it = m_viewImages.find(t.value); it != m_viewImages.end()) { return it->second; } // (an earlier view of this frame)
+                if (const auto k = m_keptTargets.find(t.value); k != m_keptTargets.end()) { return f.History("3D kept " + std::to_string(t.value), k->second); }
+                return Use(f, t, Find(t));
+            });
+            if (view.keepTarget) { // (kept: sampled by 3D materials in later frames)
+                const Image& img = m_viewImages[view.target.value];
+                m_keptTargets[view.target.value] = img.desc;
+                f.StoreHistory("3D kept " + std::to_string(view.target.value), img);
+            }
             if (view.depthTarget.IsValid()) { m_viewImages[view.depthTarget.value] = m_scene.Depth(); } // (stands in for the texture like the colour)
             if (!view.splats.empty()) { m_viewImages[view.target.value] = DrawSplats(f, view, m_viewImages[view.target.value]); }
         }
@@ -707,6 +716,7 @@ private:
     gfx3d::GfxScene3D m_scene;
     std::string m_tuned; ///< boot-time tuning results, for the log
     std::unordered_map<std::uint32_t, Image> m_viewImages; ///< this frame's 3D view images, by target texture
+    std::unordered_map<std::uint32_t, gfx::ImageDesc> m_keptTargets; ///< View3D::keepTarget images (histories), by target texture
     std::vector<std::pair<TextureId, NativeImageTarget>> m_exports; ///< ExportView requests for the next Execute
     std::map<std::uint32_t, MaterialEntry> m_materials;
     std::uint32_t m_next = 0;

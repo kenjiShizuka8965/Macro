@@ -51,6 +51,7 @@ public:
     void AddLight(const Light3D& light) override;
     void Draw(MeshId mesh, const Material3D& material, const Mat4& world, std::span<const Mat4> joints = {}) override;
     void SetLods(MeshId mesh, std::span<const MeshLod> lods) override;
+    void SetImpostor(MeshId mesh, const Material3D& material, const ImpostorSettings& settings = {}) override;
     SplatsId CreateSplats(const GaussianCloud& cloud) override;
     void DestroySplats(SplatsId splats) override;
     void DrawSplats(SplatsId splats, const Mat4& world, float opacity = 1.0f) override;
@@ -74,7 +75,24 @@ private:
         std::uint32_t triangles = 0;
         bool skinned = false;
         std::vector<MeshLod> lods;
+        int impostor = -1; ///< index into m_impostors
     };
+    struct Impostor {
+        MeshId mesh;
+        Material3D material;
+        ImpostorSettings settings;
+        std::vector<TextureId> views; ///< one per angle (render targets)
+        Aabb bounds;
+        bool baked = false;  ///< usable (its views have been rendered at least once)
+        int bakesLeft = 3;   ///< rendered again on this many frames (a target made this frame may not draw until the next)
+    };
+    bool m_bakedThisFrame = false; ///< (TakeViews = a frame boundary)
+    std::vector<Impostor> m_impostors;
+    MeshId m_impostorQuad{};
+    void BakeImpostors(); ///< pending bakes (BeginView runs them first)
+    void DrawInstancedNear(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds); ///< DrawInstanced without impostors
+    /// The impostor view (angle index) facing the camera for a copy at `world`, and the quad's world matrix; false: draw the mesh.
+    bool ImpostorFor(const Impostor& imp, const Mat4& world, int& view, Mat4& quad) const;
     IRenderDevice& m_device;
     std::unordered_map<std::uint32_t, MeshInfo> m_meshes;
     std::unordered_map<std::uint32_t, Vec2> m_targets; ///< view target sizes

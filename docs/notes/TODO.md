@@ -1182,3 +1182,8 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 ## Item 15 post effects (24 Dec)
 - [x] View3D::Lens (vignette, chromatic aberration, film grain, CAS-like sharpen) as one pass after AA; IRenderer3D::SetLens; TestLensEffects; lab3d F4 panel sliders.
 - [ ] Lens dirt + flare ghosts (from the bloom chain + a dirt texture), anamorphic streaks.
+
+## Item 14 impostors (24 Dec)
+- [x] IRenderer3D::SetImpostor (ImpostorSettings): a ring of baked views (render targets, View3D::keepTarget so 3D materials can sample them in later frames), far copies of Draw / DrawInstanced become camera-facing quads (one instanced draw per view). lab3d F4 "forest impostors": 1.0M -> 76k triangles, looks the same at distance (screenshot).
+- [ ] Octahedral (all-around, incl. from above) views + blending between neighbours; bake albedo + normals and relight; cross-fade at the switch distance; GL renderer check (render targets as 3D textures); shadows from impostors; a test.
+- gfx device: 3D views can now sample earlier views' targets in the same frame (and kept ones later).

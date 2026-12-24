@@ -47,6 +47,7 @@ void Renderer3D::BeginView(TextureId target, const Camera3D& camera, Color clear
 
 void Renderer3D::BeginView(TextureId target, const Mat4& view, const Mat4& projection, Color clear) {
     if (m_open) { EndView(); }
+    BakeImpostors();
     m_open = true;
     m_view = View3D{};
     m_view.simulationResets.swap(m_resets);
@@ -103,6 +104,92 @@ void Renderer3D::DrawSplats(SplatsId splats, const Mat4& world, float opacity) {
     ++m_stats.splatClouds, m_stats.splats += it->second.count;
 }
 
+void Renderer3D::SetImpostor(MeshId mesh, const Material3D& material, const ImpostorSettings& settings) {
+    const auto it = m_meshes.find(mesh.value);
+    if (it == m_meshes.end() || !m_device.Supports3D()) { return; }
+    Impostor imp;
+    imp.mesh = mesh, imp.material = material, imp.settings = settings, imp.bounds = it->second.bounds;
+    imp.settings.angles = std::clamp(settings.angles, 1, 64), imp.settings.size = std::clamp(settings.size, 16, 1024);
+    if (it->second.impostor >= 0) {
+        for (TextureId t : m_impostors[std::size_t(it->second.impostor)].views) { DestroyViewTarget(t); }
+        m_impostors[std::size_t(it->second.impostor)] = std::move(imp);
+    } else {
+        it->second.impostor = int(m_impostors.size());
+        m_impostors.push_back(std::move(imp));
+    }
+    if (!m_impostorQuad.IsValid()) { // a unit quad in the XY plane facing +Z, pivot at its bottom centre
+        MeshData q;
+        const Vec3 corner[4] = {{-0.5f, 0, 0}, {0.5f, 0, 0}, {0.5f, 1, 0}, {-0.5f, 1, 0}};
+        const Vec2 uv[4] = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+        for (int i = 0; i < 4; ++i) { Vertex3D v; v.position = corner[i], v.normal = {0, 0, 1}, v.uv = uv[i]; q.vertices.push_back(v); }
+        q.indices = {0, 1, 2, 0, 2, 3};
+        m_impostorQuad = CreateMesh(q);
+    }
+}
+
+void Renderer3D::BakeImpostors() {
+    if (m_bakedThisFrame) { return; }
+    for (Impostor& imp : m_impostors) {
+        if (imp.bakesLeft <= 0) { continue; }
+        m_bakedThisFrame = true;
+        --imp.bakesLeft;
+        imp.baked = imp.bakesLeft < 2; // (from the second bake on: the first may not have drawn)
+        const ImpostorSettings& s = imp.settings;
+        const Vec3 c = imp.bounds.Center(), e = imp.bounds.Extent();
+        const float half = std::max(std::sqrt(e.x * e.x + e.z * e.z), e.y) * 1.02f; // (a square that holds the mesh from every side)
+        for (int a = 0; a < s.angles; ++a) {
+            if (imp.views.size() <= std::size_t(a)) { imp.views.push_back(CreateViewTarget(s.size, s.size)); }
+            const TextureId target = imp.views[std::size_t(a)];
+            const float yaw = 2.0f * 3.14159265f * float(a) / float(s.angles); // view a: the camera at this yaw around the mesh (local space)
+            const Vec3 eye = c + Vec3{std::sin(yaw), 0, std::cos(yaw)} * (half * 4.0f);
+            const Mat4 view = Mat4::LookAt(eye, c, {0, 1, 0});
+            const Mat4 proj = Mat4::Orthographic(-half, half, -half, half, half, half * 8.0f); // (square, centred on the bounds)
+            m_open = true; // (a view of our own, not through BeginView: no recursion into the bakes)
+            m_view = View3D{};
+            m_candidates.clear(), m_splatCandidates.clear();
+            m_view.target = target, m_view.width = s.size, m_view.height = s.size, m_view.keepTarget = true;
+            m_view.clear[0] = m_view.clear[1] = m_view.clear[2] = 0.0f, m_view.clear[3] = 0.0f; // transparent around the mesh
+            m_view.view = view, m_view.projection = proj, m_view.cameraPosition = eye;
+            m_view.antiAlias = View3D::AntiAlias::None; // (FXAA keeps luma in alpha: the cut-out needs the coverage)
+            m_view.ambientSky = s.ambientSky, m_view.ambientGround = s.ambientGround;
+            m_frustum = Frustum::FromMatrix(proj * view);
+            AddLight(Light3D::Sun(s.sunDirection, s.sun, s.sunIntensity, false));
+            Material3D m = imp.material;
+            if (m.alpha == Material3D::Alpha::Blend) { m.alpha = Material3D::Alpha::Mask; }
+            Candidate cand;
+            cand.draw.mesh = imp.mesh, cand.draw.material = m, cand.draw.world = Mat4::Identity();
+            cand.bounds = imp.bounds, cand.visible = true, cand.depth = half * 4.0f;
+            m_candidates.push_back(std::move(cand));
+            EndView();
+        }
+    }
+}
+
+bool Renderer3D::ImpostorFor(const Impostor& imp, const Mat4& world, int& view, Mat4& quad) const {
+    if (!imp.baked || imp.views.empty()) { return false; }
+    const Vec3 centre = world.TransformPoint(imp.bounds.Center());
+    Vec3 toCamera = m_view.cameraPosition - centre;
+    if (toCamera.Length() < imp.settings.distance) { return false; }
+    // the copy's own yaw (its local +Z in the world) and the camera's direction around it
+    const Vec3 forward = world.TransformDirection({0, 0, 1});
+    const Vec3 right = world.TransformDirection({1, 0, 0});
+    const float sx = right.Length(), sy = world.TransformDirection({0, 1, 0}).Length();
+    const float meshYaw = std::atan2(forward.x, forward.z);
+    toCamera.y = 0;
+    const float camYaw = std::atan2(toCamera.x, toCamera.z);
+    float rel = camYaw - meshYaw;
+    const float step = 2.0f * 3.14159265f / float(imp.views.size());
+    rel = std::fmod(rel + 64.0f * 3.14159265f, 2.0f * 3.14159265f);
+    view = int(std::lround(rel / step)) % int(imp.views.size());
+    // the quad: as big as the baked square, standing on the bounds' centre height minus half, facing the camera
+    const Vec3 e = imp.bounds.Extent();
+    const float half = std::max(std::sqrt(e.x * e.x + e.z * e.z), e.y) * 1.02f;
+    const float side = 2.0f * half;
+    const Vec3 base = centre - Vec3{0, half * sy, 0};
+    quad = Mat4::Translation(base) * Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, camYaw)) * Mat4::Scale({side * sx, side * sy, 1.0f});
+    return true;
+}
+
 void Renderer3D::SetLods(MeshId mesh, std::span<const MeshLod> lods) {
     if (auto it = m_meshes.find(mesh.value); it != m_meshes.end()) { it->second.lods.assign(lods.begin(), lods.end()); }
 }
@@ -132,6 +219,23 @@ void Renderer3D::Draw(MeshId mesh, const Material3D& material, const Mat4& world
             if (auto lodInfo = m_meshes.find(chosen.value); lodInfo != m_meshes.end()) { info = lodInfo, mesh = chosen, ++m_stats.lodDraws; }
         }
     }
+    if (info->second.impostor >= 0 && joints.empty()) { // far away: the impostor quad
+        const Impostor& imp = m_impostors[std::size_t(info->second.impostor)];
+        int v = 0;
+        Mat4 quad;
+        if (ImpostorFor(imp, world, v, quad)) {
+            Candidate q;
+            q.draw.mesh = m_impostorQuad, q.draw.world = quad;
+            q.draw.material.baseColorTexture = imp.views[std::size_t(v)], q.draw.material.unlit = true, q.draw.material.alpha = Material3D::Alpha::Mask;
+            q.draw.material.alphaCutoff = 0.5f, q.draw.material.doubleSided = true, q.draw.material.castsShadows = false;
+            q.bounds = imp.bounds.Transformed(world);
+            q.visible = m_frustum.Intersects(q.bounds);
+            q.depth = -m_view.view.TransformPoint(q.bounds.Center()).z;
+            if (q.visible) { m_stats.triangles += 2, ++m_stats.lodDraws; } else { ++m_stats.culled; }
+            m_candidates.push_back(std::move(q));
+            return;
+        }
+    }
     Candidate c;
     c.draw.mesh = mesh, c.draw.material = material, c.draw.world = world;
     c.skinned = info->second.skinned && !joints.empty();
@@ -156,6 +260,37 @@ void Renderer3D::Draw(MeshId mesh, const Material3D& material, const Mat4& world
 // rest's matrices go to View3D::instances. (Devices without instancing get Draw3D::instanceCount and loop.)
 void Renderer3D::DrawInstanced(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) {
     if (!m_open || worlds.empty()) { return; }
+    const auto info = m_meshes.find(mesh.value);
+    if (info == m_meshes.end()) { return; }
+    if (info->second.impostor >= 0 && m_impostors[std::size_t(info->second.impostor)].baked) {
+        // far copies: impostor quads, one instanced draw per view (each view is its own texture); near ones: the mesh
+        const Impostor& imp = m_impostors[std::size_t(info->second.impostor)];
+        thread_local std::vector<Mat4> nearCopies;
+        thread_local std::vector<std::vector<Mat4>> farCopies;
+        nearCopies.clear(), farCopies.resize(imp.views.size());
+        for (auto& f : farCopies) { f.clear(); }
+        for (const Mat4& w : worlds) {
+            int v = 0;
+            Mat4 quad;
+            if (ImpostorFor(imp, w, v, quad)) { farCopies[std::size_t(v)].push_back(quad); } else { nearCopies.push_back(w); }
+        }
+        if (nearCopies.size() != worlds.size()) {
+            Material3D q;
+            q.unlit = true, q.alpha = Material3D::Alpha::Mask, q.alphaCutoff = 0.5f, q.doubleSided = true, q.castsShadows = false;
+            for (std::size_t v = 0; v < farCopies.size(); ++v) {
+                if (farCopies[v].empty()) { continue; }
+                q.baseColorTexture = imp.views[v];
+                DrawInstancedNear(m_impostorQuad, q, farCopies[v]); // (the quad has no impostor of its own)
+                m_stats.lodDraws += std::uint32_t(farCopies[v].size());
+            }
+            if (!nearCopies.empty()) { DrawInstancedNear(mesh, material, nearCopies); }
+            return;
+        }
+    }
+    DrawInstancedNear(mesh, material, worlds);
+}
+
+void Renderer3D::DrawInstancedNear(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) {
     const auto info = m_meshes.find(mesh.value);
     if (info == m_meshes.end()) { return; }
     m_stats.submitted += std::uint32_t(worlds.size());
@@ -332,6 +467,7 @@ void Renderer3D::EndView() {
 
 void Renderer3D::TakeViews(std::vector<View3D>& out) {
     if (m_open) { EndView(); }
+    m_bakedThisFrame = false;
     out.clear();
     out.swap(m_views);
     m_lastStats = m_stats;

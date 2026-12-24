@@ -70,3 +70,9 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
 ### M11. Lens effects (lab3d F4 -> Camera -> "lens effects")
 - Tick it and move the sliders (vignette, chromatic px, grain, sharpen), with TAA on (1 cycles AA) and off.
 - Report: grain that looks like digital noise rather than film, sharpen halos, chromatic fringes too strong at the defaults.
+
+### M12. Forest impostors (lab3d F4 -> Ray tracing -> "forest impostors (35 m+)")
+- Toggle it while looking at the forest, walk towards / away from the trees past ~35 m (WASD + Shift).
+- Expect: the far forest looks the same; trees pop between quad and mesh at the switch distance (no cross-fade yet).
+- Report: how visible the switch is, any trees missing / black / floating, frame time with and without on the 7900 XTX
+  (triangles in the HUD drop from ~1M to ~76k). Also try `--renderer gl` (not checked here).

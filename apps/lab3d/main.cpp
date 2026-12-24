@@ -412,6 +412,7 @@ private:
                 m_ui.Tooltip("0: every pixel; above 0 a blue-noise subset weighted 1/p (needs TAA)");
                 m_ui.SliderFloat("fovea", &m_rt.fovea, 0.0f, 1.0f);
                 m_ui.Checkbox("path trace (reference)", &m_rt.pathTrace);
+                m_ui.Checkbox("forest impostors (35 m+)", &m_impostors);
                 m_ui.Tooltip("the whole view path traced and accumulated while nothing moves (slow)");
                 m_ui.SliderInt("bounces", &m_rt.pathBounces, 1, 6);
             }
@@ -621,8 +622,30 @@ private:
                 m_crowdTimes.push_back(r2());
             }
         }
-        m_r3->DrawInstanced(m_box, Mat(0x6B4A2BFF), m_forest);
-        m_r3->DrawInstanced(m_sphere, Mat(0x2F6B2FFF, 0.0f, 0.8f), m_crowns);
+        if (m_impostors) { // one tree mesh (trunk + crown, vertex colours) so far trees become one impostor quad each
+            if (!m_tree.IsValid()) {
+                MeshData tree = MakeBox({0.3f, 3.0f, 0.3f});
+                for (Vertex3D& v : tree.vertices) { v.position.y += 1.5f, v.color = 0xFF2B4A6Bu; } // (ABGR: 0x6B4A2B)
+                MeshData crown = MakeSphere(0.5f, 16, 8);
+                const std::uint32_t base = std::uint32_t(tree.vertices.size());
+                for (Vertex3D v : crown.vertices) { v.position = Vec3{v.position.x * 2.0f, v.position.y * 2.2f + 3.5f, v.position.z * 2.0f}, v.color = 0xFF2F6B2Fu; tree.vertices.push_back(v); }
+                for (std::uint32_t i : crown.indices) { tree.indices.push_back(base + i); }
+                tree.bounds = {};
+                m_tree = m_r3->CreateMesh(tree);
+                ImpostorSettings imp;
+                imp.distance = 35.0f;
+                m_r3->SetImpostor(m_tree, Mat(0xFFFFFFFF, 0.0f, 0.8f), imp);
+                for (std::size_t i = 0; i < m_forest.size(); ++i) { // feet + scale from the trunk matrices
+                    const Vec3 t = m_forest[i].Translation();
+                    const float sc = m_forest[i].TransformDirection({0, 1, 0}).Length() / 3.0f;
+                    m_trees.push_back(Mat4::Trs({t.x, 0, t.z}, Quat::AxisAngle({0, 1, 0}, float(i) * 2.4f), {sc, sc, sc}));
+                }
+            }
+            m_r3->DrawInstanced(m_tree, Mat(0xFFFFFFFF, 0.0f, 0.8f), m_trees);
+        } else {
+            m_r3->DrawInstanced(m_box, Mat(0x6B4A2BFF), m_forest);
+            m_r3->DrawInstanced(m_sphere, Mat(0x2F6B2FFF, 0.0f, 0.8f), m_crowns);
+        }
         std::vector<float> times(m_crowdTimes);
         for (float& t : times) { t += m_time; }
         if (!g_parity) { // (gfx-only features: the OpenGL renderer has no VAT crowds or GPU particles)
@@ -744,7 +767,9 @@ private:
     TextureId m_decalTexture{};
     std::vector<VatPart> m_vat;
     std::vector<MeshId> m_vatMeshes;
-    std::vector<Mat4> m_forest, m_crowns, m_crowd;
+    std::vector<Mat4> m_forest, m_crowns, m_crowd, m_trees;
+    MeshId m_tree{};          ///< the forest as one mesh with an impostor (F4 panel)
+    bool m_impostors = false;
     std::vector<float> m_crowdTimes;
     Model3DHandle m_model{};
     SpringBones m_springs;
