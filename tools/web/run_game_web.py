@@ -20,7 +20,11 @@ def find_chrome():
 
 def profile_dir():
     """A fresh browser profile under the home folder: Snap's Chromium cannot read /tmp."""
-    base = os.path.join(os.path.expanduser("~"), ".cache", "macro-browser-profiles")
+    # Snap's Chromium can't use /tmp or hidden folders in the home folder (~/.cache: SingletonLock "Permission
+    # denied"); its own ~/snap/chromium/common is always writable for it.
+    snap = os.path.join(os.path.expanduser("~"), "snap", "chromium")
+    base = os.path.join(snap, "common", "macro-browser-profiles") if os.path.isdir(snap) else \
+        os.path.join(os.path.expanduser("~"), ".cache", "macro-browser-profiles")
     os.makedirs(base, exist_ok=True)
     return tempfile.mkdtemp(dir=base)
 

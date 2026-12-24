@@ -1069,7 +1069,7 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
       chain (heap copy-out/in per material group); depthFull can stay RGBA16F-sized.
 - [ ] F4 raster chain lives in one native image until present / readback; driver copies for pure buffer copies.
 - [x] F5 (light form) KernelGraph::flatFrom: the lit pass's material varyings (6..13) are flat on SPIR-V / MSL / WGSL - no interpolation; reading the record in the fragment stage instead would also cut the attribute traffic (later, if CI shows the lit pass varying-bound).
-- [x] F6 subgroup ops: Op::SubgroupAdd (SPIR-V / MSL / Slang), op_bench shared.reduce.sg A/B — read CI numbers; subgroup scan in lib::PrefixScan still to do if the A/B wins.
+- [x] F6 subgroup ops: Op::SubgroupAdd (SPIR-V / MSL / Slang), op_bench shared.reduce.sg A/B — read CI numbers; xtx A/B: 667 vs 576 GB/s (+16%); lib::PrefixScan group scans now use subgroups (one barrier instead of six).
 - note: F7 / F8 low value (RADV already merges scalar loads).
 - [ ] F7 uniforms as one uvec4 load; checked vec4 stores via a uvec4 sink; extend range analysis to drop checks.
 - [ ] F8 float4 Instance / Attribute loads (LoadWord4 where Aligned4) in vertex programs (forest, VAT, skinning).
@@ -1119,3 +1119,8 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
   on (MACRO_... NOOCC-style switch off -> fine; far = 1000 -> fine). Vulkan (llvmpipe) needs the push (>= 1e-5).
   Suspects: software raster depth near / past the far plane (no far clip? clamp?) vs the pushed pre-pass; m_depth /
   hiz rows at the horizon. When fixed: turn the 512-instance auto pre-pass on (occlusion + shared depth).
+
+## CI issues seen 24 Dec (plan item 11)
+- [ ] xtx p2p relay-only: 74-100% loss through the server (all three peers) - check the relay host.
+- [~] xtx web job: Snap Chromium "SingletonLock: Permission denied" under ~/.cache - profiles now under ~/snap/chromium/common when Snap Chromium is installed; confirm on the next run.
+- note: m5-air run of 2b7f1e0 was ~50% slower on every GPU op (throttled?); fp16 tensor path still 4178 GFLOPS there.

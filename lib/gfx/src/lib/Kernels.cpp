@@ -27,8 +27,22 @@ constexpr std::uint32_t kOob = 0xFFFFFFF0u; // an index past every buffer: loads
 
 /// Inclusive scan of one value per thread across the 64 threads of a group (Hillis-Steele in workgroup memory,
 /// two banks at word offset `at` (128 words), swapped per step so no thread reads a word written in the same step).
-Expr GroupScan64(KernelContext& k, Expr lane, Expr value, std::uint32_t at) {
+/// With subgroup arithmetic (`sg` lanes, 8..64): each subgroup scans itself, its last lane leaves the subgroup's
+/// total in workgroup memory, and every lane adds the totals of the subgroups before it (one barrier, not six).
+Expr GroupScan64(KernelContext& k, Expr lane, Expr value, std::uint32_t at, std::uint32_t sg = 0) {
     const int sh = KernelContext::kShared;
+    if (sg >= 8 && sg <= 64 && (sg & (sg - 1)) == 0) {
+        const Expr inclusive = k.SubgroupAdd(Combine(value, value, value, value), false, true).x();
+        std::uint32_t shift = 0;
+        while ((1u << shift) < sg) { ++shift; }
+        const Expr sub = IShr(lane, Bits(shift)), last = Less(Expr(float(sg) - 1.5f), ToFloat(IAnd(lane, Bits(sg - 1))));
+        k.StoreWord(sh, Select(last, IAdd(Bits(at), sub), Bits(kOob)), inclusive);
+        Expr before = Expr(0.0f);
+        for (std::uint32_t g = 0; g + 1 < 64 / sg; ++g) { // (the last subgroup's total is never needed)
+            before = before + Select(Less(Expr(float(g) + 0.5f), ToFloat(sub)), k.LoadWord(sh, Bits(at + g)), Expr(0.0f));
+        }
+        return inclusive + before;
+    }
     k.StoreWord(sh, IAdd(Bits(at), lane), value);
     k.Loop(6, Expr(0.0f), [&](Expr i, Expr acc) {
         const Expr odd = IAnd(ToInt(i), Bits(1u));
@@ -310,9 +324,9 @@ const KernelSelection& SelectKernels(Renderer& r) {
     }
     s.tensorOps = caps.tensorOps;
     g_selection = s;
-    LogPrintf(LogLevel::Info, "[gfx.lib] device %s: matmul %s%s%s, prefix-scan portable, subgroup size %u",
+    LogPrintf(LogLevel::Info, "[gfx.lib] device %s: matmul %s%s%s, prefix-scan %s, subgroup size %u",
               key.c_str(), s.matMul == KernelSelection::MatMulKind::MatrixUnits ? "matrix-units" : "portable",
-              s.matMulHalf ? "+f16" : "", s.tensorOps ? " (fp16 on tensor ops)" : "", s.subgroupSize);
+              s.matMulHalf ? "+f16" : "", s.tensorOps ? " (fp16 on tensor ops)" : "", s.subgroupSize >= 8 ? "subgroup" : "portable", s.subgroupSize);
     return cache.emplace(key, s).first->second;
 }
 
@@ -489,7 +503,7 @@ void PrefixScan(FrameBuilder& f, const std::string& name, std::uint32_t words,
             Expr v[4];
             threadWords(k, IMul(t, Bits(kScanPerThread)), v);
             const Expr total = sum4(v[0]) + sum4(v[1]) + sum4(v[2]) + sum4(v[3]);
-            const Expr scanned = GroupScan64(k, lane, total, 0);
+            const Expr scanned = GroupScan64(k, lane, total, 0, g_selection.subgroupSize);
             return k.StoreWord(2, Select(Less(Expr(62.5f), ToFloat(lane)), g, Bits(kOob)), scanned); // lane 63: the group total
         });
         // 2. carries: one group scans the totals in place (inclusive); each thread walks `chunk` of them
@@ -498,7 +512,7 @@ void PrefixScan(FrameBuilder& f, const std::string& name, std::uint32_t words,
             const Expr lane = IAnd(k.ThreadIndex(), Bits(63u));
             const Expr first = IMul(lane, Bits(chunk));
             const Expr mine = k.Loop(int(chunk), Expr(0.0f), [&](Expr i, Expr acc) { return acc + k.LoadWord(2, IAdd(first, ToInt(i))); });
-            const Expr before = GroupScan64(k, lane, mine, 0) - mine; // exclusive: the totals of the lanes to the left
+            const Expr before = GroupScan64(k, lane, mine, 0, g_selection.subgroupSize) - mine; // exclusive: the totals of the lanes to the left
             Expr last = k.Loop(int(chunk), before, [&](Expr i, Expr acc) {
                 const Expr at = IAdd(first, ToInt(i));
                 const Expr run = acc + k.LoadWord(2, at);
@@ -516,7 +530,7 @@ void PrefixScan(FrameBuilder& f, const std::string& name, std::uint32_t words,
         Expr v[4];
         threadWords(k, base, v);
         const Expr total = sum4(v[0]) + sum4(v[1]) + sum4(v[2]) + sum4(v[3]);
-        Expr run = GroupScan64(k, lane, total, 0) - total;
+        Expr run = GroupScan64(k, lane, total, 0, g_selection.subgroupSize) - total;
         if (groups > 1) { run = run + Select(Less(Expr(0.5f), ToFloat(g)), k.LoadWord(2, ISub(g, Bits(1u))), Expr(0.0f)); }
         Expr last;
         for (std::uint32_t q = 0; q < 4; ++q) {
