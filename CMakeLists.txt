@@ -329,6 +329,7 @@ add_library(macro_media STATIC
     modules/media/src/PlatformCodecs.cpp
     modules/media/src/VideoEmbed.cpp
     modules/media/src/Animation.cpp
+    modules/media/src/OggOpus.cpp
     modules/media/src/Ktx2.cpp
     modules/media/src/Tiff.cpp
     modules/media/src/Mp4Demux.cpp

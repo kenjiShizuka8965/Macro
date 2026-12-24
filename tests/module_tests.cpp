@@ -5811,6 +5811,18 @@ void TestAcousticModemOverVoice() {
         note += (note.empty() ? "" : ", ") + std::to_string(bitrate / 1000) + " kbit/s " + (ok ? "ok" : "FAILED");
     }
     std::printf("acoustic modem through Opus narrowband: %s\n", note.c_str());
+    // Ogg Opus files through the vendored decoder (every platform): a 1.5 s 440 Hz stereo sine made by ffmpeg
+    std::ifstream f("tests/data/sine440.opus", std::ios::binary);
+    const std::string file((std::istreambuf_iterator<char>(f)), {});
+    std::string err;
+    const auto pcm = codecs->DecodeAudio(std::span(reinterpret_cast<const std::byte*>(file.data()), file.size()), &err);
+    CHECK(pcm && pcm->sampleRate == 48000 && pcm->channels == 2 && std::abs(double(pcm->Frames()) - 72000.0) < 2);
+    int crossings = 0;
+    if (pcm) { for (std::size_t i = 2 * 4800; i + 2 < pcm->samples.size() - 2 * 4800; i += 2) { crossings += (pcm->samples[i] < 0) != (pcm->samples[i + 2] < 0); } }
+    CHECK(std::abs(crossings - 2 * 440 * 13 / 10) < 20); // (440 Hz: two sign changes a cycle over the middle 1.3 s)
+    auto stream = codecs->OpenAudio(std::make_shared<const ByteBuffer>(reinterpret_cast<const std::byte*>(file.data()), reinterpret_cast<const std::byte*>(file.data()) + file.size()), &err);
+    CHECK(stream && stream->Frames() == (pcm ? pcm->Frames() : 0));
+    std::printf("ogg opus: %s (%zu frames, %d crossings)\n", pcm ? "decoded" : err.c_str(), pcm ? pcm->Frames() : 0, crossings);
 }
 
 /// Animated images through the codecs (DecodeAnimation): APNG composited by the spec's rules (a hand-made file:

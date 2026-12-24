@@ -14,6 +14,8 @@ std::unique_ptr<IMediaCodecs> CreatePlatformCodecs();
 std::unique_ptr<IMediaCodecs> CreateLibraryCodecs();
 /// Opus voice codec (vendor/opus; build option -Dopus): IMediaCodecs voice encoders / decoders only. (OpusCodec.cpp)
 std::unique_ptr<IMediaCodecs> CreateOpusCodecs();
+/// Music from a fully decoded file (decoders without a streaming path).
+std::unique_ptr<IAudioStream> MakePcmStream(AudioPcm pcm);
 
 /// The image format from the file's first bytes: "png", "jpg", "webp", "avif", "heic", "jxl", "tiff", ... or "" when
 /// unknown (TGA has no signature).

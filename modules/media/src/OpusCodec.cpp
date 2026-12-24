@@ -3,6 +3,7 @@
 // build option -Dopus is on (default). Each encoder / decoder is one Opus state (~20-30 KB): one per stream.
 #include <cstring>
 #include <memory>
+#include "OggOpus.hpp"
 #include "PlatformCodecs.hpp"
 #include "macro/core/media/IMediaCodecs.hpp"
 #include "opus.h"
@@ -57,6 +58,22 @@ public:
         return std::nullopt;
     }
     ByteBuffer EncodeImage(const ImageRgba8&, std::string_view) const override { return {}; }
+    /// Ogg Opus files (music, voice lines) with the vendored decoder: every platform, the web included.
+    std::vector<std::string> AudioFormats() const override { return {"ogg", "opus"}; }
+    std::optional<AudioPcm> DecodeAudio(std::span<const std::byte> file, std::string* error, double maxSeconds) const override {
+        OpusFunctions f;
+        f.create = [](std::int32_t rate, int channels, int* err) -> void* { return opus_decoder_create(rate, channels, err); };
+        f.destroy = [](void* d) { opus_decoder_destroy(static_cast<OpusDecoder*>(d)); };
+        f.decode = [](void* d, const std::uint8_t* data, std::int32_t size, float* pcm, int frames, int fec) {
+            return opus_decode_float(static_cast<OpusDecoder*>(d), data, size, pcm, frames, fec);
+        };
+        return DecodeOggOpus(file, error, maxSeconds, f);
+    }
+    std::unique_ptr<IAudioStream> OpenAudio(std::shared_ptr<const ByteBuffer> file, std::string* error) const override {
+        if (!file) { return nullptr; }
+        auto pcm = DecodeAudio(*file, error, 1800.0); // (decoded whole: Opus music is small next to its PCM)
+        return pcm ? MakePcmStream(std::move(*pcm)) : nullptr;
+    }
     std::vector<std::string> VoiceCodecs() const override { return {"opus"}; }
     std::unique_ptr<IVoiceEncoder> CreateVoiceEncoder(std::string_view codec, const VoiceCodecDesc& d) const override {
         if (codec != "opus" || !ValidRate(d.sampleRate) || d.channels < 1 || d.channels > 2) { return nullptr; }

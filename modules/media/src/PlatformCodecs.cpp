@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "Mp4Demux.hpp"
+#include "OggOpus.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -444,6 +445,8 @@ std::unique_ptr<IMediaCodecs> CreatePlatformCodecs() {
     return nullptr;
 #endif
 }
+
+std::unique_ptr<IAudioStream> MakePcmStream(AudioPcm pcm) { return std::make_unique<PcmStream>(std::move(pcm)); }
 
 std::unique_ptr<IMediaCodecs> CreateLibraryCodecs() {
 #if defined(MACRO_DLOPEN_CODECS)
