@@ -1,5 +1,6 @@
 #include "macro/ui/UiModule.hpp"
 #include "macro/core/QrCode.hpp"
+#include "macro/core/Strings.hpp"
 #include <cstdlib>
 
 #include <algorithm>
@@ -150,6 +151,7 @@ bool UiModule::Initialize(EngineContext& ctx) {
                         }
                         if (it->second.id.IsValid()) { n.image = it->second.id, n.imageSize = {float(it->second.size), float(it->second.size)}; }
                     }
+                    if (!n.src.empty() && !n.media && n.src.rfind("qr:", 0) != 0 && PlayAnimated(n, moduleCtx, r)) { continue; } // GIF / APNG / WebP that move
                     if (!n.src.empty() && !n.image.IsValid() && !n.media && n.src.rfind("qr:", 0) != 0) { // (media elements: their player gives the texture)
                         if (const Texture* t = texture(n.src)) { n.image = t->id, n.imageSize = {float(t->width), float(t->height)}; }
                     }
@@ -204,6 +206,45 @@ void UiModule::Shutdown(EngineContext& ctx) {
     m_screens.m_screens.clear();
     if (m_qrRenderer && ctx.services->Get<IRenderer2D>() == m_qrRenderer) { for (auto& [src, q] : m_qr) { if (q.id.IsValid()) { m_qrRenderer->DestroyTexture(q.id); } } }
     m_qr.clear(), m_qrRenderer = nullptr;
+    if (m_animRenderer && ctx.services->Get<IRenderer2D>() == m_animRenderer) { for (auto& [src, a] : m_animated) { if (a.id.IsValid()) { m_animRenderer->DestroyTexture(a.id); } } }
+    m_animated.clear(), m_animRenderer = nullptr;
+}
+
+/// An <img> whose file has more than one frame: decoded once (all frames composited), then the frame for the time
+/// since it first showed goes into its texture. False for everything else (the asset loader's still texture then).
+bool UiModule::PlayAnimated(ui::Node& n, EngineContext& ctx, IRenderer2D* r) {
+    const std::string_view src = n.src;
+    const std::size_t dot = src.rfind('.');
+    const std::string ext = dot == std::string_view::npos ? std::string() : AsciiLower(src.substr(dot + 1));
+    if (ext != "gif" && ext != "png" && ext != "apng" && ext != "webp") { return false; }
+    auto [it, added] = m_animated.try_emplace(n.src);
+    AnimatedImage& a = it->second;
+    if (added) {
+        IMediaCodecs* codecs = ctx.services->Get<IMediaCodecs>();
+        const auto bytes = codecs && ctx.files ? ctx.files->ReadBytes(Uri{src}) : std::nullopt;
+        if (bytes) {
+            std::string error;
+            if (auto anim = codecs->DecodeAnimation(*bytes, &error, 64u << 20); anim && anim->frames.size() > 1) {
+                a.anim = std::move(*anim), a.animated = true;
+                TextureDesc desc;
+                desc.width = a.anim.width, desc.height = a.anim.height, desc.filter = TextureFilter::Linear;
+                a.id = r->CreateTexture(desc, a.anim.frames[0].rgba.data()), a.shown = 0;
+                m_animRenderer = r;
+            }
+        }
+    }
+    if (!a.animated || !a.id.IsValid()) { return false; }
+    const double now = ctx.time ? ctx.time->elapsed : 0.0; // (scaled: a paused game holds its animations)
+    if (a.start < 0) { a.start = now; }
+    const std::size_t frame = a.anim.FrameAt((now - a.start) * 1000.0);
+    if (frame != a.shown) {
+        TextureDesc desc;
+        desc.width = a.anim.width, desc.height = a.anim.height, desc.filter = TextureFilter::Linear;
+        r->UpdateTexture(a.id, desc, a.anim.frames[frame].rgba.data());
+        a.shown = frame;
+    }
+    n.image = a.id, n.imageSize = {float(a.anim.width), float(a.anim.height)};
+    return true;
 }
 
 void UiModule::HandleInput(EngineContext& ctx) {

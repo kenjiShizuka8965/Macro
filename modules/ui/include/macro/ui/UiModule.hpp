@@ -1,4 +1,5 @@
 #pragma once
+#include "macro/core/media/IMediaCodecs.hpp"
 // UiModule: screens (ui::Document) on top of the game, laid out and drawn every frame, driven by mouse, keyboard
 // and gamepad. Activating a focusable node publishes UiActionEvent; the game decides what "start" means.
 //
@@ -97,9 +98,13 @@ private:
     bool m_waitRelease = false;    ///< after a capture: ignore UI input until the keys / buttons are released
     std::unordered_map<std::string, AssetHandle<Texture>> m_images; ///< <img src> URIs loaded so far
     std::unordered_map<std::string, AssetHandle<Font>> m_fonts;     ///< @font-face src URIs loaded so far
+    struct AnimatedImage { ImageAnimation anim; TextureId id{}; std::size_t shown = SIZE_MAX; double start = -1; bool animated = false; };
+    std::unordered_map<std::string, AnimatedImage> m_animated; ///< <img src> GIF / APNG / WebP: decoded frames, played into a texture
     struct QrImage { TextureId id{}; int size = 0; };
     std::unordered_map<std::string, QrImage> m_qr; ///< <img src="qr:TEXT">: QR codes drawn into textures
     IRenderer2D* m_qrRenderer = nullptr;           ///< (that made m_qr's textures)
+    IRenderer2D* m_animRenderer = nullptr;         ///< (that made m_animated's textures)
+    bool PlayAnimated(ui::Node& n, EngineContext& ctx, IRenderer2D* r);
     AssetHandle<Font> m_defaultFont; ///< engine://fonts/NotoSans-Regular.ttf when present
     AssetManager* m_assets = nullptr;
     const Font* ScreenFont() const {
