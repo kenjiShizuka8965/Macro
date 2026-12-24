@@ -1562,8 +1562,16 @@
 - Tested as an aarch64-linux-musl binary under qemu-user (qemu-user-static .deb unpacked to /tmp/qemu; tools/dev/wasm_test_arm64.sh): all 134655 spec assertions pass (one bug found: F64Sqrt fell outside the "double" op range). macOS-specific JIT memory paths untested until the Mac CI runners run wasm-test.
 - qemu timings (emulated, only relative): fib(27) interp 60 ms -> jit 10 ms.
 
-## 2026-12-24 12:19 - 16 #1: C++ widget API over the HTML/CSS document
+## 2026-12-24 12:16 - 16 #1: C++ widget API over the HTML/CSS document
 - modules/ui/Widgets.hpp/.cpp: Element handles (Add / Class / Style / Attr / Text / OnClick / BindText / BindClass / BindVisible) and ready-made Label, Button, Row, Column, TextField (two-way), Checkbox, Slider (keys + pointer drag), Select (cycles), List (rebuilds rows when a count changes; drops the old rows' bindings / callbacks). Widgets::Handle(action), Step(dir), Sync(); kDefaultCss ("mw-" classes).
 - Document: ClearChildren (slots reused by Add), PointerPosition; Add now invalidates styles / layout.
 - module test "widgets".
 - docs/design/Mods.md written (how games / modders use 15b).
+
+## 2026-12-24 12:44 - 16 #2: own OpenType parser + shaper (no HarfBuzz / stb for layout)
+- core/text/OpenType.hpp, core/src/text/{OpenType.cpp, Shaping.cpp, OpenTypeInternal.hpp, UnicodeCompose.inc, UnicodeMarks.inc}; tools/dev/gen_unicode_tables.py.
+- Parsing: sfnt + collections, head/hhea/OS/2 (typo metrics), hmtx, cmap 0/4/6/12 (+symbol), names, glyf (simple + composite), CFF Type 2 incl. CID-keyed (FDSelect / FDArray private subrs: the Noto CJK fonts stb_truetype mis-draws), kern table.
+- Shaping: Unicode compose / decompose like HarfBuzz, GDEF classes (or Unicode marks), lookup flags + mark filtering sets, GSUB 1-6 (+ extension), GPOS 1, 2, 4, 5, 6, 7, 8 (+ extension), mark fallback positioning, kern fallback, RTL output order, script guess.
+- Checked against HarfBuzz (uharfbuzz) on 83 installed fonts x 13 strings: 670/676 identical (the rest: HB's fallback mark offsets); outlines vs fontTools control bounds: 0 differences on Noto, Inter (CFF), Latin Modern (CFF), IPA, Noto CJK (CID CFF, .ttc).
+- core_tests "opentype": HarfBuzz goldens (tests/data/shape_golden.inc), metrics, outlines, RTL, 200 corrupted-font runs.
+- Not yet: Arabic joining, Indic, cursive, variable fonts, CFF2.

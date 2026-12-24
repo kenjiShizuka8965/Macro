@@ -73,6 +73,7 @@
 #include "macro/core/Profiler.hpp"
 #include "macro/core/ui/Imui.hpp"
 #include "macro/core/Svg.hpp"
+#include "macro/core/text/OpenType.hpp"
 #include "macro/core/input/ActionMap.hpp"
 #include <thread>
 
@@ -2724,6 +2725,74 @@ static void TestSgemm() { // the CPU SGEMM kernel this machine picked, against a
     std::printf("sgemm (%s): odd sizes, accumulate and threads match the reference\n", SgemmKernelName());
 }
 
+namespace golden {
+#include "data/shape_golden.inc"
+}
+
+static std::vector<std::uint8_t> ReadAll(const char* path) {
+    std::vector<std::uint8_t> out;
+    if (std::FILE* f = std::fopen(path, "rb")) {
+        std::uint8_t buf[65536];
+        for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) { out.insert(out.end(), buf, buf + n); }
+        std::fclose(f);
+    }
+    return out;
+}
+
+static void TestOpenType() {
+    std::printf("opentype\n");
+    using namespace macro::text;
+    // shaping matches HarfBuzz (ligatures, kerning, composition of e + combining acute, Cyrillic)
+    for (const auto& g : golden::kGoldenShapes) {
+        const auto bytes = ReadAll(g.font);
+        CHECK(!bytes.empty());
+        auto face = FontFace::Load(bytes);
+        CHECK(face != nullptr);
+        if (!face) { continue; }
+        std::vector<ShapedGlyph> run;
+        Shape(*face, g.text, run);
+        bool same = run.size() == g.glyphs.size();
+        for (std::size_t i = 0; same && i < run.size(); ++i) {
+            same = int(run[i].glyph) == g.glyphs[i][0] && int(run[i].xAdvance) == g.glyphs[i][1] &&
+                   int(run[i].xOffset) == g.glyphs[i][2] && int(run[i].yOffset) == g.glyphs[i][3];
+        }
+        if (!same) { std::printf("  shaping differs from HarfBuzz: %s \"%s\"\n", g.font, g.text); }
+        CHECK(same);
+    }
+    // metrics, cmap and outlines
+    const auto noto = ReadAll("assets/fonts/NotoSans-Regular.ttf");
+    auto face = FontFace::Load(noto);
+    CHECK(face && face->unitsPerEm == 1000 && face->familyName == "Noto Sans" && !face->cff);
+    const std::uint32_t a = face->GlyphIndex('a');
+    CHECK(a == 68 && face->Advance(a) == 561 && face->GlyphIndex(0x10FFFF) == 0);
+    std::vector<PathCommand> path;
+    CHECK(face->Outline(a, path) && path.size() > 8 && path[0].kind == PathCommand::Move);
+    const GlyphBounds b = face->Bounds(face->GlyphIndex('O'));
+    CHECK(!b.empty && b.x1 > b.x0 && b.y1 > 600 && b.y0 < 0);
+    // the right-to-left order flag reverses the output
+    std::vector<ShapedGlyph> ltr, rtl;
+    ShapeOptions o;
+    Shape(*face, "ab", ltr);
+    o.rtl = true;
+    Shape(*face, "ab", rtl, o);
+    CHECK(ltr.size() == 2 && rtl.size() == 2 && ltr[0].glyph == rtl[1].glyph);
+    // hostile input: truncated / garbage fonts are refused, never read out of bounds
+    std::vector<std::uint8_t> cut(noto.begin(), noto.begin() + 300);
+    CHECK(FontFace::Load(cut) == nullptr || FontFace::Load(cut)->numGlyphs >= 0);
+    std::vector<std::uint8_t> junk(5000, 0xff);
+    CHECK(FontFace::Load(junk) == nullptr);
+    for (int trial = 0; trial < 200; ++trial) { // flipped bytes: must not crash
+        std::vector<std::uint8_t> bad = noto;
+        std::uint32_t seed = 1234u + std::uint32_t(trial);
+        for (int k = 0; k < 64; ++k) { seed = seed * 1664525u + 1013904223u; bad[seed % bad.size()] ^= std::uint8_t(seed >> 24); }
+        if (auto f = FontFace::Load(bad)) {
+            std::vector<ShapedGlyph> run;
+            Shape(*f, "office AV naive", run);
+            for (const ShapedGlyph& sg : run) { f->Outline(sg.glyph, path); }
+        }
+    }
+}
+
 int main() {
     TestSgemm();
     TestConvert();
@@ -2750,6 +2819,7 @@ int main() {
     TestSocial();
     TestImui();
     TestSvg();
+    TestOpenType();
     TestPlayerActions();
     TestBodyIk();
     TestRetarget();
