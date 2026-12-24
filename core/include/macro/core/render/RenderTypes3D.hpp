@@ -148,6 +148,11 @@ struct RayTracingSettings {
     float maxRoughness = 0.4f;          ///< reflection rays fade out towards this roughness
     float fovea = 0.0f;                 ///< 0: everywhere; else the radius (fraction of the half screen) traced, fading out
     float foveaX = 0.0f, foveaY = 0.0f; ///< the fovea's centre in normalised device coordinates (eye tracking: the gaze)
+    /// Selective reflections: 0 = every pixel that shows a reflection traces one. Above 0, a pixel traces with a
+    /// probability from its benefit (how much the reflection shows: glossiness x Fresnel) times this rate, picked by a
+    /// blue-noise pattern that moves every frame, and weights its result by 1 / probability - TAA averages the
+    /// pixels that traced over frames (unbiased; noisy without TAA). Low-benefit pixels trace rarely, mirrors always.
+    float reflectionRate = 0.0f;
     std::uint32_t maxTriangles = 150000; ///< nearest draws first; farther ones are left out of the BVH
     int rebuildFrames = 10;             ///< a changed scene rebuilds the BVH at most this often (moving objects lag)
 };

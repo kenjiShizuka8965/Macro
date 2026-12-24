@@ -343,7 +343,7 @@ std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const 
 
 /// The lit fragment program for one pass (textures present in `slot`, -1 = none; shadow map in shadowSlot).
 /// Ray tracing in the lit pass: buffers base (BVH nodes), base + 1 (triangles), base + 2 (per triangle: base colour, three vertex normals;
-/// barycentric-interpolated); uniforms: view-projection rows 0-3, (max roughness, fovea, fovea centre x, y).
+/// barycentric-interpolated); uniforms: view-projection rows 0-3, (max roughness, fovea, fovea centre x, y), (selective rate, noise shift x, y, 0).
 struct RtUse { int base = -1; bool shadows = false, reflections = false; const std::vector<std::array<float, 4>>* uniforms = nullptr; };
 /// Decals in the lit pass: `slot[i]` = decal i's texture input (-1: tint only); uniforms, 6 per decal: world -> box
 /// rows 0-2, (unused, angle fade, roughness, 0), tint (linear, alpha), projection direction (world, unit).
@@ -373,8 +373,8 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
     std::array<Expr, 6> fogU{};
     if (fogBuffer >= 0 && fogUniforms) { for (int i = 0; i < 6; ++i) { fogU[std::size_t(i)] = k.Uniform((*fogUniforms)[std::size_t(i)]); } }
-    std::array<Expr, 5> rtU{};
-    if (rt.base >= 0 && rt.uniforms) { for (int i = 0; i < 5; ++i) { rtU[std::size_t(i)] = k.Uniform((*rt.uniforms)[std::size_t(i)]); } }
+    std::array<Expr, 6> rtU{};
+    if (rt.base >= 0 && rt.uniforms) { for (int i = 0; i < 6; ++i) { rtU[std::size_t(i)] = k.Uniform((*rt.uniforms)[std::size_t(i)]); } }
     const Expr uInvExposure = k.Uniform(tone.inverseExposure); // (after the ray tracing's, before the decals')
     const Expr uCluster = cluster.base >= 0 ? k.Uniform(cluster.params) : Expr(0.0f), uDepthRow = cluster.base >= 0 ? k.Uniform(cluster.depthRow) : Expr(0.0f);
     std::array<Expr, 3> atmosphereU{};
@@ -643,6 +643,17 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         const Expr centre = Sqrt(fx * fx + fy * fy);
         weight = weight * Select(rtU[4].y(), Saturate((rtU[4].y() - centre) / (rtU[4].y() * 0.25f + 1e-4f)), Expr(1.0f));
         const Expr r = n * (Dot3(n, v) * 2.0f) - v;
+        // Selective (rtU[5].x = rate > 0): trace with probability p = rate x benefit (weight x specular strength,
+        // x4: a fully glossy, quarter-strong reflection always traces), the pixel picked by interleaved gradient
+        // noise moved every frame (rtU[5].y); traced pixels weigh their reflection by 1 / p (TAA averages them).
+        const Expr spec = Dot3(envSpecular, gfx::Combine(0.2126f, 0.7152f, 0.0722f, 0.0f));
+        const Expr p = Select(rtU[5].x(), Max(Min(rtU[5].x() * weight * spec * 4.0f, Expr(1.0f)), Expr(0.02f)), Expr(1.0f));
+        const Expr px = k.Pixel();
+        const Expr nx = px.x() + rtU[5].y(), ny = px.y() + rtU[5].z();
+        const Expr g = nx * 0.06711056f + ny * 0.00583715f;
+        const Expr noise = gfx::Fract((g - gfx::Floor(g)) * 52.9829189f);
+        const Expr traced = Less(noise, p);
+        weight = weight * traced / p;
         const Expr origin = Select(weight - 0.001f, world + n * 0.01f, gfx::Combine(1e9f, 1e9f, 1e9f, 0.0f));
         const Expr hit = gfx::RtTrace(k, rt.base, rt.base + 1, origin, r, 200.0f, false, 1024);
         const Expr at = gfx::IMul(gfx::ToInt(Max(hit.y(), Expr(0.0f))), gfx::Bits(16));
@@ -658,7 +669,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         const Expr surface = hitColour * (sunLight + Mix(uGround, uSky, hn.y() * 0.5f + 0.5f));
         const Expr sky = Mix(uGround, uSky, Saturate(r.y() * 0.5f + 0.5f));
         const Expr reflected = Select(hit.y() + 0.5f, surface, sky);
-        specularAmbient = Mix(ambient, reflected, weight);
+        specularAmbient = ambient + (reflected - ambient) * weight; // (weight can pass 1: 1 / p for a selectively traced pixel)
     } else if (ssr.depthSlot >= 0 && !toon) { // screen-space: march the reflection through the scene depth
         const Expr weight = Saturate(Expr(1.0f) - roughness / ssrU[4].y());
         const Expr r = n * (Dot3(n, v) * 2.0f) - v;
@@ -1749,6 +1760,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             const Mat4 vp = viewProj;
             for (int r = 0; r < 4; ++r) { rtUniforms.push_back({vp.m[0][r], vp.m[1][r], vp.m[2][r], vp.m[3][r]}); }
             rtUniforms.push_back({std::max(rts.maxRoughness, 0.01f), std::max(rts.fovea, 0.0f), rts.foveaX, rts.foveaY});
+            const float frameOffset = float(m_frameCount % 64); // (the noise pattern's shift per frame: 64 distinct patterns)
+            rtUniforms.push_back({std::clamp(rts.reflectionRate, 0.0f, 1.0f), frameOffset * 5.588238f, frameOffset * 3.3f, 0.0f});
             rtUse.shadows = rts.shadows, rtUse.reflections = rts.reflections, rtUse.uniforms = &rtUniforms;
         }
     }

@@ -2202,14 +2202,14 @@ static void TestRayTracedScene() {
     MeshData vatMesh = boxData;
     for (std::size_t i = 0; i < vatMesh.vertices.size(); ++i) { vatMesh.vertices[i].position = {float(i), 0, 0}; }
     scene.CreateMesh(3, vatMesh);
-    auto render = [&](bool shadows, bool reflections, bool mirror, bool vatBox = false) {
+    auto render = [&](bool shadows, bool reflections, bool mirror, bool vatBox = false, float rate = 0.0f) {
         View3D v;
         v.width = 64, v.height = 48;
         v.cameraPosition = {0, 3, 5};
         v.view = Mat4::LookAt(v.cameraPosition, {0, 0.3f, 0}), v.projection = Mat4::Perspective(0.9f, 64.0f / 48.0f, 0.1f, 100.0f);
         v.lights.push_back(Light3D::Sun({1.0f, -0.45f, 0.6f}, Color::White(), 3.0f, true));
         v.antiAlias = View3D::AntiAlias::None;
-        v.rayTracing.shadows = shadows, v.rayTracing.reflections = reflections, v.rayTracing.maxRoughness = 0.5f;
+        v.rayTracing.shadows = shadows, v.rayTracing.reflections = reflections, v.rayTracing.maxRoughness = 0.5f, v.rayTracing.reflectionRate = rate;
         Draw3D floor;
         floor.mesh = MeshId{1}, floor.world = Mat4::Identity();
         floor.material.baseColor = Color{0.8f, 0.8f, 0.8f, 1}, floor.material.metallic = mirror ? 1.0f : 0.0f, floor.material.roughness = mirror ? 0.05f : 0.9f;
@@ -2241,6 +2241,12 @@ static void TestRayTracedScene() {
     };
     const auto plain = render(false, false, false), shadowed = render(true, false, false);
     const auto mirror = render(false, false, true), reflected = render(false, true, true);
+    // Selective reflections (rate 0.25): over 16 frames (the noise moves each frame) the 1 / p-weighted subset
+    // averages to the every-pixel result (what TAA sees).
+    double selective = 0;
+    for (int fr = 0; fr < 16; ++fr) { selective += render(false, true, true, false, 0.25f)[1] / 16.0; }
+    std::printf("rt scene: selective reflections (rate 0.25) mean redness %.1f vs every pixel %.1f\n", selective, reflected[1]);
+    CHECK(std::abs((selective - mirror[1]) - (reflected[1] - mirror[1])) < 0.15 * std::abs(reflected[1] - mirror[1]));
     const auto vatPlain = render(false, false, false, true), vatShadowed = render(true, false, false, true);
     std::printf("rt scene: brightness %.1f -> %.1f with ray-traced shadows; mirror redness %.1f -> %.1f with reflections; VAT box %.1f -> %.1f\n",
                 plain[0], shadowed[0], mirror[1], reflected[1], vatPlain[0], vatShadowed[0]);
