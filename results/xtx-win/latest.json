@@ -1,7 +1,7 @@
 {
- "commit": "c27f335d69ea44d565f4a85c8353707e2d0a841b9d54f5f430ec291a7443fdc2",
- "commitNumber": 548,
- "finished": "2026-12-24T23:20:53+00:00",
+ "commit": "a8fae7cf9eb3483567bc92db18d755ce9e71e61be0bd959cca3972d3b64d0bcf",
+ "commitNumber": 549,
+ "finished": "2026-12-24T23:35:35+00:00",
  "full": false,
  "host": {
   "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
@@ -89,23 +89,23 @@
   "build": {
    "exit": 1,
    "failures": [
-    "error: failed updating file from .zig-cache\\o\\2a428c84cbd8cf222b3d4e8d4fb478c4\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
+    "error: failed updating file from .zig-cache\\o\\c85b59e55b2912a1e45c5c77ceb43b1d\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
     "error: the following build command exited with code 1:"
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 21.3,
+   "seconds": 18.9,
    "tail": [
     "install",
     "+- install net_probe failure",
-    "error: failed updating file from .zig-cache\\o\\2a428c84cbd8cf222b3d4e8d4fb478c4\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
+    "error: failed updating file from .zig-cache\\o\\c85b59e55b2912a1e45c5c77ceb43b1d\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
     "",
-    "Build Summary: 123/125 steps succeeded (1 failed)",
+    "Build Summary: 125/127 steps succeeded (1 failed)",
     "install transitive failure",
     "+- install net_probe failure",
     "",
     "error: the following build command exited with code 1:",
-    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0x93123c5c -Doptimize=fast"
+    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0xda060a7a -Doptimize=fast"
    ],
    "timed_out": false
   },
@@ -168,6 +168,6 @@
  "machine": "xtx-win",
  "ok": false,
  "schema": 1,
- "started": "2026-12-24T23:20:29+00:00",
- "subject": "FBX: animated blend shape weights"
+ "started": "2026-12-24T23:35:14+00:00",
+ "subject": "Steamworks module: runtime-loaded flat API, Steam IOnlineService, Networking Messages transport, Workshop mods; offline service"
 }
