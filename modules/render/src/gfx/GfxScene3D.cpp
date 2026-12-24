@@ -275,8 +275,13 @@ const gfx::KernelGraph& MotionFragment() {
 Expr ShadowDepth(Expr texel) { return gfx::Dot3(texel, gfx::Combine(1.0f, 1.0f / 255.0f, 1.0f / 65025.0f, 0.0f)); }
 
 /// Which material textures a pass binds, and its pipeline state: draws in a row with the same key share a pass.
+/// Material texture inputs of a lit pass: base colour, metal-rough, normal, occlusion, emissive, then (extended passes)
+/// the PBR extensions' maps in PbrTextureSet order. -1 = none.
+constexpr int kMaterialSlots = 14;
+using MaterialSlots = std::array<int, kMaterialSlots>;
+
 struct PassKey {
-    TextureId textures[5]{};
+    TextureId textures[kMaterialSlots]{};
     bool blend = false, doubleSided = false;
     bool mask = false; ///< alpha-tested: only these programs may discard (a discard turns off early depth / hidden-surface removal)
     gfx::Topology topology = gfx::Topology::Triangles;
@@ -287,7 +292,7 @@ struct PassKey {
     bool skin = false; ///< GPU skinning (kSkinVertexFloats vertices, the view's joint matrices in buffer 0)
     bool operator==(const PassKey& o) const noexcept {
         if (vat != o.vat || toon != o.toon || hull != o.hull || skin != o.skin) { return false; }
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < kMaterialSlots; ++i) {
             if (!(textures[i] == o.textures[i])) { return false; }
         }
         return blend == o.blend && doubleSided == o.doubleSided && mask == o.mask && topology == o.topology && extended == o.extended && instanced == o.instanced;
@@ -301,6 +306,11 @@ PassKey KeyOf(const Material3D& m, gfx::Topology topology = gfx::Topology::Trian
     k.toon = m.toon.enabled, k.hull = m.toon.hull;
     k.textures[0] = m.baseColorTexture, k.textures[1] = m.metallicRoughnessTexture, k.textures[2] = m.normalTexture;
     k.textures[3] = m.occlusionTexture, k.textures[4] = m.emissiveTexture;
+    if (k.extended) { // the extensions' maps (slots 5..13, the PbrTextureSet order)
+        const PbrTextureSet& x = m.pbrTextures;
+        const TextureId ext[9] = {x.clearcoat, x.clearcoatRoughness, x.clearcoatNormal, x.sheenColor, x.sheenRoughness, x.specular, x.specularColor, x.transmission, x.thickness};
+        for (int i = 0; i < 9; ++i) { k.textures[5 + i] = ext[i]; }
+    }
     k.blend = m.alpha == Material3D::Alpha::Blend || m.pbr.transmission > 0.0f, k.doubleSided = m.doubleSided, k.mask = m.alpha == Material3D::Alpha::Mask;
     return k;
 }
@@ -329,7 +339,7 @@ std::vector<std::array<float, 4>> LitUniformValues(const LightUniforms& L) {
 
 /// What a lit program's shape depends on besides its texture slots: the light count, each light's type and whether
 /// it casts the sun shadow (the values themselves are uniforms).
-std::string LitProgramKey(const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon = false) {
+std::string LitProgramKey(const MaterialSlots& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon = false) {
     std::string key = extended ? "X" : toon ? "T" : "";
     for (int s : slot) { key += char('a' + (s + 1)); }
     key += char('a' + (shadowSlot + 1));
@@ -365,7 +375,7 @@ struct AtmosphereUse { int slot = -1; std::array<std::array<float, 4>, 3> unifor
 struct SsrUse { int depthSlot = -1, historySlot = -1, steps = 24; std::array<std::array<float, 4>, 5> uniforms{}; };
 constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6;
 
-Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
+Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
                  int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {},
                  const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}, const SsrUse& ssr = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
@@ -436,8 +446,25 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     const Expr nv = Max(Dot3(n, v), Expr(1e-4f));
     // PBR extensions (extended passes): x0 = clearcoat, clearcoat roughness, sheen roughness, transmission;
     // x1 = sheen colour, specular; x2 = dielectric F0 (ior, specular colour), diffuse transmission; x3 = volume tint.
-    const Expr x0 = extended ? k.Varying(10) : Expr(0.0f), x1 = extended ? k.Varying(11) : Expr(0.0f);
-    const Expr x2 = extended ? k.Varying(12) : Expr(0.0f), x3 = extended ? k.Varying(13) : Expr(1.0f);
+    Expr x0 = extended ? k.Varying(10) : Expr(0.0f), x1 = extended ? k.Varying(11) : Expr(0.0f);
+    Expr x2 = extended ? k.Varying(12) : Expr(0.0f), x3 = extended ? k.Varying(13) : Expr(1.0f);
+    Expr gn = Normalize3(k.Varying(1)); // the clearcoat's normal: the geometric one, or its own normal map
+    if (extended) { // the extensions' maps scale their factors (glTF channels)
+        const Expr one = Expr(1.0f);
+        const Expr cc = slot[5] >= 0 ? tex(5).x() : one, ccr = slot[6] >= 0 ? tex(6).y() : one;
+        const Expr sr = slot[9] >= 0 ? tex(9).w() : one, tr = slot[12] >= 0 ? tex(12).x() : one;
+        x0 = Combine(x0.x() * cc, x0.y() * ccr, x0.z() * sr, x0.w() * tr);
+        const Expr sc = slot[8] >= 0 ? tex(8) : Expr(1.0f), sp = slot[10] >= 0 ? tex(10).w() : one;
+        x1 = Combine(x1.x() * sc.x(), x1.y() * sc.y(), x1.z() * sc.z(), x1.w() * sp);
+        if (slot[11] >= 0) { const Expr c = tex(11); x2 = Combine(Min(x2.x() * c.x(), one), Min(x2.y() * c.y(), one), Min(x2.z() * c.z(), one), x2.w()); }
+        if (slot[13] >= 0) { const Expr t = tex(13).y(); x3 = Combine(Pow(x3.x(), t), Pow(x3.y(), t), Pow(x3.z(), t), 1.0f); } // tint = colour^(thickness / distance)
+        if (slot[7] >= 0) {
+            const Expr t = Normalize3(tangentIn - gn * Dot3(gn, tangentIn));
+            const Expr b = Cross3(gn, t) * tangentIn.w();
+            const Expr m = tex(7) * 2.0f - 1.0f;
+            gn = Normalize3(t * m.x() + b * m.y() + gn * m.z());
+        }
+    }
     // Toon (record 64..76): t0 = shade tint, border; t1 = rim colour, power; t2 = terminator colour, blur.
     const Expr t0 = toon ? k.Varying(10) : Expr(0.0f), t1 = toon ? k.Varying(11) : Expr(0.0f), t2 = toon ? k.Varying(12) : Expr(0.0f);
     const Expr transmission = extended ? x0.w() * (1.0f - metallic) : Expr(0.0f);
@@ -447,7 +474,7 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     const Expr f90 = extended ? Mix(x1.w(), Expr(1.0f), metallic) : Expr(1.0f); // KHR_materials_specular: the dielectric lobe's weight
     // Clearcoat (geometric normal, F0 0.04) and sheen (Charlie distribution, Neubelt visibility)
     const Expr ccRough = extended ? Clamp(x0.y(), Expr(0.045f), Expr(1.0f)) : Expr(1.0f), cca2 = ccRough * ccRough * ccRough * ccRough;
-    const Expr gn = Normalize3(k.Varying(1)), gnv = Max(Dot3(gn, v), Expr(1e-4f));
+    const Expr gnv = Max(Dot3(gn, v), Expr(1e-4f));
     const Expr ccFresnelV = extended ? x0.x() * (0.04f + 0.96f * Pow(1.0f - gnv, Expr(5.0f))) : Expr(0.0f);
     const Expr sheenAlpha = extended ? Max(x0.z() * x0.z(), Expr(0.007f)) : Expr(1.0f);
     const Expr sheenColour = extended ? Combine(x1.x(), x1.y(), x1.z(), 0.0f) : Expr(0.0f);
@@ -2137,9 +2164,12 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         }
         const bool culledPass = cullCounts.IsValid() && key.instanced && !vatClip && !key.blend && !key.hull;
         std::vector<Image> textures;
-        std::array<int, 5> slot{-1, -1, -1, -1, -1};
-        for (int t = 0; t < 5; ++t) {
-            if (key.textures[t].IsValid()) { slot[std::size_t(t)] = int(textures.size()), textures.push_back(texture(key.textures[t])); }
+        MaterialSlots slot;
+        slot.fill(-1);
+        for (int t = 0; t < kMaterialSlots; ++t) { // (one binding per texture: packed maps share it)
+            if (!key.textures[t].IsValid()) { continue; }
+            for (int u = 0; u < t && slot[std::size_t(t)] < 0; ++u) { if (key.textures[u] == key.textures[t]) { slot[std::size_t(t)] = slot[std::size_t(u)]; } }
+            if (slot[std::size_t(t)] < 0) { slot[std::size_t(t)] = int(textures.size()), textures.push_back(texture(key.textures[t])); }
         }
         const int shadowSlot = shadowMap.IsValid() ? int(textures.size()) : -1;
         if (shadowMap.IsValid()) { textures.push_back(shadowMap); }

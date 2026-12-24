@@ -7,9 +7,8 @@
 // matrix), cameras, skins, animations (LINEAR / STEP / CUBICSPLINE on translation, rotation, scale, morph weights).
 // Morph targets (blendshapes): POSITION / NORMAL deltas per target, names from mesh.extras.targetNames, weights
 // on nodes (animated by "weights" channels). KHR_lights_punctual (Model::lights, Node::light), KHR_texture_transform
-// (baked into UVs), EXT_texture_webp / EXT_texture_avif (Texture::image, with the core image as fallbackImage), Draco and
-// meshopt compression. Not supported (reported in `warnings`): KHR_texture_basisu (the fallback image is used), TANGENT
-// deltas, other extensions.
+// (baked into UVs), EXT_texture_webp / EXT_texture_avif / KHR_texture_basisu (Texture::image, with the core image as
+// fallbackImage), Draco and meshopt compression. Not supported (reported in `warnings`): TANGENT deltas, other extensions.
 //
 //   auto bytes = files.ReadBytes(Uri("game://models/car.glb"));
 //   gltf::Model model;
@@ -103,9 +102,20 @@ struct Material {
     Alpha alphaMode = Alpha::Opaque;
     float alphaCutoff = 0.5f;
     bool doubleSided = false, unlit = false;
-    /// KHR_materials_* factors (their textures are not read yet): clearcoat, sheen, specular, ior, transmission,
-    /// volume, diffuse_transmission; iridescence, anisotropy and dispersion are approximated (not drawn).
+    /// KHR_materials_* factors: clearcoat, sheen, specular, ior, transmission, volume, diffuse_transmission;
+    /// iridescence, anisotropy and dispersion are approximated (not drawn).
     PbrExtensions ext;
+    /// The extensions' textures (channels as in PbrTextureSet); their factors are in `ext`.
+    struct ExtensionTextures {
+        TextureRef clearcoat, clearcoatRoughness, clearcoatNormal, sheenColor, sheenRoughness, specular, specularColor, transmission, thickness;
+    } extTextures;
+    /// KHR_materials_pbrSpecularGlossiness: the specular-glossiness texture (specular .rgb, glossiness .a) and factors.
+    /// Model loaders convert it to metallic-roughness (baseColor / metallic / roughness above hold the factor estimate).
+    TextureRef specularGlossinessTexture;
+    Vec4 diffuseFactor{1, 1, 1, 1}; ///< the file's diffuseFactor (baseColor holds the converted factors)
+    Vec3 specularFactor{1, 1, 1};
+    float glossiness = 1.0f;
+    bool specularGlossiness = false;
 };
 
 /// KHR_lights_punctual. Directional lights shine down the node's -Z; spots too, from the node's position.
@@ -195,6 +205,12 @@ using FileReader = std::function<std::optional<ByteBuffer>(std::string_view rela
 /// (may be empty when everything is embedded). Returns false with `error` set on a broken file.
 bool Load(std::span<const std::byte> bytes, const FileReader& readFile, Model& out, std::string* error = nullptr);
 
+/// KHR_materials_pbrSpecularGlossiness -> metallic-roughness for one colour (factors, or one texel of each texture).
+struct SpecGlossToMetalRough {
+    Vec3 baseColor;
+    float metallic = 0.0f, roughness = 1.0f;
+};
+SpecGlossToMetalRough ConvertSpecGloss(Vec3 diffuse, Vec3 specular, float glossiness);
 /// Sets a node's TRS from a local matrix (decomposed; shear is lost).
 void SetMatrix(Node& node, const Mat4& local);
 /// World matrices for every node (roots downwards).

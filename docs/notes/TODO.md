@@ -63,9 +63,13 @@
 
 ## G. glTF
 - [x] EXT_texture_avif + preferred/fallback image choice (decode only what is used), KHR_xmp_json_ld (2026-12-24)
-- [ ] KHR_texture_basisu (needs a Basis transcoder: vendor?), spec-gloss textures (sample-asset coverage report: already the CI coverage job)
+- [x] KHR_texture_basisu, spec-gloss -> metal-rough (texel conversion), PBR extension textures (22:00 24 Dec)
 - [ ] PBR extension textures (clearcoat normal, sheen / specular / transmission / thickness maps), refraction + tint,
       iridescence, anisotropy, dispersion; native BC7/ASTC uploads; WebGPU native textures
+
+## G2. Shapes and sky (user 21:57)
+- [ ] Procedural shape library (plane, box, sphere, ico/cube sphere, cylinder, cone, capsule, torus, disc, grid, rounded box, terrain heightfield, extrude / lathe)
+- [ ] Skybox manager (cubemap / equirect HDR / procedural / atmosphere; switching and blending; IBL from it)
 
 ## H. USD and others
 - [x] OBJ (+MTL) / PLY / STL importers (core MeshFormats, 2026-12-24)

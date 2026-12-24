@@ -433,14 +433,18 @@ struct Loader {
                 m.emissive *= m.emissiveStrength;
             }
             m.unlit = ext.Has("KHR_materials_unlit");
-            if (const Json& sg = ext["KHR_materials_pbrSpecularGlossiness"]; !sg.IsNull()) { // approximated: diffuse, smoothness
+            auto vec3 = [](const Json& j, Vec3 fallback) { return j.Size() == 3 ? Vec3{j[0].Float(), j[1].Float(), j[2].Float()} : fallback; };
+            if (const Json& sg = ext["KHR_materials_pbrSpecularGlossiness"]; !sg.IsNull()) { // converted to metallic-roughness
                 if (const Json& d = sg["diffuseFactor"]; d.Size() == 4) { m.baseColor = {d[0].Float(), d[1].Float(), d[2].Float(), d[3].Float()}; }
                 else { m.baseColor = {1, 1, 1, 1}; }
-                if (sg.Has("diffuseTexture")) { m.baseColorTexture = ReadTextureRef(sg["diffuseTexture"]); }
-                m.metallic = 0.0f, m.roughness = 1.0f - float(sg["glossinessFactor"].Float(1.0));
+                m.baseColorTexture = ReadTextureRef(sg["diffuseTexture"]);
+                m.specularGlossiness = true, m.diffuseFactor = m.baseColor;
+                m.specularFactor = vec3(sg["specularFactor"], {1, 1, 1}), m.glossiness = float(sg["glossinessFactor"].Float(1.0));
+                m.specularGlossinessTexture = ReadTextureRef(sg["specularGlossinessTexture"]);
+                const SpecGlossToMetalRough mr = ConvertSpecGloss({m.baseColor.x, m.baseColor.y, m.baseColor.z}, m.specularFactor, m.glossiness);
+                m.baseColor = {mr.baseColor.x, mr.baseColor.y, mr.baseColor.z, m.baseColor.w}, m.metallic = mr.metallic, m.roughness = mr.roughness;
                 m.metallicRoughnessTexture = {};
             }
-            auto vec3 = [](const Json& j, Vec3 fallback) { return j.Size() == 3 ? Vec3{j[0].Float(), j[1].Float(), j[2].Float()} : fallback; };
             PbrExtensions& x = m.ext;
             if (const Json& e = ext["KHR_materials_clearcoat"]; !e.IsNull()) { x.clearcoat = e["clearcoatFactor"].Float(0.0), x.clearcoatRoughness = e["clearcoatRoughnessFactor"].Float(0.0); }
             if (const Json& e = ext["KHR_materials_sheen"]; !e.IsNull()) { x.sheenColor = vec3(e["sheenColorFactor"], {0, 0, 0}), x.sheenRoughness = e["sheenRoughnessFactor"].Float(0.0); }
@@ -454,13 +458,23 @@ struct Loader {
             if (const Json& e = ext["KHR_materials_diffuse_transmission"]; !e.IsNull()) {
                 x.diffuseTransmission = e["diffuseTransmissionFactor"].Float(0.0), x.diffuseTransmissionColor = vec3(e["diffuseTransmissionColorFactor"], {1, 1, 1});
             }
-            static constexpr std::string_view kDrawn[] = {"KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_clearcoat", "KHR_materials_sheen",
+            Material::ExtensionTextures& xt = m.extTextures;
+            xt.clearcoat = ReadTextureRef(ext["KHR_materials_clearcoat"]["clearcoatTexture"]);
+            xt.clearcoatRoughness = ReadTextureRef(ext["KHR_materials_clearcoat"]["clearcoatRoughnessTexture"]);
+            xt.clearcoatNormal = ReadTextureRef(ext["KHR_materials_clearcoat"]["clearcoatNormalTexture"]);
+            xt.sheenColor = ReadTextureRef(ext["KHR_materials_sheen"]["sheenColorTexture"]);
+            xt.sheenRoughness = ReadTextureRef(ext["KHR_materials_sheen"]["sheenRoughnessTexture"]);
+            xt.specular = ReadTextureRef(ext["KHR_materials_specular"]["specularTexture"]);
+            xt.specularColor = ReadTextureRef(ext["KHR_materials_specular"]["specularColorTexture"]);
+            xt.transmission = ReadTextureRef(ext["KHR_materials_transmission"]["transmissionTexture"]);
+            xt.thickness = ReadTextureRef(ext["KHR_materials_volume"]["thicknessTexture"]);
+            static constexpr std::string_view kDrawn[] = {"KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness", "KHR_materials_clearcoat", "KHR_materials_sheen",
                                                           "KHR_materials_specular", "KHR_materials_ior", "KHR_materials_transmission", "KHR_materials_volume",
                                                           "KHR_materials_diffuse_transmission"};
             for (const auto& [name, value] : ext.Members()) {
                 if (std::find(std::begin(kDrawn), std::end(kDrawn), name) == std::end(kDrawn)) { Warn("material extension " + name + " is approximated"); continue; }
-                for (const auto& [field, v] : value.Members()) { // factors are drawn; textures not yet
-                    if (field.ends_with("Texture")) { Warn("material extension " + name + ": " + field + " is not read yet (its factor is)"); }
+                for (const auto& [field, v] : value.Members()) { // factors and textures are drawn, except these
+                    if (field == "diffuseTransmissionTexture" || field == "diffuseTransmissionColorTexture") { Warn("material extension " + name + ": " + field + " is not read yet (its factor is)"); }
                 }
             }
             const std::string_view alpha = jm["alphaMode"].String("OPAQUE");
@@ -489,7 +503,6 @@ struct Loader {
             t.sampler = jt["sampler"].Int(-1);
             for (const auto& [name, value] : jt["extensions"].Members()) { // the extension's image first, the core one as the fallback
                 if (!value.Has("source")) { continue; }
-                if (name == "KHR_texture_basisu") { Warn("KTX2 / Basis Universal textures are not decoded (the fallback image is used)"); continue; }
                 if (t.image >= 0 && t.fallbackImage < 0) { t.fallbackImage = t.image; }
                 t.image = value["source"].Int(-1);
             }
@@ -758,15 +771,15 @@ struct Loader {
         if (!version.starts_with("2.")) { return Fail("not glTF 2.x (version '" + std::string(version) + "')"); }
         model.generator = asset["generator"].String();
         for (const Json& v : doc["extensions"]["KHR_materials_variants"]["variants"].Items()) { model.variants.emplace_back(v["name"].String()); }
-        static constexpr std::string_view kSupported[] = {"KHR_animation_pointer", "KHR_materials_variants", "KHR_draco_mesh_compression", "EXT_mesh_gpu_instancing", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
+        static constexpr std::string_view kSupported[] = {"KHR_materials_pbrSpecularGlossiness", "KHR_animation_pointer", "KHR_materials_variants", "KHR_draco_mesh_compression", "EXT_mesh_gpu_instancing", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
                                                           "KHR_lights_punctual", "KHR_texture_transform",
-                                                          "EXT_texture_webp", "EXT_texture_avif", "KHR_xmp_json_ld"}; // (WebP / AVIF: decoded by IMediaCodecs where the system can; XMP: metadata only)
+                                                          "EXT_texture_webp", "EXT_texture_avif", "KHR_texture_basisu", "KHR_xmp_json_ld"}; // (WebP / AVIF where the system can, KTX2 / Basis always: decoded by IMediaCodecs; XMP: metadata only)
         // Material extensions drawn approximately (the metal-rough base of the material, a warning): a viewer shows
         // something close instead of refusing the file.
         static constexpr std::string_view kApproximated[] = {
             "KHR_materials_specular", "KHR_materials_sheen", "KHR_materials_clearcoat", "KHR_materials_iridescence", "KHR_materials_transmission",
             "KHR_materials_volume", "KHR_materials_ior", "KHR_materials_anisotropy", "KHR_materials_dispersion", "KHR_materials_diffuse_transmission",
-            "KHR_materials_pbrSpecularGlossiness", "KHR_node_visibility"};
+            "KHR_node_visibility"};
         for (const Json& e : doc["extensionsRequired"].Items()) {
             if (std::find(std::begin(kApproximated), std::end(kApproximated), e.String()) != std::end(kApproximated)) {
                 Warn("required extension " + e.String() + " is approximated");
@@ -775,7 +788,8 @@ struct Loader {
             }
         }
         for (const Json& e : doc["extensionsUsed"].Items()) {
-            if (std::find(std::begin(kSupported), std::end(kSupported), e.String()) == std::end(kSupported)) { Warn("extension " + e.String() + " is not supported"); }
+            if (std::find(std::begin(kSupported), std::end(kSupported), e.String()) == std::end(kSupported) &&
+                std::find(std::begin(kApproximated), std::end(kApproximated), e.String()) == std::end(kApproximated)) { Warn("extension " + e.String() + " is not supported"); }
         }
         if (!Materials() || !Images()) { return false; }
         for (const Json& jm : doc["meshes"].Items()) {
@@ -881,6 +895,24 @@ bool Load(std::span<const std::byte> bytes, const FileReader& readFile, Model& o
     if (!loader.Run()) { return fail(loader.error.empty() ? "glTF is invalid" : loader.error); }
     UpdateWorld(out);
     return true;
+}
+
+SpecGlossToMetalRough ConvertSpecGloss(Vec3 diffuse, Vec3 specular, float glossiness) {
+    // The Khronos converter's method: metallic solved from the perceived brightness of diffuse and specular.
+    constexpr float kDielectric = 0.04f, kEps = 1e-6f;
+    auto brightness = [](Vec3 c) { return std::sqrt(0.299f * c.x * c.x + 0.587f * c.y * c.y + 0.114f * c.z * c.z); };
+    const float oneMinusSpec = 1.0f - std::max(specular.x, std::max(specular.y, specular.z));
+    const float d = brightness(diffuse), sp = brightness(specular);
+    float metallic = 0.0f;
+    if (sp >= kDielectric) {
+        const float a = kDielectric, b = d * oneMinusSpec / (1.0f - kDielectric) + sp - 2.0f * kDielectric, c = kDielectric - sp;
+        metallic = std::clamp((-b + std::sqrt(std::max(b * b - 4.0f * a * c, 0.0f))) / (2.0f * a), 0.0f, 1.0f);
+    }
+    const Vec3 fromDiffuse = diffuse * (oneMinusSpec / (1.0f - kDielectric) / std::max(1.0f - metallic, kEps));
+    const Vec3 fromSpecular = (specular - Vec3{kDielectric, kDielectric, kDielectric} * (1.0f - metallic)) * (1.0f / std::max(metallic, kEps));
+    const float t = metallic * metallic;
+    auto mix = [&](float x, float y) { return std::clamp(x + (y - x) * t, 0.0f, 1.0f); };
+    return {{mix(fromDiffuse.x, fromSpecular.x), mix(fromDiffuse.y, fromSpecular.y), mix(fromDiffuse.z, fromSpecular.z)}, metallic, std::clamp(1.0f - glossiness, 0.0f, 1.0f)};
 }
 
 void SetMatrix(Node& n, const Mat4& mat) {

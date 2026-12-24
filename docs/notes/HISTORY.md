@@ -1786,3 +1786,7 @@
 
 ## 2026-12-24 21:35
 - USD import (core/Usd): .usda parser (prims, xform ops in order, Mesh with primvars of any interpolation + indices, orientation, GeomSubset material binds, UsdPreviewSurface + UsdUVTexture, upAxis / metersPerUnit, first time sample) and .usdz (stored zip). .usdc reports "not read yet". Through meshfmt::Load, ModelLoader and model_viewer. gltf::SetMatrix shared. TestUsd (usda + in-memory usdz), fuzz seed, TAS line, tests/data/meshes/scene.usda + texture.
+
+## 2026-12-24 22:00
+- glTF G finished: KHR_texture_basisu through the existing KTX2/Basis decoder; KHR_materials_pbrSpecularGlossiness converted to metallic-roughness (factors, and texel by texel when there is a spec-gloss texture; gltf::ConvertSpecGloss); PBR extension textures (clearcoat, clearcoat roughness, clearcoat normal, sheen colour / roughness, specular, specular colour, transmission, thickness) drawn by the gfx lit program (Material3D::pbrTextures, 14 material slots, shared bindings for packed maps). tests/data/gltf/pbr_textures.gltf + TAS line + core tests. Only diffuse-transmission textures remain unread.
+- User asked (21:57): 3D shape generation library + skybox manager.

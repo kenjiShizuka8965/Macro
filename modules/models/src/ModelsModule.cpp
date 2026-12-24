@@ -166,6 +166,52 @@ bool ModelsModule::Initialize(EngineContext& ctx) {
 
 void ModelsModule::Shutdown(EngineContext& ctx) { ctx.assets->UnregisterLoader(TypeIdOf<Model3D>()); }
 
+namespace {
+float ToLinear(std::uint8_t v) { return std::pow(float(v) / 255.0f, 2.2f); }
+std::uint8_t ToGamma(float v) { return std::uint8_t(std::lround(std::pow(std::clamp(v, 0.0f, 1.0f), 1.0f / 2.2f) * 255.0f)); }
+} // namespace
+
+/// KHR_materials_pbrSpecularGlossiness with a specular-glossiness texture: converted texel by texel to a base colour
+/// texture and a metallic-roughness one (the diffuse texture sampled at the same spot, nearest), new images appended.
+static void ConvertSpecGlossTextures(gltf::Model& model, gltf::Material& gm, std::vector<std::vector<std::uint8_t>>& pixels, std::vector<std::pair<int, int>>& sizes) {
+    if (!gm.specularGlossiness || gm.specularGlossinessTexture.texture < 0) { return; }
+    const gltf::Texture sgTex = model.textures[std::size_t(gm.specularGlossinessTexture.texture)];
+    if (sgTex.image < 0 || pixels[std::size_t(sgTex.image)].empty()) { return; }
+    const std::vector<std::uint8_t>* diffuse = nullptr;
+    std::pair<int, int> dSize{};
+    if (gm.baseColorTexture.texture >= 0) {
+        const int di = model.textures[std::size_t(gm.baseColorTexture.texture)].image;
+        if (di >= 0 && !pixels[std::size_t(di)].empty()) { diffuse = &pixels[std::size_t(di)], dSize = sizes[std::size_t(di)]; }
+    }
+    const auto [w, h] = sizes[std::size_t(sgTex.image)];
+    const std::vector<std::uint8_t>& sg = pixels[std::size_t(sgTex.image)];
+    std::vector<std::uint8_t> base(std::size_t(w) * std::size_t(h) * 4), mr(std::size_t(w) * std::size_t(h) * 4);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const std::size_t i = (std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4;
+            Vec4 d = gm.diffuseFactor;
+            if (diffuse) {
+                const std::size_t j = (std::size_t(y * dSize.second / h) * std::size_t(dSize.first) + std::size_t(x * dSize.first / w)) * 4;
+                d = {d.x * ToLinear((*diffuse)[j]), d.y * ToLinear((*diffuse)[j + 1]), d.z * ToLinear((*diffuse)[j + 2]), d.w * float((*diffuse)[j + 3]) / 255.0f};
+            }
+            const Vec3 spec{ToLinear(sg[i]) * gm.specularFactor.x, ToLinear(sg[i + 1]) * gm.specularFactor.y, ToLinear(sg[i + 2]) * gm.specularFactor.z};
+            const gltf::SpecGlossToMetalRough c = gltf::ConvertSpecGloss({d.x, d.y, d.z}, spec, float(sg[i + 3]) / 255.0f * gm.glossiness);
+            base[i] = ToGamma(c.baseColor.x), base[i + 1] = ToGamma(c.baseColor.y), base[i + 2] = ToGamma(c.baseColor.z), base[i + 3] = std::uint8_t(std::lround(std::clamp(d.w, 0.0f, 1.0f) * 255.0f));
+            mr[i] = 255, mr[i + 1] = std::uint8_t(std::lround(c.roughness * 255.0f)), mr[i + 2] = std::uint8_t(std::lround(c.metallic * 255.0f)), mr[i + 3] = 255;
+        }
+    }
+    auto add = [&](std::vector<std::uint8_t> px) {
+        model.images.emplace_back(), pixels.push_back(std::move(px)), sizes.push_back({w, h});
+        gltf::Texture t = sgTex;
+        t.image = int(model.images.size()) - 1, t.fallbackImage = -1;
+        model.textures.push_back(t);
+        return int(model.textures.size()) - 1;
+    };
+    gm.baseColorTexture = gm.specularGlossinessTexture, gm.baseColorTexture.texture = add(std::move(base));
+    gm.metallicRoughnessTexture = gm.specularGlossinessTexture, gm.metallicRoughnessTexture.texture = add(std::move(mr));
+    gm.baseColor = {1, 1, 1, 1}, gm.metallic = 1.0f, gm.roughness = 1.0f; // (all in the textures now)
+}
+
 std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs* codecs, gltf::Model model, const ModelLoadOptions& options) {
     auto out = std::make_shared<Model3D>();
     // Textures: decode each image once, only when a texture uses it (an extension's image first, its fallback only if
@@ -188,10 +234,13 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
     for (gltf::Texture& t : model.textures) {
         if (!decode(t.image) && decode(t.fallbackImage)) { t.image = t.fallbackImage; }
     }
-    // Normal, metal-rough and occlusion maps hold data, not sRGB colour.
+    for (gltf::Material& gm : model.materials) { ConvertSpecGlossTextures(model, gm, pixels, sizes); }
+    // Normal, metal-rough, occlusion and the extensions' scalar maps hold data, not sRGB colour.
     std::vector<bool> isData(model.textures.size(), false);
     for (const gltf::Material& gm : model.materials) {
-        for (const gltf::TextureRef* r : {&gm.normalTexture, &gm.metallicRoughnessTexture, &gm.occlusionTexture}) {
+        const gltf::Material::ExtensionTextures& x = gm.extTextures;
+        for (const gltf::TextureRef* r : {&gm.normalTexture, &gm.metallicRoughnessTexture, &gm.occlusionTexture, &x.clearcoat, &x.clearcoatRoughness,
+                                          &x.clearcoatNormal, &x.sheenRoughness, &x.specular, &x.transmission, &x.thickness}) {
             if (r->texture >= 0 && std::size_t(r->texture) < isData.size()) { isData[std::size_t(r->texture)] = true; }
         }
     }
@@ -222,6 +271,9 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
         m.alpha = gm.alphaMode == gltf::Material::Alpha::Mask ? Material3D::Alpha::Mask : gm.alphaMode == gltf::Material::Alpha::Blend ? Material3D::Alpha::Blend : Material3D::Alpha::Opaque;
         m.alphaCutoff = gm.alphaCutoff, m.doubleSided = gm.doubleSided, m.unlit = gm.unlit;
         m.pbr = gm.ext;
+        const gltf::Material::ExtensionTextures& x = gm.extTextures;
+        m.pbrTextures = {tex(x.clearcoat), tex(x.clearcoatRoughness), tex(x.clearcoatNormal), tex(x.sheenColor), tex(x.sheenRoughness),
+                         tex(x.specular), tex(x.specularColor), tex(x.transmission), tex(x.thickness)};
         out->materials.push_back(m);
     }
     for (gltf::Mesh& mesh : model.meshes) {

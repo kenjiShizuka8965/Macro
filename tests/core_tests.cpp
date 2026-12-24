@@ -292,6 +292,23 @@ static void TestGltfExtensions() {
         CHECK(gltf::Load({reinterpret_cast<const std::byte*>(av.data()), av.size()}, [](std::string_view) { return std::optional<ByteBuffer>(ByteBuffer(4)); }, ma, &error));
         CHECK(ma.textures.size() == 1 && ma.textures[0].image == 1 && ma.textures[0].fallbackImage == 0 && ma.warnings.empty());
     }
+    { // KHR_materials_pbrSpecularGlossiness -> metallic-roughness: a dielectric stays one, a gold specular turns metal
+        const gltf::SpecGlossToMetalRough d = gltf::ConvertSpecGloss({0.5f, 0.5f, 0.5f}, {0.04f, 0.04f, 0.04f}, 0.25f);
+        CHECK(d.metallic < 0.01f && std::fabs(d.baseColor.x - 0.5f) < 0.02f && std::fabs(d.roughness - 0.75f) < 1e-6f);
+        const gltf::SpecGlossToMetalRough g = gltf::ConvertSpecGloss({0, 0, 0}, {1.0f, 0.766f, 0.336f}, 1.0f);
+        CHECK(g.metallic > 0.99f && std::fabs(g.baseColor.y - 0.766f) < 0.02f && g.roughness == 0.0f);
+    }
+    { // the PBR extensions' textures are read (pbr_textures.gltf: clearcoat + sheen maps, a spec-gloss texture)
+        std::string pt;
+        CHECK(ReadFileUtf8("tests/data/gltf/pbr_textures.gltf", pt));
+        gltf::Model mp;
+        CHECK(gltf::Load({reinterpret_cast<const std::byte*>(pt.data()), pt.size()}, {}, mp, &error) && mp.materials.size() == 2);
+        if (mp.materials.size() == 2) {
+            CHECK(mp.materials[0].extTextures.clearcoat.texture == 0 && mp.materials[0].extTextures.clearcoatRoughness.texture == 0 && mp.materials[0].extTextures.sheenColor.texture == 1);
+            CHECK(mp.materials[1].specularGlossiness && mp.materials[1].specularGlossinessTexture.texture == 2 && mp.materials[1].baseColorTexture.texture == 3);
+            CHECK(mp.warnings.empty());
+        }
+    }
     // KHR_materials_variants: a second material picked by variant "red".
     std::string var = text;
     var.replace(var.find(R"("material":0}]}])"), 16, R"("material":0,"extensions":{"KHR_materials_variants":{"mappings":[{"material":1,"variants":[0]}]}}}]}])");

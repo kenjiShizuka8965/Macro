@@ -50,6 +50,13 @@ struct ToonShading {
     bool hull = false;                         ///< (renderer-internal: marks the outline copy of a draw)
 };
 
+/// Textures of the PBR extensions (glTF KHR_materials_*), each multiplying its factor in Material3D::pbr; the channel
+/// each one reads follows glTF: clearcoat .r, clearcoatRoughness .g, sheenColor .rgb, sheenRoughness .a, specular .a,
+/// specularColor .rgb, transmission .r, thickness .g. Drawn by the gfx renderer.
+struct PbrTextureSet {
+    TextureId clearcoat{}, clearcoatRoughness{}, clearcoatNormal{}, sheenColor{}, sheenRoughness{}, specular{}, specularColor{}, transmission{}, thickness{};
+};
+
 struct Material3D {
     enum class Alpha : std::uint8_t { Opaque, Mask, Blend };
     Color baseColor = Color::White();
@@ -65,6 +72,7 @@ struct Material3D {
     /// Clearcoat, sheen, specular / ior, transmission, volume, diffuse transmission (glTF KHR_materials_*):
     /// drawn by the gfx renderer (the GL one ignores them).
     PbrExtensions pbr;
+    PbrTextureSet pbrTextures;
     ToonShading toon; ///< anime shading; replaces PBR lighting (and the PBR extensions) when enabled
 };
 
