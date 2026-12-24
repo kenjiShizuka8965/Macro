@@ -1,4 +1,46 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
+# PROPOSED full plan (24 Dec 16:09, waiting for the user's accept / changes) - every open item, in order
+A. Deadlines first (Turbo Racers by 1 Jan, coursework Part 2 due Mon 4 Jan 23:59)
+  1. Windows back on CI (xtx boots Windows): MSVC-relevant, JIT on Win64, 5 days of untested changes
+  2. Turbo Racers on the current engine: bump the pinned engine (57eea51 -> HEAD), fix API breaks, commit the game's
+     local changes, playtest; check the brief's demo rubric (hazards / projectiles / lives / game over / restart)
+  3. Coursework deliverables: Visual Studio project generation + an MSVC compile, CMake regenerated (gen_cmake.py is
+     stale), leak check (LSan) for the notes, physics Exit-event + mid-frame-destroy tests, the 2-4 page notes,
+     the archive; personal-info rules as always
+B. Networking: allocation-free receive -> HTTP client -> OS TLS -> wss:// -> relay-only loss to Mac residents ->
+   invite QR codes -> sound invites (acoustic modem); then net perf (Poly1305 SIMD, Windows USO/URO, send pacing),
+   mesh relay budgets, net_sim scaling, macro_relay idle wait + room auth
+C. wasm: libmacro_wasm behind a core script-runtime interface; security (fuzz target, speculation masking, browser
+   memory cap, host API review); interpreter superinstructions; on-disk compiled-code cache (true AoT)
+D. Media codecs: animated GIF / WebP / APNG (own decoders), AVIF, UI image element that animates, audio format gaps
+E. Demo app: Twitch chat viewer (7TV / BTTV / FFZ), web first
+F. glTF: KHR_texture_basisu, EXT_texture_avif, spec-gloss, xmp; sample-asset coverage report in CI
+G. USD (USDA -> USDC -> USDZ) and OBJ / FBX / PLY / STL
+H. Steamworks module (identity, achievements, rich presence, overlay, lobbies + Steam networking transport, Workshop)
+I. CI and code quality: GCC build job, gcov coverage job, tests where coverage is low, chat-web background tab,
+   m5-air benchmark method, energy attribution for sub-ms ops, step-gap / uploads / device-wait CI gates, split
+   Document.cpp and the big test files, gfx + module tests under ASan, cache-miss investigation
+J. Documentation pass: guide chapters since 21 Dec, header reference index, doc-comment lint rule
+K. Renderer and GPU perf: depth as a lit-pass output (F3) + readable scene depth, F7 uniforms / F8 vertex loads,
+   F4 native raster chains, F10 software tiling, narrower Vulkan barriers, frame recording without copies,
+   compute BVH4 + ordered descent, skinned meshes in the RT BVH (refit), selective RT compacted list, AO bake fixes +
+   lightmaps / probes, path tracer materials + denoiser, matmul shared-memory tuning, colour grading LUT /
+   vignette / grain, lens flare, octahedral impostors, splat LOD / streaming / SPZ v4, GPU vector paths for SVG
+L. Video and HDR: FFmpeg Vulkan hwaccel, VideoToolbox -> Metal, WebCodecs, 10-bit P010; HDR on WebGPU, SDR white
+   level on Windows, Metal headroom on screen change, settings toggle
+M. Web: keep ticking in background tabs, WebRTC voice (browser Opus + AEC), wasm size (wasm-opt, brotli), web fonts
+   through canvas, browser transport order (SSE -> WebTransport -> WebRTC)
+N. Engine features: multi-window, split-screen 2P in Turbo Racers, imui tables / colour picker / plots / profiler
+   panel, UI context menu, macOS IME / dead keys, flex + grid intrinsic sizing, fixed-rate physics with
+   interpolation, frame arenas + SoA audit, projectile system (AuthoritativeSim.md), editor: local-space child
+   transforms (prefab overrides), real meshes in the 3D view
+O. Characters / VR: report E ranking (predictive walk cycle...), Body IK capsules + self collision, retarget in
+   model_viewer, gaze filter tuning from CSVs, VR perf (53 fps), round fovea / OpenXR 1.1 foveation
+P. Later (needs a decision or the user): NEDO cloth, .blend import, distributed baking, WarGames homage, visual novel,
+   mascot NPC, ML module work; user checks (macOS DualSense / IME, PSVR2 HDR, manual tests M1-M16, Firefox file://)
+Q. TODO prune: remove done / superseded entries (emoji, docking, LAN discovery + invites, F2, render-validate gallery,
+   xtx Chrome, stb_truetype notes, Part 1 leftovers) so TODO matches this plan
+
 # Next plan (user 24 Dec 15:42) - this order; targeted tests while working, one full check at the end
 1. Networking
    a. Allocation-free receive: NetEvent payloads as views into pooled buffers (a per-transport arena recycled each
