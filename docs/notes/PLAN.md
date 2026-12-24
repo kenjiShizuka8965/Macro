@@ -1,4 +1,36 @@
-<!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
+# Engine plan (user 24 Dec 02:17) - this order; each item: targeted tests while working, one full check at the end
+1. Renderer follow-ups
+   a. Lit pass depth output (MRT, report F3): occlusion culling for views without a depth pre-pass (last frame's depth)
+   b. Sky: multiple scattering (Hillaire 32x32 LUT); then the night sky - sun / moon ephemeris from date + place,
+      moon phases + light, star catalogue (Yale BSC, public domain), Milky Way, eclipses (geometry + red umbra)
+   c. Tensor ops: read the m5-air probe log; fix the MSL until it compiles; fp32 A/B decides the default
+2. GPU perf/watt report F (docs/research/reports/2026-12-23-F-...): F2 matrix path double buffering, F4 native raster
+   chains, F5 per-draw constants from the record, F6 subgroup ops, F7 uvec4 uniforms + vector stores, F8 float4 vertex
+   loads, F9 copy kernel shape + driver copy op, F10 software backend tiling - each measured on CI
+3. Item 7 rest: HDR display output (scRGB on Windows / Vulkan HDR10 swapchain, EDR on Metal, PQ / HLG tone map)
+4. Item 6: instanced + VAT draws in the RT BVH; selective RT (benefit map, blue-noise subset, compacted pixel list,
+   temporal accumulation); bake tracer starting with 1-ray AO (then lightmaps / probes)
+5. Item 5: hardware video - VUI colour matrix / range, GL GPU conversion, FFmpeg Vulkan hwaccel on our VkDevice,
+   VideoToolbox CVPixelBuffer -> Metal, WebCodecs importExternalTexture
+6. Item 4: procedural characters - grip selection, hugs, wire lean / bump / hand hold into ProceduralRig
+7. Item 8: immediate-mode UI library (Dear ImGui-like) on the 2D renderer: windows, widgets, docking later
+8. Split screen + multiple windows: IViewports (2D) + 3D views per region, per-camera culling, per-player action maps
+   / gamepads / HUD canvases / mouse-to-view, Turbo Racers 2P demo; then multi-window (platform window list,
+   swapchain per window on every backend, window-tagged input)
+9. Networking: allocation-free Poll, recvmmsg / sendmmsg batching, pacing + BBR-lite, blob transfer (progress /
+   hash / resume), hole punching, peer relay, rendezvous + relay server, rollback sessions; Steam + WebRTC later
+10. Memory & testing: per-frame arenas in GfxScene3D::Record, JSON into an arena, Run+Wait latency, more subsystems in
+    subsystem_stress (audio, UI, physics, assets, net, renderer), gfx / module tests under ASan
+11. CI issues: p2p relay-only loss, xtx-linux browser tests (Chrome), xtx-win runner, render-validate parity
+12. Path tracer (progressive, on the compute BVH / ray queries; denoiser later) - reference renders + bakes
+13. SVG renderer (paths, fills / strokes, gradients; on the 2D renderer; feeds the UI + text work)
+14. Impostors (octahedral billboards baked from meshes; forests / crowds at distance)
+15. Post effects: vignette, film grain, chromatic aberration, lens dirt / flare, sharpen
+16. Retained-mode UI toolkit and everything around it: DOM driven from C++, the HTML/CSS renderer folded in, scrolling
+    everywhere, full text renderer (shaping / kerning, UTF-8, emoji, bidi, hinting, subpixel), then the Godot-like
+    editor (scene tree, inspector, asset browser, play mode)
+Fixed dates still stand: Visual Studio check with the user (T3) before the game, Turbo Racers by 1 Jan, notes + final CI 3 Jan.
+
 # Engine sprint to the game (user 23 Dec 02:03; promo: 2x usage until 3 Jan, ~50% of this week's quota used)
 Finish more engine work before Turbo Racers. Order:
 1. [done] Splat perf in CI: sort + raster per million splats, gl / gfx, SH degree 0-3 (xtx, M1, M5, llvmpipe).
