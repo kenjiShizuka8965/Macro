@@ -1,0 +1,108 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+class "_class_Lamp"
+{
+    def Sphere "Bulb"
+    {
+        color3f[] primvars:displayColor = [(0, 1, 0)]
+        double radius = 0.25
+    }
+}
+
+def Xform "Lamp1" (
+    prepend inherits = </_class_Lamp>
+    prepend specializes = </_spec_Base>
+)
+{
+    double3 xformOp:translate = (0, 3, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+class "_spec_Base"
+{
+    def Cube "Block"
+    {
+        double size = 0.5
+    }
+}
+
+def PointInstancer "Inst"
+{
+    quath[] orientations = [(1, 0, 0, 0), (1, 0, 0, 0), (1, 0, 0, 0)]
+    point3f[] positions = [(-2, 0, 0), (0, 0, 5), (2, 0, 0)]
+    int[] protoIndices = [0, 1, 0]
+    rel prototypes = [
+        </Inst/Protos/Box>,
+        </Inst/Protos/Tree>,
+    ]
+    float3[] scales = [(1, 1, 1), (2, 2, 2), (1, 1, 1)]
+
+    def "Protos"
+    {
+        def Cube "Box"
+        {
+            double size = 1
+        }
+
+        def Xform "Tree"
+        {
+            def Cylinder "Trunk"
+            {
+                double height = 1
+            }
+
+            def Sphere "Crown"
+            {
+                double3 xformOp:translate = (0, 1, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+}
+
+def SkelRoot "Face" (
+    prepend apiSchemas = ["SkelBindingAPI"]
+)
+{
+    rel skel:animationSource = </Face/Anim>
+    rel skel:skeleton = </Face/Skel>
+
+    def SkelAnimation "Anim"
+    {
+        uniform token[] blendShapes = ["Lift"]
+        float[] blendShapeWeights.timeSamples = {
+            0: [0],
+            24: [1],
+        }
+    }
+
+    def Mesh "Quad" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        uniform token[] skel:blendShapes = ["Lift"]
+        rel skel:blendShapeTargets = </Face/Quad/Lift>
+
+        def BlendShape "Lift"
+        {
+            uniform vector3f[] offsets = [(0, 1, 0)]
+            uniform int[] pointIndices = [3]
+        }
+    }
+
+    def Skeleton "Skel"
+    {
+        uniform matrix4d[] bindTransforms = [( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )]
+        uniform token[] joints = ["J"]
+        uniform matrix4d[] restTransforms = [( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )]
+    }
+}
+

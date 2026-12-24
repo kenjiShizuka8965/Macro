@@ -108,6 +108,7 @@ struct Prim {
     std::vector<Prim> children;
     // Composition arcs (resolved by Compose, then cleared):
     std::vector<std::pair<std::string, std::string>> references; ///< (asset, prim path); references and payloads alike; asset "" = this layer
+    std::vector<std::string> inherits, specializes; ///< class prims of this layer (inherits: stronger than variants; specializes: weakest)
     std::vector<std::pair<std::string, std::string>> variantSelection; ///< (set, chosen variant)
     std::vector<std::pair<std::string, std::vector<std::pair<std::string, Prim>>>> variantSets; ///< set -> (variant, its opinions)
 };
@@ -193,7 +194,7 @@ struct Parser {
     /// `( key = value ... )` after the opening parenthesis; returns the entries met (list ops: their key). Composition
     /// arcs go to `arcs` (references / payload / subLayers) and `variants` (the selection dictionary).
     std::unordered_map<std::string, Value> ParseMetadata(std::vector<std::pair<std::string, std::string>>* arcs = nullptr,
-                                                         std::vector<std::pair<std::string, std::string>>* variants = nullptr) {
+                                                         std::vector<std::pair<std::string, std::string>>* variants = nullptr, Prim* classes = nullptr) {
         std::unordered_map<std::string, Value> out;
         while (!lex.bad && !lex.Accept(')')) {
             Token t = lex.Next();
@@ -204,6 +205,12 @@ struct Parser {
             const std::string key(t.text);
             Value v;
             if (!lex.Accept('=')) { out[key]; continue; }
+            if (key == "inherits" || key == "specializes") {
+                std::vector<std::pair<std::string, std::string>> found;
+                ParseArcs(found);
+                if (classes && !deleted) { for (const auto& f : found) { (key == "inherits" ? classes->inherits : classes->specializes).push_back(f.second); } }
+                continue;
+            }
             if (key == "references" || key == "payload" || key == "subLayers") {
                 std::vector<std::pair<std::string, std::string>> found;
                 ParseArcs(found);
@@ -226,7 +233,6 @@ struct Parser {
             ParseValue(v);
             out[key] = std::move(v);
         }
-        if (out.count("inherits") && !warnedReferences) { Warn("inherits / specializes are not followed"), warnedReferences = true; }
         return out;
     }
     void ParseBody(Prim& p) {
@@ -303,7 +309,7 @@ struct Parser {
         if (t.kind != Tok::String) { lex.bad = true; return; }
         p.name = std::string(t.text);
         p.path = parentPath + "/" + p.name;
-        if (lex.Accept('(')) { ParseMetadata(&p.references, &p.variantSelection); }
+        if (lex.Accept('(')) { ParseMetadata(&p.references, &p.variantSelection, &p); }
         ParseBody(p);
     }
 };
@@ -540,6 +546,42 @@ struct Converter {
             }
         }
     }
+    /// The bound SkelAnimation's blendShapeWeights on this mesh node (as a morph weights channel, in the mesh's order).
+    void AnimateBlendShapes(int node) {
+        gltf::Node& n = out.nodes[std::size_t(node)];
+        const gltf::Mesh& mesh = out.meshes[std::size_t(n.mesh)];
+        n.weights = mesh.weights;
+        if (mesh.targetNames.empty()) { return; }
+        const auto a = byPath.find(boundAnimation);
+        if (a == byPath.end()) { return; }
+        const Attr* names = Find(*a->second, "blendShapes");
+        const Attr* w = Find(*a->second, "blendShapeWeights");
+        if (!names || !w) { return; }
+        std::vector<int> slot(names->value.strs.size(), -1); // animation entry -> the mesh's target
+        for (std::size_t i = 0; i < slot.size(); ++i) {
+            const auto it = std::find(mesh.targetNames.begin(), mesh.targetNames.end(), names->value.strs[i]);
+            if (it != mesh.targetNames.end()) { slot[i] = int(it - mesh.targetNames.begin()); }
+        }
+        auto weightsOf = [&](const std::vector<double>& v) {
+            std::vector<float> out(mesh.targetNames.size(), 0.0f);
+            for (std::size_t i = 0; i < slot.size() && i < v.size(); ++i) { if (slot[i] >= 0) { out[std::size_t(slot[i])] = float(v[i]); } }
+            return out;
+        };
+        n.weights = weightsOf(w->value.nums);
+        if (w->samples.size() < 2) { return; }
+        gltf::AnimationSampler smp;
+        smp.components = int(mesh.targetNames.size());
+        for (const auto& [t, v] : w->samples) {
+            const float seconds = float(t / std::max(timeCodesPerSecond, 1e-6));
+            smp.times.push_back(seconds);
+            const std::vector<float> ws = weightsOf(v.nums);
+            smp.values.insert(smp.values.end(), ws.begin(), ws.end());
+            animation.duration = std::max(animation.duration, seconds);
+        }
+        animation.samplers.push_back(std::move(smp));
+        animation.channels.push_back({node, int(animation.samplers.size()) - 1, gltf::AnimationChannel::Path::Weights});
+    }
+
     /// Per point: the 4 strongest (joint, weight) influences, joints mapped through the mesh's own joint order.
     bool SkinWeights(const Prim& mesh, std::size_t points, std::vector<std::array<std::uint16_t, 4>>& joints, std::vector<Vec4>& weights) {
         const Attr* ji = Find(mesh, "primvars:skel:jointIndices");
@@ -691,6 +733,29 @@ struct Converter {
         std::vector<std::array<std::uint16_t, 4>> skinJoints;
         std::vector<Vec4> skinWeights;
         const bool skinned = !boundSkeleton.empty() && SkinWeights(p, points, skinJoints, skinWeights);
+        // UsdSkel blend shapes: per point position (and normal) offsets of each target, sparse through pointIndices.
+        std::vector<std::vector<Vec3>> shapePos, shapeNrm;
+        std::vector<std::string> shapeNames;
+        if (const Attr* names = Find(p, "skel:blendShapes"); names && p.connections.count("skel:blendShapeTargets")) {
+            const auto& targets = p.connections.at("skel:blendShapeTargets");
+            for (std::size_t k = 0; k < names->value.strs.size() && k < targets.size(); ++k) {
+                const auto bs = byPath.find(targets[k]);
+                if (bs == byPath.end()) { continue; }
+                const Attr* off = Find(*bs->second, "offsets");
+                const Attr* nof = Find(*bs->second, "normalOffsets");
+                const Attr* pix = Find(*bs->second, "pointIndices");
+                if (!off) { continue; }
+                std::vector<Vec3> dp(points), dn(nof ? points : 0);
+                const std::size_t n = off->value.nums.size() / 3;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const std::size_t pt = pix && i < pix->value.nums.size() ? std::size_t(pix->value.nums[i]) : i;
+                    if (pt >= points) { continue; }
+                    dp[pt] = {float(off->value.nums[i * 3]), float(off->value.nums[i * 3 + 1]), float(off->value.nums[i * 3 + 2])};
+                    if (nof && nof->value.nums.size() >= (i + 1) * 3) { dn[pt] = {float(nof->value.nums[i * 3]), float(nof->value.nums[i * 3 + 1]), float(nof->value.nums[i * 3 + 2])}; }
+                }
+                shapePos.push_back(std::move(dp)), shapeNrm.push_back(std::move(dn)), shapeNames.push_back(names->value.strs[k]);
+            }
+        }
         // Materials per face: the mesh's binding, then GeomSubsets' (materialBind family).
         const int meshMaterial = Material(Binding(p));
         std::vector<int> faceMaterial(faces, meshMaterial);
@@ -711,7 +776,7 @@ struct Converter {
             const std::size_t n = C[f] > 0 ? std::size_t(C[f]) : 0;
             const int material = faceMaterial[f];
             auto [pit, fresh] = primOf.try_emplace(material, mesh.primitives.size());
-            if (fresh) { mesh.primitives.emplace_back().material = material, welds.emplace_back(); }
+            if (fresh) { mesh.primitives.emplace_back().material = material, welds.emplace_back(), mesh.primitives.back().targets.resize(shapePos.size()); }
             gltf::Primitive& prim = mesh.primitives[pit->second];
             auto& weld = welds[pit->second];
             const bool useColor = material < 0 && colors;
@@ -733,6 +798,10 @@ struct Converter {
                         prim.uv0.push_back(key.t >= 0 ? Vec2{float((*uvs.vals)[e]), 1.0f - float((*uvs.vals)[e + 1])} : Vec2{}); // USD's t runs up
                     }
                     if (skinned) { prim.joints.push_back(skinJoints[pt]), prim.weights.push_back(skinWeights[pt]); }
+                    for (std::size_t k = 0; k < shapePos.size(); ++k) {
+                        prim.targets[k].positions.push_back(shapePos[k][pt]);
+                        if (!shapeNrm[k].empty()) { prim.targets[k].normals.push_back(shapeNrm[k][pt]); }
+                    }
                     if (useColor) {
                         const long long ce = colors.Element(f, corner, pt);
                         const auto e = std::size_t(std::max<long long>(ce, 0)) * 3;
@@ -753,6 +822,7 @@ struct Converter {
         }
         std::erase_if(mesh.primitives, [](const gltf::Primitive& prim) { return prim.indices.empty(); });
         if (mesh.primitives.empty()) { return true; }
+        mesh.targetNames = shapeNames, mesh.weights.assign(shapeNames.size(), 0.0f);
         out.meshes.push_back(std::move(mesh));
         meshIndex = int(out.meshes.size()) - 1;
         return true;
@@ -788,6 +858,56 @@ struct Converter {
         mesh.primitives.push_back(std::move(prim));
         out.meshes.push_back(std::move(mesh));
         return int(out.meshes.size()) - 1;
+    }
+
+    /// UsdGeomPointInstancer: each prototype's meshes become nodes under the instancer, each drawn at every instance
+    /// (Node::instances: instance transform x the mesh's place inside its prototype).
+    bool Instancer(const Prim& p, int self, std::string& error) {
+        const auto protos = p.connections.find("prototypes");
+        const Attr* idx = Find(p, "protoIndices");
+        const Attr* pos = Find(p, "positions");
+        if (protos == p.connections.end() || !idx || !pos) { return true; }
+        const Attr* ori = Find(p, "orientations");
+        const Attr* scl = Find(p, "scales");
+        const std::size_t count = std::min(idx->value.nums.size(), pos->value.nums.size() / 3);
+        for (std::size_t k = 0; k < protos->second.size(); ++k) {
+            const auto proto = byPath.find(protos->second[k]);
+            if (proto == byPath.end()) { out.warnings.push_back("prototype " + protos->second[k] + " is not in the stage"); continue; }
+            std::vector<Mat4> placements;
+            for (std::size_t i = 0; i < count; ++i) {
+                if (std::size_t(idx->value.nums[i]) != k) { continue; }
+                const std::vector<double>& P = pos->value.nums;
+                Mat4 m = Mat4::Translation({float(P[i * 3]), float(P[i * 3 + 1]), float(P[i * 3 + 2])});
+                if (ori && ori->value.nums.size() >= (i + 1) * 4) {
+                    const std::vector<double>& q = ori->value.nums; // (w, x, y, z)
+                    m = m * Mat4::Rotation(Quat{float(q[i * 4 + 1]), float(q[i * 4 + 2]), float(q[i * 4 + 3]), float(q[i * 4])}.Normalized());
+                }
+                if (scl && scl->value.nums.size() >= (i + 1) * 3) { m = m * Mat4::Scale({float(scl->value.nums[i * 3]), float(scl->value.nums[i * 3 + 1]), float(scl->value.nums[i * 3 + 2])}); }
+                placements.push_back(m);
+            }
+            if (placements.empty()) { continue; }
+            // The prototype as usual (a detached subtree), then one instanced node per mesh in it, placed by the path
+            // of local transforms from the prototype's root down to that mesh.
+            const int root = Node(*proto->second, -1, error);
+            if (root == -2) { return false; }
+            if (root < 0) { continue; }
+            std::vector<std::pair<int, Mat4>> stack{{root, Mat4{}}};
+            while (!stack.empty()) {
+                const auto [ni, parentM] = stack.back();
+                stack.pop_back();
+                const gltf::Node& n = out.nodes[std::size_t(ni)];
+                const Mat4 local = parentM * Mat4::Translation(n.translation) * Mat4::Rotation(n.rotation) * Mat4::Scale(n.scale);
+                if (n.mesh >= 0) {
+                    gltf::Node inst;
+                    inst.name = n.name, inst.mesh = n.mesh, inst.parent = self;
+                    for (const Mat4& placement : placements) { inst.instances.push_back(placement * local); }
+                    out.nodes.push_back(std::move(inst));
+                    out.nodes[std::size_t(self)].children.push_back(int(out.nodes.size()) - 1);
+                }
+                for (int c : out.nodes[std::size_t(ni)].children) { stack.emplace_back(c, local); }
+            }
+        }
+        return true;
     }
 
     /// A node for each drawable / grouping prim (not materials, shaders, classes or invisible / guide prims).
@@ -858,6 +978,8 @@ struct Converter {
             const Attr* gb = Find(p, "primvars:skel:geomBindTransform");
             pendingSkins.push_back({self, boundSkeleton, gb ? MatrixAt(gb->value.nums, 0) : Mat4{}});
         }
+        if (out.nodes[std::size_t(self)].mesh >= 0) { AnimateBlendShapes(self); }
+        if (p.type == "PointInstancer") { return Instancer(p, self, error) ? self : -2; } // (its prototypes are drawn only through it)
         for (const Prim& c : p.children) {
             const int child = Node(c, self, error);
             if (child == -2) { return -2; }
@@ -1457,6 +1579,7 @@ bool ParseCrate(std::span<const std::byte> bytes, Layer& layer, std::string* err
         for (const auto& [name, rep] : fieldsOf(s.fieldSet)) {
             Value v;
             if (name == "references" || name == "payload") { c.UnpackArcs(rep, p.references); continue; }
+            if (name == "inheritPaths" || name == "specializes") { if (c.Unpack(rep, v)) { (name == "inheritPaths" ? p.inherits : p.specializes) = v.strs; } continue; }
             if (!c.Unpack(rep, v)) { continue; }
             if (name == "typeName" && !v.strs.empty()) { p.type = v.strs[0]; }
             else if (name == "specifier" && !v.strs.empty()) { p.specifier = v.strs[0]; }
@@ -1564,6 +1687,8 @@ void MergeWeaker(Prim& strong, const Prim& weak) {
     }
     for (const auto& [name, t] : weak.connections) { strong.connections.try_emplace(name, t); }
     strong.references.insert(strong.references.end(), weak.references.begin(), weak.references.end());
+    strong.inherits.insert(strong.inherits.end(), weak.inherits.begin(), weak.inherits.end());
+    strong.specializes.insert(strong.specializes.end(), weak.specializes.begin(), weak.specializes.end());
     for (const auto& sel : weak.variantSelection) {
         if (std::none_of(strong.variantSelection.begin(), strong.variantSelection.end(), [&](const auto& e) { return e.first == sel.first; })) { strong.variantSelection.push_back(sel); }
     }
@@ -1627,7 +1752,20 @@ struct Composer {
         for (Prim& p : layer.root.children) { ComposePrim(p, layer, readFile, folder, depth, variants); }
     }
     void ComposePrim(Prim& p, Layer& layer, const gltf::FileReader& readFile, const std::string& folder, int depth, bool variants) {
-        for (int round = 0; round < 8 && ((variants && !p.variantSets.empty()) || !p.references.empty()); ++round) {
+        auto classArcs = [&](std::vector<std::string>& paths) { // class prims of this layer, remapped onto p
+            auto list = std::move(paths);
+            paths.clear();
+            for (const std::string& path : list) {
+                const Prim* target = FindPrim(layer.root, path);
+                if (!target || target == &p) { warnings.push_back("class " + path + ": no such prim"); continue; }
+                Prim copy = *target;
+                RemapPaths(copy, target->path, p.path);
+                copy.name = p.name, copy.specifier = p.specifier;
+                MergeWeaker(p, copy);
+            }
+        };
+        for (int round = 0; round < 8 && ((variants && !p.variantSets.empty()) || !p.references.empty() || !p.inherits.empty() || !p.specializes.empty()); ++round) {
+            classArcs(p.inherits);
             auto sets = variants ? std::move(p.variantSets) : decltype(p.variantSets)();
             if (variants) { p.variantSets.clear(); }
             for (auto& [set, variants] : sets) { // the selected variant (or the first)
@@ -1660,6 +1798,7 @@ struct Composer {
                 copy.name = p.name;
                 MergeWeaker(p, copy);
             }
+            classArcs(p.specializes);
         }
         for (Prim& c : p.children) { ComposePrim(c, layer, readFile, folder, depth, variants); }
     }

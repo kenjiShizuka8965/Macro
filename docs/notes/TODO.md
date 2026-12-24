@@ -77,7 +77,7 @@
 - [x] USDA + USDZ import (core/Usd, 2026-12-24)
 - [x] USDC crate reader, FBX import via ufbx (24 Dec)
 - [x] USD composition, UsdSkel, UsdLux, cameras, implicit shapes, transform animation (24 Dec)
-- [ ] USD leftovers: inherits / specializes, blend shapes (UsdSkelBlendShape), instancing (PointInstancer)
+- [x] USD inherits / specializes, blend shapes, PointInstancer (24 Dec)
 
 ## I. Steamworks
 - [ ] steam module (-Dsteamworks_sdk=PATH; SDK at /home/claude/work/sdk/sdk, NEVER committed; app 480): identity /

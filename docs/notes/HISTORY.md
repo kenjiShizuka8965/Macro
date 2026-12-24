@@ -1810,3 +1810,6 @@
 ## 2026-12-24 23:30
 - UsdSkel: skeletons (joint nodes from rest / bind transforms), skel:jointIndices / jointWeights (elementSize, constant, skel:joints remap, 4 strongest), geomBindTransform, SkelAnimation clips (time-sampled translations / rotations / scales), skel:skeleton / animationSource inherited. Checked against OpenUSD's own skinning (tests/data/meshes/skel.usda/.usdc).
 - Lesson: fuzz-short links its own source list - run it before committing parser changes (5df290d fixed a link break).
+
+## 2026-12-24 23:40
+- USD: inherits / specializes (class prims, strength order kept), PointInstancer (prototype meshes as instanced nodes, nested prototypes placed by their local path), UsdSkel blend shapes (sparse offsets -> morph targets) + blendShapeWeights animation. tests/data/meshes/arcs.usda/.usdc (made with usd-core).

@@ -8,11 +8,12 @@
 //          their first value.
 //   .usdc  binary crate files (version 0.4 and later: LZ4 sections, compressed integer / float arrays, time samples).
 //   .usdz  a zip (stored, as the spec requires) holding a .usda or .usdc and its textures.
-// Composition: references and payloads (other layers through `readFile`, or internal), sublayers, variant sets with
-// their selections (a referencing prim may select another), resolved before conversion (local > variants > references).
-// Transform time samples become an animation; implicit shapes (Cube, Sphere, Cylinder, Cone, Capsule, Plane), UsdLux
-// lights, cameras and UsdSkel (skeletons, joint influences, SkelAnimation clips) are read. Not read (reported in
-// `warnings`): inherits / specializes, blend shapes, DomeLight.
+// Composition: references and payloads (other layers through `readFile`, or internal), sublayers, inherits and
+// specializes (class prims of the layer), variant sets with their selections (a referencing prim may select another),
+// resolved before conversion in strength order (local, inherits, variants, references / payloads, specializes).
+// Also read: transform time samples (an animation clip), implicit shapes (Cube, Sphere, Cylinder, Cone, Capsule,
+// Plane), UsdLux lights, cameras, PointInstancer (Node::instances), UsdSkel (skeletons, joint influences, blend shapes,
+// SkelAnimation clips). Not read (reported in `warnings`): DomeLight (use SkyManager), native instancing flags.
 #include <span>
 #include <string>
 #include "macro/core/Gltf.hpp"

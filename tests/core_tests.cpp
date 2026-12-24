@@ -580,6 +580,41 @@ static void TestUsd() {
         }
         CHECK(found);
     }
+    // Inherits + specializes, a point instancer (two prototypes, one nested), a blend shape animated by SkelAnimation.
+    for (const char* ext : {"usda", "usdc"}) {
+        std::string src;
+        CHECK(ReadFileUtf8(std::string("tests/data/meshes/arcs.") + ext, src));
+        gltf::Model m;
+        const bool ok = usd::Load(std::as_bytes(std::span(src)), std::string("arcs.") + ext, {}, m, &error);
+        CHECK(ok);
+        if (!ok) { std::printf("usd arcs (%s): %s\n", ext, error.c_str()); continue; }
+        auto node = [&](const char* name) { return std::find_if(m.nodes.begin(), m.nodes.end(), [&](const gltf::Node& n) { return n.name == name && (n.mesh >= 0 || !n.instances.empty()); }); };
+        const auto bulb = node("Bulb"), block = node("Block");
+        CHECK(bulb != m.nodes.end() && block != m.nodes.end());
+        if (bulb != m.nodes.end()) {
+            CHECK(std::fabs(bulb->world.Translation().y - 3.0f) < 1e-5f && m.meshes[std::size_t(bulb->mesh)].primitives[0].colors.at(0).y == 1.0f);
+        }
+        // instancer: Box at x = -2 and 2; the tree once at (0, 0, 5) scaled 2, its crown 1 above the trunk -> (0, 2, 5)
+        int boxes = 0, crowns = 0;
+        for (const gltf::Node& n : m.nodes) {
+            if (n.instances.empty()) { continue; }
+            if (n.name == "Box") { boxes += int(n.instances.size()); CHECK(std::fabs(std::fabs(n.instances[0].Translation().x) - 2.0f) < 1e-5f); }
+            if (n.name == "Crown") { ++crowns; CHECK((n.instances[0].Translation() - Vec3{0, 2, 5}).Length() < 1e-4f); }
+        }
+        CHECK(boxes == 2 && crowns == 1);
+        // the blend shape: weight 0 -> 1 over a second; point 3 rises by 1
+        const auto quad = node("Quad");
+        CHECK(quad != m.nodes.end() && !m.animations.empty());
+        if (quad != m.nodes.end() && !m.animations.empty()) {
+            const gltf::Mesh& qm = m.meshes[std::size_t(quad->mesh)];
+            CHECK(qm.targetNames.size() == 1 && qm.primitives[0].targets.size() == 1);
+            gltf::Animate(m, m.animations[0], 1.0f, false);
+            CHECK(quad->weights.size() == 1 && std::fabs(quad->weights[0] - 1.0f) < 1e-5f);
+            float lift = 0.0f;
+            for (const Vec3& d : qm.primitives[0].targets[0].positions) { lift = std::max(lift, d.y); }
+            CHECK(lift == 1.0f);
+        }
+    }
     for (std::size_t cut = 0; cut < crate.size(); cut += 37) { // truncated crates fail cleanly
         gltf::Model t;
         (void)usd::Load({reinterpret_cast<const std::byte*>(crate.data()), cut}, "a.usdc", {}, t, &error);
