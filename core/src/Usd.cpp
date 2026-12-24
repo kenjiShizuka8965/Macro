@@ -97,6 +97,7 @@ struct Attr {
     Value value;
     std::vector<std::pair<double, Value>> samples; ///< time samples (time codes), in order; `value` = the default or the first
     std::string interpolation; ///< primvars: "vertex", "faceVarying", ...
+    int elementSize = 1;       ///< primvars: values per element (skel:jointIndices / jointWeights: influences per point)
     bool set = false;
 };
 
@@ -276,9 +277,11 @@ struct Parser {
                 if (timeSamples) { ParseTimeSamples(samples); } else { ParseValue(v); }
             }
             std::string interpolation;
+            int elementSize = 0;
             if (lex.Accept('(')) {
                 auto meta = ParseMetadata();
                 if (auto it = meta.find("interpolation"); it != meta.end() && !it->second.strs.empty()) { interpolation = it->second.strs[0]; }
+                if (auto it = meta.find("elementSize"); it != meta.end() && !it->second.nums.empty()) { elementSize = int(it->second.nums[0]); }
             }
             const std::string key(n);
             if (connect || rel) {
@@ -291,6 +294,7 @@ struct Parser {
                 a.samples = std::move(samples);
             } else if (hasValue && !timeSamples) { a.value = std::move(v), a.set = true; }
             if (!interpolation.empty()) { a.interpolation = std::move(interpolation); }
+            if (elementSize > 0) { a.elementSize = elementSize; }
         }
     }
     void ParsePrim(Prim& p, const std::string& parentPath) {
@@ -393,6 +397,12 @@ Mat4 LocalMatrix(const Prim& p, std::vector<std::string>& warnings, double time 
     return m;
 }
 
+Mat4 MatrixAt(const std::vector<double>& v, std::size_t i) { // row vectors, translation last: our column-major memory
+    Mat4 m;
+    if (v.size() >= (i + 1) * 16) { for (int k = 0; k < 16; ++k) { (&m.m[0][0])[k] = float(v[i * 16 + std::size_t(k)]); } }
+    return m;
+}
+
 /// One primvar's value for a corner, through its interpolation and optional indices.
 struct Primvar {
     const std::vector<double>* vals = nullptr;
@@ -446,6 +456,125 @@ struct Converter {
     std::unordered_map<std::string, int> materials, textures;
     double timeCodesPerSecond = 24.0;
     gltf::Animation animation; ///< every animated transform of the stage, as one clip
+    // UsdSkel: the skeleton and animation bound where the traversal is (skel:skeleton / skel:animationSource are
+    // inherited down the tree), the skeletons met, and the meshes to bind once every skeleton has its joint nodes.
+    std::string boundSkeleton, boundAnimation;
+    struct Skeleton { std::vector<std::string> joints; std::vector<int> nodes; std::vector<Mat4> bind; };
+    std::unordered_map<std::string, Skeleton> skeletons;
+    struct PendingSkin { int node; std::string skeleton; Mat4 geomBind; };
+    std::vector<PendingSkin> pendingSkins;
+
+    static std::vector<std::string> JointNames(const Prim& skel) {
+        const auto it = skel.attrs.find("joints");
+        return it == skel.attrs.end() ? std::vector<std::string>() : it->second.value.strs;
+    }
+    /// Joint nodes (children of the skeleton's node) in rest pose, and the animation's keys on them.
+    void BuildSkeleton(const Prim& p, int skelNode) {
+        Skeleton sk;
+        sk.joints = JointNames(p);
+        const Attr* bind = Find(p, "bindTransforms");
+        const Attr* rest = Find(p, "restTransforms");
+        std::unordered_map<std::string, int> byName;
+        for (std::size_t j = 0; j < sk.joints.size(); ++j) {
+            const std::string& name = sk.joints[j];
+            const std::size_t slash = name.find_last_of('/');
+            const auto parent = slash == std::string::npos ? byName.end() : byName.find(name.substr(0, slash));
+            const int parentNode = parent == byName.end() ? skelNode : parent->second;
+            const Mat4 bindJ = bind ? MatrixAt(bind->value.nums, j) : Mat4{};
+            Mat4 local = rest && rest->value.nums.size() >= (j + 1) * 16 ? MatrixAt(rest->value.nums, j) : bindJ;
+            if (!(rest && rest->value.nums.size() >= (j + 1) * 16) && parent != byName.end()) { // rest from binds: inverse(parent bind) * bind
+                local = (bind ? MatrixAt(bind->value.nums, std::size_t(std::find(sk.joints.begin(), sk.joints.end(), name.substr(0, slash)) - sk.joints.begin())) : Mat4{}).Inverse() * bindJ;
+            }
+            gltf::Node n;
+            n.name = name.substr(slash == std::string::npos ? 0 : slash + 1);
+            n.parent = parentNode;
+            gltf::SetMatrix(n, local);
+            out.nodes.push_back(std::move(n));
+            const int self = int(out.nodes.size()) - 1;
+            out.nodes[std::size_t(parentNode)].children.push_back(self);
+            byName[name] = self, sk.nodes.push_back(self), sk.bind.push_back(bindJ);
+        }
+        std::string animPath = boundAnimation;
+        if (const auto it = p.connections.find("skel:animationSource"); it != p.connections.end() && !it->second.empty()) { animPath = it->second[0]; }
+        if (const auto a = byPath.find(animPath); a != byPath.end() && a->second->type == "SkelAnimation") { Animate(*a->second, sk); }
+        skeletons[p.path] = std::move(sk);
+    }
+    /// SkelAnimation: per joint translation / rotation / scale arrays (time-sampled or constant).
+    void Animate(const Prim& anim, const Skeleton& sk) {
+        const std::vector<std::string> names = JointNames(anim);
+        std::vector<int> nodeOf(names.size(), -1);
+        for (std::size_t j = 0; j < names.size(); ++j) {
+            const auto it = std::find(sk.joints.begin(), sk.joints.end(), names[j]);
+            if (it != sk.joints.end()) { nodeOf[j] = sk.nodes[std::size_t(it - sk.joints.begin())]; }
+        }
+        const std::pair<const char*, gltf::AnimationChannel::Path> channels[] = {{"translations", gltf::AnimationChannel::Path::Translation},
+                                                                                 {"rotations", gltf::AnimationChannel::Path::Rotation}, {"scales", gltf::AnimationChannel::Path::Scale}};
+        for (const auto& [attrName, path] : channels) {
+            const Attr* a = Find(anim, attrName);
+            if (!a) { continue; }
+            const int comps = path == gltf::AnimationChannel::Path::Rotation ? 4 : 3;
+            auto element = [&](const std::vector<double>& v, std::size_t j, float* outv) {
+                for (int c = 0; c < comps; ++c) { outv[c] = v.size() >= (j + 1) * std::size_t(comps) ? float(v[j * std::size_t(comps) + std::size_t(c)]) : 0.0f; }
+                if (comps == 4) { const float w = outv[0]; outv[0] = outv[1], outv[1] = outv[2], outv[2] = outv[3], outv[3] = w; } // (w, x, y, z) -> x, y, z, w
+            };
+            for (std::size_t j = 0; j < names.size(); ++j) {
+                if (nodeOf[j] < 0) { continue; }
+                gltf::Node& n = out.nodes[std::size_t(nodeOf[j])];
+                float v[4];
+                element(a->value.nums, j, v); // the default / first sample: the pose shown without playing
+                if (path == gltf::AnimationChannel::Path::Translation) { n.translation = {v[0], v[1], v[2]}; }
+                else if (path == gltf::AnimationChannel::Path::Rotation) { n.rotation = Quat{v[0], v[1], v[2], v[3]}.Normalized(); }
+                else { n.scale = {v[0], v[1], v[2]}; }
+                if (a->samples.size() < 2) { continue; }
+                gltf::AnimationSampler smp;
+                smp.components = comps;
+                for (const auto& [t, val] : a->samples) {
+                    const float seconds = float(t / std::max(timeCodesPerSecond, 1e-6));
+                    smp.times.push_back(seconds);
+                    element(val.nums, j, v);
+                    smp.values.insert(smp.values.end(), v, v + comps);
+                    animation.duration = std::max(animation.duration, seconds);
+                }
+                animation.samplers.push_back(std::move(smp));
+                animation.channels.push_back({nodeOf[j], int(animation.samplers.size()) - 1, path});
+            }
+        }
+    }
+    /// Per point: the 4 strongest (joint, weight) influences, joints mapped through the mesh's own joint order.
+    bool SkinWeights(const Prim& mesh, std::size_t points, std::vector<std::array<std::uint16_t, 4>>& joints, std::vector<Vec4>& weights) {
+        const Attr* ji = Find(mesh, "primvars:skel:jointIndices");
+        const Attr* jw = Find(mesh, "primvars:skel:jointWeights");
+        const auto skel = byPath.find(boundSkeleton);
+        if (!ji || !jw || skel == byPath.end()) { return false; }
+        const std::vector<std::string> skelJoints = JointNames(*skel->second);
+        std::vector<int> remap; // mesh joint index -> skeleton joint index (skel:joints: a subset in its own order)
+        if (const Attr* mj = Find(mesh, "skel:joints"); mj && !mj->value.strs.empty()) {
+            for (const std::string& n : mj->value.strs) {
+                const auto it = std::find(skelJoints.begin(), skelJoints.end(), n);
+                remap.push_back(it == skelJoints.end() ? 0 : int(it - skelJoints.begin()));
+            }
+        }
+        const std::size_t size = std::size_t(std::max(ji->elementSize, 1));
+        const bool constant = ji->interpolation == "constant" || ji->value.nums.size() == size;
+        joints.assign(points, {0, 0, 0, 0}), weights.assign(points, Vec4{1, 0, 0, 0});
+        for (std::size_t pt = 0; pt < points; ++pt) {
+            const std::size_t base = (constant ? 0 : pt) * size;
+            if (base + size > ji->value.nums.size() || base + size > jw->value.nums.size()) { break; }
+            std::vector<std::pair<float, int>> inf;
+            for (std::size_t k = 0; k < size; ++k) {
+                int j = int(ji->value.nums[base + k]);
+                if (!remap.empty()) { j = j >= 0 && std::size_t(j) < remap.size() ? remap[std::size_t(j)] : 0; }
+                inf.emplace_back(float(jw->value.nums[base + k]), j);
+            }
+            std::partial_sort(inf.begin(), inf.begin() + std::ptrdiff_t(std::min<std::size_t>(4, inf.size())), inf.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            float sum = 0.0f;
+            for (std::size_t k = 0; k < std::min<std::size_t>(4, inf.size()); ++k) { sum += inf[k].first; }
+            Vec4 w{0, 0, 0, 0};
+            for (std::size_t k = 0; k < std::min<std::size_t>(4, inf.size()); ++k) { joints[pt][k] = std::uint16_t(std::max(inf[k].second, 0)); (&w.x)[k] = sum > 0 ? inf[k].first / sum : (k == 0 ? 1.0f : 0.0f); }
+            weights[pt] = w;
+        }
+        return true;
+    }
 
     /// Transform op time samples -> TRS keys for node `node` (the local matrix decomposed at every sampled time).
     void AnimateXform(const Prim& p, int node) {
@@ -559,6 +688,9 @@ struct Converter {
         Primvar colors = MakePrimvar(p, {"primvars:displayColor"}, 3, points, corners, faces);
         const Primvar opacity = MakePrimvar(p, {"primvars:displayOpacity"}, 1, points, corners, faces);
         const bool leftHanded = Str(p, "orientation") == "leftHanded";
+        std::vector<std::array<std::uint16_t, 4>> skinJoints;
+        std::vector<Vec4> skinWeights;
+        const bool skinned = !boundSkeleton.empty() && SkinWeights(p, points, skinJoints, skinWeights);
         // Materials per face: the mesh's binding, then GeomSubsets' (materialBind family).
         const int meshMaterial = Material(Binding(p));
         std::vector<int> faceMaterial(faces, meshMaterial);
@@ -600,6 +732,7 @@ struct Converter {
                         const auto e = std::size_t(std::max<long long>(key.t, 0)) * 2;
                         prim.uv0.push_back(key.t >= 0 ? Vec2{float((*uvs.vals)[e]), 1.0f - float((*uvs.vals)[e + 1])} : Vec2{}); // USD's t runs up
                     }
+                    if (skinned) { prim.joints.push_back(skinJoints[pt]), prim.weights.push_back(skinWeights[pt]); }
                     if (useColor) {
                         const long long ce = colors.Element(f, corner, pt);
                         const auto e = std::size_t(std::max<long long>(ce, 0)) * 3;
@@ -662,15 +795,23 @@ struct Converter {
         if (p.specifier == "class" || p.type == "Material" || p.type == "Shader" || p.type == "NodeGraph" || p.type == "GeomSubset") { return -1; }
         if (Str(p, "visibility") == "invisible") { return -1; }
         if (const std::string purpose = Str(p, "purpose"); purpose == "guide" || purpose == "proxy") { return -1; }
+        struct Restore { std::string& ref; std::string saved; ~Restore() { ref = saved; } };
+        const Restore keepSkel{boundSkeleton, boundSkeleton}, keepAnim{boundAnimation, boundAnimation};
+        if (const auto it = p.connections.find("skel:skeleton"); it != p.connections.end() && !it->second.empty()) { boundSkeleton = it->second[0]; }
+        if (const auto it = p.connections.find("skel:animationSource"); it != p.connections.end() && !it->second.empty()) { boundAnimation = it->second[0]; }
         gltf::Node n;
         n.name = p.name;
         n.parent = parent;
         gltf::SetMatrix(n, LocalMatrix(p, out.warnings));
+        bool skinnedMesh = false;
         static constexpr std::string_view kLights[] = {"DistantLight", "SphereLight", "DiskLight", "RectLight", "CylinderLight"};
         if (p.type == "Mesh") {
             int mesh = -1;
             if (!Mesh(p, mesh, error)) { return -2; }
             n.mesh = mesh;
+            skinnedMesh = mesh >= 0 && !out.meshes[std::size_t(mesh)].primitives.empty() && !out.meshes[std::size_t(mesh)].primitives[0].joints.empty();
+        } else if (p.type == "Skeleton" || p.type == "SkelAnimation") {
+            // (the skeleton's joints are made below, once its node exists; animations are read through it)
         } else if (p.type == "Cube" || p.type == "Sphere" || p.type == "Cylinder" || p.type == "Cone" || p.type == "Capsule" || p.type == "Plane") {
             n.mesh = Gprim(p);
         } else if (std::find(std::begin(kLights), std::end(kLights), p.type) != std::end(kLights)) {
@@ -706,12 +847,17 @@ struct Converter {
             n.camera = int(out.cameras.size()) - 1;
         } else if (p.type == "DomeLight") {
             out.warnings.push_back("DomeLight: use SkyManager with its texture for image-based light");
-        } else if (!p.type.empty() && p.type != "Xform" && p.type != "Scope" && p.type != "SkelRoot") {
+        } else if (!p.type.empty() && p.type != "Xform" && p.type != "Scope" && p.type != "SkelRoot" && p.type != "Skeleton" && p.type != "SkelAnimation") {
             out.warnings.push_back(p.type + " prims are not read");
         }
         out.nodes.push_back(std::move(n));
         const int self = int(out.nodes.size()) - 1;
         AnimateXform(p, self);
+        if (p.type == "Skeleton") { BuildSkeleton(p, self); }
+        if (skinnedMesh) {
+            const Attr* gb = Find(p, "primvars:skel:geomBindTransform");
+            pendingSkins.push_back({self, boundSkeleton, gb ? MatrixAt(gb->value.nums, 0) : Mat4{}});
+        }
         for (const Prim& c : p.children) {
             const int child = Node(c, self, error);
             if (child == -2) { return -2; }
@@ -753,6 +899,16 @@ bool Convert(const Prim& root, const std::unordered_map<std::string, Value>& sta
         if (n == -2) { return Fail(error, problem); }
         if (n < 0) { continue; }
         if (top >= 0) { out.nodes[std::size_t(top)].children.push_back(n); } else { out.roots.push_back(n); }
+    }
+    for (const auto& ps : conv.pendingSkins) { // inverse bind = inverse(joint bind) * geomBindTransform
+        const auto sk = conv.skeletons.find(ps.skeleton);
+        if (sk == conv.skeletons.end()) { out.warnings.push_back("skeleton " + ps.skeleton + " is not in the stage"); continue; }
+        gltf::Skin skin;
+        skin.name = ps.skeleton;
+        skin.joints = sk->second.nodes;
+        for (const Mat4& b : sk->second.bind) { skin.inverseBind.push_back(b.Inverse() * ps.geomBind); }
+        out.skins.push_back(std::move(skin));
+        out.nodes[std::size_t(ps.node)].skin = int(out.skins.size()) - 1;
     }
     if (!conv.animation.channels.empty()) { conv.animation.name = "usd", out.animations.push_back(std::move(conv.animation)); }
     std::sort(out.warnings.begin(), out.warnings.end());
@@ -1330,6 +1486,9 @@ bool ParseCrate(std::span<const std::byte> bytes, Layer& layer, std::string* err
             } else if (field == "interpolation") {
                 Value v;
                 if (c.Unpack(rep, v) && !v.strs.empty()) { a.interpolation = v.strs[0]; }
+            } else if (field == "elementSize") {
+                Value v;
+                if (c.Unpack(rep, v) && !v.nums.empty()) { a.elementSize = std::max(int(v.nums[0]), 1); }
             } else if (field == "connectionPaths" || field == "targetPaths") {
                 Value v;
                 if (c.Unpack(rep, v)) { p.connections[name] = v.strs; }
@@ -1401,6 +1560,7 @@ void MergeWeaker(Prim& strong, const Prim& weak) {
         Attr& s = strong.attrs[name];
         if (!s.set && a.set) { s.value = a.value, s.samples = a.samples, s.set = true; }
         if (s.interpolation.empty()) { s.interpolation = a.interpolation; }
+        if (s.elementSize == 1) { s.elementSize = a.elementSize; }
     }
     for (const auto& [name, t] : weak.connections) { strong.connections.try_emplace(name, t); }
     strong.references.insert(strong.references.end(), weak.references.begin(), weak.references.end());

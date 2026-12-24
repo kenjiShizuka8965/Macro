@@ -1806,3 +1806,7 @@
 
 ## 2026-12-24 23:20
 - USD composition (text + crate): references / payloads (external via readFile, defaultPrim or explicit path, internal), sublayers, variant sets + selections (variants stay open in referenced layers so the referencing prim can choose), cycles stopped; crate reference / payload list ops, variant specs, string vectors, selection maps. Test against OpenUSD's own composition of tests/data/usd_compose (room/asset/lights in .usda and .usdc).
+
+## 2026-12-24 23:30
+- UsdSkel: skeletons (joint nodes from rest / bind transforms), skel:jointIndices / jointWeights (elementSize, constant, skel:joints remap, 4 strongest), geomBindTransform, SkelAnimation clips (time-sampled translations / rotations / scales), skel:skeleton / animationSource inherited. Checked against OpenUSD's own skinning (tests/data/meshes/skel.usda/.usdc).
+- Lesson: fuzz-short links its own source list - run it before committing parser changes (5df290d fixed a link break).

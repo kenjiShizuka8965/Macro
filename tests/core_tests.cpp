@@ -550,6 +550,36 @@ static void TestUsd() {
         CHECK(r.lights.size() == 1 && std::any_of(r.nodes.begin(), r.nodes.end(), [](const gltf::Node& n) { return n.name == "Sun" && n.light == 0; }));
         if (seen.size() != 4) { std::printf("  compose %s:\n", ext); for (const Seen& x : seen) { std::printf("  %s (%.1f %.1f %.1f) colour %.1f %.1f %.1f\n", x.parent.c_str(), x.colour.x, x.colour.y, x.colour.z, x.at.x, x.at.y, x.at.z); } for (auto& w : r.warnings) { std::printf("  w %s\n", w.c_str()); } }
     }
+    // UsdSkel: a two-joint arm; OpenUSD skins point 5 (0.5, 2, 0) to (-1, 1.5, 0) at frame 24 (the arm turned 90 degrees).
+    for (const char* ext : {"usda", "usdc"}) {
+        std::string sk;
+        CHECK(ReadFileUtf8(std::string("tests/data/meshes/skel.") + ext, sk));
+        gltf::Model m;
+        const bool ok = usd::Load(std::as_bytes(std::span(sk)), std::string("skel.") + ext, {}, m, &error);
+        CHECK(ok && m.skins.size() == 1 && m.skins[0].joints.size() == 2 && m.animations.size() == 1);
+        if (!ok || m.skins.size() != 1 || m.animations.empty()) { std::printf("usd skel (%s): %s\n", ext, error.c_str()); continue; }
+        gltf::Animate(m, m.animations[0], 1.0f, false);
+        gltf::UpdateWorld(m);
+        int meshNode = -1;
+        for (std::size_t i = 0; i < m.nodes.size(); ++i) { if (m.nodes[i].skin == 0) { meshNode = int(i); } }
+        CHECK(meshNode >= 0);
+        if (meshNode < 0) { continue; }
+        const gltf::Node& mn = m.nodes[std::size_t(meshNode)];
+        std::vector<Mat4> mats;
+        gltf::SkinMatrices(m, 0, mn.world, mats);
+        const gltf::Primitive& pr = m.meshes[std::size_t(mn.mesh)].primitives[0];
+        bool found = false;
+        for (std::size_t v = 0; v < pr.positions.size(); ++v) {
+            if ((pr.positions[v] - Vec3{0.5f, 2, 0}).Length() > 1e-5f) { continue; }
+            Vec3 skinned{};
+            for (int k = 0; k < 4; ++k) { skinned += mats[pr.joints[v][std::size_t(k)]].TransformPoint(pr.positions[v]) * (&pr.weights[v].x)[k]; }
+            const Vec3 world = mn.world.TransformPoint(skinned);
+            CHECK((world - Vec3{-1, 1.5f, 0}).Length() < 1e-4f);
+            if ((world - Vec3{-1, 1.5f, 0}).Length() >= 1e-4f) { std::printf("usd skel (%s): point at %.3f %.3f %.3f\n", ext, world.x, world.y, world.z); }
+            found = true;
+        }
+        CHECK(found);
+    }
     for (std::size_t cut = 0; cut < crate.size(); cut += 37) { // truncated crates fail cleanly
         gltf::Model t;
         (void)usd::Load({reinterpret_cast<const std::byte*>(crate.data()), cut}, "a.usdc", {}, t, &error);

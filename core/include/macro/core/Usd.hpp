@@ -11,7 +11,8 @@
 // Composition: references and payloads (other layers through `readFile`, or internal), sublayers, variant sets with
 // their selections (a referencing prim may select another), resolved before conversion (local > variants > references).
 // Transform time samples become an animation; implicit shapes (Cube, Sphere, Cylinder, Cone, Capsule, Plane), UsdLux
-// lights and cameras are read. Not read (reported in `warnings`): inherits / specializes, UsdSkel, DomeLight.
+// lights, cameras and UsdSkel (skeletons, joint influences, SkelAnimation clips) are read. Not read (reported in
+// `warnings`): inherits / specializes, blend shapes, DomeLight.
 #include <span>
 #include <string>
 #include "macro/core/Gltf.hpp"
