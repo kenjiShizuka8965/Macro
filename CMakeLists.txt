@@ -26,6 +26,7 @@ include_directories(
     lib/gfx/include
     lib/wasm/include
     modules/platform/include
+    modules/steam/include
     modules/mods/include
     modules/audio/include
     modules/physics/include
@@ -80,6 +81,7 @@ add_library(macro_core STATIC
     core/src/render/Mesh3D.cpp
     core/src/render/Shapes.cpp
     core/src/render/Environment.cpp
+    core/src/online/OfflineOnlineService.cpp
     core/src/render/Model3D.cpp
     core/src/render/Morph.cpp
     core/src/render/SoftBody.cpp
@@ -260,6 +262,11 @@ add_library(macro_platform STATIC
     modules/platform/src/terminal/TerminalWindow.cpp
     modules/platform/src/rgfw/rgfw_impl.c)
 target_link_libraries(macro_platform PUBLIC macro_core)
+
+add_library(macro_steam STATIC
+    modules/steam/src/SteamApi.cpp
+    modules/steam/src/SteamModule.cpp)
+target_link_libraries(macro_steam PUBLIC macro_core)
 
 add_library(macro_mods STATIC
     modules/mods/src/ModApi.cpp
@@ -543,7 +550,7 @@ add_executable(core_tests tests/core_tests.cpp)
 target_link_libraries(core_tests PRIVATE macro_core ${MACRO_SYSTEM_LIBS})
 
 add_executable(module_tests tests/module_tests.cpp tests/interface_tests.cpp)
-target_link_libraries(module_tests PRIVATE macro_runtime macro_input macro_physics macro_physics3d macro_models macro_media macro_vr macro_spatial_audio macro_audio macro_ui macro_net macro_mods macro_wasm macro_render macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
+target_link_libraries(module_tests PRIVATE macro_runtime macro_input macro_physics macro_physics3d macro_models macro_media macro_vr macro_spatial_audio macro_audio macro_ui macro_steam macro_net macro_mods macro_wasm macro_render macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
 
 add_executable(gfx_tests tests/gfx_tests.cpp)
 target_link_libraries(gfx_tests PRIVATE macro_gfx macro_core ${MACRO_SYSTEM_LIBS})

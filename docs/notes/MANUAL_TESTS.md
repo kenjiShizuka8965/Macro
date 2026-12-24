@@ -106,3 +106,8 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
 - A game with `ModsModule` added: a mod folder in user://mods layers its files over game:// (a replaced texture shows up).
 - `zig-out/mods/` has include/macro_mod.h and example/ (mod.c, mod.json, mod.wasm). Building the example yourself: `zig cc -target wasm32-freestanding -O2 -nostdlib -Wl,--no-entry -I zig-out/mods/include zig-out/mods/example/mod.c -o mod.wasm`.
 - `zig build wasm-test` on the Macs: runs the AArch64 JIT on real hardware for the first time (it was only checked under qemu) - report the "performance (jit)" line and whether it passes.
+
+## Steam (modules/steam) - needs a machine with Steam signed in
+- Put libsteam_api (from the Steamworks SDK redistributable_bin) next to a test build; run `MACRO_MODULE_TEST=steam module_tests`: it should print "steam: signed in as <you>".
+- Spacewar (480) achievements: unlock + StoreStats shows the Steam toast; overlay Shift+Tab sets OverlayActive.
+- Two machines: CreateLobby / JoinLobby / FindLobbies; SteamTransport ping between them.

@@ -55,6 +55,7 @@
 #include "macro/core/vr/ControllerAnimator.hpp"
 #include "macro/core/mods/IModSystem.hpp"        // (interfaces for later systems: compiled here so they stay valid)
 #include "macro/core/online/IOnlineService.hpp"
+#include "macro/core/online/OfflineOnlineService.hpp"
 #include "macro/core/render/ILightmapBaker.hpp"
 #include "macro/core/world/IVoxelWorld.hpp"
 #include "meshoptimizer.h"
@@ -749,6 +750,36 @@ static void TestFbx() {
     std::string error;
     const std::string junk = "Kaydara FBX Binary  \0garbage";
     CHECK(!fbx::Load(std::as_bytes(std::span(junk)), {}, bad, &error) && !error.empty());
+}
+
+static void TestOfflineOnline() {
+    // The store-less IOnlineService: achievements, stats and the best leaderboard score survive a restart (user://),
+    // cloud files round-trip, lobbies refuse.
+    VirtualFileSystem files;
+    files.Mount("user", std::make_unique<MemoryMount>());
+    {
+        OfflineOnlineService s(&files, "Ada");
+        CHECK(s.Name() == "offline" && !s.Available() && s.LocalUser().name == "Ada");
+        s.UnlockAchievement("ACH_WIN"), s.SetStat("laps", 12);
+        bool uploaded = false;
+        const std::int32_t splits[] = {31000, 30500};
+        s.UploadScore("track1", 61500, splits, [&](bool ok) { uploaded = ok; });
+        s.UploadScore("track1", 70000, {}, nullptr); // (worse: kept out)
+        s.StoreStats();
+        CHECK(uploaded);
+        const std::string save = "slot-1";
+        CHECK(s.CloudWrite("save/1.bin", std::as_bytes(std::span(save))));
+        bool joined = true;
+        s.JoinLobby(42, [&](bool ok) { joined = ok; });
+        CHECK(!joined);
+    }
+    OfflineOnlineService again(&files);
+    CHECK(again.AchievementUnlocked("ACH_WIN") && !again.AchievementUnlocked("ACH_LOSE") && again.Stat("laps").value_or(0) == 12 && !again.Stat("nope"));
+    std::vector<LeaderboardEntry> board;
+    again.DownloadScores("track1", 1, 10, false, [&](std::vector<LeaderboardEntry> e) { board = std::move(e); });
+    CHECK(board.size() == 1 && board[0].score == 61500 && board[0].details.size() == 2 && board[0].details[1] == 30500);
+    const auto cloud = again.CloudRead("save/1.bin");
+    CHECK(cloud && cloud->size() == 6 && again.CloudFiles().size() == 1);
 }
 
 static void TestGltfMeshopt() {
@@ -3530,6 +3561,7 @@ int main() {
     TestShapes();
     TestEnvironment();
     TestFbx();
+    TestOfflineOnline();
     TestGltfMeshopt();
     TestDialogue();
     TestGltfDraco();

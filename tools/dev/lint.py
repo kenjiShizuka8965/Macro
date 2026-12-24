@@ -27,6 +27,7 @@ ALLOWED_MODULE_DEPS = {
     "ui": {"render": "draws through IRenderer2D", "input": "reads IInput"},
     "render": {"gfx": "gfx is the GPU library the render module's gfx backend (Vulkan/Metal/WebGPU/software) runs on"},
     "mods": {"wasm": "the mods module runs mod code on the WebAssembly runtime library (lib/wasm)"},
+    "steam": {"net": "Steam Networking Messages is offered as an INetTransport"},
 }
 # R9-R13: where the exceptions are, and why
 ALLOWED_PRINT = {"core/src/Log.cpp": "the logger's own console / file sinks", "runtime/src/CommandLine.cpp": "--help and usage errors before the engine (and its logger) exists"}

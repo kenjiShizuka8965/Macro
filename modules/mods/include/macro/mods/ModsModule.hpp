@@ -10,7 +10,8 @@
 //   mods.verifySignature = net::VerifyModSignature;                     // optional (net module)
 //   engine.AddModule(std::make_unique<mods::ModsModule>(std::move(mods)));
 //
-// Mod folders when the config names none: <game folder>/mods and user://mods. Problems (bad manifests, missing
+// Mod folders when the config names none: <game folder>/mods and user://mods; plus the install folders of Workshop
+// items the player subscribed to, when an IOnlineService (modules/steam) was added before this module. Problems (bad manifests, missing
 // dependencies, traps, budget overruns) go to the log; a broken mod never stops the game.
 #include <memory>
 #include <optional>

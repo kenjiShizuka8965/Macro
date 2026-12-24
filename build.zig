@@ -279,7 +279,7 @@ fn addVendorC(ctx: Ctx, lib: *std.Build.Step.Compile, root: []const u8, files: [
 }
 
 fn addAllPublicIncludes(b: *std.Build, m: *std.Build.Module) void {
-    for ([_][]const u8{ "core/include", "runtime/include", "modules/platform/include", "modules/render/include", "lib/gfx/include", "modules/audio/include", "modules/physics/include", "modules/physics3d/include", "modules/models/include", "modules/media/include", "modules/vr/include", "modules/spatial_audio/include", "modules/input/include", "modules/ui/include", "modules/mods/include", "lib/wasm/include" }) |p|
+    for ([_][]const u8{ "core/include", "runtime/include", "modules/platform/include", "modules/render/include", "lib/gfx/include", "modules/audio/include", "modules/physics/include", "modules/physics3d/include", "modules/models/include", "modules/media/include", "modules/vr/include", "modules/spatial_audio/include", "modules/input/include", "modules/ui/include", "modules/mods/include", "modules/steam/include", "lib/wasm/include" }) |p|
         m.addIncludePath(b.path(p));
 }
 
@@ -325,7 +325,7 @@ pub fn build(b: *std.Build) void {
     core.root_module.addIncludePath(b.path("core/include"));
     core.root_module.addCSourceFiles(.{
         .root = b.path("core/src"),
-        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gguf.cpp", "Gltf.cpp", "GltfDraco.cpp", "MeshFormats.cpp", "Usd.cpp", "Fbx.cpp", "Dialogue.cpp", "SpringBones.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Shapes.cpp", "render/Environment.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/SoftBody.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/AcousticModem.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "audio/Voice.cpp", "audio/Viseme.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "anim/Locomotion.cpp", "anim/Inertialize.cpp", "anim/Contacts.cpp", "anim/AvatarState.cpp", "anim/Social.cpp", "anim/BodyIk.cpp", "anim/Retarget.cpp", "Bvh.cpp", "Celestial.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "simd/Gemm.cpp", "simd/Convert.cpp", "vr/VrBody.cpp", "vr/ControllerAnimator.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "QrCode.cpp", "ModFiles.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "Svg.cpp", "ui/Imui.cpp", "Reflect.cpp", "SceneFile.cpp", "text/OpenType.cpp", "text/Shaping.cpp", "text/Msdf.cpp", "text/LineBreak.cpp", "text/Bidi.cpp", "text/ColorGlyphs.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
+        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gguf.cpp", "Gltf.cpp", "GltfDraco.cpp", "MeshFormats.cpp", "Usd.cpp", "Fbx.cpp", "Dialogue.cpp", "SpringBones.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Shapes.cpp", "render/Environment.cpp", "online/OfflineOnlineService.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/SoftBody.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/AcousticModem.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "audio/Voice.cpp", "audio/Viseme.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "anim/Locomotion.cpp", "anim/Inertialize.cpp", "anim/Contacts.cpp", "anim/AvatarState.cpp", "anim/Social.cpp", "anim/BodyIk.cpp", "anim/Retarget.cpp", "Bvh.cpp", "Celestial.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "simd/Gemm.cpp", "simd/Convert.cpp", "vr/VrBody.cpp", "vr/ControllerAnimator.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "QrCode.cpp", "ModFiles.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "Svg.cpp", "ui/Imui.cpp", "Reflect.cpp", "SceneFile.cpp", "text/OpenType.cpp", "text/Shaping.cpp", "text/Msdf.cpp", "text/LineBreak.cpp", "text/Bidi.cpp", "text/ColorGlyphs.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
         .flags = ctx.cpp,
     });
     // meshoptimizer (MIT): glTF meshopt decoding now; simplification (LODs) later.
@@ -378,6 +378,9 @@ pub fn build(b: *std.Build) void {
     // game without mods does not carry it and another scripting runtime could sit behind IModSystem instead.
     const wasm_lib = engineLib(ctx, core, "wasm", &.{ "WasmDecode.cpp", "WasmInstance.cpp", "WasmJit.cpp", "WasmJitX64.cpp", "WasmJitArm64.cpp", "WasmFuel.cpp", "WasmBrowser.cpp" }, null);
     // Mods: manager (IModSystem), host API, engine integration - on top of the wasm runtime.
+    // Steamworks (modules/steam): the Steam API library is loaded at run time; nothing of the SDK is needed to build.
+    const steam = engineModule(ctx, core, "steam", &.{ "SteamApi.cpp", "SteamModule.cpp" }, null);
+    steam.root_module.addIncludePath(b.path("modules/net/include"));
     const mods = engineModule(ctx, core, "mods", &.{ "ModApi.cpp", "ModManager.cpp", "ModsModule.cpp" }, null);
     mods.root_module.addIncludePath(b.path("lib/wasm/include"));
 
@@ -848,7 +851,7 @@ pub fn build(b: *std.Build) void {
     module_tests.root_module.addIncludePath(b.path("modules/spatial_audio/include"));
     module_tests.root_module.addIncludePath(b.path("modules/audio/include"));
     module_tests.root_module.addIncludePath(b.path("vendor/miniaudio"));
-    for ([_]*std.Build.Step.Compile{ runtime, input, physics, physics3d, models, media, vr, spatial_audio, audio, ui, net, mods, wasm_lib, render, gfx, core }) |lib| module_tests.root_module.linkLibrary(lib);
+    for ([_]*std.Build.Step.Compile{ runtime, input, physics, physics3d, models, media, vr, spatial_audio, audio, ui, steam, net, mods, wasm_lib, render, gfx, core }) |lib| module_tests.root_module.linkLibrary(lib);
     linkPlatformLibraries(ctx, module_tests.root_module);
     const run_module_tests = b.addRunArtifact(module_tests);
     test_step.dependOn(&run_module_tests.step);

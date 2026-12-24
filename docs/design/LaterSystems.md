@@ -5,6 +5,10 @@ core today, so games and tools can be written against it. The implementation is 
 submitted. The architecture rule holds: modules depend on core only.
 
 ## Online (`core/online/IOnlineService.hpp`) {#online}
+- **Status (24 Dec 2026): implemented.** `modules/steam` (SteamModule: the service, a Steam Networking Messages
+  transport, Workshop items as mod folders) and `OfflineOnlineService` in core. Tested here without a Steam client
+  (the offline path, and every flat-API symbol resolving against the SDK's library); a signed-in run needs a user
+  machine with Steam (MANUAL_TESTS).
 - **Module:** `modules/steam` loads `steam_api64.dll` / `libsteam_api.so` / `libsteam_api.dylib` at run time
   (DynamicLibrary). The Steamworks SDK licence lets us redistribute the redistributable library with a game, never
   the headers. So we declare the flat C API (`SteamAPI_*` / `SteamAPI_ISteamUserStats_*`) ourselves, exactly as the

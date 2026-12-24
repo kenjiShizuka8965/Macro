@@ -1,4 +1,8 @@
 #include "macro/mods/ModsModule.hpp"
+
+#include <algorithm>
+
+#include "macro/core/online/IOnlineService.hpp"
 #include "macro/core/FileSystem.hpp"
 #include "macro/core/Json.hpp"
 #include "macro/core/Log.hpp"
@@ -31,6 +35,11 @@ bool ModsModule::Initialize(EngineContext& ctx) {
     if (m_config.modFolders.empty()) {
         if (const std::string game = ctx.files->NativePath(Uri("game://mods")); !game.empty()) { m_config.modFolders.push_back(game); }
         if (const std::string user = ctx.files->NativePath(Uri("user://mods")); !user.empty()) { m_config.modFolders.push_back(user); }
+    }
+    if (const IOnlineService* online = ctx.services->Get<IOnlineService>()) { // Workshop items (Steam) as mod folders
+        for (const UgcItem& item : online->SubscribedItems()) {
+            if (!item.folder.empty() && std::find(m_config.modFolders.begin(), m_config.modFolders.end(), item.folder) == m_config.modFolders.end()) { m_config.modFolders.push_back(item.folder); }
+        }
     }
     m_manager = std::make_unique<ModManager>(m_config);
     m_manager->Scan();

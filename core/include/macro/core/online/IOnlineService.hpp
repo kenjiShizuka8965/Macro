@@ -30,6 +30,18 @@ struct CloudFile {
     std::uint64_t size = 0, modified = 0; ///< bytes, unix seconds
 };
 
+/// A friend in the store's friends list.
+struct OnlineFriend {
+    OnlineUser user;
+    enum class State : std::uint8_t { Offline, Online, Busy, Away, Snooze, LookingToTrade, LookingToPlay, Invisible } state = State::Offline;
+};
+
+/// An avatar picture (RGBA8, rows top to bottom).
+struct OnlineAvatar {
+    int width = 0, height = 0;
+    std::vector<std::uint8_t> rgba;
+};
+
 /// User-generated content (Steam Workshop items): what IModSystem installs.
 struct UgcItem {
     std::uint64_t id = 0;
@@ -74,6 +86,18 @@ public:
     virtual void JoinLobby(std::uint64_t lobby, std::function<void(bool ok)> done) = 0;
     virtual void LeaveLobby() = 0;
     virtual void SetLobbyData(std::string_view key, std::string_view value) = 0;
+
+    /// The current lobby (0: none), its members and data, and the public lobbies (`done` gets their ids).
+    virtual std::uint64_t CurrentLobby() const { return 0; }
+    virtual std::vector<OnlineUser> LobbyMembers() const { return {}; }
+    virtual std::string LobbyData(std::string_view key) const { (void)key; return {}; }
+    virtual void FindLobbies(std::function<void(std::vector<std::uint64_t>)> done) { if (done) { done({}); } }
+    /// Opens the store's invite dialog for the current lobby.
+    virtual void InviteFriends() {}
+
+    // Friends and avatars (avatars may arrive a few frames later: nullopt until then).
+    virtual std::vector<OnlineFriend> Friends() const { return {}; }
+    virtual std::optional<OnlineAvatar> Avatar(std::uint64_t user) const { (void)user; return std::nullopt; }
 
     // User-generated content (mods): subscribed items, and their install folders once downloaded.
     virtual std::vector<UgcItem> SubscribedItems() const = 0;

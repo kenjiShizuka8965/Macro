@@ -1,4 +1,6 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
+#include "macro/steam/SteamModule.hpp"
+#include "macro/core/online/IOnlineService.hpp"
 #include "macro/net/PeerTransport.hpp"
 #include "macro/net/HttpClient.hpp"
 #include "macro/core/audio/AcousticModem.hpp"
@@ -96,6 +98,29 @@ static EngineConfig HeadlessConfig() {
     cfg.seed = 1;
     cfg.fixedHz = 60.0f;
     return cfg;
+}
+
+static void TestSteamModule() {
+    // Without the Steam library (CI) or a running client, the module provides the offline service and the game goes
+    // on. (A local run with the SDK's libsteam_api on the library path and no client checks that every flat-API
+    // function resolves: the log then says "the Steam client is not running".)
+    Engine engine(HeadlessConfig());
+    auto module = std::make_unique<steam::SteamModule>(steam::SteamConfig{.appId = 480, .writeAppIdFile = false});
+    steam::SteamModule* sm = module.get();
+    engine.AddModule(std::move(module));
+    engine.Context().log->SetMinimumLevel(LogLevel::Error);
+    CHECK(engine.Initialize());
+    IOnlineService* online = engine.Context().services->Get<IOnlineService>();
+    CHECK(online != nullptr);
+    if (!online) { return; }
+    if (!sm->SteamRunning()) {
+        CHECK(online->Name() == "offline" && sm->CreateTransport() == nullptr);
+        online->SetStat("test_stat", 3);
+        CHECK(online->Stat("test_stat").value_or(0) == 3);
+    } else {
+        std::printf("steam: signed in as %s\n", online->LocalUser().name.c_str());
+    }
+    engine.Shutdown();
 }
 
 static void TestInputActions() {
@@ -6102,6 +6127,7 @@ int main() {
         for (const std::string& u : macro::ui::TakeUnsupportedCss()) { std::printf("unsupported: %s\n", u.c_str()); }
         return 0;
     }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "steam") { TestSteamModule(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "anim") { TestAnimatedImages(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "http") { TestHttpClient(); TestWebSocketTransport(); TestAcousticModemOverVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
@@ -6238,6 +6264,7 @@ int main() {
     TestCommandLine();
     TestUserFiles();
     TestInputActions();
+    TestSteamModule();
     TestRebinding();
     TestPhysicsEvents();
     TestCollisionExitAndDestruction();
