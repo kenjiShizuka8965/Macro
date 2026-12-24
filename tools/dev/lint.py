@@ -24,6 +24,7 @@ ALLOWED_MODULE_DEPS = {
     # module -> {other modules it may include, with the reason}
     "ui": {"render": "draws through IRenderer2D", "input": "reads IInput"},
     "render": {"gfx": "gfx is the GPU library the render module's gfx backend (Vulkan/Metal/WebGPU/software) runs on"},
+    "mods": {"wasm": "the mods module runs mod code on the WebAssembly runtime library (lib/wasm)"},
 }
 # R9-R13: where the exceptions are, and why
 ALLOWED_PRINT = {"core/src/Log.cpp": "the logger's own console / file sinks", "runtime/src/CommandLine.cpp": "--help and usage errors before the engine (and its logger) exists"}
@@ -36,7 +37,7 @@ ALLOWED_THREADS = {"core/src/JobSystem.cpp": "the job system's workers", "core/i
                    "modules/render/src/RenderModule.cpp": "the optional render thread and the screenshot PNG encoder",
                    "modules/render/include/macro/render/RenderModule.hpp": "(their members)",
                    "modules/net/src/udp/PortMapping.cpp": "router discovery blocks for seconds", "modules/net/src/Resolver.cpp": "getaddrinfo blocks (seconds on a bad DNS server)", "modules/vr/src/openxr/OpenXrVr.cpp": "the 500 Hz gaze sampler"}
-ALLOWED_UTF8 = {"core/include/macro/core/Utf8.hpp": "the decoder", "core/src/mods/WasmDecode.cpp": "the wasm spec's strict name validation"}
+ALLOWED_UTF8 = {"core/include/macro/core/Utf8.hpp": "the decoder", "lib/wasm/src/WasmDecode.cpp": "the wasm spec's strict name validation"}
 VENDOR_PREFIXES = ("box2d/", "box3d/", "RGFW", "miniaudio", "vulkan/", "GL/", "stb_", "minigamepad", "XDL", "webgpu", "slang")
 INC = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]', re.M)
 problems = []

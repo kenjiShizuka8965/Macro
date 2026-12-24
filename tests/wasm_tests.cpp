@@ -14,12 +14,12 @@
 #include <vector>
 #include <filesystem>
 #include <fstream>
-#include "macro/core/mods/ModManager.hpp"
-#include "macro/core/mods/ModsModule.hpp"
+#include "macro/mods/ModManager.hpp"
+#include "macro/mods/ModsModule.hpp"
 #include "macro/core/Log.hpp"
 #include "macro/core/Scheduler.hpp"
 #include "macro/core/Services.hpp"
-#include "macro/core/mods/Wasm.hpp"
+#include "macro/wasm/Wasm.hpp"
 
 using namespace macro::wasm;
 

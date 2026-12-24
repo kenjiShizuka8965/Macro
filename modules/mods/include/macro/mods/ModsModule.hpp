@@ -14,7 +14,7 @@
 // dependencies, traps, budget overruns) go to the log; a broken mod never stops the game.
 #include <memory>
 #include "macro/core/Module.hpp"
-#include "macro/core/mods/ModManager.hpp"
+#include "macro/mods/ModManager.hpp"
 
 namespace macro::mods {
 

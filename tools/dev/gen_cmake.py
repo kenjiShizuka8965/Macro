@@ -16,6 +16,7 @@ def array(name):
 
 core = strings(re.search(r'b\.path\("core/src"\),\s*\.files = &\.\{(.*?)\}', z, re.S).group(1))
 runtime = strings(re.search(r'b\.path\("runtime/src"\), \.files = &\.\{(.*?)\}', z, re.S).group(1))
+wasm = strings(re.search(r'engineLib\(ctx, core, "wasm", &\.\{(.*?)\}', z).group(1))
 gfx = array("gfx_sources") + ["vulkan/VulkanApi.cpp", "vulkan/VulkanBackend.cpp", "webgpu/WebGpuUnavailable.cpp"]
 
 modules = {}
@@ -47,7 +48,7 @@ openxr = ["vendor/openxr/src/" + f for f in array("openxr_loader_sources")]
 def lst(items):
     return "\n    ".join(items)
 
-public = ["core/include", "runtime/include", "lib/gfx/include"] + ["modules/%s/include" % m for m in modules]
+public = ["core/include", "runtime/include", "lib/gfx/include", "lib/wasm/include"] + ["modules/%s/include" % m for m in modules]
 vendor_inc = ["vendor/stb", "vendor/rgfw", "vendor/miniaudio", "vendor/minigamepad", "vendor/box2d/include", "vendor/box3d/include",
               "vendor/vulkan", "vendor/openxr/include", "vendor/openxr/src", "vendor/openxr/src/loader", "vendor/openxr/src/common",
               "vendor/openxr/src/jsoncpp/include", "modules/net/include",
@@ -87,12 +88,14 @@ target_compile_options(vendor_basisu PRIVATE -w "$<$<COMPILE_LANGUAGE:CXX>:SHELL
 """)
 out.append("add_library(macro_runtime STATIC\n    %s)\ntarget_link_libraries(macro_runtime PUBLIC macro_core)\n" % lst("runtime/src/" + f for f in runtime))
 out.append("add_library(macro_gfx STATIC\n    %s)\ntarget_link_libraries(macro_gfx PUBLIC macro_core)\n" % lst("lib/gfx/src/" + f for f in gfx))
+out.append("add_library(macro_wasm STATIC\n    %s)\ntarget_link_libraries(macro_wasm PUBLIC macro_core)\n" % lst("lib/wasm/src/" + f for f in wasm))
 for name, srcs in modules.items():
     srcs = srcs + vendor_c.get(name, [])
     if name == "vr":
         srcs = srcs + ["modules/vr/src/openxr/OpenXrVr.cpp"] + openxr + ["vendor/openxr/src/xr_generated_dispatch_table_core.c"]
     out.append("add_library(macro_%s STATIC\n    %s)\ntarget_link_libraries(macro_%s PUBLIC macro_core)\n" % (name, lst(srcs), name))
 out.append("""target_link_libraries(macro_render PUBLIC macro_gfx)
+target_link_libraries(macro_mods PUBLIC macro_wasm)
 target_link_libraries(macro_media PUBLIC vendor_basisu macro_audio)  # (audio decoding: the audio module's miniaudio)
 target_sources(macro_net PRIVATE vendor/monocypher/monocypher.c)
 target_include_directories(macro_net PRIVATE vendor/monocypher)
@@ -111,7 +114,7 @@ def linked(var):
     if not m:
         return None
     names = [n.strip() for n in m.group(1).split(",") if n.strip()]
-    return names
+    return [{"wasm_lib": "wasm"}.get(n, n) for n in names]
 
 def exe(name, sources, libs, var=None):
     libs = linked(var or name) or libs  # build.zig's list when it has one (stays in sync); else the one given here

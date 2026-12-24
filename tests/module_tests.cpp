@@ -8,7 +8,7 @@
 #include "macro/net/BlobTransfer.hpp"
 #include "macro/net/ModSigning.hpp"
 #include "macro/ui/Widgets.hpp"
-#include "macro/core/mods/ModManager.hpp"
+#include "macro/mods/ModManager.hpp"
 #include "macro/net/Serialize.hpp"
 #include "macro/net/Invite.hpp"
 #include "macro/net/ChatRoom.hpp"

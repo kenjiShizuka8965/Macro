@@ -7,13 +7,18 @@ runtime, and it only sees the functions the game hands it.
 
 | Piece | Where | What it does |
 |---|---|---|
-| wasm runtime | `core/mods/Wasm.hpp` | Decodes and validates WebAssembly 2.0 (no SIMD) and compiles it to a register IR, then to machine code (x86-64, AArch64) or runs it in the interpreter. Budgets: fuel, wall-clock deadline, interrupt, memory pages, call depth. Optional canonical NaNs for determinism. |
-| host API | `core/mods/ModApi.hpp` | Typed host functions grouped by capability, profiles, and the generated C header. |
-| manager | `core/mods/ModManager.hpp` | `mod.json`, versions, dependencies and conflicts, load order, content overlay, running mods under budgets, packing / installing. |
+| wasm runtime | `lib/wasm` (`macro/wasm/Wasm.hpp`, library `macro_wasm`) | Decodes and validates WebAssembly 2.0 (no SIMD) and compiles it to a register IR, then to machine code (x86-64, AArch64) or runs it in the interpreter. Budgets: fuel, wall-clock deadline, interrupt, memory pages, call depth. Optional canonical NaNs for determinism. |
+| host API | `modules/mods` (`macro/mods/ModApi.hpp`) | Typed host functions grouped by capability, profiles, and the generated C header. |
+| manager | `macro/mods/ModManager.hpp` | `mod.json`, versions, dependencies and conflicts, load order, content overlay, running mods under budgets, packing / installing. |
 | signing | `net/ModSigning.hpp` | EdDSA (Monocypher) signatures over a mod's files. |
-| engine module | `core/mods/ModsModule.hpp` | Scans `game://mods` and `user://mods`, applies the player's saved choices (`user://mods.json`), layers mod files over `game://`, runs mods every frame, provides `IModSystem`. |
+| engine module | `macro/mods/ModsModule.hpp` (library `macro_mods`) | Scans `game://mods` and `user://mods`, applies the player's saved choices (`user://mods.json`), layers mod files over `game://`, runs mods every frame, provides `IModSystem`. |
 | tool | `zig-out/bin/mod_tool` | `keygen`, `sign`, `verify`, `pack`, `install`, `check` (load order and problems of a mods folder). |
 | SDK | `sdk/mods/` (installed to `zig-out/mods/`) | `macro_mod.h` and an example mod that `zig build` compiles for wasm32. |
+
+Layers: core has only the game-facing interface (`IModSystem`) and the mod-folder file helpers signing needs
+(`macro/core/mods/ModFiles.hpp`). The runtime is a library of its own (`macro_wasm`, depending on core alone), and
+the mods module (`macro_mods`) builds the manager and host API on it. A game without mods links neither. Another
+scripting runtime (C#, Lua...) would be another module providing `IModSystem` - the game code would not change.
 
 ## For a game
 

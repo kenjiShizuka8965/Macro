@@ -14,7 +14,7 @@
 #include <vector>
 #include "macro/core/Json.hpp"
 #include "macro/core/Utf8Path.hpp"
-#include "macro/core/mods/ModManager.hpp"
+#include "macro/mods/ModManager.hpp"
 #include "macro/net/ModSigning.hpp"
 
 using namespace macro;

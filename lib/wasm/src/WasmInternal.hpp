@@ -9,7 +9,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "macro/core/mods/Wasm.hpp"
+#include "macro/wasm/Wasm.hpp"
 
 namespace macro::wasm {
 

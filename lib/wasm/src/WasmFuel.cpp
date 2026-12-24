@@ -4,7 +4,7 @@
 // one iteration) and traps with `unreachable` when the count goes below zero. The host sets the global before a call
 // and, after a trap, tells running out of fuel (global < 0) from a real `unreachable`.
 #include <cstring>
-#include "macro/core/mods/Wasm.hpp"
+#include "macro/wasm/Wasm.hpp"
 
 namespace macro::wasm {
 

@@ -1,4 +1,4 @@
-#include "macro/core/mods/ModsModule.hpp"
+#include "macro/mods/ModsModule.hpp"
 #include "macro/core/FileSystem.hpp"
 #include "macro/core/Json.hpp"
 #include "macro/core/Log.hpp"

@@ -25,7 +25,7 @@
 #include "macro/net/Session.hpp"
 #include "Ktx2.hpp"
 #include "macro/core/Gguf.hpp"
-#include "macro/core/mods/Wasm.hpp"
+#include "macro/wasm/Wasm.hpp"
 #include "Mp4Demux.hpp"
 #include "Tiff.hpp"
 #include "../tests/data/tiff_samples.inc"

@@ -3,7 +3,7 @@
 #include "macro/core/Utf8Path.hpp"
 #include <vector>
 #include "macro/core/Json.hpp"
-#include "macro/core/mods/ModManager.hpp"
+#include "macro/core/mods/ModFiles.hpp"
 #include "monocypher.h"
 
 namespace macro::net {
@@ -63,7 +63,7 @@ bool SignModFolder(const std::string& folder, std::string_view secretHex, std::s
     for (const Json::Member& m : manifest.Members()) { if (m.first != "signature" && m.first != "authorKey") { members.push_back(m); } }
     members.emplace_back("authorKey", Json::MakeString(Hex(secret + 32, 32)));
     writeText(Json::MakeObject(members).Dump());
-    const std::vector<std::uint8_t> message = mods::ModManager::SignedMessage(folder);
+    const std::vector<std::uint8_t> message = mods::ModSignedMessage(folder);
     std::uint8_t signature[64];
     crypto_eddsa_sign(signature, secret, message.data(), message.size());
     crypto_wipe(secret, sizeof secret);

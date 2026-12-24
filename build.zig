@@ -279,7 +279,7 @@ fn addVendorC(ctx: Ctx, lib: *std.Build.Step.Compile, root: []const u8, files: [
 }
 
 fn addAllPublicIncludes(b: *std.Build, m: *std.Build.Module) void {
-    for ([_][]const u8{ "core/include", "runtime/include", "modules/platform/include", "modules/render/include", "lib/gfx/include", "modules/audio/include", "modules/physics/include", "modules/physics3d/include", "modules/models/include", "modules/media/include", "modules/vr/include", "modules/spatial_audio/include", "modules/input/include", "modules/ui/include" }) |p|
+    for ([_][]const u8{ "core/include", "runtime/include", "modules/platform/include", "modules/render/include", "lib/gfx/include", "modules/audio/include", "modules/physics/include", "modules/physics3d/include", "modules/models/include", "modules/media/include", "modules/vr/include", "modules/spatial_audio/include", "modules/input/include", "modules/ui/include", "modules/mods/include", "lib/wasm/include" }) |p|
         m.addIncludePath(b.path(p));
 }
 
@@ -325,7 +325,7 @@ pub fn build(b: *std.Build) void {
     core.root_module.addIncludePath(b.path("core/include"));
     core.root_module.addCSourceFiles(.{
         .root = b.path("core/src"),
-        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gguf.cpp", "Gltf.cpp", "GltfDraco.cpp", "Dialogue.cpp", "SpringBones.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/SoftBody.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/AcousticModem.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "audio/Voice.cpp", "audio/Viseme.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "anim/Locomotion.cpp", "anim/Inertialize.cpp", "anim/Contacts.cpp", "anim/AvatarState.cpp", "anim/Social.cpp", "anim/BodyIk.cpp", "anim/Retarget.cpp", "Bvh.cpp", "Celestial.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "simd/Gemm.cpp", "simd/Convert.cpp", "vr/VrBody.cpp", "vr/ControllerAnimator.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "QrCode.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "Svg.cpp", "ui/Imui.cpp", "Reflect.cpp", "SceneFile.cpp", "text/OpenType.cpp", "text/Shaping.cpp", "text/Msdf.cpp", "text/LineBreak.cpp", "text/Bidi.cpp", "text/ColorGlyphs.cpp", "mods/WasmDecode.cpp", "mods/WasmInstance.cpp", "mods/WasmJit.cpp", "mods/WasmJitX64.cpp", "mods/WasmJitArm64.cpp", "mods/WasmFuel.cpp", "mods/WasmBrowser.cpp", "mods/ModApi.cpp", "mods/ModManager.cpp", "mods/ModsModule.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
+        .files = &.{ "Assets.cpp", "DataChannels.cpp", "DynamicLibrary.cpp", "Ecs.cpp", "Events.cpp", "DirectoryMount.cpp", "FileSystem.cpp", "Format.cpp", "Json.cpp", "Gguf.cpp", "Gltf.cpp", "GltfDraco.cpp", "Dialogue.cpp", "SpringBones.cpp", "input/Bindings.cpp", "gfx/Kernel.cpp", "render/Mesh3D.cpp", "render/Model3D.cpp", "render/Morph.cpp", "render/SoftBody.cpp", "render/Scene3D.cpp", "render/Splats.cpp", "render/NativeGraphics.cpp", "audio/Dsp.cpp", "audio/Hrtf.cpp", "audio/AcousticModem.cpp", "audio/Acoustics.cpp", "audio/Vbap.cpp", "audio/Voice.cpp", "audio/Viseme.cpp", "anim/Pose.cpp", "anim/AnimGraph.cpp", "anim/AnimGraphFile.cpp", "anim/Procedural.cpp", "anim/Locomotion.cpp", "anim/Inertialize.cpp", "anim/Contacts.cpp", "anim/AvatarState.cpp", "anim/Social.cpp", "anim/BodyIk.cpp", "anim/Retarget.cpp", "Bvh.cpp", "Celestial.cpp", "Cpu.cpp", "FramePacer.cpp", "simd/Fft.cpp", "simd/Gemm.cpp", "simd/Convert.cpp", "vr/VrBody.cpp", "vr/ControllerAnimator.cpp", "JobSystem.cpp", "Log.cpp", "Uri.cpp", "QrCode.cpp", "ModFiles.cpp", "PlatformEvents.cpp", "Profiler.cpp", "Tas.cpp", "Localisation.cpp", "Replay.cpp", "Scheduler.cpp", "Settings.cpp", "Subtitles.cpp", "TextEdit.cpp", "Svg.cpp", "ui/Imui.cpp", "Reflect.cpp", "SceneFile.cpp", "text/OpenType.cpp", "text/Shaping.cpp", "text/Msdf.cpp", "text/LineBreak.cpp", "text/Bidi.cpp", "text/ColorGlyphs.cpp", "ThreadBudget.cpp", "Utf8Path.cpp" },
         .flags = ctx.cpp,
     });
     // meshoptimizer (MIT): glTF meshopt decoding now; simplification (LODs) later.
@@ -371,6 +371,12 @@ pub fn build(b: *std.Build) void {
     const gfx_vulkan: []const []const u8 = if (ctx.graphics.vulkan) &.{ "vulkan/VulkanApi.cpp", "vulkan/VulkanBackend.cpp" } else &.{"vulkan/VulkanUnavailable.cpp"};
     const gfx_webgpu: []const []const u8 = if (ctx.graphics.webgpu) &.{"webgpu/WebGpuBackend.cpp"} else &.{"webgpu/WebGpuUnavailable.cpp"};
     const gfx = engineLib(ctx, core, "gfx", std.mem.concat(b.allocator, []const u8, &.{ &gfx_sources, gfx_vulkan, gfx_webgpu }) catch @panic("oom"), if (ctx.graphics.vulkan) "vendor/vulkan" else null);
+    // WebAssembly runtime (decoder, interpreter, x86-64 / AArch64 JITs, fuel, browser bridge): its own library, so a
+    // game without mods does not carry it and another scripting runtime could sit behind IModSystem instead.
+    const wasm_lib = engineLib(ctx, core, "wasm", &.{ "WasmDecode.cpp", "WasmInstance.cpp", "WasmJit.cpp", "WasmJitX64.cpp", "WasmJitArm64.cpp", "WasmFuel.cpp", "WasmBrowser.cpp" }, null);
+    // Mods: manager (IModSystem), host API, engine integration - on top of the wasm runtime.
+    const mods = engineModule(ctx, core, "mods", &.{ "ModApi.cpp", "ModManager.cpp", "ModsModule.cpp" }, null);
+    mods.root_module.addIncludePath(b.path("lib/wasm/include"));
 
     gfx.root_module.addIncludePath(b.path("vendor/smaa")); // SMAA lookup textures (MIT)
     // The render module: one device per graphics API family (GL; gfx = Vulkan / Metal / WebGPU / software), each drawing
@@ -517,7 +523,9 @@ pub fn build(b: *std.Build) void {
         mods_tests.max_memory = 256 * 1024 * 1024;
         mods_tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{"mods_web_tests.cpp"}, .flags = ctx.cpp });
         mods_tests.root_module.addIncludePath(b.path("core/include"));
-        mods_tests.root_module.linkLibrary(core);
+        mods_tests.root_module.addIncludePath(b.path("lib/wasm/include"));
+        mods_tests.root_module.addIncludePath(b.path("modules/mods/include"));
+        for ([_]*std.Build.Step.Compile{ mods, wasm_lib, core }) |lib| mods_tests.root_module.linkLibrary(lib);
         b.getInstallStep().dependOn(&b.addInstallArtifact(mods_tests, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
         b.installFile("tools/web/mods_web_tests.html", "web/mods_web_tests.html");
         b.installFile("tests/mods/hello.wasm", "web/mods/hello.wasm");
@@ -750,7 +758,7 @@ pub fn build(b: *std.Build) void {
     // source with libc++ bounds checks and UBSan traps: any out-of-range access aborts.
     const fuzz = b.addExecutable(.{ .name = "fuzz_parsers", .root_module = newModule(ctx) });
     const fuzz_flags = [_][]const u8{ "-std=c++20", "-g", "-Wno-macro-redefined", "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG", "-fsanitize=undefined", "-fsanitize-trap=undefined" };
-    fuzz.root_module.addCSourceFiles(.{ .root = b.path("."), .files = &.{ "tests/fuzz_parsers.cpp", "core/src/text/LineBreak.cpp", "core/src/ThreadBudget.cpp", "core/src/JobSystem.cpp", "core/src/Uri.cpp", "core/src/Format.cpp", "core/src/PlatformEvents.cpp", "core/src/input/Bindings.cpp", "runtime/src/CommandLine.cpp", "core/src/Json.cpp", "core/src/Gguf.cpp", "core/src/Gltf.cpp", "core/src/GltfDraco.cpp", "core/src/Profiler.cpp", "core/src/render/Splats.cpp", "core/src/anim/Pose.cpp", "core/src/anim/AnimGraph.cpp", "core/src/anim/Inertialize.cpp", "core/src/anim/AnimGraphFile.cpp", "core/src/audio/Hrtf.cpp", "core/src/audio/Dsp.cpp", "core/src/simd/Fft.cpp", "core/src/Localisation.cpp", "core/src/FileSystem.cpp", "core/src/DirectoryMount.cpp", "core/src/Cpu.cpp", "core/src/Utf8Path.cpp", "vendor/meshoptimizer/vertexcodec.cpp", "vendor/meshoptimizer/indexcodec.cpp", "vendor/meshoptimizer/vertexfilter.cpp", "core/src/Dialogue.cpp", "core/src/TextEdit.cpp", "core/src/Settings.cpp", "core/src/Events.cpp", "modules/ui/src/CssSyntax.cpp", "modules/ui/src/Document.cpp", "modules/ui/src/Draw.cpp", "modules/ui/src/Markup.cpp", "modules/ui/src/Media.cpp", "modules/media/src/Tiff.cpp", "modules/media/src/Mp4Demux.cpp", "modules/media/src/Ktx2.cpp", "modules/net/src/loopback/LoopbackTransport.cpp", "modules/net/src/udp/Datagram.cpp", "modules/net/src/udp/PeerTransport.cpp", "modules/net/src/udp/Aead.cpp", "modules/net/src/NetSession.cpp", "modules/net/src/RollbackSession.cpp", "modules/net/src/AvatarSync.cpp", "core/src/mods/WasmDecode.cpp", "core/src/mods/WasmInstance.cpp", "core/src/mods/WasmJit.cpp", "core/src/mods/WasmJitX64.cpp", "core/src/mods/WasmJitArm64.cpp", "core/src/mods/WasmFuel.cpp", "core/src/mods/WasmBrowser.cpp" }, .flags = &fuzz_flags });
+    fuzz.root_module.addCSourceFiles(.{ .root = b.path("."), .files = &.{ "tests/fuzz_parsers.cpp", "core/src/text/LineBreak.cpp", "core/src/ThreadBudget.cpp", "core/src/JobSystem.cpp", "core/src/Uri.cpp", "core/src/Format.cpp", "core/src/PlatformEvents.cpp", "core/src/input/Bindings.cpp", "runtime/src/CommandLine.cpp", "core/src/Json.cpp", "core/src/Gguf.cpp", "core/src/Gltf.cpp", "core/src/GltfDraco.cpp", "core/src/Profiler.cpp", "core/src/render/Splats.cpp", "core/src/anim/Pose.cpp", "core/src/anim/AnimGraph.cpp", "core/src/anim/Inertialize.cpp", "core/src/anim/AnimGraphFile.cpp", "core/src/audio/Hrtf.cpp", "core/src/audio/Dsp.cpp", "core/src/simd/Fft.cpp", "core/src/Localisation.cpp", "core/src/FileSystem.cpp", "core/src/DirectoryMount.cpp", "core/src/Cpu.cpp", "core/src/Utf8Path.cpp", "vendor/meshoptimizer/vertexcodec.cpp", "vendor/meshoptimizer/indexcodec.cpp", "vendor/meshoptimizer/vertexfilter.cpp", "core/src/Dialogue.cpp", "core/src/TextEdit.cpp", "core/src/Settings.cpp", "core/src/Events.cpp", "modules/ui/src/CssSyntax.cpp", "modules/ui/src/Document.cpp", "modules/ui/src/Draw.cpp", "modules/ui/src/Markup.cpp", "modules/ui/src/Media.cpp", "modules/media/src/Tiff.cpp", "modules/media/src/Mp4Demux.cpp", "modules/media/src/Ktx2.cpp", "modules/net/src/loopback/LoopbackTransport.cpp", "modules/net/src/udp/Datagram.cpp", "modules/net/src/udp/PeerTransport.cpp", "modules/net/src/udp/Aead.cpp", "modules/net/src/NetSession.cpp", "modules/net/src/RollbackSession.cpp", "modules/net/src/AvatarSync.cpp", "lib/wasm/src/WasmDecode.cpp", "lib/wasm/src/WasmInstance.cpp", "lib/wasm/src/WasmJit.cpp", "lib/wasm/src/WasmJitX64.cpp", "lib/wasm/src/WasmJitArm64.cpp", "lib/wasm/src/WasmFuel.cpp", "lib/wasm/src/WasmBrowser.cpp" }, .flags = &fuzz_flags });
     fuzz.root_module.addIncludePath(b.path("vendor/basisu/transcoder"));
     fuzz.root_module.linkLibrary(basis_lib);
     fuzz.root_module.linkLibrary(stb_media);
@@ -760,7 +768,7 @@ pub fn build(b: *std.Build) void {
     fuzz.root_module.addCSourceFiles(.{ .root = b.path("vendor/monocypher"), .files = &.{"monocypher.c"}, .flags = &.{"-std=c99"} });
     for ([_][]const u8{ "vendor/draco/src", "vendor/draco/gen" }) |dir| fuzz.root_module.addIncludePath(b.path(dir));
     fuzz.root_module.addCSourceFiles(.{ .root = b.path("vendor/draco/src/draco"), .files = &draco_sources, .flags = &.{ "-std=c++17", "-Wno-everything" } });
-    for ([_][]const u8{ "core/include", "modules/input/include", "runtime/include", "modules/platform/include", "modules/ui/include", "modules/net/include", "modules/media/src" }) |dir| fuzz.root_module.addIncludePath(b.path(dir));
+    for ([_][]const u8{ "core/include", "lib/wasm/include", "modules/input/include", "runtime/include", "modules/platform/include", "modules/ui/include", "modules/net/include", "modules/media/src" }) |dir| fuzz.root_module.addIncludePath(b.path(dir));
     b.step("fuzz", "Fuzz the engine's text parsers (bounds-checked build)").dependOn(&b.addRunArtifact(fuzz).step);
     // A short round in every test run (fixed seeds, a few seconds): a parser crash fails `zig build test` too.
     const run_fuzz_short = b.addRunArtifact(fuzz);
@@ -807,7 +815,9 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_tests.step);
     const wasm_tests = b.addExecutable(.{ .name = "wasm_tests", .root_module = newModule(ctx) });
     wasm_tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{"wasm_tests.cpp"}, .flags = &cpp_flags });
-    wasm_tests.root_module.linkLibrary(core);
+    wasm_tests.root_module.addIncludePath(b.path("lib/wasm/include"));
+    wasm_tests.root_module.addIncludePath(b.path("modules/mods/include"));
+    for ([_]*std.Build.Step.Compile{ mods, wasm_lib, core }) |lib| wasm_tests.root_module.linkLibrary(lib);
     const run_wasm_tests = b.addRunArtifact(wasm_tests);
     run_wasm_tests.setCwd(b.path("."));
     const wasm_test_step = b.step("wasm-test", "Run the WebAssembly runtime tests (spec suite + budgets; MACRO_WASM_TEST=filter)");
@@ -823,7 +833,7 @@ pub fn build(b: *std.Build) void {
     module_tests.root_module.addIncludePath(b.path("modules/spatial_audio/include"));
     module_tests.root_module.addIncludePath(b.path("modules/audio/include"));
     module_tests.root_module.addIncludePath(b.path("vendor/miniaudio"));
-    for ([_]*std.Build.Step.Compile{ runtime, input, physics, physics3d, models, media, vr, spatial_audio, audio, ui, net, render, gfx, core }) |lib| module_tests.root_module.linkLibrary(lib);
+    for ([_]*std.Build.Step.Compile{ runtime, input, physics, physics3d, models, media, vr, spatial_audio, audio, ui, net, mods, wasm_lib, render, gfx, core }) |lib| module_tests.root_module.linkLibrary(lib);
     linkPlatformLibraries(ctx, module_tests.root_module);
     const run_module_tests = b.addRunArtifact(module_tests);
     test_step.dependOn(&run_module_tests.step);
@@ -884,7 +894,7 @@ pub fn build(b: *std.Build) void {
         const mod_tool = b.addExecutable(.{ .name = "mod_tool", .root_module = newModule(ctx) }); // keygen / sign / verify / pack / install / check
         mod_tool.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"mod_tool.cpp"}, .flags = &cpp_flags });
         addAllPublicIncludes(b, mod_tool.root_module);
-        for ([_]*std.Build.Step.Compile{ net, core }) |lib| mod_tool.root_module.linkLibrary(lib);
+        for ([_]*std.Build.Step.Compile{ net, mods, wasm_lib, core }) |lib| mod_tool.root_module.linkLibrary(lib);
         linkPlatformLibraries(ctx, mod_tool.root_module);
         b.installArtifact(mod_tool);
         const net_sim = b.addExecutable(.{ .name = "net_sim", .root_module = newModule(ctx) });

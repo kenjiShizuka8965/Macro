@@ -1,9 +1,9 @@
-#include "macro/core/mods/ModApi.hpp"
+#include "macro/mods/ModApi.hpp"
 #include "macro/core/Utf8.hpp"
 #include <algorithm>
 #include "macro/core/Hash.hpp"
 #include "macro/core/Log.hpp"
-#include "macro/core/mods/ModManager.hpp"
+#include "macro/mods/ModManager.hpp"
 
 namespace macro::mods {
 

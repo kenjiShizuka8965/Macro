@@ -5,9 +5,9 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
-#include "macro/core/mods/ModApi.hpp"
-#include "macro/core/mods/ModManager.hpp"
-#include "macro/core/mods/Wasm.hpp"
+#include "macro/mods/ModApi.hpp"
+#include "macro/mods/ModManager.hpp"
+#include "macro/wasm/Wasm.hpp"
 
 using namespace macro;
 using namespace macro::wasm;

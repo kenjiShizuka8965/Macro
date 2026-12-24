@@ -23,7 +23,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-#include "macro/core/mods/Wasm.hpp"
+#include "macro/wasm/Wasm.hpp"
 
 namespace macro::mods {
 

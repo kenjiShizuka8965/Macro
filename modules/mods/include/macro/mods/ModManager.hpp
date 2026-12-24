@@ -21,8 +21,8 @@
 #include <vector>
 #include "macro/core/FileSystem.hpp"
 #include "macro/core/mods/IModSystem.hpp"
-#include "macro/core/mods/ModApi.hpp"
-#include "macro/core/mods/Wasm.hpp"
+#include "macro/mods/ModApi.hpp"
+#include "macro/wasm/Wasm.hpp"
 
 namespace macro::mods {
 
