@@ -1654,3 +1654,6 @@
 - A gcov build of core with g++ (for line coverage) showed 24 spec failures: f32/f64 floor / ceil / trunc / nearest of a signalling NaN came back signalling with GCC's libm (clang's roundss quiets it). Interpreter now quiets NaNs itself, tested on the bits (zig's ReleaseFast compiles with -Ofast, where a != a may fold away). MSVC builds would have had the same bug.
 - Removed dead imui Utf8(); WasmFuel loop index type (clang-tidy).
 - Batch check: zig build test pass (core, gfx, module, wasm 134655 spec assertions, fuzz); web build + WebGPU tests + mods web test pass; Windows 21 exes; render_validate pass; lint 0; macOS single-file compiles: only older warnings left (BatchRenderer2D kDebugRows, RenderModule member order / designated initialiser).
+
+## 2026-12-24 15:28 - code base + CI analysis written up
+- docs/Analysis.md: size, churn, duplication, health, a first line-coverage number for core (72% from core + wasm tests), the GCC-found NaN bug, CI pass rates and their three causes (Metal subgroup test: fixed and confirmed by mac CI from #487; p2p relay-only lossy towards Mac residents, not reproducible locally; chat-web hidden tab), job times, performance per joule across the three machines, and a ranked to-do list.

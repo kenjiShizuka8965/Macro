@@ -1191,3 +1191,13 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - gfx device: 3D views can now sample earlier views' targets in the same frame (and kept ones later).
 - [x] (24 Dec) Font pair kerning (kern + GPOS pairs, Latin-1) in DrawText / MeasureText: Archivo Black 369 pairs; UI reftests 47/47.
 - [ ] tools/dev/gen_cmake.py is stale (still lists ENet, drops most of the render module): CMakeLists.txt was synced by hand 24 Dec (ASan build works); update the generator to read engineModule() lists before using it again.
+
+## From the 24 Dec analysis (docs/Analysis.md)
+- [ ] p2p relay-only to Mac residents lossy (CI, intermittent): resident keepalive / rejoin on silence, server per-member counters, long-idle resident case.
+- [ ] chat-web hidden-tab test on xtx-linux.
+- [ ] xtx-win runner silent since 19 Dec.
+- [ ] GCC (or MSVC) build job in CI; gcov line-coverage job.
+- [ ] Tests where coverage is low: input bindings, OpenType / shaping goldens per script, imui.
+- [ ] wasm runtime / deterministic code without fast-math (zig ReleaseFast = -Ofast).
+- [ ] Split Document.cpp and the big test files; one shared UTF-8 decoder (7 copies).
+- [ ] m5-air benchmarks: compare energy or median-of-N after cool-down (timings swing 30-60%).
