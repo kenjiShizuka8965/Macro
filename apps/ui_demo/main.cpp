@@ -189,6 +189,10 @@ int main(int argc, char** argv) {
         engine.Context().files->Mount("script", std::make_unique<DirectoryMount>(macro::Utf8FromPath(scriptPath.parent_path().empty() ? "." : scriptPath.parent_path())));
         engine.AddModule(std::make_unique<ui::SceneModule>(ui::SceneConfig{"stage://" + macro::Utf8FromPath(pagePath.filename()), {"script://" + macro::Utf8FromPath(scriptPath.filename())}}));
     } else {
+        if (!page.empty()) { // stage:// = the page's folder here too (its media: <video src="stage://clip.mp4">)
+            const std::filesystem::path pagePath = macro::PathFromUtf8(page);
+            engine.Context().files->Mount("stage", std::make_unique<DirectoryMount>(macro::Utf8FromPath(pagePath.parent_path().empty() ? "." : pagePath.parent_path())));
+        }
         engine.AddModule(std::make_unique<DemoModule>(page));
     }
     if (!engine.Initialize()) { return 1; }

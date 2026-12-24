@@ -1488,3 +1488,8 @@
 - reflectionRate: probability = rate x benefit, interleaved gradient noise moved per frame, 1/p weighting; 16-frame mean within 12% of every-pixel.
 - gfx::BakeAo + BakeVertexAo: TestBakeAo (open 1.000 / enclosed 0.000 / wall foot 0.492 on software + llvmpipe), TestBakeVertexAo.
 - MANUAL_TESTS.md started (user asleep; xtx-linux off until ~10:00).
+
+## 2026-12-24 06:40 — plan item 5 (video) parts doable here
+- VUI colour from FFmpeg (TestVideoVuiColour: SD-tagged 720p -> BT.601, 709-tagged 16x16 -> BT.709).
+- GL NV12 conversion on the GPU: same bars as gfx (max diff 30 at chroma edges, bars exact). Fixed on the way: the shader sources must not repeat the #version header.
+- Vulkan hwaccel / VideoToolbox / WebCodecs left (need xtx / a Mac / a browser).

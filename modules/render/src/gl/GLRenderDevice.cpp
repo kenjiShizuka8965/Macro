@@ -213,6 +213,10 @@ public:
 
     void Shutdown() override {
         ApplyPending(); // deletions queued at shutdown still have to happen
+        if (m_nv12Program.id) {
+            DeleteProgram(m_nv12Program.id), DeleteTextures(2, m_nv12Planes), DeleteFramebuffers(1, &m_nv12Fbo), DeleteVertexArrays(1, &m_nv12Vao);
+            m_nv12Program = {};
+        }
         for (auto& [id, tex] : m_textures) {
             GLScene3D::DestroyTarget(tex.target);
             if (tex.id) { DeleteTextures(1, &tex.id); }
@@ -560,6 +564,78 @@ private:
         }
     }
 
+    /// NV12 -> RGBA8 (sRGB-encoded, as the CPU path) in a draw: the luma plane as R8, the chroma as RG8, one
+    /// full-screen triangle into `id` through a framebuffer. GL state touched here is put back. False: not available.
+    bool Nv12OnGpu(GLuint id, const TextureDesc& d, const std::uint8_t* src) {
+        if (m_nv12Failed) { return false; }
+        if (!m_nv12Program.id) {
+            const std::string vs = "out vec2 uv;\nvoid main() { vec2 p = vec2(float((gl_VertexID & 1) << 2), float((gl_VertexID & 2) << 1)) - 1.0;\n"
+                                              "    uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }\n";
+            const std::string fs = "in vec2 uv;\nout vec4 colour;\nuniform sampler2D lumaPlane;\nuniform sampler2D chromaPlane;\n"
+                                              "uniform vec4 levels; // y scale, y offset, chroma scale, 0\nuniform vec4 matrix; // r from cr, g from cb, g from cr, b from cb\n"
+                                              "void main() {\n    float y = (texture(lumaPlane, uv).r * 255.0 - levels.y) * levels.x;\n"
+                                              "    vec2 c = (texture(chromaPlane, uv).rg * 255.0 - 128.0) * levels.z;\n"
+                                              "    colour = vec4(clamp(vec3(y + c.y * matrix.x, y + c.x * matrix.y + c.y * matrix.z, y + c.x * matrix.w) / 255.0, 0.0, 1.0), 1.0);\n}\n";
+            m_nv12Program = Link(vs, fs);
+            if (!m_nv12Program.id) { m_nv12Failed = true; return false; }
+            GenTextures(2, m_nv12Planes);
+            GenFramebuffers(1, &m_nv12Fbo);
+            GenVertexArrays(1, &m_nv12Vao);
+        }
+        const int w = d.width, h = d.height, cw = (w + 1) / 2, ch = (h + 1) / 2;
+        GLint fbo = 0, viewport[4] = {}, program = 0, vao = 0, active = 0, bound[2] = {};
+        GetIntegerv(FRAMEBUFFER_BINDING, &fbo), GetIntegerv(VIEWPORT, viewport), GetIntegerv(CURRENT_PROGRAM, &program);
+        GetIntegerv(VERTEX_ARRAY_BINDING, &vao), GetIntegerv(ACTIVE_TEXTURE, &active);
+        const GLenum caps[] = {BLEND, SCISSOR_TEST, DEPTH_TEST, CULL_FACE};
+        GLboolean enabled[4];
+        for (int i = 0; i < 4; ++i) { enabled[i] = IsEnabled(caps[i]); Disable(caps[i]); }
+        for (int unit = 0; unit < 2; ++unit) {
+            ActiveTexture(TEXTURE0 + GLenum(unit));
+            GetIntegerv(TEXTURE_BINDING_2D, &bound[unit]);
+            BindTexture(TEXTURE_2D, m_nv12Planes[unit]);
+            PixelStorei(UNPACK_ALIGNMENT, 1);
+            if (unit == 0) {
+                TexImage2D(TEXTURE_2D, 0, static_cast<GLint>(R8), w, h, 0, RED, UNSIGNED_BYTE, src);
+            } else {
+                TexImage2D(TEXTURE_2D, 0, static_cast<GLint>(RG8), cw, ch, 0, RG, UNSIGNED_BYTE, src + std::size_t(w) * h);
+            }
+            TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, static_cast<GLint>(unit == 0 ? NEAREST : LINEAR)); // (chroma: bilinear)
+            TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, static_cast<GLint>(unit == 0 ? NEAREST : LINEAR));
+            TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, static_cast<GLint>(CLAMP_TO_EDGE));
+            TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, static_cast<GLint>(CLAMP_TO_EDGE));
+        }
+        ActiveTexture(TEXTURE0 + 2);
+        GLint bound2 = 0;
+        GetIntegerv(TEXTURE_BINDING_2D, &bound2);
+        BindTexture(TEXTURE_2D, id);
+        TexImage2D(TEXTURE_2D, 0, static_cast<GLint>(RGBA8), w, h, 0, RGBA, UNSIGNED_BYTE, nullptr);
+        BindTexture(TEXTURE_2D, static_cast<GLuint>(bound2));
+        BindFramebuffer(FRAMEBUFFER, m_nv12Fbo);
+        FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, id, 0);
+        const bool complete = CheckFramebufferStatus(FRAMEBUFFER) == FRAMEBUFFER_COMPLETE;
+        if (complete) {
+            Viewport(0, 0, w, h);
+            UseProgram(m_nv12Program.id);
+            Uniform1i(GetUniformLocation(m_nv12Program.id, "lumaPlane"), 0);
+            Uniform1i(GetUniformLocation(m_nv12Program.id, "chromaPlane"), 1);
+            const bool full = d.videoFullRange, hd = d.videoBt709;
+            Uniform4f(GetUniformLocation(m_nv12Program.id, "levels"), full ? 1.0f : 255.0f / 219.0f, full ? 0.0f : 16.0f, full ? 1.0f : 255.0f / 224.0f, 0.0f);
+            Uniform4f(GetUniformLocation(m_nv12Program.id, "matrix"), hd ? 1.5748f : 1.402f, hd ? -0.187324f : -0.344136f, hd ? -0.468124f : -0.714136f, hd ? 1.8556f : 1.772f);
+            BindVertexArray(m_nv12Vao);
+            DrawArraysInstanced(TRIANGLES, 0, 3, 1);
+        }
+        FramebufferTexture2D(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, 0, 0);
+        BindFramebuffer(FRAMEBUFFER, static_cast<GLuint>(fbo));
+        Viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        UseProgram(static_cast<GLuint>(program));
+        BindVertexArray(static_cast<GLuint>(vao));
+        for (int unit = 0; unit < 2; ++unit) { ActiveTexture(TEXTURE0 + GLenum(unit)), BindTexture(TEXTURE_2D, static_cast<GLuint>(bound[unit])); }
+        ActiveTexture(static_cast<GLenum>(active));
+        for (int i = 0; i < 4; ++i) { if (enabled[i]) { Enable(caps[i]); } }
+        if (!complete) { m_nv12Failed = true; }
+        return complete;
+    }
+
     void Upload(GLuint id, const TextureDesc& desc, const void* pixels) {
         BindTexture(TEXTURE_2D, id);
         PixelStorei(UNPACK_ALIGNMENT, 1);
@@ -573,9 +649,11 @@ private:
             case PixelFormat::RGBA8:
                 TexImage2D(TEXTURE_2D, 0, static_cast<GLint>(RGBA8), desc.width, desc.height, 0, RGBA, UNSIGNED_BYTE, pixels);
                 break;
-            case PixelFormat::NV12: { // GL is the fallback device: the colour is made on the CPU here (gfx does it on the GPU)
+            case PixelFormat::NV12: { // the planes go up as they are (1.5 bytes a pixel); a draw makes the colour (CPU fallback)
+                if (pixels && Nv12OnGpu(id, desc, static_cast<const std::uint8_t*>(pixels))) { BindTexture(TEXTURE_2D, id); break; }
                 std::vector<std::uint8_t> rgba(std::size_t(desc.width) * std::size_t(desc.height) * 4);
                 if (pixels) { Nv12ToRgba8(static_cast<const std::uint8_t*>(pixels), desc, rgba.data()); }
+                BindTexture(TEXTURE_2D, id);
                 TexImage2D(TEXTURE_2D, 0, static_cast<GLint>(RGBA8), desc.width, desc.height, 0, RGBA, UNSIGNED_BYTE, rgba.data());
                 break;
             }
@@ -681,6 +759,9 @@ private:
     GLuint m_instanceVao = 0, m_instanceBuffer = 0, m_meshVao = 0, m_meshVbo = 0, m_meshIbo = 0;
     std::size_t m_instanceCapacity = 0, m_meshVertexCapacity = 0, m_meshIndexCapacity = 0; ///< bytes, grow-only
     Program m_shapeProgram, m_meshProgram;
+    Program m_nv12Program;                     ///< NV12 -> RGBA8 conversion (Nv12OnGpu)
+    GLuint m_nv12Planes[2] = {}, m_nv12Fbo = 0, m_nv12Vao = 0;
+    bool m_nv12Failed = false;                 ///< the conversion pass cannot run here: the CPU path from now on
     GLScene3D m_scene;
     bool m_has3D = false;
     std::unordered_map<std::uint32_t, TextureObject> m_textures;

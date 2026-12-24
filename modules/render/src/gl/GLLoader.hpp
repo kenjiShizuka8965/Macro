@@ -41,7 +41,10 @@ inline constexpr GLenum TEXTURE_2D = 0x0DE1, RGBA = 0x1908, RED = 0x1903, R8 = 0
     FRAMEBUFFER_COMPLETE = 0x8CD5, DEPTH_COMPONENT = 0x1902, DEPTH_COMPONENT24 = 0x81A6, DEPTH_BUFFER_BIT = 0x0100,
     LEQUAL = 0x0203, LESS = 0x0201, BACK = 0x0405, FRONT = 0x0404, CW = 0x0900, CCW = 0x0901, NONE = 0,
     TEXTURE_COMPARE_MODE = 0x884C, TEXTURE_COMPARE_FUNC = 0x884D, COMPARE_REF_TO_TEXTURE = 0x884E,
-    LINEAR_MIPMAP_LINEAR = 0x2703, POLYGON_OFFSET_FILL = 0x8037, UNSIGNED_SHORT = 0x1403;
+    LINEAR_MIPMAP_LINEAR = 0x2703, POLYGON_OFFSET_FILL = 0x8037, UNSIGNED_SHORT = 0x1403,
+    // NV12 conversion pass: two-channel textures and the state it saves / restores
+    RG = 0x8227, RG8 = 0x822B, FRAMEBUFFER_BINDING = 0x8CA6, VIEWPORT = 0x0BA2, CURRENT_PROGRAM = 0x8B8D,
+    VERTEX_ARRAY_BINDING = 0x85B5, ACTIVE_TEXTURE = 0x84E0, TEXTURE_BINDING_2D = 0x8069;
 
 #define MACRO_GL_FUNCTIONS(X)                                                                         \
     X(const GLubyte*, GetString, GLenum)                                                              \
@@ -114,7 +117,9 @@ inline constexpr GLenum TEXTURE_2D = 0x0DE1, RGBA = 0x1908, RED = 0x1903, R8 = 0
     X(void, CullFace, GLenum)                                                                         \
     X(void, FrontFace, GLenum)                                                                        \
     X(void, PolygonOffset, GLfloat, GLfloat)                                                          \
-    X(void, GenerateMipmap, GLenum)
+    X(void, GenerateMipmap, GLenum)                                                                   \
+    X(void, GetIntegerv, GLenum, GLint*)                                                              \
+    X(GLboolean, IsEnabled, GLenum)
 
 /// Optional: may be missing (WebGL without the timer extension); callers check for null.
 #define MACRO_GL_OPTIONAL_FUNCTIONS(X)                                                                \

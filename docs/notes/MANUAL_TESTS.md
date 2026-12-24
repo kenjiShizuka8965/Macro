@@ -30,3 +30,9 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
 ### M4. Performance sanity on the 7900 XTX (after CI is back)
 - Scene 2 with everything on: note the frame time from the overlay (or `--profile`), before / after `git pull`.
 - Report: frame time and whether anything got slower than you remember.
+
+### M5. Video in the GL renderer (any GPU, GL path)
+- Make a page with `<video src="stage://clip.mp4" autoplay loop></video>` next to any H.264 .mp4, run
+  `ui_demo --page that.html --renderer gl`, then `--renderer gfx`.
+- Expect: same colours in both (GL now converts NV12 on the GPU); HD clips not greenish / washed out (VUI colour now read).
+- Report: colour differences between the two, stutter, CPU use compared with before (GL used to convert on the CPU).

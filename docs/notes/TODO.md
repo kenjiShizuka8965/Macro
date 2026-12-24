@@ -1143,3 +1143,10 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
       wall's plane. Offset the origin a little along the ray too, or ignore hits at t < epsilon * radius.
 - [ ] AO into ambient only (a vertex AO channel instead of colour), lightmap texels, probes (then GI bake).
 - [ ] Selective RT: compacted pixel list (deferred trace pass) once the lit pass writes a G-buffer; time hybrid vs every pixel on xtx.
+
+## Item 5 video (24 Dec night)
+- [x] VUI colour matrix / range from the stream (av_opt "colorspace" / "color_range"), test clips in tests/data/mp4_vui.inc.
+- [x] GL: NV12 -> RGBA8 on the GPU (R8 + RG8 planes, one draw into the texture; CPU path stays as the fallback). ui_demo mounts stage:// for plain pages.
+- [ ] FFmpeg Vulkan hwaccel on our VkDevice (needs a GPU with video decode: xtx) - frames stay on the GPU.
+- [ ] VideoToolbox CVPixelBuffer -> Metal texture (macOS), WebCodecs importExternalTexture (web): need those machines / a browser with H.264.
+- [ ] BT.2020 / 10-bit (P010) path.
