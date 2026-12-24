@@ -1813,3 +1813,4 @@
 
 ## 2026-12-24 23:40
 - USD: inherits / specializes (class prims, strength order kept), PointInstancer (prototype meshes as instanced nodes, nested prototypes placed by their local path), UsdSkel blend shapes (sparse offsets -> morph targets) + blendShapeWeights animation. tests/data/meshes/arcs.usda/.usdc (made with usd-core).
+- FBX blend shape weight animation (DeformPercent) as morph weights channels; test with Blender 4.4 sample.

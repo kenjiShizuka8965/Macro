@@ -45,6 +45,9 @@ struct Converter {
     gltf::Model& out;
     std::unordered_map<const ufbx_texture*, int> textures;
     std::unordered_map<const ufbx_material*, int> materials;
+    struct ShapeSlot { int node, target, targets; };
+    std::unordered_map<std::uint32_t, std::vector<ShapeSlot>> channels; ///< blend channel element id -> (mesh node, target index)
+    int currentNode = -1;
 
     int Texture(const ufbx_texture* t) {
         if (!t) { return -1; }
@@ -109,9 +112,11 @@ struct Converter {
         const ufbx_uv_set* uv1 = mesh.uv_sets.count > 1 ? &mesh.uv_sets.data[1] : nullptr;
         // Blend shapes: the full-weight shape of each channel (its last keyframe).
         std::vector<const ufbx_blend_shape*> shapes;
+        std::vector<std::uint32_t> channelIds;
         for (const ufbx_blend_deformer* bd : mesh.blend_deformers) {
             for (const ufbx_blend_channel* ch : bd->channels) {
                 if (ch->keyframes.count > 0 && ch->keyframes.data[ch->keyframes.count - 1].shape) {
+                    channelIds.push_back(ch->element_id);
                     shapes.push_back(ch->keyframes.data[ch->keyframes.count - 1].shape);
                     g.targetNames.push_back(Str(ch->name));
                     g.weights.push_back(float(ch->weight));
@@ -186,6 +191,7 @@ struct Converter {
             g.primitives.push_back(std::move(prim));
         }
         if (g.primitives.empty()) { return -1; }
+        for (std::size_t k = 0; k < channelIds.size(); ++k) { channels[channelIds[k]].push_back({currentNode, int(k), int(channelIds.size())}); }
         out.meshes.push_back(std::move(g));
         return int(out.meshes.size()) - 1;
     }
@@ -225,6 +231,36 @@ struct Converter {
                     a.channels.push_back({node, int(a.samplers.size()) - 1, gltf::AnimationChannel::Path::Rotation});
                 }
             }
+            // Blend shape weights ("DeformPercent" of each blend channel, 0..100): one weights channel per mesh node.
+            std::unordered_map<int, std::vector<std::pair<int, const ufbx_baked_prop*>>> weightProps; // node -> (target, prop)
+            int targetCount = 0;
+            std::unordered_map<int, int> targetsOf;
+            for (const ufbx_baked_element& be : baked->elements) {
+                const auto it = channels.find(be.element_id);
+                if (it == channels.end()) { continue; }
+                for (const ufbx_baked_prop& prop : be.props) {
+                    if (std::string_view(prop.name.data, prop.name.length) != "DeformPercent" || prop.keys.count == 0) { continue; }
+                    for (const ShapeSlot& slot : it->second) { weightProps[slot.node].emplace_back(slot.target, &prop), targetsOf[slot.node] = slot.targets; }
+                }
+            }
+            (void)targetCount;
+            for (const auto& [node, props] : weightProps) {
+                std::vector<double> times; // every key time of every channel of this mesh
+                for (const auto& [t, prop] : props) { for (const ufbx_baked_vec3& k : prop->keys) { times.push_back(k.time); } }
+                std::sort(times.begin(), times.end());
+                times.erase(std::unique(times.begin(), times.end()), times.end());
+                gltf::AnimationSampler smp;
+                smp.components = targetsOf[node];
+                for (const double t : times) {
+                    smp.times.push_back(float(t));
+                    std::vector<float> w(std::size_t(smp.components), 0.0f);
+                    for (const auto& [target, prop] : props) { w[std::size_t(target)] = float(ufbx_evaluate_baked_vec3(prop->keys, t).x / 100.0); }
+                    smp.values.insert(smp.values.end(), w.begin(), w.end());
+                    a.duration = std::max(a.duration, float(t));
+                }
+                a.samplers.push_back(std::move(smp));
+                a.channels.push_back({node, int(a.samplers.size()) - 1, gltf::AnimationChannel::Path::Weights});
+            }
             ufbx_free_baked_anim(baked);
             if (!a.channels.empty()) { out.animations.push_back(std::move(a)); }
         }
@@ -260,6 +296,7 @@ struct Converter {
                     out.skins.push_back(std::move(s));
                     skinIndex = int(out.skins.size()) - 1;
                 }
+                currentNode = int(i);
                 out.nodes[i].mesh = Mesh(n, *n.mesh, skinIndex);
                 out.nodes[i].skin = out.nodes[i].mesh >= 0 ? skinIndex : -1;
                 if (out.nodes[i].mesh >= 0) {

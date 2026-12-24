@@ -733,6 +733,18 @@ static void TestFbx() {
     bool weightsOk = !skinned.meshes.empty() && !skinned.meshes[0].primitives.empty() && !skinned.meshes[0].primitives[0].weights.empty();
     if (weightsOk) { for (const Vec4& w : skinned.meshes[0].primitives[0].weights) { weightsOk &= std::fabs(w.x + w.y + w.z + w.w - 1.0f) < 1e-4f; } }
     CHECK(weightsOk);
+    gltf::Model shape; // a blend shape whose weight is animated (Blender 4.4)
+    CHECK(load("tests/data/fbx/blender440_shape_weight_anim_7400_binary.fbx", shape));
+    bool weightsAnimated = false;
+    for (const gltf::Animation& a : shape.animations) {
+        for (const gltf::AnimationChannel& c : a.channels) {
+            if (c.path != gltf::AnimationChannel::Path::Weights) { continue; }
+            const gltf::AnimationSampler& s = a.samplers[std::size_t(c.sampler)];
+            const auto [lo, hi] = std::minmax_element(s.values.begin(), s.values.end());
+            weightsAnimated |= s.components >= 1 && *hi - *lo > 0.1f && *hi <= 1.0001f && *lo >= -1e-4f;
+        }
+    }
+    CHECK(weightsAnimated && !shape.meshes.empty() && !shape.meshes[0].targetNames.empty());
     gltf::Model bad;
     std::string error;
     const std::string junk = "Kaydara FBX Binary  \0garbage";
