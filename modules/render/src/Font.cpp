@@ -263,6 +263,17 @@ std::shared_ptr<FontGlyphSource> BakeFont(const ByteBuffer& bytes, Font& font, s
         int ascent = 0, descent = 0, gap = 0;
         stbtt_GetFontVMetrics(&meta, &ascent, &descent, &gap);
         font.bakedHeight = kBake;
+        // pair kerning for Latin-1 (kern table and GPOS pair positioning: stb_truetype reads both)
+        int glyphIndex[256] = {};
+        for (int c = 32; c < 256; ++c) { glyphIndex[c] = stbtt_FindGlyphIndex(&meta, c); }
+        for (int a = 32; a < 256; ++a) {
+            if (!glyphIndex[a]) { continue; }
+            for (int b = 32; b < 256; ++b) {
+                if (!glyphIndex[b]) { continue; }
+                const int k = stbtt_GetGlyphKernAdvance(&meta, glyphIndex[a], glyphIndex[b]);
+                if (k != 0) { font.kerning[std::uint16_t(a << 8 | b)] = float(k) * scale; }
+            }
+        }
         font.ascent = float(ascent) * scale;
         font.descent = -float(descent) * scale;
         font.lineGap = float(gap) * scale;

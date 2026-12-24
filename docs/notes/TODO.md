@@ -1187,3 +1187,4 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [x] IRenderer3D::SetImpostor (ImpostorSettings): a ring of baked views (render targets, View3D::keepTarget so 3D materials can sample them in later frames), far copies of Draw / DrawInstanced become camera-facing quads (one instanced draw per view). lab3d F4 "forest impostors": 1.0M -> 76k triangles, looks the same at distance (screenshot).
 - [ ] Octahedral (all-around, incl. from above) views + blending between neighbours; bake albedo + normals and relight; cross-fade at the switch distance; GL renderer check (render targets as 3D textures); shadows from impostors; a test.
 - gfx device: 3D views can now sample earlier views' targets in the same frame (and kept ones later).
+- [x] (24 Dec) Font pair kerning (kern + GPOS pairs, Latin-1) in DrawText / MeasureText: Archivo Black 369 pairs; UI reftests 47/47.

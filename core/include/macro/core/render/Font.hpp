@@ -49,6 +49,13 @@ struct Font {
     bool sdf = false;         ///< the atlas alpha is a distance field (0.5 = outline), drawn with Shape::SdfGlyph
     float sdfSpread = 0;      ///< baked pixels of distance on each side of the outline
     bool isFallback = false;
+    /// Pair kerning in baked pixels (the font's kern / GPOS pair adjustments, Latin-1 pairs; "AV" closer): key a << 8 | b.
+    std::unordered_map<std::uint16_t, float> kerning;
+    float Kerning(std::uint32_t a, std::uint32_t b) const {
+        if (kerning.empty() || a > 255 || b > 255) { return 0.0f; }
+        const auto it = kerning.find(std::uint16_t(a << 8 | b));
+        return it == kerning.end() ? 0.0f : it->second;
+    }
     /// Glyphs baked on demand (outside Latin-1, or Latin-1 ones the font lacks), and who bakes them.
     mutable std::unordered_map<std::uint32_t, Glyph> more;
     std::shared_ptr<FontGlyphSource> source;

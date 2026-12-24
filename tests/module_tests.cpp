@@ -375,6 +375,8 @@ static void TestFontBake() {
     for (std::uint32_t px : rgba) { covered += (px >> 24) > 128 ? 1 : 0; }
     CHECK(covered > 10000); // the glyphs are really in the atlas (inside the outline: distance > 0.5)
     CHECK(font.sdf && font.sdfSpread > 0.0f);
+    std::printf("font: %zu kerning pairs, AV %.2f px, To %.2f px (baked at %.0f px)\n", font.kerning.size(), font.Kerning('A', 'V'), font.Kerning('T', 'o'), font.bakedHeight);
+    CHECK(!font.kerning.empty() && font.Kerning('A', 'V') < 0.0f); // (Archivo Black kerns AV)
     // Garbage is rejected (the loader then serves its fallback font).
     ByteBuffer junk(4096, std::byte{0x5A});
     CHECK(!BakeFontAtlas(junk, font, rgba));
@@ -5547,6 +5549,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "font") { TestFontBake(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "split") { TestSplitScreen2D(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "video") { TestVideoVuiColour(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rt") { TestRayTracedScene(); TestVatBake(); TestBakeVertexAo(); TestPathTracer(); return g_failures == 0 ? 0 : 1; }

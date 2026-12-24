@@ -248,8 +248,11 @@ void BatchRenderer2D::DrawText(const Font& font, std::string_view text, Vec2 pos
     const float baseline = position.y - font.ascent * scale;
     const std::uint32_t c = color.ToRGBA8();
     float pen = 0.0f; // baked pixels along the line
+    std::uint32_t previous = 0;
     for (std::size_t i = 0; i < text.size();) {
-        const Font::Glyph* g = font.Find(NextCodepoint(text, i));
+        const std::uint32_t cp = NextCodepoint(text, i);
+        pen += font.Kerning(previous, cp), previous = cp;
+        const Font::Glyph* g = font.Find(cp);
         if (!g) { g = font.Find('?'); }
         if (!g) { continue; }
         if (g->x1 > g->x0 && g->y1 > g->y0) {
@@ -278,8 +281,11 @@ void BatchRenderer2D::DrawText(const Font& font, std::string_view text, Vec2 pos
 float BatchRenderer2D::MeasureText(const Font& font, std::string_view text, float height, DrawSpace space) const {
     if (font.isFallback || !font.texture.IsValid()) { return MeasureText(text, height, space); }
     float pen = 0.0f;
+    std::uint32_t previous = 0;
     for (std::size_t i = 0; i < text.size();) {
-        const Font::Glyph* g = font.Find(NextCodepoint(text, i));
+        const std::uint32_t cp = NextCodepoint(text, i);
+        pen += font.Kerning(previous, cp), previous = cp;
+        const Font::Glyph* g = font.Find(cp);
         if (!g) { g = font.Find('?'); }
         if (g) { pen += g->advance; }
     }
