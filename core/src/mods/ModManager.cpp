@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
-#include <fstream>
+#include <cstdio>
 #include <map>
 #include <set>
 #include "macro/core/Hash.hpp"
@@ -95,11 +95,21 @@ bool VersionSatisfies(std::string_view version, std::string_view range) {
 // ---------------------------------------------------------------------------------------------------------------
 
 namespace {
+// C stdio rather than <fstream> (not in every libc++ build, e.g. the web one)
 bool ReadFile(const fs::path& path, std::vector<std::uint8_t>& out) {
-    std::ifstream f(path, std::ios::binary);
+    std::FILE* f = std::fopen(path.string().c_str(), "rb");
     if (!f) { return false; }
-    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    out.clear();
+    std::uint8_t buf[65536];
+    for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) { out.insert(out.end(), buf, buf + n); }
+    std::fclose(f);
     return true;
+}
+[[maybe_unused]] bool WriteFile(const fs::path& path, std::string_view bytes) {
+    std::FILE* f = std::fopen(path.string().c_str(), "wb");
+    if (!f) { return false; }
+    const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    return std::fclose(f) == 0 && ok;
 }
 std::vector<std::string> Strings(const Json& j) {
     std::vector<std::string> out;
@@ -108,10 +118,21 @@ std::vector<std::string> Strings(const Json& j) {
 }
 std::vector<std::string> SortedFiles(const fs::path& root) {
     std::vector<std::string> files;
-    std::error_code ec;
-    for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->is_regular_file(ec)) { files.push_back(fs::relative(it->path(), root, ec).generic_string()); }
+#if defined(__wasm__) // no directory listing on the web build: mods come from elsewhere there
+    (void)root;
+#else
+    std::vector<std::pair<fs::path, std::string>> dirs{{root, ""}}; // (no recursive_directory_iterator on every target)
+    while (!dirs.empty()) {
+        const auto [dir, prefix] = dirs.back();
+        dirs.pop_back();
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = prefix + it->path().filename().string();
+            if (it->is_directory(ec)) { dirs.push_back({it->path(), name + "/"}); }
+            else if (it->is_regular_file(ec)) { files.push_back(name); }
+        }
     }
+#endif
     std::sort(files.begin(), files.end());
     return files;
 }
@@ -150,11 +171,15 @@ ModManager::~ModManager() { Shutdown(); }
 void ModManager::Scan() {
     std::vector<ModInfo> found;
     for (const std::string& folder : m_config.modFolders) {
-        std::error_code ec;
         std::vector<fs::path> dirs;
+#if defined(__wasm__)
+        (void)folder;
+#else
+        std::error_code ec;
         for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
             if (it->is_directory(ec)) { dirs.push_back(it->path()); }
         }
+#endif
         std::sort(dirs.begin(), dirs.end());
         for (const fs::path& dir : dirs) {
             std::vector<std::uint8_t> bytes;
@@ -474,21 +499,24 @@ bool ModManager::Install(std::span<const std::uint8_t> packed, const std::string
     const std::string modId(j["id"].String(""));
     if (!SafeId(modId)) { return fail("bad mod id \"" + modId + "\""); }
     // write to a staging folder, then swap it in (an old version is replaced only once the new one is complete)
+#if defined(__wasm__)
+    (void)modsFolder, (void)id;
+    return fail("installing mods needs a native file system");
+#else
     std::error_code ec;
     const fs::path target = fs::path(modsFolder) / modId, staging = fs::path(modsFolder) / ("." + modId + ".installing");
     fs::remove_all(staging, ec);
     for (const Entry& e : entries) {
         const fs::path out = staging / fs::path(e.path);
         fs::create_directories(out.parent_path(), ec);
-        std::ofstream f(out, std::ios::binary);
-        f.write(e.bytes.data(), std::streamsize(e.bytes.size()));
-        if (!f) { fs::remove_all(staging, ec); return fail("cannot write " + e.path); }
+        if (!WriteFile(out, e.bytes)) { fs::remove_all(staging, ec); return fail("cannot write " + e.path); }
     }
     fs::remove_all(target, ec);
     fs::rename(staging, target, ec);
     if (ec) { return fail("cannot install: " + ec.message()); }
     if (id) { *id = modId; }
     return true;
+#endif
 }
 
 } // namespace macro::mods

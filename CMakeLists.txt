@@ -105,6 +105,7 @@ add_library(macro_core STATIC
     core/src/Svg.cpp
     core/src/mods/WasmDecode.cpp
     core/src/mods/WasmInstance.cpp
+    core/src/mods/WasmJitX64.cpp
     core/src/mods/ModApi.cpp
     core/src/mods/ModManager.cpp
     core/src/Cpu.cpp

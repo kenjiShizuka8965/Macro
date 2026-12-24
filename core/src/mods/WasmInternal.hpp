@@ -6,6 +6,7 @@
 // operand stack at the first argument, so arguments are already in place and results come back where the caller
 // expects them.
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include "macro/core/mods/Wasm.hpp"
@@ -85,6 +86,15 @@ struct DataSegment {
     std::vector<std::uint8_t> bytes;
 };
 
+class JitCode;
+
+/// Words of each IR instruction including the opcode (BrTable: 0, variable).
+inline constexpr std::uint8_t kOpWords[] = {
+#define MACRO_WASM_WORDS(name, n) std::uint8_t(n + 1),
+    MACRO_WASM_OPS(MACRO_WASM_WORDS)
+#undef MACRO_WASM_WORDS
+};
+
 class Module {
 public:
     ModuleInfo info;
@@ -99,6 +109,7 @@ public:
     std::vector<DataSegment> datas;
     std::vector<CompiledFunc> funcs;             ///< defined functions (index - numImportedFuncs)
     std::int64_t start = -1;
+    std::shared_ptr<JitCode> jit;                ///< machine code, when compiled
 };
 
 } // namespace macro::wasm

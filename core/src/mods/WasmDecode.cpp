@@ -5,13 +5,15 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "WasmInternal.hpp"
+#include "macro/core/SpinLock.hpp"
+#include "WasmJit.hpp"
 
 namespace macro::wasm {
 
 std::uint32_t InternType(const FuncType& type) {
-    static std::mutex mutex;
+    static SpinLock lock; // (wasm-safe: no std::mutex)
     static std::vector<FuncType> types;
-    std::lock_guard lock(mutex);
+    std::lock_guard guard(lock);
     for (std::size_t i = 0; i < types.size(); ++i) {
         if (types[i] == type) { return std::uint32_t(i); }
     }
@@ -1510,6 +1512,7 @@ std::shared_ptr<Module> Decode(std::span<const std::uint8_t> bytes, const Compil
     }
     if (d.declaredFuncs != 0 && !sawCode) { r.Fail("function and code section have inconsistent lengths"); return nullptr; }
     if (d.hasDataCount && d.dataCount != module->datas.size()) { r.Fail("data count and data section have inconsistent lengths"); return nullptr; }
+    if (options.jit && JitAvailable()) { module->jit = JitCompile(*module, nullptr); } // null: interpret
     return module;
 }
 

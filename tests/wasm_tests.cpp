@@ -381,9 +381,11 @@ void TestDeterminism() {
     CHECK(!r.empty() && std::uint32_t(r[0].i32()) == 0x7fc00000u); // x86 alone gives 0xffc00000 (the sign differs by CPU)
 }
 
-void TestPerformance() {
-    std::printf("performance\n");
-    auto mod = Decode(LoopModule(), {}, nullptr);
+void TestPerformance(bool jit) {
+    std::printf("performance (%s)\n", jit ? "jit" : "interpreter");
+    CompileOptions o;
+    o.jit = jit;
+    auto mod = Decode(LoopModule(), o, nullptr);
     auto inst = Instance::Instantiate(mod, {}, {}, nullptr);
     std::vector<Value> r;
     const auto t0 = std::chrono::steady_clock::now();
@@ -571,8 +573,10 @@ int main(int argc, char** argv) {
     const auto pack = LoadPack("tests/data/wasm_spec_2.0.pack");
     if (pack.empty()) { std::printf("tests/data/wasm_spec_2.0.pack missing (run from the repository root)\n"); return 1; }
     int passed = 0, failed = 0, filesFailed = 0;
-    for (int pass = 0; pass < 3; ++pass) {
-    g_specOptions.fuel = pass >= 1, g_specOptions.canonicalNaN = pass == 2;
+    const int passes = JitSupported() ? 5 : 3;
+    for (int pass = 0; pass < passes; ++pass) {
+    g_specOptions.jit = pass >= 3;
+    g_specOptions.fuel = pass == 1 || pass == 2 || pass == 4, g_specOptions.canonicalNaN = pass == 2 || pass == 4;
     for (const auto& [name, data] : pack) {
         if (name.size() < 4 || name.compare(name.size() - 4, 4, ".txt") != 0) { continue; }
         if (filter && name.find(filter) == std::string::npos) { continue; }
@@ -580,10 +584,10 @@ int main(int argc, char** argv) {
         f.name = name;
         RunSpec(pack, name, f);
         passed += f.passed, failed += f.failed;
-        if (f.failed) { ++filesFailed; std::printf("  %-28s %5d passed %4d FAILED%s\n", name.c_str(), f.passed, f.failed, pass == 1 ? " (fuel)" : pass == 2 ? " (fuel + canonical NaN)" : ""); }
+        if (f.failed) { ++filesFailed; std::printf("  %-28s %5d passed %4d FAILED%s\n", name.c_str(), f.passed, f.failed, pass == 1 ? " (fuel)" : pass == 2 ? " (fuel + canonical NaN)" : pass == 3 ? " (jit)" : pass == 4 ? " (jit + fuel + canonical NaN)" : ""); }
     }
     }
-    std::printf("spec (3 passes: plain, fuel, fuel + canonical NaN): %d passed, %d failed (%d files with failures)\n", passed, failed, filesFailed);
+    std::printf("spec (passes: interpreter, +fuel, +canonical NaN; jit, jit+fuel+NaN): %d passed, %d failed (%d files with failures)\n", passed, failed, filesFailed);
     g_failures += failed;
     if (!filter) {
         TestBudgets();
@@ -592,7 +596,8 @@ int main(int argc, char** argv) {
         TestModHeader();
         TestVersions();
         TestModManager();
-        TestPerformance();
+        TestPerformance(false);
+        if (JitSupported()) { TestPerformance(true); }
     }
     std::printf(g_failures ? "wasm tests: %d FAILED\n" : "wasm tests: all passed\n", g_failures);
     return g_failures ? 1 : 0;

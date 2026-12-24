@@ -6,6 +6,7 @@
 #include <cstring>
 #include <limits>
 #include "WasmInternal.hpp"
+#include "WasmJit.hpp"
 
 static_assert(std::endian::native == std::endian::little, "the wasm runtime assumes a little-endian host");
 
@@ -145,6 +146,7 @@ std::unique_ptr<Instance> Instance::Instantiate(std::shared_ptr<Module> module, 
         g->type = d.type, g->mutable_ = d.mutable_, g->bits = EvalConst(d.init, inst->m_globals, inst->m_funcs);
         inst->m_globals.push_back(std::move(g));
     }
+    for (const auto& g : inst->m_globals) { inst->m_globalBits.push_back(&g->bits); }
     inst->m_stack.assign(limits.stackSlots, 0);
     // element segments: evaluate all, then apply the active ones in order
     inst->m_elemValues.resize(m.elems.size());
@@ -274,8 +276,13 @@ struct Interpreter {
         Instance* inst;
     };
 
-    static Trap Execute(Instance* root, Instance* entryInst, std::uint32_t entryFunc, std::uint64_t* entryFp);
+    /// Runs function `entryFunc` of `entryInst`, or (raw != null) the IR at `raw` in the current frame until its Return.
+    static Trap Execute(Instance* root, Instance* entryInst, std::uint32_t entryFunc, std::uint64_t* entryFp, const std::uint32_t* raw = nullptr);
 };
+
+Trap JitAccess::Step(Instance& root, Instance& inst, std::uint64_t* fp, const std::uint32_t* code) {
+    return Interpreter::Execute(&root, &inst, 0, fp, code);
+}
 
 Trap Instance::Run(const FuncInst& func, std::uint64_t* slots) {
     if (!func.owner) {
@@ -285,10 +292,11 @@ Trap Instance::Run(const FuncInst& func, std::uint64_t* slots) {
         m_reentry = saved;
         return t;
     }
+    if (func.owner->m_module->jit) { return JitRun(*this, *func.owner, func.index, slots); }
     return Interpreter::Execute(this, func.owner, func.index, slots);
 }
 
-Trap Interpreter::Execute(Instance* root, Instance* inst, std::uint32_t entryFunc, std::uint64_t* fp) {
+Trap Interpreter::Execute(Instance* root, Instance* inst, std::uint32_t entryFunc, std::uint64_t* fp, const std::uint32_t* raw) {
     std::vector<Frame> frames;
     frames.reserve(64);
     std::uint64_t* const stackEnd = root->m_stack.data() + root->m_stack.size();
@@ -315,7 +323,8 @@ Trap Interpreter::Execute(Instance* root, Instance* inst, std::uint32_t entryFun
         code = f.code.data(), pc = code;
         return true;
     };
-    if (!enter(entryFunc)) { return trap; }
+    if (raw) { code = pc = raw; }
+    else if (!enter(entryFunc)) { return trap; }
 
 #define S(i) fp[pc[i]]
 #define U32(i) std::uint32_t(S(i))

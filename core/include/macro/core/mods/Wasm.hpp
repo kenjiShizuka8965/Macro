@@ -58,7 +58,10 @@ struct Value {
 struct CompileOptions {
     bool fuel = false;          ///< emit fuel checks (needed for fuel budgets and interrupts)
     bool canonicalNaN = false;  ///< determinism: every float arithmetic result with a NaN becomes the canonical NaN
+    bool jit = true;            ///< compile to machine code where the CPU has a backend (x86-64); else interpret
 };
+/// True when this build / CPU can compile wasm to machine code.
+bool JitSupported();
 
 struct ImportDesc { std::string module, name; ExternKind kind; std::uint32_t typeIndex = 0; };
 struct ExportDesc { std::string name; ExternKind kind; std::uint32_t index; };
@@ -164,6 +167,7 @@ public:
 
 private:
     friend struct Interpreter;
+    friend struct JitAccess;
     friend class Imports;
     Instance() = default;
     Trap Run(const FuncInst& func, std::uint64_t* slots);
@@ -176,6 +180,7 @@ private:
     std::vector<std::shared_ptr<GlobalInst>> m_globals;
     std::vector<std::vector<std::uint64_t>> m_elemValues; ///< evaluated element segments (emptied by elem.drop)
     std::vector<bool> m_droppedData;
+    std::vector<std::uint64_t*> m_globalBits; ///< per global: &bits (for jitted code)
     std::uint64_t* m_reentry = nullptr;   ///< while a host function runs: where a nested Call() may put its frame
     std::vector<std::uint64_t> m_stack;  ///< value stack (frames of slots)
     std::int64_t m_fuel = INT64_MAX;

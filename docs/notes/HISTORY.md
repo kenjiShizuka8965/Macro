@@ -1544,9 +1544,15 @@
 - Spec suite: tools/dev/wast_convert.py (wasmtime's wat2wasm at dev time) -> tests/data/wasm_spec_2.0.pack (from WebAssembly/spec tag wg-2.0, SIMD files left out). tests/wasm_tests.cpp, `zig build wasm-test` (also in `zig build test`). 26931 assertions x 3 passes (plain, fuel, fuel+canonical NaN): all pass. names.wast's first module is skipped (wasmtime rejects its confusable unicode).
 - Interp speed (this box): fib(27) 8 ms (~39M calls/s), countdown loop 2.35 ns/iteration.
 
-## 2026-12-24 11:56 - 15b: mod host API, profiles, ModManager, signing, SDK
+## 2026-12-24 11:52 - 15b: mod host API, profiles, ModManager, signing, SDK
 - core/mods/ModApi.hpp: typed host functions (`api.Add(name, capability, doc, params, lambda)`; wasm signature + C prototype from the C++ types), ModContext (bounds-checked memory access, Fail), ModProfile (capabilities, optional caps the player grants, fuel/time/memory budgets, deterministic). Functions outside the profile are not importable -> link error at load. CHeader() per profile. AddCoreApi: log, time (sim), frame, random (seeded per mod), mod_id.
 - Wasm: Instance::SetDeadline (wall-clock budget checked at fuel points every 256; no thread).
 - core/mods/ModManager: Scan mod.json, semver ranges, deps (depth-first placement in player order), conflicts, game version, profiles, signatures; problems never fatal; ContentMount overlay; Update/Broadcast/Shutdown with budgets (trap -> mod stopped + reported); Fingerprint; Pack/Install (safe paths, staging folder).
 - net/ModSigning: EdDSA (Monocypher) sign/verify over ModManager::SignedMessage.
 - sdk/mods: generated macro_mod.h (test checks it matches; MACRO_WRITE_MOD_HEADER=1 regenerates) + example mod built by zig build for wasm32 -> zig-out/mods/. tests/mods/*.c (+ committed .wasm) for greedy / cheater cases.
+
+## 2026-12-24 12:01 - 15b: x86-64 JIT
+- core/src/mods/WasmJit.hpp + WasmJitX64.cpp: baseline JIT from the register IR (slots in memory; rbx frame, r12/r13 memory base/size, r14 context). SysV + Win64. Native: arithmetic, compares, branches (fused), br_table jump tables, loads/stores with bounds checks, calls (direct rel32, imports / call_indirect via helpers), fuel / interrupt / deadline, select, globals, SSE float ops (round via SSE4.1, lzcnt/tzcnt/popcnt by CPUID). Rare ops run one interpreted instruction (JitAccess::Step). W^X (mmap RW -> RX; VirtualAlloc/VirtualProtect).
+- CompileOptions::jit (default on where supported). Spec suite now 5 passes (interp x3, jit, jit+fuel+NaN): 134655 assertions pass.
+- fib(27): interpreter 8 ms -> JIT ~1.1-1.9 ms; countdown loop 2.35 -> 0.26 ns/iteration.
+- Web build: SpinLock-free InternType kept std::mutex (wasi has it; it lacked lock_guard include), ModManager file IO via stdio, directory listing native-only.
