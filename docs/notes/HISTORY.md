@@ -1518,5 +1518,5 @@
 - gfx tests under ASan + LSan: pass, no errors, no direct leaks (driver-only indirect ones).
 - Batch final check (since 04:04): core + gfx + module suites, web build + WebGPU tests, render_validate gallery gl vs gfx, Windows build, lint 0, macOS Metal compile - all pass.
 
-## 2026-12-24 06:16 — plan item 14 (impostors v1)
+## 2026-12-24 06:08 — plan item 14 (impostors v1)
 - SetImpostor: ring-of-views bake in Renderer3D (re-rendered on 3 frames: a target made mid-frame may not draw at once), far copies as facing quads; gfx device lets 3D views sample targets of earlier views / kept targets (View3D::keepTarget). Cache epoch bumped. Debugging on the way: the device's 3D texture lookup did not know render targets (black quads).
