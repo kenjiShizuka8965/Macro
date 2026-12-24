@@ -2190,7 +2190,19 @@ static void TestRayTracedScene() {
     gfx3d::GfxScene3D scene;
     scene.CreateMesh(1, MakePlane({10, 10}));
     scene.CreateMesh(2, MakeBox({1, 1, 1}));
-    auto render = [&](bool shadows, bool reflections, bool mirror) {
+    // The same box as a VAT crowd of one (2 identical frames; the drawn mesh carries vertex indices): it must cast
+    // the same ray-traced shadow (VAT instances go into the BVH at their current frame).
+    const MeshData boxData = MakeBox({1, 1, 1});
+    VatClip clip;
+    clip.id = 77, clip.vertexCount = std::uint32_t(boxData.vertices.size()), clip.frameCount = 2, clip.fps = 10.0f;
+    clip.bounds = {{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}};
+    for (int fr = 0; fr < 2; ++fr) {
+        for (const Vertex3D& vx : boxData.vertices) { clip.data.insert(clip.data.end(), {vx.position.x, vx.position.y, vx.position.z, vx.normal.x, vx.normal.y, vx.normal.z, 0, 0}); }
+    }
+    MeshData vatMesh = boxData;
+    for (std::size_t i = 0; i < vatMesh.vertices.size(); ++i) { vatMesh.vertices[i].position = {float(i), 0, 0}; }
+    scene.CreateMesh(3, vatMesh);
+    auto render = [&](bool shadows, bool reflections, bool mirror, bool vatBox = false) {
         View3D v;
         v.width = 64, v.height = 48;
         v.cameraPosition = {0, 3, 5};
@@ -2205,6 +2217,11 @@ static void TestRayTracedScene() {
         box.mesh = MeshId{2}, box.world = Mat4::Translation({0, 0.5f, 0});
         box.material.baseColor = Color{0.9f, 0.1f, 0.1f, 1}, box.material.roughness = 0.6f;
         v.draws = {box, floor};
+        if (vatBox) {
+            box.mesh = MeshId{3}, box.world = Mat4::Identity(), box.vat = &clip, box.firstInstance = 0, box.instanceCount = 1;
+            v.instances = {Mat4::Translation({0, 0.5f, 0})}, v.instanceFrames = {0.0f};
+            v.draws = {box, floor};
+        }
         gfx::FrameBuilder& f = r.BeginFrame();
         const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
         const gfx::ReadbackId id = f.Readback(img);
@@ -2224,7 +2241,10 @@ static void TestRayTracedScene() {
     };
     const auto plain = render(false, false, false), shadowed = render(true, false, false);
     const auto mirror = render(false, false, true), reflected = render(false, true, true);
-    std::printf("rt scene: brightness %.1f -> %.1f with ray-traced shadows; mirror redness %.1f -> %.1f with reflections\n", plain[0], shadowed[0], mirror[1], reflected[1]);
+    const auto vatPlain = render(false, false, false, true), vatShadowed = render(true, false, false, true);
+    std::printf("rt scene: brightness %.1f -> %.1f with ray-traced shadows; mirror redness %.1f -> %.1f with reflections; VAT box %.1f -> %.1f\n",
+                plain[0], shadowed[0], mirror[1], reflected[1], vatPlain[0], vatShadowed[0]);
+    CHECK(vatShadowed[0] < vatPlain[0] * 0.99 && std::abs((plain[0] - shadowed[0]) - (vatPlain[0] - vatShadowed[0])) < 0.2 * (plain[0] - shadowed[0]));
     CHECK(plain[2] > 0 && shadowed[2] > 0 && reflected[2] > 0);
     CHECK(shadowed[0] < plain[0] * 0.99 && reflected[1] > mirror[1] + 5.0);
 }
@@ -5322,6 +5342,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rt") { TestRayTracedScene(); TestVatBake(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "localshadows") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "ao") { TestAmbientOcclusion(); TestAmbientOcclusion(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "taa") { TestTaa(); TestTaa(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }

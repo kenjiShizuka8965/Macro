@@ -1672,20 +1672,36 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         std::uint64_t hash = 1469598103934665603ull;
         auto mix = [&](const void* p, std::size_t n) { const auto* b = static_cast<const unsigned char*>(p); for (std::size_t i = 0; i < n; ++i) { hash = (hash ^ b[i]) * 1099511628211ull; } };
         for (const Draw3D& d : rtList) {
-            if (d.vat) { continue; }
+            if (d.vat) { // crowds: the BVH holds each instance at its current whole frame (rebuilt as they move on)
+                mix(&d.vat->id, sizeof d.vat->id), mix(&d.world, sizeof d.world), mix(&d.firstInstance, 8);
+                for (std::uint32_t c = 0; c < d.instanceCount && d.firstInstance + c < view.instanceFrames.size(); ++c) {
+                    const auto frame = std::uint32_t(std::max(view.instanceFrames[d.firstInstance + c], 0.0f));
+                    mix(&frame, sizeof frame);
+                }
+                continue;
+            }
             mix(&d.mesh, sizeof d.mesh), mix(&d.world, sizeof d.world), mix(&d.firstInstance, 8), mix(&d.jointCount, sizeof d.jointCount);
             if (d.jointCount) { mix(view.joints.data() + d.firstJoint, std::min<std::size_t>(d.jointCount, view.joints.size() - d.firstJoint) * sizeof(Mat4)); }
         }
         mix(view.instances.data(), view.instances.size() * sizeof(Mat4));
         if (hash != m_rt.hash && (m_rt.version == 0 || m_frameCount - m_rt.builtFrame >= std::uint64_t(std::max(rts.rebuildFrames, 1)))) {
-            struct Item { float distance; const Draw3D* d; Mat4 world; };
+            struct Item { float distance; const Draw3D* d; Mat4 world; const float* vatFrame = nullptr; }; // vatFrame: the clip frame's 8 floats per vertex
             std::vector<Item> items;
             for (const Draw3D& d : rtList) {
                 const auto it = m_meshes.find(d.mesh.value);
-                if (d.vat || it == m_meshes.end() || it->second.topology != gfx::Topology::Triangles) { continue; }
-                auto add = [&](const Mat4& w) { items.push_back({(w.TransformPoint({}) - view.cameraPosition).Length(), &d, w}); };
-                if (d.instanceCount == 0) { add(d.world); }
-                for (std::uint32_t c = 0; c < d.instanceCount && d.firstInstance + c < view.instances.size(); ++c) { add(view.instances[d.firstInstance + c] * d.world); }
+                if (it == m_meshes.end() || it->second.topology != gfx::Topology::Triangles) { continue; }
+                const VatClip* vat = d.vat && d.vat->frameCount > 0 && d.vat->data.size() >= std::size_t(d.vat->frameCount) * d.vat->vertexCount * 8 ? d.vat : nullptr;
+                if (d.vat && !vat) { continue; }
+                auto add = [&](const Mat4& w, std::uint32_t instance) {
+                    const float* frame = nullptr;
+                    if (vat) { // the whole frame the vertex program blends from (as VatVertex: frames loop)
+                        const float at = instance < view.instanceFrames.size() ? std::max(view.instanceFrames[instance], 0.0f) : 0.0f;
+                        frame = vat->data.data() + std::size_t(std::uint32_t(at) % vat->frameCount) * vat->vertexCount * 8;
+                    }
+                    items.push_back({(w.TransformPoint({}) - view.cameraPosition).Length(), &d, w, frame});
+                };
+                if (d.instanceCount == 0) { add(d.world, d.firstInstance); }
+                for (std::uint32_t c = 0; c < d.instanceCount && d.firstInstance + c < view.instances.size(); ++c) { add(view.instances[d.firstInstance + c] * d.world, d.firstInstance + c); }
             }
             std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.distance < b.distance; });
             std::vector<Vec3> positions;
@@ -1697,7 +1713,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                 const std::size_t tris = v.empty() ? 0 : mesh.indices.empty() ? v.size() / (kVertexFloats * 3) : mesh.indices.size() / 3;
                 auto corner = [&](std::size_t t, int k) {
                     const std::size_t i = mesh.indices.empty() ? t * 3 + std::size_t(k) : mesh.indices[t * 3 + std::size_t(k)];
-                    return &v[std::min(i, v.size() / kVertexFloats - 1) * kVertexFloats];
+                    const float* q = &v[std::min(i, v.size() / kVertexFloats - 1) * kVertexFloats];
+                    if (item.vatFrame) { // VAT mesh: position.x is the vertex's index into the frame (px py pz nx ny nz 0 0)
+                        return item.vatFrame + std::min(std::uint32_t(std::max(q[0], 0.0f)), item.d->vat->vertexCount - 1) * 8;
+                    }
+                    return q;
                 };
                 if (positions.size() / 3 + tris > rts.maxTriangles) { continue; }
                 const Color c = item.d->material.baseColor;

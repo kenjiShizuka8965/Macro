@@ -1,0 +1,32 @@
+# Manual tests (for the user)
+
+Things only a person at a real machine can judge: real GPUs, real displays, feel. Each entry says what to run,
+what should happen, and what to report. Newest at the bottom. Mark them `[ok]` / `[wrong: ...]` / `[feels off: ...]`
+and send back - I fix from the report.
+
+Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d --scene 2 --renderer gfx`
+(Windows: `lab3d.exe`). Scene 2 keys: X exposure, Z grade, C sky, V SSR, L DoF, M motion blur.
+
+## 24 Dec batch
+
+### M1. HDR output (Windows with HDR on, or a Mac with an EDR / XDR screen)
+- Run: `MACRO_HDR=1 lab3d --scene 2 --renderer gfx` (PowerShell: `$env:MACRO_HDR=1`). Optional:
+  `MACRO_HDR_PAPER_WHITE=<your Windows "SDR content brightness" in nits, ~200>`, `MACRO_HDR_PEAK=<display peak, e.g. 1000>`.
+- Expect: the log says nothing about "HDR asked for, but ..."; skies / sun glints / emissive look brighter than
+  the UI text; UI / text look the same brightness as in SDR mode; no washed-out or crushed look.
+- Report: does it look washed out, too dark, oversaturated? Does the UI look too bright/dim compared to other apps?
+  Which path did it take (run with `MACRO_RENDER_DEBUG=1`: swapchain "format 97" = scRGB, "format 64" = HDR10).
+
+### M2. Night sky / eclipse (any GPU)
+- Run scene 2, press C (sky). "," / "." step half hours (starts at totality, 12 Aug 2026 over Bilbao, 18:27).
+- Expect: copper moon over the sun at the start, stars visible during totality, sky returns to day as you step.
+  Step into the night: stars, moon phase lit from the sun's side.
+- Report: anything that pops, flickers, looks the wrong colour or brightness.
+
+### M3. Post effects feel (any GPU)
+- Scene 2: V (SSR), L (DoF), M (motion blur), each on its own and together; walk / turn the camera.
+- Report: shimmer, smearing, ghosting, halos around edges, anything that feels "off" while moving.
+
+### M4. Performance sanity on the 7900 XTX (after CI is back)
+- Scene 2 with everything on: note the frame time from the overlay (or `--profile`), before / after `git pull`.
+- Report: frame time and whether anything got slower than you remember.
