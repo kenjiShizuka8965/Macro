@@ -443,6 +443,14 @@ static void TestUsd() {
             CHECK(std::fabs(x.x) < 1e-5f && std::fabs(x.y) < 1e-5f && std::fabs(x.z + 2.0f) < 1e-5f); // Z-up +Y -> Y-up -Z
         }
         CHECK(std::none_of(m.nodes.begin(), m.nodes.end(), [](const gltf::Node& n) { return n.name == "Hidden"; }));
+        // the flag's translate.timeSamples (0 -> 24 frames: z 2 -> 3) became a one-second clip
+        CHECK(m.animations.size() == 1 && m.animations[0].channels.size() == 3 && std::fabs(m.animations[0].duration - 1.0f) < 1e-5f);
+        if (!m.animations.empty() && flagNode < int(m.nodes.size())) {
+            gltf::Model posed = m;
+            gltf::Animate(posed, posed.animations[0], 1.0f, false);
+            gltf::UpdateWorld(posed);
+            CHECK(std::fabs(posed.nodes[std::size_t(flagNode)].world.Translation().y - 7.0f) < 1e-4f); // 1 + 2 x 3
+        }
     };
     std::string error;
     gltf::Model a;
@@ -498,6 +506,21 @@ static void TestUsd() {
             const Mat4 wa = a2.nodes.back().world, wc = c2.nodes.back().world;
             for (int k = 0; k < 16; ++k) { CHECK(std::fabs((&wa.m[0][0])[k] - (&wc.m[0][0])[k]) < 1e-5f); }
             CHECK(std::fabs(wc.Translation().y - 1.0f) < 1e-5f && std::fabs(wc.TransformDirection({1, 0, 0}).z + 1.0f) < 1e-4f); // orient: 90 degrees about +Y
+        }
+    }
+    { // implicit shapes, a light and a camera
+        std::string g;
+        CHECK(ReadFileUtf8("tests/data/meshes/gprims.usda", g));
+        gltf::Model gm;
+        CHECK(usd::Load(std::as_bytes(std::span(g)), "gprims.usda", {}, gm, &error) && gm.meshes.size() == 4 && gm.lights.size() == 1 && gm.cameras.size() == 1);
+        if (gm.meshes.size() == 4) {
+            CHECK(std::fabs(gm.meshes[0].primitives[0].bounds.max.x - 0.5f) < 1e-5f && gm.meshes[0].primitives[0].colors.size() == gm.meshes[0].primitives[0].positions.size());
+            CHECK(std::fabs(gm.meshes[2].primitives[0].bounds.max.y - 1.0f) < 1e-5f && std::fabs(gm.meshes[2].primitives[0].bounds.max.x - 0.25f) < 1e-3f); // Y axis
+            CHECK(std::fabs(gm.meshes[3].primitives[0].bounds.max.z - 0.75f) < 1e-4f); // capsule along Z: height + 2 radius
+        }
+        if (gm.lights.size() == 1 && gm.cameras.size() == 1) {
+            CHECK(gm.lights[0].type == gltf::Light::Type::Spot && std::fabs(gm.lights[0].outerCone - 0.5235988f) < 1e-5f);
+            CHECK(std::fabs(gm.cameras[0].yfov - 2.0f * std::atan(24.0f / 70.0f)) < 1e-5f && gm.cameras[0].zfar == 500.0f);
         }
     }
     for (std::size_t cut = 0; cut < crate.size(); cut += 37) { // truncated crates fail cleanly

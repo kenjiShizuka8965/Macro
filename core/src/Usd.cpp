@@ -1,4 +1,5 @@
 #include "macro/core/Usd.hpp"
+#include "macro/core/render/Shapes.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -94,6 +95,7 @@ struct Value {
 
 struct Attr {
     Value value;
+    std::vector<std::pair<double, Value>> samples; ///< time samples (time codes), in order; `value` = the default or the first
     std::string interpolation; ///< primvars: "vertex", "faceVarying", ...
     bool set = false;
 };
@@ -155,17 +157,18 @@ struct Parser {
         }
     }
     /// `{ 0: value, 10: value }`: the first sample (no animation yet).
-    void ParseTimeSamples(Value& v) {
+    /// `{ 0: value, 10: value }`.
+    void ParseTimeSamples(std::vector<std::pair<double, Value>>& samples) {
         if (!lex.Accept('{')) { lex.bad = true; return; }
-        bool first = true;
         while (!lex.bad && !lex.Accept('}')) {
             if (lex.Accept(',')) { continue; }
             Value key, sample;
             ParseValue(key);
             if (!lex.Accept(':')) { lex.bad = true; return; }
             ParseValue(sample);
-            if (first) { v = std::move(sample), first = false; }
+            samples.emplace_back(key.nums.empty() ? 0.0 : key.nums[0], std::move(sample));
         }
+        std::stable_sort(samples.begin(), samples.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     }
     /// `( key = value ... )` after the opening parenthesis; returns the entries met (list ops: their key).
     std::unordered_map<std::string, Value> ParseMetadata() {
@@ -219,9 +222,10 @@ struct Parser {
             else if (n.size() > 8 && n.substr(n.size() - 8) == ".connect") { n.remove_suffix(8), connect = true; }
             else if (n.size() > 8 && n.substr(n.size() - 8) == ".spline") { n.remove_suffix(7); }
             bool hasValue = false;
+            std::vector<std::pair<double, Value>> samples;
             if (lex.Accept('=')) {
                 hasValue = true;
-                if (timeSamples) { ParseTimeSamples(v); } else { ParseValue(v); }
+                if (timeSamples) { ParseTimeSamples(samples); } else { ParseValue(v); }
             }
             std::string interpolation;
             if (lex.Accept('(')) {
@@ -234,7 +238,10 @@ struct Parser {
                 continue;
             }
             Attr& a = p.attrs[key];
-            if (hasValue) { a.value = std::move(v), a.set = true; }
+            if (timeSamples && !samples.empty()) {
+                if (!a.set) { a.value = samples.front().second, a.set = true; }
+                a.samples = std::move(samples);
+            } else if (hasValue && !timeSamples) { a.value = std::move(v), a.set = true; }
             if (!interpolation.empty()) { a.interpolation = std::move(interpolation); }
         }
     }
@@ -272,7 +279,37 @@ Mat4 RotationAbout(int axis, float degrees) {
 }
 
 /// The prim's local matrix from its xformOpOrder (first op outermost: M = op0 * op1 * ...).
-Mat4 LocalMatrix(const Prim& p, std::vector<std::string>& warnings) {
+/// An attribute's value at time code `t`: linear between its samples (held before the first / after the last).
+std::vector<double> SampleAt(const Attr& a, double t) {
+    if (a.samples.empty()) { return a.value.nums; }
+    if (t <= a.samples.front().first) { return a.samples.front().second.nums; }
+    if (t >= a.samples.back().first) { return a.samples.back().second.nums; }
+    std::size_t i = 1;
+    while (a.samples[i].first < t) { ++i; }
+    const auto& [t0, v0] = a.samples[i - 1];
+    const auto& [t1, v1] = a.samples[i];
+    const double f = (t - t0) / std::max(t1 - t0, 1e-9);
+    std::vector<double> out = v0.nums;
+    for (std::size_t k = 0; k < out.size() && k < v1.nums.size(); ++k) { out[k] += (v1.nums[k] - out[k]) * f; }
+    return out;
+}
+
+/// The time codes at which any of the prim's transform ops has a sample (sorted, unique).
+std::vector<double> XformTimes(const Prim& p) {
+    std::vector<double> times;
+    const auto it = p.attrs.find("xformOpOrder");
+    if (it == p.attrs.end()) { return times; }
+    for (std::string op : it->second.value.strs) {
+        if (op.rfind("!invert!", 0) == 0) { op.erase(0, 8); }
+        const auto a = p.attrs.find(op);
+        if (a != p.attrs.end() && a->second.samples.size() > 1) { for (const auto& s : a->second.samples) { times.push_back(s.first); } }
+    }
+    std::sort(times.begin(), times.end());
+    times.erase(std::unique(times.begin(), times.end()), times.end());
+    return times;
+}
+
+Mat4 LocalMatrix(const Prim& p, std::vector<std::string>& warnings, double time = 0.0, bool atTime = false) {
     Mat4 m;
     const Attr* order = Find(p, "xformOpOrder");
     if (!order) { return m; }
@@ -282,7 +319,7 @@ Mat4 LocalMatrix(const Prim& p, std::vector<std::string>& warnings) {
         if (op == "!resetXformStack!") { warnings.emplace_back("!resetXformStack! is ignored"); continue; }
         const Attr* a = Find(p, op);
         if (!a || op.rfind("xformOp:", 0) != 0) { continue; }
-        const std::vector<double>& v = a->value.nums;
+        const std::vector<double> v = atTime ? SampleAt(*a, time) : a->value.nums;
         std::string kind = op.substr(8);
         kind = kind.substr(0, kind.find(':'));
         Mat4 t;
@@ -359,6 +396,32 @@ struct Converter {
     const gltf::FileReader& readFile;
     std::unordered_map<std::string, const Prim*> byPath;
     std::unordered_map<std::string, int> materials, textures;
+    double timeCodesPerSecond = 24.0;
+    gltf::Animation animation; ///< every animated transform of the stage, as one clip
+
+    /// Transform op time samples -> TRS keys for node `node` (the local matrix decomposed at every sampled time).
+    void AnimateXform(const Prim& p, int node) {
+        const std::vector<double> times = XformTimes(p);
+        if (times.size() < 2) { return; }
+        gltf::AnimationSampler tr, ro, sc;
+        tr.components = 3, ro.components = 4, sc.components = 3;
+        for (const double t : times) {
+            gltf::Node key;
+            gltf::SetMatrix(key, LocalMatrix(p, out.warnings, t, true));
+            const float seconds = float(t / std::max(timeCodesPerSecond, 1e-6));
+            for (gltf::AnimationSampler* s : {&tr, &ro, &sc}) { s->times.push_back(seconds); }
+            tr.values.insert(tr.values.end(), {key.translation.x, key.translation.y, key.translation.z});
+            ro.values.insert(ro.values.end(), {key.rotation.x, key.rotation.y, key.rotation.z, key.rotation.w});
+            sc.values.insert(sc.values.end(), {key.scale.x, key.scale.y, key.scale.z});
+            animation.duration = std::max(animation.duration, seconds);
+        }
+        const std::pair<gltf::AnimationSampler*, gltf::AnimationChannel::Path> parts[] = {
+            {&tr, gltf::AnimationChannel::Path::Translation}, {&ro, gltf::AnimationChannel::Path::Rotation}, {&sc, gltf::AnimationChannel::Path::Scale}};
+        for (const auto& [s, path] : parts) {
+            animation.samplers.push_back(std::move(*s));
+            animation.channels.push_back({node, int(animation.samplers.size()) - 1, path});
+        }
+    }
 
     void Index(const Prim& p) {
         byPath[p.path] = &p;
@@ -514,6 +577,38 @@ struct Converter {
         return true;
     }
 
+    /// UsdGeom's implicit shapes (Cube, Sphere, Cylinder, Cone, Capsule, Plane) as meshes, with their axis.
+    int Gprim(const Prim& p) {
+        const char axis = Str(p, "axis").empty() ? (p.type == "Plane" ? 'Z' : 'Z') : Str(p, "axis")[0];
+        MeshData shape;
+        const float h = float(Num(p, "height", p.type == "Capsule" ? 1.0 : 2.0)), r = float(Num(p, "radius", p.type == "Capsule" ? 0.5 : 1.0));
+        if (p.type == "Cube") { const float sz = float(Num(p, "size", 2.0)); shape = shapes::Box({sz, sz, sz}); }
+        else if (p.type == "Sphere") { shape = shapes::UvSphere(r, 32, 16); }
+        else if (p.type == "Cylinder") { shape = shapes::Cylinder({.radiusTop = r, .radiusBottom = r, .height = h}); }
+        else if (p.type == "Cone") { shape = shapes::Cone(r, h); }
+        else if (p.type == "Capsule") { shape = shapes::Capsule({.radius = r, .height = h + 2.0f * r}); } // (USD's height: the cylinder part)
+        else { shape = shapes::Plane({float(Num(p, "width", 2.0)), float(Num(p, "length", 2.0))}); }
+        // Our shapes run along +Y (planes face +Y); USD's along `axis` (Z by default; planes face it).
+        if (p.type != "Cube" && p.type != "Sphere" && axis != 'Y') {
+            const Quat turn = axis == 'Z' ? Quat::AxisAngle({1, 0, 0}, 90.0f * kDeg) : Quat::AxisAngle({0, 0, 1}, -90.0f * kDeg);
+            shape = shapes::Transformed(std::move(shape), Mat4::Rotation(turn));
+        }
+        gltf::Primitive prim;
+        prim.material = Material(Binding(p));
+        const Attr* dc = Find(p, "primvars:displayColor");
+        for (const Vertex3D& v : shape.vertices) {
+            prim.positions.push_back(v.position), prim.normals.push_back(v.normal), prim.uv0.push_back(v.uv);
+            if (prim.material < 0 && dc && dc->value.nums.size() >= 3) { prim.colors.push_back({float(dc->value.nums[0]), float(dc->value.nums[1]), float(dc->value.nums[2]), 1.0f}); }
+            prim.bounds.Add(v.position);
+        }
+        prim.indices = std::move(shape.indices);
+        gltf::Mesh mesh;
+        mesh.name = p.name;
+        mesh.primitives.push_back(std::move(prim));
+        out.meshes.push_back(std::move(mesh));
+        return int(out.meshes.size()) - 1;
+    }
+
     /// A node for each drawable / grouping prim (not materials, shaders, classes or invisible / guide prims).
     int Node(const Prim& p, int parent, std::string& error) {
         if (p.specifier == "class" || p.type == "Material" || p.type == "Shader" || p.type == "NodeGraph" || p.type == "GeomSubset") { return -1; }
@@ -523,15 +618,52 @@ struct Converter {
         n.name = p.name;
         n.parent = parent;
         gltf::SetMatrix(n, LocalMatrix(p, out.warnings));
+        static constexpr std::string_view kLights[] = {"DistantLight", "SphereLight", "DiskLight", "RectLight", "CylinderLight"};
         if (p.type == "Mesh") {
             int mesh = -1;
             if (!Mesh(p, mesh, error)) { return -2; }
             n.mesh = mesh;
+        } else if (p.type == "Cube" || p.type == "Sphere" || p.type == "Cylinder" || p.type == "Cone" || p.type == "Capsule" || p.type == "Plane") {
+            n.mesh = Gprim(p);
+        } else if (std::find(std::begin(kLights), std::end(kLights), p.type) != std::end(kLights)) {
+            gltf::Light l;
+            l.name = p.name;
+            const Attr* c = Find(p, "inputs:color");
+            if (!c) { c = Find(p, "color"); }
+            if (c && c->value.nums.size() >= 3) { l.color = {float(c->value.nums[0]), float(c->value.nums[1]), float(c->value.nums[2])}; }
+            const double intensity = Num(p, "inputs:intensity", Num(p, "intensity", 1.0)) * std::exp2(Num(p, "inputs:exposure", Num(p, "exposure", 0.0)));
+            if (p.type == "DistantLight") { l.type = gltf::Light::Type::Directional, l.intensity = float(intensity); }
+            else {
+                // Area lights as points: their radiance times their area (a disk / sphere of `radius`, a rect of width x height).
+                const double r = Num(p, "inputs:radius", Num(p, "radius", 0.5));
+                const double area = p.type == "RectLight" ? Num(p, "inputs:width", 1.0) * Num(p, "inputs:height", 1.0) : 3.14159265 * r * r;
+                l.intensity = float(intensity * area);
+                const double cone = Num(p, "inputs:shaping:cone:angle", Num(p, "shaping:cone:angle", 180.0));
+                if (cone < 90.0) {
+                    l.type = gltf::Light::Type::Spot, l.outerCone = float(cone) * kDeg;
+                    l.innerCone = l.outerCone * (1.0f - std::clamp(float(Num(p, "inputs:shaping:cone:softness", 0.0)), 0.0f, 1.0f));
+                }
+            }
+            out.lights.push_back(l);
+            n.light = int(out.lights.size()) - 1;
+        } else if (p.type == "Camera") {
+            gltf::Camera cam;
+            cam.name = p.name;
+            cam.perspective = Str(p, "projection") != "orthographic";
+            const double focal = Num(p, "focalLength", 50.0), aperture = Num(p, "verticalAperture", 15.2908);
+            cam.yfov = float(2.0 * std::atan(aperture / (2.0 * std::max(focal, 1e-6))));
+            cam.ymag = float(aperture * 0.05), cam.xmag = float(Num(p, "horizontalAperture", 20.955) * 0.05); // (orthographic: apertures in tenths of a unit)
+            if (const Attr* clip = Find(p, "clippingRange"); clip && clip->value.nums.size() >= 2) { cam.znear = float(clip->value.nums[0]), cam.zfar = float(clip->value.nums[1]); }
+            out.cameras.push_back(cam);
+            n.camera = int(out.cameras.size()) - 1;
+        } else if (p.type == "DomeLight") {
+            out.warnings.push_back("DomeLight: use SkyManager with its texture for image-based light");
         } else if (!p.type.empty() && p.type != "Xform" && p.type != "Scope" && p.type != "SkelRoot") {
             out.warnings.push_back(p.type + " prims are not read");
         }
         out.nodes.push_back(std::move(n));
         const int self = int(out.nodes.size()) - 1;
+        AnimateXform(p, self);
         for (const Prim& c : p.children) {
             const int child = Node(c, self, error);
             if (child == -2) { return -2; }
@@ -551,6 +683,8 @@ bool Fail(std::string* error, std::string message) {
 bool Convert(const Prim& root, const std::unordered_map<std::string, Value>& stage, const gltf::FileReader& readFile, gltf::Model& out, std::string* error) {
     Converter conv{out, readFile, {}, {}, {}};
     conv.Index(root);
+    if (const auto it = stage.find("timeCodesPerSecond"); it != stage.end() && !it->second.nums.empty()) { conv.timeCodesPerSecond = it->second.nums[0]; }
+    else if (const auto f = stage.find("framesPerSecond"); f != stage.end() && !f->second.nums.empty()) { conv.timeCodesPerSecond = f->second.nums[0]; }
     const auto up = stage.find("upAxis");
     const bool zUp = up != stage.end() && !up->second.strs.empty() && up->second.strs[0] == "Z";
     const auto mpu = stage.find("metersPerUnit");
@@ -572,6 +706,7 @@ bool Convert(const Prim& root, const std::unordered_map<std::string, Value>& sta
         if (n < 0) { continue; }
         if (top >= 0) { out.nodes[std::size_t(top)].children.push_back(n); } else { out.roots.push_back(n); }
     }
+    if (!conv.animation.channels.empty()) { conv.animation.name = "usd", out.animations.push_back(std::move(conv.animation)); }
     std::sort(out.warnings.begin(), out.warnings.end());
     out.warnings.erase(std::unique(out.warnings.begin(), out.warnings.end()), out.warnings.end());
     if (out.meshes.empty()) { return Fail(error, "no meshes in the file"); }
@@ -826,16 +961,11 @@ struct Crate {
             if (bits & 64) { items(true); } // appended
             return !r.bad;
         }
-        if (type == 46) { // time samples: the first sample's value
-            std::size_t start = r.at;
-            r.at = start + std::size_t(r.Get<std::int64_t>());
-            r.Get<std::uint64_t>(); // the times rep (unused: no animation)
-            start = r.at;
-            r.at = start + std::size_t(r.Get<std::int64_t>());
-            const auto count = r.Get<std::uint64_t>();
-            if (r.bad || count == 0) { return !r.bad; }
-            const auto first = r.Get<std::uint64_t>();
-            return !r.bad && Unpack(first, out, depth + 1);
+        if (type == 46) { // time samples: the first sample's value (UnpackSamples reads them all)
+            std::vector<std::pair<double, Value>> samples;
+            if (!UnpackSamples(rep, samples, depth)) { return false; }
+            if (!samples.empty()) { out = std::move(samples.front().second); }
+            return true;
         }
         if (type == 48) { // double vector
             const auto n = r.Get<std::uint64_t>();
@@ -892,6 +1022,29 @@ struct Crate {
         out.nums.reserve(from + n * std::size_t(comps));
         for (std::size_t i = 0; i < n * std::size_t(comps); ++i) { out.nums.push_back(Scalar(type, r.data.data() + r.at + i * std::size_t(bytes))); }
         if (type >= 16 && type <= 18) { QuatOrder(out.nums, from); }
+        return true;
+    }
+
+    /// A TimeSamples rep: (recursive offset) the times' rep (a double vector), (recursive offset) a count, value reps.
+    bool UnpackSamples(std::uint64_t rep, std::vector<std::pair<double, Value>>& samples, int depth = 0) {
+        if (int(rep >> 48 & 0xFF) != 46) { return false; }
+        r.at = std::size_t(rep & ((std::uint64_t(1) << 48) - 1));
+        std::size_t start = r.at;
+        r.at = start + std::size_t(r.Get<std::int64_t>());
+        const auto timesRep = r.Get<std::uint64_t>();
+        start = r.at;
+        r.at = start + std::size_t(r.Get<std::int64_t>());
+        const auto count = r.Get<std::uint64_t>();
+        if (r.bad || count > r.data.size() / 8) { return false; }
+        std::vector<std::uint64_t> reps(static_cast<std::size_t>(count));
+        for (auto& v : reps) { v = r.Get<std::uint64_t>(); }
+        Value times;
+        if (r.bad || !Unpack(timesRep, times, depth + 1) || times.nums.size() != reps.size()) { return false; }
+        for (std::size_t i = 0; i < reps.size(); ++i) {
+            Value v;
+            if (!Unpack(reps[i], v, depth + 1)) { return false; }
+            samples.emplace_back(times.nums[i], std::move(v));
+        }
         return true;
     }
 
@@ -1042,9 +1195,15 @@ bool LoadCrate(std::span<const std::byte> bytes, const gltf::FileReader& readFil
         const std::string name = path.substr(dot + 1);
         Attr a;
         for (const auto& [field, rep] : fieldsOf(s->fieldSet)) {
-            if (field == "default" || (field == "timeSamples" && !a.set)) {
+            if (field == "default") {
                 Value v;
                 if (c.Unpack(rep, v)) { a.value = std::move(v), a.set = true; }
+            } else if (field == "timeSamples") {
+                std::vector<std::pair<double, Value>> samples;
+                if (c.UnpackSamples(rep, samples) && !samples.empty()) {
+                    if (!a.set) { a.value = samples.front().second, a.set = true; }
+                    a.samples = std::move(samples);
+                }
             } else if (field == "interpolation") {
                 Value v;
                 if (c.Unpack(rep, v) && !v.strs.empty()) { a.interpolation = v.strs[0]; }
