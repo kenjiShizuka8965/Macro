@@ -66,3 +66,7 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
 - Put an .svg next to a page and use `<img src="stage://icon.svg">` (ui_demo --page). Try icons from an icon set you
   like (Material / Lucide / Feather exports).
 - Report: icons that render wrong or not at all (send the file), blurry ones at large sizes.
+
+### M11. Lens effects (lab3d F4 -> Camera -> "lens effects")
+- Tick it and move the sliders (vignette, chromatic px, grain, sharpen), with TAA on (1 cycles AA) and off.
+- Report: grain that looks like digital noise rather than film, sharpen halos, chromatic fringes too strong at the defaults.

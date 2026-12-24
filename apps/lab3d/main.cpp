@@ -420,6 +420,9 @@ private:
                 m_ui.Checkbox("SSR (V)", &m_ssr), m_ui.SameLine(), m_ui.Checkbox("DoF (L)", &m_dof), m_ui.SameLine(), m_ui.Checkbox("blur (M)", &m_motionBlur);
                 static const std::string_view aa[] = {"none", "FXAA", "SMAA", "TAA"};
                 int a = m_aa == View3D::AntiAlias::Fxaa ? 1 : m_aa == View3D::AntiAlias::Smaa ? 2 : m_aa == View3D::AntiAlias::Taa ? 3 : 0;
+                m_ui.Checkbox("lens effects", &m_lens.enabled);
+                m_ui.SliderFloat("vignette", &m_lens.vignette, 0.0f, 1.0f), m_ui.SliderFloat("chromatic px", &m_lens.chromatic, 0.0f, 8.0f);
+                m_ui.SliderFloat("grain", &m_lens.grain, 0.0f, 0.3f), m_ui.SliderFloat("sharpen", &m_lens.sharpen, 0.0f, 1.0f);
                 if (m_ui.Combo("anti-aliasing", &a, aa)) { m_aa = a == 1 ? View3D::AntiAlias::Fxaa : a == 2 ? View3D::AntiAlias::Smaa : a == 3 ? View3D::AntiAlias::Taa : View3D::AntiAlias::None; }
             }
             if (m_ui.CollapsingHeader("Notes", false)) {
@@ -454,6 +457,7 @@ private:
         View3D::MotionBlur blur;
         blur.enabled = m_motionBlur;
         m_r3->SetPostEffects(ssr, dof, blur);
+        m_r3->SetLens(m_lens);
         if (m_scene == 1) { DrawPhysics(); }
         else if (m_scene == 2) { DrawGallery(); }
         else { DrawAudioRoom(); }
@@ -733,6 +737,7 @@ private:
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
     RayTracingSettings m_rt;
     imui::Context m_ui;            ///< the F4 panel
+    View3D::Lens m_lens{false, 0.35f, 0.75f, 2.0f, 0.04f, 0.3f}; ///< (F4 panel: off until ticked)
     bool m_panel = false;
     std::vector<char32_t> m_typed; ///< typed since the last panel frame
     std::string m_note;

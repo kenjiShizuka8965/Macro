@@ -1178,3 +1178,7 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 ## Item 13 SVG (24 Dec)
 - [x] core/Svg: parser (shapes, paths incl. arcs, transforms, styles, gradients) + signed-area AA rasteriser, stroke union; TestSvg; media DecodeImage reads .svg (2x intrinsic) so UI <img> / textures take SVG.
 - [ ] GPU path rendering (tessellate fills / strokes into 2D meshes) for animated vectors; dashes, miter joins, clip paths, <use>, text; UI: rasterise at the element's device size (not 2x intrinsic).
+
+## Item 15 post effects (24 Dec)
+- [x] View3D::Lens (vignette, chromatic aberration, film grain, CAS-like sharpen) as one pass after AA; IRenderer3D::SetLens; TestLensEffects; lab3d F4 panel sliders.
+- [ ] Lens dirt + flare ghosts (from the bloom chain + a dirt texture), anamorphic streaks.

@@ -36,6 +36,7 @@ public:
     void SetPostEffects(const View3D::ScreenSpaceReflections& reflections, const View3D::DepthOfField& depthOfField, const View3D::MotionBlur& motionBlur) override {
         m_view.reflections = reflections, m_view.depthOfField = depthOfField, m_view.motionBlur = motionBlur;
     }
+    void SetLens(const View3D::Lens& lens) override { m_view.lens = lens; }
     void SetDepthOutput(TextureId target, bool full = false) override { m_view.depthTarget = target, m_view.depthFull = full; }
     void SetFog(const FogSettings& fog) override;
     void SetRayTracing(const RayTracingSettings& rt) override { m_view.rayTracing = rt; }

@@ -114,6 +114,8 @@ public:
     virtual void SetPostEffects(const View3D::ScreenSpaceReflections& reflections, const View3D::DepthOfField& depthOfField, const View3D::MotionBlur& motionBlur) {
         (void)reflections, (void)depthOfField, (void)motionBlur;
     }
+    /// Vignette, chromatic aberration, film grain and sharpening on the finished image (gfx renderer; View3D::lens).
+    virtual void SetLens(const View3D::Lens& lens) { (void)lens; }
     /// This view's linear depth (metres along the view axis) into `target` too, a render target of the view's size
     /// (View3D::depthTarget: RGBA16F, or RGBA32F with `full`); renderers without it ignore it.
     virtual void SetDepthOutput(TextureId target, bool full = false) { (void)target, (void)full; }

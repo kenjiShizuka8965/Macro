@@ -2479,6 +2479,50 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     } else if (view.antiAlias == View3D::AntiAlias::Fxaa) {
         colour = gfx::Fxaa(f, colour, {.name = "3D fxaa " + std::to_string(view.target.value)});
     }
+    if (const View3D::Lens& lens = view.lens; lens.enabled && (lens.vignette > 0 || lens.chromatic > 0 || lens.grain > 0 || lens.sharpen > 0)) {
+        const std::uint32_t W = std::uint32_t(std::max(view.width, 1)), H = std::uint32_t(std::max(view.height, 1));
+        const std::array<float, 4> u0{std::clamp(lens.vignette, 0.0f, 1.0f), std::clamp(lens.vignetteRadius, 0.05f, 2.0f), lens.chromatic, std::clamp(lens.grain, 0.0f, 1.0f)};
+        const std::array<float, 4> u1{std::clamp(lens.sharpen, 0.0f, 1.0f), float(m_frameCount % 1024), float(W), float(H)};
+        const bool ca = lens.chromatic > 0, sharpen = lens.sharpen > 0, grain = lens.grain > 0, vignette = lens.vignette > 0;
+        const Image in[] = {colour};
+        colour = f.Kernel(std::string("3D lens") + (ca ? " ca" : "") + (sharpen ? " sharpen" : "") + (grain ? " grain" : "") + (vignette ? " vignette" : ""), in,
+                          {W, H, gfx::Format::RGBA16F}, [=](KernelContext& k) {
+            using namespace macro::gfx;
+            const Expr a = k.Uniform(u0), b = k.Uniform(u1);
+            const Expr px = k.Pixel();
+            const Expr uv = Combine(px.x() / b.z(), px.y() / b.w(), 0.0f, 0.0f);
+            const Expr centre = k.Sample(0);
+            Expr c = centre;
+            if (ca) { // red out, blue in, along the line from the centre (wider at the edges)
+                const Expr d = Combine((uv.x() - 0.5f) * 2.0f, (uv.y() - 0.5f) * 2.0f, 0.0f, 0.0f);
+                const Expr shift = Combine(d.x() / b.z(), d.y() / b.w(), 0.0f, 0.0f) * (a.z() * 0.7071f);
+                const Expr r = k.SampleUV(0, uv + shift), bl = k.SampleUV(0, uv - shift);
+                c = Combine(r.x(), centre.y(), bl.z(), centre.w());
+            }
+            if (sharpen) { // contrast-adaptive (AMD CAS-like): the cross neighbours; less where contrast is already high
+                const Expr n = k.Sample(0, 0, -1), s = k.Sample(0, 0, 1), e = k.Sample(0, 1, 0), w = k.Sample(0, -1, 0);
+                const Expr lo = Min(Min(Min(n, s), Min(e, w)), centre), hi = Max(Max(Max(n, s), Max(e, w)), centre);
+                const Expr amp = Saturate(Min(lo, Expr(1.0f) - hi) / Max(hi, Expr(1e-4f)));
+                const Expr wgt = Sqrt(amp) * (b.x() * -0.125f - 0.075f); // (-1/8 .. -1/5)
+                const Expr sharp = (centre + (n + s + e + w) * wgt) / (wgt * 4.0f + 1.0f);
+                c = c + (Saturate(sharp) - centre);
+            }
+            if (vignette) {
+                const Expr dx = (uv.x() - 0.5f) * (b.z() / b.w()), dy = uv.y() - 0.5f;
+                const Expr r = Sqrt(dx * dx + dy * dy) / Sqrt(Expr(0.25f) * (b.z() / b.w()) * (b.z() / b.w()) + 0.25f);
+                const Expr fall = Saturate((r - a.y()) / Max(Expr(1.0f) - a.y(), Expr(0.05f)));
+                c = c * (Expr(1.0f) - a.x() * fall * fall);
+            }
+            if (grain) { // per pixel and frame noise, stronger in the darks (film)
+                Expr h = IAdd(IMul(ToInt(px.x()), Bits(1973u)), IAdd(IMul(ToInt(px.y()), Bits(9277u)), IMul(ToInt(b.y()), Bits(26699u))));
+                h = IXor(h, IShr(h, Bits(16u))), h = IMul(h, Bits(0x7feb352du)), h = IXor(h, IShr(h, Bits(15u))), h = IMul(h, Bits(0x846ca68bu)), h = IXor(h, IShr(h, Bits(16u)));
+                const Expr noise = ToFloat(IShr(h, Bits(8u))) * (1.0f / 16777216.0f) - 0.5f;
+                const Expr luma = Dot3(c, Combine(0.2126f, 0.7152f, 0.0722f, 0.0f));
+                c = c + Combine(noise, noise, noise, 0.0f) * (a.w() * (Expr(1.0f) - Saturate(luma) * 0.6f));
+            }
+            return Combine(Max(c.x(), Expr(0.0f)), Max(c.y(), Expr(0.0f)), Max(c.z(), Expr(0.0f)), centre.w());
+        });
+    }
     return colour;
 }
 

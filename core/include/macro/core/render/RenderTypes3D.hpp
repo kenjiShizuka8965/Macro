@@ -269,6 +269,17 @@ struct View3D {
         float shutter = 0.5f, maxBlur = 0.05f;
         int samples = 8;
     } motionBlur;
+    /// Camera / lens look, one pass on the finished (display) image after anti-aliasing: vignette (darker corners),
+    /// chromatic aberration (red and blue fringes towards the edges, in pixels at the corner), film grain (noise that
+    /// changes every frame, stronger in the darks), sharpen (contrast-adaptive: edges crisper, flat areas left alone -
+    /// TAA / FXAA softness back). Each 0 = off.
+    struct Lens {
+        bool enabled = false;
+        float vignette = 0.0f, vignetteRadius = 0.75f; ///< strength 0..1; where the darkening starts (fraction of the half diagonal)
+        float chromatic = 0.0f;  ///< pixels of red / blue shift at the corners
+        float grain = 0.0f;      ///< 0..1 (0.05 = subtle film)
+        float sharpen = 0.0f;    ///< 0..1
+    } lens;
     /// GPU culling (gfx renderer; on by default): opaque instanced draws (up to 65535 instances each) are frustum
     /// culled per instance on the GPU - a compute step tests each instance's bounding sphere and packs the visible
     /// ones; the lit pass draws only those (the CPU still culls whole draws). With a depth pre-pass (TAA, AO, SSR, DoF,

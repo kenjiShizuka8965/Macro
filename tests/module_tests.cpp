@@ -2376,6 +2376,58 @@ static void TestPathTracer() {
     CHECK(finite && samples == 32 && noise32 < noise1 * 0.6 && restarted == 1);
 }
 
+/// Lens effects on the finished image: vignette (corners darker than the centre), grain (noise that changes every
+/// frame), sharpen (more local contrast at the box's edges), chromatic aberration (red / blue apart at an edge).
+static void TestLensEffects() {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(2, MakeBox({1, 1, 1}));
+    auto render = [&](View3D::Lens lens) {
+        View3D v;
+        v.width = 64, v.height = 48;
+        v.cameraPosition = {0, 0, 3};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}), v.projection = Mat4::Perspective(0.9f, 64.0f / 48.0f, 0.1f, 100.0f);
+        v.lights.push_back(Light3D::Sun({0.3f, -1.0f, -0.6f}, Color::White(), 3.0f, false));
+        v.antiAlias = View3D::AntiAlias::None;
+        v.clear[0] = v.clear[1] = v.clear[2] = 0.5f, v.clear[3] = 1;
+        v.lens = lens;
+        Draw3D box;
+        box.mesh = MeshId{2}, box.world = Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, 0.4f)), box.material.baseColor = Color{0.95f, 0.95f, 0.95f, 1};
+        v.draws = {box};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        const gfx::ImageData* d = r.Read(id);
+        return d ? d->rgba : std::vector<float>{};
+    };
+    auto px = [](const std::vector<float>& im, int x, int y, int c) { return im[std::size_t((y * 64 + x) * 4 + c)]; };
+    auto laplacian = [&](const std::vector<float>& im) {
+        double sum = 0;
+        for (int y = 1; y < 47; ++y) { for (int x = 1; x < 63; ++x) { sum += std::fabs(4 * px(im, x, y, 1) - px(im, x - 1, y, 1) - px(im, x + 1, y, 1) - px(im, x, y - 1, 1) - px(im, x, y + 1, 1)); } }
+        return sum;
+    };
+    const auto plain = render({});
+    View3D::Lens vig; vig.enabled = true, vig.vignette = 0.6f;
+    const auto vignetted = render(vig);
+    View3D::Lens grain; grain.enabled = true, grain.grain = 0.2f;
+    const auto g1 = render(grain), g2 = render(grain);
+    View3D::Lens sharp; sharp.enabled = true, sharp.sharpen = 1.0f;
+    const auto sharpened = render(sharp);
+    View3D::Lens ca; ca.enabled = true, ca.chromatic = 4.0f;
+    const auto fringed = render(ca);
+    if (plain.empty() || vignetted.empty() || g1.empty() || sharpened.empty() || fringed.empty()) { CHECK(false); return; }
+    const float corner = px(vignetted, 0, 0, 1), centreBg = px(vignetted, 32, 2, 1), plainCorner = px(plain, 0, 0, 1);
+    double grainDiff = 0, rb = 0, rbPlain = 0;
+    for (std::size_t i = 0; i < g1.size(); i += 4) { grainDiff += std::fabs(g1[i] - g2[i]); }
+    for (std::size_t i = 0; i < fringed.size(); i += 4) { rb += std::fabs(fringed[i] - fringed[i + 2]), rbPlain += std::fabs(plain[i] - plain[i + 2]); }
+    std::printf("lens: vignette corner %.3f vs top centre %.3f (plain corner %.3f); grain frame-to-frame %.2f; sharpen laplacian %.1f -> %.1f; chromatic |r-b| %.1f -> %.1f\n",
+                corner, centreBg, plainCorner, grainDiff, laplacian(plain), laplacian(sharpened), rbPlain, rb);
+    CHECK(corner < plainCorner * 0.8f && centreBg > corner + 0.05f && grainDiff > 10.0 && laplacian(sharpened) > laplacian(plain) * 1.15 && rb > rbPlain + 5.0);
+}
+
 /// Software mesh rasteriser speed (MACRO_MODULE_TEST=raster-perf): a 65k-triangle sphere, lit, 640x360, 20 frames.
 static void BenchSoftwareMeshes() {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
@@ -5487,6 +5539,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -5568,6 +5621,7 @@ int main() {
     TestRayTracedScene();
     TestBakeVertexAo();
     TestPathTracer();
+    TestLensEffects();
     TestToonShading();
     TestVrStationMeshes();
     TestShadowShape();
