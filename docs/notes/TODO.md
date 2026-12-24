@@ -9,8 +9,8 @@
 - [ ] xtx-win green: CR LF fixes in e79325b; gfx dtypes test fails on a Windows backend (gfx_tests.cpp:2670) - read
       the pinned "dtypes (" line on the next run. p2p on xtx-win: user has not put the p2p key there yet (expected red).
 - [ ] wasm JIT on Win64: the ABI path has never run on Windows - check the wasm job on xtx-win
-- [ ] Turbo Racers: bump engine 57eea51 -> HEAD, fix API breaks, commit the game's local changes (build.zig,
-      build.zig.zon, .gitignore, assets/manifest.txt, python/turbo_env.py), playtest
+- [x] Turbo Racers on engine 0a420ab, local work committed (993379a). [ ] User: fresh clone + zig build (checks the
+      GitHub fetch, which the sandbox proxy can't do); playtest; does the game repo get a remote?
 - [ ] Turbo Racers demo rubric: hazards / projectiles / lives / game over / restart; game feel (reverse after a short
       stop, acceleration / engine braking, animated front tyres); health pickups; knocked-out cars in results;
       start-up hitch (build the track before the first frame)

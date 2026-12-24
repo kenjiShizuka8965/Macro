@@ -1687,3 +1687,13 @@
   preprocessing), dump reader drops CR, .gitattributes (eol=lf; .bat/.sln/.vcxproj crlf), build.zig links the
   Windows libs for fuzz_parsers, ci_runner pins "dtypes (" / "layout dump" / FAIL lines and adds the last 6 output
   lines to each failed TAS. Reproduced the 5 TAS failures locally with CRLF files; all pass after the fix.
+
+## 24 Dec 17:46
+- A done: TODO.md rebuilt by plan letter (old file kept locally as TODO_ARCHIVE_2026-12-24.md; 0a420ab).
+- B: Turbo Racers builds unchanged against engine HEAD. Pinned to 0a420ab (url + hash in build.zig.zon), zig-pkg/
+  gitignored, all local work committed in the game repo (993379a, local only - no remote; PII grep 0). cartest +
+  arcade soak pass; TAS smoke of sim race + arcade (health, lives, score shown) clean on gfx.
+- Sandbox note: zig's own HTTP client gets reset by the agent proxy (curl works), and a local `zig fetch` of the
+  archive cached it with the root folder unstripped; repacked the cache entry. A fresh fetch on a real machine
+  should be checked by the user (zig build in a clean clone).
+- User: p2p key not on xtx-win yet for e79325b (its p2p job red is expected).
