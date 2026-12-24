@@ -664,6 +664,16 @@ pub fn build(b: *std.Build) void {
         linkPlatformLibraries(ctx, nt.root_module);
         b.installArtifact(nt);
     }
+    // ---------------------------------------------------------------- editor (hierarchy, inspector, scene view, prefabs, play-in-editor)
+    if (!web) {
+        const editor = b.addExecutable(.{ .name = "editor", .root_module = newModule(ctx) });
+        editor.root_module.addCSourceFiles(.{ .root = b.path("apps/editor"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, editor.root_module);
+        for ([_]*std.Build.Step.Compile{ runtime, platform, input, media, render, gfx, core }) |lib| editor.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, editor.root_module);
+        b.installArtifact(editor);
+    }
+
     // ---------------------------------------------------------------- input_lab (keys, combos, gamepads, motion, rumble, haptics)
     if (!web) {
         const ilab = b.addExecutable(.{ .name = "input_lab", .root_module = newModule(ctx) });

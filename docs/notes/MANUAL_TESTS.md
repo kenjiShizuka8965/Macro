@@ -81,3 +81,22 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
 - docs/design/ModsAndEditor.md: the WASM mod runner (15b) and the editor / UI toolkit (16) choices - reply per item.
 - Turbo Racers 2P split screen: the engine side is ready (viewports, per-player actions); say when to unpark the game.
 - CI: create ~/.macro-ci/p2p-shared.key on each runner if you want the p2p job (TODO); xtx p2p relay loss to look at.
+
+## 24 Dec afternoon batch (15b mods / 16 text + editor)
+
+### M14. Editor (`zig-out/bin/editor`, or `--scene some/file.json`)
+- First run opens a demo scene (Ground, Spinner, Moon). Click markers in the middle to select; drag the red (X) / blue (Z) arrows or the white square; Snap toggles 0.5 m snapping; right-drag pans, wheel zooms, F frames the selection.
+- Inspector: drag numbers left / right, edit the name, change colours; Add component / Remove. Ctrl+Z / Ctrl+Y (also Toolbar buttons): a whole drag should undo in one step.
+- Hierarchy: + adds, Dup duplicates with children, Del deletes (undoable), Prefab saves the selection to user/editor/prefabs/; click it in Assets to place a copy.
+- Play: the spinner turns and the moon orbits; Pause / Step / Stop; Stop must restore the scene exactly. Save, quit, reopen: same scene.
+- Report: anything that feels off (drag feel, missing feedback, layout of the panels, labels cut off).
+
+### M15. Text rendering (any app with UI text: ui_demo, lab3d F4 panel, editor)
+- Text should look the same or sharper than before (new MSDF atlas), on gl and gfx. Zoom-in cases (big headings) should have sharp corners.
+- Japanese / Chinese text: the system Noto CJK font (CID-keyed) now works as a fallback - previously it drew gibberish on macOS (Hiragino) - check `ui_demo --page tests/ui/coverage/text.html` and any page with CJK on the Mac.
+- Ligatures (fi, fl in Noto Sans) and kerning (AV, To) should be visible in headings.
+- Wrapping: CJK text wraps between characters, never with 。 at a line start; "co-operate" can break after the hyphen.
+
+### M16. Mods (no UI yet; quick check)
+- `zig-out/mods/` has include/macro_mod.h and example/ (mod.c, mod.json, mod.wasm). Building the example yourself: `zig cc -target wasm32-freestanding -O2 -nostdlib -Wl,--no-entry -I zig-out/mods/include zig-out/mods/example/mod.c -o mod.wasm`.
+- `zig build wasm-test` on the Macs: runs the AArch64 JIT on real hardware for the first time (it was only checked under qemu) - report the "performance (jit)" line and whether it passes.

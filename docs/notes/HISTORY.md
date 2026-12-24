@@ -1594,3 +1594,8 @@
 - core/Undo.hpp: UndoStack (merge keys: a drag is one step; Seal), reflect::EditCommand (component bytes before / after).
 - imui: DragFloat, DragFloat3, Selectable, TreeNode / TreePop, ItemActive.
 - core_tests "reflection, scene files, undo".
+
+## 2026-12-24 12:58 - 16 #3: editor app v1
+- apps/editor (zig-out/bin/editor, --scene FILE): imui Hierarchy (tree by Parent; + / Dup / Del / Prefab), Inspector (every reflected component, widgets by field type, Add component / Remove, one undo step per drag), top-down scene view (grid, markers, names, parent links, facing, selection ring, X / Z / free move gizmo with snapping, children follow, pan / zoom / frame), Toolbar (New / Open / Save / Undo / Redo / Play / Pause / Step / Stop), Assets (prefabs: place a copy). Play-in-editor snapshots the scene (scene::Save) and restores it on Stop; demo components Spinner / Bobber / Marker.
+- Checked with TAS screenshots on gfx and gl (demo scene; Play turns the spinner, the moon orbits).
+- MANUAL_TESTS M14-M16 added.
