@@ -113,6 +113,18 @@ public:
     void ProgressBar(float fraction, std::string_view overlay = {});
     /// A heading that folds what follows (open state kept per id).
     bool CollapsingHeader(std::string_view label, bool openByDefault = true);
+    /// Unbounded number: drag left / right (speed = change per pixel). `width` 0 = the slider width.
+    bool DragFloat(std::string_view label, float* value, float speed = 0.01f, int decimals = 3, float width = 0);
+    /// Three numbers on one line (x y z), each dragged like DragFloat.
+    bool DragFloat3(std::string_view label, float* xyz, float speed = 0.01f, int decimals = 3);
+    /// A full-width row that can be selected (lists); returns true when clicked.
+    bool Selectable(std::string_view label, bool selected);
+    /// A tree row: an arrow (unless `leaf`) toggles it open, clicking the label selects it. Returns whether it is
+    /// open (call TreePop after its children); *clicked tells whether the label was clicked this frame.
+    bool TreeNode(std::string_view label, bool selected, bool leaf, bool* clicked, bool openByDefault = false);
+    void TreePop() { Unindent(); }
+    /// Was the last item being dragged / held this frame (edit gestures: one undo step per drag)?
+    bool ItemActive() const { return m_lastActive; }
     bool Combo(std::string_view label, int* current, std::span<const std::string_view> items);
     /// The last widget is hovered: a tooltip box at the mouse.
     void Tooltip(std::string_view text);
@@ -149,11 +161,12 @@ private:
     Id m_hot = 0, m_active = 0, m_focus = 0, m_hoverWindow = 0;
     Vec2 m_cursor{}, m_lineStart{}, m_lastItem{};           ///< layout: next item position, current line's start, last item's right edge
     float m_lineHeight = 0, m_indent = 0;
-    bool m_sameLine = false, m_lastHovered = false, m_wantMouse = false, m_mouseWasDown = false;
+    bool m_sameLine = false, m_lastHovered = false, m_lastActive = false, m_wantMouse = false, m_mouseWasDown = false;
     bool m_pressed = false, m_released = false;
     Vec2 m_dragOffset{};
     int m_topOrder = 0;
-    std::unordered_map<Id, bool> m_open;                    ///< CollapsingHeader / Combo state
+    std::unordered_map<Id, bool> m_open;                    ///< CollapsingHeader / Combo / TreeNode state
+    std::unordered_map<Id, float> m_dragStart;              ///< DragFloat: the pointer x last frame
     std::unordered_map<Id, TextEdit> m_edits;
     Id m_comboOpen = 0;
     std::vector<Draw> m_overlay;                            ///< tooltips / combo lists: above every window

@@ -97,6 +97,13 @@ public:
     void FlushDestroyed();
     bool IsAlive(Entity e) const noexcept;
     std::size_t AliveCount() const noexcept { return m_aliveCount; }
+    /// The live entity in slot `index` (with its generation), or kNullEntity (tools: scene files, the editor).
+    Entity EntityAt(std::uint32_t index) const noexcept {
+        return index < m_alive.size() && m_alive[index] ? Entity{index, m_generations[index]} : kNullEntity;
+    }
+    std::uint32_t SlotCount() const noexcept { return std::uint32_t(m_alive.size()); }
+    /// The hidden entity that holds resources (SetResource): tools skip it.
+    bool IsResourceEntity(Entity e) const noexcept { return m_resourceEntity.IsValid() && e == m_resourceEntity; }
     /// Destroys every entity and component (pools and their type registrations are kept).
     void Clear();
 

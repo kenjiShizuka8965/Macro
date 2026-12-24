@@ -1587,3 +1587,10 @@
 - core/text/LineBreak.hpp/.cpp + UnicodeLineBreak.inc (classes from the uniseg package's Unicode 15.1 data, resolved per LB1, quotes split by Pi / Pf, East Asian OP / CP and wide ranges): LB1-LB31 as uniseg implements them (incl. LB15a-d, LB19a, LB20a, LB25 number rules, LB28a Brahmic, RI pairs, emoji modifiers).
 - Checked against uniseg on 4013 random mixed-class strings: all identical; core_tests "line breaking" uses 254 uniseg goldens (tests/data/linebreak_golden.inc).
 - UI Document: words are cut at UAX #14 opportunities in both layout paths (quirks Wrap, standards inline items) - CJK wraps between characters but never before 。, "co-operate" after the hyphen; fast path for plain ASCII words. Module test in "widgets".
+
+## 2026-12-24 12:51 - 16 #3 groundwork: reflection, scene files, undo; imui drag / tree widgets
+- core/Reflect.hpp/.cpp: MACRO_REFLECT(Type, fields...) (up to 24; nested reflected structs; namespaced types), Registry, ToJson / FromJson (missing fields keep values), FieldToString / FieldFromString; TypeInfo carries emplace / defaults for ECS components. Engine components registered (Transform2D, Transform, Parent, Name, Transform3D).
+- core/SceneFile.hpp/.cpp: JSON scenes ("macro-scene" v1) with file-local entity ids remapped on load (load twice = two prefab instances), unknown components skipped with a warning, Subtree() for prefabs. World: EntityAt / SlotCount / IsResourceEntity.
+- core/Undo.hpp: UndoStack (merge keys: a drag is one step; Seal), reflect::EditCommand (component bytes before / after).
+- imui: DragFloat, DragFloat3, Selectable, TreeNode / TreePop, ItemActive.
+- core_tests "reflection, scene files, undo".

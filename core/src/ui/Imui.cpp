@@ -127,6 +127,7 @@ bool Context::Behaviour(Id id, Rect r, bool* held) {
     if (hover && m_pressed) { m_active = id; }
     const bool clicked = m_active == id && m_released && hover;
     if (held) { *held = m_active == id && m_in.mouseDown[0]; }
+    m_lastActive = m_active == id && m_in.mouseDown[0];
     return clicked;
 }
 
@@ -300,6 +301,79 @@ bool Context::SliderFloat(std::string_view label, float* value, float min, float
     AddText({track.min.x + (style.sliderWidth - Measure(text)) * 0.5f, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, text, style.text);
     AddText({track.max.x + style.spacing, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, shown, style.text);
     return *value != before;
+}
+
+bool Context::DragFloat(std::string_view label, float* value, float speed, int decimals, float width) {
+    if (!m_current || !value) { return false; }
+    const std::string_view shown = Shown(label);
+    const float w = width > 0 ? width : style.sliderWidth;
+    const Rect r = Place({w + (shown.empty() ? 0.0f : style.spacing + Measure(shown)), style.itemHeight});
+    const Rect box{r.min, {r.min.x + w, r.max.y}};
+    const Id id = MakeId(label);
+    bool held = false;
+    if (m_active != id) { m_dragStart[id] = m_in.mouse.x; }
+    Behaviour(id, box, &held);
+    m_lastActive = held;
+    const float before = *value;
+    if (held) {
+        float& last = m_dragStart[id];
+        const float dx = m_in.mouse.x - last;
+        last = m_in.mouse.x;
+        *value += dx * speed;
+    }
+    AddRect(box, held ? style.frameActive : m_hot == id ? style.frameHot : style.frame);
+    char text[48];
+    std::snprintf(text, sizeof text, "%.*f", std::clamp(decimals, 0, 6), double(*value));
+    AddText({box.min.x + (w - Measure(text)) * 0.5f, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, text, style.text);
+    if (!shown.empty()) { AddText({box.max.x + style.spacing, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, shown, style.text); }
+    return *value != before;
+}
+
+bool Context::DragFloat3(std::string_view label, float* xyz, float speed, int decimals) {
+    if (!m_current || !xyz) { return false; }
+    const float w = (style.sliderWidth - 2 * style.spacing) / 3.0f;
+    bool changed = false, active = false;
+    PushId(label);
+    for (int k = 0; k < 3; ++k) {
+        if (k) { SameLine(style.spacing); }
+        const char* axis[3] = {"##x", "##y", "##z"};
+        changed |= DragFloat(axis[k], &xyz[k], speed, decimals, w);
+        active |= m_lastActive;
+    }
+    PopId();
+    SameLine(style.spacing);
+    Text(Shown(label));
+    m_lastActive = active;
+    return changed;
+}
+
+bool Context::Selectable(std::string_view label, bool selected) {
+    if (!m_current) { return false; }
+    const Rect r = Place({std::max(m_current->size.x - style.padding * 2 - m_indent, 40.0f), style.itemHeight});
+    const Id id = MakeId(label);
+    const bool clicked = Behaviour(id, r);
+    if (selected || m_hot == id) { AddRect(r, selected ? style.frameActive : style.frameHot); }
+    AddText({r.min.x + 4, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, Shown(label), style.text);
+    return clicked;
+}
+
+bool Context::TreeNode(std::string_view label, bool selected, bool leaf, bool* clicked, bool openByDefault) {
+    if (clicked) { *clicked = false; }
+    if (!m_current) { return false; }
+    const Id id = MakeId(label);
+    auto [it, fresh] = m_open.try_emplace(id, openByDefault);
+    const Rect r = Place({std::max(m_current->size.x - style.padding * 2 - m_indent, 40.0f), style.itemHeight});
+    const Rect arrow{r.min, {r.min.x + style.fontSize + 4, r.max.y}};
+    const Rect body{{arrow.max.x, r.min.y}, r.max};
+    if (!leaf && Behaviour(id ^ 0x9e3779b97f4a7c15ull, arrow)) { it->second = !it->second; }
+    const bool hit = Behaviour(id, body);
+    if (clicked) { *clicked = hit; }
+    if (selected || m_hot == id) { AddRect(r, selected ? style.frameActive : style.frameHot); }
+    if (!leaf) { AddText({r.min.x + 3, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, it->second ? "v" : ">", style.textDim); }
+    AddText({body.min.x + 2, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, Shown(label), style.text);
+    const bool open = !leaf && it->second;
+    if (open) { Indent(); }
+    return open;
 }
 
 bool Context::SliderInt(std::string_view label, int* value, int min, int max) {

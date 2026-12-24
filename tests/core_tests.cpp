@@ -73,6 +73,9 @@
 #include "macro/core/Profiler.hpp"
 #include "macro/core/ui/Imui.hpp"
 #include "macro/core/Svg.hpp"
+#include "macro/core/Reflect.hpp"
+#include "macro/core/SceneFile.hpp"
+#include "macro/core/Undo.hpp"
 #include "macro/core/text/LineBreak.hpp"
 #include "macro/core/text/OpenType.hpp"
 #include "macro/core/input/ActionMap.hpp"
@@ -2744,6 +2747,69 @@ namespace golden {
 #include "data/linebreak_golden.inc"
 }
 
+namespace reflecttest {
+struct Stats { std::int32_t level = 1; float speed = 2.5f; };
+struct Hero { macro::Vec3 home{}; Stats stats{}; bool alive = true; macro::Entity target{}; std::array<char, 16> title{}; macro::Color tint{}; };
+} // namespace reflecttest
+MACRO_REFLECT(reflecttest::Stats, level, speed)
+MACRO_REFLECT(reflecttest::Hero, home, stats, alive, target, title, tint)
+
+static void TestReflectScene() {
+    std::printf("reflection, scene files, undo\n");
+    using namespace macro;
+    using reflecttest::Hero;
+    const reflect::TypeInfo* hero = reflect::Registry::Get().Find("Hero");
+    CHECK(hero && hero->component && hero->fields.size() == 6 && hero->fields[1].type == reflect::FieldType::Struct);
+    CHECK(reflect::Registry::Get().Find("Transform3D") && reflect::Registry::Get().Find("Name"));
+    Hero h;
+    h.home = {1, 2, 3}, h.stats.level = 7, h.alive = false, h.tint = {0.5f, 0.25f, 1, 1};
+    std::memcpy(h.title.data(), "Sir", 3);
+    const Json j = reflect::ToJson(*hero, &h);
+    Hero back;
+    CHECK(reflect::FromJson(*hero, j, &back));
+    CHECK(back.home.y == 2 && back.stats.level == 7 && back.stats.speed == 2.5f && !back.alive && std::string(back.title.data()) == "Sir" && back.tint.g == 0.25f);
+    CHECK(reflect::FromJson(*hero, Json::Parse(R"({"alive": true, "bogus": 4})"), &back) && back.alive && back.stats.level == 7); // partial
+    CHECK(reflect::FieldFromString(*hero->FindField("home"), "4 5 6", &back) && back.home.z == 6);
+    CHECK(reflect::FieldToString(*hero->FindField("home"), &back) == "4 5 6");
+    // scenes: a parent / child pair and a target reference survive a round trip into another world, twice (prefab)
+    World w;
+    const Entity a = w.Create(), b = w.Create();
+    w.Add(a, Name::From("Root"));
+    w.Add(a, Transform3D{{1, 0, 0}});
+    w.Add(b, Name::From("Child"));
+    w.Add(b, Parent{a});
+    w.Add(b, Hero{{}, {3, 1}, true, a});
+    const std::string text = scene::Save(w);
+    World w2;
+    w2.Create(); // something already there: ids must not collide
+    scene::LoadResult r1, r2;
+    CHECK(scene::Load(w2, text, &r1) && scene::Load(w2, text, &r2));
+    CHECK(r1.created.size() == 2 && r2.created.size() == 2 && r1.warnings.empty());
+    const Entity a1 = r1.created[0], b1 = r1.created[1], a2 = r2.created[0], b2 = r2.created[1];
+    CHECK(w2.Get<Name>(a1)->View() == "Root" && w2.Get<Transform3D>(a1)->position.x == 1);
+    CHECK(w2.Get<Parent>(b1)->entity == a1 && w2.Get<Hero>(b1)->target == a1 && w2.Get<Hero>(b1)->stats.level == 3);
+    CHECK(w2.Get<Parent>(b2)->entity == a2 && w2.Get<Hero>(b2)->target == a2);
+    CHECK(scene::Subtree(w, a).size() == 2 && scene::Subtree(w, b).size() == 1);
+    // unknown components are skipped with a warning; bad files are refused
+    scene::LoadResult r3;
+    CHECK(scene::Load(w2, R"({"format":"macro-scene","version":1,"entities":[{"id":1,"components":{"Nope":{}}}]})", &r3) && r3.warnings.size() == 1);
+    std::string err;
+    CHECK(!scene::Load(w2, "{\"format\":\"other\"}", nullptr, &err) && !err.empty());
+    // undo: a drag (three edits with one key) is one step; redo restores the last value
+    UndoStack undo;
+    Hero* hb = w.Get<Hero>(b);
+    for (int step = 1; step <= 3; ++step) {
+        std::vector<std::uint8_t> before(sizeof(Hero)), after(sizeof(Hero));
+        std::memcpy(before.data(), hb, sizeof(Hero));
+        hb->stats.level = 3 + step;
+        std::memcpy(after.data(), hb, sizeof(Hero));
+        undo.Push(reflect::EditCommand(w, b, *hero, before, after, 42));
+    }
+    undo.Seal();
+    CHECK(hb->stats.level == 6 && undo.Undo() && w.Get<Hero>(b)->stats.level == 3 && !undo.CanUndo());
+    CHECK(undo.Redo() && w.Get<Hero>(b)->stats.level == 6);
+}
+
 static void TestLineBreak() {
     std::printf("line breaking\n");
     std::vector<macro::text::LineBreak> breaks;
@@ -2843,6 +2909,7 @@ int main() {
     TestSvg();
     TestOpenType();
     TestLineBreak();
+    TestReflectScene();
     TestPlayerActions();
     TestBodyIk();
     TestRetarget();

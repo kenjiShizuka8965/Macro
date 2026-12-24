@@ -103,6 +103,8 @@ add_library(macro_core STATIC
     core/src/Celestial.cpp
     core/src/ui/Imui.cpp
     core/src/Svg.cpp
+    core/src/Reflect.cpp
+    core/src/SceneFile.cpp
     core/src/text/OpenType.cpp
     core/src/text/Shaping.cpp
     core/src/text/Msdf.cpp
