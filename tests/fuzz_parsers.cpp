@@ -7,6 +7,7 @@
 #include "macro/core/FileSystem.hpp"
 #include "macro/core/Gltf.hpp"
 #include "macro/core/MeshFormats.hpp"
+#include "macro/core/Utf8Path.hpp"
 #include "macro/core/Json.hpp"
 #include "macro/core/Localisation.hpp"
 #include "macro/core/audio/Hrtf.hpp"
@@ -164,6 +165,20 @@ int main(int argc, char** argv) {
         else if (which < 5) { if (round % 8 == 0) { (void)DecodeKtx2(b, &err); } } // (transcoding is slower)
         else { Mp4Track track; (void)DemuxMp4(b, track, err); }
         ++binary;
+    }
+    { // binary 3D formats: USD crates and binary FBX, mutated
+        std::vector<std::pair<Bytes, const char*>> scenes;
+        for (const char* path : {"tests/data/meshes/scene.usdc", "tests/data/meshes/torus.usdc", "tests/data/fbx/blender_293_half_skinned_7400_binary.fbx"}) {
+            std::string raw;
+            if (ReadFileUtf8(path, raw)) { Bytes b(raw.size()); std::memcpy(b.data(), raw.data(), raw.size()); scenes.emplace_back(std::move(b), path); }
+        }
+        for (int round = 0; !scenes.empty() && round < binaryRounds / 2; ++round) {
+            const auto& [seed, name] = scenes[std::size_t(rng()) % scenes.size()];
+            const Bytes b = mutate(seed);
+            gltf::Model m;
+            (void)meshfmt::Load({reinterpret_cast<const std::byte*>(b.data()), b.size()}, name, {}, m);
+            ++binary;
+        }
     }
     { // avatar sync: OSC packets (messages + nested bundles) and snapshots with a parameter block
         net::OscMessage m{"/avatar/parameters/Smile", {0.5f, std::int32_t(3), std::string("x"), true}};

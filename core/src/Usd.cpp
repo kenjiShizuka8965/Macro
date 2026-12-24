@@ -546,24 +546,11 @@ bool Fail(std::string* error, std::string message) {
     return false;
 }
 
-bool LoadText(std::string_view text, const gltf::FileReader& readFile, gltf::Model& out, std::string* error) {
-    if (text.substr(0, 5) != "#usda") { return Fail(error, "not a USDA file (no #usda header)"); }
-    Parser parser{Lexer{text}, out.warnings};
-    Prim root;
-    std::unordered_map<std::string, Value> stage;
-    if (parser.lex.Accept('(')) { stage = parser.ParseMetadata(); }
-    while (!parser.lex.bad) {
-        const Token t = parser.lex.Next();
-        if (t.kind == Tok::End) { break; }
-        if (t.kind != Tok::Ident || (t.text != "def" && t.text != "over" && t.text != "class")) { parser.lex.bad = true; break; }
-        Prim& p = root.children.emplace_back();
-        p.specifier = std::string(t.text);
-        parser.ParsePrim(p, "");
-    }
-    if (parser.lex.bad) { return Fail(error, "syntax error near byte " + std::to_string(parser.lex.at)); }
+/// A parsed stage (text or crate) to the model: Z-up turned to glTF's Y-up and metersPerUnit (USD's fallback is
+/// centimetres) applied by one root node.
+bool Convert(const Prim& root, const std::unordered_map<std::string, Value>& stage, const gltf::FileReader& readFile, gltf::Model& out, std::string* error) {
     Converter conv{out, readFile, {}, {}, {}};
     conv.Index(root);
-    // Stage: Z-up turned to glTF's Y-up and metersPerUnit (USD's fallback is centimetres) applied by one root node.
     const auto up = stage.find("upAxis");
     const bool zUp = up != stage.end() && !up->second.strs.empty() && up->second.strs[0] == "Z";
     const auto mpu = stage.find("metersPerUnit");
@@ -590,6 +577,510 @@ bool LoadText(std::string_view text, const gltf::FileReader& readFile, gltf::Mod
     if (out.meshes.empty()) { return Fail(error, "no meshes in the file"); }
     gltf::UpdateWorld(out);
     return true;
+}
+
+
+bool LoadText(std::string_view text, const gltf::FileReader& readFile, gltf::Model& out, std::string* error) {
+    if (text.substr(0, 5) != "#usda") { return Fail(error, "not a USDA file (no #usda header)"); }
+    Parser parser{Lexer{text}, out.warnings};
+    Prim root;
+    std::unordered_map<std::string, Value> stage;
+    if (parser.lex.Accept('(')) { stage = parser.ParseMetadata(); }
+    while (!parser.lex.bad) {
+        const Token t = parser.lex.Next();
+        if (t.kind == Tok::End) { break; }
+        if (t.kind != Tok::Ident || (t.text != "def" && t.text != "over" && t.text != "class")) { parser.lex.bad = true; break; }
+        Prim& p = root.children.emplace_back();
+        p.specifier = std::string(t.text);
+        parser.ParsePrim(p, "");
+    }
+    if (parser.lex.bad) { return Fail(error, "syntax error near byte " + std::to_string(parser.lex.at)); }
+    return Convert(root, stage, readFile, out, error);
+}
+
+// ---------------------------------------------------------------------------------------------------- USDC (crate)
+// The binary layer format, read from its published layout (sections TOKENS / STRINGS / FIELDS / FIELDSETS / PATHS /
+// SPECS; LZ4 blocks; delta-coded integers) into the same Prim tree the text parser builds.
+
+/// One LZ4 block (the raw block format, no frame).
+bool Lz4Block(const std::uint8_t* src, std::size_t n, std::vector<std::uint8_t>& out) {
+    std::size_t i = 0;
+    while (i < n) {
+        const std::uint8_t token = src[i++];
+        std::size_t lit = token >> 4;
+        if (lit == 15) { std::uint8_t b; do { if (i >= n) { return false; } b = src[i++], lit += b; } while (b == 255); }
+        if (i + lit > n) { return false; }
+        out.insert(out.end(), src + i, src + i + lit);
+        i += lit;
+        if (i >= n) { break; } // (the last sequence has literals only)
+        if (i + 2 > n) { return false; }
+        const std::size_t offset = std::size_t(src[i]) | std::size_t(src[i + 1]) << 8;
+        i += 2;
+        std::size_t len = (token & 15u) + 4;
+        if ((token & 15u) == 15) { std::uint8_t b; do { if (i >= n) { return false; } b = src[i++], len += b; } while (b == 255); }
+        if (offset == 0 || offset > out.size() || out.size() + len > (std::size_t(1) << 31)) { return false; }
+        const std::size_t from = out.size() - offset;
+        for (std::size_t k = 0; k < len; ++k) { out.push_back(out[from + k]); } // (overlapping copies repeat)
+    }
+    return true;
+}
+
+/// TfFastCompression: a chunk count byte, then one LZ4 block (0) or that many size-prefixed blocks.
+bool FastDecompress(const std::uint8_t* src, std::size_t n, std::vector<std::uint8_t>& out) {
+    out.clear();
+    if (n == 0) { return false; }
+    const unsigned chunks = src[0];
+    if (chunks == 0) { return Lz4Block(src + 1, n - 1, out); }
+    std::size_t at = 1;
+    for (unsigned c = 0; c < chunks; ++c) {
+        if (at + 4 > n) { return false; }
+        std::int32_t size;
+        std::memcpy(&size, src + at, 4);
+        at += 4;
+        if (size < 0 || at + std::size_t(size) > n || !Lz4Block(src + at, std::size_t(size), out)) { return false; }
+        at += std::size_t(size);
+    }
+    return true;
+}
+
+struct CrateReader {
+    std::span<const std::byte> data;
+    std::size_t at = 0;
+    bool bad = false;
+    int versionMinor = 0; ///< version 0.versionMinor
+
+    template <class T> T Get() {
+        T v{};
+        if (at + sizeof(T) > data.size()) { bad = true; return v; }
+        std::memcpy(&v, data.data() + at, sizeof(T));
+        at += sizeof(T);
+        return v;
+    }
+    /// Delta-coded integers (common value, 2-bit codes, small / medium / large deltas) inside an LZ4 buffer.
+    template <class Int> std::vector<Int> Ints(std::size_t count) {
+        std::vector<Int> out(count);
+        const auto size = Get<std::uint64_t>();
+        if (bad || size > data.size() - at) { bad = true; return out; }
+        std::vector<std::uint8_t> raw;
+        if (count == 0) { at += size; return out; }
+        if (!FastDecompress(reinterpret_cast<const std::uint8_t*>(data.data() + at), std::size_t(size), raw)) { bad = true; return out; }
+        at += std::size_t(size);
+        using S = std::make_signed_t<Int>;
+        const std::size_t codes = (count * 2 + 7) / 8;
+        if (raw.size() < sizeof(S) + codes) { bad = true; return out; }
+        S common;
+        std::memcpy(&common, raw.data(), sizeof(S));
+        const std::uint8_t* code = raw.data() + sizeof(S);
+        std::size_t v = sizeof(S) + codes;
+        S prev = 0;
+        auto read = [&](std::size_t bytes) -> S {
+            if (v + bytes > raw.size()) { bad = true; return 0; }
+            std::int64_t x = 0;
+            if (bytes == 1) { std::int8_t t; std::memcpy(&t, &raw[v], 1); x = t; }
+            else if (bytes == 2) { std::int16_t t; std::memcpy(&t, &raw[v], 2); x = t; }
+            else if (bytes == 4) { std::int32_t t; std::memcpy(&t, &raw[v], 4); x = t; }
+            else { std::memcpy(&x, &raw[v], 8); }
+            v += bytes;
+            return S(x);
+        };
+        constexpr bool wide = sizeof(Int) == 8;
+        for (std::size_t i = 0; i < count && !bad; ++i) {
+            switch ((code[i / 4] >> ((i % 4) * 2)) & 3) {
+            case 0: prev = S(prev + common); break;
+            case 1: prev = S(prev + read(wide ? 2 : 1)); break;
+            case 2: prev = S(prev + read(wide ? 4 : 2)); break;
+            default: prev = S(prev + read(wide ? 8 : 4)); break;
+            }
+            out[i] = Int(prev);
+        }
+        return out;
+    }
+};
+
+float HalfToFloat(std::uint16_t h) {
+    const std::uint32_t sign = std::uint32_t(h & 0x8000u) << 16, exp = (h >> 10) & 31u, man = h & 1023u;
+    std::uint32_t bits;
+    if (exp == 0) {
+        if (man == 0) { bits = sign; }
+        else { int e = -1; std::uint32_t m = man; do { ++e, m <<= 1; } while ((m & 1024u) == 0); bits = sign | std::uint32_t(127 - 15 - e) << 23 | (m & 1023u) << 13; }
+    } else if (exp == 31) { bits = sign | 0x7F800000u | man << 13; }
+    else { bits = sign | (exp + 112u) << 23 | man << 13; }
+    float f;
+    std::memcpy(&f, &bits, 4);
+    return f;
+}
+
+struct Crate {
+    CrateReader r;
+    std::vector<std::string> tokens, paths;
+    std::vector<std::uint32_t> strings, fieldSets;
+    struct Field { std::uint32_t token; std::uint64_t rep; };
+    std::vector<Field> fields;
+    struct Spec { std::uint32_t path, fieldSet, type; };
+    std::vector<Spec> specs;
+
+    std::string Token(std::uint64_t i) const { return i < tokens.size() ? tokens[std::size_t(i)] : std::string(); }
+
+    /// Elements of a scalar type as doubles (bool / ints / half / float / double / vectors / quats / matrices).
+    static int Components(int type) {
+        switch (type) {
+        case 13: return 4; case 14: return 9; case 15: return 16;
+        case 16: case 17: case 18: return 4;
+        case 19: case 20: case 21: case 22: return 2;
+        case 23: case 24: case 25: case 26: return 3;
+        case 27: case 28: case 29: case 30: return 4;
+        default: return 1;
+        }
+    }
+    static int ScalarBytes(int type) {
+        switch (type) {
+        case 1: case 2: return 1;
+        case 7: case 18: case 21: case 25: case 29: return 2;
+        case 5: case 6: case 9: case 13: case 14: case 15: case 16: case 19: case 23: case 27: return 8;
+        default: return 4;
+        }
+    }
+    double Scalar(int type, const std::byte* p) const {
+        switch (type) {
+        case 1: case 2: return double(std::uint8_t(p[0]));
+        case 3: case 22: case 26: case 30: { std::int32_t v; std::memcpy(&v, p, 4); return v; }
+        case 4: { std::uint32_t v; std::memcpy(&v, p, 4); return v; }
+        case 5: { std::int64_t v; std::memcpy(&v, p, 8); return double(v); }
+        case 6: { std::uint64_t v; std::memcpy(&v, p, 8); return double(v); }
+        case 7: case 18: case 21: case 25: case 29: { std::uint16_t v; std::memcpy(&v, p, 2); return HalfToFloat(v); }
+        case 8: case 17: case 20: case 24: case 28: { float v; std::memcpy(&v, p, 4); return v; }
+        default: { double v; std::memcpy(&v, p, 8); return v; }
+        }
+    }
+    /// Quaternions are stored imaginary first (i, j, k, real): turned to the text format's (real, i, j, k).
+    static void QuatOrder(std::vector<double>& v, std::size_t from) {
+        for (std::size_t i = from; i + 3 < v.size(); i += 4) { const double w = v[i + 3]; v[i + 3] = v[i + 2], v[i + 2] = v[i + 1], v[i + 1] = v[i], v[i] = w; }
+    }
+
+    /// Unpacks a value rep into the parser's Value (numbers flattened, strings / tokens / assets / paths as text).
+    bool Unpack(std::uint64_t rep, Value& out, int depth = 0) {
+        if (depth > 4) { return false; }
+        const bool array = rep >> 63 & 1, inlined = rep >> 62 & 1, compressed = rep >> 61 & 1;
+        const int type = int(rep >> 48 & 0xFF);
+        const std::uint64_t payload = rep & ((std::uint64_t(1) << 48) - 1);
+        const auto low = std::uint32_t(payload);
+        auto text = [&](int t, std::uint32_t v) {
+            if (t == 10) { out.strs.push_back(v < strings.size() ? Token(strings[v]) : std::string()); } // string -> token index
+            else if (t == 11 || t == 12) { out.strs.push_back(Token(v)); }
+        };
+        if (type == 10 || type == 11 || type == 12) {
+            if (!array) { text(type, low); return true; }
+        }
+        if (!array && (inlined || type == 42 || type == 44)) {
+            switch (type) {
+            case 1: case 2: out.nums.push_back(low & 0xFF); return true;
+            case 3: out.nums.push_back(std::int32_t(low)); return true;
+            case 4: out.nums.push_back(low); return true;
+            case 5: out.nums.push_back(std::int32_t(low)); return true;
+            case 6: out.nums.push_back(low); return true;
+            case 7: out.nums.push_back(HalfToFloat(std::uint16_t(low))); return true;
+            case 8: case 9: { float f; std::memcpy(&f, &low, 4); out.nums.push_back(f); return true; }
+            case 13: case 14: case 15: { // a diagonal of int8s
+                const int n = type == 13 ? 2 : type == 14 ? 3 : 4;
+                std::int8_t d[4];
+                std::memcpy(d, &low, 4);
+                for (int i = 0; i < n; ++i) { for (int j = 0; j < n; ++j) { out.nums.push_back(i == j ? double(d[i]) : 0.0); } }
+                return true;
+            }
+            case 42: out.strs.push_back(low == 0 ? "def" : low == 1 ? "over" : "class"); return true; // specifier
+            case 44: out.strs.push_back(low == 0 ? "varying" : "uniform"); return true;
+            default:
+                if (type >= 16 && type <= 30) { // vectors / quats of int8s
+                    std::int8_t c[4];
+                    std::memcpy(c, &low, 4);
+                    const std::size_t from = out.nums.size();
+                    for (int i = 0; i < Components(type); ++i) { out.nums.push_back(c[i]); }
+                    if (type >= 16 && type <= 18) { QuatOrder(out.nums, from); }
+                    return true;
+                }
+                return true; // (an inlined empty dictionary, a value block...)
+            }
+        }
+        if (array && payload == 0) { return true; } // an empty array
+        r.at = std::size_t(payload);
+        if (r.at >= r.data.size()) { return false; }
+        if (type == 41 || type == 40) { // token / path vectors: a count then u32 indices
+            const auto n = r.Get<std::uint64_t>();
+            if (n > r.data.size()) { return false; }
+            for (std::uint64_t i = 0; i < n && !r.bad; ++i) {
+                const auto idx = r.Get<std::uint32_t>();
+                if (type == 41) { out.strs.push_back(Token(idx)); } else { out.strs.push_back(idx < paths.size() ? paths[idx] : std::string()); }
+            }
+            return !r.bad;
+        }
+        if (type == 34) { // a path list op: the explicit, prepended and appended items
+            const auto bits = r.Get<std::uint8_t>();
+            auto items = [&](bool keep) {
+                const auto n = r.Get<std::uint64_t>();
+                if (n > r.data.size()) { r.bad = true; return; }
+                for (std::uint64_t i = 0; i < n && !r.bad; ++i) { const auto idx = r.Get<std::uint32_t>(); if (keep) { out.strs.push_back(idx < paths.size() ? paths[idx] : std::string()); } }
+            };
+            if (bits & 2) { items(true); }  // explicit
+            if (bits & 4) { items(true); }  // added
+            if (bits & 32) { items(true); } // prepended
+            if (bits & 64) { items(true); } // appended
+            return !r.bad;
+        }
+        if (type == 46) { // time samples: the first sample's value
+            std::size_t start = r.at;
+            r.at = start + std::size_t(r.Get<std::int64_t>());
+            r.Get<std::uint64_t>(); // the times rep (unused: no animation)
+            start = r.at;
+            r.at = start + std::size_t(r.Get<std::int64_t>());
+            const auto count = r.Get<std::uint64_t>();
+            if (r.bad || count == 0) { return !r.bad; }
+            const auto first = r.Get<std::uint64_t>();
+            return !r.bad && Unpack(first, out, depth + 1);
+        }
+        if (type == 48) { // double vector
+            const auto n = r.Get<std::uint64_t>();
+            if (n > r.data.size() / 8) { return false; }
+            for (std::uint64_t i = 0; i < n; ++i) { out.nums.push_back(r.Get<double>()); }
+            return !r.bad;
+        }
+        if (type == 52) { // a value: its own rep follows (after a recursive-read offset)
+            const std::size_t start = r.at;
+            r.at = start + std::size_t(r.Get<std::int64_t>());
+            const auto inner = r.Get<std::uint64_t>();
+            return !r.bad && Unpack(inner, out, depth + 1);
+        }
+        if (type < 1 || type > 30) { return true; } // dictionaries, other list ops, payloads...: not needed for drawing
+        const int comps = Components(type), bytes = ScalarBytes(type);
+        if (!array) {
+            const std::size_t need = std::size_t(comps) * std::size_t(bytes);
+            if (r.at + need > r.data.size()) { return false; }
+            const std::size_t from = out.nums.size();
+            for (int c = 0; c < comps; ++c) { out.nums.push_back(Scalar(type, r.data.data() + r.at + std::size_t(c * bytes))); }
+            if (type >= 16 && type <= 18) { QuatOrder(out.nums, from); }
+            return true;
+        }
+        const std::uint64_t count = r.versionMinor < 7 ? r.Get<std::uint32_t>() : r.Get<std::uint64_t>();
+        if (r.bad || count > r.data.size()) { return false; }
+        const std::size_t n = std::size_t(count);
+        const bool intType = type == 3 || type == 4 || type == 5 || type == 6, floatType = type == 7 || type == 8 || type == 9;
+        if (compressed && n >= 16 && intType) {
+            if (type == 5 || type == 6) { for (const std::int64_t v : r.Ints<std::uint64_t>(n)) { out.nums.push_back(double(v)); } }
+            else { for (const std::uint32_t v : r.Ints<std::uint32_t>(n)) { out.nums.push_back(type == 3 ? double(std::int32_t(v)) : double(v)); } }
+            return !r.bad;
+        }
+        if (compressed && n >= 16 && floatType) {
+            const auto code = r.Get<std::int8_t>();
+            if (code == 'i') { for (const std::uint32_t v : r.Ints<std::uint32_t>(n)) { out.nums.push_back(double(std::int32_t(v))); } return !r.bad; }
+            if (code == 't') {
+                const auto lutSize = r.Get<std::uint32_t>();
+                if (std::size_t(lutSize) * std::size_t(bytes) > r.data.size() - r.at) { return false; }
+                std::vector<double> lut(lutSize);
+                for (std::uint32_t i = 0; i < lutSize; ++i) { lut[i] = Scalar(type, r.data.data() + r.at + std::size_t(i) * std::size_t(bytes)); }
+                r.at += std::size_t(lutSize) * std::size_t(bytes);
+                for (const std::uint32_t idx : r.Ints<std::uint32_t>(n)) { if (idx >= lutSize) { return false; } out.nums.push_back(lut[idx]); }
+                return !r.bad;
+            }
+            return false;
+        }
+        if (type == 10 || type == 11 || type == 12) {
+            for (std::size_t i = 0; i < n && !r.bad; ++i) { text(type, r.Get<std::uint32_t>()); }
+            return !r.bad;
+        }
+        const std::size_t need = n * std::size_t(comps) * std::size_t(bytes);
+        if (need > r.data.size() - r.at) { return false; }
+        const std::size_t from = out.nums.size();
+        out.nums.reserve(from + n * std::size_t(comps));
+        for (std::size_t i = 0; i < n * std::size_t(comps); ++i) { out.nums.push_back(Scalar(type, r.data.data() + r.at + i * std::size_t(bytes))); }
+        if (type >= 16 && type <= 18) { QuatOrder(out.nums, from); }
+        return true;
+    }
+
+    bool Read(std::string& error) {
+        if (r.data.size() < 88) { error = "USDC: too small"; return false; }
+        r.versionMinor = int(std::uint8_t(r.data[9]));
+        
+        if (std::uint8_t(r.data[8]) != 0 || r.versionMinor < 4) { error = "USDC: version 0." + std::to_string(r.versionMinor) + " is not read (0.4 or later)"; return false; }
+        r.at = 16;
+        r.at = std::size_t(r.Get<std::int64_t>());
+        const auto sections = r.Get<std::uint64_t>();
+        if (r.bad || sections > 64) { error = "USDC: broken table of contents"; return false; }
+        std::unordered_map<std::string, std::size_t> start;
+        for (std::uint64_t i = 0; i < sections; ++i) {
+            if (r.at + 32 > r.data.size()) { error = "USDC: broken table of contents"; return false; }
+            char name[17] = {};
+            std::memcpy(name, r.data.data() + r.at, 16);
+            r.at += 16;
+            const auto s = r.Get<std::int64_t>();
+            r.Get<std::int64_t>();
+            start[name] = std::size_t(s);
+        }
+        for (const char* need : {"TOKENS", "STRINGS", "FIELDS", "FIELDSETS", "PATHS", "SPECS"}) {
+            if (!start.count(need)) { error = std::string("USDC: no ") + need + " section"; return false; }
+        }
+        // TOKENS: count, sizes, then LZ4 of NUL-separated text.
+        r.at = start["TOKENS"];
+        const auto numTokens = r.Get<std::uint64_t>(), uncompressed = r.Get<std::uint64_t>(), compressedSize = r.Get<std::uint64_t>();
+        if (r.bad || compressedSize > r.data.size() - r.at || numTokens > uncompressed + 1) { error = "USDC: broken tokens"; return false; }
+        std::vector<std::uint8_t> chars;
+        if (!FastDecompress(reinterpret_cast<const std::uint8_t*>(r.data.data() + r.at), std::size_t(compressedSize), chars)) { error = "USDC: tokens do not decompress"; return false; }
+        for (std::size_t p = 0; p < chars.size() && tokens.size() < numTokens;) {
+            const std::size_t e = std::find(chars.begin() + std::ptrdiff_t(p), chars.end(), 0) - chars.begin();
+            tokens.emplace_back(reinterpret_cast<const char*>(chars.data()) + p, e - p);
+            p = e + 1;
+        }
+        tokens.resize(std::size_t(numTokens));
+        r.at = start["STRINGS"];
+        const auto numStrings = r.Get<std::uint64_t>();
+        if (numStrings > r.data.size() / 4) { error = "USDC: broken strings"; return false; }
+        for (std::uint64_t i = 0; i < numStrings; ++i) { strings.push_back(r.Get<std::uint32_t>()); }
+        r.at = start["FIELDS"];
+        const auto numFields = r.Get<std::uint64_t>();
+        if (numFields > r.data.size()) { error = "USDC: broken fields"; return false; }
+        const auto fieldTokens = r.Ints<std::uint32_t>(std::size_t(numFields));
+        const auto repsSize = r.Get<std::uint64_t>();
+        std::vector<std::uint8_t> reps;
+        if (r.bad || repsSize > r.data.size() - r.at || !FastDecompress(reinterpret_cast<const std::uint8_t*>(r.data.data() + r.at), std::size_t(repsSize), reps) ||
+            reps.size() < numFields * 8) { error = "USDC: broken field values"; return false; }
+        for (std::size_t i = 0; i < numFields; ++i) { std::uint64_t v; std::memcpy(&v, &reps[i * 8], 8); fields.push_back({fieldTokens[i], v}); }
+        r.at = start["FIELDSETS"];
+        const auto numSets = r.Get<std::uint64_t>();
+        if (numSets > r.data.size()) { error = "USDC: broken field sets"; return false; }
+        fieldSets = r.Ints<std::uint32_t>(std::size_t(numSets));
+        r.at = start["PATHS"];
+        const auto numPathSlots = r.Get<std::uint64_t>(), numPaths = r.Get<std::uint64_t>();
+        if (r.bad || numPathSlots > r.data.size() || numPaths > r.data.size()) { error = "USDC: broken paths"; return false; }
+        const auto pathIndex = r.Ints<std::uint32_t>(std::size_t(numPaths));
+        const auto elementToken = r.Ints<std::uint32_t>(std::size_t(numPaths));
+        const auto jumps = r.Ints<std::uint32_t>(std::size_t(numPaths));
+        if (r.bad) { error = "USDC: broken paths"; return false; }
+        paths.assign(std::size_t(numPathSlots), std::string());
+        // The path tree: depth first; a jump > 0 is the sibling's distance (children follow), -1 = children only,
+        // 0 = a sibling next, -2 = a leaf with no sibling.
+        std::vector<std::pair<std::size_t, std::string>> pending{{0, std::string()}};
+        std::vector<char> visited(std::size_t(numPaths), 0);
+        while (!pending.empty()) {
+            auto [cur, parent] = pending.back();
+            pending.pop_back();
+            bool child = false, sibling = false;
+            bool first = parent.empty() && cur == 0;
+            do {
+                if (cur >= numPaths || visited[cur]) { error = "USDC: broken path tree"; return false; }
+                visited[cur] = 1;
+                const std::size_t i = cur++;
+                if (pathIndex[i] >= paths.size()) { error = "USDC: broken path index"; return false; }
+                std::string path;
+                if (first) { path = "/", first = false; }
+                else {
+                    const auto e = std::int32_t(elementToken[i]);
+                    const std::string tok = Token(std::uint32_t(e < 0 ? -e : e));
+                    path = e < 0 ? parent + "." + tok : (parent == "/" ? "/" + tok : parent + "/" + tok);
+                }
+                paths[pathIndex[i]] = path;
+                const auto jump = std::int32_t(jumps[i]);
+                child = jump > 0 || jump == -1, sibling = jump >= 0;
+                if (child) {
+                    if (sibling) { pending.emplace_back(i + std::size_t(jump), parent); }
+                    parent = path;
+                }
+            } while (child || sibling);
+        }
+        r.at = start["SPECS"];
+        const auto numSpecs = r.Get<std::uint64_t>();
+        if (numSpecs > r.data.size()) { error = "USDC: broken specs"; return false; }
+        const auto sp = r.Ints<std::uint32_t>(std::size_t(numSpecs)), sf = r.Ints<std::uint32_t>(std::size_t(numSpecs)), st = r.Ints<std::uint32_t>(std::size_t(numSpecs));
+        if (r.bad) { error = "USDC: broken specs"; return false; }
+        for (std::size_t i = 0; i < numSpecs; ++i) { specs.push_back({sp[i], sf[i], st[i]}); }
+        return true;
+    }
+};
+
+bool LoadCrate(std::span<const std::byte> bytes, const gltf::FileReader& readFile, gltf::Model& out, std::string* error) {
+    Crate c{CrateReader{bytes}};
+    std::string problem;
+    if (!c.Read(problem)) { return Fail(error, problem); }
+    // Specs to prims: prim (6) and pseudo-root (7) specs make prims; attribute (1) and relationship (8) specs fill
+    // them. Fields come as (name token, value rep) through each spec's field set (ended by ~0).
+    Prim root;
+    root.path = "";
+    std::unordered_map<std::string, Prim*> prims;
+    std::unordered_map<std::string, Value> stage;
+    auto fieldsOf = [&](std::uint32_t set) {
+        std::vector<std::pair<std::string, std::uint64_t>> f;
+        for (std::size_t i = set; i < c.fieldSets.size() && c.fieldSets[i] != 0xFFFFFFFFu; ++i) {
+            if (c.fieldSets[i] < c.fields.size()) { f.emplace_back(c.Token(c.fields[c.fieldSets[i]].token), c.fields[c.fieldSets[i]].rep); }
+        }
+        return f;
+    };
+    // Prims in a flat map first (node-based: references stay valid), properties into them, then the tree is
+    // assembled deepest first so every prim moves into its parent complete.
+    std::unordered_map<std::string, Prim> flat;
+    std::unordered_map<std::string, std::vector<std::string>> childOrder;
+    std::vector<const Crate::Spec*> propSpecs;
+    for (const Crate::Spec& s : c.specs) {
+        if (s.path >= c.paths.size()) { continue; }
+        const std::string& path = c.paths[s.path];
+        if (s.type == 7) { for (const auto& [name, rep] : fieldsOf(s.fieldSet)) { Value v; if (c.Unpack(rep, v)) { stage[name] = std::move(v); } } continue; }
+        if (s.type == 1 || s.type == 8) { propSpecs.push_back(&s); continue; }
+        if (s.type != 6 || path.find_first_of("{.") != std::string::npos) { continue; } // (prims inside variants: not read)
+        Prim& p = flat[path];
+        p.path = path, p.name = path.substr(path.find_last_of('/') + 1), p.specifier = "def";
+        for (const auto& [name, rep] : fieldsOf(s.fieldSet)) {
+            Value v;
+            if (!c.Unpack(rep, v)) { continue; }
+            if (name == "typeName" && !v.strs.empty()) { p.type = v.strs[0]; }
+            else if (name == "specifier" && !v.strs.empty()) { p.specifier = v.strs[0]; }
+            else if (name == "primChildren") { childOrder[path] = v.strs; }
+        }
+    }
+    for (const Crate::Spec* s : propSpecs) {
+        const std::string& path = c.paths[s->path];
+        const std::size_t dot = path.find('.');
+        if (dot == std::string::npos) { continue; }
+        const auto owner = flat.find(path.substr(0, dot));
+        if (owner == flat.end()) { continue; }
+        Prim& p = owner->second;
+        const std::string name = path.substr(dot + 1);
+        Attr a;
+        for (const auto& [field, rep] : fieldsOf(s->fieldSet)) {
+            if (field == "default" || (field == "timeSamples" && !a.set)) {
+                Value v;
+                if (c.Unpack(rep, v)) { a.value = std::move(v), a.set = true; }
+            } else if (field == "interpolation") {
+                Value v;
+                if (c.Unpack(rep, v) && !v.strs.empty()) { a.interpolation = v.strs[0]; }
+            } else if (field == "connectionPaths" || field == "targetPaths") {
+                Value v;
+                if (c.Unpack(rep, v)) { p.connections[name] = v.strs; }
+            }
+        }
+        if (s->type == 1 && (a.set || !a.interpolation.empty())) { p.attrs[name] = std::move(a); }
+    }
+    std::vector<std::string> order;
+    for (const auto& [path, p] : flat) { order.push_back(path); }
+    std::sort(order.begin(), order.end(), [](const std::string& x, const std::string& y) {
+        const auto dx = std::count(x.begin(), x.end(), '/'), dy = std::count(y.begin(), y.end(), '/');
+        return dx != dy ? dx > dy : x < y;
+    });
+    auto sortChildren = [&](Prim& q) {
+        if (const auto it = childOrder.find(q.path); it != childOrder.end()) {
+            const auto& names = it->second;
+            std::stable_sort(q.children.begin(), q.children.end(), [&](const Prim& x, const Prim& y) {
+                return std::find(names.begin(), names.end(), x.name) < std::find(names.begin(), names.end(), y.name);
+            });
+        }
+    };
+    for (const std::string& path : order) { // deepest first: each prim is complete when it moves up
+        Prim& p = flat[path];
+        sortChildren(p);
+        const std::size_t slash = path.find_last_of('/');
+        const std::string parent = slash == 0 ? std::string() : path.substr(0, slash);
+        if (parent.empty()) { root.children.push_back(std::move(p)); continue; }
+        const auto it = flat.find(parent);
+        if (it != flat.end()) { it->second.children.push_back(std::move(p)); }
+    }
+    childOrder[""] = stage.count("primChildren") ? stage["primChildren"].strs : std::vector<std::string>();
+    sortChildren(root);
+    return Convert(root, stage, readFile, out, error);
 }
 
 // ---------------------------------------------------------------------------------------------------- USDZ (zip)
@@ -644,7 +1135,7 @@ bool Load(std::span<const std::byte> bytes, std::string_view fileName, const glt
     std::string ext(dot == std::string_view::npos ? std::string_view() : fileName.substr(dot + 1));
     for (char& c : ext) { c = char(c >= 'A' && c <= 'Z' ? c + 32 : c); }
     if (ext == "usdz" || text.substr(0, 2) == "PK") { return LoadZip(bytes, out, error); }
-    if (text.substr(0, 8) == "PXR-USDC") { return Fail(error, "binary USD (crate) files are not read yet: save it as .usda"); }
+    if (text.substr(0, 8) == "PXR-USDC") { return LoadCrate(bytes, readFile, out, error); }
     return LoadText(text, readFile, out, error);
 }
 

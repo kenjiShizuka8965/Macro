@@ -550,7 +550,7 @@ bool IsSplatPly(std::span<const std::byte> bytes) {
 }
 
 bool Supported(std::string_view extension) {
-    return extension == "obj" || extension == "stl" || extension == "ply" || extension == "usda" || extension == "usdz" || extension == "usd" ||
+    return extension == "obj" || extension == "stl" || extension == "ply" || extension == "usda" || extension == "usdc" || extension == "usdz" || extension == "usd" ||
            extension == "fbx";
 }
 
@@ -561,7 +561,7 @@ bool Load(std::span<const std::byte> bytes, std::string_view fileName, const glt
     if (ext == "obj") { return LoadObj(bytes, readFile, out, error); }
     if (ext == "stl") { return LoadStl(bytes, out, error); }
     if (ext == "ply") { return LoadPly(bytes, out, error); }
-    if (ext == "usda" || ext == "usdz" || ext == "usd") { return usd::Load(bytes, fileName, readFile, out, error); }
+    if (ext == "usda" || ext == "usdc" || ext == "usdz" || ext == "usd") { return usd::Load(bytes, fileName, readFile, out, error); }
     if (ext == "fbx") { return fbx::Load(bytes, readFile, out, error); }
     return Fail(error, "not an OBJ, STL, PLY, USD or FBX file name");
 }

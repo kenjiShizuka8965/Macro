@@ -472,8 +472,38 @@ static void TestUsd() {
     gltf::Model z;
     CHECK(usd::Load({reinterpret_cast<const std::byte*>(zip.data()), zip.size()}, "scene.usdz", {}, z, &error));
     check(z, "usdz");
+    // The same stage as a binary crate file (made from scene.usda by OpenUSD's own writer).
+    std::string crate;
+    CHECK(ReadFileUtf8("tests/data/meshes/scene.usdc", crate));
+    gltf::Model c;
+    const bool crateOk = usd::Load(std::as_bytes(std::span(crate)), "scene.usdc", [&](std::string_view rel) -> std::optional<ByteBuffer> {
+        return rel == "textures/albedo.png" ? std::optional<ByteBuffer>(albedo) : std::nullopt;
+    }, c, &error);
+    CHECK(crateOk);
+    if (crateOk) { check(c, "usdc"); } else { std::printf("usdc: %s\n", error.c_str()); }
     gltf::Model bad;
-    CHECK(!usd::Load({reinterpret_cast<const std::byte*>("PXR-USDC\0\0"), 10}, "a.usd", {}, bad, &error) && error.find("crate") != std::string::npos);
+    CHECK(!usd::Load({reinterpret_cast<const std::byte*>("PXR-USDC\0\0"), 10}, "a.usd", {}, bad, &error) && error.find("USDC") != std::string::npos);
+    { // a bigger crate (compressed int and float arrays, a quaternion op) reads exactly like its text twin
+        std::string ta, tc;
+        CHECK(ReadFileUtf8("tests/data/meshes/torus.usda", ta) && ReadFileUtf8("tests/data/meshes/torus.usdc", tc));
+        gltf::Model a2, c2;
+        CHECK(usd::Load(std::as_bytes(std::span(ta)), "torus.usda", {}, a2, &error) && usd::Load(std::as_bytes(std::span(tc)), "torus.usdc", {}, c2, &error));
+        const bool same = a2.meshes.size() == 1 && c2.meshes.size() == 1 && a2.meshes[0].primitives[0].positions.size() == c2.meshes[0].primitives[0].positions.size() &&
+                          a2.meshes[0].primitives[0].indices == c2.meshes[0].primitives[0].indices && a2.meshes[0].primitives[0].indices.size() == 24 * 12 * 6;
+        CHECK(same);
+        if (same) {
+            float worst = 0.0f;
+            for (std::size_t i = 0; i < a2.meshes[0].primitives[0].positions.size(); ++i) { worst = std::max(worst, (a2.meshes[0].primitives[0].positions[i] - c2.meshes[0].primitives[0].positions[i]).Length()); }
+            CHECK(worst < 1e-5f && a2.nodes.size() == c2.nodes.size());
+            const Mat4 wa = a2.nodes.back().world, wc = c2.nodes.back().world;
+            for (int k = 0; k < 16; ++k) { CHECK(std::fabs((&wa.m[0][0])[k] - (&wc.m[0][0])[k]) < 1e-5f); }
+            CHECK(std::fabs(wc.Translation().y - 1.0f) < 1e-5f && std::fabs(wc.TransformDirection({1, 0, 0}).z + 1.0f) < 1e-4f); // orient: 90 degrees about +Y
+        }
+    }
+    for (std::size_t cut = 0; cut < crate.size(); cut += 37) { // truncated crates fail cleanly
+        gltf::Model t;
+        (void)usd::Load({reinterpret_cast<const std::byte*>(crate.data()), cut}, "a.usdc", {}, t, &error);
+    }
     std::string broken = text.substr(0, text.size() / 2);
     CHECK(!usd::Load({reinterpret_cast<const std::byte*>(broken.data()), broken.size()}, "a.usda", {}, bad, &error));
 }

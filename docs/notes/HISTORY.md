@@ -1797,3 +1797,6 @@
 
 ## 2026-12-24 22:45
 - FBX import (core/Fbx, vendored ufbx 0.25 MIT): hierarchy, meshes per material, 2 UV sets, colours, skinning (4 weights, cluster inverse binds), blend shapes, PBR materials + embedded / sibling textures, lights, cameras, animation stacks baked; metres, Y-up. Via meshfmt::Load / ModelLoader / model_viewer; TestFbx with three ufbx sample files (tests/data/fbx); TAS line.
+
+## 2026-12-24 22:55
+- USDC crate reader (in core/Usd.cpp, own implementation from the published layout): LZ4 blocks, TfFastCompression chunks, delta-coded int32/int64 arrays, compressed float arrays ('i' ints / 't' lookup tables), inlined values, quats, half floats, token/path vectors, path list ops, time samples (first value), path tree; specs -> the same Prim tree as the text parser (shared Convert). usdz may hold a .usdc. Tests: scene.usdc (same checks as .usda) and torus.usda/.usdc compared exactly (made with usd-core); truncation sweep; binary fuzz over crates + binary FBX.

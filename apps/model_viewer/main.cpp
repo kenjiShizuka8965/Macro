@@ -66,7 +66,7 @@ public:
         if (std::error_code ec; std::filesystem::is_directory(PathFromUtf8(m_file), ec)) {
             for (const auto& entry : std::filesystem::recursive_directory_iterator(PathFromUtf8(m_file), std::filesystem::directory_options::skip_permission_denied, ec)) {
                 const std::string ext = Utf8FromPath(entry.path().extension());
-                if (entry.is_regular_file(ec) && (ext == ".gltf" || ext == ".glb" || ext == ".obj" || ext == ".stl" || ext == ".ply" || ext == ".usda" || ext == ".usdz" || ext == ".fbx")) { m_playlist.push_back(Utf8FromPath(entry.path())); }
+                if (entry.is_regular_file(ec) && (ext == ".gltf" || ext == ".glb" || ext == ".obj" || ext == ".stl" || ext == ".ply" || ext == ".usda" || ext == ".usdc" || ext == ".usd" || ext == ".usdz" || ext == ".fbx")) { m_playlist.push_back(Utf8FromPath(entry.path())); }
             }
             std::sort(m_playlist.begin(), m_playlist.end());
             if (m_playlist.empty()) { ctx.log->Error("Viewer", "no .gltf / .glb / .obj / .stl / .ply / .usda / .usdz / .fbx under {}", LinkPath(m_file)); return false; }

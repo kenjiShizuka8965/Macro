@@ -91,7 +91,7 @@ public:
         : m_renderer(renderer), m_services(services), m_files(files), m_log(log), m_options(options) {}
     TypeId AssetType() const override { return TypeIdOf<Model3D>(); }
     std::string_view DebugName() const override { return "ModelLoader"; }
-    std::vector<std::string> Extensions() const override { return {"gltf", "glb", "obj", "stl", "ply", "usda", "usdz", "usd", "fbx"}; }
+    std::vector<std::string> Extensions() const override { return {"gltf", "glb", "obj", "stl", "ply", "usda", "usdc", "usdz", "usd", "fbx"}; }
 
     // Background loading: the glTF (and its buffers) is parsed on the loader thread; GPU meshes and textures are made in
     // Finish on the main thread.
