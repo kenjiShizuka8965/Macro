@@ -6,6 +6,7 @@
 
 #include "macro/core/Assets.hpp"
 #include "macro/core/Log.hpp"
+#include "macro/core/MeshFormats.hpp"
 #include "macro/core/Services.hpp"
 
 #include "macro/core/media/IMediaCodecs.hpp"
@@ -83,14 +84,14 @@ MeshData ConvertPrimitive(const gltf::Primitive& p, std::vector<int>* palette = 
 }
 
 
-/// .gltf / .glb -> Model3D. Sibling files (.bin, textures) are read from the model's folder through the VFS.
+/// .gltf / .glb (and OBJ / STL / PLY, imported into the same gltf::Model) -> Model3D. Sibling files (.bin, textures) are read from the model's folder through the VFS.
 class ModelLoader final : public IAssetLoader {
 public:
     ModelLoader(IRenderer3D& renderer, ServiceRegistry& services, VirtualFileSystem* files, Logger* log, ModelLoadOptions options)
         : m_renderer(renderer), m_services(services), m_files(files), m_log(log), m_options(options) {}
     TypeId AssetType() const override { return TypeIdOf<Model3D>(); }
     std::string_view DebugName() const override { return "ModelLoader"; }
-    std::vector<std::string> Extensions() const override { return {"gltf", "glb"}; }
+    std::vector<std::string> Extensions() const override { return {"gltf", "glb", "obj", "stl", "ply"}; }
 
     // Background loading: the glTF (and its buffers) is parsed on the loader thread; GPU meshes and textures are made in
     // Finish on the main thread.
@@ -106,12 +107,17 @@ public:
     bool Parse(const ByteBuffer& bytes, const Uri& uri, gltf::Model& model) {
         const std::string folder = uri.Path().substr(0, uri.Path().find_last_of('/') + 1); // npos + 1 = 0
         std::string error;
-        const bool ok = gltf::Load(bytes, [&](std::string_view rel) -> std::optional<ByteBuffer> {
+        const gltf::FileReader sibling = [&](std::string_view rel) -> std::optional<ByteBuffer> {
             if (!m_files) { return std::nullopt; }
             const auto path = Uri::NormalizePath(folder + std::string(rel)); // no escaping the mount with ../
             if (!path) { return std::nullopt; }
             return m_files->ReadBytes(Uri(uri.Scheme() + "://" + *path));
-        }, model, &error);
+        };
+        const std::string_view file = uri.Path();
+        const std::size_t dot = file.find_last_of('.');
+        std::string ext(dot == std::string_view::npos ? std::string_view() : file.substr(dot + 1));
+        for (char& c : ext) { c = char(c >= 'A' && c <= 'Z' ? c + 32 : c); }
+        const bool ok = meshfmt::Supported(ext) ? meshfmt::Load(bytes, file, sibling, model, &error) : gltf::Load(bytes, sibling, model, &error);
         if (!ok && m_log) { m_log->Error("Models", "{}: {}", uri.ToString(), error); }
         return ok;
     }

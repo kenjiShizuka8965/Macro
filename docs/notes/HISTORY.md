@@ -1779,3 +1779,7 @@
 - Bug found by it: modules kept `EngineContext*` to Initialize's temporary context (twitch_chat and ModsModule: dangling). Both now keep a copy; new lint rule R14 forbids it.
 - UI: standards-mode own text on block elements goes into a materialised #text child (replaces the FlowContainer exception).
 - cache epoch bumped (NetPayload / animation API / ModsModule layout).
+
+## 2026-12-24 21:21
+- glTF: EXT_texture_avif; texture extension images preferred with the core image as fallback, decoded only when used; KHR_xmp_json_ld accepted; KHR_texture_basisu warns and falls back.
+- New core/MeshFormats (meshfmt::Load): OBJ + MTL (flat faces unless `s` groups, per-material primitives, v-flip, Ns/Pr/Pm/d/Tr, map_Kd/bump/map_Ke), STL (binary by size, ASCII), PLY (ascii / binary LE / BE, colours, lists, point clouds). ModelLoader and model_viewer read them; model_viewer tells splat PLYs from mesh PLYs by header. Core test TestMeshFormats, fuzz seeds, TAS tests/tas/mesh_formats.tas with tests/data/meshes.

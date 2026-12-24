@@ -47,6 +47,7 @@
 #include "macro/core/Json.hpp"
 #include "macro/core/Dialogue.hpp"
 #include "macro/core/Gltf.hpp"
+#include "macro/core/MeshFormats.hpp"
 #include "macro/core/vr/ControllerAnimator.hpp"
 #include "macro/core/mods/IModSystem.hpp"        // (interfaces for later systems: compiled here so they stay valid)
 #include "macro/core/online/IOnlineService.hpp"
@@ -328,6 +329,72 @@ static void TestGltfExtensions() {
 
 /// EXT_meshopt_compression: positions (ATTRIBUTES) and indices (TRIANGLES) encoded here, decoded by the loader; the
 /// fallback buffer has no data at all (as gltfpack writes it), so any read of it would fail the load.
+static void TestMeshFormats() {
+    auto span = [](const std::string& t) { return std::span<const std::byte>(reinterpret_cast<const std::byte*>(t.data()), t.size()); };
+    std::string error;
+    { // OBJ + MTL: a quad (fanned) and a triangle in two materials, shared corners welded per (v, vt, vn)
+        const std::string obj = "# test\nmtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\n"
+                                "o quad\nusemtl red\nf 1/1/1 2/2/1 3/3/1 4/4/1\ng tri\nusemtl glass\nf -4/-4/-1 -3/-3/-1 -1/-1/-1\nusemtl red\nf 1 2 3\n";
+        const std::string mtl = "newmtl red\nKd 1 0 0\nNs 0\nmap_Kd -s 1 1 1 tex/red.png\nnewmtl glass\nKd 0.5 0.5 0.5\nd 0.25\nPm 1\n";
+        gltf::Model m;
+        const bool ok = meshfmt::Load(span(obj), "a.OBJ", [&](std::string_view rel) -> std::optional<ByteBuffer> {
+            if (rel == "m.mtl") { return ByteBuffer(reinterpret_cast<const std::byte*>(mtl.data()), reinterpret_cast<const std::byte*>(mtl.data()) + mtl.size()); }
+            if (rel == "tex/red.png") { return ByteBuffer(8); }
+            return std::nullopt;
+        }, m, &error);
+        CHECK(ok && m.meshes.size() == 1 && m.roots.size() == 1 && m.materials.size() == 2);
+        if (!ok) { std::printf("obj: %s\n", error.c_str()); return; }
+        const auto& prims = m.meshes[0].primitives; // (the material-less primitive has no faces: dropped)
+        CHECK(prims.size() == 2 && prims[0].material == 0 && prims[1].material == 1);
+        CHECK(prims[0].indices.size() == 9 && prims[0].positions.size() == 7); // 4 quad corners + 3 without uv / normal
+        CHECK(prims[0].uv0.size() == 7 && std::fabs(prims[0].uv0[2].y) < 1e-6f && std::fabs(prims[0].uv0[0].y - 1.0f) < 1e-6f); // v flipped
+        CHECK(prims[1].indices.size() == 3 && prims[1].positions[2].y == 1.0f && prims[1].positions[2].x == 0.0f);
+        CHECK(m.materials[0].baseColor.x == 1.0f && m.materials[0].roughness == 1.0f && m.materials[0].metallic == 0.0f && m.materials[0].baseColorTexture.texture == 0);
+        CHECK(m.images.size() == 1 && m.images[0].uri == "tex/red.png" && m.images[0].bytes.size() == 8);
+        CHECK(m.materials[1].alphaMode == gltf::Material::Alpha::Blend && m.materials[1].baseColor.w == 0.25f && m.materials[1].metallic == 1.0f);
+        CHECK(m.warnings.empty());
+        gltf::Model bad;
+        CHECK(!meshfmt::Load(span("v 0 0 0\nf 1 2 3\n"), "b.obj", {}, bad, &error) && error.find("out of range") != std::string::npos);
+    }
+    { // STL: ASCII, and binary whose header starts with "solid" (decided by the size)
+        const std::string ascii = "solid t\n facet normal 0 0 0\n  outer loop\n   vertex 0 0 0\n   vertex 2 0 0\n   vertex 0 2 0\n  endloop\n endfacet\nendsolid t\n";
+        gltf::Model a;
+        CHECK(meshfmt::Load(span(ascii), "t.stl", {}, a, &error) && a.meshes[0].primitives[0].indices.size() == 3);
+        CHECK(a.meshes[0].primitives[0].normals[0].z == 1.0f && a.meshes[0].primitives[0].bounds.max.x == 2.0f);
+        std::string bin(84 + 2 * 50, '\0');
+        bin.replace(0, 5, "solid");
+        bin[80] = 2;
+        for (int f = 0; f < 2; ++f) {
+            const float v[12] = {0, 0, 1, 0, 0, float(f), 1, 0, float(f), 0, 1, float(f)};
+            std::memcpy(bin.data() + 84 + f * 50, v, sizeof v);
+        }
+        gltf::Model b;
+        CHECK(meshfmt::Load(span(bin), "t.stl", {}, b, &error) && b.meshes[0].primitives[0].indices.size() == 6 && b.meshes[0].primitives[0].positions[5].z == 1.0f);
+    }
+    { // PLY: binary little endian with colours and a quad, then big endian ASCII-free header variants, then a point cloud
+        std::string ply = "ply\r\nformat binary_little_endian 1.0\ncomment x\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\n"
+                          "property uchar red\nproperty uchar green\nproperty uchar blue\nelement face 1\nproperty list uchar uint vertex_indices\n"
+                          "property int flags\nend_header\n";
+        for (int i = 0; i < 4; ++i) {
+            const float p[3] = {float(i & 1), float(i >> 1), 0};
+            ply.append(reinterpret_cast<const char*>(p), 12);
+            ply += char(i == 0 ? 255 : 0), ply += char(0), ply += char(51);
+        }
+        ply += char(4);
+        for (std::uint32_t i : {0u, 1u, 3u, 2u}) { ply.append(reinterpret_cast<const char*>(&i), 4); }
+        ply.append(4, '\0');
+        gltf::Model m;
+        CHECK(meshfmt::Load(span(ply), "c.ply", {}, m, &error));
+        const auto& p = m.meshes.empty() ? gltf::Primitive{} : m.meshes[0].primitives[0];
+        CHECK(p.positions.size() == 4 && p.indices.size() == 6 && p.colors.size() == 4 && p.colors[0].x == 1.0f && std::fabs(p.colors[1].z - 0.2f) < 1e-6f);
+        const std::string cloud = "ply\nformat ascii 1.0\nelement vertex 2\nproperty double x\nproperty double y\nproperty double z\nend_header\n1 2 3\n-1 -2 -3\n";
+        gltf::Model c;
+        CHECK(meshfmt::Load(span(cloud), "p.ply", {}, c, &error) && c.meshes[0].primitives[0].topology == gltf::Primitive::Topology::Points);
+        gltf::Model t;
+        CHECK(!meshfmt::Load(span(ply.substr(0, ply.size() - 6)), "c.ply", {}, t, &error)); // truncated body
+    }
+}
+
 static void TestGltfMeshopt() {
     const float pos[12] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
     const unsigned idx[6] = {0, 1, 2, 2, 1, 3};
@@ -3102,6 +3169,7 @@ int main() {
     TestJson();
     TestGltf();
     TestGltfExtensions();
+    TestMeshFormats();
     TestGltfMeshopt();
     TestDialogue();
     TestGltfDraco();

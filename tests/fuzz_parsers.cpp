@@ -6,6 +6,7 @@
 #include <string>
 #include "macro/core/FileSystem.hpp"
 #include "macro/core/Gltf.hpp"
+#include "macro/core/MeshFormats.hpp"
 #include "macro/core/Json.hpp"
 #include "macro/core/Localisation.hpp"
 #include "macro/core/audio/Hrtf.hpp"
@@ -61,7 +62,11 @@ int main(int argc, char** argv) {
         "<body><p>a <b>b <i>c</i></b> d<br>e<span class=\"x\">f</span> g</p><div></div><div><div><p>q</p></div></div><pre>  x\n  y</pre>"
         "<ul><li>z<textarea>\nt</textarea></li></ul><div style=\"display: flex\"> a <span>b</span> </div>"
         "<table style=\"border-spacing: 3px 1px\"><caption>c</caption><tr><td colspan=3>a<td>b<tr><th>x</th><td style=\"vertical-align: bottom; height: 9px\">y</table>"
-        "<p style=\"text-align: justify; width: 3em; overflow-wrap: anywhere\">aaaaaaa bb <img style=\"float: right; width: 5px\"> cc</p></body>"};
+        "<p style=\"text-align: justify; width: 3em; overflow-wrap: anywhere\">aaaaaaa bb <img style=\"float: right; width: 5px\"> cc</p></body>",
+        "v 0 0 0\nv 1 0 0 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvn 0 0 1\nusemtl m\nf 1/1/1 2/2/1 3/-1/-1 -1\nf 1//1 2//1 3\n",
+        "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\n"
+        "element face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0 255 0 0\n1 0 0 0 255 0\n0 1 0 0 0 255\n3 0 1 2\n",
+        "solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid t\n"};
     const char alphabet[] = ":+-.0123456789abcxyzKeyPadAxis/ \n=_\xff\x80{}[],\"";
     auto pool = CreateJobSystem(0);
     gltf::Model animModel; // two bones and one clip for the animation graph parser
@@ -90,6 +95,7 @@ int main(int argc, char** argv) {
         (void)Json::Parse(s).Dump();
         gltf::Model model;
         (void)gltf::Load({reinterpret_cast<const std::byte*>(s.data()), s.size()}, {}, model);
+        for (const char* name : {"a.obj", "a.ply", "a.stl"}) { gltf::Model m; (void)meshfmt::Load({reinterpret_cast<const std::byte*>(s.data()), s.size()}, name, {}, m); }
         (void)ParseBudgets(s);
         const std::span<const std::byte> bytes{reinterpret_cast<const std::byte*>(s.data()), s.size()};
         for (const char* format : {"ply", "splat", "spz"}) { (void)LoadGaussianCloud(bytes, format); }

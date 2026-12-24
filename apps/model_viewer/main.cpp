@@ -1,5 +1,5 @@
 // model_viewer: shows a glTF model with the engine's 3D renderer - orbit camera, sun with shadows, animation.
-//   model_viewer path/to/model.glb [--animation N] [engine options]
+//   model_viewer path/to/model.glb [--animation N] [engine options]   (also .gltf / .obj / .stl / .ply)
 //   model_viewer path/to/folder         every .gltf / .glb under it: PageDown / PageUp step through them
 // Mouse: left-drag orbits, wheel zooms. Keys: Space pauses the animation, N next animation, S shadows, F frames the model, A anti-aliasing (SMAA / FXAA / off), V material variant, X particles, B cloth, J liquid.
 // M steps through the morph targets (blendshapes): each at weight 1 in turn, name logged; --morph NAME=W sets one
@@ -19,6 +19,7 @@
 #include "macro/core/Utf8Path.hpp"
 #include "macro/core/Assets.hpp"
 #include "macro/core/Log.hpp"
+#include "macro/core/MeshFormats.hpp"
 #include "macro/core/input/IInput.hpp"
 #include "macro/input/InputModule.hpp"
 #include "macro/platform/PlatformModule.hpp"
@@ -65,10 +66,10 @@ public:
         if (std::error_code ec; std::filesystem::is_directory(PathFromUtf8(m_file), ec)) {
             for (const auto& entry : std::filesystem::recursive_directory_iterator(PathFromUtf8(m_file), std::filesystem::directory_options::skip_permission_denied, ec)) {
                 const std::string ext = Utf8FromPath(entry.path().extension());
-                if (entry.is_regular_file(ec) && (ext == ".gltf" || ext == ".glb")) { m_playlist.push_back(Utf8FromPath(entry.path())); }
+                if (entry.is_regular_file(ec) && (ext == ".gltf" || ext == ".glb" || ext == ".obj" || ext == ".stl" || ext == ".ply")) { m_playlist.push_back(Utf8FromPath(entry.path())); }
             }
             std::sort(m_playlist.begin(), m_playlist.end());
-            if (m_playlist.empty()) { ctx.log->Error("Viewer", "no .gltf / .glb under {}", LinkPath(m_file)); return false; }
+            if (m_playlist.empty()) { ctx.log->Error("Viewer", "no .gltf / .glb / .obj / .stl / .ply under {}", LinkPath(m_file)); return false; }
             ctx.log->Info("Viewer", "{} models under {}: PageDown next, PageUp previous, Home first", m_playlist.size(), LinkPath(m_file));
             m_file = m_playlist[0];
         }
@@ -77,9 +78,10 @@ public:
         ctx.files->Mount("view", std::make_unique<DirectoryMount>(path.parent_path().empty() ? "." : Utf8FromPath(path.parent_path())));
         std::string ext = Utf8FromPath(path.extension());
         if (!ext.empty()) { ext.erase(0, 1); }
-        if (ext == "ply" || ext == "splat" || ext == "spz") { // Gaussian splats
-            std::string raw;
-            ReadFileUtf8(m_file, raw);
+        std::string raw;
+        if (ext == "ply") { ReadFileUtf8(m_file, raw); } // a PLY is splats or a mesh / point cloud: the header says which
+        if ((ext == "ply" && meshfmt::IsSplatPly(std::as_bytes(std::span(raw)))) || ext == "splat" || ext == "spz") { // Gaussian splats
+            if (raw.empty()) { ReadFileUtf8(m_file, raw); }
             const std::vector<char> bytes(raw.begin(), raw.end());
             std::string error;
             const IMediaCodecs* codecs = ctx.services->Get<IMediaCodecs>();
@@ -613,7 +615,7 @@ int main(int argc, char** argv) {
     float yaw = 0.6f, pitch = 0.35f;
     bool noShadows = false;
     CommandLine cli("model_viewer", "Shows a glTF / glb model (PBR, skinning, morph targets, animations; .vrm.glb avatars too).");
-    cli.Positional("MODEL.glb|.gltf", "the model to show", file, true)
+    cli.Positional("MODEL.glb|.gltf|.obj|.stl|.ply", "the model to show", file, true)
         .Option("--animation", "N", "the animation to play (0 = the first)", animation, 0, 1000)
         .Flag("--anim", "the animation-graph demo (blend trees, layers) on the model's clips", animDemo)
         .Option("--morph", "NAME=WEIGHT", "set a morph target (blendshape) weight; repeatable", [&](std::string_view m) {

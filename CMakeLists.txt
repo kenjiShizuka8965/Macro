@@ -70,6 +70,7 @@ add_library(macro_core STATIC
     core/src/Gguf.cpp
     core/src/Gltf.cpp
     core/src/GltfDraco.cpp
+    core/src/MeshFormats.cpp
     core/src/Dialogue.cpp
     core/src/SpringBones.cpp
     core/src/input/Bindings.cpp

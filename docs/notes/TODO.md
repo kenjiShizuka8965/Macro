@@ -68,7 +68,8 @@
       iridescence, anisotropy, dispersion; native BC7/ASTC uploads; WebGPU native textures
 
 ## H. USD and others
-- [ ] USDA -> USDC -> USDZ; OBJ / FBX / PLY / STL
+- [x] OBJ (+MTL) / PLY / STL importers (core MeshFormats, 2026-12-24)
+- [ ] USDA -> USDC -> USDZ; FBX (binary, via ufbx vendored?)
 
 ## I. Steamworks
 - [ ] steam module (-Dsteamworks_sdk=PATH; SDK at /home/claude/work/sdk/sdk, NEVER committed; app 480): identity /
