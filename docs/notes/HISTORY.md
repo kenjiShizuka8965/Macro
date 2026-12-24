@@ -1631,3 +1631,7 @@
 - WebGPU compute steps now use 64x1 workgroups (as Vulkan's LinearGroups already did). Renderer's compute grid limit 65535*8 -> 65535*64 wide, 65535 high: op_bench mem.copy8 / mem.copy.driver were skipped on the xtx for that reason.
 - lib.matmul.mu64p (register prefetch) removed: 18.5 vs 28.3 TFLOPS on the xtx.
 - Batch check: zig build test pass; web build + WebGPU tests pass; Windows 21 exes; render_validate pass; lint 0; macOS single-file compiles clean (fixed a missing-field warning in mod_tool; WgslEmitter's -Wswitch warning is older).
+
+## 2026-12-24 14:41 - editor 3D view
+- User 14:37: OpenType confirmed; continue with the not-done list, then analyse the code base and CI results.
+- Editor: "3D (Tab)" toggles a perspective view (IRenderer3D view target drawn as a sprite): orbit (right-drag), pan (Shift + right-drag), wheel zoom, F frames. Markers as lit spheres with a facing nub, 1 m grid, sun with shadows. Picking by ray vs sphere. Gizmo in screen space from projected axes: move along X / Y / Z or in the ground plane (centre square), rotate on a projected ring about Y, scale along the entity's axes. Same undo snapshots. TAS-checked: Y drag moved Spinner + Moon up 1.5 m.

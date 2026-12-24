@@ -29,6 +29,7 @@
 #include "macro/core/Utf8Path.hpp"
 #include "macro/core/input/IInput.hpp"
 #include "macro/core/render/IRenderer2D.hpp"
+#include "macro/core/render/Render3D.hpp"
 #include "macro/core/ui/Imui.hpp"
 #include "macro/input/InputModule.hpp"
 #include "macro/media/MediaModule.hpp"
@@ -79,6 +80,8 @@ public:
         m_world = ctx.world;
         m_input = ctx.services->Get<IInput>();
         m_r2 = ctx.services->Get<IRenderer2D>();
+        m_r3 = ctx.services->Get<IRenderer3D>();
+        if (m_r3 && !m_r3->Supported()) { m_r3 = nullptr; }
         if (!m_input || !m_r2) { ctx.log->Error("Editor", "needs input and render modules"); return false; }
         ctx.events->Subscribe<TextInputEvent>([this](const TextInputEvent& e) { m_typed.push_back(e.codepoint); }, ctx.owner);
         using B = InputBinding;
@@ -87,6 +90,7 @@ public:
         m_input->DefineAction({.name = "Editor.Save", .type = ActionType::Button, .bindings = {B::FromCombo(KeyMod::Command, Key::S)}});
         m_input->DefineAction({.name = "Editor.Delete", .type = ActionType::Button, .bindings = {B::FromKey(Key::Delete)}});
         m_input->DefineAction({.name = "Editor.Frame", .type = ActionType::Button, .bindings = {B::FromKey(Key::F)}});
+ m_input->DefineAction({.name = "Editor.View", .type = ActionType::Button, .bindings = {B::FromKey(Key::Tab)}});
         m_input->DefineAction({.name = "Editor.Move", .type = ActionType::Button, .bindings = {B::FromKey(Key::W)}});
         m_input->DefineAction({.name = "Editor.Rotate", .type = ActionType::Button, .bindings = {B::FromKey(Key::E)}});
         m_input->DefineAction({.name = "Editor.Scale", .type = ActionType::Button, .bindings = {B::FromKey(Key::R)}});
@@ -350,11 +354,12 @@ private:
             if (m_input->Action("Editor.Redo").pressed && m_undo.Redo()) { m_status = "redo"; }
             if (m_input->Action("Editor.Save").pressed) { Save(); }
             if (m_input->Action("Editor.Delete").pressed) { Delete(m_selected); }
+            if (m_input->Action("Editor.View").pressed && m_r3) { m_view3d = !m_view3d, m_drag = DragMode::None; }
             if (m_input->Action("Editor.Move").pressed) { m_tool = Tool::Move; }
             if (m_input->Action("Editor.Rotate").pressed) { m_tool = Tool::Rotate; }
             if (m_input->Action("Editor.Scale").pressed) { m_tool = Tool::Scale; }
             if (m_input->Action("Editor.Frame").pressed) {
-                if (const Transform3D* t = m_world->Get<Transform3D>(m_selected)) { m_camera.center = {t->position.x, -t->position.z}; }
+                if (const Transform3D* t = m_world->Get<Transform3D>(m_selected)) { m_camera.center = {t->position.x, -t->position.z}, m_orbitTarget = t->position; }
             }
         }
         Toolbar();
@@ -388,6 +393,7 @@ private:
         }
         m_ui.SameLine();
         m_ui.Checkbox("Snap", &m_snap);
+        if (m_r3) { m_ui.SameLine(); if (m_ui.Checkbox("3D (Tab)", &m_view3d)) { m_drag = DragMode::None; } }
         int tool = int(m_tool);
         m_ui.RadioButton("Move (W)", &tool, 0);
         m_ui.SameLine();
@@ -578,8 +584,275 @@ private:
     }
     float PixelSize() const { return m_camera.VisibleExtent(m_r2->ViewportPixels()).y / std::max(m_r2->ViewportPixels().y, 1.0f); }
 
+
+    // ---- 3D view --------------------------------------------------------------------------------------------
+    // Gizmo maths in framebuffer pixels (origin bottom-left); the 2D overlay is drawn with a camera whose world unit is
+    // one pixel.
+    Vec2 MousePx() const {
+        const Vec2 win = m_input->WindowSize(), px = m_r2->ViewportPixels(), m = m_input->MousePosition();
+        return {m.x * px.x / std::max(win.x, 1.0f), m.y * px.y / std::max(win.y, 1.0f)};
+    }
+    Camera3D OrbitCamera() const {
+        const Vec3 dir{std::sin(m_orbitYaw) * std::cos(m_orbitPitch), std::sin(m_orbitPitch), std::cos(m_orbitYaw) * std::cos(m_orbitPitch)};
+        Camera3D c = Camera3D::LookAt(m_orbitTarget + dir * m_orbitDistance, m_orbitTarget, 0.9f);
+        c.zNear = 0.05f, c.zFar = 500.0f;
+        return c;
+    }
+    float FocalPx(const Camera3D& c) const { return 0.5f * m_r2->ViewportPixels().y / std::tan(c.fovY * 0.5f); }
+    /// World point -> framebuffer pixel; false behind the camera. `depth`: distance along the view direction.
+    bool Project(const Camera3D& c, Vec3 p, Vec2& out, float* depth = nullptr) const {
+        const Vec3 v = c.rotation.Conjugate().Rotate(p - c.position);
+        if (v.z > -c.zNear) { return false; }
+        const Vec2 px = m_r2->ViewportPixels();
+        const float f = FocalPx(c);
+        out = {px.x * 0.5f + f * v.x / -v.z, px.y * 0.5f + f * v.y / -v.z};
+        if (depth) { *depth = -v.z; }
+        return true;
+    }
+    Vec3 RayDir(const Camera3D& c, Vec2 pixel) const {
+        const Vec2 px = m_r2->ViewportPixels();
+        const float f = FocalPx(c);
+        return c.rotation.Rotate(Vec3{(pixel.x - px.x * 0.5f) / f, (pixel.y - px.y * 0.5f) / f, -1.0f}).Normalized();
+    }
+    static float SegmentDistance(Vec2 p, Vec2 a, Vec2 b) {
+        const Vec2 ab = b - a;
+        const float t = std::clamp((p - a).Dot(ab) / std::max(ab.Dot(ab), 1e-6f), 0.0f, 1.0f);
+        return (p - (a + ab * t)).Length();
+    }
+    /// The gizmo's axes (world for move / rotate, the entity's own for scale) and their length in metres (~70 px).
+    void Axes3D(const Camera3D& c, const Transform3D& t, Vec3 axes[3], float& len) const {
+        axes[0] = {1, 0, 0}, axes[1] = {0, 1, 0}, axes[2] = {0, 0, 1};
+        if (m_tool == Tool::Scale) { for (int k = 0; k < 3; ++k) { axes[k] = t.rotation.Rotate(axes[k]); } }
+        Vec2 o;
+        float depth = 1.0f;
+        if (!Project(c, t.position, o, &depth)) { depth = 1.0f; }
+        len = 70.0f * depth / FocalPx(c);
+    }
+    std::vector<Vec2> RingPoints(const Camera3D& c, Vec3 centre, float radius) const {
+        std::vector<Vec2> pts;
+        for (int i = 0; i <= 48; ++i) {
+            const float a = float(i) / 48.0f * 6.2831853f;
+            Vec2 p;
+            if (Project(c, centre + Vec3{std::cos(a), 0, std::sin(a)} * radius, p)) { pts.push_back(p); }
+        }
+        return pts;
+    }
+
+    void SceneInput3D() {
+        const Camera3D cam = OrbitCamera();
+        const Vec2 wheel = m_input->MouseWheel();
+        if (wheel.y != 0) { m_orbitDistance = std::clamp(m_orbitDistance * (wheel.y > 0 ? 1.0f / 1.15f : 1.15f), 1.0f, 200.0f); }
+        const Vec2 mp = MousePx();
+        if (m_input->IsMouseDown(MouseButton::Right)) { // orbit; with Shift: pan
+            if (m_orbiting) {
+                const Vec2 d = mp - m_orbitFrom;
+                if (m_input->IsKeyDown(Key::LeftShift) || m_input->IsKeyDown(Key::RightShift)) {
+                    const float metresPerPx = m_orbitDistance / FocalPx(cam);
+                    m_orbitTarget = m_orbitTarget - cam.rotation.Rotate(Vec3{d.x, d.y, 0}) * metresPerPx;
+                } else {
+                    m_orbitYaw -= d.x * 0.008f;
+                    m_orbitPitch = std::clamp(m_orbitPitch - d.y * 0.008f, -1.5f, 1.5f);
+                }
+            }
+            m_orbiting = true, m_orbitFrom = mp;
+        } else {
+            m_orbiting = false;
+        }
+        Transform3D* sel = m_world->Get<Transform3D>(m_selected);
+        if (m_input->WasMousePressed(MouseButton::Left)) {
+            m_drag = DragMode::None;
+            Vec2 o;
+            if (sel && Project(cam, sel->position, o)) { // gizmo first
+                Vec3 axes[3];
+                float len;
+                Axes3D(cam, *sel, axes, len);
+                if (m_tool == Tool::Rotate) {
+                    const std::vector<Vec2> ring = RingPoints(cam, sel->position, len);
+                    for (std::size_t i = 1; i < ring.size(); ++i) { if (SegmentDistance(mp, ring[i - 1], ring[i]) < 9) { m_drag = DragMode::Free; break; } }
+                } else if ((mp - o).Length() < 9) {
+                    m_drag = DragMode::Free;
+                } else {
+                    float best = 9;
+                    for (int k = 0; k < 3; ++k) {
+                        Vec2 e;
+                        if (!Project(cam, sel->position + axes[k] * len, e)) { continue; }
+                        const float d = SegmentDistance(mp, o, e);
+                        if (d < best) { best = d, m_drag = k == 0 ? DragMode::X : k == 1 ? DragMode::Y : DragMode::Z; }
+                    }
+                }
+                if (m_drag != DragMode::None) {
+                    m_dragFrom = mp, m_dragStartPos = sel->position;
+                    m_dragStart.clear();
+                    for (Entity k : scene::Subtree(*m_world, m_selected)) {
+                        if (const Transform3D* kt = m_world->Get<Transform3D>(k)) { m_dragStart.push_back({k, *kt}); }
+                    }
+                    m_dragSnapshot = scene::Save(*m_world, nullptr, &m_opts);
+                }
+            }
+            if (m_drag == DragMode::None) { // pick: the nearest marker sphere the ray hits
+                const Vec3 dir = RayDir(cam, mp);
+                Entity best = kNullEntity;
+                float bestT = 1e9f;
+                m_world->Each<Transform3D>([&](Entity e, Transform3D& t) {
+                    const Marker* mk = m_world->Get<Marker>(e);
+                    const float r = (mk ? mk->radius : 0.3f) * std::max({t.scale.x, t.scale.y, t.scale.z, 0.2f});
+                    const Vec3 oc = cam.position - t.position;
+                    const float b = Dot(oc, dir), cc = Dot(oc, oc) - r * r, disc = b * b - cc;
+                    if (disc < 0) { return; }
+                    const float hit = -b - std::sqrt(disc);
+                    if (hit > 0 && hit < bestT) { best = e, bestT = hit; }
+                });
+                m_selected = best;
+            }
+        }
+        if (m_drag == DragMode::None || !sel || m_dragStart.empty()) { return; }
+        if (!m_input->IsMouseDown(MouseButton::Left)) { EndDrag(); return; }
+        const Transform3D& start = m_dragStart.front().second;
+        const Vec3 pivot = start.position;
+        Vec3 axes[3];
+        float len;
+        Axes3D(cam, start, axes, len);
+        Vec2 o;
+        if (!Project(cam, pivot, o)) { return; }
+        const int k = m_drag == DragMode::X ? 0 : m_drag == DragMode::Y ? 1 : 2;
+        auto alongAxis = [&](int axis) -> float { // pointer travel along the axis' screen direction, in metres
+            Vec2 e;
+            if (!Project(cam, pivot + axes[axis] * len, e)) { return 0.0f; }
+            const Vec2 a = e - o;
+            const float l = std::max(a.Length(), 1.0f);
+            return (mp - m_dragFrom).Dot(a * (1.0f / l)) / l * len;
+        };
+        if (m_tool == Tool::Move) {
+            Vec3 delta{};
+            if (m_drag == DragMode::Free) { // in the horizontal plane through the pivot, where the pointer's ray meets it
+                const Vec3 d0 = RayDir(cam, m_dragFrom), d1 = RayDir(cam, mp);
+                if (std::abs(d0.y) > 1e-3f && std::abs(d1.y) > 1e-3f) {
+                    const float t0 = (pivot.y - cam.position.y) / d0.y, t1 = (pivot.y - cam.position.y) / d1.y;
+                    if (t0 > 0 && t1 > 0) { delta = (cam.position + d1 * t1) - (cam.position + d0 * t0); }
+                }
+            } else {
+                delta = axes[k] * alongAxis(k);
+            }
+            Vec3 p = pivot + delta;
+            if (m_snap) { p = {std::round(p.x * 2) / 2, std::round(p.y * 2) / 2, std::round(p.z * 2) / 2}; }
+            delta = p - pivot;
+            for (const auto& [e, before] : m_dragStart) { if (Transform3D* kt = m_world->Get<Transform3D>(e)) { kt->position = before.position + delta; } }
+        } else if (m_tool == Tool::Rotate) { // about +Y: the pointer's angle around the pivot on screen
+            const Vec2 a0 = m_dragFrom - o, a1 = mp - o;
+            float angle = std::atan2(a1.y, a1.x) - std::atan2(a0.y, a0.x);
+            if (cam.position.y < pivot.y) { angle = -angle; } // seen from below, screen turns the other way
+            if (m_snap) { const float step = 15.0f * 3.14159265f / 180.0f; angle = std::round(angle / step) * step; }
+            const Quat q = Quat::AxisAngle({0, 1, 0}, angle);
+            for (const auto& [e, before] : m_dragStart) {
+                if (Transform3D* kt = m_world->Get<Transform3D>(e)) { kt->position = pivot + q.Rotate(before.position - pivot), kt->rotation = q * before.rotation; }
+            }
+        } else { // scale along the entity's own axes, or uniformly from the centre square
+            const Vec2 d = mp - m_dragFrom;
+            float f = 1.0f + (m_drag == DragMode::Free ? (d.x + d.y) * 0.5f / 70.0f : alongAxis(k) / len);
+            f = std::max(0.01f, f);
+            if (m_snap) { f = std::max(0.1f, std::round(f * 10) / 10); }
+            const Vec3 s = m_drag == DragMode::Free ? Vec3{f, f, f} : k == 0 ? Vec3{f, 1, 1} : k == 1 ? Vec3{1, f, 1} : Vec3{1, 1, f};
+            for (const auto& [e, before] : m_dragStart) {
+                if (Transform3D* kt = m_world->Get<Transform3D>(e)) {
+                    kt->scale = {before.scale.x * s.x, before.scale.y * s.y, before.scale.z * s.z};
+                    const Vec3 off = start.rotation.Conjugate().Rotate(before.position - pivot);
+                    kt->position = pivot + start.rotation.Rotate(Vec3{off.x * s.x, off.y * s.y, off.z * s.z});
+                }
+            }
+        }
+    }
+    /// Ends a gizmo drag: one undo step for the whole subtree, if anything changed.
+    void EndDrag() {
+        bool changed = false;
+        for (const auto& [k, before] : m_dragStart) {
+            const Transform3D* kt = m_world->Get<Transform3D>(k);
+            changed |= kt && std::memcmp(kt, &before, sizeof(Transform3D)) != 0;
+        }
+        if (changed) {
+            const char* verb = m_tool == Tool::Move ? "Move" : m_tool == Tool::Rotate ? "Rotate" : "Scale";
+            PushSnapshotUndo(std::string(verb) + " " + NameOf(m_selected), m_dragSnapshot);
+            m_status = std::string(verb) + " " + NameOf(m_selected);
+        }
+        m_drag = DragMode::None;
+    }
+
+    void Draw3D() {
+        const Vec2 px = m_r2->ViewportPixels();
+        const int w = std::max(int(px.x), 16), h = std::max(int(px.y), 16);
+        if (!m_target.IsValid() || w != m_targetW || h != m_targetH) {
+            if (m_target.IsValid()) { m_r3->DestroyViewTarget(m_target); }
+            m_target = m_r3->CreateViewTarget(w, h), m_targetW = w, m_targetH = h;
+        }
+        if (!m_sphere.IsValid()) { m_sphere = m_r3->CreateMesh(MakeSphere(1.0f, 24, 12)), m_box = m_r3->CreateMesh(MakeBox({1, 1, 1})); }
+        const Camera3D cam = OrbitCamera();
+        m_r3->BeginView(m_target, cam, Color{0.09f, 0.1f, 0.12f, 1});
+        m_r3->SetAmbient(Color{0.45f, 0.5f, 0.58f, 1}, Color{0.2f, 0.19f, 0.18f, 1});
+        m_r3->AddLight(Light3D::Sun({-0.4f, -1.0f, -0.3f}, Color{1, 0.97f, 0.9f, 1}, 2.5f, true));
+        Material3D grid;
+        grid.unlit = true, grid.castsShadows = false;
+        for (int i = -10; i <= 10; ++i) { // 1 m grid, every 5th brighter
+            grid.baseColor = i % 5 == 0 ? Color{0.3f, 0.32f, 0.36f, 1} : Color{0.18f, 0.19f, 0.22f, 1};
+            m_r3->Draw(m_box, grid, Mat4::Trs({float(i), -0.005f, 0}, {}, {0.015f, 0.01f, 20.0f}));
+            m_r3->Draw(m_box, grid, Mat4::Trs({0, -0.005f, float(i)}, {}, {20.0f, 0.01f, 0.015f}));
+        }
+        m_world->Each<Transform3D>([&](Entity e, Transform3D& t) {
+            const Marker* mk = m_world->Get<Marker>(e);
+            Material3D m;
+            m.baseColor = mk ? mk->color : Color{0.7f, 0.7f, 0.7f, 1};
+            if (e == m_selected) { m.emissive = {0.12f, 0.09f, 0.0f}; }
+            const float r = mk ? mk->radius : 0.3f;
+            m_r3->Draw(m_sphere, m, Mat4::Trs(t.position, t.rotation, t.scale * r));
+            Material3D nose; // the facing (-Z): a small dark box at the front
+            nose.baseColor = {0.05f, 0.05f, 0.06f, 1};
+            m_r3->Draw(m_box, nose, Mat4::Trs(t.position + t.rotation.Rotate(Vec3{0, 0, -r}), t.rotation, t.scale * (r * 0.3f)));
+        });
+        m_r3->EndView();
+        // the picture and an overlay (parent links, names, the gizmo) in world space with one unit per pixel
+        m_r2->SetClearColor(Color{0.09f, 0.1f, 0.12f, 1});
+        m_r2->SetCamera(Camera2D{{px.x * 0.5f, px.y * 0.5f}, 0, px, 1});
+        SpriteDraw sprite;
+        sprite.texture = m_target, sprite.space = DrawSpace::World, sprite.transform.position = px * 0.5f, sprite.size = px, sprite.layer = -30000;
+        m_r2->DrawSprite(sprite);
+        m_world->Each<Transform3D, Parent>([&](Entity, Transform3D& t, Parent& p) {
+            const Transform3D* pt = m_world->Get<Transform3D>(p.entity);
+            Vec2 a, b;
+            if (pt && Project(cam, t.position, a) && Project(cam, pt->position, b)) { m_r2->DrawLine(a, b, 1.5f, Color{0.6f, 0.6f, 0.65f, 0.6f}, -5); }
+        });
+        m_world->Each<Transform3D>([&](Entity e, Transform3D& t) {
+            const Marker* mk = m_world->Get<Marker>(e);
+            Vec2 p;
+            float depth;
+            if (Project(cam, t.position, p, &depth)) {
+                const float r = (mk ? mk->radius : 0.3f) * FocalPx(cam) / depth;
+                m_r2->DrawText(NameOf(e), p + Vec2{r + 4, r}, 14, Color{0.9f, 0.92f, 0.95f, 0.9f}, 3, DrawSpace::World);
+            }
+        });
+        const Transform3D* t = m_world->Get<Transform3D>(m_selected);
+        Vec2 o;
+        if (!t || !Project(cam, t->position, o)) { return; }
+        Vec3 axes[3];
+        float len;
+        Axes3D(cam, *t, axes, len);
+        const Color colours[3] = {{0.95f, 0.3f, 0.3f, 1}, {0.4f, 0.9f, 0.35f, 1}, {0.3f, 0.5f, 1.0f, 1}};
+        if (m_tool == Tool::Rotate) {
+            const std::vector<Vec2> ring = RingPoints(cam, t->position, len);
+            for (std::size_t i = 1; i < ring.size(); ++i) { m_r2->DrawLine(ring[i - 1], ring[i], m_drag == DragMode::Free ? 4.0f : 3.0f, colours[1], 10); }
+            return;
+        }
+        const DragMode modes[3] = {DragMode::X, DragMode::Y, DragMode::Z};
+        for (int k = 0; k < 3; ++k) {
+            Vec2 e;
+            if (!Project(cam, t->position + axes[k] * len, e)) { continue; }
+            m_r2->DrawLine(o, e, m_drag == modes[k] ? 4.0f : 3.0f, colours[k], 10);
+            if (m_tool == Tool::Move) { m_r2->DrawCircle(e, 5, colours[k], 10); }
+            else { m_r2->DrawRect(e, {10, 10}, 0, colours[k], 10); }
+        }
+        m_r2->DrawRect(o, {12, 12}, 0, m_drag == DragMode::Free ? Color{1, 1, 1, 1} : Color{1, 1, 1, 0.6f}, 11);
+    }
+
     void SceneInput() {
         if (m_ui.WantMouse()) { if (!m_input->IsMouseDown(MouseButton::Left)) { m_drag = DragMode::None; } return; }
+        if (m_view3d) { SceneInput3D(); return; }
         const Vec2 wheel = m_input->MouseWheel();
         if (wheel.y != 0) { m_camera.zoom = std::clamp(m_camera.zoom * (wheel.y > 0 ? 1.15f : 1.0f / 1.15f), 0.1f, 20.0f); }
         const Vec2 mw = MouseWorld();
@@ -690,6 +963,7 @@ private:
     }
 
     void Draw() {
+        if (m_view3d) { Draw3D(); imui::Render(m_ui, *m_r2); return; }
         m_r2->SetClearColor(Color{0.09f, 0.1f, 0.12f, 1});
         m_r2->SetCamera(m_camera);
         const Vec2 extent = m_camera.VisibleExtent(m_r2->ViewportPixels());
@@ -748,12 +1022,22 @@ private:
         imui::Render(m_ui, *m_r2);
     }
 
-    enum class DragMode { None, X, Z, Free };
+    enum class DragMode { None, X, Y, Z, Free };
     enum class Tool { Move, Rotate, Scale };
     EngineContext m_ctx{};
     World* m_world = nullptr;
     IInput* m_input = nullptr;
     IRenderer2D* m_r2 = nullptr;
+    IRenderer3D* m_r3 = nullptr;
+    // 3D view: an orbit camera around `m_orbitTarget`; meshes created on first use
+    bool m_view3d = false;
+    Vec3 m_orbitTarget{0, 0, 0};
+    float m_orbitYaw = 0.6f, m_orbitPitch = 0.6f, m_orbitDistance = 12.0f;
+    TextureId m_target{};
+    int m_targetW = 0, m_targetH = 0;
+    MeshId m_sphere{}, m_box{};
+    Vec2 m_orbitFrom{};
+    bool m_orbiting = false;
     imui::Context m_ui;
     std::vector<char32_t> m_typed;
     UndoStack m_undo;
