@@ -4752,6 +4752,29 @@ void TestWidgets() {
     CHECK(doc[doc[list.Get().children[0]].children[0]].text == "shield");
 }
 
+void TestCjkWrap() {
+    std::printf("ui line breaking (UAX #14)\n");
+    for (int standards = 0; standards < 2; ++standards) {
+        ui::Document doc;
+        const std::string html = std::string(standards ? "<!DOCTYPE html>" : "") +
+                                 "<div id=j style='width: 120px'>日本語の文章です。改行できますか。</div>"
+                                 "<div id=h style='width: 60px'>co-operate</div>";
+        ui::LoadHtml(doc, html);
+        doc.Layout({1920, 1080});
+        auto lines = [&](const char* id) {
+            const ui::Node& n = doc[doc.FindById(id)];
+            if (!n.lines.empty()) { return n.lines; }
+            std::vector<std::string> out; // (standards mode: the text node's fragments)
+            for (ui::NodeId c : n.children) { for (const auto& f : doc[c].fragments) { out.push_back(f.text); } }
+            return out;
+        };
+        const auto j = lines("j"), h = lines("h");
+        CHECK(j.size() >= 2);                                   // CJK wraps between characters
+        for (const std::string& l : j) { CHECK(l.rfind("。", 0) != 0); } // ...but a line never starts with 。
+        CHECK(h.size() == 2 && h[0] == "co-");                   // after the hyphen
+    }
+}
+
 void TestModSigning() {
     std::printf("mod signing\n");
     namespace fs = std::filesystem;
@@ -5685,7 +5708,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); TestModSigning(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer") { TestPeerTransport(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "widgets") { TestWidgets(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "widgets") { TestWidgets(); TestCjkWrap(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "reftests") { TestUiReftests(); return g_failures == 0 ? 0 : 1; }
     g_failures += RunInterfaceTests();
     TestNetReplication();
@@ -5695,6 +5718,7 @@ int main() {
     TestBlobs();
     TestModSigning();
     TestWidgets();
+    TestCjkWrap();
     TestInvite();
     TestRendezvous();
     TestRendezvousLimits();

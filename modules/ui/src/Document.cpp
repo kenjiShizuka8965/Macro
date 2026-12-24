@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cstdlib>
 #include "macro/ui/Ui.hpp"
+#include "macro/core/text/LineBreak.hpp"
 #include "macro/ui/CssSyntax.hpp"
 
 namespace macro::ui {
@@ -3219,6 +3220,25 @@ std::string Transformed(std::string_view text, TextTransform t) {
 
 /// Lines of `text` at most maxWidth wide (< 0: no limit). Newlines always break. Collapsing modes squeeze runs of
 /// spaces to one; pre modes keep them; breakWords splits a word wider than the line; indent shortens the first line.
+/// A word (text between spaces) cut where UAX #14 allows a line to break inside it: after hyphens, between CJK
+/// characters (not before 。or after「), around dashes... Plain ASCII words without '-' or '/' stay whole (fast path).
+std::vector<std::string_view> BreakPieces(std::string_view word) {
+    bool simple = true;
+    for (char c : word) { if (static_cast<unsigned char>(c) >= 0x80 || c == '-' || c == '/' || c == '?' || c == '!') { simple = false; break; } }
+    if (simple || word.size() < 2) { return {word}; }
+    std::vector<text::LineBreak> breaks;
+    text::FindLineBreaks(word, breaks);
+    std::vector<std::string_view> pieces;
+    std::size_t from = 0;
+    for (const text::LineBreak& b : breaks) {
+        if (b.offset <= from || b.offset >= word.size()) { continue; }
+        pieces.push_back(word.substr(from, b.offset - from));
+        from = b.offset;
+    }
+    pieces.push_back(word.substr(from));
+    return pieces;
+}
+
 std::vector<std::string> Wrap(std::string_view text, float maxWidth, const std::function<float(std::string_view)>& width, WhiteSpace ws, bool breakWords, float indent) {
     const bool collapse = ws == WhiteSpace::Normal || ws == WhiteSpace::NoWrap || ws == WhiteSpace::PreLine;
     if (ws == WhiteSpace::NoWrap || ws == WhiteSpace::Pre) { maxWidth = -1; }
@@ -3238,13 +3258,16 @@ std::vector<std::string> Wrap(std::string_view text, float maxWidth, const std::
             while (k < para.size() && para[k] != ' ') { ++k; }
             const std::string_view word = para.substr(j, k - j);
             if (word.empty() && collapse) { break; } // trailing spaces
-            const std::string sep = collapse ? (line.empty() || spaces.empty() ? std::string() : std::string(" ")) : std::string(spaces);
-            std::string candidate = line + sep + std::string(word);
-            if (!line.empty() && maxWidth > 0 && width(candidate) > avail() + 0.01f) {
-                lines.push_back(std::move(line));
-                line = std::string(word);
-            } else {
-                line = std::move(candidate);
+            const std::vector<std::string_view> pieces = maxWidth > 0 ? BreakPieces(word) : std::vector<std::string_view>{word};
+            for (std::size_t q = 0; q < pieces.size(); ++q) {
+                const std::string sep = q > 0 ? std::string() : collapse ? (line.empty() || spaces.empty() ? std::string() : std::string(" ")) : std::string(spaces);
+                std::string candidate = line + sep + std::string(pieces[q]);
+                if (!line.empty() && maxWidth > 0 && width(candidate) > avail() + 0.01f) {
+                    lines.push_back(std::move(line));
+                    line = std::string(pieces[q]);
+                } else {
+                    line = std::move(candidate);
+                }
             }
             while (breakWords && maxWidth > 0 && width(line) > avail() + 0.01f) { // a word longer than the line: split it
                 std::size_t cut = NextCodepoint(line, 0);
@@ -4232,8 +4255,10 @@ float Document::LayoutInline(NodeId container, const std::vector<NodeId>& run, f
                 }
                 std::size_t j = i;
                 while (j < text.size() && text[j] != ' ' && text[j] != '\t' && text[j] != '\n' && text[j] != '\r') { ++j; }
-                const std::string word = text.substr(i, j - i);
-                items.push_back({InlineItem::Kind::Word, k, word, TextWidth(s, word, measure), wrap});
+                const std::string_view word = std::string_view(text).substr(i, j - i);
+                for (std::string_view piece : wrap ? BreakPieces(word) : std::vector<std::string_view>{word}) { // (break opportunities inside it)
+                    items.push_back({InlineItem::Kind::Word, k, std::string(piece), TextWidth(s, piece, measure), wrap});
+                }
                 lastSpace = false, i = j;
             }
             return;

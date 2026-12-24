@@ -73,6 +73,7 @@
 #include "macro/core/Profiler.hpp"
 #include "macro/core/ui/Imui.hpp"
 #include "macro/core/Svg.hpp"
+#include "macro/core/text/LineBreak.hpp"
 #include "macro/core/text/OpenType.hpp"
 #include "macro/core/input/ActionMap.hpp"
 #include <thread>
@@ -2739,6 +2740,27 @@ static std::vector<std::uint8_t> ReadAll(const char* path) {
     return out;
 }
 
+namespace golden {
+#include "data/linebreak_golden.inc"
+}
+
+static void TestLineBreak() {
+    std::printf("line breaking\n");
+    std::vector<macro::text::LineBreak> breaks;
+    int bad = 0;
+    for (const auto& c : golden::kLineBreakCases) {
+        macro::text::FindLineBreaks(c.text, breaks);
+        bool same = breaks.size() == c.breaks.size();
+        for (std::size_t i = 0; same && i < breaks.size(); ++i) { same = breaks[i].offset == c.breaks[i]; }
+        if (!same && ++bad <= 3) { std::printf("  differs: \"%s\"\n", c.text); }
+    }
+    CHECK(bad == 0);
+    macro::text::FindLineBreaks("a\nb", breaks);
+    CHECK(breaks.size() == 2 && breaks[0].offset == 2 && breaks[0].mandatory && breaks[1].mandatory);
+    macro::text::FindLineBreaks("", breaks);
+    CHECK(breaks.empty());
+}
+
 static void TestOpenType() {
     std::printf("opentype\n");
     using namespace macro::text;
@@ -2820,6 +2842,7 @@ int main() {
     TestImui();
     TestSvg();
     TestOpenType();
+    TestLineBreak();
     TestPlayerActions();
     TestBodyIk();
     TestRetarget();
