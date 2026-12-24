@@ -4,6 +4,7 @@
 #include <cstring>
 #include <map>
 #include "macro/core/Strings.hpp"
+#include "Resolver.hpp"
 #include "tls/Tls.hpp"
 
 #if defined(__wasi__) || defined(__EMSCRIPTEN__)
@@ -150,6 +151,7 @@ struct HttpClient::Impl {
         std::uint64_t remaining = 0;   ///< Length: body bytes left; Chunked: bytes left in this chunk
         bool chunkTrailer = false;     ///< Chunked: reading the trailer after the last chunk
         bool keepAlive = true;
+        std::unique_ptr<dns::Lookup> lookup; ///< the host name being looked up (Connect)
         bool gotBytes = false;
         bool retried = false;
     };
@@ -194,27 +196,30 @@ struct HttpClient::Impl {
         }
     }
 
-    bool Open(Request& r) {
-        r.conn = {};
-        r.conn.key = r.url.host + ":" + std::to_string(r.url.port);
-        for (auto it = idle.begin(); it != idle.end(); ++it) { // a kept-alive connection to the same host
-            if (it->key == r.conn.key) { r.conn = *it, r.conn.reused = true; idle.erase(it); r.state = Request::State::Send; return true; }
+    /// 1: a connection is on its way (state set), 0: still looking the host up, -1: failed (resp.error).
+    int Open(Request& r) {
+        if (!r.lookup) {
+            r.conn = {};
+            r.conn.key = r.url.host + ":" + std::to_string(r.url.port);
+            for (auto it = idle.begin(); it != idle.end(); ++it) { // a kept-alive connection to the same host
+                if (it->key == r.conn.key) { r.conn = *it, r.conn.reused = true; idle.erase(it); r.state = Request::State::Send; return 1; }
+            }
+            r.lookup = std::make_unique<dns::Lookup>(r.url.host, r.url.port); // (a background lookup: the frame never waits)
         }
-        addrinfo hints{}, *res = nullptr;
-        hints.ai_family = AF_UNSPEC, hints.ai_socktype = SOCK_STREAM;
-        // (blocking lookup, as the WebSocket client; an asynchronous resolver is on the TODO list)
-        if (getaddrinfo(r.url.host.c_str(), std::to_string(r.url.port).c_str(), &hints, &res) != 0 || !res) { r.resp.error = "cannot resolve " + r.url.host; return false; }
-        const SocketHandle s = socket(res->ai_family, SOCK_STREAM, IPPROTO_TCP);
-        if (s == kNoSocket) { freeaddrinfo(res); r.resp.error = "no socket"; return false; }
+        const dns::Result found = r.lookup->Poll();
+        if (!found.done) { return 0; }
+        r.lookup.reset();
+        if (!found.ok) { r.resp.error = found.error; return -1; }
+        const SocketHandle s = socket(found.family, SOCK_STREAM, IPPROTO_TCP);
+        if (s == kNoSocket) { r.resp.error = "no socket"; return -1; }
         NonBlocking(s);
         int one = 1;
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
 #if defined(SO_NOSIGPIPE)
         setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one); // (macOS: no MSG_NOSIGNAL; a closed peer must not kill us)
 #endif
-        const int c = connect(s, res->ai_addr, socklen_t(res->ai_addrlen));
-        freeaddrinfo(res);
-        if (c != 0 && !WouldBlock()) { CloseSocket(s); r.resp.error = "cannot connect to " + r.conn.key; return false; }
+        const int c = connect(s, reinterpret_cast<const sockaddr*>(found.address), socklen_t(found.length));
+        if (c != 0 && !WouldBlock()) { CloseSocket(s); r.resp.error = "cannot connect to " + r.conn.key; return -1; }
         r.conn.socket = s;
         r.state = Request::State::Send; // (send() reports when the connect finished or failed)
         if (r.url.secure) {
@@ -222,16 +227,16 @@ struct HttpClient::Impl {
             tls::Options o;
             o.host = r.url.host, o.extraCaPem = self->extraCaPem;
             r.conn.tls = tls::Create(o, error);
-            if (!r.conn.tls) { Drop(r.conn); r.resp.error = "https: " + error; return false; }
+            if (!r.conn.tls) { Drop(r.conn); r.resp.error = "https: " + error; return -1; }
             r.state = Request::State::Handshake;
         }
-        return true;
+        return 1;
     }
 
     void Begin(Request& r) {
         r.out.clear(), r.sent = 0, r.in.clear(), r.gotBytes = false;
         r.resp.status = 0, r.resp.headers.clear(), r.resp.body.clear(), r.resp.url = r.currentUrl;
-        r.out = r.req.method + " " + r.url.target + " HTTP/1.1\r\nHost: " + r.url.host + (r.url.port == 80 ? "" : ":" + std::to_string(r.url.port)) + "\r\n";
+        r.out = r.req.method + " " + r.url.target + " HTTP/1.1\r\nHost: " + r.url.host + (r.url.port == (r.url.secure ? 443 : 80) ? "" : ":" + std::to_string(r.url.port)) + "\r\n";
         bool agent = false, accept = false;
         for (const auto& [k, v] : r.req.headers) {
             agent |= EqualsIgnoreCase(k, "user-agent"), accept |= EqualsIgnoreCase(k, "accept-encoding");
@@ -343,7 +348,9 @@ struct HttpClient::Impl {
     bool Step(Request& r) {
         if (NowMs() > r.deadline) { r.resp.error = "timed out"; return true; }
         if (r.state == Request::State::Connect) {
-            if (!Open(r)) { return true; }
+            const int opened = Open(r);
+            if (opened < 0) { return true; }
+            if (opened == 0) { return false; }
             Begin(r);
         }
         bool closed = false;

@@ -35,7 +35,7 @@ ALLOWED_THREADS = {"core/src/JobSystem.cpp": "the job system's workers", "core/i
                    "core/src/ThreadBudget.cpp": "hardware_concurrency only", "core/src/Assets.cpp": "the asset loader's background thread (blocking file reads)",
                    "modules/render/src/RenderModule.cpp": "the optional render thread and the screenshot PNG encoder",
                    "modules/render/include/macro/render/RenderModule.hpp": "(their members)",
-                   "modules/net/src/udp/PortMapping.cpp": "router discovery blocks for seconds", "modules/vr/src/openxr/OpenXrVr.cpp": "the 500 Hz gaze sampler"}
+                   "modules/net/src/udp/PortMapping.cpp": "router discovery blocks for seconds", "modules/net/src/Resolver.cpp": "getaddrinfo blocks (seconds on a bad DNS server)", "modules/vr/src/openxr/OpenXrVr.cpp": "the 500 Hz gaze sampler"}
 ALLOWED_UTF8 = {"core/include/macro/core/Utf8.hpp": "the decoder", "core/src/mods/WasmDecode.cpp": "the wasm spec's strict name validation"}
 VENDOR_PREFIXES = ("box2d/", "box3d/", "RGFW", "miniaudio", "vulkan/", "GL/", "stb_", "minigamepad", "XDL", "webgpu", "slang")
 INC = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]', re.M)

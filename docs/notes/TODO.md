@@ -37,7 +37,7 @@
 - [x] Invite QR code (core QrCode, <img src="qr:...">, voice_chat). [ ] scan with a camera (no camera API yet)
 - [x] Invite by sound (audio::AcousticModem; voice_chat Invite sound / Hear invite). [ ] user: real phone-call
       test; faster mode (32-FSK or OFDM) if 6-8 s feels long; WAV export button
-- [ ] Perf: Poly1305 vectorised (0.58 ms/MB now), Windows USO/URO + WSASendMsg batching, send pacing (token bucket)
+- [ ] Perf: (Poly1305 radix-2^44 tried 24 Dec: 0.78 vs 0.80 ms/MB AEAD on the sandbox Xeon - not worth the code; retry only with a SIMD multi-block Poly1305 if CI shows crypto hot), Windows USO/URO + WSASendMsg batching, send pacing (token bucket)
 - [ ] Mesh: relay budget per node + spreading (one node relays 441 routes); net_sim superlinear cost (profile)
 - [ ] macro_relay: wait on the socket (no 1 ms sleep loop), room limits / passwords / auth tokens; run it on a CI
       runner and have the others join; ThinkPad runner into netsim machines once it reports

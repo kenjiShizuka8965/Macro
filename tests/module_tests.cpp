@@ -4617,6 +4617,14 @@ void TestHttpClient() {
     auto r1 = run({http.Send({.url = base + "/len"})});
     CHECK(r1.size() == 1 && r1[0].error.empty() && r1[0].status == 200 && r1[0].Text() == "hello" && r1[0].Header("X-TEST") == "yes");
     CHECK(http.IdleConnections() == 1);
+    { // a host name: looked up on the resolver thread (the frame does not wait), its own connection
+        HttpClient byName;
+        auto rn = [&] { std::vector<HttpResponse> done; for (int i = 0; i < 2000 && done.empty(); ++i) { serve(); got.clear(), byName.Poll(got); for (auto& r : got) { done.push_back(std::move(r)); } std::this_thread::sleep_for(std::chrono::microseconds(200)); } return done; };
+        CHECK(byName.Send({.url = "http://localhost:" + std::to_string(ntohs(addr.sin_port)) + "/len"}) != 0);
+        const auto named = rn();
+        CHECK(named.size() == 1 && named[0].error.empty() && named[0].Text() == "hello");
+        accepted -= 1; // (that connection is not the shared client's)
+    }
     auto r2 = run({http.Send({.url = base + "/chunked"})});
     CHECK(r2.size() == 1 && r2[0].Text() == "hello");
     CHECK(accepted == 1); // (the second request reused the kept-alive connection)
