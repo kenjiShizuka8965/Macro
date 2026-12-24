@@ -25,6 +25,11 @@ for name, files, _vendor in re.findall(r'engineModule\(ctx, core, "(\w+)", &\.\{
     srcs = [("${MACRO_DIALOGS}" if f == "dialogs" else f) for f in re.findall(r'"([^"]+)"|\b(dialogs)\b', files) for f in [f[0] or f[1]]]
     modules[name] = ["modules/%s/src/%s" % (name, s) if not s.startswith("$") else "modules/%s/src/%s" % (name, s) for s in srcs]
 
+# the render module joins a fixed list with the GL files (std.mem.concat): both, as the desktop build has GL
+m = re.search(r'const render_gl: .*? &\.\{(.*?)\} else', z)
+r = re.search(r'engineModule\(ctx, core, "render", std\.mem\.concat\(.*?&\.\{ &\.\{(.*?)\}, render_gl', z)
+modules["render"] = ["modules/render/src/" + f for f in strings(r.group(1)) + strings(m.group(1))]
+
 # the net module is chosen by target (an if-expression): the desktop list
 m = re.search(r'const net = engineModule\(ctx, core, "net", .*? else &\.\{(.*?)\}, null\)', z)
 modules["net"] = ["modules/net/src/" + f for f in strings(m.group(1))]
@@ -89,18 +94,27 @@ for name, srcs in modules.items():
     out.append("add_library(macro_%s STATIC\n    %s)\ntarget_link_libraries(macro_%s PUBLIC macro_core)\n" % (name, lst(srcs), name))
 out.append("""target_link_libraries(macro_render PUBLIC macro_gfx)
 target_link_libraries(macro_media PUBLIC vendor_basisu macro_audio)  # (audio decoding: the audio module's miniaudio)
-target_sources(macro_net PRIVATE vendor/enet/callbacks.c vendor/enet/compress.c vendor/enet/host.c vendor/enet/list.c vendor/enet/packet.c vendor/enet/peer.c vendor/enet/protocol.c $<IF:$<BOOL:${WIN32}>,vendor/enet/win32.c,vendor/enet/unix.c>)
-target_include_directories(macro_net PRIVATE vendor/enet/include)
-set_source_files_properties(vendor/enet/callbacks.c vendor/enet/compress.c vendor/enet/host.c vendor/enet/list.c vendor/enet/packet.c vendor/enet/peer.c vendor/enet/protocol.c vendor/enet/win32.c vendor/enet/unix.c PROPERTIES COMPILE_OPTIONS "-w" COMPILE_DEFINITIONS "HAS_SOCKLEN_T=1;HAS_POLL=1;HAS_GETADDRINFO=1;HAS_GETNAMEINFO=1;HAS_INET_PTON=1;HAS_INET_NTOP=1;HAS_FCNTL=1;HAS_MSGHDR_FLAGS=1;_GNU_SOURCE")
+target_sources(macro_net PRIVATE vendor/monocypher/monocypher.c)
+target_include_directories(macro_net PRIVATE vendor/monocypher)
+set_source_files_properties(vendor/monocypher/monocypher.c PROPERTIES COMPILE_OPTIONS "-std=c99;-O3")
 if(WIN32)
-  target_link_libraries(macro_net PUBLIC ws2_32 winmm)
+  target_link_libraries(macro_net PUBLIC ws2_32 advapi32 iphlpapi winmm)
 endif()
 # OpenXR loader (vendor C++17, warnings off), as build.zig
 set_source_files_properties(%s PROPERTIES COMPILE_OPTIONS "-std=c++17;-w" COMPILE_DEFINITIONS
     "XRLOADER_DISABLE_EXCEPTION_HANDLING;JSON_USE_EXCEPTION=0;XR_CURRENT_API_MAJOR_VERSION=1;XR_CURRENT_API_MINOR_VERSION=1;XR_CURRENT_API_PATCH_VERSION=65;FALLBACK_CONFIG_DIRS=\\"/etc/xdg\\";FALLBACK_DATA_DIRS=\\"/usr/local/share:/usr/share\\";SYSCONFDIR=\\"/etc\\";$<IF:$<BOOL:${WIN32}>,XR_OS_WINDOWS;XR_USE_PLATFORM_WIN32,XR_OS_LINUX>")
 """ % " ".join(openxr))
 
-def exe(name, sources, libs):
+def linked(var):
+    """The libraries build.zig links into the executable variable `var` (its `for (...) |lib| var.root_module.linkLibrary`)."""
+    m = re.search(r'for \(\[_\]\*std\.Build\.Step\.Compile\{([^}]*)\}\) \|lib\| %s\.root_module\.linkLibrary' % var, z)
+    if not m:
+        return None
+    names = [n.strip() for n in m.group(1).split(",") if n.strip()]
+    return names
+
+def exe(name, sources, libs, var=None):
+    libs = linked(var or name) or libs  # build.zig's list when it has one (stays in sync); else the one given here
     return "add_executable(%s %s)\ntarget_link_libraries(%s PRIVATE %s ${MACRO_SYSTEM_LIBS})\n" % (name, " ".join(sources), name, " ".join("macro_" + l for l in libs))
 
 out.append(exe("macro_host", ["apps/host/main.cpp"], ["runtime", "platform", "input", "physics", "net", "media", "audio", "render", "core"]))

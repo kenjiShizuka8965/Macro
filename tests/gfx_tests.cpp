@@ -2610,7 +2610,7 @@ void TestDtypes() {
                 auto nanMatch = [&](std::uint32_t g) { return DtypeIsFloat(t) && std::isnan(DecodeDtype(t, want)) && std::isnan(DecodeDtype(t, g)); };
                 if ((got != want && !nanMatch(got)) || (got4 != want && !nanMatch(got4))) {
                     ++badOf[ti];
-                    if (bad++ == 0) { firstBad = fmt("%s encode %g: got %#x want %#x", std::string(DtypeName(t)).c_str(), double(x), got, want); }
+                    if (bad++ == 0) { firstBad = fmt("%s encode %g: got %#x, 4-wide %#x, want %#x", std::string(DtypeName(t)).c_str(), double(x), got, got4, want); }
                 }
             }
         }

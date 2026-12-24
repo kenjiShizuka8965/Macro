@@ -6,8 +6,11 @@
 ## A. TODO prune - done 24 Dec 17:40 (this file)
 
 ## B. Deadlines (Turbo Racers by 1 Jan; coursework Part 2 due Mon 4 Jan 2027 23:59)
-- [ ] xtx-win green: CR LF fixes in e79325b; gfx dtypes test fails on a Windows backend (gfx_tests.cpp:2670) - read
-      the pinned "dtypes (" line on the next run. p2p on xtx-win: user has not put the p2p key there yet (expected red).
+- [ ] xtx-win: TAS + layout dumps green since e79325b. Left: gfx dtypes on Vulkan / AMD Windows driver: f16 and
+      fp8e5m2 encode of NaN wrong in the 4-wide store path only (scalar path right; RADV fine). Message now prints the
+      4-wide value; likely NaN not preserved by the driver (Vulkan only guarantees it with float-controls
+      shaderSignedZeroInfNanPreserveFloat32) -> skip NaN probes for 4-wide unless the device reports it, or encode NaN
+      from the bits only. Also build: AccessDenied replacing net_probe.exe (a running net_probe holds it). p2p on xtx-win: user has not put the p2p key there yet (expected red).
 - [ ] wasm JIT on Win64: the ABI path has never run on Windows - check the wasm job on xtx-win
 - [x] Turbo Racers on engine 0a420ab, local work committed (993379a). [ ] User: fresh clone + zig build (checks the
       GitHub fetch, which the sandbox proxy can't do); playtest; does the game repo get a remote?

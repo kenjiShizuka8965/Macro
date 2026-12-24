@@ -25,7 +25,6 @@ include_directories(
     runtime/include
     lib/gfx/include
     modules/platform/include
-    modules/render/include
     modules/audio/include
     modules/physics/include
     modules/models/include
@@ -35,6 +34,7 @@ include_directories(
     modules/physics3d/include
     modules/input/include
     modules/ui/include
+    modules/render/include
     modules/net/include
     vendor/stb
     vendor/rgfw
@@ -56,17 +56,6 @@ include_directories(
     vendor/smaa)
 
 add_library(macro_core STATIC
-    core/src/Gguf.cpp
-    core/src/audio/Voice.cpp
-    core/src/audio/Viseme.cpp
-    core/src/anim/Locomotion.cpp
-    core/src/anim/Inertialize.cpp
-    core/src/anim/Contacts.cpp
-    core/src/anim/AvatarState.cpp
-    core/src/anim/Social.cpp
-    core/src/simd/Gemm.cpp
-    core/src/simd/Convert.cpp
-    core/src/vr/ControllerAnimator.cpp
     core/src/Assets.cpp
     core/src/DataChannels.cpp
     core/src/DynamicLibrary.cpp
@@ -76,6 +65,7 @@ add_library(macro_core STATIC
     core/src/FileSystem.cpp
     core/src/Format.cpp
     core/src/Json.cpp
+    core/src/Gguf.cpp
     core/src/Gltf.cpp
     core/src/GltfDraco.cpp
     core/src/Dialogue.cpp
@@ -93,16 +83,42 @@ add_library(macro_core STATIC
     core/src/audio/Hrtf.cpp
     core/src/audio/Acoustics.cpp
     core/src/audio/Vbap.cpp
+    core/src/audio/Voice.cpp
+    core/src/audio/Viseme.cpp
     core/src/anim/Pose.cpp
     core/src/anim/AnimGraph.cpp
     core/src/anim/AnimGraphFile.cpp
     core/src/anim/Procedural.cpp
+    core/src/anim/Locomotion.cpp
+    core/src/anim/Inertialize.cpp
+    core/src/anim/Contacts.cpp
+    core/src/anim/AvatarState.cpp
+    core/src/anim/Social.cpp
     core/src/anim/BodyIk.cpp
     core/src/anim/Retarget.cpp
     core/src/Bvh.cpp
     core/src/Celestial.cpp
-    core/src/ui/Imui.cpp
+    core/src/Cpu.cpp
+    core/src/FramePacer.cpp
+    core/src/simd/Fft.cpp
+    core/src/simd/Gemm.cpp
+    core/src/simd/Convert.cpp
+    core/src/vr/VrBody.cpp
+    core/src/vr/ControllerAnimator.cpp
+    core/src/JobSystem.cpp
+    core/src/Log.cpp
+    core/src/Uri.cpp
+    core/src/PlatformEvents.cpp
+    core/src/Profiler.cpp
+    core/src/Tas.cpp
+    core/src/Localisation.cpp
+    core/src/Replay.cpp
+    core/src/Scheduler.cpp
+    core/src/Settings.cpp
+    core/src/Subtitles.cpp
+    core/src/TextEdit.cpp
     core/src/Svg.cpp
+    core/src/ui/Imui.cpp
     core/src/Reflect.cpp
     core/src/SceneFile.cpp
     core/src/text/OpenType.cpp
@@ -121,22 +137,6 @@ add_library(macro_core STATIC
     core/src/mods/ModApi.cpp
     core/src/mods/ModManager.cpp
     core/src/mods/ModsModule.cpp
-    core/src/Cpu.cpp
-    core/src/FramePacer.cpp
-    core/src/simd/Fft.cpp
-    core/src/vr/VrBody.cpp
-    core/src/JobSystem.cpp
-    core/src/Log.cpp
-    core/src/Uri.cpp
-    core/src/PlatformEvents.cpp
-    core/src/Profiler.cpp
-    core/src/Tas.cpp
-    core/src/Localisation.cpp
-    core/src/Replay.cpp
-    core/src/Scheduler.cpp
-    core/src/Settings.cpp
-    core/src/Subtitles.cpp
-    core/src/TextEdit.cpp
     core/src/ThreadBudget.cpp
     core/src/Utf8Path.cpp
     vendor/meshoptimizer/vertexcodec.cpp
@@ -208,10 +208,6 @@ add_library(macro_runtime STATIC
 target_link_libraries(macro_runtime PUBLIC macro_core)
 
 add_library(macro_gfx STATIC
-    lib/gfx/src/effects/Bloom.cpp
-    lib/gfx/src/effects/Video.cpp
-    lib/gfx/src/lib/Kernels.cpp
-    lib/gfx/src/lib/Dtypes.cpp
     lib/gfx/src/Frame.cpp
     lib/gfx/src/Compiler.cpp
     lib/gfx/src/RangeAnalysis.cpp
@@ -225,13 +221,17 @@ add_library(macro_gfx STATIC
     lib/gfx/src/effects/Crt.cpp
     lib/gfx/src/effects/CrtSignal.cpp
     lib/gfx/src/effects/Antialias.cpp
+    lib/gfx/src/effects/Bloom.cpp
     lib/gfx/src/sim/Particles.cpp
     lib/gfx/src/sim/Xpbd.cpp
     lib/gfx/src/lib/RayTracing.cpp
     lib/gfx/src/sim/Fluid.cpp
     lib/gfx/src/effects/Fog.cpp
+    lib/gfx/src/effects/Video.cpp
     lib/gfx/src/sim/Nedo.cpp
     lib/gfx/src/lib/Nn.cpp
+    lib/gfx/src/lib/Kernels.cpp
+    lib/gfx/src/lib/Dtypes.cpp
     lib/gfx/src/SpirvEmitter.cpp
     lib/gfx/src/HeapLayout.cpp
     lib/gfx/src/WgslEmitter.cpp
@@ -251,30 +251,12 @@ add_library(macro_platform STATIC
     modules/platform/src/rgfw/rgfw_impl.c)
 target_link_libraries(macro_platform PUBLIC macro_core)
 
-add_library(macro_render STATIC
-    modules/render/src/RenderDevices.cpp
-    modules/render/src/BatchRenderer2D.cpp
-    modules/render/src/Font.cpp
-    modules/render/src/RenderModule.cpp
-    modules/render/src/gl/GLLoader.cpp
-    modules/render/src/gl/GLRenderDevice.cpp
-    modules/render/src/gl/GLScene3D.cpp
-    modules/render/src/gl/GLSplats.cpp
-    modules/render/src/gl/GlslMaterial.cpp
-    modules/render/src/Renderer3D.cpp
-    modules/render/src/gfx/GfxRenderDevice.cpp
-    modules/render/src/gfx/GfxScene3D.cpp
-    modules/render/src/gfx/Atmosphere.cpp
-    modules/render/src/gfx/BakeAo.cpp
-    modules/render/src/stb_impl.c)
-target_link_libraries(macro_render PUBLIC macro_core)
-
 add_library(macro_audio STATIC
-    modules/audio/src/AudioEmbed.cpp
-    modules/audio/src/miniaudio/ControllerHaptics.cpp
     modules/audio/src/AudioModule.cpp
+    modules/audio/src/AudioEmbed.cpp
     modules/audio/src/miniaudio/MiniaudioDevice.cpp
     modules/audio/src/miniaudio/AudioInput.cpp
+    modules/audio/src/miniaudio/ControllerHaptics.cpp
     modules/audio/src/miniaudio/miniaudio_impl.c)
 target_link_libraries(macro_audio PUBLIC macro_core)
 
@@ -327,14 +309,14 @@ add_library(macro_physics STATIC
 target_link_libraries(macro_physics PUBLIC macro_core)
 
 add_library(macro_models STATIC
-    modules/models/src/ModelEmbed.cpp
-    modules/models/src/ModelsModule.cpp)
+    modules/models/src/ModelsModule.cpp
+    modules/models/src/ModelEmbed.cpp)
 target_link_libraries(macro_models PUBLIC macro_core)
 
 add_library(macro_media STATIC
-    modules/media/src/VideoEmbed.cpp
     modules/media/src/MediaModule.cpp
     modules/media/src/PlatformCodecs.cpp
+    modules/media/src/VideoEmbed.cpp
     modules/media/src/Ktx2.cpp
     modules/media/src/Tiff.cpp
     modules/media/src/Mp4Demux.cpp
@@ -436,49 +418,64 @@ target_link_libraries(macro_input PUBLIC macro_core)
 
 add_library(macro_ui STATIC
     modules/ui/src/CssSyntax.cpp
-    modules/ui/src/Media.cpp
-    modules/ui/src/SceneModule.cpp
-    modules/ui/src/ScenePlayer.cpp
     modules/ui/src/Document.cpp
     modules/ui/src/Widgets.cpp
     modules/ui/src/Draw.cpp
     modules/ui/src/Markup.cpp
+    modules/ui/src/Media.cpp
+    modules/ui/src/ScenePlayer.cpp
+    modules/ui/src/SceneModule.cpp
     modules/ui/src/UiModule.cpp
     modules/ui/src/PauseMenu.cpp)
 target_link_libraries(macro_ui PUBLIC macro_core)
 
+add_library(macro_render STATIC
+    modules/render/src/BatchRenderer2D.cpp
+    modules/render/src/Font.cpp
+    modules/render/src/RenderModule.cpp
+    modules/render/src/RenderDevices.cpp
+    modules/render/src/Renderer3D.cpp
+    modules/render/src/gfx/GfxRenderDevice.cpp
+    modules/render/src/gfx/GfxScene3D.cpp
+    modules/render/src/gfx/Atmosphere.cpp
+    modules/render/src/gfx/BakeAo.cpp
+    modules/render/src/gl/GLLoader.cpp
+    modules/render/src/gl/GLRenderDevice.cpp
+    modules/render/src/gl/GLScene3D.cpp
+    modules/render/src/gl/GLSplats.cpp
+    modules/render/src/gl/GlslMaterial.cpp
+    modules/render/src/stb_impl.c)
+target_link_libraries(macro_render PUBLIC macro_core)
+
 add_library(macro_net STATIC
-    modules/net/src/AvatarSync.cpp
-    modules/net/src/BlobTransfer.cpp
-    modules/net/src/ChatRoom.cpp
-    modules/net/src/Invite.cpp
-    modules/net/src/Mesh.cpp
-    modules/net/src/Rendezvous.cpp
-    modules/net/src/WebSocketTransport.cpp
-    modules/net/src/udp/Aead.cpp
-    modules/net/src/udp/Datagram.cpp
-    modules/net/src/udp/LanDiscovery.cpp
-    modules/net/src/udp/Osc.cpp
-    modules/net/src/udp/PeerTransport.cpp
-    modules/net/src/ModSigning.cpp
-    modules/net/src/udp/PortMapping.cpp
     modules/net/src/loopback/LoopbackTransport.cpp
     modules/net/src/EcsReplicator.cpp
     modules/net/src/NetSession.cpp
     modules/net/src/NetModule.cpp
     modules/net/src/RollbackSession.cpp
-    )
+    modules/net/src/Mesh.cpp
+    modules/net/src/BlobTransfer.cpp
+    modules/net/src/Invite.cpp
+    modules/net/src/Rendezvous.cpp
+    modules/net/src/ChatRoom.cpp
+    modules/net/src/WebSocketTransport.cpp
+    modules/net/src/udp/Datagram.cpp
+    modules/net/src/udp/PeerTransport.cpp
+    modules/net/src/udp/Aead.cpp
+    modules/net/src/udp/LanDiscovery.cpp
+    modules/net/src/udp/PortMapping.cpp
+    modules/net/src/AvatarSync.cpp
+    modules/net/src/udp/Osc.cpp
+    modules/net/src/ModSigning.cpp)
 target_link_libraries(macro_net PUBLIC macro_core)
-target_sources(macro_net PRIVATE vendor/monocypher/monocypher.c)
-target_include_directories(macro_net PRIVATE vendor/monocypher)
-if(WIN32)
-    target_link_libraries(macro_net PUBLIC ws2_32 advapi32 iphlpapi)
-endif()
 
 target_link_libraries(macro_render PUBLIC macro_gfx)
 target_link_libraries(macro_media PUBLIC vendor_basisu macro_audio)  # (audio decoding: the audio module's miniaudio)
+target_sources(macro_net PRIVATE vendor/monocypher/monocypher.c)
+target_include_directories(macro_net PRIVATE vendor/monocypher)
+set_source_files_properties(vendor/monocypher/monocypher.c PROPERTIES COMPILE_OPTIONS "-std=c99;-O3")
 if(WIN32)
-  target_link_libraries(macro_net PUBLIC ws2_32 winmm)
+  target_link_libraries(macro_net PUBLIC ws2_32 advapi32 iphlpapi winmm)
 endif()
 # OpenXR loader (vendor C++17, warnings off), as build.zig
 set_source_files_properties(vendor/openxr/src/loader/api_layer_interface.cpp vendor/openxr/src/loader/loader_core.cpp vendor/openxr/src/loader/loader_init_data.cpp vendor/openxr/src/loader/loader_instance.cpp vendor/openxr/src/loader/loader_logger.cpp vendor/openxr/src/loader/loader_logger_recorders.cpp vendor/openxr/src/loader/loader_properties.cpp vendor/openxr/src/loader/manifest_file.cpp vendor/openxr/src/loader/runtime_interface.cpp vendor/openxr/src/loader/xr_generated_loader.cpp vendor/openxr/src/common/filesystem_utils.cpp vendor/openxr/src/common/object_info.cpp vendor/openxr/src/jsoncpp/json_reader.cpp vendor/openxr/src/jsoncpp/json_value.cpp vendor/openxr/src/jsoncpp/json_writer.cpp PROPERTIES COMPILE_OPTIONS "-std=c++17;-w" COMPILE_DEFINITIONS
@@ -501,7 +498,7 @@ add_executable(audio_lab apps/audio_lab/main.cpp)
 target_link_libraries(audio_lab PRIVATE macro_runtime macro_ui macro_platform macro_input macro_render macro_audio macro_spatial_audio macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
 
 add_executable(ui_demo apps/ui_demo/main.cpp)
-target_link_libraries(ui_demo PRIVATE macro_runtime macro_platform macro_ui macro_input macro_media macro_render macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
+target_link_libraries(ui_demo PRIVATE macro_runtime macro_platform macro_ui macro_input macro_media macro_render macro_models macro_audio macro_gfx macro_core ${MACRO_SYSTEM_LIBS})
 
 add_executable(gfx_crt_demo apps/gfx_demo/crt_demo.cpp)
 target_link_libraries(gfx_crt_demo PRIVATE macro_gfx macro_platform macro_runtime macro_core ${MACRO_SYSTEM_LIBS})

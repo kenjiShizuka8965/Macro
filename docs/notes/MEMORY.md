@@ -323,3 +323,6 @@ cd /home/claude/work/MacroEngine && python3 tools/build_doc.py --game ../TurboRa
   Don't wipe .zig-cache unless a build misbehaves.
 - COMMITS: always /home/claude/work/safe_commit.sh "msg" (24 Dec 02:20 a single scrub pass let the real name + ID
   into a pushed commit; amended + force-pushed within ~2 min). Never commit after a scrub run that printed hits > 0.
+- (24 Dec 17:55) Turbo Racers REAL repo: github.com/kenjiShizuka8965/TurboRacers, clone at /home/claude/turboracers
+  (main, sha1 objects). /home/claude/work/TurboRacers is a stale duplicate (no remote, own history) - don't use it;
+  ask before deleting. Engine pinned 0a420ab (57c12d9). zig-pkg/ copied in; sandbox proxy breaks zig's own fetch.
