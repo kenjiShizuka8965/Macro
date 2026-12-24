@@ -401,7 +401,12 @@ private:
                     break;
                 }
                 case StepKind::Storage: break; // its data went with the frame's uploads
-                case StepKind::Kernel: case StepKind::Compute: dispatch(Kernel(s, plan, NativeInputMask(layout, s, s.inputs.size() - s.storage)), {layout.Root(i)}, s.desc.width, s.desc.height, nullptr, s.kind == StepKind::Compute && s.kernel.sharedWords > 0); break;
+                case StepKind::Kernel: case StepKind::Compute:
+                    if (const std::uint32_t words = nodes[s.node].copyWords; words && s.storage == 2) { // CopyStorage: a blit
+                        heapCopy(layout.slotOffset[s.inputs[s.inputs.size() - 2]], layout.slotOffset[s.inputs.back()], words);
+                        break;
+                    }
+                    dispatch(Kernel(s, plan, NativeInputMask(layout, s, s.inputs.size() - s.storage)), {layout.Root(i)}, s.desc.width, s.desc.height, nullptr, s.kind == StepKind::Compute && s.kernel.sharedWords > 0); break;
                 case StepKind::Raster: {
                     // RGBA32F render targets are drawn in RGBA16F when blending (as on WebGPU: not every GPU blends 32-bit floats).
                     std::uint32_t targetFormat = FormatCode(s.desc.format);

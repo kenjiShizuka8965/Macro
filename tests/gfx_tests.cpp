@@ -1543,6 +1543,20 @@ void TestStorage() {
             r.EndFrame();
         }
         const std::vector<std::uint32_t> got = DumpStorage(r, "agents", N * 4);
+        // CopyStorage: the driver copy and the kernel copy (8 float4 per thread + a 3-word tail), into a bigger buffer
+        for (const bool driver : {true, false}) {
+            constexpr std::uint32_t W = 4 * 1300 + 3;
+            FrameBuilder& fb = r.BeginFrame();
+            const StorageBuffer src = fb.Storage("agents", N * 4, init, 1), dst = fb.Storage(driver ? "copy.driver" : "copy.kernel", W + 8);
+            fb.CopyStorage("copy", src, dst, W, driver);
+            r.EndFrame();
+            const std::vector<std::uint32_t> copied = DumpStorage(r, driver ? "copy.driver" : "copy.kernel", W + 8);
+            const std::vector<std::uint32_t> agentsNow = DumpStorage(r, "agents", N * 4);
+            int bad = 0;
+            for (std::uint32_t i = 0; i < W + 8; ++i) { bad += copied[i] != (i < W ? agentsNow[i] : 0u); }
+            std::printf("storage copy (%s, %s): %d of %u words wrong\n", name.c_str(), driver ? "driver" : "kernel", bad, W + 8);
+            CHECK(bad == 0);
+        }
         std::size_t wrong = 0;
         for (std::size_t i = 0; i < got.size(); ++i) { wrong += got[i] != std::bit_cast<std::uint32_t>(ref[i]); }
         std::printf("storage (%s): %u agents x %d frames on the GPU, %zu of %u words differ from C++\n", name.c_str(), N, kFrames, wrong, N * 4);

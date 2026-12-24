@@ -1073,7 +1073,7 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - note: F7 / F8 low value (RADV already merges scalar loads).
 - [ ] F7 uniforms as one uvec4 load; checked vec4 stores via a uvec4 sink; extend range analysis to drop checks.
 - [ ] F8 float4 Instance / Attribute loads (LoadWord4 where Aligned4) in vertex programs (forest, VAT, skinning).
-- [ ] F9 copy kernel: 8-16 float4 per thread, one stream, workgroup-strided; mem.copy.driver op (vkCmdCopyBuffer2).
+- [x] F9 FrameBuilder::CopyStorage: vkCmdCopyBuffer / Metal blit / software memcpy (28 vs 9 GB/s here), WebGPU kernel (8 float4 per thread, workgroup-strided); op_bench mem.copy8 + mem.copy.driver - read CI.
 - [ ] F10 software backend: tile the graph through L2, swizzled textures; JIT later.
 
 ## Future (user 23 Dec 19:46)

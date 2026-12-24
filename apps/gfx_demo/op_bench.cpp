@@ -154,6 +154,16 @@ std::vector<BenchOp> MakeOps(Data& d) {
                            return last;
                        });
                    }});
+    ops.push_back({"mem.copy8", "GB/s", double(copyWords) * 8 / 1e9, "the same copy, CopyStorage's kernel: 8 float4 per thread, workgroup-strided (one stream)",
+                   [&d, copyWords](FrameBuilder& f) {
+                       const std::span<const std::uint32_t> in(d.big.data(), copyWords);
+                       f.CopyStorage("op.mem.copy8", f.Storage("op.copy.in", copyWords, in, 1), f.Storage("op.copy.out", copyWords, {}, 1), copyWords, false);
+                   }});
+    ops.push_back({"mem.copy.driver", "GB/s", double(copyWords) * 8 / 1e9, "the same copy through the driver (vkCmdCopyBuffer / Metal blit; the kernel elsewhere)",
+                   [&d, copyWords](FrameBuilder& f) {
+                       const std::span<const std::uint32_t> in(d.big.data(), copyWords);
+                       f.CopyStorage("op.mem.copy.driver", f.Storage("op.copy.in", copyWords, in, 1), f.Storage("op.copy.out", copyWords, {}, 1), copyWords);
+                   }});
     ops.push_back({"tex.sample", "GB/s", 2048.0 * 2048 * 16 / 1e9, "2048x2048 RGBA32F bilinear samples (one per texel)",
                    [&d](FrameBuilder& f) {
                        const Image tex = f.Texture("op.tex", ImageDesc{2048, 2048, Format::RGBA32F}, d.image, 1);

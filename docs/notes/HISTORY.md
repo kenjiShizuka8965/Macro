@@ -1459,3 +1459,7 @@
 - Op::SubgroupAdd (reduce / inclusive scan, float or integer): SPIR-V GroupNonUniformArithmetic, MSL simd_sum / simd_prefix_inclusive_sum, Slang WaveActiveSum, software over the lane block, WGSL pass-through (caps 0 there).
 - TestKernelLibrary checks sum + scan on devices with subgroupSize > 0 (llvmpipe: 8 lanes, 0 wrong).
 - op_bench A/B shared.reduce.sg (subgroup first, one shared word per subgroup); llvmpipe skips the big frame, so CI measures.
+
+## 2026-12-24 03:40 — F9 storage copies
+- FrameBuilder::CopyStorage(src, dst, words, driverCopy): driver copy on Vulkan / Metal, memcpy on software (28 GB/s vs 9 for the kernel copy), kernel elsewhere. FrameNode::copyWords (cache epoch bumped).
+- TestStorage checks both paths with a 3-word tail; op_bench mem.copy8 / mem.copy.driver for CI.

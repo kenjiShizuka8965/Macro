@@ -195,6 +195,8 @@ public:
                         std::vector<HostBuffer> host;
                         for (const StorageView& v : views) { host.push_back({v.words, v.count}); }
                         node.host(host, &m_jobs);
+                    } else if (s.kind == StepKind::Compute && node.copyWords && views.size() == 2) { // CopyStorage: memcpy
+                        std::copy_n(views[0].words, std::min({node.copyWords, views[0].count, views[1].count}), views[1].words);
                     } else if (s.kind == StepKind::Compute) {
                         Buffer grid; // only its size: a compute step writes no image
                         grid.desc = s.desc;

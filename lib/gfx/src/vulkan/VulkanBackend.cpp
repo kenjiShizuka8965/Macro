@@ -1446,6 +1446,10 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
             }
             case StepKind::Storage: break; // its data went with the frame's uploads
             case StepKind::Kernel: case StepKind::Compute: {
+                if (node.copyWords && s.storage == 2) { // CopyStorage: the driver's buffer copy
+                    Copy(m_heap.buffer, heapAt(slotOffset[s.inputs[s.inputs.size() - 2]]), m_heap.buffer, heapAt(slotOffset[s.inputs.back()]), heapAt(node.copyWords));
+                    break;
+                }
                 const std::uint32_t nativeMask = NativeInputMask(layout, s, s.inputs.size() - s.storage);
                 const ComputePipeline& k = Kernel(s, plan, nativeMask);
                 const std::uint32_t root = frameBase + stepData[i];

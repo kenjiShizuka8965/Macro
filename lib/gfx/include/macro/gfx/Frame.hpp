@@ -180,6 +180,7 @@ struct FrameNode {
     // places each of its 6 corners (two triangles) on the GPU - the CPU never writes vertices.
     bool instanced = false;
     std::uint32_t instanceFloats = 0;
+    std::uint32_t copyWords = 0;         ///< Compute from CopyStorage: a plain copy of this many words (storage 0 -> 1) the backend may do natively
     KernelGraph vertexProgram;
     /// Vertices drawn: 6 per instance, or the triangle list's vertex count.
     std::uint32_t RasterVertexCount() const noexcept {
@@ -268,6 +269,10 @@ public:
     /// its effects are what later steps of this frame and later frames see. Always runs (never removed as dead).
     void Compute(std::string_view name, std::uint32_t threadsX, std::uint32_t threadsY, std::span<const Image> images,
                  std::span<const StorageBuffer> buffers, const KernelFn& fn);
+    /// Copies `words` words from the start of `src` to the start of `dst` (different buffers). Vulkan and Metal use
+    /// the driver's copy (vkCmdCopyBuffer / a blit), the software backend memcpy; WebGPU, or with `driverCopy` false, a compute step with
+    /// 8 float4 per thread.
+    void CopyStorage(std::string_view name, StorageBuffer src, StorageBuffer dst, std::uint32_t words, bool driverCopy = true);
     /// Triangles (3 vertices each) into a new image. Edges follow the top-left rule (a pixel on an edge shared by
     /// two triangles is drawn exactly once, so blended meshes have no seams); vertex colour multiplies the texture
     /// (optional), filtered as `sampler` says. Cleared to `clear` first.

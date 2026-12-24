@@ -123,6 +123,31 @@ void FrameBuilder::Compute(std::string_view name, std::uint32_t threadsX, std::u
     Push(std::move(n));
 }
 
+void FrameBuilder::CopyStorage(std::string_view name, StorageBuffer src, StorageBuffer dst, std::uint32_t words, bool driverCopy) {
+    if (words == 0) { return; }
+    const StorageBuffer bufs[] = {src, dst};
+    const std::uint32_t vec4s = words / 4, tail = words % 4;
+    // Workgroup-strided: group g covers 8 x 64 float4 in one run, thread t copies float4 g*512 + j*64 + t (j < 8) -
+    // every load of a wave is one contiguous run, and 8 loads per thread are in flight together.
+    const std::uint32_t groups = (vec4s + 511) / 512;
+    Compute(name, std::max(groups, 1u) * 64, 1, {}, bufs, [vec4s, tail, words](KernelContext& k) {
+        const Expr t = k.ThreadIndex(), base = IAdd(IMul(IShr(t, Bits(6u)), Bits(512u)), IAnd(t, Bits(63u)));
+        Expr at[8], v[8], last;
+        for (std::uint32_t j = 0; j < 8; ++j) {
+            at[j] = IAdd(base, Bits(j * 64)); // (float4 index; past the end -> an out-of-range word index, dropped)
+            at[j] = Select(Less(ToFloat(at[j]), Expr(float(vec4s) - 0.5f)), IMul(at[j], Bits(4u)), Bits(0xFFFFFFF0u));
+            v[j] = k.Load(0, at[j]);
+        }
+        for (std::uint32_t j = 0; j < 8; ++j) { last = k.Store(1, at[j], v[j]); }
+        for (std::uint32_t w = 0; w < tail; ++w) { // the last words (thread 0)
+            const Expr at1 = Select(Less(ToFloat(t), Expr(0.5f)), Bits(words - tail + w), Bits(0xFFFFFFF0u));
+            last = k.StoreWord(1, at1, k.LoadWord(0, at1));
+        }
+        return last;
+    });
+    if (driverCopy) { m_nodes.back().copyWords = words; }
+}
+
 void FrameBuilder::HostCompute(std::string_view name, std::span<const StorageBuffer> buffers, std::function<void(std::span<const HostBuffer>, IJobSystem*)> fn) {
     if (!m_hostCompute) { return; }
     FrameNode n;
