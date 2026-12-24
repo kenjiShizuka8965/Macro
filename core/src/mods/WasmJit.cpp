@@ -77,7 +77,7 @@ std::uint64_t HelperIndirect(JitContext* ctx, std::uint64_t typeAndTable, std::u
     const std::uint32_t typeId = std::uint32_t(typeAndTable);
     const std::uint32_t i = std::uint32_t(elem);
     if (i >= t.elements.size()) { ctx->trapCode = std::uint32_t(Trap::UndefinedElement); return 0; }
-    const FuncInst* f = reinterpret_cast<const FuncInst*>(std::uintptr_t(t.elements[i]));
+    const FuncInst* f = reinterpret_cast<const FuncInst*>(std::uintptr_t(t.elements[IndexNoSpec(i, t.elements.size())]));
     if (!f) { ctx->trapCode = std::uint32_t(Trap::UninitializedElement); return 0; }
     if (f->typeId != typeId) { ctx->trapCode = std::uint32_t(Trap::IndirectCallTypeMismatch); return 0; }
     if (f->owner == ctx->inst) {

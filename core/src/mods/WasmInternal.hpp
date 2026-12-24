@@ -13,6 +13,16 @@
 
 namespace macro::wasm {
 
+/// `i` when it is below `n`, else 0 - with no branch the CPU could mispredict, so code after a bounds check cannot
+/// speculatively touch memory past the sandbox (Spectre v1 index masking; the JITs do the same in machine code).
+inline std::uint64_t IndexNoSpec(std::uint64_t i, std::uint64_t n) {
+    std::uint64_t mask = 0 - std::uint64_t(i < n);
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__("" : "+r"(mask)); // (stops the compiler turning the mask back into a branch)
+#endif
+    return i & mask;
+}
+
 // X(name, operand words)
 #define MACRO_WASM_OPS(X) \
     X(Unreachable, 0) X(Fuel, 1) X(Copy, 2) X(Br, 1) X(BrIf, 2) X(BrUnless, 2) X(BrTable, 0) X(Return, 0) \

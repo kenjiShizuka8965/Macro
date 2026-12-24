@@ -446,7 +446,7 @@ Trap Interpreter::Execute(Instance* root, Instance* inst, std::uint32_t entryFun
         const TableInst& t = *inst->m_tables[pc[2]];
         const std::uint32_t i = U32(3);
         if (i >= t.elements.size()) { TRAP(Trap::UndefinedElement); }
-        FuncInst* callee = reinterpret_cast<FuncInst*>(std::uintptr_t(t.elements[i]));
+        FuncInst* callee = reinterpret_cast<FuncInst*>(std::uintptr_t(t.elements[IndexNoSpec(i, t.elements.size())]));
         if (!callee) { TRAP(Trap::UninitializedElement); }
         if (callee->typeId != pc[1]) { TRAP(Trap::IndirectCallTypeMismatch); }
         std::uint64_t* const calleeFp = fp + pc[4];
@@ -478,14 +478,14 @@ Trap Interpreter::Execute(Instance* root, Instance* inst, std::uint32_t entryFun
         const TableInst& t = *inst->m_tables[pc[2]];
         const std::uint32_t i = U32(3);
         if (i >= t.elements.size()) { TRAP(Trap::TableOutOfBounds); }
-        S(1) = t.elements[i];
+        S(1) = t.elements[IndexNoSpec(i, t.elements.size())];
         pc += 4; NEXT();
     }
     OP(TableSet) {
         TableInst& t = *inst->m_tables[pc[1]];
         const std::uint32_t i = U32(2);
         if (i >= t.elements.size()) { TRAP(Trap::TableOutOfBounds); }
-        t.elements[i] = S(3);
+        t.elements[IndexNoSpec(i, t.elements.size())] = S(3);
         pc += 4; NEXT();
     }
     OP(TableSize) { S(1) = std::uint32_t(inst->m_tables[pc[2]]->elements.size()); pc += 3; NEXT(); }
@@ -555,7 +555,7 @@ Trap Interpreter::Execute(Instance* root, Instance* inst, std::uint32_t entryFun
 #define LOAD(name, T, size, expr) OP(name) { \
         const std::uint64_t ea = EA(); \
         if (ea + size > memSize) { TRAP(Trap::MemoryOutOfBounds); } \
-        T v; std::memcpy(&v, mem + ea, size); S(1) = (expr); pc += 4; NEXT(); }
+        T v; std::memcpy(&v, mem + IndexNoSpec(ea, memSize + 1 - size), size); S(1) = (expr); pc += 4; NEXT(); }
     LOAD(Load32, std::uint32_t, 4, v)
     LOAD(Load64, std::uint64_t, 8, v)
     LOAD(Load8S32, std::int8_t, 1, std::uint32_t(std::int32_t(v)))
@@ -569,7 +569,7 @@ Trap Interpreter::Execute(Instance* root, Instance* inst, std::uint32_t entryFun
 #define STORE(name, T, size) OP(name) { \
         const std::uint64_t ea = std::uint64_t(std::uint32_t(S(1))) + pc[3]; \
         if (ea + size > memSize) { TRAP(Trap::MemoryOutOfBounds); } \
-        const T v = T(S(2)); std::memcpy(mem + ea, &v, size); pc += 4; NEXT(); }
+        const T v = T(S(2)); std::memcpy(mem + IndexNoSpec(ea, memSize + 1 - size), &v, size); pc += 4; NEXT(); }
     STORE(Store8, std::uint8_t, 1)
     STORE(Store16, std::uint16_t, 2)
     STORE(Store32, std::uint32_t, 4)
