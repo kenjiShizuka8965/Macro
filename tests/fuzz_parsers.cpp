@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
         (void)Json::Parse(s).Dump();
         gltf::Model model;
         (void)gltf::Load({reinterpret_cast<const std::byte*>(s.data()), s.size()}, {}, model);
-        for (const char* name : {"a.obj", "a.ply", "a.stl", "a.usda", "a.usdz"}) { gltf::Model m; (void)meshfmt::Load({reinterpret_cast<const std::byte*>(s.data()), s.size()}, name, {}, m); }
+        for (const char* name : {"a.obj", "a.ply", "a.stl", "a.usda", "a.usdz", "a.fbx"}) { gltf::Model m; (void)meshfmt::Load({reinterpret_cast<const std::byte*>(s.data()), s.size()}, name, {}, m); }
         (void)ParseBudgets(s);
         const std::span<const std::byte> bytes{reinterpret_cast<const std::byte*>(s.data()), s.size()};
         for (const char* format : {"ply", "splat", "spz"}) { (void)LoadGaussianCloud(bytes, format); }

@@ -7,6 +7,7 @@
 //   PLY:         ascii / binary_little_endian / binary_big_endian; vertex x y z [nx ny nz] [s t | u v] [red green
 //                blue [alpha]] and face vertex_indices (any list types; polygons fanned).
 //   USD:         .usda / .usdz through usd::Load (Usd.hpp).
+//   FBX:         through fbx::Load (Fbx.hpp, ufbx).
 //
 //   gltf::Model model;
 //   if (!meshfmt::Load(bytes, "chair.obj", readSibling, model, &error)) { ... }
@@ -17,7 +18,7 @@
 
 namespace macro::meshfmt {
 
-/// True for the extensions Load reads ("obj", "stl", "ply", "usda", "usdz", "usd"; lower case, no dot).
+/// True for the extensions Load reads ("obj", "stl", "ply", "usda", "usdz", "usd", "fbx"; lower case, no dot).
 bool Supported(std::string_view extension);
 /// Parses by the file name's extension. `readFile` reads sibling files (OBJ's .mtl and textures); may be empty.
 bool Load(std::span<const std::byte> bytes, std::string_view fileName, const gltf::FileReader& readFile, gltf::Model& out,

@@ -49,6 +49,7 @@
 #include "macro/core/Gltf.hpp"
 #include "macro/core/MeshFormats.hpp"
 #include "macro/core/Usd.hpp"
+#include "macro/core/Fbx.hpp"
 #include "macro/core/render/Shapes.hpp"
 #include "macro/core/render/Environment.hpp"
 #include "macro/core/vr/ControllerAnimator.hpp"
@@ -563,6 +564,34 @@ static void TestEnvironment() {
     const std::vector<float> eq = EquirectFromCubemap({faces[0], faces[1], faces[2], faces[3], faces[4], faces[5]}, 8, 64);
     auto at = [&](Vec3 d) { const Vec2 uv = EquirectUv(d.Normalized()); return eq[std::size_t((std::min(int(uv.y * 32), 31) * 64 + std::min(int(uv.x * 64), 63)) * 4)]; };
     CHECK(at({1, 0, 0}) == 1.0f && at({-1, 0, 0}) == 2.0f && at({0, 1, 0}) == 3.0f && at({0, -1, 0}) == 4.0f && at({0, 0, 1}) == 5.0f && at({0, 0, -1}) == 6.0f);
+}
+
+static void TestFbx() {
+    auto load = [](const char* path, gltf::Model& m) {
+        std::string raw, error;
+        CHECK(ReadFileUtf8(path, raw));
+        const bool ok = meshfmt::Load(std::as_bytes(std::span(raw)), path, {}, m, &error);
+        if (!ok) { std::printf("fbx %s: %s\n", path, error.c_str()); }
+        return ok;
+    };
+    gltf::Model cube, anim, skinned;
+    CHECK(load("tests/data/fbx/maya_cube_7500_ascii.fbx", cube));
+    std::size_t triangles = 0;
+    for (const gltf::Mesh& mesh : cube.meshes) { for (const gltf::Primitive& p : mesh.primitives) { triangles += p.indices.size() / 3; } }
+    CHECK(triangles == 12 && cube.materials.size() == 1 && cube.roots.size() == 1);
+    const Aabb b = gltf::SceneBounds(cube);
+    CHECK(std::fabs((b.max.x - b.min.x) - 0.01f) < 1e-5f && std::fabs((b.max.y - b.min.y) - 0.01f) < 1e-5f); // Maya's 1-unit cube: 1 cm, in metres
+    CHECK(load("tests/data/fbx/max2009_cube_anim_6100_ascii.fbx", anim));
+    CHECK(anim.animations.size() == 1 && !anim.animations[0].channels.empty() && anim.animations[0].duration > 0.0f);
+    CHECK(load("tests/data/fbx/blender_293_half_skinned_7400_binary.fbx", skinned));
+    CHECK(skinned.skins.size() == 1 && !skinned.skins[0].joints.empty());
+    bool weightsOk = !skinned.meshes.empty() && !skinned.meshes[0].primitives.empty() && !skinned.meshes[0].primitives[0].weights.empty();
+    if (weightsOk) { for (const Vec4& w : skinned.meshes[0].primitives[0].weights) { weightsOk &= std::fabs(w.x + w.y + w.z + w.w - 1.0f) < 1e-4f; } }
+    CHECK(weightsOk);
+    gltf::Model bad;
+    std::string error;
+    const std::string junk = "Kaydara FBX Binary  \0garbage";
+    CHECK(!fbx::Load(std::as_bytes(std::span(junk)), {}, bad, &error) && !error.empty());
 }
 
 static void TestGltfMeshopt() {
@@ -3343,6 +3372,7 @@ int main() {
     TestUsd();
     TestShapes();
     TestEnvironment();
+    TestFbx();
     TestGltfMeshopt();
     TestDialogue();
     TestGltfDraco();

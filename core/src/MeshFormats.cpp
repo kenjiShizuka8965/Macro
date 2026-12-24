@@ -1,5 +1,6 @@
 #include "macro/core/MeshFormats.hpp"
 #include "macro/core/Usd.hpp"
+#include "macro/core/Fbx.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -549,7 +550,8 @@ bool IsSplatPly(std::span<const std::byte> bytes) {
 }
 
 bool Supported(std::string_view extension) {
-    return extension == "obj" || extension == "stl" || extension == "ply" || extension == "usda" || extension == "usdz" || extension == "usd";
+    return extension == "obj" || extension == "stl" || extension == "ply" || extension == "usda" || extension == "usdz" || extension == "usd" ||
+           extension == "fbx";
 }
 
 bool Load(std::span<const std::byte> bytes, std::string_view fileName, const gltf::FileReader& readFile, gltf::Model& out, std::string* error) {
@@ -560,7 +562,8 @@ bool Load(std::span<const std::byte> bytes, std::string_view fileName, const glt
     if (ext == "stl") { return LoadStl(bytes, out, error); }
     if (ext == "ply") { return LoadPly(bytes, out, error); }
     if (ext == "usda" || ext == "usdz" || ext == "usd") { return usd::Load(bytes, fileName, readFile, out, error); }
-    return Fail(error, "not an OBJ, STL, PLY or USD file name");
+    if (ext == "fbx") { return fbx::Load(bytes, readFile, out, error); }
+    return Fail(error, "not an OBJ, STL, PLY, USD or FBX file name");
 }
 
 } // namespace macro::meshfmt

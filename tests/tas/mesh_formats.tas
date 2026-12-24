@@ -1,8 +1,9 @@
-# OBJ (+ MTL, flat faces), binary PLY (vertex colours), binary STL and USDA load in the model viewer and draw.
+# OBJ (+ MTL, flat faces), binary PLY (vertex colours), binary STL, USDA and FBX (animated) load in the model viewer and draw.
 # ci: model_viewer tests/data/meshes/cube.obj --renderer gfx
 # ci: model_viewer tests/data/meshes/pyramid.ply --renderer gfx
 # ci: model_viewer tests/data/meshes/tetra.stl --renderer gl
 # ci: model_viewer tests/data/meshes/scene.usda --renderer gfx
+# ci: model_viewer tests/data/fbx/max2009_cube_anim_6100_ascii.fbx --renderer gfx
 @0 wait log "[Viewer] loaded" 30s
 +30 screenshot
 +0 wait log "Screenshot" 10s

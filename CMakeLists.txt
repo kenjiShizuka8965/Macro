@@ -72,6 +72,7 @@ add_library(macro_core STATIC
     core/src/GltfDraco.cpp
     core/src/MeshFormats.cpp
     core/src/Usd.cpp
+    core/src/Fbx.cpp
     core/src/Dialogue.cpp
     core/src/SpringBones.cpp
     core/src/input/Bindings.cpp

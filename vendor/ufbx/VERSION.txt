@@ -1,0 +1,1 @@
+ufbx 29903ab594e6c569e41ec1bf683aff23a5356116 (2026-12-13) https://github.com/ufbx/ufbx (MIT / public domain)

@@ -1794,3 +1794,6 @@
 ## 2026-12-24 22:30
 - Shapes (core/render/Shapes.hpp, shapes::): Plane, Box (subdivided), RoundedBox, UvSphere, IcoSphere, CubeSphere, Cylinder, Cone, Capsule, Torus, Disc / ring, Lathe, Extrude (ear clipping), Heightfield; Transformed / Inverted / Merge. TestShapes checks winding, outward normals, bounds.
 - Skies (core/render/Environment.hpp): BakeEnvironment (background, 6-level prefiltered reflection atlas, 64x32 copy), ProjectIrradiance (SH9), cubemap -> equirect, gradient skies; SkyManager (named skies: HDR / LDR files, cubemaps, gradients, the physical atmosphere; Show with crossfade, rotation, intensity; Apply sets SetEnvironment + SetAmbient fallback). IMediaCodecs::DecodeImageHdr (Radiance .hdr via stb). gfx: View3D::Environment drawn as background kernel + SH ambient + prefiltered reflections (also the RT / SSR miss colour), crossfades. lab3d F5 "shapes & skies" scene + tests/tas/shapes_sky.tas; TestEnvironment.
+
+## 2026-12-24 22:45
+- FBX import (core/Fbx, vendored ufbx 0.25 MIT): hierarchy, meshes per material, 2 UV sets, colours, skinning (4 weights, cluster inverse binds), blend shapes, PBR materials + embedded / sibling textures, lights, cameras, animation stacks baked; metres, Y-up. Via meshfmt::Load / ModelLoader / model_viewer; TestFbx with three ufbx sample files (tests/data/fbx); TAS line.
