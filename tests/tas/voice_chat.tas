@@ -12,6 +12,8 @@
 +0 wait log "[Chat] joined lobby" 300
 +5 key Tab tap                     # Leave
 +5 key Tab tap                     # Mute
++5 key Tab tap                     # Invite sound
++5 key Tab tap                     # Hear invite
 +5 key Tab tap                     # the message field
 +5 key H tap
 +5 key I tap
