@@ -1697,3 +1697,12 @@
   archive cached it with the root folder unstripped; repacked the cache entry. A fresh fetch on a real machine
   should be checked by the user (zig build in a clean clone).
 - User: p2p key not on xtx-win yet for e79325b (its p2p job red is expected).
+
+## 24 Dec 18:30
+- Turbo Racers: the real repo is github.com/kenjiShizuka8965/TurboRacers (clone /home/claude/turboracers); the
+  work/TurboRacers folder was a stale duplicate with the same files. Pushed the engine pin 0a420ab there (57c12d9).
+- Coursework: gen_cmake.py fixed (render module, monocypher net, link lists parsed from build.zig), CMakeLists
+  regenerated; whole CMake/clang build + core_tests pass. VS generator: 225 sources, none missing. valgrind on the
+  game: 600 headless frames, 0 errors, all heap blocks freed. Notes (gitignored) updated.
+- CI: m5-air + macmini green on d3ec2bc. xtx-win (e79325b, 0a420ab): TAS green now; dtypes on the AMD Windows
+  Vulkan driver: NaN encode wrong in the 4-wide store only (message extended).

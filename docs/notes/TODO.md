@@ -17,9 +17,11 @@
 - [ ] Turbo Racers demo rubric: hazards / projectiles / lives / game over / restart; game feel (reverse after a short
       stop, acceleration / engine braking, animated front tyres); health pickups; knocked-out cars in results;
       start-up hitch (build the track before the first frame)
-- [ ] Coursework: Visual Studio projects + MSVC compile; regenerate CMakeLists (gen_cmake.py is stale: lists ENet,
-      drops most of render - fix the generator, don't hand-sync again); LSan leak run for the notes; physics
-      Exit-event and destroy-mid-frame tests; 2-4 page notes; archive
+- [x] CMake generator fixed + regenerated (full clang build, core tests pass); physics Exit / destroy-mid-frame tests
+      already exist (TestCollisionExitAndDestruction); valgrind: 600 headless game frames, 0 errors, all freed (24 Dec);
+      VS generator lists every source (225 files, none missing); notes updated (vendor list, CMake, --fork)
+- [ ] Coursework left: MSVC compile of the VS projects (needs Windows: user or xtx-win), final notes read-through,
+      archive (MacroEngine/ + TurboRacers/ side by side, no PII files except the notes PDF the user submits)
 - [ ] Optional for the game: 'R' gear on the HUD, macOS .app bundle with icon, PPO tuning, arcade RL driver
 
 ## C. Networking
