@@ -75,6 +75,8 @@ namespace macro::gfx::vk {
     X(vkCmdSetScissor)                \
     X(vkCmdDraw)                      \
     X(vkCmdDrawIndexed)               \
+    X(vkCmdDrawIndirect)              \
+    X(vkCmdDrawIndexedIndirect)       \
     X(vkCmdBindIndexBuffer)           \
     X(vkCmdResetQueryPool)            \
     X(vkCmdWriteTimestamp2)           \

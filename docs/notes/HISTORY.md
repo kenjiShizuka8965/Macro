@@ -1383,3 +1383,13 @@
     world matrix's translation z for plain draws, so scene depth (AO, depth export, now SSR / DoF) was wrong for any
     object moved in z. Test TestPostEffects (box reflects in a mirror floor; far box soft when focused near, sharp when
     focused on; still camera unchanged by blur, moving camera smeared).
+- 2026-12-24 01:03 GPU culling follow-ups. (1) Vulkan indirect draws for GPU-counted mesh passes: per-draw args in a
+    per-frame host-visible INDIRECT buffer (grown mid-frame: the old one retired), the count word copied into
+    instanceCount before vkCmdBeginRendering, then vkCmdDraw(Indexed)Indirect - culled instances cost no vertex work;
+    passes that continue an open render pass keep the plain draw. (2) Hi-Z occlusion culling: when a view has the depth
+    pre-pass, last frame's depth is kept (history + its view-projection, size-checked) and max-reduced to 1/8..1/256;
+    the cull step projects the sphere with last frame's VP, picks the level whose texel covers its rect, max of 4
+    corner texels; hidden if its nearest point is behind. One-frame lag on disocclusion (documented; test shows it).
+    (3) Shadow casters: instanced casters culled against each cascade's light frustum (CullInstances shared lambda).
+    Tests: TestOcclusionCulling (behind a wall identical; wall removed: 1 lag frame, then exact), TestGpuCulling now
+    with shadows. Not done: local (spot / point) shadow tiles, two-phase occlusion (no lag), GPU cluster build.

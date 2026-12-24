@@ -1167,6 +1167,70 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             out.push_back(md);
         }
     };
+    // GPU culling of one instanced draw: a compute step tests each instance's bounding sphere against `fr` (and, with
+    // `pyramid`, last frame's depth) and packs the survivors into `out` (from the draw's first instance on), their
+    // number into word `word` of `counts`.
+    auto CullInstances = [&](const Draw3D& d, const Mesh& mesh, const Frustum& fr, gfx::StorageBuffer out, gfx::StorageBuffer counts, std::uint32_t word,
+                             const std::array<Image, 6>* pyramid, const Mat4& pyramidViewProjection, const gfx::ImageDesc& pyramidDesc) {
+        const Vec3 local{mesh.bounds[0], mesh.bounds[1], mesh.bounds[2]};
+        const Vec3 c = d.world.TransformPoint(local);
+        const float sx = Vec3{d.world.m[0][0], d.world.m[0][1], d.world.m[0][2]}.Length(), sy = Vec3{d.world.m[1][0], d.world.m[1][1], d.world.m[1][2]}.Length();
+        const float sz = Vec3{d.world.m[2][0], d.world.m[2][1], d.world.m[2][2]}.Length();
+        const float radius = mesh.bounds[3] * std::max({sx, sy, sz}) * cullRadiusScale;
+        const std::array<float, 4> head{float(d.firstInstance), float(d.instanceCount), float(word), radius}, centre{c.x, c.y, c.z, float(view.instances.size())};
+        std::array<std::array<float, 4>, 6> planes{};
+        for (int k = 0; k < 6; ++k) { planes[std::size_t(k)] = {fr.planes[k].x, fr.planes[k].y, fr.planes[k].z, fr.planes[k].w}; }
+        const gfx::StorageBuffer buffers[] = {instanceBuffer, out, counts};
+        const std::uint32_t width = std::min<std::uint32_t>(d.instanceCount, 1024u), rows = (d.instanceCount + width - 1) / width;
+        std::array<std::array<float, 4>, 5> occ{};
+        for (int r = 0; r < 4; ++r) { occ[std::size_t(r)] = {pyramidViewProjection.m[0][r], pyramidViewProjection.m[1][r], pyramidViewProjection.m[2][r], pyramidViewProjection.m[3][r]}; }
+        occ[4] = {view.projection.m[0][0] * 0.5f, view.projection.m[1][1] * 0.5f, float(pyramidDesc.width), float(pyramidDesc.height)};
+        const bool occlusion = pyramid != nullptr;
+        std::vector<Image> images;
+        if (occlusion) { images.assign(pyramid->begin(), pyramid->end()); }
+        f.Compute(occlusion ? "3D cull occlusion" : "3D cull", width, rows, images, buffers, [head, centre, planes, occ, occlusion](KernelContext& k) {
+            const Expr idx = k.ThreadIndex();
+            const Expr u = k.Uniform(head), cw = k.Uniform(centre);
+            const Expr at = gfx::IMul(gfx::IAdd(gfx::ToInt(u.x()), idx), gfx::Bits(16u));
+            const Expr c0 = k.Load(0, at), c1 = k.Load(0, gfx::IAdd(at, gfx::Bits(4u))), c2 = k.Load(0, gfx::IAdd(at, gfx::Bits(8u))), c3 = k.Load(0, gfx::IAdd(at, gfx::Bits(12u)));
+            const Expr p = c0 * cw.x() + c1 * cw.y() + c2 * cw.z() + c3;
+            const Expr r = u.w() * Sqrt(Max(Max(Dot3(c0, c0), Dot3(c1, c1)), Dot3(c2, c2)));
+            Expr inside = Less(gfx::ToFloat(idx), u.y());
+            for (const auto& pl : planes) {
+                const Expr plane = k.Uniform(pl);
+                inside = inside * Less(r * -1.0f, Dot3(plane, p) + plane.w());
+            }
+            if (occlusion) { // hidden behind last frame's depth (its pyramid level where the sphere spans <= 2 texels)
+                const Expr hp = Combine(p.x(), p.y(), p.z(), Expr(1.0f));
+                const std::array<Expr, 4> row{k.Uniform(occ[0]), k.Uniform(occ[1]), k.Uniform(occ[2]), k.Uniform(occ[3])};
+                const Expr proj = k.Uniform(occ[4]);
+                const Expr w = Dot4(row[3], hp), nearest = w - r;
+                const Expr iw = 1.0f / Max(w, Expr(1e-4f));
+                const Expr cu = Dot4(row[0], hp) * iw * 0.5f + 0.5f, cv = 0.5f - Dot4(row[1], hp) * iw * 0.5f;
+                const Expr ru = r * proj.x() / Max(nearest, Expr(1e-3f)), rv = r * proj.y() / Max(nearest, Expr(1e-3f));
+                const Expr u0 = cu - ru, u1 = cu + ru, v0 = cv - rv, v1 = cv + rv;
+                const Expr inside01 = Less(Expr(0.0f), u0) * Less(u1, Expr(1.0f)) * Less(Expr(0.0f), v0) * Less(v1, Expr(1.0f)) * Less(Expr(0.05f), nearest);
+                const Expr spanPx = Max((u1 - u0) * proj.z(), (v1 - v0) * proj.w());
+                // level l has 2^(l+3)-pixel texels: the first whose texel is at least the span, so the 4 corners see every texel
+                const Expr level = Clamp(Floor(Log(Max(spanPx, Expr(1.0f))) * 1.442695f) + 1.0f - 3.0f, Expr(0.0f), Expr(5.0f));
+                Expr farthest = Expr(0.0f);
+                for (int l = 0; l < 6; ++l) {
+                    Expr m = Expr(0.0f);
+                    for (const auto& [x, y] : {std::pair{0, 0}, std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}}) {
+                        m = Max(m, k.SampleNearest(l, Combine(x ? u1 : u0, y ? v1 : v0, 0.0f, 0.0f)).x());
+                    }
+                    farthest = farthest + m * Less(Abs(level - float(l)), Expr(0.5f));
+                }
+                const Expr fits = Less(spanPx, Exp((level + 3.0f) * 0.6931472f) + 0.5f); // (bigger than a 1/256 texel: not tested)
+                const Expr hidden = inside01 * fits * Less(farthest * 1.01f + 0.05f, nearest);
+                inside = inside * (1.0f - hidden);
+            }
+            const Expr slot = k.Atomic(gfx::AtomicOp::Add, 2, gfx::ToInt(u.z()), gfx::ToInt(inside));
+            const Expr dst = gfx::IMul(gfx::ToInt(Select(inside - 0.5f, u.x() + gfx::ToFloat(slot), cw.w())), gfx::Bits(16u)); // (culled: the spare slot at the end)
+            k.Store(1, dst, c0), k.Store(1, gfx::IAdd(dst, gfx::Bits(4u)), c1), k.Store(1, gfx::IAdd(dst, gfx::Bits(8u)), c2);
+            return k.Store(1, gfx::IAdd(dst, gfx::Bits(12u)), c3);
+        });
+    };
     // 1. Shadow map: depth of the casters seen from the sun.
     Image shadowMap{};
     const int shadowSize = std::clamp(view.shadows.resolution, 256, 2048);
@@ -1178,6 +1242,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         // (mesh, its version, world matrix, light view-projection - not the camera) and reuse last frame's map when it
         // is the same (static scenes: no shadow pass at all; it was ~1/3 of Sponza's GPU frame on an M1).
         std::vector<gfx::MeshDraw> draws, instancedDraws, skinDraws;
+        std::vector<std::pair<const Draw3D*, const Mesh*>> instancedCasters; // (parallel to instancedDraws when each is one chunk)
         std::map<const VatClip*, std::vector<gfx::MeshDraw>> vatDraws;
         std::uint64_t key = 0xcbf29ce484222325ull ^ std::uint64_t(mapSize);
         auto mix = [&](std::uint64_t v) { key = (key ^ v) * 0x100000001b3ull; };
@@ -1205,6 +1270,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             }
             if (d.vat) { pushDraw(vatDraws[d.vat], d, it->second, v, perFrame), dynamic = true; continue; } // (animated: redrawn every frame)
             pushDraw(d.instanceCount > 0 ? instancedDraws : draws, d, it->second, v, perFrame);
+            if (d.instanceCount > 0) { instancedCasters.push_back({&d, &it->second}); }
         }
         const gfx::ImageDesc shadowDesc{std::uint32_t(mapSize), std::uint32_t(mapSize), gfx::Format::RGBA8};
         const bool reuse = !dynamic && cache.valid && cache.key == key && m_frame - cache.frame < 256; // (refreshed now and then: cheap safety)
@@ -1218,8 +1284,24 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         if (!reuse) {
             shadowMap = f.RasterMeshes("3D shadow map", shadowDesc, p); // depth packed: ShadowFragment
             if (!instancedDraws.empty()) {
-                p.vertex = &ShadowVertex(true), p.draws = instancedDraws, p.buffers = instanceBuffers, p.base = shadowMap, p.clearDepth = false;
+                // GPU culling against the light's frustum (each caster one chunk: <= 65535 instances)
+                const bool cull = view.gpuCulling && instanceBuffer.IsValid() && instancedCasters.size() == instancedDraws.size() &&
+                                  std::all_of(instancedCasters.begin(), instancedCasters.end(), [](const auto& c) { return c.first->instanceCount <= 65535; });
+                std::vector<gfx::StorageBuffer> shadowBuffers(std::begin(instanceBuffers), std::end(instanceBuffers));
+                if (cull) {
+                    const std::uint32_t n = std::uint32_t(instancedCasters.size());
+                    const gfx::StorageBuffer out = f.Storage(shadowName + " culled", std::uint32_t(view.instances.size() * 16 + 16));
+                    const gfx::StorageBuffer counts = f.Storage(shadowName + " counts", n, KeepWords(std::vector<std::uint32_t>(n, 0u)), m_frame);
+                    const Frustum lightFrustum = Frustum::FromMatrix(lightViewProjection);
+                    for (std::uint32_t k = 0; k < n; ++k) {
+                        CullInstances(*instancedCasters[k].first, *instancedCasters[k].second, lightFrustum, out, counts, k, nullptr, Mat4{}, shadowDesc);
+                        instancedDraws[k].countWord = k;
+                    }
+                    shadowBuffers = {out, counts}, p.countBuffer = 1;
+                }
+                p.vertex = &ShadowVertex(true), p.draws = instancedDraws, p.buffers = shadowBuffers, p.base = shadowMap, p.clearDepth = false;
                 shadowMap = f.RasterMeshes("3D shadow map (instanced)", shadowDesc, p);
+                p.countBuffer = -1;
             }
             if (!skinDraws.empty()) { // GPU-skinned casters
                 p.vertexFloats = kSkinVertexFloats, p.vertex = &ShadowVertex(false, false, true), p.draws = skinDraws, p.buffers = jointBuffers;
@@ -1689,6 +1771,39 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     if (wantDepth && !m_depth.IsValid()) { // nothing opaque: all "no geometry"
         m_depth = f.Raster("3D depth export (empty)", depthDesc, {}, 0, {}, [](KernelContext&) { return Combine(Expr(kNoDepth), Expr(0.0f), Expr(0.0f), Expr(kNoDepth)); }, gfx::Blend::Opaque, {}, {kNoDepth, 0.0f, 0.0f, kNoDepth});
     }
+    // 2b'. Occlusion culling's depth pyramid: last frame's scene depth (kept when this view has the depth pre-pass and
+    //      GPU culling), max-reduced to 1/8 .. 1/256 resolution - six levels the culling step picks from by size.
+    std::array<Image, 6> hiz{};
+    bool hizValid = false;
+    Mat4 hizViewProjection{};
+    {
+        OcclusionHistory& oh = m_occlusion[view.target.value];
+        const std::string name = "3D hiz depth " + std::to_string(view.target.value);
+        const bool keep = view.gpuCulling && wantDepth && perspective && m_depth.IsValid();
+        if (keep && oh.valid && oh.width == depthDesc.width && oh.height == depthDesc.height && !view.instances.empty()) {
+            Image level = f.History(name, depthDesc);
+            for (int l = 0; l < 7; ++l) { // 1/4 (4x4 max), then halves; levels 1..6 kept (1/8 .. 1/256)
+                const int n = l == 0 ? 4 : 2;
+                const std::uint32_t w = std::max(1u, (level.desc.width + n - 1) / n), h = std::max(1u, (level.desc.height + n - 1) / n);
+                const float iw = 1.0f / float(level.desc.width), ih = 1.0f / float(level.desc.height);
+                level = f.Kernel("3D hiz " + std::to_string(n), {level}, gfx::ImageDesc{w, h, gfx::Format::RGBA16F}, [n, iw, ih](KernelContext& k) {
+                    const Expr px = k.Pixel(), inv = k.Uniform({iw, ih, 0, 0});
+                    Expr m = Expr(0.0f);
+                    for (int y = 0; y < n; ++y) {
+                        for (int x = 0; x < n; ++x) {
+                            const Expr uv = Combine((px.x() * float(n) - float(n) * 0.5f + float(x) + 0.5f) * inv.x(), (px.y() * float(n) - float(n) * 0.5f + float(y) + 0.5f) * inv.y(), 0.0f, 0.0f);
+                            m = Max(m, k.SampleNearest(0, uv).x());
+                        }
+                    }
+                    return Combine(m, 0.0f, 0.0f, 1.0f);
+                });
+                if (l >= 1) { hiz[std::size_t(l - 1)] = level; }
+            }
+            hizValid = true, hizViewProjection = oh.viewProjection;
+        }
+        if (keep) { f.StoreHistory(name, m_depth), oh = {viewProj, depthDesc.width, depthDesc.height, true}; }
+        else { oh.valid = false; }
+    }
     // 2c. Ambient occlusion from the depth (half resolution): visibility in x, depth in y for the depth-aware blur.
     Image aoImage{};
     if (aoOn && m_depth.IsValid()) {
@@ -1800,34 +1915,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         }
     }
     auto cullDraw = [&](const Draw3D& d, const Mesh& mesh) { // -> the draw's count word
-        const Vec3 local{mesh.bounds[0], mesh.bounds[1], mesh.bounds[2]};
-        const Vec3 c = d.world.TransformPoint(local);
-        const float sx = Vec3{d.world.m[0][0], d.world.m[0][1], d.world.m[0][2]}.Length(), sy = Vec3{d.world.m[1][0], d.world.m[1][1], d.world.m[1][2]}.Length();
-        const float sz = Vec3{d.world.m[2][0], d.world.m[2][1], d.world.m[2][2]}.Length();
-        const float radius = mesh.bounds[3] * std::max({sx, sy, sz}) * cullRadiusScale;
         const std::uint32_t word = cullIndex++;
-        const std::array<float, 4> head{float(d.firstInstance), float(d.instanceCount), float(word), radius}, centre{c.x, c.y, c.z, float(view.instances.size())};
-        std::array<std::array<float, 4>, 6> planes{};
-        for (int k = 0; k < 6; ++k) { planes[std::size_t(k)] = {cullFrustum.planes[k].x, cullFrustum.planes[k].y, cullFrustum.planes[k].z, cullFrustum.planes[k].w}; }
-        const gfx::StorageBuffer buffers[] = {instanceBuffer, culledInstances, cullCounts};
-        const std::uint32_t width = std::min<std::uint32_t>(d.instanceCount, 1024u), rows = (d.instanceCount + width - 1) / width;
-        f.Compute("3D cull", width, rows, {}, buffers, [head, centre, planes](KernelContext& k) {
-            const Expr idx = k.ThreadIndex();
-            const Expr u = k.Uniform(head), cw = k.Uniform(centre);
-            const Expr at = gfx::IMul(gfx::IAdd(gfx::ToInt(u.x()), idx), gfx::Bits(16u));
-            const Expr c0 = k.Load(0, at), c1 = k.Load(0, gfx::IAdd(at, gfx::Bits(4u))), c2 = k.Load(0, gfx::IAdd(at, gfx::Bits(8u))), c3 = k.Load(0, gfx::IAdd(at, gfx::Bits(12u)));
-            const Expr p = c0 * cw.x() + c1 * cw.y() + c2 * cw.z() + c3;
-            const Expr r = u.w() * Sqrt(Max(Max(Dot3(c0, c0), Dot3(c1, c1)), Dot3(c2, c2)));
-            Expr inside = Less(gfx::ToFloat(idx), u.y());
-            for (const auto& pl : planes) {
-                const Expr plane = k.Uniform(pl);
-                inside = inside * Less(r * -1.0f, Dot3(plane, p) + plane.w());
-            }
-            const Expr slot = k.Atomic(gfx::AtomicOp::Add, 2, gfx::ToInt(u.z()), gfx::ToInt(inside));
-            const Expr dst = gfx::IMul(gfx::ToInt(Select(inside - 0.5f, u.x() + gfx::ToFloat(slot), cw.w())), gfx::Bits(16u)); // (culled: the spare slot at the end)
-            k.Store(1, dst, c0), k.Store(1, gfx::IAdd(dst, gfx::Bits(4u)), c1), k.Store(1, gfx::IAdd(dst, gfx::Bits(8u)), c2);
-            return k.Store(1, gfx::IAdd(dst, gfx::Bits(12u)), c3);
-        });
+        CullInstances(d, mesh, cullFrustum, culledInstances, cullCounts, word, hizValid ? &hiz : nullptr, hizViewProjection, depthDesc);
         return word;
     };
     const std::string depthName = "3D depth " + std::to_string(view.target.value);

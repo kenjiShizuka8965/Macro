@@ -98,6 +98,8 @@ struct FrameSlot { // what one frame in flight owns
     VkSemaphore acquired = VK_NULL_HANDLE; // swapchain image ready (signalled by vkAcquireNextImageKHR)
     bool inFlight = false;
     GpuBuffer upload, readback;
+    GpuBuffer indirect;            // draw arguments of GPU-counted mesh passes (host-written, instance counts copied in)
+    VkDeviceSize indirectUsed = 0; // bytes of `indirect` this frame has used
     VkQueryPool queries = VK_NULL_HANDLE;
     std::uint32_t queryCount = 0, queriesUsed = 0;
     std::vector<std::string> timedNames;
@@ -722,7 +724,7 @@ void VulkanBackend::Destroy() {
         for (FrameSlot& slot : m_slots) {
             for (GpuBuffer& b : slot.retired) { DestroyBuffer(b); }
             for (VkAccelerationStructureKHR a : slot.retiredAccel) { m_api.vkDestroyAccelerationStructureKHR(m_device, a, nullptr); }
-            DestroyBuffer(slot.upload), DestroyBuffer(slot.readback);
+            DestroyBuffer(slot.upload), DestroyBuffer(slot.readback), DestroyBuffer(slot.indirect);
             if (slot.queries) { m_api.vkDestroyQueryPool(m_device, slot.queries, nullptr); }
             m_api.vkDestroySemaphore(m_device, slot.acquired, nullptr);
             m_api.vkDestroyFence(m_device, slot.fence, nullptr);
@@ -1250,6 +1252,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     FrameSlot& slot = m_slots[m_frameNumber++ % kFramesInFlight];
     Finish(slot); // the frame that used this slot two frames ago
     m_cmd = slot.cmd;
+    slot.indirectUsed = 0;
     const auto tSlot = std::chrono::steady_clock::now();
     const auto& nodes = frame.Nodes();
     auto heapAt = [](std::uint32_t words) { return VkDeviceSize(words) * 4; };
@@ -1516,6 +1519,43 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                     depthAttachment.clearValue.depthStencil = {1.0f, 0};
                     rendering.pDepthAttachment = &depthAttachment;
                 }
+                // GPU-counted mesh pass (MeshPass::countBuffer): draw indirectly, each draw's instance count copied from
+                // the count buffer into its arguments - copies are not allowed inside rendering, so a pass that continues
+                // an open one keeps the plain draw (the vertex program collapses the copies past the count either way).
+                std::vector<VkDeviceSize> indirectAt;
+                if (node.mesh && node.countBuffer >= 0 && !continues && s.storage > std::uint32_t(node.countBuffer)) {
+                    const std::uint32_t countSlot = s.inputs[s.inputs.size() - (node.hasBase ? 1 : 0) - s.storage + std::uint32_t(node.countBuffer)];
+                    const VkDeviceSize need = slot.indirectUsed + VkDeviceSize(node.draws.size()) * 20;
+                    bool ok = true;
+                    if (slot.indirect.size < need) { // grown mid-frame: the old buffer stays alive until the frame is done
+                        if (slot.indirect.buffer) { slot.retired.push_back(slot.indirect), slot.indirect = {}; }
+                        ok = CreateBuffer(slot.indirect, std::max<VkDeviceSize>(need * 2, 4096), VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, true);
+                        slot.indirectUsed = 0;
+                    }
+                    if (ok) {
+                        std::vector<VkBufferCopy> copies;
+                        indirectAt.assign(node.draws.size(), ~VkDeviceSize(0));
+                        for (std::uint32_t d = 0; d < node.draws.size(); ++d) {
+                            const MeshDraw& md = node.draws[d];
+                            if (md.vertexCount == 0 || md.instances == 0) { continue; }
+                            const VkDeviceSize at = slot.indirectUsed;
+                            auto* w = reinterpret_cast<std::uint32_t*>(static_cast<std::uint8_t*>(slot.indirect.mapped) + at);
+                            if (layout.meshIndex[i][d] != ~0u) { // VkDrawIndexedIndirectCommand
+                                w[0] = md.vertexCount, w[1] = 0, w[2] = 0, w[3] = layout.meshFirst[i][d], w[4] = d << 16;
+                                slot.indirectUsed += 20;
+                            } else { // VkDrawIndirectCommand
+                                w[0] = md.vertexCount, w[1] = 0, w[2] = layout.meshFirst[i][d], w[3] = d << 16;
+                                slot.indirectUsed += 16;
+                            }
+                            indirectAt[d] = at;
+                            copies.push_back({heapAt(slotOffset[countSlot] + md.countWord), at + 4, 4});
+                        }
+                        if (!copies.empty()) {
+                            m_api.vkCmdCopyBuffer(m_cmd, m_heap.buffer, slot.indirect.buffer, std::uint32_t(copies.size()), copies.data());
+                            Barrier(); // (the copies before the indirect reads)
+                        }
+                    }
+                }
                 if (!continues) { m_api.vkCmdBeginRendering(m_cmd, &rendering); }
                 const std::uint32_t vertexCount = node.RasterVertexCount();
                 if (vertexCount >= (node.mesh ? 1u : 3u)) { // (mesh passes: lines and points too)
@@ -1535,10 +1575,13 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
                     if (node.mesh) { // one draw per mesh: its vertices from firstVertex, its record from the instance index
                         for (std::uint32_t d = 0; d < node.draws.size(); ++d) {
                             if (node.draws[d].vertexCount == 0 || node.draws[d].instances == 0) { continue; }
+                            const bool indirect = d < indirectAt.size() && indirectAt[d] != ~VkDeviceSize(0);
                             if (layout.meshIndex[i][d] != ~0u) { // indexed: the heap is the index buffer, base vertex = the mesh's first vertex
                                 m_api.vkCmdBindIndexBuffer(m_cmd, m_heap.buffer, heapAt(layout.meshIndex[i][d]), VK_INDEX_TYPE_UINT32);
+                                if (indirect) { m_api.vkCmdDrawIndexedIndirect(m_cmd, slot.indirect.buffer, indirectAt[d], 1, 20); continue; }
                                 m_api.vkCmdDrawIndexed(m_cmd, node.draws[d].vertexCount, node.draws[d].instances, 0, std::int32_t(layout.meshFirst[i][d]), d << 16);
                             } else {
+                                if (indirect) { m_api.vkCmdDrawIndirect(m_cmd, slot.indirect.buffer, indirectAt[d], 1, 16); continue; }
                                 m_api.vkCmdDraw(m_cmd, node.draws[d].vertexCount, node.draws[d].instances, layout.meshFirst[i][d], d << 16); // (instance = draw << 16 | copy)
                             }
                         }

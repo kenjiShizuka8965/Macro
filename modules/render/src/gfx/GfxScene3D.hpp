@@ -84,7 +84,10 @@ private:
     /// Colour grading tables baked from View3D::ColorGrading, per render target: (controls hash, RGBA texels) - kept
     /// (texture data must outlive the frame; rebaked only when the controls change).
     std::map<std::uint32_t, std::pair<std::uint64_t, std::vector<float>>> m_gradingLuts;
-    std::map<std::uint32_t, AtmosphereBake> m_atmospheres; ///< per render target (View3D::atmosphere; texture data outlives the frame)
+    std::map<std::uint32_t, AtmosphereBake> m_atmospheres;
+    /// Occlusion culling: the view-projection and size the stored depth history ("3D hiz depth") was drawn with.
+    struct OcclusionHistory { Mat4 viewProjection{}; std::uint32_t width = 0, height = 0; bool valid = false; };
+    std::map<std::uint32_t, OcclusionHistory> m_occlusion; ///< per render target (View3D::atmosphere; texture data outlives the frame)
     template <typename T>
     std::span<const std::uint32_t> KeepWords(const std::vector<T>& v) {
         auto& w = m_frameWords.emplace_back(std::make_unique<std::vector<std::uint32_t>>(v.size() * sizeof(T) / 4));

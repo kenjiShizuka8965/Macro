@@ -1106,7 +1106,6 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - Multiple scattering in the sky table (Hillaire's 32x32 LUT) first - night and twilight need it.
 
 ## GPU culling follow-ups (24 Dec)
-- Vulkan indirect draws for counted mesh passes (vkCmdDrawIndexedIndirect; args = backend-written static part + the
-  count word copied in before the render pass) so culled instances cost no vertex invocations either.
-- Hi-Z occlusion culling from last frame's depth (TAA keeps it); culling for shadow cascades / local shadow tiles;
-  cluster light grid build on the GPU.
+- [done 24 Dec] Vulkan indirect draws; Hi-Z occlusion culling (last frame's depth); shadow cascade culling.
+- Next: two-phase occlusion (re-test the culled against this frame's depth: no disocclusion lag); local shadow tile
+  culling; cluster light grid build on the GPU; Metal / WebGPU indirect draws.
