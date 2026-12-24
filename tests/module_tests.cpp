@@ -1,6 +1,7 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
 #include "macro/net/PeerTransport.hpp"
 #include "macro/net/HttpClient.hpp"
+#include "macro/core/audio/AcousticModem.hpp"
 #include "macro/net/WebSocketTransport.hpp"
 #include "../modules/net/src/tls/Tls.hpp"
 #include "macro/net/Mesh.hpp"
@@ -5773,6 +5774,37 @@ void TestChatRoom() {
 #endif
 }
 
+/// The acoustic modem through a voice codec at telephone settings (Opus, 8 kHz narrowband, 12 and 8 kbit/s, 20 ms
+/// frames): what an invite read out over a call has to survive.
+void TestAcousticModemOverVoice() {
+    auto codecs = macro::CreateDefaultMediaCodecs();
+    const std::string invite = "MCR1-7QXK-ABCD-EFGH-IJKL-MNOP-QRST";
+    const std::vector<std::uint8_t> payload(invite.begin(), invite.end());
+    std::string note;
+    for (int bitrate : {12000, 8000}) {
+        macro::VoiceCodecDesc desc;
+        desc.sampleRate = 8000, desc.bitrate = bitrate, desc.expectedLossPercent = 0;
+        auto enc = codecs->CreateVoiceEncoder("opus", desc);
+        auto dec = codecs->CreateVoiceDecoder("opus", desc);
+        if (!enc || !dec) { note = "no Opus"; break; }
+        std::vector<float> sound = macro::audio::ModemEncode(payload, 8000);
+        const int frame = enc->FrameSamples();
+        sound.resize((sound.size() / std::size_t(frame) + 1) * std::size_t(frame), 0.0f);
+        std::vector<float> heard, pcm(std::size_t(frame) * 2);
+        std::vector<std::byte> packet(1500);
+        for (std::size_t at = 0; at < sound.size(); at += std::size_t(frame)) {
+            const int n = enc->Encode(sound.data() + at, packet);
+            const int got = dec->Decode(std::span(packet.data(), std::size_t(std::max(n, 0))), pcm.data(), frame * 2);
+            heard.insert(heard.end(), pcm.begin(), pcm.begin() + std::max(got, 0));
+        }
+        const auto got = macro::audio::ModemDecode(heard, 8000);
+        const bool ok = got && std::string(got->begin(), got->end()) == invite;
+        CHECK(ok);
+        note += (note.empty() ? "" : ", ") + std::to_string(bitrate / 1000) + " kbit/s " + (ok ? "ok" : "FAILED");
+    }
+    std::printf("acoustic modem through Opus narrowband: %s\n", note.c_str());
+}
+
 void TestVoice() {
 #if !defined(__wasi__)
     auto codecs = macro::CreateDefaultMediaCodecs();
@@ -5982,7 +6014,7 @@ int main() {
         for (const std::string& u : macro::ui::TakeUnsupportedCss()) { std::printf("unsupported: %s\n", u.c_str()); }
         return 0;
     }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "http") { TestHttpClient(); TestWebSocketTransport(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "http") { TestHttpClient(); TestWebSocketTransport(); TestAcousticModemOverVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
@@ -6022,6 +6054,7 @@ int main() {
     TestNetSession();
     TestPeerTransport();
     TestHttpClient();
+    TestAcousticModemOverVoice();
     TestWebSocketTransport();
     TestMesh();
     TestBlobs();

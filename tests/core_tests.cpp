@@ -79,6 +79,7 @@
 #include "macro/core/text/LineBreak.hpp"
 #include "macro/core/text/Bidi.hpp"
 #include "macro/core/QrCode.hpp"
+#include "macro/core/audio/AcousticModem.hpp"
 #include "macro/core/text/OpenType.hpp"
 #include "macro/core/input/ActionMap.hpp"
 #include <thread>
@@ -2909,6 +2910,42 @@ static void TestLineBreak() {
 
 /// QR encoder: a golden symbol (checked module for module against python-qrcode, like 578 random symbols of every
 /// version / level / mask were when it was written), sizes, capacity limits, function patterns.
+/// Acoustic modem: Reed-Solomon repairs up to parity/2 bad bytes; an invite survives noise, a lead-in, 8 / 44.1 /
+/// 48 kHz and a quieter level; random noise alone decodes to nothing.
+static void TestAcousticModem() {
+    using namespace macro::audio;
+    std::uint32_t seed = 11;
+    auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+    int repaired = 0;
+    for (int t = 0; t < 300; ++t) {
+        std::vector<std::uint8_t> m(1 + rnd() % 200);
+        for (auto& b : m) { b = std::uint8_t(rnd()); }
+        const auto cw = macro::audio::detail::RsEncode(m, 16);
+        auto bad = cw;
+        for (int e = int(rnd() % 9); e > 0; --e) { bad[rnd() % bad.size()] ^= std::uint8_t(1 + rnd() % 255); }
+        repaired += macro::audio::detail::RsDecode(bad, 16) && bad == cw;
+    }
+    CHECK(repaired == 300);
+    const std::string invite = "MCR1-7QXK-ABCD-EFGH-IJKL-MNOP-QRST-UVWX-1234";
+    const std::vector<std::uint8_t> payload(invite.begin(), invite.end());
+    int ok = 0;
+    for (std::uint32_t rate : {8000u, 44100u, 48000u}) {
+        const std::vector<float> sound = ModemEncode(payload, rate);
+        CHECK(std::abs(double(sound.size()) / rate - ModemDurationSeconds(payload.size())) < 0.05);
+        std::vector<float> heard(rate * 7 / 10, 0.0f); // (0.7 s before it starts)
+        for (float v : sound) { heard.push_back(v * 0.6f); }
+        heard.insert(heard.end(), rate / 2, 0.0f);
+        for (float& v : heard) { v += (float(rnd() % 2001) / 1000.0f - 1.0f) * 0.3f; } // (loud white noise)
+        const auto got = ModemDecode(heard, rate);
+        ok += got && std::string(got->begin(), got->end()) == invite;
+    }
+    CHECK(ok == 3);
+    std::vector<float> noise(48000 * 3);
+    for (float& v : noise) { v = (float(rnd() % 2001) / 1000.0f - 1.0f) * 0.5f; }
+    CHECK(!ModemDecode(noise, 48000));
+    std::printf("acoustic modem: %zu-byte invite in %.1f s, 3 sample rates with noise ok, RS 300/300\n", payload.size(), ModemDurationSeconds(payload.size()));
+}
+
 static void TestQrCode() {
     QrCode q;
     CHECK(EncodeQr({reinterpret_cast<const std::uint8_t*>("hello"), 5}, q, QrEcc::M, 1, 40, 0) && q.version == 1 && q.size == 21 && q.mask == 0);
@@ -3039,6 +3076,7 @@ int main() {
     TestLineBreak();
     TestBidi();
     TestQrCode();
+    TestAcousticModem();
     TestReflectScene();
     TestPlayerActions();
     TestBodyIk();
