@@ -7,7 +7,9 @@
 // matrix), cameras, skins, animations (LINEAR / STEP / CUBICSPLINE on translation, rotation, scale, morph weights).
 // Morph targets (blendshapes): POSITION / NORMAL deltas per target, names from mesh.extras.targetNames, weights
 // on nodes (animated by "weights" channels). KHR_lights_punctual (Model::lights, Node::light), KHR_texture_transform
-// (baked into UVs). Not supported (reported in `warnings`): Draco / meshopt compression, TANGENT deltas, other extensions.
+// (baked into UVs), EXT_texture_webp / EXT_texture_avif (Texture::image, with the core image as fallbackImage), Draco and
+// meshopt compression. Not supported (reported in `warnings`): KHR_texture_basisu (the fallback image is used), TANGENT
+// deltas, other extensions.
 //
 //   auto bytes = files.ReadBytes(Uri("game://models/car.glb"));
 //   gltf::Model model;
@@ -75,6 +77,9 @@ struct Sampler {
 
 struct Texture {
     int image = -1, sampler = -1; ///< sampler -1 = the default (linear, repeat, mipmaps)
+    /// The core `source` when an image extension (EXT_texture_webp / EXT_texture_avif / KHR_texture_basisu) named a
+    /// preferred `image`: a loader whose codecs cannot decode `image` uses this one (-1 = none).
+    int fallbackImage = -1;
 };
 
 struct TextureRef {

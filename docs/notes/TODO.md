@@ -62,7 +62,8 @@
 - [ ] Twitch chat viewer (7TV / BTTV / FFZ emotes), web first: retained UI, media parsing, HTTP/wss
 
 ## G. glTF
-- [ ] KHR_texture_basisu, EXT_texture_avif, spec-gloss, xmp; sample-asset coverage report in CI
+- [x] EXT_texture_avif + preferred/fallback image choice (decode only what is used), KHR_xmp_json_ld (2026-12-24)
+- [ ] KHR_texture_basisu (needs a Basis transcoder: vendor?), spec-gloss textures (sample-asset coverage report: already the CI coverage job)
 - [ ] PBR extension textures (clearcoat normal, sheen / specular / transmission / thickness maps), refraction + tint,
       iridescence, anisotropy, dispersion; native BC7/ASTC uploads; WebGPU native textures
 

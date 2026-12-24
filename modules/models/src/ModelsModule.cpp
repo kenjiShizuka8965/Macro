@@ -162,17 +162,25 @@ void ModelsModule::Shutdown(EngineContext& ctx) { ctx.assets->UnregisterLoader(T
 
 std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs* codecs, gltf::Model model, const ModelLoadOptions& options) {
     auto out = std::make_shared<Model3D>();
-    // Textures: decode each image once; one GPU texture per glTF texture (its sampler decides filter / wrap).
+    // Textures: decode each image once, only when a texture uses it (an extension's image first, its fallback only if
+    // that one does not decode here); one GPU texture per glTF texture (its sampler decides filter / wrap).
     std::vector<std::vector<std::uint8_t>> pixels(model.images.size());
     std::vector<std::pair<int, int>> sizes(model.images.size());
-    for (std::size_t i = 0; i < model.images.size(); ++i) {
-        if (codecs && !model.images[i].bytes.empty()) {
-            if (auto image = codecs->DecodeImage(model.images[i].bytes)) {
-                sizes[i] = {image->width, image->height};
-                pixels[i] = std::move(image->rgba);
+    std::vector<bool> tried(model.images.size(), false);
+    auto decode = [&](int i) -> bool {
+        if (i < 0) { return false; }
+        const std::size_t k = std::size_t(i);
+        if (!tried[k]) {
+            tried[k] = true;
+            if (codecs && !model.images[k].bytes.empty()) {
+                if (auto image = codecs->DecodeImage(model.images[k].bytes)) { sizes[k] = {image->width, image->height}, pixels[k] = std::move(image->rgba); }
             }
+            model.images[k].bytes = {}; // decoded (or not decodable): free the file bytes
         }
-        model.images[i].bytes = {}; // decoded: free the file bytes
+        return !pixels[k].empty();
+    };
+    for (gltf::Texture& t : model.textures) {
+        if (!decode(t.image) && decode(t.fallbackImage)) { t.image = t.fallbackImage; }
     }
     // Normal, metal-rough and occlusion maps hold data, not sRGB colour.
     std::vector<bool> isData(model.textures.size(), false);

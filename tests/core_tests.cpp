@@ -281,6 +281,15 @@ static void TestGltfExtensions() {
     CHECK(t.size() == 3 && std::fabs(t[2].x + 1.5f) < 1e-5f && std::fabs(t[2].y) < 1e-5f);
     CHECK(m.lights.size() == 1 && m.lights[0].type == gltf::Light::Type::Spot && m.lights[0].intensity == 20.0f && m.lights[0].outerCone == 0.5f);
     CHECK(m.nodes.size() == 2 && m.nodes[1].light == 0 && m.nodes[0].light == -1);
+    { // EXT_texture_avif: the extension's image is preferred, the core source kept as the fallback; XMP is metadata only
+        std::string av = text;
+        av.replace(av.find(R"("textures":[{"source":0}],"images":[{"uri":"t.png"}])"), 52,
+                   R"("textures":[{"source":0,"extensions":{"EXT_texture_avif":{"source":1}}}],"images":[{"uri":"t.png"},{"uri":"t.avif"}])");
+        av.replace(av.find(R"("extensionsRequired":[)"), 22, R"("extensionsUsed":["KHR_xmp_json_ld"],"extensionsRequired":["EXT_texture_avif",)");
+        gltf::Model ma;
+        CHECK(gltf::Load({reinterpret_cast<const std::byte*>(av.data()), av.size()}, [](std::string_view) { return std::optional<ByteBuffer>(ByteBuffer(4)); }, ma, &error));
+        CHECK(ma.textures.size() == 1 && ma.textures[0].image == 1 && ma.textures[0].fallbackImage == 0 && ma.warnings.empty());
+    }
     // KHR_materials_variants: a second material picked by variant "red".
     std::string var = text;
     var.replace(var.find(R"("material":0}]}])"), 16, R"("material":0,"extensions":{"KHR_materials_variants":{"mappings":[{"material":1,"variants":[0]}]}}}]}])");

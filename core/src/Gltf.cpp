@@ -487,9 +487,11 @@ struct Loader {
             Texture t;
             t.image = jt["source"].Int(-1);
             t.sampler = jt["sampler"].Int(-1);
-            for (const auto& [name, value] : jt["extensions"].Members()) {
-                if (t.image < 0 && value.Has("source")) { t.image = value["source"].Int(-1); } // e.g. KHR_texture_basisu / EXT_texture_webp
-                Warn("texture extension " + name + " (image may not decode)");
+            for (const auto& [name, value] : jt["extensions"].Members()) { // the extension's image first, the core one as the fallback
+                if (!value.Has("source")) { continue; }
+                if (name == "KHR_texture_basisu") { Warn("KTX2 / Basis Universal textures are not decoded (the fallback image is used)"); continue; }
+                if (t.image >= 0 && t.fallbackImage < 0) { t.fallbackImage = t.image; }
+                t.image = value["source"].Int(-1);
             }
             model.textures.push_back(t);
         }
@@ -764,7 +766,7 @@ struct Loader {
         for (const Json& v : doc["extensions"]["KHR_materials_variants"]["variants"].Items()) { model.variants.emplace_back(v["name"].String()); }
         static constexpr std::string_view kSupported[] = {"KHR_animation_pointer", "KHR_materials_variants", "KHR_draco_mesh_compression", "EXT_mesh_gpu_instancing", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_materials_emissive_strength", "KHR_materials_unlit",
                                                           "KHR_lights_punctual", "KHR_texture_transform",
-                                                          "EXT_texture_webp"}; // (WebP: decoded by IMediaCodecs where the system can)
+                                                          "EXT_texture_webp", "EXT_texture_avif", "KHR_xmp_json_ld"}; // (WebP / AVIF: decoded by IMediaCodecs where the system can; XMP: metadata only)
         // Material extensions drawn approximately (the metal-rough base of the material, a warning): a viewer shows
         // something close instead of refusing the file.
         static constexpr std::string_view kApproximated[] = {
@@ -796,7 +798,7 @@ struct Loader {
             }
         }
         for (const Texture& t : model.textures) {
-            if (t.image >= int(model.images.size()) || t.sampler >= int(model.samplers.size())) { return Fail("a texture refers to a missing image or sampler"); }
+            if (t.image >= int(model.images.size()) || t.fallbackImage >= int(model.images.size()) || t.sampler >= int(model.samplers.size())) { return Fail("a texture refers to a missing image or sampler"); }
         }
         BakeTextureTransforms();
         return Lights() && Nodes() && Skins() && Cameras() && Animations() && error.empty();
