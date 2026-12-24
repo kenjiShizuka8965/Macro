@@ -89,6 +89,13 @@ private:
     std::vector<std::size_t> m_order;
     std::vector<std::byte> m_batch;  ///< encrypted packets for one address, back to back (sent in one call: GSO)
     std::size_t m_batchSegment = 0;
+    /// Flush: every connection's runs collected here, then handed to the socket in one SendMany (sendmmsg)
+    struct OutRecord { NetAddress local, to; std::size_t offset, size, segment; };
+    std::vector<std::byte> m_outBytes;
+    std::vector<OutRecord> m_outRecords;
+    std::vector<IDatagramSocket::OutRun> m_outRuns;
+    bool m_deferSends = false;
+    void EmitBatch(const NetAddress& local, const NetAddress& to);
     std::uint64_t m_random;
     std::uint32_t Random32();
 };

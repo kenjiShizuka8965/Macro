@@ -510,6 +510,63 @@ public:
         }
     }
 #endif
+#if defined(__linux__)
+    void SendMany(std::span<const OutRun> runs) override {
+        if (m_socket == kNoSocket) { return; }
+        constexpr std::size_t kPerCall = 64;
+        struct Slot { sockaddr_storage addr; iovec iov; alignas(cmsghdr) char control[kControlBytes]; };
+        static thread_local std::vector<Slot> slots(kPerCall);
+        static thread_local std::vector<mmsghdr> msgs(kPerCall);
+        std::size_t done = 0;
+        while (done < runs.size()) {
+            std::size_t n = 0, first = done;
+            for (; done < runs.size() && n < kPerCall; ++done) {
+                const OutRun& r = runs[done];
+                const std::size_t segment = r.segment ? r.segment : r.bytes.size();
+                if (r.bytes.empty()) { continue; }
+                if (r.bytes.size() > 65000 || (r.bytes.size() > segment && !m_gso)) { break; } // (too big for one GSO send: the slow way below)
+                Slot& s = slots[n];
+                socklen_t addrLen = 0;
+                if (!ToSockaddr(r.to, s.addr, addrLen)) { continue; }
+                s.iov = {const_cast<std::byte*>(r.bytes.data()), r.bytes.size()};
+                msghdr& m = msgs[n].msg_hdr;
+                m = {};
+                m.msg_name = &s.addr, m.msg_namelen = addrLen, m.msg_iov = &s.iov, m.msg_iovlen = 1;
+                std::memset(s.control, 0, sizeof s.control);
+                m.msg_control = s.control, m.msg_controllen = sizeof s.control;
+                std::size_t used = 0;
+                cmsghdr* c = CMSG_FIRSTHDR(&m);
+                if (r.bytes.size() > segment) {
+                    c->cmsg_level = IPPROTO_UDP, c->cmsg_type = UDP_SEGMENT, c->cmsg_len = CMSG_LEN(sizeof(std::uint16_t));
+                    const std::uint16_t seg = std::uint16_t(segment);
+                    std::memcpy(CMSG_DATA(c), &seg, sizeof seg);
+                    used += CMSG_SPACE(sizeof(std::uint16_t));
+                    c = CMSG_NXTHDR(&m, c);
+                }
+                if (c && m_pktinfo && UsableSource(r.local) && AddSource(c, r.local)) { used += CMSG_SPACE(sizeof(in6_pktinfo)); }
+                m.msg_controllen = used;
+                if (used == 0) { m.msg_control = nullptr; }
+                ++n;
+            }
+            if (n > 0) {
+                const int sent = sendmmsg(m_socket, msgs.data(), unsigned(n), 0);
+                if (sent < int(n)) { // (an error part way: the rest one by one - the plain path knows the fallbacks)
+                    std::size_t k = 0;
+                    for (std::size_t i = first; i < done; ++i) {
+                        if (runs[i].bytes.empty()) { continue; }
+                        if (int(k++) < std::max(sent, 0)) { continue; }
+                        SendBatchFrom(runs[i].local, runs[i].to, runs[i].bytes, runs[i].segment ? runs[i].segment : runs[i].bytes.size());
+                    }
+                }
+            }
+            if (done < runs.size() && n < kPerCall) { // the run that did not fit a single send
+                const OutRun& r = runs[done];
+                SendBatchFrom(r.local, r.to, r.bytes, r.segment ? r.segment : r.bytes.size());
+                ++done;
+            }
+        }
+    }
+#endif
 #if !defined(_WIN32)
     void SendFrom(const NetAddress& local, const NetAddress& to, std::span<const std::byte> bytes) override {
         if (m_socket == kNoSocket) { return; }

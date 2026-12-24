@@ -413,11 +413,11 @@ void PeerTransport::SendPackets(Connection& c, double now) {
         detail::AeadLock(U8(m_packet.data() + at), U8(m_packet.data() + at + plain.size()), c.sendKey.data(), nonce, U8(m_packet.data()), at, U8(plain.data()), plain.size());
         // batch: a run of equal-size packets goes out in one call (the last may be shorter); a bigger one starts anew
         if (!m_batch.empty() && (m_packet.size() > m_batchSegment || m_batch.size() + m_packet.size() > 63 * 1024)) {
-            m_socket->SendBatchFrom(c.localAddr, c.addr, m_batch, m_batchSegment), m_batch.clear();
+            EmitBatch(c.localAddr, c.addr);
         }
         if (m_batch.empty()) { m_batchSegment = m_packet.size(); }
         m_batch.insert(m_batch.end(), m_packet.begin(), m_packet.end());
-        if (m_packet.size() < m_batchSegment) { m_socket->SendBatchFrom(c.localAddr, c.addr, m_batch, m_batchSegment), m_batch.clear(); }
+        if (m_packet.size() < m_batchSegment) { EmitBatch(c.localAddr, c.addr); }
         ++c.nextPn;
         c.lastSend = now, c.bytesSent += m_packet.size();
         if (sp.elicits) {
@@ -428,7 +428,7 @@ void PeerTransport::SendPackets(Connection& c, double now) {
         }
         if (!full) { break; } // (everything that could go went)
     }
-    if (!m_batch.empty()) { m_socket->SendBatchFrom(c.localAddr, c.addr, m_batch, m_batchSegment), m_batch.clear(); }
+    if (!m_batch.empty()) { EmitBatch(c.localAddr, c.addr); }
     SendMtuProbe(c, now);
 }
 
@@ -866,10 +866,31 @@ void PeerTransport::Service(Connection& c, double now) {
     if (c.ptoAt < 0 && !c.inFlight.empty()) { c.ptoAt = now + c.Pto(); }
 }
 
+void PeerTransport::EmitBatch(const NetAddress& local, const NetAddress& to) {
+    if (m_batch.empty()) { return; }
+    if (!m_deferSends) {
+        m_socket->SendBatchFrom(local, to, m_batch, m_batchSegment);
+    } else {
+        m_outRecords.push_back({local, to, m_outBytes.size(), m_batch.size(), m_batchSegment});
+        m_outBytes.insert(m_outBytes.end(), m_batch.begin(), m_batch.end());
+    }
+    m_batch.clear();
+}
+
 void PeerTransport::Flush() {
     if (!m_socket) { return; }
     const double now = m_socket->NowMs();
+    // every connection's packets first, then one SendMany: a server with hundreds of peers makes a few system calls
+    // per tick instead of one per peer (acks and state updates are mostly one small packet each)
+    m_deferSends = true;
     for (auto& [id, c] : m_byPeer) { Service(*c, now); }
+    m_deferSends = false;
+    if (!m_outRecords.empty()) {
+        m_outRuns.clear();
+        for (const OutRecord& r : m_outRecords) { m_outRuns.push_back({r.local, r.to, std::span<const std::byte>(m_outBytes.data() + r.offset, r.size), r.segment}); }
+        m_socket->SendMany(m_outRuns);
+        m_outRecords.clear(), m_outBytes.clear();
+    }
 }
 
 void PeerTransport::Poll(std::vector<NetEvent>& out) {

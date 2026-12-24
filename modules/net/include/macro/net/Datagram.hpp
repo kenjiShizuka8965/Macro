@@ -68,6 +68,12 @@ public:
     virtual void SendBatch(const NetAddress& to, std::span<const std::byte> bytes, std::size_t segment) {
         for (std::size_t at = 0; at < bytes.size(); at += segment) { SendTo(to, bytes.subspan(at, std::min(segment, bytes.size() - at))); }
     }
+    /// Many runs to many addresses in one go (a server's acks / game state for every peer each tick): each entry as
+    /// SendBatchFrom. Linux: sendmmsg, up to 64 entries per system call (each still a GSO run); elsewhere a loop.
+    struct OutRun { NetAddress local, to; std::span<const std::byte> bytes; std::size_t segment = 0; };
+    virtual void SendMany(std::span<const OutRun> runs) {
+        for (const OutRun& r : runs) { SendBatchFrom(r.local, r.to, r.bytes, r.segment ? r.segment : r.bytes.size()); }
+    }
     /// Everything that arrived (up to `max`), without blocking. The spans stay valid until the next call.
     virtual std::size_t Receive(std::vector<Datagram>& out, std::size_t max = 256) = 0;
     /// Monotonic milliseconds (the simulated network's own clock for tests).

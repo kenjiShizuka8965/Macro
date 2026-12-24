@@ -24,13 +24,14 @@
       unreliable, 16 MB fragmented, lanes, loss detection (adaptive reordering) + PTO, NewReno, timeouts; datagram
       layer (UDP dual-stack + simulated network); tests (sim: 3% loss / jitter / dups, lanes, limits, pin, timeout;
       real UDP localhost) + fuzzing (handshake datagrams, authenticated frames). ENet removed; NetModule uses ours.
-- [ ] NEXT (networking, in order): allocation-free Poll (borrowed buffers), batching (recvmmsg / sendmmsg), pacing
-      + a better congestion controller for bulk (BBR-lite) and a LAN throughput test; serialisation helper for structs +
-      a file / blob transfer helper (progress, hash, resume) for mod sharing; LAN discovery beacon; invite codes / QR
-      (address candidates + host fingerprint + session key); UPnP / NAT-PMP / PCP; hole punching through the
-      rendezvous; relay through a peer; the rendezvous + relay server (in the dedicated-server binary); MTU probing;
-      voice transport (128 streams); RollbackSession direct mesh; then the Steam backend (ISteamNetworkingSockets +
-      lobbies) and WebRTC for the browser.
+- [x] (status 24 Dec, checked against the code) Done since: recvmmsg + GRO, GSO sends, sendmmsg across peers (24 Dec:
+      PeerTransport::Flush collects every connection's runs -> IDatagramSocket::SendMany), delay-based congestion
+      control (standing-queue detection, BDP drain, loss != congestion), MTU probing, BlobTransfer (progress / hash /
+      resume), LanDiscovery, Invite codes, PortMapping (UPnP / NAT-PMP / PCP), Rendezvous + relay (macro_relay waits
+      on the socket), Mesh relaying, RollbackSession.
+- [ ] Left: send pacing (token bucket at ~1.25 x cwnd / srtt) once CI shows bursts hurting; Windows USO/URO + WSASendMsg
+      batching; macOS sendmsg_x; voice transport (128 streams); Steam backend; WebRTC for the browser; macro_relay on a
+      CI runner + net_probe --join (real rendezvous across machines).
 - Research with fresh-context agents (user: "GLM" swarm wanted; not available here - use the deep-research skill /
   subagents on a fresh context): VRChat-style procedural / interactive characters.
 - [ ] Zero-copy / hardware video decode (docs/research/HardwareVideo.md).
