@@ -1475,3 +1475,9 @@
 
 ## 2026-12-24 04:30 — F2 register double buffering (A/B)
 - MatMulMatrix64(prefetch): the next K chunk's global loads are issued before this chunk's MatMulTiles and carried in the loop (MatMulVariant::Matrix64Prefetch, op_bench lib.matmul.mu64p). Exact in TestKernelLibrary (software + llvmpipe). Bug on the way: the loop index is already a float (ToFloat on it gave garbage).
+
+## 2026-12-24 04:55 — HDR display output (plan item 3)
+- gfx: DisplayEncoding {Sdr, ExtendedLinear, Hdr10}, Renderer::RequestHdr / Display, FrameBuilder::EncodeForDisplay; TestDisplayEncoding (software + llvmpipe, PQ within 0.04%).
+- Vulkan: scRGB first, then HDR10 swapchains (with VK_EXT_hdr_metadata); Metal: EDR CAMetalLayer. Logs the SDR fallback (xvfb: no HDR formats).
+- Render: 3D tone map peaks at the display headroom; render device encodes before Present; MACRO_HDR=1 to try.
+- F4 / F10 deferred (TODO).

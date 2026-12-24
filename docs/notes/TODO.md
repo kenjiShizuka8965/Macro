@@ -1124,3 +1124,13 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] xtx p2p relay-only: 74-100% loss through the server (all three peers) - check the relay host.
 - [~] xtx web job: Snap Chromium "SingletonLock: Permission denied" under ~/.cache - profiles now under ~/snap/chromium/common when Snap Chromium is installed; confirm on the next run.
 - note: m5-air run of 2b7f1e0 was ~50% slower on every GPU op (throttled?); fp16 tensor path still 4178 GFLOPS there.
+
+## HDR output (plan item 3, 24 Dec)
+- [x] gfx DisplayOutput / Renderer::RequestHdr / Display / FrameBuilder::EncodeForDisplay (scRGB scale; Rec.2020 + PQ), TestDisplayEncoding.
+- [x] Vulkan: VK_EXT_swapchain_colorspace, scRGB (RGBA16F extended linear) else HDR10 (A2B10G10R10 PQ), VK_EXT_hdr_metadata. Metal: EDR layer (RGBA16Float, extended linear sRGB, headroom from NSScreen).
+- [x] Render: tone map peak = headroom (peak * ACES(x / peak)), unlit / clear pre-inversion matches; IRenderDevice::SetHdrOutput; MACRO_HDR=1 (+ MACRO_HDR_PAPER_WHITE / MACRO_HDR_PEAK).
+- [ ] Try on a real HDR display (Windows + HDR on; macOS EDR screen) - needs the user.
+- [ ] WebGPU: canvas rgba16float + toneMapping "extended" (check the transfer the browser expects first).
+- [ ] Settings UI toggle + reading Windows' SDR white level (DXGI_OUTPUT_DESC1 / DisplayConfig) instead of a fixed 200 nits.
+- [ ] Metal: refresh headroom when the window changes screen / brightness (NSWindowDidChangeScreenNotification).
+- [ ] F4 (raster chain in one native image) and F10 (software tiling / JIT): deferred after the game - large, and the CI numbers do not point at them yet.

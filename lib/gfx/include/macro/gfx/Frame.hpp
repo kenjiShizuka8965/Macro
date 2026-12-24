@@ -127,6 +127,21 @@ struct MeshDraw {
     std::uint32_t countWord = 0;
 };
 
+/// What the window's swapchain expects (Renderer::Display; FrameBuilder::EncodeForDisplay converts to it).
+///   Sdr: linear values 0..1 (the swapchain's sRGB encoding is applied by the backend), as always.
+///   ExtendedLinear: linear Rec.709, values above 1 brighter than SDR white: Windows scRGB (1.0 = 80 nits), Apple EDR
+///   and WebGPU "extended" canvases (1.0 = SDR white).
+///   Hdr10: Rec.2020 primaries, SMPTE ST 2084 (PQ) encoded, 0..1 = 0..10000 nits (Vulkan HDR10 swapchains).
+enum class DisplayEncoding : std::uint8_t { Sdr, ExtendedLinear, Hdr10 };
+struct DisplayOutput {
+    DisplayEncoding encoding = DisplayEncoding::Sdr;
+    /// Output value of SDR white ("paper white"): scRGB paper white / 80 nits; 1 on EDR; ignored for Hdr10.
+    float whiteScale = 1.0f;
+    float paperWhiteNits = 200.0f; ///< Hdr10: SDR white in nits (Windows' "SDR content brightness"; 200 is common)
+    /// Brightest value the display shows, in units of SDR white (the tone map's peak; 1 on SDR displays).
+    float headroom = 1.0f;
+};
+
 /// A depth-tested pass of meshes (3D): see FrameBuilder::RasterMeshes.
 struct MeshPass {
     std::uint32_t vertexFloats = 0;      ///< floats per vertex in the mesh buffers (Attribute(0..vertexFloats-1))
@@ -321,6 +336,9 @@ public:
     /// while one is due (backends deliver them while executing later frames - a static screen left a screenshot waiting).
     int PendingLaterReadbacks() const noexcept { return m_pendingLater->load(std::memory_order_acquire); }
     void Present(Image image);
+    /// Converts a linear image (SDR white = 1, brighter above) into what `display` expects: unchanged for Sdr,
+    /// scaled for ExtendedLinear, Rec.2020 + PQ for Hdr10. Present the result.
+    Image EncodeForDisplay(Image linear, const DisplayOutput& display);
     /// Copies `image` into an image owned by someone else (an OpenXR swapchain image) at the end of the frame's GPU
     /// work, converting the format (and encoding sRGB when the target is sRGB). Vulkan only; other backends drop it.
     void Export(Image image, const NativeImageTarget& target);
@@ -394,6 +412,7 @@ struct FrameStats {
 /// VSync). Immediate: no waiting, may tear (benchmarks).
 enum class PresentMode : std::uint8_t { VSync, LowLatency, Immediate };
 
+
 /// Which layer-3 backend runs the compiled frames. Default = MACRO_RENDER_BACKEND ("vulkan" or "software"),
 /// else Software natively; WebGPU in the Web build. A requested backend that is unavailable falls back to Software
 /// (BackendError() says why).
@@ -422,6 +441,11 @@ public:
     /// Call when the window's size in pixels changes (the image is scaled to fit, keeping its aspect ratio).
     void ResizeWindow(std::uint32_t width, std::uint32_t height);
     const std::string& WindowError() const;
+    /// Ask for HDR output (Vulkan: an scRGB or HDR10 swapchain where the display has one; Metal: EDR; WebGPU: an
+    /// extended canvas). Takes effect with the next swapchain; Display() says what the window got (Sdr otherwise).
+    /// `paperWhiteNits` / `peakNits`: the user's display settings (Windows reports neither through Vulkan).
+    void RequestHdr(bool on, float paperWhiteNits = 200.0f, float peakNits = 1000.0f);
+    DisplayOutput Display() const;
     /// Keep the GPU driver's compiled programs between runs, in `folder` (one file per GPU model): after the first
     /// run, the first frame skips the driver's shader compiles (RX 7900 XTX: 93 ms -> a few ms). Call before the
     /// first frame; `files` must outlive the renderer. Saved when no new programs were compiled for 60 frames, and

@@ -1504,6 +1504,41 @@ std::vector<std::uint32_t> DumpStorage(Renderer& r, std::string_view name, std::
     return out;
 }
 
+/// HDR output: EncodeForDisplay against the formulas (scRGB scale; Rec.709 -> 2020 + PQ for HDR10).
+void TestDisplayEncoding() {
+    auto pq = [](float nits) {
+        const double y = std::clamp(nits / 10000.0, 0.0, 1.0), p = std::pow(y, 0.1593017578125);
+        return float(std::pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375));
+    };
+    const std::vector<float> px = {1, 1, 1, 1, 4, 0, 0, 1, 0.25f, 0.5f, 0.0f, 1};
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, CompileOptions{.debug = 0}, backend);
+        if (backend == kGpu && r.BackendName() == "software") { continue; }
+        for (const DisplayEncoding e : {DisplayEncoding::Sdr, DisplayEncoding::ExtendedLinear, DisplayEncoding::Hdr10}) {
+            DisplayOutput out{e, 2.5f, 200.0f, 5.0f}; // scRGB: paper white 200 nits = 2.5
+            FrameBuilder& f = r.BeginFrame();
+            const Image img = f.Upload("hdr in", {3, 1, Format::RGBA32F}, px);
+            const ReadbackId id = f.Readback(f.EncodeForDisplay(img, out));
+            r.EndFrame();
+            const ImageData* d = r.Read(id);
+            float worst = d ? 0.0f : INFINITY;
+            for (int i = 0; d && i < 3; ++i) {
+                const float* c = &px[4 * std::size_t(i)];
+                float want[3] = {c[0], c[1], c[2]};
+                if (e == DisplayEncoding::ExtendedLinear) { for (float& w : want) { w *= 2.5f; } }
+                if (e == DisplayEncoding::Hdr10) {
+                    const float r2 = 0.6274040f * c[0] + 0.3292820f * c[1] + 0.0433136f * c[2], g2 = 0.0690970f * c[0] + 0.9195400f * c[1] + 0.0113612f * c[2];
+                    const float b2 = 0.0163916f * c[0] + 0.0880132f * c[1] + 0.8955950f * c[2];
+                    want[0] = pq(r2 * 200.0f), want[1] = pq(g2 * 200.0f), want[2] = pq(b2 * 200.0f);
+                }
+                for (int ch = 0; ch < 3; ++ch) { worst = std::max(worst, std::abs(d->rgba[4 * std::size_t(i) + std::size_t(ch)] - want[ch]) / std::max(want[ch], 0.05f)); }
+            }
+            std::printf("display encoding %d (%s): worst relative error %.4f\n", int(e), r.BackendName().c_str(), worst);
+            CHECK(worst < 0.01f); // (RGBA16F output: ~0.1% steps)
+        }
+    }
+}
+
 void TestStorage() {
     constexpr std::uint32_t N = 10000; // agents: x, y, vx, vy
     std::vector<std::uint32_t> init(N * 4);
@@ -4147,6 +4182,7 @@ int main() {
     run("TestFilteredTextures", &TestFilteredTextures);
     run("TestRelease", &TestRelease);
     run("TestStorage", &TestStorage);
+    run("TestDisplayEncoding", &TestDisplayEncoding);
     run("TestLoops", &TestLoops);
     run("TestNv12", &TestNv12);
     run("TestIntOps", &TestIntOps);

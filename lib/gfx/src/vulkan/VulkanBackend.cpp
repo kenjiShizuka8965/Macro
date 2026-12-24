@@ -217,6 +217,10 @@ public:
     void ResizeWindow(std::uint32_t width, std::uint32_t height) override {
         m_windowWidth = width, m_windowHeight = height, m_swapchainDirty = true;
     }
+    void RequestHdr(bool on, float paperWhiteNits, float peakNits) override {
+        m_wantHdr = on, m_paperWhiteNits = paperWhiteNits, m_peakNits = peakNits, m_swapchainDirty = true;
+    }
+    DisplayOutput Display() const override { return m_display; }
 
 private:
     // ---- setup ----
@@ -281,6 +285,10 @@ private:
     std::vector<std::string> m_deviceExtensions; ///< what the device offers (Capabilities)
     std::uint32_t m_queueFamily = 0;
     bool m_surfaceExtensions = false, m_swapchainExtension = false;
+    bool m_colorSpaces = false, m_hdrMetadata = false; ///< VK_EXT_swapchain_colorspace / VK_EXT_hdr_metadata enabled
+    bool m_wantHdr = false;
+    float m_paperWhiteNits = 200.0f, m_peakNits = 1000.0f;
+    DisplayOutput m_display{};                         ///< what the current swapchain expects
     VkDevice m_device = VK_NULL_HANDLE;
     VkQueue m_queue = VK_NULL_HANDLE;
     std::string m_deviceName;
@@ -380,6 +388,7 @@ bool VulkanBackend::CreateInstance(std::string& error) {
         for (const char* platform : {"VK_KHR_xlib_surface", "VK_KHR_wayland_surface", "VK_KHR_win32_surface", "VK_EXT_metal_surface"}) {
             if (has(platform)) { extensions.push_back(platform), m_surfaceExtensions = true; }
         }
+        if (has("VK_EXT_swapchain_colorspace")) { extensions.push_back("VK_EXT_swapchain_colorspace"), m_colorSpaces = true; } // (HDR swapchains)
     }
     // What OpenXR (or another sharer) asked for: GetVulkanDeviceRequest, set before the renderer starts.
     const VulkanDeviceRequest& request = GetVulkanDeviceRequest();
@@ -503,6 +512,7 @@ bool VulkanBackend::CreateDevice(std::string& error) {
         if (m_surfaceExtensions && std::strcmp(e.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0) {
             extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME), m_swapchainExtension = true;
         }
+        if (m_surfaceExtensions && std::strcmp(e.extensionName, "VK_EXT_hdr_metadata") == 0) { extensions.push_back("VK_EXT_hdr_metadata"), m_hdrMetadata = true; }
     }
     for (const std::string& e : GetVulkanDeviceRequest().deviceExtensions) { // VR's needs
         if (std::none_of(available.begin(), available.end(), [&](const VkExtensionProperties& a) { return e == a.extensionName; })) {
@@ -1931,7 +1941,24 @@ bool VulkanBackend::RecreateSwapchain() {
     };
     VkSurfaceFormatKHR chosen = formats[0];
     bool srgb = false;
+    m_display = {};
+    if (m_wantHdr && m_colorSpaces) { // HDR: scRGB (fp16, linear, 1.0 = 80 nits) first, else HDR10 (10-bit PQ, Rec.2020)
+        auto find = [&](VkFormat format, VkColorSpaceKHR space) {
+            return std::find_if(formats.begin(), formats.end(), [&](const VkSurfaceFormatKHR& f) { return f.format == format && f.colorSpace == space && blitDst(format); });
+        };
+        const float headroom = std::max(1.0f, m_peakNits / std::max(m_paperWhiteNits, 1.0f));
+        if (auto it = find(VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT); it != formats.end()) {
+            chosen = *it, srgb = true, m_display = {DisplayEncoding::ExtendedLinear, m_paperWhiteNits / 80.0f, m_paperWhiteNits, headroom};
+        } else if (auto it10 = find(VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT); it10 != formats.end()) {
+            chosen = *it10, srgb = true, m_display = {DisplayEncoding::Hdr10, 1.0f, m_paperWhiteNits, headroom};
+        } else {
+            LogPrintf(LogLevel::Info, "[vulkan] HDR asked for, but the display offers no scRGB / HDR10 swapchain: SDR\n");
+        }
+    } else if (m_wantHdr) {
+        LogPrintf(LogLevel::Info, "[vulkan] HDR asked for, but the loader has no VK_EXT_swapchain_colorspace: SDR\n");
+    }
     for (const VkSurfaceFormatKHR& f : formats) {
+        if (srgb) { break; }
         if ((f.format == VK_FORMAT_B8G8R8A8_SRGB || f.format == VK_FORMAT_R8G8B8A8_SRGB) && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR && blitDst(f.format)) {
             chosen = f, srgb = true;
             break;
@@ -1984,6 +2011,16 @@ bool VulkanBackend::RecreateSwapchain() {
     m_rendered.clear(), m_swapImages.clear();
     if (r != VK_SUCCESS) { m_swapchain = VK_NULL_HANDLE; return false; }
     m_swapFormat = chosen.format;
+    if (m_display.encoding != DisplayEncoding::Sdr && m_hdrMetadata) { // tell the display what to expect (it may tone map less)
+        if (const auto setHdr = reinterpret_cast<PFN_vkSetHdrMetadataEXT>(m_api.vkGetDeviceProcAddr(m_device, "vkSetHdrMetadataEXT"))) {
+            VkHdrMetadataEXT md{VK_STRUCTURE_TYPE_HDR_METADATA_EXT};
+            md.displayPrimaryRed = {0.708f, 0.292f}, md.displayPrimaryGreen = {0.170f, 0.797f}, md.displayPrimaryBlue = {0.131f, 0.046f}; // Rec.2020
+            md.whitePoint = {0.3127f, 0.3290f};
+            md.maxLuminance = m_peakNits, md.minLuminance = 0.001f;
+            md.maxContentLightLevel = m_peakNits, md.maxFrameAverageLightLevel = m_paperWhiteNits;
+            setHdr(m_device, 1, &m_swapchain, &md);
+        }
+    }
     count = 0;
     m_api.vkGetSwapchainImagesKHR(m_device, m_swapchain, &count, nullptr);
     m_swapImages.resize(count);

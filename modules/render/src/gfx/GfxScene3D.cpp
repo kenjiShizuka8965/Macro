@@ -412,7 +412,9 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         }
     }
     // Unlit: the colour as given on screen, so pre-inverted through the tone map that follows the passes.
-    const Expr unlitColour = tone.aces ? Combine(AcesInverse(base.x()), AcesInverse(base.y()), AcesInverse(base.z()), 1.0f) * Combine(uInvExposure.x(), uInvExposure.x(), uInvExposure.x(), 1.0f)
+    // (uInvExposure: 1 / exposure, the display peak, 1 / peak - the tone map is peak * ACES(x / peak))
+    const Expr ib = base * uInvExposure.z(), ip = uInvExposure.x() * uInvExposure.y();
+    const Expr unlitColour = tone.aces ? Combine(AcesInverse(ib.x()), AcesInverse(ib.y()), AcesInverse(ib.z()), 1.0f) * Combine(ip, ip, ip, 1.0f)
                                        : Combine(base.x(), base.y(), base.z(), 1.0f);
     Expr metallic = material.x(), roughness = material.y();
     if (slot[1] >= 0) {
@@ -1762,10 +1764,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     // Tone mapping (a pass after the lit passes): the clear colour and unlit materials are pre-inverted.
     const bool aces = view.toneMap == View3D::ToneMap::Aces;
     const float exposure = std::max(view.exposure, 1e-4f);
-    auto toScene = [&](float srgb) { const float l = SrgbToLinear(srgb); return aces ? AcesInverse(l) / exposure : l; };
+    const float peak = m_headroom;
+    auto toScene = [&](float srgb) { const float l = SrgbToLinear(srgb); return aces ? peak * AcesInverse(l / peak) / exposure : l; };
     const std::array<float, 4> clearScene{toScene(view.clear[0]), toScene(view.clear[1]), toScene(view.clear[2]), view.clear[3]};
     ToneUse toneUse;
-    toneUse.aces = aces, toneUse.inverseExposure = {1.0f / exposure, 0, 0, 0};
+    toneUse.aces = aces, toneUse.inverseExposure = {1.0f / exposure, peak, 1.0f / peak, 0};
     litUniforms.push_back(toneUse.inverseExposure);
     if (clusterBuffer.IsValid()) { litUniforms.push_back(clusterParams), litUniforms.push_back(clusterRange); } // (LitFragment: after 1 / exposure)
     if (skyLut.IsValid()) { litUniforms.insert(litUniforms.end(), atmosphereUse.uniforms.begin(), atmosphereUse.uniforms.end()); } // (then the atmosphere's)
@@ -2259,14 +2262,25 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             }
         }
         const float strength = std::clamp(view.grading.strength, 0.0f, 1.0f);
-        colour = f.Kernel("3D tone map " + tag + (exposureSlot >= 0 ? "E" : "") + (lutSlot >= 0 ? "G" + std::to_string(lutSize) : ""), inputs, d,
-                          [aces, exposure, exposureSlot, lutSlot, lutSize, strength](KernelContext& k) {
+        // HDR displays: the curve's shoulder moves up to the display's peak (peak * ACES(x / peak): the same slope
+        // in the shadows, highlights up to `peak` times SDR white instead of clipped at white). The grading LUT
+        // works on 0..1, so it sees the value over the peak.
+        const float peak = m_headroom;
+        colour = f.Kernel("3D tone map " + tag + (exposureSlot >= 0 ? "E" : "") + (lutSlot >= 0 ? "G" + std::to_string(lutSize) : "") + (peak > 1.0f ? "H" : ""), inputs, d,
+                          [aces, exposure, exposureSlot, lutSlot, lutSize, strength, peak](KernelContext& k) {
             const Expr c = k.Sample(0);
             Expr e = Expr(exposure);
             if (exposureSlot >= 0) { e = e * Exp(k.SampleUV(exposureSlot, gfx::Combine(0.5f, 0.5f, 0.0f, 0.0f)).x() * 0.6931472f); } // (log2 of the correction)
             const Expr x = Combine(c.x(), c.y(), c.z(), 0.0f) * e;
-            Expr m = aces ? AcesFitted(x) : Saturate(x);
-            if (lutSlot >= 0) m = ApplyLut(k, lutSlot, lutSize, Saturate(m), k.Uniform({strength, 0, 0, 0}).x());
+            Expr m;
+            if (peak > 1.0f) {
+                const Expr p = k.Uniform({peak, 1.0f / peak, 0, 0});
+                m = aces ? AcesFitted(x * p.y()) * p.x() : Min(Max(x, Expr(0.0f)), p.x());
+                if (lutSlot >= 0) m = ApplyLut(k, lutSlot, lutSize, Saturate(m * p.y()), k.Uniform({strength, 0, 0, 0}).x()) * p.x();
+            } else {
+                m = aces ? AcesFitted(x) : Saturate(x);
+                if (lutSlot >= 0) m = ApplyLut(k, lutSlot, lutSize, Saturate(m), k.Uniform({strength, 0, 0, 0}).x());
+            }
             return Combine(m.x(), m.y(), m.z(), c.w());
         });
     }

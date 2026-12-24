@@ -83,6 +83,12 @@ public:
     virtual std::vector<std::pair<std::string, double>> TakeTimings() { return {}; }
     /// The GPU's capabilities in one line (gfx: GpuCapabilities::Summary), or empty. (Kept last: vtable order.)
     virtual std::string GpuSummary() const { return {}; }
+    /// HDR display output where the window's display has it (Vulkan scRGB / HDR10, Metal EDR); SDR otherwise.
+    /// `paperWhiteNits`: how bright SDR white (UI, text) looks; `peakNits`: the display's brightest. The 3D tone map
+    /// then keeps highlights up to the display's headroom (peak / paper white) instead of clipping them at white.
+    virtual void SetHdrOutput(bool on, float paperWhiteNits = 200.0f, float peakNits = 1000.0f) { (void)on, (void)paperWhiteNits, (void)peakNits; }
+    /// The display's headroom over SDR white in use (1 = SDR output).
+    virtual float DisplayHeadroom() const { return 1.0f; }
 };
 
 /// Picks the device implementation that matches the context's API (GL family -> GLRenderDevice).

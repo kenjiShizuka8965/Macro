@@ -36,6 +36,9 @@
 #include "../MslEmitter.hpp"
 
 extern "C" id MTLCreateSystemDefaultDevice(void);
+extern "C" void* CGColorSpaceCreateWithName(const void* name); // CoreGraphics (EDR: an extended linear sRGB layer)
+extern "C" void CGColorSpaceRelease(void* space);
+extern "C" const void* const kCGColorSpaceExtendedLinearSRGB;
 extern "C" void* objc_autoreleasePoolPush(void);
 extern "C" void objc_autoreleasePoolPop(void* pool);
 #if defined(__x86_64__)
@@ -176,12 +179,10 @@ public:
     bool AttachWindow(const NativeWindow& window, PresentMode mode, std::string& error) override {
         if (window.system != NativeWindow::System::Cocoa || !window.window) { error = "Metal presents to Cocoa views (NSView) only"; return false; }
         id view = static_cast<id>(window.window);
+        m_view = view;
         Release(m_layer);
         m_layer = Send(SendClass("CAMetalLayer", "layer"), "retain");
         Send<void, id>(m_layer, "setDevice:", m_device);
-        // An sRGB drawable: the GPU encodes linear -> sRGB as it writes (free), instead of a pow() per channel in the
-        // present shader (measured on the M5: present cost as much as all the drawing).
-        Send<void, NSUInteger>(m_layer, "setPixelFormat:", kBGRA8Unorm_sRGB);
         Send<void, bool>(m_layer, "setFramebufferOnly:", true);
         Send<void, bool>(m_layer, "setDisplaySyncEnabled:", mode == PresentMode::VSync); // off: present at once (may tear)
         // A layer-hosting view: set the layer first, then ask for layer backing.
@@ -190,10 +191,36 @@ public:
         id nsWindow = Send(view, "window");
         Send<void, double>(m_layer, "setContentsScale:", nsWindow ? Send<double>(nsWindow, "backingScaleFactor") : 1.0);
         ResizeWindow(window.width, window.height);
-        if (!m_present) { m_present = RenderPipeline(std::string("#define LINEAR_OUT 1\n") + kMslPresent, kBGRA8Unorm_sRGB, 0); }
-        if (!m_presentTexture) { m_presentTexture = RenderPipeline(std::string("#define LINEAR_OUT 1\n") + kMslPresentTexture, kBGRA8Unorm_sRGB, 0); }
+        ConfigureLayer();
         return m_present != nullptr || (error = "present shader failed to compile", false);
     }
+
+    /// The drawable's format: sRGB 8-bit (the GPU encodes linear -> sRGB as it writes - free, where a pow() per
+    /// channel in the present shader cost as much as all the drawing on the M5), or with HDR asked for and an EDR
+    /// screen, RGBA16Float in extended linear sRGB (1.0 = SDR white, brighter up to the screen's headroom).
+    void ConfigureLayer() {
+        if (!m_layer) { return; }
+        id nsWindow = m_view ? Send(m_view, "window") : nullptr;
+        id screen = nsWindow ? Send(nsWindow, "screen") : nullptr;
+        const double potential = screen && Send<bool, SEL>(screen, "respondsToSelector:", sel_registerName("maximumPotentialExtendedDynamicRangeColorComponentValue"))
+                                     ? Send<double>(screen, "maximumPotentialExtendedDynamicRangeColorComponentValue") : 1.0;
+        const bool hdr = m_wantHdr && potential > 1.0;
+        const NSUInteger format = hdr ? kRGBA16Float : kBGRA8Unorm_sRGB;
+        Send<void, NSUInteger>(m_layer, "setPixelFormat:", format);
+        Send<void, bool>(m_layer, "setWantsExtendedDynamicRangeContent:", hdr);
+        void* space = hdr ? CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB) : nullptr;
+        Send<void, void*>(m_layer, "setColorspace:", space);
+        if (space) { CGColorSpaceRelease(space); }
+        m_display = hdr ? DisplayOutput{DisplayEncoding::ExtendedLinear, 1.0f, m_paperWhiteNits, float(potential)} : DisplayOutput{};
+        if (format != m_presentFormat || !m_present) {
+            Release(m_present), Release(m_presentTexture);
+            m_present = RenderPipeline(std::string("#define LINEAR_OUT 1\n") + kMslPresent, format, 0);
+            m_presentTexture = RenderPipeline(std::string("#define LINEAR_OUT 1\n") + kMslPresentTexture, format, 0);
+            m_presentFormat = format;
+        }
+    }
+    void RequestHdr(bool on, float paperWhiteNits, float) override { m_wantHdr = on, m_paperWhiteNits = paperWhiteNits, ConfigureLayer(); }
+    DisplayOutput Display() const override { return m_display; }
 
     void ResizeWindow(std::uint32_t width, std::uint32_t height) override {
         if (m_layer && width && height) { Send<void, CGSizeD>(m_layer, "setDrawableSize:", CGSizeD{double(width), double(height)}); }
@@ -987,6 +1014,11 @@ private:
         return p;
     }
 
+    id m_view = nullptr; ///< the window's NSView (not retained: the app owns it)
+    bool m_wantHdr = false;
+    float m_paperWhiteNits = 200.0f;
+    DisplayOutput m_display{};
+    NSUInteger m_presentFormat = 0;
     id m_device = nullptr, m_queue = nullptr, m_heap = nullptr, m_layer = nullptr, m_pack = nullptr, m_present = nullptr, m_presentTexture = nullptr;
     std::string m_deviceName;
     double m_drawableWaitMs = 0.0;

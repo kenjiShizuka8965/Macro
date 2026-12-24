@@ -31,6 +31,8 @@ public:
     using TextureLookup = std::function<gfx::Image(TextureId)>;
 
     void SetLayerKind(std::uint8_t kind) { m_layerKind = kind; } ///< NedoSettings::layers (chosen at boot by lib::Autotune)
+    /// The display's brightest value in units of SDR white (gfx::DisplayOutput::headroom; 1 = SDR): the tone map's peak.
+    void SetDisplayHeadroom(float headroom) { m_headroom = std::max(headroom, 1.0f); }
     void CreateMesh(std::uint32_t id, const MeshData& mesh);
     void UpdateVertices(std::uint32_t id, std::span<const Vertex3D> vertices);
     void DestroyMesh(std::uint32_t id);
@@ -80,6 +82,7 @@ private:
     gfx::Image DrawSoftBodyMesh(gfx::FrameBuilder& f, SoftBodyState& st, const XpbdBody& body, gfx::StorageBuffer particles, gfx::Image target,
                                 const std::string& depth, const Mat4& viewProjection, Color colour, std::uint64_t id);
     std::uint8_t m_layerKind = 0;
+    float m_headroom = 1.0f;
     gfx::Image m_depth;
     std::unordered_map<std::uint64_t, std::uint32_t> m_simGeneration; ///< bumped by ResetSimulation: new storage names
     std::unordered_map<std::uint64_t, ParticleEmitter> m_particles; ///< DrawParticles emitters by id

@@ -265,6 +265,8 @@ NativeGraphics Renderer::Native() const { return m->backend->Native(); }
 bool Renderer::AttachWindow(const NativeWindow& window, PresentMode mode) { return m->backend->AttachWindow(window, mode, m->windowError); }
 void Renderer::ResizeWindow(std::uint32_t width, std::uint32_t height) { m->backend->ResizeWindow(width, height); }
 const std::string& Renderer::WindowError() const { return m->windowError; }
+void Renderer::RequestHdr(bool on, float paperWhiteNits, float peakNits) { m->backend->RequestHdr(on, paperWhiteNits, peakNits); }
+DisplayOutput Renderer::Display() const { return m->backend->Display(); }
 const std::string& Renderer::BackendError() const { return m->backendError; }
 CompileOptions& Renderer::Options() noexcept { return m->options; }
 const std::string& Renderer::LastPlanText() const { return m->lastText; }

@@ -207,6 +207,11 @@ public:
                 SetError("gfx: cannot present to the window: " + m_renderer->WindowError());
                 return false;
             }
+            if (const char* hdr = std::getenv("MACRO_HDR"); hdr && *hdr == '1') { // MACRO_HDR=1 [MACRO_HDR_PAPER_WHITE=200] [MACRO_HDR_PEAK=1000]
+                const char* white = std::getenv("MACRO_HDR_PAPER_WHITE");
+                const char* peak = std::getenv("MACRO_HDR_PEAK");
+                m_renderer->RequestHdr(true, white ? float(std::atof(white)) : 200.0f, peak ? float(std::atof(peak)) : 1000.0f);
+            }
         }
         return true;
     }
@@ -238,6 +243,10 @@ public:
         return true;
     }
     GraphicsApi Api() const override { return m_api; }
+    void SetHdrOutput(bool on, float paperWhiteNits, float peakNits) override {
+        if (m_renderer) { m_renderer->RequestHdr(on, paperWhiteNits, peakNits); }
+    }
+    float DisplayHeadroom() const override { return m_renderer ? m_renderer->Display().headroom : 1.0f; }
     std::string GpuSummary() const override { return m_renderer ? m_renderer->Capabilities().Summary() + m_tuned : std::string(); }
     std::string Description() const override {
         return m_renderer ? "gfx / " + m_renderer->BackendName() + (m_window.system == NativeWindow::System::None ? " (offscreen)" : "") : "gfx";
@@ -301,6 +310,7 @@ public:
 
     void Execute(const RenderFrame& frame) override {
         LockGuard lock(m_mutex); // textures and materials stay put while the frame records them
+        m_scene.SetDisplayHeadroom(m_renderer->Display().headroom); // (HDR: the tone map keeps highlights up to it)
         const auto W = std::uint32_t(std::max(1.0f, frame.framebufferSize.x)), H = std::uint32_t(std::max(1.0f, frame.framebufferSize.y));
         if (m_window.system != NativeWindow::System::None && (W != m_window.width || H != m_window.height)) {
             m_window.width = W, m_window.height = H;
@@ -372,7 +382,7 @@ public:
         }
         f.ClearScissor();
         if (frame.capture) { f.ReadbackLater(image, frame.capture); } // screenshot, delivered when the GPU is done
-        f.Present(image);
+        f.Present(f.EncodeForDisplay(image, m_renderer->Display())); // (SDR: unchanged)
         const auto tEnd = Clock::now();
         const gfx::FrameStats stats = m_renderer->EndFrame();
         m_scene.EndFrame();

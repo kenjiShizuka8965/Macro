@@ -404,6 +404,31 @@ void FrameBuilder::Present(Image image) {
     Push(std::move(n));
 }
 
+Image FrameBuilder::EncodeForDisplay(Image linear, const DisplayOutput& display) {
+    if (display.encoding == DisplayEncoding::Sdr || !linear.IsValid()) { return linear; }
+    const Image in[] = {linear};
+    const ImageDesc out{linear.desc.width, linear.desc.height, Format::RGBA16F};
+    if (display.encoding == DisplayEncoding::ExtendedLinear) {
+        const float s = display.whiteScale;
+        return Kernel("display extended linear", in, out, [s](KernelContext& k) {
+            const Expr c = k.Sample(0);
+            return Combine(c.x() * k.Uniform(s).x(), c.y() * k.Uniform(s).x(), c.z() * k.Uniform(s).x(), c.w());
+        });
+    }
+    // HDR10: Rec.709 -> Rec.2020 (BT.2087), SDR white at paperWhiteNits, then the PQ curve (SMPTE ST 2084).
+    const float scale = display.paperWhiteNits / 10000.0f;
+    return Kernel("display hdr10", in, out, [scale](KernelContext& k) {
+        const Expr c = Max(k.Sample(0), Expr(0.0f));
+        const Expr r = c.x() * 0.6274040f + c.y() * 0.3292820f + c.z() * 0.0433136f;
+        const Expr g = c.x() * 0.0690970f + c.y() * 0.9195400f + c.z() * 0.0113612f;
+        const Expr b = c.x() * 0.0163916f + c.y() * 0.0880132f + c.z() * 0.8955950f;
+        const Expr y = Min(Combine(r, g, b, 0.0f) * k.Uniform(scale).x(), Expr(1.0f));
+        const Expr p = Pow(Max(y, Expr(1e-10f)), Expr(0.1593017578125f));
+        const Expr e = Pow((p * 18.8515625f + 0.8359375f) / (p * 18.6875f + 1.0f), Expr(78.84375f));
+        return Combine(e.x(), e.y(), e.z(), c.w());
+    });
+}
+
 std::uint64_t FrameShape(const FrameBuilder& frame) {
     std::uint64_t h = 0xcbf29ce484222325ull;
     for (const FrameNode& n : frame.Nodes()) {

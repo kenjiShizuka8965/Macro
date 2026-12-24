@@ -34,6 +34,9 @@ public:
         return false;
     }
     virtual void ResizeWindow(std::uint32_t, std::uint32_t) {}
+    /// HDR output (Renderer::RequestHdr / Display): backends without it stay Sdr.
+    virtual void RequestHdr(bool, float, float) {}
+    virtual DisplayOutput Display() const { return {}; }
     /// Driver-compiled programs kept between runs. An empty key: this backend has nothing to keep.
     virtual std::string ProgramCacheKey() const { return {}; }
     virtual bool LoadProgramCache(const ByteBuffer&) { return false; }
