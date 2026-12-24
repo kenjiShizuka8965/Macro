@@ -75,4 +75,9 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
 - Toggle it while looking at the forest, walk towards / away from the trees past ~35 m (WASD + Shift).
 - Expect: the far forest looks the same; trees pop between quad and mesh at the switch distance (no cross-fade yet).
 - Report: how visible the switch is, any trees missing / black / floating, frame time with and without on the 7900 XTX
-  (triangles in the HUD drop from ~1M to ~76k). Also try `--renderer gl` (not checked here).
+  (triangles in the HUD drop from ~1M to ~76k). Also try `--renderer gl` (works here under llvmpipe).
+
+### M13. Decisions waiting for you (not tests)
+- docs/design/ModsAndEditor.md: the WASM mod runner (15b) and the editor / UI toolkit (16) choices - reply per item.
+- Turbo Racers 2P split screen: the engine side is ready (viewports, per-player actions); say when to unpark the game.
+- CI: create ~/.macro-ci/p2p-shared.key on each runner if you want the p2p job (TODO); xtx p2p relay loss to look at.

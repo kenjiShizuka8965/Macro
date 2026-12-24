@@ -1188,3 +1188,4 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] Octahedral (all-around, incl. from above) views + blending between neighbours; bake albedo + normals and relight; cross-fade at the switch distance; GL renderer check (render targets as 3D textures); shadows from impostors; a test.
 - gfx device: 3D views can now sample earlier views' targets in the same frame (and kept ones later).
 - [x] (24 Dec) Font pair kerning (kern + GPOS pairs, Latin-1) in DrawText / MeasureText: Archivo Black 369 pairs; UI reftests 47/47.
+- [ ] tools/dev/gen_cmake.py is stale (still lists ENet, drops most of the render module): CMakeLists.txt was synced by hand 24 Dec (ASan build works); update the generator to read engineModule() lists before using it again.
