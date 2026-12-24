@@ -1555,4 +1555,9 @@
 - core/src/mods/WasmJit.hpp + WasmJitX64.cpp: baseline JIT from the register IR (slots in memory; rbx frame, r12/r13 memory base/size, r14 context). SysV + Win64. Native: arithmetic, compares, branches (fused), br_table jump tables, loads/stores with bounds checks, calls (direct rel32, imports / call_indirect via helpers), fuel / interrupt / deadline, select, globals, SSE float ops (round via SSE4.1, lzcnt/tzcnt/popcnt by CPUID). Rare ops run one interpreted instruction (JitAccess::Step). W^X (mmap RW -> RX; VirtualAlloc/VirtualProtect).
 - CompileOptions::jit (default on where supported). Spec suite now 5 passes (interp x3, jit, jit+fuel+NaN): 134655 assertions pass.
 - fib(27): interpreter 8 ms -> JIT ~1.1-1.9 ms; countdown loop 2.35 -> 0.26 ns/iteration.
-- Web build: SpinLock-free InternType kept std::mutex (wasi has it; it lacked lock_guard include), ModManager file IO via stdio, directory listing native-only.
+- Web build: InternType uses SpinLock (no std::mutex on wasi), ModManager file IO via stdio, directory listing native-only.
+
+## 2026-12-24 12:10 - 15b: AArch64 JIT; JIT split into common + backends
+- core/src/mods/WasmJit.cpp (executable memory incl. Apple MAP_JIT + pthread_jit_write_protect_np + icache flush, helpers, JitRun), WasmJitX64.cpp, WasmJitArm64.cpp (x19 frame, x20/x21 memory, x22 context; never x18; native fmin/fmax/frint*, NEON popcount, ucvtf).
+- Tested as an aarch64-linux-musl binary under qemu-user (qemu-user-static .deb unpacked to /tmp/qemu; tools/dev/wasm_test_arm64.sh): all 134655 spec assertions pass (one bug found: F64Sqrt fell outside the "double" op range). macOS-specific JIT memory paths untested until the Mac CI runners run wasm-test.
+- qemu timings (emulated, only relative): fib(27) interp 60 ms -> jit 10 ms.

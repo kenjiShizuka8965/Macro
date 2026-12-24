@@ -7,12 +7,6 @@
 
 #if defined(__x86_64__) || defined(_M_X64)
 #define MACRO_WASM_JIT_X64 1
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <sys/mman.h>
-#include <unistd.h>
-#endif
 #if defined(_MSC_VER)
 #include <intrin.h>
 #else
@@ -22,26 +16,7 @@
 
 namespace macro::wasm {
 
-JitCode::~JitCode() {
 #if defined(MACRO_WASM_JIT_X64)
-    if (memory) {
-#if defined(_WIN32)
-        VirtualFree(memory, 0, MEM_RELEASE);
-#else
-        munmap(memory, size);
-#endif
-    }
-#endif
-}
-
-#if !defined(MACRO_WASM_JIT_X64)
-
-bool JitAvailable() { return false; }
-bool JitSupported() { return false; }
-std::shared_ptr<JitCode> JitCompile(const Module&, std::string* error) { if (error) { *error = "no JIT for this CPU"; } return nullptr; }
-Trap JitRun(Instance&, Instance&, std::uint32_t, std::uint64_t*) { return Trap::HostError; }
-
-#else
 
 namespace {
 
@@ -168,6 +143,7 @@ struct Asm {
     void StoreXmm64(std::uint32_t slot, int xmm) { B(0x66); Rex(false, xmm, 0, FP); B(0x0f); B(0xd6); Mem(xmm, FP, S(slot)); } // movq [m], xmm
 };
 
+using namespace jit;
 constexpr std::int32_t kCtxMemBase = 0, kCtxMemSize = 8, kCtxStackEnd = 16, kCtxFuel = 24, kCtxEntryRsp = 32, kCtxDepth = 40,
                        kCtxClock = 44, kCtxInterrupt = 48, kCtxGlobals = 56, kCtxTrap = 64;
 static_assert(offsetof(JitContext, memSize) == kCtxMemSize && offsetof(JitContext, stackEnd) == kCtxStackEnd &&
@@ -175,67 +151,6 @@ static_assert(offsetof(JitContext, memSize) == kCtxMemSize && offsetof(JitContex
               offsetof(JitContext, depthLeft) == kCtxDepth && offsetof(JitContext, clockCountdown) == kCtxClock &&
               offsetof(JitContext, interrupt) == kCtxInterrupt && offsetof(JitContext, globals) == kCtxGlobals &&
               offsetof(JitContext, trapCode) == kCtxTrap, "JitContext layout");
-
-// ---- helpers called from jitted code (platform C ABI). They return a Trap (0 = carry on) unless noted.
-void SyncMemory(JitContext* ctx) {
-    auto& mems = JitAccess::Memories(*ctx->inst);
-    if (mems.empty()) { ctx->memBase = nullptr, ctx->memSize = 0; return; }
-    ctx->memBase = mems[0]->bytes.data(), ctx->memSize = mems[0]->bytes.size();
-}
-std::uint32_t HelperSlow(JitContext* ctx, std::uint64_t* fp, const std::uint32_t* ir) {
-    std::uint32_t code[12];
-    const Op op = Op(ir[0]);
-    const std::size_t n = kOpWords[std::size_t(op)];
-    std::copy_n(ir, n, code);
-    code[n] = std::uint32_t(Op::Return);
-    JitAccess::Fuel(*ctx->root) = ctx->fuel;
-    const Trap t = JitAccess::Step(*ctx->root, *ctx->inst, fp, code);
-    SyncMemory(ctx);
-    return std::uint32_t(t);
-}
-// calls function `index` of the instance (an import: host or another instance)
-std::uint32_t HelperCallImport(JitContext* ctx, std::uint64_t index, std::uint64_t* calleeFp) {
-    const FuncInst& f = *JitAccess::Funcs(*ctx->inst)[std::size_t(index)];
-    JitAccess::Fuel(*ctx->root) = ctx->fuel;
-    std::uint64_t*& reentry = JitAccess::Reentry(*ctx->root);
-    std::uint64_t* saved = reentry;
-    reentry = calleeFp + std::max(f.type.params.size(), f.type.results.size()) + 1;
-    const Trap t = f.owner ? JitAccess::RunFunc(*ctx->root, f, calleeFp) : f.host(*ctx->inst, calleeFp);
-    reentry = saved;
-    ctx->fuel = JitAccess::Fuel(*ctx->root);
-    SyncMemory(ctx);
-    return std::uint32_t(t);
-}
-// call_indirect: returns 0 = trapped (ctx->trapCode), 1 = called here, else the native entry to call
-std::uint64_t HelperIndirect(JitContext* ctx, std::uint64_t typeAndTable, std::uint64_t elem, std::uint64_t* calleeFp) {
-    const TableInst& t = *JitAccess::Tables(*ctx->inst)[std::size_t(typeAndTable >> 32)];
-    const std::uint32_t typeId = std::uint32_t(typeAndTable);
-    const std::uint32_t i = std::uint32_t(elem);
-    if (i >= t.elements.size()) { ctx->trapCode = std::uint32_t(Trap::UndefinedElement); return 0; }
-    const FuncInst* f = reinterpret_cast<const FuncInst*>(std::uintptr_t(t.elements[i]));
-    if (!f) { ctx->trapCode = std::uint32_t(Trap::UninitializedElement); return 0; }
-    if (f->typeId != typeId) { ctx->trapCode = std::uint32_t(Trap::IndirectCallTypeMismatch); return 0; }
-    if (f->owner == ctx->inst) {
-        const Module& m = JitAccess::Mod(*ctx->inst);
-        return reinterpret_cast<std::uint64_t>(m.jit->funcs[f->index - m.numImportedFuncs]);
-    }
-    JitAccess::Fuel(*ctx->root) = ctx->fuel;
-    std::uint64_t*& reentry = JitAccess::Reentry(*ctx->root);
-    std::uint64_t* saved = reentry;
-    reentry = calleeFp + std::max(f->type.params.size(), f->type.results.size()) + 1;
-    const Trap tr = f->owner ? JitAccess::RunFunc(*ctx->root, *f, calleeFp) : f->host(*ctx->inst, calleeFp);
-    reentry = saved;
-    ctx->fuel = JitAccess::Fuel(*ctx->root);
-    SyncMemory(ctx);
-    if (tr != Trap::None) { ctx->trapCode = std::uint32_t(tr); return 0; }
-    return 1;
-}
-std::uint32_t HelperClock(JitContext* ctx) {
-    const std::int64_t deadline = JitAccess::Deadline(*ctx->root);
-    ctx->clockCountdown = deadline ? 256 : 0x7fffffff;
-    if (deadline && Instance::NowNs() > deadline) { return std::uint32_t(Trap::Interrupted); }
-    return 0;
-}
 
 struct Fixup { std::size_t at; std::uint32_t irTarget; };
 
@@ -704,10 +619,7 @@ bool Compiler::Function(const CompiledFunc& f, std::size_t& entry) {
 
 } // namespace
 
-bool JitAvailable() { return true; }
-bool JitSupported() { return true; }
-
-std::shared_ptr<JitCode> JitCompile(const Module& module, std::string* error) {
+bool JitCompileX64(const Module& module, JitOutput& out, std::string* error) {
     Asm a;
     // trampoline: Trap entry(JitContext* ctx, uint64_t* fp, void* code)
     const std::size_t entry = a.Pos();
@@ -738,48 +650,14 @@ std::shared_ptr<JitCode> JitCompile(const Module& module, std::string* error) {
     c.trapCommon = trapCommon;
     std::vector<std::size_t> entries(module.funcs.size());
     for (std::size_t i = 0; i < module.funcs.size(); ++i) {
-        if (!c.Function(module.funcs[i], entries[i])) { if (error) { *error = "jit: bad branch target"; } return nullptr; }
+        if (!c.Function(module.funcs[i], entries[i])) { if (error) { *error = "jit: bad branch target"; } return false; }
     }
     for (const auto& [at, idx] : c.CallFixups()) { a.Patch32(at, std::uint32_t(entries[idx] - (at + 4))); }
 
-    auto code = std::make_shared<JitCode>();
-    const std::size_t size = (a.c.size() + 4095) & ~std::size_t(4095);
-#if defined(_WIN32)
-    void* mem = VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (!mem) { if (error) { *error = "jit: no memory"; } return nullptr; }
-    std::memcpy(mem, a.c.data(), a.c.size());
-    DWORD old;
-    VirtualProtect(mem, size, PAGE_EXECUTE_READ, &old);
-    FlushInstructionCache(GetCurrentProcess(), mem, size);
-#else
-    void* mem = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (mem == MAP_FAILED) { if (error) { *error = "jit: no memory"; } return nullptr; }
-    std::memcpy(mem, a.c.data(), a.c.size());
-    if (mprotect(mem, size, PROT_READ | PROT_EXEC) != 0) { munmap(mem, size); if (error) { *error = "jit: cannot make code executable"; } return nullptr; }
-#endif
-    code->memory = static_cast<std::uint8_t*>(mem), code->size = size;
-    code->entry = code->memory + entry;
-    for (std::size_t e : entries) { code->funcs.push_back(code->memory + e); }
-    return code;
-}
-
-Trap JitRun(Instance& root, Instance& inst, std::uint32_t funcIndex, std::uint64_t* fp) {
-    const Module& m = JitAccess::Mod(inst);
-    JitContext ctx{};
-    ctx.root = &root, ctx.inst = &inst;
-    SyncMemory(&ctx);
-    std::vector<std::uint64_t>& stack = JitAccess::Stack(root);
-    ctx.stackEnd = stack.data() + stack.size();
-    ctx.fuel = JitAccess::Fuel(root);
-    ctx.depthLeft = std::int32_t(JitAccess::GetLimits(root).maxCallDepth);
-    ctx.clockCountdown = JitAccess::Deadline(root) ? 256 : 0x7fffffff;
-    ctx.interrupt = &JitAccess::InterruptFlag(root);
-    ctx.globals = JitAccess::GlobalBits(inst).data();
-    using Entry = std::uint32_t (*)(JitContext*, std::uint64_t*, void*);
-    const Entry enter = reinterpret_cast<Entry>(m.jit->entry);
-    const std::uint32_t t = enter(&ctx, fp, m.jit->funcs[funcIndex - m.numImportedFuncs]);
-    JitAccess::Fuel(root) = ctx.fuel;
-    return Trap(t);
+    out.bytes = std::move(a.c);
+    out.entry = entry;
+    out.funcs = std::move(entries);
+    return true;
 }
 
 #endif

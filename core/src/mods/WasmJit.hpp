@@ -56,6 +56,22 @@ struct JitAccess {
     static Trap Step(Instance& root, Instance& inst, std::uint64_t* fp, const std::uint32_t* code);
 };
 
+/// What a backend produces: position-independent code (helpers by absolute address), the trampoline offset and
+/// each defined function's offset.
+struct JitOutput {
+    std::vector<std::uint8_t> bytes;
+    std::size_t entry = 0;
+    std::vector<std::size_t> funcs;
+};
+
+namespace jit { // C++ helpers jitted code calls (platform C ABI); they return a Trap (0 = carry on) unless noted
+void SyncMemory(JitContext* ctx);
+std::uint32_t HelperSlow(JitContext* ctx, std::uint64_t* fp, const std::uint32_t* ir);
+std::uint32_t HelperCallImport(JitContext* ctx, std::uint64_t index, std::uint64_t* calleeFp);
+std::uint64_t HelperIndirect(JitContext* ctx, std::uint64_t typeAndTable, std::uint64_t elem, std::uint64_t* calleeFp);
+std::uint32_t HelperClock(JitContext* ctx);
+} // namespace jit
+
 /// Null when this CPU has no backend (the interpreter runs instead).
 std::shared_ptr<JitCode> JitCompile(const Module& module, std::string* error);
 /// Runs defined function `index` of `inst` (its module jitted), frame at fp. Fuel lives in root.
