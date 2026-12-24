@@ -1568,10 +1568,17 @@
 - module test "widgets".
 - docs/design/Mods.md written (how games / modders use 15b).
 
-## 2026-12-24 12:44 - 16 #2: own OpenType parser + shaper (no HarfBuzz / stb for layout)
+## 2026-12-24 12:26 - 16 #2: own OpenType parser + shaper (no HarfBuzz / stb for layout)
 - core/text/OpenType.hpp, core/src/text/{OpenType.cpp, Shaping.cpp, OpenTypeInternal.hpp, UnicodeCompose.inc, UnicodeMarks.inc}; tools/dev/gen_unicode_tables.py.
 - Parsing: sfnt + collections, head/hhea/OS/2 (typo metrics), hmtx, cmap 0/4/6/12 (+symbol), names, glyf (simple + composite), CFF Type 2 incl. CID-keyed (FDSelect / FDArray private subrs: the Noto CJK fonts stb_truetype mis-draws), kern table.
 - Shaping: Unicode compose / decompose like HarfBuzz, GDEF classes (or Unicode marks), lookup flags + mark filtering sets, GSUB 1-6 (+ extension), GPOS 1, 2, 4, 5, 6, 7, 8 (+ extension), mark fallback positioning, kern fallback, RTL output order, script guess.
 - Checked against HarfBuzz (uharfbuzz) on 83 installed fonts x 13 strings: 670/676 identical (the rest: HB's fallback mark offsets); outlines vs fontTools control bounds: 0 differences on Noto, Inter (CFF), Latin Modern (CFF), IPA, Noto CJK (CID CFF, .ttc).
 - core_tests "opentype": HarfBuzz goldens (tests/data/shape_golden.inc), metrics, outlines, RTL, 200 corrupted-font runs.
 - Not yet: Arabic joining, Indic, cursive, variable fonts, CFF2.
+
+## 2026-12-24 12:39 - 16 #2: MTSDF glyph atlas + shaped text drawing; stb_truetype gone
+- core/text/Msdf.hpp/.cpp: multi-channel SDF (+ true distance in alpha): corner detection / edge colouring, per-channel pseudo-distances, winding sign, msdfgen-style clash correction; cubics as 4 quadratics. Checked by rendering at 6-10x magnification (sharp corners; tiny artifacts only where gaps are below a texel).
+- render Font.cpp: our FontFace + MSDF instead of stb_truetype (CID-keyed CFF fallbacks like Noto CJK / Hiragino now usable); atlas RGBA (linear, not sRGB: the first run drew near-invisible text because the texture was sRGB); glyphs by id (Font::byGlyphId) for ligatures; GlyphAtlas::Shape per face run (font / fallback) with a cache of glyph keys (pointers broke when the Font was moved).
+- Font::Layout (shaped, or per character with kern map as before); BatchRenderer2D DrawText / MeasureText use it. GL + gfx shaders: median(rgb).
+- stb_truetype no longer compiled (stb_impl.c keeps stb_easy_font).
+- ui_demo text page renders on gl and gfx; reftests 47/47; module test font updated (AV narrower than A + V through GPOS).

@@ -1,4 +1,5 @@
-// Font baking: TrueType / OpenType -> signed-distance-field glyph atlas (stb_truetype). See macro/core/render/Font.hpp.
+// Font baking: TrueType / OpenType -> MTSDF glyph atlas (core/text: our own font parser, shaper and MSDF generator).
+// See macro/core/render/Font.hpp.
 //
 // Latin-1 is baked when the font loads; every other character the first time it is drawn (GlyphAtlas::Bake), from the
 // font itself or else from the first fallback font that has it: MACRO_FONT_FALLBACKS (a ';'-separated list of files),
@@ -15,37 +16,35 @@
 #include "macro/core/Log.hpp"
 #include "macro/core/SpinLock.hpp"
 #include "macro/core/render/IRenderDevice.hpp"
-#include "stb_truetype.h" // implementation in stb_impl.c
+#include <unordered_map>
+#include "macro/core/text/Msdf.hpp"
+#include "macro/core/text/OpenType.hpp"
 
 namespace macro {
 
 namespace {
 
-// Signed distance field glyphs (Valve, Green 2007, "Improved Alpha-Tested Magnification for Vector Textures and
-// Special Effects"): each texel stores the distance to the outline, 0.5 = on it, so one small atlas draws sharp text
-// at any size; the shader turns distance into coverage one screen pixel wide.
+// Multi-channel signed distance fields (Chlumsky 2015) with the true distance in alpha: each texel stores distances to
+// the outline (0.5 = on it) in three channels whose median keeps corners sharp, so one small atlas draws crisp text at
+// any size; the shader turns the median into coverage one screen pixel wide.
 constexpr float kBake = 48.0f;   // pixels from ascent to descent
-constexpr int kPadding = 6;      // distance range around each glyph, in baked pixels
-constexpr unsigned char kOnEdge = 128;
-constexpr float kDistScale = static_cast<float>(kOnEdge) / static_cast<float>(kPadding); // alpha per pixel of distance
+constexpr int kPadding = 4;      // distance range on each side of the outline, in baked pixels
 constexpr int kStartSize = 1024, kMaxSize = 2048; // the atlas doubles once when non-Latin text needs room (~1100 CJK glyphs)
 constexpr std::size_t kMaxFontBytes = 64u * 1024u * 1024u;
 
 /// One face of a font file (a .ttc holds several).
 struct Face {
-    std::shared_ptr<const std::vector<unsigned char>> bytes;
-    stbtt_fontinfo info{};
-    float scale = 0; ///< font units -> baked pixels
+    std::unique_ptr<text::FontFace> font;
+    float scale = 0;      ///< font units -> baked pixels
+    std::uint32_t id = 0; ///< 0 = the font itself, others = fallbacks (the high half of Font::byGlyphId keys)
 };
-
-bool InitFace(Face& f, std::shared_ptr<const std::vector<unsigned char>> bytes, int index) {
-    const int offset = stbtt_GetFontOffsetForIndex(bytes->data(), index);
-    if (offset < 0 || !stbtt_InitFont(&f.info, bytes->data(), offset)) { return false; }
-    f.bytes = std::move(bytes);
-    f.scale = stbtt_ScaleForPixelHeight(&f.info, kBake);
+bool InitFace(Face& f, const std::vector<unsigned char>& bytes, int index) {
+    f.font = text::FontFace::Load(bytes, index);
+    if (!f.font) { return false; }
+    const float height = float(f.font->ascender - f.font->descender);
+    f.scale = kBake / (height > 0 ? height : float(f.font->unitsPerEm));
     return true;
 }
-
 std::vector<std::string> SystemFallbacks() {
     std::vector<std::string> files;
     if (const char* env = std::getenv("MACRO_FONT_FALLBACKS")) { // first: the user's own choice
@@ -64,8 +63,7 @@ std::vector<std::string> SystemFallbacks() {
         files.push_back(dir + f);
     }
 #elif defined(__APPLE__)
-    // TrueType-outline fonts first: Hiragino and Apple SD Gothic are CID-keyed CFF collections, which stb_truetype
-    // draws as gibberish (seen with Japanese on macOS 15), so they come last and only for what nothing else has.
+    // (Hiragino and Apple SD Gothic are CID-keyed CFF collections: our parser reads them; they stay last as before)
     for (const char* f : {"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf",
                           "/System/Library/Fonts/STHeiti Light.ttc", "/System/Library/Fonts/STHeiti Medium.ttc",
                           "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Apple Symbols.ttf",
@@ -116,8 +114,14 @@ public:
         for (std::size_t i = 0;; ++i) {
             while (i >= m_faces.size() && m_nextFile < m_files.size()) { Open(m_files[m_nextFile++]); }
             if (i >= m_faces.size()) { return nullptr; }
-            if (stbtt_FindGlyphIndex(&m_faces[i]->info, int(codepoint)) != 0) { return m_faces[i].get(); }
+            if (m_faces[i]->font->GlyphIndex(codepoint) != 0) { return m_faces[i].get(); }
         }
+    }
+
+    /// The fallback face with this id (Face::id), or null.
+    const Face* ById(std::uint32_t id) {
+        LockGuard lock(m_mutex);
+        return id >= 1 && id <= m_faces.size() ? m_faces[id - 1].get() : nullptr;
     }
 
 private:
@@ -125,10 +129,11 @@ private:
         auto bytes = ReadFile(path);
         if (!bytes) { return; }
         int opened = 0;
-        for (int index = 0; index < 4; ++index) { // a collection's first faces (regular weights come first)
+        const int faces = std::min(text::FontFace::FaceCount(*bytes), 4);
+        for (int index = 0; index < faces; ++index) { // a collection's first faces (regular weights come first)
             auto face = std::make_unique<Face>();
-            if (!InitFace(*face, bytes, index)) { break; }
-            if (face->info.fdselect.size > 0) { continue; } // CID-keyed CFF: stb_truetype maps its glyphs wrongly (gibberish)
+            if (!InitFace(*face, *bytes, index)) { break; }
+            face->id = std::uint32_t(m_faces.size() + 1);
             m_faces.push_back(std::move(face)), ++opened;
         }
         if (opened) { LogPrintf(LogLevel::Debug, "[font] fallback %s (%d face%s)\n", path.c_str(), opened, opened == 1 ? "" : "s"); }
@@ -140,35 +145,34 @@ private:
     bool m_listed = false;
 };
 
-/// One font's atlas: the CPU copy of the distance field, the shelf packer's pen, and the GPU texture to update.
+/// One font's atlas: the CPU copy of the MTSDF texels, the shelf packer's pen, the GPU texture to update, and a cache
+/// of shaped lines (UI text is drawn every frame; shaping it once is enough).
 class GlyphAtlas final : public FontGlyphSource {
 public:
-    explicit GlyphAtlas(std::shared_ptr<const std::vector<unsigned char>> bytes) : m_alpha(std::size_t(kStartSize) * kStartSize, 0) {
-        m_ok = InitFace(m_face, std::move(bytes), 0);
+    explicit GlyphAtlas(const std::vector<unsigned char>& bytes) : m_texels(std::size_t(kStartSize) * kStartSize, 0u) {
+        m_ok = InitFace(m_face, bytes, 0);
     }
     bool Ok() const { return m_ok; }
+    const Face& Primary() const { return m_face; }
     void Attach(IRenderDevice* device, TextureId texture) { m_device = device, m_texture = texture; }
 
-    /// Packs one glyph of `face` into the atlas and describes it in `g`; false only when the atlas is full.
-    bool Add(const Face& face, std::uint32_t codepoint, Font& font, Font::Glyph& g) {
-        const int index = stbtt_FindGlyphIndex(&face.info, int(codepoint));
-        int advance = 0, bearing = 0;
-        stbtt_GetGlyphHMetrics(&face.info, index, &advance, &bearing);
+    /// Packs glyph `glyph` of `face` and describes it in `g`; false only when the atlas is full.
+    bool Add(const Face& face, std::uint32_t glyph, Font& font, Font::Glyph& g) {
         g = {};
-        g.advance = float(advance) * face.scale;
+        g.advance = face.font->Advance(glyph) * face.scale;
         g.present = true;
-        int w = 0, h = 0, xoff = 0, yoff = 0;
-        unsigned char* bitmap = stbtt_GetGlyphSDF(&face.info, face.scale, index, kPadding, kOnEdge, kDistScale, &w, &h, &xoff, &yoff);
-        if (!bitmap) { return true; } // empty glyph (space): advance only
+        std::vector<text::PathCommand> path;
+        text::MsdfGlyph m;
+        if (!face.font->Outline(glyph, path) || !text::GenerateMsdf(path, face.scale, float(kPadding), m)) { return true; } // empty (space)
+        const int w = m.width, h = m.height;
         if (m_penX + w + 1 > m_size) { m_penX = 1, m_penY += m_rowHeight + 1, m_rowHeight = 0; }
-        if (m_penY + h + 1 > m_size && !Grow(font)) { stbtt_FreeSDF(bitmap, nullptr); g.present = false; return false; }
+        if (m_penY + h + 1 > m_size && !Grow(font)) { g.present = false; return false; }
         for (int y = 0; y < h; ++y) {
-            std::memcpy(&m_alpha[std::size_t(m_penY + y) * std::size_t(m_size) + std::size_t(m_penX)], bitmap + y * w, std::size_t(w));
+            std::memcpy(&m_texels[std::size_t(m_penY + y) * std::size_t(m_size) + std::size_t(m_penX)], &m.pixels[std::size_t(y) * std::size_t(w) * 4], std::size_t(w) * 4);
         }
-        stbtt_FreeSDF(bitmap, nullptr);
         const float size = float(m_size);
         g.u0 = float(m_penX) / size, g.v0 = float(m_penY) / size, g.u1 = float(m_penX + w) / size, g.v1 = float(m_penY + h) / size;
-        g.x0 = float(xoff), g.y0 = float(yoff), g.x1 = float(xoff + w), g.y1 = float(yoff + h);
+        g.x0 = -m.originX, g.y0 = -m.originY, g.x1 = g.x0 + float(w), g.y1 = g.y0 + float(h);
         m_penX += w + 1;
         m_rowHeight = std::max(m_rowHeight, h);
         m_dirty = true;
@@ -178,16 +182,17 @@ public:
     /// Latin-1 at load.
     bool BakeLatin(Font& font) {
         for (std::uint32_t cp = Font::kFirst; cp <= Font::kLast; ++cp) {
-            if (stbtt_FindGlyphIndex(&m_face.info, int(cp)) == 0 && cp != ' ') { continue; } // a fallback may have it (Bake)
-            if (!Add(m_face, cp, font, font.glyphs[cp - Font::kFirst])) { return false; }
+            const std::uint32_t glyph = m_face.font->GlyphIndex(cp);
+            if (glyph == 0 && cp != ' ') { continue; } // a fallback may have it (Bake)
+            if (!Add(m_face, glyph, font, font.glyphs[cp - Font::kFirst])) { return false; }
         }
         return true;
     }
 
     void Bake(std::uint32_t codepoint, Font& font) override {
         Font::Glyph g;
-        const Face* face = stbtt_FindGlyphIndex(&m_face.info, int(codepoint)) != 0 ? &m_face : Fallbacks::Get().Find(codepoint);
-        if (!face || !Add(*face, codepoint, font, g)) { g = {}; } // nobody has it (or the atlas is full): '?' from now on
+        const Face* face = m_face.font->GlyphIndex(codepoint) != 0 ? &m_face : Fallbacks::Get().Find(codepoint);
+        if (!face || !Add(*face, face->font->GlyphIndex(codepoint), font, g)) { g = {}; } // nobody has it (or the atlas is full)
         font.more[codepoint] = g;
         if (!face && !m_warned) {
             m_warned = true;
@@ -195,21 +200,90 @@ public:
         }
     }
 
+    const Font::Glyph* GlyphById(const Face& face, std::uint32_t glyph, Font& font) {
+        const std::uint64_t key = std::uint64_t(face.id) << 32 | glyph;
+        auto it = font.byGlyphId.find(key);
+        if (it == font.byGlyphId.end()) {
+            Font::Glyph g;
+            if (!Add(face, glyph, font, g)) { g = {}; }
+            it = font.byGlyphId.emplace(key, g).first;
+        }
+        return it->second.present ? &it->second : nullptr;
+    }
+
+    bool Shape(std::string_view text, Font& font, std::vector<FontPlacedGlyph>& out, float& advance) override {
+        // the cache keeps glyph keys, not pointers: the Font may have been copied or moved since (asset storage)
+        if (const auto it = m_shaped.find(std::string(text)); it != m_shaped.end()) {
+            out.clear();
+            for (const CachedGlyph& c : it->second.glyphs) {
+                const Font::Glyph* g = nullptr;
+                if (c.key == kQuestion) { g = font.Find('?'); }
+                else if (const auto f = font.byGlyphId.find(c.key); f != font.byGlyphId.end() && f->second.present) { g = &f->second; }
+                else if (const Face* face = c.key >> 32 == 0 ? &m_face : Fallbacks::Get().ById(std::uint32_t(c.key >> 32))) {
+                    g = GlyphById(*face, std::uint32_t(c.key), font);
+                }
+                if (g) { out.push_back({g, c.x, c.y}); }
+            }
+            advance = it->second.advance;
+            return true;
+        }
+        out.clear();
+        std::vector<CachedGlyph> keys;
+        float pen = 0;
+        // runs of characters drawn from the same face (the font, else the fallback that has them); marks stay with
+        // the run before them so they can attach to their base
+        std::size_t runStart = 0;
+        const Face* runFace = nullptr;
+        std::vector<text::ShapedGlyph> shaped;
+        auto flush = [&](std::size_t end) {
+            if (end <= runStart || !runFace) { return; }
+            text::Shape(*runFace->font, text.substr(runStart, end - runStart), shaped);
+            for (const text::ShapedGlyph& sg : shaped) {
+                const Font::Glyph* g = sg.glyph ? GlyphById(*runFace, sg.glyph, font) : nullptr;
+                if (!g && sg.glyph == 0) { g = font.Find('?'); }
+                if (g) {
+                    const float x = pen + sg.xOffset * runFace->scale, y = -sg.yOffset * runFace->scale;
+                    out.push_back({g, x, y});
+                    keys.push_back({sg.glyph == 0 ? kQuestion : (std::uint64_t(runFace->id) << 32 | sg.glyph), x, y});
+                }
+                pen += (g && sg.glyph == 0 ? g->advance : sg.xAdvance * runFace->scale);
+            }
+        };
+        for (std::size_t i = 0; i < text.size();) {
+            const std::size_t at = i;
+            const unsigned char c = static_cast<unsigned char>(text[i]);
+            std::uint32_t cp = 0xfffd;
+            std::size_t n = 1;
+            if (c < 0x80) { cp = c; }
+            else if ((c & 0xe0) == 0xc0 && i + 1 < text.size()) { cp = (c & 31u) << 6 | (text[i + 1] & 63u), n = 2; }
+            else if ((c & 0xf0) == 0xe0 && i + 2 < text.size()) { cp = (c & 15u) << 12 | (text[i + 1] & 63u) << 6 | (text[i + 2] & 63u), n = 3; }
+            else if ((c & 0xf8) == 0xf0 && i + 3 < text.size()) { cp = (c & 7u) << 18 | (text[i + 1] & 63u) << 12 | (text[i + 2] & 63u) << 6 | (text[i + 3] & 63u), n = 4; }
+            i += n;
+            const bool combining = (cp >= 0x300 && cp < 0x370) || (cp >= 0x1ab0 && cp < 0x1b00) || (cp >= 0x20d0 && cp < 0x2100) || (cp >= 0xfe20 && cp < 0xfe30);
+            const Face* face = m_face.font->GlyphIndex(cp) != 0 || cp < 0x20 ? &m_face : Fallbacks::Get().Find(cp);
+            if (!face) { face = &m_face; } // drawn as '?'
+            if (runFace && (face == runFace || combining)) { continue; }
+            flush(at);
+            runStart = at, runFace = face;
+        }
+        flush(text.size());
+        advance = pen;
+        if (m_shaped.size() > 4096) { m_shaped.clear(); } // (a cache, not a record: start again when it grows)
+        m_shaped.emplace(std::string(text), Shaped{std::move(keys), advance});
+        return true;
+    }
+
     void Flush() override {
         if (!m_dirty || !m_device) { return; }
         m_dirty = false;
-        std::vector<std::uint32_t> rgba;
-        Rgba(rgba);
         TextureDesc desc{m_size, m_size};
         desc.filter = TextureFilter::Linear;
-        m_device->UpdateTexture(m_texture, desc, rgba.data());
+        desc.srgb = false; // distances, not colours
+        m_device->UpdateTexture(m_texture, desc, m_texels.data());
     }
 
-    /// White texels with the distance in alpha (Shape::SdfGlyph turns it into coverage).
-    void Rgba(std::vector<std::uint32_t>& rgba) const {
-        rgba.resize(m_alpha.size());
-        for (std::size_t i = 0; i < m_alpha.size(); ++i) { rgba[i] = 0x00FFFFFFu | (std::uint32_t(m_alpha[i]) << 24); }
-    }
+    /// RGBA texels: rgb = multi-channel distance, alpha = true distance (Shape::SdfGlyph takes the median of rgb).
+    void Rgba(std::vector<std::uint32_t>& rgba) const { rgba = m_texels; }
     int Size() const { return m_size; }
 
 private:
@@ -220,12 +294,13 @@ private:
             return false;
         }
         const int size = m_size * 2;
-        std::vector<unsigned char> alpha(std::size_t(size) * std::size_t(size), 0);
-        for (int y = 0; y < m_size; ++y) { std::memcpy(&alpha[std::size_t(y) * std::size_t(size)], &m_alpha[std::size_t(y) * std::size_t(m_size)], std::size_t(m_size)); }
-        m_alpha.swap(alpha);
+        std::vector<std::uint32_t> texels(std::size_t(size) * std::size_t(size), 0u);
+        for (int y = 0; y < m_size; ++y) { std::memcpy(&texels[std::size_t(y) * std::size_t(size)], &m_texels[std::size_t(y) * std::size_t(m_size)], std::size_t(m_size) * 4); }
+        m_texels.swap(texels);
         auto halve = [](Font::Glyph& g) { g.u0 *= 0.5f, g.v0 *= 0.5f, g.u1 *= 0.5f, g.v1 *= 0.5f; };
         for (Font::Glyph& g : font.glyphs) { halve(g); }
         for (auto& [cp, g] : font.more) { halve(g); }
+        for (auto& [id, g] : font.byGlyphId) { halve(g); }
         // The pen continues below what is packed (the new right half of the old rows stays empty: simpler, and
         // there is room for ~1000 more glyphs anyway).
         m_penX = 1, m_penY += m_rowHeight + 1, m_rowHeight = 0;
@@ -235,8 +310,12 @@ private:
         return true;
     }
 
+    static constexpr std::uint64_t kQuestion = ~std::uint64_t(0);
+    struct CachedGlyph { std::uint64_t key; float x, y; };
+    struct Shaped { std::vector<CachedGlyph> glyphs; float advance = 0; };
     Face m_face;
-    std::vector<unsigned char> m_alpha;
+    std::vector<std::uint32_t> m_texels; // (empty texels are 0: far outside every glyph)
+    std::unordered_map<std::string, Shaped> m_shaped;
     int m_size = kStartSize, m_penX = 1, m_penY = 1, m_rowHeight = 0;
     IRenderDevice* m_device = nullptr;
     TextureId m_texture{};
@@ -246,40 +325,19 @@ private:
 } // namespace
 
 std::shared_ptr<FontGlyphSource> BakeFont(const ByteBuffer& bytes, Font& font, std::vector<std::uint32_t>& rgba) {
-    // stb_truetype trusts the file's tables (a hostile file could make it read out of bounds): fonts are meant to come
-    // from the game's own assets (or the system's). The size is capped and the font must have a valid table offset.
+    // Our parser reads only inside the file's bytes (hostile fonts cannot make it read out of bounds); the size is capped.
     if (bytes.size() < 12 || bytes.size() > kMaxFontBytes) { return nullptr; }
-    auto copy = std::make_shared<const std::vector<unsigned char>>(reinterpret_cast<const unsigned char*>(bytes.data()),
-                                                                   reinterpret_cast<const unsigned char*>(bytes.data()) + bytes.size());
-    auto atlas = std::make_shared<GlyphAtlas>(std::move(copy));
+    const std::vector<unsigned char> copy(reinterpret_cast<const unsigned char*>(bytes.data()), reinterpret_cast<const unsigned char*>(bytes.data()) + bytes.size());
+    auto atlas = std::make_shared<GlyphAtlas>(copy);
     if (!atlas->Ok()) { return nullptr; }
     font = Font{};
-    {
-        stbtt_fontinfo meta;
-        const auto* data = reinterpret_cast<const unsigned char*>(bytes.data());
-        const int offset = stbtt_GetFontOffsetForIndex(data, 0);
-        if (offset < 0 || !stbtt_InitFont(&meta, data, offset)) { return nullptr; }
-        const float scale = stbtt_ScaleForPixelHeight(&meta, kBake);
-        int ascent = 0, descent = 0, gap = 0;
-        stbtt_GetFontVMetrics(&meta, &ascent, &descent, &gap);
-        font.bakedHeight = kBake;
-        // pair kerning for Latin-1 (kern table and GPOS pair positioning: stb_truetype reads both)
-        int glyphIndex[256] = {};
-        for (int c = 32; c < 256; ++c) { glyphIndex[c] = stbtt_FindGlyphIndex(&meta, c); }
-        for (int a = 32; a < 256; ++a) {
-            if (!glyphIndex[a]) { continue; }
-            for (int b = 32; b < 256; ++b) {
-                if (!glyphIndex[b]) { continue; }
-                const int k = stbtt_GetGlyphKernAdvance(&meta, glyphIndex[a], glyphIndex[b]);
-                if (k != 0) { font.kerning[std::uint16_t(a << 8 | b)] = float(k) * scale; }
-            }
-        }
-        font.ascent = float(ascent) * scale;
-        font.descent = -float(descent) * scale;
-        font.lineGap = float(gap) * scale;
-    }
+    const Face& face = atlas->Primary();
+    font.bakedHeight = kBake;
+    font.ascent = float(face.font->ascender) * face.scale;
+    font.descent = -float(face.font->descender) * face.scale;
+    font.lineGap = float(face.font->lineGap) * face.scale;
     font.atlasWidth = font.atlasHeight = kStartSize;
-    font.sdf = true;
+    font.sdf = true, font.msdf = true;
     font.sdfSpread = float(kPadding);
     if (!atlas->BakeLatin(font)) { return nullptr; }
     atlas->Rgba(rgba);
@@ -293,7 +351,7 @@ void AttachFontTexture(Font& font, IRenderDevice* device) {
 
 bool BakeFontAtlas(const ByteBuffer& bytes, Font& font, std::vector<std::uint32_t>& rgba) {
     if (!BakeFont(bytes, font, rgba)) { return false; }
-    font.source.reset(); // Latin-1 only (tools, tests): nothing baked later
+    font.source.reset(); // Latin-1 only (tools, tests): nothing baked later (and no shaping: characters one by one)
     return true;
 }
 

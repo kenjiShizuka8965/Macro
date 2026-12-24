@@ -38,7 +38,7 @@ double LatencyMs(double inputSeconds, std::chrono::steady_clock::time_point pres
 
 namespace {
 
-/// Bakes TrueType / OpenType fonts into a glyph atlas (stb_truetype: Latin-1 now, other characters when first drawn).
+/// Bakes TrueType / OpenType fonts into an MTSDF glyph atlas (core/text: Latin-1 now, other characters when first drawn).
 class FontLoader final : public IAssetLoader {
 public:
     explicit FontLoader(IRenderDevice& device) : m_device(device) {}
@@ -52,6 +52,7 @@ public:
         if (!BakeFont(bytes, *font, rgba)) { return nullptr; }
         TextureDesc desc{font->atlasWidth, font->atlasHeight};
         desc.filter = TextureFilter::Linear;
+        desc.srgb = false; // distances, not colours (an sRGB texture would bend them)
         font->texture = m_device.CreateTexture(desc, rgba.data());
         AttachFontTexture(*font, &m_device); // other characters: baked when first drawn, the texture updated then
         IRenderDevice* device = &m_device;

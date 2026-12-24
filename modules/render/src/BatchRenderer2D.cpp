@@ -247,48 +247,33 @@ void BatchRenderer2D::DrawText(const Font& font, std::string_view text, Vec2 pos
     const float scale = height / std::max(font.ascent + font.descent, 1.0f); // baked pixels -> output units
     const float baseline = position.y - font.ascent * scale;
     const std::uint32_t c = color.ToRGBA8();
-    float pen = 0.0f; // baked pixels along the line
-    std::uint32_t previous = 0;
-    for (std::size_t i = 0; i < text.size();) {
-        const std::uint32_t cp = NextCodepoint(text, i);
-        pen += font.Kerning(previous, cp), previous = cp;
-        const Font::Glyph* g = font.Find(cp);
-        if (!g) { g = font.Find('?'); }
-        if (!g) { continue; }
-        if (g->x1 > g->x0 && g->y1 > g->y0) {
-            // Glyph boxes are y-down from the baseline; output space is y-up.
-            const Vec2 a{position.x + (pen + g->x0) * scale * iso.x, baseline - g->y0 * scale};
-            const Vec2 b{position.x + (pen + g->x1) * scale * iso.x, baseline - g->y1 * scale};
-            Instance2D in;
-            in.center = (a + b) * 0.5f;
-            in.halfSize = {std::abs(b.x - a.x) * 0.5f, std::abs(b.y - a.y) * 0.5f};
-            in.color = c;
-            in.uv[0] = g->u0; in.uv[1] = g->v0; in.uv[2] = g->u1; in.uv[3] = g->v1;
-            if (font.sdf) {
-                in.shape = static_cast<float>(Shape::SdfGlyph);
-                // alpha per atlas uv: the shader turns it into alpha per screen pixel from the uv's screen derivative, so
-                // small text keeps thin stems (fwidth of the distance itself cancels out when a stem sits between two
-                // pixel centres, and the stem vanished)
-                in.params[0] = (128.0f / 255.0f) / std::max(font.sdfSpread, 1.0f) * float(font.atlasWidth);
-            }
-            PushInstance(in, space, layer, font.texture);
+    font.Layout(text, m_placed); // shaped: ligatures, kerning, marks (baked pixels along the line)
+    for (const FontPlacedGlyph& p : m_placed) {
+        const Font::Glyph* g = p.glyph;
+        if (!(g->x1 > g->x0 && g->y1 > g->y0)) { continue; }
+        // Glyph boxes are y-down from the baseline; output space is y-up.
+        const Vec2 a{position.x + (p.x + g->x0) * scale * iso.x, baseline - (p.y + g->y0) * scale};
+        const Vec2 b{position.x + (p.x + g->x1) * scale * iso.x, baseline - (p.y + g->y1) * scale};
+        Instance2D in;
+        in.center = (a + b) * 0.5f;
+        in.halfSize = {std::abs(b.x - a.x) * 0.5f, std::abs(b.y - a.y) * 0.5f};
+        in.color = c;
+        in.uv[0] = g->u0; in.uv[1] = g->v0; in.uv[2] = g->u1; in.uv[3] = g->v1;
+        if (font.sdf) {
+            in.shape = static_cast<float>(Shape::SdfGlyph);
+            // distance per atlas uv: the shader turns it into distance per screen pixel from the uv's screen
+            // derivative, so small text keeps thin stems (fwidth of the distance itself cancels out when a stem sits
+            // between two pixel centres, and the stem vanished)
+            in.params[0] = 0.5f / std::max(font.sdfSpread, 1.0f) * float(font.atlasWidth);
         }
-        pen += g->advance;
+        PushInstance(in, space, layer, font.texture);
     }
     if (font.source) { font.source->Flush(); } // glyphs baked for this text (first use of a character) reach the GPU
 }
 
 float BatchRenderer2D::MeasureText(const Font& font, std::string_view text, float height, DrawSpace space) const {
     if (font.isFallback || !font.texture.IsValid()) { return MeasureText(text, height, space); }
-    float pen = 0.0f;
-    std::uint32_t previous = 0;
-    for (std::size_t i = 0; i < text.size();) {
-        const std::uint32_t cp = NextCodepoint(text, i);
-        pen += font.Kerning(previous, cp), previous = cp;
-        const Font::Glyph* g = font.Find(cp);
-        if (!g) { g = font.Find('?'); }
-        if (g) { pen += g->advance; }
-    }
+    const float pen = font.Layout(text, m_placed);
     return pen * height / std::max(font.ascent + font.descent, 1.0f) * IsoScale(space, m_reference).x;
 }
 

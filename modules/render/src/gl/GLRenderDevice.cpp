@@ -89,8 +89,9 @@ float Coverage(float d) { return clamp(0.5 - d / max(fwidth(d), 1e-6), 0.0, 1.0)
 // Built-in "material": textured quad, or a circle / ring / capsule evaluated as a distance field.
 constexpr const char* kShapeMaterial = R"(
 vec4 Material() {
-    if (vShape > 2.5 && vShape < 3.5) {                    // SDF glyph: distance in alpha, 0.5 = the outline
-        float a = texture(uTexture0, vUv).a;
+    if (vShape > 2.5 && vShape < 3.5) {                    // MTSDF glyph: median of rgb = distance, 0.5 = the outline
+        vec3 t = texture(uTexture0, vUv).rgb;
+        float a = max(min(t.r, t.g), min(max(t.r, t.g), t.b));
         float w = vParams.x > 0.0 ? vParams.x * 0.5 * (fwidth(vUv.x) + fwidth(vUv.y)) : fwidth(a); // alpha per screen pixel
         return vec4(vColor.rgb, vColor.a * clamp((a - 0.5) / max(w, 1e-6) + 0.5, 0.0, 1.0));
     }

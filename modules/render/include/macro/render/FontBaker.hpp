@@ -1,5 +1,5 @@
 #pragma once
-// Font baking (stb_truetype) behind the render module's font loader.
+// Font baking (core/text: OpenType parser + MSDF) behind the render module's font loader.
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -8,8 +8,8 @@
 
 namespace macro {
 
-/// Bakes a TrueType / OpenType file into `font` (metrics + glyph table) and an RGBA8 atlas (white, signed distance in
-/// alpha, font.atlasWidth x font.atlasHeight). Used by the font loader; no GPU needed (tools, tests).
+/// Bakes a TrueType / OpenType file into `font` (metrics + glyph table) and an RGBA8 atlas (MTSDF: rgb multi-channel
+/// distance, alpha true distance; font.atlasWidth x font.atlasHeight, linear - not sRGB). Used by the font loader; no GPU needed (tools, tests).
 bool BakeFontAtlas(const ByteBuffer& bytes, Font& font, std::vector<std::uint32_t>& rgba);
 
 /// As BakeFontAtlas, and keeps the baker (font.source) so characters outside Latin-1 are baked on first use, from

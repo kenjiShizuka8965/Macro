@@ -4,6 +4,7 @@
 #include <array>
 #include <string>
 #include <vector>
+#include "macro/core/render/Font.hpp"
 #include "macro/core/render/IRenderDevice.hpp"
 #include "macro/core/render/IRenderer2D.hpp"
 
@@ -141,6 +142,7 @@ private:
     std::uint16_t ClipFor(DrawSpace space);   ///< the clip of a new draw: the clip stack's, cut to the viewport
     CanvasScaler m_canvas{};
     ReferenceResolution m_reference{1920, 1080};
+    mutable std::vector<FontPlacedGlyph> m_placed; // scratch for Font::Layout (DrawText / MeasureText)
     Vec2 m_viewport{1280, 720};
     Color m_clear = Color::FromHex(0x1E1E1EFF);
     float m_time = 0.0f;

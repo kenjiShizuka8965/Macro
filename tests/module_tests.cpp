@@ -378,8 +378,7 @@ static void TestFontBake() {
     for (std::uint32_t px : rgba) { covered += (px >> 24) > 128 ? 1 : 0; }
     CHECK(covered > 10000); // the glyphs are really in the atlas (inside the outline: distance > 0.5)
     CHECK(font.sdf && font.sdfSpread > 0.0f);
-    std::printf("font: %zu kerning pairs, AV %.2f px, To %.2f px (baked at %.0f px)\n", font.kerning.size(), font.Kerning('A', 'V'), font.Kerning('T', 'o'), font.bakedHeight);
-    CHECK(!font.kerning.empty() && font.Kerning('A', 'V') < 0.0f); // (Archivo Black kerns AV)
+    CHECK(font.msdf);
     // Garbage is rejected (the loader then serves its fallback font).
     ByteBuffer junk(4096, std::byte{0x5A});
     CHECK(!BakeFontAtlas(junk, font, rgba));
@@ -405,13 +404,19 @@ static void TestFontBake() {
     CHECK(alpha && alpha->advance > 10.0f && alpha->u1 > alpha->u0);
     Font archivo;
     CHECK(BakeFont(bytes, archivo, rgba) != nullptr);
+    // shaped text (the source does it): Archivo Black kerns AV (GPOS), so "AV" is narrower than A + V
+    std::vector<FontPlacedGlyph> placed;
+    const float av = archivo.Layout("AV", placed), aw = archivo.Layout("A", placed), vw = archivo.Layout("V", placed);
+    std::printf("font: AV %.2f px vs A + V %.2f px (baked at %.0f px)\n", av, aw + vw, archivo.bakedHeight);
+    CHECK(av < aw + vw - 1.0f);
     const Font::Glyph* fromFallback = archivo.Find(0x03B2); // beta
     CHECK(fromFallback && fromFallback->x1 > fromFallback->x0);
     CHECK(archivo.Find(0x10FFFD) == nullptr && archivo.Find(0x10FFFD) == nullptr); // private use plane: nobody (asked twice: cached)
     // Many new glyphs: the atlas grows once and earlier glyphs keep pointing at their texels (UVs halved).
     const float u1Before = fromFallback->u1;
-    for (std::uint32_t cp = 0x0400; cp < 0x0500; ++cp) { archivo.Find(cp); } // Cyrillic from the fallback
-    for (std::uint32_t cp = 0x1F00; cp < 0x2000; ++cp) { archivo.Find(cp); } // Greek extended
+    for (std::uint32_t cp = 0x0100; cp < 0x0250; ++cp) { archivo.Find(cp); } // Latin extended (font / fallback)
+    for (std::uint32_t cp = 0x0400; cp < 0x0530; ++cp) { archivo.Find(cp); } // Cyrillic from the fallback
+    for (std::uint32_t cp = 0x1E00; cp < 0x2000; ++cp) { archivo.Find(cp); } // Latin / Greek extended
     CHECK(archivo.atlasWidth == 2048 && std::abs(archivo.Find(0x03B2)->u1 - u1Before * 0.5f) < 1e-6f);
 }
 

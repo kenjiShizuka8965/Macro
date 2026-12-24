@@ -1,6 +1,7 @@
 #pragma once
-// Font asset: a TrueType / OpenType file baked once into a signed-distance-field glyph atlas (stb_truetype), so text
-// stays sharp when scaled (Valve, Green 2007).
+// Font asset: a TrueType / OpenType file baked into a multi-channel signed-distance-field glyph atlas (MTSDF:
+// core/text/Msdf.hpp), so text stays sharp - corners included - at any size. Text is shaped (core/text/OpenType.hpp:
+// ligatures, kerning, marks) when the font has a shaping source; Font::Layout gives the positioned glyphs.
 //
 //     FontHandle title = ctx.assets->Load<Font>("game://fonts/Title.ttf");
 //     if (const Font* f = ctx.assets->Get(title)) { renderer.DrawText(*f, "SCORE 120", pos, height, Color::White()); }
@@ -12,6 +13,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 #include "macro/core/Assets.hpp"
@@ -23,11 +25,17 @@ struct Font;
 
 /// Bakes characters outside Latin-1 on demand (the render module's atlas; see Font::Find). Flush uploads what was
 /// baked since the last call (one texture update per text draw that needed new glyphs).
+struct FontPlacedGlyph;
 class FontGlyphSource {
 public:
     virtual ~FontGlyphSource() = default;
     virtual void Bake(std::uint32_t codepoint, Font& font) = 0; ///< adds font.more[codepoint] (present or not)
     virtual void Flush() = 0;
+    /// Shapes one line: glyphs with their pen positions in baked pixels (false: not supported, use codepoints).
+    virtual bool Shape(std::string_view text, Font& font, std::vector<FontPlacedGlyph>& out, float& advance) {
+        (void)text, (void)font, (void)out, (void)advance;
+        return false;
+    }
 };
 
 struct Font {
@@ -58,7 +66,14 @@ struct Font {
     }
     /// Glyphs baked on demand (outside Latin-1, or Latin-1 ones the font lacks), and who bakes them.
     mutable std::unordered_map<std::uint32_t, Glyph> more;
+    /// Glyphs by font glyph id (face << 32 | glyph), for shaped text (ligatures have no codepoint).
+    mutable std::unordered_map<std::uint64_t, Glyph> byGlyphId;
     std::shared_ptr<FontGlyphSource> source;
+    bool msdf = false;        ///< the atlas rgb holds a multi-channel distance (median = distance; alpha = true distance)
+
+    /// One line of text as positioned glyphs (baked pixels; x along the line, y down from the baseline); returns the
+    /// advance. Shaped when the source can (ligatures, kerning, marks), else character by character with pair kerning.
+    inline float Layout(std::string_view text, std::vector<FontPlacedGlyph>& out) const;
 
     const Glyph* Find(std::uint32_t codepoint) const {
         if (codepoint >= kFirst && codepoint <= kLast) {
@@ -75,6 +90,35 @@ struct Font {
         return it->second.present ? &it->second : nullptr;
     }
 };
+
+struct FontPlacedGlyph {
+    const Font::Glyph* glyph = nullptr;
+    float x = 0, y = 0;
+};
+
+inline float Font::Layout(std::string_view text, std::vector<FontPlacedGlyph>& out) const {
+    out.clear();
+    float advance = 0;
+    if (source && source->Shape(text, const_cast<Font&>(*this), out, advance)) { return advance; }
+    std::uint32_t previous = 0;
+    for (std::size_t i = 0; i < text.size();) { // UTF-8, invalid bytes as U+FFFD
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        std::uint32_t cp = 0xfffd;
+        std::size_t n = 1;
+        if (c < 0x80) { cp = c; }
+        else if ((c & 0xe0) == 0xc0 && i + 1 < text.size()) { cp = (c & 31u) << 6 | (text[i + 1] & 63u), n = 2; }
+        else if ((c & 0xf0) == 0xe0 && i + 2 < text.size()) { cp = (c & 15u) << 12 | (text[i + 1] & 63u) << 6 | (text[i + 2] & 63u), n = 3; }
+        else if ((c & 0xf8) == 0xf0 && i + 3 < text.size()) { cp = (c & 7u) << 18 | (text[i + 1] & 63u) << 12 | (text[i + 2] & 63u) << 6 | (text[i + 3] & 63u), n = 4; }
+        i += n;
+        advance += Kerning(previous, cp), previous = cp;
+        const Glyph* g = Find(cp);
+        if (!g) { g = Find('?'); }
+        if (!g) { continue; }
+        out.push_back({g, advance, 0});
+        advance += g->advance;
+    }
+    return advance;
+}
 
 using FontHandle = AssetHandle<Font>;
 
