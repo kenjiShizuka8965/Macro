@@ -28,6 +28,7 @@
 #include "macro/core/render/Splats.hpp"
 #include "macro/core/anim/AnimGraph.hpp"
 #include "macro/core/anim/Procedural.hpp"
+#include "macro/core/anim/Social.hpp"
 #include "macro/render/RenderModule.hpp"
 #include "macro/media/MediaModule.hpp"
 #include "macro/models/ModelsModule.hpp"
@@ -338,7 +339,7 @@ private:
             auto on = [](bool b) { return b ? "on" : "off"; };
             m_r2->DrawText(Format("--anim  [Up/Down] speed {:.1f} m/s  [K] step {}  [L] wall {}  [G] look at camera {}", m_animSpeed, on(m_step), on(m_wall), on(m_lookAtCamera)),
                            {0.01f, 0.07f}, 0.022f, Color{0.7f, 1, 0.8f, 1}, 30000, DrawSpace::Canvas);
-            m_r2->DrawText(Format("[J] sit {}  [C] cross legs {}  [P] procedural {}  [O] door {}", on(m_sitting), on(m_crossLegs), on(m_procedural), on(m_doorDemo)),
+            m_r2->DrawText(Format("[J] sit {}  [C] cross legs {}  [P] procedural {}  [O] door {}  [T] shove  lean {:.0f}%", on(m_sitting), on(m_crossLegs), on(m_procedural), on(m_doorDemo), m_lean.Weight() * 100.0f),
                            {0.01f, 0.105f}, 0.022f, Color{0.7f, 1, 0.8f, 1}, 30000, DrawSpace::Canvas);
             if (m_proc) {
                 const anim::HumanoidRig& r = m_proc->rig;
@@ -484,6 +485,7 @@ private:
             }
             m_animator = std::make_unique<Animator>(skeleton, root);
             m_proc = std::make_unique<ProceduralRig>(skeleton);
+            m_proc->layers = {&m_lean, &m_bump}; // (Social.hpp: settles back against the wall when still; T shoves)
             const HumanoidRig& r = m_proc->rig;
             ctx.log->Info("Viewer", "--anim rig: hips {} spine {} head {} eyes {}/{} legs {} arms {}", r.hips, r.spine, r.head, r.eye[0], r.eye[1], r.HasLegs(), r.HasArms());
         }
@@ -497,6 +499,7 @@ private:
             if (m_input->WasKeyPressed(Key::C)) { m_crossLegs = !m_crossLegs; }
             if (m_input->WasKeyPressed(Key::P)) { m_procedural = !m_procedural; }
             if (m_input->WasKeyPressed(Key::O)) { m_doorDemo = !m_doorDemo, m_doorAngle = 0; }
+            m_bumpNow = m_input->WasKeyPressed(Key::T);
         }
         m_level.step = m_step, m_level.wall = m_wall;
         m_animator->params.SetFloat("speed", m_sitting ? 0.0f : m_animSpeed);
@@ -525,6 +528,10 @@ private:
         if (m_doorDemo && p.door.phase == anim::DoorInteraction::Phase::Released && (m_doorRest += dt) > 2.0f) { // again
             m_doorAngle = 0, m_doorRest = 0, p.door.active = false, p.door.phase = anim::DoorInteraction::Phase::Idle;
         }
+        if (m_bumpNow && p.rig.chest >= 0) { // a shove from the front-left at 1.5 m/s: the upper body gives and springs back
+            const anim::PoseEditor at(model.data, m_animWorld);
+            m_bump.Bump(at, p.rig, at.Position(p.rig.chest) + Vec3{0.2f, 0, 0.3f}, {0, 0, -1.5f});
+        }
         p.Update(model.data, m_animWorld, &m_level, forward, m_animSpeed > 0.3f && !m_sitting, m_paused ? 0.0f : dt);
     }
     Mat4 SplatOrientation() const { return m_flip ? Mat4::Rotation(Quat::AxisAngle({1, 0, 0}, 3.14159265f)) : Mat4::Identity(); }
@@ -550,6 +557,9 @@ private:
     ServiceRegistry* m_services = nullptr;
     std::unique_ptr<anim::Animator> m_animator;
     std::unique_ptr<anim::ProceduralRig> m_proc;
+    anim::LeanOnWall m_lean;
+    anim::BumpReaction m_bump;
+    bool m_bumpNow = false;
     Mat4 m_animWorld{};
     float m_animSpeed = 0.0f, m_doorAngle = 0.0f, m_doorRest = 0.0f;
     bool m_doorDemo = false;

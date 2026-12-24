@@ -298,6 +298,25 @@ struct BodyMetrics {
     static BodyMetrics Measure(const PoseEditor& pose, const HumanoidRig& rig, Vec3 up = {0, 1, 0});
 };
 
+/// A behaviour plugged into ProceduralRig::Update without ProceduralRig knowing it (Social.hpp's lean, bump, hug):
+/// BeforeFeet layers may move the hips (foot placement then keeps the feet where they stand), AfterFeet layers work
+/// on the upper body after the feet and wall hands, before reach and gaze.
+class IPoseLayer {
+public:
+    enum class Stage : std::uint8_t { BeforeFeet, AfterFeet };
+    struct Context {
+        const IAnimationProbe* probe = nullptr;
+        Vec3 forward{0, 0, 1}, up{0, 1, 0};
+        bool moving = false;
+        float dt = 0;
+        float standing = 1;          ///< 1 - Sit::Weight()
+        const BodyMetrics* body = nullptr;
+    };
+    virtual ~IPoseLayer() = default;
+    virtual Stage When() const = 0;
+    virtual void Apply(PoseEditor& pose, const HumanoidRig& rig, const Context& context) = 0;
+};
+
 class ProceduralRig {
 public:
     explicit ProceduralRig(const Skeleton& skeleton) : rig(HumanoidRig::Detect(skeleton)) {}
@@ -310,6 +329,8 @@ public:
     Breathing breathing;
     DoorInteraction door;
     bool feetOn = true, wallHandsOn = true, reachOn = true, sitOn = true, gazeOn = true, breathingOn = true;
+    /// Extra behaviours, run in this order within their stage (not owned: the caller keeps them alive).
+    std::vector<IPoseLayer*> layers;
     /// Measured on the first Update (before any solver moves the pose); call Remeasure() after changing the model.
     BodyMetrics body;
     void Remeasure() { m_measured = false; }

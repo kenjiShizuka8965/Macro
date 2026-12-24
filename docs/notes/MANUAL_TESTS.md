@@ -36,3 +36,9 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
   `ui_demo --page that.html --renderer gl`, then `--renderer gfx`.
 - Expect: same colours in both (GL now converts NV12 on the GPU); HD clips not greenish / washed out (VUI colour now read).
 - Report: colour differences between the two, stutter, CPU use compared with before (GL used to convert on the CPU).
+
+### M6. Procedural character feel (model viewer)
+- Run `model_viewer <a humanoid .glb, e.g. CesiumMan> --anim --renderer gfx`. Stand still next to the wall (L toggles
+  it): after ~1.2 s the body should settle back against it; T shoves the upper body (springs back in ~0.5 s).
+- Report: does the lean look natural or like sliding? Does the shove feel too weak / strong / too slow to recover?
+  (Hugs, hand-holding and grip choice are tested in code only so far - a two-character demo comes later.)

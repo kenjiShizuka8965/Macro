@@ -1493,3 +1493,7 @@
 - VUI colour from FFmpeg (TestVideoVuiColour: SD-tagged 720p -> BT.601, 709-tagged 16x16 -> BT.709).
 - GL NV12 conversion on the GPU: same bars as gfx (max diff 30 at chroma edges, bars exact). Fixed on the way: the shader sources must not repeat the #version header.
 - Vulkan hwaccel / VideoToolbox / WebCodecs left (need xtx / a Mac / a browser).
+
+## 2026-12-24 07:20 — plan item 6 (procedural characters)
+- IPoseLayer + ProceduralRig::layers (BeforeFeet / AfterFeet): LeanOnWall and BumpReaction are layers now; HoldHands sets both rigs' Reach goals.
+- Hug (arms round the partner's back, one high one low, lean in, head aside) and SelectGrip (reach, line of sight, palm-first, own side, hysteresis). TestSocial covers all; model_viewer: lean layer + T shove (checked on CesiumMan).

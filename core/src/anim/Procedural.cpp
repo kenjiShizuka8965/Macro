@@ -639,12 +639,18 @@ void ProceduralRig::Update(gltf::Model& model, const Mat4& world, const IAnimati
     if (breathingOn) { breathing.Update(pose, rig, dt); }
     if (sitOn) { sit.Update(pose, rig, up, dt); }
     const float standing = 1.0f - sit.Weight();
+    const IPoseLayer::Context context{probe, forward, up, moving, dt, standing, &body};
+    auto runLayers = [&](IPoseLayer::Stage stage) {
+        for (IPoseLayer* layer : layers) { if (layer && layer->When() == stage) { layer->Apply(pose, rig, context); } }
+    };
+    runLayers(IPoseLayer::Stage::BeforeFeet);
     if (feetOn && probe) {
         feet.lockWeight = standing;
         feet.Update(pose, rig, *probe, up, dt);
     }
     if (wallHandsOn && probe && standing > 0.99f) { wallHands.Update(pose, rig, *probe, forward, up, moving, dt); }
     if (door.active || door.phase != DoorInteraction::Phase::Idle) { door.Update(*this, world.TransformPoint({0, 0, 0}), forward, up); }
+    runLayers(IPoseLayer::Stage::AfterFeet);
     if (reachOn) { reach.Update(pose, rig, up, dt); }
     if (gazeOn) { gaze.Update(pose, rig, forward, up, dt); }
 }

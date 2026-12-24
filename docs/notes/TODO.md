@@ -4,8 +4,8 @@
   plan in FootPlacement, foot lock + steer, inertialized transitions)
 - [~] report E: done 3-4 (avatar params / snapshots / jitter buffer / OSC - game-side hookup to BodyIk + ChatRoom later),
   5 contacts, 6 lip sync, 7 spring bones (cones, grab), 8 state params, 9-10 first pieces (lean, bump, hand hold -
-  not wired into ProceduralRig yet: Procedural.hpp <-> Social.hpp would cycle; hips move the feet unless footLock).
-  Left: grip selection, hugs.
+  wired into ProceduralRig 24 Dec through IPoseLayer (ProceduralRig::layers); HoldHands; Hug; SelectGrip - core tests).
+  Left: a two-character demo scene (hug / hand hold) to look at; hug arm paths vs the partner's body (no collision yet).
 - [~] 5 zero-copy video (NV12 + named hw decoders done)  - [~] 6 compute BVH4 (done) + selective RT + AO bake
 - Follow-ups from the 23 Dec visual pass (HISTORY 05:20-09:35):
   - CI: confirm after the cache epoch (m5-air at bacc970: TAS -6 and fox exit 250 gone), xtx catching up (render-

@@ -1436,6 +1436,73 @@ void TestSocial() {
         std::printf("social: hand hold - hands %.3f m apart (palms 2 x 4 cm off the grip), reachable %d\n", gap, reachable);
         CHECK(reachable && gap < 0.1f);
     }
+    { // the same through ProceduralRig: HoldHands sets both Reach goals, LeanOnWall runs as a layer
+        gltf::Model ma = model, mb = model;
+        ProceduralRig pa(skeleton), pb(skeleton);
+        pa.feetOn = pb.feetOn = false;
+        LeanOnWall lean;
+        pa.layers.push_back(&lean);
+        const Mat4 wa = Mat4::Translation({-0.35f, 0, 0}), wb = Mat4::Translation({0.35f, 0, 0});
+        bool holding = false;
+        float gap = 1;
+        for (int f = 0; f < 120; ++f) {
+            ApplyToModel(skeleton.rest, ma), ApplyToModel(skeleton.rest, mb);
+            holding = HoldHands(ma, wa, pa, 1, mb, wb, pb, 0);
+            pa.Update(ma, wa, &wall, {0, 0, -1}, false, 1.0f / 60), pb.Update(mb, wb, &wall, {0, 0, -1}, false, 1.0f / 60);
+            gap = (PoseEditor(ma, wa).Position(rig.hand[1]) - PoseEditor(mb, wb).Position(rig.hand[0])).Length();
+        }
+        std::printf("social: rig layers - hands %.3f m apart, lean weight %.2f after 2 s\n", gap, lean.Weight());
+        CHECK(holding && gap < 0.1f && lean.Weight() > 0.6f);
+    }
+    { // a hug: A at z = +0.2 facing -z, B at z = -0.2 turned to face +z; each the other's partner
+        gltf::Model ma = model, mb = model;
+        const Mat4 wa = Mat4::Translation({0, 0, 0.2f}), wb = Mat4::Translation({0, 0, -0.2f}) * Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, 3.14159265f));
+        Hug ha, hb;
+        hb.settings.highRight = false;
+        ha.active = hb.active = true;
+        float behind = 0, weight = 0;
+        Vec3 handA{}, chestB{};
+        for (int f = 0; f < 60; ++f) {
+            ApplyToModel(skeleton.rest, ma), ApplyToModel(skeleton.rest, mb);
+            PoseEditor a(ma, wa), b(mb, wb);
+            ha.partner = HugPartner::From(b, rig, {0, 0, 1}), hb.partner = HugPartner::From(a, rig, {0, 0, -1});
+            const IPoseLayer::Context c{nullptr, {0, 0, -1}, {0, 1, 0}, false, 1.0f / 60, 1.0f, nullptr};
+            IPoseLayer::Context cb = c;
+            cb.forward = {0, 0, 1};
+            ha.Apply(a, rig, c), hb.Apply(b, rig, cb);
+            handA = a.Position(rig.hand[1]), chestB = b.Position(rig.chest >= 0 ? rig.chest : rig.spine);
+            behind = Dot(handA - chestB, Vec3{0, 0, 1}) * -1.0f; // B faces +z: behind B is -z
+            weight = ha.Weight();
+        }
+        std::printf("social: hug - A's right hand %.3f m behind B's chest centre (x %.2f), weight %.2f\n", behind, handA.x - chestB.x, weight);
+        CHECK(weight == 1.0f && behind > 0.05f && std::fabs(handA.x - chestB.x) < 0.25f);
+    }
+    { // grip selection for the right hand: out of reach, behind the wall, across the body, a good one in front
+        gltf::Model m = model;
+        ApplyToModel(skeleton.rest, m);
+        PoseEditor pose(m, Mat4::Identity());
+        const Vec3 shoulder = pose.Position(rig.upperArm[1]), other = pose.Position(rig.upperArm[0]);
+        const Vec3 out = Vec3{shoulder.x - other.x, 0, 0}.Normalized();
+        const GripPoint grips[] = {{shoulder + Vec3{0, 0, -2.0f}, {0, 0, 1}},          // 0: too far
+                                   {shoulder + Vec3{0, 0, 0.3f}, {0, 0, -1}},           // 1: behind the shoulder, past the pane
+                                   {other + out * -0.3f + Vec3{0, 0, -0.3f}, {0, 0, 1}}, // 2: over on the left side
+                                   {shoulder + Vec3{0, -0.1f, -0.4f}, {0, 0, 1}},       // 3: in front, palm-first
+                                   {shoulder + Vec3{0, -0.1f, -0.42f}, {0, 0, 1}}};     // 4: nearly the same as 3
+        struct Blocker final : IAnimationProbe { // a pane between the shoulder and grip 1 (z 0.15)
+            Vec3 s;
+            std::optional<ProbeHit> Raycast(Vec3 o, Vec3 d, float max) const override {
+                if (d.z <= 1e-4f) { return std::nullopt; }
+                const float t = (s.z + 0.15f - o.z) / d.z;
+                return t >= 0 && t <= max ? std::optional<ProbeHit>(ProbeHit{o + d * t, {0, 0, -1}, t}) : std::nullopt;
+            }
+        } blocker;
+        blocker.s = shoulder;
+        const GripChoice pick = SelectGrip(pose, rig, 1, grips, &blocker);
+        const GripChoice keep = SelectGrip(pose, rig, 1, grips, &blocker, 4);
+        const GripChoice noProbe = SelectGrip(pose, rig, 1, std::span<const GripPoint>(grips, 3));
+        std::printf("social: grip - picked %d (want 3), held 4 stays %d, without the probe among 0-2 picks %d (want 1)\n", pick.index, keep.index, noProbe.index);
+        CHECK(pick.index == 3 && keep.index == 4 && noProbe.index == 1);
+    }
 }
 
 /// Procedural animation and the animation graph on the test humanoid.
