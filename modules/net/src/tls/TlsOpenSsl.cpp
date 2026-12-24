@@ -110,12 +110,13 @@ public:
         if (!m_ctx) { error = LastError("SSL_CTX_new"); return false; }
         a.SSL_CTX_ctrl(m_ctx, kCtrlSetMinProto, kTls12, nullptr);
         if (o.server) {
+            if (o.certPem.empty() || o.keyPem.empty()) { error = "server certificate / key: missing"; return false; }
             void* certBio = a.BIO_new_mem_buf(o.certPem.data(), int(o.certPem.size()));
-            void* cert = a.PEM_read_bio_X509(certBio, nullptr, nullptr, nullptr);
-            a.BIO_free(certBio);
+            void* cert = certBio ? a.PEM_read_bio_X509(certBio, nullptr, nullptr, nullptr) : nullptr;
+            if (certBio) { a.BIO_free(certBio); }
             void* keyBio = a.BIO_new_mem_buf(o.keyPem.data(), int(o.keyPem.size()));
-            void* key = a.PEM_read_bio_PrivateKey(keyBio, nullptr, nullptr, nullptr);
-            a.BIO_free(keyBio);
+            void* key = keyBio ? a.PEM_read_bio_PrivateKey(keyBio, nullptr, nullptr, nullptr) : nullptr;
+            if (keyBio) { a.BIO_free(keyBio); }
             const bool used = cert && key && a.SSL_CTX_use_certificate(m_ctx, cert) == 1 && a.SSL_CTX_use_PrivateKey(m_ctx, key) == 1;
             if (cert) { a.X509_free(cert); }
             if (key) { a.EVP_PKEY_free(key); }
@@ -125,10 +126,10 @@ public:
             a.SSL_CTX_set_verify(m_ctx, kVerifyPeer, nullptr);
             if (!o.extraCaPem.empty()) {
                 void* bio = a.BIO_new_mem_buf(o.extraCaPem.data(), int(o.extraCaPem.size()));
-                for (void* cert; (cert = a.PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) != nullptr;) {
+                for (void* cert; bio && (cert = a.PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) != nullptr;) {
                     a.X509_STORE_add_cert(a.SSL_CTX_get_cert_store(m_ctx), cert), a.X509_free(cert);
                 }
-                a.BIO_free(bio);
+                if (bio) { a.BIO_free(bio); }
                 while (a.ERR_get_error() != 0) {} // (the end of the PEM list reads as an error)
             }
         }
