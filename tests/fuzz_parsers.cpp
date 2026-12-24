@@ -66,6 +66,11 @@ int main(int argc, char** argv) {
         "v 0 0 0\nv 1 0 0 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvn 0 0 1\nusemtl m\nf 1/1/1 2/2/1 3/-1/-1 -1\nf 1//1 2//1 3\n",
         "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\n"
         "element face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0 255 0 0\n1 0 0 0 255 0\n0 1 0 0 0 255\n3 0 1 2\n",
+        "#usda 1.0\n(\n upAxis = \"Z\"\n)\ndef Xform \"W\" { float3 xformOp:rotateXYZ = (0, 0, 90)\n uniform token[] xformOpOrder = [\"xformOp:rotateXYZ\"]\n"
+        " def Mesh \"M\" { int[] faceVertexCounts = [3]\n int[] faceVertexIndices = [0, 1, 2]\n point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n"
+        " texCoord2f[] primvars:st = [(0,0)] ( interpolation = \"faceVarying\" )\n int[] primvars:st:indices = [0, 0, 0]\n rel material:binding = </W/L>\n }\n"
+        " def Material \"L\" { token outputs:surface.connect = </W/L/S.outputs:surface>\n def Shader \"S\" { uniform token info:id = \"UsdPreviewSurface\"\n"
+        " float inputs:roughness.timeSamples = { 0: 0.5, 1: 0.2 }\n } } }\n",
         "solid t\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid t\n"};
     const char alphabet[] = ":+-.0123456789abcxyzKeyPadAxis/ \n=_\xff\x80{}[],\"";
     auto pool = CreateJobSystem(0);
@@ -95,7 +100,7 @@ int main(int argc, char** argv) {
         (void)Json::Parse(s).Dump();
         gltf::Model model;
         (void)gltf::Load({reinterpret_cast<const std::byte*>(s.data()), s.size()}, {}, model);
-        for (const char* name : {"a.obj", "a.ply", "a.stl"}) { gltf::Model m; (void)meshfmt::Load({reinterpret_cast<const std::byte*>(s.data()), s.size()}, name, {}, m); }
+        for (const char* name : {"a.obj", "a.ply", "a.stl", "a.usda", "a.usdz"}) { gltf::Model m; (void)meshfmt::Load({reinterpret_cast<const std::byte*>(s.data()), s.size()}, name, {}, m); }
         (void)ParseBudgets(s);
         const std::span<const std::byte> bytes{reinterpret_cast<const std::byte*>(s.data()), s.size()};
         for (const char* format : {"ply", "splat", "spz"}) { (void)LoadGaussianCloud(bytes, format); }

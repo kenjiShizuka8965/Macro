@@ -1783,3 +1783,6 @@
 ## 2026-12-24 21:21
 - glTF: EXT_texture_avif; texture extension images preferred with the core image as fallback, decoded only when used; KHR_xmp_json_ld accepted; KHR_texture_basisu warns and falls back.
 - New core/MeshFormats (meshfmt::Load): OBJ + MTL (flat faces unless `s` groups, per-material primitives, v-flip, Ns/Pr/Pm/d/Tr, map_Kd/bump/map_Ke), STL (binary by size, ASCII), PLY (ascii / binary LE / BE, colours, lists, point clouds). ModelLoader and model_viewer read them; model_viewer tells splat PLYs from mesh PLYs by header. Core test TestMeshFormats, fuzz seeds, TAS tests/tas/mesh_formats.tas with tests/data/meshes.
+
+## 2026-12-24 21:35
+- USD import (core/Usd): .usda parser (prims, xform ops in order, Mesh with primvars of any interpolation + indices, orientation, GeomSubset material binds, UsdPreviewSurface + UsdUVTexture, upAxis / metersPerUnit, first time sample) and .usdz (stored zip). .usdc reports "not read yet". Through meshfmt::Load, ModelLoader and model_viewer. gltf::SetMatrix shared. TestUsd (usda + in-memory usdz), fuzz seed, TAS line, tests/data/meshes/scene.usda + texture.

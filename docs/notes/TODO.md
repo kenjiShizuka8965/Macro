@@ -69,7 +69,8 @@
 
 ## H. USD and others
 - [x] OBJ (+MTL) / PLY / STL importers (core MeshFormats, 2026-12-24)
-- [ ] USDA -> USDC -> USDZ; FBX (binary, via ufbx vendored?)
+- [x] USDA + USDZ import (core/Usd, 2026-12-24)
+- [ ] USDC (crate: LZ4 + integer coding), USD skeletons / animation / references; FBX (binary, via ufbx vendored?)
 
 ## I. Steamworks
 - [ ] steam module (-Dsteamworks_sdk=PATH; SDK at /home/claude/work/sdk/sdk, NEVER committed; app 480): identity /

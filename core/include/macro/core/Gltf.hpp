@@ -195,6 +195,8 @@ using FileReader = std::function<std::optional<ByteBuffer>(std::string_view rela
 /// (may be empty when everything is embedded). Returns false with `error` set on a broken file.
 bool Load(std::span<const std::byte> bytes, const FileReader& readFile, Model& out, std::string* error = nullptr);
 
+/// Sets a node's TRS from a local matrix (decomposed; shear is lost).
+void SetMatrix(Node& node, const Mat4& local);
 /// World matrices for every node (roots downwards).
 void UpdateWorld(Model& model);
 /// The same with caller-owned scratch (reused, no allocation per call) for per-frame hot paths.

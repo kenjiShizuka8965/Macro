@@ -48,6 +48,7 @@
 #include "macro/core/Dialogue.hpp"
 #include "macro/core/Gltf.hpp"
 #include "macro/core/MeshFormats.hpp"
+#include "macro/core/Usd.hpp"
 #include "macro/core/vr/ControllerAnimator.hpp"
 #include "macro/core/mods/IModSystem.hpp"        // (interfaces for later systems: compiled here so they stay valid)
 #include "macro/core/online/IOnlineService.hpp"
@@ -393,6 +394,68 @@ static void TestMeshFormats() {
         gltf::Model t;
         CHECK(!meshfmt::Load(span(ply.substr(0, ply.size() - 6)), "c.ply", {}, t, &error)); // truncated body
     }
+}
+
+static void TestUsd() {
+    std::string text;
+    CHECK(ReadFileUtf8("tests/data/meshes/scene.usda", text)); // (the tests run from the repository root)
+    if (text.empty()) { return; }
+    const ByteBuffer albedo(16, std::byte{7});
+    auto check = [&](const gltf::Model& m, const char* what) {
+        CHECK(m.meshes.size() == 2 && m.materials.size() == 2 && m.textures.size() == 1);
+        if (m.meshes.size() != 2 || m.materials.size() != 2) { std::printf("usd (%s): %zu meshes, %zu materials\n", what, m.meshes.size(), m.materials.size()); return; }
+        const gltf::Mesh& box = m.meshes[0];
+        CHECK(box.primitives.size() == 2 && box.primitives[0].material == 0 && box.primitives[1].material == 1);
+        CHECK(box.primitives[0].indices.size() == 30 && box.primitives[1].indices.size() == 6);
+        CHECK(box.primitives[0].positions.size() == 20 && box.primitives[0].normals.size() == 20 && box.primitives[0].uv0.size() == 20); // 5 faces x 4 corners
+        CHECK(std::fabs(box.primitives[1].normals[0].z - 1.0f) < 1e-6f && box.primitives[1].uv0[0].y == 1.0f); // the top face; t flipped
+        CHECK(m.materials[0].baseColorTexture.texture == 0 && m.materials[0].roughness == 0.75f && m.images[0].bytes.size() == 16);
+        CHECK(m.materials[1].metallic == 1.0f && std::fabs(m.materials[1].baseColor.y - 0.766f) < 1e-6f);
+        const gltf::Primitive& flag = m.meshes[1].primitives[0];
+        CHECK(flag.indices.size() == 3 && flag.indices[1] == 2 && flag.colors.size() == 3 && flag.colors[0].x == 1.0f); // left-handed: wound back
+        // stage (Z up -> Y up) * World (T(0,0,1) Rz(90) S(2)) * Flag (T(0,0,2), the first time sample): flag origin at z = 1 + 2 * 2 = 5 -> y = 5
+        const int flagNode = int(std::find_if(m.nodes.begin(), m.nodes.end(), [](const gltf::Node& n) { return n.name == "Flag"; }) - m.nodes.begin());
+        CHECK(flagNode < int(m.nodes.size()));
+        if (flagNode < int(m.nodes.size())) {
+            const Vec3 o = m.nodes[std::size_t(flagNode)].world.Translation();
+            CHECK(std::fabs(o.x) < 1e-5f && std::fabs(o.y - 5.0f) < 1e-5f && std::fabs(o.z) < 1e-5f);
+            const Vec3 x = m.nodes[std::size_t(flagNode)].world.TransformPoint({1, 0, 0}) - o; // +X turned to +Y by Rz(90), scaled 2; Y stays Y... in Z-up terms
+            CHECK(std::fabs(x.x) < 1e-5f && std::fabs(x.y) < 1e-5f && std::fabs(x.z + 2.0f) < 1e-5f); // Z-up +Y -> Y-up -Z
+        }
+        CHECK(std::none_of(m.nodes.begin(), m.nodes.end(), [](const gltf::Node& n) { return n.name == "Hidden"; }));
+    };
+    std::string error;
+    gltf::Model a;
+    const bool ok = usd::Load({reinterpret_cast<const std::byte*>(text.data()), text.size()}, "scene.usda", [&](std::string_view rel) -> std::optional<ByteBuffer> {
+        return rel == "textures/albedo.png" ? std::optional<ByteBuffer>(albedo) : std::nullopt;
+    }, a, &error);
+    CHECK(ok);
+    if (!ok) { std::printf("usd: %s\n", error.c_str()); return; }
+    check(a, "usda");
+    // The same stage in a USDZ (stored zip: the layer first, then its texture in a subfolder).
+    std::string zip, central;
+    auto put16 = [](std::string& s, std::uint32_t v) { s += char(v & 0xff), s += char(v >> 8 & 0xff); };
+    auto put32 = [&](std::string& s, std::uint32_t v) { put16(s, v & 0xffff), put16(s, v >> 16); };
+    auto add = [&](const std::string& name, const std::string& data) {
+        const auto offset = std::uint32_t(zip.size());
+        put32(zip, 0x04034b50), put16(zip, 20), put16(zip, 0), put16(zip, 0), put32(zip, 0), put32(zip, 0), put32(zip, std::uint32_t(data.size())), put32(zip, std::uint32_t(data.size()));
+        put16(zip, std::uint16_t(name.size())), put16(zip, 0), zip += name, zip += data;
+        put32(central, 0x02014b50), put16(central, 20), put16(central, 20), put16(central, 0), put16(central, 0), put32(central, 0), put32(central, 0);
+        put32(central, std::uint32_t(data.size())), put32(central, std::uint32_t(data.size())), put16(central, std::uint16_t(name.size()));
+        put16(central, 0), put16(central, 0), put16(central, 0), put16(central, 0), put32(central, 0), put32(central, offset), central += name;
+    };
+    add("scene.usda", text);
+    add("textures/albedo.png", std::string(16, char(7)));
+    const auto cdAt = std::uint32_t(zip.size());
+    zip += central;
+    put32(zip, 0x06054b50), put16(zip, 0), put16(zip, 0), put16(zip, 2), put16(zip, 2), put32(zip, std::uint32_t(central.size())), put32(zip, cdAt), put16(zip, 0);
+    gltf::Model z;
+    CHECK(usd::Load({reinterpret_cast<const std::byte*>(zip.data()), zip.size()}, "scene.usdz", {}, z, &error));
+    check(z, "usdz");
+    gltf::Model bad;
+    CHECK(!usd::Load({reinterpret_cast<const std::byte*>("PXR-USDC\0\0"), 10}, "a.usd", {}, bad, &error) && error.find("crate") != std::string::npos);
+    std::string broken = text.substr(0, text.size() / 2);
+    CHECK(!usd::Load({reinterpret_cast<const std::byte*>(broken.data()), broken.size()}, "a.usda", {}, bad, &error));
 }
 
 static void TestGltfMeshopt() {
@@ -3170,6 +3233,7 @@ int main() {
     TestGltf();
     TestGltfExtensions();
     TestMeshFormats();
+    TestUsd();
     TestGltfMeshopt();
     TestDialogue();
     TestGltfDraco();

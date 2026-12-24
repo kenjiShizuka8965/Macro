@@ -564,13 +564,7 @@ struct Loader {
                 // Decompose (glTF forbids matrix on animated nodes, so TRS is only needed for consistency).
                 Mat4 mat;
                 for (int k = 0; k < 16; ++k) { (&mat.m[0][0])[k] = m[std::size_t(k)].Float(); }
-                n.translation = mat.Translation();
-                Vec3 cols[3];
-                for (int c = 0; c < 3; ++c) { cols[c] = {mat.m[c][0], mat.m[c][1], mat.m[c][2]}; }
-                n.scale = {cols[0].Length(), cols[1].Length(), cols[2].Length()};
-                if (Dot(Cross(cols[0], cols[1]), cols[2]) < 0) { n.scale.x = -n.scale.x; } // mirrored
-                const Vec3 x = cols[0] / (n.scale.x == 0 ? 1 : n.scale.x), y = cols[1] / (n.scale.y == 0 ? 1 : n.scale.y), z = cols[2] / (n.scale.z == 0 ? 1 : n.scale.z);
-                n.rotation = QuatFromBasis(x, y, z);
+                SetMatrix(n, mat);
             } else {
                 if (const Json& t = jn["translation"]; t.Size() == 3) { n.translation = {t[0].Float(), t[1].Float(), t[2].Float()}; }
                 if (const Json& r = jn["rotation"]; r.Size() == 4) { n.rotation = Quat{r[0].Float(), r[1].Float(), r[2].Float(), r[3].Float()}.Normalized(); }
@@ -887,6 +881,16 @@ bool Load(std::span<const std::byte> bytes, const FileReader& readFile, Model& o
     if (!loader.Run()) { return fail(loader.error.empty() ? "glTF is invalid" : loader.error); }
     UpdateWorld(out);
     return true;
+}
+
+void SetMatrix(Node& n, const Mat4& mat) {
+    n.translation = mat.Translation();
+    Vec3 cols[3];
+    for (int c = 0; c < 3; ++c) { cols[c] = {mat.m[c][0], mat.m[c][1], mat.m[c][2]}; }
+    n.scale = {cols[0].Length(), cols[1].Length(), cols[2].Length()};
+    if (Dot(Cross(cols[0], cols[1]), cols[2]) < 0) { n.scale.x = -n.scale.x; } // mirrored
+    const Vec3 x = cols[0] / (n.scale.x == 0 ? 1 : n.scale.x), y = cols[1] / (n.scale.y == 0 ? 1 : n.scale.y), z = cols[2] / (n.scale.z == 0 ? 1 : n.scale.z);
+    n.rotation = QuatFromBasis(x, y, z);
 }
 
 void UpdateWorld(Model& model) {

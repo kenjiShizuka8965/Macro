@@ -1,4 +1,5 @@
 #include "macro/core/MeshFormats.hpp"
+#include "macro/core/Usd.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -547,7 +548,9 @@ bool IsSplatPly(std::span<const std::byte> bytes) {
     return header.substr(0, 3) == "ply" && (header.find(" f_dc_0") != std::string_view::npos || header.find(" scale_0") != std::string_view::npos);
 }
 
-bool Supported(std::string_view extension) { return extension == "obj" || extension == "stl" || extension == "ply"; }
+bool Supported(std::string_view extension) {
+    return extension == "obj" || extension == "stl" || extension == "ply" || extension == "usda" || extension == "usdz" || extension == "usd";
+}
 
 bool Load(std::span<const std::byte> bytes, std::string_view fileName, const gltf::FileReader& readFile, gltf::Model& out, std::string* error) {
     const std::size_t dot = fileName.find_last_of('.');
@@ -556,7 +559,8 @@ bool Load(std::span<const std::byte> bytes, std::string_view fileName, const glt
     if (ext == "obj") { return LoadObj(bytes, readFile, out, error); }
     if (ext == "stl") { return LoadStl(bytes, out, error); }
     if (ext == "ply") { return LoadPly(bytes, out, error); }
-    return Fail(error, "not an OBJ, STL or PLY file name");
+    if (ext == "usda" || ext == "usdz" || ext == "usd") { return usd::Load(bytes, fileName, readFile, out, error); }
+    return Fail(error, "not an OBJ, STL, PLY or USD file name");
 }
 
 } // namespace macro::meshfmt
