@@ -113,6 +113,14 @@ std::vector<std::string> OverlayMount::List(std::string_view directory) const {
 void VirtualFileSystem::Mount(std::string scheme, std::unique_ptr<IMount> mount) { m_mounts[std::move(scheme)] = std::move(mount); }
 void VirtualFileSystem::Unmount(std::string_view scheme) { m_mounts.erase(std::string(scheme)); }
 
+std::unique_ptr<IMount> VirtualFileSystem::Take(std::string_view scheme) {
+    auto it = m_mounts.find(std::string(scheme));
+    if (it == m_mounts.end()) { return nullptr; }
+    std::unique_ptr<IMount> m = std::move(it->second);
+    m_mounts.erase(it);
+    return m;
+}
+
 IMount* VirtualFileSystem::GetMount(std::string_view scheme) const {
     auto it = m_mounts.find(std::string(scheme));
     return it == m_mounts.end() ? nullptr : it->second.get();

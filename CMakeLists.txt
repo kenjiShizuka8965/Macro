@@ -117,6 +117,7 @@ add_library(macro_core STATIC
     core/src/mods/WasmJitArm64.cpp
     core/src/mods/ModApi.cpp
     core/src/mods/ModManager.cpp
+    core/src/mods/ModsModule.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp
     core/src/simd/Fft.cpp

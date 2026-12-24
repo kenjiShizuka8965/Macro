@@ -190,6 +190,8 @@ class VirtualFileSystem {
 public:
     void Mount(std::string scheme, std::unique_ptr<IMount> mount);
     void Unmount(std::string_view scheme);
+    /// Removes a mount and hands it over (to wrap it: mods layer over game://). Null if none.
+    std::unique_ptr<IMount> Take(std::string_view scheme);
     IMount* GetMount(std::string_view scheme) const;
 
     bool Exists(const Uri& uri) const;

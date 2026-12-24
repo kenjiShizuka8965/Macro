@@ -1620,3 +1620,8 @@
 - BUG FIX (pre-existing): MACRO_REFLECT's registration variable was `inline`, so in static-lib links the linker dropped it: Parent / Transform / Transform2D were never registered in the editor and Parent links were lost on save. Now `static`.
 - TAS: `mouse X Y down|up|move` for drags (Frame::clicks carries the state). UndoStack::Version(); World::Get const overload.
 - Known limit: Transform3D positions are world space, so children of an instance always show a position override.
+
+## 2026-12-24 14:00 - mods in the engine: ModsModule + mod_tool
+- core/mods/ModsModule: scans game://mods + user://mods, applies user://mods.json (enabled + order), takes game:// (new VirtualFileSystem::Take) and mounts the mods overlay over it, runs mods in Phase::Update and logs runtime problems, provides IModSystem; Reapply / SaveChoices; Shutdown restores game://. wasm_tests covers layering, re-apply, saved choices, restore (MACRO_WASM_TEST=api runs only the API tests).
+- apps/tools/mod_tool: keygen / sign / verify / pack / install / check. Tried by hand: tampered file detected, pack + install round trip.
+- docs/design/Mods.md updated.

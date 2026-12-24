@@ -11,6 +11,8 @@ runtime, and it only sees the functions the game hands it.
 | host API | `core/mods/ModApi.hpp` | Typed host functions grouped by capability, profiles, and the generated C header. |
 | manager | `core/mods/ModManager.hpp` | `mod.json`, versions, dependencies and conflicts, load order, content overlay, running mods under budgets, packing / installing. |
 | signing | `net/ModSigning.hpp` | EdDSA (Monocypher) signatures over a mod's files. |
+| engine module | `core/mods/ModsModule.hpp` | Scans `game://mods` and `user://mods`, applies the player's saved choices (`user://mods.json`), layers mod files over `game://`, runs mods every frame, provides `IModSystem`. |
+| tool | `zig-out/bin/mod_tool` | `keygen`, `sign`, `verify`, `pack`, `install`, `check` (load order and problems of a mods folder). |
 | SDK | `sdk/mods/` (installed to `zig-out/mods/`) | `macro_mod.h` and an example mod that `zig build` compiles for wasm32. |
 
 ## For a game
@@ -29,13 +31,12 @@ cfg.gameVersion = "1.4.0";
 cfg.api = &api;
 cfg.profiles = {{"cosmetic", {"cosmetic"}}, {"gameplay", {"cosmetic", "gameplay"}, {"net"}}};
 cfg.verifySignature = net::VerifyModSignature; // optional; requireSignatures to refuse unsigned mods
-mods::ModManager mods(cfg);
-mods.Scan();                 // then SetEnabled / SetLoadOrder from the player's settings
-for (auto& problem : mods.Apply()) { ShowToPlayer(problem); }
-files.Mount("game", mods.ContentMount(std::make_unique<DirectoryMount>(gameDir + "/assets")));
-// every frame:
-mods.Update(dt);
+engine.AddModule(std::make_unique<mods::ModsModule>(cfg)); // scans, applies saved choices, layers game://, runs each frame
+// a mod menu: services.Get<IModSystem>() to list / enable / reorder; module->Reapply(), module->SaveChoices()
 ```
+
+Without the engine (tools, tests) the same works by hand: `ModManager mods(cfg); mods.Scan(); mods.Apply();`,
+`files.Mount("game", mods.ContentMount(...))`, then `mods.Update(dt)` every frame.
 
 - **Profiles decide what exists.** A function whose capability is outside the mod's profile is never offered as an
   import. A mod that asks for one fails to link at load time and gets a clear problem line: it never runs.
@@ -71,9 +72,7 @@ profile allows.
 
 ## Not done yet
 
-- **Engine integration:** the engine still has only `EngineConfig::modsOverrideGame`, which layers the whole mods
-  folder. Games wire up ModManager themselves, as shown above.
+- **Mod menu UI:** games build their own on `IModSystem` (a ready-made HTML page would help).
 - **Web:** use the browser's own WebAssembly engine instead of our interpreter (faster).
-- **Packaging:** a `macro_pack --sign-mod` command, plus key handling in a tool.
 - **Spec suite:** names.wast's first module is skipped, because the dev-time assembler rejects it. The 3.0 test suite
   will be added for any proposals we adopt (tail calls, memory64).

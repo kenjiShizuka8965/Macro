@@ -1,6 +1,6 @@
 // WebAssembly runtime tests: the official spec test suite (WebAssembly 2.0, no SIMD), converted by
 // tools/dev/wast_convert.py into tests/data/wasm_spec_2.0.pack, plus engine-specific checks (budgets, determinism,
-// host calls). Run from the repository root. MACRO_WASM_TEST=<substring> runs only matching spec files; -v prints
+// host calls). Run from the repository root. MACRO_WASM_TEST=<substring> runs only matching spec files (=api: only the API tests); -v prints
 // every failure.
 #include <cmath>
 #include <cstdio>
@@ -15,6 +15,10 @@
 #include <filesystem>
 #include <fstream>
 #include "macro/core/mods/ModManager.hpp"
+#include "macro/core/mods/ModsModule.hpp"
+#include "macro/core/Log.hpp"
+#include "macro/core/Scheduler.hpp"
+#include "macro/core/Services.hpp"
 #include "macro/core/mods/Wasm.hpp"
 
 using namespace macro::wasm;
@@ -548,6 +552,44 @@ void TestModManager() {
     gameplay.SetEnabled("cheater", true);
     CHECK(gameplay.Apply().empty() && gold == 1000000);
 
+    { // the engine module: game:// gets the mods' files layered on, mods run each frame, choices are kept
+        macro::VirtualFileSystem files;
+        fs::create_directories(root / "game" / "mods"), fs::create_directories(root / "user");
+        WriteText((root / "game" / "trees.txt").string(), "game");
+        WriteText((root / "game" / "only-game.txt").string(), "g");
+        fs::create_directories(root / "game" / "mods" / "forest");
+        fs::copy(mods / "forest", root / "game" / "mods" / "forest", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+        fs::create_directories(root / "game" / "mods" / "tree-lib");
+        fs::copy(mods / "tree-lib", root / "game" / "mods" / "tree-lib", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+        files.Mount("game", std::make_unique<macro::DirectoryMount>((root / "game").string()));
+        files.Mount("user", std::make_unique<macro::DirectoryMount>((root / "user").string(), true));
+        WriteText((root / "user" / "mods.json").string(), R"({"enabled":{"forest":true,"tree-lib":true}})");
+        macro::ServiceRegistry services;
+        macro::SystemScheduler scheduler;
+        macro::Logger log;
+        macro::World world;
+        macro::EngineContext ctx;
+        ctx.files = &files, ctx.services = &services, ctx.scheduler = &scheduler, ctx.log = &log, ctx.world = &world;
+        ModManagerConfig mc = cfg; // the default folders: game://mods and user://mods
+        mc.modFolders.clear();
+        auto module = std::make_unique<ModsModule>(mc);
+        CHECK(module->Initialize(ctx));
+        CHECK(services.Get<macro::IModSystem>() == module->Manager());
+        auto text = files.ReadText(macro::Uri("game://trees.txt"));
+        CHECK(text && *text == "forest");                                         // the mod's file wins
+        text = files.ReadText(macro::Uri("game://only-game.txt"));
+        CHECK(text && *text == "g");                                              // the game's still there
+        module->Manager()->SetEnabled("forest", false);
+        module->Reapply();
+        text = files.ReadText(macro::Uri("game://trees.txt"));
+        CHECK(text && *text == "lib");
+        CHECK(module->SaveChoices() && ReadText((root / "user" / "mods.json").string()).find("\"forest\":false") != std::string::npos);
+        scheduler.Run(macro::Phase::Update, world, macro::FrameTime{});
+        module->Shutdown(ctx);
+        text = files.ReadText(macro::Uri("game://trees.txt"));
+        CHECK(text && *text == "game");                                           // game:// as before
+    }
+
     // packing / installing
     std::vector<std::uint8_t> pack;
     CHECK(ModManager::Pack((mods / "hello").string(), pack));
@@ -570,11 +612,12 @@ void TestModManager() {
 int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) { if (std::strcmp(argv[i], "-v") == 0) { g_verbose = true; } }
     const char* filter = std::getenv("MACRO_WASM_TEST");
+    const bool apiOnly = filter && std::strcmp(filter, "api") == 0; // MACRO_WASM_TEST=api: no spec files, just the API tests
     const auto pack = LoadPack("tests/data/wasm_spec_2.0.pack");
     if (pack.empty()) { std::printf("tests/data/wasm_spec_2.0.pack missing (run from the repository root)\n"); return 1; }
     int passed = 0, failed = 0, filesFailed = 0;
     const int passes = JitSupported() ? 5 : 3;
-    for (int pass = 0; pass < passes; ++pass) {
+    for (int pass = 0; pass < (apiOnly ? 0 : passes); ++pass) {
     g_specOptions.jit = pass >= 3;
     g_specOptions.fuel = pass == 1 || pass == 2 || pass == 4, g_specOptions.canonicalNaN = pass == 2 || pass == 4;
     for (const auto& [name, data] : pack) {
@@ -589,7 +632,7 @@ int main(int argc, char** argv) {
     }
     std::printf("spec (passes: interpreter, +fuel, +canonical NaN; jit, jit+fuel+NaN): %d passed, %d failed (%d files with failures)\n", passed, failed, filesFailed);
     g_failures += failed;
-    if (!filter) {
+    if (!filter || apiOnly) {
         TestBudgets();
         TestHostCalls();
         TestDeterminism();
