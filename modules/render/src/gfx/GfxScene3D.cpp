@@ -1748,6 +1748,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                         nk = nk.Length() > 1e-6f ? nk.Normalized() : flat;
                         info[4 + k * 4] = nk.x, info[5 + k * 4] = nk.y, info[6 + k * 4] = nk.z, info[7 + k * 4] = 0.0f;
                     }
+                    info[7] = std::clamp(item.d->material.metallic, 0.0f, 1.0f), info[11] = std::clamp(item.d->material.roughness, 0.02f, 1.0f); // (the normals' w: the path tracer's lobes)
                     for (float x : info) { m_rt.info.push_back(std::bit_cast<std::uint32_t>(x)); }
                 }
             }
@@ -2341,20 +2342,30 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                                     Xyz(k.Load(2, gfx::IAdd(at, gfx::Bits(12)))) * bv);
                 n = n * Select(Dot3(n, dir), Expr(-1.0f), Expr(1.0f)); // facing the ray
                 const Expr p = Combine(o.x(), o.y(), o.z(), Expr(0.0f)) + dir * hit.x() + n * 1e-3f;
+                const Expr metallic = k.Load(2, gfx::IAdd(at, gfx::Bits(7))).x(), rough = k.Load(2, gfx::IAdd(at, gfx::Bits(11))).x();
+                const Expr pSpec = metallic * 0.96f + 0.04f;
                 // the sun: a shadow ray (next-event estimation)
                 const Expr ndl = Max(Dot3(n, u[5]), Expr(0.0f));
                 const Expr shadowOrigin = Select(hitNow * ndl - 1e-4f, p, Combine(1e9f, 1e9f, 1e9f, 0.0f));
                 const Expr shadow = gfx::RtTrace(k, 0, 1, shadowOrigin, u[5], 1000.0f, true, 1024);
                 const Expr lit = Less(shadow.y(), Expr(-0.5f)) * hitNow * ndl;
-                radiance = radiance + through * albedo * u[6] * lit;
-                // the next bounce: cosine-weighted (the cosine and 1/pi cancel against the pdf: throughput x albedo)
+                radiance = radiance + through * albedo * u[6] * (lit * (Expr(1.0f) - pSpec)); // (the diffuse lobe's share)
+                // the next bounce: diffuse (cosine-weighted: the cosine and 1/pi cancel against the pdf, throughput x
+                // albedo) or, with probability mix(0.04, 1, metallic), a glossy reflection (throughput x the specular
+                // colour: white on dielectrics, the albedo on metals) - the lobe chosen with its own weight, so no division
+                const Expr specular = Less(rnd(30 + std::uint32_t(b)), pSpec);
                 const Expr r1 = rnd(10 + 2 * std::uint32_t(b)), r2 = rnd(11 + 2 * std::uint32_t(b));
                 const Expr helper = Select(Less(Abs(n.y()), Expr(0.99f)), Combine(0.0f, 1.0f, 0.0f, 0.0f), Combine(1.0f, 0.0f, 0.0f, 0.0f));
                 const Expr t = Normalize3(Combine(helper.y() * n.z() - helper.z() * n.y(), helper.z() * n.x() - helper.x() * n.z(), helper.x() * n.y() - helper.y() * n.x(), 0.0f));
                 const Expr bt = Combine(n.y() * t.z() - n.z() * t.y(), n.z() * t.x() - n.x() * t.z(), n.x() * t.y() - n.y() * t.x(), 0.0f);
                 const Expr radial = Sqrt(r1), phi = r2 * 6.2831853f;
-                dir = Normalize3(t * (radial * Cos(phi)) + bt * (radial * Sin(phi)) + n * Sqrt(Max(1.0f - r1, Expr(0.0f))));
-                through = through * Combine(albedo.x(), albedo.y(), albedo.z(), Expr(1.0f));
+                const Expr diffuseDir = Normalize3(t * (radial * Cos(phi)) + bt * (radial * Sin(phi)) + n * Sqrt(Max(1.0f - r1, Expr(0.0f))));
+                const Expr mirror = dir - n * (Dot3(dir, n) * 2.0f);
+                Expr glossy = Normalize3(mirror + diffuseDir * (rough * rough)); // (rougher: the mirror direction spread wider)
+                glossy = Select(Dot3(glossy, n), glossy, mirror); // (never under the surface)
+                const Expr specColour = Mix(Expr(1.0f), Combine(albedo.x(), albedo.y(), albedo.z(), Expr(1.0f)), metallic);
+                dir = Select(specular - 0.5f, glossy, diffuseDir);
+                through = through * Select(specular - 0.5f, specColour, Combine(albedo.x(), albedo.y(), albedo.z(), Expr(1.0f)));
                 origin = Combine(p.x(), p.y(), p.z(), hitNow);
             }
             const Expr sample = Combine(radiance.x(), radiance.y(), radiance.z(), Expr(1.0f));
