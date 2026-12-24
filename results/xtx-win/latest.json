@@ -1,7 +1,7 @@
 {
- "commit": "c5d2968f2735228e017bce37ef61c33f8278879745d1156bf3f59a6e44b6ca68",
- "commitNumber": 536,
- "finished": "2026-12-24T21:17:05+00:00",
+ "commit": "bbb14eb9e1dcb50c6658d8f2d8d0308fb55776ebc89f1ba34ffd7f7a84017875",
+ "commitNumber": 537,
+ "finished": "2026-12-24T21:23:42+00:00",
  "full": false,
  "host": {
   "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
@@ -89,23 +89,23 @@
   "build": {
    "exit": 1,
    "failures": [
-    "error: failed updating file from .zig-cache\\o\\a45ebb7fc69c275509d727afb6515667\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
+    "error: failed updating file from .zig-cache\\o\\e810555c5c408456234f3d384515e515\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
     "error: the following build command exited with code 1:"
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 55.0,
+   "seconds": 20.5,
    "tail": [
     "install",
     "+- install net_probe failure",
-    "error: failed updating file from .zig-cache\\o\\a45ebb7fc69c275509d727afb6515667\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
+    "error: failed updating file from .zig-cache\\o\\e810555c5c408456234f3d384515e515\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
     "",
     "Build Summary: 123/125 steps succeeded (1 failed)",
     "install transitive failure",
     "+- install net_probe failure",
     "",
     "error: the following build command exited with code 1:",
-    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0xbaae4c3 -Doptimize=fast"
+    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0xdba1ec34 -Doptimize=fast"
    ],
    "timed_out": false
   },
@@ -167,6 +167,6 @@
  "machine": "xtx-win",
  "ok": false,
  "schema": 1,
- "started": "2026-12-24T21:16:07+00:00",
- "subject": "glTF: EXT_texture_avif, preferred/fallback texture images decoded on demand, KHR_xmp_json_ld"
+ "started": "2026-12-24T21:23:19+00:00",
+ "subject": "OBJ/MTL, STL and PLY importers into gltf::Model (core MeshFormats), wired into ModelLoader and model_viewer"
 }
