@@ -1,0 +1,174 @@
+{
+ "commit": "ec83e30f7311f0db10973844e2699105cf600b6a252629c336bd9afd601f1618",
+ "commitNumber": 488,
+ "finished": "2026-12-24T14:41:09+00:00",
+ "full": false,
+ "host": {
+  "cpu": "Apple M1",
+  "cpu_flags": [
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "neon"
+  ],
+  "cpus": 8,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M1"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.13.5",
+  "ram_gb": 8.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "browsers": {
+   "group": "correctness",
+   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
+   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+  },
+  "build": {
+   "exit": 0,
+   "failures": [],
+   "group": "build",
+   "metrics": [],
+   "seconds": 1.2,
+   "tail": [],
+   "timed_out": false
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": "dad27e34365e9bac97aa9cc957e836eefd7a4eeab1a67a21fea0f69712b45fdb",
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "group": "coverage",
+   "lastPassed": "67e63787c7deb63c2408c335f29d9f4aa4435f563946043c76576778087256d4",
+   "skipped": "nothing it depends on changed since 67e63787c7de"
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "c357d2391069027903288ec546dc43cb45b003e1e4f113daf26818525de5f331",
+   "skipped": "nothing it depends on changed since c357d2391069"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "dad27e34365e9bac97aa9cc957e836eefd7a4eeab1a67a21fea0f69712b45fdb",
+   "skipped": "nothing it depends on changed since dad27e34365e"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
+   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+  },
+  "p2p": {
+   "exit": 1,
+   "failures": [
+    "p2p relay relay-only macmini -> macmini: through the server, 100% loss"
+   ],
+   "group": "correctness",
+   "metrics": [
+    "p2p: macmini listens as mcr:62020f9907b845668e122d74539abc28 (3 IPv6, 1 IPv4 candidates)",
+    "p2p: router port mapping none (no PCP / NAT-PMP / UPnP answer)",
+    "p2p macmini -> xtx-linux IPv6: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s, mtu 0: no answer from <addr>",
+    "p2p macmini -> xtx-linux IPv6: NOT connected, handshake -1.0 ms, rtt p50 -1.00 / p95 -1.00 ms, ping loss -100.0%, 8 MB NOT confirmed at -1.0 Mbit/s, mtu 0: no answer from <addr>",
+    "p2p macmini -> xtx-linux IPv4: connected, handshake 856.0 ms, rtt p50 1.01 / p95 2.32 ms, ping loss 0.0%, 8 MB ok at 158.1 Mbit/s, mtu 1452",
+    "p2p relay: joined room ci with 2 resident members",
+    "p2p relay macmini -> xtx-linux: direct, rtt p50 1.8 / p95 1.9 ms, loss 0.0%",
+    "p2p relay macmini -> macmini: direct, rtt p50 1.8 / p95 3.4 ms, loss 0.0%",
+    "p2p relay relay-only: joined room ci with 2 resident members",
+    "p2p relay relay-only macmini -> xtx-linux: through the server, rtt p50 1.6 / p95 1.8 ms, loss 0.0%",
+    "p2p relay relay-only macmini -> macmini: through the server, rtt p50 -1.0 / p95 -1.0 ms, loss 100.0%",
+    "p2p relay-only probe log: net_probe: joined ci as node 3 (the server sees us at <addr>), 3 other members",
+    "p2p relay-only probe log: net_probe: member 1 (xtx-linux): through the server, rtt p50 1.6 / p95 1.8 ms, loss 0.0% (268 pings)",
+    "p2p relay-only probe log: net_probe: member 2 (macmini): through the server, rtt p50 -1.0 / p95 -1.0 ms, loss 100.0% (268 pings)",
+    "p2p relay-only probe log: net_probe: member 4 (xtx-linux-probe-relay-only): through the server, rtt p50 1.6 / p95 1.7 ms, loss 66.0% (259 pings)"
+   ],
+   "seconds": 96.0,
+   "tail": [],
+   "thread": true,
+   "timed_out": false
+  },
+  "raster": {
+   "group": "perf",
+   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
+   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+  },
+  "render-validate": {
+   "group": "perf",
+   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
+   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+  },
+  "stress": {
+   "group": "perf",
+   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
+   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
+   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
+   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+  },
+  "usage": {
+   "group": "usage",
+   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
+   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
+   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+  }
+ },
+ "machine": "macmini",
+ "ok": false,
+ "schema": 1,
+ "sizes": {
+  "bin/audio_lab": 5439624,
+  "bin/editor": 6433192,
+  "bin/gfx_crt_demo": 1367552,
+  "bin/gfx_raster_bench": 1152496,
+  "bin/gltf_info": 849080,
+  "bin/input_lab": 6415432,
+  "bin/lab3d": 8503336,
+  "bin/libstars.dylib": 494032,
+  "bin/macro_host": 6865016,
+  "bin/macro_relay": 863016,
+  "bin/media_info": 2338952,
+  "bin/mod_tool": 1133912,
+  "bin/model_viewer": 7956512,
+  "bin/net_probe": 896728,
+  "bin/net_sim": 885704,
+  "bin/net_test": 1100840,
+  "bin/op_bench": 1602248,
+  "bin/stress": 7826840,
+  "bin/subsystem_stress": 474784,
+  "bin/ui_demo": 7920136,
+  "bin/voice_chat": 7559704,
+  "bin/vr_lab": 7920488,
+  "lib/libmacro_audio.a": 283216,
+  "lib/libmacro_core.a": 4051680,
+  "lib/libmacro_gfx.a": 2632600,
+  "lib/libmacro_input.a": 152424,
+  "lib/libmacro_media.a": 257256,
+  "lib/libmacro_models.a": 122096,
+  "lib/libmacro_net.a": 988872,
+  "lib/libmacro_physics.a": 97032,
+  "lib/libmacro_physics3d.a": 94360,
+  "lib/libmacro_platform.a": 177960,
+  "lib/libmacro_render.a": 1228456,
+  "lib/libmacro_runtime.a": 370624,
+  "lib/libmacro_sim.dylib": 1471728,
+  "lib/libmacro_spatial_audio.a": 34760,
+  "lib/libmacro_ui.a": 1279392,
+  "lib/libmacro_vr.a": 109072
+ },
+ "started": "2026-12-24T14:39:31+00:00",
+ "subject": "notes: manual tests for gizmos, prefabs, RTL text, mod_tool"
+}
