@@ -763,17 +763,18 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
             auto& ch = c.channels[chi];
             const bool reliable = flags & kFlagReliable;
             if (reliable && (seq - ch.nextDeliver) > 0x7fffffffu) { continue; } // (already delivered: a retransmission)
-            auto deliver = [&](std::uint32_t s, std::vector<std::byte>&& bytes) {
+            auto deliver = [&](std::uint32_t s, std::span<const std::byte> bytes) {
                 if (flags & kFlagSequenced) {
                     if (ch.anySequenced && std::int32_t(s - ch.lastSequenced) <= 0) { return; } // (older than one delivered)
                     ch.anySequenced = true, ch.lastSequenced = s;
                 }
-                m_events.push_back({NetEvent::Type::Message, c.peer, chi, std::move(bytes), {}});
+                m_events.push_back({NetEvent::Type::Message, c.peer, chi, m_rx.Copy(bytes), {}}); // (no allocation once warm)
             };
             std::vector<std::byte> whole;
+            std::span<const std::byte> ready;
             bool complete = false;
             if (!(flags & kFlagFragment)) {
-                whole.assign(data, data + len), complete = true;
+                ready = {data, len}, complete = true; // (straight from the datagram: no copy until delivery)
             } else { // reassembly (fragment size = this fragment's length unless it is the last one)
                 auto& part = ch.partial[seq];
                 if (part.bytes.empty() && !part.complete) {
@@ -785,19 +786,19 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
                 if (len > part.remaining) { continue; }
                 part.remaining -= std::uint32_t(len);
                 std::memcpy(part.bytes.data() + offset, data, len);
-                if (part.remaining == 0) { whole = std::move(part.bytes), complete = true, c.reassembly -= total; ch.partial.erase(seq); }
+                if (part.remaining == 0) { whole = std::move(part.bytes), ready = whole, complete = true, c.reassembly -= total; ch.partial.erase(seq); }
             }
             if (!complete) { continue; }
-            if (!reliable) { deliver(seq, std::move(whole)); continue; }
+            if (!reliable) { deliver(seq, ready); continue; }
             if (seq == ch.nextDeliver) {
-                deliver(seq, std::move(whole)), ++ch.nextDeliver;
+                deliver(seq, ready), ++ch.nextDeliver;
                 for (auto pit = ch.partial.find(ch.nextDeliver); pit != ch.partial.end() && pit->second.complete; pit = ch.partial.find(ch.nextDeliver)) {
-                    deliver(pit->first, std::move(pit->second.bytes));
+                    deliver(pit->first, pit->second.bytes);
                     ch.partial.erase(pit), ++ch.nextDeliver;
                 }
-            } else { // ahead of a missing one: held until the gap fills
+            } else { // ahead of a missing one: held until the gap fills (the one case that copies into its own vector)
                 auto& held = ch.partial[seq];
-                held.bytes = std::move(whole), held.complete = true;
+                held.bytes.assign(ready.begin(), ready.end()), held.complete = true;
             }
         } else if (f == kFramePing) {
             c.ackPending = true;
@@ -894,6 +895,7 @@ void PeerTransport::Flush() {
 }
 
 void PeerTransport::Poll(std::vector<NetEvent>& out) {
+    m_rx.Reset(); // (the payloads handed out by the last Poll are no longer used)
     if (m_socket) {
         for (int round = 0; round < 64; ++round) {
             m_datagrams.clear();

@@ -299,7 +299,7 @@ int main(int argc, char** argv) {
                 else { std::printf("net_probe: %s left: %s\n", t.PeerIdentity(e.peer).c_str(), e.reason.c_str()); }
             } else if (e.type == NetEvent::Type::Message) {
                 if (e.channel == 1 && !e.payload.empty() && e.payload[0] == std::byte{'P'}) { // a ping: back as a pong
-                    std::vector<std::byte> pong = e.payload;
+                    std::vector<std::byte> pong = e.payload.ToVector();
                     pong[0] = std::byte{'Q'};
                     t.Send(e.peer, 1, pong);
                 } else if (e.channel == 1 && p && e.payload.size() == 9 && e.payload[0] == std::byte{'Q'}) {

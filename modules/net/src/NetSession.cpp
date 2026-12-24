@@ -21,7 +21,7 @@ void PutString(std::vector<std::byte>& out, const std::string& s) {
     out.insert(out.end(), reinterpret_cast<const std::byte*>(s.data()), reinterpret_cast<const std::byte*>(s.data()) + std::min<std::size_t>(s.size(), 63));
 }
 struct In {
-    const std::vector<std::byte>& b;
+    std::span<const std::byte> b;
     std::size_t at = 1; // past the message type
     bool ok = true;
     template <typename T> T Get() {

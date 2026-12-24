@@ -31,6 +31,8 @@
 #include "macro/core/EventQueue.hpp"
 #include "macro/core/JobSystem.hpp"
 #include "macro/core/Json.hpp"
+#include "macro/net/Datagram.hpp"
+#include "macro/net/PeerTransport.hpp"
 
 namespace {
 
@@ -138,7 +140,7 @@ int main(int argc, char** argv) {
         if (a == "--budget" && i + 1 < argc) { budgetMs = std::atof(argv[++i]) * 1000.0; }
         else if (a == "--only" && i + 1 < argc) { only = "," + std::string(argv[++i]) + ","; }
         else if (a == "--json" && i + 1 < argc) { jsonPath = argv[++i]; }
-        else { std::printf("usage: subsystem_stress [--only ecs,jobs,events,json,bvh,imui] [--budget seconds] [--json file]\n"); return 2; }
+        else { std::printf("usage: subsystem_stress [--only ecs,jobs,events,json,bvh,imui,net] [--budget seconds] [--json file]\n"); return 2; }
     }
     g_steps.reserve(4096), g_leaks.reserve(64); // (the report's own storage must not grow inside a leak check)
     auto want = [&](const char* name) { return only.empty() || only.find("," + std::string(name) + ",") != std::string::npos; };
@@ -256,6 +258,47 @@ int main(int argc, char** argv) {
             }
         });
     });
+    int failures = 0;
+    subsystem("net", [&] {
+        // receive path: 10k small messages (reliable + sequenced) through our UDP stack over real localhost sockets
+        // (the simulated network copies every datagram itself); after warm-up the receiver's Poll must allocate
+        // nothing: payloads are views into reused buffers
+        using namespace macro::net;
+        TransportDesc desc;
+        PeerTransport server, client;
+        std::uint16_t port = 0;
+        for (std::uint16_t p = 47000; p < 47100 && !port; ++p) { if (server.Listen(p, desc)) { port = p; } }
+        const PeerId to = client.Connect("127.0.0.1:" + std::to_string(port), desc);
+        std::vector<NetEvent> se, ce;
+        se.reserve(1024), ce.reserve(1024);
+        std::uint64_t received = 0, pollAllocs = 0, pollBytes = 0;
+        auto frame = [&](bool count) {
+            ce.clear(), client.Poll(ce);
+            se.clear();
+            const std::uint64_t a0 = g_allocs.load(), b0 = g_bytes.load();
+            server.Poll(se);
+            if (count) { pollAllocs += g_allocs.load() - a0, pollBytes += g_bytes.load() - b0; }
+            for (const NetEvent& e : se) { received += e.type == NetEvent::Type::Message; }
+        };
+        for (int i = 0; i < 50; ++i) { frame(false); }
+        std::byte msg[48] = {};
+        auto run = [&](int messages, bool count) {
+            for (int i = 0; i < messages; ++i) {
+                msg[0] = std::byte(i);
+                client.Send(to, std::uint8_t(i & 1), msg);
+                if (i % 20 == 19) { frame(count); }
+            }
+            for (int i = 0; i < 20; ++i) { frame(count); }
+        };
+        run(2000, false); // warm-up: buffers grow to their working size
+        const std::uint64_t before = received;
+        const auto t0 = std::chrono::steady_clock::now();
+        run(10000, true);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("net      receive: %llu messages, %llu allocations in the receiver's Poll (%llu bytes), %.1f ms\n",
+                    (unsigned long long)(received - before), (unsigned long long)pollAllocs, (unsigned long long)pollBytes, ms);
+        if (pollAllocs != 0) { std::printf("net      FAIL: the receive path allocated\n"), ++failures; }
+    });
     std::printf("\nheap: %llu allocations, %llu frees, %.1f MB allocated in all, %.1f MB peak RSS\n", (unsigned long long)g_allocs.load(), (unsigned long long)g_frees.load(),
                 double(g_bytes.load()) / (1024.0 * 1024.0), PeakRssMb());
     for (const Leak& l : g_leaks) { std::printf("LEAK? %s: %lld bytes still live after its tests\n", l.subsystem.c_str(), (long long)l.bytes); }
@@ -272,5 +315,5 @@ int main(int argc, char** argv) {
             std::fclose(f);
         }
     }
-    return g_leaks.empty() ? 0 : 1;
+    return g_leaks.empty() && failures == 0 ? 0 : 1;
 }

@@ -82,6 +82,7 @@ private:
     std::unordered_map<std::uint32_t, std::unique_ptr<Connection>> m_byPeer;       ///< PeerId -> connection
     std::unordered_map<std::uint32_t, Connection*> m_byLocalId;                   ///< our connection id -> connection
     std::unordered_map<NetAddress, Connection*, NetAddressHash> m_pendingByAddress; ///< handshakes in flight (client side)
+    NetPayloadArena m_rx; ///< message bytes handed out by Poll (valid until the next one)
     std::vector<NetEvent> m_events;
     std::vector<Datagram> m_datagrams;
     std::vector<std::byte> m_packet;

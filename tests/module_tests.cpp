@@ -1,5 +1,6 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
 #include "macro/net/PeerTransport.hpp"
+#include "macro/net/HttpClient.hpp"
 #include "macro/net/Mesh.hpp"
 #include "macro/net/BlobTransfer.hpp"
 #include "macro/net/ModSigning.hpp"
@@ -10,6 +11,7 @@
 #include "macro/net/ChatRoom.hpp"
 #if !defined(_WIN32) && !defined(__wasi__)
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -29,6 +31,7 @@
 #include "macro/core/SceneManager.hpp"
 #include "macro/core/audio/Acoustics.hpp"
 #include "macro/core/ThreadBudget.hpp"
+#include <deque>
 #include <chrono>
 #include <ctime>
 #include <thread>
@@ -4430,6 +4433,98 @@ void TestRollbackSession() {
 /// through loss, jitter and duplication (intact, in order), lanes (a high-priority message overtakes a bulk transfer),
 /// a pinned identity, the connection limit, disconnects and timeouts; then a real UDP round trip on localhost.
 namespace macro::net::detail { bool AeadSelfTest(); }
+/// HTTP client against a tiny server polled in the same loop: fixed length, chunked, redirect, keep-alive reuse,
+/// close-delimited bodies, Content-Encoding through the decompressor hook, 404, a refused connection, URL parsing.
+void TestHttpClient() {
+    using namespace macro::net;
+    HttpUrl u;
+    CHECK(ParseHttpUrl("http://example.com", u) && u.host == "example.com" && u.port == 80 && u.target == "/" && !u.secure);
+    CHECK(ParseHttpUrl("https://a.b:8443/x/y?q=1#frag", u) && u.secure && u.port == 8443 && u.target == "/x/y?q=1");
+    CHECK(ParseHttpUrl("http://[::1]:81?z", u) && u.host == "::1" && u.port == 81 && u.target == "/?z");
+    CHECK(!ParseHttpUrl("ftp://x", u) && !ParseHttpUrl("http://h:99999/", u) && !ParseHttpUrl("http:///", u));
+#if !defined(_WIN32) && !defined(__wasi__)
+    const int listener = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET, addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK), addr.sin_port = 0;
+    CHECK(bind(listener, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0 && listen(listener, 16) == 0);
+    socklen_t len = sizeof addr;
+    getsockname(listener, reinterpret_cast<sockaddr*>(&addr), &len);
+    const std::string base = "http://127.0.0.1:" + std::to_string(ntohs(addr.sin_port));
+    fcntl(listener, F_SETFL, O_NONBLOCK);
+    struct Conn { int fd; std::string in; bool close = false; };
+    std::vector<Conn> conns;
+    int accepted = 0;
+    auto serve = [&] {
+        for (int fd; (fd = accept(listener, nullptr, nullptr)) >= 0;) { fcntl(fd, F_SETFL, O_NONBLOCK), conns.push_back({fd, {}}), ++accepted; }
+        for (Conn& c : conns) {
+            char b[4096];
+            for (ssize_t n; (n = recv(c.fd, b, sizeof b, 0)) > 0;) { c.in.append(b, std::size_t(n)); }
+            for (std::size_t end; !c.close && (end = c.in.find("\r\n\r\n")) != std::string::npos;) {
+                const std::string req = c.in.substr(0, end);
+                c.in.erase(0, end + 4);
+                const std::string path = req.substr(req.find(' ') + 1, req.find(' ', req.find(' ') + 1) - req.find(' ') - 1);
+                std::string r;
+                if (path == "/len") { r = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX-Test: yes\r\n\r\nhello"; }
+                else if (path == "/chunked") { r = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n2;ext=1\r\nlo\r\n0\r\nTrailer: t\r\n\r\n"; }
+                else if (path == "/redirect") { r = "HTTP/1.1 302 Found\r\nLocation: /len\r\nContent-Length: 0\r\n\r\n"; }
+                else if (path == "/gz") { r = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\nzip"; }
+                else if (path == "/close") { r = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nuntil the end", c.close = true; }
+                else if (path == "/ua") { r = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(req.size()) + "\r\n\r\n" + req; }
+                else { r = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"; }
+                send(c.fd, r.data(), r.size(), MSG_NOSIGNAL);
+                if (c.close) { shutdown(c.fd, SHUT_WR); }
+            }
+        }
+    };
+    HttpClient http;
+    http.SetDecompressor([](std::span<const std::byte> in, std::vector<std::byte>& out) {
+        const std::string_view s(reinterpret_cast<const char*>(in.data()), in.size());
+        if (s != "zip") { return false; }
+        const char plain[] = "unzipped";
+        out.assign(reinterpret_cast<const std::byte*>(plain), reinterpret_cast<const std::byte*>(plain) + 8);
+        return true;
+    });
+    std::vector<HttpResponse> got;
+    auto run = [&](std::vector<std::uint32_t> ids) {
+        std::vector<HttpResponse> done;
+        for (int i = 0; i < 2000 && done.size() < ids.size(); ++i) {
+            serve();
+            got.clear(), http.Poll(got);
+            for (auto& r : got) { done.push_back(std::move(r)); }
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        std::sort(done.begin(), done.end(), [](const HttpResponse& a, const HttpResponse& b) { return a.id < b.id; });
+        return done;
+    };
+    auto r1 = run({http.Send({.url = base + "/len"})});
+    CHECK(r1.size() == 1 && r1[0].error.empty() && r1[0].status == 200 && r1[0].Text() == "hello" && r1[0].Header("X-TEST") == "yes");
+    CHECK(http.IdleConnections() == 1);
+    auto r2 = run({http.Send({.url = base + "/chunked"})});
+    CHECK(r2.size() == 1 && r2[0].Text() == "hello");
+    CHECK(accepted == 1); // (the second request reused the kept-alive connection)
+    auto r3 = run({http.Send({.url = base + "/redirect"})});
+    CHECK(r3.size() == 1 && r3[0].status == 200 && r3[0].Text() == "hello" && r3[0].url == base + "/len");
+    auto r4 = run({http.Send({.url = base + "/gz"}), http.Send({.url = base + "/nothing"}), http.Send({.url = base + "/close"})});
+    CHECK(r4.size() == 3 && r4[0].Text() == "unzipped" && r4[1].status == 404 && r4[2].Text() == "until the end");
+    std::string streamed;
+    HttpRequest st{.url = base + "/len"};
+    st.onBody = [&](std::span<const std::byte> b) { streamed.append(reinterpret_cast<const char*>(b.data()), b.size()); };
+    auto r5 = run({http.Send(std::move(st))});
+    CHECK(r5.size() == 1 && r5[0].body.empty() && streamed == "hello");
+    auto r6 = run({http.Send({.method = "POST", .url = base + "/ua", .headers = {{"X-A", "1"}}, .body = {std::byte('h'), std::byte('i')}})});
+    CHECK(r6.size() == 1 && r6[0].Text().find("POST /ua HTTP/1.1") == 0 && r6[0].Text().find("X-A: 1") != std::string_view::npos &&
+          r6[0].Text().find("Content-Length: 2") != std::string_view::npos && r6[0].Text().find("Accept-Encoding: gzip") != std::string_view::npos);
+    auto r7 = run({http.Send({.url = "https://example.com/"})});
+    CHECK(r7.size() == 1 && r7[0].status == 0 && r7[0].error.find("TLS") != std::string::npos);
+    for (Conn& c : conns) { close(c.fd); }
+    close(listener);
+    // a port nothing listens on: an error, not a hang
+    auto r8 = run({http.Send({.url = base + "/len", .timeoutMs = 2000})});
+    CHECK(r8.size() == 1 && r8[0].status == 0 && !r8[0].error.empty());
+    std::printf("http client: %d connection(s) for 7 requests to one host; errors: %s / %s\n", accepted, r7[0].error.c_str(), r8.empty() ? "?" : r8[0].error.c_str());
+#endif
+}
+
 void TestPeerTransport() {
 #if !defined(__wasi__)
     CHECK(macro::net::detail::AeadSelfTest()); // (the vector ChaCha20 path == Monocypher's, so all builds interoperate)
@@ -4443,8 +4538,19 @@ void TestPeerTransport() {
     PeerTransport server(net.CreateSocket()), client(net.CreateSocket());
     CHECK(server.Listen(27015, desc));
     std::vector<NetEvent> se, ce;
+    // payloads are views until the transport's next Poll; this test reads events after many Polls, so it keeps copies
+    std::deque<std::vector<std::byte>> kept;
+    auto keepPoll = [&kept](INetTransport& t, std::vector<NetEvent>& out) {
+        const std::size_t from = out.size();
+        t.Poll(out);
+        for (std::size_t i = from; i < out.size(); ++i) {
+            if (out[i].payload.empty()) { continue; }
+            kept.push_back(out[i].payload.ToVector());
+            out[i].payload = NetPayload(kept.back().data(), kept.back().size());
+        }
+    };
     auto step = [&](int frames, double ms = 5) {
-        for (int i = 0; i < frames; ++i) { net.Advance(ms); server.Poll(se), client.Poll(ce); }
+        for (int i = 0; i < frames; ++i) { net.Advance(ms); keepPoll(server, se), keepPoll(client, ce); }
     };
     auto count = [](const std::vector<NetEvent>& v, NetEvent::Type t) { return std::count_if(v.begin(), v.end(), [&](const NetEvent& e) { return e.type == t; }); };
     const PeerId toServer = client.Connect("127.0.0.1:27015#" + server.LocalIdentity(), desc);
@@ -4507,27 +4613,27 @@ void TestPeerTransport() {
     PeerTransport second(net.CreateSocket()), third(net.CreateSocket());
     std::vector<NetEvent> e2, e3;
     const PeerId toServer2 = second.Connect("127.0.0.1:27015", desc);
-    for (int i = 0; i < 40; ++i) { net.Advance(5); server.Poll(se), client.Poll(ce), second.Poll(e2); }
+    for (int i = 0; i < 40; ++i) { net.Advance(5); keepPoll(server, se), keepPoll(client, ce), keepPoll(second, e2); }
     third.Connect("127.0.0.1:27015", desc);
-    for (int i = 0; i < 40; ++i) { net.Advance(5); server.Poll(se), client.Poll(ce), second.Poll(e2), third.Poll(e3); }
+    for (int i = 0; i < 40; ++i) { net.Advance(5); keepPoll(server, se), keepPoll(client, ce), keepPoll(second, e2), keepPoll(third, e3); }
     const bool refused = count(e3, NetEvent::Type::Disconnected) == 1 && !e3.empty() && e3.back().reason.find("full") != std::string::npos;
     CHECK(count(e2, NetEvent::Type::Connected) == 1 && refused);
     // disconnect: the server hears why
     se.clear();
     second.Disconnect(toServer2);
-    for (int i = 0; i < 20; ++i) { net.Advance(5); server.Poll(se), client.Poll(ce), second.Poll(e2); }
+    for (int i = 0; i < 20; ++i) { net.Advance(5); keepPoll(server, se), keepPoll(client, ce), keepPoll(second, e2); }
     bool closed = false;
     for (const NetEvent& e : se) { closed = closed || (e.type == NetEvent::Type::Disconnected && e.reason.find("closed by peer") != std::string::npos); }
     // pinned identity: a client that expects another host is refused
     PeerTransport wrong(net.CreateSocket());
     const PeerId w = wrong.Connect("127.0.0.1:27015#mcr:00000000000000000000000000000000", desc);
     std::vector<NetEvent> we;
-    for (int i = 0; i < 40; ++i) { net.Advance(5); server.Poll(se), client.Poll(ce), wrong.Poll(we); }
+    for (int i = 0; i < 40; ++i) { net.Advance(5); keepPoll(server, se), keepPoll(client, ce), keepPoll(wrong, we); }
     const bool pinRefused = w.IsValid() && count(we, NetEvent::Type::Connected) == 0 && !we.empty() && we.back().reason.find("is not") != std::string::npos;
     // a dead link times out
     net.conditions.loss = 1.0;
     ce.clear();
-    for (int i = 0; i < 2400; ++i) { net.Advance(5); server.Poll(se), client.Poll(ce); }
+    for (int i = 0; i < 2400; ++i) { net.Advance(5); keepPoll(server, se), keepPoll(client, ce); }
     bool timedOut = false;
     for (const NetEvent& e : ce) { timedOut = timedOut || (e.type == NetEvent::Type::Disconnected && e.reason == "timed out"); }
     CHECK(closed && pinRefused && timedOut);
@@ -5692,6 +5798,7 @@ int main() {
         for (const std::string& u : macro::ui::TakeUnsupportedCss()) { std::printf("unsupported: %s\n", u.c_str()); }
         return 0;
     }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "http") { TestHttpClient(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bench") { BenchPeerTransport(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer-bloat") { BenchPeerBloat(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
@@ -5730,6 +5837,7 @@ int main() {
     TestNetReplication();
     TestNetSession();
     TestPeerTransport();
+    TestHttpClient();
     TestMesh();
     TestBlobs();
     TestModSigning();

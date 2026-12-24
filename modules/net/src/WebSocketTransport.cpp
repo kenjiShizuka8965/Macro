@@ -80,6 +80,7 @@ struct WebSocketTransport::Impl {
     std::uint32_t nextId = 1;
     std::uint32_t maxMessage = 64 * 1024;
     std::vector<std::byte> buffer;
+    NetPayloadArena rx; ///< payloads handed out by the last Poll
 };
 
 WebSocketTransport::WebSocketTransport() : m(std::make_unique<Impl>()) {}
@@ -118,6 +119,7 @@ void WebSocketTransport::Broadcast(std::uint8_t channel, std::span<const std::by
 }
 
 void WebSocketTransport::Poll(std::vector<NetEvent>& out) {
+    m->rx.Reset();
     for (auto it = m->conns.begin(); it != m->conns.end();) {
         Impl::Conn& c = it->second;
         const int state = macro_ws_state(c.socket);
@@ -136,7 +138,7 @@ void WebSocketTransport::Poll(std::vector<NetEvent>& out) {
                     macro_ws_send(socket, msg.data(), int(msg.size()));
                 })) { continue; }
             NetEvent e{NetEvent::Type::Message, PeerId{it->first}, std::uint8_t(m->buffer[0])};
-            e.payload.assign(body.begin(), body.end());
+            e.payload = m->rx.Copy(body);
             out.push_back(std::move(e));
         }
         if (state == 2) {
@@ -243,6 +245,8 @@ void EnsureSockets() {
 } // namespace
 
 struct WebSocketTransport::Impl {
+    NetPayloadArena rx;             ///< payloads handed out by the last Poll
+    std::vector<std::byte> frameBytes; ///< one unmasked frame (reused)
     enum class State { Connecting, Handshake, Open, Closed };
     struct Conn {
         SocketHandle socket = kNoSocket;
@@ -298,7 +302,8 @@ struct WebSocketTransport::Impl {
             const std::size_t maskAt = head;
             if (masked) { head += 4; }
             if (c.in.size() < head + len) { return; }
-            std::vector<std::byte> payload(static_cast<std::size_t>(len));
+            std::vector<std::byte>& payload = frameBytes;
+            payload.resize(static_cast<std::size_t>(len));
             for (std::size_t i = 0; i < len; ++i) { payload[i] = std::byte(p[head + i] ^ (masked ? p[maskAt + i % 4] : 0)); }
             c.in.erase(0, head + std::size_t(len));
             c.stats.bytesReceived += head + len;
@@ -315,7 +320,7 @@ struct WebSocketTransport::Impl {
                 }
                 if (!c.fragments.empty()) {
                     NetEvent e{NetEvent::Type::Message, PeerId{id}, std::uint8_t(c.fragments[0])};
-                    e.payload.assign(c.fragments.begin() + 1, c.fragments.end());
+                    e.payload = rx.Copy(std::span<const std::byte>(c.fragments).subspan(1));
                     out.push_back(std::move(e));
                 }
                 c.fragments.clear();
@@ -422,6 +427,7 @@ void WebSocketTransport::Broadcast(std::uint8_t channel, std::span<const std::by
 }
 
 void WebSocketTransport::Poll(std::vector<NetEvent>& out) {
+    m->rx.Reset();
     // new connections
     if (m->listener != kNoSocket) {
         for (;;) {

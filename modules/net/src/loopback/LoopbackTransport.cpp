@@ -23,6 +23,7 @@ struct LoopbackNetwork::Endpoint {
         std::uint64_t order = 0; ///< tie-break: send order
         NetEvent event;
         std::uint64_t seq = 0;
+        std::vector<std::byte> bytes; ///< the message (event.payload points here once delivered by Poll)
     };
     LoopbackNetwork* network = nullptr;
     std::uint16_t port = 0; ///< listening port, 0 = not listening
@@ -30,6 +31,7 @@ struct LoopbackNetwork::Endpoint {
     std::map<std::uint32_t, Link> links; ///< by our PeerId
     std::uint32_t nextPeer = 1;
     std::deque<Packet> inbox;
+    NetPayloadArena rx; ///< payloads handed out by the last Poll
     std::uint64_t nextOrder = 0;
 
     PeerId AddLink(Endpoint* remote, PeerId remoteId) {
@@ -119,8 +121,8 @@ bool LoopbackTransport::Send(PeerId peer, std::uint8_t channel, std::span<const 
     if (!reliable && m_network->Random01() < c.loss) { return true; } // lost on the way (still "sent")
     double at = m_network->m_nowMs + c.latencyMs + c.jitterMs * m_network->Random01();
     if (reliable) { at = std::max(at, link.lastReliableAt), link.lastReliableAt = at; }
-    NetEvent e{NetEvent::Type::Message, link.remoteId, channel, std::vector<std::byte>(bytes.begin(), bytes.end())};
-    link.remote->Deliver({at, 0, std::move(e), seq});
+    NetEvent e{NetEvent::Type::Message, link.remoteId, channel, {}};
+    link.remote->Deliver({at, 0, std::move(e), seq, std::vector<std::byte>(bytes.begin(), bytes.end())});
     return true;
 }
 
@@ -130,6 +132,7 @@ void LoopbackTransport::Broadcast(std::uint8_t channel, std::span<const std::byt
 
 void LoopbackTransport::Poll(std::vector<NetEvent>& out) {
     auto& inbox = m_self->inbox;
+    m_self->rx.Reset();
     std::stable_sort(inbox.begin(), inbox.end(), [](const auto& a, const auto& b) { return a.at != b.at ? a.at < b.at : a.order < b.order; });
     while (!inbox.empty() && inbox.front().at <= m_network->m_nowMs) {
         auto p = std::move(inbox.front());
@@ -139,6 +142,7 @@ void LoopbackTransport::Poll(std::vector<NetEvent>& out) {
             const auto it = m_self->links.find(e.peer.value);
             if (it == m_self->links.end()) { continue; } // from a peer that has gone
             auto& link = it->second;
+            e.payload = m_self->rx.Copy(p.bytes);
             link.stats.bytesReceived += e.payload.size();
             if (e.channel < m_self->desc.channels.size() && m_self->desc.channels[e.channel].delivery == Delivery::UnreliableSequenced) {
                 if (p.seq <= link.lastSeq[e.channel]) { continue; } // older than one already delivered

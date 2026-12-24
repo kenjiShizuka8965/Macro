@@ -1706,3 +1706,19 @@
   game: 600 headless frames, 0 errors, all heap blocks freed. Notes (gitignored) updated.
 - CI: m5-air + macmini green on d3ec2bc. xtx-win (e79325b, 0a420ab): TAS green now; dtypes on the AMD Windows
   Vulkan driver: NaN encode wrong in the 4-wide store only (message extended).
+
+## 24 Dec 18:18
+- C1 allocation-free receive: NetEvent::payload is now a NetPayload view (span-like, ToVector(), == with
+  span / vector) into a per-transport NetPayloadArena (64 KB blocks, reset at the start of each Poll, blocks never
+  move). PeerTransport delivers straight from the decrypted datagram (only out-of-order reliable messages and
+  fragments use their own vectors); Loopback, WebSocket (browser + native, frame buffer reused) and MultiTransport
+  follow. Contract: valid until that transport's next Poll. TestPeerTransport keeps copies (it reads after many
+  Polls). subsystem_stress "net": 10k messages over localhost UDP -> 0 allocations in the receiver's Poll (fails
+  the run otherwise; CI stress job). Mesh still copies into its own vectors (TODO).
+- C2 HTTP client (modules/net HttpClient): polled, non-blocking sockets, keep-alive pool per host (dead idle
+  sockets detected), Content-Length / chunked (extensions, trailers) / close-delimited bodies, redirects (303 /
+  POST -> GET, relative Location), timeouts, cancel, streaming onBody, Content-Encoding via a caller decompressor,
+  retry once when a reused connection was closed. https fails with a clear error until the OS TLS step; browser
+  build returns an error (fetch backend later). DNS is blocking getaddrinfo (as the WS client) - TODO async.
+  TestHttpClient (MACRO_MODULE_TEST=http) runs a tiny in-loop server: 7 requests on one host used 3 connections.
+- Checks: module tests all pass, fuzz-short, lint 0, web + Windows builds, mac single-file compiles.

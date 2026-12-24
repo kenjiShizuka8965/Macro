@@ -466,7 +466,7 @@ pub fn build(b: *std.Build) void {
     if (!web and !macos) _ = addVendorC(ctx, input, "modules/input/src/minigamepad", &.{"minigamepad_impl.c"}, "vendor/minigamepad");
 
     // Networking: transports (loopback, our UDP stack), sessions, ECS replication.
-    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "Rendezvous.cpp", "ChatRoom.cpp", "WebSocketTransport.cpp", "AvatarSync.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "BlobTransfer.cpp", "Invite.cpp", "Rendezvous.cpp", "ChatRoom.cpp", "WebSocketTransport.cpp", "udp/Datagram.cpp", "udp/PeerTransport.cpp", "udp/Aead.cpp", "udp/LanDiscovery.cpp", "udp/PortMapping.cpp", "AvatarSync.cpp", "udp/Osc.cpp", "ModSigning.cpp" }, null);
+    const net = engineModule(ctx, core, "net", if (ctx.target.result.cpu.arch.isWasm()) &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "Rendezvous.cpp", "ChatRoom.cpp", "WebSocketTransport.cpp", "HttpClient.cpp", "AvatarSync.cpp" } else &.{ "loopback/LoopbackTransport.cpp", "EcsReplicator.cpp", "NetSession.cpp", "NetModule.cpp", "RollbackSession.cpp", "Mesh.cpp", "BlobTransfer.cpp", "Invite.cpp", "Rendezvous.cpp", "ChatRoom.cpp", "WebSocketTransport.cpp", "HttpClient.cpp", "udp/Datagram.cpp", "udp/PeerTransport.cpp", "udp/Aead.cpp", "udp/LanDiscovery.cpp", "udp/PortMapping.cpp", "AvatarSync.cpp", "udp/Osc.cpp", "ModSigning.cpp" }, null);
     if (!ctx.target.result.cpu.arch.isWasm()) { // our UDP transport (udp/): sockets + crypto
         if (ctx.target.result.os.tag == .windows) { net.root_module.linkSystemLibrary("ws2_32", .{}); net.root_module.linkSystemLibrary("advapi32", .{}); net.root_module.linkSystemLibrary("iphlpapi", .{}); }
         // Monocypher (BSD-2 / CC0): X25519, BLAKE2b, XChaCha20-Poly1305 for our transport (udp/PeerTransport.cpp)
@@ -910,6 +910,8 @@ pub fn build(b: *std.Build) void {
         const subsystem_stress = b.addExecutable(.{ .name = "subsystem_stress", .root_module = newModule(ctx) });
         subsystem_stress.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"subsystem_stress.cpp"}, .flags = &cpp_flags });
         subsystem_stress.root_module.addIncludePath(b.path("core/include"));
+        subsystem_stress.root_module.addIncludePath(b.path("modules/net/include"));
+        subsystem_stress.root_module.linkLibrary(net);
         subsystem_stress.root_module.linkLibrary(core);
         linkPlatformLibraries(ctx, subsystem_stress.root_module);
         b.installArtifact(subsystem_stress);

@@ -9,7 +9,10 @@
 //   WebSocketTransport - browser <-> server (centralised)
 //   WebRtcTransport    - browser <-> browser data channels (peer-to-peer, via the page's JavaScript)
 // Like every backend, the third-party library stays inside its .cpp file (NFR-02).
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -46,11 +49,60 @@ struct TransportDesc {
     std::uint32_t maxMessageBytes = 64 * 1024; ///< larger messages are refused, not truncated (our stack: up to 16 MB, fragmented)
 };
 
+/// A received message's bytes: a view into the transport's receive memory, valid until that transport's next Poll
+/// (copy what you keep: `ToVector()`). Receiving allocates nothing per message once the buffers have grown.
+class NetPayload {
+public:
+    NetPayload() = default;
+    NetPayload(const std::byte* data, std::size_t size) noexcept : m_data(data), m_size(size) {}
+    const std::byte* data() const noexcept { return m_data; }
+    std::size_t size() const noexcept { return m_size; }
+    bool empty() const noexcept { return m_size == 0; }
+    const std::byte* begin() const noexcept { return m_data; }
+    const std::byte* end() const noexcept { return m_data + m_size; }
+    std::byte operator[](std::size_t i) const noexcept { return m_data[i]; }
+    std::span<const std::byte> Span() const noexcept { return {m_data, m_size}; }
+    operator std::span<const std::byte>() const noexcept { return Span(); }
+    std::vector<std::byte> ToVector() const { return {begin(), end()}; }
+    friend bool operator==(const NetPayload& a, std::span<const std::byte> b) noexcept {
+        return a.m_size == b.size() && (a.m_size == 0 || std::memcmp(a.m_data, b.data(), a.m_size) == 0);
+    }
+    friend bool operator==(const NetPayload& a, const std::vector<std::byte>& b) noexcept { return a == std::span<const std::byte>(b); }
+private:
+    const std::byte* m_data = nullptr;
+    std::size_t m_size = 0;
+};
+
+/// The memory NetPayloads point into: 64 KB blocks (bigger messages get a block of their own), kept across Polls.
+/// Reset() at the start of a Poll makes the space reusable; blocks never move, so earlier views stay valid.
+class NetPayloadArena {
+public:
+    NetPayload Copy(std::span<const std::byte> bytes) {
+        if (bytes.empty()) { return {}; }
+        std::byte* at = Allocate(bytes.size());
+        std::memcpy(at, bytes.data(), bytes.size());
+        return {at, bytes.size()};
+    }
+    std::byte* Allocate(std::size_t n) {
+        constexpr std::size_t kBlock = 64 * 1024;
+        while (m_block < m_blocks.size() && m_used + n > m_blocks[m_block].size) { ++m_block, m_used = 0; }
+        if (m_block == m_blocks.size()) { m_blocks.push_back({std::make_unique<std::byte[]>(std::max(n, kBlock)), std::max(n, kBlock)}), m_used = 0; }
+        std::byte* at = m_blocks[m_block].bytes.get() + m_used;
+        m_used += (n + 15) & ~std::size_t(15);
+        return at;
+    }
+    void Reset() noexcept { m_block = 0, m_used = 0; }
+private:
+    struct Block { std::unique_ptr<std::byte[]> bytes; std::size_t size = 0; };
+    std::vector<Block> m_blocks;
+    std::size_t m_block = 0, m_used = 0;
+};
+
 struct NetEvent {
     enum class Type : std::uint8_t { Connected, Disconnected, Message } type = Type::Message;
     PeerId peer{};
     std::uint8_t channel = 0;
-    std::vector<std::byte> payload; ///< Message only
+    NetPayload payload; ///< Message only; valid until the transport's next Poll
     std::string reason;             ///< Disconnected: why ("timed out", "closed by peer: ...", "refused: full")
 };
 
@@ -76,7 +128,8 @@ public:
     virtual bool Send(PeerId peer, std::uint8_t channel, std::span<const std::byte> bytes) = 0;
     virtual void Broadcast(std::uint8_t channel, std::span<const std::byte> bytes) = 0;
     /// Flushes queued sends and appends everything that arrived since the last call. Called once per
-    /// frame by the net module, so events are handled at a defined point of the frame.
+    /// frame by the net module, so events are handled at a defined point of the frame. Message payloads point into
+    /// the transport's memory until its next Poll; reuse `out` (clear, keep the capacity) and nothing is allocated.
     virtual void Poll(std::vector<NetEvent>& out) = 0;
     virtual TransportStats Stats(PeerId peer) const = 0;
     /// Who a connected peer is: a stable identity when the backend has one ("mcr:<key fingerprint>", "steam:<id>"),

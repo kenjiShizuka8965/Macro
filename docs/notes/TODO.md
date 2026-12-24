@@ -25,9 +25,9 @@
 - [ ] Optional for the game: 'R' gear on the HUD, macOS .app bundle with icon, PPO tuning, arcade RL driver
 
 ## C. Networking
-- [ ] Allocation-free receive: NetEvent payloads as views into pooled per-transport buffers; test counts allocations
-      over 10k messages (0 after warm-up)
-- [ ] HTTP client (IHttp: GET/POST, headers, streaming body, timeouts, cancel; keep-alive, chunked, gzip, redirects)
+- [x] Allocation-free receive (NetPayload views, subsystem_stress net = 0 allocations). [ ] Mesh m_received copies
+- [x] HTTP client (HttpClient: keep-alive, chunked, redirects, timeouts, cancel, streaming, decompressor hook).
+      [ ] async DNS; browser fetch backend; wire IMediaCodecs::Decompress in the engine's default HttpClient
 - [ ] TLS through the OS: SChannel / Network.framework / OpenSSL 3 loaded at run time; then wss://
 - [ ] p2p relay-only loss towards Mac residents (intermittent, CI): resident keepalive / rejoin on silence, per-member
       server counters; also the xtx relay-only 74-100% loss - check the relay host

@@ -459,6 +459,7 @@ add_library(macro_net STATIC
     modules/net/src/Rendezvous.cpp
     modules/net/src/ChatRoom.cpp
     modules/net/src/WebSocketTransport.cpp
+    modules/net/src/HttpClient.cpp
     modules/net/src/udp/Datagram.cpp
     modules/net/src/udp/PeerTransport.cpp
     modules/net/src/udp/Aead.cpp

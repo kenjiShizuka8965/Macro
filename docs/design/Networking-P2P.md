@@ -29,8 +29,9 @@ From that, the transport layer has to offer:
 6. **Quality signals**: RTT, jitter, loss, bandwidth estimate, queue time; connection-state events with reasons.
 7. **Mesh routing**: per-link costs, relay through the best peer when a direct link is bad (from the TODO).
 8. **Testing**: simulated latency / jitter / loss / reordering on every backend, deterministic loopback.
-9. **Performance per watt**: batched sends, one syscall per poll, no allocation per message (today `NetEvent` owns a
-   `std::vector` per message), receive buffers handed out and returned.
+9. **Performance per watt**: batched sends, one syscall per poll, no allocation per message: since 24 Dec
+   `NetEvent::payload` is a `NetPayload` view into the transport's reused receive blocks, valid until its next Poll
+   (`subsystem_stress --only net` checks 0 allocations in the receiver's Poll over 10k messages; CI runs it).
 
 ## 2. What we have
 
