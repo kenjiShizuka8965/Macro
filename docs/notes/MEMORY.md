@@ -318,3 +318,6 @@ cd /home/claude/work/MacroEngine && python3 tools/build_doc.py --game ../TurboRa
   rm -rf .zig-cache and rebuild (~8 min). TAS runs now use an in-memory config:// (Engine.cpp).
 - Screenshots: apps save to ~/Pictures/<App>/ (or user/screenshots with --portable); never move "newest file in
   ~/Pictures/*" - read the path from the "Screenshot ... saved to" log line.
+- (24 Dec, user) Long checks only at the end of a batch: targeted tests while working (MACRO_MODULE_TEST=..., MACRO_GFX_TEST=...);
+  full module/gfx suites, Windows cross-build, render_validate (web tests when gfx/render code changed) once as the final check.
+  Don't wipe .zig-cache unless a build misbehaves.

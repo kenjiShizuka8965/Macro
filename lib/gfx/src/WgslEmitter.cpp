@@ -273,7 +273,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
         if (vertexProgram) {
             s += VertexStage(*vertexProgram, varyings, mesh, inputs.size(), storage);
         } else {
-            s += "\nstruct VOut {\n    @builtin(position) position : vec4f,\n";
+            s += "\nstruct VOut {\n    @invariant @builtin(position) position : vec4f,\n";
             for (std::uint32_t i = 0; i < varyings; ++i) { s += "    @location(" + std::to_string(i) + ") v" + std::to_string(i) + " : vec4f,\n"; }
             s += "};\n\n@vertex fn vs(@builtin(vertex_index) vertex : u32) -> VOut {\n";
             s += "    let b = P(0u) + vertex * P(3u);\n";
@@ -440,7 +440,7 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
         }
     }
     std::string s;
-    s += "\nstruct VOut {\n    @builtin(position) position : vec4f,\n";
+    s += "\nstruct VOut {\n    @invariant @builtin(position) position : vec4f,\n";
     for (std::uint32_t i = 0; i < varyings; ++i) { s += "    @location(" + std::to_string(i) + ") v" + std::to_string(i) + " : vec4f,\n"; }
     if (mesh) {
         s += "};\n\n@vertex fn vs(@builtin(vertex_index) vertex : u32, @builtin(instance_index) inst : u32) -> VOut {\n";

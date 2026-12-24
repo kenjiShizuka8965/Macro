@@ -63,7 +63,7 @@ enum : NSUInteger {
     kStoragePrivate = 2, kUsageShaderRead = 1, kUsageRenderTarget = 4,
     kLoadLoad = 1, kLoadClear = 2, kStoreStore = 1, kTriangle = 3,
     kBlendOne = 1, kBlendSrcAlpha = 4, kBlendOneMinusSrcAlpha = 5,
-    kDepth32Float = 252, kCompareLess = 1, kCompareAlways = 7, kCullNone = 0, kCullFront = 1, kCullBack = 2, kWindingClockwise = 0,
+    kDepth32Float = 252, kCompareLess = 1, kCompareLessEqual = 3, kCompareAlways = 7, kCullNone = 0, kCullFront = 1, kCullBack = 2, kWindingClockwise = 0,
 };
 
 /// [object selector...] with typed arguments and result.
@@ -818,7 +818,7 @@ private:
         id& d = m_depthStates[test ? 1 : 0][write ? 1 : 0];
         if (!d) {
             id desc = Send(SendClass("MTLDepthStencilDescriptor", "alloc"), "init");
-            Send<void, NSUInteger>(desc, "setDepthCompareFunction:", test ? kCompareLess : kCompareAlways);
+            Send<void, NSUInteger>(desc, "setDepthCompareFunction:", test ? kCompareLessEqual : kCompareAlways); // (less-or-equal, as Vulkan / software: the lit passes reuse the pre-pass depth)
             Send<void, bool>(desc, "setDepthWriteEnabled:", write);
             d = Send<id, id>(m_device, "newDepthStencilStateWithDescriptor:", desc);
             Release(desc);
@@ -841,6 +841,9 @@ private:
             Send<void, long>(options, "setMathMode:", fast ? 2 : 0); // MTLMathModeFast / MTLMathModeSafe
         } else {
             Send<void, bool>(options, "setFastMathEnabled:", fast);
+        }
+        if (Send<bool, SEL>(options, "respondsToSelector:", sel_registerName("setPreserveInvariance:"))) {
+            Send<void, bool>(options, "setPreserveInvariance:", true); // ([[invariant]] positions: the depth pre-pass and the lit pass must agree)
         }
         id error = nullptr;
         id library = Send<id, id, id, id*>(m_device, "newLibraryWithSource:options:error:", Str(source.c_str()), options, &error);

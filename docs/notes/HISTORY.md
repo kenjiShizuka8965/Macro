@@ -1412,3 +1412,12 @@
     (aarch64-macos); CI macmini runs it. Web build was broken by the atmosphere's std::mutex (no threads library in
     wasm) and then thread_local (needs __cxa_thread_atexit): the transmittance table now lives in AtmosphereBake.
     Final check: module + gfx suites, web gfx tests, lint, render_validate, Windows build - all pass.
+- 2026-12-24 02:10 Depth pre-pass reused by the lit passes: they draw into the pre-pass depth buffer (less-or-equal;
+    Metal / WebGPU switched from less to less-equal, as Vulkan / software) - each solid pixel shaded once. Needs the
+    two passes' positions bit-identical: the motion vertex now computes clip = viewProj * world like the lit vertex
+    (record 0-15 = viewProj), and every vertex position is declared invariant (SPIR-V Invariant, MSL
+    [[position, invariant]] + preserveInvariance, WGSL @invariant). Alpha-tested draws are drawn last in the pre-pass
+    without depth writes (no alpha test there; their lit pass writes the cut-out depth). The pre-pass itself is
+    frustum culled per instance (CullInstances packs this and last frame's matrices into the same slots). Culling of
+    instanced draws now ignores Draw3D::world (as ModelMul does; the front end gives identity). Test
+    TestPrePassDepth: rotated / scaled / instanced solids + a fully cut-out mask quad, shared vs own depth: 0 values off.

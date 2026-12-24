@@ -183,7 +183,7 @@ const MacroWebGpu = (() => {
             primitive: (mesh & 16) ? { topology: ["triangle-list", "line-list", "point-list"][(mesh >> 5) & 3], frontFace: "cw",
                                        cullMode: ((mesh >> 5) & 3) ? "none" : ["none", "back", "front"][mesh & 3] }
                                    : { topology: "triangle-list", cullMode: "none" },
-            depthStencil: (mesh & 16) ? { format: "depth32float", depthWriteEnabled: (mesh & 8) !== 0, depthCompare: (mesh & 4) ? "less" : "always" } : undefined,
+            depthStencil: (mesh & 16) ? { format: "depth32float", depthWriteEnabled: (mesh & 8) !== 0, depthCompare: (mesh & 4) ? "less-equal" : "always" } : undefined,
           });
         }
         pipelines.push(p);

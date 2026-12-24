@@ -398,7 +398,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
         if (vertexProgram) {
             s += VertexStage(*vertexProgram, varyings, mesh, inputs.size(), storage);
         } else {
-            s += "\nstruct VOut {\n    float4 position [[position]];\n";
+            s += "\nstruct VOut {\n    float4 position [[position, invariant]];\n"; // (invariant: pre-pass and lit pass positions agree to the bit)
             for (std::uint32_t i = 0; i < varyings; ++i) { s += "    float4 v" + std::to_string(i) + ";\n"; }
             s += "};\n\nvertex VOut vs(const device uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]], uint vertexId [[vertex_id]]) {\n";
             s += "    const uint b = P(0u) + vertexId * P(3u);\n";
@@ -591,7 +591,7 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
         }
     }
     std::string s;
-    s += "\nstruct VOut {\n    float4 position [[position]];\n";
+    s += "\nstruct VOut {\n    float4 position [[position, invariant]];\n"; // (invariant: pre-pass and lit pass positions agree to the bit)
     for (std::uint32_t i = 0; i < varyings; ++i) { s += "    float4 v" + std::to_string(i) + ";\n"; }
     if (mesh) { // instance_id includes the draw's baseInstance (= the draw number), vertex_id its vertexStart
         s += "};\n\nvertex VOut vs(const device uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]], uint vertexId [[vertex_id]], "

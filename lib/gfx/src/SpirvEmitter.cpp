@@ -181,6 +181,7 @@ public:
             Emit(m.globals, OpVariable, {tPtrOutVec4, m_position, ScOutput});
             Emit(m.annotations, OpDecorate, {m_vertexIndex, DecBuiltIn, BuiltInVertexIndex});
             Emit(m.annotations, OpDecorate, {m_position, DecBuiltIn, BuiltInPosition});
+            Emit(m.annotations, OpDecorate, {m_position, 18u}); // Invariant: a pre-pass and the lit pass compute the same position bit for bit
             interface.push_back(m_vertexIndex), interface.push_back(m_position);
             if (m_points) { // Topology::Points: Vulkan needs the size written (1 pixel)
                 m_pointSize = m.Id();
@@ -1327,6 +1328,7 @@ std::vector<std::uint32_t> RasterVertex(std::uint32_t varyings) {
     Emit(m.globals, OpVariable, {tPtrOutVec4, position, ScOutput});
     Emit(m.annotations, OpDecorate, {vertexIndex, DecBuiltIn, BuiltInVertexIndex});
     Emit(m.annotations, OpDecorate, {position, DecBuiltIn, BuiltInPosition});
+    Emit(m.annotations, OpDecorate, {position, 18u}); // Invariant (as above)
     std::vector<std::uint32_t> outs;
     for (std::uint32_t i = 0; i < varyings; ++i) {
         outs.push_back(m.Id());

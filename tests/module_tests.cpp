@@ -2633,6 +2633,52 @@ static void TestPostEffects(gfx::Backend backend = gfx::Backend::Software) {
     CHECK(red(b) > red(a) * 1.15f && sharpness(c) < sharpness(a) * 0.8f && sharpness(d) > sharpness(a) * 0.95f && stillWorst < 0.01f && sharpness(h, H / 3, H * 2 / 3) < sharpness(g, H / 3, H * 2 / 3) * 0.8f);
 }
 
+/// The lit passes reusing the depth pre-pass (less-or-equal against it): the same picture as without a pre-pass -
+/// rotated, scaled and instanced solids (no holes from depth mismatches), and an alpha-tested quad that cuts out
+/// completely (the pre-pass must not write its depth).
+static void TestPrePassDepth(gfx::Backend backend = gfx::Backend::Software) {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakeBox({1, 1, 1}));
+    scene.CreateMesh(2, MakePlane({20, 20}));
+    scene.CreateMesh(3, MakeSphere(0.7f, 24, 16));
+    constexpr int W = 96, H = 64;
+    auto render = [&](std::uint32_t target, bool prePass) {
+        View3D v;
+        v.width = W, v.height = H, v.target = TextureId{target};
+        v.cameraPosition = {1.3f, 2.7f, 6.1f};
+        v.view = Mat4::LookAt(v.cameraPosition, {0.2f, 0.4f, 0}), v.projection = Mat4::Perspective(0.9f, float(W) / H, 0.1f, 100.0f);
+        v.antiAlias = View3D::AntiAlias::None;
+        v.lights.push_back(Light3D::Sun({0.4f, -1.0f, 0.3f}, Color::White(), 3.0f));
+        v.reflections.enabled = prePass; // (the depth pre-pass; nothing here is glossy enough to reflect)
+        for (int i = 0; i < 12; ++i) { v.instances.push_back(Mat4::Translation({float(i % 4) * 1.3f - 2.0f, 0.35f, -1.5f - float(i / 4) * 1.2f}) * Mat4::Rotation(Quat::AxisAngle({0.3f, 1, 0.1f}, float(i) * 0.7f)) * Mat4::Scale({0.6f, 0.7f, 0.5f})); }
+        Draw3D floor, box, ball, boxes, cut;
+        floor.mesh = MeshId{2}, floor.world = Mat4::Identity(), floor.material.roughness = 0.9f;
+        box.mesh = MeshId{1}, box.world = Mat4::Translation({0.3f, 0.6f, 0.8f}) * Mat4::Rotation(Quat::AxisAngle({0.2f, 1, 0.3f}, 0.77f)) * Mat4::Scale({1.2f, 1.1f, 0.9f});
+        box.material.baseColor = Color{0.9f, 0.4f, 0.2f, 1}, box.material.roughness = 0.9f;
+        ball.mesh = MeshId{3}, ball.world = Mat4::Translation({-1.1f, 0.7f, 1.2f}), ball.material.roughness = 0.9f;
+        boxes.mesh = MeshId{1}, boxes.world = Mat4::Identity(), boxes.firstInstance = 0, boxes.instanceCount = 12, boxes.material.roughness = 0.9f;
+        cut.mesh = MeshId{1}, cut.world = Mat4::Translation({0, 1.0f, 2.5f}) * Mat4::Scale({3, 2, 0.05f});
+        cut.material.alpha = Material3D::Alpha::Mask, cut.material.alphaCutoff = 0.5f, cut.material.baseColor = Color{1, 1, 1, 0.2f}; // (all cut away)
+        v.draws = {cut, box, ball, boxes, floor};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        std::vector<float> px;
+        if (const gfx::ImageData* c = r.Read(id)) { px = c->rgba; }
+        return px;
+    };
+    const std::vector<float> plain = render(120, false), shared = render(121, true);
+    float worst = 0;
+    int off = 0;
+    for (std::size_t i = 0; i < plain.size() && i < shared.size(); ++i) { const float d = std::fabs(plain[i] - shared[i]); worst = std::max(worst, d); off += d > 0.02f; }
+    std::printf("pre-pass depth (%s): lit passes on the pre-pass depth vs their own: worst %.4f, %d values off\n", backend == gfx::Backend::Software ? "software" : "vulkan", worst, off);
+    CHECK(!plain.empty() && plain.size() == shared.size() && off == 0);
+}
+
 /// Occlusion culling (against this frame's depth pre-pass): instances behind a wall draw the same as unculled; with
 /// the wall gone they are exact at once (no lag); with the pyramid's depths shrunk (a test hook: everything behind any
 /// surface counts as hidden) the instances vanish - the occlusion test is what decides.
@@ -5195,6 +5241,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -5291,6 +5338,8 @@ int main() {
     TestGpuCulling(gfx::Backend::Vulkan);
     TestOcclusionCulling();
     TestOcclusionCulling(gfx::Backend::Vulkan);
+    TestPrePassDepth();
+    TestPrePassDepth(gfx::Backend::Vulkan);
     TestPostEffects();
     TestPostEffects(gfx::Backend::Vulkan);
     TestPhysics3D();

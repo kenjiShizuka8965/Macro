@@ -238,9 +238,11 @@ const gfx::KernelGraph& MotionVertex(bool instanced, bool vat, bool skin) {
             if (v) { now = VatVertex(k, 1).first, before = VatVertex(k, 4).first; }
             if (sk) { now = SkinVertex(k, 0).pos, before = SkinVertex(k, 1).pos; }
             if (inst) { now = ModelMul(k, true, now, 0), before = ModelMul(k, true, before, v ? 3 : 1); }
-            Expr clip = MulMat(k, 0, now);
+            // the clip position computed exactly as the lit vertex does (world, then view-projection): the lit passes
+            // depth-test against this pass's depth with less-or-equal, so the two must agree to the bit
+            const Expr world = inst ? now : MulMat(k, 48, now); // (plain: the world matrix at 48-63)
+            Expr clip = MulMat(k, 0, world);
             clip = Combine(clip.x(), -clip.y(), clip.z(), clip.w()); // (row 0 at the top, as the lit vertex)
-            const Expr world = inst ? now : MulMat(k, 48, now); // (plain: the world matrix at 48-63 for the depth)
             return gfx::VertexOutput{clip, {MulMat(k, 16, now), MulMat(k, 32, before), world}};
         }, 3);
     };
@@ -1171,16 +1173,17 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     // `pyramid`, last frame's depth) and packs the survivors into `out` (from the draw's first instance on), their
     // number into word `word` of `counts`.
     auto CullInstances = [&](const Draw3D& d, const Mesh& mesh, const Frustum& fr, gfx::StorageBuffer out, gfx::StorageBuffer counts, std::uint32_t word,
-                             const std::array<Image, 6>* pyramid, const Mat4& pyramidViewProjection, const gfx::ImageDesc& pyramidDesc) {
-        const Vec3 local{mesh.bounds[0], mesh.bounds[1], mesh.bounds[2]};
-        const Vec3 c = d.world.TransformPoint(local);
-        const float sx = Vec3{d.world.m[0][0], d.world.m[0][1], d.world.m[0][2]}.Length(), sy = Vec3{d.world.m[1][0], d.world.m[1][1], d.world.m[1][2]}.Length();
-        const float sz = Vec3{d.world.m[2][0], d.world.m[2][1], d.world.m[2][2]}.Length();
-        const float radius = mesh.bounds[3] * std::max({sx, sy, sz}) * cullRadiusScale;
+                             const std::array<Image, 6>* pyramid, const Mat4& pyramidViewProjection, const gfx::ImageDesc& pyramidDesc,
+                             gfx::StorageBuffer prevSource = {}, gfx::StorageBuffer prevOut = {}) { // (prev: last frame's matrices, packed into the same slots)
+        (void)d.world; // (instanced draws are placed by the instance matrices alone, as ModelMul)
+        const Vec3 c{mesh.bounds[0], mesh.bounds[1], mesh.bounds[2]};
+        const float radius = mesh.bounds[3] * cullRadiusScale;
         const std::array<float, 4> head{float(d.firstInstance), float(d.instanceCount), float(word), radius}, centre{c.x, c.y, c.z, float(view.instances.size())};
         std::array<std::array<float, 4>, 6> planes{};
         for (int k = 0; k < 6; ++k) { planes[std::size_t(k)] = {fr.planes[k].x, fr.planes[k].y, fr.planes[k].z, fr.planes[k].w}; }
-        const gfx::StorageBuffer buffers[] = {instanceBuffer, out, counts};
+        const bool withPrev = prevSource.IsValid() && prevOut.IsValid();
+        std::vector<gfx::StorageBuffer> buffers{instanceBuffer, out, counts};
+        if (withPrev) { buffers.push_back(prevSource), buffers.push_back(prevOut); }
         const std::uint32_t width = std::min<std::uint32_t>(d.instanceCount, 1024u), rows = (d.instanceCount + width - 1) / width;
         std::array<std::array<float, 4>, 5> occ{};
         for (int r = 0; r < 4; ++r) { occ[std::size_t(r)] = {pyramidViewProjection.m[0][r], pyramidViewProjection.m[1][r], pyramidViewProjection.m[2][r], pyramidViewProjection.m[3][r]}; }
@@ -1188,7 +1191,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         const bool occlusion = pyramid != nullptr;
         std::vector<Image> images;
         if (occlusion) { images.assign(pyramid->begin(), pyramid->end()); }
-        f.Compute(occlusion ? "3D cull occlusion" : "3D cull", width, rows, images, buffers, [head, centre, planes, occ, occlusion](KernelContext& k) {
+        f.Compute(std::string(occlusion ? "3D cull occlusion" : "3D cull") + (withPrev ? " +prev" : ""), width, rows, images, buffers, [head, centre, planes, occ, occlusion, withPrev](KernelContext& k) {
             const Expr idx = k.ThreadIndex();
             const Expr u = k.Uniform(head), cw = k.Uniform(centre);
             const Expr at = gfx::IMul(gfx::IAdd(gfx::ToInt(u.x()), idx), gfx::Bits(16u));
@@ -1228,6 +1231,9 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             const Expr slot = k.Atomic(gfx::AtomicOp::Add, 2, gfx::ToInt(u.z()), gfx::ToInt(inside));
             const Expr dst = gfx::IMul(gfx::ToInt(Select(inside - 0.5f, u.x() + gfx::ToFloat(slot), cw.w())), gfx::Bits(16u)); // (culled: the spare slot at the end)
             k.Store(1, dst, c0), k.Store(1, gfx::IAdd(dst, gfx::Bits(4u)), c1), k.Store(1, gfx::IAdd(dst, gfx::Bits(8u)), c2);
+            if (withPrev) {
+                for (std::uint32_t c = 0; c < 4; ++c) { k.Store(4, gfx::IAdd(dst, gfx::Bits(c * 4)), k.Load(3, gfx::IAdd(at, gfx::Bits(c * 4)))); }
+            }
             return k.Store(1, gfx::IAdd(dst, gfx::Bits(12u)), c3);
         });
     };
@@ -1765,6 +1771,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     // 2b. Scene depth and motion, before the lit passes (a pre-pass: ambient occlusion reads it; and the lit chain is
     //     not broken - it was one depth pass after every lit group). Each draw's last-frame world matrix is the
     //     one drawn with the same mesh at the same place in the order last frame.
+    bool prePassSolid = false; // a depth pre-pass drew the solid geometry into exportDepthName's depth buffer
     if (wantDepth) {
         MotionState& ms = m_motion[view.target.value];
         const Mat4 vpNow = view.projection * view.view, vpBefore = ms.frames > 0 ? ms.viewProjection : vpNow;
@@ -1784,18 +1791,26 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         }
         std::vector<std::array<float, kRecordFloats>> motionRecords;
         motionRecords.reserve(view.draws.size() + chunks);
+        // Two rounds: solid draws (writing the depth the lit passes then test against with less-or-equal), then
+        // alpha-tested ones (this pass has no alpha test: they fill the depth + motion image where in front but do not
+        // write the depth buffer - their lit pass writes it, cut out). Instanced draws are frustum culled per instance
+        // on the GPU (now + last frame's matrices packed together).
+        auto prePass = [&](bool cutouts) {
         std::vector<gfx::MeshDraw> plain, instanced, skinned;
+        std::vector<std::pair<const Draw3D*, const Mesh*>> instancedSource; // (parallel to `instanced` when each is one chunk)
         std::map<const VatClip*, std::vector<gfx::MeshDraw>> vatLists;
         for (const Draw3D& d : view.draws) {
             const auto it = m_meshes.find(d.mesh.value);
             if (it == m_meshes.end() || it->second.topology != gfx::Topology::Triangles || d.material.alpha == Material3D::Alpha::Blend) { continue; }
+            if ((d.material.alpha == Material3D::Alpha::Mask) != cutouts) { continue; }
             const std::uint64_t key = std::uint64_t(d.mesh.value) << 24 | occurrence[d.mesh.value]++;
             const auto prev = ms.worlds.find(key);
             const Mat4 worldBefore = prev != ms.worlds.end() ? prev->second : d.world;
             worlds[key] = d.world;
             std::array<float, kRecordFloats> r = record(d);
             const bool inst = d.instanceCount > 0, skin = gpuSkin(d);
-            const Mat4 a = inst ? viewProj : viewProj * d.world, b = inst ? vpNow : vpNow * d.world, c = inst ? vpBefore : vpBefore * worldBefore;
+            const Mat4& a = viewProj; // (clip = viewProj * world in the vertex program, as the lit passes)
+            const Mat4 b = inst ? vpNow : vpNow * d.world, c = inst ? vpBefore : vpBefore * worldBefore;
             std::copy(a.Data(), a.Data() + 16, r.begin()), std::copy(b.Data(), b.Data() + 16, r.begin() + 16), std::copy(c.Data(), c.Data() + 16, r.begin() + 32);
             std::copy(d.world.Data(), d.world.Data() + 16, r.begin() + 48);
             if (inst) { r[62] = float(d.firstInstance); } // (instanced: the first instance; plain draws keep the world matrix's translation z there)
@@ -1808,6 +1823,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             gfx::MeshDraw md{meshKey, perFrame ? m_frame : it->second.version, v, 0, 0, std::span<const float>(rr.data(), rr.size()), std::span<const std::uint32_t>(it->second.indices)};
             std::vector<gfx::MeshDraw>& list = d.vat ? vatLists[d.vat] : skin ? skinned : inst ? instanced : plain;
             if (!inst) { list.push_back(md); continue; }
+            if (!d.vat) { instancedSource.push_back({&d, &it->second}); }
             for (std::uint32_t first = 0; first < d.instanceCount; first += 65535) {
                 if (first > 0) {
                     motionRecords.push_back(motionRecords.back()), motionRecords.back()[62] = float(d.firstInstance + first);
@@ -1820,7 +1836,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         gfx::MeshPass p;
         p.vertexFloats = kVertexFloats, p.instanceFloats = kRecordFloats, p.varyings = 3;
         p.fragment = &MotionFragment(), p.uniforms = std::span(&depthRow, 1), p.blend = gfx::Blend::Opaque;
-        p.clear = {kNoDepth, 0.0f, 0.0f, kNoDepth}, p.depth = exportDepthName, p.depthWrite = true, p.cull = gfx::Cull::None;
+        p.clear = {kNoDepth, 0.0f, 0.0f, kNoDepth}, p.depth = exportDepthName, p.depthWrite = !cutouts, p.cull = gfx::Cull::None;
         auto run = [&](const std::vector<gfx::MeshDraw>& list, const gfx::KernelGraph& vertex, std::vector<gfx::StorageBuffer> buffers, std::uint32_t floats) {
             if (list.empty()) { return; }
             p.vertex = &vertex, p.draws = list, p.buffers = buffers, p.vertexFloats = floats;
@@ -1829,13 +1845,34 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             ++m_passes;
         };
         run(plain, MotionVertex(false, false, false), {}, kVertexFloats);
-        run(instanced, MotionVertex(true, false, false), {instanceBuffer, prevInstances}, kVertexFloats);
+        if (!instanced.empty() && view.gpuCulling && instancedSource.size() == instanced.size() &&
+            std::all_of(instancedSource.begin(), instancedSource.end(), [](const auto& c) { return c.first->instanceCount <= 65535; })) {
+            const std::uint32_t n = std::uint32_t(instanced.size());
+            const std::string tag = exportDepthName + (cutouts ? " cutouts" : "");
+            const gfx::StorageBuffer out = f.Storage(tag + " culled", std::uint32_t(view.instances.size() * 16 + 16));
+            const gfx::StorageBuffer outPrev = f.Storage(tag + " culled before", std::uint32_t(view.instances.size() * 16 + 16));
+            const gfx::StorageBuffer counts = f.Storage(tag + " counts", n, KeepWords(std::vector<std::uint32_t>(n, 0u)), m_frame);
+            const Frustum viewFrustum = Frustum::FromMatrix(viewProj);
+            for (std::uint32_t k = 0; k < n; ++k) {
+                CullInstances(*instancedSource[k].first, *instancedSource[k].second, viewFrustum, out, counts, k, nullptr, Mat4{}, depthDesc, prevInstances, outPrev);
+                instanced[k].countWord = k;
+            }
+            p.countBuffer = 2;
+            run(instanced, MotionVertex(true, false, false), {out, outPrev, counts}, kVertexFloats);
+            p.countBuffer = -1;
+        } else {
+            run(instanced, MotionVertex(true, false, false), {instanceBuffer, prevInstances}, kVertexFloats);
+        }
         run(skinned, MotionVertex(false, false, true), {jointBuffer, prevJoints}, kSkinVertexFloats);
         for (auto& [clip, list] : vatLists) {
             std::vector<gfx::StorageBuffer> b = vatBuffers(*clip);
             b.push_back(prevInstances), b.push_back(prevFrames);
             run(list, MotionVertex(true, true, false), b, kVertexFloats);
         }
+        };
+        prePass(false);
+        prePass(true);
+        prePassSolid = m_depth.IsValid(); // (the lit passes can test against this depth buffer)
         ms.worlds = std::move(worlds), ms.viewProjection = vpNow, ms.instances = view.instances, ms.joints = view.joints, ms.instanceFrames = view.instanceFrames, ++ms.frames;
     }
     if (wantDepth && !m_depth.IsValid()) { // nothing opaque: all "no geometry"
@@ -1983,7 +2020,9 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         CullInstances(d, mesh, cullFrustum, culledInstances, cullCounts, word, hizValid ? &hiz : nullptr, hizViewProjection, depthDesc);
         return word;
     };
-    const std::string depthName = "3D depth " + std::to_string(view.target.value);
+    // With a depth pre-pass, the lit passes draw into its depth buffer (less-or-equal: each solid pixel is shaded once,
+    // hidden ones are rejected before their fragment program); the particles etc. after them test against it too.
+    const std::string depthName = prePassSolid ? exportDepthName : "3D depth " + std::to_string(view.target.value);
     while (i < drawList.size()) {
         auto keyAt = [&](std::size_t n) {
             PassKey kk = KeyOf(drawList[n].material, topologyOf(drawList[n]));
@@ -2076,7 +2115,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         p.base = colour;
         p.clear = clearScene;
         p.depth = depthName;
-        p.clearDepth = !depthCleared;
+        p.clearDepth = !depthCleared && !prePassSolid;
         depthCleared = true;
         p.depthWrite = !key.blend;
         p.cull = key.hull ? gfx::Cull::Back : key.doubleSided ? gfx::Cull::None : gfx::Cull::Front; // y is flipped: front faces wind clockwise
