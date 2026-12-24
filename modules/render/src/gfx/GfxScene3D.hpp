@@ -40,7 +40,7 @@ public:
     /// pipeline can draw it as one). `texture` maps material textures to frame images.
     gfx::Image Record(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture);
     /// Call after EndFrame: per-frame vertex arrays (skinned meshes) may be reused.
-    void EndFrame() { m_frameVertices.clear(), m_frameWords.clear(), m_skinned.clear(), ++m_frameCount; }
+    void EndFrame() { m_frameVertices.clear(), m_frameWordsUsed = 0, m_recordPoolUsed = 0, m_skinned.clear(), ++m_frameCount; }
     std::uint32_t Passes() const noexcept { return m_passes; }
     /// The last Record's linear depth image (View3D::depthTarget set), else invalid.
     gfx::Image Depth() const noexcept { return m_depth; }
@@ -89,7 +89,19 @@ private:
     std::vector<std::vector<float>> m_frameVertices; ///< alive until EndFrame
     /// Storage-buffer data made during Record (f.Storage reads it when the frame runs, after Record returns): alive
     /// until EndFrame. (A deque-like list of vectors: their data never moves.)
+    /// Pooled: EndFrame only rewinds m_frameWordsUsed, so next frame's KeepWords reuse the vectors' capacity (no
+    /// allocation per frame in a steady scene).
     std::vector<std::unique_ptr<std::vector<std::uint32_t>>> m_frameWords;
+    std::size_t m_frameWordsUsed = 0;
+    /// Draw records (80 floats each) of this frame's passes, pooled the same way (FrameRecords()).
+    std::vector<std::unique_ptr<std::vector<std::array<float, 80>>>> m_recordPool;
+    std::size_t m_recordPoolUsed = 0;
+    std::vector<std::array<float, 80>>& FrameRecords() {
+        if (m_recordPoolUsed == m_recordPool.size()) { m_recordPool.push_back(std::make_unique<std::vector<std::array<float, 80>>>()); }
+        auto& r = *m_recordPool[m_recordPoolUsed++];
+        r.clear();
+        return r;
+    }
     /// Colour grading tables baked from View3D::ColorGrading, per render target: (controls hash, RGBA texels) - kept
     /// (texture data must outlive the frame; rebaked only when the controls change).
     std::map<std::uint32_t, std::pair<std::uint64_t, std::vector<float>>> m_gradingLuts;
@@ -97,7 +109,9 @@ private:
  ///< per render target (View3D::atmosphere; texture data outlives the frame)
     template <typename T>
     std::span<const std::uint32_t> KeepWords(const std::vector<T>& v) {
-        auto& w = m_frameWords.emplace_back(std::make_unique<std::vector<std::uint32_t>>(v.size() * sizeof(T) / 4));
+        if (m_frameWordsUsed == m_frameWords.size()) { m_frameWords.push_back(std::make_unique<std::vector<std::uint32_t>>()); }
+        auto& w = m_frameWords[m_frameWordsUsed++];
+        w->resize(v.size() * sizeof(T) / 4);
         if (!v.empty()) { std::memcpy(w->data(), v.data(), v.size() * sizeof(T)); }
         return std::span<const std::uint32_t>(*w);
     }

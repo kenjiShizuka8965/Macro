@@ -1141,7 +1141,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         }
         return r;
     };
-    std::vector<std::array<float, kRecordFloats>> records; // stable storage for the passes' spans
+    static_assert(kRecordFloats == 80, "GfxScene3D::FrameRecords holds 80-float records");
+    std::vector<std::array<float, kRecordFloats>>& records = FrameRecords(); // stable storage for the passes' spans (pooled across frames)
     std::size_t chunks = 0; // instanced draws of more than 65535 copies take one record per 65535
     for (const Draw3D& d : view.draws) { chunks += d.instanceCount > 65535 ? (d.instanceCount - 1) / 65535 : 0; }
     for (const Draw3D& d : view.shadowCasters) { chunks += d.instanceCount > 65535 ? (d.instanceCount - 1) / 65535 : 0; }
@@ -1381,7 +1382,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     //     tile's passes keep their fragments inside it (LocalShadowFragment). Redrawn every frame (lights move).
     Image localAtlas{};
     const std::uint32_t localTile = std::uint32_t(std::clamp(view.shadows.localResolution, 128, 1024));
-    std::vector<std::array<float, kRecordFloats>> localRecords;
+    std::vector<std::array<float, kRecordFloats>>& localRecords = FrameRecords();
     if (!view.localShadows.empty() && !view.localShadowCasters.empty()) {
         std::size_t localChunks = 0;
         for (const Draw3D& d : view.localShadowCasters) { localChunks += d.instanceCount > 65535 ? (d.instanceCount - 1) / 65535 + 1 : 1; }
@@ -1856,7 +1857,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         if (!framesBefore.empty()) {
             prevFrames = f.Storage("3D instance frames before " + std::to_string(tv), std::uint32_t(framesBefore.size()), KeepWords(framesBefore), m_frame);
         }
-        std::vector<std::array<float, kRecordFloats>> motionRecords;
+        std::vector<std::array<float, kRecordFloats>>& motionRecords = FrameRecords();
         motionRecords.reserve(view.draws.size() + chunks);
         // Two rounds: solid draws (writing the depth the lit passes then test against with less-or-equal), then
         // alpha-tested ones (this pass has no alpha test: they fill the depth + motion image where in front but do not

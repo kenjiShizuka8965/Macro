@@ -3463,6 +3463,7 @@ static void TestUiInteractiveUser() {
     NodeId inputId = kNoNode;
     for (std::size_t i = 0; i < doc->Size(); ++i) { if ((*doc)[NodeId(i)].tag == "input") { inputId = NodeId(i); break; } }
     CHECK(inputId != kNoNode);
+    if (inputId == kNoNode) { return; }
     const Node& field = (*doc)[inputId];
     const float left = field.box.min.x + field.style.border.left + field.style.padding.left;
     const TextMeasure measure = Document::MeasureWith(rec, {1920, 1080}); // what FieldIndexAt measures with

@@ -56,6 +56,17 @@ include_directories(
     vendor/smaa)
 
 add_library(macro_core STATIC
+    core/src/Gguf.cpp
+    core/src/audio/Voice.cpp
+    core/src/audio/Viseme.cpp
+    core/src/anim/Locomotion.cpp
+    core/src/anim/Inertialize.cpp
+    core/src/anim/Contacts.cpp
+    core/src/anim/AvatarState.cpp
+    core/src/anim/Social.cpp
+    core/src/simd/Gemm.cpp
+    core/src/simd/Convert.cpp
+    core/src/vr/ControllerAnimator.cpp
     core/src/Assets.cpp
     core/src/DataChannels.cpp
     core/src/DynamicLibrary.cpp
@@ -178,6 +189,10 @@ add_library(macro_runtime STATIC
 target_link_libraries(macro_runtime PUBLIC macro_core)
 
 add_library(macro_gfx STATIC
+    lib/gfx/src/effects/Bloom.cpp
+    lib/gfx/src/effects/Video.cpp
+    lib/gfx/src/lib/Kernels.cpp
+    lib/gfx/src/lib/Dtypes.cpp
     lib/gfx/src/Frame.cpp
     lib/gfx/src/Compiler.cpp
     lib/gfx/src/RangeAnalysis.cpp
@@ -218,6 +233,7 @@ add_library(macro_platform STATIC
 target_link_libraries(macro_platform PUBLIC macro_core)
 
 add_library(macro_render STATIC
+    modules/render/src/RenderDevices.cpp
     modules/render/src/BatchRenderer2D.cpp
     modules/render/src/Font.cpp
     modules/render/src/RenderModule.cpp
@@ -235,6 +251,8 @@ add_library(macro_render STATIC
 target_link_libraries(macro_render PUBLIC macro_core)
 
 add_library(macro_audio STATIC
+    modules/audio/src/AudioEmbed.cpp
+    modules/audio/src/miniaudio/ControllerHaptics.cpp
     modules/audio/src/AudioModule.cpp
     modules/audio/src/miniaudio/MiniaudioDevice.cpp
     modules/audio/src/miniaudio/AudioInput.cpp
@@ -290,10 +308,12 @@ add_library(macro_physics STATIC
 target_link_libraries(macro_physics PUBLIC macro_core)
 
 add_library(macro_models STATIC
+    modules/models/src/ModelEmbed.cpp
     modules/models/src/ModelsModule.cpp)
 target_link_libraries(macro_models PUBLIC macro_core)
 
 add_library(macro_media STATIC
+    modules/media/src/VideoEmbed.cpp
     modules/media/src/MediaModule.cpp
     modules/media/src/PlatformCodecs.cpp
     modules/media/src/Ktx2.cpp
@@ -396,6 +416,10 @@ add_library(macro_input STATIC
 target_link_libraries(macro_input PUBLIC macro_core)
 
 add_library(macro_ui STATIC
+    modules/ui/src/CssSyntax.cpp
+    modules/ui/src/Media.cpp
+    modules/ui/src/SceneModule.cpp
+    modules/ui/src/ScenePlayer.cpp
     modules/ui/src/Document.cpp
     modules/ui/src/Draw.cpp
     modules/ui/src/Markup.cpp
@@ -404,19 +428,34 @@ add_library(macro_ui STATIC
 target_link_libraries(macro_ui PUBLIC macro_core)
 
 add_library(macro_net STATIC
+    modules/net/src/AvatarSync.cpp
+    modules/net/src/BlobTransfer.cpp
+    modules/net/src/ChatRoom.cpp
+    modules/net/src/Invite.cpp
+    modules/net/src/Mesh.cpp
+    modules/net/src/Rendezvous.cpp
+    modules/net/src/WebSocketTransport.cpp
+    modules/net/src/udp/Aead.cpp
+    modules/net/src/udp/Datagram.cpp
+    modules/net/src/udp/LanDiscovery.cpp
+    modules/net/src/udp/Osc.cpp
+    modules/net/src/udp/PeerTransport.cpp
+    modules/net/src/udp/PortMapping.cpp
     modules/net/src/loopback/LoopbackTransport.cpp
     modules/net/src/EcsReplicator.cpp
     modules/net/src/NetSession.cpp
     modules/net/src/NetModule.cpp
     modules/net/src/RollbackSession.cpp
-    modules/net/src/enet/EnetTransport.cpp)
+    )
 target_link_libraries(macro_net PUBLIC macro_core)
+target_sources(macro_net PRIVATE vendor/monocypher/monocypher.c)
+target_include_directories(macro_net PRIVATE vendor/monocypher)
+if(WIN32)
+    target_link_libraries(macro_net PUBLIC ws2_32 advapi32 iphlpapi)
+endif()
 
 target_link_libraries(macro_render PUBLIC macro_gfx)
 target_link_libraries(macro_media PUBLIC vendor_basisu macro_audio)  # (audio decoding: the audio module's miniaudio)
-target_sources(macro_net PRIVATE vendor/enet/callbacks.c vendor/enet/compress.c vendor/enet/host.c vendor/enet/list.c vendor/enet/packet.c vendor/enet/peer.c vendor/enet/protocol.c $<IF:$<BOOL:${WIN32}>,vendor/enet/win32.c,vendor/enet/unix.c>)
-target_include_directories(macro_net PRIVATE vendor/enet/include)
-set_source_files_properties(vendor/enet/callbacks.c vendor/enet/compress.c vendor/enet/host.c vendor/enet/list.c vendor/enet/packet.c vendor/enet/peer.c vendor/enet/protocol.c vendor/enet/win32.c vendor/enet/unix.c PROPERTIES COMPILE_OPTIONS "-w" COMPILE_DEFINITIONS "HAS_SOCKLEN_T=1;HAS_POLL=1;HAS_GETADDRINFO=1;HAS_GETNAMEINFO=1;HAS_INET_PTON=1;HAS_INET_NTOP=1;HAS_FCNTL=1;HAS_MSGHDR_FLAGS=1;_GNU_SOURCE")
 if(WIN32)
   target_link_libraries(macro_net PUBLIC ws2_32 winmm)
 endif()
