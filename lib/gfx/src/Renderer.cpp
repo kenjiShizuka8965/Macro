@@ -252,7 +252,7 @@ std::string GpuCapabilities::Summary() const {
     std::string s = device + (cpu ? " (CPU)" : "") + ":";
     auto add = [&](bool on, const char* what) { if (on) { s += ' ', s += what, s += ','; } };
     if (subgroupSize) { s += " subgroup " + std::to_string(subgroupSize) + ","; }
-    add(float16, "f16"), add(int8Dot, "i8dot"), add(int64, "i64"), add(atomics64, "atomic64"), add(matrixUnits, "matrix");
+    add(float16, "f16"), add(int8Dot, "i8dot"), add(int64, "i64"), add(atomics64, "atomic64"), add(matrixUnits, "matrix"), add(tensorOps, "tensor");
     add(rayQuery, "rayquery"), add(meshShaders, "mesh"), add(bindless, "bindless"), add(videoDecode, "video-decode"), add(videoEncode, "video-encode");
     if (!matrixShapes.empty()) { s += " matrix shapes [" + matrixShapes + "],"; }
     s += " buffer " + std::to_string(maxBufferBytes >> 20) + " MB, texture " + std::to_string(maxTextureSize);

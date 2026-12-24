@@ -2310,8 +2310,9 @@ void TestKernelLibrary() {
                 std::printf("kernel lib: matmul (tiled %ux%ux%u) worst %.2e (add %.2e)\n", tm, tn, tk, w1, w2);
             }
         }
-        for (const bool t128 : {false, true}) // the register-tile matrix kernel (half), then the 128x64 fp32 one
+        for (const int variant : {0, 1, 2}) // the register-tile matrix kernel (half), the 128x64 fp32 one, Metal 4 tensor ops (half; elsewhere the usual kernel)
         for (const std::uint32_t tk : {48u, 64u}) { // (MatMulTile carries; K chunks of 16, then 32)
+            const bool t128 = variant == 1;
             constexpr std::uint32_t tm = 128, tn = 192;
             std::vector<float> ta(tm * tk), tb(tk * tn), tc0(tm * tn), tref(tm * tn);
             std::uint32_t seed = 7;
@@ -2328,10 +2329,10 @@ void TestKernelLibrary() {
             }
             const std::vector<std::uint32_t> wta = words(ta), wtb = words(tb), wtc0 = words(tc0);
             FrameBuilder& ft = r.BeginFrame();
-            const std::string sfx = std::to_string(tk) + (t128 ? "t" : "");
+            const std::string sfx = std::to_string(tk) + (t128 ? "t" : variant == 2 ? "x" : "");
             const StorageBuffer mb[] = {ft.Storage("m64a" + sfx, tm * tk, wta, 1), ft.Storage("m64b" + sfx, tk * tn, wtb, 1), ft.Storage("m64c" + sfx, tm * tn, wtc0, 1)};
-            lib::ForceMatMulVariantForTests(t128 ? lib::MatMulVariant::Tiled128 : lib::MatMulVariant::Matrix64);
-            lib::MatMul(ft, t128 ? "test.matmul.t128" : "test.matmul.m64", tm, tn, tk, mb, !t128, true);
+            lib::ForceMatMulVariantForTests(t128 ? lib::MatMulVariant::Tiled128 : variant == 2 ? lib::MatMulVariant::Tensor : lib::MatMulVariant::Matrix64);
+            lib::MatMul(ft, t128 ? "test.matmul.t128" : variant == 2 ? "test.matmul.tensor" : "test.matmul.m64", tm, tn, tk, mb, !t128, true);
             lib::ForceMatMulVariantForTests(lib::MatMulVariant::Auto);
             const ReadbackId id = ft.Readback(ft.Kernel("dumpM64" + sfx, {}, mb, {tn, tm, Format::RGBA32F}, [](KernelContext& kk) {
                 const Expr p = kk.Pixel();
@@ -2344,7 +2345,7 @@ void TestKernelLibrary() {
                 w = 0;
                 for (std::uint32_t i = 0; i < tm * tn; ++i) { const float e = std::abs(d->rgba[4 * i] - tref[i]); w = std::isfinite(e) ? std::max(w, e) : INFINITY; }
             }
-            std::printf("kernel lib: matmul (%s %ux%ux%u, add) worst %.2e\n", t128 ? "fp32 128x64 tiles" : "matrix64 register tiles", tm, tn, tk, w);
+            std::printf("kernel lib: matmul (%s %ux%ux%u, add) worst %.2e\n", t128 ? "fp32 128x64 tiles" : variant == 2 ? "tensor ops (where available)" : "matrix64 register tiles", tm, tn, tk, w);
             CHECK(w < 1e-3f);
         }
 

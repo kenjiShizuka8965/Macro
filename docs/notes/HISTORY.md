@@ -1421,3 +1421,12 @@
     frustum culled per instance (CullInstances packs this and last frame's matrices into the same slots). Culling of
     instanced draws now ignores Draw3D::world (as ModelMul does; the front end gives identity). Test
     TestPrePassDepth: rotated / scaled / instanced solids + a fully cut-out mask quad, shared vs own depth: 0 values off.
+- 2026-12-24 02:00 Metal 4 tensor ops for MatMul (untested on hardware here: CI m5-air decides). New graph op
+    TensorMatMul (KernelContext::TensorMatMul): the whole compute step is one mpp::tensor_ops::matmul2d over row-major
+    fp32 device tensors on the heap - 64 x 32 tile of C per group of 64 threads (execution_simdgroups<2>), full K,
+    relaxed precision for the fp16 contract, multiply_accumulate for add (MslEmitter TensorMatMulMsl; MSL 4 language
+    version when the source includes MetalPerformancePrimitives). GpuCapabilities::tensorOps: the Metal backend
+    compiles a probe kernel once (logs "[metal] tensor ops: available / not available"; MACRO_METAL_TENSOR_OPS=0
+    off). lib::MatMul sends fp16-contract MatMuls (m % 64, n % 32, k % 32) there; fp32 only as op_bench A/B
+    "lib.matmul.tensor32". gfx test: matmul variant 2 (tensor ops where available). Final check passed (module + gfx,
+    web, lint, render_validate, Windows). Note: CI perf for f67ed61 was taken while the user ran ffmpeg on the machine.

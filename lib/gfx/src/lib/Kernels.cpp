@@ -279,6 +279,7 @@ bool g_skipHost = false;      ///< a forced variant: not the software backend's 
 bool g_forceMatrix = false;   ///< tests / A-B: the 16x16-per-group matrix-unit path for half inputs
 bool g_forceMatrix64 = false; ///< tests / A-B: the register-tile matrix kernel (MatMulTile carries)
 bool g_forceTiled128 = false; ///< A/B: the 128x64 fp32 kernel
+bool g_forceTensor = false;   ///< A/B: fp32 MatMul on tensor ops too (fp16-contract ones take them by default)
 
 /// The selection SelectKernels resolved for this process's device (set once at boot; MatMul reads it).
 KernelSelection g_selection;
@@ -289,6 +290,7 @@ void OverrideSelectionForTests(const KernelSelection& s) { g_selection = s; }
 void ForceMatMulVariantForTests(MatMulVariant v) {
     g_forcePortableMatMul = v == MatMulVariant::Portable, g_forceTiled32 = v == MatMulVariant::Tiled32, g_skipHost = v != MatMulVariant::Auto;
     g_forceMatrix = v == MatMulVariant::Matrix, g_forceMatrix64 = v == MatMulVariant::Matrix64, g_forceTiled128 = v == MatMulVariant::Tiled128;
+    g_forceTensor = v == MatMulVariant::Tensor;
 }
 
 const KernelSelection& SelectKernels(Renderer& r) {
@@ -306,10 +308,11 @@ const KernelSelection& SelectKernels(Renderer& r) {
         s.matMul = KernelSelection::MatMulKind::MatrixUnits;
         s.matMulHalf = caps.float16;
     }
+    s.tensorOps = caps.tensorOps;
     g_selection = s;
-    LogPrintf(LogLevel::Info, "[gfx.lib] device %s: matmul %s%s, prefix-scan portable, subgroup size %u",
+    LogPrintf(LogLevel::Info, "[gfx.lib] device %s: matmul %s%s%s, prefix-scan portable, subgroup size %u",
               key.c_str(), s.matMul == KernelSelection::MatMulKind::MatrixUnits ? "matrix-units" : "portable",
-              s.matMulHalf ? "+f16" : "", s.subgroupSize);
+              s.matMulHalf ? "+f16" : "", s.tensorOps ? " (fp16 on tensor ops)" : "", s.subgroupSize);
     return cache.emplace(key, s).first->second;
 }
 
@@ -337,6 +340,16 @@ void MatMul(FrameBuilder& f, const std::string& name, std::uint32_t m, std::uint
             macro::F32ToF16(b[0].Floats(), h.data(), m * k), macro::F16ToF32(h.data(), a.data(), m * k);
             macro::F32ToF16(b[1].Floats(), h.data(), k * n), macro::F16ToF32(h.data(), bb.data(), k * n);
             macro::Sgemm(int(m), int(n), int(k), a.data(), int(k), bb.data(), int(n), b[2].Floats(), int(n), add, jobs);
+        });
+        return;
+    }
+    // Metal 4 tensor ops (the M5's neural accelerators): the fp16 contract maps to their relaxed precision; fp32 only
+    // as an A/B until CI shows it wins (the accelerators take 16-bit inputs).
+    if (g_selection.tensorOps && m % 64 == 0 && n % 32 == 0 && k % 32 == 0 && (half ? !(g_forcePortableMatMul || g_forceTiled32 || g_forceMatrix || g_forceMatrix64 || g_forceTiled128) : g_forceTensor)) {
+        const std::uint32_t buffersAt = 0;
+        f.Compute(name + ".tensor", n / 32 * 64, m / 64, {}, buffers.first(3), [m, n, k, half, add, buffersAt](KernelContext& kt) {
+            kt.Shared(1); // (groups of 64 threads: 2 simdgroups per 64 x 32 tile)
+            return kt.TensorMatMul(int(buffersAt), int(buffersAt + 1), int(buffersAt + 2), m, n, k, add, half);
         });
         return;
     }

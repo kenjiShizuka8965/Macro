@@ -11,7 +11,7 @@ constexpr const char* kOpNames[] = {"const", "uniform", "pixel", "sample", "samp
                                     "less", "select", "mix", "dot3", "dot4", "swizzle", "combine", "atan2", "fwidth", "varying",
                                     "sampleNearest", "instance", "corner", "attribute", "clip", "iadd", "isub", "imul", "iand",
                                     "ior", "ixor", "ishl", "ishr", "idiv", "imod", "toInt", "toFloat", "packHalf2", "unpackHalf2", "matMulAcc", "loopStart", "loopIndex", "loopEnd",
-                                    "bufLoad", "bufStore", "bufAtomic", "then", "instanceId", "rayQuery", "fma", "loopCarry", "loopCarryNext", "loopCarryResult", "matMulTile"};
+                                    "bufLoad", "bufStore", "bufAtomic", "then", "instanceId", "rayQuery", "fma", "loopCarry", "loopCarryNext", "loopCarryResult", "matMulTile", "tensorMatMul"};
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<std::size_t>(Op::Count));
 
 std::uint64_t Mix64(std::uint64_t h, std::uint64_t v) {
@@ -1128,6 +1128,12 @@ void KernelContext::MatMulAcc(std::uint32_t a, std::uint32_t b, std::uint32_t c,
     n.dy = halfInputs ? 1 : 0;
     n.value = {std::bit_cast<float>(a), std::bit_cast<float>(b), std::bit_cast<float>(c), 0.0f};
     Memory(n, true);
+}
+Expr KernelContext::TensorMatMul(int a, int b, int c, std::uint32_t m, std::uint32_t n, std::uint32_t k, bool add, bool relaxed) {
+    Node node;
+    node.op = Op::TensorMatMul, node.dy = std::int16_t((add ? 1 : 0) | (relaxed ? 2 : 0));
+    node.value = {std::bit_cast<float>(m), std::bit_cast<float>(n), std::bit_cast<float>(k), std::bit_cast<float>(std::uint32_t(a & 255) | std::uint32_t(b & 255) << 8 | std::uint32_t(c & 255) << 16)};
+    return Memory(node, true);
 }
 Expr KernelContext::MatMulTile(Expr c, std::uint32_t a, std::uint32_t b, std::uint32_t k, bool halfInputs) {
     Node n;

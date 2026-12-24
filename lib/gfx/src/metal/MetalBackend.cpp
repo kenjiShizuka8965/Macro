@@ -119,6 +119,7 @@ public:
         constexpr NSUInteger kApple7 = 1007, kApple9 = 1009, kMetal3 = 5001;
         c.subgroupSize = 32, c.float16 = true, c.int64 = true;
         c.matrixUnits = family(kApple7);                                  // simdgroup_matrix (M1 and later)
+        c.tensorOps = TensorOpsAvailable();                               // Metal 4 tensor ops (macOS 26+: a probe kernel compiles)
         c.rayQuery = m_rayQuery; // (enabled: supportsRaytracing, Metal 3 argument buffers, MACRO_GFX_RAY_QUERY not 0)
         c.meshShaders = family(kMetal3);
         c.atomics64 = family(kApple9);                                    // 64-bit atomic min/max (M3 and later)
@@ -830,7 +831,9 @@ private:
 
     id Library(const std::string& source) {
         id options = Send(SendClass("MTLCompileOptions", "alloc"), "init");
-        if (source.find("struct NativeTextures") != std::string::npos || source.find("struct RayScenes") != std::string::npos) { // gpuResourceID argument buffers: Metal 3 layout
+        if (source.find("MetalPerformancePrimitives") != std::string::npos) { // tensor ops: MSL 4
+            Send<void, NSUInteger>(options, "setLanguageVersion:", 0x40000); // MTLLanguageVersion4_0
+        } else if (source.find("struct NativeTextures") != std::string::npos || source.find("struct RayScenes") != std::string::npos) { // gpuResourceID argument buffers: Metal 3 layout
             Send<void, NSUInteger>(options, "setLanguageVersion:", 0x30000); // MTLLanguageVersion3_0
         }
         // Fast maths (Metal's default): measured on an M5, Turbo Racers 1.16 W -> 0.79 W at 60 fps. Results differ from
@@ -855,6 +858,24 @@ private:
         }
         return library;
     }
+
+    /// Metal 4 tensor ops: compiles a small TensorMatMul kernel once (needs the MSL 4 compiler and the Metal
+    /// Performance Primitives headers); the failure is logged once. MACRO_METAL_TENSOR_OPS=0 turns them off.
+    bool TensorOpsAvailable() const {
+        if (m_tensorProbe < 0) {
+            const char* e = std::getenv("MACRO_METAL_TENSOR_OPS");
+            bool ok = !(e && *e == '0');
+            if (ok) {
+                id pipeline = const_cast<MetalBackend*>(this)->ComputePipeline(TensorMatMulMsl(64, 32, 32, 0, 1, 2, false, true));
+                ok = pipeline != nullptr;
+                Release(pipeline);
+                LogPrintf(LogLevel::Info, "[metal] tensor ops: %s\n", ok ? "available (matmul on mpp::tensor_ops)" : "not available (the probe kernel did not compile: simdgroup matrices instead)");
+            }
+            m_tensorProbe = ok ? 1 : 0;
+        }
+        return m_tensorProbe == 1;
+    }
+    mutable int m_tensorProbe = -1;
 
     id ComputePipeline(const std::string& source) {
         id library = Library(source);
