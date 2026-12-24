@@ -60,14 +60,14 @@ std::vector<std::string> SystemFallbacks() {
     std::string dir = "C:\\Windows\\Fonts\\";
     if (const char* windir = std::getenv("WINDIR")) { dir = std::string(windir) + "\\Fonts\\"; }
     for (const char* f : {"YuGothR.ttc", "YuGothM.ttc", "msgothic.ttc", "meiryo.ttc", "msyh.ttc", "msjh.ttc", "malgun.ttf", "Nirmala.ttf",
-                          "segoeui.ttf", "seguisym.ttf", "tahoma.ttf", "arial.ttf", "ebrima.ttf"}) {
+                          "segoeui.ttf", "seguiemj.ttf", "seguisym.ttf", "tahoma.ttf", "arial.ttf", "ebrima.ttf"}) {
         files.push_back(dir + f);
     }
 #elif defined(__APPLE__)
     // (Hiragino and Apple SD Gothic are CID-keyed CFF collections: our parser reads them; they stay last as before)
     for (const char* f : {"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf",
                           "/System/Library/Fonts/STHeiti Light.ttc", "/System/Library/Fonts/STHeiti Medium.ttc",
-                          "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Apple Symbols.ttf",
+                          "/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Apple Color Emoji.ttc", "/System/Library/Fonts/Apple Symbols.ttf",
                           "/System/Library/Fonts/Supplemental/DevanagariMT.ttc", "/System/Library/Fonts/SFArabic.ttf",
                           "/System/Library/Fonts/Hiragino Sans GB.ttc", "/System/Library/Fonts/AppleSDGothicNeo.ttc"}) {
         files.push_back(f);
@@ -75,7 +75,8 @@ std::vector<std::string> SystemFallbacks() {
 #elif !defined(__wasi__) && !defined(__EMSCRIPTEN__)
     for (const char* f : {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
                           "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJKjp-Regular.otf",
-                          "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                          "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf", "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+                          "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
                           "/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
                           "/usr/share/fonts/dejavu/DejaVuSans.ttf"}) {
         files.push_back(f);
@@ -103,6 +104,8 @@ std::shared_ptr<const std::vector<unsigned char>> ReadFile(const std::string& pa
     return bytes.empty() ? nullptr : std::make_shared<const std::vector<unsigned char>>(std::move(bytes));
 #endif
 }
+
+FontImageDecoder& ImageDecoder() { static FontImageDecoder d; return d; } // (set once by the render module at start-up)
 
 /// The fallback faces, opened lazily: file by file only until one has the character asked for. Process-wide.
 class Fallbacks {
@@ -162,6 +165,16 @@ public:
         g = {};
         g.advance = face.font->Advance(glyph) * face.scale;
         g.present = true;
+        if (face.font->HasColorGlyphs()) {
+            int w = 0, h = 0;
+            float x0 = 0, y0 = 0, advance = g.advance;
+            std::vector<std::uint8_t> rgba;
+            if (ColorGlyph(face, glyph, m_device && m_device->LinearBlending(), w, h, x0, y0, advance, rgba)) {
+                if (!Place(w, h, rgba, font, g)) { g.present = false; return false; }
+                g.x0 = x0, g.y0 = y0, g.x1 = x0 + float(w), g.y1 = y0 + float(h), g.advance = advance, g.color = true;
+                return true;
+            }
+        }
         std::vector<text::PathCommand> path;
         text::MsdfGlyph m;
         if (!face.font->Outline(glyph, path) || !text::GenerateMsdf(path, face.scale, float(kPadding), m)) { return true; } // empty (space)
@@ -177,6 +190,102 @@ public:
         m_penX += w + 1;
         m_rowHeight = std::max(m_rowHeight, h);
         m_dirty = true;
+        return true;
+    }
+
+    /// Packs RGBA8 texels (rows top-down) into the atlas; g gets their UVs. False when the atlas is full.
+    bool Place(int w, int h, const std::vector<std::uint8_t>& rgba, Font& font, Font::Glyph& g) {
+        if (m_penX + w + 1 > m_size) { m_penX = 1, m_penY += m_rowHeight + 1, m_rowHeight = 0; }
+        if (m_penY + h + 1 > m_size && !Grow(font)) { return false; }
+        for (int y = 0; y < h; ++y) {
+            std::memcpy(&m_texels[std::size_t(m_penY + y) * std::size_t(m_size) + std::size_t(m_penX)], &rgba[std::size_t(y) * std::size_t(w) * 4], std::size_t(w) * 4);
+        }
+        const float size = float(m_size);
+        g.u0 = float(m_penX) / size, g.v0 = float(m_penY) / size, g.u1 = float(m_penX + w) / size, g.v1 = float(m_penY + h) / size;
+        m_penX += w + 1;
+        m_rowHeight = std::max(m_rowHeight, h);
+        m_dirty = true;
+        return true;
+    }
+
+    /// A colour glyph at the bake size: a bitmap emoji scaled down (area average), or COLR layers composited from
+    /// their distance fields. Straight alpha; colours linear when the device blends in linear light (the atlas is
+    /// not an sRGB texture), else as stored. Quad in baked pixels.
+    static bool ColorGlyph(const Face& face, std::uint32_t glyph, bool linear, int& w, int& h, float& x0, float& y0, float& advance, std::vector<std::uint8_t>& out) {
+        const float pixelsPerEm = face.scale * float(face.font->unitsPerEm);
+        static const auto linearTable = [] { std::array<float, 256> t{}; for (int i = 0; i < 256; ++i) { const float v = float(i) / 255.0f; t[std::size_t(i)] = v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); } return t; }();
+        static const auto storedTable = [] { std::array<float, 256> t{}; for (int i = 0; i < 256; ++i) { t[std::size_t(i)] = float(i) / 255.0f; } return t; }();
+        const std::array<float, 256>& toLinear = linear ? linearTable : storedTable;
+        text::FontFace::ColorBitmap bm;
+        const FontImageDecoder& decode = ImageDecoder();
+        if (decode && face.font->BitmapGlyph(glyph, pixelsPerEm, bm)) {
+            int sw = 0, sh = 0;
+            std::vector<std::uint8_t> src;
+            if (!decode(bm.png, sw, sh, src) || sw <= 0 || sh <= 0 || src.size() < std::size_t(sw) * std::size_t(sh) * 4) { return false; }
+            const float s = pixelsPerEm / std::max(bm.ppem, 1.0f);
+            w = std::max(1, int(std::lround(float(sw) * s))), h = std::max(1, int(std::lround(float(sh) * s)));
+            out.assign(std::size_t(w) * std::size_t(h) * 4, 0);
+            for (int y = 0; y < h; ++y) { // box filter over the source texels each target texel covers (premultiplied)
+                const int sy0 = y * sh / h, sy1 = std::max(sy0 + 1, (y + 1) * sh / h);
+                for (int x = 0; x < w; ++x) {
+                    const int sx0 = x * sw / w, sx1 = std::max(sx0 + 1, (x + 1) * sw / w);
+                    float r = 0, gg = 0, b = 0, a = 0;
+                    for (int yy = sy0; yy < sy1; ++yy) {
+                        for (int xx = sx0; xx < sx1; ++xx) {
+                            const std::uint8_t* p = &src[(std::size_t(yy) * std::size_t(sw) + std::size_t(xx)) * 4];
+                            const float al = float(p[3]) / 255.0f;
+                            r += toLinear[p[0]] * al, gg += toLinear[p[1]] * al, b += toLinear[p[2]] * al, a += al;
+                        }
+                    }
+                    const float n = float((sy1 - sy0) * (sx1 - sx0));
+                    std::uint8_t* q = &out[(std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4];
+                    if (a > 0) { q[0] = std::uint8_t(std::lround(std::min(r / a, 1.0f) * 255)), q[1] = std::uint8_t(std::lround(std::min(gg / a, 1.0f) * 255)), q[2] = std::uint8_t(std::lround(std::min(b / a, 1.0f) * 255)); }
+                    q[3] = std::uint8_t(std::lround(a / n * 255));
+                }
+            }
+            x0 = bm.bearingX * s;
+            y0 = bm.fromBottom ? -(bm.bottomY * s + float(h)) : -bm.bearingY * s; // (y down from the baseline)
+            if (bm.advance > 0) { advance = bm.advance * s; }
+            return true;
+        }
+        std::vector<text::FontFace::ColorLayer> layers;
+        if (!face.font->ColorLayers(glyph, layers)) { return false; }
+        struct Layer { text::MsdfGlyph m; std::uint32_t rgba; };
+        std::vector<Layer> made;
+        float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+        std::vector<text::PathCommand> path;
+        for (const auto& l : layers) {
+            Layer m;
+            m.rgba = l.foreground ? 0xFFFFFFFFu : l.rgba; // (the text colour multiplies a white layer)
+            if (!face.font->Outline(l.glyph, path) || !text::GenerateMsdf(path, face.scale, float(kPadding), m.m)) { continue; }
+            minX = std::min(minX, -m.m.originX), minY = std::min(minY, -m.m.originY);
+            maxX = std::max(maxX, float(m.m.width) - m.m.originX), maxY = std::max(maxY, float(m.m.height) - m.m.originY);
+            made.push_back(std::move(m));
+        }
+        if (made.empty()) { return false; }
+        w = int(std::ceil(maxX - minX)), h = int(std::ceil(maxY - minY));
+        std::vector<float> acc(std::size_t(w) * std::size_t(h) * 4, 0.0f); // premultiplied linear
+        for (const Layer& l : made) {
+            const float cr = toLinear[l.rgba >> 24], cg = toLinear[(l.rgba >> 16) & 255], cb = toLinear[(l.rgba >> 8) & 255], ca = float(l.rgba & 255) / 255.0f;
+            const int ox = int(std::lround(-l.m.originX - minX)), oy = int(std::lround(-l.m.originY - minY));
+            for (int y = 0; y < l.m.height; ++y) {
+                for (int x = 0; x < l.m.width; ++x) {
+                    const int tx = x + ox, ty = y + oy;
+                    if (tx < 0 || ty < 0 || tx >= w || ty >= h) { continue; }
+                    const float d = float(l.m.pixels[(std::size_t(y) * std::size_t(l.m.width) + std::size_t(x)) * 4 + 3]) / 255.0f;
+                    const float cover = std::clamp((d - 0.5f) * 2.0f * float(kPadding) + 0.5f, 0.0f, 1.0f) * ca;
+                    float* p = &acc[(std::size_t(ty) * std::size_t(w) + std::size_t(tx)) * 4];
+                    p[0] = cr * cover + p[0] * (1 - cover), p[1] = cg * cover + p[1] * (1 - cover), p[2] = cb * cover + p[2] * (1 - cover), p[3] = cover + p[3] * (1 - cover);
+                }
+            }
+        }
+        out.assign(acc.size(), 0);
+        for (std::size_t i = 0; i < acc.size(); i += 4) {
+            const float a = acc[i + 3];
+            if (a > 0) { for (int k = 0; k < 3; ++k) { out[i + std::size_t(k)] = std::uint8_t(std::lround(std::min(acc[i + std::size_t(k)] / a, 1.0f) * 255)); } }
+            out[i + 3] = std::uint8_t(std::lround(a * 255));
+        }
+        x0 = minX, y0 = minY;
         return true;
     }
 
@@ -349,6 +458,7 @@ std::shared_ptr<FontGlyphSource> BakeFont(const ByteBuffer& bytes, Font& font, s
     const Face& face = atlas->Primary();
     font.bakedHeight = kBake;
     font.ascent = float(face.font->ascender) * face.scale;
+    if (const text::GlyphBounds xb = face.font->Bounds(face.font->GlyphIndex('x')); !xb.empty) { font.xHeight = xb.y1 * face.scale; }
     font.descent = -float(face.font->descender) * face.scale;
     font.lineGap = float(face.font->lineGap) * face.scale;
     font.atlasWidth = font.atlasHeight = kStartSize;
@@ -369,5 +479,7 @@ bool BakeFontAtlas(const ByteBuffer& bytes, Font& font, std::vector<std::uint32_
     font.source.reset(); // Latin-1 only (tools, tests): nothing baked later (and no shaping: characters one by one)
     return true;
 }
+
+void SetFontImageDecoder(FontImageDecoder decoder) { ImageDecoder() = std::move(decoder); }
 
 } // namespace macro

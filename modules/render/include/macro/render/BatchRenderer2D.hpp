@@ -141,6 +141,10 @@ private:
     std::uint16_t m_viewportClip = 0;
     std::uint16_t ClipFor(DrawSpace space);   ///< the clip of a new draw: the clip stack's, cut to the viewport
     CanvasScaler m_canvas{};
+    /// Output pixels per unit of `space` along y and where y = 0 falls (0 when unknown: a rotated camera, split views).
+    float PixelsPerUnit(DrawSpace space, float& originPx) const;
+    /// Font pixels -> output units for text `height` tall: small text has its x-height snapped to whole pixels.
+    float TextScale(const Font& font, float height, DrawSpace space) const;
     ReferenceResolution m_reference{1920, 1080};
     mutable std::vector<FontPlacedGlyph> m_placed; // scratch for Font::Layout (DrawText / MeasureText)
     Vec2 m_viewport{1280, 720};

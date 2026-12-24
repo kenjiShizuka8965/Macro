@@ -1085,8 +1085,9 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
       HTML/CSS renderer folds into it (mostly static documents), the DOM driven from user C++ code instead of JS,
       scrolling everywhere.
 - [~] Text renderer, full: DONE own OpenType parser + GSUB/GPOS shaper, MTSDF, UAX #14, UAX #9 bidi, Arabic joining, cursive attachment,
-      mirroring. Left: colour emoji (COLR/CBDT), hinting / pixel-grid fitting, subpixel
-      positioning, CSS direction / unicode-bidi in the HTML module; an SVG renderer.
+      mirroring. Done 24 Dec too: colour emoji (CBDT, sbix, COLR v0), x-height
+      snapping + pixel-row baselines for small text (x stays subpixel). Left: COLR v1, CSS direction / unicode-bidi in
+      the HTML module, a bigger bake for large emoji; an SVG renderer.
 - [ ] Immediate-mode UI (plan 8) and the Godot-like editor.
 
 ## Memory / SoA / testing (user 23 Dec 21:13)

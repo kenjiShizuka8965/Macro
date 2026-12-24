@@ -1,6 +1,8 @@
 #pragma once
 // Font baking (core/text: OpenType parser + MSDF) behind the render module's font loader.
 #include <cstdint>
+#include <functional>
+#include <span>
 #include <memory>
 #include <vector>
 
@@ -15,6 +17,10 @@ bool BakeFontAtlas(const ByteBuffer& bytes, Font& font, std::vector<std::uint32_
 /// As BakeFontAtlas, and keeps the baker (font.source) so characters outside Latin-1 are baked on first use, from
 /// the font or its fallbacks (system fonts, MACRO_FONT_FALLBACKS). Null on failure.
 std::shared_ptr<FontGlyphSource> BakeFont(const ByteBuffer& bytes, Font& font, std::vector<std::uint32_t>& rgba);
+/// Colour emoji (CBDT / sbix) are PNG pictures: the render module hands the font baker a PNG decoder (from the media
+/// module's IMediaCodecs). Without one, bitmap emoji are skipped (COLR layered glyphs still work).
+using FontImageDecoder = std::function<bool(std::span<const std::uint8_t> png, int& width, int& height, std::vector<std::uint8_t>& rgba)>;
+void SetFontImageDecoder(FontImageDecoder decoder);
 /// After font.texture exists: glyphs baked later update it (FontGlyphSource::Flush).
 class IRenderDevice;
 void AttachFontTexture(Font& font, IRenderDevice* device);

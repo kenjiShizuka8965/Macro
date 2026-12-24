@@ -154,6 +154,14 @@ bool RenderModule::Initialize(EngineContext& ctx) {
                               .help = "Bright light bleeds a soft glow (gfx renderer; costs ~0.3 ms at 1080p on a laptop GPU)",
                               .kind = SettingKind::Toggle, .defaultValue = 0});
     }
+    if (const IMediaCodecs* codecs = ctx.services->Get<IMediaCodecs>()) { // colour emoji are PNGs: decode them with the media module
+        SetFontImageDecoder([codecs](std::span<const std::uint8_t> png, int& w, int& h, std::vector<std::uint8_t>& rgba) {
+            auto image = codecs->DecodeImage(std::as_bytes(png));
+            if (!image) { return false; }
+            w = image->width, h = image->height, rgba = std::move(image->rgba);
+            return true;
+        });
+    }
     m_context = ctx.services->Get<IGraphicsContext>();
     const GraphicsApi api = m_context ? m_context->Api() : GraphicsApi::None;
     m_device = CreateRenderDevice(api);
@@ -681,6 +689,7 @@ void RenderModule::RecordWorld(EngineContext& ctx, World& world, const FrameTime
 }
 
 void RenderModule::Shutdown(EngineContext& ctx) {
+    SetFontImageDecoder({}); // (it holds the media module's codecs)
 #if MACRO_HAS_STD_THREADS
     if (m_shotThread.joinable()) { m_shotThread.join(); } // a screenshot still encoding: finish it (not written)
 #endif

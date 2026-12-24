@@ -224,11 +224,35 @@ void BatchRenderer2D::DrawMesh(std::span<const Vertex2D> vertices, std::span<con
 }
 
 
+float BatchRenderer2D::PixelsPerUnit(DrawSpace space, float& originPx) const {
+    if (space == DrawSpace::Canvas) {
+        originPx = m_canvas.ToPixels({0, 0}).y;
+        return m_canvas.ToPixels({0, 1}).y - originPx;
+    }
+    if (m_camera.rotation != 0.0f || !m_viewports.empty() || m_viewport.y <= 0) { return 0.0f; }
+    const float ppu = m_viewport.y / m_camera.VisibleExtent(m_viewport).y;
+    originPx = m_viewport.y * 0.5f - m_camera.center.y * ppu;
+    return ppu;
+}
+
+float BatchRenderer2D::TextScale(const Font& font, float height, DrawSpace space) const {
+    float scale = height / std::max(font.ascent + font.descent, 1.0f); // baked pixels -> output units
+    float origin = 0;
+    const float ppu = PixelsPerUnit(space, origin);
+    if (ppu > 0 && font.xHeight > 0 && height * ppu < 28.0f) { // small text: a whole number of pixels for the x-height (crisper stems and tops)
+        const float xh = font.xHeight * scale * ppu;
+        scale *= std::max(1.0f, std::round(xh)) / std::max(xh, 1e-3f);
+    }
+    return scale;
+}
+
 void BatchRenderer2D::DrawText(const Font& font, std::string_view text, Vec2 position, float height, Color color, std::int16_t layer, DrawSpace space) {
     if (font.isFallback || !font.texture.IsValid()) { DrawText(text, position, height, color, layer, space); return; }
     const Vec2 iso = IsoScale(space, m_reference);
-    const float scale = height / std::max(font.ascent + font.descent, 1.0f); // baked pixels -> output units
-    const float baseline = position.y - font.ascent * scale;
+    const float scale = TextScale(font, height, space);
+    float baseline = position.y - font.ascent * scale;
+    float origin = 0;
+    if (const float ppu = PixelsPerUnit(space, origin); ppu > 0) { baseline = (std::round(origin + baseline * ppu) - origin) / ppu; } // on a pixel row (x stays fractional: even spacing)
     const std::uint32_t c = color.ToRGBA8();
     font.Layout(text, m_placed); // shaped: ligatures, kerning, marks (baked pixels along the line)
     for (const FontPlacedGlyph& p : m_placed) {
@@ -242,7 +266,9 @@ void BatchRenderer2D::DrawText(const Font& font, std::string_view text, Vec2 pos
         in.halfSize = {std::abs(b.x - a.x) * 0.5f, std::abs(b.y - a.y) * 0.5f};
         in.color = c;
         in.uv[0] = g->u0; in.uv[1] = g->v0; in.uv[2] = g->u1; in.uv[3] = g->v1;
-        if (font.sdf) {
+        if (g->color) { // a colour picture (emoji): its own colours, the text's alpha
+            in.color = Color{1, 1, 1, color.a}.ToRGBA8();
+        } else if (font.sdf) {
             in.shape = static_cast<float>(Shape::SdfGlyph);
             // distance per atlas uv: the shader turns it into distance per screen pixel from the uv's screen
             // derivative, so small text keeps thin stems (fwidth of the distance itself cancels out when a stem sits
@@ -257,7 +283,7 @@ void BatchRenderer2D::DrawText(const Font& font, std::string_view text, Vec2 pos
 float BatchRenderer2D::MeasureText(const Font& font, std::string_view text, float height, DrawSpace space) const {
     if (font.isFallback || !font.texture.IsValid()) { return MeasureText(text, height, space); }
     const float pen = font.Layout(text, m_placed);
-    return pen * height / std::max(font.ascent + font.descent, 1.0f) * IsoScale(space, m_reference).x;
+    return pen * TextScale(font, height, space) * IsoScale(space, m_reference).x;
 }
 
 float BatchRenderer2D::MeasureText(std::string_view text, float height, DrawSpace space) const {

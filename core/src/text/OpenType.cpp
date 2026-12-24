@@ -58,7 +58,7 @@ std::unique_ptr<FontFace> FontFace::Load(std::span<const std::uint8_t> bytes, in
     if (const Span cffTable = f.Table(Tag("CFF ")); cffTable.size) {
         face->cff = true;
         if (!f.ParseCff(cffTable)) { return fail("bad CFF table"); }
-    } else if (!f.glyf.size || !f.loca.size) {
+    } else if ((!f.glyf.size || !f.loca.size) && !f.Table(Tag("CBDT")).size && !f.Table(Tag("sbix")).size) { // (bitmap emoji fonts: pictures only)
         return fail(f.Table(Tag("CFF2")).size ? "CFF2 (variable CFF) outlines are not supported" : "no outlines");
     }
     f.kern = f.Table(Tag("kern"));

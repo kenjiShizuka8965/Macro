@@ -53,6 +53,8 @@ public:
     /// 3D (Render3D.hpp): meshes live on the GPU; views in RenderFrame::views3D draw them. Devices without 3D
     /// return false / invalid ids (the front end then records nothing).
     virtual bool Supports3D() const { return false; }
+    /// Blends in linear light with sRGB textures decoded (gfx); false: textures are used as stored (the GL path).
+    virtual bool LinearBlending() const { return false; }
     virtual MeshId CreateMesh(const MeshData& mesh) { (void)mesh; return {}; }
     virtual void DestroyMesh(MeshId mesh) { (void)mesh; }
     /// New vertex data for a mesh (same count; indices unchanged): morph targets, CPU deformation.

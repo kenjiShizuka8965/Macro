@@ -272,6 +272,7 @@ public:
     }
     // 3D (GfxScene3D): meshes are kept on the CPU side; gfx uploads them once per backend.
     bool Supports3D() const override { return true; }
+    bool LinearBlending() const override { return true; }
     MeshId CreateMesh(const MeshData& mesh) override {
         LockGuard lock(m_mutex);
         const MeshId id{++m_next};

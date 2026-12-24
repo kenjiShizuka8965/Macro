@@ -47,6 +47,21 @@ public:
     float LeftSideBearing(std::uint32_t glyph) const;
     bool Outline(std::uint32_t glyph, std::vector<PathCommand>& out) const;
     GlyphBounds Bounds(std::uint32_t glyph) const;
+    // ---- colour glyphs (emoji)
+    /// A PNG picture for the glyph (CBDT/CBLC: Noto Color Emoji; sbix: Apple Color Emoji), from the strike nearest
+    /// to `ppem` pixels per em (the smallest one at least that big). Metrics are pixels of that strike: the bitmap's
+    /// left edge at `bearingX` from the pen, its top `bearingY` above the baseline (sbix: `bottomY` is its bottom,
+    /// and the height comes from the PNG).
+    struct ColorBitmap {
+        std::span<const std::uint8_t> png;
+        float ppem = 0, bearingX = 0, bearingY = 0, bottomY = 0, advance = 0;
+        bool fromBottom = false;
+    };
+    bool BitmapGlyph(std::uint32_t glyph, float ppem, ColorBitmap& out) const;
+    /// COLR v0 layers (bottom first) with CPAL palette 0 colours: 0xRRGGBBAA, or `foreground` for the text colour.
+    struct ColorLayer { std::uint32_t glyph = 0, rgba = 0; bool foreground = false; };
+    bool ColorLayers(std::uint32_t glyph, std::vector<ColorLayer>& out) const;
+    bool HasColorGlyphs() const { return HasTable(Tag("CBDT")) || HasTable(Tag("sbix")) || HasTable(Tag("COLR")); }
     /// 'kern' table pair value (font units); GPOS kerning is applied by Shape().
     float KernTable(std::uint32_t left, std::uint32_t right) const;
     bool HasTable(std::uint32_t tag) const;

@@ -44,6 +44,7 @@ struct Font {
         float x0 = 0, y0 = 0, x1 = 0, y1 = 0; ///< quad relative to the pen on the baseline, in baked pixels (y down)
         float advance = 0;                    ///< pen advance in baked pixels
         bool present = false;
+        bool color = false;                   ///< a colour picture (emoji) in the atlas: drawn as a plain quad, not a distance field
     };
     static constexpr std::uint32_t kFirst = 32, kLast = 255;
 
@@ -53,6 +54,7 @@ struct Font {
     float ascent = 0;         ///< baseline below the top of the line, in baked pixels
     float descent = 0;        ///< below the baseline (positive), in baked pixels
     float lineGap = 0;
+    float xHeight = 0;        ///< height of a lower-case x in baked pixels (small text snaps it to whole pixels)
     std::array<Glyph, kLast - kFirst + 1> glyphs{};
     bool sdf = false;         ///< the atlas alpha is a distance field (0.5 = outline), drawn with Shape::SdfGlyph
     float sdfSpread = 0;      ///< baked pixels of distance on each side of the outline
