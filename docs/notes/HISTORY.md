@@ -1676,3 +1676,14 @@
 
 ## 2026-12-24 16:14 - full plan proposed
 - User 16:09: list every remaining item in my suggested order. PLAN.md top: A deadlines (Windows CI, Turbo Racers on the current engine - it still pins engine 57eea51 and has uncommitted local changes, coursework deliverables), B networking, C wasm library + security, D media, E chat viewer, F glTF, G USD + formats, H Steamworks, I CI / quality, J docs, K renderer perf, L video / HDR, M web, N engine features, O characters / VR, P later / user checks, Q TODO prune. Waiting for the user.
+
+## 24 Dec 17:10
+- User accepted the full plan with two moves: TODO prune first (A), documentation pass near the end (P). PLAN.md top
+  is now "ACCEPTED full plan". User tests apps from tonight; manual tests (VR, Starlink WAN, ...) tomorrow.
+- xtx-win (first run since 19 Dec) failed test + TAS. Causes: (1) the Windows checkout has CR LF line ends: the TAS
+  parser kept a CR word after a closing quote (5 ui_* scripts), the layout .dump comparison read CRs; (2) fuzz_parsers
+  did not link ws2_32 / iphlpapi on Windows; (3) gfx dtypes test fails on a Windows backend - message cut off by the
+  CI tail window. Fixes: Tas.cpp strips CR per line (+ core test), LoadHtml normalises CR LF / CR to LF (HTML input
+  preprocessing), dump reader drops CR, .gitattributes (eol=lf; .bat/.sln/.vcxproj crlf), build.zig links the
+  Windows libs for fuzz_parsers, ci_runner pins "dtypes (" / "layout dump" / FAIL lines and adds the last 6 output
+  lines to each failed TAS. Reproduced the 5 TAS failures locally with CRLF files; all pass after the fix.

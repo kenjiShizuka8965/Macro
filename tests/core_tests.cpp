@@ -214,6 +214,7 @@ static void TestTas() {
     for (int i = 0; i < 4; ++i) { frames.push_back(p.Step()); }
     CHECK(p.Finished() && p.Failures().size() == 1 && p.Failures()[0].find("never") != std::string::npos);
     CHECK(!ParseTas("@1 jump\n", &error) && error.find("line 1") == 0);
+    { auto crlf = ParseTas("@0 expect nolog \"a b\"\r\n@1 expect log \"c\"\r\n", &error); CHECK(crlf && crlf->commands.size() == 2 && crlf->commands[0].name == "a b"); } // (Windows line ends)
     { // real-time waits ("2s"): fail once that much time passed, however many ticks
         auto t = ParseTas("@0 wait log \"x\" 2s\n", &error);
         CHECK(t && t->commands[0].timeoutSeconds == 2.0);

@@ -254,6 +254,17 @@ bool Special(std::string_view tag) {
 } // namespace
 
 MarkupResult LoadHtml(Document& doc, std::string_view html, NodeId parent) {
+    if (html.find('\r') != std::string_view::npos) {
+        // HTML input preprocessing: CR LF and lone CR become LF (a checkout with Windows line ends lays out the same).
+        std::string lf;
+        lf.reserve(html.size());
+        for (std::size_t i = 0; i < html.size(); ++i) {
+            if (html[i] != '\r') { lf += html[i]; continue; }
+            lf += '\n';
+            if (i + 1 < html.size() && html[i + 1] == '\n') { ++i; }
+        }
+        return LoadHtml(doc, lf, parent);
+    }
     MarkupResult result;
     std::vector<NodeId> open{parent};
     // (standards mode) the HTML "list of active formatting elements", simplified: formatting elements that an end tag

@@ -1213,3 +1213,6 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
       play through the speaker, decode from the microphone.
 - [ ] Documentation pass: guide chapters for everything since 21 Dec (text, mods, editor, scenes/prefabs, docking,
       web mods), a reference index of every public header, doc comments checked by a lint rule.
+
+## xtx-win 24 Dec
+- [ ] gfx dtypes test fails on a Windows backend (tests/gfx_tests.cpp:2670): read the pinned 'dtypes (' line on the next xtx-win run

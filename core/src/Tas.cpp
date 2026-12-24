@@ -52,13 +52,13 @@ std::optional<TasScript> ParseTas(std::string_view text, std::string* error) {
     while (!text.empty()) {
         const std::size_t nl = text.find('\n');
         std::string_view line = text.substr(0, nl);
+        if (line.ends_with('\r')) { line.remove_suffix(1); } // (a Windows checkout: CR LF line ends)
         text = nl == std::string_view::npos ? std::string_view() : text.substr(nl + 1);
         ++lineNo;
         for (std::size_t i = 0, quotes = 0; i < line.size(); ++i) { // a comment: '#' outside "quoted text"
             if (line[i] == '"') { ++quotes; } else if (line[i] == '#' && quotes % 2 == 0) { line = line.substr(0, i); break; }
         }
         std::vector<std::string> w = Words(line);
-        if (!w.empty() && w.back().ends_with('\r')) { w.back().pop_back(); }
         if (w.empty()) { continue; }
         if (w[0] == "seed") {
             if (w.size() != 2 || !Number(w[1], script.seed)) { return fail("seed needs a number"); }

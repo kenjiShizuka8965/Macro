@@ -753,6 +753,7 @@ pub fn build(b: *std.Build) void {
     fuzz.root_module.addIncludePath(b.path("vendor/basisu/transcoder"));
     fuzz.root_module.linkLibrary(basis_lib);
     fuzz.root_module.linkLibrary(stb_media);
+    if (ctx.target.result.os.tag == .windows) { fuzz.root_module.linkSystemLibrary("ws2_32", .{}); fuzz.root_module.linkSystemLibrary("advapi32", .{}); fuzz.root_module.linkSystemLibrary("iphlpapi", .{}); }
     fuzz.root_module.addIncludePath(b.path("vendor/meshoptimizer"));
     fuzz.root_module.addIncludePath(b.path("vendor/monocypher"));
     fuzz.root_module.addCSourceFiles(.{ .root = b.path("vendor/monocypher"), .files = &.{"monocypher.c"}, .flags = &.{"-std=c99"} });

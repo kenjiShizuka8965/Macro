@@ -1457,7 +1457,12 @@ static void TestUiReftests() {
         TextureId WhiteTexture() const override { return {}; }
         RenderStats Stats() const override { return {}; }
     };
-    auto read = [](const fs::path& p) { std::ifstream f(p, std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); };
+    auto read = [](const fs::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        std::string s(std::istreambuf_iterator<char>(f), {});
+        std::erase(s, '\r'); // (a Windows checkout may add CR to the reference files)
+        return s;
+    };
     auto render = [&](const fs::path& p, std::string* dump) {
         Document d;
         CHECK(LoadHtml(d, read(p)).ok);

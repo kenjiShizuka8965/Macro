@@ -199,7 +199,7 @@ def probe(zig):
 
 # Summary lines kept whatever the cap (the wasm runtime's spec totals and speed came last in `zig build test` and fell
 # off the 400-line window, so its numbers never reached the reports).
-PINNED = re.compile(r"^(spec \(passes|performance|\s*fib\(|wasm tests:|all \w+ tests passed|mod manager|fuel instrumentation|\s*\d+ spec modules instrumented)")
+PINNED = re.compile(r"^(spec \(passes|performance|\s*fib\(|wasm tests:|all \w+ tests passed|mod manager|fuel instrumentation|dtypes \(|layout dump|\s*FAIL|\s*\d+ spec modules instrumented)")
 
 
 def metrics_from(text):
@@ -1187,6 +1187,7 @@ def tas_job(home, repo, logs):
             else:
                 why = failed[0] if failed else ("TIMEOUT" if timed_out else f"exit {code}")
                 lines.append(f"tas {name}: FAILED {why}")
+                lines += [f"    | {l[:200]}" for l in [l for l in out.splitlines() if l.strip()][-6:]] # (the last words, for a missing TAS line)
                 failures.append(f"tas {name}: {why}")
     return {"exit": 1 if failures else 0, "seconds": round(time.time() - t0, 1), "timed_out": False, "failures": failures,
             "metrics": [f"tas display: {label}"] + lines, "tail": [], "runs": all_counters}
