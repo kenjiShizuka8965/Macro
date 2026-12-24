@@ -348,6 +348,9 @@ private:
                 if (m_input->WasKeyPressed(Key::P)) { m_ao = !m_ao, m_log->Info("Lab3D", "ambient occlusion {}", m_ao ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::O)) { m_rt.hybridShadows = !m_rt.hybridShadows; }
                 if (m_input->WasKeyPressed(Key::X)) { m_autoExposure = !m_autoExposure, m_log->Info("Lab3D", "auto exposure {}", m_autoExposure ? "on" : "off"); }
+                if (m_input->WasKeyPressed(Key::V)) { m_ssr = !m_ssr, m_log->Info("Lab3D", "screen-space reflections {}", m_ssr ? "on" : "off"); }
+                if (m_input->WasKeyPressed(Key::L)) { m_dof = !m_dof, m_log->Info("Lab3D", "depth of field {}", m_dof ? "on" : "off"); }
+                if (m_input->WasKeyPressed(Key::M)) { m_motionBlur = !m_motionBlur, m_log->Info("Lab3D", "motion blur {}", m_motionBlur ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::C)) { m_atmosphere = !m_atmosphere, m_log->Info("Lab3D", "atmosphere {}", m_atmosphere ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::Z)) { m_grading = !m_grading, m_log->Info("Lab3D", "colour grading {}", m_grading ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::Y)) { m_rt.reflections = !m_rt.reflections; }
@@ -408,6 +411,13 @@ private:
         grade.enabled = m_grading, grade.temperature = 0.6f, grade.contrast = 1.12f, grade.saturation = 1.15f, grade.lift[2] = 0.02f;
         m_r3->SetColorGrading(grade);
         m_r3->SetAtmosphere({.enabled = m_atmosphere, .aerialScale = 20.0f});
+        View3D::DepthOfField dof;
+        dof.enabled = m_dof, dof.focusDistance = 8.0f, dof.fStop = 2.0f;
+        View3D::ScreenSpaceReflections ssr;
+        ssr.enabled = m_ssr;
+        View3D::MotionBlur blur;
+        blur.enabled = m_motionBlur;
+        m_r3->SetPostEffects(ssr, dof, blur);
         if (m_scene == 1) { DrawPhysics(); }
         else if (m_scene == 2) { DrawGallery(); }
         else { DrawAudioRoom(); }
@@ -594,7 +604,7 @@ private:
                         m_character->Grounded() ? "GROUNDED" : "airborne", m_character->GroundNormal().y), 0.1f);
             if (m_springsReady) { text(Format("spring bones: {} in chains, {} colliders", m_springs.BoneCount(), m_springs.ColliderCount()), 0.135f); }
         } else if (m_scene == 2) {
-            text(Format("H fog {}   P AO {}   X exposure   Z grade   C sky   1 anti-aliasing {}   K shadows {}   (crowd: 400 VAT instances; forest: 1800 instanced)", m_fog ? "on" : "off", m_ao ? "on" : "off",
+            text(Format("H fog {}   P AO {}   X exposure   Z grade   C sky   V ssr   L dof   M blur   1 anti-aliasing {}   K shadows {}   (crowd: 400 VAT instances; forest: 1800 instanced)", m_fog ? "on" : "off", m_ao ? "on" : "off",
                         m_aa == View3D::AntiAlias::Smaa ? "SMAA" : m_aa == View3D::AntiAlias::Taa ? "TAA" : m_aa == View3D::AntiAlias::Fxaa ? "FXAA" : "off", m_shadows ? "on" : "off"), 0.065f);
             text(Format("ray tracing (gfx): T shadows {}{}   Y reflections {}   U fovea {}   (BVH: nearest {}k triangles)", m_rt.shadows ? "on" : "off", m_rt.shadows ? (m_rt.hybridShadows ? " (O: hybrid)" : " (O: every pixel)") : "",
                         m_rt.reflections ? "on" : "off", m_rt.fovea == 0.0f ? "whole view" : Format("{:.2f}", m_rt.fovea), m_rt.maxTriangles / 1000), 0.1f);
@@ -615,6 +625,7 @@ private:
     bool m_autoExposure = false; ///< auto exposure (key X)
     bool m_grading = false;      ///< colour grading (key Z)
     bool m_atmosphere = false;   ///< physically based sky + aerial perspective (key C)
+    bool m_ssr = false, m_dof = false, m_motionBlur = false; ///< screen-space reflections (V), depth of field (L), motion blur (M)
     int m_scene = 1;
     std::string m_characterFile;
     TextureId m_target{};

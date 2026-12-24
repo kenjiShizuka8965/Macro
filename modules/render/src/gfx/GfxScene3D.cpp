@@ -352,11 +352,14 @@ struct ClusterUse { int base = -1; std::array<float, 4> params{}, depthRow{}; };
 /// Aerial perspective in the lit pass: the sky table's texture input (-1 = none); uniforms (towards the sun xyz,
 /// distance scale), (sun direction on the ground plane x, z), (extinction per metre rgb).
 struct AtmosphereUse { int slot = -1; std::array<std::array<float, 4>, 3> uniforms{}; };
+/// Screen-space reflections in the lit pass: texture inputs (scene depth + motion, last frame's scene colour), -1 =
+/// none; uniforms: view-projection rows 0-3, (max distance, max roughness, thickness, steps).
+struct SsrUse { int depthSlot = -1, historySlot = -1, steps = 24; std::array<std::array<float, 4>, 5> uniforms{}; };
 constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6;
 
 Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
                  int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {},
-                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}) {
+                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}, const SsrUse& ssr = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -368,7 +371,9 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
     const Expr uCluster = cluster.base >= 0 ? k.Uniform(cluster.params) : Expr(0.0f), uDepthRow = cluster.base >= 0 ? k.Uniform(cluster.depthRow) : Expr(0.0f);
     std::array<Expr, 3> atmosphereU{};
     if (atmosphere.slot >= 0) { for (int i = 0; i < 3; ++i) { atmosphereU[std::size_t(i)] = k.Uniform(atmosphere.uniforms[std::size_t(i)]); } }
-    std::vector<Expr> decalU; // (the order LitUniformValues + fog + rt + 1 / exposure + clusters + atmosphere + decals)
+    std::array<Expr, 5> ssrU{};
+    if (ssr.depthSlot >= 0) { for (int i = 0; i < 5; ++i) { ssrU[std::size_t(i)] = k.Uniform(ssr.uniforms[std::size_t(i)]); } }
+    std::vector<Expr> decalU; // (the order LitUniformValues + fog + rt + 1 / exposure + clusters + atmosphere + reflections + decals)
     if (decals.uniforms) { for (std::size_t i = 0; i < decals.slot.size() * kDecalUniforms; ++i) { decalU.push_back(k.Uniform((*decals.uniforms)[i])); } }
     const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
     const Expr world = k.Varying(0), tangentIn = k.Varying(2), uv = k.Varying(3), vcolour = k.Varying(4), shadowClip = k.Varying(5);
@@ -644,6 +649,37 @@ Expr LitFragment(KernelContext& k, const std::array<int, 5>& slot, int shadowSlo
         const Expr sky = Mix(uGround, uSky, Saturate(r.y() * 0.5f + 0.5f));
         const Expr reflected = Select(hit.y() + 0.5f, surface, sky);
         specularAmbient = Mix(ambient, reflected, weight);
+    } else if (ssr.depthSlot >= 0 && !toon) { // screen-space: march the reflection through the scene depth
+        const Expr weight = Saturate(Expr(1.0f) - roughness / ssrU[4].y());
+        const Expr r = n * (Dot3(n, v) * 2.0f) - v;
+        const Expr start = world + n * 0.02f;
+        const Expr origin = k.Pixel(); // (hits inside the first 2 pixels are the surface itself: depth quantised at grazing angles)
+        const float steps = float(std::max(ssr.steps, 1));
+        const Expr hit = k.LoopWhile(std::uint32_t(std::max(ssr.steps, 1)), Combine(Expr(0.0f), Expr(0.0f), Expr(0.0f), Expr(0.0f)), [&](Expr i, Expr) {
+            const Expr along = (i + 1.0f) * (1.0f / steps);
+            const Expr d = along * along * ssrU[4].x(); // (quadratic spacing: fine near, coarse far)
+            const Expr p = start + r * d;
+            const Expr hp = Combine(p.x(), p.y(), p.z(), Expr(1.0f));
+            const Expr w = Dot4(ssrU[3], hp);
+            const Expr iw = 1.0f / Max(w, Expr(1e-4f));
+            const Expr u = Dot4(ssrU[0], hp) * iw * 0.5f + 0.5f, vv = 0.5f - Dot4(ssrU[1], hp) * iw * 0.5f; // (pixel rows run down)
+            const Expr onScreen = Less(Expr(0.0f), w) * Less(Expr(0.0f), u) * Less(u, Expr(1.0f)) * Less(Expr(0.0f), vv) * Less(vv, Expr(1.0f));
+            const Expr scene = k.SampleNearest(ssr.depthSlot, Combine(u, vv, 0.0f, 0.0f)).x();
+            const Expr behind = w - scene;
+            const Expr du = (u - origin.x() / origin.z()) * origin.z(), dv = (vv - origin.y() / origin.w()) * origin.w();
+            const Expr away = Less(Expr(4.0f), du * du + dv * dv);
+            const Expr found = onScreen * away * Less(Expr(0.0f), behind) * Less(behind, ssrU[4].z() + d * 0.02f);
+            const Expr keep = Less(i + 1.0f, Expr(steps)) * (1.0f - found) * onScreen * Less(Expr(0.0f), weight);
+            return std::pair{Combine(u, vv, found, d), keep - 0.5f};
+        });
+        const Expr hitUv = Combine(hit.x(), hit.y(), 0.0f, 0.0f);
+        const Expr motion = k.SampleNearest(ssr.depthSlot, hitUv);
+        const Expr reflected = k.SampleUV(ssr.historySlot, Combine(hit.x() + motion.y(), hit.y() + motion.z(), 0.0f, 0.0f));
+        const Expr edge = Saturate(Min(Min(hit.x(), 1.0f - hit.x()), Min(hit.y(), 1.0f - hit.y())) * 12.0f);
+        const Expr facing = Saturate((Expr(0.7f) - Dot3(r, v)) * 3.0f); // (rays back towards the camera: unreliable)
+        const Expr far = Saturate((1.0f - hit.w() / ssrU[4].x()) * 4.0f);
+        const Expr amount = weight * hit.z() * edge * facing * far;
+        specularAmbient = Mix(ambient, Combine(reflected.x(), reflected.y(), reflected.z(), 0.0f), amount);
     }
     Expr ambientTerm = (albedo * ambient + envSpecular * specularAmbient) * occlusion;
     if (extended) { ambientTerm = (ambientTerm * sheenScale + sheenColour * ambient * occlusion * 0.1f) * (1.0f - ccFresnelV) + ccFresnelV * ambient * occlusion; }
@@ -903,6 +939,69 @@ Image AutoExposure(gfx::FrameBuilder& f, const View3D& view, Image scene, const 
     return state;
 }
 
+/// Depth of field: a 24-tap golden-angle gather over the larger of this pixel's blur circle and a quarter of the
+/// largest; a tap counts where its own circle reaches this pixel (taps behind this pixel: no wider than this pixel's).
+Image DepthOfFieldPass(gfx::FrameBuilder& f, const View3D& view, Image scene, Image depth) {
+    const View3D::DepthOfField& d = view.depthOfField;
+    const float H = float(std::max(view.height, 1)), focal = std::max(d.focalLength, 1e-3f), focus = std::max(d.focusDistance, focal * 1.01f);
+    const float aperture = focal / std::max(d.fStop, 0.5f);
+    const float scale = aperture * focal / (focus - focal) / 0.024f * H; // blur diameter (px) = scale * |1 - focus / depth|
+    const float maxPx = std::max(d.maxBlur * H, 1.0f);
+    const std::array<float, 4> u{scale * 0.5f, focus, maxPx * 0.5f, 0.0f}; // (radii)
+    return f.Kernel("3D depth of field", {scene, depth}, scene.desc, [u](KernelContext& k) {
+        const Expr U = k.Uniform(u), px = k.Pixel();
+        const Expr uv = Combine(px.x() / px.z(), px.y() / px.w(), 0.0f, 0.0f);
+        auto coc = [&](Expr z) { return Min(Abs(1.0f - U.y() / Max(z, Expr(1e-3f))) * U.x(), U.z()); };
+        const Expr zc = k.SampleNearest(1, uv).x(), cc = coc(zc);
+        const Expr radius = Max(cc, U.z() * 0.25f);
+        const Expr centre = k.Sample(0);
+        Expr sum = Combine(centre.x(), centre.y(), centre.z(), 1.0f), weight = Expr(1.0f);
+        constexpr int kTaps = 24;
+        for (int t = 0; t < kTaps; ++t) {
+            const float rho = std::sqrt((float(t) + 0.5f) / kTaps), angle = float(t) * 2.39996323f;
+            const Expr off = radius * rho;
+            const Expr at = Combine(uv.x() + off * std::cos(angle) / px.z(), uv.y() + off * std::sin(angle) / px.w(), 0.0f, 0.0f);
+            const Expr zs = k.SampleNearest(1, at).x();
+            const Expr cs = Select(zs - zc, Min(coc(zs), cc), coc(zs)); // (behind this pixel: limited to this pixel's circle)
+            const Expr w = Saturate((cs - off) * 2.0f + 0.5f); // (in focus: the taps past half a pixel drop out)
+            const Expr c = k.SampleNearest(0, at); // (nearest, like the depth: a bilinear tap would mix in its neighbours' colour at the wrong weight)
+            sum = sum + Combine(c.x(), c.y(), c.z(), 1.0f) * w, weight = weight + w;
+        }
+        const Expr out = sum / weight;
+        return Combine(out.x(), out.y(), out.z(), centre.w());
+    });
+}
+
+/// Motion blur along each pixel's motion vector (to last frame, scaled by the shutter, clamped), centred on the
+/// pixel; taps behind this pixel count only as far as their own motion reaches it.
+Image MotionBlurPass(gfx::FrameBuilder& f, const View3D& view, Image scene, Image depth) {
+    const View3D::MotionBlur& m = view.motionBlur;
+    const int taps = std::clamp(m.samples, 2, 32);
+    const std::array<float, 4> u{m.shutter, std::max(m.maxBlur, 0.0f), float(std::max(view.width, 1)) / float(std::max(view.height, 1)), 0.0f};
+    return f.Kernel("3D motion blur " + std::to_string(taps), {scene, depth}, scene.desc, [u, taps](KernelContext& k) {
+        const Expr U = k.Uniform(u), px = k.Pixel();
+        const Expr uv = Combine(px.x() / px.z(), px.y() / px.w(), 0.0f, 0.0f);
+        const Expr here = k.SampleNearest(1, uv);
+        Expr mv = Combine(here.y(), here.z(), 0.0f, 0.0f) * U.x();
+        const Expr len = Sqrt(Max(mv.x() * mv.x() + mv.y() * mv.y() / (U.z() * U.z()), Expr(1e-12f))); // (in widths)
+        mv = mv * Min(Expr(1.0f), U.y() / len);
+        const Expr centre = k.Sample(0);
+        Expr sum = Combine(centre.x(), centre.y(), centre.z(), 1.0f), weight = Expr(1.0f);
+        for (int t = 0; t < taps; ++t) {
+            const float s = (float(t) + 0.5f) / float(taps) - 0.5f;
+            if (std::fabs(s) < 1e-4f) { continue; }
+            const Expr at = Combine(uv.x() + mv.x() * s, uv.y() + mv.y() * s, 0.0f, 0.0f);
+            const Expr there = k.SampleNearest(1, at);
+            const Expr reach = Sqrt(there.y() * there.y() + there.z() * there.z()) * U.x() / Max(Sqrt(mv.x() * mv.x() + mv.y() * mv.y()), Expr(1e-6f));
+            const Expr w = Select(there.x() - here.x() * 1.02f, Saturate(reach * 2.0f), Expr(1.0f)); // (behind: only if it moves this far too)
+            const Expr c = k.SampleUV(0, at);
+            sum = sum + Combine(c.x(), c.y(), c.z(), 1.0f) * w, weight = weight + w;
+        }
+        const Expr out = sum / weight;
+        return Combine(out.x(), out.y(), out.z(), centre.w());
+    });
+}
+
 /// The 32^3 lookup table baked from the grading controls (strip layout, RGBA16F, sRGB in and out); re-uploaded when
 /// the controls change.
 Image GradingLut(gfx::FrameBuilder& f, const View3D::ColorGrading& g, const std::string& tag, std::pair<std::uint64_t, std::vector<float>>& cache) {
@@ -972,7 +1071,10 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     }
     const Mat4 viewProj = projection * view.view;
     const bool aoOn = view.ambientOcclusion.enabled && perspective && view.ambientOcclusion.intensity > 0.0f;
-    const bool wantDepth = view.depthTarget.IsValid() || taa || aoOn;
+    const bool ssrOn = view.reflections.enabled && perspective && !view.rayTracing.reflections;
+    const bool dofOn = view.depthOfField.enabled && perspective && view.depthOfField.maxBlur > 0.0f;
+    const bool blurOn = view.motionBlur.enabled && view.motionBlur.shutter > 0.0f && view.motionBlur.samples > 1;
+    const bool wantDepth = view.depthTarget.IsValid() || taa || aoOn || ssrOn || dofOn || blurOn;
     const std::string exportDepthName = "3D export depth " + std::to_string(view.target.value);
     const gfx::ImageDesc target{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), gfx::Format::RGBA16F};
     auto topologyOf = [&](const Draw3D& d) {
@@ -1478,6 +1580,13 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     litUniforms.push_back(toneUse.inverseExposure);
     if (clusterBuffer.IsValid()) { litUniforms.push_back(clusterParams), litUniforms.push_back(clusterRange); } // (LitFragment: after 1 / exposure)
     if (skyLut.IsValid()) { litUniforms.insert(litUniforms.end(), atmosphereUse.uniforms.begin(), atmosphereUse.uniforms.end()); } // (then the atmosphere's)
+    SsrUse ssrUse;
+    if (ssrOn) {
+        for (int r = 0; r < 4; ++r) { ssrUse.uniforms[std::size_t(r)] = {viewProj.m[0][r], viewProj.m[1][r], viewProj.m[2][r], viewProj.m[3][r]}; }
+        ssrUse.steps = std::clamp(view.reflections.steps, 4, 128);
+        ssrUse.uniforms[4] = {std::max(view.reflections.maxDistance, 0.1f), std::max(view.reflections.maxRoughness, 0.01f), std::max(view.reflections.thickness, 0.01f), float(ssrUse.steps)};
+        litUniforms.insert(litUniforms.end(), ssrUse.uniforms.begin(), ssrUse.uniforms.end()); // (then the reflections')
+    }
     // Decals: up to 16, up to 4 distinct textures (one more texture input each for the opaque passes).
     std::vector<std::array<float, 4>> decalUniforms;
     std::vector<int> decalTexture; // per decal: index into decalTextures, -1 none
@@ -1537,7 +1646,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             const Mat4 a = inst ? viewProj : viewProj * d.world, b = inst ? vpNow : vpNow * d.world, c = inst ? vpBefore : vpBefore * worldBefore;
             std::copy(a.Data(), a.Data() + 16, r.begin()), std::copy(b.Data(), b.Data() + 16, r.begin() + 16), std::copy(c.Data(), c.Data() + 16, r.begin() + 32);
             std::copy(d.world.Data(), d.world.Data() + 16, r.begin() + 48);
-            r[62] = float(d.firstInstance);
+            if (inst) { r[62] = float(d.firstInstance); } // (instanced: the first instance; plain draws keep the world matrix's translation z there)
             if (skin) { r[79] = float(d.firstJoint); }
             motionRecords.push_back(r);
             const auto& rr = motionRecords.back();
@@ -1636,6 +1745,8 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     //    front to back, then blended back to front).
     Image colour{};
     bool depthCleared = false;
+    const std::string ssrHistoryName = "3D ssr colour " + std::to_string(view.target.value);
+    const Image ssrHistory = ssrOn && m_depth.IsValid() ? f.History(ssrHistoryName, target) : Image{}; // (last frame's scene, before post effects)
     if (skyLut.IsValid()) { // the sky instead of the clear colour
         const std::array<std::array<float, 4>, 3> basis = skyUniforms;
         const std::array<float, 4> towards = atmosphereUse.uniforms[0], horizontal = atmosphereUse.uniforms[1], disk = sunDisk;
@@ -1753,6 +1864,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         if (localAtlas.IsValid() && !key.hull) { passLocal.slot = int(textures.size()), textures.push_back(localAtlas); }
         AtmosphereUse passAtmosphere = atmosphereUse;
         if (skyLut.IsValid()) { passAtmosphere.slot = int(textures.size()), textures.push_back(skyLut); }
+        SsrUse passSsr;
+        if (ssrHistory.IsValid() && !key.hull && !key.toon) {
+            passSsr = ssrUse, passSsr.depthSlot = int(textures.size()), textures.push_back(m_depth);
+            passSsr.historySlot = int(textures.size()), textures.push_back(ssrHistory);
+        }
         AoUse passAo;
         if (aoImage.IsValid() && !key.blend && !key.hull) { passAo.slot = int(textures.size()), textures.push_back(aoImage); }
         DecalUse passDecals;
@@ -1787,7 +1903,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
                                                                (f.HardwareRayQuery() ? "q" : "") : "");
         std::string decalKey = passDecals.slot.empty() ? std::string() : "D";
         for (int sl : passDecals.slot) { decalKey += char('a' + sl + 1); }
-        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "") + (passLocal.slot >= 0 ? "L" + std::to_string(passLocal.slot) : "") + (passCluster.base >= 0 ? "K" + std::to_string(passCluster.base) : "") + (passAtmosphere.slot >= 0 ? "S" + std::to_string(passAtmosphere.slot) : "");
+        const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "") + (passLocal.slot >= 0 ? "L" + std::to_string(passLocal.slot) : "") + (passCluster.base >= 0 ? "K" + std::to_string(passCluster.base) : "") + (passAtmosphere.slot >= 0 ? "S" + std::to_string(passAtmosphere.slot) : "") + (passSsr.depthSlot >= 0 ? "W" + std::to_string(passSsr.depthSlot) + "." + std::to_string(passSsr.steps) : "");
         auto program = m_litPrograms.find(fullKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
@@ -1795,7 +1911,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
             k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere, passSsr);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(fullKey, std::move(g)).first;
@@ -1875,6 +1991,9 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         colour = gfx::DrawParticles(f, buffer, pd.settings, colour, depthName, viewProj, right, up, true);
     }
     // Post anti-aliasing on the lit view (SMAA by default).
+    if (ssrHistory.IsValid()) { f.StoreHistory(ssrHistoryName, colour); }
+    if (dofOn && m_depth.IsValid()) { colour = DepthOfFieldPass(f, view, colour, m_depth); }
+    if (blurOn && m_depth.IsValid()) { colour = MotionBlurPass(f, view, colour, m_depth); }
     if (view.bloom) {
         // (scene-referred now: the threshold is the scene value ACES maps to 0.9, the knee widened to match)
         colour = gfx::Bloom(f, colour, {.name = "3D bloom " + std::to_string(view.target.value), .threshold = 1.77f / exposure, .softKnee = 1.0f / exposure});

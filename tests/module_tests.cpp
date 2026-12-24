@@ -2551,6 +2551,78 @@ static void TestLocalShadows(gfx::Backend backend = gfx::Backend::Software) {
     }
 }
 
+/// Screen-space reflections, depth of field and motion blur: a red box on a mirror floor reflects in the floor
+/// (only with reflections on); a far bright box goes soft when the lens focuses near and stays sharp when it
+/// focuses on it; a sideways camera move smears edges with motion blur, a still camera is unchanged.
+static void TestPostEffects(gfx::Backend backend = gfx::Backend::Software) {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakeBox({1, 1, 1}));
+    scene.CreateMesh(2, MakePlane({60, 60}));
+    constexpr int W = 96, H = 64;
+    struct Opts { bool ssr = false, dof = false, blur = false; float focus = 10.0f; float camX0 = 0.0f, camX1 = 0.0f; };
+    auto render = [&](std::uint32_t target, const Opts& o) {
+        std::vector<float> px;
+        for (int frame = 0; frame < 2; ++frame) {
+            View3D v;
+            v.width = W, v.height = H, v.target = TextureId{target};
+            v.cameraPosition = {frame == 0 ? o.camX0 : o.camX1, 1.5f, 6};
+            v.view = Mat4::LookAt(v.cameraPosition, v.cameraPosition + Vec3{0, -0.25f, -1}), v.projection = Mat4::Perspective(0.9f, float(W) / H, 0.1f, 200.0f);
+            v.antiAlias = View3D::AntiAlias::None;
+            v.clear[0] = v.clear[1] = v.clear[2] = 0.05f;
+            v.lights.push_back(Light3D::Sun({0.3f, -1.0f, -0.4f}, Color::White(), 3.0f));
+            v.reflections.enabled = o.ssr;
+            v.depthOfField.enabled = o.dof, v.depthOfField.focusDistance = o.focus, v.depthOfField.fStop = 1.0f, v.depthOfField.focalLength = 0.1f, v.depthOfField.maxBlur = 0.1f;
+            v.motionBlur.enabled = o.blur, v.motionBlur.maxBlur = 0.2f;
+            Draw3D floor, box, far;
+            floor.mesh = MeshId{2}, floor.world = Mat4::Identity(), floor.material.baseColor = Color{0.9f, 0.9f, 0.9f, 1}, floor.material.metallic = 1.0f, floor.material.roughness = 0.05f;
+            box.mesh = MeshId{1}, box.world = Mat4::Translation({0, 0.5f, 2}), box.material.baseColor = Color{1.0f, 0.1f, 0.1f, 1}, box.material.emissive = Vec3{0.6f, 0.0f, 0.0f};
+            far.mesh = MeshId{1}, far.world = Mat4::Translation({3, 2.0f, -30}) * Mat4::Scale({3, 3, 3}), far.material.unlit = true, far.material.baseColor = Color::White();
+            v.draws = {floor, box, far};
+            gfx::FrameBuilder& f = r.BeginFrame();
+            const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+            const gfx::ReadbackId id = f.Readback(img);
+            f.Present(img);
+            r.EndFrame();
+            scene.EndFrame();
+            if (const gfx::ImageData* c = r.Read(id)) { px = c->rgba; }
+        }
+        if (const char* dump = std::getenv("MACRO_DUMP_POST"); dump && !px.empty() && backend == gfx::Backend::Software) {
+            if (std::FILE* o = std::fopen((std::string(dump) + "/post" + std::to_string(target) + ".ppm").c_str(), "wb")) {
+                std::fprintf(o, "P6 %d %d 255\n", W, H);
+                for (std::size_t i = 0; i + 3 < px.size(); i += 4) { for (int c = 0; c < 3; ++c) { std::fputc(int(std::clamp(std::pow(px[i + c], 1.0f / 2.2f), 0.0f, 1.0f) * 255.0f), o); } }
+                std::fclose(o);
+            }
+        }
+        return px;
+    };
+    auto lum = [&](const std::vector<float>& px, int x, int y) { const std::size_t i = (std::size_t(y) * W + std::size_t(x)) * 4; return px.size() > i + 2 ? px[i] + px[i + 1] + px[i + 2] : 0.0f; };
+    auto red = [&](const std::vector<float>& px) { double s = 0; for (int y = H * 2 / 3 + 1; y < H * 4 / 5; ++y) { for (int x = W / 3; x < W * 2 / 3; ++x) { s += px.empty() ? 0 : px[(std::size_t(y) * W + std::size_t(x)) * 4]; } } return float(s); };
+    auto sharpness = [&](const std::vector<float>& px, int y0 = 9, int y1 = 16) { // mean over rows y0..y1 of each row's largest step between neighbours (default: the far box)
+        float total = 0;
+        for (int y = y0; y < y1; ++y) {
+            float best = 0;
+            for (int x = 1; x < W; ++x) { best = std::max(best, std::fabs(lum(px, x, y) - lum(px, x - 1, y))); }
+            total += best;
+        }
+        return total / float(std::max(y1 - y0, 1));
+    };
+    Opts plain, ssr, near, onFar, still, moving, movingBlur;
+    ssr.ssr = true;
+    near.dof = true, near.focus = 3.0f;
+    onFar.dof = true, onFar.focus = 36.0f;
+    still.blur = true;
+    moving.camX0 = 0.0f, moving.camX1 = 1.0f;
+    movingBlur = moving, movingBlur.blur = true;
+    const std::vector<float> a = render(100, plain), b = render(101, ssr), c = render(102, near), d = render(103, onFar);
+    const std::vector<float> e = render(104, still), g = render(105, moving), h = render(106, movingBlur);
+    float stillWorst = 0;
+    for (std::size_t i = 0; i < a.size() && i < e.size(); ++i) { stillWorst = std::max(stillWorst, std::fabs(a[i] - e[i])); }
+    std::printf("post (%s): floor red %.1f -> %.1f with reflections; far edge %.3f, focused near %.3f, focused far %.3f; motion blur still %.4f, moving edge %.3f -> %.3f\n",
+                backend == gfx::Backend::Software ? "software" : "vulkan", red(a), red(b), sharpness(a), sharpness(c), sharpness(d), stillWorst, sharpness(g, H / 3, H * 2 / 3), sharpness(h, H / 3, H * 2 / 3));
+    CHECK(red(b) > red(a) * 1.15f && sharpness(c) < sharpness(a) * 0.8f && sharpness(d) > sharpness(a) * 0.95f && stillWorst < 0.01f && sharpness(h, H / 3, H * 2 / 3) < sharpness(g, H / 3, H * 2 / 3) * 0.8f);
+}
+
 /// GPU culling: a field of instanced boxes, most outside the view, draws the same with and without per-instance
 /// culling; with spheres scaled negative (nothing passes) the boxes disappear - the packed path is what is drawn.
 static void TestGpuCulling(gfx::Backend backend = gfx::Backend::Software) {
@@ -5046,6 +5118,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "portmap") { TestPortMapping(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "avatar") { TestAvatarSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "raster-perf") { BenchSoftwareMeshes(); return 0; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -5140,6 +5213,8 @@ int main() {
     TestAtmosphere(gfx::Backend::Vulkan);
     TestGpuCulling();
     TestGpuCulling(gfx::Backend::Vulkan);
+    TestPostEffects();
+    TestPostEffects(gfx::Backend::Vulkan);
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

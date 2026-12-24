@@ -232,6 +232,32 @@ struct View3D {
         float lift[3] = {0, 0, 0}, gamma[3] = {1, 1, 1}, gain[3] = {1, 1, 1};
         TextureId lut{};
     } grading;
+    /// Screen-space reflections (gfx renderer; off by default; perspective views): glossy surfaces (roughness below
+    /// `maxRoughness`) march their reflection ray through the scene depth (`steps` growing steps up to `maxDistance`
+    /// metres; a hit within `thickness` metres behind the depth) and take last frame's scene colour there (reprojected
+    /// with the motion buffer). Misses, rays towards the camera and the screen's edges fall back to the ambient sky.
+    /// Ray-traced reflections, when on, take precedence. Costs the depth pre-pass.
+    struct ScreenSpaceReflections {
+        bool enabled = false;
+        float maxDistance = 30.0f, maxRoughness = 0.5f, thickness = 0.4f;
+        int steps = 24;
+    } reflections;
+    /// Depth of field (gfx renderer; off by default; perspective views): a thin lens focused at `focusDistance`
+    /// metres with focal length `focalLength` metres at `fStop`, on a 24 mm high sensor; blur circles (in scene
+    /// light, so highlights bloom into bokeh discs) up to `maxBlur` of the view's height. Gathered at full resolution
+    /// (24 taps; TAA smooths the rest). Costs the depth pre-pass.
+    struct DepthOfField {
+        bool enabled = false;
+        float focusDistance = 10.0f, focalLength = 0.05f, fStop = 2.8f, maxBlur = 0.02f;
+    } depthOfField;
+    /// Motion blur (gfx renderer; off by default): each pixel averages the scene along its motion vector (camera and
+    /// objects) over `shutter` of a frame (0.5 = a 180 degree shutter), at most `maxBlur` of the view's width, with
+    /// `samples` taps; background does not smear over sharp foreground. Costs the depth pre-pass.
+    struct MotionBlur {
+        bool enabled = false;
+        float shutter = 0.5f, maxBlur = 0.05f;
+        int samples = 8;
+    } motionBlur;
     /// GPU culling (gfx renderer; on by default): opaque instanced draws (up to 65535 instances each) are frustum
     /// culled per instance on the GPU - a compute step tests each instance's bounding sphere and packs the visible
     /// ones; the lit pass draws only those (the CPU still culls whole draws).

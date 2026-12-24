@@ -1372,3 +1372,14 @@
     unchanged. Test TestGpuCulling (3600 boxes: identical image culled vs not; nothing-passes hook removes them).
     Not yet: true indirect draws on Vulkan (instance count from the buffer: vkCmdDrawIndexedIndirect, args written
     by a copy before the render pass) and Hi-Z occlusion culling.
+- 2026-12-24 00:31 SSR, depth of field, motion blur (gfx renderer; View3D::reflections / depthOfField / motionBlur;
+    IRenderer3D::SetPostEffects; lab3d scene 2 keys V / L / M). SSR in the lit fragment: glossy pixels march the
+    reflection (quadratic steps) through the depth pre-pass, hits within `thickness` and 2+ px from the origin (depth
+    quantisation self-hits at grazing angles), colour from last frame's HDR scene (history) reprojected by motion;
+    fades at edges / towards the camera / far; RT reflections take precedence. DoF: thin lens CoC from linear depth,
+    24-tap golden-angle gather, behind-taps limited to this pixel's CoC, nearest taps (bilinear bloated edges). Motion
+    blur: taps along the motion vector x shutter (clamped), background only where its own motion reaches. All three
+    before bloom / tone map. REAL BUG FIXED: the depth + motion pre-pass wrote record[62] (firstInstance) over the
+    world matrix's translation z for plain draws, so scene depth (AO, depth export, now SSR / DoF) was wrong for any
+    object moved in z. Test TestPostEffects (box reflects in a mirror floor; far box soft when focused near, sharp when
+    focused on; still camera unchanged by blur, moving camera smeared).
