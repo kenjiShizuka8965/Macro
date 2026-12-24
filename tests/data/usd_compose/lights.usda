@@ -1,0 +1,9 @@
+#usda 1.0
+
+def Xform "Room"
+{
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 3
+    }
+}

@@ -1803,3 +1803,6 @@
 
 ## 2026-12-24 23:05
 - USD: time samples kept (text + crate); transform op animation baked to TRS clips (timeCodesPerSecond); UsdGeom implicit shapes (Cube / Sphere / Cylinder / Cone / Capsule / Plane, with axis) through shapes::; UsdLux lights (distant / sphere / disk / rect / cylinder, shaping cone -> spot) and cameras. Tests: flag animation, gprims.usda.
+
+## 2026-12-24 23:20
+- USD composition (text + crate): references / payloads (external via readFile, defaultPrim or explicit path, internal), sublayers, variant sets + selections (variants stay open in referenced layers so the referencing prim can choose), cycles stopped; crate reference / payload list ops, variant specs, string vectors, selection maps. Test against OpenUSD's own composition of tests/data/usd_compose (room/asset/lights in .usda and .usdc).

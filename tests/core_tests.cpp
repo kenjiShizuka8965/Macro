@@ -523,6 +523,33 @@ static void TestUsd() {
             CHECK(std::fabs(gm.cameras[0].yfov - 2.0f * std::atan(24.0f / 70.0f)) < 1e-5f && gm.cameras[0].zfar == 500.0f);
         }
     }
+    // Composition: references (external with defaultPrim / explicit path, internal), a sublayer, variant selections;
+    // the expected result is what OpenUSD itself composes (comments in tests/data/usd_compose).
+    for (const char* ext : {"usda", "usdc"}) {
+        std::string room;
+        CHECK(ReadFileUtf8(std::string("tests/data/usd_compose/room.") + ext, room));
+        gltf::Model r;
+        const bool ok = usd::Load(std::as_bytes(std::span(room)), std::string("room.") + ext, [](std::string_view rel) -> std::optional<ByteBuffer> {
+            std::string raw;
+            if (!ReadFileUtf8("tests/data/usd_compose/" + std::string(rel), raw)) { return std::nullopt; }
+            return ByteBuffer(reinterpret_cast<const std::byte*>(raw.data()), reinterpret_cast<const std::byte*>(raw.data()) + raw.size());
+        }, r, &error);
+        CHECK(ok);
+        if (!ok) { std::printf("usd compose (%s): %s\n", ext, error.c_str()); continue; }
+        struct Seen { std::string parent; Vec3 at; Vec4 colour; };
+        std::vector<Seen> seen;
+        for (const gltf::Node& n : r.nodes) {
+            if (n.mesh < 0) { continue; }
+            const gltf::Primitive& pr = r.meshes[std::size_t(n.mesh)].primitives[0];
+            seen.push_back({n.parent >= 0 ? r.nodes[std::size_t(n.parent)].name : "", n.world.Translation(), pr.colors.empty() ? Vec4{} : pr.colors[0]});
+        }
+        auto find = [&](const char* parent, Vec3 at) { return std::find_if(seen.begin(), seen.end(), [&](const Seen& x) { return x.parent == parent && (x.at - at).Length() < 1e-4f; }); };
+        const auto a = find("ChairA", {-2, 0, 0}), b = find("ChairB", {2, 0, 0}), knob = find("ChairB", {2, 1, 0}), c = find("ChairC", {0, 0, 3});
+        CHECK(seen.size() == 4 && a != seen.end() && b != seen.end() && knob != seen.end() && c != seen.end());
+        if (a != seen.end() && b != seen.end() && c != seen.end()) { CHECK(a->colour.x == 1.0f && b->colour.z == 1.0f && b->colour.x == 0.0f && c->colour.x == 1.0f); }
+        CHECK(r.lights.size() == 1 && std::any_of(r.nodes.begin(), r.nodes.end(), [](const gltf::Node& n) { return n.name == "Sun" && n.light == 0; }));
+        if (seen.size() != 4) { std::printf("  compose %s:\n", ext); for (const Seen& x : seen) { std::printf("  %s (%.1f %.1f %.1f) colour %.1f %.1f %.1f\n", x.parent.c_str(), x.colour.x, x.colour.y, x.colour.z, x.at.x, x.at.y, x.at.z); } for (auto& w : r.warnings) { std::printf("  w %s\n", w.c_str()); } }
+    }
     for (std::size_t cut = 0; cut < crate.size(); cut += 37) { // truncated crates fail cleanly
         gltf::Model t;
         (void)usd::Load({reinterpret_cast<const std::byte*>(crate.data()), cut}, "a.usdc", {}, t, &error);

@@ -105,12 +105,16 @@ struct Prim {
     std::unordered_map<std::string, Attr> attrs;
     std::unordered_map<std::string, std::vector<std::string>> connections; ///< "inputs:diffuseColor" -> source paths
     std::vector<Prim> children;
+    // Composition arcs (resolved by Compose, then cleared):
+    std::vector<std::pair<std::string, std::string>> references; ///< (asset, prim path); references and payloads alike; asset "" = this layer
+    std::vector<std::pair<std::string, std::string>> variantSelection; ///< (set, chosen variant)
+    std::vector<std::pair<std::string, std::vector<std::pair<std::string, Prim>>>> variantSets; ///< set -> (variant, its opinions)
 };
 
 struct Parser {
     Lexer lex;
     std::vector<std::string>& warnings;
-    bool warnedVariants = false, warnedReferences = false;
+    bool warnedReferences = false;
 
     void Warn(std::string w) {
         if (std::find(warnings.begin(), warnings.end(), w) == warnings.end()) { warnings.push_back(std::move(w)); }
@@ -171,21 +175,57 @@ struct Parser {
         std::stable_sort(samples.begin(), samples.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     }
     /// `( key = value ... )` after the opening parenthesis; returns the entries met (list ops: their key).
-    std::unordered_map<std::string, Value> ParseMetadata() {
+    /// `@asset@</path> (offset = 1)` or a list of them (references, payload, subLayers): (asset, path) pairs.
+    void ParseArcs(std::vector<std::pair<std::string, std::string>>& arcs) {
+        const bool list = lex.Accept('[');
+        do {
+            const Token t = lex.Peek();
+            if (t.kind == Tok::Asset) { lex.Next(), arcs.emplace_back(std::string(t.text), std::string()); }
+            else if (t.kind == Tok::Path) { lex.Next(); if (!arcs.empty() && arcs.back().second.empty() && !arcs.back().first.empty()) { arcs.back().second = std::string(t.text); } else { arcs.emplace_back(std::string(), std::string(t.text)); } }
+            else if (t.kind == Tok::Punct && t.punct == '(') { lex.Next(), Skip('(', ')'); }
+            else if (t.kind == Tok::Punct && t.punct == ',') { lex.Next(); }
+            else if (t.kind == Tok::Ident && t.text == "None") { lex.Next(); }
+            else { break; }
+        } while (!lex.bad && (list || lex.Peek().kind == Tok::Path || (lex.Peek().kind == Tok::Punct && lex.Peek().punct == '(')));
+        if (list && !lex.Accept(']')) { lex.bad = true; }
+    }
+    /// `( key = value ... )` after the opening parenthesis; returns the entries met (list ops: their key). Composition
+    /// arcs go to `arcs` (references / payload / subLayers) and `variants` (the selection dictionary).
+    std::unordered_map<std::string, Value> ParseMetadata(std::vector<std::pair<std::string, std::string>>* arcs = nullptr,
+                                                         std::vector<std::pair<std::string, std::string>>* variants = nullptr) {
         std::unordered_map<std::string, Value> out;
         while (!lex.bad && !lex.Accept(')')) {
             Token t = lex.Next();
             if (t.kind == Tok::String || (t.kind == Tok::Punct && (t.punct == ';' || t.punct == ','))) { continue; } // doc strings
             if (t.kind != Tok::Ident) { lex.bad = true; break; }
+            const bool deleted = t.text == "delete";
             if (t.text == "prepend" || t.text == "append" || t.text == "add" || t.text == "delete" || t.text == "reorder") { t = lex.Next(); }
             const std::string key(t.text);
             Value v;
-            if (lex.Accept('=')) { ParseValue(v); }
+            if (!lex.Accept('=')) { out[key]; continue; }
+            if (key == "references" || key == "payload" || key == "subLayers") {
+                std::vector<std::pair<std::string, std::string>> found;
+                ParseArcs(found);
+                if (arcs && !deleted) { arcs->insert(arcs->end(), found.begin(), found.end()); }
+                continue;
+            }
+            if (key == "variants" && lex.Accept('{')) { // { string set = "variant" ... }
+                while (!lex.bad && !lex.Accept('}')) {
+                    Token a = lex.Next();
+                    if (a.kind == Tok::Punct && (a.punct == ';' || a.punct == ',')) { continue; }
+                    if (a.kind == Tok::Ident) { a = lex.Next(); } // (the "string" type)
+                    if (a.kind != Tok::Ident && a.kind != Tok::String) { lex.bad = true; break; }
+                    const std::string set(a.text);
+                    if (!lex.Accept('=')) { lex.bad = true; break; }
+                    const Token b = lex.Next();
+                    if (variants && b.kind == Tok::String) { variants->emplace_back(set, std::string(b.text)); }
+                }
+                continue;
+            }
+            ParseValue(v);
             out[key] = std::move(v);
         }
-        if ((out.count("references") || out.count("payload") || out.count("subLayers") || out.count("inherits")) && !warnedReferences) {
-            Warn("references / payloads / sublayers are not followed"), warnedReferences = true;
-        }
+        if (out.count("inherits") && !warnedReferences) { Warn("inherits / specializes are not followed"), warnedReferences = true; }
         return out;
     }
     void ParseBody(Prim& p) {
@@ -200,11 +240,19 @@ struct Parser {
                 ParsePrim(c, p.path);
                 continue;
             }
-            if (t.text == "variantSet") {
-                lex.Next(); // the name
-                if (!lex.Accept('=') || !lex.Accept('{')) { lex.bad = true; return; }
-                Skip('{', '}');
-                if (!warnedVariants) { Warn("variant sets are not read"), warnedVariants = true; }
+            if (t.text == "variantSet") { // variantSet "set" = { "variant" (metadata) { body } ... }
+                const Token name = lex.Next();
+                if (name.kind != Tok::String || !lex.Accept('=') || !lex.Accept('{')) { lex.bad = true; return; }
+                auto& set = p.variantSets.emplace_back(std::string(name.text), std::vector<std::pair<std::string, Prim>>()).second;
+                while (!lex.bad && !lex.Accept('}')) {
+                    const Token v = lex.Next();
+                    if (v.kind != Tok::String) { lex.bad = true; return; }
+                    Prim body;
+                    body.path = p.path, body.name = p.name;
+                    if (lex.Accept('(')) { ParseMetadata(&body.references, &body.variantSelection); }
+                    ParseBody(body);
+                    set.emplace_back(std::string(v.text), std::move(body));
+                }
                 continue;
             }
             if (t.text == "reorder") { lex.Next(); if (lex.Accept('=')) { Value ignored; ParseValue(ignored); } continue; }
@@ -251,7 +299,7 @@ struct Parser {
         if (t.kind != Tok::String) { lex.bad = true; return; }
         p.name = std::string(t.text);
         p.path = parentPath + "/" + p.name;
-        if (lex.Accept('(')) { ParseMetadata(); }
+        if (lex.Accept('(')) { ParseMetadata(&p.references, &p.variantSelection); }
         ParseBody(p);
     }
 };
@@ -715,22 +763,27 @@ bool Convert(const Prim& root, const std::unordered_map<std::string, Value>& sta
 }
 
 
-bool LoadText(std::string_view text, const gltf::FileReader& readFile, gltf::Model& out, std::string* error) {
-    if (text.substr(0, 5) != "#usda") { return Fail(error, "not a USDA file (no #usda header)"); }
-    Parser parser{Lexer{text}, out.warnings};
+/// One parsed layer: its prims, the stage metadata, and its sublayers (asset paths, strongest first).
+struct Layer {
     Prim root;
     std::unordered_map<std::string, Value> stage;
-    if (parser.lex.Accept('(')) { stage = parser.ParseMetadata(); }
+    std::vector<std::pair<std::string, std::string>> subLayers;
+};
+
+bool ParseText(std::string_view text, std::vector<std::string>& warnings, Layer& layer, std::string* error) {
+    if (text.substr(0, 5) != "#usda") { return Fail(error, "not a USDA file (no #usda header)"); }
+    Parser parser{Lexer{text}, warnings};
+    if (parser.lex.Accept('(')) { layer.stage = parser.ParseMetadata(&layer.subLayers); }
     while (!parser.lex.bad) {
         const Token t = parser.lex.Next();
         if (t.kind == Tok::End) { break; }
         if (t.kind != Tok::Ident || (t.text != "def" && t.text != "over" && t.text != "class")) { parser.lex.bad = true; break; }
-        Prim& p = root.children.emplace_back();
+        Prim& p = layer.root.children.emplace_back();
         p.specifier = std::string(t.text);
         parser.ParsePrim(p, "");
     }
     if (parser.lex.bad) { return Fail(error, "syntax error near byte " + std::to_string(parser.lex.at)); }
-    return Convert(root, stage, readFile, out, error);
+    return true;
 }
 
 // ---------------------------------------------------------------------------------------------------- USDC (crate)
@@ -967,6 +1020,18 @@ struct Crate {
             if (!samples.empty()) { out = std::move(samples.front().second); }
             return true;
         }
+        if (type == 50) { // string vector
+            const auto n = r.Get<std::uint64_t>();
+            if (n > r.data.size()) { return false; }
+            for (std::uint64_t i = 0; i < n && !r.bad; ++i) { text(10, r.Get<std::uint32_t>()); }
+            return !r.bad;
+        }
+        if (type == 45) { // variant selections: (set, variant) string pairs
+            const auto n = r.Get<std::uint64_t>();
+            if (n > r.data.size()) { return false; }
+            for (std::uint64_t i = 0; i < n * 2 && !r.bad; ++i) { text(10, r.Get<std::uint32_t>()); }
+            return !r.bad;
+        }
         if (type == 48) { // double vector
             const auto n = r.Get<std::uint64_t>();
             if (n > r.data.size() / 8) { return false; }
@@ -1023,6 +1088,37 @@ struct Crate {
         for (std::size_t i = 0; i < n * std::size_t(comps); ++i) { out.nums.push_back(Scalar(type, r.data.data() + r.at + i * std::size_t(bytes))); }
         if (type >= 16 && type <= 18) { QuatOrder(out.nums, from); }
         return true;
+    }
+
+    /// References (35) and payloads (47 one, 55 a list op) as (asset, prim path) pairs (layer offsets and custom data
+    /// read past).
+    bool UnpackArcs(std::uint64_t rep, std::vector<std::pair<std::string, std::string>>& arcs) {
+        const int type = int(rep >> 48 & 0xFF);
+        if (type != 35 && type != 47 && type != 55) { return false; }
+        r.at = std::size_t(rep & ((std::uint64_t(1) << 48) - 1));
+        auto item = [&]() {
+            const auto asset = r.Get<std::uint32_t>(), path = r.Get<std::uint32_t>();
+            arcs.emplace_back(asset < strings.size() ? Token(strings[asset]) : std::string(), path < paths.size() ? paths[path] : std::string());
+            if (type == 35 || r.versionMinor >= 8) { r.Get<double>(), r.Get<double>(); } // the layer offset
+            if (type == 35) { // custom data: (key, value) pairs, each value behind a recursive offset
+                const auto n = r.Get<std::uint64_t>();
+                for (std::uint64_t i = 0; i < n && !r.bad && i < 4096; ++i) {
+                    r.Get<std::uint32_t>();
+                    const std::size_t start = r.at;
+                    r.at = start + std::size_t(r.Get<std::int64_t>());
+                    r.Get<std::uint64_t>();
+                }
+            }
+        };
+        if (type == 47) { item(); return !r.bad; }
+        const auto bits = r.Get<std::uint8_t>();
+        for (const int bit : {2, 4, 32, 64}) { // explicit, added, prepended, appended (deleted / ordered: not needed)
+            if (!(bits & bit)) { continue; }
+            const auto n = r.Get<std::uint64_t>();
+            if (n > r.data.size()) { return false; }
+            for (std::uint64_t i = 0; i < n && !r.bad; ++i) { item(); }
+        }
+        return !r.bad;
     }
 
     /// A TimeSamples rep: (recursive offset) the times' rep (a double vector), (recursive offset) a count, value reps.
@@ -1126,7 +1222,7 @@ struct Crate {
                 else {
                     const auto e = std::int32_t(elementToken[i]);
                     const std::string tok = Token(std::uint32_t(e < 0 ? -e : e));
-                    path = e < 0 ? parent + "." + tok : (parent == "/" ? "/" + tok : parent + "/" + tok);
+                    path = e < 0 ? parent + "." + tok : !tok.empty() && tok[0] == '{' ? parent + tok : (parent == "/" ? "/" + tok : parent + "/" + tok); // ({set=variant}: no slash)
                 }
                 paths[pathIndex[i]] = path;
                 const auto jump = std::int32_t(jumps[i]);
@@ -1147,16 +1243,33 @@ struct Crate {
     }
 };
 
-bool LoadCrate(std::span<const std::byte> bytes, const gltf::FileReader& readFile, gltf::Model& out, std::string* error) {
+/// "/A{set=v}B.c" -> "/A{set=v}/B.c": a variant's own prims get a slash so their parent is the variant (the prim
+/// holding that variant's opinions).
+std::string NormalisePath(const std::string& path) {
+    std::string out;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        out += path[i];
+        if (path[i] == '}' && i + 1 < path.size() && path[i + 1] != '.' && path[i + 1] != '{' && path[i + 1] != '/') { out += '/'; }
+    }
+    return out;
+}
+std::string StripVariants(const std::string& path) {
+    std::string out;
+    int depth = 0;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (path[i] == '{') { ++depth; continue; }
+        if (path[i] == '}') { --depth; if (i + 1 < path.size() && path[i + 1] == '/') { ++i; out += '/'; } continue; }
+        if (depth == 0) { out += path[i]; }
+    }
+    return out;
+}
+
+bool ParseCrate(std::span<const std::byte> bytes, Layer& layer, std::string* error) {
     Crate c{CrateReader{bytes}};
     std::string problem;
     if (!c.Read(problem)) { return Fail(error, problem); }
-    // Specs to prims: prim (6) and pseudo-root (7) specs make prims; attribute (1) and relationship (8) specs fill
-    // them. Fields come as (name token, value rep) through each spec's field set (ended by ~0).
-    Prim root;
-    root.path = "";
-    std::unordered_map<std::string, Prim*> prims;
-    std::unordered_map<std::string, Value> stage;
+    // Specs to prims: prim (6), variant (10) and pseudo-root (7) specs make prims; attribute (1) and relationship (8)
+    // specs fill them. Fields come as (name token, value rep) through each spec's field set (ended by ~0).
     auto fieldsOf = [&](std::uint32_t set) {
         std::vector<std::pair<std::string, std::uint64_t>> f;
         for (std::size_t i = set; i < c.fieldSets.size() && c.fieldSets[i] != 0xFFFFFFFFu; ++i) {
@@ -1171,23 +1284,33 @@ bool LoadCrate(std::span<const std::byte> bytes, const gltf::FileReader& readFil
     std::vector<const Crate::Spec*> propSpecs;
     for (const Crate::Spec& s : c.specs) {
         if (s.path >= c.paths.size()) { continue; }
-        const std::string& path = c.paths[s.path];
-        if (s.type == 7) { for (const auto& [name, rep] : fieldsOf(s.fieldSet)) { Value v; if (c.Unpack(rep, v)) { stage[name] = std::move(v); } } continue; }
+        const std::string path = NormalisePath(c.paths[s.path]);
+        if (s.type == 7) {
+            for (const auto& [name, rep] : fieldsOf(s.fieldSet)) {
+                Value v;
+                if (name == "subLayers") { if (c.Unpack(rep, v)) { for (const std::string& a : v.strs) { layer.subLayers.emplace_back(a, std::string()); } } continue; }
+                if (c.Unpack(rep, v)) { layer.stage[name] = std::move(v); }
+            }
+            continue;
+        }
         if (s.type == 1 || s.type == 8) { propSpecs.push_back(&s); continue; }
-        if (s.type != 6 || path.find_first_of("{.") != std::string::npos) { continue; } // (prims inside variants: not read)
+        if ((s.type != 6 && s.type != 10) || path.find('.') != std::string::npos) { continue; }
         Prim& p = flat[path];
-        p.path = path, p.name = path.substr(path.find_last_of('/') + 1), p.specifier = "def";
+        const std::string plain = StripVariants(path);
+        p.path = plain, p.name = plain.substr(plain.find_last_of('/') + 1), p.specifier = "def";
         for (const auto& [name, rep] : fieldsOf(s.fieldSet)) {
             Value v;
+            if (name == "references" || name == "payload") { c.UnpackArcs(rep, p.references); continue; }
             if (!c.Unpack(rep, v)) { continue; }
             if (name == "typeName" && !v.strs.empty()) { p.type = v.strs[0]; }
             else if (name == "specifier" && !v.strs.empty()) { p.specifier = v.strs[0]; }
             else if (name == "primChildren") { childOrder[path] = v.strs; }
+            else if (name == "variantSelection") { for (std::size_t i = 0; i + 1 < v.strs.size(); i += 2) { p.variantSelection.emplace_back(v.strs[i], v.strs[i + 1]); } }
         }
     }
     for (const Crate::Spec* s : propSpecs) {
-        const std::string& path = c.paths[s->path];
-        const std::size_t dot = path.find('.');
+        const std::string path = NormalisePath(c.paths[s->path]);
+        const std::size_t dot = path.find('.', path.find_last_of('}') == std::string::npos ? 0 : path.find_last_of('}'));
         if (dot == std::string::npos) { continue; }
         const auto owner = flat.find(path.substr(0, dot));
         if (owner == flat.end()) { continue; }
@@ -1218,28 +1341,177 @@ bool LoadCrate(std::span<const std::byte> bytes, const gltf::FileReader& readFil
     for (const auto& [path, p] : flat) { order.push_back(path); }
     std::sort(order.begin(), order.end(), [](const std::string& x, const std::string& y) {
         const auto dx = std::count(x.begin(), x.end(), '/'), dy = std::count(y.begin(), y.end(), '/');
-        return dx != dy ? dx > dy : x < y;
+        if (dx != dy) { return dx > dy; }
+        const bool vx = x.back() == '}', vy = y.back() == '}'; // (a variant moves into its prim before that prim moves up)
+        return vx != vy ? vx : x < y;
     });
-    auto sortChildren = [&](Prim& q) {
-        if (const auto it = childOrder.find(q.path); it != childOrder.end()) {
+    auto sortChildren = [&](Prim& q, const std::string& key) {
+        if (const auto it = childOrder.find(key); it != childOrder.end()) {
             const auto& names = it->second;
             std::stable_sort(q.children.begin(), q.children.end(), [&](const Prim& x, const Prim& y) {
                 return std::find(names.begin(), names.end(), x.name) < std::find(names.begin(), names.end(), y.name);
             });
         }
     };
-    for (const std::string& path : order) { // deepest first: each prim is complete when it moves up
-        Prim& p = flat[path];
-        sortChildren(p);
-        const std::size_t slash = path.find_last_of('/');
-        const std::string parent = slash == 0 ? std::string() : path.substr(0, slash);
-        if (parent.empty()) { root.children.push_back(std::move(p)); continue; }
+    for (const std::string& key : order) { // deepest first: each prim is complete when it moves up
+        Prim& p = flat[key];
+        sortChildren(p, key);
+        if (key.back() == '}') { // a variant: its opinions go to its prim's variant set
+            const std::size_t open = key.find_last_of('{'), eq = key.find('=', open);
+            const auto owner = flat.find(key.substr(0, open));
+            if (owner == flat.end() || eq == std::string::npos) { continue; }
+            const std::string set = key.substr(open + 1, eq - open - 1), variant = key.substr(eq + 1, key.size() - eq - 2);
+            auto& sets = owner->second.variantSets;
+            auto it = std::find_if(sets.begin(), sets.end(), [&](const auto& e) { return e.first == set; });
+            if (it == sets.end()) { sets.emplace_back(set, std::vector<std::pair<std::string, Prim>>()), it = sets.end() - 1; }
+            it->second.emplace_back(variant, std::move(p));
+            continue;
+        }
+        const std::size_t slash = key.find_last_of('/');
+        const std::string parent = slash == 0 ? std::string() : key.substr(0, slash);
+        if (parent.empty()) { layer.root.children.push_back(std::move(p)); continue; }
         const auto it = flat.find(parent);
         if (it != flat.end()) { it->second.children.push_back(std::move(p)); }
     }
-    childOrder[""] = stage.count("primChildren") ? stage["primChildren"].strs : std::vector<std::string>();
-    sortChildren(root);
-    return Convert(root, stage, readFile, out, error);
+    if (layer.stage.count("primChildren")) { childOrder["#root"] = layer.stage["primChildren"].strs; }
+    sortChildren(layer.root, "#root");
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------------- composition
+// References, payloads, sublayers and variant selections, resolved into one prim tree before conversion. Opinions:
+// local, then variants, then references / payloads (each weaker one only fills what the stronger left unset).
+
+void RemapPaths(Prim& p, const std::string& from, const std::string& to) {
+    auto remap = [&](std::string& s) {
+        if (from.empty() || s.compare(0, from.size(), from) != 0) { return; }
+        if (s.size() > from.size() && s[from.size()] != '/' && s[from.size()] != '.') { return; }
+        s = to + s.substr(from.size());
+    };
+    remap(p.path);
+    for (auto& [name, targets] : p.connections) { for (std::string& t : targets) { remap(t); } }
+    for (auto& [set, variants] : p.variantSets) { for (auto& [v, body] : variants) { RemapPaths(body, from, to); } }
+    for (Prim& c : p.children) { RemapPaths(c, from, to); }
+}
+
+/// Fills what `strong` leaves unset from `weak` (both describe the same prim).
+void MergeWeaker(Prim& strong, const Prim& weak) {
+    if (strong.type.empty()) { strong.type = weak.type; }
+    for (const auto& [name, a] : weak.attrs) {
+        Attr& s = strong.attrs[name];
+        if (!s.set && a.set) { s.value = a.value, s.samples = a.samples, s.set = true; }
+        if (s.interpolation.empty()) { s.interpolation = a.interpolation; }
+    }
+    for (const auto& [name, t] : weak.connections) { strong.connections.try_emplace(name, t); }
+    strong.references.insert(strong.references.end(), weak.references.begin(), weak.references.end());
+    for (const auto& sel : weak.variantSelection) {
+        if (std::none_of(strong.variantSelection.begin(), strong.variantSelection.end(), [&](const auto& e) { return e.first == sel.first; })) { strong.variantSelection.push_back(sel); }
+    }
+    for (const auto& vs : weak.variantSets) {
+        if (std::none_of(strong.variantSets.begin(), strong.variantSets.end(), [&](const auto& e) { return e.first == vs.first; })) { strong.variantSets.push_back(vs); }
+    }
+    for (const Prim& wc : weak.children) {
+        const auto it = std::find_if(strong.children.begin(), strong.children.end(), [&](const Prim& c) { return c.name == wc.name; });
+        if (it != strong.children.end()) { MergeWeaker(*it, wc); } else { strong.children.push_back(wc); }
+    }
+}
+
+const Prim* FindPrim(const Prim& root, const std::string& path) {
+    const Prim* p = &root;
+    std::size_t at = 1;
+    while (p && at < path.size() + 1 && at <= path.size()) {
+        const std::size_t next = std::min(path.find('/', at), path.size());
+        const std::string name = path.substr(at, next - at);
+        if (name.empty()) { break; }
+        const auto it = std::find_if(p->children.begin(), p->children.end(), [&](const Prim& c) { return c.name == name; });
+        p = it == p->children.end() ? nullptr : &*it;
+        at = next + 1;
+    }
+    return p;
+}
+
+struct Composer {
+    std::vector<std::string>& warnings;
+    std::vector<std::string> loading; ///< assets on the way down (cycles stop)
+    std::unordered_map<std::string, std::shared_ptr<Layer>> cache;
+
+    static std::string Join(const std::string& folder, std::string rel) {
+        if (rel.rfind("./", 0) == 0) { rel.erase(0, 2); }
+        return rel.empty() || rel[0] == '/' ? rel : folder + rel;
+    }
+    std::shared_ptr<Layer> LoadLayer(const std::string& asset, const gltf::FileReader& readFile, int depth) {
+        if (const auto it = cache.find(asset); it != cache.end()) { return it->second; }
+        if (depth > 16 || std::find(loading.begin(), loading.end(), asset) != loading.end()) { warnings.push_back("layer " + asset + ": composition cycle (or too deep)"); return nullptr; }
+        const auto bytes = readFile ? readFile(asset) : std::nullopt;
+        if (!bytes) { warnings.push_back("layer " + asset + " is missing"); return nullptr; }
+        auto layer = std::make_shared<Layer>();
+        std::string error;
+        const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+        const bool ok = text.substr(0, 8) == "PXR-USDC" ? ParseCrate(*bytes, *layer, &error) : ParseText(text, warnings, *layer, &error);
+        if (!ok) { warnings.push_back("layer " + asset + ": " + error); return nullptr; }
+        loading.push_back(asset);
+        const std::string folder = asset.substr(0, asset.find_last_of('/') + 1);
+        Compose(*layer, readFile, folder, depth + 1, false); // (variants stay open: the referencing prim may select another)
+        loading.pop_back();
+        cache[asset] = layer;
+        return layer;
+    }
+    void Compose(Layer& layer, const gltf::FileReader& readFile, const std::string& folder, int depth, bool variants = true) {
+        for (const auto& [asset, path] : layer.subLayers) { // weaker layers fill what this one leaves
+            if (const auto sub = LoadLayer(Join(folder, asset), readFile, depth)) {
+                MergeWeaker(layer.root, sub->root);
+                for (const auto& [k, v] : sub->stage) { layer.stage.try_emplace(k, v); }
+            }
+        }
+        layer.subLayers.clear();
+        for (Prim& p : layer.root.children) { ComposePrim(p, layer, readFile, folder, depth, variants); }
+    }
+    void ComposePrim(Prim& p, Layer& layer, const gltf::FileReader& readFile, const std::string& folder, int depth, bool variants) {
+        for (int round = 0; round < 8 && ((variants && !p.variantSets.empty()) || !p.references.empty()); ++round) {
+            auto sets = variants ? std::move(p.variantSets) : decltype(p.variantSets)();
+            if (variants) { p.variantSets.clear(); }
+            for (auto& [set, variants] : sets) { // the selected variant (or the first)
+                if (variants.empty()) { continue; }
+                const auto sel = std::find_if(p.variantSelection.begin(), p.variantSelection.end(), [&](const auto& e) { return e.first == set; });
+                auto chosen = variants.begin();
+                if (sel != p.variantSelection.end()) {
+                    chosen = std::find_if(variants.begin(), variants.end(), [&](const auto& v) { return v.first == sel->second; });
+                    if (chosen == variants.end()) { warnings.push_back("variant " + set + "=" + sel->second + " is not defined"); chosen = variants.begin(); }
+                }
+                MergeWeaker(p, chosen->second);
+            }
+            auto refs = std::move(p.references);
+            p.references.clear();
+            for (const auto& [asset, path] : refs) {
+                const Prim* target = nullptr;
+                std::shared_ptr<Layer> other;
+                if (asset.empty()) { target = FindPrim(layer.root, path); } // an internal reference
+                else if ((other = LoadLayer(Join(folder, asset), readFile, depth))) {
+                    std::string targetPath = path;
+                    if (targetPath.empty()) {
+                        const auto d = other->stage.find("defaultPrim");
+                        targetPath = d != other->stage.end() && !d->second.strs.empty() ? "/" + d->second.strs[0] : (other->root.children.empty() ? "" : other->root.children.front().path);
+                    }
+                    target = FindPrim(other->root, targetPath);
+                }
+                if (!target) { warnings.push_back("reference " + asset + path + ": no such prim"); continue; }
+                Prim copy = *target;
+                RemapPaths(copy, target->path, p.path);
+                copy.name = p.name;
+                MergeWeaker(p, copy);
+            }
+        }
+        for (Prim& c : p.children) { ComposePrim(c, layer, readFile, folder, depth, variants); }
+    }
+};
+
+bool LoadLayered(std::span<const std::byte> bytes, bool crate, const gltf::FileReader& readFile, gltf::Model& out, std::string* error) {
+    Layer layer;
+    const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    if (!(crate ? ParseCrate(bytes, layer, error) : ParseText(text, out.warnings, layer, error))) { return false; }
+    Composer composer{out.warnings, {}, {}};
+    composer.Compose(layer, readFile, "", 0);
+    return Convert(layer.root, layer.stage, readFile, out, error);
 }
 
 // ---------------------------------------------------------------------------------------------------- USDZ (zip)
@@ -1294,8 +1566,7 @@ bool Load(std::span<const std::byte> bytes, std::string_view fileName, const glt
     std::string ext(dot == std::string_view::npos ? std::string_view() : fileName.substr(dot + 1));
     for (char& c : ext) { c = char(c >= 'A' && c <= 'Z' ? c + 32 : c); }
     if (ext == "usdz" || text.substr(0, 2) == "PK") { return LoadZip(bytes, out, error); }
-    if (text.substr(0, 8) == "PXR-USDC") { return LoadCrate(bytes, readFile, out, error); }
-    return LoadText(text, readFile, out, error);
+    return LoadLayered(bytes, text.substr(0, 8) == "PXR-USDC", readFile, out, error);
 }
 
 } // namespace macro::usd
