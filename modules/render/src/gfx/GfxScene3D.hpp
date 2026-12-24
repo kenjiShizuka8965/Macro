@@ -4,6 +4,7 @@
 // (software, Vulkan, WebGPU, Metal). Shading matches the OpenGL device (GLScene3D): metal-rough GGX, hemisphere
 // ambient, up to 8 lights, 3x3 PCF sun shadows, ACES. Skinning runs on the CPU here (joint matrices exceed what a
 // draw record holds).
+#include <array>
 #include <string>
 #include <map>
 #include <memory>
@@ -50,6 +51,7 @@ private:
         bool skinned = false;
         gfx::Topology topology = gfx::Topology::Triangles;
         std::uint64_t version = 1;
+        std::array<float, 4> bounds{}; ///< bounding sphere in mesh space: centre xyz, radius (GPU culling)
         /// Skinned meshes, skinned on the GPU: the vertices plus joints (4) and weights (4) - kSkinVertexFloats each,
         /// uploaded once; per frame only the view's joint matrices change. maxJoint: the highest joint index used.
         std::vector<float> skinVertices;
@@ -59,7 +61,8 @@ private:
     bool GpuSkinned(const Mesh& mesh, const Draw3D& draw, const View3D& view) const;
     static void BuildSkinVertices(Mesh& m);
 public:
-    static inline bool forceCpuSkinning = false; ///< tests: skin every mesh on the CPU (to compare with the GPU path)
+    static inline bool forceCpuSkinning = false;
+    static inline float cullRadiusScale = 1.0f; ///< tests: scales the GPU culling spheres (negative: cull every instance) ///< tests: skin every mesh on the CPU (to compare with the GPU path)
 private:
     std::span<const float> Vertices(const Mesh& mesh, const Draw3D& draw, const View3D& view);
     std::unordered_map<std::uint32_t, Mesh> m_meshes;

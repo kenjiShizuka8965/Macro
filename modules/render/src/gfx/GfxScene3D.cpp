@@ -742,6 +742,21 @@ Image GfxScene3D::DrawSoftBodyMesh(gfx::FrameBuilder& f, SoftBodyState& st, cons
     return f.RasterMeshes("3D soft body", target.desc, p);
 }
 
+namespace {
+std::array<float, 4> BoundingSphere(std::span<const Vertex3D> vertices) { // (box centre, farthest vertex)
+    if (vertices.empty()) { return {0, 0, 0, 0}; }
+    Vec3 lo = vertices[0].position, hi = lo;
+    for (const Vertex3D& v : vertices) {
+        lo = {std::min(lo.x, v.position.x), std::min(lo.y, v.position.y), std::min(lo.z, v.position.z)};
+        hi = {std::max(hi.x, v.position.x), std::max(hi.y, v.position.y), std::max(hi.z, v.position.z)};
+    }
+    const Vec3 c = (lo + hi) * 0.5f;
+    float r2 = 0;
+    for (const Vertex3D& v : vertices) { const Vec3 d = v.position - c; r2 = std::max(r2, d.x * d.x + d.y * d.y + d.z * d.z); }
+    return {c.x, c.y, c.z, std::sqrt(r2)};
+}
+} // namespace
+
 void GfxScene3D::CreateMesh(std::uint32_t id, const MeshData& data) {
     Mesh m;
     m.skinned = data.skinned;
@@ -757,6 +772,7 @@ void GfxScene3D::CreateMesh(std::uint32_t id, const MeshData& data) {
         if (ok) { m.indices.insert(m.indices.end(), data.indices.begin() + std::ptrdiff_t(t), data.indices.begin() + std::ptrdiff_t(t + per)); }
     }
     if (m.skinned) { m.source = data.vertices; }
+    m.bounds = BoundingSphere(data.vertices);
     BuildSkinVertices(m);
     auto& slot = m_meshes[id];
     m.version = slot.version + 1;
@@ -771,6 +787,7 @@ void GfxScene3D::UpdateVertices(std::uint32_t id, std::span<const Vertex3D> vert
     m.vertices.clear();
     for (const Vertex3D& v : vertices) { PushVertex(m.vertices, v); }
     if (m.skinned) { m.source.assign(vertices.begin(), vertices.end()); }
+    m.bounds = BoundingSphere(vertices);
     BuildSkinVertices(m);
     ++m.version; // re-uploaded by the backend
 }
@@ -1651,6 +1668,57 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         }
     }
     const std::vector<Draw3D>& drawList = anyHull ? withHulls : view.draws;
+    // GPU culling: opaque instanced draws get their visible instances packed (same slots' region of a second
+    // instance buffer, from its start) and counted, one compute step per draw; the lit pass reads that buffer.
+    auto cullable = [&](const Draw3D& d) {
+        return d.instanceCount > 0 && !d.vat && !d.material.toon.hull && !KeyOf(d.material, topologyOf(d)).blend;
+    };
+    gfx::StorageBuffer culledInstances{}, cullCounts{};
+    std::uint32_t cullIndex = 0;
+    const Frustum cullFrustum = Frustum::FromMatrix(viewProj);
+    if (view.gpuCulling && instanceBuffer.IsValid()) {
+        std::uint32_t n = 0;
+        bool ok = true;
+        for (const Draw3D& d : drawList) {
+            if (cullable(d)) { ++n, ok = ok && d.instanceCount <= 65535; }
+        }
+        if (n > 0 && ok) {
+            const std::string tag = std::to_string(view.target.value);
+            culledInstances = f.Storage("3D culled instances " + tag, std::uint32_t(view.instances.size() * 16 + 16));
+            cullCounts = f.Storage("3D cull counts " + tag, n, KeepWords(std::vector<std::uint32_t>(n, 0u)), m_frame);
+        }
+    }
+    auto cullDraw = [&](const Draw3D& d, const Mesh& mesh) { // -> the draw's count word
+        const Vec3 local{mesh.bounds[0], mesh.bounds[1], mesh.bounds[2]};
+        const Vec3 c = d.world.TransformPoint(local);
+        const float sx = Vec3{d.world.m[0][0], d.world.m[0][1], d.world.m[0][2]}.Length(), sy = Vec3{d.world.m[1][0], d.world.m[1][1], d.world.m[1][2]}.Length();
+        const float sz = Vec3{d.world.m[2][0], d.world.m[2][1], d.world.m[2][2]}.Length();
+        const float radius = mesh.bounds[3] * std::max({sx, sy, sz}) * cullRadiusScale;
+        const std::uint32_t word = cullIndex++;
+        const std::array<float, 4> head{float(d.firstInstance), float(d.instanceCount), float(word), radius}, centre{c.x, c.y, c.z, float(view.instances.size())};
+        std::array<std::array<float, 4>, 6> planes{};
+        for (int k = 0; k < 6; ++k) { planes[std::size_t(k)] = {cullFrustum.planes[k].x, cullFrustum.planes[k].y, cullFrustum.planes[k].z, cullFrustum.planes[k].w}; }
+        const gfx::StorageBuffer buffers[] = {instanceBuffer, culledInstances, cullCounts};
+        const std::uint32_t width = std::min<std::uint32_t>(d.instanceCount, 1024u), rows = (d.instanceCount + width - 1) / width;
+        f.Compute("3D cull", width, rows, {}, buffers, [head, centre, planes](KernelContext& k) {
+            const Expr idx = k.ThreadIndex();
+            const Expr u = k.Uniform(head), cw = k.Uniform(centre);
+            const Expr at = gfx::IMul(gfx::IAdd(gfx::ToInt(u.x()), idx), gfx::Bits(16u));
+            const Expr c0 = k.Load(0, at), c1 = k.Load(0, gfx::IAdd(at, gfx::Bits(4u))), c2 = k.Load(0, gfx::IAdd(at, gfx::Bits(8u))), c3 = k.Load(0, gfx::IAdd(at, gfx::Bits(12u)));
+            const Expr p = c0 * cw.x() + c1 * cw.y() + c2 * cw.z() + c3;
+            const Expr r = u.w() * Sqrt(Max(Max(Dot3(c0, c0), Dot3(c1, c1)), Dot3(c2, c2)));
+            Expr inside = Less(gfx::ToFloat(idx), u.y());
+            for (const auto& pl : planes) {
+                const Expr plane = k.Uniform(pl);
+                inside = inside * Less(r * -1.0f, Dot3(plane, p) + plane.w());
+            }
+            const Expr slot = k.Atomic(gfx::AtomicOp::Add, 2, gfx::ToInt(u.z()), gfx::ToInt(inside));
+            const Expr dst = gfx::IMul(gfx::ToInt(Select(inside - 0.5f, u.x() + gfx::ToFloat(slot), cw.w())), gfx::Bits(16u)); // (culled: the spare slot at the end)
+            k.Store(1, dst, c0), k.Store(1, gfx::IAdd(dst, gfx::Bits(4u)), c1), k.Store(1, gfx::IAdd(dst, gfx::Bits(8u)), c2);
+            return k.Store(1, gfx::IAdd(dst, gfx::Bits(12u)), c3);
+        });
+        return word;
+    };
     const std::string depthName = "3D depth " + std::to_string(view.target.value);
     while (i < drawList.size()) {
         auto keyAt = [&](std::size_t n) {
@@ -1671,7 +1739,9 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             const std::span<const float> v = Vertices(it->second, d, view);
             const bool perFrame = v.data() != it->second.vertices.data();
             pushDraw(draws, d, it->second, v, perFrame);
+            if (cullCounts.IsValid() && cullable(d)) { draws.back().countWord = cullDraw(d, it->second); }
         }
+        const bool culledPass = cullCounts.IsValid() && key.instanced && !vatClip && !key.blend && !key.hull;
         std::vector<Image> textures;
         std::array<int, 5> slot{-1, -1, -1, -1, -1};
         for (int t = 0; t < 5; ++t) {
@@ -1698,6 +1768,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         std::vector<gfx::StorageBuffer> passBuffers;
         if (key.skin) { passBuffers.push_back(jointBuffer); } // (buffer 0: SkinVertex)
         else if (vatClip) { passBuffers = vatBuffers(*vatClip); }
+        else if (culledPass) { passBuffers = {culledInstances, cullCounts}, p.countBuffer = 1; }
         else if (key.instanced) { passBuffers.assign(std::begin(instanceBuffers), std::end(instanceBuffers)); }
         const int fogBuffer = view.fog.enabled ? int(passBuffers.size()) : -1;
         if (view.fog.enabled) { passBuffers.push_back(froxels); }

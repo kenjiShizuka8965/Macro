@@ -232,6 +232,10 @@ struct View3D {
         float lift[3] = {0, 0, 0}, gamma[3] = {1, 1, 1}, gain[3] = {1, 1, 1};
         TextureId lut{};
     } grading;
+    /// GPU culling (gfx renderer; on by default): opaque instanced draws (up to 65535 instances each) are frustum
+    /// culled per instance on the GPU - a compute step tests each instance's bounding sphere and packs the visible
+    /// ones; the lit pass draws only those (the CPU still culls whole draws).
+    bool gpuCulling = true;
     /// Physically based sky and aerial perspective (gfx renderer; off by default; perspective views): Earth-like
     /// Rayleigh + Mie scattering and ozone, single scattering plus a ground bounce, lit by the
     /// first directional light (its colour x intensity is the sun's illuminance). Replaces the clear colour with the

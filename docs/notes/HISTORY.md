@@ -1364,3 +1364,11 @@
     the first directional light is dimmed by the air (yellow noon, red dusk); ambient sky / ground colours from the
     sky's hemispheres. Test TestAtmosphere (blue zenith, brighter horizon, red dusk horizon r/b 9.5, haze towards the
     horizon colour). Known: no multiple scattering, so dusk skies are darker than real ones.
+- 2026-12-24 00:00 GPU culling (View3D::gpuCulling, on by default): opaque instanced lit draws (<= 65535 instances,
+    not VAT / toon hulls) get one compute step each - instance bounding sphere (mesh bounds, computed in CreateMesh /
+    UpdateVertices) against the 6 frustum planes, visible instances packed by atomic add into a second instance buffer
+    at the draw's own offset, count per draw; the lit pass reads it through MeshPass::countBuffer (existing GPU-driven
+    count path: software skips culled copies, GPUs collapse them in the vertex stage). Shadow / depth / motion passes
+    unchanged. Test TestGpuCulling (3600 boxes: identical image culled vs not; nothing-passes hook removes them).
+    Not yet: true indirect draws on Vulkan (instance count from the buffer: vkCmdDrawIndexedIndirect, args written
+    by a copy before the render pass) and Hi-Z occlusion culling.
