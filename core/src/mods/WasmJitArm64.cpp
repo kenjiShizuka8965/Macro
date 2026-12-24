@@ -111,6 +111,7 @@ private:
         if (offset) { a.AddImm(1, 1, offset); }
         a.AddImm(2, 1, std::uint64_t(size));
         a.Cmp(2, MEMS, true);
+        a.Reg3(0x9A800000u | std::uint32_t(HI) << 12, 1, ZR, 1); // csel x1, xzr, x1, hi: a mispredicted check reads offset 0 (Spectre v1)
         TrapIf(HI, Trap::MemoryOutOfBounds);
     }
     static void PatchBranch(std::vector<std::uint32_t>& w, std::size_t at, std::size_t to, int kind) {

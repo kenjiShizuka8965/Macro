@@ -400,7 +400,29 @@ void TestPerformance(bool jit) {
     const double fibMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
     const double loopMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
     CHECK(r.size() == 1 && r[0].i32() == 196418);
-    std::printf("  fib(27) %.1f ms (%.1f M calls/s), countdown loop %.2f ns/iteration\n", fibMs, 0.317811 * 1000.0 / fibMs, loopMs * 1e6 / 1e8);
+    // memory: sum(n) adds n i32 loads walking one 64 KB page (every access bounds-checked; JIT: plus the
+    // speculation mask) - what memory-heavy mod code pays per access
+    Asm m;
+    m.Section(1, {1, 0x60, 1, 0x7f, 1, 0x7f});
+    m.Section(3, {1, 0});
+    m.Section(5, {1, 0x00, 1});
+    m.Section(7, {1, 3, 's', 'u', 'm', 0, 0});
+    const std::vector<std::uint8_t> sum = {1, 2, 0x7f, 0x03, 0x40, 0x20, 1, 0x20, 2, 0x41, 0xfc, 0xff, 0x03, 0x71, 0x28, 0x02, 0x00, 0x6a, 0x21, 1,
+                                           0x20, 2, 0x41, 4, 0x6a, 0x21, 2, 0x20, 0, 0x41, 1, 0x6b, 0x22, 0, 0x0d, 0, 0x0b, 0x20, 1, 0x0b};
+    std::vector<std::uint8_t> code{1};
+    Asm::Leb(code, sum.size()); code.insert(code.end(), sum.begin(), sum.end());
+    m.Section(10, code);
+    auto memInst = Instance::Instantiate(Decode(m.b, o, nullptr), {}, {}, nullptr);
+    CHECK(memInst != nullptr);
+    if (!memInst) { return; }
+    const auto t3 = std::chrono::steady_clock::now();
+    r.clear();
+    const Trap memTrap = memInst->Call("sum", std::vector<Value>{Value::I32(50000000)}, &r);
+    CHECK(memTrap == Trap::None && r.size() == 1 && r[0].i32() == 0);
+    if (memTrap != Trap::None || r.size() != 1) { std::printf("  sum: trap %s, %zu results\n", TrapName(memTrap), r.size()); }
+    const double sumMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t3).count();
+    std::printf("  fib(27) %.1f ms (%.1f M calls/s), countdown loop %.2f ns/iteration, memory loads %.2f ns/iteration\n", fibMs, 0.317811 * 1000.0 / fibMs,
+                loopMs * 1e6 / 1e8, sumMs * 1e6 / 5e7);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
