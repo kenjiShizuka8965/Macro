@@ -47,6 +47,7 @@ button { background: #3b5bdb; color: #fff; border: none; padding: 7px 14px; }
 button:focus, button:hover { background: #4c6ef5; }
 #status { color: #9aa3b5; margin-left: auto; }
 #invite { color: #8ce99a; padding: 4px 14px; font-size: 14px; }
+#invite-qr { width: 132px; height: 132px; margin: 0 14px; display: none; }
 .main { display: flex; flex-wrap: wrap; gap: 14px; padding: 14px; }
 #map { position: relative; flex: 3 1 340px; max-width: 900px; aspect-ratio: 9 / 7; background: #1b1e27; border: 1px solid #2e3340; }
 .dot { position: absolute; width: 120px; height: 56px; text-align: center; font-size: 14px; color: #cfd5e3; display: none; }
@@ -76,6 +77,7 @@ button:focus, button:hover { background: #4c6ef5; }
   <span id="status">not connected</span>
 </div>
 <div id="invite"></div>
+<img id="invite-qr" alt="invite as a QR code">
 <div id="lan" class="lan"></div>
 <div class="main">
   <div id="map"></div>
@@ -134,6 +136,12 @@ private:
         for (const auto& [k, v] : n == ui::kNoNode ? decltype((*m_doc)[0].attributes){} : (*m_doc)[n].attributes) { if (k == "value") { return v; } }
         return {};
     }
+    /// The invite as a QR code a phone can scan (UiModule draws <img src="qr:TEXT">); empty hides it.
+    void ShowInviteQr(const std::string& invite) {
+        ui::Node& img = (*m_doc)[m_doc->FindById("invite-qr")];
+        img.src = invite.empty() ? std::string() : "qr:" + invite, img.image = {}; // (a new src: drawn again)
+        img.inlineStyle = invite.empty() ? "display: none" : "display: block";
+    }
     void Log(const std::string& text, bool system) {
         m_log->Info("Chat", "{}", text); // (TAS scripts wait on these)
         const ui::NodeId n = m_doc->Add(m_doc->FindById("log"), "div", text);
@@ -157,9 +165,11 @@ private:
             Log(ok ? (action == "host" ? "hosting " + room : "joining " + room) : failed, true);
             if (ok && m_session->Hosting() && m_session->HostWebPort()) { Log("browsers: ws port " + std::to_string(m_session->HostWebPort()) + " (serve it with tools/web/serve_https.py)", true); }
             (*m_doc)[m_doc->FindById("invite")].text = m_session->Hosting() ? "invite: " + m_session->Invite() : "";
+            ShowInviteQr(m_session->Hosting() ? m_session->Invite() : "");
         } else if (action == "leave") {
             m_session->Leave();
             Log("left", true);
+            ShowInviteQr("");
         } else if (action == "mute") {
             m_session->muted = !m_session->muted;
             (*m_doc)[m_doc->FindById("mute")].text = m_session->muted ? "Unmute" : "Mute";

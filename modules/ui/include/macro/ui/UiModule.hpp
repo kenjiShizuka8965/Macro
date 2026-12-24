@@ -97,6 +97,9 @@ private:
     bool m_waitRelease = false;    ///< after a capture: ignore UI input until the keys / buttons are released
     std::unordered_map<std::string, AssetHandle<Texture>> m_images; ///< <img src> URIs loaded so far
     std::unordered_map<std::string, AssetHandle<Font>> m_fonts;     ///< @font-face src URIs loaded so far
+    struct QrImage { TextureId id{}; int size = 0; };
+    std::unordered_map<std::string, QrImage> m_qr; ///< <img src="qr:TEXT">: QR codes drawn into textures
+    IRenderer2D* m_qrRenderer = nullptr;           ///< (that made m_qr's textures)
     AssetHandle<Font> m_defaultFont; ///< engine://fonts/NotoSans-Regular.ttf when present
     AssetManager* m_assets = nullptr;
     const Font* ScreenFont() const {

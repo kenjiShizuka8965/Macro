@@ -1,4 +1,5 @@
 #include "macro/ui/UiModule.hpp"
+#include "macro/core/QrCode.hpp"
 #include <cstdlib>
 
 #include <algorithm>
@@ -127,7 +128,29 @@ bool UiModule::Initialize(EngineContext& ctx) {
                         if (added) { it->second = moduleCtx.assets->Load<Texture>(uri); }
                         return moduleCtx.assets->Get(it->second);
                     };
-                    if (!n.src.empty() && !n.image.IsValid() && !n.media) { // (media elements: their player gives the texture)
+                    if (!n.src.empty() && !n.image.IsValid() && !n.media && n.src.rfind("qr:", 0) == 0) { // a QR code of the text after "qr:"
+                        auto [it, added] = m_qr.try_emplace(n.src);
+                        if (added) {
+                            QrCode code;
+                            if (EncodeQr(std::string_view(n.src).substr(3), code, QrEcc::M)) {
+                                const int quiet = 4, size = code.size + 2 * quiet; // (the standard's light margin)
+                                std::vector<std::uint8_t> rgba(std::size_t(size * size) * 4, 255);
+                                for (int y = 0; y < code.size; ++y) {
+                                    for (int x = 0; x < code.size; ++x) {
+                                        if (!code.Dark(x, y)) { continue; }
+                                        std::uint8_t* p = &rgba[std::size_t((y + quiet) * size + x + quiet) * 4];
+                                        p[0] = p[1] = p[2] = 0;
+                                    }
+                                }
+                                TextureDesc desc;
+                                desc.width = desc.height = size, desc.filter = TextureFilter::Nearest; // (sharp modules at any scale)
+                                it->second = {r->CreateTexture(desc, rgba.data()), size};
+                                m_qrRenderer = r;
+                            }
+                        }
+                        if (it->second.id.IsValid()) { n.image = it->second.id, n.imageSize = {float(it->second.size), float(it->second.size)}; }
+                    }
+                    if (!n.src.empty() && !n.image.IsValid() && !n.media && n.src.rfind("qr:", 0) != 0) { // (media elements: their player gives the texture)
                         if (const Texture* t = texture(n.src)) { n.image = t->id, n.imageSize = {float(t->width), float(t->height)}; }
                     }
                     for (const BackgroundLayer& layer : n.style.backgrounds) { // background-image: url(...) (one image per node)
@@ -179,6 +202,8 @@ bool UiModule::Initialize(EngineContext& ctx) {
 void UiModule::Shutdown(EngineContext& ctx) {
     ctx.services->Revoke<UiScreens>();
     m_screens.m_screens.clear();
+    if (m_qrRenderer && ctx.services->Get<IRenderer2D>() == m_qrRenderer) { for (auto& [src, q] : m_qr) { if (q.id.IsValid()) { m_qrRenderer->DestroyTexture(q.id); } } }
+    m_qr.clear(), m_qrRenderer = nullptr;
 }
 
 void UiModule::HandleInput(EngineContext& ctx) {

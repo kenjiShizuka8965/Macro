@@ -108,6 +108,7 @@ add_library(macro_core STATIC
     core/src/JobSystem.cpp
     core/src/Log.cpp
     core/src/Uri.cpp
+    core/src/QrCode.cpp
     core/src/PlatformEvents.cpp
     core/src/Profiler.cpp
     core/src/Tas.cpp

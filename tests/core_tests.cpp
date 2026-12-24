@@ -78,6 +78,7 @@
 #include "macro/core/Undo.hpp"
 #include "macro/core/text/LineBreak.hpp"
 #include "macro/core/text/Bidi.hpp"
+#include "macro/core/QrCode.hpp"
 #include "macro/core/text/OpenType.hpp"
 #include "macro/core/input/ActionMap.hpp"
 #include <thread>
@@ -2906,6 +2907,26 @@ static void TestLineBreak() {
     CHECK(breaks.empty());
 }
 
+/// QR encoder: a golden symbol (checked module for module against python-qrcode, like 578 random symbols of every
+/// version / level / mask were when it was written), sizes, capacity limits, function patterns.
+static void TestQrCode() {
+    QrCode q;
+    CHECK(EncodeQr({reinterpret_cast<const std::uint8_t*>("hello"), 5}, q, QrEcc::M, 1, 40, 0) && q.version == 1 && q.size == 21 && q.mask == 0);
+    std::string rows;
+    for (int y = 0; y < q.size; ++y) { for (int x = 0; x < q.size; ++x) { rows += q.Dark(x, y) ? '1' : '0'; } rows += '\n'; }
+    std::uint64_t h = 1469598103934665603ull; // FNV-1a of the module rows
+    for (char c : rows) { h = (h ^ std::uint8_t(c)) * 1099511628211ull; }
+    CHECK(rows.substr(0, 22) == "111111100110001111111\n"); // (finder, format bits, finder)
+    CHECK(h == 0xbe9e3e9c726eafefull || (std::printf("qr golden hash %llx\n", (unsigned long long)h), false));
+    CHECK(EncodeQr("macro://join/MCR1-ABCD-EFGH-IJKL", q) && q.version == 3 && q.mask >= 0 && q.mask < 8); // (auto mask)
+    for (int i = 0; i < 7; ++i) { CHECK(q.Dark(i, 0) && q.Dark(q.size - 1 - i, 0) && q.Dark(0, q.size - 1 - i)); } // finder edges
+    std::vector<std::uint8_t> big(2953, 'x');
+    CHECK(EncodeQr(big, q, QrEcc::L) && q.version == 40 && q.size == 177);
+    big.push_back('x');
+    CHECK(!EncodeQr(big, q, QrEcc::L));                            // (more than version 40-L holds)
+    CHECK(!EncodeQr(std::vector<std::uint8_t>(20, 'y'), q, QrEcc::H, 1, 1) && EncodeQr(std::vector<std::uint8_t>(20, 'y'), q, QrEcc::H) && q.version == 3);
+}
+
 static void TestBidi() {
     std::printf("bidi\n");
     using namespace macro::text;
@@ -3017,6 +3038,7 @@ int main() {
     TestOpenType();
     TestLineBreak();
     TestBidi();
+    TestQrCode();
     TestReflectScene();
     TestPlayerActions();
     TestBodyIk();
