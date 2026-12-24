@@ -1746,3 +1746,9 @@
   element children was never laid out in <!DOCTYPE html> pages - voice_chat's invite line, chat log, LAN line and
   name labels were blank. FlowContainer now treats such elements as leaves (own lines). Module tests, reftests,
   UI TAS scripts pass.
+
+## 24 Dec 19:15
+- Async DNS: dns::Lookup (modules/net/src/Resolver: one background thread, literal addresses at once, IPv4 preferred
+  when a name has both); HttpClient and the native WebSocket client use it, so neither blocks a frame on DNS.
+  Lint R11 allows Resolver.cpp's thread. Tests connect by name (localhost).
+- Tried Poly1305 radix 2^44: AEAD 0.78 vs 0.80 ms/MB on the sandbox Xeon -> reverted (not worth the code).

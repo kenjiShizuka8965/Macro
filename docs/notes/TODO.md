@@ -27,7 +27,7 @@
 ## C. Networking
 - [x] Allocation-free receive (NetPayload views, subsystem_stress net = 0 allocations). [ ] Mesh m_received copies
 - [x] HTTP client (HttpClient: keep-alive, chunked, redirects, timeouts, cancel, streaming, decompressor hook).
-      [ ] async DNS; browser fetch backend; wire IMediaCodecs::Decompress in the engine's default HttpClient
+      [x] async DNS (HttpClient + WebSocket client). [ ] PeerTransport::Connect by name still blocks; browser fetch backend; wire IMediaCodecs::Decompress in the engine's default HttpClient
 - [x] TLS through the OS (OpenSSL 3 dlopen / Secure Transport / SChannel) + https + wss:// client.
       [ ] SChannel never run (xtx-win off): check the http test there; macOS: Network.framework instead of the
       deprecated Secure Transport (TLS 1.3); TLS server sessions only on OpenSSL; online check (real CAs) in CI
@@ -39,7 +39,7 @@
       test; faster mode (32-FSK or OFDM) if 6-8 s feels long; WAV export button
 - [ ] Perf: (Poly1305 radix-2^44 tried 24 Dec: 0.78 vs 0.80 ms/MB AEAD on the sandbox Xeon - not worth the code; retry only with a SIMD multi-block Poly1305 if CI shows crypto hot), Windows USO/URO + WSASendMsg batching, send pacing (token bucket)
 - [ ] Mesh: relay budget per node + spreading (one node relays 441 routes); net_sim superlinear cost (profile)
-- [ ] macro_relay: wait on the socket (no 1 ms sleep loop), room limits / passwords / auth tokens; run it on a CI
+- [ ] macro_relay (already waits on its sockets): room limits / passwords / auth tokens; run it on a CI
       runner and have the others join; ThinkPad runner into netsim machines once it reports
 - [ ] UPnP / NAT-PMP / PCP port mapping; IPv6 direct
 - [ ] RollbackSession driven by NetModule (P2P)
