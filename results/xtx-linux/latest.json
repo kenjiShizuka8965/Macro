@@ -1,7 +1,7 @@
 {
- "commit": "ec83e30f7311f0db10973844e2699105cf600b6a252629c336bd9afd601f1618",
- "commitNumber": 488,
- "finished": "2026-12-24T14:41:27+00:00",
+ "commit": "8f1bd785743e647895a28c38f033ff74f7b4f16ff93d464a7e6c2ca9d697afef",
+ "commitNumber": 489,
+ "finished": "2026-12-24T14:45:57+00:00",
  "full": false,
  "host": {
   "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
@@ -108,7 +108,7 @@
    "failures": [],
    "group": "build",
    "metrics": [],
-   "seconds": 0.1,
+   "seconds": 4.5,
    "tail": [],
    "timed_out": false
   },
@@ -123,9 +123,13 @@
    "skipped": "nothing it depends on changed since 67e63787c7de"
   },
   "cross": {
+   "exit": 0,
+   "failures": [],
    "group": "correctness",
-   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
-   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+   "metrics": [],
+   "seconds": 4.5,
+   "tail": [],
+   "timed_out": false
   },
   "fuzz": {
    "group": "correctness",
@@ -133,9 +137,85 @@
    "skipped": "nothing it depends on changed since c357d2391069"
   },
   "health": {
+   "exit": 0,
+   "failures": [],
    "group": "correctness",
-   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
-   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+   "metrics": [
+    "health loc total: 107757 code lines in 526 files (ours; vendor 395790 lines separately)",
+    "health loc core: 28923 lines in 219 files",
+    "health loc lib/gfx: 15282 lines in 67 files",
+    "health loc tests: 13725 lines in 10 files",
+    "health loc modules/ui: 8934 lines in 18 files",
+    "health loc apps: 8716 lines in 26 files",
+    "health loc modules/render: 7372 lines in 26 files",
+    "health loc modules/net: 6192 lines in 39 files",
+    "health loc tools: 5971 lines in 33 files",
+    "health loc modules/platform: 2081 lines in 14 files",
+    "health loc runtime: 1960 lines in 12 files",
+    "health loc modules/audio: 1861 lines in 15 files",
+    "health loc modules/media: 1531 lines in 15 files",
+    "health loc modules/vr: 1228 lines in 4 files",
+    "health loc modules/input: 1124 lines in 8 files",
+    "health loc build.zig: 838 lines in 1 files",
+    "health loc modules/physics3d: 695 lines in 6 files",
+    "health loc modules/physics: 570 lines in 5 files",
+    "health loc modules/models: 476 lines in 3 files",
+    "health loc modules/spatial_audio: 165 lines in 2 files",
+    "health loc examples: 80 lines in 1 files",
+    "health loc sdk: 33 lines in 2 files",
+    "health vendor vendor/miniaudio: 72967 lines in 2 files",
+    "health vendor vendor/basisu: 67378 lines in 19 files",
+    "health vendor vendor/box3d: 55682 lines in 110 files",
+    "health vendor vendor/opus: 38643 lines in 204 files",
+    "health vendor vendor/box2d: 32921 lines in 81 files",
+    "health vendor vendor/vulkan: 26873 lines in 34 files",
+    "health vendor vendor/openxr: 24756 lines in 55 files",
+    "health vendor vendor/stb: 15293 lines in 6 files",
+    "health vendor vendor/smaa: 15038 lines in 2 files",
+    "health vendor vendor/draco: 14331 lines in 191 files",
+    "health vendor vendor/rgfw: 13621 lines in 3 files",
+    "health vendor vendor/meshoptimizer: 11788 lines in 22 files",
+    "health vendor vendor/minigamepad: 4480 lines in 1 files",
+    "health vendor vendor/monocypher: 2019 lines in 2 files",
+    "health largest tests/module_tests.cpp: 5404 lines",
+    "health largest modules/ui/src/Document.cpp: 4905 lines",
+    "health largest tests/gfx_tests.cpp: 3947 lines",
+    "health largest tests/core_tests.cpp: 3100 lines",
+    "health largest modules/render/src/gfx/GfxScene3D.cpp: 2307 lines",
+    "health largest lib/gfx/src/vulkan/VulkanBackend.cpp: 2012 lines",
+    "health largest tools/ci/ci_runner.py: 1692 lines",
+    "health largest core/src/mods/WasmDecode.cpp: 1451 lines",
+    "health largest lib/gfx/src/SpirvEmitter.cpp: 1299 lines",
+    "health largest lib/gfx/src/SoftwareKernels.cpp: 1170 lines",
+    "health files over 2000 lines: 6 (tests/module_tests.cpp, modules/ui/src/Document.cpp, tests/gfx_tests.cpp, tests/core_tests.cpp, modules/render/src/gfx/GfxScene3D.cpp, lib/gfx/src/vulkan/VulkanBackend.cpp)",
+    "health markers TODO/FIXME/HACK: 21",
+    "health compiler warnings: 0 distinct",
+    "health lint problems: 0"
+   ],
+   "seconds": 0.5,
+   "tail": [
+    "health vendor vendor/smaa: 15038 lines in 2 files",
+    "health vendor vendor/draco: 14331 lines in 191 files",
+    "health vendor vendor/rgfw: 13621 lines in 3 files",
+    "health vendor vendor/meshoptimizer: 11788 lines in 22 files",
+    "health vendor vendor/minigamepad: 4480 lines in 1 files",
+    "health vendor vendor/monocypher: 2019 lines in 2 files",
+    "health largest tests/module_tests.cpp: 5404 lines",
+    "health largest modules/ui/src/Document.cpp: 4905 lines",
+    "health largest tests/gfx_tests.cpp: 3947 lines",
+    "health largest tests/core_tests.cpp: 3100 lines",
+    "health largest modules/render/src/gfx/GfxScene3D.cpp: 2307 lines",
+    "health largest lib/gfx/src/vulkan/VulkanBackend.cpp: 2012 lines",
+    "health largest tools/ci/ci_runner.py: 1692 lines",
+    "health largest core/src/mods/WasmDecode.cpp: 1451 lines",
+    "health largest lib/gfx/src/SpirvEmitter.cpp: 1299 lines",
+    "health largest lib/gfx/src/SoftwareKernels.cpp: 1170 lines",
+    "health files over 2000 lines: 6 (tests/module_tests.cpp, modules/ui/src/Document.cpp, tests/gfx_tests.cpp, tests/core_tests.cpp, modules/render/src/gfx/GfxScene3D.cpp, lib/gfx/src/vulkan/VulkanBackend.cpp)",
+    "health markers TODO/FIXME/HACK: 21",
+    "health compiler warnings: 0 distinct",
+    "health lint problems: 0"
+   ],
+   "timed_out": false
   },
   "net": {
    "group": "correctness",
@@ -162,24 +242,24 @@
     "p2p relay: xtx-linux runs macro_relay on UDP 47800 as mcr:b999b6f409d7b524b86921b92a0f8c85",
     "p2p: xtx-linux listens as mcr:e0cbde2019b3c443581c500e0e39ca5e (2 IPv6, 1 IPv4 candidates)",
     "p2p: router port mapping none (no PCP / NAT-PMP / UPnP answer)",
-    "p2p xtx-linux -> macmini IPv6: connected, handshake 18.1 ms, rtt p50 1.21 / p95 1.78 ms, ping loss 0.0%, 8 MB ok at 172.4 Mbit/s, mtu 1452",
-    "p2p xtx-linux -> macmini IPv6: connected, handshake 14.2 ms, rtt p50 1.21 / p95 1.78 ms, ping loss 0.0%, 8 MB ok at 180.7 Mbit/s, mtu 1452",
-    "p2p xtx-linux -> macmini IPv6: connected, handshake 9.3 ms, rtt p50 1.69 / p95 2.25 ms, ping loss 0.0%, 8 MB ok at 259.6 Mbit/s, mtu 1452",
-    "p2p xtx-linux -> macmini IPv4: connected, handshake 8.2 ms, rtt p50 1.14 / p95 1.70 ms, ping loss 0.0%, 8 MB ok at 229.2 Mbit/s, mtu 1452",
+    "p2p xtx-linux -> macmini IPv6: connected, handshake 11.1 ms, rtt p50 1.16 / p95 1.72 ms, ping loss 0.0%, 8 MB ok at 188.4 Mbit/s, mtu 1452",
+    "p2p xtx-linux -> macmini IPv6: connected, handshake 6.0 ms, rtt p50 1.16 / p95 1.72 ms, ping loss 0.0%, 8 MB ok at 249.2 Mbit/s, mtu 1452",
+    "p2p xtx-linux -> macmini IPv6: connected, handshake 14.1 ms, rtt p50 1.15 / p95 1.72 ms, ping loss 0.0%, 8 MB ok at 223.8 Mbit/s, mtu 1452",
+    "p2p xtx-linux -> macmini IPv4: connected, handshake 5.8 ms, rtt p50 1.12 / p95 1.13 ms, ping loss 0.0%, 8 MB ok at 604.1 Mbit/s, mtu 1452",
     "p2p relay: joined room ci with 2 resident members",
     "p2p relay xtx-linux -> xtx-linux: direct, rtt p50 1.1 / p95 1.1 ms, loss 0.0%",
     "p2p relay xtx-linux -> macmini: direct, rtt p50 2.1 / p95 2.2 ms, loss 0.0%",
     "p2p relay relay-only: joined room ci with 2 resident members",
-    "p2p relay relay-only xtx-linux -> xtx-linux: through the server, rtt p50 1.1 / p95 2.1 ms, loss 0.0%",
+    "p2p relay relay-only xtx-linux -> xtx-linux: through the server, rtt p50 1.1 / p95 2.1 ms, loss 3.7%",
     "p2p relay relay-only xtx-linux -> macmini: through the server, rtt p50 -1.0 / p95 -1.0 ms, loss 100.0%",
-    "p2p relay-only probe log: net_probe: joined ci as node 4 (the server sees us at <addr>), 2 other members",
-    "p2p relay-only probe log: net_probe: member 1 (xtx-linux): through the server, rtt p50 1.1 / p95 2.1 ms, loss 0.0% (269 pings)",
+    "p2p relay-only probe log: net_probe: joined ci as node 3 (the server sees us at <addr>), 2 other members",
+    "p2p relay-only probe log: net_probe: member 1 (xtx-linux): through the server, rtt p50 1.1 / p95 2.1 ms, loss 3.7% (269 pings)",
     "p2p relay-only probe log: net_probe: member 2 (macmini): through the server, rtt p50 -1.0 / p95 -1.0 ms, loss 100.0% (269 pings)",
-    "p2p relay log (if this machine hosts it): macro_relay: 1 rooms, 3 members, relayed 14292 messages (0.3 MB)",
-    "p2p relay log (if this machine hosts it): macro_relay: 1 rooms, 3 members, relayed 14331 messages (0.3 MB)",
-    "p2p relay log (if this machine hosts it): macro_relay: 1 rooms, 3 members, relayed 16855 messages (0.3 MB)"
+    "p2p relay log (if this machine hosts it): macro_relay: 1 rooms, 2 members, relayed 17640 messages (0.3 MB)",
+    "p2p relay log (if this machine hosts it): macro_relay: 1 rooms, 2 members, relayed 17640 messages (0.3 MB)",
+    "p2p relay log (if this machine hosts it): macro_relay: 1 rooms, 4 members, relayed 20805 messages (0.4 MB)"
    ],
-   "seconds": 100.8,
+   "seconds": 100.5,
    "tail": [],
    "thread": true,
    "timed_out": false
@@ -200,9 +280,3481 @@
    "skipped": "nothing it depends on changed since 1eb3b8350baa"
   },
   "tas": {
+   "exit": 0,
+   "failures": [],
    "group": "usage",
-   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
-   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+   "machine_load": {
+    "busy": false,
+    "cpus": 32,
+    "load1": 1.66,
+    "others": []
+   },
+   "metrics": [
+    "tas display: session :0",
+    "tas example_stars (macro_host --game stars --seed 7): ok in 0.3 s (845 ticks); 0.712 G instr, IPC 0.89, branch miss 5.55%, l2 mixed 41.94%, L1d miss 7.05%, L2d miss 30.35%, L2d MPKI 9.12, DRAM fills/ki 1.04, dTLB2 MPKI 0.30, cpu 0.22 s, 27.70 mJ/frame, package-0 26.84 J, core-0 1.22 J, gpu0 11.14 J",
+    "tas gallery_lab3d (lab3d --scene 1 --renderer gfx): ok in 2.6 s (916 ticks); 18.148 G instr, IPC 1.44, branch miss 3.52%, l2 mixed 33.15%, L1d miss 4.58%, L2d miss 24.58%, L2d MPKI 4.05, DRAM fills/ki 0.07, dTLB2 MPKI 0.06, cpu 2.79 s, 87.95 mJ/frame, package-0 226.42 J, core-0 9.63 J, gpu0 669.84 J",
+    "tas gallery_lab3d (lab3d --scene 2 --renderer gfx): ok in 5.9 s (916 ticks); 48.711 G instr, IPC 1.91, branch miss 3.46%, l2 mixed 15.24%, L1d miss 4.00%, L2d miss 15.37%, L2d MPKI 2.22, DRAM fills/ki 0.54, dTLB2 MPKI 0.10, cpu 5.49 s, 461.02 mJ/frame, package-0 458.92 J, core-0 15.96 J, gpu0 1014.95 J",
+    "tas gallery_lab3d (lab3d --scene 3 --renderer gfx): ok in 2.5 s (916 ticks); 24.770 G instr, IPC 2.12, branch miss 0.87%, l2 mixed 26.21%, L1d miss 3.85%, L2d miss 22.67%, L2d MPKI 2.74, DRAM fills/ki 0.04, dTLB2 MPKI 0.03, cpu 2.53 s, 10.82 mJ/frame, package-0 185.17 J, core-0 5.34 J, gpu0 53.48 J",
+    "tas gallery_lab3d (lab3d --scene 1 --renderer gl): ok in 2.6 s (916 ticks); 13.179 G instr, IPC 1.18, branch miss 4.51%, l2 mixed 43.76%, L1d miss 4.53%, L2d miss 37.14%, L2d MPKI 6.84, DRAM fills/ki 0.11, dTLB2 MPKI 0.12, cpu 2.64 s, 27.02 mJ/frame, package-0 229.53 J, core-0 9.89 J, gpu0 118.14 J",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/layout.html): ok in 2.4 s (91 ticks); 8.157 G instr, IPC 0.81, branch miss 7.20%, l2 mixed 50.44%, L1d miss 7.08%, L2d miss 40.42%, L2d MPKI 11.39, DRAM fills/ki 0.17, dTLB2 MPKI 0.15, cpu 2.38 s, 14.26 mJ/frame, package-0 223.18 J, core-0 11.41 J, gpu0 98.18 J",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/text.html): ok in 2.4 s (91 ticks); 12.596 G instr, IPC 1.23, branch miss 4.01%, l2 mixed 48.09%, L1d miss 3.94%, L2d miss 33.74%, L2d MPKI 6.00, DRAM fills/ki 0.11, dTLB2 MPKI 0.10, cpu 2.39 s, 17.33 mJ/frame, package-0 215.63 J, core-0 9.13 J, gpu0 73.63 J",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/visual.html): ok in 2.4 s (91 ticks); 18.107 G instr, IPC 1.70, branch miss 2.29%, l2 mixed 34.44%, L1d miss 2.87%, L2d miss 26.20%, L2d MPKI 3.10, DRAM fills/ki 0.06, dTLB2 MPKI 0.06, cpu 2.38 s, 31.10 mJ/frame, package-0 207.75 J, core-0 9.08 J, gpu0 68.72 J",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/interaction.html): ok in 2.4 s (91 ticks); 8.104 G instr, IPC 0.81, branch miss 7.35%, l2 mixed 51.44%, L1d miss 6.68%, L2d miss 40.25%, L2d MPKI 11.33, DRAM fills/ki 0.14, dTLB2 MPKI 0.19, cpu 2.58 s, 14.59 mJ/frame, package-0 217.95 J, core-0 10.07 J, gpu0 89.62 J",
+    "tas gallery_ui (ui_demo ): ok in 2.4 s (91 ticks); 10.030 G instr, IPC 0.98, branch miss 5.58%, l2 mixed 49.68%, L1d miss 5.72%, L2d miss 37.18%, L2d MPKI 8.88, DRAM fills/ki 0.10, dTLB2 MPKI 0.18, cpu 2.42 s, 15.58 mJ/frame, package-0 218.57 J, core-0 9.24 J, gpu0 79.74 J",
+    "tas gallery_vr (vr_lab --vr-sim --renderer gfx): ok in 2.9 s (391 ticks); 30.904 G instr, IPC 2.22, branch miss 1.35%, l2 mixed 17.62%, L1d miss 5.54%, L2d miss 13.20%, L2d MPKI 2.61, DRAM fills/ki 0.24, dTLB2 MPKI 0.04, cpu 2.99 s, 34.52 mJ/frame, package-0 222.12 J, core-0 7.66 J, gpu0 86.87 J",
+    "tas gallery_vr (vr_lab --vr-sim --renderer gl): ok in 4.1 s (391 ticks); 48.439 G instr, IPC 1.79, branch miss 1.46%, l2 mixed 11.64%, L1d miss 2.81%, L2d miss 9.82%, L2d MPKI 1.05, DRAM fills/ki 0.11, dTLB2 MPKI 0.07, cpu 6.62 s, 492.11 mJ/frame, package-0 346.77 J, core-0 15.10 J, gpu0 159.12 J",
+    "tas input_lab (input_lab ): ok in 0.2 s (47 ticks); 0.514 G instr, IPC 1.01, branch miss 5.16%, l2 mixed 35.45%, L1d miss 5.42%, L2d miss 22.52%, L2d MPKI 6.55, DRAM fills/ki 1.33, dTLB2 MPKI 0.25, cpu 0.15 s, 47.32 mJ/frame, package-0 20.09 J, core-0 0.91 J, gpu0 7.22 J",
+    "tas lab3d_bloom (lab3d --scene 2 --renderer gfx): ok in 2.5 s (158 ticks); 18.115 G instr, IPC 1.81, branch miss 2.26%, l2 mixed 18.57%, L1d miss 5.06%, L2d miss 20.27%, L2d MPKI 3.62, DRAM fills/ki 0.05, dTLB2 MPKI 0.09, cpu 2.19 s, 376.23 mJ/frame, package-0 200.90 J, core-0 7.83 J, gpu0 717.86 J",
+    "tas model_viewer (model_viewer --renderer gfx): ok in 2.4 s (76 ticks); 13.409 G instr, IPC 1.26, branch miss 4.10%, l2 mixed 32.68%, L1d miss 4.39%, L2d miss 29.35%, L2d MPKI 4.89, DRAM fills/ki 0.08, dTLB2 MPKI 0.08, cpu 2.38 s, 94.03 mJ/frame, package-0 202.56 J, core-0 8.91 J, gpu0 619.28 J",
+    "tas model_viewer (model_viewer --renderer gl): ok in 2.4 s (131 ticks); 9.709 G instr, IPC 0.95, branch miss 6.09%, l2 mixed 45.11%, L1d miss 6.24%, L2d miss 39.51%, L2d MPKI 9.68, DRAM fills/ki 0.10, dTLB2 MPKI 0.18, cpu 2.46 s, 23.11 mJ/frame, package-0 215.49 J, core-0 9.44 J, gpu0 113.00 J",
+    "tas model_viewer_folder (model_viewer tests/models/folder --renderer software): ok in 1.4 s (53 ticks); 137.735 G instr, IPC 2.28, branch miss 0.61%, l2 mixed 6.47%, L1d miss 3.37%, L2d miss 2.79%, L2d MPKI 0.36, DRAM fills/ki 0.49, dTLB2 MPKI 0.04, cpu 14.15 s, 4198.60 mJ/frame, package-0 197.66 J, core-0 9.37 J, gpu0 33.26 J",
+    "tas pbr_extensions (model_viewer tests/data/gltf/pbr_extensions.gltf --renderer gfx): ok in 2.4 s (97 ticks); 14.486 G instr, IPC 1.27, branch miss 4.61%, l2 mixed 38.06%, L1d miss 4.52%, L2d miss 30.00%, L2d MPKI 4.99, DRAM fills/ki 0.07, dTLB2 MPKI 0.06, cpu 2.53 s, 68.16 mJ/frame, package-0 213.31 J, core-0 8.28 J, gpu0 611.99 J",
+    "tas ui_bind_rebind (ui_demo ): ok in 0.5 s (86 ticks); 2.860 G instr, IPC 1.65, branch miss 2.10%, l2 mixed 31.22%, L1d miss 1.80%, L2d miss 20.83%, L2d MPKI 1.46, DRAM fills/ki 0.44, dTLB2 MPKI 0.07, cpu 0.40 s, 88.04 mJ/frame, package-0 39.97 J, core-0 1.52 J, gpu0 11.62 J",
+    "tas ui_clipboard (ui_demo --page tests/ui/click.html): ok in 0.4 s (43 ticks); 2.611 G instr, IPC 1.61, branch miss 2.50%, l2 mixed 35.29%, L1d miss 2.06%, L2d miss 22.38%, L2d MPKI 1.51, DRAM fills/ki 0.37, dTLB2 MPKI 0.06, cpu 0.39 s, 82.49 mJ/frame, package-0 38.53 J, core-0 1.59 J, gpu0 11.54 J",
+    "tas ui_demo (ui_demo ): ok in 0.5 s (24 ticks); 3.018 G instr, IPC 1.66, branch miss 2.08%, l2 mixed 29.16%, L1d miss 1.79%, L2d miss 19.47%, L2d MPKI 1.28, DRAM fills/ki 0.41, dTLB2 MPKI 0.06, cpu 0.42 s, 140.31 mJ/frame, package-0 39.59 J, core-0 1.45 J, gpu0 10.92 J",
+    "tas ui_focus (ui_demo --page tests/ui/click.html): ok in 2.4 s (89 ticks); 2.519 G instr, IPC 1.50, branch miss 2.88%, l2 mixed 33.01%, L1d miss 1.90%, L2d miss 23.34%, L2d MPKI 1.69, DRAM fills/ki 0.40, dTLB2 MPKI 0.11, cpu 0.40 s, 276.75 mJ/frame, package-0 120.73 J, core-0 3.29 J, gpu0 59.98 J",
+    "tas ui_mouse (ui_demo --page tests/ui/click.html): ok in 0.4 s (26 ticks); 2.448 G instr, IPC 1.58, branch miss 2.31%, l2 mixed 33.31%, L1d miss 1.55%, L2d miss 21.30%, L2d MPKI 1.44, DRAM fills/ki 0.46, dTLB2 MPKI 0.07, cpu 0.37 s, 84.78 mJ/frame, package-0 35.17 J, core-0 1.27 J, gpu0 11.12 J",
+    "tas ui_nav_focus (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.4 s (59 ticks); 2.702 G instr, IPC 1.62, branch miss 2.34%, l2 mixed 26.61%, L1d miss 1.72%, L2d miss 19.90%, L2d MPKI 1.23, DRAM fills/ki 0.23, dTLB2 MPKI 0.05, cpu 0.40 s, 107.49 mJ/frame, package-0 37.68 J, core-0 1.58 J, gpu0 11.12 J",
+    "tas ui_nav_scroll (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.4 s (33 ticks); 2.726 G instr, IPC 1.66, branch miss 2.37%, l2 mixed 30.83%, L1d miss 1.86%, L2d miss 19.50%, L2d MPKI 1.19, DRAM fills/ki 0.35, dTLB2 MPKI 0.06, cpu 0.38 s, 117.92 mJ/frame, package-0 36.96 J, core-0 1.47 J, gpu0 11.03 J",
+    "tas ui_pause_lab3d (lab3d --scene 1 --renderer software --portable): ok in 4.4 s (? ticks); 434.687 G instr, IPC 2.02, branch miss 0.64%, l2 mixed 5.51%, L1d miss 3.71%, L2d miss 3.72%, L2d MPKI 0.55, DRAM fills/ki 0.62, dTLB2 MPKI 0.06, cpu 51.40 s, 5408.96 mJ/frame, package-0 638.91 J, core-0 38.05 J, gpu0 107.52 J",
+    "tas ui_settings (ui_demo ): ok in 0.5 s (39 ticks); 3.079 G instr, IPC 1.71, branch miss 1.98%, l2 mixed 34.04%, L1d miss 2.00%, L2d miss 20.81%, L2d MPKI 1.44, DRAM fills/ki 0.27, dTLB2 MPKI 0.05, cpu 0.42 s, 100.17 mJ/frame, package-0 42.16 J, core-0 1.68 J, gpu0 10.52 J",
+    "tas ui_settings_kinds (ui_demo --portable): ok in 0.8 s (56 ticks); 2.738 G instr, IPC 1.71, branch miss 2.01%, l2 mixed 19.85%, L1d miss 1.16%, L2d miss 14.26%, L2d MPKI 0.71, DRAM fills/ki 0.36, dTLB2 MPKI 0.07, cpu 0.38 s, 1225.02 mJ/frame, package-0 51.58 J, core-0 2.16 J, gpu0 18.25 J",
+    "tas ui_text (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.4 s (61 ticks); 2.521 G instr, IPC 1.55, branch miss 2.52%, l2 mixed 29.80%, L1d miss 1.75%, L2d miss 27.36%, L2d MPKI 1.85, DRAM fills/ki 0.34, dTLB2 MPKI 0.07, cpu 0.39 s, 79.07 mJ/frame, package-0 36.88 J, core-0 1.49 J, gpu0 11.03 J",
+    "tas ui_text_dblclick (ui_demo --page tests/ui/click.html): ok in 0.4 s (47 ticks); 2.616 G instr, IPC 1.65, branch miss 2.23%, l2 mixed 35.12%, L1d miss 2.22%, L2d miss 18.54%, L2d MPKI 1.31, DRAM fills/ki 0.34, dTLB2 MPKI 0.05, cpu 0.37 s, 81.79 mJ/frame, package-0 36.79 J, core-0 1.72 J, gpu0 10.73 J",
+    "tas ui_text_escape_tab (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.4 s (57 ticks); 2.520 G instr, IPC 1.57, branch miss 2.20%, l2 mixed 36.87%, L1d miss 1.58%, L2d miss 22.27%, L2d MPKI 1.48, DRAM fills/ki 0.48, dTLB2 MPKI 0.08, cpu 0.38 s, 80.04 mJ/frame, package-0 35.42 J, core-0 1.72 J, gpu0 10.92 J",
+    "tas ui_text_home_end (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.4 s (34 ticks); 2.459 G instr, IPC 1.56, branch miss 2.42%, l2 mixed 33.11%, L1d miss 1.88%, L2d miss 21.14%, L2d MPKI 1.50, DRAM fills/ki 0.34, dTLB2 MPKI 0.06, cpu 0.37 s, 86.22 mJ/frame, package-0 36.37 J, core-0 1.52 J, gpu0 11.14 J",
+    "tas ui_text_maxlength (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.5 s (42 ticks); 2.717 G instr, IPC 1.63, branch miss 2.27%, l2 mixed 28.98%, L1d miss 1.76%, L2d miss 21.32%, L2d MPKI 1.35, DRAM fills/ki 0.46, dTLB2 MPKI 0.09, cpu 0.40 s, 105.81 mJ/frame, package-0 37.31 J, core-0 1.76 J, gpu0 10.73 J",
+    "tas ui_text_select (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.4 s (102 ticks); 2.438 G instr, IPC 1.53, branch miss 2.79%, l2 mixed 38.85%, L1d miss 1.61%, L2d miss 22.69%, L2d MPKI 1.49, DRAM fills/ki 0.53, dTLB2 MPKI 0.07, cpu 0.38 s, 72.20 mJ/frame, package-0 36.66 J, core-0 1.64 J, gpu0 11.64 J",
+    "tas ui_text_textarea (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.4 s (60 ticks); 2.675 G instr, IPC 1.59, branch miss 2.23%, l2 mixed 28.23%, L1d miss 1.63%, L2d miss 23.84%, L2d MPKI 1.59, DRAM fills/ki 0.44, dTLB2 MPKI 0.07, cpu 0.40 s, 98.59 mJ/frame, package-0 36.88 J, core-0 1.51 J, gpu0 11.13 J",
+    "tas ui_text_undo (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.4 s (37 ticks); 2.526 G instr, IPC 1.59, branch miss 2.37%, l2 mixed 35.87%, L1d miss 1.56%, L2d miss 24.39%, L2d MPKI 1.47, DRAM fills/ki 0.42, dTLB2 MPKI 0.07, cpu 0.36 s, 77.34 mJ/frame, package-0 35.84 J, core-0 1.40 J, gpu0 11.03 J",
+    "tas ui_text_words (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.4 s (46 ticks); 2.584 G instr, IPC 1.59, branch miss 2.62%, l2 mixed 32.21%, L1d miss 2.20%, L2d miss 19.91%, L2d MPKI 1.42, DRAM fills/ki 0.27, dTLB2 MPKI 0.06, cpu 0.40 s, 79.93 mJ/frame, package-0 36.51 J, core-0 1.81 J, gpu0 11.13 J",
+    "tas voice_chat (voice_chat ): ok in 0.6 s (76 ticks); 2.774 G instr, IPC 1.57, branch miss 2.47%, l2 mixed 33.45%, L1d miss 2.06%, L2d miss 21.22%, L2d MPKI 1.83, DRAM fills/ki 0.42, dTLB2 MPKI 0.09, cpu 0.41 s, 128.32 mJ/frame, package-0 44.77 J, core-0 1.80 J, gpu0 13.23 J"
+   ],
+   "runs": {
+    "example_stars (macro_host --game stars --seed 7)": {
+     "L1_dcache_load_misses": 18938374.0,
+     "L1_dcache_loads": 268440733.0,
+     "branch_miss_pct": 5.555,
+     "branch_misses": 9343133.0,
+     "branches": 168192330.0,
+     "cache_miss_pct": 41.942,
+     "cache_misses": 30817665.0,
+     "cache_references": 73477241.0,
+     "child_sys_s": 0.11,
+     "child_user_s": 0.11,
+     "context_switches": 3347.0,
+     "cpu_migrations": 73.0,
+     "cycles": 802676465.0,
+     "dram_fills_pki": 1.045,
+     "energy_j": {
+      "core-0": 1.22,
+      "gpu0": 11.138,
+      "package-0": 26.835
+     },
+     "energy_total_j": 37.973,
+     "frame_ms": {
+      "avg_ms": 0.0961,
+      "cpu_avg_ms": 0.0302,
+      "max_ms": 0.7568,
+      "p50_ms": 0.0897,
+      "p999_ms": 0.7209,
+      "p99_ms": 0.1299
+     },
+     "frames": 1371,
+     "instructions": 711858843.0,
+     "instructions_per_frame": 519226,
+     "ipc": 0.887,
+     "j_per_frame": 0.027697,
+     "l1_data_cache_fills_from_memory": 743889.0,
+     "l1_dtlb_misses": 5181831.0,
+     "l1d_miss_pct": 7.055,
+     "l2_cache_accesses_from_dc_misses": 21396854.0,
+     "l2_cache_misses_from_dc_misses": 6494594.0,
+     "l2_cache_misses_from_ic_miss": 29282415.0,
+     "l2_dc_miss_pct": 30.353,
+     "l2_dc_mpki": 9.123,
+     "l2_dtlb_misses": 212773.0,
+     "l2_dtlb_mpki": 0.299,
+     "page_faults": 8988.0,
+     "task_clock": 210.62,
+     "top_systems_ms": [
+      {
+       "avg": 108.9231,
+       "max": 109.043,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.5806,
+       "max": 27.0,
+       "name": "draws from Stars.Draw"
+      },
+      {
+       "avg": 25.5806,
+       "max": 27.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 24.0,
+       "max": 24.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 5.5806,
+       "max": 7.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.092,
+       "max": 0.7531,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.302
+    },
+    "gallery_lab3d (lab3d --scene 1 --renderer gfx)": {
+     "L1_dcache_load_misses": 276806911.0,
+     "L1_dcache_loads": 6039526238.0,
+     "branch_miss_pct": 3.515,
+     "branch_misses": 98595614.0,
+     "branches": 2805366768.0,
+     "cache_miss_pct": 33.153,
+     "cache_misses": 335674223.0,
+     "cache_references": 1012493189.0,
+     "child_sys_s": 0.64,
+     "child_user_s": 2.15,
+     "context_switches": 14823.0,
+     "cpu_migrations": 261.0,
+     "cycles": 12609960239.0,
+     "dram_fills_pki": 0.065,
+     "energy_j": {
+      "core-0": 9.632,
+      "gpu0": 669.835,
+      "package-0": 226.418
+     },
+     "energy_total_j": 896.253,
+     "frame_ms": {
+      "avg_ms": 0.2143,
+      "cpu_avg_ms": 0.1922,
+      "max_ms": 0.7988,
+      "p50_ms": 0.2329,
+      "p999_ms": 0.7888,
+      "p99_ms": 0.2731
+     },
+     "frames": 10190,
+     "instructions": 18148477985.0,
+     "instructions_per_frame": 1781009,
+     "ipc": 1.439,
+     "j_per_frame": 0.087954,
+     "l1_data_cache_fills_from_memory": 1185732.0,
+     "l1_dtlb_misses": 30441396.0,
+     "l1d_miss_pct": 4.583,
+     "l2_cache_accesses_from_dc_misses": 298916483.0,
+     "l2_cache_misses_from_dc_misses": 73482115.0,
+     "l2_cache_misses_from_ic_miss": 264609380.0,
+     "l2_dc_miss_pct": 24.583,
+     "l2_dc_mpki": 4.049,
+     "l2_dtlb_misses": 1078926.0,
+     "l2_dtlb_mpki": 0.059,
+     "page_faults": 12925.0,
+     "task_clock": 2782.04,
+     "top_systems_ms": [
+      {
+       "avg": 311.0,
+       "max": 311.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 207.0,
+       "max": 207.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 207.0,
+       "max": 207.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 111.7109,
+       "max": 111.7109,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 88.0499,
+       "max": 88.0499,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      }
+     ],
+     "wall_s": 2.582
+    },
+    "gallery_lab3d (lab3d --scene 1 --renderer gl)": {
+     "L1_dcache_load_misses": 223636377.0,
+     "L1_dcache_loads": 4938140255.0,
+     "branch_miss_pct": 4.507,
+     "branch_misses": 109067290.0,
+     "branches": 2419787148.0,
+     "cache_miss_pct": 43.755,
+     "cache_misses": 440000368.0,
+     "cache_references": 1005591235.0,
+     "child_sys_s": 0.91,
+     "child_user_s": 1.73,
+     "context_switches": 53191.0,
+     "cpu_migrations": 440.0,
+     "cycles": 11162316751.0,
+     "dram_fills_pki": 0.109,
+     "energy_j": {
+      "core-0": 9.888,
+      "gpu0": 118.14,
+      "package-0": 229.531
+     },
+     "energy_total_j": 347.671,
+     "frame_ms": {
+      "avg_ms": 0.1626,
+      "cpu_avg_ms": 0.088,
+      "max_ms": 0.7843,
+      "p50_ms": 0.159,
+      "p999_ms": 0.7372,
+      "p99_ms": 0.2091
+     },
+     "frames": 12866,
+     "instructions": 13179084610.0,
+     "instructions_per_frame": 1024334,
+     "ipc": 1.181,
+     "j_per_frame": 0.027022,
+     "l1_data_cache_fills_from_memory": 1432484.0,
+     "l1_dtlb_misses": 47876466.0,
+     "l1d_miss_pct": 4.529,
+     "l2_cache_accesses_from_dc_misses": 242804361.0,
+     "l2_cache_misses_from_dc_misses": 90177950.0,
+     "l2_cache_misses_from_ic_miss": 357321926.0,
+     "l2_dc_miss_pct": 37.14,
+     "l2_dc_mpki": 6.843,
+     "l2_dtlb_misses": 1648884.0,
+     "l2_dtlb_mpki": 0.125,
+     "page_faults": 16707.0,
+     "task_clock": 2678.84,
+     "top_systems_ms": [
+      {
+       "avg": 207.0,
+       "max": 207.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 207.0,
+       "max": 207.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 133.4961,
+       "max": 133.4961,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 90.2917,
+       "max": 90.2917,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 49.0,
+       "max": 49.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 37.0,
+       "max": 37.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      }
+     ],
+     "wall_s": 2.553
+    },
+    "gallery_lab3d (lab3d --scene 2 --renderer gfx)": {
+     "L1_dcache_load_misses": 682135979.0,
+     "L1_dcache_loads": 17073283154.0,
+     "branch_miss_pct": 3.455,
+     "branch_misses": 210769642.0,
+     "branches": 6100999832.0,
+     "cache_miss_pct": 15.244,
+     "cache_misses": 254250385.0,
+     "cache_references": 1667919969.0,
+     "child_sys_s": 0.7,
+     "child_user_s": 4.79,
+     "context_switches": 9706.0,
+     "cpu_migrations": 164.0,
+     "cycles": 25468363491.0,
+     "dram_fills_pki": 0.54,
+     "energy_j": {
+      "core-0": 15.965,
+      "gpu0": 1014.953,
+      "package-0": 458.919
+     },
+     "energy_total_j": 1473.872,
+     "frame_ms": {
+      "avg_ms": 0.8718,
+      "cpu_avg_ms": 0.8481,
+      "max_ms": 1.3641,
+      "p50_ms": 0.8694,
+      "p999_ms": 1.3563,
+      "p99_ms": 0.9386
+     },
+     "frames": 3197,
+     "instructions": 48711427403.0,
+     "instructions_per_frame": 15236605,
+     "ipc": 1.913,
+     "j_per_frame": 0.461017,
+     "l1_data_cache_fills_from_memory": 26301056.0,
+     "l1_dtlb_misses": 44513151.0,
+     "l1d_miss_pct": 3.995,
+     "l2_cache_accesses_from_dc_misses": 702179550.0,
+     "l2_cache_misses_from_dc_misses": 107932911.0,
+     "l2_cache_misses_from_ic_miss": 138937357.0,
+     "l2_dc_miss_pct": 15.371,
+     "l2_dc_mpki": 2.216,
+     "l2_dtlb_misses": 4838587.0,
+     "l2_dtlb_mpki": 0.099,
+     "page_faults": 177996.0,
+     "task_clock": 5467.53,
+     "top_systems_ms": [
+      {
+       "avg": 326.2737,
+       "max": 327.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 262.0,
+       "max": 262.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 262.0,
+       "max": 262.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 210.4297,
+       "max": 210.4297,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 78.1428,
+       "max": 78.7579,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "world: entities"
+      }
+     ],
+     "wall_s": 5.944
+    },
+    "gallery_lab3d (lab3d --scene 3 --renderer gfx)": {
+     "L1_dcache_load_misses": 280391008.0,
+     "L1_dcache_loads": 7287716239.0,
+     "branch_miss_pct": 0.868,
+     "branch_misses": 29801152.0,
+     "branches": 3432779787.0,
+     "cache_miss_pct": 26.21,
+     "cache_misses": 180229240.0,
+     "cache_references": 687630160.0,
+     "child_sys_s": 0.14,
+     "child_user_s": 2.39,
+     "context_switches": 1527.0,
+     "cpu_migrations": 124.0,
+     "cycles": 11704200881.0,
+     "dram_fills_pki": 0.044,
+     "energy_j": {
+      "core-0": 5.339,
+      "gpu0": 53.483,
+      "package-0": 185.171
+     },
+     "energy_total_j": 238.654,
+     "frame_ms": {
+      "avg_ms": 0.0944,
+      "cpu_avg_ms": 0.0941,
+      "max_ms": 0.7717,
+      "p50_ms": 0.0884,
+      "p999_ms": 0.7375,
+      "p99_ms": 0.1666
+     },
+     "frames": 22065,
+     "instructions": 24769619105.0,
+     "instructions_per_frame": 1122575,
+     "ipc": 2.116,
+     "j_per_frame": 0.010816,
+     "l1_data_cache_fills_from_memory": 1080847.0,
+     "l1_dtlb_misses": 23685025.0,
+     "l1d_miss_pct": 3.847,
+     "l2_cache_accesses_from_dc_misses": 299245673.0,
+     "l2_cache_misses_from_dc_misses": 67840742.0,
+     "l2_cache_misses_from_ic_miss": 110880642.0,
+     "l2_dc_miss_pct": 22.671,
+     "l2_dc_mpki": 2.739,
+     "l2_dtlb_misses": 646802.0,
+     "l2_dtlb_mpki": 0.026,
+     "page_faults": 14856.0,
+     "task_clock": 2503.65,
+     "top_systems_ms": [
+      {
+       "avg": 149.0,
+       "max": 149.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 149.0,
+       "max": 149.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 119.2031,
+       "max": 119.2031,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 73.646,
+       "max": 73.646,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 18.0,
+       "max": 18.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 4.0,
+       "max": 4.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      }
+     ],
+     "wall_s": 2.461
+    },
+    "gallery_ui (ui_demo )": {
+     "L1_dcache_load_misses": 218992570.0,
+     "L1_dcache_loads": 3826052036.0,
+     "branch_miss_pct": 5.585,
+     "branch_misses": 105487635.0,
+     "branches": 1888896249.0,
+     "cache_miss_pct": 49.68,
+     "cache_misses": 474620933.0,
+     "cache_references": 955365558.0,
+     "child_sys_s": 1.0,
+     "child_user_s": 1.42,
+     "context_switches": 40039.0,
+     "cpu_migrations": 140.0,
+     "cycles": 10259325807.0,
+     "dram_fills_pki": 0.1,
+     "energy_j": {
+      "core-0": 9.24,
+      "gpu0": 79.738,
+      "package-0": 218.569
+     },
+     "energy_total_j": 298.307,
+     "frame_ms": {
+      "avg_ms": 0.1019,
+      "cpu_avg_ms": 0.0414,
+      "max_ms": 0.7968,
+      "p50_ms": 0.1016,
+      "p999_ms": 0.6947,
+      "p99_ms": 0.1745
+     },
+     "frames": 19151,
+     "instructions": 10029608262.0,
+     "instructions_per_frame": 523712,
+     "ipc": 0.978,
+     "j_per_frame": 0.015577,
+     "l1_data_cache_fills_from_memory": 1002665.0,
+     "l1_dtlb_misses": 36927216.0,
+     "l1d_miss_pct": 5.724,
+     "l2_cache_accesses_from_dc_misses": 239588752.0,
+     "l2_cache_misses_from_dc_misses": 89071994.0,
+     "l2_cache_misses_from_ic_miss": 383148016.0,
+     "l2_dc_miss_pct": 37.177,
+     "l2_dc_mpki": 8.881,
+     "l2_dtlb_misses": 1807616.0,
+     "l2_dtlb_mpki": 0.18,
+     "page_faults": 14525.0,
+     "task_clock": 2404.69,
+     "top_systems_ms": [
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 123.0703,
+       "max": 123.0703,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 92.4046,
+       "max": 92.7827,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 34.1378,
+       "max": 35.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      }
+     ],
+     "wall_s": 2.418
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "L1_dcache_load_misses": 205646543.0,
+     "L1_dcache_loads": 3077587615.0,
+     "branch_miss_pct": 7.346,
+     "branch_misses": 112710897.0,
+     "branches": 1534373968.0,
+     "cache_miss_pct": 51.44,
+     "cache_misses": 498539059.0,
+     "cache_references": 969164296.0,
+     "child_sys_s": 1.12,
+     "child_user_s": 1.46,
+     "context_switches": 44317.0,
+     "cpu_migrations": 236.0,
+     "cycles": 10059905170.0,
+     "dram_fills_pki": 0.145,
+     "energy_j": {
+      "core-0": 10.069,
+      "gpu0": 89.619,
+      "package-0": 217.949
+     },
+     "energy_total_j": 307.568,
+     "frame_ms": {
+      "avg_ms": 0.0999,
+      "cpu_avg_ms": 0.0349,
+      "max_ms": 0.7082,
+      "p50_ms": 0.0945,
+      "p999_ms": 0.7025,
+      "p99_ms": 0.202
+     },
+     "frames": 21075,
+     "instructions": 8103689714.0,
+     "instructions_per_frame": 384517,
+     "ipc": 0.806,
+     "j_per_frame": 0.014594,
+     "l1_data_cache_fills_from_memory": 1172158.0,
+     "l1_dtlb_misses": 39434043.0,
+     "l1d_miss_pct": 6.682,
+     "l2_cache_accesses_from_dc_misses": 228194185.0,
+     "l2_cache_misses_from_dc_misses": 91838409.0,
+     "l2_cache_misses_from_ic_miss": 405688824.0,
+     "l2_dc_miss_pct": 40.246,
+     "l2_dc_mpki": 11.333,
+     "l2_dtlb_misses": 1530710.0,
+     "l2_dtlb_mpki": 0.189,
+     "page_faults": 13761.0,
+     "task_clock": 2379.09,
+     "top_systems_ms": [
+      {
+       "avg": 120.3242,
+       "max": 120.3242,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 93.9824,
+       "max": 94.1282,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 45.0,
+       "max": 45.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 22.0,
+       "max": 22.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 22.0,
+       "max": 22.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.0,
+       "max": 4.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      }
+     ],
+     "wall_s": 2.383
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/layout.html)": {
+     "L1_dcache_load_misses": 207426228.0,
+     "L1_dcache_loads": 2931630161.0,
+     "branch_miss_pct": 7.195,
+     "branch_misses": 112152331.0,
+     "branches": 1558730860.0,
+     "cache_miss_pct": 50.443,
+     "cache_misses": 485412032.0,
+     "cache_references": 962298276.0,
+     "child_sys_s": 1.03,
+     "child_user_s": 1.35,
+     "context_switches": 47721.0,
+     "cpu_migrations": 408.0,
+     "cycles": 10088541831.0,
+     "dram_fills_pki": 0.172,
+     "energy_j": {
+      "core-0": 11.413,
+      "gpu0": 98.182,
+      "package-0": 223.182
+     },
+     "energy_total_j": 321.364,
+     "frame_ms": {
+      "avg_ms": 0.0878,
+      "cpu_avg_ms": 0.0306,
+      "max_ms": 0.7347,
+      "p50_ms": 0.0809,
+      "p999_ms": 0.678,
+      "p99_ms": 0.1671
+     },
+     "frames": 22543,
+     "instructions": 8156887990.0,
+     "instructions_per_frame": 361837,
+     "ipc": 0.809,
+     "j_per_frame": 0.014256,
+     "l1_data_cache_fills_from_memory": 1406986.0,
+     "l1_dtlb_misses": 41604431.0,
+     "l1d_miss_pct": 7.075,
+     "l2_cache_accesses_from_dc_misses": 229885786.0,
+     "l2_cache_misses_from_dc_misses": 92914815.0,
+     "l2_cache_misses_from_ic_miss": 396532708.0,
+     "l2_dc_miss_pct": 40.418,
+     "l2_dc_mpki": 11.391,
+     "l2_dtlb_misses": 1243384.0,
+     "l2_dtlb_mpki": 0.152,
+     "page_faults": 14797.0,
+     "task_clock": 2393.46,
+     "top_systems_ms": [
+      {
+       "avg": 120.6289,
+       "max": 120.6289,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 93.9244,
+       "max": 93.9393,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 45.1515,
+       "max": 46.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 7.0,
+       "max": 7.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 7.0,
+       "max": 7.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      }
+     ],
+     "wall_s": 2.401
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/text.html)": {
+     "L1_dcache_load_misses": 200328036.0,
+     "L1_dcache_loads": 5079742108.0,
+     "branch_miss_pct": 4.007,
+     "branch_misses": 92298224.0,
+     "branches": 2303508383.0,
+     "cache_miss_pct": 48.087,
+     "cache_misses": 394022589.0,
+     "cache_references": 819403180.0,
+     "child_sys_s": 0.78,
+     "child_user_s": 1.61,
+     "context_switches": 35113.0,
+     "cpu_migrations": 269.0,
+     "cycles": 10273590452.0,
+     "dram_fills_pki": 0.108,
+     "energy_j": {
+      "core-0": 9.132,
+      "gpu0": 73.633,
+      "package-0": 215.631
+     },
+     "energy_total_j": 289.264,
+     "frame_ms": {
+      "avg_ms": 0.1213,
+      "cpu_avg_ms": 0.0623,
+      "max_ms": 0.91,
+      "p50_ms": 0.119,
+      "p999_ms": 0.7349,
+      "p99_ms": 0.1888
+     },
+     "frames": 16689,
+     "instructions": 12595796711.0,
+     "instructions_per_frame": 754736,
+     "ipc": 1.226,
+     "j_per_frame": 0.017333,
+     "l1_data_cache_fills_from_memory": 1362516.0,
+     "l1_dtlb_misses": 34576410.0,
+     "l1d_miss_pct": 3.944,
+     "l2_cache_accesses_from_dc_misses": 223877914.0,
+     "l2_cache_misses_from_dc_misses": 75542587.0,
+     "l2_cache_misses_from_ic_miss": 318514675.0,
+     "l2_dc_miss_pct": 33.743,
+     "l2_dc_mpki": 5.997,
+     "l2_dtlb_misses": 1300647.0,
+     "l2_dtlb_mpki": 0.103,
+     "page_faults": 14085.0,
+     "task_clock": 2398.22,
+     "top_systems_ms": [
+      {
+       "avg": 279.0,
+       "max": 279.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 279.0,
+       "max": 279.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 121.5742,
+       "max": 121.5742,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 91.1466,
+       "max": 91.3358,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 31.8749,
+       "max": 32.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      }
+     ],
+     "wall_s": 2.422
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/visual.html)": {
+     "L1_dcache_load_misses": 188411154.0,
+     "L1_dcache_loads": 6559402250.0,
+     "branch_miss_pct": 2.287,
+     "branch_misses": 72726105.0,
+     "branches": 3179649048.0,
+     "cache_miss_pct": 34.436,
+     "cache_misses": 289425796.0,
+     "cache_references": 840469669.0,
+     "child_sys_s": 0.48,
+     "child_user_s": 1.9,
+     "context_switches": 19195.0,
+     "cpu_migrations": 333.0,
+     "cycles": 10682456305.0,
+     "dram_fills_pki": 0.064,
+     "energy_j": {
+      "core-0": 9.082,
+      "gpu0": 68.72,
+      "package-0": 207.755
+     },
+     "energy_total_j": 276.475,
+     "frame_ms": {
+      "avg_ms": 0.228,
+      "cpu_avg_ms": 0.1462,
+      "max_ms": 0.8351,
+      "p50_ms": 0.2222,
+      "p999_ms": 0.8295,
+      "p99_ms": 0.2942
+     },
+     "frames": 8891,
+     "instructions": 18107319219.0,
+     "instructions_per_frame": 2036590,
+     "ipc": 1.695,
+     "j_per_frame": 0.031096,
+     "l1_data_cache_fills_from_memory": 1150256.0,
+     "l1_dtlb_misses": 42071836.0,
+     "l1d_miss_pct": 2.872,
+     "l2_cache_accesses_from_dc_misses": 214177680.0,
+     "l2_cache_misses_from_dc_misses": 56107612.0,
+     "l2_cache_misses_from_ic_miss": 235145423.0,
+     "l2_dc_miss_pct": 26.197,
+     "l2_dc_mpki": 3.099,
+     "l2_dtlb_misses": 1035721.0,
+     "l2_dtlb_mpki": 0.057,
+     "page_faults": 14351.0,
+     "task_clock": 2381.52,
+     "top_systems_ms": [
+      {
+       "avg": 1647.0,
+       "max": 1647.0,
+       "name": "render: mesh vertices"
+      },
+      {
+       "avg": 126.0,
+       "max": 126.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 122.8858,
+       "max": 122.8867,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 108.0,
+       "max": 108.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 87.2394,
+       "max": 87.3919,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 48.0,
+       "max": 48.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 30.8993,
+       "max": 31.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      }
+     ],
+     "wall_s": 2.406
+    },
+    "gallery_vr (vr_lab --vr-sim --renderer gfx)": {
+     "L1_dcache_load_misses": 584468998.0,
+     "L1_dcache_loads": 10559703559.0,
+     "branch_miss_pct": 1.35,
+     "branch_misses": 49031152.0,
+     "branches": 3632847584.0,
+     "cache_miss_pct": 17.623,
+     "cache_misses": 195822959.0,
+     "cache_references": 1111193331.0,
+     "child_sys_s": 0.24,
+     "child_user_s": 2.75,
+     "context_switches": 1120.0,
+     "cpu_migrations": 96.0,
+     "cycles": 13917787874.0,
+     "dram_fills_pki": 0.238,
+     "energy_j": {
+      "core-0": 7.66,
+      "gpu0": 86.867,
+      "package-0": 222.115
+     },
+     "energy_total_j": 308.982,
+     "frame_ms": {
+      "avg_ms": 0.2332,
+      "cpu_avg_ms": 0.2324,
+      "max_ms": 0.4386,
+      "p50_ms": 0.2287,
+      "p999_ms": 0.3498,
+      "p99_ms": 0.2584
+     },
+     "frames": 8952,
+     "instructions": 30903947627.0,
+     "instructions_per_frame": 3452184,
+     "ipc": 2.22,
+     "j_per_frame": 0.034515,
+     "l1_data_cache_fills_from_memory": 7350281.0,
+     "l1_dtlb_misses": 26074880.0,
+     "l1d_miss_pct": 5.535,
+     "l2_cache_accesses_from_dc_misses": 609854162.0,
+     "l2_cache_misses_from_dc_misses": 80520488.0,
+     "l2_cache_misses_from_ic_miss": 113736080.0,
+     "l2_dc_miss_pct": 13.203,
+     "l2_dc_mpki": 2.606,
+     "l2_dtlb_misses": 1092643.0,
+     "l2_dtlb_mpki": 0.035,
+     "page_faults": 85548.0,
+     "task_clock": 2967.53,
+     "top_systems_ms": [
+      {
+       "avg": 477.0,
+       "max": 477.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 477.0,
+       "max": 477.0,
+       "name": "draws from VrLab.Frame"
+      },
+      {
+       "avg": 306.3242,
+       "max": 306.3242,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 73.0585,
+       "max": 73.1174,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 20.0,
+       "max": 20.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 15.0,
+       "max": 15.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      }
+     ],
+     "wall_s": 2.943
+    },
+    "gallery_vr (vr_lab --vr-sim --renderer gl)": {
+     "L1_dcache_load_misses": 488158488.0,
+     "L1_dcache_loads": 17364842427.0,
+     "branch_miss_pct": 1.457,
+     "branch_misses": 130446635.0,
+     "branches": 8952531687.0,
+     "cache_miss_pct": 11.643,
+     "cache_misses": 134405350.0,
+     "cache_references": 1154377023.0,
+     "child_sys_s": 1.78,
+     "child_user_s": 4.84,
+     "context_switches": 222050.0,
+     "cpu_migrations": 436.0,
+     "cycles": 27049194870.0,
+     "dram_fills_pki": 0.114,
+     "energy_j": {
+      "core-0": 15.095,
+      "gpu0": 159.119,
+      "package-0": 346.77
+     },
+     "energy_total_j": 505.889,
+     "frame_ms": {
+      "avg_ms": 3.1471,
+      "cpu_avg_ms": 3.0622,
+      "max_ms": 4.8672,
+      "p50_ms": 3.1229,
+      "p999_ms": 4.8672,
+      "p99_ms": 4.0881
+     },
+     "frames": 1028,
+     "instructions": 48439235732.0,
+     "instructions_per_frame": 47119879,
+     "ipc": 1.791,
+     "j_per_frame": 0.49211,
+     "l1_data_cache_fills_from_memory": 5506188.0,
+     "l1_dtlb_misses": 159359863.0,
+     "l1d_miss_pct": 2.811,
+     "l2_cache_accesses_from_dc_misses": 516688319.0,
+     "l2_cache_misses_from_dc_misses": 50737706.0,
+     "l2_cache_misses_from_ic_miss": 79002697.0,
+     "l2_dc_miss_pct": 9.82,
+     "l2_dc_mpki": 1.047,
+     "l2_dtlb_misses": 3456092.0,
+     "l2_dtlb_mpki": 0.071,
+     "page_faults": 114910.0,
+     "task_clock": 6741.63,
+     "top_systems_ms": [
+      {
+       "avg": 4396.0,
+       "max": 4396.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 524.0,
+       "max": 524.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 524.0,
+       "max": 524.0,
+       "name": "draws from VrLab.Frame"
+      },
+      {
+       "avg": 185.2148,
+       "max": 185.5898,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 86.3279,
+       "max": 89.6105,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 41.1612,
+       "max": 43.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 15.0,
+       "max": 15.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 3.1409,
+       "max": 4.8623,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 4.051
+    },
+    "input_lab (input_lab )": {
+     "L1_dcache_load_misses": 12247343.0,
+     "L1_dcache_loads": 226154393.0,
+     "branch_miss_pct": 5.16,
+     "branch_misses": 6014213.0,
+     "branches": 116549341.0,
+     "cache_miss_pct": 35.452,
+     "cache_misses": 15007599.0,
+     "cache_references": 42332599.0,
+     "child_sys_s": 0.08,
+     "child_user_s": 0.07,
+     "context_switches": 1708.0,
+     "cpu_migrations": 68.0,
+     "cycles": 507029435.0,
+     "dram_fills_pki": 1.331,
+     "energy_j": {
+      "core-0": 0.909,
+      "gpu0": 7.219,
+      "package-0": 20.086
+     },
+     "energy_total_j": 27.305,
+     "frame_ms": {
+      "avg_ms": 0.0944,
+      "cpu_avg_ms": 0.0359,
+      "max_ms": 0.7419,
+      "p50_ms": 0.0827,
+      "p999_ms": 0.7419,
+      "p99_ms": 0.3192
+     },
+     "frames": 577,
+     "instructions": 514438898.0,
+     "instructions_per_frame": 891575,
+     "ipc": 1.015,
+     "j_per_frame": 0.047322,
+     "l1_data_cache_fills_from_memory": 684961.0,
+     "l1_dtlb_misses": 3624591.0,
+     "l1d_miss_pct": 5.415,
+     "l2_cache_accesses_from_dc_misses": 14960960.0,
+     "l2_cache_misses_from_dc_misses": 3369722.0,
+     "l2_cache_misses_from_ic_miss": 10436597.0,
+     "l2_dc_miss_pct": 22.523,
+     "l2_dc_mpki": 6.55,
+     "l2_dtlb_misses": 126957.0,
+     "l2_dtlb_mpki": 0.247,
+     "page_faults": 8838.0,
+     "task_clock": 132.92,
+     "top_systems_ms": [
+      {
+       "avg": 285.0,
+       "max": 285.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 285.0,
+       "max": 285.0,
+       "name": "draws from InputLab.Draw"
+      },
+      {
+       "avg": 107.9177,
+       "max": 108.207,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0908,
+       "max": 0.7382,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.0866,
+       "max": 0.7205,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.229
+    },
+    "lab3d_bloom (lab3d --scene 2 --renderer gfx)": {
+     "L1_dcache_load_misses": 308257769.0,
+     "L1_dcache_loads": 6093920350.0,
+     "branch_miss_pct": 2.26,
+     "branch_misses": 53113520.0,
+     "branches": 2350014412.0,
+     "cache_miss_pct": 18.567,
+     "cache_misses": 162696356.0,
+     "cache_references": 876243096.0,
+     "child_sys_s": 0.26,
+     "child_user_s": 1.93,
+     "context_switches": 7628.0,
+     "cpu_migrations": 194.0,
+     "cycles": 9984949778.0,
+     "dram_fills_pki": 0.048,
+     "energy_j": {
+      "core-0": 7.833,
+      "gpu0": 717.861,
+      "package-0": 200.899
+     },
+     "energy_total_j": 918.76,
+     "frame_ms": {
+      "avg_ms": 0.8706,
+      "cpu_avg_ms": 0.8467,
+      "max_ms": 1.3909,
+      "p50_ms": 0.8684,
+      "p999_ms": 1.3727,
+      "p99_ms": 0.9667
+     },
+     "frames": 2442,
+     "instructions": 18115020525.0,
+     "instructions_per_frame": 7418108,
+     "ipc": 1.814,
+     "j_per_frame": 0.376233,
+     "l1_data_cache_fills_from_memory": 869988.0,
+     "l1_dtlb_misses": 29897157.0,
+     "l1d_miss_pct": 5.058,
+     "l2_cache_accesses_from_dc_misses": 323746276.0,
+     "l2_cache_misses_from_dc_misses": 65638361.0,
+     "l2_cache_misses_from_ic_miss": 96388030.0,
+     "l2_dc_miss_pct": 20.275,
+     "l2_dc_mpki": 3.623,
+     "l2_dtlb_misses": 1586032.0,
+     "l2_dtlb_mpki": 0.088,
+     "page_faults": 13866.0,
+     "task_clock": 2182.7,
+     "top_systems_ms": [
+      {
+       "avg": 326.4379,
+       "max": 327.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 262.0,
+       "max": 262.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 262.0,
+       "max": 262.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 112.8477,
+       "max": 112.8477,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 79.4048,
+       "max": 79.911,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "world: entities"
+      }
+     ],
+     "wall_s": 2.515
+    },
+    "model_viewer (model_viewer --renderer gfx)": {
+     "L1_dcache_load_misses": 204793335.0,
+     "L1_dcache_loads": 4663097888.0,
+     "branch_miss_pct": 4.1,
+     "branch_misses": 87678306.0,
+     "branches": 2138665710.0,
+     "cache_miss_pct": 32.684,
+     "cache_misses": 292858951.0,
+     "cache_references": 896042335.0,
+     "child_sys_s": 0.66,
+     "child_user_s": 1.72,
+     "context_switches": 18847.0,
+     "cpu_migrations": 200.0,
+     "cycles": 10603419007.0,
+     "dram_fills_pki": 0.081,
+     "energy_j": {
+      "core-0": 8.913,
+      "gpu0": 619.283,
+      "package-0": 202.561
+     },
+     "energy_total_j": 821.844,
+     "frame_ms": {
+      "avg_ms": 0.2308,
+      "cpu_avg_ms": 0.2075,
+      "max_ms": 0.4844,
+      "p50_ms": 0.2287,
+      "p999_ms": 0.3637,
+      "p99_ms": 0.2783
+     },
+     "frames": 8740,
+     "instructions": 13408973723.0,
+     "instructions_per_frame": 1534208,
+     "ipc": 1.265,
+     "j_per_frame": 0.094032,
+     "l1_data_cache_fills_from_memory": 1083639.0,
+     "l1_dtlb_misses": 31518371.0,
+     "l1d_miss_pct": 4.392,
+     "l2_cache_accesses_from_dc_misses": 223598391.0,
+     "l2_cache_misses_from_dc_misses": 65622938.0,
+     "l2_cache_misses_from_ic_miss": 227375748.0,
+     "l2_dc_miss_pct": 29.349,
+     "l2_dc_mpki": 4.894,
+     "l2_dtlb_misses": 1066109.0,
+     "l2_dtlb_mpki": 0.08,
+     "page_faults": 13234.0,
+     "task_clock": 2365.63,
+     "top_systems_ms": [
+      {
+       "avg": 311.0,
+       "max": 311.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 110.0273,
+       "max": 110.0273,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 93.0,
+       "max": 93.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 93.0,
+       "max": 93.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 85.0109,
+       "max": 85.0792,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      }
+     ],
+     "wall_s": 2.385
+    },
+    "model_viewer (model_viewer --renderer gl)": {
+     "L1_dcache_load_misses": 218815090.0,
+     "L1_dcache_loads": 3507338213.0,
+     "branch_miss_pct": 6.088,
+     "branch_misses": 110894585.0,
+     "branches": 1821484164.0,
+     "cache_miss_pct": 45.113,
+     "cache_misses": 449870872.0,
+     "cache_references": 997213076.0,
+     "child_sys_s": 1.03,
+     "child_user_s": 1.43,
+     "context_switches": 57737.0,
+     "cpu_migrations": 215.0,
+     "cycles": 10179286991.0,
+     "dram_fills_pki": 0.095,
+     "energy_j": {
+      "core-0": 9.438,
+      "gpu0": 112.996,
+      "package-0": 215.491
+     },
+     "energy_total_j": 328.487,
+     "frame_ms": {
+      "avg_ms": 0.1528,
+      "cpu_avg_ms": 0.0738,
+      "max_ms": 0.3922,
+      "p50_ms": 0.1534,
+      "p999_ms": 0.2352,
+      "p99_ms": 0.1975
+     },
+     "frames": 14214,
+     "instructions": 9708627188.0,
+     "instructions_per_frame": 683033,
+     "ipc": 0.954,
+     "j_per_frame": 0.02311,
+     "l1_data_cache_fills_from_memory": 919595.0,
+     "l1_dtlb_misses": 44911601.0,
+     "l1d_miss_pct": 6.239,
+     "l2_cache_accesses_from_dc_misses": 237916180.0,
+     "l2_cache_misses_from_dc_misses": 93988764.0,
+     "l2_cache_misses_from_ic_miss": 347875403.0,
+     "l2_dc_miss_pct": 39.505,
+     "l2_dc_mpki": 9.681,
+     "l2_dtlb_misses": 1753142.0,
+     "l2_dtlb_mpki": 0.181,
+     "page_faults": 19353.0,
+     "task_clock": 2486.23,
+     "top_systems_ms": [
+      {
+       "avg": 137.5898,
+       "max": 137.5898,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 93.0,
+       "max": 93.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 93.0,
+       "max": 93.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 91.1876,
+       "max": 95.4628,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 51.8426,
+       "max": 52.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 6.0,
+       "max": 6.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      }
+     ],
+     "wall_s": 2.393
+    },
+    "model_viewer_folder (model_viewer tests/models/folder --renderer software)": {
+     "L1_dcache_load_misses": 1745084793.0,
+     "L1_dcache_loads": 51790990097.0,
+     "branch_miss_pct": 0.611,
+     "branch_misses": 98262758.0,
+     "branches": 16079256215.0,
+     "cache_miss_pct": 6.472,
+     "cache_misses": 163347602.0,
+     "cache_references": 2524078875.0,
+     "child_sys_s": 0.4,
+     "child_user_s": 13.75,
+     "context_switches": 13051.0,
+     "cpu_migrations": 1555.0,
+     "cycles": 60418367613.0,
+     "dram_fills_pki": 0.49,
+     "energy_j": {
+      "core-0": 9.371,
+      "gpu0": 33.262,
+      "package-0": 197.661
+     },
+     "energy_total_j": 230.923,
+     "frame_ms": {
+      "avg_ms": 19.3968,
+      "cpu_avg_ms": 19.3944,
+      "max_ms": 123.1321,
+      "p50_ms": 15.8089,
+      "p999_ms": 123.1321,
+      "p99_ms": 123.1321
+     },
+     "frames": 55,
+     "instructions": 137735215495.0,
+     "instructions_per_frame": 2504276645,
+     "ipc": 2.28,
+     "j_per_frame": 4.1986,
+     "l1_data_cache_fills_from_memory": 67491158.0,
+     "l1_dtlb_misses": 19066666.0,
+     "l1d_miss_pct": 3.369,
+     "l2_cache_accesses_from_dc_misses": 1789810939.0,
+     "l2_cache_misses_from_dc_misses": 49884538.0,
+     "l2_cache_misses_from_ic_miss": 115697103.0,
+     "l2_dc_miss_pct": 2.787,
+     "l2_dc_mpki": 0.362,
+     "l2_dtlb_misses": 5008645.0,
+     "l2_dtlb_mpki": 0.036,
+     "page_faults": 82223.0,
+     "task_clock": 14143.07,
+     "top_systems_ms": [
+      {
+       "avg": 175.8795,
+       "max": 175.8795,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 169.638,
+       "max": 336.2656,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 152.6111,
+       "max": 153.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 152.6111,
+       "max": 153.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 25.5556,
+       "max": 26.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 22.8148,
+       "max": 32.0,
+       "name": "threads: software-render"
+      },
+      {
+       "avg": 19.373,
+       "max": 122.8398,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 19.3168,
+       "max": 120.2283,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 1.379
+    },
+    "pbr_extensions (model_viewer tests/data/gltf/pbr_extensions.gltf --renderer gfx)": {
+     "L1_dcache_load_misses": 219892054.0,
+     "L1_dcache_loads": 4863550069.0,
+     "branch_miss_pct": 4.606,
+     "branch_misses": 103341124.0,
+     "branches": 2243668534.0,
+     "cache_miss_pct": 38.056,
+     "cache_misses": 351069967.0,
+     "cache_references": 922505189.0,
+     "child_sys_s": 0.8,
+     "child_user_s": 1.73,
+     "context_switches": 17424.0,
+     "cpu_migrations": 184.0,
+     "cycles": 11369706169.0,
+     "dram_fills_pki": 0.073,
+     "energy_j": {
+      "core-0": 8.28,
+      "gpu0": 611.994,
+      "package-0": 213.306
+     },
+     "energy_total_j": 825.3,
+     "frame_ms": {
+      "avg_ms": 0.1664,
+      "cpu_avg_ms": 0.1436,
+      "max_ms": 0.408,
+      "p50_ms": 0.1595,
+      "p999_ms": 0.3327,
+      "p99_ms": 0.2111
+     },
+     "frames": 12109,
+     "instructions": 14486385132.0,
+     "instructions_per_frame": 1196332,
+     "ipc": 1.274,
+     "j_per_frame": 0.068156,
+     "l1_data_cache_fills_from_memory": 1059858.0,
+     "l1_dtlb_misses": 31207966.0,
+     "l1d_miss_pct": 4.521,
+     "l2_cache_accesses_from_dc_misses": 240670670.0,
+     "l2_cache_misses_from_dc_misses": 72207452.0,
+     "l2_cache_misses_from_ic_miss": 281714894.0,
+     "l2_dc_miss_pct": 30.003,
+     "l2_dc_mpki": 4.985,
+     "l2_dtlb_misses": 892632.0,
+     "l2_dtlb_mpki": 0.062,
+     "page_faults": 11692.0,
+     "task_clock": 2518.73,
+     "top_systems_ms": [
+      {
+       "avg": 307.1838,
+       "max": 313.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 104.1094,
+       "max": 104.1094,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 94.0,
+       "max": 94.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 94.0,
+       "max": 94.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 91.2858,
+       "max": 91.4482,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      }
+     ],
+     "wall_s": 2.374
+    },
+    "ui_bind_rebind (ui_demo )": {
+     "L1_dcache_load_misses": 16161662.0,
+     "L1_dcache_loads": 897241685.0,
+     "branch_miss_pct": 2.095,
+     "branch_misses": 9736538.0,
+     "branches": 464671829.0,
+     "cache_miss_pct": 31.216,
+     "cache_misses": 17294031.0,
+     "cache_references": 55401514.0,
+     "child_sys_s": 0.08,
+     "child_user_s": 0.32,
+     "context_switches": 1787.0,
+     "cpu_migrations": 73.0,
+     "cycles": 1735673686.0,
+     "dram_fills_pki": 0.438,
+     "energy_j": {
+      "core-0": 1.517,
+      "gpu0": 11.623,
+      "package-0": 39.968
+     },
+     "energy_total_j": 51.591,
+     "frame_ms": {
+      "avg_ms": 0.1007,
+      "cpu_avg_ms": 0.0425,
+      "max_ms": 0.784,
+      "p50_ms": 0.0945,
+      "p999_ms": 0.784,
+      "p99_ms": 0.189
+     },
+     "frames": 586,
+     "instructions": 2860037107.0,
+     "instructions_per_frame": 4880609,
+     "ipc": 1.648,
+     "j_per_frame": 0.088039,
+     "l1_data_cache_fills_from_memory": 1251902.0,
+     "l1_dtlb_misses": 4300070.0,
+     "l1d_miss_pct": 1.801,
+     "l2_cache_accesses_from_dc_misses": 20099984.0,
+     "l2_cache_misses_from_dc_misses": 4185944.0,
+     "l2_cache_misses_from_ic_miss": 13503223.0,
+     "l2_dc_miss_pct": 20.826,
+     "l2_dc_mpki": 1.464,
+     "l2_dtlb_misses": 195441.0,
+     "l2_dtlb_mpki": 0.068,
+     "page_faults": 13951.0,
+     "task_clock": 393.07,
+     "top_systems_ms": [
+      {
+       "avg": 179.1426,
+       "max": 295.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 179.1426,
+       "max": 295.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 120.793,
+       "max": 120.793,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 26.0,
+       "max": 26.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 5.1901,
+       "max": 10.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0969,
+       "max": 0.7799,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.487
+    },
+    "ui_clipboard (ui_demo --page tests/ui/click.html)": {
+     "L1_dcache_load_misses": 15610458.0,
+     "L1_dcache_loads": 757993637.0,
+     "branch_miss_pct": 2.501,
+     "branch_misses": 9641052.0,
+     "branches": 385477171.0,
+     "cache_miss_pct": 35.293,
+     "cache_misses": 20681704.0,
+     "cache_references": 58600629.0,
+     "child_sys_s": 0.1,
+     "child_user_s": 0.29,
+     "context_switches": 1854.0,
+     "cpu_migrations": 86.0,
+     "cycles": 1620068971.0,
+     "dram_fills_pki": 0.37,
+     "energy_j": {
+      "core-0": 1.589,
+      "gpu0": 11.54,
+      "package-0": 38.534
+     },
+     "energy_total_j": 50.074,
+     "frame_ms": {
+      "avg_ms": 0.0887,
+      "cpu_avg_ms": 0.0321,
+      "max_ms": 0.6832,
+      "p50_ms": 0.0821,
+      "p999_ms": 0.6832,
+      "p99_ms": 0.2048
+     },
+     "frames": 607,
+     "instructions": 2611187260.0,
+     "instructions_per_frame": 4301791,
+     "ipc": 1.612,
+     "j_per_frame": 0.082494,
+     "l1_data_cache_fills_from_memory": 965253.0,
+     "l1_dtlb_misses": 2852326.0,
+     "l1d_miss_pct": 2.059,
+     "l2_cache_accesses_from_dc_misses": 17572462.0,
+     "l2_cache_misses_from_dc_misses": 3933180.0,
+     "l2_cache_misses_from_ic_miss": 12908161.0,
+     "l2_dc_miss_pct": 22.383,
+     "l2_dc_mpki": 1.506,
+     "l2_dtlb_misses": 166551.0,
+     "l2_dtlb_mpki": 0.064,
+     "page_faults": 13801.0,
+     "task_clock": 366.79,
+     "top_systems_ms": [
+      {
+       "avg": 120.4492,
+       "max": 120.4492,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 26.0,
+       "max": 26.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 18.5046,
+       "max": 19.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 18.5046,
+       "max": 19.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.5046,
+       "max": 4.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0851,
+       "max": 0.6795,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.447
+    },
+    "ui_demo (ui_demo )": {
+     "L1_dcache_load_misses": 17265458.0,
+     "L1_dcache_loads": 966258285.0,
+     "branch_miss_pct": 2.075,
+     "branch_misses": 10038904.0,
+     "branches": 483823541.0,
+     "cache_miss_pct": 29.159,
+     "cache_misses": 14716706.0,
+     "cache_references": 50471057.0,
+     "child_sys_s": 0.08,
+     "child_user_s": 0.34,
+     "context_switches": 1301.0,
+     "cpu_migrations": 80.0,
+     "cycles": 1813580012.0,
+     "dram_fills_pki": 0.411,
+     "energy_j": {
+      "core-0": 1.447,
+      "gpu0": 10.921,
+      "package-0": 39.592
+     },
+     "energy_total_j": 50.513,
+     "frame_ms": {
+      "avg_ms": 0.1491,
+      "cpu_avg_ms": 0.0909,
+      "max_ms": 0.5792,
+      "p50_ms": 0.1444,
+      "p999_ms": 0.5792,
+      "p99_ms": 0.2094
+     },
+     "frames": 360,
+     "instructions": 3018362180.0,
+     "instructions_per_frame": 8384339,
+     "ipc": 1.664,
+     "j_per_frame": 0.140314,
+     "l1_data_cache_fills_from_memory": 1239357.0,
+     "l1_dtlb_misses": 2955517.0,
+     "l1d_miss_pct": 1.787,
+     "l2_cache_accesses_from_dc_misses": 19817874.0,
+     "l2_cache_misses_from_dc_misses": 3858453.0,
+     "l2_cache_misses_from_ic_miss": 10719512.0,
+     "l2_dc_miss_pct": 19.47,
+     "l2_dc_mpki": 1.278,
+     "l2_dtlb_misses": 181922.0,
+     "l2_dtlb_mpki": 0.06,
+     "page_faults": 14882.0,
+     "task_clock": 400.27,
+     "top_systems_ms": [
+      {
+       "avg": 676.0,
+       "max": 676.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 676.0,
+       "max": 676.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 120.6875,
+       "max": 120.6875,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 26.0,
+       "max": 26.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 11.0,
+       "max": 11.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1452,
+       "max": 0.5748,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.472
+    },
+    "ui_focus (ui_demo --page tests/ui/click.html)": {
+     "L1_dcache_load_misses": 15293767.0,
+     "L1_dcache_loads": 804421728.0,
+     "branch_miss_pct": 2.876,
+     "branch_misses": 11162935.0,
+     "branches": 388203128.0,
+     "cache_miss_pct": 33.014,
+     "cache_misses": 19939974.0,
+     "cache_references": 60398649.0,
+     "child_sys_s": 0.11,
+     "child_user_s": 0.29,
+     "context_switches": 2335.0,
+     "cpu_migrations": 101.0,
+     "cycles": 1682581629.0,
+     "dram_fills_pki": 0.4,
+     "energy_j": {
+      "core-0": 3.287,
+      "gpu0": 59.982,
+      "package-0": 120.734
+     },
+     "energy_total_j": 180.716,
+     "frame_ms": {
+      "avg_ms": 0.0941,
+      "cpu_avg_ms": 0.0367,
+      "max_ms": 2.97,
+      "p50_ms": 0.0819,
+      "p999_ms": 2.97,
+      "p99_ms": 0.2981
+     },
+     "frames": 653,
+     "instructions": 2519292737.0,
+     "instructions_per_frame": 3858029,
+     "ipc": 1.497,
+     "j_per_frame": 0.276747,
+     "l1_data_cache_fills_from_memory": 1008374.0,
+     "l1_dtlb_misses": 3427454.0,
+     "l1d_miss_pct": 1.901,
+     "l2_cache_accesses_from_dc_misses": 18187495.0,
+     "l2_cache_misses_from_dc_misses": 4245215.0,
+     "l2_cache_misses_from_ic_miss": 16317827.0,
+     "l2_dc_miss_pct": 23.341,
+     "l2_dc_mpki": 1.685,
+     "l2_dtlb_misses": 287195.0,
+     "l2_dtlb_mpki": 0.114,
+     "page_faults": 13645.0,
+     "task_clock": 385.54,
+     "top_systems_ms": [
+      {
+       "avg": 119.6543,
+       "max": 119.8281,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 40.8391,
+       "max": 40.8391,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 22.0,
+       "max": 22.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 11.4958,
+       "max": 12.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 11.4958,
+       "max": 12.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.4958,
+       "max": 4.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      }
+     ],
+     "wall_s": 2.432
+    },
+    "ui_mouse (ui_demo --page tests/ui/click.html)": {
+     "L1_dcache_load_misses": 12390249.0,
+     "L1_dcache_loads": 797528615.0,
+     "branch_miss_pct": 2.313,
+     "branch_misses": 9000265.0,
+     "branches": 389122121.0,
+     "cache_miss_pct": 33.307,
+     "cache_misses": 15082990.0,
+     "cache_references": 45284165.0,
+     "child_sys_s": 0.08,
+     "child_user_s": 0.29,
+     "context_switches": 1702.0,
+     "cpu_migrations": 82.0,
+     "cycles": 1552840741.0,
+     "dram_fills_pki": 0.463,
+     "energy_j": {
+      "core-0": 1.27,
+      "gpu0": 11.121,
+      "package-0": 35.166
+     },
+     "energy_total_j": 46.287,
+     "frame_ms": {
+      "avg_ms": 0.0969,
+      "cpu_avg_ms": 0.0356,
+      "max_ms": 0.9528,
+      "p50_ms": 0.0865,
+      "p999_ms": 0.9528,
+      "p99_ms": 0.2675
+     },
+     "frames": 546,
+     "instructions": 2447554568.0,
+     "instructions_per_frame": 4482701,
+     "ipc": 1.576,
+     "j_per_frame": 0.084775,
+     "l1_data_cache_fills_from_memory": 1133533.0,
+     "l1_dtlb_misses": 3747129.0,
+     "l1d_miss_pct": 1.554,
+     "l2_cache_accesses_from_dc_misses": 16569938.0,
+     "l2_cache_misses_from_dc_misses": 3529118.0,
+     "l2_cache_misses_from_ic_miss": 11692339.0,
+     "l2_dc_miss_pct": 21.298,
+     "l2_dc_mpki": 1.442,
+     "l2_dtlb_misses": 159712.0,
+     "l2_dtlb_mpki": 0.065,
+     "page_faults": 13803.0,
+     "task_clock": 353.63,
+     "top_systems_ms": [
+      {
+       "avg": 120.3891,
+       "max": 120.3906,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 12.0,
+       "max": 12.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 12.0,
+       "max": 12.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0931,
+       "max": 0.9482,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.419
+    },
+    "ui_nav_focus (ui_demo --page tests/ui/coverage/interaction2.html)": {
+     "L1_dcache_load_misses": 14464921.0,
+     "L1_dcache_loads": 840434115.0,
+     "branch_miss_pct": 2.339,
+     "branch_misses": 9862073.0,
+     "branches": 421618525.0,
+     "cache_miss_pct": 26.61,
+     "cache_misses": 14695503.0,
+     "cache_references": 55225535.0,
+     "child_sys_s": 0.1,
+     "child_user_s": 0.3,
+     "context_switches": 2630.0,
+     "cpu_migrations": 447.0,
+     "cycles": 1672198701.0,
+     "dram_fills_pki": 0.225,
+     "energy_j": {
+      "core-0": 1.577,
+      "gpu0": 11.123,
+      "package-0": 37.677
+     },
+     "energy_total_j": 48.8,
+     "frame_ms": {
+      "avg_ms": 0.1264,
+      "cpu_avg_ms": 0.0663,
+      "max_ms": 0.7891,
+      "p50_ms": 0.1138,
+      "p999_ms": 0.7891,
+      "p99_ms": 0.2402
+     },
+     "frames": 454,
+     "instructions": 2701915057.0,
+     "instructions_per_frame": 5951355,
+     "ipc": 1.616,
+     "j_per_frame": 0.107489,
+     "l1_data_cache_fills_from_memory": 608202.0,
+     "l1_dtlb_misses": 3530468.0,
+     "l1d_miss_pct": 1.721,
+     "l2_cache_accesses_from_dc_misses": 16679499.0,
+     "l2_cache_misses_from_dc_misses": 3319746.0,
+     "l2_cache_misses_from_ic_miss": 11456903.0,
+     "l2_dc_miss_pct": 19.903,
+     "l2_dc_mpki": 1.229,
+     "l2_dtlb_misses": 142132.0,
+     "l2_dtlb_mpki": 0.053,
+     "page_faults": 13632.0,
+     "task_clock": 382.55,
+     "top_systems_ms": [
+      {
+       "avg": 119.7535,
+       "max": 119.7617,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 107.0,
+       "max": 107.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 107.0,
+       "max": 107.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 10.0,
+       "max": 10.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.1229,
+       "max": 0.7851,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.448
+    },
+    "ui_nav_scroll (ui_demo --page tests/ui/coverage/interaction2.html)": {
+     "L1_dcache_load_misses": 15158446.0,
+     "L1_dcache_loads": 814905338.0,
+     "branch_miss_pct": 2.373,
+     "branch_misses": 9873031.0,
+     "branches": 416101326.0,
+     "cache_miss_pct": 30.829,
+     "cache_misses": 15796411.0,
+     "cache_references": 51239479.0,
+     "child_sys_s": 0.08,
+     "child_user_s": 0.3,
+     "context_switches": 2414.0,
+     "cpu_migrations": 409.0,
+     "cycles": 1642962113.0,
+     "dram_fills_pki": 0.353,
+     "energy_j": {
+      "core-0": 1.466,
+      "gpu0": 11.032,
+      "package-0": 36.961
+     },
+     "energy_total_j": 47.993,
+     "frame_ms": {
+      "avg_ms": 0.1355,
+      "cpu_avg_ms": 0.0764,
+      "max_ms": 3.5622,
+      "p50_ms": 0.1139,
+      "p999_ms": 3.5622,
+      "p99_ms": 0.26
+     },
+     "frames": 407,
+     "instructions": 2725833919.0,
+     "instructions_per_frame": 6697381,
+     "ipc": 1.659,
+     "j_per_frame": 0.117919,
+     "l1_data_cache_fills_from_memory": 963123.0,
+     "l1_dtlb_misses": 3523568.0,
+     "l1d_miss_pct": 1.86,
+     "l2_cache_accesses_from_dc_misses": 16693731.0,
+     "l2_cache_misses_from_dc_misses": 3254470.0,
+     "l2_cache_misses_from_ic_miss": 8825628.0,
+     "l2_dc_miss_pct": 19.495,
+     "l2_dc_mpki": 1.194,
+     "l2_dtlb_misses": 163826.0,
+     "l2_dtlb_mpki": 0.06,
+     "page_faults": 13608.0,
+     "task_clock": 376.66,
+     "top_systems_ms": [
+      {
+       "avg": 118.7272,
+       "max": 119.5703,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 106.0,
+       "max": 106.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 106.0,
+       "max": 106.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 10.0,
+       "max": 10.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.1318,
+       "max": 3.5572,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.446
+    },
+    "ui_pause_lab3d (lab3d --scene 1 --renderer software --portable)": {
+     "L1_dcache_load_misses": 6262802177.0,
+     "L1_dcache_loads": 168933633250.0,
+     "branch_miss_pct": 0.638,
+     "branch_misses": 339128998.0,
+     "branches": 53145359164.0,
+     "cache_miss_pct": 5.513,
+     "cache_misses": 507340202.0,
+     "cache_references": 9202395652.0,
+     "child_sys_s": 1.54,
+     "child_user_s": 49.86,
+     "context_switches": 51027.0,
+     "cpu_migrations": 10596.0,
+     "cycles": 215614153722.0,
+     "dram_fills_pki": 0.618,
+     "energy_j": {
+      "core-0": 38.046,
+      "gpu0": 107.522,
+      "package-0": 638.914
+     },
+     "energy_total_j": 746.436,
+     "frame_ms": {
+      "avg_ms": 27.938,
+      "cpu_avg_ms": 27.935,
+      "max_ms": 40.0459,
+      "p50_ms": 26.7395,
+      "p999_ms": 40.0459,
+      "p99_ms": 40.0459
+     },
+     "frames": 138,
+     "instructions": 434686603293.0,
+     "instructions_per_frame": 3149902922,
+     "ipc": 2.016,
+     "j_per_frame": 5.408957,
+     "l1_data_cache_fills_from_memory": 268596033.0,
+     "l1_dtlb_misses": 164070004.0,
+     "l1d_miss_pct": 3.707,
+     "l2_cache_accesses_from_dc_misses": 6373473497.0,
+     "l2_cache_misses_from_dc_misses": 236904063.0,
+     "l2_cache_misses_from_ic_miss": 259736979.0,
+     "l2_dc_miss_pct": 3.717,
+     "l2_dc_mpki": 0.545,
+     "l2_dtlb_misses": 24162385.0,
+     "l2_dtlb_mpki": 0.056,
+     "page_faults": 107985.0,
+     "task_clock": 51368.75,
+     "top_systems_ms": [
+      {
+       "avg": 434.5561,
+       "max": 435.8164,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 242.8333,
+       "max": 250.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 207.0,
+       "max": 207.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 153.6021,
+       "max": 156.6251,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 43.0,
+       "max": 43.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 28.2821,
+       "max": 31.0,
+       "name": "threads: software-render"
+      },
+      {
+       "avg": 27.9071,
+       "max": 40.0129,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 27.9001,
+       "max": 40.0055,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 4.382
+    },
+    "ui_settings (ui_demo )": {
+     "L1_dcache_load_misses": 17959062.0,
+     "L1_dcache_loads": 898021832.0,
+     "branch_miss_pct": 1.979,
+     "branch_misses": 9517475.0,
+     "branches": 480958068.0,
+     "cache_miss_pct": 34.039,
+     "cache_misses": 18028842.0,
+     "cache_references": 52964999.0,
+     "child_sys_s": 0.09,
+     "child_user_s": 0.33,
+     "context_switches": 1712.0,
+     "cpu_migrations": 86.0,
+     "cycles": 1800066473.0,
+     "dram_fills_pki": 0.272,
+     "energy_j": {
+      "core-0": 1.679,
+      "gpu0": 10.522,
+      "package-0": 42.165
+     },
+     "energy_total_j": 52.687,
+     "frame_ms": {
+      "avg_ms": 0.1024,
+      "cpu_avg_ms": 0.0437,
+      "max_ms": 0.7185,
+      "p50_ms": 0.0945,
+      "p999_ms": 0.7185,
+      "p99_ms": 0.2288
+     },
+     "frames": 526,
+     "instructions": 3079443089.0,
+     "instructions_per_frame": 5854455,
+     "ipc": 1.711,
+     "j_per_frame": 0.100165,
+     "l1_data_cache_fills_from_memory": 838622.0,
+     "l1_dtlb_misses": 3920285.0,
+     "l1d_miss_pct": 2.0,
+     "l2_cache_accesses_from_dc_misses": 21320176.0,
+     "l2_cache_misses_from_dc_misses": 4436268.0,
+     "l2_cache_misses_from_ic_miss": 14293871.0,
+     "l2_dc_miss_pct": 20.808,
+     "l2_dc_mpki": 1.441,
+     "l2_dtlb_misses": 157108.0,
+     "l2_dtlb_mpki": 0.051,
+     "page_faults": 13953.0,
+     "task_clock": 405.27,
+     "top_systems_ms": [
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 120.8477,
+       "max": 120.8477,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.0987,
+       "max": 0.7144,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.481
+    },
+    "ui_settings_kinds (ui_demo --portable)": {
+     "L1_dcache_load_misses": 10182767.0,
+     "L1_dcache_loads": 878694899.0,
+     "branch_miss_pct": 2.008,
+     "branch_misses": 8313229.0,
+     "branches": 414101544.0,
+     "cache_miss_pct": 19.854,
+     "cache_misses": 6022573.0,
+     "cache_references": 30333772.0,
+     "child_sys_s": 0.06,
+     "child_user_s": 0.32,
+     "context_switches": 884.0,
+     "cpu_migrations": 74.0,
+     "cycles": 1600763232.0,
+     "dram_fills_pki": 0.358,
+     "energy_j": {
+      "core-0": 2.16,
+      "gpu0": 18.247,
+      "package-0": 51.579
+     },
+     "energy_total_j": 69.826,
+     "frame_ms": {
+      "avg_ms": 7.3271,
+      "cpu_avg_ms": 1.2817,
+      "max_ms": 68.322,
+      "p50_ms": 0.1653,
+      "p999_ms": 68.322,
+      "p99_ms": 68.322
+     },
+     "frames": 57,
+     "instructions": 2738281070.0,
+     "instructions_per_frame": 48040019,
+     "ipc": 1.711,
+     "j_per_frame": 1.225018,
+     "l1_data_cache_fills_from_memory": 980079.0,
+     "l1_dtlb_misses": 2141716.0,
+     "l1d_miss_pct": 1.159,
+     "l2_cache_accesses_from_dc_misses": 13694253.0,
+     "l2_cache_misses_from_dc_misses": 1953120.0,
+     "l2_cache_misses_from_ic_miss": 4657104.0,
+     "l2_dc_miss_pct": 14.262,
+     "l2_dc_mpki": 0.713,
+     "l2_dtlb_misses": 183508.0,
+     "l2_dtlb_mpki": 0.067,
+     "page_faults": 13875.0,
+     "task_clock": 360.75,
+     "top_systems_ms": [
+      {
+       "avg": 488.9464,
+       "max": 708.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 488.9464,
+       "max": 708.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 114.4907,
+       "max": 120.5781,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 8.7321,
+       "max": 11.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 5.924,
+       "max": 66.6674,
+       "name": "frame limiter"
+      },
+      {
+       "avg": 1.3908,
+       "max": 42.7777,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 1.2932,
+       "max": 39.9728,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.792
+    },
+    "ui_text (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "L1_dcache_load_misses": 14177730.0,
+     "L1_dcache_loads": 807745711.0,
+     "branch_miss_pct": 2.523,
+     "branch_misses": 9837353.0,
+     "branches": 389924960.0,
+     "cache_miss_pct": 29.796,
+     "cache_misses": 15407940.0,
+     "cache_references": 51711671.0,
+     "child_sys_s": 0.09,
+     "child_user_s": 0.3,
+     "context_switches": 1818.0,
+     "cpu_migrations": 105.0,
+     "cycles": 1629702968.0,
+     "dram_fills_pki": 0.345,
+     "energy_j": {
+      "core-0": 1.489,
+      "gpu0": 11.032,
+      "package-0": 36.883
+     },
+     "energy_total_j": 47.915,
+     "frame_ms": {
+      "avg_ms": 0.0916,
+      "cpu_avg_ms": 0.0354,
+      "max_ms": 0.7625,
+      "p50_ms": 0.0833,
+      "p999_ms": 0.7625,
+      "p99_ms": 0.1632
+     },
+     "frames": 606,
+     "instructions": 2520703053.0,
+     "instructions_per_frame": 4159576,
+     "ipc": 1.547,
+     "j_per_frame": 0.079068,
+     "l1_data_cache_fills_from_memory": 870235.0,
+     "l1_dtlb_misses": 3388064.0,
+     "l1d_miss_pct": 1.755,
+     "l2_cache_accesses_from_dc_misses": 17052238.0,
+     "l2_cache_misses_from_dc_misses": 4666216.0,
+     "l2_cache_misses_from_ic_miss": 17708291.0,
+     "l2_dc_miss_pct": 27.364,
+     "l2_dc_mpki": 1.851,
+     "l2_dtlb_misses": 187392.0,
+     "l2_dtlb_mpki": 0.074,
+     "page_faults": 13654.0,
+     "task_clock": 366.47,
+     "top_systems_ms": [
+      {
+       "avg": 119.5195,
+       "max": 119.5195,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 26.5476,
+       "max": 27.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 26.5476,
+       "max": 27.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 4.5476,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.088,
+       "max": 0.7582,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.437
+    },
+    "ui_text_dblclick (ui_demo --page tests/ui/click.html)": {
+     "L1_dcache_load_misses": 16742993.0,
+     "L1_dcache_loads": 754831433.0,
+     "branch_miss_pct": 2.226,
+     "branch_misses": 9256350.0,
+     "branches": 415787800.0,
+     "cache_miss_pct": 35.115,
+     "cache_misses": 20571801.0,
+     "cache_references": 58583360.0,
+     "child_sys_s": 0.09,
+     "child_user_s": 0.28,
+     "context_switches": 1858.0,
+     "cpu_migrations": 93.0,
+     "cycles": 1588098614.0,
+     "dram_fills_pki": 0.344,
+     "energy_j": {
+      "core-0": 1.719,
+      "gpu0": 10.731,
+      "package-0": 36.788
+     },
+     "energy_total_j": 47.519,
+     "frame_ms": {
+      "avg_ms": 0.0935,
+      "cpu_avg_ms": 0.0348,
+      "max_ms": 0.8629,
+      "p50_ms": 0.0843,
+      "p999_ms": 0.8629,
+      "p99_ms": 0.2705
+     },
+     "frames": 581,
+     "instructions": 2616184783.0,
+     "instructions_per_frame": 4502900,
+     "ipc": 1.647,
+     "j_per_frame": 0.081788,
+     "l1_data_cache_fills_from_memory": 900770.0,
+     "l1_dtlb_misses": 4019558.0,
+     "l1d_miss_pct": 2.218,
+     "l2_cache_accesses_from_dc_misses": 18508550.0,
+     "l2_cache_misses_from_dc_misses": 3431842.0,
+     "l2_cache_misses_from_ic_miss": 11476652.0,
+     "l2_dc_miss_pct": 18.542,
+     "l2_dc_mpki": 1.312,
+     "l2_dtlb_misses": 132809.0,
+     "l2_dtlb_mpki": 0.051,
+     "page_faults": 13810.0,
+     "task_clock": 363.9,
+     "top_systems_ms": [
+      {
+       "avg": 120.3761,
+       "max": 120.3789,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 16.5393,
+       "max": 17.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 16.5393,
+       "max": 17.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.5393,
+       "max": 4.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0897,
+       "max": 0.8561,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.441
+    },
+    "ui_text_escape_tab (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "L1_dcache_load_misses": 12702047.0,
+     "L1_dcache_loads": 802277052.0,
+     "branch_miss_pct": 2.198,
+     "branch_misses": 8781500.0,
+     "branches": 399534459.0,
+     "cache_miss_pct": 36.865,
+     "cache_misses": 17921347.0,
+     "cache_references": 48612980.0,
+     "child_sys_s": 0.09,
+     "child_user_s": 0.29,
+     "context_switches": 1792.0,
+     "cpu_migrations": 103.0,
+     "cycles": 1603938560.0,
+     "dram_fills_pki": 0.479,
+     "energy_j": {
+      "core-0": 1.715,
+      "gpu0": 10.921,
+      "package-0": 35.424
+     },
+     "energy_total_j": 46.345,
+     "frame_ms": {
+      "avg_ms": 0.0957,
+      "cpu_avg_ms": 0.0359,
+      "max_ms": 0.6886,
+      "p50_ms": 0.0948,
+      "p999_ms": 0.6886,
+      "p99_ms": 0.1635
+     },
+     "frames": 579,
+     "instructions": 2519857870.0,
+     "instructions_per_frame": 4352086,
+     "ipc": 1.571,
+     "j_per_frame": 0.080043,
+     "l1_data_cache_fills_from_memory": 1205864.0,
+     "l1_dtlb_misses": 3046068.0,
+     "l1d_miss_pct": 1.583,
+     "l2_cache_accesses_from_dc_misses": 16740085.0,
+     "l2_cache_misses_from_dc_misses": 3727656.0,
+     "l2_cache_misses_from_ic_miss": 11606950.0,
+     "l2_dc_miss_pct": 22.268,
+     "l2_dc_mpki": 1.479,
+     "l2_dtlb_misses": 205199.0,
+     "l2_dtlb_mpki": 0.081,
+     "page_faults": 12800.0,
+     "task_clock": 358.9,
+     "top_systems_ms": [
+      {
+       "avg": 116.3633,
+       "max": 116.3633,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 23.0,
+       "max": 23.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 23.0,
+       "max": 23.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.0,
+       "max": 4.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0919,
+       "max": 0.6847,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.436
+    },
+    "ui_text_home_end (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "L1_dcache_load_misses": 14569515.0,
+     "L1_dcache_loads": 773877203.0,
+     "branch_miss_pct": 2.418,
+     "branch_misses": 9211942.0,
+     "branches": 380911711.0,
+     "cache_miss_pct": 33.114,
+     "cache_misses": 15759001.0,
+     "cache_references": 47590809.0,
+     "child_sys_s": 0.09,
+     "child_user_s": 0.28,
+     "context_switches": 1729.0,
+     "cpu_migrations": 99.0,
+     "cycles": 1570621896.0,
+     "dram_fills_pki": 0.335,
+     "energy_j": {
+      "core-0": 1.517,
+      "gpu0": 11.136,
+      "package-0": 36.374
+     },
+     "energy_total_j": 47.51,
+     "frame_ms": {
+      "avg_ms": 0.0971,
+      "cpu_avg_ms": 0.0377,
+      "max_ms": 0.8395,
+      "p50_ms": 0.0883,
+      "p999_ms": 0.8395,
+      "p99_ms": 0.2948
+     },
+     "frames": 551,
+     "instructions": 2458573676.0,
+     "instructions_per_frame": 4462021,
+     "ipc": 1.565,
+     "j_per_frame": 0.086225,
+     "l1_data_cache_fills_from_memory": 824734.0,
+     "l1_dtlb_misses": 4238413.0,
+     "l1d_miss_pct": 1.883,
+     "l2_cache_accesses_from_dc_misses": 17452123.0,
+     "l2_cache_misses_from_dc_misses": 3689420.0,
+     "l2_cache_misses_from_ic_miss": 12254002.0,
+     "l2_dc_miss_pct": 21.14,
+     "l2_dc_mpki": 1.501,
+     "l2_dtlb_misses": 152441.0,
+     "l2_dtlb_mpki": 0.062,
+     "page_faults": 12813.0,
+     "task_clock": 355.28,
+     "top_systems_ms": [
+      {
+       "avg": 116.2246,
+       "max": 116.2266,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 23.5112,
+       "max": 24.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 23.5112,
+       "max": 24.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.5112,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0931,
+       "max": 0.8349,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.435
+    },
+    "ui_text_maxlength (ui_demo --page tests/ui/coverage/interaction2.html)": {
+     "L1_dcache_load_misses": 14808121.0,
+     "L1_dcache_loads": 842922497.0,
+     "branch_miss_pct": 2.27,
+     "branch_misses": 9983835.0,
+     "branches": 439777721.0,
+     "cache_miss_pct": 28.981,
+     "cache_misses": 15757185.0,
+     "cache_references": 54369927.0,
+     "child_sys_s": 0.09,
+     "child_user_s": 0.31,
+     "context_switches": 2462.0,
+     "cpu_migrations": 107.0,
+     "cycles": 1667782928.0,
+     "dram_fills_pki": 0.456,
+     "energy_j": {
+      "core-0": 1.762,
+      "gpu0": 10.728,
+      "package-0": 37.308
+     },
+     "energy_total_j": 48.036,
+     "frame_ms": {
+      "avg_ms": 0.1212,
+      "cpu_avg_ms": 0.0656,
+      "max_ms": 0.7871,
+      "p50_ms": 0.1142,
+      "p999_ms": 0.7871,
+      "p99_ms": 0.22
+     },
+     "frames": 454,
+     "instructions": 2717307864.0,
+     "instructions_per_frame": 5985260,
+     "ipc": 1.629,
+     "j_per_frame": 0.105806,
+     "l1_data_cache_fills_from_memory": 1238916.0,
+     "l1_dtlb_misses": 3658878.0,
+     "l1d_miss_pct": 1.757,
+     "l2_cache_accesses_from_dc_misses": 17189862.0,
+     "l2_cache_misses_from_dc_misses": 3665534.0,
+     "l2_cache_misses_from_ic_miss": 9827202.0,
+     "l2_dc_miss_pct": 21.324,
+     "l2_dc_mpki": 1.349,
+     "l2_dtlb_misses": 231222.0,
+     "l2_dtlb_mpki": 0.085,
+     "page_faults": 14629.0,
+     "task_clock": 382.91,
+     "top_systems_ms": [
+      {
+       "avg": 123.6289,
+       "max": 123.6289,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 110.5279,
+       "max": 111.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 110.5279,
+       "max": 111.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 24.0,
+       "max": 24.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 11.5279,
+       "max": 12.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1175,
+       "max": 0.7833,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.454
+    },
+    "ui_text_select (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "L1_dcache_load_misses": 13207679.0,
+     "L1_dcache_loads": 819455884.0,
+     "branch_miss_pct": 2.793,
+     "branch_misses": 10655580.0,
+     "branches": 381480147.0,
+     "cache_miss_pct": 38.849,
+     "cache_misses": 23585428.0,
+     "cache_references": 60710868.0,
+     "child_sys_s": 0.09,
+     "child_user_s": 0.29,
+     "context_switches": 1968.0,
+     "cpu_migrations": 93.0,
+     "cycles": 1590138798.0,
+     "dram_fills_pki": 0.53,
+     "energy_j": {
+      "core-0": 1.638,
+      "gpu0": 11.64,
+      "package-0": 36.661
+     },
+     "energy_total_j": 48.301,
+     "frame_ms": {
+      "avg_ms": 0.0882,
+      "cpu_avg_ms": 0.0322,
+      "max_ms": 0.6699,
+      "p50_ms": 0.0819,
+      "p999_ms": 0.6699,
+      "p99_ms": 0.1323
+     },
+     "frames": 669,
+     "instructions": 2437572990.0,
+     "instructions_per_frame": 3643607,
+     "ipc": 1.533,
+     "j_per_frame": 0.072199,
+     "l1_data_cache_fills_from_memory": 1293021.0,
+     "l1_dtlb_misses": 3910271.0,
+     "l1d_miss_pct": 1.612,
+     "l2_cache_accesses_from_dc_misses": 15985791.0,
+     "l2_cache_misses_from_dc_misses": 3627580.0,
+     "l2_cache_misses_from_ic_miss": 12009835.0,
+     "l2_dc_miss_pct": 22.693,
+     "l2_dc_mpki": 1.488,
+     "l2_dtlb_misses": 183981.0,
+     "l2_dtlb_mpki": 0.075,
+     "page_faults": 12790.0,
+     "task_clock": 363.31,
+     "top_systems_ms": [
+      {
+       "avg": 116.3047,
+       "max": 116.3047,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 19.6076,
+       "max": 21.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 19.6076,
+       "max": 21.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.5501,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0847,
+       "max": 0.666,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.433
+    },
+    "ui_text_textarea (ui_demo --page tests/ui/coverage/interaction2.html)": {
+     "L1_dcache_load_misses": 13937025.0,
+     "L1_dcache_loads": 854813256.0,
+     "branch_miss_pct": 2.234,
+     "branch_misses": 9405737.0,
+     "branches": 421076322.0,
+     "cache_miss_pct": 28.233,
+     "cache_misses": 13395583.0,
+     "cache_references": 47446800.0,
+     "child_sys_s": 0.08,
+     "child_user_s": 0.32,
+     "context_switches": 2598.0,
+     "cpu_migrations": 95.0,
+     "cycles": 1678525730.0,
+     "dram_fills_pki": 0.444,
+     "energy_j": {
+      "core-0": 1.508,
+      "gpu0": 11.126,
+      "package-0": 36.885
+     },
+     "energy_total_j": 48.011,
+     "frame_ms": {
+      "avg_ms": 0.1169,
+      "cpu_avg_ms": 0.0608,
+      "max_ms": 0.722,
+      "p50_ms": 0.1098,
+      "p999_ms": 0.722,
+      "p99_ms": 0.1992
+     },
+     "frames": 487,
+     "instructions": 2674664111.0,
+     "instructions_per_frame": 5492123,
+     "ipc": 1.593,
+     "j_per_frame": 0.098585,
+     "l1_data_cache_fills_from_memory": 1186431.0,
+     "l1_dtlb_misses": 3077378.0,
+     "l1d_miss_pct": 1.63,
+     "l2_cache_accesses_from_dc_misses": 17787957.0,
+     "l2_cache_misses_from_dc_misses": 4241299.0,
+     "l2_cache_misses_from_ic_miss": 12631091.0,
+     "l2_dc_miss_pct": 23.844,
+     "l2_dc_mpki": 1.586,
+     "l2_dtlb_misses": 185902.0,
+     "l2_dtlb_mpki": 0.07,
+     "page_faults": 13621.0,
+     "task_clock": 379.41,
+     "top_systems_ms": [
+      {
+       "avg": 119.68,
+       "max": 119.6875,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 107.5433,
+       "max": 108.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 107.5433,
+       "max": 108.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 10.5433,
+       "max": 11.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.1135,
+       "max": 0.7182,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.448
+    },
+    "ui_text_undo (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "L1_dcache_load_misses": 12839564.0,
+     "L1_dcache_loads": 821357874.0,
+     "branch_miss_pct": 2.374,
+     "branch_misses": 9488811.0,
+     "branches": 399680760.0,
+     "cache_miss_pct": 35.87,
+     "cache_misses": 18840840.0,
+     "cache_references": 52525669.0,
+     "child_sys_s": 0.09,
+     "child_user_s": 0.27,
+     "context_switches": 1853.0,
+     "cpu_migrations": 81.0,
+     "cycles": 1586598537.0,
+     "dram_fills_pki": 0.422,
+     "energy_j": {
+      "core-0": 1.404,
+      "gpu0": 11.03,
+      "package-0": 35.835
+     },
+     "energy_total_j": 46.865,
+     "frame_ms": {
+      "avg_ms": 0.088,
+      "cpu_avg_ms": 0.0327,
+      "max_ms": 0.6905,
+      "p50_ms": 0.082,
+      "p999_ms": 0.6905,
+      "p99_ms": 0.1619
+     },
+     "frames": 606,
+     "instructions": 2525832688.0,
+     "instructions_per_frame": 4168041,
+     "ipc": 1.592,
+     "j_per_frame": 0.077335,
+     "l1_data_cache_fills_from_memory": 1064843.0,
+     "l1_dtlb_misses": 3388148.0,
+     "l1d_miss_pct": 1.563,
+     "l2_cache_accesses_from_dc_misses": 15201771.0,
+     "l2_cache_misses_from_dc_misses": 3707011.0,
+     "l2_cache_misses_from_ic_miss": 12409856.0,
+     "l2_dc_miss_pct": 24.385,
+     "l2_dc_mpki": 1.468,
+     "l2_dtlb_misses": 173393.0,
+     "l2_dtlb_mpki": 0.069,
+     "page_faults": 12808.0,
+     "task_clock": 354.92,
+     "top_systems_ms": [
+      {
+       "avg": 116.543,
+       "max": 116.543,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 24.4945,
+       "max": 25.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 24.4945,
+       "max": 25.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.4945,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0844,
+       "max": 0.6864,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.428
+    },
+    "ui_text_words (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "L1_dcache_load_misses": 16901505.0,
+     "L1_dcache_loads": 769358273.0,
+     "branch_miss_pct": 2.618,
+     "branch_misses": 10508842.0,
+     "branches": 401411517.0,
+     "cache_miss_pct": 32.211,
+     "cache_misses": 18364835.0,
+     "cache_references": 57014727.0,
+     "child_sys_s": 0.1,
+     "child_user_s": 0.3,
+     "context_switches": 1823.0,
+     "cpu_migrations": 83.0,
+     "cycles": 1628317148.0,
+     "dram_fills_pki": 0.266,
+     "energy_j": {
+      "core-0": 1.812,
+      "gpu0": 11.127,
+      "package-0": 36.51
+     },
+     "energy_total_j": 47.637,
+     "frame_ms": {
+      "avg_ms": 0.0909,
+      "cpu_avg_ms": 0.0339,
+      "max_ms": 0.7474,
+      "p50_ms": 0.0858,
+      "p999_ms": 0.7474,
+      "p99_ms": 0.1331
+     },
+     "frames": 596,
+     "instructions": 2583970079.0,
+     "instructions_per_frame": 4335520,
+     "ipc": 1.587,
+     "j_per_frame": 0.079928,
+     "l1_data_cache_fills_from_memory": 687456.0,
+     "l1_dtlb_misses": 3407093.0,
+     "l1d_miss_pct": 2.197,
+     "l2_cache_accesses_from_dc_misses": 18383546.0,
+     "l2_cache_misses_from_dc_misses": 3660712.0,
+     "l2_cache_misses_from_ic_miss": 13320151.0,
+     "l2_dc_miss_pct": 19.913,
+     "l2_dc_mpki": 1.417,
+     "l2_dtlb_misses": 146388.0,
+     "l2_dtlb_mpki": 0.057,
+     "page_faults": 13817.0,
+     "task_clock": 366.08,
+     "top_systems_ms": [
+      {
+       "avg": 120.5273,
+       "max": 120.5273,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 28.5205,
+       "max": 29.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 28.5205,
+       "max": 29.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 4.5205,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0872,
+       "max": 0.7435,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.431
+    },
+    "voice_chat (voice_chat )": {
+     "L1_dcache_load_misses": 18727118.0,
+     "L1_dcache_loads": 909307523.0,
+     "branch_miss_pct": 2.468,
+     "branch_misses": 10741255.0,
+     "branches": 435174715.0,
+     "cache_miss_pct": 33.445,
+     "cache_misses": 18451570.0,
+     "cache_references": 55170622.0,
+     "child_sys_s": 0.1,
+     "child_user_s": 0.31,
+     "context_switches": 1638.0,
+     "cpu_migrations": 87.0,
+     "cycles": 1761792797.0,
+     "dram_fills_pki": 0.417,
+     "energy_j": {
+      "core-0": 1.803,
+      "gpu0": 13.232,
+      "package-0": 44.77
+     },
+     "energy_total_j": 58.002,
+     "frame_ms": {
+      "avg_ms": 0.1332,
+      "cpu_avg_ms": 0.0747,
+      "max_ms": 0.841,
+      "p50_ms": 0.123,
+      "p999_ms": 0.841,
+      "p99_ms": 0.4223
+     },
+     "frames": 452,
+     "instructions": 2773970155.0,
+     "instructions_per_frame": 6137102,
+     "ipc": 1.575,
+     "j_per_frame": 0.128323,
+     "l1_data_cache_fills_from_memory": 1157064.0,
+     "l1_dtlb_misses": 3299367.0,
+     "l1d_miss_pct": 2.059,
+     "l2_cache_accesses_from_dc_misses": 23913576.0,
+     "l2_cache_misses_from_dc_misses": 5074913.0,
+     "l2_cache_misses_from_ic_miss": 16097361.0,
+     "l2_dc_miss_pct": 21.222,
+     "l2_dc_mpki": 1.829,
+     "l2_dtlb_misses": 251647.0,
+     "l2_dtlb_mpki": 0.091,
+     "page_faults": 19266.0,
+     "task_clock": 407.38,
+     "top_systems_ms": [
+      {
+       "avg": 172.8929,
+       "max": 180.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 172.8929,
+       "max": 180.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 117.2216,
+       "max": 117.2891,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 11.5408,
+       "max": 12.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1294,
+       "max": 0.837,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.563
+    }
+   },
+   "seconds": 59.9,
+   "tail": [],
+   "timed_out": false
   },
   "test": {
    "group": "correctness",
@@ -210,9 +3762,2339 @@
    "skipped": "nothing it depends on changed since 1eb3b8350baa"
   },
   "usage": {
+   "exit": 0,
+   "failures": [],
    "group": "usage",
-   "lastPassed": "1eb3b8350baa0908eb72313afe30847c9d75177cbe9de17bd6e03c33c90c44bc",
-   "skipped": "nothing it depends on changed since 1eb3b8350baa"
+   "machine_load": {
+    "busy": false,
+    "cpus": 32,
+    "load1": 0.11,
+    "others": []
+   },
+   "metrics": [
+    "usage display: session :0",
+    "usage fox-anim-gl: exit 0 in 0.5 s, frames 540, p50 0.13 ms, p99 0.22 ms, cpu 0.06 ms, latency 0.13 ms, simd avx2, peak RAM 130 MB",
+    "usage fox-anim-gl | counters: 3.136 G instr, IPC 1.58, branch miss 2.53%, l2 mixed 28.72%, L1d miss 3.33%, L2d miss 18.54%, L2d MPKI 2.15, DRAM fills/ki 0.32, dTLB2 MPKI 0.08, cpu 0.46 s, 88.72 mJ/frame, package-0 38.60 J, core-0 1.45 J, gpu0 14.63 J",
+    "usage fox-anim-gl | system: Render.Submit: avg 0.109 max 0.201",
+    "usage fox-anim-gl | render: present (OpenGL vsync waits here): avg 0.073 max 0.143",
+    "usage fox-anim-gl | gpu: whole frame (GL timer query): avg 0.048 max 0.062",
+    "usage fox-anim-gl | render: execute (without waits): avg 0.031 max 0.096",
+    "usage fox-anim-gl | system: Render.Animate: avg 0.000 max 0.001",
+    "usage fox-anim-gl | system: Render.Sprites: avg 0.000 max 0.001",
+    "usage fox-anim-gl | system: Render.Begin: avg 0.000 max 0.001",
+    "usage fox-anim-gfx: exit 0 in 0.6 s, frames 540, p50 0.31 ms, p99 0.36 ms, cpu 0.29 ms, latency 0.31 ms, simd avx2, peak RAM 114 MB",
+    "usage fox-anim-gfx | counters: 3.522 G instr, IPC 1.49, branch miss 3.36%, l2 mixed 24.23%, L1d miss 3.20%, L2d miss 20.91%, L2d MPKI 2.41, DRAM fills/ki 0.35, dTLB2 MPKI 0.09, cpu 0.56 s, 177.76 mJ/frame, package-0 47.94 J, core-0 1.91 J, gpu0 58.72 J",
+    "usage fox-anim-gfx | system: Render.Submit: avg 0.284 max 5.300",
+    "usage fox-anim-gfx | render: execute (without waits): avg 0.255 max 5.271",
+    "usage fox-anim-gfx | gfx: wait for a free frame slot: avg 0.085 max 0.151",
+    "usage fox-anim-gfx | gfx: layout, pack, record: avg 0.066 max 0.101",
+    "usage fox-anim-gfx | gpu: 3D shadow 7 atlas: avg 0.056 max 0.077",
+    "usage fox-anim-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.046 max 0.068",
+    "usage fox-anim-gfx | gpu: 3D lit: avg 0.031 max 0.035",
+    "usage fox-anim-gfx | gpu: 3D smaa 7.weights: avg 0.031 max 0.032",
+    "usage fox-anim-gfx | gfx: submit + present: avg 0.030 max 0.068",
+    "usage fox-anim-gfx | gpu: 3D shadow map (skinned): avg 0.029 max 0.030",
+    "usage cesium-gfx: exit 0 in 0.6 s, frames 540, p50 0.31 ms, p99 0.38 ms, cpu 0.30 ms, latency 0.32 ms, simd avx2, peak RAM 115 MB",
+    "usage cesium-gfx | counters: 3.793 G instr, IPC 1.48, branch miss 3.25%, l2 mixed 24.78%, L1d miss 2.81%, L2d miss 21.90%, L2d MPKI 2.20, DRAM fills/ki 0.31, dTLB2 MPKI 0.08, cpu 0.58 s, 164.27 mJ/frame, package-0 47.20 J, core-0 2.11 J, gpu0 51.37 J",
+    "usage cesium-gfx | system: Render.Submit: avg 0.286 max 5.459",
+    "usage cesium-gfx | render: execute (without waits): avg 0.256 max 5.425",
+    "usage cesium-gfx | gfx: wait for a free frame slot: avg 0.079 max 0.212",
+    "usage cesium-gfx | gfx: layout, pack, record: avg 0.073 max 0.172",
+    "usage cesium-gfx | gpu: 3D shadow 7 atlas: avg 0.057 max 0.102",
+    "usage cesium-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.046 max 0.070",
+    "usage cesium-gfx | gpu: 3D lit: avg 0.032 max 0.053",
+    "usage cesium-gfx | gpu: 3D smaa 7.weights: avg 0.031 max 0.053",
+    "usage cesium-gfx | gfx: submit + present: avg 0.031 max 0.050",
+    "usage cesium-gfx | gpu: 3D shadow map (skinned): avg 0.030 max 0.052",
+    "usage cesium-software: exit 0 in 4.5 s, frames 59, p50 63.94 ms, p99 187.15 ms, cpu 68.89 ms, latency 68.85 ms, simd avx2, peak RAM 410 MB",
+    "usage cesium-software | counters: 374.647 G instr, IPC 2.20, branch miss 0.69%, l2 mixed 4.34%, L1d miss 3.87%, L2d miss 3.11%, L2d MPKI 0.52, DRAM fills/ki 0.55, dTLB2 MPKI 0.05, cpu 40.18 s, 11612.03 mJ/frame, package-0 588.94 J, core-0 27.55 J, gpu0 107.78 J",
+    "usage cesium-software | system: Render.Submit: avg 68.755 max 184.244",
+    "usage cesium-software | render: execute (without waits): avg 68.742 max 184.229",
+    "usage cesium-software | gfx: 3D lit: avg 15.641 max 23.394",
+    "usage cesium-software | gfx: 3D shadow map (skinned): avg 12.890 max 14.512",
+    "usage cesium-software | gfx: 3D shadow 7 atlas: avg 7.831 max 13.662",
+    "usage cesium-software | gfx: gfx: renderer, not itemised: avg 6.598 max 29.780",
+    "usage cesium-software | gfx: 3D smaa 7.weights: avg 5.921 max 10.446",
+    "usage cesium-software | gfx: 3D shadow map: avg 4.295 max 9.268",
+    "usage cesium-software | gfx: shapes 0: avg 2.845 max 5.081",
+    "usage cesium-software | gfx: 3D smaa 7: avg 2.834 max 5.076",
+    "usage helmet-gl: exit 0 in 0.7 s, frames 540, p50 0.13 ms, p99 0.19 ms, cpu 0.06 ms, latency 0.13 ms, simd avx2, peak RAM 279 MB",
+    "usage helmet-gl | counters: 4.184 G instr, IPC 1.49, branch miss 3.89%, l2 mixed 20.08%, L1d miss 4.12%, L2d miss 17.48%, L2d MPKI 2.44, DRAM fills/ki 1.45, dTLB2 MPKI 0.13, cpu 0.67 s, 124.49 mJ/frame, package-0 54.84 J, core-0 1.92 J, gpu0 19.85 J",
+    "usage helmet-gl | system: Render.Submit: avg 0.117 max 0.293",
+    "usage helmet-gl | render: present (OpenGL vsync waits here): avg 0.070 max 0.243",
+    "usage helmet-gl | gpu: whole frame (GL timer query): avg 0.046 max 0.296",
+    "usage helmet-gl | render: execute (without waits): avg 0.044 max 0.089",
+    "usage helmet-gl | system: Render.Animate: avg 0.000 max 0.013",
+    "usage helmet-gl | system: Render.Sprites: avg 0.000 max 0.001",
+    "usage helmet-gl | system: Render.Begin: avg 0.000 max 0.000",
+    "usage helmet-gfx: exit 0 in 0.7 s, frames 540, p50 0.22 ms, p99 0.40 ms, cpu 0.23 ms, latency 0.25 ms, simd avx2, peak RAM 276 MB",
+    "usage helmet-gfx | counters: 4.625 G instr, IPC 1.41, branch miss 4.45%, l2 mixed 18.35%, L1d miss 3.55%, L2d miss 16.77%, L2d MPKI 2.05, DRAM fills/ki 1.09, dTLB2 MPKI 0.12, cpu 0.75 s, 190.43 mJ/frame, package-0 58.51 J, core-0 1.73 J, gpu0 55.74 J",
+    "usage helmet-gfx | system: Render.Submit: avg 0.236 max 6.751",
+    "usage helmet-gfx | render: execute (without waits): avg 0.208 max 6.723",
+    "usage helmet-gfx | gfx: wait for a free frame slot: avg 0.074 max 0.259",
+    "usage helmet-gfx | gpu: 3D shadow 13 atlas: avg 0.063 max 0.112",
+    "usage helmet-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.044 max 0.082",
+    "usage helmet-gfx | gpu: 3D lit: avg 0.037 max 0.060",
+    "usage helmet-gfx | gfx: layout, pack, record: avg 0.034 max 0.063",
+    "usage helmet-gfx | gpu: 3D smaa 13.weights: avg 0.034 max 0.059",
+    "usage helmet-gfx | gfx: submit + present: avg 0.030 max 0.051",
+    "usage helmet-gfx | gfx: acquire swapchain image (VSync): avg 0.023 max 0.062",
+    "usage sponza-gl: exit 0 in 1.4 s, frames 240, p50 0.33 ms, p99 0.44 ms, cpu 0.20 ms, latency 0.34 ms, simd avx2, peak RAM 730 MB",
+    "usage sponza-gl | counters: 10.423 G instr, IPC 1.68, branch miss 3.90%, l2 mixed 14.97%, L1d miss 3.46%, L2d miss 14.77%, L2d MPKI 1.93, DRAM fills/ki 1.25, dTLB2 MPKI 0.13, cpu 1.41 s, 463.51 mJ/frame, package-0 103.55 J, core-0 3.48 J, gpu0 35.50 J",
+    "usage sponza-gl | system: Render.Submit: avg 0.313 max 1.082",
+    "usage sponza-gl | render: execute (without waits): avg 0.168 max 0.935",
+    "usage sponza-gl | render: present (OpenGL vsync waits here): avg 0.142 max 0.236",
+    "usage sponza-gl | gpu: whole frame (GL timer query): avg 0.101 max 0.136",
+    "usage sponza-gl | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage sponza-gl | system: Render.Animate: avg 0.000 max 0.000",
+    "usage sponza-gl | system: Render.Begin: avg 0.000 max 0.000",
+    "usage splats-1m-gl: exit 0 in 1.1 s, frames 140, p50 2.08 ms, p99 2.23 ms, cpu 0.08 ms, latency 1.59 ms, simd avx2, peak RAM 341 MB",
+    "usage splats-1m-gl | counters: 4.221 G instr, IPC 1.34, branch miss 4.20%, l2 mixed 11.46%, L1d miss 5.12%, L2d miss 9.72%, L2d MPKI 1.69, DRAM fills/ki 1.54, dTLB2 MPKI 0.16, cpu 0.74 s, 948.50 mJ/frame, package-0 78.35 J, core-0 2.69 J, gpu0 111.34 J",
+    "usage splats-1m-gl | system: Render.Submit: avg 2.069 max 2.785",
+    "usage splats-1m-gl | gpu: whole frame (GL timer query): avg 2.053 max 2.180",
+    "usage splats-1m-gl | render: present (OpenGL vsync waits here): avg 1.519 max 2.144",
+    "usage splats-1m-gl | render: execute (without waits): avg 0.054 max 0.085",
+    "usage splats-1m-gl | system: Render.Animate: avg 0.000 max 0.000",
+    "usage splats-1m-gl | system: Render.Sprites: avg 0.000 max 0.001",
+    "usage splats-1m-gl | system: Render.Begin: avg 0.000 max 0.000",
+    "usage splats-1m-gfx: exit 0 in 40.3 s, frames 140, p50 197.78 ms, p99 206.61 ms, cpu 198.01 ms, latency 197.92 ms, simd avx2, peak RAM 384 MB",
+    "usage splats-1m-gfx | counters: 217.602 G instr, IPC 1.12, branch miss 1.72%, l2 mixed 26.87%, L1d miss 4.73%, L2d miss 40.24%, L2d MPKI 6.20, DRAM fills/ki 2.06, dTLB2 MPKI 2.95, cpu 42.21 s, 17132.56 mJ/frame, package-0 2763.23 J, core-0 53.52 J, gpu0 663.28 J",
+    "usage splats-1m-gfx | system: Render.Submit: avg 197.885 max 208.654",
+    "usage splats-1m-gfx | render: execute (without waits): avg 197.872 max 208.641",
+    "usage splats-1m-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 178.734 max 189.451",
+    "usage splats-1m-gfx | gfx: frame content hash (skip unchanged frames): avg 16.681 max 16.781",
+    "usage splats-1m-gfx | gfx: gfx: renderer, not itemised: avg 0.047 max 5.247",
+    "usage splats-1m-gfx | gfx: frame shape hash (plan cache key): avg 0.004 max 0.015",
+    "usage splats-1m-gfx | gfx: 2D device: record frame (programs, textures): avg 0.004 max 0.005",
+    "usage splats-1m-gfx | gfx: 2D device: expand sprites to vertices: avg 0.002 max 0.003",
+    "usage splats-1m-gfx | gfx: 2D device: other: avg 0.001 max 0.013",
+    "usage splats-1m-gfx | system: Render.Begin: avg 0.001 max 0.001",
+    "usage splats-250k-sh3-gl: exit 0 in 0.7 s, frames 140, p50 0.71 ms, p99 0.75 ms, cpu 0.07 ms, latency 0.70 ms, simd avx2, peak RAM 336 MB",
+    "usage splats-250k-sh3-gl | counters: 3.682 G instr, IPC 1.44, branch miss 3.26%, l2 mixed 13.04%, L1d miss 4.53%, L2d miss 11.52%, L2d MPKI 1.69, DRAM fills/ki 1.64, dTLB2 MPKI 0.16, cpu 0.59 s, 541.88 mJ/frame, package-0 56.00 J, core-0 1.92 J, gpu0 52.37 J",
+    "usage splats-250k-sh3-gl | system: Render.Submit: avg 0.691 max 0.745",
+    "usage splats-250k-sh3-gl | gpu: whole frame (GL timer query): avg 0.677 max 0.709",
+    "usage splats-250k-sh3-gl | render: present (OpenGL vsync waits here): avg 0.641 max 0.703",
+    "usage splats-250k-sh3-gl | render: execute (without waits): avg 0.046 max 0.091",
+    "usage splats-250k-sh3-gl | system: Render.Animate: avg 0.000 max 0.000",
+    "usage splats-250k-sh3-gl | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage splats-250k-sh3-gl | system: Render.Begin: avg 0.000 max 0.001",
+    "usage splats-250k-sh3-gfx: exit 0 in 11.1 s, frames 140, p50 52.40 ms, p99 54.91 ms, cpu 52.46 ms, latency 52.42 ms, simd avx2, peak RAM 337 MB",
+    "usage splats-250k-sh3-gfx | counters: 62.015 G instr, IPC 1.15, branch miss 0.76%, l2 mixed 35.59%, L1d miss 5.07%, L2d miss 57.20%, L2d MPKI 9.32, DRAM fills/ki 3.62, dTLB2 MPKI 2.35, cpu 11.09 s, 4862.06 mJ/frame, package-0 746.41 J, core-0 23.22 J, gpu0 226.00 J",
+    "usage splats-250k-sh3-gfx | system: Render.Submit: avg 52.389 max 57.677",
+    "usage splats-250k-sh3-gfx | render: execute (without waits): avg 52.378 max 57.669",
+    "usage splats-250k-sh3-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 48.183 max 50.705",
+    "usage splats-250k-sh3-gfx | gfx: frame content hash (skip unchanged frames): avg 4.132 max 4.169",
+    "usage splats-250k-sh3-gfx | gfx: gfx: renderer, not itemised: avg 0.045 max 5.239",
+    "usage splats-250k-sh3-gfx | gfx: frame shape hash (plan cache key): avg 0.004 max 0.016",
+    "usage splats-250k-sh3-gfx | gfx: 2D device: record frame (programs, textures): avg 0.004 max 0.004",
+    "usage splats-250k-sh3-gfx | gfx: 2D device: expand sprites to vertices: avg 0.002 max 0.003",
+    "usage splats-250k-sh3-gfx | gfx: 2D device: other: avg 0.001 max 0.002",
+    "usage splats-250k-sh3-gfx | system: Render.Begin: avg 0.001 max 0.001",
+    "usage sponza-gfx: exit 0 in 1.4 s, frames 240, p50 0.44 ms, p99 0.64 ms, cpu 0.45 ms, latency 0.47 ms, simd avx2, peak RAM 706 MB",
+    "usage sponza-gfx | counters: 10.830 G instr, IPC 1.65, branch miss 4.19%, l2 mixed 12.12%, L1d miss 3.48%, L2d miss 13.58%, L2d MPKI 1.73, DRAM fills/ki 1.16, dTLB2 MPKI 0.12, cpu 1.44 s, 565.57 mJ/frame, package-0 108.56 J, core-0 2.04 J, gpu0 61.11 J",
+    "usage sponza-gfx | system: Render.Submit: avg 0.447 max 5.644",
+    "usage sponza-gfx | render: execute (without waits): avg 0.416 max 5.614",
+    "usage sponza-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.170 max 0.238",
+    "usage sponza-gfx | gfx: layout, pack, record: avg 0.134 max 0.345",
+    "usage sponza-gfx | gpu: 3D lit: avg 0.086 max 0.135",
+    "usage sponza-gfx | gpu: 3D shadow 233 atlas: avg 0.069 max 0.115",
+    "usage sponza-gfx | gfx: gfx: renderer, not itemised: avg 0.037 max 5.251",
+    "usage sponza-gfx | gpu: 3D smaa 233.weights: avg 0.036 max 0.059",
+    "usage sponza-gfx | gfx: submit + present: avg 0.032 max 0.070",
+    "usage sponza-gfx | gfx: acquire swapchain image (VSync): avg 0.022 max 0.042",
+    "usage sponza-gfx-small: exit 0 in 1.4 s, frames 240, p50 0.44 ms, p99 0.51 ms, cpu 0.44 ms, latency 0.46 ms, simd avx2, peak RAM 707 MB",
+    "usage sponza-gfx-small | counters: 10.596 G instr, IPC 1.63, branch miss 4.08%, l2 mixed 11.77%, L1d miss 3.58%, L2d miss 12.81%, L2d MPKI 1.67, DRAM fills/ki 1.10, dTLB2 MPKI 0.12, cpu 1.46 s, 514.42 mJ/frame, package-0 113.22 J, core-0 2.50 J, gpu0 41.11 J",
+    "usage sponza-gfx-small | system: Render.Submit: avg 0.440 max 5.687",
+    "usage sponza-gfx-small | render: execute (without waits): avg 0.408 max 5.656",
+    "usage sponza-gfx-small | gfx: 3D scene: record views (draws, shadows, programs): avg 0.166 max 0.218",
+    "usage sponza-gfx-small | gfx: layout, pack, record: avg 0.133 max 0.304",
+    "usage sponza-gfx-small | gpu: 3D shadow 233 atlas: avg 0.109 max 0.115",
+    "usage sponza-gfx-small | gpu: 3D lit: avg 0.085 max 0.110",
+    "usage sponza-gfx-small | gfx: gfx: renderer, not itemised: avg 0.037 max 5.290",
+    "usage sponza-gfx-small | gfx: submit + present: avg 0.033 max 0.054",
+    "usage sponza-gfx-small | gfx: acquire swapchain image (VSync): avg 0.023 max 0.041",
+    "usage sponza-gfx-small | gfx: frame shape hash (plan cache key): avg 0.014 max 0.034",
+    "usage sponza-gl-small: exit 0 in 1.4 s, frames 240, p50 0.32 ms, p99 0.37 ms, cpu 0.18 ms, latency 0.32 ms, simd avx2, peak RAM 730 MB",
+    "usage sponza-gl-small | counters: 10.182 G instr, IPC 1.69, branch miss 3.82%, l2 mixed 15.26%, L1d miss 3.44%, L2d miss 13.84%, L2d MPKI 1.74, DRAM fills/ki 1.32, dTLB2 MPKI 0.12, cpu 1.41 s, 467.88 mJ/frame, package-0 107.34 J, core-0 4.07 J, gpu0 33.02 J",
+    "usage sponza-gl-small | system: Render.Submit: avg 0.296 max 0.378",
+    "usage sponza-gl-small | render: execute (without waits): avg 0.155 max 0.201",
+    "usage sponza-gl-small | render: present (OpenGL vsync waits here): avg 0.139 max 0.213",
+    "usage sponza-gl-small | gpu: whole frame (GL timer query): avg 0.101 max 0.139",
+    "usage sponza-gl-small | system: Render.Animate: avg 0.000 max 0.000",
+    "usage sponza-gl-small | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage sponza-gl-small | system: Render.Begin: avg 0.000 max 0.000",
+    "usage morph-gfx: exit 0 in 0.5 s, frames 240, p50 0.22 ms, p99 0.41 ms, cpu 0.26 ms, latency 0.28 ms, simd avx2, peak RAM 110 MB",
+    "usage morph-gfx | counters: 2.939 G instr, IPC 1.47, branch miss 3.25%, l2 mixed 20.71%, L1d miss 2.56%, L2d miss 16.17%, L2d MPKI 1.61, DRAM fills/ki 0.36, dTLB2 MPKI 0.07, cpu 0.46 s, 197.43 mJ/frame, package-0 38.69 J, core-0 1.47 J, gpu0 20.54 J",
+    "usage morph-gfx | system: Render.Submit: avg 0.263 max 7.028",
+    "usage morph-gfx | render: execute (without waits): avg 0.236 max 6.999",
+    "usage morph-gfx | gfx: wait for a free frame slot: avg 0.082 max 0.264",
+    "usage morph-gfx | gpu: 3D shadow 8 atlas: avg 0.070 max 0.111",
+    "usage morph-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.045 max 0.063",
+    "usage morph-gfx | gpu: 3D lit: avg 0.039 max 0.058",
+    "usage morph-gfx | gpu: 3D smaa 8.weights: avg 0.037 max 0.058",
+    "usage morph-gfx | gfx: layout, pack, record: avg 0.036 max 0.065",
+    "usage morph-gfx | gfx: gfx: renderer, not itemised: avg 0.032 max 6.673",
+    "usage morph-gfx | gfx: submit + present: avg 0.030 max 0.046",
+    "usage utf8-name-gl: exit 0 in 0.4 s, frames 119, p50 0.14 ms, p99 0.53 ms, cpu 0.13 ms, latency 0.23 ms, simd avx2, peak RAM 117 MB",
+    "usage utf8-name-gl | counters: 2.768 G instr, IPC 1.76, branch miss 2.03%, l2 mixed 21.99%, L1d miss 2.38%, L2d miss 14.19%, L2d MPKI 1.17, DRAM fills/ki 0.31, dTLB2 MPKI 0.06, cpu 0.37 s, 332.09 mJ/frame, package-0 31.43 J, core-0 1.39 J, gpu0 8.42 J",
+    "usage utf8-name-gl | system: Render.Submit: avg 0.197 max 7.468",
+    "usage utf8-name-gl | render: present (OpenGL vsync waits here): avg 0.112 max 2.791",
+    "usage utf8-name-gl | render: execute (without waits): avg 0.082 max 4.670",
+    "usage utf8-name-gl | gpu: whole frame (GL timer query): avg 0.046 max 0.106",
+    "usage utf8-name-gl | system: Render.Animate: avg 0.000 max 0.001",
+    "usage utf8-name-gl | system: Render.Begin: avg 0.000 max 0.001",
+    "usage utf8-name-gl | system: Render.Sprites: avg 0.000 max 0.001",
+    "usage vr-avatar-gfx: exit 0 in 0.9 s, frames 240, p50 0.53 ms, p99 0.65 ms, cpu 0.51 ms, latency 0.53 ms, simd avx2, peak RAM 322 MB",
+    "usage vr-avatar-gfx | counters: 7.595 G instr, IPC 1.79, branch miss 3.46%, l2 mixed 15.24%, L1d miss 3.80%, L2d miss 12.98%, L2d MPKI 1.68, DRAM fills/ki 0.97, dTLB2 MPKI 0.10, cpu 0.95 s, 448.02 mJ/frame, package-0 73.95 J, core-0 2.56 J, gpu0 60.46 J",
+    "usage vr-avatar-gfx | system: Render.Submit: avg 0.385 max 0.754",
+    "usage vr-avatar-gfx | render: execute (without waits): avg 0.356 max 0.726",
+    "usage vr-avatar-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.164 max 0.187",
+    "usage vr-avatar-gfx | gpu: 3D lit: avg 0.116 max 0.194",
+    "usage vr-avatar-gfx | gfx: layout, pack, record: avg 0.101 max 0.141",
+    "usage vr-avatar-gfx | gpu: 3D smaa 21.weights: avg 0.078 max 0.149",
+    "usage vr-avatar-gfx | gpu: 3D smaa 21: avg 0.034 max 0.067",
+    "usage vr-avatar-gfx | gfx: submit + present: avg 0.032 max 0.053",
+    "usage vr-avatar-gfx | gpu: 3D smaa 21.edges: avg 0.024 max 0.039",
+    "usage vr-avatar-gfx | gfx: acquire swapchain image (VSync): avg 0.021 max 0.038",
+    "usage ui-gl: exit 0 in 0.5 s, frames 240, p50 0.10 ms, p99 0.34 ms, cpu 0.04 ms, latency 0.10 ms, simd avx2, peak RAM 118 MB",
+    "usage ui-gl | counters: 2.825 G instr, IPC 1.68, branch miss 2.09%, l2 mixed 30.50%, L1d miss 2.06%, L2d miss 17.05%, L2d MPKI 1.20, DRAM fills/ki 0.41, dTLB2 MPKI 0.07, cpu 0.40 s, 163.66 mJ/frame, package-0 38.58 J, core-0 1.62 J, gpu0 10.52 J",
+    "usage ui-gl | system: Render.Submit: avg 0.087 max 0.896",
+    "usage ui-gl | render: present (OpenGL vsync waits here): avg 0.064 max 0.426",
+    "usage ui-gl | render: execute (without waits): avg 0.019 max 0.465",
+    "usage ui-gl | gpu: whole frame (GL timer query): avg 0.018 max 0.028",
+    "usage ui-gl | system: Render.Animate: avg 0.000 max 0.000",
+    "usage ui-gl | system: Render.Begin: avg 0.000 max 0.000",
+    "usage ui-gl | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage ui-gfx: exit 0 in 0.4 s, frames 240, p50 0.03 ms, p99 0.05 ms, cpu 0.03 ms, latency 0.03 ms, simd avx2, peak RAM 99 MB",
+    "usage ui-gfx | counters: 2.874 G instr, IPC 1.78, branch miss 1.66%, l2 mixed 21.15%, L1d miss 1.78%, L2d miss 13.77%, L2d MPKI 0.81, DRAM fills/ki 0.36, dTLB2 MPKI 0.06, cpu 0.37 s, 143.99 mJ/frame, package-0 32.48 J, core-0 1.41 J, gpu0 10.72 J",
+    "usage ui-gfx | system: Render.Submit: avg 0.018 max 0.236",
+    "usage ui-gfx | render: execute (without waits): avg 0.014 max 0.231",
+    "usage ui-gfx | gfx: frame content hash (skip unchanged frames): avg 0.008 max 0.023",
+    "usage ui-gfx | gfx: 2D device: record frame (programs, textures): avg 0.002 max 0.003",
+    "usage ui-gfx | gfx: 2D device: expand sprites to vertices: avg 0.002 max 0.019",
+    "usage ui-gfx | gfx: gfx: renderer, not itemised: avg 0.001 max 0.218",
+    "usage ui-gfx | gfx: 2D device: other: avg 0.000 max 0.001",
+    "usage ui-gfx | gfx: frame shape hash (plan cache key): avg 0.000 max 0.014",
+    "usage ui-gfx | system: Render.Begin: avg 0.000 max 0.000",
+    "usage ui-gfx | system: Render.Animate: avg 0.000 max 0.000",
+    "usage ui-media-gl: exit 0 in 0.6 s, frames 340, p50 0.11 ms, p99 0.21 ms, cpu 0.06 ms, latency 0.11 ms, simd avx2, peak RAM 186 MB",
+    "usage ui-media-gl | counters: 3.666 G instr, IPC 1.64, branch miss 3.24%, l2 mixed 21.48%, L1d miss 2.62%, L2d miss 15.99%, L2d MPKI 1.46, DRAM fills/ki 0.70, dTLB2 MPKI 0.10, cpu 0.72 s, 147.16 mJ/frame, package-0 46.33 J, core-0 1.76 J, gpu0 12.54 J",
+    "usage ui-media-gl | system: Render.Submit: avg 0.076 max 0.480",
+    "usage ui-media-gl | render: present (OpenGL vsync waits here): avg 0.057 max 0.136",
+    "usage ui-media-gl | render: execute (without waits): avg 0.016 max 0.399",
+    "usage ui-media-gl | gpu: whole frame (GL timer query): avg 0.008 max 0.018",
+    "usage ui-media-gl | system: Render.Animate: avg 0.000 max 0.000",
+    "usage ui-media-gl | system: Render.Begin: avg 0.000 max 0.000",
+    "usage ui-media-gl | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage ui-media-gfx: exit 0 in 0.5 s, frames 340, p50 0.03 ms, p99 0.05 ms, cpu 0.03 ms, latency 0.03 ms, simd avx2, peak RAM 173 MB",
+    "usage ui-media-gfx | counters: 3.512 G instr, IPC 1.70, branch miss 3.07%, l2 mixed 15.47%, L1d miss 2.12%, L2d miss 12.11%, L2d MPKI 0.88, DRAM fills/ki 0.75, dTLB2 MPKI 0.08, cpu 0.47 s, 140.75 mJ/frame, package-0 43.56 J, core-0 1.42 J, gpu0 12.74 J",
+    "usage ui-media-gfx | system: Render.Submit: avg 0.005 max 0.254",
+    "usage ui-media-gfx | render: execute (without waits): avg 0.003 max 0.251",
+    "usage ui-media-gfx | gfx: gfx: renderer, not itemised: avg 0.001 max 0.249",
+    "usage ui-media-gfx | gfx: 2D device: record frame (programs, textures): avg 0.001 max 0.001",
+    "usage ui-media-gfx | gfx: 2D device: other: avg 0.000 max 0.000",
+    "usage ui-media-gfx | gfx: frame content hash (skip unchanged frames): avg 0.000 max 0.000",
+    "usage ui-media-gfx | gfx: frame shape hash (plan cache key): avg 0.000 max 0.000",
+    "usage ui-media-gfx | system: Render.Animate: avg 0.000 max 0.000",
+    "usage ui-media-gfx | system: Render.Begin: avg 0.000 max 0.000",
+    "usage ui-media-gfx | system: Render.Sprites: avg 0.000 max 0.001",
+    "usage ui-scene-gfx: exit 0 in 0.5 s, frames 240, p50 0.05 ms, p99 0.19 ms, cpu 0.06 ms, latency 0.06 ms, simd avx2, peak RAM 172 MB",
+    "usage ui-scene-gfx | counters: 3.720 G instr, IPC 1.72, branch miss 2.81%, l2 mixed 16.43%, L1d miss 2.41%, L2d miss 11.60%, L2d MPKI 0.91, DRAM fills/ki 0.69, dTLB2 MPKI 0.08, cpu 0.49 s, 188.53 mJ/frame, package-0 44.22 J, core-0 1.70 J, gpu0 12.34 J",
+    "usage ui-scene-gfx | system: Render.Submit: avg 0.041 max 0.253",
+    "usage ui-scene-gfx | render: execute (without waits): avg 0.038 max 0.250",
+    "usage ui-scene-gfx | gfx: frame content hash (skip unchanged frames): avg 0.015 max 0.038",
+    "usage ui-scene-gfx | gfx: 2D device: record frame (programs, textures): avg 0.010 max 0.044",
+    "usage ui-scene-gfx | gfx: 2D device: expand sprites to vertices: avg 0.006 max 0.026",
+    "usage ui-scene-gfx | gfx: submit + present: avg 0.002 max 0.048",
+    "usage ui-scene-gfx | gfx: gfx: renderer, not itemised: avg 0.002 max 0.217",
+    "usage ui-scene-gfx | gfx: layout, pack, record: avg 0.001 max 0.029",
+    "usage ui-scene-gfx | gfx: frame shape hash (plan cache key): avg 0.001 max 0.015",
+    "usage ui-scene-gfx | gpu: shapes 0: avg 0.001 max 0.027",
+    "usage audio-lab: exit 0 in 0.4 s, frames 240, p50 0.09 ms, p99 0.16 ms, cpu 0.04 ms, latency 0.09 ms, simd avx2, peak RAM 98 MB",
+    "usage audio-lab | counters: 2.565 G instr, IPC 1.69, branch miss 1.83%, l2 mixed 25.30%, L1d miss 1.79%, L2d miss 18.54%, L2d MPKI 1.04, DRAM fills/ki 0.26, dTLB2 MPKI 0.04, cpu 0.36 s, 154.93 mJ/frame, package-0 34.14 J, core-0 1.28 J, gpu0 12.34 J",
+    "usage audio-lab | system: Render.Submit: avg 0.073 max 0.260",
+    "usage audio-lab | render: present (OpenGL vsync waits here): avg 0.056 max 0.142",
+    "usage audio-lab | render: execute (without waits): avg 0.013 max 0.194",
+    "usage audio-lab | gpu: whole frame (GL timer query): avg 0.010 max 0.011",
+    "usage audio-lab | system: Render.Animate: avg 0.000 max 0.000",
+    "usage audio-lab | system: Render.Begin: avg 0.000 max 0.000",
+    "usage audio-lab | system: Render.Sprites: avg 0.000 max 0.000"
+   ],
+   "runs": {
+    "audio-lab": {
+     "L1_dcache_load_misses": 13856251.0,
+     "L1_dcache_loads": 773149073.0,
+     "branch_miss_pct": 1.827,
+     "branch_misses": 7637492.0,
+     "branches": 418046698.0,
+     "cache_miss_pct": 25.295,
+     "cache_misses": 11216436.0,
+     "cache_references": 44342597.0,
+     "child_sys_s": 0.07,
+     "child_user_s": 0.29,
+     "context_switches": 1187.0,
+     "cpu_migrations": 76.0,
+     "cycles": 1520254129.0,
+     "dram_fills_pki": 0.259,
+     "energy_j": {
+      "core-0": 1.277,
+      "gpu0": 12.335,
+      "package-0": 34.144
+     },
+     "energy_total_j": 46.479,
+     "frame_ms": {
+      "avg_ms": 0.0945,
+      "cpu_avg_ms": 0.0382,
+      "max_ms": 0.2922,
+      "p50_ms": 0.0888,
+      "p999_ms": 0.2922,
+      "p99_ms": 0.1623
+     },
+     "frames": 300,
+     "instructions": 2564777190.0,
+     "instructions_per_frame": 8549257,
+     "ipc": 1.687,
+     "j_per_frame": 0.15493,
+     "l1_data_cache_fills_from_memory": 664010.0,
+     "l1_dtlb_misses": 2272230.0,
+     "l1d_miss_pct": 1.792,
+     "l2_cache_accesses_from_dc_misses": 14390598.0,
+     "l2_cache_misses_from_dc_misses": 2667279.0,
+     "l2_cache_misses_from_ic_miss": 9091825.0,
+     "l2_dc_miss_pct": 18.535,
+     "l2_dc_mpki": 1.04,
+     "l2_dtlb_misses": 106382.0,
+     "l2_dtlb_mpki": 0.041,
+     "page_faults": 12876.0,
+     "task_clock": 335.8,
+     "top_systems_ms": [
+      {
+       "avg": 361.0,
+       "max": 361.0,
+       "name": "draws from Lab.Draw"
+      },
+      {
+       "avg": 361.0,
+       "max": 361.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 100.6132,
+       "max": 100.6133,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 24.0,
+       "max": 24.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 4.0,
+       "max": 4.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 4.0,
+       "max": 4.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 0.0912,
+       "max": 0.2876,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.409
+    },
+    "cesium-gfx": {
+     "L1_dcache_load_misses": 33326681.0,
+     "L1_dcache_loads": 1185771402.0,
+     "branch_miss_pct": 3.245,
+     "branch_misses": 18487982.0,
+     "branches": 569677576.0,
+     "cache_miss_pct": 24.782,
+     "cache_misses": 29993266.0,
+     "cache_references": 121026740.0,
+     "child_sys_s": 0.19,
+     "child_user_s": 0.39,
+     "context_switches": 2311.0,
+     "cpu_migrations": 105.0,
+     "cycles": 2560888011.0,
+     "dram_fills_pki": 0.31,
+     "energy_j": {
+      "core-0": 2.11,
+      "gpu0": 51.365,
+      "package-0": 47.197
+     },
+     "energy_total_j": 98.562,
+     "frame_ms": {
+      "avg_ms": 0.3214,
+      "cpu_avg_ms": 0.2979,
+      "max_ms": 5.5134,
+      "p50_ms": 0.3088,
+      "p999_ms": 5.5134,
+      "p99_ms": 0.3807
+     },
+     "frames": 600,
+     "instructions": 3792523164.0,
+     "instructions_per_frame": 6320872,
+     "ipc": 1.481,
+     "j_per_frame": 0.16427,
+     "l1_data_cache_fills_from_memory": 1176608.0,
+     "l1_dtlb_misses": 5710360.0,
+     "l1d_miss_pct": 2.811,
+     "l2_cache_accesses_from_dc_misses": 38111420.0,
+     "l2_cache_misses_from_dc_misses": 8345897.0,
+     "l2_cache_misses_from_ic_miss": 23071879.0,
+     "l2_dc_miss_pct": 21.899,
+     "l2_dc_mpki": 2.201,
+     "l2_dtlb_misses": 300785.0,
+     "l2_dtlb_mpki": 0.079,
+     "page_faults": 18192.0,
+     "task_clock": 556.76,
+     "top_systems_ms": [
+      {
+       "avg": 293.9759,
+       "max": 294.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 293.9759,
+       "max": 294.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 113.0117,
+       "max": 113.0117,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 0.3154,
+       "max": 5.5063,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.3068,
+       "max": 5.4823,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.588
+    },
+    "cesium-software": {
+     "L1_dcache_load_misses": 6100057859.0,
+     "L1_dcache_loads": 157714762266.0,
+     "branch_miss_pct": 0.694,
+     "branch_misses": 284755850.0,
+     "branches": 41005515258.0,
+     "cache_miss_pct": 4.34,
+     "cache_misses": 397419628.0,
+     "cache_references": 9156540273.0,
+     "child_sys_s": 1.03,
+     "child_user_s": 39.15,
+     "context_switches": 28295.0,
+     "cpu_migrations": 3144.0,
+     "cycles": 170045641547.0,
+     "dram_fills_pki": 0.548,
+     "energy_j": {
+      "core-0": 27.546,
+      "gpu0": 107.785,
+      "package-0": 588.937
+     },
+     "energy_total_j": 696.722,
+     "frame_ms": {
+      "avg_ms": 68.8986,
+      "cpu_avg_ms": 68.8945,
+      "max_ms": 187.1505,
+      "p50_ms": 63.9408,
+      "p999_ms": 187.1505,
+      "p99_ms": 187.1505
+     },
+     "frames": 60,
+     "instructions": 374647028762.0,
+     "instructions_per_frame": 6244117146,
+     "ipc": 2.203,
+     "j_per_frame": 11.612033,
+     "l1_data_cache_fills_from_memory": 205335238.0,
+     "l1_dtlb_misses": 118492795.0,
+     "l1d_miss_pct": 3.868,
+     "l2_cache_accesses_from_dc_misses": 6287691642.0,
+     "l2_cache_misses_from_dc_misses": 195351819.0,
+     "l2_cache_misses_from_ic_miss": 198007729.0,
+     "l2_dc_miss_pct": 3.107,
+     "l2_dc_mpki": 0.521,
+     "l2_dtlb_misses": 17172958.0,
+     "l2_dtlb_mpki": 0.046,
+     "page_faults": 105386.0,
+     "task_clock": 40153.56,
+     "top_systems_ms": [
+      {
+       "avg": 226.6896,
+       "max": 412.7734,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 138.6135,
+       "max": 143.0851,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 93.9492,
+       "max": 94.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 93.9492,
+       "max": 94.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 68.8453,
+       "max": 186.916,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 68.7921,
+       "max": 184.3863,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 68.7553,
+       "max": 184.2439,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 68.742,
+       "max": 184.2292,
+       "name": "render: execute (without waits)"
+      }
+     ],
+     "wall_s": 4.492
+    },
+    "fox-anim-gfx": {
+     "L1_dcache_load_misses": 36205138.0,
+     "L1_dcache_loads": 1131375141.0,
+     "branch_miss_pct": 3.362,
+     "branch_misses": 17680189.0,
+     "branches": 525844163.0,
+     "cache_miss_pct": 24.232,
+     "cache_misses": 28550101.0,
+     "cache_references": 117819974.0,
+     "child_sys_s": 0.18,
+     "child_user_s": 0.38,
+     "context_switches": 2279.0,
+     "cpu_migrations": 98.0,
+     "cycles": 2368342868.0,
+     "dram_fills_pki": 0.353,
+     "energy_j": {
+      "core-0": 1.91,
+      "gpu0": 58.717,
+      "package-0": 47.938
+     },
+     "energy_total_j": 106.655,
+     "frame_ms": {
+      "avg_ms": 0.3175,
+      "cpu_avg_ms": 0.2946,
+      "max_ms": 5.3615,
+      "p50_ms": 0.3066,
+      "p999_ms": 5.3615,
+      "p99_ms": 0.3619
+     },
+     "frames": 600,
+     "instructions": 3522073283.0,
+     "instructions_per_frame": 5870122,
+     "ipc": 1.487,
+     "j_per_frame": 0.177758,
+     "l1_data_cache_fills_from_memory": 1245008.0,
+     "l1_dtlb_misses": 5684660.0,
+     "l1d_miss_pct": 3.2,
+     "l2_cache_accesses_from_dc_misses": 40628398.0,
+     "l2_cache_misses_from_dc_misses": 8497617.0,
+     "l2_cache_misses_from_ic_miss": 22658938.0,
+     "l2_dc_miss_pct": 20.915,
+     "l2_dc_mpki": 2.413,
+     "l2_dtlb_misses": 307793.0,
+     "l2_dtlb_mpki": 0.087,
+     "page_faults": 16477.0,
+     "task_clock": 543.99,
+     "top_systems_ms": [
+      {
+       "avg": 292.9259,
+       "max": 293.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 292.9259,
+       "max": 293.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 115.2734,
+       "max": 115.2734,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 24.0,
+       "max": 24.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 0.3118,
+       "max": 5.3544,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.3043,
+       "max": 5.321,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.577
+    },
+    "fox-anim-gl": {
+     "L1_dcache_load_misses": 32886377.0,
+     "L1_dcache_loads": 989062709.0,
+     "branch_miss_pct": 2.526,
+     "branch_misses": 13183168.0,
+     "branches": 521996169.0,
+     "cache_miss_pct": 28.722,
+     "cache_misses": 24495971.0,
+     "cache_references": 85287638.0,
+     "child_sys_s": 0.09,
+     "child_user_s": 0.37,
+     "context_switches": 1846.0,
+     "cpu_migrations": 85.0,
+     "cycles": 1987944871.0,
+     "dram_fills_pki": 0.319,
+     "energy_j": {
+      "core-0": 1.452,
+      "gpu0": 14.632,
+      "package-0": 38.602
+     },
+     "energy_total_j": 53.234,
+     "frame_ms": {
+      "avg_ms": 0.1367,
+      "cpu_avg_ms": 0.0629,
+      "max_ms": 0.2598,
+      "p50_ms": 0.13,
+      "p999_ms": 0.2598,
+      "p99_ms": 0.2151
+     },
+     "frames": 600,
+     "instructions": 3135893852.0,
+     "instructions_per_frame": 5226490,
+     "ipc": 1.577,
+     "j_per_frame": 0.088723,
+     "l1_data_cache_fills_from_memory": 1000952.0,
+     "l1_dtlb_misses": 5575104.0,
+     "l1d_miss_pct": 3.325,
+     "l2_cache_accesses_from_dc_misses": 36385859.0,
+     "l2_cache_misses_from_dc_misses": 6746179.0,
+     "l2_cache_misses_from_ic_miss": 19192128.0,
+     "l2_dc_miss_pct": 18.541,
+     "l2_dc_mpki": 2.151,
+     "l2_dtlb_misses": 250962.0,
+     "l2_dtlb_mpki": 0.08,
+     "page_faults": 18658.0,
+     "task_clock": 451.89,
+     "top_systems_ms": [
+      {
+       "avg": 292.6352,
+       "max": 293.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 292.6352,
+       "max": 293.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 133.3077,
+       "max": 133.3125,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 24.0,
+       "max": 24.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 10.0,
+       "max": 10.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.133,
+       "max": 0.2542,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1287,
+       "max": 0.2435,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.47
+    },
+    "helmet-gfx": {
+     "L1_dcache_load_misses": 52555622.0,
+     "L1_dcache_loads": 1481403225.0,
+     "branch_miss_pct": 4.446,
+     "branch_misses": 32610957.0,
+     "branches": 733566156.0,
+     "cache_miss_pct": 18.347,
+     "cache_misses": 27948986.0,
+     "cache_references": 152332065.0,
+     "child_sys_s": 0.28,
+     "child_user_s": 0.47,
+     "context_switches": 2073.0,
+     "cpu_migrations": 108.0,
+     "cycles": 3290403424.0,
+     "dram_fills_pki": 1.087,
+     "energy_j": {
+      "core-0": 1.729,
+      "gpu0": 55.744,
+      "package-0": 58.513
+     },
+     "energy_total_j": 114.257,
+     "frame_ms": {
+      "avg_ms": 0.2508,
+      "cpu_avg_ms": 0.2276,
+      "max_ms": 6.7819,
+      "p50_ms": 0.2226,
+      "p999_ms": 6.7819,
+      "p99_ms": 0.4037
+     },
+     "frames": 600,
+     "instructions": 4625268597.0,
+     "instructions_per_frame": 7708781,
+     "ipc": 1.406,
+     "j_per_frame": 0.190428,
+     "l1_data_cache_fills_from_memory": 5027549.0,
+     "l1_dtlb_misses": 5829943.0,
+     "l1d_miss_pct": 3.548,
+     "l2_cache_accesses_from_dc_misses": 56613612.0,
+     "l2_cache_misses_from_dc_misses": 9492308.0,
+     "l2_cache_misses_from_ic_miss": 21877222.0,
+     "l2_dc_miss_pct": 16.767,
+     "l2_dc_mpki": 2.052,
+     "l2_dtlb_misses": 546620.0,
+     "l2_dtlb_mpki": 0.118,
+     "page_faults": 73635.0,
+     "task_clock": 723.18,
+     "top_systems_ms": [
+      {
+       "avg": 117.033,
+       "max": 117.2422,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 95.0,
+       "max": 95.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 95.0,
+       "max": 95.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 28.0,
+       "max": 28.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.2455,
+       "max": 6.7753,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.2436,
+       "max": 6.7595,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.75
+    },
+    "helmet-gl": {
+     "L1_dcache_load_misses": 56321163.0,
+     "L1_dcache_loads": 1366345782.0,
+     "branch_miss_pct": 3.89,
+     "branch_misses": 27076078.0,
+     "branches": 696061308.0,
+     "cache_miss_pct": 20.079,
+     "cache_misses": 28483892.0,
+     "cache_references": 141858000.0,
+     "child_sys_s": 0.21,
+     "child_user_s": 0.46,
+     "context_switches": 3179.0,
+     "cpu_migrations": 175.0,
+     "cycles": 2817947769.0,
+     "dram_fills_pki": 1.445,
+     "energy_j": {
+      "core-0": 1.921,
+      "gpu0": 19.848,
+      "package-0": 54.845
+     },
+     "energy_total_j": 74.693,
+     "frame_ms": {
+      "avg_ms": 0.1321,
+      "cpu_avg_ms": 0.0617,
+      "max_ms": 0.3115,
+      "p50_ms": 0.128,
+      "p999_ms": 0.3115,
+      "p99_ms": 0.1876
+     },
+     "frames": 600,
+     "instructions": 4184182460.0,
+     "instructions_per_frame": 6973637,
+     "ipc": 1.485,
+     "j_per_frame": 0.124488,
+     "l1_data_cache_fills_from_memory": 6048230.0,
+     "l1_dtlb_misses": 5883653.0,
+     "l1d_miss_pct": 4.122,
+     "l2_cache_accesses_from_dc_misses": 58442376.0,
+     "l2_cache_misses_from_dc_misses": 10216109.0,
+     "l2_cache_misses_from_ic_miss": 18239654.0,
+     "l2_dc_miss_pct": 17.481,
+     "l2_dc_mpki": 2.442,
+     "l2_dtlb_misses": 551089.0,
+     "l2_dtlb_mpki": 0.132,
+     "page_faults": 74957.0,
+     "task_clock": 655.33,
+     "top_systems_ms": [
+      {
+       "avg": 134.722,
+       "max": 134.7305,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 95.0,
+       "max": 95.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 95.0,
+       "max": 95.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 26.0,
+       "max": 26.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 6.0,
+       "max": 6.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1287,
+       "max": 0.3075,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1247,
+       "max": 0.3029,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.675
+    },
+    "morph-gfx": {
+     "L1_dcache_load_misses": 23237220.0,
+     "L1_dcache_loads": 907367700.0,
+     "branch_miss_pct": 3.25,
+     "branch_misses": 14960957.0,
+     "branches": 460316133.0,
+     "cache_miss_pct": 20.708,
+     "cache_misses": 17590034.0,
+     "cache_references": 84944584.0,
+     "child_sys_s": 0.15,
+     "child_user_s": 0.31,
+     "context_switches": 1495.0,
+     "cpu_migrations": 98.0,
+     "cycles": 2001986031.0,
+     "dram_fills_pki": 0.359,
+     "energy_j": {
+      "core-0": 1.47,
+      "gpu0": 20.543,
+      "package-0": 38.687
+     },
+     "energy_total_j": 59.23,
+     "frame_ms": {
+      "avg_ms": 0.2846,
+      "cpu_avg_ms": 0.2614,
+      "max_ms": 7.0581,
+      "p50_ms": 0.2209,
+      "p999_ms": 7.0581,
+      "p99_ms": 0.4096
+     },
+     "frames": 300,
+     "instructions": 2938586950.0,
+     "instructions_per_frame": 9795290,
+     "ipc": 1.468,
+     "j_per_frame": 0.197433,
+     "l1_data_cache_fills_from_memory": 1054272.0,
+     "l1_dtlb_misses": 3954384.0,
+     "l1d_miss_pct": 2.561,
+     "l2_cache_accesses_from_dc_misses": 29271003.0,
+     "l2_cache_misses_from_dc_misses": 4733209.0,
+     "l2_cache_misses_from_ic_miss": 11474105.0,
+     "l2_dc_miss_pct": 16.17,
+     "l2_dc_mpki": 1.611,
+     "l2_dtlb_misses": 208967.0,
+     "l2_dtlb_mpki": 0.071,
+     "page_faults": 15740.0,
+     "task_clock": 443.27,
+     "top_systems_ms": [
+      {
+       "avg": 111.9433,
+       "max": 112.4297,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 92.0,
+       "max": 92.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 92.0,
+       "max": 92.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 24.0,
+       "max": 24.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 0.2792,
+       "max": 7.0516,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.2716,
+       "max": 7.0359,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.466
+    },
+    "splats-1m-gfx": {
+     "L1_dcache_load_misses": 2736817537.0,
+     "L1_dcache_loads": 57828427274.0,
+     "branch_miss_pct": 1.724,
+     "branch_misses": 323702930.0,
+     "branches": 18779646305.0,
+     "cache_miss_pct": 26.869,
+     "cache_misses": 1500893433.0,
+     "cache_references": 5586062880.0,
+     "child_sys_s": 4.25,
+     "child_user_s": 37.96,
+     "context_switches": 1039.0,
+     "cpu_migrations": 101.0,
+     "cycles": 194907261840.0,
+     "dram_fills_pki": 2.061,
+     "energy_j": {
+      "core-0": 53.522,
+      "gpu0": 663.281,
+      "package-0": 2763.23
+     },
+     "energy_total_j": 3426.511,
+     "frame_ms": {
+      "avg_ms": 198.013,
+      "cpu_avg_ms": 198.0091,
+      "max_ms": 208.6999,
+      "p50_ms": 197.7801,
+      "p999_ms": 208.6999,
+      "p99_ms": 206.6132
+     },
+     "frames": 200,
+     "instructions": 217602222018.0,
+     "instructions_per_frame": 1088011110,
+     "ipc": 1.116,
+     "j_per_frame": 17.132555,
+     "l1_data_cache_fills_from_memory": 448437641.0,
+     "l1_dtlb_misses": 1124102999.0,
+     "l1d_miss_pct": 4.733,
+     "l2_cache_accesses_from_dc_misses": 3351546242.0,
+     "l2_cache_misses_from_dc_misses": 1348818698.0,
+     "l2_cache_misses_from_ic_miss": 136470266.0,
+     "l2_dc_miss_pct": 40.245,
+     "l2_dc_mpki": 6.199,
+     "l2_dtlb_misses": 642466897.0,
+     "l2_dtlb_mpki": 2.952,
+     "page_faults": 2113963.0,
+     "task_clock": 40346.76,
+     "top_systems_ms": [
+      {
+       "avg": 309.3672,
+       "max": 309.3672,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 197.9157,
+       "max": 208.6821,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 197.9052,
+       "max": 208.6745,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 197.8851,
+       "max": 208.6542,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 197.8719,
+       "max": 208.6408,
+       "name": "render: execute (without waits)"
+      },
+      {
+       "avg": 178.7345,
+       "max": 189.451,
+       "name": "gfx: 3D scene: record views (draws, shadows, programs)"
+      },
+      {
+       "avg": 97.0,
+       "max": 97.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 97.0,
+       "max": 97.0,
+       "name": "draws from Viewer.Draw"
+      }
+     ],
+     "wall_s": 40.338
+    },
+    "splats-1m-gl": {
+     "L1_dcache_load_misses": 70394948.0,
+     "L1_dcache_loads": 1373586221.0,
+     "branch_miss_pct": 4.204,
+     "branch_misses": 30123543.0,
+     "branches": 716542900.0,
+     "cache_miss_pct": 11.461,
+     "cache_misses": 17900307.0,
+     "cache_references": 156188052.0,
+     "child_sys_s": 0.34,
+     "child_user_s": 0.4,
+     "context_switches": 1536.0,
+     "cpu_migrations": 74.0,
+     "cycles": 3156688871.0,
+     "dram_fills_pki": 1.544,
+     "energy_j": {
+      "core-0": 2.689,
+      "gpu0": 111.345,
+      "package-0": 78.354
+     },
+     "energy_total_j": 189.699,
+     "frame_ms": {
+      "avg_ms": 2.0895,
+      "cpu_avg_ms": 0.0808,
+      "max_ms": 2.7998,
+      "p50_ms": 2.0774,
+      "p999_ms": 2.7998,
+      "p99_ms": 2.2315
+     },
+     "frames": 200,
+     "instructions": 4220873490.0,
+     "instructions_per_frame": 21104367,
+     "ipc": 1.337,
+     "j_per_frame": 0.948495,
+     "l1_data_cache_fills_from_memory": 6519063.0,
+     "l1_dtlb_misses": 4758623.0,
+     "l1d_miss_pct": 5.125,
+     "l2_cache_accesses_from_dc_misses": 73150497.0,
+     "l2_cache_misses_from_dc_misses": 7113210.0,
+     "l2_cache_misses_from_ic_miss": 11646644.0,
+     "l2_dc_miss_pct": 9.724,
+     "l2_dc_mpki": 1.685,
+     "l2_dtlb_misses": 680019.0,
+     "l2_dtlb_mpki": 0.161,
+     "page_faults": 124060.0,
+     "task_clock": 706.8,
+     "top_systems_ms": [
+      {
+       "avg": 180.2344,
+       "max": 180.2344,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 97.0,
+       "max": 97.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 97.0,
+       "max": 97.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 32.0,
+       "max": 32.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0778,
+       "max": 2.7919,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 2.0688,
+       "max": 2.7846,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 2.0532,
+       "max": 2.1801,
+       "name": "gpu: whole frame (GL timer query)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      }
+     ],
+     "wall_s": 1.103
+    },
+    "splats-250k-sh3-gfx": {
+     "L1_dcache_load_misses": 869670900.0,
+     "L1_dcache_loads": 17143414360.0,
+     "branch_miss_pct": 0.763,
+     "branch_misses": 35838978.0,
+     "branches": 4699950401.0,
+     "cache_miss_pct": 35.589,
+     "cache_misses": 625452580.0,
+     "cache_references": 1757430581.0,
+     "child_sys_s": 0.29,
+     "child_user_s": 10.8,
+     "context_switches": 917.0,
+     "cpu_migrations": 102.0,
+     "cycles": 53810417235.0,
+     "dram_fills_pki": 3.617,
+     "energy_j": {
+      "core-0": 23.221,
+      "gpu0": 225.999,
+      "package-0": 746.413
+     },
+     "energy_total_j": 972.412,
+     "frame_ms": {
+      "avg_ms": 52.4596,
+      "cpu_avg_ms": 52.4572,
+      "max_ms": 57.9587,
+      "p50_ms": 52.396,
+      "p999_ms": 57.9587,
+      "p99_ms": 54.9114
+     },
+     "frames": 200,
+     "instructions": 62014502398.0,
+     "instructions_per_frame": 310072512,
+     "ipc": 1.152,
+     "j_per_frame": 4.86206,
+     "l1_data_cache_fills_from_memory": 224318824.0,
+     "l1_dtlb_misses": 327937294.0,
+     "l1d_miss_pct": 5.073,
+     "l2_cache_accesses_from_dc_misses": 1010383693.0,
+     "l2_cache_misses_from_dc_misses": 577966316.0,
+     "l2_cache_misses_from_ic_miss": 43404479.0,
+     "l2_dc_miss_pct": 57.203,
+     "l2_dc_mpki": 9.32,
+     "l2_dtlb_misses": 145683157.0,
+     "l2_dtlb_mpki": 2.349,
+     "page_faults": 104434.0,
+     "task_clock": 11077.65,
+     "top_systems_ms": [
+      {
+       "avg": 202.1992,
+       "max": 202.1992,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 96.0,
+       "max": 96.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 96.0,
+       "max": 96.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 66.4744,
+       "max": 67.2646,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 52.4152,
+       "max": 57.7405,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 52.4058,
+       "max": 57.6946,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 52.3894,
+       "max": 57.6771,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 52.3776,
+       "max": 57.6689,
+       "name": "render: execute (without waits)"
+      }
+     ],
+     "wall_s": 11.065
+    },
+    "splats-250k-sh3-gl": {
+     "L1_dcache_load_misses": 52378332.0,
+     "L1_dcache_loads": 1156214349.0,
+     "branch_miss_pct": 3.263,
+     "branch_misses": 21806595.0,
+     "branches": 668348297.0,
+     "cache_miss_pct": 13.042,
+     "cache_misses": 16309787.0,
+     "cache_references": 125055462.0,
+     "child_sys_s": 0.24,
+     "child_user_s": 0.35,
+     "context_switches": 1534.0,
+     "cpu_migrations": 117.0,
+     "cycles": 2549777493.0,
+     "dram_fills_pki": 1.643,
+     "energy_j": {
+      "core-0": 1.917,
+      "gpu0": 52.374,
+      "package-0": 56.003
+     },
+     "energy_total_j": 108.377,
+     "frame_ms": {
+      "avg_ms": 0.7073,
+      "cpu_avg_ms": 0.0656,
+      "max_ms": 0.76,
+      "p50_ms": 0.7076,
+      "p999_ms": 0.76,
+      "p99_ms": 0.7472
+     },
+     "frames": 200,
+     "instructions": 3682396831.0,
+     "instructions_per_frame": 18411984,
+     "ipc": 1.444,
+     "j_per_frame": 0.541885,
+     "l1_data_cache_fills_from_memory": 6048581.0,
+     "l1_dtlb_misses": 5637397.0,
+     "l1d_miss_pct": 4.53,
+     "l2_cache_accesses_from_dc_misses": 53853593.0,
+     "l2_cache_misses_from_dc_misses": 6203243.0,
+     "l2_cache_misses_from_ic_miss": 9109087.0,
+     "l2_dc_miss_pct": 11.519,
+     "l2_dc_mpki": 1.685,
+     "l2_dtlb_misses": 593182.0,
+     "l2_dtlb_mpki": 0.161,
+     "page_faults": 105585.0,
+     "task_clock": 567.02,
+     "top_systems_ms": [
+      {
+       "avg": 154.9648,
+       "max": 154.9648,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 96.0,
+       "max": 96.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 96.0,
+       "max": 96.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 27.0,
+       "max": 27.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.7031,
+       "max": 0.7548,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.6988,
+       "max": 0.7521,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.743
+    },
+    "sponza-gfx": {
+     "L1_dcache_load_misses": 127239203.0,
+     "L1_dcache_loads": 3659413207.0,
+     "branch_miss_pct": 4.189,
+     "branch_misses": 67691070.0,
+     "branches": 1615780192.0,
+     "cache_miss_pct": 12.124,
+     "cache_misses": 34901106.0,
+     "cache_references": 287858331.0,
+     "child_sys_s": 0.43,
+     "child_user_s": 1.01,
+     "context_switches": 1188.0,
+     "cpu_migrations": 125.0,
+     "cycles": 6583850112.0,
+     "dram_fills_pki": 1.163,
+     "energy_j": {
+      "core-0": 2.04,
+      "gpu0": 61.112,
+      "package-0": 108.558
+     },
+     "energy_total_j": 169.67,
+     "frame_ms": {
+      "avg_ms": 0.476,
+      "cpu_avg_ms": 0.4535,
+      "max_ms": 5.689,
+      "p50_ms": 0.4446,
+      "p999_ms": 5.689,
+      "p99_ms": 0.6412
+     },
+     "frames": 300,
+     "instructions": 10830168390.0,
+     "instructions_per_frame": 36100561,
+     "ipc": 1.645,
+     "j_per_frame": 0.565567,
+     "l1_data_cache_fills_from_memory": 12592951.0,
+     "l1_dtlb_misses": 10295505.0,
+     "l1d_miss_pct": 3.477,
+     "l2_cache_accesses_from_dc_misses": 138046922.0,
+     "l2_cache_misses_from_dc_misses": 18750649.0,
+     "l2_cache_misses_from_ic_miss": 19998885.0,
+     "l2_dc_miss_pct": 13.583,
+     "l2_dc_mpki": 1.731,
+     "l2_dtlb_misses": 1307408.0,
+     "l2_dtlb_mpki": 0.121,
+     "page_faults": 174909.0,
+     "task_clock": 1420.8,
+     "top_systems_ms": [
+      {
+       "avg": 707.3555,
+       "max": 707.3555,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 23.0,
+       "max": 23.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.4679,
+       "max": 5.6652,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.4665,
+       "max": 5.679,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 1.431
+    },
+    "sponza-gfx-small": {
+     "L1_dcache_load_misses": 129494670.0,
+     "L1_dcache_loads": 3611809756.0,
+     "branch_miss_pct": 4.076,
+     "branch_misses": 62623976.0,
+     "branches": 1536527009.0,
+     "cache_miss_pct": 11.771,
+     "cache_misses": 33164307.0,
+     "cache_references": 281744115.0,
+     "child_sys_s": 0.43,
+     "child_user_s": 1.03,
+     "context_switches": 1111.0,
+     "cpu_migrations": 110.0,
+     "cycles": 6488034096.0,
+     "dram_fills_pki": 1.103,
+     "energy_j": {
+      "core-0": 2.503,
+      "gpu0": 41.107,
+      "package-0": 113.219
+     },
+     "energy_total_j": 154.326,
+     "frame_ms": {
+      "avg_ms": 0.4679,
+      "cpu_avg_ms": 0.4446,
+      "max_ms": 5.7315,
+      "p50_ms": 0.4411,
+      "p999_ms": 5.7315,
+      "p99_ms": 0.5086
+     },
+     "frames": 300,
+     "instructions": 10595719968.0,
+     "instructions_per_frame": 35319067,
+     "ipc": 1.633,
+     "j_per_frame": 0.51442,
+     "l1_data_cache_fills_from_memory": 11686427.0,
+     "l1_dtlb_misses": 10293674.0,
+     "l1d_miss_pct": 3.585,
+     "l2_cache_accesses_from_dc_misses": 137682368.0,
+     "l2_cache_misses_from_dc_misses": 17638887.0,
+     "l2_cache_misses_from_ic_miss": 19652619.0,
+     "l2_dc_miss_pct": 12.811,
+     "l2_dc_mpki": 1.665,
+     "l2_dtlb_misses": 1311557.0,
+     "l2_dtlb_mpki": 0.124,
+     "page_faults": 175115.0,
+     "task_clock": 1400.6,
+     "top_systems_ms": [
+      {
+       "avg": 708.3711,
+       "max": 708.3711,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 26.0,
+       "max": 26.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.4601,
+       "max": 5.7078,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.4587,
+       "max": 5.7215,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 1.449
+    },
+    "sponza-gl": {
+     "L1_dcache_load_misses": 120483823.0,
+     "L1_dcache_loads": 3477559628.0,
+     "branch_miss_pct": 3.895,
+     "branch_misses": 59676999.0,
+     "branches": 1532027660.0,
+     "cache_miss_pct": 14.973,
+     "cache_misses": 35848905.0,
+     "cache_references": 239418519.0,
+     "child_sys_s": 0.41,
+     "child_user_s": 1.0,
+     "context_switches": 3093.0,
+     "cpu_migrations": 112.0,
+     "cycles": 6208797455.0,
+     "dram_fills_pki": 1.247,
+     "energy_j": {
+      "core-0": 3.478,
+      "gpu0": 35.501,
+      "package-0": 103.553
+     },
+     "energy_total_j": 139.054,
+     "frame_ms": {
+      "avg_ms": 0.342,
+      "cpu_avg_ms": 0.1999,
+      "max_ms": 1.1063,
+      "p50_ms": 0.3324,
+      "p999_ms": 1.1063,
+      "p99_ms": 0.4357
+     },
+     "frames": 300,
+     "instructions": 10422578897.0,
+     "instructions_per_frame": 34741930,
+     "ipc": 1.679,
+     "j_per_frame": 0.463513,
+     "l1_data_cache_fills_from_memory": 12993553.0,
+     "l1_dtlb_misses": 12076611.0,
+     "l1d_miss_pct": 3.465,
+     "l2_cache_accesses_from_dc_misses": 136129787.0,
+     "l2_cache_misses_from_dc_misses": 20109762.0,
+     "l2_cache_misses_from_ic_miss": 23095463.0,
+     "l2_dc_miss_pct": 14.772,
+     "l2_dc_mpki": 1.929,
+     "l2_dtlb_misses": 1375346.0,
+     "l2_dtlb_mpki": 0.132,
+     "page_faults": 175454.0,
+     "task_clock": 1344.83,
+     "top_systems_ms": [
+      {
+       "avg": 733.9843,
+       "max": 733.9883,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 210.0,
+       "max": 210.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 31.0,
+       "max": 31.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.3381,
+       "max": 1.1024,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.3335,
+       "max": 1.0993,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 1.358
+    },
+    "sponza-gl-small": {
+     "L1_dcache_load_misses": 120745408.0,
+     "L1_dcache_loads": 3508275866.0,
+     "branch_miss_pct": 3.818,
+     "branch_misses": 57336547.0,
+     "branches": 1501939573.0,
+     "cache_miss_pct": 15.258,
+     "cache_misses": 40257029.0,
+     "cache_references": 263842859.0,
+     "child_sys_s": 0.42,
+     "child_user_s": 0.99,
+     "context_switches": 3540.0,
+     "cpu_migrations": 102.0,
+     "cycles": 6010650318.0,
+     "dram_fills_pki": 1.321,
+     "energy_j": {
+      "core-0": 4.065,
+      "gpu0": 33.024,
+      "package-0": 107.34
+     },
+     "energy_total_j": 140.364,
+     "frame_ms": {
+      "avg_ms": 0.323,
+      "cpu_avg_ms": 0.1839,
+      "max_ms": 0.4049,
+      "p50_ms": 0.3211,
+      "p999_ms": 0.4049,
+      "p99_ms": 0.3682
+     },
+     "frames": 300,
+     "instructions": 10181569707.0,
+     "instructions_per_frame": 33938566,
+     "ipc": 1.694,
+     "j_per_frame": 0.46788,
+     "l1_data_cache_fills_from_memory": 13453325.0,
+     "l1_dtlb_misses": 10752167.0,
+     "l1d_miss_pct": 3.442,
+     "l2_cache_accesses_from_dc_misses": 127886739.0,
+     "l2_cache_misses_from_dc_misses": 17705143.0,
+     "l2_cache_misses_from_ic_miss": 19557564.0,
+     "l2_dc_miss_pct": 13.844,
+     "l2_dc_mpki": 1.739,
+     "l2_dtlb_misses": 1257822.0,
+     "l2_dtlb_mpki": 0.124,
+     "page_faults": 175598.0,
+     "task_clock": 1342.69,
+     "top_systems_ms": [
+      {
+       "avg": 734.1758,
+       "max": 734.1758,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 210.0,
+       "max": 210.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 32.0,
+       "max": 32.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.3195,
+       "max": 0.4012,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.315,
+       "max": 0.3972,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 1.368
+    },
+    "ui-gfx": {
+     "L1_dcache_load_misses": 14542724.0,
+     "L1_dcache_loads": 817536351.0,
+     "branch_miss_pct": 1.656,
+     "branch_misses": 7161112.0,
+     "branches": 432388053.0,
+     "cache_miss_pct": 21.154,
+     "cache_misses": 7956226.0,
+     "cache_references": 37611736.0,
+     "child_sys_s": 0.08,
+     "child_user_s": 0.29,
+     "context_switches": 559.0,
+     "cpu_migrations": 109.0,
+     "cycles": 1612953092.0,
+     "dram_fills_pki": 0.358,
+     "energy_j": {
+      "core-0": 1.406,
+      "gpu0": 10.723,
+      "package-0": 32.475
+     },
+     "energy_total_j": 43.198,
+     "frame_ms": {
+      "avg_ms": 0.0327,
+      "cpu_avg_ms": 0.0326,
+      "max_ms": 0.2628,
+      "p50_ms": 0.0303,
+      "p999_ms": 0.2628,
+      "p99_ms": 0.0494
+     },
+     "frames": 300,
+     "instructions": 2873861079.0,
+     "instructions_per_frame": 9579537,
+     "ipc": 1.782,
+     "j_per_frame": 0.143993,
+     "l1_data_cache_fills_from_memory": 1028783.0,
+     "l1_dtlb_misses": 2162308.0,
+     "l1d_miss_pct": 1.779,
+     "l2_cache_accesses_from_dc_misses": 16961247.0,
+     "l2_cache_misses_from_dc_misses": 2334772.0,
+     "l2_cache_misses_from_ic_miss": 4072166.0,
+     "l2_dc_miss_pct": 13.765,
+     "l2_dc_mpki": 0.812,
+     "l2_dtlb_misses": 182966.0,
+     "l2_dtlb_mpki": 0.064,
+     "page_faults": 11041.0,
+     "task_clock": 350.25,
+     "top_systems_ms": [
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 93.282,
+       "max": 93.293,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 24.0,
+       "max": 24.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.0301,
+       "max": 0.2586,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.0271,
+       "max": 0.2458,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.409
+    },
+    "ui-gl": {
+     "L1_dcache_load_misses": 17499969.0,
+     "L1_dcache_loads": 847933516.0,
+     "branch_miss_pct": 2.088,
+     "branch_misses": 9561776.0,
+     "branches": 457873700.0,
+     "cache_miss_pct": 30.502,
+     "cache_misses": 15254183.0,
+     "cache_references": 50010083.0,
+     "child_sys_s": 0.08,
+     "child_user_s": 0.32,
+     "context_switches": 1231.0,
+     "cpu_migrations": 76.0,
+     "cycles": 1680408445.0,
+     "dram_fills_pki": 0.413,
+     "energy_j": {
+      "core-0": 1.617,
+      "gpu0": 10.519,
+      "package-0": 38.578
+     },
+     "energy_total_j": 49.097,
+     "frame_ms": {
+      "avg_ms": 0.1081,
+      "cpu_avg_ms": 0.0439,
+      "max_ms": 0.9214,
+      "p50_ms": 0.1037,
+      "p999_ms": 0.9214,
+      "p99_ms": 0.3406
+     },
+     "frames": 300,
+     "instructions": 2824852591.0,
+     "instructions_per_frame": 9416175,
+     "ipc": 1.681,
+     "j_per_frame": 0.163657,
+     "l1_data_cache_fills_from_memory": 1166002.0,
+     "l1_dtlb_misses": 4081775.0,
+     "l1d_miss_pct": 2.064,
+     "l2_cache_accesses_from_dc_misses": 19878619.0,
+     "l2_cache_misses_from_dc_misses": 3389590.0,
+     "l2_cache_misses_from_ic_miss": 9121562.0,
+     "l2_dc_miss_pct": 17.051,
+     "l2_dc_mpki": 1.2,
+     "l2_dtlb_misses": 190945.0,
+     "l2_dtlb_mpki": 0.068,
+     "page_faults": 15293.0,
+     "task_clock": 378.22,
+     "top_systems_ms": [
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 120.2801,
+       "max": 120.2852,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 24.0,
+       "max": 24.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1047,
+       "max": 0.917,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1004,
+       "max": 0.909,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.464
+    },
+    "ui-media-gfx": {
+     "L1_dcache_load_misses": 23456035.0,
+     "L1_dcache_loads": 1104476397.0,
+     "branch_miss_pct": 3.071,
+     "branch_misses": 16988736.0,
+     "branches": 553259794.0,
+     "cache_miss_pct": 15.475,
+     "cache_misses": 10093631.0,
+     "cache_references": 65223666.0,
+     "child_sys_s": 0.12,
+     "child_user_s": 0.35,
+     "context_switches": 563.0,
+     "cpu_migrations": 109.0,
+     "cycles": 2066691404.0,
+     "dram_fills_pki": 0.746,
+     "energy_j": {
+      "core-0": 1.419,
+      "gpu0": 12.736,
+      "package-0": 43.562
+     },
+     "energy_total_j": 56.298,
+     "frame_ms": {
+      "avg_ms": 0.0296,
+      "cpu_avg_ms": 0.0294,
+      "max_ms": 0.294,
+      "p50_ms": 0.0269,
+      "p999_ms": 0.294,
+      "p99_ms": 0.0539
+     },
+     "frames": 400,
+     "instructions": 3512230778.0,
+     "instructions_per_frame": 8780577,
+     "ipc": 1.699,
+     "j_per_frame": 0.140745,
+     "l1_data_cache_fills_from_memory": 2618538.0,
+     "l1_dtlb_misses": 3158210.0,
+     "l1d_miss_pct": 2.124,
+     "l2_cache_accesses_from_dc_misses": 25597902.0,
+     "l2_cache_misses_from_dc_misses": 3098532.0,
+     "l2_cache_misses_from_ic_miss": 4773133.0,
+     "l2_dc_miss_pct": 12.105,
+     "l2_dc_mpki": 0.882,
+     "l2_dtlb_misses": 288138.0,
+     "l2_dtlb_mpki": 0.082,
+     "page_faults": 39331.0,
+     "task_clock": 449.43,
+     "top_systems_ms": [
+      {
+       "avg": 152.7352,
+       "max": 152.7656,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 24.0,
+       "max": 24.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 0.0269,
+       "max": 0.2895,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.0243,
+       "max": 0.276,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.513
+    },
+    "ui-media-gl": {
+     "L1_dcache_load_misses": 30130519.0,
+     "L1_dcache_loads": 1150422386.0,
+     "branch_miss_pct": 3.238,
+     "branch_misses": 19756019.0,
+     "branches": 610052453.0,
+     "cache_miss_pct": 21.482,
+     "cache_misses": 16596602.0,
+     "cache_references": 77258200.0,
+     "child_sys_s": 0.24,
+     "child_user_s": 0.48,
+     "context_switches": 1434.0,
+     "cpu_migrations": 95.0,
+     "cycles": 2231281590.0,
+     "dram_fills_pki": 0.698,
+     "energy_j": {
+      "core-0": 1.764,
+      "gpu0": 12.538,
+      "package-0": 46.328
+     },
+     "energy_total_j": 58.866,
+     "frame_ms": {
+      "avg_ms": 0.1145,
+      "cpu_avg_ms": 0.0572,
+      "max_ms": 0.521,
+      "p50_ms": 0.1071,
+      "p999_ms": 0.521,
+      "p99_ms": 0.2087
+     },
+     "frames": 400,
+     "instructions": 3666463614.0,
+     "instructions_per_frame": 9166159,
+     "ipc": 1.643,
+     "j_per_frame": 0.147165,
+     "l1_data_cache_fills_from_memory": 2559615.0,
+     "l1_dtlb_misses": 4617201.0,
+     "l1d_miss_pct": 2.619,
+     "l2_cache_accesses_from_dc_misses": 33570998.0,
+     "l2_cache_misses_from_dc_misses": 5368785.0,
+     "l2_cache_misses_from_ic_miss": 14059576.0,
+     "l2_dc_miss_pct": 15.992,
+     "l2_dc_mpki": 1.464,
+     "l2_dtlb_misses": 367535.0,
+     "l2_dtlb_mpki": 0.1,
+     "page_faults": 42496.0,
+     "task_clock": 495.83,
+     "top_systems_ms": [
+      {
+       "avg": 120.471,
+       "max": 120.5039,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 0.1106,
+       "max": 0.5168,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1063,
+       "max": 0.5089,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.571
+    },
+    "ui-scene-gfx": {
+     "L1_dcache_load_misses": 26174936.0,
+     "L1_dcache_loads": 1084346040.0,
+     "branch_miss_pct": 2.807,
+     "branch_misses": 16415481.0,
+     "branches": 584775848.0,
+     "cache_miss_pct": 16.43,
+     "cache_misses": 11214170.0,
+     "cache_references": 68253540.0,
+     "child_sys_s": 0.13,
+     "child_user_s": 0.36,
+     "context_switches": 608.0,
+     "cpu_migrations": 115.0,
+     "cycles": 2169672362.0,
+     "dram_fills_pki": 0.686,
+     "energy_j": {
+      "core-0": 1.701,
+      "gpu0": 12.341,
+      "package-0": 44.219
+     },
+     "energy_total_j": 56.56,
+     "frame_ms": {
+      "avg_ms": 0.0589,
+      "cpu_avg_ms": 0.0577,
+      "max_ms": 0.2806,
+      "p50_ms": 0.0463,
+      "p999_ms": 0.2806,
+      "p99_ms": 0.1931
+     },
+     "frames": 300,
+     "instructions": 3720177873.0,
+     "instructions_per_frame": 12400593,
+     "ipc": 1.715,
+     "j_per_frame": 0.188533,
+     "l1_data_cache_fills_from_memory": 2551222.0,
+     "l1_dtlb_misses": 2674293.0,
+     "l1d_miss_pct": 2.414,
+     "l2_cache_accesses_from_dc_misses": 29169429.0,
+     "l2_cache_misses_from_dc_misses": 3384440.0,
+     "l2_cache_misses_from_ic_miss": 4652708.0,
+     "l2_dc_miss_pct": 11.603,
+     "l2_dc_mpki": 0.91,
+     "l2_dtlb_misses": 283990.0,
+     "l2_dtlb_mpki": 0.076,
+     "page_faults": 39413.0,
+     "task_clock": 472.27,
+     "top_systems_ms": [
+      {
+       "avg": 148.6985,
+       "max": 148.7109,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "render: mesh vertices"
+      },
+      {
+       "avg": 24.0,
+       "max": 24.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 12.0,
+       "max": 12.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 11.0,
+       "max": 11.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.0561,
+       "max": 0.2762,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.541
+    },
+    "utf8-name-gl": {
+     "L1_dcache_load_misses": 19581343.0,
+     "L1_dcache_loads": 824587610.0,
+     "branch_miss_pct": 2.027,
+     "branch_misses": 8846228.0,
+     "branches": 436359637.0,
+     "cache_miss_pct": 21.989,
+     "cache_misses": 11704978.0,
+     "cache_references": 53231977.0,
+     "child_sys_s": 0.07,
+     "child_user_s": 0.3,
+     "context_switches": 848.0,
+     "cpu_migrations": 81.0,
+     "cycles": 1568254941.0,
+     "dram_fills_pki": 0.313,
+     "energy_j": {
+      "core-0": 1.391,
+      "gpu0": 8.421,
+      "package-0": 31.43
+     },
+     "energy_total_j": 39.851,
+     "frame_ms": {
+      "avg_ms": 0.2399,
+      "cpu_avg_ms": 0.128,
+      "max_ms": 10.4406,
+      "p50_ms": 0.1356,
+      "p999_ms": 10.4406,
+      "p99_ms": 0.5306
+     },
+     "frames": 120,
+     "instructions": 2767845463.0,
+     "instructions_per_frame": 23065379,
+     "ipc": 1.765,
+     "j_per_frame": 0.332092,
+     "l1_data_cache_fills_from_memory": 865901.0,
+     "l1_dtlb_misses": 3309682.0,
+     "l1d_miss_pct": 2.375,
+     "l2_cache_accesses_from_dc_misses": 22834232.0,
+     "l2_cache_misses_from_dc_misses": 3240000.0,
+     "l2_cache_misses_from_ic_miss": 7606694.0,
+     "l2_dc_miss_pct": 14.189,
+     "l2_dc_mpki": 1.171,
+     "l2_dtlb_misses": 170456.0,
+     "l2_dtlb_mpki": 0.062,
+     "page_faults": 15273.0,
+     "task_clock": 354.0,
+     "top_systems_ms": [
+      {
+       "avg": 116.3417,
+       "max": 120.0977,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 91.0,
+       "max": 91.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 91.0,
+       "max": 91.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 25.0,
+       "max": 25.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 6.0,
+       "max": 6.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.2344,
+       "max": 10.2427,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.2064,
+       "max": 7.5089,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.386
+    },
+    "vr-avatar-gfx": {
+     "L1_dcache_load_misses": 92414132.0,
+     "L1_dcache_loads": 2429510342.0,
+     "branch_miss_pct": 3.461,
+     "branch_misses": 37097955.0,
+     "branches": 1071882072.0,
+     "cache_miss_pct": 15.244,
+     "cache_misses": 31053418.0,
+     "cache_references": 203714322.0,
+     "child_sys_s": 0.22,
+     "child_user_s": 0.73,
+     "context_switches": 1168.0,
+     "cpu_migrations": 99.0,
+     "cycles": 4235857616.0,
+     "dram_fills_pki": 0.966,
+     "energy_j": {
+      "core-0": 2.56,
+      "gpu0": 60.458,
+      "package-0": 73.949
+     },
+     "energy_total_j": 134.407,
+     "frame_ms": {
+      "avg_ms": 0.5334,
+      "cpu_avg_ms": 0.5114,
+      "max_ms": 0.8992,
+      "p50_ms": 0.5308,
+      "p999_ms": 0.8992,
+      "p99_ms": 0.6517
+     },
+     "frames": 300,
+     "instructions": 7595450009.0,
+     "instructions_per_frame": 25318167,
+     "ipc": 1.793,
+     "j_per_frame": 0.448023,
+     "l1_data_cache_fills_from_memory": 7340396.0,
+     "l1_dtlb_misses": 6152229.0,
+     "l1d_miss_pct": 3.804,
+     "l2_cache_accesses_from_dc_misses": 98494187.0,
+     "l2_cache_misses_from_dc_misses": 12781765.0,
+     "l2_cache_misses_from_ic_miss": 16700358.0,
+     "l2_dc_miss_pct": 12.977,
+     "l2_dc_mpki": 1.683,
+     "l2_dtlb_misses": 793936.0,
+     "l2_dtlb_mpki": 0.105,
+     "page_faults": 87147.0,
+     "task_clock": 920.0,
+     "top_systems_ms": [
+      {
+       "avg": 467.0,
+       "max": 467.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 467.0,
+       "max": 467.0,
+       "name": "draws from VrLab.Frame"
+      },
+      {
+       "avg": 324.8633,
+       "max": 324.8633,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 153.3083,
+       "max": 287.0,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 74.2036,
+       "max": 74.2036,
+       "name": "CPU power (W)"
+      },
+      {
+       "avg": 16.0,
+       "max": 16.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 0.5256,
+       "max": 0.8922,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_s": 0.942
+    }
+   },
+   "seconds": 71.6,
+   "tail": [],
+   "timed_out": false
   },
   "validate": {
    "group": "correctness",
@@ -220,127 +6102,9 @@
    "skipped": "nothing it depends on changed since 1eb3b8350baa"
   },
   "web": {
-   "exit": 0,
-   "failures": [],
    "group": "correctness",
-   "metrics": [
-    "127.0.0.1 - - [24/Dec/2026 14:39:47] \"GET /gfx_web_tests.html HTTP/1.1\" 200 -",
-    "127.0.0.1 - - [24/Dec/2026 14:39:47] \"GET /macro_webgpu.js HTTP/1.1\" 200 -",
-    "127.0.0.1 - - [24/Dec/2026 14:39:47] code 404, message File not found",
-    "127.0.0.1 - - [24/Dec/2026 14:39:47] \"GET /favicon.ico HTTP/1.1\" 404 -",
-    "MacroEngine WebGPU: google swiftshader",
-    "127.0.0.1 - - [24/Dec/2026 14:39:47] \"GET /gfx_web_tests.wasm HTTP/1.1\" 200 -",
-    "webgpu tests: software vs webgpu",
-    "[gfx] WebGPU GPU timestamps: on (1 passes per frame)",
-    "  kernel chain: offsets, uniforms, mix, select, gather     mean 0.568, max diff 0.00049, 0 of 17168 values above 0.002",
-    "  raster rgba8 alpha + nearest/linear texture              mean 0.349, max diff 0.44, 1464 of 49152 values above 0.016",
-    "  raster rgba16f additive                                  mean 0.528, max diff 0.63, 208 of 49152 values above 0.002",
-    "  raster rgba8 multiply                                    mean 0.782, max diff 0.28, 192 of 49152 values above 0.016",
-    "  raster rgba32f alpha (float32 blending or 16f fallback)  mean 0.391, max diff 0.63, 208 of 49152 values above 0.002",
-    "  3D mesh passes (depth shared by two passes, back faces culled) mean 0.370, max diff 0.79, 8 of 49152 values above 0.002",
-    "  3D mesh passes, y-flipped vertex program + Cull::Front   mean 0.370, max diff 0.79, 8 of 49152 values above 0.002",
-    "  texture, versioned (sprite + kernel read it in place)    mean 0.777, max diff 0, 0 of 49152 values above 0.002",
-    "  raster program: AA disc (fwidth), atan2, layered in place mean 0.469, max diff 0.013, 492 of 49152 values above 0.002",
-    "  raster program: nearest + bilinear textures, additive    mean 0.502, max diff 0.00049, 0 of 49152 values above 0.002",
-    "  integer ops (hash, shifts >= 32, select of bits, conversions; exact) mean 8145.277, max diff 0, 0 of 49152 values above 0",
-    "  loops: 15-tap blur into a kernel, nested loops in a raster program mean 0.507, max diff 4.9e-05, 0 of 49152 values above 0.0002",
-    "  storage + compute: agents kept on the GPU, atomics (histogram, CAS, append), bounds; exact mean 250901.500, max diff 0, 0 of 49152 values above 0",
-    "  crt (persistence history, gathers, masks)                mean 0.528, max diff 0.00049, 0 of 172800 values above 0.004",
-    "  beam simulator (3 histories)                             mean 0.269, max diff 3e-08, 0 of 19200 values above 0.004",
-    "webgpu errors: 0",
-    "WEBGPU TESTS PASSED",
-    "done: PASSED",
-    "result: PASSED",
-    "chat-web: pages ready 1",
-    "chat-web: renderer WebGPU",
-    "chat-web: joined 1, A saw B join 1, A got B's text 1, mic 1, relay forwarded 609 messages",
-    "chat-web: PASS",
-    "chat-web: pages ready 1",
-    "chat-web: tab A hidden True",
-    "chat-web: renderer WebGPU",
-    "chat-web: joined 1, A saw B join 1, A got B's text 1, mic 1, relay forwarded 640 messages",
-    "chat-web: PASS",
-    "web counters: 5.413 G instr, IPC 1.21, branch miss 4.22%, l2 mixed 30.54%, L1d miss 4.51%, L2d miss 25.85%, L2d MPKI 4.91, DRAM fills/ki 0.99, dTLB2 MPKI 0.35, cpu 13.53 s, package-0 2786.76 J, core-0 112.43 J, gpu0 649.46 J"
-   ],
-   "runs": {
-    "web": {
-     "L1_dcache_load_misses": 90067798.0,
-     "L1_dcache_loads": 1998407009.0,
-     "branch_miss_pct": 4.222,
-     "branch_misses": 53351950.0,
-     "branches": 1263712037.0,
-     "cache_miss_pct": 30.538,
-     "cache_misses": 100335905.0,
-     "cache_references": 328559964.0,
-     "child_sys_s": 8.46,
-     "child_user_s": 5.07,
-     "context_switches": 12826.0,
-     "cpu_migrations": 1352.0,
-     "cycles": 4474725690.0,
-     "dram_fills_pki": 0.987,
-     "energy_j": {
-      "core-0": 112.43,
-      "gpu0": 649.46,
-      "package-0": 2786.759
-     },
-     "energy_total_j": 3436.219,
-     "instructions": 5413210166.0,
-     "ipc": 1.21,
-     "l1_data_cache_fills_from_memory": 5342210.0,
-     "l1_dtlb_misses": 19579532.0,
-     "l1d_miss_pct": 4.507,
-     "l2_cache_accesses_from_dc_misses": 102855079.0,
-     "l2_cache_misses_from_dc_misses": 26585219.0,
-     "l2_cache_misses_from_ic_miss": 79014826.0,
-     "l2_dc_miss_pct": 25.847,
-     "l2_dc_mpki": 4.911,
-     "l2_dtlb_misses": 1895166.0,
-     "l2_dtlb_mpki": 0.35,
-     "page_faults": 82969.0,
-     "task_clock": 1321.46,
-     "wall_s": 36.518
-    }
-   },
-   "seconds": 36.5,
-   "tail": [
-    "127.0.0.1 - - [24/Dec/2026 14:39:47] \"GET /gfx_web_tests.html HTTP/1.1\" 200 -",
-    "127.0.0.1 - - [24/Dec/2026 14:39:47] \"GET /macro_webgpu.js HTTP/1.1\" 200 -",
-    "127.0.0.1 - - [24/Dec/2026 14:39:47] code 404, message File not found",
-    "127.0.0.1 - - [24/Dec/2026 14:39:47] \"GET /favicon.ico HTTP/1.1\" 404 -",
-    "MacroEngine WebGPU: google swiftshader",
-    "127.0.0.1 - - [24/Dec/2026 14:39:47] \"GET /gfx_web_tests.wasm HTTP/1.1\" 200 -",
-    "webgpu tests: software vs webgpu",
-    "[gfx] WebGPU GPU timestamps: on (1 passes per frame)",
-    "  kernel chain: offsets, uniforms, mix, select, gather     mean 0.568, max diff 0.00049, 0 of 17168 values above 0.002",
-    "  raster rgba8 alpha + nearest/linear texture              mean 0.349, max diff 0.44, 1464 of 49152 values above 0.016",
-    "  raster rgba16f additive                                  mean 0.528, max diff 0.63, 208 of 49152 values above 0.002",
-    "  raster rgba8 multiply                                    mean 0.782, max diff 0.28, 192 of 49152 values above 0.016",
-    "  raster rgba32f alpha (float32 blending or 16f fallback)  mean 0.391, max diff 0.63, 208 of 49152 values above 0.002",
-    "  3D mesh passes (depth shared by two passes, back faces culled) mean 0.370, max diff 0.79, 8 of 49152 values above 0.002",
-    "  3D mesh passes, y-flipped vertex program + Cull::Front   mean 0.370, max diff 0.79, 8 of 49152 values above 0.002",
-    "  texture, versioned (sprite + kernel read it in place)    mean 0.777, max diff 0, 0 of 49152 values above 0.002",
-    "  raster program: AA disc (fwidth), atan2, layered in place mean 0.469, max diff 0.013, 492 of 49152 values above 0.002",
-    "  raster program: nearest + bilinear textures, additive    mean 0.502, max diff 0.00049, 0 of 49152 values above 0.002",
-    "  integer ops (hash, shifts >= 32, select of bits, conversions; exact) mean 8145.277, max diff 0, 0 of 49152 values above 0",
-    "  loops: 15-tap blur into a kernel, nested loops in a raster program mean 0.507, max diff 4.9e-05, 0 of 49152 values above 0.0002",
-    "  storage + compute: agents kept on the GPU, atomics (histogram, CAS, append), bounds; exact mean 250901.500, max diff 0, 0 of 49152 values above 0",
-    "  crt (persistence history, gathers, masks)                mean 0.528, max diff 0.00049, 0 of 172800 values above 0.004",
-    "  beam simulator (3 histories)                             mean 0.269, max diff 3e-08, 0 of 19200 values above 0.004",
-    "webgpu errors: 0",
-    "WEBGPU TESTS PASSED",
-    "done: PASSED",
-    "result: PASSED",
-    "chat-web: pages ready 1",
-    "chat-web: renderer WebGPU",
-    "chat-web: joined 1, A saw B join 1, A got B's text 1, mic 1, relay forwarded 609 messages",
-    "chat-web: PASS",
-    "chat-web: pages ready 1",
-    "chat-web: tab A hidden True",
-    "chat-web: renderer WebGPU",
-    "chat-web: joined 1, A saw B join 1, A got B's text 1, mic 1, relay forwarded 640 messages",
-    "chat-web: PASS"
-   ],
-   "timed_out": false
+   "lastPassed": "ec83e30f7311f0db10973844e2699105cf600b6a252629c336bd9afd601f1618",
+   "skipped": "nothing it depends on changed since ec83e30f7311"
   }
  },
  "machine": "xtx-linux",
@@ -348,7 +6112,7 @@
  "schema": 1,
  "sizes": {
   "bin/audio_lab": 5708624,
-  "bin/editor": 7141096,
+  "bin/editor": 7171096,
   "bin/gfx_crt_demo": 1395712,
   "bin/gfx_raster_bench": 1182232,
   "bin/gltf_info": 889072,
@@ -386,6 +6150,6 @@
   "lib/libmacro_ui.a": 1769674,
   "lib/libmacro_vr.a": 155444
  },
- "started": "2026-12-24T14:39:46+00:00",
- "subject": "notes: manual tests for gizmos, prefabs, RTL text, mod_tool"
+ "started": "2026-12-24T14:43:36+00:00",
+ "subject": "editor: 3D perspective view with orbit camera, picking and 3-axis gizmos"
 }
