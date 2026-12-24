@@ -1,6 +1,7 @@
 // Integration tests for engine modules, run headless through the real Engine loop (no window/GPU/audio).
 #include "macro/net/PeerTransport.hpp"
 #include "macro/net/HttpClient.hpp"
+#include "../modules/net/src/tls/Tls.hpp"
 #include "macro/net/Mesh.hpp"
 #include "macro/net/BlobTransfer.hpp"
 #include "macro/net/ModSigning.hpp"
@@ -4514,14 +4515,79 @@ void TestHttpClient() {
     auto r6 = run({http.Send({.method = "POST", .url = base + "/ua", .headers = {{"X-A", "1"}}, .body = {std::byte('h'), std::byte('i')}})});
     CHECK(r6.size() == 1 && r6[0].Text().find("POST /ua HTTP/1.1") == 0 && r6[0].Text().find("X-A: 1") != std::string_view::npos &&
           r6[0].Text().find("Content-Length: 2") != std::string_view::npos && r6[0].Text().find("Accept-Encoding: gzip") != std::string_view::npos);
-    auto r7 = run({http.Send({.url = "https://example.com/"})});
-    CHECK(r7.size() == 1 && r7[0].status == 0 && r7[0].error.find("TLS") != std::string::npos);
     for (Conn& c : conns) { close(c.fd); }
     close(listener);
+    // https: a local TLS server (the same OS library, server side) with the test certificate for 127.0.0.1
+    std::string httpsNote = "no TLS library";
+    if (!HttpClient::TlsLibrary().empty()) {
+        auto readText = [](const char* path) { std::ifstream f(path, std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); };
+        const std::string certPem = readText("tests/data/tls/test-localhost.pem"), keyPem = readText("tests/data/tls/test-localhost.key");
+        const int tl = socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in ta{};
+        ta.sin_family = AF_INET, ta.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        CHECK(bind(tl, reinterpret_cast<sockaddr*>(&ta), sizeof ta) == 0 && listen(tl, 8) == 0);
+        socklen_t tlen = sizeof ta;
+        getsockname(tl, reinterpret_cast<sockaddr*>(&ta), &tlen);
+        fcntl(tl, F_SETFL, O_NONBLOCK);
+        struct TlsConn { int fd; std::unique_ptr<macro::net::tls::Session> s; std::string plain; bool ready = false; };
+        std::vector<TlsConn> tconns;
+        int tAccepted = 0, served = 0;
+        auto serveTls = [&] {
+            for (int fd; (fd = accept(tl, nullptr, nullptr)) >= 0;) {
+                fcntl(fd, F_SETFL, O_NONBLOCK);
+                std::string err;
+                macro::net::tls::Options o;
+                o.server = true, o.certPem = certPem, o.keyPem = keyPem;
+                tconns.push_back({fd, macro::net::tls::Create(o, err)}), ++tAccepted;
+                CHECK(tconns.back().s != nullptr);
+            }
+            for (TlsConn& c : tconns) {
+                if (!c.s) { continue; }
+                char b[8192];
+                for (ssize_t n; (n = recv(c.fd, b, sizeof b, 0)) > 0;) { c.s->PutCipher({reinterpret_cast<const std::byte*>(b), std::size_t(n)}); }
+                if (!c.ready) { c.ready = c.s->Handshake() == macro::net::tls::Session::Progress::Done; }
+                if (c.ready) {
+                    c.s->Read(c.plain);
+                    for (std::size_t end; (end = c.plain.find("\r\n\r\n")) != std::string::npos;) {
+                        c.plain.erase(0, end + 4);
+                        const std::string r = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsecure";
+                        c.s->Write(std::as_bytes(std::span(r))), ++served;
+                    }
+                }
+                std::string out;
+                c.s->TakeCipher(out);
+                if (!out.empty()) { send(c.fd, out.data(), out.size(), MSG_NOSIGNAL); }
+            }
+        };
+        const std::string tbase = "https://127.0.0.1:" + std::to_string(ntohs(ta.sin_port));
+        auto runTls = [&](HttpClient& client, std::vector<std::uint32_t> ids) {
+            std::vector<HttpResponse> done;
+            for (int i = 0; i < 3000 && done.size() < ids.size(); ++i) {
+                serveTls();
+                got.clear(), client.Poll(got);
+                for (auto& r : got) { done.push_back(std::move(r)); }
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+            }
+            return done;
+        };
+        HttpClient untrusting; // (the system store only: a self-signed certificate must be refused)
+        auto bad = runTls(untrusting, {untrusting.Send({.url = tbase + "/x"})});
+        CHECK(bad.size() == 1 && bad[0].status == 0 && bad[0].error.find("certificate") != std::string::npos);
+        HttpClient trusting;
+        trusting.extraCaPem = certPem;
+        auto ok1 = runTls(trusting, {trusting.Send({.url = tbase + "/a"})});
+        auto ok2 = runTls(trusting, {trusting.Send({.url = tbase + "/b"})});
+        CHECK(ok1.size() == 1 && ok1[0].error.empty() && ok1[0].status == 200 && ok1[0].Text() == "secure");
+        CHECK(ok2.size() == 1 && ok2[0].Text() == "secure");
+        CHECK(tAccepted == 2 && served == 2); // (the refused client + one kept-alive TLS connection for both requests)
+        httpsNote = HttpClient::TlsLibrary() + ": local https ok, untrusted certificate refused (" + (bad.empty() ? "?" : bad[0].error) + ")";
+        for (TlsConn& c : tconns) { close(c.fd); }
+        close(tl);
+    }
     // a port nothing listens on: an error, not a hang
     auto r8 = run({http.Send({.url = base + "/len", .timeoutMs = 2000})});
     CHECK(r8.size() == 1 && r8[0].status == 0 && !r8[0].error.empty());
-    std::printf("http client: %d connection(s) for 7 requests to one host; errors: %s / %s\n", accepted, r7[0].error.c_str(), r8.empty() ? "?" : r8[0].error.c_str());
+    std::printf("http client: %d connection(s) for 6 requests to one host; refused port: %s\nhttps: %s\n", accepted, r8.empty() ? "?" : r8[0].error.c_str(), httpsNote.c_str());
 #endif
 }
 

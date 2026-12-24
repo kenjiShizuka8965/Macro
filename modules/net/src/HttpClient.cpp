@@ -4,6 +4,7 @@
 #include <cstring>
 #include <map>
 #include "macro/core/Strings.hpp"
+#include "tls/Tls.hpp"
 
 #if defined(__wasi__) || defined(__EMSCRIPTEN__)
 #define MACRO_HTTP_BROWSER 1
@@ -126,6 +127,8 @@ struct HttpClient::Impl {
         bool connected = false;
         bool reused = false;
         double idleSince = 0;
+        std::shared_ptr<tls::Session> tls; ///< https: the TLS session over this socket
+        std::string cipherOut;             ///< https: encrypted bytes not yet sent
     };
     struct Request {
         std::uint32_t id = 0;
@@ -135,7 +138,7 @@ struct HttpClient::Impl {
         double deadline = 0;
         int redirects = 0;
         Conn conn;
-        enum class State { Connect, Send, Head, Body, Done } state = State::Connect;
+        enum class State { Connect, Handshake, Send, Head, Body, Done } state = State::Connect;
         std::string out;      ///< request bytes not yet sent
         std::size_t sent = 0;
         std::string in;       ///< received, not yet parsed
@@ -153,7 +156,27 @@ struct HttpClient::Impl {
     Decompressor decompress;
     HttpClient* self = nullptr;
 
-    static void Drop(Conn& c) { if (c.socket != kNoSocket) { CloseSocket(c.socket); } c.socket = kNoSocket, c.connected = false; }
+    static void Drop(Conn& c) { if (c.socket != kNoSocket) { CloseSocket(c.socket); } c.socket = kNoSocket, c.connected = false, c.tls.reset(), c.cipherOut.clear(); }
+
+    /// Sends what is queued in cipherOut (https) - false on a socket error.
+    static bool FlushCipher(Conn& c) {
+        while (!c.cipherOut.empty()) {
+            const auto n = send(c.socket, c.cipherOut.data(), int(c.cipherOut.size()), kNoSignal);
+            if (n > 0) { c.cipherOut.erase(0, std::size_t(n)); continue; }
+            return n < 0 && WouldBlock();
+        }
+        return true;
+    }
+    /// Reads what the socket has into `into`; `closed` when the peer closed it (or it failed).
+    static void RawRecv(Conn& c, std::string& into, bool& closed) {
+        char buffer[16384];
+        for (;;) {
+            const auto n = recv(c.socket, buffer, int(sizeof buffer), 0);
+            if (n > 0) { into.append(buffer, std::size_t(n)); if (into.size() > (1u << 20)) { return; } continue; }
+            if (n == 0 || !WouldBlock()) { closed = true; }
+            return;
+        }
+    }
 
     bool Open(Request& r) {
         r.conn = {};
@@ -175,6 +198,14 @@ struct HttpClient::Impl {
         if (c != 0 && !WouldBlock()) { CloseSocket(s); r.resp.error = "cannot connect to " + r.conn.key; return false; }
         r.conn.socket = s;
         r.state = Request::State::Send; // (send() reports when the connect finished or failed)
+        if (r.url.secure) {
+            std::string error;
+            tls::Options o;
+            o.host = r.url.host, o.extraCaPem = self->extraCaPem;
+            r.conn.tls = tls::Create(o, error);
+            if (!r.conn.tls) { Drop(r.conn); r.resp.error = "https: " + error; return false; }
+            r.state = Request::State::Handshake;
+        }
         return true;
     }
 
@@ -296,25 +327,49 @@ struct HttpClient::Impl {
             if (!Open(r)) { return true; }
             Begin(r);
         }
+        bool closed = false;
+        if (r.state == Request::State::Handshake) { // https: TLS first (our socket, the OS library's crypto)
+            if (!FlushCipher(r.conn)) { return Retry(r, "cannot connect to " + r.conn.key); }
+            std::string cipher;
+            RawRecv(r.conn, cipher, closed);
+            r.conn.tls->PutCipher(std::as_bytes(std::span(cipher)));
+            const tls::Session::Progress p = r.conn.tls->Handshake();
+            r.conn.tls->TakeCipher(r.conn.cipherOut);
+            if (!FlushCipher(r.conn)) { return Retry(r, "cannot connect to " + r.conn.key); }
+            if (p == tls::Session::Progress::Failed) { r.resp.error = "https: " + r.conn.tls->Error(); return true; }
+            if (p == tls::Session::Progress::Working) { return closed ? Retry(r, "connection closed during the TLS handshake") : false; }
+            r.state = Request::State::Send;
+        }
         if (r.state == Request::State::Send) {
-            while (r.sent < r.out.size()) {
-                const auto n = send(r.conn.socket, r.out.data() + r.sent, int(r.out.size() - r.sent), kNoSignal);
-                if (n > 0) { r.sent += std::size_t(n); continue; }
-                if (n < 0 && WouldBlock()) { return false; }
-                return Retry(r, "cannot send to " + r.conn.key);
+            if (r.conn.tls) {
+                if (r.sent == 0 && !r.out.empty()) {
+                    if (!r.conn.tls->Write(std::as_bytes(std::span(r.out)))) { return Retry(r, "https: " + r.conn.tls->Error()); }
+                    r.conn.tls->TakeCipher(r.conn.cipherOut), r.sent = r.out.size();
+                }
+                if (!FlushCipher(r.conn)) { return Retry(r, "cannot send to " + r.conn.key); }
+                if (!r.conn.cipherOut.empty()) { return false; }
+            } else {
+                while (r.sent < r.out.size()) {
+                    const auto n = send(r.conn.socket, r.out.data() + r.sent, int(r.out.size() - r.sent), kNoSignal);
+                    if (n > 0) { r.sent += std::size_t(n); continue; }
+                    if (n < 0 && WouldBlock()) { return false; }
+                    return Retry(r, "cannot send to " + r.conn.key);
+                }
             }
             r.state = Request::State::Head;
         }
-        bool closed = false;
-        char buffer[16384];
-        for (;;) {
-            const auto n = recv(r.conn.socket, buffer, int(sizeof buffer), 0);
-            if (n > 0) { r.in.append(buffer, std::size_t(n)), r.gotBytes = true; if (r.in.size() > (1u << 20)) { break; } continue; }
-            if (n == 0) { closed = true; break; }
-            if (WouldBlock()) { break; }
-            closed = true;
-            break;
+        const std::size_t before = r.in.size();
+        if (r.conn.tls) {
+            std::string cipher;
+            RawRecv(r.conn, cipher, closed);
+            r.conn.tls->PutCipher(std::as_bytes(std::span(cipher)));
+            if (!r.conn.tls->Read(r.in)) { closed = true; }
+            r.conn.tls->TakeCipher(r.conn.cipherOut); // (TLS 1.3 may answer: key updates, tickets)
+            FlushCipher(r.conn);
+        } else {
+            RawRecv(r.conn, r.in, closed);
         }
+        r.gotBytes |= r.in.size() > before;
         if (r.state == Request::State::Head) {
             if (!ParseHead(r)) {
                 if (!r.resp.error.empty()) { return true; }
@@ -336,13 +391,12 @@ struct HttpClient::Impl {
         if (r.resp.status >= 300 && r.resp.status < 400 && r.resp.status != 304 && !r.resp.Header("location").empty() && r.redirects < r.req.maxRedirects) {
             const std::string to = Resolve(r.currentUrl, r.resp.Header("location"));
             HttpUrl u;
-            if (ParseHttpUrl(to, u) && !u.secure) {
+            if (ParseHttpUrl(to, u)) {
                 ++r.redirects, r.currentUrl = to, r.url = u, r.retried = false;
                 if (r.resp.status == 303 || ((r.resp.status == 301 || r.resp.status == 302) && r.req.method == "POST")) { r.req.method = "GET", r.req.body.clear(); }
                 r.state = Request::State::Connect;
                 return Step(r);
             }
-            if (u.secure) { r.resp.error = "redirected to https (TLS not available yet): " + to; return true; }
         }
         if (Encoded(r)) {
             std::vector<std::byte> plain;
@@ -376,7 +430,6 @@ std::uint32_t HttpClient::Send(HttpRequest request) {
     Impl::Request& r = m->active[id];
     r.id = id, r.url = u, r.currentUrl = request.url, r.deadline = NowMs() + request.timeoutMs, r.req = std::move(request);
     r.resp.id = id;
-    if (u.secure) { r.resp.error = "https needs TLS, which is not available yet"; r.state = Impl::Request::State::Done; }
     return id;
 }
 
@@ -401,8 +454,8 @@ void HttpClient::Poll(std::vector<HttpResponse>& out) {
     const double now = NowMs();
     for (auto it = m->idle.begin(); it != m->idle.end();) {
         char probe;
-        const auto n = recv(it->socket, &probe, 1, 0);
-        const bool dead = n == 0 || (n < 0 && !WouldBlock()) || n > 0;
+        const auto n = recv(it->socket, &probe, 1, MSG_PEEK);
+        const bool dead = n == 0 || (n < 0 && !WouldBlock()) || (n > 0 && !it->tls); // (TLS may send tickets while idle)
         if (dead || now - it->idleSince > 30000) { Impl::Drop(*it), it = m->idle.erase(it); }
         else { ++it; }
     }
@@ -412,5 +465,6 @@ void HttpClient::SetDecompressor(Decompressor d) { m->decompress = std::move(d);
 std::size_t HttpClient::Pending() const { return m->active.size(); }
 std::size_t HttpClient::IdleConnections() const { return m->idle.size(); }
 #endif
+std::string HttpClient::TlsLibrary() { return tls::Library(); }
 
 } // namespace macro::net

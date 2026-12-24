@@ -7,8 +7,9 @@
 //   const auto id = http.Send({.url = "http://example.com/emotes.json"});
 //   ... every frame:  responses.clear(); http.Poll(responses);   // finished requests (or failed ones: .error)
 //
-// https:// needs TLS through the operating system (planned: SChannel / Network.framework / OpenSSL loaded at run
-// time); until then such requests fail with an error. In a browser the page's fetch() is the planned backend.
+// https:// uses the operating system's TLS library over our sockets: OpenSSL 3 loaded at run time on Linux (SChannel
+// on Windows and Secure Transport on macOS are planned; there https fails with an error for now). In a browser the
+// page's fetch() is the planned backend.
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -71,6 +72,9 @@ public:
     std::size_t IdleConnections() const; ///< kept-alive sockets waiting for the next request to the same host
     std::string userAgent = "MacroEngine";
     std::size_t maxBodyBytes = 64u << 20; ///< larger responses fail ("too large")
+    std::string extraCaPem; ///< https: also trust these PEM certificates (a private server, tests); the system's always
+    /// The TLS library https uses here ("OpenSSL 3.0.13 ..."), empty when there is none.
+    static std::string TlsLibrary();
 private:
     struct Impl;
     std::unique_ptr<Impl> m;

@@ -460,6 +460,7 @@ add_library(macro_net STATIC
     modules/net/src/ChatRoom.cpp
     modules/net/src/WebSocketTransport.cpp
     modules/net/src/HttpClient.cpp
+    modules/net/src/tls/TlsOpenSsl.cpp
     modules/net/src/udp/Datagram.cpp
     modules/net/src/udp/PeerTransport.cpp
     modules/net/src/udp/Aead.cpp
