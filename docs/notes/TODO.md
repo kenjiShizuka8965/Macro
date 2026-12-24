@@ -1166,3 +1166,11 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] Turbo Racers 2P mode (the game is parked until the user unparks it; engine side is ready).
 - [ ] Multi-window: platform window list, a swapchain per window (gfx Renderer per window or AttachWindow(id)), window-tagged input.
 - fixed on the way: BatchRenderer2D crashed on a draw outside any system before the first labelled one (source counter index).
+
+## Memory & testing / path tracer (24 Dec)
+- [x] ASan + LSan over the module tests (CMake + GCC), clean but the miniaudio capture context leak (fixed); CMake lists synced.
+- [x] Pooled per-frame records / KeepWords in GfxScene3D (no per-frame allocation for them in a steady scene).
+- [x] subsystem_stress: imui ladder (~110 ns per widget per frame, ~35 allocations for 10 frames at any size).
+- [ ] Json into an arena; Run+Wait latency (it already spins 64 times then yields: the wake-up dominates); more stress subsystems (audio voices, physics bodies, net loopback).
+- [x] Path tracer v1 (RayTracingSettings::pathTrace): diffuse bounces + sun NEE + sky, progressive accumulation, restart on change; TestPathTracer; lab3d panel toggle.
+- [ ] Path tracer: specular / metal / emissive materials, textures (base colour maps), skip the raster lighting passes while it runs, a denoiser, CPU-side reference export (EXR).

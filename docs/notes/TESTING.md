@@ -187,3 +187,12 @@ Model viewer (`--renderer gfx`, then `--renderer gl` where noted). Khronos sampl
 
 ## lab3d (16 Dec) - user manual test
 Checklist: MacroEngine/docs/testing/lab3d.md (physics sandbox + RaddollV3 spring bones, rendering gallery incl. fog/VAT/AA, ray-traced audio room).
+
+## Module tests under ASan + LSan (24 Dec)
+Zig ships no ASan runtime; clang here lacks it too. GCC 13 works through CMake (source lists synced with build.zig 24 Dec):
+  mkdir /tmp/asan && cd /tmp/asan && CC=gcc CXX=g++ cmake -G Ninja <repo> -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer" -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer" \
+    -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address" && ninja -j2 module_tests gfx_tests
+  cd <repo> && LSAN_OPTIONS=suppressions=/tmp/asan/lsan.supp /tmp/asan/module_tests   (run from the repo root: tests read tests/...)
+Suppressions: driver libraries (libvulkan*, libLLVM, libGLX, libEGL, libgallium, libdrm, libX11, libdbus, libfontconfig).
+Result 24 Dec: all module tests pass, no ASan errors; one real leak fixed (miniaudio capture context never uninitialised).

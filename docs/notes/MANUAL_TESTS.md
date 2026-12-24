@@ -55,3 +55,9 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
   circling the gallery; P1 / P2 labels, a divider. Try with SSR / DoF / AO / sky on (F4 panel) - both halves.
 - Report: frame rate with split on vs off on the 7900 XTX, anything that differs between the halves that should
   not (shadows popping, post effects only in one half), particles running at double speed.
+
+### M9. Path tracer reference (lab3d F4 -> Ray tracing -> "path trace (reference)")
+- Stand still: the image should clean up over a few seconds (soft sky light, colour bleeding, sun shadows); moving
+  restarts it. Bounces slider 1..6.
+- Report: frame time per sample on the 7900 XTX at 1080p, fireflies, anything black / NaN, how it compares with the
+  raster image (it is diffuse-only for now: no specular / metals).

@@ -121,6 +121,12 @@ private:
     std::uint64_t m_frame = 0;      ///< (counts recorded views)
     struct RtCache { std::uint64_t hash = 0, version = 0, builtFrame = 0; gfx::RtScene scene; std::vector<std::uint32_t> info; };
     RtCache m_rt; ///< the ray-traced view's BVH (RayTracingSettings)
+    struct PathState { std::uint64_t hash = 0; std::uint32_t samples = 0; };
+    std::map<std::uint32_t, PathState> m_paths; ///< per render target: path-traced accumulation (RayTracingSettings::pathTrace)
+public:
+    /// Frames accumulated in a target's path-traced image (0: none yet / restarted).
+    std::uint32_t PathSamples(std::uint32_t target) const { const auto it = m_paths.find(target); return it == m_paths.end() ? 0 : it->second.samples; }
+private:
     std::uint64_t m_frameCount = 0; ///< frames (EndFrame): particles step once per frame
     std::unordered_map<std::string, std::unique_ptr<gfx::KernelGraph>> m_litPrograms; ///< lit fragment programs by shape (GfxScene3D.cpp LitProgramKey)
     struct ShadowCache {

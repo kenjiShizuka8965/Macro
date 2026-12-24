@@ -1506,3 +1506,8 @@
 
 ## 2026-12-24 04:54 — plan item 8 (split screen), engine side
 - 2D viewports (views 2..5, scissors, mouse-to-viewport), per-player action maps, lab3d 2-player split (checked in a screenshot). Tests: TestSplitScreen2D, TestPlayerActions. Cache epoch bumped (RenderFrame views). Multi-window and the Turbo Racers 2P mode left (game parked).
+
+## 2026-12-24 05:33 — plan items 9-12 (net batching, memory / ASan, path tracer)
+- Net: IDatagramSocket::SendMany (sendmmsg), PeerTransport::Flush batches all connections; peer / blobs / rendezvous / mesh tests pass. TODO net list brought in line with the code.
+- Memory: pooled GfxScene3D records + KeepWords; imui stress ladder; module tests under ASan + LSan via CMake + GCC (CMake source lists synced): clean except a miniaudio capture-context leak, fixed.
+- Path tracer v1 in GfxScene3D (TestPathTracer: noise 0.026 -> 0.015 over 32 frames, restart on camera move); lab3d panel toggle, screenshot checked (soft sky light, bounce colour).

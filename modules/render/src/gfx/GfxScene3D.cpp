@@ -1679,7 +1679,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     gfx::RtBuffers rtBuffers{};
     gfx::StorageBuffer rtInfo{};
     const RayTracingSettings& rts = view.rayTracing;
-    if (rts.shadows || rts.reflections) {
+    if (rts.shadows || rts.reflections || rts.pathTrace) {
         const std::vector<Draw3D>& rtList = view.rtDraws.empty() ? view.draws : view.rtDraws; // (unculled when the front end gives them)
         std::uint64_t hash = 1469598103934665603ull;
         auto mix = [&](const void* p, std::size_t n) { const auto* b = static_cast<const unsigned char*>(p); for (std::size_t i = 0; i < n; ++i) { hash = (hash ^ b[i]) * 1099511628211ull; } };
@@ -2271,6 +2271,97 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         const Mat4& v = view.view;
         const Vec3 right{v.m[0][0], v.m[1][0], v.m[2][0]}, up{v.m[0][1], v.m[1][1], v.m[2][1]};
         colour = gfx::DrawParticles(f, buffer, pd.settings, colour, depthName, viewProj, right, up, true);
+    }
+    // Path tracing: the lit image replaced by a progressive path-traced one (reference mode)
+    if (rts.pathTrace && m_rt.scene.nodeCount > 0 && rtInfo.IsValid()) {
+        const std::uint32_t W = std::uint32_t(std::max(view.width, 1)), H = std::uint32_t(std::max(view.height, 1));
+        const gfx::ImageDesc d{W, H, gfx::Format::RGBA32F};
+        std::array<float, 4> toSun{0, 1, 0, 0}, sun{0, 0, 0, 0};
+        for (std::size_t li = 0; li < L.pos.size(); ++li) {
+            if (L.pos[li][3] >= 0.5f) { continue; } // (directional only)
+            toSun = {-L.dir[li][0], -L.dir[li][1], -L.dir[li][2], 0}, sun = {L.colour[li][0], L.colour[li][1], L.colour[li][2], 0};
+            if (L.colour[li][3] > 0.5f) { break; }
+        }
+        PathState& ps = m_paths[view.target.value];
+        std::uint64_t h = m_rt.version * 0x9E3779B97F4A7C15ull ^ (std::uint64_t(W) << 32 | H) ^ std::uint64_t(rts.pathBounces) << 56;
+        auto mixF = [&](float v) { h = (h ^ std::bit_cast<std::uint32_t>(v)) * 0x100000001B3ull; };
+        for (int c = 0; c < 4; ++c) { for (int r = 0; r < 4; ++r) { mixF(viewProj.m[c][r]); } }
+        for (float v : toSun) { mixF(v); }
+        for (float v : sun) { mixF(v); }
+        for (float v : L.sky) { mixF(v); }
+        if (h != ps.hash) { ps.hash = h, ps.samples = 0; }
+        const std::string histName = "3D path " + std::to_string(view.target.value);
+        const Image history = f.History(histName, d);
+        const bool trace = ps.samples < std::uint32_t(std::max(rts.pathMaxSamples, 1));
+        const Mat4 inv = viewProj.Inverse();
+        std::vector<std::array<float, 4>> pu;
+        for (int r = 0; r < 4; ++r) { pu.push_back({inv.m[0][r], inv.m[1][r], inv.m[2][r], inv.m[3][r]}); }
+        pu.push_back({view.cameraPosition.x, view.cameraPosition.y, view.cameraPosition.z, 0});
+        pu.push_back(toSun), pu.push_back(sun), pu.push_back(L.sky), pu.push_back(L.ground);
+        pu.push_back({float(ps.samples), 1.0f / float(ps.samples + 1), float(W), float(H)});
+        const int bounces = std::clamp(rts.pathBounces, 1, 8);
+        const Image inputs[] = {history};
+        const gfx::StorageBuffer rtBufs[] = {rtBuffers.nodes, rtBuffers.triangles, rtInfo};
+        const bool hw = f.HardwareRayQuery();
+        colour = f.Kernel(std::string("3D path trace ") + (trace ? "" : "(done) ") + std::to_string(view.target.value), inputs, rtBufs, d, [pu, trace, bounces, hw](KernelContext& k) {
+            using namespace macro::gfx; // (the integer ops of the random hash)
+            k.SetHardwareRayQuery(hw);
+            std::array<Expr, 10> u;
+            for (std::size_t i = 0; i < u.size(); ++i) { u[i] = k.Uniform(pu[i]); }
+            const Expr px = k.Pixel();
+            const Expr prev = k.Sample(0);
+            if (!trace) { return prev; }
+            // random numbers: an integer hash of (pixel, frame, dimension)
+            const Expr seed = IAdd(IMul(ToInt(px.x()), Bits(1973u)), IAdd(IMul(ToInt(px.y()), Bits(9277u)), IMul(ToInt(u[9].x()), Bits(26699u))));
+            auto rnd = [&](std::uint32_t dim) {
+                Expr x = IXor(seed, Bits(dim * 0x9E3779B9u));
+                x = IXor(x, IShr(x, Bits(16u))), x = IMul(x, Bits(0x7feb352du)), x = IXor(x, IShr(x, Bits(15u))), x = IMul(x, Bits(0x846ca68bu)), x = IXor(x, IShr(x, Bits(16u)));
+                return ToFloat(IShr(x, Bits(8u))) * (1.0f / 16777216.0f);
+            };
+            // the camera ray through a jittered point of the pixel (anti-aliasing comes with the accumulation)
+            const Expr sx = (px.x() - 0.5f + rnd(1)) / u[9].z() * 2.0f - 1.0f, sy = 1.0f - (px.y() - 0.5f + rnd(2)) / u[9].w() * 2.0f;
+            const Expr clip = Combine(sx, sy, Expr(0.5f), Expr(1.0f));
+            const Expr wp = Combine(Dot4(u[0], clip), Dot4(u[1], clip), Dot4(u[2], clip), Dot4(u[3], clip));
+            const Expr cam = Combine(u[4].x(), u[4].y(), u[4].z(), Expr(0.0f));
+            const Expr dir0 = Normalize3(Combine(wp.x() / wp.w(), wp.y() / wp.w(), wp.z() / wp.w(), Expr(0.0f)) - cam);
+            auto skyOf = [&](Expr d) { return Mix(u[8], u[7], Saturate(d.y() * 0.5f + 0.5f)); };
+            Expr origin = Combine(cam.x(), cam.y(), cam.z(), Expr(1.0f)); // w: still going
+            Expr dir = dir0, through = Expr(1.0f), radiance = Expr(0.0f);
+            for (int b = 0; b < bounces; ++b) { // (unrolled: each bounce its own trace)
+                const Expr alive = origin.w();
+                const Expr o = Select(alive - 0.5f, origin, Combine(1e9f, 1e9f, 1e9f, 0.0f));
+                const Expr hit = gfx::RtTrace(k, 0, 1, Combine(o.x(), o.y(), o.z(), Expr(0.0f)), dir, 1000.0f, false, 1024);
+                const Expr missed = Less(hit.y(), Expr(-0.5f)) * alive;
+                radiance = radiance + through * skyOf(dir) * missed;
+                const Expr hitNow = Less(Expr(-0.5f), hit.y()) * alive;
+                const Expr at = gfx::IMul(gfx::ToInt(Max(hit.y(), Expr(0.0f))), gfx::Bits(16));
+                const Expr albedo = k.Load(2, at);
+                const Expr bu = hit.z(), bv = hit.w();
+                Expr n = Normalize3(Xyz(k.Load(2, gfx::IAdd(at, gfx::Bits(4)))) * (1.0f - bu - bv) + Xyz(k.Load(2, gfx::IAdd(at, gfx::Bits(8)))) * bu +
+                                    Xyz(k.Load(2, gfx::IAdd(at, gfx::Bits(12)))) * bv);
+                n = n * Select(Dot3(n, dir), Expr(-1.0f), Expr(1.0f)); // facing the ray
+                const Expr p = Combine(o.x(), o.y(), o.z(), Expr(0.0f)) + dir * hit.x() + n * 1e-3f;
+                // the sun: a shadow ray (next-event estimation)
+                const Expr ndl = Max(Dot3(n, u[5]), Expr(0.0f));
+                const Expr shadowOrigin = Select(hitNow * ndl - 1e-4f, p, Combine(1e9f, 1e9f, 1e9f, 0.0f));
+                const Expr shadow = gfx::RtTrace(k, 0, 1, shadowOrigin, u[5], 1000.0f, true, 1024);
+                const Expr lit = Less(shadow.y(), Expr(-0.5f)) * hitNow * ndl;
+                radiance = radiance + through * albedo * u[6] * lit;
+                // the next bounce: cosine-weighted (the cosine and 1/pi cancel against the pdf: throughput x albedo)
+                const Expr r1 = rnd(10 + 2 * std::uint32_t(b)), r2 = rnd(11 + 2 * std::uint32_t(b));
+                const Expr helper = Select(Less(Abs(n.y()), Expr(0.99f)), Combine(0.0f, 1.0f, 0.0f, 0.0f), Combine(1.0f, 0.0f, 0.0f, 0.0f));
+                const Expr t = Normalize3(Combine(helper.y() * n.z() - helper.z() * n.y(), helper.z() * n.x() - helper.x() * n.z(), helper.x() * n.y() - helper.y() * n.x(), 0.0f));
+                const Expr bt = Combine(n.y() * t.z() - n.z() * t.y(), n.z() * t.x() - n.x() * t.z(), n.x() * t.y() - n.y() * t.x(), 0.0f);
+                const Expr radial = Sqrt(r1), phi = r2 * 6.2831853f;
+                dir = Normalize3(t * (radial * Cos(phi)) + bt * (radial * Sin(phi)) + n * Sqrt(Max(1.0f - r1, Expr(0.0f))));
+                through = through * Combine(albedo.x(), albedo.y(), albedo.z(), Expr(1.0f));
+                origin = Combine(p.x(), p.y(), p.z(), hitNow);
+            }
+            const Expr sample = Combine(radiance.x(), radiance.y(), radiance.z(), Expr(1.0f));
+            return prev + (sample - prev) * u[9].y(); // running mean (the first frame: the sample itself)
+        });
+        f.StoreHistory(histName, colour);
+        if (trace) { ++ps.samples; }
     }
     // Post anti-aliasing on the lit view (SMAA by default).
     if (ssrHistory.IsValid()) { f.StoreHistory(ssrHistoryName, colour); }

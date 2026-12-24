@@ -26,6 +26,7 @@
 #endif
 
 #include "macro/core/Bvh.hpp"
+#include "macro/core/ui/Imui.hpp"
 #include "macro/core/Ecs.hpp"
 #include "macro/core/EventQueue.hpp"
 #include "macro/core/JobSystem.hpp"
@@ -137,7 +138,7 @@ int main(int argc, char** argv) {
         if (a == "--budget" && i + 1 < argc) { budgetMs = std::atof(argv[++i]) * 1000.0; }
         else if (a == "--only" && i + 1 < argc) { only = "," + std::string(argv[++i]) + ","; }
         else if (a == "--json" && i + 1 < argc) { jsonPath = argv[++i]; }
-        else { std::printf("usage: subsystem_stress [--only ecs,jobs,events,json,bvh] [--budget seconds] [--json file]\n"); return 2; }
+        else { std::printf("usage: subsystem_stress [--only ecs,jobs,events,json,bvh,imui] [--budget seconds] [--json file]\n"); return 2; }
     }
     g_steps.reserve(4096), g_leaks.reserve(64); // (the report's own storage must not grow inside a leak check)
     auto want = [&](const char* name) { return only.empty() || only.find("," + std::string(name) + ",") != std::string::npos; };
@@ -229,6 +230,32 @@ int main(int argc, char** argv) {
         });
     });
 
+    subsystem("imui", [&] {
+        // a tool panel of n widgets (buttons / sliders / checkboxes / text), 10 frames: layout + draw list per frame
+        Ladder("imui", "widgets x10 frames", 64, 1u << 20, budgetMs, [](std::uint64_t n) {
+            macro::imui::Context ui;
+            float v = 0.5f;
+            bool b = false;
+            for (int frame = 0; frame < 10; ++frame) {
+                macro::imui::Input in;
+                in.viewport = {1920, 1080}, in.mouse = {100, 100};
+                ui.BeginFrame(in);
+                ui.Begin("stress", {10, 10}, {400, 1000});
+                for (std::uint64_t i = 0; i < n; ++i) {
+                    ui.PushId(int(i));
+                    switch (i & 3) {
+                        case 0: ui.Button("button"); break;
+                        case 1: ui.SliderFloat("slider", &v, 0.0f, 1.0f); break;
+                        case 2: ui.Checkbox("check", &b); break;
+                        default: ui.Text("some text"); break;
+                    }
+                    ui.PopId();
+                }
+                ui.End();
+                ui.EndFrame();
+            }
+        });
+    });
     std::printf("\nheap: %llu allocations, %llu frees, %.1f MB allocated in all, %.1f MB peak RSS\n", (unsigned long long)g_allocs.load(), (unsigned long long)g_frees.load(),
                 double(g_bytes.load()) / (1024.0 * 1024.0), PeakRssMb());
     for (const Leak& l : g_leaks) { std::printf("LEAK? %s: %lld bytes still live after its tests\n", l.subsystem.c_str(), (long long)l.bytes); }

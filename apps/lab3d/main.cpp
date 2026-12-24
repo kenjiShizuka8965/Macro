@@ -411,6 +411,9 @@ private:
                 m_ui.SliderFloat("selective rate", &m_rt.reflectionRate, 0.0f, 1.0f);
                 m_ui.Tooltip("0: every pixel; above 0 a blue-noise subset weighted 1/p (needs TAA)");
                 m_ui.SliderFloat("fovea", &m_rt.fovea, 0.0f, 1.0f);
+                m_ui.Checkbox("path trace (reference)", &m_rt.pathTrace);
+                m_ui.Tooltip("the whole view path traced and accumulated while nothing moves (slow)");
+                m_ui.SliderInt("bounces", &m_rt.pathBounces, 1, 6);
             }
             if (m_ui.CollapsingHeader("Camera")) {
                 m_ui.Checkbox("auto exposure (X)", &m_autoExposure), m_ui.SameLine(), m_ui.Checkbox("grading (Z)", &m_grading);

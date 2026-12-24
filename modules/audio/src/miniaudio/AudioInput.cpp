@@ -87,7 +87,10 @@ public:
 class MiniaudioInput final : public BufferedInput {
 public:
     explicit MiniaudioInput(bool nullBackend) : m_null(nullBackend) {}
-    ~MiniaudioInput() override { Close(); }
+    ~MiniaudioInput() override {
+        Close();
+        if (m_hasContext) { ma_context_uninit(&m_context), m_hasContext = false; } // (frees the device lists Devices() asked for)
+    }
     std::vector<AudioInputDevice> Devices() override {
         std::vector<AudioInputDevice> out;
         if (!EnsureContext()) { return out; }

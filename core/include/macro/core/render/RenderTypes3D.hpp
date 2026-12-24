@@ -153,6 +153,12 @@ struct RayTracingSettings {
     /// blue-noise pattern that moves every frame, and weights its result by 1 / probability - TAA averages the
     /// pixels that traced over frames (unbiased; noisy without TAA). Low-benefit pixels trace rarely, mirrors always.
     float reflectionRate = 0.0f;
+    /// Path tracing (reference renders, bake previews): the view's lighting traced instead of shaded - diffuse
+    /// bounces on base colours, the sun through shadow rays, the sky for rays that escape - and accumulated while
+    /// the camera, the sun and the BVH stay the same (any change starts again). Slow by design; compare with it.
+    bool pathTrace = false;
+    int pathBounces = 3;
+    int pathMaxSamples = 4096; ///< stop tracing once this many frames are in (the image is then just shown)
     std::uint32_t maxTriangles = 150000; ///< nearest draws first; farther ones are left out of the BVH
     int rebuildFrames = 10;             ///< a changed scene rebuilds the BVH at most this often (moving objects lag)
 };

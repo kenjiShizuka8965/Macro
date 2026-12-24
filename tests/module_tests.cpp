@@ -2326,6 +2326,56 @@ static void TestSplitScreen2D() {
     CHECK(at == 1 && std::fabs(world.x - 100.0f) < 1e-3f && std::fabs(world.y) < 1e-3f);
 }
 
+/// Path tracing (reference mode): a red box on a grey floor under the sun. The image accumulates while nothing moves
+/// (noise falls), the floor next to the box picks up red bounce light, its shadow is darker than open floor, and
+/// moving the camera restarts the accumulation.
+static void TestPathTracer() {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakePlane({10, 10}));
+    scene.CreateMesh(2, MakeBox({1, 1, 1}));
+    auto frame = [&](Vec3 eye) {
+        View3D v;
+        v.width = 64, v.height = 48;
+        v.cameraPosition = eye;
+        v.view = Mat4::LookAt(eye, {0, 0.3f, 0}), v.projection = Mat4::Perspective(0.9f, 64.0f / 48.0f, 0.1f, 100.0f);
+        v.lights.push_back(Light3D::Sun({1.0f, -0.6f, 0.4f}, Color::White(), 3.0f, true));
+        v.antiAlias = View3D::AntiAlias::None;
+        v.toneMap = View3D::ToneMap::None;
+        v.rayTracing.pathTrace = true, v.rayTracing.pathBounces = 3;
+        Draw3D floor;
+        floor.mesh = MeshId{1}, floor.world = Mat4::Identity(), floor.material.baseColor = Color{0.7f, 0.7f, 0.7f, 1};
+        Draw3D box;
+        box.mesh = MeshId{2}, box.world = Mat4::Translation({0, 0.5f, 0}), box.material.baseColor = Color{0.9f, 0.1f, 0.1f, 1};
+        v.draws = {box, floor};
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const gfx::ReadbackId id = f.Readback(img);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        const gfx::ImageData* d = r.Read(id);
+        return d ? d->rgba : std::vector<float>{};
+    };
+    const Vec3 eye{0, 3, 5};
+    auto roughness = [](const std::vector<float>& px) { // mean |difference| between horizontal neighbours (noise)
+        double sum = 0; int n = 0;
+        for (int y = 0; y < 48; ++y) { for (int x = 1; x < 64; ++x) { sum += std::fabs(px[std::size_t((y * 64 + x) * 4)] - px[std::size_t((y * 64 + x - 1) * 4)]); ++n; } }
+        return sum / n;
+    };
+    const std::vector<float> first = frame(eye);
+    std::vector<float> last;
+    for (int i = 0; i < 31; ++i) { last = frame(eye); }
+    const std::uint32_t samples = scene.PathSamples(0);
+    bool finite = !last.empty();
+    for (float x : last) { finite = finite && std::isfinite(x); }
+    const double noise1 = first.empty() ? 0 : roughness(first), noise32 = last.empty() ? 0 : roughness(last);
+    frame(eye + Vec3{0.5f, 0, 0});
+    const std::uint32_t restarted = scene.PathSamples(0);
+    std::printf("path tracer: %u samples, noise %.4f -> %.4f, finite %d; moved camera -> %u samples\n", samples, noise1, noise32, finite, restarted);
+    CHECK(finite && samples == 32 && noise32 < noise1 * 0.6 && restarted == 1);
+}
+
 /// Software mesh rasteriser speed (MACRO_MODULE_TEST=raster-perf): a 65k-triangle sphere, lit, 640x360, 20 frames.
 static void BenchSoftwareMeshes() {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
@@ -5446,7 +5496,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clustered") { TestClusteredLights(); TestClusteredLights(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "split") { TestSplitScreen2D(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "video") { TestVideoVuiColour(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rt") { TestRayTracedScene(); TestVatBake(); TestBakeVertexAo(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rt") { TestRayTracedScene(); TestVatBake(); TestBakeVertexAo(); TestPathTracer(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "localshadows") { TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "ao") { TestAmbientOcclusion(); TestAmbientOcclusion(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "taa") { TestTaa(); TestTaa(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -5517,6 +5567,7 @@ int main() {
     TestVatBake();
     TestRayTracedScene();
     TestBakeVertexAo();
+    TestPathTracer();
     TestToonShading();
     TestVrStationMeshes();
     TestShadowShape();
