@@ -3707,6 +3707,12 @@ bool Document::FlowContainer(NodeId c) const {
     if (!m_standards || m_nodes[c].tag == "#text" || Orthogonal(c)) { return false; }
     if (!m_nodes[c].src.empty() || m_nodes[c].image.IsValid() || (m_nodes[c].media && m_nodes[c].media->embedTried)) { return false; } // (replaced elements: sized by their content)
     if (m_nodes[c].edit) { return false; } // (fields: `rows` lines of their own text, not a flow of children - in a flex row they collapsed to their padding)
+    if (!m_nodes[c].text.empty()) { // text the game set (textContent) on an element with no element children: its own lines,
+                                    // as in a flex row (a block flow only lays out children: the text vanished)
+        bool elementChild = false;
+        for (NodeId k : m_nodes[c].children) { elementChild |= m_nodes[k].tag != "#text"; }
+        if (!elementChild) { return false; }
+    }
     const Display d = m_nodes[c].style.display;
     return d == Display::Block || d == Display::ListItem || d == Display::FlowRoot || d == Display::InlineBlock || d == Display::TableCell;
 }
