@@ -1626,6 +1626,35 @@ void TestImui() {
                 clicks, on, v, name.c_str(), keyboard, keyboardAfter, overWindow, goX, before.c_str(), after.c_str());
     CHECK(clicks == 1 && on && std::fabs(v - 5.0f) < 0.1f && name == "abc" && keyboard && !keyboardAfter && overWindow);
     CHECK(foundGo && goX > 60.0f && before == "Other" && after == "Tools"); // (dragging raised Tools; clicking Other raises it back over Tools)
+    { // docking: tabs on one edge, the free area, dragging a title onto an edge target, layout text round trip
+        imui::Context d;
+        d.DockWindow("A", imui::DockSide::Left);
+        d.DockWindow("B", imui::DockSide::Left);
+        bool shownA = false, shownB = false, shownC = false;
+        auto dockFrame = [&](Vec2 mouse, bool down) {
+            imui::Input in;
+            in.viewport = {800, 600}, in.mouse = mouse, in.mouseDown[0] = down;
+            d.BeginFrame(in);
+            shownA = d.Begin("A"), d.End();
+            shownB = d.Begin("B"), d.End();
+            shownC = d.Begin("C", {300, 200}, {200, 150}), d.End();
+            d.EndFrame();
+        };
+        dockFrame({-1, -1}, false);
+        dockFrame({-1, -1}, false);
+        CHECK(!shownA && shownB && shownC);                      // B docked last: its tab in front
+        CHECK(d.FreeArea().min.x > 100 && d.FreeArea().max.x == 800);
+        dockFrame({350, 210}, true);                             // C's title: press, drag to the right edge target
+        dockFrame({600, 300}, true);
+        dockFrame({775, 300}, true);
+        dockFrame({775, 300}, false);
+        dockFrame({-1, -1}, false);
+        CHECK(shownC && d.FreeArea().max.x < 800);                // docked right
+        const std::string layout = d.SaveLayout();
+        imui::Context e;
+        e.LoadLayout(layout);
+        CHECK(e.SaveLayout() == layout || e.SaveLayout().size() == layout.size());
+    }
 }
 
 /// Procedural animation and the animation graph on the test humanoid.

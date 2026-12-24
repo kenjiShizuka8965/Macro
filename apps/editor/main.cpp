@@ -96,12 +96,23 @@ public:
         m_input->DefineAction({.name = "Editor.Scale", .type = ActionType::Button, .bindings = {B::FromKey(Key::R)}});
         // types used by the inspector must be registered before the first frame
         (void)MACRO_TYPEINFO(Spinner), (void)MACRO_TYPEINFO(Bobber), (void)MACRO_TYPEINFO(Marker);
+        // panels: docked (drag a title to an edge target to re-dock, drag a tab out to float); the layout is kept
+        if (const std::string layout = ReadFile(LayoutPath()); !layout.empty()) { m_ui.LoadLayout(layout); }
+        else {
+            m_ui.LoadLayout("sizes 280 330 124 200\n");
+            m_ui.DockWindow("Toolbar", imui::DockSide::Top);
+            m_ui.DockWindow("Hierarchy", imui::DockSide::Left);
+            m_ui.DockWindow("Assets", imui::DockSide::Left);
+            m_ui.DockWindow("Inspector", imui::DockSide::Right);
+            m_ui.DockWindow("Hierarchy", imui::DockSide::Left); // (its tab in front)
+        }
         if (fs::exists(m_scenePath)) { Open(); } else { NewScene(); }
         ctx.scheduler->Add("Editor.Update", Phase::Update, [this](World&, const FrameTime& t) { Update(t.unscaledDeltaTime); }, ctx.owner);
         ctx.scheduler->Add("Editor.Draw", Phase::Render, [this](World&, const FrameTime&) { Draw(); }, ctx.owner);
         return true;
     }
-    void Shutdown(EngineContext&) override {}
+    void Shutdown(EngineContext&) override { WriteFile(LayoutPath(), m_ui.SaveLayout()); }
+    fs::path LayoutPath() const { return Folder() / "layout.txt"; }
 
 private:
     // ---- scene ----------------------------------------------------------------------------------------------

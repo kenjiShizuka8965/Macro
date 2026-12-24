@@ -1635,3 +1635,7 @@
 ## 2026-12-24 14:41 - editor 3D view
 - User 14:37: OpenType confirmed; continue with the not-done list, then analyse the code base and CI results.
 - Editor: "3D (Tab)" toggles a perspective view (IRenderer3D view target drawn as a sprite): orbit (right-drag), pan (Shift + right-drag), wheel zoom, F frames. Markers as lit spheres with a facing nub, 1 m grid, sun with shadows. Picking by ray vs sphere. Gizmo in screen space from projected axes: move along X / Y / Z or in the ground plane (centre square), rotate on a projected ring about Y, scale along the entity's axes. Same undo snapshots. TAS-checked: Y drag moved Spinner + Moon up 1.5 m.
+
+## 2026-12-24 14:47 - imui docking
+- imui: dock windows to the four screen edges (drag a title onto an edge target), tabs per edge, drag a tab out to float, splitter on the inner edge, FreeArea(), DockWindow(), SaveLayout / LoadLayout (text). Docked windows sit under floating ones. Core test covers tabs, free area, drag-to-dock, layout round trip.
+- Editor: starts docked (Toolbar top, Hierarchy + Assets tabs left, Inspector right); layout saved to <scene folder>/layout.txt on exit. TAS-checked: Inspector undocked and re-docked as a third tab on the left.

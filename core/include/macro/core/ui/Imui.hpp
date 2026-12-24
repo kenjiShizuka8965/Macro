@@ -19,6 +19,11 @@
 // the bottom-right corner, collapsed (click the triangle) and are raised when clicked; content scrolls with the wheel.
 // Ids come from labels ("Save##2" shows "Save" with id "Save##2") and the PushId stack. WantMouse() / WantKeyboard()
 // say when the UI took the input (a game then ignores it).
+//
+// Docking: drag a window by its title onto one of the four targets that appear at the screen edges to dock it there;
+// windows docked to the same edge become tabs. Drag a tab out to float it again; drag the inner edge of a docked area
+// to resize it. FreeArea() is what the docked areas leave (a 3D view goes there); SaveLayout / LoadLayout keep it.
+//   ui.DockWindow("Inspector", imui::DockSide::Right);   // a starting layout (before or after the window's Begin)
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -38,6 +43,8 @@ class IClipboard;
 } // namespace macro
 
 namespace macro::imui {
+
+enum class DockSide : std::uint8_t { None, Left, Right, Top, Bottom };
 
 /// One frame of input, in window pixels (top-left origin).
 struct Input {
@@ -90,6 +97,13 @@ public:
     /// Returns false when collapsed or closed (skip its contents, still call End). `open`: shows a close button.
     bool Begin(std::string_view title, Vec2 position = {40, 40}, Vec2 size = {300, 240}, bool* open = nullptr);
     void End();
+    /// Docks a window (by its title) to an edge; DockSide::None floats it.
+    void DockWindow(std::string_view title, DockSide side);
+    /// The display minus the docked areas (window pixels, top-left origin), as of this frame.
+    Rect FreeArea() const { return m_free; }
+    /// Window positions, sizes and docking as text, and back (unknown titles are kept for when they appear).
+    std::string SaveLayout() const;
+    void LoadLayout(std::string_view text);
 
     // ---- layout
     void SameLine(float spacing = -1.0f);
@@ -141,7 +155,15 @@ private:
         std::uint64_t lastFrame = 0;
         std::vector<Draw> draws;        ///< this frame's
         Id id = 0;
+        DockSide dock = DockSide::None;
+        Vec2 floatSize{};               ///< its size before docking (restored when it floats again)
+        std::uint32_t dockSerial = 0;   ///< tab order within its edge
+        bool hiddenTab = false;         ///< docked behind another tab this frame
     };
+    static Id WindowId(std::string_view title);
+    void Dock(Window& w, DockSide side);
+    void DockLayout();                                      ///< the edges' rectangles from the live docked windows
+    bool BeginDocked(Window& w, Id id);                     ///< tab bar + splitter; false for a hidden tab
     Id MakeId(std::string_view label) const;
     static std::string_view Shown(std::string_view label);
     Rect Place(Vec2 size);                                  ///< the next item's rectangle in the current window
@@ -170,6 +192,12 @@ private:
     std::unordered_map<Id, TextEdit> m_edits;
     Id m_comboOpen = 0;
     std::vector<Draw> m_overlay;                            ///< tooltips / combo lists: above every window
+    float m_dockSize[5] = {0, 260, 300, 90, 200};           ///< per DockSide: width (left / right) or height (top / bottom)
+    Rect m_dockRect[5]{};
+    Id m_dockActive[5] = {};                                ///< the shown tab per edge
+    Id m_dockDrag = 0;                                      ///< the floating window being dragged (targets shown)
+    std::uint32_t m_dockSerial = 0;
+    Rect m_free{};
     std::vector<Draw> m_out;
 };
 

@@ -59,15 +59,21 @@ void Context::BeginFrame(const Input& input) {
     ++m_frame;
     m_hot = 0, m_overlay.clear(), m_out.clear();
     // the window under the mouse: the topmost one containing it (from last frame's rectangles)
+    DockLayout();
     m_hoverWindow = 0;
     int best = -1;
     for (auto& [id, w] : m_windows) {
-        if (w.lastFrame + 1 < m_frame) { continue; }
+        if (w.lastFrame + 1 < m_frame || w.hiddenTab) { continue; }
+        if (w.dock != DockSide::None) { // docked: below every floating window
+            const Rect a = m_dockRect[int(w.dock)];
+            if (Inside(a, m_in.mouse) && best < 0) { best = 0, m_hoverWindow = id; }
+            continue;
+        }
         const Rect r{w.pos, w.pos + (w.collapsed ? Vec2{w.size.x, style.titleHeight} : w.size)};
         if (Inside(r, m_in.mouse) && w.order > best) { best = w.order, m_hoverWindow = id; }
     }
     m_wantMouse = m_hoverWindow != 0 || m_active != 0;
-    if (m_pressed && m_hoverWindow) { m_windows[m_hoverWindow].order = ++m_topOrder; } // raise
+    if (m_pressed && m_hoverWindow && m_windows[m_hoverWindow].dock == DockSide::None) { m_windows[m_hoverWindow].order = ++m_topOrder; } // raise
     if (m_pressed && !m_hoverWindow) { m_focus = 0; }                                  // click outside: no text focus
 }
 
@@ -75,7 +81,10 @@ void Context::EndFrame() {
     if (!m_in.mouseDown[0]) { m_active = 0; }
     std::vector<Window*> shown;
     for (auto& [id, w] : m_windows) { if (w.lastFrame == m_frame) { shown.push_back(&w); } }
-    std::sort(shown.begin(), shown.end(), [](const Window* a, const Window* b) { return a->order < b->order; });
+    std::sort(shown.begin(), shown.end(), [](const Window* a, const Window* b) { // docked first (underneath), then by z
+        const bool da = a->dock != DockSide::None, db = b->dock != DockSide::None;
+        return da != db ? da : a->order < b->order;
+    });
     for (Window* w : shown) { m_out.insert(m_out.end(), w->draws.begin(), w->draws.end()); }
     m_out.insert(m_out.end(), m_overlay.begin(), m_overlay.end());
 }
@@ -133,15 +142,104 @@ bool Context::Behaviour(Id id, Rect r, bool* held) {
 
 // ---- windows -------------------------------------------------------------------------------------------------------
 
+Context::Id Context::WindowId(std::string_view title) { return Fnv(title, 0x77696e646f77ull) | 1u; }
+
+void Context::Dock(Window& w, DockSide side) {
+    if (w.dock == side) { if (side != DockSide::None) { m_dockActive[int(side)] = w.id; } return; } // (again: its tab shown)
+    if (w.dock == DockSide::None) { w.floatSize = w.size; }
+    else if (side == DockSide::None) { w.size = w.floatSize.x > 0 ? w.floatSize : w.size; }
+    w.dock = side, w.collapsed = false;
+    if (side != DockSide::None) { w.dockSerial = ++m_dockSerial, m_dockActive[int(side)] = w.id; }
+}
+
+void Context::DockWindow(std::string_view title, DockSide side) {
+    auto [it, fresh] = m_windows.try_emplace(WindowId(title));
+    Window& w = it->second;
+    if (fresh) { w.title = std::string(title), w.id = it->first, w.size = {300, 240}, w.pos = {40, 40}, w.order = ++m_topOrder; }
+    Dock(w, side);
+}
+
+void Context::DockLayout() {
+    bool used[5] = {};
+    for (const auto& [id, w] : m_windows) { if (w.dock != DockSide::None && w.lastFrame + 1 >= m_frame) { used[int(w.dock)] = true; } }
+    const Vec2 v = m_in.viewport;
+    for (int s = 1; s < 5; ++s) { m_dockSize[s] = std::clamp(m_dockSize[s], 60.0f, (s <= 2 ? v.x : v.y) * 0.45f); }
+    const float top = used[3] ? m_dockSize[3] : 0, bottom = used[4] ? m_dockSize[4] : 0;
+    const float left = used[1] ? m_dockSize[1] : 0, right = used[2] ? m_dockSize[2] : 0;
+    m_dockRect[3] = {{0, 0}, {v.x, top}};
+    m_dockRect[4] = {{0, v.y - bottom}, {v.x, v.y}};
+    m_dockRect[1] = {{0, top}, {left, v.y - bottom}};
+    m_dockRect[2] = {{v.x - right, top}, {v.x, v.y - bottom}};
+    m_free = {{left, top}, {v.x - right, v.y - bottom}};
+}
+
+bool Context::BeginDocked(Window& w, Id id) {
+    const int side = int(w.dock);
+    const Rect area = m_dockRect[side];
+    w.pos = area.min, w.size = area.max - area.min;
+    // the edge's tabs, in docking order; the shown one is m_dockActive (the first if that one is gone)
+    std::vector<Window*> tabs;
+    for (auto& [tid, t] : m_windows) { if (t.dock == w.dock && (t.lastFrame + 1 >= m_frame || &t == &w)) { tabs.push_back(&t); } }
+    std::sort(tabs.begin(), tabs.end(), [](const Window* a, const Window* b) { return a->dockSerial < b->dockSerial; });
+    if (std::none_of(tabs.begin(), tabs.end(), [&](const Window* t) { return t->id == m_dockActive[side]; })) { m_dockActive[side] = tabs.front()->id; }
+    w.hiddenTab = m_dockActive[side] != id;
+    if (w.hiddenTab) { return false; }
+    const float th = style.titleHeight;
+    AddRect({w.pos, w.pos + w.size}, style.window, 0);
+    AddRect({w.pos, w.pos + Vec2{w.size.x, th}}, style.title, 0);
+    float x = w.pos.x + 2;
+    for (Window* t : tabs) { // a tab: click shows it, dragging it out floats it
+        const std::string_view label = Shown(t->title);
+        const float tw = Measure(label) + 18;
+        const Rect r{{x, w.pos.y + 2}, {x + tw, w.pos.y + th}};
+        const Id tabId = t->id ^ 0x5;
+        bool held = false;
+        const bool wasActive = m_active == tabId;
+        Behaviour(tabId, r, &held);
+        if (held && !wasActive) { m_dragOffset = m_in.mouse; }
+        if (held) {
+            m_dockActive[side] = t->id;
+            if ((m_in.mouse - m_dragOffset).Length() > 10) { // out: float at the pointer, keep dragging by its title
+                Dock(*t, DockSide::None);
+                t->pos = m_in.mouse - Vec2{30, th * 0.5f}, t->order = ++m_topOrder;
+                m_active = t->id ^ 0x1, m_dragOffset = m_in.mouse - t->pos, m_dockDrag = t->id;
+            }
+        }
+        AddRect(r, t->id == id ? style.titleActive : (m_hot == tabId ? style.frameHot : style.title), 3);
+        AddText(r.min + Vec2{9, (th - 2 - style.fontSize) * 0.5f}, label, t->id == id ? style.text : style.textDim);
+        x += tw + 2;
+    }
+    // splitter: the inner edge
+    Rect split{};
+    if (w.dock == DockSide::Left) { split = {{area.max.x - 5, area.min.y}, {area.max.x, area.max.y}}; }
+    if (w.dock == DockSide::Right) { split = {{area.min.x, area.min.y}, {area.min.x + 5, area.max.y}}; }
+    if (w.dock == DockSide::Top) { split = {{area.min.x, area.max.y - 5}, {area.max.x, area.max.y}}; }
+    if (w.dock == DockSide::Bottom) { split = {{area.min.x, area.min.y}, {area.max.x, area.min.y + 5}}; }
+    bool resizing = false;
+    Behaviour(id ^ 0x6, split, &resizing);
+    if (resizing) {
+        const Vec2 v = m_in.viewport;
+        m_dockSize[side] = w.dock == DockSide::Left ? m_in.mouse.x : w.dock == DockSide::Right ? v.x - m_in.mouse.x
+                         : w.dock == DockSide::Top ? m_in.mouse.y : v.y - m_in.mouse.y;
+    }
+    if (resizing || m_hot == (id ^ 0x6)) { AddRect(split, style.accent, 0); }
+    Add({Draw::Kind::Outline, {w.pos, w.pos + w.size}, style.border, 0, {}});
+    return true;
+}
+
 bool Context::Begin(std::string_view title, Vec2 position, Vec2 size, bool* open) {
-    const Id id = Fnv(title, 0x77696e646f77ull) | 1u;
+    const Id id = WindowId(title);
     auto [it, fresh] = m_windows.try_emplace(id);
     Window& w = it->second;
     if (fresh) { w.title = std::string(title), w.pos = position, w.size = size, w.order = ++m_topOrder, w.id = id; }
-    w.lastFrame = m_frame, w.draws.clear();
+    if (w.title.empty()) { w.title = std::string(title); }
+    w.lastFrame = m_frame, w.draws.clear(), w.hiddenTab = false;
     m_current = &w;
     m_idStack.push_back(Fnv(title, 0x9e3779b97f4a7c15ull));
     const float th = style.titleHeight;
+    if (w.dock != DockSide::None) {
+        if (!BeginDocked(w, id)) { return false; }
+    } else {
     // title bar: drag; the triangle collapses; the cross closes
     const Rect bar{w.pos, w.pos + Vec2{w.size.x, th}};
     const Rect toggle{w.pos, w.pos + Vec2{th, th}};
@@ -165,6 +263,25 @@ bool Context::Begin(std::string_view title, Vec2 position, Vec2 size, bool* open
         if (resizing && !was) { m_dragOffset = w.pos + w.size - m_in.mouse; }
         if (resizing) { w.size = {std::max(m_in.mouse.x + m_dragOffset.x - w.pos.x, 120.0f), std::max(m_in.mouse.y + m_dragOffset.y - w.pos.y, th + 40)}; }
     }
+    // docking: while the title is dragged, targets at the screen edges; let go over one to dock there
+    const DockSide sides[4] = {DockSide::Left, DockSide::Right, DockSide::Top, DockSide::Bottom};
+    const Vec2 v = m_in.viewport, mid = v * 0.5f;
+    const Rect targets[4] = {{{8, mid.y - 22}, {52, mid.y + 22}}, {{v.x - 52, mid.y - 22}, {v.x - 8, mid.y + 22}},
+                             {{mid.x - 22, 8}, {mid.x + 22, 52}}, {{mid.x - 22, v.y - 52}, {mid.x + 22, v.y - 8}}};
+    if (dragging) { m_dockDrag = id; }
+    if (m_dockDrag == id) {
+        for (int k = 0; k < 4; ++k) {
+            const bool over = Inside(targets[k], m_in.mouse);
+            if (dragging) {
+                m_overlay.push_back({Draw::Kind::Rect, targets[k], over ? style.accent : style.frameActive, style.rounding, {}});
+                m_overlay.push_back({Draw::Kind::Outline, targets[k], style.border, style.rounding, {}});
+            } else if (over && m_released) {
+                Dock(w, sides[k]);
+            }
+        }
+        if (!dragging) { m_dockDrag = 0; }
+        if (w.dock != DockSide::None) { DockLayout(); m_idStack.pop_back(); m_current = nullptr; return Begin(title, position, size, open); }
+    }
     const bool top = w.order == m_topOrder;
     const float full = w.collapsed ? th : w.size.y;
     AddRect({w.pos, w.pos + Vec2{w.size.x, full}}, style.window);
@@ -174,6 +291,7 @@ bool Context::Begin(std::string_view title, Vec2 position, Vec2 size, bool* open
     if (open) { AddText(close.min + Vec2{(th - Measure("x")) * 0.5f, (th - style.fontSize) * 0.5f}, "x", m_hot == closeId ? style.accent : style.textDim); }
     Add({Draw::Kind::Outline, {w.pos, w.pos + Vec2{w.size.x, full}}, style.border, style.rounding, {}});
     if (w.collapsed || (open && !*open)) { return false; }
+    }
     // content: scrolled by the wheel when the mouse is over this window, clipped to the client area
     const Rect client{w.pos + Vec2{0, th}, w.pos + w.size};
     const float viewH = client.max.y - client.min.y - style.padding;
@@ -202,13 +320,49 @@ void Context::End() {
             const float x = w->pos.x + w->size.x - style.scrollbar - 2;
             AddRect({{x, trackTop + (trackH - barH) * t}, {x + style.scrollbar, trackTop + (trackH - barH) * t + barH}}, style.frameActive, style.scrollbar * 0.5f);
         }
-        // resize grip
+        // resize grip (floating windows)
         const Vec2 c = w->pos + w->size;
+        if (w->dock == DockSide::None) {
         Add({Draw::Kind::Line, {c - Vec2{12, 3}, c - Vec2{3, 12}}, style.textDim, 1.5f, {}});
         Add({Draw::Kind::Line, {c - Vec2{7, 3}, c - Vec2{3, 7}}, style.textDim, 1.5f, {}});
+        }
     }
     m_idStack.pop_back();
     m_current = nullptr;
+}
+
+std::string Context::SaveLayout() const {
+    std::string out = "sizes";
+    for (int s = 1; s < 5; ++s) { out += " " + std::to_string(int(m_dockSize[s])); }
+    out += "\n";
+    for (const auto& [id, w] : m_windows) { // title last: it may hold spaces
+        const Vec2 size = w.dock == DockSide::None ? w.size : w.floatSize;
+        out += "window " + std::to_string(int(w.dock)) + " " + std::to_string(w.dockSerial) + " " + std::to_string(int(w.pos.x)) + " " +
+               std::to_string(int(w.pos.y)) + " " + std::to_string(int(size.x)) + " " + std::to_string(int(size.y)) + " " + w.title + "\n";
+    }
+    return out;
+}
+
+void Context::LoadLayout(std::string_view text) {
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const std::size_t end = std::min(text.find('\n', at), text.size());
+        const std::string line(text.substr(at, end - at));
+        at = end + 1;
+        int d = 0, serial = 0, x = 0, y = 0, w = 0, h = 0, n = 0;
+        int s1 = 0, s2 = 0, s3 = 0, s4 = 0;
+        if (std::sscanf(line.c_str(), "sizes %d %d %d %d", &s1, &s2, &s3, &s4) == 4) {
+            m_dockSize[1] = float(s1), m_dockSize[2] = float(s2), m_dockSize[3] = float(s3), m_dockSize[4] = float(s4);
+        } else if (std::sscanf(line.c_str(), "window %d %d %d %d %d %d %n", &d, &serial, &x, &y, &w, &h, &n) == 6 && n > 0 && d >= 0 && d < 5) {
+            const std::string title = line.substr(std::size_t(n));
+            auto [it, fresh] = m_windows.try_emplace(WindowId(title));
+            Window& win = it->second;
+            if (fresh) { win.id = it->first, win.order = ++m_topOrder; }
+            win.title = title, win.pos = {float(x), float(y)}, win.size = win.floatSize = {float(std::max(w, 120)), float(std::max(h, 60))};
+            win.dock = DockSide(d), win.dockSerial = std::uint32_t(serial);
+            m_dockSerial = std::max(m_dockSerial, win.dockSerial);
+        }
+    }
 }
 
 // ---- layout --------------------------------------------------------------------------------------------------------
