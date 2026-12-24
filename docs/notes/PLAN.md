@@ -1,3 +1,4 @@
+<!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
 # Engine plan (user 24 Dec 02:17) - this order; each item: targeted tests while working, one full check at the end
 1. Renderer follow-ups
    a. Lit pass depth output (MRT, report F3): occlusion culling for views without a depth pre-pass (last frame's depth)

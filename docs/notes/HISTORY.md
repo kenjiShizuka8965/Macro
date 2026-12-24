@@ -1430,3 +1430,5 @@
     off). lib::MatMul sends fp16-contract MatMuls (m % 64, n % 32, k % 32) there; fp32 only as op_bench A/B
     "lib.matmul.tensor32". gfx test: matmul variant 2 (tensor ops where available). Final check passed (module + gfx,
     web, lint, render_validate, Windows). Note: CI perf for f67ed61 was taken while the user ran ffmpeg on the machine.
+- 2026-12-24 02:30 Plan written (PLAN.md top: 16 items in the user's order). Tensor ops on CI m5-air: the probe failed
+    only on "#define P(x) heap[root.x + (x)]" (x replaced root.x) - the MPP header and the rest compiled; fixed.

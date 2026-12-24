@@ -683,7 +683,7 @@ std::string TensorMatMulMsl(std::uint32_t m, std::uint32_t n, std::uint32_t k, s
     // tensor's x extent is its row length. a, b, c: the parameter-block slots of the three storage buffers.
     auto u = [](std::uint32_t v) { return std::to_string(v); };
     std::string s = "#include <metal_stdlib>\n#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>\nusing namespace metal;\nusing namespace mpp::tensor_ops;\n";
-    s += "#define P(x) heap[root.x + (x)]\n";
+    s += "#define P(k) heap[root.x + (k)]\n"; // (not P(x): the parameter would replace root.x)
     s += "kernel void kmain(device uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]], uint2 tg [[threadgroup_position_in_grid]]) {\n";
     s += "    device float* A = (device float*)(heap + P(" + u(4 + 4 * a) + "u));\n";
     s += "    device float* B = (device float*)(heap + P(" + u(4 + 4 * b) + "u));\n";
