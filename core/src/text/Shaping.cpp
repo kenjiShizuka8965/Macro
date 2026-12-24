@@ -1,8 +1,8 @@
 // OpenType shaping: cmap -> GSUB (substitutions) -> advances -> GPOS (positioning). Covers what Latin, Cyrillic,
 // Greek and CJK text and most game fonts use: single / multiple / alternate / ligature / contextual / chained
 // substitutions, single / pair / mark-to-base / mark-to-ligature / mark-to-mark / contextual positioning, GDEF glyph
-// classes and lookup flags, the old 'kern' table. Not yet: Arabic joining forms, Indic reordering, cursive
-// attachment, reverse chaining, variable fonts.
+// classes and lookup flags, the old 'kern' table, Arabic-style joining forms, cursive attachment. Not yet: Indic
+// reordering, reverse chaining, variable fonts.
 #include <algorithm>
 #include "OpenTypeInternal.hpp"
 #include "macro/core/text/Bidi.hpp"
@@ -68,6 +68,8 @@ struct Glyph {
     std::int32_t attach = -1;  ///< mark: index of the glyph it attaches to (after GPOS), with anchors below
     float anchorDx = 0, anchorDy = 0; ///< base anchor - mark anchor
     std::uint8_t ligComponents = 1;
+    std::int32_t cursiveParent = -1; ///< cursive attachment: the glyph whose y this one follows, plus cursiveDy
+    float cursiveDy = 0;
     std::uint8_t unicodeMark = 0; ///< combining class + 1 of the character (0 = not a mark)
     bool ignorable = false;       ///< default-ignorable character (ZWJ, bidi controls...): drawn as nothing
     std::uint32_t mask = kGlobalMask; ///< features that apply to this glyph (bit per positional form, see JoinForm)
@@ -79,6 +81,7 @@ struct Shaper {
     Reader r;
     std::vector<Glyph>& buf;
     bool gposKernApplied = false;
+    bool rtl = false; ///< run direction (cursive attachment depends on it)
 
     Shaper(const FontFace& fa, std::vector<Glyph>& b) : face(fa), f(fa.Internal()), r(f.R()), buf(b) {}
 
@@ -462,8 +465,41 @@ struct Shaper {
             buf[i].attach = j, buf[i].anchorDx = bx - mx, buf[i].anchorDy = by - my;
             return true;
         }
+        case 3: { // cursive: this glyph's entry anchor meets the previous glyph's exit anchor (as HarfBuzz places them)
+            const std::uint32_t cov = sub + r.U16(sub + 2);
+            const std::int32_t c = Coverage(cov, g);
+            if (c < 0) { return false; }
+            const std::uint16_t entry = r.U16(sub + 6 + 4 * std::uint32_t(c));
+            if (!entry) { return false; }
+            const std::int32_t pi = Prev(std::int32_t(i));
+            if (pi < 0) { return false; }
+            const std::size_t p = std::size_t(pi);
+            const std::int32_t pc = Coverage(cov, buf[p].id);
+            if (pc < 0) { return false; }
+            const std::uint16_t exit = r.U16(sub + 6 + 4 * std::uint32_t(pc) + 2);
+            if (!exit) { return false; }
+            float exitX, exitY, entryX, entryY;
+            Anchor(sub + exit, exitX, exitY);
+            Anchor(sub + entry, entryX, entryY);
+            Glyph &a = buf[p], &b = buf[i];
+            if (!rtl) {
+                a.ax = exitX + a.dx;
+                const float d = entryX + b.dx;
+                b.ax -= d, b.dx -= d;
+            } else {
+                const float d = exitX + a.dx;
+                a.ax -= d, a.dx -= d;
+                b.ax = entryX + b.dx;
+            }
+            float dy = entryY - exitY;
+            std::size_t child = p, parent = i; // RightToLeft flag: the earlier glyph hangs off the later one
+            if (!(flags & 1)) { child = i, parent = p, dy = -dy; }
+            if (buf[parent].cursiveParent == std::int32_t(child)) { buf[parent].cursiveParent = -1; } // no cycles
+            buf[child].cursiveParent = std::int32_t(parent), buf[child].cursiveDy = dy;
+            return true;
+        }
         case 7: case 8: return Context(type, sub, i);
-        default: return false; // 3 (cursive): not supported yet
+        default: return false;
         }
     }
 
@@ -652,6 +688,7 @@ void Shape(const FontFace& face, std::string_view utf8, std::vector<ShapedGlyph>
         buf.push_back(g);
     }
     Shaper sh(face, buf);
+    sh.rtl = options.rtl;
     const FontFace::Impl& fi = face.Internal();
     for (Glyph& g : buf) { g.cls = fi.glyphClassDef ? sh.ClassFor(g.id) : (g.unicodeMark ? 3 : 1); } // no GDEF: classes from Unicode
     auto featureSet = [&](std::initializer_list<std::uint32_t> defaults) {
@@ -697,7 +734,7 @@ void Shape(const FontFace& face, std::string_view utf8, std::vector<ShapedGlyph>
     }
     // advances, then positioning
     for (Glyph& g : buf) { g.ax = g.ignorable ? 0.0f : face.Advance(g.id); }
-    std::vector<std::uint32_t> gposFeatures = featureSet({Tag("mark"), Tag("mkmk"), Tag("dist"), Tag("abvm"), Tag("blwm")});
+    std::vector<std::uint32_t> gposFeatures = featureSet({Tag("mark"), Tag("mkmk"), Tag("dist"), Tag("abvm"), Tag("blwm"), Tag("curs")});
     bool kernFromGpos = false;
     if (options.kerning) {
         gposFeatures.push_back(Tag("kern"));
@@ -706,6 +743,14 @@ void Shape(const FontFace& face, std::string_view utf8, std::vector<ShapedGlyph>
     for (const auto& [tag, on] : options.features) { if (!on) { gposFeatures.erase(std::remove(gposFeatures.begin(), gposFeatures.end(), tag), gposFeatures.end()); } }
     const bool gposMarks = !sh.Lookups(f.gpos, script, options.language, {Tag("mark")}).empty();
     sh.Run(f.gpos, true, sh.Lookups(f.gpos, script, options.language, gposFeatures));
+    // cursive chains: each glyph's y follows its parent's (resolved root first; depth bounded by the buffer)
+    for (std::size_t i = 0; i < buf.size(); ++i) {
+        if (buf[i].cursiveParent < 0) { continue; }
+        float dy = 0;
+        std::size_t at = i, steps = 0;
+        while (buf[at].cursiveParent >= 0 && steps++ < buf.size()) { dy += buf[at].cursiveDy; at = std::size_t(buf[at].cursiveParent); }
+        buf[i].dy = dy + buf[at].dy; // (a cursive child's own y offset is replaced, as in HarfBuzz)
+    }
     for (Glyph& g : buf) { if (g.cls == 3 || g.ignorable) { g.ax = 0, g.ay = 0; } } // marks take no space (placed by GPOS anchors)
     if (!gposMarks) { // no mark positioning in the font: centre marks over / under their base by combining class
         const float gap = float(face.unitsPerEm) / 16.0f;

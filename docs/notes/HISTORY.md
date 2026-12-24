@@ -1609,3 +1609,6 @@
 - core/text/Bidi.hpp/.cpp: full UBA (P2-P3, X1-X10, W1-W7, N0 brackets, N1-N2, I1-I2, L1-L2) from Unicode 18 ppucd tables (UnicodeBidi.inc). Unicode's BidiCharacterTest.txt: 91670/91670 identical; core_tests carries every 40th case (tests/data/bidi_golden.inc).
 - Shaping: per-glyph feature masks; Arabic/Syriac/N'Ko/Mongolian joining forms (isol/fina/medi/init) in HarfBuzz's stage order; mirrored characters in RTL runs; default-ignorables (ZWJ, bidi controls) become zero-width space. Arabic vs uharfbuzz: 130/130 on 10 fonts; Latin set unchanged (440/442).
 - Font (render): GlyphAtlas::Shape splits text into bidi runs in display order, then face runs (reversed inside RTL runs). Module test: RLO reverses "iW". ui_demo screenshot with Hebrew/Arabic looks right (joined Arabic, correct order).
+
+## 2026-12-24 13:36 - GPOS cursive attachment
+- Shaping: lookup type 3 (entry/exit anchors, RightToLeft flag, chained y offsets) placed as HarfBuzz does; 'curs' on by default. Noto Nastaliq Urdu + Noto Naskh Arabic vs uharfbuzz: 20/20 identical (fonts fetched to /tmp only, not committed). Arabic 130/130 and Latin 440/442 unchanged.
