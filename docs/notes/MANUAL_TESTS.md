@@ -42,3 +42,10 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
   it): after ~1.2 s the body should settle back against it; T shoves the upper body (springs back in ~0.5 s).
 - Report: does the lean look natural or like sliding? Does the shove feel too weak / strong / too slow to recover?
   (Hugs, hand-holding and grip choice are tested in code only so far - a two-character demo comes later.)
+
+### M7. Immediate-mode UI panel (lab3d F4)
+- `lab3d --scene 2 --renderer gfx`, press F4. Click checkboxes, drag sliders (UTC hour, selective rate), open the
+  anti-aliasing combo, fold the headers, drag the window by its title, resize from the bottom-right corner, scroll
+  with the wheel, type in Notes -> note and press "log it".
+- Expect: everything responds under the mouse at any window size / DPI; WASD / camera keys do nothing while typing.
+- Report: anything that clicks in the wrong place, feels laggy, text overlapping, or looks off at your DPI.

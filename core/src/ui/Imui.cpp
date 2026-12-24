@@ -1,0 +1,465 @@
+#include "macro/core/ui/Imui.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "macro/core/input/IInput.hpp"
+#include "macro/core/render/IRenderer2D.hpp"
+
+namespace macro::imui {
+namespace {
+std::uint64_t Fnv(std::string_view s, std::uint64_t h) {
+    for (const char c : s) { h = (h ^ std::uint8_t(c)) * 1099511628211ull; }
+    return h;
+}
+Color Mix(Color a, Color b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t}; }
+bool Inside(Rect r, Vec2 p) { return p.x >= r.min.x && p.x < r.max.x && p.y >= r.min.y && p.y < r.max.y; }
+std::string Utf8(char32_t c) {
+    std::string s;
+    if (c < 0x80) { s += char(c); }
+    else if (c < 0x800) { s += char(0xC0 | (c >> 6)), s += char(0x80 | (c & 0x3F)); }
+    else if (c < 0x10000) { s += char(0xE0 | (c >> 12)), s += char(0x80 | ((c >> 6) & 0x3F)), s += char(0x80 | (c & 0x3F)); }
+    else { s += char(0xF0 | (c >> 18)), s += char(0x80 | ((c >> 12) & 0x3F)), s += char(0x80 | ((c >> 6) & 0x3F)), s += char(0x80 | (c & 0x3F)); }
+    return s;
+}
+} // namespace
+
+Input InputFrom(const IInput& input, std::span<const char32_t> typed, float dt) {
+    Input in;
+    in.viewport = input.WindowSize();
+    const Vec2 m = input.MousePosition();
+    in.mouse = {m.x, in.viewport.y - m.y}; // (platform: origin bottom-left)
+    in.mouseDown[0] = input.IsMouseDown(MouseButton::Left), in.mouseDown[1] = input.IsMouseDown(MouseButton::Right), in.mouseDown[2] = input.IsMouseDown(MouseButton::Middle);
+    in.wheel = input.MouseWheel();
+    in.typed.assign(typed.begin(), typed.end());
+    TextEdit::Modifiers mods;
+    mods.shift = input.IsKeyDown(Key::LeftShift) || input.IsKeyDown(Key::RightShift);
+#if defined(__APPLE__)
+    mods.ctrl = input.IsKeyDown(Key::LeftSuper) || input.IsKeyDown(Key::RightSuper);
+#else
+    mods.ctrl = input.IsKeyDown(Key::LeftControl) || input.IsKeyDown(Key::RightControl);
+#endif
+    mods.alt = input.IsKeyDown(Key::LeftAlt) || input.IsKeyDown(Key::RightAlt);
+    for (const Key k : {Key::Left, Key::Right, Key::Home, Key::End, Key::Backspace, Key::Delete, Key::Enter, Key::Escape, Key::Tab, Key::A, Key::C, Key::V, Key::X, Key::Z, Key::Y}) {
+        const bool letter = k == Key::A || k == Key::C || k == Key::V || k == Key::X || k == Key::Z || k == Key::Y;
+        if (input.WasKeyPressed(k) && (!letter || mods.ctrl)) { in.keys.push_back({k, mods}); }
+    }
+    in.dt = dt;
+    return in;
+}
+
+// ---- frame -------------------------------------------------------------------------------------------------------
+
+void Context::BeginFrame(const Input& input) {
+    const bool down = input.mouseDown[0];
+    m_pressed = down && !m_mouseWasDown, m_released = !down && m_mouseWasDown;
+    m_mouseWasDown = down;
+    m_in = input;
+    ++m_frame;
+    m_hot = 0, m_overlay.clear(), m_out.clear();
+    // the window under the mouse: the topmost one containing it (from last frame's rectangles)
+    m_hoverWindow = 0;
+    int best = -1;
+    for (auto& [id, w] : m_windows) {
+        if (w.lastFrame + 1 < m_frame) { continue; }
+        const Rect r{w.pos, w.pos + (w.collapsed ? Vec2{w.size.x, style.titleHeight} : w.size)};
+        if (Inside(r, m_in.mouse) && w.order > best) { best = w.order, m_hoverWindow = id; }
+    }
+    m_wantMouse = m_hoverWindow != 0 || m_active != 0;
+    if (m_pressed && m_hoverWindow) { m_windows[m_hoverWindow].order = ++m_topOrder; } // raise
+    if (m_pressed && !m_hoverWindow) { m_focus = 0; }                                  // click outside: no text focus
+}
+
+void Context::EndFrame() {
+    if (!m_in.mouseDown[0]) { m_active = 0; }
+    std::vector<Window*> shown;
+    for (auto& [id, w] : m_windows) { if (w.lastFrame == m_frame) { shown.push_back(&w); } }
+    std::sort(shown.begin(), shown.end(), [](const Window* a, const Window* b) { return a->order < b->order; });
+    for (Window* w : shown) { m_out.insert(m_out.end(), w->draws.begin(), w->draws.end()); }
+    m_out.insert(m_out.end(), m_overlay.begin(), m_overlay.end());
+}
+
+// ---- helpers -------------------------------------------------------------------------------------------------------
+
+Context::Id Context::MakeId(std::string_view label) const {
+    std::uint64_t h = m_idStack.empty() ? 1469598103934665603ull : m_idStack.back();
+    if (m_current) { h = Fnv(m_current->title, h ^ 0x5bd1e995ull); }
+    return Fnv(label, h) | 1u;
+}
+std::string_view Context::Shown(std::string_view label) {
+    const std::size_t at = label.find("##");
+    return at == std::string_view::npos ? label : label.substr(0, at);
+}
+float Context::Measure(std::string_view t, float height) const {
+    const float h = height > 0 ? height : style.fontSize;
+    return measure ? measure(t, h) : float(t.size()) * h * 0.55f;
+}
+bool Context::MouseIn(Rect r) const { return Inside(r, m_in.mouse); }
+
+void Context::Add(Draw d) { if (m_current) { m_current->draws.push_back(std::move(d)); } }
+void Context::AddRect(Rect r, Color c, float rounding) { Add({Draw::Kind::Rect, r, c, rounding < 0 ? style.rounding : rounding, {}}); }
+void Context::AddText(Vec2 topLeft, std::string_view t, Color c, float height) {
+    if (t.empty()) { return; }
+    Add({Draw::Kind::Text, {topLeft, topLeft + Vec2{Measure(t, height), height > 0 ? height : style.fontSize}}, c, height > 0 ? height : style.fontSize, std::string(t)});
+}
+
+Rect Context::Place(Vec2 size) {
+    if (m_sameLine) {
+        m_cursor = {m_lastItem.x, m_lineStart.y};
+        m_sameLine = false;
+    } else {
+        m_lineStart = m_cursor = {m_current->pos.x + style.padding + m_indent, m_cursor.y};
+        m_lineHeight = 0;
+    }
+    const Rect r{m_cursor, m_cursor + size};
+    m_lineHeight = std::max(m_lineHeight, size.y);
+    m_lastItem = {r.max.x + style.spacingX, r.min.y}; // (SameLine continues here)
+    m_cursor = {m_lineStart.x, m_lineStart.y + m_lineHeight + style.spacing};
+    return r;
+}
+
+bool Context::Behaviour(Id id, Rect r, bool* held) {
+    const bool clipped = m_current && (r.max.y < m_current->pos.y + style.titleHeight || r.min.y > m_current->pos.y + m_current->size.y);
+    const bool hover = !clipped && MouseIn(r) && m_hoverWindow == (m_current ? m_current->id : 0) && (m_active == 0 || m_active == id);
+    m_lastHovered = hover;
+    if (hover) { m_hot = id; }
+    if (hover && m_pressed) { m_active = id; }
+    const bool clicked = m_active == id && m_released && hover;
+    if (held) { *held = m_active == id && m_in.mouseDown[0]; }
+    return clicked;
+}
+
+// ---- windows -------------------------------------------------------------------------------------------------------
+
+bool Context::Begin(std::string_view title, Vec2 position, Vec2 size, bool* open) {
+    const Id id = Fnv(title, 0x77696e646f77ull) | 1u;
+    auto [it, fresh] = m_windows.try_emplace(id);
+    Window& w = it->second;
+    if (fresh) { w.title = std::string(title), w.pos = position, w.size = size, w.order = ++m_topOrder, w.id = id; }
+    w.lastFrame = m_frame, w.draws.clear();
+    m_current = &w;
+    m_idStack.push_back(Fnv(title, 0x9e3779b97f4a7c15ull));
+    const float th = style.titleHeight;
+    // title bar: drag; the triangle collapses; the cross closes
+    const Rect bar{w.pos, w.pos + Vec2{w.size.x, th}};
+    const Rect toggle{w.pos, w.pos + Vec2{th, th}};
+    const Rect close{w.pos + Vec2{w.size.x - th, 0}, w.pos + Vec2{w.size.x, th}};
+    const Id barId = id ^ 0x1, toggleId = id ^ 0x2, closeId = id ^ 0x3, gripId = id ^ 0x4;
+    bool dragging = false;
+    if (Behaviour(toggleId, toggle)) { w.collapsed = !w.collapsed; }
+    if (open && Behaviour(closeId, close)) { *open = false; }
+    if (m_active != toggleId && m_active != closeId) {
+        const bool wasActive = m_active == barId;
+        Behaviour(barId, bar, &dragging);
+        if (dragging && !wasActive) { m_dragOffset = m_in.mouse - w.pos; }
+        if (dragging) { w.pos = m_in.mouse - m_dragOffset; }
+    }
+    // resize grip (bottom-right)
+    if (!w.collapsed) {
+        const Rect grip{w.pos + w.size - Vec2{14, 14}, w.pos + w.size};
+        bool resizing = false;
+        const bool was = m_active == gripId;
+        Behaviour(gripId, grip, &resizing);
+        if (resizing && !was) { m_dragOffset = w.pos + w.size - m_in.mouse; }
+        if (resizing) { w.size = {std::max(m_in.mouse.x + m_dragOffset.x - w.pos.x, 120.0f), std::max(m_in.mouse.y + m_dragOffset.y - w.pos.y, th + 40)}; }
+    }
+    const bool top = w.order == m_topOrder;
+    const float full = w.collapsed ? th : w.size.y;
+    AddRect({w.pos, w.pos + Vec2{w.size.x, full}}, style.window);
+    AddRect(bar, top ? style.titleActive : style.title);
+    AddText(w.pos + Vec2{7, (th - style.fontSize) * 0.5f}, w.collapsed ? ">" : "v", style.textDim); // (collapse toggle)
+    AddText(w.pos + Vec2{th, (th - style.fontSize) * 0.5f}, Shown(title), style.text);
+    if (open) { AddText(close.min + Vec2{(th - Measure("x")) * 0.5f, (th - style.fontSize) * 0.5f}, "x", m_hot == closeId ? style.accent : style.textDim); }
+    Add({Draw::Kind::Outline, {w.pos, w.pos + Vec2{w.size.x, full}}, style.border, style.rounding, {}});
+    if (w.collapsed || (open && !*open)) { return false; }
+    // content: scrolled by the wheel when the mouse is over this window, clipped to the client area
+    const Rect client{w.pos + Vec2{0, th}, w.pos + w.size};
+    const float viewH = client.max.y - client.min.y - style.padding;
+    if (m_hoverWindow == id && m_in.wheel.y != 0 && m_active == 0) { w.scroll -= m_in.wheel.y * style.itemHeight * 2; }
+    w.scroll = std::clamp(w.scroll, 0.0f, std::max(0.0f, w.contentHeight - viewH));
+    Add({Draw::Kind::PushClip, {client.min, client.max}, {}, 0, {}});
+    m_cursor = {w.pos.x + style.padding, client.min.y + style.padding - w.scroll};
+    m_lineStart = m_cursor, m_lineHeight = 0, m_indent = 0, m_sameLine = false;
+    return true;
+}
+
+void Context::End() {
+    Window* w = m_current;
+    if (!w) { return; }
+    if (!w->collapsed && !w->draws.empty()) {
+        const float top = w->pos.y + style.titleHeight + style.padding - w->scroll;
+        w->contentHeight = m_cursor.y - top;
+        const bool clipping = std::any_of(w->draws.begin(), w->draws.end(), [](const Draw& d) { return d.kind == Draw::Kind::PushClip; });
+        if (clipping) { Add({Draw::Kind::PopClip, {}, {}, 0, {}}); }
+        // scrollbar when the content is taller than the window
+        const float viewH = w->size.y - style.titleHeight - style.padding;
+        if (w->contentHeight > viewH && viewH > 0) {
+            const float trackTop = w->pos.y + style.titleHeight + 2, trackH = w->size.y - style.titleHeight - 18;
+            const float barH = std::max(16.0f, trackH * viewH / w->contentHeight);
+            const float t = w->scroll / std::max(w->contentHeight - viewH, 1.0f);
+            const float x = w->pos.x + w->size.x - style.scrollbar - 2;
+            AddRect({{x, trackTop + (trackH - barH) * t}, {x + style.scrollbar, trackTop + (trackH - barH) * t + barH}}, style.frameActive, style.scrollbar * 0.5f);
+        }
+        // resize grip
+        const Vec2 c = w->pos + w->size;
+        Add({Draw::Kind::Line, {c - Vec2{12, 3}, c - Vec2{3, 12}}, style.textDim, 1.5f, {}});
+        Add({Draw::Kind::Line, {c - Vec2{7, 3}, c - Vec2{3, 7}}, style.textDim, 1.5f, {}});
+    }
+    m_idStack.pop_back();
+    m_current = nullptr;
+}
+
+// ---- layout --------------------------------------------------------------------------------------------------------
+
+void Context::SameLine(float spacing) {
+    m_sameLine = true;
+    if (spacing >= 0) { m_lastItem.x += spacing - style.spacingX; }
+}
+void Context::Spacing() { if (m_current) { m_cursor.y += style.spacing * 2; } }
+void Context::Separator() {
+    if (!m_current) { return; }
+    const Rect r = Place({m_current->size.x - style.padding * 2 - m_indent, 1});
+    AddRect(r, style.separator, 0);
+}
+void Context::Indent() { m_indent += style.indent; }
+void Context::Unindent() { m_indent = std::max(0.0f, m_indent - style.indent); }
+void Context::PushId(std::string_view id) { m_idStack.push_back(Fnv(id, m_idStack.empty() ? 7 : m_idStack.back())); }
+void Context::PushId(int id) { char b[16]; std::snprintf(b, sizeof b, "#%d", id); PushId(b); }
+void Context::PopId() { if (!m_idStack.empty()) { m_idStack.pop_back(); } }
+
+// ---- widgets -------------------------------------------------------------------------------------------------------
+
+void Context::Text(std::string_view text) { TextColored(style.text, text); }
+void Context::TextColored(Color colour, std::string_view text) {
+    if (!m_current) { return; }
+    const Rect r = Place({Measure(text), style.itemHeight});
+    m_lastHovered = MouseIn(r) && m_hoverWindow == m_current->id;
+    AddText({r.min.x, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, text, colour);
+}
+
+bool Context::Button(std::string_view label, Vec2 size) {
+    if (!m_current) { return false; }
+    const std::string_view shown = Shown(label);
+    const Vec2 s{size.x > 0 ? size.x : Measure(shown) + style.padding * 2, size.y > 0 ? size.y : style.itemHeight};
+    const Rect r = Place(s);
+    const Id id = MakeId(label);
+    bool held = false;
+    const bool clicked = Behaviour(id, r, &held);
+    AddRect(r, held ? style.buttonActive : m_hot == id ? style.buttonHot : style.button);
+    AddText({r.min.x + (s.x - Measure(shown)) * 0.5f, r.min.y + (s.y - style.fontSize) * 0.5f}, shown, style.text);
+    return clicked;
+}
+
+bool Context::Checkbox(std::string_view label, bool* value) {
+    if (!m_current || !value) { return false; }
+    const std::string_view shown = Shown(label);
+    const float box = style.itemHeight - 4;
+    const Rect r = Place({box + style.spacing + Measure(shown), style.itemHeight});
+    const Id id = MakeId(label);
+    const bool clicked = Behaviour(id, r);
+    if (clicked) { *value = !*value; }
+    const Rect b{{r.min.x, r.min.y + 2}, {r.min.x + box, r.min.y + 2 + box}};
+    AddRect(b, m_hot == id ? style.frameHot : style.frame);
+    if (*value) { AddRect({b.min + Vec2{4, 4}, b.max - Vec2{4, 4}}, style.accent, 2); }
+    AddText({b.max.x + style.spacing, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, shown, style.text);
+    return clicked;
+}
+
+bool Context::RadioButton(std::string_view label, int* value, int option) {
+    if (!m_current || !value) { return false; }
+    const std::string_view shown = Shown(label);
+    const float box = style.itemHeight - 4;
+    const Rect r = Place({box + style.spacing + Measure(shown), style.itemHeight});
+    const Id id = MakeId(label);
+    const bool clicked = Behaviour(id, r);
+    if (clicked) { *value = option; }
+    const Rect b{{r.min.x, r.min.y + 2}, {r.min.x + box, r.min.y + 2 + box}};
+    AddRect(b, m_hot == id ? style.frameHot : style.frame, box * 0.5f);
+    if (*value == option) { AddRect({b.min + Vec2{5, 5}, b.max - Vec2{5, 5}}, style.accent, (box - 10) * 0.5f); }
+    AddText({b.max.x + style.spacing, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, shown, style.text);
+    return clicked;
+}
+
+bool Context::SliderFloat(std::string_view label, float* value, float min, float max, int decimals) {
+    if (!m_current || !value || !(max > min)) { return false; }
+    const std::string_view shown = Shown(label);
+    const Rect r = Place({style.sliderWidth + style.spacing + Measure(shown), style.itemHeight});
+    const Rect track{r.min, {r.min.x + style.sliderWidth, r.max.y}};
+    const Id id = MakeId(label);
+    bool held = false;
+    Behaviour(id, track, &held);
+    const float before = *value;
+    if (held) { *value = min + std::clamp((m_in.mouse.x - track.min.x) / style.sliderWidth, 0.0f, 1.0f) * (max - min); }
+    const float t = std::clamp((*value - min) / (max - min), 0.0f, 1.0f);
+    AddRect(track, held ? style.frameActive : m_hot == id ? style.frameHot : style.frame);
+    const float knobX = track.min.x + 3 + t * (style.sliderWidth - 14);
+    AddRect({{knobX, track.min.y + 3}, {knobX + 8, track.max.y - 3}}, style.accent, 2);
+    char text[48];
+    std::snprintf(text, sizeof text, "%.*f", std::clamp(decimals, 0, 6), double(*value));
+    AddText({track.min.x + (style.sliderWidth - Measure(text)) * 0.5f, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, text, style.text);
+    AddText({track.max.x + style.spacing, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, shown, style.text);
+    return *value != before;
+}
+
+bool Context::SliderInt(std::string_view label, int* value, int min, int max) {
+    if (!value) { return false; }
+    float f = float(*value);
+    SliderFloat(label, &f, float(min), float(max), 0);
+    const int v = std::clamp(int(std::lround(f)), min, max);
+    const bool changed = v != *value;
+    *value = v;
+    // (the number shown was drawn from the float: redraw it rounded)
+    return changed;
+}
+
+bool Context::InputText(std::string_view label, std::string& value, float width) {
+    if (!m_current) { return false; }
+    const std::string_view shown = Shown(label);
+    const float w = width > 0 ? width : style.sliderWidth;
+    const Rect r = Place({w + style.spacing + Measure(shown), style.itemHeight});
+    const Rect box{r.min, {r.min.x + w, r.max.y}};
+    const Id id = MakeId(label);
+    TextEdit& edit = m_edits[id];
+    if (m_focus != id && edit.Text() != value) { edit.SetText(value); }
+    if (Behaviour(id, box)) { m_focus = id; }
+    if (m_pressed && m_hot == id) { // caret where clicked: the nearest character boundary
+        std::size_t best = 0;
+        float bestD = 1e30f;
+        for (std::size_t i = 0; i <= value.size(); i = i < value.size() ? edit.NextChar(i) : i + 1) {
+            const float x = box.min.x + 6 + Measure(std::string_view(value).substr(0, i));
+            if (std::fabs(x - m_in.mouse.x) < bestD) { bestD = std::fabs(x - m_in.mouse.x), best = i; }
+            if (i >= value.size()) { break; }
+        }
+        edit.SetText(value), edit.SetCaret(best);
+    }
+    bool changed = false;
+    if (m_focus == id) {
+        for (const char32_t c : m_in.typed) { changed |= edit.Type(c); }
+        for (const Input::KeyPress& k : m_in.keys) {
+            const TextEdit::Result res = edit.HandleKey(k.key, k.mods, clipboard);
+            changed |= res == TextEdit::Result::Edited;
+            if (res == TextEdit::Result::Submit || res == TextEdit::Result::Cancel || k.key == Key::Tab) { m_focus = 0; }
+        }
+        if (changed) { value = edit.Text(); }
+    }
+    const bool focused = m_focus == id;
+    AddRect(box, focused ? style.frameActive : m_hot == id ? style.frameHot : style.frame);
+    if (focused) { Add({Draw::Kind::Outline, box, style.accent, style.rounding, {}}); }
+    Add({Draw::Kind::PushClip, {box.min + Vec2{2, 0}, box.max - Vec2{2, 0}}, {}, 0, {}});
+    const float ty = r.min.y + (style.itemHeight - style.fontSize) * 0.5f;
+    if (focused && edit.HasSelection()) {
+        const auto [a, b] = edit.Selection();
+        const float xa = box.min.x + 6 + Measure(std::string_view(value).substr(0, a)), xb = box.min.x + 6 + Measure(std::string_view(value).substr(0, b));
+        AddRect({{xa, ty - 1}, {xb, ty + style.fontSize + 1}}, Mix(style.frameActive, style.accent, 0.6f), 0);
+    }
+    AddText({box.min.x + 6, ty}, value, style.text);
+    if (focused && std::fmod(float(m_frame) * m_in.dt, 1.0f) < 0.6f) { // blinking caret
+        const float x = box.min.x + 6 + Measure(std::string_view(value).substr(0, edit.Caret()));
+        AddRect({{x, ty - 1}, {x + 1.5f, ty + style.fontSize + 1}}, style.text, 0);
+    }
+    Add({Draw::Kind::PopClip, {}, {}, 0, {}});
+    AddText({box.max.x + style.spacing, ty}, shown, style.text);
+    return changed;
+}
+
+void Context::ProgressBar(float fraction, std::string_view overlay) {
+    if (!m_current) { return; }
+    const Rect r = Place({std::max(m_current->size.x - style.padding * 2 - m_indent, 40.0f), style.itemHeight});
+    AddRect(r, style.frame);
+    const float t = std::clamp(fraction, 0.0f, 1.0f);
+    if (t > 0) { AddRect({r.min, {r.min.x + (r.max.x - r.min.x) * t, r.max.y}}, style.accent); }
+    char text[32];
+    if (overlay.empty()) { std::snprintf(text, sizeof text, "%.0f%%", double(t * 100)), overlay = text; }
+    AddText({(r.min.x + r.max.x - Measure(overlay)) * 0.5f, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, overlay, style.text);
+}
+
+bool Context::CollapsingHeader(std::string_view label, bool openByDefault) {
+    if (!m_current) { return false; }
+    const Id id = MakeId(label);
+    auto [it, fresh] = m_open.try_emplace(id, openByDefault);
+    const Rect r = Place({std::max(m_current->size.x - style.padding * 2 - m_indent, 40.0f), style.itemHeight});
+    if (Behaviour(id, r)) { it->second = !it->second; }
+    AddRect(r, m_hot == id ? style.frameHot : style.frame);
+    AddText({r.min.x + 6, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, it->second ? "v" : ">", style.textDim);
+    AddText({r.min.x + 6 + style.fontSize, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, Shown(label), style.text);
+    return it->second;
+}
+
+bool Context::Combo(std::string_view label, int* current, std::span<const std::string_view> items) {
+    if (!m_current || !current) { return false; }
+    const std::string_view shown = Shown(label);
+    const Rect r = Place({style.sliderWidth + style.spacing + Measure(shown), style.itemHeight});
+    const Rect box{r.min, {r.min.x + style.sliderWidth, r.max.y}};
+    const Id id = MakeId(label);
+    const bool wasOpen = m_comboOpen == id;
+    if (Behaviour(id, box)) { m_comboOpen = wasOpen ? 0 : id; }
+    AddRect(box, m_hot == id || m_comboOpen == id ? style.frameHot : style.frame);
+    const float ty = r.min.y + (style.itemHeight - style.fontSize) * 0.5f;
+    if (*current >= 0 && std::size_t(*current) < items.size()) { AddText({box.min.x + 6, ty}, items[std::size_t(*current)], style.text); }
+    AddText({box.max.x - style.fontSize, ty}, "v", style.textDim);
+    AddText({box.max.x + style.spacing, ty}, shown, style.text);
+    bool changed = false;
+    if (m_comboOpen == id && wasOpen) { // the list, above everything (the overlay); picked on release
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            const Rect row{{box.min.x, box.max.y + float(i) * style.itemHeight}, {box.max.x, box.max.y + float(i + 1) * style.itemHeight}};
+            const bool hover = MouseIn(row);
+            m_overlay.push_back({Draw::Kind::Rect, row, hover ? style.buttonHot : style.window, 0, {}});
+            m_overlay.push_back({Draw::Kind::Text, {{row.min.x + 6, row.min.y + (style.itemHeight - style.fontSize) * 0.5f}, row.max}, style.text, style.fontSize, std::string(items[i])});
+            if (hover) { m_wantMouse = true; }
+            if (hover && m_released) { *current = int(i), changed = true, m_comboOpen = 0; }
+        }
+        const Rect list{{box.min.x, box.max.y}, {box.max.x, box.max.y + float(items.size()) * style.itemHeight}};
+        m_overlay.push_back({Draw::Kind::Outline, list, style.border, 0, {}});
+        if (m_released && !MouseIn(list) && !MouseIn(box)) { m_comboOpen = 0; }
+    }
+    return changed;
+}
+
+void Context::Tooltip(std::string_view text) {
+    if (!m_lastHovered || text.empty()) { return; }
+    const Vec2 at = m_in.mouse + Vec2{14, 18};
+    const Rect r{at, at + Vec2{Measure(text) + style.padding * 2, style.itemHeight}};
+    m_overlay.push_back({Draw::Kind::Rect, r, style.window, style.rounding, {}});
+    m_overlay.push_back({Draw::Kind::Outline, r, style.border, style.rounding, {}});
+    m_overlay.push_back({Draw::Kind::Text, {{r.min.x + style.padding, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, r.max}, style.text, style.fontSize, std::string(text)});
+}
+
+// ---- rendering through IRenderer2D ------------------------------------------------------------------------------------
+
+void Render(Context& ui, IRenderer2D& renderer, std::int16_t baseLayer) {
+    const CanvasScaler& canvas = renderer.Canvas();
+    const Vec2 window = canvas.WindowPixels();
+    const float unit = canvas.Reference().height * canvas.Scale(); // canvas units -> pixels (vertical)
+    const float unitX = canvas.Reference().width * canvas.Scale();
+    if (unit <= 0 || unitX <= 0) { return; }
+    ui.measure = [&renderer, unit, unitX](std::string_view t, float height) { return renderer.MeasureText(t, height / unit, DrawSpace::Canvas) * unitX; };
+    auto toCanvas = [&](Vec2 p) { return canvas.ToNorm({p.x, window.y - p.y}); };
+    auto rectCanvas = [&](Rect r) { const Vec2 a = toCanvas({r.min.x, r.max.y}), b = toCanvas({r.max.x, r.min.y}); return Rect{a, b}; };
+    std::int16_t layer = baseLayer;
+    for (const Draw& d : ui.Draws()) {
+        layer = std::int16_t(std::min<int>(layer + 1, 32700)); // (strictly increasing: draw order = what the context produced)
+        switch (d.kind) {
+            case Draw::Kind::Rect: {
+                const Rect c = rectCanvas(d.rect);
+                if (d.size > 0.5f) {
+                    renderer.DrawRoundedRect((c.min + c.max) * 0.5f, c.max - c.min, d.size / unit, d.color, 0.0f, layer, DrawSpace::Canvas);
+                } else {
+                    renderer.DrawRect((c.min + c.max) * 0.5f, c.max - c.min, 0.0f, d.color, layer, DrawSpace::Canvas);
+                }
+                break;
+            }
+            case Draw::Kind::Outline: {
+                const Rect c = rectCanvas(d.rect);
+                renderer.DrawRoundedRect((c.min + c.max) * 0.5f, c.max - c.min, d.size / unit, d.color, 1.0f / unit, layer, DrawSpace::Canvas);
+                break;
+            }
+            case Draw::Kind::Text: renderer.DrawText(d.text, toCanvas(d.rect.min), d.size / unit, d.color, layer, DrawSpace::Canvas); break;
+            case Draw::Kind::Line: renderer.DrawLine(toCanvas(d.rect.min), toCanvas(d.rect.max), d.size / unit, d.color, layer, DrawSpace::Canvas); break;
+            case Draw::Kind::PushClip: renderer.PushClip(rectCanvas(d.rect), DrawSpace::Canvas); break;
+            case Draw::Kind::PopClip: renderer.PopClip(); break;
+        }
+    }
+}
+
+} // namespace macro::imui

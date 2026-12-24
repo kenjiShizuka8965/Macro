@@ -1497,3 +1497,7 @@
 ## 2026-12-24 07:20 — plan item 6 (procedural characters)
 - IPoseLayer + ProceduralRig::layers (BeforeFeet / AfterFeet): LeanOnWall and BumpReaction are layers now; HoldHands sets both rigs' Reach goals.
 - Hug (arms round the partner's back, one high one low, lean in, head aside) and SelectGrip (reach, line of sight, palm-first, own side, hysteresis). TestSocial covers all; model_viewer: lean layer + T shove (checked on CesiumMan).
+
+## 2026-12-24 08:20 — plan item 7 (immediate-mode UI)
+- core/ui/Imui.{hpp,cpp}: Dear ImGui-like windows + widgets, draw list, Render via IRenderer2D (canvas space, debug font measure). TestImui (clicks, checkbox, slider drag, typing, window drag, raise).
+- lab3d F4 panel drives the scene-2 switches; checked in screenshots (layout, clipping, a TAS click turns the sky on).

@@ -71,6 +71,7 @@
 #include "macro/core/Scheduler.hpp"
 #include "macro/core/Units.hpp"
 #include "macro/core/Profiler.hpp"
+#include "macro/core/ui/Imui.hpp"
 #include <thread>
 
 using namespace macro;
@@ -1505,6 +1506,60 @@ void TestSocial() {
     }
 }
 
+/// Immediate-mode UI: clicks, a checkbox, a slider drag, typing into a text field, dragging a window by its title,
+/// raising a window by clicking it, and the draw list it hands to a renderer.
+void TestImui() {
+    imui::Context ui;
+    bool on = false;
+    float v = 1.0f;
+    std::string name = "ab";
+    int clicks = 0;
+    auto frame = [&](Vec2 mouse, bool down, std::vector<char32_t> typed = {}, std::vector<imui::Input::KeyPress> keys = {}) {
+        imui::Input in;
+        in.viewport = {800, 600}, in.mouse = mouse, in.mouseDown[0] = down, in.typed = std::move(typed), in.keys = std::move(keys);
+        ui.BeginFrame(in);
+        if (ui.Begin("Tools", {20, 20}, {320, 220})) {
+            if (ui.Button("Go")) { ++clicks; }     // y 52..74
+            ui.Checkbox("on", &on);                 // y 79..101
+            ui.SliderFloat("v", &v, 0.0f, 10.0f);   // y 106..128, track x 28..178
+            ui.InputText("name", name);             // y 133..155
+        }
+        ui.End();
+        ui.Begin("Other", {500, 300}, {200, 120});
+        ui.Text("second window");
+        ui.End();
+        ui.EndFrame();
+    };
+    frame({40, 60}, false), frame({40, 60}, true), frame({40, 60}, false);       // click Go
+    const bool overWindow = ui.WantMouse();
+    frame({35, 90}, false), frame({35, 90}, true), frame({35, 90}, false);       // toggle the checkbox
+    frame({30, 117}, false), frame({30, 117}, true), frame({103, 117}, true), frame({103, 117}, false); // slider to the middle
+    frame({60, 144}, false), frame({60, 144}, true), frame({60, 144}, false);   // focus the text field
+    const bool keyboard = ui.WantKeyboard();
+    frame({60, 144}, false, {U'c', U'd'});
+    frame({60, 144}, false, {}, {{Key::Backspace, {}}});
+    frame({60, 144}, false, {}, {{Key::Enter, {}}});                             // submit: focus leaves
+    const bool keyboardAfter = ui.WantKeyboard();
+    // drag the window by its title bar 50 px right and down
+    frame({120, 30}, false), frame({120, 30}, true), frame({170, 80}, true), frame({170, 80}, false);
+    frame({800, 0}, false);
+    bool foundGo = false;
+    float goX = 0;
+    for (const imui::Draw& d : ui.Draws()) { if (d.kind == imui::Draw::Kind::Text && d.text == "Go") { foundGo = true, goX = d.rect.min.x; } }
+    // the second window first in the draw order until it is clicked
+    auto firstTitle = [&] {
+        for (const imui::Draw& d : ui.Draws()) { if (d.kind == imui::Draw::Kind::Text && (d.text == "Tools" || d.text == "Other")) { return d.text; } }
+        return std::string();
+    };
+    const std::string before = firstTitle();
+    frame({600, 360}, false), frame({600, 360}, true), frame({600, 360}, false);
+    const std::string after = firstTitle();
+    std::printf("imui: clicks %d, checkbox %d, slider %.2f, text '%s' (keyboard %d -> %d), mouse over window %d, Go drawn at x %.0f (after the drag), first drawn %s -> %s\n",
+                clicks, on, v, name.c_str(), keyboard, keyboardAfter, overWindow, goX, before.c_str(), after.c_str());
+    CHECK(clicks == 1 && on && std::fabs(v - 5.0f) < 0.1f && name == "abc" && keyboard && !keyboardAfter && overWindow);
+    CHECK(foundGo && goX > 60.0f && before == "Other" && after == "Tools"); // (dragging raised Tools; clicking Other raises it back over Tools)
+}
+
 /// Procedural animation and the animation graph on the test humanoid.
 void TestAnimation() {
     using namespace anim;
@@ -2640,6 +2695,7 @@ int main() {
     TestAvatarState();
     TestVisemes();
     TestSocial();
+    TestImui();
     TestBodyIk();
     TestRetarget();
     TestDynamicChoices();

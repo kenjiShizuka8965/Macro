@@ -1150,3 +1150,10 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
 - [ ] FFmpeg Vulkan hwaccel on our VkDevice (needs a GPU with video decode: xtx) - frames stay on the GPU.
 - [ ] VideoToolbox CVPixelBuffer -> Metal texture (macOS), WebCodecs importExternalTexture (web): need those machines / a browser with H.264.
 - [ ] BT.2020 / 10-bit (P010) path.
+
+## Item 8 immediate-mode UI (24 Dec)
+- [x] core/ui/Imui: windows (drag, resize, collapse, close, raise, scroll + scrollbar, clipping), Text, Button, Checkbox,
+      RadioButton, SliderFloat / Int, InputText (TextEdit), ProgressBar, CollapsingHeader, Combo, Tooltip, ids / PushId,
+      WantMouse / WantKeyboard; Render through IRenderer2D; TestImui; lab3d F4 panel.
+- [ ] Docking / tabs, tables, drag-floats, colour picker, plots (frame times), keyboard navigation, font assets (not just the debug font), DPI scale.
+- [ ] Profiler panel on imui (frame time plot + the GPU step list) as the first real tool.

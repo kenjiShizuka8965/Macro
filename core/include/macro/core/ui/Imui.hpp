@@ -1,0 +1,167 @@
+#pragma once
+// Immediate-mode UI (Dear ImGui-like) for tools, debug panels and editors: the code that draws a widget also asks
+// whether it was clicked, every frame, with no widget objects to keep in sync.
+//
+//   imui::Context ui;
+//   ui.BeginFrame(imui::InputFrom(input, typed, dt));
+//   if (ui.Begin("Lights", {20, 20}, {260, 200})) {
+//       ui.Text("Sun");
+//       ui.SliderFloat("intensity", &sun, 0.0f, 10.0f);
+//       if (ui.Button("Reset")) { sun = 3.0f; }
+//       ui.Checkbox("shadows", &shadows);
+//       ui.InputText("name", name);
+//   }
+//   ui.End();
+//   ui.EndFrame();
+//   imui::Render(ui, renderer2d);   // or walk ui.Draws() into any renderer
+//
+// Coordinates are window pixels, origin top-left, y down. Windows can be dragged by their title bar, resized from
+// the bottom-right corner, collapsed (click the triangle) and are raised when clicked; content scrolls with the wheel.
+// Ids come from labels ("Save##2" shows "Save" with id "Save##2") and the PushId stack. WantMouse() / WantKeyboard()
+// say when the UI took the input (a game then ignores it).
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include "macro/core/Math.hpp"
+#include "macro/core/PlatformEvents.hpp"
+#include "macro/core/TextEdit.hpp"
+
+namespace macro {
+class IInput;
+class IRenderer2D;
+class IClipboard;
+} // namespace macro
+
+namespace macro::imui {
+
+/// One frame of input, in window pixels (top-left origin).
+struct Input {
+    Vec2 viewport{1280, 720};
+    Vec2 mouse{-1, -1};
+    bool mouseDown[3] = {false, false, false}; ///< left, right, middle
+    Vec2 wheel{};                              ///< +y = away from the user (scroll up)
+    std::vector<char32_t> typed;               ///< text typed this frame (TextInputEvent)
+    struct KeyPress { Key key; TextEdit::Modifiers mods; };
+    std::vector<KeyPress> keys;                ///< editing / navigation keys pressed this frame
+    float dt = 1.0f / 60.0f;
+};
+/// From the engine's input service (mouse, wheel, the keys a text field uses); `typed` from TextInputEvents.
+Input InputFrom(const IInput& input, std::span<const char32_t> typed, float dt);
+
+struct Style {
+    float fontSize = 14.0f, padding = 8.0f, spacing = 5.0f, spacingX = 12.0f, itemHeight = 22.0f, titleHeight = 24.0f, rounding = 4.0f;
+    float sliderWidth = 150.0f, indent = 16.0f, scrollbar = 6.0f;
+    Color text{0.92f, 0.93f, 0.95f, 1}, textDim{0.6f, 0.62f, 0.66f, 1};
+    Color window{0.11f, 0.12f, 0.14f, 0.94f}, title{0.17f, 0.24f, 0.36f, 1}, titleActive{0.22f, 0.35f, 0.55f, 1};
+    Color frame{0.2f, 0.22f, 0.26f, 1}, frameHot{0.27f, 0.3f, 0.36f, 1}, frameActive{0.33f, 0.38f, 0.46f, 1};
+    Color button{0.24f, 0.36f, 0.55f, 1}, buttonHot{0.3f, 0.45f, 0.68f, 1}, buttonActive{0.2f, 0.3f, 0.48f, 1};
+    Color accent{0.4f, 0.62f, 0.95f, 1}, separator{0.3f, 0.32f, 0.36f, 1}, border{0.3f, 0.33f, 0.38f, 1};
+};
+
+/// What to draw, in order (later on top), pixels top-left. Text: `rect.min` is the top-left of the line.
+struct Draw {
+    enum class Kind : std::uint8_t { Rect, Outline, Text, Line, PushClip, PopClip };
+    Kind kind = Kind::Rect;
+    Rect rect{};
+    Color color{};
+    float size = 0;   ///< rounding (Rect / Outline), line thickness (Line), text height (Text)
+    std::string text;
+};
+
+class Context {
+public:
+    Style style;
+    /// Width in pixels of `text` at `height` (Render sets it from the renderer); default: a monospace estimate.
+    std::function<float(std::string_view text, float height)> measure;
+    IClipboard* clipboard = nullptr; ///< copy / paste in InputText (optional)
+
+    void BeginFrame(const Input& input);
+    void EndFrame();
+    std::span<const Draw> Draws() const { return m_out; }
+    bool WantMouse() const { return m_wantMouse; }
+    bool WantKeyboard() const { return m_focus != 0; }
+
+    // ---- windows
+    /// Returns false when collapsed or closed (skip its contents, still call End). `open`: shows a close button.
+    bool Begin(std::string_view title, Vec2 position = {40, 40}, Vec2 size = {300, 240}, bool* open = nullptr);
+    void End();
+
+    // ---- layout
+    void SameLine(float spacing = -1.0f);
+    void Spacing();
+    void Separator();
+    void Indent();
+    void Unindent();
+    void PushId(std::string_view id);
+    void PushId(int id);
+    void PopId();
+
+    // ---- widgets (true = changed / clicked this frame)
+    void Text(std::string_view text);
+    void TextColored(Color colour, std::string_view text);
+    bool Button(std::string_view label, Vec2 size = {});
+    bool Checkbox(std::string_view label, bool* value);
+    bool RadioButton(std::string_view label, int* value, int option);
+    bool SliderFloat(std::string_view label, float* value, float min, float max, int decimals = 2);
+    bool SliderInt(std::string_view label, int* value, int min, int max);
+    bool InputText(std::string_view label, std::string& value, float width = 0);
+    void ProgressBar(float fraction, std::string_view overlay = {});
+    /// A heading that folds what follows (open state kept per id).
+    bool CollapsingHeader(std::string_view label, bool openByDefault = true);
+    bool Combo(std::string_view label, int* current, std::span<const std::string_view> items);
+    /// The last widget is hovered: a tooltip box at the mouse.
+    void Tooltip(std::string_view text);
+    bool ItemHovered() const { return m_lastHovered; }
+
+private:
+    using Id = std::uint64_t;
+    struct Window {
+        std::string title;
+        Vec2 pos, size;
+        float scroll = 0, contentHeight = 0;
+        bool collapsed = false;
+        int order = 0;                  ///< z: higher on top
+        std::uint64_t lastFrame = 0;
+        std::vector<Draw> draws;        ///< this frame's
+        Id id = 0;
+    };
+    Id MakeId(std::string_view label) const;
+    static std::string_view Shown(std::string_view label);
+    Rect Place(Vec2 size);                                  ///< the next item's rectangle in the current window
+    bool Behaviour(Id id, Rect r, bool* held = nullptr);    ///< hover / press / click
+    void Add(Draw d);
+    void AddRect(Rect r, Color c, float rounding = -1);
+    void AddText(Vec2 topLeft, std::string_view t, Color c, float height = 0);
+    float Measure(std::string_view t, float height = 0) const;
+    Window* Current() { return m_current; }
+    bool MouseIn(Rect r) const;
+
+    Input m_in;
+    std::uint64_t m_frame = 0;
+    std::unordered_map<Id, Window> m_windows;
+    Window* m_current = nullptr;
+    std::vector<Id> m_idStack;
+    Id m_hot = 0, m_active = 0, m_focus = 0, m_hoverWindow = 0;
+    Vec2 m_cursor{}, m_lineStart{}, m_lastItem{};           ///< layout: next item position, current line's start, last item's right edge
+    float m_lineHeight = 0, m_indent = 0;
+    bool m_sameLine = false, m_lastHovered = false, m_wantMouse = false, m_mouseWasDown = false;
+    bool m_pressed = false, m_released = false;
+    Vec2 m_dragOffset{};
+    int m_topOrder = 0;
+    std::unordered_map<Id, bool> m_open;                    ///< CollapsingHeader / Combo state
+    std::unordered_map<Id, TextEdit> m_edits;
+    Id m_comboOpen = 0;
+    std::vector<Draw> m_overlay;                            ///< tooltips / combo lists: above every window
+    std::vector<Draw> m_out;
+};
+
+/// Draws the frame's UI through the engine's 2D renderer (canvas space, on top of the game), and sets
+/// `ui.measure` from the renderer's debug font so layout matches what is drawn.
+void Render(Context& ui, IRenderer2D& renderer, std::int16_t baseLayer = 31000);
+
+} // namespace macro::imui

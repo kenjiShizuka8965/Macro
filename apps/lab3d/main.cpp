@@ -49,6 +49,7 @@
 #include "macro/ui/PauseMenu.hpp"
 #include "macro/ui/UiModule.hpp"
 #include "macro/spatial_audio/SpatialAudioModule.hpp"
+#include "macro/core/ui/Imui.hpp"
 
 using namespace macro;
 
@@ -155,6 +156,7 @@ public:
         m_spatial = ctx.services->Get<ISpatialAudio>();
         if (!m_r2 || !m_r3) { return false; }
         m_log = ctx.log;
+        if (ctx.events) { ctx.events->Subscribe<TextInputEvent>([this](const TextInputEvent& e) { m_typed.push_back(e.codepoint); }); } // (the F4 panel's text field)
         m_box = m_r3->CreateMesh(MakeBox({1, 1, 1}));
         m_sphere = m_r3->CreateMesh(MakeSphere(0.5f, 32, 16));
         m_plane = m_r3->CreateMesh(MakePlane({1, 1}, {1, 1}));
@@ -298,6 +300,9 @@ private:
     void Update(const EngineContext& ctx, World& w, float dt) {
         m_dt = dt, m_time += dt;
         if (!m_input) { return; }
+        if (m_input->WasKeyPressed(Key::F4)) { m_panel = !m_panel; }
+        if (m_panel) { Panel(dt); }
+        if (m_panel && (m_ui.WantMouse() || m_ui.WantKeyboard())) { return; } // the panel has the input this step
         if (m_input->WasKeyPressed(Key::F1)) { SetScene(w, 1); }
         if (m_input->WasKeyPressed(Key::F2)) { SetScene(w, 2); }
         if (m_input->WasKeyPressed(Key::F3)) { SetScene(w, 3); }
@@ -383,6 +388,43 @@ private:
             }
         }
         (void)ctx;
+    }
+
+    /// F4: the scene's switches as an immediate-mode panel (imui) - the same state the keys flip.
+    void Panel(float dt) {
+        m_ui.BeginFrame(imui::InputFrom(*m_input, m_typed, dt));
+        m_typed.clear();
+        if (m_ui.Begin("Lab 3D (F4)", {16, 16}, {330, 430})) {
+            m_ui.TextColored(m_ui.style.textDim, Format("scene {}  {:.0f} fps", m_scene, m_dt > 0 ? 1.0f / m_dt : 0.0f));
+            if (m_ui.CollapsingHeader("Lighting")) {
+                m_ui.Checkbox("shadows (K)", &m_shadows), m_ui.SameLine(), m_ui.Checkbox("fog (H)", &m_fog);
+                m_ui.Checkbox("ambient occlusion (P)", &m_ao);
+                m_ui.Checkbox("sky + eclipse (C)", &m_atmosphere);
+                float hour = float(m_hour);
+                if (m_ui.SliderFloat("UTC hour", &hour, 0.0f, 24.0f)) { m_hour = hour; }
+                m_ui.Tooltip("12 Aug 2026 over Bilbao: totality at 18:27");
+            }
+            if (m_ui.CollapsingHeader("Ray tracing")) {
+                m_ui.Checkbox("RT shadows (T)", &m_rt.shadows), m_ui.SameLine(), m_ui.Checkbox("hybrid (O)", &m_rt.hybridShadows);
+                m_ui.Checkbox("RT reflections (Y)", &m_rt.reflections);
+                m_ui.SliderFloat("selective rate", &m_rt.reflectionRate, 0.0f, 1.0f);
+                m_ui.Tooltip("0: every pixel; above 0 a blue-noise subset weighted 1/p (needs TAA)");
+                m_ui.SliderFloat("fovea", &m_rt.fovea, 0.0f, 1.0f);
+            }
+            if (m_ui.CollapsingHeader("Camera")) {
+                m_ui.Checkbox("auto exposure (X)", &m_autoExposure), m_ui.SameLine(), m_ui.Checkbox("grading (Z)", &m_grading);
+                m_ui.Checkbox("SSR (V)", &m_ssr), m_ui.SameLine(), m_ui.Checkbox("DoF (L)", &m_dof), m_ui.SameLine(), m_ui.Checkbox("blur (M)", &m_motionBlur);
+                static const std::string_view aa[] = {"none", "FXAA", "SMAA", "TAA"};
+                int a = m_aa == View3D::AntiAlias::Fxaa ? 1 : m_aa == View3D::AntiAlias::Smaa ? 2 : m_aa == View3D::AntiAlias::Taa ? 3 : 0;
+                if (m_ui.Combo("anti-aliasing", &a, aa)) { m_aa = a == 1 ? View3D::AntiAlias::Fxaa : a == 2 ? View3D::AntiAlias::Smaa : a == 3 ? View3D::AntiAlias::Taa : View3D::AntiAlias::None; }
+            }
+            if (m_ui.CollapsingHeader("Notes", false)) {
+                m_ui.InputText("note", m_note, 200);
+                if (m_ui.Button("log it")) { m_log->Info("Lab3D", "note: {}", m_note); }
+            }
+        }
+        m_ui.End();
+        m_ui.EndFrame();
     }
 
     void Draw() {
@@ -608,7 +650,8 @@ private:
     void Hud() {
         auto text = [&](const std::string& s, float y, Color c = Color::White()) { m_r2->DrawText(s, {0.01f, y}, 0.024f, c, 30000, DrawSpace::Canvas); };
         const Stats3D st = m_r3->LastStats();
-        text(Format("F1 physics  F2 gallery  F3 audio room   |  scene {}   draws {}  tris {}", m_scene, st.drawn, st.triangles), 0.03f, Color{0.8f, 0.9f, 1, 1});
+        if (m_panel) { imui::Render(m_ui, *m_r2); }
+        text(Format("F1 physics  F2 gallery  F3 audio room  F4 panel   |  scene {}   draws {}  tris {}", m_scene, st.drawn, st.triangles), 0.03f, Color{0.8f, 0.9f, 1, 1});
         if (m_scene == 1) {
             const Vec3 f = m_character->Feet(), v = m_character->Velocity();
             text("WASD move (Shift run)  Space jump (hold = higher)  RMB/arrows look  B cloth (XPBD)  N cloth (NeDO)  J liquid  R reset", 0.065f);
@@ -661,6 +704,10 @@ private:
     bool m_centreKnown = false;
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
     RayTracingSettings m_rt;
+    imui::Context m_ui;            ///< the F4 panel
+    bool m_panel = false;
+    std::vector<char32_t> m_typed; ///< typed since the last panel frame
+    std::string m_note;
     TextureId m_decalTexture{};
     std::vector<VatPart> m_vat;
     std::vector<MeshId> m_vatMeshes;
