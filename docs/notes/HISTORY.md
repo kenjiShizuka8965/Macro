@@ -1764,3 +1764,10 @@
 - Host API reviewed (Bytes range checks, UTF-8, no raw pointers, no high-res clock); docs/design/Mods.md "Security".
 - Library split: lib/wasm (macro_wasm) + modules/mods (macro_mods); core keeps IModSystem + ModFiles.
 - qemu-user-static installed in the sandbox: tools/dev/wasm_test_arm64.sh runs the AArch64 JIT (spec suite passes).
+
+## 24 Dec 20:10
+- E (media): IMediaCodecs::DecodeAnimation (ImageAnimation: composited frames, durations, loops, FrameAt). GIF via
+  stb, APNG by rewrapping frames as PNGs + spec compositing (hand-made rules.png test), animated WebP via
+  libwebpdemux (Linux / Homebrew) and ImageIO (macOS: WebP / HEICS / AVIF sequences). UI <img> plays them (texture
+  updated per frame, scaled time). Windows WIC animation and the browser path not done.
+- Gotcha: zig did not rebuild PlatformCodecs.cpp after PosixCodecs.inc changed - touch the .cpp.

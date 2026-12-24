@@ -54,7 +54,9 @@
 - [ ] Optional: CompileOptions switch for the speculation mask (trusted mods), PeerTransport-style lazy compile
 
 ## E. Media codecs
-- [ ] Animated GIF / WebP / APNG (own decoders), AVIF; UI image element that animates; audio format gaps
+- [x] Animated GIF (stb) / APNG (own) / WebP (libwebpdemux, ImageIO); UI <img> animates.
+      [ ] WIC (Windows) animation; browser decode path (ImageDecoder) for WebP / AVIF; animated AVIF via libavif;
+      async decode for big animations; audio format gaps
 
 ## F. Demo app
 - [ ] Twitch chat viewer (7TV / BTTV / FFZ emotes), web first: retained UI, media parsing, HTTP/wss
