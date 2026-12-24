@@ -1069,7 +1069,8 @@ Agreed order then: terminal game -> visual novel -> (split-screen + networking) 
       chain (heap copy-out/in per material group); depthFull can stay RGBA16F-sized.
 - [ ] F4 raster chain lives in one native image until present / readback; driver copies for pure buffer copies.
 - [ ] F5 per-draw constants (16 of 40 varying floats) read from the record in the fragment stage, not interpolated.
-- [ ] F6 subgroup ops (OpGroupNonUniform*, simd_sum) for scans / reductions; LDS path stays for WGSL.
+- [x] F6 subgroup ops: Op::SubgroupAdd (SPIR-V / MSL / Slang), op_bench shared.reduce.sg A/B — read CI numbers; subgroup scan in lib::PrefixScan still to do if the A/B wins.
+- note: F7 / F8 low value (RADV already merges scalar loads).
 - [ ] F7 uniforms as one uvec4 load; checked vec4 stores via a uvec4 sink; extend range analysis to drop checks.
 - [ ] F8 float4 Instance / Attribute loads (LoadWord4 where Aligned4) in vertex programs (forest, VAT, skinning).
 - [ ] F9 copy kernel: 8-16 float4 per thread, one stream, workgroup-strided; mem.copy.driver op (vkCmdCopyBuffer2).

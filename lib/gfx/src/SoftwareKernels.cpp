@@ -649,6 +649,20 @@ struct Runner {
             case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break; // vertex programs only (EvaluateVertex)
             case Op::LoopStart: case Op::LoopIndex: case Op::LoopEnd: case Op::LoopCarry: case Op::LoopCarryNext: case Op::LoopCarryResult: break; // RunPixels
             case Op::Then: MACRO_ELEMENTWISE(a[i]); break;
+            case Op::SubgroupAdd: // (the software backend reports no subgroups; the lane block stands in for one)
+                for (std::uint32_t k = 0; k < 4; ++k) {
+                    if (!(m & (1u << k))) { continue; }
+                    if (n.dx == 1) {
+                        std::uint32_t sum = 0;
+                        for (std::uint32_t l = 0; l < kLanes; ++l) { sum += std::bit_cast<std::uint32_t>(a[k * kLanes + l]); if (n.dy == 1) { o[k * kLanes + l] = std::bit_cast<float>(sum); } }
+                        if (n.dy != 1) { for (std::uint32_t l = 0; l < kLanes; ++l) { o[k * kLanes + l] = std::bit_cast<float>(sum); } }
+                    } else {
+                        float sum = 0;
+                        for (std::uint32_t l = 0; l < kLanes; ++l) { sum += a[k * kLanes + l]; if (n.dy == 1) { o[k * kLanes + l] = sum; } }
+                        if (n.dy != 1) { std::fill_n(o + k * kLanes, kLanes, sum); }
+                    }
+                }
+                break;
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: Memory(n, o, a, b, regs + (n.d != kNone ? std::size_t(n.d) * kN : 0), x0, regs); break;
             case Op::MatMulTile: { // the group = these 64 lanes: lane l holds C[l / 4][4 (l % 4) .. + 3]
                 const auto* sh = reinterpret_cast<const std::uint32_t*>(regs + sharedAt);

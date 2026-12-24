@@ -534,6 +534,10 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::MatMulAcc: e = MatMulOp(n, s); break;
             case Op::MatMulTile: e = TileMatrix(i) ? TileSimdgroup(nodes, n, i, s) : TileOp(n, i, s); break;
             case Op::RayQuery: e = RayQueryOp(n, i, s); break;
+            case Op::SubgroupAdd: // simd_sum / simd_prefix_inclusive_sum (Apple: 32-lane simdgroups)
+                e = n.dx == 1 ? "as_type<float4>(" + std::string(n.dy == 1 ? "simd_prefix_inclusive_sum" : "simd_sum") + "(as_type<uint4>(" + V(n.a) + ")))"
+                              : std::string(n.dy == 1 ? "simd_prefix_inclusive_sum" : "simd_sum") + "(" + V(n.a) + ")";
+                break;
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("float4(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("float4(0.0f)"); break;
             case Op::SampleNearest: {

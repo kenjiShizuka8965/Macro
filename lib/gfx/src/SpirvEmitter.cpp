@@ -148,7 +148,11 @@ public:
             Emit(m.capabilities, OpCapability, {5345 /* VulkanMemoryModel */});
             EmitString(m.extImports, 10 /* OpExtension */, {}, "SPV_KHR_vulkan_memory_model");
         }
-        for (const Node& n : m_graph.Nodes()) { m_rayQuery = m_rayQuery || n.op == Op::RayQuery; }
+        for (const Node& n : m_graph.Nodes()) { m_rayQuery = m_rayQuery || n.op == Op::RayQuery, m_subgroup = m_subgroup || n.op == Op::SubgroupAdd; }
+        if (m_subgroup) { // subgroup arithmetic (Vulkan 1.1 core; GpuCapabilities::subgroupSize > 0 means the device has it)
+            if (m_coopK == 0) { Emit(m.capabilities, OpCapability, {61 /* GroupNonUniform */}); }
+            Emit(m.capabilities, OpCapability, {63 /* GroupNonUniformArithmetic */});
+        }
         if (m_rayQuery) { // hardware ray queries (VK_KHR_ray_query): the acceleration structure comes from a 64-bit address
             Emit(m.capabilities, OpCapability, {4472 /* RayQueryKHR */});
             EmitString(m.extImports, 10 /* OpExtension */, {}, "SPV_KHR_ray_query");
@@ -553,6 +557,7 @@ public:
 private:
     // ---- small helpers ----
     std::uint32_t U(std::uint32_t v) { return m_m.Global(OpConstant, {tUint, v}, true); }
+    bool m_subgroup = false; ///< the graph uses subgroup arithmetic
     std::uint32_t I(std::int32_t v) { return m_m.Global(OpConstant, {tInt, std::bit_cast<std::uint32_t>(v)}, true); }
     std::uint32_t F(float v) { return m_m.Global(OpConstant, {tFloat, std::bit_cast<std::uint32_t>(v)}, true); }
     std::uint32_t F4(float x, float y, float z, float w) { return m_m.Global(OpConstantComposite, {tVec4, F(x), F(y), F(z), F(w)}, true); }
@@ -857,6 +862,14 @@ private:
             case Op::Then: return v(n.a);
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: return Memory(n);
             case Op::RayQuery: return RayQuery(n);
+            case Op::SubgroupAdd: { // OpGroupNonUniform{F,I}Add, subgroup scope, reduce / inclusive scan
+                const std::uint32_t scope = U(3u), operation = n.dy == 1 ? 1u : 0u;
+                if (n.dx == 1) {
+                    const std::uint32_t bits = m.Inst(OpBitcast, tUvec4, {v(n.a)});
+                    return m.Inst(OpBitcast, tVec4, {m.Inst(349 /* OpGroupNonUniformIAdd */, tUvec4, {scope, operation, bits})});
+                }
+                return m.Inst(350 /* OpGroupNonUniformFAdd */, tVec4, {scope, operation, v(n.a)});
+            }
             case Op::MatMulAcc: return !m_shared ? F4(0, 0, 0, 0) : m_coopK > 0 && n.dy == 1 && n.dx % 16 == 0 ? CoopMatMul(n) : SharedMatMul(n);
             case Op::PackHalf2: { // round to nearest even on the bits: RADV lowers GLSL packHalf2x16 to round-towards-zero
                 const std::uint32_t lo = HalfRne(X(v(n.a), 0)), hi = HalfRne(X(v(n.a), 1));

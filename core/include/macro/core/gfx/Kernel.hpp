@@ -90,6 +90,9 @@ enum class Op : std::uint8_t {
     /// (else C = A B), bit 1: relaxed precision (the fp16 input contract), bit 2: A and B hold packed fp16 (2 per word).
     /// c = the previous memory op.
     TensorMatMul,
+    /// Subgroup arithmetic (KernelContext::SubgroupAdd): a = the value; dx = 1: integer (bits) else float;
+    /// dy = 1: inclusive prefix sum over the subgroup's lanes, else the sum over all of them (every lane gets it).
+    SubgroupAdd,
     Count
 };
 
@@ -408,6 +411,11 @@ public:
     /// with GpuCapabilities::tensorOps; the step must be threadsX = n / 32 * 64, threadsY = m / 64 with Shared(1)
     /// (groups of 64 threads = 2 simdgroups, a 64 x 32 tile of C each). lib::MatMul picks it.
     Expr TensorMatMul(int a, int b, int c, std::uint32_t m, std::uint32_t n, std::uint32_t k, bool add, bool relaxed, bool halfInputs = false);
+    /// Sum over the subgroup's lanes (component-wise; every lane gets the total), or with `inclusiveScan` each lane the
+    /// sum of the lanes up to and including itself. `integer`: the components are 32-bit integer bits (counts,
+    /// offsets). Compute steps only, uniform control flow (not inside LoopWhile); only where
+    /// GpuCapabilities::subgroupSize > 0 (the subgroup is that many lanes of consecutive ThreadIndex values).
+    Expr SubgroupAdd(Expr v, bool integer = false, bool inclusiveScan = false);
     /// Set by FrameBuilder: whether this frame's backend runs ray queries (RtTrace picks its lowering from it).
     bool HardwareRayQuery() const noexcept { return m_rayQuery; }
     void SetHardwareRayQuery(bool on) noexcept { m_rayQuery = on; }

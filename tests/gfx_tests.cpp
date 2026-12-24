@@ -2172,6 +2172,34 @@ void TestKernelLibrary() {
         Renderer r(nullptr, CompileOptions{}, backend);
         lib::SelectKernels(r); // logs once per device: "[gfx.lib] device software: matmul portable, ..."
 
+        // Subgroup arithmetic (where the device has it): integer sum and inclusive scan over each subgroup's lanes.
+        if (const std::uint32_t sg = r.Capabilities().subgroupSize; sg > 0) {
+            constexpr std::uint32_t threads = 1024;
+            FrameBuilder& fs = r.BeginFrame();
+            const StorageBuffer out[] = {fs.Storage("sg.out", threads * 2, {}, 1)};
+            fs.Compute("test.subgroup", threads, 1, {}, out, [](KernelContext& kk) {
+                const Expr i = kk.ThreadIndex();
+                const Expr v = IAdd(IAnd(i, Bits(7u)), Bits(1u)); // (1..8)
+                const Expr sum = kk.SubgroupAdd(Combine(v, v, v, v), true), scan = kk.SubgroupAdd(Combine(v, v, v, v), true, true);
+                kk.StoreWord(0, IMul(i, Bits(2u)), sum.x());
+                return kk.StoreWord(0, IAdd(IMul(i, Bits(2u)), Bits(1u)), scan.x());
+            });
+            const ReadbackId id = fs.Readback(fs.Kernel("sg.dump", {}, out, {threads * 2, 1, Format::RGBA32F}, [](KernelContext& kk) {
+                return ToFloat(kk.LoadWord(0, ToInt(kk.Pixel().x() - 0.5f)));
+            }));
+            r.EndFrame();
+            const ImageData* d = r.Read(id);
+            int wrong = 0;
+            for (std::uint32_t i = 0; d && i < threads; ++i) {
+                const std::uint32_t first = i / sg * sg;
+                std::uint32_t total = 0, prefix = 0;
+                for (std::uint32_t j = first; j < first + sg; ++j) { total += (j & 7u) + 1u; if (j <= i) { prefix += (j & 7u) + 1u; } }
+                wrong += std::uint32_t(d->rgba[8 * i]) != total || std::uint32_t(d->rgba[8 * i + 4]) != prefix;
+            }
+            std::printf("subgroup add (%s, %u lanes): %d of %u threads wrong\n", r.BackendName().c_str(), sg, d ? wrong : -1, threads);
+            CHECK(d && wrong == 0);
+        }
+
         // MatMul: c = a * b (and the add variant c += a * b from 0.25), against a CPU reference.
         constexpr std::uint32_t m = 64, n = 48, k = 64; // (k = 64: the matrix path's 64-wide K chunks)
         std::vector<float> a(m * k), b(k * n), c0(m * n, 0.25f), ref(m * n), refAdd(m * n);

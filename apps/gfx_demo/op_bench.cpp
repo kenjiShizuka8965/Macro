@@ -46,6 +46,7 @@ constexpr Backend kGpu = Backend::Vulkan;
 int g_raySide = 1024;
 /// Smaller work sizes on the software backend (the CPU is ~100x slower than a GPU at these).
 bool g_small = false;
+std::uint32_t g_subgroupSize = 0; ///< the device under test (RunOp): shared.reduce.sg reads it while recording
 bool g_cpuDevice = false; ///< the GPU backend runs on a CPU device (llvmpipe): the 16M-ray ops would trip its frame timeout
 
 /// Published peaks for devices CI runs on (FP32 TFLOPS, memory GB/s): results are also shown as a share of these.
@@ -182,6 +183,33 @@ std::vector<BenchOp> MakeOps(Data& d) {
                                return acc;
                            });
                            return k.StoreWord(1, Select(Less(ToFloat(l), Expr(0.5f)), IShr(tid, Bits(6u)), Bits(0xFFFFFFF0u)), k.LoadWord(sh, Bits(0u)));
+                       });
+                   }});
+    ops.push_back({"shared.reduce.sg", "GB/s", double(redWords) * 4 / 1e9, "A/B: the same sums with subgroup arithmetic first (one shared word per subgroup), where the GPU has it",
+                   [&d, redWords](FrameBuilder& f) {
+                       const std::uint32_t n = redWords, sg = g_subgroupSize;
+                       const StorageBuffer bufs[] = {f.Storage("op.red.in", n, std::span<const std::uint32_t>(d.big.data(), n), 1), f.Storage("op.red.out", n / 64, {}, 1)};
+                       f.Compute("op.shared.reduce.sg", 4096, n / 4096, {}, bufs, [sg](KernelContext& k) {
+                           k.Shared(64);
+                           const int sh = KernelContext::kShared;
+                           const Expr tid = k.ThreadIndex(), l = IAnd(tid, Bits(63u));
+                           const Expr v = k.LoadWord(0, tid);
+                           if (sg == 0 || 64 % sg != 0) { // (no subgroups here: plain shared-memory tree)
+                               k.StoreWord(sh, l, v);
+                               k.Loop(6, Expr(0.0f), [&](Expr i, Expr acc) {
+                                   const Expr stride = IShr(Bits(32u), ToInt(i));
+                                   const Expr a = k.LoadWord(sh, l), b = k.LoadWord(sh, IAdd(l, stride));
+                                   k.StoreWord(sh, l, Select(Less(ToFloat(l), ToFloat(stride)), a + b, a));
+                                   return acc;
+                               });
+                               return k.StoreWord(1, Select(Less(ToFloat(l), Expr(0.5f)), IShr(tid, Bits(6u)), Bits(0xFFFFFFF0u)), k.LoadWord(sh, Bits(0u)));
+                           }
+                           const Expr part = k.SubgroupAdd(Combine(v, v, v, v)).x();
+                           const Expr lane = IAnd(l, Bits(sg - 1));
+                           k.StoreWord(sh, Select(Less(ToFloat(lane), Expr(0.5f)), IDiv(l, Bits(sg)), Bits(0xFFFFFFF0u)), part); // (lane 0 of each subgroup)
+                           Expr total = Expr(0.0f);
+                           for (std::uint32_t g = 0; g < 64 / sg; ++g) { total = total + k.LoadWord(sh, Bits(g)); }
+                           return k.StoreWord(1, Select(Less(ToFloat(l), Expr(0.5f)), IShr(tid, Bits(6u)), Bits(0xFFFFFFF0u)), total);
                        });
                    }});
     const std::uint32_t atomics = g_small ? 1u << 20 : 1u << 24;
@@ -409,6 +437,7 @@ Result RunOp(const BenchOp& op, Backend backend, int reps, double seconds, IJobS
     res.device = r.Capabilities().device;
     if (op.onlyWithHardwareRt && !r.BeginFrame().HardwareRayQuery()) { res.ok = false, res.note = "no hardware ray queries here (the op above already walked the BVH)"; return res; }
     lib::SelectKernels(r);
+    g_subgroupSize = r.Capabilities().subgroupSize;
     std::vector<double> ms;
     const auto start = std::chrono::steady_clock::now();
     const std::string prefix = std::string("op.") + op.name;

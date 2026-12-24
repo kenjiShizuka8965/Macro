@@ -1454,3 +1454,8 @@
     every MatMul that fits (m % 64, n % 32, k % 32) uses tensor ops where available; the fp16 contract first packs A
     and B to fp16 (one compute pass each) and multiplies half tensors with fp32 accumulation (the accelerators take
     16-bit inputs) - CI decides whether that beats relaxed fp32.
+
+## 2026-12-24 03:22 — F6 subgroup arithmetic
+- Op::SubgroupAdd (reduce / inclusive scan, float or integer): SPIR-V GroupNonUniformArithmetic, MSL simd_sum / simd_prefix_inclusive_sum, Slang WaveActiveSum, software over the lane block, WGSL pass-through (caps 0 there).
+- TestKernelLibrary checks sum + scan on devices with subgroupSize > 0 (llvmpipe: 8 lanes, 0 wrong).
+- op_bench A/B shared.reduce.sg (subgroup first, one shared word per subgroup); llvmpipe skips the big frame, so CI measures.
