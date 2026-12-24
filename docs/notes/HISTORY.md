@@ -1657,3 +1657,7 @@
 
 ## 2026-12-24 15:28 - code base + CI analysis written up
 - docs/Analysis.md: size, churn, duplication, health, a first line-coverage number for core (72% from core + wasm tests), the GCC-found NaN bug, CI pass rates and their three causes (Metal subgroup test: fixed and confirmed by mac CI from #487; p2p relay-only lossy towards Mac residents, not reproducible locally; chat-web hidden tab), job times, performance per joule across the three machines, and a ranked to-do list.
+
+## 2026-12-24 15:35 - CI: wasm numbers now reach the reports
+- User 15:34 asked why no wasm metrics show in CI: the test job kept only the last 400 output lines, and the wasm tests' spec totals and speed lines came before that window. metrics_from now pins summary lines (spec totals, performance, fib / countdown, per-suite "all passed") ahead of the window.
+- Also asked: web requests API (none: WebSocket only, no native TLS), a Twitch-chat-with-7TV/BTTV-emotes demo, xtx-linux and xtx-win are one machine (dual boot), AoT vs JIT and CPU support.

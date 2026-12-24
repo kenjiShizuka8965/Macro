@@ -197,14 +197,19 @@ def probe(zig):
 
 # ------------------------------------------------------------------------------------------------------- jobs
 
+# Summary lines kept whatever the cap (the wasm runtime's spec totals and speed came last in `zig build test` and fell
+# off the 400-line window, so its numbers never reached the reports).
+PINNED = re.compile(r"^(spec \(passes|performance|\s*fib\(|wasm tests:|all \w+ tests passed|mod manager|fuel instrumentation|\s*\d+ spec modules instrumented)")
+
+
 def metrics_from(text):
     """Every informative line (accuracy, timings, counts) - the test programs print one per check."""
-    keep = []
+    keep, pinned = [], []
     for line in text.splitlines():
         if NOISE.search(line) or len(line) > 400:
             continue
-        keep.append(line.rstrip())
-    return keep[-400:]
+        (pinned if PINNED.search(line) else keep).append(line.rstrip())
+    return pinned + keep[-400:]
 
 
 ASSETS_REPO = "https://github.com/KhronosGroup/glTF-Sample-Assets.git"
