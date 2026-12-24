@@ -75,6 +75,28 @@ zig cc -target wasm32-freestanding -O2 -nostdlib -Wl,--no-entry -I zig-out/mods/
 A game can publish a header for its own API with `api.CHeader(&profile)`. That header lists only what the
 profile allows.
 
+## Security: what keeps a mod inside its sandbox
+
+A mod is untrusted code running in the game's process. What stands between it and the player's computer:
+
+- **No ambient access.** A mod can only call the host functions its profile grants (`ModApi::AddImports` leaves the
+  rest unlinkable). There is no file, network or clock access unless a game adds such a function; the core API's
+  `time` is simulation time, so a mod has no high-resolution timer to measure side channels with.
+- **Memory.** Every load and store is checked against the memory's size with 64-bit arithmetic (address + offset +
+  size cannot wrap), in the interpreter and in both JITs. After the check, the address is masked without a branch
+  (`IndexNoSpec`; `cmova` / `csel` in machine code), so even a mispredicted check cannot read outside the sandbox's
+  memory speculatively (Spectre v1). Tables (`call_indirect`, `table.get` / `set`) get the same treatment.
+- **Pointers from a mod.** Host functions never take raw pointers: `WasmPtr` + length go through
+  `ModContext::Bytes`, which fails the call ("pointer out of range") unless the whole range is inside the memory.
+  Text must be valid UTF-8. A span from `Bytes` is only valid until wasm runs again (memory may grow and move).
+- **Budgets.** Fuel (instruction budget), a wall-clock deadline, an interrupt flag, a call-depth limit, a value-stack
+  limit, and caps on memory pages and table size (`Limits`). In the browser's own engine the caps are written into
+  the module (`CapResources`) and fuel is instrumented into it (`InstrumentFuel`), since we cannot check there.
+- **Generated code.** JIT pages are written, then made read+execute (never both); on Apple silicon through MAP_JIT.
+- **Tested by:** the WebAssembly 2.0 spec suite on every pass (interpreter, fuel, canonical NaN, JIT), and a fuzz
+  target (`fuzz_parsers`: mutated spec modules decoded, instantiated and every export called, interpreter and JIT,
+  under UBSan + libc++ bounds checks; `zig build fuzz` for the deep run, a short run in every `zig build test`).
+
 ## Not done yet
 
 - **Mod menu UI:** games build their own on `IModSystem` (a ready-made HTML page would help).
