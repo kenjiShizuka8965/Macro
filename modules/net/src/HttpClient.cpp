@@ -19,6 +19,7 @@ void CloseSocket(SocketHandle s) { closesocket(s); }
 void NonBlocking(SocketHandle s) { u_long on = 1; ioctlsocket(s, FIONBIO, &on); }
 bool WouldBlock() { const int e = WSAGetLastError(); return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS || e == WSAEALREADY; }
 void EnsureSockets() { static const bool once = [] { WSADATA w; return WSAStartup(MAKEWORD(2, 2), &w) == 0; }(); (void)once; }
+int PollWritable(SocketHandle s) { WSAPOLLFD p{s, POLLWRNORM, 0}; return WSAPoll(&p, 1, 0); }
 constexpr int kNoSignal = 0;
 } // namespace
 #else
@@ -27,6 +28,7 @@ constexpr int kNoSignal = 0;
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 namespace {
@@ -36,6 +38,7 @@ void CloseSocket(SocketHandle s) { close(s); }
 void NonBlocking(SocketHandle s) { fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK); }
 bool WouldBlock() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINPROGRESS || errno == EALREADY; }
 void EnsureSockets() {}
+int PollWritable(SocketHandle s) { pollfd p{s, POLLOUT, 0}; return poll(&p, 1, 0); }
 #if defined(MSG_NOSIGNAL)
 constexpr int kNoSignal = MSG_NOSIGNAL;
 #else
@@ -158,6 +161,19 @@ struct HttpClient::Impl {
 
     static void Drop(Conn& c) { if (c.socket != kNoSocket) { CloseSocket(c.socket); } c.socket = kNoSocket, c.connected = false, c.tls.reset(), c.cipherOut.clear(); }
 
+    /// A non-blocking connect: 1 done, 0 still going, -1 failed. (macOS and Windows refuse send() on a socket that
+    /// is still connecting, where Linux only says "would block".)
+    static int ConnectDone(Conn& c) {
+        if (c.connected) { return 1; }
+        const int ready = PollWritable(c.socket);
+        if (ready == 0) { return 0; }
+        int err = 0;
+        socklen_t len = sizeof err;
+        getsockopt(c.socket, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len);
+        if (ready < 0 || err != 0) { return -1; }
+        c.connected = true;
+        return 1;
+    }
     /// Sends what is queued in cipherOut (https) - false on a socket error.
     static bool FlushCipher(Conn& c) {
         while (!c.cipherOut.empty()) {
@@ -193,6 +209,9 @@ struct HttpClient::Impl {
         NonBlocking(s);
         int one = 1;
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
+#if defined(SO_NOSIGPIPE)
+        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one); // (macOS: no MSG_NOSIGNAL; a closed peer must not kill us)
+#endif
         const int c = connect(s, res->ai_addr, socklen_t(res->ai_addrlen));
         freeaddrinfo(res);
         if (c != 0 && !WouldBlock()) { CloseSocket(s); r.resp.error = "cannot connect to " + r.conn.key; return false; }
@@ -328,6 +347,11 @@ struct HttpClient::Impl {
             Begin(r);
         }
         bool closed = false;
+        if (r.state == Request::State::Handshake || r.state == Request::State::Send) {
+            const int c = ConnectDone(r.conn);
+            if (c == 0) { return false; }
+            if (c < 0) { return Retry(r, "cannot connect to " + r.conn.key); }
+        }
         if (r.state == Request::State::Handshake) { // https: TLS first (our socket, the OS library's crypto)
             if (!FlushCipher(r.conn)) { return Retry(r, "cannot connect to " + r.conn.key); }
             std::string cipher;
