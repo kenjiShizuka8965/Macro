@@ -94,6 +94,7 @@ add_library(macro_core STATIC
     core/src/audio/Hrtf.cpp
     core/src/audio/AcousticModem.cpp
     core/src/audio/Acoustics.cpp
+    core/src/audio/AcousticResponse.cpp
     core/src/audio/Vbap.cpp
     core/src/audio/Voice.cpp
     core/src/audio/Viseme.cpp

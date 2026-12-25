@@ -4214,6 +4214,73 @@ void TestConvolver() {
     CHECK(el < er * 0.8 && fl > fr * 1.25 && jump < 0.7);
 }
 
+/// Three-band materials, ISO 9613-1 air absorption and impulse responses (AcousticResponse.cpp): in a shoebox the
+/// arrivals land at the analytic image-source times and the decay matches Eyring's formula.
+void TestAcousticResponse() {
+    using macro::Vec3;
+    using namespace macro::dsp;
+    const Air air;
+    const float a1k = AirAbsorptionDb(1000, air), a4k = AirAbsorptionDb(4000, air);
+    CHECK(std::fabs(a1k - 0.0049f) < 0.0006f && std::fabs(a4k - 0.026f) < 0.004f && AirGain(100, air).high < AirGain(100, air).low);
+    CHECK(AcousticMaterial::Carpet().Absorption().high > AcousticMaterial::Carpet().Absorption().low && (AcousticMaterial{0.3f, 0.1f}).Absorption().mid == 0.3f);
+    AcousticScene room; // 10 x 3 x 6 m, absorption 0.2 in every band
+    AcousticMaterial wall;
+    wall.absorptionBands = Bands::All(0.2f), wall.transmissionBands = Bands::All(0.0f), wall.scattering = 0.15f;
+    const auto mat = room.AddMaterial(wall);
+    std::vector<Vec3> p;
+    std::vector<std::uint32_t> idx;
+    auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) { const auto base = std::uint32_t(p.size()); p.insert(p.end(), {a, b, c, d}); idx.insert(idx.end(), {base, base + 1, base + 2, base, base + 2, base + 3}); };
+    const Vec3 lo{0, 0, 0}, hi{10, 3, 6};
+    quad({lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, lo.y, hi.z}, {lo.x, lo.y, hi.z});
+    quad({lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z});
+    quad({lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z});
+    quad({lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z});
+    quad({lo.x, lo.y, lo.z}, {lo.x, hi.y, lo.z}, {lo.x, hi.y, hi.z}, {lo.x, lo.y, hi.z});
+    quad({hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, hi.y, hi.z}, {hi.x, lo.y, hi.z});
+    room.AddMesh(p, idx, mat);
+    room.Build();
+    const Vec3 L{3, 1.5f, 2}, S{7, 1.2f, 4};
+    AcousticScene::ResponseSettings rs;
+    rs.duration = 1.2f, rs.tailRays = 8000;
+    const auto t0 = std::chrono::steady_clock::now();
+    const AcousticScene::EnergyResponse resp = room.ComputeResponse(L, S, rs);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const float c = room.speedOfSound;
+    // the analytic first-order images
+    const Vec3 images[6] = {{S.x, -S.y, S.z}, {S.x, 2 * hi.y - S.y, S.z}, {S.x, S.y, -S.z}, {S.x, S.y, 2 * hi.z - S.z}, {-S.x, S.y, S.z}, {2 * hi.x - S.x, S.y, S.z}};
+    int matched = 0, firstOrder = 0, secondOrder = 0, thirdOrder = 0;
+    for (const auto& a : resp.specular) {
+        firstOrder += a.order == 1, secondOrder += a.order == 2, thirdOrder += a.order == 3;
+        if (a.order != 1) { continue; }
+        for (const Vec3& im : images) { if (std::fabs(a.time - (im - L).Length() / c) < 1e-5f) { ++matched; break; } }
+    }
+    CHECK(!resp.specular.empty() && resp.specular[0].order == 0 && std::fabs(resp.specular[0].time - (S - L).Length() / c) < 1e-6f);
+    CHECK(firstOrder == 6 && matched == 6 && secondOrder >= 15 && thirdOrder >= 30);
+    // decay vs Eyring: RT60 = 0.161 V / (-S ln(1 - a))
+    const float V = 10 * 3 * 6, area = 2 * (10 * 3 + 10 * 6 + 3 * 6);
+    const float eyring = 0.161f * V / (-area * std::log(1.0f - 0.2f));
+    const float rt = AcousticScene::DecayTime(resp, 0), rtHigh = AcousticScene::DecayTime(resp, 2);
+    CHECK(std::fabs(rt - eyring) / eyring < 0.2f && rtHigh < rt); // (air eats the highs)
+    // the IR: the direct sound is the first strong sample
+    const std::vector<float> ir = AcousticScene::SynthesizeIR(resp, 48000);
+    std::size_t first = 0;
+    float peak = 0;
+    for (std::size_t i = 0; i < ir.size(); ++i) { peak = std::max(peak, std::fabs(ir[i])); }
+    while (first < ir.size() && std::fabs(ir[first]) < peak * 0.1f) { ++first; }
+    CHECK(ir.size() > 48000 && std::abs(int(first) - int((S - L).Length() / c * 48000.0f)) < 8);
+    // per-band transmission through a concrete wall
+    AcousticScene wallScene;
+    const auto concrete = wallScene.AddMaterial(AcousticMaterial::Concrete());
+    const Vec3 wp[4] = {{0, -5, -5}, {0, 5, -5}, {0, 5, 5}, {0, -5, 5}};
+    const std::uint32_t wi[6] = {0, 1, 2, 0, 2, 3};
+    wallScene.AddMesh(wp, wi, concrete);
+    wallScene.Build();
+    const Bands through = wallScene.TransmissionBands({-2, 0, 0}, {2, 0, 0});
+    CHECK(through.low > through.high * 10.0f && std::fabs(through.low - 0.015f) < 1e-6f);
+    std::printf("acoustic response: air 1 kHz %.4f dB/m, 4 kHz %.4f; shoebox %zu arrivals (6/6 first-order on time), RT60 %.2f s vs Eyring %.2f (high band %.2f), %.0f ms\n",
+                a1k, a4k, resp.specular.size(), rt, eyring, rtHigh, ms);
+}
+
 void TestAcoustics() {
     using macro::Vec3;
     using macro::dsp::AcousticScene;
@@ -5300,6 +5367,7 @@ int main() {
     TestFft();
     TestConvolver();
     TestAcoustics();
+    TestAcousticResponse();
     TestVbap();
     TestMorphTargets();
     TestFramePacer();

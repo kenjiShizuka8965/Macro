@@ -2019,3 +2019,16 @@
   colour (HSV, sRGB <-> linear). Example sdk/mods/example_cpp (built by zig build: 4.8 KB ReleaseSmall);
   prebuilt tests/mods/sdk_math.wasm checked by wasm test TestSdkMath on interpreter and JIT against native.
 - Open (needs a decision): native mod C ABI (DynamicLibrary) vs wasm only; exposing Bvh / text shaping to mods.
+
+## 2026-12-25 08:58 — Tier 7.38 audio stages 1-3: bands, air, impulse responses
+- Acoustics.hpp: Bands (< 800 Hz / 800 Hz - 8 kHz / > 8 kHz), AcousticMaterial gains per-band absorption and
+  transmission + scattering (broadband fields kept, so old code is unchanged) and Steam Audio's preset table; Air +
+  AirAbsorptionDb (ISO 9613-1; 1 kHz 0.0047 dB/m, 4 kHz 0.030 at 20 °C 50 %) + AirGain per band;
+  TransmissionBands; ComputeResponse (direct + image sources to order 3 over the scene's planes, validated against
+  real geometry, + a stochastic ray-traced tail with specular/diffuse bounces counted only once past what the
+  images cover, receiver-sphere energy estimate normalised to 1/d²), SynthesizeIR (band-filtered taps + noise shaped
+  by each band's envelope, Linkwitz-Riley split), DecayTime (Schroeder T30).
+- Core test TestAcousticResponse: 10x3x6 m shoebox, all six first-order arrivals at the analytic times, 15+ second-
+  and 30+ third-order, RT60 0.70 s vs Eyring 0.60 (high band 0.36 from air), IR onset at the direct sample; 63 ms.
+- Full touch rebuild (material struct grew), cache epoch "2026-12-25-acoustic-bands".
+- Next: feed the response into SpatialAudio (convolution per listener at a few Hz), stage 4 shockwaves.
