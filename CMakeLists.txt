@@ -121,6 +121,7 @@ add_library(macro_core STATIC
     core/src/CameraRigs.cpp
     core/src/Sequencer.cpp
     core/src/physics/Vehicle.cpp
+    core/src/physics/Aero.cpp
     core/src/Celestial.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp

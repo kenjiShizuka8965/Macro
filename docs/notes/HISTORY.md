@@ -1964,3 +1964,11 @@
   steering. RigidBody mini integrator (with gyroscopic term). VehicleDesc::Sedan().
 - Core test TestVehicle: sag = W/4k, 0-100 km/h 5.9 s, top 244 km/h, 100-0 in 39 m (front loaded), 0.75 g corner.
 - Not done: wiring to Physics3DModule (a VehicleComponent), soft-body deformation, deformable terrain grip.
+
+## 2026-12-25 07:52 — Tier 4.22: aerodynamics + buoyancy (core/physics/Aero.hpp)
+- AirDensity (ISA troposphere), Airfoil (linear lift + induced drag blending into a flat plate past the stall),
+  Surface (per-panel airflow from velocity, rotation and wind; span-wise flow ignored; control surfaces via
+  thin-airfoil flap effectiveness), FlightModel (surfaces, thrust at a point, fuselage drag, control mapping) with
+  Trainer(), Buoyancy (27-cell sampled box: partial submersion, righting moment, quadratic + linear drag, current).
+- Core test TestAero: stall, density, trainer hands-off 30 s stable (phugoid 397-553 m), roll/pitch/yaw answer,
+  stall flag, half-dense box floats at its middle and rights itself.

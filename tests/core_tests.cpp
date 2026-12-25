@@ -62,6 +62,7 @@
 #include "macro/core/CameraRigs.hpp"
 #include "macro/core/Sequencer.hpp"
 #include "macro/core/physics/Vehicle.hpp"
+#include "macro/core/physics/Aero.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -1781,6 +1782,56 @@ void TestVehicle() {
     }
     CHECK(tb.state.position.x > 10.0f && tb.state.angularVelocity.y < -0.2f && lateral / 9.81f > 0.4f && lateral / 9.81f < 1.2f && tb.state.rotation.Rotate({0, 1, 0}).y > 0.98f);
     std::printf("vehicle: sag %.3f m, 0-100 km/h %.2f s, top %.0f km/h, 100-0 in %.1f m, cornering %.2f g\n", car.Wheels()[2].compression, t100, car.Speed() * 3.6f, dist, lateral / 9.81f);
+}
+
+/// aero::* (Aero.hpp): airfoil stall, standard atmosphere, a trainer that flies stably and answers its controls,
+/// buoyancy that floats a half-dense box at half depth and rights it.
+void TestAero() {
+    using namespace macro;
+    const aero::Airfoil foil;
+    const auto c5 = foil.Eval(0.087f, 7), c14 = foil.Eval(0.24f, 7), c25 = foil.Eval(0.44f, 7);
+    CHECK(c5.lift > 0.5f && c14.lift > c5.lift && c25.lift < c14.lift * 0.7f && c25.drag > c5.drag * 4.0f);
+    CHECK(std::fabs(aero::AirDensity(0) - 1.225f) < 0.01f && std::fabs(aero::AirDensity(3000) - 0.909f) < 0.01f);
+    const float dt = 1.0f / 120.0f;
+    auto fly = [&](vehicle::RigidBody& b, aero::FlightModel& plane, const aero::FlightControls& c, int steps) {
+        for (int i = 0; i < steps; ++i) {
+            const aero::Wrench w = plane.Step({b.state.position, b.state.rotation, b.state.velocity, b.state.angularVelocity}, c);
+            b.Step({w.force, w.torque}, dt);
+        }
+    };
+    auto makePlane = [](vehicle::RigidBody& b) { b.mass = 750, b.inertia = {1500, 2400, 1100}, b.state.position = {0, 500, 0}, b.state.velocity = {0, 0, -50}; };
+    // hands off for 30 s: holds together, oscillates gently (phugoid) around a trim speed
+    aero::FlightModel plane = aero::FlightModel::Trainer();
+    vehicle::RigidBody b;
+    makePlane(b);
+    aero::FlightControls cruise;
+    cruise.throttle = 0.6f;
+    float minAlt = 1e9f, maxAlt = -1e9f, maxPitch = 0;
+    for (int i = 0; i < 30 * 120; ++i) {
+        fly(b, plane, cruise, 1);
+        minAlt = std::min(minAlt, b.state.position.y), maxAlt = std::max(maxAlt, b.state.position.y);
+        maxPitch = std::max(maxPitch, std::fabs(std::asin(b.state.rotation.Rotate({0, 0, -1}).y)));
+    }
+    CHECK(minAlt > 300 && maxAlt < 700 && maxPitch < 0.35f && plane.Airspeed() > 40 && plane.Airspeed() < 90);
+    // controls: roll right, pitch up, yaw right
+    auto response = [&](aero::FlightControls c) { aero::FlightModel p = aero::FlightModel::Trainer(); vehicle::RigidBody r; makePlane(r); c.throttle = 0.6f; fly(r, p, c, 120); return r.state.rotation; };
+    CHECK(response({.roll = 1}).Rotate({1, 0, 0}).y < -0.2f);
+    CHECK(response({.pitch = 1}).Rotate({0, 0, -1}).y > 0.1f);
+    CHECK(response({.yaw = 1}).Rotate({0, 0, -1}).x > 0.05f);
+    // stall: slow and nose high
+    aero::FlightModel slow = aero::FlightModel::Trainer();
+    const Quat noseUp = Quat::Euler(0, 0.4f);
+    slow.Step({{0, 100, 0}, noseUp, {0, 0, -20}, {}}, {});
+    CHECK(slow.surfaces[0].stalled && !aero::FlightModel::Trainer().surfaces[0].stalled);
+    // buoyancy: a 2 x 1 x 2 m box of 2 t (half water's density) floats with its middle at the surface; tilted, it rights itself
+    vehicle::RigidBody boat;
+    boat.mass = 2000, boat.inertia = {800, 1300, 800}, boat.state.position = {0, 1.0f, 0}, boat.state.rotation = Quat::Euler(0, 0, 0.5f);
+    for (int i = 0; i < 120 * 30; ++i) {
+        const aero::Wrench w = aero::Buoyancy({boat.state.position, boat.state.rotation, boat.state.velocity, boat.state.angularVelocity}, {1, 0.5f, 1}, 0.0f);
+        boat.Step({w.force, w.torque}, dt);
+    }
+    CHECK(std::fabs(boat.state.position.y) < 0.08f && boat.state.rotation.Rotate({0, 1, 0}).y > 0.98f && boat.state.velocity.Length() < 0.05f);
+    std::printf("aero: stall curve, ISA density, trainer stable 30 s (alt %.0f-%.0f m, %.0f m/s), controls answer, stall detected, box floats at %.3f m upright\n", minAlt, maxAlt, plane.Airspeed(), boat.state.position.y);
 }
 
 void TestProjectiles() {
@@ -5074,6 +5125,7 @@ int main() {
     TestCameraRigs();
     TestSequencer();
     TestVehicle();
+    TestAero();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();
