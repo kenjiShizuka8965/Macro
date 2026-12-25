@@ -155,6 +155,13 @@ bool RenderModule::Initialize(EngineContext& ctx) {
         ctx.settings->Define({.key = "render.bloom", .label = "Bloom", .category = "Graphics",
                               .help = "Bright light bleeds a soft glow (gfx renderer; costs ~0.3 ms at 1080p on a laptop GPU)",
                               .kind = SettingKind::Toggle, .defaultValue = 0});
+        ctx.settings->Define({.key = "access.color_vision", .label = "Colour vision", .category = "Accessibility",
+                              .help = "Adjust colours for colour-blindness: detail you cannot see is moved into colours you can (3D views, gfx renderer)",
+                              .kind = SettingKind::Choice, .defaultValue = 0, .choices = {"Off", "Protanopia (red-weak)", "Deuteranopia (green-weak)", "Tritanopia (blue-weak)", "Achromatopsia (no colour)"}});
+        ctx.settings->Define({.key = "access.color_vision_strength", .label = "Colour vision strength", .category = "Accessibility",
+                              .help = "How strong the adjustment is (lower for milder colour weakness)", .kind = SettingKind::Number, .defaultValue = 100, .min = 0, .max = 100, .step = 10, .unit = "%"});
+        ctx.settings->Define({.key = "access.color_vision_simulate", .label = "Simulate instead of correct", .category = "Accessibility",
+                              .help = "For designers: show how the game looks to someone with this colour vision", .kind = SettingKind::Toggle, .defaultValue = 0});
     }
     if (const IMediaCodecs* codecs = ctx.services->Get<IMediaCodecs>()) { // colour emoji are PNGs: decode them with the media module
         SetFontImageDecoder([codecs](std::span<const std::uint8_t> png, int& w, int& h, std::vector<std::uint8_t>& rgba) {
@@ -228,6 +235,10 @@ bool RenderModule::Initialize(EngineContext& ctx) {
         });
     }, ctx.owner);
     ctx.scheduler->Add("Render.Begin", Phase::Render, [this](World&, const FrameTime& time) {
+        if (m_settings && m_renderer3D) { // (cheap: the LUT is only rebaked when these change)
+            m_renderer3D->SetColorVisionFilter(std::uint8_t(m_settings->Get("access.color_vision")), float(m_settings->Get("access.color_vision_strength")) / 100.0f,
+                                               m_settings->GetBool("access.color_vision_simulate"));
+        }
         m_renderer->BeginFrame(m_context ? m_context->FramebufferSize() : Vec2{1280, 720}, static_cast<float>(time.elapsed));
         m_frameInputSeconds = time.inputSeconds;
     }, ctx.owner, -100000);

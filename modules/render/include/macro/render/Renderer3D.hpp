@@ -41,6 +41,7 @@ public:
     void SetDepthOutput(TextureId target, bool full = false) override { m_view.depthTarget = target, m_view.depthFull = full; }
     void SetFog(const FogSettings& fog) override;
     void SetRayTracing(const RayTracingSettings& rt) override { m_view.rayTracing = rt; }
+    void SetColorVisionFilter(std::uint8_t vision, float severity, bool simulate) override { m_device.SetColorVisionFilter(vision, severity, simulate); }
     void DrawFluid(std::uint64_t id, const FluidSettings& settings, std::span<const Vec3> start, float dt, Color colour) override;
     void ResetSimulation(std::uint64_t id) override { m_fluidsStarted.erase(id), m_resets.push_back(id); }
     void DrawInstanced(MeshId mesh, const Material3D& material, std::span<const Mat4> worlds) override;

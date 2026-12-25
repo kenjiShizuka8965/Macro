@@ -1,5 +1,7 @@
 #include "GfxScene3D.hpp"
 
+#include "macro/core/Accessibility.hpp"
+
 #include "macro/gfx/lib/Colour.hpp"
 #include "macro/gfx/lib/Math.hpp"
 #include "macro/gfx/effects/Antialias.hpp"
@@ -1098,11 +1100,13 @@ Image MotionBlurPass(gfx::FrameBuilder& f, const View3D& view, Image scene, Imag
 
 /// The 32^3 lookup table baked from the grading controls (strip layout, RGBA16F, sRGB in and out); re-uploaded when
 /// the controls change.
-Image GradingLut(gfx::FrameBuilder& f, const View3D::ColorGrading& g, const std::string& tag, std::pair<std::uint64_t, std::vector<float>>& cache) {
+Image GradingLut(gfx::FrameBuilder& f, const View3D::ColorGrading& g, const std::string& tag, std::pair<std::uint64_t, std::vector<float>>& cache,
+                 const access::Matrix3& vision) {
     constexpr int N = 32;
     const float params[] = {g.temperature, g.tint, g.contrast, g.saturation, g.lift[0], g.lift[1], g.lift[2], g.gamma[0], g.gamma[1], g.gamma[2], g.gain[0], g.gain[1], g.gain[2]};
     std::uint64_t version = 1469598103934665603ull;
     for (float p : params) { version = (version ^ std::bit_cast<std::uint32_t>(p)) * 1099511628211ull; }
+    for (float p : vision) { version = (version ^ std::bit_cast<std::uint32_t>(p)) * 1099511628211ull; }
     std::vector<float>& rgba = cache.second;
     if (cache.first == version && !rgba.empty()) { return f.Texture("3D grading lut " + tag, gfx::ImageDesc{N * N, N, gfx::Format::RGBA16F}, rgba, version); }
     cache.first = version, rgba.assign(std::size_t(N) * N * N * 4, 0.0f);
@@ -1118,10 +1122,15 @@ Image GradingLut(gfx::FrameBuilder& f, const View3D::ColorGrading& g, const std:
                 }
                 const float luma = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
                 float* o = rgba.data() + (std::size_t(gy) * N * N + std::size_t(b) * N + std::size_t(r)) * 4;
+                float graded[3];
                 for (int i = 0; i < 3; ++i) {
                     const float lin = luma + (c[i] - luma) * g.saturation;
                     const float srgb = (LinearToSrgb(std::clamp(lin, 0.0f, 1.0f)) - 0.5f) * g.contrast + 0.5f;
-                    o[i] = std::clamp(srgb, 0.0f, 1.0f);
+                    graded[i] = SrgbToLinear(std::clamp(srgb, 0.0f, 1.0f));
+                }
+                for (int i = 0; i < 3; ++i) { // the colour-vision filter (identity when off), in linear light
+                    const float v = vision[std::size_t(i * 3)] * graded[0] + vision[std::size_t(i * 3 + 1)] * graded[1] + vision[std::size_t(i * 3 + 2)] * graded[2];
+                    o[i] = std::clamp(LinearToSrgb(std::clamp(v, 0.0f, 1.0f)), 0.0f, 1.0f);
                 }
                 o[3] = 1.0f;
             }
@@ -2507,13 +2516,18 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         if (view.autoExposure.enabled) {
             exposureSlot = int(inputs.size()), inputs.push_back(AutoExposure(f, view, colour, tag));
         }
-        if (view.grading.enabled) {
-            Image lut = view.grading.lut.IsValid() ? texture(view.grading.lut) : GradingLut(f, view.grading, tag, m_gradingLuts[view.target.value]);
+        if (view.grading.enabled || m_vision != 0) {
+            // (a colour-vision filter is baked into the controls' LUT; a game's own LUT texture is used as it is)
+            const access::ColorVision cv = access::ColorVision(std::min<int>(m_vision, 4));
+            const access::Matrix3 vision = m_visionSimulate ? access::SimulationMatrix(cv, m_visionSeverity) : access::CorrectionMatrix(cv, m_visionSeverity);
+            View3D::ColorGrading neutral;
+            const View3D::ColorGrading& controls = view.grading.enabled ? view.grading : neutral;
+            Image lut = view.grading.enabled && view.grading.lut.IsValid() ? texture(view.grading.lut) : GradingLut(f, controls, tag, m_gradingLuts[view.target.value], vision);
             if (lut.IsValid() && lut.desc.height > 1 && lut.desc.width == lut.desc.height * lut.desc.height) {
                 lutSlot = int(inputs.size()), lutSize = int(lut.desc.height), inputs.push_back(lut);
             }
         }
-        const float strength = std::clamp(view.grading.strength, 0.0f, 1.0f);
+        const float strength = view.grading.enabled ? std::clamp(view.grading.strength, 0.0f, 1.0f) : 1.0f;
         // HDR displays: the curve's shoulder moves up to the display's peak (peak * ACES(x / peak): the same slope
         // in the shadows, highlights up to `peak` times SDR white instead of clipped at white). The grading LUT
         // works on 0..1, so it sees the value over the peak.

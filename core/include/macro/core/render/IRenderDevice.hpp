@@ -91,6 +91,8 @@ public:
     virtual void SetHdrOutput(bool on, float paperWhiteNits = 200.0f, float peakNits = 1000.0f) { (void)on, (void)paperWhiteNits, (void)peakNits; }
     /// The display's headroom over SDR white in use (1 = SDR output).
     virtual float DisplayHeadroom() const { return 1.0f; }
+    /// Accessibility colour-vision filter for 3D views (IRenderer3D::SetColorVisionFilter forwards here).
+    virtual void SetColorVisionFilter(std::uint8_t vision, float severity, bool simulate) { (void)vision, (void)severity, (void)simulate; }
 };
 
 /// Picks the device implementation that matches the context's API (GL family -> GLRenderDevice).

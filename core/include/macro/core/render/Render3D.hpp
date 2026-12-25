@@ -156,6 +156,10 @@ public:
                               std::span<const XpbdCollider> colliders, float dt, Color colour) {
         (void)id, (void)body, (void)settings, (void)pins, (void)colliders, (void)dt, (void)colour;
     }
+    /// Accessibility colour-vision filter on what the 3D views draw (Accessibility.hpp; folded into the colour-grading
+    /// lookup table, so it costs nothing extra when grading is on): `vision` 0 off, 1 protan, 2 deutan, 3 tritan,
+    /// 4 achromat; `simulate` shows what such a viewer sees (for designers) instead of correcting. gfx renderer only.
+    virtual void SetColorVisionFilter(std::uint8_t vision, float severity, bool simulate) { (void)vision, (void)severity, (void)simulate; }
 };
 
 } // namespace macro

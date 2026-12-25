@@ -2049,3 +2049,10 @@
   humidity, a cloud layer, precipitation and a log wind profile over ground roughness; smooth weather transitions;
   trilinear Sample; WindAt (analytic coherent gusts, zero mean); ToBallistics / ToAir converters.
 - Core test TestEnvironmentField. Next: GPU copy for fog/clouds, weather-driven particles, foliage sway reading WindAt.
+
+## 2026-12-25 13:50 — #6 colour-vision filter in the renderer + settings
+- IRenderDevice / IRenderer3D::SetColorVisionFilter (virtuals at the end); gfx folds access::CorrectionMatrix /
+  SimulationMatrix into the colour-grading LUT (also baked when grading is off: free when grading is on).
+- Settings (Accessibility): access.color_vision (Off / Protan / Deutan / Tritan / Achromat), strength %,
+  simulate toggle; RenderModule applies them each frame. Checked with lab3d screenshots (--set access.color_vision=2).
+  2D/UI overlays are not filtered yet; GL and software renderers ignore it.
