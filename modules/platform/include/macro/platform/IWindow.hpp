@@ -1,6 +1,6 @@
 #pragma once
 // Platform module public interface: OS window + graphics context + raw OS events.
-// Backends: RgfwWindow (Windows / macOS / Linux X11+Wayland / Web via Emscripten).
+// Backends: RgfwWindow (Windows / macOS / Linux X11+Wayland / the web through apps/web (wasm32-wasi + macro_web.js, no Emscripten)).
 #include "macro/core/Clipboard.hpp"
 #include "macro/core/NativeWindow.hpp"
 #include "macro/core/NonCopyable.hpp"

@@ -4,16 +4,16 @@
 # the user sleeps: m5-air + macmini only (xtx-win / xtx-linux off) - Windows items wait.
 
 ## Tier 0 - small, unblocks shipping (do first)
-1. Crash reports: signal / SEH handler, backtrace + log tail to save://crashes, report on next start; minidumps on
+1. [x] Crash reports: signal / SEH handler, backtrace + log tail to save://crashes, report on next start; minidumps on
    Windows (MiniDumpWriteDump) when xtx-win is back; symbols per build
-2. Versioned save games: slots, autosave, schema version + migrations, settings apart from progress, content ids on
+2. [x] Versioned save games: slots, autosave, schema version + migrations, settings apart from progress, content ids on
    saved objects (placeholders for missing DLC), cloud copy through IOnlineService
-3. Render interpolation (FrameTime::interpolation is computed, unread): previous/current transforms per body
-4. Physics joints in IPhysicsWorld (2D) and IPhysicsWorld3D (revolute, prismatic, distance/rope, weld, wheel, motor,
+3. [x] Render interpolation (FrameTime::interpolation is computed, unread): previous/current transforms per body
+4. [x] Physics joints in IPhysicsWorld (2D) and IPhysicsWorld3D (revolute, prismatic, distance/rope, weld, wheel, motor,
    spring); heightfield shape in 3D (Box3D height_field.c vendored)
-5. Audio stage 0: wire EarlyReflections, occlusion from material transmission, environment per listener (not player
+5. [x] Audio stage 0: wire EarlyReflections, occlusion from material transmission, environment per listener (not player
    0), one sound-speed function shared with ballistics (fixes audit bugs 7, 8, 10)
-6. Small doc / code fixes from the audit's bug list (Features.md TAA, Emscripten comment, THIRD_PARTY LOD line,
+6. [x] (25 Dec) Small doc / code fixes from the audit's bug list (Features.md TAA, Emscripten comment, THIRD_PARTY LOD line,
    GfxScene3D.hpp comment joins, concrete 3,700 m/s)
 
 ## Tier 1 - CI and correctness (user 04:09)
@@ -144,7 +144,7 @@
 - Frequency bands (e.g. 8 octave bands) per acoustic material: absorption, transmission, scattering
 - Path-traced impulse responses (many bounces, stochastic) per listener, convolved (existing convolver); image
   sources kept for early reflections
-- Transmission through materials at the material's speed of sound (steel ~5900, concrete ~3400, wood ~3300, water
+- Transmission through materials at the material's speed of sound (steel ~5900, concrete ~3700 (longitudinal), wood ~3300, water
   ~1480 m/s): structure-borne paths arrive earlier/later than the air path, thickness low-passes
 - Edge diffraction (UTD / BTM) around corners and openings; portals between rooms
 - Air absorption (ISO 9613-1 by humidity / temperature), Doppler, refraction by temperature / wind gradients (from the
