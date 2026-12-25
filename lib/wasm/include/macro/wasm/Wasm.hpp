@@ -68,6 +68,8 @@ struct CompileOptions {
     /// sandbox). Leave it on for code you do not trust; trusted code (the game's own scripts) may turn it off for one
     /// instruction less per load / store. The interpreter always masks.
     bool speculationSafe = true;
+    /// The interpreter's fused instruction pairs (FuseForInterpreter). Off only to test the plain IR against them.
+    bool superinstructions = true;
 };
 /// True on a web build whose page offers the browser engine bridge.
 bool BrowserEngineAvailable();

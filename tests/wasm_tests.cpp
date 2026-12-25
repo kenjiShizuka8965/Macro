@@ -4,6 +4,7 @@
 // every failure.
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <cstdlib>
 #include <cstring>
 #include <chrono>
@@ -285,6 +286,232 @@ std::vector<std::uint8_t> LoopModule() {
     Asm::Leb(code, fib.size()); code.insert(code.end(), fib.begin(), fib.end());
     a.Section(10, code);
     return a.b;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Differential testing: random programs over the scalar instruction set (every i32 / i64 / f32 / f64 numeric op,
+// conversions incl. trapping and saturating truncations, reinterprets, sign extensions, loads / stores of every
+// width at random alignments and offsets - some out of bounds -, select, if / else, counted loops) run on every
+// engine: the interpreter with and without superinstructions, the JIT (where the CPU has one) with and without
+// Spectre masking, and with fuel. Results (value or trap) must agree. Floats use canonical NaNs so NaN payloads,
+// which the spec leaves open, cannot differ.
+struct ProgramGen {
+    std::uint64_t state;
+    std::vector<std::uint8_t> code;
+    int depth = 0;
+    explicit ProgramGen(std::uint64_t seed) : state(seed * 0x9E3779B97F4A7C15ull + 1) {}
+    std::uint32_t Next() { state ^= state << 13, state ^= state >> 7, state ^= state << 17; return std::uint32_t(state >> 16); }
+    int Pick(int n) { return int(Next() % std::uint32_t(n)); }
+    void Op(std::initializer_list<std::uint8_t> b) { code.insert(code.end(), b); }
+    void Sleb(std::int64_t v) {
+        bool more = true;
+        while (more) { std::uint8_t c = std::uint8_t(v & 0x7f); v >>= 7; more = !((v == 0 && !(c & 0x40)) || (v == -1 && (c & 0x40))); if (more) { c |= 0x80; } code.push_back(c); }
+    }
+    void Uleb(std::uint32_t v) { do { std::uint8_t c = v & 0x7f; v >>= 7; if (v) { c |= 0x80; } code.push_back(c); } while (v); }
+    // locals: 0 i32 a, 1 i32 b, 2 i64 c, 3 f64 d (params); 4,5 i32; 6,7 i64; 8,9 f32; 10,11 f64; 12 i32 loop counter
+    std::uint32_t LocalOf(int type) { // 0 i32, 1 i64, 2 f32, 3 f64
+        static constexpr std::uint8_t kLocals[4][3] = {{0, 4, 5}, {2, 6, 7}, {8, 9, 9}, {3, 10, 11}};
+        return kLocals[type][Pick(3)];
+    }
+    std::int64_t EdgeInt() {
+        static constexpr std::int64_t kEdges[] = {0, 1, -1, 2, 31, 32, 63, 64, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0x7fffffff, -2147483647 - 1,
+                                                 0xffffffffll, 0x7fffffffffffffffll, -9223372036854775807ll - 1, 123456789, -987654321};
+        return Pick(3) == 0 ? std::int64_t(Next()) * (Pick(2) ? 1 : -1) : kEdges[Pick(int(std::size(kEdges)))];
+    }
+    double EdgeFloat() {
+        static constexpr double kEdges[] = {0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 1.5, 2.5, -2.5, 1e10, -1e10, 2147483647.0, 2147483648.0, -2147483649.0,
+                                            4294967296.0, 9.2233720368547758e18, 1e300, -1e300, 1e-310, 3.4e38, std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+        if (Pick(8) == 0) { return std::numeric_limits<double>::quiet_NaN(); }
+        return Pick(3) == 0 ? double(std::int32_t(Next())) / double(1 + Pick(1000)) : kEdges[Pick(int(std::size(kEdges)))];
+    }
+    static std::uint32_t NaturalAlign(std::uint8_t op) { // log2 of the access size
+        switch (op) {
+        case 0x2c: case 0x2d: case 0x30: case 0x31: case 0x3a: case 0x3c: return 0;
+        case 0x2e: case 0x2f: case 0x32: case 0x33: case 0x3b: case 0x3d: return 1;
+        case 0x29: case 0x2b: case 0x37: case 0x39: return 3;
+        default: return 2;
+        }
+    }
+    std::uint32_t Align(std::uint8_t op) { return std::uint32_t(Pick(int(NaturalAlign(op)) + 1)); }
+    void Address() { // an i32 address: usually inside the first page, sometimes anywhere (out of bounds traps)
+        Expr(0);
+        if (Pick(32) != 0) { Op({0x41}), Sleb(0xfff8), Op({0x71}); }
+    }
+    void Expr(int type) {
+        ++depth;
+        const bool leaf = depth > 4 || Pick(4) == 0;
+        if (leaf) {
+            switch (Pick(2)) {
+            case 0: Op({0x20}), Uleb(LocalOf(type)); break;
+            default:
+                if (type == 0) { Op({0x41}), Sleb(std::int32_t(EdgeInt())); }
+                else if (type == 1) { Op({0x42}), Sleb(EdgeInt()); }
+                else if (type == 2) { const float f = float(EdgeFloat()); std::uint8_t b[4]; std::memcpy(b, &f, 4); Op({0x43, b[0], b[1], b[2], b[3]}); }
+                else { const double d = EdgeFloat(); std::uint8_t b[8]; std::memcpy(b, &d, 8); Op({0x44}); code.insert(code.end(), b, b + 8); }
+                break;
+            }
+            --depth;
+            return;
+        }
+        static constexpr std::uint8_t kLoad[4][7] = {{0x28, 0x2c, 0x2d, 0x2e, 0x2f, 0x28, 0x28}, {0x29, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35}, {0x2a}, {0x2b}};
+        switch (Pick(10)) {
+        case 0: case 1: case 2: { // binary
+            static constexpr std::uint8_t kBin[4][15] = {{0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78},
+                                                         {0x7c, 0x7d, 0x7e, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a},
+                                                         {0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x92},
+                                                         {0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa0}};
+            int k = Pick(15);
+            if (type < 2 && k >= 3 && k <= 6 && Pick(4) != 0) { k = Pick(3); } // div / rem trap often: keep them rarer
+            Expr(type), Expr(type), Op({kBin[type][k]});
+            break;
+        }
+        case 3: { // unary
+            static constexpr std::uint8_t kUn[4][7] = {{0x67, 0x68, 0x69, 0xc0, 0xc1, 0x45, 0x67}, {0x79, 0x7a, 0x7b, 0xc2, 0xc3, 0xc4, 0x79},
+                                                       {0x8b, 0x8c, 0x8d, 0x8e, 0x8f, 0x90, 0x91}, {0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f}};
+            const std::uint8_t op = kUn[type][Pick(7)];
+            Expr(type), Op({op});
+            break;
+        }
+        case 4: { // a comparison or eqz (gives i32); else a conversion into `type`
+            if (type == 0) {
+                const int from = Pick(4);
+                static constexpr std::uint8_t kCmpBase[4] = {0x46, 0x51, 0x5b, 0x61};
+                static constexpr int kCmpCount[4] = {10, 10, 6, 6};
+                if (from == 1 && Pick(4) == 0) { Expr(1), Op({0x50}); break; }
+                Expr(from), Expr(from), Op({std::uint8_t(kCmpBase[from] + Pick(kCmpCount[from]))});
+                break;
+            }
+            [[fallthrough]];
+        }
+        case 5: { // conversions into `type` (some trap; the saturating ones never do)
+            struct Conv { int from; std::uint8_t op; bool sat; };
+            static const std::vector<Conv> kInto[4] = {
+                {{1, 0xa7, false}, {2, 0xa8, false}, {2, 0xa9, false}, {3, 0xaa, false}, {3, 0xab, false}, {2, 0, true}, {2, 1, true}, {3, 2, true}, {3, 3, true}, {2, 0xbc, false}},
+                {{0, 0xac, false}, {0, 0xad, false}, {2, 0xae, false}, {2, 0xaf, false}, {3, 0xb0, false}, {3, 0xb1, false}, {2, 4, true}, {2, 5, true}, {3, 6, true}, {3, 7, true}, {3, 0xbd, false}},
+                {{0, 0xb2, false}, {0, 0xb3, false}, {1, 0xb4, false}, {1, 0xb5, false}, {3, 0xb6, false}, {0, 0xbe, false}},
+                {{0, 0xb7, false}, {0, 0xb8, false}, {1, 0xb9, false}, {1, 0xba, false}, {2, 0xbb, false}, {1, 0xbf, false}}};
+            const Conv* pick = &kInto[type][std::size_t(Pick(int(kInto[type].size())))];
+            if (type < 2 && !pick->sat && pick->from >= 2 && Pick(3) != 0) { pick = &kInto[type][std::size_t(Pick(int(kInto[type].size())))]; }
+            const Conv& c = *pick;
+            Expr(c.from);
+            if (c.sat) { Op({0xfc}), Uleb(c.op); } else { Op({c.op}); }
+            break;
+        }
+        case 6: { // load of a width that gives `type`
+            const int variants = type < 2 ? 7 : 1;
+            const std::uint8_t op = kLoad[type][Pick(variants)];
+            Address(), Op({op}), Uleb(Align(op)), Uleb(std::uint32_t(Pick(24) == 0 ? Pick(70000) : Pick(16))); // align hint, offset
+            break;
+        }
+        case 7: // select
+            Expr(type), Expr(type), Expr(0), Op({0x1b});
+            break;
+        case 8: { // if / else with a result
+            static constexpr std::uint8_t kBlock[4] = {0x7f, 0x7e, 0x7d, 0x7c};
+            Expr(0), Op({0x04, kBlock[type]}), Expr(type), Op({0x05}), Expr(type), Op({0x0b});
+            break;
+        }
+        default: // a local tee: the value stays
+            Expr(type), Op({0x22}), Uleb(LocalOf(type));
+            break;
+        }
+        --depth;
+    }
+    void Statement() {
+        depth = 0;
+        switch (Pick(6)) {
+        case 0: { // store
+            static constexpr std::uint8_t kStore[4][4] = {{0x36, 0x3a, 0x3b, 0x36}, {0x37, 0x3c, 0x3d, 0x3e}, {0x38, 0x38, 0x38, 0x38}, {0x39, 0x39, 0x39, 0x39}};
+            const int t = Pick(4);
+            const std::uint8_t op = kStore[t][Pick(4)];
+            Address(), Expr(t), Op({op}), Uleb(Align(op)), Uleb(std::uint32_t(Pick(16)));
+            break;
+        }
+        case 1: // a counted loop (1..4 rounds) around two assignments
+            Op({0x41}), Sleb(1 + Pick(4)), Op({0x21, 12, 0x03, 0x40});
+            for (int i = 0; i < 2; ++i) { depth = 0; const int t = Pick(4); Expr(t), Op({0x21}), Uleb(LocalOf(t)); }
+            Op({0x20, 12, 0x41, 1, 0x6b, 0x22, 12, 0x0d, 0, 0x0b});
+            break;
+        default: { const int t = Pick(4); Expr(t), Op({0x21}), Uleb(LocalOf(t)); break; }
+        }
+    }
+    /// (func (param i32 i32 i64 f64) (result i64)): statements, then every local folded into one i64.
+    std::vector<std::uint8_t> Module() {
+        code.clear();
+        const int statements = 3 + Pick(12);
+        for (int i = 0; i < statements; ++i) { Statement(); }
+        Op({0x20, 2}); // c
+        for (std::uint8_t l : {0, 1, 4, 5}) { Op({0x20, l, 0xad, 0x85}); }       // ^ extend_u(i32)
+        for (std::uint8_t l : {6, 7}) { Op({0x20, l, 0x85}); }                    // ^ i64
+        for (std::uint8_t l : {8, 9}) { Op({0x20, l, 0xbc, 0xad, 0x85}); }       // ^ bits(f32)
+        for (std::uint8_t l : {3, 10, 11}) { Op({0x20, l, 0xbd, 0x85}); }        // ^ bits(f64)
+        Op({0x41, 0, 0x29, 3, 0, 0x85});                                          // ^ the first 8 bytes of memory
+        Op({0x0b});
+        // locals after the 4 params: 4,5 i32 / 6,7 i64 / 8,9 f32 / 10,11 f64 / 12 i32 (the loop counter)
+        std::vector<std::uint8_t> body = {5, 2, 0x7f, 2, 0x7e, 2, 0x7d, 2, 0x7c, 1, 0x7f};
+        body.insert(body.end(), code.begin(), code.end());
+        Asm a;
+        a.Section(1, {1, 0x60, 4, 0x7f, 0x7f, 0x7e, 0x7c, 1, 0x7e});
+        a.Section(3, {1, 0});
+        a.Section(5, {1, 0, 1}); // one page
+        a.Section(7, {1, 1, 'f', 0, 0});
+        std::vector<std::uint8_t> sec{1};
+        Asm::Leb(sec, body.size());
+        sec.insert(sec.end(), body.begin(), body.end());
+        a.Section(10, sec);
+        return a.b;
+    }
+};
+
+void TestDifferential(int programs) {
+    struct Engine { const char* name; CompileOptions options; };
+    std::vector<Engine> engines;
+    CompileOptions base;
+    base.canonicalNaN = true;
+    auto add = [&](const char* name, bool jit, bool fuse, bool spec, bool fuel) {
+        CompileOptions o = base;
+        o.jit = jit, o.superinstructions = fuse, o.speculationSafe = spec, o.fuel = fuel;
+        engines.push_back({name, o});
+    };
+    add("interpreter", false, true, true, false);
+    add("interpreter, no superinstructions", false, false, true, false);
+    add("interpreter + fuel", false, true, true, true);
+    if (JitSupported()) {
+        add("jit", true, true, true, false);
+        add("jit, no Spectre masking", true, true, false, false);
+        add("jit + fuel", true, true, true, true);
+    }
+    int disagreements = 0, traps = 0, invalid = 0;
+    std::map<Trap, int> trapKinds;
+    for (int p = 0; p < programs; ++p) {
+        ProgramGen gen(std::uint64_t(p) + 1);
+        const std::vector<std::uint8_t> bytes = gen.Module();
+        const std::vector<Value> args = {Value::I32(std::int32_t(gen.EdgeInt())), Value::I32(std::int32_t(gen.EdgeInt())), Value::I64(gen.EdgeInt()), Value::F64(gen.EdgeFloat())};
+        std::string firstName, error;
+        Trap firstTrap = Trap::None;
+        std::uint64_t firstBits = 0;
+        for (std::size_t e = 0; e < engines.size(); ++e) {
+            auto mod = Decode(bytes, engines[e].options, &error);
+            if (!mod) { if (e == 0) { ++invalid; if (invalid <= 3) { std::printf("  program %d does not validate: %s\n", p, error.c_str()); } } break; }
+            auto inst = Instance::Instantiate(mod, {}, {}, &error);
+            if (!inst) { break; }
+            if (engines[e].options.fuel) { inst->SetFuel(INT64_MAX / 2); }
+            std::vector<Value> r;
+            const Trap t = inst->Call("f", args, &r);
+            const std::uint64_t bits = t == Trap::None && !r.empty() ? r[0].bits : 0;
+            if (e == 0) { firstTrap = t, firstBits = bits, firstName = engines[e].name; if (t != Trap::None) { ++traps, ++trapKinds[t]; } continue; }
+            if (t != firstTrap || bits != firstBits) {
+                if (disagreements++ < 5) {
+                    std::printf("  program %d: %s gives %s %016llx, %s gives %s %016llx\n", p, firstName.c_str(), TrapName(firstTrap), (unsigned long long)firstBits,
+                                engines[e].name, TrapName(t), (unsigned long long)bits);
+                }
+            }
+        }
+    }
+    std::string kinds;
+    for (const auto& [t, n] : trapKinds) { kinds += std::string(" ") + TrapName(t) + "=" + std::to_string(n); }
+    std::printf("differential: %d random programs x %zu engines, %d trapped (%s ), %d invalid, %d disagreements\n", programs, engines.size(), traps, kinds.c_str(), invalid, disagreements);
+    CHECK(disagreements == 0 && invalid == 0 && traps > programs / 50 && traps < programs);
 }
 
 void TestBudgets() {
@@ -625,7 +852,6 @@ void TestModManager() {
     const std::uint32_t firstRun = std::uint32_t(r[0].i32());
     const std::uint64_t fingerprint = mm.Fingerprint();
     mm.Shutdown();
-    CHECK(hello.log.size() >= 0); // (hello was destroyed by Shutdown; just make sure nothing crashed)
     ModManager again(cfg);
     again.Scan();
     again.SetEnabled("hello", true);
@@ -719,9 +945,11 @@ int main(int argc, char** argv) {
     const auto pack = LoadPack("tests/data/wasm_spec_2.0.pack");
     if (pack.empty()) { std::printf("tests/data/wasm_spec_2.0.pack missing (run from the repository root)\n"); return 1; }
     int passed = 0, failed = 0, filesFailed = 0;
-    const int passes = JitSupported() ? 5 : 3;
-    for (int pass = 0; pass < (apiOnly ? 0 : passes); ++pass) {
-    g_specOptions.jit = pass >= 3;
+    // passes: 0 interpreter, 1 +fuel, 2 +fuel +canonical NaN, 3 jit, 4 jit +fuel +NaN, 5 interpreter without superinstructions
+    for (int pass = 0; pass < (apiOnly ? 0 : 6); ++pass) {
+    if ((pass == 3 || pass == 4) && !JitSupported()) { continue; }
+    g_specOptions.jit = pass == 3 || pass == 4;
+    g_specOptions.superinstructions = pass != 5;
     g_specOptions.fuel = pass == 1 || pass == 2 || pass == 4, g_specOptions.canonicalNaN = pass == 2 || pass == 4;
     for (const auto& [name, data] : pack) {
         if (name.size() < 4 || name.compare(name.size() - 4, 4, ".txt") != 0) { continue; }
@@ -730,13 +958,14 @@ int main(int argc, char** argv) {
         f.name = name;
         RunSpec(pack, name, f);
         passed += f.passed, failed += f.failed;
-        if (f.failed) { ++filesFailed; std::printf("  %-28s %5d passed %4d FAILED%s\n", name.c_str(), f.passed, f.failed, pass == 1 ? " (fuel)" : pass == 2 ? " (fuel + canonical NaN)" : pass == 3 ? " (jit)" : pass == 4 ? " (jit + fuel + canonical NaN)" : ""); }
+        if (f.failed) { ++filesFailed; std::printf("  %-28s %5d passed %4d FAILED%s\n", name.c_str(), f.passed, f.failed, pass == 1 ? " (fuel)" : pass == 2 ? " (fuel + canonical NaN)" : pass == 3 ? " (jit)" : pass == 4 ? " (jit + fuel + canonical NaN)" : pass == 5 ? " (no superinstructions)" : ""); }
     }
     }
-    std::printf("spec (passes: interpreter, +fuel, +canonical NaN; jit, jit+fuel+NaN): %d passed, %d failed (%d files with failures)\n", passed, failed, filesFailed);
+    std::printf("spec (passes: interpreter, +fuel, +canonical NaN; jit, jit+fuel+NaN; unfused interpreter): %d passed, %d failed (%d files with failures)\n", passed, failed, filesFailed);
     g_failures += failed;
     if (!filter || apiOnly) {
         TestBudgets();
+        TestDifferential(std::getenv("MACRO_WASM_DIFF") ? std::atoi(std::getenv("MACRO_WASM_DIFF")) : 3000);
         TestHostCalls();
         TestDeterminism();
         TestModHeader();

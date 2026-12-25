@@ -5,8 +5,9 @@ Zig's toolchain ships no ASan runtime, so this builds the test binaries a second
 -fsanitize=address,undefined (LeakSanitizer included), -O1 -g. Source lists are read from build.zig so they stay in
 step. Objects are cached under build/sanitize (rebuilt when the source or any header is newer).
 
-  python3 tools/ci/sanitize.py              core tests + gfx tests (software backend only)
+  python3 tools/ci/sanitize.py              core tests + gfx tests (software backend only) + wasm tests
   python3 tools/ci/sanitize.py core         just the core tests
+  python3 tools/ci/sanitize.py wasm         the WebAssembly runtime (spec suite, every engine, differential programs)
 Exit 0 = every test passed and no sanitizer report; the reports are printed (and written to build/sanitize/*.log).
 """
 import concurrent.futures
@@ -21,7 +22,7 @@ OUT = os.path.join(ROOT, "build", "sanitize")
 CXX = os.environ.get("SANITIZE_CXX", "g++")
 FLAGS = ["-std=c++20", "-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=address,undefined", "-fno-sanitize=vptr",
          "-DMACRO_GRAPHICS_OPENGL=0", "-DMACRO_GRAPHICS_VULKAN=0", "-DMACRO_GRAPHICS_METAL=0", "-DMACRO_GRAPHICS_WEBGPU=0", "-w"]
-INCLUDES = ["core/include", "lib/gfx/include", "vendor/meshoptimizer", "vendor/ufbx", "vendor/draco/src", "vendor/draco/gen", "vendor/vulkan", "vendor/smaa"]
+INCLUDES = ["lib/wasm/include", "modules/mods/include", "core/include", "lib/gfx/include", "vendor/meshoptimizer", "vendor/ufbx", "vendor/draco/src", "vendor/draco/gen", "vendor/vulkan", "vendor/smaa"]
 
 
 def zig_list(text, anchor):
@@ -41,9 +42,18 @@ def sources():
     return core + meshopt + draco + ["vendor/ufbx/ufbx.c"], gfx
 
 
+def wasm_sources():
+    text = open(os.path.join(ROOT, "build.zig"), encoding="utf-8").read()
+    at = text.index('engineLib(ctx, core, "wasm"')
+    wasm = ["lib/wasm/src/" + f for f in re.findall(r'"([^"]+\.cpp)"', re.search(r"&\.\{([^{}]*)\}", text[at:]).group(1))]
+    at = text.index('engineModule(ctx, core, "mods"')
+    mods = ["modules/mods/src/" + f for f in re.findall(r'"([^"]+\.cpp)"', re.search(r"&\.\{([^{}]*)\}", text[at:]).group(1))]
+    return wasm + mods
+
+
 def newest_header():
     t = 0.0
-    for top in ("core/include", "lib/gfx/include", "lib/gfx/src"):
+    for top in ("core/include", "lib/gfx/include", "lib/gfx/src", "lib/wasm/include", "lib/wasm/src", "modules/mods/include"):
         for d, _, files in os.walk(os.path.join(ROOT, top)):
             for f in files:
                 if f.endswith((".hpp", ".h", ".inc")):
@@ -117,7 +127,7 @@ def toolchain_ok():
 
 
 def main():
-    which = sys.argv[1:] or ["core", "gfx"]
+    which = sys.argv[1:] or ["core", "gfx", "wasm"]
     if not toolchain_ok():
         print(f"sanitize: {CXX} with -fsanitize=address,undefined is not available here: skipped")
         return 0
@@ -129,6 +139,9 @@ def main():
     if "gfx" in which:
         exe = build("gfx_tests", base + gfx + ["tests/gfx_tests.cpp"])
         ok = bool(exe) and run("gfx_tests", exe, {}) and ok
+    if "wasm" in which: # (MACRO_WASM_DIFF: fewer differential programs, ASan is ~3x slower)
+        exe = build("wasm_tests", base + wasm_sources() + ["tests/wasm_tests.cpp"])
+        ok = bool(exe) and run("wasm_tests", exe, {"MACRO_WASM_DIFF": "1000"}) and ok
     return 0 if ok else 1
 
 

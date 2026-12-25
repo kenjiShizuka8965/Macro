@@ -1587,7 +1587,7 @@ std::shared_ptr<Module> Decode(std::span<const std::uint8_t> bytes, const Compil
     if (d.declaredFuncs != 0 && !sawCode) { r.Fail("function and code section have inconsistent lengths"); return nullptr; }
     if (d.hasDataCount && d.dataCount != module->datas.size()) { r.Fail("data count and data section have inconsistent lengths"); return nullptr; }
     if (options.jit && JitAvailable()) { module->jit = JitCompile(*module, nullptr); } // null: interpret
-    if (!module->jit) { for (CompiledFunc& f : module->funcs) { FuseForInterpreter(f); } }
+    if (!module->jit && options.superinstructions) { for (CompiledFunc& f : module->funcs) { FuseForInterpreter(f); } }
     return module;
 }
 

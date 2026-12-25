@@ -69,6 +69,20 @@ std::uint64_t EvalConst(const ConstExpr& e, const std::vector<std::shared_ptr<Gl
     }
     return 0;
 }
+// A deliberate leak (below) told to LeakSanitizer, so sanitizer runs still report every other leak.
+#if defined(__SANITIZE_ADDRESS__)
+#define MACRO_LSAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define MACRO_LSAN 1
+#endif
+#endif
+#if MACRO_LSAN
+extern "C" void __lsan_ignore_object(const void* p);
+void IgnoreLeak(const void* p) { __lsan_ignore_object(p); }
+#else
+void IgnoreLeak(const void*) {}
+#endif
 } // namespace
 
 std::unique_ptr<Instance> Instance::Instantiate(std::shared_ptr<Module> module, const Imports& imports, const Limits& limits, std::string* error) {
@@ -163,7 +177,7 @@ std::unique_ptr<Instance> Instance::Instantiate(std::shared_ptr<Module> module, 
     auto trapOut = [&](Trap t) {
         // Segments already written to an imported table may hold this instance's functions (the spec keeps
         // them callable): keep the instance alive rather than leave dangling references (rare; costs a leak).
-        if (m.numImportedTables) { static_cast<void>(inst.release()); }
+        if (m.numImportedTables) { IgnoreLeak(inst.release()); }
         return fail(TrapName(t));
     };
     for (std::size_t i = 0; i < m.elems.size(); ++i) {

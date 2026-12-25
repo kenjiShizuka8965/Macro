@@ -1415,6 +1415,9 @@ def jobs_for(args, home, repo, zig):
                     f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--mods']); "
                     # net::HttpClient over fetch()
                     f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--net']); "
+                    # save:// storage (IndexedDB, then the localStorage fallback)
+                    f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--fs']); "
+                    f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--fs-noidb']); "
                     # WebP / AVIF through the browser's ImageDecoder
                     f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--media']); "
                     # the voice chat in two real Chrome instances through macro_relay's WebSocket port (fake microphone)
@@ -1454,7 +1457,7 @@ TEST_STEPS = { # `zig build test` = all of these (+ a short fuzz round); a parti
     "core-test": r"^(core/|vendor/meshoptimizer/|tests/core_tests)" + _B,
     "gfx-test": r"^(core/|lib/gfx/|vendor/vulkan/|tests/gfx_tests)" + _B,
     "module-test": r"^(core|lib|modules|runtime|vendor|assets)/|^tests/(module_tests|interface_tests|data/|models/|ui/|ui_ref/)" + _B,
-    "wasm-test": r"^(core/|sdk/mods/|tests/(wasm_tests|mods/|data/wasm_spec))" + _B,
+    "wasm-test": r"^(core/|lib/wasm/|sdk/mods/|tests/(wasm_tests|mods/|data/wasm_spec))" + _B,
 }
 WEB = r"^(core|lib|modules|runtime|vendor|apps/web|apps/voice_chat|tools/web)/|^apps/tools/macro_relay|^tests/(gfx_web|fs_web)" + _B
 APPS = r"^(core|lib|modules|runtime|vendor|apps|assets)/|^tests/(ui|tas|ui_ref)/"
@@ -1462,7 +1465,7 @@ GFX = r"^(core/|lib/gfx/|vendor/vulkan/|apps/gfx_demo/)"
 JOB_PATHS = {
     "build": CODE,
     "test": "|".join(TEST_STEPS.values()),
-    "fuzz": r"^(core/|modules/(ui|media|net)/|vendor/meshoptimizer/|tests/fuzz_parsers)" + _B,
+    "fuzz": r"^(core/|lib/wasm/|modules/(ui|media|net)/|vendor/meshoptimizer/|tests/fuzz_parsers)" + _B,
     "web": WEB, "browsers": WEB,
     "raster": GFX, "ops": GFX,
     "usage": APPS, "tas": APPS,
