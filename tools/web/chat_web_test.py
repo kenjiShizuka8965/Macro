@@ -170,8 +170,14 @@ def main():
             # (any other member: the typed name "playerb" depends on one keystroke landing, which headless Chrome
             # very occasionally drops - the network is what this checks)
             saw = a.wait_until(lambda l: l.endswith(" is here") or (l.endswith(" joined") and "joined lobby" not in l), 30)
-            b.tab(4), b.type("hi"), b.key("Enter", "Enter", 13)
-            text = a.wait_for(": hi", 30)
+            # the message box: 4 tabs from Join where focus lands on Linux / macOS; if the text does not arrive (focus
+            # elsewhere after joining - seen on Windows Edge), step one more control and try again
+            text = False
+            for attempt in range(6):
+                b.tab(4 if attempt == 0 else 1), b.type("hi"), b.key("Enter", "Enter", 13)
+                if a.wait_for(": hi", 30 if attempt == 0 else 6):
+                    text = True
+                    break
             for t in tabs:
                 t.pump(4)
             relay_log.seek(0)

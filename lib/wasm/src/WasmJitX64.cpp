@@ -634,7 +634,7 @@ bool JitCompileX64(const Module& module, JitOutput& out, std::string* error) {
     a.OpRM(true, {0x89}, RSP, CTX, kCtxEntryRsp);
     a.LoadCtx64(MEMB, kCtxMemBase);
     a.LoadCtx64(MEMS, kCtxMemSize);
-    a.B(0xff); a.RR(2, ARG2); // call code
+    a.Rex(false, 0, 0, ARG2); a.B(0xff); a.RR(2, ARG2); // call code (Win64: ARG2 = r8 needs REX.B - without it this was `call rax`)
     a.AluRR(false, 0x33, RAX, RAX);
     const std::size_t exit = a.Pos();
     a.AluImm(true, 0, RSP, 8);

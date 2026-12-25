@@ -5496,6 +5496,13 @@ static void TestOpenType() {
 }
 
 int main() {
+    // (line-buffered even into a pipe, so a crash still shows the last test's lines in CI; the Windows CRT has no
+    // line buffering: unbuffered there)
+#if defined(_WIN32)
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#else
+    std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
+#endif
     TestSgemm();
     TestConvert();
     TestGguf();

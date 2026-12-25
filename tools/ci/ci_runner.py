@@ -1623,8 +1623,8 @@ def test_commit(args, home, repo, zig, sha):
             stats = meter.finish() if meter else None
             (logs / f"{name}.log").write_text(out, encoding="utf-8")
             failures = [l.strip() for l in out.splitlines() if FAIL.search(l) and not NOISE.search(l)][:60]
-            if code != 0 and name == "test": # a test program that died without a FAIL line: run it alone, keep its last lines
-                for m in re.finditer(r'failed command: "?([^"\n]+?(?:core|gfx|module|interface)_tests(?:\.exe)?)"?\s*$', out, re.M):
+            if code != 0 and name in ("test", "fuzz"): # a test program that died without a FAIL line: run it alone, keep its last lines
+                for m in re.finditer(r'failed command: "?([^"\n]+?(?:(?:core|gfx|module|interface|wasm)_tests|fuzz_parsers)(?:\.exe)?)"?\s*$', out, re.M):
                     exe = m.group(1).replace("\\\\", "\\")
                     exe = str((Path(repo) / exe).resolve()) # (Windows resolves a relative program against the runner's cwd, not cwd=)
                     c2, o2, _, _ = run([exe], cwd=repo, timeout=600)

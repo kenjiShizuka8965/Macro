@@ -39,6 +39,13 @@
 #include "../tests/data/mp4_sample.inc"
 using namespace macro;
 int main(int argc, char** argv) {
+    // (line-buffered even into a pipe, so a crash still shows the last test's lines in CI; the Windows CRT has no
+    // line buffering: unbuffered there)
+#if defined(_WIN32)
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#else
+    std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
+#endif
     // Short run (MACRO_FUZZ_SHORT=1, set by `zig build test`): a few seconds per family on the same fixed seeds, so
     // a crash in a parser shows up in every test run. Full depth stays `zig build fuzz`.
     const bool shortRun = (argc > 1 && std::strcmp(argv[1], "--short") == 0) || std::getenv("MACRO_FUZZ_SHORT") != nullptr;

@@ -45,10 +45,11 @@ VENDOR_PREFIXES = ("box2d/", "box3d/", "RGFW", "miniaudio", "vulkan/", "GL/", "s
 INC = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]', re.M)
 problems = []
 
-def rel(p): return os.path.relpath(p, ROOT)
+def rel(p): return os.path.relpath(p, ROOT).replace(os.sep, "/")  # (forward slashes everywhere: the allow-lists use them)
 def files(base, exts):
     for d, _, fs in os.walk(os.path.join(ROOT, base)):
-        if "/vendor" in d or ".zig-cache" in d or "zig-out" in d: continue
+        dn = d.replace(os.sep, "/")
+        if "/vendor" in dn or ".zig-cache" in dn or "zig-out" in dn: continue
         for f in fs:
             if f.endswith(exts): yield os.path.join(d, f)
 
@@ -62,7 +63,7 @@ for m in modules:
                 other = mm.group(1)
                 if other not in ALLOWED_MODULE_DEPS.get(m, {}):
                     problems.append(f"R1 {rel(f)}: module '{m}' includes '{inc}' (module '{other}')")
-        if "/include/" in f:
+        if "/include/" in f.replace(os.sep, "/"):
             for inc in INC.findall(text):
                 if inc.startswith(VENDOR_PREFIXES):
                     problems.append(f"R3 {rel(f)}: public header includes vendor header '{inc}'")

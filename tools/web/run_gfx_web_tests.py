@@ -112,7 +112,7 @@ def main():
             r = call("Runtime.evaluate", {"expression": "document.title"})
             ws.settimeout(0.5)
             title = r.get("result", {}).get("result", {}).get("value", "")
-            if title in ("PASSED", "FAILED"):
+            if title in ("PASSED", "FAILED", "SKIPPED"):
                 result = title; break
         ws.settimeout(30)
         if args.screenshot: # the canvas as the test left it (a page screenshot misses WebGPU canvases when headless)
@@ -125,7 +125,7 @@ def main():
         kill_tree(chrome); server.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
     print("result:", result)
-    return 0 if result == "PASSED" else 1
+    return 0 if result in ("PASSED", "SKIPPED") else 1
 
 if __name__ == "__main__":
     sys.exit(main())

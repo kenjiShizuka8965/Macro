@@ -2174,3 +2174,17 @@
   here: a version-mismatched chromedriver stayed running); winjob ends any processes the command left in its job;
   ci_runner.run on Windows kills the whole tree on timeout (subprocess.run's timeout waits on the pipe a grandchild
   holds). Linux: driverless + gfx/fs pages pass, nothing left running afterwards.
+
+## 2026-12-25 21:10 — Windows CI round 2 (xtx-win now runs the browsers)
+- Real bug: the x64 wasm JIT's entry trampoline emitted `call r8` (Win64's third argument) without REX.B, i.e.
+  `call rax` - every JIT call on Windows jumped to garbage (wasm_tests access violation = "exit code 5", fuzz
+  illegal instruction = "29": zig prints the low byte of the NTSTATUS). Found by running the Windows build under
+  wine here (apt wine64; zig build -fwine; wine needs a clean env: the session's MALLOC_* variables crash it) and
+  dumping the jitted bytes. Windows wasm_tests (161,586 spec checks) and fuzz-short now pass under wine.
+- Test programs flush stdout per line (unbuffered on Windows, whose CRT has no line buffering), and the runner reruns
+  crashed wasm_tests / fuzz_parsers alone too (also in the fuzz job), so a crash shows its last test in the results.
+- lint.py on Windows: paths normalised to "/" (the allow-lists use it) - the 29 "problems" there were all that.
+- gfx web page: navigator.gpu without an adapter (headless Firefox on Windows) is SKIPPED (step returns -2), and a
+  frame capture that never resolves no longer leaves the page without a verdict (it timed out at 240 s).
+- chat web test: if B's message does not arrive, tab one control further and retry (focus after joining differs on
+  Windows Edge; the network part already passed there: joined, saw B, 2,251 messages relayed).

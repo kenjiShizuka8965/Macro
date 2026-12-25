@@ -1005,6 +1005,13 @@ void TestModManager() {
 } // namespace
 
 int main(int argc, char** argv) {
+    // (line-buffered even into a pipe, so a crash still shows the last test's lines in CI; the Windows CRT has no
+    // line buffering: unbuffered there)
+#if defined(_WIN32)
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#else
+    std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
+#endif
     for (int i = 1; i < argc; ++i) { if (std::strcmp(argv[i], "-v") == 0) { g_verbose = true; } }
     const char* filter = std::getenv("MACRO_WASM_TEST");
     const bool apiOnly = filter && std::strcmp(filter, "api") == 0; // MACRO_WASM_TEST=api: no spec files, just the API tests

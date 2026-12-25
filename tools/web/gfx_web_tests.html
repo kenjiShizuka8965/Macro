@@ -45,16 +45,22 @@
   const step = () => {
     const r = instance.exports.gfx_web_test_step();
     if (r === 1) requestAnimationFrame(step);
-    else {
+    else if (r === -2) { // navigator.gpu exists but gave no adapter (headless Firefox, a blocklisted GPU): as "no WebGPU"
+      log("no WebGPU adapter: skipped"); document.title = "SKIPPED";
+    } else {
       // The last call presented a CRT frame into the canvas: read it now, in the same task (WebGPU canvases are
       // only readable until the frame is handed to the compositor).
       // WGSL compilation messages arrive asynchronously: give them a moment before the verdict.
       setTimeout(async () => {
         if (shot) {
-          const image = await shot, copy = document.createElement("canvas");
+          // (a frame that never reached the compositor would leave this waiting forever: 3 s at most)
+          const image = await Promise.race([shot, new Promise((done) => setTimeout(() => done(null), 3000))]);
+          if (image) {
+          const copy = document.createElement("canvas");
           copy.width = image.width, copy.height = image.height;
           copy.getContext("2d").putImageData(image, 0, 0);
           window.lastFrame = copy.toDataURL("image/png");
+          }
         }
         const ok = r === 0 && MacroWebGpu.errors === 0;
         if (MacroWebGpu.errors) log("WebGPU errors after the run: " + MacroWebGpu.errors);

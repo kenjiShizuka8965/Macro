@@ -1,6 +1,6 @@
 // WebGPU backend tests, run in a browser (tools/web/gfx_web_tests.html, headless Chrome in CI): the same frames on
 // the software backend and on WebGPU, compared. WebGPU results arrive asynchronously (ReadbackLater), so the page
-// calls gfx_web_test_step() once per animation frame until it returns 0 (passed) or -1 (failed).
+// calls gfx_web_test_step() once per animation frame until it returns 0 (passed), -1 (failed) or -2 (no WebGPU adapter: skipped).
 #include <bit>
 #include <array>
 #include <cmath>
@@ -316,7 +316,7 @@ extern "C" __attribute__((export_name("gfx_web_test_step"))) int gfx_web_test_st
     static int state = 0;
     if (state == 0) {
         Setup();
-        if (g_gpu->BackendName() != "webgpu") { std::printf("FAILED: no WebGPU\n"); return -1; }
+        if (g_gpu->BackendName() != "webgpu") { std::printf("no WebGPU adapter: skipped\n"); return -2; } // (the page reports SKIPPED)
         state = 1;
     }
     if (state == 1) {
