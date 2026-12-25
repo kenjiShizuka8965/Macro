@@ -67,6 +67,7 @@
 #include "macro/core/physics/SoftGround.hpp"
 #include "macro/core/Pack.hpp"
 #include "macro/core/Accessibility.hpp"
+#include "macro/core/audio/Shockwaves.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -4281,6 +4282,44 @@ void TestAcousticResponse() {
                 a1k, a4k, resp.specular.size(), rt, eyring, rtHigh, ms);
 }
 
+/// Shock waves (Shockwaves.hpp): the Mach-cone arrival equals the earliest wavefront (brute force), Whitham's N-wave is
+/// in the measured range for rifle bullets, Kinney-Graham blast numbers, thunder arrives late and rumbles low.
+void TestShockwaves() {
+    using namespace macro::dsp;
+    const Vec3 muzzle{0, 1.5f, 0}, dir{0, 0, -1}, ear{4, 1.6f, -150};
+    const float v = 930, c = 343;
+    const Crack crack = BulletCrack(muzzle, dir, v, ear);
+    float brute = 1e9f;
+    for (int i = 0; i < 200000; ++i) { const float te = float(i) * 1e-6f; brute = std::min(brute, te + (ear - (muzzle + dir * (v * te))).Length() / c); }
+    CHECK(crack.heard && std::fabs(crack.arrival - brute) < 2e-6f && crack.origin.z < 0 && crack.origin.z > ear.z && std::fabs(crack.missDistance - std::sqrt(16.0f + 0.01f)) < 1e-3f);
+    CHECK(crack.duration > 100e-6f && crack.duration < 400e-6f && crack.peakPa > 20.0f && crack.peakPa < 500.0f);
+    CHECK(!BulletCrack(muzzle, dir, 300, ear).heard && !BulletCrack(muzzle, dir, v, {4, 1.6f, 30}).heard); // subsonic; behind the gun
+    const auto nw = NWave(100, 0.001f, 48000);
+    CHECK(nw.size() == 48 && nw.front() == 100.0f && std::fabs(nw.back() + 100.0f) < 1e-4f);
+    // blast: 1 kg TNT at 10 m ~ 7 kPa for a few ms; closer is stronger and shorter
+    const Blast b10 = BlastAt(10, 1), b5 = BlastAt(5, 1);
+    CHECK(b10.peakPa > 5000 && b10.peakPa < 12000 && b10.duration > 0.003f && b10.duration < 0.012f && b5.peakPa > b10.peakPa * 2 && std::fabs(b10.arrival - 10.0f / 343) < 1e-6f);
+    const auto bw = BlastWaveform(b10, 0.05f, 48000);
+    float minP = 0;
+    for (float x : bw) { minP = std::min(minP, x); }
+    CHECK(std::fabs(bw[0] - b10.peakPa) < 1e-3f && minP < 0 && minP > -b10.peakPa * 0.5f);
+    // thunder 3 km away: nothing for ~8 s, then seconds of sound, mostly below 500 Hz
+    ThunderSettings ts;
+    ts.cloud = {0, 2500, 0}, ts.ground = {300, 0, 200};
+    const int sr = 16000;
+    const auto th = Thunder(ts, {3000, 0, 0}, 20.0f, sr);
+    std::size_t first = 0;
+    while (first < th.size() && th[first] == 0.0f) { ++first; }
+    double lowE = 0, highE = 0, totalE = 0;
+    for (std::size_t i = 1; i < th.size(); ++i) { const double d = th[i] - th[i - 1]; highE += d * d, totalE += double(th[i]) * th[i]; }
+    lowE = totalE;
+    std::size_t last = th.size();
+    while (last > 0 && std::fabs(th[last - 1]) < 1e-6f) { --last; }
+    CHECK(float(first) / sr > 7.5f && float(last - first) / sr > 1.5f && highE < lowE * 0.05); // (a differenced signal small = low frequencies)
+    std::printf("shock waves: crack at %.4f s from z=%.1f (N-wave %.0f us, %.0f Pa), blast 1 kg @10 m %.1f kPa / %.1f ms, thunder from %.1f s for %.1f s\n",
+                crack.arrival, crack.origin.z, crack.duration * 1e6f, crack.peakPa, b10.peakPa / 1000, b10.duration * 1000, float(first) / sr, float(last - first) / sr);
+}
+
 void TestAcoustics() {
     using macro::Vec3;
     using macro::dsp::AcousticScene;
@@ -5368,6 +5407,7 @@ int main() {
     TestConvolver();
     TestAcoustics();
     TestAcousticResponse();
+    TestShockwaves();
     TestVbap();
     TestMorphTargets();
     TestFramePacer();

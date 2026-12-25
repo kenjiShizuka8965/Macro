@@ -2032,3 +2032,12 @@
   and 30+ third-order, RT60 0.70 s vs Eyring 0.60 (high band 0.36 from air), IR onset at the direct sample; 63 ms.
 - Full touch rebuild (material struct grew), cache epoch "2026-12-25-acoustic-bands".
 - Next: feed the response into SpatialAudio (convolution per listener at a few Hz), stage 4 shockwaves.
+
+## 2026-12-25 09:02 — Tier 7.38 audio stage 4: shock waves (core/audio/Shockwaves.hpp)
+- NWave; BulletCrack (Mach-cone arrival time and emission point - equals the brute-force earliest wavefront; my
+  first version used tan where the geometry wants 1/tan, caught by the test - miss distance, Whitham peak and
+  duration; none when subsonic or behind the gun); BlastAt (Kinney-Graham overpressure + positive duration, scaled
+  distance) + BlastWaveform (Friedlander with negative phase); Thunder (tortuous channel, per-segment N-waves
+  arriving at distance / c, stretched and low-passed by air absorption).
+- Core test TestShockwaves: 5.56 mm at 150 m / 4 m miss: crack 0.1721 s, N-wave 149 µs 350 Pa; 1 kg TNT @ 10 m:
+  10 kPa / 3.5 ms; thunder 3 km away starts at 8 s and rumbles 3.5 s, low-frequency.
