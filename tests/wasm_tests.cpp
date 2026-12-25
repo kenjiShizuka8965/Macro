@@ -21,6 +21,7 @@
 #include "macro/core/Scheduler.hpp"
 #include "macro/core/Services.hpp"
 #include "macro/wasm/Wasm.hpp"
+#include "../sdk/mods/include/macro_mod.hpp"
 
 using namespace macro::wasm;
 
@@ -676,6 +677,65 @@ void WriteText(const std::string& path, const std::string& text) {
     std::ofstream(path, std::ios::binary) << text;
 }
 
+/// The C++ mod SDK (sdk/mods/include/macro_mod.hpp) inside wasm: the example mod's exports match the same header
+/// compiled natively (and the maths matches libm closely), on the interpreter and the JIT alike.
+void TestSdkMath() {
+    std::printf("mod C++ SDK\n");
+    const std::string bytes = ReadText("tests/mods/sdk_math.wasm");
+    CHECK(!bytes.empty());
+    if (bytes.empty()) { return; }
+    namespace mm = macro::mod;
+    // natively: the deterministic maths against the C library
+    float worstSin = 0, worstExp = 0, worstLog = 0, worstAtan = 0, worstPow = 0;
+    for (int i = -2000; i <= 2000; ++i) {
+        const float x = float(i) * 0.0157f;
+        worstSin = std::max({worstSin, std::fabs(mm::Sin(x) - std::sin(x)), std::fabs(mm::Cos(x) - std::cos(x))});
+        worstAtan = std::max(worstAtan, std::fabs(mm::Atan2(x, 1.3f - x * 0.2f) - std::atan2(x, 1.3f - x * 0.2f)));
+        const float e = float(i) * 0.004f;
+        worstExp = std::max(worstExp, std::fabs(mm::Exp(e) - std::exp(e)) / std::exp(e));
+        const float l = 0.001f + float(i + 2000) * 0.01f;
+        worstLog = std::max(worstLog, std::fabs(mm::Log(l) - std::log(l)));
+        worstPow = std::max(worstPow, std::fabs(mm::Pow(l, 0.7f) - std::pow(l, 0.7f)) / std::pow(l, 0.7f));
+    }
+    CHECK(worstSin < 2e-6f && worstAtan < 2e-6f && worstExp < 1e-6f && worstLog < 1e-6f && worstPow < 3e-6f);
+    std::printf("  sdk maths vs libm: sin/cos %.1e, atan2 %.1e, exp %.1e (rel), log %.1e, pow %.1e (rel)\n", double(worstSin), double(worstAtan), double(worstExp), double(worstLog), double(worstPow));
+    for (int pass = 0; pass < (JitSupported() ? 2 : 1); ++pass) {
+        CompileOptions o;
+        o.jit = pass == 1;
+        std::string err;
+        auto mod = Decode(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()), o, &err);
+        CHECK(mod != nullptr);
+        if (!mod) { return; }
+        Imports imports;
+        int logs = 0;
+        imports.AddFunction("macro", "log", {{ValType::I32, ValType::I32}, {}}, [&](Instance&, std::uint64_t*) { ++logs; return Trap::None; });
+        double clock = 0;
+        imports.AddFunction("macro", "time", {{}, {ValType::F64}}, [&](Instance&, std::uint64_t* s) { std::memcpy(s, &clock, 8); return Trap::None; });
+        auto inst = Instance::Instantiate(mod, imports, {}, &err);
+        CHECK(inst != nullptr);
+        if (!inst) { return; }
+        std::vector<Value> r;
+        auto f1 = [&](const char* name, float x) { r.clear(); inst->Call(name, std::vector<Value>{Value::F32(x)}, &r); return r.empty() ? -999.0f : r[0].f32(); };
+        auto f2 = [&](const char* name, float x, float y) { r.clear(); inst->Call(name, std::vector<Value>{Value::F32(x), Value::F32(y)}, &r); return r.empty() ? -999.0f : r[0].f32(); };
+        float worst = 0;
+        for (int i = -50; i <= 50; ++i) {
+            const float x = float(i) * 0.37f;
+            worst = std::max({worst, std::fabs(f1("t_sin", x) - mm::Sin(x)), std::fabs(f1("t_cos", x) - mm::Cos(x)), std::fabs(f2("t_atan2", x, 0.5f) - mm::Atan2(x, 0.5f)),
+                              std::fabs(f1("t_exp", x * 0.2f) - mm::Exp(x * 0.2f)) / mm::Exp(x * 0.2f), std::fabs(f1("t_log", std::fabs(x) + 0.1f) - mm::Log(std::fabs(x) + 0.1f)),
+                              std::fabs(f2("t_pow", std::fabs(x) + 0.5f, 1.7f) - mm::Pow(std::fabs(x) + 0.5f, 1.7f)) / mm::Pow(std::fabs(x) + 0.5f, 1.7f),
+                              std::fabs(f2("t_noise", x, x * 0.3f) - mm::Fbm(x, x * 0.3f, 4)), std::fabs(f2("t_rotate_x", x, 0.2f) - mm::Quat::Euler(x, 0.2f).Rotate({0, 0, -1}).x)});
+        }
+        mm::Rng native(42);
+        bool sameRng = true;
+        for (int i = 0; i < 10; ++i) { r.clear(); inst->Call("t_rng", {}, &r); sameRng = sameRng && !r.empty() && std::uint32_t(r[0].i32()) == native.Next(); }
+        CHECK(worst < 2e-6f && sameRng);
+        CHECK(inst->Call("mod_init", {}, nullptr) == Trap::None && logs == 1);
+        for (int i = 0; i < 60; ++i) { clock = i / 60.0; inst->Call("mod_update", std::vector<Value>{Value::F32(1.0f / 60.0f)}, nullptr); }
+        r.clear();
+        CHECK(inst->Call("t_spark_z", {}, &r) == Trap::None && r.size() == 1 && r[0].f32() < -0.5f && r[0].f32() > -1.01f); // (about 1 m travelled)
+    }
+}
+
 void TestModHeader() {
     std::printf("mod C header\n");
     using namespace macro::mods;
@@ -969,6 +1029,7 @@ int main(int argc, char** argv) {
         TestHostCalls();
         TestDeterminism();
         TestModHeader();
+        TestSdkMath();
         TestVersions();
         TestModManager();
         TestInstrumentFuel(pack);

@@ -864,7 +864,20 @@ pub fn build(b: *std.Build) void {
         example_mod.entry = .disabled;
         const install_mod = b.addInstallFileWithDir(example_mod.getEmittedBin(), .prefix, "mods/example/mod.wasm");
         b.getInstallStep().dependOn(&install_mod.step);
+        // the C++ SDK (header only, freestanding) and its example
+        const cpp_module = b.createModule(.{
+            .target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding }),
+            .optimize = .ReleaseSmall,
+        });
+        cpp_module.addCSourceFiles(.{ .root = b.path("sdk/mods/example_cpp"), .files = &.{"mod.cpp"}, .flags = &.{ "-std=c++20", "-fno-exceptions", "-fno-rtti" } });
+        cpp_module.addIncludePath(b.path("sdk/mods/include"));
+        const cpp_mod = b.addExecutable(.{ .name = "mod_cpp", .root_module = cpp_module });
+        cpp_mod.entry = .disabled;
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(cpp_mod.getEmittedBin(), .prefix, "mods/example_cpp/mod.wasm").step);
     }
+    b.installFile("sdk/mods/include/macro_mod.hpp", "mods/include/macro_mod.hpp");
+    b.installFile("sdk/mods/example_cpp/mod.cpp", "mods/example_cpp/mod.cpp");
+    b.installFile("sdk/mods/example_cpp/mod.json", "mods/example_cpp/mod.json");
 
     // ---------------------------------------------------------------- tests
     const tests = b.addExecutable(.{ .name = "core_tests", .root_module = newModule(ctx) });

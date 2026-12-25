@@ -2011,3 +2011,11 @@
 - imui::HighContrastStyle (AAA text) and ScaledStyle (text + hit target scale).
 - Core test TestAccessibility (deutan red/green 0.79 -> 0.15, corrected 0.49). Not yet a render-module filter or
   settings entry; audio descriptions / screen reader output open.
+
+## 2026-12-25 08:42 — Tier 6.35 (part): C++ mod SDK (sdk/mods/include/macro_mod.hpp)
+- Header-only, freestanding C++ for wasm mods: host-call wrappers (Log/Time/Frame/Random), deterministic float
+  maths computed in the mod (Cephes-style Sin/Cos/Tan/Atan/Atan2/Asin/Acos/Exp/Log/Pow; libm within 1e-7..3e-7),
+  Vec2/Vec3/Vec4/Quat/Mat4 with engine conventions, PCG32 Rng (constexpr: no start-up code), gradient noise + Fbm,
+  colour (HSV, sRGB <-> linear). Example sdk/mods/example_cpp (built by zig build: 4.8 KB ReleaseSmall);
+  prebuilt tests/mods/sdk_math.wasm checked by wasm test TestSdkMath on interpreter and JIT against native.
+- Open (needs a decision): native mod C ABI (DynamicLibrary) vs wasm only; exposing Bvh / text shaping to mods.
