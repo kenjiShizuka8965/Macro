@@ -52,6 +52,7 @@
 #include "macro/core/Fbx.hpp"
 #include "macro/core/render/Shapes.hpp"
 #include "macro/core/render/Environment.hpp"
+#include "macro/core/media/IMediaCodecs.hpp"
 #include "macro/core/vr/ControllerAnimator.hpp"
 #include "macro/core/mods/IModSystem.hpp"        // (interfaces for later systems: compiled here so they stay valid)
 #include "macro/core/online/IOnlineService.hpp"
@@ -780,6 +781,106 @@ static void TestOfflineOnline() {
     CHECK(board.size() == 1 && board[0].score == 61500 && board[0].details.size() == 2 && board[0].details[1] == 30500);
     const auto cloud = again.CloudRead("save/1.bin");
     CHECK(cloud && cloud->size() == 6 && again.CloudFiles().size() == 1);
+}
+
+static void TestBindingText() {
+    // Every binding kind survives text and back; people-facing descriptions; bad text is refused.
+    const InputBinding all[] = {InputBinding::FromKey(Key::W), InputBinding::FromCombo(KeyMod::Ctrl | KeyMod::Shift, Key::S), InputBinding::FromKeyAxis(Key::A, Key::D),
+                                InputBinding::FromMouse(MouseButton::Right), InputBinding::FromGamepadButton(GamepadButton::South),
+                                InputBinding::FromGamepadAxis(GamepadAxis::LeftX, -1.0f, 0.2f), InputBinding::FromMouseJoystickX(2.0f), InputBinding::FromMouseJoystickY(),
+                                InputBinding::FromTiltX(), InputBinding::FromTiltY(-1.0f, 0.1f)};
+    for (const InputBinding& b : all) {
+        const std::string text = BindingToText(b);
+        const auto back = BindingFromText(text);
+        CHECK(back && back->source == b.source && SameSource(*back, b) && back->modifiers == b.modifiers && std::fabs(back->scale - b.scale) < 1e-5f);
+        if (!back) { std::printf("binding text: %s did not parse\n", text.c_str()); }
+        CHECK(!DescribeBinding(b).empty() && DescribeBinding(b) != "?");
+    }
+    InputBinding wheel;
+    wheel.source = InputBinding::Source::MouseWheelY, wheel.scale = -1.0f;
+    CHECK(BindingFromText(BindingToText(wheel)) && BindingFromText(BindingToText(wheel))->source == InputBinding::Source::MouseWheelY);
+    CHECK(DescribeBinding(InputBinding::FromKeyAxis(Key::A, Key::D)) == "A / D" && DescribeBinding(InputBinding::FromMouse(MouseButton::Right)) == "Mouse Right");
+    CHECK(DescribeBinding(InputBinding::FromGamepadAxis(GamepadAxis::LeftX, -1.0f)).ends_with(" -"));
+    CHECK(BindingToText(InputBinding::FromKeyAxis(Key::A, Key::D)) == "keys:A,D");
+    for (const char* bad : {"", "key:", "key:NoSuchKey", "keys:A", "mouse:Nose", "yoke:Z", "tilt:Q", "pad:Nope", "axis:LeftX*1000", "axis:LeftX@1.5", "laser:on", "key:Hyper+S"}) {
+        CHECK(!BindingFromText(bad));
+        if (BindingFromText(bad)) { std::printf("binding text: '%s' parsed\n", bad); }
+    }
+    // Ctrl+S and S are different physical inputs; keys of an axis count as the key
+    CHECK(!SameSource(InputBinding::FromCombo(KeyMod::Ctrl, Key::S), InputBinding::FromKey(Key::S)) && SameSource(InputBinding::FromKey(Key::D), InputBinding::FromKeyAxis(Key::A, Key::D)));
+    CHECK(!SameSource(InputBinding::FromMouse(MouseButton::Left), InputBinding::FromMouse(MouseButton::Right)));
+    // split-screen players: pad pinned, keyboard remapped for the second keyboard player
+    ActionDesc jump{"Jump", ActionType::Button, {InputBinding::FromKey(Key::Space), InputBinding::FromGamepadButton(GamepadButton::South), InputBinding::FromKey(Key::W)}};
+    PlayerDevices p2{1, true, ArrowKeysForWasd()};
+    const ActionDesc a = PlayerAction(jump, 1, p2);
+    CHECK(a.name == "p2.Jump" && a.bindings.size() == 3 && a.bindings[1].gamepadIndex == 1 && a.bindings[2].key == Key::Up && a.bindings[0].key != Key::Space);
+    const ActionDesc padOnly = PlayerAction(jump, 0, PlayerDevices{0, false, {}});
+    CHECK(padOnly.bindings.size() == 1 && padOnly.bindings[0].source == InputBinding::Source::GamepadButton && padOnly.bindings[0].gamepadIndex == 0);
+}
+
+/// An IRenderer3D that only records: what SkyManager hands a view.
+struct RecordingRenderer3D final : IRenderer3D {
+    int textures = 0, live = 0;
+    View3D::Environment environment;
+    View3D::Atmosphere atmosphere;
+    Color sky{}, ground{};
+    MeshId CreateMesh(const MeshData&) override { return {}; }
+    void DestroyMesh(MeshId) override {}
+    TextureId CreateViewTarget(int, int) override { return {}; }
+    void DestroyViewTarget(TextureId) override {}
+    TextureId CreateTexture(const TextureDesc& d, const void* px) override { CHECK(d.format == PixelFormat::RGBA16F && px); ++live; return TextureId{std::uint32_t(++textures)}; }
+    void DestroyTexture(TextureId) override { --live; }
+    void BeginView(TextureId, const Camera3D&, Color) override { environment = {}, atmosphere = {}; }
+    void BeginView(TextureId, const Mat4&, const Mat4&, Color) override {}
+    void SetAmbient(Color s, Color g) override { sky = s, ground = g; }
+    void SetShadows(const ShadowSettings&) override {}
+    void AddLight(const Light3D&) override {}
+    void Draw(MeshId, const Material3D&, const Mat4&, std::span<const Mat4>) override {}
+    void SetLods(MeshId, std::span<const MeshLod>) override {}
+    SplatsId CreateSplats(const GaussianCloud&) override { return {}; }
+    void DestroySplats(SplatsId) override {}
+    void DrawSplats(SplatsId, const Mat4&, float) override {}
+    void EndView() override {}
+    Stats3D LastStats() const override { return {}; }
+    bool Supported() const override { return true; }
+    void SetEnvironment(const View3D::Environment& e) override { environment = e; }
+    void SetAtmosphere(const View3D::Atmosphere& a) override { atmosphere = a; }
+};
+
+static void TestSkyManager() {
+    RecordingRenderer3D r;
+    {
+        SkyManager sky(r);
+        sky.AddGradient("day", Color{0.3f, 0.5f, 0.9f, 1}, Color{0.8f, 0.85f, 0.9f, 1}, Color{0.2f, 0.2f, 0.2f, 1});
+        ImageRgba8 night{4, 2, std::vector<std::uint8_t>(4 * 2 * 4, 20)};
+        CHECK(sky.AddImage("night", night));
+        sky.AddAtmosphere("physical", {});
+        CHECK(r.textures == 4 && sky.Names().size() == 3 && !sky.Show("nope"));
+        CHECK(sky.Show("day") && sky.Current() == "day");
+        sky.Apply();
+        CHECK(r.environment.enabled && r.environment.levels == 6 && r.environment.blend == 0.0f && r.environment.background.IsValid());
+        CHECK(r.sky.r > r.ground.r); // (fallback hemisphere: brighter above)
+        const float dayUp = sky.Irradiance({0, 1, 0}).x;
+        // crossfade to night over 1 s: halfway, both skies show and the light is between them
+        CHECK(sky.Show("night", 1.0f));
+        sky.Update(0.5f);
+        sky.Apply();
+        CHECK(std::fabs(r.environment.blend - 0.5f) < 1e-5f && r.environment.nextBackground.IsValid());
+        const float mid = sky.Irradiance({0, 1, 0}).x;
+        sky.Update(1.0f);
+        sky.Apply();
+        const float nightUp = sky.Irradiance({0, 1, 0}).x;
+        CHECK(r.environment.blend == 0.0f && nightUp < mid && mid < dayUp);
+        sky.SetIntensity(2.0f), sky.SetRotation(1.0f);
+        sky.Apply();
+        CHECK(r.environment.intensity == 2.0f && r.environment.rotation == 1.0f);
+        CHECK(sky.Show("physical", 2.0f)); // (to the atmosphere: immediate)
+        sky.Apply();
+        CHECK(r.atmosphere.enabled && r.atmosphere.ambient);
+        sky.Remove("night");
+        CHECK(sky.Names().size() == 2 && r.live == 2);
+    }
+    CHECK(r.live == 0); // every texture freed
 }
 
 static void TestGltfMeshopt() {
@@ -3562,6 +3663,8 @@ int main() {
     TestEnvironment();
     TestFbx();
     TestOfflineOnline();
+    TestBindingText();
+    TestSkyManager();
     TestGltfMeshopt();
     TestDialogue();
     TestGltfDraco();

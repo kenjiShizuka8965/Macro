@@ -1826,3 +1826,4 @@
 ## 2026-12-25 00:45
 - J: GCC 13 builds the whole engine through the generated CMakeLists (fixed: ufbx missing there); core + module tests pass with GCC. New CI job "gcc" (tools/ci/gcc_build.py; full runs only). sanitize.py compiles ufbx.c as C with UFBX_UBSAN (its UBSan-clean paths): core tests 0 reports.
 - D: CompileOptions::speculationSafe (JIT Spectre masking switch for trusted code): 1.29 -> 1.11 ns per memory load in the benchmark.
+- J: tools/ci/line_coverage.py (g++ --coverage + gcov over the core tests; CI job "line-coverage", full runs): 71.3% of 17k core lines. New core tests: binding text round trips / descriptions / split-screen players (Bindings 15% -> most), SkyManager with a recording renderer (crossfade, rotation, atmosphere switch, textures freed).
