@@ -2148,3 +2148,21 @@
 - 19:30 Build: -ffunction-sections -fdata-sections on C/C++ (linker gc drops uncalled functions): binaries 10-12%
   smaller (drive_range 8.17 -> 7.22 MB, lab3d 11.08 -> 9.75). Core + culling/render-scale tests pass. Report
   docs/research/reports/2026-12-25-blood-lang-size-and-launch.md (what blood-lang's claims rest on; our measurements).
+
+## 2026-12-25 19:55 — Windows CI: browsers, counters, its two failing tests
+- Browsers: tools/web/minews.py (stdlib WebSocket client: no `pip install websocket-client` anywhere) and
+  browserfind.py (Chrome / Chromium / Edge / Brave / Firefox on PATH or in Program Files / AppData). The web job's
+  runners use them, so a Windows machine with only Edge runs the whole web suite; ci_runner.web_available no longer
+  needs the Python package. webdriver_tests.py: without chromedriver / msedgedriver (or with one for another
+  browser version - the case here: chromedriver 147 vs Chrome 158) it drives Chromium browsers over DevTools, and
+  Firefox without geckodriver over its built-in WebDriver BiDi (driverless.py). Checked here: gfx + fs pages
+  through DevTools, run_gfx_web_tests --fs / gfx on minews. BiDi untested (no Firefox on this VM).
+- profiles.json: xtx-win -> new "windows" profile (perf + web + fuzz + health).
+- Counters on Windows: tools/ci/winjob.py runs each measured command in a Job Object: CPU user / kernel seconds of
+  the whole tree (os.times has no children on Windows: it reported 0), reference cycles (QueryProcessCycleTime),
+  page faults, I/O, peak memory. PMU counters need a driver: AMDuProfPcm is used when installed and a trial run works
+  (system-wide, CSV parsed by column names - untested); otherwise the reason is recorded. Untested on Windows here:
+  winjob falls back to running the command plainly on any error.
+- xtx-win failures fixed: dtypes - the AMD driver's 4-wide f16 / e5m2 encode read a NaN as infinity: Inf/NaN tests
+  now integer-only (sign bit of a constant minus |bits|); software + llvmpipe still exact. TestCrashReports kept the
+  report open while dismissing it (Windows cannot rename an open file).

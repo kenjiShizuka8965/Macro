@@ -4,7 +4,9 @@
     zig build -Dtarget=wasm32-wasi -Doptimize=fast        # builds zig-out/web (test pages + wasm)
     python3 tools/web/webdriver_tests.py [zig-out/web] [--browsers chrome,firefox] [--json out.json] [--headed]
 
-Browsers and the driver each needs on PATH (each found one runs; missing ones are reported, not failed):
+Browsers and the driver each needs on PATH (each found one runs; missing ones are reported, not failed). Without its
+driver (or with one for another browser version), a Chromium browser is driven over its DevTools protocol and a
+Firefox over its built-in WebDriver BiDi (driverless.py) - so a stock Windows machine with Edge alone runs every page:
     chrome / chromium         chromedriver       (matching the browser's major version)
     edge                      msedgedriver
     firefox, librewolf, floorp, waterfox, zen     geckodriver   (any Gecko browser: its binary is passed to the driver)
@@ -19,6 +21,9 @@ page that fails before writing its own log still says why - and nothing depends 
 (geckodriver has none).
 """
 import argparse, functools, http.server, json, os, platform, shutil, socket, socketserver, subprocess, sys, tempfile, threading, time, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import browserfind
+from driverless import BidiDriver, CdpDriver
 
 PAGES = [("gfx", "gfx_web_tests.html"), ("fs", "fs_web_tests.html"), ("fs-localstorage", "fs_web_tests.html?noidb=1")]
 GECKO = ["firefox", "librewolf", "floorp", "waterfox", "zen", "zen-browser"]
@@ -41,6 +46,12 @@ def find(*names):
         p = extra.get(n)
         if p and os.path.exists(p):
             return p
+    for n in names:  # (browserfind also knows the per-user AppData installs)
+        key = {"google-chrome": "chrome", "chromium": "chrome", "msedge": "edge", "microsoft-edge": "edge"}.get(n, n)
+        if key in browserfind.CANDIDATES:
+            p = browserfind.find(key)
+            if p:
+                return p
     return None
 
 
@@ -226,13 +237,29 @@ def main():
     for name, driver_cmd, caps, missing in browsers(args.headed):
         if wanted and name not in wanted:
             continue
-        if missing or not driver_cmd:
-            why = missing or f"no {'chromedriver' if name == 'chrome' else 'msedgedriver' if name == 'edge' else 'safaridriver' if name == 'safari' else 'geckodriver'} on PATH"
+        if missing or (not driver_cmd and name == "safari"):
+            why = missing or "no safaridriver on PATH"
             print(f"{name}: not run ({why})", flush=True)
             results[name] = {"skipped": why}
             continue
+
+        def driverless():
+            if name in ("chrome", "edge"):  # no (matching) chromedriver / msedgedriver: the DevTools protocol
+                opts = caps.get("goog:chromeOptions") or caps.get("ms:edgeOptions")
+                return CdpDriver(opts["binary"], opts["args"]), "devtools"
+            return BidiDriver(caps["moz:firefoxOptions"]["binary"], args.headed), "bidi"  # Gecko without geckodriver
+        how = "webdriver"
         try:
-            d = Driver(driver_cmd, caps)
+            if not driver_cmd:
+                d, how = driverless()
+            else:
+                try:
+                    d = Driver(driver_cmd, caps)
+                except Exception as e:  # a driver for another browser version: drive it without the driver instead
+                    if name == "safari" or "only supports" not in str(e) and "version" not in str(e).lower():
+                        raise
+                    print(f"{name}: {os.path.basename(driver_cmd)} does not match this browser version: driving it directly", flush=True)
+                    d, how = driverless()
         except Exception as e:
             text = str(e)
             if "Allow remote automation" in text:  # Safari: a one-time switch only the machine's owner can flip
@@ -244,7 +271,8 @@ def main():
             ok = False
             continue
         version = d.info.get("browserVersion", "?")
-        results[name] = {"version": version, "pages": {}}
+        results[name] = {"version": version, "driver": how, "pages": {}}
+        print(f"{name} {version}: driven through {how}", flush=True)
         try:
             for label, page in PAGES:
                 t0 = time.time()

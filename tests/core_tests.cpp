@@ -3534,8 +3534,11 @@ void TestCrashReports() {
     tail->Write(LogLevel::Warning, "Physics", "body 12 fell out of the world");
     const std::string path = crash::WriteTestReport(6);
     auto reports = crash::PendingReports(dir.string());
-    std::ifstream f(path);
-    const std::string text((std::istreambuf_iterator<char>(f)), {});
+    std::string text;
+    { // (closed before Dismiss: Windows cannot delete a file that is still open)
+        std::ifstream f(path);
+        text.assign(std::istreambuf_iterator<char>(f), {});
+    }
     CHECK(reports.size() == 1 && reports[0].summary.find(" at 0x") != std::string::npos && text.find("CrashTest 1.0") != std::string::npos &&
           text.find("body 12 fell out of the world") != std::string::npos && text.find("stack:") != std::string::npos);
     if (!reports.empty()) { crash::Dismiss(reports[0]); }

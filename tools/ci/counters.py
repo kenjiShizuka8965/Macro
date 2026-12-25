@@ -16,6 +16,10 @@ What each platform gives:
           power (amdgpu hwmon power1_average / power1_input, sampled at 10 Hz and integrated).
   macOS   energy from `powermetrics` (CPU, GPU, ANE power, sampled) when `sudo -n` works for it (a sudoers line:
           `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics`).
+  Windows the command runs inside a Job Object (winjob.py; no admin): CPU user / kernel seconds of the whole process
+          tree, reference cycles (QueryProcessCycleTime), page faults, I/O and peak memory. With AMD uProf installed
+          (AMDuProfPcm, its driver loaded) also instructions / IPC, system-wide (best effort: its CSV is parsed by
+          column names).
   all     CPU user / system seconds and peak RAM (POSIX), wall time.
 """
 import ctypes, glob, os, platform, re, shutil, struct, subprocess, sys, threading, time
@@ -201,6 +205,10 @@ class Measure:
             self.kernel = KernelCounters()
             if not self.kernel.fds:
                 self.kernel = None
+        self.win_file = os.path.join(str(folder), f"winjob-{safe}.json") if platform.system() == "Windows" else None
+        self.uprof_file = None
+        if self.win_file and _uprof():
+            self.uprof_file = os.path.join(str(folder), f"uprof-{safe}.csv")
         self.t0 = time.time()
         self.cpu0 = os.times()
 
@@ -216,6 +224,11 @@ class Measure:
             last = now
 
     def wrap(self, cmd):
+        if self.win_file:
+            wrapped = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "winjob.py"), self.win_file, "--", *cmd]
+            if self.uprof_file:  # (system-wide: the CI machine is otherwise idle)
+                wrapped = [_uprof(), "-m", "ipc", "-a", "-o", self.uprof_file, *wrapped]
+            return wrapped
         if perf_available():
             return ["perf", "stat", "-x", ";", "-o", self.perf_file, "-e", ",".join(perf_events()), "--", *cmd]
         if self.kernel:
@@ -245,7 +258,16 @@ class Measure:
             pass
         if self.kernel:
             stats.update(self.kernel.read())
-        if not any(k in stats for k in ("instructions", "cycles")):
+        if self.win_file:
+            try:
+                import json
+                stats.update(json.load(open(self.win_file)))
+                os.remove(self.win_file)
+            except (OSError, ValueError):
+                pass
+            if self.uprof_file:
+                stats.update(_parse_uprof(self.uprof_file))
+        if not any(k in stats for k in ("instructions", "cycles", "ipc")) and "counters_missing" not in stats:
             stats["counters_missing"] = why_no_counters()
         if stats.get("cycles") and stats.get("instructions"):
             stats["ipc"] = round(stats["instructions"] / stats["cycles"], 3)
@@ -286,6 +308,59 @@ class Measure:
         return stats
 
 
+_uprof_path = False
+
+
+def _uprof():
+    """AMDuProfPcm.exe (AMD uProf's counter tool) if installed, else None."""
+    global _uprof_path
+    if _uprof_path is False:
+        _uprof_path = shutil.which("AMDuProfPcm") or next((p for p in glob.glob(r"C:\Program Files\AMD\AMDuProf*\bin\AMDuProfPcm.exe")), None)
+        if _uprof_path: # one trial run first: without its driver / rights it may refuse to start the command at all
+            import tempfile
+            probe = os.path.join(tempfile.gettempdir(), "macro-uprof-probe.csv")
+            try:
+                r = subprocess.run([_uprof_path, "-m", "ipc", "-a", "-o", probe, sys.executable, "-c", "pass"], capture_output=True, timeout=60)
+                ok = r.returncode == 0 and os.path.exists(probe) and "ipc" in open(probe, errors="replace").read().lower()
+            except (OSError, subprocess.TimeoutExpired):
+                ok = False
+            _uprof_path = _uprof_path if ok else None
+    return _uprof_path
+
+
+def _parse_uprof(path):
+    """Instructions / IPC from AMDuProfPcm's CSV (columns found by name; rows averaged / summed)."""
+    try:
+        lines = open(path, errors="replace").read().splitlines()
+    except OSError:
+        return {"counters_missing": "AMDuProfPcm wrote no CSV (driver not loaded, or not run as administrator?)"}
+    import csv
+    for i, line in enumerate(lines):
+        cells = [c.strip() for c in line.split(",")]
+        ipc_col = next((j for j, c in enumerate(cells) if c.upper().startswith("IPC")), None)
+        if ipc_col is None:
+            continue
+        instr_col = next((j for j, c in enumerate(cells) if "retired instructions" in c.lower()), None)
+        ipcs, instr = [], 0.0
+        for row in csv.reader(lines[i + 1:]):
+            try:
+                ipcs.append(float(row[ipc_col]))
+                if instr_col is not None:
+                    instr += float(row[instr_col])
+            except (IndexError, ValueError):
+                break
+        if ipcs:
+            out = {"ipc": round(sum(ipcs) / len(ipcs), 3), "counters_source": "AMDuProfPcm (system-wide)"}
+            if instr:
+                out["instructions"] = instr
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            return out
+    return {"counters_missing": "AMDuProfPcm's CSV had no IPC column: " + " | ".join(lines[:3])[:200]}
+
+
 def why_no_counters():
     system = platform.system()
     if system == "Linux":
@@ -293,6 +368,8 @@ def why_no_counters():
         return f"perf_event_paranoid is {p}: allow user counters with `sudo sysctl kernel.perf_event_paranoid=2`" if p is not None and p > 2 else "the kernel refused the counters"
     if system == "Darwin":
         return "macOS: hardware counters need kperf (root); not read yet"
+    if system == "Windows":
+        return "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead"
     return f"{system}: hardware counters not read yet"
 
 
@@ -305,7 +382,7 @@ def why_no_energy(energy):
     if system == "Darwin" and not energy:
         return "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers"
     if system == "Windows" and not energy:
-        return "Windows: energy not read yet"
+        return "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)"
     return None
 
 
@@ -329,6 +406,10 @@ def summary(stats):
     if "LLC_load_misses" in stats:
         parts.append(f"LLC miss {stats['LLC_load_misses'] / 1e6:.2f} M")
     parts.append(f"cpu {stats['child_user_s'] + stats['child_sys_s']:.2f} s")
+    if "ref_cycles" in stats:
+        parts.append(f"{stats['ref_cycles'] / 1e9:.2f} G ref cycles")
+    if "peak_process_mb" in stats:
+        parts.append(f"peak {stats['peak_process_mb']:.0f} MB")
     if "j_per_frame" in stats:
         parts.append(f"{stats['j_per_frame'] * 1000:.2f} mJ/frame")
     for name, j in stats.get("energy_j", {}).items():

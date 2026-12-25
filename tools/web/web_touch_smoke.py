@@ -1,6 +1,8 @@
-import json, subprocess, sys, time, urllib.request, websocket
+import json, os, subprocess, sys, time, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import browserfind, minews as websocket  # (stdlib-only)
 url = sys.argv[1]; port = 9336
-chrome = subprocess.Popen(["google-chrome", "--headless=new", f"--remote-debugging-port={port}", "--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+chrome = subprocess.Popen([browserfind.find_chromium() or "google-chrome", "--headless=new", f"--remote-debugging-port={port}", "--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
                            "--window-size=1280,720", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 logs = []
 try:

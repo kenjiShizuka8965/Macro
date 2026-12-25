@@ -6,16 +6,15 @@ the canvas. Prints the page's console.
 
 Chrome draws WebGPU on SwiftShader (CPU) here. Needs `pip install websocket-client`.
 """
-import argparse, base64, functools, http.server, json, shutil, socketserver, subprocess, sys, tempfile, threading, time, urllib.request
+import argparse, os, base64, functools, http.server, json, shutil, socketserver, subprocess, sys, tempfile, threading, time, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import browserfind, minews as websocket  # (stdlib-only: no pip install)
 import os
 
 
 def find_chrome():
-    """Chrome or Chromium (Ubuntu's package calls it chromium-browser)."""
-    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"):
-        if shutil.which(name):
-            return shutil.which(name)
-    return "google-chrome"
+    """Chrome, else Chromium / Edge / Brave (browserfind.py: PATH and the usual install folders, Windows included)."""
+    return browserfind.find_chromium() or "google-chrome"
 
 
 def profile_dir():
@@ -49,7 +48,6 @@ def main():
     ap.add_argument("--overlay", action="store_true", help="press Ctrl+Shift+O (frame-time overlay) before the capture")
     ap.add_argument("--chrome", default=find_chrome())
     args = ap.parse_args()
-    import websocket
 
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=args.folder)
     handler.log_message = lambda *a: None

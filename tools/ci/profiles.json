@@ -58,13 +58,38 @@
         "cross",
         "netsim"
       ]
+    },
+    "windows": {
+      "jobs": [
+        "probe",
+        "build",
+        "test",
+        "validate",
+        "net",
+        "p2p",
+        "web",
+        "browsers",
+        "raster",
+        "usage",
+        "compile",
+        "coverage",
+        "tas",
+        "stress",
+        "ops",
+        "render-validate",
+        "netsim",
+        "fuzz",
+        "health"
+      ],
+      "_comment": "perf + the web build and its tests in Chrome / Edge (DevTools protocol, no drivers needed) + fuzz + health"
     }
   },
   "machines": {
     "m5-air": "light",
     "macmini": "perf",
     "xtx-linux": "heavy",
-    "claude-vm": "light"
+    "claude-vm": "light",
+    "xtx-win": "windows"
   },
   "default": "perf",
   "netsim": {

@@ -1372,10 +1372,14 @@ def full_runs_only(repo, machine, sha, state):
 
 
 def web_available():
-    if not any(shutil.which(n) for n in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome")):
+    """A DevTools-protocol browser (Chrome, Chromium, Edge, Brave; PATH or the usual install folders). The tests talk
+    to it with tools/web/minews.py (standard library only), so no Python package is needed."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "web"))
+    try:
+        import browserfind
+    except ImportError:
         return False
-    code, _, _, _ = run([sys.executable, "-c", "import websocket"], timeout=30)
-    return code == 0
+    return browserfind.find_chromium() is not None
 
 
 def jobs_for(args, home, repo, zig):
@@ -1421,10 +1425,10 @@ def jobs_for(args, home, repo, zig):
                     # WebP / AVIF through the browser's ImageDecoder
                     f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--media']); "
                     # the voice chat in two real Chrome instances through macro_relay's WebSocket port (fake microphone)
-                    f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'chat_web_test.py')!r}, {str(home / 'web' / 'web')!r}, {str(repo / 'zig-out' / 'bin' / 'macro_relay')!r}]); "
+                    f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'chat_web_test.py')!r}, {str(home / 'web' / 'web')!r}, {str(repo / 'zig-out' / 'bin' / ('macro_relay' + exe))!r}]); "
                     # (again with one page in a background tab: runInBackground keeps it ticking)
-                    f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'chat_web_test.py')!r}, {str(home / 'web' / 'web')!r}, {str(repo / 'zig-out' / 'bin' / 'macro_relay')!r}, '--same-browser']))"
-                    if browser else "print('web: built; no Chrome / chromium (or python websocket) here: browser tests not run'); sys.exit(r)")], 3600))
+                    f"sys.exit(r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'chat_web_test.py')!r}, {str(home / 'web' / 'web')!r}, {str(repo / 'zig-out' / 'bin' / ('macro_relay' + exe))!r}, '--same-browser']))"
+                    if browser else "print('web: built; no Chrome / Chromium / Edge here: browser tests not run'); sys.exit(r)")], 3600))
     # Every browser installed here (Chrome, Edge, Firefox and Gecko forks like LibreWolf, Safari) through WebDriver.
     # (builds the web output first: cached when the web job already built this commit)
     jobs.insert(4, ("browsers", "correctness", [sys.executable, "-c",

@@ -8,14 +8,13 @@ the relay; tab B types "hi". Passes when tab A shows tab B joining and its messa
 Needs Chrome and `pip install websocket-client`. Prints `chat-web:` metric lines; exit 1 on failure.
 """
 import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import browserfind, minews as websocket  # (stdlib-only: no pip install)
 
 
 def find_chrome():
-    """Chrome or Chromium (Ubuntu's package calls it chromium-browser)."""
-    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"):
-        if shutil.which(name):
-            return shutil.which(name)
-    return "google-chrome"
+    """Chrome, else Chromium / Edge / Brave (browserfind.py: PATH and the usual install folders, Windows included)."""
+    return browserfind.find_chromium() or "google-chrome"
 
 
 def profile_dir():
@@ -46,7 +45,6 @@ def free_port(kind=socket.SOCK_STREAM):
 
 class Tab:
     def __init__(self, ws_url, name):
-        import websocket
         self.ws, self.name, self.id, self.lines = websocket.create_connection(ws_url, max_size=None), name, 0, []
 
     def _take(self, m):

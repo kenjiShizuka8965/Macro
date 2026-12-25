@@ -10,14 +10,13 @@ Chrome runs WebGPU on SwiftShader (a CPU Vulkan) here, so no GPU is needed. Need
 Exit code 0 when the page reports PASSED.
 """
 import argparse, base64, functools, http.server, json, os, shutil, socketserver, subprocess, sys, tempfile, threading, time, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import browserfind, minews as websocket  # (stdlib-only: no pip install)
 
 
 def find_chrome():
-    """Chrome or Chromium (Ubuntu's package calls it chromium-browser)."""
-    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"):
-        if shutil.which(name):
-            return shutil.which(name)
-    return "google-chrome"
+    """Chrome, else Chromium / Edge / Brave (browserfind.py: PATH and the usual install folders, Windows included)."""
+    return browserfind.find_chromium() or "google-chrome"
 
 
 def profile_dir():
@@ -42,7 +41,6 @@ def main():
     ap.add_argument("--net", action="store_true", help="run net_web_tests.html instead (net::HttpClient over fetch)")
     ap.add_argument("--media", action="store_true", help="run media_web_tests.html instead (WebP / AVIF through the browser's ImageDecoder)")
     args = ap.parse_args()
-    import websocket  # pip install websocket-client
 
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=args.folder)
     handler.log_message = lambda *a: None

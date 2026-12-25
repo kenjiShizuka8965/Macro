@@ -49,6 +49,12 @@ Expr RoundHalfEven(Expr q) { // q >= 0, < 2^22
     return f + up;
 }
 
+/// Inf / NaN tests on |x|'s bits (a = bits & 0x7FFFFFFF) by integer arithmetic alone: the sign bit of a constant
+/// minus a, as 0 / 1. (Comparing ToFloat of the exponent and mantissa fields worked everywhere but in the AMD driver's
+/// 4-wide encode, which read one NaN as infinity - CI, 7900 XTX.)
+Expr NanFlag(Expr a) { return ToFloat(IShr(ISub(Bits(0x7F800000u), a), Bits(31))); }       // a > 0x7F800000
+Expr NonFiniteFlag(Expr a) { return ToFloat(IShr(ISub(Bits(0x7F7FFFFFu), a), Bits(31))); } // a >= 0x7F800000
+
 /// f32 -> f16 bits, round to nearest even, on the bits. Not PackHalf2: RADV lowers GLSL packHalf2x16 to a
 /// round-towards-zero instruction (v_cvt_pkrtz), so 1e6 became 65504 instead of inf there (CI, 7900 XTX).
 Expr EncodeHalfExact(Expr x) {
@@ -59,10 +65,8 @@ Expr EncodeHalfExact(Expr x) {
     const Expr normal = IShr(ISub(r, Bits(0x38000000u)), Bits(13));                        // rebias 127 -> 15
     const Expr finite = Select(Less(af, Expr(6.103515625e-05f)), ToInt(RoundHalfEven(af * 16777216.0f)), // subnormal: units of 2^-24
                                Select(Less(ToFloat(normal), Expr(31743.5f)), normal, Bits(0x7C00u)));   // overflow -> inf
-    const Expr exponent = ToFloat(IShr(a, Bits(23)));
-    const Expr nan = Less(Expr(0.5f), ToFloat(IAnd(a, Bits(0x7FFFFFu)))) * Less(Expr(254.5f), exponent);
-    const Expr special = Select(nan, Bits(0x7E00u), Bits(0x7C00u));
-    return IOr(sign, Select(Less(Expr(254.5f), exponent), special, finite));
+    const Expr special = Select(NanFlag(a), Bits(0x7E00u), Bits(0x7C00u));
+    return IOr(sign, Select(NonFiniteFlag(a), special, finite));
 }
 
 Expr DecodeFp8(const Fp8& p, Expr bits) {
@@ -87,8 +91,8 @@ Expr DecodeFp8(const Fp8& p, Expr bits) {
 Expr EncodeFp8(const Fp8& p, Expr x) {
     const Expr ua = IAnd(x, Bits(0x7FFFFFFFu)), a = Abs(x);
     const Expr sign = ToFloat(IShr(x, Bits(31))); // 0 / 1
-    const Expr nonFinite = Less(Expr(254.5f), ToFloat(IShr(ua, Bits(23))));
-    const Expr isNan = nonFinite * Less(Expr(0.5f), ToFloat(IAnd(ua, Bits(0x7FFFFFu))));
+    const Expr nonFinite = NonFiniteFlag(ua);
+    const Expr isNan = NanFlag(ua);
     // normal: round the f32 mantissa to m bits (nearest even, on the bits), rebias the exponent
     const std::uint32_t drop = std::uint32_t(23 - p.m);
     const Expr r = IAdd(IAdd(ua, Bits((1u << (drop - 1)) - 1)), IAnd(IShr(ua, Bits(drop)), Bits(1)));
