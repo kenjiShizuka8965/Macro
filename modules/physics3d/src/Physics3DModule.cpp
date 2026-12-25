@@ -40,9 +40,15 @@ void Physics3DModule::CollectOrphans(World& world) {
 void Physics3DModule::StepAndSync(EngineContext& ctx, World& world, const FrameTime& time) {
     CollectOrphans(world);
     if (m_world->BodyCount() == 0) { return; } // 2D games pay nothing
-    world.Each<RigidBody3D, Transform3D>([&](Entity, RigidBody3D& rb, Transform3D& t) {
+    m_needHistory.clear();
+    world.Each<RigidBody3D, Transform3D>([&](Entity e, RigidBody3D& rb, Transform3D& t) {
         if (rb.type == BodyType::Kinematic) { m_world->SetTransform(rb.body, t.position, t.rotation); }
+        if (rb.type == BodyType::Static) { return; }
+        // the pose before this step, for render interpolation (moving bodies only)
+        if (PreviousTransform3D* p = world.Get<PreviousTransform3D>(e)) { p->position = t.position, p->rotation = t.rotation; }
+        else { m_needHistory.push_back({e, PreviousTransform3D{t.position, t.rotation}}); }
     });
+    for (const auto& [e, p] : m_needHistory) { world.Add<PreviousTransform3D>(e, p); } // (adding during Each would move storage)
     m_world->Step(time.fixedDeltaTime);
     // Only bodies that moved (sleeping ones don't) write back.
     for (const IPhysicsWorld3D::Moved& m : m_world->MovedBodies()) {

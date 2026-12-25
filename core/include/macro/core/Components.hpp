@@ -56,6 +56,21 @@ struct Transform3D {
     Mat4 Matrix() const noexcept { return Mat4::Trs(position, rotation, scale); }
 };
 
+/// Where a physics body was one fixed step ago (written by the 3D physics module before each step), so drawing can
+/// blend to the current pose by FrameTime::interpolation and bodies move smoothly at any frame rate.
+struct PreviousTransform3D {
+    Vec3 position{};
+    Quat rotation{};
+};
+/// The transform to draw: `now` blended from `previous` by `alpha` (0 = last step, 1 = now); `now` without history.
+inline Transform3D Interpolated(const Transform3D& now, const PreviousTransform3D* previous, float alpha) noexcept {
+    if (!previous) { return now; }
+    Transform3D t = now;
+    t.position = previous->position + (now.position - previous->position) * alpha;
+    t.rotation = Slerp(previous->rotation, now.rotation, alpha);
+    return t;
+}
+
 /// Generic tag for "remove at end of frame".
 struct PendingDestroy {};
 

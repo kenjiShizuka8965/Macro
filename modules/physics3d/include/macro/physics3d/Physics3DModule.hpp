@@ -6,7 +6,9 @@
 #include <set>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
+#include "macro/core/Components.hpp"
 #include "macro/core/Module.hpp"
 #include "macro/physics3d/IPhysicsWorld3D.hpp"
 
@@ -41,6 +43,7 @@ private:
     std::unordered_map<std::uint64_t, std::uint32_t> m_seen; ///< body -> last sweep it had a RigidBody3D
     std::uint32_t m_sweep = 0;
     std::set<std::pair<std::uint64_t, std::uint64_t>> m_touching, m_inside;
+    std::vector<std::pair<Entity, PreviousTransform3D>> m_needHistory; ///< bodies that get their first PreviousTransform3D this step
 };
 
 } // namespace macro

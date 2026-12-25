@@ -230,6 +230,17 @@ static void TestPhysics3D() {
     for (int i = 0; i < 360; ++i) { engine.StepFixed(); } // 3 s at 120 Hz
     const Transform3D ts = *world.Get<Transform3D>(sphere);
     CHECK(std::fabs(ts.position.y - 0.5f) < 0.05f && std::fabs(ts.position.x) < 0.01f);
+    { // render interpolation: the rock as it falls, halfway between the last two steps
+        const Entity faller = make({0, 20, 5}, BodyType::Dynamic, ball);
+        for (int i = 0; i < 30; ++i) { engine.StepFixed(); }
+        const Transform3D now = *world.Get<Transform3D>(faller);
+        const PreviousTransform3D* before = world.Get<PreviousTransform3D>(faller);
+        const Transform3D half = Interpolated(now, before, 0.5f);
+        CHECK(before && before->position.y > now.position.y && std::fabs(half.position.y - (before->position.y + now.position.y) * 0.5f) < 1e-4f &&
+              Interpolated(now, before, 1.0f).position.y == now.position.y && !world.Get<PreviousTransform3D>(sphere) == false);
+        world.Destroy(faller);
+        engine.StepFixed();
+    }
     CHECK(std::fabs(world.Get<Transform3D>(rock)->position.y) < 0.05f); // resting on its flat base on the mesh
     CHECK(enters == 1 && triggers == 1);
     const auto hit = physics->RayCast({0, 10, 0}, {0, -20, 0}, {});
@@ -6272,6 +6283,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "depth") { TestDepthExport(); TestDepthExport(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "chat") { TestChatRoom(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "physics3d") { TestPhysics3D(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "codecs") { TestMediaCodecs(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }
