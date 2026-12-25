@@ -974,6 +974,12 @@ pub fn build(b: *std.Build) void {
         for ([_]*std.Build.Step.Compile{ net, mods, wasm_lib, core }) |lib| mod_tool.root_module.linkLibrary(lib);
         linkPlatformLibraries(ctx, mod_tool.root_module);
         b.installArtifact(mod_tool);
+        const macro_pack = b.addExecutable(.{ .name = "macro_pack", .root_module = newModule(ctx) }); // keygen / build / list / verify / header
+        macro_pack.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"macro_pack.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, macro_pack.root_module);
+        for ([_]*std.Build.Step.Compile{ net, core }) |lib| macro_pack.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, macro_pack.root_module);
+        b.installArtifact(macro_pack);
         const net_sim = b.addExecutable(.{ .name = "net_sim", .root_module = newModule(ctx) });
         net_sim.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"net_sim.cpp"}, .flags = &cpp_flags });
         addAllPublicIncludes(b, net_sim.root_module);

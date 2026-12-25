@@ -2061,3 +2061,8 @@
 - SteamApi: optional SteamApps (v009 / v008), BIsSubscribedApp, BIsDlcInstalled. SteamConfig::dlc (content id ->
   app id) + ownAllOffline; the module provides an `Entitlements` service (Steam answer, or the offline rule).
   Module test (offline path) extended; MANUAL_TESTS has the real-Steam check.
+
+## 2026-12-25 14:20 — #3 macro_pack tool
+- apps/tools/macro_pack.cpp: keygen (refuses to overwrite; 0600), build (folder -> pack; signed + encrypted with a
+  key), list, verify, header (public key + encryption key as a C++ header; the signing secret never leaves the key
+  file). .gitignore: *.key, pack_keys.h. Round-trip checked (signed+encrypted, plain, wrong-crypto refusal).
