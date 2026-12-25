@@ -38,13 +38,12 @@
 - [x] Invite by sound (audio::AcousticModem; voice_chat Invite sound / Hear invite). [ ] user: real phone-call
       test; faster mode (32-FSK or OFDM) if 6-8 s feels long; WAV export button
 - [ ] Perf: (Poly1305 radix-2^44 tried 24 Dec: 0.78 vs 0.80 ms/MB AEAD on the sandbox Xeon - not worth the code; retry only with a SIMD multi-block Poly1305 if CI shows crypto hot), Windows USO/URO + WSASendMsg batching, send pacing (token bucket)
-- [ ] Mesh: relay budget per node + spreading (one node relays 441 routes); net_sim superlinear cost (profile)
+- [ ] Mesh: relay spreading (re-measured 25 Dec, broadband p2p 64/128/256: max relay 323/258 kbps, net_sim wall 3.3/7.1/13.0 s for 3 s - linear now; 512 and the 441-route case not re-run)
 - [ ] macro_relay: [x] room limits, room keys, access token (--token-file), --max-rooms, --relay-kbps (25 Dec). [ ] run it on a CI
       runner and have the others join; ThinkPad runner into netsim machines once it reports
 - [x] UPnP / NAT-PMP / PCP port mapping (PortMapping), IPv6 (dual-stack sockets)
 - [x] RollbackSession driven by NetModule (UseRollback, 25 Dec)
-- [ ] Two-machine voice test over the CI relay with real microphones; per-person volume / mute UI, push-to-talk key,
-      device pickers
+- [ ] Two-machine voice test over the CI relay with real microphones. [x] per-person volume / mute, push-to-talk (V), mic / output pickers (25 Dec)
 
 ## D. wasm
 - [x] libmacro_wasm (lib/wasm) + modules/mods; IModSystem in core is the seam for another runtime

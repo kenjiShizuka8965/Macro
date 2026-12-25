@@ -78,7 +78,7 @@ bool ChatRoom::Join(const std::string& target, const std::string& name, const st
     m_rv->onJoined = [this](const RendezvousMember& m) { m_events.push_back({ChatEvent::Type::Joined, m.id, m.name, m.name + " joined"}); };
     m_rv->onLeft = [this](const RendezvousMember& m) {
         m_events.push_back({ChatEvent::Type::Left, m.id, m.name, m.name + " left"});
-        m_peers.erase(m.id);
+        m_peers.erase(m.id), m_volumes.erase(m.id);
         if (m_rx) { m_rx->Forget(m.id); }
     };
     m_rv->onRefused = [this](const std::string& why) { m_events.push_back({ChatEvent::Type::System, 0, m_name, "the server refused the join: " + why}); };
@@ -209,9 +209,20 @@ std::size_t ChatRoom::ReadAudio(MeshNodeId speaker, std::span<float> out) {
     const auto it = m_peers.find(speaker);
     if (it == m_peers.end()) { return 0; }
     const std::size_t n = std::min(out.size(), it->second.stereo.size()) & ~std::size_t(1);
-    std::copy_n(it->second.stereo.begin(), n, out.begin());
+    const float gain = Volume(speaker);
+    if (gain == 1.0f) { std::copy_n(it->second.stereo.begin(), n, out.begin()); }
+    else { for (std::size_t i = 0; i < n; ++i) { out[i] = std::clamp(it->second.stereo[i] * gain, -1.0f, 1.0f); } }
     it->second.stereo.erase(it->second.stereo.begin(), it->second.stereo.begin() + std::ptrdiff_t(n));
     return n;
+}
+
+void ChatRoom::SetVolume(MeshNodeId member, float volume) {
+    volume = std::clamp(volume, 0.0f, 4.0f);
+    if (volume == 1.0f) { m_volumes.erase(member); } else { m_volumes[member] = volume; }
+}
+float ChatRoom::Volume(MeshNodeId member) const {
+    const auto it = m_volumes.find(member);
+    return it == m_volumes.end() ? 1.0f : it->second;
 }
 
 std::vector<MeshNodeId> ChatRoom::Speakers() const {
@@ -225,7 +236,7 @@ std::vector<ChatMember> ChatRoom::Members() const {
     if (!m_rv) { return out; }
     for (const auto& [id, m] : m_rv->Members()) {
         ChatMember x;
-        x.id = id, x.name = m.name;
+        x.id = id, x.name = m.name, x.volume = Volume(id);
         if (const auto p = m_peers.find(id); p != m_peers.end()) { x.x = p->second.x, x.y = p->second.y, x.talking = m_now - p->second.lastVoiceMs < 300; }
         const MeshRoute r = m_mesh->Route(id);
         x.route = r.kind == MeshRoute::Kind::Direct ? "direct" : r.kind == MeshRoute::Kind::Relay ? (r.via == 0 ? "through the server" : "through a player") : "connecting";

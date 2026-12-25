@@ -37,6 +37,7 @@ struct ChatMember {
     float x = 0, y = 0;    ///< map position (px; 100 px = 1 m)
     bool talking = false;
     std::string route;     ///< "direct", "through a player", "through the server"
+    float volume = 1.0f;   ///< what SetVolume set for them (0 = muted)
 };
 
 struct ChatEvent {
@@ -65,6 +66,9 @@ public:
     void SetPosition(float x, float y) { m_x = x, m_y = y; }
     /// Post-DSP stereo audio of one speaker (interleaved L, R), up to out.size() samples.
     std::size_t ReadAudio(MeshNodeId speaker, std::span<float> out);
+    /// One person's loudness for us only: 0 = muted .. 1 = as sent .. up to 4 (quiet microphones). Kept until they leave.
+    void SetVolume(MeshNodeId member, float volume);
+    float Volume(MeshNodeId member) const;
     std::vector<MeshNodeId> Speakers() const;
     std::vector<ChatMember> Members() const;
     /// Rooms announced on this network (LanHost::Target() is what Join takes); updated by Update.
@@ -89,6 +93,7 @@ public:
 
 private:
     struct Peer { float x = 0, y = 0; macro::dsp::Panner2D pan; double lastVoiceMs = -1e9; std::vector<float> stereo; };
+    std::map<MeshNodeId, float> m_volumes; ///< SetVolume (absent: 1)
     void OnMessage(MeshNodeId from, std::span<const std::byte> bytes, double nowMs);
     void Broadcast(std::span<const std::byte> bytes, bool reliable);
     const macro::IMediaCodecs& m_codecs;

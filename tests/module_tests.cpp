@@ -5863,6 +5863,23 @@ void TestChatRoom() {
     CHECK(heardText == 1);
     CHECK(audio > 24000);
     CHECK(left > right * 2);
+    // per-person volume: muting the host silences what ReadAudio gives; the setting shows in Members
+    if (!members.empty()) {
+        guest.SetVolume(members[0].id, 0.0f);
+        CHECK(guest.Members()[0].volume == 0.0f && guest.Volume(members[0].id) == 0.0f);
+        float muted = 0;
+        for (int k = 0; k < 10; ++k) {
+            for (float& s : tone) { s = 0.3f * std::sin(float(phase++) * 2 * 3.14159265f * 220 / 48000); }
+            host.Update(NowMs(), tone), guest.Update(NowMs(), silence);
+            std::vector<float> buf(8192);
+            for (auto sp : guest.Speakers()) { const std::size_t n = guest.ReadAudio(sp, buf); for (std::size_t i = 0; i < n; ++i) { muted += std::abs(buf[i]); } }
+            const double t = NowMs();
+            while (NowMs() - t < 20) {}
+        }
+        CHECK(muted == 0.0f);
+        guest.SetVolume(members[0].id, 9.0f);
+        CHECK(guest.Volume(members[0].id) == 4.0f); // (clamped)
+    }
     CHECK(!members.empty() && int(members[0].x) == 100);
 
     // A browser's way in: the host's ws:// port (relay-only through the host's server), in the same room as a UDP

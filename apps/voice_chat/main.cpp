@@ -6,6 +6,7 @@
 // In a browser (zig build -Dtarget=wasm32-wasi: zig-out/web/voice_chat.html) it joins over WebSocket - by default
 // "/ws" on the page's own server, which tools/web/serve_https.py forwards to a host's ws:// port. Hosting needs the
 // desktop app (or macro_relay).
+#include <algorithm>
 #include <deque>
 #include <chrono>
 #include <cmath>
@@ -59,6 +60,8 @@ button:focus, button:hover { background: #4c6ef5; }
 .side { display: flex; flex-direction: column; flex: 2 1 280px; gap: 10px; }
 #members { background: #1b1e27; border: 1px solid #2e3340; padding: 8px 12px; height: 140px; font-size: 14px; }
 .member { display: none; }
+.member button { padding: 1px 7px; margin-left: 4px; font-size: 13px; background: #2f3a5c; }
+.member .muted { background: #c92a2a; }
 #log { background: #1b1e27; border: 1px solid #2e3340; padding: 8px 12px; height: 260px; overflow: hidden; font-size: 14px; }
 .sys { color: #8a93a6; }
 .row { display: flex; gap: 8px; }
@@ -76,6 +79,9 @@ button:focus, button:hover { background: #4c6ef5; }
   <button action="host">Host</button>
   <button action="leave">Leave</button>
   <button id="mute" action="mute">Mute</button>
+  <button id="ptt" action="ptt" title="send your voice only while V is held">Push to talk: off</button>
+  <button id="mic-dev" action="mic-dev" title="the next microphone">Mic: default</button>
+  <button id="out-dev" action="out-dev" title="the next speaker / headphones">Output: default</button>
   <button action="play-invite" title="play the invite as modem sound (for a phone call)">Invite sound</button>
   <button action="hear-invite" title="read an invite sound from the last 12 s of the microphone">Hear invite</button>
   <span id="status">not connected</span>
@@ -105,6 +111,7 @@ public:
         if (m_screens) { m_screens->matchWindow = true; } // a page: CSS px follow the window (phones get the narrow layout)
         m_streams = ctx.services->Get<IAudioStreams>();
         m_mic = ctx.services->Get<IAudioInput>();
+        m_device = ctx.services->Get<IAudioDevice>();
         m_input = ctx.services->Get<IInput>();
         m_r2 = ctx.services->Get<IRenderer2D>();
         m_codecs = ctx.services->Get<IMediaCodecs>();
@@ -120,7 +127,17 @@ public:
             (*m_doc)[dot].classes = {"dot"};
             (*m_doc)[m_doc->Add(dot, "div")].classes = {"disc"};
             m_dots.push_back({dot, m_doc->Add(dot, "div")});
-            if (i < kSlots) { const ui::NodeId row = m_doc->Add(members, "div"); (*m_doc)[row].classes = {"member"}; m_rows.push_back(row); }
+            if (i < kSlots) { // a member's line: who / route, then their volume for us (- + mute)
+                const ui::NodeId row = m_doc->Add(members, "div");
+                (*m_doc)[row].classes = {"member"};
+                m_rows.push_back(row), m_rowText.push_back(m_doc->Add(row, "span"));
+                const std::string slot = std::to_string(i);
+                for (const char* what : {"-", "+", "m"}) {
+                    const ui::NodeId b = m_doc->Add(row, "button", what[0] == 'm' ? "mute" : what);
+                    (*m_doc)[b].action = "vol:" + slot + ":" + what, (*m_doc)[b].focusable = true;
+                    if (what[0] == 'm') { m_rowMute.push_back(b); }
+                }
+            }
         }
 #if defined(__wasi__)
         m_doc->SetValue("server", "/ws"), m_fields["server"] = "/ws"; // the page's own server (serve_https.py)
@@ -190,8 +207,31 @@ private:
             Log("left", true);
             ShowInviteQr("");
         } else if (action == "mute") {
-            m_session->muted = !m_session->muted;
-            (*m_doc)[m_doc->FindById("mute")].text = m_session->muted ? "Unmute" : "Mute";
+            m_userMuted = !m_userMuted;
+            (*m_doc)[m_doc->FindById("mute")].text = m_userMuted ? "Unmute" : "Mute";
+        } else if (action == "ptt") {
+            m_pushToTalk = !m_pushToTalk;
+            (*m_doc)[m_doc->FindById("ptt")].text = m_pushToTalk ? "Push to talk: hold V" : "Push to talk: off";
+        } else if (action == "mic-dev" && m_mic) { // the next microphone (wraps to the system default)
+            const auto devices = m_mic->Devices();
+            m_micDevice = m_micDevice + 1 >= int(devices.size()) ? -1 : m_micDevice + 1;
+            (*m_doc)[m_doc->FindById("mic-dev")].text = "Mic: " + (m_micDevice < 0 ? std::string("default") : devices[std::size_t(m_micDevice)].name);
+            if (m_micStarted) { m_mic->Close(), m_micStarted = false, StartMicrophone(); }
+        } else if (action == "out-dev" && m_device) {
+            const auto outputs = m_device->OutputDevices();
+            m_outDevice = m_outDevice + 1 >= int(outputs.size()) ? -1 : m_outDevice + 1;
+            const std::string name = m_outDevice < 0 ? std::string() : outputs[std::size_t(m_outDevice)];
+            m_device->SelectOutput(name);
+            (*m_doc)[m_doc->FindById("out-dev")].text = "Output: " + (name.empty() ? std::string("default") : name);
+        } else if (action.starts_with("vol:")) { // vol:<slot>:<- + m>
+            const std::size_t slot = std::size_t(std::atoi(action.c_str() + 4));
+            if (slot >= m_shown.size()) { return; }
+            const net::MeshNodeId who = m_shown[slot];
+            const float v = m_session->Volume(who);
+            const char op = action.back();
+            if (op == 'm') { m_session->SetVolume(who, v > 0 ? 0.0f : 1.0f); }
+            else { m_session->SetVolume(who, std::clamp(std::round((v + (op == '+' ? 0.25f : -0.25f)) * 4) / 4, 0.0f, 4.0f)); }
+            m_nextUi = 0; // (show it now)
         } else if (action == "say" || action == "submit") {
             m_session->SendText(Field("say"));
             m_doc->SetValue("say", ""), m_fields["say"].clear();
@@ -200,7 +240,7 @@ private:
     void StartMicrophone() {
         if (!m_mic || m_micStarted) { return; }
         AudioInputConfig c;
-        c.sampleRate = 48000, c.channels = 1;
+        c.sampleRate = 48000, c.channels = 1, c.device = m_micDevice;
         m_micStarted = m_mic->Open(c) && m_mic->Start();
         m_log->Info("Chat", "microphone: {}", m_micStarted ? "starting" : "unavailable");
     }
@@ -237,6 +277,9 @@ private:
             x = std::clamp(x, 0.0f, kRoomW), y = std::clamp(y, 0.0f, kRoomH);
         }
         m_session->SetPosition(x, y);
+        // push to talk: the voice goes out only while V is held (and not while typing)
+        const bool held = m_input && !m_doc->FocusedEdit() && m_input->IsKeyDown(Key::V);
+        m_session->muted = m_userMuted || (m_pushToTalk && !held);
         m_session->Update(now, mic);
         Play();
         for (const net::ChatEvent& e : m_session->TakeEvents()) {
@@ -265,12 +308,16 @@ private:
         (*m_doc)[m_doc->FindById("status")].text = m_session->Status();
         (*m_doc)[m_doc->FindById("meter")].inlineStyle = "width: " + std::to_string(int(std::min(1.0f, level * 4) * 400)) + "px";
         const auto members = m_session->Members();
+        m_shown.clear();
+        for (const net::ChatMember& m : members) { m_shown.push_back(m.id); }
         for (std::size_t i = 0; i < std::size_t(kSlots); ++i) {
             if (i < members.size()) {
                 const net::ChatMember& m = members[i];
                 SetSlot(i, m.name, m.x, m.y, m.talking, false);
                 (*m_doc)[m_rows[i]].inlineStyle = "display: block";
-                (*m_doc)[m_rows[i]].text = (m.talking ? "(talking) " : "") + m.name + " - " + m.route;
+                const int percent = int(std::lround(m.volume * 100));
+                (*m_doc)[m_rowText[i]].text = (m.talking ? "(talking) " : "") + m.name + " - " + m.route + (percent != 100 ? " - " + std::to_string(percent) + "%" : "");
+                (*m_doc)[m_rowMute[i]].classes = m.volume > 0 ? std::vector<std::string>{} : std::vector<std::string>{"muted"};
             } else {
                 (*m_doc)[m_dots[i].first].inlineStyle = "display: none";
                 (*m_doc)[m_rows[i]].inlineStyle = "display: none";
@@ -293,6 +340,11 @@ private:
     ui::Document* m_doc = nullptr;
     IAudioStreams* m_streams = nullptr;
     IAudioInput* m_mic = nullptr;
+    IAudioDevice* m_device = nullptr;
+    std::vector<ui::NodeId> m_rowText, m_rowMute; ///< per member line: its text, its mute button
+    std::vector<net::MeshNodeId> m_shown;         ///< who each member line shows (for its buttons)
+    bool m_userMuted = false, m_pushToTalk = false;
+    int m_micDevice = -1, m_outDevice = -1;       ///< -1: the system default
     IInput* m_input = nullptr;
     IRenderer2D* m_r2 = nullptr;
     IMediaCodecs* m_codecs = nullptr;
