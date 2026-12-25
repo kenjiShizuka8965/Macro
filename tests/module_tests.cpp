@@ -5914,6 +5914,17 @@ void TestAnimatedImages() {
             CHECK(worst <= 1);
         }
     }
+    const auto avif = codecs->DecodeAnimation(read("tests/data/anim/dot.avif"), &err); // (animated where libavif is: an AV1 image sequence)
+    const bool avifAnimated = avif && avif->frames.size() == 6;
+    if (avifAnimated) {
+        CHECK(avif->width == 24 && avif->frames[0].durationMs == 50 && avif->frames[5].durationMs == 100);
+        if (gif && gif->frames.size() == 6) { // the same pictures as the GIF (lossy AV1: close, on opaque pixels)
+            long sum = 0, n = 0;
+            for (std::size_t i = 0; i < avif->frames[3].rgba.size(); ++i) { if ((i & 3) != 3 && gif->frames[3].rgba[i | 3] == 255) { sum += std::abs(int(avif->frames[3].rgba[i]) - int(gif->frames[3].rgba[i])), ++n; } }
+            CHECK(n > 0 && sum / n < 8);
+        }
+    }
+    std::printf("animated AVIF: %s\n", avifAnimated ? "6 frames" : avif ? "still only (no libavif sequence decoder here)" : err.c_str());
     std::printf("animated images: APNG rules ok, GIF %zu frames, APNG %zu frames, WebP %s\n", gif ? gif->frames.size() : 0, apng ? apng->frames.size() : 0,
                 webpAnimated ? "6 frames" : webp ? "still only (no animated WebP decoder here)" : err.c_str());
 }

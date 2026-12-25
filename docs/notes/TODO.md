@@ -41,7 +41,7 @@
 - [ ] Mesh: relay budget per node + spreading (one node relays 441 routes); net_sim superlinear cost (profile)
 - [ ] macro_relay (already waits on its sockets): room limits / passwords / auth tokens; run it on a CI
       runner and have the others join; ThinkPad runner into netsim machines once it reports
-- [ ] UPnP / NAT-PMP / PCP port mapping; IPv6 direct
+- [x] UPnP / NAT-PMP / PCP port mapping (PortMapping), IPv6 (dual-stack sockets)
 - [ ] RollbackSession driven by NetModule (P2P)
 - [ ] Two-machine voice test over the CI relay with real microphones; per-person volume / mute UI, push-to-talk key,
       device pickers
@@ -55,8 +55,7 @@
 
 ## E. Media codecs
 - [x] Animated GIF (stb) / APNG (own) / WebP (libwebpdemux, ImageIO); UI <img> animates.
-      [ ] WIC (Windows) animation; browser decode path (ImageDecoder) for WebP / AVIF; animated AVIF via libavif;
-      async decode for big animations; audio format gaps
+      [x] animated AVIF (libavif), async animation decode (25 Dec). [ ] WIC (Windows) animation; browser decode path (ImageDecoder) for WebP / AVIF; audio format gaps
 
 ## F. Demo app
 - [ ] Twitch chat viewer (7TV / BTTV / FFZ emotes), web first: retained UI, media parsing, HTTP/wss

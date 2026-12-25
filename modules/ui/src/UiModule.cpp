@@ -206,6 +206,7 @@ void UiModule::Shutdown(EngineContext& ctx) {
     m_screens.m_screens.clear();
     if (m_qrRenderer && ctx.services->Get<IRenderer2D>() == m_qrRenderer) { for (auto& [src, q] : m_qr) { if (q.id.IsValid()) { m_qrRenderer->DestroyTexture(q.id); } } }
     m_qr.clear(), m_qrRenderer = nullptr;
+    for (auto& [src, a] : m_animated) { if (a.decode && a.job.IsValid()) { ctx.jobs->Wait(a.job), a.job = {}; } } // (decodes still running)
     if (m_animRenderer && ctx.services->Get<IRenderer2D>() == m_animRenderer) { for (auto& [src, a] : m_animated) { if (a.id.IsValid()) { m_animRenderer->DestroyTexture(a.id); } } }
     m_animated.clear(), m_animRenderer = nullptr;
 }
@@ -216,22 +217,34 @@ bool UiModule::PlayAnimated(ui::Node& n, EngineContext& ctx, IRenderer2D* r) {
     const std::string_view src = n.src;
     const std::size_t dot = src.rfind('.');
     const std::string ext = dot == std::string_view::npos ? std::string() : AsciiLower(src.substr(dot + 1));
-    if (ext != "gif" && ext != "png" && ext != "apng" && ext != "webp") { return false; }
+    if (ext != "gif" && ext != "png" && ext != "apng" && ext != "webp" && ext != "avif") { return false; }
     auto [it, added] = m_animated.try_emplace(n.src);
     AnimatedImage& a = it->second;
-    if (added) {
+    if (added) { // decode off the main thread: a big animation must not stall the frame
         IMediaCodecs* codecs = ctx.services->Get<IMediaCodecs>();
-        const auto bytes = codecs && ctx.files ? ctx.files->ReadBytes(Uri{src}) : std::nullopt;
+        auto bytes = codecs && ctx.files ? ctx.files->ReadBytes(Uri{src}) : std::nullopt;
         if (bytes) {
-            std::string error;
-            if (auto anim = codecs->DecodeAnimation(*bytes, &error, 64u << 20); anim && anim->frames.size() > 1) {
-                a.anim = std::move(*anim), a.animated = true;
-                TextureDesc desc;
-                desc.width = a.anim.width, desc.height = a.anim.height, desc.filter = TextureFilter::Linear;
-                a.id = r->CreateTexture(desc, a.anim.frames[0].rgba.data()), a.shown = 0;
-                m_animRenderer = r;
-            }
+            a.decode = std::make_unique<AnimationDecode>();
+            a.decode->bytes = std::move(*bytes), a.decode->codecs = codecs;
+            a.job = ctx.jobs->Run([](void* p) {
+                auto* d = static_cast<AnimationDecode*>(p);
+                std::string error;
+                d->result = d->codecs->DecodeAnimation(d->bytes, &error, 64u << 20);
+                d->bytes = {};
+                d->done.store(true, std::memory_order_release);
+            }, a.decode.get());
         }
+    }
+    if (a.decode && a.decode->done.load(std::memory_order_acquire)) {
+        if (a.job.IsValid()) { ctx.jobs->Wait(a.job), a.job = {}; }
+        if (a.decode->result && a.decode->result->frames.size() > 1) {
+            a.anim = std::move(*a.decode->result), a.animated = true;
+            TextureDesc desc;
+            desc.width = a.anim.width, desc.height = a.anim.height, desc.filter = TextureFilter::Linear;
+            a.id = r->CreateTexture(desc, a.anim.frames[0].rgba.data()), a.shown = 0;
+            m_animRenderer = r;
+        }
+        a.decode.reset();
     }
     if (!a.animated || !a.id.IsValid()) { return false; }
     const double now = ctx.time ? ctx.time->elapsed : 0.0; // (scaled: a paused game holds its animations)

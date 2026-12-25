@@ -1817,3 +1817,8 @@
 
 ## 2026-12-24 23:34
 - I. Steamworks: modules/steam (SteamModule) loads libsteam_api at run time with our own flat-API declarations (SteamApi.hpp; SDK 1.65 names, Valve's struct packing; no SDK file in the repo), manual callback dispatch, IOnlineService over Steam (identity, friends + avatars, achievements, stats, leaderboards, cloud, rich presence, overlay, lobbies incl. list / members / data / invite, Workshop subscribed items + publish), SteamTransport (INetTransport over Steam Networking Messages). OfflineOnlineService in core (user://online.json, user://cloud). IOnlineService grew friends / avatars / lobby queries. ModsModule adds Workshop install folders as mod folders. Tests: TestOfflineOnline (core), TestSteamModule (module; locally also run with the SDK lib: all symbols resolve, InitFlat fails cleanly without a client). Signed-in tests in MANUAL_TESTS.
+
+## 2026-12-25 00:15
+- Fixed: lab3d crashed at exit on GL / software / Metal since e75f72d (SkyManager destroyed after the renderer; now reset in Shutdown, documented). Was the Mac TAS + render-validate failures.
+- Animated AVIF via libavif 1.x (decoder output fields by ABI offset, stable 1.0-1.3), tests/data/anim/dot.avif; UiModule decodes animations on the job system (the still frame shows meanwhile), <img> plays .avif too.
+- TODO cleanup: UPnP / NAT-PMP / PCP and IPv6 were already done (PortMapping, dual-stack Datagram).

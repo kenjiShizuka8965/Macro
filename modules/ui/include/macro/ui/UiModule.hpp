@@ -10,12 +10,14 @@
 // Input goes to the top screen only (highest order). Keys: Tab / Shift+Tab, arrows / WASD / D-pad move the focus,
 // Enter / Space / A activate, Escape / B send "back". The mouse hovers, presses and clicks.
 // Nodes bound to a setting (setting="audio.music") show its value; left/right step it, activate/click cycles it.
+#include <atomic>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 #include "macro/core/FileSystem.hpp"
+#include "macro/core/JobSystem.hpp"
 #include "macro/core/Module.hpp"
 #include "macro/core/PlatformEvents.hpp"
 #include "macro/core/render/Font.hpp"
@@ -98,7 +100,12 @@ private:
     bool m_waitRelease = false;    ///< after a capture: ignore UI input until the keys / buttons are released
     std::unordered_map<std::string, AssetHandle<Texture>> m_images; ///< <img src> URIs loaded so far
     std::unordered_map<std::string, AssetHandle<Font>> m_fonts;     ///< @font-face src URIs loaded so far
-    struct AnimatedImage { ImageAnimation anim; TextureId id{}; std::size_t shown = SIZE_MAX; double start = -1; bool animated = false; };
+    /// A background decode (the job system): the file's bytes in, the frames out, `done` set last.
+    struct AnimationDecode { ByteBuffer bytes; const IMediaCodecs* codecs = nullptr; std::optional<ImageAnimation> result; std::atomic<bool> done{false}; };
+    struct AnimatedImage {
+        ImageAnimation anim; TextureId id{}; std::size_t shown = SIZE_MAX; double start = -1; bool animated = false;
+        std::unique_ptr<AnimationDecode> decode; JobHandle job{}; ///< while decoding (the still picture shows meanwhile)
+    };
     std::unordered_map<std::string, AnimatedImage> m_animated; ///< <img src> GIF / APNG / WebP: decoded frames, played into a texture
     struct QrImage { TextureId id{}; int size = 0; };
     std::unordered_map<std::string, QrImage> m_qr; ///< <img src="qr:TEXT">: QR codes drawn into textures

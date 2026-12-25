@@ -158,7 +158,47 @@ public:
         return Fail(error, "not a format the system libraries decode here");
     }
     /// Animated WebP: libwebpdemux's WebPAnimDecoder composites every frame onto the canvas (timestamps = frame ends).
+    /// Animated AVIF (image sequences) through libavif 1.x: avifDecoder's output fields are read at their offsets in
+    /// that ABI (image at 48, imageCount 60, imageTiming.duration 96, repetitionCount 136; unchanged 1.0 - 1.3).
+    std::optional<ImageAnimation> AvifAnimation(std::span<const std::byte> file, std::string* error, std::size_t maxBytes) const {
+        auto version = m_avif.Get<const char* (*)()>("avifVersion");
+        auto create = m_avif.Get<void* (*)()>("avifDecoderCreate");
+        auto destroy = m_avif.Get<void (*)(void*)>("avifDecoderDestroy");
+        auto setIo = m_avif.Get<int (*)(void*, const std::uint8_t*, std::size_t)>("avifDecoderSetIOMemory");
+        auto parse = m_avif.Get<int (*)(void*)>("avifDecoderParse");
+        auto next = m_avif.Get<int (*)(void*)>("avifDecoderNextImage");
+        auto defaults = m_avif.Get<void (*)(AvifRgb*, const void*)>("avifRGBImageSetDefaults");
+        auto toRgb = m_avif.Get<int (*)(const void*, AvifRgb*)>("avifImageYUVToRGB");
+        if (!version || !create || !destroy || !setIo || !parse || !next || !defaults || !toRgb || version()[0] != '1') { return IMediaCodecs::DecodeAnimation(file, error, maxBytes); }
+        auto* dec = static_cast<std::uint8_t*>(create());
+        if (!dec) { return IMediaCodecs::DecodeAnimation(file, error, maxBytes); }
+        std::optional<ImageAnimation> out;
+        if (setIo(dec, reinterpret_cast<const std::uint8_t*>(file.data()), file.size()) == 0 && parse(dec) == 0) {
+            int count = 0, repetitions = 0;
+            std::memcpy(&count, dec + 60, 4), std::memcpy(&repetitions, dec + 136, 4);
+            ImageAnimation a;
+            a.loops = repetitions >= 0 ? repetitions + 1 : 0; // (-1 infinite, -2 unknown: loop forever)
+            while (next(dec) == 0) {
+                void* image = nullptr;
+                double duration = 0.1;
+                std::memcpy(&image, dec + 48, sizeof image), std::memcpy(&duration, dec + 96, 8);
+                AvifRgb rgb{};
+                defaults(&rgb, image);
+                if (!SizeOk(int(rgb.width), int(rgb.height)) || std::size_t(rgb.width) * rgb.height * 4 * std::size_t(std::max(count, 1)) > maxBytes) { break; }
+                a.width = int(rgb.width), a.height = int(rgb.height);
+                std::vector<std::uint8_t> px(std::size_t(rgb.width) * rgb.height * 4);
+                rgb.depth = 8, rgb.format = 1 /* RGBA */, rgb.pixels = px.data(), rgb.rowBytes = rgb.width * 4;
+                if (toRgb(image, &rgb) != 0) { break; }
+                a.frames.push_back({std::move(px), std::max(10, int(duration * 1000.0 + 0.5))});
+            }
+            if (!a.frames.empty()) { out = std::move(a); }
+        }
+        destroy(dec);
+        return out ? out : IMediaCodecs::DecodeAnimation(file, error, maxBytes);
+    }
+
     std::optional<ImageAnimation> DecodeAnimation(std::span<const std::byte> file, std::string* error, std::size_t maxBytes) const override {
+        if (SniffImageFormat(file) == "avif") { return AvifAnimation(file, error, maxBytes); }
         if (SniffImageFormat(file) != "webp") { return IMediaCodecs::DecodeAnimation(file, error, maxBytes); }
         struct Data { const std::uint8_t* bytes; std::size_t size; };
         struct Options { int colorMode; int useThreads; std::uint32_t pad[7]; };
