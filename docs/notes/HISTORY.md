@@ -2294,3 +2294,9 @@
   light so they are not multiplied twice. ~150 KB upload per frame at 256 texels.
 - Tests: TestLights2D adds facing / away sprites (0.247 vs 0.051). stress lights2d draws 8 normal-mapped domes;
   gfx and GL screenshots both show shaded domes with pillar shadows across them. Module / core tests, lint pass.
+
+## 2026-12-25 22:15 - research: voxel radiance sweeping
+- User shared the newer FragCoord "Voxel Radiance Sweeping" shader and the author's notes. The page is all rights
+  reserved: read for the idea only, nothing copied. docs/research/reports/2026-12-25-voxel-radiance-sweeping.md:
+  what it does, how it maps to gfx (gather-form sweep with no shared memory: plain kernels on every backend), and a
+  6-step plan. PLAN 30 updated.
