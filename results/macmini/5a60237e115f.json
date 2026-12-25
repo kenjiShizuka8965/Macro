@@ -1,0 +1,107 @@
+{
+ "commit": "5a60237e115f2c0d239d5349fd80823c21fd1e5d8d9fa7de7aa314e5dec4c672",
+ "commitNumber": 608,
+ "finished": "2026-12-25T14:31:54+00:00",
+ "full": false,
+ "host": {
+  "cpu": "Apple M1",
+  "cpu_flags": [
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "neon"
+  ],
+  "cpus": 8,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M1"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.13.5",
+  "ram_gb": 8.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "browsers": {
+   "group": "correctness",
+   "lastPassed": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+   "skipped": "nothing it depends on changed since 8e52991d99f8"
+  },
+  "build": {
+   "group": "build",
+   "lastPassed": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+   "skipped": "nothing to test"
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": "96d7f2767146fa3f9de9eacf93094ea67995b919414b436cfa30a124a2d46fa8",
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "group": "coverage",
+   "lastPassed": "96d7f2767146fa3f9de9eacf93094ea67995b919414b436cfa30a124a2d46fa8",
+   "skipped": "nothing it depends on changed since 96d7f2767146"
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+   "skipped": "nothing it depends on changed since 8e52991d99f8"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "96d7f2767146fa3f9de9eacf93094ea67995b919414b436cfa30a124a2d46fa8",
+   "skipped": "nothing it depends on changed since 96d7f2767146"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+   "skipped": "nothing it depends on changed since 8e52991d99f8"
+  },
+  "p2p": {
+   "group": "correctness",
+   "lastPassed": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+   "skipped": "nothing it depends on changed since 8e52991d99f8"
+  },
+  "raster": {
+   "group": "perf",
+   "lastPassed": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+   "skipped": "nothing it depends on changed since 8e52991d99f8"
+  },
+  "render-validate": {
+   "group": "perf",
+   "lastPassed": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+   "skipped": "nothing it depends on changed since 8e52991d99f8"
+  },
+  "stress": {
+   "group": "perf",
+   "lastPassed": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+   "skipped": "nothing it depends on changed since 8e52991d99f8"
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+   "skipped": "nothing it depends on changed since 8e52991d99f8"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+   "skipped": "nothing it depends on changed since 8e52991d99f8"
+  },
+  "usage": {
+   "group": "usage",
+   "lastPassed": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+   "skipped": "nothing it depends on changed since 8e52991d99f8"
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+   "skipped": "nothing it depends on changed since 8e52991d99f8"
+  }
+ },
+ "machine": "macmini",
+ "ok": true,
+ "schema": 1,
+ "started": "2026-12-25T14:31:54+00:00",
+ "subject": "notes: TODO statuses for the answered questions"
+}
