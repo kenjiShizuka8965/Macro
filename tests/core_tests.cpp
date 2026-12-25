@@ -2215,6 +2215,24 @@ void TestImuiWidgets() {
     picked[1] = 0.5f, picked[2] = 0.5f; // (a pale red)
     frame(corner, false), frame(corner, true), frame(corner, false);
     CHECK(picked[0] > 0.95f && picked[1] < 0.1f && picked[2] < 0.1f);
+    // the profiler panel: summary, plots and a row per sample name (a GPU step among them)
+    FrameProfiler prof;
+    for (int f = 0; f < 30; ++f) {
+        prof.BeginFrame();
+        prof.Add("physics", FrameProfiler::Kind::Cpu, 1.5), prof.Add("lit pass", FrameProfiler::Kind::Gpu, 3.25);
+        prof.EndFrame();
+    }
+    prof.BeginFrame();
+    imui::Input in;
+    ui.BeginFrame(in);
+    if (ui.Begin("Profiler", {0, 0}, {640, 400})) { imui::ProfilerPanel(ui, prof); }
+    ui.End();
+    ui.EndFrame();
+    bool physics = false, gpu = false, fps = false;
+    for (const imui::Draw& d : ui.Draws()) {
+        physics |= d.text == "physics", gpu |= d.text == "gpu", fps |= d.text.find(" fps ") != std::string::npos;
+    }
+    CHECK(physics && gpu && fps);
 }
 
 void TestImui() {

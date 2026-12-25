@@ -37,6 +37,7 @@
 #include "macro/core/TextEdit.hpp"
 
 namespace macro {
+class FrameProfiler;
 class IInput;
 class IRenderer2D;
 class IClipboard;
@@ -224,6 +225,10 @@ private:
     bool m_navPress = false;                                ///< Enter / Space this frame
     struct Table { int columns = 0, column = -1; float x0 = 0, width = 0, rowTop = 0, rowBottom = 0, savedIndent = 0; Vec2 savedCursor{}; } m_table;
 };
+
+/// A profiler panel inside the current window: fps and percentiles, frame times as a line plot (CPU work as bars),
+/// and a table of what the frames spent their time on (CPU scopes, GPU steps, waits; over-budget rows marked).
+void ProfilerPanel(Context& ui, const FrameProfiler& profiler, std::size_t frames = 240);
 
 /// Draws the frame's UI through the engine's 2D renderer (canvas space, on top of the game), and sets
 /// `ui.measure` from the renderer's debug font so layout matches what is drawn.

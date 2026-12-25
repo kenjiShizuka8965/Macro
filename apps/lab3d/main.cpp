@@ -149,7 +149,7 @@ public:
         m_r2 = ctx.services->Get<IRenderer2D>(), m_r3 = ctx.services->Get<IRenderer3D>(), m_input = ctx.services->Get<IInput>();
         m_spatial = ctx.services->Get<ISpatialAudio>();
         if (!m_r2 || !m_r3) { return false; }
-        m_log = ctx.log;
+        m_log = ctx.log, m_profiler = ctx.profiler;
         if (ctx.events) { ctx.events->Subscribe<TextInputEvent>([this](const TextInputEvent& e) { m_typed.push_back(e.codepoint); }); } // (the F4 panel's text field)
         m_box = m_r3->CreateMesh(MakeBox({1, 1, 1}));
         m_sphere = m_r3->CreateMesh(MakeSphere(0.5f, 32, 16));
@@ -429,6 +429,7 @@ private:
                 m_ui.SliderFloat("grain", &m_lens.grain, 0.0f, 0.3f), m_ui.SliderFloat("sharpen", &m_lens.sharpen, 0.0f, 1.0f);
                 if (m_ui.Combo("anti-aliasing", &a, aa)) { m_aa = a == 1 ? View3D::AntiAlias::Fxaa : a == 2 ? View3D::AntiAlias::Smaa : a == 3 ? View3D::AntiAlias::Taa : View3D::AntiAlias::None; }
             }
+            if (m_profiler && m_ui.CollapsingHeader("Profiler", false)) { imui::ProfilerPanel(m_ui, *m_profiler); }
             if (m_ui.CollapsingHeader("Notes", false)) {
                 m_ui.InputText("note", m_note, 200);
                 if (m_ui.Button("log it")) { m_log->Info("Lab3D", "note: {}", m_note); }
@@ -836,6 +837,7 @@ private:
     View3D::AntiAlias m_aa = View3D::AntiAlias::Smaa;
     RayTracingSettings m_rt;
     imui::Context m_ui;            ///< the F4 panel
+    FrameProfiler* m_profiler = nullptr; ///< (its Profiler section)
     View3D::Lens m_lens{false, 0.35f, 0.75f, 2.0f, 0.04f, 0.3f}; ///< (F4 panel: off until ticked)
     bool m_panel = false;
     std::vector<char32_t> m_typed; ///< typed since the last panel frame

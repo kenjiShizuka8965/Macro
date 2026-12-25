@@ -1,4 +1,5 @@
 #include "macro/core/ui/Imui.hpp"
+#include "macro/core/Profiler.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -873,6 +874,36 @@ void Context::Tooltip(std::string_view text) {
 }
 
 // ---- rendering through IRenderer2D ------------------------------------------------------------------------------------
+
+void ProfilerPanel(Context& ui, const FrameProfiler& profiler, std::size_t frames) {
+    const FrameProfiler::Summary sum = profiler.Summarize(frames);
+    char line[160];
+    std::snprintf(line, sizeof line, "%.0f fps  %.2f ms (p50 %.2f, p99 %.2f, max %.2f)  cpu %.2f ms", sum.fps, sum.averageMs, sum.p50Ms, sum.p99Ms, sum.maxMs, sum.cpuAverageMs);
+    ui.Text(line);
+    std::vector<float> ms, cpu;
+    for (const FrameProfiler::Frame& f : profiler.Recent(frames)) { ms.push_back(f.ms), cpu.push_back(f.cpuMs); }
+    const float top = std::max(1.0f, ms.empty() ? 0.0f : *std::max_element(ms.begin(), ms.end()));
+    ui.PlotLines("frame ms", ms, 0.0f, top, {300, 60});
+    ui.PlotHistogram("cpu ms", cpu, 0.0f, top, {300, 40});
+    static constexpr const char* kKinds[5] = {"cpu", "gpu", "wait", "value", "thread"};
+    if (ui.BeginTable("profile", 4)) {
+        const std::string_view heads[4] = {"name", "kind", "average", "max"};
+        ui.TableHeaders(heads);
+        for (const FrameProfiler::Row& r : sum.rows) {
+            ui.TableNextColumn();
+            if (r.overBudget) { ui.TextColored(Color{1.0f, 0.45f, 0.4f, 1}, r.name + " (over budget)"); } else { ui.Text(r.name); }
+            ui.TableNextColumn();
+            ui.Text(kKinds[std::min<std::size_t>(std::size_t(r.kind), 4)]);
+            ui.TableNextColumn();
+            std::snprintf(line, sizeof line, r.kind == FrameProfiler::Kind::Value ? "%.2f" : "%.3f ms", r.average);
+            ui.Text(line);
+            ui.TableNextColumn();
+            std::snprintf(line, sizeof line, r.kind == FrameProfiler::Kind::Value ? "%.2f" : "%.3f ms", r.max);
+            ui.Text(line);
+        }
+        ui.EndTable();
+    }
+}
 
 void Render(Context& ui, IRenderer2D& renderer, std::int16_t baseLayer) {
     const CanvasScaler& canvas = renderer.Canvas();
