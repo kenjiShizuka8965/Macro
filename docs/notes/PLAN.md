@@ -1,4 +1,114 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
+# PLAN v2 (25 Dec 2026 02:40, user) - everything open, in order. Replaces the "ACCEPTED full plan" below (kept for
+# history). TODO.md keeps the detail of carried-over items; new items are described here. GLM gap audit briefed in
+# docs/briefs/2026-12-25-glm-gap-audit.md - fold its findings in when it lands (re-rank, add what it finds).
+#
+# Working rules unchanged: perf/watt first, learnability second; targeted tests while working, full checks per batch;
+# safe_commit every checkpoint; PII 0; ask when unsure.
+
+## 1. Deadlines and machines (now: xtx-win is back)
+- xtx-win: gfx dtypes f16 / fp8e5m2 NaN in the 4-wide store on Vulkan/AMD (fails test job at 272b456); wasm JIT Win64
+  ABI path (first run); SChannel https test; MSVC build of the coursework VS projects; net_probe.exe AccessDenied
+- Coursework (due Mon 4 Jan 23:59): MSVC compile, final notes read-through, archive (no PII files except the PDF the
+  user submits). Turbo Racers (by 1 Jan): demo rubric (hazards / projectiles / lives / game over / restart, game feel,
+  health pickups, knocked-out cars in results, start-up hitch); optional 'R' gear, .app bundle, PPO tuning
+- User: p2p key on xtx-win; fresh clone + zig build of Turbo Racers; playtest
+
+## 2. Rendering essentials (new, highest value per watt first)
+- Temporal upscaling (TAAU on the existing TAA: render at 50-77 %, jittered, upscale + sharpen) on gfx; spatial
+  fallback (FSR1-style EASU/RCAS) on GL/WebGL; dynamic resolution from frame time
+- Real-time denoiser for RT shadows / reflections / AO (spatio-temporal: SVGF-style variance-guided a-trous + history)
+- Parallax occlusion mapping (height maps: steep parallax + binary refine, self-shadowing, silhouette clip option);
+  glTF height via KHR extension / material slot; GL + gfx
+- Occlusion culling (Hi-Z from last frame's depth, GPU-side for instanced draws)
+- Probes: reflection probes (box-projected, blended) and irradiance probe grid (SH) + GI bake; fix the AO bake bug;
+  lightmaps (carried)
+- Path tracer: specular / metal / emissive, textures, denoiser (carried)
+- Shadows: cascaded shadow maps quality pass (stable cascades, blend), contact shadows
+- Automatic LOD generation (meshoptimizer simplify) + impostors for far LODs (carried)
+- Carried K items: F3 scene depth output, F7/F8 loads, F4 raster chain, F10 software tiling, BVH4 + skinned/instanced
+  in RT BVH, matmul, post (3D LUT, vignette / grain / CA, lens dirt, flare ghosts), splat LOD + GPU radix sort, GPU SVG
+  paths, UI node SoA; PBR extension textures (clearcoat normal, sheen, specular, transmission, thickness, refraction,
+  iridescence, anisotropy, dispersion), native BC7 / ASTC uploads, WebGPU native textures
+- Video / HDR (carried L): FFmpeg Vulkan hwaccel, VideoToolbox -> Metal, WebCodecs import, P010 / BT.2020, HDR WebGPU
+
+## 3. World and atmosphere
+- Volumetric clouds (raymarched, weather map, lit by the physical sky); weather: rain / snow particles, wet surfaces
+  and puddles, lightning + thunder (audio below)
+- One environment field (wind, temperature, pressure, humidity per cell, slowly varying) used by the sky, fog,
+  ballistics (Projectiles atmosphereAt), foliage sway, cloth and sound propagation
+- Terrain system: heightfield streaming tiles, splat-mapped materials, holes; foliage / grass instancing (GPU
+  scatter, wind, LOD); water (FFT / Gerstner ocean, rivers, refraction, shoreline foam, buoyancy in physics3d)
+
+## 4. Audio: ray-traced audio like light transport (new)
+- Frequency bands (e.g. 8 octave bands) per acoustic material: absorption, transmission, scattering
+- Path-traced impulse responses (many bounces, stochastic) per listener, convolved (existing convolver); image
+  sources kept for early reflections
+- Transmission through materials at the material's speed of sound (steel ~5900, concrete ~3400, wood ~3300, water
+  ~1480 m/s): structure-borne paths arrive earlier/later than the air path, thickness low-passes
+- Edge diffraction (UTD / BTM) around corners and openings; portals between rooms
+- Air absorption (ISO 9613-1 by humidity / temperature), Doppler, refraction by temperature / wind gradients (from the
+  environment field)
+- Shockwaves: supersonic projectile crack (Mach cone N-wave from Projectiles flights, heard before the muzzle report),
+  explosion blast (Friedlander pulse, overpressure vs distance, camera / physics impulse), thunder (from lightning
+  channel geometry)
+- GPU path (gfx RT) for many listeners / sources; budgets per frame; tests against analytic rooms (Sabine / Eyring)
+
+## 5. Gameplay essentials (new)
+- Navmesh generation (Recast-style voxelise -> regions -> polygons) + A* / funnel, dynamic obstacles, crowds (RVO)
+- AI: behaviour trees + blackboard, utility AI option, perception (sight / hearing using the acoustics)
+- Vehicle physics in physics3d (raycast wheels, suspension, tyre model, gears) - Turbo Racers' learnings
+- Ragdolls (physics3d joints from the skeleton, blend to / from animation), hit reactions
+- Camera rigs: spring arm with collision, framing / look-ahead, shake (trauma), cinematic rails
+- Save games: versioned, schema migration, slots, cloud (Steam), autosave; settings menus with input rebinding UI
+  and controller glyphs (ActionMap exists)
+- Projectiles follow-ups: job-system parallel Step, fire-event replication, triangle-exact world hits
+- Cutscene sequencer / timeline (tracks for transforms, animation, audio, camera, events)
+- Physics at a fixed rate with render interpolation (carried)
+
+## 6. Tools and convenience (new, from the user)
+- Sprite-sheet cutter (grid and auto-detect islands, pivots, naming, animation clips) + texture atlas packer
+- Material creator / viewer (preview sphere / mesh under the skies, all PBR slots, save glTF material / our format;
+  node graph later)
+- Skin weights: automatic weights (heat diffusion / geodesic voxel), weight painting in the editor, normalise / prune
+- Tilemap editor (2D), particle editor, animation timeline / graph editor, asset browser with thumbnails, localisation
+  editor, audio mixer UI
+- Editor carried: local transforms relative to parent, real meshes in the 3D view
+
+## 7. Platforms, content and shipping
+- DLC / content packs: mounted packs with priorities over mods, entitlement checks (Steam DLC app ids, offline
+  service), signed packs (ModSigning), saves that tolerate missing content, patches
+- Packager / installers (.app, AppImage, Windows installer, web bundle with wasm-opt -Oz + brotli); streaming
+  (textures, meshes, audio, level chunks) (carried)
+- Crash reporting: minidumps (Windows), signal handler + backtrace (Linux / macOS), symbol upload, report on next start
+- Mobile: Android (NativeActivity, Vulkan, AAudio, touch, lifecycle, APK/AAB) and iOS (UIKit view, Metal, touch,
+  lifecycle) - after the essentials above
+- Multi-window + Turbo Racers 2P split screen; macOS IME (NSTextInputClient) (carried)
+
+## 8. Networking, wasm, media, web, CI (carried, see TODO sections C-E, J, M)
+- Net: p2p relay-only loss to Mac residents, xtx IPv4 ping oddity, perf (Windows USO/URO, pacing), mesh relay
+  spreading at 512, macro_relay on a CI runner, two-machine voice with real mics, camera QR scan, phone-call invite test
+- wasm: segment batching, vectorised dense BufLoad, AoT disk cache, deterministic paths, lazy compile
+- Media: WIC animation, audio format gaps
+- Web: background-tab ticking, WebRTC voice, web fonts via canvas, SSE -> WebTransport -> WebRTC, save-as, OPFS caches
+- CI / quality: MSVC build, coverage (imui, Environment GPU), chat-web hidden tab on xtx-linux, render-validate
+  gfx vs gl mismatch, m5 benchmark method, CI gates (GPU gaps, uploads, programs per frame), split module/gfx tests,
+  ASan for gfx/module tests, cache misses, periodic heavy runs, macOS/Windows power readings; frame arenas, SoA audit,
+  Json latency; UI right-click menu, flex/grid content sizing
+
+## 9. Characters and VR (carried O)
+- Predictive walk cycle (report E ranking), body IK (fitted capsules, self collision, VRM), retarget in model_viewer,
+  gaze filter from real CSVs, VR perf, OpenXR 1.1 foveation, avatar load stall; research VRChat-like communities
+
+## 10. Research (new)
+- Technique sweep of popular posts (X/Twitter threads, blogs, talk slides) for known techniques we can adopt cheaply -
+  in the GLM brief; I add my own findings where the sandbox can reach the sources
+
+## 11. Documentation pass, then later / user decisions (carried P, Q)
+- Guide chapters since 21 Dec, header index, doc-comment lint, API site
+- Decisions: NEDO cloth, .blend import, distributed baking, WarGames homage, visual novel, mascot NPC, ML module,
+  voxel mode, hitboxes / scopes, CRT extras. User checks: DualSense / IME / HDR / dialogs / CRT look / M1-M16
+
 # ACCEPTED full plan (24 Dec 17:01: TODO prune moved first, documentation pass moved near the end) - every open item, in order
 A. TODO prune: remove done / superseded entries (emoji, docking, LAN discovery + invites, F2, render-validate gallery,
    xtx Chrome, stb_truetype notes, Part 1 leftovers) so TODO matches this plan
