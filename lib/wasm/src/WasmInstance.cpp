@@ -412,6 +412,27 @@ Trap Interpreter::Execute(Instance* root, Instance* inst, std::uint32_t entryFun
     OP(BrIfI32LeU) { pc = U32(1) <= U32(2) ? code + pc[3] : pc + 4; NEXT(); }
     OP(BrIfI32GeS) { pc = I32(1) >= I32(2) ? code + pc[3] : pc + 4; NEXT(); }
     OP(BrIfI32GeU) { pc = U32(1) >= U32(2) ? code + pc[3] : pc + 4; NEXT(); }
+    // superinstructions (WasmDecode.cpp FuseForInterpreter): the second instruction's operands stay where they were,
+    // after its (now unused) opcode word, so the pair is as long as before and no branch offset moved
+    OP(I32AndLoad32) { // and d, a, b; load32 d2, d, off
+        S(1) = std::uint32_t(U32(2) & U32(3));
+        const std::uint64_t ea = std::uint64_t(U32(6)) + pc[7];
+        if (ea + 4 > memSize) { TRAP(Trap::MemoryOutOfBounds); }
+        std::uint32_t v;
+        std::memcpy(&v, mem + IndexNoSpec(ea, memSize - 3), 4);
+        S(5) = v; pc += 8; NEXT();
+    }
+    OP(Load32I32Add) { // load32 d, addr, off; add d2, x, y
+        const std::uint64_t ea = std::uint64_t(U32(2)) + pc[3];
+        if (ea + 4 > memSize) { TRAP(Trap::MemoryOutOfBounds); }
+        std::uint32_t v;
+        std::memcpy(&v, mem + IndexNoSpec(ea, memSize - 3), 4);
+        S(1) = v;
+        S(5) = std::uint32_t(U32(6) + U32(7)); pc += 8; NEXT();
+    }
+    OP(I32AddI32Add) { S(1) = std::uint32_t(U32(2) + U32(3)); S(5) = std::uint32_t(U32(6) + U32(7)); pc += 8; NEXT(); }
+    OP(I32AddBrIf) { const std::uint32_t v = U32(2) + U32(3); S(1) = v; pc = v ? code + pc[6] : pc + 7; NEXT(); }
+    OP(I32SubBrIf) { const std::uint32_t v = U32(2) - U32(3); S(1) = v; pc = v ? code + pc[6] : pc + 7; NEXT(); }
     OP(Return) {
         if (frames.empty()) { goto done; }
         const Frame& fr = frames.back();

@@ -1,5 +1,7 @@
 // WebAssembly binary decoder, validator and compiler to the register IR (see WasmInternal.hpp).
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -1477,6 +1479,70 @@ bool Decoder::Section(std::uint8_t id, Reader& s) {
 
 } // namespace
 
+namespace {
+constexpr const char* kOpNames[] = {
+#define MACRO_WASM_NAME(name, n) #name,
+    MACRO_WASM_OPS(MACRO_WASM_NAME)
+#undef MACRO_WASM_NAME
+};
+
+/// Calls `f(at, op)` for each instruction of an IR stream (BrTable's length comes from its count).
+template <class F> void ForEachInstr(const std::vector<std::uint32_t>& code, F&& f) {
+    for (std::size_t at = 0; at < code.size();) {
+        const Op op = Op(code[at]);
+        f(at, op);
+        at += op == Op::BrTable ? 4 + code[at + 2] : kOpWords[std::size_t(op)];
+    }
+}
+
+/// MACRO_WASM_DUMP_IR=1: each function's IR, one instruction a line (opcode name, operand words).
+void DumpIr(const Module& m) {
+    for (std::size_t i = 0; i < m.funcs.size(); ++i) {
+        const CompiledFunc& f = m.funcs[i];
+        std::fprintf(stderr, "func %zu (locals %u, consts at %u):\n", i + m.numImportedFuncs, f.numLocals, f.constBase);
+        ForEachInstr(f.code, [&](std::size_t at, Op op) {
+            std::fprintf(stderr, "  %4zu %s", at, kOpNames[std::size_t(op)]);
+            const std::size_t n = op == Op::BrTable ? 3 + f.code[at + 2] : kOpWords[std::size_t(op)] - 1u;
+            for (std::size_t k = 1; k <= n; ++k) { std::fprintf(stderr, " %u", f.code[at + k]); }
+            std::fprintf(stderr, "\n");
+        });
+    }
+}
+} // namespace
+
+/// Interpreter superinstructions: frequent adjacent pairs become one instruction (one dispatch instead of two). The
+/// pair keeps its words (the second opcode word is left unused), so branch targets stay valid; a pair is fused only
+/// when nothing branches to its second half. Only for modules the interpreter runs (the JITs read the plain IR).
+void FuseForInterpreter(CompiledFunc& f) {
+    std::vector<std::uint32_t>& c = f.code;
+    std::vector<bool> target(c.size() + 1, false);
+    ForEachInstr(c, [&](std::size_t at, Op op) {
+        switch (op) {
+        case Op::Br: target[c[at + 1]] = true; break;
+        case Op::BrIf: case Op::BrUnless: case Op::BrIfI32Eqz: case Op::BrIfI32Nez: target[c[at + 2]] = true; break;
+        case Op::BrTable: for (std::uint32_t k = 0; k <= c[at + 2]; ++k) { target[c[at + 3 + k]] = true; } break;
+        default:
+            if (op >= Op::BrIfI32Eq && op <= Op::BrIfI32GeU) { target[c[at + 3]] = true; }
+            break;
+        }
+    });
+    std::vector<std::size_t> starts;
+    ForEachInstr(c, [&](std::size_t at, Op) { starts.push_back(at); });
+    for (std::size_t i = 0; i + 1 < starts.size(); ++i) {
+        const std::size_t a = starts[i], b = starts[i + 1];
+        if (target[b]) { continue; }
+        const Op x = Op(c[a]), y = Op(c[b]);
+        Op fused = Op::Count;
+        if (x == Op::I32And && y == Op::Load32 && c[b + 2] == c[a + 1]) { fused = Op::I32AndLoad32; }
+        else if (x == Op::Load32 && y == Op::I32Add) { fused = Op::Load32I32Add; }
+        else if (x == Op::I32Add && y == Op::I32Add) { fused = Op::I32AddI32Add; }
+        else if ((x == Op::I32Add || x == Op::I32Sub) && (y == Op::BrIf || y == Op::BrIfI32Nez) && c[b + 1] == c[a + 1]) { fused = x == Op::I32Add ? Op::I32AddBrIf : Op::I32SubBrIf; }
+        if (fused == Op::Count) { continue; }
+        c[a] = std::uint32_t(fused);
+        ++i; // (the second half is taken)
+    }
+}
+
 std::shared_ptr<Module> Decode(std::span<const std::uint8_t> bytes, const CompileOptions& options, std::string* error) {
     auto module = std::make_shared<Module>();
     module->options = options;
@@ -1516,6 +1582,8 @@ std::shared_ptr<Module> Decode(std::span<const std::uint8_t> bytes, const Compil
     if (d.declaredFuncs != 0 && !sawCode) { r.Fail("function and code section have inconsistent lengths"); return nullptr; }
     if (d.hasDataCount && d.dataCount != module->datas.size()) { r.Fail("data count and data section have inconsistent lengths"); return nullptr; }
     if (options.jit && JitAvailable()) { module->jit = JitCompile(*module, nullptr); } // null: interpret
+    if (!module->jit) { for (CompiledFunc& f : module->funcs) { FuseForInterpreter(f); } }
+    if (std::getenv("MACRO_WASM_DUMP_IR")) { DumpIr(*module); }
     return module;
 }
 

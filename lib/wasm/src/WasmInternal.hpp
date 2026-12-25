@@ -56,7 +56,9 @@ inline std::uint64_t IndexNoSpec(std::uint64_t i, std::uint64_t n) {
     X(I32TruncSatF32S, 2) X(I32TruncSatF32U, 2) X(I32TruncSatF64S, 2) X(I32TruncSatF64U, 2) \
     X(I64TruncSatF32S, 2) X(I64TruncSatF32U, 2) X(I64TruncSatF64S, 2) X(I64TruncSatF64U, 2) \
     X(BrIfI32Eqz, 2) X(BrIfI32Nez, 2) X(BrIfI32Eq, 3) X(BrIfI32Ne, 3) X(BrIfI32LtS, 3) X(BrIfI32LtU, 3) \
-    X(BrIfI32GtS, 3) X(BrIfI32GtU, 3) X(BrIfI32LeS, 3) X(BrIfI32LeU, 3) X(BrIfI32GeS, 3) X(BrIfI32GeU, 3)
+    X(BrIfI32GtS, 3) X(BrIfI32GtU, 3) X(BrIfI32LeS, 3) X(BrIfI32LeU, 3) X(BrIfI32GeS, 3) X(BrIfI32GeU, 3) \
+    /* interpreter superinstructions (FuseForInterpreter): two instructions in their own words, one dispatch */ \
+    X(I32AndLoad32, 7) X(Load32I32Add, 7) X(I32AddI32Add, 7) X(I32AddBrIf, 6) X(I32SubBrIf, 6)
 
 enum class Op : std::uint32_t {
 #define MACRO_WASM_ENUM(name, n) name,

@@ -48,7 +48,7 @@
 ## D. wasm
 - [x] libmacro_wasm (lib/wasm) + modules/mods; IModSystem in core is the seam for another runtime
 - [x] Security: fuzz target, Spectre v1 masking (JITs + interpreter), browser caps (CapResources), host API review
-- [ ] Interpreter superinstructions + segment batching; vectorised dense BufLoad
+- [ ] Interpreter: [x] superinstructions (and+load, load+add, add+add, add/sub+br_if; 25 Dec: countdown 2.64 -> 2.14 ns, loads 5.5 -> 4.6 ns). [ ] segment batching; vectorised dense BufLoad
 - [ ] Disk cache of compiled code (true AoT); deterministic code paths without fast-math (ReleaseFast = -Ofast)
 - [x] CompileOptions::speculationSafe. [ ] lazy compile (compile functions on first call)
 
