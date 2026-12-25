@@ -536,6 +536,16 @@ pub fn build(b: *std.Build) void {
         b.installFile("tools/web/mods_web_tests.html", "web/mods_web_tests.html");
         b.installFile("tests/mods/hello.wasm", "web/mods/hello.wasm");
         b.installFile("tests/mods/greedy.wasm", "web/mods/greedy.wasm");
+        // net::HttpClient over fetch() in the browser: zig-out/web/net_web_tests.html, run by tools/web/run_gfx_web_tests.py --net.
+        const net_tests = b.addExecutable(.{ .name = "net_web_tests", .root_module = newModule(ctx) });
+        net_tests.wasi_exec_model = .reactor;
+        net_tests.entry = .disabled;
+        net_tests.rdynamic = true;
+        net_tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{"net_web_tests.cpp"}, .flags = ctx.cpp });
+        addAllPublicIncludes(b, net_tests.root_module);
+        for ([_]*std.Build.Step.Compile{ net, core }) |lib| net_tests.root_module.linkLibrary(lib);
+        b.getInstallStep().dependOn(&b.addInstallArtifact(net_tests, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
+        b.installFile("tools/web/net_web_tests.html", "web/net_web_tests.html");
         // The voice / text chat in the browser (apps/voice_chat): zig-out/web/voice_chat.html, joins over WebSocket.
         const chat_web = b.addExecutable(.{ .name = "voice_chat", .root_module = newModule(ctx) });
         chat_web.wasi_exec_model = .reactor;
@@ -548,6 +558,18 @@ pub fn build(b: *std.Build) void {
         for ([_]*std.Build.Step.Compile{ runtime, platform, input, physics, audio, media, render, ui, net, gfx, core }) |lib| chat_web.root_module.linkLibrary(lib);
         b.getInstallStep().dependOn(&b.addInstallArtifact(chat_web, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
         b.installFile("apps/voice_chat/voice_chat.html", "web/voice_chat.html");
+        // The Twitch chat viewer in the browser (apps/twitch_chat): zig-out/web/twitch_chat.html?channel=NAME.
+        const twitch_web = b.addExecutable(.{ .name = "twitch_chat", .root_module = newModule(ctx) });
+        twitch_web.wasi_exec_model = .reactor;
+        twitch_web.entry = .disabled;
+        twitch_web.rdynamic = true;
+        twitch_web.initial_memory = 64 * 1024 * 1024;
+        twitch_web.max_memory = 512 * 1024 * 1024;
+        twitch_web.root_module.addCSourceFiles(.{ .root = b.path("apps"), .files = &.{ "web/web_main.cpp", "twitch_chat/main.cpp" }, .flags = ctx.cpp });
+        addAllPublicIncludes(b, twitch_web.root_module);
+        for ([_]*std.Build.Step.Compile{ runtime, platform, input, physics, audio, media, render, ui, net, gfx, core }) |lib| twitch_web.root_module.linkLibrary(lib);
+        b.getInstallStep().dependOn(&b.addInstallArtifact(twitch_web, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
+        b.installFile("apps/twitch_chat/twitch_chat.html", "web/twitch_chat.html");
         // The UI font for the web pages (engine:// on the web = preloaded files under assets/engine/; without it the
         // chat drew in the pixel debug font). assets/files.txt lists what the page fetches.
         b.installFile("assets/fonts/NotoSans-Regular.ttf", "web/assets/engine/fonts/NotoSans-Regular.ttf");

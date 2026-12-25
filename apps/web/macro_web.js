@@ -36,6 +36,7 @@ const MacroWeb = (() => {
 
   let instance = null, memory = null, gl = null, canvas = null, exports = null;
   const sockets = []; // net::WebSocketTransport (ws_open)
+  let environment = []; // start({ env }) as UTF-8 "NAME=value"
   let resolutionScale = 1; // start({ scale }): render resolution relative to the device's pixels
   const u8 = () => new Uint8Array(memory.buffer);
   const i32 = () => new Int32Array(memory.buffer);
@@ -80,8 +81,20 @@ const MacroWeb = (() => {
     },
     clock_res_get(id, outPtr) { dv().setBigUint64(outPtr, 1000n, true); return ERRNO_SUCCESS; },
     random_get(ptr, len) { const r = new Uint8Array(len); crypto.getRandomValues(r); u8().set(r, ptr); return ERRNO_SUCCESS; },
-    environ_sizes_get(countPtr, sizePtr) { dv().setUint32(countPtr, 0, true); dv().setUint32(sizePtr, 0, true); return ERRNO_SUCCESS; },
-    environ_get() { return ERRNO_SUCCESS; },
+    // start({ env }): "NAME=value" strings the program reads with getenv (a page passes its query string this way)
+    environ_sizes_get(countPtr, sizePtr) {
+      dv().setUint32(countPtr, environment.length, true);
+      dv().setUint32(sizePtr, environment.reduce((n, e) => n + e.length + 1, 0), true);
+      return ERRNO_SUCCESS;
+    },
+    environ_get(listPtr, bufPtr) {
+      for (let i = 0; i < environment.length; i++) {
+        dv().setUint32(listPtr + i * 4, bufPtr, true);
+        u8().set(environment[i], bufPtr), u8()[bufPtr + environment[i].length] = 0;
+        bufPtr += environment[i].length + 1;
+      }
+      return ERRNO_SUCCESS;
+    },
     args_sizes_get(countPtr, sizePtr) { dv().setUint32(countPtr, 0, true); dv().setUint32(sizePtr, 0, true); return ERRNO_SUCCESS; },
     args_get() { return ERRNO_SUCCESS; },
     fd_prestat_get() { return ERRNO_BADF; },       // no pre-opened directories: all files come from the VFS
@@ -470,6 +483,40 @@ onmessage = (e) => {
     };
   }
 
+  // net::HttpClient in the browser: fetch(). meta = final URL "\n" lower-case "name: value" lines (or the error).
+  // A factory over a memory getter, so test pages (tools/web/net_web_tests.html) use the same code.
+  function httpImports(getMemory) {
+    const fetches = [], bytes = () => new Uint8Array(getMemory().buffer);
+    const str = (ptr, len) => decoder.decode(unshared(bytes().subarray(ptr, ptr + len)));
+    return {
+      http_start(mPtr, mLen, uPtr, uLen, hPtr, hLen, bPtr, bLen, timeoutMs) {
+        const method = str(mPtr, mLen), url = str(uPtr, uLen), headers = new Headers();
+        for (const line of str(hPtr, hLen).split("\n")) {
+          const c = line.indexOf(":");
+          if (c > 0) { try { headers.append(line.slice(0, c).trim(), line.slice(c + 1).trim()); } catch (e) {} } // (forbidden names are dropped)
+        }
+        const f = { state: 0, status: 0, meta: new Uint8Array(0), body: new Uint8Array(0), abort: new AbortController() };
+        const timer = timeoutMs > 0 ? setTimeout(() => f.abort.abort(), timeoutMs) : 0;
+        const body = bLen > 0 && method !== "GET" && method !== "HEAD" ? bytes().slice(bPtr, bPtr + bLen) : undefined;
+        fetch(url, { method, headers, body, signal: f.abort.signal, redirect: "follow" }).then(async (r) => {
+          f.body = new Uint8Array(await r.arrayBuffer());
+          let meta = r.url + "\n";
+          r.headers.forEach((v, k) => { meta += k + ": " + v + "\n"; });
+          f.meta = encoder.encode(meta), f.status = r.status, f.state = 1;
+        }).catch((e) => {
+          f.meta = encoder.encode(f.abort.signal.aborted ? "timed out" : "fetch failed: " + (e && e.message ? e.message : e)), f.state = 2;
+        }).finally(() => clearTimeout(timer));
+        let h = fetches.indexOf(null);
+        if (h < 0) { fetches.push(f); h = fetches.length - 1; } else fetches[h] = f;
+        return h + 1;
+      },
+      http_state(h) { const f = fetches[h - 1]; return f ? f.state : 2; },
+      http_status(h) { const f = fetches[h - 1]; return f ? f.status : 0; },
+      http_meta(h, ptr, cap) { const f = fetches[h - 1]; if (!f) return 0; if (ptr && cap >= f.meta.length) bytes().set(f.meta, ptr); return f.meta.length; },
+      http_body(h, ptr, cap) { const f = fetches[h - 1]; if (!f) return 0; if (ptr && cap >= f.body.length) bytes().set(f.body, ptr); return f.body.length; },
+      http_free(h) { const f = fetches[h - 1]; if (f) { if (f.state === 0) f.abort.abort(); fetches[h - 1] = null; } },
+    };
+  }
   const macroImports = {
     spawn_worker(index, stackTop, tls, shared) {
       workerUrl ??= URL.createObjectURL(new Blob([WORKER_SOURCE], { type: "text/javascript" }));
@@ -528,6 +575,7 @@ onmessage = (e) => {
       return m.length;
     },
     ws_close(h) { const s = sockets[h - 1]; if (s) { s.state = 2; s.queue = []; try { s.ws && s.ws.close(); } catch (e) {} } },
+    ...httpImports(() => memory),
     // IFileDialogs::Open: a hidden <input type=file>; answers with macro_web_picked_file/_done.
     file_open(request, acceptPtr, acceptLen, multiple) {
       const input = Object.assign(document.createElement("input"), { type: "file", multiple: !!multiple,
@@ -701,8 +749,9 @@ onmessage = (e) => {
   // renderer: "auto" (WebGPU when the browser has it, else WebGL2), "webgpu", "webgl". A canvas keeps the first kind
   // of context it is asked for, so the choice is made here, before the engine starts.
   async function start({ canvas: c, wasm, wasmThreads = null, threads = -1, assets = "assets/", seed = 0, channels = {}, scale = 1,
-                         initialPages = 1024, maximumPages = 8192, app = document.title || "MacroEngine", renderer = "auto", runInBackground = false }) {
+                         initialPages = 1024, maximumPages = 8192, app = document.title || "MacroEngine", renderer = "auto", runInBackground = false, env = {} }) {
     canvas = c;
+    environment = Object.entries(env).map(([k, v]) => encoder.encode(k + "=" + v));
     resolutionScale = Math.min(1, Math.max(0.25, Number(scale) || 1));
     const threaded = !!wasmThreads && threads !== 0 && self.crossOriginIsolated === true;
     threadOption = threads;
@@ -779,5 +828,5 @@ onmessage = (e) => {
   // storage / restoreStorage: exposed for the file system storage tests (tools/web/fs_web_tests.html); the
   // engine start() uses them through the same objects.
   return { start, onLog: null, get exports() { return exports; }, get memory() { return memory; }, get workers() { return workers.length; },
-           get storage() { return storage; }, restoreStorage, wasmBridge };
+           get storage() { return storage; }, restoreStorage, wasmBridge, httpImports };
 })();

@@ -3,6 +3,7 @@
 
     zig build -Dtarget=wasm32-wasi -Doptimize=fast
     python3 tools/web/run_gfx_web_tests.py [zig-out/web] [--screenshot out.png] [--timeout 120]
+    python3 tools/web/run_gfx_web_tests.py --net  # net::HttpClient over fetch()
     python3 tools/web/run_gfx_web_tests.py --fs   # the save:// storage tests (also try --fs with &noidb=1 appended in the page URL: edit url)
 
 Chrome runs WebGPU on SwiftShader (a CPU Vulkan) here, so no GPU is needed. Needs `pip install websocket-client`.
@@ -38,6 +39,7 @@ def main():
     ap.add_argument("--fs", action="store_true", help="run fs_web_tests.html instead (save:// storage: write, reload, verify)")
     ap.add_argument("--fs-noidb", action="store_true", help="--fs with ?noidb=1: the localStorage fallback path")
     ap.add_argument("--mods", action="store_true", help="run mods_web_tests.html instead (mods in the browser's WebAssembly engine)")
+    ap.add_argument("--net", action="store_true", help="run net_web_tests.html instead (net::HttpClient over fetch)")
     args = ap.parse_args()
     import websocket  # pip install websocket-client
 
@@ -45,14 +47,14 @@ def main():
     handler.log_message = lambda *a: None
     server = socketserver.TCPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_address[1]}/{'fs_web_tests' if args.fs or args.fs_noidb else 'mods_web_tests' if args.mods else 'gfx_web_tests'}.html" + ("?noidb=1" if args.fs_noidb else "")
+    url = f"http://127.0.0.1:{server.server_address[1]}/{'fs_web_tests' if args.fs or args.fs_noidb else 'mods_web_tests' if args.mods else 'net_web_tests' if args.net else 'gfx_web_tests'}.html" + ("?noidb=1" if args.fs_noidb else "")
 
     import socket
     with socket.socket() as probe: # a free port (a fixed one clashed with another job's browser on a CI machine)
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     profile = profile_dir()
-    gpu = () if args.fs or args.mods else ("--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader")
+    gpu = () if args.fs or args.mods or args.net else ("--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader")
     chrome = subprocess.Popen([args.chrome, "--headless=new", f"--remote-debugging-port={port}", f"--user-data-dir={profile}", "--no-sandbox",
                                *gpu, "--window-size=800,700", "about:blank"],
                               stdout=subprocess.DEVNULL, stderr=open(os.path.join(profile, "browser-stderr.txt"), "wb")) # (a file: a pipe could fill and stall it)

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twitch chat - MacroEngine</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0e0e10; overflow: hidden; font-family: sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  #status { position: fixed; left: 12px; bottom: 10px; color: #9aa3b5; font-size: 13px; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="app" tabindex="0"></canvas>
+<div id="status">Loading...</div>
+<script src="macro_webgpu.js"></script>
+<script src="macro_web.js"></script>
+<script>
+  // The engine's twitch_chat (apps/twitch_chat) in the browser: ?channel=NAME (default "twitch"), ?renderer=webgl|webgpu.
+  // Emote lists and images come over fetch() (7TV / BTTV / FFZ allow cross-origin reads), the chat over WebSocket.
+  const q = new URLSearchParams(location.search);
+  const status = document.getElementById("status");
+  MacroWeb.start({ canvas: document.getElementById("app"), wasm: "twitch_chat.wasm", app: "Twitch chat", runInBackground: true,
+                   renderer: q.get("renderer") || "auto", env: { TWITCH_CHANNEL: q.get("channel") || "twitch" } })
+    .then(() => status.remove())
+    .catch((e) => { status.textContent = "Error: " + e.message; console.error(e); });
+</script>
+</body>
+</html>

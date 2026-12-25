@@ -103,26 +103,84 @@ std::string Resolve(const std::string& base, std::string_view location) {
 } // namespace
 
 #if defined(MACRO_HTTP_BROWSER)
+// The browser build: fetch() does the work (apps/web/macro_web.js, imports "http_*"). The browser decompresses,
+// follows redirects and applies CORS; bodies arrive whole (onBody gets them in one piece).
+extern "C" {
+__attribute__((import_module("macro"), import_name("http_start"))) int macro_http_start(const char* method, int methodLen, const char* url, int urlLen,
+                                                                                     const char* headers, int headersLen, const void* body, int bodyLen, int timeoutMs);
+__attribute__((import_module("macro"), import_name("http_state"))) int macro_http_state(int h); // 0 waiting, 1 done, 2 failed
+__attribute__((import_module("macro"), import_name("http_status"))) int macro_http_status(int h);
+__attribute__((import_module("macro"), import_name("http_meta"))) int macro_http_meta(int h, void* out, int capacity); // final URL \n headers (or the error)
+__attribute__((import_module("macro"), import_name("http_body"))) int macro_http_body(int h, void* out, int capacity); // size when out is null
+__attribute__((import_module("macro"), import_name("http_free"))) void macro_http_free(int h); // (aborts a request still running)
+}
 struct HttpClient::Impl {
-    std::vector<std::pair<std::uint32_t, std::string>> failed;
+    struct Request { std::uint32_t id; int handle; std::string url; std::function<void(std::span<const std::byte>)> onBody; };
+    std::vector<Request> requests;
     std::uint32_t next = 1;
 };
 HttpClient::HttpClient() : m(std::make_unique<Impl>()) {}
-HttpClient::~HttpClient() = default;
+HttpClient::~HttpClient() {
+    for (const Impl::Request& r : m->requests) { macro_http_free(r.handle); }
+}
 std::uint32_t HttpClient::Send(HttpRequest request) {
     HttpUrl u;
     if (!ParseHttpUrl(request.url, u)) { return 0; }
-    m->failed.push_back({m->next, request.url});
+    std::string headers = "User-Agent: " + userAgent + "\n"; // (browsers may ignore it)
+    for (const auto& [k, v] : request.headers) { headers += k + ": " + v + "\n"; }
+    const int h = macro_http_start(request.method.data(), int(request.method.size()), request.url.data(), int(request.url.size()), headers.data(), int(headers.size()),
+                                   request.body.data(), int(request.body.size()), int(request.timeoutMs));
+    if (h <= 0) { return 0; }
+    m->requests.push_back({m->next, h, request.url, std::move(request.onBody)});
     return m->next++;
 }
-void HttpClient::Cancel(std::uint32_t id) { std::erase_if(m->failed, [id](const auto& f) { return f.first == id; }); }
-void HttpClient::Poll(std::vector<HttpResponse>& out) {
-    for (auto& [id, url] : m->failed) { HttpResponse r; r.id = id, r.url = url, r.error = "HTTP is not available in the browser build yet (planned: fetch)"; out.push_back(std::move(r)); }
-    m->failed.clear();
+void HttpClient::Cancel(std::uint32_t id) {
+    std::erase_if(m->requests, [id](const Impl::Request& r) { if (r.id == id) { macro_http_free(r.handle); } return r.id == id; });
 }
-void HttpClient::SetDecompressor(Decompressor) {}
+void HttpClient::Poll(std::vector<HttpResponse>& out) {
+    for (std::size_t i = 0; i < m->requests.size();) {
+        Impl::Request& q = m->requests[i];
+        const int state = macro_http_state(q.handle);
+        if (state == 0) { ++i; continue; }
+        HttpResponse r;
+        r.id = q.id, r.url = q.url;
+        std::string meta(std::size_t(std::max(0, macro_http_meta(q.handle, nullptr, 0))), '\0');
+        macro_http_meta(q.handle, meta.data(), int(meta.size()));
+        if (state == 2) {
+            r.error = meta.empty() ? "fetch failed" : meta;
+        } else {
+            r.status = macro_http_status(q.handle);
+            std::string_view rest = meta;
+            const std::size_t nl = rest.find('\n');
+            if (nl != std::string_view::npos && nl > 0) { r.url = std::string(rest.substr(0, nl)); }
+            rest = nl == std::string_view::npos ? std::string_view{} : rest.substr(nl + 1);
+            while (!rest.empty()) {
+                const std::size_t end = std::min(rest.find('\n'), rest.size());
+                const std::string_view line = rest.substr(0, end);
+                if (const std::size_t colon = line.find(':'); colon != std::string_view::npos) {
+                    std::string_view v = line.substr(colon + 1);
+                    while (!v.empty() && v.front() == ' ') { v.remove_prefix(1); }
+                    r.headers.emplace_back(std::string(line.substr(0, colon)), std::string(v));
+                }
+                rest.remove_prefix(std::min(rest.size(), end + 1));
+            }
+            const int size = macro_http_body(q.handle, nullptr, 0);
+            if (std::size_t(std::max(0, size)) > maxBodyBytes) {
+                r.error = "too large", r.status = 0;
+            } else {
+                r.body.resize(std::size_t(std::max(0, size)));
+                macro_http_body(q.handle, r.body.data(), size);
+                if (q.onBody) { q.onBody(r.body), r.body.clear(); }
+            }
+        }
+        macro_http_free(q.handle);
+        out.push_back(std::move(r));
+        m->requests.erase(m->requests.begin() + std::ptrdiff_t(i));
+    }
+}
+void HttpClient::SetDecompressor(Decompressor) {} // (the browser decompresses)
 void HttpClient::UseCodecs(const IMediaCodecs*) {}
-std::size_t HttpClient::Pending() const { return m->failed.size(); }
+std::size_t HttpClient::Pending() const { return m->requests.size(); }
 std::size_t HttpClient::IdleConnections() const { return 0; }
 #else
 

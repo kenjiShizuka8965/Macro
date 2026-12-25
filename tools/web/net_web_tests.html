@@ -1,0 +1,51 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>MacroEngine - net tests</title></head>
+<body style="background:#222;color:#ddd;font:14px monospace">
+<pre id="log"></pre>
+<script src="macro_web.js"></script>
+<script>
+// Runs net_web_tests.wasm (tests/net_web_tests.cpp): net::HttpClient over fetch(), with the engine's own http
+// imports (MacroWeb.httpImports). The page's title ends as PASSED or FAILED. (This file is also a fetch target.)
+(async () => {
+  const log = (s) => { document.getElementById("log").textContent += s + "\n"; console.log(s); };
+  let memory = null, line = "";
+  const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
+  const wasi = {
+    fd_write(fd, iovs, n, out) {
+      let written = 0;
+      for (let i = 0; i < n; i++) {
+        const p = dv().getUint32(iovs + i * 8, true), len = dv().getUint32(iovs + i * 8 + 4, true);
+        line += new TextDecoder().decode(u8().slice(p, p + len)); written += len;
+      }
+      let nl; while ((nl = line.indexOf("\n")) >= 0) { log(line.slice(0, nl)); line = line.slice(nl + 1); }
+      dv().setUint32(out, written, true); return 0;
+    },
+    clock_time_get(id, precision, out) { dv().setBigUint64(out, BigInt(Math.round(performance.now() * 1e6)), true); return 0; },
+    random_get(ptr, len) { crypto.getRandomValues(u8().subarray(ptr, ptr + len)); return 0; },
+    proc_exit(code) { throw new Error("exit " + code); },
+  };
+  const module = await WebAssembly.compileStreaming(fetch("net_web_tests.wasm"));
+  const imports = { macro: MacroWeb.httpImports(() => memory), wasi_snapshot_preview1: {} };
+  for (const imp of WebAssembly.Module.imports(module)) {
+    if (imp.module === "wasi_snapshot_preview1") imports.wasi_snapshot_preview1[imp.name] = wasi[imp.name] || (() => 52);
+  }
+  const instance = await WebAssembly.instantiate(module, imports);
+  memory = instance.exports.memory;
+  if (instance.exports._initialize) instance.exports._initialize();
+  const base = new TextEncoder().encode(location.origin + location.pathname.replace(/\/[^/]*$/, ""));
+  const p = instance.exports.macro_web_alloc(base.length);
+  u8().set(base, p);
+  instance.exports.net_web_test_start(p, base.length);
+  const started = performance.now();
+  const tick = () => {
+    const r = instance.exports.net_web_test_poll();
+    if (r === 0 && performance.now() - started < 20000) { setTimeout(tick, 10); return; }
+    document.title = r === 1 ? "PASSED" : "FAILED";
+    log("done: " + document.title);
+  };
+  tick();
+})().catch((e) => { console.error("harness error: " + e.stack); document.title = "FAILED"; });
+</script>
+</body>
+</html>

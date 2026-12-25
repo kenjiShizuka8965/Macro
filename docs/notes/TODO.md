@@ -27,7 +27,7 @@
 ## C. Networking
 - [x] Allocation-free receive (NetPayload views, subsystem_stress net = 0 allocations). [ ] Mesh m_received copies
 - [x] HTTP client (HttpClient: keep-alive, chunked, redirects, timeouts, cancel, streaming, decompressor hook).
-      [x] async DNS (HttpClient + WebSocket client). [x] PeerTransport::Connect by name (background lookup), HttpClient::UseCodecs (25 Dec). [ ] browser fetch backend
+      [x] async DNS (HttpClient + WebSocket client). [x] PeerTransport::Connect by name (background lookup), HttpClient::UseCodecs (25 Dec). [x] browser fetch backend (net_web_tests in the CI web job)
 - [x] TLS through the OS (OpenSSL 3 dlopen / Secure Transport / SChannel) + https + wss:// client.
       [ ] SChannel never run (xtx-win off): check the http test there; macOS: Network.framework instead of the
       deprecated Secure Transport (TLS 1.3); TLS server sessions only on OpenSSL; online check (real CAs) in CI
@@ -58,7 +58,7 @@
       [x] animated AVIF (libavif), async animation decode (25 Dec). [ ] WIC (Windows) animation; browser decode path (ImageDecoder) for WebP / AVIF; audio format gaps
 
 ## F. Demo app
-- [ ] Twitch chat viewer (7TV / BTTV / FFZ emotes), web first: retained UI, media parsing, HTTP/wss
+- [ ] Twitch chat viewer (7TV / BTTV / FFZ emotes), web first: retained UI, media parsing, HTTP/wss. [x] web build (twitch_chat.html?channel=, 25 Dec; not yet seen against real Twitch from a browser)
 
 ## G. glTF
 - [x] EXT_texture_avif + preferred/fallback image choice (decode only what is used), KHR_xmp_json_ld (2026-12-24)

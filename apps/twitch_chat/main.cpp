@@ -14,7 +14,9 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <cstdlib>
 #include "macro/core/FileSystem.hpp"
+#include "macro/core/GameModule.hpp"
 #include "macro/core/Hash.hpp"
 #include "macro/core/Json.hpp"
 #include "macro/core/Log.hpp"
@@ -327,6 +329,20 @@ private:
 
 } // namespace
 
+#if defined(__wasi__)
+// The browser build (zig-out/web/twitch_chat.html?channel=NAME): apps/web/web_main.cpp is the host; the page passes
+// the channel as TWITCH_CHANNEL. HTTP goes through fetch(), the chat through the browser's WebSocket.
+namespace {
+const GameModuleApi kTwitchApi{kGameAbiVersion, "twitch_chat", 0, [](EngineContext*, bool) { return true; }, nullptr, nullptr};
+}
+MACRO_GAME_ENTRY(kTwitchApi)
+extern "C" void MacroWebAddModules(Engine& engine) {
+    const char* channel = std::getenv("TWITCH_CHANNEL");
+    const char* offline = std::getenv("TWITCH_OFFLINE");
+    engine.AddModule(std::make_unique<ui::UiModule>());
+    engine.AddModule(std::make_unique<TwitchChat>(channel && *channel ? channel : "twitch", offline ? offline : ""));
+}
+#else
 int main(int argc, char** argv) {
     Utf8Args utf8Args(argc, argv);
     argc = utf8Args.Count(), argv = utf8Args.Argv();
@@ -349,3 +365,4 @@ int main(int argc, char** argv) {
     engine.Run();
     return engine.ExitCode();
 }
+#endif
