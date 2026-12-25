@@ -1,0 +1,86 @@
+{
+ "commit": "bc48a8cd6d293148b686597e95b505be2a43bcea779c8cff851b1baa7b2fad05",
+ "commitNumber": 574,
+ "finished": "2026-12-25T04:11:08+00:00",
+ "full": false,
+ "host": {
+  "cpu": "Apple M5",
+  "cpu_flags": [
+   "arm.FEAT_BF16",
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "arm.FEAT_I8MM",
+   "arm.FEAT_SME",
+   "arm.FEAT_SME2",
+   "arm.FEAT_SME2p1",
+   "arm.FEAT_SME_B16B16",
+   "arm.FEAT_SME_F16F16",
+   "arm.FEAT_SME_F64F64",
+   "arm.FEAT_SME_I16I64",
+   "neon"
+  ],
+  "cpus": 10,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M5"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.2.1-arm64-arm-64bit",
+  "python": "3.11.8",
+  "ram_gb": 16.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "build": {
+   "group": "build",
+   "lastPassed": "7494d418db1c8e6c2856314cc3bfaf74227e9b7d8d4dce222c45cb9002661bad",
+   "skipped": "nothing to test"
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "fc88479638e9dd68c0a0ee1cbcac0534069eb4e42ca42b0da603c7cfbb9b3d66",
+   "skipped": "nothing it depends on changed since fc88479638e9"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "7494d418db1c8e6c2856314cc3bfaf74227e9b7d8d4dce222c45cb9002661bad",
+   "skipped": "nothing it depends on changed since 7494d418db1c"
+  },
+  "p2p": {
+   "group": "correctness",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "usage": {
+   "group": "usage",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  }
+ },
+ "machine": "m5-air",
+ "ok": true,
+ "schema": 1,
+ "started": "2026-12-25T04:11:08+00:00",
+ "subject": "PLAN v3 (GLM audit + user list); GLM audit in docs/audit"
+}
