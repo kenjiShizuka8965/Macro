@@ -221,6 +221,31 @@ void main() {
 
 // The sky behind everything (View3D::Environment::drawBackground): one triangle over the view, each pixel's ray looked
 // up in the equirect background (crossfading to the next one), tone mapped like the lit pass.
+/// Render-scale upscale: a full-screen triangle sampling the low-resolution view bilinearly, with a contrast-adaptive
+/// sharpen (RCAS-like: less where the neighbourhood already has contrast).
+constexpr const char* kUpscaleVertex = R"(
+out vec2 vUv;
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    vUv = p;
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+constexpr const char* kUpscaleFragment = R"(
+in vec2 vUv;
+out vec4 oColor;
+uniform sampler2D uSource;
+uniform vec2 uTexel;
+void main() {
+    vec4 c = texture(uSource, vUv);
+    vec3 n = texture(uSource, vUv - vec2(0.0, uTexel.y)).rgb, s = texture(uSource, vUv + vec2(0.0, uTexel.y)).rgb;
+    vec3 e = texture(uSource, vUv + vec2(uTexel.x, 0.0)).rgb, w = texture(uSource, vUv - vec2(uTexel.x, 0.0)).rgb;
+    vec3 lo = min(min(min(n, s), min(e, w)), c.rgb), hi = max(max(max(n, s), max(e, w)), c.rgb);
+    vec3 amount = clamp(min(lo, 1.0 - hi) / max(hi, vec3(1e-4)), 0.0, 1.0) * -0.15;
+    oColor = vec4(max((c.rgb + (n + s + e + w) * amount) / (1.0 + amount * 4.0), 0.0), c.a);
+}
+)";
+
 constexpr const char* kSkyVertex = R"(
 uniform mat4 uInverseViewProjection;
 out vec3 vRay;
@@ -320,6 +345,8 @@ bool GLScene3D::Initialize(GraphicsApi api) {
     m_sky = Link(kSkyVertex, kSkyFragment); // (0 when it fails: no background, the rest still draws)
     GenVertexArrays(1, &m_skyVao);
     m_splatProgram = Link(kSplatVertex, kSplatFragment);
+    m_upscale = Link(kUpscaleVertex, kUpscaleFragment); // (0 when it fails: render scale is then ignored)
+    if (m_upscale.id) { m_upscaleTexel = GetUniformLocation(m_upscale.id, "uTexel"), m_upscaleSource = GetUniformLocation(m_upscale.id, "uSource"); }
     m_splats.SetProgram(m_splatProgram.id); // 0 when it failed: splats are then skipped, meshes still draw
     // 1x1 fallbacks so unused samplers always have a texture bound.
     auto pixel = [](GLuint& id, std::uint32_t rgba) {
@@ -346,6 +373,8 @@ void GLScene3D::Shutdown() {
     if (m_depth.id) { DeleteProgram(m_depth.id); }
     if (m_splatProgram.id) { DeleteProgram(m_splatProgram.id); }
     if (m_sky.id) { DeleteProgram(m_sky.id); }
+    if (m_upscale.id) { DeleteProgram(m_upscale.id), m_upscale = {}; }
+    if (m_low.framebuffer) { const GLuint c = m_low.color; DestroyTarget(m_low); DeleteTextures(1, &c); m_low = {}; }
     if (m_skyVao) { DeleteVertexArrays(1, &m_skyVao), m_skyVao = 0; }
     m_splats.Shutdown();
     m_lit = m_depth = m_splatProgram = m_sky = {};
@@ -530,8 +559,24 @@ void GLScene3D::Render(const View3D& view, const Target& target, const TextureLo
         for (const Draw3D& d : view.shadowCasters) { ForEachCopy(d, view, [&](const Draw3D& c) { DrawMesh(m_depth, c, view, texture, false); }); }
         Disable(POLYGON_OFFSET_FILL);
     }
-    BindFramebuffer(FRAMEBUFFER, target.framebuffer);
-    Viewport(0, 0, target.width, target.height);
+    // Render scale: draw into a smaller target, upscaled into the real one at the end
+    const float scale = std::clamp(view.renderScale, 0.25f, 1.0f);
+    const int lw = std::max(1, int(std::lround(float(target.width) * scale))), lh = std::max(1, int(std::lround(float(target.height) * scale)));
+    const bool scaled = scale < 0.999f && m_upscale.id && m_skyVao && (lw != target.width || lh != target.height);
+    if (scaled && (m_low.width != lw || m_low.height != lh)) {
+        if (m_low.framebuffer) { const GLuint c = m_low.color; DestroyTarget(m_low); DeleteTextures(1, &c); }
+        GLuint color = 0;
+        GenTextures(1, &color);
+        BindTexture(TEXTURE_2D, color);
+        TexImage2D(TEXTURE_2D, 0, RGBA8, lw, lh, 0, RGBA, UNSIGNED_BYTE, nullptr);
+        TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, LINEAR), TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, LINEAR);
+        TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE), TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE);
+        BindTexture(TEXTURE_2D, 0);
+        m_low = CreateTarget(color, lw, lh);
+    }
+    const Target& drawTarget = scaled ? m_low : target;
+    BindFramebuffer(FRAMEBUFFER, drawTarget.framebuffer);
+    Viewport(0, 0, drawTarget.width, drawTarget.height);
     ClearColor(view.clear[0], view.clear[1], view.clear[2], view.clear[3]);
     DepthMask(1);
     Clear(COLOR_BUFFER_BIT | DEPTH_BUFFER_BIT);
@@ -602,6 +647,18 @@ void GLScene3D::Render(const View3D& view, const Target& target, const TextureLo
     BlendFunc(SRC_ALPHA, ONE_MINUS_SRC_ALPHA);
     for (const Draw3D& d : view.draws) { ForEachCopy(d, view, [&](const Draw3D& c) { DrawMesh(m_lit, c, view, texture, true); }); }
     m_splats.Render(view, toGl);
+    if (scaled) { // the low-resolution view into the target: bilinear + sharpen
+        BindFramebuffer(FRAMEBUFFER, target.framebuffer);
+        Viewport(0, 0, target.width, target.height);
+        Disable(DEPTH_TEST), Disable(BLEND), Disable(CULL_FACE);
+        UseProgram(m_upscale.id);
+        ActiveTexture(TEXTURE0);
+        BindTexture(TEXTURE_2D, m_low.color);
+        Uniform1i(m_upscaleSource, 0);
+        Uniform2f(m_upscaleTexel, 1.0f / float(lw), 1.0f / float(lh));
+        BindVertexArray(m_skyVao);
+        DrawArrays(TRIANGLES, 0, 3);
+    }
     // Back to the 2D pipeline's state.
     for (int i = 8; i >= 7; --i) { ActiveTexture(TEXTURE0 + GLenum(i)); BindTexture(TEXTURE_2D, 0); }
     ActiveTexture(TEXTURE0 + 5);

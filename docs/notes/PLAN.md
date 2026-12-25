@@ -64,7 +64,7 @@
     affecting vehicle grip and rendering
 
 ## Tier 5 - rendering for performance per watt (audit 10.3 order)
-25. [gfx DONE 25 Dec: render scale, TAAU, spatial + sharpen, dynamic resolution; GL/WebGL spatial open] Temporal upscaling + dynamic resolution (gfx) / FSR1-style spatial (GL/WebGL)
+25. [DONE 25 Dec: render scale, TAAU (gfx), spatial + sharpen (gfx, GL/WebGL), dynamic resolution] Temporal upscaling + dynamic resolution (gfx) / FSR1-style spatial (GL/WebGL)
 26. [pre-pass bug FIXED + on by default 25 Dec; non-instanced draws open] Occlusion culling: fix the far-horizon pre-pass bug, then all opaque draws
 27. Compressed GPU textures (BC1/4/5/7 desktop, ASTC mobile) from the Basis data already read
 28. Reflection + irradiance probes (sky visibility, box projection), then lightmaps (UV2 via xatlas), time-of-day probes

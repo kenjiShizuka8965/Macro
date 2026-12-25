@@ -2141,3 +2141,7 @@
   cooldown).
 - Test TestRenderScale (half res, software): temporal upscale vs native TAA 0.0072 mean abs; spatial 0.0082.
   drive_range at 50% checked by screenshot. GL renderer: not yet (it ignores the scale).
+- 18:55 GL renderer honours render scale too: the view draws into a smaller target (RGBA8 + depth, recreated on size
+  change) and a full-screen triangle upscales it into the real target (bilinear + RCAS-like sharpen). drive_range
+  GL at 50% checked by screenshot. (Disk filled at 96%: pruned my zig cache - partial pruning broke it, so it was
+  rebuilt from scratch; note for later: delete .zig-cache whole, never by age.)

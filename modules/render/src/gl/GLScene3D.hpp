@@ -57,6 +57,10 @@ private:
     GraphicsApi m_api = GraphicsApi::OpenGL33;
     std::string m_error;
     Program m_lit, m_depth, m_splatProgram, m_sky;
+    // render scale: the view drawn into m_low, then upscaled (bilinear + sharpen) into the real target
+    Target m_low{};
+    Program m_upscale;
+    GLint m_upscaleTexel = -1, m_upscaleSource = -1;
     GLuint m_skyVao = 0;
     GLSplats m_splats;
     std::unordered_map<std::uint32_t, Mesh> m_meshes;
