@@ -1,0 +1,107 @@
+{
+ "commit": "7494d418db1c8e6c2856314cc3bfaf74227e9b7d8d4dce222c45cb9002661bad",
+ "commitNumber": 573,
+ "finished": "2026-12-25T02:37:43+00:00",
+ "full": false,
+ "host": {
+  "cpu": "Apple M1",
+  "cpu_flags": [
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "neon"
+  ],
+  "cpus": 8,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M1"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.13.5",
+  "ram_gb": 8.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "browsers": {
+   "group": "correctness",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "build": {
+   "group": "build",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing to test"
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": "ff59448f295de1bd857fc2a9c2ce3300c5b7fa49a68a3ae24b3230bd74ca9ece",
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "group": "coverage",
+   "lastPassed": "272b456bf01001cec164a27391ef63cf763594af9f4159ac08044e7569b2fc8e",
+   "skipped": "nothing it depends on changed since 272b456bf010"
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "fc88479638e9dd68c0a0ee1cbcac0534069eb4e42ca42b0da603c7cfbb9b3d66",
+   "skipped": "nothing it depends on changed since fc88479638e9"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "p2p": {
+   "group": "correctness",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "raster": {
+   "group": "perf",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "render-validate": {
+   "group": "perf",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "stress": {
+   "group": "perf",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "usage": {
+   "group": "usage",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "6e45052f16a98de28e7f0774331ca2fc1253b10f4f1aff35c9277cc501b2f9b7",
+   "skipped": "nothing it depends on changed since 6e45052f16a9"
+  }
+ },
+ "machine": "macmini",
+ "ok": true,
+ "schema": 1,
+ "started": "2026-12-25T02:37:42+00:00",
+ "subject": "PLAN v2: 2D GI with radiance cascades"
+}
