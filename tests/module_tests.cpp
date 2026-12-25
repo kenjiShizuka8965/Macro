@@ -4393,6 +4393,52 @@ void TestNetModule() {
 #endif
 }
 
+/// NetModule in rollback mode: a host and a peer (loopback, 30 ms), each reading its input from a callback; the module
+/// ticks the sessions from the frame clock and both games end with the same state.
+void TestNetModuleRollback() {
+    using namespace macro::net;
+    struct Game final : IRollbackGame {
+        std::int64_t sum = 0;
+        std::vector<std::int64_t> after;
+        void SaveState(std::vector<std::byte>& out) override { out.resize(sizeof sum), std::memcpy(out.data(), &sum, sizeof sum); }
+        void LoadState(std::span<const std::byte> st) override { std::memcpy(&sum, st.data(), sizeof sum); }
+        void Advance(std::uint32_t tick, std::span<const std::byte> in) override {
+            sum = sum * 31 + std::int64_t(in[0]) - 3 * std::int64_t(in[1]) + tick;
+            if (after.size() <= tick) { after.resize(tick + 1); }
+            after[tick] = sum;
+        }
+    };
+    LoopbackNetwork net;
+    net.conditions.latencyMs = 30;
+    Game g0, g1;
+    macro::EngineConfig c0, c1;
+    c0.netServerPort = 7797, c1.netConnect = "127.0.0.1:7797";
+    macro::ServiceRegistry s0, s1;
+    macro::FrameTime time;
+    time.unscaledDeltaTime = 1.0f / 60.0f;
+    macro::EngineContext x0, x1;
+    x0.config = &c0, x0.services = &s0, x0.time = &time;
+    x1.config = &c1, x1.services = &s1, x1.time = &time;
+    NetModule m0(std::make_unique<LoopbackTransport>(net)), m1(std::make_unique<LoopbackTransport>(net));
+    int frame = 0;
+    m0.UseRollback(g0, 2, [&](std::span<std::byte> in) { in[0] = std::byte(std::uint8_t(frame / 7 % 5)); });
+    m1.UseRollback(g1, 2, [&](std::span<std::byte> in) { in[1] = std::byte(std::uint8_t(frame / 11 % 3)); });
+    CHECK(m0.Initialize(x0) && m1.Initialize(x1) && m0.Rollback() && m1.Rollback() && s0.Get<ISession>() == m0.Rollback());
+    for (; frame < 600 && (g0.after.size() < 200 || g1.after.size() < 200); ++frame) {
+        net.Advance(1000.0 / 60.0);
+        m0.BeginFrame(x0), m1.BeginFrame(x1);
+        if (!m0.Rollback()->Started() && m0.Rollback()->Players().size() == 2) { m0.Rollback()->Start(); }
+    }
+    const std::uint32_t confirmed = std::min(m0.Rollback()->ConfirmedTick(), m1.Rollback()->ConfirmedTick());
+    bool same = confirmed > 150;
+    for (std::uint32_t t = 0; same && t < confirmed; ++t) { same = g0.after[t] == g1.after[t]; }
+    std::printf("net module rollback: ticks %u / %u after %d frames, confirmed %u, same %d, rollbacks %u\n", m0.Rollback()->CurrentTick(),
+                m1.Rollback()->CurrentTick(), frame, confirmed, int(same), m0.Rollback()->Stats().rollbacks + m1.Rollback()->Stats().rollbacks);
+    CHECK(same && !m0.Rollback()->Stats().desyncTick && !m1.Rollback()->Stats().desyncTick);
+    m1.Shutdown(x1), m0.Shutdown(x0);
+    CHECK(!s0.Get<ISession>() && !s1.Get<ISession>());
+}
+
 /// P2P rollback over a bad loopback network (40 ms one way, jitter, 10 % loss), 3 players through the host relay:
 /// inputs change every few ticks so remote predictions miss and peers rewind; every peer must end with the same state
 /// for every confirmed tick. A 4th run with a game that cheats (different state on one peer) must report a desync.
@@ -6192,6 +6238,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lan") { TestLanDiscovery(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rollback") { TestRollbackSession(); TestNetModuleRollback(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); TestRendezvousLimits(); TestMtuProbing(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "invite") { TestInvite(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); TestModSigning(); return g_failures == 0 ? 0 : 1; }
@@ -6224,6 +6271,7 @@ int main() {
     TestChatRoom();
     TestNetModule();
     TestRollbackSession();
+    TestNetModuleRollback();
     TestSpz();
     TestAudioInput();
     TestAudioDsp();

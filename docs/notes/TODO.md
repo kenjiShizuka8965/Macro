@@ -42,7 +42,7 @@
 - [ ] macro_relay: [x] room limits, room keys, access token (--token-file), --max-rooms, --relay-kbps (25 Dec). [ ] run it on a CI
       runner and have the others join; ThinkPad runner into netsim machines once it reports
 - [x] UPnP / NAT-PMP / PCP port mapping (PortMapping), IPv6 (dual-stack sockets)
-- [ ] RollbackSession driven by NetModule (P2P)
+- [x] RollbackSession driven by NetModule (UseRollback, 25 Dec)
 - [ ] Two-machine voice test over the CI relay with real microphones; per-person volume / mute UI, push-to-talk key,
       device pickers
 
