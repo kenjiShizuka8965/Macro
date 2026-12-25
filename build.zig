@@ -776,6 +776,15 @@ pub fn build(b: *std.Build) void {
         linkPlatformLibraries(ctx, lab3d.root_module);
         b.installArtifact(lab3d);
     }
+    // ---------------------------------------------------------------- drive_range (vehicle + soft ground + ropes demo)
+    if (!web) {
+        const drive_range = b.addExecutable(.{ .name = "drive_range", .root_module = newModule(ctx) });
+        drive_range.root_module.addCSourceFiles(.{ .root = b.path("apps/drive_range"), .files = &.{"main.cpp"}, .flags = &cpp_flags });
+        addAllPublicIncludes(b, drive_range.root_module);
+        for ([_]*std.Build.Step.Compile{ runtime, ui, platform, input, media, render, gfx, core }) |lib| drive_range.root_module.linkLibrary(lib);
+        linkPlatformLibraries(ctx, drive_range.root_module);
+        b.installArtifact(drive_range);
+    }
     // ---------------------------------------------------------------- voice_chat (the p2p voice / text chat demo)
     if (!web) {
         const voice_chat = b.addExecutable(.{ .name = "voice_chat", .root_module = newModule(ctx) });

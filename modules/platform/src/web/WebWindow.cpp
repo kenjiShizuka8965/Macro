@@ -72,6 +72,7 @@ MACRO_GL_IMPORT(glVertexAttribPointer) void web_glVertexAttribPointer(GLuint, GL
 MACRO_GL_IMPORT(glEnableVertexAttribArray) void web_glEnableVertexAttribArray(GLuint);
 MACRO_GL_IMPORT(glDrawElements) void web_glDrawElements(GLenum, GLsizei, GLenum, const void*);
 MACRO_GL_IMPORT(glDrawArraysInstanced) void web_glDrawArraysInstanced(GLenum, GLint, GLsizei, GLsizei);
+MACRO_GL_IMPORT(glCopyTexSubImage2D) void web_glCopyTexSubImage2D(GLenum, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei);
 MACRO_GL_IMPORT(glVertexAttribDivisor) void web_glVertexAttribDivisor(GLuint, GLuint);
 MACRO_GL_IMPORT(glUniform1f) void web_glUniform1f(GLint, GLfloat);
 MACRO_GL_IMPORT(glUniform2f) void web_glUniform2f(GLint, GLfloat, GLfloat);
@@ -117,7 +118,7 @@ const ProcEntry kProcs[] = {
     MACRO_PROC(glUniform1i), MACRO_PROC(glUniformMatrix3fv), MACRO_PROC(glGenVertexArrays), MACRO_PROC(glBindVertexArray),
     MACRO_PROC(glDeleteVertexArrays), MACRO_PROC(glGenBuffers), MACRO_PROC(glBindBuffer), MACRO_PROC(glBufferData), MACRO_PROC(glBufferSubData),
     MACRO_PROC(glDeleteBuffers), MACRO_PROC(glVertexAttribPointer), MACRO_PROC(glEnableVertexAttribArray),
-    MACRO_PROC(glDrawElements), MACRO_PROC(glDrawArraysInstanced), MACRO_PROC(glVertexAttribDivisor),
+    MACRO_PROC(glDrawElements), MACRO_PROC(glDrawArraysInstanced), MACRO_PROC(glCopyTexSubImage2D), MACRO_PROC(glVertexAttribDivisor),
     MACRO_PROC(glUniform1f), MACRO_PROC(glUniform2f),
     MACRO_PROC(glUniform3f), MACRO_PROC(glUniform4f), MACRO_PROC(glUniform4fv), MACRO_PROC(glUniformMatrix4fv),
     MACRO_PROC(glGenFramebuffers), MACRO_PROC(glDeleteFramebuffers), MACRO_PROC(glBindFramebuffer), MACRO_PROC(glFramebufferTexture2D),

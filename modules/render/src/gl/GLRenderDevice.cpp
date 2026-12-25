@@ -18,6 +18,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include "macro/core/Accessibility.hpp"
 #include "GLLoader.hpp"
 #include "macro/core/SpinLock.hpp"
 #include "macro/core/render/IRenderDevice.hpp"
@@ -160,6 +161,11 @@ struct TextureObject {
 class GLRenderDevice final : public IRenderDevice {
 public:
     void SetJobSystem(IJobSystem* jobs) override { m_scene.SetJobSystem(jobs); } // splat sorts
+    void SetColorVisionFilter(std::uint8_t vision, float severity, bool simulate) override {
+        const access::ColorVision cv = access::ColorVision(std::min<int>(vision, 4));
+        m_vision = vision != 0 && severity > 0.0f;
+        if (m_vision) { m_visionMatrix = simulate ? access::SimulationMatrix(cv, severity) : access::CorrectionMatrix(cv, severity); }
+    }
     std::uint64_t NativeTexture(TextureId id) const override {
         const auto it = m_textures.find(id.value);
         return it == m_textures.end() ? 0 : it->second.id;
@@ -228,6 +234,8 @@ public:
         for (auto& [id, program] : m_materials) { if (program.id) { DeleteProgram(program.id); } }
         m_materials.clear();
         if (m_shapeProgram.id) { DeleteProgram(m_shapeProgram.id); }
+        if (m_visionProgram.id) { DeleteProgram(m_visionProgram.id), DeleteVertexArrays(1, &m_visionVao); }
+        if (m_visionTexture) { DeleteTextures(1, &m_visionTexture); }
         if (m_meshProgram.id) { DeleteProgram(m_meshProgram.id); }
         m_shapeProgram = m_meshProgram = {};
         const GLuint buffers[3] = {m_instanceBuffer, m_meshVbo, m_meshIbo};
@@ -400,6 +408,7 @@ public:
         }
         if (scissorOn) { Disable(SCISSOR_TEST); }
         BindVertexArray(0);
+        if (m_vision) { ColorVisionPass(w, h); }
         m_stats.drawCalls += drawCalls3D;
         EndGpuTimer();
         if (frame.capture) { // the back buffer holds the finished frame until the swap: read it now
@@ -701,6 +710,44 @@ private:
         m_error += message;
     }
 
+    /// The colour-vision filter over the finished frame (3D, 2D, UI): the back buffer is copied to a texture and drawn
+    /// back through the matrix, in linear light. (Needs glCopyTexSubImage2D; skipped where it is missing.)
+    void ColorVisionPass(int w, int h) {
+        if (!gl::CopyTexSubImage2D || w <= 0 || h <= 0) { return; }
+        if (!m_visionProgram.id) {
+            static const char* kVertex = "out vec2 vUv;\nvoid main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n"
+                                         "  vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
+            static const char* kFragment = "in vec2 vUv;\nout vec4 oColor;\nuniform sampler2D uTexture0;\nuniform mat3 uViewProjection;\n"
+                "vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }\n"
+                "vec3 toSrgb(vec3 l) { l = clamp(l, 0.0, 1.0); return mix(l * 12.92, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), l)); }\n"
+                "void main() { vec4 c = texture(uTexture0, vUv); oColor = vec4(toSrgb(uViewProjection * toLinear(c.rgb)), 1.0); }\n";
+            m_visionProgram = Link(kVertex, kFragment); // (the matrix travels in the shared uViewProjection slot)
+            if (!m_visionProgram.id) { m_vision = false; return; }
+            GenVertexArrays(1, &m_visionVao);
+        }
+        if (!m_visionTexture || m_visionSize[0] != w || m_visionSize[1] != h) {
+            if (!m_visionTexture) { GenTextures(1, &m_visionTexture); }
+            BindTexture(TEXTURE_2D, m_visionTexture);
+            TexImage2D(TEXTURE_2D, 0, RGBA8, w, h, 0, RGBA, UNSIGNED_BYTE, nullptr);
+            TexParameteri(TEXTURE_2D, TEXTURE_MIN_FILTER, NEAREST), TexParameteri(TEXTURE_2D, TEXTURE_MAG_FILTER, NEAREST);
+            TexParameteri(TEXTURE_2D, TEXTURE_WRAP_S, CLAMP_TO_EDGE), TexParameteri(TEXTURE_2D, TEXTURE_WRAP_T, CLAMP_TO_EDGE);
+            m_visionSize[0] = w, m_visionSize[1] = h;
+        }
+        ActiveTexture(TEXTURE0);
+        BindTexture(TEXTURE_2D, m_visionTexture);
+        gl::CopyTexSubImage2D(TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+        Disable(BLEND);
+        UseProgram(m_visionProgram.id);
+        Uniform1i(m_visionProgram.texture0, 0);
+        const auto& m = m_visionMatrix; // row-major -> GL's column-major
+        const float cols[9] = {m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]};
+        UniformMatrix3fv(m_visionProgram.viewProjection, 1, 0, cols);
+        BindVertexArray(m_visionVao);
+        DrawArraysInstanced(TRIANGLES, 0, 3, 1);
+        BindVertexArray(0);
+        Enable(BLEND);
+    }
+
     std::string Header() const {
         return m_api == GraphicsApi::OpenGL33 ? "#version 330 core\n" : "#version 300 es\nprecision highp float;\n";
     }
@@ -757,6 +804,11 @@ private:
     }
 
     GraphicsApi m_api = GraphicsApi::OpenGL33;
+    bool m_vision = false;
+    access::Matrix3 m_visionMatrix{};
+    Program m_visionProgram;
+    GLuint m_visionVao = 0, m_visionTexture = 0;
+    int m_visionSize[2] = {0, 0};
     GLuint m_instanceVao = 0, m_instanceBuffer = 0, m_meshVao = 0, m_meshVbo = 0, m_meshIbo = 0;
     std::size_t m_instanceCapacity = 0, m_meshVertexCapacity = 0, m_meshIndexCapacity = 0; ///< bytes, grow-only
     Program m_shapeProgram, m_meshProgram;

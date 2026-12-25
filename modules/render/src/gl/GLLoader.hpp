@@ -129,7 +129,8 @@ inline constexpr GLenum TEXTURE_2D = 0x0DE1, RGBA = 0x1908, RED = 0x1903, R8 = 0
     X(void, BeginQuery, GLenum, GLuint)                                                               \
     X(void, EndQuery, GLenum)                                                                         \
     X(void, GetQueryObjectiv, GLuint, GLenum, GLint*)                                                 \
-    X(void, GetQueryObjectui64v, GLuint, GLenum, GLuint64*)
+    X(void, GetQueryObjectui64v, GLuint, GLenum, GLuint64*)                                           \
+    X(void, CopyTexSubImage2D, GLenum, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei) /* colour-vision pass */
 
 #define MACRO_GL_DECLARE(ret, name, ...) using PFN_##name = ret(MACRO_GLAPI*)(__VA_ARGS__); inline PFN_##name name = nullptr;
 MACRO_GL_FUNCTIONS(MACRO_GL_DECLARE)

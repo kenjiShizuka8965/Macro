@@ -2087,3 +2087,13 @@
 - Note: `zig build` fetching the GitHub tarball once produced an unstripped "N-V-..." package (top folder kept)
   while `zig fetch` of the same file hashes correctly; worked around by unpacking into zig-pkg/<hash>. Watch for it.
 - PLAN 30: research swept shadows in baked lightmapped scenes + RCFog.
+
+## 2026-12-25 15:55 — colour-vision filter over the whole frame; drive_range demo
+- Colour vision moved out of the 3D grading LUT into a final full-frame pass: gfx (Vulkan/Metal/WebGPU/software)
+  as a kernel before EncodeForDisplay (screenshots include it), GL/GLES/WebGL by copying the back buffer
+  (glCopyTexSubImage2D, optional entry point; web shim added) and drawing it back through the matrix. 2D and UI are
+  now filtered too. Checked: lab3d simulate achromatopsia -> saturation 61 -> 0 on gfx and gl. (Correction mode for
+  achromatopsia is identity by design: no colour to recover.)
+- apps/drive_range: Sedan (Vehicle + RigidBody, 120 Hz) on dirt and a 60 x 60 m snow SoftGround (wheels press
+  ruts; packed snow tinted by vertex colour), a 14-rope curtain on a gantry the car pushes through, ThirdPersonRig
+  chase camera, demo traction control (T). TAS screenshots checked.

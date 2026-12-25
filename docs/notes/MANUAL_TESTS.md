@@ -117,3 +117,8 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
 2. Run with the Steam client signed in: `Entitlements::Owns("<content id>")` must match "owned" on the store page;
    unowned DLC packs must be listed in `skipped` by BuildContentOverlay.
 3. Run without Steam: nothing owned unless `ownAllOffline`.
+
+## drive_range (added 25 Dec)
+Drive through the rope curtain (ropes swing aside), onto the snow (ruts appear, grey-blue, and stay), circle back
+along your own ruts (they drag less: higher speed at the same throttle), T toggles traction control (launches spin
+the rear wheels without it), Space handbrake turns, RMB looks around, R resets.

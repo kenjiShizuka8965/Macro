@@ -33,7 +33,6 @@ public:
     void SetLayerKind(std::uint8_t kind) { m_layerKind = kind; } ///< NedoSettings::layers (chosen at boot by lib::Autotune)
     /// The display's brightest value in units of SDR white (gfx::DisplayOutput::headroom; 1 = SDR): the tone map's peak.
     void SetDisplayHeadroom(float headroom) { m_headroom = std::max(headroom, 1.0f); }
-    void SetColorVision(std::uint8_t vision, float severity, bool simulate) { m_vision = vision, m_visionSeverity = severity, m_visionSimulate = simulate; }
     void CreateMesh(std::uint32_t id, const MeshData& mesh);
     void UpdateVertices(std::uint32_t id, std::span<const Vertex3D> vertices);
     void DestroyMesh(std::uint32_t id);
@@ -84,9 +83,6 @@ private:
                                 const std::string& depth, const Mat4& viewProjection, Color colour, std::uint64_t id);
     std::uint8_t m_layerKind = 0;
     float m_headroom = 1.0f;
-    std::uint8_t m_vision = 0;
-    float m_visionSeverity = 1.0f;
-    bool m_visionSimulate = false;
     gfx::Image m_depth;
     std::unordered_map<std::uint64_t, std::uint32_t> m_simGeneration; ///< bumped by ResetSimulation: new storage names
     std::unordered_map<std::uint64_t, ParticleEmitter> m_particles; ///< DrawParticles emitters by id

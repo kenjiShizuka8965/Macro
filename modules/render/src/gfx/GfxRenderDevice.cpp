@@ -29,6 +29,7 @@
 #include "macro/gfx/effects/Video.hpp"
 #include "macro/core/render/IRenderDevice.hpp"
 #include "GfxScene3D.hpp"
+#include "macro/core/Accessibility.hpp"
 #include "macro/gfx/lib/Autotune.hpp"
 #include "macro/gfx/lib/Nn.hpp"
 #include <unordered_map>
@@ -272,7 +273,11 @@ public:
     }
     // 3D (GfxScene3D): meshes are kept on the CPU side; gfx uploads them once per backend.
     bool Supports3D() const override { return true; }
-    void SetColorVisionFilter(std::uint8_t vision, float severity, bool simulate) override { m_scene.SetColorVision(vision, severity, simulate); }
+    void SetColorVisionFilter(std::uint8_t vision, float severity, bool simulate) override {
+        const access::ColorVision cv = access::ColorVision(std::min<int>(vision, 4));
+        m_vision = vision != 0 && severity > 0.0f;
+        if (m_vision) { m_visionMatrix = simulate ? access::SimulationMatrix(cv, severity) : access::CorrectionMatrix(cv, severity); }
+    }
     bool LinearBlending() const override { return true; }
     MeshId CreateMesh(const MeshData& mesh) override {
         LockGuard lock(m_mutex);
@@ -392,7 +397,17 @@ public:
             ++m_stats.drawCalls;
         }
         f.ClearScissor();
-        if (frame.capture) { f.ReadbackLater(image, frame.capture); } // screenshot, delivered when the GPU is done
+        if (m_vision && image.IsValid()) { // colour-vision filter over the whole frame (3D, 2D and UI), in linear light
+            const auto& m = m_visionMatrix;
+            const std::array<float, 4> r0{m[0], m[1], m[2], 0}, r1{m[3], m[4], m[5], 0}, r2{m[6], m[7], m[8], 0};
+            const Image in[] = {image};
+            image = f.Kernel("colour vision", in, image.desc, [&](KernelContext& k) {
+                const Expr c = k.Sample(0), a = k.Uniform(r0), b = k.Uniform(r1), d = k.Uniform(r2);
+                return Combine(c.x() * a.x() + c.y() * a.y() + c.z() * a.z(), c.x() * b.x() + c.y() * b.y() + c.z() * b.z(),
+                               c.x() * d.x() + c.y() * d.y() + c.z() * d.z(), c.w());
+            });
+        }
+        if (frame.capture) { f.ReadbackLater(image, frame.capture); } // screenshot (what the player sees), delivered when the GPU is done
         f.Present(f.EncodeForDisplay(image, m_renderer->Display())); // (SDR: unchanged)
         const auto tEnd = Clock::now();
         const gfx::FrameStats stats = m_renderer->EndFrame();
@@ -716,6 +731,8 @@ private:
     SpinLock m_mutex, m_errorMutex; // (std::mutex is unavailable in the single-threaded Web build)
     std::map<std::uint32_t, TextureEntry> m_textures;
     gfx3d::GfxScene3D m_scene;
+    bool m_vision = false;              ///< colour-vision filter on (SetColorVisionFilter)
+    access::Matrix3 m_visionMatrix{};
     std::string m_tuned; ///< boot-time tuning results, for the log
     std::unordered_map<std::uint32_t, Image> m_viewImages; ///< this frame's 3D view images, by target texture
     std::unordered_map<std::uint32_t, gfx::ImageDesc> m_keptTargets; ///< View3D::keepTarget images (histories), by target texture

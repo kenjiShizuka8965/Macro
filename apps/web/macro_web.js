@@ -220,6 +220,7 @@ const MacroWeb = (() => {
     glBufferData: (t, size, ptr, usage) => ptr ? gl.bufferData(t, u8().subarray(ptr, ptr + size), usage) : gl.bufferData(t, size, usage),
     glDeleteBuffers: (n, p) => delObjects(n, p, (o) => gl.deleteBuffer(o)),
     glDrawArraysInstanced: (mode, first, count, instances) => gl.drawArraysInstanced(mode, first, count, instances),
+    glCopyTexSubImage2D: (t, level, x, y, sx, sy, w, h) => gl.copyTexSubImage2D(t, level, x, y, sx, sy, w, h),
     glVertexAttribDivisor: (index, divisor) => gl.vertexAttribDivisor(index, divisor),
     glUniform1f: (loc, v) => { if (loc > 0) gl.uniform1f(objects[loc], v); },
     glUniform2f: (loc, x, y) => { if (loc > 0) gl.uniform2f(objects[loc], x, y); },
