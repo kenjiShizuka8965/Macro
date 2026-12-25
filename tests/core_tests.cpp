@@ -58,6 +58,7 @@
 #include "macro/core/Tilemap.hpp"
 #include "macro/core/ai/Pathfinding.hpp"
 #include "macro/core/ai/Steering.hpp"
+#include "macro/core/ai/Behaviour.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -1379,6 +1380,155 @@ void TestSteering() {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     std::printf("steering: arrive, pursue (%d vs seek %d steps), path follow, avoidance, wander, flocking, priorities; ORCA 40-agent swap in %d steps (min gap %.3f m), 2000 agents %.2f ms/step\n",
                 tPursue, tSeek, steps, worst, ms);
+}
+
+/// ai decision making (Behaviour.hpp): blackboard, reflex rules, triggers, behaviour trees (memory vs reactive,
+/// decorators, halting), utility with momentum, GOAP plans, perception (cone, occlusion, awareness, memory, hearing).
+void TestAgents() {
+    using namespace macro::ai;
+    Blackboard bb;
+    const auto v0 = bb.Version();
+    bb.Set("hp", std::int64_t(40)), bb.Set("enemy", false), bb.Set("home", Vec3{1, 2, 3});
+    CHECK(bb.GetInt("hp") == 40 && bb.GetNumber("hp") == 40.0 && !bb.GetBool("enemy") && bb.GetVec3("home").z == 3 && bb.Version() > v0);
+    const auto v1 = bb.Version();
+    bb.Set("hp", std::int64_t(40));
+    CHECK(bb.Version() == v1 && bb.GetBool("missing", true));
+    // reflex rules: the most urgent applicable rule acts
+    RuleSet rules;
+    std::string did;
+    rules.Add({"wander", [](const Blackboard&) { return true; }, [&](Blackboard&) { did = "wander"; }, 0});
+    rules.Add({"flee", [](const Blackboard& b) { return b.GetInt("hp") < 30; }, [&](Blackboard&) { did = "flee"; }, 10});
+    rules.Add({"heal", [](const Blackboard& b) { return b.GetInt("hp") < 50; }, [&](Blackboard&) { did = "heal"; }, 5});
+    CHECK(rules.Fire(bb) == 2 && did == "heal");
+    bb.Set("hp", std::int64_t(20));
+    CHECK(rules.Fire(bb) == 1 && did == "flee");
+    // triggers: a box the player walks through, a once-only sphere, a cooldown, timers
+    TriggerSet trig;
+    const int door = trig.AddVolume({.name = "door", .centre = {5, 0, 0}, .halfExtents = {1, 2, 2}});
+    const int mine = trig.AddVolume({.name = "mine", .centre = {8, 0, 0}, .radius = 0.5f, .once = true});
+    const int bell = trig.AddVolume({.name = "bell", .centre = {0, 0, 0}, .radius = 1.0f, .cooldown = 5.0f});
+    const int tick = trig.AddTimer(0.5f, true);
+    trig.AddTimer(1.0f, false);
+    int enters = 0, exits = 0, timers = 0, mines = 0, bells = 0;
+    for (int step = 0; step <= 100; ++step) {
+        const float x = float(step) * 0.1f;
+        const TriggerSet::Object obj[] = {{1, {x, 0, 0}, 1}, {2, {std::fmod(x, 3.0f) - 1.5f, 0, 0}, 1}};
+        for (const auto& e : trig.Update(obj, 0.1f)) {
+            if (e.kind == TriggerSet::Kind::Timer) { timers += e.trigger == tick ? 1 : 100; }
+            else if (e.trigger == door && e.object == 1) { e.kind == TriggerSet::Kind::Enter ? ++enters : ++exits; }
+            else if (e.trigger == mine && e.kind == TriggerSet::Kind::Enter) { ++mines; }
+            else if (e.trigger == bell && e.kind == TriggerSet::Kind::Enter) { ++bells; }
+        }
+    }
+    CHECK(enters == 1 && exits == 1 && mines == 1 && timers == 20 + 100 && bells >= 2 && bells <= 3);
+    // behaviour tree: guard that patrols, but attacks whenever an enemy is seen (reactive), patrol restarting afterwards
+    BehaviourTree bt;
+    std::vector<std::string> log;
+    int walkTicks = 0;
+    const auto attack = bt.Do([&](BtContext&) { log.push_back("attack"); return Status::Running; }, "attack");
+    const auto fight = bt.ReactiveSequence({bt.IsSet("enemy"), attack}); // (reactive: the check runs every tick)
+    const auto walkA = bt.Do([&](BtContext&) { log.push_back("walkA"); return ++walkTicks % 3 == 0 ? Status::Success : Status::Running; }, "walk to A");
+    const auto look = bt.Wait(0.5f);
+    const auto walkB = bt.Do([&](BtContext&) { log.push_back("walkB"); return Status::Success; }, "walk to B");
+    const auto patrol = bt.Sequence({walkA, look, walkB});
+    bt.SetRoot(bt.ReactiveSelector({fight, bt.Repeat(patrol)}));
+    BehaviourTree::State st = bt.MakeState(), other = bt.MakeState();
+    Blackboard guard;
+    BtContext ctx{guard, 0.1f};
+    for (int i = 0; i < 4; ++i) { bt.Tick(st, ctx); } // walkA x3, then waiting
+    CHECK(log.size() == 3 && log.back() == "walkA" && st.counter[std::size_t(patrol)] == 1);
+    guard.Set("enemy", true);
+    bt.Tick(st, ctx);
+    CHECK(log.back() == "attack" && st.counter[std::size_t(patrol)] == 0); // the patrol was halted
+    CHECK(bt.Trace(st).find("attack: running") != std::string::npos);
+    guard.Set("enemy", false);
+    log.clear();
+    for (int i = 0; i < 10; ++i) { bt.Tick(st, ctx); }
+    CHECK(!log.empty() && log.front() == "walkA" && std::count(log.begin(), log.end(), "walkB") >= 1); // restarted from the top
+    Blackboard calm;
+    BtContext c2{calm, 0.1f};
+    CHECK(bt.Tick(other, c2) == Status::Running && other.counter[std::size_t(patrol)] == 0); // (independent state)
+    // decorators: retry, cooldown, timeout, parallel
+    BehaviourTree d;
+    int tries = 0;
+    d.SetRoot(d.Retry(d.Do([&](BtContext&) { return ++tries < 3 ? Status::Failure : Status::Success; }), 5));
+    auto ds = d.MakeState();
+    Status res = Status::Running;
+    for (int i = 0; i < 10 && res == Status::Running; ++i) { res = d.Tick(ds, ctx); }
+    CHECK(res == Status::Success && tries == 3);
+    BehaviourTree cd;
+    int shots = 0;
+    cd.SetRoot(cd.Cooldown(cd.Do([&](BtContext&) { ++shots; return Status::Success; }), 1.0f));
+    auto cs = cd.MakeState();
+    for (int i = 0; i < 25; ++i) { cd.Tick(cs, ctx); } // 2.5 s
+    CHECK(shots == 3);
+    BehaviourTree to;
+    to.SetRoot(to.Timeout(to.Do([](BtContext&) { return Status::Running; }), 0.35f));
+    auto ts = to.MakeState();
+    int ticksToFail = 0;
+    while (to.Tick(ts, ctx) == Status::Running && ticksToFail < 50) { ++ticksToFail; }
+    CHECK(ticksToFail >= 3 && ticksToFail <= 4);
+    BehaviourTree par;
+    int a = 0, b = 0;
+    par.SetRoot(par.Parallel({par.Do([&](BtContext&) { return ++a >= 2 ? Status::Success : Status::Running; }), par.Do([&](BtContext&) { return ++b >= 4 ? Status::Success : Status::Running; })}, 2));
+    auto ps = par.MakeState();
+    int pt = 0;
+    while (par.Tick(ps, ctx) == Status::Running) { ++pt; }
+    CHECK(pt == 3 && a == 2 && b == 4); // (a finished child is not ticked again)
+    // utility: hungry beats tired when starving; momentum holds a near tie
+    UtilityReasoner u;
+    u.options.push_back({"eat", {{"hunger", [](const Blackboard& x) { return float(x.GetNumber("hunger")); }, 0, 100, macro::ai::Curve::Quadratic}}, 1.0f, nullptr});
+    u.options.push_back({"sleep", {{"fatigue", [](const Blackboard& x) { return float(x.GetNumber("fatigue")); }, 0, 100, macro::ai::Curve::Linear}}, 1.0f, nullptr});
+    Blackboard needs;
+    needs.Set("hunger", 90.0), needs.Set("fatigue", 60.0);
+    CHECK(u.Choose(needs) == 0);
+    needs.Set("hunger", 50.0), needs.Set("fatigue", 60.0);
+    CHECK(u.Choose(needs) == 1);
+    needs.Set("hunger", 79.0), needs.Set("fatigue", 64.0); // eat 0.624 vs sleep 0.64 * 1.15: momentum keeps sleeping
+    CHECK(u.Choose(needs) == 1);
+    needs.Set("hunger", 95.0);
+    CHECK(u.Choose(needs) == 0 && u.Scores().size() == 2);
+    // GOAP: the gun plan beats melee; with no gun around, melee
+    enum { HasGun, Loaded, EnemyDead };
+    std::vector<GoapAction> acts = {
+        {"pick up gun", {}, Facts{}.Set(HasGun, true), 2.0f, [](const Blackboard& x) { return x.GetBool("gunNearby"); }},
+        {"load", Facts{}.Set(HasGun, true), Facts{}.Set(Loaded, true), 1.0f, nullptr},
+        {"shoot", Facts{}.Set(HasGun, true).Set(Loaded, true), Facts{}.Set(EnemyDead, true).Set(Loaded, false), 1.0f, nullptr},
+        {"melee", {}, Facts{}.Set(EnemyDead, true), 10.0f, nullptr}};
+    Facts start;
+    start.Set(HasGun, false).Set(Loaded, false).Set(EnemyDead, false);
+    const Facts goal = Facts{}.Set(EnemyDead, true);
+    Blackboard world;
+    world.Set("gunNearby", true);
+    const GoapPlan p1 = Plan(start, goal, acts, &world);
+    CHECK(p1.found && p1.actions == (std::vector<int>{0, 1, 2}) && std::fabs(p1.cost - 4.0f) < 1e-5f);
+    world.Set("gunNearby", false);
+    const GoapPlan p2 = Plan(start, goal, acts, &world);
+    CHECK(p2.found && p2.actions == std::vector<int>{3});
+    CHECK(!Plan(start, Facts{}.Set(HasGun, true), acts, &world).found);
+    // perception: seen in the cone grows to detection; behind / blocked unseen; memory fades; hearing
+    Perception eyes;
+    eyes.memorySeconds = 2.0f;
+    const Perception::Target front{1, {0, 0, -8}}, behind{2, {0, 0, 8}}, hidden{3, {3, 0, -6}}, close{4, {0, 1.6f, 1.0f}};
+    const Perception::Target targets[] = {front, behind, hidden, close};
+    auto wall = [](Vec3, Vec3 to) { return to.x > 2.0f; };
+    int ticksToDetect = 0;
+    for (; ticksToDetect < 200; ++ticksToDetect) {
+        eyes.See({0, 1.6f, 0}, {0, 0, -1}, targets, wall, 0.05f);
+        eyes.Update(0.05f);
+        if (eyes.Find(1) && eyes.Find(1)->awareness >= 1.0f) { break; }
+    }
+    CHECK(eyes.Find(1) && !eyes.Find(2) && !eyes.Find(3) && eyes.Find(4) && ticksToDetect > 5 && ticksToDetect < 60);
+    CHECK(eyes.Find(4) && eyes.Find(4)->awareness >= 1.0f && eyes.Focus() && eyes.Focus()->awareness >= 1.0f);
+    for (int i = 0; i < 30; ++i) { eyes.See({0, 1.6f, 0}, {0, 0, 1}, std::span<const Perception::Target>(&front, 1), wall, 0.05f), eyes.Update(0.05f); } // turned away 1.5 s
+    CHECK(eyes.Find(1) && !eyes.Find(1)->visible && eyes.Find(1)->confidence < 0.4f && eyes.Find(1)->lastPosition.z == -8.0f);
+    for (int i = 0; i < 20; ++i) { eyes.Update(0.05f); }
+    CHECK(!eyes.Find(1));
+    const Perception::Sound steps[] = {{7, {6, 0, 0}, 8.0f}, {8, {30, 0, 0}, 8.0f}};
+    eyes.Hear({0, 0, 0}, steps);
+    CHECK(eyes.Find(7) && eyes.Find(7)->sense == Perception::Sense::Hearing && eyes.Find(7)->awareness < 1.0f && !eyes.Find(8));
+    eyes.Hear({0, 0, 0}, std::span<const Perception::Sound>(steps, 1), [](Vec3, Vec3) { return 0.5f; }); // behind a wall: 4 m reach
+    std::printf("agents: blackboard, rules, triggers (enter/exit/once/cooldown/timers), behaviour trees (reactive halt, decorators), utility + momentum, GOAP, perception (detected after %d ticks)\n", ticksToDetect);
 }
 
 void TestProjectiles() {
@@ -4668,6 +4818,7 @@ int main() {
     TestTilemaps();
     TestPathfinding();
     TestSteering();
+    TestAgents();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();

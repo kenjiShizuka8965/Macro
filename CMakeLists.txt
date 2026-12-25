@@ -117,6 +117,7 @@ add_library(macro_core STATIC
     core/src/Tilemap.cpp
     core/src/ai/Pathfinding.cpp
     core/src/ai/Steering.cpp
+    core/src/ai/Behaviour.cpp
     core/src/Celestial.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp

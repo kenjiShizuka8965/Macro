@@ -1927,3 +1927,13 @@
   swap through the central jam (overlap <6 cm), 2000 agents ~2 ms/step.
 - Not done: HPA*, navmesh generation (Recast-style; decision for the user: vendor Recast/Detour or write our own),
   ORCA static obstacles.
+
+## 2026-12-25 07:35 — Tier 3.15: agent decision making (core/ai/Behaviour.hpp)
+- Blackboard (variant values, version counter), RuleSet (reflex agents by priority), TriggerSet (box/sphere volumes
+  with tags, enter/exit, once, cooldown, repeating timers), BehaviourTree (shared tree + per-agent State; memory and
+  reactive sequence/selector with halting of interrupted branches, parallel, inverter, succeeder, repeat, retry,
+  cooldown that survives halts, timeout, wait, check/do/IsSet, Trace), UtilityReasoner (curves, compensation,
+  momentum), GOAP Plan (A* over 64 facts, procedural `usable`), Perception (sight cone + near radius + occlusion
+  callback, gradual awareness by distance/visibility, hearing with a muffle hook for the acoustics, team reports,
+  fading memory, Focus).
+- Core test TestAgents (guard tree halts its patrol on an enemy and restarts it; GOAP gun plan vs melee; detection).
