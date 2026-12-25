@@ -256,6 +256,26 @@ static void TestMediaCodecs() {
     }
     const auto jpg = codecs->DecodeImage(codecs->EncodeImage(img, "jpg"));
     CHECK(jpg && jpg->width == 5);
+    // OpenEXR (tinyexr; half-float RGBA written by OpenEXR's Python module, ZIP and PIZ): values above 1 survive as floats
+    for (const char* name : {"tests/data/hdr_zip.exr", "tests/data/hdr_piz.exr"}) {
+        std::ifstream f(name, std::ios::binary);
+        const std::vector<char> raw((std::istreambuf_iterator<char>(f)), {});
+        const std::span<const std::byte> bytes(reinterpret_cast<const std::byte*>(raw.data()), raw.size());
+        std::string why;
+        const auto hdr = codecs->DecodeImageHdr(bytes, &why);
+        const bool ok = hdr && hdr->width == 4 && hdr->height == 2 && hdr->rgba[(1 * 4 + 3) * 4] == 100.0f && hdr->rgba[(1 * 4 + 3) * 4 + 3] == 0.5f &&
+                        hdr->rgba[2 * 4] == 3.0f && hdr->rgba[(1 * 4 + 0) * 4 + 1] == 4.0f;
+        const auto ldr = codecs->DecodeImage(bytes);
+        std::printf("exr %s: %s, (3,1) r %.1f, 8-bit (1,0) r %d\n", name + 11, hdr ? "decoded" : why.c_str(), hdr ? double(hdr->rgba[(1 * 4 + 3) * 4]) : 0.0, ldr ? ldr->rgba[4] : -1);
+        CHECK(ok && ldr && ldr->width == 4 && ldr->rgba[4] == 255 && ldr->rgba[0] == 0);
+        for (int trial = 0; trial < 300; ++trial) { // damaged files: refused or decoded, never a crash
+            std::vector<std::byte> bad(bytes.begin(), bytes.end());
+            std::uint32_t seed = 77u + std::uint32_t(trial);
+            for (int k = 0; k < 1 + trial % 8; ++k) { seed = seed * 1664525u + 1013904223u; bad[4 + seed % (bad.size() - 4)] ^= std::byte(seed >> 24); }
+            if (trial % 3 == 0) { bad.resize(4 + (seed >> 8) % (bad.size() - 4)); }
+            (void)codecs->DecodeImageHdr(bad);
+        }
+    }
     // TIFF (ffmpeg-written): YCbCr 4:2:0 + PackBits, RGB + LZW, palette + Deflate, against ffmpeg's own decode.
     {
         const unsigned char* files[3] = {kTiff_a_tiff, kTiff_b_tiff, kTiff_c_tiff};
@@ -6252,6 +6272,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "depth") { TestDepthExport(); TestDepthExport(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "chat") { TestChatRoom(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "codecs") { TestMediaCodecs(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lan") { TestLanDiscovery(); return g_failures == 0 ? 0 : 1; }

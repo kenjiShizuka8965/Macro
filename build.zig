@@ -462,6 +462,14 @@ pub fn build(b: *std.Build) void {
         media.root_module.linkLibrary(basis);
         basis_lib = basis;
     }
+    { // OpenEXR (tinyexr, BSD-3: vendor/tinyexr): HDR images (skies, light probes); zlib from stb_media_impl.c
+        const exr = staticLib(ctx, "vendor_tinyexr");
+        const exr_cpp: []const []const u8 = if (ctx.target.result.cpu.arch.isWasm()) &.{ "-std=c++20", "-fno-sanitize=undefined", "-fno-exceptions", "-Wno-everything" } else &.{ "-std=c++20", "-fno-sanitize=undefined", "-Wno-everything" };
+        exr.root_module.addCSourceFiles(.{ .root = b.path("modules/media/src"), .files = &.{"tinyexr_unit.cpp"}, .flags = exr_cpp });
+        exr.root_module.addIncludePath(b.path("vendor/tinyexr"));
+        media.root_module.addIncludePath(b.path("vendor/tinyexr"));
+        media.root_module.linkLibrary(exr);
+    }
     // 3D physics is its own module (Box3D): only 3D games / scenes link it.
     const physics3d = engineModule(ctx, core, "physics3d", &.{ "Physics3DModule.cpp", "CharacterController3D.cpp", "box3d/Box3DPhysicsWorld.cpp" }, "vendor/box3d/include");
     _ = addVendorC(ctx, physics3d, "vendor/box3d/src", &box3d_sources, "vendor/box3d/include");

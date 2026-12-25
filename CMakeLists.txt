@@ -57,7 +57,8 @@ include_directories(
     vendor/draco/src
     vendor/draco/gen
     vendor/basisu/transcoder
-    vendor/smaa)
+    vendor/smaa
+    vendor/tinyexr)
 
 add_library(macro_core STATIC
     core/src/Assets.cpp
@@ -203,6 +204,9 @@ set_source_files_properties(vendor/draco/src/draco/attributes/attribute_octahedr
 add_library(vendor_basisu STATIC vendor/basisu/transcoder/basisu_transcoder.cpp vendor/basisu/zstd/zstddeclib.c)
 target_compile_definitions(vendor_basisu PRIVATE BASISD_SUPPORT_KTX2_ZSTD=1 BASISD_SUPPORT_PVRTC1=0 BASISD_SUPPORT_PVRTC2=0 BASISD_SUPPORT_ATC=0 BASISD_SUPPORT_FXT1=0)
 target_compile_options(vendor_basisu PRIVATE -w "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_SOURCE_DIR}/modules/media/src/basisu_prefix.h>")
+add_library(vendor_tinyexr STATIC modules/media/src/tinyexr_unit.cpp)
+target_include_directories(vendor_tinyexr PRIVATE vendor/tinyexr)
+target_compile_options(vendor_tinyexr PRIVATE -w)
 
 add_library(macro_runtime STATIC
     runtime/src/CommandLine.cpp
@@ -505,7 +509,7 @@ target_link_libraries(macro_net PUBLIC macro_core)
 
 target_link_libraries(macro_render PUBLIC macro_gfx)
 target_link_libraries(macro_mods PUBLIC macro_wasm)
-target_link_libraries(macro_media PUBLIC vendor_basisu macro_audio)  # (audio decoding: the audio module's miniaudio)
+target_link_libraries(macro_media PUBLIC vendor_basisu vendor_tinyexr macro_audio)  # (audio decoding: the audio module's miniaudio)
 target_sources(macro_net PRIVATE vendor/monocypher/monocypher.c)
 target_include_directories(macro_net PRIVATE vendor/monocypher)
 set_source_files_properties(vendor/monocypher/monocypher.c PROPERTIES COMPILE_OPTIONS "-std=c99;-O3")

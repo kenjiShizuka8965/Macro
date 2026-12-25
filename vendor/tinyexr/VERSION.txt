@@ -1,0 +1,1 @@
+tinyexr v1.0.9 (github.com/syoyo/tinyexr, tag v1.0.9): tinyexr.h only. Built with stb's zlib (no miniz).

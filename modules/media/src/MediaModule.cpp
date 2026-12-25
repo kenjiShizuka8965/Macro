@@ -11,8 +11,9 @@
 
 #include "PlatformCodecs.hpp"
 #include "miniaudio.h"     // decoders only (the library is built once, in the audio module's vendor lib)
-#include "stb_image.h"       // declarations only: the implementation is stb_media_impl.c
+#include "stb_image.h"     // declarations only: the implementation is stb_media_impl.c
 #include "stb_image_write.h"
+#include "tinyexr.h"       // (its implementation: tinyexr_unit.cpp)
 #define QOI_NO_STDIO
 #include "Ktx2.hpp"
 #include "Animation.hpp"
@@ -31,7 +32,7 @@ namespace {
 /// JPEG (quality 90), BMP and TGA.
 class StbMediaCodecs final : public IMediaCodecs {
 public:
-    std::vector<std::string> ImageFormats() const override { return {"png", "jpg", "jpeg", "bmp", "tga", "gif", "psd", "hdr", "pic", "pnm", "ppm", "pgm", "qoi", "ktx2", "tiff", "tif", "svg"}; }
+    std::vector<std::string> ImageFormats() const override { return {"png", "jpg", "jpeg", "bmp", "tga", "gif", "psd", "hdr", "pic", "pnm", "ppm", "pgm", "qoi", "ktx2", "tiff", "tif", "svg", "exr"}; }
 
     std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
         auto fail = [&](const char* why) -> std::optional<ImageRgba8> {
@@ -39,6 +40,16 @@ public:
             return std::nullopt;
         };
         if (file.empty() || file.size() > std::size_t(INT32_MAX)) { return fail("empty or too large"); }
+        if (file.size() >= 4 && std::memcmp(file.data(), "\x76\x2f\x31\x01", 4) == 0) { // OpenEXR as 8-bit: clamped, to sRGB
+            const auto hdr = DecodeImageHdr(file, error);
+            if (!hdr) { return std::nullopt; }
+            ImageRgba8 out{hdr->width, hdr->height, std::vector<std::uint8_t>(hdr->rgba.size())};
+            for (std::size_t i = 0; i < out.rgba.size(); ++i) {
+                const float v = std::clamp(hdr->rgba[i], 0.0f, 1.0f);
+                out.rgba[i] = std::uint8_t(std::lround((i % 4 == 3 ? v : (v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1 / 2.4f) - 0.055f)) * 255.0f));
+            }
+            return out;
+        }
         if (file.size() >= 12 && std::memcmp(file.data(), "\xABKTX 20", 7) == 0) { return DecodeKtx2(file, error); } // KTX2 / Basis (Ktx2.cpp)
         if (file.size() >= 8 && (std::memcmp(file.data(), "II*", 3) == 0 || std::memcmp(file.data(), "MM\0*", 4) == 0)) { return DecodeTiff(file, error); } // (Tiff.cpp)
         { // SVG (core/Svg): text with an <svg> element - rasterised at twice its intrinsic size (crisp on high-DPI screens)
@@ -95,6 +106,19 @@ public:
             }
             ImageRgbaF out{w, h, std::vector<float>(px, px + std::size_t(w) * std::size_t(h) * 4)};
             stbi_image_free(px);
+            return out;
+        }
+        if (file.size() >= 4 && std::memcmp(file.data(), "\x76\x2f\x31\x01", 4) == 0) { // OpenEXR (tinyexr): RGBA, linear
+            float* px = nullptr;
+            int w = 0, h = 0;
+            const char* why = nullptr;
+            if (LoadEXRFromMemory(&px, &w, &h, bytes, file.size(), &why) != TINYEXR_SUCCESS || !px) {
+                if (error) { *error = why ? why : "cannot decode this OpenEXR file"; }
+                if (why) { FreeEXRErrorMessage(why); }
+                return std::nullopt;
+            }
+            ImageRgbaF out{w, h, std::vector<float>(px, px + std::size_t(w) * std::size_t(h) * 4)};
+            std::free(px);
             return out;
         }
         return IMediaCodecs::DecodeImageHdr(file, error);
@@ -375,9 +399,12 @@ public:
     }
 
     std::optional<ImageRgbaF> DecodeImageHdr(std::span<const std::byte> file, std::string* error) const override {
-        if (file.size() >= 2 && file[0] == std::byte('#') && file[1] == std::byte('?')) { // Radiance: the layer that reads it (stb)
-            for (const auto& l : m_layers) { if (auto image = l->DecodeImageHdr(file, nullptr)) { return image; } }
-            if (error) { *error = "cannot decode this Radiance .hdr file"; }
+        const bool radiance = file.size() >= 2 && file[0] == std::byte('#') && file[1] == std::byte('?');
+        const bool exr = file.size() >= 4 && std::memcmp(file.data(), "\x76\x2f\x31\x01", 4) == 0;
+        if (radiance || exr) { // float formats: the layer that reads them as floats (the built-in one), not 8-bit
+            std::string last;
+            for (auto it = m_layers.rbegin(); it != m_layers.rend(); ++it) { if (auto image = (*it)->DecodeImageHdr(file, &last)) { return image; } }
+            if (error) { *error = last.empty() ? std::string("cannot decode this HDR image") : last; }
             return std::nullopt;
         }
         return IMediaCodecs::DecodeImageHdr(file, error); // (DecodeImage through the layers, made linear)

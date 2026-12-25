@@ -68,7 +68,7 @@
 ## G2. Shapes and sky (user 21:57)
 - [x] Procedural shape library (core/render/Shapes.hpp, 24 Dec)
 - [x] Skybox manager + image-based lighting (SkyManager, gfx renderer, 24 Dec)
-- [ ] IBL on the GL renderer (only ambient colours there now); EXR on Linux/Windows (tinyexr?)
+- [ ] IBL on the GL renderer (only ambient colours there now). [x] EXR everywhere (tinyexr, 25 Dec)
 
 ## H. USD and others
 - [x] OBJ (+MTL) / PLY / STL importers (core MeshFormats, 2026-12-24)
@@ -89,7 +89,7 @@
 - [ ] render-validate on xtx-linux: standing gallery gfx vs gl mismatch (mean 14.6/255)
 - [ ] m5-air benchmark method (median-of-N after cool-down, or energy); energy attribution wrong for sub-ms ops
 - [ ] CI gates: GPU step gaps, uploads MB/frame, programs built per frame, device waits; LRU for m_litPrograms
-- [ ] Split Document.cpp (4.8k lines), module_tests.cpp, gfx_tests.cpp
+- [ ] Split module_tests.cpp, gfx_tests.cpp ([x] Document.cpp into six parts, 25 Dec)
 - [ ] gfx tests under ASan (time / subset); module tests under ASan (Vulkan / GL loader suppressions); stress: audio
       voices, UI documents
 - [ ] Cache misses ~30% in CI counters: which jobs, L1 vs LLC

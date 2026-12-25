@@ -21,6 +21,7 @@ notices are kept.
 | Vulkan headers (Khronos) | vendor/vulkan | Apache-2.0 / MIT (LICENSE.md) | Vulkan backend |
 | stb, qoi (Sean Barrett et al.; Dominic Szablewski) | vendor/stb | Public domain or MIT | images, fonts, Vorbis |
 | ufbx (Samuli Raivio) | vendor/ufbx | MIT or public domain | FBX import |
+| tinyexr 1.0.9 (Syoyo Fujita and contributors; includes OpenEXR code, ILM) | vendor/tinyexr | BSD-3-Clause (vendor/tinyexr/LICENSE) | OpenEXR HDR images |
 
 "Basis Universal" is a trademark of Binomial LLC. Basis Universal is provided "as is", without warranty of any kind
 (see Apache 2.0 §§7–8 in vendor/basisu/LICENSE).
