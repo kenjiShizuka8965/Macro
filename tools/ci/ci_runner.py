@@ -1415,6 +1415,8 @@ def jobs_for(args, home, repo, zig):
                     f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--mods']); "
                     # net::HttpClient over fetch()
                     f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--net']); "
+                    # WebP / AVIF through the browser's ImageDecoder
+                    f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'run_gfx_web_tests.py')!r}, {str(home / 'web' / 'web')!r}, '--media']); "
                     # the voice chat in two real Chrome instances through macro_relay's WebSocket port (fake microphone)
                     f"r = r or subprocess.call([sys.executable, {str(repo / 'tools' / 'web' / 'chat_web_test.py')!r}, {str(home / 'web' / 'web')!r}, {str(repo / 'zig-out' / 'bin' / 'macro_relay')!r}]); "
                     # (again with one page in a background tab: runInBackground keeps it ticking)

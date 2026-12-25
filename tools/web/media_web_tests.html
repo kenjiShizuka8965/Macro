@@ -1,0 +1,61 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>MacroEngine - media tests</title></head>
+<body style="background:#222;color:#ddd;font:14px monospace">
+<pre id="log"></pre>
+<script src="macro_web.js"></script>
+<script>
+// Runs media_web_tests.wasm (tests/media_web_tests.cpp): IMediaCodecs::StartDecodeAnimation through the page's
+// ImageDecoder, with the engine's own image imports (MacroWeb.imageImports). The title ends as PASSED or FAILED.
+(async () => {
+  const log = (s) => { document.getElementById("log").textContent += s + "\n"; console.log(s); };
+  let memory = null, line = "";
+  const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
+  const wasi = {
+    fd_write(fd, iovs, n, out) {
+      let written = 0;
+      for (let i = 0; i < n; i++) {
+        const p = dv().getUint32(iovs + i * 8, true), len = dv().getUint32(iovs + i * 8 + 4, true);
+        line += new TextDecoder().decode(u8().slice(p, p + len)); written += len;
+      }
+      let nl; while ((nl = line.indexOf("\n")) >= 0) { log(line.slice(0, nl)); line = line.slice(nl + 1); }
+      dv().setUint32(out, written, true); return 0;
+    },
+    clock_time_get(id, precision, out) { dv().setBigUint64(out, BigInt(Math.round(performance.now() * 1e6)), true); return 0; },
+    random_get(ptr, len) { crypto.getRandomValues(u8().subarray(ptr, ptr + len)); return 0; },
+    environ_sizes_get(c, s) { dv().setUint32(c, 0, true); dv().setUint32(s, 0, true); return 0; },
+    environ_get() { return 0; },
+    args_sizes_get(c, s) { dv().setUint32(c, 0, true); dv().setUint32(s, 0, true); return 0; },
+    args_get() { return 0; },
+    fd_prestat_get() { return 8; }, // (no pre-opened directories: EBADF ends libc's scan)
+    fd_prestat_dir_name() { return 8; },
+    fd_fdstat_get(fd, ptr) { dv().setUint8(ptr, fd <= 2 ? 2 : 0); return fd <= 2 ? 0 : 8; },
+    proc_exit(code) { throw new Error("exit " + code); },
+  };
+  const module = await WebAssembly.compileStreaming(fetch("media_web_tests.wasm"));
+  const imports = { macro: MacroWeb.imageImports(() => memory), wasi_snapshot_preview1: {} };
+  for (const imp of WebAssembly.Module.imports(module)) {
+    if (imp.module === "wasi_snapshot_preview1") imports.wasi_snapshot_preview1[imp.name] = wasi[imp.name] || (() => 52);
+  }
+  const instance = await WebAssembly.instantiate(module, imports);
+  memory = instance.exports.memory;
+  if (instance.exports._initialize) instance.exports._initialize();
+  for (const name of ["dot.gif", "dot.webp", "dot.avif", "README.txt"]) { // (installed next to this page)
+    const data = new Uint8Array(await (await fetch("media/" + name)).arrayBuffer()), n = new TextEncoder().encode(name);
+    const np = instance.exports.macro_web_alloc(n.length), dp = instance.exports.macro_web_alloc(data.length);
+    u8().set(n, np), u8().set(data, dp);
+    instance.exports.media_web_test_file(np, n.length, dp, data.length);
+  }
+  instance.exports.media_web_test_start();
+  const started = performance.now();
+  const tick = () => {
+    const r = instance.exports.media_web_test_poll();
+    if (r === 0 && performance.now() - started < 20000) { setTimeout(tick, 10); return; }
+    document.title = r === 1 ? "PASSED" : "FAILED";
+    log("done: " + document.title);
+  };
+  tick();
+})().catch((e) => { console.error("harness error: " + e.stack); document.title = "FAILED"; });
+</script>
+</body>
+</html>

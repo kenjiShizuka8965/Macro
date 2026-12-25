@@ -223,7 +223,9 @@ bool UiModule::PlayAnimated(ui::Node& n, EngineContext& ctx, IRenderer2D* r) {
     if (added) { // decode off the main thread: a big animation must not stall the frame
         IMediaCodecs* codecs = ctx.services->Get<IMediaCodecs>();
         auto bytes = codecs && ctx.files ? ctx.files->ReadBytes(Uri{src}) : std::nullopt;
-        if (bytes) {
+        if (bytes && (a.async = codecs->StartDecodeAnimation(*bytes, 64u << 20))) {
+            // (a backend that only decodes asynchronously: the browser's WebP / AVIF)
+        } else if (bytes) {
             a.decode = std::make_unique<AnimationDecode>();
             a.decode->bytes = std::move(*bytes), a.decode->codecs = codecs;
             a.job = ctx.jobs->Run([](void* p) {
@@ -245,6 +247,16 @@ bool UiModule::PlayAnimated(ui::Node& n, EngineContext& ctx, IRenderer2D* r) {
             m_animRenderer = r;
         }
         a.decode.reset();
+    }
+    if (a.async && a.async->Done()) { // (a still picture counts too: nothing else can decode it here)
+        if (auto result = a.async->Take(); result && !result->frames.empty()) {
+            a.anim = std::move(*result), a.animated = true;
+            TextureDesc desc;
+            desc.width = a.anim.width, desc.height = a.anim.height, desc.filter = TextureFilter::Linear;
+            a.id = r->CreateTexture(desc, a.anim.frames[0].rgba.data()), a.shown = 0;
+            m_animRenderer = r;
+        }
+        a.async.reset();
     }
     if (!a.animated || !a.id.IsValid()) { return false; }
     const double now = ctx.time ? ctx.time->elapsed : 0.0; // (scaled: a paused game holds its animations)

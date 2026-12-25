@@ -54,7 +54,7 @@
 
 ## E. Media codecs
 - [x] Animated GIF (stb) / APNG (own) / WebP (libwebpdemux, ImageIO); UI <img> animates.
-      [x] animated AVIF (libavif), async animation decode (25 Dec). [ ] WIC (Windows) animation; browser decode path (ImageDecoder) for WebP / AVIF; audio format gaps
+      [x] animated AVIF (libavif), async animation decode (25 Dec). [x] browser decode (ImageDecoder) for WebP / AVIF, media_web_tests (25 Dec). [ ] WIC (Windows) animation; audio format gaps
 
 ## F. Demo app
 - [ ] Twitch chat viewer (7TV / BTTV / FFZ emotes), web first: retained UI, media parsing, HTTP/wss. [x] web build (twitch_chat.html?channel=, 25 Dec; not yet seen against real Twitch from a browser)

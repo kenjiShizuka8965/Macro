@@ -23,6 +23,13 @@
     },
     clock_time_get(id, precision, out) { dv().setBigUint64(out, BigInt(Math.round(performance.now() * 1e6)), true); return 0; },
     random_get(ptr, len) { crypto.getRandomValues(u8().subarray(ptr, ptr + len)); return 0; },
+    environ_sizes_get(c, s) { dv().setUint32(c, 0, true); dv().setUint32(s, 0, true); return 0; },
+    environ_get() { return 0; },
+    args_sizes_get(c, s) { dv().setUint32(c, 0, true); dv().setUint32(s, 0, true); return 0; },
+    args_get() { return 0; },
+    fd_prestat_get() { return 8; }, // (no pre-opened directories: EBADF ends libc's scan)
+    fd_prestat_dir_name() { return 8; },
+    fd_fdstat_get(fd, ptr) { dv().setUint8(ptr, fd <= 2 ? 2 : 0); return fd <= 2 ? 0 : 8; },
     proc_exit(code) { throw new Error("exit " + code); },
   };
   const module = await WebAssembly.compileStreaming(fetch("net_web_tests.wasm"));

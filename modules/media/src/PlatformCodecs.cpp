@@ -451,11 +451,62 @@ public:
 #endif
 } // namespace
 
+#if defined(__wasi__)
+// The browser: WebP / AVIF (and animated GIF / PNG, but the built-in decoders take those) through the page's
+// ImageDecoder (WebCodecs; apps/web/macro_web.js imports image_decode_*). Asynchronous only: DecodeImage refuses.
+extern "C" {
+__attribute__((import_module("macro"), import_name("image_decode_start"))) int macro_image_decode_start(const void* data, int size, const char* type, int typeLength);
+__attribute__((import_module("macro"), import_name("image_decode_state"))) int macro_image_decode_state(int h); // 0 working, 1 done, 2 failed
+__attribute__((import_module("macro"), import_name("image_decode_info"))) void macro_image_decode_info(int h, std::int32_t* out4); // width, height, frames, loops
+__attribute__((import_module("macro"), import_name("image_decode_frame"))) int macro_image_decode_frame(int h, int frame, void* rgba, int capacity); // its ms
+__attribute__((import_module("macro"), import_name("image_decode_free"))) void macro_image_decode_free(int h);
+}
+class BrowserImageDecode final : public IMediaCodecs::AsyncImageDecode {
+public:
+    BrowserImageDecode(int h, std::size_t maxBytes) : m_h(h), m_max(maxBytes) {}
+    ~BrowserImageDecode() override { macro_image_decode_free(m_h); }
+    bool Done() const override { return macro_image_decode_state(m_h) != 0; }
+    std::optional<ImageAnimation> Take(std::string* error) override {
+        if (macro_image_decode_state(m_h) != 1) { if (error) { *error = "the browser cannot decode this image"; } return std::nullopt; }
+        std::int32_t info[4] = {};
+        macro_image_decode_info(m_h, info);
+        const std::size_t frameBytes = std::size_t(std::max(0, info[0])) * std::size_t(std::max(0, info[1])) * 4;
+        if (frameBytes == 0 || info[2] <= 0 || frameBytes * std::size_t(info[2]) > m_max) { if (error) { *error = "empty or too large"; } return std::nullopt; }
+        ImageAnimation a;
+        a.width = info[0], a.height = info[1], a.loops = std::max(0, info[3]);
+        a.frames.resize(std::size_t(info[2]));
+        for (int i = 0; i < info[2]; ++i) {
+            a.frames[std::size_t(i)].rgba.resize(frameBytes);
+            a.frames[std::size_t(i)].durationMs = std::max(10, macro_image_decode_frame(m_h, i, a.frames[std::size_t(i)].rgba.data(), int(frameBytes)));
+        }
+        return a;
+    }
+private:
+    int m_h;
+    std::size_t m_max;
+};
+class BrowserImageCodecs final : public IMediaCodecs {
+public:
+    std::vector<std::string> ImageFormats() const override { return {"webp", "avif"}; }
+    std::optional<ImageRgba8> DecodeImage(std::span<const std::byte>, std::string* error) const override { return Fail(error, "decoded asynchronously in the browser"); }
+    ByteBuffer EncodeImage(const ImageRgba8&, std::string_view) const override { return {}; }
+    std::unique_ptr<AsyncImageDecode> StartDecodeAnimation(std::span<const std::byte> file, std::size_t maxBytes) const override {
+        const std::string format = SniffImageFormat(file);
+        if (format != "webp" && format != "avif") { return nullptr; }
+        const std::string type = "image/" + format;
+        const int h = macro_image_decode_start(file.data(), int(file.size()), type.data(), int(type.size()));
+        return h > 0 ? std::make_unique<BrowserImageDecode>(h, maxBytes) : nullptr;
+    }
+};
+#endif
+
 std::unique_ptr<IMediaCodecs> CreatePlatformCodecs() {
 #if defined(__APPLE__)
     return std::make_unique<AppleImageCodecs>();
 #elif defined(_WIN32)
     return std::make_unique<WicImageCodecs>();
+#elif defined(__wasi__)
+    return std::make_unique<BrowserImageCodecs>();
 #else
     return nullptr;
 #endif

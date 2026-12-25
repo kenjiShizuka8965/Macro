@@ -202,6 +202,20 @@ public:
         if (error) { *error = "this media backend cannot decode video"; }
         return nullptr;
     }
+    /// A decode that finishes later (IMediaCodecs::StartDecodeAnimation): poll Done() once a frame, then Take().
+    class AsyncImageDecode {
+    public:
+        virtual ~AsyncImageDecode() = default;
+        virtual bool Done() const = 0;
+        /// The frames (a still image: one), or nullopt and `error`. Call once, after Done().
+        virtual std::optional<ImageAnimation> Take(std::string* error = nullptr) = 0;
+    };
+    /// Starts decoding `file` without blocking, for backends that can only decode asynchronously (the browser's
+    /// ImageDecoder: WebP / AVIF on the web). Null: this backend decodes synchronously (DecodeAnimation, on a job).
+    virtual std::unique_ptr<AsyncImageDecode> StartDecodeAnimation(std::span<const std::byte> file, std::size_t maxBytes = 256u << 20) const {
+        (void)file, (void)maxBytes;
+        return nullptr;
+    }
 };
 
 } // namespace macro

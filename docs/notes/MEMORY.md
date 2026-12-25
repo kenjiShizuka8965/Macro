@@ -327,3 +327,4 @@ cd /home/claude/work/MacroEngine && python3 tools/build_doc.py --game ../TurboRa
   (main, sha1 objects). /home/claude/work/TurboRacers is a stale duplicate (no remote, own history) - don't use it;
   ask before deleting. Engine pinned 0a420ab (57c12d9). zig-pkg/ copied in; sandbox proxy breaks zig's own fetch.
 - (24 Dec) zig does NOT always rebuild after editing a .inc (PosixCodecs.inc): touch the including .cpp
+- 25 Dec: after inserting a virtual into IMediaCodecs (middle of the class), module_tests crashed in TestVoice (heap corruption) until the dependents were touched/rebuilt - zig's C++ header tracking left a stale object. After a vtable / struct change in a widely included header: touch the .cpp files that include it (grep -rl) before trusting test results. Also: add new virtuals at the END of interfaces.

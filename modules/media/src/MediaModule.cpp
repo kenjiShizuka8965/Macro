@@ -364,6 +364,16 @@ public:
         return std::nullopt;
     }
 
+    std::unique_ptr<AsyncImageDecode> StartDecodeAnimation(std::span<const std::byte> file, std::size_t maxBytes) const override {
+        const std::string format = SniffImageFormat(file);
+        for (std::size_t i = 0; i < m_layers.size(); ++i) { // (the first layer that lists the format and decodes asynchronously)
+            const auto& f = m_formats[i];
+            if (!format.empty() && std::find(f.begin(), f.end(), format) == f.end()) { continue; }
+            if (auto d = m_layers[i]->StartDecodeAnimation(file, maxBytes)) { return d; }
+        }
+        return nullptr;
+    }
+
     std::optional<ImageRgbaF> DecodeImageHdr(std::span<const std::byte> file, std::string* error) const override {
         if (file.size() >= 2 && file[0] == std::byte('#') && file[1] == std::byte('?')) { // Radiance: the layer that reads it (stb)
             for (const auto& l : m_layers) { if (auto image = l->DecodeImageHdr(file, nullptr)) { return image; } }

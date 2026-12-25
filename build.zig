@@ -546,6 +546,22 @@ pub fn build(b: *std.Build) void {
         for ([_]*std.Build.Step.Compile{ net, core }) |lib| net_tests.root_module.linkLibrary(lib);
         b.getInstallStep().dependOn(&b.addInstallArtifact(net_tests, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
         b.installFile("tools/web/net_web_tests.html", "web/net_web_tests.html");
+        // The browser's image decoder behind IMediaCodecs: zig-out/web/media_web_tests.html, run by run_gfx_web_tests.py --media.
+        const media_tests = b.addExecutable(.{ .name = "media_web_tests", .root_module = newModule(ctx) });
+        media_tests.wasi_exec_model = .reactor;
+        media_tests.entry = .disabled;
+        media_tests.rdynamic = true;
+        media_tests.initial_memory = 64 * 1024 * 1024;
+        media_tests.max_memory = 512 * 1024 * 1024;
+        media_tests.root_module.addCSourceFiles(.{ .root = b.path("tests"), .files = &.{"media_web_tests.cpp"}, .flags = ctx.cpp });
+        addAllPublicIncludes(b, media_tests.root_module);
+        for ([_]*std.Build.Step.Compile{ media, core }) |lib| media_tests.root_module.linkLibrary(lib);
+        b.getInstallStep().dependOn(&b.addInstallArtifact(media_tests, .{ .dest_dir = .{ .override = .{ .custom = "web" } } }).step);
+        b.installFile("tools/web/media_web_tests.html", "web/media_web_tests.html");
+        b.installFile("tests/data/anim/dot.gif", "web/media/dot.gif");
+        b.installFile("tests/data/anim/dot.webp", "web/media/dot.webp");
+        b.installFile("tests/data/anim/dot.avif", "web/media/dot.avif");
+        b.installFile("tests/data/tls/README.txt", "web/media/README.txt");
         // The voice / text chat in the browser (apps/voice_chat): zig-out/web/voice_chat.html, joins over WebSocket.
         const chat_web = b.addExecutable(.{ .name = "voice_chat", .root_module = newModule(ctx) });
         chat_web.wasi_exec_model = .reactor;

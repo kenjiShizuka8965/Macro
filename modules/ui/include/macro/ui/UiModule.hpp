@@ -105,6 +105,7 @@ private:
     struct AnimatedImage {
         ImageAnimation anim; TextureId id{}; std::size_t shown = SIZE_MAX; double start = -1; bool animated = false;
         std::unique_ptr<AnimationDecode> decode; JobHandle job{}; ///< while decoding (the still picture shows meanwhile)
+        std::unique_ptr<IMediaCodecs::AsyncImageDecode> async;     ///< (or: the browser decoding it)
     };
     std::unordered_map<std::string, AnimatedImage> m_animated; ///< <img src> GIF / APNG / WebP: decoded frames, played into a texture
     struct QrImage { TextureId id{}; int size = 0; };

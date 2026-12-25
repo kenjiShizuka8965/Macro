@@ -517,6 +517,62 @@ onmessage = (e) => {
       http_free(h) { const f = fetches[h - 1]; if (f) { if (f.state === 0) f.abort.abort(); fetches[h - 1] = null; } },
     };
   }
+  // IMediaCodecs::StartDecodeAnimation in the browser: WebP / AVIF (stills and animations) through ImageDecoder
+  // (WebCodecs), every frame composited to RGBA on a canvas; without ImageDecoder, createImageBitmap (one frame).
+  function imageImports(getMemory) {
+    const decodes = [], bytes = () => new Uint8Array(getMemory().buffer);
+    const str = (ptr, len) => decoder.decode(unshared(bytes().subarray(ptr, ptr + len)));
+    const toRgba = (source, w, h) => {
+      const canvas = new OffscreenCanvas(w, h), g = canvas.getContext("2d", { willReadFrequently: true });
+      g.clearRect(0, 0, w, h);
+      g.drawImage(source, 0, 0, w, h);
+      return new Uint8Array(g.getImageData(0, 0, w, h).data.buffer);
+    };
+    async function run(d, data, type) {
+      if (typeof ImageDecoder !== "undefined" && await ImageDecoder.isTypeSupported(type)) {
+        const dec = new ImageDecoder({ data, type });
+        await dec.tracks.ready;
+        const track = dec.tracks.selectedTrack;
+        await dec.completed;
+        const count = Math.max(1, track ? track.frameCount : 1);
+        d.loops = track && Number.isFinite(track.repetitionCount) ? track.repetitionCount : 0;
+        for (let i = 0; i < count; i++) {
+          const { image } = await dec.decode({ frameIndex: i });
+          if (i === 0) { d.width = image.displayWidth; d.height = image.displayHeight; }
+          d.frames.push({ rgba: toRgba(image, d.width, d.height), ms: Math.round((image.duration || 100000) / 1000) });
+          image.close();
+        }
+        dec.close();
+      } else {
+        const bitmap = await createImageBitmap(new Blob([data], { type }));
+        d.width = bitmap.width, d.height = bitmap.height;
+        d.frames.push({ rgba: toRgba(bitmap, d.width, d.height), ms: 100 });
+        bitmap.close();
+      }
+    }
+    return {
+      image_decode_start(ptr, size, typePtr, typeLen) {
+        const d = { state: 0, width: 0, height: 0, loops: 0, frames: [] };
+        run(d, bytes().slice(ptr, ptr + size), str(typePtr, typeLen)).then(() => { d.state = d.frames.length ? 1 : 2; },
+          (e) => { console.warn("MacroEngine web: image decode", e && e.message ? e.message : e); d.state = 2; });
+        let h = decodes.indexOf(null);
+        if (h < 0) { decodes.push(d); h = decodes.length - 1; } else decodes[h] = d;
+        return h + 1;
+      },
+      image_decode_state(h) { const d = decodes[h - 1]; return d ? d.state : 2; },
+      image_decode_info(h, out) {
+        const d = decodes[h - 1], v = new Int32Array(getMemory().buffer, out, 4);
+        v[0] = d ? d.width : 0, v[1] = d ? d.height : 0, v[2] = d ? d.frames.length : 0, v[3] = d ? d.loops : 0;
+      },
+      image_decode_frame(h, i, ptr, cap) {
+        const d = decodes[h - 1], f = d && d.frames[i];
+        if (!f) return 0;
+        if (cap >= f.rgba.length) bytes().set(f.rgba, ptr);
+        return f.ms;
+      },
+      image_decode_free(h) { if (decodes[h - 1]) decodes[h - 1] = null; },
+    };
+  }
   const macroImports = {
     spawn_worker(index, stackTop, tls, shared) {
       workerUrl ??= URL.createObjectURL(new Blob([WORKER_SOURCE], { type: "text/javascript" }));
@@ -576,6 +632,7 @@ onmessage = (e) => {
     },
     ws_close(h) { const s = sockets[h - 1]; if (s) { s.state = 2; s.queue = []; try { s.ws && s.ws.close(); } catch (e) {} } },
     ...httpImports(() => memory),
+    ...imageImports(() => memory),
     // IFileDialogs::Open: a hidden <input type=file>; answers with macro_web_picked_file/_done.
     file_open(request, acceptPtr, acceptLen, multiple) {
       const input = Object.assign(document.createElement("input"), { type: "file", multiple: !!multiple,
@@ -828,5 +885,5 @@ onmessage = (e) => {
   // storage / restoreStorage: exposed for the file system storage tests (tools/web/fs_web_tests.html); the
   // engine start() uses them through the same objects.
   return { start, onLog: null, get exports() { return exports; }, get memory() { return memory; }, get workers() { return workers.length; },
-           get storage() { return storage; }, restoreStorage, wasmBridge, httpImports };
+           get storage() { return storage; }, restoreStorage, wasmBridge, httpImports, imageImports };
 })();
