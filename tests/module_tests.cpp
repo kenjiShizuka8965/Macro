@@ -4204,6 +4204,19 @@ void TestSpatialAudio() {
     world.Add<SpatialListener>(second, SpatialListener{1});
     spatial.Update(world, 1.0f / 60);
     CHECK(mixer.mixes[3].gain > 0.99f);
+    // Two listeners, one reverb: blended by how loud each one's voices were (here the second hears voice 3 at full
+    // gain, the first hears 1 and 2 at 0.5 and 1): with only the first in a hall, the amount lands between 0 and 1.
+    {
+        const Entity hall = world.Create();
+        world.Add<Transform3D>(hall, {{0, 0, 0}, {}, {1, 1, 1}});
+        world.Add<ReverbZone>(hall, ReverbZone{{5, 3, 5}, 2.0f, 0, {}});
+        spatial.Update(world, 1.0f / 60), spatial.Update(world, 1.0f / 60);
+        const float blended = world.GetResource<AudioEnvironment>()->amount;
+        std::printf("spatial: two listeners, one in a hall: reverb amount %.2f\n", blended);
+        CHECK(blended > 0.3f && blended < 0.8f);
+        world.Destroy(hall);
+    }
+    world.Destroy(second);
     // Reverb zones: the first listener (at the origin) inside a hall, then at the edge of its blend.
     const Entity hall = world.Create();
     world.Add<Transform3D>(hall, {{0, 0, 0}, {}, {1, 1, 1}});
@@ -4230,6 +4243,10 @@ void TestSpatialAudio() {
     const AudioEnvironment* env = world.GetResource<AudioEnvironment>();
     std::printf("spatial: estimated room amount %.2f size %.2f pre-delay %.1f ms\n", env->amount, env->reverb.roomSize, env->reverb.preDelayMs);
     CHECK(env->amount > 0.95f && env->reverb.roomSize > 0.8f);
+    // early reflections off the box's walls reach the mix of the source ahead (delays from the image sources)
+    const VoiceMix withEchoes = mixer.mixes[2];
+    std::printf("spatial: %u early reflections, first %.1f ms at %.2f, pan %.2f\n", unsigned(withEchoes.reflectionCount), withEchoes.reflections[0].delayMs, withEchoes.reflections[0].gain, withEchoes.reflections[0].pan);
+    CHECK(withEchoes.reflectionCount >= 2 && withEchoes.reflections[0].delayMs > 0.5f && withEchoes.reflections[0].delayMs < 40.0f && withEchoes.reflections[0].gain > 0.05f);
     spatial.SetAcoustics(nullptr);
     (void)ahead, (void)farLeft;
 }
@@ -6402,6 +6419,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "chat") { TestChatRoom(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "physics3d") { TestPhysicsJoints2D(); TestPhysics3D(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "spatial") { TestSpatialAudio(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "codecs") { TestMediaCodecs(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }

@@ -1,5 +1,6 @@
 // Projectile ballistics and swept collision (see Projectiles.hpp).
 #include "macro/core/Projectiles.hpp"
+#include "macro/core/audio/Dsp.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -29,7 +30,7 @@ float Atmosphere::Density() const {
     const float vapour = std::clamp(humidity, 0.0f, 1.0f) * saturation;
     return (pressurePa - vapour) / (287.058f * temperatureK) + vapour / (461.495f * temperatureK);
 }
-float Atmosphere::SpeedOfSound() const { return std::sqrt(1.4f * 287.058f * std::max(temperatureK, 1.0f)); }
+float Atmosphere::SpeedOfSound() const { return dsp::SpeedOfSound(temperatureK); }
 
 // ---- terrain ---------------------------------------------------------------------------------------------------------
 

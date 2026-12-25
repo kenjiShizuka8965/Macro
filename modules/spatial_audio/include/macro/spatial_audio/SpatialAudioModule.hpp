@@ -3,7 +3,9 @@
 // after the audio module in apps that want distance models, Doppler, occlusion, air absorption, 3D panning or
 // binaural (VR / headphones) placement; without it the audio module pans 2D sounds itself.
 
+#include <array>
 #include <memory>
+#include <unordered_map>
 
 #include "macro/core/Module.hpp"
 #include "macro/core/audio/ISpatialAudio.hpp"
@@ -40,10 +42,19 @@ private:
     const IOcclusionQuery* m_occlusion = nullptr;
     float m_speedOfSound = 343.0f;
     const dsp::AcousticScene* m_acoustics = nullptr;
-    AudioEnvironment m_room;      ///< smoothed estimate
-    AudioEnvironment m_roomTarget; ///< last estimate
-    Vec3 m_roomAt{1e9f, 1e9f, 1e9f};
-    float m_roomAge = 1e9f;
+    /// Per listener (by player): its room (smoothed estimate, last estimate, where / when it was cast) and how loud
+    /// the voices it mixed were last frame - the reverb follows the listeners that hear the most.
+    struct ListenerRoom { AudioEnvironment room, target; Vec3 at{1e9f, 1e9f, 1e9f}; float age = 1e9f, energy = 0, nextEnergy = 0; };
+    std::array<ListenerRoom, 8> m_rooms{};
+    float m_roomAge = 1e9f; ///< (SetAcoustics: re-cast every room now)
+    /// Early reflections per emitter (entity): refreshed every 0.1 s for the listener that hears it best.
+    struct Reflections { float age = 1e9f; std::uint8_t count = 0; std::array<ReflectionTap, 4> taps{}; std::uint32_t seen = 0; };
+    std::unordered_map<std::uint64_t, Reflections> m_reflections;
+    std::uint32_t m_frame = 0;
+public:
+    /// Gain a fully blocked source keeps (sound bending round the wall: until diffraction is modelled).
+    float occlusionLeak = 0.2f;
+    bool earlyReflections = true; ///< image-source reflections from the acoustic scene
 };
 
 class SpatialAudioModule final : public IModule {

@@ -186,6 +186,9 @@ float DistanceGain(DistanceModel model, float distance, float reference, float m
 
 /// Doppler pitch factor (Web Audio / OpenAL formula): velocities projected on the listener->source direction,
 /// positive = moving towards the other. Clamped so a source near the speed of sound does not explode.
+/// Speed of sound in air (m/s) at a temperature (kelvin): sqrt(gamma R T) for dry air, 343.2 at 20 C. The one
+/// definition audio and ballistics share (Projectiles' Atmosphere::SpeedOfSound calls it).
+inline float SpeedOfSound(float temperatureK = 293.15f) { return std::sqrt(1.4f * 287.058f * std::max(temperatureK, 1.0f)); }
 float DopplerFactor(float listenerSpeedTowardsSource, float sourceSpeedTowardsListener, float speedOfSound = 343.0f);
 
 /// Air absorption: a low-pass cutoff falling with distance (ISO 9613-1 trend: ~ -1 dB at 10 kHz per 10 m).

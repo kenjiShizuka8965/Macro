@@ -3,11 +3,19 @@
 // voices are mixed" (the audio backend). It lives in core so the spatial-audio module and the audio
 // module can both use it without depending on each other (NFR-01). The audio module provides IVoiceMixer as a
 // service; while an ISpatialAudio service exists, its emitters take their mix from it.
+#include <array>
 #include <cstdint>
 #include <span>
 #include "macro/core/NonCopyable.hpp"
 
 namespace macro {
+
+/// One early reflection of a voice: a delayed, quieter, panned copy (the image-source paths of the acoustics).
+struct ReflectionTap {
+    float delayMs = 0;  ///< after the direct sound
+    float gain = 0;     ///< relative to the direct sound
+    float pan = 0;      ///< -1 left .. 1 right
+};
 
 /// Per-voice parameters set every frame by whoever spatialises the voice.
 struct VoiceMix {
@@ -17,6 +25,8 @@ struct VoiceMix {
     float lowPassHz = 22050.0f; ///< occlusion / distance air absorption
     float azimuth = 0.0f, elevation = 0.0f; ///< radians, 0 = ahead, + = right / up: for binaural (HRTF) rendering
     bool binaural = false;    ///< render with azimuth/elevation (headphones, VR) instead of pan
+    std::uint8_t reflectionCount = 0;           ///< early reflections in use (0: none)
+    std::array<ReflectionTap, 4> reflections{}; ///< strongest first
 };
 
 /// Component kept by the audio module on every entity whose sound is playing: which voice it is, so the spatial

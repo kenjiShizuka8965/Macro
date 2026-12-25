@@ -112,7 +112,7 @@ AcousticScene::Room AcousticScene::EstimateRoom(Vec3 listener, int rays, float m
     room.reverb.roomSize = std::clamp((g - 0.7f) / 0.28f, 0.0f, 1.0f);
     room.reverb.damping = std::clamp(room.absorption * 1.5f, 0.1f, 0.9f);
     room.reverb.wet = 0.35f, room.reverb.dry = 1.0f, room.reverb.width = 1.0f;
-    room.reverb.preDelayMs = std::clamp(room.meanFreePath / kSpeedOfSound * 1000.0f, 0.0f, 80.0f);
+    room.reverb.preDelayMs = std::clamp(room.meanFreePath / speedOfSound * 1000.0f, 0.0f, 80.0f);
     room.amount = room.enclosure;
     return room;
 }
@@ -142,7 +142,7 @@ std::size_t AcousticScene::EarlyReflections(Vec3 listener, Vec3 emitter, std::sp
         const Vec3 point = listener + dir * h.t;
         if (Transmission(point + pl.n * 1e-3f, emitter) < 0.999f) { continue; } // ...and see the emitter
         const float absorption = m_materials[m_tris[h.triangle].material].absorption;
-        found.push_back({point, dir, (pathLen - direct) / kSpeedOfSound, std::sqrt(1.0f - absorption) * direct / pathLen});
+        found.push_back({point, dir, (pathLen - direct) / speedOfSound, std::sqrt(1.0f - absorption) * direct / pathLen});
     }
     std::sort(found.begin(), found.end(), [](const Reflection& a, const Reflection& b) { return a.gain > b.gain; });
     const std::size_t n = std::min(found.size(), out.size());

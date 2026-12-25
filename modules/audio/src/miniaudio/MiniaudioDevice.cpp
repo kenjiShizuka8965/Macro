@@ -93,13 +93,63 @@ void ProcessBinauralNode(ma_node* node, const float** in, ma_uint32* inCount, fl
 }
 ma_node_vtable g_binauralVtable = {ProcessBinauralNode, nullptr, 1, 1, 0};
 
-/// Optional per-voice nodes between the sound and its bus: [binaural] -> [low-pass] -> group.
+/// Early reflections: the input plus up to 4 delayed (<= 200 ms), panned, quieter copies of its mono mix. Taps are set
+/// from the game thread (atomics); gains glide per block and delays move gradually so changes do not click.
+struct ReflectionsNode {
+    ma_node_base base{};
+    static constexpr std::size_t kRing = 16384; // (> 200 ms at 48 kHz, a power of two)
+    std::unique_ptr<float[]> ring; ///< allocated with the node (only voices with reflections pay for it)
+    std::size_t write = 0;
+    float sampleRate = 48000.0f;
+    struct Tap { std::atomic<float> delay{0}, gain{0}, pan{0}; float curDelay = 0, curGain = 0; };
+    std::array<Tap, 4> taps{};
+    std::atomic<int> count{0};
+};
+void ProcessReflectionsNode(ma_node* node, const float** in, ma_uint32* inCount, float** out, ma_uint32* outCount) {
+    auto* n = static_cast<ReflectionsNode*>(node);
+    const ma_uint32 frames = std::min(*inCount, *outCount);
+    const int count = std::clamp(n->count.load(std::memory_order_relaxed), 0, 4);
+    for (ma_uint32 i = 0; i < frames; ++i) { // stereo in -> the same stereo out, mono history into the ring
+        const float l = in[0][i * 2], r = in[0][i * 2 + 1];
+        out[0][i * 2] = l, out[0][i * 2 + 1] = r;
+        n->ring[(n->write + i) & (ReflectionsNode::kRing - 1)] = (l + r) * 0.5f;
+    }
+    for (int t = 0; t < 4; ++t) {
+        ReflectionsNode::Tap& tap = n->taps[std::size_t(t)];
+        const float targetGain = t < count ? tap.gain.load(std::memory_order_relaxed) : 0.0f;
+        const float targetDelay = std::clamp(tap.delay.load(std::memory_order_relaxed) * n->sampleRate / 1000.0f, 1.0f, float(ReflectionsNode::kRing - 2));
+        if (tap.curGain == 0.0f && targetGain == 0.0f) { tap.curDelay = targetDelay; continue; }
+        if (tap.curGain == 0.0f) { tap.curDelay = targetDelay; } // (starting from silence: jump)
+        const float pan = std::clamp(tap.pan.load(std::memory_order_relaxed), -1.0f, 1.0f);
+        const float gl = std::sqrt(0.5f * (1.0f - pan)), gr = std::sqrt(0.5f * (1.0f + pan));
+        const float g0 = tap.curGain, d0 = tap.curDelay;
+        const float maxMove = 0.05f * float(frames); // delay glides at most 5 % pitch shift
+        const float d1 = d0 + std::clamp(targetDelay - d0, -maxMove, maxMove);
+        for (ma_uint32 i = 0; i < frames; ++i) {
+            const float f = float(i) / float(frames);
+            const float delay = d0 + (d1 - d0) * f, gain = g0 + (targetGain - g0) * f;
+            const float pos = float(n->write + i) - delay;
+            const float fl = std::floor(pos);
+            const std::size_t a = std::size_t(std::int64_t(fl)) & (ReflectionsNode::kRing - 1), b = (a + 1) & (ReflectionsNode::kRing - 1);
+            const float s = n->ring[a] + (n->ring[b] - n->ring[a]) * (pos - fl);
+            out[0][i * 2] += s * gain * gl, out[0][i * 2 + 1] += s * gain * gr;
+        }
+        tap.curGain = targetGain, tap.curDelay = d1;
+    }
+    n->write = (n->write + frames) & (ReflectionsNode::kRing - 1);
+    *outCount = frames;
+}
+ma_node_vtable g_reflectionsVtable = {ProcessReflectionsNode, nullptr, 1, 1, 0};
+
+/// Optional per-voice nodes between the sound and its bus: [binaural] -> [low-pass] -> [reflections] -> group.
 struct VoiceNodes {
     ma_lpf_node lowPass{};
     bool hasLowPass = false;
     float cutoff = 22050.0f;
     BinauralNode binaural{};
     bool hasBinaural = false, binauralOn = false;
+    ReflectionsNode reflections{};
+    bool hasReflections = false;
 };
 
 struct StreamSource;
@@ -535,6 +585,30 @@ public:
         }
     }
 
+    void SetVoiceReflections(VoiceHandle handle, std::span<const ReflectionTap> taps) override {
+        Voice* v = Find(handle);
+        if (!v || (taps.empty() && (!v->nodes || !v->nodes->hasReflections))) { return; }
+        VoiceNodes& n = Nodes(*v);
+        if (!n.hasReflections) {
+            const ma_uint32 ch = ma_engine_get_channels(&m_engine);
+            if (ch != 2) { return; } // (stereo mixes only)
+            n.reflections.sampleRate = float(ma_engine_get_sample_rate(&m_engine));
+            n.reflections.ring = std::make_unique<float[]>(ReflectionsNode::kRing);
+            ma_node_config cfg = ma_node_config_init();
+            cfg.vtable = &g_reflectionsVtable, cfg.pInputChannels = &ch, cfg.pOutputChannels = &ch;
+            if (ma_node_init(ma_engine_get_node_graph(&m_engine), &cfg, nullptr, &n.reflections.base) != MA_SUCCESS) { return; }
+            n.hasReflections = true;
+            Rewire(*v);
+        }
+        const std::size_t count = std::min<std::size_t>(taps.size(), 4);
+        for (std::size_t i = 0; i < count; ++i) {
+            n.reflections.taps[i].delay.store(std::clamp(taps[i].delayMs, 0.0f, 200.0f), std::memory_order_relaxed);
+            n.reflections.taps[i].gain.store(std::clamp(taps[i].gain, 0.0f, 1.0f), std::memory_order_relaxed);
+            n.reflections.taps[i].pan.store(taps[i].pan, std::memory_order_relaxed);
+        }
+        n.reflections.count.store(int(count), std::memory_order_relaxed);
+    }
+
     void SetVoiceBinaural(VoiceHandle handle, bool enabled, float azimuth, float elevation) override {
         Voice* v = Find(handle);
         if (!v || (!enabled && (!v->nodes || !v->nodes->binauralOn))) { return; }
@@ -737,6 +811,7 @@ private:
         if (v.nodes) {
             if (v.nodes->hasBinaural) { ma_node_uninit(&v.nodes->binaural.base, nullptr); }
             if (v.nodes->hasLowPass) { ma_lpf_node_uninit(&v.nodes->lowPass, nullptr); }
+            if (v.nodes->hasReflections) { ma_node_uninit(&v.nodes->reflections.base, nullptr); }
             v.nodes.reset();
         }
         v.active = false;
@@ -745,10 +820,11 @@ private:
         if (!v.nodes) { v.nodes = std::make_unique<VoiceNodes>(); }
         return *v.nodes;
     }
-    /// sound -> [binaural] -> [low-pass] -> bus, for the nodes that are on.
+    /// sound -> [binaural] -> [low-pass] -> [reflections] -> bus, for the nodes that are on.
     void Rewire(Voice& v) {
         VoiceNodes& n = *v.nodes;
         ma_node* next = v.destination;
+        if (n.hasReflections) { ma_node_attach_output_bus(&n.reflections.base, 0, next, 0), next = &n.reflections.base; }
         if (n.hasLowPass) { ma_node_attach_output_bus(&n.lowPass, 0, next, 0), next = &n.lowPass; }
         if (n.hasBinaural && n.binauralOn) { ma_node_attach_output_bus(&n.binaural.base, 0, next, 0), next = &n.binaural.base; }
         else if (n.hasBinaural) { ma_node_detach_output_bus(&n.binaural.base, 0); }

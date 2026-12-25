@@ -63,7 +63,7 @@ public:
     /// by `rays` probes from the listener. Returns how many were written (strongest first).
     std::size_t EarlyReflections(Vec3 listener, Vec3 emitter, std::span<Reflection> out, int rays = 64) const;
 
-    static constexpr float kSpeedOfSound = 343.0f;
+    float speedOfSound = SpeedOfSound(); ///< m/s for reflection delays and pre-delay (set from the air's temperature)
     /// Unit directions spread evenly over the sphere (Fibonacci lattice), the same set every call.
     static Vec3 SphereDirection(int i, int count);
 

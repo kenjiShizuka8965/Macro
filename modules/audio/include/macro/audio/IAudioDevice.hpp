@@ -117,6 +117,9 @@ public:
     /// Binaural placement (headphones / VR) instead of the pan: azimuth/elevation in radians (0 = ahead, + = right /
     /// up). Backends without it keep panning.
     virtual void SetVoiceBinaural(VoiceHandle voice, bool enabled, float azimuth, float elevation) { (void)voice, (void)enabled, (void)azimuth, (void)elevation; }
+    /// Early reflections for a voice (up to 4 delayed, panned copies up to 200 ms; empty = off). Backends without
+    /// them ignore it.
+    virtual void SetVoiceReflections(VoiceHandle voice, std::span<const ReflectionTap> taps) { (void)voice, (void)taps; }
     /// Measured HRIRs for binaural voices (HRTF convolution); null = the spherical head model. Applies to voices
     /// made binaural after the call. The set's sample rate must match the device's, else it is refused (false).
     virtual bool SetHrtf(std::shared_ptr<const dsp::HrirSet> set) { (void)set; return false; }

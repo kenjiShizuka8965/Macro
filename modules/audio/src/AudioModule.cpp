@@ -301,6 +301,7 @@ void AudioModule::UpdateEmitters(EngineContext& ctx, World& world, const FrameTi
                     m_device->SetVoiceLowPass(em.voice, lowPass);
                     const VoiceMix mix = m_mixer->Mix(em.voice.value);
                     m_device->SetVoiceBinaural(em.voice, mix.binaural, mix.azimuth, mix.elevation);
+                    m_device->SetVoiceReflections(em.voice, std::span<const ReflectionTap>(mix.reflections.data(), std::min<std::size_t>(mix.reflectionCount, mix.reflections.size())));
                 }
             }
         }
