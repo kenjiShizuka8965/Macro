@@ -1,5 +1,6 @@
 #include "macro/render/RenderModule.hpp"
 #include "macro/core/media/SpriteSheet.hpp"
+#include "macro/core/Tilemap.hpp"
 #include "macro/core/Utf8Path.hpp" // OpenFileUtf8 (--screenshot-at)
 #include "macro/core/Profiler.hpp"
 #include "macro/core/Settings.hpp"
@@ -678,6 +679,17 @@ void RenderModule::RecordWorld(EngineContext& ctx, World& world, const FrameTime
         c.center = Interpolate(wt, time.interpolation).position;
         m_renderer->SetCamera(c);
     });
+
+    {   // tilemaps: the camera's view (its rotated extent's bounding box) picks the chunks
+        const Camera2D& cam = m_renderer->GetCamera();
+        const Vec2 ext = cam.VisibleExtent(m_renderer->ViewportPixels()) * 0.5f;
+        const float cs = std::fabs(std::cos(cam.rotation)), sn = std::fabs(std::sin(cam.rotation));
+        const Vec2 half{ext.x * cs + ext.y * sn, ext.x * sn + ext.y * cs};
+        const Rect view{cam.center - half, cam.center + half};
+        world.Each<TilemapLayer>([&](Entity, TilemapLayer& t) {
+            if (t.visible && t.map) { t.map->Draw(*m_renderer, view, time.elapsed, t.layer, t.drawLayer, t.tileSet); }
+        });
+    }
 
     world.Each<Sprite, WorldTransform>([&](Entity, Sprite& sprite, WorldTransform& wt) {
         if (!sprite.visible) { return; }

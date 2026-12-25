@@ -114,6 +114,7 @@ add_library(macro_core STATIC
     core/src/SaveGame.cpp
     core/src/media/ImageOps.cpp
     core/src/media/SpriteSheet.cpp
+    core/src/Tilemap.cpp
     core/src/Celestial.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp

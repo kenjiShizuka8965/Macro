@@ -1886,3 +1886,13 @@
 - New ECS component SpriteClip (render module plays atlas-frame clips on a Sprite; trimmed frames keep size/pivot
   steady via baseSize/basePivot). Components must be trivially copyable, so it holds a raw `const Clip*`.
 - Core test TestSpriteSheets. Full touch rebuild + cache epoch "2026-12-25-spriteclip"; wasm + Windows builds ok.
+
+## 2026-12-25 06:30 — Tier 2.12 (runtime): tilemaps (core/Tilemap.hpp)
+- macro::tiles: sparse 32x32 chunks x layers (negative coords, empty chunks freed), TileSet (grid uvs, inset,
+  per-tile flags Solid/OneWay/Hazard/Ladder/Water, animations), autotiling (Blob47 with corner reduction, Edge16,
+  stable random variants), SolidRects (greedy merge for physics), Raycast (DDA), MoveBox (axis-separated, one-way
+  platforms, drop-through), cached chunk meshes (flips/transpose, animated tiles rebuild per frame step) drawn with
+  one DrawMesh per visible chunk. Tiled JSON import (finite/infinite, CSV/base64, groups, external .tsj, flip bits,
+  properties -> flags, animations) and export (round trip keeps offsets). Coordinates from files clamped to ±2^24.
+- ECS component TilemapLayer (render module draws visible chunks of the main camera's view).
+- Core test TestTilemaps (65k-tile autotile paint ~13 ms, mesh 64 chunks ~1 ms). Tiled + sheet JSON added to fuzz.

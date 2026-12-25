@@ -55,6 +55,7 @@
 #include "macro/core/Projectiles.hpp"
 #include "macro/core/media/ImageOps.hpp"
 #include "macro/core/media/SpriteSheet.hpp"
+#include "macro/core/Tilemap.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -1050,6 +1051,122 @@ void TestSpriteSheets() {
     }
     CHECK(!ParseSheetJson("{\"frames\": {}}", &err) && !ParseSheetJson("[1]", &err));
     std::printf("sprite sheets: grid + guess, islands (merge, specks), MaxRects atlas %dx%d (41 images, trim, extrude), Aseprite JSON, ping-pong / reverse clips\n", atlas.image.width, atlas.image.height);
+}
+
+/// tiles::Tilemap (Tilemap.hpp): sparse chunks, blob / edge autotiling, merged colliders, ray casts, the box mover with
+/// one-way platforms, cached chunk meshes with flips and animated tiles.
+void TestTilemaps() {
+    using namespace macro::tiles;
+    // 47 blob masks; reduction drops corners without both edges
+    CHECK(BlobMasks().size() == 47 && BlobMasks()[0] == 0 && BlobMasks()[46] == 255);
+    CHECK(ReduceBlobMask(2) == 0 && ReduceBlobMask(1 | 2 | 4) == 7 && BlobIndex(255) == 46 && BlobIndex(0) == 0 && BlobIndex(2) == 0);
+    TileSet set = TileSet::Grid(TextureId{7}, 128, 64, 16, 16);
+    CHECK(set.columns == 8 && std::fabs(set.Uv(10).min.x - 16.0f / 128.0f) < 1e-6f && std::fabs(set.Uv(10).min.y - 16.0f / 64.0f) < 1e-6f);
+    Tilemap map(2);
+    map.tileSet = &set;
+    // sparse chunks over negative coordinates; emptying a chunk frees it
+    map.SetTile(-1, -1, 5), map.SetTile(40, 3, 6);
+    CHECK(map.Get(-1, -1).tile == 5 && map.Get(40, 3).tile == 6 && map.Get(0, 0).tile == 0 && map.ChunkCount() == 2);
+    const TileRect b = map.Bounds();
+    CHECK(b.x == -1 && b.y == -1 && b.width == 42 && b.height == 5);
+    map.SetTile(-1, -1, 0);
+    CHECK(map.ChunkCount() == 1);
+    map.Clear();
+    // blob autotiling: a 3 x 3 square -> centre fully surrounded, corners have 3 neighbours
+    const Terrain grass = Terrain::Blob47(1, 100);
+    for (int y = 0; y < 3; ++y) { for (int x = 0; x < 3; ++x) { map.PaintTerrain(x, y, grass, 1); } }
+    CHECK(map.Get(1, 1, 1).tile == 100 + 46);
+    CHECK(map.Get(0, 0, 1).tile == TileId(100 + BlobIndex(1 | 2 | 4))); // bottom-left corner: N, NE, E
+    CHECK(map.Get(2, 2, 1).tile == TileId(100 + BlobIndex(16 | 32 | 64)));
+    map.EraseTerrain(1, 1, 1);
+    CHECK(map.Get(1, 1, 1).tile == 0 && map.Get(1, 0, 1).tile == TileId(100 + BlobIndex(4 | 64))); // bottom middle lost N, NE, NW
+    const Terrain water = Terrain::Edge16(2, 200);
+    map.PaintTerrain(10, 10, water), map.PaintTerrain(11, 10, water);
+    CHECK(map.Get(10, 10).tile == 200 + 2 && map.Get(11, 10).tile == 200 + 8);
+    map.Clear();
+    // collision: a floor, a wall, a one-way platform
+    set.SetFlags(1, Solid), set.SetFlags(2, OneWay);
+    map.Fill(0, 0, 20, 1, Cell{1});                  // floor y = 0..1
+    map.Fill(10, 1, 1, 5, Cell{1});                  // wall x = 10, y = 1..6
+    map.Fill(3, 4, 4, 1, Cell{2});                   // platform y = 4..5 (one way)
+    const auto rects = map.SolidRects({0, 0, 20, 10});
+    CHECK(rects.size() == 2 && ((rects[0].width == 20 && rects[1].height == 5) || (rects[1].width == 20 && rects[0].height == 5)));
+    const Tilemap::Hit down = map.Raycast({2.5f, 8.0f}, {0, -1}, 20.0f);
+    CHECK(down.hit && down.tileX == 2 && down.tileY == 0 && std::fabs(down.distance - 7.0f) < 1e-4f && down.normal.y == 1.0f);
+    const Tilemap::Hit right = map.Raycast({1.0f, 2.5f}, {1, 0}, 20.0f);
+    CHECK(right.hit && right.tileX == 10 && std::fabs(right.point.x - 10.0f) < 1e-4f && right.normal.x == -1.0f);
+    CHECK(!map.Raycast({1.0f, 2.5f}, {1, 0}, 5.0f).hit && map.Raycast({4.5f, 8.0f}, {0, -1}, 20.0f, OneWay).tileY == 4);
+    // the box mover: falls onto the floor, walks into the wall, lands on the platform from above, jumps up through it
+    const Vec2 half{0.4f, 0.4f};
+    Tilemap::Move m = map.MoveBox({2.0f, 3.0f}, half, {0, -5.0f});
+    CHECK(m.onGround && std::fabs(m.position.y - 1.4f) < 1e-4f);
+    m = map.MoveBox({8.0f, 1.4f}, half, {5.0f, 0});
+    CHECK(m.hitX && std::fabs(m.position.x - 9.6f) < 1e-4f);
+    m = map.MoveBox({4.5f, 7.0f}, half, {0, -4.0f});
+    CHECK(m.onGround && std::fabs(m.position.y - 5.4f) < 1e-4f);
+    m = map.MoveBox({4.5f, 3.0f}, half, {0, 3.0f});
+    CHECK(!m.hitY && std::fabs(m.position.y - 6.0f) < 1e-4f);
+    m = map.MoveBox({4.5f, 5.4f}, half, {0, -1.0f}, true);
+    CHECK(!m.onGround && std::fabs(m.position.y - 4.4f) < 1e-4f); // drop through
+    m = map.MoveBox({2.0f, 1.4f}, half, {0, -0.5f});
+    CHECK(m.onGround && std::fabs(m.position.y - 1.4f) < 1e-4f); // resting stays put
+    // meshes: 4 vertices a tile, flips swap uvs, cached until edited, animated tiles change with time
+    Tilemap art;
+    art.tileSize = 0.5f;
+    art.Set(0, 0, Cell{3, FlipX});
+    art.SetTile(1, 0, 4);
+    set.animations.push_back({4, {4, 5}, {0.25f}});
+    auto mesh = art.ChunkMesh(0, 0, 0, 0.0, set);
+    CHECK(mesh.size() == 8 && std::fabs(mesh[1].position.x - 0.5f) < 1e-6f && std::fabs(mesh[4].position.x - 0.5f) < 1e-6f);
+    CHECK(mesh[0].uv.x == set.Uv(3).max.x && mesh[1].uv.x == set.Uv(3).min.x && mesh[0].uv.y == set.Uv(3).max.y);
+    CHECK(mesh[4].uv.x == set.Uv(4).min.x);
+    mesh = art.ChunkMesh(0, 0, 0, 0.3, set);
+    CHECK(mesh[4].uv.x == set.Uv(5).min.x);
+    // Tiled JSON: a hand-written finite map (CSV + base64 layers, flips, tile properties, an animation)
+    {
+        // base64 of little-endian u32 gids {1, 0, 0x80000002 (flip x), 3}
+        const char* tmj = R"({"orientation":"orthogonal","width":2,"height":2,"tilewidth":16,"tileheight":16,"infinite":false,
+          "layers":[{"type":"tilelayer","name":"ground","width":2,"height":2,"data":[1,2,0,3]},
+                    {"type":"group","layers":[{"type":"tilelayer","name":"deco","width":2,"height":2,"encoding":"base64","data":"AQAAAAAAAAACAACAAwAAAA=="}]},
+                    {"type":"objectgroup","name":"spawns","objects":[]}],
+          "tilesets":[{"firstgid":1,"image":"tiles.png","imagewidth":64,"imageheight":32,"tilewidth":16,"tileheight":16,"columns":4,
+             "tiles":[{"id":0,"properties":[{"name":"solid","type":"bool","value":true}]},{"id":2,"animation":[{"tileid":2,"duration":100},{"tileid":3,"duration":150}]}]}]})";
+        std::string terr;
+        auto tm = LoadTiledJson(tmj, &terr);
+        CHECK(tm.has_value());
+        if (tm) {
+            CHECK(tm->map.LayerCount() == 2 && tm->layerNames[1] == "deco" && tm->image == "tiles.png" && tm->tileSet.columns == 4);
+            CHECK(tm->map.Get(0, 1).tile == 1 && tm->map.Get(1, 1).tile == 2 && tm->map.Get(0, 0).tile == 0 && tm->map.Get(1, 0).tile == 3); // top row -> y 1
+            CHECK(tm->map.Get(0, 0, 1).tile == 2 && tm->map.Get(0, 0, 1).flags == FlipX && tm->map.Get(1, 1, 1).tile == 0);
+            CHECK(tm->tileSet.Flags(1) == Solid && tm->tileSet.IsAnimated(3) && tm->tileSet.Animated(3, 0.12) == 4);
+            // round trip through our writer (keeps a negative offset)
+            tm->map.SetTile(-3, -2, 2);
+            const std::string saved = SaveTiledJson(tm->map, tm->tileSet, "tiles.png", tm->layerNames);
+            auto again = LoadTiledJson(saved, &terr);
+            CHECK(again && again->map.Get(-3, -2).tile == 2 && again->map.Get(0, 0, 1).flags == FlipX && again->map.Get(1, 0).tile == 3);
+            CHECK(again && again->tileSet.Flags(1) == Solid && again->tileSet.Animated(3, 0.12) == 4 && again->layerNames[0] == "ground");
+        }
+        CHECK(!LoadTiledJson(R"({"orientation":"isometric"})", &terr) && !LoadTiledJson(R"({"tilesets":[{"firstgid":1,"source":"a.tsj"}],"layers":[]})", &terr));
+        const char* infinite = R"({"orientation":"orthogonal","width":1,"height":1,"infinite":true,"tilewidth":8,"tileheight":8,
+          "layers":[{"type":"tilelayer","name":"a","chunks":[{"x":-16,"y":0,"width":2,"height":1,"data":[5,0]}]}],
+          "tilesets":[{"firstgid":10,"source":"t.tsj"}]})";
+        auto inf = LoadTiledJson(infinite, &terr, R"({"columns":2,"tilewidth":8,"tileheight":8,"image":"t.png","imagewidth":16,"imageheight":16})");
+        CHECK(inf && inf->map.ChunkCount() == 0); // (gid 5 is below the tile set's firstgid 10: nothing placed)
+        auto inf2 = LoadTiledJson(std::string(infinite).replace(std::string(infinite).find("[5,0]"), 5, "[11,0]"), &terr, R"({"columns":2,"tilewidth":8,"tileheight":8,"image":"t.png","imagewidth":16,"imageheight":16})");
+        CHECK(inf2 && inf2->map.Get(-16, 0).tile == 2 && inf2->image == "t.png");
+    }
+    // speed: fill + autotile a 256 x 256 terrain, mesh it, sweep boxes
+    Tilemap big;
+    big.tileSet = &set;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int y = 0; y < 256; ++y) { for (int x = 0; x < 256; ++x) { if (((x / 7) + (y / 5)) % 3) { big.PaintTerrain(x, y, grass); } } }
+    const auto t1 = std::chrono::steady_clock::now();
+    std::size_t verts = 0;
+    for (int cy = 0; cy < 8; ++cy) { for (int cx = 0; cx < 8; ++cx) { verts += big.ChunkMesh(cx, cy, 0, 0.0, set).size(); } }
+    const auto t2 = std::chrono::steady_clock::now();
+    CHECK(verts > 100000);
+    const double paintMs = std::chrono::duration<double, std::milli>(t1 - t0).count(), meshMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
+    std::printf("tilemaps: chunks, blob47 + edge16 autotiling, merged colliders, DDA ray casts, box mover + one-way, cached meshes; 65k-tile autotile paint %.1f ms, mesh %.2f ms\n", paintMs, meshMs);
 }
 
 void TestProjectiles() {
@@ -4224,6 +4341,7 @@ int main() {
     TestProjectiles();
     TestImageOps();
     TestSpriteSheets();
+    TestTilemaps();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();

@@ -28,6 +28,8 @@
 #include "Ktx2.hpp"
 #include "macro/core/Gguf.hpp"
 #include "macro/wasm/Wasm.hpp"
+#include "macro/core/Tilemap.hpp"
+#include "macro/core/media/SpriteSheet.hpp"
 #include "Mp4Demux.hpp"
 #include "Tiff.hpp"
 #include "../tests/data/tiff_samples.inc"
@@ -43,7 +45,10 @@ int main(int argc, char** argv) {
     const int netSessions = shortRun ? 1 : 40;
     const int netRounds = shortRun ? 200 : 2500;
     std::mt19937 rng(42);
-    const std::string seeds[] = {"key:Space", "pad:0:button:South", "mouse:Left", "pad:1:axis:LeftX:+:0.25",
+    const std::string seeds[] = {
+        R"({"orientation":"orthogonal","width":2,"height":2,"layers":[{"type":"tilelayer","width":2,"height":2,"data":[1,2,0,2147483651]},{"type":"group","layers":[{"type":"tilelayer","width":2,"height":2,"data":"AQAAAAAAAAACAACAAwAAAA=="}]},{"type":"tilelayer","chunks":[{"x":-16,"y":0,"width":2,"height":1,"data":[1,0]}]}],"tilesets":[{"firstgid":1,"columns":4,"imagewidth":64,"imageheight":32,"tiles":[{"id":0,"properties":[{"name":"solid","value":true}]},{"id":2,"animation":[{"tileid":2,"duration":100}]}]}],"properties":[{"name":"macroOffsetX","value":-3}]})",
+        R"({"frames":{"a":{"frame":{"x":0,"y":0,"w":16,"h":16},"spriteSourceSize":{"x":1,"y":2,"w":8,"h":8},"sourceSize":{"w":16,"h":16},"duration":100},"b":{"frame":{"x":16,"y":0,"w":16,"h":16}}},"meta":{"size":{"w":64,"h":16},"frameTags":[{"name":"t","from":0,"to":5,"direction":"pingpong"}]}})",
+        "key:Space", "pad:0:button:South", "mouse:Left", "pad:1:axis:LeftX:+:0.25",
         "machine: x, 2 hardware threads, release build\nsoftware-render 2\n", "config://a/b.txt", "save://../x", "game://a//b",
         R"({"asset":{"version":"2.0"},"nodes":[{"children":[1],"mesh":0},{"translation":[1,2,3]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],"bufferViews":[{"buffer":0,"byteLength":12}],"buffers":[{"byteLength":12,"uri":"data:,AAAAAAAAAAAAAAAA"}]})",
         "frame = 16.7\npeak cpu = 3 # x\nasset .png = 4 MB\n",
@@ -99,6 +104,8 @@ int main(int argc, char** argv) {
         (void)budgets.Get("software-render");
         (void)budgets.Save();
         (void)Json::Parse(s).Dump();
+        if (auto tm = tiles::LoadTiledJson(s)) { (void)tiles::SaveTiledJson(tm->map, tm->tileSet, tm->image, tm->layerNames); }
+        if (auto sheet = sprites::ParseSheetJson(s)) { for (const auto& c : sheet->clips) { (void)c.FrameAt(0.37, true); (void)c.FrameAt(9.0, false); } }
         gltf::Model model;
         (void)gltf::Load({reinterpret_cast<const std::byte*>(s.data()), s.size()}, {}, model);
         for (const char* name : {"a.obj", "a.ply", "a.stl", "a.usda", "a.usdz", "a.fbx"}) { gltf::Model m; (void)meshfmt::Load({reinterpret_cast<const std::byte*>(s.data()), s.size()}, name, {}, m); }

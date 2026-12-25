@@ -3,6 +3,7 @@
 #include "macro/core/render/IRenderer2D.hpp"
 
 namespace macro::sprites { struct Clip; } // SpriteSheet.hpp
+namespace macro::tiles { class Tilemap; struct TileSet; } // Tilemap.hpp
 
 namespace macro {
 
@@ -39,6 +40,16 @@ struct SpriteClip {
     Vec2 baseSize{0, 0};        ///< metres of an untrimmed frame (0: leave Sprite::size alone)
     Vec2 basePivot{0.5f, 0.5f}; ///< pivot within the untrimmed frame (0,0 = bottom-left, like Sprite::pivot)
     std::uint32_t frame = 0;    ///< (output) the frame shown
+};
+
+/// Draws one layer of a tilemap (its visible chunks, cached meshes) each frame. The map and tile set are owned
+/// elsewhere and must outlive the entity; the entity's position is ignored (the map has its own origin).
+struct TilemapLayer {
+    tiles::Tilemap* map = nullptr;
+    const tiles::TileSet* tileSet = nullptr; ///< null: the map's own tileSet
+    int layer = 0;
+    std::int16_t drawLayer = 0;              ///< sorting against sprites (Sprite::layer)
+    bool visible = true;
 };
 
 /// Marks the entity whose camera is used for rendering; position follows the entity.
