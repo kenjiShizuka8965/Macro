@@ -39,7 +39,7 @@
       test; faster mode (32-FSK or OFDM) if 6-8 s feels long; WAV export button
 - [ ] Perf: (Poly1305 radix-2^44 tried 24 Dec: 0.78 vs 0.80 ms/MB AEAD on the sandbox Xeon - not worth the code; retry only with a SIMD multi-block Poly1305 if CI shows crypto hot), Windows USO/URO + WSASendMsg batching, send pacing (token bucket)
 - [ ] Mesh: relay budget per node + spreading (one node relays 441 routes); net_sim superlinear cost (profile)
-- [ ] macro_relay (already waits on its sockets): room limits / passwords / auth tokens; run it on a CI
+- [ ] macro_relay: [x] room limits, room keys, access token (--token-file), --max-rooms, --relay-kbps (25 Dec). [ ] run it on a CI
       runner and have the others join; ThinkPad runner into netsim machines once it reports
 - [x] UPnP / NAT-PMP / PCP port mapping (PortMapping), IPv6 (dual-stack sockets)
 - [ ] RollbackSession driven by NetModule (P2P)

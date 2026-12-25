@@ -5670,12 +5670,13 @@ void TestRendezvousLimits() {
     server.limits.maxPerRoom = 2;
     struct Client { std::unique_ptr<PeerTransport> t; std::unique_ptr<MeshNode> mesh; std::unique_ptr<RendezvousClient> rv; };
     std::vector<Client> cs;
-    auto join = [&](const char* room, const char* key) {
+    auto join = [&](const char* room, const char* key, const char* token = "") {
         Client c;
         c.t = std::make_unique<PeerTransport>(net.CreateSocket());
         c.t->Listen(0, RendezvousDesc());
         c.mesh = std::make_unique<MeshNode>(*c.t, 0xffff);
         c.rv = std::make_unique<RendezvousClient>(*c.t, *c.mesh);
+        c.rv->accessToken = token;
         c.rv->Join("127.0.0.1:47810#" + serverT.LocalIdentity(), room, "x", {}, key);
         cs.push_back(std::move(c));
     };
@@ -5698,6 +5699,10 @@ void TestRendezvousLimits() {
     CHECK(!cs[2].rv->Joined() && cs[2].rv->Refused() == "room full");
     CHECK(!cs[4].rv->Joined() && cs[4].rv->Refused() == "wrong room key");
     CHECK(cs[5].rv->Self() == firstId);
+    // a private server: joins without its access token are refused, with it they go in
+    server.limits.accessToken = "let-me-in";
+    join("c", ""), run(500), join("c", "", "let-me-ix"), run(500), join("c", "", "let-me-in"), run(500);
+    CHECK(!cs[6].rv->Joined() && cs[6].rv->Refused() == "this server needs an access token" && !cs[7].rv->Joined() && cs[8].rv->Joined());
 #endif
 }
 

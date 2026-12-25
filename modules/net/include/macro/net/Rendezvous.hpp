@@ -11,7 +11,7 @@
 //           rv.Join("relay.example.org:47800#mcr:...", "room-42", "ada"); loop { mesh.Update(now); rv.Update(); }
 //           rv.Joined() -> mesh.Send(member.id, bytes, ...): direct, through a player, or through the server.
 //
-// Wire (channel 2, reliable; Serialize.hpp): 'J' room, name, candidates | 'W' your id, your public address, members |
+// Wire (channel 2, reliable; Serialize.hpp): 'J' room, name, candidates, key, token | 'W' your id, your public address, members |
 // 'N' member (joined) | 'L' id (left). member = id, identity, name, candidates ("ip:port").
 #pragma once
 #include <functional>
@@ -40,7 +40,10 @@ public:
     void Update(); ///< handles mesh.OtherEvents() (call after mesh.Update)
     bool SameRoom(MeshNodeId a, MeshNodeId b) const;
     /// Limits: joins past them are refused with a reason ('R'): a full room, too many rooms, a wrong room key.
-    struct Limits { std::size_t maxPerRoom = 128, maxRooms = 4096; } limits;
+    struct Limits {
+        std::size_t maxPerRoom = 128, maxRooms = 4096;
+        std::string accessToken; ///< non-empty: only clients that give it may join (a private server)
+    } limits;
     std::size_t Rooms() const { return m_rooms.size(); }
     std::size_t Members() const { return m_members.size(); }
 
@@ -73,6 +76,7 @@ public:
     const std::string& PublicAddress() const { return m_public; } ///< how the server sees us
     const std::map<MeshNodeId, RendezvousMember>& Members() const { return m_members; }
     std::function<void(const RendezvousMember&)> onJoined, onLeft; ///< other members coming and going
+    std::string accessToken; ///< the server's access token, when it has one (set before Join)
     std::function<void(const std::string& why)> onRefused; ///< the server turned the join down ("room full", "wrong room key")
     const std::string& Refused() const { return m_refused; } ///< the last refusal's reason (empty: none)
 

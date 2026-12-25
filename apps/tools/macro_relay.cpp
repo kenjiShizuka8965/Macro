@@ -2,9 +2,13 @@
 // the server introduces them to each other (with the public addresses it sees, for hole punching) and relays for the
 // pairs that cannot link directly. Any machine with a public address (or a forwarded UDP port) can run it.
 //
-//   macro_relay [--port 47800] [--key relay.key] [--stats 60] [--ws-port 47811] [--max-per-room 128]
+//   macro_relay [--port 47800] [--key relay.key] [--stats 60] [--ws-port 47811] [--max-per-room 128] [--max-rooms 4096]
+//               [--token-file FILE] [--relay-kbps 0]
 //
 // Rooms take a key from their first member (later joins must give the same one) and refuse joins past the limit.
+// --token-file makes the server private: only clients that give the token in FILE may join (RendezvousClient::
+// accessToken). --relay-kbps caps the uplink the server spends relaying (0: no cap; past it, pairs that can link
+// directly are no longer offered the server as a route).
 //
 // --ws-port also takes browsers over WebSocket (ws://; put tools/web/serve_https.py in front for https/wss), in the
 // same rooms as UDP players: they go through the server (browsers cannot link directly).
@@ -29,8 +33,8 @@
 using namespace macro::net;
 
 int main(int argc, char** argv) {
-    int port = 47800, statsSeconds = 60, wsPort = -1, maxPerRoom = 128;
-    std::string keyFile;
+    int port = 47800, statsSeconds = 60, wsPort = -1, maxPerRoom = 128, maxRooms = 4096, relayKbps = 0;
+    std::string keyFile, tokenFile;
     bool mapPort = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -40,8 +44,15 @@ int main(int argc, char** argv) {
         else if (a == "--stats") { statsSeconds = std::atoi(next().c_str()); }
         else if (a == "--ws-port") { wsPort = std::atoi(next().c_str()); }
         else if (a == "--max-per-room") { maxPerRoom = std::max(1, std::atoi(next().c_str())); }
+        else if (a == "--max-rooms") { maxRooms = std::max(1, std::atoi(next().c_str())); }
+        else if (a == "--token-file") { tokenFile = next(); }
+        else if (a == "--relay-kbps") { relayKbps = std::max(0, std::atoi(next().c_str())); }
         else if (a == "--map") { mapPort = true; }
-        else { std::printf("usage: macro_relay [--port 47800] [--key FILE] [--stats SECONDS] [--ws-port PORT] [--max-per-room N] [--map]\n"); return 2; }
+        else {
+            std::printf("usage: macro_relay [--port 47800] [--key FILE] [--stats SECONDS] [--ws-port PORT] [--max-per-room N] [--max-rooms N]\n"
+                        "                   [--token-file FILE] [--relay-kbps N] [--map]\n");
+            return 2;
+        }
     }
     PeerTransportOptions options;
     if (!keyFile.empty()) { // (a stable identity: clients pin it)
@@ -64,7 +75,15 @@ int main(int argc, char** argv) {
     MultiTransport all(parts);
     MeshNode mesh(all, 0);
     RendezvousServer server(all, mesh);
-    server.limits.maxPerRoom = std::size_t(maxPerRoom);
+    server.limits.maxPerRoom = std::size_t(maxPerRoom), server.limits.maxRooms = std::size_t(maxRooms);
+    if (!tokenFile.empty()) { // (a file, not an argument: process lists show arguments to every user)
+        std::ifstream in(tokenFile);
+        std::getline(in, server.limits.accessToken);
+        while (!server.limits.accessToken.empty() && (server.limits.accessToken.back() == '\r' || server.limits.accessToken.back() == ' ')) { server.limits.accessToken.pop_back(); }
+        if (server.limits.accessToken.empty()) { std::fprintf(stderr, "macro_relay: no token in %s\n", tokenFile.c_str()); return 1; }
+        std::printf("macro_relay: private (clients need the access token)\n");
+    }
+    if (relayKbps > 0) { mesh.Options().relayBudgetKbps = float(relayKbps); }
     std::printf("macro_relay: listening on UDP %u as %s\n", transport.LocalPort(), transport.LocalIdentity().c_str());
     for (NetAddress a : NetAddress::Local()) { a.port = transport.LocalPort(); std::printf("  clients join with %s#%s\n", a.ToString().c_str(), transport.LocalIdentity().c_str()); }
     PortMapper portMap; // --map: ask the router (PCP / NAT-PMP / UPnP) to forward the UDP port; removed on exit

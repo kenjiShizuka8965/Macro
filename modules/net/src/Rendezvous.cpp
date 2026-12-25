@@ -39,6 +39,15 @@ bool RendezvousServer::SameRoom(MeshNodeId a, MeshNodeId b) const {
 
 void RendezvousServer::Send(PeerId peer, std::span<const std::byte> bytes) { m_transport.Send(peer, kChannel, bytes); }
 
+namespace {
+/// Compares secrets in time that depends only on their lengths (no early exit to time a guess by).
+bool SameSecret(std::string_view a, std::string_view b) {
+    unsigned diff = unsigned(a.size() != b.size());
+    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) { diff |= unsigned(std::uint8_t(a[i]) ^ std::uint8_t(b[i])); }
+    return diff == 0;
+}
+} // namespace
+
 void RendezvousServer::Refuse(PeerId peer, const std::string& why) {
     BitWriter w;
     w.Bits('R', 8), w.String(why);
@@ -73,11 +82,13 @@ void RendezvousServer::Update() {
         const std::uint64_t n = r.VarUint();
         for (std::uint64_t i = 0; i < n && i < 16; ++i) { m.info.candidates.push_back(r.String(128)); }
         const std::string key = r.Remaining() >= 8 ? r.String(256) : std::string(); // (older clients send none)
+        const std::string token = r.Remaining() >= 8 ? r.String(256) : std::string();
         if (!r.Ok() || m.room.empty()) { continue; }
+        if (!limits.accessToken.empty() && !SameSecret(token, limits.accessToken)) { Refuse(e.peer, "this server needs an access token"); continue; }
         const auto existing = m_rooms.find(m.room);
         if (existing == m_rooms.end() && m_rooms.size() >= limits.maxRooms) { Refuse(e.peer, "too many rooms on this server"); continue; }
         if (existing != m_rooms.end() && existing->second.size() >= limits.maxPerRoom) { Refuse(e.peer, "room full"); continue; }
-        if (existing != m_rooms.end() && m_keys[m.room] != key) { Refuse(e.peer, "wrong room key"); continue; }
+        if (existing != m_rooms.end() && !SameSecret(m_keys[m.room], key)) { Refuse(e.peer, "wrong room key"); continue; }
         if (m_freeIds.empty() && m_nextId == 0xffff) { Refuse(e.peer, "server full"); continue; }
         // what the server sees is the public address (a NAT's mapping): offered after the member's own ones
         // The address we see it at is a candidate too - unless it has no key (a browser over WebSocket: nobody can
@@ -137,7 +148,7 @@ void RendezvousClient::Update() {
             BitWriter w;
             w.Bits('J', 8), w.String(m_room), w.String(m_name), w.VarUint(m_candidates.size());
             for (const std::string& c : m_candidates) { w.String(c); }
-            w.String(m_key);
+            w.String(m_key), w.String(accessToken);
             m_transport.Send(m_server, RendezvousServer::kChannel, w.Bytes());
         } else if (e.type == NetEvent::Type::Disconnected) { // the server went (restart, network): forget the room
             m_joined = false, m_server = {};
