@@ -61,6 +61,7 @@
 #include "macro/core/ai/Behaviour.hpp"
 #include "macro/core/CameraRigs.hpp"
 #include "macro/core/Sequencer.hpp"
+#include "macro/core/physics/Vehicle.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -1715,6 +1716,71 @@ void TestSequencer() {
     }
     CHECK(!ParseSequenceJson(R"({"tracks":[{"kind":"banana"}]})", &err));
     std::printf("sequencer: step/linear/smooth/ease keys, slerped rotations, events once per crossing (loops, seeks), subtitles, world sink, JSON round trip\n");
+}
+
+/// vehicle::* (Vehicle.hpp): a sedan on flat ground settles on its springs, launches and shifts, brakes with weight
+/// transfer, corners near its tyres' grip and stays upright.
+void TestVehicle() {
+    using namespace macro::vehicle;
+    const Raycast flat = [](Vec3 from, Vec3 dir, float len, Ground& g) {
+        if (dir.y >= -1e-4f) { return false; }
+        const float d = -from.y / dir.y;
+        if (d < 0 || d > len) { return false; }
+        g.distance = d, g.normal = {0, 1, 0};
+        return true;
+    };
+    CHECK(std::fabs(Pacejka{}.Eval(0)) < 1e-6f && Pacejka{}.PeakSlip() > 0.03f && Pacejka{}.PeakSlip() < 0.3f);
+    const float dt = 1.0f / 120.0f;
+    auto run = [&](Vehicle& car, RigidBody& body, const Controls& c, int steps) { for (int i = 0; i < steps; ++i) { body.Step(car.Step(body.state, c, dt, flat), dt); } };
+    // at rest: static sag = quarter weight / spring rate
+    Vehicle car(VehicleDesc::Sedan());
+    RigidBody body;
+    body.state.position = {0, 0.75f, 0};
+    run(car, body, {}, 360);
+    const float quarter = body.mass * 9.81f / 4.0f;
+    CHECK(std::fabs(car.Wheels()[2].compression - quarter / car.Desc().wheels[2].stiffness) < 0.01f && std::fabs(body.state.velocity.y) < 0.01f);
+    // launch: 0-100 km/h in a sane time, gears climb, top speed limited by drag
+    Controls go;
+    go.throttle = 1;
+    float t100 = 0, t = 0;
+    for (int i = 0; i < 120 * 40; ++i) {
+        body.Step(car.Step(body.state, go, dt, flat), dt), t += dt;
+        if (t100 == 0 && car.Speed() > 27.78f) { t100 = t; }
+    }
+    CHECK(t100 > 3.5f && t100 < 10.0f && car.Gear() >= 5 && car.Speed() * 3.6f > 180.0f && car.Speed() * 3.6f < 300.0f);
+    // braking from 100 km/h: about v^2 / (2 mu g), the front loaded
+    Vehicle brakeCar(VehicleDesc::Sedan());
+    RigidBody bb;
+    bb.state.position = {0, 0.7f, 0}, bb.state.velocity = {0, 0, -27.78f};
+    brakeCar.SetRolling(27.78f);
+    run(brakeCar, bb, {}, 60);
+    const float z0 = bb.state.position.z;
+    Controls stop;
+    stop.brake = 1;
+    float front = 0, rear = 0;
+    for (int i = 0; i < 1200 && brakeCar.Speed() > 0.1f; ++i) {
+        bb.Step(brakeCar.Step(bb.state, stop, dt, flat), dt);
+        front = std::max(front, brakeCar.Wheels()[0].load), rear = std::max(rear, brakeCar.Wheels()[2].load);
+    }
+    const float dist = std::fabs(bb.state.position.z - z0);
+    CHECK(dist > 30.0f && dist < 55.0f && front > rear * 1.3f);
+    // cornering at 15 m/s, half lock: turns right, lateral acceleration within the tyres' reach, upright
+    Vehicle turner(VehicleDesc::Sedan());
+    RigidBody tb;
+    tb.state.position = {0, 0.7f, 0}, tb.state.velocity = {0, 0, -15};
+    turner.SetRolling(15);
+    Controls turn;
+    turn.throttle = 0.25f, turn.steer = 0.5f;
+    float lateral = 0;
+    Vec3 last = tb.state.velocity;
+    for (int i = 0; i < 120 * 8; ++i) {
+        tb.Step(turner.Step(tb.state, turn, dt, flat), dt);
+        const Vec3 a = (tb.state.velocity - last) * (1.0f / dt);
+        last = tb.state.velocity;
+        if (i > 120 * 4) { lateral = std::max(lateral, std::sqrt(a.x * a.x + a.z * a.z)); }
+    }
+    CHECK(tb.state.position.x > 10.0f && tb.state.angularVelocity.y < -0.2f && lateral / 9.81f > 0.4f && lateral / 9.81f < 1.2f && tb.state.rotation.Rotate({0, 1, 0}).y > 0.98f);
+    std::printf("vehicle: sag %.3f m, 0-100 km/h %.2f s, top %.0f km/h, 100-0 in %.1f m, cornering %.2f g\n", car.Wheels()[2].compression, t100, car.Speed() * 3.6f, dist, lateral / 9.81f);
 }
 
 void TestProjectiles() {
@@ -5007,6 +5073,7 @@ int main() {
     TestAgents();
     TestCameraRigs();
     TestSequencer();
+    TestVehicle();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();

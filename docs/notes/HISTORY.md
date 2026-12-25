@@ -1954,3 +1954,13 @@
   wraps), Sink callbacks, WorldSink (moves Name'd entities' Transform3D), JSON parse/save (also fuzzed).
   Tracks live in a deque so AddTrack references stay valid (a vector bit me in the test).
 - Core test TestSequencer. Not done: animation-track playback into the animator, camera-cut blending helper, editor UI.
+
+## 2026-12-25 07:49 — Tier 4.21: ray-cast vehicle model (core/physics/Vehicle.hpp)
+- Engine-agnostic: Step(body state, controls, dt, raycast) -> force + torque about the COM. Suspension (spring,
+  bump/rebound damping, travel, bump stop, anti-roll bars), Pacejka longitudinal/lateral with load sensitivity,
+  friction ellipse, slip-angle relaxation, surface grip, rolling resistance; engine torque curve + engine braking +
+  rev limiter, launch clutch slip, auto/manual gearbox (shifts on road speed so wheelspin can't cascade), final
+  drive, F/R split, open/locked/LSD diffs, brake bias + handbrake, aero drag + split downforce, speed-sensitive
+  steering. RigidBody mini integrator (with gyroscopic term). VehicleDesc::Sedan().
+- Core test TestVehicle: sag = W/4k, 0-100 km/h 5.9 s, top 244 km/h, 100-0 in 39 m (front loaded), 0.75 g corner.
+- Not done: wiring to Physics3DModule (a VehicleComponent), soft-body deformation, deformable terrain grip.
