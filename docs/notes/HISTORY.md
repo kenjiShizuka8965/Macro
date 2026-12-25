@@ -2273,3 +2273,13 @@
 - Test TestUniqueMeshCulling (culling filter): 600 boxes, each its own mesh: identical picture with and without, and
   with the depth pyramid counting everything hidden they vanish (go through the occlusion test). Full module /
   core / gfx tests pass; lab3d gallery + physics screenshots fine.
+
+## 2026-12-25 21:55 - ragdolls on glTF characters
+- lab3d --character FILE.glb: T turns the character itself into a ragdoll from its current pose and velocity
+  (Skeleton::FromModel, Humanoid desc, the draw's model-to-world incl. the 1.7 m scale); while limp the bodies pose
+  the model (ReadPose -> ApplyToModel) and the controller waits; Y shoves it; T again restores the standing pose and
+  puts the controller where the hips landed. Without a character T still throws the dummy.
+- RagdollDesc::Humanoid also knows VRoid / VRM J_Bip_* limb names.
+- Test (TestRagdoll, physics3d filter): an exporter-style glTF (Armature x0.01, cm bones, "mixamorig:" names) drawn
+  at 1.2x and turned: falls to 0.09 m, read-back hips match the bodies, thigh length 0.516 -> 0.516 m.
+  Not tried on a real character file here (none in the repo): needs a manual run.

@@ -32,15 +32,15 @@ RagdollDesc RagdollDesc::Humanoid(const anim::Skeleton& s) {
     if (chest >= 0) { bone(chest, neck >= 0 ? neck : head, 0.14f, 0.16f, false, 0.4f); }
     bone(head, -1, 0.11f, 0.08f, false, 0.7f, 1.0f, 0.24f);
     for (const bool left : {true, false}) {
-        const auto side = [&](const char* mixamo, const char* ue, const char* blender) {
-            return FindAny(s, {mixamo, ue, blender});
+        const auto side = [&](const char* mixamo, const char* ue, const char* blender, const char* vrm) { // (VRM: VRoid's J_Bip names)
+            return FindAny(s, {mixamo, ue, blender, vrm});
         };
-        const int upperArm = left ? side("LeftArm", "upperarm_l", "upper_arm.L") : side("RightArm", "upperarm_r", "upper_arm.R");
-        const int foreArm = left ? side("LeftForeArm", "lowerarm_l", "forearm.L") : side("RightForeArm", "lowerarm_r", "forearm.R");
-        const int hand = left ? side("LeftHand", "hand_l", "hand.L") : side("RightHand", "hand_r", "hand.R");
-        const int thigh = left ? side("LeftUpLeg", "thigh_l", "thigh.L") : side("RightUpLeg", "thigh_r", "thigh.R");
-        const int shin = left ? side("LeftLeg", "calf_l", "shin.L") : side("RightLeg", "calf_r", "shin.R");
-        const int foot = left ? side("LeftFoot", "foot_l", "foot.L") : side("RightFoot", "foot_r", "foot.R");
+        const int upperArm = left ? side("LeftArm", "upperarm_l", "upper_arm.L", "J_Bip_L_UpperArm") : side("RightArm", "upperarm_r", "upper_arm.R", "J_Bip_R_UpperArm");
+        const int foreArm = left ? side("LeftForeArm", "lowerarm_l", "forearm.L", "J_Bip_L_LowerArm") : side("RightForeArm", "lowerarm_r", "forearm.R", "J_Bip_R_LowerArm");
+        const int hand = left ? side("LeftHand", "hand_l", "hand.L", "J_Bip_L_Hand") : side("RightHand", "hand_r", "hand.R", "J_Bip_R_Hand");
+        const int thigh = left ? side("LeftUpLeg", "thigh_l", "thigh.L", "J_Bip_L_UpperLeg") : side("RightUpLeg", "thigh_r", "thigh.R", "J_Bip_R_UpperLeg");
+        const int shin = left ? side("LeftLeg", "calf_l", "shin.L", "J_Bip_L_LowerLeg") : side("RightLeg", "calf_r", "shin.R", "J_Bip_R_LowerLeg");
+        const int foot = left ? side("LeftFoot", "foot_l", "foot.L", "J_Bip_L_Foot") : side("RightFoot", "foot_r", "foot.R", "J_Bip_R_Foot");
         bone(upperArm, foreArm, 0.05f, 0.03f, false, 1.3f);
         bone(foreArm, hand, 0.045f, 0.02f, true, 2.5f, -1.0f);
         bone(thigh, shin, 0.08f, 0.10f, false, 1.1f);

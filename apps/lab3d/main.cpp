@@ -201,7 +201,7 @@ public:
     }
     void Shutdown(EngineContext&) override {
         m_sky.reset(); // (its textures go while the renderer is still there)
-        m_dummy.Destroy(); // (its bodies first, while the world is there)
+        m_dummy.Destroy(), m_charDoll.Destroy(); // (their bodies first, while the world is there)
         if (m_world) { m_world->Shutdown(); }
     }
 
@@ -326,7 +326,28 @@ private:
             if (m_input->WasKeyPressed(Key::N) && m_nedo) { m_nedoCloth = !m_nedoCloth, m_nedoBody = {}, m_r3->ResetSimulation(5); }
             if (m_input->WasKeyPressed(Key::J)) { m_liquid = !m_liquid, m_liquidStarted = false, m_r3->ResetSimulation(3); }
             if (m_input->WasKeyPressed(Key::R)) { m_character->Teleport({0, 0.5f, 0}), m_springs.Reset(); }
-            if (m_input->WasKeyPressed(Key::T)) { // a ragdoll dummy tossed out 4 m ahead (a little to the side), falling forwards
+            const Model3D* charModel = m_model.IsValid() && m_assets && m_assets->State(m_model.id) == AssetState::Loaded ? m_assets->Get(m_model) : nullptr;
+            if (charModel && m_charWorldKnown && m_input->WasKeyPressed(Key::T)) { // with --character: the character itself goes limp (T again: up)
+                auto& data = const_cast<Model3D*>(charModel)->data; // (the lab owns this asset alone)
+                if (!m_charDoll.Active()) {
+                    if (m_charSkeleton.Count() == 0) { m_charSkeleton = anim::Skeleton::FromModel(data); }
+                    m_charPose.resize(data.nodes.size());
+                    for (std::size_t i = 0; i < data.nodes.size(); ++i) { m_charPose[i] = {data.nodes[i].translation, data.nodes[i].rotation, data.nodes[i].scale}; }
+                    m_charStanding = m_charPose;
+                    std::vector<Mat4> modelSpace;
+                    anim::ModelSpace(m_charSkeleton, m_charPose, modelSpace);
+                    const RagdollDesc desc = RagdollDesc::Humanoid(m_charSkeleton);
+                    if (desc.bones.empty()) { m_log->Warn("Lab3D", "ragdoll: no humanoid bones found in the character (Hips / Head ...)"); }
+                    else if (m_charDoll.Create(*m_world, m_charSkeleton, desc, modelSpace, m_charWorld, m_character->Velocity())) {
+                        m_log->Info("Lab3D", "ragdoll: the character, {} bodies", m_charDoll.BodyCount());
+                    }
+                } else {
+                    const Vec3 root = m_charDoll.RootPosition();
+                    m_charDoll.Destroy();
+                    anim::ApplyToModel(m_charStanding, data);
+                    m_character->Teleport({root.x, root.y + 0.3f, root.z}), m_springs.Reset();
+                }
+            } else if (m_input->WasKeyPressed(Key::T)) { // a ragdoll dummy tossed out 4 m ahead (a little to the side), falling forwards
                 if (m_dummySkeleton.Count() == 0) { m_dummySkeleton = DummyHumanoidSkeleton(1.75f); }
                 std::vector<Mat4> modelSpace;
                 anim::ModelSpace(m_dummySkeleton, m_dummySkeleton.rest, modelSpace);
@@ -335,7 +356,10 @@ private:
                 m_dummy.Create(*m_world, m_dummySkeleton, RagdollDesc::Humanoid(m_dummySkeleton), modelSpace, place, fwd * 2.5f);
                 m_dummyPlace = place, m_dummyDrive = false;
             }
-            if (m_dummy.Active() && m_input->WasKeyPressed(Key::Y)) { // a punch to the chest, away from you
+            if (m_charDoll.Active() && m_input->WasKeyPressed(Key::Y)) { // the limp character: a shove from behind the camera
+                const Vec3 fwd{-std::sin(m_facing), 0, -std::cos(m_facing)};
+                m_charDoll.ApplyImpulse(m_charSkeleton.Find("Hips"), fwd * 150.0f + Vec3{0, 60.0f, 0});
+            } else if (m_dummy.Active() && m_input->WasKeyPressed(Key::Y)) { // a punch to the chest, away from you
                 const Vec3 fwd{-std::sin(m_facing), 0, -std::cos(m_facing)};
                 m_dummy.ApplyImpulse(m_dummySkeleton.Find("Spine2"), fwd * 120.0f + Vec3{0, 40.0f, 0});
             }
@@ -350,7 +374,7 @@ private:
                 const float x = 4 + 3 * std::sin(m_time * 0.5f);
                 m_world->SetLinearVelocity(m_platform, {1.5f * std::cos(m_time * 0.5f), 0, 0});
                 (void)x;
-                m_character->Update(in, 1.0f / 60);
+                if (!m_charDoll.Active()) { m_character->Update(in, 1.0f / 60); } // (limp: the controller waits)
                 in.jumpPressed = false;
                 if (m_dummy.Active() && m_dummyDrive) {
                     std::vector<Mat4> standing;
@@ -566,9 +590,16 @@ private:
                     if (lower.find("hips") != std::string::npos || lower.find("pelvis") != std::string::npos) { m_centre = n.world.TransformPoint({}); break; }
                 }
             }
-            const Mat4 world = Mat4::Trs(feet, modelFacing, {s, s, s}) * Mat4::Translation({-m_centre.x, -model->bounds.min.y, -m_centre.z});
-            gltf::UpdateWorld(mutableModel->data);
-            m_springs.Update(mutableModel->data, std::min(m_dt, 1.0f / 30), world);
+            Mat4 world = Mat4::Trs(feet, modelFacing, {s, s, s}) * Mat4::Translation({-m_centre.x, -model->bounds.min.y, -m_centre.z});
+            if (m_charDoll.Active()) { // limp: the bodies pose it, in the frame it fell in
+                world = m_charWorld;
+                m_charDoll.ReadPose(m_charSkeleton, world, m_charPose);
+                anim::ApplyToModel(m_charPose, mutableModel->data);
+            } else {
+                m_charWorld = world, m_charWorldKnown = true;
+                gltf::UpdateWorld(mutableModel->data);
+                m_springs.Update(mutableModel->data, std::min(m_dt, 1.0f / 30), world);
+            }
             if (m_input->WasKeyPressed(Key::I)) { // toon shading + outline on every material (report E)
                 m_toon = !m_toon;
                 for (Material3D& m : mutableModel->materials) { m.toon.enabled = m_toon, m.toon.outlineWidth = 0.003f / s; }
@@ -927,6 +958,11 @@ private:
     SpringBones m_springs;
     anim::Skeleton m_dummySkeleton; ///< T: a ragdoll dummy (Y punch, U active ragdoll)
     Ragdoll m_dummy;
+    Ragdoll m_charDoll;               ///< --character, T: the character itself as a ragdoll
+    anim::Skeleton m_charSkeleton;
+    anim::Pose m_charPose, m_charStanding;
+    Mat4 m_charWorld{};
+    bool m_charWorldKnown = false;
     Mat4 m_dummyPlace{};
     bool m_dummyDrive = false;
     bool m_springsReady = false;

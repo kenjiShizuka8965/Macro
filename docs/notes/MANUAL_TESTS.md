@@ -126,7 +126,7 @@ the rear wheels without it), Space handbrake turns, RMB looks around, R resets.
 ## lab3d ragdoll (added 25 Dec)
 F1, T: a dummy falls ahead (arms and legs flop, elbows / knees bend the right way, never backwards). Y punches it
 across the floor. U: it pulls itself upright (blue) and wobbles; U again: limp. Walk into it: it gets pushed.
-With --character FILE.glb: (not wired yet - the dummy only).
+With --character FILE.glb (Mixamo, UE, Blender or VRoid bone names): T makes the character itself go limp where it stands, Y shoves it, T again stands it back up where the hips landed.
 
 Reflection probes (no demo key yet): in code, ReflectionProbes p(r3); p.Add(pos, room box); p.Capture(0, drawScene);
 then p.Update() + p.Apply() each frame inside the view. A chrome ball in a coloured room should show the room's walls

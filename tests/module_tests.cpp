@@ -280,6 +280,43 @@ static void TestRagdoll() {
     std::printf("ragdoll: 12 bodies / 11 joints, hips fell to %.2f m (x %.2f), driven back up to %.2f m\n", limp, hips.x, doll.RootPosition().y);
     doll.Destroy();
     CHECK(physics->JointCount() == 0);
+    // A glTF character the way exporters write them: an "Armature" node scaled 0.01 over bones in centimetres with a
+    // "mixamorig:" prefix, the model drawn at 1.2x and turned. Falls, and its pose read back through ApplyToModel
+    // keeps its bone lengths and sits where the bodies are.
+    gltf::Model character;
+    gltf::Node armature;
+    armature.name = "Armature", armature.scale = {0.01f, 0.01f, 0.01f};
+    character.nodes.push_back(armature);
+    for (std::size_t i = 0; i < sk.Count(); ++i) {
+        gltf::Node n;
+        n.name = "mixamorig:" + sk.names[i];
+        n.translation = sk.rest[i].translation * 100.0f, n.rotation = sk.rest[i].rotation;
+        n.parent = sk.parents[i] >= 0 ? sk.parents[i] + 1 : 0;
+        character.nodes.push_back(n);
+    }
+    for (std::size_t i = 0; i < character.nodes.size(); ++i) { if (character.nodes[i].parent >= 0) { character.nodes[std::size_t(character.nodes[i].parent)].children.push_back(int(i)); } }
+    character.roots = {0};
+    gltf::UpdateWorld(character);
+    const anim::Skeleton csk = anim::Skeleton::FromModel(character);
+    const RagdollDesc cdesc = RagdollDesc::Humanoid(csk);
+    CHECK(cdesc.bones.size() == 12);
+    const Mat4 place = Mat4::Trs({0, 0.2f, 3}, Quat::AxisAngle({0, 1, 0}, 0.7f), {1.2f, 1.2f, 1.2f});
+    std::vector<Mat4> cmodel;
+    anim::Pose cpose = csk.rest;
+    anim::ModelSpace(csk, cpose, cmodel);
+    const int thigh = csk.Find("LeftUpLeg"), shin = csk.Find("LeftLeg"), chips = csk.Find("Hips");
+    auto worldAt = [&](int node) { return (place * character.nodes[std::size_t(node)].world).TransformPoint({}); };
+    const float thighBefore = (worldAt(shin) - worldAt(thigh)).Length();
+    Ragdoll cdoll;
+    CHECK(cdoll.Create(*physics, csk, cdesc, cmodel, place));
+    for (int i = 0; i < 180; ++i) { physics->Step(1.0f / 60.0f); }
+    cdoll.ReadPose(csk, place, cpose);
+    anim::ApplyToModel(cpose, character);
+    const float thighAfter = (worldAt(shin) - worldAt(thigh)).Length();
+    const Vec3 chipsAt = worldAt(chips);
+    std::printf("ragdoll, scaled glTF character: hips at %.2f m (bodies %.2f), thigh %.3f -> %.3f m\n", chipsAt.y, cdoll.RootPosition().y, thighBefore, thighAfter);
+    CHECK(chipsAt.y < 0.5f && (cdoll.RootPosition() - chipsAt).Length() < 0.05f && std::abs(thighAfter - thighBefore) < 0.02f * thighBefore);
+    cdoll.Destroy();
 }
 
 static void TestPhysics3D() {
