@@ -128,7 +128,7 @@
 - [ ] macOS dead keys / IME via NSTextInputClient
 - [ ] Physics at a fixed rate with render interpolation
 - [ ] Frame arenas (GfxScene3D::Record vectors); SoA audit of hot loops; Json Run+Wait latency
-- [ ] Projectile system (AuthoritativeSim.md): SoA ballistics, swept segments vs BVH / heightfield
+- [x] Projectile system (core Projectiles.hpp, 25 Dec): G1/G7 drag, moist-air density, wind, sub-tick spawns, swept hits on heightfield / BVH boxes / capsules, lag-compensated hitbox history; 229 ns per shot-step (7,500 shots at 240 Hz = 0.4 core). [ ] job-system parallel Step, fire-event replication, triangle-exact world hits
 - [ ] Editor: local transforms relative to the parent (drops the always-on prefab override), real meshes in the 3D view
 - [ ] Streaming (textures, meshes, audio, level chunks); packager / installers (.app, AppImage, Windows, web bundle)
 

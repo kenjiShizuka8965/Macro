@@ -52,6 +52,7 @@
 #include "macro/core/Fbx.hpp"
 #include "macro/core/render/Shapes.hpp"
 #include "macro/core/render/Environment.hpp"
+#include "macro/core/Projectiles.hpp"
 #include "macro/core/media/IMediaCodecs.hpp"
 #include "macro/core/vr/ControllerAnimator.hpp"
 #include "macro/core/mods/IModSystem.hpp"        // (interfaces for later systems: compiled here so they stay valid)
@@ -882,6 +883,144 @@ static void TestSkyManager() {
         CHECK(sky.Names().size() == 2 && r.live == 2);
     }
     CHECK(r.live == 0); // every texture freed
+}
+
+/// Ballistics: vacuum parabola, G7 drag on a 5.56 mm round, denser air slows more, wind drift, sub-tick spawns, hits on
+/// terrain / a wall / a capsule, lag compensation; then 7,500 shots at 240 Hz as a benchmark.
+void TestProjectiles() {
+    using namespace macro::ballistics;
+    const float dt = 1.0f / 240.0f;
+    std::vector<Impact> hits;
+    auto fly = [&](ProjectileSystem& s, double seconds, double start = 0.0) {
+        for (int i = 0; i < int(seconds * 240.0 + 0.5); ++i) { s.Step(start + double(i) * dt, dt, hits); }
+    };
+    { // vacuum: x = v t, y = -g t^2 / 2 (midpoint integration is exact for constant acceleration)
+        ProjectileSystem s;
+        s.ammo.push_back({0.0f});
+        s.Spawn(0.0, {0, 0, 0}, {100, 0, 0}, 0, 1);
+        fly(s, 1.0);
+        CHECK(s.Count() == 1 && std::fabs(s.X()[0] - 100.0f) < 1e-3f && std::fabs(s.Y()[0] + 4.903325f) < 2e-3f);
+    }
+    CHECK(DragCoefficient(DragModel::G7, 0.0f) == 0.1198f && DragCoefficient(DragModel::G7, 1.05f) > 0.40f && DragCoefficient(DragModel::G1, 1.4f) > 0.66f);
+    Atmosphere std;
+    CHECK(std::fabs(std.Density() - 1.225f) < 0.002f && std::fabs(std.SpeedOfSound() - 340.3f) < 0.5f);
+    Atmosphere humid = std;
+    humid.humidity = 1.0f, humid.temperatureK = 303.15f;
+    Atmosphere dryWarm = humid;
+    dryWarm.humidity = 0.0f;
+    CHECK(humid.Density() < dryWarm.Density()); // (water vapour is lighter)
+    // M855 (G7 BC 0.151) at 940 m/s, level: speed at 300 m; cold dense air slows it more
+    auto at300 = [&](Atmosphere air, Vec3 wind, float& drift, double& time) {
+        ProjectileSystem s;
+        s.ammo.push_back({0.151f, DragModel::G7});
+        air.wind = wind;
+        s.atmosphere = air;
+        s.gravity = {};
+        s.Spawn(0.0, {0, 0, 0}, {940, 0, 0}, 0, 1);
+        Vec3 pPrev{}, vPrev{};
+        double t = 0;
+        while (s.X()[0] < 300.0f && t < 3.0) {
+            pPrev = {s.X()[0], s.Y()[0], s.Z()[0]};
+            s.Step(t, dt, hits);
+            t += dt;
+            vPrev = (Vec3{s.X()[0], s.Y()[0], s.Z()[0]} - pPrev) * (1.0f / dt);
+        }
+        drift = s.Z()[0], time = t;
+        return vPrev.Length();
+    };
+    float drift = 0;
+    double time = 0;
+    const float v300 = at300(std, {}, drift, time);
+    Atmosphere cold = std;
+    cold.temperatureK = 253.15f, cold.pressurePa = 103000;
+    float d2 = 0, dw = 0;
+    double t2 = 0, tw = 0;
+    const float vCold = at300(cold, {}, d2, t2);
+    const float vWind = at300(std, {0, 0, 5}, dw, tw); // 5 m/s from the left
+    std::printf("ballistics: M855 at 300 m %.0f m/s after %.3f s (cold dense air %.0f), 5 m/s crosswind drift %.3f m\n", v300, time, vCold, dw);
+    CHECK(v300 > 600 && v300 < 720 && vCold < v300 && dw > 0.05f && dw < 0.6f);
+    { // sub-tick spawns: half a step later = half a step behind
+        ProjectileSystem s;
+        s.ammo.push_back({0.0f});
+        s.gravity = {};
+        s.Spawn(0.0, {0, 0, 0}, {100, 0, 0}, 0, 1);
+        s.Spawn(dt * 0.5, {0, 0, 1}, {100, 0, 0}, 0, 1);
+        fly(s, 0.1);
+        const float a = s.Z()[0] == 0.0f ? s.X()[0] : s.X()[1], b = s.Z()[0] == 0.0f ? s.X()[1] : s.X()[0];
+        CHECK(std::fabs((a - b) - 100.0f * dt * 0.5f) < 1e-3f);
+    }
+    // terrain (flat at 0, 64 x 64 cells of 2 m), a wall box at x 50, a capsule at x 30
+    std::vector<float> ground(64 * 64, 0.0f);
+    Heightfield hf{64, 64, 2.0f, {-10, -64}, ground};
+    std::vector<Aabb> boxes = {{{50, -1, -5}, {52, 10, 5}}};
+    Bvh bvh;
+    bvh.Build(boxes);
+    {
+        ProjectileSystem s;
+        s.ammo.push_back({0.0f});
+        s.terrain = &hf, s.world = &bvh, s.worldBoxes = boxes;
+        hits.clear();
+        s.Spawn(0.0, {0, 2, 0}, {100, -20, 0}, 0, 7);  // down onto the ground short of the wall
+        s.Spawn(0.0, {0, 2, 3}, {300, 0, 0}, 0, 8);    // into the wall
+        fly(s, 1.0);
+        bool ground1 = false, wall = false;
+        for (const Impact& h : hits) {
+            if (h.owner == 7) { ground1 = h.what == Impact::What::Terrain && std::fabs(h.point.y) < 1e-3f && h.point.x > 5 && h.point.x < 15; }
+            if (h.owner == 8) { wall = h.what == Impact::What::World && h.id == 0 && std::fabs(h.point.x - 50.0f) < 1e-2f; }
+        }
+        CHECK(ground1 && wall && s.Count() == 0);
+    }
+    { // lag compensation: a player crossing at x 30 moved 1.5 m in the last 100 ms; a shooter 100 ms behind hits the old place
+        HitboxHistory history;
+        for (int f = 0; f <= 24; ++f) {
+            const double t = f / 240.0 - 0.1 + 0.1; // 0 .. 0.1 s
+            const float z = -1.5f + 15.0f * float(t);
+            const Capsule c{{30, 0, z}, {30, 1.8f, z}, 0.3f, 42};
+            history.Record(t, std::span<const Capsule>(&c, 1));
+        }
+        auto shoot = [&](float delay) {
+            ProjectileSystem s;
+            s.ammo.push_back({0.0f});
+            s.gravity = {};
+            s.hitboxes = &history;
+            hits.clear();
+            s.Spawn(0.1, {0, 1, -1.0f}, {900, 0, 0}, 0, 1, delay); // (where the player was 100 ms before it got there)
+            for (int i = 0; i < 30; ++i) { s.Step(0.1 + i * dt, dt, hits); }
+            return !hits.empty() && hits[0].what == Impact::What::Hitbox && hits[0].id == 42;
+        };
+        CHECK(shoot(0.1f) && !shoot(0.0f));
+        float tc = 0;
+        CHECK(SegmentCapsule({0, 0, 0}, {10, 0, 0}, {{5, -1, 0}, {5, 1, 0}, 0.5f, 1}, tc) && std::fabs(tc - 0.45f) < 1e-3f);
+    }
+    { // the benchmark: 7,500 shots, 240 Hz, terrain + 1,000 boxes + 2,000 capsules
+        std::vector<float> hills(256 * 256);
+        for (int z = 0; z < 256; ++z) { for (int x = 0; x < 256; ++x) { hills[std::size_t(z * 256 + x)] = 3.0f * std::sin(x * 0.05f) * std::cos(z * 0.07f) - 5.0f; } }
+        Heightfield big{256, 256, 4.0f, {-512, -512}, hills};
+        std::vector<Aabb> crates;
+        std::uint32_t seed = 9;
+        auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / 16777216.0f; };
+        for (int i = 0; i < 1000; ++i) { const Vec3 c{rnd() * 1000 - 500, 0, rnd() * 1000 - 500}; crates.push_back({c - Vec3{2, 0, 2}, c + Vec3{2, 3, 2}}); }
+        Bvh world;
+        world.Build(crates);
+        std::vector<Capsule> players;
+        for (int i = 0; i < 2000; ++i) { const Vec3 c{rnd() * 1000 - 500, 0, rnd() * 1000 - 500}; players.push_back({c, c + Vec3{0, 1.6f, 0}, 0.25f, std::uint32_t(i)}); }
+        HitboxHistory history;
+        history.Record(0.0, players);
+        ProjectileSystem s;
+        s.ammo.push_back({0.151f});
+        s.terrain = &big, s.world = &world, s.worldBoxes = crates, s.hitboxes = &history;
+        for (int i = 0; i < 7500; ++i) {
+            const float a = rnd() * 6.2831853f;
+            s.Spawn(0.0, {rnd() * 800 - 400, 1.5f, rnd() * 800 - 400}, {std::cos(a) * 900, rnd() * 20 - 5, std::sin(a) * 900}, 0, 1, float(int(rnd() * 4)) * 0.03f);
+        }
+        hits.clear();
+        std::size_t steps = 0;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 240; ++i) { steps += s.Count(); s.Step(i * dt, dt, hits); }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("ballistics bench: %zu shot-steps in %.1f ms = %.0f ns each (%zu impacts, %zu still flying)\n", steps, ms, ms * 1e6 / double(std::max<std::size_t>(steps, 1)), hits.size(), s.Count());
+        CHECK(steps > 100000 && !hits.empty());
+    }
 }
 
 static void TestGltfMeshopt() {
@@ -3825,6 +3964,7 @@ int main() {
     TestOfflineOnline();
     TestBindingText();
     TestSkyManager();
+    TestProjectiles();
     TestGltfMeshopt();
     TestDialogue();
     TestGltfDraco();

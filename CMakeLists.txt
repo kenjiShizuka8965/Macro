@@ -109,6 +109,7 @@ add_library(macro_core STATIC
     core/src/anim/BodyIk.cpp
     core/src/anim/Retarget.cpp
     core/src/Bvh.cpp
+    core/src/Projectiles.cpp
     core/src/Celestial.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp
