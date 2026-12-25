@@ -70,7 +70,9 @@
 28. Reflection + irradiance probes (sky visibility, box projection), then lightmaps (UV2 via xatlas), time-of-day probes
 29. Real-time denoiser; path tracer with shared materials, NEE, emissive (audit 4.1)
 30. 2D lights + shadows (distance field), sprite normal maps, then radiance cascades 2D; 3D radiance sweeping is
-    experimental (fragcoord.xyz/s/3nehib5a, user 04:09) - research later
+    experimental (fragcoord.xyz/s/3nehib5a, user 04:09) - research later. Also research (user 25 Dec, a VRChat
+    map maker's note): swept shadows working in fully lightmapped baked scenes, and radiance-cascade fog ("RCFog")
+    integration - i.e. dynamic shadows/volumetrics layered over baked lighting
 31. Caustics by light-space ray grids (user 04:09: shoot a small grid of rays from the light through glass, stitch
     the landing points into triangles, brightness from how much each triangle shrinks or stretches - additive, no
     temporal smearing) on the gfx ray tracer; many animated overlapping lights stress test

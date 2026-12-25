@@ -2078,3 +2078,12 @@
 - core/ai/Navigation.hpp: INavigation (FindPath corners, Walkable, NearestWalkable, StraightWalk) + GridNavigation
   (GridGraph on x/z or x/y, A*/JPS + smoothing, partial paths, editable costs). Navmesh/Recast backend later behind
   the same interface. Core test added.
+
+## 2026-12-25 15:25 — #5 Turbo Racers mud; plan note
+- Turbo Racers (local repo, no remote): src/Mud.{hpp,cpp}: 2-8 mud patches per track on the grass bands (from the
+  track seed), each an engine SoftGround (0.5 m cells, Material::Mud); four wheel contacts press ruts; grip from the
+  mud (~0.3 of asphalt), drag 9 + 60 x resistance (fresh ~21, packed rut ~14, grass 9). Drawn as two brown bands +
+  dark rut cells. Engine pinned to 8e52991d. Soak passed; screenshots show the patches.
+- Note: `zig build` fetching the GitHub tarball once produced an unstripped "N-V-..." package (top folder kept)
+  while `zig fetch` of the same file hashes correctly; worked around by unpacking into zig-pkg/<hash>. Watch for it.
+- PLAN 30: research swept shadows in baked lightmapped scenes + RCFog.
