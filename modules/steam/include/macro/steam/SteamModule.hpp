@@ -17,9 +17,13 @@
 // `writeAppIdFile` is on). Workshop items the player subscribed to are offered to the mods module as mod folders.
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "macro/core/Module.hpp"
 #include "macro/core/online/IOnlineService.hpp"
+#include "macro/core/Pack.hpp"
 
 namespace macro::net { class INetTransport; }
 
@@ -29,6 +33,10 @@ struct SteamConfig {
     std::uint32_t appId = 480;        ///< 480 = Spacewar (Valve's test app)
     bool restartThroughSteam = false; ///< release builds: relaunch through Steam when started directly
     bool writeAppIdFile = true;       ///< development: create steam_appid.txt next to the executable if missing
+    /// DLC: content ids (as in ContentLayer::contentId) and their Steam app ids. The module provides an Entitlements
+    /// service (Pack.hpp) answering from BIsSubscribedApp; without Steam, nothing is owned unless `ownAllOffline`.
+    std::vector<std::pair<std::string, std::uint32_t>> dlc;
+    bool ownAllOffline = false;       ///< development builds: test every DLC without Steam
 };
 
 class SteamModule final : public IModule {
@@ -51,6 +59,7 @@ private:
     SteamConfig m_config;
     std::unique_ptr<State> m_state;
     std::unique_ptr<IOnlineService> m_service;
+    std::unique_ptr<Entitlements> m_entitlements;
 };
 
 } // namespace macro::steam

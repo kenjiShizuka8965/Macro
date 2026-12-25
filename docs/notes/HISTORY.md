@@ -2056,3 +2056,8 @@
 - Settings (Accessibility): access.color_vision (Off / Protan / Deutan / Tritan / Achromat), strength %,
   simulate toggle; RenderModule applies them each frame. Checked with lab3d screenshots (--set access.color_vision=2).
   2D/UI overlays are not filtered yet; GL and software renderers ignore it.
+
+## 2026-12-25 14:05 — #4 Steam DLC entitlements
+- SteamApi: optional SteamApps (v009 / v008), BIsSubscribedApp, BIsDlcInstalled. SteamConfig::dlc (content id ->
+  app id) + ownAllOffline; the module provides an `Entitlements` service (Steam answer, or the offline rule).
+  Module test (offline path) extended; MANUAL_TESTS has the real-Steam check.

@@ -106,7 +106,7 @@ static void TestSteamModule() {
     // on. (A local run with the SDK's libsteam_api on the library path and no client checks that every flat-API
     // function resolves: the log then says "the Steam client is not running".)
     Engine engine(HeadlessConfig());
-    auto module = std::make_unique<steam::SteamModule>(steam::SteamConfig{.appId = 480, .writeAppIdFile = false});
+    auto module = std::make_unique<steam::SteamModule>(steam::SteamConfig{.appId = 480, .writeAppIdFile = false, .dlc = {{"dlc.islands", 1234560}}, .ownAllOffline = true});
     steam::SteamModule* sm = module.get();
     engine.AddModule(std::move(module));
     engine.Context().log->SetMinimumLevel(LogLevel::Error);
@@ -118,6 +118,8 @@ static void TestSteamModule() {
         CHECK(online->Name() == "offline" && sm->CreateTransport() == nullptr);
         online->SetStat("test_stat", 3);
         CHECK(online->Stat("test_stat").value_or(0) == 3);
+        const Entitlements* owned = engine.Context().services->Get<Entitlements>();
+        CHECK(owned && owned->Owns("dlc.islands") && !owned->Owns("dlc.unknown")); // (offline, ownAllOffline)
     } else {
         std::printf("steam: signed in as %s\n", online->LocalUser().name.c_str());
     }

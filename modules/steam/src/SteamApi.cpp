@@ -89,6 +89,11 @@ bool Api::Load(std::string& error) {
     get(Identity_SetSteamID64, "SteamAPI_SteamNetworkingIdentity_SetSteamID64");
     get(Identity_GetSteamID64, "SteamAPI_SteamNetworkingIdentity_GetSteamID64");
     get(Message_Release, "SteamAPI_SteamNetworkingMessage_t_Release");
+    // optional (older runtimes name the interface differently; without it DLC is simply not owned)
+    SteamApps = reinterpret_cast<void* (*)()>(lib.Symbol("SteamAPI_SteamApps_v009"));
+    if (!SteamApps) { SteamApps = reinterpret_cast<void* (*)()>(lib.Symbol("SteamAPI_SteamApps_v008")); }
+    Apps_BIsSubscribedApp = reinterpret_cast<bool (*)(void*, std::uint32_t)>(lib.Symbol("SteamAPI_ISteamApps_BIsSubscribedApp"));
+    Apps_BIsDlcInstalled = reinterpret_cast<bool (*)(void*, std::uint32_t)>(lib.Symbol("SteamAPI_ISteamApps_BIsDlcInstalled"));
     if (!ok) { lib.Close(); }
     return ok;
 }

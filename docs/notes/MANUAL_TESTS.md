@@ -111,3 +111,9 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
 - Put libsteam_api (from the Steamworks SDK redistributable_bin) next to a test build; run `MACRO_MODULE_TEST=steam module_tests`: it should print "steam: signed in as <you>".
 - Spacewar (480) achievements: unlock + StoreStats shows the Steam toast; overlay Shift+Tab sets OverlayActive.
 - Two machines: CreateLobby / JoinLobby / FindLobbies; SteamTransport ping between them.
+
+## Steam DLC entitlements (added 25 Dec)
+1. Put a real DLC app id in `SteamConfig::dlc` (or Spacewar 480's test DLC 110902 if it shows in your library).
+2. Run with the Steam client signed in: `Entitlements::Owns("<content id>")` must match "owned" on the store page;
+   unowned DLC packs must be listed in `skipped` by BuildContentOverlay.
+3. Run without Steam: nothing owned unless `ownAllOffline`.

@@ -67,6 +67,9 @@ struct Api {
     void* (*SteamMatchmaking)() = nullptr;
     void* (*SteamUGC)() = nullptr;
     void* (*SteamNetworkingMessages)() = nullptr;
+    void* (*SteamApps)() = nullptr; ///< (optional: DLC ownership)
+    bool (*Apps_BIsSubscribedApp)(void*, std::uint32_t) = nullptr;
+    bool (*Apps_BIsDlcInstalled)(void*, std::uint32_t) = nullptr;
 
     std::uint64_t (*User_GetSteamID)(void*) = nullptr;
     const char* (*Friends_GetPersonaName)(void*) = nullptr;

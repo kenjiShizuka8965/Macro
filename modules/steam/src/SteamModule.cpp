@@ -354,6 +354,25 @@ private:
 
 } // namespace
 
+/// DLC ownership: Steam's answer when it is running, else the offline rule.
+class SteamEntitlements final : public Entitlements {
+public:
+    SteamEntitlements(const SteamConfig& config, const Api* api, void* apps) : m_config(config), m_api(api), m_apps(apps) {}
+    bool Owns(std::string_view id) const override {
+        for (const auto& [contentId, appId] : m_config.dlc) {
+            if (contentId != id) { continue; }
+            if (m_api && m_apps && m_api->Apps_BIsSubscribedApp) { return m_api->Apps_BIsSubscribedApp(m_apps, appId); }
+            return m_config.ownAllOffline;
+        }
+        return false; // (not a DLC this game knows)
+    }
+
+private:
+    const SteamConfig& m_config;
+    const Api* m_api;
+    void* m_apps;
+};
+
 SteamModule::SteamModule(SteamConfig config) : m_config(config), m_state(std::make_unique<State>()) {}
 SteamModule::~SteamModule() = default;
 
@@ -366,6 +385,8 @@ bool SteamModule::Initialize(EngineContext& ctx) {
         if (ctx.log) { ctx.log->Info("Steam", "not available ({}): achievements and stats stay in the save folder", why); }
         m_service = std::make_unique<OfflineOnlineService>(ctx.files);
         ctx.services->Provide<IOnlineService>(m_service.get(), ctx.owner);
+        m_entitlements = std::make_unique<SteamEntitlements>(m_config, nullptr, nullptr);
+        ctx.services->Provide<Entitlements>(m_entitlements.get(), ctx.owner);
         return true;
     };
     if (!s.api.Load(error)) { return offline(error); }
@@ -392,6 +413,8 @@ bool SteamModule::Initialize(EngineContext& ctx) {
     s.running = true;
     m_service = std::make_unique<SteamOnlineService>(s);
     ctx.services->Provide<IOnlineService>(m_service.get(), ctx.owner);
+    m_entitlements = std::make_unique<SteamEntitlements>(m_config, &s.api, s.api.SteamApps ? s.api.SteamApps() : nullptr);
+    ctx.services->Provide<Entitlements>(m_entitlements.get(), ctx.owner);
     ctx.scheduler->Add("Steam.Callbacks", Phase::Input, [this](World&, const FrameTime&) { m_service->Update(); }, ctx.owner);
     if (ctx.log) { ctx.log->Info("Steam", "signed in as {} (app {})", m_service->LocalUser().name, s.appId); }
     return true;
