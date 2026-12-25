@@ -67,6 +67,9 @@ struct ModProfile {
     double millisecondsPerCall = 4.0;       ///< wall-clock cap per entry call (watchdog); 0 = none
     std::uint32_t maxMemoryPages = 1024;    ///< 64 KiB pages (1024 = 64 MiB)
     bool deterministic = false;             ///< canonical NaNs, sim clock / seeded random only (rollback, replays)
+    /// Parts of the C++ SDK (macro_mod.hpp) the generated header enables: "vec", "noise", "color" (scalar maths is
+    /// always in). Empty = all. They are compiled into the mod (no host calls), so this shapes the SDK, not security.
+    std::vector<std::string> sdkParts;
     bool Allows(std::string_view capability, const std::vector<std::string>& granted = {}) const;
 };
 

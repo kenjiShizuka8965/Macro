@@ -850,7 +850,14 @@ pub fn build(b: *std.Build) void {
 
     // ---------------------------------------------------------------- mod SDK
     // zig-out/mods: the C header mods include and an example mod, built here for wasm32 (so the SDK always compiles).
-    b.installFile("sdk/mods/include/macro_mod.h", "mods/include/macro_mod.h");
+    // What mods of this game may use (the engine's core API; a game's own functions go in its ModApi::CHeader):
+    //   -Dmod-caps=core,...   host-function capabilities in the header      -Dmod-sdk-parts=vec,noise,color  C++ SDK parts
+    // Either one regenerates zig-out/mods/include/macro_mod.h with mod_tool (native builds; cross builds keep the full one).
+    const mod_caps = b.option([]const u8, "mod-caps", "Mod header: host-function capabilities, comma-separated (default: all the engine has)");
+    const mod_parts = b.option([]const u8, "mod-sdk-parts", "Mod C++ SDK parts, comma-separated: vec, noise, color (default: all; '' = scalar maths only)");
+    const host_target = ctx.target.result.os.tag == b.graph.host.result.os.tag and ctx.target.result.cpu.arch == b.graph.host.result.cpu.arch;
+    const custom_mod_header = (mod_caps != null or mod_parts != null) and host_target;
+    if (!custom_mod_header) b.installFile("sdk/mods/include/macro_mod.h", "mods/include/macro_mod.h");
     b.installFile("sdk/mods/example/mod.c", "mods/example/mod.c");
     b.installFile("sdk/mods/example/mod.json", "mods/example/mod.json");
     {
@@ -974,6 +981,14 @@ pub fn build(b: *std.Build) void {
         for ([_]*std.Build.Step.Compile{ net, mods, wasm_lib, core }) |lib| mod_tool.root_module.linkLibrary(lib);
         linkPlatformLibraries(ctx, mod_tool.root_module);
         b.installArtifact(mod_tool);
+        if (custom_mod_header) {
+            const gen = b.addRunArtifact(mod_tool);
+            gen.addArg("header");
+            const header = gen.addOutputFileArg("macro_mod.h");
+            if (mod_caps) |c| gen.addArgs(&.{ "--caps", c });
+            if (mod_parts) |p| gen.addArgs(&.{ "--parts", p });
+            b.getInstallStep().dependOn(&b.addInstallFileWithDir(header, .prefix, "mods/include/macro_mod.h").step);
+        }
         const macro_pack = b.addExecutable(.{ .name = "macro_pack", .root_module = newModule(ctx) }); // keygen / build / list / verify / header
         macro_pack.root_module.addCSourceFiles(.{ .root = b.path("apps/tools"), .files = &.{"macro_pack.cpp"}, .flags = &cpp_flags });
         addAllPublicIncludes(b, macro_pack.root_module);

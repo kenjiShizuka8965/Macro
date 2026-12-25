@@ -2066,3 +2066,10 @@
 - apps/tools/macro_pack.cpp: keygen (refuses to overwrite; 0600), build (folder -> pack; signed + encrypted with a
   key), list, verify, header (public key + encryption key as a C++ header; the signing secret never leaves the key
   file). .gitignore: *.key, pack_keys.h. Round-trip checked (signed+encrypted, plain, wrong-crypto refusal).
+
+## 2026-12-25 14:45 — #2 mod headers configurable from build.zig
+- Generated mod headers now define MACRO_MOD_CAP_<CAP> per granted capability, and MACRO_MOD_PART_<X> from the new
+  ModProfile::sdkParts. macro_mod.hpp gates its host wrappers (CAP_CORE) and vec / noise / color parts on them
+  (scalar maths always; natively or with no choice, everything).
+- mod_tool header OUT.h [--caps] [--parts]; zig build -Dmod-caps=... / -Dmod-sdk-parts=... regenerate
+  zig-out/mods/include/macro_mod.h on native builds. Test for parts/caps markers in wasm api tests.

@@ -12,6 +12,7 @@ extern "C" {
 #define MACRO_IMPORT(name) __attribute__((import_module("macro"), import_name(name)))
 #define MACRO_EXPORT(name) __attribute__((export_name(name)))
 
+#define MACRO_MOD_CAP_CORE 1
 /* ---- core ---- */
 /** Writes a line to the game log (UTF-8, `length` bytes). */
 MACRO_IMPORT("log") void macro_log(const char* text, int32_t length);

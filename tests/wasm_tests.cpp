@@ -752,6 +752,12 @@ void TestModHeader() {
     ModProfile cosmetic{"cosmetic", {"cosmetic"}};
     CHECK(api.CHeader(&cosmetic).find("give_gold") == std::string::npos);
     CHECK(api.CHeader().find("give_gold") != std::string::npos);
+    { // SDK parts and capability markers the C++ SDK keys on
+        ModProfile parts = cosmetic;
+        parts.sdkParts = {"vec"};
+        const std::string h = api.CHeader(&parts);
+        CHECK(h.find("MACRO_MOD_PART_VEC") != std::string::npos && h.find("MACRO_MOD_PART_NOISE") == std::string::npos && h.find("MACRO_MOD_CAP_CORE") != std::string::npos);
+    }
 }
 
 void TestVersions() {

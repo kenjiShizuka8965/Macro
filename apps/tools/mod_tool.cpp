@@ -6,6 +6,11 @@
 //   mod_tool pack mods/my-mod my-mod.macromod one file to share (P2P, forums); verify it first if signed
 //   mod_tool install my-mod.macromod mods     unpacks safely into mods/<id> (no absolute paths, no "..", size caps)
 //   mod_tool check mods [--game 1.0.0]        lists the mods in a folder, their load order and every problem
+//   mod_tool header OUT.h [--caps a,b] [--parts vec,noise,color]
+//                                             the engine's core API header for mods, limited to those capabilities and
+//                                             C++ SDK parts (zig build -Dmod-caps / -Dmod-sdk-parts run this). A game
+//                                             with its own functions writes its header with ModApi::CHeader instead.
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <fstream>
@@ -14,12 +19,41 @@
 #include <vector>
 #include "macro/core/Json.hpp"
 #include "macro/core/Utf8Path.hpp"
+#include "macro/mods/ModApi.hpp"
 #include "macro/mods/ModManager.hpp"
 #include "macro/net/ModSigning.hpp"
 
 using namespace macro;
 
 namespace {
+
+std::vector<std::string> SplitList(std::string_view s) {
+    std::vector<std::string> out;
+    while (!s.empty()) {
+        const std::size_t c = s.find(',');
+        if (std::string_view part = s.substr(0, c); !part.empty()) { out.emplace_back(part); }
+        s = c == std::string_view::npos ? std::string_view() : s.substr(c + 1);
+    }
+    return out;
+}
+
+int Header(int argc, char** argv) {
+    mods::ModApi api;
+    mods::AddCoreApi(api);
+    mods::ModProfile profile;
+    profile.name = "custom";
+    for (const auto& f : api.Functions()) { if (std::find(profile.capabilities.begin(), profile.capabilities.end(), f.capability) == profile.capabilities.end()) { profile.capabilities.push_back(f.capability); } }
+    for (int i = 3; i + 1 < argc; i += 2) {
+        const std::string opt = argv[i];
+        if (opt == "--caps") { profile.capabilities = SplitList(argv[i + 1]); }
+        else if (opt == "--parts") { profile.sdkParts = SplitList(argv[i + 1]); if (profile.sdkParts.empty()) { profile.sdkParts = {"none"}; } }
+        else { return 2; }
+    }
+    const std::string h = api.CHeader(argc > 3 ? &profile : nullptr); // (no options: the full header, as checked in)
+    std::FILE* f = OpenFileUtf8(argv[2], "wb");
+    if (!f || std::fwrite(h.data(), 1, h.size(), f) != h.size()) { if (f) { std::fclose(f); } return 1; }
+    return std::fclose(f) == 0 ? 0 : 1;
+}
 
 int Usage() {
     std::fprintf(stderr,
@@ -28,7 +62,8 @@ int Usage() {
                  "       mod_tool verify MODFOLDER\n"
                  "       mod_tool pack MODFOLDER OUT.macromod\n"
                  "       mod_tool install FILE.macromod MODSFOLDER\n"
-                 "       mod_tool check MODSFOLDER [--game VERSION]\n");
+                 "       mod_tool check MODSFOLDER [--game VERSION]\n"
+                 "       mod_tool header OUT.h [--caps a,b] [--parts vec,noise,color]\n");
     return 2;
 }
 
@@ -138,6 +173,7 @@ int main(int argc, char** argv) {
     if (cmd == "verify" && argc == 3) { return Verify(argv[2]); }
     if (cmd == "pack" && argc == 4) { return Pack(argv[2], argv[3]); }
     if (cmd == "install" && argc == 4) { return Install(argv[2], argv[3]); }
+    if (cmd == "header" && argc >= 3 && argc % 2 == 1) { return Header(argc, argv); }
     if (cmd == "check" && (argc == 3 || (argc == 5 && std::string(argv[3]) == "--game"))) { return Check(argv[2], argc == 5 ? argv[4] : "1.0.0"); }
     return Usage();
 }

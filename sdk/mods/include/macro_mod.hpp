@@ -15,11 +15,18 @@
 #if defined(__wasm__)
 #include "macro_mod.h"
 #endif
+// Parts: a game's generated macro_mod.h may limit them (ModProfile::sdkParts / zig build -Dmod-sdk-parts=...).
+// Scalar maths is always there; without a choice (or natively) every part is.
+#if !defined(MACRO_MOD_PARTS)
+#define MACRO_MOD_PART_VEC 1
+#define MACRO_MOD_PART_NOISE 1
+#define MACRO_MOD_PART_COLOR 1
+#endif
 
 namespace macro::mod {
 
 // ---- host calls ----------------------------------------------------------------------------------------------------
-#if defined(__wasm__)
+#if defined(__wasm__) && defined(MACRO_MOD_CAP_CORE)
 inline int32_t Length(const char* s) { int32_t n = 0; while (s[n]) { ++n; } return n; }
 inline void Log(const char* text) { macro_log(text, Length(text)); }
 inline void Log(const char* text, int32_t length) { macro_log(text, length); }
@@ -123,6 +130,7 @@ inline float Pow(float x, float y) {
     return Exp(y * Log(x));
 }
 
+#if defined(MACRO_MOD_PART_VEC)
 // ---- vectors ---------------------------------------------------------------------------------------------------------
 struct Vec2 {
     float x = 0, y = 0;
@@ -188,6 +196,9 @@ struct Mat4 {
     Vec3 TransformPoint(Vec3 p) const { return {m[0][0] * p.x + m[1][0] * p.y + m[2][0] * p.z + m[3][0], m[0][1] * p.x + m[1][1] * p.y + m[2][1] * p.z + m[3][1], m[0][2] * p.x + m[1][2] * p.y + m[2][2] * p.z + m[3][2]}; }
 };
 
+#endif // MACRO_MOD_PART_VEC
+
+#if defined(MACRO_MOD_PART_NOISE)
 // ---- random, noise, colour -------------------------------------------------------------------------------------------
 struct Rng { // PCG32
     uint64_t state = 0x853c49e6748fea9bull, inc = 0xda3e39cb94b95bdbull;
@@ -232,6 +243,9 @@ inline float Fbm(float x, float y, int octaves = 5, float gain = 0.5f, uint32_t 
     return sum / norm;
 }
 
+#endif // MACRO_MOD_PART_NOISE
+
+#if defined(MACRO_MOD_PART_COLOR)
 struct Color { float r = 1, g = 1, b = 1, a = 1; };
 inline float SrgbToLinear(float c) { return c <= 0.04045f ? c / 12.92f : Pow((c + 0.055f) / 1.055f, 2.4f); }
 inline float LinearToSrgb(float l) { l = Clamp(l, 0.0f, 1.0f); return l <= 0.0031308f ? l * 12.92f : 1.055f * Pow(l, 1.0f / 2.4f) - 0.055f; }
@@ -242,6 +256,8 @@ inline Color FromHsv(float h, float s, float v, float a = 1.0f) {
     const float f = h - float(i), p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f));
     switch (i) { case 0: return {v, t, p, a}; case 1: return {q, v, p, a}; case 2: return {p, v, t, a}; case 3: return {p, q, v, a}; case 4: return {t, p, v, a}; default: return {v, p, q, a}; }
 }
+
+#endif // MACRO_MOD_PART_COLOR
 
 } // namespace macro::mod
 

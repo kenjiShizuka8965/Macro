@@ -71,9 +71,14 @@ std::string ModApi::CHeader(const ModProfile* profile, std::string_view guard) c
     for (const Function& f : m_functions) {
         if (std::find(caps.begin(), caps.end(), f.capability) == caps.end()) { caps.push_back(f.capability); }
     }
+    auto upper = [](std::string s) { for (char& c : s) { c = c >= 'a' && c <= 'z' ? char(c - 32) : (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ? c : '_'; } return s; };
+    if (profile && !profile->sdkParts.empty()) {
+        h += "\n/* C++ SDK parts this game offers (macro_mod.hpp) */\n#define MACRO_MOD_PARTS 1\n";
+        for (const std::string& part : profile->sdkParts) { h += "#define MACRO_MOD_PART_" + upper(part) + " 1\n"; }
+    }
     for (const std::string& cap : caps) {
         if (profile && !profile->Allows(cap) && std::find(profile->optional.begin(), profile->optional.end(), cap) == profile->optional.end()) { continue; }
-        h += "\n/* ---- " + cap;
+        h += "\n#define MACRO_MOD_CAP_" + upper(cap) + " 1\n/* ---- " + cap;
         if (profile && std::find(profile->optional.begin(), profile->optional.end(), cap) != profile->optional.end()) {
             h += " (optional: list \"" + cap + "\" in mod.json \"permissions\"; the player must allow it)";
         }
