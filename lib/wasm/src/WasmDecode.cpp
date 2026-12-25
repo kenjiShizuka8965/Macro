@@ -1495,19 +1495,6 @@ template <class F> void ForEachInstr(const std::vector<std::uint32_t>& code, F&&
     }
 }
 
-/// MACRO_WASM_DUMP_IR=1: each function's IR, one instruction a line (opcode name, operand words).
-void DumpIr(const Module& m) {
-    for (std::size_t i = 0; i < m.funcs.size(); ++i) {
-        const CompiledFunc& f = m.funcs[i];
-        std::fprintf(stderr, "func %zu (locals %u, consts at %u):\n", i + m.numImportedFuncs, f.numLocals, f.constBase);
-        ForEachInstr(f.code, [&](std::size_t at, Op op) {
-            std::fprintf(stderr, "  %4zu %s", at, kOpNames[std::size_t(op)]);
-            const std::size_t n = op == Op::BrTable ? 3 + f.code[at + 2] : kOpWords[std::size_t(op)] - 1u;
-            for (std::size_t k = 1; k <= n; ++k) { std::fprintf(stderr, " %u", f.code[at + k]); }
-            std::fprintf(stderr, "\n");
-        });
-    }
-}
 } // namespace
 
 /// Interpreter superinstructions: frequent adjacent pairs become one instruction (one dispatch instead of two). The
@@ -1541,6 +1528,24 @@ void FuseForInterpreter(CompiledFunc& f) {
         c[a] = std::uint32_t(fused);
         ++i; // (the second half is taken)
     }
+}
+
+std::string IrListing(const Module& m) {
+    std::string out;
+    char buf[48];
+    for (std::size_t i = 0; i < m.funcs.size(); ++i) {
+        const CompiledFunc& f = m.funcs[i];
+        std::snprintf(buf, sizeof buf, "func %zu (locals %u, consts at %u):\n", i + m.numImportedFuncs, f.numLocals, f.constBase);
+        out += buf;
+        ForEachInstr(f.code, [&](std::size_t at, Op op) {
+            std::snprintf(buf, sizeof buf, "  %4zu ", at);
+            out += buf, out += kOpNames[std::size_t(op)];
+            const std::size_t n = op == Op::BrTable ? 3 + f.code[at + 2] : kOpWords[std::size_t(op)] - 1u;
+            for (std::size_t k = 1; k <= n; ++k) { out += ' ', out += std::to_string(f.code[at + k]); }
+            out += '\n';
+        });
+    }
+    return out;
 }
 
 std::shared_ptr<Module> Decode(std::span<const std::uint8_t> bytes, const CompileOptions& options, std::string* error) {
@@ -1583,7 +1588,6 @@ std::shared_ptr<Module> Decode(std::span<const std::uint8_t> bytes, const Compil
     if (d.hasDataCount && d.dataCount != module->datas.size()) { r.Fail("data count and data section have inconsistent lengths"); return nullptr; }
     if (options.jit && JitAvailable()) { module->jit = JitCompile(*module, nullptr); } // null: interpret
     if (!module->jit) { for (CompiledFunc& f : module->funcs) { FuseForInterpreter(f); } }
-    if (std::getenv("MACRO_WASM_DUMP_IR")) { DumpIr(*module); }
     return module;
 }
 

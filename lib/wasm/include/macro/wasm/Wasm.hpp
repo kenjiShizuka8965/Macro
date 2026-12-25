@@ -104,6 +104,9 @@ struct ModuleInfo {
     std::vector<ExportDesc> exports;
 };
 const ModuleInfo& Info(const Module& module);
+/// The register IR of every defined function, one instruction a line (opcode name, operand words): for learning how
+/// a module compiles and checking the interpreter's superinstructions.
+std::string IrListing(const Module& module);
 /// The type of an exported / imported function, by function index.
 const FuncType& FunctionType(const Module& module, std::uint32_t funcIndex);
 

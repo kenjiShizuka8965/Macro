@@ -390,6 +390,7 @@ void TestPerformance(bool jit) {
     CompileOptions o;
     o.jit = jit;
     auto mod = Decode(LoopModule(), o, nullptr);
+    if (!jit) { CHECK(IrListing(*mod).find("I32SubBrIf") != std::string::npos); } // (the countdown's sub + br_if: one dispatch)
     auto inst = Instance::Instantiate(mod, {}, {}, nullptr);
     std::vector<Value> r;
     const auto t0 = std::chrono::steady_clock::now();
