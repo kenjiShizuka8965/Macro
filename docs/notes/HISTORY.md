@@ -2041,3 +2041,11 @@
   arriving at distance / c, stretched and low-passed by air absorption).
 - Core test TestShockwaves: 5.56 mm at 150 m / 4 m miss: crack 0.1721 s, N-wave 149 µs 350 Pa; 1 kg TNT @ 10 m:
   10 kPa / 3.5 ms; thunder 3 km away starts at 8 s and rumbles 3.5 s, low-frequency.
+
+## 2026-12-25 09:06 — Tier 7.37 (start): environment field (core/world/EnvironmentField.hpp)
+- world::Weather (cloud, humidity, precipitation, wind speed/direction, gustiness, sea-level temperature, fog;
+  presets Clear/Overcast/Rain/Storm/Snow; Lerp the short way round), AirState (Density, SpeedOfSound),
+  EnvironmentField: a 3D grid rebuilt at ~2 Hz from lapse rate, barometric pressure, diurnal swing damped by cloud,
+  humidity, a cloud layer, precipitation and a log wind profile over ground roughness; smooth weather transitions;
+  trilinear Sample; WindAt (analytic coherent gusts, zero mean); ToBallistics / ToAir converters.
+- Core test TestEnvironmentField. Next: GPU copy for fog/clouds, weather-driven particles, foliage sway reading WindAt.

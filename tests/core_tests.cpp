@@ -68,6 +68,7 @@
 #include "macro/core/Pack.hpp"
 #include "macro/core/Accessibility.hpp"
 #include "macro/core/audio/Shockwaves.hpp"
+#include "macro/core/world/EnvironmentField.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -4320,6 +4321,47 @@ void TestShockwaves() {
                 crack.arrival, crack.origin.z, crack.duration * 1e6f, crack.peakPa, b10.peakPa / 1000, b10.duration * 1000, float(first) / sr, float(last - first) / sr);
 }
 
+/// world::EnvironmentField: lapse rate and barometric pressure with height, the log wind profile, day / night, weather
+/// transitions, gusts averaging to the mean wind, conversions for ballistics and sound.
+void TestEnvironmentField() {
+    using namespace macro::world;
+    EnvironmentField env({-500, 0, -500}, {100, 200, 100}, 10, 20, 10); // 1 x 4 x 1 km
+    env.weather = Weather::Clear();
+    env.Update(0.5f, 0.0f);
+    const AirState ground = env.Sample({0, 2, 0}), km = env.Sample({0, 1000, 0}), km3 = env.Sample({0, 3000, 0});
+    CHECK(std::fabs((ground.temperatureK - km.temperatureK) - 6.5f) < 1.5f && std::fabs(km.pressurePa - 89875.0f) < 600.0f && km3.pressurePa < km.pressurePa);
+    CHECK(ground.Density() > km.Density() && std::fabs(ground.SpeedOfSound() - macro::dsp::SpeedOfSound(ground.temperatureK)) < 1e-3f);
+    // the wind profile: 10 m is the reference, slower near the ground, faster aloft
+    EnvironmentField fine({-50, 0, -50}, {100, 2, 100}, 1, 100, 1);
+    fine.weather.windSpeed = 5.0f, fine.roughness = 0.03f;
+    fine.Update(0, 0.3f);
+    CHECK(std::fabs(fine.Sample({0, 10, 0}).wind.Length() - 5.0f) < 0.2f && fine.Sample({0, 1, 0}).wind.Length() < 3.8f && fine.Sample({0, 100, 0}).wind.Length() > 6.5f);
+    // day is warmer than night at the ground, clouds narrow the swing
+    env.Update(0.5f, 1.0f);
+    const float day = env.Sample({0, 2, 0}).temperatureK;
+    env.Update(0.5f, -0.4f);
+    const float night = env.Sample({0, 2, 0}).temperatureK;
+    CHECK(day - night > 4.0f);
+    // a weather change eases over its time and lands on the target
+    env.SetTarget(Weather::Storm(), 60.0f);
+    env.Update(30.0f, 0.5f);
+    const float mid = env.weather.windSpeed;
+    env.Update(31.0f, 0.5f);
+    CHECK(mid > Weather::Clear().windSpeed + 2 && mid < Weather::Storm().windSpeed - 2 && std::fabs(env.weather.windSpeed - Weather::Storm().windSpeed) < 1e-4f);
+    CHECK(env.Sample({0, 1500, 0}).cloud > 0.9f && env.Sample({0, 10, 0}).cloud == 0.0f && env.Sample({0, 10, 0}).precipitation > 10.0f);
+    // gusts: averaged over time they give the mean wind
+    Vec3 sum{};
+    for (int i = 0; i < 20000; ++i) { sum = sum + env.WindAt({10, 10, 20}, double(i) * 0.1); }
+    const Vec3 mean = env.Sample({10, 10, 20}).wind;
+    CHECK((sum * (1.0f / 20000.0f) - mean).Length() < 0.1f * mean.Length() && (env.WindAt({10, 10, 20}, 3.3) - mean).Length() > 0.1f);
+    // readers
+    const auto atmo = env.ToBallistics({0, 2, 0});
+    const auto air = env.ToAir({0, 2, 0});
+    CHECK(atmo.wind.Length() > 1 && std::fabs(atmo.temperatureK - air.temperatureK) < 1e-4f && air.humidity > 50.0f);
+    std::printf("environment field: -%.1f K and %.0f Pa at 1 km, wind 1/10/100 m %.1f/%.1f/%.1f m/s, day-night %.1f K, clear->storm eased\n",
+                ground.temperatureK - km.temperatureK, km.pressurePa, fine.Sample({0, 1, 0}).wind.Length(), fine.Sample({0, 10, 0}).wind.Length(), fine.Sample({0, 100, 0}).wind.Length(), day - night);
+}
+
 void TestAcoustics() {
     using macro::Vec3;
     using macro::dsp::AcousticScene;
@@ -5408,6 +5450,7 @@ int main() {
     TestAcoustics();
     TestAcousticResponse();
     TestShockwaves();
+    TestEnvironmentField();
     TestVbap();
     TestMorphTargets();
     TestFramePacer();
