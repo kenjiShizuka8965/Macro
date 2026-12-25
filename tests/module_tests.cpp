@@ -9,6 +9,7 @@
 #include "macro/net/Mesh.hpp"
 #include "macro/net/BlobTransfer.hpp"
 #include "macro/net/ModSigning.hpp"
+#include "macro/net/PackCrypto.hpp"
 #include "macro/ui/Widgets.hpp"
 #include "macro/mods/ModManager.hpp"
 #include "macro/net/Serialize.hpp"
@@ -5374,6 +5375,47 @@ void TestCjkWrap() {
     }
 }
 
+/// Signed + encrypted packs through Monocypher (net/PackCrypto.hpp): round trip, wrong key, tampering, unsigned.
+void TestPackCrypto() {
+    std::printf("pack crypto\n");
+    std::array<std::uint8_t, 32> seed{}, key{}, otherKey{};
+    for (int i = 0; i < 32; ++i) { seed[std::size_t(i)] = std::uint8_t(i * 7 + 1), key[std::size_t(i)] = std::uint8_t(200 - i), otherKey[std::size_t(i)] = std::uint8_t(i); }
+    const net::PackKeys signer = net::GeneratePackSigningKeys(seed);
+    net::PackKeys build = signer;
+    build.encryptionKey = key;
+    const PackCrypto writer = net::MonocypherPackCrypto(build);
+    std::string level(20000, 'x');
+    for (std::size_t i = 0; i < level.size(); i += 7) { level[i] = char('a' + i % 26); }
+    PackWriter w;
+    w.Add("levels/1.json", level);
+    w.Add("secret.txt", std::string_view("the cake is a lie"));
+    const std::vector<std::uint8_t> file = w.Finish(&writer, true);
+    const std::string needle = "the cake";
+    CHECK(std::search(file.begin(), file.end(), needle.begin(), needle.end()) == file.end()); // (not readable in the file)
+    const PackCrypto reader = net::MonocypherPackCrypto({.publicKey = signer.publicKey, .encryptionKey = key});
+    std::string err;
+    auto pack = PackMount::Open(file, &reader, &err);
+    CHECK(pack && pack->Signed() && pack->Encrypted());
+    if (pack) {
+        const auto a = pack->Read("levels/1.json"), b = pack->Read("secret.txt");
+        CHECK(a && a->size() == level.size() && std::memcmp(a->data(), level.data(), level.size()) == 0 && b && b->size() == 17);
+    }
+    // wrong decryption key: mounts (the signature is fine) but entries do not read
+    auto wrong = PackMount::Open(file, &(const PackCrypto&)net::MonocypherPackCrypto({.publicKey = signer.publicKey, .encryptionKey = otherKey}), &err);
+    CHECK(wrong && !wrong->Read("secret.txt"));
+    // no key at all: refused; someone else's signing key: refused; a changed index byte: refused
+    CHECK(!PackMount::Open(file, nullptr, &err));
+    const net::PackKeys stranger = net::GeneratePackSigningKeys(otherKey);
+    CHECK(!PackMount::Open(file, &(const PackCrypto&)net::MonocypherPackCrypto({.publicKey = stranger.publicKey, .encryptionKey = key}), &err));
+    auto tampered = file;
+    tampered[tampered.size() - 70] ^= 1; // inside the index (just before the 64-byte signature)
+    CHECK(!PackMount::Open(tampered, &reader, &err));
+    // an unsigned pack is refused by a reader that expects a signature
+    PackWriter plain;
+    plain.Add("a.txt", std::string_view("a"));
+    CHECK(!PackMount::Open(plain.Finish(), &reader, &err));
+}
+
 void TestModSigning() {
     std::printf("mod signing\n");
     namespace fs = std::filesystem;
@@ -6427,7 +6469,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rollback") { TestRollbackSession(); TestNetModuleRollback(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "rendezvous") { TestRendezvous(); TestRendezvousLimits(); TestMtuProbing(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "invite") { TestInvite(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); TestModSigning(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "blobs") { TestBlobs(); TestModSigning(); TestPackCrypto(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "mesh") { TestMesh(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "peer") { TestPeerTransport(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "widgets") { TestWidgets(); TestCjkWrap(); return g_failures == 0 ? 0 : 1; }
@@ -6443,6 +6485,7 @@ int main() {
     TestMesh();
     TestBlobs();
     TestModSigning();
+    TestPackCrypto();
     TestWidgets();
     TestCjkWrap();
     TestInvite();

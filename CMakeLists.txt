@@ -124,6 +124,7 @@ add_library(macro_core STATIC
     core/src/physics/Aero.cpp
     core/src/physics/Rope.cpp
     core/src/physics/SoftGround.cpp
+    core/src/Pack.cpp
     core/src/Celestial.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp
@@ -519,7 +520,8 @@ add_library(macro_net STATIC
     modules/net/src/udp/PortMapping.cpp
     modules/net/src/AvatarSync.cpp
     modules/net/src/udp/Osc.cpp
-    modules/net/src/ModSigning.cpp)
+    modules/net/src/ModSigning.cpp
+    modules/net/src/PackCrypto.cpp)
 target_link_libraries(macro_net PUBLIC macro_core)
 
 target_link_libraries(macro_render PUBLIC macro_gfx)

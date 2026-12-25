@@ -58,9 +58,9 @@
     "better than racing games, below BeamNG"; soft-body / deformation later
 22. [DONE 25 Dec: core/physics/Aero.hpp; environment-field wind hookup open] Aerodynamics: lift / drag / moment from airfoil curves (incl. stall), control surfaces, thrust, a flight model for
     planes / gliders; drag + buoyancy for any body; uses the environment field (air density, wind)
-23. Elasticity / restitution materials, ropes and chains (XPBD), springs, motors, welds, constraint tools for a
+23. [ropes DONE 25 Dec: core/physics/Rope.hpp; sandbox tools open] Elasticity / restitution materials, ropes and chains (XPBD), springs, motors, welds, constraint tools for a
     Garry's-Mod-like sandbox (spawn, weld, rope, thruster, wheel)
-24. Deformable terrain: dirt / snow / sand (height + density field: tyre ruts, footprints, compaction, digging),
+24. [MODEL DONE 25 Dec: core/physics/SoftGround.hpp; rendering open] Deformable terrain: dirt / snow / sand (height + density field: tyre ruts, footprints, compaction, digging),
     affecting vehicle grip and rendering
 
 ## Tier 5 - rendering for performance per watt (audit 10.3 order)

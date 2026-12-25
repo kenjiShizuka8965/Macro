@@ -30,6 +30,7 @@
 #include "macro/wasm/Wasm.hpp"
 #include "macro/core/Tilemap.hpp"
 #include "macro/core/Sequencer.hpp"
+#include "macro/core/Pack.hpp"
 #include "macro/core/media/SpriteSheet.hpp"
 #include "Mp4Demux.hpp"
 #include "Tiff.hpp"
@@ -107,6 +108,11 @@ int main(int argc, char** argv) {
         (void)budgets.Save();
         (void)Json::Parse(s).Dump();
         if (auto tm = tiles::LoadTiledJson(s)) { (void)tiles::SaveTiledJson(tm->map, tm->tileSet, tm->image, tm->layerNames); }
+        { // packs and LZ4 from arbitrary bytes (a valid pack is a seed in the binary family below)
+            const std::vector<std::uint8_t> raw(s.begin(), s.end());
+            if (auto pk = PackMount::Open(raw)) { for (const auto& f : pk->List("")) { (void)pk->Read(f); } }
+            (void)lz4::Decompress(raw, std::size_t(rng() % 4096));
+        }
         if (auto sq = seq::ParseSequenceJson(s)) { seq::SequencePlayer pl(&*sq); seq::Sink sink; pl.loop = true, pl.Play(); pl.Update(0.7f, sink), pl.Update(5.0f, sink); (void)seq::SaveSequenceJson(*sq); }
         if (auto sheet = sprites::ParseSheetJson(s)) { for (const auto& c : sheet->clips) { (void)c.FrameAt(0.37, true); (void)c.FrameAt(9.0, false); } }
         gltf::Model model;
@@ -154,6 +160,21 @@ int main(int argc, char** argv) {
         return b;
     };
     long binary = 0;
+    { // packs: mutations of a real pack (index, sizes, LZ4 streams) must be refused or read safely
+        PackWriter pw;
+        std::string body;
+        for (int i = 0; i < 300; ++i) { body += "entry " + std::to_string(i % 17) + " "; }
+        pw.Add("a/b.txt", body), pw.Add("c.bin", std::string_view("\x01\x02\x03 raw")), pw.Add("a/z.json", std::string_view("{}"));
+        const std::vector<std::uint8_t> packBytes = pw.Finish();
+        const Bytes pack(reinterpret_cast<const std::byte*>(packBytes.data()), reinterpret_cast<const std::byte*>(packBytes.data()) + packBytes.size());
+        for (int round = 0; round < binaryRounds / 4; ++round) {
+            const Bytes b = mutate(pack);
+            if (auto pk = PackMount::Open(std::vector<std::uint8_t>(reinterpret_cast<const std::uint8_t*>(b.data()), reinterpret_cast<const std::uint8_t*>(b.data()) + b.size()))) {
+                for (const auto& f : pk->List("")) { (void)pk->Read(f); }
+            }
+            ++binary;
+        }
+    }
     { // GGUF: mutations of a small model file (core/Gguf.cpp must reject, never read past the end)
         std::vector<std::uint8_t> q8(34 * 2, 5);
         const GgufWriteTensor t[] = {{"w", {32, 2}, GgmlType::Q8_0, q8}};

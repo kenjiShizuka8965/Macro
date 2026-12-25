@@ -65,6 +65,7 @@
 #include "macro/core/physics/Aero.hpp"
 #include "macro/core/physics/Rope.hpp"
 #include "macro/core/physics/SoftGround.hpp"
+#include "macro/core/Pack.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -1942,6 +1943,85 @@ void TestSoftGround() {
     CHECK(std::fabs(sand.Volume() - v1) < 1e-3f && steepest < std::tan(sand.material.reposeAngle) * 1.25f);
     std::printf("soft ground: car at x %.1f, ruts %.3f m deep in snow (packed %.2f, grip %.2f vs %.2f), dig/deposit volume kept, pile slumps to %.2f (repose %.2f)\n",
                 body.state.position.x, untouched - rut, snow.CompactionAt(rutX, wheelZ), snow.GripAt(rutX, wheelZ), snow.GripAt(rutX, -2.5f), steepest, std::tan(sand.material.reposeAngle));
+}
+
+/// LZ4 + packs (Pack.hpp): round trips on awkward data, a corrupted stream never overruns, packs mount, detect damage,
+/// read from a file, and stack as base < DLC (owned only) < patch < mod.
+void TestPacks() {
+    std::uint32_t seed = 99;
+    auto rnd = [&]() { seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5; return seed; };
+    std::vector<std::vector<std::uint8_t>> samples = {{}, {1}, std::vector<std::uint8_t>(12, 7), std::vector<std::uint8_t>(100000, 0)};
+    std::string text;
+    for (int i = 0; i < 4000; ++i) { text += "the quick brown fox " + std::to_string(i % 37) + " "; }
+    samples.push_back({text.begin(), text.end()});
+    std::vector<std::uint8_t> noise(50000);
+    for (auto& b : noise) { b = std::uint8_t(rnd()); }
+    samples.push_back(noise);
+    std::vector<std::uint8_t> mixed;
+    for (int i = 0; i < 3000; ++i) { const int run = int(rnd() % 40); for (int k = 0; k < run; ++k) { mixed.push_back(std::uint8_t(i % 3 ? k : rnd())); } }
+    samples.push_back(mixed);
+    bool roundTrips = true;
+    std::size_t textPacked = 0;
+    for (const auto& s : samples) {
+        const auto packed = lz4::Compress(s);
+        const auto back = lz4::Decompress(packed, s.size());
+        roundTrips = roundTrips && back && *back == s;
+        if (s.size() == text.size()) { textPacked = packed.size(); }
+    }
+    CHECK(roundTrips && textPacked < text.size() / 4 && lz4::Compress(samples[3]).size() < 500);
+    // damaged streams: never crash, mostly refused
+    const auto good = lz4::Compress(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+    int refused = 0;
+    for (int t = 0; t < 2000; ++t) {
+        auto bad = good;
+        for (int k = 0; k < 3; ++k) { bad[rnd() % bad.size()] = std::uint8_t(rnd()); }
+        if (rnd() % 4 == 0) { bad.resize(rnd() % bad.size()); }
+        const auto r = lz4::Decompress(bad, text.size());
+        if (!r) { ++refused; } else { CHECK(r->size() == text.size()); }
+    }
+    CHECK(refused > 1500);
+    // a pack: entries back exactly, listing, compression kept only when it helps
+    PackWriter w;
+    w.Add("data/levels/one.json", text);
+    w.Add("data/noise.bin", noise);
+    w.Add("readme.txt", std::string_view("hello"));
+    std::vector<std::uint8_t> file = w.Finish();
+    std::string err;
+    auto pack = PackMount::Open(file, nullptr, &err);
+    CHECK(pack && pack->Count() == 3 && !pack->Signed() && !pack->Encrypted());
+    if (!pack) { return; }
+    auto rd = pack->Read("data/levels/one.json");
+    CHECK(rd && rd->size() == text.size() && std::memcmp(rd->data(), text.data(), text.size()) == 0 && pack->Exists("readme.txt") && !pack->Exists("nope"));
+    CHECK(pack->List("data").size() == 2 && pack->List("").size() == 3 && file.size() < text.size() / 3 + noise.size() + 1000);
+    // a flipped byte in an entry: that entry refuses to read, the rest still do
+    auto damaged = file;
+    damaged[40] ^= 0x5a;
+    auto dpack = PackMount::Open(damaged, nullptr, &err);
+    CHECK(dpack && (!dpack->Read("data/levels/one.json") || !dpack->Read("data/noise.bin")) && dpack->Read("readme.txt"));
+    CHECK(!PackMount::Open({1, 2, 3}, nullptr, &err) && !PackMount::Open(std::vector<std::uint8_t>(file.begin(), file.begin() + 40), nullptr, &err));
+    // from a file on disk
+    const std::string path = "user/test-pack.mpak";
+    std::filesystem::create_directories("user");
+    if (std::FILE* f = OpenFileUtf8(path, "wb")) { std::fwrite(file.data(), 1, file.size(), f); std::fclose(f); }
+    auto fpack = PackMount::OpenFile(path, nullptr, &err);
+    CHECK(fpack && fpack->Read("readme.txt") && fpack->Read("readme.txt")->size() == 5);
+    fpack.reset();
+    std::filesystem::remove(path);
+    // layers: the mod wins over the patch over the DLC over the base; unowned DLC left out
+    auto packOf = [](std::string_view name, std::string_view body) { PackWriter pw; pw.Add(std::string(name), body); pw.Add("only/" + std::string(body) + ".txt", body); return PackMount::Open(pw.Finish()); };
+    std::vector<ContentLayer> layers;
+    layers.push_back({ContentLayer::Kind::Mod, "", packOf("shared.txt", "mod")});
+    layers.push_back({ContentLayer::Kind::Base, "", packOf("shared.txt", "base")});
+    layers.push_back({ContentLayer::Kind::Dlc, "dlc.islands", packOf("shared.txt", "islands")});
+    layers.push_back({ContentLayer::Kind::Dlc, "dlc.space", packOf("shared.txt", "space")});
+    layers.push_back({ContentLayer::Kind::Patch, "", packOf("shared.txt", "patch")});
+    FixedEntitlements owned({"dlc.islands"});
+    std::vector<std::string> skipped;
+    auto overlay = BuildContentOverlay(std::move(layers), &owned, &skipped);
+    auto shared = overlay ? overlay->Read("shared.txt") : std::nullopt;
+    CHECK(shared && std::string(reinterpret_cast<const char*>(shared->data()), shared->size()) == "mod");
+    CHECK(overlay->Exists("only/islands.txt") && !overlay->Exists("only/space.txt") && overlay->Exists("only/base.txt") && skipped == std::vector<std::string>{"dlc.space"});
+    std::printf("packs: lz4 round trips (text %zu -> %zu bytes), %d/2000 damaged streams refused, mount/list/damage/file, base < DLC (owned) < patch < mod\n", text.size(), textPacked, refused);
 }
 
 void TestProjectiles() {
@@ -5238,6 +5318,7 @@ int main() {
     TestAero();
     TestRopes();
     TestSoftGround();
+    TestPacks();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();

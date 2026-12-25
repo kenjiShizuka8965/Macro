@@ -1990,3 +1990,16 @@
 - Core test TestSoftGround: a sedan on 50 cm fresh snow cuts 30 cm packed ruts (grip 0.31 vs 0.45) and bogs down;
   a second pass doesn't deepen; dig/deposit/relax conserve volume; pile slumps to repose.
 - Not done: rendering the field (a terrain mesh/displacement + footprint decals), wiring into Physics3D terrain.
+
+## 2026-12-25 08:34 — Tier 6.33: pack files, LZ4, DLC layers; USD fuzz fixes
+- core/Pack.hpp: lz4::Compress/Decompress (our own block-format code, byte-compatible with the reference library
+  both ways - checked against python lz4), PackWriter / PackMount ("MPAK": data | index | signature; per-entry LZ4
+  when it saves 5%, CRC-32 or crypto hash, optional XChaCha20-Poly1305, signed index; reads from memory or seeks a
+  file), Entitlements + FixedEntitlements, BuildContentOverlay (base < DLC (owned only) < patch < mod).
+- net/PackCrypto.hpp: MonocypherPackCrypto (EdDSA/BLAKE2b, BLAKE2b-256 hashes, XChaCha20-Poly1305, OS random),
+  GeneratePackSigningKeys. Module test TestPackCrypto (filter "blobs"): round trip, wrong key, stranger's key,
+  tampered index, unsigned refused. Core test TestPacks. Packs + LZ4 added to the fuzzer.
+- Fuzz (seeds shifted) found real UB in core/src/Usd.cpp: double -> size_t casts of hostile primvar indices,
+  face-set indices, face counts and blend-shape point indices; out-of-range doubles reaching float casts. Fixed
+  (range checks + clamp every parsed number to float range before conversion).
+- Not done: Steam entitlement backend (needs Steam testing), patch diffs.

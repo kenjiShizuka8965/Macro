@@ -422,7 +422,9 @@ struct Primvar {
         std::size_t e = mode == Mode::Constant ? 0 : mode == Mode::Uniform ? face : mode == Mode::Vertex ? point : corner;
         if (indices) {
             if (e >= indices->size()) { return -1; }
-            e = std::size_t((*indices)[e]);
+            const double i = (*indices)[e];
+            if (!(i >= 0.0 && i < double(count))) { return -1; } // (negative / huge / NaN: no undefined cast)
+            e = std::size_t(i);
         }
         return e < count ? (long long)e : -1;
     }
@@ -596,6 +598,7 @@ struct Converter {
                 remap.push_back(it == skelJoints.end() ? 0 : int(it - skelJoints.begin()));
             }
         }
+        if (ji->elementSize > 64 || points > (std::size_t(1) << 26)) { return false; } // (hostile sizes: no overflowing index maths)
         const std::size_t size = std::size_t(std::max(ji->elementSize, 1));
         const bool constant = ji->interpolation == "constant" || ji->value.nums.size() == size;
         joints.assign(points, {0, 0, 0, 0}), weights.assign(points, Vec4{1, 0, 0, 0});
@@ -604,7 +607,8 @@ struct Converter {
             if (base + size > ji->value.nums.size() || base + size > jw->value.nums.size()) { break; }
             std::vector<std::pair<float, int>> inf;
             for (std::size_t k = 0; k < size; ++k) {
-                int j = int(ji->value.nums[base + k]);
+                const double raw = ji->value.nums[base + k];
+                int j = raw >= 0.0 && raw < 65536.0 ? int(raw) : 0; // (NaN / huge values: no undefined conversion)
                 if (!remap.empty()) { j = j >= 0 && std::size_t(j) < remap.size() ? remap[std::size_t(j)] : 0; }
                 inf.emplace_back(float(jw->value.nums[base + k]), j);
             }
@@ -722,9 +726,9 @@ struct Converter {
         const std::vector<double>& I = idx->value.nums;
         const std::size_t points = P.size() / 3, faces = C.size(), corners = I.size();
         std::size_t sum = 0;
-        for (double c : C) { sum += c > 0 ? std::size_t(c) : 0; }
+        for (double c : C) { sum += c > 0 && c < 4294967296.0 ? std::size_t(c) : (c > 0 ? std::size_t(1) << 40 : 0); } // (NaN / huge: no undefined casts)
         if (sum != corners) { error = p.path + ": faceVertexCounts do not add up to faceVertexIndices"; return false; }
-        for (double i : I) { if (i < 0 || std::size_t(i) >= points) { error = p.path + ": a face index is out of range"; return false; } }
+        for (double i : I) { if (!(i >= 0 && i < double(points))) { error = p.path + ": a face index is out of range"; return false; } }
         const Primvar normals = MakePrimvar(p, {"normals", "primvars:normals"}, 3, points, corners, faces);
         const Primvar uvs = MakePrimvar(p, {"primvars:st", "primvars:st0", "primvars:UVMap", "primvars:uv", "primvars:map1"}, 2, points, corners, faces);
         Primvar colors = MakePrimvar(p, {"primvars:displayColor"}, 3, points, corners, faces);
@@ -748,7 +752,9 @@ struct Converter {
                 std::vector<Vec3> dp(points), dn(nof ? points : 0);
                 const std::size_t n = off->value.nums.size() / 3;
                 for (std::size_t i = 0; i < n; ++i) {
-                    const std::size_t pt = pix && i < pix->value.nums.size() ? std::size_t(pix->value.nums[i]) : i;
+                    const double want = pix && i < pix->value.nums.size() ? pix->value.nums[i] : double(i);
+                    if (!(want >= 0.0 && want < double(points))) { continue; }
+                    const std::size_t pt = std::size_t(want);
                     if (pt >= points) { continue; }
                     dp[pt] = {float(off->value.nums[i * 3]), float(off->value.nums[i * 3 + 1]), float(off->value.nums[i * 3 + 2])};
                     if (nof && nof->value.nums.size() >= (i + 1) * 3) { dn[pt] = {float(nof->value.nums[i * 3]), float(nof->value.nums[i * 3 + 1]), float(nof->value.nums[i * 3 + 2])}; }
@@ -763,7 +769,7 @@ struct Converter {
             if (s.type != "GeomSubset") { continue; }
             const int m = Material(Binding(s));
             if (const Attr* fi = Find(s, "indices"); fi && m >= 0) {
-                for (double f : fi->value.nums) { if (f >= 0 && std::size_t(f) < faces) { faceMaterial[std::size_t(f)] = m; } }
+                for (double f : fi->value.nums) { if (f >= 0 && f < double(faces)) { faceMaterial[std::size_t(f)] = m; } }
             }
         }
         gltf::Mesh mesh;
@@ -773,7 +779,7 @@ struct Converter {
         std::vector<std::uint32_t> poly;
         std::size_t corner = 0;
         for (std::size_t f = 0; f < faces; ++f) {
-            const std::size_t n = C[f] > 0 ? std::size_t(C[f]) : 0;
+            const std::size_t n = C[f] > 0 && C[f] < 4294967296.0 ? std::size_t(C[f]) : 0;
             const int material = faceMaterial[f];
             auto [pit, fresh] = primOf.try_emplace(material, mesh.primitives.size());
             if (fresh) { mesh.primitives.emplace_back().material = material, welds.emplace_back(), mesh.primitives.back().targets.resize(shapePos.size()); }
@@ -1804,12 +1810,22 @@ struct Composer {
     }
 };
 
+/// Every number brought into float range (NaN kept): the converter turns doubles into floats everywhere, and an
+/// out-of-range double -> float conversion is undefined behaviour (a hostile file must not reach it).
+void ClampNumbers(Value& v) { for (double& d : v.nums) { if (d > 3.0e38) { d = 3.0e38; } else if (d < -3.0e38) { d = -3.0e38; } } }
+void ClampNumbers(Prim& p) {
+    for (auto& [name, a] : p.attrs) { ClampNumbers(a.value); for (auto& [t, v] : a.samples) { ClampNumbers(v); } }
+    for (Prim& c : p.children) { ClampNumbers(c); }
+}
+
 bool LoadLayered(std::span<const std::byte> bytes, bool crate, const gltf::FileReader& readFile, gltf::Model& out, std::string* error) {
     Layer layer;
     const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     if (!(crate ? ParseCrate(bytes, layer, error) : ParseText(text, out.warnings, layer, error))) { return false; }
     Composer composer{out.warnings, {}, {}};
     composer.Compose(layer, readFile, "", 0);
+    ClampNumbers(layer.root);
+    for (auto& [key, v] : layer.stage) { ClampNumbers(v); }
     return Convert(layer.root, layer.stage, readFile, out, error);
 }
 
