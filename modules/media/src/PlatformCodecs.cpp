@@ -46,11 +46,12 @@ std::size_t CGImageSourceGetCount(CGImageSourceRef);
 CFDictionaryRef CGImageSourceCopyPropertiesAtIndex(CGImageSourceRef, std::size_t, CFDictionaryRef);
 const void* CFDictionaryGetValue(CFDictionaryRef, const void*);
 unsigned char CFNumberGetValue(CFNumberRef, CFIndex, void*);
-extern const CFStringRef kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime;
-extern const CFStringRef kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime;
-extern const CFStringRef kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime;
-extern const CFStringRef kCGImagePropertyWebPLoopCount, kCGImagePropertyGIFLoopCount, kCGImagePropertyAPNGLoopCount;
 CFDictionaryRef CGImageSourceCopyProperties(CGImageSourceRef, CFDictionaryRef);
+typedef unsigned long CFTypeID;
+CFTypeID CFGetTypeID(CFTypeRef);
+CFTypeID CFDictionaryGetTypeID();
+CFStringRef CFStringCreateWithCString(CFAllocatorRef, const char*, std::uint32_t);
+void CFDictionaryApplyFunction(CFDictionaryRef, void (*)(const void*, const void*, void*), void*);
 // AudioToolbox: AudioFile with read callbacks (the file in memory), wrapped by ExtAudioFile for decoding to float.
 typedef int OSStatus;
 typedef struct OpaqueAudioFileID* AudioFileID;
@@ -169,8 +170,21 @@ public:
         return out;
     }
 
+    /// A number under `key` in any dictionary directly inside `props` (the per-format property dictionaries).
+    static bool FindNumber(CFDictionaryRef props, const char* key, double& out) {
+        struct Search { CFStringRef key; double* out; bool found; } search{CFStringCreateWithCString(nullptr, key, 0x08000100u /* UTF-8 */), &out, false};
+        if (!search.key) { return false; }
+        CFDictionaryApplyFunction(props, [](const void*, const void* value, void* ctx) {
+            auto& s = *static_cast<Search*>(ctx);
+            if (s.found || !value || CFGetTypeID(value) != CFDictionaryGetTypeID()) { return; }
+            if (const auto n = static_cast<CFNumberRef>(CFDictionaryGetValue(static_cast<CFDictionaryRef>(value), s.key))) { s.found = CFNumberGetValue(n, 13 /* kCFNumberDoubleType */, s.out) != 0; }
+        }, &search);
+        CFRelease(search.key);
+        return search.found;
+    }
+
     /// Animated WebP (and HEICS / AVIF sequences ImageIO reads): one composited image per index, the delay from the
-    /// frame's WebP / HEICS properties.
+    /// frame's format dictionary.
     std::optional<ImageAnimation> DecodeAnimation(std::span<const std::byte> file, std::string* error, std::size_t maxBytes) const override {
         if (file.empty()) { Fail(error, "empty"); return std::nullopt; }
         CFDataRef data = CFDataCreateWithBytesNoCopy(nullptr, reinterpret_cast<const unsigned char*>(file.data()), CFIndex(file.size()), kCFAllocatorNull);
@@ -188,30 +202,15 @@ public:
                 if (std::size_t(a.width) * std::size_t(a.height) * 4 * count > maxBytes) { a.frames.clear(); break; }
                 double delay = 0.1;
                 if (CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(source, i, nullptr)) {
-                    for (CFStringRef dictKey : {kCGImagePropertyWebPDictionary, kCGImagePropertyGIFDictionary, kCGImagePropertyPNGDictionary}) {
-                        const auto dict = static_cast<CFDictionaryRef>(CFDictionaryGetValue(props, dictKey));
-                        if (!dict) { continue; }
-                        const CFStringRef unclamped = dictKey == kCGImagePropertyWebPDictionary ? kCGImagePropertyWebPUnclampedDelayTime
-                                                    : dictKey == kCGImagePropertyGIFDictionary ? kCGImagePropertyGIFUnclampedDelayTime : kCGImagePropertyAPNGUnclampedDelayTime;
-                        if (const auto n = static_cast<CFNumberRef>(CFDictionaryGetValue(dict, unclamped))) { CFNumberGetValue(n, 13 /* kCFNumberDoubleType */, &delay); }
-                        break;
-                    }
+                    // every container (GIF, PNG, WebP, HEICS, AVIS...) names its keys the same: "UnclampedDelayTime", "DelayTime"
+                    if (!FindNumber(props, "UnclampedDelayTime", delay) || delay <= 0.0) { FindNumber(props, "DelayTime", delay); }
                     CFRelease(props);
                 }
                 a.frames.push_back({std::move(frame->rgba), std::max(10, int(delay * 1000.0 + 0.5))});
             }
             if (CFDictionaryRef props = CGImageSourceCopyProperties(source, nullptr)) { // the loop count (file-level properties)
-                const CFStringRef dicts[3] = {kCGImagePropertyWebPDictionary, kCGImagePropertyGIFDictionary, kCGImagePropertyPNGDictionary};
-                const CFStringRef loops[3] = {kCGImagePropertyWebPLoopCount, kCGImagePropertyGIFLoopCount, kCGImagePropertyAPNGLoopCount};
-                for (int k = 0; k < 3; ++k) {
-                    const auto dict = static_cast<CFDictionaryRef>(CFDictionaryGetValue(props, dicts[k]));
-                    if (const auto n = dict ? static_cast<CFNumberRef>(CFDictionaryGetValue(dict, loops[k])) : nullptr) {
-                        int value = 0;
-                        CFNumberGetValue(n, 9 /* kCFNumberIntType */, &value);
-                        a.loops = value;
-                        break;
-                    }
-                }
+                double loops = 0;
+                if (FindNumber(props, "LoopCount", loops)) { a.loops = int(loops); }
                 CFRelease(props);
             }
             if (!a.frames.empty()) { out = std::move(a); }
