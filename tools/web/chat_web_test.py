@@ -82,6 +82,16 @@ class Tab:
         self.call("Input.dispatchKeyEvent", {"type": "keyUp", "code": code, "key": keyname, "windowsVirtualKeyCode": vk})
         self.pump(0.15)
 
+    def shift_tab(self, n=1):
+        shift = {"code": "ShiftLeft", "key": "Shift", "windowsVirtualKeyCode": 16, "modifiers": 8}
+        self.call("Input.dispatchKeyEvent", dict(shift, type="rawKeyDown"))
+        for _ in range(n):
+            for kind in ("rawKeyDown", "keyUp"):
+                self.call("Input.dispatchKeyEvent", {"type": kind, "code": "Tab", "key": "Tab", "windowsVirtualKeyCode": 9, "modifiers": 8})
+            self.pump(0.15)
+        self.call("Input.dispatchKeyEvent", dict(shift, type="keyUp", modifiers=0))
+        self.pump(0.15)
+
     def tab(self, n=1):
         for _ in range(n):
             self.key("Tab", "Tab", 9)
@@ -170,14 +180,14 @@ def main():
             # (any other member: the typed name "playerb" depends on one keystroke landing, which headless Chrome
             # very occasionally drops - the network is what this checks)
             saw = a.wait_until(lambda l: l.endswith(" is here") or (l.endswith(" joined") and "joined lobby" not in l), 30)
-            # the message box: 4 tabs from Join where focus lands on Linux / macOS; if the text does not arrive (focus
-            # elsewhere after joining - seen on Windows Edge), step one more control and try again
-            text = False
-            for attempt in range(6):
-                b.tab(4 if attempt == 0 else 1), b.type("hi"), b.key("Enter", "Enter", 13)
-                if a.wait_for(": hi", 30 if attempt == 0 else 6):
-                    text = True
-                    break
+            # the message box, counted from the end of the focus order (it wraps): from Join, back over server, key,
+            # room and name, then Send, then the box - 6 x Shift+Tab, whatever member buttons joining added in between
+            # (counting forwards, those made the count differ between machines: Windows Edge missed the box)
+            b.shift_tab(6), b.type("hi"), b.key("Enter", "Enter", 13)
+            text = a.wait_for(": hi", 30)
+            if not text: # (the older forward count, as a second try)
+                b.tab(4), b.type("hi"), b.key("Enter", "Enter", 13)
+                text = a.wait_for(": hi", 20)
             for t in tabs:
                 t.pump(4)
             relay_log.seek(0)

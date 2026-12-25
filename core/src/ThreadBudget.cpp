@@ -159,7 +159,7 @@ void ThreadBudgets::Load(std::string_view text) {
         if (space == std::string_view::npos) { continue; }
         int value = 0;
         for (char c : line.substr(space + 1)) {
-            if (c < '0' || c > '9') { value = -1; break; }
+            if (c < '0' || c > '9' || value > 99999) { value = -1; break; } // (a long number: not a thread count, and no int overflow)
             value = value * 10 + (c - '0');
         }
         if (value >= 1) { entries.push_back({std::string(line.substr(0, space)), value}); }

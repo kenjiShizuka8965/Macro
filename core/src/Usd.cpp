@@ -1157,11 +1157,13 @@ struct CrateReader {
         };
         constexpr bool wide = sizeof(Int) == 8;
         for (std::size_t i = 0; i < count && !bad; ++i) {
+            using U = std::make_unsigned_t<S>; // (deltas wrap like the file's writer: no signed overflow on hostile data)
+            const auto add = [&](S d) { prev = S(U(prev) + U(d)); };
             switch ((code[i / 4] >> ((i % 4) * 2)) & 3) {
-            case 0: prev = S(prev + common); break;
-            case 1: prev = S(prev + read(wide ? 2 : 1)); break;
-            case 2: prev = S(prev + read(wide ? 4 : 2)); break;
-            default: prev = S(prev + read(wide ? 8 : 4)); break;
+            case 0: add(common); break;
+            case 1: add(read(wide ? 2 : 1)); break;
+            case 2: add(read(wide ? 4 : 2)); break;
+            default: add(read(wide ? 8 : 4)); break;
             }
             out[i] = Int(prev);
         }

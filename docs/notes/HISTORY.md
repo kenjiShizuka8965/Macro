@@ -2188,3 +2188,9 @@
   frame capture that never resolves no longer leaves the page without a verdict (it timed out at 240 s).
 - chat web test: if B's message does not arrive, tab one control further and retry (focus after joining differs on
   Windows Edge; the network part already passed there: joined, saw B, 2,251 messages relayed).
+- 21:50 xtx-win round 3: full fuzz (illegal instruction = UBSan trap) reproduced under wine with symbols (-Dstrip=false
+  + the PDB + llvm-symbolizer): signed overflow in ThreadBudgets::Load's number parse (now capped) and in USD crate
+  integer delta decoding (now wraps through the unsigned type). Full Windows fuzz then passes under wine (300k text,
+  180k binary, 110k network, 8,930 wasm modules). Chat web test: the message box is reached by Shift+Tab x 6 from
+  Join (back over server, key, room, name, wrap to Send, then the box) - counting forwards crossed the member
+  buttons joining adds, which differ by machine; the old forward count stays as a second try.
