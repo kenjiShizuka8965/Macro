@@ -66,7 +66,8 @@ packing; a material editor / viewer; skin-weight painting / automatic weights; D
    reference missing content.
 7. **Mobile and other platforms.** What does Android / iOS support take for this engine (windowing, input, audio,
    Vulkan / Metal already exist; packaging, lifecycle, touch UI)?
-8. **Rendering essentials we lack.** Upscaling, denoising, POM, probes, GI, occlusion culling, virtual textures,
+8. **Rendering essentials we lack.** 2D lighting (none today) and 2D GI with radiance cascades (Sannikov 2023):
+   what implementations exist, pitfalls (ringing, cascade merge artefacts, bilinear fix), cost at 1080p. Upscaling, denoising, POM, probes, GI, occlusion culling, virtual textures,
    streaming, LOD generation, cascaded / virtual shadow maps, SSR / RT reflections quality: rank by value per effort
    for a performance-per-watt focused engine.
 

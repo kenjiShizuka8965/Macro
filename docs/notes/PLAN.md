@@ -23,6 +23,10 @@
 - Occlusion culling (Hi-Z from last frame's depth, GPU-side for instanced draws)
 - Probes: reflection probes (box-projected, blended) and irradiance probe grid (SH) + GI bake; fix the AO bake bug;
   lightmaps (carried)
+- 2D global illumination with radiance cascades (Sannikov): emissive / occluder layers drawn by the 2D renderer -> a
+  distance field (jump flood) -> cascades merged top-down -> per-pixel irradiance; soft shadows, coloured bounce, no
+  noise, cost fixed by resolution; gfx compute first, GL/WebGL fragment fallback; 2D has no lighting today (start
+  with point / area lights + normal maps on sprites). Later: 3D (screen-space or world-space probes)
 - Path tracer: specular / metal / emissive, textures, denoiser (carried)
 - Shadows: cascaded shadow maps quality pass (stable cascades, blend), contact shadows
 - Automatic LOD generation (meshoptimizer simplify) + impostors for far LODs (carried)
