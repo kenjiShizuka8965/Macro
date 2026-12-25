@@ -33,7 +33,7 @@ Input InputFrom(const IInput& input, std::span<const char32_t> typed, float dt) 
     mods.ctrl = input.IsKeyDown(Key::LeftControl) || input.IsKeyDown(Key::RightControl);
 #endif
     mods.alt = input.IsKeyDown(Key::LeftAlt) || input.IsKeyDown(Key::RightAlt);
-    for (const Key k : {Key::Left, Key::Right, Key::Home, Key::End, Key::Backspace, Key::Delete, Key::Enter, Key::Escape, Key::Tab, Key::A, Key::C, Key::V, Key::X, Key::Z, Key::Y}) {
+    for (const Key k : {Key::Left, Key::Right, Key::Home, Key::End, Key::Backspace, Key::Delete, Key::Enter, Key::Escape, Key::Tab, Key::Space, Key::A, Key::C, Key::V, Key::X, Key::Z, Key::Y}) {
         const bool letter = k == Key::A || k == Key::C || k == Key::V || k == Key::X || k == Key::Z || k == Key::Y;
         if (input.WasKeyPressed(k) && (!letter || mods.ctrl)) { in.keys.push_back({k, mods}); }
     }
@@ -67,6 +67,22 @@ void Context::BeginFrame(const Input& input) {
     m_wantMouse = m_hoverWindow != 0 || m_active != 0;
     if (m_pressed && m_hoverWindow && m_windows[m_hoverWindow].dock == DockSide::None) { m_windows[m_hoverWindow].order = ++m_topOrder; } // raise
     if (m_pressed && !m_hoverWindow) { m_focus = 0; }                                  // click outside: no text focus
+    // keyboard navigation (not while a text field has the keys)
+    m_navLast.swap(m_navOrder), m_navOrder.clear(), m_navMove = 0, m_navPress = false;
+    if (m_pressed) { m_nav = 0; } // (the mouse took over)
+    if (m_focus == 0) {
+        for (const Input::KeyPress& k : m_in.keys) {
+            if (k.key == Key::Tab) { m_navMove = k.mods.shift ? -1 : 1; }
+            else if ((k.key == Key::Enter || k.key == Key::Space) && m_nav) { m_navPress = true; }
+            else if (k.key == Key::Escape) { m_nav = 0; }
+        }
+    }
+    if (m_navMove && !m_navLast.empty()) {
+        const auto at = std::find(m_navLast.begin(), m_navLast.end(), m_nav);
+        const std::ptrdiff_t n = std::ptrdiff_t(m_navLast.size());
+        const std::ptrdiff_t i = at == m_navLast.end() ? (m_navMove > 0 ? 0 : n - 1) : ((at - m_navLast.begin()) + m_navMove + n) % n;
+        m_nav = m_navLast[std::size_t(i)];
+    }
 }
 
 void Context::EndFrame() {
@@ -130,6 +146,19 @@ bool Context::Behaviour(Id id, Rect r, bool* held) {
     if (held) { *held = m_active == id && m_in.mouseDown[0]; }
     m_lastActive = m_active == id && m_in.mouseDown[0];
     return clicked;
+}
+
+bool Context::Nav(Id id, Rect r) {
+    m_navOrder.push_back(id);
+    if (m_nav != id) { return false; }
+    Add({Draw::Kind::Outline, {r.min - Vec2{2, 2}, r.max + Vec2{2, 2}}, style.accent, style.rounding + 1, {}}); // the focus ring
+    return m_navPress;
+}
+int Context::NavStep(Id id) const {
+    if (m_nav != id || m_focus != 0) { return 0; }
+    int step = 0;
+    for (const Input::KeyPress& k : m_in.keys) { step += k.key == Key::Right ? 1 : k.key == Key::Left ? -1 : 0; }
+    return step;
 }
 
 // ---- windows -------------------------------------------------------------------------------------------------------
@@ -392,7 +421,7 @@ bool Context::Button(std::string_view label, Vec2 size) {
     const Rect r = Place(s);
     const Id id = MakeId(label);
     bool held = false;
-    const bool clicked = Behaviour(id, r, &held);
+    const bool clicked = Behaviour(id, r, &held) | Nav(id, r);
     AddRect(r, held ? style.buttonActive : m_hot == id ? style.buttonHot : style.button);
     AddText({r.min.x + (s.x - Measure(shown)) * 0.5f, r.min.y + (s.y - style.fontSize) * 0.5f}, shown, style.text);
     return clicked;
@@ -404,7 +433,7 @@ bool Context::Checkbox(std::string_view label, bool* value) {
     const float box = style.itemHeight - 4;
     const Rect r = Place({box + style.spacing + Measure(shown), style.itemHeight});
     const Id id = MakeId(label);
-    const bool clicked = Behaviour(id, r);
+    const bool clicked = Behaviour(id, r) | Nav(id, r);
     if (clicked) { *value = !*value; }
     const Rect b{{r.min.x, r.min.y + 2}, {r.min.x + box, r.min.y + 2 + box}};
     AddRect(b, m_hot == id ? style.frameHot : style.frame);
@@ -419,7 +448,7 @@ bool Context::RadioButton(std::string_view label, int* value, int option) {
     const float box = style.itemHeight - 4;
     const Rect r = Place({box + style.spacing + Measure(shown), style.itemHeight});
     const Id id = MakeId(label);
-    const bool clicked = Behaviour(id, r);
+    const bool clicked = Behaviour(id, r) | Nav(id, r);
     if (clicked) { *value = option; }
     const Rect b{{r.min.x, r.min.y + 2}, {r.min.x + box, r.min.y + 2 + box}};
     AddRect(b, m_hot == id ? style.frameHot : style.frame, box * 0.5f);
@@ -436,8 +465,10 @@ bool Context::SliderFloat(std::string_view label, float* value, float min, float
     const Id id = MakeId(label);
     bool held = false;
     Behaviour(id, track, &held);
+    Nav(id, track);
     const float before = *value;
     if (held) { *value = min + std::clamp((m_in.mouse.x - track.min.x) / style.sliderWidth, 0.0f, 1.0f) * (max - min); }
+    if (const int step = NavStep(id)) { *value = std::clamp(*value + float(step) * (max - min) / 100.0f, min, max); } // (1 % a key)
     const float t = std::clamp((*value - min) / (max - min), 0.0f, 1.0f);
     AddRect(track, held ? style.frameActive : m_hot == id ? style.frameHot : style.frame);
     const float knobX = track.min.x + 3 + t * (style.sliderWidth - 14);
@@ -497,7 +528,7 @@ bool Context::Selectable(std::string_view label, bool selected) {
     if (!m_current) { return false; }
     const Rect r = Place({std::max(m_current->size.x - style.padding * 2 - m_indent, 40.0f), style.itemHeight});
     const Id id = MakeId(label);
-    const bool clicked = Behaviour(id, r);
+    const bool clicked = Behaviour(id, r) | Nav(id, r);
     if (selected || m_hot == id) { AddRect(r, selected ? style.frameActive : style.frameHot); }
     AddText({r.min.x + 4, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, Shown(label), style.text);
     return clicked;
@@ -543,6 +574,8 @@ bool Context::InputText(std::string_view label, std::string& value, float width)
     TextEdit& edit = m_edits[id];
     if (m_focus != id && edit.Text() != value) { edit.SetText(value); }
     if (Behaviour(id, box)) { m_focus = id; }
+    if (m_nav == id && m_focus != id && m_navMove) { m_focus = id; } // (tabbed into: typing goes here)
+    Nav(id, box);
     if (m_pressed && m_hot == id) { // caret where clicked: the nearest character boundary
         std::size_t best = 0;
         float bestD = 1e30f;
@@ -599,7 +632,7 @@ bool Context::CollapsingHeader(std::string_view label, bool openByDefault) {
     const Id id = MakeId(label);
     auto [it, fresh] = m_open.try_emplace(id, openByDefault);
     const Rect r = Place({std::max(m_current->size.x - style.padding * 2 - m_indent, 40.0f), style.itemHeight});
-    if (Behaviour(id, r)) { it->second = !it->second; }
+    if (Behaviour(id, r) | Nav(id, r)) { it->second = !it->second; }
     AddRect(r, m_hot == id ? style.frameHot : style.frame);
     AddText({r.min.x + 6, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, it->second ? "v" : ">", style.textDim);
     AddText({r.min.x + 6 + style.fontSize, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, Shown(label), style.text);
@@ -614,12 +647,15 @@ bool Context::Combo(std::string_view label, int* current, std::span<const std::s
     const Id id = MakeId(label);
     const bool wasOpen = m_comboOpen == id;
     if (Behaviour(id, box)) { m_comboOpen = wasOpen ? 0 : id; }
+    Nav(id, box);
+    const int before = *current;
+    if (const int step = NavStep(id); step && !items.empty()) { *current = std::clamp(*current + step, 0, int(items.size()) - 1); } // (Left / Right pick)
     AddRect(box, m_hot == id || m_comboOpen == id ? style.frameHot : style.frame);
     const float ty = r.min.y + (style.itemHeight - style.fontSize) * 0.5f;
     if (*current >= 0 && std::size_t(*current) < items.size()) { AddText({box.min.x + 6, ty}, items[std::size_t(*current)], style.text); }
     AddText({box.max.x - style.fontSize, ty}, "v", style.textDim);
     AddText({box.max.x + style.spacing, ty}, shown, style.text);
-    bool changed = false;
+    bool changed = *current != before;
     if (m_comboOpen == id && wasOpen) { // the list, above everything (the overlay); picked on release
         for (std::size_t i = 0; i < items.size(); ++i) {
             const Rect row{{box.min.x, box.max.y + float(i) * style.itemHeight}, {box.max.x, box.max.y + float(i + 1) * style.itemHeight}};
@@ -633,6 +669,197 @@ bool Context::Combo(std::string_view label, int* current, std::span<const std::s
         m_overlay.push_back({Draw::Kind::Outline, list, style.border, 0, {}});
         if (m_released && !MouseIn(list) && !MouseIn(box)) { m_comboOpen = 0; }
     }
+    return changed;
+}
+
+// ---- tables, plots, colours ------------------------------------------------------------------------------------------
+
+bool Context::BeginTable(std::string_view id, int columns, float width) {
+    if (!m_current || columns < 1) { return false; }
+    PushId(id);
+    Table& t = m_table;
+    t = {};
+    t.columns = columns, t.column = -1, t.savedIndent = m_indent;
+    t.x0 = m_current->pos.x + style.padding + m_indent;
+    t.width = width > 0 ? width : std::max(m_current->size.x - style.padding * 2 - m_indent - style.scrollbar, 40.0f);
+    t.rowTop = t.rowBottom = m_cursor.y;
+    m_sameLine = false;
+    return true;
+}
+
+void Context::TableNextColumn() {
+    Table& t = m_table;
+    if (!m_current || t.columns == 0) { return; }
+    if (t.column >= 0) { t.rowBottom = std::max(t.rowBottom, m_cursor.y - style.spacing); }
+    if (++t.column == t.columns || t.column == 0) { // a new row: under the tallest cell of the last one
+        if (t.column == t.columns) {
+            t.rowTop = t.rowBottom + style.spacing;
+            AddRect({{t.x0, t.rowTop - style.spacing * 0.5f - 0.5f}, {t.x0 + t.width, t.rowTop - style.spacing * 0.5f + 0.5f}}, style.separator, 0);
+        }
+        t.column = 0, t.rowBottom = t.rowTop;
+    }
+    const float cell = t.width / float(t.columns);
+    m_indent = t.x0 + cell * float(t.column) - (m_current->pos.x + style.padding);
+    m_cursor = {t.x0 + cell * float(t.column), t.rowTop};
+    m_sameLine = false;
+}
+
+void Context::TableHeaders(std::span<const std::string_view> labels) {
+    if (!m_current || m_table.columns == 0) { return; }
+    for (int c = 0; c < m_table.columns; ++c) {
+        TableNextColumn();
+        const float cell = m_table.width / float(m_table.columns);
+        const Rect r = Place({cell - 2, style.itemHeight});
+        AddRect(r, style.title, 0);
+        if (std::size_t(c) < labels.size()) { AddText({r.min.x + 4, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, labels[std::size_t(c)], style.text); }
+    }
+}
+
+void Context::EndTable() {
+    Table& t = m_table;
+    if (!m_current || t.columns == 0) { return; }
+    if (t.column >= 0) { t.rowBottom = std::max(t.rowBottom, m_cursor.y - style.spacing); }
+    m_indent = t.savedIndent;
+    m_cursor = {m_current->pos.x + style.padding + m_indent, t.rowBottom + style.spacing};
+    m_sameLine = false;
+    t = {};
+    PopId();
+}
+
+namespace {
+void Range(std::span<const float> v, float& lo, float& hi) {
+    if (lo != hi) { return; }
+    lo = v.empty() ? 0.0f : *std::min_element(v.begin(), v.end()), hi = v.empty() ? 1.0f : *std::max_element(v.begin(), v.end());
+    if (hi <= lo) { hi = lo + 1.0f; }
+}
+} // namespace
+
+void Context::PlotLines(std::string_view label, std::span<const float> values, float min, float max, Vec2 size) {
+    if (!m_current) { return; }
+    const std::string_view shown = Shown(label);
+    const Vec2 s{size.x > 0 ? size.x : style.sliderWidth, size.y > 0 ? size.y : style.itemHeight * 3};
+    const Rect r = Place({s.x + (shown.empty() ? 0.0f : style.spacing + Measure(shown)), s.y});
+    const Rect box{r.min, r.min + s};
+    AddRect(box, style.frame);
+    Range(values, min, max);
+    auto at = [&](std::size_t i) {
+        const float x = box.min.x + 2 + (s.x - 4) * (values.size() > 1 ? float(i) / float(values.size() - 1) : 0.5f);
+        return Vec2{x, box.max.y - 2 - (s.y - 4) * std::clamp((values[i] - min) / (max - min), 0.0f, 1.0f)};
+    };
+    for (std::size_t i = 1; i < values.size(); ++i) { Add({Draw::Kind::Line, {at(i - 1), at(i)}, style.accent, 1.5f, {}}); }
+    if (MouseIn(box) && !values.empty()) { // hover: the value under the pointer
+        const std::size_t i = std::min(values.size() - 1, std::size_t(std::max(0.0f, (m_in.mouse.x - box.min.x) / s.x * float(values.size()))));
+        char text[32];
+        std::snprintf(text, sizeof text, "%zu: %.3g", i, double(values[i]));
+        m_lastHovered = true;
+        Tooltip(text);
+    }
+    if (!shown.empty()) { AddText({box.max.x + style.spacing, box.min.y}, shown, style.text); }
+}
+
+void Context::PlotHistogram(std::string_view label, std::span<const float> values, float min, float max, Vec2 size) {
+    if (!m_current) { return; }
+    const std::string_view shown = Shown(label);
+    const Vec2 s{size.x > 0 ? size.x : style.sliderWidth, size.y > 0 ? size.y : style.itemHeight * 3};
+    const Rect r = Place({s.x + (shown.empty() ? 0.0f : style.spacing + Measure(shown)), s.y});
+    const Rect box{r.min, r.min + s};
+    AddRect(box, style.frame);
+    if (min == max) { min = 0, max = values.empty() ? 1.0f : std::max(*std::max_element(values.begin(), values.end()), 1e-6f); } // (bars from zero)
+    const float bar = values.empty() ? 0.0f : (s.x - 4) / float(values.size());
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        const float h = (s.y - 4) * std::clamp((values[i] - min) / (max - min), 0.0f, 1.0f);
+        if (h > 0) { AddRect({{box.min.x + 2 + bar * float(i), box.max.y - 2 - h}, {box.min.x + 2 + bar * float(i + 1) - (bar > 3 ? 1.0f : 0.0f), box.max.y - 2}}, style.accent, 0); }
+    }
+    if (!shown.empty()) { AddText({box.max.x + style.spacing, box.min.y}, shown, style.text); }
+}
+
+bool Context::ColorEdit(std::string_view label, float* rgba, bool alpha) {
+    if (!m_current || !rgba) { return false; }
+    const std::string_view shown = Shown(label);
+    PushId(label);
+    const float channelW = 46.0f, sw = style.itemHeight;
+    const int n = alpha ? 4 : 3;
+    const Rect r = Place({sw + (channelW + 4) * float(n) + style.spacing + Measure(shown), style.itemHeight});
+    AddRect({r.min, r.min + Vec2{sw, sw}}, Color{rgba[0], rgba[1], rgba[2], 1.0f});
+    bool changed = false;
+    static constexpr const char* kNames[4] = {"R", "G", "B", "A"};
+    for (int c = 0; c < n; ++c) { // a small slider per channel: drag, or Left / Right when focused
+        const Rect box{{r.min.x + sw + 4 + float(c) * (channelW + 4), r.min.y}, {r.min.x + sw + 4 + float(c) * (channelW + 4) + channelW, r.max.y}};
+        const Id id = MakeId(kNames[c]);
+        bool held = false;
+        Behaviour(id, box, &held);
+        Nav(id, box);
+        const float before = rgba[c];
+        if (held) { rgba[c] = std::clamp((m_in.mouse.x - box.min.x) / channelW, 0.0f, 1.0f); }
+        if (const int step = NavStep(id)) { rgba[c] = std::clamp(rgba[c] + float(step) / 100.0f, 0.0f, 1.0f); }
+        changed |= rgba[c] != before;
+        AddRect(box, held ? style.frameActive : m_hot == id ? style.frameHot : style.frame);
+        AddRect({box.min, {box.min.x + channelW * std::clamp(rgba[c], 0.0f, 1.0f), box.max.y}}, Color{c == 0 ? 0.6f : 0.25f, c == 1 ? 0.6f : 0.25f, c == 2 ? 0.7f : 0.25f, 0.8f}, 0);
+        char text[16];
+        std::snprintf(text, sizeof text, "%s %d", kNames[c], int(std::lround(rgba[c] * 255.0f)));
+        AddText({box.min.x + 3, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, text, style.text);
+    }
+    AddText({r.min.x + sw + 4 + float(n) * (channelW + 4) + style.spacing - 4, r.min.y + (style.itemHeight - style.fontSize) * 0.5f}, shown, style.text);
+    PopId();
+    return changed;
+}
+
+namespace {
+Vec3 HsvToRgb(float h, float s, float v) {
+    h = (h - std::floor(h)) * 6.0f;
+    const int i = int(h);
+    const float f = h - float(i), p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f));
+    switch (i % 6) {
+    case 0: return {v, t, p};
+    case 1: return {q, v, p};
+    case 2: return {p, v, t};
+    case 3: return {p, q, v};
+    case 4: return {t, p, v};
+    default: return {v, p, q};
+    }
+}
+Vec3 RgbToHsv(float r, float g, float b) {
+    const float mx = std::max({r, g, b}), mn = std::min({r, g, b}), d = mx - mn;
+    float h = 0;
+    if (d > 1e-6f) { h = mx == r ? std::fmod((g - b) / d, 6.0f) : mx == g ? (b - r) / d + 2 : (r - g) / d + 4; h /= 6.0f; if (h < 0) { h += 1; } }
+    return {h, mx > 0 ? d / mx : 0.0f, mx};
+}
+} // namespace
+
+bool Context::ColorPicker(std::string_view label, float* rgb) {
+    if (!m_current || !rgb) { return false; }
+    const std::string_view shown = Shown(label);
+    PushId(label);
+    const float side = style.sliderWidth, hueW = 16.0f;
+    const Rect r = Place({side + 6 + hueW + style.spacing + Measure(shown), side});
+    const Rect sv{r.min, r.min + Vec2{side, side}}, hue{{sv.max.x + 6, sv.min.y}, {sv.max.x + 6 + hueW, sv.max.y}};
+    Vec3 hsv = RgbToHsv(rgb[0], rgb[1], rgb[2]);
+    const Id svId = MakeId("sv"), hueId = MakeId("hue");
+    bool svHeld = false, hueHeld = false;
+    Behaviour(svId, sv, &svHeld);
+    Behaviour(hueId, hue, &hueHeld);
+    Nav(hueId, hue);
+    if (hueHeld) { hsv.x = std::clamp((m_in.mouse.y - hue.min.y) / side, 0.0f, 0.9999f); }
+    if (const int step = NavStep(hueId)) { hsv.x = std::fmod(hsv.x + float(step) / 72.0f + 1.0f, 1.0f); }
+    if (svHeld) { hsv.y = std::clamp((m_in.mouse.x - sv.min.x) / side, 0.0f, 1.0f), hsv.z = 1.0f - std::clamp((m_in.mouse.y - sv.min.y) / side, 0.0f, 1.0f); }
+    constexpr int kCells = 12; // (the square and the bar as coarse cells: plain rectangles, any renderer)
+    const float cell = side / float(kCells);
+    for (int y = 0; y < kCells; ++y) {
+        for (int x = 0; x < kCells; ++x) {
+            const Vec3 c = HsvToRgb(hsv.x, (float(x) + 0.5f) / kCells, 1.0f - (float(y) + 0.5f) / kCells);
+            AddRect({{sv.min.x + float(x) * cell, sv.min.y + float(y) * cell}, {sv.min.x + float(x + 1) * cell, sv.min.y + float(y + 1) * cell}}, Color{c.x, c.y, c.z, 1}, 0);
+        }
+        const Vec3 h = HsvToRgb((float(y) + 0.5f) / kCells, 1, 1);
+        AddRect({{hue.min.x, hue.min.y + float(y) * cell}, {hue.max.x, hue.min.y + float(y + 1) * cell}}, Color{h.x, h.y, h.z, 1}, 0);
+    }
+    const Vec2 mark{sv.min.x + hsv.y * side, sv.min.y + (1.0f - hsv.z) * side};
+    Add({Draw::Kind::Outline, {mark - Vec2{4, 4}, mark + Vec2{4, 4}}, Color{1, 1, 1, 1}, 4, {}});
+    AddRect({{hue.min.x - 2, hue.min.y + hsv.x * side - 1}, {hue.max.x + 2, hue.min.y + hsv.x * side + 1}}, Color{1, 1, 1, 1}, 0);
+    AddText({hue.max.x + style.spacing, r.min.y}, shown, style.text);
+    PopId();
+    const Vec3 out = HsvToRgb(hsv.x, hsv.y, hsv.z);
+    const bool changed = svHeld || hueHeld || NavStep(hueId) != 0;
+    if (changed) { rgb[0] = out.x, rgb[1] = out.y, rgb[2] = out.z; }
     return changed;
 }
 

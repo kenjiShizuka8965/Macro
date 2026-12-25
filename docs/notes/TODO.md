@@ -123,7 +123,7 @@
 
 ## N. Engine features
 - [ ] Multi-window (window list, swapchain per window, window-tagged input); Turbo Racers 2P split screen
-- [ ] imui: tables, colour picker, plots, keyboard navigation, profiler panel (frame times + GPU steps)
+- [ ] imui: [x] tables, colour edit / picker, line / bar plots, keyboard navigation (25 Dec). [ ] profiler panel (frame times + GPU steps)
 - [ ] UI: right-click menu on text fields; flex / grid content-based sizing; Ladybird as a CSS reference
 - [ ] macOS dead keys / IME via NSTextInputClient
 - [ ] Physics at a fixed rate with render interpolation

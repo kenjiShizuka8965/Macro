@@ -2144,6 +2144,79 @@ void TestPlayerActions() {
 
 /// Immediate-mode UI: clicks, a checkbox, a slider drag, typing into a text field, dragging a window by its title,
 /// raising a window by clicking it, and the draw list it hands to a renderer.
+/// imui tables, plots, colour widgets and keyboard navigation.
+void TestImuiWidgets() {
+    imui::Context ui;
+    int goes = 0, stops = 0, step = 0;
+    float colour[4] = {0.5f, 0.25f, 1.0f, 1.0f}, picked[3] = {1, 0, 0}, slider = 5;
+    std::vector<float> samples = {1, 3, 2, 5};
+    auto frame = [&](Vec2 mouse, bool down, std::vector<imui::Input::KeyPress> keys = {}) {
+        imui::Input in;
+        in.viewport = {800, 600}, in.mouse = mouse, in.mouseDown[0] = down, in.keys = std::move(keys);
+        ui.BeginFrame(in);
+        if (ui.Begin("Widgets", {0, 0}, {600, 560})) {
+            if (ui.Button("Go")) { ++goes; }
+            if (ui.Button("Stop")) { ++stops; }
+            ui.SliderFloat("s", &slider, 0, 10);
+            if (ui.BeginTable("t", 3)) {
+                const std::string_view heads[3] = {"a", "b", "c"};
+                ui.TableHeaders(heads);
+                for (int i = 0; i < 6; ++i) {
+                    ui.TableNextColumn();
+                    ui.Text(std::to_string(i));
+                }
+                ui.EndTable();
+            }
+            ui.PlotLines("lines", samples);
+            ui.PlotHistogram("bars", samples);
+            ui.ColorEdit("tint", colour);
+            ui.ColorPicker("pick", picked);
+        }
+        ui.End();
+        ui.EndFrame();
+        ++step;
+    };
+    frame({-1, -1}, false);
+    // the table: cell texts "0".."5", the second row below the first, three columns side by side
+    std::map<std::string, Rect> texts;
+    for (const imui::Draw& d : ui.Draws()) { if (d.kind == imui::Draw::Kind::Text) { texts[d.text] = d.rect; } }
+    CHECK(texts.count("0") && texts.count("5") && texts.count("a") && texts["3"].min.y > texts["0"].min.y && texts["1"].min.x > texts["0"].min.x &&
+          texts["2"].min.x > texts["1"].min.x && texts["3"].min.x == texts["0"].min.x && texts["a"].min.y < texts["0"].min.y);
+    CHECK(texts.count("lines") && texts["lines"].min.y > texts["5"].min.y); // (layout continues under the table)
+    int lines = 0;
+    for (const imui::Draw& d : ui.Draws()) { lines += d.kind == imui::Draw::Kind::Line; }
+    CHECK(lines >= 3); // (3 segments for 4 samples, plus any icons)
+    // keyboard: Tab focuses Go, Enter presses it; Tab again: Stop; Space presses it; Tab: the slider, Right moves it 1 %
+    frame({-1, -1}, false, {{Key::Tab, {}}});
+    const auto goId = ui.NavFocus();
+    frame({-1, -1}, false, {{Key::Enter, {}}});
+    frame({-1, -1}, false, {{Key::Tab, {}}});
+    frame({-1, -1}, false, {{Key::Space, {}}});
+    frame({-1, -1}, false, {{Key::Tab, {}}});
+    frame({-1, -1}, false, {{Key::Right, {}}, {Key::Right, {}}});
+    CHECK(goId != 0 && goes == 1 && stops == 1 && std::fabs(slider - 5.2f) < 1e-4f);
+    TextEdit::Modifiers shift;
+    shift.shift = true;
+    frame({-1, -1}, false, {{Key::Tab, shift}}); // back to Stop
+    frame({-1, -1}, false, {{Key::Enter, {}}});
+    CHECK(stops == 2);
+    frame({-1, -1}, false, {{Key::Escape, {}}});
+    CHECK(ui.NavFocus() == 0);
+    // the colour edit: drag in the G channel's box to its right end -> 1.0
+    Rect g{};
+    for (const imui::Draw& d : ui.Draws()) { if (d.kind == imui::Draw::Kind::Text && d.text.rfind("G ", 0) == 0) { g = d.rect; } }
+    const Vec2 at{g.min.x + 1, (g.min.y + g.max.y) * 0.5f};
+    frame(at, false), frame(at, true), frame(at + Vec2{200, 0}, true), frame(at + Vec2{200, 0}, false);
+    CHECK(colour[1] == 1.0f && colour[0] == 0.5f);
+    // the picker: a press at the square's top-right corner -> full saturation and value at the current hue (red)
+    Rect pick{};
+    for (const imui::Draw& d : ui.Draws()) { if (d.kind == imui::Draw::Kind::Text && d.text == "pick") { pick = d.rect; } }
+    const Vec2 corner{pick.min.x - ui.style.spacing - 16 - 6 - 2, pick.min.y + 1}; // (left of the hue bar, top row)
+    picked[1] = 0.5f, picked[2] = 0.5f; // (a pale red)
+    frame(corner, false), frame(corner, true), frame(corner, false);
+    CHECK(picked[0] > 0.95f && picked[1] < 0.1f && picked[2] < 0.1f);
+}
+
 void TestImui() {
     imui::Context ui;
     bool on = false;
@@ -3703,6 +3776,7 @@ int main() {
     TestVisemes();
     TestSocial();
     TestImui();
+    TestImuiWidgets();
     TestSvg();
     TestOpenType();
     TestLineBreak();

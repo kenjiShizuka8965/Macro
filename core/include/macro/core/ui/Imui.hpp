@@ -144,6 +144,23 @@ public:
     void Tooltip(std::string_view text);
     bool ItemHovered() const { return m_lastHovered; }
 
+    // Tables: `columns` equal columns across the window (or `width`); widgets go into the cell TableNextColumn moved
+    // to, rows grow to their tallest cell.
+    //   if (ui.BeginTable("stats", 3)) { ui.TableHeaders(names); for (...) { ui.TableNextColumn(); ui.Text(...); ... } ui.EndTable(); }
+    bool BeginTable(std::string_view id, int columns, float width = 0);
+    void TableHeaders(std::span<const std::string_view> labels);
+    void TableNextColumn();
+    void EndTable();
+    // Plots: values left to right, scaled between min and max (min == max: the values' own range).
+    void PlotLines(std::string_view label, std::span<const float> values, float min = 0, float max = 0, Vec2 size = {});
+    void PlotHistogram(std::string_view label, std::span<const float> values, float min = 0, float max = 0, Vec2 size = {});
+    // Colours (0..1 floats): a swatch with R G B (A) sliders; the picker adds a saturation / value square and a hue bar.
+    bool ColorEdit(std::string_view label, float* rgba, bool alpha = true);
+    bool ColorPicker(std::string_view label, float* rgb);
+    /// Keyboard navigation: Tab / Shift+Tab move between widgets, Enter or Space presses the focused one, Left / Right
+    /// move a focused slider, Escape leaves. The id with the keyboard focus (0: none).
+    std::uint64_t NavFocus() const { return m_nav; }
+
 private:
     using Id = std::uint64_t;
     struct Window {
@@ -174,6 +191,8 @@ private:
     float Measure(std::string_view t, float height = 0) const;
     Window* Current() { return m_current; }
     bool MouseIn(Rect r) const;
+    bool Nav(Id id, Rect r);                                ///< joins the Tab order; true when Enter / Space pressed it
+    int NavStep(Id id) const;                               ///< -1 / +1: Left / Right pressed on the focused widget
 
     Input m_in;
     std::uint64_t m_frame = 0;
@@ -199,6 +218,11 @@ private:
     std::uint32_t m_dockSerial = 0;
     Rect m_free{};
     std::vector<Draw> m_out;
+    Id m_nav = 0;                                           ///< keyboard focus
+    std::vector<Id> m_navOrder, m_navLast;                  ///< this frame's / last frame's focusable widgets in order
+    int m_navMove = 0;                                      ///< Tab this frame: +1, Shift+Tab: -1
+    bool m_navPress = false;                                ///< Enter / Space this frame
+    struct Table { int columns = 0, column = -1; float x0 = 0, width = 0, rowTop = 0, rowBottom = 0, savedIndent = 0; Vec2 savedCursor{}; } m_table;
 };
 
 /// Draws the frame's UI through the engine's 2D renderer (canvas space, on top of the game), and sets
