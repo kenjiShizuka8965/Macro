@@ -39,6 +39,7 @@ public:
     /// Records `view` into `f` and returns its colour image (linear RGBA16F, rows top-down like textures, so the 2D
     /// pipeline can draw it as one). `texture` maps material textures to frame images.
     gfx::Image Record(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture);
+    gfx::Image RecordScene(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture); ///< at the view's own size (Record: + render scale)
     /// Call after EndFrame: per-frame vertex arrays (skinned meshes) may be reused.
     void EndFrame() { m_frameVertices.clear(), m_frameWordsUsed = 0, m_recordPoolUsed = 0, m_skinned.clear(), ++m_frameCount; }
     std::uint32_t Passes() const noexcept { return m_passes; }
@@ -136,6 +137,9 @@ private:
     };
     std::unordered_map<std::uint64_t, ShadowCache> m_shadowCache; ///< per view target << 3 | cascade (0: the single map): what its stored shadow map shows
     struct TaaState { Mat4 previousViewProjection{}; std::uint32_t frames = 0, width = 0, height = 0; };
+    std::unordered_map<std::uint32_t, TaaState> m_taau; ///< temporal upscale state per view target (full resolution)
+    bool m_upscaleTemporal = false;  ///< RecordScene: leave the TAA resolve to Record's temporal upscale
+    std::array<float, 2> m_lastJitter{0, 0}; ///< RecordScene's projection jitter (NDC) this frame
     /// Last frame's motion inputs per view target: draw world matrices (by mesh + its occurrence in the draw order),
     /// view-projection, instance matrices, joints, VAT instance frames.
     struct MotionState {

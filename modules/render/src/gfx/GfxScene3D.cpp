@@ -1148,7 +1148,7 @@ Expr ApplyLut(KernelContext& k, int slot, int n, Expr linear, Expr strength) {
 
 } // namespace
 
-Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture) {
+Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture) {
     ++m_frame;
     m_passes = 0;
     m_depth = {};
@@ -1167,6 +1167,7 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         jitter = {(halton(phase, 2) - 0.5f) * 2.0f / float(std::max(view.width, 1)), (halton(phase, 3) - 0.5f) * 2.0f / float(std::max(view.height, 1))}; // (NDC units)
         projection.m[2][0] -= jitter[0], projection.m[2][1] -= jitter[1]; // ndc += jitter (w = -z_view)
     }
+    m_lastJitter = jitter;
     const Mat4 viewProj = projection * view.view;
     const bool aoOn = view.ambientOcclusion.enabled && perspective && view.ambientOcclusion.intensity > 0.0f;
     const bool ssrOn = view.reflections.enabled && perspective && !view.rayTracing.reflections;
@@ -2545,7 +2546,9 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
             return Combine(m.x(), m.y(), m.z(), c.w());
         });
     }
-    if (taa) { // temporal resolve: reproject last frame's result through this frame's depth, clamp, blend
+    if (taa && m_upscaleTemporal) { // (Record resolves into the full-resolution history instead)
+        ++taaState->frames;
+    } else if (taa) { // temporal resolve: reproject last frame's result through this frame's depth, clamp, blend
         const std::uint32_t W = std::uint32_t(std::max(view.width, 1)), H = std::uint32_t(std::max(view.height, 1));
         const gfx::ImageDesc d{W, H, gfx::Format::RGBA16F};
         const std::string historyName = "3D taa " + std::to_string(view.target.value);
@@ -2660,6 +2663,94 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         });
     }
     return colour;
+}
+
+
+/// Render scale: the scene is recorded at scale x the target's size, then brought up to it. With TAA: a temporal
+/// upscale (TAAU) - each output pixel takes this frame's low-resolution sample at its position (the jitter undone,
+/// bilinear) and last frame's full-resolution result reprojected through the scene's motion, clamped to the low-res
+/// neighbourhood, blended 1:9 (more samples per output pixel than plain TAA needs). Without TAA: bilinear + a
+/// contrast-adaptive sharpen (FSR 1's RCAS idea). Either way ~1/scale^2 less shading work.
+Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const TextureLookup& texture) {
+    const float scale = std::clamp(view.renderScale, 0.25f, 1.0f);
+    const int W = std::max(view.width, 1), H = std::max(view.height, 1);
+    const int rw = std::max(1, int(std::lround(float(W) * scale))), rh = std::max(1, int(std::lround(float(H) * scale)));
+    if (scale >= 0.999f || (rw == W && rh == H) || view.keepTarget) { return RecordScene(f, view, texture); }
+    const bool perspective = std::fabs(view.projection.m[2][3] + 1.0f) < 1e-3f && std::fabs(view.projection.m[3][3]) < 1e-3f;
+    const bool temporal = view.antiAlias == View3D::AntiAlias::Taa && perspective;
+    // (the view is the device's own per-frame copy: its size is swapped for the recording and put back)
+    View3D& v = const_cast<View3D&>(view);
+    struct Restore { View3D& v; int w, h; ~Restore() { v.width = w, v.height = h; } } restore{v, view.width, view.height};
+    v.width = rw, v.height = rh;
+    m_upscaleTemporal = temporal;
+    const Image low = RecordScene(f, v, texture);
+    m_upscaleTemporal = false;
+    v.width = restore.w, v.height = restore.h;
+    const gfx::ImageDesc out{std::uint32_t(W), std::uint32_t(H), gfx::Format::RGBA16F};
+    const std::array<float, 4> sizes{float(W), float(H), float(rw), float(rh)};
+    if (!temporal || !m_depth.IsValid()) {
+        const Image in[] = {low};
+        return f.Kernel("3D upscale", in, out, [sizes](KernelContext& k) {
+            const Expr sz = k.Uniform(sizes), px = k.Pixel();
+            const Expr uv = Combine(px.x() / sz.x(), px.y() / sz.y(), 0.0f, 0.0f);
+            const Expr t = Combine(1.0f / sz.z(), 1.0f / sz.w(), 0.0f, 0.0f);
+            const Expr c = k.SampleUV(0, uv);
+            const Expr n = k.SampleUV(0, uv - Combine(Expr(0.0f), t.y(), 0.0f, 0.0f)), s = k.SampleUV(0, uv + Combine(Expr(0.0f), t.y(), 0.0f, 0.0f));
+            const Expr e = k.SampleUV(0, uv + Combine(t.x(), Expr(0.0f), 0.0f, 0.0f)), w = k.SampleUV(0, uv - Combine(t.x(), Expr(0.0f), 0.0f, 0.0f));
+            const Expr lo = Min(Min(Min(n, s), Min(e, w)), c), hi = Max(Max(Max(n, s), Max(e, w)), c);
+            // RCAS-like: sharpen less where the neighbourhood already spans a lot (no halos on hard edges)
+            const Expr amount = Saturate(Min(lo, Expr(1.0f) - hi) / Max(hi, Expr(1e-4f))) * -0.15f;
+            const Expr sharp = (c + (n + s + e + w) * amount) / (Expr(1.0f) + amount * 4.0f);
+            return Combine(Max(sharp.x(), Expr(0.0f)), Max(sharp.y(), Expr(0.0f)), Max(sharp.z(), Expr(0.0f)), c.w());
+        });
+    }
+    TaaState& st = m_taau[view.target.value];
+    const std::string historyName = "3D taau " + std::to_string(view.target.value);
+    const Image history = f.History(historyName, out);
+    const bool valid = st.frames > 0 && st.width == std::uint32_t(W) && st.height == std::uint32_t(H);
+    const Mat4 inverseView = view.view.Inverse(), prev = valid ? st.previousViewProjection : view.projection * view.view;
+    std::array<std::array<float, 4>, 10> u{};
+    for (int r = 0; r < 3; ++r) { u[std::size_t(r)] = {inverseView.m[0][r], inverseView.m[1][r], inverseView.m[2][r], inverseView.m[3][r]}; }
+    for (int r = 0; r < 4; ++r) { u[std::size_t(3 + r)] = {prev.m[0][r], prev.m[1][r], prev.m[2][r], prev.m[3][r]}; }
+    u[7] = {view.projection.m[0][0], view.projection.m[1][1], view.projection.m[2][0], view.projection.m[2][1]};
+    u[8] = sizes;
+    u[9] = {valid ? 0.9f : 0.0f, m_lastJitter[0] * 0.5f, -m_lastJitter[1] * 0.5f, 0.0f}; // (jitter in uv: y down)
+    const Image depth = m_depth;
+    const Image result = f.Kernel("3D taau resolve " + std::to_string(view.target.value), {low, history, depth}, out, [u](KernelContext& k) {
+        std::array<Expr, 10> U;
+        for (std::size_t i = 0; i < 10; ++i) { U[i] = k.Uniform(u[i]); }
+        const Expr p = k.Pixel();
+        const Expr uv = Combine(p.x() / U[8].x(), p.y() / U[8].y(), 0.0f, 0.0f);
+        const Expr t = Combine(1.0f / U[8].z(), 1.0f / U[8].w(), 0.0f, 0.0f);
+        // this frame's sample where this output pixel's centre landed in the jittered low-res image
+        const Expr at = uv + Combine(U[9].y(), U[9].z(), 0.0f, 0.0f);
+        const Expr c = k.SampleUV(0, at);
+        Expr lo = c, hi = c;
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                if (x == 0 && y == 0) { continue; }
+                const Expr n = k.SampleUV(0, at + Combine(t.x() * float(x), t.y() * float(y), 0.0f, 0.0f));
+                lo = Min(lo, n), hi = Max(hi, n);
+            }
+        }
+        // reprojection: surfaces by their motion, no geometry by the camera's
+        const Expr dm = k.SampleNearest(2, at);
+        const Expr depthHere = Min(dm.x(), Expr(10000.0f));
+        const Expr ndcX = uv.x() * 2.0f - 1.0f, ndcY = 1.0f - uv.y() * 2.0f;
+        const Expr viewPos = Combine((ndcX + U[7].z()) * depthHere / U[7].x(), (ndcY + U[7].w()) * depthHere / U[7].y(), depthHere * -1.0f, 1.0f);
+        const Expr world = Combine(Dot4(U[0], viewPos), Dot4(U[1], viewPos), Dot4(U[2], viewPos), 1.0f);
+        const Expr clip = Combine(Dot4(U[3], world), Dot4(U[4], world), Dot4(U[5], world), Dot4(U[6], world));
+        const Expr w = Max(clip.w(), Expr(1e-5f));
+        const Expr uvCamera = Combine((clip.x() / w) * 0.5f + 0.5f, 0.5f - (clip.y() / w) * 0.5f, 0.0f, 0.0f);
+        const Expr surface = Less(dm.x(), Expr(60000.0f));
+        const Expr uvPrev = Select(surface, uv + Combine(dm.y(), dm.z(), 0.0f, 0.0f), uvCamera);
+        const Expr onScreen = Less(Expr(0.0f), uvPrev.x()) * Less(uvPrev.x(), Expr(1.0f)) * Less(Expr(0.0f), uvPrev.y()) * Less(uvPrev.y(), Expr(1.0f)) * Less(Expr(0.0f), clip.w());
+        const Expr h = Clamp(k.SampleUV(1, uvPrev), lo, hi);
+        return Mix(c, h, U[9].x() * onScreen);
+    });
+    f.StoreHistory(historyName, result);
+    st.previousViewProjection = view.projection * view.view, st.width = std::uint32_t(W), st.height = std::uint32_t(H), ++st.frames;
+    return result;
 }
 
 } // namespace macro::gfx3d

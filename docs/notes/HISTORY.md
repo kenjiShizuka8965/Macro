@@ -2129,3 +2129,15 @@
   MACRO_EAGER_CODECS=1 for the old way). libavif alone mapped the AV1 encoders + abseil at start-up: under strace the
   time to the window went 55 ms -> 7 ms; wall time to first frame ~25 ms less on llvmpipe (shader compile dominates
   there). Prompted by the blood-lang look (launch-time report to follow).
+
+## 2026-12-25 18:20 — Render scale, temporal upscaling, dynamic resolution (PLAN 25, gfx)
+- View3D::renderScale (end of struct; full rebuild, epoch bumped) + IRenderer3D::SetRenderScale (new last virtual).
+  GfxScene3D::Record now wraps RecordScene: below 1 it records at the scaled size (the per-frame view's size swapped
+  and restored) and upscales: with TAA a temporal upscale (jitter undone when sampling the low-res frame, full-res
+  history reprojected by motion / camera, clamped to the low-res 3x3, 1:9 blend); otherwise bilinear + an RCAS-like
+  sharpen. Post effects run at the render size (noted on the field).
+- Settings: render.scale (50-100 %), render.dynamic_resolution, render.target_fps; the render module eases the scale
+  between 0.5 and the setting from smoothed frame time (-5% when 5% over budget, +2.5% when 15% under, 8-frame
+  cooldown).
+- Test TestRenderScale (half res, software): temporal upscale vs native TAA 0.0072 mean abs; spatial 0.0082.
+  drive_range at 50% checked by screenshot. GL renderer: not yet (it ignores the scale).

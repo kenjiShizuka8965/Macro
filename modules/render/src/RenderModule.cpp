@@ -155,6 +155,14 @@ bool RenderModule::Initialize(EngineContext& ctx) {
         ctx.settings->Define({.key = "render.bloom", .label = "Bloom", .category = "Graphics",
                               .help = "Bright light bleeds a soft glow (gfx renderer; costs ~0.3 ms at 1080p on a laptop GPU)",
                               .kind = SettingKind::Toggle, .defaultValue = 0});
+        ctx.settings->Define({.key = "render.scale", .label = "Render scale", .category = "Graphics",
+                              .help = "Draw 3D at a lower resolution and upscale (with TAA: temporal upscaling) - less GPU work and power",
+                              .kind = SettingKind::Number, .defaultValue = 100, .min = 50, .max = 100, .step = 5, .unit = "%"});
+        ctx.settings->Define({.key = "render.dynamic_resolution", .label = "Dynamic resolution", .category = "Graphics",
+                              .help = "Lower the render scale while frames take longer than the target, raise it again when there is room",
+                              .kind = SettingKind::Toggle, .defaultValue = 0});
+        ctx.settings->Define({.key = "render.target_fps", .label = "Dynamic resolution target", .category = "Graphics",
+                              .help = "Frame rate dynamic resolution aims for", .kind = SettingKind::Number, .defaultValue = 60, .min = 30, .max = 240, .step = 10, .unit = "fps"});
         ctx.settings->Define({.key = "access.color_vision", .label = "Colour vision", .category = "Accessibility",
                               .help = "Adjust colours for colour-blindness: detail you cannot see is moved into colours you can (3D views, gfx renderer)",
                               .kind = SettingKind::Choice, .defaultValue = 0, .choices = {"Off", "Protanopia (red-weak)", "Deuteranopia (green-weak)", "Tritanopia (blue-weak)", "Achromatopsia (no colour)"}});
@@ -238,6 +246,21 @@ bool RenderModule::Initialize(EngineContext& ctx) {
         if (m_settings && m_renderer3D) { // (cheap: the LUT is only rebaked when these change)
             m_renderer3D->SetColorVisionFilter(std::uint8_t(m_settings->Get("access.color_vision")), float(m_settings->Get("access.color_vision_strength")) / 100.0f,
                                                m_settings->GetBool("access.color_vision_simulate"));
+            // Render scale: the setting is the ceiling; dynamic resolution moves below it by frame time (smoothed):
+            // over the budget by 5%: 5% less, under it by 15%: 2.5% more (slow up, quick down: no pumping)
+            const float ceiling = std::clamp(float(m_settings->Get("render.scale")) / 100.0f, 0.5f, 1.0f);
+            if (m_settings->GetBool("render.dynamic_resolution")) {
+                const float budget = 1.0f / std::max(float(m_settings->Get("render.target_fps")), 1.0f);
+                m_frameSeconds += (std::min(time.unscaledDeltaTime, 0.25f) - m_frameSeconds) * 0.1f;
+                if (++m_scaleCooldown >= 8) {
+                    if (m_frameSeconds > budget * 1.05f) { m_dynamicScale -= 0.05f, m_scaleCooldown = 0; }
+                    else if (m_frameSeconds < budget * 0.85f) { m_dynamicScale += 0.025f, m_scaleCooldown = 0; }
+                }
+                m_dynamicScale = std::clamp(m_dynamicScale, 0.5f, ceiling);
+            } else {
+                m_dynamicScale = ceiling;
+            }
+            m_renderer3D->SetRenderScale(m_dynamicScale);
         }
         m_renderer->BeginFrame(m_context ? m_context->FramebufferSize() : Vec2{1280, 720}, static_cast<float>(time.elapsed));
         m_frameInputSeconds = time.inputSeconds;

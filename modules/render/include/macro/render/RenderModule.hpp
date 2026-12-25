@@ -90,7 +90,9 @@ private:
     Settings* m_settings = nullptr;
     void Pace(EngineContext& ctx, double presentCallSeconds, double presentReturnSeconds);
     double m_latencyMs = 0.0;          ///< input -> present of the frame the render thread finished last (m_mutex)
-    double m_frameInputSeconds = 0.0;  ///< FrameTime::inputSeconds of the frame being recorded
+    double m_frameInputSeconds = 0.0;
+    float m_dynamicScale = 1.0f, m_frameSeconds = 1.0f / 60.0f; ///< dynamic resolution: current scale, smoothed frame time
+    int m_scaleCooldown = 0;  ///< FrameTime::inputSeconds of the frame being recorded
     double m_executeMs = 0.0, m_presentMs = 0.0; ///< measured on whichever thread executes (guarded by m_mutex when threaded)
 };
 

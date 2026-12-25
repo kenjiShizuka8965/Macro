@@ -384,6 +384,10 @@ struct View3D {
     std::vector<Mat4> joints;     ///< skinning matrices of all draws
     std::vector<float> instanceFrames; ///< parallel to `instances`: a VAT instance's clip position in frames (0 otherwise)
     std::vector<SplatDraw3D> splats; ///< Gaussian splat clouds, far to near; drawn after the meshes (depth test, no write)
+    /// Render at this fraction of the target's size and upscale (gfx renderer): with Taa, a temporal upscale (each
+    /// frame's jittered low-resolution samples accumulate into a full-resolution history); otherwise a bilinear +
+    /// contrast-adaptive sharpen upscale. 1 = native. (Post effects run at the render size, before the upscale.)
+    float renderScale = 1.0f;
 };
 
 } // namespace macro

@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 // IRenderer3D implementation: records views (culling, shadow-map fitting, sorting) as View3D data that the render
 // module hands to the device with the frame. Recording never touches the GPU.
 #include <unordered_map>
@@ -38,6 +39,8 @@ public:
         m_view.reflections = reflections, m_view.depthOfField = depthOfField, m_view.motionBlur = motionBlur;
     }
     void SetLens(const View3D::Lens& lens) override { m_view.lens = lens; }
+    void SetRenderScale(float scale) override { m_renderScale = std::clamp(scale, 0.25f, 1.0f); }
+    float RenderScale() const { return m_renderScale; }
     void SetDepthOutput(TextureId target, bool full = false) override { m_view.depthTarget = target, m_view.depthFull = full; }
     void SetFog(const FogSettings& fog) override;
     void SetRayTracing(const RayTracingSettings& rt) override { m_view.rayTracing = rt; }
@@ -98,6 +101,7 @@ private:
     /// The impostor view (angle index) facing the camera for a copy at `world`, and the quad's world matrix; false: draw the mesh.
     bool ImpostorFor(const Impostor& imp, const Mat4& world, int& view, Mat4& quad) const;
     IRenderDevice& m_device;
+    float m_renderScale = 1.0f;
     std::unordered_map<std::uint32_t, MeshInfo> m_meshes;
     std::unordered_map<std::uint32_t, Vec2> m_targets; ///< view target sizes
     struct SplatInfo { Aabb bounds; std::uint32_t count = 0; };
