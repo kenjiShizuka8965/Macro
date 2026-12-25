@@ -119,6 +119,7 @@ add_library(macro_core STATIC
     core/src/media/SpriteSheet.cpp
     core/src/Tilemap.cpp
     core/src/ai/Pathfinding.cpp
+    core/src/ai/Navigation.cpp
     core/src/ai/Steering.cpp
     core/src/ai/Behaviour.cpp
     core/src/CameraRigs.cpp

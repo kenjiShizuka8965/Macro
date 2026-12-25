@@ -2073,3 +2073,8 @@
   (scalar maths always; natively or with no choice, everything).
 - mod_tool header OUT.h [--caps] [--parts]; zig build -Dmod-caps=... / -Dmod-sdk-parts=... regenerate
   zig-out/mods/include/macro_mod.h on native builds. Test for parts/caps markers in wasm api tests.
+
+## 2026-12-25 15:00 — #1 INavigation
+- core/ai/Navigation.hpp: INavigation (FindPath corners, Walkable, NearestWalkable, StraightWalk) + GridNavigation
+  (GridGraph on x/z or x/y, A*/JPS + smoothing, partial paths, editable costs). Navmesh/Recast backend later behind
+  the same interface. Core test added.

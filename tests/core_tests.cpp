@@ -57,6 +57,7 @@
 #include "macro/core/media/SpriteSheet.hpp"
 #include "macro/core/Tilemap.hpp"
 #include "macro/core/ai/Pathfinding.hpp"
+#include "macro/core/ai/Navigation.hpp"
 #include "macro/core/ai/Steering.hpp"
 #include "macro/core/ai/Behaviour.hpp"
 #include "macro/core/CameraRigs.hpp"
@@ -1184,6 +1185,29 @@ void TestTilemaps() {
 
 /// ai pathfinding (Pathfinding.hpp): A* and JPS agree on random grids, paths are legal (no corner cutting), weights,
 /// partial paths, smoothing, flow fields match A* distances.
+void TestNavigation() {
+    using namespace macro::ai;
+    // 10 x 10 cells of 2 m on x/z from (-10, 0, -10); a wall across x = 4 (cells) with a gap at the top row
+    GridGraph g(10, 10);
+    for (int y = 0; y < 9; ++y) { g.Set(4, y, 0); }
+    GridNavigation nav(std::move(g), {-10, 0, -10}, 2.0f);
+    INavigation& n = nav;
+    std::vector<Vec3> path;
+    const Vec3 a{-9, 1, -9}, b{9, 1, -9};
+    CHECK(n.Walkable(a) && n.Walkable(b) && !n.Walkable({-1, 0, -5}));
+    CHECK(!n.StraightWalk(a, b));
+    CHECK(n.FindPath(a, b, path) && path.size() >= 3 && path.front() == a && path.back() == b);
+    for (std::size_t i = 1; i < path.size(); ++i) { CHECK(n.StraightWalk(path[i - 1], path[i])); } // corners see each other
+    bool viaGap = false;
+    for (const Vec3& p : path) { viaGap |= p.z > 6.0f; }
+    CHECK(viaGap);
+    const auto near = n.NearestWalkable({-1, 0, -5}, 3.0f); // inside the wall: a neighbouring cell centre
+    CHECK(near && n.Walkable(*near) && (*near - Vec3{-1, 0, -5}).Length() <= 3.0f);
+    nav.Graph().Set(4, 9, 0); // close the gap: unreachable; partial gives the nearest spot
+    CHECK(!n.FindPath(a, b, path) && path.empty());
+    CHECK(!n.FindPath(a, b, path, true) && !path.empty() && path.back().x < 0.0f);
+}
+
 void TestPathfinding() {
     using namespace macro::ai;
     auto legal = [](const GridGraph& g, const PathResult& r) {
@@ -5499,6 +5523,7 @@ int main() {
     TestSpriteSheets();
     TestTilemaps();
     TestPathfinding();
+    TestNavigation();
     TestSteering();
     TestAgents();
     TestCameraRigs();
