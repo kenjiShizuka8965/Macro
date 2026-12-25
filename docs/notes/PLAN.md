@@ -78,7 +78,7 @@
     contact shadows, PCSS); then the rest of v2 section 2
 
 ## Tier 6 - content, accessibility, platforms
-33. Pack files (signed, compressed - zstd/LZ4 - and optionally encrypted), mount layers (base < DLC < patches < mods),
+33. [DONE 25 Dec: core/Pack.hpp + net/PackCrypto.hpp; Steam entitlements + patch diffs open] Pack files (signed, compressed - zstd/LZ4 - and optionally encrypted), mount layers (base < DLC < patches < mods),
     manifests, entitlements (IsContentOwned: Steam BIsSubscribedApp / CheckAppOwnership, offline licence), patching
 34. Accessibility: colour-blind palettes / filters (protan / deutan / tritan simulation + correction), high-contrast
     UI theme, audio descriptions (described-video track + screen-reader output of UI), text scale, subtitles exist,

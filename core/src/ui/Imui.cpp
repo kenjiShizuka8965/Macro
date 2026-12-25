@@ -1091,6 +1091,23 @@ void ProfilerPanel(Context& ui, const FrameProfiler& profiler, std::size_t frame
     }
 }
 
+Style HighContrastStyle() {
+    Style s;
+    const Color black{0, 0, 0, 1}, white{1, 1, 1, 1}, yellow{1.0f, 0.9f, 0.0f, 1}, grey{0.75f, 0.75f, 0.75f, 1};
+    s.text = white, s.textDim = grey, s.window = black, s.title = Color{0.1f, 0.1f, 0.1f, 1}, s.titleActive = Color{0.25f, 0.25f, 0.0f, 1};
+    s.frame = Color{0.12f, 0.12f, 0.12f, 1}, s.frameHot = Color{0.25f, 0.25f, 0.25f, 1}, s.frameActive = Color{0.35f, 0.35f, 0.0f, 1};
+    s.button = Color{0.15f, 0.15f, 0.15f, 1}, s.buttonHot = Color{0.3f, 0.3f, 0.0f, 1}, s.buttonActive = Color{0.45f, 0.45f, 0.0f, 1};
+    s.accent = yellow, s.separator = white, s.border = white;
+    return s;
+}
+
+Style ScaledStyle(Style s, float scale) {
+    scale = std::clamp(scale, 0.5f, 4.0f);
+    s.fontSize *= scale, s.padding *= scale, s.spacing *= scale, s.spacingX *= scale, s.itemHeight *= scale, s.titleHeight *= scale, s.rounding *= scale;
+    s.sliderWidth *= scale, s.indent *= scale, s.scrollbar *= scale;
+    return s;
+}
+
 void Render(Context& ui, IRenderer2D& renderer, std::int16_t baseLayer) {
     const CanvasScaler& canvas = renderer.Canvas();
     const Vec2 window = canvas.WindowPixels();

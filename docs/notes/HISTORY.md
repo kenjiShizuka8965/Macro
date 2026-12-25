@@ -2003,3 +2003,11 @@
   face-set indices, face counts and blend-shape point indices; out-of-range doubles reaching float casts. Fixed
   (range checks + clamp every parsed number to float range before conversion).
 - Not done: Steam entitlement backend (needs Steam testing), patch diffs.
+
+## 2026-12-25 08:37 — Tier 6.34 (part): colour accessibility (core/Accessibility.hpp)
+- access::SimulationMatrix / Simulate / SimulateImage (Machado 2009 in linear light, severity blend; achromat),
+  CorrectionMatrix / Daltonize / DaltonizeImage (lost detail shifted into visible channels), FilterGlsl (the same
+  as a post filter), SafePalette (Okabe-Ito), RelativeLuminance / ContrastRatio (WCAG), EnsureContrast.
+- imui::HighContrastStyle (AAA text) and ScaledStyle (text + hit target scale).
+- Core test TestAccessibility (deutan red/green 0.79 -> 0.15, corrected 0.49). Not yet a render-module filter or
+  settings entry; audio descriptions / screen reader output open.

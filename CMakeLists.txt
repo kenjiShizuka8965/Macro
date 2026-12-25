@@ -125,6 +125,7 @@ add_library(macro_core STATIC
     core/src/physics/Rope.cpp
     core/src/physics/SoftGround.cpp
     core/src/Pack.cpp
+    core/src/Accessibility.cpp
     core/src/Celestial.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp

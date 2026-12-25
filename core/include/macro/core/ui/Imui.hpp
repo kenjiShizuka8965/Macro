@@ -72,6 +72,11 @@ struct Style {
     Color accent{0.4f, 0.62f, 0.95f, 1}, separator{0.3f, 0.32f, 0.36f, 1}, border{0.3f, 0.33f, 0.38f, 1};
 };
 
+/// Accessibility presets: maximum contrast (white on black, yellow accents: WCAG AAA text), and any style scaled for
+/// bigger text and hit targets (scale 1.25 - 2 for players who need it).
+Style HighContrastStyle();
+Style ScaledStyle(Style base, float scale);
+
 /// What to draw, in order (later on top), pixels top-left. Text: `rect.min` is the top-left of the line.
 struct Draw {
     enum class Kind : std::uint8_t { Rect, Outline, Text, Line, PushClip, PopClip, Image };

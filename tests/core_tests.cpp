@@ -66,6 +66,7 @@
 #include "macro/core/physics/Rope.hpp"
 #include "macro/core/physics/SoftGround.hpp"
 #include "macro/core/Pack.hpp"
+#include "macro/core/Accessibility.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -2022,6 +2023,43 @@ void TestPacks() {
     CHECK(shared && std::string(reinterpret_cast<const char*>(shared->data()), shared->size()) == "mod");
     CHECK(overlay->Exists("only/islands.txt") && !overlay->Exists("only/space.txt") && overlay->Exists("only/base.txt") && skipped == std::vector<std::string>{"dlc.space"});
     std::printf("packs: lz4 round trips (text %zu -> %zu bytes), %d/2000 damaged streams refused, mount/list/damage/file, base < DLC (owned) < patch < mod\n", text.size(), textPacked, refused);
+}
+
+/// access::* (Accessibility.hpp): colour-vision simulation and correction, the safe palette, WCAG contrast, the
+/// high-contrast imui style.
+void TestAccessibility() {
+    using namespace macro::access;
+    auto dist = [](Color a, Color b) { return std::sqrt((a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) + (a.b - b.b) * (a.b - b.b)); };
+    const Color red = Color::FromRGBA8(220, 50, 40), green = Color::FromRGBA8(60, 170, 50);
+    const float normal = dist(red, green);
+    const float deutan = dist(Simulate(red, ColorVision::Deutan), Simulate(green, ColorVision::Deutan));
+    const float corrected = dist(Simulate(Daltonize(red, ColorVision::Deutan), ColorVision::Deutan), Simulate(Daltonize(green, ColorVision::Deutan), ColorVision::Deutan));
+    CHECK(deutan < normal * 0.6f && corrected > deutan * 1.2f);
+    const Color grey = Color::FromRGBA8(128, 128, 128);
+    CHECK(dist(Simulate(grey, ColorVision::Protan), grey) < 0.01f && dist(Simulate(red, ColorVision::Deutan, 0.0f), red) < 1e-4f); // greys stay grey; severity 0 = no change
+    const Color a = Simulate(red, ColorVision::Achromat);
+    CHECK(std::fabs(a.r - a.g) < 1e-4f && std::fabs(a.g - a.b) < 1e-4f);
+    // Okabe-Ito stays distinguishable (except near-pairs the palette documents) under all three deficiencies
+    float worst = 1e9f;
+    for (ColorVision v : {ColorVision::Protan, ColorVision::Deutan, ColorVision::Tritan}) {
+        const auto pal = SafePalette();
+        for (std::size_t i = 0; i < pal.size(); ++i) { for (std::size_t j = i + 1; j < pal.size(); ++j) { worst = std::min(worst, dist(Simulate(pal[i], v), Simulate(pal[j], v))); } }
+    }
+    CHECK(SafePalette().size() == 8 && worst > 0.05f);
+    // contrast
+    CHECK(std::fabs(ContrastRatio({1, 1, 1, 1}, {0, 0, 0, 1}) - 21.0f) < 0.01f && std::fabs(ContrastRatio(grey, grey) - 1.0f) < 1e-5f);
+    const Color dim{0.35f, 0.35f, 0.4f, 1}, panel{0.11f, 0.12f, 0.14f, 1};
+    const Color fixed = EnsureContrast(dim, panel, 4.5f);
+    CHECK(ContrastRatio(dim, panel) < 4.5f && ContrastRatio(fixed, panel) >= 4.5f && ContrastRatio(fixed, panel) < 4.8f);
+    CHECK(ContrastRatio(EnsureContrast(Color{0.8f, 0.8f, 0.8f, 1}, Color{1, 1, 1, 1}, 7.0f), Color{1, 1, 1, 1}) >= 7.0f); // (darkens on light)
+    const imui::Style hc = imui::HighContrastStyle();
+    CHECK(ContrastRatio(hc.text, hc.window) >= 7.0f && ContrastRatio(hc.textDim, hc.window) >= 7.0f && ContrastRatio(hc.accent, hc.window) >= 7.0f);
+    CHECK(imui::ScaledStyle(hc, 1.5f).fontSize == hc.fontSize * 1.5f && FilterGlsl(ColorVision::Deutan, 1.0f, true).find("macroColorFilter") != std::string::npos);
+    ImageRgba8 img;
+    img.width = 2, img.height = 1, img.rgba = {220, 50, 40, 255, 60, 170, 50, 255};
+    SimulateImage(img, ColorVision::Deutan);
+    CHECK(std::abs(int(img.rgba[0]) - int(img.rgba[4])) < 60 && img.rgba[3] == 255);
+    std::printf("accessibility: deutan red/green %.2f -> %.2f apart, corrected %.2f; Okabe-Ito min %.2f; WCAG contrast + EnsureContrast; high-contrast style\n", normal, deutan, corrected, worst);
 }
 
 void TestProjectiles() {
@@ -5319,6 +5357,7 @@ int main() {
     TestRopes();
     TestSoftGround();
     TestPacks();
+    TestAccessibility();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();
