@@ -2283,3 +2283,14 @@
 - Test (TestRagdoll, physics3d filter): an exporter-style glTF (Armature x0.01, cm bones, "mixamorig:" names) drawn
   at 1.2x and turned: falls to 0.09 m, read-back hips match the bodies, thigh length 0.516 -> 0.516 m.
   Not tried on a real character file here (none in the repo): needs a manual run.
+
+## 2026-12-25 22:08 - normal-mapped 2D sprites; a third material texture
+- MaterialDraw::texture2 + DrawCommand::texture2 + MaterialDraw::uv (new last fields), batching compares texture2;
+  gfx device passes input 2 (white when unset); GL binds unit 2 / uTexture2 (GLSL materials: Texture(2, uv)).
+- Lights2D packs the field and the light table into one RGBA8 texture (3 header rows: sizes, ambient, a light
+  scale; per light position / radius / softness / height / colour, 16-bit fixed where it matters), so the overlay
+  uses one input and normal-mapped sprites (AddNormalMapped: colour, normal map, the table) are lit per pixel with
+  N.L towards each light (Light2D::height, default radius / 4) and the same soft shadows, drawn right after the
+  light so they are not multiplied twice. ~150 KB upload per frame at 256 texels.
+- Tests: TestLights2D adds facing / away sprites (0.247 vs 0.051). stress lights2d draws 8 normal-mapped domes;
+  gfx and GL screenshots both show shaded domes with pillar shadows across them. Module / core tests, lint pass.

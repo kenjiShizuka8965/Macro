@@ -90,6 +90,7 @@ struct DrawCommand {
     std::uint32_t count = 0;        ///< instances, or indices (Mesh)
     /// Clip rectangle in framebuffer pixels (origin bottom-left): x0, y0, x1, y1; x1 <= x0 = none (IRenderer2D::PushClip).
     std::array<int, 4> scissor{0, 0, 0, 0};
+    TextureId texture2{};           ///< a material's third input (MaterialDraw::texture2)
 };
 
 /// Everything the device needs to draw one frame: the "command buffer" of the 2D pipeline. All

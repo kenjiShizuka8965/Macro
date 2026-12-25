@@ -613,6 +613,21 @@ private:
         if (!InitSprites(ctx, false)) { return false; } // (the checker texture only)
         m_count = CountFor(64);
         m_lights = std::make_unique<Lights2D>(*m_r2);
+        std::vector<std::uint8_t> dome(64 * 64 * 4), white(64 * 64 * 4, 255); // a hemisphere's normals: lit sprites
+        for (int y = 0; y < 64; ++y) {
+            for (int x = 0; x < 64; ++x) {
+                const float nx = (float(x) + 0.5f) / 32.0f - 1.0f, ny = 1.0f - (float(y) + 0.5f) / 32.0f, r2 = nx * nx + ny * ny;
+                const float nz = r2 < 1.0f ? std::sqrt(1.0f - r2) : 0.0f;
+                std::uint8_t* p = &dome[(std::size_t(y) * 64 + std::size_t(x)) * 4];
+                p[0] = std::uint8_t((nx * 0.5f + 0.5f) * 255), p[1] = std::uint8_t((ny * 0.5f + 0.5f) * 255), p[2] = std::uint8_t((nz * 0.5f + 0.5f) * 255), p[3] = 255;
+                white[(std::size_t(y) * 64 + std::size_t(x)) * 4 + 3] = r2 < 1.0f ? 255 : 0;
+            }
+        }
+        TextureDesc nd;
+        nd.width = 64, nd.height = 64, nd.filter = TextureFilter::Linear, nd.srgb = false;
+        m_domeNormals = m_r2->CreateTexture(nd, dome.data());
+        nd.srgb = true;
+        m_domeColour = m_r2->CreateTexture(nd, white.data());
         ctx.scheduler->Add("Stress.Lights2D", Phase::Render, [this](World&, const FrameTime& t) { DrawLights(float(t.elapsed)); }, ctx.owner);
         return true;
     }
@@ -631,6 +646,9 @@ private:
             m_r2->DrawRect(c, {0.8f, 0.8f}, a + seconds, Color{0.25f, 0.2f, 0.18f, 1}, 1, DrawSpace::World);
             m_lights->AddBox(c, {0.8f, 0.8f}, a + seconds);
         }
+        for (int i = 0; i < 8; ++i) { // normal-mapped domes: lit from the side each light is on
+            m_lights->AddNormalMapped({.texture = m_domeColour, .normalMap = m_domeNormals, .center = {float(i) * 3.0f - 10.5f, -6.5f}, .size = {2, 2}, .tint = Color{0.9f, 0.85f, 0.8f, 1}});
+        }
         m_lights->SetAmbient(Color{0.04f, 0.04f, 0.06f, 1});
         for (int i = 0; i < Lights2D::kMaxLights; ++i) {
             const float a = float(i) * 0.3927f + seconds * (0.2f + 0.03f * float(i % 5));
@@ -642,6 +660,7 @@ private:
 
     // ---- state
     std::unique_ptr<Lights2D> m_lights;
+    TextureId m_domeNormals{}, m_domeColour{};
     EngineContext m_ctx{};
     Scenario m_scenario{};
     float m_scale = 1.0f;

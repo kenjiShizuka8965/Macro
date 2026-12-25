@@ -97,11 +97,12 @@ private:
         DrawSpace space;
         std::uint16_t clip = 0; ///< index into m_clips (0 = none)
         std::int8_t viewport = -1; ///< world draws: the split-screen viewport (-1 = the main camera)
+        TextureId texture2{};
     };
     struct MeshRange { std::uint32_t firstIndex, count; };
 
     void PushInstance(const Instance2D& instance, DrawSpace space, std::int16_t layer, TextureId texture,
-                      ShaderId shader = {}, TextureId texture1 = {});
+                      ShaderId shader = {}, TextureId texture1 = {}, TextureId texture2 = {});
     static std::uint64_t Key(DrawSpace space, std::int16_t layer, ShaderId shader, TextureId texture);
     BlendMode m_blend = BlendMode::Alpha; ///< SetBlendMode: for the draws that follow
     std::vector<std::array<int, 4>> m_clips{{0, 0, 0, 0}}; ///< this frame's clip rectangles (framebuffer pixels); 0 = none

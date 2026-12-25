@@ -14,8 +14,11 @@
 // falloff (1 - d / radius)^2 times a soft shadow found by sphere tracing the distance field towards the light
 // (the closest miss along the way gives the penumbra), plus ambient, and multiplies the frame below it (Multiply
 // blend). Pixels inside an occluder are lit without shadow (walls catch the light on their faces).
+// Normal-mapped sprites (AddNormalMapped): drawn by Draw just after the light, lit by it per pixel with their
+// normal map (N.L towards each light, lifted `height` above the plane) and its shadows, not multiplied again.
+// The field and the light table travel in one RGBA8 texture (3 header rows, then the field): one texture input.
 // Limits: kMaxLights per frame (the brightest nearest the view are kept); the OpenGL device is LDR, so light
-// above 1 does not brighten past the sprite's own colour there. Sprite normal maps: not yet.
+// above 1 does not brighten past the sprite's own colour there.
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -30,7 +33,17 @@ struct Light2D {
     Color color = Color::White(); ///< linear
     float intensity = 1.0f;
     bool shadows = true;
-    float softness = 8.0f;        ///< penumbra sharpness: higher = harder edges
+    float softness = 8.0f;        ///< penumbra sharpness: higher = harder edges (up to 64)
+    float height = 0.0f;          ///< above the plane, for normal-mapped sprites (0: radius / 4)
+};
+
+/// A sprite lit per pixel through its normal map (RGB = x right, y up, z out of the screen, like OpenGL maps).
+struct NormalMappedSprite2D {
+    TextureId texture{}, normalMap{};
+    Rect uv{{0, 0}, {1, 1}}; ///< the cell in both textures (rows top-down)
+    Vec2 center{}, size{1, 1};
+    float rotation = 0.0f;
+    Color tint = Color::White();
 };
 
 /// Destroy it before the renderer it was made with (it frees its textures there).
@@ -49,6 +62,7 @@ public:
     void AddBox(Vec2 center, Vec2 size, float rotation = 0.0f);
     void AddCircle(Vec2 center, float radius);
     void AddPolygon(std::span<const Vec2> points); ///< convex or not, any winding
+    void AddNormalMapped(const NormalMappedSprite2D& sprite) { m_lit.push_back(sprite); }
 
     /// Draws the light over everything below `layer` (in world space) and clears this frame's lights and occluders.
     void Draw(std::int16_t layer = 0);
@@ -63,7 +77,7 @@ public:
 private:
     struct Occluder { enum class Kind : std::uint8_t { Box, Circle, Polygon } kind; Vec2 center, size; float rotation; std::uint32_t first, count; };
     void BuildField(Rect rect, float texel);
-    ShaderId Material(int lights);
+    ShaderId Material(int lights, bool sprite);
 
     IRenderer2D& m_renderer;
     int m_fieldSize, m_steps;
@@ -71,6 +85,8 @@ private:
     std::vector<Light2D> m_lights;
     std::vector<Occluder> m_occluders;
     std::vector<Vec2> m_points;
+    std::vector<NormalMappedSprite2D> m_lit;
+    std::vector<std::uint8_t> m_texels; ///< the packed texture: header rows + field
     std::uint64_t m_lastHash = 0;
     std::vector<float> m_field;
     std::vector<std::uint8_t> m_field8;
@@ -78,9 +94,9 @@ private:
     Rect m_rect{};
     float m_maxDistance = 1.0f;
     int m_rebuilds = 0;
-    TextureId m_fieldTexture{}, m_lightTexture{};
-    int m_fieldTexW = 0, m_fieldTexH = 0;
-    ShaderId m_materials[kMaxLights + 1]{};
+    TextureId m_texture{};
+    int m_texW = 0, m_texH = 0;
+    ShaderId m_materials[2][kMaxLights + 1]{}; ///< [overlay, sprite][light count]
 };
 
 } // namespace macro

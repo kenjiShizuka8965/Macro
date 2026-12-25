@@ -27,6 +27,8 @@ struct MaterialDraw {
     float params[4] = {0, 0, 0, 0}; ///< vParams in the material
     std::int16_t layer = 0;
     DrawSpace space = DrawSpace::World;
+    TextureId texture2{}; ///< a third input (Texture(2, uv) in the material): lit sprites' light table, ...
+    Rect uv{{0, 0}, {1, 1}}; ///< what Uv() runs over (rows top-down): a sprite's cell in an atlas
 };
 
 struct SpriteDraw {

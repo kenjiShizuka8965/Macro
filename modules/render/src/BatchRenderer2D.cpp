@@ -86,12 +86,13 @@ std::uint64_t BatchRenderer2D::Key(DrawSpace space, std::int16_t layer, ShaderId
 }
 
 void BatchRenderer2D::PushInstance(const Instance2D& instance, DrawSpace space, std::int16_t layer, TextureId texture,
-                                   ShaderId shader, TextureId texture1) {
+                                   ShaderId shader, TextureId texture1, TextureId texture2) {
     const TextureId tex = texture.IsValid() ? texture : m_white;
     m_items.push_back(Item{Key(space, layer, shader, tex), static_cast<std::uint32_t>(m_items.size()),
                            static_cast<std::uint32_t>(m_instances.size()), false, m_blend, shader, tex, texture1, space,
                            ClipFor(space)});
     m_items.back().viewport = space == DrawSpace::World ? std::int8_t(m_currentViewport) : std::int8_t(-1);
+    m_items.back().texture2 = texture2;
     m_instances.push_back(instance);
     CountSource();
 }
@@ -187,7 +188,8 @@ void BatchRenderer2D::DrawMaterial(const MaterialDraw& m) {
     in.rotation = m.rotation;
     in.color = m.color.ToRGBA8();
     for (int i = 0; i < 4; ++i) { in.params[i] = m.params[i]; }
-    PushInstance(in, m.space, m.layer, m.texture0.IsValid() ? m.texture0 : m_white, m.material, m.texture1.IsValid() ? m.texture1 : m_white);
+    in.uv[0] = m.uv.min.x, in.uv[1] = m.uv.min.y, in.uv[2] = m.uv.max.x, in.uv[3] = m.uv.max.y;
+    PushInstance(in, m.space, m.layer, m.texture0.IsValid() ? m.texture0 : m_white, m.material, m.texture1.IsValid() ? m.texture1 : m_white, m.texture2.IsValid() ? m.texture2 : m_white);
 }
 
 void BatchRenderer2D::DrawPolygon(std::span<const Vec2> points, Color color, std::int16_t layer, DrawSpace space) {
@@ -364,13 +366,13 @@ void BatchRenderer2D::EndFrame(RenderFrame& out) {
         if (!out.commands.empty()) {
             DrawCommand& last = out.commands.back();
             if (last.kind == DrawCommand::Kind::Instances && last.view == view && last.blend == item.blend &&
-                last.shader.value == item.shader.value && last.texture0 == item.texture0 && last.texture1 == item.texture1 &&
+                last.shader.value == item.shader.value && last.texture0 == item.texture0 && last.texture1 == item.texture1 && last.texture2 == item.texture2 &&
                 last.first + last.count == index && last.scissor == m_clips[item.clip]) {
                 ++last.count;
                 continue;
             }
         }
-        out.commands.push_back(DrawCommand{DrawCommand::Kind::Instances, item.blend, view, item.shader, item.texture0, item.texture1, index, 1, m_clips[item.clip]});
+        out.commands.push_back(DrawCommand{DrawCommand::Kind::Instances, item.blend, view, item.shader, item.texture0, item.texture1, index, 1, m_clips[item.clip], item.texture2});
     }
     m_stats.sprites = m_spritesThisFrame;
     m_stats.drawCalls = static_cast<std::uint32_t>(out.commands.size());

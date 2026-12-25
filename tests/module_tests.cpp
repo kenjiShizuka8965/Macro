@@ -3350,6 +3350,36 @@ static void TestLights2D() {
     const float texel = (rc.max.x - rc.min.x) / float(lights.FieldWidth());
     const float d = lights.Field()[std::size_t(fy) * std::size_t(lights.FieldWidth()) + std::size_t(fx)];
     CHECK(std::fabs(d - 2.0f) < 1.5f * texel);
+    // normal-mapped sprites: lit from the left (the light at x -6), one whose normals face left (-x) and one facing
+    // right (+x), both white, side by side above the wall's shadow
+    std::vector<std::uint8_t> white(4 * 4 * 4, 255), faceLeft(4 * 4 * 4), faceRight(4 * 4 * 4);
+    for (int i = 0; i < 16; ++i) {
+        faceLeft[std::size_t(i) * 4] = 0, faceLeft[std::size_t(i) * 4 + 1] = 128, faceLeft[std::size_t(i) * 4 + 2] = 128, faceLeft[std::size_t(i) * 4 + 3] = 255;
+        faceRight[std::size_t(i) * 4] = 255, faceRight[std::size_t(i) * 4 + 1] = 128, faceRight[std::size_t(i) * 4 + 2] = 128, faceRight[std::size_t(i) * 4 + 3] = 255;
+    }
+    TextureDesc td;
+    td.width = 4, td.height = 4, td.srgb = false;
+    const TextureId whiteTex = r.CreateTexture(td, white.data()), leftTex = r.CreateTexture(td, faceLeft.data()), rightTex = r.CreateTexture(td, faceRight.data());
+    r.BeginFrame({float(W), float(H)});
+    {
+        Camera2D cam;
+        cam.center = {0, 0}, cam.referenceExtent = {32, 18};
+        r.SetCamera(cam);
+        r.DrawRect({0, 0}, {40, 30}, 0, Color::White(), 0, DrawSpace::World);
+        lights.SetAmbient(Color{0.05f, 0.05f, 0.05f, 1});
+        lights.AddLight({.position = {-6, 0}, .radius = 20, .color = Color::White(), .intensity = 1.0f});
+        lights.AddBox({0, 0}, {1, 4});
+        lights.AddNormalMapped({.texture = whiteTex, .normalMap = leftTex, .center = {-3, 5}, .size = {2, 2}});
+        lights.AddNormalMapped({.texture = whiteTex, .normalMap = rightTex, .center = {-1, 5}, .size = {2, 2}});
+        lights.Draw(10);
+        RenderFrame frame;
+        r.EndFrame(frame);
+        frame.capture = [&](gfx::ImageData&& image) { px = std::move(image.rgba); };
+        device->Execute(frame);
+    }
+    const float towards = at(-3, 5), away = at(-1, 5), floorNear = at(-3, 7.5f);
+    std::printf("2D lights, normal-mapped: facing the light %.3f, facing away %.3f (floor nearby %.3f)\n", towards, away, floorNear);
+    CHECK(towards > 0.2f && away < 0.1f); // (N.L ~0.39 x falloff 0.5 + ambient)
     device->Shutdown();
 }
 

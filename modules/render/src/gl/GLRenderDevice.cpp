@@ -81,6 +81,7 @@ flat in float vShape;
 flat in vec2 vHalf;
 uniform sampler2D uTexture0;
 uniform sampler2D uTexture1;
+uniform sampler2D uTexture2;
 uniform float uTime;
 out vec4 FragColor;
 // Anti-aliased coverage of a signed distance (negative inside), one pixel wide.
@@ -150,7 +151,7 @@ void main() { FragColor = texture(uTexture0, vUv) * vColor; }
 
 struct Program {
     GLuint id = 0;
-    GLint viewProjection = -1, aspect = -1, time = -1, texture0 = -1, texture1 = -1;
+    GLint viewProjection = -1, aspect = -1, time = -1, texture0 = -1, texture1 = -1, texture2 = -1;
 };
 
 struct TextureObject {
@@ -350,7 +351,7 @@ public:
         m_stats.vertices = static_cast<std::uint32_t>(frame.meshVertices.size());
 
         const Program* bound = nullptr;
-        GLuint boundTex[2] = {~0u, ~0u};
+        GLuint boundTex[3] = {~0u, ~0u, ~0u};
         int boundBlend = -1, boundView = -1;
         GLuint boundVao = ~0u;
         bool scissorOn = false;
@@ -375,6 +376,7 @@ public:
                 boundView = -1; // uniforms are per program
                 if (program->texture0 >= 0) { Uniform1i(program->texture0, 0); }
                 if (program->texture1 >= 0) { Uniform1i(program->texture1, 1); }
+                if (program->texture2 >= 0) { Uniform1i(program->texture2, 2); }
                 if (program->time >= 0) { Uniform1f(program->time, frame.time); }
             }
             if (cmd.view != boundView) {
@@ -386,6 +388,10 @@ public:
             const GLuint t0 = Native(cmd.texture0), t1 = Native(cmd.texture1);
             if (t0 != boundTex[0]) { ActiveTexture(TEXTURE0); BindTexture(TEXTURE_2D, t0); boundTex[0] = t0; }
             if (t1 != boundTex[1]) { ActiveTexture(TEXTURE0 + 1); BindTexture(TEXTURE_2D, t1); boundTex[1] = t1; ActiveTexture(TEXTURE0); }
+            if (program->texture2 >= 0) {
+                const GLuint t2 = Native(cmd.texture2);
+                if (t2 != boundTex[2]) { ActiveTexture(TEXTURE0 + 2); BindTexture(TEXTURE_2D, t2); boundTex[2] = t2; ActiveTexture(TEXTURE0); }
+            }
             if (static_cast<int>(cmd.blend) != boundBlend) {
                 switch (cmd.blend) {
                     case BlendMode::Opaque: Disable(BLEND); break;
@@ -800,6 +806,7 @@ private:
         p.time = GetUniformLocation(p.id, "uTime");
         p.texture0 = GetUniformLocation(p.id, "uTexture0");
         p.texture1 = GetUniformLocation(p.id, "uTexture1");
+        p.texture2 = GetUniformLocation(p.id, "uTexture2");
         return p;
     }
 

@@ -56,9 +56,8 @@ bool InPolygon(Vec2 p, std::span<const Vec2> poly) {
 } // namespace
 
 Lights2D::~Lights2D() {
-    if (m_fieldTexture.IsValid()) { m_renderer.DestroyTexture(m_fieldTexture); }
-    if (m_lightTexture.IsValid()) { m_renderer.DestroyTexture(m_lightTexture); }
-    for (ShaderId m : m_materials) { if (m.IsValid()) { m_renderer.DestroyMaterial(m); } }
+    if (m_texture.IsValid()) { m_renderer.DestroyTexture(m_texture); }
+    for (auto& set : m_materials) { for (ShaderId m : set) { if (m.IsValid()) { m_renderer.DestroyMaterial(m); } } }
 }
 
 void Lights2D::AddBox(Vec2 center, Vec2 size, float rotation) { m_occluders.push_back({Occluder::Kind::Box, center, size, rotation, 0, 0}); }
@@ -126,39 +125,68 @@ void Lights2D::BuildField(Rect rect, float texel) {
     ++m_rebuilds;
 }
 
-ShaderId Lights2D::Material(int count) {
-    if (m_materials[count].IsValid()) { return m_materials[count]; }
-    m_materials[count] = m_renderer.CreateMaterial([count, steps = m_steps](MaterialContext& m) {
+// The packed texture (RGBA8, data): rows 0-2 the header, then the field (distance in R, rows top first).
+//   (0, 0): texture width, height (16 bits each: RG, BA)       (0, 1): ambient RGB   (0, 2): light scale (RG, 16 bits / 256)
+//   (i, 0): light i's x, y over the field ((v + 1) / 3: off the field too)   (i, 1): radius / (4 x long side) (RG),
+//   softness / 64 (B: 0 = no shadow), height / (4 x long side) (A, 8 bits)   (i, 2): colour x intensity / scale
+// Params of both draws: field left, field top, texel size (world), rotation (sprites).
+constexpr int kHeaderRows = 3;
+
+ShaderId Lights2D::Material(int count, bool sprite) {
+    ShaderId& slot = m_materials[sprite ? 1 : 0][count];
+    if (slot.IsValid()) { return slot; }
+    slot = m_renderer.CreateMaterial([count, sprite, steps = m_steps](MaterialContext& m) {
+        const int table = sprite ? 2 : 0; // (the overlay reads it as input 0, the sprites as input 2)
         const Expr p = m.World(), prm = m.Params();
-        const Expr head = m.Texel(1, 0, 0), head2 = m.Texel(1, 0, 1); // ambient + range; texel size
-        const Expr maxD = head.w(), texel = head2.x();
+        auto u16 = [](Expr hi, Expr lo) { return (hi * (255.0f * 256.0f) + lo * 255.0f) * (1.0f / 65535.0f); };
+        const Expr h0 = m.Texel(table, 0, 0), h1 = m.Texel(table, 0, 1), h2 = m.Texel(table, 0, 2);
+        const Expr texW = u16(h0.x(), h0.y()) * 65535.0f, texH = u16(h0.z(), h0.w()) * 65535.0f;
+        const Expr texel = prm.z();
+        const Expr fieldW = texel * texW, fieldH = texel * (texH - float(kHeaderRows)), longSide = Max(fieldW, fieldH);
+        const Expr maxD = texel * 32.0f, lightScale = u16(h2.x(), h2.y()) * 256.0f;
         auto field = [&](Expr qx, Expr qy) {
-            const Expr uv = Combine((qx - prm.x()) * prm.z(), (prm.y() - qy) * prm.w(), 0.0f, 0.0f);
-            return m.Texture(0, uv).x() * maxD;
+            const Expr row = Max((prm.y() - qy) / texel + float(kHeaderRows), Expr(float(kHeaderRows) + 0.5f));
+            const Expr uv = Combine((qx - prm.x()) / texel / texW, row / texH, 0.0f, 0.0f);
+            return m.Texture(table, uv).x() * maxD;
         };
         const Expr px = p.x(), py = p.y();
-        const Expr inside = Less(field(px, py), texel * 0.25f); // 1 inside an occluder: lit without shadow
-        Expr total = Combine(head.x(), head.y(), head.z(), 0.0f);
+        const Expr inside = Less(field(px, py), texel * 0.25f);
+        Expr normal = Expr(0.0f), base = Expr(1.0f);
+        if (sprite) { // the normal map, turned with the sprite
+            base = m.Texture(0, m.Uv()) * m.Colour();
+            const Expr nm = m.Texture(1, m.Uv()) * 2.0f - 1.0f;
+            const Expr c = Cos(prm.w()), s = Sin(prm.w());
+            normal = Combine(nm.x() * c - nm.y() * s, nm.x() * s + nm.y() * c, nm.z(), 0.0f);
+        }
+        Expr total = Combine(h1.x(), h1.y(), h1.z(), 0.0f);
         for (int i = 1; i <= count; ++i) {
-            const Expr a = m.Texel(1, i, 0), c = m.Texel(1, i, 1); // (x, y, radius, softness: 0 = no shadow), (rgb * intensity)
-            const Expr dx = a.x() - px, dy = a.y() - py;
+            const Expr a = m.Texel(table, i, 0), b = m.Texel(table, i, 1), c = m.Texel(table, i, 2);
+            const Expr lx = prm.x() + (u16(a.x(), a.y()) * 3.0f - 1.0f) * fieldW, ly = prm.y() - (u16(a.z(), a.w()) * 3.0f - 1.0f) * fieldH;
+            const Expr radius = u16(b.x(), b.y()) * 4.0f * longSide, softness = b.z() * 64.0f;
+            const Expr dx = lx - px, dy = ly - py;
             const Expr dist = Sqrt(dx * dx + dy * dy), inv = 1.0f / Max(dist, 1e-4f);
             const Expr dirX = dx * inv, dirY = dy * inv;
-            const Expr fall = Saturate(1.0f - dist / Max(a.z(), 1e-4f));
+            const Expr fall = Saturate(1.0f - dist / Max(radius, 1e-4f));
             Expr shadow = Expr(1.0f), t = texel;
             for (int step = 0; step < steps; ++step) {
                 const Expr d = field(px + dirX * t, py + dirY * t);
-                shadow = Select(dist - t, Min(shadow, a.w() * d / t), shadow); // (only on the way to the light)
+                shadow = Select(dist - t, Min(shadow, softness * d / t), shadow);
                 t = t + Max(d, texel * 0.5f);
             }
-            shadow = Saturate(shadow);
-            shadow = Select(a.w(), shadow, Expr(1.0f));    // softness 0: no shadow
-            shadow = Mix(shadow, Expr(1.0f), inside);
-            total = total + Combine(c.x(), c.y(), c.z(), 0.0f) * (fall * fall * shadow);
+            shadow = Select(softness, Saturate(shadow), Expr(1.0f));
+            if (!sprite) { shadow = Mix(shadow, Expr(1.0f), inside); }
+            Expr facing = Expr(1.0f);
+            if (sprite) {
+                const Expr hz = Select(b.w(), b.w() * 4.0f * longSide, radius * 0.25f);
+                const Expr l3 = Sqrt(dx * dx + dy * dy + hz * hz);
+                facing = Saturate((normal.x() * dx + normal.y() * dy + normal.z() * hz) / Max(l3, 1e-4f));
+            }
+            total = total + Combine(c.x(), c.y(), c.z(), 0.0f) * (lightScale * fall * fall * shadow * facing);
         }
+        if (sprite) { return Combine(base.x() * total.x(), base.y() * total.y(), base.z() * total.z(), base.w()); }
         return Combine(total.x(), total.y(), total.z(), 1.0f);
     });
-    return m_materials[count];
+    return slot;
 }
 
 void Lights2D::Draw(std::int16_t layer) {
@@ -201,43 +229,71 @@ void Lights2D::Draw(std::int16_t layer) {
     if (hash != m_lastHash || m_field.empty()) {
         m_lastHash = hash;
         BuildField(rect, texel);
-        TextureDesc d;
-        d.width = m_width, d.height = m_height, d.format = PixelFormat::R8, d.filter = TextureFilter::Linear, d.wrap = TextureWrap::Clamp, d.srgb = false;
-        if (!m_fieldTexture.IsValid() || m_fieldTexW != m_width || m_fieldTexH != m_height) {
-            if (m_fieldTexture.IsValid()) { m_renderer.DestroyTexture(m_fieldTexture); }
-            m_fieldTexture = m_renderer.CreateTexture(d, m_field8.data());
-            m_fieldTexW = m_width, m_fieldTexH = m_height;
-        } else {
-            m_renderer.UpdateTexture(m_fieldTexture, d, m_field8.data());
-        }
     }
-    // The lights' table: texel (0, 0) ambient + range, (0, 1) texel size; (i, 0) position, radius, softness and
-    // (i, 1) colour x intensity for light i = 1..n.
+    // The packed texture: header + light table rows, then the field (rebuilt above only when something moved).
+    const int texW = std::max(m_width, kMaxLights + 1), texH = m_height + kHeaderRows;
+    m_texels.assign(std::size_t(texW) * std::size_t(texH) * 4, 0);
+    for (int y = 0; y < m_height; ++y) {
+        for (int x = 0; x < m_width; ++x) { m_texels[((std::size_t(y) + kHeaderRows) * std::size_t(texW) + std::size_t(x)) * 4] = m_field8[std::size_t(y) * std::size_t(m_width) + std::size_t(x)]; }
+    }
+    auto put = [&](int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
+        std::uint8_t* t = &m_texels[(std::size_t(y) * std::size_t(texW) + std::size_t(x)) * 4];
+        t[0] = r, t[1] = g, t[2] = b, t[3] = a;
+    };
+    auto q16 = [](float v) { const auto q = std::uint32_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535.0f)); return std::pair{std::uint8_t(q >> 8), std::uint8_t(q & 255u)}; };
+    auto q8 = [](float v) { return std::uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
     const float fieldTexel = (m_rect.max.x - m_rect.min.x) / float(std::max(m_width, 1));
-    float table[(kMaxLights + 1) * 2 * 4] = {};
-    auto set = [&](int x, int y, float a, float b, float c, float e) { float* t = &table[(std::size_t(y) * (kMaxLights + 1) + std::size_t(x)) * 4]; t[0] = a, t[1] = b, t[2] = c, t[3] = e; };
-    set(0, 0, m_ambient.r, m_ambient.g, m_ambient.b, m_maxDistance);
-    set(0, 1, fieldTexel, 0, 0, 0);
+    const float fieldW = m_rect.max.x - m_rect.min.x, fieldH = m_rect.max.y - m_rect.min.y, longSide = std::max(fieldW, fieldH);
+    float scale = 1e-3f;
+    for (const Light2D& l : m_lights) { scale = std::max({scale, l.color.r * l.intensity, l.color.g * l.intensity, l.color.b * l.intensity}); }
+    scale = std::min(scale, 255.0f);
+    {
+        const auto [wh, wl] = q16(float(texW) / 65535.0f);
+        const auto [hh, hl] = q16(float(texH) / 65535.0f);
+        put(0, 0, wh, wl, hh, hl);
+        put(0, 1, q8(m_ambient.r), q8(m_ambient.g), q8(m_ambient.b), 255);
+        const auto [sh, sl] = q16(scale / 256.0f);
+        put(0, 2, sh, sl, 0, 0);
+    }
     for (std::size_t i = 0; i < m_lights.size(); ++i) {
         const Light2D& l = m_lights[i];
-        set(int(i) + 1, 0, l.position.x, l.position.y, l.radius, l.shadows ? std::max(l.softness, 0.01f) : 0.0f);
-        set(int(i) + 1, 1, l.color.r * l.intensity, l.color.g * l.intensity, l.color.b * l.intensity, 0);
+        const auto [xh, xl] = q16(((l.position.x - m_rect.min.x) / fieldW + 1.0f) / 3.0f);
+        const auto [yh, yl] = q16(((m_rect.max.y - l.position.y) / fieldH + 1.0f) / 3.0f);
+        const auto [rh, rl] = q16(l.radius / (4.0f * longSide));
+        const int x = int(i) + 1;
+        put(x, 0, xh, xl, yh, yl);
+        put(x, 1, rh, rl, l.shadows ? std::max<std::uint8_t>(1, q8(l.softness / 64.0f)) : 0, q8(l.height / (4.0f * longSide)));
+        put(x, 2, q8(l.color.r * l.intensity / scale), q8(l.color.g * l.intensity / scale), q8(l.color.b * l.intensity / scale), 255);
     }
-    TextureDesc ld;
-    ld.width = kMaxLights + 1, ld.height = 2, ld.format = PixelFormat::RGBA16F, ld.filter = TextureFilter::Nearest, ld.srgb = false;
-    if (!m_lightTexture.IsValid()) { m_lightTexture = m_renderer.CreateTexture(ld, table); }
-    else { m_renderer.UpdateTexture(m_lightTexture, ld, table); }
-
+    TextureDesc d;
+    d.width = texW, d.height = texH, d.format = PixelFormat::RGBA8, d.filter = TextureFilter::Linear, d.wrap = TextureWrap::Clamp, d.srgb = false;
+    if (!m_texture.IsValid() || m_texW != texW || m_texH != texH) {
+        if (m_texture.IsValid()) { m_renderer.DestroyTexture(m_texture); }
+        m_texture = m_renderer.CreateTexture(d, m_texels.data());
+        m_texW = texW, m_texH = texH;
+    } else {
+        m_renderer.UpdateTexture(m_texture, d, m_texels.data());
+    }
+    const int count = int(m_lights.size());
     MaterialDraw draw;
-    draw.material = Material(int(m_lights.size()));
-    draw.texture0 = m_fieldTexture, draw.texture1 = m_lightTexture;
+    draw.material = Material(count, false);
+    draw.texture0 = m_texture;
     draw.center = viewCentre, draw.size = viewExtent * 1.02f; // (a hair over: no unlit seam at the view's edge)
-    draw.params[0] = m_rect.min.x, draw.params[1] = m_rect.max.y;
-    draw.params[2] = 1.0f / std::max(m_rect.max.x - m_rect.min.x, 1e-6f), draw.params[3] = 1.0f / std::max(m_rect.max.y - m_rect.min.y, 1e-6f);
+    draw.params[0] = m_rect.min.x, draw.params[1] = m_rect.max.y, draw.params[2] = fieldTexel, draw.params[3] = 0.0f;
     draw.layer = layer, draw.space = DrawSpace::World;
     m_renderer.SetBlendMode(BlendMode::Multiply);
     m_renderer.DrawMaterial(draw);
     m_renderer.SetBlendMode(BlendMode::Alpha);
+    for (const NormalMappedSprite2D& sp : m_lit) { // (same layer, after the light: not multiplied by it again)
+        MaterialDraw ds;
+        ds.material = Material(count, true);
+        ds.texture0 = sp.texture, ds.texture1 = sp.normalMap, ds.texture2 = m_texture, ds.uv = sp.uv;
+        ds.center = sp.center, ds.size = sp.size, ds.rotation = sp.rotation, ds.color = sp.tint;
+        ds.params[0] = m_rect.min.x, ds.params[1] = m_rect.max.y, ds.params[2] = fieldTexel, ds.params[3] = sp.rotation;
+        ds.layer = layer, ds.space = DrawSpace::World;
+        m_renderer.DrawMaterial(ds);
+    }
+    m_lit.clear();
     m_lights.clear(), m_occluders.clear(), m_points.clear();
 }
 

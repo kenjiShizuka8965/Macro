@@ -60,7 +60,7 @@ std::string IntExpr(const std::vector<gfx::Node>& nodes, const gfx::Node& n) {
     if (n.op == Op::IDiv || n.op == Op::IMod) { return "uintBitsToFloat((" + a + (n.op == Op::IDiv ? " / " : " % ") + "max(" + b + ", uvec4(1u))) * uvec4(notEqual(" + b + ", uvec4(0u))))"; }
     return "uintBitsToFloat(" + a + op + b + ")";
 }
-std::string Tex(int i) { return i == 0 ? "uTexture0" : "uTexture1"; }
+std::string Tex(int i) { return i == 0 ? "uTexture0" : i == 1 ? "uTexture1" : "uTexture2"; }
 } // namespace
 
 std::string EmitMaterialGlsl(const MaterialFn& material) {

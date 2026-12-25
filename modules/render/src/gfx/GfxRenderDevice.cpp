@@ -69,7 +69,7 @@ struct MaterialEntry {
 
 /// Copies a recorded material into this frame's raster program: uniforms re-recorded (Time = now), and
 /// bilinear samples of Nearest-filtered textures turned into nearest ones.
-Expr Instantiate(KernelContext& k, const MaterialEntry& m, std::array<bool, 2> linear, float time) {
+Expr Instantiate(KernelContext& k, const MaterialEntry& m, std::array<bool, 3> linear, float time) {
     const auto& nodes = m.graph.Nodes();
     std::vector<std::uint32_t> map(nodes.size(), gfx::kNone);
     for (std::uint32_t i = 0; i < nodes.size(); ++i) {
@@ -81,7 +81,7 @@ Expr Instantiate(KernelContext& k, const MaterialEntry& m, std::array<bool, 2> l
             map[i] = k.Uniform(v).id;
             continue;
         }
-        if (n.op == gfx::Op::SampleUV && n.input < 2 && !linear[n.input]) { n.op = gfx::Op::SampleNearest; }
+        if (n.op == gfx::Op::SampleUV && n.input < 3 && !linear[n.input]) { n.op = gfx::Op::SampleNearest; }
         map[i] = k.Graph().Add(n);
     }
     return Expr(&k.Graph(), map[m.graph.root]);
@@ -383,7 +383,9 @@ public:
                 auto material = m_materials.find(cmd.shader.value);
                 if (material == m_materials.end()) { continue; }
                 textures.push_back(Use(f, cmd.texture1, t1));
-                const std::array<bool, 2> linear = {linear0, t1 && t1->desc.filter == TextureFilter::Linear};
+                const TextureEntry* t2 = Find(cmd.texture2);
+                textures.push_back(Use(f, cmd.texture2, t2)); // (input 2: white when the draw has none)
+                const std::array<bool, 3> linear = {linear0, t1 && t1->desc.filter == TextureFilter::Linear, t2 && t2->desc.filter == TextureFilter::Linear};
                 const MaterialEntry& entry = material->second;
                 const float time = frame.time;
                 const gfx::KernelFn program = [&](KernelContext& k) { return Instantiate(k, entry, linear, time); };
