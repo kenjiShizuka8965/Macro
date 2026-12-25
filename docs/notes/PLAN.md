@@ -17,21 +17,21 @@
    GfxScene3D.hpp comment joins, concrete 3,700 m/s)
 
 ## Tier 1 - CI and correctness (user 04:09)
-7. Full-ops wasm test matrix: every opcode (MVP + SIMD + bulk memory + threads/atomics where supported) checked
+7. [DONE 25 Dec: differential programs x 6 engines, unfused spec pass, ASan wasm run; SIMD/atomics differential still to add] Full-ops wasm test matrix: every opcode (MVP + SIMD + bulk memory + threads/atomics where supported) checked
    interpreter vs x64 JIT vs arm64 JIT vs superinstructions on/off, with edge values (NaN payloads, -0, INT_MIN/-1,
    shift counts, saturating converts, unaligned / out-of-bounds traps); differential fuzzing (random modules, all
    engines agree); run on every CI machine
-8. CI coverage of everything added this month: ballistics, imui widgets, async image decode, net web tests, EXR, GL IBL
+8. [MOSTLY DONE 25 Dec: lib/wasm path triggers, --fs web tests, sanitize wasm; module-test ASan subset still open] CI coverage of everything added this month: ballistics, imui widgets, async image decode, net web tests, EXR, GL IBL
    render check (gallery shot), rollback NetModule, relay tokens - each in the right CI job; render-validate shots for
    new scenes; ASan / UBSan runs for module + gfx tests (time-boxed subsets)
 
 ## Tier 2 - editor and content production
-9. Imui image widget, then the perspective 3D editor view (orbit / fly, picking, gizmos), asset browser + thumbnails
-10. Image helpers (core/media): resize (box / Lanczos), upscale (Lanczos, xBR / pixel-art scale2x/hq), aspect change
+9. [Imui Image/ImageButton DONE 25 Dec] Imui image widget, then the perspective 3D editor view (orbit / fly, picking, gizmos), asset browser + thumbnails
+10. [DONE 25 Dec: core/media/ImageOps.hpp; xBR/hq not done (EPX Scale2x/3x instead)] Image helpers (core/media): resize (box / Lanczos), upscale (Lanczos, xBR / pixel-art scale2x/hq), aspect change
     (pad / crop / fit), crop, palette quantise + remap (median cut / k-means), dithering (Floyd-Steinberg, Bayer,
     blue noise), colour adjustments; used by the sprite tools and the editor
-11. Sprite-sheet cutter (grid + islands) and atlas packer (maxrects); atlas-frame sprite animation (not strips)
-12. Tilemap runtime (chunks, autotiling, batching, collision) + tilemap editor
+11. [DONE 25 Dec: core/media/SpriteSheet.hpp + SpriteClip component] Sprite-sheet cutter (grid + islands) and atlas packer (maxrects); atlas-frame sprite animation (not strips)
+12. [DONE 25 Dec: core/Tilemap.hpp, TilemapLayer, Tiled JSON, editor Tiles tool] Tilemap runtime (chunks, autotiling, batching, collision) + tilemap editor
 13. Material creator / viewer; animation timeline; particle editor; localisation editor; audio mixer with user buses
 14. UI polish across every app (editor, lab3d, model_viewer, voice_chat, twitch_chat, tools): consistent theme,
     spacing, icons, empty states, keyboard paths; hover menus with a "safe triangle" (trapezoid between the item and

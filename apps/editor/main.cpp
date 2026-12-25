@@ -527,16 +527,50 @@ private:
     void Toolbar() {
         const Vec2 view = m_input->WindowSize();
         if (!m_ui.Begin("Toolbar", {286, 8}, {std::max(view.x - 620.0f, 420.0f), 124})) { m_ui.End(); return; }
-        if (m_ui.Button("New")) { const std::string before = scene::Save(*m_world, nullptr, &m_opts); NewScene(); PushSnapshotUndo("New scene", before); }
-        m_ui.SameLine();
-        if (m_ui.Button("Open")) { Open(); }
-        m_ui.SameLine();
-        if (m_ui.Button("Save")) { Save(); }
-        m_ui.SameLine();
-        if (m_ui.Button("Undo") && m_undo.Undo()) { m_status = "undo"; }
-        m_ui.SameLine();
-        if (m_ui.Button("Redo") && m_undo.Redo()) { m_status = "redo"; }
-        m_ui.SameLine();
+        if (m_ui.BeginMenuBar()) {
+            if (m_ui.BeginMenu("File")) {
+                if (m_ui.MenuItem("New")) { const std::string before = scene::Save(*m_world, nullptr, &m_opts); NewScene(); PushSnapshotUndo("New scene", before); }
+                if (m_ui.MenuItem("Open", "reload")) { Open(); }
+                if (m_ui.MenuItem("Save", "Ctrl+S")) { Save(); }
+                m_ui.MenuSeparator();
+                if (m_ui.MenuItem("Save layout")) { WriteFile(LayoutPath(), m_ui.SaveLayout()); m_status = "layout saved"; }
+                m_ui.EndMenu();
+            }
+            if (m_ui.BeginMenu("Edit")) {
+                if (m_ui.MenuItem("Undo", "Ctrl+Z", nullptr, m_undo.CanUndo()) && m_undo.Undo()) { m_status = "undo"; }
+                if (m_ui.MenuItem("Redo", "Ctrl+Y", nullptr, m_undo.CanRedo()) && m_undo.Redo()) { m_status = "redo"; }
+                m_ui.MenuSeparator();
+                if (m_ui.MenuItem("Delete", "Del", nullptr, m_world->IsAlive(m_selected))) { Delete(m_selected); }
+                m_ui.EndMenu();
+            }
+            if (m_ui.BeginMenu("Tools")) {
+                if (m_ui.MenuItem("Move", "W")) { m_tool = Tool::Move; }
+                if (m_ui.MenuItem("Rotate", "E")) { m_tool = Tool::Rotate; }
+                if (m_ui.MenuItem("Scale", "R")) { m_tool = Tool::Scale; }
+                if (m_ui.BeginMenu("Tiles")) {
+                    if (m_ui.MenuItem("Paint tile", "T")) { m_tool = Tool::Tiles, m_brush = Brush::Tile; }
+                    if (m_ui.MenuItem("Paint grass (autotile)")) { m_tool = Tool::Tiles, m_brush = Brush::Terrain; }
+                    if (m_ui.MenuItem("Erase")) { m_tool = Tool::Tiles, m_brush = Brush::Erase; }
+                    m_ui.MenuSeparator();
+                    if (m_ui.MenuItem("Clear all tiles")) {
+                        const std::string before = TilesText();
+                        m_tilemap.Clear();
+                        m_undo.Push({"Clear tiles", [this, before] { RestoreTiles(before); }, [this] { m_tilemap.Clear(); }});
+                    }
+                    m_ui.EndMenu();
+                }
+                m_ui.EndMenu();
+            }
+            if (m_ui.BeginMenu("View")) {
+                m_ui.MenuItem("Snap to grid", {}, &m_snap);
+                if (m_r3) { bool v3 = m_view3d; if (m_ui.MenuItem("3D view", "Tab", &v3)) { m_view3d = v3, m_drag = DragMode::None; } }
+                if (m_ui.MenuItem("Frame selection", "F")) {
+                    if (const Transform3D* t = m_world->Get<Transform3D>(m_selected)) { m_camera.center = {t->position.x, -t->position.z}, m_orbitTarget = t->position; }
+                }
+                m_ui.EndMenu();
+            }
+            m_ui.EndMenuBar();
+        }
         if (!m_playing) { if (m_ui.Button("Play")) { StartPlay(); } }
         else {
             if (m_ui.Button(m_paused ? "Resume" : "Pause")) { m_paused = !m_paused; }

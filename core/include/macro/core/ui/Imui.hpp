@@ -150,6 +150,18 @@ public:
     bool Combo(std::string_view label, int* current, std::span<const std::string_view> items);
     /// The last widget is hovered: a tooltip box at the mouse.
     void Tooltip(std::string_view text);
+
+    // ---- menus: a bar of menus (or a lone menu button), sub-menus that open on hover. Moving the pointer diagonally
+    // from an item to its open sub-menu across other items keeps the sub-menu open (the "safe triangle": the triangle
+    // from where the pointer left the item to the sub-menu's near edge, plus the trapezoid bridging the gap, for a
+    // short grace time). Items pick on release, so press-drag-release works like a desktop menu.
+    bool BeginMenuBar();
+    void EndMenuBar();
+    bool BeginMenu(std::string_view label, bool enabled = true); ///< true while open: add items, then EndMenu
+    void EndMenu();
+    bool MenuItem(std::string_view label, std::string_view shortcut = {}, bool* checked = nullptr, bool enabled = true);
+    void MenuSeparator();
+    bool AnyMenuOpen() const { return !m_menuOpen.empty(); }
     bool ItemHovered() const { return m_lastHovered; }
 
     // Tables: `columns` equal columns across the window (or `width`); widgets go into the cell TableNextColumn moved
@@ -231,7 +243,24 @@ private:
     int m_navMove = 0;                                      ///< Tab this frame: +1, Shift+Tab: -1
     bool m_navPress = false;                                ///< Enter / Space this frame
     struct Table { int columns = 0, column = -1; float x0 = 0, width = 0, rowTop = 0, rowBottom = 0, savedIndent = 0; Vec2 savedCursor{}; } m_table;
+    // menus
+    struct MenuLevel { Id id = 0; Rect rect{}; Vec2 cursor{}; float width = 0, content = 0; std::size_t background = 0; };
+    Rect MenuRow(float height);
+    void MenuRowHovered(Id row, bool submenu);
+    std::vector<Id> m_menuOpen;                             ///< the open path: top menu, then each open sub-menu
+    std::vector<MenuLevel> m_menuLevels;                    ///< popups being built this frame
+    std::unordered_map<Id, Rect> m_menuRects, m_menuRectsLast, m_menuRows, m_menuRowsLast; ///< popups / the rows that opened them
+    std::vector<Rect> m_menuHeaders;                        ///< this frame's bar entries (clicks there do not close)
+    Id m_menuHover = 0;                                     ///< the deepest open popup under the pointer (last frame's rectangles)
+    Vec2 m_menuAnchor{};                                    ///< the pointer's last position on the open sub-menu's row
+    float m_menuZoneTime = 0;                               ///< time spent in the safe zone over other rows
+    Vec2 m_menuBarCursor{};
+    bool m_inMenuBar = false;
 };
+
+/// The safe zone for travelling from `parentRow` to its open sub-menu: inside the sub-menu, the triangle from `anchor`
+/// (where the pointer left the row) to the sub-menu's near edge, or the trapezoid between the row and that edge.
+bool InMenuSafeZone(Vec2 pointer, Vec2 anchor, Rect parentRow, Rect submenu);
 
 /// A profiler panel inside the current window: fps and percentiles, frame times as a line plot (CPU work as bars),
 /// and a table of what the frames spent their time on (CPU scopes, GPU steps, waits; over-budget rows marked).

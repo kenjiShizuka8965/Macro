@@ -65,7 +65,17 @@ void Context::BeginFrame(const Input& input) {
         const Rect r{w.pos, w.pos + (w.collapsed ? Vec2{w.size.x, style.titleHeight} : w.size)};
         if (Inside(r, m_in.mouse) && w.order > best) { best = w.order, m_hoverWindow = id; }
     }
-    m_wantMouse = m_hoverWindow != 0 || m_active != 0;
+    // menus: last frame's popups are above every window
+    m_menuRectsLast.swap(m_menuRects), m_menuRects.clear();
+    m_menuRowsLast.swap(m_menuRows), m_menuRows.clear();
+    m_menuHeaders.clear();
+    m_menuHover = 0;
+    for (std::size_t k = 0; k < m_menuOpen.size(); ++k) {
+        const auto it = m_menuRectsLast.find(m_menuOpen[k]);
+        if (it != m_menuRectsLast.end() && Inside(it->second, m_in.mouse)) { m_menuHover = m_menuOpen[k]; }
+    }
+    if (m_menuHover) { m_hoverWindow = 0; }
+    m_wantMouse = m_hoverWindow != 0 || m_active != 0 || m_menuHover != 0;
     if (m_pressed && m_hoverWindow && m_windows[m_hoverWindow].dock == DockSide::None) { m_windows[m_hoverWindow].order = ++m_topOrder; } // raise
     if (m_pressed && !m_hoverWindow) { m_focus = 0; }                                  // click outside: no text focus
     // keyboard navigation (not while a text field has the keys)
@@ -75,7 +85,7 @@ void Context::BeginFrame(const Input& input) {
         for (const Input::KeyPress& k : m_in.keys) {
             if (k.key == Key::Tab) { m_navMove = k.mods.shift ? -1 : 1; }
             else if ((k.key == Key::Enter || k.key == Key::Space) && m_nav) { m_navPress = true; }
-            else if (k.key == Key::Escape) { m_nav = 0; }
+            else if (k.key == Key::Escape) { m_nav = 0; if (!m_menuOpen.empty()) { m_menuOpen.pop_back(); } }
         }
     }
     if (m_navMove && !m_navLast.empty()) {
@@ -88,6 +98,13 @@ void Context::BeginFrame(const Input& input) {
 
 void Context::EndFrame() {
     if (!m_in.mouseDown[0]) { m_active = 0; }
+    // menus: a press outside every popup and bar entry closes them; a menu nobody drew this frame is gone
+    if (!m_menuOpen.empty()) {
+        bool inside = false;
+        for (const auto& [id, r] : m_menuRects) { inside = inside || Inside(r, m_in.mouse); }
+        for (const Rect& r : m_menuHeaders) { inside = inside || Inside(r, m_in.mouse); }
+        if ((m_pressed && !inside) || m_menuRects.empty()) { m_menuOpen.clear(); }
+    }
     std::vector<Window*> shown;
     for (auto& [id, w] : m_windows) { if (w.lastFrame == m_frame) { shown.push_back(&w); } }
     std::sort(shown.begin(), shown.end(), [](const Window* a, const Window* b) { // docked first (underneath), then by z
@@ -883,6 +900,154 @@ bool Context::ColorPicker(std::string_view label, float* rgb) {
     const bool changed = svHeld || hueHeld || NavStep(hueId) != 0;
     if (changed) { rgb[0] = out.x, rgb[1] = out.y, rgb[2] = out.z; }
     return changed;
+}
+
+// ---- menus ----------------------------------------------------------------------------------------------------------
+
+namespace {
+bool InTriangle(Vec2 p, Vec2 a, Vec2 b, Vec2 c) {
+    auto side = [](Vec2 p0, Vec2 p1, Vec2 p2) { return (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x); };
+    const float d1 = side(a, b, p), d2 = side(b, c, p), d3 = side(c, a, p);
+    const bool neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+    return !(neg && pos);
+}
+} // namespace
+
+bool InMenuSafeZone(Vec2 pointer, Vec2 anchor, Rect row, Rect sub) {
+    if (Inside(sub, pointer)) { return true; }
+    const bool right = sub.min.x >= (row.min.x + row.max.x) * 0.5f;
+    const float nearX = right ? sub.min.x : sub.max.x, farX = right ? row.max.x : row.min.x;
+    // the triangle, its apex pulled back a few pixels so a pointer resting on the row's edge is inside
+    const Vec2 apex{anchor.x + (right ? -4.0f : 4.0f), anchor.y};
+    if (InTriangle(pointer, apex, {nearX, sub.min.y}, {nearX, sub.max.y})) { return true; }
+    // the gap between the row and the sub-menu (a trapezoid: the row's edge to the sub-menu's whole near edge)
+    return InTriangle(pointer, {farX, row.min.y}, {farX, row.max.y}, {nearX, sub.max.y}) ||
+           InTriangle(pointer, {farX, row.min.y}, {nearX, sub.max.y}, {nearX, sub.min.y});
+}
+
+bool Context::BeginMenuBar() {
+    if (!m_current) { return false; }
+    const Rect r = Place({std::max(m_current->size.x - style.padding * 2 - m_indent, 40.0f), style.itemHeight});
+    AddRect(r, style.frame, 0);
+    m_menuBarCursor = r.min, m_inMenuBar = true;
+    return true;
+}
+void Context::EndMenuBar() { m_inMenuBar = false; }
+
+Rect Context::MenuRow(float height) {
+    MenuLevel& level = m_menuLevels.back();
+    const Rect r{level.cursor, {level.rect.min.x + level.width - 4, level.cursor.y + height}};
+    level.cursor.y += height;
+    return r;
+}
+
+void Context::MenuRowHovered(Id row, bool submenu) {
+    const std::size_t p = m_menuLevels.size() - 1; // the popup holding the row; its sub-menu would be popup p + 1
+    if (m_menuOpen.size() > p + 1 && m_menuOpen[p + 1] != row) { // a sibling's sub-menu is open: heading there?
+        const Id open = m_menuOpen[p + 1];
+        const auto sub = m_menuRectsLast.find(open), from = m_menuRowsLast.find(open);
+        if (sub != m_menuRectsLast.end() && from != m_menuRowsLast.end() && m_menuZoneTime < 0.35f &&
+            InMenuSafeZone(m_in.mouse, m_menuAnchor, from->second, sub->second)) {
+            m_menuZoneTime += m_in.dt;
+            return;
+        }
+        m_menuOpen.resize(p + 1), m_menuZoneTime = 0;
+    }
+    if (m_menuOpen.size() > p + 1 && m_menuOpen[p + 1] == row) { m_menuAnchor = m_in.mouse, m_menuZoneTime = 0; return; }
+    if (submenu && m_menuOpen.size() == p + 1) { m_menuOpen.push_back(row), m_menuAnchor = m_in.mouse, m_menuZoneTime = 0; }
+}
+
+bool Context::BeginMenu(std::string_view label, bool enabled) {
+    if (!m_current) { return false; }
+    const std::string_view shown = Shown(label);
+    const Id id = MakeId(label);
+    Vec2 pos{};
+    const auto last = m_menuRectsLast.find(id);
+    const Vec2 guess = last != m_menuRectsLast.end() ? last->second.max - last->second.min : Vec2{160, 0};
+    if (m_menuLevels.empty()) { // an entry on the bar (or a lone menu button)
+        const Vec2 size{Measure(shown) + style.padding * 2, style.itemHeight};
+        Rect header;
+        if (m_inMenuBar) { header = {m_menuBarCursor, m_menuBarCursor + size}, m_menuBarCursor.x += size.x; }
+        else { header = Place(size); }
+        m_menuHeaders.push_back(header);
+        bool held = false;
+        const bool clicked = enabled && (Behaviour(id, header, &held) | Nav(id, header));
+        const bool open = !m_menuOpen.empty() && m_menuOpen[0] == id;
+        if (enabled && (m_pressed && m_hot == id)) { m_menuOpen = open ? std::vector<Id>{} : std::vector<Id>{id}; } // (opens on press, like a desktop)
+        else if (clicked && !open && m_menuOpen.empty()) { m_menuOpen = {id}; }
+        if (enabled && m_hot == id && !m_menuOpen.empty() && m_menuOpen[0] != id) { m_menuOpen = {id}; } // slide along the bar
+        const bool nowOpen = !m_menuOpen.empty() && m_menuOpen[0] == id;
+        if (nowOpen || m_hot == id) { AddRect(header, nowOpen ? style.frameActive : style.frameHot, 0); }
+        AddText({header.min.x + style.padding, header.min.y + (style.itemHeight - style.fontSize) * 0.5f}, shown, enabled ? style.text : style.textDim);
+        if (!nowOpen) { return false; }
+        pos = {header.min.x, header.max.y};
+        pos.x = std::min(pos.x, m_in.viewport.x - guess.x);
+    } else { // a sub-menu row inside the current popup
+        MenuLevel& parent = m_menuLevels.back();
+        const Rect row = MenuRow(style.itemHeight);
+        parent.content = std::max(parent.content, Measure(shown) + style.padding * 2 + 24);
+        const bool hover = enabled && Inside(row, m_in.mouse) && m_menuHover == parent.id;
+        if (hover) { MenuRowHovered(id, true); }
+        const std::size_t p = m_menuLevels.size() - 1;
+        const bool open = m_menuOpen.size() > p + 1 && m_menuOpen[p + 1] == id;
+        if (hover || open) { m_overlay.push_back({Draw::Kind::Rect, row, open ? style.frameActive : style.buttonHot, 2, {}}); }
+        const float ty = row.min.y + (style.itemHeight - style.fontSize) * 0.5f;
+        m_overlay.push_back({Draw::Kind::Text, {{row.min.x + style.padding, ty}, row.max}, enabled ? style.text : style.textDim, style.fontSize, std::string(shown)});
+        m_overlay.push_back({Draw::Kind::Text, {{row.max.x - style.fontSize, ty}, row.max}, style.textDim, style.fontSize, ">"});
+        if (!open) { return false; }
+        m_menuRows[id] = row;
+        pos = {row.max.x + 2, row.min.y - 4};
+        if (pos.x + guess.x > m_in.viewport.x) { pos.x = parent.rect.min.x - guess.x - 2; } // no room on the right: open to the left
+    }
+    pos.y = std::max(0.0f, std::min(pos.y, m_in.viewport.y - guess.y));
+    MenuLevel level;
+    level.id = id, level.rect = {pos, pos}, level.cursor = pos + Vec2{4, 4};
+    level.width = std::max(guess.x, 120.0f);
+    level.background = m_overlay.size();
+    m_overlay.push_back({Draw::Kind::Rect, {}, style.window, style.rounding, {}});
+    m_overlay.push_back({Draw::Kind::Outline, {}, style.border, style.rounding, {}});
+    m_menuLevels.push_back(level);
+    return true;
+}
+
+void Context::EndMenu() {
+    if (m_menuLevels.empty()) { return; }
+    const MenuLevel level = m_menuLevels.back();
+    m_menuLevels.pop_back();
+    const Rect r{level.rect.min, {level.rect.min.x + std::max(level.content + 8.0f, 120.0f), level.cursor.y + 4}};
+    m_overlay[level.background].rect = r;
+    m_overlay[level.background].color = Color{style.window.r, style.window.g, style.window.b, 1.0f};
+    m_overlay[level.background + 1].rect = r;
+    m_menuRects[level.id] = r;
+}
+
+bool Context::MenuItem(std::string_view label, std::string_view shortcut, bool* checked, bool enabled) {
+    if (m_menuLevels.empty()) { return false; }
+    MenuLevel& level = m_menuLevels.back();
+    const std::string_view shown = Shown(label);
+    const Id id = MakeId(label);
+    const Rect row = MenuRow(style.itemHeight);
+    level.content = std::max(level.content, Measure(shown) + (shortcut.empty() ? 0.0f : Measure(shortcut) + 28) + style.padding * 2 + 18);
+    const bool hover = Inside(row, m_in.mouse) && m_menuHover == level.id;
+    if (hover) { MenuRowHovered(id, false); }
+    const bool picked = hover && enabled && m_released;
+    if (hover && enabled) { m_overlay.push_back({Draw::Kind::Rect, row, style.buttonHot, 2, {}}); }
+    const float ty = row.min.y + (style.itemHeight - style.fontSize) * 0.5f;
+    if (checked && *checked) { m_overlay.push_back({Draw::Kind::Text, {{row.min.x + 4, ty}, row.max}, style.accent, style.fontSize, "*"}); }
+    m_overlay.push_back({Draw::Kind::Text, {{row.min.x + style.padding + 10, ty}, row.max}, enabled ? style.text : style.textDim, style.fontSize, std::string(shown)});
+    if (!shortcut.empty()) { m_overlay.push_back({Draw::Kind::Text, {{row.max.x - Measure(shortcut) - style.padding, ty}, row.max}, style.textDim, style.fontSize, std::string(shortcut)}); }
+    if (picked) {
+        if (checked) { *checked = !*checked; }
+        m_menuOpen.clear();
+    }
+    return picked;
+}
+
+void Context::MenuSeparator() {
+    if (m_menuLevels.empty()) { return; }
+    const Rect row = MenuRow(7);
+    const float y = (row.min.y + row.max.y) * 0.5f;
+    m_overlay.push_back({Draw::Kind::Line, {{row.min.x + 4, y}, {row.max.x - 4, y}}, style.separator, 1, {}});
 }
 
 void Context::Tooltip(std::string_view text) {

@@ -2658,6 +2658,90 @@ void TestSaveGames() {
     CHECK(found && save::Crc32("123456789") == 0xCBF43926u);
 }
 
+void TestImuiMenus() {
+    // the safe zone on its own: row on the left, sub-menu to its right
+    const Rect row{{10, 40}, {110, 60}}, sub{{112, 36}, {232, 160}};
+    CHECK(imui::InMenuSafeZone({60, 70}, {60, 50}, row, sub) == false);   // straight down: not heading to the sub-menu
+    CHECK(imui::InMenuSafeZone({100, 70}, {60, 50}, row, sub));          // diagonally towards it, over the next row
+    CHECK(imui::InMenuSafeZone({111, 100}, {60, 50}, row, sub));         // the gap
+    CHECK(imui::InMenuSafeZone({150, 150}, {60, 50}, row, sub));         // inside it
+    CHECK(!imui::InMenuSafeZone({100, 20}, {60, 50}, row, sub));         // up and away
+    imui::Context ui;
+    std::string picked;
+    bool grid = false;
+    auto frame = [&](Vec2 mouse, bool down, float dt = 1.0f / 60.0f) {
+        imui::Input in;
+        in.viewport = {800, 600}, in.mouse = mouse, in.mouseDown[0] = down, in.dt = dt;
+        ui.BeginFrame(in);
+        if (ui.Begin("Main", {0, 0}, {400, 300})) {
+            if (ui.BeginMenuBar()) {
+                if (ui.BeginMenu("File")) {
+                    if (ui.MenuItem("New", "Ctrl+N")) { picked = "new"; }
+                    if (ui.BeginMenu("Recent")) {
+                        for (const char* f : {"a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt"}) { if (ui.MenuItem(f)) { picked = f; } }
+                        ui.EndMenu();
+                    }
+                    if (ui.MenuItem("Open")) { picked = "open"; }
+                    ui.MenuSeparator();
+                    if (ui.MenuItem("Quit")) { picked = "quit"; }
+                    ui.EndMenu();
+                }
+                if (ui.BeginMenu("View")) { ui.MenuItem("Grid", {}, &grid); ui.EndMenu(); }
+                ui.EndMenuBar();
+            }
+            ui.Button("Under");
+        }
+        ui.End();
+        ui.EndFrame();
+    };
+    auto find = [&](std::string_view text) -> std::optional<Vec2> {
+        for (const imui::Draw& d : ui.Draws()) { if (d.kind == imui::Draw::Kind::Text && d.text == text) { return Vec2{d.rect.min.x + 6, d.rect.min.y + 7}; } }
+        return std::nullopt;
+    };
+    frame({-5, -5}, false);
+    const auto file = find("File");
+    CHECK(file.has_value());
+    if (!file) { return; }
+    frame(*file, true), frame(*file, false), frame(*file, false);
+    CHECK(ui.AnyMenuOpen() && find("Recent") && !find("a.txt"));
+    const Vec2 recent = *find("Recent");
+    frame(recent, false), frame(recent, false), frame(recent, false);
+    CHECK(find("a.txt").has_value());
+    const Vec2 open = *find("Open");
+    const auto e = find("e.txt");
+    CHECK(e && e->x > recent.x + 60);
+    // diagonal travel over "Open" towards the sub-menu: stays open
+    const Vec2 over{recent.x + 85, open.y}; // (inside the File popup, short of its right edge)
+    frame({(recent.x + over.x) * 0.5f, (recent.y + over.y) * 0.5f}, false), frame(over, false);
+    CHECK(find("a.txt").has_value());
+    // lingering there: the grace time runs out and "Open" wins
+    for (int i = 0; i < 30; ++i) { frame(over, false); }
+    CHECK(!find("a.txt"));
+    // straight down from the row: closes at once
+    frame(recent, false), frame(recent, false), frame(recent, false);
+    CHECK(find("a.txt").has_value());
+    frame({recent.x, open.y}, false), frame({recent.x, open.y}, false);
+    CHECK(!find("a.txt"));
+    // pick c.txt in the sub-menu (picked on release; everything closes)
+    frame(recent, false), frame(recent, false), frame(recent, false);
+    const Vec2 c = *find("c.txt");
+    frame({(recent.x + c.x) * 0.5f, (recent.y + c.y) * 0.5f}, false), frame(c, false), frame(c, false);
+    frame(c, true), frame(c, false);
+    CHECK(picked == "c.txt" && !ui.AnyMenuOpen());
+    // the bar slides: with File open, hovering View switches; a checkable item toggles; a click outside closes
+    frame(*file, true), frame(*file, false), frame(*file, false);
+    const Vec2 view = *find("View");
+    frame(view, false), frame(view, false), frame(view, false);
+    CHECK(find("Grid") && !find("Recent"));
+    const Vec2 g = *find("Grid");
+    frame(g, false), frame(g, false), frame(g, true), frame(g, false);
+    CHECK(grid && !ui.AnyMenuOpen());
+    frame(*file, true), frame(*file, false), frame(*file, false);
+    frame({390, 290}, true), frame({390, 290}, false);
+    CHECK(!ui.AnyMenuOpen());
+    std::printf("imui menus: bar, sub-menus, safe triangle (diagonal keeps, lingering / straight down closes), pick on release, sliding bar\n");
+}
+
 void TestImuiImage() {
     imui::Context ui;
     int clicks = 0;
@@ -4335,6 +4419,7 @@ int main() {
     TestImui();
     TestImuiWidgets();
     TestImuiImage();
+    TestImuiMenus();
     TestSvg();
     TestOpenType();
     TestLineBreak();

@@ -1905,3 +1905,13 @@
   image-button palette), Bresenham strokes, one undo step per stroke, hover square, tiles saved beside the scene as
   <scene>.tiles.tmj (Tiled JSON) and loaded on open. Verified with a TAS screenshot (autotiled edges and inner
   corners correct).
+
+## 2026-12-25 07:08 — Tier 2.14 (part): imui menus with a safe triangle
+- imui: BeginMenuBar/EndMenuBar, BeginMenu/EndMenu (bar entries open on press and slide along the bar; sub-menus
+  open on hover, flip left near the screen edge), MenuItem (shortcut text, checkable, disabled; picks on release),
+  MenuSeparator, AnyMenuOpen. Popups block widgets beneath, Escape closes a level, a press outside closes all.
+  Safe zone (InMenuSafeZone): triangle from where the pointer left the row to the sub-menu's near edge + the
+  trapezoid bridging the gap, with a 0.35 s grace time. Core test TestImuiMenus (diagonal keeps it open, lingering
+  or straight down closes, pick, sliding bar, checkable, click outside).
+- Editor toolbar now has File / Edit / Tools (Tiles sub-menu) / View menus (checked with a TAS screenshot).
+- Full touch rebuild, cache epoch "2026-12-25-imui-menus".
