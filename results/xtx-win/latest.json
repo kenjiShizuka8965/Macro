@@ -1,7 +1,7 @@
 {
- "commit": "8e31bd9e50ab05c4125ea26e47ec2e2026e9b15308fc11b3ebfaa2a9f1de58f6",
- "commitNumber": 628,
- "finished": "2026-12-25T21:55:40+00:00",
+ "commit": "854889858927431dbf50123c5189e7d14dab6cc1ff7b1d0955092b3a0f28fdb4",
+ "commitNumber": 629,
+ "finished": "2026-12-25T21:58:04+00:00",
  "full": false,
  "host": {
   "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
@@ -94,7 +94,7 @@
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 62.0,
+   "seconds": 9.1,
    "tail": [
     "install",
     "+- install net_probe failure",
@@ -105,7 +105,7 @@
     "+- install net_probe failure",
     "",
     "error: the following build command exited with code 1:",
-    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0xab1b3db9 -Doptimize=fast"
+    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0x9bac8b75 -Doptimize=fast"
    ],
    "timed_out": false
   },
@@ -180,6 +180,6 @@
  "machine": "xtx-win",
  "ok": false,
  "schema": 1,
- "started": "2026-12-25T21:54:35+00:00",
- "subject": "Occlusion culling for unique meshes: GPU-culling devices get every opaque draw as instances (IRenderDevice::GpuCulls); test"
+ "started": "2026-12-25T21:57:52+00:00",
+ "subject": "Ragdolls on glTF characters in lab3d (T/Y), VRM bone names, scaled-armature test"
 }
