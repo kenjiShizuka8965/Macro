@@ -12,6 +12,7 @@ Exit code 0 when the page reports PASSED.
 import argparse, base64, functools, http.server, json, os, shutil, socketserver, subprocess, sys, tempfile, threading, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import browserfind, minews as websocket  # (stdlib-only: no pip install)
+from proctree import kill_tree
 
 
 def find_chrome():
@@ -54,7 +55,7 @@ def main():
         port = probe.getsockname()[1]
     profile = profile_dir()
     gpu = () if args.fs or args.mods or args.net or args.media else ("--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader")
-    chrome = subprocess.Popen([args.chrome, "--headless=new", f"--remote-debugging-port={port}", f"--user-data-dir={profile}", "--no-sandbox",
+    chrome = subprocess.Popen(stdin=subprocess.DEVNULL, args=[args.chrome, "--headless=new", f"--remote-debugging-port={port}", f"--user-data-dir={profile}", "--no-sandbox",
                                *gpu, "--window-size=800,700", "about:blank"],
                               stdout=subprocess.DEVNULL, stderr=open(os.path.join(profile, "browser-stderr.txt"), "wb")) # (a file: a pipe could fill and stall it)
     result = "TIMEOUT"
@@ -121,7 +122,7 @@ def main():
                 open(args.screenshot, "wb").write(base64.b64decode(data.split(",", 1)[1]))
                 print("canvas ->", args.screenshot)
     finally:
-        chrome.terminate(); server.shutdown()
+        kill_tree(chrome); server.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
     print("result:", result)
     return 0 if result == "PASSED" else 1

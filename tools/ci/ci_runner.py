@@ -107,6 +107,23 @@ def run(cmd, cwd=None, timeout=None, env=None, check=False):
     t0 = time.time()
     cmd = with_build_jobs(cmd)
     try:
+        if os.name == "nt": # (subprocess.run's timeout kills only the child, then waits for the pipe: a grandchild that
+            # holds it - a browser's helper process - would hang the runner forever; end the whole tree instead)
+            p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            try:
+                raw, _ = p.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+                try:
+                    raw, _ = p.communicate(timeout=60)
+                except subprocess.TimeoutExpired:
+                    raw = b""
+                out = raw.decode("utf-8", "replace") + f"\n[ci] TIMEOUT after {timeout} s (process tree ended)\n"
+                return -1, out, time.time() - t0, True
+            out = raw.decode("utf-8", "replace")
+            if check and p.returncode != 0:
+                raise RuntimeError(f"{' '.join(map(str, cmd))} failed ({p.returncode}):\n{out[-2000:]}")
+            return p.returncode, out, time.time() - t0, False
         p = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
         out = p.stdout.decode("utf-8", "replace")
         if check and p.returncode != 0:

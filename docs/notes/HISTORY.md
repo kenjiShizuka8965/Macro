@@ -2166,3 +2166,11 @@
 - xtx-win failures fixed: dtypes - the AMD driver's 4-wide f16 / e5m2 encode read a NaN as infinity: Inf/NaN tests
   now integer-only (sign bit of a constant minus |bits|); software + llvmpipe still exact. TestCrashReports kept the
   report open while dismissing it (Windows cannot rename an open file).
+- 20:25 Windows browser jobs hanging (user report): hardened every place a run could wait forever or leave processes
+  behind. proctree.kill_tree (taskkill /T on Windows: terminate() left browser helper processes alive); browsers
+  and drivers get stdin=DEVNULL; driverless start-up waits are 60 s deadlines (were 300 attempts x up-to-60 s
+  connects = hours for a Firefox that accepts but never answers); per-browser watchdog in webdriver_tests (kills the
+  browser after timeout x pages + 120 s, so a hung call fails); a driver that cannot open a session is killed (found
+  here: a version-mismatched chromedriver stayed running); winjob ends any processes the command left in its job;
+  ci_runner.run on Windows kills the whole tree on timeout (subprocess.run's timeout waits on the pipe a grandchild
+  holds). Linux: driverless + gfx/fs pages pass, nothing left running afterwards.

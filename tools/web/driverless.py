@@ -6,6 +6,7 @@ Standard library only (minews.py for the WebSocket).
 import json, os, shutil, socket, subprocess, tempfile, time, urllib.request
 
 import minews
+from proctree import kill_tree
 
 
 def _free_port():
@@ -15,12 +16,11 @@ def _free_port():
 
 
 def _stop(proc, profile):
-    proc.terminate()
-    try:
-        proc.wait(10)
-    except subprocess.TimeoutExpired:
-        proc.kill()
+    kill_tree(proc)  # (the whole tree: on Windows a browser's helper processes outlive a plain terminate)
     shutil.rmtree(profile, ignore_errors=True)
+
+
+STARTUP_SECONDS = 60
 
 
 class CdpDriver:
@@ -29,9 +29,13 @@ class CdpDriver:
     def __init__(self, binary, args):
         self.port, self.profile = _free_port(), tempfile.mkdtemp(prefix="macro-cdp-")
         self.proc = subprocess.Popen([binary, f"--remote-debugging-port={self.port}", f"--user-data-dir={self.profile}", "--no-first-run",
-                                      "--no-default-browser-check", *args, "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                      "--no-default-browser-check", *args, "about:blank"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.ws, self.id, self.info = None, 0, {}
-        for _ in range(300):
+        deadline = time.monotonic() + STARTUP_SECONDS
+        while True:
+            if time.monotonic() > deadline:
+                _stop(self.proc, self.profile)
+                raise RuntimeError(f"no debugging port after {STARTUP_SECONDS} s")
             try:
                 version = json.load(urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/version", timeout=2))
                 self.info = {"browserVersion": version.get("Browser", "?").split("/")[-1]}
@@ -40,8 +44,6 @@ class CdpDriver:
                 if self.proc.poll() is not None:
                     raise RuntimeError(f"the browser exited ({self.proc.returncode}) before opening its debugging port")
                 time.sleep(0.2)
-        else:
-            raise RuntimeError("no debugging port after 60 s")
         self._connect()
 
     def _connect(self):
@@ -51,8 +53,10 @@ class CdpDriver:
                 self.ws.close()
             except Exception:
                 pass
-        self.ws = minews.create_connection(pages[0]["webSocketDebuggerUrl"])
-        self.ws.settimeout(120)
+        if not pages:
+            raise RuntimeError("the browser has no page target")
+        self.ws = minews.create_connection(pages[0]["webSocketDebuggerUrl"], timeout=10)
+        self.ws.settimeout(60)
 
     def _call(self, method, params):
         for attempt in range(2):
@@ -98,19 +102,21 @@ class BidiDriver:
             for k, v in self.PREFS.items():
                 f.write(f'user_pref("{k}", {v});\n')
         self.proc = subprocess.Popen([binary, "--remote-debugging-port", str(self.port), "--profile", self.profile, "--no-remote",
-                                      *([] if headed else ["-headless"]), "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                      *([] if headed else ["-headless"]), "about:blank"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.id = 0
-        for _ in range(300):
+        deadline = time.monotonic() + STARTUP_SECONDS
+        while True:
+            if time.monotonic() > deadline:
+                _stop(self.proc, self.profile)
+                raise RuntimeError(f"no BiDi port after {STARTUP_SECONDS} s")
             try:
-                self.ws = minews.create_connection(f"ws://127.0.0.1:{self.port}/session")
+                self.ws = minews.create_connection(f"ws://127.0.0.1:{self.port}/session", timeout=5)
                 break
             except Exception:
                 if self.proc.poll() is not None:
                     raise RuntimeError(f"the browser exited ({self.proc.returncode}) before opening its BiDi port")
                 time.sleep(0.2)
-        else:
-            raise RuntimeError("no BiDi port after 60 s")
-        self.ws.settimeout(120)
+        self.ws.settimeout(60)
         r = self._call("session.new", {"capabilities": {}})
         self.info = {"browserVersion": r.get("capabilities", {}).get("browserVersion", "?")}
         self.context = self._call("browsingContext.getTree", {})["contexts"][0]["context"]

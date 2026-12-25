@@ -10,6 +10,7 @@ Needs Chrome and `pip install websocket-client`. Prints `chat-web:` metric lines
 import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import browserfind, minews as websocket  # (stdlib-only: no pip install)
+from proctree import kill_tree
 
 
 def find_chrome():
@@ -136,7 +137,7 @@ def main():
                 continue
             dbg, prof = free_port(), tempfile.mkdtemp(dir=profile)
             shared = dbg
-            procs.append(subprocess.Popen([args.chrome, "--headless=new", f"--remote-debugging-port={dbg}", f"--user-data-dir={prof}", "--no-sandbox",
+            procs.append(subprocess.Popen(stdin=subprocess.DEVNULL, args=[args.chrome, "--headless=new", f"--remote-debugging-port={dbg}", f"--user-data-dir={prof}", "--no-sandbox",
                                            "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required",
                                            "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--use-angle=swiftshader", "--window-size=1280,720", "about:blank"],
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -193,13 +194,8 @@ def main():
             relay_log.seek(0)
             print("--- relay\n" + scrub(relay_log.read()[-2000:]))
     finally:
-        for p in procs:
-            p.terminate()
-        for p in procs: # (Chrome writes its profile while exiting: wait before removing it)
-            try:
-                p.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                p.kill()
+        for p in procs: # (whole trees: on Windows a browser's helpers outlive terminate and hold the job's pipes)
+            kill_tree(p, grace=15)
         shutil.rmtree(profile, ignore_errors=True)
     print("chat-web: " + ("PASS" if ok else "FAIL"), flush=True)
     return 0 if ok else 1

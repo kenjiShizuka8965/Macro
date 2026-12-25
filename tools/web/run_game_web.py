@@ -9,6 +9,7 @@ Chrome draws WebGPU on SwiftShader (CPU) here. Needs `pip install websocket-clie
 import argparse, os, base64, functools, http.server, json, shutil, socketserver, subprocess, sys, tempfile, threading, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import browserfind, minews as websocket  # (stdlib-only: no pip install)
+from proctree import kill_tree
 import os
 
 
@@ -55,7 +56,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/index.html?{args.query}"
     port, profile = 9341, profile_dir()
-    chrome = subprocess.Popen([args.chrome, "--headless=new", f"--remote-debugging-port={port}", f"--user-data-dir={profile}", "--no-sandbox",
+    chrome = subprocess.Popen(stdin=subprocess.DEVNULL, args=[args.chrome, "--headless=new", f"--remote-debugging-port={port}", f"--user-data-dir={profile}", "--no-sandbox",
                                "--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan",
                                "--use-angle=swiftshader", "--window-size=960,540", "--autoplay-policy=no-user-gesture-required", "about:blank"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -118,7 +119,7 @@ def main():
         else:
             print("no capture:", r)
     finally:
-        chrome.terminate(); server.shutdown()
+        kill_tree(chrome); server.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
 
 

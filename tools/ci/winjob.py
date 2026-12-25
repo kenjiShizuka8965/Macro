@@ -6,7 +6,8 @@ os.times() children and user code cannot read the CPU's PMU without a driver).
 The wrapper puts itself in the job first, so every process the command starts (zig build -> test programs) is in it
 too. Recorded (no admin rights needed): CPU user / kernel seconds, CPU cycles (QueryProcessCycleTime summed over
 every process the job ever held - reference cycles, not instructions), page faults, processes, I/O operations and
-bytes, peak job and per-process memory.
+bytes, peak job and per-process memory. When the command has finished, anything it left running (a browser's helper
+processes, a server) is ended with the job, so nothing outlives the job holding its output pipe open.
 """
 import ctypes, ctypes.wintypes as wt, json, subprocess, sys, threading, time
 
@@ -50,6 +51,7 @@ k32.AssignProcessToJobObject.argtypes = [wt.HANDLE, wt.HANDLE]
 k32.QueryInformationJobObject.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD, ctypes.c_void_p]
 k32.QueryProcessCycleTime.argtypes = [wt.HANDLE, ctypes.POINTER(ctypes.c_ulonglong)]
 k32.CloseHandle.argtypes = [wt.HANDLE]
+k32.TerminateJobObject.argtypes = [wt.HANDLE, wt.UINT]
 
 
 def main():
@@ -131,7 +133,11 @@ def account(job, handles, stop, t, t0, out_path, code):
              "wall_job_s": round(time.time() - t0, 3)}
     if cycles:
         stats["ref_cycles"] = cycles  # (QueryProcessCycleTime: TSC-rate cycles while scheduled, not core clock cycles)
-    json.dump(stats, open(out_path, "w"))
+    with open(out_path, "w") as f:
+        json.dump(stats, f)
+    if acct.Basic.ActiveProcesses > 1: # leftovers besides this wrapper: end them all (this wrapper too, with `code`)
+        sys.stdout.flush(), sys.stderr.flush()
+        k32.TerminateJobObject(job, code & 0xFFFFFFFF)
     return code
 
 

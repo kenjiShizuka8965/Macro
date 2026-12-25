@@ -24,6 +24,7 @@ import argparse, functools, http.server, json, os, platform, shutil, socket, soc
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import browserfind
 from driverless import BidiDriver, CdpDriver
+from proctree import kill_tree
 
 PAGES = [("gfx", "gfx_web_tests.html"), ("fs", "fs_web_tests.html"), ("fs-localstorage", "fs_web_tests.html?noidb=1")]
 GECKO = ["firefox", "librewolf", "floorp", "waterfox", "zen", "zen-browser"]
@@ -164,13 +165,17 @@ class Driver:
     def __init__(self, cmd, caps):
         s = socket.socket(); s.bind(("127.0.0.1", 0)); self.port = s.getsockname()[1]; s.close()
         args = [cmd, f"--port={self.port}"] if not cmd.endswith(("safaridriver",)) else [cmd, "-p", str(self.port)]
-        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(100):
             try:
                 self.call("GET", "/status"); break
             except Exception:
                 time.sleep(0.2)
-        r = self.call("POST", "/session", {"capabilities": {"alwaysMatch": caps}})
+        try:
+            r = self.call("POST", "/session", {"capabilities": {"alwaysMatch": caps}}, timeout=120)
+        except Exception:
+            kill_tree(self.proc)  # (a driver that could not start a session must not be left running)
+            raise
         self.session = r["value"]["sessionId"]
         self.info = r["value"].get("capabilities", {})
 
@@ -191,15 +196,18 @@ class Driver:
 
     def close(self):
         try:
-            self.call("DELETE", f"/session/{self.session}")
+            self.call("DELETE", f"/session/{self.session}", timeout=20)
         except Exception:
             pass
-        self.proc.terminate()
+        kill_tree(self.proc)  # (the driver and any browser it left behind)
 
 
 def run_page(driver, base, page, timeout):
     RelayHandler.take("/" + page.split("?")[0])
-    driver.go(f"{base}/{page}")
+    try:
+        driver.go(f"{base}/{page}")
+    except Exception as e:
+        return "ERROR", f"navigation failed: {e}"
     end, title = time.time() + timeout, ""
     while time.time() < end:
         try:
@@ -249,6 +257,7 @@ def main():
                 return CdpDriver(opts["binary"], opts["args"]), "devtools"
             return BidiDriver(caps["moz:firefoxOptions"]["binary"], args.headed), "bidi"  # Gecko without geckodriver
         how = "webdriver"
+        print(f"{name}: starting", flush=True)
         try:
             if not driver_cmd:
                 d, how = driverless()
@@ -270,6 +279,12 @@ def main():
             results[name] = {"error": text[:300]}
             ok = False
             continue
+        # watchdog: a browser that stops answering (a hung GPU process, a dialog) is killed after its budget, which
+        # makes the pending call fail instead of the job hanging until the CI timeout
+        budget = args.timeout * len(PAGES) + 120
+        dog = threading.Timer(budget, lambda: (print(f"{name}: no result after {budget:.0f} s: killing it", flush=True), kill_tree(d.proc)))
+        dog.daemon = True
+        dog.start()
         version = d.info.get("browserVersion", "?")
         results[name] = {"version": version, "driver": how, "pages": {}}
         print(f"{name} {version}: driven through {how}", flush=True)
@@ -283,7 +298,12 @@ def main():
                 if verdict not in ("PASSED", "SKIPPED"):
                     ok = False
                     print("  " + "\n  ".join(log.strip().splitlines()[-15:]), flush=True)
+        except Exception as e:
+            print(f"{name}: stopped: {e}", flush=True)
+            results[name]["error"] = str(e)[:300]
+            ok = False
         finally:
+            dog.cancel()
             d.close()
     server.shutdown()
     if args.json:
