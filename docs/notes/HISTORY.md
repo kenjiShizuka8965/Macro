@@ -1915,3 +1915,15 @@
   or straight down closes, pick, sliding bar, checkable, click outside).
 - Editor toolbar now has File / Edit / Tools (Tiles sub-menu) / View menus (checked with a TAS screenshot).
 - Full touch rebuild, cache epoch "2026-12-25-imui-menus".
+
+## 2026-12-25 07:27 — Tier 3.16/3.17: grid pathfinding, steering, ORCA crowds (core/ai)
+- ai/Pathfinding.hpp: GridGraph (weights 0 = blocked .. 255), GridFromTilemap, Pathfinder (A* and Jump Point Search,
+  no corner cutting, stamped scratch arrays, weighted A*, maxExpanded, partial paths -> A*), LineOfSight
+  (supercover, no squeezing), SmoothPath (string pulling), FlowField (Dijkstra, directions, bilinear Sample).
+  200 random grids: JPS cost == A* cost; 512² corner to corner JPS ~9 ms / A* ~14 ms; flow field ~40 ms.
+- ai/Steering.hpp: Seek/Flee/Arrive (braking-limited, no overshoot)/Pursue/Evade/Wander/FollowPath/AvoidObstacles/
+  AvoidWalls/Separation/Alignment/Cohesion, SteeringBlend (weighted, prioritised budget), Integrate (0.1 s
+  reaction), NeighbourGrid (hashed), OrcaVelocity (RVO2's LP1/2/3), Crowd (symmetry break nudge). 40-agent circle
+  swap through the central jam (overlap <6 cm), 2000 agents ~2 ms/step.
+- Not done: HPA*, navmesh generation (Recast-style; decision for the user: vendor Recast/Detour or write our own),
+  ORCA static obstacles.

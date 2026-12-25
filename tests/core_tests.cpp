@@ -56,6 +56,8 @@
 #include "macro/core/media/ImageOps.hpp"
 #include "macro/core/media/SpriteSheet.hpp"
 #include "macro/core/Tilemap.hpp"
+#include "macro/core/ai/Pathfinding.hpp"
+#include "macro/core/ai/Steering.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -1167,6 +1169,216 @@ void TestTilemaps() {
     CHECK(verts > 100000);
     const double paintMs = std::chrono::duration<double, std::milli>(t1 - t0).count(), meshMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
     std::printf("tilemaps: chunks, blob47 + edge16 autotiling, merged colliders, DDA ray casts, box mover + one-way, cached meshes; 65k-tile autotile paint %.1f ms, mesh %.2f ms\n", paintMs, meshMs);
+}
+
+/// ai pathfinding (Pathfinding.hpp): A* and JPS agree on random grids, paths are legal (no corner cutting), weights,
+/// partial paths, smoothing, flow fields match A* distances.
+void TestPathfinding() {
+    using namespace macro::ai;
+    auto legal = [](const GridGraph& g, const PathResult& r) {
+        for (std::size_t k = 1; k < r.points.size(); ++k) {
+            const GridPoint a = r.points[k - 1], b = r.points[k];
+            const int dx = b.x - a.x, dy = b.y - a.y;
+            if (std::abs(dx) > 1 || std::abs(dy) > 1 || (dx == 0 && dy == 0) || !g.Open(b.x, b.y)) { return false; }
+            if (dx && dy && (!g.Open(a.x + dx, a.y) || !g.Open(a.x, a.y + dy))) { return false; }
+        }
+        return true;
+    };
+    Pathfinder pf;
+    std::uint32_t seed = 12345;
+    auto rnd = [&]() { seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5; return seed; };
+    int agree = 0, trials = 0, jpsExpanded = 0, astarExpanded = 0;
+    bool allLegal = true;
+    for (int t = 0; t < 200; ++t) {
+        GridGraph g(48, 48);
+        for (auto& c : g.cost) { c = (rnd() % 100) < 28 ? 0 : 1; }
+        const GridPoint a{int(rnd() % 48), int(rnd() % 48)}, b{int(rnd() % 48), int(rnd() % 48)};
+        g.Set(a.x, a.y, 1), g.Set(b.x, b.y, 1);
+        const PathResult ra = pf.Find(g, a, b, {.search = Search::AStar});
+        const PathResult rj = pf.Find(g, a, b, {.search = Search::JumpPoint});
+        ++trials;
+        if (ra.found == rj.found && (!ra.found || std::fabs(ra.cost - rj.cost) < 1e-3f)) { ++agree; }
+        else if (trials - agree <= 3) { std::printf("  jps/astar disagree: trial %d found %d/%d cost %.3f/%.3f\n", t, ra.found, rj.found, ra.cost, rj.cost); }
+        allLegal = allLegal && legal(g, ra) && legal(g, rj) && (!rj.found || (rj.points.front() == a && rj.points.back() == b));
+        jpsExpanded += rj.expanded, astarExpanded += ra.expanded;
+    }
+    CHECK(agree == trials && allLegal && jpsExpanded < astarExpanded);
+    // no squeezing between diagonal walls; 4-neighbour mode; weights steer around mud; partial paths
+    GridGraph corner(3, 3);
+    corner.Set(1, 0, 0), corner.Set(0, 1, 0);
+    CHECK(!pf.Find(corner, {0, 0}, {1, 1}).found);
+    GridGraph four(5, 5);
+    four.diagonal = false;
+    const PathResult r4 = pf.Find(four, {0, 0}, {4, 4});
+    CHECK(r4.found && r4.points.size() == 9 && std::fabs(r4.cost - 8.0f) < 1e-5f);
+    GridGraph mud(9, 5);
+    for (int y = 0; y < 4; ++y) { mud.Set(4, y, 50); } // a mud column with a dry gap at the top row
+    const PathResult rm = pf.Find(mud, {0, 0}, {8, 0});
+    bool avoided = rm.found;
+    for (const GridPoint& p : rm.points) { avoided = avoided && !(p.x == 4 && p.y < 4); }
+    CHECK(avoided);
+    GridGraph walled(10, 10);
+    for (int y = 0; y < 10; ++y) { walled.Set(5, y, 0); }
+    const PathResult rp = pf.Find(walled, {1, 5}, {8, 5}, {.partial = true});
+    CHECK(!rp.found && rp.partial && rp.points.back().x == 4);
+    // smoothing: an L-shaped route around a block keeps only the corner
+    GridGraph room(20, 20);
+    for (int y = 0; y < 15; ++y) { room.Set(10, y, 0); }
+    const PathResult rr = pf.Find(room, {2, 2}, {18, 2});
+    const std::vector<GridPoint> smooth = SmoothPath(room, rr.points);
+    CHECK(rr.found && smooth.size() >= 3 && smooth.size() <= 4 && smooth.front() == (GridPoint{2, 2}) && smooth.back() == (GridPoint{18, 2}));
+    bool visible = true;
+    for (std::size_t k = 1; k < smooth.size(); ++k) { visible = visible && LineOfSight(room, smooth[k - 1], smooth[k]); }
+    CHECK(visible && !LineOfSight(room, {2, 2}, {18, 2}) && LineOfSight(room, {2, 2}, {9, 14}));
+    // flow field: distances equal A* costs; following the directions reaches the goal
+    FlowField flow;
+    const GridPoint goal{17, 3};
+    flow.Build(mud, std::span<const GridPoint>(&goal, 1));
+    FlowField roomFlow;
+    roomFlow.Build(room, std::span<const GridPoint>(&goal, 1));
+    bool distancesMatch = true;
+    for (const GridPoint s : {GridPoint{2, 2}, GridPoint{5, 18}, GridPoint{12, 1}}) {
+        const PathResult ref = pf.Find(room, s, goal, {.search = Search::AStar});
+        distancesMatch = distancesMatch && std::fabs(roomFlow.Distance(s.x, s.y) - ref.cost) < 1e-3f;
+    }
+    Vec2 pos{2.5f, 2.5f};
+    for (int i = 0; i < 400 && (std::fabs(pos.x - 17.5f) > 0.6f || std::fabs(pos.y - 3.5f) > 0.6f); ++i) { pos = pos + roomFlow.Sample(pos) * 0.25f; }
+    CHECK(distancesMatch && std::fabs(pos.x - 17.5f) <= 0.6f && std::fabs(pos.y - 3.5f) <= 0.6f && !(flow.Distance(4, 0) < 0.0f));
+    // speed: 512 x 512 with scattered walls, corner to corner
+    GridGraph big(512, 512);
+    for (int i = 0; i < 9000; ++i) { const int x = int(rnd() % 512), y = int(rnd() % 512); for (int k = 0; k < 6; ++k) { big.Set(x + k, y, 0); } }
+    big.Set(1, 1, 1), big.Set(510, 510, 1);
+    auto t0 = std::chrono::steady_clock::now();
+    const PathResult bj = pf.Find(big, {1, 1}, {510, 510}, {.search = Search::JumpPoint});
+    auto t1 = std::chrono::steady_clock::now();
+    const PathResult ba = pf.Find(big, {1, 1}, {510, 510}, {.search = Search::AStar});
+    auto t2 = std::chrono::steady_clock::now();
+    FlowField bigFlow;
+    const GridPoint bigGoal{510, 510};
+    bigFlow.Build(big, std::span<const GridPoint>(&bigGoal, 1));
+    auto t3 = std::chrono::steady_clock::now();
+    CHECK(bj.found && ba.found && std::fabs(bj.cost - ba.cost) < 1e-2f);
+    auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+    std::printf("pathfinding: 200 random grids A* = JPS, no corner cutting, weights, partial, smoothing, flow fields; 512^2: JPS %.2f ms (%d nodes), A* %.2f ms (%d), flow field %.1f ms\n",
+                ms(t0, t1), bj.expanded, ms(t1, t2), ba.expanded, ms(t2, t3));
+}
+
+/// ai steering (Steering.hpp): seek / arrive without overshoot, pursuit beats seek, path following, obstacle and wall
+/// avoidance, flocking, prioritised blending, ORCA crowds that never overlap.
+void TestSteering() {
+    using namespace macro::ai;
+    const float dt = 1.0f / 60.0f;
+    // arrive: gets there, never overshoots, ends nearly still
+    Mover m;
+    float maxX = 0;
+    for (int i = 0; i < 600; ++i) { Integrate(m, Arrive(m, {10, 0}, 3.0f), dt); maxX = std::max(maxX, m.position.x); }
+    CHECK(std::fabs(m.position.x - 10.0f) < 0.05f && maxX < 10.05f && m.velocity.Length() < 0.05f);
+    // pursue catches a crossing target sooner than seek
+    auto chase = [&](bool pursue) {
+        Mover hunter, prey;
+        hunter.maxSpeed = 5, prey.position = {10, -6}, prey.velocity = {0, 3};
+        for (int i = 0; i < 1200; ++i) {
+            Integrate(hunter, pursue ? Pursue(hunter, prey) : Seek(hunter, prey.position), dt);
+            prey.position = prey.position + prey.velocity * dt;
+            if (Vec2::Distance(hunter.position, prey.position) < 0.5f) { return i; }
+        }
+        return 99999;
+    };
+    const int tPursue = chase(true), tSeek = chase(false);
+    CHECK(tPursue < tSeek && tPursue < 400);
+    // path following visits every waypoint and stops at the end
+    const Vec2 path[] = {{0, 0}, {5, 0}, {5, 5}, {0, 5}};
+    Mover walker;
+    PathFollow follow;
+    bool passedCorner = false;
+    for (int i = 0; i < 900 && !follow.finished; ++i) {
+        Integrate(walker, FollowPath(walker, path, follow), dt);
+        passedCorner = passedCorner || Vec2::Distance(walker.position, {5, 5}) < 0.6f;
+    }
+    CHECK(follow.finished && passedCorner && Vec2::Distance(walker.position, {0, 5}) < 0.06f);
+    // obstacle avoidance: heading straight at a pillar, never touches it, still makes progress
+    const Circle pillar{{6, 0.05f}, 1.0f};
+    Mover runner;
+    runner.velocity = {3, 0};
+    float closest = 1e9f;
+    for (int i = 0; i < 300; ++i) {
+        SteeringBlend blend;
+        blend.Add(AvoidObstacles(runner, std::span<const Circle>(&pillar, 1)), 1.0f, 1);
+        blend.Add(Seek(runner, {14, 0}), 1.0f, 0);
+        Integrate(runner, blend.Prioritised(runner.maxForce), dt);
+        closest = std::min(closest, Vec2::Distance(runner.position, pillar.centre) - pillar.radius - runner.radius);
+    }
+    CHECK(closest > 0.0f && runner.position.x > 10.0f);
+    // walls: running at a wall turns away before it
+    const Segment wall{{4, -5}, {4, 5}};
+    Mover bumper;
+    bumper.velocity = {3, 0.5f};
+    for (int i = 0; i < 120; ++i) { Integrate(bumper, AvoidWalls(bumper, std::span<const Segment>(&wall, 1)) + Seek(bumper, {10, 1}) * 0.2f, dt); }
+    CHECK(bumper.position.x < 4.0f - bumper.radius * 0.5f);
+    // wander stays within speed and is reproducible
+    Mover a, b;
+    WanderState wa, wb;
+    for (int i = 0; i < 300; ++i) { Integrate(a, Wander(a, wa, dt), dt), Integrate(b, Wander(b, wb, dt), dt); }
+    CHECK(a.position == b.position && a.velocity.Length() <= a.maxSpeed + 1e-4f && a.position.Length() > 1.0f);
+    // flocking: separation keeps spacing, alignment lines headings up
+    std::vector<Mover> flock(24);
+    for (std::size_t i = 0; i < flock.size(); ++i) { flock[i].position = {float(i % 6) * 0.6f, float(i / 6) * 0.6f}, flock[i].velocity = Vec2::FromAngle(float(i) * 0.9f) * 2.0f; }
+    for (int step = 0; step < 400; ++step) {
+        std::vector<Mover> before = flock;
+        for (Mover& f : flock) {
+            SteeringBlend blend;
+            blend.Add(Separation(f, before, 1.2f), 2.0f);
+            blend.Add(Alignment(f, before, 3.0f), 1.0f);
+            blend.Add(Cohesion(f, before, 3.0f), 0.6f);
+            Integrate(f, blend.Weighted(f.maxForce), dt);
+        }
+    }
+    float minDist = 1e9f;
+    Vec2 meanHeading{};
+    for (std::size_t i = 0; i < flock.size(); ++i) {
+        meanHeading = meanHeading + flock[i].velocity.Normalized();
+        for (std::size_t j = i + 1; j < flock.size(); ++j) { minDist = std::min(minDist, Vec2::Distance(flock[i].position, flock[j].position)); }
+    }
+    CHECK(minDist > 0.35f && meanHeading.Length() / float(flock.size()) > 0.8f);
+    // prioritised blending: the higher priority gets the whole budget first
+    SteeringBlend pb;
+    pb.Add({10, 0}, 1, 2), pb.Add({0, 10}, 1, 1);
+    const Vec2 pr = pb.Prioritised(12.0f);
+    CHECK(std::fabs(pr.x - 10.0f) < 1e-4f && std::fabs(pr.y - 2.0f) < 1e-4f && pb.Weighted(5.0f).Length() <= 5.0001f);
+    // ORCA: 40 agents on a circle swap to the opposite side through the jam in the middle, barely touching
+    Crowd crowd;
+    const int n = 40;
+    std::vector<Vec2> goals;
+    for (int i = 0; i < n; ++i) {
+        CrowdAgent ag;
+        const float jx = float((i * 37) % 11) / 10.0f - 0.5f, jy = float((i * 53) % 7) / 6.0f - 0.5f; // (not perfectly mirrored)
+        ag.position = Vec2::FromAngle(float(i) * 6.2831853f / n) * 12.0f + Vec2{jx, jy} * 0.5f;
+        ag.radius = 0.5f, ag.maxSpeed = 2.0f;
+        crowd.agents.push_back(ag), goals.push_back(-ag.position);
+    }
+    float worst = 1e9f;
+    int arrived = 0, steps = 0;
+    for (; steps < 2400 && arrived < n; ++steps) {
+        for (int i = 0; i < n; ++i) {
+            const Vec2 to = goals[std::size_t(i)] - crowd.agents[std::size_t(i)].position;
+            crowd.agents[std::size_t(i)].preferred = to.Length() > 1.0f ? to.Normalized() * 2.0f : to * 2.0f;
+        }
+        crowd.Step(0.05f);
+        arrived = 0;
+        for (int i = 0; i < n; ++i) {
+            arrived += Vec2::Distance(crowd.agents[std::size_t(i)].position, goals[std::size_t(i)]) < 0.3f ? 1 : 0;
+            for (int j = i + 1; j < n; ++j) { worst = std::min(worst, Vec2::Distance(crowd.agents[std::size_t(i)].position, crowd.agents[std::size_t(j)].position) - 1.0f); }
+        }
+    }
+    CHECK(arrived == n && worst > -0.08f); // (a dense jam squeezes a few cm at 20 Hz steps)
+    // speed: 2000 agents in a square, one step
+    Crowd big;
+    for (int i = 0; i < 2000; ++i) { CrowdAgent ag; ag.position = {float(i % 50) * 1.3f, float(i / 50) * 1.3f}, ag.preferred = {float((i * 7) % 5) - 2.0f, 1.0f}; big.agents.push_back(ag); }
+    const auto t0 = std::chrono::steady_clock::now();
+    big.Step(0.05f);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("steering: arrive, pursue (%d vs seek %d steps), path follow, avoidance, wander, flocking, priorities; ORCA 40-agent swap in %d steps (min gap %.3f m), 2000 agents %.2f ms/step\n",
+                tPursue, tSeek, steps, worst, ms);
 }
 
 void TestProjectiles() {
@@ -4454,6 +4666,8 @@ int main() {
     TestImageOps();
     TestSpriteSheets();
     TestTilemaps();
+    TestPathfinding();
+    TestSteering();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();
