@@ -1972,3 +1972,12 @@
   Trainer(), Buoyancy (27-cell sampled box: partial submersion, righting moment, quadratic + linear drag, current).
 - Core test TestAero: stall, density, trainer hands-off 30 s stable (phugoid 397-553 m), roll/pitch/yaw answer,
   stall flag, half-dense box floats at its middle and rights itself.
+
+## 2026-12-25 07:57 — Tier 4.23 (part): CPU ropes (core/physics/Rope.hpp)
+- rope::Rope: small-step XPBD chain (stretch + compressive-only bending), tethers (long-range attachments) from
+  pins so heavy loads cannot stretch a light rope, pins that glide to moving targets, two-way rigid-body links
+  (BodyForce), sphere/capsule/ground collisions with friction, tension per segment from Newton on the piece beyond
+  it (free end / both pinned), snapping above breakTension, winch (SetLengthScale; reel gradually).
+- Core test TestRopes: 10 kg on 5 m, no stretch, tension 112/98 N (expect 113/98); 90° pendulum 3.97 s (≈4.10);
+  drape over sphere; 100 kg snaps a 500 N rope; winch to 60%.
+- Not done: Garry's-Mod-style sandbox tools (weld/rope/thruster/wheel on IPhysicsWorld3D bodies), springs/motors UI.

@@ -48,15 +48,15 @@
 18. [DONE 25 Dec: core/CameraRigs.hpp; not yet wired into lab3d/demos] Camera rigs: first person (head bob, lean, ADS), third person (spring arm with collision, shoulder swap, lock-on),
     top-down / isometric, side-scroller (dead zones, look-ahead), orbit / RTS, cinematic rails, shake (trauma),
     framing groups; accessibility hooks (reduce shake / motion)
-19. Ragdolls (needs 4) and hit reactions; save games (2) used by the demos
-20. Cutscene sequencer (tracks: transform, animation, camera, audio, events, subtitles) + animation improvements
+19. [open] Ragdolls (needs 4) and hit reactions; save games (2) used by the demos
+20. [sequencer DONE 25 Dec: core/Sequencer.hpp; animation improvements open] Cutscene sequencer (tracks: transform, animation, camera, audio, events, subtitles) + animation improvements
     (blend spaces, additive layers, two-bone IK node, root motion, animation budget)
 
 ## Tier 4 - physics models (user 04:09)
-21. Vehicles: raycast-wheel car with suspension, a real tyre model (slip ratio / angle, Pacejka-style curves, load
+21. [MODEL DONE 25 Dec: core/physics/Vehicle.hpp; component/demo + soft body open] Vehicles: raycast-wheel car with suspension, a real tyre model (slip ratio / angle, Pacejka-style curves, load
     sensitivity), drivetrain (engine torque curve, clutch, gearbox, differentials), weight transfer, aero downforce -
     "better than racing games, below BeamNG"; soft-body / deformation later
-22. Aerodynamics: lift / drag / moment from airfoil curves (incl. stall), control surfaces, thrust, a flight model for
+22. [DONE 25 Dec: core/physics/Aero.hpp; environment-field wind hookup open] Aerodynamics: lift / drag / moment from airfoil curves (incl. stall), control surfaces, thrust, a flight model for
     planes / gliders; drag + buoyancy for any body; uses the environment field (air density, wind)
 23. Elasticity / restitution materials, ropes and chains (XPBD), springs, motors, welds, constraint tools for a
     Garry's-Mod-like sandbox (spawn, weld, rope, thruster, wheel)

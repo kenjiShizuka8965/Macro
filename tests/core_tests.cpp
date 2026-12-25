@@ -63,6 +63,7 @@
 #include "macro/core/Sequencer.hpp"
 #include "macro/core/physics/Vehicle.hpp"
 #include "macro/core/physics/Aero.hpp"
+#include "macro/core/physics/Rope.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -1832,6 +1833,63 @@ void TestAero() {
     }
     CHECK(std::fabs(boat.state.position.y) < 0.08f && boat.state.rotation.Rotate({0, 1, 0}).y > 0.98f && boat.state.velocity.Length() < 0.05f);
     std::printf("aero: stall curve, ISA density, trainer stable 30 s (alt %.0f-%.0f m, %.0f m/s), controls answer, stall detected, box floats at %.3f m upright\n", minAlt, maxAlt, plane.Airspeed(), boat.state.position.y);
+}
+
+/// rope::Rope (Rope.hpp): a load hangs without stretching the rope, tension matches the weight below, a pendulum swings
+/// at about the right period, the rope drapes over a sphere, snaps above its breaking tension, winches in.
+void TestRopes() {
+    using namespace macro::rope;
+    const float dt = 1.0f / 60.0f;
+    struct Load { Vec3 p, v; float m; };
+    auto stepLoad = [&](Rope& r, Load& b) {
+        r.SetBodyPoint(-1, b.p, b.v);
+        r.Step(dt);
+        b.v = b.v + (r.BodyForce(-1) * (1.0f / b.m) + Vec3{0, -9.81f, 0}) * dt;
+        b.p = b.p + b.v * dt;
+    };
+    Rope hang = Rope::Between({0, 10, 0}, {0, 5, 0}, 20, 0.3f);
+    hang.Pin(0, {0, 10, 0});
+    hang.AttachBody(-1, 10.0f);
+    Load load{{0, 5, 0}, {}, 10.0f};
+    for (int i = 0; i < 600; ++i) { stepLoad(hang, load); }
+    CHECK(std::fabs(hang.Length() - 5.0f) < 0.01f && std::fabs(load.p.y - 5.0f) < 0.02f);
+    CHECK(std::fabs(hang.Tension(0) - 11.5f * 9.81f) < 3.0f && std::fabs(hang.Tension(19) - 10.0f * 9.81f) < 3.0f && std::fabs(hang.BodyForce(-1).y - 98.1f) < 2.0f);
+    // pendulum released horizontally: period ~1.18 x the small-angle one
+    Rope swing = Rope::Between({0, 10, 0}, {3, 10, 0}, 30, 0.05f);
+    swing.Pin(0, {0, 10, 0});
+    swing.AttachBody(-1, 5.0f);
+    Load bob{{3, 10, 0}, {}, 5.0f};
+    int crossings = 0;
+    float t = 0, first = 0, third = 0, lastX = 3;
+    for (int i = 0; i < 60 * 12; ++i) {
+        stepLoad(swing, bob), t += dt;
+        if ((lastX > 0) != (bob.p.x > 0)) { ++crossings; if (crossings == 1) { first = t; } if (crossings == 3) { third = t; } }
+        lastX = bob.p.x;
+    }
+    const float period = third - first, expected = 1.18f * 2.0f * 3.14159265f * std::sqrt(3.0f / 9.81f);
+    CHECK(crossings >= 3 && std::fabs(period - expected) < 0.35f && std::fabs((bob.p - Vec3{0, 10, 0}).Length() - 3.0f) < 0.03f);
+    // draped over a sphere: never inside it
+    Rope drape = Rope::Between({-3, 3, 0}, {3, 3, 0}, 40, 0.2f, 1.2f);
+    drape.Pin(0, {-3, 3, 0}), drape.Pin(-1, {3, 3, 0});
+    Collider ball;
+    ball.a = {0, 2, 0}, ball.radius = 1.0f;
+    for (int i = 0; i < 300; ++i) { drape.Step(dt, std::span<const Collider>(&ball, 1)); }
+    float closest = 1e9f;
+    for (const Vec3& p : drape.Points()) { closest = std::min(closest, (p - ball.a).Length()); }
+    CHECK(closest >= ball.radius + drape.settings.radius - 1e-3f);
+    // snapping under a 100 kg load rated 500 N
+    Rope weak = Rope::Between({0, 10, 0}, {0, 8, 0}, 10, 0.3f);
+    weak.settings.breakTension = 500.0f;
+    weak.Pin(0, {0, 10, 0});
+    weak.AttachBody(-1, 100.0f);
+    Load heavy{{0, 8, 0}, {}, 100.0f};
+    for (int i = 0; i < 60; ++i) { stepLoad(weak, heavy); }
+    CHECK(weak.Broken() && heavy.p.y < 7.0f);
+    // winch: reel in to 60%, the load rises
+    for (int i = 0; i < 900; ++i) { hang.SetLengthScale(std::max(0.6f, 1.0f - float(i) / 300.0f)), stepLoad(hang, load); } // (a winch reels at 1 m/s)
+    CHECK(std::fabs(hang.RestLength() - 3.0f) < 1e-3f && std::fabs(load.p.y - 7.0f) < 0.05f);
+    std::printf("ropes: no stretch under load, tension %.1f N top / %.1f N bottom, pendulum %.2f s (expect %.2f), drape over sphere, snaps, winch\n",
+                hang.Tension(0), hang.Tension(19), period, expected);
 }
 
 void TestProjectiles() {
@@ -5126,6 +5184,7 @@ int main() {
     TestSequencer();
     TestVehicle();
     TestAero();
+    TestRopes();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();
