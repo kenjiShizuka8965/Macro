@@ -2117,3 +2117,15 @@
   pose (active ragdoll / hit reactions, backend-agnostic); ApplyImpulse; DummyHumanoidSkeleton.
 - Module test: falls with momentum, stays in one piece, ReadPose matches bodies, Drive lifts it back to ~0.95 m.
 - lab3d F1: T tosses a dummy, Y punches it, U toggles "stand up" (active ragdoll). Screenshots checked.
+
+## 2026-12-25 17:40 — Occlusion pre-pass on (PLAN 26 first half); lazy system codecs
+- Far-horizon bug found: not the culling - the lit passes shared the pre-pass's depth buffer, and the software
+  rasteriser / llvmpipe disagree between the two programs at grazing angles near the far plane by more than any
+  sane push (push 0: Vulkan holes; push 1%: software holes; a fixed 3e-5 w term did not help). Fix: when the
+  pre-pass exists only for occlusion culling, the lit passes keep their own depth (sharing stays for TAA / AO / SSR /
+  DoF / blur users, as before). The occlusion pre-pass is now on by default for 512+ GPU-culled instances
+  (GfxScene3D::disableOcclusionPrePass for A/B). Culling tests: software + Vulkan exact.
+- Media: system codec libraries (libwebp / libavif / libjxl / libopus / FFmpeg) open on first use (LazyPosixCodecs;
+  MACRO_EAGER_CODECS=1 for the old way). libavif alone mapped the AV1 encoders + abseil at start-up: under strace the
+  time to the window went 55 ms -> 7 ms; wall time to first frame ~25 ms less on llvmpipe (shader compile dominates
+  there). Prompted by the blood-lang look (launch-time report to follow).

@@ -68,8 +68,9 @@ public:
     static inline float occlusionDepthScale = 1.0f;    ///< tests: scales the occlusion depth pyramid (small: everything behind any surface counts as hidden)
     static inline bool forceGpuClusters = false;    ///< tests: build the clustered-light grid on the GPU whatever the light count
     static constexpr std::size_t kGpuClusterLights = 256; ///< clustered lights from which the grid is built on the GPU
-    /// Off until a far-horizon bug is fixed (TODO "shared pre-pass depth"): with it, 512+ instances add a depth pre-pass.
-    static inline bool forcePrePassForTests = false;
+    /// 512+ instances with GPU culling add a depth pre-pass for occlusion culling (tests / A-B: true turns it off).
+    static inline bool disableOcclusionPrePass = false;
+    static inline float prePassPushScale = 1.0f; ///< tests: scales the pre-pass depth push (0 = none)
     static constexpr std::size_t kOcclusionInstances = 512; ///< instances from which GPU culling adds a depth pre-pass (occlusion + shared depth)
 private:
     std::span<const float> Vertices(const Mesh& mesh, const Draw3D& draw, const View3D& view);

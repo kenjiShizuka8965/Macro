@@ -89,6 +89,8 @@ extern "C" HRESULT WINAPI MFCreateMFByteStreamOnStream(IStream* stream, IMFByteS
 #endif
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__) && !defined(__wasi__)
 #include <dlfcn.h>
+#include <atomic>
+#include <mutex>
 #include <cstdlib>
 #define MACRO_DLOPEN_CODECS 1
 #endif
@@ -514,11 +516,64 @@ std::unique_ptr<IMediaCodecs> CreatePlatformCodecs() {
 
 std::unique_ptr<IAudioStream> MakePcmStream(AudioPcm pcm) { return std::make_unique<PcmStream>(std::move(pcm)); }
 
+#if defined(MACRO_DLOPEN_CODECS)
+/// Opens the system codec libraries on first use instead of at start-up: libavif alone drags in the AV1 encoders
+/// (aom, rav1e, SVT-AV1), abseil and more - ~80 ms and tens of MB mapped before the first frame, for games that may
+/// never decode a WebP. Until then it lists the formats it could handle; a missing library fails the decode and the
+/// next layer takes it, as before.
+class LazyPosixCodecs final : public IMediaCodecs {
+public:
+    std::vector<std::string> ImageFormats() const override { return Loaded() ? Get()->ImageFormats() : std::vector<std::string>{"webp", "avif", "jxl"}; }
+    std::vector<std::string> AudioFormats() const override { return Loaded() ? Get()->AudioFormats() : std::vector<std::string>{"ogg", "opus", "m4a"}; }
+    std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
+        const IMediaCodecs* c = Get();
+        return c ? c->DecodeImage(file, error) : Fail(error, "no system image codec libraries");
+    }
+    std::optional<ImageAnimation> DecodeAnimation(std::span<const std::byte> file, std::string* error, std::size_t maxBytes) const override {
+        const IMediaCodecs* c = Get();
+        if (!c) { if (error) { *error = "no system image codec libraries"; } return std::nullopt; }
+        return c->DecodeAnimation(file, error, maxBytes);
+    }
+    ByteBuffer EncodeImage(const ImageRgba8& image, std::string_view format) const override { const IMediaCodecs* c = Get(); return c ? c->EncodeImage(image, format) : ByteBuffer{}; }
+    std::optional<AudioPcm> DecodeAudio(std::span<const std::byte> file, std::string* error, double maxSeconds) const override {
+        const IMediaCodecs* c = Get();
+        if (!c) { if (error) { *error = "no system audio codec libraries"; } return std::nullopt; }
+        return c->DecodeAudio(file, error, maxSeconds);
+    }
+    std::unique_ptr<IAudioStream> OpenAudio(std::shared_ptr<const ByteBuffer> file, std::string* error) const override {
+        const IMediaCodecs* c = Get();
+        if (!c) { if (error) { *error = "no system audio codec libraries"; } return nullptr; }
+        return c->OpenAudio(std::move(file), error);
+    }
+    std::unique_ptr<IVideoStream> OpenVideo(std::shared_ptr<const ByteBuffer> file, std::string* error) const override {
+        const IMediaCodecs* c = Get();
+        return c ? c->OpenVideo(std::move(file), error) : IMediaCodecs::OpenVideo(std::move(file), error);
+    }
+
+private:
+    bool Loaded() const { return m_loaded.load(std::memory_order_acquire); }
+    const IMediaCodecs* Get() const {
+        std::call_once(m_once, [this] {
+            auto posix = std::make_unique<PosixCodecs>();
+            if (posix->Any()) { m_codecs = std::move(posix); }
+            m_loaded.store(true, std::memory_order_release);
+        });
+        return m_codecs.get();
+    }
+    mutable std::once_flag m_once;
+    mutable std::unique_ptr<IMediaCodecs> m_codecs;
+    mutable std::atomic<bool> m_loaded{false};
+};
+#endif
+
 std::unique_ptr<IMediaCodecs> CreateLibraryCodecs() {
 #if defined(MACRO_DLOPEN_CODECS)
-    auto posix = std::make_unique<PosixCodecs>();
-    if (!posix->Any()) { return nullptr; }
-    return posix;
+    if (std::getenv("MACRO_EAGER_CODECS")) { // (the old behaviour: open them now)
+        auto posix = std::make_unique<PosixCodecs>();
+        if (!posix->Any()) { return nullptr; }
+        return posix;
+    }
+    return std::make_unique<LazyPosixCodecs>();
 #else
     return nullptr;
 #endif

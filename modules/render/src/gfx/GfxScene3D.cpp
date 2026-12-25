@@ -248,7 +248,11 @@ const gfx::KernelGraph& MotionVertex(bool instanced, bool vat, bool skin) {
             // between the two programs by up to ~1e-5 even with invariant positions (2e-6 left holes in the culling test)
             // - pushed, the lit pass still passes its less-or-equal test. 1% of the remaining depth range is ~1% of the
             // distance (0.5 m at 50 m): a hidden surface that close only costs shading.
-            clip = Combine(clip.x(), -clip.y(), clip.z() + (clip.w() - clip.z()) * 0.01f, clip.w()); // (z + 1% of the way to the far plane, in clip space: stays linear, never past far)
+            // Plus a fixed 3e-5 of w: near the far plane the remaining range is ~1e-4, so 1% of it alone is far below the
+            // ~1e-5 disagreement and the lit pass failed its test there (the far-horizon hole). Both terms are linear in
+            // clip space; the few fragments the fixed term pushes past the far plane just skip the pre-pass (their
+            // pixels keep "no depth": shaded without the pre-pass's help, never hidden by it).
+            clip = Combine(clip.x(), -clip.y(), clip.z() + (clip.w() - clip.z()) * (0.01f * GfxScene3D::prePassPushScale) + clip.w() * (3e-5f * GfxScene3D::prePassPushScale), clip.w());
             return gfx::VertexOutput{clip, {MulMat(k, 16, now), MulMat(k, 32, before), world}};
         }, 3);
     };
@@ -1170,8 +1174,9 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
     const bool blurOn = view.motionBlur.enabled && view.motionBlur.shutter > 0.0f && view.motionBlur.samples > 1;
     // Many instances: the depth pre-pass pays for itself - occlusion culling of the lit passes against it, and the lit
     // passes reuse its depth (each visible pixel shaded once) - so GPU culling turns it on from kOcclusionInstances.
-    const bool occlusionPrePass = view.gpuCulling && perspective && view.instances.size() >= kOcclusionInstances && forcePrePassForTests;
-    const bool wantDepth = view.depthTarget.IsValid() || taa || aoOn || ssrOn || dofOn || blurOn || occlusionPrePass;
+    const bool occlusionPrePass = view.gpuCulling && perspective && view.instances.size() >= kOcclusionInstances && !disableOcclusionPrePass;
+    const bool sharedDepthUsers = view.depthTarget.IsValid() || taa || aoOn || ssrOn || dofOn || blurOn;
+    const bool wantDepth = sharedDepthUsers || occlusionPrePass;
     const std::string exportDepthName = "3D export depth " + std::to_string(view.target.value);
     const gfx::ImageDesc target{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), gfx::Format::RGBA16F};
     auto topologyOf = [&](const Draw3D& d) {
@@ -2028,7 +2033,11 @@ Image GfxScene3D::Record(gfx::FrameBuilder& f, const View3D& view, const Texture
         };
         prePass(false);
         prePass(true);
-        prePassSolid = m_depth.IsValid(); // (the lit passes can test against this depth buffer)
+        // (the lit passes can test against this depth buffer) - except when the pre-pass is only there for occlusion
+        // culling: then the lit passes keep their own depth. Sharing needs the two programs' depths to agree to ~1e-5,
+        // which llvmpipe and the software rasteriser do not at grazing angles near the far plane (the far-horizon
+        // hole); the culling itself only needs this depth roughly (1% + 5 cm margins).
+        prePassSolid = m_depth.IsValid() && sharedDepthUsers;
         ms.worlds = std::move(worlds), ms.viewProjection = vpNow, ms.instances = view.instances, ms.joints = view.joints, ms.instanceFrames = view.instanceFrames, ++ms.frames;
     }
     if (wantDepth && !m_depth.IsValid()) { // nothing opaque: all "no geometry"
