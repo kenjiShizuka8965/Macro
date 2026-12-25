@@ -64,7 +64,7 @@ struct MeshMessage {
     MeshNodeId from = 0;
     MeshNodeId via = 0;   ///< the relay it came through (== from when direct)
     bool reliable = false;
-    std::vector<std::byte> bytes;
+    NetPayload bytes;     ///< points into the node's own buffer: valid until Received() is cleared and Update runs again
 };
 
 struct MeshRoute {
@@ -136,6 +136,7 @@ private:
     std::unordered_map<MeshNodeId, std::pair<float, float>> m_neighbourLoad; ///< neighbour -> (forwarded kbps, budget kbps; 0 unlimited)
     std::unordered_map<MeshNodeId, MeshRoute> m_routes;
     std::vector<MeshMessage> m_received;
+    NetPayloadArena m_receivedBytes; ///< what m_received's views point into (reused once the app clears Received())
     std::vector<NetEvent> m_events, m_other;
     std::vector<std::byte> m_scratch;
     MeshStats m_stats;

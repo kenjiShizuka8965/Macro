@@ -25,7 +25,7 @@
 - [ ] Optional for the game: 'R' gear on the HUD, macOS .app bundle with icon, PPO tuning, arcade RL driver
 
 ## C. Networking
-- [x] Allocation-free receive (NetPayload views, subsystem_stress net = 0 allocations). [ ] Mesh m_received copies
+- [x] Allocation-free receive (NetPayload views, subsystem_stress net = 0 allocations). [x] Mesh received messages in an arena (25 Dec)
 - [x] HTTP client (HttpClient: keep-alive, chunked, redirects, timeouts, cancel, streaming, decompressor hook).
       [x] async DNS (HttpClient + WebSocket client). [x] PeerTransport::Connect by name (background lookup), HttpClient::UseCodecs (25 Dec). [x] browser fetch backend (net_web_tests in the CI web job)
 - [x] TLS through the OS (OpenSSL 3 dlopen / Secure Transport / SChannel) + https + wss:// client.

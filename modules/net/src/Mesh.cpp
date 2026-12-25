@@ -78,6 +78,7 @@ void MeshNode::SendControl(PeerId peer, std::uint8_t channel, const std::vector<
 // ------------------------------------------------------------------------------------------------- per frame
 void MeshNode::Update(double nowMs) {
     m_now = nowMs;
+    if (m_received.empty()) { m_receivedBytes.Reset(); } // (the app took the last batch: no view into it is left)
     m_events.clear();
     m_transport.Poll(m_events);
     for (NetEvent& e : m_events) {
@@ -179,7 +180,7 @@ void MeshNode::OnMessage(PeerId peer, std::uint8_t channel, std::span<const std:
     } else if (type == 'D' && bytes.size() >= 5) {
         const MeshNodeId src = Get16(bytes.data() + 1), dst = Get16(bytes.data() + 3);
         if (dst == m_self) {
-            m_received.push_back({src, neighbour, channel == kReliable, std::vector<std::byte>(bytes.begin() + 5, bytes.end())});
+            m_received.push_back({src, neighbour, channel == kReliable, m_receivedBytes.Copy(std::span<const std::byte>(bytes).subspan(5))});
         } else if (m_options.relay && neighbour == src && m_links.count(dst)) { // relay: one hop, straight from the source
             m_transport.Send(m_links[dst], channel, bytes);
             ++m_stats.forwarded, m_stats.forwardedBytes += bytes.size(), m_forwardWindowBytes += bytes.size();

@@ -160,7 +160,7 @@ static int RunJoin(const std::string& server, const std::string& room, const std
         }
         for (MeshMessage& m : mesh.Received()) {
             if (m.bytes.size() < 13) { continue; }
-            if (char(m.bytes[0]) == 'P') { m.bytes[0] = std::byte{'Q'}; mesh.Send(m.from, m.bytes, false); }
+            if (char(m.bytes[0]) == 'P') { std::vector<std::byte> pong = m.bytes.ToVector(); pong[0] = std::byte{'Q'}; mesh.Send(m.from, pong, false); }
             else if (char(m.bytes[0]) == 'Q') {
                 double at = 0;
                 std::memcpy(&at, m.bytes.data() + 5, 8);
