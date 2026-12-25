@@ -38,12 +38,12 @@
     its open sub-menu, so the pointer can travel diagonally without closing it) in imui and the retained UI
 
 ## Tier 3 - game AI and gameplay (user 04:09: all the essentials)
-15. AI toolkit (core/ai): agent architectures - simple reflex / reactive, trigger-based (events, volumes, timers),
+15. [DONE 25 Dec: core/ai/Behaviour.hpp (rules, triggers, BT, utility, GOAP, perception); HFSM = StateMachine.hpp] AI toolkit (core/ai): agent architectures - simple reflex / reactive, trigger-based (events, volumes, timers),
     model-based, goal-based (GOAP planner), utility AI; FSM + hierarchical FSM (StateMachine exists), behaviour trees
     with blackboard; perception (sight cones with occlusion, hearing through the acoustics, memory / forgetting)
-16. Pathfinding: grid A* / JPS, hierarchical (HPA*), navmesh generation (voxelise -> regions -> polys) with A* +
+16. [PARTLY 25 Dec: grid A*/JPS, smoothing, flow fields; HPA*, navmesh (Recast? ask user), off-mesh links open] Pathfinding: grid A* / JPS, hierarchical (HPA*), navmesh generation (voxelise -> regions -> polys) with A* +
     funnel, flow fields for crowds, dynamic obstacles / off-mesh links
-17. Steering behaviours (Reynolds): seek / flee / arrive / pursue / evade / wander / path follow / obstacle + wall
+17. [DONE 25 Dec: core/ai/Steering.hpp incl. ORCA crowds; ORCA static obstacles open] Steering behaviours (Reynolds): seek / flee / arrive / pursue / evade / wander / path follow / obstacle + wall
     avoidance / separation / alignment / cohesion (flocking), weighted + prioritised blending; RVO / ORCA avoidance
 18. Camera rigs: first person (head bob, lean, ADS), third person (spring arm with collision, shoulder swap, lock-on),
     top-down / isometric, side-scroller (dead zones, look-ahead), orbit / RTS, cinematic rails, shake (trauma),

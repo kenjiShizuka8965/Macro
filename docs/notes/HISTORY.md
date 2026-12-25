@@ -1937,3 +1937,12 @@
   callback, gradual awareness by distance/visibility, hearing with a muffle hook for the acoustics, team reports,
   fading memory, Focus).
 - Core test TestAgents (guard tree halts its patrol on an enemy and restarts it; GOAP gun plan vs melee; detection).
+
+## 2026-12-25 07:39 — Tier 3.18: camera rigs (core/CameraRigs.hpp)
+- cam::LookRotation, SmoothDamp (float/Vec2/Vec3/angle, no overshoot), Shake (trauma², smooth noise, decay),
+  FirstPersonRig (pitch clamp, head bob by stride, lean roll + offset, ADS fov, landing dip spring with substeps),
+  ThirdPersonRig (lagged pivot, shoulder offset + smooth swap, sphere-cast arm: snaps in, eases out, lock-on),
+  TopDownRig (dead zone, velocity look-ahead, constant height; isometric via yaw/pitch), SideScrollerRig (dead-zone
+  window, facing look-ahead, platform snapping, level bounds), OrbitRig (orbit/zoom/pan for RTS), RailRig
+  (Catmull-Rom, closest point, look at target), FrameGroup. Comfort{motion, shake} scales bob/lean/shake
+  (accessibility). Core test TestCameraRigs.

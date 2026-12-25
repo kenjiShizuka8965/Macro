@@ -59,6 +59,7 @@
 #include "macro/core/ai/Pathfinding.hpp"
 #include "macro/core/ai/Steering.hpp"
 #include "macro/core/ai/Behaviour.hpp"
+#include "macro/core/CameraRigs.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -1529,6 +1530,112 @@ void TestAgents() {
     CHECK(eyes.Find(7) && eyes.Find(7)->sense == Perception::Sense::Hearing && eyes.Find(7)->awareness < 1.0f && !eyes.Find(8));
     eyes.Hear({0, 0, 0}, std::span<const Perception::Sound>(steps, 1), [](Vec3, Vec3) { return 0.5f; }); // behind a wall: 4 m reach
     std::printf("agents: blackboard, rules, triggers (enter/exit/once/cooldown/timers), behaviour trees (reactive halt, decorators), utility + momentum, GOAP, perception (detected after %d ticks)\n", ticksToDetect);
+}
+
+/// cam::* (CameraRigs.hpp): look rotation, smoothing, shake + comfort, first / third person, top-down, side-scroller,
+/// orbit, rail, group framing.
+void TestCameraRigs() {
+    using namespace macro::cam;
+    auto near = [](Vec3 a, Vec3 b, float e = 1e-3f) { return (a - b).Length() < e; };
+    const Vec3 dir = Vec3{1, -0.5f, -2}.Normalized();
+    CHECK(near(LookRotation(dir).Rotate({0, 0, -1}), dir) && near(LookRotation(dir).Rotate({1, 0, 0}) * 1.0f, Vec3{LookRotation(dir).Rotate({1, 0, 0}).x, 0, LookRotation(dir).Rotate({1, 0, 0}).z}));
+    float x = 0, v = 0, peak = 0;
+    for (int i = 0; i < 120; ++i) { x = SmoothDamp(x, 10.0f, v, 0.3f, 1.0f / 60.0f), peak = std::max(peak, x); }
+    CHECK(std::fabs(x - 10.0f) < 0.05f && peak <= 10.0f);
+    float ang = 3.0f, av = 0;
+    for (int i = 0; i < 120; ++i) { ang = SmoothDampAngle(ang, -3.0f, av, 0.2f, 1.0f / 60.0f); }
+    CHECK(std::fabs(std::remainder(ang + 3.0f, 6.2831853f)) < 0.02f && std::fabs(ang) > 2.5f); // (went the short way, through pi)
+    // shake
+    Shake shake;
+    shake.Add(0.8f);
+    shake.Update(0.1f);
+    const Pose still{{0, 1, 0}, {}, 1.0f};
+    const Pose shaken = shake.Apply(still);
+    CHECK(!near(shaken.position, still.position, 1e-5f) && near(shake.Apply(still, {1.0f, 0.0f}).position, still.position));
+    for (int i = 0; i < 100; ++i) { shake.Update(0.02f); }
+    CHECK(shake.Trauma() == 0.0f && near(shake.Apply(still).position, still.position));
+    // first person
+    FirstPersonRig fp;
+    fp.Look(0.5f, 5.0f);
+    CHECK(fp.pitch == fp.maxPitch);
+    fp.pitch = 0;
+    float minY = 9, maxY = -9;
+    Pose fpPose;
+    for (int i = 0; i < 120; ++i) { fpPose = fp.Update({0, 0, 0}, 4.0f, true, 0, 0, 1.0f / 60.0f); minY = std::min(minY, fpPose.position.y), maxY = std::max(maxY, fpPose.position.y); }
+    CHECK(maxY - minY > 0.02f && std::fabs(fpPose.fovY - fp.fov) < 1e-4f);
+    FirstPersonRig calm;
+    float cMin = 9, cMax = -9;
+    for (int i = 0; i < 120; ++i) { const Pose p = calm.Update({0, 0, 0}, 4.0f, true, 0, 0, 1.0f / 60.0f, {0.0f, 0.0f}); cMin = std::min(cMin, p.position.y), cMax = std::max(cMax, p.position.y); }
+    CHECK(cMax - cMin < 1e-4f && std::fabs(cMax - calm.eyeHeight) < 1e-4f);
+    for (int i = 0; i < 60; ++i) { fpPose = fp.Update({0, 0, 0}, 0.0f, true, 1.0f, 1.0f, 1.0f / 60.0f); }
+    CHECK(std::fabs(fpPose.fovY - fp.aimFov) < 0.01f && fpPose.rotation.Rotate({1, 0, 0}).y < -0.1f); // aiming + leaning right
+    FirstPersonRig jumper;
+    jumper.Update({0, 0, 0}, 0, false, 0, 0, 0.1f);
+    float lowest = 9;
+    for (int i = 0; i < 30; ++i) { lowest = std::min(lowest, jumper.Update({0, 0, 0}, 0, true, 0, 0, 1.0f / 60.0f).position.y); }
+    CHECK(lowest < jumper.eyeHeight - 0.01f && std::fabs(jumper.Update({0, 0, 0}, 0, true, 0, 0, 1.0f).position.y - jumper.eyeHeight) < 0.01f);
+    // third person: behind the character; a wall pulls the arm in at once, it eases back out
+    ThirdPersonRig tp;
+    tp.pitch = 0, tp.shoulder = 0;
+    Pose tpPose = tp.Update({0, 0, 0}, 1.0f / 60.0f);
+    CHECK(near(tpPose.position, Vec3{0, 1.6f, 4.0f}));
+    float wall = 0.25f;
+    auto cast = [&](Vec3, Vec3, float) { return wall; };
+    tpPose = tp.Update({0, 0, 0}, 1.0f / 60.0f, cast);
+    CHECK(std::fabs(tp.ArmLength() - 1.0f) < 1e-3f);
+    wall = 1.0f;
+    tp.Update({0, 0, 0}, 1.0f / 60.0f, cast);
+    const float easing = tp.ArmLength();
+    for (int i = 0; i < 120; ++i) { tp.Update({0, 0, 0}, 1.0f / 60.0f, cast); }
+    CHECK(easing < 2.0f && std::fabs(tp.ArmLength() - 4.0f) < 0.05f);
+    const Vec3 enemy{10, 0, 0};
+    for (int i = 0; i < 120; ++i) { tpPose = tp.Update({0, 0, 0}, 1.0f / 60.0f, {}, &enemy); }
+    CHECK(tpPose.position.x < -1.0f && tpPose.rotation.Rotate({0, 0, -1}).x > 0.5f); // behind, facing the enemy
+    // top-down: a dead zone, then follows
+    TopDownRig td;
+    td.lookAhead = 0;
+    td.Update({0, 0, 0}, {}, 0.1f);
+    for (int i = 0; i < 60; ++i) { td.Update({0.5f, 0, 0}, {}, 1.0f / 60.0f); }
+    CHECK(std::fabs(td.Focus().x) < 1e-4f);
+    Pose tdPose;
+    for (int i = 0; i < 240; ++i) { tdPose = td.Update({5, 0, 0}, {}, 1.0f / 60.0f); }
+    CHECK(std::fabs(td.Focus().x - 4.25f) < 0.05f && std::fabs(tdPose.position.y - td.height) < 0.05f);
+    // side-scroller: window, no vertical follow mid-jump, level bounds
+    SideScrollerRig ss;
+    ss.lookAhead = 0;
+    ss.bounds = {{0, 0}, {50, 20}};
+    ss.Update({10, 5}, 1, true, 0.1f, {4, 3});
+    for (int i = 0; i < 60; ++i) { ss.Update({11, 5}, 1, true, 1.0f / 60.0f, {4, 3}); }
+    CHECK(std::fabs(ss.Centre().x - 10.0f) < 0.01f);
+    for (int i = 0; i < 30; ++i) { ss.Update({11, 7.5f}, 1, false, 1.0f / 60.0f, {4, 3}); } // jumping
+    CHECK(std::fabs(ss.Centre().y - 5.0f) < 0.05f);
+    for (int i = 0; i < 300; ++i) { ss.Update({1, 1}, -1, true, 1.0f / 60.0f, {4, 3}); }
+    CHECK(ss.Centre().x >= 4.0f - 1e-3f && ss.Centre().y >= 3.0f - 1e-3f);
+    // orbit + rail + framing
+    OrbitRig orbit;
+    orbit.Zoom(5);
+    orbit.Pan({0, 10});
+    Pose op;
+    for (int i = 0; i < 120; ++i) { op = orbit.Update(1.0f / 60.0f); }
+    CHECK(std::fabs((op.position - orbit.target).Length() - 12.0f * std::pow(0.9f, 5.0f)) < 0.05f && orbit.target.Length() > 9.0f);
+    RailRig rail;
+    rail.points = {{0, 2, 0}, {10, 2, 0}, {20, 2, 5}, {30, 2, 5}};
+    CHECK(near(rail.PointAt(0), rail.points[0]) && near(rail.PointAt(1), rail.points[3]) && std::fabs(rail.Closest({10, 0, 0}) - 1.0f / 3.0f) < 0.02f);
+    Pose rp;
+    for (int i = 0; i < 120; ++i) { rp = rail.Update({25, 0, 5}, 1.0f / 60.0f); }
+    CHECK(std::fabs(rp.position.x - 25.0f) < 1.0f && rp.rotation.Rotate({0, 0, -1}).y < -0.5f);
+    const Vec3 group[] = {{-5, 0, 0}, {5, 0, 0}, {0, 3, 2}, {1, -1, -2}};
+    const Framing fr = FrameGroup(group, {0, -0.3f, -1}, 1.0f, 16.0f / 9.0f, 0.5f);
+    const Vec3 f = Vec3{0, -0.3f, -1}.Normalized();
+    const Vec3 eye = fr.centre - f * fr.distance;
+    const Quat look = LookRotation(f);
+    bool inside = true;
+    for (const Vec3& p : group) {
+        const Vec3 local = look.Conjugate().Rotate(p - eye);
+        inside = inside && local.z < 0 && std::fabs(local.y / -local.z) <= std::tan(0.5f) && std::fabs(local.x / -local.z) <= std::tan(0.5f) * 16.0f / 9.0f;
+    }
+    CHECK(inside);
+    std::printf("camera rigs: look rotation, smooth damp, shake + comfort, first person (bob, lean, aim, dip), third person (arm collision, lock-on), top-down, side-scroller, orbit, rail, framing\n");
 }
 
 void TestProjectiles() {
@@ -4819,6 +4926,7 @@ int main() {
     TestPathfinding();
     TestSteering();
     TestAgents();
+    TestCameraRigs();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();
