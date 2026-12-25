@@ -64,6 +64,10 @@ struct CompileOptions {
     /// canonicalised (don't combine with canonicalNaN). Ignored on native builds. Instantiate fails if the page has
     /// no bridge (macro_web.js), so callers can fall back.
     bool browser = false;
+    /// Spectre v1 masking of memory addresses in compiled code (a mispredicted bounds check cannot read outside the
+    /// sandbox). Leave it on for code you do not trust; trusted code (the game's own scripts) may turn it off for one
+    /// instruction less per load / store. The interpreter always masks.
+    bool speculationSafe = true;
 };
 /// True on a web build whose page offers the browser engine bridge.
 bool BrowserEngineAvailable();

@@ -21,7 +21,7 @@ OUT = os.path.join(ROOT, "build", "sanitize")
 CXX = os.environ.get("SANITIZE_CXX", "g++")
 FLAGS = ["-std=c++20", "-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=address,undefined", "-fno-sanitize=vptr",
          "-DMACRO_GRAPHICS_OPENGL=0", "-DMACRO_GRAPHICS_VULKAN=0", "-DMACRO_GRAPHICS_METAL=0", "-DMACRO_GRAPHICS_WEBGPU=0", "-w"]
-INCLUDES = ["core/include", "lib/gfx/include", "vendor/meshoptimizer", "vendor/draco/src", "vendor/draco/gen", "vendor/vulkan", "vendor/smaa"]
+INCLUDES = ["core/include", "lib/gfx/include", "vendor/meshoptimizer", "vendor/ufbx", "vendor/draco/src", "vendor/draco/gen", "vendor/vulkan", "vendor/smaa"]
 
 
 def zig_list(text, anchor):
@@ -38,7 +38,7 @@ def sources():
     draco = ["vendor/draco/src/draco/" + f for f in zig_list(text, "const draco_sources")]
     gfx = ["lib/gfx/src/" + f for f in zig_list(text, "const gfx_sources") if not f.startswith("metal/")]
     gfx += ["lib/gfx/src/vulkan/VulkanUnavailable.cpp", "lib/gfx/src/webgpu/WebGpuUnavailable.cpp", "lib/gfx/src/metal/MetalBackend.cpp"]
-    return core + meshopt + draco, gfx
+    return core + meshopt + draco + ["vendor/ufbx/ufbx.c"], gfx
 
 
 def newest_header():
@@ -57,7 +57,12 @@ def compile_one(src, headers):
     if os.path.exists(obj) and os.path.getmtime(obj) > max(os.path.getmtime(path), headers):
         return obj, ""
     std = ["-std=c++17"] if "vendor/draco" in src else []
-    cmd = [CXX, *FLAGS, *std, *[f"-I{os.path.join(ROOT, i)}" for i in INCLUDES], "-c", path, "-o", obj]
+    if src.endswith(".c"): # (C sources: the C compiler, C flags)
+        cc = os.environ.get("SANITIZE_CC", "gcc")
+        flags = [f for f in FLAGS if not f.startswith("-std=") and f != "-fno-sanitize=vptr"] + ["-std=c11", "-DUFBX_NO_STDIO", "-DUFBX_UBSAN"] # (ufbx: its UBSan-clean code paths)
+        cmd = [cc, *flags, *[f"-I{os.path.join(ROOT, i)}" for i in INCLUDES], "-c", path, "-o", obj]
+    else:
+        cmd = [CXX, *FLAGS, *std, *[f"-I{os.path.join(ROOT, i)}" for i in INCLUDES], "-c", path, "-o", obj]
     r = subprocess.run(cmd, capture_output=True, text=True)
     return (obj if r.returncode == 0 else None), r.stderr[-3000:]
 

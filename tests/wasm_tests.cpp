@@ -421,8 +421,19 @@ void TestPerformance(bool jit) {
     CHECK(memTrap == Trap::None && r.size() == 1 && r[0].i32() == 0);
     if (memTrap != Trap::None || r.size() != 1) { std::printf("  sum: trap %s, %zu results\n", TrapName(memTrap), r.size()); }
     const double sumMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t3).count();
-    std::printf("  fib(27) %.1f ms (%.1f M calls/s), countdown loop %.2f ns/iteration, memory loads %.2f ns/iteration\n", fibMs, 0.317811 * 1000.0 / fibMs,
-                loopMs * 1e6 / 1e8, sumMs * 1e6 / 5e7);
+    // the same with the speculation mask off (CompileOptions::speculationSafe = false: trusted code)
+    CompileOptions trusted = o;
+    trusted.speculationSafe = false;
+    auto fastInst = Instance::Instantiate(Decode(m.b, trusted, nullptr), {}, {}, nullptr);
+    double fastMs = 0.0;
+    if (fastInst) {
+        r.clear();
+        const auto t4 = std::chrono::steady_clock::now();
+        CHECK(fastInst->Call("sum", std::vector<Value>{Value::I32(50000000)}, &r) == Trap::None && r.size() == 1 && r[0].i32() == 0);
+        fastMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t4).count();
+    }
+    std::printf("  fib(27) %.1f ms (%.1f M calls/s), countdown loop %.2f ns/iteration, memory loads %.2f ns/iteration (%.2f unmasked)\n", fibMs, 0.317811 * 1000.0 / fibMs,
+                loopMs * 1e6 / 1e8, sumMs * 1e6 / 5e7, fastMs * 1e6 / 5e7);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -1396,6 +1396,8 @@ def jobs_for(args, home, repo, zig):
         # Every core subsystem on a doubling load until a step passes 0.5 s: time per item, heap allocations, peak RSS,
         # and a leak check (live heap after a second pass) - exit 1 on a leak.
         ("subsystem-stress", "perf", [str(repo / "zig-out" / "bin" / ("subsystem_stress.exe" if os.name == "nt" else "subsystem_stress")), "--budget", "0.5"], 1200),
+        # The engine built by the system GCC through CMake, core + module tests run (skips without g++ / cmake).
+        ("gcc", "correctness", [sys.executable, str(repo / "tools" / "ci" / "gcc_build.py"), str(home / "gcc-build")], 7200),
         # ASan + UBSan + LeakSanitizer build of the core and gfx tests (system g++; skips where it has no libasan).
         ("sanitize", "correctness", [sys.executable, str(repo / "tools" / "ci" / "sanitize.py")], 7200),
         ("ops", "perf", None, 1800),
@@ -1468,7 +1470,7 @@ JOB_PATHS = {
     "netsim": r"^(modules/net/|apps/tools/net_sim)",
     "health": r"^(?!docs/)", # (any change outside docs: it is cheap)
 }
-FULL_ONLY = {"compile"} # (whole-engine compile timing: only in full runs)
+FULL_ONLY = {"compile", "gcc"} # (whole-engine compile timing, the second-compiler build: only in full runs)
 
 
 def changed_files(repo, base, sha):

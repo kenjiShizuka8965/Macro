@@ -1822,3 +1822,7 @@
 - Fixed: lab3d crashed at exit on GL / software / Metal since e75f72d (SkyManager destroyed after the renderer; now reset in Shutdown, documented). Was the Mac TAS + render-validate failures.
 - Animated AVIF via libavif 1.x (decoder output fields by ABI offset, stable 1.0-1.3), tests/data/anim/dot.avif; UiModule decodes animations on the job system (the still frame shows meanwhile), <img> plays .avif too.
 - TODO cleanup: UPnP / NAT-PMP / PCP and IPv6 were already done (PortMapping, dual-stack Datagram).
+
+## 2026-12-25 00:45
+- J: GCC 13 builds the whole engine through the generated CMakeLists (fixed: ufbx missing there); core + module tests pass with GCC. New CI job "gcc" (tools/ci/gcc_build.py; full runs only). sanitize.py compiles ufbx.c as C with UFBX_UBSAN (its UBSan-clean paths): core tests 0 reports.
+- D: CompileOptions::speculationSafe (JIT Spectre masking switch for trusted code): 1.29 -> 1.11 ns per memory load in the benchmark.

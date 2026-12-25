@@ -190,7 +190,7 @@ private:
         if (add <= 0x7fffffff) { a.Lea(RCX, RCX, std::int32_t(add)); }
         else { a.MovImm64(RDX, add); a.AluRR(true, 0x03, RCX, RDX); }
         a.AluRR(true, 0x3b, RCX, MEMS); // cmp rcx, r13
-        a.OpRR(true, {0x0f, 0x47}, RCX, MEMS); // cmova rcx, r13: a mispredicted check cannot read past the memory (Spectre v1)
+        if (m_mod.options.speculationSafe) { a.OpRR(true, {0x0f, 0x47}, RCX, MEMS); } // cmova rcx, r13: a mispredicted check cannot read past the memory (Spectre v1)
         TrapIf(A, Trap::MemoryOutOfBounds);
     }
     void CompareStore(Cond cc, std::uint32_t dst) { a.Setcc(cc, RAX); a.Movzx8(RAX, RAX); a.Store64(dst, RAX); }

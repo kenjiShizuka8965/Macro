@@ -51,7 +51,7 @@
 - [x] Security: fuzz target, Spectre v1 masking (JITs + interpreter), browser caps (CapResources), host API review
 - [ ] Interpreter superinstructions + segment batching; vectorised dense BufLoad
 - [ ] Disk cache of compiled code (true AoT); deterministic code paths without fast-math (ReleaseFast = -Ofast)
-- [ ] Optional: CompileOptions switch for the speculation mask (trusted mods), PeerTransport-style lazy compile
+- [x] CompileOptions::speculationSafe. [ ] lazy compile (compile functions on first call)
 
 ## E. Media codecs
 - [x] Animated GIF (stb) / APNG (own) / WebP (libwebpdemux, ImageIO); UI <img> animates.
@@ -84,7 +84,7 @@
       mod source
 
 ## J. CI and code quality
-- [ ] GCC (or MSVC) build job; gcov line-coverage job
+- [x] GCC build job (gcc_build.py, full runs). [ ] MSVC build (needs Windows); gcov line-coverage job
 - [ ] Tests where coverage is low: input Bindings (14%), OpenType (43%), Shaping goldens per script (57%), imui (61%)
 - [ ] chat-web hidden-tab test on xtx-linux; xtx-linux needs Chrome + websocket-client (user's machine)
 - [ ] render-validate on xtx-linux: standing gallery gfx vs gl mismatch (mean 14.6/255)
