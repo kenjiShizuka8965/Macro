@@ -1849,3 +1849,8 @@
   as light transport with material speeds and shockwaves, gameplay essentials (navmesh, AI, vehicles, ragdolls, camera,
   saves, sequencer), tools (sprite-sheet cutter, material viewer, skin weights, ...), DLC, crash reports, mobile).
   GLM brief: docs/briefs/2026-12-25-glm-gap-audit.md (gap audit + technique research incl. X/Twitter).
+- 25 Dec 04:20: GLM gap audit received (docs/audit/2026-12-25-glm-gap-audit.md, accepted: crash reports, saves,
+  joints and the editor view move to the top; audio starts with 3 bands and stage-0 fixes). PLAN v3 at the top of
+  PLAN.md merges it with the user's 04:09 list (AI essentials, full-ops wasm CI, physics models, camera rigs,
+  accessibility, pack compression/encryption, image helpers, UI polish + hover safe-triangle, mod C++ headers + engine
+  libs, light-ray-grid caustics, 3D radiance sweeping).

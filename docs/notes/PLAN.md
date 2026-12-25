@@ -1,4 +1,100 @@
 <!-- Working notes kept by Claude (copied from the session's notes folder; personal details removed). -->
+# PLAN v3 (25 Dec 2026 04:20) - PLAN v2 (below) re-ranked by the GLM gap audit (docs/audit/2026-12-25-glm-gap-audit.md,
+# accepted) plus the user's 04:09 additions. v2 keeps the detail of each item; this list is the ORDER. Machines while
+# the user sleeps: m5-air + macmini only (xtx-win / xtx-linux off) - Windows items wait.
+
+## Tier 0 - small, unblocks shipping (do first)
+1. Crash reports: signal / SEH handler, backtrace + log tail to save://crashes, report on next start; minidumps on
+   Windows (MiniDumpWriteDump) when xtx-win is back; symbols per build
+2. Versioned save games: slots, autosave, schema version + migrations, settings apart from progress, content ids on
+   saved objects (placeholders for missing DLC), cloud copy through IOnlineService
+3. Render interpolation (FrameTime::interpolation is computed, unread): previous/current transforms per body
+4. Physics joints in IPhysicsWorld (2D) and IPhysicsWorld3D (revolute, prismatic, distance/rope, weld, wheel, motor,
+   spring); heightfield shape in 3D (Box3D height_field.c vendored)
+5. Audio stage 0: wire EarlyReflections, occlusion from material transmission, environment per listener (not player
+   0), one sound-speed function shared with ballistics (fixes audit bugs 7, 8, 10)
+6. Small doc / code fixes from the audit's bug list (Features.md TAA, Emscripten comment, THIRD_PARTY LOD line,
+   GfxScene3D.hpp comment joins, concrete 3,700 m/s)
+
+## Tier 1 - CI and correctness (user 04:09)
+7. Full-ops wasm test matrix: every opcode (MVP + SIMD + bulk memory + threads/atomics where supported) checked
+   interpreter vs x64 JIT vs arm64 JIT vs superinstructions on/off, with edge values (NaN payloads, -0, INT_MIN/-1,
+   shift counts, saturating converts, unaligned / out-of-bounds traps); differential fuzzing (random modules, all
+   engines agree); run on every CI machine
+8. CI coverage of everything added this month: ballistics, imui widgets, async image decode, net web tests, EXR, GL IBL
+   render check (gallery shot), rollback NetModule, relay tokens - each in the right CI job; render-validate shots for
+   new scenes; ASan / UBSan runs for module + gfx tests (time-boxed subsets)
+
+## Tier 2 - editor and content production
+9. Imui image widget, then the perspective 3D editor view (orbit / fly, picking, gizmos), asset browser + thumbnails
+10. Image helpers (core/media): resize (box / Lanczos), upscale (Lanczos, xBR / pixel-art scale2x/hq), aspect change
+    (pad / crop / fit), crop, palette quantise + remap (median cut / k-means), dithering (Floyd-Steinberg, Bayer,
+    blue noise), colour adjustments; used by the sprite tools and the editor
+11. Sprite-sheet cutter (grid + islands) and atlas packer (maxrects); atlas-frame sprite animation (not strips)
+12. Tilemap runtime (chunks, autotiling, batching, collision) + tilemap editor
+13. Material creator / viewer; animation timeline; particle editor; localisation editor; audio mixer with user buses
+14. UI polish across every app (editor, lab3d, model_viewer, voice_chat, twitch_chat, tools): consistent theme,
+    spacing, icons, empty states, keyboard paths; hover menus with a "safe triangle" (trapezoid between the item and
+    its open sub-menu, so the pointer can travel diagonally without closing it) in imui and the retained UI
+
+## Tier 3 - game AI and gameplay (user 04:09: all the essentials)
+15. AI toolkit (core/ai): agent architectures - simple reflex / reactive, trigger-based (events, volumes, timers),
+    model-based, goal-based (GOAP planner), utility AI; FSM + hierarchical FSM (StateMachine exists), behaviour trees
+    with blackboard; perception (sight cones with occlusion, hearing through the acoustics, memory / forgetting)
+16. Pathfinding: grid A* / JPS, hierarchical (HPA*), navmesh generation (voxelise -> regions -> polys) with A* +
+    funnel, flow fields for crowds, dynamic obstacles / off-mesh links
+17. Steering behaviours (Reynolds): seek / flee / arrive / pursue / evade / wander / path follow / obstacle + wall
+    avoidance / separation / alignment / cohesion (flocking), weighted + prioritised blending; RVO / ORCA avoidance
+18. Camera rigs: first person (head bob, lean, ADS), third person (spring arm with collision, shoulder swap, lock-on),
+    top-down / isometric, side-scroller (dead zones, look-ahead), orbit / RTS, cinematic rails, shake (trauma),
+    framing groups; accessibility hooks (reduce shake / motion)
+19. Ragdolls (needs 4) and hit reactions; save games (2) used by the demos
+20. Cutscene sequencer (tracks: transform, animation, camera, audio, events, subtitles) + animation improvements
+    (blend spaces, additive layers, two-bone IK node, root motion, animation budget)
+
+## Tier 4 - physics models (user 04:09)
+21. Vehicles: raycast-wheel car with suspension, a real tyre model (slip ratio / angle, Pacejka-style curves, load
+    sensitivity), drivetrain (engine torque curve, clutch, gearbox, differentials), weight transfer, aero downforce -
+    "better than racing games, below BeamNG"; soft-body / deformation later
+22. Aerodynamics: lift / drag / moment from airfoil curves (incl. stall), control surfaces, thrust, a flight model for
+    planes / gliders; drag + buoyancy for any body; uses the environment field (air density, wind)
+23. Elasticity / restitution materials, ropes and chains (XPBD), springs, motors, welds, constraint tools for a
+    Garry's-Mod-like sandbox (spawn, weld, rope, thruster, wheel)
+24. Deformable terrain: dirt / snow / sand (height + density field: tyre ruts, footprints, compaction, digging),
+    affecting vehicle grip and rendering
+
+## Tier 5 - rendering for performance per watt (audit 10.3 order)
+25. Temporal upscaling + dynamic resolution (gfx) / FSR1-style spatial (GL/WebGL)
+26. Occlusion culling: fix the far-horizon pre-pass bug, then all opaque draws
+27. Compressed GPU textures (BC1/4/5/7 desktop, ASTC mobile) from the Basis data already read
+28. Reflection + irradiance probes (sky visibility, box projection), then lightmaps (UV2 via xatlas), time-of-day probes
+29. Real-time denoiser; path tracer with shared materials, NEE, emissive (audit 4.1)
+30. 2D lights + shadows (distance field), sprite normal maps, then radiance cascades 2D; 3D radiance sweeping is
+    experimental (fragcoord.xyz/s/3nehib5a, user 04:09) - research later
+31. Caustics by light-space ray grids (user 04:09: shoot a small grid of rays from the light through glass, stitch
+    the landing points into triangles, brightness from how much each triangle shrinks or stretches - additive, no
+    temporal smearing) on the gfx ray tracer; many animated overlapping lights stress test
+32. Parallax occlusion mapping; mesh simplification (meshoptimizer) + impostors; shadow quality (stable cascades,
+    contact shadows, PCSS); then the rest of v2 section 2
+
+## Tier 6 - content, accessibility, platforms
+33. Pack files (signed, compressed - zstd/LZ4 - and optionally encrypted), mount layers (base < DLC < patches < mods),
+    manifests, entitlements (IsContentOwned: Steam BIsSubscribedApp / CheckAppOwnership, offline licence), patching
+34. Accessibility: colour-blind palettes / filters (protan / deutan / tritan simulation + correction), high-contrast
+    UI theme, audio descriptions (described-video track + screen-reader output of UI), text scale, subtitles exist,
+    reduced motion exists; controller glyphs (Kenney CC0 set) and Steam Input actions
+35. Mods: C++ headers for native mods (stable C ABI underneath, header-only C++ wrappers), and a mod SDK that exposes
+    engine libraries mods can safely use - Math3D, Bvh, noise, colour, text shaping helpers - to wasm (compiled in)
+    and native mods alike
+36. Installers / signing, telemetry (opt in), app lifecycle events, native touch, mobile (Android then iOS)
+
+## Tier 7 - world, audio, rest of v2
+37. Environment field -> 2D cloud layer -> weather -> volumetric clouds -> time-of-day probes (audit 7.6 order)
+38. Audio stages 1-8 (audit 6.11: 3 bands first, air absorption, listener IR, shockwaves, structure-borne along long
+    elements, refraction, GPU tracing, BTM)
+39. Terrain, foliage (GPU placement), water (sum of sines -> FFT); replication events / delta / smoothing
+40. Everything else in v2 sections 1-11 (deadlines, carried K/L/M/J/C/D/E/O/P/Q items)
+
 # PLAN v2 (25 Dec 2026 02:40, user) - everything open, in order. Replaces the "ACCEPTED full plan" below (kept for
 # history). TODO.md keeps the detail of carried-over items; new items are described here. GLM gap audit briefed in
 # docs/briefs/2026-12-25-glm-gap-audit.md - fold its findings in when it lands (re-rank, add what it finds).
