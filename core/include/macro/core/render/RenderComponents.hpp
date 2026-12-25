@@ -2,6 +2,8 @@
 #include "macro/core/render/Texture.hpp"
 #include "macro/core/render/IRenderer2D.hpp"
 
+namespace macro::sprites { struct Clip; } // SpriteSheet.hpp
+
 namespace macro {
 
 /// Draws a textured quad at the entity's WorldTransform.
@@ -22,6 +24,21 @@ struct SpriteAnimation {
     float frameDuration = 0.1f;
     float timer = 0.0f;
     bool loop = true;
+};
+
+/// Plays a clip of atlas frames (any rects, per-frame durations, tags from Aseprite / TexturePacker JSON or cut from
+/// a sheet: SpriteSheet.hpp) on the entity's Sprite. Trimmed frames keep their place: with baseSize set, the sprite's
+/// size and pivot follow each frame so the character does not jitter. Components are plain data: the clip is owned
+/// elsewhere (the SheetData you loaded) and must outlive the entities that play it.
+struct SpriteClip {
+    const sprites::Clip* clip = nullptr;
+    double time = 0.0;          ///< seconds into the clip
+    float speed = 1.0f;
+    bool loop = true;
+    bool playing = true;
+    Vec2 baseSize{0, 0};        ///< metres of an untrimmed frame (0: leave Sprite::size alone)
+    Vec2 basePivot{0.5f, 0.5f}; ///< pivot within the untrimmed frame (0,0 = bottom-left, like Sprite::pivot)
+    std::uint32_t frame = 0;    ///< (output) the frame shown
 };
 
 /// Marks the entity whose camera is used for rendering; position follows the entity.

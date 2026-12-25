@@ -54,6 +54,7 @@
 #include "macro/core/render/Environment.hpp"
 #include "macro/core/Projectiles.hpp"
 #include "macro/core/media/ImageOps.hpp"
+#include "macro/core/media/SpriteSheet.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -981,6 +982,74 @@ void TestImageOps() {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     CHECK(small.width == 256);
     std::printf("image ops: resize (4 filters, linear light, premultiplied), scale2x/3x, fit, quantise, 4 dithers, adjust; 1024^2 -> 256^2 Lanczos %.1f ms\n", ms);
+}
+
+/// sprites::* (SpriteSheet.hpp): grid / island cutting, grid guessing, MaxRects atlas with trim + extrude, Aseprite JSON
+/// and clip timing.
+void TestSpriteSheets() {
+    using namespace macro::sprites;
+    auto blank = [](int w, int h) { ImageRgba8 im; im.width = w, im.height = h; im.rgba.assign(std::size_t(w) * h * 4, 0); return im; };
+    auto fill = [](ImageRgba8& im, int x, int y, int w, int h, std::uint32_t c) {
+        for (int yy = y; yy < y + h; ++yy) { for (int xx = x; xx < x + w; ++xx) { std::memcpy(&im.rgba[(std::size_t(yy) * im.width + xx) * 4], &c, 4); } } };
+    // a 4 x 2 grid of 16 px cells, the last cell empty, sprites of varying size inside
+    ImageRgba8 sheet = blank(64, 32);
+    for (int i = 0; i < 7; ++i) { fill(sheet, (i % 4) * 16 + 2 + (i % 3), (i / 4) * 16 + 3, 8 + i % 4, 10, 0xff0000ffu + std::uint32_t(i) * 0x100u); }
+    const auto cells = CutGrid(sheet, {16, 16});
+    CHECK(cells.size() == 7 && cells[4].x == 0 && cells[4].y == 16);
+    CHECK(CutGrid(sheet, {.cellWidth = 16, .cellHeight = 16, .skipEmpty = false}).size() == 8);
+    const GridGuess g = GuessGrid(sheet);
+    CHECK(g.cellWidth == 16 && g.cellHeight == 16 && g.columns == 4 && g.rows == 2);
+    // islands: 7 sprites, plus a sword 1 px from sprite 0 (merged) and a 1-px speck (dropped)
+    fill(sheet, 2 + 8 + 1, 3, 2, 6, 0xff00ff00u);
+    fill(sheet, 60, 30, 1, 1, 0xffffffffu);
+    const auto islands = CutIslands(sheet, {.mergeDistance = 1, .minArea = 4});
+    CHECK(islands.size() == 7 && islands[0].x == 2 && islands[0].width == 11 && islands[4].y == 19 && islands[1].x > islands[0].x);
+    const Clip fromCells = MakeClip("walk", islands, sheet.width, sheet.height, 0.05f);
+    CHECK(fromCells.frames.size() == 7 && std::fabs(fromCells.Length() - 0.35f) < 1e-5f && fromCells.frames[0].size.x == 1.0f);
+    // atlas: trims, every frame inside, no overlaps (with padding), extruded edges, uvs match
+    std::vector<ImageRgba8> imgs;
+    for (int i = 0; i < 40; ++i) { ImageRgba8 im = blank(20 + i % 7 * 5, 12 + i % 5 * 6); fill(im, 3, 2, im.width - 6, im.height - 4, 0xff000000u | std::uint32_t(i * 6)); imgs.push_back(im); }
+    imgs.push_back(blank(8, 8)); // fully transparent: empty frame
+    const Atlas atlas = BuildAtlas(imgs, {.padding = 2, .extrude = 1});
+    bool inside = atlas.complete, apart = true, pixels = true;
+    for (std::size_t i = 0; i < 40; ++i) {
+        const AtlasFrame& f = atlas.frames[i];
+        inside = inside && f.rect.x >= 1 && f.rect.y >= 1 && f.rect.x + f.rect.width < atlas.image.width && f.rect.y + f.rect.height < atlas.image.height;
+        inside = inside && f.offsetX == 3 && f.offsetY == 2 && f.rect.width == imgs[i].width - 6 && std::fabs(f.uv.min.x * atlas.image.width - f.rect.x) < 1e-3f;
+        for (std::size_t j = i + 1; j < 40; ++j) {
+            const PixelRect a{f.rect.x - 2, f.rect.y - 2, f.rect.width + 4, f.rect.height + 4}, &b = atlas.frames[j].rect;
+            apart = apart && !(a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height);
+        }
+        auto px = [&](int x, int y) { std::uint32_t p; std::memcpy(&p, &atlas.image.rgba[(std::size_t(y) * atlas.image.width + x) * 4], 4); return p; };
+        const std::uint32_t c = 0xff000000u | std::uint32_t(i * 6);
+        pixels = pixels && px(f.rect.x, f.rect.y) == c && px(f.rect.x - 1, f.rect.y - 1) == c && px(f.rect.x + f.rect.width, f.rect.y + f.rect.height - 1) == c;
+    }
+    const bool pow2 = (atlas.image.width & (atlas.image.width - 1)) == 0 && (atlas.image.height & (atlas.image.height - 1)) == 0;
+    CHECK(inside && apart && pixels && pow2 && atlas.frames[40].rect.width == 0);
+    RectPacker packer(64, 64);
+    int fitted = 0;
+    while (packer.Insert(16, 16)) { ++fitted; }
+    CHECK(fitted == 16 && packer.Occupancy() > 0.99f && !packer.Insert(1, 1));
+    // Aseprite JSON (hash form), trimmed frames, durations, a ping-pong tag
+    const char* json = R"({"frames": {
+        "a 0.aseprite": {"frame": {"x":0,"y":0,"w":16,"h":16}, "rotated": false, "trimmed": false, "spriteSourceSize": {"x":0,"y":0,"w":16,"h":16}, "sourceSize": {"w":16,"h":16}, "duration": 100},
+        "a 1.aseprite": {"frame": {"x":16,"y":0,"w":8,"h":12}, "rotated": false, "trimmed": true, "spriteSourceSize": {"x":4,"y":4,"w":8,"h":12}, "sourceSize": {"w":16,"h":16}, "duration": 200},
+        "a 2.aseprite": {"frame": {"x":32,"y":0,"w":16,"h":16}, "rotated": false, "trimmed": false, "spriteSourceSize": {"x":0,"y":0,"w":16,"h":16}, "sourceSize": {"w":16,"h":16}, "duration": 300}},
+      "meta": {"image": "a.png", "size": {"w":64,"h":16}, "frameTags": [{"name":"idle","from":0,"to":2,"direction":"pingpong"}, {"name":"back","from":1,"to":2,"direction":"reverse"}]}})";
+    std::string err;
+    const auto data = ParseSheetJson(json, &err);
+    CHECK(data && data->frames.size() == 3 && data->imageName == "a.png" && data->clips.size() == 2);
+    if (data) {
+        const Clip* idle = data->Find("idle");
+        CHECK(idle && idle->direction == PlayDirection::PingPong && std::fabs(idle->frames[1].uv.min.x - 0.25f) < 1e-6f && idle->frames[1].size.x == 0.5f && idle->frames[1].offset.y == 0.25f);
+        // ping-pong 0(0.1) 1(0.2) 2(0.3) 1(0.2) = a 0.8 s cycle
+        CHECK(idle->FrameAt(0.05, true) == 0 && idle->FrameAt(0.25, true) == 1 && idle->FrameAt(0.45, true) == 2 && idle->FrameAt(0.7, true) == 1 && idle->FrameAt(0.85, true) == 0);
+        CHECK(idle->FrameAt(5.0, false) == 1 && data->Find("back")->FrameAt(0.1, true) == 1 && data->Find("back")->FrameAt(0.0, true) == 1);
+        const Clip* back = data->Find("back");
+        CHECK(back->FrameAt(0.29, true) == 1 && back->FrameAt(0.31, true) == 0); // reverse: frame "a 2" (0.3 s) first
+    }
+    CHECK(!ParseSheetJson("{\"frames\": {}}", &err) && !ParseSheetJson("[1]", &err));
+    std::printf("sprite sheets: grid + guess, islands (merge, specks), MaxRects atlas %dx%d (41 images, trim, extrude), Aseprite JSON, ping-pong / reverse clips\n", atlas.image.width, atlas.image.height);
 }
 
 void TestProjectiles() {
@@ -4154,6 +4223,7 @@ int main() {
     TestSkyManager();
     TestProjectiles();
     TestImageOps();
+    TestSpriteSheets();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();

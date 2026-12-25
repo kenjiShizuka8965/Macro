@@ -1877,3 +1877,12 @@
   distance, cached exact lookup; dithers: Floyd-Steinberg serpentine, Bayer4/8, IGN noise; amplitude from palette
   spacing), Adjust (brightness/contrast/gamma/exposure/invert LUT + hue/saturation matrix), Premultiply/Unpremultiply.
 - Core test TestImageOps. Also fixed an unused-variable error in the ballistics test.
+
+## 2026-12-25 06:20 — Tier 2.11: sprite sheets (core/media/SpriteSheet.hpp)
+- macro::sprites: CutGrid (margins, spacing, skip empty), CutIslands (8-connected flood fill, merge within N px,
+  drop specks, reading order), GuessGrid (from transparent gaps), RectPacker (MaxRects best-short-side-fit),
+  BuildAtlas (trim, padding, edge extrusion, power-of-two growth, uvs), Clip (per-frame durations, forward /
+  reverse / ping-pong, FrameAt), ParseSheetJson (Aseprite / TexturePacker hash + array, frameTags), MakeClip.
+- New ECS component SpriteClip (render module plays atlas-frame clips on a Sprite; trimmed frames keep size/pivot
+  steady via baseSize/basePivot). Components must be trivially copyable, so it holds a raw `const Clip*`.
+- Core test TestSpriteSheets. Full touch rebuild + cache epoch "2026-12-25-spriteclip"; wasm + Windows builds ok.

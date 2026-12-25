@@ -1,4 +1,5 @@
 #include "macro/render/RenderModule.hpp"
+#include "macro/core/media/SpriteSheet.hpp"
 #include "macro/core/Utf8Path.hpp" // OpenFileUtf8 (--screenshot-at)
 #include "macro/core/Profiler.hpp"
 #include "macro/core/Settings.hpp"
@@ -210,6 +211,19 @@ bool RenderModule::Initialize(EngineContext& ctx) {
             }
             const float w = 1.0f / anim.frameCount;
             sprite.uv = Rect{{w * anim.currentFrame, 0.0f}, {w * (anim.currentFrame + 1), 1.0f}};
+        });
+        world.Each<Sprite, SpriteClip>([&](Entity, Sprite& sprite, SpriteClip& play) {
+            if (!play.clip || play.clip->frames.empty()) { return; }
+            if (play.playing) { play.time += double(time.deltaTime) * double(play.speed); }
+            play.frame = std::uint32_t(play.clip->FrameAt(play.time, play.loop));
+            const sprites::ClipFrame& f = play.clip->frames[play.frame];
+            sprite.uv = f.uv;
+            if (play.baseSize.x > 0.0f && play.baseSize.y > 0.0f) {
+                sprite.size = {play.baseSize.x * f.size.x, play.baseSize.y * f.size.y};
+                // (offsets count from the top-left like the image; pivots from the bottom-left)
+                const float bottom = 1.0f - f.offset.y - f.size.y;
+                sprite.pivot = {f.size.x > 0 ? (play.basePivot.x - f.offset.x) / f.size.x : 0.5f, f.size.y > 0 ? (play.basePivot.y - bottom) / f.size.y : 0.5f};
+            }
         });
     }, ctx.owner);
     ctx.scheduler->Add("Render.Begin", Phase::Render, [this](World&, const FrameTime& time) {
