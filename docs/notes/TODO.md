@@ -3,6 +3,19 @@
 # The old file (1217 lines, done items, superseded roadmaps, dated user notes) is in TODO_ARCHIVE_2026-12-24.md
 # (local) and in git history (docs/notes/TODO.md before e79325b+1). Done work goes to HISTORY, not here.
 
+## NEEDS YOUR INPUT (collected overnight 25 Dec; nothing below blocks other work)
+1. Navmesh: vendor Recast/Detour (zlib licence, ~20k lines, the industry standard) or write our own voxel ->
+   regions -> polygons pipeline (learnable, slower to reach parity)? Grid A*/JPS/flow fields are done.
+2. Native mods: a stable C ABI for DynamicLibrary mods (header-only C++ wrappers over it), or keep mods wasm-only
+   (safer, deterministic; the C++ wasm SDK is done)? Which engine libraries may native/wasm mods call (Bvh, text)?
+3. Pack encryption keys: where should the game's decryption key live (compiled in = casual protection only)?
+   Signing key custody: build machine only? (net/PackCrypto.hpp is ready; secrets never in the repo.)
+4. Steam: entitlement backend for DLC (BIsSubscribedApp) needs a Steam test session on your machine.
+5. Vehicles/aero/ropes/soft ground are engine-agnostic models; want a Physics3D component wiring + a demo scene
+   (e.g. lab3d "driving range": snow field, car, ropes, plane), or wire them into Turbo Racers first?
+6. Accessibility filter: apply the colour-vision correction as a render-module post pass (all renderers) with a
+   settings entry? (core/Accessibility.hpp has CPU + GLSL.)
+
 ## A. TODO prune - done 24 Dec 17:40 (this file)
 
 ## B. Deadlines (Turbo Racers by 1 Jan; coursework Part 2 due Mon 4 Jan 2027 23:59)
