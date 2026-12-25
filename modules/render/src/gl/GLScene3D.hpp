@@ -46,6 +46,7 @@ private:
         GLint baseColor = -1, emissive = -1, material = -1, flags = -1, flags2 = -1;
         GLint cameraPos = -1, ambientSky = -1, ambientGround = -1, lightCount = -1, lightPos = -1, lightDir = -1, lightColor = -1, lightCone = -1;
         GLint shadowParams = -1;
+        GLint envSh = -1, envParams = -1, envBlend = -1, inverseViewProjection = -1;
         GLint samplers[6] = {-1, -1, -1, -1, -1, -1};
     };
     GLuint Compile(GLenum type, const std::string& source);
@@ -55,7 +56,8 @@ private:
 
     GraphicsApi m_api = GraphicsApi::OpenGL33;
     std::string m_error;
-    Program m_lit, m_depth, m_splatProgram;
+    Program m_lit, m_depth, m_splatProgram, m_sky;
+    GLuint m_skyVao = 0;
     GLSplats m_splats;
     std::unordered_map<std::uint32_t, Mesh> m_meshes;
     GLuint m_shadowFbo = 0, m_shadowTexture = 0, m_white = 0, m_flatNormal = 0;

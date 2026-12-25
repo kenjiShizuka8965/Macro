@@ -68,7 +68,7 @@
 ## G2. Shapes and sky (user 21:57)
 - [x] Procedural shape library (core/render/Shapes.hpp, 24 Dec)
 - [x] Skybox manager + image-based lighting (SkyManager, gfx renderer, 24 Dec)
-- [ ] IBL on the GL renderer (only ambient colours there now). [x] EXR everywhere (tinyexr, 25 Dec)
+- [x] IBL on the GL renderer (sky background, SH irradiance, prefiltered reflections, crossfade; 25 Dec). [x] EXR everywhere (tinyexr, 25 Dec)
 
 ## H. USD and others
 - [x] OBJ (+MTL) / PLY / STL importers (core MeshFormats, 2026-12-24)

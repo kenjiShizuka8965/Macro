@@ -93,6 +93,7 @@ inline constexpr GLenum TEXTURE_2D = 0x0DE1, RGBA = 0x1908, RED = 0x1903, R8 = 0
     X(void, VertexAttribPointer, GLuint, GLint, GLenum, GLboolean, GLsizei, const void*)              \
     X(void, EnableVertexAttribArray, GLuint)                                                          \
     X(void, DrawElements, GLenum, GLsizei, GLenum, const void*)                                       \
+    X(void, DrawArrays, GLenum, GLint, GLsizei)                                                       \
     X(void, DrawArraysInstanced, GLenum, GLint, GLsizei, GLsizei)                                     \
     X(void, VertexAttribDivisor, GLuint, GLuint)                                                      \
     X(void, Uniform1f, GLint, GLfloat)                                                                \

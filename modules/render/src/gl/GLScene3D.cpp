@@ -98,7 +98,31 @@ uniform sampler2D uNormalTexture;
 uniform sampler2D uOcclusionTexture;
 uniform sampler2D uEmissiveTexture;
 uniform highp sampler2DShadow uShadowMap;
+uniform vec4 uEnvSh[9];      // image lighting (View3D::Environment): irradiance (rotation and intensity applied)
+uniform vec4 uEnvParams;     // cos, sin of the sky's turn, atlas levels (0: hemisphere ambient instead), intensity
+uniform vec4 uEnvBlend;      // the next sky's share while crossfading
+uniform sampler2D uEnvAtlas;
+uniform sampler2D uEnvNext;
 const float PI = 3.14159265;
+vec2 EnvUv(vec3 d) { // Environment.hpp's equirect mapping, the sky turned about +Y
+    float x = d.x * uEnvParams.x - d.z * uEnvParams.y, z = d.x * uEnvParams.y + d.z * uEnvParams.x;
+    return vec2(atan(x, -z) / 6.2831853 + 0.5, atan(sqrt(max(x * x + z * z, 0.0)), d.y) / PI);
+}
+vec3 EnvLevel(sampler2D atlas, vec2 uv, float i, float total) { // level i of the stacked prefiltered atlas (256 wide)
+    float scale = exp2(-i), wpx = scale * 256.0, hpx = wpx * 0.5;
+    vec2 c = clamp(uv, vec2(0.5 / wpx, 0.5 / hpx), vec2(1.0 - 0.5 / wpx, 1.0 - 0.5 / hpx));
+    return textureLod(atlas, vec2(c.x * scale, (1.0 - scale) / total + c.y * scale * 0.5 / total), 0.0).rgb;
+}
+vec3 EnvRadiance(sampler2D atlas, vec2 uv, float roughness) {
+    float levels = uEnvParams.z, lod = clamp(roughness, 0.0, 1.0) * (levels - 1.0), i0 = floor(lod), total = 1.0 - exp2(-levels);
+    return mix(EnvLevel(atlas, uv, i0, total), EnvLevel(atlas, uv, min(i0 + 1.0, levels - 1.0), total), lod - i0);
+}
+vec3 EnvIrradiance(vec3 d) {
+    vec3 r = uEnvSh[0].rgb * 0.282095 + uEnvSh[1].rgb * (0.488603 * d.y) + uEnvSh[2].rgb * (0.488603 * d.z) + uEnvSh[3].rgb * (0.488603 * d.x)
+           + uEnvSh[4].rgb * (1.092548 * d.x * d.y) + uEnvSh[5].rgb * (1.092548 * d.y * d.z) + uEnvSh[6].rgb * (0.315392 * (3.0 * d.z * d.z - 1.0))
+           + uEnvSh[7].rgb * (1.092548 * d.x * d.z) + uEnvSh[8].rgb * (0.546274 * (d.x * d.x - d.y * d.y));
+    return max(r, vec3(0.0));
+}
 vec3 ToLinear(vec3 c) { return pow(c, vec3(2.2)); }
 float Shadow() {
     if (uShadowParams.x < 0.5) return 1.0;
@@ -180,11 +204,48 @@ void main() {
     vec3 envSpecular = f0 * ab.x + ab.y;
     float occlusion = 1.0;
     if (uFlags.w > 0.5) occlusion = 1.0 + uMaterial.w * (texture(uOcclusionTexture, vUv).r - 1.0);
-    color += (albedo + envSpecular) * ambient * occlusion;
+    if (uEnvParams.z > 0.5) { // image lighting: irradiance for the diffuse part, the prefiltered sky for the specular
+        vec2 uv = EnvUv(reflect(-v, n));
+        vec3 radiance = EnvRadiance(uEnvAtlas, uv, roughness);
+        if (uEnvBlend.x > 0.0) radiance = mix(radiance, EnvRadiance(uEnvNext, uv, roughness), uEnvBlend.x);
+        color += (albedo * EnvIrradiance(n) + envSpecular * radiance * uEnvParams.w) * occlusion;
+    } else {
+        color += (albedo + envSpecular) * ambient * occlusion;
+    }
     vec3 emissive = uEmissive;
     if (uFlags2.x > 0.5) emissive *= ToLinear(texture(uEmissiveTexture, vUv).rgb);
     color += emissive;
     FragColor = vec4(pow(Aces(color), vec3(1.0 / 2.2)), uFlags2.y > 1.5 ? base.a : 1.0);
+}
+)";
+
+// The sky behind everything (View3D::Environment::drawBackground): one triangle over the view, each pixel's ray looked
+// up in the equirect background (crossfading to the next one), tone mapped like the lit pass.
+constexpr const char* kSkyVertex = R"(
+uniform mat4 uInverseViewProjection;
+out vec3 vRay;
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0;
+    vec4 far = uInverseViewProjection * vec4(p, 1.0, 1.0), near = uInverseViewProjection * vec4(p, -1.0, 1.0);
+    vRay = far.xyz / far.w - near.xyz / near.w;
+    gl_Position = vec4(p, 1.0, 1.0);
+}
+)";
+constexpr const char* kSkyFragment = R"(
+in vec3 vRay;
+out vec4 FragColor;
+uniform vec4 uEnvParams; // cos, sin, (unused), intensity
+uniform vec4 uEnvBlend;
+uniform sampler2D uSky;
+uniform sampler2D uSkyNext;
+vec3 Aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+void main() {
+    vec3 d = normalize(vRay);
+    float x = d.x * uEnvParams.x - d.z * uEnvParams.y, z = d.x * uEnvParams.y + d.z * uEnvParams.x;
+    vec2 uv = vec2(atan(x, -z) / 6.2831853 + 0.5, atan(sqrt(max(x * x + z * z, 0.0)), d.y) / 3.14159265);
+    vec3 c = textureLod(uSky, uv, 0.0).rgb;
+    if (uEnvBlend.x > 0.0) c = mix(c, textureLod(uSkyNext, uv, 0.0).rgb, uEnvBlend.x);
+    FragColor = vec4(pow(Aces(c * uEnvParams.w), vec3(1.0 / 2.2)), 1.0);
 }
 )";
 
@@ -239,6 +300,7 @@ GLScene3D::Program GLScene3D::Link(const std::string& vertex, const std::string&
     p.cameraPos = loc("uCameraPos"), p.ambientSky = loc("uAmbientSky"), p.ambientGround = loc("uAmbientGround");
     p.lightCount = loc("uLightCount"), p.lightPos = loc("uLightPos"), p.lightDir = loc("uLightDir"), p.lightColor = loc("uLightColor"), p.lightCone = loc("uLightCone");
     p.shadowParams = loc("uShadowParams");
+    p.envSh = loc("uEnvSh"), p.envParams = loc("uEnvParams"), p.envBlend = loc("uEnvBlend"), p.inverseViewProjection = loc("uInverseViewProjection");
     const char* samplers[6] = {"uBaseTexture", "uMetalRoughTexture", "uNormalTexture", "uOcclusionTexture", "uEmissiveTexture", "uShadowMap"};
     UseProgram(p.id);
     for (int i = 0; i < 6; ++i) {
@@ -246,6 +308,7 @@ GLScene3D::Program GLScene3D::Link(const std::string& vertex, const std::string&
         if (p.samplers[i] >= 0) { Uniform1i(p.samplers[i], i); }
     }
     if (const GLint j = loc("uJointTexture"); j >= 0) { Uniform1i(j, 6); }
+    for (const auto& [name, unit] : {std::pair{"uEnvAtlas", 7}, {"uEnvNext", 8}, {"uSky", 7}, {"uSkyNext", 8}}) { if (const GLint u = loc(name); u >= 0) { Uniform1i(u, unit); } }
     UseProgram(0);
     return p;
 }
@@ -254,6 +317,8 @@ bool GLScene3D::Initialize(GraphicsApi api) {
     m_api = api;
     m_lit = Link(kVertex, kLitFragment);
     m_depth = Link(kVertex, kDepthFragment);
+    m_sky = Link(kSkyVertex, kSkyFragment); // (0 when it fails: no background, the rest still draws)
+    GenVertexArrays(1, &m_skyVao);
     m_splatProgram = Link(kSplatVertex, kSplatFragment);
     m_splats.SetProgram(m_splatProgram.id); // 0 when it failed: splats are then skipped, meshes still draw
     // 1x1 fallbacks so unused samplers always have a texture bound.
@@ -280,8 +345,10 @@ void GLScene3D::Shutdown() {
     if (m_lit.id) { DeleteProgram(m_lit.id); }
     if (m_depth.id) { DeleteProgram(m_depth.id); }
     if (m_splatProgram.id) { DeleteProgram(m_splatProgram.id); }
+    if (m_sky.id) { DeleteProgram(m_sky.id); }
+    if (m_skyVao) { DeleteVertexArrays(1, &m_skyVao), m_skyVao = 0; }
     m_splats.Shutdown();
-    m_lit = m_depth = m_splatProgram = {};
+    m_lit = m_depth = m_splatProgram = m_sky = {};
     if (m_shadowFbo) { DeleteFramebuffers(1, &m_shadowFbo); }
     const GLuint textures[4] = {m_shadowTexture, m_white, m_flatNormal, m_jointTexture};
     DeleteTextures(m_jointTexture ? 4 : 3, textures);
@@ -469,8 +536,37 @@ void GLScene3D::Render(const View3D& view, const Target& target, const TextureLo
     DepthMask(1);
     Clear(COLOR_BUFFER_BIT | DEPTH_BUFFER_BIT);
     FrontFace(CW);
-    UseProgram(m_lit.id);
     const Mat4 vp = toGl * view.projection * view.view;
+    const View3D::Environment& env = view.environment;
+    const GLuint envAtlas = env.enabled && env.lighting && env.levels > 0 && env.reflections.IsValid() ? texture(env.reflections) : 0;
+    const GLuint envNext = env.blend > 0.0f && env.nextReflections.IsValid() ? texture(env.nextReflections) : 0;
+    const float envParams[4] = {std::cos(env.rotation), std::sin(env.rotation), envAtlas ? float(env.levels) : 0.0f, env.intensity};
+    const float envBlend[4] = {envNext ? std::clamp(env.blend, 0.0f, 1.0f) : 0.0f, 0, 0, 0};
+    if (env.enabled && env.drawBackground && m_sky.id && env.background.IsValid()) { // the sky first, behind everything
+        const GLuint sky = texture(env.background), next = env.blend > 0.0f && env.nextBackground.IsValid() ? texture(env.nextBackground) : 0;
+        if (sky) {
+            UseProgram(m_sky.id);
+            const Mat4 inverse = vp.Inverse();
+            UniformMatrix4fv(m_sky.inverseViewProjection, 1, 0, inverse.Data());
+            Uniform4fv(m_sky.envParams, 1, envParams);
+            const float blend[4] = {next ? std::clamp(env.blend, 0.0f, 1.0f) : 0.0f, 0, 0, 0};
+            Uniform4fv(m_sky.envBlend, 1, blend);
+            ActiveTexture(TEXTURE0 + 7), BindTexture(TEXTURE_2D, sky);
+            ActiveTexture(TEXTURE0 + 8), BindTexture(TEXTURE_2D, next ? next : sky);
+            Disable(DEPTH_TEST), DepthMask(0), Disable(BLEND), Disable(CULL_FACE);
+            BindVertexArray(m_skyVao);
+            DrawArrays(TRIANGLES, 0, 3);
+            Enable(DEPTH_TEST), DepthMask(1);
+        }
+    }
+    UseProgram(m_lit.id);
+    float sh[36] = {};
+    for (int i = 0; i < 9; ++i) { sh[i * 4] = env.irradiance[i][0], sh[i * 4 + 1] = env.irradiance[i][1], sh[i * 4 + 2] = env.irradiance[i][2]; }
+    Uniform4fv(m_lit.envSh, 9, sh);
+    Uniform4fv(m_lit.envParams, 1, envParams);
+    Uniform4fv(m_lit.envBlend, 1, envBlend);
+    ActiveTexture(TEXTURE0 + 7), BindTexture(TEXTURE_2D, envAtlas ? envAtlas : m_white);
+    ActiveTexture(TEXTURE0 + 8), BindTexture(TEXTURE_2D, envNext ? envNext : (envAtlas ? envAtlas : m_white));
     UniformMatrix4fv(m_lit.viewProjection, 1, 0, vp.Data());
     UniformMatrix4fv(m_lit.shadowMatrix, 1, 0, view.shadowViewProjection.Data());
     Uniform3f(m_lit.cameraPos, view.cameraPosition.x, view.cameraPosition.y, view.cameraPosition.z);
@@ -507,6 +603,7 @@ void GLScene3D::Render(const View3D& view, const Target& target, const TextureLo
     for (const Draw3D& d : view.draws) { ForEachCopy(d, view, [&](const Draw3D& c) { DrawMesh(m_lit, c, view, texture, true); }); }
     m_splats.Render(view, toGl);
     // Back to the 2D pipeline's state.
+    for (int i = 8; i >= 7; --i) { ActiveTexture(TEXTURE0 + GLenum(i)); BindTexture(TEXTURE_2D, 0); }
     ActiveTexture(TEXTURE0 + 5);
     BindTexture(TEXTURE_2D, 0);
     for (int i = 4; i >= 1; --i) { ActiveTexture(TEXTURE0 + GLenum(i)); BindTexture(TEXTURE_2D, 0); }
