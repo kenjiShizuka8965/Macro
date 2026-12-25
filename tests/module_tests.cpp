@@ -185,6 +185,58 @@ static void TestInputActions() {
 
 // Box3D: a sphere falls onto a static box (Transform3D synced, contact event), a hull and a mesh ground, ray casts,
 // a sensor, and bodies released when their entity is destroyed.
+/// 2D joints on the Box2D backend: a pendulum on a hinge, a motor slider, a breaking weld, a rope.
+static void TestPhysicsJoints2D() {
+    auto physics = CreateDefaultPhysicsWorld();
+    PhysicsWorldDesc pd;
+    pd.gravity = {0, -9.81f};
+    CHECK(physics->Initialize(pd));
+    auto body = [&](Vec2 p, Vec2 half) {
+        BodyDesc bd;
+        bd.type = BodyType::Dynamic, bd.position = p;
+        const BodyId id = physics->CreateBody(bd);
+        ShapeDesc s;
+        s.kind = ShapeKind::Box, s.halfExtents = half;
+        physics->AddShape(id, s);
+        return id;
+    };
+    auto run = [&](int n) { for (int i = 0; i < n; ++i) { physics->Step(1.0f / 120); } };
+    // a bar hinged at its end swings down under gravity (gravity -y): its angle leaves 0
+    const BodyId bar = body({1, 0}, {1, 0.1f});
+    JointDesc2D hinge;
+    hinge.kind = JointKind2D::Hinge, hinge.a = bar, hinge.anchor = {0, 0};
+    const JointId h = physics->CreateJoint(hinge);
+    run(60);
+    const float swing = physics->GetJointValue(h);
+    const Vec2 barPos = physics->GetTransform(bar).position;
+    // slider with a motor at 2 m/s along +x for 1 s (gravity across the slide does nothing)
+    const BodyId cart = body({20, 0}, {0.2f, 0.2f});
+    JointDesc2D slide;
+    slide.kind = JointKind2D::Slider, slide.a = cart, slide.anchor = {20, 0}, slide.axis = {1, 0};
+    slide.enableMotor = true, slide.motorSpeed = 2.0f, slide.maxMotorForce = 1000.0f;
+    const JointId sl = physics->CreateJoint(slide);
+    run(120);
+    const float travelled = physics->GetJointValue(sl);
+    // a rope of 3 m
+    const BodyId bob = body({40, -3}, {0.1f, 0.1f});
+    JointDesc2D rope;
+    rope.kind = JointKind2D::Distance, rope.a = bob, rope.anchor = {40, -3}, rope.anchorB = {40, 0};
+    const JointId r = physics->CreateJoint(rope);
+    run(60);
+    const float length = (physics->GetTransform(bob).position - Vec2{40, 0}).Length();
+    // a weld too weak for its load
+    const BodyId heavy = body({60, 0}, {1, 1});
+    JointDesc2D weld;
+    weld.kind = JointKind2D::Weld, weld.a = heavy, weld.anchor = {60, 1}, weld.breakForce = 0.5f * physics->GetMass(heavy) * 9.81f; // (half its weight)
+    const JointId w = physics->CreateJoint(weld);
+    bool broke = false;
+    for (int i = 0; i < 10 && !broke; ++i) { physics->Step(1.0f / 120); for (JointId b : physics->BrokenJoints()) { broke |= b == w; } }
+    std::printf("joints 2D: hinge %.2f rad (bar at %.2f, %.2f), slider %.2f m, rope %.3f m, weld broke %d\n", swing, barPos.x, barPos.y, travelled, length, int(broke));
+    CHECK(h.IsValid() && std::fabs(swing) > 0.3f && std::fabs((barPos - Vec2{0, 0}).Length() - 1.0f) < 0.02f && std::fabs(travelled - 2.0f) < 0.1f &&
+          std::fabs(length - 3.0f) < 0.02f && r.IsValid() && broke && physics->JointCount() == 3);
+    physics->Shutdown();
+}
+
 static void TestPhysics3D() {
     Engine engine(HeadlessConfig());
     engine.AddModule(std::make_unique<Physics3DModule>());
@@ -249,6 +301,68 @@ static void TestPhysics3D() {
     world.Destroy(sphere);
     engine.StepFixed();
     CHECK(physics->BodyCount() == 4);
+    { // joints, far from the rest (x = 100..)
+        auto body = [&](Vec3 p, Vec3 half, BodyType t = BodyType::Dynamic) {
+            BodyDesc3D bd;
+            bd.type = t, bd.position = p;
+            const BodyId id = physics->CreateBody(bd);
+            ShapeDesc3D s;
+            s.halfExtents = half;
+            physics->AddShape(id, s);
+            return id;
+        };
+        auto run = [&](int steps) { for (int i = 0; i < steps; ++i) { physics->Step(1.0f / 120); } };
+        // a door on a hinge (vertical axis at its edge), limited to +-0.5 rad, pushed hard
+        const BodyId door = body({100.5f, 1, 0}, {0.5f, 1, 0.05f});
+        JointDesc3D hinge;
+        hinge.kind = JointKind3D::Hinge, hinge.a = door, hinge.anchor = {100, 1, 0}, hinge.axis = {0, 1, 0};
+        hinge.enableLimit = true, hinge.lower = -0.5f, hinge.upper = 0.5f;
+        const JointId h = physics->CreateJoint(hinge);
+        physics->ApplyLinearImpulseToCenter(door, {0, 0, 200});
+        run(120);
+        const float angle = physics->GetJointValue(h);
+        const Vec3 doorPos = physics->GetPosition(door);
+        // a pendulum on a 2 m rope: stays 2 m from the pivot
+        const BodyId bob = body({110, 1, 2}, {0.1f, 0.1f, 0.1f});
+        JointDesc3D rope;
+        rope.kind = JointKind3D::Distance, rope.a = bob, rope.anchor = {110, 1, 2}, rope.anchorB = {110, 1, 0};
+        const JointId r = physics->CreateJoint(rope);
+        run(120);
+        const float ropeLength = (physics->GetPosition(bob) - Vec3{110, 1, 0}).Length();
+        // a slider with a motor at 1 m/s along x, no gravity effect (static guide)
+        const BodyId cart = body({120, 1, 0}, {0.2f, 0.2f, 0.2f});
+        JointDesc3D slide;
+        slide.kind = JointKind3D::Slider, slide.a = cart, slide.anchor = {120, 1, 0}, slide.axis = {1, 0, 0};
+        slide.enableMotor = true, slide.motorSpeed = 1.0f, slide.maxMotorForce = 1000.0f;
+        const JointId sl = physics->CreateJoint(slide);
+        run(120);
+        const float travelled = physics->GetJointValue(sl);
+        // a weld that breaks under a heavy load
+        const BodyId heavy = body({130, 1, 0}, {0.5f, 0.5f, 0.5f});
+        JointDesc3D weld;
+        weld.kind = JointKind3D::Weld, weld.a = heavy, weld.anchor = {130, 1.5f, 0}, weld.breakForce = 500.0f; // weighs ~9800 N
+        const JointId w = physics->CreateJoint(weld);
+        bool broke = false;
+        for (int i = 0; i < 10 && !broke; ++i) { physics->Step(1.0f / 120); for (JointId b : physics->BrokenJoints()) { broke |= b == w; } }
+        std::printf("joints: door %.3f rad (centre z %.2f), rope %.3f m, slider %.3f m in 1 s, weld broke %d, %zu joints left\n", angle, doorPos.z, ropeLength, travelled, int(broke), physics->JointCount());
+        CHECK(h.IsValid() && r.IsValid() && sl.IsValid() && std::fabs(angle) <= 0.52f && std::fabs(angle) > 0.3f && std::fabs(ropeLength - 2.0f) < 0.02f &&
+              std::fabs(travelled - 1.0f) < 0.05f && broke && !physics->IsValid(w) && physics->JointCount() == 3);
+        physics->DestroyJoint(sl);
+        CHECK(physics->JointCount() == 2 && !physics->IsValid(sl));
+        // a heightfield ramp (height = x / 4 over 16 m): a ball dropped at x = 8 rests near height 2 + its radius
+        std::vector<float> heights(17 * 17);
+        for (int z = 0; z < 17; ++z) { for (int x = 0; x < 17; ++x) { heights[std::size_t(z * 17 + x)] = float(x) / 4.0f; } }
+        BodyDesc3D gd;
+        gd.type = BodyType::Static, gd.position = {200, 0, 0};
+        const BodyId terrain = physics->CreateBody(gd);
+        ShapeDesc3D hf;
+        hf.kind = ShapeKind3D::HeightField, hf.heights = heights, hf.countX = 17, hf.countZ = 17, hf.cellSize = 1.0f;
+        CHECK(physics->AddShape(terrain, hf).IsValid());
+        const auto down = physics->RayCast({208, 10, 8}, {0, -20, 0}, {});
+        std::printf("heightfield: ray hit at y %.3f (want 2.000)\n", down ? down->point.y : -1.0f);
+        CHECK(down && std::fabs(down->point.y - 2.0f) < 0.02f && down->normal.y > 0.9f && down->normal.x < -0.2f);
+        physics->DestroyBody(terrain);
+    }
     std::printf("physics 3D: sphere rests at %.3f, hull on mesh, ray, sensor, cleanup\n", ts.position.y);
 }
 
@@ -4448,6 +4562,9 @@ void TestNetModuleRollback() {
     macro::FrameTime time;
     time.unscaledDeltaTime = 1.0f / 60.0f;
     macro::EngineContext x0, x1;
+    macro::Logger log;
+    log.AddSink(std::make_unique<macro::ConsoleLogSink>());
+    x0.log = x1.log = &log;
     x0.config = &c0, x0.services = &s0, x0.time = &time;
     x1.config = &c1, x1.services = &s1, x1.time = &time;
     NetModule m0(std::make_unique<LoopbackTransport>(net)), m1(std::make_unique<LoopbackTransport>(net));
@@ -4455,6 +4572,7 @@ void TestNetModuleRollback() {
     m0.UseRollback(g0, 2, [&](std::span<std::byte> in) { in[0] = std::byte(std::uint8_t(frame / 7 % 5)); });
     m1.UseRollback(g1, 2, [&](std::span<std::byte> in) { in[1] = std::byte(std::uint8_t(frame / 11 % 3)); });
     CHECK(m0.Initialize(x0) && m1.Initialize(x1) && m0.Rollback() && m1.Rollback() && s0.Get<ISession>() == m0.Rollback());
+    if (!m0.Rollback() || !m1.Rollback()) { return; }
     for (; frame < 600 && (g0.after.size() < 200 || g1.after.size() < 200); ++frame) {
         net.Advance(1000.0 / 60.0);
         m0.BeginFrame(x0), m1.BeginFrame(x1);
@@ -6283,7 +6401,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "depth") { TestDepthExport(); TestDepthExport(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "chat") { TestChatRoom(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "physics3d") { TestPhysics3D(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "physics3d") { TestPhysicsJoints2D(); TestPhysics3D(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "codecs") { TestMediaCodecs(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "clock") { TestClockSync(); return g_failures == 0 ? 0 : 1; }
@@ -6392,6 +6510,7 @@ int main() {
     TestPrePassDepth(gfx::Backend::Vulkan);
     TestPostEffects();
     TestPostEffects(gfx::Backend::Vulkan);
+    TestPhysicsJoints2D();
     TestPhysics3D();
     TestMediaCodecs();
     TestCommandLine();

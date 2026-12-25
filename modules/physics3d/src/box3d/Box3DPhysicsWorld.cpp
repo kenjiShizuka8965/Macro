@@ -36,6 +36,19 @@ Vec3 FromPos(b3Pos p) { return {float(p.x), float(p.y), float(p.z)}; }
 b3Pos ToPos(Vec3 v) { return ToB3(v); }
 Vec3 FromPos(b3Pos p) { return FromB3(p); }
 #endif
+b3JointId ToB3(JointId id) { return BitCast<b3JointId>(id.value); }
+JointId FromB3(b3JointId id) { return JointId{BitCast<std::uint64_t>(id)}; }
+/// The rotation that turns unit vector `from` into unit vector `to` (shortest arc).
+Quat FromTo(Vec3 from, Vec3 to) {
+    const float d = Dot(from, to);
+    if (d < -0.99999f) { // opposite: half a turn about any perpendicular axis
+        Vec3 axis = Cross({1, 0, 0}, from);
+        if (Dot(axis, axis) < 1e-6f) { axis = Cross({0, 1, 0}, from); }
+        return Quat::AxisAngle(axis.Normalized(), 3.14159265f);
+    }
+    const Vec3 c = Cross(from, to);
+    return Quat{c.x, c.y, c.z, 1.0f + d}.Normalized();
+}
 b3Filter ToB3(const CollisionFilter& f) {
     b3Filter out = b3DefaultFilter();
     out.categoryBits = f.category, out.maskBits = f.mask, out.groupIndex = f.group;
@@ -60,10 +73,15 @@ public:
             for (b3MeshData* m : meshes) { b3DestroyMesh(m); }
         }
         m_meshes.clear();
-        m_entities.clear();
+        for (auto& [body, fields] : m_heightFields) {
+            for (b3HeightFieldData* h : fields) { b3DestroyHeightField(h); }
+        }
+        m_heightFields.clear();
+        m_entities.clear(), m_joints.clear(), m_broken.clear(), m_ground = {};
     }
     void Step(float dt) override {
         b3World_Step(m_world, dt, m_subSteps);
+        BreakJoints();
         GatherEvents();
     }
     void SetGravity(Vec3 g) override { b3World_SetGravity(m_world, ToB3(g)); }
@@ -92,8 +110,148 @@ public:
             for (b3MeshData* m : it->second) { b3DestroyMesh(m); }
             m_meshes.erase(it);
         }
+        if (const auto it = m_heightFields.find(body.value); it != m_heightFields.end()) {
+            for (b3HeightFieldData* h : it->second) { b3DestroyHeightField(h); }
+            m_heightFields.erase(it);
+        }
     }
     bool IsValid(BodyId body) const override { return body.IsValid() && b3Body_IsValid(ToB3(body)); }
+    // ---- joints ----
+    /// A world frame (point + rotation) expressed in a body's frame.
+    b3Transform LocalFrame(b3BodyId body, Vec3 point, Quat rotation) const {
+        const b3WorldTransform t = b3Body_GetTransform(body);
+        const Quat bq = FromB3(t.q), inv = bq.Conjugate();
+        return {ToB3(inv.Rotate(point - FromPos(t.p))), ToB3((inv * rotation).Normalized())};
+    }
+    b3BodyId Ground() {
+        if (!b3Body_IsValid(m_ground)) {
+            b3BodyDef def = b3DefaultBodyDef();
+            def.type = b3_staticBody;
+            m_ground = b3CreateBody(m_world, &def);
+        }
+        return m_ground;
+    }
+    JointId CreateJoint(const JointDesc3D& d) override {
+        if (!IsValid(d.a)) { return {}; }
+        const b3BodyId a = ToB3(d.a), b = IsValid(d.b) ? ToB3(d.b) : Ground();
+        const Vec3 axis = Dot(d.axis, d.axis) > 1e-12f ? d.axis.Normalized() : Vec3{0, 1, 0};
+        auto base = [&](b3JointDef& j, Quat frame, Vec3 pointB) {
+            j.bodyIdA = a, j.bodyIdB = b, j.collideConnected = d.collideConnected;
+            j.localFrameA = LocalFrame(a, d.anchor, frame), j.localFrameB = LocalFrame(b, pointB, frame);
+        };
+        b3JointId id{};
+        switch (d.kind) {
+        case JointKind3D::Hinge: { // Box3D: rotation about the frames' z axis
+            b3RevoluteJointDef j = b3DefaultRevoluteJointDef();
+            base(j.base, FromTo({0, 0, 1}, axis), d.anchor);
+            j.enableLimit = d.enableLimit, j.lowerAngle = d.lower, j.upperAngle = d.upper;
+            j.enableMotor = d.enableMotor, j.motorSpeed = d.motorSpeed, j.maxMotorTorque = d.maxMotorForce;
+            j.enableSpring = d.enableSpring, j.hertz = d.hertz, j.dampingRatio = d.dampingRatio;
+            id = b3CreateRevoluteJoint(m_world, &j);
+            break;
+        }
+        case JointKind3D::Slider: { // along frame A's x axis
+            b3PrismaticJointDef j = b3DefaultPrismaticJointDef();
+            base(j.base, FromTo({1, 0, 0}, axis), d.anchor);
+            j.enableLimit = d.enableLimit, j.lowerTranslation = d.lower, j.upperTranslation = d.upper;
+            j.enableMotor = d.enableMotor, j.motorSpeed = d.motorSpeed, j.maxMotorForce = d.maxMotorForce;
+            j.enableSpring = d.enableSpring, j.hertz = d.hertz, j.dampingRatio = d.dampingRatio;
+            id = b3CreatePrismaticJoint(m_world, &j);
+            break;
+        }
+        case JointKind3D::Ball: { // cone about frame A's z axis
+            b3SphericalJointDef j = b3DefaultSphericalJointDef();
+            base(j.base, FromTo({0, 0, 1}, axis), d.anchor);
+            j.enableConeLimit = d.coneAngle > 0, j.coneAngle = d.coneAngle;
+            j.enableSpring = d.enableSpring, j.hertz = d.hertz, j.dampingRatio = d.dampingRatio;
+            id = b3CreateSphericalJoint(m_world, &j);
+            break;
+        }
+        case JointKind3D::Distance: {
+            b3DistanceJointDef j = b3DefaultDistanceJointDef();
+            base(j.base, Quat{}, d.anchorB);
+            const float now = (d.anchorB - d.anchor).Length();
+            j.length = d.length > 0 ? d.length : now;
+            j.enableLimit = d.enableLimit, j.minLength = d.lower, j.maxLength = d.upper > 0 ? d.upper : j.length;
+            j.enableSpring = d.enableSpring, j.hertz = d.hertz, j.dampingRatio = d.dampingRatio;
+            j.enableMotor = d.enableMotor, j.motorSpeed = d.motorSpeed, j.maxMotorForce = d.maxMotorForce;
+            id = b3CreateDistanceJoint(m_world, &j);
+            break;
+        }
+        case JointKind3D::Weld: {
+            b3WeldJointDef j = b3DefaultWeldJointDef();
+            base(j.base, Quat{}, d.anchor);
+            if (d.enableSpring) { j.linearHertz = j.angularHertz = d.hertz, j.linearDampingRatio = j.angularDampingRatio = d.dampingRatio; }
+            id = b3CreateWeldJoint(m_world, &j);
+            break;
+        }
+        case JointKind3D::Wheel: { // frame A: x = suspension; frame B: z = spin axis
+            b3WheelJointDef j = b3DefaultWheelJointDef();
+            const Vec3 up = Dot(d.suspensionAxis, d.suspensionAxis) > 1e-12f ? d.suspensionAxis.Normalized() : Vec3{0, 1, 0};
+            j.base.bodyIdA = a, j.base.bodyIdB = b, j.base.collideConnected = d.collideConnected;
+            j.base.localFrameA = LocalFrame(a, d.anchor, FromTo({1, 0, 0}, up));
+            j.base.localFrameB = LocalFrame(b, d.anchor, FromTo({0, 0, 1}, axis));
+            j.enableSuspensionSpring = true, j.suspensionHertz = d.hertz > 0 ? d.hertz : 4.0f, j.suspensionDampingRatio = d.dampingRatio;
+            j.enableSuspensionLimit = d.enableLimit, j.lowerSuspensionLimit = d.lower, j.upperSuspensionLimit = d.upper;
+            j.enableSpinMotor = d.enableMotor, j.spinSpeed = d.motorSpeed, j.maxSpinTorque = d.maxMotorForce;
+            id = b3CreateWheelJoint(m_world, &j);
+            break;
+        }
+        }
+        if (!b3Joint_IsValid(id)) { return {}; }
+        const JointId out = FromB3(id);
+        m_joints[out.value] = {d.kind, d.breakForce};
+        return out;
+    }
+    void DestroyJoint(JointId joint) override {
+        if (IsValid(joint)) { b3DestroyJoint(ToB3(joint), true); }
+        m_joints.erase(joint.value);
+    }
+    bool IsValid(JointId joint) const override { return joint.IsValid() && b3Joint_IsValid(ToB3(joint)); }
+    float GetJointValue(JointId joint) const override {
+        const auto it = m_joints.find(joint.value);
+        if (it == m_joints.end() || !IsValid(joint)) { return 0; }
+        switch (it->second.kind) {
+        case JointKind3D::Hinge: return b3RevoluteJoint_GetAngle(ToB3(joint));
+        case JointKind3D::Slider: return b3PrismaticJoint_GetTranslation(ToB3(joint));
+        case JointKind3D::Distance: return b3DistanceJoint_GetCurrentLength(ToB3(joint));
+        default: return 0;
+        }
+    }
+    Vec3 GetJointForce(JointId joint) const override { return IsValid(joint) ? FromB3(b3Joint_GetConstraintForce(ToB3(joint))) : Vec3{}; }
+    void SetJointMotor(JointId joint, bool enable, float speed, float maxForce) override {
+        const auto it = m_joints.find(joint.value);
+        if (it == m_joints.end() || !IsValid(joint)) { return; }
+        const b3JointId j = ToB3(joint);
+        switch (it->second.kind) {
+        case JointKind3D::Hinge: b3RevoluteJoint_EnableMotor(j, enable), b3RevoluteJoint_SetMotorSpeed(j, speed), b3RevoluteJoint_SetMaxMotorTorque(j, maxForce); break;
+        case JointKind3D::Slider: b3PrismaticJoint_EnableMotor(j, enable), b3PrismaticJoint_SetMotorSpeed(j, speed), b3PrismaticJoint_SetMaxMotorForce(j, maxForce); break;
+        case JointKind3D::Wheel: b3WheelJoint_EnableSpinMotor(j, enable), b3WheelJoint_SetSpinMotorSpeed(j, speed), b3WheelJoint_SetMaxSpinTorque(j, maxForce); break;
+        default: break;
+        }
+        b3Joint_WakeBodies(j);
+    }
+    void SetWheelSteering(JointId joint, float angle) override {
+        const auto it = m_joints.find(joint.value);
+        if (it == m_joints.end() || it->second.kind != JointKind3D::Wheel || !IsValid(joint)) { return; }
+        b3WheelJoint_EnableSteering(ToB3(joint), true), b3WheelJoint_SetTargetSteeringAngle(ToB3(joint), angle);
+        b3Joint_WakeBodies(ToB3(joint));
+    }
+    std::span<const JointId> BrokenJoints() const override { return m_broken; }
+    std::size_t JointCount() const override { return m_joints.size(); }
+    void BreakJoints() {
+        m_broken.clear();
+        for (auto it = m_joints.begin(); it != m_joints.end();) {
+            const JointId id{it->first};
+            if (!IsValid(id)) { it = m_joints.erase(it); continue; } // (went with a destroyed body)
+            if (it->second.breakForce > 0 && GetJointForce(id).Length() > it->second.breakForce) {
+                b3DestroyJoint(ToB3(id), true), m_broken.push_back(id), it = m_joints.erase(it);
+                continue;
+            }
+            ++it;
+        }
+    }
+
     std::size_t BodyCount() const override { return m_entities.size(); }
 
     ShapeId AddShape(BodyId body, const ShapeDesc3D& s) override {
@@ -151,6 +309,20 @@ public:
             if (!data) { return {}; }
             m_meshes[body.value].push_back(data); // the shape refers to it: freed with the body
             return FromB3(b3CreateMeshShape(b, &def, data, b3Vec3{1, 1, 1}));
+        }
+        case ShapeKind3D::HeightField: {
+            if (s.countX < 2 || s.countZ < 2 || s.heights.size() < std::size_t(s.countX) * std::size_t(s.countZ) || s.cellSize <= 0) { return {}; }
+            std::vector<float> heights(s.heights.begin(), s.heights.begin() + std::ptrdiff_t(s.countX) * s.countZ);
+            const auto [lo, hi] = std::minmax_element(heights.begin(), heights.end());
+            b3HeightFieldDef hf{};
+            hf.heights = heights.data();
+            hf.scale = {s.cellSize, 1.0f, s.cellSize};
+            hf.countX = s.countX, hf.countZ = s.countZ;
+            hf.globalMinimumHeight = *lo, hf.globalMaximumHeight = *hi > *lo ? *hi : *lo + 1.0f;
+            b3HeightFieldData* data = b3CreateHeightField(&hf); // (quantised copy: no pointer to `heights` kept)
+            if (!data) { return {}; }
+            m_heightFields[body.value].push_back(data);
+            return FromB3(b3CreateHeightFieldShape(b, &def, data));
         }
         }
         return {};
@@ -278,7 +450,12 @@ private:
     int m_subSteps = 4;
     std::unordered_map<std::uint64_t, Entity> m_entities;
     std::unordered_map<std::uint64_t, std::vector<b3MeshData*>> m_meshes;
+    std::unordered_map<std::uint64_t, std::vector<b3HeightFieldData*>> m_heightFields;
     std::vector<Moved> m_moved;
+    struct JointInfo { JointKind3D kind; float breakForce; };
+    std::unordered_map<std::uint64_t, JointInfo> m_joints;
+    std::vector<JointId> m_broken;
+    b3BodyId m_ground{}; ///< the static body joints to "the world" attach to
     std::vector<ContactPair3D> m_begins, m_ends;
     std::vector<SensorPair> m_sensorBegins, m_sensorEnds;
 };

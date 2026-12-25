@@ -34,6 +34,8 @@ ShapeId FromB2(b2ShapeId id) { return ShapeId{BitCast<std::uint64_t>(id)}; }
 b2Vec2 ToB2(Vec2 v) { return {v.x, v.y}; }
 Vec2 FromB2(b2Vec2 v) { return {v.x, v.y}; }
 
+b2JointId ToB2(JointId id) { return BitCast<b2JointId>(id.value); }
+JointId FromB2(b2JointId id) { return JointId{BitCast<std::uint64_t>(id)}; }
 b2Filter ToB2(const CollisionFilter& f) {
     b2Filter out = b2DefaultFilter();
     out.categoryBits = f.category;
@@ -84,11 +86,12 @@ public:
     void Shutdown() override {
         if (b2World_IsValid(m_world)) { b2DestroyWorld(m_world); }
         m_world = b2_nullWorldId;
-        m_entities.clear();
+        m_entities.clear(), m_joints.clear(), m_broken.clear(), m_ground = b2_nullBodyId;
     }
 
     void Step(float dt) override {
         b2World_Step(m_world, dt, m_subSteps);
+        BreakJoints();
         GatherEvents();
     }
 
@@ -117,6 +120,122 @@ public:
     }
 
     bool IsValid(BodyId body) const override { return body.IsValid() && b2Body_IsValid(ToB2(body)); }
+    // ---- joints ----
+    b2Transform LocalFrame(b2BodyId body, Vec2 point, float angle) const {
+        const b2Transform t = b2Body_GetTransform(body);
+        return {b2InvTransformPoint(t, ToB2(point)), b2MakeRot(angle - b2Rot_GetAngle(t.q))};
+    }
+    b2BodyId Ground() {
+        if (!b2Body_IsValid(m_ground)) {
+            b2BodyDef def = b2DefaultBodyDef();
+            m_ground = b2CreateBody(m_world, &def);
+        }
+        return m_ground;
+    }
+    JointId CreateJoint(const JointDesc2D& d) override {
+        if (!IsValid(d.a)) { return {}; }
+        const b2BodyId a = ToB2(d.a), b = IsValid(d.b) ? ToB2(d.b) : Ground();
+        const Vec2 axis = d.axis.Length() > 1e-6f ? d.axis / d.axis.Length() : Vec2{0, 1};
+        const float axisAngle = std::atan2(axis.y, axis.x); // (sliders and wheels move along frame A's x axis)
+        auto base = [&](b2JointDef& j, float angle, Vec2 pointB) {
+            j.bodyIdA = a, j.bodyIdB = b, j.collideConnected = d.collideConnected;
+            j.localFrameA = LocalFrame(a, d.anchor, angle), j.localFrameB = LocalFrame(b, pointB, angle);
+        };
+        b2JointId id = b2_nullJointId;
+        switch (d.kind) {
+        case JointKind2D::Hinge: {
+            b2RevoluteJointDef j = b2DefaultRevoluteJointDef();
+            base(j.base, 0.0f, d.anchor);
+            j.enableLimit = d.enableLimit, j.lowerAngle = d.lower, j.upperAngle = d.upper;
+            j.enableMotor = d.enableMotor, j.motorSpeed = d.motorSpeed, j.maxMotorTorque = d.maxMotorForce;
+            j.enableSpring = d.enableSpring, j.hertz = d.hertz, j.dampingRatio = d.dampingRatio;
+            id = b2CreateRevoluteJoint(m_world, &j);
+            break;
+        }
+        case JointKind2D::Slider: {
+            b2PrismaticJointDef j = b2DefaultPrismaticJointDef();
+            base(j.base, axisAngle, d.anchor);
+            j.enableLimit = d.enableLimit, j.lowerTranslation = d.lower, j.upperTranslation = d.upper;
+            j.enableMotor = d.enableMotor, j.motorSpeed = d.motorSpeed, j.maxMotorForce = d.maxMotorForce;
+            j.enableSpring = d.enableSpring, j.hertz = d.hertz, j.dampingRatio = d.dampingRatio;
+            id = b2CreatePrismaticJoint(m_world, &j);
+            break;
+        }
+        case JointKind2D::Distance: {
+            b2DistanceJointDef j = b2DefaultDistanceJointDef();
+            base(j.base, 0.0f, d.anchorB);
+            j.length = d.length > 0 ? d.length : (d.anchorB - d.anchor).Length();
+            j.enableLimit = d.enableLimit, j.minLength = d.lower, j.maxLength = d.upper > 0 ? d.upper : j.length;
+            j.enableSpring = d.enableSpring, j.hertz = d.hertz, j.dampingRatio = d.dampingRatio;
+            j.enableMotor = d.enableMotor, j.motorSpeed = d.motorSpeed, j.maxMotorForce = d.maxMotorForce;
+            id = b2CreateDistanceJoint(m_world, &j);
+            break;
+        }
+        case JointKind2D::Weld: {
+            b2WeldJointDef j = b2DefaultWeldJointDef();
+            base(j.base, 0.0f, d.anchor);
+            if (d.enableSpring) { j.linearHertz = j.angularHertz = d.hertz, j.linearDampingRatio = j.angularDampingRatio = d.dampingRatio; }
+            id = b2CreateWeldJoint(m_world, &j);
+            break;
+        }
+        case JointKind2D::Wheel: {
+            b2WheelJointDef j = b2DefaultWheelJointDef();
+            base(j.base, axisAngle, d.anchor);
+            j.enableSpring = true, j.hertz = d.hertz > 0 ? d.hertz : 4.0f, j.dampingRatio = d.dampingRatio;
+            j.enableLimit = d.enableLimit, j.lowerTranslation = d.lower, j.upperTranslation = d.upper;
+            j.enableMotor = d.enableMotor, j.motorSpeed = d.motorSpeed, j.maxMotorTorque = d.maxMotorForce;
+            id = b2CreateWheelJoint(m_world, &j);
+            break;
+        }
+        }
+        if (!b2Joint_IsValid(id)) { return {}; }
+        const JointId out = FromB2(id);
+        m_joints[out.value] = {d.kind, d.breakForce};
+        return out;
+    }
+    void DestroyJoint(JointId joint) override {
+        if (IsValid(joint)) { b2DestroyJoint(ToB2(joint)); }
+        m_joints.erase(joint.value);
+    }
+    bool IsValid(JointId joint) const override { return joint.IsValid() && b2Joint_IsValid(ToB2(joint)); }
+    float GetJointValue(JointId joint) const override {
+        const auto it = m_joints.find(joint.value);
+        if (it == m_joints.end() || !IsValid(joint)) { return 0; }
+        switch (it->second.kind) {
+        case JointKind2D::Hinge: return b2RevoluteJoint_GetCurrentAngle(ToB2(joint));
+        case JointKind2D::Slider: return b2PrismaticJoint_GetCurrentTranslation(ToB2(joint));
+        case JointKind2D::Distance: return b2DistanceJoint_GetCurrentLength(ToB2(joint));
+        default: return 0;
+        }
+    }
+    Vec2 GetJointForce(JointId joint) const override { return IsValid(joint) ? FromB2(b2Joint_GetConstraintForce(ToB2(joint))) : Vec2{}; }
+    void SetJointMotor(JointId joint, bool enable, float speed, float maxForce) override {
+        const auto it = m_joints.find(joint.value);
+        if (it == m_joints.end() || !IsValid(joint)) { return; }
+        const b2JointId j = ToB2(joint);
+        switch (it->second.kind) {
+        case JointKind2D::Hinge: b2RevoluteJoint_EnableMotor(j, enable), b2RevoluteJoint_SetTargetMotorSpeed(j, speed), b2RevoluteJoint_SetMaxMotorTorque(j, maxForce); break;
+        case JointKind2D::Slider: b2PrismaticJoint_EnableMotor(j, enable), b2PrismaticJoint_SetTargetMotorSpeed(j, speed), b2PrismaticJoint_SetMaxMotorForce(j, maxForce); break;
+        case JointKind2D::Wheel: b2WheelJoint_EnableMotor(j, enable), b2WheelJoint_SetTargetMotorSpeed(j, speed), b2WheelJoint_SetMaxMotorTorque(j, maxForce); break;
+        default: break;
+        }
+        b2Joint_WakeBodies(j);
+    }
+    std::span<const JointId> BrokenJoints() const override { return m_broken; }
+    std::size_t JointCount() const override { return m_joints.size(); }
+    void BreakJoints() {
+        m_broken.clear();
+        for (auto it = m_joints.begin(); it != m_joints.end();) {
+            const JointId id{it->first};
+            if (!IsValid(id)) { it = m_joints.erase(it); continue; }
+            if (it->second.breakForce > 0 && GetJointForce(id).Length() > it->second.breakForce) {
+                b2DestroyJoint(ToB2(id)), m_broken.push_back(id), it = m_joints.erase(it);
+                continue;
+            }
+            ++it;
+        }
+    }
+
 
     ShapeId AddShape(BodyId body, const ShapeDesc& s) override {
         b2ShapeDef def = b2DefaultShapeDef();
@@ -346,6 +465,10 @@ private:
     b2WorldId m_world = b2_nullWorldId;
     int m_subSteps = 4;
     std::unordered_map<std::uint64_t, Entity> m_entities;
+    struct JointInfo { JointKind2D kind; float breakForce; };
+    std::unordered_map<std::uint64_t, JointInfo> m_joints;
+    std::vector<JointId> m_broken;
+    b2BodyId m_ground = b2_nullBodyId;
     std::vector<ContactPair> m_begins, m_ends;
     std::vector<SensorPair> m_sensorBegins, m_sensorEnds;
 };

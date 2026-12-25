@@ -27,7 +27,7 @@ struct BodyDesc3D {
     Entity entity{};            ///< owner, reported back in contacts and ray hits
 };
 
-enum class ShapeKind3D : std::uint8_t { Sphere, Box, Capsule, Hull, Mesh };
+enum class ShapeKind3D : std::uint8_t { Sphere, Box, Capsule, Hull, Mesh, HeightField };
 
 struct ShapeDesc3D {
     ShapeKind3D kind = ShapeKind3D::Box;
@@ -38,10 +38,46 @@ struct ShapeDesc3D {
     Vec3 capsuleEnd{0, 1, 0};     ///< capsule: second centre
     std::span<const Vec3> points; ///< hull: points (the convex hull of them is built); mesh: vertices
     std::span<const std::uint32_t> indices; ///< mesh: triangles (static bodies only)
+    /// HeightField (static bodies; terrain): heights[x + z * countX] in metres, a grid of countX by countZ points
+    /// `cellSize` apart, its corner at the body's position, x along +X, z along +Z. Cheaper than a mesh.
+    std::span<const float> heights;
+    int countX = 0, countZ = 0;
+    float cellSize = 1.0f;
     float density = 1000.0f;      ///< kg/m^3 (water); about 7800 for steel, 500 for wood
     float friction = 0.6f, restitution = 0.0f;
     bool isSensor = false;
     CollisionFilter filter{};
+};
+
+/// Joints connect two bodies (b may be a static body for "pinned to the world"). Positions and axes are in world space
+/// at creation; the joint remembers them relative to each body.
+enum class JointKind3D : std::uint8_t {
+    Hinge,    ///< rotation about `axis` through `anchor` (doors, wheels on an axle, levers); limit / motor / spring: angle
+    Slider,   ///< translation along `axis` (pistons, elevators, drawers); limit / motor / spring: distance from the start
+    Ball,     ///< rotation about `anchor` in every direction (shoulders, chains); `coneAngle` limits the swing about `axis`
+    Distance, ///< keeps `anchor` (on a) and `anchorB` (on b) at `length` (ropes with limit, springs with spring on)
+    Weld,     ///< glues the two bodies (stiff, or soft with spring)
+    Wheel,    ///< spins about `axis`, suspension along `suspensionAxis` (spring), optional steering (motor = drive)
+};
+
+struct JointDesc3D {
+    JointKind3D kind = JointKind3D::Hinge;
+    BodyId a{}, b{};
+    Vec3 anchor{};                     ///< world point the joint acts at (on a; Distance: a's end)
+    Vec3 anchorB{};                    ///< Distance: b's end
+    Vec3 axis{0, 1, 0};                ///< hinge / slide / spin axis, ball cone centre (world, normalised by the backend)
+    Vec3 suspensionAxis{0, 1, 0};      ///< Wheel: the suspension's direction (usually up)
+    bool collideConnected = false;
+    bool enableLimit = false;
+    float lower = 0, upper = 0;        ///< Hinge: radians; Slider: metres; Distance: min / max length; Wheel: suspension travel
+    float coneAngle = 0;               ///< Ball: the swing limit (radians; 0 = none)
+    bool enableMotor = false;
+    float motorSpeed = 0;              ///< rad/s or m/s (Wheel: spin)
+    float maxMotorForce = 0;           ///< N or N m
+    bool enableSpring = false;
+    float hertz = 0, dampingRatio = 0.7f; ///< spring stiffness as a frequency (Weld: softness; Wheel: suspension)
+    float length = 0;                  ///< Distance: rest length (0: the distance at creation)
+    float breakForce = 0;              ///< N: past it the joint breaks (BrokenJoints); 0 = never
 };
 
 struct RayHit3D {
@@ -106,6 +142,21 @@ public:
     virtual void ApplyForceToCenter(BodyId body, Vec3 force) = 0;
     virtual void ApplyTorque(BodyId body, Vec3 torque) = 0;
     virtual void ApplyLinearImpulseToCenter(BodyId body, Vec3 impulse) = 0;
+
+    // Joints (backends without them return an invalid id).
+    virtual JointId CreateJoint(const JointDesc3D& desc) { (void)desc; return {}; }
+    virtual void DestroyJoint(JointId joint) { (void)joint; }
+    virtual bool IsValid(JointId joint) const { (void)joint; return false; }
+    /// Hinge: angle (rad); Slider: translation (m); Distance: current length; Wheel: suspension travel.
+    virtual float GetJointValue(JointId joint) const { (void)joint; return 0; }
+    /// The force the joint applied in the last step (N): what breaking compares with.
+    virtual Vec3 GetJointForce(JointId joint) const { (void)joint; return {}; }
+    virtual void SetJointMotor(JointId joint, bool enable, float speed, float maxForce) { (void)joint, (void)enable, (void)speed, (void)maxForce; }
+    /// Wheel: the steering angle (rad) the steering spring turns towards.
+    virtual void SetWheelSteering(JointId joint, float angle) { (void)joint, (void)angle; }
+    /// Joints that broke in the last Step (already destroyed).
+    virtual std::span<const JointId> BrokenJoints() const { return {}; }
+    virtual std::size_t JointCount() const { return 0; }
 
     virtual std::optional<RayHit3D> RayCast(Vec3 origin, Vec3 translation, const CollisionFilter& filter) const = 0;
     /// Sweeps a mover capsule (relative to origin) by translation; returns the fraction that is free (1 = no hit).

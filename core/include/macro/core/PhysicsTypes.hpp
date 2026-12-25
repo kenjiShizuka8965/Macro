@@ -18,6 +18,12 @@ struct ShapeId {
     constexpr bool operator==(const ShapeId&) const noexcept = default;
 };
 
+struct JointId {
+    std::uint64_t value = 0;
+    constexpr bool IsValid() const noexcept { return value != 0; }
+    constexpr bool operator==(const JointId&) const noexcept = default;
+};
+
 enum class BodyType : std::uint8_t { Static, Kinematic, Dynamic };
 
 struct CollisionFilter {

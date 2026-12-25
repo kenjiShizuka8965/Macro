@@ -49,6 +49,31 @@ struct ShapeDesc {
     CollisionFilter filter{};
 };
 
+/// Joints between two bodies (b invalid: pinned to the world). Points are world positions at creation.
+enum class JointKind2D : std::uint8_t {
+    Hinge,    ///< rotation about `anchor` (wheels, doors, ragdoll limbs); limit / motor / spring: angle
+    Slider,   ///< translation along `axis` (pistons, lifts); limit / motor / spring: distance
+    Distance, ///< `anchor` (on a) and `anchorB` (on b) kept at `length` (ropes with limit, springs)
+    Weld,     ///< glued (soft with spring)
+    Wheel,    ///< free spin with suspension along `axis` (a car's wheel; motor = drive)
+};
+
+struct JointDesc2D {
+    JointKind2D kind = JointKind2D::Hinge;
+    BodyId a{}, b{};
+    Vec2 anchor{}, anchorB{};
+    Vec2 axis{0, 1};          ///< Slider: direction; Wheel: suspension direction
+    bool collideConnected = false;
+    bool enableLimit = false;
+    float lower = 0, upper = 0;
+    bool enableMotor = false;
+    float motorSpeed = 0, maxMotorForce = 0;
+    bool enableSpring = false;
+    float hertz = 0, dampingRatio = 0.7f;
+    float length = 0;         ///< Distance: rest length (0: the distance at creation)
+    float breakForce = 0;     ///< N; 0 = never breaks
+};
+
 struct RayHit {
     Entity entity{};
     BodyId body{};
@@ -116,6 +141,17 @@ public:
     virtual void ApplyLinearImpulse(BodyId body, Vec2 impulse, Vec2 worldPoint) = 0;
 
     // queries
+    // Joints (backends without them return an invalid id).
+    virtual JointId CreateJoint(const JointDesc2D& desc) { (void)desc; return {}; }
+    virtual void DestroyJoint(JointId joint) { (void)joint; }
+    virtual bool IsValid(JointId joint) const { (void)joint; return false; }
+    /// Hinge: angle; Slider: translation; Distance: length.
+    virtual float GetJointValue(JointId joint) const { (void)joint; return 0; }
+    virtual Vec2 GetJointForce(JointId joint) const { (void)joint; return {}; }
+    virtual void SetJointMotor(JointId joint, bool enable, float speed, float maxForce) { (void)joint, (void)enable, (void)speed, (void)maxForce; }
+    virtual std::span<const JointId> BrokenJoints() const { return {}; }
+    virtual std::size_t JointCount() const { return 0; }
+
     virtual std::optional<RayHit> RayCast(Vec2 origin, Vec2 translation, const CollisionFilter& filter) const = 0;
     virtual void QueryAabb(const Rect& area, const CollisionFilter& filter, std::vector<Entity>& out) const = 0;
 
