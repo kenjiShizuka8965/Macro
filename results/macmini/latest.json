@@ -1,7 +1,7 @@
 {
- "commit": "7494d418db1c8e6c2856314cc3bfaf74227e9b7d8d4dce222c45cb9002661bad",
- "commitNumber": 573,
- "finished": "2026-12-25T02:37:43+00:00",
+ "commit": "bc48a8cd6d293148b686597e95b505be2a43bcea779c8cff851b1baa7b2fad05",
+ "commitNumber": 574,
+ "finished": "2026-12-25T04:10:56+00:00",
  "full": false,
  "host": {
   "cpu": "Apple M1",
@@ -102,6 +102,6 @@
  "machine": "macmini",
  "ok": true,
  "schema": 1,
- "started": "2026-12-25T02:37:42+00:00",
- "subject": "PLAN v2: 2D GI with radiance cascades"
+ "started": "2026-12-25T04:10:56+00:00",
+ "subject": "PLAN v3 (GLM audit + user list); GLM audit in docs/audit"
 }
