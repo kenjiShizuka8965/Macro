@@ -54,6 +54,7 @@
 #include "macro/core/render/Environment.hpp"
 #include "macro/core/Projectiles.hpp"
 #include "macro/core/CrashReport.hpp"
+#include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
 #include <csignal>
 #include <sys/wait.h>
@@ -2329,6 +2330,58 @@ void TestCrashReports() {
     fs::remove_all(dir, ec);
 }
 
+/// Save games: save / load, header, migrations, refusing newer saves, damage -> backup, autosave rotation, missing
+/// content, world round trip.
+void TestSaveGames() {
+    VirtualFileSystem files;
+    files.Mount("save", std::make_unique<MemoryMount>());
+    std::string error;
+    auto obj = [](std::vector<Json::Member> m) { return Json::MakeObject(std::move(m)); };
+    {
+        save::SaveSystem v1(files, {.version = 1, .build = "0.9"});
+        CHECK(v1.Save("slot1", obj({{"gold", Json::MakeNumber(5)}}), {.label = "Harbour", .playSeconds = 61.5, .content = {"dlc.islands"}}, &error));
+        CHECK(!v1.Save("../evil", obj({}), {}, &error) && error == "bad slot name");
+    }
+    // version 2 renamed gold -> coins
+    save::SaveSystem saves(files, {.version = 2, .build = "1.0", .autosaves = 2});
+    saves.AddMigration(1, [](const Json& d) { return Json::MakeObject({{"coins", d["gold"]}}); });
+    const std::string mounted[] = {"base"};
+    auto loaded = saves.Load("slot1", &error, mounted);
+    CHECK(loaded && loaded->data["coins"].Int() == 5 && !loaded->data.Has("gold") && loaded->info.label == "Harbour" && loaded->info.version == 1 &&
+          loaded->info.build == "0.9" && loaded->info.playSeconds == 61.5 && loaded->missingContent.size() == 1 && loaded->missingContent[0] == "dlc.islands" && !loaded->fromBackup);
+    // a save from a newer build is refused
+    {
+        save::SaveSystem v3(files, {.version = 3, .build = "2.0"});
+        CHECK(v3.Save("future", obj({}), {}, &error));
+    }
+    CHECK(!saves.Load("future", &error) && error.find("newer version") != std::string::npos);
+    // overwrite slot1 (the old one becomes the backup), then damage the file: loading falls back to the backup
+    CHECK(saves.Save("slot1", obj({{"coins", Json::MakeNumber(9)}}), {}, &error));
+    auto text = files.ReadText(Uri("save://saves/slot1.save"));
+    if (text) { (*text)[text->size() - 4] ^= 1; files.WriteText(Uri("save://saves/slot1.save"), *text); }
+    loaded = saves.Load("slot1", &error);
+    CHECK(loaded && loaded->fromBackup && loaded->data["coins"].Int() == 5);
+    // autosaves rotate through two slots
+    const std::string a = saves.Autosave(obj({{"n", Json::MakeNumber(1)}}), {}, &error), b = saves.Autosave(obj({{"n", Json::MakeNumber(2)}}), {}, &error);
+    CHECK(a == "autosave-0" && b == "autosave-1");
+    bool autosaveListed = false;
+    for (const save::Info& i : saves.List()) { autosaveListed |= i.autosave && i.slot == "autosave-1"; }
+    CHECK(autosaveListed && saves.List().size() >= 4);
+    CHECK(saves.Delete("future") && !saves.Load("future", &error));
+    // the world round trip
+    World w;
+    const Entity e = w.Create();
+    w.Add(e, Name{"Chest"});
+    const Json data = save::WorldToJson(w);
+    CHECK(saves.Save("world", data, {}, &error));
+    World w2;
+    loaded = saves.Load("world", &error);
+    CHECK(loaded && save::JsonToWorld(w2, loaded->data, &error));
+    bool found = false;
+    w2.Each<Name>([&](Entity, const Name& n) { found |= std::string_view(n.text.data()) == "Chest"; });
+    CHECK(found && save::Crc32("123456789") == 0xCBF43926u);
+}
+
 void TestImuiWidgets() {
     imui::Context ui;
     int goes = 0, stops = 0, step = 0;
@@ -4011,6 +4064,7 @@ int main() {
     TestSkyManager();
     TestProjectiles();
     TestCrashReports();
+    TestSaveGames();
     TestGltfMeshopt();
     TestDialogue();
     TestGltfDraco();

@@ -111,6 +111,7 @@ add_library(macro_core STATIC
     core/src/Bvh.cpp
     core/src/Projectiles.cpp
     core/src/CrashReport.cpp
+    core/src/SaveGame.cpp
     core/src/Celestial.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp
