@@ -2263,3 +2263,13 @@
   list, so environment / probe / decal uniforms after them were read off by 5 when SSR was on. SsrUse::present.
 - Test TestContactShadows (culling filter): 128 px shadow map, a 30 cm cube: floor beside it 0.87 -> 0.30, open floor
   unchanged. lab3d key 3 now = soft + contact shadows. Full module / core / gfx tests and lint pass.
+
+## 2026-12-25 21:52 - occlusion culling for unique meshes
+- IRenderDevice::GpuCulls (new last virtual; gfx true, GL false: full rebuild, epoch bumped). With it (and
+  View3D::gpuCulling, auto-instancing on), Renderer3D::EndView sends every opaque plain draw as an instanced draw,
+  single ones too, and keeps copies off screen (the GPU culls frustum + depth); each instance list keeps the same
+  members in submission order frame to frame (motion vectors pair by index). Groups with nothing on screen are
+  appended after the rest. GL keeps CPU culling and only groups of 2+.
+- Test TestUniqueMeshCulling (culling filter): 600 boxes, each its own mesh: identical picture with and without, and
+  with the depth pyramid counting everything hidden they vanish (go through the occlusion test). Full module /
+  core / gfx tests pass; lab3d gallery + physics screenshots fine.

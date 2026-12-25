@@ -3476,6 +3476,56 @@ static void TestContactShadows() {
     device->Shutdown();
 }
 
+// Unique meshes through the GPU culling: 600 boxes, each its own mesh, become single-instance draws on a device
+// that culls (IRenderDevice::GpuCulls): the picture is the same, and with the depth pyramid scaled to count
+// everything hidden they disappear - so they really go through the occlusion test.
+static void TestUniqueMeshCulling() {
+    auto device = CreateGfxRenderDevice(GraphicsApi::Software);
+    HeadlessGfxContext context;
+    CHECK(device->Initialize(context));
+    CHECK(device->GpuCulls());
+    Renderer3D r3(*device);
+    std::vector<MeshId> meshes;
+    for (int i = 0; i < 600; ++i) { meshes.push_back(r3.CreateMesh(MakeBox({0.4f + 0.001f * float(i % 7), 0.4f, 0.4f}))); }
+    constexpr int N = 64;
+    auto render = [&](bool autoInstance) {
+        Renderer3D::autoInstancing = autoInstance;
+        std::vector<float> px;
+        for (int frame = 0; frame < 3; ++frame) {
+            const TextureId target = r3.CreateViewTarget(N, N);
+            r3.BeginView(target, Mat4::LookAt({0, 3, 12}, {0, 0, 0}), Mat4::Perspective(0.9f, 1, 0.1f, 100), Color::Black());
+            r3.SetAntiAlias(View3D::AntiAlias::None);
+            r3.AddLight(Light3D::Sun(Vec3{0.3f, -1, -0.4f}.Normalized(), Color::White(), 2.0f, false));
+            for (int i = 0; i < 600; ++i) {
+                Material3D m;
+                m.baseColor = Color{0.9f, 0.5f, 0.2f, 1};
+                r3.Draw(meshes[std::size_t(i)], m, Mat4::Translation({float(i % 30) * 0.7f - 10.0f, 0.2f, -float(i / 30) * 0.7f}));
+            }
+            r3.CaptureView([&](gfx::ImageData&& image) { px = std::move(image.rgba); });
+            r3.EndView();
+            RenderFrame f;
+            r3.TakeViews(f.views3D);
+            device->Execute(f);
+            r3.DestroyViewTarget(target);
+        }
+        Renderer3D::autoInstancing = true;
+        return px;
+    };
+    auto diff = [](const std::vector<float>& a, const std::vector<float>& b) {
+        float d = 0;
+        for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) { d = std::max(d, std::fabs(a[i] - b[i])); }
+        return a.empty() || b.empty() || a.size() != b.size() ? 99.0f : d;
+    };
+    const auto plain = render(false), culled = render(true);
+    const std::uint32_t instanced = r3.LastStats().autoInstanced;
+    gfx3d::GfxScene3D::occlusionDepthScale = 0.001f;
+    const auto hidden = render(true);
+    gfx3d::GfxScene3D::occlusionDepthScale = 1.0f;
+    std::printf("unique mesh culling: %u single draws on screen instanced; same picture %.4f; everything counted hidden changes %.3f\n", instanced, diff(plain, culled), diff(plain, hidden));
+    CHECK(instanced >= 400 && diff(plain, culled) < 0.01f && diff(plain, hidden) > 0.2f);
+    device->Shutdown();
+}
+
 static void TestRenderScale() {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
     gfx3d::GfxScene3D scene;
@@ -6862,7 +6912,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -6988,6 +7038,7 @@ int main() {
     TestSoftShadows();
     TestParallaxMapping();
     TestContactShadows();
+    TestUniqueMeshCulling();
     TestGpuCulling();
     TestGpuCulling(gfx::Backend::Vulkan);
     TestOcclusionCulling();

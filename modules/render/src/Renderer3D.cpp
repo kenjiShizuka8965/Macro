@@ -460,13 +460,18 @@ void Renderer3D::EndView() {
     // copies hidden behind other geometry drop out). Copies keep submission order inside a group (their instance
     // indices stay put from frame to frame: the motion vectors pair them by index); the group draws where its
     // nearest copy would have.
+    // On a device that culls on the GPU (frustum + depth: IRenderDevice::GpuCulls), every opaque plain draw goes this
+    // way, single ones too, and copies off screen are kept: the GPU drops them, unique meshes hidden behind walls
+    // drop out like repeated ones, and each list keeps the same instances in the same order from frame to frame
+    // (what the motion vectors pair by index) while the camera turns.
     std::unordered_map<const Candidate*, std::vector<const Candidate*>> groups; // first member -> all members
     std::unordered_map<const Candidate*, const Candidate*> leader;            // member -> first member
+    const bool gpuCulls = autoInstancing && m_view.gpuCulling && m_device.GpuCulls();
     if (autoInstancing) {
         std::unordered_map<std::uint64_t, std::vector<const Candidate*>> byKey;
         for (const Candidate& c : m_candidates) { // (submission order)
             const Draw3D& d = c.draw;
-            if (!c.visible || c.skinned || d.instanceCount != 0 || d.jointCount != 0 || d.vat || d.material.alpha == Material3D::Alpha::Blend || d.material.toon.enabled) { continue; }
+            if (!(c.visible || gpuCulls) || c.skinned || d.instanceCount != 0 || d.jointCount != 0 || d.vat || d.material.alpha == Material3D::Alpha::Blend || d.material.toon.enabled) { continue; }
             std::uint64_t h = 1469598103934665603ull ^ d.mesh.value;
             const auto* bytes = reinterpret_cast<const unsigned char*>(&d.material);
             for (std::size_t i = 0; i < sizeof(Material3D); ++i) { h = (h ^ bytes[i]) * 1099511628211ull; }
@@ -476,7 +481,7 @@ void Renderer3D::EndView() {
             list.push_back(&c);
         }
         for (auto& [key, list] : byKey) {
-            if (list.size() < 2) { continue; }
+            if (list.size() < 2 && !gpuCulls) { continue; }
             for (const Candidate* m : list) { leader[m] = list.front(); }
             groups[list.front()] = std::move(list);
         }
@@ -492,6 +497,17 @@ void Renderer3D::EndView() {
         for (const Candidate* m : g->second) { m_view.instances.push_back(m->draw.world); }
         m_view.draws.push_back(d);
         m_stats.autoInstanced += d.instanceCount;
+        groups.erase(g);
+    }
+    for (const Candidate& c : m_candidates) { // groups with no copy on screen (GpuCulls): still drawn, the GPU culls them
+        if (groups.empty()) { break; }
+        auto g = groups.find(&c);
+        if (g == groups.end()) { continue; }
+        Draw3D d = c.draw;
+        d.world = Mat4{};
+        d.firstInstance = std::uint32_t(m_view.instances.size()), d.instanceCount = std::uint32_t(g->second.size());
+        for (const Candidate* m : g->second) { m_view.instances.push_back(m->draw.world); }
+        m_view.draws.push_back(d);
         groups.erase(g);
     }
     for (const Candidate* c : blended) { m_view.draws.push_back(c->draw); }

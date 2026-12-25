@@ -93,6 +93,9 @@ public:
     virtual float DisplayHeadroom() const { return 1.0f; }
     /// Accessibility colour-vision filter for 3D views (IRenderer3D::SetColorVisionFilter forwards here).
     virtual void SetColorVisionFilter(std::uint8_t vision, float severity, bool simulate) { (void)vision, (void)severity, (void)simulate; }
+    /// The device culls instanced draws itself (frustum + last frame's depth, View3D::gpuCulling): the front end then
+    /// hands it every opaque copy, on screen or not, as instances (gfx). False: the front end culls (GL).
+    virtual bool GpuCulls() const { return false; }
 };
 
 /// Picks the device implementation that matches the context's API (GL family -> GLRenderDevice).

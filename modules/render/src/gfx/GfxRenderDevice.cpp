@@ -272,6 +272,7 @@ public:
         if (m_renderer) { m_renderer->ReleaseTexture("t" + std::to_string(id.value)); } // its GPU memory
     }
     // 3D (GfxScene3D): meshes are kept on the CPU side; gfx uploads them once per backend.
+    bool GpuCulls() const override { return true; }
     bool Supports3D() const override { return true; }
     void SetColorVisionFilter(std::uint8_t vision, float severity, bool simulate) override {
         const access::ColorVision cv = access::ColorVision(std::min<int>(vision, 4));
