@@ -1,7 +1,7 @@
 {
- "commit": "44163d63bb2f1287aeaac3a897bb87b233651830c4633b652c0e7c516d6ee858",
- "commitNumber": 605,
- "finished": "2026-12-25T13:57:06+00:00",
+ "commit": "8e52991d99f8af394243a52430820be2153c2504fd397bd298227ef16895c4c6",
+ "commitNumber": 606,
+ "finished": "2026-12-25T13:59:31+00:00",
  "full": false,
  "host": {
   "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
@@ -89,23 +89,23 @@
   "build": {
    "exit": 1,
    "failures": [
-    "error: failed updating file from .zig-cache\\o\\0a4af45c0ee004f3aa495193014e4e45\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
+    "error: failed updating file from .zig-cache\\o\\06adfd7e64e6235836f3ad3c804f7a60\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
     "error: the following build command exited with code 1:"
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 58.6,
+   "seconds": 17.3,
    "tail": [
     "install",
     "+- install net_probe failure",
-    "error: failed updating file from .zig-cache\\o\\0a4af45c0ee004f3aa495193014e4e45\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
+    "error: failed updating file from .zig-cache\\o\\06adfd7e64e6235836f3ad3c804f7a60\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
     "",
     "Build Summary: 134/136 steps succeeded (1 failed)",
     "install transitive failure",
     "+- install net_probe failure",
     "",
     "error: the following build command exited with code 1:",
-    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0x364f4773 -Doptimize=fast"
+    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0x1a967758 -Doptimize=fast"
    ],
    "timed_out": false
   },
@@ -168,6 +168,6 @@
  "machine": "xtx-win",
  "ok": false,
  "schema": 1,
- "started": "2026-12-25T13:56:05+00:00",
- "subject": "mods: capability/part markers in generated headers, -Dmod-caps / -Dmod-sdk-parts"
+ "started": "2026-12-25T13:59:12+00:00",
+ "subject": "ai: INavigation + GridNavigation backend"
 }
