@@ -197,6 +197,7 @@ public:
         return true;
     }
     void Shutdown(EngineContext&) override {
+        m_sky.reset(); // (its textures go while the renderer is still there)
         if (m_world) { m_world->Shutdown(); }
     }
 

@@ -58,6 +58,8 @@ std::vector<float> GradientSky(Color zenith, Color horizon, Color ground, int wi
 /// 8-bit sRGB pixels to linear floats.
 std::vector<float> LinearFromSrgb(const ImageRgba8& image);
 
+/// Destroy it before the renderer it was made with (its destructor frees its textures there): reset it in your
+/// module's Shutdown.
 class SkyManager {
 public:
     explicit SkyManager(IRenderer3D& renderer) : m_renderer(renderer) {}

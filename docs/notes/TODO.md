@@ -80,7 +80,7 @@
 - [x] USD inherits / specializes, blend shapes, PointInstancer (24 Dec)
 
 ## I. Steamworks
-- [x] steam module (runtime-loaded flat API, no SDK needed to build; 25 Dec) - signed-in checks in MANUAL_TESTS. Was: identity /
+- [x] steam module (runtime-loaded flat API, no SDK needed to build; 24 Dec) - signed-in checks in MANUAL_TESTS. Was: identity /
       friends / avatars, achievements, rich presence, overlay, lobbies, Networking Sockets transport, Workshop as a
       mod source
 

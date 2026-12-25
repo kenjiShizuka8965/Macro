@@ -1815,5 +1815,5 @@
 - USD: inherits / specializes (class prims, strength order kept), PointInstancer (prototype meshes as instanced nodes, nested prototypes placed by their local path), UsdSkel blend shapes (sparse offsets -> morph targets) + blendShapeWeights animation. tests/data/meshes/arcs.usda/.usdc (made with usd-core).
 - FBX blend shape weight animation (DeformPercent) as morph weights channels; test with Blender 4.4 sample.
 
-## 2026-12-25 00:05
+## 2026-12-24 23:34
 - I. Steamworks: modules/steam (SteamModule) loads libsteam_api at run time with our own flat-API declarations (SteamApi.hpp; SDK 1.65 names, Valve's struct packing; no SDK file in the repo), manual callback dispatch, IOnlineService over Steam (identity, friends + avatars, achievements, stats, leaderboards, cloud, rich presence, overlay, lobbies incl. list / members / data / invite, Workshop subscribed items + publish), SteamTransport (INetTransport over Steam Networking Messages). OfflineOnlineService in core (user://online.json, user://cloud). IOnlineService grew friends / avatars / lobby queries. ModsModule adds Workshop install folders as mod folders. Tests: TestOfflineOnline (core), TestSteamModule (module; locally also run with the SDK lib: all symbols resolve, InitFlat fails cleanly without a client). Signed-in tests in MANUAL_TESTS.
