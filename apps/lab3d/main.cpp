@@ -426,7 +426,7 @@ private:
         if (m_ui.Begin("Lab 3D (F4)", {16, 16}, {330, 430})) {
             m_ui.TextColored(m_ui.style.textDim, Format("scene {}  {:.0f} fps", m_scene, m_dt > 0 ? 1.0f / m_dt : 0.0f));
             if (m_ui.CollapsingHeader("Lighting")) {
-                m_ui.Checkbox("shadows (K)", &m_shadows), m_ui.SameLine(), m_ui.Checkbox("soft (3)", &m_softShadows), m_ui.SameLine(), m_ui.Checkbox("fog (H)", &m_fog);
+                m_ui.Checkbox("shadows (K)", &m_shadows), m_ui.SameLine(), m_ui.Checkbox("soft+contact (3)", &m_softShadows), m_ui.SameLine(), m_ui.Checkbox("fog (H)", &m_fog);
                 m_ui.Checkbox("ambient occlusion (P)", &m_ao);
                 m_ui.Checkbox("sky + eclipse (C)", &m_atmosphere);
                 float hour = float(m_hour);
@@ -471,7 +471,7 @@ private:
         ShadowSettings sh;
         sh.distance = 40.0f;
         sh.cascades = g_parity ? 1 : 4; // (gfx; the renderer comparison keeps one map like GL)
-        sh.softness = m_softShadows ? 0.01f : 0.0f;
+        sh.softness = m_softShadows ? 0.01f : 0.0f, sh.contactShadows = m_softShadows ? 0.3f : 0.0f; // (key 3: soft + contact shadows)
         m_r3->SetShadows(sh);
         m_r3->SetAntiAlias(m_aa);
         m_r3->SetBloom(m_bloom);

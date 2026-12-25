@@ -3429,6 +3429,53 @@ static void TestParallaxMapping() {
     device->Shutdown();
 }
 
+// Contact shadows: with a coarse shadow map a small cube barely shades the floor beside it; a short screen-space ray
+// towards the sun puts the dark gap back right at its foot.
+static void TestContactShadows() {
+    auto device = CreateGfxRenderDevice(GraphicsApi::Software);
+    HeadlessGfxContext context;
+    CHECK(device->Initialize(context));
+    Renderer3D r3(*device);
+    const MeshId cube = r3.CreateMesh(MakeBox({0.3f, 0.3f, 0.3f}));
+    const MeshId ground = r3.CreateMesh(MakePlane({30, 30}));
+    constexpr int N = 96;
+    auto render = [&](float contact) {
+        ShadowSettings shadows;
+        shadows.resolution = 128, shadows.distance = 40, shadows.contactShadows = contact;
+        const TextureId target = r3.CreateViewTarget(N, N);
+        r3.BeginView(target, Mat4::LookAt({0, 1.2f, 1.6f}, {0, 0, 0}), Mat4::Perspective(0.8f, 1, 0.1f, 50), Color::Black());
+        r3.SetToneMap(View3D::ToneMap::None, 1);
+        r3.SetShadows(shadows);
+        r3.AddLight(Light3D::Sun(Vec3{1, -1.2f, 0}.Normalized(), Color::White(), 2.0f, true));
+        Material3D m;
+        m.baseColor = Color::White(), m.roughness = 1;
+        r3.Draw(ground, m, Mat4::Identity());
+        r3.Draw(cube, m, Mat4::Translation({0, 0.15f, 0}));
+        std::vector<float> px;
+        r3.CaptureView([&](gfx::ImageData&& image) { px = std::move(image.rgba); });
+        r3.EndView();
+        for (int i = 0; i < 3 && px.empty(); ++i) { RenderFrame frame; r3.TakeViews(frame.views3D); device->Execute(frame); }
+        r3.DestroyViewTarget(target);
+        return px;
+    };
+    const auto off = render(0.0f), on = render(0.4f);
+    CHECK(off.size() == std::size_t(N) * N * 4 && on.size() == off.size());
+    // the floor just beyond the cube on the shadow side (+x), and a patch of open floor well away
+    auto mean = [&](const std::vector<float>& px, int x0, int x1, int y0, int y1) {
+        double sum = 0; int n = 0;
+        for (int y = y0; y < y1; ++y) { for (int x = x0; x < x1; ++x, ++n) { sum += px[(std::size_t(y) * N + std::size_t(x)) * 4]; } }
+        return n ? sum / n : 0.0;
+    };
+    if (on.size() == off.size() && !on.empty()) {
+        // (find the cube's right edge on screen: the shadow lies just right of it)
+        const double nearOff = mean(off, 56, 64, 40, 56), nearOn = mean(on, 56, 64, 40, 56);
+        const double farOff = mean(off, 8, 16, 70, 86), farOn = mean(on, 8, 16, 70, 86);
+        std::printf("contact shadows: beside the cube %.3f -> %.3f; open floor %.3f -> %.3f\n", nearOff, nearOn, farOff, farOn);
+        CHECK(nearOn < nearOff * 0.8 && std::fabs(farOn - farOff) < 0.02);
+    }
+    device->Shutdown();
+}
+
 static void TestRenderScale() {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
     gfx3d::GfxScene3D scene;
@@ -6815,7 +6862,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -6940,6 +6987,7 @@ int main() {
     TestLights2D();
     TestSoftShadows();
     TestParallaxMapping();
+    TestContactShadows();
     TestGpuCulling();
     TestGpuCulling(gfx::Backend::Vulkan);
     TestOcclusionCulling();

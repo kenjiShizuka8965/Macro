@@ -141,6 +141,10 @@ struct ShadowSettings {
     /// sharp at the caster's foot and widen with distance from it. 0 = the fixed 3x3 filter; ~0.005 = the real sun;
     /// 0.02-0.05 = overcast-soft. Costs a blocker search + a 4x4 filter (25 lookups instead of 9) where it is on.
     float softness = 0.0f;
+    /// Contact shadows (gfx renderer): a short ray towards the sun through the screen's depth, this many metres
+    /// long, darkens the small gaps the shadow map is too coarse for (feet on the floor, cups on tables, wrinkles).
+    /// 0 = off; 0.2-0.5 typical. Needs a perspective view; turns the shared depth pre-pass on.
+    float contactShadows = 0.0f;
 };
 
 /// Vertex animation (crowds): a skinned clip baked to positions + normals per frame per vertex (8 floats: px py pz nx,

@@ -77,7 +77,7 @@
     the landing points into triangles, brightness from how much each triangle shrinks or stretches - additive, no
     temporal smearing) on the gfx ray tracer; many animated overlapping lights stress test
 32. Parallax occlusion mapping [DONE 25 Dec, gfx]; mesh simplification (meshoptimizer) + impostors; shadow quality (stable cascades [already], PCSS [DONE 25 Dec],
-    contact shadows); then the rest of v2 section 2
+    contact shadows [DONE 25 Dec]); then the rest of v2 section 2
 
 ## Tier 6 - content, accessibility, platforms
 33. [DONE 25 Dec: core/Pack.hpp + net/PackCrypto.hpp; Steam entitlements + patch diffs open] Pack files (signed, compressed - zstd/LZ4 - and optionally encrypted), mount layers (base < DLC < patches < mods),

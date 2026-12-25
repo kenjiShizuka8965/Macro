@@ -412,12 +412,14 @@ Expr EnvironmentAtlas(KernelContext& k, int slot, Expr uv, Expr roughness, Expr 
 }
 /// Screen-space reflections in the lit pass: texture inputs (scene depth + motion, last frame's scene colour), -1 =
 /// none; uniforms: view-projection rows 0-3, (max distance, max roughness, thickness, steps).
-struct SsrUse { int depthSlot = -1, historySlot = -1, steps = 24; std::array<std::array<float, 4>, 5> uniforms{}; };
+struct SsrUse { int depthSlot = -1, historySlot = -1, steps = 24; std::array<std::array<float, 4>, 5> uniforms{}; bool present = false; }; ///< present: its uniforms are in the list (read or not)
+/// Contact shadows: the scene depth (pre-pass: view depth in .x), view-projection rows, (length, thickness, steps).
+struct ContactUse { int depthSlot = -1; std::array<std::array<float, 4>, 5> uniforms{}; };
 constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6;
 
 Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
                  int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {},
-                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}, const SsrUse& ssr = {}, const EnvironmentUse& env = {}, const ProbeUse& probes = {}) {
+                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}, const SsrUse& ssr = {}, const EnvironmentUse& env = {}, const ProbeUse& probes = {}, const ContactUse& contact = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -430,13 +432,15 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
     std::array<Expr, 3> atmosphereU{};
     if (atmosphere.slot >= 0) { for (int i = 0; i < 3; ++i) { atmosphereU[std::size_t(i)] = k.Uniform(atmosphere.uniforms[std::size_t(i)]); } }
     std::array<Expr, 5> ssrU{};
-    if (ssr.depthSlot >= 0) { for (int i = 0; i < 5; ++i) { ssrU[std::size_t(i)] = k.Uniform(ssr.uniforms[std::size_t(i)]); } }
+    if (ssr.depthSlot >= 0 || ssr.present) { for (int i = 0; i < 5; ++i) { ssrU[std::size_t(i)] = k.Uniform(ssr.uniforms[std::size_t(i)]); } } // (present: keeps the later uniforms' indices in toon / hull passes)
     std::array<Expr, 11> envU{};
     if (env.atlasSlot >= 0) { for (int i = 0; i < 11; ++i) { envU[std::size_t(i)] = k.Uniform(env.uniforms[std::size_t(i)]); } }
     std::vector<Expr> probeU;
     if (probes.uniforms) { for (std::size_t i = 0; i < probes.slots.size() * 3; ++i) { probeU.push_back(k.Uniform((*probes.uniforms)[i])); } }
     std::vector<Expr> decalU; // (the order LitUniformValues + fog + rt + 1 / exposure + clusters + atmosphere + reflections + environment + probes + decals)
     if (decals.uniforms) { for (std::size_t i = 0; i < decals.slot.size() * kDecalUniforms; ++i) { decalU.push_back(k.Uniform((*decals.uniforms)[i])); } }
+    std::array<Expr, 5> contactU{}; // (last of all: only the opaque passes, the same ones that read the decals')
+    if (contact.depthSlot >= 0) { for (int i = 0; i < 5; ++i) { contactU[std::size_t(i)] = k.Uniform(contact.uniforms[std::size_t(i)]); } }
     const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
     const Expr world = k.Varying(0), tangentIn = k.Varying(2), uv = k.Varying(3), vcolour = k.Varying(4), shadowClip = k.Varying(5);
     const Expr baseFactor = k.Varying(6), material = k.Varying(7), emissiveIn = k.Varying(8), extra = k.Varying(9);
@@ -622,6 +626,37 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
         const Expr inside = Less(Abs(p.x()), Expr(1.0f)) * Less(Abs(p.y()), Expr(1.0f)) * Less(p.z(), Expr(1.0f));
         shadow = Mix(Expr(1.0f), lit / taps, inside);
         mapUnsure = Max(1.0f - inside, Less(Expr(0.5f), lit) * Less(lit, Expr(taps - 0.5f)));
+    }
+    if (contact.depthSlot >= 0) { // contact shadows: march a short ray towards the sun through the scene depth
+        std::size_t sun = L.pos.size();
+        for (std::size_t i = 0; i < L.pos.size(); ++i) { if (L.pos[i][3] < 0.5f && L.colour[i][3] > 0.5f) { sun = i; break; } }
+        if (sun < L.pos.size()) {
+            const Expr toSun = -U[5 + 4 * sun];
+            const Expr gn = Normalize3(k.Varying(1));
+            const Expr start = world + gn * 0.02f;
+            const Expr origin = k.Pixel();
+            const Expr length = contactU[4].x(), thickness = contactU[4].y();
+            const std::uint32_t steps = std::uint32_t(std::max(contact.uniforms[4][2], 1.0f));
+            const float inv = 1.0f / float(steps);
+            const Expr facing = Less(Expr(0.0f), Dot3(gn, toSun)); // (facing away: the lighting is dark there anyway)
+            const Expr hit = k.LoopWhile(steps, Expr(0.0f), [&](Expr i, Expr) {
+                const Expr d = (i + 1.0f) * inv * length;
+                const Expr p = start + toSun * d;
+                const Expr hp = Combine(p.x(), p.y(), p.z(), Expr(1.0f));
+                const Expr w = Dot4(contactU[3], hp);
+                const Expr iw = 1.0f / Max(w, Expr(1e-4f));
+                const Expr u = Dot4(contactU[0], hp) * iw * 0.5f + 0.5f, vv = 0.5f - Dot4(contactU[1], hp) * iw * 0.5f;
+                const Expr onScreen = Less(Expr(0.0f), w) * Less(Expr(0.0f), u) * Less(u, Expr(1.0f)) * Less(Expr(0.0f), vv) * Less(vv, Expr(1.0f));
+                const Expr scene = k.SampleNearest(contact.depthSlot, Combine(u, vv, 0.0f, 0.0f)).x();
+                const Expr behind = w - scene;
+                const Expr du = (u - origin.x() / origin.z()) * origin.z(), dv = (vv - origin.y() / origin.w()) * origin.w();
+                const Expr away = Less(Expr(2.0f), du * du + dv * dv); // (the first pixel or so: the surface itself)
+                const Expr found = onScreen * away * Less(w * 0.002f, behind) * Less(behind, thickness);
+                const Expr keep = Less(i + 1.0f, Expr(float(steps))) * (1.0f - found) * onScreen * facing;
+                return std::pair{found, keep - 0.5f};
+            });
+            shadow = shadow * (1.0f - hit.x());
+        }
     }
     Expr colour = Expr(0.0f);
     for (std::size_t i = 0; i < L.pos.size(); ++i) {
@@ -1269,7 +1304,8 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
     // Many instances: the depth pre-pass pays for itself - occlusion culling of the lit passes against it, and the lit
     // passes reuse its depth (each visible pixel shaded once) - so GPU culling turns it on from kOcclusionInstances.
     const bool occlusionPrePass = view.gpuCulling && perspective && view.instances.size() >= kOcclusionInstances && !disableOcclusionPrePass;
-    const bool sharedDepthUsers = view.depthTarget.IsValid() || taa || aoOn || ssrOn || dofOn || blurOn;
+    const bool contactOn = view.shadows.contactShadows > 0.0f && perspective && view.hasShadows;
+    const bool sharedDepthUsers = view.depthTarget.IsValid() || taa || aoOn || ssrOn || dofOn || blurOn || contactOn;
     const bool wantDepth = sharedDepthUsers || occlusionPrePass;
     const std::string exportDepthName = "3D export depth " + std::to_string(view.target.value);
     const gfx::ImageDesc target{std::uint32_t(std::max(view.width, 1)), std::uint32_t(std::max(view.height, 1)), gfx::Format::RGBA16F};
@@ -2039,6 +2075,12 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
     }
     litUniforms.insert(litUniforms.end(), probeUniforms.begin(), probeUniforms.end());
     litUniforms.insert(litUniforms.end(), decalUniforms.begin(), decalUniforms.end());
+    ContactUse contactUse; // (after the decals': the last uniforms, only the opaque passes read them)
+    if (contactOn) {
+        for (int r = 0; r < 4; ++r) { contactUse.uniforms[std::size_t(r)] = {viewProj.m[0][r], viewProj.m[1][r], viewProj.m[2][r], viewProj.m[3][r]}; }
+        contactUse.uniforms[4] = {view.shadows.contactShadows, std::clamp(view.shadows.contactShadows * 0.25f, 0.02f, 0.2f), 12.0f, 0.0f};
+        litUniforms.insert(litUniforms.end(), contactUse.uniforms.begin(), contactUse.uniforms.end());
+    }
     // 2b. Scene depth and motion, before the lit passes (a pre-pass: ambient occlusion reads it; and the lit chain is
     //     not broken - it was one depth pass after every lit group). Each draw's last-frame world matrix is the
     //     one drawn with the same mesh at the same place in the order last frame.
@@ -2377,6 +2419,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         AtmosphereUse passAtmosphere = atmosphereUse;
         if (skyLut.IsValid()) { passAtmosphere.slot = int(textures.size()), textures.push_back(skyLut); }
         SsrUse passSsr;
+        passSsr.present = ssrOn;
         if (ssrHistory.IsValid() && !key.hull && !key.toon) {
             passSsr = ssrUse, passSsr.depthSlot = int(textures.size()), textures.push_back(m_depth);
             passSsr.historySlot = int(textures.size()), textures.push_back(ssrHistory);
@@ -2400,6 +2443,8 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             for (int t : decalTexture) { passDecals.slot.push_back(t < 0 ? -1 : first + t); }
             passDecals.uniforms = &decalUniforms;
         }
+        ContactUse passContact;
+        if (contactOn && m_depth.IsValid() && !key.blend && !key.hull) { passContact = contactUse, passContact.depthSlot = int(textures.size()), textures.push_back(m_depth); }
         gfx::MeshPass p;
         p.vertexFloats = key.skin ? kSkinVertexFloats : kVertexFloats, p.instanceFloats = kRecordFloats;
         p.vertex = &LitVertex(key.extended || key.toon, key.instanced, vatClip != nullptr, key.hull, key.skin), p.varyings = key.extended || key.toon ? kVaryingsExtended : kVaryings;
@@ -2427,7 +2472,8 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         for (int sl : passDecals.slot) { decalKey += char('a' + sl + 1); }
         const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "") + (passLocal.slot >= 0 ? "L" + std::to_string(passLocal.slot) : "") + (passCluster.base >= 0 ? "K" + std::to_string(passCluster.base) : "") + (passAtmosphere.slot >= 0 ? "S" + std::to_string(passAtmosphere.slot) : "") + (passSsr.depthSlot >= 0 ? "W" + std::to_string(passSsr.depthSlot) + "." + std::to_string(passSsr.steps) : "") +
                                     (passEnv.atlasSlot >= 0 ? "E" + std::to_string(passEnv.atlasSlot) + "." + std::to_string(passEnv.nextSlot) : "") +
-                                    (passProbes.slots.empty() ? std::string() : "P" + std::to_string(passProbes.slots.front()) + "x" + std::to_string(passProbes.slots.size()));
+                                    (passProbes.slots.empty() ? std::string() : "P" + std::to_string(passProbes.slots.front()) + "x" + std::to_string(passProbes.slots.size())) +
+                                    (passContact.depthSlot >= 0 ? "c" + std::to_string(passContact.depthSlot) : "") + (passSsr.present ? "w" : "");
         auto program = m_litPrograms.find(fullKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
@@ -2435,7 +2481,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
             k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere, passSsr, passEnv, passProbes);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere, passSsr, passEnv, passProbes, passContact);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(fullKey, std::move(g)).first;

@@ -2254,3 +2254,12 @@
   (AccessDenied on install). ci_runner ends programs running from zig-out/bin before the build on Windows
   (PowerShell Get-Process by path) and logs which.
 - End of batch: Windows and web cross builds clean; gfx web tests pass.
+
+## 2026-12-25 21:33 - contact shadows (PLAN 32: shadow quality done)
+- ShadowSettings::contactShadows (metres; new last field: full rebuild, epoch bumped). gfx opaque lit passes: 12-step
+  ray towards the sun through the pre-pass depth (like SSR's march; first ~1.4 px skipped, thickness = length / 4
+  clamped 2-20 cm), multiplies the sun's shadow. Turns the shared depth pre-pass on. Uniforms last (after decals).
+- Latent bug fixed on the way: toon / hull passes skipped creating the SSR uniforms while they were still in the
+  list, so environment / probe / decal uniforms after them were read off by 5 when SSR was on. SsrUse::present.
+- Test TestContactShadows (culling filter): 128 px shadow map, a 30 cm cube: floor beside it 0.87 -> 0.30, open floor
+  unchanged. lab3d key 3 now = soft + contact shadows. Full module / core / gfx tests and lint pass.

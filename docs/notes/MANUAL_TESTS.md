@@ -140,3 +140,5 @@ touch the ground and blur towards their tips' ends; no banding (a little grain t
 
 Parallax: lab3d --renderer gfx, F2, look down at the brick patch ahead: bricks look raised with mortar sunk between
 them, and at grazing angles the near bricks hide the mortar behind them; walking around keeps them solid.
+(Key 3 in lab3d now also turns on contact shadows: a thin dark line where spike bases meet the ground, no dark
+speckle on open ground or on the spikes' lit sides.)
