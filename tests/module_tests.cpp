@@ -3316,6 +3316,61 @@ static void TestLights2D() {
     device->Shutdown();
 }
 
+// Soft sun shadows (PCSS): a pole's shadow, seen from above, is about as sharp near its foot with or without
+// softness, and much wider at its tip's end with it.
+static void TestSoftShadows() {
+    auto device = CreateGfxRenderDevice(GraphicsApi::Software);
+    HeadlessGfxContext context;
+    CHECK(device->Initialize(context));
+    Renderer3D r3(*device);
+    const MeshId pole = r3.CreateMesh(MakeBox({1.0f, 6.0f, 1.0f}));
+    const MeshId ground = r3.CreateMesh(MakePlane({30, 30}));
+    constexpr int N = 128;
+    auto render = [&](float softness, int cascades = 1) {
+        ShadowSettings shadows;
+        shadows.resolution = 2048, shadows.distance = 20, shadows.softness = softness, shadows.cascades = cascades;
+        const TextureId target = r3.CreateViewTarget(N, N);
+        r3.BeginView(target, Mat4::LookAt({3, 15, 0}, {3, 0, 0}, {0, 0, -1}), Mat4::Orthographic(-8, 8, -8, 8, 0.1f, 50), Color::Black());
+        r3.SetToneMap(View3D::ToneMap::None, 1);
+        r3.SetShadows(shadows);
+        r3.AddLight(Light3D::Sun(Vec3{1, -1, 0}.Normalized(), Color::White(), 2.0f, true));
+        Material3D m;
+        m.baseColor = Color::White(), m.roughness = 1;
+        r3.Draw(ground, m, Mat4::Identity());
+        r3.Draw(pole, m, Mat4::Translation({0, 3, 0}));
+        std::vector<float> px;
+        r3.CaptureView([&](gfx::ImageData&& image) { px = std::move(image.rgba); });
+        r3.EndView();
+        for (int i = 0; i < 3 && px.empty(); ++i) { RenderFrame frame; r3.TakeViews(frame.views3D); device->Execute(frame); }
+        r3.DestroyViewTarget(target);
+        return px;
+    };
+    // penumbra width (pixels between 20% and 80% of the way from shadow to light) across the shadow at world x
+    auto penumbra = [&](const std::vector<float>& px, float wx) {
+        if (px.size() != std::size_t(N) * N * 4) { return -1; }
+        const int x = int((wx - (3.0f - 8.0f)) / 16.0f * N);
+        float lo = 1e9f, hi = 0;
+        for (int y = 0; y < N; ++y) { const float v = px[(std::size_t(y) * N + std::size_t(x)) * 4]; lo = std::min(lo, v), hi = std::max(hi, v); }
+        int count = 0;
+        for (int y = 0; y < N; ++y) {
+            const float t = (px[(std::size_t(y) * N + std::size_t(x)) * 4] - lo) / std::max(hi - lo, 1e-6f);
+            count += t > 0.2f && t < 0.8f;
+        }
+        return count;
+    };
+    const auto hard = render(0.0f), soft = render(0.04f);
+    const int hardNear = penumbra(hard, 1.0f), hardFar = penumbra(hard, 5.5f), softNear = penumbra(soft, 1.0f), softFar = penumbra(soft, 5.5f);
+    std::printf("soft shadows: penumbra px near the foot %d (hard %d), near the tip's end %d (hard %d)\n", softNear, hardNear, softFar, hardFar);
+    CHECK(hardNear >= 0 && softFar >= hardFar + 3 && softNear <= hardNear + 2);
+    const auto cascaded = render(0.04f, 4), cascadedHard = render(0.0f, 4);
+    const int cascadedFar = penumbra(cascaded, 5.5f), cascadedHardFar = penumbra(cascadedHard, 5.5f);
+    float darkest = 1e9f;
+    for (std::size_t i = 0; i < cascaded.size(); i += 4) { darkest = std::min(darkest, cascaded[i]); }
+    std::printf("soft shadows, 4 cascades: penumbra px near the tip's end %d (hard %d), darkest %.3f\n", cascadedFar, cascadedHardFar, darkest);
+    CHECK(darkest < 0.2f && cascadedFar >= cascadedHardFar + 2);
+    device->Shutdown();
+}
+
 static void TestRenderScale() {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
     gfx3d::GfxScene3D scene;
@@ -6702,7 +6757,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -6825,6 +6880,7 @@ int main() {
     TestRenderScale();
     TestReflectionProbes();
     TestLights2D();
+    TestSoftShadows();
     TestGpuCulling();
     TestGpuCulling(gfx::Backend::Vulkan);
     TestOcclusionCulling();

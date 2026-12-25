@@ -132,6 +132,10 @@ struct ShadowSettings {
     /// memory of one map. 1 = one map over the whole distance.
     int cascades = 1;
     int localResolution = 512; ///< spot / point light shadow tiles (a 4 x 4 atlas of them)
+    /// Soft sun shadows (gfx renderer; PCSS): the sun's apparent radius as a slope (tan of the angle): shadows are
+    /// sharp at the caster's foot and widen with distance from it. 0 = the fixed 3x3 filter; ~0.005 = the real sun;
+    /// 0.02-0.05 = overcast-soft. Costs a blocker search + a 4x4 filter (25 lookups instead of 9) where it is on.
+    float softness = 0.0f;
 };
 
 /// Vertex animation (crowds): a skinned clip baked to positions + normals per frame per vertex (8 floats: px py pz nx,
@@ -382,7 +386,7 @@ struct View3D {
     float shadowDepthBias = 0.0f; ///< shadows.bias in shadow-map depth units (front end)
     /// Cascades (shadows.cascades > 1; front end): each one's light view-projection, depth bias (depth units) and
     /// normal offset (metres, ~1.5 of its texels). shadowViewProjection still covers the whole distance (GL, culling).
-    struct ShadowCascade { Mat4 viewProjection{}; float depthBias = 0.0f, normalBias = 0.0f; };
+    struct ShadowCascade { Mat4 viewProjection{}; float depthBias = 0.0f, normalBias = 0.0f; float depthRange = 0.0f, extent = 0.0f; }; ///< (range, extent: metres its depth and width span)
     std::vector<ShadowCascade> shadowCascades;
     /// Spot / point light shadows (front end; gfx renderer): atlas tiles in order, a point light's six faces together
     /// (+x, -x, +y, -y, +z, -z). `light` indexes `lights` (one of the first 8: the ones that shade).
@@ -407,6 +411,7 @@ struct View3D {
     /// Readback (gfx renderer): the view's finished image (RGBA, linear when toneMap is None; rows bottom first, as
     /// gfx::ImageData) when the GPU is done, some frames later. Probe capture uses it.
     std::function<void(gfx::ImageData&&)> capture;
+    float shadowDepthRange = 0.0f, shadowExtent = 0.0f; ///< metres the (single) sun shadow map's depth and width span (front end)
 };
 
 } // namespace macro

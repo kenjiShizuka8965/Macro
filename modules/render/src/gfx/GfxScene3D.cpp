@@ -350,7 +350,8 @@ std::string LitProgramKey(const MaterialSlots& slot, int shadowSlot, const Light
     key += blend ? 'B' : 'O';
     key += mask ? 'M' : '-';
     for (std::size_t i = 0; i < L.pos.size(); ++i) { key += char('0' + int(L.pos[i][3])), key += L.colour[i][3] > 0.5f ? 'S' : '-'; }
-    if (!L.cascades.empty()) { key += "C" + std::to_string(L.cascades.size() / 5); }
+    if (!L.cascades.empty()) { key += "C" + std::to_string(L.cascades.size() / 6); }
+    if (L.shadow[3] > 0.0f) { key += 'P'; } // (soft sun shadows)
     for (int t : L.localTiles) { key += char('a' + t); }
     return key;
 }
@@ -527,14 +528,14 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
     Expr shadow = Expr(1.0f), mapUnsure = Expr(1.0f); // (unsure: rays decide - no map, an edge, or outside it)
     if (shadowSlot >= 0) {
         Expr p = shadowClip / shadowClip.w();
-        Expr tile = Expr(0.0f), cascadeBias = uShadow.z();
+        Expr tile = Expr(0.0f), cascadeBias = uShadow.z(), softScale = uShadow.w(); // (softScale: shadow uv per depth unit of blocker distance)
         float tileScale = 1.0f;
-        const std::size_t cascades = L.cascades.size() / 5;
+        const std::size_t cascades = L.cascades.size() / 6;
         if (cascades > 0) { // the first cascade that holds this point (nearest first: the sharpest one that covers it)
             const std::size_t base = 4 + 4 * L.pos.size();
             const Expr gn0 = Normalize3(k.Varying(1));
             for (std::size_t c = cascades; c-- > 0;) {
-                const Expr* m = &U[base + c * 5];
+                const Expr* m = &U[base + c * 6];
                 const Expr wp = Combine(world.x(), world.y(), world.z(), 1.0f) + gn0 * m[4].y();
                 const Expr clip = Combine(Dot4(m[0], wp), Dot4(m[1], wp), Dot4(m[2], wp), Dot4(m[3], wp));
                 const Expr pc = clip / clip.w();
@@ -543,21 +544,52 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
                 p = last ? pc : Select(holds - 0.5f, pc, p);
                 tile = last ? Combine(m[4].z(), m[4].w(), 0.0f, 0.0f) : Select(holds - 0.5f, Combine(m[4].z(), m[4].w(), 0.0f, 0.0f), tile);
                 cascadeBias = last ? m[4].x() : Select(holds - 0.5f, m[4].x(), cascadeBias);
+                softScale = last ? m[5].x() : Select(holds - 0.5f, m[5].x(), softScale);
             }
             tileScale = 0.5f;
         }
         const Expr suv = Combine(p.x() * 0.5f + 0.5f, p.y() * 0.5f + 0.5f, 0.0f, 0.0f) * tileScale + tile;
         const Expr texel = uShadow.y(), bias = cascadeBias;
         Expr lit = Expr(0.0f);
-        for (int y = -1; y <= 1; ++y) {
-            for (int x = -1; x <= 1; ++x) {
-                const Expr stored = ShadowDepth(k.SampleNearest(shadowSlot, suv + Combine(texel * float(x), texel * float(y), 0.0f, 0.0f)));
-                lit = lit + Select(stored - (p.z() - bias), Expr(1.0f), Expr(0.0f)); // stored > depth - bias: lit
+        float taps = 9.0f;
+        if (L.shadow[3] > 0.0f) { // PCSS: the blockers' average depth sets the filter's width (wider farther from them)
+            const Expr receiver = p.z() - bias;
+            const Expr search = texel * 6.0f;
+            Expr blockerSum = Expr(0.0f), blockers = Expr(0.0f);
+            for (int y = -1; y <= 1; ++y) {
+                for (int x = -1; x <= 1; ++x) {
+                    const Expr stored = ShadowDepth(k.SampleNearest(shadowSlot, suv + Combine(search * float(x), search * float(y), 0.0f, 0.0f)));
+                    const Expr blocks = Less(stored, receiver);
+                    blockerSum = blockerSum + stored * blocks, blockers = blockers + blocks;
+                }
+            }
+            const Expr blocker = blockerSum / Max(blockers, Expr(1.0f));
+            const Expr width = Clamp((receiver - blocker) * softScale, texel, texel * 32.0f) * (1.0f / 1.5f);
+            // the 4x4 grid turned by a per-pixel angle (interleaved gradient noise): wide kernels show noise, which
+            // TAA averages away, instead of bands
+            const Expr px = k.Pixel();
+            const Expr angle = Fract(52.9829189f * Fract(px.x() * 0.06711056f + px.y() * 0.00583715f)) * 6.2831853f;
+            const Expr ca = Cos(angle) * width, sa = Sin(angle) * width;
+            for (int y = 0; y < 4; ++y) {
+                for (int x = 0; x < 4; ++x) {
+                    const float ox = float(x) - 1.5f, oy = float(y) - 1.5f;
+                    const Expr stored = ShadowDepth(k.SampleNearest(shadowSlot, suv + Combine(ca * ox - sa * oy, sa * ox + ca * oy, 0.0f, 0.0f)));
+                    lit = lit + Select(stored - receiver, Expr(1.0f), Expr(0.0f));
+                }
+            }
+            lit = Select(blockers - 0.5f, lit, Expr(16.0f)); // (no blocker nearby: fully lit, no filter needed)
+            taps = 16.0f;
+        } else {
+            for (int y = -1; y <= 1; ++y) {
+                for (int x = -1; x <= 1; ++x) {
+                    const Expr stored = ShadowDepth(k.SampleNearest(shadowSlot, suv + Combine(texel * float(x), texel * float(y), 0.0f, 0.0f)));
+                    lit = lit + Select(stored - (p.z() - bias), Expr(1.0f), Expr(0.0f)); // stored > depth - bias: lit
+                }
             }
         }
         const Expr inside = Less(Abs(p.x()), Expr(1.0f)) * Less(Abs(p.y()), Expr(1.0f)) * Less(p.z(), Expr(1.0f));
-        shadow = Mix(Expr(1.0f), lit / 9.0f, inside);
-        mapUnsure = Max(1.0f - inside, Less(Expr(0.5f), lit) * Less(lit, Expr(8.5f)));
+        shadow = Mix(Expr(1.0f), lit / taps, inside);
+        mapUnsure = Max(1.0f - inside, Less(Expr(0.5f), lit) * Less(lit, Expr(taps - 0.5f)));
     }
     Expr colour = Expr(0.0f);
     for (std::size_t i = 0; i < L.pos.size(); ++i) {
@@ -1581,13 +1613,16 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
     LightUniforms L;
     L.camera = {view.cameraPosition.x, view.cameraPosition.y, view.cameraPosition.z, 0};
     L.sky = linear(view.ambientSky, 1.0f), L.ground = linear(view.ambientGround, 1.0f);
-    L.shadow = {shadowMap.IsValid() ? 1.0f : 0.0f, 1.0f / float(shadowSize), view.shadowDepthBias, 0}; // (plus the normal offset in the lit vertex)
+    const float soft = std::max(view.shadows.softness, 0.0f);
+    L.shadow = {shadowMap.IsValid() ? 1.0f : 0.0f, 1.0f / float(shadowSize), view.shadowDepthBias,
+                shadowMap.IsValid() && soft > 0.0f && view.shadowExtent > 0.0f ? soft * view.shadowDepthRange / view.shadowExtent : 0.0f}; // (plus the normal offset in the lit vertex)
     if (shadowMap.IsValid() && cascadeCount > 1) {
         L.shadow[1] = atlasTexel[0];
         for (int c = 0; c < cascadeCount; ++c) {
             const View3D::ShadowCascade& sc = view.shadowCascades[std::size_t(c)];
             for (int r = 0; r < 4; ++r) { L.cascades.push_back({sc.viewProjection.m[0][r], sc.viewProjection.m[1][r], sc.viewProjection.m[2][r], sc.viewProjection.m[3][r]}); }
             L.cascades.push_back({sc.depthBias, sc.normalBias, (c & 1) ? 0.5f : 0.0f, (c & 2) ? 0.5f : 0.0f});
+            L.cascades.push_back({soft > 0.0f && sc.extent > 0.0f ? soft * sc.depthRange / sc.extent * 0.5f : 0.0f, 0, 0, 0}); // (x 0.5: a quarter of the atlas)
         }
     }
     bool sunAssigned = false;

@@ -134,3 +134,6 @@ in the right places, not the sky; walking out of the box fades back to the sky o
 
 2D lights: stress --scenario lights2d --renderer gfx (and gl): 16 coloured lights orbit, 64 dark pillars cast soft
 shadows that sharpen near the pillar and widen away; pillars themselves are lit; no shimmer as they move.
+
+Soft shadows: lab3d --renderer gfx, F2 gallery, key 3 (or the "soft" checkbox): spike shadows stay crisp where they
+touch the ground and blur towards their tips' ends; no banding (a little grain that TAA settles).

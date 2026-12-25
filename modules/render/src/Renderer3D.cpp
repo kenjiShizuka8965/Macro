@@ -357,7 +357,7 @@ void Renderer3D::EndView() {
         }
         const Vec3 dir = sun->direction.Normalized();
         const Vec3 up = std::fabs(dir.y) > 0.99f ? Vec3{0, 0, 1} : Vec3{0, 1, 0};
-        auto fit = [&](float from, float to, int resolution, float& depthBias, float& texelOut) {
+        auto fit = [&](float from, float to, int resolution, float& depthBias, float& texelOut, float& rangeOut, float& extentOut) {
             Vec3 corners[8], center{};
             for (int i = 0; i < 4; ++i) {
                 const Vec3 edge = farCorner[i] - nearCorner[i];
@@ -379,11 +379,11 @@ void Renderer3D::EndView() {
             const Mat4 lightProj = Mat4::Orthographic(-radius, radius, -radius, radius, -pullBack, 2.0f * radius);
             // Bias in metres -> depth units (the depth range is ~100 m: a fixed depth bias would lift shadows off the ground).
             depthBias = std::max(m_view.shadows.bias, texel * 1.5f) / (pullBack + 2.0f * radius);
-            texelOut = texel;
+            texelOut = texel, rangeOut = pullBack + 2.0f * radius, extentOut = 2.0f * radius;
             return lightProj * lightView;
         };
         float texel = 0;
-        m_view.shadowViewProjection = fit(0.0f, m_view.shadows.distance, m_view.shadows.resolution, m_view.shadowDepthBias, texel);
+        m_view.shadowViewProjection = fit(0.0f, m_view.shadows.distance, m_view.shadows.resolution, m_view.shadowDepthBias, texel, m_view.shadowDepthRange, m_view.shadowExtent);
         const int cascades = std::clamp(m_view.shadows.cascades, 1, 4);
         if (cascades > 1) {
             const float nearDist = 0.1f, farDist = std::max(m_view.shadows.distance, 1.0f);
@@ -393,7 +393,7 @@ void Renderer3D::EndView() {
                 const float to = c + 1 == cascades ? farDist : 0.75f * nearDist * std::pow(farDist / nearDist, t) + 0.25f * farDist * t;
                 View3D::ShadowCascade sc;
                 float cascadeTexel = 0;
-                sc.viewProjection = fit(from, to * 1.05f, std::max(m_view.shadows.resolution / 2, 64), sc.depthBias, cascadeTexel); // (5% overlap)
+                sc.viewProjection = fit(from, to * 1.05f, std::max(m_view.shadows.resolution / 2, 64), sc.depthBias, cascadeTexel, sc.depthRange, sc.extent); // (5% overlap)
                 sc.normalBias = std::max(m_view.shadows.normalBias, cascadeTexel * 1.5f);
                 m_view.shadowCascades.push_back(sc);
                 from = to;

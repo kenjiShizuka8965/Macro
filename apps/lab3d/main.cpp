@@ -377,6 +377,7 @@ private:
             if (m_scene == 2) {
                 if (m_input->WasKeyPressed(Key::H)) { m_fog = !m_fog; }
                 if (m_input->WasKeyPressed(Key::K)) { m_shadows = !m_shadows; }
+                if (m_input->WasKeyPressed(Key::Num3)) { m_softShadows = !m_softShadows; }
                 if (m_input->WasKeyPressed(Key::T)) { m_rt.shadows = !m_rt.shadows; }
                 if (m_input->WasKeyPressed(Key::P)) { m_ao = !m_ao, m_log->Info("Lab3D", "ambient occlusion {}", m_ao ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::O)) { m_rt.hybridShadows = !m_rt.hybridShadows; }
@@ -425,7 +426,7 @@ private:
         if (m_ui.Begin("Lab 3D (F4)", {16, 16}, {330, 430})) {
             m_ui.TextColored(m_ui.style.textDim, Format("scene {}  {:.0f} fps", m_scene, m_dt > 0 ? 1.0f / m_dt : 0.0f));
             if (m_ui.CollapsingHeader("Lighting")) {
-                m_ui.Checkbox("shadows (K)", &m_shadows), m_ui.SameLine(), m_ui.Checkbox("fog (H)", &m_fog);
+                m_ui.Checkbox("shadows (K)", &m_shadows), m_ui.SameLine(), m_ui.Checkbox("soft (3)", &m_softShadows), m_ui.SameLine(), m_ui.Checkbox("fog (H)", &m_fog);
                 m_ui.Checkbox("ambient occlusion (P)", &m_ao);
                 m_ui.Checkbox("sky + eclipse (C)", &m_atmosphere);
                 float hour = float(m_hour);
@@ -470,6 +471,7 @@ private:
         ShadowSettings sh;
         sh.distance = 40.0f;
         sh.cascades = g_parity ? 1 : 4; // (gfx; the renderer comparison keeps one map like GL)
+        sh.softness = m_softShadows ? 0.01f : 0.0f;
         m_r3->SetShadows(sh);
         m_r3->SetAntiAlias(m_aa);
         m_r3->SetBloom(m_bloom);
@@ -861,7 +863,7 @@ private:
     float m_accumulator = 0, m_facing = 0, m_dt = 1.0f / 60, m_time = 0;
     float m_yaw = 0, m_pitch = -0.15f;
     Vec3 m_eye{0, 2, 8};
-    bool m_cloth = false, m_liquid = false, m_liquidStarted = false, m_fog = false, m_shadows = true;
+    bool m_cloth = false, m_liquid = false, m_liquidStarted = false, m_fog = false, m_shadows = true, m_softShadows = false; ///< (soft: key 3, PCSS on gfx)
     XpbdBody m_clothBody, m_nedoBody;
     std::shared_ptr<const std::vector<float>> m_nedo;
     bool m_nedoCloth = false, m_toon = false;

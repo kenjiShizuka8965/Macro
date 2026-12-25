@@ -2226,3 +2226,13 @@
   no rebuild when nothing moved. stress --scenario lights2d (16 lights, 64 moving occluders: rebuild every frame);
   added to tests/stress/stress.txt. gfx + GL screenshots checked by eye. llvmpipe 640x360: ~230 ms/frame (CPU
   emulation; real GPUs via CI). Not yet: sprite normal maps, radiance cascades.
+
+## 2026-12-25 20:22 - soft sun shadows (PCSS, PLAN 32 part)
+- ShadowSettings::softness (new last field; the sun's radius as a slope; 0 = old 3x3 PCF). Front end records each
+  shadow map's depth range and width in metres (View3D::shadowDepthRange/shadowExtent, ShadowCascade::depthRange/
+  extent, new last fields: full rebuild, epoch bumped). Cascade uniforms grow to 6 rows (row 5: uv per depth unit).
+- gfx lit pass with softness: 3x3 blocker search (6 texels), penumbra = (receiver - blocker) x scale (1..32 texels),
+  4x4 grid turned per pixel by interleaved gradient noise (TAA smooths it); program key 'P'. GL unchanged.
+- Test TestSoftShadows (culling filter): pole shadow from above, single map and 4 cascades: tip-end penumbra 5 px vs
+  0 hard, foot unchanged. lab3d gallery key 3 toggles soft shadows (0.01); screenshots checked. Full module tests,
+  gfx-test, core-test, lint pass.
