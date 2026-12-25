@@ -477,7 +477,7 @@ pub fn build(b: *std.Build) void {
         media.root_module.linkLibrary(exr);
     }
     // 3D physics is its own module (Box3D): only 3D games / scenes link it.
-    const physics3d = engineModule(ctx, core, "physics3d", &.{ "Physics3DModule.cpp", "CharacterController3D.cpp", "box3d/Box3DPhysicsWorld.cpp" }, "vendor/box3d/include");
+    const physics3d = engineModule(ctx, core, "physics3d", &.{ "Physics3DModule.cpp", "CharacterController3D.cpp", "Ragdoll.cpp", "box3d/Box3DPhysicsWorld.cpp" }, "vendor/box3d/include");
     _ = addVendorC(ctx, physics3d, "vendor/box3d/src", &box3d_sources, "vendor/box3d/include");
 
     // Gamepads: the page's Gamepad API on the Web, Apple's GameController framework on macOS (maps DualSense,

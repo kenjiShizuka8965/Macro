@@ -48,7 +48,7 @@
 18. [DONE 25 Dec: core/CameraRigs.hpp; ThirdPersonRig used by drive_range] Camera rigs: first person (head bob, lean, ADS), third person (spring arm with collision, shoulder swap, lock-on),
     top-down / isometric, side-scroller (dead zones, look-ahead), orbit / RTS, cinematic rails, shake (trauma),
     framing groups; accessibility hooks (reduce shake / motion)
-19. [open] Ragdolls (needs 4) and hit reactions; save games (2) used by the demos
+19. [ragdolls + active-ragdoll hit reactions DONE 25 Dec: physics3d/Ragdoll.hpp, lab3d T/Y/U; glTF character wiring open] Ragdolls (needs 4) and hit reactions; save games (2) used by the demos
 20. [sequencer DONE 25 Dec: core/Sequencer.hpp; animation improvements open] Cutscene sequencer (tracks: transform, animation, camera, audio, events, subtitles) + animation improvements
     (blend spaces, additive layers, two-bone IK node, root motion, animation budget)
 

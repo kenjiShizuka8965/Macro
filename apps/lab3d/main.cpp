@@ -1,6 +1,6 @@
 // lab3d: manual test scenes for the 3D features (checklist: TESTING.md, "lab3d").
 //   F1  physics sandbox   third-person capsule (CharacterController3D): steps, ramps, a ledge, a moving platform,
-//                         boxes to push; B cloth, J liquid; --character FILE.glb walks a glTF character instead of the
+//                         boxes to push; B cloth, J liquid, T a ragdoll dummy (Y punches it, U makes it pull itself up); --character FILE.glb walks a glTF character instead of the
 //                         capsule, its skirt / hair / sleeves swinging (SpringBones)
 //   F2  rendering gallery material spheres, an instanced forest, a VAT crowd (400 swaying figures), sparks;
 //                         H fog, A anti-aliasing, K shadows
@@ -18,7 +18,9 @@
 #include <string>
 #include <vector>
 
+#include "macro/core/CameraRigs.hpp"
 #include "macro/core/Celestial.hpp"
+#include "macro/core/anim/Pose.hpp"
 #include "macro/core/audio/Wav.hpp"
 #include "macro/audio/AudioComponents.hpp"
 #include "macro/audio/AudioModule.hpp"
@@ -48,6 +50,7 @@
 #include "macro/models/ModelsModule.hpp"
 #include "macro/physics3d/CharacterController3D.hpp"
 #include "macro/physics3d/IPhysicsWorld3D.hpp"
+#include "macro/physics3d/Ragdoll.hpp"
 #include "macro/platform/PlatformModule.hpp"
 #include "macro/render/RenderModule.hpp"
 #include "macro/runtime/CommandLine.hpp"
@@ -198,6 +201,7 @@ public:
     }
     void Shutdown(EngineContext&) override {
         m_sky.reset(); // (its textures go while the renderer is still there)
+        m_dummy.Destroy(); // (its bodies first, while the world is there)
         if (m_world) { m_world->Shutdown(); }
     }
 
@@ -322,6 +326,20 @@ private:
             if (m_input->WasKeyPressed(Key::N) && m_nedo) { m_nedoCloth = !m_nedoCloth, m_nedoBody = {}, m_r3->ResetSimulation(5); }
             if (m_input->WasKeyPressed(Key::J)) { m_liquid = !m_liquid, m_liquidStarted = false, m_r3->ResetSimulation(3); }
             if (m_input->WasKeyPressed(Key::R)) { m_character->Teleport({0, 0.5f, 0}), m_springs.Reset(); }
+            if (m_input->WasKeyPressed(Key::T)) { // a ragdoll dummy tossed out 4 m ahead (a little to the side), falling forwards
+                if (m_dummySkeleton.Count() == 0) { m_dummySkeleton = DummyHumanoidSkeleton(1.75f); }
+                std::vector<Mat4> modelSpace;
+                anim::ModelSpace(m_dummySkeleton, m_dummySkeleton.rest, modelSpace);
+                const Vec3 fwd{-std::sin(m_facing), 0, -std::cos(m_facing)};
+                const Mat4 place = Mat4::Trs(m_character->Feet() + fwd * 4.0f + Vec3{fwd.z, 0.3f, -fwd.x} * 1.2f + Vec3{0, 0.3f, 0}, Quat::AxisAngle({0, 1, 0}, m_facing + 3.14159265f), {1, 1, 1});
+                m_dummy.Create(*m_world, m_dummySkeleton, RagdollDesc::Humanoid(m_dummySkeleton), modelSpace, place, fwd * 2.5f);
+                m_dummyPlace = place, m_dummyDrive = false;
+            }
+            if (m_dummy.Active() && m_input->WasKeyPressed(Key::Y)) { // a punch to the chest, away from you
+                const Vec3 fwd{-std::sin(m_facing), 0, -std::cos(m_facing)};
+                m_dummy.ApplyImpulse(m_dummySkeleton.Find("Spine2"), fwd * 120.0f + Vec3{0, 40.0f, 0});
+            }
+            if (m_dummy.Active() && m_input->WasKeyPressed(Key::U)) { m_dummyDrive = !m_dummyDrive; } // active ragdoll: pull towards standing
             CharacterInput3D in;
             in.move = wish * (m_input->IsKeyDown(Key::LeftShift) ? 1.0f : 0.6f);
             in.jumpPressed = m_input->WasKeyPressed(Key::Space), in.jumpHeld = m_input->IsKeyDown(Key::Space);
@@ -334,6 +352,12 @@ private:
                 (void)x;
                 m_character->Update(in, 1.0f / 60);
                 in.jumpPressed = false;
+                if (m_dummy.Active() && m_dummyDrive) {
+                    std::vector<Mat4> standing;
+                    anim::ModelSpace(m_dummySkeleton, m_dummySkeleton.rest, standing);
+                    const Vec3 root = m_dummy.RootPosition();
+                    m_dummy.Drive(standing, Mat4::Trs({root.x, 0.05f, root.z}, RotationOf(m_dummyPlace), {1, 1, 1}), 0.25f, 1.0f / 60);
+                }
                 m_world->Step(1.0f / 60);
                 m_accumulator -= 1.0f / 60, ++steps;
             }
@@ -514,6 +538,16 @@ private:
     void DrawPhysics() {
         m_r3->AddLight(Light3D::Sun({-0.5f, -1.0f, -0.35f}, Color::FromHex(0xFFF4E0FF), 2.5f, true));
         for (const Prop& p : m_props) { DrawBoxAt(m_world->GetPosition(p.body), p.size, p.material, m_world->GetRotation(p.body)); }
+        for (const Ragdoll::Part& part : m_dummy.Parts()) { // the ragdoll dummy: a box along each capsule, spheres at its ends
+            const Vec3 pos = m_world->GetPosition(part.body);
+            const Quat rot = m_world->GetRotation(part.body);
+            const Vec3 a = pos + rot.Rotate(part.capsuleA), b = pos + rot.Rotate(part.capsuleB);
+            const Material3D skin = Mat(m_dummyDrive ? 0x6FB7E8FF : 0xD9A066FF, 0.0f, 0.5f);
+            const float d = part.radius * 2.0f;
+            m_r3->Draw(m_sphere, skin, Mat4::Trs(a, {}, {d, d, d}));
+            m_r3->Draw(m_sphere, skin, Mat4::Trs(b, {}, {d, d, d}));
+            if ((b - a).Length() > 1e-3f) { DrawBoxAt((a + b) * 0.5f, {d * 0.9f, d * 0.9f, (b - a).Length()}, skin, cam::LookRotation(b - a)); }
+        }
         const Vec3 feet = m_character->Feet();
         const Quat facing = Quat::AxisAngle({0, 1, 0}, m_facing);
         const Model3D* model = m_model.IsValid() && m_assets && m_assets->State(m_model.id) == AssetState::Loaded ? m_assets->Get(m_model) : nullptr; // (loading in the background: the capsule meanwhile)
@@ -775,7 +809,7 @@ private:
         text(Format("F1 physics  F2 gallery  F3 audio room  F4 panel  F5 shapes & skies   |  scene {}   draws {}  tris {}", m_scene, st.drawn, st.triangles), 0.03f, Color{0.8f, 0.9f, 1, 1});
         if (m_scene == 1) {
             const Vec3 f = m_character->Feet(), v = m_character->Velocity();
-            text("WASD move (Shift run)  Space jump (hold = higher)  RMB/arrows look  B cloth (XPBD)  N cloth (NeDO)  J liquid  R reset", 0.065f);
+            text("WASD move (Shift run)  Space jump (hold = higher)  RMB/arrows look  B cloth (XPBD)  N cloth (NeDO)  J liquid  T ragdoll (Y punch, U stand up)  R reset", 0.065f);
             text(Format("feet ({:.2f}, {:.2f}, {:.2f})  speed {:.1f} m/s  {}  ground normal y {:.2f}", f.x, f.y, f.z, std::sqrt(v.x * v.x + v.z * v.z),
                         m_character->Grounded() ? "GROUNDED" : "airborne", m_character->GroundNormal().y), 0.1f);
             if (m_springsReady) { text(Format("spring bones: {} in chains, {} colliders", m_springs.BoneCount(), m_springs.ColliderCount()), 0.135f); }
@@ -851,6 +885,10 @@ private:
     std::vector<float> m_crowdTimes;
     Model3DHandle m_model{};
     SpringBones m_springs;
+    anim::Skeleton m_dummySkeleton; ///< T: a ragdoll dummy (Y punch, U active ragdoll)
+    Ragdoll m_dummy;
+    Mat4 m_dummyPlace{};
+    bool m_dummyDrive = false;
     bool m_springsReady = false;
     std::vector<Wall> m_walls;
     dsp::AcousticScene m_acoustics;

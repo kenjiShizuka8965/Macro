@@ -66,6 +66,7 @@
 #include "macro/core/render/IRenderer2D.hpp"
 #include "../modules/render/src/gfx/GfxScene3D.hpp"
 #include "macro/physics3d/CharacterController3D.hpp"
+#include "macro/physics3d/Ragdoll.hpp"
 #include "macro/ui/Markup.hpp"
 #include "macro/ui/ScenePlayer.hpp"
 #include "macro/ui/Ui.hpp"
@@ -238,6 +239,44 @@ static void TestPhysicsJoints2D() {
     CHECK(h.IsValid() && std::fabs(swing) > 0.3f && std::fabs((barPos - Vec2{0, 0}).Length() - 1.0f) < 0.02f && std::fabs(travelled - 2.0f) < 0.1f &&
           std::fabs(length - 3.0f) < 0.02f && r.IsValid() && broke && physics->JointCount() == 3);
     physics->Shutdown();
+}
+
+static void TestRagdoll() {
+    Engine engine(HeadlessConfig());
+    engine.AddModule(std::make_unique<Physics3DModule>());
+    engine.Context().log->SetMinimumLevel(LogLevel::Error);
+    CHECK(engine.Initialize());
+    IPhysicsWorld3D* physics = engine.Context().services->Get<IPhysicsWorld3D>();
+    CHECK(physics != nullptr);
+    if (!physics) { return; }
+    BodyDesc3D gd;
+    gd.type = BodyType::Static, gd.position = {0, -0.5f, 0};
+    ShapeDesc3D ground;
+    ground.halfExtents = {20, 0.5f, 20};
+    physics->AddShape(physics->CreateBody(gd), ground);
+    const anim::Skeleton sk = DummyHumanoidSkeleton(1.75f);
+    const RagdollDesc desc = RagdollDesc::Humanoid(sk);
+    CHECK(desc.bones.size() == 12);
+    std::vector<Mat4> model;
+    anim::ModelSpace(sk, sk.rest, model);
+    Ragdoll doll;
+    CHECK(doll.Create(*physics, sk, desc, model, Mat4{}, {1.5f, 0, 0}));
+    CHECK(doll.BodyCount() == 12 && physics->JointCount() == 11);
+    anim::Pose pose = sk.rest;
+    for (int i = 0; i < 180; ++i) { physics->Step(1.0f / 60.0f); }
+    doll.ReadPose(sk, Mat4{}, pose);
+    std::vector<Mat4> after;
+    anim::ModelSpace(sk, pose, after);
+    const Vec3 hips{after[1].m[3][0], after[1].m[3][1], after[1].m[3][2]}, head{after[5].m[3][0], after[5].m[3][1], after[5].m[3][2]};
+    CHECK(hips.y < 0.45f && hips.x > 0.3f);                          // fell, carried on along +x
+    CHECK(std::abs((head - hips).Length() - 0.65f) < 0.15f);          // still in one piece (joints held)
+    CHECK((doll.RootPosition() - hips).Length() < 0.05f);            // ReadPose agrees with the bodies
+    const float limp = hips.y;
+    for (int i = 0; i < 90; ++i) { doll.Drive(model, Mat4::Translation({hips.x, 0, hips.z}), 0.6f, 1.0f / 60.0f), physics->Step(1.0f / 60.0f); }
+    CHECK(doll.RootPosition().y > limp + 0.3f);                      // the active ragdoll pulls itself up towards the pose
+    std::printf("ragdoll: 12 bodies / 11 joints, hips fell to %.2f m (x %.2f), driven back up to %.2f m\n", limp, hips.x, doll.RootPosition().y);
+    doll.Destroy();
+    CHECK(physics->JointCount() == 0);
 }
 
 static void TestPhysics3D() {
@@ -6462,7 +6501,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "depth") { TestDepthExport(); TestDepthExport(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "skin") { TestGpuSkinning(); TestGpuSkinning(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "chat") { TestChatRoom(); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "physics3d") { TestPhysicsJoints2D(); TestPhysics3D(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "physics3d") { TestPhysicsJoints2D(); TestPhysics3D(); TestRagdoll(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "spatial") { TestSpatialAudio(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "codecs") { TestMediaCodecs(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "voice") { TestVoice(); return g_failures == 0 ? 0 : 1; }
@@ -6575,6 +6614,7 @@ int main() {
     TestPostEffects(gfx::Backend::Vulkan);
     TestPhysicsJoints2D();
     TestPhysics3D();
+    TestRagdoll();
     TestMediaCodecs();
     TestCommandLine();
     TestUserFiles();

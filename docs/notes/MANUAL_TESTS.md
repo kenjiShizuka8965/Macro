@@ -122,3 +122,8 @@ Common: build with `zig build -Doptimize=fast`; the 3D lab is `zig-out/bin/lab3d
 Drive through the rope curtain (ropes swing aside), onto the snow (ruts appear, grey-blue, and stay), circle back
 along your own ruts (they drag less: higher speed at the same throttle), T toggles traction control (launches spin
 the rear wheels without it), Space handbrake turns, RMB looks around, R resets.
+
+## lab3d ragdoll (added 25 Dec)
+F1, T: a dummy falls ahead (arms and legs flop, elbows / knees bend the right way, never backwards). Y punches it
+across the floor. U: it pulls itself upright (blue) and wobbles; U again: limp. Walk into it: it gets pushed.
+With --character FILE.glb: (not wired yet - the dummy only).

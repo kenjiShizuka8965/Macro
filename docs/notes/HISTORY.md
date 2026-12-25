@@ -2108,3 +2108,12 @@
   findPath + findStraightPath with partial paths; Walkable; NearestWalkable; StraightWalk = Detour raycast in either
   direction, since a cast from a corner vertex can start in a polygon it leaves at once; DebugTriangles).
 - Core test: floor + wall with a gap + deck with a ramp: path through the gap, up the ramp, corners see each other.
+
+## 2026-12-25 17:05 — Ragdolls (PLAN 19)
+- modules/physics3d Ragdoll.hpp: RagdollDesc::Humanoid (Mixamo / UE / Blender names; 12 bones: hips, spine, chest,
+  head, arms, forearms, thighs, shins), capsule per bone with density for the mass share, ball joints with swing
+  cones, hinge elbows / knees with one-sided limits, own collision group. Create from any pose + velocity;
+  ReadPose writes local transforms back (other nodes ride along); Drive = velocity-based PD towards an animated
+  pose (active ragdoll / hit reactions, backend-agnostic); ApplyImpulse; DummyHumanoidSkeleton.
+- Module test: falls with momentum, stays in one piece, ReadPose matches bodies, Drive lifts it back to ~0.95 m.
+- lab3d F1: T tosses a dummy, Y punches it, U toggles "stand up" (active ragdoll). Screenshots checked.

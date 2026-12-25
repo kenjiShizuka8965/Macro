@@ -426,6 +426,7 @@ target_link_libraries(macro_spatial_audio PUBLIC macro_core)
 add_library(macro_physics3d STATIC
     modules/physics3d/src/Physics3DModule.cpp
     modules/physics3d/src/CharacterController3D.cpp
+    modules/physics3d/src/Ragdoll.cpp
     modules/physics3d/src/box3d/Box3DPhysicsWorld.cpp
     vendor/box3d/src/aabb.c
     vendor/box3d/src/arena_allocator.c
