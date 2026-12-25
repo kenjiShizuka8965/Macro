@@ -29,6 +29,7 @@
 #include "macro/core/Gguf.hpp"
 #include "macro/wasm/Wasm.hpp"
 #include "macro/core/Tilemap.hpp"
+#include "macro/core/Sequencer.hpp"
 #include "macro/core/media/SpriteSheet.hpp"
 #include "Mp4Demux.hpp"
 #include "Tiff.hpp"
@@ -46,6 +47,7 @@ int main(int argc, char** argv) {
     const int netRounds = shortRun ? 200 : 2500;
     std::mt19937 rng(42);
     const std::string seeds[] = {
+        R"({"name":"intro","length":3,"tracks":[{"kind":"vec3","target":"door","property":"position","keys":[{"t":0,"v":[0,0,0],"interp":"smooth"},{"t":1,"v":[0,2,0]},{"t":2.5,"v":[1,2,0],"interp":"step"}]},{"kind":"rotation","target":"door","property":"rotation","keys":[{"t":0,"v":[0,0,0,1]},{"t":2,"v":[0,0.7,0,0.7]}]},{"kind":"event","target":"audio","keys":[{"t":0.5,"name":"creak"}]},{"kind":"text","target":"subtitles","keys":[{"t":0.2,"duration":1,"text":"Hello"}]},{"kind":"float","target":"camera","property":"fov","keys":[{"t":0,"v":1},{"t":3,"v":0.6,"interp":"easeInOut"}]}]})",
         R"({"orientation":"orthogonal","width":2,"height":2,"layers":[{"type":"tilelayer","width":2,"height":2,"data":[1,2,0,2147483651]},{"type":"group","layers":[{"type":"tilelayer","width":2,"height":2,"data":"AQAAAAAAAAACAACAAwAAAA=="}]},{"type":"tilelayer","chunks":[{"x":-16,"y":0,"width":2,"height":1,"data":[1,0]}]}],"tilesets":[{"firstgid":1,"columns":4,"imagewidth":64,"imageheight":32,"tiles":[{"id":0,"properties":[{"name":"solid","value":true}]},{"id":2,"animation":[{"tileid":2,"duration":100}]}]}],"properties":[{"name":"macroOffsetX","value":-3}]})",
         R"({"frames":{"a":{"frame":{"x":0,"y":0,"w":16,"h":16},"spriteSourceSize":{"x":1,"y":2,"w":8,"h":8},"sourceSize":{"w":16,"h":16},"duration":100},"b":{"frame":{"x":16,"y":0,"w":16,"h":16}}},"meta":{"size":{"w":64,"h":16},"frameTags":[{"name":"t","from":0,"to":5,"direction":"pingpong"}]}})",
         "key:Space", "pad:0:button:South", "mouse:Left", "pad:1:axis:LeftX:+:0.25",
@@ -105,6 +107,7 @@ int main(int argc, char** argv) {
         (void)budgets.Save();
         (void)Json::Parse(s).Dump();
         if (auto tm = tiles::LoadTiledJson(s)) { (void)tiles::SaveTiledJson(tm->map, tm->tileSet, tm->image, tm->layerNames); }
+        if (auto sq = seq::ParseSequenceJson(s)) { seq::SequencePlayer pl(&*sq); seq::Sink sink; pl.loop = true, pl.Play(); pl.Update(0.7f, sink), pl.Update(5.0f, sink); (void)seq::SaveSequenceJson(*sq); }
         if (auto sheet = sprites::ParseSheetJson(s)) { for (const auto& c : sheet->clips) { (void)c.FrameAt(0.37, true); (void)c.FrameAt(9.0, false); } }
         gltf::Model model;
         (void)gltf::Load({reinterpret_cast<const std::byte*>(s.data()), s.size()}, {}, model);

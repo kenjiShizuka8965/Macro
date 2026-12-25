@@ -60,6 +60,7 @@
 #include "macro/core/ai/Steering.hpp"
 #include "macro/core/ai/Behaviour.hpp"
 #include "macro/core/CameraRigs.hpp"
+#include "macro/core/Sequencer.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -1636,6 +1637,84 @@ void TestCameraRigs() {
     }
     CHECK(inside);
     std::printf("camera rigs: look rotation, smooth damp, shake + comfort, first person (bob, lean, aim, dip), third person (arm collision, lock-on), top-down, side-scroller, orbit, rail, framing\n");
+}
+
+/// seq::* (Sequencer.hpp): interpolation kinds, events once per crossing (loops, seeks), timed text, the world sink,
+/// JSON round trip.
+void TestSequencer() {
+    using namespace macro::seq;
+    macro::seq::Sequence s;
+    s.name = "door";
+    Track& pos = s.AddTrack(Track::Kind::Vec3, "Door", "position");
+    pos.Add(0.0f, Vec3{0, 0, 0}).Add(1.0f, Vec3{0, 2, 0}, Interp::Step).Add(2.0f, Vec3{4, 2, 0});
+    Track& fov = s.AddTrack(Track::Kind::Float, "camera", "fov");
+    fov.Add(0.0f, 1.0f, Interp::EaseInOut).Add(2.0f, 0.5f);
+    Track& smooth = s.AddTrack(Track::Kind::Float, "camera", "dolly");
+    smooth.Add(0.0f, 0.0f, Interp::Smooth).Add(1.0f, 1.0f, Interp::Smooth).Add(2.0f, 4.0f, Interp::Smooth).Add(3.0f, 9.0f);
+    Track& rot = s.AddTrack(Track::Kind::Rotation, "Door", "rotation");
+    rot.Add(0.0f, Quat{}).Add(2.0f, Quat::AxisAngle({0, 1, 0}, 1.5707963f));
+    Track& ev = s.AddTrack(Track::Kind::Event, "audio", "cue");
+    ev.AddEvent(0.0f, "start").AddEvent(0.5f, "creak").AddEvent(2.0f, "slam", "loud");
+    Track& subs = s.AddTrack(Track::Kind::Text, "subtitles", "line");
+    subs.AddText(0.2f, 1.0f, "Who's there?").AddText(1.5f, 1.0f, "Just the wind.");
+    CHECK(std::fabs(s.Length() - 3.0f) < 1e-6f);
+    CHECK(std::fabs(pos.Sample(0.5f).y - 1.0f) < 1e-5f && pos.Sample(1.5f).x == 0.0f && std::fabs(pos.Sample(2.5f).x - 4.0f) < 1e-6f); // linear, step, held
+    CHECK(std::fabs(fov.Sample(1.0f).x - 0.75f) < 1e-5f && std::fabs(fov.Sample(0.5f).x - (1.0f - 0.5f * 0.15625f)) < 1e-4f);
+    CHECK(std::fabs(smooth.Sample(1.5f).x - 2.25f) < 0.15f); // (Catmull-Rom on t^2 data lands near the curve)
+    const Vec4 q = rot.Sample(1.0f);
+    CHECK(std::fabs(Quat{q.x, q.y, q.z, q.w}.Rotate({0, 0, -1}).x + 0.7071f) < 1e-3f);
+    CHECK(subs.TextAt(0.5f) == "Who's there?" && subs.TextAt(1.3f).empty() && subs.TextAt(2.0f) == "Just the wind.");
+    // playing: events once each, looped twice -> start fires on the wrap, not at the very first frame
+    std::vector<std::string> fired;
+    std::string line;
+    float lastFov = 0;
+    Sink sink;
+    sink.onEvent = [&](const Track&, const EventKey& e) { fired.push_back(e.name); };
+    sink.onText = [&](const Track&, std::string_view t) { line = std::string(t); };
+    sink.onFloat = [&](const Track& t, float v) { if (t.property == "fov") { lastFov = v; } };
+    SequencePlayer player(&s);
+    player.loop = true;
+    player.Play();
+    for (int i = 0; i < 60; ++i) { player.Update(0.1f, sink); } // 6 s = two passes
+    CHECK(fired == (std::vector<std::string>{"creak", "slam", "start", "creak", "slam", "start"}) && std::fabs(player.Time()) < 1e-3f);
+    player.loop = false;
+    fired.clear();
+    player.Seek(0.4f, sink);
+    CHECK(fired.empty() && line == "Who's there?" && std::fabs(lastFov - fov.Sample(0.4f).x) < 1e-6f);
+    player.Seek(2.5f, sink, true);
+    CHECK(fired == (std::vector<std::string>{"creak", "slam"}));
+    player.Play();
+    for (int i = 0; i < 20; ++i) { player.Update(0.1f, sink); }
+    CHECK(player.Finished() && !player.Playing() && std::fabs(player.Time() - 3.0) < 1e-6);
+    // the world sink moves the entity named Door
+    World world;
+    const Entity door = world.Create();
+    world.Add(door, macro::Name::From("Door"));
+    world.Add(door, Transform3D{});
+    Sink ws = WorldSink(world, sink);
+    SequencePlayer wp(&s);
+    wp.Seek(0.5f, ws);
+    CHECK(std::fabs(world.Get<Transform3D>(door)->position.y - 1.0f) < 1e-5f && std::fabs(lastFov - fov.Sample(0.5f).x) < 1e-6f);
+    wp.Seek(2.0f, ws);
+    CHECK(std::fabs(world.Get<Transform3D>(door)->rotation.Rotate({0, 0, -1}).x + 1.0f) < 1e-3f);
+    // JSON round trip
+    std::string err;
+    const std::string json = SaveSequenceJson(s);
+    const auto back = ParseSequenceJson(json, &err);
+    CHECK(back.has_value());
+    if (back) {
+        bool same = back->tracks.size() == s.tracks.size() && back->name == "door";
+        for (float t = 0.0f; t <= 3.0f && same; t += 0.13f) {
+            for (std::size_t k = 0; k < s.tracks.size(); ++k) {
+                const Vec4 a = s.tracks[k].Sample(t), b = back->tracks[k].Sample(t);
+                same = same && std::fabs(a.x - b.x) < 1e-4f && std::fabs(a.y - b.y) < 1e-4f && std::fabs(a.z - b.z) < 1e-4f && std::fabs(a.w - b.w) < 1e-4f;
+                same = same && s.tracks[k].TextAt(t) == back->tracks[k].TextAt(t) && s.tracks[k].events.size() == back->tracks[k].events.size();
+            }
+        }
+        CHECK(same && back->tracks[4].events[2].payload == "loud");
+    }
+    CHECK(!ParseSequenceJson(R"({"tracks":[{"kind":"banana"}]})", &err));
+    std::printf("sequencer: step/linear/smooth/ease keys, slerped rotations, events once per crossing (loops, seeks), subtitles, world sink, JSON round trip\n");
 }
 
 void TestProjectiles() {
@@ -4927,6 +5006,7 @@ int main() {
     TestSteering();
     TestAgents();
     TestCameraRigs();
+    TestSequencer();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();

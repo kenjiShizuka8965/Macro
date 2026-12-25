@@ -1946,3 +1946,11 @@
   window, facing look-ahead, platform snapping, level bounds), OrbitRig (orbit/zoom/pan for RTS), RailRig
   (Catmull-Rom, closest point, look at target), FrameGroup. Comfort{motion, shake} scales bob/lean/shake
   (accessibility). Core test TestCameraRigs.
+
+## 2026-12-25 07:44 — Tier 3.20 (part): cutscene sequencer (core/Sequencer.hpp)
+- seq::Sequence of tracks (Float / Vec3 / Rotation / Event / Text) aimed at target + property; keys with Step /
+  Linear / Smooth (Catmull-Rom Hermite, uneven spacing) / EaseIn / EaseOut / EaseInOut; rotations slerp.
+  SequencePlayer (speed, loop, reverse, Seek with optional event firing; events fire once per crossing incl. loop
+  wraps), Sink callbacks, WorldSink (moves Name'd entities' Transform3D), JSON parse/save (also fuzzed).
+  Tracks live in a deque so AddTrack references stay valid (a vector bit me in the test).
+- Core test TestSequencer. Not done: animation-track playback into the animator, camera-cut blending helper, editor UI.

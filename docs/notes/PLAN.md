@@ -45,7 +45,7 @@
     funnel, flow fields for crowds, dynamic obstacles / off-mesh links
 17. [DONE 25 Dec: core/ai/Steering.hpp incl. ORCA crowds; ORCA static obstacles open] Steering behaviours (Reynolds): seek / flee / arrive / pursue / evade / wander / path follow / obstacle + wall
     avoidance / separation / alignment / cohesion (flocking), weighted + prioritised blending; RVO / ORCA avoidance
-18. Camera rigs: first person (head bob, lean, ADS), third person (spring arm with collision, shoulder swap, lock-on),
+18. [DONE 25 Dec: core/CameraRigs.hpp; not yet wired into lab3d/demos] Camera rigs: first person (head bob, lean, ADS), third person (spring arm with collision, shoulder swap, lock-on),
     top-down / isometric, side-scroller (dead zones, look-ahead), orbit / RTS, cinematic rails, shake (trauma),
     framing groups; accessibility hooks (reduce shake / motion)
 19. Ragdolls (needs 4) and hit reactions; save games (2) used by the demos

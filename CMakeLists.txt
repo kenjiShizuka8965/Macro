@@ -119,6 +119,7 @@ add_library(macro_core STATIC
     core/src/ai/Steering.cpp
     core/src/ai/Behaviour.cpp
     core/src/CameraRigs.cpp
+    core/src/Sequencer.cpp
     core/src/Celestial.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp
