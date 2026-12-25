@@ -1,8 +1,8 @@
 {
- "commit": "761a2267e33d6088de9dd60af3802b91f1d5adab2c25b9ba1dc2faf6d45247f8",
- "commitNumber": 551,
- "finished": "2026-12-25T00:23:14+00:00",
- "full": false,
+ "commit": "84afe4a9a07e2998f5655bc183001d08125bb8e08fa139dde2e2b668d165ffa5",
+ "commitNumber": 625,
+ "finished": "2026-12-25T20:45:08+00:00",
+ "full": true,
  "host": {
   "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
   "cpu_flags": [],
@@ -89,59 +89,61 @@
   "build": {
    "exit": 1,
    "failures": [
-    "error: failed updating file from .zig-cache\\o\\a558414483b5b7bbb4c23b669cce95e6\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
+    "error: failed updating file from .zig-cache\\o\\6d5974a9c795f8193592b4307f73a0c5\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
     "error: the following build command exited with code 1:"
    ],
    "group": "build",
    "metrics": [],
-   "seconds": 60.7,
+   "seconds": 61.6,
    "tail": [
     "install",
     "+- install net_probe failure",
-    "error: failed updating file from .zig-cache\\o\\a558414483b5b7bbb4c23b669cce95e6\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
+    "error: failed updating file from .zig-cache\\o\\6d5974a9c795f8193592b4307f73a0c5\\net_probe.exe to zig-out\\bin\\net_probe.exe: AccessDenied",
     "",
-    "Build Summary: 125/127 steps succeeded (1 failed)",
+    "Build Summary: 136/138 steps succeeded (1 failed)",
     "install transitive failure",
     "+- install net_probe failure",
     "",
     "error: the following build command exited with code 1:",
-    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0x334eefb4 -Doptimize=fast"
+    "C:\\Users\\etli\\AppData\\Local\\zig\\o\\4bd57cdafe8232e667bd2d1533233802\\maker.exe build --zig-lib=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\lib --zig=C:\\Users\\etli\\scoop\\apps\\zig\\0.17.1\\zig.exe --global-cache=C:\\Users\\etli\\AppData\\Local\\zig --seed=0xc6443209 -Doptimize=fast"
    ],
    "timed_out": false
   },
   "compile": {
    "group": "perf",
-   "lastPassed": null,
-   "skipped": "full runs only (every 25 commits)"
+   "skipped": "build failed"
   },
   "coverage": {
    "group": "coverage",
    "skipped": "build failed"
   },
+  "fuzz": {
+   "group": "correctness",
+   "skipped": "build failed"
+  },
+  "health": {
+   "group": "correctness",
+   "skipped": "build failed"
+  },
   "net": {
    "group": "correctness",
-   "lastPassed": "ff59448f295de1bd857fc2a9c2ce3300c5b7fa49a68a3ae24b3230bd74ca9ece",
-   "skipped": "nothing it depends on changed since ff59448f295d"
+   "skipped": "build failed"
   },
   "netsim": {
    "group": "perf",
-   "lastPassed": "ff59448f295de1bd857fc2a9c2ce3300c5b7fa49a68a3ae24b3230bd74ca9ece",
-   "skipped": "nothing it depends on changed since ff59448f295d"
+   "skipped": "build failed"
   },
   "ops": {
    "group": "perf",
-   "lastPassed": "ff59448f295de1bd857fc2a9c2ce3300c5b7fa49a68a3ae24b3230bd74ca9ece",
-   "skipped": "nothing it depends on changed since ff59448f295d"
+   "skipped": "build failed"
   },
   "p2p": {
    "group": "correctness",
-   "lastPassed": "ff59448f295de1bd857fc2a9c2ce3300c5b7fa49a68a3ae24b3230bd74ca9ece",
-   "skipped": "nothing it depends on changed since ff59448f295d"
+   "skipped": "build failed"
   },
   "raster": {
    "group": "perf",
-   "lastPassed": "ff59448f295de1bd857fc2a9c2ce3300c5b7fa49a68a3ae24b3230bd74ca9ece",
-   "skipped": "nothing it depends on changed since ff59448f295d"
+   "skipped": "build failed"
   },
   "render-validate": {
    "group": "perf",
@@ -165,13 +167,16 @@
   },
   "validate": {
    "group": "correctness",
-   "lastPassed": "ff59448f295de1bd857fc2a9c2ce3300c5b7fa49a68a3ae24b3230bd74ca9ece",
-   "skipped": "nothing it depends on changed since ff59448f295d"
+   "skipped": "build failed"
+  },
+  "web": {
+   "group": "correctness",
+   "skipped": "build failed"
   }
  },
  "machine": "xtx-win",
  "ok": false,
  "schema": 1,
- "started": "2026-12-25T00:22:11+00:00",
- "subject": "Animated AVIF via libavif; UI decodes animations on the job system"
+ "started": "2026-12-25T20:44:04+00:00",
+ "subject": "Parallax occlusion mapping (Material3D::heightTexture), lab3d brick patch, test"
 }
