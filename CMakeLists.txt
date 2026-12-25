@@ -512,6 +512,7 @@ add_library(macro_render STATIC
     modules/render/src/RenderDevices.cpp
     modules/render/src/Renderer3D.cpp
     modules/render/src/ReflectionProbes.cpp
+    modules/render/src/Lights2D.cpp
     modules/render/src/gfx/GfxRenderDevice.cpp
     modules/render/src/gfx/GfxScene3D.cpp
     modules/render/src/gfx/Atmosphere.cpp

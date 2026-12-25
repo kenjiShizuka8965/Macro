@@ -131,3 +131,6 @@ With --character FILE.glb: (not wired yet - the dummy only).
 Reflection probes (no demo key yet): in code, ReflectionProbes p(r3); p.Add(pos, room box); p.Capture(0, drawScene);
 then p.Update() + p.Apply() each frame inside the view. A chrome ball in a coloured room should show the room's walls
 in the right places, not the sky; walking out of the box fades back to the sky over `blend` metres. gfx renderer only.
+
+2D lights: stress --scenario lights2d --renderer gfx (and gl): 16 coloured lights orbit, 64 dark pillars cast soft
+shadows that sharpen near the pillar and widen away; pillars themselves are lit; no shimmer as they move.

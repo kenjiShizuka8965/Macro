@@ -21,6 +21,8 @@
 //   assets    N generated PNG / WAV / glTF files in a MemoryMount, loaded with LoadAsync while frames
 //             run, then a second set with blocking Load.
 //   sprites   N sprites drawn through IRenderer2D every frame.
+//   lights2d  16 moving 2D lights with soft shadows over a tiled floor, N moving occluders (the field is rebuilt
+//             every frame: the worst case).
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -41,6 +43,7 @@
 #include "macro/core/Scheduler.hpp"
 #include "macro/core/audio/ISpatialAudio.hpp"
 #include "macro/core/render/IRenderer2D.hpp"
+#include "macro/render/Lights2D.hpp"
 #include "macro/core/render/Model3D.hpp"
 #include "macro/core/render/RenderTypes.hpp"
 #include "macro/core/render/Texture.hpp"
@@ -189,7 +192,7 @@ std::vector<std::byte> TinyGltf() {
 
 // ------------------------------------------------------------------------------------------------- scenario glue
 
-enum class Scenario : int { Entities, Voices, Physics2D, Physics3D, Assets, Sprites };
+enum class Scenario : int { Entities, Voices, Physics2D, Physics3D, Assets, Sprites, Lights2D };
 
 constexpr const char* ScenarioName(Scenario s) {
     switch (s) {
@@ -199,6 +202,7 @@ constexpr const char* ScenarioName(Scenario s) {
         case Scenario::Physics3D: return "physics3d";
         case Scenario::Assets: return "assets";
         case Scenario::Sprites: return "sprites";
+        case Scenario::Lights2D: return "lights2d";
     }
     return "?";
 }
@@ -226,6 +230,7 @@ public:
             case Scenario::Physics3D: return InitPhysics3D(ctx);
             case Scenario::Assets: return InitAssets(ctx);
             case Scenario::Sprites: return InitSprites(ctx);
+            case Scenario::Lights2D: return InitLights(ctx);
         }
         return false;
     }
@@ -281,6 +286,10 @@ private:
                 break;
             case Scenario::Sprites:
                 numbers = Format("{} sprites/frame, frame {:.2f} ms (avg of {}), peak {:.2f} ms", m_spriteCount,
+                                 m_frameSamples ? m_frameMs / double(m_frameSamples) : 0.0, m_frameSamples, m_peakFrameMs);
+                break;
+            case Scenario::Lights2D:
+                numbers = Format("{} lights, {} occluders, frame {:.2f} ms (avg of {}), peak {:.2f} ms", Lights2D::kMaxLights, m_count,
                                  m_frameSamples ? m_frameMs / double(m_frameSamples) : 0.0, m_frameSamples, m_peakFrameMs);
                 break;
         }
@@ -559,7 +568,7 @@ private:
     }
 
     // ---- sprites
-    bool InitSprites(EngineContext& ctx) {
+    bool InitSprites(EngineContext& ctx, bool draw = true) {
         IRenderer2D* r2 = ctx.services->Get<IRenderer2D>();
         if (!r2) { ctx.log->Error("Stress", "sprites: no 2D renderer (run without --headless)"); return false; }
         m_r2 = r2;
@@ -577,7 +586,7 @@ private:
         m_texture = r2->CreateTexture(desc, pixels.data());
         if (!m_texture.IsValid()) { ctx.log->Error("Stress", "sprites: the generated texture was refused"); return false; }
         ctx.log->Info("Stress", "sprites: {} per frame (scale {})", m_spriteCount, m_scale);
-        ctx.scheduler->Add("Stress.Sprites", Phase::Render, [this](World&, const FrameTime& t) { DrawSprites(float(t.elapsed)); }, ctx.owner);
+        if (draw) { ctx.scheduler->Add("Stress.Sprites", Phase::Render, [this](World&, const FrameTime& t) { DrawSprites(float(t.elapsed)); }, ctx.owner); }
         return true;
     }
     void DrawSprites(float seconds) {
@@ -598,7 +607,40 @@ private:
         }
     }
 
+    // ---- lights2d
+    bool InitLights(EngineContext& ctx) {
+        if (!InitSprites(ctx, false)) { return false; } // (the checker texture only)
+        m_count = CountFor(64);
+        m_lights = std::make_unique<Lights2D>(*m_r2);
+        ctx.scheduler->Add("Stress.Lights2D", Phase::Render, [this](World&, const FrameTime& t) { DrawLights(float(t.elapsed)); }, ctx.owner);
+        return true;
+    }
+    void DrawLights(float seconds) {
+        Camera2D cam;
+        cam.center = {0, 0}, cam.referenceExtent = {32, 18};
+        m_r2->SetCamera(cam);
+        SpriteDraw tile;
+        tile.texture = m_texture, tile.size = {2, 2}, tile.pivot = {0.5f, 0.5f}, tile.space = DrawSpace::World;
+        for (int y = -5; y <= 5; ++y) {
+            for (int x = -9; x <= 9; ++x) { tile.transform.position = {float(x) * 2, float(y) * 2}, m_r2->DrawSprite(tile); }
+        }
+        for (std::size_t i = 0; i < m_count; ++i) { // pillars on slow loops
+            const float a = float(i) * 2.399963f, r = 2.5f + float(i % 8) * 1.6f;
+            const Vec2 c{std::cos(a + seconds * 0.15f) * r * 1.6f, std::sin(a + seconds * 0.15f) * r * 0.8f};
+            m_r2->DrawRect(c, {0.8f, 0.8f}, a + seconds, Color{0.25f, 0.2f, 0.18f, 1}, 1, DrawSpace::World);
+            m_lights->AddBox(c, {0.8f, 0.8f}, a + seconds);
+        }
+        m_lights->SetAmbient(Color{0.04f, 0.04f, 0.06f, 1});
+        for (int i = 0; i < Lights2D::kMaxLights; ++i) {
+            const float a = float(i) * 0.3927f + seconds * (0.2f + 0.03f * float(i % 5));
+            const Color c = i % 3 == 0 ? Color{1, 0.6f, 0.3f, 1} : i % 3 == 1 ? Color{0.4f, 0.6f, 1, 1} : Color{0.6f, 1, 0.5f, 1};
+            m_lights->AddLight({.position = {std::cos(a) * 12, std::sin(a * 1.3f) * 7}, .radius = 9, .color = c, .intensity = 1.2f});
+        }
+        m_lights->Draw(5);
+    }
+
     // ---- state
+    std::unique_ptr<Lights2D> m_lights;
     EngineContext m_ctx{};
     Scenario m_scenario{};
     float m_scale = 1.0f;
@@ -644,7 +686,7 @@ int main(int argc, char** argv) {
                               "Runs one scenario for --frames, then logs one '[Stress] <scenario> scale <N>: ...' result line.");
     int scenario = 0;
     float scale = 1.0f;
-    cli.Choice("--scenario", {"entities", "voices", "physics2d", "physics3d", "assets", "sprites"}, "what to stress (default entities)", scenario)
+    cli.Choice("--scenario", {"entities", "voices", "physics2d", "physics3d", "assets", "sprites", "lights2d"}, "what to stress (default entities)", scenario)
         .Option("--scale", "N", "multiply the scenario's default size (0.01 .. 100)", scale, 0.01f, 100.0f)
         .Example("--scenario entities --frames 600 --headless --bench entities.json", "100k entities, Each<A, B> + 10% churn per second")
         .Example("--scenario voices --frames 300", "256 audio voices (clips + callback voices), positions orbiting")
@@ -655,7 +697,7 @@ int main(int argc, char** argv) {
     if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
     Engine engine(config);
     const Scenario what = Scenario(scenario);
-    const bool windowed = what == Scenario::Sprites || what == Scenario::Assets; // the 2D renderer and the texture loader
+    const bool windowed = what == Scenario::Sprites || what == Scenario::Lights2D || what == Scenario::Assets; // the 2D renderer and the texture loader
     if (windowed) {
         engine.AddModule(std::make_unique<PlatformModule>(CreateDefaultWindow()));
         engine.AddModule(std::make_unique<InputModule>(CreateDefaultGamepadBackend()));

@@ -2214,3 +2214,15 @@
   asynchronously via ReadbackLater) / Update (equirect -> BakeEnvironment -> RGBA16F atlas on the main thread) / Apply.
 - Test TestReflectionProbes (culling filter): a room of six glowing walls; the bake is right in all six directions,
   and a mirror ball shows green left / red right / magenta centre with the probe, none without. GL: not supported yet.
+
+## 2026-12-25 20:00 - 2D lights with soft shadows (PLAN 30, first part)
+- macro/render/Lights2D.hpp/.cpp on IRenderer2D (so gfx devices and GL alike): AddLight / AddBox / AddCircle /
+  AddPolygon each frame, Draw(layer). Occluders rasterised on the CPU into an R8 distance field over the view padded
+  by the largest shadowing radius (256 texels on the long side, snapped to texels, exact EDT, rebuilt only when
+  occluders or view move); one full-view Multiply material draw sums ambient + up to 16 lights per pixel, each
+  (1 - d/r)^2 times a sphere-traced soft shadow (closest miss = penumbra; steps configurable, default 16).
+  Pixels inside occluders are lit unshadowed. Light table in an RGBA16F 17x2 texture; one program per light count.
+- Test TestLights2D (culling filter): lit / shadowed / beside the shadow / beyond the radius, field distance exact,
+  no rebuild when nothing moved. stress --scenario lights2d (16 lights, 64 moving occluders: rebuild every frame);
+  added to tests/stress/stress.txt. gfx + GL screenshots checked by eye. llvmpipe 640x360: ~230 ms/frame (CPU
+  emulation; real GPUs via CI). Not yet: sprite normal maps, radiance cascades.

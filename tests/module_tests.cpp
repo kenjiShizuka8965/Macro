@@ -77,6 +77,7 @@
 #include "macro/render/FontBaker.hpp"
 #include "macro/render/Renderer3D.hpp"
 #include "macro/render/ReflectionProbes.hpp"
+#include "macro/render/Lights2D.hpp"
 #include "macro/core/render/Environment.hpp"
 #include "macro/core/render/Scene3D.hpp"
 #include "macro/vr/VrModule.hpp"
@@ -3268,6 +3269,50 @@ static void TestReflectionProbes() {
         CHECK(c[0] > c[1] + 0.2f && c[2] > c[1] + 0.2f);
         CHECK(std::fabs(off[0] - off[1]) < 0.1f); // (no room in the plain one: no green tint)
     }
+    device->Shutdown();
+}
+
+// 2D lights: a wall between a light and the right half of a white floor. Left of the wall: lit; right: shadowed down
+// to the ambient; well above the wall's shadow: lit again. The distance field matches the box's exact distance.
+static void TestLights2D() {
+    auto device = CreateGfxRenderDevice(GraphicsApi::Software);
+    HeadlessGfxContext context;
+    CHECK(device->Initialize(context));
+    BatchRenderer2D r(*device);
+    Lights2D lights(r);
+    constexpr int W = 128, H = 72;
+    std::vector<float> px;
+    for (int frameIndex = 0; frameIndex < 2; ++frameIndex) {
+        r.BeginFrame({float(W), float(H)});
+        Camera2D cam;
+        cam.center = {0, 0}, cam.referenceExtent = {32, 18};
+        r.SetCamera(cam);
+        r.DrawRect({0, 0}, {40, 30}, 0, Color::White(), 0, DrawSpace::World);
+        lights.SetAmbient(Color{0.05f, 0.05f, 0.05f, 1});
+        lights.AddLight({.position = {-6, 0}, .radius = 20, .color = Color::White(), .intensity = 1.0f});
+        lights.AddBox({0, 0}, {1, 4});
+        lights.Draw(10);
+        RenderFrame frame;
+        r.EndFrame(frame);
+        frame.capture = [&](gfx::ImageData&& image) { px = std::move(image.rgba); };
+        device->Execute(frame);
+    }
+    CHECK(lights.Rebuilds() == 1); // (nothing moved in the second frame)
+    CHECK(px.size() == std::size_t(W) * H * 4);
+    auto at = [&](float wx, float wy) { // world -> pixel (rows either way round: the scene is symmetric in y)
+        const int x = std::clamp(int((wx + 16.0f) / 32.0f * W), 0, W - 1), y = std::clamp(int((wy + 9.0f) / 18.0f * H), 0, H - 1);
+        return px.size() == std::size_t(W) * H * 4 ? px[(std::size_t(y) * W + std::size_t(x)) * 4] : -1.0f;
+    };
+    const float lit = at(-3, 0), shadowed = at(4, 0), above = at(2, 5), far = at(15, 0);
+    std::printf("2D lights: lit %.3f, behind the wall %.3f, above its shadow %.3f, beyond the radius %.3f\n", lit, shadowed, above, far);
+    CHECK(lit > 0.5f && shadowed < 0.1f && above > 0.2f && far < 0.08f);
+    // the field: 2 units right of the box's right face (x = 0.5) is ~2 units away
+    const Rect rc = lights.FieldRect();
+    const int fx = int((2.5f - rc.min.x) / (rc.max.x - rc.min.x) * float(lights.FieldWidth()));
+    const int fy = int((rc.max.y - 0.0f) / (rc.max.y - rc.min.y) * float(lights.FieldHeight()));
+    const float texel = (rc.max.x - rc.min.x) / float(lights.FieldWidth());
+    const float d = lights.Field()[std::size_t(fy) * std::size_t(lights.FieldWidth()) + std::size_t(fx)];
+    CHECK(std::fabs(d - 2.0f) < 1.5f * texel);
     device->Shutdown();
 }
 
@@ -6657,7 +6702,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -6779,6 +6824,7 @@ int main() {
     TestAtmosphere(gfx::Backend::Vulkan);
     TestRenderScale();
     TestReflectionProbes();
+    TestLights2D();
     TestGpuCulling();
     TestGpuCulling(gfx::Backend::Vulkan);
     TestOcclusionCulling();
