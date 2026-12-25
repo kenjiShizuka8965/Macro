@@ -158,6 +158,84 @@ Expr ShapeProgram(KernelContext& k, bool linear, bool repeat) {
                    Select(isGlyph, glyph, alpha).x());
 }
 
+/// 2D radiance cascades (Radiance2DJob). Cascade n keeps a probe every s = 2^(n+1) field texels with s x s rays,
+/// stored as s x s blocks (ray d at (d % s, d / s) in its probe's block), so every cascade is one paddedW x paddedH
+/// image. Ray d of cascade n covers [r (4^n - 1) / 3, r (4^n + ... )) - a quarter of the next cascade's reach each -
+/// sphere-traced through the field; where it hits nothing, it carries on into the four matching rays of the next
+/// cascade's four nearest probes (bilinear). Computed from the top cascade down; cascade 0's four rays averaged
+/// are the irradiance at every second texel.
+Image RadianceCascades2D(gfx::FrameBuilder& f, Image field, Image emission, const Radiance2DJob& job) {
+    const float W = float(job.width), H = float(job.height);
+    const int PW = job.paddedWidth, PH = job.paddedHeight, N = std::clamp(job.cascades, 1, 8);
+    const float range = job.range;
+    const ImageDesc desc{std::uint32_t(PW), std::uint32_t(PH), gfx::Format::RGBA16F};
+    Image upper{};
+    for (int n = N - 1; n >= 0; --n) {
+        const float s = float(1 << (n + 1)), rays = s * s;
+        const float start = (std::pow(4.0f, float(n)) - 1.0f) / 3.0f, length = std::pow(4.0f, float(n));
+        const bool top = n == N - 1;
+        std::vector<Image> inputs = {field, emission};
+        if (!top) { inputs.push_back(upper); }
+        upper = f.Kernel("2D radiance cascade " + std::to_string(n), inputs, desc, [&](KernelContext& k) {
+            const Expr px = k.Pixel();
+            const Expr x = Floor(px.x()), y = Floor(px.y());
+            const Expr probeX = Floor(x / s), probeY = Floor(y / s);
+            const Expr d = (y - probeY * s) * s + (x - probeX * s);
+            const Expr angle = (d + 0.5f) * (6.2831853f / rays);
+            const Expr dx = Cos(angle), dy = Sin(angle);
+            const Expr cx = (probeX + 0.5f) * s, cy = (probeY + 0.5f) * s; // the probe, in field texels
+            auto distanceAt = [&](Expr qx, Expr qy) { return k.SampleUV(0, Combine(qx / W, qy / H, 0.0f, 0.0f)).x() * range; };
+            // march: acc = (t, hit, 0, 0)
+            const Expr march = k.LoopWhile(24, Combine(Expr(start), Expr(0.0f), Expr(0.0f), Expr(0.0f)), [&](Expr, Expr acc) {
+                const Expr t = acc.x();
+                const Expr qx = cx + dx * t, qy = cy + dy * t;
+                const Expr dist = distanceAt(qx, qy);
+                const Expr inside = Less(qx, Expr(0.0f)) + Less(Expr(W), qx) + Less(qy, Expr(0.0f)) + Less(Expr(H), qy); // (> 0: left the field)
+                const Expr hit = Less(dist, Expr(0.5f)) * Less(inside, Expr(0.5f));
+                const Expr next = t + Max(dist, Expr(0.5f));
+                const Expr keep = (1.0f - hit) * Less(inside, Expr(0.5f)) * Less(next, Expr(start + length));
+                return std::pair{Combine(Select(hit - 0.5f, t, next), hit, 0.0f, 0.0f), keep - 0.5f};
+            });
+            const Expr hit = march.y();
+            const Expr hx = cx + dx * march.x(), hy = cy + dy * march.x();
+            const Expr light = k.Texel(1, Combine(Clamp(Floor(hx), Expr(0.0f), Expr(W - 1.0f)), Clamp(Floor(hy), Expr(0.0f), Expr(H - 1.0f)), 0.0f, 0.0f));
+            Expr radiance = Combine(light.x() * hit, light.y() * hit, light.z() * hit, 1.0f - hit); // (a: what gets through)
+            if (!top) { // carry on into the next cascade: its four rays under this one, at its four nearest probes
+                const float s2 = s * 2.0f;
+                const Expr gx = cx / s2 - 0.5f, gy = cy / s2 - 0.5f;
+                const Expr qx0 = Floor(gx), qy0 = Floor(gy), fx = gx - qx0, fy = gy - qy0;
+                const float probesX = float(PW) / s2 - 1.0f, probesY = float(PH) / s2 - 1.0f;
+                Expr above = Expr(0.0f);
+                for (int j = 0; j < 4; ++j) {
+                    const Expr qx = Clamp(qx0 + float(j & 1), Expr(0.0f), Expr(probesX)), qy = Clamp(qy0 + float(j >> 1), Expr(0.0f), Expr(probesY));
+                    const Expr w = ((j & 1) ? fx : 1.0f - fx) * ((j >> 1) ? fy : 1.0f - fy);
+                    Expr sum = Expr(0.0f);
+                    for (int c = 0; c < 4; ++c) {
+                        const Expr child = d * 4.0f + float(c);
+                        const Expr ly = Floor(child / s2), lx = child - ly * s2;
+                        sum = sum + k.Texel(2, Combine(qx * s2 + lx, qy * s2 + ly, 0.0f, 0.0f));
+                    }
+                    above = above + sum * (w * 0.25f);
+                }
+                radiance = Combine(radiance.x() + radiance.w() * above.x(), radiance.y() + radiance.w() * above.y(), radiance.z() + radiance.w() * above.z(), radiance.w() * above.w());
+            }
+            return radiance;
+        });
+    }
+    // irradiance per cascade-0 probe: the mean of its four rays; alpha 0 for probes inside a surface (they see only
+    // its inside: the draws skip them and take their neighbours, so walls catch light and cast no dark halo)
+    const ImageDesc out{std::uint32_t(PW / 2), std::uint32_t(PH / 2), gfx::Format::RGBA16F};
+    const Image cascade0 = upper;
+    return f.Kernel("2D radiance cascades: irradiance", {cascade0, field}, out, [&](KernelContext& k) {
+        const Expr px = k.Pixel();
+        const Expr bx = Floor(px.x()) * 2.0f, by = Floor(px.y()) * 2.0f;
+        Expr sum = Expr(0.0f);
+        for (int j = 0; j < 4; ++j) { sum = sum + k.Texel(0, Combine(bx + float(j & 1), by + float(j >> 1), 0.0f, 0.0f)); }
+        const Expr centre = k.SampleUV(1, Combine((bx + 1.0f) / W, (by + 1.0f) / H, 0.0f, 0.0f)).x() * range;
+        return Combine(sum.x() * 0.25f, sum.y() * 0.25f, sum.z() * 0.25f, Less(Expr(0.5f), centre));
+    });
+}
+
 class GfxRenderDevice final : public IRenderDevice {
 public:
     explicit GfxRenderDevice(GraphicsApi api) : m_api(api) {}
@@ -273,6 +351,7 @@ public:
     }
     // 3D (GfxScene3D): meshes are kept on the CPU side; gfx uploads them once per backend.
     bool GpuCulls() const override { return true; }
+    bool SupportsRadiance2D() const override { return true; }
     bool Supports3D() const override { return true; }
     void SetColorVisionFilter(std::uint8_t vision, float severity, bool simulate) override {
         const access::ColorVision cv = access::ColorVision(std::min<int>(vision, 4));
@@ -348,6 +427,12 @@ public:
             if (const auto it = m_viewImages.find(view.value); it != m_viewImages.end()) { f.Export(it->second, target); }
         }
         m_exports.clear();
+        for (const Radiance2DJob& job : frame.radiance2D) { // 2D GI: the irradiance image stands in for job.output in the draws below
+            const TextureEntry* field = Find(job.field);
+            const TextureEntry* emission = Find(job.emission);
+            if (!field || !emission || job.width <= 0 || job.height <= 0) { continue; }
+            m_viewImages[job.output.value] = RadianceCascades2D(f, Use(f, job.field, field), Use(f, job.emission, emission), job);
+        }
         const double scene3dMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t3d).count();
         const std::array<float, 4> clear = {SrgbToLinear(frame.clear[0]), SrgbToLinear(frame.clear[1]), SrgbToLinear(frame.clear[2]), frame.clear[3]};
         Image image = f.Raster("clear", target, {}, 0, {}, [](KernelContext&) { return Expr(0.0f); }, gfx::Blend::Opaque, {}, clear);

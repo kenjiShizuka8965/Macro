@@ -57,6 +57,8 @@ bool InPolygon(Vec2 p, std::span<const Vec2> poly) {
 
 Lights2D::~Lights2D() {
     if (m_texture.IsValid()) { m_renderer.DestroyTexture(m_texture); }
+    for (TextureId t : {m_giField, m_giEmission, m_giOutput}) { if (t.IsValid()) { m_renderer.DestroyTexture(t); } }
+    if (m_giMaterial.IsValid()) { m_renderer.DestroyMaterial(m_giMaterial); }
     for (auto& set : m_materials) { for (ShaderId m : set) { if (m.IsValid()) { m_renderer.DestroyMaterial(m); } } }
 }
 
@@ -189,6 +191,80 @@ ShaderId Lights2D::Material(int count, bool sprite) {
     return slot;
 }
 
+void Lights2D::DrawGlobalIllumination(std::int16_t layer, Vec2 viewCentre, Vec2 viewExtent, float fieldTexel) {
+    // The field of every surface (occluders + the lights' discs, built above) and what they give off.
+    const int W = m_width, H = m_height;
+    m_emission.assign(std::size_t(W) * std::size_t(H) * 4, 0.0f);
+    for (const Light2D& l : m_lights) {
+        const float r = std::max(l.size, 1e-3f);
+        const int x0 = std::max(0, int((l.position.x - r - m_rect.min.x) / fieldTexel)), x1 = std::min(W - 1, int((l.position.x + r - m_rect.min.x) / fieldTexel));
+        const int y0 = std::max(0, int((m_rect.max.y - l.position.y - r) / fieldTexel)), y1 = std::min(H - 1, int((m_rect.max.y - l.position.y + r) / fieldTexel));
+        for (int y = y0; y <= y1; ++y) {
+            for (int x = x0; x <= x1; ++x) {
+                const float wx = m_rect.min.x + (float(x) + 0.5f) * fieldTexel - l.position.x, wy = m_rect.max.y - (float(y) + 0.5f) * fieldTexel - l.position.y;
+                if (wx * wx + wy * wy > (r + fieldTexel) * (r + fieldTexel)) { continue; } // (a texel's margin: tiny discs still glow)
+                float* e = &m_emission[(std::size_t(y) * std::size_t(W) + std::size_t(x)) * 4];
+                e[0] += l.color.r * l.intensity, e[1] += l.color.g * l.intensity, e[2] += l.color.b * l.intensity, e[3] = 1.0f;
+            }
+        }
+    }
+    int cascades = 1; // until the cascades' reach ((4^n - 1) / 3 texels) spans the field's diagonal
+    const float diagonal = std::sqrt(float(W) * float(W) + float(H) * float(H));
+    while (cascades < 8 && (std::pow(4.0f, float(cascades)) - 1.0f) / 3.0f < diagonal) { ++cascades; }
+    const int step = 1 << cascades;
+    const int PW = (W + step - 1) / step * step, PH = (H + step - 1) / step * step;
+    TextureDesc fd;
+    fd.width = W, fd.height = H, fd.format = PixelFormat::R8, fd.filter = TextureFilter::Linear, fd.srgb = false;
+    TextureDesc ed = fd;
+    ed.format = PixelFormat::RGBA16F, ed.filter = TextureFilter::Nearest;
+    if (m_giW != W || m_giH != H) {
+        for (TextureId* t : {&m_giField, &m_giEmission}) { if (t->IsValid()) { m_renderer.DestroyTexture(*t); } }
+        m_giField = m_renderer.CreateTexture(fd, m_field8.data()), m_giEmission = m_renderer.CreateTexture(ed, m_emission.data());
+        m_giW = W, m_giH = H;
+    } else {
+        m_renderer.UpdateTexture(m_giField, fd, m_field8.data()), m_renderer.UpdateTexture(m_giEmission, ed, m_emission.data());
+    }
+    if (m_giOutW != PW / 2 || m_giOutH != PH / 2) {
+        if (m_giOutput.IsValid()) { m_renderer.DestroyTexture(m_giOutput); }
+        TextureDesc od;
+        od.width = PW / 2, od.height = PH / 2, od.format = PixelFormat::RGBA16F, od.filter = TextureFilter::Linear, od.srgb = false;
+        const std::vector<float> black(std::size_t(od.width) * std::size_t(od.height) * 4, 0.0f);
+        m_giOutput = m_renderer.CreateTexture(od, black.data());
+        m_giOutW = PW / 2, m_giOutH = PH / 2;
+    }
+    Radiance2DJob job;
+    job.field = m_giField, job.emission = m_giEmission, job.output = m_giOutput;
+    job.width = W, job.height = H, job.paddedWidth = PW, job.paddedHeight = PH, job.cascades = cascades, job.range = 32.0f;
+    m_renderer.ComputeRadiance2D(job);
+    if (!m_giMaterial.IsValid()) { // ambient (the draw's colour) + the irradiance at this point; multiplies the frame below
+        m_giMaterial = m_renderer.CreateMaterial([](MaterialContext& m) {
+            const Expr p = m.World(), prm = m.Params();
+            const Expr packed = prm.w(), pw = Floor(packed / 2048.0f), ph = packed - pw * 2048.0f;
+            // bilinear over the probes, leaving out the ones inside surfaces (alpha 0)
+            const Expr tx = (p.x() - prm.x()) / prm.z() * 0.5f - 0.5f, ty = (prm.y() - p.y()) / prm.z() * 0.5f - 0.5f;
+            const Expr x0 = Floor(tx), y0 = Floor(ty), fx = tx - x0, fy = ty - y0;
+            Expr e = Expr(0.0f), weight = Expr(1e-4f);
+            for (int j = 0; j < 4; ++j) {
+                const Expr qx = Clamp(x0 + float(j & 1), Expr(0.0f), pw * 0.5f - 1.0f), qy = Clamp(y0 + float(j >> 1), Expr(0.0f), ph * 0.5f - 1.0f);
+                const Expr t = m.Kernel().Texel(0, Combine(qx, qy, 0.0f, 0.0f));
+                const Expr w = ((j & 1) ? fx : 1.0f - fx) * ((j >> 1) ? fy : 1.0f - fy) * t.w() + 1e-5f * t.w();
+                e = e + t * w, weight = weight + w;
+            }
+            e = e / weight;
+            const Expr a = m.Colour();
+            return Combine(a.x() + e.x(), a.y() + e.y(), a.z() + e.z(), 1.0f);
+        });
+    }
+    MaterialDraw draw;
+    draw.material = m_giMaterial, draw.texture0 = m_giOutput, draw.color = m_ambient;
+    draw.center = viewCentre, draw.size = viewExtent * 1.02f;
+    draw.params[0] = m_rect.min.x, draw.params[1] = m_rect.max.y, draw.params[2] = fieldTexel, draw.params[3] = float(PW) * 2048.0f + float(PH);
+    draw.layer = layer, draw.space = DrawSpace::World;
+    m_renderer.SetBlendMode(BlendMode::Multiply);
+    m_renderer.DrawMaterial(draw);
+    m_renderer.SetBlendMode(BlendMode::Alpha);
+}
+
 void Lights2D::Draw(std::int16_t layer) {
     // The view's world rectangle (the camera may be rotated: its corners' bounds).
     const Vec2 vp = m_renderer.ViewportPixels();
@@ -214,6 +290,12 @@ void Lights2D::Draw(std::int16_t layer) {
     float pad = 0.0f;
     for (const Light2D& l : m_lights) { if (l.shadows) { pad = std::max(pad, l.radius); } }
     pad = std::min(pad, std::max(viewExtent.x, viewExtent.y)); // (shadows from beyond one more view away: not kept)
+    const bool gi = GlobalIllumination();
+    const std::size_t realOccluders = m_occluders.size();
+    if (gi) { // light from up to half a view beyond the edges; the lights are surfaces too (glowing discs)
+        pad = 0.5f * std::max(viewExtent.x, viewExtent.y);
+        for (const Light2D& l : m_lights) { AddCircle(l.position, std::max(l.size, 1e-3f)); }
+    }
     // The field's rectangle, snapped to its texels so that a moving camera does not make the shadows crawl.
     const float texel = (std::max(viewExtent.x, viewExtent.y) + 2.0f * pad) / float(m_fieldSize);
     Rect rect{view.min - Vec2{pad, pad}, view.max + Vec2{pad, pad}};
@@ -274,16 +356,23 @@ void Lights2D::Draw(std::int16_t layer) {
     } else {
         m_renderer.UpdateTexture(m_texture, d, m_texels.data());
     }
+    if (gi) {
+        DrawGlobalIllumination(layer, viewCentre, viewExtent, fieldTexel);
+        m_occluders.resize(realOccluders);
+    }
     const int count = int(m_lights.size());
+    if (gi && m_lit.empty()) { m_lights.clear(), m_occluders.clear(), m_points.clear(); return; }
     MaterialDraw draw;
     draw.material = Material(count, false);
     draw.texture0 = m_texture;
     draw.center = viewCentre, draw.size = viewExtent * 1.02f; // (a hair over: no unlit seam at the view's edge)
     draw.params[0] = m_rect.min.x, draw.params[1] = m_rect.max.y, draw.params[2] = fieldTexel, draw.params[3] = 0.0f;
     draw.layer = layer, draw.space = DrawSpace::World;
-    m_renderer.SetBlendMode(BlendMode::Multiply);
-    m_renderer.DrawMaterial(draw);
-    m_renderer.SetBlendMode(BlendMode::Alpha);
+    if (!gi) {
+        m_renderer.SetBlendMode(BlendMode::Multiply);
+        m_renderer.DrawMaterial(draw);
+        m_renderer.SetBlendMode(BlendMode::Alpha);
+    }
     for (const NormalMappedSprite2D& sp : m_lit) { // (same layer, after the light: not multiplied by it again)
         MaterialDraw ds;
         ds.material = Material(count, true);

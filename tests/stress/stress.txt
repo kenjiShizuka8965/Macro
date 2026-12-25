@@ -11,3 +11,4 @@
 --scenario assets --scale 0.25 --frames 600 --tas tests/stress/fixed.tas
 --scenario sprites --scale 0.05 --frames 300 --tas tests/stress/fixed.tas
 --scenario lights2d --scale 1 --frames 300 --tas tests/stress/fixed.tas
+--scenario radiance2d --scale 1 --frames 300 --tas tests/stress/fixed.tas

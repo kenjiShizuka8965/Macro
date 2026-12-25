@@ -35,6 +35,7 @@ struct Light2D {
     bool shadows = true;
     float softness = 8.0f;        ///< penumbra sharpness: higher = harder edges (up to 64)
     float height = 0.0f;          ///< above the plane, for normal-mapped sprites (0: radius / 4)
+    float size = 0.3f;            ///< global illumination: the glowing disc's radius (world); its radiance = colour x intensity
 };
 
 /// A sprite lit per pixel through its normal map (RGB = x right, y up, z out of the screen, like OpenGL maps).
@@ -58,6 +59,11 @@ public:
     Lights2D& operator=(const Lights2D&) = delete;
 
     void SetAmbient(Color ambient) { m_ambient = ambient; }
+    /// Global illumination (2D radiance cascades, on devices that compute them - gfx; elsewhere the direct lights):
+    /// each light is a glowing disc of Light2D::size, every occluder blocks and shades, light falls off and
+    /// softens the way area lights do, with no per-light cost. Normal-mapped sprites stay on the direct lights.
+    void SetGlobalIllumination(bool on) { m_gi = on; }
+    bool GlobalIllumination() const { return m_gi && m_renderer.SupportsRadiance2D(); }
     void AddLight(const Light2D& light) { m_lights.push_back(light); }
     void AddBox(Vec2 center, Vec2 size, float rotation = 0.0f);
     void AddCircle(Vec2 center, float radius);
@@ -78,6 +84,7 @@ private:
     struct Occluder { enum class Kind : std::uint8_t { Box, Circle, Polygon } kind; Vec2 center, size; float rotation; std::uint32_t first, count; };
     void BuildField(Rect rect, float texel);
     ShaderId Material(int lights, bool sprite);
+    void DrawGlobalIllumination(std::int16_t layer, Vec2 viewCentre, Vec2 viewExtent, float fieldTexel);
 
     IRenderer2D& m_renderer;
     int m_fieldSize, m_steps;
@@ -97,6 +104,11 @@ private:
     TextureId m_texture{};
     int m_texW = 0, m_texH = 0;
     ShaderId m_materials[2][kMaxLights + 1]{}; ///< [overlay, sprite][light count]
+    bool m_gi = false;
+    ShaderId m_giMaterial{};
+    TextureId m_giField{}, m_giEmission{}, m_giOutput{};
+    int m_giW = 0, m_giH = 0, m_giOutW = 0, m_giOutH = 0;
+    std::vector<float> m_emission;
 };
 
 } // namespace macro

@@ -21,6 +21,7 @@
 //   assets    N generated PNG / WAV / glTF files in a MemoryMount, loaded with LoadAsync while frames
 //             run, then a second set with blocking Load.
 //   sprites   N sprites drawn through IRenderer2D every frame.
+//   radiance2d the same scene lit by 2D radiance cascades (global illumination; gfx).
 //   lights2d  16 moving 2D lights with soft shadows over a tiled floor, N moving occluders (the field is rebuilt
 //             every frame: the worst case).
 #include <algorithm>
@@ -192,7 +193,7 @@ std::vector<std::byte> TinyGltf() {
 
 // ------------------------------------------------------------------------------------------------- scenario glue
 
-enum class Scenario : int { Entities, Voices, Physics2D, Physics3D, Assets, Sprites, Lights2D };
+enum class Scenario : int { Entities, Voices, Physics2D, Physics3D, Assets, Sprites, Lights2D, Radiance2D };
 
 constexpr const char* ScenarioName(Scenario s) {
     switch (s) {
@@ -203,6 +204,7 @@ constexpr const char* ScenarioName(Scenario s) {
         case Scenario::Assets: return "assets";
         case Scenario::Sprites: return "sprites";
         case Scenario::Lights2D: return "lights2d";
+        case Scenario::Radiance2D: return "radiance2d";
     }
     return "?";
 }
@@ -231,6 +233,7 @@ public:
             case Scenario::Assets: return InitAssets(ctx);
             case Scenario::Sprites: return InitSprites(ctx);
             case Scenario::Lights2D: return InitLights(ctx);
+            case Scenario::Radiance2D: return InitLights(ctx);
         }
         return false;
     }
@@ -290,6 +293,7 @@ private:
                                  m_frameSamples ? m_frameMs / double(m_frameSamples) : 0.0, m_frameSamples, m_peakFrameMs);
                 break;
             case Scenario::Lights2D:
+            case Scenario::Radiance2D:
                 numbers = Format("{} lights, {} occluders, frame {:.2f} ms (avg of {}), peak {:.2f} ms", Lights2D::kMaxLights, m_count,
                                  m_frameSamples ? m_frameMs / double(m_frameSamples) : 0.0, m_frameSamples, m_peakFrameMs);
                 break;
@@ -613,6 +617,7 @@ private:
         if (!InitSprites(ctx, false)) { return false; } // (the checker texture only)
         m_count = CountFor(64);
         m_lights = std::make_unique<Lights2D>(*m_r2);
+        m_lights->SetGlobalIllumination(m_scenario == Scenario::Radiance2D); // (radiance2d: the lights as glowing discs, radiance cascades)
         std::vector<std::uint8_t> dome(64 * 64 * 4), white(64 * 64 * 4, 255); // a hemisphere's normals: lit sprites
         for (int y = 0; y < 64; ++y) {
             for (int x = 0; x < 64; ++x) {
@@ -706,7 +711,7 @@ int main(int argc, char** argv) {
                               "Runs one scenario for --frames, then logs one '[Stress] <scenario> scale <N>: ...' result line.");
     int scenario = 0;
     float scale = 1.0f;
-    cli.Choice("--scenario", {"entities", "voices", "physics2d", "physics3d", "assets", "sprites", "lights2d"}, "what to stress (default entities)", scenario)
+    cli.Choice("--scenario", {"entities", "voices", "physics2d", "physics3d", "assets", "sprites", "lights2d", "radiance2d"}, "what to stress (default entities)", scenario)
         .Option("--scale", "N", "multiply the scenario's default size (0.01 .. 100)", scale, 0.01f, 100.0f)
         .Example("--scenario entities --frames 600 --headless --bench entities.json", "100k entities, Each<A, B> + 10% churn per second")
         .Example("--scenario voices --frames 300", "256 audio voices (clips + callback voices), positions orbiting")
@@ -717,7 +722,7 @@ int main(int argc, char** argv) {
     if (const auto exit = cli.Run(argc, argv, config)) { return *exit; }
     Engine engine(config);
     const Scenario what = Scenario(scenario);
-    const bool windowed = what == Scenario::Sprites || what == Scenario::Lights2D || what == Scenario::Assets; // the 2D renderer and the texture loader
+    const bool windowed = what == Scenario::Sprites || what == Scenario::Lights2D || what == Scenario::Radiance2D || what == Scenario::Assets; // the 2D renderer and the texture loader
     if (windowed) {
         engine.AddModule(std::make_unique<PlatformModule>(CreateDefaultWindow()));
         engine.AddModule(std::make_unique<InputModule>(CreateDefaultGamepadBackend()));

@@ -96,6 +96,8 @@ public:
     /// The device culls instanced draws itself (frustum + last frame's depth, View3D::gpuCulling): the front end then
     /// hands it every opaque copy, on screen or not, as instances (gfx). False: the front end culls (GL).
     virtual bool GpuCulls() const { return false; }
+    /// Computes RenderFrame::radiance2D (2D radiance cascades): gfx.
+    virtual bool SupportsRadiance2D() const { return false; }
 };
 
 /// Picks the device implementation that matches the context's API (GL family -> GLRenderDevice).

@@ -117,6 +117,9 @@ public:
     /// White 1x1 texture (for untextured geometry).
     virtual TextureId WhiteTexture() const = 0;
     virtual RenderStats Stats() const = 0;
+    /// 2D radiance cascades (Radiance2DJob): whether the device computes them (gfx), and a job for this frame.
+    virtual bool SupportsRadiance2D() const { return false; }
+    virtual void ComputeRadiance2D(const Radiance2DJob& job) { (void)job; }
 };
 
 } // namespace macro

@@ -142,3 +142,6 @@ Parallax: lab3d --renderer gfx, F2, look down at the brick patch ahead: bricks l
 them, and at grazing angles the near bricks hide the mortar behind them; walking around keeps them solid.
 (Key 3 in lab3d now also turns on contact shadows: a thin dark line where spike bases meet the ground, no dark
 speckle on open ground or on the spikes' lit sides.)
+
+2D GI: stress --scenario radiance2d --renderer gfx: coloured glows around moving discs, soft shadows behind pillars
+that widen with distance, light bleeding round corners, no dark rings around pillars. --renderer gl: the direct lights.

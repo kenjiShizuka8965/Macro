@@ -328,6 +328,7 @@ void BatchRenderer2D::DrawText(std::string_view text, Vec2 position, float heigh
 
 void BatchRenderer2D::EndFrame(RenderFrame& out) {
     out.Reset();
+    out.radiance2D.swap(m_radiance), m_radiance.clear();
     out.framebufferSize = m_viewport;
     out.clear[0] = m_clear.r; out.clear[1] = m_clear.g; out.clear[2] = m_clear.b; out.clear[3] = m_clear.a;
     out.views[0] = m_camera.ViewProjection(m_viewport);

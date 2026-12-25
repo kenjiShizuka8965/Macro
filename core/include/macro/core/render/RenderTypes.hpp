@@ -79,6 +79,18 @@ static_assert(sizeof(Instance2D) == 64, "Instance2D is a GPU layout");
 /// Split screen: world viewports beyond the main camera (IRenderer2D::SetViewports).
 inline constexpr int kMaxViewports2D = 4;
 
+/// 2D global illumination by radiance cascades (IRenderer2D::ComputeRadiance2D; gfx devices): from a distance field
+/// of every surface (`field`, R8: distance / `range` texels) and the light those surfaces give off (`emission`,
+/// RGBA16F, same size), the device fills `output` this frame with the irradiance at every second texel
+/// (paddedWidth / 2 x paddedHeight / 2, linear RGBA16F), which 2D draws then sample like any texture.
+struct Radiance2DJob {
+    TextureId field{}, emission{}, output{};
+    int width = 0, height = 0;             ///< field and emission
+    int paddedWidth = 0, paddedHeight = 0; ///< multiples of 2^cascades (the cascades' images)
+    int cascades = 6;
+    float range = 32.0f;                   ///< texels field value 1 stands for
+};
+
 struct DrawCommand {
     enum class Kind : std::uint8_t { Instances, Mesh };
     Kind kind = Kind::Instances;
@@ -108,6 +120,7 @@ struct RenderFrame {
     std::vector<DrawCommand> commands;
     /// 3D views, rendered before the 2D commands (which may then draw their targets).
     std::vector<View3D> views3D;
+    std::vector<Radiance2DJob> radiance2D; ///< computed after the 3D views, before the 2D commands
     /// Screenshot of this frame: called with the finished pixels (linear RGBA, row 0 at the bottom), on the thread
     /// that executes the frame, possibly a frame later (GPU readback). Only when the device CanCapture().
     std::function<void(gfx::ImageData&&)> capture;
@@ -125,6 +138,7 @@ struct RenderFrame {
         meshIndices.clear();
         commands.clear();
         views3D.clear();
+        radiance2D.clear();
     }
 };
 

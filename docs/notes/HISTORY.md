@@ -2300,3 +2300,18 @@
   reserved: read for the idea only, nothing copied. docs/research/reports/2026-12-25-voxel-radiance-sweeping.md:
   what it does, how it maps to gfx (gather-form sweep with no shared memory: plain kernels on every backend), and a
   6-step plan. PLAN 30 updated.
+
+## 2026-12-25 22:55 - 2D radiance cascades (global illumination for Lights2D)
+- Radiance2DJob in RenderFrame (field R8, emission RGBA16F, output texture), IRenderer2D::SupportsRadiance2D /
+  ComputeRadiance2D, IRenderDevice::SupportsRadiance2D (new last members: full rebuild, epoch bumped). gfx device runs
+  the cascades after the 3D views: cascade n = probe every 2^(n+1) texels, 4^(n+1) rays in s x s blocks (one padded
+  image per cascade), interval [(4^n - 1) / 3, + 4^n) sphere-traced through the field (24 steps max), unhit rays
+  merged with the next cascade's 4 child rays at its 4 nearest probes (bilinear), top down; irradiance = cascade 0's
+  4 rays averaged, alpha 0 for probes inside surfaces. The output texture is that image for the frame's draws.
+- Lights2D::SetGlobalIllumination: lights become glowing discs (Light2D::size; radiance = colour x intensity) in
+  the field and an emission texture; the overlay multiplies by ambient + irradiance, bilinear over valid probes
+  only (no dark halos; walls take their neighbours' light). No per-light cost. GL / devices without it: direct
+  lights as before. Normal-mapped sprites stay on the direct lights.
+- Test: TestLights2D GI case (near 1.02, lit 0.58, behind the wall 0.007, beside its shadow 0.17).
+  stress --scenario radiance2d (CI list too): llvmpipe 640x360 ~45 ms/frame (vs ~230 for 16 direct lights);
+  screenshot checked; GL fallback runs. Module / core tests, lint pass.

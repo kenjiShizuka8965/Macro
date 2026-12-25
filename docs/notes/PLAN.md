@@ -69,7 +69,7 @@
 27. Compressed GPU textures (BC1/4/5/7 desktop, ASTC mobile) from the Basis data already read
 28. Reflection + irradiance probes (sky visibility, box projection) [local box probes DONE 25 Dec, gfx renderer; GL ignores them], then lightmaps (UV2 via xatlas), time-of-day probes
 29. Real-time denoiser; path tracer with shared materials, NEE, emissive (audit 4.1)
-30. 2D lights + shadows (distance field) [DONE 25 Dec: render/Lights2D, all devices], sprite normal maps [DONE 25 Dec], then radiance cascades 2D; 3D radiance sweeping is
+30. 2D lights + shadows (distance field) [DONE 25 Dec: render/Lights2D, all devices], sprite normal maps [DONE 25 Dec], then radiance cascades 2D [DONE 25 Dec: Lights2D::SetGlobalIllumination, gfx]; 3D radiance sweeping is
     experimental (fragcoord.xyz/s/3nehib5a, user 04:09; newer voxel version vqi61wms, user 25 Dec 22:07: notes + a
     6-step plan in docs/research/reports/2026-12-25-voxel-radiance-sweeping.md, prototype pending the user's go). Also research (user 25 Dec, a VRChat
     map maker's note): swept shadows working in fully lightmapped baked scenes, and radiance-cascade fog ("RCFog")

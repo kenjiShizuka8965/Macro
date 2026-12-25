@@ -84,6 +84,8 @@ public:
 
     TextureId WhiteTexture() const override { return m_white; }
     RenderStats Stats() const override { return m_stats; }
+    bool SupportsRadiance2D() const override { return m_device.SupportsRadiance2D(); }
+    void ComputeRadiance2D(const Radiance2DJob& job) override { m_radiance.push_back(job); }
 
 private:
     struct Item {
@@ -109,6 +111,7 @@ private:
     std::vector<std::uint16_t> m_clipStack;
 
     IRenderDevice& m_device;
+    std::vector<Radiance2DJob> m_radiance; ///< this frame's (EndFrame hands them over)
     std::unordered_map<std::uint32_t, std::size_t> m_textureBytes;
     TextureId m_white{};
     /// The debug font baked once into a 1-pixel-per-unit atlas (nearest filtering keeps the pixel look): one quad per

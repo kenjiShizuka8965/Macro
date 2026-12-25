@@ -3380,6 +3380,29 @@ static void TestLights2D() {
     const float towards = at(-3, 5), away = at(-1, 5), floorNear = at(-3, 7.5f);
     std::printf("2D lights, normal-mapped: facing the light %.3f, facing away %.3f (floor nearby %.3f)\n", towards, away, floorNear);
     CHECK(towards > 0.2f && away < 0.1f); // (N.L ~0.39 x falloff 0.5 + ambient)
+    // global illumination (radiance cascades): the same wall, the light a glowing disc
+    CHECK(r.SupportsRadiance2D());
+    lights.SetGlobalIllumination(true);
+    for (int frameIndex = 0; frameIndex < 2; ++frameIndex) {
+        r.BeginFrame({float(W), float(H)});
+        Camera2D cam;
+        cam.center = {0, 0}, cam.referenceExtent = {32, 18};
+        r.SetCamera(cam);
+        r.DrawRect({0, 0}, {40, 30}, 0, Color::White(), 0, DrawSpace::World);
+        lights.SetAmbient(Color{0.02f, 0.02f, 0.02f, 1});
+        lights.AddLight({.position = {-6, 0}, .color = Color::White(), .intensity = 8.0f, .size = 0.6f});
+        lights.AddBox({0, 0}, {1, 4});
+        lights.Draw(10);
+        RenderFrame frame;
+        r.EndFrame(frame);
+        CHECK(frame.radiance2D.size() == 1);
+        frame.capture = [&](gfx::ImageData&& image) { px = std::move(image.rgba); };
+        device->Execute(frame);
+    }
+    const float giNear = at(-4, 0), giLit = at(-3, 0), giShadow = at(4, 0), giAbove = at(2, 5), giFar = at(14, 0);
+    std::printf("2D lights, radiance cascades: near %.3f, lit %.3f, behind the wall %.3f, beside its shadow %.3f, far %.3f\n", giNear, giLit, giShadow, giAbove, giFar);
+    CHECK(giNear > giLit && giLit > 3.0f * giShadow && giAbove > 2.0f * giShadow && giFar < giLit);
+    lights.SetGlobalIllumination(false);
     device->Shutdown();
 }
 
