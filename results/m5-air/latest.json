@@ -1,7 +1,7 @@
 {
- "commit": "d2f2b94e30a8bc7989bfb08548111d3c3fe51094bc6f79fb86618b41fd4b7847",
- "commitNumber": 607,
- "finished": "2026-12-25T14:26:33+00:00",
+ "commit": "5a60237e115f2c0d239d5349fd80823c21fd1e5d8d9fa7de7aa314e5dec4c672",
+ "commitNumber": 608,
+ "finished": "2026-12-25T14:30:45+00:00",
  "full": false,
  "host": {
   "cpu": "Apple M5",
@@ -81,6 +81,6 @@
  "machine": "m5-air",
  "ok": true,
  "schema": 1,
- "started": "2026-12-25T14:26:32+00:00",
- "subject": "notes: mud in Turbo Racers, PLAN research note (swept shadows / RCFog)"
+ "started": "2026-12-25T14:30:45+00:00",
+ "subject": "notes: TODO statuses for the answered questions"
 }
