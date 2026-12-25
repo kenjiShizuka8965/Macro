@@ -46,6 +46,8 @@ struct EngineConfig {
     /// Keep every user file under <gameDirectory>/user instead of the OS folders (USB sticks, dev builds).
     /// Also switched on by a file named portable.txt next to the game, or --portable.
     bool portable = false;
+    bool crashReports = true;   ///< write a report to logs:// on a crash, mention the last one at the next start (CrashReport.hpp)
+    std::string appVersion;     ///< (in crash reports)
     /// Let files in mods:// override game:// assets with the same path (off: a game opts in).
     bool modsOverrideGame = false;
     int windowWidth = 1280;

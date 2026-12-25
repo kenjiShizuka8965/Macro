@@ -1,4 +1,5 @@
 #include "macro/core/Utf8Path.hpp"
+#include "macro/core/CrashReport.hpp"
 #include "macro/runtime/Engine.hpp"
 #include "macro/core/Settings.hpp"
 #include "macro/core/ThreadBudget.hpp"
@@ -132,6 +133,15 @@ bool Engine::Initialize() {
     const UserFolders folders = ResolveUserFolders(m_config.organization, m_config.appName,
                                                    portable ? m_config.gameDirectory + "/user" : std::string{});
     MountUserFolders(m_files, folders);
+    if (m_config.crashReports) { // reports go to logs://; the last run's crash is mentioned once, the file kept as .seen
+        if (const std::string logs = m_files.NativePath(Uri("logs://")); !logs.empty() && crash::Install(logs, m_config.appName, m_config.appVersion)) {
+            m_logger.AddSink(crash::LogTail());
+            for (const crash::Report& r : crash::PendingReports(logs)) {
+                m_logger.Warn("Engine", "The last session crashed: {} (report: {})", r.summary, LinkPath(r.path));
+                crash::Dismiss(r);
+            }
+        }
+    }
     if (!m_config.tasScript.empty()) { // a TAS run starts from the defaults and leaves the player's settings / bindings alone
         m_files.Unmount("config"), m_files.Mount("config", std::make_unique<MemoryMount>()); // (a saved 1 fps cap made scripts time out)
     }

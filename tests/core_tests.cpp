@@ -53,6 +53,12 @@
 #include "macro/core/render/Shapes.hpp"
 #include "macro/core/render/Environment.hpp"
 #include "macro/core/Projectiles.hpp"
+#include "macro/core/CrashReport.hpp"
+#if !defined(_WIN32)
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 #include "macro/core/media/IMediaCodecs.hpp"
 #include "macro/core/vr/ControllerAnimator.hpp"
 #include "macro/core/mods/IModSystem.hpp"        // (interfaces for later systems: compiled here so they stay valid)
@@ -2284,6 +2290,45 @@ void TestPlayerActions() {
 /// Immediate-mode UI: clicks, a checkbox, a slider drag, typing into a text field, dragging a window by its title,
 /// raising a window by clicking it, and the draw list it hands to a renderer.
 /// imui tables, plots, colour widgets and keyboard navigation.
+/// Crash reports: a report written as by the handler (with the log tail), found and dismissed; on POSIX a child
+/// process that really crashes leaves a report.
+void TestCrashReports() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "macro_crash_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec), fs::create_directories(dir, ec);
+    CHECK(crash::Install(dir.string(), "CrashTest", "1.0"));
+    auto tail = crash::LogTail();
+    tail->Write(LogLevel::Info, "Game", "loading level 3");
+    tail->Write(LogLevel::Warning, "Physics", "body 12 fell out of the world");
+    const std::string path = crash::WriteTestReport(6);
+    auto reports = crash::PendingReports(dir.string());
+    std::ifstream f(path);
+    const std::string text((std::istreambuf_iterator<char>(f)), {});
+    CHECK(reports.size() == 1 && reports[0].summary.find(" at 0x") != std::string::npos && text.find("CrashTest 1.0") != std::string::npos &&
+          text.find("body 12 fell out of the world") != std::string::npos && text.find("stack:") != std::string::npos);
+    if (!reports.empty()) { crash::Dismiss(reports[0]); }
+    CHECK(crash::PendingReports(dir.string()).empty());
+#if !defined(_WIN32) && !defined(__wasi__)
+    std::fflush(stdout);
+    const pid_t child = fork();
+    if (child == 0) { // the child crashes for real (a null write) - the parent checks the report it leaves
+        volatile int* nowhere = nullptr;
+        *nowhere = 1;
+        _exit(0);
+    }
+    int status = 0;
+    waitpid(child, &status, 0);
+    reports = crash::PendingReports(dir.string());
+    std::string childText;
+    if (!reports.empty()) { std::ifstream g(reports.back().path); childText.assign((std::istreambuf_iterator<char>(g)), {}); }
+    std::printf("crash report: child %s, report \"%s\"\n", WIFSIGNALED(status) ? "died of a signal" : "exited", reports.empty() ? "none" : reports.back().summary.c_str());
+    CHECK(WIFSIGNALED(status) && reports.size() == 1 && reports[0].summary.starts_with("SIGSEGV") && childText.find("loading level 3") != std::string::npos);
+#endif
+    crash::Uninstall();
+    fs::remove_all(dir, ec);
+}
+
 void TestImuiWidgets() {
     imui::Context ui;
     int goes = 0, stops = 0, step = 0;
@@ -3965,6 +4010,7 @@ int main() {
     TestBindingText();
     TestSkyManager();
     TestProjectiles();
+    TestCrashReports();
     TestGltfMeshopt();
     TestDialogue();
     TestGltfDraco();
