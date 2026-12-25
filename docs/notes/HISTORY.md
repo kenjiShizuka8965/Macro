@@ -2194,3 +2194,12 @@
   180k binary, 110k network, 8,930 wasm modules). Chat web test: the message box is reached by Shift+Tab x 6 from
   Join (back over server, key, room, name, wrap to Send, then the box) - counting forwards crossed the member
   buttons joining adds, which differ by machine; the old forward count stays as a second try.
+
+## 2026-12-25 22:30 — Automatic instancing (PLAN 26: occlusion for plain draws, repeated-object part)
+- Renderer3D::EndView merges opaque plain draws of one mesh + identical material (hash + memcmp) into one instanced
+  draw (instances appended to View3D::instances, in submission order so motion vectors keep pairing copies by
+  index; drawn where the nearest copy would be). Skinned / VAT / toon / blended draws are left alone. Instanced draws
+  are what GPU culling and the occlusion pre-pass cull, so repeated props behind walls now drop out too, and draw
+  calls fall (lab3d physics scene 52 -> 10). Stats3D::autoInstanced (new last field: full rebuild, epoch bumped),
+  Renderer3D::autoInstancing for A/B. Test: 109 draws -> 6, same triangles; full module tests pass; lab3d gfx + GL
+  screenshots unchanged. Unique meshes are still not occlusion culled (open).

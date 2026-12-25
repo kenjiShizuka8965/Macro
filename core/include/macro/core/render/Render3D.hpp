@@ -57,6 +57,7 @@ struct Stats3D {
     std::uint32_t submitted = 0, culled = 0, drawn = 0, shadowCasters = 0, triangles = 0;
     std::uint32_t lodDraws = 0; ///< draws that used a level of detail instead of the base mesh
     std::uint32_t splatClouds = 0, splats = 0; ///< Gaussian splat clouds drawn and their splats (before per-splat culling)
+    std::uint32_t autoInstanced = 0; ///< plain draws merged into instanced draws (same mesh + material)
 };
 
 /// Records 3D views (the render module provides it as a service; also usable directly with a BatchRenderer2D).

@@ -1,1 +1,1 @@
-2026-12-25-renderscale
+2026-12-25-autoinstance

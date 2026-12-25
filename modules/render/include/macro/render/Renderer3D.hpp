@@ -39,6 +39,8 @@ public:
         m_view.reflections = reflections, m_view.depthOfField = depthOfField, m_view.motionBlur = motionBlur;
     }
     void SetLens(const View3D::Lens& lens) override { m_view.lens = lens; }
+    /// Merge opaque plain draws of one mesh + material into instanced draws (EndView). Tests / A-B: false.
+    static inline bool autoInstancing = true;
     void SetRenderScale(float scale) override { m_renderScale = std::clamp(scale, 0.25f, 1.0f); }
     float RenderScale() const { return m_renderScale; }
     void SetDepthOutput(TextureId target, bool full = false) override { m_view.depthTarget = target, m_view.depthFull = full; }

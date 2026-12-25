@@ -4130,6 +4130,33 @@ void TestDrawInstanced() {
     std::printf("draw instanced: %u triangles for 3 copies\n", r3.LastStats().triangles);
 }
 
+/// Automatic instancing: plain opaque draws of one mesh + material become one instanced draw (submission order kept).
+void TestAutoInstancing() {
+    NullRenderDevice device;
+    Renderer3D r3(device);
+    const MeshId box = r3.CreateMesh(MakeBox({1, 1, 1})), ball = r3.CreateMesh(MakeSphere(0.5f, 16, 8));
+    Camera3D camera;
+    camera.position = {0, 5, 30};
+    Material3D red, blue, glass;
+    red.baseColor = Color{1, 0, 0, 1}, blue.baseColor = Color{0, 0, 1, 1}, glass.alpha = Material3D::Alpha::Blend;
+    auto frame = [&](bool on) { // (a null device keeps no views: the stats say what was drawn)
+        Renderer3D::autoInstancing = on;
+        r3.BeginView({}, camera, Color::Black());
+        for (int i = 0; i < 100; ++i) { r3.Draw(box, red, Mat4::Translation({float(i % 10) * 2.0f - 9.0f, 0, float(i / 10) * -2.0f})); }
+        for (int i = 0; i < 5; ++i) { r3.Draw(box, blue, Mat4::Translation({float(i) * 2.0f, 3, 0})); }
+        r3.Draw(ball, red, Mat4::Translation({0, 6, 0}));                 // one of its kind: stays a plain draw
+        for (int i = 0; i < 3; ++i) { r3.Draw(box, glass, Mat4::Translation({float(i), 1, 5})); } // blended: never merged
+        r3.EndView();
+        std::vector<View3D> views;
+        r3.TakeViews(views);
+        Renderer3D::autoInstancing = true;
+        return r3.LastStats();
+    };
+    const Stats3D off = frame(false), on = frame(true);
+    std::printf("auto instancing: %u draws -> %u (%u copies merged), triangles %u = %u\n", off.drawn, on.drawn, on.autoInstanced, off.triangles, on.triangles);
+    CHECK(off.drawn == 109 && off.autoInstanced == 0 && on.drawn == 6 && on.autoInstanced == 105 && on.triangles == off.triangles);
+}
+
 void TestLods() {
     const MeshData sphere = MakeSphere(1.0f, 48, 24);
     const MeshData coarse = SimplifyMesh(sphere, 0.3f);
@@ -6603,6 +6630,7 @@ int main() {
     TestVr();
     TestScene3D();
     TestLods();
+    TestAutoInstancing();
     TestDrawInstanced();
     TestAutoLods();
     TestThreadCalibration();

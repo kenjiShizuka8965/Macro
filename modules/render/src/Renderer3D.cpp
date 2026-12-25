@@ -1,5 +1,8 @@
 #include "macro/render/Renderer3D.hpp"
 
+#include <cstring>
+#include <unordered_map>
+
 #include <algorithm>
 #include <cmath>
 
@@ -452,7 +455,45 @@ void Renderer3D::EndView() {
     }
     std::sort(opaque.begin(), opaque.end(), [](const Candidate* a, const Candidate* b) { return a->depth < b->depth; });
     std::sort(blended.begin(), blended.end(), [](const Candidate* a, const Candidate* b) { return a->depth > b->depth; });
-    for (const Candidate* c : opaque) { m_view.draws.push_back(c->draw); }
+    // Automatic instancing: opaque plain draws of the same mesh with the same material become one instanced draw
+    // (one draw call instead of many; and instanced draws are what the GPU culls against the scene depth, so the
+    // copies hidden behind other geometry drop out). Copies keep submission order inside a group (their instance
+    // indices stay put from frame to frame: the motion vectors pair them by index); the group draws where its
+    // nearest copy would have.
+    std::unordered_map<const Candidate*, std::vector<const Candidate*>> groups; // first member -> all members
+    std::unordered_map<const Candidate*, const Candidate*> leader;            // member -> first member
+    if (autoInstancing) {
+        std::unordered_map<std::uint64_t, std::vector<const Candidate*>> byKey;
+        for (const Candidate& c : m_candidates) { // (submission order)
+            const Draw3D& d = c.draw;
+            if (!c.visible || c.skinned || d.instanceCount != 0 || d.jointCount != 0 || d.vat || d.material.alpha == Material3D::Alpha::Blend || d.material.toon.enabled) { continue; }
+            std::uint64_t h = 1469598103934665603ull ^ d.mesh.value;
+            const auto* bytes = reinterpret_cast<const unsigned char*>(&d.material);
+            for (std::size_t i = 0; i < sizeof(Material3D); ++i) { h = (h ^ bytes[i]) * 1099511628211ull; }
+            auto& list = byKey[h];
+            // (a hash collision only splits a group: members must match the first one exactly)
+            if (!list.empty() && (list.front()->draw.mesh.value != d.mesh.value || std::memcmp(&list.front()->draw.material, &d.material, sizeof(Material3D)) != 0)) { continue; }
+            list.push_back(&c);
+        }
+        for (auto& [key, list] : byKey) {
+            if (list.size() < 2) { continue; }
+            for (const Candidate* m : list) { leader[m] = list.front(); }
+            groups[list.front()] = std::move(list);
+        }
+    }
+    for (const Candidate* c : opaque) {
+        const auto l = leader.find(c);
+        if (l == leader.end()) { m_view.draws.push_back(c->draw); continue; }
+        auto g = groups.find(l->second);
+        if (g == groups.end()) { continue; } // (this group was already drawn at its nearest member)
+        Draw3D d = g->first->draw;
+        d.world = Mat4{};
+        d.firstInstance = std::uint32_t(m_view.instances.size()), d.instanceCount = std::uint32_t(g->second.size());
+        for (const Candidate* m : g->second) { m_view.instances.push_back(m->draw.world); }
+        m_view.draws.push_back(d);
+        m_stats.autoInstanced += d.instanceCount;
+        groups.erase(g);
+    }
     for (const Candidate* c : blended) { m_view.draws.push_back(c->draw); }
     m_stats.drawn += std::uint32_t(m_view.draws.size());
     if (m_view.rayTracing.shadows || m_view.rayTracing.reflections) { // (not frustum-culled: rays leave the screen)
