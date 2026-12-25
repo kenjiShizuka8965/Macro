@@ -91,6 +91,23 @@ def log(msg):
 ZIG_BUILD_JOBS = 0 # >0: every `zig build` gets -jN (profiles.json "build_jobs": machines with little RAM)
 
 
+def end_stale_binaries(repo):
+    """Windows: a program of ours still running from zig-out/bin (left over from an earlier run that lost its
+    process tree) keeps its .exe locked, and the build then fails to install over it ("AccessDenied"). End them.
+    Returns the names ended."""
+    if os.name != "nt":
+        return []
+    folder = str((Path(repo) / "zig-out" / "bin").resolve())
+    script = ("$f = $args[0]; Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($f, 'OrdinalIgnoreCase') } | "
+              "ForEach-Object { $_.ProcessName; Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script, folder],
+                             capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [l.strip() for l in out.splitlines() if l.strip()]
+
+
 def with_build_jobs(cmd):
     """`zig build ...` (also when wrapped, e.g. by a counter tool) with -jN inserted after `build`."""
     if ZIG_BUILD_JOBS <= 0:
@@ -1618,6 +1635,10 @@ def test_commit(args, home, repo, zig, sha):
         elif name == "health":
             job = health_job(args, home, repo, logs)
         else:
+            if name == "build":
+                ended = end_stale_binaries(repo)
+                if ended:
+                    log(f"build: ended leftover programs still running from zig-out/bin: {', '.join(sorted(set(ended)))}")
             meter = counters.Measure(name, logs) if name not in ("build", "cross") else None
             code, out, secs, timed_out = run(meter.wrap(cmd) if meter else cmd, cwd=repo, timeout=timeout)
             stats = meter.finish() if meter else None

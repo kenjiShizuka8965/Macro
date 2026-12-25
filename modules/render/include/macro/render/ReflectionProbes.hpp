@@ -18,6 +18,7 @@
 
 namespace macro {
 
+/// Destroy it before the renderer it was made with (it frees its textures there).
 class ReflectionProbes {
 public:
     explicit ReflectionProbes(IRenderer3D& renderer) : m_renderer(renderer) {}

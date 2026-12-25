@@ -2246,3 +2246,11 @@
   depth: 0.019 mean abs vs 0.156 for the flat plane. lab3d gallery: a code-made brick patch (colour, height, normals
   from the height) just ahead of the start; screenshots compared with/without (bricks look carved in).
 - Full module tests, core tests, lint pass. GL ignores the height map.
+
+## 2026-12-25 20:59 - CI fixes: stress lights2d crash at exit, Windows locked binaries
+- macmini stress "lights2d" exit -11: Lights2D outlived the renderer (freed its textures into a dead one at exit).
+  stress resets it in Shutdown; Lights2D / ReflectionProbes headers say to destroy them before the renderer.
+- xtx-win build failed: a leftover net_probe.exe still running kept zig-out/bin/net_probe.exe locked
+  (AccessDenied on install). ci_runner ends programs running from zig-out/bin before the build on Windows
+  (PowerShell Get-Process by path) and logs which.
+- End of batch: Windows and web cross builds clean; gfx web tests pass.

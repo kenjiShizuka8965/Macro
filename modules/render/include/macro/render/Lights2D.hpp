@@ -33,6 +33,7 @@ struct Light2D {
     float softness = 8.0f;        ///< penumbra sharpness: higher = harder edges
 };
 
+/// Destroy it before the renderer it was made with (it frees its textures there).
 class Lights2D {
 public:
     static constexpr int kMaxLights = 16;

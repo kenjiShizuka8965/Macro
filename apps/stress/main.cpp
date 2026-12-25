@@ -252,6 +252,7 @@ public:
             m_awake3D = awake;
         }
         ResultLine();
+        m_lights.reset(); // (its textures go while the renderer is still there)
     }
 
 private:
