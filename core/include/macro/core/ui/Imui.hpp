@@ -35,6 +35,7 @@
 #include "macro/core/Math.hpp"
 #include "macro/core/PlatformEvents.hpp"
 #include "macro/core/TextEdit.hpp"
+#include "macro/core/render/RenderIds.hpp"
 
 namespace macro {
 class FrameProfiler;
@@ -73,12 +74,14 @@ struct Style {
 
 /// What to draw, in order (later on top), pixels top-left. Text: `rect.min` is the top-left of the line.
 struct Draw {
-    enum class Kind : std::uint8_t { Rect, Outline, Text, Line, PushClip, PopClip };
+    enum class Kind : std::uint8_t { Rect, Outline, Text, Line, PushClip, PopClip, Image };
     Kind kind = Kind::Rect;
     Rect rect{};
     Color color{};
     float size = 0;   ///< rounding (Rect / Outline), line thickness (Line), text height (Text)
     std::string text;
+    TextureId texture{};          ///< Image: the texture (rect = where, color = tint)
+    Rect uv{{0, 0}, {1, 1}};      ///< Image: the part of it (rows top-down)
 };
 
 class Context {
@@ -120,6 +123,10 @@ public:
     void Text(std::string_view text);
     void TextColored(Color colour, std::string_view text);
     bool Button(std::string_view label, Vec2 size = {});
+    /// A picture (a texture or a part of it: uv rows top-down), size in pixels.
+    void Image(TextureId texture, Vec2 size, Rect uv = {{0, 0}, {1, 1}}, Color tint = Color::White());
+    /// A clickable picture (tile palettes, asset thumbnails); `selected` draws the accent frame around it.
+    bool ImageButton(std::string_view id, TextureId texture, Vec2 size, Rect uv = {{0, 0}, {1, 1}}, bool selected = false);
     bool Checkbox(std::string_view label, bool* value);
     bool RadioButton(std::string_view label, int* value, int option);
     bool SliderFloat(std::string_view label, float* value, float min, float max, int decimals = 2);

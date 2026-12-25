@@ -428,6 +428,27 @@ bool Context::Button(std::string_view label, Vec2 size) {
     return clicked;
 }
 
+void Context::Image(TextureId texture, Vec2 size, Rect uv, Color tint) {
+    if (!m_current) { return; }
+    const Rect r = Place(size);
+    Draw d{Draw::Kind::Image, r, tint, 0, {}};
+    d.texture = texture, d.uv = uv;
+    Add(std::move(d));
+}
+
+bool Context::ImageButton(std::string_view label, TextureId texture, Vec2 size, Rect uv, bool selected) {
+    if (!m_current) { return false; }
+    const Rect r = Place({size.x + 4, size.y + 4});
+    const Id id = MakeId(label);
+    bool held = false;
+    const bool clicked = Behaviour(id, r, &held) | Nav(id, r);
+    AddRect(r, selected ? style.accent : held ? style.buttonActive : m_hot == id ? style.frameHot : style.frame, 2);
+    Draw d{Draw::Kind::Image, {{r.min.x + 2, r.min.y + 2}, {r.max.x - 2, r.max.y - 2}}, Color::White(), 0, {}};
+    d.texture = texture, d.uv = uv;
+    Add(std::move(d));
+    return clicked;
+}
+
 bool Context::Checkbox(std::string_view label, bool* value) {
     if (!m_current || !value) { return false; }
     const std::string_view shown = Shown(label);
@@ -936,6 +957,14 @@ void Render(Context& ui, IRenderer2D& renderer, std::int16_t baseLayer) {
             case Draw::Kind::Line: renderer.DrawLine(toCanvas(d.rect.min), toCanvas(d.rect.max), d.size / unit, d.color, layer, DrawSpace::Canvas); break;
             case Draw::Kind::PushClip: renderer.PushClip(rectCanvas(d.rect), DrawSpace::Canvas); break;
             case Draw::Kind::PopClip: renderer.PopClip(); break;
+            case Draw::Kind::Image: {
+                const Rect c = rectCanvas(d.rect);
+                SpriteDraw sprite;
+                sprite.texture = d.texture, sprite.uv = d.uv, sprite.tint = d.color, sprite.layer = layer, sprite.space = DrawSpace::Canvas;
+                sprite.transform.position = (c.min + c.max) * 0.5f, sprite.size = c.max - c.min;
+                renderer.DrawSprite(sprite);
+                break;
+            }
         }
     }
 }

@@ -1896,3 +1896,12 @@
   properties -> flags, animations) and export (round trip keeps offsets). Coordinates from files clamped to ±2^24.
 - ECS component TilemapLayer (render module draws visible chunks of the main camera's view).
 - Core test TestTilemaps (65k-tile autotile paint ~13 ms, mesh 64 chunks ~1 ms). Tiled + sheet JSON added to fuzz.
+
+## 2026-12-25 06:49 — Tier 2.9 (part) + 2.12 (editor): imui images, tile painting in the editor
+- imui: Draw::Kind::Image (+ texture, uv fields at the end of Draw), Context::Image and ImageButton (rendered as
+  canvas sprites). Core test TestImuiImage. Full touch rebuild, cache epoch "2026-12-25-imui-image".
+- Editor: Tiles tool (T / toolbar): built-in generated tile set (8 plain tiles with flags incl. animated water, and a
+  47-tile grass blob terrain), Tiles panel (layer Ground/Detail, Tile / Grass autotile / Erase brushes, flips,
+  image-button palette), Bresenham strokes, one undo step per stroke, hover square, tiles saved beside the scene as
+  <scene>.tiles.tmj (Tiled JSON) and loaded on open. Verified with a TAS screenshot (autotiled edges and inner
+  corners correct).

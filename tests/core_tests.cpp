@@ -2658,6 +2658,32 @@ void TestSaveGames() {
     CHECK(found && save::Crc32("123456789") == 0xCBF43926u);
 }
 
+void TestImuiImage() {
+    imui::Context ui;
+    int clicks = 0;
+    auto frame = [&](Vec2 mouse, bool down) {
+        imui::Input in;
+        in.viewport = {400, 300}, in.mouse = mouse, in.mouseDown[0] = down;
+        ui.BeginFrame(in);
+        if (ui.Begin("Pics", {0, 0}, {300, 200})) {
+            ui.Image(TextureId{5}, {32, 16}, Rect{{0.5f, 0}, {1, 0.5f}});
+            if (ui.ImageButton("tile", TextureId{5}, {24, 24}, Rect{{0, 0}, {0.25f, 0.25f}}, true)) { ++clicks; }
+        }
+        ui.End();
+        ui.EndFrame();
+    };
+    frame({-10, -10}, false);
+    int images = 0;
+    Rect button{};
+    for (const imui::Draw& d : ui.Draws()) {
+        if (d.kind == imui::Draw::Kind::Image) { ++images; CHECK(d.texture.value == 5); if (images == 2) { button = d.rect; CHECK(d.uv.max.x == 0.25f); } }
+    }
+    CHECK(images == 2 && button.max.x - button.min.x == 24);
+    const Vec2 c = (button.min + button.max) * 0.5f;
+    frame(c, true), frame(c, false);
+    CHECK(clicks == 1);
+}
+
 void TestImuiWidgets() {
     imui::Context ui;
     int goes = 0, stops = 0, step = 0;
@@ -4308,6 +4334,7 @@ int main() {
     TestSocial();
     TestImui();
     TestImuiWidgets();
+    TestImuiImage();
     TestSvg();
     TestOpenType();
     TestLineBreak();

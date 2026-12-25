@@ -25,7 +25,9 @@
 #include "macro/core/SceneFile.hpp"
 #include "macro/core/Scheduler.hpp"
 #include "macro/core/Services.hpp"
+#include "macro/core/Tilemap.hpp"
 #include "macro/core/Undo.hpp"
+#include "macro/core/media/ImageOps.hpp"
 #include "macro/core/Utf8Path.hpp"
 #include "macro/core/input/IInput.hpp"
 #include "macro/core/render/IRenderer2D.hpp"
@@ -63,6 +65,50 @@ bool WriteFile(const fs::path& p, const std::string& text) {
     return bool(f);
 }
 
+/// The editor's built-in tile set (no art needed to try tiles): 8 x 8 tiles of 16 px. 1 stone, 2 brick (solid),
+/// 3 plank (one-way), 4/5 water (animated), 6 lava (hazard), 7 ladder, 8 dirt; 9..55 a grass terrain in
+/// tiles::BlobMasks() order (Terrain::Blob47(1, 9)).
+ImageRgba8 MakeDemoTiles() {
+    constexpr int T = 16, W = 8 * T;
+    ImageRgba8 im;
+    im.width = W, im.height = W;
+    im.rgba.assign(std::size_t(W) * W * 4, 0);
+    auto put = [&](int tile, int x, int y, std::uint32_t c) {
+        const int i = tile - 1, px = (i % 8) * T + x, py = (i / 8) * T + y;
+        std::memcpy(&im.rgba[(std::size_t(py) * W + px) * 4], &c, 4);
+    };
+    auto rgb = [](int r, int g, int b) { return 0xff000000u | std::uint32_t(r) | (std::uint32_t(g) << 8) | (std::uint32_t(b) << 16); };
+    for (int y = 0; y < T; ++y) {
+        for (int x = 0; x < T; ++x) {
+            const int n = int((std::uint32_t(x * 73 + y * 151) * 2654435761u) >> 28); // per-pixel grain
+            put(1, x, y, (x % 8 == 0 || y % 8 == 0) ? rgb(70, 72, 80) : rgb(110 + n, 112 + n, 120 + n));
+            put(2, x, y, (y % 4 == 0 || (x + (y / 4) * 4) % 8 == 0) ? rgb(90, 50, 40) : rgb(160 + n, 74, 56));
+            if (y < 5) { put(3, x, y, y == 4 || x % 8 == 0 ? rgb(90, 60, 30) : rgb(170 + n, 120, 60)); }
+            put(4, x, y, rgb(40, 90 + ((x + y) % 6 < 2 ? 40 : 0), 200));
+            put(5, x, y, rgb(40, 90 + ((x - y + 32) % 6 < 2 ? 40 : 0), 200));
+            put(6, x, y, rgb(230, 80 + ((x * y) % 7) * 18, 20));
+            if (x == 2 || x == 13 || y % 5 == 2) { put(7, x, y, rgb(150, 100, 50)); }
+            put(8, x, y, rgb(120 + n, 80 + n, 50));
+        }
+    }
+    const auto masks = tiles::BlobMasks();
+    for (std::size_t k = 0; k < masks.size(); ++k) {
+        const int m = masks[k], tile = 9 + int(k);
+        const bool N = m & 1, E = m & 4, S = m & 16, Wst = m & 64, NE = m & 2, SE = m & 8, SW = m & 32, NW = m & 128;
+        for (int y = 0; y < T; ++y) { // image row 0 = north (+y)
+            for (int x = 0; x < T; ++x) {
+                const int b = 3; // border width
+                bool edge = (!N && y < b) || (!S && y >= T - b) || (!Wst && x < b) || (!E && x >= T - b);
+                edge = edge || (N && E && !NE && y < b && x >= T - b) || (S && E && !SE && y >= T - b && x >= T - b) ||
+                       (S && Wst && !SW && y >= T - b && x < b) || (N && Wst && !NW && y < b && x < b);
+                const int n = int((std::uint32_t(x * 31 + y * 17 + int(k)) * 2654435761u) >> 29);
+                put(tile, x, y, edge ? rgb(40, 100, 40) : rgb(80 + n * 3, 170 + n * 4, 70));
+            }
+        }
+    }
+    return im;
+}
+
 class Editor final : public IModule {
 public:
     explicit Editor(std::string scenePath) : m_scenePath(std::move(scenePath)) {
@@ -94,6 +140,7 @@ public:
         m_input->DefineAction({.name = "Editor.Move", .type = ActionType::Button, .bindings = {B::FromKey(Key::W)}});
         m_input->DefineAction({.name = "Editor.Rotate", .type = ActionType::Button, .bindings = {B::FromKey(Key::E)}});
         m_input->DefineAction({.name = "Editor.Scale", .type = ActionType::Button, .bindings = {B::FromKey(Key::R)}});
+        m_input->DefineAction({.name = "Editor.Tiles", .type = ActionType::Button, .bindings = {B::FromKey(Key::T)}});
         // types used by the inspector must be registered before the first frame
         (void)MACRO_TYPEINFO(Spinner), (void)MACRO_TYPEINFO(Bobber), (void)MACRO_TYPEINFO(Marker);
         // panels: docked (drag a title to an edge target to re-dock, drag a tab out to float); the layout is kept
@@ -106,6 +153,7 @@ public:
             m_ui.DockWindow("Inspector", imui::DockSide::Right);
             m_ui.DockWindow("Hierarchy", imui::DockSide::Left); // (its tab in front)
         }
+        InitTiles();
         if (fs::exists(m_scenePath)) { Open(); } else { NewScene(); }
         ctx.scheduler->Add("Editor.Update", Phase::Update, [this](World&, const FrameTime& t) { Update(t.unscaledDeltaTime); }, ctx.owner);
         ctx.scheduler->Add("Editor.Draw", Phase::Render, [this](World&, const FrameTime&) { Draw(); }, ctx.owner);
@@ -146,14 +194,106 @@ private:
         std::string err;
         if (!scene::Load(w, text, &r, &err, &m_opts)) { m_status = "open failed: " + err; NewScene(); return; }
         m_undo.Clear();
+        LoadTiles();
         m_selected = r.created.empty() ? kNullEntity : r.created[0];
         m_status = Format("opened {} ({} entities{})", m_scenePath, r.created.size(), r.warnings.empty() ? std::string() : ", " + r.warnings[0]);
     }
     void Save() {
         if (m_playing) { m_status = "stop playing before saving"; return; }
         m_status = WriteFile(m_scenePath, scene::Save(*m_world, nullptr, &m_opts)) ? "saved " + m_scenePath : "could not write " + m_scenePath;
+        if (m_tilemap.ChunkCount() || fs::exists(TilesPath())) { WriteFile(TilesPath(), TilesText()); } // (tiles beside the scene, as a Tiled map)
     }
     fs::path Folder() const { return fs::path(m_scenePath).parent_path(); }
+    fs::path TilesPath() const { fs::path p(m_scenePath); p.replace_extension(".tiles.tmj"); return p; }
+
+    // ---- tiles ----------------------------------------------------------------------------------------------
+    void InitTiles() {
+        const ImageRgba8 sheet = MakeDemoTiles();
+        TextureDesc desc;
+        desc.width = sheet.width, desc.height = sheet.height;
+        m_tileTexture = m_r2->CreateTexture(desc, sheet.rgba.data());
+        m_tileSet = tiles::TileSet::Grid(m_tileTexture, sheet.width, sheet.height, 16, 16);
+        m_tileSet.inset = 0.01f;
+        m_tileSet.SetFlags(1, tiles::Solid), m_tileSet.SetFlags(2, tiles::Solid), m_tileSet.SetFlags(3, tiles::OneWay);
+        m_tileSet.SetFlags(4, tiles::Water), m_tileSet.SetFlags(6, tiles::Hazard), m_tileSet.SetFlags(7, tiles::Ladder), m_tileSet.SetFlags(8, tiles::Solid);
+        for (tiles::TileId id = 9; id < 9 + 47; ++id) { m_tileSet.SetFlags(id, tiles::Solid); }
+        m_tileSet.animations.push_back({4, {4, 5}, {0.4f}});
+        m_grass = tiles::Terrain::Blob47(1, 9);
+        m_tilemap = tiles::Tilemap(2);
+        m_tilemap.tileSet = &m_tileSet;
+        m_tilemap.AddTerrain(m_grass);
+    }
+    void LoadTiles() {
+        m_tilemap = tiles::Tilemap(2);
+        m_tilemap.tileSet = &m_tileSet;
+        m_tilemap.AddTerrain(m_grass);
+        std::error_code ec;
+        if (!fs::is_regular_file(TilesPath(), ec)) { return; }
+        std::string err;
+        if (auto t = tiles::LoadTiledJson(ReadFile(TilesPath()), &err)) {
+            for (int l = 0; l < std::min(t->map.LayerCount(), 2); ++l) {
+                const tiles::TileRect b = t->map.Bounds();
+                for (int y = b.y; y < b.y + b.height; ++y) { for (int x = b.x; x < b.x + b.width; ++x) { m_tilemap.Set(x, y, t->map.Get(x, y, l), l); } }
+            }
+        } else {
+            m_status = "tiles: " + err;
+        }
+    }
+    std::string TilesText() const {
+        static const std::string kLayers[] = {"Ground", "Detail"};
+        return tiles::SaveTiledJson(m_tilemap, m_tileSet, "editor_tiles.png", kLayers);
+    }
+    void RestoreTiles(const std::string& text) {
+        std::string err;
+        auto t = tiles::LoadTiledJson(text, &err);
+        m_tilemap.Clear();
+        if (!t) { return; }
+        for (int l = 0; l < std::min(t->map.LayerCount(), 2); ++l) {
+            const tiles::TileRect b = t->map.Bounds();
+            for (int y = b.y; y < b.y + b.height; ++y) { for (int x = b.x; x < b.x + b.width; ++x) { m_tilemap.Set(x, y, t->map.Get(x, y, l), l); } }
+        }
+    }
+    void PaintAt(int x, int y) {
+        switch (m_brush) {
+        case Brush::Tile: m_tilemap.Set(x, y, tiles::Cell{m_tile, std::uint8_t(m_tileFlags), 0}, m_tileLayer); break;
+        case Brush::Terrain: m_tilemap.PaintTerrain(x, y, m_grass, m_tileLayer); break;
+        case Brush::Erase:
+            if (m_tilemap.Get(x, y, m_tileLayer).terrain) { m_tilemap.EraseTerrain(x, y, m_tileLayer); } else { m_tilemap.Set(x, y, {}, m_tileLayer); }
+            break;
+        }
+    }
+    void TilesPanel() {
+        if (!m_ui.Begin("Tiles", {8, 470}, {300, 340})) { m_ui.End(); return; }
+        if (m_tool != Tool::Tiles && m_ui.Button("Paint tiles (T)")) { m_tool = Tool::Tiles; }
+        int layer = m_tileLayer, brush = int(m_brush);
+        m_ui.RadioButton("Ground", &layer, 0);
+        m_ui.SameLine();
+        m_ui.RadioButton("Detail", &layer, 1);
+        m_ui.RadioButton("Tile", &brush, 0);
+        m_ui.SameLine();
+        m_ui.RadioButton("Grass", &brush, 1);
+        m_ui.SameLine();
+        m_ui.RadioButton("Erase", &brush, 2);
+        m_tileLayer = layer, m_brush = Brush(brush);
+        bool fx = m_tileFlags & tiles::FlipX, fy = m_tileFlags & tiles::FlipY;
+        m_ui.Checkbox("Flip X", &fx);
+        m_ui.SameLine();
+        m_ui.Checkbox("Flip Y", &fy);
+        m_tileFlags = (fx ? tiles::FlipX : 0) | (fy ? tiles::FlipY : 0);
+        // palette: the 8 plain tiles, then the first grass tile standing for the terrain
+        for (tiles::TileId id = 1; id <= 8; ++id) {
+            if (id != 1 && id != 5) { m_ui.SameLine(); }
+            if (m_ui.ImageButton(Format("tile{}", id), m_tileTexture, {24, 24}, m_tileSet.Uv(id), m_brush == Brush::Tile && m_tile == id)) { m_tile = id, m_brush = Brush::Tile, m_tool = Tool::Tiles; }
+        }
+        if (m_ui.ImageButton("grass", m_tileTexture, {24, 24}, m_tileSet.Uv(9 + 46), m_brush == Brush::Terrain)) { m_brush = Brush::Terrain, m_tool = Tool::Tiles; }
+        m_ui.SameLine();
+        m_ui.TextColored(m_ui.style.textDim, "autotiled grass");
+        const std::uint8_t f = m_tileSet.Flags(m_tile);
+        m_ui.TextColored(m_ui.style.textDim, Format("tile {}: {}{}{}{}{}", m_tile, f & tiles::Solid ? "solid " : "", f & tiles::OneWay ? "one-way " : "", f & tiles::Water ? "water " : "",
+                                                   f & tiles::Hazard ? "hazard " : "", f & tiles::Ladder ? "ladder" : ""));
+        m_ui.TextColored(m_ui.style.textDim, Format("{} chunks; left drag paints, right drag pans", m_tilemap.ChunkCount()));
+        m_ui.End();
+    }
 
     // ---- play -----------------------------------------------------------------------------------------------
     void StartPlay() {
@@ -369,14 +509,17 @@ private:
             if (m_input->Action("Editor.Move").pressed) { m_tool = Tool::Move; }
             if (m_input->Action("Editor.Rotate").pressed) { m_tool = Tool::Rotate; }
             if (m_input->Action("Editor.Scale").pressed) { m_tool = Tool::Scale; }
+            if (m_input->Action("Editor.Tiles").pressed) { m_tool = Tool::Tiles, m_view3d = false; }
             if (m_input->Action("Editor.Frame").pressed) {
                 if (const Transform3D* t = m_world->Get<Transform3D>(m_selected)) { m_camera.center = {t->position.x, -t->position.z}, m_orbitTarget = t->position; }
             }
         }
         Toolbar();
+        if (m_tool == Tool::Tiles) { m_view3d = false; } // (tiles are painted in the top view)
         Hierarchy();
         Inspector();
         Assets();
+        TilesPanel();
         SceneInput();
         m_ui.EndFrame();
     }
@@ -411,6 +554,8 @@ private:
         m_ui.RadioButton("Rotate (E)", &tool, 1);
         m_ui.SameLine();
         m_ui.RadioButton("Scale (R)", &tool, 2);
+        m_ui.SameLine();
+        m_ui.RadioButton("Tiles (T)", &tool, 3);
         m_tool = Tool(tool);
         m_ui.TextColored(m_ui.style.textDim, Format("{}  |  {} entities  |  {:.0f} fps", m_status, m_world->AliveCount(), m_dt > 0 ? 1.0f / m_dt : 0.0f));
         m_ui.End();
@@ -874,6 +1019,34 @@ private:
         } else {
             m_panning = false;
         }
+        if (m_tool == Tool::Tiles) { // left drag paints (one undo step per stroke)
+            int tx = 0, ty = 0;
+            m_tilemap.WorldToTile(mw, tx, ty);
+            if (m_input->WasMousePressed(MouseButton::Left)) { m_strokeBefore = TilesText(), m_painting = true, m_lastTileX = INT32_MIN; }
+            if (m_painting && m_input->IsMouseDown(MouseButton::Left) && (tx != m_lastTileX || ty != m_lastTileY)) {
+                if (m_lastTileX == INT32_MIN) { PaintAt(tx, ty); }
+                else { // every tile on the line from the last one (a fast drag leaves no gaps)
+                    int x = m_lastTileX, y = m_lastTileY;
+                    const int dx = std::abs(tx - x), dy = -std::abs(ty - y), sx = x < tx ? 1 : -1, sy = y < ty ? 1 : -1;
+                    for (int err = dx + dy, guard = 0; guard < 4096; ++guard) {
+                        if (x == tx && y == ty) { break; }
+                        const int e2 = 2 * err;
+                        if (e2 >= dy) { err += dy, x += sx; }
+                        if (e2 <= dx) { err += dx, y += sy; }
+                        PaintAt(x, y);
+                    }
+                }
+                m_lastTileX = tx, m_lastTileY = ty;
+            }
+            if (m_painting && !m_input->IsMouseDown(MouseButton::Left)) {
+                m_painting = false;
+                const std::string after = TilesText();
+                if (after != m_strokeBefore) {
+                    m_undo.Push({"Paint tiles", [this, b = m_strokeBefore] { RestoreTiles(b); }, [this, after] { RestoreTiles(after); }});
+                }
+            }
+            return;
+        }
         const float px = PixelSize();
         Transform3D* sel = m_world->Get<Transform3D>(m_selected);
         if (m_input->WasMousePressed(MouseButton::Left)) {
@@ -974,6 +1147,7 @@ private:
     }
 
     void Draw() {
+        m_clock += m_dt;
         if (m_view3d) { Draw3D(); imui::Render(m_ui, *m_r2); return; }
         m_r2->SetClearColor(Color{0.09f, 0.1f, 0.12f, 1});
         m_r2->SetCamera(m_camera);
@@ -989,6 +1163,17 @@ private:
         for (float y = std::floor(lo.y / step) * step; y <= hi.y; y += step) {
             const bool major = std::fmod(std::abs(y), step * 5) < 0.01f;
             m_r2->DrawLine({lo.x, y}, {hi.x, y}, px * (major ? 1.5f : 1.2f), major ? Color{0.25f, 0.27f, 0.3f, 1} : Color{0.16f, 0.17f, 0.2f, 1}, -10);
+        }
+        // tiles (both layers), and the brush square under the mouse
+        {
+            const Rect view{lo, hi};
+            for (int l = 0; l < m_tilemap.LayerCount(); ++l) { m_tilemap.Draw(*m_r2, view, m_time + m_clock, l, std::int16_t(-9 + l)); }
+            if (m_tool == Tool::Tiles && !m_ui.WantMouse()) {
+                int tx = 0, ty = 0;
+                m_tilemap.WorldToTile(MouseWorld(), tx, ty);
+                const Vec2 c = m_tilemap.TileToWorld(tx, ty) + Vec2{0.5f, 0.5f} * m_tilemap.tileSize;
+                m_r2->DrawRect(c, Vec2{1, 1} * m_tilemap.tileSize, 0, m_brush == Brush::Erase ? Color{1, 0.3f, 0.3f, 0.35f} : Color{1, 1, 1, 0.25f}, -6);
+            }
         }
         // parent links, markers, names
         m_world->Each<Transform3D, Parent>([&](Entity, Transform3D& t, Parent& p) {
@@ -1006,7 +1191,7 @@ private:
             m_r2->DrawText(NameOf(e), Top(t) + Vec2{r + 4 * px, r}, 14 * px, Color{0.9f, 0.92f, 0.95f, 0.9f}, 3, DrawSpace::World);
         });
         // gizmo
-        if (const Transform3D* t = m_world->Get<Transform3D>(m_selected)) {
+        if (const Transform3D* t = m_tool == Tool::Tiles ? nullptr : m_world->Get<Transform3D>(m_selected)) {
             const Vec2 o = Top(*t);
             const float len = 60 * px;
             const bool x = m_drag == DragMode::X, z = m_drag == DragMode::Z, free = m_drag == DragMode::Free;
@@ -1034,7 +1219,18 @@ private:
     }
 
     enum class DragMode { None, X, Y, Z, Free };
-    enum class Tool { Move, Rotate, Scale };
+    enum class Tool { Move, Rotate, Scale, Tiles };
+    enum class Brush { Tile, Terrain, Erase };
+    tiles::TileSet m_tileSet;
+    tiles::Tilemap m_tilemap{2};
+    tiles::Terrain m_grass;
+    TextureId m_tileTexture{};
+    tiles::TileId m_tile = 1;
+    int m_tileLayer = 0, m_tileFlags = 0, m_lastTileX = 0, m_lastTileY = 0;
+    Brush m_brush = Brush::Tile;
+    bool m_painting = false;
+    std::string m_strokeBefore;
+    double m_clock = 0;
     EngineContext m_ctx{};
     World* m_world = nullptr;
     IInput* m_input = nullptr;
