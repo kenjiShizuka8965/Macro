@@ -1,0 +1,211 @@
+{
+ "commit": "a9d4a7987e68d2428c0864b02fc4787fc2f0c04568b0909077da03bfdd8da961",
+ "commitNumber": 618,
+ "finished": "2026-12-25T17:49:42+00:00",
+ "full": false,
+ "host": {
+  "cpu": "Apple M1",
+  "cpu_flags": [
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "neon"
+  ],
+  "cpus": 8,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M1"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.13.5",
+  "ram_gb": 8.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "browsers": {
+   "exit": 0,
+   "failures": [],
+   "group": "correctness",
+   "metrics": [
+    "chrome: not run (no Chrome / Chromium)",
+    "edge: not run (no Edge)",
+    "firefox: not run (no Firefox)",
+    "safari: starting",
+    "safari: not run (Safari > Settings > Developer > Allow remote automation is off)",
+    "web browsers: all passed",
+    "browsers counters: cpu 2.74 s, cpu 8.57 J, gpu 0.00 J, ane 0.00 J, combined 8.57 J"
+   ],
+   "runs": {
+    "browsers": {
+     "child_sys_s": 0.86,
+     "child_user_s": 1.88,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 8.575,
+      "cpu": 8.575,
+      "gpu": 0.0
+     },
+     "energy_total_j": 8.575,
+     "wall_s": 1.297
+    }
+   },
+   "seconds": 1.3,
+   "tail": [
+    "chrome: not run (no Chrome / Chromium)",
+    "edge: not run (no Edge)",
+    "firefox: not run (no Firefox)",
+    "safari: starting",
+    "safari: not run (Safari > Settings > Developer > Allow remote automation is off)",
+    "web browsers: all passed"
+   ],
+   "timed_out": false
+  },
+  "build": {
+   "exit": 0,
+   "failures": [],
+   "group": "build",
+   "metrics": [],
+   "seconds": 1.3,
+   "tail": [],
+   "timed_out": false
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": "96d7f2767146fa3f9de9eacf93094ea67995b919414b436cfa30a124a2d46fa8",
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "group": "coverage",
+   "lastPassed": "86cb4d8f61afeaba4a3378b32ce3c3e5a2679156445234224474529c9622a9eb",
+   "skipped": "nothing it depends on changed since 86cb4d8f61af"
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "18cf4f6b1d3bc064ec8c26315a310757da16bf1c525121fac747660c04f0cfae",
+   "skipped": "nothing it depends on changed since 18cf4f6b1d3b"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "96d7f2767146fa3f9de9eacf93094ea67995b919414b436cfa30a124a2d46fa8",
+   "skipped": "nothing it depends on changed since 96d7f2767146"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "fc5568d36fb91368d6f656ace706069079197bb5636dba2ee3d9f1c63aaa4dbf",
+   "skipped": "nothing it depends on changed since fc5568d36fb9"
+  },
+  "p2p": {
+   "exit": 0,
+   "failures": [],
+   "group": "correctness",
+   "metrics": [
+    "p2p: macmini listens as mcr:62020f9907b845668e122d74539abc28 (4 IPv6, 1 IPv4 candidates)",
+    "p2p: router port mapping none (no PCP / NAT-PMP / UPnP answer)",
+    "p2p macmini -> m5-air IPv6: connected, handshake 50.1 ms, rtt p50 8.18 / p95 15.10 ms, ping loss 0.0%, 8 MB ok at 26.4 Mbit/s, mtu 1452",
+    "p2p macmini -> m5-air IPv6: connected, handshake 61.5 ms, rtt p50 7.97 / p95 14.13 ms, ping loss 0.0%, 8 MB ok at 11.9 Mbit/s, mtu 1452",
+    "p2p macmini -> m5-air IPv6: connected, handshake 59.3 ms, rtt p50 7.93 / p95 14.13 ms, ping loss 0.0%, 8 MB ok at 18.7 Mbit/s, mtu 1452",
+    "p2p macmini -> m5-air IPv6: connected, handshake 58.6 ms, rtt p50 8.00 / p95 13.74 ms, ping loss 0.0%, 8 MB ok at 13.4 Mbit/s, mtu 1452",
+    "p2p macmini -> m5-air IPv6: connected, handshake 56.2 ms, rtt p50 7.74 / p95 13.74 ms, ping loss 0.0%, 8 MB ok at 25.1 Mbit/s, mtu 1452",
+    "p2p macmini -> m5-air IPv6: connected, handshake 52.3 ms, rtt p50 7.83 / p95 14.14 ms, ping loss 0.0%, 8 MB ok at 15.3 Mbit/s, mtu 1452",
+    "p2p macmini -> m5-air IPv6: connected, handshake 54.1 ms, rtt p50 7.40 / p95 13.73 ms, ping loss 0.0%, 8 MB ok at 37.0 Mbit/s, mtu 1452",
+    "p2p macmini -> m5-air IPv4: connected, handshake 14.0 ms, rtt p50 4.92 / p95 10.84 ms, ping loss 0.0%, 8 MB ok at 84.3 Mbit/s, mtu 1452",
+    "p2p macmini -> xtx-win IPv6: connected, handshake 35.3 ms, rtt p50 9.28 / p95 16.33 ms, ping loss 0.0%, 8 MB ok at 4.8 Mbit/s, mtu 1452",
+    "p2p macmini -> xtx-win IPv6: connected, handshake 32.1 ms, rtt p50 9.25 / p95 16.19 ms, ping loss 0.0%, 8 MB ok at 5.0 Mbit/s, mtu 1452",
+    "p2p macmini -> xtx-win IPv4: connected, handshake 31.6 ms, rtt p50 8.97 / p95 15.92 ms, ping loss 0.0%, 8 MB ok at 5.2 Mbit/s, mtu 1452",
+    "p2p relay: no relay entry yet (its host has not run this job recently)"
+   ],
+   "seconds": 64.1,
+   "tail": [],
+   "thread": true,
+   "timed_out": false
+  },
+  "raster": {
+   "group": "perf",
+   "lastPassed": "fc5568d36fb91368d6f656ace706069079197bb5636dba2ee3d9f1c63aaa4dbf",
+   "skipped": "nothing it depends on changed since fc5568d36fb9"
+  },
+  "render-validate": {
+   "group": "perf",
+   "lastPassed": "fc5568d36fb91368d6f656ace706069079197bb5636dba2ee3d9f1c63aaa4dbf",
+   "skipped": "nothing it depends on changed since fc5568d36fb9"
+  },
+  "stress": {
+   "group": "perf",
+   "lastPassed": "fc5568d36fb91368d6f656ace706069079197bb5636dba2ee3d9f1c63aaa4dbf",
+   "skipped": "nothing it depends on changed since fc5568d36fb9"
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "fc5568d36fb91368d6f656ace706069079197bb5636dba2ee3d9f1c63aaa4dbf",
+   "skipped": "nothing it depends on changed since fc5568d36fb9"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "fc5568d36fb91368d6f656ace706069079197bb5636dba2ee3d9f1c63aaa4dbf",
+   "skipped": "nothing it depends on changed since fc5568d36fb9"
+  },
+  "usage": {
+   "group": "usage",
+   "lastPassed": "fc5568d36fb91368d6f656ace706069079197bb5636dba2ee3d9f1c63aaa4dbf",
+   "skipped": "nothing it depends on changed since fc5568d36fb9"
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "fc5568d36fb91368d6f656ace706069079197bb5636dba2ee3d9f1c63aaa4dbf",
+   "skipped": "nothing it depends on changed since fc5568d36fb9"
+  }
+ },
+ "machine": "macmini",
+ "ok": true,
+ "schema": 1,
+ "sizes": {
+  "bin/audio_lab": 5340104,
+  "bin/drive_range": 7095832,
+  "bin/editor": 6778728,
+  "bin/gfx_crt_demo": 1367552,
+  "bin/gfx_raster_bench": 1152496,
+  "bin/gltf_info": 849368,
+  "bin/input_lab": 6606232,
+  "bin/lab3d": 9714568,
+  "bin/libstars.dylib": 494032,
+  "bin/macro_host": 7134856,
+  "bin/macro_pack": 474136,
+  "bin/macro_relay": 905064,
+  "bin/media_info": 2689016,
+  "bin/mod_tool": 1219608,
+  "bin/model_viewer": 8958128,
+  "bin/net_probe": 899896,
+  "bin/net_sim": 907480,
+  "bin/net_test": 1162440,
+  "bin/op_bench": 1602248,
+  "bin/stress": 8946600,
+  "bin/subsystem_stress": 659760,
+  "bin/twitch_chat": 7188280,
+  "bin/ui_demo": 8939768,
+  "bin/voice_chat": 7847720,
+  "bin/vr_lab": 8941160,
+  "lib/libmacro_audio.a": 286208,
+  "lib/libmacro_core.a": 6096016,
+  "lib/libmacro_gfx.a": 2623320,
+  "lib/libmacro_input.a": 152424,
+  "lib/libmacro_media.a": 326728,
+  "lib/libmacro_models.a": 132552,
+  "lib/libmacro_mods.a": 318832,
+  "lib/libmacro_net.a": 1156888,
+  "lib/libmacro_physics.a": 105952,
+  "lib/libmacro_physics3d.a": 152344,
+  "lib/libmacro_platform.a": 177960,
+  "lib/libmacro_render.a": 1307408,
+  "lib/libmacro_runtime.a": 373440,
+  "lib/libmacro_sim.dylib": 1494880,
+  "lib/libmacro_spatial_audio.a": 39536,
+  "lib/libmacro_steam.a": 274808,
+  "lib/libmacro_ui.a": 1300920,
+  "lib/libmacro_vr.a": 109072,
+  "lib/libmacro_wasm.a": 288952
+ },
+ "started": "2026-12-25T17:48:36+00:00",
+ "subject": "ci/web: no more hangs on Windows (kill process trees, deadlines, watchdog, job cleanup, runner timeout)"
+}
