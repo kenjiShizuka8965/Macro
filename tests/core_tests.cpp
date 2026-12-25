@@ -64,6 +64,7 @@
 #include "macro/core/physics/Vehicle.hpp"
 #include "macro/core/physics/Aero.hpp"
 #include "macro/core/physics/Rope.hpp"
+#include "macro/core/physics/SoftGround.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -1890,6 +1891,57 @@ void TestRopes() {
     CHECK(std::fabs(hang.RestLength() - 3.0f) < 1e-3f && std::fabs(load.p.y - 7.0f) < 0.05f);
     std::printf("ropes: no stretch under load, tension %.1f N top / %.1f N bottom, pendulum %.2f s (expect %.2f), drape over sphere, snaps, winch\n",
                 hang.Tension(0), hang.Tension(19), period, expected);
+}
+
+/// ground::SoftGround (SoftGround.hpp): a car leaves packed ruts in snow (a second pass barely deepens them), digging
+/// and depositing keep volume, a pile slumps to its repose angle, the vehicle drives on it through Raycast.
+void TestSoftGround() {
+    using namespace macro;
+    ground::SoftGround snow(120, 60, 0.1f, {-6.0f, -3.0f}, 0.0f, 0.5f, ground::Material::Snow());
+    float dist = 0, grip = 0;
+    Vec3 normal;
+    CHECK(snow.Raycast({1, 2, 0}, {0, -1, 0}, 3, dist, normal, grip) && std::fabs(dist - 1.5f) < 1e-3f && normal.y > 0.999f && std::fabs(grip - 0.45f) < 1e-4f);
+    // drive a sedan across (its wheels press the snow each step)
+    vehicle::Vehicle car(vehicle::VehicleDesc::Sedan());
+    vehicle::RigidBody body;
+    body.state.position = {0, 1.2f, 2.0f};
+    body.state.rotation = Quat::Euler(-1.5707963f, 0); // facing +x
+    const vehicle::Raycast ray = [&](Vec3 from, Vec3 dir, float len, vehicle::Ground& g) { return snow.Raycast(from, dir, len, g.distance, g.normal, g.grip); };
+    const float dt = 1.0f / 120.0f;
+    auto drive = [&](float throttle, int steps) {
+        vehicle::Controls c;
+        c.throttle = throttle;
+        for (int i = 0; i < steps; ++i) {
+            body.Step(car.Step(body.state, c, dt, ray), dt);
+            for (const vehicle::WheelState& w : car.Wheels()) { if (w.contact) { snow.Touch(w.contactPoint, 0.12f, w.load); } }
+        }
+    };
+    body.state.position = {-4.5f, 1.2f, 0.0f};
+    drive(0.0f, 120);
+    drive(0.35f, 240);
+    const float wheelZ = 0.775f, rutX = -3.2f; // (where the front wheels stood and set off)
+    const float rut = snow.HeightAt(rutX, wheelZ), untouched = snow.HeightAt(rutX, -2.5f);
+    CHECK(untouched == 0.5f && rut < 0.47f && snow.CompactionAt(rutX, wheelZ) > 0.1f && snow.GripAt(rutX, wheelZ) < snow.GripAt(rutX, -2.5f));
+    const auto dirty = snow.TakeDirty();
+    CHECK(dirty.x1 >= dirty.x0 && snow.TakeDirty().x1 < 0);
+    // a second wheel at the same load over the rut: barely deeper
+    const float before = snow.HeightAt(rutX, wheelZ);
+    snow.Touch({rutX, before, wheelZ}, 0.12f, car.Wheels()[0].load);
+    CHECK(before - snow.HeightAt(rutX, wheelZ) < 0.01f);
+    // dig + deposit keep the volume; a pile slumps to the repose angle
+    ground::SoftGround sand(80, 80, 0.1f, {0, 0}, 0.0f, 0.3f, ground::Material::Sand());
+    const float v0 = sand.Volume();
+    const float dug = sand.Dig({2, 2}, 0.6f, 0.25f);
+    sand.Deposit({5, 5}, 0.25f, dug);
+    CHECK(dug > 0.05f && std::fabs(sand.Volume() - v0) < 1e-3f);
+    sand.Deposit({4, 4}, 0.2f, 0.4f);
+    const float v1 = sand.Volume();
+    for (int i = 0; i < 400; ++i) { sand.Relax(); }
+    float steepest = 0;
+    for (int z = 1; z < 79; ++z) { for (int x = 1; x < 79; ++x) { steepest = std::max(steepest, std::fabs(sand.CellHeight(x + 1, z) - sand.CellHeight(x, z)) / 0.1f); } }
+    CHECK(std::fabs(sand.Volume() - v1) < 1e-3f && steepest < std::tan(sand.material.reposeAngle) * 1.25f);
+    std::printf("soft ground: car at x %.1f, ruts %.3f m deep in snow (packed %.2f, grip %.2f vs %.2f), dig/deposit volume kept, pile slumps to %.2f (repose %.2f)\n",
+                body.state.position.x, untouched - rut, snow.CompactionAt(rutX, wheelZ), snow.GripAt(rutX, wheelZ), snow.GripAt(rutX, -2.5f), steepest, std::tan(sand.material.reposeAngle));
 }
 
 void TestProjectiles() {
@@ -5185,6 +5237,7 @@ int main() {
     TestVehicle();
     TestAero();
     TestRopes();
+    TestSoftGround();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();

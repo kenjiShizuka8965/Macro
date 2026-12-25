@@ -123,6 +123,7 @@ add_library(macro_core STATIC
     core/src/physics/Vehicle.cpp
     core/src/physics/Aero.cpp
     core/src/physics/Rope.cpp
+    core/src/physics/SoftGround.cpp
     core/src/Celestial.cpp
     core/src/Cpu.cpp
     core/src/FramePacer.cpp

@@ -1981,3 +1981,12 @@
 - Core test TestRopes: 10 kg on 5 m, no stretch, tension 112/98 N (expect 113/98); 90° pendulum 3.97 s (≈4.10);
   drape over sphere; 100 kg snaps a 500 N rope; winch to 60%.
 - Not done: Garry's-Mod-style sandbox tools (weld/rope/thruster/wheel on IPhysicsWorld3D bodies), springs/motors UI.
+
+## 2026-12-25 08:01 — Tier 4.24: deformable ground (core/physics/SoftGround.hpp)
+- ground::SoftGround: height field over a hard base with a loose level + compaction per cell; Press (pressure ->
+  sinkage, stiffer when packed, no re-sinking at the same load), Dig / Deposit (volume kept, fresh = loose),
+  Relax (slump to the angle of repose, volume kept), grip / rolling resistance from material x compaction, Touch for
+  wheels and feet, Raycast adapter for vehicle::Vehicle, dirty regions for re-upload. Materials: Snow, Sand, Mud, Dirt.
+- Core test TestSoftGround: a sedan on 50 cm fresh snow cuts 30 cm packed ruts (grip 0.31 vs 0.45) and bogs down;
+  a second pass doesn't deepen; dig/deposit/relax conserve volume; pile slumps to repose.
+- Not done: rendering the field (a terrain mesh/displacement + footprint decals), wiring into Physics3D terrain.
