@@ -9,6 +9,7 @@ notices are kept.
 | Basis Universal transcoder (Binomial LLC) | vendor/basisu | Apache-2.0 (LICENSE, NOTICE) | KTX2 / Basis textures |
 | Zstandard decoder (Meta) | vendor/basisu/zstd | BSD-3-Clause | KTX2 supercompression |
 | meshoptimizer (Arseny Kapoulkine) | vendor/meshoptimizer | MIT | glTF meshopt decoding (its LOD simplification: not used yet) |
+| Recast & Detour (Mikko Mononen et al., v1.6.0) | vendor/recastnavigation | zlib (License.txt) | navigation meshes (core/ai/NavMesh.hpp); Recast + Detour only, no crowd / tile cache / debug libs |
 | Draco decoder (Google) | vendor/draco | Apache-2.0 | glTF KHR_draco_mesh_compression |
 | SMAA lookup textures (Jimenez et al.) | vendor/smaa | MIT | SMAA anti-aliasing (passes ported in lib/gfx/src/effects/Antialias.cpp) |
 | ENet (Lee Salzman) | vendor/enet | MIT | UDP networking transport |

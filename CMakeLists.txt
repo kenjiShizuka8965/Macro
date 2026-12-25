@@ -56,6 +56,8 @@ include_directories(
     vendor/ufbx
     vendor/draco/src
     vendor/draco/gen
+    vendor/recastnavigation/Recast/Include
+    vendor/recastnavigation/Detour/Include
     vendor/basisu/transcoder
     vendor/smaa
     vendor/tinyexr)
@@ -120,6 +122,7 @@ add_library(macro_core STATIC
     core/src/Tilemap.cpp
     core/src/ai/Pathfinding.cpp
     core/src/ai/Navigation.cpp
+    core/src/ai/NavMesh.cpp
     core/src/ai/Steering.cpp
     core/src/ai/Behaviour.cpp
     core/src/CameraRigs.cpp
@@ -216,11 +219,29 @@ add_library(macro_core STATIC
     vendor/draco/src/draco/metadata/metadata.cc
     vendor/draco/src/draco/metadata/metadata_decoder.cc
     vendor/draco/src/draco/point_cloud/point_cloud.cc
+    vendor/recastnavigation/Recast/Source/Recast.cpp
+    vendor/recastnavigation/Recast/Source/RecastAlloc.cpp
+    vendor/recastnavigation/Recast/Source/RecastArea.cpp
+    vendor/recastnavigation/Recast/Source/RecastAssert.cpp
+    vendor/recastnavigation/Recast/Source/RecastContour.cpp
+    vendor/recastnavigation/Recast/Source/RecastFilter.cpp
+    vendor/recastnavigation/Recast/Source/RecastLayers.cpp
+    vendor/recastnavigation/Recast/Source/RecastMesh.cpp
+    vendor/recastnavigation/Recast/Source/RecastMeshDetail.cpp
+    vendor/recastnavigation/Recast/Source/RecastRasterization.cpp
+    vendor/recastnavigation/Recast/Source/RecastRegion.cpp
+    vendor/recastnavigation/Detour/Source/DetourAlloc.cpp
+    vendor/recastnavigation/Detour/Source/DetourAssert.cpp
+    vendor/recastnavigation/Detour/Source/DetourCommon.cpp
+    vendor/recastnavigation/Detour/Source/DetourNavMesh.cpp
+    vendor/recastnavigation/Detour/Source/DetourNavMeshBuilder.cpp
+    vendor/recastnavigation/Detour/Source/DetourNavMeshQuery.cpp
+    vendor/recastnavigation/Detour/Source/DetourNode.cpp
     vendor/ufbx/ufbx.c)
 
 set_source_files_properties(vendor/ufbx/ufbx.c PROPERTIES COMPILE_DEFINITIONS UFBX_NO_STDIO)
 
-set_source_files_properties(vendor/draco/src/draco/attributes/attribute_octahedron_transform.cc vendor/draco/src/draco/attributes/attribute_quantization_transform.cc vendor/draco/src/draco/attributes/attribute_transform.cc vendor/draco/src/draco/attributes/geometry_attribute.cc vendor/draco/src/draco/attributes/point_attribute.cc vendor/draco/src/draco/compression/attributes/attributes_decoder.cc vendor/draco/src/draco/compression/attributes/kd_tree_attributes_decoder.cc vendor/draco/src/draco/compression/attributes/sequential_attribute_decoder.cc vendor/draco/src/draco/compression/attributes/sequential_attribute_decoders_controller.cc vendor/draco/src/draco/compression/attributes/sequential_integer_attribute_decoder.cc vendor/draco/src/draco/compression/attributes/sequential_normal_attribute_decoder.cc vendor/draco/src/draco/compression/attributes/sequential_quantization_attribute_decoder.cc vendor/draco/src/draco/compression/bit_coders/adaptive_rans_bit_decoder.cc vendor/draco/src/draco/compression/bit_coders/direct_bit_decoder.cc vendor/draco/src/draco/compression/bit_coders/rans_bit_decoder.cc vendor/draco/src/draco/compression/bit_coders/symbol_bit_decoder.cc vendor/draco/src/draco/compression/decode.cc vendor/draco/src/draco/compression/draco_compression_options.cc vendor/draco/src/draco/compression/entropy/symbol_decoding.cc vendor/draco/src/draco/compression/mesh/mesh_decoder.cc vendor/draco/src/draco/compression/mesh/mesh_edgebreaker_decoder.cc vendor/draco/src/draco/compression/mesh/mesh_edgebreaker_decoder_impl.cc vendor/draco/src/draco/compression/mesh/mesh_sequential_decoder.cc vendor/draco/src/draco/compression/pmc/pmc_draco_mesh_decoder.cc vendor/draco/src/draco/compression/pmc/pmc_utils.cc vendor/draco/src/draco/compression/point_cloud/algorithms/dynamic_integer_points_kd_tree_decoder.cc vendor/draco/src/draco/compression/point_cloud/algorithms/float_points_tree_decoder.cc vendor/draco/src/draco/compression/point_cloud/algorithms/integer_points_kd_tree_decoder.cc vendor/draco/src/draco/compression/point_cloud/point_cloud_decoder.cc vendor/draco/src/draco/compression/point_cloud/point_cloud_kd_tree_decoder.cc vendor/draco/src/draco/compression/point_cloud/point_cloud_sequential_decoder.cc vendor/draco/src/draco/core/bit_utils.cc vendor/draco/src/draco/core/data_buffer.cc vendor/draco/src/draco/core/decoder_buffer.cc vendor/draco/src/draco/core/divide.cc vendor/draco/src/draco/core/draco_types.cc vendor/draco/src/draco/core/hash_utils.cc vendor/draco/src/draco/core/options.cc vendor/draco/src/draco/core/quantization_utils.cc vendor/draco/src/draco/core/status.cc vendor/draco/src/draco/mesh/corner_table.cc vendor/draco/src/draco/mesh/mesh.cc vendor/draco/src/draco/mesh/mesh_attribute_corner_table.cc vendor/draco/src/draco/mesh/mesh_features.cc vendor/draco/src/draco/mesh/mesh_misc_functions.cc vendor/draco/src/draco/metadata/geometry_metadata.cc vendor/draco/src/draco/metadata/metadata.cc vendor/draco/src/draco/metadata/metadata_decoder.cc vendor/draco/src/draco/point_cloud/point_cloud.cc PROPERTIES COMPILE_OPTIONS "-w")
+set_source_files_properties(vendor/draco/src/draco/attributes/attribute_octahedron_transform.cc vendor/draco/src/draco/attributes/attribute_quantization_transform.cc vendor/draco/src/draco/attributes/attribute_transform.cc vendor/draco/src/draco/attributes/geometry_attribute.cc vendor/draco/src/draco/attributes/point_attribute.cc vendor/draco/src/draco/compression/attributes/attributes_decoder.cc vendor/draco/src/draco/compression/attributes/kd_tree_attributes_decoder.cc vendor/draco/src/draco/compression/attributes/sequential_attribute_decoder.cc vendor/draco/src/draco/compression/attributes/sequential_attribute_decoders_controller.cc vendor/draco/src/draco/compression/attributes/sequential_integer_attribute_decoder.cc vendor/draco/src/draco/compression/attributes/sequential_normal_attribute_decoder.cc vendor/draco/src/draco/compression/attributes/sequential_quantization_attribute_decoder.cc vendor/draco/src/draco/compression/bit_coders/adaptive_rans_bit_decoder.cc vendor/draco/src/draco/compression/bit_coders/direct_bit_decoder.cc vendor/draco/src/draco/compression/bit_coders/rans_bit_decoder.cc vendor/draco/src/draco/compression/bit_coders/symbol_bit_decoder.cc vendor/draco/src/draco/compression/decode.cc vendor/draco/src/draco/compression/draco_compression_options.cc vendor/draco/src/draco/compression/entropy/symbol_decoding.cc vendor/draco/src/draco/compression/mesh/mesh_decoder.cc vendor/draco/src/draco/compression/mesh/mesh_edgebreaker_decoder.cc vendor/draco/src/draco/compression/mesh/mesh_edgebreaker_decoder_impl.cc vendor/draco/src/draco/compression/mesh/mesh_sequential_decoder.cc vendor/draco/src/draco/compression/pmc/pmc_draco_mesh_decoder.cc vendor/draco/src/draco/compression/pmc/pmc_utils.cc vendor/draco/src/draco/compression/point_cloud/algorithms/dynamic_integer_points_kd_tree_decoder.cc vendor/draco/src/draco/compression/point_cloud/algorithms/float_points_tree_decoder.cc vendor/draco/src/draco/compression/point_cloud/algorithms/integer_points_kd_tree_decoder.cc vendor/draco/src/draco/compression/point_cloud/point_cloud_decoder.cc vendor/draco/src/draco/compression/point_cloud/point_cloud_kd_tree_decoder.cc vendor/draco/src/draco/compression/point_cloud/point_cloud_sequential_decoder.cc vendor/draco/src/draco/core/bit_utils.cc vendor/draco/src/draco/core/data_buffer.cc vendor/draco/src/draco/core/decoder_buffer.cc vendor/draco/src/draco/core/divide.cc vendor/draco/src/draco/core/draco_types.cc vendor/draco/src/draco/core/hash_utils.cc vendor/draco/src/draco/core/options.cc vendor/draco/src/draco/core/quantization_utils.cc vendor/draco/src/draco/core/status.cc vendor/draco/src/draco/mesh/corner_table.cc vendor/draco/src/draco/mesh/mesh.cc vendor/draco/src/draco/mesh/mesh_attribute_corner_table.cc vendor/draco/src/draco/mesh/mesh_features.cc vendor/draco/src/draco/mesh/mesh_misc_functions.cc vendor/draco/src/draco/metadata/geometry_metadata.cc vendor/draco/src/draco/metadata/metadata.cc vendor/draco/src/draco/metadata/metadata_decoder.cc vendor/draco/src/draco/point_cloud/point_cloud.cc vendor/recastnavigation/Recast/Source/Recast.cpp vendor/recastnavigation/Recast/Source/RecastAlloc.cpp vendor/recastnavigation/Recast/Source/RecastArea.cpp vendor/recastnavigation/Recast/Source/RecastAssert.cpp vendor/recastnavigation/Recast/Source/RecastContour.cpp vendor/recastnavigation/Recast/Source/RecastFilter.cpp vendor/recastnavigation/Recast/Source/RecastLayers.cpp vendor/recastnavigation/Recast/Source/RecastMesh.cpp vendor/recastnavigation/Recast/Source/RecastMeshDetail.cpp vendor/recastnavigation/Recast/Source/RecastRasterization.cpp vendor/recastnavigation/Recast/Source/RecastRegion.cpp vendor/recastnavigation/Detour/Source/DetourAlloc.cpp vendor/recastnavigation/Detour/Source/DetourAssert.cpp vendor/recastnavigation/Detour/Source/DetourCommon.cpp vendor/recastnavigation/Detour/Source/DetourNavMesh.cpp vendor/recastnavigation/Detour/Source/DetourNavMeshBuilder.cpp vendor/recastnavigation/Detour/Source/DetourNavMeshQuery.cpp vendor/recastnavigation/Detour/Source/DetourNode.cpp PROPERTIES COMPILE_OPTIONS "-w")
 
 add_library(vendor_basisu STATIC vendor/basisu/transcoder/basisu_transcoder.cpp vendor/basisu/zstd/zstddeclib.c)
 target_compile_definitions(vendor_basisu PRIVATE BASISD_SUPPORT_KTX2_ZSTD=1 BASISD_SUPPORT_PVRTC1=0 BASISD_SUPPORT_PVRTC2=0 BASISD_SUPPORT_ATC=0 BASISD_SUPPORT_FXT1=0)

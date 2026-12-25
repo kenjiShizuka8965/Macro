@@ -2097,3 +2097,14 @@
 - apps/drive_range: Sedan (Vehicle + RigidBody, 120 Hz) on dirt and a 60 x 60 m snow SoftGround (wheels press
   ruts; packed snow tinted by vertex colour), a 14-rope curtain on a gantry the car pushes through, ThirdPersonRig
   chase camera, demo traction control (T). TAS screenshots checked.
+
+## 2026-12-25 16:30 — Navmesh: vendored Recast + Detour
+- Decision (user: write our own only if it has a benefit): vendored. Our own voxel->regions->polygons pipeline
+  would take ~5-8k lines to reach a weaker version of what Recast/Detour (15k lines, zlib, no threads / exceptions /
+  file IO, so web-safe) already does fast and robustly; learnability is served by NavMesh.hpp's small API.
+- vendor/recastnavigation (v1.6.0, Recast + Detour only; crowd / tile cache / debug libs left out), THIRD_PARTY row,
+  build.zig recast_sources / detour_sources, gen_cmake handles them.
+- core/ai/NavMesh.hpp: NavMeshNavigation : INavigation (Build from triangles + agent settings; FindPath via
+  findPath + findStraightPath with partial paths; Walkable; NearestWalkable; StraightWalk = Detour raycast in either
+  direction, since a cast from a corner vertex can start in a polygon it leaves at once; DebugTriangles).
+- Core test: floor + wall with a gap + deck with a ramp: path through the gap, up the ramp, corners see each other.

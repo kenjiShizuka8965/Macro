@@ -58,6 +58,7 @@
 #include "macro/core/Tilemap.hpp"
 #include "macro/core/ai/Pathfinding.hpp"
 #include "macro/core/ai/Navigation.hpp"
+#include "macro/core/ai/NavMesh.hpp"
 #include "macro/core/ai/Steering.hpp"
 #include "macro/core/ai/Behaviour.hpp"
 #include "macro/core/CameraRigs.hpp"
@@ -1206,6 +1207,40 @@ void TestNavigation() {
     nav.Graph().Set(4, 9, 0); // close the gap: unreachable; partial gives the nearest spot
     CHECK(!n.FindPath(a, b, path) && path.empty());
     CHECK(!n.FindPath(a, b, path, true) && !path.empty() && path.back().x < 0.0f);
+}
+
+void TestNavMesh() {
+    using namespace macro::ai;
+    // a 20 x 20 m floor; a wall across z = 0 (x -10..6) leaving a gap at x 6..10; a 1.5 m high deck at x -8..-4,
+    // z -9..-5 reached by a ramp from the east (x -4..2 rising from 0 at x 2 to 1.5)
+    const MeshData level = shapes::Merge({
+        {shapes::Box({20, 0.2f, 20}), Mat4::Translation({0, -0.1f, 0})},
+        {shapes::Box({16, 3.0f, 0.4f}), Mat4::Translation({-2, 1.5f, 0})},
+        {shapes::Box({4, 1.5f, 4}), Mat4::Translation({-6, 0.75f, -7})},
+        {shapes::Box({6.2f, 0.2f, 4}), Mat4::Trs({-1, 0.75f, -7}, Quat::AxisAngle({0, 0, 1}, -0.245f), {1, 1, 1})},
+    });
+    std::vector<Vec3> verts;
+    for (const Vertex3D& v : level.vertices) { verts.push_back(v.position); }
+    std::string error;
+    auto nav = NavMeshNavigation::Build(verts, level.indices, {}, &error);
+    CHECK(nav != nullptr);
+    if (!nav) { std::printf("navmesh: %s\n", error.c_str()); return; }
+    INavigation& n = *nav;
+    std::vector<Vec3> path;
+    const Vec3 a{-8, 0, 5}, b{-8, 0, -3};               // either side of the wall: round through the gap
+    CHECK(n.FindPath(a, b, path) && path.size() >= 3);
+    bool viaGap = false;
+    for (const Vec3& p : path) { viaGap |= p.x > 5.0f; }
+    CHECK(viaGap && !n.StraightWalk(a, b));
+    for (std::size_t i = 1; i < path.size(); ++i) { CHECK(n.StraightWalk(path[i - 1], path[i])); }
+    const Vec3 deck{-6, 1.5f, -8};                       // up the ramp onto the deck
+    CHECK(n.FindPath({5, 0, 5}, deck, path) && std::abs(path.back().y - 1.5f) < 0.3f);
+    CHECK(n.Walkable({0, 0, 5}) && !n.Walkable({-2, 0, 0}));  // floor yes; inside the wall no
+    const auto near = n.NearestWalkable({-2, 0, 0.1f}, 1.0f);
+    CHECK(near && std::abs(near->z) > 0.3f);             // pushed off the wall by at least the agent's radius
+    std::vector<Vec3> tris;
+    nav->DebugTriangles(tris);
+    CHECK(nav->PolygonCount() > 2 && tris.size() % 3 == 0 && !tris.empty());
 }
 
 void TestPathfinding() {
@@ -5524,6 +5559,7 @@ int main() {
     TestTilemaps();
     TestPathfinding();
     TestNavigation();
+    TestNavMesh();
     TestSteering();
     TestAgents();
     TestCameraRigs();

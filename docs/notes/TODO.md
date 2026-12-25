@@ -4,7 +4,7 @@
 # (local) and in git history (docs/notes/TODO.md before e79325b+1). Done work goes to HISTORY, not here.
 
 ## Answered 25 Dec 13:34 - status
-1. AI: INavigation interface (GridNavigation done). Open: navmesh backend (Recast/Detour or our own) behind it.
+1. AI: INavigation with GridNavigation + NavMeshNavigation (Recast/Detour vendored 25 Dec) - done.
 2. No native mods. Mod headers per capability + C++ SDK parts, set from build.zig (-Dmod-caps / -Dmod-sdk-parts) - done.
 3. macro_pack keygen/build/verify/header - done (key file gitignored; header holds public + encryption key only).
 4. Steam DLC as an Entitlements service - done; needs your Steam session (MANUAL_TESTS).
