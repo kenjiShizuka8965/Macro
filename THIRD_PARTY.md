@@ -65,6 +65,7 @@ the operating system's own codecs.
 | Asset | Folder | Licence | Used for |
 |---|---|---|---|
 | Noto Sans Regular (The Noto Project Authors) | assets/fonts/NotoSans-Regular.ttf | SIL OFL 1.1 (assets/fonts/OFL-NotoSans.txt) | the UI's default font (Latin, Greek, Cyrillic) |
+| Archivo Black, GFS Baskerville (test fonts) | tests/data/fonts | SIL OFL 1.1 (licence files beside them) | shaping and CFF outline tests only; not shipped |
 
 Other scripts (Japanese, Chinese, Korean, Indic, Arabic...) come from the fonts installed on the user's system at run
 time; none are shipped.

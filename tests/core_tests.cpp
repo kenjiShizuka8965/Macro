@@ -88,6 +88,7 @@
 #include "macro/core/QrCode.hpp"
 #include "macro/core/audio/AcousticModem.hpp"
 #include "macro/core/text/OpenType.hpp"
+#include "macro/core/text/Msdf.hpp"
 #include "macro/core/input/ActionMap.hpp"
 #include <thread>
 
@@ -3598,6 +3599,67 @@ static void TestOpenType() {
     CHECK(FontFace::Load(cut) == nullptr || FontFace::Load(cut)->numGlyphs >= 0);
     std::vector<std::uint8_t> junk(5000, 0xff);
     CHECK(FontFace::Load(junk) == nullptr);
+    // CFF outlines (cubic), a second OFL family; and the remaining table queries
+    const auto bask = ReadAll("tests/data/fonts/GFSBaskerville.otf");
+    auto cff = FontFace::Load(bask);
+    CHECK(cff && cff->cff && FontFace::FaceCount(bask) == 1 && cff->HasTable(Tag("CFF ")) && !cff->HasTable(Tag("glyf")));
+    if (cff) {
+        int cubic = 0, glyphsWithOutline = 0;
+        for (std::uint32_t cp : {U'&', U'\u03b1', U'\u03b2', U'\u03b3', U'\u03bb', U'\u03a9'}) {
+            const std::uint32_t g = cff->GlyphIndex(cp);
+            if (g == 0 || !cff->Outline(g, path)) { continue; }
+            ++glyphsWithOutline;
+            for (const PathCommand& c : path) { cubic += c.kind == PathCommand::Cubic; }
+            const GlyphBounds gb = cff->Bounds(g);
+            CHECK(!gb.empty && gb.x1 > gb.x0 && cff->Advance(g) > 0);
+        }
+        CHECK(glyphsWithOutline >= 5 && cubic > 10);
+        std::vector<ShapedGlyph> run;
+        text::Shape(*cff, "\xce\xb1\xce\xb2\xce\xb3 &", run);
+        CHECK(run.size() == 5 && run[0].glyph == cff->GlyphIndex(0x3b1));
+        for (int trial = 0; trial < 100; ++trial) { // flipped CFF bytes: charstrings must stay bounded
+            std::vector<std::uint8_t> bad = bask;
+            std::uint32_t seed = 99u + std::uint32_t(trial);
+            for (int k = 0; k < 32; ++k) { seed = seed * 1664525u + 1013904223u; bad[seed % bad.size()] ^= std::uint8_t(seed >> 24); }
+            if (auto f = FontFace::Load(bad)) {
+                for (std::uint32_t g = 0; g < std::min<std::uint32_t>(f->numGlyphs, 64); ++g) { f->Outline(g, path), (void)f->Bounds(g); }
+            }
+        }
+    }
+    CHECK(face->KernTable(face->GlyphIndex('A'), face->GlyphIndex('V')) <= 0.0f && !face->HasColorGlyphs());
+    std::vector<FontFace::ColorLayer> layers;
+    FontFace::ColorBitmap bmp;
+    CHECK(!face->ColorLayers(a, layers) && !face->BitmapGlyph(a, 32, bmp));
+    CHECK(face->LeftSideBearing(a) == 46);
+    // MSDF: inside > 0.5 > outside, in alpha and in the median of the three channels; the hole of an O is outside
+    {
+        const float scale = 48.0f / float(face->unitsPerEm), range = 4.0f;
+        auto sample = [&](const MsdfGlyph& g, float fx, float fy, int& median) {
+            const int px = std::clamp(int(g.originX + fx * scale), 0, g.width - 1), py = std::clamp(int(g.originY - fy * scale), 0, g.height - 1);
+            const std::uint8_t* p = &g.pixels[(std::size_t(py) * std::size_t(g.width) + std::size_t(px)) * 4];
+            median = std::max(std::min(p[0], p[1]), std::min(std::max(p[0], p[1]), p[2]));
+            return int(p[3]);
+        };
+        int med = 0;
+        for (std::uint32_t cp : {U'l', U'O', U'V'}) {
+            const std::uint32_t g = face->GlyphIndex(cp);
+            MsdfGlyph m;
+            CHECK(face->Outline(g, path) && GenerateMsdf(path, scale, range, m));
+            CHECK(m.width > 2 * range && m.height > 2 * range && m.pixels.size() == std::size_t(m.width * m.height * 4));
+            const GlyphBounds gb = face->Bounds(g);
+            const float cx = (gb.x0 + gb.x1) * 0.5f, cy = (gb.y0 + gb.y1) * 0.5f;
+            CHECK(sample(m, gb.x0 - 2.0f / scale, cy, med) < 128 && med < 128); // left of the glyph
+            if (cp == 'l') { CHECK(sample(m, cx, cy, med) > 128 && med > 128); }
+            if (cp == 'O') { CHECK(sample(m, cx, cy, med) < 100 && med < 128); }
+            if (cp == 'V') { CHECK(sample(m, cx, gb.y1 + 2.0f / scale, med) < 128); }
+        }
+        MsdfGlyph empty;
+        CHECK(!GenerateMsdf({}, scale, range, empty) && empty.width == 0);
+        if (cff) { // cubic outlines too
+            MsdfGlyph m;
+            CHECK(cff->Outline(cff->GlyphIndex(0x3a9), path) && GenerateMsdf(path, 48.0f / float(cff->unitsPerEm), range, m) && m.width > 0);
+        }
+    }
     for (int trial = 0; trial < 200; ++trial) { // flipped bytes: must not crash
         std::vector<std::uint8_t> bad = noto;
         std::uint32_t seed = 1234u + std::uint32_t(trial);
