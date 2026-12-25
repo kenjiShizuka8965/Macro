@@ -2145,3 +2145,6 @@
   change) and a full-screen triangle upscales it into the real target (bilinear + RCAS-like sharpen). drive_range
   GL at 50% checked by screenshot. (Disk filled at 96%: pruned my zig cache - partial pruning broke it, so it was
   rebuilt from scratch; note for later: delete .zig-cache whole, never by age.)
+- 19:30 Build: -ffunction-sections -fdata-sections on C/C++ (linker gc drops uncalled functions): binaries 10-12%
+  smaller (drive_range 8.17 -> 7.22 MB, lab3d 11.08 -> 9.75). Core + culling/render-scale tests pass. Report
+  docs/research/reports/2026-12-25-blood-lang-size-and-launch.md (what blood-lang's claims rest on; our measurements).
