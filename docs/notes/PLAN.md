@@ -45,7 +45,7 @@
     funnel, flow fields for crowds, dynamic obstacles / off-mesh links
 17. [DONE 25 Dec: core/ai/Steering.hpp incl. ORCA crowds; ORCA static obstacles open] Steering behaviours (Reynolds): seek / flee / arrive / pursue / evade / wander / path follow / obstacle + wall
     avoidance / separation / alignment / cohesion (flocking), weighted + prioritised blending; RVO / ORCA avoidance
-18. [DONE 25 Dec: core/CameraRigs.hpp; not yet wired into lab3d/demos] Camera rigs: first person (head bob, lean, ADS), third person (spring arm with collision, shoulder swap, lock-on),
+18. [DONE 25 Dec: core/CameraRigs.hpp; ThirdPersonRig used by drive_range] Camera rigs: first person (head bob, lean, ADS), third person (spring arm with collision, shoulder swap, lock-on),
     top-down / isometric, side-scroller (dead zones, look-ahead), orbit / RTS, cinematic rails, shake (trauma),
     framing groups; accessibility hooks (reduce shake / motion)
 19. [open] Ragdolls (needs 4) and hit reactions; save games (2) used by the demos
@@ -53,14 +53,14 @@
     (blend spaces, additive layers, two-bone IK node, root motion, animation budget)
 
 ## Tier 4 - physics models (user 04:09)
-21. [MODEL DONE 25 Dec: core/physics/Vehicle.hpp; component/demo + soft body open] Vehicles: raycast-wheel car with suspension, a real tyre model (slip ratio / angle, Pacejka-style curves, load
+21. [MODEL + DEMO DONE 25 Dec: Vehicle.hpp, apps/drive_range; Physics3D component + soft body open] Vehicles: raycast-wheel car with suspension, a real tyre model (slip ratio / angle, Pacejka-style curves, load
     sensitivity), drivetrain (engine torque curve, clutch, gearbox, differentials), weight transfer, aero downforce -
     "better than racing games, below BeamNG"; soft-body / deformation later
 22. [DONE 25 Dec: core/physics/Aero.hpp; environment-field wind hookup open] Aerodynamics: lift / drag / moment from airfoil curves (incl. stall), control surfaces, thrust, a flight model for
     planes / gliders; drag + buoyancy for any body; uses the environment field (air density, wind)
 23. [ropes DONE 25 Dec: core/physics/Rope.hpp; sandbox tools open] Elasticity / restitution materials, ropes and chains (XPBD), springs, motors, welds, constraint tools for a
     Garry's-Mod-like sandbox (spawn, weld, rope, thruster, wheel)
-24. [MODEL DONE 25 Dec: core/physics/SoftGround.hpp; rendering open] Deformable terrain: dirt / snow / sand (height + density field: tyre ruts, footprints, compaction, digging),
+24. [DONE 25 Dec: SoftGround.hpp, rendered in drive_range (heightfield + compaction tint), Turbo Racers mud] Deformable terrain: dirt / snow / sand (height + density field: tyre ruts, footprints, compaction, digging),
     affecting vehicle grip and rendering
 
 ## Tier 5 - rendering for performance per watt (audit 10.3 order)
@@ -82,7 +82,7 @@
 ## Tier 6 - content, accessibility, platforms
 33. [DONE 25 Dec: core/Pack.hpp + net/PackCrypto.hpp; Steam entitlements + patch diffs open] Pack files (signed, compressed - zstd/LZ4 - and optionally encrypted), mount layers (base < DLC < patches < mods),
     manifests, entitlements (IsContentOwned: Steam BIsSubscribedApp / CheckAppOwnership, offline licence), patching
-34. Accessibility: colour-blind palettes / filters (protan / deutan / tritan simulation + correction), high-contrast
+34. [colour-vision filter DONE 25 Dec: full-frame pass on gfx + GL, settings] Accessibility: colour-blind palettes / filters (protan / deutan / tritan simulation + correction), high-contrast
     UI theme, audio descriptions (described-video track + screen-reader output of UI), text scale, subtitles exist,
     reduced motion exists; controller glyphs (Kenney CC0 set) and Steam Input actions
 35. Mods: C++ headers for native mods (stable C ABI underneath, header-only C++ wrappers), and a mod SDK that exposes
