@@ -140,13 +140,7 @@ public:
             Fetch("https://api.betterttv.net/3/cached/emotes/global", Kind::BttvList);
             Fetch("https://api.frankerfacez.com/v1/set/global", Kind::Ffz);
         }
-        m_http.SetDecompressor([this](std::span<const std::byte> in, std::vector<std::byte>& out) {
-            IMediaCodecs* codecs = m_ctx.services->Get<IMediaCodecs>();
-            auto r = codecs ? codecs->Decompress(in, "gzip", 64u << 20) : std::nullopt;
-            if (!r) { return false; }
-            out.assign(r->begin(), r->end());
-            return true;
-        });
+        m_http.UseCodecs(ctx.services->Get<IMediaCodecs>());
         ctx.scheduler->Add("TwitchChat", Phase::Update, [this](World&, const FrameTime& t) { Tick(t); });
         return true;
     }

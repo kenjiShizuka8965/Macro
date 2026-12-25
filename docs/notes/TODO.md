@@ -27,7 +27,7 @@
 ## C. Networking
 - [x] Allocation-free receive (NetPayload views, subsystem_stress net = 0 allocations). [ ] Mesh m_received copies
 - [x] HTTP client (HttpClient: keep-alive, chunked, redirects, timeouts, cancel, streaming, decompressor hook).
-      [x] async DNS (HttpClient + WebSocket client). [ ] PeerTransport::Connect by name still blocks; browser fetch backend; wire IMediaCodecs::Decompress in the engine's default HttpClient
+      [x] async DNS (HttpClient + WebSocket client). [x] PeerTransport::Connect by name (background lookup), HttpClient::UseCodecs (25 Dec). [ ] browser fetch backend
 - [x] TLS through the OS (OpenSSL 3 dlopen / Secure Transport / SChannel) + https + wss:// client.
       [ ] SChannel never run (xtx-win off): check the http test there; macOS: Network.framework instead of the
       deprecated Secure Transport (TLS 1.3); TLS server sessions only on OpenSSL; online check (real CAs) in CI

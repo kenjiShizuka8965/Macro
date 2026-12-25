@@ -101,5 +101,23 @@ Result Lookup::Poll() const {
     return m->result;
 }
 
+bool AddressBytes(const Result& r, std::uint8_t ip16[16]) {
+    if (!r.ok) { return false; }
+    if (r.family == AF_INET) {
+        static constexpr std::uint8_t kMapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+        sockaddr_in s;
+        std::memcpy(&s, r.address, sizeof(s));
+        std::memcpy(ip16, kMapped, 12), std::memcpy(ip16 + 12, &s.sin_addr, 4);
+        return true;
+    }
+    if (r.family == AF_INET6) {
+        sockaddr_in6 s;
+        std::memcpy(&s, r.address, sizeof(s));
+        std::memcpy(ip16, &s.sin6_addr, 16);
+        return true;
+    }
+    return false;
+}
+
 } // namespace macro::net::dns
 #endif

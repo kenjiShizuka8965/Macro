@@ -4,7 +4,7 @@
 //
 //   auto t = std::make_unique<PeerTransport>();       // a real UDP socket (or PeerTransport(simulated socket) in tests)
 //   t->Listen(27015, desc);                            // accept connections (every peer in a mesh listens)
-//   PeerId host = t->Connect("192.168.1.20:27015", desc);
+//   PeerId host = t->Connect("192.168.1.20:27015", desc);  // or "host.example:27015" (looked up without blocking)
 //   t->Send(host, 0, bytes);  t->Poll(events);         // once a frame
 //
 // Per connection: an X25519 handshake with a stateless cookie (no state for spoofed addresses), XChaCha20-Poly1305 on

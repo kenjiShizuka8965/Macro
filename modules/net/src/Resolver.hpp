@@ -1,7 +1,7 @@
 #pragma once
 // Host names to addresses without blocking the frame: getaddrinfo can take seconds (a slow or missing DNS server),
 // so lookups run on one background thread, started on the first name that is not a literal address. Internal to the
-// net module (HttpClient; later the WebSocket client and PeerTransport::Connect).
+// net module (HttpClient, the WebSocket client, PeerTransport::Connect).
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -30,5 +30,8 @@ public:
 private:
     std::shared_ptr<Shared> m; ///< (shared with the worker: a Lookup dropped mid-query is fine)
 };
+
+/// A found address as 16 bytes (IPv4 as ::ffff:a.b.c.d, the NetAddress form). False when not found.
+bool AddressBytes(const Result& r, std::uint8_t ip16[16]);
 
 } // namespace macro::net::dns

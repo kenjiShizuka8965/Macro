@@ -1,4 +1,5 @@
 #include "macro/net/HttpClient.hpp"
+#include "macro/core/media/IMediaCodecs.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -120,6 +121,7 @@ void HttpClient::Poll(std::vector<HttpResponse>& out) {
     m->failed.clear();
 }
 void HttpClient::SetDecompressor(Decompressor) {}
+void HttpClient::UseCodecs(const IMediaCodecs*) {}
 std::size_t HttpClient::Pending() const { return m->failed.size(); }
 std::size_t HttpClient::IdleConnections() const { return 0; }
 #else
@@ -431,7 +433,7 @@ struct HttpClient::Impl {
         }
         if (Encoded(r)) {
             std::vector<std::byte> plain;
-            if (!decompress(r.resp.body, plain)) { r.resp.error = "cannot decompress the body"; return true; }
+            if (!decompress(r.resp.Header("content-encoding"), r.resp.body, plain)) { r.resp.error = "cannot decompress the body"; return true; }
             r.resp.body = std::move(plain);
             if (r.req.onBody) { r.req.onBody(r.resp.body), r.resp.body.clear(); }
         }
@@ -493,6 +495,16 @@ void HttpClient::Poll(std::vector<HttpResponse>& out) {
 }
 
 void HttpClient::SetDecompressor(Decompressor d) { m->decompress = std::move(d); }
+void HttpClient::UseCodecs(const IMediaCodecs* codecs) {
+    if (!codecs) { m->decompress = nullptr; return; }
+    m->decompress = [this, codecs](std::string_view encoding, std::span<const std::byte> in, std::vector<std::byte>& out) {
+        auto r = codecs->Decompress(in, EqualsIgnoreCase(encoding, "deflate") ? "zlib" : "gzip", maxBodyBytes);
+        if (!r && EqualsIgnoreCase(encoding, "deflate")) { r = codecs->Decompress(in, "deflate", maxBodyBytes); } // (raw, from old servers)
+        if (!r) { return false; }
+        out.assign(r->begin(), r->end());
+        return true;
+    };
+}
 std::size_t HttpClient::Pending() const { return m->active.size(); }
 std::size_t HttpClient::IdleConnections() const { return m->idle.size(); }
 #endif

@@ -12,6 +12,7 @@ extern "C" {
 #include "monocypher.h"
 }
 #include "Aead.hpp"
+#include "../Resolver.hpp"
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -92,6 +93,7 @@ struct PeerTransport::Connection {
     std::vector<std::byte> welcome;        ///< server: the Welcome, resent if the client's Hello is repeated
     double helloAt = 0;
     int helloTries = 0;
+    std::unique_ptr<dns::Lookup> lookup;   ///< client: the host name still being looked up (no Hello until found)
     // sending
     struct OutMessage {
         std::shared_ptr<const std::vector<std::byte>> data;
@@ -224,16 +226,16 @@ PeerId PeerTransport::Connect(const std::string& address, const TransportDesc& d
     std::string where = address, pin;
     if (const std::size_t hash = address.find('#'); hash != std::string::npos) { where = address.substr(0, hash), pin = address.substr(hash + 1); }
     NetAddress addr;
-    if (!NetAddress::Parse(where, addr)) { // a name: resolve ("host:port")
+    std::unique_ptr<dns::Lookup> lookup;
+    if (!NetAddress::Parse(where, addr)) { // a name ("host:port"): looked up in the background, the Hello waits for it
         const std::size_t colon = where.rfind(':');
-        if (colon == std::string::npos) { return {}; }
-        const auto found = NetAddress::Resolve(where.substr(0, colon), std::uint16_t(std::atoi(where.c_str() + colon + 1)));
-        if (found.empty()) { return {}; }
-        addr = found.front();
+        if (colon == std::string::npos || colon == 0) { return {}; }
+        addr.port = std::uint16_t(std::atoi(where.c_str() + colon + 1));
+        if (addr.port != 0) { lookup = std::make_unique<dns::Lookup>(where.substr(0, colon), addr.port); }
     }
     if (addr.port == 0) { return {}; }
     auto c = std::make_unique<Connection>();
-    c->peer = PeerId{m_nextPeer++}, c->addr = addr, c->client = true, c->pin = pin;
+    c->peer = PeerId{m_nextPeer++}, c->addr = addr, c->client = true, c->pin = pin, c->lookup = std::move(lookup);
     do { c->localId = Random32(); } while (m_byLocalId.count(c->localId));
     SecureRandom(c->ephSecret.data(), 32);
     crypto_x25519_public_key(c->ephPublic.data(), c->ephSecret.data());
@@ -241,7 +243,7 @@ PeerId PeerTransport::Connect(const std::string& address, const TransportDesc& d
     c->cwnd = double(m_options.mtu) * 10;
     c->helloAt = -1e9; // (sent by the first Service)
     m_byLocalId[c->localId] = c.get();
-    m_pendingByAddress[addr] = c.get();
+    if (!c->lookup) { m_pendingByAddress[addr] = c.get(); }
     const PeerId id = c->peer;
     m_byPeer[id.value] = std::move(c);
     Flush();
@@ -817,6 +819,13 @@ void PeerTransport::HandleFrames(Connection& c, std::span<const std::byte> plain
 // ------------------------------------------------------------------------------------------------- the frame step
 void PeerTransport::Service(Connection& c, double now) {
     if (c.state == Connection::State::Connecting) {
+        if (c.lookup) {
+            const dns::Result r = c.lookup->Poll();
+            if (!r.done) { return; }
+            c.lookup.reset();
+            if (!dns::AddressBytes(r, c.addr.ip)) { Close(c, "cannot find the host: " + (r.error.empty() ? std::string("no address") : r.error), false); return; }
+            m_pendingByAddress[c.addr] = &c;
+        }
         if (now - c.helloAt < 250) { return; }
         if (++c.helloTries > 20) { m_pendingByAddress.erase(c.addr); Close(c, "no answer from " + c.addr.ToString(), false); return; }
         c.helloAt = now;

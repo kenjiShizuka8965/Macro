@@ -4648,7 +4648,8 @@ void TestHttpClient() {
         }
     };
     HttpClient http;
-    http.SetDecompressor([](std::span<const std::byte> in, std::vector<std::byte>& out) {
+    http.SetDecompressor([](std::string_view encoding, std::span<const std::byte> in, std::vector<std::byte>& out) {
+        CHECK(encoding == "gzip");
         const std::string_view s(reinterpret_cast<const char*>(in.data()), in.size());
         if (s != "zip") { return false; }
         const char plain[] = "unzipped";
@@ -4899,6 +4900,24 @@ void TestPeerTransport() {
     }
     std::printf("peer transport udp: connected %d, 1 MB over localhost %d, rtt %.2f ms\n", int(connected), int(got), realClient.Stats(rs).roundTripMs);
     CHECK(connected && got);
+    // by host name: Connect returns at once, the lookup runs in the background; an unknown name fails as an event
+    PeerTransport byName;
+    const auto before = std::chrono::steady_clock::now();
+    const PeerId bn = byName.Connect("localhost:" + std::to_string(port), desc);
+    const PeerId bad = byName.Connect("no-such-host.invalid:" + std::to_string(port), desc);
+    CHECK(bn.value != 0 && bad.value != 0 && std::chrono::steady_clock::now() - before < std::chrono::milliseconds(50));
+    bool nameConnected = false, badFailed = false;
+    for (int i = 0; i < 1500 && !(nameConnected && badFailed); ++i) {
+        rse.clear(), rce.clear();
+        realServer.Poll(rse), byName.Poll(rce);
+        for (const NetEvent& e : rce) {
+            nameConnected = nameConnected || (e.type == NetEvent::Type::Connected && e.peer == bn);
+            badFailed = badFailed || (e.type == NetEvent::Type::Disconnected && e.peer == bad && e.reason.starts_with("cannot find the host"));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    std::printf("peer transport by name: localhost connected %d, unknown host refused %d\n", int(nameConnected), int(badFailed));
+    CHECK(nameConnected && badFailed);
 #endif
 }
 

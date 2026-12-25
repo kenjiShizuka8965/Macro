@@ -20,6 +20,8 @@
 #include <vector>
 #include "macro/core/NonCopyable.hpp"
 
+namespace macro { class IMediaCodecs; }
+
 namespace macro::net {
 
 using HttpHeaders = std::vector<std::pair<std::string, std::string>>;
@@ -65,9 +67,13 @@ public:
     void Cancel(std::uint32_t id);
     /// Moves sockets along (connect, send, receive) and appends the requests that finished.
     void Poll(std::vector<HttpResponse>& out);
-    /// gzip / deflate bodies (Content-Encoding) are inflated with this; without one, they are not asked for.
-    using Decompressor = std::function<bool(std::span<const std::byte> in, std::vector<std::byte>& out)>;
+    /// gzip / deflate bodies (Content-Encoding, passed as `encoding`) are inflated with this; without one, they are
+    /// not asked for.
+    using Decompressor = std::function<bool(std::string_view encoding, std::span<const std::byte> in, std::vector<std::byte>& out)>;
     void SetDecompressor(Decompressor d);
+    /// The usual decompressor: the media codecs' gzip / zlib inflater (HTTP "deflate" is zlib, sometimes raw), capped
+    /// at maxBodyBytes. `codecs` must outlive the client; nullptr = no compression asked for.
+    void UseCodecs(const IMediaCodecs* codecs);
     std::size_t Pending() const;
     std::size_t IdleConnections() const; ///< kept-alive sockets waiting for the next request to the same host
     std::string userAgent = "MacroEngine";
