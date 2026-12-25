@@ -127,3 +127,7 @@ the rear wheels without it), Space handbrake turns, RMB looks around, R resets.
 F1, T: a dummy falls ahead (arms and legs flop, elbows / knees bend the right way, never backwards). Y punches it
 across the floor. U: it pulls itself upright (blue) and wobbles; U again: limp. Walk into it: it gets pushed.
 With --character FILE.glb: (not wired yet - the dummy only).
+
+Reflection probes (no demo key yet): in code, ReflectionProbes p(r3); p.Add(pos, room box); p.Capture(0, drawScene);
+then p.Update() + p.Apply() each frame inside the view. A chrome ball in a coloured room should show the room's walls
+in the right places, not the sky; walking out of the box fades back to the sky over `blend` metres. gfx renderer only.

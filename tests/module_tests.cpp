@@ -76,6 +76,8 @@
 #include "macro/render/BatchRenderer2D.hpp"
 #include "macro/render/FontBaker.hpp"
 #include "macro/render/Renderer3D.hpp"
+#include "macro/render/ReflectionProbes.hpp"
+#include "macro/core/render/Environment.hpp"
 #include "macro/core/render/Scene3D.hpp"
 #include "macro/vr/VrModule.hpp"
 #include "macro/spatial_audio/SpatialAudioModule.hpp"
@@ -3177,6 +3179,98 @@ static void TestOcclusionCulling(gfx::Backend backend = gfx::Backend::Software) 
 /// GPU culling: a field of instanced boxes, most outside the view, draws the same with and without per-instance
 /// culling; with spheres scaled negative (nothing passes) the boxes disappear - the packed path is what is drawn.
 /// Render scale: half resolution upscaled - temporally (TAA, 16 still frames) and spatially - against native.
+
+namespace macro { std::unique_ptr<IRenderDevice> CreateGfxRenderDevice(GraphicsApi api); }
+namespace {
+class HeadlessGfxContext final : public IGraphicsContext {
+public:
+    GraphicsApi Api() const override { return GraphicsApi::Software; }
+    void MakeCurrent() override {}
+    void Present() override {}
+    void SetVSync(bool) override {}
+    Vec2 FramebufferSize() const override { return {64, 64}; }
+    ProcAddress GetProcAddress(const char*) const override { return nullptr; }
+    void* NativeSurface() const override { return nullptr; }
+};
+} // namespace
+
+// A room with a differently coloured glowing wall on each side, captured by a reflection probe in its middle: the
+// baked picture must look the right way in all six directions, and a mirror ball must pick the room up.
+static void TestReflectionProbes() {
+    auto device = CreateGfxRenderDevice(GraphicsApi::Software);
+    HeadlessGfxContext context;
+    CHECK(device->Initialize(context));
+    Renderer3D r3(*device);
+    const MeshId wall = r3.CreateMesh(MakeBox({1, 1, 1}));
+    const MeshId ball = r3.CreateMesh(MakeSphere(0.5f, 32, 16));
+    // +X red, -X green, +Y blue, -Y yellow, +Z magenta, -Z cyan
+    const Vec3 axis[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    const Vec3 colour[6] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 0}, {1, 0, 1}, {0, 1, 1}};
+    auto drawRoom = [&](IRenderer3D& r) {
+        for (int i = 0; i < 6; ++i) {
+            Material3D m;
+            m.baseColor = Color::Black(), m.emissive = colour[i], m.roughness = 1;
+            const Vec3 a = axis[i];
+            const Vec3 size{a.x != 0 ? 0.2f : 10.0f, a.y != 0 ? 0.2f : 10.0f, a.z != 0 ? 0.2f : 10.0f};
+            r.Draw(wall, m, Mat4::Translation(a * 5.0f) * Mat4::Scale(size));
+        }
+    };
+    auto runFrame = [&] {
+        RenderFrame frame;
+        r3.TakeViews(frame.views3D);
+        device->Execute(frame);
+    };
+    ReflectionProbes probes(r3);
+    const int probe = probes.Add({0, 0, 0}, Aabb{{-5, -5, -5}, {5, 5, 5}}, 0.5f, 1.0f);
+    probes.Capture(probe, drawRoom, 32);
+    for (int i = 0; i < 4 && !probes.Ready(probe); ++i) { runFrame(), probes.Update(); }
+    CHECK(probes.Ready(probe));
+    const std::vector<float>& small = probes.Small(probe);
+    CHECK(small.size() == 64u * 32u * 4u);
+    int right = 0;
+    for (int i = 0; i < 6 && small.size() == 64u * 32u * 4u; ++i) {
+        const Vec2 uv = EquirectUv(axis[i]);
+        const int x = std::clamp(int(uv.x * 64), 0, 63), y = std::clamp(int(uv.y * 32), 0, 31);
+        const float* px = &small[(std::size_t(y) * 64 + std::size_t(x)) * 4];
+        const bool ok = std::fabs(px[0] - colour[i].x) < 0.35f && std::fabs(px[1] - colour[i].y) < 0.35f && std::fabs(px[2] - colour[i].z) < 0.35f;
+        if (!ok) { std::printf("probe direction %d: got %.2f %.2f %.2f\n", i, px[0], px[1], px[2]); }
+        right += ok;
+    }
+    CHECK(right == 6);
+    // a mirror ball seen from +Z, with and without the probe: with it, the ball's left shows the green -X wall
+    auto view = [&](bool withProbe) {
+        const TextureId target = r3.CreateViewTarget(64, 64);
+        r3.BeginView(target, Mat4::LookAt({0, 0, 2.5f}, {0, 0, 0}), Mat4::Perspective(0.8f, 1, 0.1f, 50), Color::Black());
+        r3.SetToneMap(View3D::ToneMap::None, 1);
+        if (withProbe) { probes.Apply(); }
+        Material3D mirror;
+        mirror.baseColor = Color::White(), mirror.metallic = 1, mirror.roughness = 0.05f;
+        r3.Draw(ball, mirror, Mat4::Identity());
+        std::vector<float> px;
+        r3.CaptureView([&](gfx::ImageData&& image) { px = std::move(image.rgba); });
+        r3.EndView();
+        for (int i = 0; i < 3 && px.empty(); ++i) { runFrame(); }
+        r3.DestroyViewTarget(target);
+        return px;
+    };
+    const auto plain = view(false), lit = view(true);
+    CHECK(plain.size() == 64u * 64u * 4u && lit.size() == plain.size());
+    if (lit.size() == 64u * 64u * 4u && plain.size() == lit.size()) {
+        auto at = [](const std::vector<float>& p, int x, int y) { return &p[(std::size_t(63 - y) * 64 + std::size_t(x)) * 4]; }; // rows bottom first
+        const float* l = at(lit, 22, 32);   // the ball's left: reflects -X (green)
+        const float* r = at(lit, 42, 32);   // its right: +X (red)
+        const float* c = at(lit, 32, 32);   // straight back: +Z (magenta), behind the camera
+        const float* off = at(plain, 22, 32);
+        std::printf("reflection probe: ball left %.2f %.2f %.2f, right %.2f %.2f %.2f, centre %.2f %.2f %.2f; without %.2f %.2f %.2f\n",
+                    l[0], l[1], l[2], r[0], r[1], r[2], c[0], c[1], c[2], off[0], off[1], off[2]);
+        CHECK(l[1] > l[0] + 0.2f && l[1] > l[2] + 0.2f);
+        CHECK(r[0] > r[1] + 0.2f && r[0] > r[2] + 0.2f);
+        CHECK(c[0] > c[1] + 0.2f && c[2] > c[1] + 0.2f);
+        CHECK(std::fabs(off[0] - off[1]) < 0.1f); // (no room in the plain one: no green tint)
+    }
+    device->Shutdown();
+}
+
 static void TestRenderScale() {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
     gfx3d::GfxScene3D scene;
@@ -6563,7 +6657,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -6684,6 +6778,7 @@ int main() {
     TestAtmosphere();
     TestAtmosphere(gfx::Backend::Vulkan);
     TestRenderScale();
+    TestReflectionProbes();
     TestGpuCulling();
     TestGpuCulling(gfx::Backend::Vulkan);
     TestOcclusionCulling();

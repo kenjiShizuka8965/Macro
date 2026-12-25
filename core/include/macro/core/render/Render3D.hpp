@@ -164,6 +164,10 @@ public:
     /// Render scale for every view from now on (View3D::renderScale): 0.25..1; the render module's "render.scale" and
     /// dynamic resolution set it.
     virtual void SetRenderScale(float scale) { (void)scale; }
+    /// The local reflection probes for the view being recorded (View3D::probes; gfx renderer).
+    virtual void SetReflectionProbes(std::span<const ReflectionProbe3D> probes) { (void)probes; }
+    /// Read the view being recorded back when the GPU is done (View3D::capture; gfx renderer, else never called).
+    virtual void CaptureView(std::function<void(gfx::ImageData&&)> done) { (void)done; }
 };
 
 } // namespace macro

@@ -1,6 +1,7 @@
 #pragma once
 // 3D frame data (plain structs a frame carries to the device). The recording API is Render3D.hpp.
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include "macro/core/Math3D.hpp"
@@ -10,6 +11,7 @@
 #include "macro/core/render/SoftBody.hpp"
 #include "macro/core/render/FluidSettings.hpp"
 #include "macro/core/render/RenderIds.hpp"
+#include "macro/core/gfx/Image.hpp" // gfx::ImageData (View3D::capture)
 
 namespace macro {
 
@@ -205,6 +207,18 @@ struct SplatDraw3D {
     float opacity = 1.0f;
 };
 
+/// A local reflection probe (gfx renderer): what the scene looked like from `position`, baked like a sky
+/// (BakeEnvironment's reflection atlas, `levels` roughness levels). Surfaces inside the box reflect it box-projected
+/// (parallax-corrected: the reflection lines up with the room's walls) and take their ambient light from it, fading
+/// to the global environment over `blend` metres inside the box's faces. ReflectionProbes (render module) captures them.
+struct ReflectionProbe3D {
+    Vec3 boxMin{}, boxMax{}, position{};
+    float blend = 1.0f;
+    TextureId reflections{};
+    int levels = 0;
+    float intensity = 1.0f;
+};
+
 struct View3D {
     TextureId target{};           ///< a texture made with TextureDesc::renderTarget
     /// The image stays after the frame, for 3D materials to sample in later frames (impostor bakes). Every view's
@@ -388,6 +402,11 @@ struct View3D {
     /// frame's jittered low-resolution samples accumulate into a full-resolution history); otherwise a bilinear +
     /// contrast-adaptive sharpen upscale. 1 = native. (Post effects run at the render size, before the upscale.)
     float renderScale = 1.0f;
+    /// Local reflection probes, up to 4 shade a view (the first four).
+    std::vector<ReflectionProbe3D> probes;
+    /// Readback (gfx renderer): the view's finished image (RGBA, linear when toneMap is None; rows bottom first, as
+    /// gfx::ImageData) when the GPU is done, some frames later. Probe capture uses it.
+    std::function<void(gfx::ImageData&&)> capture;
 };
 
 } // namespace macro

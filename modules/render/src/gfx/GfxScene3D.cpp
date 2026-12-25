@@ -381,6 +381,10 @@ struct EnvironmentUse {
     std::array<std::array<float, 4>, 11> uniforms{};
 };
 constexpr float kEnvAtlasWidth = 256.0f; // (BakeEnvironment's level 0)
+/// Local reflection probes in the lit pass (View3D::probes): one atlas input each (-1 = that probe not in this pass),
+/// 3 uniforms each: (box min, blend), (box max, levels), (capture position, intensity).
+struct ProbeUse { std::vector<int> slots; const std::vector<std::array<float, 4>>* uniforms = nullptr; };
+constexpr std::size_t kMaxProbes = 4;
 
 /// The equirect uv of world direction `d` (unit) for a sky turned by (cos, sin) about +Y (Environment.hpp's mapping).
 Expr EnvironmentUv(Expr d, Expr c, Expr s) {
@@ -411,7 +415,7 @@ constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6
 
 Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
                  int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {},
-                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}, const SsrUse& ssr = {}, const EnvironmentUse& env = {}) {
+                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}, const SsrUse& ssr = {}, const EnvironmentUse& env = {}, const ProbeUse& probes = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -427,7 +431,9 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
     if (ssr.depthSlot >= 0) { for (int i = 0; i < 5; ++i) { ssrU[std::size_t(i)] = k.Uniform(ssr.uniforms[std::size_t(i)]); } }
     std::array<Expr, 11> envU{};
     if (env.atlasSlot >= 0) { for (int i = 0; i < 11; ++i) { envU[std::size_t(i)] = k.Uniform(env.uniforms[std::size_t(i)]); } }
-    std::vector<Expr> decalU; // (the order LitUniformValues + fog + rt + 1 / exposure + clusters + atmosphere + reflections + environment + decals)
+    std::vector<Expr> probeU;
+    if (probes.uniforms) { for (std::size_t i = 0; i < probes.slots.size() * 3; ++i) { probeU.push_back(k.Uniform((*probes.uniforms)[i])); } }
+    std::vector<Expr> decalU; // (the order LitUniformValues + fog + rt + 1 / exposure + clusters + atmosphere + reflections + environment + probes + decals)
     if (decals.uniforms) { for (std::size_t i = 0; i < decals.slot.size() * kDecalUniforms; ++i) { decalU.push_back(k.Uniform((*decals.uniforms)[i])); } }
     const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
     const Expr world = k.Varying(0), tangentIn = k.Varying(2), uv = k.Varying(3), vcolour = k.Varying(4), shadowClip = k.Varying(5);
@@ -702,6 +708,29 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
         Expr r = EnvironmentAtlas(k, env.atlasSlot, uvR, roughness, p.z());
         if (env.nextSlot >= 0) { r = Mix(r, EnvironmentAtlas(k, env.nextSlot, uvR, roughness, p.z()), envU[10].x()); }
         skyReflection = r * p.w();
+    }
+    if (!probes.slots.empty()) { // local probes: box-projected reflections and their light, over the global environment
+        const Expr wp = Combine(world.x(), world.y(), world.z(), 0.0f);
+        Expr covered = Expr(0.0f), probeAmbient = Expr(0.0f), probeReflection = Expr(0.0f);
+        auto safe = [](Expr c) { return Select(Less(Abs(c), Expr(1e-5f)), Expr(1e-5f), c); };
+        const Expr inv = Combine(1.0f / safe(reflectDir.x()), 1.0f / safe(reflectDir.y()), 1.0f / safe(reflectDir.z()), 0.0f);
+        for (std::size_t i = 0; i < probes.slots.size(); ++i) {
+            if (probes.slots[i] < 0) { continue; }
+            const Expr lo = probeU[i * 3], hi = probeU[i * 3 + 1], at = probeU[i * 3 + 2];
+            const Expr inside = Min(wp - lo, hi - wp);                                 // distance to each face (negative outside)
+            const Expr edge = Min(Min(inside.x(), inside.y()), inside.z());
+            const Expr weight = Saturate(edge / Max(lo.w(), Expr(1e-3f))) * (1.0f - covered); // (earlier probes take precedence)
+            const Expr t1 = (hi - wp) * inv, t2 = (lo - wp) * inv, tf = Max(t1, t2);
+            const Expr t = Max(Min(Min(tf.x(), tf.y()), tf.z()), Expr(0.0f));
+            const Expr hit = wp + reflectDir * t, d = hit - at;
+            const Expr dir = d * (1.0f / Sqrt(Max(Dot3(d, d), Expr(1e-8f))));
+            const Expr r = EnvironmentAtlas(k, probes.slots[i], EnvironmentUv(dir, Expr(1.0f), Expr(0.0f)), roughness, hi.w()) * at.w();
+            // ambient: the roughest level along the normal (a cosine-weighted average of the room, near enough)
+            const Expr a = EnvironmentAtlas(k, probes.slots[i], EnvironmentUv(n, Expr(1.0f), Expr(0.0f)), Expr(1.0f), hi.w()) * at.w();
+            probeReflection = probeReflection + r * weight, probeAmbient = probeAmbient + a * weight, covered = covered + weight;
+        }
+        ambient = probeAmbient + ambient * (1.0f - covered);
+        skyReflection = probeReflection + skyReflection * (1.0f - covered);
     }
     const Expr rr = roughness * Expr(-1.0f) + 1.0f;
     const Expr rrz = roughness * -0.572f + 1.04f, rrw = roughness * 0.022f - 0.04f, rry = roughness * -0.0275f + 0.0425f;
@@ -1929,6 +1958,18 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         decalUniforms.push_back({len > 0 ? -z.x / len : 0.0f, len > 0 ? -z.y / len : 0.0f, len > 0 ? -z.z / len : -1.0f, 0.0f}); // (projected along -z: onto what is behind the box's front)
         decalTexture.push_back(t);
     }
+    // Local reflection probes (up to kMaxProbes): their atlases and box uniforms (after the environment's)
+    std::vector<std::array<float, 4>> probeUniforms;
+    std::vector<TextureId> probeTextures;
+    for (const ReflectionProbe3D& pr : view.probes) {
+        if (probeTextures.size() >= kMaxProbes) { break; }
+        if (!pr.reflections.IsValid() || pr.levels <= 0) { continue; }
+        probeTextures.push_back(pr.reflections);
+        probeUniforms.push_back({pr.boxMin.x, pr.boxMin.y, pr.boxMin.z, std::max(pr.blend, 1e-3f)});
+        probeUniforms.push_back({pr.boxMax.x, pr.boxMax.y, pr.boxMax.z, float(pr.levels)});
+        probeUniforms.push_back({pr.position.x, pr.position.y, pr.position.z, pr.intensity});
+    }
+    litUniforms.insert(litUniforms.end(), probeUniforms.begin(), probeUniforms.end());
     litUniforms.insert(litUniforms.end(), decalUniforms.begin(), decalUniforms.end());
     // 2b. Scene depth and motion, before the lit passes (a pre-pass: ambient occlusion reads it; and the lit chain is
     //     not broken - it was one depth pass after every lit group). Each draw's last-frame world matrix is the
@@ -2277,6 +2318,11 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             passEnv = envUse, passEnv.atlasSlot = int(textures.size()), textures.push_back(envAtlas);
             if (envNextAtlas.IsValid()) { passEnv.nextSlot = int(textures.size()), textures.push_back(envNextAtlas); }
         }
+        ProbeUse passProbes;
+        if (!probeTextures.empty()) { // (every pass: the decal uniforms after these are read by index)
+            for (TextureId t : probeTextures) { passProbes.slots.push_back(int(textures.size())), textures.push_back(texture(t)); }
+            passProbes.uniforms = &probeUniforms;
+        }
         AoUse passAo;
         if (aoImage.IsValid() && !key.blend && !key.hull) { passAo.slot = int(textures.size()), textures.push_back(aoImage); }
         DecalUse passDecals;
@@ -2312,7 +2358,8 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         std::string decalKey = passDecals.slot.empty() ? std::string() : "D";
         for (int sl : passDecals.slot) { decalKey += char('a' + sl + 1); }
         const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "") + (passLocal.slot >= 0 ? "L" + std::to_string(passLocal.slot) : "") + (passCluster.base >= 0 ? "K" + std::to_string(passCluster.base) : "") + (passAtmosphere.slot >= 0 ? "S" + std::to_string(passAtmosphere.slot) : "") + (passSsr.depthSlot >= 0 ? "W" + std::to_string(passSsr.depthSlot) + "." + std::to_string(passSsr.steps) : "") +
-                                    (passEnv.atlasSlot >= 0 ? "E" + std::to_string(passEnv.atlasSlot) + "." + std::to_string(passEnv.nextSlot) : "");
+                                    (passEnv.atlasSlot >= 0 ? "E" + std::to_string(passEnv.atlasSlot) + "." + std::to_string(passEnv.nextSlot) : "") +
+                                    (passProbes.slots.empty() ? std::string() : "P" + std::to_string(passProbes.slots.front()) + "x" + std::to_string(passProbes.slots.size()));
         auto program = m_litPrograms.find(fullKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
@@ -2320,7 +2367,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
             k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere, passSsr, passEnv);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere, passSsr, passEnv, passProbes);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(fullKey, std::move(g)).first;

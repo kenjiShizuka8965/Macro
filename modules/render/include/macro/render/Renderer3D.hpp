@@ -43,6 +43,8 @@ public:
     static inline bool autoInstancing = true;
     void SetRenderScale(float scale) override { m_renderScale = std::clamp(scale, 0.25f, 1.0f); }
     float RenderScale() const { return m_renderScale; }
+    void SetReflectionProbes(std::span<const ReflectionProbe3D> probes) override { m_view.probes.assign(probes.begin(), probes.end()); }
+    void CaptureView(std::function<void(gfx::ImageData&&)> done) override { m_view.capture = std::move(done); }
     void SetDepthOutput(TextureId target, bool full = false) override { m_view.depthTarget = target, m_view.depthFull = full; }
     void SetFog(const FogSettings& fog) override;
     void SetRayTracing(const RayTracingSettings& rt) override { m_view.rayTracing = rt; }

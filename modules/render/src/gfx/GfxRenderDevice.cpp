@@ -339,6 +339,7 @@ public:
                 m_keptTargets[view.target.value] = img.desc;
                 f.StoreHistory("3D kept " + std::to_string(view.target.value), img);
             }
+            if (view.capture) { f.ReadbackLater(m_viewImages[view.target.value], view.capture); } // (View3D::capture: probes, tools)
             if (view.depthTarget.IsValid()) { m_viewImages[view.depthTarget.value] = m_scene.Depth(); } // (stands in for the texture like the colour)
             if (!view.splats.empty()) { m_viewImages[view.target.value] = DrawSplats(f, view, m_viewImages[view.target.value]); }
         }

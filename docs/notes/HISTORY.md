@@ -2203,3 +2203,14 @@
   calls fall (lab3d physics scene 52 -> 10). Stats3D::autoInstanced (new last field: full rebuild, epoch bumped),
   Renderer3D::autoInstancing for A/B. Test: 109 draws -> 6, same triangles; full module tests pass; lab3d gfx + GL
   screenshots unchanged. Unique meshes are still not occlusion culled (open).
+
+## 2026-12-25 19:48 - local reflection probes (PLAN 28, first half)
+- ReflectionProbe3D (box, position, blend, baked atlas, intensity) + View3D::probes / View3D::capture (new last fields)
+  and IRenderer3D::SetReflectionProbes / CaptureView (new last virtuals): full rebuild, epoch bumped.
+- GfxScene3D lit pass: up to 4 probes, box-projected specular from the probe atlas (roughness picks the level), diffuse
+  from its roughest level along n, weighted by distance inside the box over `blend`; earlier probes win; the sky /
+  environment fills what is left. Only programs for views with probes change (key gets P<slot>x<count>).
+- macro/render/ReflectionProbes.hpp/.cpp: Add / Capture (6 face views at 90 degrees, tone map off, read back
+  asynchronously via ReadbackLater) / Update (equirect -> BakeEnvironment -> RGBA16F atlas on the main thread) / Apply.
+- Test TestReflectionProbes (culling filter): a room of six glowing walls; the bake is right in all six directions,
+  and a mirror ball shows green left / red right / magenta centre with the probe, none without. GL: not supported yet.
