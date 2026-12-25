@@ -2236,3 +2236,13 @@
 - Test TestSoftShadows (culling filter): pole shadow from above, single map and 4 cascades: tip-end penumbra 5 px vs
   0 hard, foot unchanged. lab3d gallery key 3 toggles soft shadows (0.01); screenshots checked. Full module tests,
   gfx-test, core-test, lint pass.
+
+## 2026-12-25 20:43 - parallax occlusion mapping (PLAN 32 part)
+- Material3D::heightTexture / heightScale (new last fields: full rebuild, epoch bumped). gfx: material slot 14
+  (kMaterialSlots 15); the record's mask float carries minus the parallax depth when not masked. Lit pass: 16
+  layers down the tangent-space view ray (grazing views capped at vz 0.08) + secant refinement; every material map
+  then reads at the found uv. Tangent = +u, bitangent = +v (FinishMesh's dP/du, dP/dv).
+- Test TestParallaxMapping (culling filter): an all-black height map must look like the plane moved down by the
+  depth: 0.019 mean abs vs 0.156 for the flat plane. lab3d gallery: a code-made brick patch (colour, height, normals
+  from the height) just ahead of the start; screenshots compared with/without (bricks look carved in).
+- Full module tests, core tests, lint pass. GL ignores the height map.

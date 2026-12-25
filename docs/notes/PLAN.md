@@ -76,7 +76,7 @@
 31. Caustics by light-space ray grids (user 04:09: shoot a small grid of rays from the light through glass, stitch
     the landing points into triangles, brightness from how much each triangle shrinks or stretches - additive, no
     temporal smearing) on the gfx ray tracer; many animated overlapping lights stress test
-32. Parallax occlusion mapping; mesh simplification (meshoptimizer) + impostors; shadow quality (stable cascades [already], PCSS [DONE 25 Dec],
+32. Parallax occlusion mapping [DONE 25 Dec, gfx]; mesh simplification (meshoptimizer) + impostors; shadow quality (stable cascades [already], PCSS [DONE 25 Dec],
     contact shadows); then the rest of v2 section 2
 
 ## Tier 6 - content, accessibility, platforms

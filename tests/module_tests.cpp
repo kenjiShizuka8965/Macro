@@ -3371,6 +3371,64 @@ static void TestSoftShadows() {
     device->Shutdown();
 }
 
+// Parallax occlusion mapping against the real thing: a plane whose height map is black all over (the surface one
+// depth below) must look like the plane moved down by that depth, from an oblique camera.
+static void TestParallaxMapping() {
+    auto device = CreateGfxRenderDevice(GraphicsApi::Software);
+    HeadlessGfxContext context;
+    CHECK(device->Initialize(context));
+    Renderer3D r3(*device);
+    const MeshId plane = r3.CreateMesh(MakePlane({4, 4}));
+    std::vector<std::uint8_t> checker(64 * 64 * 4), black(16 * 16 * 4, 0);
+    for (int y = 0; y < 64; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            std::uint8_t* p = &checker[(std::size_t(y) * 64 + std::size_t(x)) * 4];
+            const bool a = ((x / 8) + (y / 8)) % 2 == 0;
+            p[0] = a ? 230 : 20, p[1] = std::uint8_t(x * 4), p[2] = std::uint8_t(y * 4), p[3] = 255;
+        }
+    }
+    TextureDesc d;
+    d.width = 64, d.height = 64, d.filter = TextureFilter::Linear;
+    const TextureId colour = r3.CreateTexture(d, checker.data());
+    d.width = 16, d.height = 16, d.srgb = false;
+    const TextureId deep = r3.CreateTexture(d, black.data());
+    constexpr int N = 96;
+    constexpr float kDepth = 0.05f; // texture repeats: 0.2 m on this 4 m plane
+    auto render = [&](bool parallax, bool moveDown) {
+        const TextureId target = r3.CreateViewTarget(N, N);
+        r3.BeginView(target, Mat4::LookAt({2.5f, 2.0f, 1.5f}, {0, -0.1f, 0}), Mat4::Perspective(0.9f, 1, 0.1f, 50), Color::Black());
+        r3.SetToneMap(View3D::ToneMap::None, 1);
+        Material3D m;
+        m.baseColorTexture = colour, m.unlit = true;
+        if (parallax) { m.heightTexture = deep, m.heightScale = kDepth; }
+        r3.Draw(plane, m, moveDown ? Mat4::Translation({0, -kDepth * 4.0f, 0}) : Mat4::Identity());
+        std::vector<float> px;
+        r3.CaptureView([&](gfx::ImageData&& image) { px = std::move(image.rgba); });
+        r3.EndView();
+        for (int i = 0; i < 3 && px.empty(); ++i) { RenderFrame frame; r3.TakeViews(frame.views3D); device->Execute(frame); }
+        r3.DestroyViewTarget(target);
+        return px;
+    };
+    // the middle of the picture only (POM does not move the plane's outline)
+    auto diff = [&](const std::vector<float>& a, const std::vector<float>& b) {
+        if (a.size() != std::size_t(N) * N * 4 || b.size() != a.size()) { return 1.0; }
+        double sum = 0;
+        std::size_t n = 0;
+        for (int y = N / 4; y < 3 * N / 4; ++y) {
+            for (int x = N / 4; x < 3 * N / 4; ++x, ++n) {
+                const std::size_t i = (std::size_t(y) * N + std::size_t(x)) * 4;
+                for (int c = 0; c < 3; ++c) { sum += std::fabs(a[i + std::size_t(c)] - b[i + std::size_t(c)]); }
+            }
+        }
+        return sum / double(n * 3);
+    };
+    const auto pom = render(true, false), moved = render(false, true), flat = render(false, false);
+    const double dPom = diff(pom, moved), dFlat = diff(flat, moved);
+    std::printf("parallax mapping: vs the plane moved down %.4f (the flat plane: %.4f)\n", dPom, dFlat);
+    CHECK(dPom < 0.03 && dFlat > 4.0 * dPom);
+    device->Shutdown();
+}
+
 static void TestRenderScale() {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
     gfx3d::GfxScene3D scene;
@@ -6757,7 +6815,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -6881,6 +6939,7 @@ int main() {
     TestReflectionProbes();
     TestLights2D();
     TestSoftShadows();
+    TestParallaxMapping();
     TestGpuCulling();
     TestGpuCulling(gfx::Backend::Vulkan);
     TestOcclusionCulling();

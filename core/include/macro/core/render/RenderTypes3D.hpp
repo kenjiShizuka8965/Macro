@@ -76,6 +76,11 @@ struct Material3D {
     PbrExtensions pbr;
     PbrTextureSet pbrTextures;
     ToonShading toon; ///< anime shading; replaces PBR lighting (and the PBR extensions) when enabled
+    /// Parallax occlusion mapping (gfx renderer): a height map (red channel; white = the surface, black = deepest)
+    /// read along the view ray, so bricks and cobbles look carved in at grazing angles. heightScale: the depth of
+    /// black, in texture repeats (0.02-0.08 typical). Not with alpha-masked materials (the height is ignored there).
+    TextureId heightTexture{};
+    float heightScale = 0.04f;
 };
 
 struct Light3D {

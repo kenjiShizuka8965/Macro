@@ -137,3 +137,6 @@ shadows that sharpen near the pillar and widen away; pillars themselves are lit;
 
 Soft shadows: lab3d --renderer gfx, F2 gallery, key 3 (or the "soft" checkbox): spike shadows stay crisp where they
 touch the ground and blur towards their tips' ends; no banding (a little grain that TAA settles).
+
+Parallax: lab3d --renderer gfx, F2, look down at the brick patch ahead: bricks look raised with mortar sunk between
+them, and at grazing angles the near bricks hide the mortar behind them; walking around keeps them solid.

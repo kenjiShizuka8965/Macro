@@ -281,7 +281,7 @@ Expr ShadowDepth(Expr texel) { return gfx::Dot3(texel, gfx::Combine(1.0f, 1.0f /
 /// Which material textures a pass binds, and its pipeline state: draws in a row with the same key share a pass.
 /// Material texture inputs of a lit pass: base colour, metal-rough, normal, occlusion, emissive, then (extended passes)
 /// the PBR extensions' maps in PbrTextureSet order. -1 = none.
-constexpr int kMaterialSlots = 14;
+constexpr int kMaterialSlots = 15; ///< 0-4 glTF maps, 5-13 PBR extension maps, 14 height (parallax)
 using MaterialSlots = std::array<int, kMaterialSlots>;
 
 struct PassKey {
@@ -315,6 +315,7 @@ PassKey KeyOf(const Material3D& m, gfx::Topology topology = gfx::Topology::Trian
         const TextureId ext[9] = {x.clearcoat, x.clearcoatRoughness, x.clearcoatNormal, x.sheenColor, x.sheenRoughness, x.specular, x.specularColor, x.transmission, x.thickness};
         for (int i = 0; i < 9; ++i) { k.textures[5 + i] = ext[i]; }
     }
+    if (m.alpha != Material3D::Alpha::Mask && m.heightScale > 0.0f) { k.textures[14] = m.heightTexture; }
     k.blend = m.alpha == Material3D::Alpha::Blend || m.pbr.transmission > 0.0f, k.doubleSided = m.doubleSided, k.mask = m.alpha == Material3D::Alpha::Mask;
     return k;
 }
@@ -439,7 +440,38 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
     const Expr uCamera = U[0], uShadow = U[1], uGround = U[2], uSky = U[3];
     const Expr world = k.Varying(0), tangentIn = k.Varying(2), uv = k.Varying(3), vcolour = k.Varying(4), shadowClip = k.Varying(5);
     const Expr baseFactor = k.Varying(6), material = k.Varying(7), emissiveIn = k.Varying(8), extra = k.Varying(9);
-    const Expr wrapped = Fract(uv); // glTF textures repeat
+    Expr surfaceUv = uv;
+    if (slot[14] >= 0) { // parallax occlusion mapping: walk down the view ray in 16 layers to where it meets the height map
+        const Expr n0 = Normalize3(k.Varying(1));
+        const Expr t0 = Normalize3(tangentIn - n0 * Dot3(n0, tangentIn));
+        const Expr b0 = Cross3(n0, t0) * tangentIn.w();
+        const Expr toEye = Normalize3(uCamera - world);
+        const Expr vz = Max(Dot3(toEye, n0), Expr(0.08f)); // (grazing views: capped, else the layers spread too far)
+        const Expr depth = -extra.y(); // (the record's parallax depth, in texture repeats)
+        // the tangent runs along +u and the bitangent along +v (dP/du, dP/dv: FinishMesh, MikkTSpace); deeper layers
+        // lie away from the eye
+        const Expr stepU = -Dot3(toEye, t0) / vz * depth, stepV = -Dot3(toEye, b0) / vz * depth;
+        constexpr int kLayers = 16;
+        Expr found = Expr(0.0f), hitU = uv.x(), hitV = uv.y();
+        Expr prevGap = Expr(0.0f); // (layer depth - map depth at the previous layer: negative = still above)
+        for (int i = 1; i <= kLayers; ++i) {
+            const float layer = float(i) / float(kLayers);
+            const Expr u = uv.x() + stepU * layer, vv = uv.y() + stepV * layer;
+            const Expr below = 1.0f - k.SampleUV(slot[14], Fract(Combine(u, vv, 0.0f, 0.0f))).x();
+            const Expr gap = layer - below;
+            // the first layer under the map: interpolate between it and the layer before (the secant)
+            const Expr f = Saturate(prevGap / Min(prevGap - gap, Expr(-1e-5f)));
+            const float prevLayer = float(i - 1) / float(kLayers);
+            const Expr at = prevLayer + f * (1.0f / float(kLayers));
+            const Expr take = (1.0f - found) * Less(Expr(0.0f), gap + 1e-6f);
+            hitU = Mix(hitU, uv.x() + stepU * at, take), hitV = Mix(hitV, uv.y() + stepV * at, take);
+            found = Max(found, take);
+            prevGap = gap;
+        }
+        hitU = Mix(uv.x() + stepU, hitU, found), hitV = Mix(uv.y() + stepV, hitV, found); // (never met: the deepest layer)
+        surfaceUv = Combine(hitU, hitV, uv.z(), uv.w());
+    }
+    const Expr wrapped = Fract(surfaceUv); // glTF textures repeat
     auto tex = [&](int i) { return k.SampleUV(slot[std::size_t(i)], wrapped); };
     Expr base = baseFactor * vcolour;
     if (slot[0] >= 0) { base = base * tex(0); }
@@ -1258,7 +1290,8 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         r[48] = SrgbToLinear(m.baseColor.r), r[49] = SrgbToLinear(m.baseColor.g), r[50] = SrgbToLinear(m.baseColor.b), r[51] = m.baseColor.a;
         r[52] = m.metallic, r[53] = m.roughness, r[54] = m.normalScale, r[55] = m.occlusionStrength;
         r[56] = m.emissive.x, r[57] = m.emissive.y, r[58] = m.emissive.z, r[59] = m.unlit || unlitDraw(d) ? 1.0f : 0.0f; // (lines / points: unlit)
-        r[60] = m.alphaCutoff, r[61] = m.alpha == Material3D::Alpha::Mask ? 1.0f : 0.0f, r[62] = float(d.firstInstance);
+        r[60] = m.alphaCutoff, r[61] = m.alpha == Material3D::Alpha::Mask ? 1.0f : -(m.heightTexture.IsValid() ? std::max(m.heightScale, 0.0f) : 0.0f), // (> 0: mask; else minus the parallax depth)
+                r[62] = float(d.firstInstance);
         // The lit vertex moves the shadow lookup along the normal (VAT draws: 0): at least 1.5 shadow texels (the map
         // covers ~2 x shadows.distance), else curved surfaces shadow themselves in bands ("onion layers").
         r[63] = std::max(view.shadows.normalBias, 3.0f * view.shadows.distance / float(std::max(view.shadows.resolution, 1)));

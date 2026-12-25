@@ -633,6 +633,42 @@ private:
         m_r3->SetRayTracing(m_rt);
         Material3D mirror = Mat(0xE0E4E8FF, 1.0f, 0.03f); // a mirror wall behind the spheres (reflections: Y)
         DrawBoxAt({0, 2.5f, -7}, {14, 5, 0.2f}, mirror);
+        if (!m_brickColour.IsValid()) { // bricks made in code: 4 rows of 2 per repeat, rounded, with deep mortar
+            constexpr int S = 128;
+            std::vector<std::uint8_t> colour(S * S * 4), height(S * S * 4);
+            for (int y = 0; y < S; ++y) {
+                for (int x = 0; x < S; ++x) {
+                    const int row = y / (S / 4), shift = (row % 2) * (S / 4);
+                    const float bx = float((x + shift) % (S / 2)) / float(S / 2), by = float(y % (S / 4)) / float(S / 4);
+                    const float edge = std::min({bx, 1.0f - bx, by * 0.5f, (1.0f - by) * 0.5f}) * 12.0f; // (distance to the mortar)
+                    const float h = std::clamp(edge, 0.0f, 1.0f);
+                    const float rough = 0.9f + 0.1f * std::sin(float(x * 7 + y * 13 + row * 31));
+                    std::uint8_t* c = &colour[(std::size_t(y) * S + std::size_t(x)) * 4];
+                    std::uint8_t* d = &height[(std::size_t(y) * S + std::size_t(x)) * 4];
+                    c[0] = std::uint8_t(h > 0.05f ? 160 * rough : 90), c[1] = std::uint8_t(h > 0.05f ? 70 * rough : 85), c[2] = std::uint8_t(h > 0.05f ? 50 * rough : 80), c[3] = 255;
+                    d[0] = d[1] = d[2] = std::uint8_t(h * std::sqrt(std::max(0.0f, 2.0f * h - h * h)) * 255), d[3] = 255; // (rounded tops)
+                }
+            }
+            TextureDesc td;
+            td.width = S, td.height = S, td.filter = TextureFilter::Linear, td.wrap = TextureWrap::Repeat, td.mipmaps = true;
+            m_brickColour = m_r3->CreateTexture(td, colour.data());
+            td.srgb = false;
+            m_brickHeight = m_r3->CreateTexture(td, height.data());
+            m_brickPlane = m_r3->CreateMesh(MakePlane({1, 1}, {3, 3}));
+            std::vector<std::uint8_t> normals(S * S * 4); // (from the height's slopes: the bricks' rounded edges catch the light)
+            auto at = [&](int x, int y) { return float(height[(std::size_t((y + S) % S) * S + std::size_t((x + S) % S)) * 4]) / 255.0f; };
+            for (int y = 0; y < S; ++y) {
+                for (int x = 0; x < S; ++x) {
+                    const Vec3 nrm = Vec3{(at(x - 1, y) - at(x + 1, y)) * 6.0f, (at(x, y + 1) - at(x, y - 1)) * 6.0f, 1.0f}.Normalized();
+                    std::uint8_t* q = &normals[(std::size_t(y) * S + std::size_t(x)) * 4];
+                    q[0] = std::uint8_t((nrm.x * 0.5f + 0.5f) * 255), q[1] = std::uint8_t((nrm.y * 0.5f + 0.5f) * 255), q[2] = std::uint8_t((nrm.z * 0.5f + 0.5f) * 255), q[3] = 255;
+                }
+            }
+            m_brickNormal = m_r3->CreateTexture(td, normals.data());
+        }
+        Material3D bricks = Mat(0xFFFFFFFF, 0.0f, 0.85f);
+        bricks.baseColorTexture = m_brickColour, bricks.normalTexture = m_brickNormal, bricks.heightTexture = m_brickHeight, bricks.heightScale = 0.06f;
+        m_r3->Draw(m_brickPlane, bricks, Mat4::Trs({0, 0.01f, 6.8f}, {}, {3, 1, 3})); // a 3 m patch on the ground, just ahead of the start (gfx: parallax)
         if (m_fog) {
             FogSettings fog;
             fog.enabled = true, fog.density = 0.06f, fog.heightFalloff = 0.35f, fog.maxDistance = 120.0f;
@@ -879,6 +915,8 @@ private:
     std::vector<char32_t> m_typed; ///< typed since the last panel frame
     std::string m_note;
     TextureId m_decalTexture{};
+    TextureId m_brickColour{}, m_brickHeight{}, m_brickNormal{};
+    MeshId m_brickPlane{}; ///< the parallax-mapped brick patch in the gallery
     std::vector<VatPart> m_vat;
     std::vector<MeshId> m_vatMeshes;
     std::vector<Mat4> m_forest, m_crowns, m_crowd, m_trees;
