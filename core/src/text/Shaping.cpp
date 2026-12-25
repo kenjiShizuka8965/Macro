@@ -32,6 +32,16 @@ std::uint32_t ComposePair(std::uint32_t a, std::uint32_t b) {
     }
     return 0;
 }
+/// The combining class canonical ordering sorts by, with HarfBuzz's changes so fonts see marks in the order their
+/// lookups expect: Hebrew shin / sin dot and dagesh before the vowel points, Arabic shadda before the other harakat.
+int ModifiedCombiningClass(int ccc) {
+    static constexpr std::uint8_t kHebrew[17] = {22, 15, 16, 17, 23, 18, 19, 20, 21, 14, 24, 12, 25, 13, 10, 11, 26}; // ccc 10..26
+    if (ccc >= 10 && ccc <= 26) { return kHebrew[ccc - 10]; }
+    if (ccc >= 27 && ccc <= 32) { return ccc + 1; } // Arabic fathatan..kasra make room for shadda
+    if (ccc == 33) { return 27; }                    // shadda
+    return ccc;
+}
+
 bool Decompose(std::uint32_t cp, std::uint32_t& a, std::uint32_t& b) {
     for (const auto& e : kCompose) { // (only for characters the font lacks: rare, so a scan is fine)
         if (e[2] == cp) { a = e[0], b = e[1]; return true; }
@@ -639,6 +649,22 @@ void Shape(const FontFace& face, std::string_view utf8, std::vector<ShapedGlyph>
             chars.insert(chars.begin() + std::ptrdiff_t(i + 1), {b, chars[i].cluster});
             --i; // a may decompose further
         }
+    }
+    // canonical ordering of each run of marks (stable, by modified combining class); moved marks share one cluster
+    for (std::size_t i = 0; i < chars.size();) {
+        if (!MarkClass(chars[i].cp)) { ++i; continue; }
+        std::size_t end = i;
+        while (end < chars.size() && MarkClass(chars[end].cp)) { ++end; }
+        if (end - i > 1) {
+            auto key = [](const Char& c) { return ModifiedCombiningClass(MarkClass(c.cp) - 1); };
+            if (!std::is_sorted(chars.begin() + std::ptrdiff_t(i), chars.begin() + std::ptrdiff_t(end), [&](const Char& a, const Char& b) { return key(a) < key(b); })) {
+                std::stable_sort(chars.begin() + std::ptrdiff_t(i), chars.begin() + std::ptrdiff_t(end), [&](const Char& a, const Char& b) { return key(a) < key(b); });
+                std::uint32_t first = chars[i].cluster;
+                for (std::size_t k = i; k < end; ++k) { first = std::min(first, chars[k].cluster); }
+                for (std::size_t k = i; k < end; ++k) { chars[k].cluster = first; }
+            }
+        }
+        i = end;
     }
     for (std::size_t i = 1; i < chars.size();) {
         const std::uint32_t composed = ComposePair(chars[i - 1].cp, chars[i].cp);

@@ -3568,13 +3568,19 @@ static void TestOpenType() {
         CHECK(face != nullptr);
         if (!face) { continue; }
         std::vector<ShapedGlyph> run;
-        text::Shape(*face, g.text, run);
+        ShapeOptions go;
+        go.rtl = g.rtl;
+        text::Shape(*face, g.text, run, go);
         bool same = run.size() == g.glyphs.size();
         for (std::size_t i = 0; same && i < run.size(); ++i) {
             same = int(run[i].glyph) == g.glyphs[i][0] && int(run[i].xAdvance) == g.glyphs[i][1] &&
                    int(run[i].xOffset) == g.glyphs[i][2] && int(run[i].yOffset) == g.glyphs[i][3];
         }
-        if (!same) { std::printf("  shaping differs from HarfBuzz: %s \"%s\"\n", g.font, g.text); }
+        if (!same) {
+            std::printf("  shaping differs from HarfBuzz: %s \"%s\"\n   ours:", g.font, g.text);
+            for (const ShapedGlyph& sg : run) { std::printf(" {%u,%d,%d,%d}", sg.glyph, int(sg.xAdvance), int(sg.xOffset), int(sg.yOffset)); }
+            std::printf("\n");
+        }
         CHECK(same);
     }
     // metrics, cmap and outlines

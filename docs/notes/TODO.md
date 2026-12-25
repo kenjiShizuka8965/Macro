@@ -85,7 +85,7 @@
 
 ## J. CI and code quality
 - [x] GCC build job (gcc_build.py, full runs). [ ] MSVC build (needs Windows); gcov line-coverage job
-- [ ] Tests where coverage is low: input Bindings (14%), OpenType (43%), Shaping goldens per script (57%), imui (61%)
+- [ ] Tests where coverage is low: imui (61%), Environment GPU paths (Bindings, OpenType CFF, MSDF, Shaping Arabic/Hebrew goldens done 25 Dec)
 - [ ] chat-web hidden-tab test on xtx-linux; xtx-linux needs Chrome + websocket-client (user's machine)
 - [ ] render-validate on xtx-linux: standing gallery gfx vs gl mismatch (mean 14.6/255)
 - [ ] m5-air benchmark method (median-of-N after cool-down, or energy); energy attribution wrong for sub-ms ops
