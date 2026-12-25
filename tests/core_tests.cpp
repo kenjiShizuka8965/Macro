@@ -53,6 +53,7 @@
 #include "macro/core/render/Shapes.hpp"
 #include "macro/core/render/Environment.hpp"
 #include "macro/core/Projectiles.hpp"
+#include "macro/core/media/ImageOps.hpp"
 #include "macro/core/CrashReport.hpp"
 #include "macro/core/SaveGame.hpp"
 #if !defined(_WIN32)
@@ -894,6 +895,94 @@ static void TestSkyManager() {
 
 /// Ballistics: vacuum parabola, G7 drag on a 5.56 mm round, denser air slows more, wind drift, sub-tick spawns, hits on
 /// terrain / a wall / a capsule, lag compensation; then 7,500 shots at 240 Hz as a benchmark.
+/// image::* (ImageOps.hpp): resize filters keep flat colours and alpha edges clean, pixel-art scalers, fit modes,
+/// quantise + remap + dithering, adjustments.
+void TestImageOps() {
+    using namespace macro::image;
+    auto make = [](int w, int h, auto fn) { ImageRgba8 im; im.width = w, im.height = h; im.rgba.resize(std::size_t(w) * h * 4);
+        for (int y = 0; y < h; ++y) { for (int x = 0; x < w; ++x) { const std::uint32_t p = fn(x, y); std::memcpy(&im.rgba[(std::size_t(y) * w + x) * 4], &p, 4); } } return im; };
+    auto at = [](const ImageRgba8& im, int x, int y) { std::uint32_t p; std::memcpy(&p, &im.rgba[(std::size_t(y) * im.width + x) * 4], 4); return p; };
+    // a flat colour stays exactly that colour through every filter, up and down
+    const ImageRgba8 flat = make(37, 23, [](int, int) { return 0xff3c78b4u; });
+    for (Filter f : {Filter::Nearest, Filter::Box, Filter::Bilinear, Filter::Lanczos3}) {
+        for (auto [w, h] : {std::pair{11, 7}, std::pair{100, 61}, std::pair{1, 1}}) {
+            const ImageRgba8 r = Resize(flat, w, h, {f, true});
+            bool same = r.width == w && r.height == h;
+            for (int y = 0; y < h; ++y) { for (int x = 0; x < w; ++x) { same = same && at(r, x, y) == 0xff3c78b4u; } }
+            CHECK(same);
+        }
+    }
+    // premultiplied filtering: a red sprite on transparent black never darkens at its edge
+    const ImageRgba8 sprite = make(16, 16, [](int x, int y) { return (x >= 4 && x < 12 && y >= 4 && y < 12) ? 0xff0000ffu : 0x00000000u; });
+    const ImageRgba8 half = Resize(sprite, 7, 7, {Filter::Lanczos3, true});
+    bool clean = true;
+    for (int y = 0; y < 7; ++y) { for (int x = 0; x < 7; ++x) { const std::uint32_t p = at(half, x, y); if ((p >> 24) > 8) { clean = clean && (p & 0xff) > 240 && ((p >> 8) & 0xff) < 16; } } }
+    CHECK(clean);
+    // linear light: a 1px black / white checker shrinks to sRGB ~188 (not 128)
+    const ImageRgba8 checker = make(64, 64, [](int x, int y) { return ((x + y) & 1) ? 0xffffffffu : 0xff000000u; });
+    const std::uint32_t avg = at(Resize(checker, 8, 8, {Filter::Box, true}), 4, 4);
+    CHECK((avg & 0xff) >= 185 && (avg & 0xff) <= 190);
+    CHECK((at(Resize(checker, 8, 8, {Filter::Box, false}), 4, 4) & 0xff) >= 126 && (at(Resize(checker, 8, 8, {Filter::Box, false}), 4, 4) & 0xff) <= 129);
+    // Scale2x: a diagonal stays a clean staircase, no new colours; sizes
+    const ImageRgba8 diag = make(4, 4, [](int x, int y) { return x >= y ? 0xffffffffu : 0xff000000u; });
+    const ImageRgba8 d2 = Scale2x(diag);
+    CHECK(d2.width == 8 && d2.height == 8 && at(d2, 0, 3) == 0xff000000u && at(d2, 1, 2) == 0xffffffffu); // (EPX fills the step: smoother than nearest)
+    bool twoColours = true;
+    for (int y = 0; y < 8; ++y) { for (int x = 0; x < 8; ++x) { twoColours = twoColours && (at(d2, x, y) == 0xffffffffu || at(d2, x, y) == 0xff000000u); } }
+    CHECK(twoColours && Scale3x(diag).width == 12 && Scale4x(diag).height == 16);
+    // crop, canvas, fit, flips, rotations, opaque bounds
+    const ImageRgba8 grad = make(10, 6, [](int x, int y) { return 0xff000000u | std::uint32_t(x * 20) | (std::uint32_t(y * 40) << 8); });
+    const ImageRgba8 c = Crop(grad, 7, 4, 10, 10);
+    CHECK(c.width == 3 && c.height == 2 && at(c, 0, 0) == at(grad, 7, 4));
+    const ImageRgba8 contain = FitTo(grad, 20, 20, Fit::Contain, {Filter::Bilinear}, 0xff00ff00u);
+    CHECK(contain.width == 20 && contain.height == 20 && at(contain, 0, 0) == 0xff00ff00u && at(contain, 10, 10) != 0xff00ff00u);
+    const ImageRgba8 cover = FitTo(grad, 20, 20, Fit::Cover, {Filter::Bilinear});
+    CHECK(cover.width == 20 && (at(cover, 0, 0) >> 24) == 0xff && (at(cover, 19, 19) >> 24) == 0xff);
+    CHECK(at(FlipHorizontal(grad), 0, 0) == at(grad, 9, 0) && at(FlipVertical(grad), 0, 0) == at(grad, 0, 5));
+    const ImageRgba8 r1 = Rotate90(grad, 1);
+    CHECK(r1.width == 6 && r1.height == 10 && at(r1, 5, 0) == at(grad, 0, 0) && at(Rotate90(grad, 3), 0, 9) == at(grad, 0, 0));
+    CHECK(at(Rotate90(grad, 2), 0, 0) == at(grad, 9, 5) && Rotate90(Rotate90(r1, 1), 2).rgba == grad.rgba);
+    const PixelRect ob = OpaqueBounds(sprite);
+    CHECK(ob.x == 4 && ob.y == 4 && ob.width == 8 && ob.height == 8);
+    // quantise: four flat colours (and transparency) come back exactly; remap is then lossless
+    const std::uint32_t four[4] = {0xff2040e0u, 0xff10c010u, 0xffe0e0e0u, 0xff800000u};
+    const ImageRgba8 quads = make(32, 32, [&](int x, int y) { return (x < 2 && y < 2) ? 0u : four[(x / 16) + (y / 16) * 2]; });
+    const std::vector<std::uint32_t> pal = Quantize(quads, 8);
+    CHECK(pal.size() == 5 && pal[0] == 0);
+    CHECK(Remap(quads, pal).rgba == quads.rgba);
+    // a smooth gradient into 4 greys: dithering keeps the local average close, plain remap bands
+    const ImageRgba8 ramp = make(256, 16, [](int x, int) { return 0xff000000u | std::uint32_t(x) * 0x010101u; });
+    const std::uint32_t greys[4] = {0xff000000u, 0xff555555u, 0xffaaaaaau, 0xffffffffu};
+    auto blockError = [&](const ImageRgba8& im) { double worst = 0; for (int bx = 0; bx < 256; bx += 16) { double s = 0; for (int y = 0; y < 16; ++y) { for (int x = bx; x < bx + 16; ++x) { s += at(im, x, y) & 0xff; } } worst = std::max(worst, std::fabs(s / 256.0 - (bx + 7.5))); } return worst; };
+    const double plain = blockError(Remap(ramp, greys)), fs = blockError(Remap(ramp, greys, {Dither::FloydSteinberg})), bayer = blockError(Remap(ramp, greys, {Dither::Bayer8}));
+    CHECK(plain > 20 && fs < 4 && bayer < 5 && blockError(Remap(ramp, greys, {Dither::Noise})) < 5); // (worst 16-px block mean off by: 34 / 1.2 / 2.0 / 1.2)
+    CHECK(RemapIndices(ramp, greys)[255] == 3);
+    // adjustments
+    ImageRgba8 adj = make(2, 1, [](int x, int) { return x ? 0xff2040c0u : 0xff808080u; });
+    Adjust(adj, {.saturation = 0.0f});
+    CHECK((at(adj, 1, 0) & 0xff) == ((at(adj, 1, 0) >> 8) & 0xff) && at(adj, 0, 0) == 0xff808080u);
+    ImageRgba8 inv = make(1, 1, [](int, int) { return 0xff102030u; });
+    Adjust(inv, {.invert = true});
+    CHECK(at(inv, 0, 0) == 0xffefdfcfu);
+    ImageRgba8 hue = make(1, 1, [](int, int) { return 0xff0000ffu; }), hue0 = hue;
+    Adjust(hue, {.hueDegrees = 360.0f});
+    CHECK(std::abs(int(at(hue, 0, 0) & 0xff) - 255) <= 2 && ((at(hue, 0, 0) >> 8) & 0xff) <= 2);
+    Adjust(hue0, {.hueDegrees = 120.0f});
+    CHECK(((at(hue0, 0, 0) >> 8) & 0xff) > (at(hue0, 0, 0) & 0xff)); // red turns green-ish
+    ImageRgba8 pm = make(1, 1, [](int, int) { return 0x80ff8040u; });
+    Premultiply(pm);
+    CHECK((at(pm, 0, 0) & 0xff) == 0x20);
+    Unpremultiply(pm);
+    CHECK(std::abs(int(at(pm, 0, 0) & 0xff) - 0x40) <= 2);
+    // speed: a 1024^2 Lanczos downscale (thumbnails, mip previews)
+    const ImageRgba8 big = make(1024, 1024, [](int x, int y) { return 0xff000000u | std::uint32_t(x ^ y) * 0x010203u; });
+    const auto t0 = std::chrono::steady_clock::now();
+    const ImageRgba8 small = Resize(big, 256, 256);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(small.width == 256);
+    std::printf("image ops: resize (4 filters, linear light, premultiplied), scale2x/3x, fit, quantise, 4 dithers, adjust; 1024^2 -> 256^2 Lanczos %.1f ms\n", ms);
+}
+
 void TestProjectiles() {
     using namespace macro::ballistics;
     const float dt = 1.0f / 240.0f;
@@ -944,6 +1033,7 @@ void TestProjectiles() {
     double t2 = 0, tw = 0;
     const float vCold = at300(cold, {}, d2, t2);
     const float vWind = at300(std, {0, 0, 5}, dw, tw); // 5 m/s from the left
+    CHECK(std::fabs(vWind - v300) < 5.0f); // (a crosswind barely changes the speed)
     std::printf("ballistics: M855 at 300 m %.0f m/s after %.3f s (cold dense air %.0f), 5 m/s crosswind drift %.3f m\n", v300, time, vCold, dw);
     CHECK(v300 > 600 && v300 < 720 && vCold < v300 && dw > 0.05f && dw < 0.6f);
     { // sub-tick spawns: half a step later = half a step behind
@@ -4063,6 +4153,7 @@ int main() {
     TestBindingText();
     TestSkyManager();
     TestProjectiles();
+    TestImageOps();
     TestCrashReports();
     TestSaveGames();
     TestGltfMeshopt();

@@ -1869,3 +1869,11 @@
 - sanitize.py now builds and runs wasm_tests under ASan/UBSan (default set). Found a use-after-free in TestModManager
   (test bug, fixed); the deliberate uninstantiable-instance leak is now told to LSan (__lsan_ignore_object).
 - ci_runner: wasm-test and fuzz now re-run on lib/wasm/ changes (they didn't!); web job runs --fs and --fs-noidb.
+
+## 2026-12-25 06:10 — Tier 2.10: image helpers (core/media/ImageOps.hpp)
+- macro::image: Resize (Nearest/Box/Bilinear/Lanczos3, linear light + premultiplied alpha, separable precomputed
+  weights; 1024²→256² Lanczos ≈ 9.7 ms), Scale2x/3x/4x (EPX/AdvMAME), Crop, Canvas, FitTo (Stretch/Contain/Cover),
+  flips, Rotate90, OpaqueBounds, Quantize (median cut on a 5-bit histogram + k-means), Remap/RemapIndices (redmean
+  distance, cached exact lookup; dithers: Floyd-Steinberg serpentine, Bayer4/8, IGN noise; amplitude from palette
+  spacing), Adjust (brightness/contrast/gamma/exposure/invert LUT + hue/saturation matrix), Premultiply/Unpremultiply.
+- Core test TestImageOps. Also fixed an unused-variable error in the ballistics test.
