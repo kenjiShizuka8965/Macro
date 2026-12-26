@@ -2527,3 +2527,10 @@
 - CI 10k-light timing (ops fx.radiance.sweep, 64x16x64, 48 dirs, 1 bounce): xtx-win 1.37 ms, m5-air 1.85 ms
   (26 mJ), macmini 4.41 ms (63 mJ). xtx-linux has not reported since 24 Dec (machine offline?).
 - Windows cross build + wine: core tests pass (LANG=C.UTF-8), gfx tests pass (software; wine has no Vulkan).
+
+## 2026-12-26 08:05 - glim read
+- Cloned (MIT) into work/ext/glim (outside the repo), read docs + pack/seams sources; notes in
+  docs/research/reports/2026-12-26-glim-notes.md. Key facts: it doesn't unwrap (uses Unity's UV2; our own unwrapper
+  is still needed); bounces use a lightmap lighting cache (ping-pong per texel) instead of full paths; Morton-ordered
+  texel compaction; Sobol-Burley + blue-noise indices; leak detection by 8 surface rays; conservative meta pass;
+  least-squares seam stitching; BC block fill.

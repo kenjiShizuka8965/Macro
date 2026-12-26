@@ -35,7 +35,7 @@
   directions, shadows...) -> colour, PRETRAINED per scene against our path tracer then fine-tuned live; UV2 unwrap =
   OUR OWN (charts + packing, no xatlas); hardware-only GLM features ON behind capability checks + fallbacks, verified
   on CI machines.
-- [ ] glim (github.com/z3y/glim, GPU lightmapper): read for the lightmap half of PLAN 28 (licence first).
+- [x] glim read 26 Dec (MIT): docs/research/reports/2026-12-26-glim-notes.md - next: own unwrapper + baker with its ideas.
 
 ## A. TODO prune - done 24 Dec 17:40 (this file)
 
