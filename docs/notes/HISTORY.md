@@ -2481,3 +2481,12 @@
   interlock it is dropped (the check fails, as it should). Suites, lint, fuzz-short, web, macOS cross compile pass.
 - Order note: #5 (native raster chains) and #6 (Metal imageblocks) are Metal-weighted and can't be measured here;
   doing the testable ones first (#7, #8, #10), then #5/#6/#9 against CI.
+
+## 2026-12-26 05:56 - GLM #8: WebGPU subgroups
+- macro_webgpu.js requests "subgroups" when the adapter has it with one fixed size (subgroupMinSize ==
+  subgroupMaxSize; our SubgroupAdd assumes fixed lanes) and exports subgroup_size(); WebGpuBackend reports it as
+  GpuCapabilities::subgroupSize; the WGSL emitter adds "enable subgroups;" and subgroupAdd / subgroupInclusiveAdd
+  (integers through bitcast). MACRO_GFX_NO_SUBGROUPS=1 to A/B. Headless test browser: tests pass (whether it
+  reports fixed-size subgroups is not visible here - check the CI browser jobs).
+- timestamp-query was already in (per-pass GPU times). shader-f16: nothing in the WGSL path would use it yet -
+  left out until a kernel needs fp16 maths there.

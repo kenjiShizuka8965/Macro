@@ -30,6 +30,7 @@ const MacroWebGpu = (() => {
   // GPU timestamps per pass ("timestamp-query", where the browser offers it): [frame, [cmdOffset, ms]...] of the newest
   // frame the GPU finished; the engine takes them with wgpu.timings().
   let indirectFirstInstance = false, indirect = null, indirectBytes = 0, indirectUsed = 0; // GPU-counted mesh draws' arguments
+  let subgroupSize = 0; // "subgroups" with one fixed size (min == max): SubgroupAdd's lanes are then well defined
   let timestamps = false, querySet = null, resolveBuffer = null, readPool = [], readsInFlight = 0, frameNo = 0, latestTimings = null;
   const kQueries = 512;
   let captureNext = null; // resolve function: the next presented frame is copied out (tests, web screenshots)
@@ -43,14 +44,17 @@ const MacroWebGpu = (() => {
     float32Blend = adapter.features.has("float32-blendable");
     timestamps = adapter.features.has("timestamp-query");
     indirectFirstInstance = adapter.features.has("indirect-first-instance"); // (indirect draws keep our instance = draw << 16 base)
+    const ainfo = adapter.info || {};
+    const subgroups = adapter.features.has("subgroups") && ainfo.subgroupMinSize > 0 && ainfo.subgroupMinSize === ainfo.subgroupMaxSize;
     device = await adapter.requestDevice({
       requiredFeatures: [...(float32Blend ? ["float32-blendable"] : []), ...(timestamps ? ["timestamp-query"] : []),
-                         ...(indirectFirstInstance ? ["indirect-first-instance"] : [])],
+                         ...(indirectFirstInstance ? ["indirect-first-instance"] : []), ...(subgroups ? ["subgroups"] : [])],
       requiredLimits: {
         maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
         maxBufferSize: adapter.limits.maxBufferSize,
       },
     });
+    subgroupSize = subgroups ? ainfo.subgroupMinSize : 0;
     device.lost.then((info) => console.error("MacroEngine WebGPU: device lost:", info.message));
     device.onuncapturederror = (e) => { errors++; console.error("MacroEngine WebGPU error:", e.error.message); };
     const info = adapter.info || {};
@@ -144,6 +148,7 @@ const MacroWebGpu = (() => {
       has_canvas() { return context ? 1 : 0; },
       max_heap_kib() { return device ? Math.floor(Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize) / 1024) : 0; },
       float32_blendable() { return float32Blend ? 1 : 0; },
+      subgroup_size() { return subgroupSize; },
       // Newest finished frame's GPU pass times: words [frame, count, (cmdOffset, ms as f32)...]; 0 = nothing new.
       timings(ptr, maxWords) {
         if (!latestTimings || maxWords < 2) return 0;

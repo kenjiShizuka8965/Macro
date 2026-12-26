@@ -11,6 +11,8 @@
 //     frames late; a plain Readback logs a warning once and stays empty.
 //   - no GPU timestamps (an optional feature): FrameStats::steps has the CPU side only.
 #include "macro/core/Log.hpp"
+#include <algorithm>
+#include <cstdlib>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -31,6 +33,7 @@ MACRO_WGPU_IMPORT(error_count) int wgpu_error_count();
 MACRO_WGPU_IMPORT(has_canvas) int wgpu_has_canvas();
 MACRO_WGPU_IMPORT(max_heap_kib) int wgpu_max_heap_kib();
 MACRO_WGPU_IMPORT(float32_blendable) int wgpu_float32_blendable();
+MACRO_WGPU_IMPORT(subgroup_size) int wgpu_subgroup_size();
 MACRO_WGPU_IMPORT(timings) int wgpu_timings(std::uint32_t* words, int maxWords);
 MACRO_WGPU_IMPORT(pipeline) int wgpu_pipeline(int kind, const char* code, int length, int format, int blend, int mesh);
 MACRO_WGPU_IMPORT(heap) void wgpu_heap(std::uint32_t bytes, std::uint32_t keepBytes);
@@ -67,11 +70,20 @@ public:
         return it != m_heap.textures.end() && it->second.loaded && it->second.version == version;
     }
     bool SupportsStorage() const override { return true; }
+    GpuCapabilities Capabilities() const override {
+        GpuCapabilities c;
+        c.device = Name();
+        c.subgroupSize = m_subgroupSize; // ("subgroups" with a fixed size; 0 otherwise - SubgroupAdd is not used then)
+        return c;
+    }
 
     bool Init(std::string& error) {
         if (!wgpu_available()) { error = "no WebGPU device (the browser has no WebGPU, or MacroWebGpu.init was not awaited)"; return false; }
         m_maxHeapBytes = std::uint64_t(wgpu_max_heap_kib()) * 1024;
         m_float32Blend = wgpu_float32_blendable() != 0;
+        const char* noSubgroups = std::getenv("MACRO_GFX_NO_SUBGROUPS");
+        m_subgroupSize = noSubgroups ? 0u : std::uint32_t(std::max(wgpu_subgroup_size(), 0));
+        SetWgslSubgroups(m_subgroupSize > 0);
         m_copy = Pipeline(kKernelPipeline, kWgslCopy);
         m_pack = Pipeline(kPackPipeline, kWgslPack);
         return true;
@@ -352,6 +364,7 @@ private:
     std::unordered_map<std::uint64_t, int> m_programs;
     std::map<std::uint32_t, int> m_loads;
     std::uint64_t m_heapBytes = 0, m_maxHeapBytes = 0;
+    std::uint32_t m_subgroupSize = 0;
     bool m_float32Blend = false, m_canvas = false, m_warnedReadback = false;
     int m_copy = 0, m_pack = 0, m_present = 0;
     std::unordered_map<std::uint64_t, int> m_kernels;

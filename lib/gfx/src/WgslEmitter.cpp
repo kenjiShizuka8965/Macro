@@ -1,6 +1,7 @@
 // WGSL emitter for kernel graphs (WebGPU). Text, one `let` per live graph node - the same lowering as the SPIR-V
 // emitter (SpirvEmitter.cpp), which is the reference for every case below. Generated code is meant to be readable:
 // MACRO_RENDER_DEBUG=2 prints it.
+#include <algorithm>
 #include <array>
 #include "WgslEmitter.hpp"
 #include <bit>
@@ -9,6 +10,8 @@
 #include "HeapLayout.hpp"
 
 namespace macro::gfx {
+
+namespace { bool g_subgroups = false; } // (SetWgslSubgroups)
 
 namespace {
 
@@ -385,7 +388,11 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: e = MemoryOp(n, i, inputs.size() - storage, storage, s); break;
             case Op::MatMulAcc: e = MatMulOp(n, s); break;
             case Op::MatMulTile: e = TileOp(n, i, s); break;
-            case Op::SubgroupAdd: e = V(n.a); break; // (WebGPU reports subgroupSize 0: never emitted for real)
+            case Op::SubgroupAdd: // subgroupAdd / subgroupInclusiveAdd (the "subgroups" feature, fixed-size subgroups only)
+                if (!g_subgroups) { e = V(n.a); break; } // (not reported then: never emitted for real)
+                e = n.dx == 1 ? "bitcast<vec4f>(" + std::string(n.dy == 1 ? "subgroupInclusiveAdd" : "subgroupAdd") + "(bitcast<vec4u>(" + V(n.a) + ")))"
+                              : std::string(n.dy == 1 ? "subgroupInclusiveAdd" : "subgroupAdd") + "(" + V(n.a) + ")";
+                break;
             case Op::Interlock: e = "vec4f(0.0)"; break; // (no fragment stores on WebGPU: never emitted for real)
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("vec4f(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("vec4f(0.0f)"); break;
@@ -531,9 +538,11 @@ std::string VertexStage(const KernelGraph& g, std::uint32_t varyings, bool mesh,
 
 } // namespace
 
+void SetWgslSubgroups(bool on) noexcept { g_subgroups = on; }
 std::string EmitKernelWgsl(const KernelGraph& graph, std::span<const Format> inputs, Format output, std::size_t storage, bool compute) {
     g_shared = {compute ? graph.sharedWords : 0u, 0u, &graph};
-    return Emit(graph, inputs, output, false, 0, nullptr, false, storage, compute);
+    const bool subgroups = g_subgroups && compute && std::any_of(graph.Nodes().begin(), graph.Nodes().end(), [](const Node& n) { return n.op == Op::SubgroupAdd; });
+    return (subgroups ? "enable subgroups;\n" : "") + Emit(graph, inputs, output, false, 0, nullptr, false, storage, compute);
 }
 std::string EmitRasterWgsl(const KernelGraph& program, std::span<const Format> textures, std::uint32_t varyings, const KernelGraph* vertexProgram, bool mesh,
                            std::uint32_t storage) {

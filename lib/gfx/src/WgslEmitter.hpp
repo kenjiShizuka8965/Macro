@@ -13,6 +13,8 @@
 namespace macro::gfx {
 
 /// `storage`: the last `storage` inputs are storage buffers; `compute`: no image output (effects only).
+/// The device has the "subgroups" feature with one subgroup size (GpuCapabilities::subgroupSize): SubgroupAdd emitted.
+void SetWgslSubgroups(bool on) noexcept;
 std::string EmitKernelWgsl(const KernelGraph& graph, std::span<const Format> inputFormats, Format outputFormat, std::size_t storage = 0, bool compute = false);
 /// A raster program as WGSL with entry points vs / fs: the parameter block is a kernel's with [0] vertex offset and
 /// [3] vertex stride (HeapLayout.hpp); heap bound read-only.
