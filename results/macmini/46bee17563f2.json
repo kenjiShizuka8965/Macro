@@ -1,0 +1,3017 @@
+{
+ "commit": "46bee17563f28037086eedda7f7cc29e7200716c3c62356247d07b5cb0a21402",
+ "commitNumber": 653,
+ "finished": "2026-12-26T08:12:06+00:00",
+ "full": false,
+ "host": {
+  "cpu": "Apple M1",
+  "cpu_flags": [
+   "arm.FEAT_DotProd",
+   "arm.FEAT_FP16",
+   "neon"
+  ],
+  "cpus": 8,
+  "git": "git version 2.54.0 (Apple Git-157)",
+  "gpus": [
+   "Apple M1"
+  ],
+  "machine": "arm64",
+  "metal": "Metal Support: Metal 4",
+  "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.13.5",
+  "ram_gb": 8.0,
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "browsers": {
+   "group": "correctness",
+   "lastPassed": "4e2b856e73058f99d6d8e37bda7e8661018234e8a9cdccb3c1093c2dd081761b",
+   "skipped": "nothing it depends on changed since 4e2b856e7305"
+  },
+  "build": {
+   "exit": 0,
+   "failures": [],
+   "group": "build",
+   "metrics": [],
+   "seconds": 1.2,
+   "tail": [],
+   "timed_out": false
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": "5296cc911077ff78fbfa924b1db6759183961b46ea18502bfaafeea8ccd5be3d",
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "exit": -1,
+   "failures": [
+    "model_viewer crashed on NodePerformanceTest/glTF (exit -6)",
+    "model_viewer crashed on NodePerformanceTest/glTF-Binary (exit -6)"
+   ],
+   "group": "coverage",
+   "metrics": [
+    "coverage media summary: 27 formats, decoded 16, unsupported 6, failed 0, not generated 5",
+    "coverage media image.webp: not generated (this ffmpeg lacks the encoder)",
+    "coverage media image.avif: not generated (this ffmpeg lacks the encoder)",
+    "coverage media image.jxl: not generated (this ffmpeg lacks the encoder)",
+    "coverage media audio.ogg: not generated (this ffmpeg lacks the encoder)",
+    "coverage media video-av1.webm: not generated (this ffmpeg lacks the encoder)",
+    "coverage media image.png: image 320x240",
+    "coverage media image.jpg: image 320x240",
+    "coverage media image.bmp: image 320x240",
+    "coverage media image.tga: image 320x240",
+    "coverage media image.gif: image 320x240",
+    "coverage media image.ppm: image 320x240",
+    "coverage media image.tiff: image 320x240",
+    "coverage media image.qoi: image 320x240",
+    "coverage media image.exr: image 320x240",
+    "coverage media image.hdr: image 320x240",
+    "coverage media audio.wav: audio 2 ch, 48000 Hz, 1.00 s (48000 frames decoded)",
+    "coverage media audio.flac: audio 2 ch, 48000 Hz, 1.00 s (48000 frames decoded)",
+    "coverage media audio.mp3: audio 2 ch, 48000 Hz, 1.00 s (48000 frames decoded)",
+    "coverage media audio.opus: audio 2 ch, 48000 Hz, 1.00 s (48000 frames decoded)",
+    "coverage media audio.m4a: audio 2 ch, 48000 Hz, 1.00 s (48000 frames decoded)",
+    "coverage media audio.aiff: audio 2 ch, 48000 Hz, 1.00 s (48000 frames decoded)",
+    "coverage media video-h264.mp4: UNSUPPORTED: no usable system FFmpeg (libavcodec 58-62 + libswscale)",
+    "coverage media video-h265.mp4: UNSUPPORTED: no usable system FFmpeg (libavcodec 58-62 + libswscale)",
+    "coverage media video-av1.mp4: UNSUPPORTED: no usable system FFmpeg (libavcodec 58-62 + libswscale)",
+    "coverage media video-vp9.webm: UNSUPPORTED: no usable system FFmpeg (libavcodec 58-62 + libswscale)",
+    "coverage media video-h264-10bit.mkv: UNSUPPORTED: no usable system FFmpeg (libavcodec 58-62 + libswscale)",
+    "coverage media video-mjpeg.avi: UNSUPPORTED: no usable system FFmpeg (libavcodec 58-62 + libswscale)",
+    "coverage css summary: 112 properties used by the pages, 112 supported, 0 ignored",
+    "coverage css interaction: exit 0, 20 properties, ignored 0: ",
+    "coverage css interaction2: exit 0, 20 properties, ignored 0: ",
+    "coverage css layout: exit 0, 48 properties, ignored 0: ",
+    "coverage css text: exit 0, 26 properties, ignored 0: ",
+    "coverage css visual: exit 0, 29 properties, ignored 0: ",
+    "coverage gltf summary: 353 files, ok 254, with warnings 99, failed 0, crashed 0",
+    "coverage render summary: 286 models drawn on gfx (desktop), 133 with problems",
+    "coverage gltf extension EXT_lights_image_based: required (load fails) 0, ignored 1",
+    "coverage gltf extension KHR_xmp: required (load fails) 0, ignored 2",
+    "coverage gltf extension KHR_materials_retroreflection: required (load fails) 0, ignored 4",
+    "coverage gltf extension KHR_node_visibility: required (load fails) 0, ignored 8",
+    "coverage gltf extension KHR_materials_dispersion: required (load fails) 0, ignored 8",
+    "coverage gltf extension KHR_materials_volume: required (load fails) 0, ignored 18",
+    "coverage gltf extension KHR_materials_transmission: required (load fails) 0, ignored 20",
+    "coverage gltf extension KHR_materials_anisotropy: required (load fails) 0, ignored 21",
+    "coverage gltf extension KHR_materials_sheen: required (load fails) 0, ignored 28",
+    "coverage gltf extension KHR_materials_specular: required (load fails) 0, ignored 28",
+    "coverage gltf extension KHR_materials_scatter: required (load fails) 0, ignored 32",
+    "coverage gltf extension KHR_materials_clearcoat: required (load fails) 0, ignored 32",
+    "coverage gltf extension KHR_materials_diffuse_transmission: required (load fails) 0, ignored 38",
+    "coverage gltf extension KHR_materials_iridescence: required (load fails) 0, ignored 48",
+    "coverage gltf extension KHR_texture_transform: required (load fails) 0, ignored 77",
+    "coverage gltf ABeautifulGame/glTF: ok",
+    "coverage gltf ABeautifulGame/glTF-Binary: ok",
+    "coverage gltf ABeautifulGame/glTF-Binary-KTX-ETC1S-Draco: ok",
+    "coverage gltf AlphaBlendModeTest/glTF: ok",
+    "coverage gltf AlphaBlendModeTest/glTF-Binary: ok",
+    "coverage gltf AnimatedColorsCube/glTF: ok",
+    "coverage gltf AnimatedColorsCube/glTF-Binary: ok",
+    "coverage gltf AnimatedCube/glTF: ok",
+    "coverage gltf AnimatedMorphCube/glTF: warnings (morph target tangents are ignored)",
+    "coverage gltf AnimatedMorphCube/glTF-Binary: warnings (morph target tangents are ignored)",
+    "coverage gltf AnimatedMorphCube/glTF-Quantized: ok",
+    "coverage gltf AnimatedTriangle/glTF: ok",
+    "coverage gltf AnimatedTriangle/glTF-Embedded: ok",
+    "coverage gltf AnimationPointerUVs/glTF: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTexture is not read yet (its factor is); material extension KHR_materials_diffuse_transmission: diffuseTransmissionTextur)",
+    "coverage gltf AnimationPointerUVs/glTF-Binary: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTexture is not read yet (its factor is); material extension KHR_materials_diffuse_transmission: diffuseTransmissionTextur)",
+    "coverage gltf AnisotropyBarnLamp/glTF: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyBarnLamp/glTF-Binary: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyBarnLamp/glTF-KTX-BasisU: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyDiscTest/glTF: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyDiscTest/glTF-Binary: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyRotationTest/glTF: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyRotationTest/glTF-Binary: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyStrengthTest/glTF: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyStrengthTest/glTF-Binary: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AntiqueCamera/glTF: ok",
+    "coverage gltf AntiqueCamera/glTF-Binary: ok",
+    "coverage gltf AttenuationTest/glTF: ok",
+    "coverage gltf AttenuationTest/glTF-Binary: ok",
+    "coverage gltf Avocado/glTF: ok",
+    "coverage gltf Avocado/glTF-Binary: ok",
+    "coverage gltf Avocado/glTF-Draco: ok",
+    "coverage gltf Avocado/glTF-Quantized: ok",
+    "coverage gltf BarramundiFish/glTF: ok",
+    "coverage gltf BarramundiFish/glTF-Binary: ok",
+    "coverage gltf BarramundiFish/glTF-Draco: ok",
+    "coverage gltf BoomBox/glTF: ok",
+    "coverage gltf BoomBox/glTF-Binary: ok",
+    "coverage gltf BoomBox/glTF-Draco: ok",
+    "coverage gltf BoomBoxWithAxes/glTF: ok",
+    "coverage gltf Box/glTF: ok",
+    "coverage gltf Box/glTF-Binary: ok",
+    "coverage gltf Box/glTF-Draco: ok",
+    "coverage gltf Box/glTF-Embedded: ok",
+    "coverage gltf Box With Spaces/glTF: ok",
+    "coverage gltf BoxAnimated/glTF: ok",
+    "coverage gltf BoxAnimated/glTF-Binary: ok",
+    "coverage gltf BoxAnimated/glTF-Embedded: ok",
+    "coverage gltf BoxInterleaved/glTF: ok",
+    "coverage gltf BoxInterleaved/glTF-Binary: ok",
+    "coverage gltf BoxInterleaved/glTF-Embedded: ok",
+    "coverage gltf BoxTextured/glTF: ok",
+    "coverage gltf BoxTextured/glTF-Binary: ok",
+    "coverage gltf BoxTextured/glTF-Embedded: ok",
+    "coverage gltf BoxTexturedNonPowerOfTwo/glTF: ok",
+    "coverage gltf BoxTexturedNonPowerOfTwo/glTF-Binary: ok",
+    "coverage gltf BoxTexturedNonPowerOfTwo/glTF-Embedded: ok",
+    "coverage gltf BoxVertexColors/glTF: ok",
+    "coverage gltf BoxVertexColors/glTF-Binary: ok",
+    "coverage gltf BoxVertexColors/glTF-Embedded: ok",
+    "coverage gltf BrainStem/glTF: ok",
+    "coverage gltf BrainStem/glTF-Binary: ok",
+    "coverage gltf BrainStem/glTF-Draco: ok",
+    "coverage gltf BrainStem/glTF-Embedded: ok",
+    "coverage gltf BrainStem/glTF-Meshopt: ok",
+    "coverage gltf BrainStem/glTF-Meshopt-EXT: ok",
+    "coverage gltf Cameras/glTF: ok",
+    "coverage gltf Cameras/glTF-Embedded: ok",
+    "coverage gltf CarConcept/GLB: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CarConcept/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CarConcept/glTF-Binary: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CarConcept/glTF-JPG: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CarConcept/glTF-KTX-BasisU-Draco: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CarConcept/glTF-WEBP: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CarbonFibre/glTF: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf CarbonFibre/glTF-Binary: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf CesiumMan/glTF: ok",
+    "coverage gltf CesiumMan/glTF-Binary: ok",
+    "coverage gltf CesiumMan/glTF-Draco: ok",
+    "coverage gltf CesiumMan/glTF-Embedded: ok",
+    "coverage gltf CesiumMilkTruck/glTF: ok",
+    "coverage gltf CesiumMilkTruck/glTF-Binary: ok",
+    "coverage gltf CesiumMilkTruck/glTF-Draco: ok",
+    "coverage gltf CesiumMilkTruck/glTF-Embedded: ok",
+    "coverage gltf ChairDamaskPurplegold/glTF: ok",
+    "coverage gltf ChairDamaskPurplegold/glTF-Binary: ok",
+    "coverage gltf ChronographWatch/glTF: ok",
+    "coverage gltf ChronographWatch/glTF-Binary: ok",
+    "coverage gltf ChronographWatch/glTF-KTX-BasisU: warnings (required extension KHR_materials_transmission is approximated)",
+    "coverage gltf ChronographWatch/glTF-WEBP: warnings (required extension KHR_materials_transmission is approximated)",
+    "coverage gltf ClearCoatCarPaint/glTF: warnings (required extension KHR_materials_clearcoat is approximated)",
+    "coverage gltf ClearCoatCarPaint/glTF-Binary: warnings (required extension KHR_materials_clearcoat is approximated)",
+    "coverage gltf ClearCoatTest/glTF: ok",
+    "coverage gltf ClearCoatTest/glTF-Binary: ok",
+    "coverage gltf ClearcoatWicker/glTF: ok",
+    "coverage gltf ClearcoatWicker/glTF-Binary: ok",
+    "coverage gltf CommercialRefrigerator/glTF: warnings (required extension KHR_materials_transmission is approximated)",
+    "coverage gltf CommercialRefrigerator/glTF-Binary: warnings (required extension KHR_materials_transmission is approximated)",
+    "coverage gltf CompareAlphaCoverage/glTF: ok",
+    "coverage gltf CompareAlphaCoverage/glTF-Binary: ok",
+    "coverage gltf CompareAmbientOcclusion/glTF: ok",
+    "coverage gltf CompareAmbientOcclusion/glTF-Binary: ok",
+    "coverage gltf CompareAnisotropy/glTF: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf CompareAnisotropy/glTF-Binary: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf CompareBaseColor/glTF: warnings (material baseColor texture dielectric: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf CompareBaseColor/glTF-Binary: warnings (material baseColor texture dielectric: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf CompareClearcoat/glTF: ok",
+    "coverage gltf CompareClearcoat/glTF-Binary: ok",
+    "coverage gltf CompareDispersion/glTF: warnings (material extension KHR_materials_dispersion is approximated)",
+    "coverage gltf CompareDispersion/glTF-Binary: warnings (material extension KHR_materials_dispersion is approximated)",
+    "coverage gltf CompareEmissiveStrength/glTF: ok",
+    "coverage gltf CompareEmissiveStrength/glTF-Binary: ok",
+    "coverage gltf CompareIor/glTF: ok",
+    "coverage gltf CompareIor/glTF-Binary: ok",
+    "coverage gltf CompareIridescence/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CompareIridescence/glTF-Binary: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CompareMetallic/glTF: ok",
+    "coverage gltf CompareMetallic/glTF-Binary: ok",
+    "coverage gltf CompareNormal/glTF: ok",
+    "coverage gltf CompareNormal/glTF-Binary: ok",
+    "coverage gltf CompareRoughness/glTF: ok",
+    "coverage gltf CompareRoughness/glTF-Binary: ok",
+    "coverage gltf CompareSheen/glTF: ok",
+    "coverage gltf CompareSheen/glTF-Binary: ok",
+    "coverage gltf CompareSpecular/glTF: ok",
+    "coverage gltf CompareSpecular/glTF-Binary: ok",
+    "coverage gltf CompareTransmission/glTF: ok",
+    "coverage gltf CompareTransmission/glTF-Binary: ok",
+    "coverage gltf CompareVolume/glTF: ok",
+    "coverage gltf CompareVolume/glTF-Binary: ok",
+    "coverage gltf Corset/glTF: ok",
+    "coverage gltf Corset/glTF-Binary: ok",
+    "coverage gltf Corset/glTF-Draco: ok",
+    "coverage gltf Cube/glTF: ok",
+    "coverage gltf CubeVisibility/glTF: warnings (required extension KHR_node_visibility is approximated; animation pointer /nodes/5/extensions/KHR_node_visibility/visible is ignored)",
+    "coverage gltf CubeVisibility/glTF-Binary: warnings (required extension KHR_node_visibility is approximated; animation pointer /nodes/5/extensions/KHR_node_visibility/visible is ignored)",
+    "coverage gltf DamagedHelmet/glTF: ok",
+    "coverage gltf DamagedHelmet/glTF-Binary: ok",
+    "coverage gltf DamagedHelmet/glTF-Embedded: ok",
+    "coverage gltf DiffuseTransmissionPlant/glTF: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTexture is not read yet (its factor is))",
+    "coverage gltf DiffuseTransmissionPlant/glTF-Binary: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTexture is not read yet (its factor is))",
+    "coverage gltf DiffuseTransmissionTeacup/glTF: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionTexture is not read yet (its factor is))",
+    "coverage gltf DiffuseTransmissionTeacup/glTF-Binary: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionTexture is not read yet (its factor is))",
+    "coverage gltf DiffuseTransmissionTest/glTF: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionTexture is not read yet (its factor is); material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTextur)",
+    "coverage gltf DiffuseTransmissionTest/glTF-Binary: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionTexture is not read yet (its factor is); material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTextur)",
+    "coverage gltf DirectionalLight/glTF: ok",
+    "coverage gltf DirectionalLight/glTF-Binary: ok",
+    "coverage gltf DispersionTest/glTF: warnings (material extension KHR_materials_dispersion is approximated)",
+    "coverage gltf DispersionTest/glTF-Binary: warnings (material extension KHR_materials_dispersion is approximated)",
+    "coverage gltf DragonAttenuation/glTF: ok",
+    "coverage gltf DragonAttenuation/glTF-Binary: ok",
+    "coverage gltf DragonAttenuation/glTF-Meshopt: ok",
+    "coverage gltf DragonAttenuation/glTF-Meshopt-EXT: ok",
+    "coverage gltf DragonDispersion/glTF: warnings (material extension KHR_materials_dispersion is approximated)",
+    "coverage gltf DragonDispersion/glTF-Binary: warnings (material extension KHR_materials_dispersion is approximated)",
+    "coverage gltf Duck/glTF: ok",
+    "coverage gltf Duck/glTF-Binary: ok",
+    "coverage gltf Duck/glTF-Draco: ok",
+    "coverage gltf Duck/glTF-Embedded: ok",
+    "coverage gltf Duck/glTF-Quantized: ok",
+    "coverage gltf EmissiveStrengthTest/glTF: ok",
+    "coverage gltf EmissiveStrengthTest/glTF-Binary: ok",
+    "coverage gltf EnvironmentTest/glTF: ok",
+    "coverage gltf EnvironmentTest/glTF-IBL: warnings (extension EXT_lights_image_based is not supported)",
+    "coverage gltf FlightHelmet/glTF: ok",
+    "coverage gltf FlightHelmet/glTF-KTX-BasisU: ok",
+    "coverage gltf Fox/glTF: ok",
+    "coverage gltf Fox/glTF-Binary: ok",
+    "coverage gltf GlamVelvetSofa/glTF: warnings (material GlamVelvetSofa_fabric_navy: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf GlamVelvetSofa/glTF-Binary: warnings (material GlamVelvetSofa_fabric_navy: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf GlassBrokenWindow/glTF: ok",
+    "coverage gltf GlassBrokenWindow/glTF-Binary: ok",
+    "coverage gltf GlassHurricaneCandleHolder/glTF: ok",
+    "coverage gltf GlassHurricaneCandleHolder/glTF-Binary: ok",
+    "coverage gltf GlassVaseFlowers/glTF: ok",
+    "coverage gltf GlassVaseFlowers/glTF-Binary: ok",
+    "coverage gltf IORTestGrid/glTF: ok",
+    "coverage gltf IORTestGrid/glTF-Binary: ok",
+    "coverage gltf InterpolationTest/glTF: ok",
+    "coverage gltf InterpolationTest/glTF-Binary: ok",
+    "coverage gltf IridescenceAbalone/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceAbalone/glTF-Binary: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceDielectricSpheres/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceLamp/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceLamp/glTF-Binary: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceMetallicSpheres/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceSuzanne/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceSuzanne/glTF-Binary: warnings (required extension KHR_materials_iridescence is approximated; material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescentDishWithOlives/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescentDishWithOlives/glTF-Binary: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf Lantern/glTF: ok",
+    "coverage gltf Lantern/glTF-Binary: ok",
+    "coverage gltf Lantern/glTF-Draco: ok",
+    "coverage gltf Lantern/glTF-Quantized: ok",
+    "coverage gltf LightVisibility/glTF: warnings (required extension KHR_node_visibility is approximated; animation pointer /nodes/5/extensions/KHR_node_visibility/visible is ignored)",
+    "coverage gltf LightVisibility/glTF-Binary: warnings (required extension KHR_node_visibility is approximated; animation pointer /nodes/5/extensions/KHR_node_visibility/visible is ignored)",
+    "coverage gltf LightsPunctualLamp/glTF: ok",
+    "coverage gltf LightsPunctualLamp/glTF-Binary: ok",
+    "coverage gltf MandarinOrange/glTF: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTexture is not read yet (its factor is); material extension KHR_materials_diffuse_transmission: diffuseTransmissionTextur)",
+    "coverage gltf MaterialsVariantsShoe/glTF: ok",
+    "coverage gltf MaterialsVariantsShoe/glTF-Binary: ok",
+    "coverage gltf MeshPrimitiveModes/glTF: ok",
+    "coverage gltf MeshPrimitiveModes/glTF-Embedded: ok",
+    "coverage gltf MeshoptCubeTest/glTF: ok",
+    "coverage gltf MeshoptCubeTest/glTF-Meshopt: ok",
+    "coverage gltf MetalRoughSpheres/glTF: ok",
+    "coverage gltf MetalRoughSpheres/glTF-Binary: ok",
+    "coverage gltf MetalRoughSpheres/glTF-Embedded: ok",
+    "coverage gltf MetalRoughSpheresNoTextures/glTF: ok",
+    "coverage gltf MetalRoughSpheresNoTextures/glTF-Binary: ok",
+    "coverage gltf MorphPrimitivesTest/glTF: ok",
+    "coverage gltf MorphPrimitivesTest/glTF-Binary: ok",
+    "coverage gltf MorphPrimitivesTest/glTF-Draco: ok",
+    "coverage gltf MorphStressTest/glTF: ok",
+    "coverage gltf MorphStressTest/glTF-Binary: ok",
+    "coverage gltf MosquitoInAmber/glTF: ok",
+    "coverage gltf MosquitoInAmber/glTF-Binary: ok",
+    "coverage gltf MultiUVTest/glTF: ok",
+    "coverage gltf MultiUVTest/glTF-Binary: ok",
+    "coverage gltf MultiUVTest/glTF-Embedded: ok",
+    "coverage gltf MultipleScenes/glTF: ok",
+    "coverage gltf MultipleScenes/glTF-Embedded: ok",
+    "coverage gltf NegativeScaleTest/glTF: ok",
+    "coverage gltf NegativeScaleTest/glTF-Binary: ok",
+    "coverage gltf NodePerformanceTest/glTF: ok",
+    "coverage gltf NodePerformanceTest/glTF-Binary: ok",
+    "coverage gltf NodeVisibilityTest/glTF: ok",
+    "coverage gltf NodeVisibilityTest/glTF-Binary: ok",
+    "coverage gltf NormalTangentMirrorTest/glTF: ok",
+    "coverage gltf NormalTangentMirrorTest/glTF-Binary: ok",
+    "coverage gltf NormalTangentTest/glTF: ok",
+    "coverage gltf NormalTangentTest/glTF-Binary: ok",
+    "coverage gltf OrientationTest/glTF: ok",
+    "coverage gltf OrientationTest/glTF-Binary: ok",
+    "coverage gltf OrientationTest/glTF-Embedded: ok",
+    "coverage gltf PlaysetLightTest/glTF: ok",
+    "coverage gltf PlaysetLightTest/glTF-Binary: ok",
+    "coverage gltf PointLightIntensityTest/glTF: ok",
+    "coverage gltf PointLightIntensityTest/glTF-Binary: ok",
+    "coverage gltf PotOfCoals/glTF: ok",
+    "coverage gltf PotOfCoals/glTF-Binary: ok",
+    "coverage gltf PotOfCoalsAnimationPointer/glTF: warnings (required extension KHR_materials_specular is approximated; required extension KHR_materials_transmission is approximated; required extension KHR_materials_volume is approximated; animation pointer /ma)",
+    "coverage gltf PotOfCoalsAnimationPointer/glTF-Binary: warnings (required extension KHR_materials_specular is approximated; required extension KHR_materials_transmission is approximated; required extension KHR_materials_volume is approximated; animation pointer /ma)",
+    "coverage gltf PrimitiveModeNormalsTest/glTF: ok",
+    "coverage gltf RecursiveSkeletons/glTF: ok",
+    "coverage gltf RecursiveSkeletons/glTF-Binary: ok",
+    "coverage gltf RiggedFigure/glTF: ok",
+    "coverage gltf RiggedFigure/glTF-Binary: ok",
+    "coverage gltf RiggedFigure/glTF-Draco: ok",
+    "coverage gltf RiggedFigure/glTF-Embedded: ok",
+    "coverage gltf RiggedSimple/glTF: ok",
+    "coverage gltf RiggedSimple/glTF-Binary: ok",
+    "coverage gltf RiggedSimple/glTF-Draco: ok",
+    "coverage gltf RiggedSimple/glTF-Embedded: ok",
+    "coverage gltf ScatterAnemone/glTF: warnings (required extension KHR_materials_transmission is approximated; required extension KHR_materials_volume is approximated; extension KHR_materials_scatter is not supported; material extension KHR_materia)",
+    "coverage gltf ScatterAnemone/glTF-Binary: warnings (required extension KHR_materials_transmission is approximated; required extension KHR_materials_volume is approximated; extension KHR_materials_scatter is not supported; material extension KHR_materia)",
+    "coverage gltf ScatterAnisotropy/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterAnisotropy/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterColorAndDensity/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterColorAndDensity/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterPlant/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterPlant/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterStrength/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterStrength/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterStrengthThin-Walled/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterStrengthThin-Walled/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterTest/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterTest/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatteringSkull/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_dispersion is approximated; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatteringSkull/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_dispersion is approximated; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf SciFiHelmet/glTF: ok",
+    "coverage gltf SheenChair/glTF: warnings (material fabric Mystere Mango Velvet: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf SheenChair/glTF-Binary: warnings (material fabric Mystere Mango Velvet: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf SheenCloth/glTF: warnings (material SheenClothMat: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf SheenTestGrid/glTF: warnings (required extension KHR_materials_sheen is approximated)",
+    "coverage gltf SheenTestGrid/glTF-Binary: warnings (required extension KHR_materials_sheen is approximated)",
+    "coverage gltf SheenWoodLeatherSofa/glTF: warnings (material Frame_Fabric: textures with different KHR_texture_transform on one UV set (the base colour's is used); material Paisley: textures with different KHR_texture_transform on one UV set (the base )",
+    "coverage gltf SheenWoodLeatherSofa/glTF-Binary: warnings (material Frame_Fabric: textures with different KHR_texture_transform on one UV set (the base colour's is used); material Paisley: textures with different KHR_texture_transform on one UV set (the base )",
+    "coverage gltf SimpleInstancing/glTF: ok",
+    "coverage gltf SimpleInstancing/glTF-Binary: ok",
+    "coverage gltf SimpleMaterial/glTF: ok",
+    "coverage gltf SimpleMaterial/glTF-Embedded: ok",
+    "coverage gltf SimpleMeshes/glTF: ok",
+    "coverage gltf SimpleMeshes/glTF-Embedded: ok",
+    "coverage gltf SimpleMorph/glTF: ok",
+    "coverage gltf SimpleMorph/glTF-Embedded: ok",
+    "coverage gltf SimpleSkin/glTF: ok",
+    "coverage gltf SimpleSkin/glTF-Embedded: ok",
+    "coverage gltf SimpleSparseAccessor/glTF: ok",
+    "coverage gltf SimpleSparseAccessor/glTF-Embedded: ok",
+    "coverage gltf SimpleTexture/glTF: ok",
+    "coverage gltf SimpleTexture/glTF-Embedded: ok",
+    "coverage gltf SpecGlossVsMetalRough/glTF: ok",
+    "coverage gltf SpecGlossVsMetalRough/glTF-Binary: ok",
+    "coverage gltf SpecularSilkPouf/glTF: warnings (required extension KHR_materials_specular is approximated; required extension KHR_materials_sheen is approximated)",
+    "coverage gltf SpecularSilkPouf/glTF-Binary: warnings (required extension KHR_materials_specular is approximated; required extension KHR_materials_sheen is approximated)",
+    "coverage gltf SpecularTest/glTF: ok",
+    "coverage gltf SpecularTest/glTF-Binary: ok",
+    "coverage gltf Sponza/glTF: ok",
+    "coverage gltf StainedGlassLamp/glTF: ok",
+    "coverage gltf StainedGlassLamp/glTF-JPG-PNG: ok",
+    "coverage gltf StainedGlassLamp/glTF-KTX-BasisU: ok",
+    "coverage gltf SunglassesKhronos/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf SunglassesKhronos/glTF-Binary: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf SunglassesKhronos/glTF-Draco: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf Suzanne/glTF: ok",
+    "coverage gltf TextureCoordinateTest/glTF: ok",
+    "coverage gltf TextureCoordinateTest/glTF-Binary: ok",
+    "coverage gltf TextureCoordinateTest/glTF-Embedded: ok",
+    "coverage gltf TextureEncodingTest/glTF: ok",
+    "coverage gltf TextureEncodingTest/glTF-Binary: ok",
+    "coverage gltf TextureLinearInterpolationTest/glTF: ok",
+    "coverage gltf TextureLinearInterpolationTest/glTF-Binary: ok",
+    "coverage gltf TextureSettingsTest/glTF: ok",
+    "coverage gltf TextureSettingsTest/glTF-Binary: ok",
+    "coverage gltf TextureSettingsTest/glTF-Embedded: ok",
+    "coverage gltf TextureTransformMultiTest/glTF: ok",
+    "coverage gltf TextureTransformMultiTest/glTF-Binary: ok",
+    "coverage gltf TextureTransformTest/glTF: ok",
+    "coverage gltf ToyCar/glTF: warnings (material Fabric: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf ToyCar/glTF-Binary: warnings (material Fabric: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf TrafficCone/glTF: warnings (extension KHR_materials_retroreflection is not supported; material extension KHR_materials_retroreflection is approximated)",
+    "coverage gltf TrafficCone/glTF-Binary: warnings (extension KHR_materials_retroreflection is not supported; material extension KHR_materials_retroreflection is approximated)",
+    "coverage gltf TransmissionOrderTest/glTF: ok",
+    "coverage gltf TransmissionOrderTest/glTF-Binary: ok",
+    "coverage gltf TransmissionRoughnessTest/glTF: ok",
+    "coverage gltf TransmissionRoughnessTest/glTF-Binary: ok",
+    "coverage gltf TransmissionTest/glTF: warnings (extension KHR_xmp is not supported)",
+    "coverage gltf TransmissionTest/glTF-Binary: warnings (extension KHR_xmp is not supported)",
+    "coverage gltf TransmissionThinwallTestGrid/glTF: ok",
+    "coverage gltf TransmissionThinwallTestGrid/glTF-Binary: ok",
+    "coverage gltf Triangle/glTF: ok",
+    "coverage gltf Triangle/glTF-Embedded: ok",
+    "coverage gltf TriangleWithoutIndices/glTF: ok",
+    "coverage gltf TriangleWithoutIndices/glTF-Embedded: ok",
+    "coverage gltf TwoSidedPlane/glTF: ok",
+    "coverage gltf USDShaderBallForGltf/glTF: ok",
+    "coverage gltf USDShaderBallForGltf/glTF-Binary: ok",
+    "coverage gltf Unicode\u2764\u267bTest/glTF: ok",
+    "coverage gltf Unicode\u2764\u267bTest/glTF-Binary: ok",
+    "coverage gltf UnlitTest/glTF: ok",
+    "coverage gltf UnlitTest/glTF-Binary: ok",
+    "coverage gltf VertexColorTest/glTF: ok",
+    "coverage gltf VertexColorTest/glTF-Binary: ok",
+    "coverage gltf VertexColorTest/glTF-Embedded: ok",
+    "coverage gltf VirtualCity/glTF: ok",
+    "coverage gltf VirtualCity/glTF-Binary: ok",
+    "coverage gltf VirtualCity/glTF-Draco: ok",
+    "coverage gltf VirtualCity/glTF-Embedded: ok",
+    "coverage gltf WaterBottle/glTF: ok",
+    "coverage gltf WaterBottle/glTF-Binary: ok",
+    "coverage gltf WaterBottle/glTF-Draco: ok",
+    "coverage gltf XmpMetadataRoundedCube/glTF: ok",
+    "coverage gltf XmpMetadataRoundedCube/glTF-Binary: ok",
+    "coverage render ABeautifulGame/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ABeautifulGame/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ABeautifulGame/glTF-Binary-KTX-ETC1S-Draco: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render AlphaBlendModeTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render AlphaBlendModeTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render AnimationPointerUVs/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render AnimationPointerUVs/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render BarramundiFish/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render BarramundiFish/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render BoomBoxWithAxes/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CarConcept/GLB: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CarConcept/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CarConcept/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CarbonFibre/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CarbonFibre/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ChairDamaskPurplegold/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ChairDamaskPurplegold/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ChronographWatch/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ChronographWatch/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ClearCoatTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ClearCoatTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CommercialRefrigerator/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CommercialRefrigerator/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CompareAmbientOcclusion/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CompareAmbientOcclusion/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CompareBaseColor/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CompareBaseColor/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CompareDispersion/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CompareDispersion/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CompareEmissiveStrength/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CompareEmissiveStrength/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CompareSpecular/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CompareSpecular/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CompareVolume/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render CompareVolume/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render Corset/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render Corset/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render DiffuseTransmissionPlant/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render DiffuseTransmissionPlant/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render DiffuseTransmissionTeacup/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render DiffuseTransmissionTeacup/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render DiffuseTransmissionTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render DiffuseTransmissionTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render DirectionalLight/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render DirectionalLight/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render EnvironmentTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render FlightHelmet/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render GlamVelvetSofa/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render GlamVelvetSofa/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render GlassBrokenWindow/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render GlassBrokenWindow/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render GlassHurricaneCandleHolder/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render GlassHurricaneCandleHolder/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render IridescenceAbalone/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render IridescenceAbalone/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render IridescenceDielectricSpheres/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render IridescenceLamp/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render IridescenceLamp/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render IridescenceMetallicSpheres/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render IridescenceSuzanne/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render IridescenceSuzanne/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render IridescentDishWithOlives/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render IridescentDishWithOlives/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render Lantern/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render Lantern/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render LightVisibility/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render LightVisibility/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render LightsPunctualLamp/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render LightsPunctualLamp/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render MaterialsVariantsShoe/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render MaterialsVariantsShoe/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render MeshPrimitiveModes/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render MorphStressTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render MorphStressTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render MultiUVTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render MultiUVTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render NodePerformanceTest/glTF: exit -6",
+    "coverage render NodePerformanceTest/glTF-Binary: exit -6",
+    "coverage render NormalTangentMirrorTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render NormalTangentMirrorTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render NormalTangentTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render NormalTangentTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render PlaysetLightTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render PlaysetLightTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render PotOfCoals/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render PotOfCoals/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render PotOfCoalsAnimationPointer/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render PotOfCoalsAnimationPointer/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render PrimitiveModeNormalsTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterAnemone/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterAnemone/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterAnisotropy/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterAnisotropy/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterColorAndDensity/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterColorAndDensity/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterPlant/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterPlant/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterStrength/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterStrength/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterStrengthThin-Walled/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterStrengthThin-Walled/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatterTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatteringSkull/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ScatteringSkull/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render SciFiHelmet/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render SheenChair/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render SheenChair/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render SheenWoodLeatherSofa/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render SheenWoodLeatherSofa/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render SimpleInstancing/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render SimpleInstancing/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render StainedGlassLamp/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TextureEncodingTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TextureEncodingTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TextureLinearInterpolationTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TextureLinearInterpolationTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TextureTransformMultiTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TextureTransformMultiTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ToyCar/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render ToyCar/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TrafficCone/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TrafficCone/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TransmissionOrderTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TransmissionOrderTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TransmissionRoughnessTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TransmissionRoughnessTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TransmissionTest/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render TransmissionTest/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render USDShaderBallForGltf/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render USDShaderBallForGltf/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render VirtualCity/glTF: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)",
+    "coverage render VirtualCity/glTF-Binary: exit 0 ([ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarch)"
+   ],
+   "seconds": 235.2,
+   "tail": [],
+   "timed_out": false
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "5296cc911077ff78fbfa924b1db6759183961b46ea18502bfaafeea8ccd5be3d",
+   "skipped": "nothing it depends on changed since 5296cc911077"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "5296cc911077ff78fbfa924b1db6759183961b46ea18502bfaafeea8ccd5be3d",
+   "skipped": "nothing it depends on changed since 5296cc911077"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "5296cc911077ff78fbfa924b1db6759183961b46ea18502bfaafeea8ccd5be3d",
+   "skipped": "nothing it depends on changed since 5296cc911077"
+  },
+  "p2p": {
+   "group": "correctness",
+   "lastPassed": "5296cc911077ff78fbfa924b1db6759183961b46ea18502bfaafeea8ccd5be3d",
+   "skipped": "nothing it depends on changed since 5296cc911077"
+  },
+  "raster": {
+   "group": "perf",
+   "lastPassed": "5296cc911077ff78fbfa924b1db6759183961b46ea18502bfaafeea8ccd5be3d",
+   "skipped": "nothing it depends on changed since 5296cc911077"
+  },
+  "render-validate": {
+   "group": "perf",
+   "lastPassed": "4e2b856e73058f99d6d8e37bda7e8661018234e8a9cdccb3c1093c2dd081761b",
+   "skipped": "nothing it depends on changed since 4e2b856e7305"
+  },
+  "stress": {
+   "exit": -1,
+   "failures": [
+    "stress lights2d: [ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarchiver/gpuarchiver-2aec92/applegpu_g13g': cannot write '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/T/com.apple.MTLCompilerService//default-04ce03.metallib': expecting 'fragment' stage in pipeline no. '11'",
+    "stress radiance2d: [ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarchiver/gpuarchiver-f4bb23/applegpu_g13g': cannot write '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/T/com.apple.MTLCompilerService//default-59678f.metallib': expecting 'fragment' stage in pipeline no. '17'"
+   ],
+   "group": "perf",
+   "machine_load": {
+    "busy": false,
+    "cpus": 8,
+    "load1": 2.71,
+    "others": [
+     "WindowServer 31%"
+    ]
+   },
+   "metrics": [
+    "stress display: desktop",
+    "stress entities: exit 0 in 0.1 s, p50 0.12 ms, p99 0.13 ms, cpu 0.12 ms",
+    "stress entities | [INFO]  [Stress] entities scale 0.05: alive 5000, created 500/s, destroyed 500/s, Each pass 0.01 ms (avg of 360)",
+    "stress entities | counters: cpu 0.09 s",
+    "stress voices: exit 0 in 0.1 s, p50 0.02 ms, p99 0.02 ms, cpu 0.02 ms",
+    "stress voices | [INFO]  [Stress] voices scale 0.25: emitters 48, voices started 48, actively mixed 48, refused 0, callback voices 16/16",
+    "stress voices | counters: cpu 0.06 s",
+    "stress physics2d: exit 0 in 0.1 s, p50 0.14 ms, p99 0.19 ms, cpu 0.15 ms",
+    "stress physics2d | [INFO]  [Stress] physics2d scale 0.1: bodies 500, steps 360, step 0.12 ms (avg), sleeping 0",
+    "stress physics2d | counters: cpu 0.10 s",
+    "stress physics3d: exit 0 in 0.1 s, p50 0.03 ms, p99 0.11 ms, cpu 0.03 ms",
+    "stress physics3d | [INFO]  [Stress] physics3d scale 0.1: bodies 200, steps 360, step 0.03 ms (avg), sleeping 200",
+    "stress physics3d | counters: cpu 0.06 s",
+    "stress assets: exit 0 in 0.4 s, p50 0.02 ms, p99 0.03 ms, cpu 0.02 ms",
+    "stress assets | [INFO]  [Stress] assets scale 0.25: 60 files, async 0.09 s, sync 0.00 s, peak frame 5.82 ms while loading",
+    "stress assets | counters: cpu 0.29 s",
+    "stress sprites: exit 0 in 0.6 s, p50 0.45 ms, p99 9.88 ms, cpu 0.30 ms",
+    "stress sprites | [INFO]  [Stress] sprites scale 0.05: 2500 sprites/frame, frame 0.69 ms (avg of 240), peak 18.33 ms",
+    "stress sprites | counters: cpu 0.39 s, 8.81 mJ/frame, cpu 2.40 J, gpu 0.24 J, ane 0.00 J, combined 2.64 J",
+    "stress lights2d: exit 0 in 24.0 s, p50 78.65 ms, p99 85.06 ms, cpu 78.65 ms",
+    "stress lights2d | [INFO]  [Stress] lights2d scale 1: 16 lights, 64 occluders, frame 77.65 ms (avg of 240), peak 171.63 ms",
+    "stress lights2d | counters: cpu 7.78 s, 440.66 mJ/frame, cpu 53.09 J, gpu 79.11 J, ane 0.00 J, combined 132.20 J",
+    "stress radiance2d: exit 0 in 2.9 s, p50 8.21 ms, p99 10.31 ms, cpu 8.35 ms",
+    "stress radiance2d | [INFO]  [Stress] radiance2d scale 1: 16 lights, 64 occluders, frame 8.30 ms (avg of 240), peak 69.25 ms",
+    "stress radiance2d | counters: cpu 1.96 s, 46.76 mJ/frame, cpu 8.07 J, gpu 5.96 J, ane 0.00 J, combined 14.03 J"
+   ],
+   "runs": {
+    "assets-4": {
+     "child_sys_s": 0.05,
+     "child_user_s": 0.24,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
+     "frame_ms": {
+      "avg_ms": 0.0235,
+      "cpu_avg_ms": 0.0231,
+      "max_ms": 0.4868,
+      "p50_ms": 0.0222,
+      "p999_ms": 0.4868,
+      "p99_ms": 0.0305
+     },
+     "frames": 600,
+     "top_systems_ms": [
+      {
+       "avg": 105.5568,
+       "max": 105.6875,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 60.0,
+       "max": 60.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 0.0212,
+       "max": 0.484,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.0115,
+       "max": 0.0196,
+       "name": "begin: Platform"
+      },
+      {
+       "avg": 0.0091,
+       "max": 0.4713,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.0043,
+       "max": 0.0137,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_s": 0.435
+    },
+    "entities-0": {
+     "child_sys_s": 0.03,
+     "child_user_s": 0.06,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
+     "frame_ms": {
+      "avg_ms": 0.1231,
+      "cpu_avg_ms": 0.123,
+      "max_ms": 0.1626,
+      "p50_ms": 0.123,
+      "p999_ms": 0.1626,
+      "p99_ms": 0.1267
+     },
+     "frames": 360,
+     "top_systems_ms": [
+      {
+       "avg": 5000.0,
+       "max": 5000.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 21.1217,
+       "max": 21.1406,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0685,
+       "max": 0.108,
+       "name": "phase: fixed steps"
+      },
+      {
+       "avg": 0.0538,
+       "max": 0.056,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.0537,
+       "max": 0.0558,
+       "name": "system: Transform.ResolveLate"
+      },
+      {
+       "avg": 0.0536,
+       "max": 0.0583,
+       "name": "system: Transform.ResolveFixed"
+      },
+      {
+       "avg": 0.0075,
+       "max": 0.0428,
+       "name": "system: Stress.Entities"
+      }
+     ],
+     "wall_s": 0.095
+    },
+    "lights2d-6": {
+     "child_sys_s": 0.48,
+     "child_user_s": 7.3,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 132.198,
+      "cpu": 53.089,
+      "gpu": 79.115
+     },
+     "energy_total_j": 132.198,
+     "frame_ms": {
+      "avg_ms": 78.7203,
+      "cpu_avg_ms": 78.6484,
+      "max_ms": 155.5729,
+      "p50_ms": 78.65,
+      "p999_ms": 155.5729,
+      "p99_ms": 85.0588
+     },
+     "frames": 300,
+     "j_per_frame": 0.44066,
+     "top_systems_ms": [
+      {
+       "avg": 282.0,
+       "max": 282.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 282.0,
+       "max": 282.0,
+       "name": "draws from Stress.Lights2D"
+      },
+      {
+       "avg": 118.4971,
+       "max": 118.6875,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 78.7292,
+       "max": 81.7245,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 78.6666,
+       "max": 81.6604,
+       "name": "gpu: present to the window"
+      },
+      {
+       "avg": 78.6355,
+       "max": 81.6267,
+       "name": "gpu: draws from clear on (one pass)"
+      },
+      {
+       "avg": 77.9059,
+       "max": 155.5538,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 77.6136,
+       "max": 155.2141,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 23.992
+    },
+    "physics2d-2": {
+     "child_sys_s": 0.02,
+     "child_user_s": 0.08,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
+     "frame_ms": {
+      "avg_ms": 0.1485,
+      "cpu_avg_ms": 0.1484,
+      "max_ms": 0.1973,
+      "p50_ms": 0.1397,
+      "p999_ms": 0.1973,
+      "p99_ms": 0.1925
+     },
+     "frames": 360,
+     "top_systems_ms": [
+      {
+       "avg": 500.0,
+       "max": 500.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 22.5524,
+       "max": 22.7188,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.1405,
+       "max": 0.1895,
+       "name": "phase: fixed steps"
+      },
+      {
+       "avg": 0.1322,
+       "max": 0.181,
+       "name": "system: Stress.Physics2D"
+      },
+      {
+       "avg": 0.0073,
+       "max": 0.0078,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.0073,
+       "max": 0.0077,
+       "name": "system: Transform.ResolveFixed"
+      },
+      {
+       "avg": 0.0072,
+       "max": 0.0077,
+       "name": "system: Transform.ResolveLate"
+      }
+     ],
+     "wall_s": 0.101
+    },
+    "physics3d-3": {
+     "child_sys_s": 0.02,
+     "child_user_s": 0.04,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
+     "frame_ms": {
+      "avg_ms": 0.0339,
+      "cpu_avg_ms": 0.0338,
+      "max_ms": 0.1205,
+      "p50_ms": 0.0327,
+      "p999_ms": 0.1205,
+      "p99_ms": 0.107
+     },
+     "frames": 360,
+     "top_systems_ms": [
+      {
+       "avg": 200.0,
+       "max": 200.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 21.6592,
+       "max": 21.8125,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0331,
+       "max": 0.1198,
+       "name": "phase: fixed steps"
+      },
+      {
+       "avg": 0.0328,
+       "max": 0.1194,
+       "name": "system: Stress.Physics3D"
+      },
+      {
+       "avg": 0.0001,
+       "max": 0.0002,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.0,
+       "max": 0.0002,
+       "name": "end: Stress"
+      },
+      {
+       "avg": 0.0,
+       "max": 0.0,
+       "name": "begin: Stress"
+      }
+     ],
+     "wall_s": 0.056
+    },
+    "radiance2d-7": {
+     "child_sys_s": 0.15,
+     "child_user_s": 1.81,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 14.027,
+      "cpu": 8.071,
+      "gpu": 5.955
+     },
+     "energy_total_j": 14.027,
+     "frame_ms": {
+      "avg_ms": 8.399,
+      "cpu_avg_ms": 8.3457,
+      "max_ms": 69.2931,
+      "p50_ms": 8.2127,
+      "p999_ms": 69.2931,
+      "p99_ms": 10.3134
+     },
+     "frames": 300,
+     "j_per_frame": 0.046757,
+     "top_systems_ms": [
+      {
+       "avg": 282.0,
+       "max": 282.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 282.0,
+       "max": 282.0,
+       "name": "draws from Stress.Lights2D"
+      },
+      {
+       "avg": 117.236,
+       "max": 117.4062,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 8.3582,
+       "max": 69.2775,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 8.2944,
+       "max": 69.2327,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 8.1788,
+       "max": 12.308,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 7.5425,
+       "max": 11.3769,
+       "name": "gpu: present to the window"
+      },
+      {
+       "avg": 7.5117,
+       "max": 11.3274,
+       "name": "gpu: draws from clear on (one pass)"
+      }
+     ],
+     "wall_s": 2.901
+    },
+    "sprites-5": {
+     "child_sys_s": 0.09,
+     "child_user_s": 0.3,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 2.644,
+      "cpu": 2.402,
+      "gpu": 0.241
+     },
+     "energy_total_j": 2.644,
+     "frame_ms": {
+      "avg_ms": 0.7258,
+      "cpu_avg_ms": 0.299,
+      "max_ms": 16.4937,
+      "p50_ms": 0.4495,
+      "p999_ms": 16.4937,
+      "p99_ms": 9.8845
+     },
+     "frames": 300,
+     "j_per_frame": 0.008813,
+     "top_systems_ms": [
+      {
+       "avg": 2500.0,
+       "max": 2500.0,
+       "name": "draws from Stress.Sprites"
+      },
+      {
+       "avg": 2500.0,
+       "max": 2500.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 101.3675,
+       "max": 101.5,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: textures"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.7206,
+       "max": 16.4887,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.685,
+       "max": 16.4732,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.591
+    },
+    "voices-1": {
+     "child_sys_s": 0.03,
+     "child_user_s": 0.03,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_missing": "powermetrics needs sudo: add `<user> ALL=(root) NOPASSWD: /usr/bin/powermetrics` to sudoers",
+     "frame_ms": {
+      "avg_ms": 0.0238,
+      "cpu_avg_ms": 0.0237,
+      "max_ms": 0.0258,
+      "p50_ms": 0.0237,
+      "p999_ms": 0.0258,
+      "p99_ms": 0.0249
+     },
+     "frames": 360,
+     "top_systems_ms": [
+      {
+       "avg": 50.0,
+       "max": 50.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 31.9669,
+       "max": 32.0,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.0218,
+       "max": 0.0229,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.0125,
+       "max": 0.0132,
+       "name": "system: Audio.Update"
+      },
+      {
+       "avg": 0.0048,
+       "max": 0.0051,
+       "name": "system: SpatialAudio.Update"
+      },
+      {
+       "avg": 0.0026,
+       "max": 0.0029,
+       "name": "system: Stress.Voices.Count"
+      }
+     ],
+     "wall_s": 0.103
+    }
+   },
+   "seconds": 28.3,
+   "tail": [],
+   "timed_out": false
+  },
+  "tas": {
+   "group": "usage",
+   "lastPassed": "4e2b856e73058f99d6d8e37bda7e8661018234e8a9cdccb3c1093c2dd081761b",
+   "skipped": "nothing it depends on changed since 4e2b856e7305"
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "4e2b856e73058f99d6d8e37bda7e8661018234e8a9cdccb3c1093c2dd081761b",
+   "skipped": "nothing it depends on changed since 4e2b856e7305"
+  },
+  "usage": {
+   "exit": -1,
+   "failures": [
+    "usage ui-scene-gfx: [ERROR] [metal] cannot save the binary archive: Failed to generate machO:error: cannot pack '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/C//com.apple.gpuarchiver/gpuarchiver-51f8b1/applegpu_g13g': cannot write '/var/folders/55/x7y7h85x4zgfj386vm1drcc00000gn/T/com.apple.MTLCompilerService//default-5d3faf.metallib': missing 'vertex' stage in pipeline no. '11'"
+   ],
+   "group": "usage",
+   "machine_load": {
+    "busy": false,
+    "cpus": 8,
+    "load1": 1.79,
+    "others": []
+   },
+   "metrics": [
+    "usage display: desktop",
+    "usage fox-anim-gl: exit 0 in 3.6 s, frames 540, p50 4.99 ms, p99 10.70 ms, cpu 4.96 ms, latency 4.90 ms, simd neon, peak RAM 146 MB",
+    "usage fox-anim-gl | counters: cpu 2.60 s, 38.28 mJ/frame, cpu 2.69 J, gpu 20.31 J, ane 0.00 J, combined 22.96 J",
+    "usage fox-anim-gl | gpu: whole frame (command buffer): avg 5.024 max 5.968",
+    "usage fox-anim-gl | system: Render.Submit: avg 4.525 max 6.007",
+    "usage fox-anim-gl | render: execute (without waits): avg 4.439 max 5.928",
+    "usage fox-anim-gl | gfx: wait for a free frame slot: avg 2.765 max 4.137",
+    "usage fox-anim-gl | gfx: layout, record: avg 1.092 max 1.545",
+    "usage fox-anim-gl | gpu: 3D shadow 7 atlas: avg 0.958 max 1.109",
+    "usage fox-anim-gl | gpu: 3D lit: avg 0.633 max 0.736",
+    "usage fox-anim-gl | gpu: 3D smaa 7.weights: avg 0.567 max 0.630",
+    "usage fox-anim-gl | gfx: 3D scene: record views (draws, shadows, programs): avg 0.387 max 0.534",
+    "usage fox-anim-gl | gpu: 3D shadow map (skinned): avg 0.351 max 0.516",
+    "usage fox-anim-gfx: exit 0 in 3.6 s, frames 540, p50 5.04 ms, p99 7.40 ms, cpu 4.96 ms, latency 4.91 ms, simd neon, peak RAM 146 MB",
+    "usage fox-anim-gfx | counters: cpu 2.60 s, 38.26 mJ/frame, cpu 2.58 J, gpu 20.39 J, ane 0.00 J, combined 22.96 J",
+    "usage fox-anim-gfx | gpu: whole frame (command buffer): avg 5.026 max 5.551",
+    "usage fox-anim-gfx | system: Render.Submit: avg 4.539 max 5.830",
+    "usage fox-anim-gfx | render: execute (without waits): avg 4.455 max 5.734",
+    "usage fox-anim-gfx | gfx: wait for a free frame slot: avg 2.762 max 4.104",
+    "usage fox-anim-gfx | gfx: layout, record: avg 1.111 max 1.595",
+    "usage fox-anim-gfx | gpu: 3D shadow 7 atlas: avg 0.951 max 1.099",
+    "usage fox-anim-gfx | gpu: 3D lit: avg 0.632 max 0.737",
+    "usage fox-anim-gfx | gpu: 3D smaa 7.weights: avg 0.566 max 0.639",
+    "usage fox-anim-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.385 max 0.524",
+    "usage fox-anim-gfx | gpu: 3D shadow map (skinned): avg 0.355 max 0.533",
+    "usage cesium-gfx: exit 0 in 3.7 s, frames 540, p50 5.11 ms, p99 9.55 ms, cpu 5.04 ms, latency 5.05 ms, simd neon, peak RAM 152 MB",
+    "usage cesium-gfx | counters: cpu 2.63 s, 40.00 mJ/frame, cpu 3.31 J, gpu 20.71 J, ane 0.00 J, combined 24.00 J",
+    "usage cesium-gfx | gpu: whole frame (command buffer): avg 5.115 max 5.527",
+    "usage cesium-gfx | system: Render.Submit: avg 4.680 max 37.873",
+    "usage cesium-gfx | render: execute (without waits): avg 4.532 max 6.417",
+    "usage cesium-gfx | gfx: wait for a free frame slot: avg 2.873 max 4.822",
+    "usage cesium-gfx | gfx: layout, record: avg 1.091 max 1.679",
+    "usage cesium-gfx | gpu: 3D shadow 7 atlas: avg 0.948 max 1.158",
+    "usage cesium-gfx | gpu: 3D lit: avg 0.660 max 0.763",
+    "usage cesium-gfx | gpu: 3D smaa 7.weights: avg 0.559 max 0.633",
+    "usage cesium-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.370 max 0.603",
+    "usage cesium-gfx | gpu: 3D shadow map (skinned): avg 0.357 max 0.592",
+    "usage cesium-software: exit 0 in 7.0 s, frames 59, p50 108.64 ms, p99 207.54 ms, cpu 111.79 ms, latency 111.01 ms, simd neon, peak RAM 494 MB",
+    "usage cesium-software | counters: cpu 31.82 s, 1892.87 mJ/frame, cpu 113.49 J, gpu 0.09 J, ane 0.00 J, combined 113.57 J",
+    "usage cesium-software | system: Render.Submit: avg 108.585 max 123.462",
+    "usage cesium-software | render: execute (without waits): avg 108.574 max 123.442",
+    "usage cesium-software | gfx: 3D lit: avg 31.853 max 36.566",
+    "usage cesium-software | gfx: 3D smaa 7.weights: avg 18.422 max 21.464",
+    "usage cesium-software | gfx: 3D shadow 7 atlas: avg 17.146 max 20.028",
+    "usage cesium-software | gfx: 3D shadow map (skinned): avg 9.098 max 9.395",
+    "usage cesium-software | gfx: shapes 0: avg 7.782 max 9.085",
+    "usage cesium-software | gfx: 3D smaa 7: avg 7.063 max 8.772",
+    "usage cesium-software | gfx: 3D shadow map: avg 4.502 max 5.818",
+    "usage cesium-software | gfx: 3D smaa 7.edges: avg 4.384 max 5.042",
+    "usage helmet-gl: exit 0 in 2.9 s, frames 540, p50 3.66 ms, p99 5.27 ms, cpu 3.68 ms, latency 3.64 ms, simd neon, peak RAM 412 MB",
+    "usage helmet-gl | counters: cpu 2.30 s, 32.45 mJ/frame, cpu 3.00 J, gpu 17.36 J, ane 0.00 J, combined 19.47 J",
+    "usage helmet-gl | gpu: whole frame (command buffer): avg 3.731 max 5.548",
+    "usage helmet-gl | system: Render.Submit: avg 3.372 max 4.991",
+    "usage helmet-gl | render: execute (without waits): avg 3.296 max 4.914",
+    "usage helmet-gl | gfx: wait for a free frame slot: avg 1.958 max 3.346",
+    "usage helmet-gl | gpu: 3D shadow 13 atlas: avg 1.121 max 1.288",
+    "usage helmet-gl | gfx: layout, record: avg 0.741 max 1.741",
+    "usage helmet-gl | gpu: 3D lit: avg 0.725 max 0.824",
+    "usage helmet-gl | gpu: 3D smaa 13.weights: avg 0.557 max 0.627",
+    "usage helmet-gl | gfx: 3D scene: record views (draws, shadows, programs): avg 0.410 max 0.559",
+    "usage helmet-gl | gpu: 3D smaa 13: avg 0.329 max 0.437",
+    "usage helmet-gfx: exit 0 in 2.9 s, frames 540, p50 3.68 ms, p99 4.81 ms, cpu 3.66 ms, latency 3.63 ms, simd neon, peak RAM 412 MB",
+    "usage helmet-gfx | counters: cpu 2.26 s, 35.51 mJ/frame, cpu 3.03 J, gpu 18.27 J, ane 0.00 J, combined 21.30 J",
+    "usage helmet-gfx | gpu: whole frame (command buffer): avg 3.721 max 5.516",
+    "usage helmet-gfx | system: Render.Submit: avg 3.363 max 5.108",
+    "usage helmet-gfx | render: execute (without waits): avg 3.290 max 5.026",
+    "usage helmet-gfx | gfx: wait for a free frame slot: avg 1.996 max 3.327",
+    "usage helmet-gfx | gpu: 3D shadow 13 atlas: avg 1.120 max 1.307",
+    "usage helmet-gfx | gfx: layout, record: avg 0.722 max 1.788",
+    "usage helmet-gfx | gpu: 3D lit: avg 0.715 max 0.830",
+    "usage helmet-gfx | gpu: 3D smaa 13.weights: avg 0.556 max 0.627",
+    "usage helmet-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.393 max 0.535",
+    "usage helmet-gfx | gpu: 3D smaa 13: avg 0.329 max 0.438",
+    "usage sponza-gl: exit 0 in 14.4 s, frames 240, p50 43.86 ms, p99 47.96 ms, cpu 43.60 ms, latency 43.36 ms, simd neon, peak RAM 1025 MB",
+    "usage sponza-gl | counters: cpu 8.27 s, 189.86 mJ/frame, cpu 9.18 J, gpu 47.77 J, ane 0.00 J, combined 56.96 J",
+    "usage sponza-gl | gpu: whole frame (command buffer): avg 43.679 max 45.699",
+    "usage sponza-gl | system: Render.Submit: avg 42.928 max 45.602",
+    "usage sponza-gl | render: execute (without waits): avg 42.876 max 45.542",
+    "usage sponza-gl | gfx: wait for a free frame slot: avg 29.942 max 33.032",
+    "usage sponza-gl | gpu: 3D lit: avg 29.151 max 30.314",
+    "usage sponza-gl | gfx: layout, record: avg 8.710 max 10.702",
+    "usage sponza-gl | gfx: 3D scene: record views (draws, shadows, programs): avg 3.152 max 3.608",
+    "usage sponza-gl | gpu: 3D shadow 233 atlas: avg 1.081 max 1.168",
+    "usage sponza-gl | gpu: 3D cull: avg 0.751 max 0.785",
+    "usage sponza-gl | gfx: frame shape hash (plan cache key): avg 0.550 max 0.595",
+    "usage splats-1m-gl: exit 0 in 35.7 s, frames 140, p50 174.62 ms, p99 176.61 ms, cpu 174.93 ms, latency 174.47 ms, simd neon, peak RAM 626 MB",
+    "usage splats-1m-gl | counters: cpu 35.57 s, 459.37 mJ/frame, cpu 91.56 J, gpu 0.31 J, ane 0.00 J, combined 91.87 J",
+    "usage splats-1m-gl | system: Render.Submit: avg 174.365 max 176.502",
+    "usage splats-1m-gl | render: execute (without waits): avg 174.358 max 176.496",
+    "usage splats-1m-gl | gfx: 3D scene: record views (draws, shadows, programs): avg 146.153 max 148.281",
+    "usage splats-1m-gl | gfx: frame content hash (skip unchanged frames): avg 28.169 max 28.478",
+    "usage splats-1m-gl | system: Render.Begin: avg 0.020 max 0.025",
+    "usage splats-1m-gl | gfx: gfx: renderer, not itemised: avg 0.007 max 0.011",
+    "usage splats-1m-gl | gfx: frame shape hash (plan cache key): avg 0.003 max 0.003",
+    "usage splats-1m-gl | gfx: 2D device: record frame (programs, textures): avg 0.003 max 0.004",
+    "usage splats-1m-gl | gfx: 2D device: expand sprites to vertices: avg 0.002 max 0.003",
+    "usage splats-1m-gl | gfx: 2D device: other: avg 0.001 max 0.001",
+    "usage splats-1m-gfx: exit 0 in 35.7 s, frames 140, p50 174.78 ms, p99 176.58 ms, cpu 175.03 ms, latency 174.58 ms, simd neon, peak RAM 626 MB",
+    "usage splats-1m-gfx | counters: cpu 35.62 s, 473.32 mJ/frame, cpu 94.37 J, gpu 0.30 J, ane 0.00 J, combined 94.67 J",
+    "usage splats-1m-gfx | system: Render.Submit: avg 174.469 max 176.397",
+    "usage splats-1m-gfx | render: execute (without waits): avg 174.462 max 176.390",
+    "usage splats-1m-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 146.256 max 148.214",
+    "usage splats-1m-gfx | gfx: frame content hash (skip unchanged frames): avg 28.169 max 28.507",
+    "usage splats-1m-gfx | system: Render.Begin: avg 0.021 max 0.034",
+    "usage splats-1m-gfx | gfx: gfx: renderer, not itemised: avg 0.006 max 0.010",
+    "usage splats-1m-gfx | gfx: frame shape hash (plan cache key): avg 0.003 max 0.003",
+    "usage splats-1m-gfx | gfx: 2D device: record frame (programs, textures): avg 0.003 max 0.004",
+    "usage splats-1m-gfx | gfx: 2D device: expand sprites to vertices: avg 0.002 max 0.006",
+    "usage splats-1m-gfx | gfx: 2D device: other: avg 0.001 max 0.002",
+    "usage splats-250k-sh3-gl: exit 0 in 11.4 s, frames 140, p50 53.80 ms, p99 55.46 ms, cpu 53.95 ms, latency 53.81 ms, simd neon, peak RAM 464 MB",
+    "usage splats-250k-sh3-gl | counters: cpu 11.32 s, 168.14 mJ/frame, cpu 33.52 J, gpu 0.10 J, ane 0.00 J, combined 33.63 J",
+    "usage splats-250k-sh3-gl | system: Render.Submit: avg 53.693 max 54.318",
+    "usage splats-250k-sh3-gl | render: execute (without waits): avg 53.687 max 54.313",
+    "usage splats-250k-sh3-gl | gfx: 3D scene: record views (draws, shadows, programs): avg 46.610 max 47.249",
+    "usage splats-250k-sh3-gl | gfx: frame content hash (skip unchanged frames): avg 7.051 max 7.320",
+    "usage splats-250k-sh3-gl | system: Render.Begin: avg 0.020 max 0.026",
+    "usage splats-250k-sh3-gl | gfx: gfx: renderer, not itemised: avg 0.006 max 0.009",
+    "usage splats-250k-sh3-gl | gfx: frame shape hash (plan cache key): avg 0.003 max 0.003",
+    "usage splats-250k-sh3-gl | gfx: 2D device: record frame (programs, textures): avg 0.003 max 0.003",
+    "usage splats-250k-sh3-gl | gfx: 2D device: expand sprites to vertices: avg 0.001 max 0.002",
+    "usage splats-250k-sh3-gl | gfx: 2D device: other: avg 0.001 max 0.001",
+    "usage splats-250k-sh3-gfx: exit 0 in 11.4 s, frames 140, p50 53.86 ms, p99 55.60 ms, cpu 54.02 ms, latency 53.88 ms, simd neon, peak RAM 464 MB",
+    "usage splats-250k-sh3-gfx | counters: cpu 11.34 s, 169.56 mJ/frame, cpu 33.80 J, gpu 0.11 J, ane 0.00 J, combined 33.91 J",
+    "usage splats-250k-sh3-gfx | system: Render.Submit: avg 53.763 max 54.308",
+    "usage splats-250k-sh3-gfx | render: execute (without waits): avg 53.757 max 54.302",
+    "usage splats-250k-sh3-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 46.681 max 47.244",
+    "usage splats-250k-sh3-gfx | gfx: frame content hash (skip unchanged frames): avg 7.051 max 7.358",
+    "usage splats-250k-sh3-gfx | system: Render.Begin: avg 0.021 max 0.027",
+    "usage splats-250k-sh3-gfx | gfx: gfx: renderer, not itemised: avg 0.006 max 0.006",
+    "usage splats-250k-sh3-gfx | gfx: frame shape hash (plan cache key): avg 0.003 max 0.003",
+    "usage splats-250k-sh3-gfx | gfx: 2D device: record frame (programs, textures): avg 0.003 max 0.003",
+    "usage splats-250k-sh3-gfx | gfx: 2D device: expand sprites to vertices: avg 0.002 max 0.004",
+    "usage splats-250k-sh3-gfx | gfx: 2D device: other: avg 0.001 max 0.001",
+    "usage sponza-gfx: exit 0 in 14.4 s, frames 240, p50 44.07 ms, p99 47.84 ms, cpu 43.81 ms, latency 43.56 ms, simd neon, peak RAM 1024 MB",
+    "usage sponza-gfx | counters: cpu 8.26 s, 190.86 mJ/frame, cpu 9.22 J, gpu 48.04 J, ane 0.00 J, combined 57.26 J",
+    "usage sponza-gfx | gpu: whole frame (command buffer): avg 43.881 max 46.553",
+    "usage sponza-gfx | system: Render.Submit: avg 43.125 max 46.895",
+    "usage sponza-gfx | render: execute (without waits): avg 43.074 max 46.848",
+    "usage sponza-gfx | gfx: wait for a free frame slot: avg 30.097 max 33.111",
+    "usage sponza-gfx | gpu: 3D lit: avg 29.401 max 31.625",
+    "usage sponza-gfx | gfx: layout, record: avg 8.781 max 10.764",
+    "usage sponza-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 3.129 max 3.656",
+    "usage sponza-gfx | gpu: 3D shadow 233 atlas: avg 1.083 max 1.159",
+    "usage sponza-gfx | gpu: 3D cull: avg 0.759 max 0.797",
+    "usage sponza-gfx | gfx: frame shape hash (plan cache key): avg 0.550 max 0.639",
+    "usage sponza-gfx-small: exit 0 in 7.1 s, frames 240, p50 19.44 ms, p99 21.40 ms, cpu 19.35 ms, latency 19.28 ms, simd neon, peak RAM 1025 MB",
+    "usage sponza-gfx-small | counters: cpu 5.23 s, 55.38 mJ/frame, cpu 10.31 J, gpu 6.30 J, ane 0.00 J, combined 16.61 J",
+    "usage sponza-gfx-small | gpu: whole frame (command buffer): avg 19.354 max 20.833",
+    "usage sponza-gfx-small | system: Render.Submit: avg 19.027 max 20.501",
+    "usage sponza-gfx-small | render: execute (without waits): avg 18.999 max 20.474",
+    "usage sponza-gfx-small | gfx: wait for a free frame slot: avg 11.906 max 13.463",
+    "usage sponza-gfx-small | gfx: layout, record: avg 4.620 max 5.262",
+    "usage sponza-gfx-small | gpu: 3D lit: avg 3.925 max 4.064",
+    "usage sponza-gfx-small | gfx: 3D scene: record views (draws, shadows, programs): avg 1.863 max 2.200",
+    "usage sponza-gfx-small | gpu: 3D shadow 233 atlas: avg 0.960 max 1.037",
+    "usage sponza-gfx-small | gpu: 3D cull: avg 0.870 max 0.955",
+    "usage sponza-gfx-small | gfx: frame shape hash (plan cache key): avg 0.339 max 0.396",
+    "usage sponza-gl-small: exit 0 in 7.1 s, frames 240, p50 19.39 ms, p99 22.02 ms, cpu 19.33 ms, latency 19.25 ms, simd neon, peak RAM 1025 MB",
+    "usage sponza-gl-small | counters: cpu 5.25 s, 55.11 mJ/frame, cpu 10.25 J, gpu 6.29 J, ane 0.00 J, combined 16.53 J",
+    "usage sponza-gl-small | gpu: whole frame (command buffer): avg 19.333 max 20.819",
+    "usage sponza-gl-small | system: Render.Submit: avg 19.000 max 20.742",
+    "usage sponza-gl-small | render: execute (without waits): avg 18.973 max 20.715",
+    "usage sponza-gl-small | gfx: wait for a free frame slot: avg 11.776 max 13.573",
+    "usage sponza-gl-small | gfx: layout, record: avg 4.704 max 5.265",
+    "usage sponza-gl-small | gpu: 3D lit: avg 3.924 max 4.062",
+    "usage sponza-gl-small | gfx: 3D scene: record views (draws, shadows, programs): avg 1.878 max 2.180",
+    "usage sponza-gl-small | gpu: 3D shadow 233 atlas: avg 0.960 max 1.031",
+    "usage sponza-gl-small | gpu: 3D cull: avg 0.870 max 0.992",
+    "usage sponza-gl-small | gfx: frame shape hash (plan cache key): avg 0.341 max 0.396",
+    "usage morph-gfx: exit 0 in 1.8 s, frames 240, p50 3.96 ms, p99 5.31 ms, cpu 3.96 ms, latency 3.93 ms, simd neon, peak RAM 138 MB",
+    "usage morph-gfx | counters: cpu 1.33 s, 40.26 mJ/frame, cpu 1.92 J, gpu 10.16 J, ane 0.00 J, combined 12.08 J",
+    "usage morph-gfx | gpu: whole frame (command buffer): avg 4.026 max 5.223",
+    "usage morph-gfx | system: Render.Submit: avg 3.655 max 4.941",
+    "usage morph-gfx | render: execute (without waits): avg 3.580 max 4.887",
+    "usage morph-gfx | gfx: wait for a free frame slot: avg 2.075 max 3.228",
+    "usage morph-gfx | gpu: 3D shadow 8 atlas: avg 1.107 max 1.283",
+    "usage morph-gfx | gpu: 3D lit: avg 0.953 max 1.129",
+    "usage morph-gfx | gfx: layout, record: avg 0.835 max 1.212",
+    "usage morph-gfx | gpu: 3D smaa 8.weights: avg 0.553 max 0.615",
+    "usage morph-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 0.468 max 0.593",
+    "usage morph-gfx | gpu: 3D tone map 8: avg 0.340 max 0.386",
+    "usage utf8-name-gl: exit 0 in 1.0 s, frames 119, p50 3.63 ms, p99 12.85 ms, cpu 4.34 ms, latency 4.20 ms, simd neon, peak RAM 136 MB",
+    "usage utf8-name-gl | counters: cpu 0.69 s, 51.57 mJ/frame, cpu 2.06 J, gpu 4.18 J, ane 0.00 J, combined 6.19 J",
+    "usage utf8-name-gl | gpu: whole frame (command buffer): avg 3.661 max 8.090",
+    "usage utf8-name-gl | system: Render.Submit: avg 3.520 max 12.812",
+    "usage utf8-name-gl | render: execute (without waits): avg 3.379 max 8.789",
+    "usage utf8-name-gl | gfx: wait for a free frame slot: avg 2.594 max 5.081",
+    "usage utf8-name-gl | gpu: 3D shadow 7 atlas: avg 1.128 max 1.506",
+    "usage utf8-name-gl | gpu: 3D lit: avg 0.622 max 1.002",
+    "usage utf8-name-gl | gpu: 3D smaa 7.weights: avg 0.567 max 1.300",
+    "usage utf8-name-gl | gfx: layout, record: avg 0.460 max 7.794",
+    "usage utf8-name-gl | gpu: 3D smaa 7: avg 0.325 max 0.432",
+    "usage utf8-name-gl | gpu: 3D tone map 7: avg 0.264 max 0.372",
+    "usage vr-avatar-gfx: exit 0 in 8.3 s, frames 240, p50 25.00 ms, p99 27.65 ms, cpu 24.97 ms, latency 24.86 ms, simd neon, peak RAM 443 MB",
+    "usage vr-avatar-gfx | counters: cpu 4.53 s, 126.64 mJ/frame, cpu 7.79 J, gpu 30.20 J, ane 0.00 J, combined 37.99 J",
+    "usage vr-avatar-gfx | gpu: whole frame (command buffer): avg 24.986 max 25.270",
+    "usage vr-avatar-gfx | system: Render.Submit: avg 24.191 max 25.359",
+    "usage vr-avatar-gfx | render: execute (without waits): avg 24.145 max 25.317",
+    "usage vr-avatar-gfx | gfx: wait for a free frame slot: avg 15.035 max 16.564",
+    "usage vr-avatar-gfx | gpu: 3D lit: avg 10.122 max 10.292",
+    "usage vr-avatar-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 5.766 max 6.675",
+    "usage vr-avatar-gfx | gfx: layout, record: avg 2.495 max 2.983",
+    "usage vr-avatar-gfx | gpu: 3D smaa 21.weights: avg 1.324 max 1.327",
+    "usage vr-avatar-gfx | gpu: 3D cull occlusion: avg 0.918 max 0.949",
+    "usage vr-avatar-gfx | gpu: 3D depth + motion: avg 0.849 max 1.012",
+    "usage ui-gl: exit 0 in 0.6 s, frames 240, p50 0.05 ms, p99 0.06 ms, cpu 0.05 ms, latency 0.05 ms, simd neon, peak RAM 122 MB",
+    "usage ui-gl | counters: cpu 0.50 s, 11.05 mJ/frame, cpu 2.47 J, gpu 0.45 J, ane 0.00 J, combined 3.32 J",
+    "usage ui-gl | system: Render.Submit: avg 0.023 max 0.028",
+    "usage ui-gl | render: execute (without waits): avg 0.020 max 0.025",
+    "usage ui-gl | gfx: frame content hash (skip unchanged frames): avg 0.013 max 0.018",
+    "usage ui-gl | system: Render.Begin: avg 0.003 max 0.004",
+    "usage ui-gl | gfx: 2D device: record frame (programs, textures): avg 0.002 max 0.002",
+    "usage ui-gl | gfx: 2D device: expand sprites to vertices: avg 0.001 max 0.002",
+    "usage ui-gl | gfx: 2D device: other: avg 0.000 max 0.001",
+    "usage ui-gl | gfx: gfx: renderer, not itemised: avg 0.000 max 0.000",
+    "usage ui-gl | gfx: frame shape hash (plan cache key): avg 0.000 max 0.000",
+    "usage ui-gl | system: Render.Animate: avg 0.000 max 0.000",
+    "usage ui-gfx: exit 0 in 0.6 s, frames 240, p50 0.05 ms, p99 0.06 ms, cpu 0.05 ms, latency 0.05 ms, simd neon, peak RAM 122 MB",
+    "usage ui-gfx | counters: cpu 0.49 s, 8.81 mJ/frame, cpu 2.57 J, gpu 0.06 J, ane 0.00 J, combined 2.64 J",
+    "usage ui-gfx | system: Render.Submit: avg 0.023 max 0.029",
+    "usage ui-gfx | render: execute (without waits): avg 0.020 max 0.026",
+    "usage ui-gfx | gfx: frame content hash (skip unchanged frames): avg 0.013 max 0.014",
+    "usage ui-gfx | system: Render.Begin: avg 0.004 max 0.004",
+    "usage ui-gfx | gfx: 2D device: record frame (programs, textures): avg 0.002 max 0.004",
+    "usage ui-gfx | gfx: 2D device: expand sprites to vertices: avg 0.001 max 0.007",
+    "usage ui-gfx | gfx: 2D device: other: avg 0.000 max 0.001",
+    "usage ui-gfx | gfx: gfx: renderer, not itemised: avg 0.000 max 0.000",
+    "usage ui-gfx | gfx: frame shape hash (plan cache key): avg 0.000 max 0.000",
+    "usage ui-gfx | system: Render.Animate: avg 0.000 max 0.000",
+    "usage ui-media-gl: exit 0 in 0.7 s, frames 340, p50 0.04 ms, p99 0.05 ms, cpu 0.04 ms, latency 0.04 ms, simd neon, peak RAM 211 MB",
+    "usage ui-media-gl | counters: cpu 0.58 s, 7.16 mJ/frame, cpu 2.81 J, gpu 0.06 J, ane 0.00 J, combined 2.86 J",
+    "usage ui-media-gl | system: Render.Submit: avg 0.005 max 0.010",
+    "usage ui-media-gl | system: Render.Begin: avg 0.004 max 0.009",
+    "usage ui-media-gl | render: execute (without waits): avg 0.003 max 0.007",
+    "usage ui-media-gl | gfx: 2D device: record frame (programs, textures): avg 0.000 max 0.001",
+    "usage ui-media-gl | gfx: gfx: renderer, not itemised: avg 0.000 max 0.001",
+    "usage ui-media-gl | gfx: 2D device: other: avg 0.000 max 0.000",
+    "usage ui-media-gl | gfx: frame content hash (skip unchanged frames): avg 0.000 max 0.000",
+    "usage ui-media-gl | gfx: frame shape hash (plan cache key): avg 0.000 max 0.000",
+    "usage ui-media-gl | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage ui-media-gl | system: Render.Animate: avg 0.000 max 0.000",
+    "usage ui-media-gfx: exit 0 in 0.7 s, frames 340, p50 0.04 ms, p99 0.05 ms, cpu 0.04 ms, latency 0.04 ms, simd neon, peak RAM 211 MB",
+    "usage ui-media-gfx | counters: cpu 0.57 s, 7.09 mJ/frame, cpu 2.78 J, gpu 0.05 J, ane 0.00 J, combined 2.84 J",
+    "usage ui-media-gfx | system: Render.Submit: avg 0.005 max 0.014",
+    "usage ui-media-gfx | system: Render.Begin: avg 0.004 max 0.008",
+    "usage ui-media-gfx | render: execute (without waits): avg 0.003 max 0.004",
+    "usage ui-media-gfx | gfx: 2D device: record frame (programs, textures): avg 0.000 max 0.001",
+    "usage ui-media-gfx | gfx: gfx: renderer, not itemised: avg 0.000 max 0.000",
+    "usage ui-media-gfx | gfx: 2D device: other: avg 0.000 max 0.000",
+    "usage ui-media-gfx | gfx: frame content hash (skip unchanged frames): avg 0.000 max 0.000",
+    "usage ui-media-gfx | gfx: frame shape hash (plan cache key): avg 0.000 max 0.000",
+    "usage ui-media-gfx | system: Render.Animate: avg 0.000 max 0.000",
+    "usage ui-media-gfx | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage ui-scene-gfx: exit 0 in 0.8 s, frames 240, p50 0.08 ms, p99 2.47 ms, cpu 0.32 ms, latency 0.36 ms, simd neon, peak RAM 215 MB, 1 error lines",
+    "usage ui-scene-gfx | counters: cpu 0.60 s, 11.03 mJ/frame, cpu 3.23 J, gpu 0.08 J, ane 0.00 J, combined 3.31 J",
+    "usage ui-scene-gfx | system: Render.Submit: avg 0.324 max 54.439",
+    "usage ui-scene-gfx | render: execute (without waits): avg 0.280 max 54.431",
+    "usage ui-scene-gfx | gfx: gfx: renderer, not itemised: avg 0.227 max 54.382",
+    "usage ui-scene-gfx | gpu: whole frame (command buffer): avg 0.059 max 0.684",
+    "usage ui-scene-gfx | gpu: present to the window: avg 0.054 max 0.643",
+    "usage ui-scene-gfx | gpu: draws from clear on (one pass): avg 0.050 max 0.580",
+    "usage ui-scene-gfx | gfx: next drawable (VSync): avg 0.042 max 2.160",
+    "usage ui-scene-gfx | gfx: frame content hash (skip unchanged frames): avg 0.027 max 0.033",
+    "usage ui-scene-gfx | gfx: 2D device: record frame (programs, textures): avg 0.008 max 0.028",
+    "usage ui-scene-gfx | system: Render.Begin: avg 0.005 max 0.026",
+    "usage audio-lab: exit 0 in 0.9 s, frames 240, p50 0.83 ms, p99 1.00 ms, cpu 0.35 ms, latency 0.83 ms, simd neon, peak RAM 120 MB",
+    "usage audio-lab | counters: cpu 0.57 s, 13.80 mJ/frame, cpu 3.70 J, gpu 0.44 J, ane 0.00 J, combined 4.14 J",
+    "usage audio-lab | system: Render.Submit: avg 0.774 max 1.117",
+    "usage audio-lab | gfx: next drawable (VSync): avg 0.489 max 1.013",
+    "usage audio-lab | render: execute (without waits): avg 0.279 max 0.671",
+    "usage audio-lab | gfx: wait for a free frame slot: avg 0.209 max 0.604",
+    "usage audio-lab | gpu: whole frame (command buffer): avg 0.181 max 0.886",
+    "usage audio-lab | gpu: present to the window: avg 0.113 max 0.187",
+    "usage audio-lab | gpu: draws from clear on (one pass): avg 0.088 max 0.159",
+    "usage audio-lab | gfx: layout, record: avg 0.044 max 0.090",
+    "usage audio-lab | system: Render.Begin: avg 0.010 max 0.017",
+    "usage audio-lab | gpu: upload frame data: avg 0.007 max 0.045"
+   ],
+   "runs": {
+    "audio-lab": {
+     "child_sys_s": 0.11,
+     "child_user_s": 0.46,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 4.139,
+      "cpu": 3.696,
+      "gpu": 0.436
+     },
+     "energy_total_j": 4.139,
+     "frame_ms": {
+      "avg_ms": 0.8363,
+      "cpu_avg_ms": 0.3472,
+      "max_ms": 2.2855,
+      "p50_ms": 0.8275,
+      "p999_ms": 2.2855,
+      "p99_ms": 0.9988
+     },
+     "frames": 300,
+     "j_per_frame": 0.013797,
+     "top_systems_ms": [
+      {
+       "avg": 361.0,
+       "max": 361.0,
+       "name": "draws from Lab.Draw"
+      },
+      {
+       "avg": 361.0,
+       "max": 361.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 120.0923,
+       "max": 120.1875,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 4.0,
+       "max": 4.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 4.0,
+       "max": 4.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 0.8305,
+       "max": 2.2795,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.7972,
+       "max": 1.1411,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.854
+    },
+    "cesium-gfx": {
+     "child_sys_s": 0.85,
+     "child_user_s": 1.78,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 23.998,
+      "cpu": 3.311,
+      "gpu": 20.713
+     },
+     "energy_total_j": 23.998,
+     "frame_ms": {
+      "avg_ms": 5.1484,
+      "cpu_avg_ms": 5.0407,
+      "max_ms": 38.2185,
+      "p50_ms": 5.1101,
+      "p999_ms": 38.2185,
+      "p99_ms": 9.5474
+     },
+     "frames": 600,
+     "j_per_frame": 0.039997,
+     "top_systems_ms": [
+      {
+       "avg": 293.7833,
+       "max": 294.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 293.7833,
+       "max": 294.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 151.151,
+       "max": 151.4688,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 5.9059,
+       "max": 6.2506,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 5.1151,
+       "max": 5.5271,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 5.0546,
+       "max": 38.1775,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 4.9024,
+       "max": 38.0452,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 4.6799,
+       "max": 37.8727,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_s": 3.713
+    },
+    "cesium-software": {
+     "child_sys_s": 0.39,
+     "child_user_s": 31.43,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 113.572,
+      "cpu": 113.486,
+      "gpu": 0.087
+     },
+     "energy_total_j": 113.572,
+     "frame_ms": {
+      "avg_ms": 111.8016,
+      "cpu_avg_ms": 111.7908,
+      "max_ms": 207.5357,
+      "p50_ms": 108.6448,
+      "p999_ms": 207.5357,
+      "p99_ms": 207.5357
+     },
+     "frames": 60,
+     "j_per_frame": 1.892867,
+     "top_systems_ms": [
+      {
+       "avg": 297.8207,
+       "max": 486.7031,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 111.0132,
+       "max": 178.2561,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 108.6213,
+       "max": 123.5865,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 108.5847,
+       "max": 123.4623,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 108.5737,
+       "max": 123.4415,
+       "name": "render: execute (without waits)"
+      },
+      {
+       "avg": 93.9492,
+       "max": 94.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 93.9492,
+       "max": 94.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 31.8531,
+       "max": 36.5658,
+       "name": "gfx: 3D lit"
+      }
+     ],
+     "wall_s": 7.029
+    },
+    "fox-anim-gfx": {
+     "child_sys_s": 0.85,
+     "child_user_s": 1.75,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 22.958,
+      "cpu": 2.579,
+      "gpu": 20.389
+     },
+     "energy_total_j": 22.958,
+     "frame_ms": {
+      "avg_ms": 5.0061,
+      "cpu_avg_ms": 4.9613,
+      "max_ms": 11.6561,
+      "p50_ms": 5.0424,
+      "p999_ms": 11.6561,
+      "p99_ms": 7.4037
+     },
+     "frames": 600,
+     "j_per_frame": 0.038263,
+     "top_systems_ms": [
+      {
+       "avg": 292.1148,
+       "max": 293.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 292.1148,
+       "max": 293.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 144.8324,
+       "max": 145.2188,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 6.1149,
+       "max": 6.2241,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 5.0264,
+       "max": 5.5512,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 4.9137,
+       "max": 6.1845,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 4.7606,
+       "max": 6.0588,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 4.539,
+       "max": 5.8302,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_s": 3.612
+    },
+    "fox-anim-gl": {
+     "child_sys_s": 0.86,
+     "child_user_s": 1.74,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 22.965,
+      "cpu": 2.688,
+      "gpu": 20.307
+     },
+     "energy_total_j": 22.965,
+     "frame_ms": {
+      "avg_ms": 5.0087,
+      "cpu_avg_ms": 4.9617,
+      "max_ms": 12.0844,
+      "p50_ms": 4.9897,
+      "p999_ms": 12.0844,
+      "p99_ms": 10.7039
+     },
+     "frames": 600,
+     "j_per_frame": 0.038275,
+     "top_systems_ms": [
+      {
+       "avg": 292.113,
+       "max": 293.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 292.113,
+       "max": 293.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 144.9927,
+       "max": 145.4531,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 6.1088,
+       "max": 6.2042,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 5.0238,
+       "max": 5.9684,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 4.901,
+       "max": 6.3511,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 4.7464,
+       "max": 6.2237,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 4.5248,
+       "max": 6.0071,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_s": 3.6
+    },
+    "helmet-gfx": {
+     "child_sys_s": 0.73,
+     "child_user_s": 1.53,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 21.305,
+      "cpu": 3.034,
+      "gpu": 18.272
+     },
+     "energy_total_j": 21.305,
+     "frame_ms": {
+      "avg_ms": 3.707,
+      "cpu_avg_ms": 3.6628,
+      "max_ms": 10.4805,
+      "p50_ms": 3.6786,
+      "p999_ms": 10.4805,
+      "p99_ms": 4.8115
+     },
+     "frames": 600,
+     "j_per_frame": 0.035508,
+     "top_systems_ms": [
+      {
+       "avg": 331.451,
+       "max": 331.9688,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 95.0,
+       "max": 95.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 95.0,
+       "max": 95.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 7.0734,
+       "max": 7.3229,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 3.7209,
+       "max": 5.5155,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 3.6316,
+       "max": 5.4028,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 3.4847,
+       "max": 5.225,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 3.3634,
+       "max": 5.1081,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_s": 2.947
+    },
+    "helmet-gl": {
+     "child_sys_s": 0.75,
+     "child_user_s": 1.55,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 19.47,
+      "cpu": 3.003,
+      "gpu": 17.357
+     },
+     "energy_total_j": 19.47,
+     "frame_ms": {
+      "avg_ms": 3.7215,
+      "cpu_avg_ms": 3.6775,
+      "max_ms": 9.7733,
+      "p50_ms": 3.6597,
+      "p999_ms": 9.7733,
+      "p99_ms": 5.2692
+     },
+     "frames": 600,
+     "j_per_frame": 0.03245,
+     "top_systems_ms": [
+      {
+       "avg": 331.2757,
+       "max": 331.7656,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 95.0,
+       "max": 95.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 95.0,
+       "max": 95.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 7.2727,
+       "max": 7.3201,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 3.7305,
+       "max": 5.5478,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 3.643,
+       "max": 5.2802,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 3.4968,
+       "max": 5.134,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 3.3724,
+       "max": 4.9909,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_s": 2.938
+    },
+    "morph-gfx": {
+     "child_sys_s": 0.39,
+     "child_user_s": 0.94,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 12.079,
+      "cpu": 1.923,
+      "gpu": 10.156
+     },
+     "energy_total_j": 12.079,
+     "frame_ms": {
+      "avg_ms": 4.0085,
+      "cpu_avg_ms": 3.9635,
+      "max_ms": 10.0458,
+      "p50_ms": 3.9629,
+      "p999_ms": 10.0458,
+      "p99_ms": 5.3054
+     },
+     "frames": 300,
+     "j_per_frame": 0.040263,
+     "top_systems_ms": [
+      {
+       "avg": 136.789,
+       "max": 137.3594,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 92.0,
+       "max": 92.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 92.0,
+       "max": 92.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 6.8514,
+       "max": 6.9863,
+       "name": "GPU power (W)"
+      },
+      {
+       "avg": 4.0257,
+       "max": 5.2226,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 3.9284,
+       "max": 5.2632,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 3.7807,
+       "max": 5.0765,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 3.6552,
+       "max": 4.9407,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_s": 1.791
+    },
+    "splats-1m-gfx": {
+     "child_sys_s": 0.24,
+     "child_user_s": 35.38,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 94.665,
+      "cpu": 94.366,
+      "gpu": 0.3
+     },
+     "energy_total_j": 94.665,
+     "frame_ms": {
+      "avg_ms": 175.0397,
+      "cpu_avg_ms": 175.0325,
+      "max_ms": 177.7778,
+      "p50_ms": 174.7779,
+      "p999_ms": 177.7778,
+      "p99_ms": 176.5825
+     },
+     "frames": 200,
+     "j_per_frame": 0.473325,
+     "top_systems_ms": [
+      {
+       "avg": 534.1576,
+       "max": 625.9531,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 174.5827,
+       "max": 176.5157,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 174.5035,
+       "max": 176.4315,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 174.469,
+       "max": 176.3972,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 174.4616,
+       "max": 176.3899,
+       "name": "render: execute (without waits)"
+      },
+      {
+       "avg": 146.2556,
+       "max": 148.2139,
+       "name": "gfx: 3D scene: record views (draws, shadows, programs)"
+      },
+      {
+       "avg": 97.0,
+       "max": 97.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 97.0,
+       "max": 97.0,
+       "name": "draws from Viewer.Draw"
+      }
+     ],
+     "wall_s": 35.668
+    },
+    "splats-1m-gl": {
+     "child_sys_s": 0.24,
+     "child_user_s": 35.33,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 91.874,
+      "cpu": 91.562,
+      "gpu": 0.31
+     },
+     "energy_total_j": 91.874,
+     "frame_ms": {
+      "avg_ms": 174.9325,
+      "cpu_avg_ms": 174.9257,
+      "max_ms": 177.5383,
+      "p50_ms": 174.6187,
+      "p999_ms": 177.5383,
+      "p99_ms": 176.6091
+     },
+     "frames": 200,
+     "j_per_frame": 0.45937,
+     "top_systems_ms": [
+      {
+       "avg": 533.8974,
+       "max": 625.6875,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 174.4741,
+       "max": 176.6013,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 174.398,
+       "max": 176.5341,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 174.3648,
+       "max": 176.5022,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 174.3585,
+       "max": 176.4957,
+       "name": "render: execute (without waits)"
+      },
+      {
+       "avg": 146.1533,
+       "max": 148.281,
+       "name": "gfx: 3D scene: record views (draws, shadows, programs)"
+      },
+      {
+       "avg": 97.0,
+       "max": 97.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 97.0,
+       "max": 97.0,
+       "name": "draws from Viewer.Draw"
+      }
+     ],
+     "wall_s": 35.659
+    },
+    "splats-250k-sh3-gfx": {
+     "child_sys_s": 0.14,
+     "child_user_s": 11.2,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 33.913,
+      "cpu": 33.804,
+      "gpu": 0.109
+     },
+     "energy_total_j": 33.913,
+     "frame_ms": {
+      "avg_ms": 54.0208,
+      "cpu_avg_ms": 54.0175,
+      "max_ms": 55.6012,
+      "p50_ms": 53.8589,
+      "p999_ms": 55.6012,
+      "p99_ms": 55.6007
+     },
+     "frames": 200,
+     "j_per_frame": 0.169565,
+     "top_systems_ms": [
+      {
+       "avg": 463.5218,
+       "max": 463.5938,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 96.0,
+       "max": 96.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 96.0,
+       "max": 96.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 53.8779,
+       "max": 54.428,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 53.7971,
+       "max": 54.3415,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 53.763,
+       "max": 54.3077,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 53.7571,
+       "max": 54.302,
+       "name": "render: execute (without waits)"
+      },
+      {
+       "avg": 46.6805,
+       "max": 47.2438,
+       "name": "gfx: 3D scene: record views (draws, shadows, programs)"
+      }
+     ],
+     "wall_s": 11.394
+    },
+    "splats-250k-sh3-gl": {
+     "child_sys_s": 0.14,
+     "child_user_s": 11.18,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 33.628,
+      "cpu": 33.522,
+      "gpu": 0.105
+     },
+     "energy_total_j": 33.628,
+     "frame_ms": {
+      "avg_ms": 53.9533,
+      "cpu_avg_ms": 53.95,
+      "max_ms": 55.5149,
+      "p50_ms": 53.8012,
+      "p999_ms": 55.5149,
+      "p99_ms": 55.4558
+     },
+     "frames": 200,
+     "j_per_frame": 0.16814,
+     "top_systems_ms": [
+      {
+       "avg": 464.0673,
+       "max": 464.125,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 96.0,
+       "max": 96.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 96.0,
+       "max": 96.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 53.8085,
+       "max": 54.4244,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 53.7265,
+       "max": 54.3573,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 53.6928,
+       "max": 54.3183,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 53.6867,
+       "max": 54.3128,
+       "name": "render: execute (without waits)"
+      },
+      {
+       "avg": 46.6099,
+       "max": 47.2494,
+       "name": "gfx: 3D scene: record views (draws, shadows, programs)"
+      }
+     ],
+     "wall_s": 11.403
+    },
+    "sponza-gfx": {
+     "child_sys_s": 3.2,
+     "child_user_s": 5.06,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 57.257,
+      "cpu": 9.218,
+      "gpu": 48.039
+     },
+     "energy_total_j": 57.257,
+     "frame_ms": {
+      "avg_ms": 43.851,
+      "cpu_avg_ms": 43.8139,
+      "max_ms": 48.5068,
+      "p50_ms": 44.0662,
+      "p999_ms": 48.5068,
+      "p99_ms": 47.8408
+     },
+     "frames": 300,
+     "j_per_frame": 0.190857,
+     "top_systems_ms": [
+      {
+       "avg": 492.9187,
+       "max": 493.5312,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 43.8813,
+       "max": 46.5526,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 43.5634,
+       "max": 47.3194,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 43.4236,
+       "max": 47.1955,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 43.1253,
+       "max": 46.8955,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 43.0739,
+       "max": 46.8479,
+       "name": "render: execute (without waits)"
+      }
+     ],
+     "wall_s": 14.447
+    },
+    "sponza-gfx-small": {
+     "child_sys_s": 1.97,
+     "child_user_s": 3.26,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 16.613,
+      "cpu": 10.306,
+      "gpu": 6.301
+     },
+     "energy_total_j": 16.613,
+     "frame_ms": {
+      "avg_ms": 19.3708,
+      "cpu_avg_ms": 19.3521,
+      "max_ms": 22.3871,
+      "p50_ms": 19.4375,
+      "p999_ms": 22.3871,
+      "p99_ms": 21.402
+     },
+     "frames": 300,
+     "j_per_frame": 0.055377,
+     "top_systems_ms": [
+      {
+       "avg": 488.9068,
+       "max": 489.4844,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 19.3536,
+       "max": 20.8329,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 19.2819,
+       "max": 20.7534,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 19.2017,
+       "max": 20.6733,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 19.027,
+       "max": 20.501,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 18.9991,
+       "max": 20.4736,
+       "name": "render: execute (without waits)"
+      }
+     ],
+     "wall_s": 7.136
+    },
+    "sponza-gl": {
+     "child_sys_s": 3.2,
+     "child_user_s": 5.07,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 56.957,
+      "cpu": 9.184,
+      "gpu": 47.772
+     },
+     "energy_total_j": 56.957,
+     "frame_ms": {
+      "avg_ms": 43.6378,
+      "cpu_avg_ms": 43.6007,
+      "max_ms": 48.2596,
+      "p50_ms": 43.8617,
+      "p999_ms": 48.2596,
+      "p99_ms": 47.9639
+     },
+     "frames": 300,
+     "j_per_frame": 0.189857,
+     "top_systems_ms": [
+      {
+       "avg": 493.1093,
+       "max": 493.875,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 43.6789,
+       "max": 45.6987,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 43.3604,
+       "max": 46.0247,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 43.2236,
+       "max": 45.8871,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 42.9276,
+       "max": 45.6016,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 42.876,
+       "max": 45.5425,
+       "name": "render: execute (without waits)"
+      }
+     ],
+     "wall_s": 14.427
+    },
+    "sponza-gl-small": {
+     "child_sys_s": 1.98,
+     "child_user_s": 3.27,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 16.532,
+      "cpu": 10.247,
+      "gpu": 6.285
+     },
+     "energy_total_j": 16.532,
+     "frame_ms": {
+      "avg_ms": 19.347,
+      "cpu_avg_ms": 19.3284,
+      "max_ms": 22.4053,
+      "p50_ms": 19.3871,
+      "p999_ms": 22.4053,
+      "p99_ms": 22.0162
+     },
+     "frames": 300,
+     "j_per_frame": 0.055107,
+     "top_systems_ms": [
+      {
+       "avg": 489.0046,
+       "max": 489.5625,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 19.3326,
+       "max": 20.8194,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 19.2535,
+       "max": 21.0095,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 19.1724,
+       "max": 20.9257,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 19.0005,
+       "max": 20.7421,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 18.9727,
+       "max": 20.7149,
+       "name": "render: execute (without waits)"
+      }
+     ],
+     "wall_s": 7.124
+    },
+    "ui-gfx": {
+     "child_sys_s": 0.07,
+     "child_user_s": 0.42,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 2.644,
+      "cpu": 2.572,
+      "gpu": 0.062
+     },
+     "energy_total_j": 2.644,
+     "frame_ms": {
+      "avg_ms": 0.0488,
+      "cpu_avg_ms": 0.0487,
+      "max_ms": 0.0606,
+      "p50_ms": 0.0482,
+      "p999_ms": 0.0606,
+      "p99_ms": 0.0586
+     },
+     "frames": 300,
+     "j_per_frame": 0.008813,
+     "top_systems_ms": [
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 121.351,
+       "max": 121.4062,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.0466,
+       "max": 0.0586,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.0344,
+       "max": 0.0401,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.0234,
+       "max": 0.0291,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_s": 0.618
+    },
+    "ui-gl": {
+     "child_sys_s": 0.07,
+     "child_user_s": 0.43,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 3.316,
+      "cpu": 2.472,
+      "gpu": 0.454
+     },
+     "energy_total_j": 3.316,
+     "frame_ms": {
+      "avg_ms": 0.0486,
+      "cpu_avg_ms": 0.0485,
+      "max_ms": 0.0581,
+      "p50_ms": 0.0481,
+      "p999_ms": 0.0581,
+      "p99_ms": 0.0571
+     },
+     "frames": 300,
+     "j_per_frame": 0.011053,
+     "top_systems_ms": [
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 121.3823,
+       "max": 121.4375,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.0464,
+       "max": 0.056,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.0343,
+       "max": 0.0391,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.0234,
+       "max": 0.0283,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_s": 0.637
+    },
+    "ui-media-gfx": {
+     "child_sys_s": 0.07,
+     "child_user_s": 0.5,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 2.836,
+      "cpu": 2.783,
+      "gpu": 0.053
+     },
+     "energy_total_j": 2.836,
+     "frame_ms": {
+      "avg_ms": 0.0391,
+      "cpu_avg_ms": 0.039,
+      "max_ms": 0.0497,
+      "p50_ms": 0.0385,
+      "p999_ms": 0.0497,
+      "p99_ms": 0.0467
+     },
+     "frames": 400,
+     "j_per_frame": 0.00709,
+     "top_systems_ms": [
+      {
+       "avg": 210.8915,
+       "max": 210.9844,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 0.0368,
+       "max": 0.0476,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.0245,
+       "max": 0.0335,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.0151,
+       "max": 0.0178,
+       "name": "system: UI.Draw"
+      }
+     ],
+     "wall_s": 0.705
+    },
+    "ui-media-gl": {
+     "child_sys_s": 0.07,
+     "child_user_s": 0.51,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 2.864,
+      "cpu": 2.808,
+      "gpu": 0.056
+     },
+     "energy_total_j": 2.864,
+     "frame_ms": {
+      "avg_ms": 0.0403,
+      "cpu_avg_ms": 0.0402,
+      "max_ms": 0.0975,
+      "p50_ms": 0.0394,
+      "p999_ms": 0.0975,
+      "p99_ms": 0.0539
+     },
+     "frames": 400,
+     "j_per_frame": 0.00716,
+     "top_systems_ms": [
+      {
+       "avg": 211.063,
+       "max": 211.1406,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 0.0381,
+       "max": 0.0937,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.0254,
+       "max": 0.0818,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.0154,
+       "max": 0.0664,
+       "name": "system: UI.Draw"
+      }
+     ],
+     "wall_s": 0.709
+    },
+    "ui-scene-gfx": {
+     "child_sys_s": 0.08,
+     "child_user_s": 0.52,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 3.31,
+      "cpu": 3.227,
+      "gpu": 0.083
+     },
+     "energy_total_j": 3.31,
+     "frame_ms": {
+      "avg_ms": 0.362,
+      "cpu_avg_ms": 0.3201,
+      "max_ms": 54.4765,
+      "p50_ms": 0.0755,
+      "p999_ms": 54.4765,
+      "p99_ms": 2.4723
+     },
+     "frames": 300,
+     "j_per_frame": 0.011033,
+     "top_systems_ms": [
+      {
+       "avg": 214.8974,
+       "max": 214.9688,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "render: mesh vertices"
+      },
+      {
+       "avg": 12.0,
+       "max": 12.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 11.0,
+       "max": 11.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.3592,
+       "max": 54.4631,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.3449,
+       "max": 54.4539,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_s": 0.83
+    },
+    "utf8-name-gl": {
+     "child_sys_s": 0.16,
+     "child_user_s": 0.53,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 6.188,
+      "cpu": 2.056,
+      "gpu": 4.18
+     },
+     "energy_total_j": 6.188,
+     "frame_ms": {
+      "avg_ms": 4.468,
+      "cpu_avg_ms": 4.3418,
+      "max_ms": 100.6609,
+      "p50_ms": 3.6265,
+      "p999_ms": 100.6609,
+      "p99_ms": 12.8524
+     },
+     "frames": 120,
+     "j_per_frame": 0.051567,
+     "top_systems_ms": [
+      {
+       "avg": 134.0234,
+       "max": 135.4375,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 91.0,
+       "max": 91.0,
+       "name": "draws from Viewer.Draw"
+      },
+      {
+       "avg": 91.0,
+       "max": 91.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.1969,
+       "max": 71.0881,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 3.661,
+       "max": 8.0903,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 3.5855,
+       "max": 12.8277,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 3.5197,
+       "max": 12.8118,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 3.3786,
+       "max": 8.7891,
+       "name": "render: execute (without waits)"
+      }
+     ],
+     "wall_s": 1.045
+    },
+    "vr-avatar-gfx": {
+     "child_sys_s": 0.83,
+     "child_user_s": 3.7,
+     "counters_missing": "macOS: hardware counters need kperf (root); not read yet",
+     "energy_j": {
+      "ane": 0.0,
+      "combined": 37.993,
+      "cpu": 7.789,
+      "gpu": 30.204
+     },
+     "energy_total_j": 37.993,
+     "frame_ms": {
+      "avg_ms": 25.0009,
+      "cpu_avg_ms": 24.9671,
+      "max_ms": 28.0467,
+      "p50_ms": 25.002,
+      "p999_ms": 28.0467,
+      "p99_ms": 27.6493
+     },
+     "frames": 300,
+     "j_per_frame": 0.126643,
+     "top_systems_ms": [
+      {
+       "avg": 467.0,
+       "max": 467.0,
+       "name": "draws from VrLab.Frame"
+      },
+      {
+       "avg": 467.0,
+       "max": 467.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 417.5066,
+       "max": 417.6406,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 24.9863,
+       "max": 25.2704,
+       "name": "gpu: whole frame (command buffer)"
+      },
+      {
+       "avg": 24.8628,
+       "max": 26.012,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 24.7457,
+       "max": 25.8937,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 24.1911,
+       "max": 25.359,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 24.1454,
+       "max": 25.3174,
+       "name": "render: execute (without waits)"
+      }
+     ],
+     "wall_s": 8.266
+    }
+   },
+   "seconds": 176.8,
+   "tail": [],
+   "timed_out": false
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "4e2b856e73058f99d6d8e37bda7e8661018234e8a9cdccb3c1093c2dd081761b",
+   "skipped": "nothing it depends on changed since 4e2b856e7305"
+  }
+ },
+ "machine": "macmini",
+ "ok": false,
+ "schema": 1,
+ "sizes": {
+  "bin/audio_lab": 5573720,
+  "bin/drive_range": 7314664,
+  "bin/editor": 7014296,
+  "bin/gfx_crt_demo": 1458208,
+  "bin/gfx_raster_bench": 1233792,
+  "bin/gltf_info": 849368,
+  "bin/input_lab": 6858216,
+  "bin/lab3d": 9950984,
+  "bin/libstars.dylib": 494032,
+  "bin/macro_host": 7370456,
+  "bin/macro_pack": 474136,
+  "bin/macro_relay": 905064,
+  "bin/media_info": 2707112,
+  "bin/mod_tool": 1219608,
+  "bin/model_viewer": 9193424,
+  "bin/net_probe": 899896,
+  "bin/net_sim": 907480,
+  "bin/net_test": 1162440,
+  "bin/op_bench": 1734280,
+  "bin/stress": 9223368,
+  "bin/subsystem_stress": 659760,
+  "bin/twitch_chat": 7423528,
+  "bin/ui_demo": 9174968,
+  "bin/voice_chat": 8082808,
+  "bin/vr_lab": 9176440,
+  "lib/libmacro_audio.a": 286208,
+  "lib/libmacro_core.a": 6096568,
+  "lib/libmacro_gfx.a": 2795944,
+  "lib/libmacro_input.a": 152424,
+  "lib/libmacro_media.a": 339408,
+  "lib/libmacro_models.a": 135280,
+  "lib/libmacro_mods.a": 318832,
+  "lib/libmacro_net.a": 1156888,
+  "lib/libmacro_physics.a": 105952,
+  "lib/libmacro_physics3d.a": 153536,
+  "lib/libmacro_platform.a": 177960,
+  "lib/libmacro_render.a": 1510992,
+  "lib/libmacro_runtime.a": 373440,
+  "lib/libmacro_sim.dylib": 1494880,
+  "lib/libmacro_spatial_audio.a": 39536,
+  "lib/libmacro_steam.a": 274808,
+  "lib/libmacro_ui.a": 1300920,
+  "lib/libmacro_vr.a": 109072,
+  "lib/libmacro_wasm.a": 288952
+ },
+ "started": "2026-12-26T08:04:44+00:00",
+ "subject": "research: glim lightmapper notes"
+}
