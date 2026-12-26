@@ -2413,7 +2413,7 @@
 - FTLC found a real ODR bug: TextEdit.cpp defined AppendUtf8 a second time (Utf8.hpp has it inline) - removed,
   TextEdit.hpp includes Utf8.hpp.
 
-## 2026-12-26 04:05 - GLM #1: dependency-based barriers (Vulkan)
+## 2026-12-26 04:03 - GLM #1: dependency-based barriers (Vulkan)
 - Decisions recorded in TODO (user, 03:45): order GLM ten -> leftovers -> glim -> own path tracer + baker -> neural
   renderer (G-buffer -> colour, pretrained per scene + live fine-tune); own UV2 unwrapper; HW-only features on
   behind capability checks, verified on CI.
@@ -2434,27 +2434,27 @@
 - TestFluid (Vulkan, atomics: nondeterministic) showed 2 splash outliers in 16 runs with these changes vs 0 in 8
   with full barriers; the only barrier it skips (predict -> clear) touches disjoint buffers. Watch it on CI.
 
-## 2026-12-26 05:05 - shared barrier tracker; Metal concurrent compute runs
+## 2026-12-26 04:48 - shared barrier tracker; Metal concurrent compute runs
 - lib/gfx/src/Barriers.hpp: BarrierTracker (step ranges, hazards, MACRO_GFX_FULL_BARRIERS); Vulkan uses it.
 - Metal: runs of kernels / compute steps share one concurrent compute encoder (MTLDispatchTypeConcurrent) with
   memoryBarrierWithScope only on hazards; off while profiling or timing (one encoder per step there). Compiles in
   the aarch64-macos cross build (gfx lib); runs only on the Mac CI machines - check their results.
 - WebGPU: nothing to do (the API places barriers between dispatches itself).
 
-## 2026-12-26 05:25 - GLM #2: Metal binary archives
+## 2026-12-26 04:50 - GLM #2: Metal binary archives
 - MetalBackend: pipelines (compute + render) go through ArchivedPipeline: looked up in an MTLBinaryArchive first
   (MTLPipelineOptionFailOnBinaryArchiveMiss), else compiled and added. The archive rides the Renderer's existing
   program cache (UseProgramCache: ProgramCacheKey = device + macOS version, Load/SaveProgramCache through a private
   temp file, ProgramsCompiled = additions so it saves when new ones appear). MACRO_METAL_ARCHIVE=0 turns it off.
   Compiles in the macOS cross build; first-use timings to compare on the Mac CI machines.
 
-## 2026-12-26 05:40 - xtx-win CI: fuzz fix
+## 2026-12-26 04:56 - xtx-win CI: fuzz fix
 - xtx-win fuzz failed on every run since 911907ba: basisu's assert (uncompressed level size) fires on a damaged
   KTX2 - Windows builds keep C++ asserts. basisu now builds with -DNDEBUG (its sanity checks after the asserts
   return false). The wasm build failures there were the RadianceSweep <algorithm> include (fixed b4e045d8).
 - Still open on xtx-win: chat-web FAIL now and then (relay sees the member, relays 0 messages) - looks like timing.
 
-## 2026-12-26 05:55 - GLM #3: Vulkan load-time warm-up
+## 2026-12-26 05:02 - GLM #3: Vulkan load-time warm-up
 - Program cache format 2: after the driver's VkPipelineCache data, a warm-up list - the most recently used compute
   pipelines' key, uniform table and SPIR-V (up to 768). LoadProgramCache makes them all in one
   vkCreateComputePipelines batch at load, so first use mid-frame finds them (targets the 663-705 ms matmul
@@ -2463,9 +2463,21 @@
 - Not done: VK_EXT_graphics_pipeline_library / VK_KHR_pipeline_binary (raster first-use hitches were not the
   measured problem; revisit with CI numbers).
 
-## 2026-12-26 06:20 - GLM #4: GPU memory budget / priority / pageable (Vulkan)
+## 2026-12-26 05:15 - GLM #4: GPU memory budget / priority / pageable (Vulkan)
 - VK_EXT_memory_budget: FrameStats::gpuMemoryUsedMB / gpuMemoryBudgetMB (device-local heaps, every 30 frames); the
   heap's 50% growth headroom is capped to the budget, with a warning when the heap itself goes past it.
 - VK_EXT_memory_priority: device-local buffers and render targets allocated at priority 1.0 (staging 0.5);
   VK_EXT_pageable_device_local_memory enabled with it. All optional, MACRO_GFX_MEMORY_EXT=0 leaves them off.
   llvmpipe: 382 of 8023 MB reported. FrameStats grew (header: everything touched, epoch bumped).
+
+## 2026-12-26 05:49 - GLM #7: fragment shader interlock (OIT keeps the nearest K)
+- Op::Interlock (core Kernel.hpp, at the end of Op) + KernelContext::Interlock(body): fragments of one pixel run the
+  body one at a time in draw order. SPIR-V: OpBegin/EndInvocationInterlockEXT + PixelInterlockOrderedEXT (Vulkan
+  enables VK_EXT_fragment_shader_interlock when fragmentShaderPixelInterlock); MSL: the heap in raster_order_group(0)
+  (Metal: areRasterOrderGroupsSupported); software: ordered already; WGSL/Slang: nothing (no fragment stores).
+  GpuCapabilities::fragmentInterlock, FrameBuilder::FragmentInterlock, MACRO_GFX_NO_INTERLOCK=1 to A/B.
+- OIT with interlock: append, or once K layers are held replace the farthest if this fragment is nearer (no atomic,
+  no first-come drop). Test: 3 panes, K=2, nearest drawn last - kept (green 0.70) on software + Vulkan; without
+  interlock it is dropped (the check fails, as it should). Suites, lint, fuzz-short, web, macOS cross compile pass.
+- Order note: #5 (native raster chains) and #6 (Metal imageblocks) are Metal-weighted and can't be measured here;
+  doing the testable ones first (#7, #8, #10), then #5/#6/#9 against CI.

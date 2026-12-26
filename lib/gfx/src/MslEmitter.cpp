@@ -2,6 +2,7 @@
 // WGSL emitter (WgslEmitter.cpp), which follows the SPIR-V emitter, the reference for every case. MSL is C++ based,
 // so the differences are spelling: float4 for vec4f, as_type<> for bitcast, unpack_unorm4x8_to_float for
 // unpack4x8unorm, half2 for the 16-bit pairs. MACRO_RENDER_DEBUG=2 prints the generated code.
+#include <algorithm>
 #include <array>
 #include "MslEmitter.hpp"
 #include <bit>
@@ -413,7 +414,10 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
         }
         // Fragment stage: straight-line code (fwidth needs uniform control flow).
         const bool writes = (graph.OpKinds() & 4u) != 0; // (fragment stores / atomics: per-pixel lists)
-        s += std::string(writes ? "[[early_fragment_tests]] " : "") + "fragment float4 fs(VOut frag [[stage_in]], " + (writes ? "device" : "const device") + " uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]]" + nativeArg + ") {\n";
+        // KernelContext::Interlock: the heap in raster order group 0 - its accesses run per pixel in draw order
+        // (the whole program: Metal has no narrower section).
+        const bool ordered = writes && std::any_of(graph.Nodes().begin(), graph.Nodes().end(), [](const Node& n) { return n.op == Op::Interlock; });
+        s += std::string(writes ? "[[early_fragment_tests]] " : "") + "fragment float4 fs(VOut frag [[stage_in]], " + (writes ? "device" : "const device") + " uint* heap [[buffer(0)" + (ordered ? ", raster_order_group(0)" : "") + "]], constant uint4& root [[buffer(1)]]" + nativeArg + ") {\n";
         s += "    const uint outW = P(1u); const uint outH = P(2u);\n";
         s += "    const int px = int(frag.position.x); const int py = int(frag.position.y);\n";
     }
@@ -536,6 +540,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::MatMulTile: e = TileMatrix(i) ? TileSimdgroup(nodes, n, i, s) : TileOp(n, i, s); break;
             case Op::RayQuery: e = RayQueryOp(n, i, s); break;
             case Op::Fma: case Op::TensorMatMul: break; // (software-only fused op; a tensor kernel is emitted whole)
+            case Op::Interlock: e = "float4(0.0f)"; break; // (the raster order group on the heap does it)
             case Op::SubgroupAdd: // simd_sum / simd_prefix_inclusive_sum (Apple: 32-lane simdgroups)
                 e = n.dx == 1 ? "as_type<float4>(" + std::string(n.dy == 1 ? "simd_prefix_inclusive_sum" : "simd_sum") + "(as_type<uint4>(" + V(n.a) + ")))"
                               : std::string(n.dy == 1 ? "simd_prefix_inclusive_sum" : "simd_sum") + "(" + V(n.a) + ")";

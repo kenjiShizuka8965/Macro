@@ -122,7 +122,7 @@ std::string GenerateSlang(const Step& step, const std::vector<ImageDesc>& inputD
             case Op::LoopCarryNext: s += "    carry" + std::to_string(n.a) + " = " + V(n.b) + ";\n"; e = "float4(0.0)"; break;
             case Op::LoopCarryResult: e = "carry" + std::to_string(n.a); break;
             case Op::Then: e = V(n.a); break;
-            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: case Op::MatMulAcc: e = "float4(0.0)"; break;
+            case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: case Op::MatMulAcc: case Op::Interlock: e = "float4(0.0)"; break;
             case Op::MatMulTile: e = V(n.a); break;
             case Op::SubgroupAdd: e = n.dy == 1 ? "WavePrefixSum(" + V(n.a) + ") + " + V(n.a) : "WaveActiveSum(" + V(n.a) + ")"; break; // (storage: Vulkan / software so far; Renderer skips such frames elsewhere)
             case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break;

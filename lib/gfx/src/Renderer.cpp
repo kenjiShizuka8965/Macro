@@ -114,6 +114,7 @@ FrameBuilder& Renderer::BeginFrame() {
     m->frame.SetHostComputeAvailable(m->backend->SupportsHostCompute() && !std::getenv("MACRO_GFX_NO_HOST_COMPUTE")); // (A/B: interpreted kernels)
     m->frame.SetHardwareRayQuery(m->backend->SupportsRayQuery() && !std::getenv("MACRO_GFX_NO_RAY_QUERY")); // (A/B: the BVH walk)
     m->frame.SetFragmentStores(m->backend->Capabilities().fragmentStores);
+    m->frame.SetFragmentInterlock(m->backend->Capabilities().fragmentStores && m->backend->Capabilities().fragmentInterlock && !std::getenv("MACRO_GFX_NO_INTERLOCK"));
     return m->frame;
 }
 

@@ -66,6 +66,7 @@ void OperandNeeds(const Node& n, std::uint8_t need, std::uint8_t& a, std::uint8_
         case Op::Then: a = need, c = 1; break;
         case Op::PackHalf2: a = 3; break;   // a.xy
         case Op::MatMulAcc: c = 1; break;   // memory order only
+        case Op::Interlock: c = 1; break;   // memory order only (the rasteriser runs a pixel's fragments in order)
         case Op::MatMulTile: a = 0xf, c = 1; break;
         case Op::UnpackHalf2: a = 1; break; // a.x
         case Op::Combine: // component k of the result is component x of operand k
@@ -650,6 +651,7 @@ struct Runner {
             case Op::Instance: case Op::Corner: case Op::Attribute: case Op::Count: break; // vertex programs only (EvaluateVertex)
             case Op::LoopStart: case Op::LoopIndex: case Op::LoopEnd: case Op::LoopCarry: case Op::LoopCarryNext: case Op::LoopCarryResult: break; // RunPixels
             case Op::Then: MACRO_ELEMENTWISE(a[i]); break;
+            case Op::Interlock: for (std::uint32_t k = 0; k < 4; ++k) { if (m & (1u << k)) { std::fill_n(o + k * kLanes, kLanes, 0.0f); } } break;
             case Op::SubgroupAdd: // (the software backend reports no subgroups; the lane block stands in for one)
                 for (std::uint32_t k = 0; k < 4; ++k) {
                     if (!(m & (1u << k))) { continue; }

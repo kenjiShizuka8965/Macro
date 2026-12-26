@@ -11,7 +11,8 @@
 
 namespace macro::gfx {
 
-namespace { bool g_boundsChecks = true, g_matrixF16 = false; }
+namespace { bool g_boundsChecks = true, g_matrixF16 = false, g_fragmentInterlock = false; }
+void SetFragmentInterlock(bool on) noexcept { g_fragmentInterlock = on; }
 void SetCooperativeMatrixF16(bool on) noexcept { g_matrixF16 = on; }
 bool CooperativeMatrixF16() noexcept { return g_matrixF16; }
 void SetStorageBoundsChecksForBench(bool on) noexcept { g_boundsChecks = on; }
@@ -152,6 +153,11 @@ public:
         if (m_subgroup) { // subgroup arithmetic (Vulkan 1.1 core; GpuCapabilities::subgroupSize > 0 means the device has it)
             if (m_coopK == 0) { Emit(m.capabilities, OpCapability, {61 /* GroupNonUniform */}); }
             Emit(m.capabilities, OpCapability, {63 /* GroupNonUniformArithmetic */});
+        }
+        for (const Node& n : m_graph.Nodes()) { m_interlock = m_interlock || (n.op == Op::Interlock && m_fragment && g_fragmentInterlock); }
+        if (m_interlock) { // KernelContext::Interlock (VK_EXT_fragment_shader_interlock, pixel-ordered)
+            Emit(m.capabilities, OpCapability, {5378 /* FragmentShaderPixelInterlockEXT */});
+            EmitString(m.extImports, 10 /* OpExtension */, {}, "SPV_EXT_fragment_shader_interlock");
         }
         if (m_rayQuery) { // hardware ray queries (VK_KHR_ray_query): the acceleration structure comes from a 64-bit address
             Emit(m.capabilities, OpCapability, {4472 /* RayQueryKHR */});
@@ -344,6 +350,7 @@ public:
             Emit(m.executionModes, OpExecutionMode, {main, ModeOriginUpperLeft});
             // a fragment program with stores / atomics: depth tested before it runs (else hidden fragments would write too)
             if (m_fragment && (m_graph.OpKinds() & 4u)) { Emit(m.executionModes, OpExecutionMode, {main, 9u /* EarlyFragmentTests */}); }
+            if (m_interlock) { Emit(m.executionModes, OpExecutionMode, {main, 5366u /* PixelInterlockOrderedEXT */}); }
         } else {
             // Shared memory: groups of 64 threads along x, as the software backend's lanes. Compute steps reading no
             // native (tiled) texture too: a wave then covers 64 consecutive threads - one contiguous run of a linear
@@ -562,6 +569,7 @@ private:
     // ---- small helpers ----
     std::uint32_t U(std::uint32_t v) { return m_m.Global(OpConstant, {tUint, v}, true); }
     bool m_subgroup = false; ///< the graph uses subgroup arithmetic
+    bool m_interlock = false; ///< a fragment program with KernelContext::Interlock, on a device with the extension
     std::uint32_t I(std::int32_t v) { return m_m.Global(OpConstant, {tInt, std::bit_cast<std::uint32_t>(v)}, true); }
     std::uint32_t F(float v) { return m_m.Global(OpConstant, {tFloat, std::bit_cast<std::uint32_t>(v)}, true); }
     std::uint32_t F4(float x, float y, float z, float w) { return m_m.Global(OpConstantComposite, {tVec4, F(x), F(y), F(z), F(w)}, true); }
@@ -864,6 +872,9 @@ private:
                 if (!m_shared) { return m_values[n.a]; }
                 return m_tileCoop && m_inM[NodeId(n)] ? TileCoop(n) : TileMatMulPortable(n);
             case Op::Then: return v(n.a);
+            case Op::Interlock: // OpBeginInvocationInterlockEXT / OpEndInvocationInterlockEXT
+                if (m_interlock) { Emit(m_m.code, std::uint16_t(n.dx ? 5364 : 5365), {}); }
+                return F4(0, 0, 0, 0);
             case Op::BufLoad: case Op::BufStore: case Op::BufAtomic: return Memory(n);
             case Op::RayQuery: return RayQuery(n);
             case Op::SubgroupAdd: { // OpGroupNonUniform{F,I}Add, subgroup scope, reduce / inclusive scan

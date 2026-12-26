@@ -3529,7 +3529,7 @@ static void TestTransparencyLayers(gfx::Backend backend = gfx::Backend::Software
     gfx3d::GfxScene3D scene;
     scene.CreateMesh(1, MakeBox({2.0f, 2.0f, 0.001f}));
     constexpr int N = 64;
-    auto render = [&](int layers, bool wall) {
+    auto render = [&](int layers, bool wall, bool stack = false) {
         View3D v;
         v.width = N, v.height = N, v.target = TextureId{51};
         v.cameraPosition = {0, 0, 4};
@@ -3544,6 +3544,12 @@ static void TestTransparencyLayers(gfx::Backend backend = gfx::Backend::Software
         a.material.baseColor = Color{1, 0, 0, 0.7f}, b.material.baseColor = Color{0, 0, 1, 0.7f};
         a.world = Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, 0.6f)), b.world = Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, -0.6f));
         v.draws = {a, b};
+        if (stack) { // three parallel panes, the nearest (green) drawn last: past K = 2 it is the third to arrive
+            Draw3D far = a, mid = b, nearPane = a;
+            far.world = Mat4::Translation({0, 0, -0.3f}), mid.world = Mat4::Identity(), nearPane.world = Mat4::Translation({0, 0, 0.3f});
+            nearPane.material.baseColor = Color{0, 1, 0, 0.7f};
+            v.draws = {far, mid, nearPane};
+        }
         if (wall) { // an opaque grey card in front of the right half: the layers behind it must not show (early depth test)
             Draw3D c;
             c.mesh = MeshId{1}, c.material.unlit = true, c.material.baseColor = Color{0.5f, 0.5f, 0.5f, 1};
@@ -3578,7 +3584,13 @@ static void TestTransparencyLayers(gfx::Backend backend = gfx::Backend::Software
         const std::size_t at = (32u * N + 45u) * 4; // (a pixel the card covers)
         std::printf("  behind an opaque card: %.3f %.3f %.3f (the card: 0.214, sRGB 0.5)\n", occluded[at], occluded[at + 1], occluded[at + 2]);
         CHECK(std::fabs(occluded[at] - 0.214f) < 0.01f && std::fabs(occluded[at + 2] - 0.214f) < 0.01f);
-        CHECK(sL * sR > 0);                                   // sorted: one pane wins on both sides
+        CHECK(sL * sR > 0);
+        if (can && r.Capabilities().fragmentInterlock) { // K = 2 of 3 layers: the interlocked list keeps the two nearest
+            const auto kept = render(2, false, true);
+            const std::size_t c = (32u * N + 32u) * 4;
+            std::printf("  3 panes, 2 layers (interlock): centre %.3f %.3f %.3f (green = the nearest kept)\n", kept[c], kept[c + 1], kept[c + 2]);
+            CHECK(kept.size() == sorted.size() && kept[c + 1] > 0.3f);
+        }                                   // sorted: one pane wins on both sides
         if (can) { CHECK(lL * lR < 0 && std::fabs(lL) > 0.1 && std::fabs(lR) > 0.1); } // layered: each side its nearer pane
     }
 }

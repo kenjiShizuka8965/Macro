@@ -93,6 +93,10 @@ enum class Op : std::uint8_t {
     /// Subgroup arithmetic (KernelContext::SubgroupAdd): a = the value; dx = 1: integer (bits) else float;
     /// dy = 1: inclusive prefix sum over the subgroup's lanes, else the sum over all of them (every lane gets it).
     SubgroupAdd,
+    /// Fragment programs: the start (dx = 1) / end (dx = 0) of the critical section in which memory ops of fragments
+    /// covering the same pixel run one at a time, in primitive order (KernelContext::Interlock). c = the previous
+    /// memory op. Only where GpuCapabilities::fragmentInterlock; elsewhere backends emit nothing for it.
+    Interlock,
     Count
 };
 
@@ -426,6 +430,12 @@ public:
     /// offsets). Compute steps only, uniform control flow (not inside LoopWhile); only where
     /// GpuCapabilities::subgroupSize > 0 (the subgroup is that many lanes of consecutive ThreadIndex values).
     Expr SubgroupAdd(Expr v, bool integer = false, bool inclusiveScan = false);
+    /// Fragment programs, where GpuCapabilities::fragmentInterlock: the memory ops `body` makes run for one fragment of
+    /// a pixel at a time, in the order the primitives were drawn (Vulkan fragment shader interlock, Metal raster order
+    /// groups; the software rasteriser is ordered already). Per-pixel read-modify-write without atomics: e.g. keep the
+    /// K nearest transparent layers. Keep it short: fragments of one pixel wait for each other here.
+    template <class F> void Interlock(F&& body) { InterlockMark(true); body(); InterlockMark(false); }
+    void InterlockMark(bool begin);
     /// Set by FrameBuilder: whether this frame's backend runs ray queries (RtTrace picks its lowering from it).
     bool HardwareRayQuery() const noexcept { return m_rayQuery; }
     void SetHardwareRayQuery(bool on) noexcept { m_rayQuery = on; }

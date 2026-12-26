@@ -152,6 +152,7 @@ public:
         m_api.vkGetPhysicalDeviceFeatures2(m_physical, &f);
         c.float16 = f12.shaderFloat16, c.int64 = f.features.shaderInt64, c.atomics64 = f12.shaderBufferInt64Atomics;
         c.fragmentStores = f.features.fragmentStoresAndAtomics;
+        c.fragmentInterlock = m_interlock;
         c.int8Dot = has("VK_KHR_shader_integer_dot_product");
         c.matrixUnits = has("VK_KHR_cooperative_matrix") || has("VK_NV_cooperative_matrix");
         if (has("VK_KHR_cooperative_matrix") && m_api.vkGetInstanceProcAddr) { // which shapes / types (the matrix op picks from these)
@@ -271,6 +272,7 @@ private:
     // GPU memory: VK_EXT_memory_budget (how much the system lets us use), VK_EXT_memory_priority (our heap and render
     // targets evicted last), VK_EXT_pageable_device_local_memory (the driver may page instead of failing).
     bool m_memoryBudget = false, m_memoryPriority = false;
+    bool m_interlock = false; // VK_EXT_fragment_shader_interlock (pixel) enabled
     PFN_vkGetPhysicalDeviceMemoryProperties2 m_getMemoryProperties2 = nullptr;
     std::uint64_t m_budgetBytes = 0, m_usedBytes = 0, m_budgetFrame = ~0ull;
     void QueryBudget();
@@ -616,6 +618,19 @@ bool VulkanBackend::CreateDevice(std::string& error) {
             *tail = &accel, accel.pNext = &rayQuery, tail = &rayQuery.pNext;
         }
     }
+    VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT interlock{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT};
+    if (features.features.fragmentStoresAndAtomics && std::any_of(available.begin(), available.end(), [](const VkExtensionProperties& a) { return std::strcmp(a.extensionName, "VK_EXT_fragment_shader_interlock") == 0; })) {
+        VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT};
+        VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        query.pNext = &have;
+        m_api.vkGetPhysicalDeviceFeatures2(m_physical, &query);
+        if (have.fragmentShaderPixelInterlock) { // KernelContext::Interlock (order-independent transparency keeps the nearest layers)
+            extensions.push_back("VK_EXT_fragment_shader_interlock"), m_interlock = true;
+            interlock.fragmentShaderPixelInterlock = VK_TRUE;
+            *tail = &interlock, tail = &interlock.pNext;
+        }
+    }
+    SetFragmentInterlock(m_interlock);
     VkPhysicalDeviceMemoryPriorityFeaturesEXT memoryPriority{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT};
     VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT pageable{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT};
     { // GPU memory budget / priority / pageable (all optional; MACRO_GFX_MEMORY_EXT=0 leaves them off)

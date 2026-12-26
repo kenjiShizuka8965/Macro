@@ -386,6 +386,7 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             case Op::MatMulAcc: e = MatMulOp(n, s); break;
             case Op::MatMulTile: e = TileOp(n, i, s); break;
             case Op::SubgroupAdd: e = V(n.a); break; // (WebGPU reports subgroupSize 0: never emitted for real)
+            case Op::Interlock: e = "vec4f(0.0)"; break; // (no fragment stores on WebGPU: never emitted for real)
             case Op::Fwidth: e = fragment ? "fwidth(" + V(n.a) + ")" : std::string("vec4f(0.0f)"); break;
             case Op::Varying: e = n.input < varyings ? "frag.v" + std::to_string(n.input) : std::string("vec4f(0.0f)"); break;
             case Op::SampleNearest: {

@@ -26,6 +26,8 @@ struct KernelSpirv {
 /// Matrix units for KernelContext::MatMulAcc nodes that allow half inputs: VK_KHR_cooperative_matrix, 16x16x16
 /// f16*f16+f32 (VulkanBackend.cpp sets it when the device was created with it).
 void SetCooperativeMatrixF16(bool on) noexcept;
+/// The device has VK_EXT_fragment_shader_interlock (pixel interlock) enabled: KernelContext::Interlock is emitted.
+void SetFragmentInterlock(bool on) noexcept;
 bool CooperativeMatrixF16() noexcept;
 
 inline constexpr std::uint32_t kKernelGroupSize = 8; // 8x8 threads per group

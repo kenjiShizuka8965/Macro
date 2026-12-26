@@ -419,7 +419,7 @@ struct ContactUse { int depthSlot = -1; std::array<std::array<float, 4>, 5> unif
 /// Radiance sweeping (View3D::RadianceVolume): the ambient-cube image's input slot, the grid (constants in the program).
 struct RadianceUse { int slot = -1; gfx::lib::RadianceGrid grid; float intensity = 1.0f; };
 /// Order-independent transparency: the per-pixel counters and layer buffers (pass buffer indices) and K.
-struct OitUse { int counters = -1, layers = -1, k = 4; };
+struct OitUse { int counters = -1, layers = -1, k = 4; bool interlock = false; };
 constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6;
 
 Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
@@ -949,15 +949,36 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
         k.DisjointWrites(oit.layers); // (each fragment writes the slot its atomic counter gave it)
         const Expr px = k.Pixel();
         const Expr pixel = gfx::IAdd(gfx::IMul(gfx::ToInt(Floor(px.y())), gfx::ToInt(px.z())), gfx::ToInt(Floor(px.x())));
-        const Expr slot = k.Atomic(gfx::AtomicOp::Add, oit.counters, pixel, gfx::Bits(1u));
-        const Expr kept = Less(gfx::ToFloat(slot), Expr(float(oit.k)));
-        const Expr at = Select(kept, gfx::IMul(gfx::IAdd(gfx::IMul(pixel, gfx::Bits(std::uint32_t(oit.k))), slot), gfx::Bits(3u)), gfx::Bits(0x0FFFFFF0u));
         const Expr a = Saturate(result.w());
         const Expr toward = Combine(world.x(), world.y(), world.z(), 0.0f) - Combine(uCamera.x(), uCamera.y(), uCamera.z(), 0.0f);
         const Expr dist = Sqrt(Max(Dot3(toward, toward), Expr(1e-12f)));
-        k.StoreWord(oit.layers, at, gfx::PackHalf2(Combine(result.x() * a, result.y() * a, Expr(0.0f), Expr(0.0f))));
-        k.StoreWord(oit.layers, gfx::IAdd(at, gfx::Bits(1u)), gfx::PackHalf2(Combine(result.z() * a, a, Expr(0.0f), Expr(0.0f))));
-        k.StoreWord(oit.layers, gfx::IAdd(at, gfx::Bits(2u)), dist);
+        const Expr K = gfx::Bits(std::uint32_t(oit.k));
+        auto slotWord = [&](Expr slot) { return gfx::IMul(gfx::IAdd(gfx::IMul(pixel, K), slot), gfx::Bits(3u)); };
+        auto write = [&](Expr at) {
+            k.StoreWord(oit.layers, at, gfx::PackHalf2(Combine(result.x() * a, result.y() * a, Expr(0.0f), Expr(0.0f))));
+            k.StoreWord(oit.layers, gfx::IAdd(at, gfx::Bits(1u)), gfx::PackHalf2(Combine(result.z() * a, a, Expr(0.0f), Expr(0.0f))));
+            k.StoreWord(oit.layers, gfx::IAdd(at, gfx::Bits(2u)), dist);
+        };
+        if (oit.interlock) { // one fragment of the pixel at a time: append, or once full replace the farthest layer if nearer
+            k.Interlock([&] {
+                const Expr countBits = k.LoadWord(oit.counters, pixel).x();
+                const Expr count = gfx::ToFloat(countBits);
+                Expr farSlot = gfx::Bits(0u), farDist = Expr(-1.0f);
+                for (int i = 0; i < oit.k; ++i) {
+                    const Expr d = k.LoadWord(oit.layers, gfx::IAdd(slotWord(gfx::Bits(std::uint32_t(i))), gfx::Bits(2u))).x();
+                    const Expr farther = Less(farDist, d);
+                    farSlot = Select(farther, gfx::Bits(std::uint32_t(i)), farSlot), farDist = Select(farther, d, farDist);
+                }
+                const Expr full = Less(Expr(float(oit.k) - 0.5f), count);
+                const Expr keep = Select(full, Less(dist, farDist), Expr(1.0f));
+                write(Select(keep, slotWord(Select(full, farSlot, countBits)), gfx::Bits(0x0FFFFFF0u)));
+                k.StoreWord(oit.counters, pixel, Select(full, countBits, gfx::IAdd(countBits, gfx::Bits(1u))));
+            });
+        } else { // first come: slots in arrival order, past K dropped
+            const Expr slot = k.Atomic(gfx::AtomicOp::Add, oit.counters, pixel, gfx::Bits(1u));
+            const Expr kept = Less(gfx::ToFloat(slot), Expr(float(oit.k)));
+            write(Select(kept, slotWord(slot), gfx::Bits(0x0FFFFFF0u)));
+        }
         return k.Finish(Combine(Expr(0.0f), Expr(0.0f), Expr(0.0f), Expr(0.0f))); // (nothing drawn: additive zero; Finish keeps the stores)
     }
     // Only alpha-tested materials get a discard: in any other program it would turn off early depth testing (and
@@ -2626,7 +2647,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         }
         OitUse passOit;
         if (oitOn && key.blend && !key.hull) {
-            passOit.counters = int(passBuffers.size()), passOit.layers = passOit.counters + 1, passOit.k = oitLayers;
+            passOit.counters = int(passBuffers.size()), passOit.layers = passOit.counters + 1, passOit.k = oitLayers, passOit.interlock = f.FragmentInterlock();
             passBuffers.push_back(oitCounters), passBuffers.push_back(oitLayersBuf);
             oitUsed = true;
         }
@@ -2645,7 +2666,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                                     (passRadiance.slot >= 0 ? "V" + std::to_string(passRadiance.slot) + "." + std::to_string(passRadiance.grid.nx) + "x" + std::to_string(passRadiance.grid.ny) + "x" +
                                                                   std::to_string(passRadiance.grid.nz) + "@" + std::to_string(passRadiance.grid.cell) + "," + std::to_string(passRadiance.grid.origin[0]) + "," +
                                                                   std::to_string(passRadiance.grid.origin[1]) + "," + std::to_string(passRadiance.grid.origin[2]) + "*" + std::to_string(passRadiance.intensity) : "") +
-                                    (passOit.counters >= 0 ? "O" + std::to_string(passOit.counters) + "." + std::to_string(passOit.k) : "");
+                                    (passOit.counters >= 0 ? "O" + std::to_string(passOit.counters) + "." + std::to_string(passOit.k) + (passOit.interlock ? "i" : "") : "");
         auto program = m_litPrograms.find(fullKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)

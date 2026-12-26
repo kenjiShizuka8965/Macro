@@ -11,7 +11,7 @@ constexpr const char* kOpNames[] = {"const", "uniform", "pixel", "sample", "samp
                                     "less", "select", "mix", "dot3", "dot4", "swizzle", "combine", "atan2", "fwidth", "varying",
                                     "sampleNearest", "instance", "corner", "attribute", "clip", "iadd", "isub", "imul", "iand",
                                     "ior", "ixor", "ishl", "ishr", "idiv", "imod", "toInt", "toFloat", "packHalf2", "unpackHalf2", "matMulAcc", "loopStart", "loopIndex", "loopEnd",
-                                    "bufLoad", "bufStore", "bufAtomic", "then", "instanceId", "rayQuery", "fma", "loopCarry", "loopCarryNext", "loopCarryResult", "matMulTile", "tensorMatMul", "subgroupAdd"};
+                                    "bufLoad", "bufStore", "bufAtomic", "then", "instanceId", "rayQuery", "fma", "loopCarry", "loopCarryNext", "loopCarryResult", "matMulTile", "tensorMatMul", "subgroupAdd", "interlock"};
 static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == static_cast<std::size_t>(Op::Count));
 
 std::uint64_t Mix64(std::uint64_t h, std::uint64_t v) {
@@ -1183,6 +1183,11 @@ Expr KernelContext::Atomic(AtomicOp op, int buffer, Expr wordIndex, Expr value, 
     n.op = Op::BufAtomic, n.input = std::uint8_t(buffer), n.dy = std::int16_t(op), n.a = Materialise(&m_graph, wordIndex),
     n.b = Materialise(&m_graph, value), n.d = op == AtomicOp::CompareExchange ? Materialise(&m_graph, comparand) : kNone;
     return Memory(n, true);
+}
+void KernelContext::InterlockMark(bool begin) {
+    Node n;
+    n.op = Op::Interlock, n.dx = begin ? 1 : 0;
+    Memory(n, true);
 }
 Expr KernelContext::Finish(Expr value) {
     if (m_graph.memory == kNone) { return value; }

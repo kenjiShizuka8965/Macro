@@ -282,6 +282,9 @@ public:
     /// Raster fragment programs may write storage (GpuCapabilities::fragmentStores): per-pixel lists.
     bool FragmentStores() const noexcept { return m_fragmentStores; }
     void SetFragmentStores(bool on) noexcept { m_fragmentStores = on; }
+    /// KernelContext::Interlock works in raster fragment programs (GpuCapabilities::fragmentInterlock).
+    bool FragmentInterlock() const noexcept { return m_fragmentInterlock; }
+    void SetFragmentInterlock(bool on) noexcept { m_fragmentInterlock = on; }
     void SetHardwareRayQuery(bool on) noexcept { m_rayQuery = on; }
     /// A compute step: `fn` runs once per invocation of a threadsX x threadsY grid (k.ThreadId(), k.ThreadIndex()),
     /// reading `images` like a kernel and reading / writing / atomically updating `buffers`. It produces no image;
@@ -359,7 +362,7 @@ public:
 private:
     std::array<int, 4> m_scissor{0, 0, 0, 0};
     bool m_rayQuery = false;
-    bool m_fragmentStores = false;
+    bool m_fragmentStores = false, m_fragmentInterlock = false;
     bool m_hostCompute = false;
     std::shared_ptr<std::atomic<int>> m_pendingLater = std::make_shared<std::atomic<int>>(0);
     std::uint32_t Push(FrameNode node);
@@ -398,8 +401,11 @@ struct GpuCapabilities {
     std::uint64_t maxBufferBytes = 0;    ///< largest storage buffer range (the heap's ceiling)
     std::uint32_t maxTextureSize = 0;
     /// Raster fragment programs may write storage buffers (k.Store / k.Atomic): per-pixel lists (order-independent
-    /// transparency). Vulkan: fragmentStoresAndAtomics; Metal, WebGPU and the software backend: always.
+    /// transparency). Vulkan: fragmentStoresAndAtomics; Metal and the software backend: always; WebGPU, GL: no.
     bool fragmentStores = false;
+    /// KernelContext::Interlock runs (fragments of one pixel one at a time, in draw order): Vulkan
+    /// VK_EXT_fragment_shader_interlock, Metal raster order groups, the software rasteriser (ordered by design).
+    bool fragmentInterlock = false;
     /// One line for the log: "AMD Radeon RX 7900 XTX: subgroup 64, f16, i8dot, matrix, rayquery, mesh, ..."
     std::string Summary() const;
 };
