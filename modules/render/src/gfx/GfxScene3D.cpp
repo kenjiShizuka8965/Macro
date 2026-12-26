@@ -29,6 +29,7 @@ using namespace gfx::lib; // (gfx standard library helpers)
 namespace {
 
 // Mesh vertex in the gfx buffers: position 3, normal 3, tangent 4, uv 2, colour 4 (linear).
+constexpr std::size_t kRtTextures = 8; // (base colour textures the path tracer samples; more: their factor alone)
 constexpr std::uint32_t kVertexFloats = 17; // (16 = the lightmap UV, packed: Vertex3D::lightmapUv)
 // GPU-skinned meshes: the vertex, then joints 4 (as floats) and weights 4 (0..1)
 constexpr std::uint32_t kSkinVertexFloats = kVertexFloats + 8;
@@ -1372,6 +1373,21 @@ namespace {
 /// inner cos; outer cos) reflects at `p` (normal `n`, towards the viewer `v`): the raster's falloff (window^2 /
 /// (d^2 + 1), smoothstep spot cones) and BRDF (GGX + Lambert, x pi), shadowed by a ray through the BVH (buffers 0, 1).
 /// `on` (0 / 1): lanes with no surface trace nothing. Shared by the path tracer and its feature images.
+/// A path-tracer hit's base colour: the triangle's factor (`base`) times its base colour texture, if it has one
+/// (word 3 of its 12 extra words; the textures are the kernel's inputs `firstTex`.. - bilinear, repeating).
+Expr PathAlbedoAt(KernelContext& k, int extra, int firstTex, int texCount, Expr tri, Expr bu, Expr bv, Expr base) {
+    using namespace gfx;
+    if (texCount == 0) { return base; }
+    const Expr at = IMul(tri, Bits(12));
+    const Expr e0 = k.Load(extra, at), uv01 = k.Load(extra, IAdd(at, Bits(4))), uv2 = k.Load(extra, IAdd(at, Bits(8)));
+    const Expr w0 = 1.0f - bu - bv;
+    const Expr uv = Combine(uv01.x() * w0 + uv01.z() * bu + uv2.x() * bv, uv01.y() * w0 + uv01.w() * bu + uv2.y() * bv, Expr(0.0f), Expr(0.0f));
+    const Expr wrapped = uv - Floor(uv);
+    Expr texel = Expr(1.0f);
+    for (int i = 0; i < texCount; ++i) { texel = Select(Less(Abs(e0.w() - float(i)), Expr(0.5f)) - 0.5f, k.SampleUV(firstTex + i, wrapped), texel); }
+    return base * texel;
+}
+
 Expr PathLightAt(KernelContext& k, int lights, Expr la, Expr p, Expr n, Expr v, Expr albedo, Expr metallic, Expr rough, Expr on) {
     using namespace gfx;
     const Expr lp = k.Load(lights, la), ld = k.Load(lights, IAdd(la, Bits(4))), lc = k.Load(lights, IAdd(la, Bits(8))), lx = k.Load(lights, IAdd(la, Bits(12)));
@@ -2037,6 +2053,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                 continue;
             }
             mix(&d.mesh, sizeof d.mesh), mix(&d.world, sizeof d.world), mix(&d.firstInstance, 8), mix(&d.jointCount, sizeof d.jointCount);
+            mix(&d.material.baseColor, sizeof d.material.baseColor), mix(&d.material.baseColorTexture, sizeof d.material.baseColorTexture), mix(&d.material.emissive, sizeof d.material.emissive);
             if (d.jointCount) { mix(view.joints.data() + d.firstJoint, std::min<std::size_t>(d.jointCount, view.joints.size() - d.firstJoint) * sizeof(Mat4)); }
         }
         mix(view.instances.data(), view.instances.size() * sizeof(Mat4));
@@ -2061,7 +2078,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             }
             std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.distance < b.distance; });
             std::vector<Vec3> positions;
-            m_rt.info.clear(), m_rt.emissive.clear();
+            m_rt.info.clear(), m_rt.emissive.clear(), m_rt.textures.clear();
             for (const Item& item : items) {
                 const Mesh& mesh = m_meshes[item.d->mesh.value];
                 const std::span<const float> v = Vertices(mesh, *item.d, view);
@@ -2077,6 +2094,12 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                 };
                 if (positions.size() / 3 + tris > rts.maxTriangles) { continue; }
                 const Color c = item.d->material.baseColor;
+                float texIndex = -1.0f; // (the base colour texture among the first kRtTextures; later ones: the factor alone)
+                if (const TextureId bt = item.d->material.baseColorTexture; bt.IsValid() && !item.vatFrame) {
+                    const auto it = std::find(m_rt.textures.begin(), m_rt.textures.end(), bt);
+                    if (it != m_rt.textures.end()) { texIndex = float(it - m_rt.textures.begin()); }
+                    else if (m_rt.textures.size() < kRtTextures) { texIndex = float(m_rt.textures.size()), m_rt.textures.push_back(bt); }
+                }
                 for (std::size_t t = 0; t < tris; ++t) {
                     Vec3 p[3];
                     for (int k = 0; k < 3; ++k) {
@@ -2095,13 +2118,15 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                     info[7] = std::clamp(item.d->material.metallic, 0.0f, 1.0f), info[11] = std::clamp(item.d->material.roughness, 0.02f, 1.0f); // (the normals' w: the path tracer's lobes)
                     for (float x : info) { m_rt.info.push_back(std::bit_cast<std::uint32_t>(x)); }
                     const Vec3 e = item.d->material.emissive; // (the path tracer: light the surface gives off, as the raster's)
-                    for (float x : {e.x, e.y, e.z, 0.0f}) { m_rt.emissive.push_back(std::bit_cast<std::uint32_t>(x)); }
+                    float uv[6] = {};
+                    if (texIndex >= 0.0f) { for (int k = 0; k < 3; ++k) { const float* q = corner(t, k); uv[k * 2] = q[10], uv[k * 2 + 1] = q[11]; } }
+                    for (float x : {e.x, e.y, e.z, texIndex, uv[0], uv[1], uv[2], uv[3], uv[4], uv[5], 0.0f, 0.0f}) { m_rt.emissive.push_back(std::bit_cast<std::uint32_t>(x)); }
                 }
             }
             m_rt.scene = gfx::RtScene::Build(positions);
             m_rt.hash = hash, m_rt.builtFrame = m_frameCount, ++m_rt.version;
             if (m_rt.info.empty()) { m_rt.info.assign(8, 0); }
-            if (m_rt.emissive.empty()) { m_rt.emissive.assign(4, 0); }
+            if (m_rt.emissive.empty()) { m_rt.emissive.assign(12, 0); }
         }
         if (m_rt.scene.nodeCount > 0) {
             rtBuffers = gfx::RtUpload(f, "3D rt " + std::to_string(view.target.value), m_rt.scene, m_rt.version);
@@ -2868,13 +2893,16 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         pu.push_back({0, 1, 0, 0}), pu.push_back({0, 0, 0, 0}), pu.push_back(L.sky), pu.push_back(L.ground); // (5, 6: unused now)
         pu.push_back({float(ps.samples), 1.0f / float(ps.samples + 1), float(W), float(H)});
         const int bounces = std::clamp(rts.pathBounces, 1, 8);
-        const Image inputs[] = {history};
+        std::vector<Image> inputs{history}; // (then the base colour textures the BVH's triangles name)
+        for (const TextureId id : m_rt.textures) { inputs.push_back(texture(id)); }
+        const int texCount = int(m_rt.textures.size());
         const std::string tagRt = std::to_string(view.target.value);
         const gfx::StorageBuffer rtBufs[] = {rtBuffers.nodes, rtBuffers.triangles, rtInfo,
                                              f.Storage("3D rt emissive " + tagRt, std::uint32_t(m_rt.emissive.size()), m_rt.emissive, m_rt.version),
                                              f.Storage("3D path lights " + tagRt, std::uint32_t(ps.lights.size()), ps.lights, h)};
         const bool hw = f.HardwareRayQuery();
-        colour = f.Kernel(std::string("3D path trace ") + (trace ? "" : "(done) ") + std::to_string(view.target.value), inputs, rtBufs, d, [pu, trace, bounces, hw, lightCount](KernelContext& k) {
+        colour = f.Kernel(std::string("3D path trace ") + (trace ? "" : "(done) ") + std::to_string(view.target.value) + " t" + std::to_string(texCount), inputs, rtBufs, d,
+                          [pu, trace, bounces, hw, lightCount, texCount](KernelContext& k) {
             using namespace macro::gfx; // (the integer ops of the random hash)
             k.SetHardwareRayQuery(hw);
             std::array<Expr, 10> u;
@@ -2913,15 +2941,16 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                 radiance = radiance + through * skyOf(dir) * missed;
                 const Expr hitNow = Less(Expr(-0.5f), hit.y()) * alive;
                 const Expr at = gfx::IMul(gfx::ToInt(Max(hit.y(), Expr(0.0f))), gfx::Bits(16));
-                const Expr albedo = k.Load(2, at);
                 const Expr bu = hit.z(), bv = hit.w();
+                const Expr albedo = PathAlbedoAt(k, 3, 1, texCount, gfx::ToInt(Max(hit.y(), Expr(0.0f))), bu, bv, k.Load(2, at));
                 Expr n = Normalize3(Xyz(k.Load(2, gfx::IAdd(at, gfx::Bits(4)))) * (1.0f - bu - bv) + Xyz(k.Load(2, gfx::IAdd(at, gfx::Bits(8)))) * bu +
                                     Xyz(k.Load(2, gfx::IAdd(at, gfx::Bits(12)))) * bv);
                 n = n * Select(Dot3(n, dir), Expr(-1.0f), Expr(1.0f)); // facing the ray
                 const Expr p = Combine(o.x(), o.y(), o.z(), Expr(0.0f)) + dir * hit.x() + n * 1e-3f;
                 const Expr metallic = k.Load(2, gfx::IAdd(at, gfx::Bits(7))).x(), rough = k.Load(2, gfx::IAdd(at, gfx::Bits(11))).x();
                 const Expr pSpec = metallic * 0.96f + 0.04f;
-                radiance = radiance + through * k.Load(3, gfx::IMul(gfx::ToInt(Max(hit.y(), Expr(0.0f))), gfx::Bits(4))) * hitNow; // emissive surfaces
+                const Expr emission = k.Load(3, gfx::IMul(gfx::ToInt(Max(hit.y(), Expr(0.0f))), gfx::Bits(12)));
+                radiance = radiance + through * Combine(emission.x(), emission.y(), emission.z(), Expr(0.0f)) * hitNow; // emissive surfaces
                 if (lightCount > 0) { // one light, picked uniformly (weight: the count), with a shadow ray - the raster's falloff
                     const Expr li = Min(Floor(rnd(40 + std::uint32_t(b)) * float(lightCount)), Expr(float(lightCount - 1)));
                     const Expr la = gfx::IMul(gfx::ToInt(li), gfx::Bits(16));
@@ -2961,7 +2990,9 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         if (rts.pathFeatures) { // noise-free features from a ray through each pixel's centre
             const int featureLights = std::min(lightCount, 16);
             for (int which = 0; which < 3; ++which) {
-                m_pathFeatures[std::size_t(which)] = f.Kernel("3D path features " + std::to_string(which) + " " + tagRt, {}, rtBufs, d, [pu, hw, which, featureLights](KernelContext& k) {
+                const std::span<const Image> textures(inputs.data() + 1, inputs.size() - 1);
+                m_pathFeatures[std::size_t(which)] = f.Kernel("3D path features " + std::to_string(which) + " " + tagRt + " t" + std::to_string(texCount), textures, rtBufs, d,
+                                                              [pu, hw, which, featureLights, texCount](KernelContext& k) {
                     using namespace macro::gfx;
                     k.SetHardwareRayQuery(hw);
                     std::array<Expr, 10> u;
@@ -2980,7 +3011,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                     const Expr on = Less(Expr(-0.5f), hit.y());
                     const Expr tri = ToInt(Max(hit.y(), Expr(0.0f)));
                     const Expr at = IMul(tri, Bits(16));
-                    const Expr albedo = k.Load(2, at) * on;
+                    const Expr albedo = PathAlbedoAt(k, 3, 0, texCount, tri, hit.z(), hit.w(), k.Load(2, at)) * on;
                     const Expr metallic = k.Load(2, IAdd(at, Bits(7))).x() * on, rough = k.Load(2, IAdd(at, Bits(11))).x() * on;
                     if (which == 0) { return Combine(albedo.x(), albedo.y(), albedo.z(), rough); }
                     const Expr bu = hit.z(), bv = hit.w();
@@ -2988,7 +3019,8 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                     n = n * Select(Dot3(n, dir), Expr(-1.0f), Expr(1.0f)) * on;
                     if (which == 1) { return Combine(n.x(), n.y(), n.z(), hit.x() * on); }
                     const Expr p = o + dir * hit.x() + n * 1e-3f;
-                    Expr direct = k.Load(3, IMul(tri, Bits(4))) * on; // (emission)
+                    const Expr emission = k.Load(3, IMul(tri, Bits(12)));
+                    Expr direct = Combine(emission.x(), emission.y(), emission.z(), Expr(0.0f)) * on; // (emission)
                     for (int li = 0; li < featureLights; ++li) { direct = direct + PathLightAt(k, 4, Bits(std::uint32_t(li * 16)), p, n, -dir, albedo, metallic, rough, on); }
                     return Combine(direct.x(), direct.y(), direct.z(), metallic);
                 });

@@ -126,7 +126,7 @@ private:
     /// Radiance sweeping: the cells each placed mesh fills (triangle-exact), by (mesh, version, world, grid) - static
     /// scenery is voxelised once; cleared when it grows past a bound (moving objects add an entry per pose).
     std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> m_radianceVoxels; ///< radiance sweeping: per view target, this frame's grid input (kept until the frame is sent)
-    struct RtCache { std::uint64_t hash = 0, version = 0, builtFrame = 0; gfx::RtScene scene; std::vector<std::uint32_t> info, emissive; };
+    struct RtCache { std::uint64_t hash = 0, version = 0, builtFrame = 0; gfx::RtScene scene; std::vector<std::uint32_t> info, emissive; std::vector<TextureId> textures; }; // (emissive: 12 words a triangle - emission, texture; uv0, uv1; uv2)
     RtCache m_rt; ///< the ray-traced view's BVH (RayTracingSettings)
     struct PathState { std::uint64_t hash = 0; std::uint32_t samples = 0; std::vector<std::uint32_t> lights; }; // (lights: the frame's light buffer - Storage keeps no copy)
     std::map<std::uint32_t, PathState> m_paths; ///< per render target: path-traced accumulation (RayTracingSettings::pathTrace)

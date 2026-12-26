@@ -2718,6 +2718,54 @@ static void TestPathTracerLights() {
     CHECK(underPanel > 0.2f && underPanel > 4.0f * farFromPanel);
 }
 
+// The path tracer samples base colour textures: a floor half red, half blue (a 2x1 texture) under a sun overhead -
+// the traced floor and the albedo feature show the texture as the raster does.
+static void TestPathTracerTextures() {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakePlane({10, 10}));
+    const std::vector<float> texels{1, 0, 0, 1, 0, 0, 1, 1};
+    std::vector<float> traced, raster, albedo;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < (pass == 0 ? 24 : 1); ++i) {
+            View3D v;
+            v.width = 40, v.height = 40;
+            v.cameraPosition = {0, 20, 0.01f};
+            v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}, {0, 0, -1}), v.projection = Mat4::Orthographic(-5, 5, -5, 5, 0.1f, 50);
+            v.ambientSky = v.ambientGround = Color::Black();
+            v.lights.push_back(Light3D::Sun({0, -1, 0}, Color::White(), 1.0f, false));
+            v.antiAlias = View3D::AntiAlias::None, v.toneMap = View3D::ToneMap::None;
+            v.rayTracing.pathTrace = pass == 0, v.rayTracing.pathBounces = 1, v.rayTracing.pathFeatures = pass == 0 && i == 23;
+            Draw3D floor;
+            floor.mesh = MeshId{1}, floor.world = Mat4::Identity(), floor.material.baseColor = Color::White(), floor.material.roughness = 1;
+            floor.material.baseColorTexture = TextureId{7};
+            v.draws = {floor};
+            gfx::FrameBuilder& f = r.BeginFrame();
+            const gfx::Image img = scene.Record(f, v, [&](TextureId t) { return t.value == 7 ? f.Texture("halves", gfx::ImageDesc{2, 1, gfx::Format::RGBA32F}, texels) : gfx::Image{}; });
+            const gfx::ReadbackId id = f.Readback(img);
+            const bool feat = scene.PathFeature(0).IsValid();
+            const gfx::ReadbackId fid = feat ? f.Readback(scene.PathFeature(0)) : gfx::ReadbackId{};
+            f.Present(img);
+            r.EndFrame();
+            scene.EndFrame();
+            if (const gfx::ImageData* d = r.Read(id)) { (pass == 0 ? traced : raster) = d->rgba; }
+            if (feat) { if (const gfx::ImageData* d = r.Read(fid)) { albedo = d->rgba; } }
+        }
+    }
+    CHECK(traced.size() == 40u * 40 * 4 && raster.size() == traced.size() && albedo.size() == traced.size());
+    if (traced.size() != 40u * 40 * 4 || raster.size() != traced.size() || albedo.size() != traced.size()) { return; }
+    auto px = [](const std::vector<float>& v, int x, int c) { return v[(std::size_t(20) * 40 + std::size_t(x)) * 4 + std::size_t(c)]; };
+    // x = 5 and 34: well inside each half (the middle blends: bilinear)
+    std::printf("path textures: left traced (%.3f %.3f) raster (%.3f %.3f) albedo (%.2f %.2f); right traced (%.3f %.3f) raster (%.3f %.3f) albedo (%.2f %.2f)\n",
+                px(traced, 5, 0), px(traced, 5, 2), px(raster, 5, 0), px(raster, 5, 2), px(albedo, 5, 0), px(albedo, 5, 2),
+                px(traced, 34, 0), px(traced, 34, 2), px(raster, 34, 0), px(raster, 34, 2), px(albedo, 34, 0), px(albedo, 34, 2));
+    for (int x : {5, 34}) {
+        for (int c : {0, 2}) { CHECK(std::fabs(px(traced, x, c) - px(raster, x, c)) < 0.05f * std::max(px(raster, x, c), 0.2f)); }
+        CHECK(std::fabs(px(albedo, x, 0) - px(raster, x, 0) / std::max(px(raster, x, 0) + px(raster, x, 2), 1e-3f)) < 0.05f); // (pure red or blue)
+    }
+    CHECK(px(albedo, 5, 0) + px(albedo, 34, 0) > 0.95f && std::fabs(px(albedo, 5, 0) - px(albedo, 34, 0)) > 0.9f);
+}
+
 static void TestPathTracer() {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
     gfx3d::GfxScene3D scene;
@@ -7306,7 +7354,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "path") { TestPathTracer(); TestPathTracerLights(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "path") { TestPathTracer(); TestPathTracerLights(); TestPathTracerTextures(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLightmapRender(); TestTransparencyLayers(); TestTransparencyLayers(gfx::Backend::Vulkan); TestRadianceVolume(); TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -7403,6 +7451,7 @@ int main() {
     TestBakeVertexAo();
     TestPathTracer();
     TestPathTracerLights();
+    TestPathTracerTextures();
     TestLensEffects();
     TestToonShading();
     TestVrStationMeshes();
