@@ -21,7 +21,7 @@
 
 - [ ] GLM native-API report (docs/research/reports/2026-12-26-glm-native-api-features.md) top ten, in its order:
       1 dependency-based barriers DONE on Vulkan 26 Dec (+ step reordering by level DONE; todo: Metal/WebGPU equivalents; watch TestFluid splash outliers on CI); 2 MTLBinaryArchive DONE 26 Dec (check Mac CI first-use ms; build-time binaries not done)
-      (150-542 ms first-use hitches on the Macs); 3 VK_EXT_graphics_pipeline_library + pipeline_binary + load-time warm-up
+      (150-542 ms first-use hitches on the Macs); 3 load-time warm-up DONE 26 Dec (compute; check xtx-win first-use ms); GPL + pipeline_binary not done
       (663-705 ms on xtx-win); 4 memory_budget / priority / pageable; 5 raster chains in native images to present;
       6 OIT per-pixel lists DONE (2026-12-26; lab3d demo scene still to add); Metal OIT imageblocks + raster order groups; 7 Vulkan interlock OIT + local_read (interlock IS exposed on both
       xtx drivers); 8 WebGPU subgroups / shader-f16 / timestamp-query; 9 async compute; 10 BC7 / ASTC materials.

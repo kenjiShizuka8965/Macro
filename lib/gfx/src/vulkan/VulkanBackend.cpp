@@ -91,6 +91,8 @@ struct Target { // colour image a Raster step draws into (or a mesh pass's depth
 struct ComputePipeline {
     VkPipeline pipeline = VK_NULL_HANDLE;
     std::vector<std::uint32_t> uniforms; // frame uniform index per parameter-block slot
+    std::vector<std::uint32_t> spirv;    // kept for the program cache's warm-up list (made again at the next load)
+    std::uint64_t lastUsed = 0;          // (the frame it was last looked up in: the warm-up list keeps the recent ones)
 };
 
 struct FrameSlot { // what one frame in flight owns
@@ -209,6 +211,8 @@ public:
     std::string ProgramCacheKey() const override;
     bool LoadProgramCache(const ByteBuffer& bytes) override;
     ByteBuffer SaveProgramCache() override;
+    void WarmUp(const ByteBuffer& bytes, std::size_t at);
+    std::size_t m_warmedUp = 0;
     std::uint64_t ProgramsCompiled() const override { return m_programsCompiled; }
     NativeGraphics Native() const override {
         NativeGraphics n;
@@ -964,7 +968,7 @@ const ComputePipeline& VulkanBackend::Kernel(const Step& s, const Plan& plan, st
     for (std::uint32_t in : s.inputs) { key = key * 31 + std::uint64_t(plan.buffers[in].format) + 1; }
     key = key * 31 + native;
     auto it = m_kernels.find(key);
-    if (it != m_kernels.end()) { return it->second; } // (the common case: no allocation)
+    if (it != m_kernels.end()) { it->second.lastUsed = m_frameNumber; return it->second; } // (the common case: no allocation)
     std::vector<Format> inputs;
     for (std::uint32_t in : s.inputs) { inputs.push_back(plan.buffers[in].format); }
     const KernelSpirv spirv = EmitKernelSpirv(s.kernel, inputs, s.desc.format, s.storage, s.kind == StepKind::Compute, native); // microseconds: no stutter
@@ -983,6 +987,7 @@ const ComputePipeline& VulkanBackend::Kernel(const Step& s, const Plan& plan, st
     info.layout = m_layout;
     ComputePipeline p;
     p.uniforms = spirv.uniforms;
+    p.spirv = spirv.words, p.lastUsed = m_frameNumber;
     m_api.vkCreateComputePipelines(m_device, m_pipelineCache, 1, &info, nullptr, &p.pipeline);
     ++m_programsCompiled;
     m_api.vkDestroyShaderModule(m_device, module, nullptr);
@@ -1757,7 +1762,8 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
 
 namespace {
 constexpr char kCacheMagic[4] = {'M', 'X', 'P', 'C'};
-constexpr std::uint32_t kCacheVersion = 1;
+constexpr std::uint32_t kCacheVersion = 2; // 2: + the warm-up list (compute pipelines made again at load)
+constexpr std::size_t kWarmUpMax = 768;     // (most recently used first; ~8 MB of SPIR-V at most in practice)
 std::uint64_t Fnv1a(const std::byte* p, std::size_t n) {
     std::uint64_t h = 0xcbf29ce484222325ull;
     for (std::size_t i = 0; i < n; ++i) { h = (h ^ std::uint64_t(p[i])) * 0x100000001b3ull; }
@@ -1777,7 +1783,7 @@ bool VulkanBackend::LoadProgramCache(const ByteBuffer& bytes) {
     std::uint32_t version = 0;
     std::uint64_t size = 0, hash = 0;
     std::memcpy(&version, bytes.data() + 4, 4), std::memcpy(&size, bytes.data() + 8, 8), std::memcpy(&hash, bytes.data() + 16, 8);
-    if (version != kCacheVersion || size != bytes.size() - kOurs || hash != Fnv1a(bytes.data() + kOurs, size)) { return false; }
+    if (version != kCacheVersion || size > bytes.size() - kOurs || hash != Fnv1a(bytes.data() + kOurs, bytes.size() - kOurs)) { return false; }
     VkPipelineCacheHeaderVersionOne header{};
     std::memcpy(&header, bytes.data() + kOurs, sizeof(header));
     if (header.headerVersion != VK_PIPELINE_CACHE_HEADER_VERSION_ONE || header.vendorID != m_props.vendorID || header.deviceID != m_props.deviceID ||
@@ -1791,7 +1797,57 @@ bool VulkanBackend::LoadProgramCache(const ByteBuffer& bytes) {
     if (m_api.vkCreatePipelineCache(m_device, &info, nullptr, &loaded) != VK_SUCCESS) { return false; }
     m_api.vkMergePipelineCaches(m_device, m_pipelineCache, 1, &loaded); // works even if pipelines were made already
     m_api.vkDestroyPipelineCache(m_device, loaded, nullptr);
+    WarmUp(bytes, kOurs + std::size_t(size));
     return true;
+}
+
+/// The warm-up list after the driver's cache data: the compute pipelines the last runs used, made again now - at
+/// load, in one batch the driver may spread over its threads - instead of at their first use mid-frame (the
+/// 663-705 ms first-use hitches measured on xtx-win). MACRO_GFX_NO_WARMUP=1 skips it.
+void VulkanBackend::WarmUp(const ByteBuffer& bytes, std::size_t at) {
+    if (std::getenv("MACRO_GFX_NO_WARMUP")) { return; }
+    auto u32 = [&](std::uint32_t& v) { if (at + 4 > bytes.size()) { return false; } std::memcpy(&v, bytes.data() + at, 4), at += 4; return true; };
+    std::uint32_t count = 0;
+    if (!u32(count)) { return; }
+    struct Entry { std::uint64_t key; std::vector<std::uint32_t> uniforms, spirv; VkShaderModule module = VK_NULL_HANDLE; };
+    std::vector<Entry> entries;
+    for (std::uint32_t i = 0; i < count && i < kWarmUpMax; ++i) {
+        Entry e;
+        std::uint32_t lo = 0, hi = 0, n = 0, words = 0;
+        if (!u32(lo) || !u32(hi) || !u32(n) || at + std::size_t(n) * 4 > bytes.size()) { break; }
+        e.key = (std::uint64_t(hi) << 32) | lo;
+        e.uniforms.resize(n), std::memcpy(e.uniforms.data(), bytes.data() + at, std::size_t(n) * 4), at += std::size_t(n) * 4;
+        if (!u32(words) || words == 0 || at + std::size_t(words) * 4 > bytes.size()) { break; }
+        e.spirv.resize(words), std::memcpy(e.spirv.data(), bytes.data() + at, std::size_t(words) * 4), at += std::size_t(words) * 4;
+        if (!m_kernels.contains(e.key)) { entries.push_back(std::move(e)); }
+    }
+    if (entries.empty()) { return; }
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<VkComputePipelineCreateInfo> infos;
+    infos.reserve(entries.size());
+    for (Entry& e : entries) {
+        VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        moduleInfo.codeSize = e.spirv.size() * 4, moduleInfo.pCode = e.spirv.data();
+        m_api.vkCreateShaderModule(m_device, &moduleInfo, nullptr, &e.module);
+        VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        info.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, e.module, "main", nullptr};
+        info.layout = m_layout;
+        infos.push_back(info);
+    }
+    std::vector<VkPipeline> pipelines(infos.size(), VK_NULL_HANDLE);
+    m_api.vkCreateComputePipelines(m_device, m_pipelineCache, std::uint32_t(infos.size()), infos.data(), nullptr, pipelines.data());
+    std::size_t made = 0;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        m_api.vkDestroyShaderModule(m_device, entries[i].module, nullptr);
+        if (!pipelines[i]) { continue; } // (a failed one is simply made at first use, as before)
+        ComputePipeline p;
+        p.pipeline = pipelines[i], p.uniforms = std::move(entries[i].uniforms), p.spirv = std::move(entries[i].spirv);
+        m_kernels.emplace(entries[i].key, std::move(p));
+        ++made;
+    }
+    m_warmedUp = made;
+    LogPrintf(LogLevel::Info, "[vulkan] warm-up: %zu compute pipelines made at load in %.1f ms\n", made,
+              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 }
 
 ByteBuffer VulkanBackend::SaveProgramCache() {
@@ -1800,7 +1856,19 @@ ByteBuffer VulkanBackend::SaveProgramCache() {
     ByteBuffer bytes(24 + size);
     if (m_api.vkGetPipelineCacheData(m_device, m_pipelineCache, &size, bytes.data() + 24) != VK_SUCCESS) { return {}; }
     bytes.resize(24 + size);
-    const std::uint64_t size64 = size, hash = Fnv1a(bytes.data() + 24, size);
+    // the warm-up list: the most recently used compute pipelines' SPIR-V (WarmUp)
+    std::vector<const std::pair<const std::uint64_t, ComputePipeline>*> recent;
+    for (const auto& kv : m_kernels) { if (!kv.second.spirv.empty()) { recent.push_back(&kv); } }
+    std::sort(recent.begin(), recent.end(), [](auto* a, auto* b) { return a->second.lastUsed > b->second.lastUsed; });
+    if (recent.size() > kWarmUpMax) { recent.resize(kWarmUpMax); }
+    auto put = [&](const void* data, std::size_t n) { const std::size_t at = bytes.size(); bytes.resize(at + n), std::memcpy(bytes.data() + at, data, n); };
+    const std::uint32_t count = std::uint32_t(recent.size());
+    put(&count, 4);
+    for (const auto* kv : recent) {
+        const std::uint32_t lo = std::uint32_t(kv->first), hi = std::uint32_t(kv->first >> 32), n = std::uint32_t(kv->second.uniforms.size()), words = std::uint32_t(kv->second.spirv.size());
+        put(&lo, 4), put(&hi, 4), put(&n, 4), put(kv->second.uniforms.data(), std::size_t(n) * 4), put(&words, 4), put(kv->second.spirv.data(), std::size_t(words) * 4);
+    }
+    const std::uint64_t size64 = size, hash = Fnv1a(bytes.data() + 24, bytes.size() - 24);
     std::memcpy(bytes.data(), kCacheMagic, 4), std::memcpy(bytes.data() + 4, &kCacheVersion, 4);
     std::memcpy(bytes.data() + 8, &size64, 8), std::memcpy(bytes.data() + 16, &hash, 8);
     return bytes;

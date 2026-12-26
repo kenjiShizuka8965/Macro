@@ -2453,3 +2453,12 @@
   KTX2 - Windows builds keep C++ asserts. basisu now builds with -DNDEBUG (its sanity checks after the asserts
   return false). The wasm build failures there were the RadianceSweep <algorithm> include (fixed b4e045d8).
 - Still open on xtx-win: chat-web FAIL now and then (relay sees the member, relays 0 messages) - looks like timing.
+
+## 2026-12-26 05:55 - GLM #3: Vulkan load-time warm-up
+- Program cache format 2: after the driver's VkPipelineCache data, a warm-up list - the most recently used compute
+  pipelines' key, uniform table and SPIR-V (up to 768). LoadProgramCache makes them all in one
+  vkCreateComputePipelines batch at load, so first use mid-frame finds them (targets the 663-705 ms matmul
+  first-use hitches on xtx-win). Hash now covers the whole file. MACRO_GFX_NO_WARMUP=1 skips it.
+  TestProgramCache: 5 pipelines warmed in 10 ms (llvmpipe), identical frame; also runs on Metal now (archive).
+- Not done: VK_EXT_graphics_pipeline_library / VK_KHR_pipeline_binary (raster first-use hitches were not the
+  measured problem; revisit with CI numbers).

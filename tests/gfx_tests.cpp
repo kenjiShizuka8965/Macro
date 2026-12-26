@@ -977,7 +977,8 @@ void TestRasterPrograms() {
     CHECK(st.transientBuffers == 1); // ground -> disc -> angle drawn in place in one buffer
 }
 
-// The GPU program cache round-trips through the VFS; a damaged file is ignored, never handed to the driver.
+// The GPU program cache round-trips through the VFS (with the warm-up list: the second run makes its kernels at
+// load); a damaged file is ignored, never handed to the driver.
 void TestProgramCache() {
     VirtualFileSystem files;
     files.Mount("cache", std::make_unique<MemoryMount>());
@@ -988,10 +989,10 @@ void TestProgramCache() {
     std::vector<float> first;
     {
         Renderer vk(nullptr, CompileOptions{.debug = 0}, kGpu);
-        if (vk.BackendName() == "software" || vk.BackendName().starts_with("metal")) {
-            CHECK(!vk.UseProgramCache(files)); // nothing to keep (Metal keeps its own shader cache)
+        if (vk.BackendName() == "software") {
+            CHECK(!vk.UseProgramCache(files)); // nothing to keep
             return;
-        }
+        } // (Vulkan: the driver's pipeline cache + the warm-up list; Metal: an MTLBinaryArchive)
         CHECK(vk.UseProgramCache(files));
         record(vk.BeginFrame()), vk.EndFrame();
         first = vk.Presented().rgba;
