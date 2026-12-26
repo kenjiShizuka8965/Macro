@@ -1,0 +1,4839 @@
+{
+ "commit": "d63755d9b62f445c374d74a568ca26bc814ff858779a78e15c07cb2cbbf47ab8",
+ "commitNumber": 668,
+ "finished": "2026-12-26T16:20:52+00:00",
+ "full": false,
+ "host": {
+  "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+  "cpu_flags": [],
+  "cpus": 32,
+  "git": "git version 2.56.1.windows.2",
+  "gpus": [
+   "AMD Radeon RX 7900 XTX"
+  ],
+  "machine": "AMD64",
+  "os": "Windows-11-10.0.26200-SP0",
+  "python": "3.15.2",
+  "ram_gb": 31.9,
+  "vulkan_extensions": [
+   "VK_EXT_cooperative_matrix_maintenance1",
+   "VK_EXT_descriptor_buffer",
+   "VK_EXT_external_memory_host",
+   "VK_EXT_fragment_shader_interlock",
+   "VK_EXT_mesh_shader",
+   "VK_EXT_ray_tracing_invocation_reorder",
+   "VK_EXT_shader_atomic_float",
+   "VK_EXT_shader_atomic_float2",
+   "VK_EXT_shader_object",
+   "VK_EXT_shader_subgroup_ballot",
+   "VK_EXT_shader_subgroup_vote",
+   "VK_EXT_subgroup_size_control",
+   "VK_KHR_16bit_storage",
+   "VK_KHR_8bit_storage",
+   "VK_KHR_acceleration_structure",
+   "VK_KHR_buffer_device_address",
+   "VK_KHR_cooperative_matrix",
+   "VK_KHR_dynamic_rendering_local_read",
+   "VK_KHR_external_memory",
+   "VK_KHR_external_memory_capabilities",
+   "VK_KHR_external_memory_win32",
+   "VK_KHR_fragment_shading_rate",
+   "VK_KHR_maintenance1",
+   "VK_KHR_maintenance10",
+   "VK_KHR_maintenance11",
+   "VK_KHR_maintenance2",
+   "VK_KHR_maintenance3",
+   "VK_KHR_maintenance4",
+   "VK_KHR_maintenance5",
+   "VK_KHR_maintenance6",
+   "VK_KHR_maintenance7",
+   "VK_KHR_maintenance8",
+   "VK_KHR_maintenance9",
+   "VK_KHR_ray_query",
+   "VK_KHR_ray_tracing_maintenance1",
+   "VK_KHR_ray_tracing_pipeline",
+   "VK_KHR_ray_tracing_position_fetch",
+   "VK_KHR_shader_atomic_int64",
+   "VK_KHR_shader_float16_int8",
+   "VK_KHR_shader_integer_dot_product",
+   "VK_KHR_shader_subgroup_extended_types",
+   "VK_KHR_shader_subgroup_rotate",
+   "VK_KHR_shader_subgroup_uniform_control_flow",
+   "VK_KHR_surface_maintenance1",
+   "VK_KHR_swapchain_maintenance1",
+   "VK_KHR_timeline_semaphore",
+   "VK_KHR_video_decode_av1",
+   "VK_KHR_video_decode_h264",
+   "VK_KHR_video_decode_h265",
+   "VK_KHR_video_decode_queue",
+   "VK_KHR_video_decode_vp9",
+   "VK_KHR_video_encode_av1",
+   "VK_KHR_video_encode_h264",
+   "VK_KHR_video_encode_h265",
+   "VK_KHR_video_encode_intra_refresh",
+   "VK_KHR_video_encode_quantization_map",
+   "VK_KHR_video_encode_queue",
+   "VK_KHR_video_maintenance1",
+   "VK_KHR_video_queue"
+  ],
+  "vulkan_extensions_all": [
+   "VK_AMDX_dense_geometry_format",
+   "VK_AMD_anti_lag",
+   "VK_AMD_buffer_marker",
+   "VK_AMD_device_coherent_memory",
+   "VK_AMD_display_native_hdr",
+   "VK_AMD_draw_indirect_count",
+   "VK_AMD_gcn_shader",
+   "VK_AMD_gpa_interface",
+   "VK_AMD_gpu_shader_half_float",
+   "VK_AMD_gpu_shader_int16",
+   "VK_AMD_memory_overallocation_behavior",
+   "VK_AMD_mixed_attachment_samples",
+   "VK_AMD_shader_ballot",
+   "VK_AMD_shader_core_properties",
+   "VK_AMD_shader_core_properties2",
+   "VK_AMD_shader_early_and_late_fragment_tests",
+   "VK_AMD_shader_explicit_vertex_parameter",
+   "VK_AMD_shader_image_load_store_lod",
+   "VK_AMD_shader_info",
+   "VK_AMD_shader_trinary_minmax",
+   "VK_EXT_4444_formats",
+   "VK_EXT_attachment_feedback_loop_layout",
+   "VK_EXT_border_color_swizzle",
+   "VK_EXT_calibrated_timestamps",
+   "VK_EXT_color_write_enable",
+   "VK_EXT_conditional_rendering",
+   "VK_EXT_conservative_rasterization",
+   "VK_EXT_cooperative_matrix_maintenance1",
+   "VK_EXT_custom_border_color",
+   "VK_EXT_debug_report",
+   "VK_EXT_debug_utils",
+   "VK_EXT_depth_clamp_control",
+   "VK_EXT_depth_clamp_zero_one",
+   "VK_EXT_depth_clip_control",
+   "VK_EXT_depth_clip_enable",
+   "VK_EXT_depth_range_unrestricted",
+   "VK_EXT_descriptor_buffer",
+   "VK_EXT_descriptor_heap",
+   "VK_EXT_descriptor_indexing",
+   "VK_EXT_device_address_binding_report",
+   "VK_EXT_device_fault",
+   "VK_EXT_device_generated_commands",
+   "VK_EXT_dynamic_rendering_unused_attachments",
+   "VK_EXT_extended_dynamic_state",
+   "VK_EXT_extended_dynamic_state2",
+   "VK_EXT_extended_dynamic_state3",
+   "VK_EXT_external_memory_host",
+   "VK_EXT_fragment_shader_interlock",
+   "VK_EXT_frame_boundary",
+   "VK_EXT_full_screen_exclusive",
+   "VK_EXT_global_priority",
+   "VK_EXT_global_priority_query",
+   "VK_EXT_graphics_pipeline_library",
+   "VK_EXT_hdr_metadata",
+   "VK_EXT_host_image_copy",
+   "VK_EXT_host_query_reset",
+   "VK_EXT_image_2d_view_of_3d",
+   "VK_EXT_image_robustness",
+   "VK_EXT_image_sliced_view_of_3d",
+   "VK_EXT_image_tiling_control",
+   "VK_EXT_image_view_min_lod",
+   "VK_EXT_index_type_uint8",
+   "VK_EXT_inline_uniform_block",
+   "VK_EXT_line_rasterization",
+   "VK_EXT_load_store_op_none",
+   "VK_EXT_memory_budget",
+   "VK_EXT_memory_priority",
+   "VK_EXT_mesh_shader",
+   "VK_EXT_mutable_descriptor_type",
+   "VK_EXT_nested_command_buffer",
+   "VK_EXT_non_seamless_cube_map",
+   "VK_EXT_pageable_device_local_memory",
+   "VK_EXT_pipeline_creation_cache_control",
+   "VK_EXT_pipeline_creation_feedback",
+   "VK_EXT_pipeline_library_group_handles",
+   "VK_EXT_post_depth_coverage",
+   "VK_EXT_present_mode_fifo_latest_ready",
+   "VK_EXT_primitive_topology_list_restart",
+   "VK_EXT_primitives_generated_query",
+   "VK_EXT_private_data",
+   "VK_EXT_provoking_vertex",
+   "VK_EXT_queue_family_foreign",
+   "VK_EXT_ray_tracing_invocation_reorder",
+   "VK_EXT_robustness2",
+   "VK_EXT_sample_locations",
+   "VK_EXT_sampler_filter_minmax",
+   "VK_EXT_scalar_block_layout",
+   "VK_EXT_separate_stencil_usage",
+   "VK_EXT_shader_atomic_float",
+   "VK_EXT_shader_atomic_float2",
+   "VK_EXT_shader_demote_to_helper_invocation",
+   "VK_EXT_shader_image_atomic_int64",
+   "VK_EXT_shader_long_vector",
+   "VK_EXT_shader_module_identifier",
+   "VK_EXT_shader_object",
+   "VK_EXT_shader_replicated_composites",
+   "VK_EXT_shader_stencil_export",
+   "VK_EXT_shader_subgroup_ballot",
+   "VK_EXT_shader_subgroup_vote",
+   "VK_EXT_shader_uniform_buffer_unsized_array",
+   "VK_EXT_shader_viewport_index_layer",
+   "VK_EXT_subgroup_size_control",
+   "VK_EXT_swapchain_colorspace",
+   "VK_EXT_texel_buffer_alignment",
+   "VK_EXT_tooling_info",
+   "VK_EXT_transform_feedback",
+   "VK_EXT_vertex_attribute_divisor",
+   "VK_EXT_vertex_input_dynamic_state",
+   "VK_EXT_ycbcr_image_arrays",
+   "VK_GOOGLE_decorate_string",
+   "VK_GOOGLE_hlsl_functionality1",
+   "VK_GOOGLE_user_type",
+   "VK_KHR_16bit_storage",
+   "VK_KHR_8bit_storage",
+   "VK_KHR_acceleration_structure",
+   "VK_KHR_bind_memory2",
+   "VK_KHR_buffer_device_address",
+   "VK_KHR_calibrated_timestamps",
+   "VK_KHR_compute_shader_derivatives",
+   "VK_KHR_cooperative_matrix",
+   "VK_KHR_copy_commands2",
+   "VK_KHR_copy_memory_indirect",
+   "VK_KHR_create_renderpass2",
+   "VK_KHR_dedicated_allocation",
+   "VK_KHR_deferred_host_operations",
+   "VK_KHR_depth_clamp_zero_one",
+   "VK_KHR_depth_stencil_resolve",
+   "VK_KHR_descriptor_update_template",
+   "VK_KHR_device_address_commands",
+   "VK_KHR_device_group",
+   "VK_KHR_device_group_creation",
+   "VK_KHR_draw_indirect_count",
+   "VK_KHR_driver_properties",
+   "VK_KHR_dynamic_rendering",
+   "VK_KHR_dynamic_rendering_local_read",
+   "VK_KHR_external_fence",
+   "VK_KHR_external_fence_capabilities",
+   "VK_KHR_external_fence_win32",
+   "VK_KHR_external_memory",
+   "VK_KHR_external_memory_capabilities",
+   "VK_KHR_external_memory_win32",
+   "VK_KHR_external_semaphore",
+   "VK_KHR_external_semaphore_capabilities",
+   "VK_KHR_external_semaphore_win32",
+   "VK_KHR_format_feature_flags2",
+   "VK_KHR_fragment_shader_barycentric",
+   "VK_KHR_fragment_shading_rate",
+   "VK_KHR_get_memory_requirements2",
+   "VK_KHR_get_physical_device_properties2",
+   "VK_KHR_get_surface_capabilities2",
+   "VK_KHR_global_priority",
+   "VK_KHR_image_format_list",
+   "VK_KHR_imageless_framebuffer",
+   "VK_KHR_index_type_uint8",
+   "VK_KHR_line_rasterization",
+   "VK_KHR_load_store_op_none",
+   "VK_KHR_maintenance1",
+   "VK_KHR_maintenance10",
+   "VK_KHR_maintenance11",
+   "VK_KHR_maintenance2",
+   "VK_KHR_maintenance3",
+   "VK_KHR_maintenance4",
+   "VK_KHR_maintenance5",
+   "VK_KHR_maintenance6",
+   "VK_KHR_maintenance7",
+   "VK_KHR_maintenance8",
+   "VK_KHR_maintenance9",
+   "VK_KHR_map_memory2",
+   "VK_KHR_multiview",
+   "VK_KHR_pipeline_binary",
+   "VK_KHR_pipeline_executable_properties",
+   "VK_KHR_pipeline_library",
+   "VK_KHR_pipeline_library_group_handles",
+   "VK_KHR_portability_enumeration",
+   "VK_KHR_present_id2",
+   "VK_KHR_present_mode_fifo_latest_ready",
+   "VK_KHR_present_wait2",
+   "VK_KHR_push_descriptor",
+   "VK_KHR_ray_query",
+   "VK_KHR_ray_tracing_maintenance1",
+   "VK_KHR_ray_tracing_pipeline",
+   "VK_KHR_ray_tracing_position_fetch",
+   "VK_KHR_relaxed_block_layout",
+   "VK_KHR_robustness2",
+   "VK_KHR_sampler_mirror_clamp_to_edge",
+   "VK_KHR_sampler_ycbcr_conversion",
+   "VK_KHR_separate_depth_stencil_layouts",
+   "VK_KHR_shader_atomic_int64",
+   "VK_KHR_shader_bfloat16",
+   "VK_KHR_shader_clock",
+   "VK_KHR_shader_draw_parameters",
+   "VK_KHR_shader_expect_assume",
+   "VK_KHR_shader_float16_int8",
+   "VK_KHR_shader_float_controls",
+   "VK_KHR_shader_float_controls2",
+   "VK_KHR_shader_fma",
+   "VK_KHR_shader_integer_dot_product",
+   "VK_KHR_shader_maximal_reconvergence",
+   "VK_KHR_shader_non_semantic_info",
+   "VK_KHR_shader_quad_control",
+   "VK_KHR_shader_subgroup_extended_types",
+   "VK_KHR_shader_subgroup_rotate",
+   "VK_KHR_shader_subgroup_uniform_control_flow",
+   "VK_KHR_shader_terminate_invocation",
+   "VK_KHR_shader_untyped_pointers",
+   "VK_KHR_spirv_1_4",
+   "VK_KHR_storage_buffer_storage_class",
+   "VK_KHR_surface",
+   "VK_KHR_surface_maintenance1",
+   "VK_KHR_swapchain",
+   "VK_KHR_swapchain_maintenance1",
+   "VK_KHR_swapchain_mutable_format",
+   "VK_KHR_synchronization2",
+   "VK_KHR_timeline_semaphore",
+   "VK_KHR_uniform_buffer_standard_layout",
+   "VK_KHR_variable_pointers",
+   "VK_KHR_vertex_attribute_divisor",
+   "VK_KHR_video_decode_av1",
+   "VK_KHR_video_decode_h264",
+   "VK_KHR_video_decode_h265",
+   "VK_KHR_video_decode_queue",
+   "VK_KHR_video_decode_vp9",
+   "VK_KHR_video_encode_av1",
+   "VK_KHR_video_encode_h264",
+   "VK_KHR_video_encode_h265",
+   "VK_KHR_video_encode_intra_refresh",
+   "VK_KHR_video_encode_quantization_map",
+   "VK_KHR_video_encode_queue",
+   "VK_KHR_video_maintenance1",
+   "VK_KHR_video_queue",
+   "VK_KHR_vulkan_memory_model",
+   "VK_KHR_win32_keyed_mutex",
+   "VK_KHR_win32_surface",
+   "VK_KHR_workgroup_memory_explicit_layout",
+   "VK_KHR_zero_initialize_workgroup_memory",
+   "VK_VALVE_mutable_descriptor_type"
+  ],
+  "vulkan_summary": [
+   "apiVersion         = 1.4.359",
+   "deviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU",
+   "deviceName         = AMD Radeon RX 7900 XTX",
+   "driverName         = AMD proprietary driver",
+   "driverInfo         = 26.11.2 (LLPC)"
+  ],
+  "zig": "0.17.1"
+ },
+ "jobs": {
+  "browsers": {
+   "group": "correctness",
+   "lastPassed": "17676f0bf836164e8a1c31fd81265c0520d727ef197affe1827722a859ba24cf",
+   "skipped": "nothing it depends on changed since 17676f0bf836"
+  },
+  "build": {
+   "exit": 0,
+   "failures": [],
+   "group": "build",
+   "metrics": [],
+   "seconds": 0.9,
+   "tail": [],
+   "timed_out": false
+  },
+  "compile": {
+   "group": "perf",
+   "lastPassed": null,
+   "skipped": "full runs only (every 25 commits)"
+  },
+  "coverage": {
+   "exit": -1,
+   "failures": [
+    "model_viewer crashed on ABeautifulGame/glTF (exit 2)",
+    "model_viewer crashed on ABeautifulGame/glTF-Binary (exit 2)",
+    "model_viewer crashed on ABeautifulGame/glTF-Binary-KTX-ETC1S-Draco (exit 2)",
+    "model_viewer crashed on AlphaBlendModeTest/glTF (exit 2)",
+    "model_viewer crashed on AlphaBlendModeTest/glTF-Binary (exit 2)",
+    "model_viewer crashed on AnimatedColorsCube/glTF (exit 2)",
+    "model_viewer crashed on AnimatedColorsCube/glTF-Binary (exit 2)",
+    "model_viewer crashed on AnimatedCube/glTF (exit 2)",
+    "model_viewer crashed on AnimatedMorphCube/glTF (exit 2)",
+    "model_viewer crashed on AnimatedMorphCube/glTF-Binary (exit 2)",
+    "model_viewer crashed on AnimatedTriangle/glTF (exit 2)",
+    "model_viewer crashed on AnimationPointerUVs/glTF (exit 2)",
+    "model_viewer crashed on AnimationPointerUVs/glTF-Binary (exit 2)",
+    "model_viewer crashed on AnisotropyBarnLamp/glTF (exit 2)",
+    "model_viewer crashed on AnisotropyBarnLamp/glTF-Binary (exit 2)",
+    "model_viewer crashed on AnisotropyDiscTest/glTF (exit 2)",
+    "model_viewer crashed on AnisotropyDiscTest/glTF-Binary (exit 2)",
+    "model_viewer crashed on AnisotropyRotationTest/glTF (exit 2)",
+    "model_viewer crashed on AnisotropyRotationTest/glTF-Binary (exit 2)",
+    "model_viewer crashed on AnisotropyStrengthTest/glTF (exit 2)",
+    "model_viewer crashed on AnisotropyStrengthTest/glTF-Binary (exit 2)",
+    "model_viewer crashed on AntiqueCamera/glTF (exit 2)",
+    "model_viewer crashed on AntiqueCamera/glTF-Binary (exit 2)",
+    "model_viewer crashed on AttenuationTest/glTF (exit 2)",
+    "model_viewer crashed on AttenuationTest/glTF-Binary (exit 2)",
+    "model_viewer crashed on Avocado/glTF (exit 2)",
+    "model_viewer crashed on Avocado/glTF-Binary (exit 2)",
+    "model_viewer crashed on BarramundiFish/glTF (exit 2)",
+    "model_viewer crashed on BarramundiFish/glTF-Binary (exit 2)",
+    "model_viewer crashed on BoomBox/glTF (exit 2)",
+    "model_viewer crashed on BoomBox/glTF-Binary (exit 2)",
+    "model_viewer crashed on BoomBoxWithAxes/glTF (exit 2)",
+    "model_viewer crashed on Box/glTF (exit 2)",
+    "model_viewer crashed on Box/glTF-Binary (exit 2)",
+    "model_viewer crashed on Box With Spaces/glTF (exit 2)",
+    "model_viewer crashed on BoxAnimated/glTF (exit 2)",
+    "model_viewer crashed on BoxAnimated/glTF-Binary (exit 2)",
+    "model_viewer crashed on BoxInterleaved/glTF (exit 2)",
+    "model_viewer crashed on BoxInterleaved/glTF-Binary (exit 2)",
+    "model_viewer crashed on BoxTextured/glTF (exit 2)",
+    "model_viewer crashed on BoxTextured/glTF-Binary (exit 2)",
+    "model_viewer crashed on BoxTexturedNonPowerOfTwo/glTF (exit 2)",
+    "model_viewer crashed on BoxTexturedNonPowerOfTwo/glTF-Binary (exit 2)",
+    "model_viewer crashed on BoxVertexColors/glTF (exit 2)",
+    "model_viewer crashed on BoxVertexColors/glTF-Binary (exit 2)",
+    "model_viewer crashed on BrainStem/glTF (exit 2)",
+    "model_viewer crashed on BrainStem/glTF-Binary (exit 2)",
+    "model_viewer crashed on Cameras/glTF (exit 2)",
+    "model_viewer crashed on CarbonFibre/glTF (exit 2)",
+    "model_viewer crashed on CarbonFibre/glTF-Binary (exit 2)",
+    "model_viewer crashed on CarConcept/GLB (exit 2)",
+    "model_viewer crashed on CarConcept/glTF (exit 2)",
+    "model_viewer crashed on CarConcept/glTF-Binary (exit 2)",
+    "model_viewer crashed on CesiumMan/glTF (exit 2)",
+    "model_viewer crashed on CesiumMan/glTF-Binary (exit 2)",
+    "model_viewer crashed on CesiumMilkTruck/glTF (exit 2)",
+    "model_viewer crashed on CesiumMilkTruck/glTF-Binary (exit 2)",
+    "model_viewer crashed on ChairDamaskPurplegold/glTF (exit 2)",
+    "model_viewer crashed on ChairDamaskPurplegold/glTF-Binary (exit 2)",
+    "model_viewer crashed on ChronographWatch/glTF (exit 2)"
+   ],
+   "group": "coverage",
+   "metrics": [
+    "coverage media summary: 27 formats, decoded 18, unsupported 8, failed 1, not generated 0",
+    "coverage media image.png: image 320x240",
+    "coverage media image.jpg: image 320x240",
+    "coverage media image.bmp: image 320x240",
+    "coverage media image.tga: image 320x240",
+    "coverage media image.gif: image 320x240",
+    "coverage media image.ppm: image 320x240",
+    "coverage media image.tiff: image 320x240",
+    "coverage media image.qoi: image 320x240",
+    "coverage media image.webp: image 320x240",
+    "coverage media image.avif: image 320x240",
+    "coverage media image.jxl: FAILED: WIC cannot decode it (a codec extension may be missing)",
+    "coverage media image.exr: image 320x240",
+    "coverage media image.hdr: image 320x240",
+    "coverage media audio.wav: audio 2 ch, 48000 Hz, 1.00 s (48000 frames decoded)",
+    "coverage media audio.flac: audio 2 ch, 48000 Hz, 1.00 s (48000 frames decoded)",
+    "coverage media audio.mp3: audio 2 ch, 48000 Hz, 1.04 s (50160 frames decoded)",
+    "coverage media audio.ogg: audio 2 ch, 48000 Hz, 1.00 s (48000 frames decoded)",
+    "coverage media audio.opus: audio 2 ch, 48000 Hz, 1.00 s (48000 frames decoded)",
+    "coverage media audio.m4a: audio 2 ch, 48000 Hz, 1.02 s (49152 frames decoded)",
+    "coverage media audio.aiff: UNSUPPORTED: Media Foundation cannot decode it",
+    "coverage media video-h264.mp4: UNSUPPORTED: no video decoder on this system",
+    "coverage media video-h265.mp4: UNSUPPORTED: no video decoder on this system",
+    "coverage media video-av1.mp4: UNSUPPORTED: no video decoder on this system",
+    "coverage media video-av1.webm: UNSUPPORTED: no video decoder on this system",
+    "coverage media video-vp9.webm: UNSUPPORTED: no video decoder on this system",
+    "coverage media video-h264-10bit.mkv: UNSUPPORTED: no video decoder on this system",
+    "coverage media video-mjpeg.avi: UNSUPPORTED: no video decoder on this system",
+    "coverage css summary: 112 properties used by the pages, 112 supported, 0 ignored",
+    "coverage css interaction: exit 0, 20 properties, ignored 0: ",
+    "coverage css interaction2: exit 0, 20 properties, ignored 0: ",
+    "coverage css layout: exit 0, 48 properties, ignored 0: ",
+    "coverage css text: exit 0, 26 properties, ignored 0: ",
+    "coverage css visual: exit 0, 29 properties, ignored 0: ",
+    "coverage gltf summary: 353 files, ok 254, with warnings 99, failed 0, crashed 0",
+    "coverage render summary: 286 models drawn on gfx (desktop), 286 with problems",
+    "coverage gltf extension EXT_lights_image_based: required (load fails) 0, ignored 1",
+    "coverage gltf extension KHR_xmp: required (load fails) 0, ignored 2",
+    "coverage gltf extension KHR_materials_retroreflection: required (load fails) 0, ignored 4",
+    "coverage gltf extension KHR_node_visibility: required (load fails) 0, ignored 8",
+    "coverage gltf extension KHR_materials_dispersion: required (load fails) 0, ignored 8",
+    "coverage gltf extension KHR_materials_volume: required (load fails) 0, ignored 18",
+    "coverage gltf extension KHR_materials_transmission: required (load fails) 0, ignored 20",
+    "coverage gltf extension KHR_materials_anisotropy: required (load fails) 0, ignored 21",
+    "coverage gltf extension KHR_materials_sheen: required (load fails) 0, ignored 28",
+    "coverage gltf extension KHR_materials_specular: required (load fails) 0, ignored 28",
+    "coverage gltf extension KHR_materials_scatter: required (load fails) 0, ignored 32",
+    "coverage gltf extension KHR_materials_clearcoat: required (load fails) 0, ignored 32",
+    "coverage gltf extension KHR_materials_diffuse_transmission: required (load fails) 0, ignored 38",
+    "coverage gltf extension KHR_materials_iridescence: required (load fails) 0, ignored 48",
+    "coverage gltf extension KHR_texture_transform: required (load fails) 0, ignored 77",
+    "coverage gltf ABeautifulGame/glTF: ok",
+    "coverage gltf ABeautifulGame/glTF-Binary: ok",
+    "coverage gltf ABeautifulGame/glTF-Binary-KTX-ETC1S-Draco: ok",
+    "coverage gltf AlphaBlendModeTest/glTF: ok",
+    "coverage gltf AlphaBlendModeTest/glTF-Binary: ok",
+    "coverage gltf AnimatedColorsCube/glTF: ok",
+    "coverage gltf AnimatedColorsCube/glTF-Binary: ok",
+    "coverage gltf AnimatedCube/glTF: ok",
+    "coverage gltf AnimatedMorphCube/glTF: warnings (morph target tangents are ignored)",
+    "coverage gltf AnimatedMorphCube/glTF-Binary: warnings (morph target tangents are ignored)",
+    "coverage gltf AnimatedMorphCube/glTF-Quantized: ok",
+    "coverage gltf AnimatedTriangle/glTF: ok",
+    "coverage gltf AnimatedTriangle/glTF-Embedded: ok",
+    "coverage gltf AnimationPointerUVs/glTF: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTexture is not read yet (its factor is); material extension KHR_materials_diffuse_transmission: diffuseTransmissionTextur)",
+    "coverage gltf AnimationPointerUVs/glTF-Binary: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTexture is not read yet (its factor is); material extension KHR_materials_diffuse_transmission: diffuseTransmissionTextur)",
+    "coverage gltf AnisotropyBarnLamp/glTF: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyBarnLamp/glTF-Binary: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyBarnLamp/glTF-KTX-BasisU: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyDiscTest/glTF: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyDiscTest/glTF-Binary: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyRotationTest/glTF: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyRotationTest/glTF-Binary: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyStrengthTest/glTF: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AnisotropyStrengthTest/glTF-Binary: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf AntiqueCamera/glTF: ok",
+    "coverage gltf AntiqueCamera/glTF-Binary: ok",
+    "coverage gltf AttenuationTest/glTF: ok",
+    "coverage gltf AttenuationTest/glTF-Binary: ok",
+    "coverage gltf Avocado/glTF: ok",
+    "coverage gltf Avocado/glTF-Binary: ok",
+    "coverage gltf Avocado/glTF-Draco: ok",
+    "coverage gltf Avocado/glTF-Quantized: ok",
+    "coverage gltf BarramundiFish/glTF: ok",
+    "coverage gltf BarramundiFish/glTF-Binary: ok",
+    "coverage gltf BarramundiFish/glTF-Draco: ok",
+    "coverage gltf BoomBox/glTF: ok",
+    "coverage gltf BoomBox/glTF-Binary: ok",
+    "coverage gltf BoomBox/glTF-Draco: ok",
+    "coverage gltf BoomBoxWithAxes/glTF: ok",
+    "coverage gltf Box/glTF: ok",
+    "coverage gltf Box/glTF-Binary: ok",
+    "coverage gltf Box/glTF-Draco: ok",
+    "coverage gltf Box/glTF-Embedded: ok",
+    "coverage gltf Box With Spaces/glTF: ok",
+    "coverage gltf BoxAnimated/glTF: ok",
+    "coverage gltf BoxAnimated/glTF-Binary: ok",
+    "coverage gltf BoxAnimated/glTF-Embedded: ok",
+    "coverage gltf BoxInterleaved/glTF: ok",
+    "coverage gltf BoxInterleaved/glTF-Binary: ok",
+    "coverage gltf BoxInterleaved/glTF-Embedded: ok",
+    "coverage gltf BoxTextured/glTF: ok",
+    "coverage gltf BoxTextured/glTF-Binary: ok",
+    "coverage gltf BoxTextured/glTF-Embedded: ok",
+    "coverage gltf BoxTexturedNonPowerOfTwo/glTF: ok",
+    "coverage gltf BoxTexturedNonPowerOfTwo/glTF-Binary: ok",
+    "coverage gltf BoxTexturedNonPowerOfTwo/glTF-Embedded: ok",
+    "coverage gltf BoxVertexColors/glTF: ok",
+    "coverage gltf BoxVertexColors/glTF-Binary: ok",
+    "coverage gltf BoxVertexColors/glTF-Embedded: ok",
+    "coverage gltf BrainStem/glTF: ok",
+    "coverage gltf BrainStem/glTF-Binary: ok",
+    "coverage gltf BrainStem/glTF-Draco: ok",
+    "coverage gltf BrainStem/glTF-Embedded: ok",
+    "coverage gltf BrainStem/glTF-Meshopt: ok",
+    "coverage gltf BrainStem/glTF-Meshopt-EXT: ok",
+    "coverage gltf Cameras/glTF: ok",
+    "coverage gltf Cameras/glTF-Embedded: ok",
+    "coverage gltf CarbonFibre/glTF: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf CarbonFibre/glTF-Binary: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf CarConcept/GLB: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CarConcept/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CarConcept/glTF-Binary: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CarConcept/glTF-JPG: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CarConcept/glTF-KTX-BasisU-Draco: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CarConcept/glTF-WEBP: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CesiumMan/glTF: ok",
+    "coverage gltf CesiumMan/glTF-Binary: ok",
+    "coverage gltf CesiumMan/glTF-Draco: ok",
+    "coverage gltf CesiumMan/glTF-Embedded: ok",
+    "coverage gltf CesiumMilkTruck/glTF: ok",
+    "coverage gltf CesiumMilkTruck/glTF-Binary: ok",
+    "coverage gltf CesiumMilkTruck/glTF-Draco: ok",
+    "coverage gltf CesiumMilkTruck/glTF-Embedded: ok",
+    "coverage gltf ChairDamaskPurplegold/glTF: ok",
+    "coverage gltf ChairDamaskPurplegold/glTF-Binary: ok",
+    "coverage gltf ChronographWatch/glTF: ok",
+    "coverage gltf ChronographWatch/glTF-Binary: ok",
+    "coverage gltf ChronographWatch/glTF-KTX-BasisU: warnings (required extension KHR_materials_transmission is approximated)",
+    "coverage gltf ChronographWatch/glTF-WEBP: warnings (required extension KHR_materials_transmission is approximated)",
+    "coverage gltf ClearCoatCarPaint/glTF: warnings (required extension KHR_materials_clearcoat is approximated)",
+    "coverage gltf ClearCoatCarPaint/glTF-Binary: warnings (required extension KHR_materials_clearcoat is approximated)",
+    "coverage gltf ClearCoatTest/glTF: ok",
+    "coverage gltf ClearCoatTest/glTF-Binary: ok",
+    "coverage gltf ClearcoatWicker/glTF: ok",
+    "coverage gltf ClearcoatWicker/glTF-Binary: ok",
+    "coverage gltf CommercialRefrigerator/glTF: warnings (required extension KHR_materials_transmission is approximated)",
+    "coverage gltf CommercialRefrigerator/glTF-Binary: warnings (required extension KHR_materials_transmission is approximated)",
+    "coverage gltf CompareAlphaCoverage/glTF: ok",
+    "coverage gltf CompareAlphaCoverage/glTF-Binary: ok",
+    "coverage gltf CompareAmbientOcclusion/glTF: ok",
+    "coverage gltf CompareAmbientOcclusion/glTF-Binary: ok",
+    "coverage gltf CompareAnisotropy/glTF: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf CompareAnisotropy/glTF-Binary: warnings (material extension KHR_materials_anisotropy is approximated)",
+    "coverage gltf CompareBaseColor/glTF: warnings (material baseColor texture dielectric: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf CompareBaseColor/glTF-Binary: warnings (material baseColor texture dielectric: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf CompareClearcoat/glTF: ok",
+    "coverage gltf CompareClearcoat/glTF-Binary: ok",
+    "coverage gltf CompareDispersion/glTF: warnings (material extension KHR_materials_dispersion is approximated)",
+    "coverage gltf CompareDispersion/glTF-Binary: warnings (material extension KHR_materials_dispersion is approximated)",
+    "coverage gltf CompareEmissiveStrength/glTF: ok",
+    "coverage gltf CompareEmissiveStrength/glTF-Binary: ok",
+    "coverage gltf CompareIor/glTF: ok",
+    "coverage gltf CompareIor/glTF-Binary: ok",
+    "coverage gltf CompareIridescence/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CompareIridescence/glTF-Binary: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf CompareMetallic/glTF: ok",
+    "coverage gltf CompareMetallic/glTF-Binary: ok",
+    "coverage gltf CompareNormal/glTF: ok",
+    "coverage gltf CompareNormal/glTF-Binary: ok",
+    "coverage gltf CompareRoughness/glTF: ok",
+    "coverage gltf CompareRoughness/glTF-Binary: ok",
+    "coverage gltf CompareSheen/glTF: ok",
+    "coverage gltf CompareSheen/glTF-Binary: ok",
+    "coverage gltf CompareSpecular/glTF: ok",
+    "coverage gltf CompareSpecular/glTF-Binary: ok",
+    "coverage gltf CompareTransmission/glTF: ok",
+    "coverage gltf CompareTransmission/glTF-Binary: ok",
+    "coverage gltf CompareVolume/glTF: ok",
+    "coverage gltf CompareVolume/glTF-Binary: ok",
+    "coverage gltf Corset/glTF: ok",
+    "coverage gltf Corset/glTF-Binary: ok",
+    "coverage gltf Corset/glTF-Draco: ok",
+    "coverage gltf Cube/glTF: ok",
+    "coverage gltf CubeVisibility/glTF: warnings (required extension KHR_node_visibility is approximated; animation pointer /nodes/5/extensions/KHR_node_visibility/visible is ignored)",
+    "coverage gltf CubeVisibility/glTF-Binary: warnings (required extension KHR_node_visibility is approximated; animation pointer /nodes/5/extensions/KHR_node_visibility/visible is ignored)",
+    "coverage gltf DamagedHelmet/glTF: ok",
+    "coverage gltf DamagedHelmet/glTF-Binary: ok",
+    "coverage gltf DamagedHelmet/glTF-Embedded: ok",
+    "coverage gltf DiffuseTransmissionPlant/glTF: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTexture is not read yet (its factor is))",
+    "coverage gltf DiffuseTransmissionPlant/glTF-Binary: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTexture is not read yet (its factor is))",
+    "coverage gltf DiffuseTransmissionTeacup/glTF: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionTexture is not read yet (its factor is))",
+    "coverage gltf DiffuseTransmissionTeacup/glTF-Binary: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionTexture is not read yet (its factor is))",
+    "coverage gltf DiffuseTransmissionTest/glTF: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionTexture is not read yet (its factor is); material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTextur)",
+    "coverage gltf DiffuseTransmissionTest/glTF-Binary: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionTexture is not read yet (its factor is); material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTextur)",
+    "coverage gltf DirectionalLight/glTF: ok",
+    "coverage gltf DirectionalLight/glTF-Binary: ok",
+    "coverage gltf DispersionTest/glTF: warnings (material extension KHR_materials_dispersion is approximated)",
+    "coverage gltf DispersionTest/glTF-Binary: warnings (material extension KHR_materials_dispersion is approximated)",
+    "coverage gltf DragonAttenuation/glTF: ok",
+    "coverage gltf DragonAttenuation/glTF-Binary: ok",
+    "coverage gltf DragonAttenuation/glTF-Meshopt: ok",
+    "coverage gltf DragonAttenuation/glTF-Meshopt-EXT: ok",
+    "coverage gltf DragonDispersion/glTF: warnings (material extension KHR_materials_dispersion is approximated)",
+    "coverage gltf DragonDispersion/glTF-Binary: warnings (material extension KHR_materials_dispersion is approximated)",
+    "coverage gltf Duck/glTF: ok",
+    "coverage gltf Duck/glTF-Binary: ok",
+    "coverage gltf Duck/glTF-Draco: ok",
+    "coverage gltf Duck/glTF-Embedded: ok",
+    "coverage gltf Duck/glTF-Quantized: ok",
+    "coverage gltf EmissiveStrengthTest/glTF: ok",
+    "coverage gltf EmissiveStrengthTest/glTF-Binary: ok",
+    "coverage gltf EnvironmentTest/glTF: ok",
+    "coverage gltf EnvironmentTest/glTF-IBL: warnings (extension EXT_lights_image_based is not supported)",
+    "coverage gltf FlightHelmet/glTF: ok",
+    "coverage gltf FlightHelmet/glTF-KTX-BasisU: ok",
+    "coverage gltf Fox/glTF: ok",
+    "coverage gltf Fox/glTF-Binary: ok",
+    "coverage gltf GlamVelvetSofa/glTF: warnings (material GlamVelvetSofa_fabric_navy: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf GlamVelvetSofa/glTF-Binary: warnings (material GlamVelvetSofa_fabric_navy: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf GlassBrokenWindow/glTF: ok",
+    "coverage gltf GlassBrokenWindow/glTF-Binary: ok",
+    "coverage gltf GlassHurricaneCandleHolder/glTF: ok",
+    "coverage gltf GlassHurricaneCandleHolder/glTF-Binary: ok",
+    "coverage gltf GlassVaseFlowers/glTF: ok",
+    "coverage gltf GlassVaseFlowers/glTF-Binary: ok",
+    "coverage gltf InterpolationTest/glTF: ok",
+    "coverage gltf InterpolationTest/glTF-Binary: ok",
+    "coverage gltf IORTestGrid/glTF: ok",
+    "coverage gltf IORTestGrid/glTF-Binary: ok",
+    "coverage gltf IridescenceAbalone/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceAbalone/glTF-Binary: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceDielectricSpheres/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceLamp/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceLamp/glTF-Binary: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceMetallicSpheres/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceSuzanne/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescenceSuzanne/glTF-Binary: warnings (required extension KHR_materials_iridescence is approximated; material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescentDishWithOlives/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf IridescentDishWithOlives/glTF-Binary: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf Lantern/glTF: ok",
+    "coverage gltf Lantern/glTF-Binary: ok",
+    "coverage gltf Lantern/glTF-Draco: ok",
+    "coverage gltf Lantern/glTF-Quantized: ok",
+    "coverage gltf LightsPunctualLamp/glTF: ok",
+    "coverage gltf LightsPunctualLamp/glTF-Binary: ok",
+    "coverage gltf LightVisibility/glTF: warnings (required extension KHR_node_visibility is approximated; animation pointer /nodes/5/extensions/KHR_node_visibility/visible is ignored)",
+    "coverage gltf LightVisibility/glTF-Binary: warnings (required extension KHR_node_visibility is approximated; animation pointer /nodes/5/extensions/KHR_node_visibility/visible is ignored)",
+    "coverage gltf MandarinOrange/glTF: warnings (material extension KHR_materials_diffuse_transmission: diffuseTransmissionColorTexture is not read yet (its factor is); material extension KHR_materials_diffuse_transmission: diffuseTransmissionTextur)",
+    "coverage gltf MaterialsVariantsShoe/glTF: ok",
+    "coverage gltf MaterialsVariantsShoe/glTF-Binary: ok",
+    "coverage gltf MeshoptCubeTest/glTF: ok",
+    "coverage gltf MeshoptCubeTest/glTF-Meshopt: ok",
+    "coverage gltf MeshPrimitiveModes/glTF: ok",
+    "coverage gltf MeshPrimitiveModes/glTF-Embedded: ok",
+    "coverage gltf MetalRoughSpheres/glTF: ok",
+    "coverage gltf MetalRoughSpheres/glTF-Binary: ok",
+    "coverage gltf MetalRoughSpheres/glTF-Embedded: ok",
+    "coverage gltf MetalRoughSpheresNoTextures/glTF: ok",
+    "coverage gltf MetalRoughSpheresNoTextures/glTF-Binary: ok",
+    "coverage gltf MorphPrimitivesTest/glTF: ok",
+    "coverage gltf MorphPrimitivesTest/glTF-Binary: ok",
+    "coverage gltf MorphPrimitivesTest/glTF-Draco: ok",
+    "coverage gltf MorphStressTest/glTF: ok",
+    "coverage gltf MorphStressTest/glTF-Binary: ok",
+    "coverage gltf MosquitoInAmber/glTF: ok",
+    "coverage gltf MosquitoInAmber/glTF-Binary: ok",
+    "coverage gltf MultipleScenes/glTF: ok",
+    "coverage gltf MultipleScenes/glTF-Embedded: ok",
+    "coverage gltf MultiUVTest/glTF: ok",
+    "coverage gltf MultiUVTest/glTF-Binary: ok",
+    "coverage gltf MultiUVTest/glTF-Embedded: ok",
+    "coverage gltf NegativeScaleTest/glTF: ok",
+    "coverage gltf NegativeScaleTest/glTF-Binary: ok",
+    "coverage gltf NodePerformanceTest/glTF: ok",
+    "coverage gltf NodePerformanceTest/glTF-Binary: ok",
+    "coverage gltf NodeVisibilityTest/glTF: ok",
+    "coverage gltf NodeVisibilityTest/glTF-Binary: ok",
+    "coverage gltf NormalTangentMirrorTest/glTF: ok",
+    "coverage gltf NormalTangentMirrorTest/glTF-Binary: ok",
+    "coverage gltf NormalTangentTest/glTF: ok",
+    "coverage gltf NormalTangentTest/glTF-Binary: ok",
+    "coverage gltf OrientationTest/glTF: ok",
+    "coverage gltf OrientationTest/glTF-Binary: ok",
+    "coverage gltf OrientationTest/glTF-Embedded: ok",
+    "coverage gltf PlaysetLightTest/glTF: ok",
+    "coverage gltf PlaysetLightTest/glTF-Binary: ok",
+    "coverage gltf PointLightIntensityTest/glTF: ok",
+    "coverage gltf PointLightIntensityTest/glTF-Binary: ok",
+    "coverage gltf PotOfCoals/glTF: ok",
+    "coverage gltf PotOfCoals/glTF-Binary: ok",
+    "coverage gltf PotOfCoalsAnimationPointer/glTF: warnings (required extension KHR_materials_specular is approximated; required extension KHR_materials_transmission is approximated; required extension KHR_materials_volume is approximated; animation pointer /ma)",
+    "coverage gltf PotOfCoalsAnimationPointer/glTF-Binary: warnings (required extension KHR_materials_specular is approximated; required extension KHR_materials_transmission is approximated; required extension KHR_materials_volume is approximated; animation pointer /ma)",
+    "coverage gltf PrimitiveModeNormalsTest/glTF: ok",
+    "coverage gltf RecursiveSkeletons/glTF: ok",
+    "coverage gltf RecursiveSkeletons/glTF-Binary: ok",
+    "coverage gltf RiggedFigure/glTF: ok",
+    "coverage gltf RiggedFigure/glTF-Binary: ok",
+    "coverage gltf RiggedFigure/glTF-Draco: ok",
+    "coverage gltf RiggedFigure/glTF-Embedded: ok",
+    "coverage gltf RiggedSimple/glTF: ok",
+    "coverage gltf RiggedSimple/glTF-Binary: ok",
+    "coverage gltf RiggedSimple/glTF-Draco: ok",
+    "coverage gltf RiggedSimple/glTF-Embedded: ok",
+    "coverage gltf ScatterAnemone/glTF: warnings (required extension KHR_materials_transmission is approximated; required extension KHR_materials_volume is approximated; extension KHR_materials_scatter is not supported; material extension KHR_materia)",
+    "coverage gltf ScatterAnemone/glTF-Binary: warnings (required extension KHR_materials_transmission is approximated; required extension KHR_materials_volume is approximated; extension KHR_materials_scatter is not supported; material extension KHR_materia)",
+    "coverage gltf ScatterAnisotropy/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterAnisotropy/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterColorAndDensity/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterColorAndDensity/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatteringSkull/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_dispersion is approximated; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatteringSkull/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_dispersion is approximated; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterPlant/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterPlant/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterStrength/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterStrength/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterStrengthThin-Walled/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterStrengthThin-Walled/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterTest/glTF: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf ScatterTest/glTF-Binary: warnings (extension KHR_materials_scatter is not supported; material extension KHR_materials_scatter is approximated)",
+    "coverage gltf SciFiHelmet/glTF: ok",
+    "coverage gltf SheenChair/glTF: warnings (material fabric Mystere Mango Velvet: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf SheenChair/glTF-Binary: warnings (material fabric Mystere Mango Velvet: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf SheenCloth/glTF: warnings (material SheenClothMat: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf SheenTestGrid/glTF: warnings (required extension KHR_materials_sheen is approximated)",
+    "coverage gltf SheenTestGrid/glTF-Binary: warnings (required extension KHR_materials_sheen is approximated)",
+    "coverage gltf SheenWoodLeatherSofa/glTF: warnings (material Frame_Fabric: textures with different KHR_texture_transform on one UV set (the base colour's is used); material Paisley: textures with different KHR_texture_transform on one UV set (the base )",
+    "coverage gltf SheenWoodLeatherSofa/glTF-Binary: warnings (material Frame_Fabric: textures with different KHR_texture_transform on one UV set (the base colour's is used); material Paisley: textures with different KHR_texture_transform on one UV set (the base )",
+    "coverage gltf SimpleInstancing/glTF: ok",
+    "coverage gltf SimpleInstancing/glTF-Binary: ok",
+    "coverage gltf SimpleMaterial/glTF: ok",
+    "coverage gltf SimpleMaterial/glTF-Embedded: ok",
+    "coverage gltf SimpleMeshes/glTF: ok",
+    "coverage gltf SimpleMeshes/glTF-Embedded: ok",
+    "coverage gltf SimpleMorph/glTF: ok",
+    "coverage gltf SimpleMorph/glTF-Embedded: ok",
+    "coverage gltf SimpleSkin/glTF: ok",
+    "coverage gltf SimpleSkin/glTF-Embedded: ok",
+    "coverage gltf SimpleSparseAccessor/glTF: ok",
+    "coverage gltf SimpleSparseAccessor/glTF-Embedded: ok",
+    "coverage gltf SimpleTexture/glTF: ok",
+    "coverage gltf SimpleTexture/glTF-Embedded: ok",
+    "coverage gltf SpecGlossVsMetalRough/glTF: ok",
+    "coverage gltf SpecGlossVsMetalRough/glTF-Binary: ok",
+    "coverage gltf SpecularSilkPouf/glTF: warnings (required extension KHR_materials_specular is approximated; required extension KHR_materials_sheen is approximated)",
+    "coverage gltf SpecularSilkPouf/glTF-Binary: warnings (required extension KHR_materials_specular is approximated; required extension KHR_materials_sheen is approximated)",
+    "coverage gltf SpecularTest/glTF: ok",
+    "coverage gltf SpecularTest/glTF-Binary: ok",
+    "coverage gltf Sponza/glTF: ok",
+    "coverage gltf StainedGlassLamp/glTF: ok",
+    "coverage gltf StainedGlassLamp/glTF-JPG-PNG: ok",
+    "coverage gltf StainedGlassLamp/glTF-KTX-BasisU: ok",
+    "coverage gltf SunglassesKhronos/glTF: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf SunglassesKhronos/glTF-Binary: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf SunglassesKhronos/glTF-Draco: warnings (material extension KHR_materials_iridescence is approximated)",
+    "coverage gltf Suzanne/glTF: ok",
+    "coverage gltf TextureCoordinateTest/glTF: ok",
+    "coverage gltf TextureCoordinateTest/glTF-Binary: ok",
+    "coverage gltf TextureCoordinateTest/glTF-Embedded: ok",
+    "coverage gltf TextureEncodingTest/glTF: ok",
+    "coverage gltf TextureEncodingTest/glTF-Binary: ok",
+    "coverage gltf TextureLinearInterpolationTest/glTF: ok",
+    "coverage gltf TextureLinearInterpolationTest/glTF-Binary: ok",
+    "coverage gltf TextureSettingsTest/glTF: ok",
+    "coverage gltf TextureSettingsTest/glTF-Binary: ok",
+    "coverage gltf TextureSettingsTest/glTF-Embedded: ok",
+    "coverage gltf TextureTransformMultiTest/glTF: ok",
+    "coverage gltf TextureTransformMultiTest/glTF-Binary: ok",
+    "coverage gltf TextureTransformTest/glTF: ok",
+    "coverage gltf ToyCar/glTF: warnings (material Fabric: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf ToyCar/glTF-Binary: warnings (material Fabric: textures with different KHR_texture_transform on one UV set (the base colour's is used))",
+    "coverage gltf TrafficCone/glTF: warnings (extension KHR_materials_retroreflection is not supported; material extension KHR_materials_retroreflection is approximated)",
+    "coverage gltf TrafficCone/glTF-Binary: warnings (extension KHR_materials_retroreflection is not supported; material extension KHR_materials_retroreflection is approximated)",
+    "coverage gltf TransmissionOrderTest/glTF: ok",
+    "coverage gltf TransmissionOrderTest/glTF-Binary: ok",
+    "coverage gltf TransmissionRoughnessTest/glTF: ok",
+    "coverage gltf TransmissionRoughnessTest/glTF-Binary: ok",
+    "coverage gltf TransmissionTest/glTF: warnings (extension KHR_xmp is not supported)",
+    "coverage gltf TransmissionTest/glTF-Binary: warnings (extension KHR_xmp is not supported)",
+    "coverage gltf TransmissionThinwallTestGrid/glTF: ok",
+    "coverage gltf TransmissionThinwallTestGrid/glTF-Binary: ok",
+    "coverage gltf Triangle/glTF: ok",
+    "coverage gltf Triangle/glTF-Embedded: ok",
+    "coverage gltf TriangleWithoutIndices/glTF: ok",
+    "coverage gltf TriangleWithoutIndices/glTF-Embedded: ok",
+    "coverage gltf TwoSidedPlane/glTF: ok",
+    "coverage gltf Unicode\u2764\u267bTest/glTF: ok",
+    "coverage gltf Unicode\u2764\u267bTest/glTF-Binary: ok",
+    "coverage gltf UnlitTest/glTF: ok",
+    "coverage gltf UnlitTest/glTF-Binary: ok",
+    "coverage gltf USDShaderBallForGltf/glTF: ok",
+    "coverage gltf USDShaderBallForGltf/glTF-Binary: ok",
+    "coverage gltf VertexColorTest/glTF: ok",
+    "coverage gltf VertexColorTest/glTF-Binary: ok",
+    "coverage gltf VertexColorTest/glTF-Embedded: ok",
+    "coverage gltf VirtualCity/glTF: ok",
+    "coverage gltf VirtualCity/glTF-Binary: ok",
+    "coverage gltf VirtualCity/glTF-Draco: ok",
+    "coverage gltf VirtualCity/glTF-Embedded: ok",
+    "coverage gltf WaterBottle/glTF: ok",
+    "coverage gltf WaterBottle/glTF-Binary: ok",
+    "coverage gltf WaterBottle/glTF-Draco: ok",
+    "coverage gltf XmpMetadataRoundedCube/glTF: ok",
+    "coverage gltf XmpMetadataRoundedCube/glTF-Binary: ok",
+    "coverage render ABeautifulGame/glTF: exit 2",
+    "coverage render ABeautifulGame/glTF-Binary: exit 2",
+    "coverage render ABeautifulGame/glTF-Binary-KTX-ETC1S-Draco: exit 2",
+    "coverage render AlphaBlendModeTest/glTF: exit 2",
+    "coverage render AlphaBlendModeTest/glTF-Binary: exit 2",
+    "coverage render AnimatedColorsCube/glTF: exit 2",
+    "coverage render AnimatedColorsCube/glTF-Binary: exit 2",
+    "coverage render AnimatedCube/glTF: exit 2",
+    "coverage render AnimatedMorphCube/glTF: exit 2",
+    "coverage render AnimatedMorphCube/glTF-Binary: exit 2",
+    "coverage render AnimatedTriangle/glTF: exit 2",
+    "coverage render AnimationPointerUVs/glTF: exit 2",
+    "coverage render AnimationPointerUVs/glTF-Binary: exit 2",
+    "coverage render AnisotropyBarnLamp/glTF: exit 2",
+    "coverage render AnisotropyBarnLamp/glTF-Binary: exit 2",
+    "coverage render AnisotropyDiscTest/glTF: exit 2",
+    "coverage render AnisotropyDiscTest/glTF-Binary: exit 2",
+    "coverage render AnisotropyRotationTest/glTF: exit 2",
+    "coverage render AnisotropyRotationTest/glTF-Binary: exit 2",
+    "coverage render AnisotropyStrengthTest/glTF: exit 2",
+    "coverage render AnisotropyStrengthTest/glTF-Binary: exit 2",
+    "coverage render AntiqueCamera/glTF: exit 2",
+    "coverage render AntiqueCamera/glTF-Binary: exit 2",
+    "coverage render AttenuationTest/glTF: exit 2",
+    "coverage render AttenuationTest/glTF-Binary: exit 2",
+    "coverage render Avocado/glTF: exit 2",
+    "coverage render Avocado/glTF-Binary: exit 2",
+    "coverage render BarramundiFish/glTF: exit 2",
+    "coverage render BarramundiFish/glTF-Binary: exit 2",
+    "coverage render BoomBox/glTF: exit 2",
+    "coverage render BoomBox/glTF-Binary: exit 2",
+    "coverage render BoomBoxWithAxes/glTF: exit 2",
+    "coverage render Box/glTF: exit 2",
+    "coverage render Box/glTF-Binary: exit 2",
+    "coverage render Box With Spaces/glTF: exit 2",
+    "coverage render BoxAnimated/glTF: exit 2",
+    "coverage render BoxAnimated/glTF-Binary: exit 2",
+    "coverage render BoxInterleaved/glTF: exit 2",
+    "coverage render BoxInterleaved/glTF-Binary: exit 2",
+    "coverage render BoxTextured/glTF: exit 2",
+    "coverage render BoxTextured/glTF-Binary: exit 2",
+    "coverage render BoxTexturedNonPowerOfTwo/glTF: exit 2",
+    "coverage render BoxTexturedNonPowerOfTwo/glTF-Binary: exit 2",
+    "coverage render BoxVertexColors/glTF: exit 2",
+    "coverage render BoxVertexColors/glTF-Binary: exit 2",
+    "coverage render BrainStem/glTF: exit 2",
+    "coverage render BrainStem/glTF-Binary: exit 2",
+    "coverage render Cameras/glTF: exit 2",
+    "coverage render CarbonFibre/glTF: exit 2",
+    "coverage render CarbonFibre/glTF-Binary: exit 2",
+    "coverage render CarConcept/GLB: exit 2",
+    "coverage render CarConcept/glTF: exit 2",
+    "coverage render CarConcept/glTF-Binary: exit 2",
+    "coverage render CesiumMan/glTF: exit 2",
+    "coverage render CesiumMan/glTF-Binary: exit 2",
+    "coverage render CesiumMilkTruck/glTF: exit 2",
+    "coverage render CesiumMilkTruck/glTF-Binary: exit 2",
+    "coverage render ChairDamaskPurplegold/glTF: exit 2",
+    "coverage render ChairDamaskPurplegold/glTF-Binary: exit 2",
+    "coverage render ChronographWatch/glTF: exit 2",
+    "coverage render ChronographWatch/glTF-Binary: exit 2",
+    "coverage render ClearCoatCarPaint/glTF: exit 2",
+    "coverage render ClearCoatCarPaint/glTF-Binary: exit 2",
+    "coverage render ClearCoatTest/glTF: exit 2",
+    "coverage render ClearCoatTest/glTF-Binary: exit 2",
+    "coverage render ClearcoatWicker/glTF: exit 2",
+    "coverage render ClearcoatWicker/glTF-Binary: exit 2",
+    "coverage render CommercialRefrigerator/glTF: exit 2",
+    "coverage render CommercialRefrigerator/glTF-Binary: exit 2",
+    "coverage render CompareAlphaCoverage/glTF: exit 2",
+    "coverage render CompareAlphaCoverage/glTF-Binary: exit 2",
+    "coverage render CompareAmbientOcclusion/glTF: exit 2",
+    "coverage render CompareAmbientOcclusion/glTF-Binary: exit 2",
+    "coverage render CompareAnisotropy/glTF: exit 2",
+    "coverage render CompareAnisotropy/glTF-Binary: exit 2",
+    "coverage render CompareBaseColor/glTF: exit 2",
+    "coverage render CompareBaseColor/glTF-Binary: exit 2",
+    "coverage render CompareClearcoat/glTF: exit 2",
+    "coverage render CompareClearcoat/glTF-Binary: exit 2",
+    "coverage render CompareDispersion/glTF: exit 2",
+    "coverage render CompareDispersion/glTF-Binary: exit 2",
+    "coverage render CompareEmissiveStrength/glTF: exit 2",
+    "coverage render CompareEmissiveStrength/glTF-Binary: exit 2",
+    "coverage render CompareIor/glTF: exit 2",
+    "coverage render CompareIor/glTF-Binary: exit 2",
+    "coverage render CompareIridescence/glTF: exit 2",
+    "coverage render CompareIridescence/glTF-Binary: exit 2",
+    "coverage render CompareMetallic/glTF: exit 2",
+    "coverage render CompareMetallic/glTF-Binary: exit 2",
+    "coverage render CompareNormal/glTF: exit 2",
+    "coverage render CompareNormal/glTF-Binary: exit 2",
+    "coverage render CompareRoughness/glTF: exit 2",
+    "coverage render CompareRoughness/glTF-Binary: exit 2",
+    "coverage render CompareSheen/glTF: exit 2",
+    "coverage render CompareSheen/glTF-Binary: exit 2",
+    "coverage render CompareSpecular/glTF: exit 2",
+    "coverage render CompareSpecular/glTF-Binary: exit 2",
+    "coverage render CompareTransmission/glTF: exit 2",
+    "coverage render CompareTransmission/glTF-Binary: exit 2",
+    "coverage render CompareVolume/glTF: exit 2",
+    "coverage render CompareVolume/glTF-Binary: exit 2",
+    "coverage render Corset/glTF: exit 2",
+    "coverage render Corset/glTF-Binary: exit 2",
+    "coverage render Cube/glTF: exit 2",
+    "coverage render CubeVisibility/glTF: exit 2",
+    "coverage render CubeVisibility/glTF-Binary: exit 2",
+    "coverage render DamagedHelmet/glTF: exit 2",
+    "coverage render DamagedHelmet/glTF-Binary: exit 2",
+    "coverage render DiffuseTransmissionPlant/glTF: exit 2",
+    "coverage render DiffuseTransmissionPlant/glTF-Binary: exit 2",
+    "coverage render DiffuseTransmissionTeacup/glTF: exit 2",
+    "coverage render DiffuseTransmissionTeacup/glTF-Binary: exit 2",
+    "coverage render DiffuseTransmissionTest/glTF: exit 2",
+    "coverage render DiffuseTransmissionTest/glTF-Binary: exit 2",
+    "coverage render DirectionalLight/glTF: exit 2",
+    "coverage render DirectionalLight/glTF-Binary: exit 2",
+    "coverage render DispersionTest/glTF: exit 2",
+    "coverage render DispersionTest/glTF-Binary: exit 2",
+    "coverage render DragonAttenuation/glTF: exit 2",
+    "coverage render DragonAttenuation/glTF-Binary: exit 2",
+    "coverage render DragonDispersion/glTF: exit 2",
+    "coverage render DragonDispersion/glTF-Binary: exit 2",
+    "coverage render Duck/glTF: exit 2",
+    "coverage render Duck/glTF-Binary: exit 2",
+    "coverage render EmissiveStrengthTest/glTF: exit 2",
+    "coverage render EmissiveStrengthTest/glTF-Binary: exit 2",
+    "coverage render EnvironmentTest/glTF: exit 2",
+    "coverage render FlightHelmet/glTF: exit 2",
+    "coverage render Fox/glTF: exit 2",
+    "coverage render Fox/glTF-Binary: exit 2",
+    "coverage render GlamVelvetSofa/glTF: exit 2",
+    "coverage render GlamVelvetSofa/glTF-Binary: exit 2",
+    "coverage render GlassBrokenWindow/glTF: exit 2",
+    "coverage render GlassBrokenWindow/glTF-Binary: exit 2",
+    "coverage render GlassHurricaneCandleHolder/glTF: exit 2",
+    "coverage render GlassHurricaneCandleHolder/glTF-Binary: exit 2",
+    "coverage render GlassVaseFlowers/glTF: exit 2",
+    "coverage render GlassVaseFlowers/glTF-Binary: exit 2",
+    "coverage render InterpolationTest/glTF: exit 2",
+    "coverage render InterpolationTest/glTF-Binary: exit 2",
+    "coverage render IORTestGrid/glTF: exit 2",
+    "coverage render IORTestGrid/glTF-Binary: exit 2",
+    "coverage render IridescenceAbalone/glTF: exit 2",
+    "coverage render IridescenceAbalone/glTF-Binary: exit 2",
+    "coverage render IridescenceDielectricSpheres/glTF: exit 2",
+    "coverage render IridescenceLamp/glTF: exit 2",
+    "coverage render IridescenceLamp/glTF-Binary: exit 2",
+    "coverage render IridescenceMetallicSpheres/glTF: exit 2",
+    "coverage render IridescenceSuzanne/glTF: exit 2",
+    "coverage render IridescenceSuzanne/glTF-Binary: exit 2",
+    "coverage render IridescentDishWithOlives/glTF: exit 2",
+    "coverage render IridescentDishWithOlives/glTF-Binary: exit 2",
+    "coverage render Lantern/glTF: exit 2",
+    "coverage render Lantern/glTF-Binary: exit 2",
+    "coverage render LightsPunctualLamp/glTF: exit 2",
+    "coverage render LightsPunctualLamp/glTF-Binary: exit 2",
+    "coverage render LightVisibility/glTF: exit 2",
+    "coverage render LightVisibility/glTF-Binary: exit 2",
+    "coverage render MandarinOrange/glTF: exit 2",
+    "coverage render MaterialsVariantsShoe/glTF: exit 2",
+    "coverage render MaterialsVariantsShoe/glTF-Binary: exit 2",
+    "coverage render MeshoptCubeTest/glTF: exit 2",
+    "coverage render MeshPrimitiveModes/glTF: exit 2",
+    "coverage render MetalRoughSpheres/glTF: exit 2",
+    "coverage render MetalRoughSpheres/glTF-Binary: exit 2",
+    "coverage render MetalRoughSpheresNoTextures/glTF: exit 2",
+    "coverage render MetalRoughSpheresNoTextures/glTF-Binary: exit 2",
+    "coverage render MorphPrimitivesTest/glTF: exit 2",
+    "coverage render MorphPrimitivesTest/glTF-Binary: exit 2",
+    "coverage render MorphStressTest/glTF: exit 2",
+    "coverage render MorphStressTest/glTF-Binary: exit 2",
+    "coverage render MosquitoInAmber/glTF: exit 2",
+    "coverage render MosquitoInAmber/glTF-Binary: exit 2",
+    "coverage render MultipleScenes/glTF: exit 2",
+    "coverage render MultiUVTest/glTF: exit 2",
+    "coverage render MultiUVTest/glTF-Binary: exit 2",
+    "coverage render NegativeScaleTest/glTF: exit 2",
+    "coverage render NegativeScaleTest/glTF-Binary: exit 2",
+    "coverage render NodePerformanceTest/glTF: exit 2",
+    "coverage render NodePerformanceTest/glTF-Binary: exit 2",
+    "coverage render NodeVisibilityTest/glTF: exit 2",
+    "coverage render NodeVisibilityTest/glTF-Binary: exit 2",
+    "coverage render NormalTangentMirrorTest/glTF: exit 2",
+    "coverage render NormalTangentMirrorTest/glTF-Binary: exit 2",
+    "coverage render NormalTangentTest/glTF: exit 2",
+    "coverage render NormalTangentTest/glTF-Binary: exit 2",
+    "coverage render OrientationTest/glTF: exit 2",
+    "coverage render OrientationTest/glTF-Binary: exit 2",
+    "coverage render PlaysetLightTest/glTF: exit 2",
+    "coverage render PlaysetLightTest/glTF-Binary: exit 2",
+    "coverage render PointLightIntensityTest/glTF: exit 2",
+    "coverage render PointLightIntensityTest/glTF-Binary: exit 2",
+    "coverage render PotOfCoals/glTF: exit 2",
+    "coverage render PotOfCoals/glTF-Binary: exit 2",
+    "coverage render PotOfCoalsAnimationPointer/glTF: exit 2",
+    "coverage render PotOfCoalsAnimationPointer/glTF-Binary: exit 2",
+    "coverage render PrimitiveModeNormalsTest/glTF: exit 2",
+    "coverage render RecursiveSkeletons/glTF: exit 2",
+    "coverage render RecursiveSkeletons/glTF-Binary: exit 2",
+    "coverage render RiggedFigure/glTF: exit 2",
+    "coverage render RiggedFigure/glTF-Binary: exit 2",
+    "coverage render RiggedSimple/glTF: exit 2",
+    "coverage render RiggedSimple/glTF-Binary: exit 2",
+    "coverage render ScatterAnemone/glTF: exit 2",
+    "coverage render ScatterAnemone/glTF-Binary: exit 2",
+    "coverage render ScatterAnisotropy/glTF: exit 2",
+    "coverage render ScatterAnisotropy/glTF-Binary: exit 2",
+    "coverage render ScatterColorAndDensity/glTF: exit 2",
+    "coverage render ScatterColorAndDensity/glTF-Binary: exit 2",
+    "coverage render ScatteringSkull/glTF: exit 2",
+    "coverage render ScatteringSkull/glTF-Binary: exit 2",
+    "coverage render ScatterPlant/glTF: exit 2",
+    "coverage render ScatterPlant/glTF-Binary: exit 2",
+    "coverage render ScatterStrength/glTF: exit 2",
+    "coverage render ScatterStrength/glTF-Binary: exit 2",
+    "coverage render ScatterStrengthThin-Walled/glTF: exit 2",
+    "coverage render ScatterStrengthThin-Walled/glTF-Binary: exit 2",
+    "coverage render ScatterTest/glTF: exit 2",
+    "coverage render ScatterTest/glTF-Binary: exit 2",
+    "coverage render SciFiHelmet/glTF: exit 2",
+    "coverage render SheenChair/glTF: exit 2",
+    "coverage render SheenChair/glTF-Binary: exit 2",
+    "coverage render SheenCloth/glTF: exit 2",
+    "coverage render SheenTestGrid/glTF: exit 2",
+    "coverage render SheenTestGrid/glTF-Binary: exit 2",
+    "coverage render SheenWoodLeatherSofa/glTF: exit 2",
+    "coverage render SheenWoodLeatherSofa/glTF-Binary: exit 2",
+    "coverage render SimpleInstancing/glTF: exit 2",
+    "coverage render SimpleInstancing/glTF-Binary: exit 2",
+    "coverage render SimpleMaterial/glTF: exit 2",
+    "coverage render SimpleMeshes/glTF: exit 2",
+    "coverage render SimpleMorph/glTF: exit 2",
+    "coverage render SimpleSkin/glTF: exit 2",
+    "coverage render SimpleSparseAccessor/glTF: exit 2",
+    "coverage render SimpleTexture/glTF: exit 2",
+    "coverage render SpecGlossVsMetalRough/glTF: exit 2",
+    "coverage render SpecGlossVsMetalRough/glTF-Binary: exit 2",
+    "coverage render SpecularSilkPouf/glTF: exit 2",
+    "coverage render SpecularSilkPouf/glTF-Binary: exit 2",
+    "coverage render SpecularTest/glTF: exit 2",
+    "coverage render SpecularTest/glTF-Binary: exit 2",
+    "coverage render Sponza/glTF: exit 2",
+    "coverage render StainedGlassLamp/glTF: exit 2",
+    "coverage render SunglassesKhronos/glTF: exit 2",
+    "coverage render SunglassesKhronos/glTF-Binary: exit 2",
+    "coverage render Suzanne/glTF: exit 2",
+    "coverage render TextureCoordinateTest/glTF: exit 2",
+    "coverage render TextureCoordinateTest/glTF-Binary: exit 2",
+    "coverage render TextureEncodingTest/glTF: exit 2",
+    "coverage render TextureEncodingTest/glTF-Binary: exit 2",
+    "coverage render TextureLinearInterpolationTest/glTF: exit 2",
+    "coverage render TextureLinearInterpolationTest/glTF-Binary: exit 2",
+    "coverage render TextureSettingsTest/glTF: exit 2",
+    "coverage render TextureSettingsTest/glTF-Binary: exit 2",
+    "coverage render TextureTransformMultiTest/glTF: exit 2",
+    "coverage render TextureTransformMultiTest/glTF-Binary: exit 2",
+    "coverage render TextureTransformTest/glTF: exit 2",
+    "coverage render ToyCar/glTF: exit 2",
+    "coverage render ToyCar/glTF-Binary: exit 2",
+    "coverage render TrafficCone/glTF: exit 2",
+    "coverage render TrafficCone/glTF-Binary: exit 2",
+    "coverage render TransmissionOrderTest/glTF: exit 2",
+    "coverage render TransmissionOrderTest/glTF-Binary: exit 2",
+    "coverage render TransmissionRoughnessTest/glTF: exit 2",
+    "coverage render TransmissionRoughnessTest/glTF-Binary: exit 2",
+    "coverage render TransmissionTest/glTF: exit 2",
+    "coverage render TransmissionTest/glTF-Binary: exit 2",
+    "coverage render TransmissionThinwallTestGrid/glTF: exit 2",
+    "coverage render TransmissionThinwallTestGrid/glTF-Binary: exit 2",
+    "coverage render Triangle/glTF: exit 2",
+    "coverage render TriangleWithoutIndices/glTF: exit 2",
+    "coverage render TwoSidedPlane/glTF: exit 2",
+    "coverage render Unicode\u2764\u267bTest/glTF: exit 2",
+    "coverage render Unicode\u2764\u267bTest/glTF-Binary: exit 2",
+    "coverage render UnlitTest/glTF: exit 2",
+    "coverage render UnlitTest/glTF-Binary: exit 2",
+    "coverage render USDShaderBallForGltf/glTF: exit 2",
+    "coverage render USDShaderBallForGltf/glTF-Binary: exit 2",
+    "coverage render VertexColorTest/glTF: exit 2",
+    "coverage render VertexColorTest/glTF-Binary: exit 2",
+    "coverage render VirtualCity/glTF: exit 2",
+    "coverage render VirtualCity/glTF-Binary: exit 2",
+    "coverage render WaterBottle/glTF: exit 2",
+    "coverage render WaterBottle/glTF-Binary: exit 2",
+    "coverage render XmpMetadataRoundedCube/glTF: exit 2",
+    "coverage render XmpMetadataRoundedCube/glTF-Binary: exit 2"
+   ],
+   "seconds": 29.1,
+   "tail": [],
+   "timed_out": false
+  },
+  "fuzz": {
+   "group": "correctness",
+   "lastPassed": "e2aaaf73257f12d4727705bf2bc9dfd73d1a508ba405f5ac7f4c1c3996cac20f",
+   "skipped": "nothing it depends on changed since e2aaaf73257f"
+  },
+  "health": {
+   "group": "correctness",
+   "lastPassed": "17676f0bf836164e8a1c31fd81265c0520d727ef197affe1827722a859ba24cf",
+   "skipped": "nothing it depends on changed since 17676f0bf836"
+  },
+  "net": {
+   "group": "correctness",
+   "lastPassed": "e2aaaf73257f12d4727705bf2bc9dfd73d1a508ba405f5ac7f4c1c3996cac20f",
+   "skipped": "nothing it depends on changed since e2aaaf73257f"
+  },
+  "netsim": {
+   "group": "perf",
+   "lastPassed": "5296cc911077ff78fbfa924b1db6759183961b46ea18502bfaafeea8ccd5be3d",
+   "skipped": "nothing it depends on changed since 5296cc911077"
+  },
+  "ops": {
+   "group": "perf",
+   "lastPassed": "17676f0bf836164e8a1c31fd81265c0520d727ef197affe1827722a859ba24cf",
+   "skipped": "nothing it depends on changed since 17676f0bf836"
+  },
+  "p2p": {
+   "group": "correctness",
+   "lastPassed": "e2aaaf73257f12d4727705bf2bc9dfd73d1a508ba405f5ac7f4c1c3996cac20f",
+   "skipped": "nothing it depends on changed since e2aaaf73257f"
+  },
+  "raster": {
+   "group": "perf",
+   "lastPassed": "17676f0bf836164e8a1c31fd81265c0520d727ef197affe1827722a859ba24cf",
+   "skipped": "nothing it depends on changed since 17676f0bf836"
+  },
+  "render-validate": {
+   "group": "perf",
+   "lastPassed": "17676f0bf836164e8a1c31fd81265c0520d727ef197affe1827722a859ba24cf",
+   "skipped": "nothing it depends on changed since 17676f0bf836"
+  },
+  "stress": {
+   "group": "perf",
+   "lastPassed": "17676f0bf836164e8a1c31fd81265c0520d727ef197affe1827722a859ba24cf",
+   "skipped": "nothing it depends on changed since 17676f0bf836"
+  },
+  "tas": {
+   "exit": 1,
+   "failures": [
+    "tas mesh_formats (model_viewer tests/data/meshes/cube.obj --renderer gfx): exit 2",
+    "tas mesh_formats (model_viewer tests/data/meshes/pyramid.ply --renderer gfx): exit 2",
+    "tas mesh_formats (model_viewer tests/data/meshes/tetra.stl --renderer gl): exit 2",
+    "tas mesh_formats (model_viewer tests/data/meshes/scene.usda --renderer gfx): exit 2",
+    "tas mesh_formats (model_viewer tests/data/fbx/max2009_cube_anim_6100_ascii.fbx --renderer gfx): exit 2",
+    "tas model_viewer (model_viewer --renderer gfx): exit 2",
+    "tas model_viewer (model_viewer --renderer gl): exit 2",
+    "tas model_viewer_folder (model_viewer tests/models/folder --renderer software): exit 2",
+    "tas pbr_extensions (model_viewer tests/data/gltf/pbr_extensions.gltf --renderer gfx): exit 2",
+    "tas pbr_extensions (model_viewer tests/data/gltf/pbr_textures.gltf --renderer gfx): exit 2"
+   ],
+   "group": "usage",
+   "machine_load": {
+    "busy": false,
+    "cpus": 32
+   },
+   "metrics": [
+    "tas display: desktop",
+    "tas example_stars (macro_host --game stars --seed 7): ok in 0.8 s (845 ticks); cpu 0.73 s, 2.36 G ref cycles, peak 249 MB",
+    "tas gallery_lab3d (lab3d --scene 1 --renderer gfx): ok in 3.8 s (916 ticks); cpu 3.67 s, 12.19 G ref cycles, peak 265 MB",
+    "tas gallery_lab3d (lab3d --scene 2 --renderer gfx): ok in 9.2 s (916 ticks); cpu 8.83 s, 29.59 G ref cycles, peak 836 MB",
+    "tas gallery_lab3d (lab3d --scene 3 --renderer gfx): ok in 3.7 s (916 ticks); cpu 3.44 s, 11.78 G ref cycles, peak 237 MB",
+    "tas gallery_lab3d (lab3d --scene 1 --renderer gl): ok in 3.3 s (916 ticks); cpu 6.48 s, 21.24 G ref cycles, peak 311 MB",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/layout.html): ok in 2.9 s (91 ticks); cpu 3.55 s, 12.22 G ref cycles, peak 267 MB",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/text.html): ok in 2.9 s (91 ticks); cpu 4.16 s, 14.10 G ref cycles, peak 267 MB",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/visual.html): ok in 3.0 s (91 ticks); cpu 5.84 s, 19.62 G ref cycles, peak 267 MB",
+    "tas gallery_ui (ui_demo --page tests/ui/coverage/interaction.html): ok in 2.9 s (91 ticks); cpu 3.76 s, 12.40 G ref cycles, peak 266 MB",
+    "tas gallery_ui (ui_demo ): ok in 2.9 s (91 ticks); cpu 4.02 s, 13.09 G ref cycles, peak 267 MB",
+    "tas gallery_vr (vr_lab --vr-sim --renderer gfx): ok in 6.4 s (391 ticks); cpu 6.23 s, 20.94 G ref cycles, peak 646 MB",
+    "tas gallery_vr (vr_lab --vr-sim --renderer gl): ok in 4.3 s (391 ticks); cpu 8.64 s, 29.62 G ref cycles, peak 656 MB",
+    "tas input_lab (input_lab ): ok in 0.8 s (47 ticks); cpu 0.56 s, 1.69 G ref cycles, peak 247 MB",
+    "tas lab3d_bloom (lab3d --scene 2 --renderer gfx): ok in 3.7 s (158 ticks); cpu 3.47 s, 11.69 G ref cycles, peak 418 MB",
+    "tas mesh_formats (model_viewer tests/data/meshes/cube.obj --renderer gfx): FAILED exit 2",
+    "    | model_viewer: --set: expected KEY=VALUE, e.g. audio.music=50",
+    "tas mesh_formats (model_viewer tests/data/meshes/pyramid.ply --renderer gfx): FAILED exit 2",
+    "    | model_viewer: --set: expected KEY=VALUE, e.g. audio.music=50",
+    "tas mesh_formats (model_viewer tests/data/meshes/tetra.stl --renderer gl): FAILED exit 2",
+    "    | model_viewer: --set: expected KEY=VALUE, e.g. audio.music=50",
+    "tas mesh_formats (model_viewer tests/data/meshes/scene.usda --renderer gfx): FAILED exit 2",
+    "    | model_viewer: --set: expected KEY=VALUE, e.g. audio.music=50",
+    "tas mesh_formats (model_viewer tests/data/fbx/max2009_cube_anim_6100_ascii.fbx --renderer gfx): FAILED exit 2",
+    "    | model_viewer: --set: expected KEY=VALUE, e.g. audio.music=50",
+    "tas model_viewer (model_viewer --renderer gfx): FAILED exit 2",
+    "    | model_viewer: --set: expected KEY=VALUE, e.g. audio.music=50",
+    "tas model_viewer (model_viewer --renderer gl): FAILED exit 2",
+    "    | model_viewer: --set: expected KEY=VALUE, e.g. audio.music=50",
+    "tas model_viewer_folder (model_viewer tests/models/folder --renderer software): FAILED exit 2",
+    "    | model_viewer: --set: expected KEY=VALUE, e.g. audio.music=50",
+    "tas pbr_extensions (model_viewer tests/data/gltf/pbr_extensions.gltf --renderer gfx): FAILED exit 2",
+    "    | model_viewer: --set: expected KEY=VALUE, e.g. audio.music=50",
+    "tas pbr_extensions (model_viewer tests/data/gltf/pbr_textures.gltf --renderer gfx): FAILED exit 2",
+    "    | model_viewer: --set: expected KEY=VALUE, e.g. audio.music=50",
+    "tas shapes_sky (lab3d --scene shapes --renderer gfx): ok in 3.8 s (527 ticks); cpu 3.45 s, 11.63 G ref cycles, peak 349 MB",
+    "tas twitch_chat (twitch_chat --offline tests/data/twitch): ok in 3.0 s (304 ticks); cpu 4.83 s, 16.12 G ref cycles, peak 298 MB",
+    "tas ui_bind_rebind (ui_demo ): ok in 1.0 s (86 ticks); cpu 0.83 s, 2.61 G ref cycles, peak 262 MB",
+    "tas ui_clipboard (ui_demo --page tests/ui/click.html): ok in 0.9 s (43 ticks); cpu 0.83 s, 2.52 G ref cycles, peak 261 MB",
+    "tas ui_demo (ui_demo ): ok in 1.0 s (24 ticks); cpu 0.83 s, 2.76 G ref cycles, peak 262 MB",
+    "tas ui_focus (ui_demo --page tests/ui/click.html): ok in 2.9 s (89 ticks); cpu 0.78 s, 2.64 G ref cycles, peak 261 MB",
+    "tas ui_mouse (ui_demo --page tests/ui/click.html): ok in 1.0 s (26 ticks); cpu 0.73 s, 2.44 G ref cycles, peak 261 MB",
+    "tas ui_nav_focus (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.9 s (59 ticks); cpu 0.77 s, 2.60 G ref cycles, peak 258 MB",
+    "tas ui_nav_scroll (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.9 s (33 ticks); cpu 0.78 s, 2.57 G ref cycles, peak 258 MB",
+    "tas ui_pause_lab3d (lab3d --scene 1 --renderer software --portable): ok in 4.6 s (? ticks); cpu 47.34 s, 154.62 G ref cycles, peak 446 MB",
+    "tas ui_settings (ui_demo ): ok in 1.0 s (39 ticks); cpu 0.83 s, 2.72 G ref cycles, peak 262 MB",
+    "tas ui_settings_kinds (ui_demo --portable): ok in 1.4 s (56 ticks); cpu 0.91 s, 2.69 G ref cycles, peak 316 MB",
+    "tas ui_text (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.9 s (61 ticks); cpu 0.72 s, 2.52 G ref cycles, peak 261 MB",
+    "tas ui_text_dblclick (ui_demo --page tests/ui/click.html): ok in 0.9 s (47 ticks); cpu 0.75 s, 2.53 G ref cycles, peak 261 MB",
+    "tas ui_text_escape_tab (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.9 s (57 ticks); cpu 0.73 s, 2.51 G ref cycles, peak 258 MB",
+    "tas ui_text_home_end (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.9 s (34 ticks); cpu 0.83 s, 2.48 G ref cycles, peak 258 MB",
+    "tas ui_text_maxlength (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.9 s (42 ticks); cpu 0.88 s, 2.61 G ref cycles, peak 261 MB",
+    "tas ui_text_select (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.9 s (102 ticks); cpu 0.78 s, 2.50 G ref cycles, peak 258 MB",
+    "tas ui_text_textarea (ui_demo --page tests/ui/coverage/interaction2.html): ok in 0.9 s (60 ticks); cpu 0.78 s, 2.60 G ref cycles, peak 258 MB",
+    "tas ui_text_undo (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.9 s (37 ticks); cpu 0.80 s, 2.50 G ref cycles, peak 258 MB",
+    "tas ui_text_words (ui_demo --page tests/ui/coverage/interaction.html): ok in 0.9 s (46 ticks); cpu 0.80 s, 2.54 G ref cycles, peak 261 MB",
+    "tas voice_chat (voice_chat ): ok in 1.1 s (101 ticks); cpu 0.83 s, 2.92 G ref cycles, peak 272 MB"
+   ],
+   "runs": {
+    "example_stars (macro_host --game stars --seed 7)": {
+     "child_sys_s": 0.562,
+     "child_user_s": 0.172,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1823,
+      "cpu_avg_ms": 0.0508,
+      "max_ms": 10.1198,
+      "p50_ms": 0.1537,
+      "p999_ms": 9.878,
+      "p99_ms": 0.2974
+     },
+     "frames": 1104,
+     "io_read_mb": 1.15,
+     "io_read_ops": 156,
+     "io_write_mb": 0.3,
+     "io_write_ops": 95,
+     "page_faults": 59844,
+     "peak_job_mb": 259.8,
+     "peak_process_mb": 249.2,
+     "processes": 2,
+     "ref_cycles": 2358696280,
+     "top_systems_ms": [
+      {
+       "avg": 111.6557,
+       "max": 114.7148,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 24.8368,
+       "max": 26.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 24.8368,
+       "max": 26.0,
+       "name": "draws from Stars.Draw"
+      },
+      {
+       "avg": 4.8368,
+       "max": 6.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.1773,
+       "max": 10.1151,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1738,
+       "max": 10.1089,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.785,
+     "wall_s": 0.844
+    },
+    "gallery_lab3d (lab3d --scene 1 --renderer gfx)": {
+     "child_sys_s": 0.703,
+     "child_user_s": 2.969,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.6897,
+      "cpu_avg_ms": 0.6654,
+      "max_ms": 10.4688,
+      "p50_ms": 0.682,
+      "p999_ms": 10.4497,
+      "p99_ms": 0.7464
+     },
+     "frames": 3818,
+     "io_read_mb": 2.0,
+     "io_read_ops": 237,
+     "io_write_mb": 1.21,
+     "io_write_ops": 67,
+     "page_faults": 71019,
+     "peak_job_mb": 275.5,
+     "peak_process_mb": 265.1,
+     "processes": 2,
+     "ref_cycles": 12186043360,
+     "top_systems_ms": [
+      {
+       "avg": 247.0,
+       "max": 247.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 247.0,
+       "max": 247.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 132.2935,
+       "max": 132.4688,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.6815,
+       "max": 10.4597,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 3.775,
+     "wall_s": 3.834
+    },
+    "gallery_lab3d (lab3d --scene 1 --renderer gl)": {
+     "child_sys_s": 2.828,
+     "child_user_s": 3.656,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1852,
+      "cpu_avg_ms": 0.1351,
+      "max_ms": 10.3269,
+      "p50_ms": 0.1534,
+      "p999_ms": 10.2897,
+      "p99_ms": 0.2671
+     },
+     "frames": 11701,
+     "io_read_mb": 1.93,
+     "io_read_ops": 196,
+     "io_write_mb": 0.3,
+     "io_write_ops": 61,
+     "page_faults": 88294,
+     "peak_job_mb": 321.3,
+     "peak_process_mb": 310.6,
+     "processes": 2,
+     "ref_cycles": 21244974460,
+     "top_systems_ms": [
+      {
+       "avg": 247.0,
+       "max": 247.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 247.0,
+       "max": 247.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 145.0508,
+       "max": 145.0508,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 109.0,
+       "max": 109.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 0.1795,
+       "max": 10.3226,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_job_s": 3.242,
+     "wall_s": 3.313
+    },
+    "gallery_lab3d (lab3d --scene 2 --renderer gfx)": {
+     "child_sys_s": 0.703,
+     "child_user_s": 8.125,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 3.2396,
+      "cpu_avg_ms": 3.2202,
+      "max_ms": 135.776,
+      "p50_ms": 2.7461,
+      "p999_ms": 125.4673,
+      "p99_ms": 8.085
+     },
+     "frames": 1629,
+     "io_read_mb": 2.47,
+     "io_read_ops": 239,
+     "io_write_mb": 32.11,
+     "io_write_ops": 80,
+     "page_faults": 837456,
+     "peak_job_mb": 846.6,
+     "peak_process_mb": 836.3,
+     "processes": 2,
+     "ref_cycles": 29588935540,
+     "top_systems_ms": [
+      {
+       "avg": 373.1729,
+       "max": 385.957,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 275.8338,
+       "max": 276.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 275.8338,
+       "max": 276.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.2255,
+       "max": 135.7547,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 3.2236,
+       "max": 135.7188,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 3.1292,
+       "max": 135.6866,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 3.0928,
+       "max": 135.6061,
+       "name": "render: execute (without waits)"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "assets: loaded"
+      }
+     ],
+     "wall_job_s": 9.156,
+     "wall_s": 9.227
+    },
+    "gallery_lab3d (lab3d --scene 3 --renderer gfx)": {
+     "child_sys_s": 0.906,
+     "child_user_s": 2.531,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.5025,
+      "cpu_avg_ms": 0.476,
+      "max_ms": 10.7161,
+      "p50_ms": 0.4666,
+      "p999_ms": 10.4374,
+      "p99_ms": 0.5514
+     },
+     "frames": 4920,
+     "io_read_mb": 8.04,
+     "io_read_ops": 239,
+     "io_write_mb": 6.76,
+     "io_write_ops": 66,
+     "page_faults": 79865,
+     "peak_job_mb": 247.1,
+     "peak_process_mb": 236.6,
+     "processes": 2,
+     "ref_cycles": 11778935520,
+     "top_systems_ms": [
+      {
+       "avg": 163.0,
+       "max": 163.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 163.0,
+       "max": 163.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 136.918,
+       "max": 136.918,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 4.0,
+       "max": 4.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.4944,
+       "max": 10.7085,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_job_s": 3.654,
+     "wall_s": 3.726
+    },
+    "gallery_ui (ui_demo )": {
+     "child_sys_s": 2.719,
+     "child_user_s": 1.297,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1754,
+      "cpu_avg_ms": 0.0535,
+      "max_ms": 9.9667,
+      "p50_ms": 0.154,
+      "p999_ms": 9.8894,
+      "p99_ms": 0.2516
+     },
+     "frames": 11111,
+     "io_read_mb": 1.47,
+     "io_read_ops": 82,
+     "io_write_mb": 0.02,
+     "io_write_ops": 25,
+     "page_faults": 71875,
+     "peak_job_mb": 277.4,
+     "peak_process_mb": 266.7,
+     "processes": 2,
+     "ref_cycles": 13092174640,
+     "top_systems_ms": [
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 136.8984,
+       "max": 136.8984,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.1708,
+       "max": 9.9628,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1684,
+       "max": 9.9583,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 2.834,
+     "wall_s": 2.892
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 2.703,
+     "child_user_s": 1.062,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1824,
+      "cpu_avg_ms": 0.0563,
+      "max_ms": 10.0001,
+      "p50_ms": 0.1546,
+      "p999_ms": 9.9655,
+      "p99_ms": 0.4069
+     },
+     "frames": 10878,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.01,
+     "io_write_ops": 25,
+     "page_faults": 69514,
+     "peak_job_mb": 277.1,
+     "peak_process_mb": 266.5,
+     "processes": 2,
+     "ref_cycles": 12395075020,
+     "top_systems_ms": [
+      {
+       "avg": 132.918,
+       "max": 132.918,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 22.0,
+       "max": 22.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 22.0,
+       "max": 22.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.0,
+       "max": 4.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.178,
+       "max": 9.9963,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1756,
+       "max": 9.9919,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 2.885,
+     "wall_s": 2.944
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/layout.html)": {
+     "child_sys_s": 2.766,
+     "child_user_s": 0.781,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1861,
+      "cpu_avg_ms": 0.0542,
+      "max_ms": 10.5038,
+      "p50_ms": 0.155,
+      "p999_ms": 10.0215,
+      "p99_ms": 0.3897
+     },
+     "frames": 11037,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.01,
+     "io_write_ops": 25,
+     "page_faults": 70272,
+     "peak_job_mb": 277.3,
+     "peak_process_mb": 266.6,
+     "processes": 2,
+     "ref_cycles": 12218279440,
+     "top_systems_ms": [
+      {
+       "avg": 133.1797,
+       "max": 133.1797,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 7.0,
+       "max": 7.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 7.0,
+       "max": 7.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.1817,
+       "max": 10.4994,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1792,
+       "max": 10.4951,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 2.88,
+     "wall_s": 2.938
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/text.html)": {
+     "child_sys_s": 2.797,
+     "child_user_s": 1.359,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1907,
+      "cpu_avg_ms": 0.0897,
+      "max_ms": 10.3544,
+      "p50_ms": 0.1587,
+      "p999_ms": 10.2858,
+      "p99_ms": 0.4092
+     },
+     "frames": 10719,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.02,
+     "io_write_ops": 25,
+     "page_faults": 71537,
+     "peak_job_mb": 277.0,
+     "peak_process_mb": 266.6,
+     "processes": 2,
+     "ref_cycles": 14096737280,
+     "top_systems_ms": [
+      {
+       "avg": 279.0,
+       "max": 279.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 279.0,
+       "max": 279.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 141.0234,
+       "max": 141.0234,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1859,
+       "max": 10.3506,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1834,
+       "max": 10.3458,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 2.883,
+     "wall_s": 2.943
+    },
+    "gallery_ui (ui_demo --page tests/ui/coverage/visual.html)": {
+     "child_sys_s": 3.359,
+     "child_user_s": 2.484,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1969,
+      "cpu_avg_ms": 0.1722,
+      "max_ms": 10.4806,
+      "p50_ms": 0.1572,
+      "p999_ms": 10.4692,
+      "p99_ms": 0.3254
+     },
+     "frames": 10353,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.02,
+     "io_write_ops": 94,
+     "page_faults": 72391,
+     "peak_job_mb": 277.6,
+     "peak_process_mb": 267.1,
+     "processes": 2,
+     "ref_cycles": 19624101640,
+     "top_systems_ms": [
+      {
+       "avg": 1647.0,
+       "max": 1647.0,
+       "name": "render: mesh vertices"
+      },
+      {
+       "avg": 141.7148,
+       "max": 141.7148,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 126.0,
+       "max": 126.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 108.0,
+       "max": 108.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 48.0,
+       "max": 48.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.192,
+       "max": 10.4768,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_job_s": 2.894,
+     "wall_s": 2.954
+    },
+    "gallery_vr (vr_lab --vr-sim --renderer gfx)": {
+     "child_sys_s": 0.609,
+     "child_user_s": 5.625,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 6.571,
+      "cpu_avg_ms": 6.5415,
+      "max_ms": 55.4412,
+      "p50_ms": 5.555,
+      "p999_ms": 55.4412,
+      "p99_ms": 13.3617
+     },
+     "frames": 757,
+     "io_read_mb": 29.47,
+     "io_read_ops": 157,
+     "io_write_mb": 61.55,
+     "io_write_ops": 57,
+     "page_faults": 519500,
+     "peak_job_mb": 656.6,
+     "peak_process_mb": 646.3,
+     "processes": 2,
+     "ref_cycles": 20943882700,
+     "top_systems_ms": [
+      {
+       "avg": 472.4878,
+       "max": 484.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 472.4878,
+       "max": 484.0,
+       "name": "draws from VrLab.Frame"
+      },
+      {
+       "avg": 378.7088,
+       "max": 385.1133,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 15.0,
+       "max": 15.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 6.5516,
+       "max": 55.4198,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 6.5421,
+       "max": 55.3991,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 6.2535,
+       "max": 53.7374,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 6.2105,
+       "max": 53.6814,
+       "name": "render: execute (without waits)"
+      }
+     ],
+     "wall_job_s": 6.368,
+     "wall_s": 6.427
+    },
+    "gallery_vr (vr_lab --vr-sim --renderer gl)": {
+     "child_sys_s": 1.781,
+     "child_user_s": 6.859,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 2.7721,
+      "cpu_avg_ms": 2.7482,
+      "max_ms": 7.5403,
+      "p50_ms": 2.7688,
+      "p999_ms": 7.5076,
+      "p99_ms": 3.3331
+     },
+     "frames": 1111,
+     "io_read_mb": 23.34,
+     "io_read_ops": 114,
+     "io_write_mb": 0.14,
+     "io_write_ops": 48,
+     "page_faults": 257973,
+     "peak_job_mb": 666.9,
+     "peak_process_mb": 656.4,
+     "processes": 2,
+     "ref_cycles": 29616862460,
+     "top_systems_ms": [
+      {
+       "avg": 4396.0,
+       "max": 4396.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 524.0,
+       "max": 524.0,
+       "name": "draws from VrLab.Frame"
+      },
+      {
+       "avg": 524.0,
+       "max": 524.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 162.0436,
+       "max": 163.0039,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 15.0,
+       "max": 15.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.7594,
+       "max": 7.5332,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 2.7567,
+       "max": 7.5292,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 2.5418,
+       "max": 2.9152,
+       "name": "gpu: whole frame (GL timer query)"
+      }
+     ],
+     "wall_job_s": 4.246,
+     "wall_s": 4.305
+    },
+    "input_lab (input_lab )": {
+     "child_sys_s": 0.281,
+     "child_user_s": 0.281,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1556,
+      "cpu_avg_ms": 0.0315,
+      "max_ms": 0.4809,
+      "p50_ms": 0.1545,
+      "p999_ms": 0.4809,
+      "p99_ms": 0.3136
+     },
+     "frames": 361,
+     "io_read_mb": 0.85,
+     "io_read_ops": 80,
+     "io_write_mb": 0.0,
+     "io_write_ops": 38,
+     "page_faults": 60345,
+     "peak_job_mb": 258.0,
+     "peak_process_mb": 247.4,
+     "processes": 2,
+     "ref_cycles": 1685644520,
+     "top_systems_ms": [
+      {
+       "avg": 285.0,
+       "max": 285.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 285.0,
+       "max": 285.0,
+       "name": "draws from InputLab.Draw"
+      },
+      {
+       "avg": 113.4563,
+       "max": 116.7344,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.1518,
+       "max": 0.4761,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1497,
+       "max": 0.4723,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.1389,
+       "max": 0.4542,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_job_s": 0.702,
+     "wall_s": 0.76
+    },
+    "lab3d_bloom (lab3d --scene 2 --renderer gfx)": {
+     "child_sys_s": 0.516,
+     "child_user_s": 2.953,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 2.918,
+      "cpu_avg_ms": 2.8988,
+      "max_ms": 39.8072,
+      "p50_ms": 2.7749,
+      "p999_ms": 39.8072,
+      "p99_ms": 3.5232
+     },
+     "frames": 856,
+     "io_read_mb": 24.6,
+     "io_read_ops": 239,
+     "io_write_mb": 44.92,
+     "io_write_ops": 37,
+     "page_faults": 114105,
+     "peak_job_mb": 428.9,
+     "peak_process_mb": 418.1,
+     "processes": 2,
+     "ref_cycles": 11692640460,
+     "top_systems_ms": [
+      {
+       "avg": 276.0,
+       "max": 276.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 276.0,
+       "max": 276.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 169.5279,
+       "max": 170.7969,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.9082,
+       "max": 39.7853,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 2.9017,
+       "max": 39.7525,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 2.8178,
+       "max": 39.7171,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 2.7838,
+       "max": 39.6594,
+       "name": "render: execute (without waits)"
+      }
+     ],
+     "wall_job_s": 3.686,
+     "wall_s": 3.746
+    },
+    "mesh_formats (model_viewer tests/data/fbx/max2009_cube_anim_6100_ascii.fbx --renderer gfx)": {
+     "child_sys_s": 0.047,
+     "child_user_s": 0.0,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7325,
+     "peak_job_mb": 13.9,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 40812580,
+     "wall_job_s": 0.065,
+     "wall_s": 0.123
+    },
+    "mesh_formats (model_viewer tests/data/meshes/cube.obj --renderer gfx)": {
+     "child_sys_s": 0.016,
+     "child_user_s": 0.016,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7317,
+     "peak_job_mb": 13.9,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 40873780,
+     "wall_job_s": 0.073,
+     "wall_s": 0.15
+    },
+    "mesh_formats (model_viewer tests/data/meshes/pyramid.ply --renderer gfx)": {
+     "child_sys_s": 0.031,
+     "child_user_s": 0.016,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7244,
+     "peak_job_mb": 13.6,
+     "peak_process_mb": 10.3,
+     "processes": 2,
+     "ref_cycles": 41596280,
+     "wall_job_s": 0.079,
+     "wall_s": 0.137
+    },
+    "mesh_formats (model_viewer tests/data/meshes/scene.usda --renderer gfx)": {
+     "child_sys_s": 0.0,
+     "child_user_s": 0.016,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7303,
+     "peak_job_mb": 13.9,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 40830600,
+     "wall_job_s": 0.064,
+     "wall_s": 0.122
+    },
+    "mesh_formats (model_viewer tests/data/meshes/tetra.stl --renderer gl)": {
+     "child_sys_s": 0.031,
+     "child_user_s": 0.0,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7310,
+     "peak_job_mb": 13.9,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 41128440,
+     "wall_job_s": 0.065,
+     "wall_s": 0.122
+    },
+    "model_viewer (model_viewer --renderer gfx)": {
+     "child_sys_s": 0.031,
+     "child_user_s": 0.016,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7340,
+     "peak_job_mb": 13.9,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 40093140,
+     "wall_job_s": 0.065,
+     "wall_s": 0.122
+    },
+    "model_viewer (model_viewer --renderer gl)": {
+     "child_sys_s": 0.031,
+     "child_user_s": 0.031,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7255,
+     "peak_job_mb": 13.6,
+     "peak_process_mb": 10.3,
+     "processes": 2,
+     "ref_cycles": 40591240,
+     "wall_job_s": 0.065,
+     "wall_s": 0.122
+    },
+    "model_viewer_folder (model_viewer tests/models/folder --renderer software)": {
+     "child_sys_s": 0.016,
+     "child_user_s": 0.031,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7303,
+     "peak_job_mb": 13.8,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 40805100,
+     "wall_job_s": 0.064,
+     "wall_s": 0.122
+    },
+    "pbr_extensions (model_viewer tests/data/gltf/pbr_extensions.gltf --renderer gfx)": {
+     "child_sys_s": 0.016,
+     "child_user_s": 0.016,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7369,
+     "peak_job_mb": 13.9,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 40696640,
+     "wall_job_s": 0.079,
+     "wall_s": 0.137
+    },
+    "pbr_extensions (model_viewer tests/data/gltf/pbr_textures.gltf --renderer gfx)": {
+     "child_sys_s": 0.0,
+     "child_user_s": 0.016,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7255,
+     "peak_job_mb": 13.7,
+     "peak_process_mb": 10.4,
+     "processes": 2,
+     "ref_cycles": 40901660,
+     "wall_job_s": 0.066,
+     "wall_s": 0.122
+    },
+    "shapes_sky (lab3d --scene shapes --renderer gfx)": {
+     "child_sys_s": 0.703,
+     "child_user_s": 2.75,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.6274,
+      "cpu_avg_ms": 0.6093,
+      "max_ms": 10.6228,
+      "p50_ms": 0.593,
+      "p999_ms": 10.6044,
+      "p99_ms": 0.6826
+     },
+     "frames": 3648,
+     "io_read_mb": 24.22,
+     "io_read_ops": 239,
+     "io_write_mb": 66.34,
+     "io_write_ops": 53,
+     "page_faults": 128323,
+     "peak_job_mb": 360.1,
+     "peak_process_mb": 349.4,
+     "processes": 2,
+     "ref_cycles": 11630102560,
+     "top_systems_ms": [
+      {
+       "avg": 162.4414,
+       "max": 162.4414,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 148.0,
+       "max": 148.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 148.0,
+       "max": 148.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 0.6192,
+       "max": 10.6136,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 3.761,
+     "wall_s": 3.818
+    },
+    "twitch_chat (twitch_chat --offline tests/data/twitch)": {
+     "child_sys_s": 2.906,
+     "child_user_s": 1.922,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1553,
+      "cpu_avg_ms": 0.0553,
+      "max_ms": 0.4397,
+      "p50_ms": 0.1558,
+      "p999_ms": 0.437,
+      "p99_ms": 0.3401
+     },
+     "frames": 13046,
+     "io_read_mb": 15.31,
+     "io_read_ops": 94,
+     "io_write_mb": 0.02,
+     "io_write_ops": 27,
+     "page_faults": 88268,
+     "peak_job_mb": 308.9,
+     "peak_process_mb": 298.4,
+     "processes": 2,
+     "ref_cycles": 16124440160,
+     "top_systems_ms": [
+      {
+       "avg": 202.0,
+       "max": 202.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 202.0,
+       "max": 202.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 167.9364,
+       "max": 168.0547,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 8.0,
+       "max": 8.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "render: textures"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.1486,
+       "max": 0.4348,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_job_s": 2.941,
+     "wall_s": 3.025
+    },
+    "ui_bind_rebind (ui_demo )": {
+     "child_sys_s": 0.344,
+     "child_user_s": 0.484,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1525,
+      "cpu_avg_ms": 0.0396,
+      "max_ms": 0.4662,
+      "p50_ms": 0.1541,
+      "p999_ms": 0.4662,
+      "p99_ms": 0.2335
+     },
+     "frames": 361,
+     "io_read_mb": 1.47,
+     "io_read_ops": 82,
+     "io_write_mb": 0.0,
+     "io_write_ops": 30,
+     "page_faults": 71867,
+     "peak_job_mb": 272.5,
+     "peak_process_mb": 262.2,
+     "processes": 2,
+     "ref_cycles": 2613397080,
+     "top_systems_ms": [
+      {
+       "avg": 182.2492,
+       "max": 296.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 182.2492,
+       "max": 296.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 130.2929,
+       "max": 133.0117,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 5.3422,
+       "max": 11.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1469,
+       "max": 0.4623,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1444,
+       "max": 0.4598,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.951,
+     "wall_s": 1.01
+    },
+    "ui_clipboard (ui_demo --page tests/ui/click.html)": {
+     "child_sys_s": 0.375,
+     "child_user_s": 0.453,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1659,
+      "cpu_avg_ms": 0.0279,
+      "max_ms": 0.6339,
+      "p50_ms": 0.1536,
+      "p999_ms": 0.6339,
+      "p99_ms": 0.441
+     },
+     "frames": 326,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 32,
+     "page_faults": 70368,
+     "peak_job_mb": 271.5,
+     "peak_process_mb": 260.9,
+     "processes": 2,
+     "ref_cycles": 2518890340,
+     "top_systems_ms": [
+      {
+       "avg": 125.5824,
+       "max": 126.7109,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 18.5489,
+       "max": 19.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 18.5489,
+       "max": 19.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.5489,
+       "max": 4.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1608,
+       "max": 0.6223,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1583,
+       "max": 0.6247,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.87,
+     "wall_s": 0.928
+    },
+    "ui_demo (ui_demo )": {
+     "child_sys_s": 0.312,
+     "child_user_s": 0.516,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1702,
+      "cpu_avg_ms": 0.15,
+      "max_ms": 0.4498,
+      "p50_ms": 0.162,
+      "p999_ms": 0.4498,
+      "p99_ms": 0.2598
+     },
+     "frames": 315,
+     "io_read_mb": 1.47,
+     "io_read_ops": 82,
+     "io_write_mb": 0.0,
+     "io_write_ops": 25,
+     "page_faults": 69734,
+     "peak_job_mb": 272.8,
+     "peak_process_mb": 262.3,
+     "processes": 2,
+     "ref_cycles": 2758585920,
+     "top_systems_ms": [
+      {
+       "avg": 1360.0,
+       "max": 1360.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 1360.0,
+       "max": 1360.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 129.7398,
+       "max": 132.6484,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 11.0,
+       "max": 11.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1657,
+       "max": 0.4444,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1631,
+       "max": 0.4396,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.904,
+     "wall_s": 0.964
+    },
+    "ui_focus (ui_demo --page tests/ui/click.html)": {
+     "child_sys_s": 0.344,
+     "child_user_s": 0.438,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1621,
+      "cpu_avg_ms": 0.0338,
+      "max_ms": 1.9454,
+      "p50_ms": 0.1542,
+      "p999_ms": 1.9454,
+      "p99_ms": 0.4447
+     },
+     "frames": 361,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 25,
+     "page_faults": 67251,
+     "peak_job_mb": 271.5,
+     "peak_process_mb": 260.9,
+     "processes": 2,
+     "ref_cycles": 2636159060,
+     "top_systems_ms": [
+      {
+       "avg": 125.1069,
+       "max": 126.625,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 11.505,
+       "max": 12.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 11.505,
+       "max": 12.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.505,
+       "max": 4.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1567,
+       "max": 1.9308,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1542,
+       "max": 1.932,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 2.858,
+     "wall_s": 2.916
+    },
+    "ui_mouse (ui_demo --page tests/ui/click.html)": {
+     "child_sys_s": 0.391,
+     "child_user_s": 0.344,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1586,
+      "cpu_avg_ms": 0.0268,
+      "max_ms": 0.5407,
+      "p50_ms": 0.1547,
+      "p999_ms": 0.5407,
+      "p99_ms": 0.4624
+     },
+     "frames": 342,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 28,
+     "page_faults": 67132,
+     "peak_job_mb": 271.5,
+     "peak_process_mb": 261.0,
+     "processes": 2,
+     "ref_cycles": 2441799760,
+     "top_systems_ms": [
+      {
+       "avg": 125.516,
+       "max": 126.7188,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 12.0,
+       "max": 12.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 12.0,
+       "max": 12.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1537,
+       "max": 0.5364,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1512,
+       "max": 0.5344,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.902,
+     "wall_s": 0.959
+    },
+    "ui_nav_focus (ui_demo --page tests/ui/coverage/interaction2.html)": {
+     "child_sys_s": 0.359,
+     "child_user_s": 0.406,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1548,
+      "cpu_avg_ms": 0.0433,
+      "max_ms": 0.5338,
+      "p50_ms": 0.152,
+      "p999_ms": 0.5338,
+      "p99_ms": 0.3477
+     },
+     "frames": 361,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 32,
+     "page_faults": 66528,
+     "peak_job_mb": 268.7,
+     "peak_process_mb": 258.0,
+     "processes": 2,
+     "ref_cycles": 2604969840,
+     "top_systems_ms": [
+      {
+       "avg": 124.6948,
+       "max": 127.5703,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 107.0,
+       "max": 107.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 107.0,
+       "max": 107.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 10.0,
+       "max": 10.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.1495,
+       "max": 0.5297,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.147,
+       "max": 0.5274,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.886,
+     "wall_s": 0.944
+    },
+    "ui_nav_scroll (ui_demo --page tests/ui/coverage/interaction2.html)": {
+     "child_sys_s": 0.406,
+     "child_user_s": 0.375,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1547,
+      "cpu_avg_ms": 0.0429,
+      "max_ms": 0.4651,
+      "p50_ms": 0.1515,
+      "p999_ms": 0.4651,
+      "p99_ms": 0.2863
+     },
+     "frames": 355,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 22,
+     "page_faults": 66369,
+     "peak_job_mb": 268.4,
+     "peak_process_mb": 258.1,
+     "processes": 2,
+     "ref_cycles": 2568755760,
+     "top_systems_ms": [
+      {
+       "avg": 124.5258,
+       "max": 127.5195,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 106.0,
+       "max": 106.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 106.0,
+       "max": 106.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 10.0,
+       "max": 10.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1496,
+       "max": 0.4598,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1472,
+       "max": 0.4568,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.864,
+     "wall_s": 0.923
+    },
+    "ui_pause_lab3d (lab3d --scene 1 --renderer software --portable)": {
+     "child_sys_s": 1.734,
+     "child_user_s": 45.609,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 26.7108,
+      "cpu_avg_ms": 26.7048,
+      "max_ms": 35.2584,
+      "p50_ms": 27.1839,
+      "p999_ms": 35.2584,
+      "p99_ms": 35.2584
+     },
+     "frames": 138,
+     "io_read_mb": 1.93,
+     "io_read_ops": 195,
+     "io_write_mb": 0.01,
+     "io_write_ops": 28,
+     "page_faults": 150789,
+     "peak_job_mb": 456.8,
+     "peak_process_mb": 446.3,
+     "processes": 2,
+     "ref_cycles": 154621636800,
+     "top_systems_ms": [
+      {
+       "avg": 438.2231,
+       "max": 442.1406,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 281.8333,
+       "max": 289.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 246.0,
+       "max": 246.0,
+       "name": "draws from Lab3D.Draw"
+      },
+      {
+       "avg": 43.0,
+       "max": 43.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 26.6863,
+       "max": 35.2358,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 26.6856,
+       "max": 35.2376,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 26.5993,
+       "max": 35.1475,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 26.5776,
+       "max": 35.1233,
+       "name": "render: execute (without waits)"
+      }
+     ],
+     "wall_job_s": 4.519,
+     "wall_s": 4.578
+    },
+    "ui_settings (ui_demo )": {
+     "child_sys_s": 0.328,
+     "child_user_s": 0.5,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1504,
+      "cpu_avg_ms": 0.0373,
+      "max_ms": 0.5954,
+      "p50_ms": 0.1536,
+      "p999_ms": 0.5954,
+      "p99_ms": 0.2387
+     },
+     "frames": 361,
+     "io_read_mb": 1.47,
+     "io_read_ops": 82,
+     "io_write_mb": 0.0,
+     "io_write_ops": 28,
+     "page_faults": 69842,
+     "peak_job_mb": 272.8,
+     "peak_process_mb": 262.3,
+     "processes": 2,
+     "ref_cycles": 2718404720,
+     "top_systems_ms": [
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 130.2643,
+       "max": 133.1211,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.145,
+       "max": 0.591,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1424,
+       "max": 0.5878,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.981,
+     "wall_s": 1.043
+    },
+    "ui_settings_kinds (ui_demo --portable)": {
+     "child_sys_s": 0.391,
+     "child_user_s": 0.516,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 10.0822,
+      "cpu_avg_ms": 1.6836,
+      "max_ms": 69.0432,
+      "p50_ms": 0.2626,
+      "p999_ms": 69.0432,
+      "p99_ms": 69.0432
+     },
+     "frames": 57,
+     "io_read_mb": 1.53,
+     "io_read_ops": 99,
+     "io_write_mb": 0.0,
+     "io_write_ops": 32,
+     "page_faults": 79131,
+     "peak_job_mb": 327.1,
+     "peak_process_mb": 316.4,
+     "processes": 2,
+     "ref_cycles": 2691950340,
+     "top_systems_ms": [
+      {
+       "avg": 904.2321,
+       "max": 1392.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 904.2321,
+       "max": 1392.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 136.3156,
+       "max": 163.3398,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 8.7321,
+       "max": 11.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 5.3235,
+       "max": 68.9952,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 5.2612,
+       "max": 69.0008,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 4.7374,
+       "max": 33.3339,
+       "name": "frame limiter"
+      },
+      {
+       "avg": 3.7663,
+       "max": 66.1642,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_job_s": 1.373,
+     "wall_s": 1.433
+    },
+    "ui_text (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.375,
+     "child_user_s": 0.344,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1445,
+      "cpu_avg_ms": 0.0305,
+      "max_ms": 0.3867,
+      "p50_ms": 0.1471,
+      "p999_ms": 0.3867,
+      "p99_ms": 0.2792
+     },
+     "frames": 361,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 34,
+     "page_faults": 67356,
+     "peak_job_mb": 271.1,
+     "peak_process_mb": 260.8,
+     "processes": 2,
+     "ref_cycles": 2517180140,
+     "top_systems_ms": [
+      {
+       "avg": 126.0023,
+       "max": 127.4102,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 26.5947,
+       "max": 27.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 26.5947,
+       "max": 27.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.5947,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1393,
+       "max": 0.383,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1369,
+       "max": 0.3799,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.875,
+     "wall_s": 0.934
+    },
+    "ui_text_dblclick (ui_demo --page tests/ui/click.html)": {
+     "child_sys_s": 0.359,
+     "child_user_s": 0.391,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1477,
+      "cpu_avg_ms": 0.0277,
+      "max_ms": 0.4777,
+      "p50_ms": 0.1531,
+      "p999_ms": 0.4777,
+      "p99_ms": 0.2658
+     },
+     "frames": 361,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 26,
+     "page_faults": 68223,
+     "peak_job_mb": 271.0,
+     "peak_process_mb": 260.6,
+     "processes": 2,
+     "ref_cycles": 2525751880,
+     "top_systems_ms": [
+      {
+       "avg": 125.5402,
+       "max": 126.7422,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 16.5349,
+       "max": 17.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 16.5349,
+       "max": 17.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.5349,
+       "max": 4.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1424,
+       "max": 0.4725,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1401,
+       "max": 0.4703,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.87,
+     "wall_s": 0.929
+    },
+    "ui_text_escape_tab (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.375,
+     "child_user_s": 0.359,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1563,
+      "cpu_avg_ms": 0.0294,
+      "max_ms": 0.4718,
+      "p50_ms": 0.1521,
+      "p999_ms": 0.4718,
+      "p99_ms": 0.3914
+     },
+     "frames": 361,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 24,
+     "page_faults": 65302,
+     "peak_job_mb": 268.4,
+     "peak_process_mb": 257.9,
+     "processes": 2,
+     "ref_cycles": 2508610780,
+     "top_systems_ms": [
+      {
+       "avg": 121.7853,
+       "max": 123.0938,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 23.0,
+       "max": 23.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 23.0,
+       "max": 23.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.0,
+       "max": 4.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1511,
+       "max": 0.4665,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1486,
+       "max": 0.4649,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.869,
+     "wall_s": 0.928
+    },
+    "ui_text_home_end (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.391,
+     "child_user_s": 0.438,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1589,
+      "cpu_avg_ms": 0.0296,
+      "max_ms": 0.5557,
+      "p50_ms": 0.154,
+      "p999_ms": 0.5557,
+      "p99_ms": 0.388
+     },
+     "frames": 349,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 27,
+     "page_faults": 65329,
+     "peak_job_mb": 268.6,
+     "peak_process_mb": 258.1,
+     "processes": 2,
+     "ref_cycles": 2479952520,
+     "top_systems_ms": [
+      {
+       "avg": 121.7883,
+       "max": 123.2617,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 23.5121,
+       "max": 24.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 23.5121,
+       "max": 24.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.5121,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1539,
+       "max": 0.5506,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1515,
+       "max": 0.5481,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.851,
+     "wall_s": 0.91
+    },
+    "ui_text_maxlength (ui_demo --page tests/ui/coverage/interaction2.html)": {
+     "child_sys_s": 0.375,
+     "child_user_s": 0.5,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1596,
+      "cpu_avg_ms": 0.0448,
+      "max_ms": 0.5399,
+      "p50_ms": 0.1555,
+      "p999_ms": 0.5399,
+      "p99_ms": 0.3889
+     },
+     "frames": 354,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 33,
+     "page_faults": 70336,
+     "peak_job_mb": 271.6,
+     "peak_process_mb": 260.9,
+     "processes": 2,
+     "ref_cycles": 2605536960,
+     "top_systems_ms": [
+      {
+       "avg": 128.8291,
+       "max": 131.8125,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 110.5034,
+       "max": 111.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 110.5034,
+       "max": 111.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 11.5034,
+       "max": 12.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1541,
+       "max": 0.5347,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1516,
+       "max": 0.5332,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.875,
+     "wall_s": 0.934
+    },
+    "ui_text_select (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.359,
+     "child_user_s": 0.422,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1564,
+      "cpu_avg_ms": 0.0295,
+      "max_ms": 0.5155,
+      "p50_ms": 0.1545,
+      "p999_ms": 0.5155,
+      "p99_ms": 0.3075
+     },
+     "frames": 361,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 34,
+     "page_faults": 65334,
+     "peak_job_mb": 268.4,
+     "peak_process_mb": 257.9,
+     "processes": 2,
+     "ref_cycles": 2499107100,
+     "top_systems_ms": [
+      {
+       "avg": 121.8482,
+       "max": 123.125,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 19.7176,
+       "max": 21.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 19.7176,
+       "max": 21.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.6013,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1511,
+       "max": 0.5102,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1486,
+       "max": 0.5086,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.863,
+     "wall_s": 0.922
+    },
+    "ui_text_textarea (ui_demo --page tests/ui/coverage/interaction2.html)": {
+     "child_sys_s": 0.359,
+     "child_user_s": 0.422,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1582,
+      "cpu_avg_ms": 0.0436,
+      "max_ms": 0.462,
+      "p50_ms": 0.1543,
+      "p999_ms": 0.462,
+      "p99_ms": 0.2892
+     },
+     "frames": 361,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 34,
+     "page_faults": 66478,
+     "peak_job_mb": 268.5,
+     "peak_process_mb": 258.2,
+     "processes": 2,
+     "ref_cycles": 2598726080,
+     "top_systems_ms": [
+      {
+       "avg": 124.8488,
+       "max": 127.8125,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 107.5714,
+       "max": 108.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 107.5714,
+       "max": 108.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 10.5714,
+       "max": 11.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 0.153,
+       "max": 0.4564,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1506,
+       "max": 0.4551,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.884,
+     "wall_s": 0.943
+    },
+    "ui_text_undo (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.391,
+     "child_user_s": 0.406,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1543,
+      "cpu_avg_ms": 0.0294,
+      "max_ms": 0.4956,
+      "p50_ms": 0.1527,
+      "p999_ms": 0.4956,
+      "p99_ms": 0.2385
+     },
+     "frames": 361,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 31,
+     "page_faults": 65336,
+     "peak_job_mb": 268.3,
+     "peak_process_mb": 257.9,
+     "processes": 2,
+     "ref_cycles": 2503600200,
+     "top_systems_ms": [
+      {
+       "avg": 121.8987,
+       "max": 123.3125,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 24.4983,
+       "max": 25.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 24.4983,
+       "max": 25.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.4983,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1492,
+       "max": 0.4907,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1468,
+       "max": 0.4885,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.862,
+     "wall_s": 0.92
+    },
+    "ui_text_words (ui_demo --page tests/ui/coverage/interaction.html)": {
+     "child_sys_s": 0.469,
+     "child_user_s": 0.328,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1514,
+      "cpu_avg_ms": 0.0304,
+      "max_ms": 0.4731,
+      "p50_ms": 0.1509,
+      "p999_ms": 0.4731,
+      "p99_ms": 0.2465
+     },
+     "frames": 361,
+     "io_read_mb": 1.47,
+     "io_read_ops": 85,
+     "io_write_mb": 0.0,
+     "io_write_ops": 30,
+     "page_faults": 67490,
+     "peak_job_mb": 271.5,
+     "peak_process_mb": 260.9,
+     "processes": 2,
+     "ref_cycles": 2539443680,
+     "top_systems_ms": [
+      {
+       "avg": 126.0118,
+       "max": 127.5078,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 28.5282,
+       "max": 29.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 28.5282,
+       "max": 29.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 4.5282,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1462,
+       "max": 0.4682,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1437,
+       "max": 0.4651,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.872,
+     "wall_s": 0.931
+    },
+    "voice_chat (voice_chat )": {
+     "child_sys_s": 0.375,
+     "child_user_s": 0.453,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1783,
+      "cpu_avg_ms": 0.1258,
+      "max_ms": 1.2315,
+      "p50_ms": 0.1552,
+      "p999_ms": 1.2315,
+      "p99_ms": 1.0705
+     },
+     "frames": 361,
+     "io_read_mb": 1.47,
+     "io_read_ops": 82,
+     "io_write_mb": 0.0,
+     "io_write_ops": 24,
+     "page_faults": 74425,
+     "peak_job_mb": 282.6,
+     "peak_process_mb": 272.0,
+     "processes": 2,
+     "ref_cycles": 2920794820,
+     "top_systems_ms": [
+      {
+       "avg": 529.907,
+       "max": 532.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 529.907,
+       "max": 532.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 134.2245,
+       "max": 136.5117,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 14.5349,
+       "max": 15.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: textures"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "fixed steps per frame"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1729,
+       "max": 1.1639,
+       "name": "latency: input -> present (ms)"
+      }
+     ],
+     "wall_job_s": 1.026,
+     "wall_s": 1.084
+    }
+   },
+   "seconds": 84.4,
+   "tail": [],
+   "timed_out": false
+  },
+  "test": {
+   "group": "correctness",
+   "lastPassed": "17676f0bf836164e8a1c31fd81265c0520d727ef197affe1827722a859ba24cf",
+   "skipped": "nothing it depends on changed since 17676f0bf836"
+  },
+  "usage": {
+   "exit": 2,
+   "failures": [
+    "usage fox-anim-gl: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage fox-anim-gl: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage fox-anim-gfx: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage fox-anim-gfx: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage cesium-gfx: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage cesium-gfx: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage cesium-software: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage cesium-software: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage helmet-gl: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage helmet-gl: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage helmet-gfx: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage helmet-gfx: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage sponza-gl: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage sponza-gl: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage splats-1m-gl: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage splats-1m-gl: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage splats-1m-gfx: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage splats-1m-gfx: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage splats-250k-sh3-gl: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage splats-250k-sh3-gl: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage splats-250k-sh3-gfx: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage splats-250k-sh3-gfx: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage sponza-gfx: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage sponza-gfx: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage sponza-gfx-small: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage sponza-gfx-small: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage sponza-gl-small: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage sponza-gl-small: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage morph-gfx: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage morph-gfx: the model was not loaded (no '[Viewer] loaded' line)",
+    "usage utf8-name-gl: exit 2 (the model was not loaded (no '[Viewer] loaded' line))",
+    "usage utf8-name-gl: the model was not loaded (no '[Viewer] loaded' line)"
+   ],
+   "group": "usage",
+   "machine_load": {
+    "busy": false,
+    "cpus": 32
+   },
+   "metrics": [
+    "usage display: desktop",
+    "usage fox-anim-gl: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage fox-anim-gl | counters: cpu 0.03 s, 0.04 G ref cycles, peak 10 MB",
+    "usage fox-anim-gfx: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage fox-anim-gfx | counters: cpu 0.05 s, 0.04 G ref cycles, peak 11 MB",
+    "usage cesium-gfx: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage cesium-gfx | counters: cpu 0.05 s, 0.04 G ref cycles, peak 11 MB",
+    "usage cesium-software: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage cesium-software | counters: cpu 0.05 s, 0.04 G ref cycles, peak 11 MB",
+    "usage helmet-gl: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage helmet-gl | counters: cpu 0.05 s, 0.04 G ref cycles, peak 11 MB",
+    "usage helmet-gfx: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage helmet-gfx | counters: cpu 0.05 s, 0.04 G ref cycles, peak 11 MB",
+    "usage sponza-gl: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage sponza-gl | counters: cpu 0.11 s, 0.04 G ref cycles, peak 11 MB",
+    "usage splats-1m-gl: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage splats-1m-gl | counters: cpu 0.08 s, 0.04 G ref cycles, peak 10 MB",
+    "usage splats-1m-gfx: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage splats-1m-gfx | counters: cpu 0.09 s, 0.04 G ref cycles, peak 11 MB",
+    "usage splats-250k-sh3-gl: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage splats-250k-sh3-gl | counters: cpu 0.03 s, 0.04 G ref cycles, peak 10 MB",
+    "usage splats-250k-sh3-gfx: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage splats-250k-sh3-gfx | counters: cpu 0.05 s, 0.04 G ref cycles, peak 10 MB",
+    "usage sponza-gfx: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage sponza-gfx | counters: cpu 0.02 s, 0.04 G ref cycles, peak 11 MB",
+    "usage sponza-gfx-small: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage sponza-gfx-small | counters: cpu 0.03 s, 0.04 G ref cycles, peak 11 MB",
+    "usage sponza-gl-small: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage sponza-gl-small | counters: cpu 0.05 s, 0.04 G ref cycles, peak 11 MB",
+    "usage morph-gfx: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage morph-gfx | counters: cpu 0.05 s, 0.04 G ref cycles, peak 10 MB",
+    "usage utf8-name-gl: exit 2 in 0.1 s, no bench report, 1 error lines",
+    "usage utf8-name-gl | counters: cpu 0.12 s, 0.04 G ref cycles, peak 11 MB",
+    "usage vr-avatar-gfx: exit 0 in 3.2 s, frames 240, p50 5.56 ms, p99 6.90 ms, cpu 5.78 ms, latency 5.78 ms, simd avx2",
+    "usage vr-avatar-gfx | counters: cpu 2.94 s, 9.87 G ref cycles, peak 647 MB",
+    "usage vr-avatar-gfx | system: Render.Submit: avg 5.507 max 32.499",
+    "usage vr-avatar-gfx | render: execute (without waits): avg 5.468 max 32.440",
+    "usage vr-avatar-gfx | gfx: 3D scene: record views (draws, shadows, programs): avg 3.322 max 4.056",
+    "usage vr-avatar-gfx | gfx: wait for a free frame slot: avg 1.071 max 1.134",
+    "usage vr-avatar-gfx | gpu: 3D lit: avg 0.897 max 0.922",
+    "usage vr-avatar-gfx | gfx: frame shape hash (plan cache key): avg 0.380 max 0.410",
+    "usage vr-avatar-gfx | gpu: 3D cull occlusion: avg 0.370 max 0.375",
+    "usage vr-avatar-gfx | gfx: layout, pack, record: avg 0.335 max 0.600",
+    "usage vr-avatar-gfx | gpu: 3D cull +prev: avg 0.273 max 0.275",
+    "usage vr-avatar-gfx | gpu: 3D depth + motion: avg 0.184 max 0.186",
+    "usage ui-gl: exit 0 in 1.0 s, frames 240, p50 0.15 ms, p99 0.23 ms, cpu 0.04 ms, latency 0.15 ms, simd avx2",
+    "usage ui-gl | counters: cpu 0.84 s, 2.53 G ref cycles, peak 262 MB",
+    "usage ui-gl | system: Render.Submit: avg 0.135 max 0.313",
+    "usage ui-gl | render: present (OpenGL vsync waits here): avg 0.116 max 0.247",
+    "usage ui-gl | gpu: whole frame (GL timer query): avg 0.016 max 0.041",
+    "usage ui-gl | render: execute (without waits): avg 0.013 max 0.056",
+    "usage ui-gl | system: Render.Begin: avg 0.001 max 0.001",
+    "usage ui-gl | system: Render.Animate: avg 0.000 max 0.000",
+    "usage ui-gl | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage ui-gfx: exit 0 in 1.0 s, frames 240, p50 0.05 ms, p99 0.06 ms, cpu 0.05 ms, latency 0.05 ms, simd avx2",
+    "usage ui-gfx | counters: cpu 0.73 s, 2.50 G ref cycles, peak 154 MB",
+    "usage ui-gfx | system: Render.Submit: avg 0.040 max 1.516",
+    "usage ui-gfx | render: execute (without waits): avg 0.036 max 1.510",
+    "usage ui-gfx | gfx: frame content hash (skip unchanged frames): avg 0.008 max 0.012",
+    "usage ui-gfx | gfx: gfx: renderer, not itemised: avg 0.007 max 1.480",
+    "usage ui-gfx | gfx: 2D device: record frame (programs, textures): avg 0.003 max 0.004",
+    "usage ui-gfx | gfx: 2D device: expand sprites to vertices: avg 0.002 max 0.002",
+    "usage ui-gfx | gfx: 2D device: other: avg 0.001 max 0.001",
+    "usage ui-gfx | system: Render.Begin: avg 0.000 max 0.001",
+    "usage ui-gfx | gfx: frame shape hash (plan cache key): avg 0.000 max 0.000",
+    "usage ui-gfx | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage ui-media-gl: exit 0 in 1.0 s, frames 340, p50 0.15 ms, p99 0.26 ms, cpu 0.05 ms, latency 0.15 ms, simd avx2",
+    "usage ui-media-gl | counters: cpu 0.89 s, 2.90 G ref cycles, peak 380 MB",
+    "usage ui-media-gl | system: Render.Submit: avg 0.115 max 0.411",
+    "usage ui-media-gl | render: present (OpenGL vsync waits here): avg 0.102 max 0.401",
+    "usage ui-media-gl | render: execute (without waits): avg 0.010 max 0.016",
+    "usage ui-media-gl | gpu: whole frame (GL timer query): avg 0.008 max 0.010",
+    "usage ui-media-gl | system: Render.Begin: avg 0.001 max 0.001",
+    "usage ui-media-gl | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage ui-media-gl | system: Render.Animate: avg 0.000 max 0.000",
+    "usage ui-media-gfx: exit 0 in 1.0 s, frames 340, p50 0.05 ms, p99 0.12 ms, cpu 0.06 ms, latency 0.05 ms, simd avx2",
+    "usage ui-media-gfx | counters: cpu 0.91 s, 2.77 G ref cycles, peak 201 MB",
+    "usage ui-media-gfx | system: Render.Submit: avg 0.025 max 1.407",
+    "usage ui-media-gfx | render: execute (without waits): avg 0.022 max 1.404",
+    "usage ui-media-gfx | gfx: gfx: renderer, not itemised: avg 0.005 max 1.385",
+    "usage ui-media-gfx | gfx: 2D device: record frame (programs, textures): avg 0.001 max 0.001",
+    "usage ui-media-gfx | system: Render.Begin: avg 0.000 max 0.001",
+    "usage ui-media-gfx | gfx: 2D device: other: avg 0.000 max 0.001",
+    "usage ui-media-gfx | gfx: frame content hash (skip unchanged frames): avg 0.000 max 0.000",
+    "usage ui-media-gfx | gfx: frame shape hash (plan cache key): avg 0.000 max 0.000",
+    "usage ui-media-gfx | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage ui-media-gfx | system: Render.Animate: avg 0.000 max 0.000",
+    "usage ui-scene-gfx: exit 0 in 1.1 s, frames 240, p50 0.07 ms, p99 0.34 ms, cpu 0.10 ms, latency 0.10 ms, simd avx2",
+    "usage ui-scene-gfx | counters: cpu 0.84 s, 2.83 G ref cycles, peak 202 MB",
+    "usage ui-scene-gfx | system: Render.Submit: avg 0.073 max 1.494",
+    "usage ui-scene-gfx | render: execute (without waits): avg 0.069 max 1.490",
+    "usage ui-scene-gfx | gfx: frame content hash (skip unchanged frames): avg 0.015 max 0.019",
+    "usage ui-scene-gfx | gfx: 2D device: record frame (programs, textures): avg 0.011 max 0.020",
+    "usage ui-scene-gfx | gfx: gfx: renderer, not itemised: avg 0.007 max 1.440",
+    "usage ui-scene-gfx | gfx: 2D device: expand sprites to vertices: avg 0.006 max 0.023",
+    "usage ui-scene-gfx | gfx: submit + present: avg 0.005 max 0.151",
+    "usage ui-scene-gfx | gfx: wait for a free frame slot: avg 0.003 max 0.048",
+    "usage ui-scene-gfx | gfx: layout, pack, record: avg 0.002 max 0.043",
+    "usage ui-scene-gfx | gpu: shapes 0: avg 0.002 max 0.021",
+    "usage audio-lab: exit 0 in 0.9 s, frames 240, p50 0.15 ms, p99 0.28 ms, cpu 0.04 ms, latency 0.15 ms, simd avx2",
+    "usage audio-lab | counters: cpu 0.75 s, 2.42 G ref cycles, peak 258 MB",
+    "usage audio-lab | system: Render.Submit: avg 0.130 max 0.384",
+    "usage audio-lab | render: present (OpenGL vsync waits here): avg 0.113 max 0.366",
+    "usage audio-lab | render: execute (without waits): avg 0.012 max 0.019",
+    "usage audio-lab | gpu: whole frame (GL timer query): avg 0.010 max 0.010",
+    "usage audio-lab | system: Render.Begin: avg 0.001 max 0.001",
+    "usage audio-lab | system: Render.Sprites: avg 0.000 max 0.000",
+    "usage audio-lab | system: Render.Animate: avg 0.000 max 0.000"
+   ],
+   "runs": {
+    "audio-lab": {
+     "child_sys_s": 0.328,
+     "child_user_s": 0.422,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.152,
+      "cpu_avg_ms": 0.0388,
+      "max_ms": 0.4066,
+      "p50_ms": 0.1501,
+      "p999_ms": 0.4066,
+      "p99_ms": 0.2769
+     },
+     "frames": 300,
+     "io_read_mb": 1.47,
+     "io_read_ops": 79,
+     "io_write_mb": 0.0,
+     "io_write_ops": 17,
+     "page_faults": 66209,
+     "peak_job_mb": 268.8,
+     "peak_process_mb": 258.2,
+     "processes": 2,
+     "ref_cycles": 2422075000,
+     "top_systems_ms": [
+      {
+       "avg": 361.0,
+       "max": 361.0,
+       "name": "draws from Lab.Draw"
+      },
+      {
+       "avg": 361.0,
+       "max": 361.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 124.2815,
+       "max": 127.4297,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 4.0,
+       "max": 4.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 4.0,
+       "max": 4.0,
+       "name": "world: entities"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 0.1479,
+       "max": 0.4016,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1455,
+       "max": 0.3994,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 0.843,
+     "wall_s": 0.902
+    },
+    "cesium-gfx": {
+     "child_sys_s": 0.031,
+     "child_user_s": 0.016,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7366,
+     "peak_job_mb": 14.0,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 42375560,
+     "wall_job_s": 0.079,
+     "wall_s": 0.137
+    },
+    "cesium-software": {
+     "child_sys_s": 0.0,
+     "child_user_s": 0.047,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7340,
+     "peak_job_mb": 13.9,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 41832920,
+     "wall_job_s": 0.079,
+     "wall_s": 0.137
+    },
+    "fox-anim-gfx": {
+     "child_sys_s": 0.031,
+     "child_user_s": 0.016,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7321,
+     "peak_job_mb": 13.8,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 41892420,
+     "wall_job_s": 0.064,
+     "wall_s": 0.122
+    },
+    "fox-anim-gl": {
+     "child_sys_s": 0.031,
+     "child_user_s": 0.0,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7276,
+     "peak_job_mb": 13.6,
+     "peak_process_mb": 10.4,
+     "processes": 2,
+     "ref_cycles": 41584380,
+     "wall_job_s": 0.064,
+     "wall_s": 0.123
+    },
+    "helmet-gfx": {
+     "child_sys_s": 0.016,
+     "child_user_s": 0.031,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7358,
+     "peak_job_mb": 14.0,
+     "peak_process_mb": 10.7,
+     "processes": 2,
+     "ref_cycles": 40254640,
+     "wall_job_s": 0.065,
+     "wall_s": 0.122
+    },
+    "helmet-gl": {
+     "child_sys_s": 0.016,
+     "child_user_s": 0.031,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7309,
+     "peak_job_mb": 13.9,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 42008360,
+     "wall_job_s": 0.064,
+     "wall_s": 0.121
+    },
+    "morph-gfx": {
+     "child_sys_s": 0.047,
+     "child_user_s": 0.0,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7267,
+     "peak_job_mb": 13.6,
+     "peak_process_mb": 10.3,
+     "processes": 2,
+     "ref_cycles": 40108440,
+     "wall_job_s": 0.065,
+     "wall_s": 0.123
+    },
+    "splats-1m-gfx": {
+     "child_sys_s": 0.031,
+     "child_user_s": 0.062,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7338,
+     "peak_job_mb": 14.0,
+     "peak_process_mb": 10.7,
+     "processes": 2,
+     "ref_cycles": 41630960,
+     "wall_job_s": 0.064,
+     "wall_s": 0.121
+    },
+    "splats-1m-gl": {
+     "child_sys_s": 0.031,
+     "child_user_s": 0.047,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7347,
+     "peak_job_mb": 13.8,
+     "peak_process_mb": 10.5,
+     "processes": 2,
+     "ref_cycles": 41408600,
+     "wall_job_s": 0.065,
+     "wall_s": 0.121
+    },
+    "splats-250k-sh3-gfx": {
+     "child_sys_s": 0.031,
+     "child_user_s": 0.016,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7266,
+     "peak_job_mb": 13.6,
+     "peak_process_mb": 10.3,
+     "processes": 2,
+     "ref_cycles": 40779260,
+     "wall_job_s": 0.065,
+     "wall_s": 0.122
+    },
+    "splats-250k-sh3-gl": {
+     "child_sys_s": 0.016,
+     "child_user_s": 0.016,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7251,
+     "peak_job_mb": 13.6,
+     "peak_process_mb": 10.3,
+     "processes": 2,
+     "ref_cycles": 41141700,
+     "wall_job_s": 0.064,
+     "wall_s": 0.121
+    },
+    "sponza-gfx": {
+     "child_sys_s": 0.0,
+     "child_user_s": 0.016,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7337,
+     "peak_job_mb": 13.9,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 41807420,
+     "wall_job_s": 0.065,
+     "wall_s": 0.122
+    },
+    "sponza-gfx-small": {
+     "child_sys_s": 0.031,
+     "child_user_s": 0.0,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7376,
+     "peak_job_mb": 13.9,
+     "peak_process_mb": 10.7,
+     "processes": 2,
+     "ref_cycles": 40802720,
+     "wall_job_s": 0.064,
+     "wall_s": 0.122
+    },
+    "sponza-gl": {
+     "child_sys_s": 0.094,
+     "child_user_s": 0.016,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7341,
+     "peak_job_mb": 13.9,
+     "peak_process_mb": 10.6,
+     "processes": 2,
+     "ref_cycles": 41075060,
+     "wall_job_s": 0.064,
+     "wall_s": 0.122
+    },
+    "sponza-gl-small": {
+     "child_sys_s": 0.016,
+     "child_user_s": 0.031,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7342,
+     "peak_job_mb": 14.0,
+     "peak_process_mb": 10.7,
+     "processes": 2,
+     "ref_cycles": 40379760,
+     "wall_job_s": 0.065,
+     "wall_s": 0.121
+    },
+    "ui-gfx": {
+     "child_sys_s": 0.234,
+     "child_user_s": 0.5,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.055,
+      "cpu_avg_ms": 0.0548,
+      "max_ms": 1.5324,
+      "p50_ms": 0.0483,
+      "p999_ms": 1.5324,
+      "p99_ms": 0.0575
+     },
+     "frames": 300,
+     "io_read_mb": 1.7,
+     "io_read_ops": 122,
+     "io_write_mb": 0.17,
+     "io_write_ops": 21,
+     "page_faults": 51568,
+     "peak_job_mb": 165.1,
+     "peak_process_mb": 154.4,
+     "processes": 2,
+     "ref_cycles": 2504907500,
+     "top_systems_ms": [
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 103.8801,
+       "max": 103.9336,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.0519,
+       "max": 1.5272,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.0506,
+       "max": 1.5266,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.0401,
+       "max": 1.5158,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_job_s": 0.899,
+     "wall_s": 0.959
+    },
+    "ui-gl": {
+     "child_sys_s": 0.469,
+     "child_user_s": 0.375,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1553,
+      "cpu_avg_ms": 0.0393,
+      "max_ms": 0.3382,
+      "p50_ms": 0.1509,
+      "p999_ms": 0.3382,
+      "p99_ms": 0.2342
+     },
+     "frames": 300,
+     "io_read_mb": 1.47,
+     "io_read_ops": 79,
+     "io_write_mb": 0.0,
+     "io_write_ops": 18,
+     "page_faults": 68563,
+     "peak_job_mb": 272.6,
+     "peak_process_mb": 262.1,
+     "processes": 2,
+     "ref_cycles": 2530349360,
+     "top_systems_ms": [
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 175.0,
+       "max": 175.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 128.7272,
+       "max": 131.668,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 5.0,
+       "max": 5.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.1504,
+       "max": 0.2828,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1491,
+       "max": 0.3305,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.1346,
+       "max": 0.3128,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_job_s": 0.976,
+     "wall_s": 1.034
+    },
+    "ui-media-gfx": {
+     "child_sys_s": 0.281,
+     "child_user_s": 0.625,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.0563,
+      "cpu_avg_ms": 0.0561,
+      "max_ms": 1.4403,
+      "p50_ms": 0.0485,
+      "p999_ms": 1.4403,
+      "p99_ms": 0.1175
+     },
+     "frames": 400,
+     "io_read_mb": 7.92,
+     "io_read_ops": 127,
+     "io_write_mb": 0.17,
+     "io_write_ops": 21,
+     "page_faults": 88388,
+     "peak_job_mb": 211.8,
+     "peak_process_mb": 201.3,
+     "processes": 2,
+     "ref_cycles": 2768715540,
+     "top_systems_ms": [
+      {
+       "avg": 141.1204,
+       "max": 141.1211,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 0.0531,
+       "max": 1.4351,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.0515,
+       "max": 1.4333,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.0247,
+       "max": 1.4073,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_job_s": 0.975,
+     "wall_s": 1.034
+    },
+    "ui-media-gl": {
+     "child_sys_s": 0.422,
+     "child_user_s": 0.469,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.1553,
+      "cpu_avg_ms": 0.0531,
+      "max_ms": 0.4495,
+      "p50_ms": 0.1524,
+      "p999_ms": 0.4495,
+      "p99_ms": 0.2637
+     },
+     "frames": 400,
+     "io_read_mb": 7.69,
+     "io_read_ops": 84,
+     "io_write_mb": 0.0,
+     "io_write_ops": 18,
+     "page_faults": 101977,
+     "peak_job_mb": 390.1,
+     "peak_process_mb": 379.6,
+     "processes": 2,
+     "ref_cycles": 2901025520,
+     "top_systems_ms": [
+      {
+       "avg": 125.5305,
+       "max": 126.457,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 1.0,
+       "max": 1.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 0.1509,
+       "max": 0.4458,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.1489,
+       "max": 0.4423,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 0.1149,
+       "max": 0.4112,
+       "name": "system: Render.Submit"
+      }
+     ],
+     "wall_job_s": 0.965,
+     "wall_s": 1.04
+    },
+    "ui-scene-gfx": {
+     "child_sys_s": 0.25,
+     "child_user_s": 0.594,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 0.0999,
+      "cpu_avg_ms": 0.0982,
+      "max_ms": 1.5111,
+      "p50_ms": 0.0687,
+      "p999_ms": 1.5111,
+      "p99_ms": 0.3388
+     },
+     "frames": 300,
+     "io_read_mb": 7.92,
+     "io_read_ops": 126,
+     "io_write_mb": 0.17,
+     "io_write_ops": 20,
+     "page_faults": 90220,
+     "peak_job_mb": 212.2,
+     "peak_process_mb": 201.6,
+     "processes": 2,
+     "ref_cycles": 2831765480,
+     "top_systems_ms": [
+      {
+       "avg": 144.3472,
+       "max": 144.3477,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 99.0,
+       "max": 99.0,
+       "name": "render: mesh vertices"
+      },
+      {
+       "avg": 12.0,
+       "max": 12.0,
+       "name": "draws from UI.Draw"
+      },
+      {
+       "avg": 11.0,
+       "max": 11.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 3.0,
+       "max": 3.0,
+       "name": "render: draw calls"
+      },
+      {
+       "avg": 2.0,
+       "max": 2.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 0.0963,
+       "max": 1.5058,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 0.095,
+       "max": 1.5048,
+       "name": "phase: update + late update + render"
+      }
+     ],
+     "wall_job_s": 1.077,
+     "wall_s": 1.146
+    },
+    "utf8-name-gl": {
+     "child_sys_s": 0.062,
+     "child_user_s": 0.062,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "io_read_mb": 0.85,
+     "io_read_ops": 74,
+     "io_write_mb": 0.0,
+     "io_write_ops": 61,
+     "page_faults": 7351,
+     "peak_job_mb": 14.0,
+     "peak_process_mb": 10.7,
+     "processes": 2,
+     "ref_cycles": 41554120,
+     "wall_job_s": 0.065,
+     "wall_s": 0.121
+    },
+    "vr-avatar-gfx": {
+     "child_sys_s": 0.5,
+     "child_user_s": 2.438,
+     "counters_missing": "Windows: CPU PMU needs a driver - install AMD uProf (AMDuProfPcm) or Intel PCM; job accounting (cpu s, ref cycles, I/O, peak memory) recorded instead",
+     "energy_missing": "Windows: no user-mode energy meter (RAPL / GPU power need a vendor driver)",
+     "frame_ms": {
+      "avg_ms": 5.806,
+      "cpu_avg_ms": 5.7777,
+      "max_ms": 32.7901,
+      "p50_ms": 5.5616,
+      "p999_ms": 32.7901,
+      "p99_ms": 6.9045
+     },
+     "frames": 300,
+     "io_read_mb": 41.97,
+     "io_read_ops": 156,
+     "io_write_mb": 18.13,
+     "io_write_ops": 32,
+     "page_faults": 340539,
+     "peak_job_mb": 657.1,
+     "peak_process_mb": 646.6,
+     "processes": 2,
+     "ref_cycles": 9874622380,
+     "top_systems_ms": [
+      {
+       "avg": 467.0,
+       "max": 467.0,
+       "name": "draws from VrLab.Frame"
+      },
+      {
+       "avg": 467.0,
+       "max": 467.0,
+       "name": "render: instances (sprites, shapes, text quads)"
+      },
+      {
+       "avg": 375.0853,
+       "max": 375.6914,
+       "name": "memory: process (MB)"
+      },
+      {
+       "avg": 16.0,
+       "max": 16.0,
+       "name": "assets: loaded"
+      },
+      {
+       "avg": 5.7891,
+       "max": 32.7698,
+       "name": "phase: update + late update + render"
+      },
+      {
+       "avg": 5.7806,
+       "max": 32.738,
+       "name": "latency: input -> present (ms)"
+      },
+      {
+       "avg": 5.5071,
+       "max": 32.4986,
+       "name": "system: Render.Submit"
+      },
+      {
+       "avg": 5.4682,
+       "max": 32.4402,
+       "name": "render: execute (without waits)"
+      }
+     ],
+     "wall_job_s": 3.136,
+     "wall_s": 3.194
+    }
+   },
+   "seconds": 11.4,
+   "tail": [],
+   "timed_out": false
+  },
+  "validate": {
+   "group": "correctness",
+   "lastPassed": "17676f0bf836164e8a1c31fd81265c0520d727ef197affe1827722a859ba24cf",
+   "skipped": "nothing it depends on changed since 17676f0bf836"
+  },
+  "web": {
+   "group": "correctness",
+   "lastPassed": "17676f0bf836164e8a1c31fd81265c0520d727ef197affe1827722a859ba24cf",
+   "skipped": "nothing it depends on changed since 17676f0bf836"
+  }
+ },
+ "machine": "xtx-win",
+ "ok": false,
+ "schema": 1,
+ "sizes": {
+  "bin/audio_lab.exe": 5630976,
+  "bin/audio_lab.pdb": 39190528,
+  "bin/drive_range.exe": 7476736,
+  "bin/editor.exe": 7149056,
+  "bin/gfx_crt_demo.exe": 1421824,
+  "bin/gfx_crt_demo.pdb": 16568320,
+  "bin/gfx_raster_bench.exe": 1257984,
+  "bin/gfx_raster_bench.pdb": 13402112,
+  "bin/gltf_info.exe": 673280,
+  "bin/gltf_info.pdb": 13729792,
+  "bin/input_lab.exe": 7000064,
+  "bin/lab3d.exe": 10174976,
+  "bin/lab3d.pdb": 55836672,
+  "bin/macro_host.exe": 7546368,
+  "bin/macro_host.pdb": 42496000,
+  "bin/macro_pack.exe": 450048,
+  "bin/macro_relay.exe": 812544,
+  "bin/macro_sim.dll": 1211904,
+  "bin/macro_sim.pdb": 17920000,
+  "bin/media_info.exe": 2942976,
+  "bin/media_info.pdb": 12673024,
+  "bin/mod_tool.exe": 1088512,
+  "bin/model_viewer.exe": 9163776,
+  "bin/model_viewer.pdb": 53768192,
+  "bin/net_probe.exe": 824320,
+  "bin/net_sim.exe": 810496,
+  "bin/net_test.exe": 1213440,
+  "bin/op_bench.exe": 1598976,
+  "bin/stars.dll": 300544,
+  "bin/stress.exe": 9414656,
+  "bin/subsystem_stress.exe": 604672,
+  "bin/twitch_chat.exe": 7544832,
+  "bin/ui_demo.exe": 9020416,
+  "bin/ui_demo.pdb": 40525824,
+  "bin/voice_chat.exe": 8159744,
+  "bin/vr_lab.exe": 9167360,
+  "bin/vr_lab.pdb": 53522432,
+  "lib/macro_audio.lib": 548782,
+  "lib/macro_core.lib": 10347882,
+  "lib/macro_gfx.lib": 4795224,
+  "lib/macro_input.lib": 280022,
+  "lib/macro_media.lib": 521558,
+  "lib/macro_models.lib": 237602,
+  "lib/macro_mods.lib": 574934,
+  "lib/macro_net.lib": 1935892,
+  "lib/macro_physics.lib": 203410,
+  "lib/macro_physics3d.lib": 284604,
+  "lib/macro_platform.lib": 277758,
+  "lib/macro_render.lib": 3070908,
+  "lib/macro_runtime.lib": 648736,
+  "lib/macro_sim.lib": 2602,
+  "lib/macro_spatial_audio.lib": 70452,
+  "lib/macro_steam.lib": 495538,
+  "lib/macro_ui.lib": 2215384,
+  "lib/macro_vr.lib": 207242,
+  "lib/macro_wasm.lib": 508084,
+  "lib/stars.lib": 1350
+ },
+ "started": "2026-12-26T16:18:44+00:00",
+ "subject": "GLM briefs: path tracer parity (Cycles/Bistro), neural rendering, volumetric smoke, gfx API footguns; plan additions"
+}
