@@ -2490,3 +2490,18 @@
   reports fixed-size subgroups is not visible here - check the CI browser jobs).
 - timestamp-query was already in (per-pass GPU times). shader-f16: nothing in the WGSL path would use it yet -
   left out until a kernel needs fp16 maths there.
+
+## 2026-12-26 06:53 - GLM #10: BC7 textures (Vulkan), KTX2 straight to BC7
+- core: gfx::Format::BC7 / BC7SRGB (+ IsCompressed, CompressedWords: every mip's blocks, level 0 first) and
+  PixelFormat::BC7; IRenderDevice / IRenderer3D::SupportsBC7; IMediaCodecs::DecodeImageBc7 + ImageBc7 (all at the
+  ends of their enums / vtables; everything touched, epoch bumped). The report's "Format already lists BC7" was wrong.
+- gfx: GpuCapabilities::textureBC7 (Vulkan textureCompressionBC, native textures needed); BC7 is native-only
+  (Filtered textures, the HeapLayout bulk-uploads all levels; Vulkan copies each level, no blits). Renderer skips a
+  frame that uses BC7 elsewhere (not Filtered, device without it, data short and not resident).
+- media: DecodeKtx2Bc7 (basisu cTFBC7_RGBA per level; levels the file lacks made from the smallest one, box-halved,
+  as solid mode-6 blocks: SolidBc7Block); the layered codecs forward it. Models: glTF KTX2 images go up as BC7 when
+  the renderer SupportsBC7 (MACRO_NO_BC7_TEXTURES=1 to A/B). GfxRenderDevice stores / uploads them.
+- Tests: gfx TestBc7Textures (hand-packed mode-6 blocks: exact on llvmpipe); module codecs: both KTX2 samples as
+  BC7 on Vulkan, mean error 2.17 (ETC1S) / 1.33 (UASTC) vs the RGBA path's 2.43 / 1.15; fuzz runs DecodeKtx2Bc7.
+- Not done: Metal BC7/ASTC (Apple: ASTC is the native one), WebGPU texture-compression-bc, PNG/JPEG -> BC7 (needs an
+  encoder: at pack time), spec-gloss conversion of KTX2 images (they stay BC7, so it sees no pixels).

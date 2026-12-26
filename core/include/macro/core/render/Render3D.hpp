@@ -172,6 +172,8 @@ public:
     virtual void SetRadianceVolume(const View3D::RadianceVolume& volume) { (void)volume; }
     /// Order-independent transparency for this view (View3D::transparencyLayers; 0 = sorted draws).
     virtual void SetTransparencyLayers(int layers) { (void)layers; }
+    /// CreateTexture takes PixelFormat::BC7 here (model loaders then upload KTX2 / Basis textures as BC7).
+    virtual bool SupportsBC7() const { return false; }
 };
 
 } // namespace macro

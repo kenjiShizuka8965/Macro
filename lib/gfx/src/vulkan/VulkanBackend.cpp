@@ -153,6 +153,7 @@ public:
         c.float16 = f12.shaderFloat16, c.int64 = f.features.shaderInt64, c.atomics64 = f12.shaderBufferInt64Atomics;
         c.fragmentStores = f.features.fragmentStoresAndAtomics;
         c.fragmentInterlock = m_interlock;
+        c.textureBC7 = m_bc7;
         c.int8Dot = has("VK_KHR_shader_integer_dot_product");
         c.matrixUnits = has("VK_KHR_cooperative_matrix") || has("VK_NV_cooperative_matrix");
         if (has("VK_KHR_cooperative_matrix") && m_api.vkGetInstanceProcAddr) { // which shapes / types (the matrix op picks from these)
@@ -273,6 +274,7 @@ private:
     // targets evicted last), VK_EXT_pageable_device_local_memory (the driver may page instead of failing).
     bool m_memoryBudget = false, m_memoryPriority = false;
     bool m_interlock = false; // VK_EXT_fragment_shader_interlock (pixel) enabled
+    bool m_bc7 = false;       // textureCompressionBC enabled (Format::BC7 native textures)
     PFN_vkGetPhysicalDeviceMemoryProperties2 m_getMemoryProperties2 = nullptr;
     std::uint64_t m_budgetBytes = 0, m_usedBytes = 0, m_budgetFrame = ~0ull;
     void QueryBudget();
@@ -555,6 +557,9 @@ bool VulkanBackend::CreateDevice(std::string& error) {
                             l.maxDescriptorSetSampledImages >= kNativeTextureSlots && !(off && off[0] == '0');
         features.features.shaderSampledImageArrayDynamicIndexing = m_nativeSupported ? VK_TRUE : VK_FALSE;
         features.features.fragmentStoresAndAtomics = have.features.fragmentStoresAndAtomics; // (per-pixel lists: GpuCapabilities::fragmentStores)
+        const char* noBc = std::getenv("MACRO_GFX_NO_BC7");
+        m_bc7 = m_nativeSupported && have.features.textureCompressionBC && !(noBc && noBc[0] == '1'); // (BC7 textures: native only)
+        features.features.textureCompressionBC = m_bc7 ? VK_TRUE : VK_FALSE;
         m_heapState.nativeTextures = m_nativeSupported;
     }
     // Matrix units (KernelContext::MatMulAcc with half inputs): VK_KHR_cooperative_matrix with a 16x16x16
@@ -910,7 +915,8 @@ bool VulkanBackend::CreateNative(std::uint32_t index, const ImageDesc& desc) {
     n.levels = std::uint32_t(std::bit_width(std::max(desc.width, desc.height)));
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = desc.format == Format::SRGBA8 ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM; // sRGB: decoded by the sampler
+    info.format = desc.format == Format::SRGBA8 ? VK_FORMAT_R8G8B8A8_SRGB : desc.format == Format::BC7 ? VK_FORMAT_BC7_UNORM_BLOCK
+                : desc.format == Format::BC7SRGB ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_R8G8B8A8_UNORM; // sRGB: decoded by the sampler
     info.extent = {desc.width, desc.height, 1};
     info.mipLevels = n.levels, info.arrayLayers = 1, info.samples = VK_SAMPLE_COUNT_1_BIT, info.tiling = VK_IMAGE_TILING_OPTIMAL;
     info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -955,6 +961,21 @@ void VulkanBackend::RecordNativeUpload(VkBuffer upload, VkDeviceSize offset, con
     constexpr auto kAll = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     constexpr auto kTransfer = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
     LevelBarrier(n.t.image, 0, n.levels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kAll, 0, kTransfer, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    if (IsCompressed(n.desc.format)) { // every level given, as blocks one after another (CompressedWords): copied, not blitted
+        std::vector<VkBufferImageCopy> regions;
+        VkDeviceSize at = offset;
+        std::uint32_t w = n.desc.width, h = n.desc.height;
+        for (std::uint32_t l = 0; l < n.levels; ++l, w = std::max(w / 2, 1u), h = std::max(h / 2, 1u)) {
+            VkBufferImageCopy r{};
+            r.bufferOffset = at, r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1}, r.imageExtent = {w, h, 1};
+            regions.push_back(r);
+            at += VkDeviceSize((w + 3) / 4) * ((h + 3) / 4) * 16;
+        }
+        m_api.vkCmdCopyBufferToImage(m_cmd, upload, n.t.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, std::uint32_t(regions.size()), regions.data());
+        LevelBarrier(n.t.image, 0, n.levels, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kTransfer,
+                     VK_ACCESS_2_TRANSFER_WRITE_BIT, kAll, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        return;
+    }
     VkBufferImageCopy region{};
     region.bufferOffset = offset;
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};

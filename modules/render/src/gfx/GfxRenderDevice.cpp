@@ -352,6 +352,7 @@ public:
     // 3D (GfxScene3D): meshes are kept on the CPU side; gfx uploads them once per backend.
     bool GpuCulls() const override { return true; }
     bool SupportsRadiance2D() const override { return true; }
+    bool SupportsBC7() const override { return m_renderer && m_renderer->Capabilities().textureBC7; }
     bool Supports3D() const override { return true; }
     void SetColorVisionFilter(std::uint8_t vision, float severity, bool simulate) override {
         const access::ColorVision cv = access::ColorVision(std::min<int>(vision, 4));
@@ -564,6 +565,9 @@ private:
         if (desc.format == PixelFormat::NV12) { // the planes copied into an RGBA8 carrier; colour made on the GPU (Use)
             if (pixels) { gfx::PackNv12Carrier({static_cast<const std::uint8_t*>(pixels), Nv12Bytes(desc.width, desc.height)}, std::uint32_t(desc.width), std::uint32_t(desc.height), t.words); }
             else { t.words.assign(std::size_t(gfx::Nv12CarrierWidth(std::uint32_t(desc.width))) * gfx::Nv12CarrierHeight(std::uint32_t(desc.height)), 0u); }
+        } else if (desc.format == PixelFormat::BC7) { // every level's blocks, as they will be uploaded
+            t.words.assign(gfx::CompressedWords(std::uint32_t(std::max(desc.width, 1)), std::uint32_t(std::max(desc.height, 1))), 0u);
+            if (pixels) { std::memcpy(t.words.data(), pixels, t.words.size() * 4); }
         } else if (desc.format == PixelFormat::RGBA8) {
             t.words.assign(n, 0u);
             if (pixels) { std::memcpy(t.words.data(), pixels, n * 4); }
@@ -605,6 +609,10 @@ private:
             const Image colour = gfx::Nv12ToLinear(f, "t" + std::to_string(id.value) + "rgb", carrier, w, h, {t->desc.videoBt709, t->desc.videoFullRange});
             m_viewImages[id.value] = colour; // (once a frame)
             return colour;
+        }
+        if (t->desc.format == PixelFormat::BC7) { // native, trilinear from its own mips (devices with SupportsBC7 only)
+            const gfx::ImageDesc d{std::uint32_t(t->desc.width), std::uint32_t(t->desc.height), t->desc.srgb ? gfx::Format::BC7SRGB : gfx::Format::BC7};
+            return f.Texture("t" + std::to_string(id.value), d, std::span<const std::uint32_t>(t->words), t->version, gfx::TextureMode::Filtered);
         }
         const bool rgba8 = t->desc.format == PixelFormat::RGBA8;
         const gfx::Format format = !rgba8 ? gfx::Format::RGBA16F : t->desc.srgb ? gfx::Format::SRGBA8 : gfx::Format::RGBA8;

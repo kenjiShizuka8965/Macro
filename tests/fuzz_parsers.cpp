@@ -200,7 +200,7 @@ int main(int argc, char** argv) {
         const Bytes b = mutate(files[which]);
         std::string err;
         if (which < 3) { (void)DecodeTiff(b, &err); }
-        else if (which < 5) { if (round % 8 == 0) { (void)DecodeKtx2(b, &err); } } // (transcoding is slower)
+        else if (which < 5) { if (round % 8 == 0) { (void)DecodeKtx2(b, &err); } else if (round % 8 == 4) { (void)DecodeKtx2Bc7(b, &err); } } // (transcoding is slower)
         else { Mp4Track track; (void)DemuxMp4(b, track, err); }
         ++binary;
     }

@@ -27,6 +27,13 @@ struct ImageRgba8 {
     std::vector<std::uint8_t> rgba;
 };
 
+/// A block-compressed texture with its whole mip chain: BC7 blocks (4 words each) of level 0, then each smaller level
+/// down to 1x1 (gfx::CompressedWords words in all) - what Format::BC7 textures upload as they are.
+struct ImageBc7 {
+    int width = 0, height = 0;
+    std::vector<std::uint32_t> words;
+};
+
 /// Linear RGBA float pixels (HDR), rows top to bottom.
 struct ImageRgbaF {
     int width = 0, height = 0;
@@ -215,6 +222,14 @@ public:
     virtual std::unique_ptr<AsyncImageDecode> StartDecodeAnimation(std::span<const std::byte> file, std::size_t maxBytes = 256u << 20) const {
         (void)file, (void)maxBytes;
         return nullptr;
+    }
+    /// A GPU-compressed texture file (KTX2 / Basis Universal) transcoded straight to BC7 with every mip level, for
+    /// devices that sample BC7 (IRenderDevice::SupportsBC7): no RGBA8 step, a quarter of the memory. nullopt for
+    /// other files (decode those with DecodeImage) or where this backend cannot. Default: nullopt.
+    virtual std::optional<ImageBc7> DecodeImageBc7(std::span<const std::byte> file, std::string* error = nullptr) const {
+        (void)file;
+        if (error) { *error = "no BC7 transcoding here"; }
+        return std::nullopt;
     }
 };
 

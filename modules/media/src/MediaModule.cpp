@@ -34,6 +34,12 @@ class StbMediaCodecs final : public IMediaCodecs {
 public:
     std::vector<std::string> ImageFormats() const override { return {"png", "jpg", "jpeg", "bmp", "tga", "gif", "psd", "hdr", "pic", "pnm", "ppm", "pgm", "qoi", "ktx2", "tiff", "tif", "svg", "exr"}; }
 
+    std::optional<ImageBc7> DecodeImageBc7(std::span<const std::byte> file, std::string* error) const override {
+        if (file.size() >= 12 && std::memcmp(file.data(), "\xABKTX 20", 7) == 0) { return DecodeKtx2Bc7(file, error); }
+        if (error) { *error = "not a KTX2 / Basis file"; }
+        return std::nullopt;
+    }
+
     std::optional<ImageRgba8> DecodeImage(std::span<const std::byte> file, std::string* error) const override {
         auto fail = [&](const char* why) -> std::optional<ImageRgba8> {
             if (error) { *error = why; }
@@ -384,6 +390,13 @@ public:
             if (!format.empty() && std::find(f.begin(), f.end(), format) == f.end()) { continue; }
             if (auto image = m_layers[i]->DecodeImage(file, &last)) { return image; }
         }
+        if (error) { *error = last; }
+        return std::nullopt;
+    }
+
+    std::optional<ImageBc7> DecodeImageBc7(std::span<const std::byte> file, std::string* error) const override {
+        std::string last = "no BC7 transcoding for this file";
+        for (const auto& layer : m_layers) { if (auto image = layer->DecodeImageBc7(file, &last)) { return image; } }
         if (error) { *error = last; }
         return std::nullopt;
     }

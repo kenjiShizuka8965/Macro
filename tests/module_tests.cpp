@@ -523,6 +523,34 @@ static void TestMediaCodecs() {
         CHECK(tex && tex->width == 64 && err < (k == 0 ? 12.0 : 4.0));
         std::printf("ktx2 %s: mean error %.2f\n", k == 0 ? "etc1s" : "uastc+zstd", tex ? err : -1.0);
         CHECK(!codecs->DecodeImage(std::span(reinterpret_cast<const std::byte*>(data), size / 2))); // truncated: rejected
+        // Straight to BC7 (every level), drawn by a GPU that samples BC7: level 0 as close to the source as RGBA8.
+        std::string bcWhy;
+        const auto bc7 = codecs->DecodeImageBc7(std::span(reinterpret_cast<const std::byte*>(data), size), &bcWhy);
+        if (!bc7) { std::printf("ktx2 bc7: %s\n", bcWhy.c_str()); } else { std::printf("ktx2 bc7: %dx%d, %zu words\n", bc7->width, bc7->height, bc7->words.size()); }
+        CHECK(bc7 && bc7->width == 64 && bc7->words.size() == gfx::CompressedWords(64, 48));
+        gfx::Renderer gpu(nullptr, gfx::CompileOptions{}, gfx::Backend::Vulkan);
+        if (bc7 && gpu.Capabilities().textureBC7) {
+            std::vector<float> px;
+            for (int frame = 0; frame < 2; ++frame) {
+                gfx::FrameBuilder& f = gpu.BeginFrame();
+                const gfx::Image t = f.Texture("ktx2 bc7", {64, 48, gfx::Format::BC7}, std::span<const std::uint32_t>(bc7->words), 1, gfx::TextureMode::Filtered);
+                const gfx::ReadbackId id = f.Readback(f.Kernel("read", {t}, {64, 48, gfx::Format::RGBA32F}, [](gfx::KernelContext& kc) {
+                    return kc.SampleUV(0, gfx::Combine(kc.Pixel().x() * (1.0f / 64.0f), kc.Pixel().y() * (1.0f / 48.0f), 0.0f, 0.0f));
+                }));
+                gpu.EndFrame();
+                if (const gfx::ImageData* d = gpu.Read(id)) { px = d->rgba; }
+            }
+            double e7 = 0;
+            for (int y = 0; y < 48 && px.size() == 64u * 48 * 4; ++y) {
+                for (int x = 0; x < 64; ++x) {
+                    const int want[4] = {x * 4, y * 5, (x + y) * 2 & 255, x < 32 ? 255 : 128};
+                    for (int c = 0; c < 4; ++c) { e7 += std::abs(px[(std::size_t(y) * 64 + std::size_t(x)) * 4 + std::size_t(c)] * 255.0f - float(want[c])); }
+                }
+            }
+            e7 /= 64.0 * 48 * 4;
+            std::printf("ktx2 %s as BC7 on the GPU: mean error %.2f\n", k == 0 ? "etc1s" : "uastc+zstd", px.empty() ? -1.0 : e7);
+            CHECK(!px.empty() && e7 < (k == 0 ? 12.0 : 4.0));
+        }
     }
     std::string error;
     const std::byte junk[4] = {std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}};

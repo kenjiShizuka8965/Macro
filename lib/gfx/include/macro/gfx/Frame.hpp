@@ -406,6 +406,8 @@ struct GpuCapabilities {
     /// KernelContext::Interlock runs (fragments of one pixel one at a time, in draw order): Vulkan
     /// VK_EXT_fragment_shader_interlock, Metal raster order groups, the software rasteriser (ordered by design).
     bool fragmentInterlock = false;
+    /// BC7 textures sample natively (Format::BC7 / BC7SRGB): Vulkan textureCompressionBC.
+    bool textureBC7 = false;
     /// One line for the log: "AMD Radeon RX 7900 XTX: subgroup 64, f16, i8dot, matrix, rayquery, mesh, ..."
     std::string Summary() const;
 };

@@ -98,6 +98,8 @@ public:
     virtual bool GpuCulls() const { return false; }
     /// Computes RenderFrame::radiance2D (2D radiance cascades): gfx.
     virtual bool SupportsRadiance2D() const { return false; }
+    /// CreateTexture takes PixelFormat::BC7 (gfx on devices with GpuCapabilities::textureBC7).
+    virtual bool SupportsBC7() const { return false; }
 };
 
 /// Picks the device implementation that matches the context's API (GL family -> GLRenderDevice).

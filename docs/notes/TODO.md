@@ -24,7 +24,7 @@
       (150-542 ms first-use hitches on the Macs); 3 load-time warm-up DONE 26 Dec (compute; check xtx-win first-use ms); GPL + pipeline_binary not done
       (663-705 ms on xtx-win); 4 memory budget/priority/pageable DONE 26 Dec; 5 raster chains in native images to present;
       6 OIT per-pixel lists DONE (2026-12-26; lab3d demo scene still to add); Metal OIT imageblocks + raster order groups; 7 interlock OIT DONE 26 Dec (Vulkan + Metal ROG; local_read resolve not done) (interlock IS exposed on both
-      xtx drivers); 8 WebGPU subgroups DONE 26 Dec (timestamps were in; f16 waits for a user); 9 async compute; 10 BC7 / ASTC materials.
+      xtx drivers); 8 WebGPU subgroups DONE 26 Dec (timestamps were in; f16 waits for a user); 9 async compute; 10 BC7 DONE 26 Dec on Vulkan + KTX2 (todo: Metal ASTC/BC7, WebGPU bc, encode PNG at pack time).
       Also: refresh GpuInterface.md (lags the code), timeline semaphores, VRS opt-in, MetalFX.
 - ORDER (user, 26 Dec 03:45): GLM top ten -> five leftovers (lab3d OIT demo, Windows cross build, xtx-win check,
   10k-light CI timing, sweep ray effects / GPU injection) -> glim read -> own path tracer + lightmap baker with glim's

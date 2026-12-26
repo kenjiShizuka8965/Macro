@@ -3797,6 +3797,51 @@ void TestRelease() {
 
 /// TextureMode::Filtered: on GPU backends a native texture (mipmaps, hardware sRGB + trilinear). Level 0 at texel
 /// centres reads what Exact reads; minified, the mipmaps average (a 1-texel checker becomes flat grey, not moire).
+// BC7 textures (native, where the device has them): an 8x8 texture of four solid 4x4 blocks (BC7 mode 6, hand-packed)
+// with its mip chain; a kernel sampling level 0 at texel centres reads each block's exact colour.
+void TestBc7Textures() {
+    auto block = [](std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a, std::uint32_t* out) { // odd values: p-bit 1
+        std::uint64_t lo = 1u << 6, hi = 0; // mode 6
+        int bit = 7;
+        auto put = [&](std::uint64_t v, int n) {
+            for (int i = 0; i < n; ++i, ++bit) {
+                if (!((v >> i) & 1)) { continue; }
+                if (bit < 64) { lo |= 1ull << bit; } else { hi |= 1ull << (bit - 64); }
+            }
+        };
+        for (std::uint8_t c : {r, g, b, a}) { put(c >> 1, 7), put(c >> 1, 7); } // endpoints 0 and 1 the same
+        put(1, 1), put(1, 1);                                                   // p-bits
+        // indices all 0 (the rest of the bits stay clear)
+        out[0] = std::uint32_t(lo), out[1] = std::uint32_t(lo >> 32), out[2] = std::uint32_t(hi), out[3] = std::uint32_t(hi >> 32);
+    };
+    const std::uint8_t colours[4][4] = {{201, 41, 121, 255}, {11, 201, 81, 255}, {61, 61, 241, 255}, {255, 255, 255, 255}};
+    std::vector<std::uint32_t> words(CompressedWords(8, 8), 0u);
+    for (int i = 0; i < 4; ++i) { block(colours[i][0], colours[i][1], colours[i][2], colours[i][3], &words[std::size_t(i) * 4]); }
+    for (std::size_t at = 16; at + 4 <= words.size(); at += 4) { block(129, 129, 129, 255, &words[at]); } // mips: grey
+    Renderer r(nullptr, CompileOptions{.debug = 0}, kGpu);
+    if (!r.Capabilities().textureBC7) { std::printf("bc7 textures: not on this device (skipped)\n"); return; }
+    std::vector<float> px;
+    for (int frame = 0; frame < 2; ++frame) {
+        FrameBuilder& f = r.BeginFrame();
+        const Image t = f.Texture("bc7 blocks", {8, 8, Format::BC7}, std::span<const std::uint32_t>(words), 1, TextureMode::Filtered);
+        const ReadbackId id = f.Readback(f.Kernel("read bc7", {t}, {8, 8, Format::RGBA32F}, [](KernelContext& k) {
+            return k.SampleUV(0, Combine(k.Pixel().x() * (1.0f / 8.0f), k.Pixel().y() * (1.0f / 8.0f), 0.0f, 0.0f));
+        }));
+        const FrameStats st = r.EndFrame();
+        CHECK(!st.skipped);
+        if (const ImageData* d = r.Read(id)) { px = d->rgba; }
+    }
+    float worst = px.empty() ? 1.0f : 0.0f;
+    for (std::uint32_t y = 0; y < 8 && !px.empty(); ++y) {
+        for (std::uint32_t x = 0; x < 8; ++x) {
+            const std::uint8_t* c = colours[(y / 4) * 2 + x / 4];
+            for (int k = 0; k < 4; ++k) { worst = std::max(worst, std::fabs(px[(y * 8 + x) * 4 + k] - c[k] / 255.0f)); }
+        }
+    }
+    std::printf("bc7 textures: worst texel error %.4f (8-bit step 0.0039)\n", worst);
+    CHECK(worst < 0.003f);
+}
+
 void TestFilteredTextures() {
     std::vector<std::uint32_t> grad(64 * 64), checker(64 * 64);
     for (std::uint32_t y = 0; y < 64; ++y) {
@@ -4416,6 +4461,7 @@ int main() {
     run("TestStorage", &TestStorage);
     run("TestMemoryCheck", &TestMemoryCheck);
     run("TestDependencyBarriers", &TestDependencyBarriers);
+    run("TestBc7Textures", &TestBc7Textures);
     run("TestStorageOutOfRange", &TestStorageOutOfRange);
     run("TestRadianceSweep", &TestRadianceSweep);
     run("TestRadianceBounce", &TestRadianceBounce);

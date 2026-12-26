@@ -47,6 +47,7 @@ public:
     void CaptureView(std::function<void(gfx::ImageData&&)> done) override { m_view.capture = std::move(done); }
     void SetRadianceVolume(const View3D::RadianceVolume& volume) override { m_view.radiance = volume; }
     void SetTransparencyLayers(int layers) override { m_view.transparencyLayers = layers; }
+    bool SupportsBC7() const override { return m_device.SupportsBC7(); }
     void SetDepthOutput(TextureId target, bool full = false) override { m_view.depthTarget = target, m_view.depthFull = full; }
     void SetFog(const FogSettings& fog) override;
     void SetRayTracing(const RayTracingSettings& rt) override { m_view.rayTracing = rt; }

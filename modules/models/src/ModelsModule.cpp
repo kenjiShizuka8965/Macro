@@ -1,4 +1,5 @@
 // glTF model loading (Model3D assets). Images are decoded by the media service (IMediaCodecs).
+#include <cstdlib>
 #include "macro/models/ModelsModule.hpp"
 
 #include <algorithm>
@@ -219,17 +220,22 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
     std::vector<std::vector<std::uint8_t>> pixels(model.images.size());
     std::vector<std::pair<int, int>> sizes(model.images.size());
     std::vector<bool> tried(model.images.size(), false);
+    // KTX2 / Basis textures go to the GPU as BC7 where the device samples it (a quarter of RGBA8's memory and
+    // bandwidth, mips included); everything else is decoded to RGBA8.
+    std::vector<std::vector<std::uint32_t>> bc7(model.images.size());
+    const bool wantBc7 = renderer.SupportsBC7() && !std::getenv("MACRO_NO_BC7_TEXTURES");
     auto decode = [&](int i) -> bool {
         if (i < 0) { return false; }
         const std::size_t k = std::size_t(i);
         if (!tried[k]) {
             tried[k] = true;
             if (codecs && !model.images[k].bytes.empty()) {
-                if (auto image = codecs->DecodeImage(model.images[k].bytes)) { sizes[k] = {image->width, image->height}, pixels[k] = std::move(image->rgba); }
+                if (auto c = wantBc7 ? codecs->DecodeImageBc7(model.images[k].bytes) : std::nullopt) { sizes[k] = {c->width, c->height}, bc7[k] = std::move(c->words); }
+                else if (auto image = codecs->DecodeImage(model.images[k].bytes)) { sizes[k] = {image->width, image->height}, pixels[k] = std::move(image->rgba); }
             }
             model.images[k].bytes = {}; // decoded (or not decodable): free the file bytes
         }
-        return !pixels[k].empty();
+        return !pixels[k].empty() || !bc7[k].empty();
     };
     for (gltf::Texture& t : model.textures) {
         if (!decode(t.image) && decode(t.fallbackImage)) { t.image = t.fallbackImage; }
@@ -246,7 +252,7 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
     }
     for (const gltf::Texture& t : model.textures) {
         TextureId id{};
-        if (t.image >= 0 && !pixels[std::size_t(t.image)].empty()) {
+        if (t.image >= 0 && (!pixels[std::size_t(t.image)].empty() || !bc7[std::size_t(t.image)].empty())) {
             const gltf::Sampler s = t.sampler >= 0 ? model.samplers[std::size_t(t.sampler)] : gltf::Sampler{};
             TextureDesc desc;
             desc.width = sizes[std::size_t(t.image)].first, desc.height = sizes[std::size_t(t.image)].second;
@@ -254,7 +260,12 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
             desc.wrap = s.wrapS == gltf::Sampler::Wrap::ClampToEdge ? TextureWrap::Clamp : TextureWrap::Repeat;
             desc.mipmaps = s.mipmaps;
             desc.srgb = !isData[std::size_t(&t - model.textures.data())];
-            id = renderer.CreateTexture(desc, pixels[std::size_t(t.image)].data());
+            if (!bc7[std::size_t(t.image)].empty()) {
+                desc.format = PixelFormat::BC7, desc.mipmaps = true;
+                id = renderer.CreateTexture(desc, bc7[std::size_t(t.image)].data());
+            } else {
+                id = renderer.CreateTexture(desc, pixels[std::size_t(t.image)].data());
+            }
         }
         out->textures.push_back(id);
     }

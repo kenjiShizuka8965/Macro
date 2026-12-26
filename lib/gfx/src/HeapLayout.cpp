@@ -362,6 +362,12 @@ HeapFrame LayoutHeapFrame(const Plan& plan, const FrameBuilder& frame, HeapState
             if (t.loaded && t.version == node.version) { continue; } // already on the GPU: nothing crosses
             t.loaded = true, t.version = node.version, h.madeResident.push_back(&t.loaded);
             ++h.texturesUploaded;
+            if (t.native && IsCompressed(s.desc.format)) { // every level's blocks as given (Renderer checked there are enough)
+                const std::uint32_t words = CompressedWords(s.desc.width, s.desc.height);
+                h.bulk.push_back({node.texturePacked.data(), words, 0u, t.offset, s.desc});
+                h.bulkWords += Align4(words);
+                continue;
+            }
             if (t.native) { // level 0 as stored words (8-bit formats only); the backend makes the mipmaps
                 const std::uint32_t* words = node.texturePacked.data();
                 if (node.texturePacked.size() < pixels) {
@@ -585,7 +591,7 @@ void ReleaseMesh(HeapState& state, std::uint64_t key) {
 
 bool NativeTextureSlot(const HeapState& state, const Plan& plan, std::uint32_t slot) {
     return state.nativeTextures && slot < plan.textureFiltered.size() && plan.textureFiltered[slot] &&
-           (plan.buffers[slot].format == Format::RGBA8 || plan.buffers[slot].format == Format::SRGBA8);
+           (plan.buffers[slot].format == Format::RGBA8 || plan.buffers[slot].format == Format::SRGBA8 || IsCompressed(plan.buffers[slot].format));
 }
 
 std::uint32_t NativeInputMask(const HeapFrame& h, const Step& s, std::size_t inputs) {

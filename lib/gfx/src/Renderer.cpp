@@ -128,6 +128,12 @@ FrameStats Renderer::EndFrame() {
         if (n.kind == NodeKind::Raster && !n.program) { // the fixed-function raster samples without decoding
             for (std::uint32_t in : n.inputs) { srgbBad |= m->frame.Nodes()[in].desc.format == Format::SRGBA8; }
         }
+        if (IsCompressed(n.desc.format) && (n.kind != NodeKind::Texture || n.textureMode != TextureMode::Filtered || !m->backend->Capabilities().textureBC7 ||
+                                            (n.texturePacked.size() < CompressedWords(n.desc.width, n.desc.height) && !m->backend->TextureResident(n.history, n.version)))) {
+            LogPrintf(LogLevel::Warning, "[gfx] frame skipped: '%s' is BC7 - Filtered textures with every level's blocks only, where GpuCapabilities::textureBC7\n", n.name.c_str());
+            stats.skipped = true;
+            return stats;
+        }
         if (srgbBad) {
             LogPrintf(LogLevel::Warning, "[gfx] frame skipped: '%s' writes SRGBA8 or samples it without a program (SRGBA8: texture input of programs only)\n", n.name.c_str());
             stats.skipped = true;

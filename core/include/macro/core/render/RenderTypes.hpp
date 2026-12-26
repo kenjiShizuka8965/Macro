@@ -20,7 +20,9 @@ class IRenderDevice;
 /// NV12: video as decoded - a full-size luma plane (one byte a pixel) then a half-size plane of interleaved Cb Cr
 /// pairs ((w+1)/2 x (h+1)/2 pairs). The renderer converts it to colour on the GPU (gfx) - 1.5 bytes a pixel cross
 /// to the GPU instead of 4, and the CPU skips the colour conversion.
-enum class PixelFormat : std::uint8_t { RGBA8, R8, RGBA16F, NV12 };
+/// BC7: block-compressed with every mip level (gfx::CompressedWords words: ImageBc7), on devices with
+/// IRenderDevice::SupportsBC7 only; sampled trilinear from its own mips (`mipmaps` is implied).
+enum class PixelFormat : std::uint8_t { RGBA8, R8, RGBA16F, NV12, BC7 };
 enum class TextureFilter : std::uint8_t { Nearest, Linear };
 enum class TextureWrap : std::uint8_t { Clamp, Repeat };
 enum class BlendMode : std::uint8_t { Opaque, Alpha, Additive, Multiply }; ///< Multiply: colours premultiplied by alpha (see gfx Blend::Multiply)
