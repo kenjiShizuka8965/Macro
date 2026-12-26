@@ -329,3 +329,5 @@ cd /home/claude/work/MacroEngine && python3 tools/build_doc.py --game ../TurboRa
 - (24 Dec) zig does NOT always rebuild after editing a .inc (PosixCodecs.inc): touch the including .cpp
 - 25 Dec: after inserting a virtual into IMediaCodecs (middle of the class), module_tests crashed in TestVoice (heap corruption) until the dependents were touched/rebuilt - zig's C++ header tracking left a stale object. After a vtable / struct change in a widely included header: touch the .cpp files that include it (grep -rl) before trusting test results. Also: add new virtuals at the END of interfaces.
 - 25 Dec again: adding fields to EngineConfig left module_tests / net objects with the OLD layout (garbage config -> failures and a SEGV) because only files that include Module.hpp DIRECTLY were touched. After any struct / vtable change in a core header: `find core runtime modules apps tests lib -name "*.cpp" -o -name "*.mm" | xargs touch` (full rebuild, ~6 min) and bump tools/ci/cache_epoch.txt.
+
+- wine tests: add LANG=C.UTF-8 to the clean env (env -i drops the locale; Unicode file names then fail in DirectoryMount tests).

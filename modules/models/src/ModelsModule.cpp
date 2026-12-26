@@ -241,6 +241,7 @@ std::shared_ptr<Model3D> CreateModel3D(IRenderer3D& renderer, const IMediaCodecs
         if (!decode(t.image) && decode(t.fallbackImage)) { t.image = t.fallbackImage; }
     }
     for (gltf::Material& gm : model.materials) { ConvertSpecGlossTextures(model, gm, pixels, sizes); }
+    bc7.resize(model.images.size()); // (the conversion adds images: RGBA8 ones)
     // Normal, metal-rough, occlusion and the extensions' scalar maps hold data, not sRGB colour.
     std::vector<bool> isData(model.textures.size(), false);
     for (const gltf::Material& gm : model.materials) {

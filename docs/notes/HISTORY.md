@@ -2509,3 +2509,11 @@
   each level from the upload buffer. Compiles in the macOS cross build; TestBc7Textures runs on the Mac CI machines.
 - (07:05) lab3d gallery key 5: a see-through trefoil knot of 220 overlapping beads; again: per-pixel layers (8).
   Screenshots compared: sorted draws muddle the crossings, the layered version shows them in order.
+
+## 2026-12-26 07:26 - fix: BC7 model loading overflow (xtx-win TAS crash)
+- CI xtx-win tas pbr_extensions crashed (0xC0000005) since the BC7 commit; reproduced here (segfault, flaky).
+  ConvertSpecGlossTextures adds images after the bc7 list was sized: reading past it made garbage "BC7" textures.
+  bc7 is resized after the conversion. Both model_viewer runs (BC7 on / MACRO_GFX_NO_BC7) pass now.
+- xtx-win other reds: module test realServer.Listen x3 fail in the parallel run, pass alone (port contention);
+  chat-web as before. Wine here: core tests pass with LANG=C.UTF-8 (without it, Unicode file names fail - noted
+  in MEMORY); TestDependencyBarriers now checks the backend it got (wine has no Vulkan: software).

@@ -2202,10 +2202,12 @@ Expr GroupSum(KernelContext& k, Expr tid, bool shared) {
 // Dependency-based barriers (Vulkan): two kernels on separate inputs need no barrier between them; the kernel that
 // combines them does. The picture is the software backend's either way.
 void TestDependencyBarriers() {
-    auto run = [](Backend backend, FrameStats* stats) {
+    std::string gpuName;
+    auto run = [&](Backend backend, FrameStats* stats) {
         CompileOptions o;
         o.fusion = false; // (separate steps)
         Renderer r(nullptr, o, backend);
+        if (stats) { gpuName = r.BackendName(); }
         std::vector<float> px;
         for (int frame = 0; frame < 2; ++frame) {
             FrameBuilder& f = r.BeginFrame();
@@ -2232,7 +2234,7 @@ void TestDependencyBarriers() {
                 gpu.barriersSkipped, worst, gpu.gpuMemoryUsedMB, gpu.gpuMemoryBudgetMB);
     CHECK(gpu.gpuMemoryUsedMB <= gpu.gpuMemoryBudgetMB || gpu.gpuMemoryBudgetMB == 0);
     CHECK(got.size() == ref.size() && worst < 1e-4);
-    if (kGpu == Backend::Vulkan) { CHECK(gpu.barriersSkipped >= 2); } // (the second upload, and the second kernel of the first level)
+    if (gpuName.starts_with("vulkan")) { CHECK(gpu.barriersSkipped >= 2); } // (no Vulkan: the software stand-in has no barriers) // (the second upload, and the second kernel of the first level)
 }
 
 // Storage stores past a buffer's end are dropped on every backend: 256 threads store into a 100-word buffer, and the
