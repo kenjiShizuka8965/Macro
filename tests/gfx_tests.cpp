@@ -2,6 +2,7 @@
 #include <bit>
 #include "TestArgs.hpp"
 #include "macro/gfx/Switches.hpp"
+#include "macro/gfx/lib/NeuralField.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -4022,6 +4023,68 @@ void TestLightmapTextured() {
     CHECK(rd.x > 0.8f * g.x && rd.x < 1.4f * g.x && rd.y < 0.12f * rd.x);   // red bounce, about as bright in red
 }
 
+// MLP training on the GPU (lib::MlpGpuTrainer: forward/backward kernel + per-layer gradient sum with fused AdamW):
+// one step on a fixed batch matches the CPU trainer to float rounding (software and the GPU backend), and 300 steps
+// on random batches fit a smooth function (loss down 10x+).
+void TestMlpGpuTraining() {
+    constexpr std::uint32_t N = 256, IN = 8, OUT = 3;
+    std::vector<float> in(N * IN), target(N * OUT);
+    std::uint32_t seed = 12345;
+    auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / 16777216.0f * 2.0f - 1.0f; };
+    for (std::uint32_t s = 0; s < N; ++s) {
+        for (std::uint32_t i = 0; i < IN; ++i) { in[s * IN + i] = rnd(); }
+        const float* x = &in[s * IN];
+        target[s * OUT] = 0.5f + 0.3f * std::sin(2.0f * x[0]) + 0.2f * x[1] * x[2], target[s * OUT + 1] = 0.4f + 0.3f * x[3] * x[3], target[s * OUT + 2] = 0.6f + 0.25f * std::cos(x[4] + x[5]);
+    }
+    auto loss = [&](const lib::Mlp& net) {
+        double sum = 0;
+        float out[OUT];
+        for (std::uint32_t s = 0; s < N; ++s) {
+            lib::MlpForward(net, &in[s * IN], out);
+            for (std::uint32_t o = 0; o < OUT; ++o) { const double d = out[o] - target[s * OUT + o]; sum += d * d; }
+        }
+        return sum / (N * OUT);
+    };
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, {}, backend);
+        const lib::Mlp start = lib::MakeMlp(IN, 16, 2, OUT, 7);
+        auto readWeights = [&](lib::MlpGpuTrainer& trainer, int steps, bool sequential) {
+            FrameBuilder& f = r.BeginFrame();
+            const StorageBuffer w = trainer.Record(f, steps, sequential);
+            const ReadbackId id = f.Readback(trainer.WeightsImage(f, w));
+            r.EndFrame();
+            lib::Mlp got = start;
+            if (const ImageData* d = r.Read(id)) { for (std::size_t i = 0; i < got.weights.size() && i < d->rgba.size(); ++i) { got.weights[i] = d->rgba[i]; } }
+            return got;
+        };
+        // 1. one step (and five) on the whole set as the batch, against the CPU trainer
+        lib::MlpGpuTrainer gpu("mlp test " + std::to_string(int(backend)), start, N);
+        gpu.SetSamples(in, target);
+        lib::Mlp cpu = start;
+        lib::MlpTrainer cpuTrainer(cpu, gpu.learningRate);
+        cpuTrainer.Step(cpu, in.data(), target.data(), N);
+        const lib::Mlp one = readWeights(gpu, 1, true);
+        double worst = 0, scale = 0;
+        for (std::size_t i = 0; i < cpu.weights.size(); ++i) { worst = std::max(worst, double(std::fabs(one.weights[i] - cpu.weights[i]))), scale = std::max(scale, double(std::fabs(cpu.weights[i] - start.weights[i]))); }
+        for (int i = 0; i < 4; ++i) { cpuTrainer.Step(cpu, in.data(), target.data(), N); }
+        const lib::Mlp five = readWeights(gpu, 4, true);
+        double worst5 = 0;
+        for (std::size_t i = 0; i < cpu.weights.size(); ++i) { worst5 = std::max(worst5, double(std::fabs(five.weights[i] - cpu.weights[i]))); }
+        // 2. learning: random batches of 64
+        lib::MlpGpuTrainer fit("mlp fit " + std::to_string(int(backend)), start, 64);
+        fit.SetSamples(in, target);
+        const auto t0 = std::chrono::steady_clock::now();
+        lib::Mlp trained = start;
+        for (int frame = 0; frame < 6; ++frame) { trained = readWeights(fit, 50, false); }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const double l0 = loss(start), l1 = loss(trained);
+        std::printf("mlp gpu training (%s): 1 step vs CPU max diff %.2e (update size %.2e), 5 steps %.2e; 300 steps: mse %.4f -> %.5f (%.0fx) in %.0f ms\n",
+                    r.BackendName().c_str(), worst, scale, worst5, l0, l1, l0 / std::max(l1, 1e-12), ms);
+        CHECK(scale > 1e-4 && worst < 1e-3 * scale + 1e-7 && worst5 < 2e-2 * scale * 5 + 1e-6);
+        CHECK(l1 < l0 / 10.0);
+    }
+}
+
 void TestFilteredTextures() {
     std::vector<std::uint32_t> grad(64 * 64), checker(64 * 64);
     for (std::uint32_t y = 0; y < 64; ++y) {
@@ -4652,6 +4715,7 @@ int main(int argc, char** argv) {
     run("TestLightmapBake", &TestLightmapBake);
     run("TestLightmapLeaks", &TestLightmapLeaks);
     run("TestLightmapTextured", &TestLightmapTextured);
+    run("TestMlpGpuTraining", &TestMlpGpuTraining);
     run("TestStorageOutOfRange", &TestStorageOutOfRange);
     run("TestRadianceSweep", &TestRadianceSweep);
     run("TestRadianceBounce", &TestRadianceBounce);

@@ -41,5 +41,11 @@ float TrainNeural(NeuralRenderModel& model, const NeuralTrainingSet& set, int st
 /// Shades a view from its feature images (PathFeature 0..3 of the same frame): direct + albedo x network; sky pixels
 /// show `sky`.
 gfx::Image NeuralShade(gfx::FrameBuilder& f, NeuralRenderModel& model, const std::array<gfx::Image, 4>& features, Vec3 sky, const std::string& name);
+/// The same with the weights already on the GPU (gfx::lib::MlpGpuTrainer::Record / Weights): nothing uploaded.
+gfx::Image NeuralShade(gfx::FrameBuilder& f, const NeuralRenderModel& model, gfx::StorageBuffer weights, const std::array<gfx::Image, 4>& features, Vec3 sky,
+                       const std::string& name);
+/// GPU training: a trainer for `model`'s network fed with `set` (then Record steps each frame; the CPU copy of the
+/// weights is not updated - shade with the trainer's buffer).
+gfx::lib::MlpGpuTrainer MakeNeuralGpuTrainer(const NeuralRenderModel& model, const NeuralTrainingSet& set, const std::string& name, std::uint32_t batch = 512);
 
 } // namespace macro::gfx3d

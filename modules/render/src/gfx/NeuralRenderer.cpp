@@ -78,6 +78,17 @@ gfx::Image NeuralShade(gfx::FrameBuilder& f, NeuralRenderModel& model, const std
     model.words.resize(model.mlp.weights.size());
     for (std::size_t i = 0; i < model.words.size(); ++i) { model.words[i] = std::bit_cast<std::uint32_t>(model.mlp.weights[i]); }
     const gfx::StorageBuffer weights = f.Storage(name + " weights", std::uint32_t(model.words.size()), model.words, model.version);
+    return NeuralShade(f, model, weights, features, sky, name);
+}
+
+gfx::lib::MlpGpuTrainer MakeNeuralGpuTrainer(const NeuralRenderModel& model, const NeuralTrainingSet& set, const std::string& name, std::uint32_t batch) {
+    gfx::lib::MlpGpuTrainer trainer(name, model.mlp, batch);
+    trainer.SetSamples(set.inputs, set.targets);
+    return trainer;
+}
+
+gfx::Image NeuralShade(gfx::FrameBuilder& f, const NeuralRenderModel& model, gfx::StorageBuffer weights, const std::array<gfx::Image, 4>& features, Vec3 sky,
+                       const std::string& name) {
     const gfx::ImageDesc d = features[0].desc;
     const gfx::Image inputs[] = {features[0], features[1], features[2], features[3]};
     NeuralRenderModel layout; // (what the kernel needs: the layer layout and the encoding, not the weights)
@@ -102,5 +113,6 @@ gfx::Image NeuralShade(gfx::FrameBuilder& f, NeuralRenderModel& model, const std
         return colour;
     });
 }
+
 
 } // namespace macro::gfx3d

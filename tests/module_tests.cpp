@@ -2910,27 +2910,45 @@ static void TestNeuralRenderer() {
     CHECK(ok);
     if (!ok) { return; }
     gfx3d::NeuralRenderModel model = gfx3d::MakeNeuralRenderModel({-3.2f, -0.2f, -3.2f}, {3.2f, 3.2f, 3.2f});
+    const gfx3d::NeuralRenderModel model0 = model; // (the GPU trainer starts from the same weights)
     gfx3d::NeuralTrainingSet set;
     for (const Frame* fr : {&a, &c}) { gfx3d::AddNeuralSamples(set, model, {fr->features[0], fr->features[1], fr->features[2], fr->features[3]}, fr->colour); }
     const auto t0 = std::chrono::steady_clock::now();
     const float loss = gfx3d::TrainNeural(model, set, 2500, 512);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    // camera B, shaded by the network from its features (the same frame)
-    std::vector<float> neural;
+    // the same network trained on the GPU instead (the samples uploaded once; 2500 steps over 25 frames, no readback)
+    gfx::lib::MlpGpuTrainer gpuTrainer = gfx3d::MakeNeuralGpuTrainer(model0, set, "neural gpu test", 512);
+    const auto g0 = std::chrono::steady_clock::now();
+    for (int frame = 0; frame < 25; ++frame) {
+        gpuTrainer.learningRate = frame >= 19 ? 0.6e-3f : 2e-3f; // (the CPU trainer's schedule)
+        gfx::FrameBuilder& f = r.BeginFrame();
+        gpuTrainer.Record(f, 100);
+        r.EndFrame();
+    }
+    const double gpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g0).count();
+    // camera B, shaded by both networks from its features (the same frame)
+    std::vector<float> neural, neuralGpu;
     {
         const View3D v = viewFor(eyeB, true);
         gfx::FrameBuilder& f = r.BeginFrame();
         const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
         const std::array<gfx::Image, 4> feats{scene.PathFeature(0), scene.PathFeature(1), scene.PathFeature(2), scene.PathFeature(3)};
         const gfx::Image shaded = gfx3d::NeuralShade(f, model, feats, {0, 0, 0}, "neural shade test");
-        const gfx::ReadbackId id = f.Readback(shaded);
+        const gfx::Image shadedGpu = gfx3d::NeuralShade(f, model, gpuTrainer.Weights(f), feats, {0, 0, 0}, "neural shade gpu test");
+        const gfx::ReadbackId id = f.Readback(shaded), idGpu = f.Readback(shadedGpu);
         f.Present(img);
         r.EndFrame();
         scene.EndFrame();
         if (const gfx::ImageData* d = r.Read(id)) { neural = d->rgba; }
+        if (const gfx::ImageData* d = r.Read(idGpu)) { neuralGpu = d->rgba; }
     }
-    CHECK(neural.size() == b.colour.size());
-    if (neural.size() != b.colour.size()) { return; }
+    CHECK(neural.size() == b.colour.size() && neuralGpu.size() == b.colour.size());
+    if (neural.size() != b.colour.size() || neuralGpu.size() != b.colour.size()) { return; }
+    double eGpu = 0;
+    for (std::size_t p = 0; p < W * H; ++p) {
+        if (b.features[3][p * 4 + 3] < 0.5f) { continue; }
+        for (int c = 0; c < 3; ++c) { const double d = neuralGpu[p * 4 + std::size_t(c)] - b.colour[p * 4 + std::size_t(c)]; eGpu += d * d; }
+    }
     double eDirect = 0, eNeural = 0, mRef = 0, mNeural = 0;
     int n = 0;
     for (std::size_t p = 0; p < W * H; ++p) {
@@ -2944,7 +2962,10 @@ static void TestNeuralRenderer() {
     eDirect = std::sqrt(eDirect / (3.0 * n)), eNeural = std::sqrt(eNeural / (3.0 * n)), mRef /= 3.0 * n, mNeural /= 3.0 * n;
     std::printf("neural renderer: %zu samples, loss %.4f, trained in %.0f ms; unseen camera vs path traced: rmse direct only %.4f, neural %.4f (%.1fx); mean ref %.3f neural %.3f\n",
                 set.count, loss, ms, eDirect, eNeural, eDirect / std::max(eNeural, 1e-9), mRef, mNeural);
+    eGpu = std::sqrt(eGpu / (3.0 * n));
+    std::printf("neural renderer, GPU-trained (2500 steps, %.0f ms on %s): unseen camera rmse %.4f (CPU-trained %.4f)\n", gpuMs, r.BackendName().c_str(), eGpu, eNeural);
     CHECK(eNeural < 0.5 * eDirect && std::fabs(mNeural - mRef) < 0.08 * mRef);
+    CHECK(eGpu < 0.5 * eDirect && eGpu < 1.25 * eNeural);
 }
 
 // dev.gfx.* settings reach the gfx library's switches (the CVar list): a plan switch bumps the plan epoch (renderers

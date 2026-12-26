@@ -198,3 +198,11 @@
 - Neural renderer next: GPU training (live fine-tune: backward pass kernels + Adam in storage), hash-grid encoding
   (multi-resolution, much better than frequency), unclipped path HDR readback for targets, view-dependent/specular
   inputs, integrate into GfxScene3D (View3D setting), lab3d demo key, Vulkan/Metal run of NeuralShade in a test.
+- Neural: mixed precision (bf16 where supported - no loss scaling; fp16 + loss scaling elsewhere; fp32 master + moments),
+  fp16 inference; live fine-tune per frame; specular-chain queries; hash-grid encoding.
+- Path tracer: dielectric (glass) BSDF with refraction + Fresnel; caustics (light tracing / photons); Bistro test scene
+  (CC-BY, ORCA; not committed; BVH > 150k tris, > 8 textures).
+- CS2-style volumetric smoke: voxel flood fill from the grenade (budgeted BFS blocked by geometry), ray-marched noise
+  volume, holes carved by bullets/HE.
+- Feature parity review against Cycles (Apache 2.0: ideas + code can be read) / EEVEE (GPL: ideas only).
+- vsync / lowLatency live (swapchain recreate); render-device soft restart for device-level switches.

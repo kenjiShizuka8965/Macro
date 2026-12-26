@@ -2655,3 +2655,15 @@
 - CI: ci_runner adds `--set audio.master=5` to engine-app commands (APP_SETTINGS, --app-set); validate job passes
   gfx-test options; sanitize passes --diff=1000.
 - Tests: TestSettingKinds (core), TestGfxSwitchSettings (module). All suites, lint, fuzz-short, web build pass.
+
+## 2026-12-26 16:04 — MLP training fully on the GPU (fused AdamW)
+- gfx lib MlpGpuTrainer: weights + AdamW moments + samples in storage; per step kernel A (thread per batch sample:
+  random sample, forward, relative-L2 grad, backward; layer inputs + deltas to scratch) and per-layer kernel B (thread
+  per 4 weights: batch gradient by a loop - no atomics, deterministic - then fused AdamW with decoupled decay). No
+  readback. Spare words / spare scratch row for threads past the end. MlpTrainer (CPU) gained weightDecay (AdamW).
+- Pitfall found: a second f.Storage(sameName) in a frame is a separate node, NOT ordered after compute writes to the
+  first -> Record() returns the handle; readers in that frame must use it.
+- NeuralShade overload on a GPU weights buffer; MakeNeuralGpuTrainer.
+- TestMlpGpuTraining (gfx): 1 GPU step vs CPU max diff 1.5e-8 (update 2e-3), 5 steps 6e-8, software + Vulkan; 300 steps
+  mse 19x down. TestNeuralRenderer: GPU-trained net on the unseen camera rmse 0.0351 vs CPU-trained 0.0343
+  (2500 steps: 17 s interpreted on the software backend).
