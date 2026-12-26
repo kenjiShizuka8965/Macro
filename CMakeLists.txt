@@ -521,6 +521,7 @@ add_library(macro_render STATIC
     modules/render/src/gfx/GfxScene3D.cpp
     modules/render/src/gfx/Atmosphere.cpp
     modules/render/src/gfx/BakeAo.cpp
+    modules/render/src/gfx/BakeLightmap.cpp
     modules/render/src/gl/GLLoader.cpp
     modules/render/src/gl/GLRenderDevice.cpp
     modules/render/src/gl/GLScene3D.cpp

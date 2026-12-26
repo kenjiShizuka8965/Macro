@@ -2562,3 +2562,12 @@
   0.020 with 2 bounces, red/green by the red wall 1.34 vs 1.01 far away. module TestLightmapRender (merged floor +
   wall, 128x128, drawn): 0.417 / 0.149 vs analytic E 0.384 / 0.159, wall shadow 0 (the live light has none here).
   All suites, lint, fuzz, web pass; lab3d gallery renders as before with the 17-float vertices.
+
+## 2026-12-26 11:46 - render BakeSceneLightmap + lab3d baked room (key 6)
+- macro/render/BakeLightmap.hpp: BakeSceneLightmap(meshes with world transforms + albedo, Light3D list, settings) ->
+  one atlas unwrapped in world space, baked on the default gfx backend, RGBA16F floats; meshes rewritten (split,
+  lightmapUv set) for drawing with Material3D::lightmapTexture.
+- lab3d gallery key 6: a small roofed room (red / green walls, two blocks, one lamp) at (-12, 0, 1): off -> live
+  lamp (with shadows) -> baked (3 bounces, 256x256; 19-40 s on this CPU-emulated GPU, baked once). Screenshots
+  compared: the baked one has soft block shadows and coloured bounce light; the live one gets the sky's ambient
+  inside instead. The sun still lights it live in both (through the open sides).

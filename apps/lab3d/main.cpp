@@ -9,6 +9,7 @@
 //   F5  shapes and skies  every procedural shape (shapes::) in a row of materials under image-based skies
 //                         (SkyManager): N next sky (crossfade), R turn the sky, --sky FILE.hdr adds your own
 // Camera: right mouse drag (or arrows) to look, WASD to move, Shift faster. Space jumps (physics). R resets.
+#include <chrono>
 #include <cctype>
 #include <algorithm>
 #include <cmath>
@@ -53,6 +54,7 @@
 #include "macro/physics3d/Ragdoll.hpp"
 #include "macro/platform/PlatformModule.hpp"
 #include "macro/render/RenderModule.hpp"
+#include "macro/render/BakeLightmap.hpp"
 #include "macro/runtime/CommandLine.hpp"
 #include "macro/runtime/Engine.hpp"
 #include "macro/ui/PauseMenu.hpp"
@@ -403,6 +405,11 @@ private:
                 if (m_input->WasKeyPressed(Key::K)) { m_shadows = !m_shadows; }
                 if (m_input->WasKeyPressed(Key::Num3)) { m_softShadows = !m_softShadows; }
                 if (m_input->WasKeyPressed(Key::Num4)) { m_sweptLights = !m_sweptLights; }
+                if (m_input->WasKeyPressed(Key::Num6)) { // a small room: off -> live light -> baked lightmap (bounces, soft colour bleed)
+                    m_bakedRoom = (m_bakedRoom + 1) % 3;
+                    if (m_bakedRoom == 1) { m_eye = kRoomAt + Vec3{2.0f, 1.4f, 3.2f}, m_yaw = 0.558f, m_pitch = -0.12f; } // (look into it)
+                    m_log->Info("Lab3D", "room: {}", m_bakedRoom == 0 ? "off" : m_bakedRoom == 1 ? "live light" : "baked lightmap");
+                }
                 if (m_input->WasKeyPressed(Key::Num5)) { // a see-through knot: off -> sorted draws -> per-pixel layers (OIT)
                     m_knot = (m_knot + 1) % 3;
                     m_log->Info("Lab3D", "transparent knot: {}", m_knot == 0 ? "off" : m_knot == 1 ? "sorted draws" : "per-pixel layers (8)");
@@ -681,6 +688,7 @@ private:
         Material3D mirror = Mat(0xE0E4E8FF, 1.0f, 0.03f); // a mirror wall behind the spheres (reflections: Y)
         DrawBoxAt({0, 2.5f, -7}, {14, 5, 0.2f}, mirror);
         m_r3->SetTransparencyLayers(m_knot == 2 ? 8 : 0);
+        if (m_bakedRoom > 0) { DrawRoom(); }
         if (m_knot > 0) { // key 5: a trefoil knot of overlapping see-through beads - it passes through itself, so draws
             // sorted by their centres blend in the wrong order where it crosses; per-pixel layers sort every pixel
             constexpr int kBeads = 220;
@@ -961,6 +969,52 @@ private:
     float m_yaw = 0, m_pitch = -0.15f;
     Vec3 m_eye{0, 2, 8};
     int m_knot = 0; ///< key 5: the see-through knot (0 off, 1 sorted draws, 2 per-pixel layers)
+    // key 6: a small room open at the front and right (white floor and roof, red and green walls, two blocks) lit by
+    // one lamp - live (direct light + the sky's ambient), or baked (shadows and three bounces in the lightmap).
+    int m_bakedRoom = 0;
+    struct RoomPart { MeshData data; MeshId mesh{}, bakedMesh{}; Vec3 albedo; Mat4 world; };
+    std::vector<RoomPart> m_roomParts;
+    TextureId m_roomLightmap{};
+    const Vec3 kRoomAt{-12.0f, 0.02f, 1.0f};
+    Light3D RoomLamp() const {
+        Light3D l = Light3D::Point(kRoomAt + Vec3{0.3f, 1.7f, 0.4f}, Color::FromHex(0xFFE8C8FF), 3.0f, 6.0f);
+        l.shadows = true; // (live: its own shadows, as the bake has)
+        return l;
+    }
+    void DrawRoom() {
+        if (m_roomParts.empty()) {
+            auto part = [&](MeshData d, Vec3 albedo, Vec3 at) { m_roomParts.push_back({std::move(d), {}, {}, albedo, Mat4::Translation(kRoomAt + at)}); };
+            part(MakeBox({3.0f, 0.04f, 3.0f}), {0.8f, 0.8f, 0.8f}, {0, 0, 0});
+            part(MakeBox({3.0f, 2.2f, 0.1f}), {0.8f, 0.15f, 0.12f}, {0, 1.1f, -1.5f});
+            part(MakeBox({0.1f, 2.2f, 3.0f}), {0.15f, 0.7f, 0.2f}, {-1.5f, 1.1f, 0});
+            part(MakeBox({0.6f, 0.9f, 0.6f}), {0.8f, 0.8f, 0.8f}, {0.5f, 0.45f, -0.6f});
+            part(MakeBox({0.5f, 0.5f, 0.5f}), {0.8f, 0.8f, 0.8f}, {-0.6f, 0.25f, 0.5f});
+            part(MakeBox({3.0f, 0.1f, 3.0f}), {0.8f, 0.8f, 0.8f}, {0, 2.25f, 0}); // a roof: the sun stays out, the lamp lights it
+            for (RoomPart& p : m_roomParts) { p.mesh = m_r3->CreateMesh(p.data); }
+        }
+        if (m_bakedRoom == 2 && !m_roomLightmap.IsValid()) { // baked once, the first time it is shown
+            std::vector<LightmapBakeMesh> bake;
+            for (RoomPart& p : m_roomParts) { bake.push_back({&p.data, p.world, p.albedo}); }
+            const Light3D lamp = RoomLamp();
+            LightmapBakeSettings s;
+            s.resolution = 256, s.bounces = 3, s.rays = 96;
+            const auto t0 = std::chrono::steady_clock::now();
+            const LightmapBakeResult r = BakeSceneLightmap(bake, std::span(&lamp, 1), s);
+            m_log->Info("Lab3D", "room baked: {} charts, {} texels in {} ms", r.charts, r.texels,
+                        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+            TextureDesc td;
+            td.width = int(r.width), td.height = int(r.height), td.format = PixelFormat::RGBA16F, td.filter = TextureFilter::Linear;
+            m_roomLightmap = m_r3->CreateTexture(td, r.rgba.data());
+            for (RoomPart& p : m_roomParts) { p.bakedMesh = m_r3->CreateMesh(p.data); }
+        }
+        if (m_bakedRoom == 1) { m_r3->AddLight(RoomLamp()); }
+        for (const RoomPart& p : m_roomParts) {
+            Material3D m = Mat(0xFFFFFFFFu, 0.0f, 0.9f);
+            m.baseColor = Color{p.albedo.x, p.albedo.y, p.albedo.z, 1.0f}; // (linear)
+            if (m_bakedRoom == 2) { m.lightmapTexture = m_roomLightmap; }
+            m_r3->Draw(m_bakedRoom == 2 ? p.bakedMesh : p.mesh, m, p.world);
+        }
+    }
     bool m_cloth = false, m_liquid = false, m_liquidStarted = false, m_fog = false, m_shadows = true, m_softShadows = false, m_sweptLights = false; ///< (soft: key 3, PCSS on gfx)
     XpbdBody m_clothBody, m_nedoBody;
     std::shared_ptr<const std::vector<float>> m_nedo;
