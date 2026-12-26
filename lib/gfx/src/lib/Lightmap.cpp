@@ -137,6 +137,41 @@ Lightmap BakeLightmap(Renderer& renderer, const LightmapScene& scene, std::span<
         p = Combine(pw.x(), pw.y(), pw.z(), Expr(0.0f)), nn = k.Load(2, IAdd(at, Bits(4u)));
         slot = Select(live, IMul(pw.w(), Bits(4u)), Bits(0x0FFFFFF0u)); // (w holds the index's bits) // first word of its lightmap texel
     };
+    // 0. Leaks: texels inside closed geometry move out past the nearest back face their surface rays meet.
+    float texelWorld = 0.0f;
+    {
+        std::vector<std::int32_t> at(std::size_t(R) * R, -1);
+        for (std::uint32_t i = 0; i < n; ++i) { at[texels[i].index] = std::int32_t(i); }
+        std::uint32_t samples = 0;
+        for (std::uint32_t i = 0; i + 1 < R * R && samples < 4096; ++i) {
+            if (at[i] >= 0 && at[i + 1] >= 0 && (i + 1) % R != 0) { texelWorld += (texels[std::size_t(at[i + 1])].p - texels[std::size_t(at[i])].p).Length(), ++samples; }
+        }
+        texelWorld = samples ? texelWorld / float(samples) : 0.01f;
+    }
+    if (options.fixLeaks) {
+        const float reach = texelWorld * 1.5f;
+        f.Compute("bake lightmap leaks", n, 1, {}, bufs, [&, reach](KernelContext& k) {
+            k.DisjointWrites(2);
+            const Expr i = k.ThreadIndex();
+            const Expr live = Less(ToFloat(i), Expr(float(n) - 0.5f));
+            const Expr at = Select(live, IMul(i, Bits(kTexelWords)), Bits(0x0FFFFFF0u));
+            const Expr pw = k.Load(2, Select(live, at, Bits(0u))), nn = k.Load(2, Select(live, IAdd(at, Bits(4u)), Bits(4u)));
+            const Expr p = Combine(pw.x(), pw.y(), pw.z(), Expr(0.0f)) + nn * (bias * 0.5f);
+            Expr t, b;
+            TangentFrame(nn, t, b);
+            Expr best = Expr(1e9f), move = Expr(0.0f);
+            for (int d = 0; d < 8; ++d) {
+                const float a = float(d) * 0.7853982f;
+                const Expr dir = t * std::cos(a) + b * std::sin(a);
+                const Expr hit = RtTrace(k, 0, 1, p, dir, reach, false);
+                const Expr ng = k.Load(3, IAdd(IMul(ToInt(Max(hit.y(), Expr(0.0f))), Bits(kTriWords)), Bits(12u)));
+                const Expr back = Less(Expr(-0.5f), hit.y()) * Less(Expr(0.0f), Dot3(dir, ng)) * Less(hit.x(), best);
+                best = Select(back, hit.x(), best), move = Select(back, dir * (hit.x() + bias), move);
+            }
+            const Expr q = Combine(pw.x(), pw.y(), pw.z(), Expr(0.0f)) + move;
+            return k.Store(2, at, Combine(q.x(), q.y(), q.z(), pw.w()));
+        });
+    }
     // 1. Direct light: every light, with a shadow ray.
     f.Compute("bake lightmap direct", n, 1, {}, bufs, [&](KernelContext& k) {
         k.DisjointWrites(5), k.DisjointWrites(6);
@@ -202,12 +237,57 @@ Lightmap BakeLightmap(Renderer& renderer, const LightmapScene& scene, std::span<
         });
     }
     const int last = 6 + int(options.bounces % 2);
-    const ReadbackId id = f.Readback(f.Kernel("bake lightmap read", {}, std::span<const StorageBuffer>(bufs + last, 1), {R, R, Format::RGBA32F}, [R](KernelContext& k) {
-        const Expr px = k.Pixel();
-        return k.Load(0, IMul(ToInt((px.y() - 0.5f) * float(R) + px.x() - 0.5f), Bits(4u)));
-    }));
+    auto readMap = [&](int buffer) {
+        return f.Readback(f.Kernel("bake lightmap read", {}, std::span<const StorageBuffer>(bufs + buffer, 1), {R, R, Format::RGBA32F}, [R](KernelContext& k) {
+            const Expr px = k.Pixel();
+            return k.Load(0, IMul(ToInt((px.y() - 0.5f) * float(R) + px.x() - 0.5f), Bits(4u)));
+        }));
+    };
+    const bool denoise = options.denoisePasses > 0 && options.bounces > 0;
+    const ReadbackId id = readMap(last), directId = denoise ? readMap(5) : ReadbackId{};
     renderer.EndFrame();
     if (const ImageData* d = renderer.Read(id); d && d->rgba.size() == out.irradiance.size()) { out.irradiance = d->rgba; }
+    if (const ImageData* d = denoise ? renderer.Read(directId) : nullptr; d && d->rgba.size() == out.irradiance.size()) {
+        // A-trous over the bounced part (total - direct): 5x5 B3-spline taps at spacing 1, 2, 4..., each weighted by
+        // the texels' world distance (in texel sizes) and normal agreement; covered texels only.
+        std::vector<Vec3> pos(std::size_t(R) * R), nrm(std::size_t(R) * R);
+        std::vector<std::uint8_t> cov(std::size_t(R) * R, 0);
+        for (const Texel& t : texels) { pos[t.index] = t.p, nrm[t.index] = t.n, cov[t.index] = 1; }
+        std::vector<float> ind(std::size_t(R) * R * 3), next(ind.size());
+        for (std::size_t i = 0; i < std::size_t(R) * R; ++i) {
+            for (int c = 0; c < 3; ++c) { ind[i * 3 + std::size_t(c)] = std::max(out.irradiance[i * 4 + std::size_t(c)] - d->rgba[i * 4 + std::size_t(c)], 0.0f); }
+        }
+        const float kTap[3] = {3.0f / 8.0f, 1.0f / 4.0f, 1.0f / 16.0f};
+        for (std::uint32_t pass = 0; pass < options.denoisePasses; ++pass) {
+            const int step = 1 << pass;
+            const float reach = texelWorld * float(step) * 2.5f; // (world distance at which a tap's weight is e^-1)
+            for (std::uint32_t y = 0; y < R; ++y) {
+                for (std::uint32_t x = 0; x < R; ++x) {
+                    const std::size_t at = std::size_t(y) * R + x;
+                    if (!cov[at]) { continue; }
+                    float sum[3] = {0, 0, 0}, wsum = 0;
+                    for (int dy = -2; dy <= 2; ++dy) {
+                        for (int dx = -2; dx <= 2; ++dx) {
+                            const int nx = int(x) + dx * step, ny = int(y) + dy * step;
+                            if (nx < 0 || ny < 0 || nx >= int(R) || ny >= int(R)) { continue; }
+                            const std::size_t o = std::size_t(ny) * R + std::size_t(nx);
+                            if (!cov[o]) { continue; }
+                            const float dist = (pos[o] - pos[at]).Length() / reach, agree = std::max(Dot(nrm[o], nrm[at]), 0.0f);
+                            const float w = kTap[std::abs(dx)] * kTap[std::abs(dy)] * std::exp(-dist * dist) * agree * agree * agree * agree;
+                            for (int c = 0; c < 3; ++c) { sum[c] += ind[o * 3 + std::size_t(c)] * w; }
+                            wsum += w;
+                        }
+                    }
+                    for (int c = 0; c < 3; ++c) { next[at * 3 + std::size_t(c)] = wsum > 0 ? sum[c] / wsum : ind[at * 3 + std::size_t(c)]; }
+                }
+            }
+            ind.swap(next);
+        }
+        for (std::size_t i = 0; i < std::size_t(R) * R; ++i) {
+            if (!cov[i]) { continue; }
+            for (int c = 0; c < 3; ++c) { out.irradiance[i * 4 + std::size_t(c)] = d->rgba[i * 4 + std::size_t(c)] + ind[i * 3 + std::size_t(c)]; }
+        }
+    }
     for (std::size_t i = 3; i < out.irradiance.size(); i += 4) { out.irradiance[i] = out.irradiance[i] > 0.5f ? 1.0f : 0.0f; }
     // Dilation: empty texels next to covered ones take their mean, `dilate` rings out (alpha stays 0 there).
     std::vector<float> filled(out.irradiance.size());

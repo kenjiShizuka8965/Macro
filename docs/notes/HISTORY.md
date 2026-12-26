@@ -2571,3 +2571,11 @@
   lamp (with shadows) -> baked (3 bounces, 256x256; 19-40 s on this CPU-emulated GPU, baked once). Screenshots
   compared: the baked one has soft block shadows and coloured bounce light; the live one gets the sky's ambient
   inside instead. The sun still lights it live in both (through the open sides).
+
+## 2026-12-26 11:57 - lightmap denoise + leak fix
+- Denoise (LightmapOptions::denoisePasses = 3): a-trous over the bounced light only (total - direct, so shadows
+  stay sharp), 5x5 B3 taps at spacing 1/2/4, weighted by world distance (in texel sizes) and normal agreement.
+  16 rays vs a 512-ray bake: rms 0.0283 -> 0.0122.
+- Leak fix (fixLeaks, glim's): a compute step before the bake; 8 rays along each texel's surface (1.5 texels); the
+  nearest back-face hit moves the texel past that face. Test (box on a floor running under it, directional light):
+  floor texels just inside the box edge 0.000 -> 0.941 (open floor 0.941).

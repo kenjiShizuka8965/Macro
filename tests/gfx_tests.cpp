@@ -31,6 +31,7 @@
 #include "macro/gfx/lib/RayTracing.hpp"
 #include "macro/gfx/lib/Lightmap.hpp"
 #include "macro/core/render/Unwrap.hpp"
+#include "macro/core/render/Render3D.hpp"
 #include "macro/gfx/sim/Xpbd.hpp"
 #include "../src/FastMath.hpp"
 #include "../src/Plan.hpp"
@@ -3899,6 +3900,75 @@ void TestLightmapBake() {
     CHECK(direct.texels > 500 && std::fabs(open - want) < 0.06f * want);
     CHECK(shadow < 0.02f * want && shadowLit > 0.02f * want); // (open sky, one wall: little comes back under the blocker)
     CHECK(redNear > 1.15f && redNear > redFar + 0.1f);
+    // Denoising the bounced light: 16 rays smoothed should land nearer a 512-ray bake than 16 rays as they are.
+    o.bounces = 1, o.rays = 512, o.denoisePasses = 0;
+    const lib::Lightmap reference = lib::BakeLightmap(r, baked, std::span(&light, 1), o);
+    o.rays = 16;
+    const lib::Lightmap noisy = lib::BakeLightmap(r, baked, std::span(&light, 1), o);
+    o.denoisePasses = 3;
+    const lib::Lightmap smooth = lib::BakeLightmap(r, baked, std::span(&light, 1), o);
+    double eNoisy = 0, eSmooth = 0, mRef = 0;
+    int count = 0;
+    for (int i = 0; i < 12; ++i) {
+        for (int j = 0; j < 12; ++j) { // the floor between the red wall and the blocker
+            const float x = -1.7f + 2.0f * float(i) / 11.0f, z = -1.6f + 3.2f * float(j) / 11.0f;
+            const float ref = texelAt(reference, x, z, 0), a0 = texelAt(noisy, x, z, 0), a1 = texelAt(smooth, x, z, 0);
+            if (ref < 0) { continue; }
+            eNoisy += double(a0 - ref) * double(a0 - ref), eSmooth += double(a1 - ref) * double(a1 - ref), mRef += ref, ++count;
+        }
+    }
+    eNoisy = std::sqrt(eNoisy / count), eSmooth = std::sqrt(eSmooth / count), mRef /= count;
+    std::printf("lightmap denoise: 16 rays vs 512: rms %.4f as traced, %.4f denoised (mean %.3f)\n", eNoisy, eSmooth, mRef);
+    CHECK(eSmooth < eNoisy * 0.7);
+}
+
+// Leak fix: a closed box stands on a floor that runs on under it. Floor texels whose centres fall just inside the
+// box would see its dark inside; moved out past the box's face they read the light outside like their neighbours.
+void TestLightmapLeaks() {
+    MeshData floor = MakePlane({4, 4}), box = MakeBox({1.0f, 1.0f, 1.0f});
+    lib::LightmapScene scene;
+    auto add = [&](const MeshData& m, Vec3 offset) {
+        const std::uint32_t base = std::uint32_t(scene.positions.size());
+        for (const Vertex3D& v : m.vertices) { scene.positions.push_back(v.position + offset), scene.normals.push_back(v.normal); }
+        for (std::uint32_t i : m.indices) { scene.indices.push_back(base + i); }
+    };
+    add(floor, {}), add(box, {0, 0.5f, 0});
+    UnwrapOptions uo;
+    uo.resolution = 64;
+    const UnwrapResult u = Unwrap(scene.positions, scene.indices, uo);
+    CHECK(u.ok);
+    if (!u.ok) { return; }
+    lib::LightmapScene baked;
+    for (std::uint32_t v : u.vertexOf) { baked.positions.push_back(scene.positions[v]), baked.normals.push_back(scene.normals[v]); }
+    baked.uv = u.uv, baked.indices = u.indices;
+    const lib::LightmapLight light{lib::LightmapLight::Kind::Directional, {}, Vec3{0.3f, -1.0f, 0.2f}.Normalized(), {1, 1, 1}};
+    // the floor texel (of the 2 floor triangles: the first 2 faces) under the point (x, z)
+    auto texelAt = [&](const lib::Lightmap& m, float x, float z) {
+        for (std::size_t t = 0; t < 2; ++t) {
+            const Vec3 a = baked.positions[baked.indices[t * 3]], b = baked.positions[baked.indices[t * 3 + 1]], d = baked.positions[baked.indices[t * 3 + 2]];
+            const float area = (b.x - a.x) * (d.z - a.z) - (d.x - a.x) * (b.z - a.z);
+            const float w1 = ((x - a.x) * (d.z - a.z) - (d.x - a.x) * (z - a.z)) / area, w2 = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / area;
+            if (w1 < 0 || w2 < 0 || w1 + w2 > 1) { continue; }
+            const Vec2 uv = baked.uv[baked.indices[t * 3]] * (1 - w1 - w2) + baked.uv[baked.indices[t * 3 + 1]] * w1 + baked.uv[baked.indices[t * 3 + 2]] * w2;
+            return m.irradiance[(std::size_t(std::min(m.height - 1, std::uint32_t(uv.y * float(m.height)))) * m.width + std::min(m.width - 1, std::uint32_t(uv.x * float(m.width)))) * 4];
+        }
+        return -1.0f;
+    };
+    Renderer r(nullptr, {}, kGpu);
+    lib::LightmapOptions o;
+    o.resolution = 64, o.bounces = 0, o.fixLeaks = false;
+    const lib::Lightmap leaky = lib::BakeLightmap(r, baked, std::span(&light, 1), o);
+    o.fixLeaks = true;
+    const lib::Lightmap fixed = lib::BakeLightmap(r, baked, std::span(&light, 1), o);
+    // just inside the box's lit (-x) side, on the floor; and open floor further out on that side
+    float worstLeaky = 1e9f, worstFixed = 1e9f;
+    for (int j = 0; j < 9; ++j) {
+        const float z = -0.4f + 0.1f * float(j);
+        worstLeaky = std::min(worstLeaky, texelAt(leaky, -0.48f, z)), worstFixed = std::min(worstFixed, texelAt(fixed, -0.48f, z));
+    }
+    const float open = texelAt(fixed, -1.2f, 0.0f);
+    std::printf("lightmap leaks: floor texels just inside a box's edge %.3f before the fix, %.3f after (open floor %.3f)\n", worstLeaky, worstFixed, open);
+    CHECK(worstLeaky < 0.1f * open && worstFixed > 0.6f * open);
 }
 
 void TestFilteredTextures() {
@@ -4522,6 +4592,7 @@ int main() {
     run("TestDependencyBarriers", &TestDependencyBarriers);
     run("TestBc7Textures", &TestBc7Textures);
     run("TestLightmapBake", &TestLightmapBake);
+    run("TestLightmapLeaks", &TestLightmapLeaks);
     run("TestStorageOutOfRange", &TestStorageOutOfRange);
     run("TestRadianceSweep", &TestRadianceSweep);
     run("TestRadianceBounce", &TestRadianceBounce);

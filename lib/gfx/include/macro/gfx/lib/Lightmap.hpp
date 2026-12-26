@@ -40,6 +40,14 @@ struct LightmapOptions {
     Vec3 sky{0, 0, 0};              ///< radiance of rays that leave the scene
     float bias = 1e-3f;             ///< ray origins lifted off the surface (world units)
     std::uint32_t dilate = 2;       ///< texels outside the charts filled from neighbours (bilinear and mips stay clean)
+    /// Edge-aware smoothing of the bounced light (not the direct light: its shadows stay sharp): an a-trous filter
+    /// of this many passes over the lightmap, weighted by the texels' world distance and normals, so light does not
+    /// bleed across corners or between charts that touch in the atlas. 0 = off.
+    std::uint32_t denoisePasses = 3;
+    /// Leak fix (glim's): before baking, each texel sends 8 short rays along its surface (1.5 texels long); one that
+    /// meets a back face shows the texel sits inside closed geometry (a floor running under a wall), and the texel moves
+    /// just past that face, so it sees the light on the right side instead of the dark inside.
+    bool fixLeaks = true;
 };
 
 struct Lightmap {

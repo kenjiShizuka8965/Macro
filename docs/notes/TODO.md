@@ -37,8 +37,8 @@
   on CI machines.
 - [x] glim read 26 Dec (MIT): docs/research/reports/2026-12-26-glim-notes.md
 - [ ] Lightmap baker: unwrapper, texel finding (Morton), direct + lighting-cache bounces, dilation, drawing (Vertex3D
-      lightmapUv, Material3D::lightmapTexture) DONE 26 Dec. Next: textured albedo (meta pass), leak fix (8 surface
-      rays), Sobol-Burley sampling, denoise, seam stitch, block fill, BC6H, a lab3d baked scene, directional lightmaps.
+      lightmapUv, Material3D::lightmapTexture) DONE 26 Dec. Denoise + leak fix + lab3d key 6 room DONE. Next: textured albedo (meta pass), Sobol-Burley sampling, seam stitch,
+      block fill, BC6H, directional (dominant direction / L1 SH) lightmaps, emissive surfaces, bitmap packing.
 
 ## A. TODO prune - done 24 Dec 17:40 (this file)
 
