@@ -193,7 +193,7 @@ struct RayTracingSettings {
     int rebuildFrames = 10;             ///< a changed scene rebuilds the BVH at most this often (moving objects lag)
     /// With pathTrace: per-pixel feature images from a noise-free ray through each pixel's centre (neural renderer
     /// training data, denoiser guides) - 0: albedo rgb, roughness; 1: world normal xyz, hit distance (0: sky);
-    /// 2: direct light from every light (shadowed, the raster's falloff and BRDF) + emission, metallic.
+    /// 2: direct light from every light (shadowed, the raster's falloff and BRDF) + emission, metallic; 3: world position, 1 (0: sky).
     /// Read them with GfxScene3D::PathFeature in the same frame. At most 16 lights are summed.
     bool pathFeatures = false;
 };

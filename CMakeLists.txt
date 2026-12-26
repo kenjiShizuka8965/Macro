@@ -280,6 +280,7 @@ add_library(macro_gfx STATIC
     lib/gfx/src/sim/Xpbd.cpp
     lib/gfx/src/lib/RayTracing.cpp
     lib/gfx/src/lib/Lightmap.cpp
+    lib/gfx/src/lib/NeuralField.cpp
     lib/gfx/src/sim/Fluid.cpp
     lib/gfx/src/effects/Fog.cpp
     lib/gfx/src/effects/Video.cpp
@@ -522,6 +523,7 @@ add_library(macro_render STATIC
     modules/render/src/gfx/Atmosphere.cpp
     modules/render/src/gfx/BakeAo.cpp
     modules/render/src/gfx/BakeLightmap.cpp
+    modules/render/src/gfx/NeuralRenderer.cpp
     modules/render/src/gl/GLLoader.cpp
     modules/render/src/gl/GLRenderDevice.cpp
     modules/render/src/gl/GLScene3D.cpp

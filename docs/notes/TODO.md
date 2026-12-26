@@ -195,3 +195,6 @@
 
 - [later, after neural renderer] Neural texture compression decoded at load (Synth-6K / NTC style: 2 latent grids + 2x64 MLP -> GPU BC7). Notes: docs/research/reports/2026-12-26-synth6k-notes.md. Also: pack material channels into 2 BC7 textures.
 - [done 26 Dec] Baker: textured albedo for bounces (meta pass).
+- Neural renderer next: GPU training (live fine-tune: backward pass kernels + Adam in storage), hash-grid encoding
+  (multi-resolution, much better than frequency), unclipped path HDR readback for targets, view-dependent/specular
+  inputs, integrate into GfxScene3D (View3D setting), lab3d demo key, Vulkan/Metal run of NeuralShade in a test.

@@ -77,6 +77,7 @@
 #include "macro/render/BakeAo.hpp"
 #include "macro/render/BatchRenderer2D.hpp"
 #include "macro/render/FontBaker.hpp"
+#include "macro/render/NeuralRenderer.hpp"
 #include "macro/render/Renderer3D.hpp"
 #include "macro/render/ReflectionProbes.hpp"
 #include "macro/render/Lights2D.hpp"
@@ -2876,6 +2877,98 @@ static void TestPathTracerTerminator() {
     const double eFixed = error(fixed, darkFixed), ePlain = error(plain, darkPlain);
     std::printf("shadow terminator: mean error vs raster %.4f with the fix (%d self-shadowed pixels), %.4f without (%d)\n", eFixed, darkFixed, ePlain, darkPlain);
     CHECK(darkPlain > 10 && darkFixed * 4 < darkPlain && eFixed < ePlain * 0.5);
+}
+
+// The neural renderer, first stage: a network trained on two cameras' path-traced frames (features -> indirect light
+// / albedo) shades a second, unseen camera of the same room - compared with that camera's path-traced reference it
+// must be far closer than the direct light alone (which misses the bounces), and close in brightness.
+static void TestNeuralRenderer() {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakePlane({6, 6}));
+    scene.CreateMesh(2, MakeBox({1, 1, 1}));
+    constexpr std::uint32_t W = 48, H = 36;
+    auto viewFor = [&](Vec3 eye, bool features) {
+        View3D v;
+        v.width = int(W), v.height = int(H);
+        v.cameraPosition = eye;
+        v.view = Mat4::LookAt(eye, {0, 0.6f, 0}), v.projection = Mat4::Perspective(1.0f, float(W) / float(H), 0.1f, 100.0f);
+        v.ambientSky = Color{0.25f, 0.3f, 0.4f, 1}, v.ambientGround = Color::Black();
+        v.lights.push_back(Light3D::Sun({0.5f, -1.0f, -0.4f}, Color::White(), 1.0f, true)); // (the shown image clips at 1: keep below)
+        v.antiAlias = View3D::AntiAlias::None, v.toneMap = View3D::ToneMap::None;
+        v.rayTracing.pathTrace = true, v.rayTracing.pathBounces = 3, v.rayTracing.pathFeatures = features;
+        auto draw = [&](std::uint32_t mesh, Mat4 world, Color c) { Draw3D d; d.mesh = MeshId{mesh}, d.world = world, d.material.baseColor = c, d.material.roughness = 1; v.draws.push_back(d); };
+        draw(1, Mat4::Identity(), Color{0.8f, 0.8f, 0.8f, 1});                                                         // floor
+        draw(2, Mat4::Trs({0, 1.5f, -3}, {}, {6, 3, 0.2f}), Color{0.85f, 0.2f, 0.15f, 1});                              // red back wall
+        draw(2, Mat4::Trs({-3, 1.5f, 0}, {}, {0.2f, 3, 6}), Color{0.2f, 0.75f, 0.25f, 1});                              // green side wall
+        draw(2, Mat4::Trs({0.6f, 0.5f, -0.6f}, Quat::AxisAngle({0, 1, 0}, 0.5f), {1, 1, 1}), Color{0.9f, 0.9f, 0.9f, 1}); // box
+        return v;
+    };
+    // a path-traced reference of a camera (accumulated), with its features from the last frame
+    struct Frame { std::vector<float> colour; std::array<std::vector<float>, 4> features; };
+    auto trace = [&](Vec3 eye, int samples) {
+        Frame out;
+        for (int i = 0; i < samples; ++i) {
+            const bool last = i == samples - 1;
+            const View3D v = viewFor(eye, last);
+            gfx::FrameBuilder& f = r.BeginFrame();
+            const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+            const gfx::ReadbackId id = f.Readback(img);
+            std::array<gfx::ReadbackId, 4> fid{};
+            if (last && scene.PathFeature(0).IsValid()) { for (std::size_t j = 0; j < 4; ++j) { fid[j] = f.Readback(scene.PathFeature(j)); } }
+            f.Present(img);
+            r.EndFrame();
+            scene.EndFrame();
+            if (last) {
+                if (const gfx::ImageData* d = r.Read(id)) { out.colour = d->rgba; }
+                for (std::size_t j = 0; j < 4; ++j) { if (const gfx::ImageData* d = r.Read(fid[j])) { out.features[j] = d->rgba; } }
+            }
+        }
+        return out;
+    };
+    const Vec3 eyeA{1.5f, 2.2f, 3.5f}, eyeC{-1.8f, 2.6f, 2.8f}, eyeB{-0.5f, 1.6f, 3.8f}; // (A, C: training; B: unseen)
+    const Frame a = trace(eyeA, 96), c = trace(eyeC, 96), b = trace(eyeB, 96);
+    bool ok = a.colour.size() == W * H * 4 && b.colour.size() == a.colour.size();
+    ok = ok && c.colour.size() == a.colour.size();
+    for (int j = 0; j < 4; ++j) { for (const Frame* fr : {&a, &b, &c}) { ok = ok && fr->features[std::size_t(j)].size() == a.colour.size(); } }
+    CHECK(ok);
+    if (!ok) { return; }
+    gfx3d::NeuralRenderModel model = gfx3d::MakeNeuralRenderModel({-3.2f, -0.2f, -3.2f}, {3.2f, 3.2f, 3.2f});
+    gfx3d::NeuralTrainingSet set;
+    for (const Frame* fr : {&a, &c}) { gfx3d::AddNeuralSamples(set, model, {fr->features[0], fr->features[1], fr->features[2], fr->features[3]}, fr->colour); }
+    const auto t0 = std::chrono::steady_clock::now();
+    const float loss = gfx3d::TrainNeural(model, set, 2500, 512);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    // camera B, shaded by the network from its features (the same frame)
+    std::vector<float> neural;
+    {
+        const View3D v = viewFor(eyeB, true);
+        gfx::FrameBuilder& f = r.BeginFrame();
+        const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+        const std::array<gfx::Image, 4> feats{scene.PathFeature(0), scene.PathFeature(1), scene.PathFeature(2), scene.PathFeature(3)};
+        const gfx::Image shaded = gfx3d::NeuralShade(f, model, feats, {0, 0, 0}, "neural shade test");
+        const gfx::ReadbackId id = f.Readback(shaded);
+        f.Present(img);
+        r.EndFrame();
+        scene.EndFrame();
+        if (const gfx::ImageData* d = r.Read(id)) { neural = d->rgba; }
+    }
+    CHECK(neural.size() == b.colour.size());
+    if (neural.size() != b.colour.size()) { return; }
+    double eDirect = 0, eNeural = 0, mRef = 0, mNeural = 0;
+    int n = 0;
+    for (std::size_t p = 0; p < W * H; ++p) {
+        if (b.features[3][p * 4 + 3] < 0.5f) { continue; }
+        for (int c = 0; c < 3; ++c) {
+            const double ref = b.colour[p * 4 + std::size_t(c)], dir = b.features[2][p * 4 + std::size_t(c)], nn = neural[p * 4 + std::size_t(c)];
+            eDirect += (dir - ref) * (dir - ref), eNeural += (nn - ref) * (nn - ref), mRef += ref, mNeural += nn;
+        }
+        ++n;
+    }
+    eDirect = std::sqrt(eDirect / (3.0 * n)), eNeural = std::sqrt(eNeural / (3.0 * n)), mRef /= 3.0 * n, mNeural /= 3.0 * n;
+    std::printf("neural renderer: %zu samples, loss %.4f, trained in %.0f ms; unseen camera vs path traced: rmse direct only %.4f, neural %.4f (%.1fx); mean ref %.3f neural %.3f\n",
+                set.count, loss, ms, eDirect, eNeural, eDirect / std::max(eNeural, 1e-9), mRef, mNeural);
+    CHECK(eNeural < 0.5 * eDirect && std::fabs(mNeural - mRef) < 0.08 * mRef);
 }
 
 static void TestPathTracer() {
@@ -7466,7 +7559,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "path") { TestPathTracer(); TestPathTracerLights(); TestPathTracerTextures(); TestPathTracerSobol(); TestPathTracerTerminator(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "path") { TestPathTracer(); TestPathTracerLights(); TestPathTracerTextures(); TestPathTracerSobol(); TestPathTracerTerminator(); TestNeuralRenderer(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLightmapRender(); TestTransparencyLayers(); TestTransparencyLayers(gfx::Backend::Vulkan); TestRadianceVolume(); TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -7566,6 +7659,7 @@ int main() {
     TestPathTracerTextures();
     TestPathTracerSobol();
     TestPathTracerTerminator();
+    TestNeuralRenderer();
     TestLensEffects();
     TestToonShading();
     TestVrStationMeshes();

@@ -3067,7 +3067,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         if (trace) { ++ps.samples; }
         if (rts.pathFeatures) { // noise-free features from a ray through each pixel's centre
             const int featureLights = std::min(lightCount, 16);
-            for (int which = 0; which < 3; ++which) {
+            for (int which = 0; which < 4; ++which) {
                 const std::span<const Image> textures(inputs.data() + 1, inputs.size() - 1);
                 m_pathFeatures[std::size_t(which)] = f.Kernel("3D path features " + std::to_string(which) + " " + tagRt + " t" + std::to_string(texCount) + (terminator ? "" : " noterm"), textures, rtBufs, d,
                                                               [pu, hw, which, featureLights, texCount, terminator](KernelContext& k) {
@@ -3092,6 +3092,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                     const Expr albedo = PathAlbedoAt(k, 3, 0, texCount, tri, hit.z(), hit.w(), k.Load(2, at)) * on;
                     const Expr metallic = k.Load(2, IAdd(at, Bits(7))).x() * on, rough = k.Load(2, IAdd(at, Bits(11))).x() * on;
                     if (which == 0) { return Combine(albedo.x(), albedo.y(), albedo.z(), rough); }
+                    if (which == 3) { const Expr wp = o + dir * hit.x(); return Combine(wp.x(), wp.y(), wp.z(), Expr(1.0f)) * on; }
                     const Expr bu = hit.z(), bv = hit.w();
                     Expr n = Normalize3(Xyz(k.Load(2, IAdd(at, Bits(4)))) * (1.0f - bu - bv) + Xyz(k.Load(2, IAdd(at, Bits(8)))) * bu + Xyz(k.Load(2, IAdd(at, Bits(12)))) * bv);
                     const Expr flip = Select(Dot3(n, dir), Expr(-1.0f), Expr(1.0f));

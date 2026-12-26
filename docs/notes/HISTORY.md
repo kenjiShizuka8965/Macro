@@ -2629,3 +2629,13 @@
   bounces use it where they land (fallback: the triangle albedo where no texel was found).
 - LightmapBakeMesh: albedoTexels / albedoWidth / albedoHeight; BakeSceneLightmap passes vertex uv and the texture.
 - TestLightmapTextured: box sides lit only by the floor's bounce: grey (0.122 x3) untextured, red (0.122 0.006 0.006).
+
+## 2026-12-26 14:14 — neural renderer, first stage (neural radiance cache style)
+- gfx lib NeuralField: Mlp (Nn.hpp layout), MakeMlp (He init), MlpForward (CPU), MlpEvaluate (fused per-pixel kernel,
+  vec4 weight loads), MlpTrainer (Adam, relative L2 loss of NRC), FrequencyEncode (CPU + kernel, same numbers).
+- render NeuralRenderer: NeuralRenderModel (bounds, octaves 5, 32x2 hidden), AddNeuralSamples (features + path colour ->
+  inputs: encoded position + normal; target: (colour - direct) / albedo), TrainNeural (CPU), NeuralShade (GPU kernel:
+  direct + albedo x net). Path features gained image 3 = world position.
+- TestNeuralRenderer: room (floor, red/green walls, box, sun), trained on 2 cameras (96 spp), tested on an unseen third:
+  rmse 0.0344 neural vs 0.0765 direct-only (2.2x), mean 0.305 vs ref 0.302; 3141 samples, 2500 steps in 3.3 s CPU.
+- Pitfall: the shown image clips at 1.0 (features don't) - a bright sun made the "reference" darker than direct light.
