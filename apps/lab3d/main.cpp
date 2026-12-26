@@ -403,6 +403,10 @@ private:
                 if (m_input->WasKeyPressed(Key::K)) { m_shadows = !m_shadows; }
                 if (m_input->WasKeyPressed(Key::Num3)) { m_softShadows = !m_softShadows; }
                 if (m_input->WasKeyPressed(Key::Num4)) { m_sweptLights = !m_sweptLights; }
+                if (m_input->WasKeyPressed(Key::Num5)) { // a see-through knot: off -> sorted draws -> per-pixel layers (OIT)
+                    m_knot = (m_knot + 1) % 3;
+                    m_log->Info("Lab3D", "transparent knot: {}", m_knot == 0 ? "off" : m_knot == 1 ? "sorted draws" : "per-pixel layers (8)");
+                }
                 if (m_input->WasKeyPressed(Key::T)) { m_rt.shadows = !m_rt.shadows; }
                 if (m_input->WasKeyPressed(Key::P)) { m_ao = !m_ao, m_log->Info("Lab3D", "ambient occlusion {}", m_ao ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::O)) { m_rt.hybridShadows = !m_rt.hybridShadows; }
@@ -676,6 +680,20 @@ private:
         m_r3->SetRayTracing(m_rt);
         Material3D mirror = Mat(0xE0E4E8FF, 1.0f, 0.03f); // a mirror wall behind the spheres (reflections: Y)
         DrawBoxAt({0, 2.5f, -7}, {14, 5, 0.2f}, mirror);
+        m_r3->SetTransparencyLayers(m_knot == 2 ? 8 : 0);
+        if (m_knot > 0) { // key 5: a trefoil knot of overlapping see-through beads - it passes through itself, so draws
+            // sorted by their centres blend in the wrong order where it crosses; per-pixel layers sort every pixel
+            constexpr int kBeads = 220;
+            const Vec3 centre{2.0f, 2.4f, -3.0f};
+            for (int i = 0; i < kBeads; ++i) {
+                const float t = float(i) / float(kBeads) * 6.2831853f;
+                const Vec3 p{std::sin(t) + 2.0f * std::sin(2.0f * t), std::cos(t) - 2.0f * std::cos(2.0f * t), -std::sin(3.0f * t)};
+                static const std::uint32_t kHues[3] = {0xE8404099u, 0x40C0E899u, 0xF0D04099u};
+                Material3D glass = Mat(kHues[(i / 12) % 3], 0.0f, 0.15f);
+                glass.alpha = Material3D::Alpha::Blend;
+                m_r3->Draw(m_sphere, glass, Mat4::Trs(centre + p * 0.7f, {}, {0.34f, 0.34f, 0.34f}));
+            }
+        }
         if (!m_brickColour.IsValid()) { // bricks made in code: 4 rows of 2 per repeat, rounded, with deep mortar
             constexpr int S = 128;
             std::vector<std::uint8_t> colour(S * S * 4), height(S * S * 4);
@@ -942,6 +960,7 @@ private:
     float m_accumulator = 0, m_facing = 0, m_dt = 1.0f / 60, m_time = 0;
     float m_yaw = 0, m_pitch = -0.15f;
     Vec3 m_eye{0, 2, 8};
+    int m_knot = 0; ///< key 5: the see-through knot (0 off, 1 sorted draws, 2 per-pixel layers)
     bool m_cloth = false, m_liquid = false, m_liquidStarted = false, m_fog = false, m_shadows = true, m_softShadows = false, m_sweptLights = false; ///< (soft: key 3, PCSS on gfx)
     XpbdBody m_clothBody, m_nedoBody;
     std::shared_ptr<const std::vector<float>> m_nedo;

@@ -2507,3 +2507,5 @@
   encoder: at pack time), spec-gloss conversion of KTX2 images (they stay BC7, so it sees no pixels).
 - (06:58) Metal BC7 too: supportsBCTextureCompression (Apple silicon Macs) -> textureBC7; BC7 native textures copy
   each level from the upload buffer. Compiles in the macOS cross build; TestBc7Textures runs on the Mac CI machines.
+- (07:05) lab3d gallery key 5: a see-through trefoil knot of 220 overlapping beads; again: per-pixel layers (8).
+  Screenshots compared: sorted draws muddle the crossings, the layered version shows them in order.
