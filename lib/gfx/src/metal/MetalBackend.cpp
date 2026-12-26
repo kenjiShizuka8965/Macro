@@ -32,6 +32,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include "../Barriers.hpp"
 #include "../HeapLayout.hpp"
 #include "../MslEmitter.hpp"
 
@@ -332,8 +333,19 @@ private:
         auto heapCopy = [&](std::uint32_t srcWords, std::uint32_t dstWords, std::uint32_t words) {
             copy(m_heap, std::uint64_t(srcWords) * 4, m_heap, std::uint64_t(dstWords) * 4, std::uint64_t(words) * 4);
         };
-        auto dispatch = [&](id pipeline, Root root, std::uint32_t width, std::uint32_t height, id texture, bool group64 = false) {
-            id e = ComputeEncoder(cb, slot, passName);
+        // Runs of independent kernels share one concurrent compute encoder, with a memory barrier only where a kernel
+        // touches what an earlier one in the run wrote (Barriers.hpp) - instead of an encoder each, which Metal
+        // serialises on the (tracked) heap. Not while timing steps (one encoder each carries the samples).
+        id runEncoder = nullptr;
+        BarrierTracker barriers;
+        const bool runs = !barriers.Full() && !m_profiling && !slot.samples;
+        auto endRun = [&] {
+            if (runEncoder) { Send<void>(runEncoder, "endEncoding"), runEncoder = nullptr; }
+            barriers.Reset();
+        };
+        auto dispatch = [&](id pipeline, Root root, std::uint32_t width, std::uint32_t height, id texture, bool group64 = false, bool inRun = false) {
+            if (inRun && !runEncoder) { runEncoder = Send<id, NSUInteger>(cb, "computeCommandEncoderWithDispatchType:", 1); } // MTLDispatchTypeConcurrent
+            id e = inRun ? runEncoder : ComputeEncoder(cb, slot, passName);
             Send<void, id>(e, "setComputePipelineState:", pipeline);
             Send<void, id, NSUInteger, NSUInteger>(e, "setBuffer:offset:atIndex:", m_heap, 0, 0);
             Send<void, const void*, NSUInteger, NSUInteger>(e, "setBytes:length:atIndex:", &root, sizeof(root), 1);
@@ -352,7 +364,7 @@ private:
             } else {
                 Send<void, MTLSize, MTLSize>(e, "dispatchThreadgroups:threadsPerThreadgroup:", MTLSize{(width + 7) / 8, (height + 7) / 8, 1}, MTLSize{8, 8, 1});
             }
-            Send<void>(e, "endEncoding");
+            if (!inRun) { Send<void>(e, "endEncoding"); }
         };
         auto bindHeap = [&](id e, const Root& root) { // render encoders: both stages read the heap and the root
             Send<void, id, NSUInteger, NSUInteger>(e, "setVertexBuffer:offset:atIndex:", m_heap, 0, 0);
@@ -399,6 +411,15 @@ private:
             const Step& s = plan.steps[i];
             const FrameNode& node = nodes[s.node];
             passName = s.name;
+            const bool blitCopy = nodes[s.node].copyWords && s.storage == 2; // (CopyStorage)
+            const bool inRun = runs && !blitCopy && barriers.Describe(plan, s, layout.slotOffset, false);
+            if (!inRun) {
+                endRun();
+            } else if (runEncoder && barriers.Hazard()) {
+                Send<void, NSUInteger>(runEncoder, "memoryBarrierWithScope:", 3); // MTLBarrierScopeBuffers | Textures
+                barriers.Reset();
+            }
+            if (inRun) { barriers.Add(); }
             switch (s.kind) {
                 case StepKind::Upload: heapCopy(layout.Root(i), layout.slotOffset[s.output], ImageWords(s.desc)); break;
                 case StepKind::Texture:
@@ -434,7 +455,7 @@ private:
                         heapCopy(layout.slotOffset[s.inputs[s.inputs.size() - 2]], layout.slotOffset[s.inputs.back()], words);
                         break;
                     }
-                    dispatch(Kernel(s, plan, NativeInputMask(layout, s, s.inputs.size() - s.storage)), {layout.Root(i)}, s.desc.width, s.desc.height, nullptr, s.kind == StepKind::Compute && s.kernel.sharedWords > 0); break;
+                    dispatch(Kernel(s, plan, NativeInputMask(layout, s, s.inputs.size() - s.storage)), {layout.Root(i)}, s.desc.width, s.desc.height, nullptr, s.kind == StepKind::Compute && s.kernel.sharedWords > 0, inRun); break;
                 case StepKind::Raster: {
                     // RGBA32F render targets are drawn in RGBA16F when blending (as on WebGPU: not every GPU blends 32-bit floats).
                     std::uint32_t targetFormat = FormatCode(s.desc.format);
@@ -589,8 +610,9 @@ private:
                     }
                     break;
             }
-            split(s.name);
+            if (!inRun) { split(s.name); }
         }
+        endRun();
         for (const auto& [step, pending] : commits) {
             const Step& s = plan.steps[step];
             heapCopy(pending, histories[s.history].offset, ImageWords(plan.buffers[s.inputs[0]]));

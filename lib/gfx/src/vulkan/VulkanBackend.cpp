@@ -31,6 +31,7 @@
 #include <string_view>
 #include <unordered_map>
 #include "../Backend.hpp"
+#include "../Barriers.hpp"
 #include "../HeapLayout.hpp"
 #include "../SpirvEmitter.hpp"
 #include "RasterShaders.inl"
@@ -1424,39 +1425,19 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     // touches none of the heap ranges they wrote, and writes none they read (each step's ranges: its slots, storage
     // buffers whole). Anything else (raster, copies, history) still gets one before it, as all steps used to.
     out.barriers = out.barriersSkipped = 0;
-    struct Range { std::uint64_t from, to; };
-    std::vector<Range> pendingReads, pendingWrites, stepReads, stepWrites;
+    // Dependency-based barriers (Barriers.hpp): a kernel, compute step or upload after other such steps skips the
+    // barrier when their heap ranges do not meet. Raster, copies and history steps keep a barrier before them.
+    BarrierTracker barriers;
     bool pending = false, pendingOther = false, chainedFromLast = false;
-    const bool fullBarriers = std::getenv("MACRO_GFX_FULL_BARRIERS") != nullptr;
-    auto rangeOf = [&](std::uint32_t slotIndex) { const std::uint64_t at = slotOffset[slotIndex]; return Range{at, at + ImageWords(plan.buffers[slotIndex])}; };
-    auto overlaps = [](const std::vector<Range>& a, const std::vector<Range>& b) {
-        for (const Range& x : a) { for (const Range& y : b) { if (x.from < y.to && y.from < x.to) { return true; } } }
-        return false;
-    };
     for (std::size_t i = 0; i < plan.steps.size(); ++i) {
         const Step& s = plan.steps[i];
         const FrameNode& node = nodes[s.node];
-        // (uploads too: a copy from this frame's staging area, which the host wrote, into the step's output)
-        const bool upload = s.kind == StepKind::Upload || s.kind == StepKind::Texture;
-        const bool dispatch = s.kind == StepKind::Kernel || s.kind == StepKind::Compute || upload;
-        stepReads.clear(), stepWrites.clear();
-        if (upload) {
-            if (s.output < plan.buffers.size()) { stepWrites.push_back(rangeOf(s.output)); }
-        } else if (dispatch) {
-            const bool stores = (s.kernel.OpKinds() & 4u) != 0;
-            for (std::size_t j = 0; j < s.inputs.size(); ++j) {
-                if (s.inputs[j] >= plan.buffers.size()) { continue; }
-                const bool storageBuffer = j + s.storage >= s.inputs.size();
-                stepReads.push_back(rangeOf(s.inputs[j]));
-                if (storageBuffer && stores) { stepWrites.push_back(rangeOf(s.inputs[j])); }
-            }
-            if (s.output < plan.buffers.size()) { stepWrites.push_back(rangeOf(s.output)); }
-        }
+        const bool dispatch = barriers.Describe(plan, s, slotOffset, true);
         if (pending && !chainedFromLast) {
-            if (fullBarriers || !dispatch || pendingOther || overlaps(stepReads, pendingWrites) || overlaps(stepWrites, pendingWrites) || overlaps(stepWrites, pendingReads)) {
+            if (!dispatch || pendingOther || barriers.Hazard()) {
                 Barrier();
                 ++out.barriers;
-                pendingReads.clear(), pendingWrites.clear(), pendingOther = false;
+                barriers.Reset(), pendingOther = false;
             } else {
                 ++out.barriersSkipped;
             }
@@ -1689,12 +1670,7 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
             chainedFromLast = true;
         } else {
             pending = true;
-            if (dispatch) {
-                pendingReads.insert(pendingReads.end(), stepReads.begin(), stepReads.end());
-                pendingWrites.insert(pendingWrites.end(), stepWrites.begin(), stepWrites.end());
-            } else {
-                pendingOther = true;
-            }
+            if (dispatch) { barriers.Add(); } else { pendingOther = true; }
         }
     }
     if (pending) { Barrier(), ++out.barriers; } // (history commits, readbacks and the next frame after all of it)

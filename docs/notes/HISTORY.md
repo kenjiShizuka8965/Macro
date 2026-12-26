@@ -2433,3 +2433,10 @@
   dropped (software + Vulkan), also with no barrier between steps.
 - TestFluid (Vulkan, atomics: nondeterministic) showed 2 splash outliers in 16 runs with these changes vs 0 in 8
   with full barriers; the only barrier it skips (predict -> clear) touches disjoint buffers. Watch it on CI.
+
+## 2026-12-26 05:05 - shared barrier tracker; Metal concurrent compute runs
+- lib/gfx/src/Barriers.hpp: BarrierTracker (step ranges, hazards, MACRO_GFX_FULL_BARRIERS); Vulkan uses it.
+- Metal: runs of kernels / compute steps share one concurrent compute encoder (MTLDispatchTypeConcurrent) with
+  memoryBarrierWithScope only on hazards; off while profiling or timing (one encoder per step there). Compiles in
+  the aarch64-macos cross build (gfx lib); runs only on the Mac CI machines - check their results.
+- WebGPU: nothing to do (the API places barriers between dispatches itself).
