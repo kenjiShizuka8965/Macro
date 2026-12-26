@@ -35,7 +35,10 @@
   directions, shadows...) -> colour, PRETRAINED per scene against our path tracer then fine-tuned live; UV2 unwrap =
   OUR OWN (charts + packing, no xatlas); hardware-only GLM features ON behind capability checks + fallbacks, verified
   on CI machines.
-- [x] glim read 26 Dec (MIT): docs/research/reports/2026-12-26-glim-notes.md - next: own unwrapper + baker with its ideas.
+- [x] glim read 26 Dec (MIT): docs/research/reports/2026-12-26-glim-notes.md
+- [ ] Lightmap baker: unwrapper DONE 26 Dec (core/render/Unwrap, skyline packing; bitmap packing later); next: texel
+      rasterisation (conservative, Morton-compacted), direct light per texel, lighting-cache bounces, denoise, leak fix,
+      seam stitch, block fill, BC6H/BC7; then use in GfxScene3D (a lightmap texture per mesh, UV2 in the vertex).
 
 ## A. TODO prune - done 24 Dec 17:40 (this file)
 

@@ -2518,7 +2518,7 @@
   chat-web as before. Wine here: core tests pass with LANG=C.UTF-8 (without it, Unicode file names fail - noted
   in MEMORY); TestDependencyBarriers now checks the backend it got (wine has no Vulkan: software).
 
-## 2026-12-26 07:50 - tried and dropped: temporal direction jitter for the radiance sweep
+## 2026-12-26 07:53 - tried and dropped: temporal direction jitter for the radiance sweep
 - Four direction sets (S6 turned 8 / 12 degrees, octants kept) cycled per frame and averaged. Measured on a 4 m half
   ring round a light: ripple (std/mean) 0.138 without, 0.174 with - worse. The ring's dips sit at the grid
   diagonals: the ripple is mostly the upwind scheme's anisotropy (more numerical diffusion along diagonals), not
@@ -2528,9 +2528,18 @@
   (26 mJ), macmini 4.41 ms (63 mJ). xtx-linux has not reported since 24 Dec (machine offline?).
 - Windows cross build + wine: core tests pass (LANG=C.UTF-8), gfx tests pass (software; wine has no Vulkan).
 
-## 2026-12-26 08:05 - glim read
+## 2026-12-26 07:55 - glim read
 - Cloned (MIT) into work/ext/glim (outside the repo), read docs + pack/seams sources; notes in
   docs/research/reports/2026-12-26-glim-notes.md. Key facts: it doesn't unwrap (uses Unity's UV2; our own unwrapper
   is still needed); bounces use a lightmap lighting cache (ping-pong per texel) instead of full paths; Morton-ordered
   texel compaction; Sobol-Burley + blue-noise indices; leak detection by 8 surface rays; conservative meta pass;
   least-squares seam stitching; BC block fill.
+
+## 2026-12-26 08:04 - our own lightmap unwrapper (core/render/Unwrap)
+- Unwrap(positions, indices, options) -> new vertices (vertexOf), lightmap UVs, indices, chart per triangle.
+  Positions welded (grid hash); charts grown from the largest free face across shared edges while faces stay
+  within maxChartAngle (50) of the seed normal (no fold-over; area kept >= cos 50 = 0.64); each chart projected on
+  its seed plane, turned (5 degree steps) to its smallest box, tall ones laid flat; skyline packing with padding,
+  binary search for the largest texels-per-unit that fits. glim-style bitmap packing would fill better (later).
+- core TestUnwrap: box 6 charts 68% full, sphere 15 charts 54%, plane 1 chart 96%; no UV outside, no texel shared by
+  two charts (triangles grown by half a texel), scale 0.64..1.00 (box/plane exactly 1).

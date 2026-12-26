@@ -83,6 +83,7 @@ add_library(macro_core STATIC
     core/src/input/Bindings.cpp
     core/src/gfx/Kernel.cpp
     core/src/render/Mesh3D.cpp
+    core/src/render/Unwrap.cpp
     core/src/render/Shapes.cpp
     core/src/render/Environment.cpp
     core/src/online/OfflineOnlineService.cpp

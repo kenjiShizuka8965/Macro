@@ -16,6 +16,8 @@
 #include "macro/core/audio/Acoustics.hpp"
 #include "macro/core/audio/Vbap.hpp"
 #include "macro/core/render/Morph.hpp"
+#include "macro/core/render/Unwrap.hpp"
+#include "macro/core/render/Render3D.hpp"
 #include "macro/core/FramePacer.hpp"
 #include "macro/core/HandlePool.hpp"
 #include "macro/core/OneEuroFilter.hpp"
@@ -4896,6 +4898,68 @@ static void TestGazeTracker() {
     CHECK(outJitter < rawJitter * 0.6f && g.Saccades() == 1 && firstPredictionError >= 0 && firstPredictionError < 6.0f && landed < 0.5f);
 }
 
+// Lightmap UVs: a box and a sphere unwrapped - every UV inside the atlas, no texel claimed by two charts (triangles
+// grown by half a texel), true scale within the projection's cosine, and the atlas reasonably full.
+static void TestUnwrap() {
+    for (int shape = 0; shape < 3; ++shape) {
+        const MeshData mesh = shape == 0 ? MakeBox({1.0f, 2.0f, 0.5f}) : shape == 1 ? MakeSphere(1.0f, 32, 16) : MakePlane({4, 4});
+        std::vector<Vec3> pos;
+        for (const Vertex3D& v : mesh.vertices) { pos.push_back(v.position); }
+        UnwrapOptions o;
+        o.resolution = 256, o.padding = 2;
+        const UnwrapResult u = Unwrap(pos, mesh.indices, o);
+        CHECK(u.ok && u.indices.size() == mesh.indices.size());
+        if (!u.ok) { continue; }
+        const int R = int(o.resolution);
+        std::vector<std::int32_t> owner(std::size_t(R) * R, -1);
+        int outside = 0, overlaps = 0;
+        double uvArea = 0, worst = 1e9, best = 0;
+        for (std::size_t t = 0; t < u.indices.size() / 3; ++t) {
+            Vec2 q[3];
+            for (int k = 0; k < 3; ++k) {
+                q[k] = u.uv[u.indices[t * 3 + std::size_t(k)]] * float(R);
+                outside += q[k].x < 0 || q[k].y < 0 || q[k].x > float(R) || q[k].y > float(R);
+            }
+            const double area = std::fabs(double((q[1].x - q[0].x) * (q[2].y - q[0].y) - (q[2].x - q[0].x) * (q[1].y - q[0].y))) * 0.5;
+            uvArea += area;
+            const Vec3 a = pos[u.vertexOf[u.indices[t * 3]]], b = pos[u.vertexOf[u.indices[t * 3 + 1]]], c = pos[u.vertexOf[u.indices[t * 3 + 2]]];
+            const double world = Cross(b - a, c - a).Length() * 0.5 * double(u.texelsPerUnit) * double(u.texelsPerUnit);
+            if (world > 1e-3 * double(u.texelsPerUnit) * double(u.texelsPerUnit) * 0.01) { worst = std::min(worst, area / world), best = std::max(best, area / world); } // (not the sphere's slivers at the poles)
+            const int x0 = std::max(0, int(std::floor(std::min({q[0].x, q[1].x, q[2].x}) - 1))), x1 = std::min(R - 1, int(std::ceil(std::max({q[0].x, q[1].x, q[2].x}) + 1)));
+            const int y0 = std::max(0, int(std::floor(std::min({q[0].y, q[1].y, q[2].y}) - 1))), y1 = std::min(R - 1, int(std::ceil(std::max({q[0].y, q[1].y, q[2].y}) + 1)));
+            for (int y = y0; y <= y1; ++y) {
+                for (int x = x0; x <= x1; ++x) {
+                    const Vec2 p{float(x) + 0.5f, float(y) + 0.5f};
+                    float d = 1e9f; // distance from the texel centre to the triangle's edges
+                    for (int e = 0; e < 3; ++e) {
+                        const Vec2 e0 = q[e], e1 = q[(e + 1) % 3], ed = e1 - e0;
+                        const float len2 = ed.x * ed.x + ed.y * ed.y;
+                        const float s = len2 > 0 ? std::clamp(((p.x - e0.x) * ed.x + (p.y - e0.y) * ed.y) / len2, 0.0f, 1.0f) : 0.0f;
+                        const Vec2 near{e0.x + ed.x * s - p.x, e0.y + ed.y * s - p.y};
+                        d = std::min(d, std::sqrt(near.x * near.x + near.y * near.y));
+                    }
+                    const float s0 = (q[1].x - q[0].x) * (p.y - q[0].y) - (q[1].y - q[0].y) * (p.x - q[0].x);
+                    const float s1 = (q[2].x - q[1].x) * (p.y - q[1].y) - (q[2].y - q[1].y) * (p.x - q[1].x);
+                    const float s2 = (q[0].x - q[2].x) * (p.y - q[2].y) - (q[0].y - q[2].y) * (p.x - q[2].x);
+                    const bool inside = (s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0);
+                    if (!inside && d > 0.5f) { continue; }
+                    std::int32_t& o2 = owner[std::size_t(y) * R + std::size_t(x)];
+                    if (o2 >= 0 && o2 != std::int32_t(u.chartOf[t])) { ++overlaps; }
+                    o2 = std::int32_t(u.chartOf[t]);
+                }
+            }
+        }
+        const double fill = uvArea / double(R * R);
+        std::printf("unwrap %s: %u charts, %zu -> %zu vertices, %.1f texels/unit, atlas %.0f%% full, scale %.2f..%.2f, %d outside, %d texels shared\n",
+                    shape == 0 ? "box" : shape == 1 ? "sphere" : "plane", u.charts, mesh.vertices.size(), u.vertexOf.size(), u.texelsPerUnit, fill * 100, worst, best, outside, overlaps);
+        CHECK(outside == 0 && overlaps == 0);
+        CHECK(worst > 0.6 && best < 1.01);         // (projection: cos of up to the chart angle; never stretched)
+        CHECK(fill > (shape == 1 ? 0.3 : 0.45));
+        if (shape == 0) { CHECK(u.charts == 6); }
+        if (shape == 2) { CHECK(u.charts == 1); }
+    }
+}
+
 static void TestFileSystemStorage() {
     int checks = 0;
     const auto check = [&](bool ok, std::string_view what) {
@@ -5513,6 +5577,7 @@ int main() {
     TestGameUtilities();
     TestControllerAnimator();
     TestFileSystemStorage();
+    TestUnwrap();
     TestVecMath();
     TestFft();
     TestConvolver();
