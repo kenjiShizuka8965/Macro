@@ -237,6 +237,7 @@ FrameStats Renderer::EndFrame() {
         stats.steps = m->output.steps;
         stats.texturesUploaded = m->output.texturesUploaded;
         stats.barriers = m->output.barriers, stats.barriersSkipped = m->output.barriersSkipped;
+        stats.gpuMemoryUsedMB = m->output.gpuMemoryUsedMB, stats.gpuMemoryBudgetMB = m->output.gpuMemoryBudgetMB;
     }
     m->lastChecked = check;
     stats.executeMs = Ms(t1);

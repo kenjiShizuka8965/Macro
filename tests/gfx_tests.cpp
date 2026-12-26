@@ -2228,7 +2228,9 @@ void TestDependencyBarriers() {
     if (got.empty()) { std::printf("dependency barriers: no GPU (skipped)\n"); return; }
     double worst = 0;
     for (std::size_t i = 0; i < ref.size() && i < got.size(); ++i) { worst = std::max(worst, double(std::fabs(ref[i] - got[i]))); }
-    std::printf("dependency barriers: %u barriers, %u left out; worst difference from software %.6f\n", gpu.barriers, gpu.barriersSkipped, worst);
+    std::printf("dependency barriers: %u barriers, %u left out; worst difference from software %.6f; GPU memory %u of %u MB\n", gpu.barriers,
+                gpu.barriersSkipped, worst, gpu.gpuMemoryUsedMB, gpu.gpuMemoryBudgetMB);
+    CHECK(gpu.gpuMemoryUsedMB <= gpu.gpuMemoryBudgetMB || gpu.gpuMemoryBudgetMB == 0);
     CHECK(got.size() == ref.size() && worst < 1e-4);
     if (kGpu == Backend::Vulkan) { CHECK(gpu.barriersSkipped >= 2); } // (the second upload, and the second kernel of the first level)
 }

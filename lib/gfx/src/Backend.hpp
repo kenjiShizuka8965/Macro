@@ -20,6 +20,7 @@ struct FrameOutput {
     std::vector<FrameStats::StepTime> steps;
     std::uint32_t texturesUploaded = 0;
     std::uint32_t barriers = 0, barriersSkipped = 0; ///< FrameStats::barriers / barriersSkipped
+    std::uint32_t gpuMemoryUsedMB = 0, gpuMemoryBudgetMB = 0; ///< FrameStats::gpuMemoryUsedMB / gpuMemoryBudgetMB
 };
 
 class IBackend {

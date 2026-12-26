@@ -420,6 +420,9 @@ struct FrameStats {
     /// Barriers between steps this frame, and those left out because the steps around them touch no common memory
     /// (dependency-based barriers: Vulkan; MACRO_GFX_FULL_BARRIERS=1 puts one between every two steps again).
     std::uint32_t barriers = 0, barriersSkipped = 0;
+    /// GPU memory (MB, device-local heaps) this process uses and may use before the system starts evicting
+    /// (VK_EXT_memory_budget; 0 where unknown). Refreshed every 30 frames.
+    std::uint32_t gpuMemoryUsedMB = 0, gpuMemoryBudgetMB = 0;
 };
 
 /// VSync: wait for the display (no tearing, least power). LowLatency: newest frame wins (mailbox; falls back to

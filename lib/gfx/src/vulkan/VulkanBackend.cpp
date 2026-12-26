@@ -268,6 +268,12 @@ private:
     VkDeviceAddress DeviceAddress(const GpuBuffer& b);
     std::unordered_map<std::string, RayScene> m_rayScenes;
     bool m_rayQuery = false;
+    // GPU memory: VK_EXT_memory_budget (how much the system lets us use), VK_EXT_memory_priority (our heap and render
+    // targets evicted last), VK_EXT_pageable_device_local_memory (the driver may page instead of failing).
+    bool m_memoryBudget = false, m_memoryPriority = false;
+    PFN_vkGetPhysicalDeviceMemoryProperties2 m_getMemoryProperties2 = nullptr;
+    std::uint64_t m_budgetBytes = 0, m_usedBytes = 0, m_budgetFrame = ~0ull;
+    void QueryBudget();
     void DestroyBuffer(GpuBuffer& b);
     bool CreateTarget(VkImageCreateInfo info, VkImageAspectFlags aspect, Target& t);
     Target& RasterTarget(const ImageDesc& d);
@@ -610,6 +616,36 @@ bool VulkanBackend::CreateDevice(std::string& error) {
             *tail = &accel, accel.pNext = &rayQuery, tail = &rayQuery.pNext;
         }
     }
+    VkPhysicalDeviceMemoryPriorityFeaturesEXT memoryPriority{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT};
+    VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT pageable{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT};
+    { // GPU memory budget / priority / pageable (all optional; MACRO_GFX_MEMORY_EXT=0 leaves them off)
+        auto has = [&](const char* name) { return std::any_of(available.begin(), available.end(), [&](const VkExtensionProperties& a) { return std::strcmp(a.extensionName, name) == 0; }); };
+        const char* off = std::getenv("MACRO_GFX_MEMORY_EXT");
+        const bool allowed = !(off && off[0] == '0') && m_api.vkGetInstanceProcAddr;
+        if (allowed && has("VK_EXT_memory_budget")) {
+            m_getMemoryProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties2>(m_api.vkGetInstanceProcAddr(m_instance, "vkGetPhysicalDeviceMemoryProperties2"));
+            if (m_getMemoryProperties2) { extensions.push_back("VK_EXT_memory_budget"), m_memoryBudget = true; }
+        }
+        if (allowed && has("VK_EXT_memory_priority")) {
+            VkPhysicalDeviceMemoryPriorityFeaturesEXT havePriority{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PRIORITY_FEATURES_EXT};
+            VkPhysicalDevicePageableDeviceLocalMemoryFeaturesEXT havePageable{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PAGEABLE_DEVICE_LOCAL_MEMORY_FEATURES_EXT};
+            const bool pageableListed = has("VK_EXT_pageable_device_local_memory");
+            if (pageableListed) { havePriority.pNext = &havePageable; }
+            VkPhysicalDeviceFeatures2 have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            have.pNext = &havePriority;
+            m_api.vkGetPhysicalDeviceFeatures2(m_physical, &have);
+            if (havePriority.memoryPriority) {
+                extensions.push_back("VK_EXT_memory_priority"), m_memoryPriority = true;
+                memoryPriority.memoryPriority = VK_TRUE;
+                *tail = &memoryPriority, tail = &memoryPriority.pNext;
+                if (pageableListed && havePageable.pageableDeviceLocalMemory) {
+                    extensions.push_back("VK_EXT_pageable_device_local_memory");
+                    pageable.pageableDeviceLocalMemory = VK_TRUE;
+                    *tail = &pageable, tail = &pageable.pNext;
+                }
+            }
+        }
+    }
     { const char* force = std::getenv("MACRO_GFX_MATRIX_UNITS"); SetCooperativeMatrixF16(matrix || (force && force[0] == 'f')); } // ("force": emit them anyway, to validate the SPIR-V)
     VkDeviceCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     info.pNext = &features;
@@ -800,6 +836,9 @@ bool VulkanBackend::CreateBuffer(GpuBuffer& b, VkDeviceSize size, VkBufferUsageF
     VkMemoryAllocateFlagsInfo flags{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
     flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT; // (buffers whose address kernels or ray tracing builds use)
     if (deviceAddress) { alloc.pNext = &flags; }
+    VkMemoryPriorityAllocateInfoEXT priority{VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT};
+    priority.priority = hostVisible ? 0.5f : 1.0f; // device-local (the heap): evicted last
+    if (m_memoryPriority) { priority.pNext = alloc.pNext, alloc.pNext = &priority; }
     // Every failure releases what was made (audit F-002 / F-009): the caller sees an empty buffer and false.
     if (alloc.memoryTypeIndex == ~0u || m_api.vkAllocateMemory(m_device, &alloc, nullptr, &b.memory) != VK_SUCCESS ||
         m_api.vkBindBufferMemory(m_device, b.buffer, b.memory, 0) != VK_SUCCESS ||
@@ -825,6 +864,9 @@ bool VulkanBackend::CreateTarget(VkImageCreateInfo info, VkImageAspectFlags aspe
     VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     alloc.allocationSize = req.size;
     alloc.memoryTypeIndex = MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
+    VkMemoryPriorityAllocateInfoEXT priority{VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT};
+    priority.priority = 1.0f; // render targets: evicted last
+    if (m_memoryPriority) { alloc.pNext = &priority; }
     VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     view.viewType = VK_IMAGE_VIEW_TYPE_2D;
     view.format = info.format;
@@ -1290,6 +1332,8 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
     const bool toWindow = m_surface != VK_NULL_HANDLE; // Present goes to the window, not back to the CPU
     const HeapFrame layout = LayoutHeapFrame(plan, frame, m_heapState, !toWindow);
     out.texturesUploaded = layout.texturesUploaded;
+    QueryBudget();
+    out.gpuMemoryUsedMB = std::uint32_t(m_usedBytes >> 20), out.gpuMemoryBudgetMB = std::uint32_t(m_budgetBytes >> 20);
     const auto& slotOffset = layout.slotOffset;
     const auto& pendingOffset = layout.pendingOffset;
     const auto& stepData = layout.stepData;
@@ -1314,7 +1358,16 @@ void VulkanBackend::Execute(const Plan& plan, const FrameBuilder& frame, FrameOu
         oldHeap = m_heap;
         keepBytes = std::min<VkDeviceSize>(oldHeap.size, VkDeviceSize(m_heapState.persistentEnd) * 4);
         m_heap = {};
-        const VkDeviceSize size = std::min<VkDeviceSize>(m_props.limits.maxStorageBufferRange, std::max<VkDeviceSize>(heapBytes + heapBytes / 2, 1u << 20));
+        VkDeviceSize size = std::min<VkDeviceSize>(m_props.limits.maxStorageBufferRange, std::max<VkDeviceSize>(heapBytes + heapBytes / 2, 1u << 20));
+        m_budgetFrame = ~0ull, QueryBudget();
+        if (m_budgetBytes > 0) { // the 50% headroom only as far as the budget goes (past it the system evicts or fails)
+            const std::uint64_t room = m_budgetBytes > m_usedBytes ? m_budgetBytes - m_usedBytes + oldHeap.size : oldHeap.size;
+            if (size > room) { size = std::max<VkDeviceSize>(heapBytes, room); }
+            if (heapBytes > room) {
+                LogPrintf(LogLevel::Warning, "[vulkan] the heap (%llu MB) goes past the GPU memory budget (%llu of %llu MB used)\n", (unsigned long long)(heapBytes >> 20),
+                          (unsigned long long)(m_usedBytes >> 20), (unsigned long long)(m_budgetBytes >> 20));
+            }
+        }
         if (!CreateBuffer(m_heap, size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, false)) {
             LogPrintf(LogLevel::Warning, "[vulkan] out of GPU memory for a %llu-byte heap: frame skipped\n", (unsigned long long)size); // audit F-003
             m_heap = oldHeap;
@@ -1770,6 +1823,21 @@ std::uint64_t Fnv1a(const std::byte* p, std::size_t n) {
     return h;
 }
 } // namespace
+
+/// Device-local heaps' budget and our use of them (VK_EXT_memory_budget), every 30 frames.
+void VulkanBackend::QueryBudget() {
+    if (!m_memoryBudget || (m_budgetFrame != ~0ull && m_frameNumber - m_budgetFrame < 30)) { return; }
+    m_budgetFrame = m_frameNumber;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+    props.pNext = &budget;
+    m_getMemoryProperties2(m_physical, &props);
+    std::uint64_t total = 0, used = 0;
+    for (std::uint32_t h = 0; h < props.memoryProperties.memoryHeapCount; ++h) {
+        if (props.memoryProperties.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) { total += budget.heapBudget[h], used += budget.heapUsage[h]; }
+    }
+    m_budgetBytes = total, m_usedBytes = used;
+}
 
 std::string VulkanBackend::ProgramCacheKey() const {
     char key[64];

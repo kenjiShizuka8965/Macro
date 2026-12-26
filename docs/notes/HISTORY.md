@@ -2462,3 +2462,10 @@
   TestProgramCache: 5 pipelines warmed in 10 ms (llvmpipe), identical frame; also runs on Metal now (archive).
 - Not done: VK_EXT_graphics_pipeline_library / VK_KHR_pipeline_binary (raster first-use hitches were not the
   measured problem; revisit with CI numbers).
+
+## 2026-12-26 06:20 - GLM #4: GPU memory budget / priority / pageable (Vulkan)
+- VK_EXT_memory_budget: FrameStats::gpuMemoryUsedMB / gpuMemoryBudgetMB (device-local heaps, every 30 frames); the
+  heap's 50% growth headroom is capped to the budget, with a warning when the heap itself goes past it.
+- VK_EXT_memory_priority: device-local buffers and render targets allocated at priority 1.0 (staging 0.5);
+  VK_EXT_pageable_device_local_memory enabled with it. All optional, MACRO_GFX_MEMORY_EXT=0 leaves them off.
+  llvmpipe: 382 of 8023 MB reported. FrameStats grew (header: everything touched, epoch bumped).
