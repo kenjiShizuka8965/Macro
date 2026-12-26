@@ -2229,7 +2229,35 @@ void TestDependencyBarriers() {
     for (std::size_t i = 0; i < ref.size() && i < got.size(); ++i) { worst = std::max(worst, double(std::fabs(ref[i] - got[i]))); }
     std::printf("dependency barriers: %u barriers, %u left out; worst difference from software %.6f\n", gpu.barriers, gpu.barriersSkipped, worst);
     CHECK(got.size() == ref.size() && worst < 1e-4);
-    if (kGpu == Backend::Vulkan) { CHECK(gpu.barriersSkipped >= 1); }
+    if (kGpu == Backend::Vulkan) { CHECK(gpu.barriersSkipped >= 2); } // (the second upload, and the second kernel of the first level)
+}
+
+// Storage stores past a buffer's end are dropped on every backend: 256 threads store into a 100-word buffer, and the
+// buffer after it (written once with 7s) keeps its 7s - also with no barrier between the two steps (independent).
+void TestStorageOutOfRange() {
+    for (Backend backend : {Backend::Software, kGpu}) {
+        Renderer r(nullptr, {}, backend);
+        std::vector<float> got;
+        for (int frame = 0; frame < 2; ++frame) {
+            FrameBuilder& f = r.BeginFrame();
+            const std::vector<std::uint32_t> sevens(100, 7u);
+            const StorageBuffer a = f.Storage("oob.a", 100), b = f.Storage("oob.b", 100, sevens, 1);
+            const StorageBuffer la[] = {a}, lb[] = {b};
+            f.Compute("oob.store", 256, 1, {}, la, [](KernelContext& k) { return k.StoreWord(0, k.ThreadIndex(), Bits(99u)); });
+            const Image dump = f.Kernel("oob.dump", std::span<const Image>{}, lb, ImageDesc{100, 1, Format::RGBA32F}, [](KernelContext& k) {
+                const Expr v = ToFloat(k.LoadWord(0, ToInt(k.Pixel().x() - 0.5f)).x());
+                return Combine(v, v, v, v);
+            });
+            const ReadbackId id = f.Readback(dump);
+            f.Present(dump);
+            r.EndFrame();
+            if (const ImageData* d = r.Read(id)) { got = d->rgba; }
+        }
+        int bad = 0;
+        for (std::size_t i = 0; i < got.size(); i += 4) { bad += got[i] != 7.0f; }
+        std::printf("storage out of range (%s): %d of %zu words of the next buffer changed\n", backend == Backend::Software ? "software" : "gpu", bad, got.size() / 4);
+        CHECK(got.size() == 400 && bad == 0);
+    }
 }
 
 void TestMemoryCheck() {
@@ -4385,6 +4413,7 @@ int main() {
     run("TestStorage", &TestStorage);
     run("TestMemoryCheck", &TestMemoryCheck);
     run("TestDependencyBarriers", &TestDependencyBarriers);
+    run("TestStorageOutOfRange", &TestStorageOutOfRange);
     run("TestRadianceSweep", &TestRadianceSweep);
     run("TestRadianceBounce", &TestRadianceBounce);
     run("TestDisplayEncoding", &TestDisplayEncoding);

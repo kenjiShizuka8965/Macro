@@ -6,6 +6,7 @@
 //                         causes (taps x cost) fits the budget; every decision is explained in the plan text
 //  3. dead maths          each kernel graph is rebuilt from its root, dropping unreachable nodes
 //  4. memory aliasing     transient images whose lifetimes do not overlap share a buffer slot
+#include <cstdlib>
 #include <algorithm>
 #include <cstdio>
 #include <map>
@@ -280,6 +281,42 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
     const auto first = [&](std::uint32_t i) { return nodes[i].kind == NodeKind::Texture || nodes[i].kind == NodeKind::Storage; };
     for (std::uint32_t i = 0; i < count; ++i) { if (first(i)) { order.push_back(i); } }
     for (std::uint32_t i = 0; i < count; ++i) { if (!first(i)) { order.push_back(i); } }
+    // Within each run of kernels, compute steps and uploads (raster, history, readback steps stay where they are, so
+    // layered draws keep chaining), steps that do not depend on each other move next to each other: each goes at
+    // its dependency level (1 + its inputs' and earlier same-buffer users'), keeping recording order within a level.
+    // Backends that place barriers by dependency (Vulkan) then need none between steps of one level.
+    std::vector<std::uint32_t> level(count, 0), runOf(count, 0); // (runOf: 0 = not in a reordered run)
+    if (!std::getenv("MACRO_GFX_NO_REORDER")) {
+        const auto movable = [&](std::uint32_t i) {
+            const NodeKind k = nodes[i].kind;
+            return k == NodeKind::Kernel || k == NodeKind::Compute || k == NodeKind::Upload;
+        };
+        std::size_t runStart = 0;
+        std::uint32_t runs = 0;
+        for (std::size_t at = 0; at <= order.size(); ++at) {
+            if (at < order.size() && movable(order[at])) { continue; }
+            if (at - runStart > 2) { // a run [runStart, at)
+                std::set<std::uint32_t> inRun(order.begin() + std::ptrdiff_t(runStart), order.begin() + std::ptrdiff_t(at));
+                ++runs;
+                for (std::uint32_t n : inRun) { runOf[n] = runs; }
+                for (std::size_t j = runStart; j < at; ++j) {
+                    const std::uint32_t n = order[j];
+                    std::uint32_t lvl = 0;
+                    for (std::uint32_t in : nodes[n].inputs) { if (inRun.contains(in)) { lvl = std::max(lvl, level[in] + 1); } }
+                    for (std::size_t e = runStart; e < j; ++e) { // the same storage buffer: keep their order
+                        const std::uint32_t m = order[e];
+                        for (std::uint32_t b0 : nodes[n].storage) {
+                            if (std::find(nodes[m].storage.begin(), nodes[m].storage.end(), b0) != nodes[m].storage.end()) { lvl = std::max(lvl, level[m] + 1); }
+                        }
+                    }
+                    level[n] = lvl;
+                }
+                std::stable_sort(order.begin() + std::ptrdiff_t(runStart), order.begin() + std::ptrdiff_t(at),
+                                 [&](std::uint32_t x, std::uint32_t y) { return level[x] < level[y]; });
+            }
+            runStart = at + 1;
+        }
+    }
     for (std::uint32_t i : order) {
         if (!live[i] || inlined[i]) { continue; }
         Step s;
@@ -326,8 +363,18 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
         plan.steps.push_back(std::move(s));
     }
     std::uint32_t images = 0;
+    // Slots freed inside a level of a reordered run are reused only from the next level on: reused at once, a step
+    // would overwrite what another step of its level still reads, and need a barrier between them after all.
+    std::vector<std::uint32_t> heldSlots;
+    std::uint32_t heldRun = 0, heldLevel = 0;
     for (std::uint32_t si = 0; si < plan.steps.size(); ++si) {
         Step& s = plan.steps[si];
+        if (!heldSlots.empty() && !(runOf[s.node] == heldRun && level[s.node] == heldLevel)) {
+            freeSlots.insert(freeSlots.end(), heldSlots.begin(), heldSlots.end());
+            heldSlots.clear();
+        }
+        std::vector<std::uint32_t>& freeing = runOf[s.node] ? heldSlots : freeSlots;
+        if (runOf[s.node]) { heldRun = runOf[s.node], heldLevel = level[s.node]; }
         for (std::uint32_t& in : s.inputs) { in = slotOf[in]; }
         const bool produces = s.kind != StepKind::HistoryStore && s.kind != StepKind::Readback && s.kind != StepKind::Present && s.kind != StepKind::Compute;
         if (produces) {
@@ -375,11 +422,11 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
             if (last == si && slotOf[node] != kNone && options.aliasing && plan.textureOf[slotOf[node]].empty() && plan.storageOf[slotOf[node]].empty() &&
                 plan.historyOf[slotOf[node]].empty() &&
                 slotOf[node] != s.output) {
-                freeSlots.push_back(slotOf[node]);
+                freeing.push_back(slotOf[node]);
             }
         }
         if (produces && !lastReader.contains(s.node) && options.aliasing && s.kind != StepKind::Texture && s.kind != StepKind::Storage &&
-            plan.historyOf[s.output].empty()) { freeSlots.push_back(s.output); }
+            plan.historyOf[s.output].empty()) { freeing.push_back(s.output); }
     }
     for (Step& s : plan.steps) { // range analysis: drop the bounds checks it can prove (storage sizes are part of the shape)
         if ((s.kind == StepKind::Compute || s.kind == StepKind::Kernel) && s.storage > 0 && s.storage <= s.inputs.size()) {

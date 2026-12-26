@@ -2423,3 +2423,13 @@
   FrameStats::barriers / barriersSkipped; MACRO_GFX_FULL_BARRIERS=1 restores one between every two steps.
 - gfx TestDependencyBarriers: independent kernels -> 1 barrier left out, identical to software. Suites pass.
 - Next for this: reorder independent steps in the plan (by dependency level) so more barriers drop.
+
+## 2026-12-26 04:38 - plan step reordering for barriers
+- Compiler: within runs of kernels / compute / uploads (raster, history, readback steps stay put, so draw chains
+  keep), steps sort by dependency level (inputs + earlier users of the same storage buffer), stable. Slots freed in
+  a level are reused only from the next level (else write-after-read forces the barrier back): costs a transient
+  buffer now and then. MACRO_GFX_NO_REORDER=1 to A/B.
+- TestDependencyBarriers: 2 barriers left out of 7. New TestStorageOutOfRange: stores past a buffer's end are
+  dropped (software + Vulkan), also with no barrier between steps.
+- TestFluid (Vulkan, atomics: nondeterministic) showed 2 splash outliers in 16 runs with these changes vs 0 in 8
+  with full barriers; the only barrier it skips (predict -> clear) touches disjoint buffers. Watch it on CI.
