@@ -1388,6 +1388,53 @@ Expr PathAlbedoAt(KernelContext& k, int extra, int firstTex, int texCount, Expr 
     return base * texel;
 }
 
+/// Sobol-Burley sampling (Burley 2020, "Practical Hash-based Owen Scrambling"): point `index` of the 4-D Sobol
+/// sequence, its index shuffled and each dimension Owen-scrambled by hashes of `seed` (a pixel's, per 4-D set) - well
+/// spread samples for any prefix of the sequence, decorrelated between pixels and sets.
+std::array<Expr, 4> SobolOwen4(Expr index, Expr seed) {
+    using namespace gfx;
+    static const std::array<std::array<std::uint32_t, 32>, 4> kDirections = [] { // (Joe-Kuo: s, a, m for dimensions 2-4)
+        std::array<std::array<std::uint32_t, 32>, 4> v{};
+        for (int k = 0; k < 32; ++k) { v[0][std::size_t(k)] = 1u << (31 - k); }
+        const int sA[3] = {1, 2, 3}, aA[3] = {0, 1, 1};
+        const std::uint32_t mA[3][3] = {{1, 0, 0}, {1, 3, 0}, {1, 3, 1}};
+        for (int d = 0; d < 3; ++d) {
+            auto& V = v[std::size_t(d + 1)];
+            const int s = sA[d], a = aA[d];
+            for (int k = 0; k < 32; ++k) {
+                if (k < s) { V[std::size_t(k)] = mA[d][k] << (31 - k); continue; }
+                std::uint32_t x = V[std::size_t(k - s)] ^ (V[std::size_t(k - s)] >> s);
+                for (int j = 1; j < s; ++j) { if ((a >> (s - 1 - j)) & 1) { x ^= V[std::size_t(k - j)]; } }
+                V[std::size_t(k)] = x;
+            }
+        }
+        return v;
+    }();
+    auto reverse = [](Expr x) {
+        x = IOr(IAnd(IShr(x, Bits(1)), Bits(0x55555555u)), IShl(IAnd(x, Bits(0x55555555u)), Bits(1)));
+        x = IOr(IAnd(IShr(x, Bits(2)), Bits(0x33333333u)), IShl(IAnd(x, Bits(0x33333333u)), Bits(2)));
+        x = IOr(IAnd(IShr(x, Bits(4)), Bits(0x0F0F0F0Fu)), IShl(IAnd(x, Bits(0x0F0F0F0Fu)), Bits(4)));
+        x = IOr(IAnd(IShr(x, Bits(8)), Bits(0x00FF00FFu)), IShl(IAnd(x, Bits(0x00FF00FFu)), Bits(8)));
+        return IOr(IShr(x, Bits(16)), IShl(x, Bits(16)));
+    };
+    auto scramble = [&](Expr x, Expr s) { // nested uniform (Owen) scramble: Laine-Karras on the reversed bits
+        x = reverse(x);
+        x = IAdd(x, s);
+        x = IXor(x, IMul(x, Bits(0x6c50b47cu))), x = IXor(x, IMul(x, Bits(0xb82f1e52u)));
+        x = IXor(x, IMul(x, Bits(0xc7afe638u))), x = IXor(x, IMul(x, Bits(0x8d22f6e6u)));
+        return reverse(x);
+    };
+    auto combine = [](Expr s, std::uint32_t v) { return IXor(s, IAdd(Bits(v + 0x9e3779b9u), IAdd(IShl(s, Bits(6)), IShr(s, Bits(2))))); };
+    const Expr shuffled = scramble(index, combine(seed, 0)); // (all 32 bits vary: the shuffle flips high bits by low ones)
+    std::array<Expr, 4> out;
+    for (std::size_t d = 0; d < 4; ++d) {
+        Expr x = Bits(0);
+        for (int k = 0; k < 32; ++k) { x = IXor(x, IAnd(ISub(Bits(0), IAnd(IShr(shuffled, Bits(std::uint32_t(k))), Bits(1))), Bits(kDirections[d][std::size_t(k)]))); }
+        out[d] = ToFloat(IShr(scramble(x, combine(seed, std::uint32_t(d + 1))), Bits(8))) * (1.0f / 16777216.0f);
+    }
+    return out;
+}
+
 Expr PathLightAt(KernelContext& k, int lights, Expr la, Expr p, Expr n, Expr v, Expr albedo, Expr metallic, Expr rough, Expr on) {
     using namespace gfx;
     const Expr lp = k.Load(lights, la), ld = k.Load(lights, IAdd(la, Bits(4))), lc = k.Load(lights, IAdd(la, Bits(8))), lx = k.Load(lights, IAdd(la, Bits(12)));
@@ -2896,13 +2943,15 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         std::vector<Image> inputs{history}; // (then the base colour textures the BVH's triangles name)
         for (const TextureId id : m_rt.textures) { inputs.push_back(texture(id)); }
         const int texCount = int(m_rt.textures.size());
+        const char* randomMode = std::getenv("MACRO_PATH_RANDOM");
+        const bool sobol = !(randomMode && std::string_view(randomMode) == "hash");
         const std::string tagRt = std::to_string(view.target.value);
         const gfx::StorageBuffer rtBufs[] = {rtBuffers.nodes, rtBuffers.triangles, rtInfo,
                                              f.Storage("3D rt emissive " + tagRt, std::uint32_t(m_rt.emissive.size()), m_rt.emissive, m_rt.version),
                                              f.Storage("3D path lights " + tagRt, std::uint32_t(ps.lights.size()), ps.lights, h)};
         const bool hw = f.HardwareRayQuery();
-        colour = f.Kernel(std::string("3D path trace ") + (trace ? "" : "(done) ") + std::to_string(view.target.value) + " t" + std::to_string(texCount), inputs, rtBufs, d,
-                          [pu, trace, bounces, hw, lightCount, texCount](KernelContext& k) {
+        colour = f.Kernel(std::string("3D path trace ") + (trace ? "" : "(done) ") + std::to_string(view.target.value) + " t" + std::to_string(texCount) + (sobol ? "" : " hash"), inputs, rtBufs, d,
+                          [pu, trace, bounces, hw, lightCount, texCount, sobol](KernelContext& k) {
             using namespace macro::gfx; // (the integer ops of the random hash)
             k.SetHardwareRayQuery(hw);
             std::array<Expr, 10> u;
@@ -2912,13 +2961,22 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             if (!trace) { return prev; }
             // random numbers: an integer hash of (pixel, frame, dimension)
             const Expr seed = IAdd(IMul(ToInt(px.x()), Bits(1973u)), IAdd(IMul(ToInt(px.y()), Bits(9277u)), IMul(ToInt(u[9].x()), Bits(26699u))));
+            // Sobol-Burley 4-D sets (0: the pixel jitter; 1 + b: bounce b's direction, lobe and light), the pixel's
+            // own scramble; MACRO_PATH_RANDOM=hash: the plain hash everywhere (comparisons)
+            const Expr pixelSeed = IXor(IMul(ToInt(px.x()), Bits(0x8da6b343u)), IMul(ToInt(px.y()), Bits(0xd8163841u)));
+            std::vector<std::array<Expr, 4>> sets;
+            auto sob = [&](std::size_t set, std::size_t dim) {
+                while (sets.size() <= set) { sets.push_back(SobolOwen4(ToInt(u[9].x()), IMul(IAdd(pixelSeed, Bits(std::uint32_t(sets.size()) * 0x9E3779B9u)), Bits(0x2545F491u)))); }
+                return sets[set][dim];
+            };
             auto rnd = [&](std::uint32_t dim) {
                 Expr x = IXor(seed, Bits(dim * 0x9E3779B9u));
                 x = IXor(x, IShr(x, Bits(16u))), x = IMul(x, Bits(0x7feb352du)), x = IXor(x, IShr(x, Bits(15u))), x = IMul(x, Bits(0x846ca68bu)), x = IXor(x, IShr(x, Bits(16u)));
                 return ToFloat(IShr(x, Bits(8u))) * (1.0f / 16777216.0f);
             };
             // the camera ray through a jittered point of the pixel (anti-aliasing comes with the accumulation)
-            const Expr sx = (px.x() - 0.5f + rnd(1)) / u[9].z() * 2.0f - 1.0f, sy = 1.0f - (px.y() - 0.5f + rnd(2)) / u[9].w() * 2.0f;
+            auto pick = [&](std::uint32_t hashDim, std::size_t set, std::size_t dim) { return sobol ? sob(set, dim) : rnd(hashDim); };
+            const Expr sx = (px.x() - 0.5f + pick(1, 0, 0)) / u[9].z() * 2.0f - 1.0f, sy = 1.0f - (px.y() - 0.5f + pick(2, 0, 1)) / u[9].w() * 2.0f;
             // two depths of the pixel give the ray's direction; it starts on that line where it passes the camera
             // (the camera itself for a perspective view, the camera's plane for an orthographic one)
             auto unproject = [&](float z) {
@@ -2952,15 +3010,15 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                 const Expr emission = k.Load(3, gfx::IMul(gfx::ToInt(Max(hit.y(), Expr(0.0f))), gfx::Bits(12)));
                 radiance = radiance + through * Combine(emission.x(), emission.y(), emission.z(), Expr(0.0f)) * hitNow; // emissive surfaces
                 if (lightCount > 0) { // one light, picked uniformly (weight: the count), with a shadow ray - the raster's falloff
-                    const Expr li = Min(Floor(rnd(40 + std::uint32_t(b)) * float(lightCount)), Expr(float(lightCount - 1)));
+                    const Expr li = Min(Floor(pick(40 + std::uint32_t(b), std::size_t(b) + 1, 3) * float(lightCount)), Expr(float(lightCount - 1)));
                     const Expr la = gfx::IMul(gfx::ToInt(li), gfx::Bits(16));
                     radiance = radiance + through * PathLightAt(k, 4, la, p, n, -dir, albedo, metallic, rough, hitNow) * float(lightCount);
                 }
                 // the next bounce: diffuse (cosine-weighted: the cosine and 1/pi cancel against the pdf, throughput x
                 // albedo) or, with probability mix(0.04, 1, metallic), a glossy reflection (throughput x the specular
                 // colour: white on dielectrics, the albedo on metals) - the lobe chosen with its own weight, so no division
-                const Expr specular = Less(rnd(30 + std::uint32_t(b)), pSpec);
-                const Expr r1 = rnd(10 + 2 * std::uint32_t(b)), r2 = rnd(11 + 2 * std::uint32_t(b));
+                const Expr specular = Less(pick(30 + std::uint32_t(b), std::size_t(b) + 1, 2), pSpec);
+                const Expr r1 = pick(10 + 2 * std::uint32_t(b), std::size_t(b) + 1, 0), r2 = pick(11 + 2 * std::uint32_t(b), std::size_t(b) + 1, 1);
                 const Expr helper = Select(Less(Abs(n.y()), Expr(0.99f)), Combine(0.0f, 1.0f, 0.0f, 0.0f), Combine(1.0f, 0.0f, 0.0f, 0.0f));
                 const Expr t = Normalize3(Combine(helper.y() * n.z() - helper.z() * n.y(), helper.z() * n.x() - helper.x() * n.z(), helper.x() * n.y() - helper.y() * n.x(), 0.0f));
                 const Expr bt = Combine(n.y() * t.z() - n.z() * t.y(), n.z() * t.x() - n.x() * t.z(), n.x() * t.y() - n.y() * t.x(), 0.0f);

@@ -2606,3 +2606,12 @@
 - TestPathTracerTextures: half-red/half-blue floor - traced = raster exactly (0.970/0.010), albedo feature pure red / blue.
 - Read github.com/IanCadle/synth-6k (MIT): NTC-style neural texture codec decoded once at load to GPU BC7. Notes in
   docs/research/reports/2026-12-26-synth6k-notes.md; TODO after the neural renderer.
+
+## 2026-12-26 13:40 — path tracer: Sobol-Burley sampling
+- SobolOwen4 (GfxScene3D.cpp): 4-D Sobol (Joe-Kuo dims 2-4, 32 direction vectors), index shuffled and each dimension
+  Owen-scrambled by Laine-Karras hashes (Burley 2020). Set 0 = pixel jitter; set 1+b = bounce b (direction u/v, lobe,
+  light pick). Roulette keeps the hash. MACRO_PATH_RANDOM=hash restores the old generator.
+- Bug caught by the test: taking the top 16 bits of the shuffled index made it constant (the shuffle flips HIGH bits
+  from low ones) - all 32 bits are needed.
+- TestPathTracerSobol: 16 samples vs 384-sample reference: rmse 0.0113 Sobol vs 0.0237 hash (2.1x, ~4.5x fewer samples
+  for equal error), means agree. TestPathTracerTextures now also runs on Vulkan/Metal (lavapipe: identical).

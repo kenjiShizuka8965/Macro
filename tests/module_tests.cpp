@@ -2721,7 +2721,13 @@ static void TestPathTracerLights() {
 // The path tracer samples base colour textures: a floor half red, half blue (a 2x1 texture) under a sun overhead -
 // the traced floor and the albedo feature show the texture as the raster does.
 static void TestPathTracerTextures() {
-    gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
+#if defined(__APPLE__)
+    constexpr gfx::Backend gpu = gfx::Backend::Metal;
+#else
+    constexpr gfx::Backend gpu = gfx::Backend::Vulkan;
+#endif
+    for (gfx::Backend backend : {gfx::Backend::Software, gpu}) { // (the GPU too: the kernels' emitted shaders)
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
     gfx3d::GfxScene3D scene;
     scene.CreateMesh(1, MakePlane({10, 10}));
     const std::vector<float> texels{1, 0, 0, 1, 0, 0, 1, 1};
@@ -2753,10 +2759,10 @@ static void TestPathTracerTextures() {
         }
     }
     CHECK(traced.size() == 40u * 40 * 4 && raster.size() == traced.size() && albedo.size() == traced.size());
-    if (traced.size() != 40u * 40 * 4 || raster.size() != traced.size() || albedo.size() != traced.size()) { return; }
+    if (traced.size() != 40u * 40 * 4 || raster.size() != traced.size() || albedo.size() != traced.size()) { continue; }
     auto px = [](const std::vector<float>& v, int x, int c) { return v[(std::size_t(20) * 40 + std::size_t(x)) * 4 + std::size_t(c)]; };
     // x = 5 and 34: well inside each half (the middle blends: bilinear)
-    std::printf("path textures: left traced (%.3f %.3f) raster (%.3f %.3f) albedo (%.2f %.2f); right traced (%.3f %.3f) raster (%.3f %.3f) albedo (%.2f %.2f)\n",
+    std::printf("path textures (%s): left traced (%.3f %.3f) raster (%.3f %.3f) albedo (%.2f %.2f); right traced (%.3f %.3f) raster (%.3f %.3f) albedo (%.2f %.2f)\n", backend == gfx::Backend::Software ? "software" : "gpu",
                 px(traced, 5, 0), px(traced, 5, 2), px(raster, 5, 0), px(raster, 5, 2), px(albedo, 5, 0), px(albedo, 5, 2),
                 px(traced, 34, 0), px(traced, 34, 2), px(raster, 34, 0), px(raster, 34, 2), px(albedo, 34, 0), px(albedo, 34, 2));
     for (int x : {5, 34}) {
@@ -2764,6 +2770,57 @@ static void TestPathTracerTextures() {
         CHECK(std::fabs(px(albedo, x, 0) - px(raster, x, 0) / std::max(px(raster, x, 0) + px(raster, x, 2), 1e-3f)) < 0.05f); // (pure red or blue)
     }
     CHECK(px(albedo, 5, 0) + px(albedo, 34, 0) > 0.95f && std::fabs(px(albedo, 5, 0) - px(albedo, 34, 0)) > 0.9f);
+    }
+}
+
+// Sobol-Burley sampling against the plain hash: a box on a floor, sun + sky, 2 bounces. Against a 384-sample
+// reference, 16 Sobol samples have a lower error than 16 hash samples, and both agree on the mean (no bias).
+static void TestPathTracerSobol() {
+    auto setMode = [](const char* m) {
+#ifdef _WIN32
+        _putenv_s("MACRO_PATH_RANDOM", m);
+#else
+        setenv("MACRO_PATH_RANDOM", m, 1);
+#endif
+    };
+    auto render = [&](const char* mode, int samples) {
+        setMode(mode);
+        gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
+        gfx3d::GfxScene3D scene;
+        scene.CreateMesh(1, MakePlane({10, 10}));
+        scene.CreateMesh(2, MakeBox({1, 1, 1}));
+        std::vector<float> px;
+        for (int i = 0; i < samples; ++i) {
+            View3D v;
+            v.width = 32, v.height = 24;
+            v.cameraPosition = {0, 2.5f, 4};
+            v.view = Mat4::LookAt(v.cameraPosition, {0, 0.3f, 0}), v.projection = Mat4::Perspective(0.9f, 32.0f / 24.0f, 0.1f, 100.0f);
+            v.lights.push_back(Light3D::Sun({1.0f, -0.6f, 0.4f}, Color::White(), 3.0f, true));
+            v.antiAlias = View3D::AntiAlias::None, v.toneMap = View3D::ToneMap::None;
+            v.rayTracing.pathTrace = true, v.rayTracing.pathBounces = 2;
+            Draw3D floor, box;
+            floor.mesh = MeshId{1}, floor.world = Mat4::Identity(), floor.material.baseColor = Color{0.7f, 0.7f, 0.7f, 1};
+            box.mesh = MeshId{2}, box.world = Mat4::Translation({0, 0.5f, 0}), box.material.baseColor = Color{0.9f, 0.2f, 0.1f, 1};
+            v.draws = {box, floor};
+            gfx::FrameBuilder& f = r.BeginFrame();
+            const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+            const gfx::ReadbackId id = f.Readback(img);
+            f.Present(img);
+            r.EndFrame();
+            scene.EndFrame();
+            if (i == samples - 1) { if (const gfx::ImageData* d = r.Read(id)) { px = d->rgba; } }
+        }
+        return px;
+    };
+    const std::vector<float> reference = render("hash", 384), sobol = render("sobol", 16), hash = render("hash", 16);
+    setMode("");
+    CHECK(reference.size() == 32u * 24 * 4 && sobol.size() == reference.size() && hash.size() == reference.size());
+    if (reference.size() != 32u * 24 * 4 || sobol.size() != reference.size() || hash.size() != reference.size()) { return; }
+    auto rmse = [&](const std::vector<float>& a) { double s = 0; for (std::size_t i = 0; i < a.size(); i += 4) { for (int c = 0; c < 3; ++c) { const double d = a[i + std::size_t(c)] - reference[i + std::size_t(c)]; s += d * d; } } return std::sqrt(s / double(a.size() / 4 * 3)); };
+    auto mean = [](const std::vector<float>& a) { double s = 0; for (std::size_t i = 0; i < a.size(); i += 4) { s += a[i] + a[i + 1] + a[i + 2]; } return s / double(a.size() / 4 * 3); };
+    const double eS = rmse(sobol), eH = rmse(hash), mR = mean(reference), mS = mean(sobol), mH = mean(hash);
+    std::printf("path sampling: 16 samples rmse sobol %.4f vs hash %.4f (%.2fx); mean ref %.4f sobol %.4f hash %.4f\n", eS, eH, eH / std::max(eS, 1e-9), mR, mS, mH);
+    CHECK(eS < eH * 0.9 && std::fabs(mS - mR) < 0.02 * mR && std::fabs(mH - mR) < 0.02 * mR);
 }
 
 static void TestPathTracer() {
@@ -7354,7 +7411,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "path") { TestPathTracer(); TestPathTracerLights(); TestPathTracerTextures(); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "path") { TestPathTracer(); TestPathTracerLights(); TestPathTracerTextures(); TestPathTracerSobol(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLightmapRender(); TestTransparencyLayers(); TestTransparencyLayers(gfx::Backend::Vulkan); TestRadianceVolume(); TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -7452,6 +7509,7 @@ int main() {
     TestPathTracer();
     TestPathTracerLights();
     TestPathTracerTextures();
+    TestPathTracerSobol();
     TestLensEffects();
     TestToonShading();
     TestVrStationMeshes();
