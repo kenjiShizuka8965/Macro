@@ -140,6 +140,8 @@ public:
     /// Vertex programs: varyings from this index on are flat (one value per triangle, no interpolation): per-draw
     /// constants (material factors) every vertex of a draw gives the same value. ~0 = all interpolated.
     std::uint32_t flatFrom = ~0u;
+    /// Bit b: storage buffer b's plain stores are disjoint by construction (KernelContext::DisjointWrites).
+    std::uint64_t disjointBuffers = 0;
     /// Structural hash: ops, wiring, constants and offsets; not uniform *values*.
     std::uint64_t Hash() const;
     /// Number of arithmetic/sample nodes (a rough cost used by the fusion rules).
@@ -394,6 +396,11 @@ public:
     /// so do not touch shared memory inside LoopWhile (its threads leave at different times). Out of range: 0 / dropped.
     static constexpr int kShared = 255;
     void Shared(std::uint32_t words);
+    /// Promise for the memory checker (lib/gfx/src/MemoryCheck.cpp): no two threads of this step write the same word
+    /// of storage buffer `buffer`, and none reads a word another writes - true by construction in a way the checker
+    /// cannot see (a graph colouring, a list of distinct indices). It then lists the buffer as declared instead of
+    /// flagging it. Say why next to the call.
+    void DisjointWrites(int buffer) { if (buffer >= 0 && buffer < 64) { m_graph.disjointBuffers |= std::uint64_t(1) << buffer; } }
     /// The whole group (all 64 threads, uniform control flow - not in LoopWhile) multiplies matrices in workgroup
     /// memory: C[16x16] += A[16xK] * B[Kx16], row-major floats at word offsets a, b, c (K a multiple of 8, <= 256).
     /// Native matrix units where the backend has them (Metal: simdgroup matrices), else each thread computes 4 of C.

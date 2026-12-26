@@ -50,6 +50,8 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options);
 /// Range analysis (RangeAnalysis.cpp): marks the storage accesses of a kernel / compute step that provably stay inside
 /// their buffers (`words` per storage index; width x height the step's size). Returns how many it proved.
 std::uint32_t ProveStorageAccesses(KernelGraph& graph, std::span<const std::uint32_t> words, std::uint32_t width, std::uint32_t height);
+/// The memory checker (MemoryCheck.cpp): appends what it finds in one step to `report`; returns the count.
+std::uint32_t CheckStepMemory(const Step& step, std::span<const std::uint32_t> words, std::string& report, std::uint32_t& errors);
 std::string GenerateSlang(const Step& kernelStep, const std::vector<ImageDesc>& inputDescs);
 
 } // namespace macro::gfx

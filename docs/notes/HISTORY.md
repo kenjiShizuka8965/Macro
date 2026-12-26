@@ -2315,3 +2315,27 @@
 - Test: TestLights2D GI case (near 1.02, lit 0.58, behind the wall 0.007, beside its shadow 0.17).
   stress --scenario radiance2d (CI list too): llvmpipe 640x360 ~45 ms/frame (vs ~230 for 16 direct lights);
   screenshot checked; GL fallback runs. Module / core tests, lint pass.
+
+## 2026-12-25 23:50 - memory checker, kernel fixes it found, exposure in shared memory, CI extension list
+- Correction: gfx has workgroup memory on every backend (16 KB / 64 threads, barriers automatic) - my voxel-sweep
+  notes said otherwise; report fixed, GfxIrEvaluation.md marked out of date.
+- lib/gfx/src/MemoryCheck.cpp (run per compiled plan, results in plan text, FrameStats::memoryFindings / Errors,
+  logged: errors always, the rest with MACRO_GFX_MEMORY_CHECK=1): per step, (1) workgroup memory inside LoopWhile
+  = error; (2) plain stores not proven private to a thread; (3) loads of a stored buffer that may read another
+  thread's words; (4) plain stores from raster programs. Proofs: affine index over lane / group / row / loop
+  iterations (mixed-radix strides), low-bit residues (8i+7 never meets 8j+0..3), "drop it" sentinels past the
+  buffer, then an exact CPU enumeration (<= 1M evaluations) for div / mod / selects. KernelContext::DisjointWrites
+  (new KernelGraph field: full rebuild, epoch bumped) for what is disjoint by construction, with the reason beside it.
+- Found and fixed: XPBD and NeDO pins - duplicate pins made two threads write one particle (deduplicated, last wins);
+  fluid lambda stored into word 3 while neighbours read words 0-3 in the same step (moved to word 7; the correction
+  writes words 4-6 only); fluid finish read neighbours' old positions while committing its own (commit is now its own
+  step); GPU culling: culled instances all wrote one spare slot (now dropped). Declared (graph
+  colouring, atomic slots, per-cell lists): xpbd.solve, fluid.insert, 3D cull, cluster build.
+- Auto exposure: the 4x4 reduction chain (six steps at 1080p) is now luminance -> one workgroup-memory sum (strided
+  share per thread, 64-wide tree, a partial per group) -> a 1x1 average: three steps at any size.
+- CI host probe keeps every Vulkan device extension (vulkan_extensions_all) and adds interlock / tile-image /
+  local-read / rasterization-order to the relevant list; ci_report prints the pixel-order / tile-memory ones.
+- docs/research/briefs/2026-12-25-glm-native-api-features.md: GLM brief on unused native API features per backend.
+- Test TestMemoryCheck (gfx): private, loop, word-0 race, neighbour read, div/mod exact path, per-group writer with
+  sentinels, declared, LoopWhile error. Engine suites with the checker on: 0 findings left outside the tests' own
+  deliberate races and benches too big for the exact path.

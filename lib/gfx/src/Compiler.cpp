@@ -388,6 +388,14 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
             plan.stats.provenAccesses += ProveStorageAccesses(s.kernel, words, s.desc.width, s.desc.height);
         }
     }
+    std::string memoryReport; // the memory checker: races between threads of a step
+    for (const Step& s : plan.steps) {
+        if ((s.kind == StepKind::Compute || s.kind == StepKind::Kernel || s.kind == StepKind::Raster) && !s.kernel.Nodes().empty()) {
+            std::vector<std::uint32_t> words; // (storage sizes: the last `storage` inputs)
+            for (std::uint32_t i = 0; i < s.storage && s.storage <= s.inputs.size(); ++i) { words.push_back(plan.buffers[s.inputs[s.inputs.size() - s.storage + i]].width); }
+            plan.stats.memoryFindings += CheckStepMemory(s, words, memoryReport, plan.stats.memoryErrors);
+        }
+    }
     for (Step& s : plan.steps) { // the parameter blocks' uniform slots: per graph, not per frame
         if (!s.kernel.Nodes().empty()) { s.uniformTable = KernelUniformTable(s.kernel), s.uniformTableReady = true; }
     }
@@ -415,6 +423,7 @@ Plan CompileFrame(const FrameBuilder& frame, const CompileOptions& options) {
             Line(text, "  %-7s [%s]", KindName(nodes[s.node].kind), ins.c_str());
         }
     }
+    if (!memoryReport.empty()) { text += "memory check (" + std::to_string(plan.stats.memoryFindings) + " not proven race-free):\n" + memoryReport; }
     return plan;
 }
 

@@ -192,6 +192,11 @@ FrameStats Renderer::EndFrame() {
         m->lastText = it->second.text;
         m->lastSlang = it->second.slang;
         if (m->options.debug >= 1) { LogPrintf(LogLevel::Info, "%s", it->second.text.c_str()); }
+        else if (it->second.stats.memoryErrors > 0 || (it->second.stats.memoryFindings > 0 && std::getenv("MACRO_GFX_MEMORY_CHECK"))) { // (errors always; the rest on request)
+            const std::string& t = it->second.text;
+            const std::size_t at = t.find("memory check (");
+            LogPrintf(LogLevel::Warning, "[gfx] %s", at == std::string::npos ? "memory check\n" : t.c_str() + at);
+        }
         if (m->options.debug >= 2) {
             for (const std::string& s : it->second.slang) { LogPrintf(LogLevel::Info, "%s", s.c_str()); }
         }
@@ -203,6 +208,7 @@ FrameStats Renderer::EndFrame() {
     stats.deadRemoved = ps.deadRemoved;
     stats.transientImages = ps.transientImages;
     stats.transientBuffers = ps.transientBuffers;
+    stats.memoryFindings = ps.memoryFindings, stats.memoryErrors = ps.memoryErrors;
     for (const Step& s : plan.steps) { stats.executedKernels += s.kind == StepKind::Kernel; }
     stats.compileMs = Ms(t0);
 

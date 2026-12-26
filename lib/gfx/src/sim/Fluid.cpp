@@ -122,6 +122,7 @@ StorageBuffer SimulateFluid(FrameBuilder& f, FluidState& st, const FluidSettings
             const Expr p = k.Load(2, IMul(idx, Bits(8)));
             const Expr live = Less(ToFloat(idx), Expr(float(n))); // (the grid's spare lanes must not count)
             const Expr cell = Select(live, IMul(ToInt(CellIndex(CellOf(p, s, g), g)), Bits(kCellWords)), Bits(0x0fffffffu));
+            k.DisjointWrites(0); // (each thread writes the slot the atomic counter gave it alone)
             const Expr slot = k.Atomic(AtomicOp::Add, 0, cell, Bits(1));
             const Expr target = Select(Less(ToFloat(slot), Expr(float(kSlots))), IAdd(cell, IAdd(slot, Bits(1))), Bits(0x0fffffffu));
             return k.StoreWord(0, target, idx);
@@ -146,21 +147,25 @@ StorageBuffer SimulateFluid(FrameBuilder& f, FluidState& st, const FluidSettings
                 const Expr constraint = Max(sums.x() / s.restDensity - 1.0f, Expr(0.0f)); // (pressure pushes only: no clumping)
                 const Expr gi2 = sums.z() * sums.z() + sums.w() * sums.w() + gz.x() * gz.x();
                 const Expr lambda = -constraint / (sums.y() + gi2 + 10.0f); // (relaxation: ~5% of the gradient sum at rest)
-                return k.StoreWord(2, IAdd(at, Bits(3)), lambda);
+                // (lambda in word 7, not 3: the neighbours read words 0-3 of this record in this same step)
+                return k.StoreWord(2, IAdd(at, Bits(7)), lambda);
             });
             // 3b. Position correction, into aux words 4-7.
             f.Compute(s.name + ".correct", width, rows, {}, gma, [&](KernelContext& k) {
                 const Expr at = IMul(k.ThreadIndex(), Bits(8));
-                const Expr xi = k.Load(2, at);
-                const Expr dp = Neighbours(k, 0, 2, xi, s, g, Expr(0.0f), [&](Expr, Expr xj, Expr valid, Expr acc) {
+                const Expr xi = k.Load(2, at), li = k.LoadWord(2, IAdd(at, Bits(7))).x();
+                const Expr dp = Neighbours(k, 0, 2, xi, s, g, Expr(0.0f), [&](Expr j, Expr xj, Expr valid, Expr acc) {
                     const Expr d = Xyz(xi) - Xyz(xj);
                     const Expr r2 = Dot3(d, d), r = Sqrt(Max(r2, Expr(1e-12f)));
+                    const Expr lj = k.LoadWord(2, IAdd(IMul(j, Bits(8)), Bits(7))).x();
                     // (no tensile s_corr term: the one-sided constraint (C >= 0) already keeps particles from clumping, and
                     // s_corr at these units would dwarf lambda)
-                    return acc + gradW(d, r) * ((xi.w() + xj.w()) * (mass / s.restDensity)) * valid;
+                    return acc + gradW(d, r) * ((li + lj) * (mass / s.restDensity)) * valid;
                 });
                 const Expr np = clampBox(Xyz(xi) + Xyz(dp));
-                return k.Store(2, IAdd(at, Bits(4)), Combine(np.x(), np.y(), np.z(), Expr(0.0f)));
+                // words 4-6 only: word 7 holds the lambdas the neighbours read in this step
+                k.StoreWord(2, IAdd(at, Bits(4)), np.x()), k.StoreWord(2, IAdd(at, Bits(5)), np.y());
+                return k.StoreWord(2, IAdd(at, Bits(6)), np.z());
             });
             f.Compute(s.name + ".copy", width, rows, {}, ma, [&](KernelContext& k) {
                 const Expr at = IMul(k.ThreadIndex(), Bits(8));
@@ -181,7 +186,13 @@ StorageBuffer SimulateFluid(FrameBuilder& f, FluidState& st, const FluidSettings
                 return acc + Combine((vj - vi).x() * w, (vj - vi).y() * w, (vj - vi).z() * w, w) * valid;
             });
             const Expr v = vi + Xyz(visc) * s.viscosity;
-            k.Store(1, IAdd(at, Bits(4)), Combine(v.x(), v.y(), v.z(), Expr(1e9f)));
+            return k.Store(1, IAdd(at, Bits(4)), Combine(v.x(), v.y(), v.z(), Expr(1e9f)));
+        });
+        // 5. Positions committed in a step of their own: the viscosity above reads the neighbours' old positions, which
+        // a thread overwriting its own in that same step could change under them (found by the memory checker).
+        f.Compute(s.name + ".commit", width, rows, {}, gma, [&](KernelContext& k) {
+            const Expr at = IMul(k.ThreadIndex(), Bits(8));
+            const Expr pred = k.Load(2, at);
             return k.Store(1, at, Combine(pred.x(), pred.y(), pred.z(), Expr(0.0f)));
         });
     }

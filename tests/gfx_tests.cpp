@@ -2194,6 +2194,50 @@ Expr GroupSum(KernelContext& k, Expr tid, bool shared) {
     });
     return k.LoadWord(KernelContext::kShared, Bits(0u));
 }
+
+/// The memory checker (MemoryCheck.cpp): proves per-thread stores private, flags real races, enforces the
+/// workgroup-memory-in-LoopWhile rule, and takes the exact path for div / mod / sentinel indices.
+void TestMemoryCheck() {
+    auto check = [](const char* what, const std::function<Expr(KernelContext&)>& body, std::uint32_t threads, std::uint32_t wantFindings, std::uint32_t wantErrors) {
+        Renderer r(nullptr, CompileOptions{.replay = false, .skipUnchanged = false, .debug = 0}, Backend::Software);
+        FrameBuilder& f = r.BeginFrame();
+        const StorageBuffer bufs[] = {f.Storage("mc", threads * 8, {}, 1)};
+        f.Compute(what, threads, 1, {}, bufs, [&](KernelContext& k) { return body(k); });
+        const FrameStats st = r.EndFrame();
+        std::printf("memory check, %s: %u findings, %u errors\n", what, st.memoryFindings, st.memoryErrors);
+        CHECK(st.memoryFindings == wantFindings && st.memoryErrors == wantErrors);
+    };
+    check("private float4 per thread", [](KernelContext& k) { return k.Store(0, IMul(k.ThreadIndex(), Bits(4u)), Expr(1.0f)); }, 256, 0, 0);
+    check("private, in a loop over 2 words", [](KernelContext& k) {
+        return k.Loop(2, Expr(0.0f), [&](Expr i, Expr acc) { return acc + k.StoreWord(0, IAdd(IMul(k.ThreadIndex(), Bits(2u)), ToInt(i)), Expr(1.0f)); });
+    }, 256, 0, 0);
+    check("every thread on word 0", [](KernelContext& k) { return k.StoreWord(0, Bits(0u), Expr(1.0f)); }, 256, 1, 0);
+    check("neighbour read", [](KernelContext& k) {
+        const Expr t = k.ThreadIndex();
+        const Expr v = k.LoadWord(0, IAdd(t, Bits(1u)));
+        return k.StoreWord(0, t, v);
+    }, 256, 1, 0);
+    check("div / mod by 3 (exact path)", [](KernelContext& k) {
+        const Expr t = k.ThreadIndex(), q = IDiv(t, Bits(3u)), m = IMod(t, Bits(3u));
+        return k.StoreWord(0, IAdd(IMul(q, Bits(3u)), m), Expr(1.0f));
+    }, 255, 0, 0);
+    check("one writer per group, the rest dropped", [](KernelContext& k) {
+        const Expr t = k.ThreadId().x();
+        return k.StoreWord(0, IAdd(IShr(t, Bits(6u)), IMul(IAnd(t, Bits(63u)), Bits(0x100000u))), Expr(1.0f));
+    }, 256, 0, 0);
+    check("declared disjoint", [](KernelContext& k) {
+        k.DisjointWrites(0); // (the test says so)
+        return k.StoreWord(0, ToInt(k.Uniform(3.0f).x()), Expr(1.0f));
+    }, 64, 0, 0);
+    check("workgroup memory in a LoopWhile", [](KernelContext& k) {
+        k.Shared(64);
+        return k.LoopWhile(4, Expr(0.0f), [&](Expr i, Expr acc) {
+            const Expr w = k.StoreWord(KernelContext::kShared, IAnd(k.ThreadId().x(), Bits(63u)), i);
+            return std::pair{acc + w, Less(i, Expr(2.0f)) - 0.5f};
+        });
+    }, 64, 1, 1);
+}
+
 void TestWorkgroupMemory() {
     const std::uint32_t groups = 4096, n = groups * 64;
     std::vector<std::uint32_t> data(n);
@@ -4219,6 +4263,7 @@ int main() {
     run("TestFilteredTextures", &TestFilteredTextures);
     run("TestRelease", &TestRelease);
     run("TestStorage", &TestStorage);
+    run("TestMemoryCheck", &TestMemoryCheck);
     run("TestDisplayEncoding", &TestDisplayEncoding);
     run("TestBakeAo", &TestBakeAo);
     run("TestLoops", &TestLoops);

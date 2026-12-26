@@ -1,5 +1,6 @@
 // Small-steps XPBD on the GPU (Xpbd.hpp). Per substep: predict (gravity, air drag), place pinned particles, one XPBD
 // pass over each constraint colour, then collisions and the velocity update.
+#include <unordered_map>
 #include "macro/gfx/lib/Math.hpp"
 #include "macro/gfx/sim/Xpbd.hpp"
 
@@ -37,6 +38,17 @@ StorageBuffer SimulateXpbd(FrameBuilder& f, XpbdState& st, const XpbdBody& body,
         }
     const StorageBuffer particles = f.Storage(s.name + ".particles", n * kWords, st.frames == 0 ? std::span<const std::uint32_t>(init) : std::span<const std::uint32_t>{}, 1);
     const StorageBuffer constraints = f.Storage(s.name + ".constraints", std::max(m, 1u) * 4, st.frames == 0 ? std::span<const std::uint32_t>(cons) : std::span<const std::uint32_t>{}, 1); // (constraint edits: ResetSimulation)
+    // One pin per vertex (the last given wins): the pin step's threads each write their own particle (the memory
+    // checker cannot see a list's contents, so this is what makes that step race-free)
+    std::vector<std::pair<std::uint32_t, Vec3>> unique;
+    {
+        std::unordered_map<std::uint32_t, std::size_t> at;
+        for (const auto& p : pins) {
+            const auto [it, added] = at.try_emplace(p.first, unique.size());
+            if (added) { unique.push_back(p); } else { unique[it->second] = p; }
+        }
+    }
+    pins = unique;
     pinWords.assign(std::max<std::size_t>(pins.size(), 1) * 4, 0xffffffffu); // (index ~0: out of range, skipped)
     for (std::size_t i = 0; i < pins.size(); ++i) {
         pinWords[i * 4] = pins[i].first;
@@ -73,6 +85,7 @@ StorageBuffer SimulateXpbd(FrameBuilder& f, XpbdState& st, const XpbdBody& body,
         if (!pins.empty()) {
             auto [qx, qy] = grid(std::uint32_t(pins.size()));
             f.Compute(s.name + ".pins", qx, qy, {}, pinb, [&](KernelContext& k) {
+                k.DisjointWrites(0); // (one pin per vertex: deduplicated above)
                 const Expr pin = k.Load(1, IMul(k.ThreadIndex(), Bits(4)));
                 const Expr at = IMul(pin.x(), Bits(kWords));
                 const Expr w = k.Load(0, at).w();
@@ -85,6 +98,7 @@ StorageBuffer SimulateXpbd(FrameBuilder& f, XpbdState& st, const XpbdBody& body,
             if (count == 0) { continue; }
             auto [cx, cy] = grid(count);
             f.Compute(s.name + ".solve", cx, cy, {}, cb, [&](KernelContext& k) {
+                k.DisjointWrites(0); // (one colour: no two of its constraints share a particle - XpbdBody's colouring)
                 const Expr range = k.Uniform({float(first), float(count), h * h, 0.0f});
                 const Expr local = k.ThreadIndex();
                 const Expr active = Less(ToFloat(local), range.y());

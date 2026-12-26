@@ -1136,31 +1136,60 @@ Image AutoExposure(gfx::FrameBuilder& f, const View3D& view, Image scene, const 
         return Combine(next, Max(avg.y(), prev.y()), 0.0f, 1.0f);
     });
     f.StoreHistory(stateName, state);
-    // This frame's average: log2 luminance at a quarter resolution (4 bilinear taps = a 4x4 block), then 4x4 blocks
-    // averaged down to one value.
-    Image level = scene;
-    bool first = true;
-    while (first || level.desc.width > 1 || level.desc.height > 1) {
-        const std::uint32_t w = std::max(1u, (level.desc.width + 3) / 4), h = std::max(1u, (level.desc.height + 3) / 4);
-        const float iw = 1.0f / float(level.desc.width), ih = 1.0f / float(level.desc.height);
-        const gfx::ImageDesc out{w, h, gfx::Format::RGBA32F};
-        const bool fromScene = first;
-        level = f.Kernel(std::string(fromScene ? "3D exposure luminance" : "3D exposure reduce"), {level}, out, [iw, ih, fromScene](KernelContext& k) {
-            const Expr px = k.Pixel(), inv = k.Uniform({iw, ih, 0, 0});
-            Expr sum = Expr(0.0f), weight = Expr(0.0f);
-            for (int t = 0; t < 4; ++t) {
-                const float ox = (t & 1) ? 1.0f : -1.0f, oy = (t & 2) ? 1.0f : -1.0f; // (2x2 texel corners of the 4x4 block)
-                const Expr uv = Combine((px.x() * 4.0f - 2.0f + ox + 1.0f) * inv.x(), (px.y() * 4.0f - 2.0f + oy + 1.0f) * inv.y(), 0.0f, 0.0f);
-                const Expr inside = Less(uv.x(), Expr(1.0f)) * Less(uv.y(), Expr(1.0f)); // (blocks past the edge: skipped)
-                const Expr v = k.SampleUV(0, uv);
-                const Expr value = fromScene ? Clamp(Log(Max(Luma(v), Expr(1e-5f))) * 1.442695f, Expr(-16.0f), Expr(16.0f)) : v.x();
-                const Expr wgt = fromScene ? inside : inside * v.y();
-                sum = sum + value * wgt, weight = weight + wgt;
-            }
-            return Combine(sum / Max(weight, Expr(1e-6f)), Min(weight, Expr(1.0f)), 0.0f, 1.0f);
+    // This frame's average: log2 luminance at a quarter resolution (4 bilinear taps = a 4x4 block), then one pass
+    // that sums it in workgroup memory (each thread a strided share, a 64-wide tree per group, one partial per
+    // group), and a 1x1 kernel adding the partials - three steps whatever the resolution (it was a 4x4 reduction
+    // chain: six steps at 1080p, each a barrier and a tiny dispatch).
+    const float iw0 = 1.0f / float(scene.desc.width), ih0 = 1.0f / float(scene.desc.height);
+    const gfx::ImageDesc quarter{std::max(1u, (scene.desc.width + 3) / 4), std::max(1u, (scene.desc.height + 3) / 4), gfx::Format::RGBA32F};
+    const Image luminance = f.Kernel("3D exposure luminance", {scene}, quarter, [iw0, ih0](KernelContext& k) {
+        const Expr px = k.Pixel(), inv = k.Uniform({iw0, ih0, 0, 0});
+        Expr sum = Expr(0.0f), weight = Expr(0.0f);
+        for (int t = 0; t < 4; ++t) {
+            const float ox = (t & 1) ? 1.0f : -1.0f, oy = (t & 2) ? 1.0f : -1.0f; // (2x2 texel corners of the 4x4 block)
+            const Expr uv = Combine((px.x() * 4.0f - 2.0f + ox + 1.0f) * inv.x(), (px.y() * 4.0f - 2.0f + oy + 1.0f) * inv.y(), 0.0f, 0.0f);
+            const Expr inside = Less(uv.x(), Expr(1.0f)) * Less(uv.y(), Expr(1.0f)); // (blocks past the edge: skipped)
+            const Expr value = Clamp(Log(Max(Luma(k.SampleUV(0, uv)), Expr(1e-5f))) * 1.442695f, Expr(-16.0f), Expr(16.0f));
+            sum = sum + value * inside, weight = weight + inside;
+        }
+        return Combine(sum / Max(weight, Expr(1e-6f)), Min(weight, Expr(1.0f)), 0.0f, 1.0f);
+    });
+    const std::uint32_t lw = quarter.width, texels = quarter.width * quarter.height;
+    const std::uint32_t groups = std::clamp<std::uint32_t>((texels + 64 * 16 - 1) / (64 * 16), 1u, 64u), threads = groups * 64;
+    const std::uint32_t per = (texels + threads - 1) / threads;
+    const gfx::StorageBuffer partial = f.Storage("3D exposure partial " + tag, groups * 2);
+    const gfx::StorageBuffer partialBufs[] = {partial};
+    const Image luminanceIn[] = {luminance};
+    f.Compute("3D exposure sum", threads, 1, luminanceIn, partialBufs, [lw, texels, threads, per](KernelContext& k) {
+        const int sh = KernelContext::kShared;
+        k.Shared(128); // [0, 64): weighted sums, [64, 128): weights
+        const Expr tid = k.ThreadId().x(), l = gfx::IAnd(tid, gfx::Bits(63u)), g = gfx::IShr(tid, gfx::Bits(6u));
+        const Expr own = k.Loop(int(per), gfx::Combine(0.0f, 0.0f, 0.0f, 0.0f), [&](Expr i, Expr acc) {
+            const Expr idx = gfx::IAdd(tid, gfx::IMul(gfx::ToInt(i), gfx::Bits(threads)));
+            const Expr inside = gfx::Less(gfx::ToFloat(idx), Expr(float(texels)));
+            const Expr v = k.Texel(0, gfx::Combine(gfx::ToFloat(gfx::IMod(idx, gfx::Bits(lw))), gfx::ToFloat(gfx::IDiv(idx, gfx::Bits(lw))), 0.0f, 0.0f));
+            return acc + gfx::Combine(v.x() * v.y(), v.y(), 0.0f, 0.0f) * inside;
         });
-        first = false;
-    }
+        k.StoreWord(sh, l, own.x()), k.StoreWord(sh, gfx::IAdd(l, gfx::Bits(64u)), own.y());
+        k.Loop(6, Expr(0.0f), [&](Expr i, Expr acc) { // the tree: 32, 16 ... 1 threads add their partner's
+            const Expr stride = gfx::IShr(gfx::Bits(32u), gfx::ToInt(i));
+            const Expr active = gfx::Less(gfx::ToFloat(l), gfx::ToFloat(stride));
+            const Expr to = gfx::Select(active, l, gfx::Bits(4096u)); // (inactive threads: past the end - dropped)
+            const Expr a = k.LoadWord(sh, l) + k.LoadWord(sh, gfx::IAdd(l, stride)), w = k.LoadWord(sh, gfx::IAdd(l, gfx::Bits(64u))) + k.LoadWord(sh, gfx::IAdd(gfx::IAdd(l, stride), gfx::Bits(64u)));
+            k.StoreWord(sh, to, a);
+            return acc + k.StoreWord(sh, gfx::IAdd(to, gfx::Bits(64u)), w);
+        });
+        const Expr first = gfx::Select(gfx::Less(gfx::ToFloat(l), Expr(0.5f)), gfx::IMul(g, gfx::Bits(2u)), gfx::Bits(0x0FFFFFFFu)); // (thread 0 of the group writes)
+        k.StoreWord(0, first, k.LoadWord(sh, gfx::Bits(0u)));
+        return k.StoreWord(0, gfx::IAdd(first, gfx::Bits(1u)), k.LoadWord(sh, gfx::Bits(64u)));
+    });
+    Image level = f.Kernel("3D exposure average", {}, partialBufs, one, [groups](KernelContext& k) {
+        const Expr total = k.Loop(int(groups), gfx::Combine(0.0f, 0.0f, 0.0f, 0.0f), [&](Expr i, Expr acc) {
+            const Expr at = gfx::IMul(gfx::ToInt(i), gfx::Bits(2u));
+            return acc + gfx::Combine(k.LoadWord(0, at).x(), k.LoadWord(0, gfx::IAdd(at, gfx::Bits(1u))).x(), 0.0f, 0.0f);
+        });
+        return gfx::Combine(total.x() / gfx::Max(total.y(), Expr(1e-6f)), gfx::Min(total.y(), Expr(1.0f)), 0.0f, 1.0f);
+    });
     f.StoreHistory(avgName, level);
     return state;
 }
@@ -1464,8 +1493,11 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                 const Expr hidden = inside01 * fits * beforeFar * Less(farthest * 1.01f + 0.05f, nearest);
                 inside = inside * (1.0f - hidden);
             }
+            // Each kept instance writes the slot the atomic counter gave it alone; culled ones drop their stores (an index
+            // past the buffer: they used to share one spare slot, a harmless but real race the memory checker found).
+            k.DisjointWrites(1), k.DisjointWrites(4);
             const Expr slot = k.Atomic(gfx::AtomicOp::Add, 2, gfx::ToInt(u.z()), gfx::ToInt(inside));
-            const Expr dst = gfx::IMul(gfx::ToInt(Select(inside - 0.5f, u.x() + gfx::ToFloat(slot), cw.w())), gfx::Bits(16u)); // (culled: the spare slot at the end)
+            const Expr dst = Select(inside - 0.5f, gfx::IMul(gfx::ToInt(u.x() + gfx::ToFloat(slot)), gfx::Bits(16u)), gfx::Bits(0x0FFFFFF0u));
             k.Store(1, dst, c0), k.Store(1, gfx::IAdd(dst, gfx::Bits(4u)), c1), k.Store(1, gfx::IAdd(dst, gfx::Bits(8u)), c2);
             if (withPrev) {
                 for (std::uint32_t c = 0; c < 4; ++c) { k.Store(4, gfx::IAdd(dst, gfx::Bits(c * 4)), k.Load(3, gfx::IAdd(at, gfx::Bits(c * 4)))); }
@@ -1860,6 +1892,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                 const Expr by0 = Min(ny0 * L.y() * d0, ny0 * L.y() * d1), by1 = Max(ny1 * L.y() * d0, ny1 * L.y() * d1);
                 const Expr cell = gfx::ToInt(cz * float(kCx * kCy) + cy * float(kCx) + cx);
                 const Expr list = gfx::IAdd(gfx::Bits(cellsCount * 2), gfx::IMul(cell, gfx::Bits(slots)));
+                k.DisjointWrites(1); // (each thread fills its own cell's list and header; misses go to that list's spare slot)
                 const Expr found = k.LoopWhile(1024, Expr(0.0f), [&](Expr i, Expr count) {
                     const Expr lp = k.Load(0, gfx::IMul(gfx::ToInt(i), gfx::Bits(16u)));
                     const Expr hp = Combine(lp.x(), lp.y(), lp.z(), Expr(1.0f));

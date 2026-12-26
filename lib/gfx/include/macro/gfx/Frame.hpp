@@ -406,6 +406,9 @@ struct FrameStats {
     double compileMs = 0.0, executeMs = 0.0;
     struct StepTime { std::string name; double ms = 0.0; };
     std::vector<StepTime> steps; ///< wall time per executed step (raster, kernels, ...) - the profiler's raw data
+    /// The memory checker (MemoryCheck.cpp), when the plan was compiled: accesses not proven free of races between
+    /// threads of one step (listed in the plan text), and of those the errors (workgroup memory in a LoopWhile).
+    std::uint32_t memoryFindings = 0, memoryErrors = 0;
 };
 
 /// VSync: wait for the display (no tearing, least power). LowLatency: newest frame wins (mailbox; falls back to

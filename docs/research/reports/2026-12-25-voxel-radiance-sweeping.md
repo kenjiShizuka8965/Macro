@@ -30,11 +30,13 @@ Anything we build gets written from scratch.
 **Fit with gfx.** gfx already has storage buffers, image kernels and bounded loops (LoopWhile), so the grid can be
 one or two storage buffers.
 
-**A sweep without shared memory.** Each voxel can gather along each direction instead. That means a bounded march
-of N voxels backwards through the grid, multiplied by transmittance. For a 64x4x64 grid with 8 directions and 64
-steps, that's about 8.4M voxel reads per pass. That's small on any GPU, and it is a plain kernel on every backend:
-Vulkan, Metal, WebGPU and the software one. A real shared-memory sweep could come later as an optimisation where
-the backend has it.
+**The sweep itself, in shared memory (correction, 25 Dec 23:00).** An earlier version of these notes said gfx had
+no shared memory. That was wrong. gfx has workgroup memory on every backend: 16 KB shared by a 64-thread group
+(`KernelContext::Shared`), with barriers inserted automatically. So the sweep can run the way the original does: a
+group of 64 threads owns a row of 64 voxels and carries light along it step by step, reading each voxel once. The
+gather form (each voxel marches back N voxels: about 8.4M reads per pass on 64x4x64 with 8 directions) remains as
+a simple first version and a test reference. Two limits apply: a group is 64 threads along x of one row, and
+shared memory can't be used inside `LoopWhile`, so the sweep uses fixed `Loop`s.
 
 **The pieces we already have:**
 - the clustered light list, for direct analytic lights near the camera

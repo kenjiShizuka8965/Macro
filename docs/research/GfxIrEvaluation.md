@@ -182,7 +182,7 @@ All three native emitters (SPIR-V, MSL, WGSL) and the Slang generator follow the
 
 **Weaknesses:**
 - **No storage buffers with structured types.** The heap is `array<u32>` — all data is uint words. WGSL supports `struct` types in storage buffers, which would be more idiomatic and could enable better driver optimization.
-- **No workgroup memory.** WGSL `var<workgroup>` is not used. For compute kernels that could share data between invocations in a workgroup (e.g. shared texture tiles for a convolution), this is a missed opportunity.
+- **No workgroup memory** *(out of date: since added - `KernelContext::Shared`, 16 KB per 64-thread group on every backend, barriers inserted automatically; see Kernel.hpp)*. WGSL `var<workgroup>` is not used. For compute kernels that could share data between invocations in a workgroup (e.g. shared texture tiles for a convolution), this is a missed opportunity.
 - **Same no-instruction-selection issue.**
 
 ### Slang generator (`SlangGen.cpp`, 95 lines)

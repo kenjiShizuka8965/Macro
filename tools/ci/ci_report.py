@@ -101,7 +101,9 @@ def main():
                 print(f"   vk: {l}")
             if host.get("vulkan_extensions"):
                 vids = [e for e in host["vulkan_extensions"] if "video" in e.lower()]
-                print(f"   vk ext ({len(host['vulkan_extensions'])} relevant): video {' '.join(vids) or 'none'}")
+                print(f"   vk ext ({len(host['vulkan_extensions'])} relevant, {len(host.get('vulkan_extensions_all', []))} in all): video {' '.join(vids) or 'none'}")
+                order = [e for e in host.get("vulkan_extensions_all", host["vulkan_extensions"]) if re.search(r"interlock|tile_image|local_read|rasterization_order", e, re.I)]
+                print(f"   vk ext, pixel order / tile memory (transparency): {' '.join(order) or 'none'}")
         for name, job in cur.get("jobs", {}).items():
             if "skipped" in job:
                 print(f"   {name}: skipped ({job['skipped']})")

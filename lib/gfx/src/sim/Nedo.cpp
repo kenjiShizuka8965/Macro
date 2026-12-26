@@ -1,5 +1,6 @@
 // NeDO on the GPU (Nedo.hpp). Network layout and maths follow nedo/nn/network.py and nedo/energy/kernels.py of the
 // reference release (Apache-2.0); tools/nedo/convert.py lays the weights out as [inputs][outputs] (padded to 4).
+#include <unordered_map>
 #include "macro/gfx/lib/Math.hpp"
 #include "macro/gfx/lib/Nn.hpp"
 #include "macro/gfx/sim/Nedo.hpp"
@@ -363,6 +364,16 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
     const StorageBuffer inertial = f.Storage(name + ".inertial", V * 4);
     // pins and colliders: uniforms (pins as a small buffer)
     std::vector<std::uint32_t>& pinWords = st.pins;
+    // One pin per vertex (the last given wins): the pin step's threads each write their own particle
+    std::vector<std::pair<std::uint32_t, Vec3>> unique;
+    {
+        std::unordered_map<std::uint32_t, std::size_t> at;
+        for (const auto& p : pins) {
+            const auto [it, added] = at.try_emplace(p.first, unique.size());
+            if (added) { unique.push_back(p); } else { unique[it->second] = p; }
+        }
+    }
+    pins = unique;
     pinWords.assign(std::max<std::size_t>(pins.size(), 1) * 4, 0xffffffffu);
     for (std::size_t i = 0; i < pins.size(); ++i) {
         pinWords[i * 4] = pins[i].first, pinWords[i * 4 + 1] = U(pins[i].second.x), pinWords[i * 4 + 2] = U(pins[i].second.y), pinWords[i * 4 + 3] = U(pins[i].second.z);
@@ -406,6 +417,7 @@ StorageBuffer SimulateNedo(FrameBuilder& f, NedoState& st, const XpbdBody& body,
         });
         if (!pins.empty()) {
             f.Compute(name + ".pins", std::uint32_t(pins.size()), 1, {}, pb, [&](KernelContext& k) {
+                k.DisjointWrites(0), k.DisjointWrites(1); // (one pin per vertex: deduplicated above)
                 const Expr pin = k.Load(2, IMul(k.ThreadId().x(), Bits(4)));
                 const Expr target = Combine(pin.y(), pin.z(), pin.w(), Expr(0.0f));
                 k.Store(1, IMul(pin.x(), Bits(4)), target);

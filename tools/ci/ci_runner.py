@@ -221,11 +221,13 @@ def probe(zig):
         info["vulkan_summary"] = [l.strip() for l in out.splitlines() if re.search(r"deviceName|driverName|driverInfo|apiVersion|deviceType", l)][:24]
         code, full, _, _ = run(["vulkaninfo"], timeout=120)
         if code == 0:
-            ext = sorted(set(re.findall(r"\b(VK_(?:KHR|EXT|NV|AMD|MESA)_[A-Za-z0-9_]+)", full)))
+            ext = sorted(set(re.findall(r"\b(VK_(?:KHR|EXT|NV|NVX|AMD|AMDX|MESA|INTEL|QCOM|ARM|IMG|HUAWEI|GOOGLE|VALVE|MSFT|FB|SEC|ANDROID)_[A-Za-z0-9_]+)", full)))
             wanted = re.compile(r"video|ray_query|ray_tracing|acceleration_structure|cooperative_matrix|mesh_shader|"
                                 r"shader_float16|shader_integer_dot|subgroup|descriptor_buffer|shader_atomic|8bit|16bit|"
-                                r"maintenance|external_memory|timeline|buffer_device_address", re.I)
+                                r"maintenance|external_memory|timeline|buffer_device_address|interlock|tile_image|tile_shading|"
+                                r"local_read|rasterization_order|fragment_shading_rate|shader_object", re.I)
             info["vulkan_extensions"] = [e for e in ext if wanted.search(e)]
+            info["vulkan_extensions_all"] = ext # (every device extension vulkaninfo lists: features are picked from these)
     return info
 
 
