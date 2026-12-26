@@ -71,7 +71,7 @@
 29. Real-time denoiser; path tracer with shared materials, NEE, emissive (audit 4.1)
 30. 2D lights + shadows (distance field) [DONE 25 Dec: render/Lights2D, all devices], sprite normal maps [DONE 25 Dec], then radiance cascades 2D [DONE 25 Dec: Lights2D::SetGlobalIllumination, gfx]; 3D radiance sweeping is
     experimental (fragcoord.xyz/s/3nehib5a, user 04:09; newer voxel version vqi61wms, user 25 Dec 22:07: notes + a
-    6-step plan in docs/research/reports/2026-12-25-voxel-radiance-sweeping.md, prototype pending the user's go). Also research (user 25 Dec, a VRChat
+    6-step plan in docs/research/reports/2026-12-25-voxel-radiance-sweeping.md, prototype pending the user's go). [STARTED 26 Dec: steps 1-3 done - gfx::lib::RadianceSweep (S6, 48 directions, shared-memory wavefront sweep) + View3D::RadianceVolume; next: bounces, triangle voxelisation, camera-following cascades, 10k-light stress]. Also research (user 25 Dec, a VRChat
     map maker's note): swept shadows working in fully lightmapped baked scenes, and radiance-cascade fog ("RCFog")
     integration - i.e. dynamic shadows/volumetrics layered over baked lighting
 31. Caustics by light-space ray grids (user 04:09: shoot a small grid of rays from the light through glass, stitch

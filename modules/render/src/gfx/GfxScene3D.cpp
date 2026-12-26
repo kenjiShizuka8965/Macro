@@ -1,4 +1,5 @@
 #include "GfxScene3D.hpp"
+#include "macro/gfx/lib/RadianceSweep.hpp"
 
 #include "macro/gfx/lib/Colour.hpp"
 #include "macro/gfx/lib/Math.hpp"
@@ -415,11 +416,13 @@ Expr EnvironmentAtlas(KernelContext& k, int slot, Expr uv, Expr roughness, Expr 
 struct SsrUse { int depthSlot = -1, historySlot = -1, steps = 24; std::array<std::array<float, 4>, 5> uniforms{}; bool present = false; }; ///< present: its uniforms are in the list (read or not)
 /// Contact shadows: the scene depth (pre-pass: view depth in .x), view-projection rows, (length, thickness, steps).
 struct ContactUse { int depthSlot = -1; std::array<std::array<float, 4>, 5> uniforms{}; };
+/// Radiance sweeping (View3D::RadianceVolume): the ambient-cube image's input slot, the grid (constants in the program).
+struct RadianceUse { int slot = -1; gfx::lib::RadianceGrid grid; float intensity = 1.0f; };
 constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6;
 
 Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
                  int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {},
-                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}, const SsrUse& ssr = {}, const EnvironmentUse& env = {}, const ProbeUse& probes = {}, const ContactUse& contact = {}) {
+                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}, const SsrUse& ssr = {}, const EnvironmentUse& env = {}, const ProbeUse& probes = {}, const ContactUse& contact = {}, const RadianceUse& radiance = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -913,6 +916,9 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
         ambientTerm = albedo * ambient * occlusion + Combine(t1.x(), t1.y(), t1.z(), Expr(0.0f)) * Saturate((Pow(1.0f - nv, Max(t1.w(), Expr(0.5f))) - 0.35f) / 0.1f);
     }
     colour = colour + ambientTerm;
+    if (radiance.slot >= 0) { // the local lights, swept through the grid: diffuse (albedo x irradiance, as the analytic lights' pi cancels)
+        colour = colour + albedo * gfx::lib::SampleRadiance(k, radiance.slot, radiance.grid, world + n * (radiance.grid.cell * 0.5f), n) * radiance.intensity;
+    }
     Expr emissive = Combine(emissiveIn.x(), emissiveIn.y(), emissiveIn.z(), 0.0f);
     if (slot[4] >= 0) { emissive = emissive * tex(4); }
     colour = colour + emissive;
@@ -1005,6 +1011,14 @@ Image GfxScene3D::DrawSoftBodyMesh(gfx::FrameBuilder& f, SoftBodyState& st, cons
 }
 
 namespace {
+std::array<float, 6> BoundingBox(std::span<const Vertex3D> vertices) {
+    std::array<float, 6> b{1e30f, 1e30f, 1e30f, -1e30f, -1e30f, -1e30f};
+    for (const Vertex3D& v : vertices) {
+        const float p[3] = {v.position.x, v.position.y, v.position.z};
+        for (int a = 0; a < 3; ++a) { b[std::size_t(a)] = std::min(b[std::size_t(a)], p[a]), b[std::size_t(a) + 3] = std::max(b[std::size_t(a) + 3], p[a]); }
+    }
+    return vertices.empty() ? std::array<float, 6>{} : b;
+}
 std::array<float, 4> BoundingSphere(std::span<const Vertex3D> vertices) { // (box centre, farthest vertex)
     if (vertices.empty()) { return {0, 0, 0, 0}; }
     Vec3 lo = vertices[0].position, hi = lo;
@@ -1034,7 +1048,7 @@ void GfxScene3D::CreateMesh(std::uint32_t id, const MeshData& data) {
         if (ok) { m.indices.insert(m.indices.end(), data.indices.begin() + std::ptrdiff_t(t), data.indices.begin() + std::ptrdiff_t(t + per)); }
     }
     if (m.skinned) { m.source = data.vertices; }
-    m.bounds = BoundingSphere(data.vertices);
+    m.bounds = BoundingSphere(data.vertices), m.box = BoundingBox(data.vertices);
     BuildSkinVertices(m);
     auto& slot = m_meshes[id];
     m.version = slot.version + 1;
@@ -1049,7 +1063,7 @@ void GfxScene3D::UpdateVertices(std::uint32_t id, std::span<const Vertex3D> vert
     m.vertices.clear();
     for (const Vertex3D& v : vertices) { PushVertex(m.vertices, v); }
     if (m.skinned) { m.source.assign(vertices.begin(), vertices.end()); }
-    m.bounds = BoundingSphere(vertices);
+    m.bounds = BoundingSphere(vertices), m.box = BoundingBox(vertices);
     BuildSkinVertices(m);
     ++m.version; // re-uploaded by the backend
 }
@@ -1729,11 +1743,14 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
     bool sunAssigned = false;
     // Up to 8 lights shade through uniforms (unrolled per light). With more, those 8 are the directional and the
     // shadow-casting ones (in order) and every other spot / point light goes to the clustered path below.
-    const bool clustered = view.lights.size() > 8 && perspective;
+    const bool sweeping = view.radiance.enabled && view.radiance.nx > 0 && view.radiance.ny > 0 && view.radiance.nz > 0 && view.radiance.ny * view.radiance.nz <= 1024;
+    const bool clustered = !sweeping && view.lights.size() > 8 && perspective;
     std::vector<int> uniformIndex(view.lights.size(), -1); // view light -> L index
     std::vector<const Light3D*> clusterLights;
+    std::vector<const Light3D*> sweptLights; // (radiance sweeping: every spot / point light goes through the grid)
     for (std::size_t li = 0; li < view.lights.size(); ++li) {
         const Light3D& l = view.lights[li];
+        if (sweeping && l.type != Light3D::Type::Directional) { sweptLights.push_back(&l); continue; }
         const bool keep = !clustered || l.type == Light3D::Type::Directional || l.shadows;
         if (!keep || L.pos.size() == 8) {
             if (clustered && l.type != Light3D::Type::Directional && clusterLights.size() < 1024) { clusterLights.push_back(&l); }
@@ -2108,6 +2125,45 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
     }
     litUniforms.insert(litUniforms.end(), probeUniforms.begin(), probeUniforms.end());
     litUniforms.insert(litUniforms.end(), decalUniforms.begin(), decalUniforms.end());
+    // Radiance sweeping: the swept lights and what the opaque draws fill (their world bounding boxes) into the grid,
+    // then the sweep; the lit passes read its ambient-cube image.
+    RadianceUse radianceUse;
+    Image radianceImage{};
+    if (sweeping) {
+        const View3D::RadianceVolume& rv = view.radiance;
+        gfx::lib::RadianceGrid grid;
+        grid.nx = std::uint32_t(rv.nx), grid.ny = std::uint32_t(rv.ny), grid.nz = std::uint32_t(rv.nz), grid.cell = std::max(rv.cell, 1e-3f), grid.origin = {rv.origin.x, rv.origin.y, rv.origin.z};
+        gfx::lib::RadianceCells cells(grid);
+        for (const Light3D* l : sweptLights) {
+            const auto c = linear(l->color, l->intensity);
+            cells.AddLight({l->position.x, l->position.y, l->position.z}, {c[0], c[1], c[2]}, rv.lightRadius);
+        }
+        auto addBox = [&](const Mesh& mesh, const Mat4& world) {
+            Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+            for (int corner = 0; corner < 8; ++corner) {
+                const Vec3 p = world.TransformPoint({mesh.box[(corner & 1) ? 3 : 0], mesh.box[(corner & 2) ? 4 : 1], mesh.box[(corner & 4) ? 5 : 2]});
+                lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)}, hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+            }
+            cells.AddBox({lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z});
+        };
+        for (const Draw3D& d : view.draws) {
+            if (d.material.alpha == Material3D::Alpha::Blend || !d.material.castsShadows) { continue; }
+            const auto it = m_meshes.find(d.mesh.value);
+            if (it == m_meshes.end()) { continue; }
+            if (d.instanceCount > 0) {
+                for (std::uint32_t i = 0; i < d.instanceCount && d.firstInstance + i < view.instances.size(); ++i) { addBox(it->second, view.instances[d.firstInstance + i] * d.world); }
+            } else {
+                addBox(it->second, d.world);
+            }
+        }
+        std::vector<std::uint32_t> words(cells.data.size());
+        std::memcpy(words.data(), cells.data.data(), words.size() * 4);
+        auto& kept = m_radianceWords[view.target.value];
+        kept = std::move(words);
+        const gfx::StorageBuffer in = f.Storage("3D radiance cells " + std::to_string(view.target.value), std::uint32_t(kept.size()), kept, m_frame);
+        radianceImage = gfx::lib::SweepRadiance(f, "3D radiance " + std::to_string(view.target.value), grid, in);
+        radianceUse.grid = grid, radianceUse.intensity = rv.intensity;
+    }
     ContactUse contactUse; // (after the decals': the last uniforms, only the opaque passes read them)
     if (contactOn) {
         for (int r = 0; r < 4; ++r) { contactUse.uniforms[std::size_t(r)] = {viewProj.m[0][r], viewProj.m[1][r], viewProj.m[2][r], viewProj.m[3][r]}; }
@@ -2476,6 +2532,8 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             for (int t : decalTexture) { passDecals.slot.push_back(t < 0 ? -1 : first + t); }
             passDecals.uniforms = &decalUniforms;
         }
+        RadianceUse passRadiance;
+        if (radianceImage.IsValid() && !key.hull) { passRadiance = radianceUse, passRadiance.slot = int(textures.size()), textures.push_back(radianceImage); }
         ContactUse passContact;
         if (contactOn && m_depth.IsValid() && !key.blend && !key.hull) { passContact = contactUse, passContact.depthSlot = int(textures.size()), textures.push_back(m_depth); }
         gfx::MeshPass p;
@@ -2506,7 +2564,10 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         const std::string fullKey = programKey + decalKey + (aces ? "A" : "N") + (passAo.slot >= 0 ? "O" + std::to_string(passAo.slot) : "") + (passLocal.slot >= 0 ? "L" + std::to_string(passLocal.slot) : "") + (passCluster.base >= 0 ? "K" + std::to_string(passCluster.base) : "") + (passAtmosphere.slot >= 0 ? "S" + std::to_string(passAtmosphere.slot) : "") + (passSsr.depthSlot >= 0 ? "W" + std::to_string(passSsr.depthSlot) + "." + std::to_string(passSsr.steps) : "") +
                                     (passEnv.atlasSlot >= 0 ? "E" + std::to_string(passEnv.atlasSlot) + "." + std::to_string(passEnv.nextSlot) : "") +
                                     (passProbes.slots.empty() ? std::string() : "P" + std::to_string(passProbes.slots.front()) + "x" + std::to_string(passProbes.slots.size())) +
-                                    (passContact.depthSlot >= 0 ? "c" + std::to_string(passContact.depthSlot) : "") + (passSsr.present ? "w" : "");
+                                    (passContact.depthSlot >= 0 ? "c" + std::to_string(passContact.depthSlot) : "") + (passSsr.present ? "w" : "") +
+                                    (passRadiance.slot >= 0 ? "V" + std::to_string(passRadiance.slot) + "." + std::to_string(passRadiance.grid.nx) + "x" + std::to_string(passRadiance.grid.ny) + "x" +
+                                                                  std::to_string(passRadiance.grid.nz) + "@" + std::to_string(passRadiance.grid.cell) + "," + std::to_string(passRadiance.grid.origin[0]) + "," +
+                                                                  std::to_string(passRadiance.grid.origin[1]) + "," + std::to_string(passRadiance.grid.origin[2]) + "*" + std::to_string(passRadiance.intensity) : "");
         auto program = m_litPrograms.find(fullKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
@@ -2514,7 +2575,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
             k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere, passSsr, passEnv, passProbes, passContact);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere, passSsr, passEnv, passProbes, passContact, passRadiance);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(fullKey, std::move(g)).first;

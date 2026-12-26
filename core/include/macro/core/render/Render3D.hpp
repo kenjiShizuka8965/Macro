@@ -168,6 +168,8 @@ public:
     virtual void SetReflectionProbes(std::span<const ReflectionProbe3D> probes) { (void)probes; }
     /// Read the view being recorded back when the GPU is done (View3D::capture; gfx renderer, else never called).
     virtual void CaptureView(std::function<void(gfx::ImageData&&)> done) { (void)done; }
+    /// Radiance sweeping for this view (View3D::RadianceVolume): local lights through a voxel grid (gfx renderer).
+    virtual void SetRadianceVolume(const View3D::RadianceVolume& volume) { (void)volume; }
 };
 
 } // namespace macro

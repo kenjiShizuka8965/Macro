@@ -3616,6 +3616,54 @@ static void TestUniqueMeshCulling() {
     device->Shutdown();
 }
 
+// Radiance sweeping in the 3D renderer: a point light beside a wall, seen from above. Swept, the floor near the light
+// is about as bright as with the analytic light, and behind the wall it is dark (the analytic light has no shadow).
+static void TestRadianceVolume() {
+    auto device = CreateGfxRenderDevice(GraphicsApi::Software);
+    HeadlessGfxContext context;
+    CHECK(device->Initialize(context));
+    Renderer3D r3(*device);
+    const MeshId floor = r3.CreateMesh(MakePlane({16, 16}));
+    const MeshId wall = r3.CreateMesh(MakeBox({0.4f, 3.0f, 10.0f}));
+    constexpr int N = 96;
+    auto render = [&](bool swept) {
+        const TextureId target = r3.CreateViewTarget(N, N);
+        r3.BeginView(target, Mat4::LookAt({0, 20, 0.01f}, {0, 0, 0}, {0, 0, -1}), Mat4::Orthographic(-8, 8, -8, 8, 0.1f, 50), Color::Black());
+        r3.SetToneMap(View3D::ToneMap::None, 1);
+        r3.SetAmbient(Color::Black(), Color::Black());
+        if (swept) {
+            View3D::RadianceVolume rv;
+            rv.enabled = true, rv.origin = {-8, 0, -8}, rv.cell = 0.5f, rv.nx = 32, rv.ny = 8, rv.nz = 32;
+            r3.SetRadianceVolume(rv);
+        }
+        r3.AddLight(Light3D::Point({-3, 1.5f, 0}, Color::White(), 4.0f, 30.0f));
+        Material3D m;
+        m.baseColor = Color::White(), m.roughness = 1;
+        r3.Draw(floor, m, Mat4::Identity());
+        r3.Draw(wall, m, Mat4::Translation({0, 1.5f, 0}));
+        std::vector<float> px;
+        r3.CaptureView([&](gfx::ImageData&& image) { px = std::move(image.rgba); });
+        r3.EndView();
+        for (int i = 0; i < 3 && px.empty(); ++i) { RenderFrame frame; r3.TakeViews(frame.views3D); device->Execute(frame); }
+        r3.DestroyViewTarget(target);
+        return px;
+    };
+    const auto analytic = render(false), swept = render(true);
+    CHECK(analytic.size() == std::size_t(N) * N * 4 && swept.size() == analytic.size());
+    if (swept.size() != std::size_t(N) * N * 4 || analytic.size() != swept.size()) { device->Shutdown(); return; }
+    auto at = [&](const std::vector<float>& px, float wx, float wz) { // (x right; rows either way: symmetric in z)
+        const int x = std::clamp(int((wx + 8.0f) / 16.0f * N), 0, N - 1), y = std::clamp(int((wz + 8.0f) / 16.0f * N), 0, N - 1);
+        return px[(std::size_t(y) * N + std::size_t(x)) * 4];
+    };
+    const float aNear = at(analytic, -5, 0), sNear = at(swept, -5, 0), aMid = at(analytic, -3, 3), sMid = at(swept, -3, 3);
+    const float aBehind = at(analytic, 3, 0), sBehind = at(swept, 3, 0);
+    std::printf("radiance volume: floor 2 m from the light %.3f (analytic %.3f), 3 m %.3f (%.3f), behind the wall %.3f (%.3f, no shadow)\n",
+                sNear, aNear, sMid, aMid, sBehind, aBehind);
+    CHECK(sNear > 0.4f * aNear && sNear < 2.5f * aNear && sMid > 0.3f * aMid && sMid < 2.5f * aMid);
+    CHECK(sBehind < 0.3f * aBehind);
+    device->Shutdown();
+}
+
 static void TestRenderScale() {
     gfx::Renderer r(nullptr, gfx::CompileOptions{}, gfx::Backend::Software);
     gfx3d::GfxScene3D scene;
@@ -7002,7 +7050,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestRadianceVolume(); TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -7129,6 +7177,7 @@ int main() {
     TestParallaxMapping();
     TestContactShadows();
     TestUniqueMeshCulling();
+    TestRadianceVolume();
     TestGpuCulling();
     TestGpuCulling(gfx::Backend::Vulkan);
     TestOcclusionCulling();

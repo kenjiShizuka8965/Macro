@@ -55,6 +55,7 @@ private:
         gfx::Topology topology = gfx::Topology::Triangles;
         std::uint64_t version = 1;
         std::array<float, 4> bounds{}; ///< bounding sphere in mesh space: centre xyz, radius (GPU culling)
+        std::array<float, 6> box{};    ///< bounding box in mesh space: min xyz, max xyz (radiance sweeping's occupancy)
         /// Skinned meshes, skinned on the GPU: the vertices plus joints (4) and weights (4) - kSkinVertexFloats each,
         /// uploaded once; per frame only the view's joint matrices change. maxJoint: the highest joint index used.
         std::vector<float> skinVertices;
@@ -121,6 +122,7 @@ private:
     std::vector<Skinned> m_skinned;                  ///< this frame's skinned meshes (shadow + lit pass share one)
     std::vector<Vec3> m_skinPos, m_skinNrm, m_skinTan; ///< scratch: skinned source vertices
     std::uint64_t m_frame = 0;      ///< (counts recorded views)
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> m_radianceWords; ///< radiance sweeping: per view target, this frame's grid input (kept until the frame is sent)
     struct RtCache { std::uint64_t hash = 0, version = 0, builtFrame = 0; gfx::RtScene scene; std::vector<std::uint32_t> info; };
     RtCache m_rt; ///< the ray-traced view's BVH (RayTracingSettings)
     struct PathState { std::uint64_t hash = 0; std::uint32_t samples = 0; };

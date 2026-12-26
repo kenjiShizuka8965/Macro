@@ -2339,3 +2339,22 @@
 - Test TestMemoryCheck (gfx): private, loop, word-0 race, neighbour read, div/mod exact path, per-group writer with
   sentinels, declared, LoopWhile error. Engine suites with the checker on: 0 findings left outside the tests' own
   deliberate races and benches too big for the exact path.
+
+## 2026-12-26 01:04 - voxel radiance sweeping, steps 1-3
+- TODO: FTLC compiler (read + build from source, then try the engine) and the neural path tracing experiment.
+- lib/gfx/lib/RadianceSweep (own design, nothing from the FragCoord shader): discrete-ordinates sweep over a voxel
+  grid, S6 level-symmetric directions (48, equal weights), first-order upwind I = (S h + sum |d_a| I_a) /
+  (sigma h + sum |d_a|). One 64-thread group per direction walks the diagonal planes x+y+z = k in the direction's
+  order with the previous / current plane in workgroup memory (fp16 rgb, ny * nz <= 1024); per-direction output,
+  then a resolve into an ambient-cube image (6 faces x rgb per cell, bilinear). SampleRadiance for kernels.
+  RadianceCells on the CPU: AddLight (a sphere of >= 1.5 cells, calibrated so irradiance = intensity / r^2),
+  AddBox (extinction by covered fraction). S4 (24) had strong ray effects; S6 halves them.
+- 3D: View3D::RadianceVolume + IRenderer3D::SetRadianceVolume (new last members: full rebuild, epoch bumped). gfx:
+  every point / spot light goes through the grid (diffuse only, no highlights), occupancy from the opaque draws'
+  world bounding boxes (meshes keep a box now), lit pass adds albedo x irradiance (normal offset half a cell).
+- Tests: gfx TestRadianceSweep (software + vulkan, identical): ring means 0.250 / 0.050 / 0.016 at 2 / 4 / 6 m vs
+  1/r^2 0.250 / 0.063 / 0.028, ray spread +-40% at 4 m, behind a wall 0.003; memory checker clean.
+  module TestRadianceVolume: floor near the light 0.41 vs analytic 0.35, 3 m 0.17 vs 0.13, behind the wall 0.000.
+  lab3d gallery key 4: night + 256 coloured lights drifting over the floor (screenshot checked).
+- Known limits: ray effects far from small lights, AABB occupancy (rotated thin walls block too much), no bounce
+  yet, fixed grid (no camera-following cascades), CPU injection every frame.

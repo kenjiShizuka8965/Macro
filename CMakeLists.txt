@@ -284,6 +284,7 @@ add_library(macro_gfx STATIC
     lib/gfx/src/sim/Nedo.cpp
     lib/gfx/src/lib/Nn.cpp
     lib/gfx/src/lib/Kernels.cpp
+    lib/gfx/src/lib/RadianceSweep.cpp
     lib/gfx/src/lib/Dtypes.cpp
     lib/gfx/src/SpirvEmitter.cpp
     lib/gfx/src/HeapLayout.cpp

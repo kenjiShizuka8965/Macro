@@ -17,6 +17,7 @@
 #include "macro/gfx/lib/Kernels.hpp"
 #include "macro/gfx/lib/Dtypes.hpp"
 #include "macro/gfx/lib/Nn.hpp"
+#include "macro/gfx/lib/RadianceSweep.hpp"
 #include "macro/gfx/lib/Noise.hpp"
 #include "macro/gfx/lib/Colour.hpp"
 #include "macro/gfx/lib/Sampling.hpp"
@@ -2238,6 +2239,62 @@ void TestMemoryCheck() {
     }, 64, 1, 1);
 }
 
+/// Radiance sweeping (lib/RadianceSweep): a light in an empty grid falls off roughly as 1 / r^2 in every direction,
+/// and a wall casts a shadow behind it.
+void TestRadianceSweep() {
+    using namespace gfx::lib;
+    RadianceGrid grid;
+    grid.nx = 32, grid.ny = 8, grid.nz = 32, grid.cell = 0.5f, grid.origin = {0, 0, 0};
+    for (Backend backend : {Backend::Software, kGpu}) {
+        for (bool wall : {false, true}) {
+            RadianceCells cells(grid);
+            cells.AddLight({8.0f, 2.0f, 8.0f}, {1, 1, 1}, 0.75f);
+            if (wall) { cells.AddBox({10.0f, 0.0f, 4.0f}, {10.5f, 4.0f, 12.0f}); }
+            Renderer r(nullptr, CompileOptions{.replay = false, .skipUnchanged = false, .debug = 0}, backend);
+            FrameBuilder& f = r.BeginFrame();
+            std::vector<std::uint32_t> words(cells.data.size());
+            std::memcpy(words.data(), cells.data.data(), words.size() * 4);
+            const StorageBuffer in = f.Storage("cells", std::uint32_t(words.size()), words, 1);
+            const Image cube = SweepRadiance(f, "sweep", grid, in);
+            const ReadbackId id = f.Readback(cube);
+            f.Present(cube);
+            const FrameStats st = r.EndFrame();
+            const ImageData* d = r.Read(id);
+            CHECK(d && st.memoryFindings == 0);
+            if (!d) { continue; }
+            // irradiance at a point for a normal facing back at the light (the ambient cube blended by n^2), on rings
+            // around the light in the y = 2 layer: the ring's mean falls as 1 / r^2, its spread is the ray effect
+            auto face = [&](int f, int x, int z) {
+                const std::size_t row = (std::size_t(f) * grid.ny + 4) * grid.nz + std::size_t(z);
+                return d->rgba[(row * grid.nx + std::size_t(x)) * 4];
+            };
+            auto ring = [&](float radius, float& mean, float& lo, float& hi) {
+                mean = 0, lo = 1e9f, hi = 0;
+                for (int i = 0; i < 32; ++i) {
+                    const float a = 6.2831853f * float(i) / 32.0f, dx = std::cos(a), dz = std::sin(a);
+                    const int x = int((8.0f + dx * radius) / grid.cell), z = int((8.0f + dz * radius) / grid.cell);
+                    const float nx = -dx, nz = -dz;
+                    const float e = nx * nx * face(nx > 0 ? 0 : 1, x, z) + nz * nz * face(nz > 0 ? 4 : 5, x, z);
+                    mean += e / 32.0f, lo = std::min(lo, e), hi = std::max(hi, e);
+                }
+            };
+            float m2, l2, h2, m4, l4, h4, m6, l6, h6;
+            ring(2.0f, m2, l2, h2), ring(4.0f, m4, l4, h4), ring(6.0f, m6, l6, h6);
+            std::printf("radiance sweep (%s%s): ring means at 2 / 4 / 6 m: %.4f %.4f %.4f (1/r^2: %.4f %.4f %.4f); min..max at 4 m %.4f..%.4f, at 6 m %.4f..%.4f\n",
+                        backend == Backend::Software ? "software" : "gpu", wall ? ", wall at x 10" : "", m2, m4, m6, 0.25f, 1.0f / 16.0f, 1.0f / 36.0f, l4, h4, l6, h6);
+            const float behind = face(1, int(12.0f / grid.cell), int(8.0f / grid.cell));
+            if (!wall) {
+                CHECK(m2 > m4 && m4 > m6);
+                CHECK(m2 / m4 > 2.5f && m2 / m4 < 6.0f && m4 / m6 > 1.5f && m4 / m6 < 3.5f); // (1/r^2: 4 and 2.25)
+                CHECK(m4 > 0.5f / 16.0f && m4 < 2.0f / 16.0f);                                   // (within 2x of 1 / r^2)
+            } else {
+                std::printf("radiance sweep: behind the wall %.4f\n", behind);
+                CHECK(behind < 0.3f / 16.0f);
+            }
+        }
+    }
+}
+
 void TestWorkgroupMemory() {
     const std::uint32_t groups = 4096, n = groups * 64;
     std::vector<std::uint32_t> data(n);
@@ -4264,6 +4321,7 @@ int main() {
     run("TestRelease", &TestRelease);
     run("TestStorage", &TestStorage);
     run("TestMemoryCheck", &TestMemoryCheck);
+    run("TestRadianceSweep", &TestRadianceSweep);
     run("TestDisplayEncoding", &TestDisplayEncoding);
     run("TestBakeAo", &TestBakeAo);
     run("TestLoops", &TestLoops);

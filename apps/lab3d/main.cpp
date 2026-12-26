@@ -402,6 +402,7 @@ private:
                 if (m_input->WasKeyPressed(Key::H)) { m_fog = !m_fog; }
                 if (m_input->WasKeyPressed(Key::K)) { m_shadows = !m_shadows; }
                 if (m_input->WasKeyPressed(Key::Num3)) { m_softShadows = !m_softShadows; }
+                if (m_input->WasKeyPressed(Key::Num4)) { m_sweptLights = !m_sweptLights; }
                 if (m_input->WasKeyPressed(Key::T)) { m_rt.shadows = !m_rt.shadows; }
                 if (m_input->WasKeyPressed(Key::P)) { m_ao = !m_ao, m_log->Info("Lab3D", "ambient occlusion {}", m_ao ? "on" : "off"); }
                 if (m_input->WasKeyPressed(Key::O)) { m_rt.hybridShadows = !m_rt.hybridShadows; }
@@ -450,7 +451,7 @@ private:
         if (m_ui.Begin("Lab 3D (F4)", {16, 16}, {330, 430})) {
             m_ui.TextColored(m_ui.style.textDim, Format("scene {}  {:.0f} fps", m_scene, m_dt > 0 ? 1.0f / m_dt : 0.0f));
             if (m_ui.CollapsingHeader("Lighting")) {
-                m_ui.Checkbox("shadows (K)", &m_shadows), m_ui.SameLine(), m_ui.Checkbox("soft+contact (3)", &m_softShadows), m_ui.SameLine(), m_ui.Checkbox("fog (H)", &m_fog);
+                m_ui.Checkbox("shadows (K)", &m_shadows), m_ui.SameLine(), m_ui.Checkbox("soft+contact (3)", &m_softShadows), m_ui.SameLine(), m_ui.Checkbox("256 swept lights (4)", &m_sweptLights), m_ui.SameLine(), m_ui.Checkbox("fog (H)", &m_fog);
                 m_ui.Checkbox("ambient occlusion (P)", &m_ao);
                 m_ui.Checkbox("sky + eclipse (C)", &m_atmosphere);
                 float hour = float(m_hour);
@@ -491,11 +492,22 @@ private:
     /// One 3D view of the current scene into `target` (split screen: once per player).
     void RenderView(TextureId target, const Camera3D& camera) {
         m_r3->BeginView(target, camera, Color::FromHex(m_scene == 3 ? 0x101114FF : 0x8DB4D8FF));
-        m_r3->SetAmbient(Color::FromHex(0x9FB4CCFF), Color::FromHex(0x3A332CFF));
+        if (m_scene == 2 && m_sweptLights) { m_r3->SetAmbient(Color::FromHex(0x10141CFF), Color::FromHex(0x080706FF)); }
+        else { m_r3->SetAmbient(Color::FromHex(0x9FB4CCFF), Color::FromHex(0x3A332CFF)); }
         ShadowSettings sh;
         sh.distance = 40.0f;
         sh.cascades = g_parity ? 1 : 4; // (gfx; the renderer comparison keeps one map like GL)
         sh.softness = m_softShadows ? 0.01f : 0.0f, sh.contactShadows = m_softShadows ? 0.3f : 0.0f; // (key 3: soft + contact shadows)
+        if (m_scene == 2 && m_sweptLights) { // key 4: 256 coloured lights drifting over the gallery floor, through a radiance-sweep grid
+            View3D::RadianceVolume rv;
+            rv.enabled = true, rv.origin = {-16, 0, -12}, rv.cell = 0.5f, rv.nx = 64, rv.ny = 8, rv.nz = 48;
+            m_r3->SetRadianceVolume(rv);
+            for (int i = 0; i < 256; ++i) {
+                const float a = float(i) * 2.399963f + m_time * (0.15f + 0.002f * float(i % 37)), radius = 2.0f + float(i % 16) * 0.8f;
+                const Color c = Color::FromHex(i % 4 == 0 ? 0xFF8A3DFF : i % 4 == 1 ? 0x3D9BFFFF : i % 4 == 2 ? 0x7DFF6BFF : 0xFF5FD2FF);
+                m_r3->AddLight(Light3D::Point({std::cos(a) * radius * 1.2f, 0.4f + 0.3f * float(i % 3), -1.0f + std::sin(a) * radius * 0.6f}, c, 1.2f, 6.0f));
+            }
+        }
         m_r3->SetShadows(sh);
         m_r3->SetAntiAlias(m_aa);
         m_r3->SetBloom(m_bloom);
@@ -659,7 +671,7 @@ private:
             SetNightSky(a, sky);
             m_r3->SetAtmosphere(a);
         } else {
-            m_r3->AddLight(Light3D::Sun({-0.4f, -0.8f, -0.45f}, Color::FromHex(0xFFF1DDFF), 3.0f, m_shadows));
+            m_r3->AddLight(Light3D::Sun({-0.4f, -0.8f, -0.45f}, Color::FromHex(0xFFF1DDFF), m_sweptLights ? 0.08f : 3.0f, m_shadows)); // (key 4: night, the swept lights)
         }
         m_r3->SetRayTracing(m_rt);
         Material3D mirror = Mat(0xE0E4E8FF, 1.0f, 0.03f); // a mirror wall behind the spheres (reflections: Y)
@@ -930,7 +942,7 @@ private:
     float m_accumulator = 0, m_facing = 0, m_dt = 1.0f / 60, m_time = 0;
     float m_yaw = 0, m_pitch = -0.15f;
     Vec3 m_eye{0, 2, 8};
-    bool m_cloth = false, m_liquid = false, m_liquidStarted = false, m_fog = false, m_shadows = true, m_softShadows = false; ///< (soft: key 3, PCSS on gfx)
+    bool m_cloth = false, m_liquid = false, m_liquidStarted = false, m_fog = false, m_shadows = true, m_softShadows = false, m_sweptLights = false; ///< (soft: key 3, PCSS on gfx)
     XpbdBody m_clothBody, m_nedoBody;
     std::shared_ptr<const std::vector<float>> m_nedo;
     bool m_nedoCloth = false, m_toon = false;

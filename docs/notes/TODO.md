@@ -11,6 +11,14 @@
 5. Mud on Turbo Racers grass - done. Open: a separate 3D demo app for vehicles/ropes/aero/snow.
 6. Colour-vision filter (3D renderer, gfx backend) + settings - done. Open: 2D/UI overlays, GL/software renderers.
 
+## New 26 Dec 00:43 (user)
+- [ ] FTLC compiler (github.com/rysana-os/ftlc, MIT, all source in the repo, no vendored deps): read the source, build
+      it from source (docs/build.md) in its own directory, then try the engine with it - build time, binary size,
+      ops / perf numbers vs zig's clang; note C++20 coverage, wasm and Windows output, flags. Vendor claims unverified.
+- [ ] Neural path tracing experiment (radiance caching family, ~10K-param MLP learned online per scene or baked):
+      gfx MLP training kernels (forward / backward / Adam, fused in workgroup memory) with a function-fitting test,
+      then a neural radiance cache in the lab3d gallery vs the current RT; after voxel radiance sweeping.
+
 ## A. TODO prune - done 24 Dec 17:40 (this file)
 
 ## B. Deadlines (Turbo Racers by 1 Jan; coursework Part 2 due Mon 4 Jan 2027 23:59)

@@ -145,3 +145,7 @@ speckle on open ground or on the spikes' lit sides.)
 
 2D GI: stress --scenario radiance2d --renderer gfx: coloured glows around moving discs, soft shadows behind pillars
 that widen with distance, light bleeding round corners, no dark rings around pillars. --renderer gl: the direct lights.
+
+Swept lights: lab3d --renderer gfx, F2, key 4: night falls and 256 coloured lights drift over the floor; pools of
+colour on the ground and on the spikes, soft dark areas behind the spikes and the wall, no flicker or noise. Faint
+star-like streaks around single lights at a distance are the method's known ray effect.

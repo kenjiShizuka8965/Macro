@@ -421,6 +421,18 @@ struct View3D {
     /// gfx::ImageData) when the GPU is done, some frames later. Probe capture uses it.
     std::function<void(gfx::ImageData&&)> capture;
     float shadowDepthRange = 0.0f, shadowExtent = 0.0f; ///< metres the (single) sun shadow map's depth and width span (front end)
+    /// Radiance sweeping (gfx renderer; gfx::lib::RadianceSweep): point and spot lights carried through a voxel grid
+    /// instead of shaded one by one - any number of lights at the grid's fixed cost, soft shadows from what the
+    /// opaque draws' bounding boxes fill, no noise. Diffuse only (their highlights are not drawn); the sun stays
+    /// analytic. The grid sits at `origin` (its minimum corner), `cell` metres per cell, ny * nz <= 1024.
+    struct RadianceVolume {
+        bool enabled = false;
+        Vec3 origin{};
+        float cell = 0.5f;
+        int nx = 64, ny = 16, nz = 64;
+        float intensity = 1.0f;
+        float lightRadius = 0.0f; ///< metres each light is spread over (0: 1.5 cells)
+    } radiance;
 };
 
 } // namespace macro
