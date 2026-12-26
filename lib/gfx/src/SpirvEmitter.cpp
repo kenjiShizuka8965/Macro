@@ -262,7 +262,7 @@ public:
         Emit(m.globals, OpVariable, {m.Global(OpTypePointer, {ScStorageBuffer, tHeap4}), m_heap4, ScStorageBuffer});
         Emit(m.annotations, OpDecorate, {tWords4, DecArrayStride, 16});
         Emit(m.annotations, OpMemberDecorate, {tHeap4, 0, DecOffset, 0});
-        if (m_fragment || m_vertex) { Emit(m.annotations, OpMemberDecorate, {tHeap4, 0, DecNonWritable}); }
+        if (m_vertex || (m_fragment && !(m_graph.OpKinds() & 4u))) { Emit(m.annotations, OpMemberDecorate, {tHeap4, 0, DecNonWritable}); } // (fragment stores: writable)
         Emit(m.annotations, OpDecorate, {tHeap4, DecBlock});
         Emit(m.annotations, OpDecorate, {m_heap4, DecDescriptorSet, 0});
         Emit(m.annotations, OpDecorate, {m_heap4, DecBinding, 0});
@@ -323,7 +323,7 @@ public:
         Emit(m.annotations, OpDecorate, {tWords, DecArrayStride, 4});
         Emit(m.annotations, OpMemberDecorate, {tHeap, 0, DecOffset, 0});
         // Raster stages only read the heap (writes there need the fragmentStoresAndAtomics feature).
-        if (m_fragment || m_vertex) { Emit(m.annotations, OpMemberDecorate, {tHeap, 0, DecNonWritable}); }
+        if (m_vertex || (m_fragment && !(m_graph.OpKinds() & 4u))) { Emit(m.annotations, OpMemberDecorate, {tHeap, 0, DecNonWritable}); }
         Emit(m.annotations, OpDecorate, {tHeap, DecBlock});
         Emit(m.annotations, OpDecorate, {m_heap, DecDescriptorSet, 0});
         Emit(m.annotations, OpDecorate, {m_heap, DecBinding, 0});
@@ -342,6 +342,8 @@ public:
             // no execution mode
         } else if (m_fragment) {
             Emit(m.executionModes, OpExecutionMode, {main, ModeOriginUpperLeft});
+            // a fragment program with stores / atomics: depth tested before it runs (else hidden fragments would write too)
+            if (m_fragment && (m_graph.OpKinds() & 4u)) { Emit(m.executionModes, OpExecutionMode, {main, 9u /* EarlyFragmentTests */}); }
         } else {
             // Shared memory: groups of 64 threads along x, as the software backend's lanes. Compute steps reading no
             // native (tiled) texture too: a wave then covers 64 consecutive threads - one contiguous run of a linear

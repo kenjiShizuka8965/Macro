@@ -17,6 +17,7 @@
 //
 // Lights are spread over a few cells when injected (a point is smaller than a cell); the discrete directions still
 // show faint "ray effect" streaks far from small, bright lights - the price of no noise and no per-light cost.
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <span>

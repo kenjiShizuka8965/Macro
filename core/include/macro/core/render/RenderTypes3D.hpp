@@ -437,6 +437,11 @@ struct View3D {
         /// lighting near the player wherever they go, at the grid's fixed size.
         bool followCamera = false;
     } radiance;
+    /// Order-independent transparency (gfx, where fragment programs can write storage - Vulkan, Metal, software): each
+    /// pixel keeps up to this many transparent layers (2-8), sorted and blended by depth after the transparent draws,
+    /// so a mesh that overlaps itself (a tangled tube, foliage, hair) blends right. 0 = draws sorted back to front by
+    /// their centres (the default; also the fallback where the device has no fragment stores - WebGPU, OpenGL).
+    int transparencyLayers = 0;
 };
 
 } // namespace macro

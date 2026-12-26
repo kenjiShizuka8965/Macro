@@ -120,7 +120,7 @@ public:
         c.device = m_deviceName;
         auto family = [&](NSUInteger f) { return Send<bool, NSUInteger>(m_device, "supportsFamily:", f); };
         constexpr NSUInteger kApple7 = 1007, kApple9 = 1009, kMetal3 = 5001;
-        c.subgroupSize = 32, c.float16 = true, c.int64 = true;
+        c.subgroupSize = 32, c.float16 = true, c.int64 = true, c.fragmentStores = true;
         c.matrixUnits = family(kApple7);                                  // simdgroup_matrix (M1 and later)
         c.tensorOps = TensorOpsAvailable();                               // Metal 4 tensor ops (macOS 26+: a probe kernel compiles)
         c.rayQuery = m_rayQuery; // (enabled: supportsRaytracing, Metal 3 argument buffers, MACRO_GFX_RAY_QUERY not 0)

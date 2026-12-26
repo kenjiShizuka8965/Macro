@@ -113,6 +113,7 @@ FrameBuilder& Renderer::BeginFrame() {
     m->frame.Reset();
     m->frame.SetHostComputeAvailable(m->backend->SupportsHostCompute() && !std::getenv("MACRO_GFX_NO_HOST_COMPUTE")); // (A/B: interpreted kernels)
     m->frame.SetHardwareRayQuery(m->backend->SupportsRayQuery() && !std::getenv("MACRO_GFX_NO_RAY_QUERY")); // (A/B: the BVH walk)
+    m->frame.SetFragmentStores(m->backend->Capabilities().fragmentStores);
     return m->frame;
 }
 
@@ -142,11 +143,13 @@ FrameStats Renderer::EndFrame() {
                 return stats;
             }
         }
-        // storage ops: kernels and compute steps only (raster programs: later), on backends that have them
+        // storage ops: kernels and compute steps, mesh passes reading buffers, and fragment programs of mesh passes
+        // writing them where the device can (GpuCapabilities::fragmentStores: per-pixel lists; vertex programs only read)
         const bool memoryOps = ((n.kernel.OpKinds() | n.vertexProgram.OpKinds()) & 2u) != 0;
         const bool storageNode = n.kind == NodeKind::Storage || n.kind == NodeKind::Compute || memoryOps;
-        // Mesh passes read buffers (no stores / atomics there yet: their order against other draws is not defined).
-        const bool rasterReads = n.kind == NodeKind::Raster && n.mesh && ((n.kernel.OpKinds() | n.vertexProgram.OpKinds()) & 4u) == 0;
+        const bool fragmentWrites = (n.kernel.OpKinds() & 4u) != 0;
+        const bool rasterReads = n.kind == NodeKind::Raster && n.mesh && (n.vertexProgram.OpKinds() & 4u) == 0 &&
+                                 (!fragmentWrites || m->frame.FragmentStores());
         if (storageNode && (!m->backend->SupportsStorage() || (memoryOps && n.kind != NodeKind::Kernel && n.kind != NodeKind::Compute && !rasterReads))) {
             LogPrintf(LogLevel::Warning, "[gfx] frame skipped: '%s' uses storage buffers, which %s\n", n.name.c_str(),
                          m->backend->SupportsStorage() ? "only kernels and compute steps can access so far" : ("the " + m->backend->Name() + " backend does not run yet").c_str());

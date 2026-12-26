@@ -3521,6 +3521,68 @@ static void TestParallaxMapping() {
 
 // Contact shadows: with a coarse shadow map a small cube barely shades the floor beside it; a short screen-space ray
 // towards the sun puts the dark gap back right at its foot.
+// Order-independent transparency: a red and a blue pane cross in an X in front of the camera. Sorted draws put one
+// pane over the other everywhere; with per-pixel layers the left half shows the pane in front there and the right
+// half the other one. Off where the device can't write storage from fragment programs (then it stays sorted).
+static void TestTransparencyLayers(gfx::Backend backend = gfx::Backend::Software) {
+    gfx::Renderer r(nullptr, gfx::CompileOptions{}, backend);
+    gfx3d::GfxScene3D scene;
+    scene.CreateMesh(1, MakeBox({2.0f, 2.0f, 0.001f}));
+    constexpr int N = 64;
+    auto render = [&](int layers, bool wall) {
+        View3D v;
+        v.width = N, v.height = N, v.target = TextureId{51};
+        v.cameraPosition = {0, 0, 4};
+        v.view = Mat4::LookAt(v.cameraPosition, {0, 0, 0}), v.projection = Mat4::Perspective(0.8f, 1.0f, 0.1f, 50.0f);
+        v.antiAlias = View3D::AntiAlias::None;
+        v.toneMap = View3D::ToneMap::None;
+        v.transparencyLayers = layers;
+        Draw3D a, b;
+        a.mesh = b.mesh = MeshId{1};
+        a.material.unlit = b.material.unlit = true;
+        a.material.alpha = b.material.alpha = Material3D::Alpha::Blend;
+        a.material.baseColor = Color{1, 0, 0, 0.7f}, b.material.baseColor = Color{0, 0, 1, 0.7f};
+        a.world = Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, 0.6f)), b.world = Mat4::Rotation(Quat::AxisAngle({0, 1, 0}, -0.6f));
+        v.draws = {a, b};
+        if (wall) { // an opaque grey card in front of the right half: the layers behind it must not show (early depth test)
+            Draw3D c;
+            c.mesh = MeshId{1}, c.material.unlit = true, c.material.baseColor = Color{0.5f, 0.5f, 0.5f, 1};
+            c.world = Mat4::Translation({0.4f, 0, 1.5f}) * Mat4::Scale({0.5f, 0.5f, 1});
+            v.draws.insert(v.draws.begin(), c); // (opaque draws first, as the Renderer3D front end orders them)
+        }
+        std::vector<float> px;
+        for (int frame = 0; frame < 3; ++frame) { // (the last of three: a readback can arrive a frame or two later)
+            gfx::FrameBuilder& f = r.BeginFrame();
+            const gfx::Image img = scene.Record(f, v, [](TextureId) { return gfx::Image{}; });
+            const gfx::ReadbackId id = f.Readback(img);
+            f.Present(img);
+            r.EndFrame();
+            scene.EndFrame();
+            if (const gfx::ImageData* c = r.Read(id)) { px = c->rgba; }
+        }
+        return px;
+    };
+    auto redMinusBlue = [&](const std::vector<float>& px, int x0, int x1) {
+        double sum = 0; int n = 0;
+        for (int y = 28; y < 36; ++y) { for (int x = x0; x < x1; ++x, ++n) { const std::size_t i = (std::size_t(y) * N + std::size_t(x)) * 4; sum += px[i] - px[i + 2]; } }
+        return n ? sum / n : 0.0;
+    };
+    const bool can = r.Capabilities().fragmentStores;
+    const auto sorted = render(0, false), layered = render(4, false), occluded = render(4, true);
+    CHECK(sorted.size() == std::size_t(N) * N * 4 && layered.size() == sorted.size());
+    if (layered.size() == sorted.size() && !sorted.empty()) {
+        const double sL = redMinusBlue(sorted, 14, 24), sR = redMinusBlue(sorted, 40, 50);
+        const double lL = redMinusBlue(layered, 14, 24), lR = redMinusBlue(layered, 40, 50);
+        std::printf("transparency layers (%s): sorted red-blue left %.3f right %.3f; layered left %.3f right %.3f\n",
+                    backend == gfx::Backend::Vulkan ? "vulkan" : "software", sL, sR, lL, lR);
+        const std::size_t at = (32u * N + 45u) * 4; // (a pixel the card covers)
+        std::printf("  behind an opaque card: %.3f %.3f %.3f (the card: 0.214, sRGB 0.5)\n", occluded[at], occluded[at + 1], occluded[at + 2]);
+        CHECK(std::fabs(occluded[at] - 0.214f) < 0.01f && std::fabs(occluded[at + 2] - 0.214f) < 0.01f);
+        CHECK(sL * sR > 0);                                   // sorted: one pane wins on both sides
+        if (can) { CHECK(lL * lR < 0 && std::fabs(lL) > 0.1 && std::fabs(lR) > 0.1); } // layered: each side its nearer pane
+    }
+}
+
 static void TestContactShadows() {
     auto device = CreateGfxRenderDevice(GraphicsApi::Software);
     HeadlessGfxContext context;
@@ -7057,7 +7119,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestRadianceVolume(); TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestTransparencyLayers(); TestTransparencyLayers(gfx::Backend::Vulkan); TestRadianceVolume(); TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -7185,6 +7247,7 @@ int main() {
     TestContactShadows();
     TestUniqueMeshCulling();
     TestRadianceVolume();
+    TestTransparencyLayers();
     TestGpuCulling();
     TestGpuCulling(gfx::Backend::Vulkan);
     TestOcclusionCulling();

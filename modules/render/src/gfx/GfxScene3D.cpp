@@ -418,11 +418,13 @@ struct SsrUse { int depthSlot = -1, historySlot = -1, steps = 24; std::array<std
 struct ContactUse { int depthSlot = -1; std::array<std::array<float, 4>, 5> uniforms{}; };
 /// Radiance sweeping (View3D::RadianceVolume): the ambient-cube image's input slot, the grid (constants in the program).
 struct RadianceUse { int slot = -1; gfx::lib::RadianceGrid grid; float intensity = 1.0f; };
+/// Order-independent transparency: the per-pixel counters and layer buffers (pass buffer indices) and K.
+struct OitUse { int counters = -1, layers = -1, k = 4; };
 constexpr std::size_t kMaxDecals = 16, kMaxDecalTextures = 4, kDecalUniforms = 6;
 
 Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, const LightUniforms& L, bool blend, bool mask, bool extended, bool toon,
                  int fogBuffer = -1, const std::vector<std::array<float, 4>>* fogUniforms = nullptr, const RtUse& rt = {}, const DecalUse& decals = {},
-                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}, const SsrUse& ssr = {}, const EnvironmentUse& env = {}, const ProbeUse& probes = {}, const ContactUse& contact = {}, const RadianceUse& radiance = {}) {
+                 const ToneUse& tone = {}, const AoUse& ao = {}, const LocalShadowUse& localShadow = {}, const ClusterUse& cluster = {}, const AtmosphereUse& atmosphere = {}, const SsrUse& ssr = {}, const EnvironmentUse& env = {}, const ProbeUse& probes = {}, const ContactUse& contact = {}, const RadianceUse& radiance = {}, const OitUse& oit = {}) {
     // Every uniform first, in LitUniformValues order (a cached program is fed by index); the fog's after them.
     std::vector<Expr> U;
     for (const auto& v : LitUniformValues(L)) { U.push_back(k.Uniform(v)); }
@@ -506,8 +508,9 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
     // Unlit: the colour as given on screen, so pre-inverted through the tone map that follows the passes.
     // (uInvExposure: 1 / exposure, the display peak, 1 / peak - the tone map is peak * ACES(x / peak))
     const Expr ib = base * uInvExposure.z(), ip = uInvExposure.x() * uInvExposure.y();
-    const Expr unlitColour = tone.aces ? Combine(AcesInverse(ib.x()), AcesInverse(ib.y()), AcesInverse(ib.z()), 1.0f) * Combine(ip, ip, ip, 1.0f)
-                                       : Combine(base.x(), base.y(), base.z(), 1.0f);
+    // (alpha as given: an unlit blended material is see-through too; opaque passes set alpha to 1 later anyway)
+    const Expr unlitColour = tone.aces ? Combine(AcesInverse(ib.x()) * ip, AcesInverse(ib.y()) * ip, AcesInverse(ib.z()) * ip, base.w())
+                                       : Combine(base.x(), base.y(), base.z(), base.w());
     Expr metallic = material.x(), roughness = material.y();
     if (slot[1] >= 0) {
         const Expr mr = tex(1);
@@ -942,6 +945,21 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
     const Expr masked = Select(extra.y(), Combine(lit.x(), lit.y(), lit.z(), Expr(1.0f)), lit);
     Expr result = Select(emissiveIn.w(), unlitColour, masked);
     if (!blend) { result = Combine(result.x(), result.y(), result.z(), Expr(1.0f)); } // opaque: texture alpha is not coverage
+    if (blend && oit.counters >= 0) { // order-independent: this fragment goes into its pixel's list (sorted and blended later)
+        k.DisjointWrites(oit.layers); // (each fragment writes the slot its atomic counter gave it)
+        const Expr px = k.Pixel();
+        const Expr pixel = gfx::IAdd(gfx::IMul(gfx::ToInt(Floor(px.y())), gfx::ToInt(px.z())), gfx::ToInt(Floor(px.x())));
+        const Expr slot = k.Atomic(gfx::AtomicOp::Add, oit.counters, pixel, gfx::Bits(1u));
+        const Expr kept = Less(gfx::ToFloat(slot), Expr(float(oit.k)));
+        const Expr at = Select(kept, gfx::IMul(gfx::IAdd(gfx::IMul(pixel, gfx::Bits(std::uint32_t(oit.k))), slot), gfx::Bits(3u)), gfx::Bits(0x0FFFFFF0u));
+        const Expr a = Saturate(result.w());
+        const Expr toward = Combine(world.x(), world.y(), world.z(), 0.0f) - Combine(uCamera.x(), uCamera.y(), uCamera.z(), 0.0f);
+        const Expr dist = Sqrt(Max(Dot3(toward, toward), Expr(1e-12f)));
+        k.StoreWord(oit.layers, at, gfx::PackHalf2(Combine(result.x() * a, result.y() * a, Expr(0.0f), Expr(0.0f))));
+        k.StoreWord(oit.layers, gfx::IAdd(at, gfx::Bits(1u)), gfx::PackHalf2(Combine(result.z() * a, a, Expr(0.0f), Expr(0.0f))));
+        k.StoreWord(oit.layers, gfx::IAdd(at, gfx::Bits(2u)), dist);
+        return k.Finish(Combine(Expr(0.0f), Expr(0.0f), Expr(0.0f), Expr(0.0f))); // (nothing drawn: additive zero; Finish keeps the stores)
+    }
     // Only alpha-tested materials get a discard: in any other program it would turn off early depth testing (and
     // hidden-surface removal on tile-based GPUs), shading every hidden pixel of the overdraw.
     if (!mask) { return result; }
@@ -2404,6 +2422,22 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
     //    front to back, then blended back to front).
     Image colour{};
     bool depthCleared = false;
+    // Order-independent transparency: per-pixel counters (cleared each frame) and up to K layers per pixel (rgba fp16
+    // premultiplied + distance: 3 words each); the transparent passes fill them, a resolve sorts and blends after.
+    const int oitLayers = std::clamp(view.transparencyLayers, 0, 8);
+    const bool oitOn = oitLayers > 0 && f.FragmentStores();
+    gfx::StorageBuffer oitCounters{}, oitLayersBuf{};
+    bool oitUsed = false;
+    if (oitOn) {
+        const std::uint32_t pixels = target.width * target.height;
+        const std::string tag = std::to_string(view.target.value);
+        oitCounters = f.Storage("3D oit counters " + tag, (pixels + 3) & ~3u); // (cleared four words a thread)
+        oitLayersBuf = f.Storage("3D oit layers " + tag, pixels * std::uint32_t(oitLayers) * 3);
+        const gfx::StorageBuffer clearBufs[] = {oitCounters};
+        f.Compute("3D oit clear", (pixels + 3) / 4, 1, {}, clearBufs, [](KernelContext& k) {
+            return k.Store(0, gfx::IMul(k.ThreadIndex(), gfx::Bits(4u)), Combine(Expr(0.0f), Expr(0.0f), Expr(0.0f), Expr(0.0f)));
+        });
+    }
     const std::string ssrHistoryName = "3D ssr colour " + std::to_string(view.target.value);
     const Image ssrHistory = ssrOn && m_depth.IsValid() ? f.History(ssrHistoryName, target) : Image{}; // (last frame's scene, before post effects)
     if (envOn && envView.drawBackground && envView.background.IsValid() && view.projection.m[3][3] == 0.0f) { // the environment picture behind everything
@@ -2590,6 +2624,12 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             passCluster.base = int(passBuffers.size()), passCluster.params = clusterParams, passCluster.depthRow = clusterRange;
             passBuffers.push_back(clusterLightBuffer), passBuffers.push_back(clusterBuffer);
         }
+        OitUse passOit;
+        if (oitOn && key.blend && !key.hull) {
+            passOit.counters = int(passBuffers.size()), passOit.layers = passOit.counters + 1, passOit.k = oitLayers;
+            passBuffers.push_back(oitCounters), passBuffers.push_back(oitLayersBuf);
+            oitUsed = true;
+        }
         p.buffers = passBuffers;
         // The program is built once per shape and reused (building it took ~0.1 ms of CPU per pass per frame: 4 ms for
         // Sponza's material passes); this frame's camera and light values go in as the pass's uniforms.
@@ -2604,7 +2644,8 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
                                     (passContact.depthSlot >= 0 ? "c" + std::to_string(passContact.depthSlot) : "") + (passSsr.present ? "w" : "") +
                                     (passRadiance.slot >= 0 ? "V" + std::to_string(passRadiance.slot) + "." + std::to_string(passRadiance.grid.nx) + "x" + std::to_string(passRadiance.grid.ny) + "x" +
                                                                   std::to_string(passRadiance.grid.nz) + "@" + std::to_string(passRadiance.grid.cell) + "," + std::to_string(passRadiance.grid.origin[0]) + "," +
-                                                                  std::to_string(passRadiance.grid.origin[1]) + "," + std::to_string(passRadiance.grid.origin[2]) + "*" + std::to_string(passRadiance.intensity) : "");
+                                                                  std::to_string(passRadiance.grid.origin[1]) + "," + std::to_string(passRadiance.grid.origin[2]) + "*" + std::to_string(passRadiance.intensity) : "") +
+                                    (passOit.counters >= 0 ? "O" + std::to_string(passOit.counters) + "." + std::to_string(passOit.k) : "");
         auto program = m_litPrograms.find(fullKey);
         if (program == m_litPrograms.end()) {
             if (m_litPrograms.size() >= 512) { m_litPrograms.clear(); } // (bounded: shapes rarely change)
@@ -2612,7 +2653,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
             std::vector<std::array<float, 4>> scratch;
             KernelContext k(*g, scratch);
             k.SetHardwareRayQuery(f.HardwareRayQuery()); // (RtTrace's lowering must match RtUpload's buffers: ray queries or a BVH)
-            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere, passSsr, passEnv, passProbes, passContact, passRadiance);
+            Expr root = LitFragment(k, slot, shadowSlot, L, key.blend, key.mask, key.extended, key.toon, fogBuffer, &fogUniforms, passRt, passDecals, toneUse, passAo, passLocal, passCluster, passAtmosphere, passSsr, passEnv, passProbes, passContact, passRadiance, passOit);
             if (!root.graph) { root = k.Const(root.constant, root.constant, root.constant, root.constant); }
             g->root = root.id;
             program = m_litPrograms.emplace(fullKey, std::move(g)).first;
@@ -2620,7 +2661,7 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         p.fragment = program->second.get();
         p.uniforms = litUniforms;
         p.textures = textures, p.draws = draws;
-        p.blend = key.blend ? gfx::Blend::Alpha : gfx::Blend::Opaque;
+        p.blend = passOit.counters >= 0 ? gfx::Blend::Additive : key.blend ? gfx::Blend::Alpha : gfx::Blend::Opaque; // (OIT: the list, nothing drawn)
         p.base = colour;
         p.clear = clearScene;
         p.depth = depthName;
@@ -2632,6 +2673,39 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         colour = f.RasterMeshes("3D lit", target, p);
         ++m_passes;
         i = j;
+    }
+    if (oitUsed && colour.IsValid()) { // the transparent layers, nearest first, over what the opaque passes drew
+        const gfx::StorageBuffer resolveBufs[] = {oitCounters, oitLayersBuf};
+        const Image under[] = {colour};
+        const int K = oitLayers;
+        colour = f.Kernel("3D oit resolve", under, resolveBufs, colour.desc, [K](KernelContext& k) {
+            const Expr px = k.Pixel();
+            const Expr pixel = gfx::IAdd(gfx::IMul(gfx::ToInt(Floor(px.y())), gfx::ToInt(px.z())), gfx::ToInt(Floor(px.x())));
+            const Expr count = Min(gfx::ToFloat(k.LoadWord(0, pixel).x()), Expr(float(K)));
+            std::vector<Expr> c(static_cast<std::size_t>(K), Expr(0.0f)), d(static_cast<std::size_t>(K), Expr(0.0f));
+            for (int i = 0; i < K; ++i) {
+                const Expr at = gfx::IMul(gfx::IAdd(gfx::IMul(pixel, gfx::Bits(std::uint32_t(K))), gfx::Bits(std::uint32_t(i))), gfx::Bits(3u));
+                const Expr rg = gfx::UnpackHalf2(k.LoadWord(1, at).x()), ba = gfx::UnpackHalf2(k.LoadWord(1, gfx::IAdd(at, gfx::Bits(1u))).x());
+                const Expr valid = Less(Expr(float(i)), count);
+                c[std::size_t(i)] = Select(valid, Combine(rg.x(), rg.y(), ba.x(), ba.y()), Expr(0.0f));
+                d[std::size_t(i)] = Select(valid, k.LoadWord(1, gfx::IAdd(at, gfx::Bits(2u))).x(), Expr(1e30f)); // (empty slots: farthest, clear)
+            }
+            for (int a = 0; a < K; ++a) { // sorting network (odd-even transposition: K passes), nearest first
+                for (int b = a % 2; b + 1 < K; b += 2) {
+                    const Expr swap = Less(d[std::size_t(b + 1)], d[std::size_t(b)]);
+                    const Expr d0 = Select(swap, d[std::size_t(b + 1)], d[std::size_t(b)]), d1 = Select(swap, d[std::size_t(b)], d[std::size_t(b + 1)]);
+                    const Expr c0 = Select(swap, c[std::size_t(b + 1)], c[std::size_t(b)]), c1 = Select(swap, c[std::size_t(b)], c[std::size_t(b + 1)]);
+                    d[std::size_t(b)] = d0, d[std::size_t(b + 1)] = d1, c[std::size_t(b)] = c0, c[std::size_t(b + 1)] = c1;
+                }
+            }
+            Expr acc = Expr(0.0f), through = Expr(1.0f); // front to back: premultiplied colour, transmittance
+            for (int i = 0; i < K; ++i) {
+                acc = acc + c[std::size_t(i)] * through;
+                through = through * (1.0f - c[std::size_t(i)].w());
+            }
+            const Expr behind = k.Sample(0);
+            return Combine(acc.x() + behind.x() * through.x(), acc.y() + behind.y() * through.x(), acc.z() + behind.z() * through.x(), behind.w());
+        });
     }
     if (!colour.IsValid()) { // nothing drawn: the clear colour
         gfx::MeshPass p{.vertexFloats = kVertexFloats, .instanceFloats = kRecordFloats, .vertex = &LitVertex(), .varyings = kVaryings,

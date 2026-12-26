@@ -2382,3 +2382,19 @@
   142 ms (CPU emulation) - real GPU numbers from the CI ops job.
 - Tests: module radiance volume 0.45 vs analytic 0.35 (bounce off: calibration), bounce by the wall 0.164 vs 0.088,
   following the camera identical; gfx bounce 0.187 red. Full suites, lint, fuzz-short pass.
+
+## 2026-12-26 03:06 - Order-independent transparency (per-pixel layer lists)
+- gfx: fragment programs of mesh passes may write storage buffers where the device can
+  (GpuCapabilities::fragmentStores / FrameBuilder::FragmentStores): Vulkan (fragmentStoresAndAtomics, enabled at
+  device creation), Metal, software. Such fragments run with early depth tests (SPIR-V EarlyFragmentTests, MSL
+  [[early_fragment_tests]], software: stores masked to covered + depth-passing lanes). Renderer validation allows them
+  (it skipped such frames before). WebGPU (vertex stage needs the heap read-only) and GL: off -> sorted draws.
+- View3D::transparencyLayers (0 = sorted, 2-8) + IRenderer3D::SetTransparencyLayers (core header: epoch bumped).
+  GfxScene3D: counters cleared per frame, blended passes append premultiplied fp16 rgba + distance into the pixel's
+  K slots (atomic counter; overflow beyond K dropped), output nothing (additive 0); "3D oit resolve" sorts the K
+  layers (odd-even network) and composites front to back over the opaque colour.
+- Fixed: unlit blended materials ignored alpha (unlit colour had alpha 1).
+- Fixed: RadianceSweep.hpp missing <algorithm> (wasm build).
+- Test (module culling + full): two crossing panes - sorted: one pane wins both sides; layered: red in front on the
+  left (+0.57), blue on the right (-0.58); an opaque card hides the layers behind it. Software and Vulkan identical.
+  gfx/module/core suites, lint, fuzz-short, web build + WebGPU tests pass.

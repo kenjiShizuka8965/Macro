@@ -148,6 +148,7 @@ public:
         f.pNext = &f12;
         m_api.vkGetPhysicalDeviceFeatures2(m_physical, &f);
         c.float16 = f12.shaderFloat16, c.int64 = f.features.shaderInt64, c.atomics64 = f12.shaderBufferInt64Atomics;
+        c.fragmentStores = f.features.fragmentStoresAndAtomics;
         c.int8Dot = has("VK_KHR_shader_integer_dot_product");
         c.matrixUnits = has("VK_KHR_cooperative_matrix") || has("VK_NV_cooperative_matrix");
         if (has("VK_KHR_cooperative_matrix") && m_api.vkGetInstanceProcAddr) { // which shapes / types (the matrix op picks from these)
@@ -540,6 +541,7 @@ bool VulkanBackend::CreateDevice(std::string& error) {
         m_nativeSupported = have.features.shaderSampledImageArrayDynamicIndexing && l.maxPerStageDescriptorSampledImages >= kNativeTextureSlots &&
                             l.maxDescriptorSetSampledImages >= kNativeTextureSlots && !(off && off[0] == '0');
         features.features.shaderSampledImageArrayDynamicIndexing = m_nativeSupported ? VK_TRUE : VK_FALSE;
+        features.features.fragmentStoresAndAtomics = have.features.fragmentStoresAndAtomics; // (per-pixel lists: GpuCapabilities::fragmentStores)
         m_heapState.nativeTextures = m_nativeSupported;
     }
     // Matrix units (KernelContext::MatMulAcc with half inputs): VK_KHR_cooperative_matrix with a 16x16x16

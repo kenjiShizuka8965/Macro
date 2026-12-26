@@ -156,7 +156,8 @@ struct MeshPass {
     std::span<const std::array<float, 4>> uniforms;
     std::span<const Image> textures;
     /// Storage buffers the vertex and fragment programs read (k.Load / k.LoadWord, buffer i = buffers[i]): data a
-    /// compute step made on the GPU this frame or kept from earlier ones (agents, particles, bones). Read only here.
+    /// compute step made on the GPU this frame or kept from earlier ones (agents, particles, bones). Fragment programs
+    /// may also write them (k.Store / k.Atomic) where FrameBuilder::FragmentStores(): depth is then tested first.
     std::span<const StorageBuffer> buffers;
     std::span<const MeshDraw> draws;
     /// GPU-driven instance counts: buffers[countBuffer] holds each draw's count at MeshDraw::countWord; -1 = none.
@@ -278,6 +279,9 @@ public:
     void SetHostComputeAvailable(bool on) noexcept { m_hostCompute = on; }
     /// Whether this frame's backend runs ray queries (set by the Renderer from its capabilities).
     bool HardwareRayQuery() const noexcept { return m_rayQuery; }
+    /// Raster fragment programs may write storage (GpuCapabilities::fragmentStores): per-pixel lists.
+    bool FragmentStores() const noexcept { return m_fragmentStores; }
+    void SetFragmentStores(bool on) noexcept { m_fragmentStores = on; }
     void SetHardwareRayQuery(bool on) noexcept { m_rayQuery = on; }
     /// A compute step: `fn` runs once per invocation of a threadsX x threadsY grid (k.ThreadId(), k.ThreadIndex()),
     /// reading `images` like a kernel and reading / writing / atomically updating `buffers`. It produces no image;
@@ -355,6 +359,7 @@ public:
 private:
     std::array<int, 4> m_scissor{0, 0, 0, 0};
     bool m_rayQuery = false;
+    bool m_fragmentStores = false;
     bool m_hostCompute = false;
     std::shared_ptr<std::atomic<int>> m_pendingLater = std::make_shared<std::atomic<int>>(0);
     std::uint32_t Push(FrameNode node);
@@ -392,6 +397,9 @@ struct GpuCapabilities {
     bool videoDecode = false, videoEncode = false; ///< hardware video (Vulkan Video, VideoToolbox, ...)
     std::uint64_t maxBufferBytes = 0;    ///< largest storage buffer range (the heap's ceiling)
     std::uint32_t maxTextureSize = 0;
+    /// Raster fragment programs may write storage buffers (k.Store / k.Atomic): per-pixel lists (order-independent
+    /// transparency). Vulkan: fragmentStoresAndAtomics; Metal, WebGPU and the software backend: always.
+    bool fragmentStores = false;
     /// One line for the log: "AMD Radeon RX 7900 XTX: subgroup 64, f16, i8dot, matrix, rayquery, mesh, ..."
     std::string Summary() const;
 };

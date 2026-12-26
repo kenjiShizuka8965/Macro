@@ -23,7 +23,7 @@
       1 dependency-based barriers from the memory checker's read/write sets; 2 MTLBinaryArchive / build-time binaries
       (150-542 ms first-use hitches on the Macs); 3 VK_EXT_graphics_pipeline_library + pipeline_binary + load-time warm-up
       (663-705 ms on xtx-win); 4 memory_budget / priority / pageable; 5 raster chains in native images to present;
-      6 Metal OIT imageblocks + raster order groups; 7 Vulkan interlock OIT + local_read (interlock IS exposed on both
+      6 OIT per-pixel lists DONE (2026-12-26; lab3d demo scene still to add); Metal OIT imageblocks + raster order groups; 7 Vulkan interlock OIT + local_read (interlock IS exposed on both
       xtx drivers); 8 WebGPU subgroups / shader-f16 / timestamp-query; 9 async compute; 10 BC7 / ASTC materials.
       Also: refresh GpuInterface.md (lags the code), timeline semaphores, VRS opt-in, MetalFX.
 - [ ] glim (github.com/z3y/glim, GPU lightmapper): read for the lightmap half of PLAN 28 (licence first).

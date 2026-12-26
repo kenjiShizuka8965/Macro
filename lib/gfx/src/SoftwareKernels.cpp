@@ -307,6 +307,7 @@ struct Runner {
     /// Storage buffer ops, lane by lane (lanes past the row's end do nothing). Every access is an atomic_ref (relaxed):
     /// other workers touch the same words, and plain accesses would be a data race in C++.
     mutable std::uint64_t laneOff = 0; ///< lanes whose LoopWhile has ended (their stores and atomics are skipped)
+    mutable std::uint64_t effectOff = 0; ///< raster lanes off the triangle or failing the (early) depth test: no stores / atomics
     void Memory(const KernelProgram::Instr& n, float* o, const float* a, const float* b, const float* d, int x0, float* regs) const {
         // (a raster block is C columns x R rows of lanes (laneX/laneY): every lane is a pixel, lanes off the image skipped
         // for effects; a compute row is x0.. x0 + kLanes)
@@ -318,7 +319,7 @@ struct Runner {
                                    : n.input < storage.size() ? storage[n.input] : StorageView{};
         const auto word = [&](std::uint32_t i) { return std::atomic_ref<std::uint32_t>(sv.words[i]); };
         for (int l = 0; l < lanes; ++l) {
-            if (n.op != Op::BufLoad && (((laneOff >> l) & 1u) || (laneX && laneX[l] >= W))) { continue; } // ended LoopWhile lane / off the image: no effects
+            if (n.op != Op::BufLoad && ((((laneOff | effectOff) >> l) & 1u) || (laneX && laneX[l] >= W))) { continue; } // ended LoopWhile lane / off the image or triangle: no effects
             const std::uint32_t idx = std::bit_cast<std::uint32_t>(a[l]);
             const auto inRange = [&](std::uint32_t k) { return idx < sv.count && sv.count - idx > k; };
             if (n.op == Op::BufLoad) {
@@ -1237,9 +1238,21 @@ void RasteriseMeshes(const FrameNode& node, const KernelProgram& p, const std::v
                             const float c0 = ta0[2 + k], cx = tadx[2 + k], cy = tady[2 + k];
                             MACRO_VECTORIZE for (std::uint32_t l = 0; l < kLanes; ++l) { dst[l] = (c0 + cx * xc[l] + cy * yc[l]) * laneW[l]; }
                         }
+                        // lanes that may write storage: on the triangle and passing the depth test (GPUs: early fragment tests)
+                        std::uint64_t on = 0;
+                        for (int r = 0; r < R; ++r) {
+                            if (!any[r]) { continue; }
+                            const float* drow = depth.data() + std::size_t(y + r) * W;
+                            for (int c = std::max(0, xa[r] - xs); c < std::min(C, xb[r] - xs); ++c) {
+                                const std::uint32_t l = std::uint32_t(r * C + c);
+                                if (!node.depthTest || laneDepth[l] <= drow[xs + c]) { on |= std::uint64_t(1) << l; }
+                            }
+                        }
+                        run.effectOff = ~on;
                         for (const auto& in : p.perRow) { run.Eval(in, regs.data(), xs, y); }
                         if (kill) { std::fill_n(kill, kLanes, 0.0f); }
                         run.RunPixels(p, regs.data(), xs, y);
+                        run.effectOff = 0;
                         for (int r = 0; r < R; ++r) {
                             if (!any[r]) { continue; }
                             float* row = out.px.data() + std::size_t(y + r) * W * 4;

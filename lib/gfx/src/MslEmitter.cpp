@@ -412,7 +412,8 @@ std::string Emit(const KernelGraph& graph, std::span<const Format> inputs, Forma
             s += "    return o;\n}\n\n";
         }
         // Fragment stage: straight-line code (fwidth needs uniform control flow).
-        s += "fragment float4 fs(VOut frag [[stage_in]], const device uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]]" + nativeArg + ") {\n";
+        const bool writes = (graph.OpKinds() & 4u) != 0; // (fragment stores / atomics: per-pixel lists)
+        s += std::string(writes ? "[[early_fragment_tests]] " : "") + "fragment float4 fs(VOut frag [[stage_in]], " + (writes ? "device" : "const device") + " uint* heap [[buffer(0)]], constant uint4& root [[buffer(1)]]" + nativeArg + ") {\n";
         s += "    const uint outW = P(1u); const uint outH = P(2u);\n";
         s += "    const int px = int(frag.position.x); const int py = int(frag.position.y);\n";
     }

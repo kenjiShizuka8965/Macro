@@ -170,6 +170,8 @@ public:
     virtual void CaptureView(std::function<void(gfx::ImageData&&)> done) { (void)done; }
     /// Radiance sweeping for this view (View3D::RadianceVolume): local lights through a voxel grid (gfx renderer).
     virtual void SetRadianceVolume(const View3D::RadianceVolume& volume) { (void)volume; }
+    /// Order-independent transparency for this view (View3D::transparencyLayers; 0 = sorted draws).
+    virtual void SetTransparencyLayers(int layers) { (void)layers; }
 };
 
 } // namespace macro
