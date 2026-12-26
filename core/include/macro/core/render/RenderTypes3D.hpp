@@ -433,6 +433,9 @@ struct View3D {
         float intensity = 1.0f;
         float lightRadius = 0.0f; ///< metres each light is spread over (0: 1.5 cells)
         int bounces = 1;          ///< 0-2: light the lit surfaces give back (their base colour), one more sweep each
+        /// The grid centred on the camera in x and z (snapped to whole cells, so it does not crawl), `origin.y` kept:
+        /// lighting near the player wherever they go, at the grid's fixed size.
+        bool followCamera = false;
     } radiance;
 };
 

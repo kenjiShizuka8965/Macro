@@ -29,6 +29,7 @@
 #include "macro/gfx/lib/Dtypes.hpp"
 #include "macro/gfx/lib/Kernels.hpp"
 #include "macro/gfx/lib/RayTracing.hpp"
+#include "macro/gfx/lib/RadianceSweep.hpp"
 
 using namespace macro;
 using namespace macro::gfx;
@@ -426,6 +427,31 @@ std::vector<BenchOp> MakeOps(Data& d) {
                        const Image in = f.Kernel("input.view", {tex}, ImageDesc{1920, 1080, Format::RGBA32F}, [](KernelContext& k) { return k.Sample(0); });
                        f.Present(Bloom(f, in, {.name = "op.fx.bloom", .levels = 6}));
                    }});
+    // Radiance sweeping: 10,000 lights + scattered pillars in a 64 x 16 x 64 grid (software: 32 x 8 x 32), one bounce.
+    // Cost is the grid's: the lights only change the CPU-side injection (not timed: the cells are static here).
+    {
+        static gfx::lib::RadianceGrid grid;
+        grid.nx = g_small ? 32 : 64, grid.ny = g_small ? 8 : 16, grid.nz = g_small ? 32 : 64, grid.cell = g_small ? 1.0f : 0.5f;
+        static std::vector<std::uint32_t> cellWords, albedoWords;
+        gfx::lib::RadianceCells cells(grid);
+        std::uint32_t s = 4242;
+        auto rnd = [&] { s = s * 1664525u + 1013904223u; return float(s >> 8) / 16777216.0f; };
+        const float sx = float(grid.nx) * grid.cell, sy = float(grid.ny) * grid.cell, sz = float(grid.nz) * grid.cell;
+        for (int i = 0; i < 10000; ++i) { cells.AddLight({rnd() * sx, rnd() * sy * 0.5f, rnd() * sz}, {rnd() * 0.05f, rnd() * 0.05f, rnd() * 0.05f}, grid.cell * 1.5f); }
+        for (int i = 0; i < 64; ++i) {
+            const float x = rnd() * sx, z = rnd() * sz;
+            cells.AddBox({x, 0, z}, {x + grid.cell * 2, sy * 0.8f, z + grid.cell * 2}, 40.0f, {rnd(), rnd(), rnd()});
+        }
+        cellWords.resize(cells.data.size()), albedoWords.resize(cells.albedo.size());
+        std::memcpy(cellWords.data(), cells.data.data(), cellWords.size() * 4), std::memcpy(albedoWords.data(), cells.albedo.data(), albedoWords.size() * 4);
+        const double work = double(grid.Cells()) * gfx::lib::kSweepDirections * 2 / 1e6; // (two sweeps: direct + bounce)
+        ops.push_back({"fx.radiance.sweep", "Mcell-dirs/s", work, "radiance sweeping: 64x16x64 grid (software 32x8x32), 48 directions, 10k lights, 1 bounce",
+                       [](FrameBuilder& f) {
+                           const StorageBuffer in = f.Storage("op.rs.cells", std::uint32_t(cellWords.size()), cellWords, 1);
+                           const StorageBuffer alb = f.Storage("op.rs.albedo", std::uint32_t(albedoWords.size()), albedoWords, 1);
+                           f.Present(gfx::lib::SweepRadiance(f, "op.fx.radiance", grid, in, alb, 1));
+                       }});
+    }
     return ops;
 }
 

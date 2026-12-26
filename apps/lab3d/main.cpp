@@ -500,7 +500,7 @@ private:
         sh.softness = m_softShadows ? 0.01f : 0.0f, sh.contactShadows = m_softShadows ? 0.3f : 0.0f; // (key 3: soft + contact shadows)
         if (m_scene == 2 && m_sweptLights) { // key 4: 256 coloured lights drifting over the gallery floor, through a radiance-sweep grid
             View3D::RadianceVolume rv;
-            rv.enabled = true, rv.origin = {-16, 0, -12}, rv.cell = 0.5f, rv.nx = 64, rv.ny = 8, rv.nz = 48;
+            rv.enabled = true, rv.origin = {-16, 0, -12}, rv.cell = 0.5f, rv.nx = 64, rv.ny = 8, rv.nz = 48, rv.followCamera = true; // (32 x 24 m around you)
             m_r3->SetRadianceVolume(rv);
             for (int i = 0; i < 256; ++i) {
                 const float a = float(i) * 2.399963f + m_time * (0.15f + 0.002f * float(i % 37)), radius = 2.0f + float(i % 16) * 0.8f;

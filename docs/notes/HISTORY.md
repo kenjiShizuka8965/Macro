@@ -2366,3 +2366,19 @@
   epoch bumped); the 3D renderer passes the draws' base colour (x (1 - metallic)).
 - Tests: gfx TestRadianceBounce (red wall: the face turned to it 0 -> 0.140 / 0.016 / 0.016); module radiance
   volume still matches the analytic light (0.41 vs 0.35), dark behind the wall. Full suites, lint, fuzz-short pass.
+
+## 2026-12-26 02:30 - radiance sweeping: triangle-exact occupancy, camera-following grid, benchmark op
+- GLM native-API report saved (docs/research/reports/2026-12-26-glm-native-api-features.md); its top ten and glim
+  (GPU lightmapper) added to TODO.
+- RadianceCells::TriangleCells / AddTriangle / SetSolid: Akenine-Moller triangle / box test, so surfaces fill the
+  cells they pass through (a thin rotated wall: one layer, not its bounding box). The 3D renderer voxelises meshes up
+  to 64k triangles that way (cached per mesh pose + grid, cache cleared past 8192 entries), boxes above that.
+- Resolve: a solid cell answers with the open neighbour its face looks into (surfaces inside their own voxels lit).
+- Bounces are Lambertian now: the sources pass writes exitance / (pi h) and the surface's normal; the sweep weights
+  it by max(0, d . n) (isotropic emission used to light the floor with its own bounce).
+- View3D::RadianceVolume::followCamera (grid centred on the camera in x / z, snapped to cells; full rebuild, epoch
+  bumped); lab3d key 4 uses it.
+- op_bench fx.radiance.sweep (64x16x64, 48 directions, 10k lights, 1 bounce): software 32x8x32 65 ms; llvmpipe
+  142 ms (CPU emulation) - real GPU numbers from the CI ops job.
+- Tests: module radiance volume 0.45 vs analytic 0.35 (bounce off: calibration), bounce by the wall 0.164 vs 0.088,
+  following the camera identical; gfx bounce 0.187 red. Full suites, lint, fuzz-short pass.

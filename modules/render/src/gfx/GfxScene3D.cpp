@@ -2133,12 +2133,43 @@ Image GfxScene3D::RecordScene(gfx::FrameBuilder& f, const View3D& view, const Te
         const View3D::RadianceVolume& rv = view.radiance;
         gfx::lib::RadianceGrid grid;
         grid.nx = std::uint32_t(rv.nx), grid.ny = std::uint32_t(rv.ny), grid.nz = std::uint32_t(rv.nz), grid.cell = std::max(rv.cell, 1e-3f), grid.origin = {rv.origin.x, rv.origin.y, rv.origin.z};
+        if (rv.followCamera) { // centred on the camera, snapped to whole cells (a shift by a fraction of a cell would make the light crawl)
+            const float c = grid.cell;
+            grid.origin[0] = std::floor((view.cameraPosition.x - 0.5f * c * float(grid.nx)) / c) * c;
+            grid.origin[2] = std::floor((view.cameraPosition.z - 0.5f * c * float(grid.nz)) / c) * c;
+        }
         gfx::lib::RadianceCells cells(grid);
         for (const Light3D* l : sweptLights) {
             const auto c = linear(l->color, l->intensity);
             cells.AddLight({l->position.x, l->position.y, l->position.z}, {c[0], c[1], c[2]}, rv.lightRadius);
         }
+        if (m_radianceVoxels.size() > 8192) { m_radianceVoxels.clear(); }
         auto addBox = [&](const Mesh& mesh, const Mat4& world, const Material3D& material) {
+            const std::size_t triangles = mesh.topology == gfx::Topology::Triangles ? (mesh.indices.empty() ? mesh.vertices.size() / kVertexFloats : mesh.indices.size()) / 3 : 0;
+            if (triangles > 0 && triangles <= 65536) { // triangle-exact: the cells the surfaces pass through (cached per pose)
+                std::uint64_t key = 1469598103934665603ull;
+                auto mix = [&](const void* p, std::size_t n) { const auto* b = static_cast<const unsigned char*>(p); for (std::size_t i = 0; i < n; ++i) { key = (key ^ b[i]) * 1099511628211ull; } };
+                mix(&mesh, sizeof(void*)); // (the mesh's address: unique while it lives)
+                mix(&mesh.version, sizeof mesh.version), mix(world.Data(), 64), mix(&grid, sizeof grid);
+                auto [it, fresh] = m_radianceVoxels.try_emplace(key);
+                if (fresh) {
+                    auto vertex = [&](std::size_t i) {
+                        const float* v = &mesh.vertices[i * kVertexFloats];
+                        const Vec3 p = world.TransformPoint({v[0], v[1], v[2]});
+                        return std::array<float, 3>{p.x, p.y, p.z};
+                    };
+                    for (std::size_t t = 0; t < triangles; ++t) {
+                        const std::size_t i0 = mesh.indices.empty() ? t * 3 : mesh.indices[t * 3], i1 = mesh.indices.empty() ? t * 3 + 1 : mesh.indices[t * 3 + 1], i2 = mesh.indices.empty() ? t * 3 + 2 : mesh.indices[t * 3 + 2];
+                        cells.TriangleCells(vertex(i0), vertex(i1), vertex(i2), it->second);
+                    }
+                    std::sort(it->second.begin(), it->second.end());
+                    it->second.erase(std::unique(it->second.begin(), it->second.end()), it->second.end());
+                }
+                const auto colour = linear(material.baseColor, 1.0f);
+                const float k = 1.0f - material.metallic;
+                for (std::uint32_t cell : it->second) { cells.SetSolid(cell, 40.0f, {colour[0] * k, colour[1] * k, colour[2] * k}); }
+                return;
+            }
             Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
             for (int corner = 0; corner < 8; ++corner) {
                 const Vec3 p = world.TransformPoint({mesh.box[(corner & 1) ? 3 : 0], mesh.box[(corner & 2) ? 4 : 1], mesh.box[(corner & 4) ? 5 : 2]});

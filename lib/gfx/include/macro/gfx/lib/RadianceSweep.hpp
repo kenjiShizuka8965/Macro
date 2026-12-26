@@ -51,6 +51,13 @@ struct RadianceCells {
     void AddLight(std::array<float, 3> position, std::array<float, 3> rgb, float radius = 0.0f);
     /// A solid axis-aligned box: extinction added in proportion to how much of each cell it covers.
     void AddBox(std::array<float, 3> min, std::array<float, 3> max, float extinction = 40.0f, std::array<float, 3> colour = {0.6f, 0.6f, 0.6f});
+    /// A solid triangle (one side of a surface): every cell it passes through blocks fully (an exact triangle / box test,
+    /// so a thin rotated wall fills one layer of cells, not its bounding box). Returns the cells it marked.
+    std::size_t AddTriangle(std::array<float, 3> a, std::array<float, 3> b, std::array<float, 3> c, float extinction = 40.0f, std::array<float, 3> colour = {0.6f, 0.6f, 0.6f});
+    /// The cells a triangle passes through (what AddTriangle marks), appended to `out` - for callers that cache them.
+    void TriangleCells(std::array<float, 3> a, std::array<float, 3> b, std::array<float, 3> c, std::vector<std::uint32_t>& out) const;
+    /// Marks one cell solid (cached TriangleCells).
+    void SetSolid(std::uint32_t cell, float extinction, std::array<float, 3> colour);
     void Clear() { std::fill(data.begin(), data.end(), 0.0f), std::fill(albedo.begin(), albedo.end(), 0.0f); }
 };
 

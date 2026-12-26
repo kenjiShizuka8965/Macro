@@ -122,7 +122,10 @@ private:
     std::vector<Skinned> m_skinned;                  ///< this frame's skinned meshes (shadow + lit pass share one)
     std::vector<Vec3> m_skinPos, m_skinNrm, m_skinTan; ///< scratch: skinned source vertices
     std::uint64_t m_frame = 0;      ///< (counts recorded views)
-    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> m_radianceWords; ///< radiance sweeping: per view target, this frame's grid input (kept until the frame is sent)
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> m_radianceWords;
+    /// Radiance sweeping: the cells each placed mesh fills (triangle-exact), by (mesh, version, world, grid) - static
+    /// scenery is voxelised once; cleared when it grows past a bound (moving objects add an entry per pose).
+    std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> m_radianceVoxels; ///< radiance sweeping: per view target, this frame's grid input (kept until the frame is sent)
     struct RtCache { std::uint64_t hash = 0, version = 0, builtFrame = 0; gfx::RtScene scene; std::vector<std::uint32_t> info; };
     RtCache m_rt; ///< the ray-traced view's BVH (RayTracingSettings)
     struct PathState { std::uint64_t hash = 0; std::uint32_t samples = 0; };

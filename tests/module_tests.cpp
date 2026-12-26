@@ -3626,14 +3626,15 @@ static void TestRadianceVolume() {
     const MeshId floor = r3.CreateMesh(MakePlane({16, 16}));
     const MeshId wall = r3.CreateMesh(MakeBox({0.4f, 3.0f, 10.0f}));
     constexpr int N = 96;
-    auto render = [&](bool swept) {
+    auto render = [&](bool swept, int bounces = 0, bool follow = false) {
         const TextureId target = r3.CreateViewTarget(N, N);
         r3.BeginView(target, Mat4::LookAt({0, 20, 0.01f}, {0, 0, 0}, {0, 0, -1}), Mat4::Orthographic(-8, 8, -8, 8, 0.1f, 50), Color::Black());
         r3.SetToneMap(View3D::ToneMap::None, 1);
         r3.SetAmbient(Color::Black(), Color::Black());
         if (swept) {
             View3D::RadianceVolume rv;
-            rv.enabled = true, rv.origin = {-8, 0, -8}, rv.cell = 0.5f, rv.nx = 32, rv.ny = 8, rv.nz = 32;
+            rv.enabled = true, rv.origin = {-8, 0, -8}, rv.cell = 0.5f, rv.nx = 32, rv.ny = 8, rv.nz = 32, rv.bounces = bounces;
+            if (follow) { rv.followCamera = true, rv.origin = {1000, 0, -500}; } // (x, z ignored: centred on the camera at the origin)
             r3.SetRadianceVolume(rv);
         }
         r3.AddLight(Light3D::Point({-3, 1.5f, 0}, Color::White(), 4.0f, 30.0f));
@@ -3648,8 +3649,8 @@ static void TestRadianceVolume() {
         r3.DestroyViewTarget(target);
         return px;
     };
-    const auto analytic = render(false), swept = render(true);
-    CHECK(analytic.size() == std::size_t(N) * N * 4 && swept.size() == analytic.size());
+    const auto analytic = render(false), swept = render(true), bounced = render(true, 1), followed = render(true, 0, true);
+    CHECK(analytic.size() == std::size_t(N) * N * 4 && swept.size() == analytic.size() && bounced.size() == analytic.size());
     if (swept.size() != std::size_t(N) * N * 4 || analytic.size() != swept.size()) { device->Shutdown(); return; }
     auto at = [&](const std::vector<float>& px, float wx, float wz) { // (x right; rows either way: symmetric in z)
         const int x = std::clamp(int((wx + 8.0f) / 16.0f * N), 0, N - 1), y = std::clamp(int((wz + 8.0f) / 16.0f * N), 0, N - 1);
@@ -3661,6 +3662,12 @@ static void TestRadianceVolume() {
                 sNear, aNear, sMid, aMid, sBehind, aBehind);
     CHECK(sNear > 0.4f * aNear && sNear < 2.5f * aNear && sMid > 0.3f * aMid && sMid < 2.5f * aMid);
     CHECK(sBehind < 0.3f * aBehind);
+    const float bNear = at(bounced, -5, 0), bWall = at(bounced, -0.8f, 2.5f), sWall = at(swept, -0.8f, 2.5f);
+    std::printf("radiance volume, one bounce (white floor and wall): floor 2 m from the light %.3f; by the wall %.3f (without %.3f)\n", bNear, bWall, sWall);
+    CHECK(bNear >= sNear && bWall > sWall * 1.15f);
+    const float fNear = followed.size() == swept.size() ? at(followed, -5, 0) : -1.0f;
+    std::printf("radiance volume following the camera: floor 2 m from the light %.3f\n", fNear);
+    CHECK(std::fabs(fNear - sNear) < 0.05f * sNear);
     device->Shutdown();
 }
 
