@@ -2440,3 +2440,10 @@
   memoryBarrierWithScope only on hazards; off while profiling or timing (one encoder per step there). Compiles in
   the aarch64-macos cross build (gfx lib); runs only on the Mac CI machines - check their results.
 - WebGPU: nothing to do (the API places barriers between dispatches itself).
+
+## 2026-12-26 05:25 - GLM #2: Metal binary archives
+- MetalBackend: pipelines (compute + render) go through ArchivedPipeline: looked up in an MTLBinaryArchive first
+  (MTLPipelineOptionFailOnBinaryArchiveMiss), else compiled and added. The archive rides the Renderer's existing
+  program cache (UseProgramCache: ProgramCacheKey = device + macOS version, Load/SaveProgramCache through a private
+  temp file, ProgramsCompiled = additions so it saves when new ones appear). MACRO_METAL_ARCHIVE=0 turns it off.
+  Compiles in the macOS cross build; first-use timings to compare on the Mac CI machines.

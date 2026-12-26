@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cctype>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -30,8 +31,10 @@
 #include <map>
 #include <set>
 #include <string>
+#include <filesystem>
 #include <tuple>
 #include <unordered_map>
+#include "macro/core/Utf8Path.hpp"
 #include "../Barriers.hpp"
 #include "../HeapLayout.hpp"
 #include "../MslEmitter.hpp"
@@ -112,10 +115,54 @@ public:
         Release(m_textureTable);
         for (auto& [k, r] : m_rayScenes) { Release(r.accel), Release(r.vertices); }
         Release(m_rayTable);
+        Release(m_archive);
         Release(m_pack), Release(m_present), Release(m_presentTexture), Release(m_layer), Release(m_heap), Release(m_queue), Release(m_device);
     }
 
     std::string Name() const override { return "metal: " + m_deviceName; }
+
+    // ---- compiled programs kept between runs (MTLBinaryArchive): pipelines made once are found in the archive the
+    // next time instead of compiled for the GPU again (the first-use hitches: 150-542 ms on the CI Macs).
+    std::string ProgramCacheKey() const override {
+        if (!ArchivesSupported()) { return {}; }
+        std::string key = "metal-" + m_deviceName + "-" + Utf8(Send(SendClass("NSProcessInfo", "processInfo"), "operatingSystemVersionString"));
+        for (char& c : key) { if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-') { c = '_'; } }
+        return key; // (another GPU or macOS version: another file - the archive is only valid for the one it was made on)
+    }
+    bool LoadProgramCache(const ByteBuffer& bytes) override {
+        if (!ArchivesSupported() || bytes.empty()) { return false; }
+        const std::string path = ArchiveTempPath();
+        if (std::FILE* f = OpenFileUtf8(path, "wb")) {
+            const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+            std::fclose(f);
+            if (!ok) { return false; }
+        } else {
+            return false;
+        }
+        Release(m_archive);
+        m_archive = NewArchive(path);
+        std::error_code ec;
+        std::filesystem::remove(PathFromUtf8(path), ec);
+        return m_archive != nullptr;
+    }
+    ByteBuffer SaveProgramCache() override {
+        if (!m_archive) { return {}; }
+        const std::string path = ArchiveTempPath();
+        id error = nullptr;
+        id url = SendClass("NSURL", "fileURLWithPath:", Str(path.c_str()));
+        if (!Send<bool, id, id*>(m_archive, "serializeToURL:error:", url, &error)) {
+            LogPrintf(LogLevel::Warning, "[metal] cannot save the binary archive: %s\n", Describe(error).c_str());
+            return {};
+        }
+        std::string data;
+        ReadFileUtf8(path, data);
+        std::error_code ec;
+        std::filesystem::remove(PathFromUtf8(path), ec);
+        ByteBuffer out(data.size());
+        std::memcpy(out.data(), data.data(), data.size());
+        return out;
+    }
+    std::uint64_t ProgramsCompiled() const override { return m_archived; }
     GpuCapabilities Capabilities() const override {
         GpuCapabilities c;
         c.device = m_deviceName;
@@ -937,9 +984,54 @@ private:
         if (!library) { return nullptr; }
         id function = Send<id, id>(library, "newFunctionWithName:", Str("kmain"));
         id error = nullptr;
-        id pipeline = function ? Send<id, id, id*>(m_device, "newComputePipelineStateWithFunction:error:", function, &error) : nullptr;
+        id pipeline = nullptr;
+        if (function) {
+            id desc = Send(SendClass("MTLComputePipelineDescriptor", "alloc"), "init");
+            Send<void, id>(desc, "setComputeFunction:", function);
+            pipeline = ArchivedPipeline(desc, false, &error);
+            Release(desc);
+        }
         if (!pipeline) { LogPrintf(LogLevel::Warning, "[metal] compute pipeline failed: %s\n", Describe(error).c_str()); }
         Release(function), Release(library);
+        return pipeline;
+    }
+    bool ArchivesSupported() const {
+        return m_device && Send<bool, SEL>(m_device, "respondsToSelector:", sel_registerName("newBinaryArchiveWithDescriptor:error:")) &&
+               !(std::getenv("MACRO_METAL_ARCHIVE") && *std::getenv("MACRO_METAL_ARCHIVE") == '0');
+    }
+    std::string ArchiveTempPath() const { // (the archive API reads and writes files: a private temporary one)
+        const char* dir = std::getenv("TMPDIR"); // (macOS: the user's private temporary folder)
+        return std::string(dir && *dir ? dir : "/tmp") + "/macro-metal-archive-" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".bin";
+    }
+    /// A binary archive: loaded from `path` ("" = a new, empty one).
+    id NewArchive(const std::string& path) {
+        id desc = Send(SendClass("MTLBinaryArchiveDescriptor", "alloc"), "init");
+        if (!path.empty()) { Send<void, id>(desc, "setUrl:", SendClass("NSURL", "fileURLWithPath:", Str(path.c_str()))); }
+        id error = nullptr;
+        id archive = Send<id, id, id*>(m_device, "newBinaryArchiveWithDescriptor:error:", desc, &error);
+        Release(desc);
+        if (!archive && !path.empty()) { LogPrintf(LogLevel::Info, "[metal] saved binary archive not usable (%s): starting a new one\n", Describe(error).c_str()); }
+        return archive;
+    }
+    /// The pipeline for `desc` (compute or render): from the archive when it has it, else compiled and added to it.
+    id ArchivedPipeline(id desc, bool render, id* error) {
+        if (!m_archive && ArchivesSupported()) { m_archive = NewArchive(""); }
+        const char* make = render ? "newRenderPipelineStateWithDescriptor:options:reflection:error:" : "newComputePipelineStateWithDescriptor:options:reflection:error:";
+        id pipeline = nullptr;
+        if (m_archive) {
+            Send<void, id>(desc, "setBinaryArchives:", SendClass("NSArray", "arrayWithObject:", m_archive));
+            constexpr NSUInteger kFailOnBinaryArchiveMiss = 1u << 2; // MTLPipelineOptionFailOnBinaryArchiveMiss
+            id ignored = nullptr;
+            pipeline = Send<id, id, NSUInteger, void*, id*>(m_device, make, desc, kFailOnBinaryArchiveMiss, nullptr, &ignored);
+            if (pipeline) { return pipeline; }
+        }
+        pipeline = Send<id, id, NSUInteger, void*, id*>(m_device, make, desc, 0, nullptr, error);
+        if (pipeline && m_archive) {
+            id addError = nullptr;
+            if (Send<bool, id, id*>(m_archive, render ? "addRenderPipelineFunctionsWithDescriptor:error:" : "addComputePipelineFunctionsWithDescriptor:error:", desc, &addError)) {
+                ++m_archived;
+            }
+        }
         return pipeline;
     }
 
@@ -964,7 +1056,7 @@ private:
             Send<void, NSUInteger>(attachment, "setDestinationAlphaBlendFactor:", dst);
         }
         id error = nullptr;
-        id pipeline = Send<id, id, id*>(m_device, "newRenderPipelineStateWithDescriptor:error:", desc, &error);
+        id pipeline = ArchivedPipeline(desc, true, &error);
         if (!pipeline) { LogPrintf(LogLevel::Warning, "[metal] render pipeline failed: %s\n", Describe(error).c_str()); }
         Release(desc), Release(vs), Release(fs), Release(library);
         return pipeline;
@@ -1042,6 +1134,8 @@ private:
     float m_paperWhiteNits = 200.0f;
     DisplayOutput m_display{};
     NSUInteger m_presentFormat = 0;
+    id m_archive = nullptr;        // MTLBinaryArchive (ArchivedPipeline)
+    std::uint64_t m_archived = 0;  // pipelines added to it (ProgramsCompiled: the Renderer saves when this moves)
     id m_device = nullptr, m_queue = nullptr, m_heap = nullptr, m_layer = nullptr, m_pack = nullptr, m_present = nullptr, m_presentTexture = nullptr;
     std::string m_deviceName;
     double m_drawableWaitMs = 0.0;
