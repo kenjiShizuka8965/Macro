@@ -170,6 +170,8 @@ public:
         constexpr NSUInteger kApple7 = 1007, kApple9 = 1009, kMetal3 = 5001;
         c.subgroupSize = 32, c.float16 = true, c.int64 = true, c.fragmentStores = true;
         c.fragmentInterlock = Send<bool>(m_device, "areRasterOrderGroupsSupported"); // (raster order groups: Apple GPUs)
+        c.textureBC7 = m_nativeSupported && Send<bool, SEL>(m_device, "respondsToSelector:", sel_registerName("supportsBCTextureCompression")) &&
+                       Send<bool>(m_device, "supportsBCTextureCompression") && !std::getenv("MACRO_GFX_NO_BC7"); // (Apple silicon Macs)
         c.matrixUnits = family(kApple7);                                  // simdgroup_matrix (M1 and later)
         c.tensorOps = TensorOpsAvailable();                               // Metal 4 tensor ops (macOS 26+: a probe kernel compiles)
         c.rayQuery = m_rayQuery; // (enabled: supportsRaytracing, Metal 3 argument buffers, MACRO_GFX_RAY_QUERY not 0)
@@ -441,6 +443,22 @@ private:
         for (const HeapCopy& c : uploadCopies) { copy(slot.upload, std::uint64_t(c.from) * 4, m_heap, std::uint64_t(c.to) * 4, std::uint64_t(c.words) * 4); }
         for (const HeapCopy& c : textureCopies) { // level 0 from the upload buffer, then the mipmaps
             const NativeTexture& n = m_native[c.to];
+            if (IsCompressed(n.desc.format)) { // BC7: every level given as blocks (CompressedWords), copied one by one
+                id e = blit();
+                NSUInteger at = NSUInteger(c.from) * 4;
+                std::uint32_t w = n.desc.width, h = n.desc.height;
+                for (NSUInteger level = 0;; ++level) {
+                    const NSUInteger rowBytes = NSUInteger((w + 3) / 4) * 16, levelBytes = rowBytes * ((h + 3) / 4);
+                    Send<void, id, NSUInteger, NSUInteger, NSUInteger, MTLSize, id, NSUInteger, NSUInteger, MTLOrigin>(e,
+                        "copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:",
+                        slot.upload, at, rowBytes, levelBytes, MTLSize{w, h, 1}, n.texture, 0, level, MTLOrigin{0, 0, 0});
+                    at += levelBytes;
+                    if (w == 1 && h == 1) { break; }
+                    w = std::max(w / 2, 1u), h = std::max(h / 2, 1u);
+                }
+                Send<void>(e, "endEncoding");
+                continue;
+            }
             id e = blit();
             Send<void, id, NSUInteger, NSUInteger, NSUInteger, MTLSize, id, NSUInteger, NSUInteger, MTLOrigin>(e,
                 "copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:",
@@ -1109,7 +1127,8 @@ private:
         NativeTexture& n = m_native[index];
         if (n.texture) { FinishAll(); } // resized (rare): frames in flight may still sample the old one
         id desc2 = SendClass<id, NSUInteger, NSUInteger, NSUInteger, bool>("MTLTextureDescriptor", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:",
-                                                                          desc.format == Format::SRGBA8 ? kRGBA8Unorm_sRGB : kRGBA8Unorm, desc.width, desc.height, true);
+                                                                          desc.format == Format::SRGBA8 ? kRGBA8Unorm_sRGB : desc.format == Format::BC7 ? NSUInteger(152) /* MTLPixelFormatBC7_RGBAUnorm */
+                                                                          : desc.format == Format::BC7SRGB ? NSUInteger(153) /* BC7_RGBAUnorm_sRGB */ : kRGBA8Unorm, desc.width, desc.height, true);
         Send<void, NSUInteger>(desc2, "setUsage:", kUsageShaderRead);
         Send<void, NSUInteger>(desc2, "setStorageMode:", kStoragePrivate);
         id t = Send<id, id>(m_device, "newTextureWithDescriptor:", desc2);

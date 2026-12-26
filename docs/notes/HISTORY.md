@@ -2505,3 +2505,5 @@
   BC7 on Vulkan, mean error 2.17 (ETC1S) / 1.33 (UASTC) vs the RGBA path's 2.43 / 1.15; fuzz runs DecodeKtx2Bc7.
 - Not done: Metal BC7/ASTC (Apple: ASTC is the native one), WebGPU texture-compression-bc, PNG/JPEG -> BC7 (needs an
   encoder: at pack time), spec-gloss conversion of KTX2 images (they stay BC7, so it sees no pixels).
+- (06:58) Metal BC7 too: supportsBCTextureCompression (Apple silicon Macs) -> textureBC7; BC7 native textures copy
+  each level from the upload buffer. Compiles in the macOS cross build; TestBc7Textures runs on the Mac CI machines.
