@@ -24,7 +24,9 @@ struct Vertex3D {
     std::uint32_t color = 0xFFFFFFFFu; ///< RGBA8 vertex colour (multiplies the material)
     std::uint8_t joints[4] = {0, 0, 0, 0};
     std::uint8_t weights[4] = {255, 0, 0, 0};
-    std::uint32_t pad = 0;
+    /// Lightmap UV (Unwrap / ApplyLightmapUvs): x in the low 16 bits, y in the high, unorm (0..65535 = 0..1); read
+    /// where the material has a lightmapTexture (gfx renderer).
+    std::uint32_t lightmapUv = 0;
 };
 static_assert(sizeof(Vertex3D) == 64, "Vertex3D is a GPU layout");
 
@@ -81,6 +83,11 @@ struct Material3D {
     /// black, in texture repeats (0.02-0.08 typical). Not with alpha-masked materials (the height is ignored there).
     TextureId heightTexture{};
     float heightScale = 0.04f;
+    /// A baked lightmap (gfx renderer): irradiance per texel (gfx::lib::BakeLightmap, linear RGB, e.g. RGBA16F),
+    /// looked up at the vertices' lightmapUv. It replaces the ambient / environment light on the diffuse side (the
+    /// surface shows albedo * E, as it would under the same lights live); lights still drawn add on top, so leave the
+    /// baked ones out of the scene.
+    TextureId lightmapTexture{};
 };
 
 struct Light3D {

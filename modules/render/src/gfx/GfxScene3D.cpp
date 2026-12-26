@@ -29,9 +29,9 @@ using namespace gfx::lib; // (gfx standard library helpers)
 namespace {
 
 // Mesh vertex in the gfx buffers: position 3, normal 3, tangent 4, uv 2, colour 4 (linear).
-constexpr std::uint32_t kVertexFloats = 16;
+constexpr std::uint32_t kVertexFloats = 17; // (16 = the lightmap UV, packed: Vertex3D::lightmapUv)
 // GPU-skinned meshes: the vertex, then joints 4 (as floats) and weights 4 (0..1)
-constexpr std::uint32_t kSkinVertexFloats = 24;
+constexpr std::uint32_t kSkinVertexFloats = kVertexFloats + 8;
 // Draw record: model 16, view-projection 16, shadow view-projection 16, base colour 4 (linear), material 4
 // (metallic, roughness, normal scale, occlusion strength), emissive 4 (rgb, unlit), extra 4 (alpha cutoff).
 constexpr std::uint32_t kRecordFloats = 80; ///< 64..79: PBR extension values (ExtendedLit passes only read them)
@@ -56,7 +56,7 @@ void PushVertex(std::vector<float>& out, const Vertex3D& v) {
     const float c[4] = {SrgbToLinear(float(v.color & 255u) / 255.0f), SrgbToLinear(float((v.color >> 8) & 255u) / 255.0f),
                         SrgbToLinear(float((v.color >> 16) & 255u) / 255.0f), float(v.color >> 24) / 255.0f};
     out.insert(out.end(), {v.position.x, v.position.y, v.position.z, v.normal.x, v.normal.y, v.normal.z, v.tangent.x, v.tangent.y,
-                           v.tangent.z, v.tangent.w, v.uv.x, v.uv.y, c[0], c[1], c[2], c[3]});
+                           v.tangent.z, v.tangent.w, v.uv.x, v.uv.y, c[0], c[1], c[2], c[3], std::bit_cast<float>(v.lightmapUv)});
 }
 
 /// Column-major 4x4 from instance floats [i, i + 16) times v.
@@ -124,7 +124,9 @@ gfx::KernelGraph BuildLitVertex(bool extended, bool instanced, bool vat = false,
         const Expr normal = ModelMul(k, instanced, vat ? animated.second : skin ? skinned.normal : Combine(k.Attribute(3), k.Attribute(4), k.Attribute(5), 0.0f));
         const Expr tangent = ModelMul(k, instanced, skin ? skinned.tangent : Combine(k.Attribute(6), k.Attribute(7), k.Attribute(8), 0.0f));
         const Expr shadow = MulMat(k, 32, world + Normalize3(normal) * k.Instance(63)); // normal offset: no acne on curved surfaces
-        std::vector<Expr> v = {world, normal, Combine(tangent.x(), tangent.y(), tangent.z(), k.Attribute(9)), Combine(k.Attribute(10), k.Attribute(11), 0.0f, 0.0f),
+        const Expr lm = k.Attribute(16); // the lightmap UV, unorm16 x2 (into uv's zw)
+        const Expr lmu = gfx::ToFloat(gfx::IAnd(lm, gfx::Bits(0xFFFFu))) * (1.0f / 65535.0f), lmv = gfx::ToFloat(gfx::IShr(lm, gfx::Bits(16u))) * (1.0f / 65535.0f);
+        std::vector<Expr> v = {world, normal, Combine(tangent.x(), tangent.y(), tangent.z(), k.Attribute(9)), Combine(k.Attribute(10), k.Attribute(11), lmu, lmv),
                                Attr4(k, 12), shadow, Inst4(k, 48), Inst4(k, 52), Inst4(k, 56), Inst4(k, 60)};
         if (extended) { v.insert(v.end(), {Inst4(k, 64), Inst4(k, 68), Inst4(k, 72), Inst4(k, 76)}); } // the PBR extension values
         return gfx::VertexOutput{clip, v};
@@ -282,7 +284,7 @@ Expr ShadowDepth(Expr texel) { return gfx::Dot3(texel, gfx::Combine(1.0f, 1.0f /
 /// Which material textures a pass binds, and its pipeline state: draws in a row with the same key share a pass.
 /// Material texture inputs of a lit pass: base colour, metal-rough, normal, occlusion, emissive, then (extended passes)
 /// the PBR extensions' maps in PbrTextureSet order. -1 = none.
-constexpr int kMaterialSlots = 15; ///< 0-4 glTF maps, 5-13 PBR extension maps, 14 height (parallax)
+constexpr int kMaterialSlots = 16; ///< 0-4 glTF maps, 5-13 PBR extension maps, 14 height (parallax), 15 lightmap
 using MaterialSlots = std::array<int, kMaterialSlots>;
 
 struct PassKey {
@@ -317,6 +319,7 @@ PassKey KeyOf(const Material3D& m, gfx::Topology topology = gfx::Topology::Trian
         for (int i = 0; i < 9; ++i) { k.textures[5 + i] = ext[i]; }
     }
     if (m.alpha != Material3D::Alpha::Mask && m.heightScale > 0.0f) { k.textures[14] = m.heightTexture; }
+    k.textures[15] = m.lightmapTexture;
     k.blend = m.alpha == Material3D::Alpha::Blend || m.pbr.transmission > 0.0f, k.doubleSided = m.doubleSided, k.mask = m.alpha == Material3D::Alpha::Mask;
     return k;
 }
@@ -836,6 +839,11 @@ Expr LitFragment(KernelContext& k, const MaterialSlots& slot, int shadowSlot, co
         }
         ambient = probeAmbient + ambient * (1.0f - covered);
         skyReflection = probeReflection + skyReflection * (1.0f - covered);
+    }
+    if (slot[15] >= 0) { // a baked lightmap: irradiance E at the vertices' lightmap UV, in the lights' units (a live light
+        // of intensity I lights a surface by albedo I cos / d^2 here: no 1 / pi in this renderer's convention)
+        const Expr lm = k.SampleUV(slot[15], Combine(uv.z(), uv.w(), 0.0f, 0.0f));
+        ambient = Combine(lm.x(), lm.y(), lm.z(), 0.0f);
     }
     const Expr rr = roughness * Expr(-1.0f) + 1.0f;
     const Expr rrz = roughness * -0.572f + 1.04f, rrw = roughness * 0.022f - 0.04f, rry = roughness * -0.0275f + 0.0425f;

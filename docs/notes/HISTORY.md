@@ -2548,3 +2548,17 @@
   archive is dropped for the run, pipelines compile at first use as before. Root cause (which pipelines can't go
   into an archive) still to find on a Mac. macmini coverage: model_viewer aborts on NodePerformanceTest (a new job
   since ed80e378; not reproducible here without the sample assets) - to look at.
+
+## 2026-12-26 11:17 - lightmap baker (gfx lib) + lightmaps drawn
+- gfx::lib::BakeLightmap (lib/gfx/src/lib/Lightmap.cpp): texels found on the CPU (centres inside each triangle in
+  UV space, then edge texels within half a texel), Morton-ordered; one frame of compute steps: direct light (point /
+  directional / spot, UE4 range window, shadow rays through RtTrace), then N bounces through a lighting cache (each
+  texel's cosine rays read the previous pass's irradiance where they land, times albedo; back faces black; misses =
+  sky), read back, dilated. Irradiance in the lights' units (the renderer shows albedo * E).
+- core: Vertex3D::pad -> lightmapUv (unorm16 x2), PackLightmapUv, ApplyLightmapUvs(MeshData) (unwrap + split).
+  Material3D::lightmapTexture (end). GfxScene3D: 17 vertex floats (the packed UV), into uv.zw in the lit vertex;
+  material slot 15 = lightmap, replacing the ambient on the diffuse side.
+- Tests: gfx TestLightmapBake (floor / red wall / blocker, 64x64): open floor 0.563 vs analytic 0.573, shadow 0 ->
+  0.020 with 2 bounces, red/green by the red wall 1.34 vs 1.01 far away. module TestLightmapRender (merged floor +
+  wall, 128x128, drawn): 0.417 / 0.149 vs analytic E 0.384 / 0.159, wall shadow 0 (the live light has none here).
+  All suites, lint, fuzz, web pass; lab3d gallery renders as before with the 17-float vertices.

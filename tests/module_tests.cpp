@@ -58,6 +58,8 @@
 #include "macro/physics3d/Physics3DModule.hpp"
 #include "macro/media/MediaModule.hpp"
 #include "macro/core/render/Splats.hpp"
+#include "macro/core/render/Unwrap.hpp"
+#include "macro/gfx/lib/Lightmap.hpp"
 #include "macro/models/ModelsModule.hpp"
 #include "macro/runtime/CommandLine.hpp"
 #include "macro/runtime/UserFolders.hpp"
@@ -3720,6 +3722,75 @@ static void TestUniqueMeshCulling() {
 
 // Radiance sweeping in the 3D renderer: a point light beside a wall, seen from above. Swept, the floor near the light
 // is about as bright as with the analytic light, and behind the wall it is dark (the analytic light has no shadow).
+// Baked lightmaps drawn: a floor and a wall merged into one static mesh, unwrapped, baked (direct light, software
+// backend) and drawn with Material3D::lightmapTexture and no lights. The floor shows albedo E like the live light does
+// (within its diffuse lobe's few per cent), and the wall's shadow (which the live point light, with no shadow map here, does not cast).
+static void TestLightmapRender() {
+    MeshData world = MakePlane({16, 16});
+    MeshData wall = MakeBox({0.4f, 3.0f, 10.0f});
+    const std::uint32_t base = std::uint32_t(world.vertices.size());
+    for (Vertex3D v : wall.vertices) { v.position = v.position + Vec3{0, 1.5f, 0}; world.vertices.push_back(v); }
+    for (std::uint32_t i : wall.indices) { world.indices.push_back(base + i); }
+    UnwrapOptions uo;
+    uo.resolution = 128, uo.padding = 2;
+    UnwrapResult u;
+    CHECK(ApplyLightmapUvs(world, uo, &u));
+    gfx::lib::LightmapScene scene;
+    for (const Vertex3D& v : world.vertices) {
+        scene.positions.push_back(v.position), scene.normals.push_back(v.normal);
+        scene.uv.push_back({float(v.lightmapUv & 0xFFFFu) / 65535.0f, float(v.lightmapUv >> 16) / 65535.0f});
+    }
+    scene.indices = world.indices, scene.albedo.assign(world.indices.size() / 3, Vec3{1, 1, 1});
+    const gfx::lib::LightmapLight light{gfx::lib::LightmapLight::Kind::Point, {-3, 1.5f, 0}, {0, -1, 0}, {4, 4, 4}, 30.0f};
+    gfx::Renderer baker(nullptr, {}, gfx::Backend::Software);
+    gfx::lib::LightmapOptions lo;
+    lo.resolution = 128, lo.bounces = 0;
+    const gfx::lib::Lightmap map = gfx::lib::BakeLightmap(baker, scene, std::span(&light, 1), lo);
+
+    auto device = CreateGfxRenderDevice(GraphicsApi::Software);
+    HeadlessGfxContext context;
+    CHECK(device->Initialize(context));
+    Renderer3D r3(*device);
+    const MeshId mesh = r3.CreateMesh(world);
+    TextureDesc td;
+    td.width = int(map.width), td.height = int(map.height), td.format = PixelFormat::RGBA16F, td.filter = TextureFilter::Linear;
+    const TextureId lightmap = r3.CreateTexture(td, map.irradiance.data());
+    constexpr int N = 96;
+    auto render = [&](bool baked) {
+        const TextureId target = r3.CreateViewTarget(N, N);
+        r3.BeginView(target, Mat4::LookAt({0, 20, 0.01f}, {0, 0, 0}, {0, 0, -1}), Mat4::Orthographic(-8, 8, -8, 8, 0.1f, 50), Color::Black());
+        r3.SetToneMap(View3D::ToneMap::None, 1);
+        r3.SetAmbient(Color::Black(), Color::Black());
+        Material3D m;
+        m.baseColor = Color::White(), m.roughness = 1, m.metallic = 0;
+        if (baked) { m.lightmapTexture = lightmap; } else { r3.AddLight(Light3D::Point({-3, 1.5f, 0}, Color::White(), 4.0f, 30.0f)); }
+        r3.Draw(mesh, m, Mat4::Identity());
+        std::vector<float> px;
+        r3.CaptureView([&](gfx::ImageData&& image) { px = std::move(image.rgba); });
+        r3.EndView();
+        for (int i = 0; i < 3 && px.empty(); ++i) { RenderFrame frame; r3.TakeViews(frame.views3D); device->Execute(frame); }
+        r3.DestroyViewTarget(target);
+        return px;
+    };
+    const auto live = render(false), baked = render(true);
+    CHECK(live.size() == std::size_t(N) * N * 4 && baked.size() == live.size());
+    if (baked.size() == live.size() && !live.empty()) {
+        auto at = [&](const std::vector<float>& px, float wx, float wz) {
+            const int x = std::clamp(int((wx + 8.0f) / 16.0f * N), 0, N - 1), y = std::clamp(int((wz + 8.0f) / 16.0f * N), 0, N - 1);
+            return px[(std::size_t(y) * N + std::size_t(x)) * 4];
+        };
+        const float lNear = at(live, -5, 0), bNear = at(baked, -5, 0), lMid = at(live, -3, 3), bMid = at(baked, -3, 3);
+        const float lBehind = at(live, 3, 0), bBehind = at(baked, 3, 0);
+        std::printf("lightmap drawn: %u charts, %u texels; floor 2 m from the light %.3f (live light %.3f), 3 m %.3f (%.3f), behind the wall %.3f (%.3f)\n",
+                    u.charts, map.texels, bNear, lNear, bMid, lMid, bBehind, lBehind);
+        // analytic E = I cos / d^2 at those points: 0.384 and 0.159 (the live light shows (1 - F) of it, about 0.9)
+        CHECK(std::fabs(bNear - 0.384f) < 0.12f * 0.384f && std::fabs(bMid - 0.159f) < 0.12f * 0.159f);
+        CHECK(bNear > lNear && bNear < lNear * 1.3f);
+        CHECK(bBehind < 0.05f * lBehind);
+    }
+    device->Shutdown();
+}
+
 static void TestRadianceVolume() {
     auto device = CreateGfxRenderDevice(GraphicsApi::Software);
     HeadlessGfxContext context;
@@ -7159,7 +7230,7 @@ int main() {
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "lens") { TestLensEffects(); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "post") { TestPostEffects(); TestPostEffects(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "prepass") { TestPrePassDepth(); TestPrePassDepth(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
-    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestTransparencyLayers(); TestTransparencyLayers(gfx::Backend::Vulkan); TestRadianceVolume(); TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
+    if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "culling") { TestLightmapRender(); TestTransparencyLayers(); TestTransparencyLayers(gfx::Backend::Vulkan); TestRadianceVolume(); TestUniqueMeshCulling(); TestContactShadows(); TestParallaxMapping(); TestSoftShadows(); TestLights2D(); TestReflectionProbes(); TestRenderScale(); TestLocalShadows(); TestLocalShadows(gfx::Backend::Vulkan); TestGpuCulling(); TestGpuCulling(gfx::Backend::Vulkan); TestOcclusionCulling(); TestOcclusionCulling(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "celestial") { TestCelestial(); TestNightSky(); TestNightSky(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "atmosphere") { TestAtmosphere(); TestAtmosphere(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
     if (const char* only = std::getenv("MACRO_MODULE_TEST"); only && std::string_view(only) == "grading") { TestExposureAndGrading(); TestExposureAndGrading(gfx::Backend::Vulkan); return g_failures == 0 ? 0 : 1; }
@@ -7288,6 +7359,7 @@ int main() {
     TestUniqueMeshCulling();
     TestRadianceVolume();
     TestTransparencyLayers();
+    TestLightmapRender();
     TestGpuCulling();
     TestGpuCulling(gfx::Backend::Vulkan);
     TestOcclusionCulling();

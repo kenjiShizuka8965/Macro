@@ -1,5 +1,7 @@
 #include "macro/core/render/Unwrap.hpp"
 
+#include "macro/core/render/RenderTypes3D.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
@@ -187,6 +189,21 @@ UnwrapResult Unwrap(std::span<const Vec3> positions, std::span<const std::uint32
     }
     out.charts = std::uint32_t(charts.size()), out.texelsPerUnit = lo, out.ok = true;
     return out;
+}
+
+bool ApplyLightmapUvs(MeshData& mesh, const UnwrapOptions& options, UnwrapResult* result) {
+    if (mesh.topology != MeshData::Topology::Triangles) { return false; }
+    std::vector<Vec3> positions(mesh.vertices.size());
+    for (std::size_t i = 0; i < positions.size(); ++i) { positions[i] = mesh.vertices[i].position; }
+    std::vector<std::uint32_t> indices = mesh.indices;
+    if (indices.empty()) { for (std::uint32_t i = 0; i < positions.size(); ++i) { indices.push_back(i); } }
+    UnwrapResult u = Unwrap(positions, indices, options);
+    if (!u.ok) { return false; }
+    std::vector<Vertex3D> vertices(u.vertexOf.size());
+    for (std::size_t v = 0; v < vertices.size(); ++v) { vertices[v] = mesh.vertices[u.vertexOf[v]], vertices[v].lightmapUv = PackLightmapUv(u.uv[v]); }
+    mesh.vertices = std::move(vertices), mesh.indices = u.indices;
+    if (result) { *result = std::move(u); }
+    return true;
 }
 
 } // namespace macro

@@ -3,6 +3,8 @@
 // own plane (true scale, rotated to its smallest bounding box) and the charts packed into one square atlas with
 // `padding` texels between them. Our own, for the lightmap baker (docs/research/reports/2026-12-26-glim-notes.md);
 // glim packs existing UVs and does not unwrap.
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -32,5 +34,14 @@ struct UnwrapResult {
 
 /// `positions` per vertex, `indices` a triangle list.
 UnwrapResult Unwrap(std::span<const Vec3> positions, std::span<const std::uint32_t> indices, const UnwrapOptions& options = {});
+
+/// Packs a lightmap UV into Vertex3D::lightmapUv (unorm16 x | y << 16).
+inline std::uint32_t PackLightmapUv(Vec2 uv) {
+    auto q = [](float v) { return std::uint32_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535.0f)); };
+    return q(uv.x) | (q(uv.y) << 16);
+}
+struct MeshData;
+/// `mesh` unwrapped: its vertices split where charts meet, each with lightmapUv set; ok = false leaves `mesh` as it was.
+bool ApplyLightmapUvs(MeshData& mesh, const UnwrapOptions& options = {}, UnwrapResult* result = nullptr);
 
 } // namespace macro

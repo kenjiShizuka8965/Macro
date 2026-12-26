@@ -279,6 +279,7 @@ add_library(macro_gfx STATIC
     lib/gfx/src/sim/Particles.cpp
     lib/gfx/src/sim/Xpbd.cpp
     lib/gfx/src/lib/RayTracing.cpp
+    lib/gfx/src/lib/Lightmap.cpp
     lib/gfx/src/sim/Fluid.cpp
     lib/gfx/src/effects/Fog.cpp
     lib/gfx/src/effects/Video.cpp

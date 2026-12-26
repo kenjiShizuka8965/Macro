@@ -29,6 +29,8 @@
 #include "macro/gfx/sim/Nedo.hpp"
 #include "macro/gfx/sim/Particles.hpp"
 #include "macro/gfx/lib/RayTracing.hpp"
+#include "macro/gfx/lib/Lightmap.hpp"
+#include "macro/core/render/Unwrap.hpp"
 #include "macro/gfx/sim/Xpbd.hpp"
 #include "../src/FastMath.hpp"
 #include "../src/Plan.hpp"
@@ -3844,6 +3846,61 @@ void TestBc7Textures() {
     CHECK(worst < 0.003f);
 }
 
+// Lightmap baking: a floor, a red wall and a small square blocker under a point light, unwrapped and baked at 64x64.
+// Direct light matches I cos / d^2; the floor under the blocker is in shadow; bounces light that shadow and carry
+// the wall's red onto the floor next to it.
+void TestLightmapBake() {
+    lib::LightmapScene scene;
+    std::vector<Vec3> albedos;
+    auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 n, Vec3 albedo) { // a b c d counter-clockwise seen from n
+        const std::uint32_t base = std::uint32_t(scene.positions.size());
+        for (Vec3 p : {a, b, c, d}) { scene.positions.push_back(p), scene.normals.push_back(n); }
+        for (std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) { scene.indices.push_back(base + i); }
+        albedos.push_back(albedo), albedos.push_back(albedo);
+    };
+    quad({-2, 0, -2}, {-2, 0, 2}, {2, 0, 2}, {2, 0, -2}, {0, 1, 0}, {0.8f, 0.8f, 0.8f});        // floor
+    quad({-2, 0, -2}, {-2, 2, -2}, {-2, 2, 2}, {-2, 0, 2}, {1, 0, 0}, {0.8f, 0.1f, 0.1f});      // red wall at x = -2
+    quad({0.6f, 1, -0.4f}, {0.6f, 1, 0.4f}, {1.4f, 1, 0.4f}, {1.4f, 1, -0.4f}, {0, 1, 0}, {0.8f, 0.8f, 0.8f}); // blocker
+    UnwrapOptions uo;
+    uo.resolution = 64, uo.padding = 2;
+    const UnwrapResult u = Unwrap(scene.positions, scene.indices, uo);
+    CHECK(u.ok);
+    if (!u.ok) { return; }
+    lib::LightmapScene baked;
+    for (std::size_t v = 0; v < u.vertexOf.size(); ++v) { baked.positions.push_back(scene.positions[u.vertexOf[v]]), baked.normals.push_back(scene.normals[u.vertexOf[v]]); }
+    baked.uv = u.uv, baked.indices = u.indices, baked.albedo = albedos;
+    const lib::LightmapLight light{lib::LightmapLight::Kind::Point, {1, 3, 0}, {0, -1, 0}, {10, 10, 10}};
+    // The lightmap texel over a floor point: the floor triangle under it, its UVs interpolated.
+    auto texelAt = [&](const lib::Lightmap& m, float x, float z, int c) {
+        for (std::size_t t = 0; t < 2; ++t) {
+            const Vec3 a = baked.positions[baked.indices[t * 3]], b = baked.positions[baked.indices[t * 3 + 1]], d = baked.positions[baked.indices[t * 3 + 2]];
+            const float area = (b.x - a.x) * (d.z - a.z) - (d.x - a.x) * (b.z - a.z);
+            const float w1 = ((x - a.x) * (d.z - a.z) - (d.x - a.x) * (z - a.z)) / area, w2 = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / area;
+            if (w1 < 0 || w2 < 0 || w1 + w2 > 1) { continue; }
+            const Vec2 uv = baked.uv[baked.indices[t * 3]] * (1 - w1 - w2) + baked.uv[baked.indices[t * 3 + 1]] * w1 + baked.uv[baked.indices[t * 3 + 2]] * w2;
+            const std::uint32_t tx = std::min(m.width - 1, std::uint32_t(uv.x * float(m.width))), ty = std::min(m.height - 1, std::uint32_t(uv.y * float(m.height)));
+            return m.irradiance[(std::size_t(ty) * m.width + tx) * 4 + std::size_t(c)];
+        }
+        return -1.0f;
+    };
+    Renderer r(nullptr, {}, kGpu);
+    lib::LightmapOptions o;
+    o.resolution = 64, o.bounces = 0;
+    const lib::Lightmap direct = lib::BakeLightmap(r, baked, std::span(&light, 1), o);
+    o.bounces = 2, o.rays = 128;
+    const lib::Lightmap bounced = lib::BakeLightmap(r, baked, std::span(&light, 1), o);
+    auto analytic = [&](float x, float z) { const Vec3 d = Vec3{1, 3, 0} - Vec3{x, 0, z}; return 10.0f * (d.y / d.Length()) / d.LengthSquared(); };
+    const float open = texelAt(direct, -1, 1, 0), want = analytic(-1, 1), shadow = texelAt(direct, 1, 0, 0);
+    const float shadowLit = texelAt(bounced, 1, 0, 0);
+    const float redNear = texelAt(bounced, -1.8f, 0, 0) / std::max(texelAt(bounced, -1.8f, 0, 1), 1e-6f);
+    const float redFar = texelAt(bounced, 1.8f, 1.5f, 0) / std::max(texelAt(bounced, 1.8f, 1.5f, 1), 1e-6f);
+    std::printf("lightmap bake: %u texels; open floor %.3f (analytic %.3f), under the blocker %.3f direct / %.3f with 2 bounces; "
+                "red/green next to the red wall %.2f, far side %.2f\n", direct.texels, open, want, shadow, shadowLit, redNear, redFar);
+    CHECK(direct.texels > 500 && std::fabs(open - want) < 0.06f * want);
+    CHECK(shadow < 0.02f * want && shadowLit > 0.02f * want); // (open sky, one wall: little comes back under the blocker)
+    CHECK(redNear > 1.15f && redNear > redFar + 0.1f);
+}
+
 void TestFilteredTextures() {
     std::vector<std::uint32_t> grad(64 * 64), checker(64 * 64);
     for (std::uint32_t y = 0; y < 64; ++y) {
@@ -4464,6 +4521,7 @@ int main() {
     run("TestMemoryCheck", &TestMemoryCheck);
     run("TestDependencyBarriers", &TestDependencyBarriers);
     run("TestBc7Textures", &TestBc7Textures);
+    run("TestLightmapBake", &TestLightmapBake);
     run("TestStorageOutOfRange", &TestStorageOutOfRange);
     run("TestRadianceSweep", &TestRadianceSweep);
     run("TestRadianceBounce", &TestRadianceBounce);
